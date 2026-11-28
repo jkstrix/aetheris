@@ -1,0 +1,40 @@
+package com.comedymonkey.worldrender.core;
+
+import com.comedymonkey.worldrender.gfx.api.GfxDevice;
+import com.comedymonkey.worldrender.memory.MemoryBudget;
+
+/**
+ * What the engine needs from the game it runs inside. The engine's core knows the game only through this, so it can be
+ * built and tested without it.
+ */
+public interface HostEnvironment {
+	boolean isModLoaded(String modId);
+
+	/** A device on the game's graphics context. Called on the render thread. */
+	GfxDevice createDevice(MemoryBudget budget, EngineSettings settings);
+
+	/** The game's own render target, as it is now. Called on the render thread. */
+	MainTarget mainTarget();
+
+	/**
+	 * What a second graphics API on this machine offers for hardware ray tracing, as lines of text for the log and the
+	 * overlay. Called once each time the engine switches on.
+	 */
+	java.util.List<String> describeTracingDevice();
+
+	/** The world's terrain, for the engine to mesh. */
+	com.comedymonkey.worldrender.terrain.TerrainStreamer.Source terrainSource();
+
+	/** The engine's shader files, by path under its shader folder. */
+	com.comedymonkey.worldrender.shader.GlslPreprocessor.SourceLoader shaderSource();
+
+	/** The engine switched on or off: the game must rebuild what it draws. */
+	void onModeChanged(EngineMode mode);
+
+	/**
+	 * The game's render target.
+	 *
+	 * @param depthTextureHandle the depth texture's identifier in the graphics API
+	 */
+	record MainTarget(int width, int height, long depthTextureHandle) {}
+}

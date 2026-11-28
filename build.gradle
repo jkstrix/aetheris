@@ -1,0 +1,108 @@
+plugins {
+    id 'java-library'
+    id 'idea'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = "${mod_id}-${minecraft_version}"
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs << '-Xlint:all'
+}
+
+neoForge {
+    version = project.neo_version
+
+    runs {
+        client {
+            client()
+        }
+        // a dev client that opens a world straight away: gradlew runClientWorld -Pworld="New World"
+        clientWorld {
+            client()
+            programArguments.addAll('--quickPlaySingleplayer', (project.findProperty('world') ?: 'New World').toString())
+            // -PdevShots saves a screenshot from the engine and one from vanilla, for comparing (DevScreenshots)
+            if (project.hasProperty('devShots')) systemProperty 'worldrender.devScreenshots', 'true'
+        }
+        configureEach {
+            logLevel = org.slf4j.event.Level.INFO
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+
+    // Unit tests can use Minecraft and NeoForge classes; most of the engine's tests need neither
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
+    }
+}
+
+// The Vulkan binding that matches the LWJGL Minecraft 1.21.1 ships (3.3.3). Minecraft has no Vulkan binding of its own,
+// so it travels inside the mod's jar. It needs no native library on Windows or Linux: it calls the system's Vulkan loader.
+def lwjglVulkan = 'org.lwjgl:lwjgl-vulkan:3.3.3'
+def lwjglShaderc = 'org.lwjgl:lwjgl-shaderc:3.3.3'
+
+dependencies {
+    implementation(lwjglVulkan) { transitive = false }
+    jarJar(lwjglVulkan) { transitive = false }
+    // a plain library, not a mod: this puts it where the game can load it in dev runs and unit tests
+    additionalRuntimeClasspath(lwjglVulkan) { transitive = false }
+
+    // Shaderc turns the engine's GLSL into the SPIR-V that Vulkan takes, at run time. Unlike the Vulkan binding it has a
+    // native library of its own, which LWJGL unpacks from the natives jar.
+    implementation(lwjglShaderc) { transitive = false }
+    additionalRuntimeClasspath(lwjglShaderc) { transitive = false }
+    additionalRuntimeClasspath("${lwjglShaderc}:natives-windows") { transitive = false }
+
+    testImplementation(platform('org.junit:junit-bom:5.10.2'))
+    testImplementation('org.junit.jupiter:junit-jupiter')
+    testRuntimeOnly('org.junit.platform:junit-platform-launcher')
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+    maxHeapSize = '2G'
+    // the layering test reads the main sources
+    systemProperty 'worldrender.mainSources', file('src/main/java').absolutePath
+    testLogging { events 'failed'; exceptionFormat 'full' }
+}
+
+var generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
+    var replaceProperties = [
+            minecraft_version_range: minecraft_version_range,
+            neo_version_range      : neo_version_range,
+            loader_version_range   : loader_version_range,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+            mod_authors            : mod_authors,
+            mod_description        : mod_description,
+    ]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from 'src/main/templates'
+    into 'build/generated/sources/modMetadata'
+}
+sourceSets.main.resources.srcDir generateModMetadata
+neoForge.ideSyncTask generateModMetadata
+
+idea {
+    module {
+        downloadSources = true
+        downloadJavadoc = true
+    }
+}

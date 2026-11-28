@@ -1,0 +1,57 @@
+// What every terrain draw of a frame shares. Written by TerrainRenderer; the two must be changed together.
+layout(std140, binding = 0) uniform TerrainFrame {
+	// from camera-relative world position to clip space
+	mat4 uViewProjection;
+	// and back
+	mat4 uInverseViewProjection;
+	vec4 uFogColor;
+	// x: where fog starts, y: where it is complete, z: 0 for distance in all directions and 1 for the game's
+	// cylinder shape, w: 1 in dimensions that light every face alike (the Nether)
+	vec4 uFogParams;
+	// x: which G-buffer layer to show in place of the finished picture (0 for the picture)
+	vec4 uDebug;
+};
+
+// Flags of a terrain vertex (TerrainVertex.FLAG_*).
+const uint FLAG_CUTOUT = 1u;
+const uint FLAG_NO_MIPS = 2u;
+const uint FLAG_MIRRORED = 4u;
+const uint FLAG_FLUID = 8u;
+const uint FLAG_UNSHADED = 16u;
+
+// The normal stored as two numbers (octahedral mapping; TerrainVertex.unpackNormal).
+vec3 unpackNormal(vec2 encoded) {
+	vec3 n = vec3(encoded, 1.0 - abs(encoded.x) - abs(encoded.y));
+	if (n.z < 0.0)
+		n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+	return normalize(n);
+}
+
+// How much the game darkens a face for the way it points (NeoForge's QuadLighter.calculateShade).
+float faceShade(vec3 n, bool unshaded) {
+	bool sameEverywhere = uFogParams.w > 0.5;
+	if (unshaded)
+		return sameEverywhere ? 0.9 : 1.0;
+	float up = sameEverywhere ? 0.9 : (3.0 + n.y) / 4.0;
+	return min(n.x * n.x * 0.6 + n.y * n.y * up + n.z * n.z * 0.8, 1.0);
+}
+
+// The game's lightmap lookup (light.glsl, minecraft_sample_lightmap), for block and sky light of 0 to 240.
+vec4 lightmapColor(sampler2D lightmap, vec2 light) {
+	return texture(lightmap, clamp(light / 256.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
+}
+
+// The game's fog distance (fog.glsl, fog_distance), for a position relative to the camera.
+float fogDistance(vec3 position) {
+	if (uFogParams.z < 0.5)
+		return length(position);
+	return max(length(position.xz), abs(position.y));
+}
+
+// The game's fog (fog.glsl, linear_fog).
+vec3 applyFog(vec3 color, float fromCamera) {
+	if (fromCamera <= uFogParams.x)
+		return color;
+	float amount = fromCamera < uFogParams.y ? smoothstep(uFogParams.x, uFogParams.y, fromCamera) : 1.0;
+	return mix(color, uFogColor.rgb, amount * uFogColor.a);
+}

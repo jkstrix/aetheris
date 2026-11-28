@@ -1,0 +1,4 @@
+# Shell scripts must keep Unix line endings to run; batch files keep Windows ones
+gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary

@@ -1,0 +1,119 @@
+# Phase plan and research register
+
+Supplement to the ten deliverables: what each phase builds, how it is accepted, and what is still unknown.
+
+## 1. Phases
+
+Every phase ends with a report in `docs/phases/NN-name.md` containing: architectural decisions, compatibility report, performance analysis, test and debugging notes, risks remaining, technical debt introduced, compatibility concerns, and future improvements.
+
+| Phase | Builds | Accepted when |
+|---|---|---|
+| 1 Core foundation | `gfx` device (OpenGL 4.6), render graph, memory budgets and allocators, shader preprocessor and program cache, profiler and overlay, config and the vanilla switch, incompatible-mod policy, frame hooks, section tracking, mesher, geometry arena, GPU-driven terrain into the G-buffer, lane A resolve with vanilla-equivalent lighting | Terrain is drawn by the engine and looks like vanilla; the switch returns to vanilla with no residue; entities, block entities, particles and GUI are correct; unit tests pass |
+| 2 PBR materials | Material table, resource format, companion atlases, automatic PBR loading, tangents, lane B capture for vanilla core shaders | A PBR resource pack shows normal, roughness, metallic and emissive response on blocks; entities reach the G-buffer |
+| 3 Modern lighting | HDR scene, exposure, tonemap, clustered deferred lighting, sun and moon, occupancy and radiance volumes, screen-space indirect, ambient occlusion | Day and night cycle is physically lit; emissive blocks light their surroundings |
+| 4 Shadows | Cascaded shadow maps, soft filtering, contact shadows, coloured translucent shadows, entity shadows, dynamic resolution | Stable shadows while turning and moving; entities cast |
+| 5 Reflections | Screen-space reflections, probes, voxel fallback, planar water reflection | Metals and water reflect on-screen and off-screen scene |
+| 6 Water | Own water pass: refraction, absorption, caustics, waves, underwater fog and lighting, rain interaction | Water is convincing above and below the surface |
+| 7 Atmospherics | Physical sky, volumetric fog and god rays, volumetric clouds, weather lighting, height fog, haze | Vanilla sky, fog and clouds are fully replaced |
+| 8 Distant Horizons | LOD G-buffer, unified resolve, LOD shadows, seam cross-fade | The transition between near and LOD terrain cannot be picked out |
+| 9 Flight Goggles Compat | Veil light list in the clustered pass, emitter-coloured volume, coloured occlusion and bounce | Lamps light terrain with their colour, flicker and warm-up; reference scene matches |
+| 10 Create and Aeronautics | Renderable worlds for sub-levels and contraptions, engine Flywheel backend, structure-local shadows | Moving structures cast, receive, reflect and stay stable |
+| 11 Performance | Measured optimisation against the targets | Targets met or the gap explained with measurements |
+| 12 Debugging and validation | Validation scenes, benchmark suite, state verification, documentation | Full compatibility matrix run and recorded |
+
+### Reference PBR pack for phase 2 (chosen by the project owner, 2026-11-28)
+
+Phase 2 is developed and judged against **Prime's HD Textures FREE [32x]** (Modrinth project `primes-hd-textures`, by prime_mods), which lists Minecraft 1.21.1 and describes itself as having complete PBR support.
+
+- Its licence is all rights reserved. It is used as local test content only: never bundled with the mod, copied into the repository, or redistributed.
+- It is installed locally in the Modrinth profile "Create Me", under `resourcepacks/Prime's HD Textures (32x).zip`. Its file list was read there on 2026-11-28; nothing was copied.
+- Layout: the LabPBR suffix convention the loader already plans for. Of about 1,475 block PNGs, 450 are `_n` normal maps and 415 are `_s` specular maps; entities have 33 `_n` maps and items 61. Pack format 34 (Minecraft 1.21).
+- It also carries 270 files of OptiFine connected textures (`assets/minecraft/optifine/ctm`, with their own `_n` maps) and a few `lambdabettergrass` files. WorldRender reads neither format, so those blocks will show their plain, unconnected texture. Whether to support connected textures is a decision for phase 2.
+- Not checked yet: what the channels of its `_s` maps contain, and whether its `_n` maps carry height and ambient occlusion as LabPBR specifies (research item R-2.1).
+
+### Held and carried lights (requirement added 2026-11-28, scheduled with phase 3)
+
+Requested by the project owner: a held torch or other light-emitting item lights up the area around the player, and can also raise real in-game light levels. The second part is expected to need a server-side helper, and must be possible to switch off.
+
+It is two features with different owners.
+
+| Part | What it is | Where it runs | Notes |
+|---|---|---|---|
+| Seen light | A moving light at the holder's hand, shaded by the clustered lighting pass like any other light, with shadows and colour | Client only, inside WorldRender | Colour and strength come from the emitter data for the block the item places (architecture 04, section 6), so a soul torch is blue and a Flight Goggles Compat lamp keeps its dye. Applies to every visible player and entity holding a light, and to dropped light items. Works on any server, including vanilla ones |
+| Game light | The world's actual block light level rises near the holder, so it affects what the game does with light: mob spawning, crop growth, what other players see without WorldRender | Server | Needs a server-side helper, because block light is server-authoritative. WorldRender is client-only today, so this is either a small companion server mod or a server half of this mod. Has its own on/off switch, set by the server |
+
+Design points to settle before building (none decided yet):
+
+- How the server raises light: the options are invisible light blocks that follow the holder, or a hook in the server's light engine. They differ in cost, in how they behave when the holder moves fast, and in what other mods see.
+- Whether seen light and game light can disagree. With game light on, the client would get the light twice (once from the engine's own moving light, once from the changed block light) unless one suppresses the other.
+- What happens on a server without the helper: seen light still works; game light is simply absent. The client must be able to tell which case it is in.
+- Scope of holders: main hand and off hand, other players, mobs, dropped items, items on Create contraptions and in the hands of deployers.
+- Underwater behaviour (vanilla torches don't burn underwater) and which items count as lights, which should be data-driven.
+- Interaction with Dailies recordings, which replay packets: game light changes would be in the recording; seen light would be recomputed at playback.
+
+### Phase 1 milestones
+
+Phase 1 is large, so it is delivered in three milestones, each runnable.
+
+| Milestone | Contents |
+|---|---|
+| 1A Foundation | Project, mod entry, config, engine controller and mode switch, incompatible-mod policy, capability check, `gfx` API and OpenGL 4.6 device, render graph, memory budgets and allocators, shader preprocessor, profiler, statistics, debug overlay, unit tests |
+| 1B Terrain data | Section tracker, snapshotting, mesher with NeoForge model extensions, vertex packing, geometry arena, staging ring, upload scheduler |
+| 1C Terrain drawing | Hollow vanilla terrain, G-buffer pass with shared depth, compute culling, multi-draw indirect, lane A resolve, state restore, runtime self-checks |
+
+### Vulkan track
+
+Added 2026-11-28 by decision of the project owner (architecture 00, section 9.1). It runs beside the numbered phases and does not replace them: every phase still works on OpenGL alone.
+
+| Step | Builds | Accepted when |
+|---|---|---|
+| V0 Feasibility spike (done 2026-11-28, passed; cost not yet measured) | `lwjgl-vulkan` 3.3.3 shipped in the mod; a Vulkan device created inside the game; one image allocated in Vulkan, imported into OpenGL, written by one API and read by the other, with semaphore synchronisation; a report of the ray tracing extensions the device offers | The round trip works in the dev client and its frame cost is measured. If it fails, the track stops here and the reason is recorded |
+| V1 Vulkan device (first part done 2026-11-28) | Done: `gfx.vk.VulkanDevice` with ray tracing switched on, shared colour and depth images, shared buffers, shared semaphores, run-time GLSL to SPIR-V (`VulkanShaderCompiler`), a compute dispatch, and the OpenGL counterparts in `gfx.gl46.Gl46Sharing`; all exercised by `integration.CrossApiCheck` each time the engine switches on. Not done: the device is created for the check and closed again, it does not yet implement the engine's `GfxDevice` interface, and its pipelines are built per call | The render graph can place a pass on either device |
+| V2 Acceleration structures | Bottom-level structures per section from the shared geometry arena, top-level structure over renderable worlds with their transforms | Structures track block changes and moving structures within the frame budget |
+| V3 Traced lighting | Hardware provider for the tracing interface: reflections, shadows, global illumination, ambient occlusion, with denoising | Replaces the screen-space and voxel providers where available, with no visual regressions elsewhere |
+| V4 Upscaling and frame generation | Depends on R-V.3 | Decided after the research item is resolved |
+
+V0 is done before milestone 1C, because 1C creates the G-buffer and geometry arena, and whether those are allocated as shared memory from the start depends on V0's result.
+
+## 2. Research register
+
+Items that are not known well enough to implement. Each blocks only the work named. Per the project rules, nothing is implemented against a guess: the item is resolved first.
+
+| Id | Unknown | Blocks | How it will be resolved |
+|---|---|---|---|
+| R-1.1 | Resolved 2026-11-28: yes. `ClientHooks.gatherAdditionalRenderers` and `addAdditionalGeometry` are public and are called by the engine's mesher | — | — |
+| R-1.2 | Vanilla core shader GLSL and post-chain JSON were not in the analysed sources | Lane B capture (phase 2), exact vanilla-equivalent lighting (1C) | Extract `assets/minecraft/shaders` from the client resources jar already on disk |
+| R-1.3 | Resolved 2026-11-28: not needed. The mesher runs Minecraft's own tessellation, so its ambient occlusion is used as is | — | — |
+| R-1.4 | Resolved 2026-11-28: not needed, for the same reason: `BlockRenderDispatcher.renderLiquid` is called directly | — | — |
+| R-8.1 | Whether Distant Horizons' far-fade and anti-aliasing passes are neutralised by a colour mask when an override framebuffer is bound | Choosing mixin versus API-only for those passes | Run with Distant Horizons and capture a frame |
+| R-8.2 | Effect of Distant Horizons' `CameraZoom` update when `renderSectionLayer` is re-entered with shadow matrices | LOD shadow casting route (8a or 8b) | Runtime test |
+| R-8.3 | Depth range actually stored by Distant Horizons without `glClipControl` (derived as [0.5, 1], not observed) | Only relevant if its own depth texture is ever read; the design uses the engine's depth | Frame capture |
+| R-9.1 | Order and output locations when Veil's shader rewriting and the engine's lane B patch apply to the same vanilla shader; whether Veil's dynamic buffer binding can target the engine's G-buffer | Lane B for vanilla shaders when Veil is present | Read `DynamicBufferProcessor`, `DynamicBufferShard`, and Veil's dynamic buffer `LevelRendererMixin`; then a runtime test |
+| R-9.2 | Alpha written by Veil's `veil:core/composite` blit onto the main target | Composite of Veil light in the foreign layer | Read the pipeline JSON and shader; frame capture |
+| R-9.3 | How the Colorful Lighting mod stores and exposes coloured light (source not available locally) | Behaviour when Colorful Lighting is installed | Obtain the mod and analyse it |
+| R-10.1 | Send rate of Sable pose snapshots and the thread TCP packet handlers run on | Tuning of pose history only | Read `SubLevelTrackingSystem` and Veil's packet context |
+| R-10.2 | Exact point at which to suppress Create's own structure draw for a contraption the engine has meshed, on the backend-off path | Stage 1 for contraptions without the engine's Flywheel backend | Read `ContraptionEntityRenderer.render` in full |
+| R-10.3 | Whether Aeronautics' balloon overlay should sample the resolved scene | Balloon overlay appearance | Read its post pipeline; runtime comparison |
+| R-11.1 | Real GPU and CPU cost of every pass | All performance claims | Benchmark mode |
+| R-11.2 | Whether sub-pixel jitter can be applied to the projection every mod uses without visible side effects | Temporal anti-aliasing and temporal upscaling | Runtime test with the full mod set |
+| R-V.1 | Resolved 2026-11-28: yes to all, on an RTX 5090 with driver 621.40. A shared RGBA8 image round-trips in both directions. Only tested on this one machine | — | — |
+| R-V.4 | Resolved 2026-11-28: depth images and buffers share, and semaphores replace waiting. On the one machine tested | — | — |
+| R-V.6 | Whether the Vulkan binding and the shader compiler (with its native library) load from a built mod jar in a normal launcher, not only in the dev client where they sit on the game's classpath. Jar-in-jar packaging of a library with a natives classifier is untested | Shipping the Vulkan side to players | Build the jar and run it in a launcher profile |
+| R-V.5 | Whether the scratch-stack workaround for constructing a `VkInstance` holds on other Java versions and launchers (it uses `sun.misc.Unsafe`) | Vulkan on players' machines | Test on the launchers players use; fall back to OpenGL-only when it fails |
+| R-D.1 | How to make `LevelRenderer.hasRenderedAllSections()` and `countRenderedSections()` reflect the engine's meshing state once vanilla sections are hollow (Dailies waits on them before each exported frame) | Dailies exports under milestone 1C | Read both methods and their callers |
+| R-V.2 | Partly resolved 2026-11-28: with trivial work each side, a round trip costs 0.071 ms of CPU time and at most about 0.2 ms on the GPU. Not yet measured with real passes or full-size images | Which passes are worth moving | Re-measure in step V2 |
+| R-V.3 | How DLSS and Frame Generation can be called from Java (NGX native library, a native bridge), and whether they may be distributed with a mod | Step V4 | Read NVIDIA's SDK licence and documentation; owner's decision on shipping native code |
+| R-2.1 | Partly resolved 2026-11-28: the reference pack uses LabPBR `_n` and `_s` suffixes (450 and 415 block maps). Still open: the channel contents of those maps | Automatic PBR loading in phase 2 | Read a few maps' pixels at the start of phase 2 |
+| R-L.1 | How a server can raise block light near a moving holder cheaply and without visible artefacts, and how existing dynamic-light mods that affect real light levels do it | The game-light half of held lights (phase 3) | Read the server light engine (`LevelLightEngine`, `BlockLightEngine`) and vanilla's `minecraft:light` block; decide with the owner between light blocks and a light-engine hook |
+| R-X.1 | Sodium, Embeddium and Oculus internals | Nothing: they are incompatible by policy | Not needed |
+
+## 3. Technical debt accepted in the design
+
+| Debt | Why accepted | Removal |
+|---|---|---|
+| Vanilla still walks every section to collect block entities and visibility | Entity rendering and occlusion depend on it (constraint C3) | Not planned; the tessellation, which is the expensive part, is skipped |
+| Sub-levels are meshed twice (Sable and engine) | Keeps Simulated's and Aeronautics' own views working | Revisit with measurements in phase 11 |
+| Lane A exists at all | It is what makes unknown mods safe | Permanent by design; its share shrinks as lane B grows |
+| Foreign translucents are layer-ordered against engine translucents | Per-pixel ordering needs depth from renderers that do not write it | Partial refinement in phase 6 |
+| Mixins into Distant Horizons and Sable internals | No public API for shadow passes or sub-level mesh ownership | Replace with API if either mod adds one |
+| Spatial anti-aliasing only, until jitter is proven | Jitter touches every mod's projection | R-11.2 |

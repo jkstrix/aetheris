@@ -1,0 +1,192 @@
+package com.comedymonkey.worldrender.core;
+
+import java.util.OptionalLong;
+
+import com.comedymonkey.worldrender.diag.FrameTimeHistogram;
+import com.comedymonkey.worldrender.diag.Profiler;
+import com.comedymonkey.worldrender.gfx.api.GfxDevice;
+import com.comedymonkey.worldrender.gfx.api.GpuTimer;
+import com.comedymonkey.worldrender.memory.MemoryBudget;
+import com.comedymonkey.worldrender.terrain.TerrainRenderer;
+import com.comedymonkey.worldrender.terrain.TerrainStreamer;
+
+/**
+ * The running engine: everything that exists only while the engine is on. Made by {@link EngineController} when the
+ * engine switches on and closed when it switches off, after which nothing of it is left on the GPU.
+ * <p>
+ * At this stage of the project (phase 1, milestone 1C) the engine keeps its own meshes of the world's terrain current
+ * on the GPU and draws them in place of the game's own terrain: solid terrain through its G-buffer, blended terrain
+ * straight into the frame, both shaded as the game shades them. Everything else in the frame is still the game's.
+ */
+public final class Engine implements AutoCloseable {
+	/** Frame times are kept for about this many frames. */
+	private static final int HISTOGRAM_WINDOW = 600;
+
+	private final GfxDevice device;
+	private final MemoryBudget budget;
+	private final Profiler profiler = new Profiler();
+	private final FrameTimeHistogram frameTimes = new FrameTimeHistogram(HISTOGRAM_WINDOW);
+	private final int levelScope = profiler.scope("level (game)");
+	private final GpuTimer levelTimer;
+	private final java.util.List<String> tracingDevice;
+	private final TerrainStreamer terrain;
+	private final TerrainRenderer terrainRenderer;
+	private final int terrainDrawScope = profiler.scope("terrain drawing");
+	private final int terrainScope = profiler.scope("terrain streaming");
+
+	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("WorldRender");
+	private boolean terrainReported;
+	private long terrainQuietSince;
+	private long lastFrameStart;
+	private boolean inLevel;
+	private double levelGpuMillis;
+	private long frames;
+
+	Engine(GfxDevice device, MemoryBudget budget, java.util.List<String> tracingDevice, TerrainStreamer.Source terrainSource,
+		com.comedymonkey.worldrender.shader.GlslPreprocessor.SourceLoader shaders) {
+		this.device = device;
+		this.budget = budget;
+		this.terrain = new TerrainStreamer(device, terrainSource);
+		this.terrainRenderer = new TerrainRenderer(device, terrain, shaders);
+		this.tracingDevice = java.util.List.copyOf(tracingDevice);
+		this.levelTimer = device.createTimer("level (game)");
+	}
+
+	/** A frame starts. */
+	void beginFrame(long nowNanos) {
+		if (lastFrameStart != 0)
+			frameTimes.record(nowNanos - lastFrameStart);
+		lastFrameStart = nowNanos;
+		frames++;
+		OptionalLong gpu;
+		while ((gpu = levelTimer.poll()).isPresent())
+			levelGpuMillis += (gpu.getAsLong() / 1.0e6 - levelGpuMillis) * 0.1;
+		profiler.begin(terrainScope);
+		terrain.frame();
+		profiler.end(terrainScope);
+		reportTerrainOnceSettled(nowNanos);
+	}
+
+	/**
+	 * Logs, once each time the engine switches on, what the first burst of meshing came to: the figures worth having in a
+	 * log when someone reports a problem. "Settled" is a second with meshes built and none in progress.
+	 */
+	private void reportTerrainOnceSettled(long nowNanos) {
+		if (terrainReported)
+			return;
+		TerrainStreamer.Stats stats = terrain.stats();
+		if (stats.meshesBuilt() == 0 || stats.building() > 0) {
+			terrainQuietSince = nowNanos;
+			return;
+		}
+		if (nowNanos - terrainQuietSince < 1_000_000_000L)
+			return;
+		terrainReported = true;
+		LOGGER.info("Terrain meshed: {} sections with geometry of {} known ({} still waiting for neighbours), {} vertices, {} MB in {} buffers, "
+			+ "{} ms per mesh on {} threads", stats.meshed(), stats.known(), stats.waiting(), stats.vertices(), stats.meshBytes() >> 20,
+			stats.arenaBlocks(), String.format(java.util.Locale.ROOT, "%.2f", stats.meshMillis()), stats.workers());
+	}
+
+	/** A frame ends. */
+	void endFrame() {
+		profiler.endFrame();
+	}
+
+	/** The game starts drawing the world. */
+	void beginLevel() {
+		if (inLevel)
+			return;
+		inLevel = true;
+		terrainRenderer.beginFrame();
+		profiler.begin(levelScope);
+		levelTimer.begin();
+	}
+
+	/** The game has drawn the world. */
+	void endLevel() {
+		if (!inLevel)
+			return;
+		inLevel = false;
+		levelTimer.end();
+		profiler.end(levelScope);
+	}
+
+	public GfxDevice device() {
+		return device;
+	}
+
+	public MemoryBudget budget() {
+		return budget;
+	}
+
+	public Profiler profiler() {
+		return profiler;
+	}
+
+	public FrameTimeHistogram frameTimes() {
+		return frameTimes;
+	}
+
+	/** CPU time the game spent drawing the world, smoothed over recent frames, in milliseconds. */
+	public double levelCpuMillis() {
+		return profiler.smoothedMillis(levelScope);
+	}
+
+	/** GPU time the game's world drawing took, smoothed over recent frames, in milliseconds. */
+	public double levelGpuMillis() {
+		return levelGpuMillis;
+	}
+
+	/** What the machine offers for hardware ray tracing, as found when the engine switched on. */
+	public java.util.List<String> tracingDevice() {
+		return tracingDevice;
+	}
+
+	/** Draws one pass of the terrain into the frame's current target. */
+	void drawTerrain(TerrainRenderer.Pass pass, TerrainRenderer.View view) {
+		profiler.begin(terrainDrawScope);
+		terrainRenderer.draw(pass, view);
+		profiler.end(terrainDrawScope);
+	}
+
+	public TerrainRenderer terrainRenderer() {
+		return terrainRenderer;
+	}
+
+	/** CPU time the render thread spends each frame drawing terrain, smoothed, in milliseconds. */
+	public double terrainDrawCpuMillis() {
+		return profiler.smoothedMillis(terrainDrawScope);
+	}
+
+	/** Whether the first burst of terrain meshing since the engine switched on has finished. */
+	public boolean terrainSettled() {
+		return terrainReported;
+	}
+
+	/** The terrain's meshes and the work that keeps them current. */
+	public TerrainStreamer terrain() {
+		return terrain;
+	}
+
+	/** CPU time the render thread spends each frame keeping terrain meshes current, smoothed, in milliseconds. */
+	public double terrainCpuMillis() {
+		return profiler.smoothedMillis(terrainScope);
+	}
+
+	/** Frames since the engine switched on. */
+	public long frames() {
+		return frames;
+	}
+
+	@Override
+	public void close() {
+		if (inLevel) {
+			inLevel = false;
+			levelTimer.end();
+		}
+		levelTimer.close();
+		terrainRenderer.close();
+		terrain.close();
+		device.close();
+	}
+}

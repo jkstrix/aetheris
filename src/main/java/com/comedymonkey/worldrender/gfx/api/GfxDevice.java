@@ -1,0 +1,96 @@
+package com.comedymonkey.worldrender.gfx.api;
+
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.OptionalLong;
+
+/**
+ * The graphics device, as the engine sees it. Nothing above this interface knows which graphics API is underneath.
+ * <p>
+ * Every method must be called on the render thread. Every resource it creates is charged to the memory budget the
+ * device was built with, and credited when the resource is closed.
+ */
+public interface GfxDevice extends AutoCloseable {
+	Capabilities capabilities();
+
+	GpuBuffer createBuffer(BufferDesc desc);
+
+	GpuTexture createTexture(TextureDesc desc);
+
+	/**
+	 * A texture that already exists and belongs to someone else (Minecraft's depth buffer, another mod's target), to
+	 * attach or sample. The device reads its size and format; it never changes or deletes it.
+	 *
+	 * @param nativeHandle the texture's identifier in the underlying graphics API
+	 */
+	GpuTexture importTexture(String label, long nativeHandle);
+
+	GpuFramebuffer createFramebuffer(FramebufferDesc desc);
+
+	/** @throws ShaderCompileException with the driver's log when a stage doesn't compile or the program doesn't link */
+	GpuProgram createProgram(ProgramDesc desc);
+
+	GpuTimer createTimer(String label);
+
+	/** A fence after everything submitted so far. */
+	GpuFence createFence();
+
+	/** Copies {@code data}'s remaining bytes into a {@link BufferUsage#DYNAMIC} buffer at {@code offset}. */
+	void writeBuffer(GpuBuffer buffer, long offset, ByteBuffer data);
+
+	/** Fills {@code into}'s remaining bytes from a buffer at {@code offset}. Waits for the GPU; not for use in a frame. */
+	void readBuffer(GpuBuffer buffer, long offset, ByteBuffer into);
+
+	void copyBuffer(GpuBuffer from, long fromOffset, GpuBuffer to, long toOffset, long sizeBytes);
+
+	/** Tells the GPU that this part of a persistently mapped buffer was written. */
+	void flushMapped(GpuBuffer buffer, long offset, long sizeBytes);
+
+	/**
+	 * Runs a compute program over {@code groupsX} by {@code groupsY} by {@code groupsZ} work groups with these storage
+	 * buffers bound, and makes its writes visible to what follows.
+	 */
+	void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, int groupsX, int groupsY, int groupsZ);
+
+	GpuVertexLayout createVertexLayout(VertexLayoutDesc desc);
+
+	GpuSampler createSampler(SamplerDesc desc);
+
+	/** Fills one colour texture of a framebuffer with a value. */
+	void clearColor(GpuFramebuffer target, int index, float red, float green, float blue, float alpha);
+
+	/**
+	 * Runs a fragment shader over every pixel of a target, with no depth test and no blending, and leaves every piece of
+	 * graphics state it touched as it found it. The program's vertex shader must be the engine's full-screen one.
+	 *
+	 * @param target   where to draw; null for whatever target the frame currently has bound
+	 * @param uniforms a buffer made visible to the shaders as uniform block 0, or null
+	 */
+	void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms);
+
+	/**
+	 * Draws indexed triangles, one draw per command in {@code commands}, and leaves every piece of graphics state it
+	 * touched as it found it.
+	 * <p>
+	 * Each command is five 32-bit values: index count, instance count, first index, base vertex, base instance. Indices
+	 * are 32-bit.
+	 *
+	 * @param target        where to draw; null for whatever target the frame currently has bound
+	 * @param uniforms      a buffer made visible to the shaders as uniform block 0, or null
+	 * @param commandOffset bytes into {@code commands} of the first command
+	 */
+	void drawIndexedIndirect(GpuFramebuffer target, GpuProgram program, GpuVertexLayout layout, GpuBuffer vertices, GpuBuffer indices, GpuBuffer commands,
+		long commandOffset, int commandCount, List<TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms, DrawState state);
+
+	/** Starts a named section in graphics debuggers; does nothing unless debug labels are on. */
+	void pushDebugGroup(String name);
+
+	void popDebugGroup();
+
+	/** Video memory the driver says is free right now, when it says. */
+	OptionalLong availableVideoMemoryBytes();
+
+	/** Releases the device's own objects. Resources created from it must be closed first. */
+	@Override
+	void close();
+}

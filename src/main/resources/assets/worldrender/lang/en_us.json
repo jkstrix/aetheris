@@ -1,0 +1,20 @@
+{
+  "key.categories.worldrender": "WorldRender",
+  "key.worldrender.toggle_engine": "Switch between WorldRender and vanilla rendering",
+  "key.worldrender.toggle_overlay": "Show or hide the WorldRender overlay",
+  "key.worldrender.next_layer": "Show the next G-buffer layer",
+  "worldrender.layer": "WorldRender is showing: %s",
+  "worldrender.configuration.title": "WorldRender",
+  "worldrender.configuration.enabled": "Use WorldRender",
+  "worldrender.configuration.enabled.tooltip": "Off renders the game exactly as vanilla does.",
+  "worldrender.configuration.showOverlay": "Show overlay",
+  "worldrender.configuration.showOverlay.tooltip": "Engine state, frame timings and memory use, in the top-left corner.",
+  "worldrender.configuration.vramBudgetMb": "Video memory budget (MB)",
+  "worldrender.configuration.vramBudgetMb.tooltip": "How much video memory WorldRender may use. 0 chooses half of the graphics card's memory.",
+  "worldrender.configuration.gpuDebug": "Label GPU objects",
+  "worldrender.configuration.gpuDebug.tooltip": "Names WorldRender's passes and objects for graphics debuggers. Costs a little time.",
+  "worldrender.toast.title": "WorldRender",
+  "worldrender.toast.on": "WorldRender is on",
+  "worldrender.toast.off": "Vanilla rendering",
+  "worldrender.toast.blocked": "WorldRender can't run: %s"
+}
