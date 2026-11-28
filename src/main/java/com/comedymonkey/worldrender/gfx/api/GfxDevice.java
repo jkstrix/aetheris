@@ -80,8 +80,17 @@ public interface GfxDevice extends AutoCloseable {
 		void close();
 	}
 
+	/**
+	 * Fills one mip level of an RGBA8 texture from memory: four bytes a pixel, red first, rows from the top, with no
+	 * padding between rows.
+	 */
+	void writeTexture(GpuTexture texture, int level, ByteBuffer pixels);
+
 	/** Fills one colour texture of a framebuffer with a value. */
 	void clearColor(GpuFramebuffer target, int index, float red, float green, float blue, float alpha);
+
+	/** Fills a framebuffer's depth texture with a value. */
+	void clearDepth(GpuFramebuffer target, float depth);
 
 	/**
 	 * Runs a fragment shader over every pixel of a target, with no depth test and no blending, and leaves every piece of

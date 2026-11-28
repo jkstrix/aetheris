@@ -12,8 +12,12 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.LayeredDraw;
 
 /**
- * The engine's overlay: its state, frame timings and memory use as text in the top-left corner. Hidden while the
- * game's own debug screen (F3) is open, which uses the same corner.
+ * The engine's overlay, as text in the top-left corner: a two-line summary, or the full report of state, timings and
+ * memory. Hidden while the game's own debug screen (F3) is open, which uses the same corner.
+ * <p>
+ * Text is expensive to draw in this game: the full report, a couple of thousand characters, costs about a millisecond
+ * every frame, which at high frame rates is more than the engine's rendering. So the summary is what the key shows
+ * first, and frame rates should be read from it, not from the full report.
  */
 public final class DebugOverlay implements LayeredDraw.Layer {
 	/** The text is rebuilt this often; the numbers are smoothed, and building text every frame would be waste. */
@@ -22,12 +26,47 @@ public final class DebugOverlay implements LayeredDraw.Layer {
 
 	private final EngineController controller;
 	private List<String> lines = List.of();
+	private int[] widths = new int[0];
 	private long refreshed;
+	/** Whether to show everything, or only the summary. Not remembered between runs: the summary is what to play with. */
+	private static boolean full;
+
+	/**
+	 * Steps the overlay through its three states: hidden, the summary, the full report.
+	 *
+	 * @return a word for the state it is now in
+	 */
+	static String cycle() {
+		if (!WorldRenderConfig.SHOW_OVERLAY.get()) {
+			WorldRenderConfig.SHOW_OVERLAY.set(true);
+			full = false;
+			return "summary";
+		}
+		if (!full) {
+			full = true;
+			return "full report";
+		}
+		full = false;
+		WorldRenderConfig.SHOW_OVERLAY.set(false);
+		return "hidden";
+	}
+
+	/** 0: hidden, 1: the summary, 2: the full report. */
+	static int mode() {
+		return !WorldRenderConfig.showOverlay() ? 0 : full ? 2 : 1;
+	}
+
+	static void setMode(int mode) {
+		WorldRenderConfig.SHOW_OVERLAY.set(mode != 0);
+		full = mode == 2;
+	}
 
 	public DebugOverlay(EngineController controller) {
 		this.controller = controller;
 	}
 
+	// the game marks its batching call as deprecated, but offers nothing else that batches in this version
+	@SuppressWarnings("deprecation")
 	@Override
 	public void render(GuiGraphics graphics, DeltaTracker delta) {
 		Minecraft mc = Minecraft.getInstance();
@@ -36,14 +75,35 @@ public final class DebugOverlay implements LayeredDraw.Layer {
 		long now = System.nanoTime();
 		if (now - refreshed > REFRESH_NANOS) {
 			refreshed = now;
-			lines = EngineReport.lines(controller, WorldRenderConfig.settings().enabled());
+			boolean enabled = WorldRenderConfig.settings().enabled();
+			if (full) {
+				lines = new java.util.ArrayList<>(EngineReport.lines(controller, enabled));
+				lines.add(WorldRenderClient.segments().line());
+				lines.add("(this full report costs about a millisecond a frame to draw)");
+			} else {
+				lines = EngineReport.brief(controller, enabled);
+			}
+			// measured when the text changes, not every frame
+			widths = new int[lines.size()];
+			for (int i = 0; i < widths.length; i++)
+				widths[i] = mc.font.width(lines.get(i));
 		}
 		Font font = mc.font;
-		int y = 2;
-		for (String line : lines) {
-			graphics.fill(1, y - 1, 3 + font.width(line), y + font.lineHeight - 1, BACKGROUND);
-			graphics.drawString(font, line, 2, y, TEXT, false);
-			y += font.lineHeight;
-		}
+		// Drawn as two batches, all the backgrounds and then all the text. Left to itself the game sends each rectangle
+		// and each line to the GPU separately, and a couple of dozen lines of that cost more than drawing the terrain.
+		graphics.drawManaged(() -> {
+			int y = 2;
+			for (int i = 0; i < lines.size(); i++) {
+				graphics.fill(1, y - 1, 3 + widths[i], y + font.lineHeight - 1, BACKGROUND);
+				y += font.lineHeight;
+			}
+		});
+		graphics.drawManaged(() -> {
+			int y = 2;
+			for (String line : lines) {
+				graphics.drawString(font, line, 2, y, TEXT, false);
+				y += font.lineHeight;
+			}
+		});
 	}
 }

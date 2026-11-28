@@ -8,17 +8,28 @@
 out vec2 vUv;
 out vec4 vColor;
 out float vOcclusion;
-flat out vec2 vNormal;
 out vec2 vLight;
+// the surface's own frame, the same at every corner of a quad: its normal, the direction its texture runs across,
+// and whether its texture runs down the surface the usual way round (1) or mirrored (-1)
+flat out vec3 vNormal;
+flat out vec3 vTangent;
+flat out float vHandedness;
 flat out uint vFlags;
+// the part of the atlas the quad shows: its least u and v, then its greatest
+flat out vec4 vUvBounds;
+// where the surface is, relative to the camera
+out vec3 vPosition;
 
 void main() {
-	gl_Position = uViewProjection * vec4(terrainPosition(), 1.0);
+	vPosition = terrainPosition();
+	gl_Position = uViewProjection * vec4(vPosition, 1.0);
+	vUvBounds = vec4(min(aUv, aOppositeUv), max(aUv, aOppositeUv));
 	vUv = aUv;
 	vColor = aColor;
 	vOcclusion = aOcclusion;
-	// every corner of a quad has the same normal, so it is passed on as stored
-	vNormal = aNormal;
+	vNormal = unpackNormal(aNormal);
+	vTangent = terrainTangent(vNormal);
+	vHandedness = (aFlags & FLAG_MIRRORED) != 0u ? -1.0 : 1.0;
 	// light is 0 to 240; the G-buffer stores it as that over 255
 	vLight = vec2(aLight) / 255.0;
 	vFlags = aFlags;

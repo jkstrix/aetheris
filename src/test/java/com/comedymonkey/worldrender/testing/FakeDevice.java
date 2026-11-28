@@ -224,7 +224,12 @@ public final class FakeDevice implements GfxDevice {
 
 	public final List<Draw> draws = new ArrayList<>();
 
-	public int fullscreenDraws, clears, computeDispatches, scopes;
+	public int fullscreenDraws, clears, computeDispatches, scopes, textureWrites;
+
+	@Override
+	public void writeTexture(GpuTexture texture, int level, ByteBuffer pixels) {
+		textureWrites++;
+	}
 
 	@Override
 	public StateScope preserveState() {
@@ -253,6 +258,11 @@ public final class FakeDevice implements GfxDevice {
 
 	@Override
 	public void clearColor(GpuFramebuffer target, int index, float red, float green, float blue, float alpha) {
+		clears++;
+	}
+
+	@Override
+	public void clearDepth(GpuFramebuffer target, float depth) {
 		clears++;
 	}
 

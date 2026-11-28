@@ -31,6 +31,12 @@ neoForge {
             programArguments.addAll('--quickPlaySingleplayer', (project.findProperty('world') ?: 'New World').toString())
             // -PdevShots saves a screenshot from the engine and one from vanilla, for comparing (DevScreenshots)
             if (project.hasProperty('devShots')) systemProperty 'worldrender.devScreenshots', 'true'
+            // -PdevTime=3000 sets the time of day before those screenshots, so the sun is where the comparison needs it
+            // -PdevShowcase builds a small wall of sample blocks on the surface and stands the player in front of it
+            if (project.hasProperty('devShowcase')) systemProperty 'worldrender.devShowcase', 'true'
+            // -PdevSettings opens the video settings in the world and saves a picture of the screen that appears
+            if (project.hasProperty('devSettings')) systemProperty 'worldrender.devSettings', 'true'
+            if (project.hasProperty('devTime')) systemProperty 'worldrender.devTime', project.property('devTime').toString()
         }
         configureEach {
             logLevel = org.slf4j.event.Level.INFO

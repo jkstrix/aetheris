@@ -34,6 +34,8 @@ import com.comedymonkey.worldrender.gfx.api.VertexLayoutDesc;
 import com.comedymonkey.worldrender.gfx.api.VertexLayoutDesc.Attribute;
 import com.comedymonkey.worldrender.gfx.api.VertexLayoutDesc.ComponentType;
 import com.comedymonkey.worldrender.gfx.api.VertexLayoutDesc.Conversion;
+import com.comedymonkey.worldrender.material.AtlasImage;
+import com.comedymonkey.worldrender.material.PbrAtlases;
 import com.comedymonkey.worldrender.memory.MemoryCategory;
 import com.comedymonkey.worldrender.mesh.TerrainVertex;
 import com.comedymonkey.worldrender.scene.SectionKey;
@@ -69,7 +71,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** Which G-buffer layer to show in place of the finished picture, for checking the layers by eye. */
 	public enum DebugLayer {
 		NONE("finished picture"), ALBEDO("base colour"), NORMAL("surface direction"), LIGHT("block light (red) and sky light (green)"),
-		OCCLUSION("ambient occlusion"), DISTANCE("distance from the camera");
+		OCCLUSION("ambient occlusion"), DISTANCE("distance from the camera"), ROUGHNESS("roughness (white is rough)"),
+		REFLECTANCE("reflectance (gold marks metals)"), EMISSION("light given off"), SUNLIGHT("how much of the sun's light arrives");
 
 		private final String description;
 
@@ -96,10 +99,13 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * @param lightmapHandle      the game's lightmap texture, likewise
 	 * @param fogCylinder         the game's "cylinder" fog shape; otherwise distance in every direction
 	 * @param sameShadeEverywhere the dimension lights every face alike (the Nether)
+	 * @param lightX              the direction towards the sun, or towards the moon when the sun is down
+	 * @param lightRed            that light's colour and strength, already dimmed for weather; zero where there is no sky
 	 */
 	public record View(Matrix4fc viewProjection, double cameraX, double cameraY, double cameraZ, int targetWidth, int targetHeight,
 		long depthHandle, long atlasHandle, long lightmapHandle, float fogRed, float fogGreen, float fogBlue, float fogAlpha, float fogStart,
-		float fogEnd, boolean fogCylinder, boolean sameShadeEverywhere) {}
+		float fogEnd, boolean fogCylinder, boolean sameShadeEverywhere, float lightX, float lightY, float lightZ, float lightRed,
+		float lightGreen, float lightBlue) {}
 
 	/** One section to draw this pass. */
 	private static final class Item {
@@ -107,14 +113,22 @@ public final class TerrainRenderer implements AutoCloseable {
 		float x, y, z, distanceSquared;
 	}
 
-	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 336;
+	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 448;
+	/** Lists of draw commands the culling shader fills for each mesh buffer: the two passes of the view, and the shadow map. */
+	private static final int LISTS = 3;
+	/** How far either side of the camera, along the sun's direction, the shadow map reaches for things that cast shadows. */
+	private static final float SHADOW_DEPTH = 256;
+	/** The size of the cells, in blocks, whose corners the shadow map's grid is laid out from. */
+	private static final double SHADOW_ANCHOR = 64;
+	/** How far the shadow map's grid is turned from the world's axes: 37 degrees, no simple fraction of a right angle. */
+	private static final float SHADOW_TURN_COS = (float) Math.cos(Math.toRadians(37)), SHADOW_TURN_SIN = (float) Math.sin(Math.toRadians(37));
 	private static final Comparator<Item> FARTHEST_FIRST = (a, b) -> Float.compare(b.distanceSquared, a.distanceSquared);
 
 	private final GfxDevice device;
 	private final TerrainStreamer terrain;
-	private final GpuProgram forwardProgram, gbufferProgram, resolveProgram, cullProgram, pyramidProgram;
+	private final GpuProgram forwardProgram, gbufferProgram, resolveProgram, cullProgram, pyramidProgram, shadowProgram;
 	private final GpuVertexLayout layout;
-	private final GpuSampler atlasSampler, lightmapSampler, layerSampler;
+	private final GpuSampler atlasSampler, lightmapSampler, layerSampler, shadowSampler;
 	private final GpuBuffer uniforms;
 	private GpuBuffer commands, draws, indices;
 	private int capacity, indexedQuads;
@@ -128,7 +142,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuBuffer tableBuffer, visibility, counts, culledCommands, countsReadback;
 	/** How many slots and how many mesh buffers the culling buffers were made for. */
 	private int slotCapacity, blockCapacity;
-	private final ByteBuffer countBytes = direct(2 * MAX_BLOCKS * Integer.BYTES);
+	private final ByteBuffer countBytes = direct(LISTS * MAX_BLOCKS * Integer.BYTES);
 	private GpuTexture pyramid;
 	private int pyramidLevels;
 	private com.comedymonkey.worldrender.gfx.api.GpuFence readbackFence;
@@ -143,13 +157,34 @@ public final class TerrainRenderer implements AutoCloseable {
 	private int gbufferWidth, gbufferHeight;
 	private long gbufferDepthHandle = -1;
 
+	// the block atlas's normal and specular maps: remade when the game rebuilds its atlas
+	private GpuTexture normalAtlas, specularAtlas;
+	private long pbrVersion = -1;
+	private int pbrNormals, pbrSpeculars, pbrTextures;
+
 	private GpuTexture atlas, lightmap;
 	private long atlasHandle = -1, lightmapHandle = -1;
 
-	private static final int CLEAR = 0, CULL_FIRST = 1, DRAW_FIRST = 2, PYRAMID = 3, CULL_SECOND = 4, DRAW_SECOND = 5, RESOLVE = 6, BLENDED = 7;
+	private static final int CLEAR = 0, CULL_FIRST = 1, DRAW_FIRST = 2, PYRAMID = 3, CULL_SECOND = 4, DRAW_SECOND = 5, RESOLVE = 6, BLENDED = 7,
+		SHADOW = 8;
+
+	// the shadow map: the terrain's depth as the sun sees it, around the camera. Made when shadows are first wanted
+	private GpuTexture shadowMap;
+	private GpuFramebuffer shadowTarget;
+	private boolean shadowsWanted = true;
+	private int shadowSize = 4096;
+	private float shadowDistance = 96;
+	/** From camera-relative world position to the shadow map; and whether this frame has a shadow map at all. */
+	private final Matrix4f shadowMatrix = new Matrix4f();
+	private boolean shadowActive;
 	private final StageTimings timings;
 
 	private DebugLayer debugLayer = DebugLayer.NONE;
+	/** Whether solid terrain is lit by the engine (sun, materials, parallax) or shaded exactly as the game shades it. */
+	private boolean engineLighting = true;
+	/** How deep textures' relief is drawn, 1 for the standard quarter of a block and 0 for none; and whether it shades itself. */
+	private float reliefDepth = 1;
+	private boolean reliefShadows = true;
 	private final List<Item> items = new ArrayList<>(), pool = new ArrayList<>();
 	private final FrustumIntersection frustum = new FrustumIntersection();
 	private int sectionsDrawn, drawCalls;
@@ -169,6 +204,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("cull/sections.comp", shaders, Map.of()).source()));
 		this.pyramidProgram = device.createProgram(ProgramDesc.compute("cull/pyramid",
 			GlslPreprocessor.process("cull/pyramid.comp", shaders, Map.of()).source()));
+		this.shadowProgram = device.createProgram(ProgramDesc.graphics("terrain/shadow",
+			GlslPreprocessor.process("terrain/shadow.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
+			GlslPreprocessor.process("terrain/shadow.frag", shaders, Map.of()).source()));
 		terrain.setOpaqueListener(new TerrainStreamer.OpaqueListener() {
 			@Override
 			public void stored(long section, GeometryArena.Range range, int vertices) {
@@ -190,12 +228,15 @@ public final class TerrainRenderer implements AutoCloseable {
 			new Attribute(4, 2, ComponentType.U8, Conversion.INTEGER, 16),
 			new Attribute(5, 1, ComponentType.U8, Conversion.NORMALIZED, 18),
 			new Attribute(6, 1, ComponentType.U8, Conversion.INTEGER, 19),
-			new Attribute(7, 2, ComponentType.I8, Conversion.NORMALIZED, 20))));
+			new Attribute(7, 2, ComponentType.I8, Conversion.NORMALIZED, 20),
+			new Attribute(8, 1, ComponentType.U8, Conversion.NORMALIZED, 22),
+			new Attribute(9, 2, ComponentType.U16, Conversion.NORMALIZED, 24))));
 		this.atlasSampler = device.createSampler(new SamplerDesc("terrain atlas", false, SamplerDesc.Mips.NEAREST_BLENDED));
 		this.lightmapSampler = device.createSampler(new SamplerDesc("lightmap", true, SamplerDesc.Mips.NONE));
 		this.layerSampler = device.createSampler(new SamplerDesc("g-buffer layer", false, SamplerDesc.Mips.NONE));
+		this.shadowSampler = device.createSampler(new SamplerDesc("shadow map", true, SamplerDesc.Mips.NONE, true));
 		this.uniforms = device.createBuffer(new BufferDesc("terrain/frame uniforms", UNIFORM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended");
+		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow");
 		reserve(4096);
 		reserveIndices(16384);
 	}
@@ -228,11 +269,142 @@ public final class TerrainRenderer implements AutoCloseable {
 		debugLayer = layer;
 	}
 
+	public boolean engineLighting() {
+		return engineLighting;
+	}
+
+	public void setEngineLighting(boolean on) {
+		engineLighting = on;
+	}
+
+	public void setRelief(float depth, boolean shadows) {
+		reliefDepth = depth;
+		reliefShadows = shadows;
+	}
+
+	/**
+	 * @param on       whether blocks cast shadows (they do only while the engine's lighting is on and there is a sun or moon)
+	 * @param distance how far from the camera shadows reach, in blocks
+	 * @param size     the shadow map's width and height in texels
+	 */
+	public void setShadows(boolean on, float distance, int size) {
+		shadowsWanted = on;
+		shadowDistance = distance;
+		if (size != shadowSize) {
+			shadowSize = size;
+			closeShadowMap();
+		}
+	}
+
+	private void closeShadowMap() {
+		if (shadowMap == null)
+			return;
+		shadowTarget.close();
+		shadowMap.close();
+		shadowMap = null;
+	}
+
+	/**
+	 * Works out how the sun sees the world this frame: looking along its light at a square of ground centred on the
+	 * camera. The square moves in whole texels of the shadow map, so shadows do not shimmer as the camera moves.
+	 */
+	private void updateShadow(View view) {
+		float lx = view.lightX(), ly = view.lightY(), lz = view.lightZ();
+		// across the map: square to the light and to the world's north-south line, which the sun never lies along
+		float length = (float) Math.sqrt(lx * lx + ly * ly);
+		shadowActive = shadowsWanted && engineLighting && length > 1.0e-4f && view.lightRed() + view.lightGreen() + view.lightBlue() > 0;
+		if (!shadowActive)
+			return;
+		float ax = -ly / length, ay = lx / length, az = 0;
+		// up the map: square to both
+		float bx = ly * az - lz * ay, by = lz * ax - lx * az, bz = lx * ay - ly * ax;
+		// Then both are turned about the light's direction. Left as they were, the map's rows and columns run along the
+		// world's own axes as the sun sees them, so the shadow of a block's edge lies exactly along a row of texels, and as
+		// the sun moves the whole edge jumps from one row to the next at once. Turned, the edge crosses the rows at a
+		// slant, the steps are spread along it, and the filter that softens the edge hides them.
+		float rx = ax * SHADOW_TURN_COS + bx * SHADOW_TURN_SIN, ry = ay * SHADOW_TURN_COS + by * SHADOW_TURN_SIN, rz = az * SHADOW_TURN_COS + bz * SHADOW_TURN_SIN;
+		float ux = bx * SHADOW_TURN_COS - ax * SHADOW_TURN_SIN, uy = by * SHADOW_TURN_COS - ay * SHADOW_TURN_SIN, uz = bz * SHADOW_TURN_COS - az * SHADOW_TURN_SIN;
+		double texel = 2.0 * shadowDistance / shadowSize;
+		// The map's grid of texels is laid out from a fixed point near the camera, not from the world's origin. As the sun
+		// moves the grid turns about that point, and anything far from it sees the grid slide past: laid out from the
+		// origin, a thousand blocks away, it slid a hundred texels a second and every shadow's edge shook. The point
+		// changes only when the camera crosses into another 64-block cell, where the grid shifts once.
+		double anchorX = Math.floor(view.cameraX() / SHADOW_ANCHOR) * SHADOW_ANCHOR, anchorY = Math.floor(view.cameraY() / SHADOW_ANCHOR) * SHADOW_ANCHOR,
+			anchorZ = Math.floor(view.cameraZ() / SHADOW_ANCHOR) * SHADOW_ANCHOR;
+		double fromX = view.cameraX() - anchorX, fromY = view.cameraY() - anchorY, fromZ = view.cameraZ() - anchorZ;
+		double across = fromX * rx + fromY * ry + fromZ * rz;
+		double up = fromX * ux + fromY * uy + fromZ * uz;
+		float shiftX = (float) (across - Math.floor(across / texel) * texel), shiftY = (float) (up - Math.floor(up / texel) * texel);
+		float r = shadowDistance;
+		// depth grows away from the sun
+		shadowMatrix.set(rx / r, ux / r, -lx / SHADOW_DEPTH, 0, ry / r, uy / r, -ly / SHADOW_DEPTH, 0, rz / r, uz / r, -lz / SHADOW_DEPTH, 0,
+			shiftX / r, shiftY / r, 0, 1);
+	}
+
+	/** Draws the terrain's depth as the sun sees it. The culling shader chooses the sections, by the map's own bounds. */
+	private void drawShadowMap(View view, List<BufferBinding> cullBuffers, List<TextureBinding> pyramidTexture, List<TextureBinding> atlasTexture,
+		int groups) {
+		if (shadowMap == null) {
+			shadowMap = device.createTexture(TextureDesc.of("shadow map", shadowSize, shadowSize, TextureFormat.DEPTH32F, MemoryCategory.FRAME));
+			shadowTarget = device.createFramebuffer(new FramebufferDesc("shadow map", List.of(), shadowMap));
+			if (!shadowTarget.isComplete())
+				throw new IllegalStateException("the shadow map could not be built: " + shadowTarget.status());
+		}
+		device.pushDebugGroup("shadow map");
+		timings.begin(SHADOW);
+		writeUniforms(view, 2);
+		device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
+		device.clearDepth(shadowTarget, 1);
+		drawCulled(2, shadowTarget, shadowProgram, atlasTexture);
+		timings.end(SHADOW);
+		device.popDebugGroup();
+	}
+
+	/**
+	 * Takes the block atlas's normal and specular maps, if they are newer than the ones in use. Called each frame; does
+	 * nothing unless the game has rebuilt its atlas.
+	 */
+	public void setPbrAtlases(PbrAtlases atlases) {
+		if (atlases.version() == pbrVersion)
+			return;
+		pbrVersion = atlases.version();
+		pbrTextures = atlases.textures();
+		pbrNormals = atlases.normals();
+		pbrSpeculars = atlases.speculars();
+		closePbrAtlases();
+		normalAtlas = upload("normal atlas", atlases.normal());
+		specularAtlas = upload("specular atlas", atlases.specular());
+	}
+
+	private GpuTexture upload(String name, AtlasImage image) {
+		GpuTexture texture = device.createTexture(new TextureDesc(name, image.width(), image.height(), TextureFormat.RGBA8, image.levelCount(),
+			MemoryCategory.TEXTURE));
+		for (int level = 0; level < image.levelCount(); level++)
+			device.writeTexture(texture, level, image.level(level));
+		return texture;
+	}
+
+	private void closePbrAtlases() {
+		if (normalAtlas != null) {
+			normalAtlas.close();
+			specularAtlas.close();
+			normalAtlas = null;
+		}
+	}
+
+	/** How many of the atlas's textures have a normal map and a specular map, as "n normal, s specular of t". */
+	public String pbrCoverage() {
+		return pbrNormals + " normal and " + pbrSpeculars + " specular maps for " + pbrTextures + " textures";
+	}
+
 	/** Draws one pass of every section in view. */
 	public void draw(Pass pass, View view) {
+		if (normalAtlas == null)
+			setPbrAtlases(PbrAtlases.none());
 		// one save and restore of graphics state for the whole pass, not one for each of its many calls
 		GfxDevice.StateScope scope = device.preserveState();
 		try {
+			updateShadow(view);
 			writeUniforms(view, 0);
 			if (pass == Pass.OPAQUE)
 				drawOpaque(view);
@@ -255,13 +427,14 @@ public final class TerrainRenderer implements AutoCloseable {
 			ensureCullBuffers();
 			readCounts();
 			countBytes.clear();
-			for (int i = 0; i < 2 * blockCapacity * Integer.BYTES; i++)
+			for (int i = 0; i < LISTS * blockCapacity * Integer.BYTES; i++)
 				countBytes.put(i, (byte) 0);
-			device.writeBuffer(counts, 0, countBytes.slice(0, 2 * blockCapacity * Integer.BYTES));
+			device.writeBuffer(counts, 0, countBytes.slice(0, LISTS * blockCapacity * Integer.BYTES));
 			List<BufferBinding> cullBuffers = List.of(new BufferBinding(2, tableBuffer), new BufferBinding(3, visibility),
 				new BufferBinding(4, counts), new BufferBinding(5, culledCommands));
 			List<TextureBinding> pyramidTexture = List.of(new TextureBinding(0, pyramid, layerSampler));
-			List<TextureBinding> atlasTexture = List.of(new TextureBinding(0, texture(view.atlasHandle(), true), atlasSampler));
+			List<TextureBinding> atlasTexture = List.of(new TextureBinding(0, texture(view.atlasHandle(), true), atlasSampler),
+				new TextureBinding(1, normalAtlas, atlasSampler), new TextureBinding(2, specularAtlas, atlasSampler));
 			int groups = (table.slotCount() + 63) / 64;
 
 			// what was visible last frame
@@ -271,7 +444,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
 			timings.end(CULL_FIRST);
 			timings.begin(DRAW_FIRST);
-			drawCulled(0, atlasTexture);
+			drawCulled(0, gbuffer, gbufferProgram, atlasTexture);
 			timings.end(DRAW_FIRST);
 			device.popDebugGroup();
 
@@ -296,31 +469,40 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
 			timings.end(CULL_SECOND);
 			timings.begin(DRAW_SECOND);
-			drawCulled(1, atlasTexture);
+			drawCulled(1, gbuffer, gbufferProgram, atlasTexture);
 			timings.end(DRAW_SECOND);
 			device.popDebugGroup();
 			requestCounts();
+			if (shadowActive)
+				drawShadowMap(view, cullBuffers, pyramidTexture, atlasTexture, groups);
+			writeUniforms(view, 0);
+		} else {
+			// nothing was drawn into a shadow map this frame, so none may be read
+			shadowActive = false;
 			writeUniforms(view, 0);
 		}
 
 		device.pushDebugGroup("terrain resolve");
 		timings.begin(RESOLVE);
-		device.drawFullscreen(resolveProgram, null, List.of(new TextureBinding(0, albedo, layerSampler), new TextureBinding(1, normal, layerSampler),
+		List<TextureBinding> layers = new ArrayList<>(List.of(new TextureBinding(0, albedo, layerSampler), new TextureBinding(1, normal, layerSampler),
 			new TextureBinding(2, material, layerSampler), new TextureBinding(3, light, layerSampler), new TextureBinding(4, depthCopy, layerSampler),
-			new TextureBinding(5, texture(view.lightmapHandle(), false), lightmapSampler)), uniforms);
+			new TextureBinding(5, texture(view.lightmapHandle(), false), lightmapSampler)));
+		if (shadowActive)
+			layers.add(new TextureBinding(6, shadowMap, shadowSampler));
+		device.drawFullscreen(resolveProgram, null, layers, uniforms);
 		timings.end(RESOLVE);
 		device.popDebugGroup();
 	}
 
 	/** Draws what one culling pass chose: one call per mesh buffer, each reading how many commands it has from the GPU. */
-	private void drawCulled(int pass, List<TextureBinding> textures) {
+	private void drawCulled(int pass, GpuFramebuffer target, GpuProgram program, List<TextureBinding> textures) {
 		List<BufferBinding> storage = List.of(new BufferBinding(2, tableBuffer));
 		for (int block = 0; block < table.blockCount(); block++) {
 			int sections = table.sectionsInBlock(block);
 			if (sections == 0)
 				continue;
 			long list = (long) pass * blockCapacity + block;
-			device.drawIndexedIndirectCount(gbuffer, gbufferProgram, layout, terrain.meshBuffer(block), indices, culledCommands,
+			device.drawIndexedIndirectCount(target, program, layout, terrain.meshBuffer(block), indices, culledCommands,
 				list * slotCapacity * COMMAND_BYTES, counts, list * Integer.BYTES, Math.min(sections, slotCapacity), textures, storage, uniforms,
 				DrawState.OPAQUE);
 			callsThisFrame++;
@@ -343,9 +525,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			visibility = device.createBuffer(new BufferDesc("terrain/section visibility", (long) slotCapacity * Integer.BYTES, BufferUsage.DYNAMIC,
 				MemoryCategory.MESH));
 			device.writeBuffer(visibility, 0, direct(slotCapacity * Integer.BYTES));
-			counts = device.createBuffer(new BufferDesc("terrain/command counts", 2L * blockCapacity * Integer.BYTES, BufferUsage.DYNAMIC,
+			counts = device.createBuffer(new BufferDesc("terrain/command counts", (long) LISTS * blockCapacity * Integer.BYTES, BufferUsage.DYNAMIC,
 				MemoryCategory.FRAME));
-			culledCommands = device.createBuffer(new BufferDesc("terrain/culled commands", 2L * blockCapacity * slotCapacity * COMMAND_BYTES,
+			culledCommands = device.createBuffer(new BufferDesc("terrain/culled commands", (long) LISTS * blockCapacity * slotCapacity * COMMAND_BYTES,
 				BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
 			countsReadback = device.createBuffer(new BufferDesc("terrain/command counts read-back", 2L * blockCapacity * Integer.BYTES,
 				BufferUsage.CPU_READ_PERSISTENT, MemoryCategory.FRAME));
@@ -457,19 +639,24 @@ public final class TerrainRenderer implements AutoCloseable {
 		uniformBytes.putFloat(128, view.fogRed()).putFloat(132, view.fogGreen()).putFloat(136, view.fogBlue()).putFloat(140, view.fogAlpha());
 		uniformBytes.putFloat(144, view.fogStart()).putFloat(148, view.fogEnd()).putFloat(152, view.fogCylinder() ? 1 : 0)
 			.putFloat(156, view.sameShadeEverywhere() ? 1 : 0);
-		uniformBytes.putFloat(160, debugLayer.ordinal()).putFloat(164, 0).putFloat(168, 0).putFloat(172, 0);
+		uniformBytes.putFloat(160, debugLayer.ordinal()).putFloat(164, engineLighting ? 1 : 0).putFloat(168, reliefDepth).putFloat(172, reliefShadows ? 1 : 0);
+		uniformBytes.putFloat(336, view.lightX()).putFloat(340, view.lightY()).putFloat(344, view.lightZ()).putFloat(348, 0);
+		uniformBytes.putFloat(352, view.lightRed()).putFloat(356, view.lightGreen()).putFloat(360, view.lightBlue()).putFloat(364, 0);
 		double blockX = Math.floor(view.cameraX()), blockY = Math.floor(view.cameraY()), blockZ = Math.floor(view.cameraZ());
 		uniformBytes.putInt(176, (int) blockX).putInt(180, (int) blockY).putInt(184, (int) blockZ).putInt(188, 0);
 		uniformBytes.putFloat(192, (float) (view.cameraX() - blockX)).putFloat(196, (float) (view.cameraY() - blockY))
 			.putFloat(200, (float) (view.cameraZ() - blockZ)).putFloat(204, 0);
 		for (int plane = 0; plane < 6; plane++) {
-			view.viewProjection().frustumPlane(plane, planeScratch);
+			// the shadow map's culling pass keeps what is inside the map's own bounds
+			(pass == 2 ? shadowMatrix : view.viewProjection()).frustumPlane(plane, planeScratch);
 			uniformBytes.putFloat(208 + plane * 16, planeScratch.x).putFloat(212 + plane * 16, planeScratch.y)
 				.putFloat(216 + plane * 16, planeScratch.z).putFloat(220 + plane * 16, planeScratch.w);
 		}
 		uniformBytes.putInt(304, table.slotCount()).putInt(308, blockCapacity).putInt(312, slotCapacity).putInt(316, pass);
 		uniformBytes.putFloat(320, pyramid == null ? 1 : pyramid.width()).putFloat(324, pyramid == null ? 1 : pyramid.height())
 			.putFloat(328, pyramidLevels).putFloat(332, 0);
+		shadowMatrix.get(368, uniformBytes);
+		uniformBytes.putFloat(432, shadowSize).putFloat(436, shadowDistance).putFloat(440, shadowActive ? 1 : 0).putFloat(444, 0);
 		device.writeBuffer(uniforms, 0, uniformBytes.slice(0, UNIFORM_BYTES));
 	}
 
@@ -498,6 +685,14 @@ public final class TerrainRenderer implements AutoCloseable {
 		pyramid = device.createTexture(new TextureDesc("depth pyramid", width, height, TextureFormat.R32F, pyramidLevels, MemoryCategory.FRAME));
 		if (!gbuffer.isComplete())
 			throw new IllegalStateException("the G-buffer could not be built on the game's depth buffer: " + gbuffer.status());
+	}
+
+	/**
+	 * The game has remade its frame's textures. They may have the size and even the identifiers of the old ones, so
+	 * {@link #ensureGbuffer} cannot tell by comparing: it is told to start again.
+	 */
+	public void targetRemade() {
+		gbufferDepthHandle = -1;
 	}
 
 	private GpuTexture layer(String name, TextureFormat format) {
@@ -636,8 +831,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	public void close() {
 		terrain.setOpaqueListener(null);
 		timings.close();
+		closePbrAtlases();
 		closeGbuffer();
+		closeShadowMap();
 		closeCullBuffers();
+		shadowProgram.close();
 		cullProgram.close();
 		pyramidProgram.close();
 		forwardProgram.close();
@@ -647,6 +845,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		atlasSampler.close();
 		lightmapSampler.close();
 		layerSampler.close();
+		shadowSampler.close();
 		uniforms.close();
 		commands.close();
 		draws.close();

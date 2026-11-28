@@ -1,0 +1,32 @@
+package com.comedymonkey.worldrender.material;
+
+/**
+ * The two images that carry the block atlas's physically based properties, in the LabPBR 1.3 layout that resource packs
+ * use (docs/architecture/04-material-system.md, section 5):
+ * <ul>
+ * <li><b>normal</b>: red and green are the surface normal across and down the texture, centred on 128; blue is ambient
+ * occlusion (255 for none); alpha is height (255 for the surface).</li>
+ * <li><b>specular</b>: red is smoothness; green is how reflective the surface is head-on, with 230 and above naming a
+ * metal; blue is porosity up to 64 and subsurface scattering above; alpha is light given off, with 255 meaning none.</li>
+ * </ul>
+ *
+ * @param version   goes up each time the game rebuilds its atlas, so the engine knows to take the images again
+ * @param normals   how many of the atlas's textures have a normal map
+ * @param speculars how many have a specular map
+ */
+public record PbrAtlases(AtlasImage normal, AtlasImage specular, long version, int textures, int normals, int speculars) {
+	/** Flat, unoccluded, at the surface. */
+	public static final int DEFAULT_NORMAL = pixel(128, 128, 255, 255);
+	/** Fully rough, 4% reflective (as most non-metals are), not porous, giving off no light. */
+	public static final int DEFAULT_SPECULAR = pixel(0, 10, 0, 255);
+
+	/** Four bytes as one pixel, red lowest. */
+	public static int pixel(int red, int green, int blue, int alpha) {
+		return red | green << 8 | blue << 16 | alpha << 24;
+	}
+
+	/** Images for when the game has no atlas yet: one pixel each of "nothing special". */
+	public static PbrAtlases none() {
+		return new PbrAtlases(new AtlasImage(1, 1, 1, DEFAULT_NORMAL), new AtlasImage(1, 1, 1, DEFAULT_SPECULAR), 0, 0, 0, 0);
+	}
+}

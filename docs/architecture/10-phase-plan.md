@@ -63,6 +63,19 @@ Design points to settle before building (none decided yet):
 - Underwater behaviour (vanilla torches don't burn underwater) and which items count as lights, which should be data-driven.
 - Interaction with Dailies recordings, which replay packets: game light changes would be in the recording; seen light would be recomputed at playback.
 
+### WorldRender's own video settings screen (requirement added 2026-11-28)
+
+The project owner wants a replacement for the game's video settings screen, holding the engine's settings: ray tracing, DLSS and other upscaling, and the rest.
+
+- The Video Settings button always opens WorldRender's screen, whether the engine is on or off, because the engine's on/off switch is on it. The game's own screen is one button away from it.
+- The screen keeps the vanilla settings that still mean something under the engine (resolution, fullscreen, VSync, frame limit, render distance, GUI scale, brightness and others) and leaves out graphics mode and chunk-update priority, which are reached through the game's own screen.
+- Engine settings are grouped: engine, lighting, materials, ray tracing and upscaling, system. A feature that is not built yet is listed greyed out as "Not built yet", so the screen shows where it will be; it stores nothing.
+- First version built 2026-11-28 (`integration.WorldRenderVideoScreen`, swapped in on `ScreenEvent.Opening`): engine on/off, overlay, terrain lighting, texture relief with its depth and shadows, video memory, GPU labels. R-S.1's first half is resolved by it; the DLSS half stays open.
+- Every setting is stored in `worldrender-client.toml` and takes effect without a restart where the engine allows.
+- Scheduled directly after phase 3 step 1 (sun and parallax), starting with the settings that already exist: engine on/off, engine lighting, parallax, overlay, VRAM budget.
+
+Research needed before building (R-S.1): how the game opens its video settings and which NeoForge event lets a mod replace a screen as it opens, read from the sources, not assumed; and what DLSS needs (it depends on the Vulkan track, and NVIDIA's licence terms for redistribution must be read before anything is shipped).
+
 ### Phase 1 milestones
 
 Phase 1 is large, so it is delivered in three milestones, each runnable.

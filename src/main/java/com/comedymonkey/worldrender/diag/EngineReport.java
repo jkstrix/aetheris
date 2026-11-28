@@ -21,6 +21,31 @@ import com.comedymonkey.worldrender.terrain.TerrainStreamer;
 public final class EngineReport {
 	private EngineReport() {}
 
+	/**
+	 * The few figures worth watching while playing: who is rendering, the frame time, and what the engine's terrain pass
+	 * costs. Short on purpose: drawing text costs time every frame, and the full report costs about a millisecond.
+	 *
+	 * @param enabled whether the player has the engine switched on
+	 */
+	public static List<String> brief(EngineController controller, boolean enabled) {
+		Engine engine = controller.engine();
+		if (engine == null)
+			return lines(controller, enabled);
+		List<String> lines = new ArrayList<>();
+		FrameTimeHistogram frames = engine.frameTimes();
+		lines.add(String.format(Locale.ROOT, "WorldRender: %.2f ms (%.0f fps), 99th %.2f ms", frames.percentileMillis(0.5), frames.medianFps(),
+			frames.percentileMillis(0.99)));
+		var renderer = engine.terrainRenderer();
+		double cpu = 0, gpu = 0;
+		for (int stage = 0; stage < 8; stage++) {
+			cpu += renderer.timings().cpuMillis(stage);
+			gpu += renderer.timings().gpuMillis(stage);
+		}
+		lines.add(String.format(Locale.ROOT, "terrain: %d of %d solid sections, %d blended; %.2f ms CPU, %.2f ms GPU",
+			renderer.solidDrawnFirstPass() + renderer.solidDrawnSecondPass(), renderer.solidSections(), renderer.sectionsDrawn(), cpu, gpu));
+		return lines;
+	}
+
 	/** @param enabled whether the player has the engine switched on */
 	public static List<String> lines(EngineController controller, boolean enabled) {
 		List<String> lines = new ArrayList<>();
@@ -58,6 +83,7 @@ public final class EngineReport {
 		lines.add(String.format(Locale.ROOT, "  %d blended sections, %d draw calls, %.2f ms CPU, %,d transparency re-sorts", renderer.sectionsDrawn(),
 			renderer.drawCalls(), engine.terrainDrawCpuMillis(), engine.terrain().translucentResorts()));
 
+		lines.add("materials: " + renderer.pbrCoverage());
 		for (String line : renderer.timings().lines())
 			lines.add("  " + line);
 		if (engine.terrainRenderer().debugLayer() != com.comedymonkey.worldrender.terrain.TerrainRenderer.DebugLayer.NONE)

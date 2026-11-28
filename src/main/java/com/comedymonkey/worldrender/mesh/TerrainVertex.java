@@ -3,8 +3,8 @@ package com.comedymonkey.worldrender.mesh;
 import java.nio.ByteBuffer;
 
 /**
- * The engine's terrain vertex: 24 bytes, against the 32 of Minecraft's block format, and carrying what Minecraft's
- * does not (a material, a tangent, ambient occlusion kept apart from colour).
+ * The engine's terrain vertex: 28 bytes, against the 32 of Minecraft's block format, and carrying what Minecraft's
+ * does not (a material, a tangent, ambient occlusion kept apart from colour, the extent of its quad's texture).
  *
  * <pre>
  *  0  u16 x, y, z     position in the section, fixed point over -2 to 18 blocks (models may reach outside their block)
@@ -17,12 +17,14 @@ import java.nio.ByteBuffer;
  * 20  i8  nx, ny      normal, octahedral
  * 22  u8  tangent     angle of the tangent around the normal, 256 steps to the turn
  * 23  u8  reserved    zero
+ * 24  u16 u, v        the atlas coordinates of the quad's opposite corner: with this vertex's own they bound the part
+ *                     of the texture the quad shows, which parallax mapping must stay inside
  * </pre>
  *
  * The shaders' decoding of this lives in {@code lib/packing.glsl}; the two must be changed together.
  */
 public final class TerrainVertex {
-	public static final int BYTES = 24;
+	public static final int BYTES = 28;
 
 	/** Position range: models may extend this far outside the section. */
 	public static final float POSITION_MIN = -2.0f, POSITION_MAX = 18.0f;
@@ -63,6 +65,15 @@ public final class TerrainVertex {
 		out.put(at + 21, (byte) (normal >> 8));
 		out.put(at + 22, (byte) tangent);
 		out.put(at + 23, (byte) 0);
+		// the opposite corner is written when the quad is complete (QuadWriter)
+		out.putShort(at + 24, packUnit(u));
+		out.putShort(at + 26, packUnit(v));
+	}
+
+	/** Sets the atlas coordinates of the quad's opposite corner in the vertex at {@code at}. */
+	public static void putOppositeUv(ByteBuffer out, int at, float u, float v) {
+		out.putShort(at + 24, packUnit(u));
+		out.putShort(at + 26, packUnit(v));
 	}
 
 	public static short packPosition(float blocks) {

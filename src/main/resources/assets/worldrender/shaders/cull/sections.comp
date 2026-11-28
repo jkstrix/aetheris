@@ -95,11 +95,17 @@ void main() {
 	vec3 origin = sectionOrigin(section);
 	vec3 low = origin - 2.0, high = origin + 18.0;
 	if (outsideView(low, high)) {
+		// (only the view's own second pass records what it saw)
 		if (pass == 1u)
 			visibleBefore[slot] = 0u;
 		return;
 	}
 
+	// the shadow map takes everything within its bounds: uFrustum then holds those bounds, not the view's
+	if (pass == 2u) {
+		draw(slot, section, 2u);
+		return;
+	}
 	if (pass == 0u) {
 		if (visibleBefore[slot] != 0u)
 			draw(slot, section, 0u);

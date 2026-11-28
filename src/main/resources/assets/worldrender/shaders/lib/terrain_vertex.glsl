@@ -8,6 +8,10 @@ layout(location = 4) in uvec2 aLight;
 layout(location = 5) in float aOcclusion;
 layout(location = 6) in uint aFlags;
 layout(location = 7) in vec2 aNormal;
+// the angle of the tangent around the normal, 0 to 1 for a whole turn
+layout(location = 8) in float aTangent;
+// the atlas coordinates of the quad's diagonally opposite corner
+layout(location = 9) in vec2 aOppositeUv;
 
 #ifdef SECTION_TABLE
 // Draws issued by the culling shader carry the section's slot in the section table.
@@ -29,6 +33,17 @@ vec3 drawOrigin() {
 	return draws[gl_BaseInstance].origin.xyz;
 }
 #endif
+
+// The direction along the surface in which the texture runs across, from the angle the vertex stores
+// (TerrainVertex.unpackTangent; the two reference directions are those of TerrainVertex.tangentFrame).
+vec3 terrainTangent(vec3 normal) {
+	vec3 a = abs(normal.y) > 0.999 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+	vec3 first = normalize(cross(a, normal));
+	vec3 second = cross(normal, first);
+	// the byte holds 256ths of a turn, and arrives as itself over 255
+	float angle = aTangent * (255.0 / 256.0) * 6.28318530718;
+	return first * cos(angle) + second * sin(angle);
+}
 
 // The vertex's position relative to the camera. 16 bits span -2 to 18 blocks within the section.
 vec3 terrainPosition() {

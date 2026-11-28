@@ -6,6 +6,8 @@ import org.lwjgl.glfw.GLFW;
 import com.comedymonkey.worldrender.core.ActivationBlocker;
 import com.comedymonkey.worldrender.core.Engine;
 import com.comedymonkey.worldrender.core.EngineController;
+import com.comedymonkey.worldrender.diag.FrameSegments;
+import com.comedymonkey.worldrender.integration.material.McPbrAtlases;
 import com.comedymonkey.worldrender.scene.SectionKey;
 import com.comedymonkey.worldrender.terrain.TerrainRenderer;
 import com.comedymonkey.worldrender.terrain.TerrainStreamer;
@@ -46,10 +48,18 @@ public final class WorldRenderClient {
 		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F10, "key.categories.worldrender");
 	private static final KeyMapping NEXT_LAYER = new KeyMapping("key.worldrender.next_layer", KeyConflictContext.IN_GAME,
 		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F8, "key.categories.worldrender");
+	private static final KeyMapping TOGGLE_LIGHTING = new KeyMapping("key.worldrender.toggle_lighting", KeyConflictContext.IN_GAME,
+		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F7, "key.categories.worldrender");
 	private static final KeyMapping TOGGLE_OVERLAY = new KeyMapping("key.worldrender.toggle_overlay", KeyConflictContext.IN_GAME,
 		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F9, "key.categories.worldrender");
 
 	private static EngineController controller;
+	/** Where each frame's time goes, measured whoever is rendering. */
+	private static final FrameSegments SEGMENTS = new FrameSegments();
+
+	public static FrameSegments segments() {
+		return SEGMENTS;
+	}
 
 	private WorldRenderClient() {}
 
@@ -60,10 +70,13 @@ public final class WorldRenderClient {
 			event.register(TOGGLE_ENGINE);
 			event.register(TOGGLE_OVERLAY);
 			event.register(NEXT_LAYER);
+			event.register(TOGGLE_LIGHTING);
 		});
+		modBus.addListener(McPbrAtlases::onStitched);
 		modBus.addListener((RegisterGuiLayersEvent event) ->
 			event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(MOD_ID, "overlay"), new DebugOverlay(controller)));
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre event) -> {
+			SEGMENTS.mark(FrameSegments.FRAME_START, System.nanoTime());
 			TerrainStreamer terrain = terrain();
 			if (terrain != null) {
 				Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
@@ -72,10 +85,12 @@ public final class WorldRenderClient {
 			controller.frameStart(System.nanoTime());
 		});
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Post event) -> {
+			SEGMENTS.mark(FrameSegments.FRAME_END, System.nanoTime());
 			controller.frameEnd();
 			DevScreenshots.afterFrame(controller);
 		});
 		NeoForge.EVENT_BUS.addListener(WorldRenderClient::keys);
+		NeoForge.EVENT_BUS.addListener(WorldRenderVideoScreen::onOpening);
 		NeoForge.EVENT_BUS.addListener(WorldRenderClient::chunkLoaded);
 		NeoForge.EVENT_BUS.addListener(WorldRenderClient::chunkUnloaded);
 	}
@@ -87,12 +102,14 @@ public final class WorldRenderClient {
 
 	/** From the mixin: the game starts drawing the world. */
 	public static void levelStart() {
+		SEGMENTS.mark(FrameSegments.WORLD_START, System.nanoTime());
 		if (controller != null && controller.isActive())
 			controller.levelStart();
 	}
 
 	/** From the mixin: the game has drawn the world. */
 	public static void levelEnd() {
+		SEGMENTS.mark(FrameSegments.WORLD_END, System.nanoTime());
 		if (controller != null && controller.isActive())
 			controller.levelEnd();
 	}
@@ -124,10 +141,17 @@ public final class WorldRenderClient {
 		mc.gameRenderer.lightTexture().turnOnLightLayer();
 		float[] fog = RenderSystem.getShaderFogColor();
 		RenderTarget main = mc.getMainRenderTarget();
+		float[] light = SkyLight.of(mc.level, mc.getTimer().getGameTimeDeltaPartialTick(false));
+		TerrainRenderer renderer = controller.engine().terrainRenderer();
+		renderer.setPbrAtlases(McPbrAtlases.latest());
+		renderer.setEngineLighting(WorldRenderConfig.ENGINE_LIGHTING.get());
+		renderer.setShadows(WorldRenderConfig.SHADOWS.get(), WorldRenderConfig.SHADOW_DISTANCE.get(), WorldRenderConfig.shadowResolution());
+		renderer.setRelief(WorldRenderConfig.PARALLAX.get() ? WorldRenderConfig.PARALLAX_DEPTH.get() / 100f : 0, WorldRenderConfig.PARALLAX_SHADOWS.get());
 		controller.drawTerrain(pass, new TerrainRenderer.View(new Matrix4f(projection).mul(modelView), cameraX, cameraY, cameraZ,
 			main.width, main.height, main.getDepthTextureId(), mc.getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId(), RenderSystem.getShaderTexture(2),
 			fog[0], fog[1], fog[2], fog[3], RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd(),
-			RenderSystem.getShaderFogShape() == FogShape.CYLINDER, mc.level.effects().constantAmbientLight()));
+			RenderSystem.getShaderFogShape() == FogShape.CYLINDER, mc.level.effects().constantAmbientLight(), light[0], light[1], light[2],
+			light[3], light[4], light[5]));
 	}
 
 	/** The engine's terrain streamer, or null while the engine is off. */
@@ -154,6 +178,13 @@ public final class WorldRenderClient {
 	private static void announce(TerrainStreamer terrain, int chunkX, int chunkZ, int minSection, int maxSection) {
 		for (int y = minSection; y < maxSection; y++)
 			terrain.markDirty(SectionKey.pack(chunkX, y, chunkZ));
+	}
+
+	/** From the mixin: the game has remade a render target's textures. Only the game's main one matters to the engine. */
+	public static void targetRemade(RenderTarget target) {
+		Engine engine = controller == null ? null : controller.engine();
+		if (engine != null && target == Minecraft.getInstance().getMainRenderTarget())
+			engine.terrainRenderer().targetRemade();
 	}
 
 	/** From the mixin: a section's blocks or light changed. */
@@ -192,6 +223,12 @@ public final class WorldRenderClient {
 	}
 
 	private static void keys(ClientTickEvent.Post event) {
+		while (TOGGLE_LIGHTING.consumeClick()) {
+			boolean on = !WorldRenderConfig.ENGINE_LIGHTING.get();
+			WorldRenderConfig.ENGINE_LIGHTING.set(on);
+			WorldRenderConfig.SPEC.save();
+			Minecraft.getInstance().gui.setOverlayMessage(Component.translatable(on ? "worldrender.lighting.engine" : "worldrender.lighting.vanilla"), false);
+		}
 		while (NEXT_LAYER.consumeClick()) {
 			Engine engine = controller.engine();
 			if (engine == null)
@@ -201,8 +238,9 @@ public final class WorldRenderClient {
 			Minecraft.getInstance().gui.setOverlayMessage(Component.translatable("worldrender.layer", layer.description()), false);
 		}
 		while (TOGGLE_OVERLAY.consumeClick()) {
-			WorldRenderConfig.SHOW_OVERLAY.set(!WorldRenderConfig.SHOW_OVERLAY.get());
+			String state = DebugOverlay.cycle();
 			WorldRenderConfig.SPEC.save();
+			Minecraft.getInstance().gui.setOverlayMessage(Component.translatable("worldrender.overlay", state), false);
 		}
 		while (TOGGLE_ENGINE.consumeClick()) {
 			boolean on = !WorldRenderConfig.ENABLED.get();

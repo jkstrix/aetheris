@@ -97,6 +97,9 @@ public final class QuadWriter {
 			int at = (vertices - 4 + corner) * TerrainVertex.BYTES;
 			buffer.put(at + 19, (byte) quadFlags);
 			buffer.put(at + 22, (byte) tangent);
+			// corners arrive in order round the quad, so the one two on is diagonally opposite
+			int opposite = (corner + 2) & 3;
+			TerrainVertex.putOppositeUv(buffer, at, pu[opposite], pv[opposite]);
 		}
 	}
 

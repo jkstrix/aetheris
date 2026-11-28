@@ -4,36 +4,135 @@
 #include "lib/terrain_frame.glsl"
 
 layout(binding = 0) uniform sampler2D uAtlas;
+// the same layout as the atlas, holding each texture's LabPBR maps (PbrAtlases)
+layout(binding = 1) uniform sampler2D uNormalAtlas;
+layout(binding = 2) uniform sampler2D uSpecularAtlas;
 
 in vec2 vUv;
 in vec4 vColor;
 in float vOcclusion;
-flat in vec2 vNormal;
 in vec2 vLight;
+flat in vec3 vNormal;
+flat in vec3 vTangent;
+flat in float vHandedness;
 flat in uint vFlags;
+flat in vec4 vUvBounds;
+in vec3 vPosition;
 
 // base colour; alpha 1 marks a pixel the engine's terrain covers (the layer is cleared to 0)
 layout(location = 0) out vec4 oAlbedo;
 // xy: the normal, octahedral, moved from -1..1 into 0..1; alpha: 1 for a surface the game does not shade by direction
 layout(location = 1) out vec4 oNormal;
-// x: roughness, y: metallic, z: ambient occlusion
+// x: roughness, y: reflectance as LabPBR codes it (230 of 255 and above name a metal), z: ambient occlusion,
+// w: porosity and subsurface scattering as LabPBR codes them
 layout(location = 2) out vec4 oMaterial;
-// x: block light, y: sky light, each 0 to 240 over 255
+// x: block light, y: sky light, each 0 to 240 over 255; z: light the surface gives off; w: how much of the sun's light
+// reaches the surface past its own face and its own relief (1 for all of it)
 layout(location = 3) out vec4 oLight;
 // the depth this fragment was drawn at
 layout(location = 4) out float oDepth;
 
+// How far below its face a texture's relief can reach, in blocks (LabPBR: a height of 0 is a quarter of a block down).
+const float RELIEF_DEPTH = 0.25;
+// Beyond this many blocks from the camera relief is not drawn; it fades out over the last two fifths of the way.
+const float RELIEF_RANGE = 48.0;
+const int RELIEF_STEPS = 32, REFINE_STEPS = 5, SHADOW_STEPS = 16;
+
+// Keeps a texture coordinate inside the part of the atlas this quad shows, by repeating that part.
+vec2 withinQuad(vec2 uv) {
+	vec2 size = max(vUvBounds.zw - vUvBounds.xy, vec2(1.0e-6));
+	return vUvBounds.xy + mod(uv - vUvBounds.xy, size);
+}
+
+// How far below the face the texture's surface is at a point, 0 at the face to 1 at the deepest.
+float reliefDepth(vec2 uv) {
+	return 1.0 - textureLod(uNormalAtlas, withinQuad(uv), 0.0).a;
+}
+
 void main() {
 	bool noMips = (vFlags & FLAG_NO_MIPS) != 0u;
-	vec4 color = (noMips ? textureLod(uAtlas, vUv, 0.0) : texture(uAtlas, vUv)) * vColor;
+	bool engineLit = uDebug.y > 0.5;
+	// how the texture coordinates and the position change across the screen, taken before anything branches
+	vec2 uvAcross = dFdx(vUv), uvDown = dFdy(vUv);
+	vec3 positionAcross = dFdx(vPosition), positionDown = dFdy(vPosition);
+	vec3 down = cross(vNormal, vTangent) * vHandedness;
+
+	vec2 uv = vUv;
+	float sunReaches = 1.0;
+	if (engineLit) {
+		// the sun's direction in the surface's own frame: across the texture, down it, and out of the face
+		vec3 sun = vec3(dot(uSunDirection.xyz, vTangent), dot(uSunDirection.xyz, down), dot(uSunDirection.xyz, vNormal));
+		// a face turned from the sun gets none of it, whatever its normal map says
+		sunReaches = smoothstep(0.0, 0.08, sun.z);
+
+		float fade = 1.0 - smoothstep(RELIEF_RANGE * 0.6, RELIEF_RANGE, length(vPosition));
+		vec3 toCamera = normalize(-vPosition);
+		vec3 view = vec3(dot(toCamera, vTangent), dot(toCamera, down), dot(toCamera, vNormal));
+		if (uDebug.z > 0.0 && fade > 0.0 && view.z > 0.0 && (vFlags & FLAG_FLUID) == 0u) {
+			// how much of the atlas one block along the surface covers, across and down the texture
+			vec2 alongTangent = vec2(dot(positionAcross, vTangent), dot(positionDown, vTangent));
+			vec2 alongDown = vec2(dot(positionAcross, down), dot(positionDown, down));
+			vec2 uvPerBlock = vec2(dot(vec2(uvAcross.x, uvDown.x), alongTangent) / max(dot(alongTangent, alongTangent), 1.0e-12),
+				dot(vec2(uvAcross.y, uvDown.y), alongDown) / max(dot(alongDown, alongDown), 1.0e-12));
+			vec2 uvPerDepth = uvPerBlock * RELIEF_DEPTH * uDebug.z * fade;
+
+			// Follow the line of sight down into the texture until it meets the relief. The line is held to a least
+			// steepness so that faces seen edge-on do not smear.
+			vec2 sightSlope = -view.xy / max(view.z, 0.2) * uvPerDepth;
+			float stride = 1.0 / float(RELIEF_STEPS);
+			float depth = 0.0;
+			float surface = reliefDepth(vUv);
+			for (int i = 0; i < RELIEF_STEPS && depth < surface; i++) {
+				depth += stride;
+				surface = reliefDepth(vUv + sightSlope * depth);
+			}
+			if (depth > 0.0) {
+				// the meeting point is within the last stride: halve down onto it
+				float above = depth - stride, below = depth;
+				for (int i = 0; i < REFINE_STEPS; i++) {
+					float middle = (above + below) * 0.5;
+					if (middle < reliefDepth(vUv + sightSlope * middle))
+						above = middle;
+					else
+						below = middle;
+				}
+				depth = below;
+				vec2 found = vUv + sightSlope * depth;
+				uv = withinQuad(found);
+
+				// From there, look back up towards the sun: relief standing in the way shades the point.
+				if (uDebug.w > 0.5 && sunReaches > 0.0 && uSunColor.r + uSunColor.g + uSunColor.b > 0.0) {
+					vec2 sunSlope = sun.xy / max(sun.z, 0.1) * uvPerDepth;
+					float lit = 1.0;
+					for (int i = 1; i <= SHADOW_STEPS; i++) {
+						float risen = depth * float(i) / float(SHADOW_STEPS);
+						float buried = (depth - risen) - reliefDepth(found + sunSlope * risen);
+						lit = min(lit, 1.0 - clamp((buried - 0.01) * 24.0, 0.0, 1.0));
+					}
+					sunReaches *= mix(1.0, lit, fade);
+				}
+			}
+		}
+	}
+
+	// The maps are read where the line of sight met the relief, but with the mip level the flat face would use: the
+	// found coordinates jump where the texture repeats, and a level chosen from them would show as seams.
+	vec4 color = (noMips ? textureLod(uAtlas, uv, 0.0) : textureGrad(uAtlas, uv, uvAcross, uvDown)) * vColor;
 	if ((vFlags & FLAG_CUTOUT) != 0u && color.a < (noMips ? 0.1 : 0.5))
 		discard;
+	vec4 normalMap = noMips ? textureLod(uNormalAtlas, uv, 0.0) : textureGrad(uNormalAtlas, uv, uvAcross, uvDown);
+	vec4 specularMap = noMips ? textureLod(uSpecularAtlas, uv, 0.0) : textureGrad(uSpecularAtlas, uv, uvAcross, uvDown);
+
+	// the map's normal is given across and down the texture, centred on 128 of 255; turn it into the world's
+	// directions with the surface's own frame
+	vec2 tilt = clamp((normalMap.xy * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+	float out_ = sqrt(max(0.0, 1.0 - dot(tilt, tilt)));
+	vec3 normal = normalize(vTangent * tilt.x + down * tilt.y + vNormal * out_);
 
 	oAlbedo = vec4(color.rgb, 1.0);
-	oNormal = vec4(vNormal * 0.5 + 0.5, 0.0, (vFlags & FLAG_UNSHADED) != 0u ? 1.0 : 0.0);
-	// until materials exist (phase 2) every surface is fully rough and not metal, which is how the game's own
-	// shading treats them
-	oMaterial = vec4(1.0, 0.0, vOcclusion, 0.0);
-	oLight = vec4(vLight, 0.0, 0.0);
+	oNormal = vec4(packNormal(normal) * 0.5 + 0.5, 0.0, (vFlags & FLAG_UNSHADED) != 0u ? 1.0 : 0.0);
+	oMaterial = vec4(1.0 - specularMap.r, specularMap.g, vOcclusion * normalMap.b, specularMap.b);
+	// LabPBR: alpha 255 means the surface gives off no light; below that it is the strength
+	oLight = vec4(vLight, specularMap.a > 0.999 ? 0.0 : specularMap.a, sunReaches);
 	oDepth = gl_FragCoord.z;
 }

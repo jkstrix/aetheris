@@ -12,6 +12,7 @@ import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL32;
@@ -335,6 +336,10 @@ public final class Gl46Device implements GfxDevice {
 		GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_MAG_FILTER, magnify);
 		GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
 		GL33.glSamplerParameteri(id, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+		if (desc.compare()) {
+			GL33.glSamplerParameteri(id, org.lwjgl.opengl.GL14.GL_TEXTURE_COMPARE_MODE, GL30.GL_COMPARE_REF_TO_TEXTURE);
+			GL33.glSamplerParameteri(id, org.lwjgl.opengl.GL14.GL_TEXTURE_COMPARE_FUNC, GL11.GL_LEQUAL);
+		}
 		label(GL43.GL_SAMPLER, id, desc.label());
 		return new Gl46Sampler(id, desc.label());
 	}
@@ -470,9 +475,42 @@ public final class Gl46Device implements GfxDevice {
 			GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, id(uniforms));
 	}
 
+	/**
+	 * The game leaves its own settings for reading pixels from memory in force (row length, rows and pixels to skip: it
+	 * sets them to upload parts of images), and they would be applied to this upload too. They are set to the defaults
+	 * for the upload and put back after.
+	 */
+	@Override
+	public void writeTexture(GpuTexture texture, int level, ByteBuffer pixels) {
+		int width = Math.max(1, texture.width() >> level), height = Math.max(1, texture.height() >> level);
+		if (pixels.remaining() < width * height * 4)
+			throw new IllegalArgumentException(texture.label() + " level " + level + " needs " + width * height * 4 + " bytes, given " + pixels.remaining());
+		int[] names = {GL12.GL_UNPACK_ROW_LENGTH, GL12.GL_UNPACK_SKIP_PIXELS, GL12.GL_UNPACK_SKIP_ROWS, GL11.GL_UNPACK_ALIGNMENT};
+		int[] defaults = {0, 0, 0, 1}, previous = new int[names.length];
+		int previousBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
+		for (int i = 0; i < names.length; i++) {
+			previous[i] = GL11.glGetInteger(names[i]);
+			GL11.glPixelStorei(names[i], defaults[i]);
+		}
+		GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
+		GL45.glTextureSubImage2D(id(texture), level, 0, 0, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+		GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, previousBuffer);
+		for (int i = 0; i < names.length; i++)
+			GL11.glPixelStorei(names[i], previous[i]);
+	}
+
 	@Override
 	public void clearColor(GpuFramebuffer target, int index, float red, float green, float blue, float alpha) {
 		GL45.glClearNamedFramebufferfv(((Gl46Framebuffer) target).id(), GL11.GL_COLOR, index, new float[] {red, green, blue, alpha});
+	}
+
+	@Override
+	public void clearDepth(GpuFramebuffer target, float depth) {
+		// a clear obeys the depth write switch, which the game may have left off
+		boolean writes = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+		GL11.glDepthMask(true);
+		GL45.glClearNamedFramebufferfv(((Gl46Framebuffer) target).id(), GL11.GL_DEPTH, 0, new float[] {depth});
+		GL11.glDepthMask(writes);
 	}
 
 	@Override

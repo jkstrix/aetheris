@@ -8,7 +8,9 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// x: where fog starts, y: where it is complete, z: 0 for distance in all directions and 1 for the game's
 	// cylinder shape, w: 1 in dimensions that light every face alike (the Nether)
 	vec4 uFogParams;
-	// x: which G-buffer layer to show in place of the finished picture (0 for the picture)
+	// x: which G-buffer layer to show in place of the finished picture (0 for the picture), y: 1 when solid terrain
+	// is lit by the engine (sun, materials, parallax) and 0 when it is shaded exactly as the game shades it
+	// z: how deep textures' relief is drawn (1 for the standard depth, 0 for none), w: 1 when relief shades itself
 	vec4 uDebug;
 	// the camera's position: the block it is in, and where it is within that block. Kept apart so that positions far
 	// from the world's origin lose no precision
@@ -17,10 +19,19 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// the six planes of the view; a point is inside when dot(plane.xyz, point) + plane.w is not negative
 	vec4 uFrustum[6];
 	// x: section slots in use, y: mesh buffers allowed for, z: most sections one mesh buffer's command list holds,
-	// w: which pass of culling is running, or which mip level the depth pyramid is being built from
+	// w: which pass of culling is running (2 chooses for the shadow map), or which mip level the depth pyramid is being
+	// built from
 	ivec4 uCull;
 	// xy: size of the depth pyramid's largest level, z: how many levels it has
 	vec4 uPyramid;
+	// xyz: the direction towards the sun, or towards the moon when the sun is down
+	vec4 uSunDirection;
+	// rgb: that light's colour times its strength; zero where there is no sky
+	vec4 uSunColor;
+	// from camera-relative world position to the shadow map: the world as the sun sees it
+	mat4 uShadowViewProjection;
+	// x: the shadow map's size in texels, y: how far from the camera it reaches, in blocks, z: 1 when this frame has one
+	vec4 uShadow;
 };
 
 // Flags of a terrain vertex (TerrainVertex.FLAG_*).
@@ -36,6 +47,14 @@ vec3 unpackNormal(vec2 encoded) {
 	if (n.z < 0.0)
 		n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
 	return normalize(n);
+}
+
+// A unit normal as two numbers from -1 to 1 (the inverse of unpackNormal).
+vec2 packNormal(vec3 n) {
+	n /= abs(n.x) + abs(n.y) + abs(n.z);
+	if (n.z < 0.0)
+		n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+	return n.xy;
 }
 
 // How much the game darkens a face for the way it points (NeoForge's QuadLighter.calculateShade).
