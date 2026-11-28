@@ -52,9 +52,33 @@ public interface GfxDevice extends AutoCloseable {
 	 */
 	void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, int groupsX, int groupsY, int groupsZ);
 
+	/**
+	 * Runs a compute program with storage buffers, sampled textures, writable images and a uniform block, makes its writes
+	 * visible to what follows, and leaves every piece of graphics state it touched as it found it.
+	 *
+	 * @param uniforms a buffer made visible to the shader as uniform block 0, or null
+	 */
+	void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, List<TextureBinding> textures, List<ImageBinding> images,
+		GpuBuffer uniforms, int groupsX, int groupsY, int groupsZ);
+
 	GpuVertexLayout createVertexLayout(VertexLayoutDesc desc);
 
 	GpuSampler createSampler(SamplerDesc desc);
+
+	/**
+	 * Starts a run of draws and compute dispatches that share one save and restore of the graphics state they touch:
+	 * the state is read once here and put back once when the returned scope is closed, where each call made outside a
+	 * scope reads and restores it for itself. A pass with many calls should run inside one. Within a scope, a call
+	 * that draws into "whatever target the frame currently has bound" draws into the target that was bound when the
+	 * scope began.
+	 */
+	StateScope preserveState();
+
+	/** A run of calls sharing one save and restore of graphics state; see {@link #preserveState}. */
+	interface StateScope extends AutoCloseable {
+		@Override
+		void close();
+	}
 
 	/** Fills one colour texture of a framebuffer with a value. */
 	void clearColor(GpuFramebuffer target, int index, float red, float green, float blue, float alpha);
@@ -81,6 +105,16 @@ public interface GfxDevice extends AutoCloseable {
 	 */
 	void drawIndexedIndirect(GpuFramebuffer target, GpuProgram program, GpuVertexLayout layout, GpuBuffer vertices, GpuBuffer indices, GpuBuffer commands,
 		long commandOffset, int commandCount, List<TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms, DrawState state);
+
+	/**
+	 * As {@link #drawIndexedIndirect}, but how many commands to draw is a 32-bit number the GPU reads from {@code counts}
+	 * at {@code countOffset} when it gets there, so a compute shader can decide it and the CPU never has to know.
+	 *
+	 * @param maxCount the most commands there can be
+	 */
+	void drawIndexedIndirectCount(GpuFramebuffer target, GpuProgram program, GpuVertexLayout layout, GpuBuffer vertices, GpuBuffer indices,
+		GpuBuffer commands, long commandOffset, GpuBuffer counts, long countOffset, int maxCount, List<TextureBinding> textures,
+		List<BufferBinding> storage, GpuBuffer uniforms, DrawState state);
 
 	/** Starts a named section in graphics debuggers; does nothing unless debug labels are on. */
 	void pushDebugGroup(String name);

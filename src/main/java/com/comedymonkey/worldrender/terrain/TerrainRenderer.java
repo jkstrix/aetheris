@@ -11,6 +11,7 @@ import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 
+import com.comedymonkey.worldrender.diag.StageTimings;
 import com.comedymonkey.worldrender.gfx.api.BufferBinding;
 import com.comedymonkey.worldrender.gfx.api.BufferDesc;
 import com.comedymonkey.worldrender.gfx.api.BufferUsage;
@@ -23,6 +24,7 @@ import com.comedymonkey.worldrender.gfx.api.GpuProgram;
 import com.comedymonkey.worldrender.gfx.api.GpuSampler;
 import com.comedymonkey.worldrender.gfx.api.GpuTexture;
 import com.comedymonkey.worldrender.gfx.api.GpuVertexLayout;
+import com.comedymonkey.worldrender.gfx.api.ImageBinding;
 import com.comedymonkey.worldrender.gfx.api.ProgramDesc;
 import com.comedymonkey.worldrender.gfx.api.SamplerDesc;
 import com.comedymonkey.worldrender.gfx.api.TextureBinding;
@@ -49,8 +51,12 @@ import com.comedymonkey.worldrender.shader.GlslPreprocessor;
  * Blended terrain (water, glass) is drawn straight into the game's frame, farthest first, because a pixel of it shows
  * more than one surface.
  * <p>
- * Sections outside the view are skipped. The rest go out as one indirect draw call per mesh buffer, each carrying a
- * command per section.
+ * Which solid sections to draw is decided on the GPU ({@code cull/sections.comp}): a compute shader goes through the
+ * list of sections ({@link SectionTable}), drops those outside the view or hidden behind terrain already drawn, and
+ * writes the draw commands itself, so the CPU's work no longer grows with the number of sections. It runs twice a frame
+ * around the building of a depth pyramid, so a section coming into view is drawn in that same frame
+ * (docs/architecture/09-performance-strategy.md, section 3). Blended sections, which are few and must be drawn in
+ * order, are still chosen and sorted on the CPU.
  */
 public final class TerrainRenderer implements AutoCloseable {
 	public enum Pass {
@@ -101,14 +107,12 @@ public final class TerrainRenderer implements AutoCloseable {
 		float x, y, z, distanceSquared;
 	}
 
-	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 176;
-	private static final Comparator<Item> NEAREST_FIRST_BY_BUFFER =
-		Comparator.<Item>comparingInt(item -> item.block).thenComparingDouble(item -> item.distanceSquared);
+	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 336;
 	private static final Comparator<Item> FARTHEST_FIRST = (a, b) -> Float.compare(b.distanceSquared, a.distanceSquared);
 
 	private final GfxDevice device;
 	private final TerrainStreamer terrain;
-	private final GpuProgram forwardProgram, gbufferProgram, resolveProgram;
+	private final GpuProgram forwardProgram, gbufferProgram, resolveProgram, cullProgram, pyramidProgram;
 	private final GpuVertexLayout layout;
 	private final GpuSampler atlasSampler, lightmapSampler, layerSampler;
 	private final GpuBuffer uniforms;
@@ -117,6 +121,21 @@ public final class TerrainRenderer implements AutoCloseable {
 	private ByteBuffer commandBytes, drawBytes;
 	private final ByteBuffer uniformBytes = direct(UNIFORM_BYTES);
 	private final Matrix4f inverse = new Matrix4f();
+	private final org.joml.Vector4f planeScratch = new org.joml.Vector4f();
+
+	// GPU culling: the list of sections, what the culling shader writes, and the depth pyramid it tests against
+	private final SectionTable table = new SectionTable(4096);
+	private GpuBuffer tableBuffer, visibility, counts, culledCommands, countsReadback;
+	/** How many slots and how many mesh buffers the culling buffers were made for. */
+	private int slotCapacity, blockCapacity;
+	private final ByteBuffer countBytes = direct(2 * MAX_BLOCKS * Integer.BYTES);
+	private GpuTexture pyramid;
+	private int pyramidLevels;
+	private com.comedymonkey.worldrender.gfx.api.GpuFence readbackFence;
+	private int readbackLists;
+	private int culledFirstPass, culledSecondPass;
+	/** The most mesh buffers culling allows for; 64 of them is 4 GB of mesh. */
+	private static final int MAX_BLOCKS = 64;
 
 	// the G-buffer: remade when the game's frame changes size or its depth texture is replaced
 	private GpuTexture albedo, normal, material, light, depthCopy, sharedDepth;
@@ -126,6 +145,9 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	private GpuTexture atlas, lightmap;
 	private long atlasHandle = -1, lightmapHandle = -1;
+
+	private static final int CLEAR = 0, CULL_FIRST = 1, DRAW_FIRST = 2, PYRAMID = 3, CULL_SECOND = 4, DRAW_SECOND = 5, RESOLVE = 6, BLENDED = 7;
+	private final StageTimings timings;
 
 	private DebugLayer debugLayer = DebugLayer.NONE;
 	private final List<Item> items = new ArrayList<>(), pool = new ArrayList<>();
@@ -139,8 +161,26 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.device = device;
 		this.terrain = terrain;
 		this.forwardProgram = program(shaders, "terrain/forward", "terrain/forward.vert", "terrain/forward.frag");
-		this.gbufferProgram = program(shaders, "terrain/gbuffer", "terrain/gbuffer.vert", "terrain/gbuffer.frag");
+		this.gbufferProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer",
+			GlslPreprocessor.process("terrain/gbuffer.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
+			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, Map.of()).source()));
 		this.resolveProgram = program(shaders, "terrain/resolve", "lib/fullscreen.vert", "terrain/resolve.frag");
+		this.cullProgram = device.createProgram(ProgramDesc.compute("cull/sections",
+			GlslPreprocessor.process("cull/sections.comp", shaders, Map.of()).source()));
+		this.pyramidProgram = device.createProgram(ProgramDesc.compute("cull/pyramid",
+			GlslPreprocessor.process("cull/pyramid.comp", shaders, Map.of()).source()));
+		terrain.setOpaqueListener(new TerrainStreamer.OpaqueListener() {
+			@Override
+			public void stored(long section, GeometryArena.Range range, int vertices) {
+				table.put(section, range.block(), (int) (range.offset() / TerrainVertex.BYTES), vertices / 4 * 6);
+				reserveIndices(vertices / 4);
+			}
+
+			@Override
+			public void released(long section) {
+				table.remove(section);
+			}
+		});
 		// the attributes of TerrainVertex, at the locations lib/terrain_vertex.glsl declares
 		this.layout = device.createVertexLayout(new VertexLayoutDesc("terrain vertex", TerrainVertex.BYTES, List.of(
 			new Attribute(0, 3, ComponentType.U16, Conversion.INTEGER, 0),
@@ -155,6 +195,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.lightmapSampler = device.createSampler(new SamplerDesc("lightmap", true, SamplerDesc.Mips.NONE));
 		this.layerSampler = device.createSampler(new SamplerDesc("g-buffer layer", false, SamplerDesc.Mips.NONE));
 		this.uniforms = device.createBuffer(new BufferDesc("terrain/frame uniforms", UNIFORM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended");
 		reserve(4096);
 		reserveIndices(16384);
 	}
@@ -171,6 +212,12 @@ public final class TerrainRenderer implements AutoCloseable {
 		trianglesDrawn = trianglesThisFrame;
 		sectionsThisFrame = callsThisFrame = 0;
 		trianglesThisFrame = 0;
+		timings.endFrame();
+	}
+
+	/** How long each stage of the terrain pass takes. */
+	public StageTimings timings() {
+		return timings;
 	}
 
 	public DebugLayer debugLayer() {
@@ -183,35 +230,183 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** Draws one pass of every section in view. */
 	public void draw(Pass pass, View view) {
-		writeUniforms(view);
-		if (pass == Pass.OPAQUE)
-			drawOpaque(view);
-		else
-			drawTranslucent(view);
+		// one save and restore of graphics state for the whole pass, not one for each of its many calls
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			writeUniforms(view, 0);
+			if (pass == Pass.OPAQUE)
+				drawOpaque(view);
+			else
+				drawTranslucent(view);
+		} finally {
+			scope.close();
+		}
 	}
 
 	private void drawOpaque(View view) {
 		ensureGbuffer(view);
-		// colour to "nothing here"; depth to the far plane
+		// colour to "nothing here". The other layers are read only where colour says the engine's terrain is, and every
+		// such pixel was written this frame, so they need no clearing
+		timings.begin(CLEAR);
 		device.clearColor(gbuffer, 0, 0, 0, 0, 0);
-		device.clearColor(gbuffer, 4, 1, 1, 1, 1);
-		gather(Pass.OPAQUE, view);
-		device.pushDebugGroup("terrain g-buffer");
-		if (!items.isEmpty()) {
-			items.sort(NEAREST_FIRST_BY_BUFFER);
-			submit(gbuffer, gbufferProgram, List.of(new TextureBinding(0, texture(view.atlasHandle(), true), atlasSampler)), DrawState.OPAQUE);
+		timings.end(CLEAR);
+
+		if (table.slotCount() > 0 && table.blockCount() <= MAX_BLOCKS) {
+			ensureCullBuffers();
+			readCounts();
+			countBytes.clear();
+			for (int i = 0; i < 2 * blockCapacity * Integer.BYTES; i++)
+				countBytes.put(i, (byte) 0);
+			device.writeBuffer(counts, 0, countBytes.slice(0, 2 * blockCapacity * Integer.BYTES));
+			List<BufferBinding> cullBuffers = List.of(new BufferBinding(2, tableBuffer), new BufferBinding(3, visibility),
+				new BufferBinding(4, counts), new BufferBinding(5, culledCommands));
+			List<TextureBinding> pyramidTexture = List.of(new TextureBinding(0, pyramid, layerSampler));
+			List<TextureBinding> atlasTexture = List.of(new TextureBinding(0, texture(view.atlasHandle(), true), atlasSampler));
+			int groups = (table.slotCount() + 63) / 64;
+
+			// what was visible last frame
+			device.pushDebugGroup("terrain g-buffer, first pass");
+			timings.begin(CULL_FIRST);
+			writeUniforms(view, 0);
+			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
+			timings.end(CULL_FIRST);
+			timings.begin(DRAW_FIRST);
+			drawCulled(0, atlasTexture);
+			timings.end(DRAW_FIRST);
+			device.popDebugGroup();
+
+			// the depth pyramid, from what that drew
+			device.pushDebugGroup("depth pyramid");
+			timings.begin(PYRAMID);
+			for (int level = 0; level < pyramidLevels; level++) {
+				// each level is made from the one above; the first from the frame's depth
+				writeUniforms(view, Math.max(0, level - 1));
+				GpuTexture source = level == 0 ? sharedDepth : pyramid;
+				int width = Math.max(1, pyramid.width() >> level), height = Math.max(1, pyramid.height() >> level);
+				device.dispatchCompute(pyramidProgram, List.of(), List.of(new TextureBinding(0, source, layerSampler)),
+					List.of(new ImageBinding(0, pyramid, level)), uniforms, (width + 7) / 8, (height + 7) / 8, 1);
+			}
+			timings.end(PYRAMID);
+			device.popDebugGroup();
+
+			// whatever has come into view since
+			device.pushDebugGroup("terrain g-buffer, second pass");
+			timings.begin(CULL_SECOND);
+			writeUniforms(view, 1);
+			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
+			timings.end(CULL_SECOND);
+			timings.begin(DRAW_SECOND);
+			drawCulled(1, atlasTexture);
+			timings.end(DRAW_SECOND);
+			device.popDebugGroup();
+			requestCounts();
+			writeUniforms(view, 0);
 		}
-		device.popDebugGroup();
 
 		device.pushDebugGroup("terrain resolve");
+		timings.begin(RESOLVE);
 		device.drawFullscreen(resolveProgram, null, List.of(new TextureBinding(0, albedo, layerSampler), new TextureBinding(1, normal, layerSampler),
 			new TextureBinding(2, material, layerSampler), new TextureBinding(3, light, layerSampler), new TextureBinding(4, depthCopy, layerSampler),
 			new TextureBinding(5, texture(view.lightmapHandle(), false), lightmapSampler)), uniforms);
+		timings.end(RESOLVE);
 		device.popDebugGroup();
 	}
 
+	/** Draws what one culling pass chose: one call per mesh buffer, each reading how many commands it has from the GPU. */
+	private void drawCulled(int pass, List<TextureBinding> textures) {
+		List<BufferBinding> storage = List.of(new BufferBinding(2, tableBuffer));
+		for (int block = 0; block < table.blockCount(); block++) {
+			int sections = table.sectionsInBlock(block);
+			if (sections == 0)
+				continue;
+			long list = (long) pass * blockCapacity + block;
+			device.drawIndexedIndirectCount(gbuffer, gbufferProgram, layout, terrain.meshBuffer(block), indices, culledCommands,
+				list * slotCapacity * COMMAND_BYTES, counts, list * Integer.BYTES, Math.min(sections, slotCapacity), textures, storage, uniforms,
+				DrawState.OPAQUE);
+			callsThisFrame++;
+		}
+	}
+
+	/**
+	 * Makes the GPU's side of culling fit the section table, and sends it the slots that changed. When the table or the
+	 * number of mesh buffers outgrows the buffers they are remade; every section then counts as not seen before, so the
+	 * second pass draws them all once.
+	 */
+	private void ensureCullBuffers() {
+		int blocks = Math.max(4, Integer.highestOneBit(Math.max(1, table.blockCount() - 1)) * 2);
+		if (tableBuffer == null || table.capacity() != slotCapacity || blocks > blockCapacity) {
+			closeCullBuffers();
+			slotCapacity = table.capacity();
+			blockCapacity = Math.min(MAX_BLOCKS, blocks);
+			tableBuffer = device.createBuffer(new BufferDesc("terrain/section table", (long) slotCapacity * SectionTable.SLOT_BYTES,
+				BufferUsage.DYNAMIC, MemoryCategory.MESH));
+			visibility = device.createBuffer(new BufferDesc("terrain/section visibility", (long) slotCapacity * Integer.BYTES, BufferUsage.DYNAMIC,
+				MemoryCategory.MESH));
+			device.writeBuffer(visibility, 0, direct(slotCapacity * Integer.BYTES));
+			counts = device.createBuffer(new BufferDesc("terrain/command counts", 2L * blockCapacity * Integer.BYTES, BufferUsage.DYNAMIC,
+				MemoryCategory.FRAME));
+			culledCommands = device.createBuffer(new BufferDesc("terrain/culled commands", 2L * blockCapacity * slotCapacity * COMMAND_BYTES,
+				BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
+			countsReadback = device.createBuffer(new BufferDesc("terrain/command counts read-back", 2L * blockCapacity * Integer.BYTES,
+				BufferUsage.CPU_READ_PERSISTENT, MemoryCategory.FRAME));
+			table.markAllDirty();
+		}
+		if (table.isDirty()) {
+			device.writeBuffer(tableBuffer, table.dirtyOffset(), table.dirtyBytes());
+			table.clearDirty();
+		}
+	}
+
+	/** Asks for this frame's command counts, for the overlay. They are read a frame or more later, without waiting. */
+	private void requestCounts() {
+		if (readbackFence != null)
+			return;
+		device.copyBuffer(counts, 0, countsReadback, 0, 2L * blockCapacity * Integer.BYTES);
+		readbackFence = device.createFence();
+		readbackLists = blockCapacity;
+	}
+
+	private void readCounts() {
+		if (readbackFence == null || !readbackFence.isSignaled())
+			return;
+		readbackFence.close();
+		readbackFence = null;
+		ByteBuffer read = countsReadback.mapped();
+		int first = 0, second = 0;
+		for (int block = 0; block < readbackLists; block++) {
+			first += read.getInt(block * Integer.BYTES);
+			second += read.getInt((readbackLists + block) * Integer.BYTES);
+		}
+		culledFirstPass = first;
+		culledSecondPass = second;
+	}
+
+	private void closeCullBuffers() {
+		if (readbackFence != null) {
+			readbackFence.close();
+			readbackFence = null;
+		}
+		if (tableBuffer == null)
+			return;
+		tableBuffer.close();
+		visibility.close();
+		counts.close();
+		culledCommands.close();
+		countsReadback.close();
+		tableBuffer = null;
+	}
+
 	private void drawTranslucent(View view) {
-		gather(Pass.TRANSLUCENT, view);
+		timings.begin(BLENDED);
+		try {
+			drawTranslucentSections(view);
+		} finally {
+			timings.end(BLENDED);
+		}
+	}
+
+	private void drawTranslucentSections(View view) {
+		gatherTranslucent(view);
 		if (items.isEmpty())
 			return;
 		items.sort(FARTHEST_FIRST);
@@ -247,7 +442,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			int block = items.get(start).block, end = start + 1;
 			while (end < items.size() && items.get(end).block == block)
 				end++;
-			device.drawIndexedIndirect(target, program, layout, terrain.meshBuffer(block), indices, commands, (long) start * COMMAND_BYTES,
+			device.drawIndexedIndirect(target, program, layout, terrain.blendedMeshBuffer(block), indices, commands, (long) start * COMMAND_BYTES,
 				end - start, textures, storage, uniforms, state);
 			callsThisFrame++;
 			start = end;
@@ -255,13 +450,26 @@ public final class TerrainRenderer implements AutoCloseable {
 		sectionsThisFrame += items.size();
 	}
 
-	private void writeUniforms(View view) {
+	/** @param pass which culling pass is about to run, or which pyramid level is about to be read */
+	private void writeUniforms(View view, int pass) {
 		view.viewProjection().get(0, uniformBytes);
 		view.viewProjection().invert(inverse).get(64, uniformBytes);
 		uniformBytes.putFloat(128, view.fogRed()).putFloat(132, view.fogGreen()).putFloat(136, view.fogBlue()).putFloat(140, view.fogAlpha());
 		uniformBytes.putFloat(144, view.fogStart()).putFloat(148, view.fogEnd()).putFloat(152, view.fogCylinder() ? 1 : 0)
 			.putFloat(156, view.sameShadeEverywhere() ? 1 : 0);
 		uniformBytes.putFloat(160, debugLayer.ordinal()).putFloat(164, 0).putFloat(168, 0).putFloat(172, 0);
+		double blockX = Math.floor(view.cameraX()), blockY = Math.floor(view.cameraY()), blockZ = Math.floor(view.cameraZ());
+		uniformBytes.putInt(176, (int) blockX).putInt(180, (int) blockY).putInt(184, (int) blockZ).putInt(188, 0);
+		uniformBytes.putFloat(192, (float) (view.cameraX() - blockX)).putFloat(196, (float) (view.cameraY() - blockY))
+			.putFloat(200, (float) (view.cameraZ() - blockZ)).putFloat(204, 0);
+		for (int plane = 0; plane < 6; plane++) {
+			view.viewProjection().frustumPlane(plane, planeScratch);
+			uniformBytes.putFloat(208 + plane * 16, planeScratch.x).putFloat(212 + plane * 16, planeScratch.y)
+				.putFloat(216 + plane * 16, planeScratch.z).putFloat(220 + plane * 16, planeScratch.w);
+		}
+		uniformBytes.putInt(304, table.slotCount()).putInt(308, blockCapacity).putInt(312, slotCapacity).putInt(316, pass);
+		uniformBytes.putFloat(320, pyramid == null ? 1 : pyramid.width()).putFloat(324, pyramid == null ? 1 : pyramid.height())
+			.putFloat(328, pyramidLevels).putFloat(332, 0);
 		device.writeBuffer(uniforms, 0, uniformBytes.slice(0, UNIFORM_BYTES));
 	}
 
@@ -284,6 +492,10 @@ public final class TerrainRenderer implements AutoCloseable {
 		depthCopy = layer("depth", TextureFormat.R32F);
 		sharedDepth = device.importTexture("game depth", view.depthHandle());
 		gbuffer = device.createFramebuffer(new FramebufferDesc("g-buffer", List.of(albedo, normal, material, light, depthCopy), sharedDepth));
+		// the depth pyramid: half the frame's size at its largest, halving down to a single texel
+		int width = Math.max(1, gbufferWidth / 2), height = Math.max(1, gbufferHeight / 2);
+		pyramidLevels = 32 - Integer.numberOfLeadingZeros(Math.max(width, height));
+		pyramid = device.createTexture(new TextureDesc("depth pyramid", width, height, TextureFormat.R32F, pyramidLevels, MemoryCategory.FRAME));
 		if (!gbuffer.isComplete())
 			throw new IllegalStateException("the G-buffer could not be built on the game's depth buffer: " + gbuffer.status());
 	}
@@ -302,15 +514,16 @@ public final class TerrainRenderer implements AutoCloseable {
 		light.close();
 		depthCopy.close();
 		sharedDepth.close();
+		pyramid.close();
 		gbuffer = null;
 	}
 
-	/** Finds the sections with geometry for this pass that are in view. */
-	private void gather(Pass pass, View view) {
+	/** Finds the sections with blended geometry that are in view. */
+	private void gatherTranslucent(View view) {
 		pool.addAll(items);
 		items.clear();
 		frustum.set(view.viewProjection());
-		TerrainStreamer.MeshVisitor visitor = (section, range, vertices) -> {
+		terrain.forEachTranslucent((section, range, vertices) -> {
 			float x = (float) (SectionKey.x(section) * 16.0 - view.cameraX());
 			float y = (float) (SectionKey.y(section) * 16.0 - view.cameraY());
 			float z = (float) (SectionKey.z(section) * 16.0 - view.cameraZ());
@@ -331,11 +544,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			trianglesThisFrame += vertices / 2;
 			if (vertices / 4 > indexedQuads)
 				reserveIndices(vertices / 4);
-		};
-		if (pass == Pass.OPAQUE)
-			terrain.forEachOpaque(visitor);
-		else
-			terrain.forEachTranslucent(visitor);
+		});
 	}
 
 	/** The game's texture behind a handle, looked up again only when the game has replaced it. */
@@ -393,9 +602,24 @@ public final class TerrainRenderer implements AutoCloseable {
 		return ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder());
 	}
 
-	/** Sections drawn in the last finished frame, both passes together. */
+	/** Blended sections drawn in the last finished frame. */
 	public int sectionsDrawn() {
 		return sectionsDrawn;
+	}
+
+	/** Sections with solid geometry that culling has to consider. */
+	public int solidSections() {
+		return table.sectionCount();
+	}
+
+	/** Solid sections the first culling pass drew (those visible the frame before), as last read back from the GPU. */
+	public int solidDrawnFirstPass() {
+		return culledFirstPass;
+	}
+
+	/** Solid sections the second culling pass added (those that had just come into view), as last read back. */
+	public int solidDrawnSecondPass() {
+		return culledSecondPass;
 	}
 
 	/** Draw calls issued in the last finished frame. */
@@ -410,7 +634,12 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	@Override
 	public void close() {
+		terrain.setOpaqueListener(null);
+		timings.close();
 		closeGbuffer();
+		closeCullBuffers();
+		cullProgram.close();
+		pyramidProgram.close();
 		forwardProgram.close();
 		gbufferProgram.close();
 		resolveProgram.close();

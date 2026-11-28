@@ -1,0 +1,35 @@
+#version 460 core
+// Builds one level of the depth pyramid: each texel holds the farthest depth of the region of the screen it covers.
+// The culling shader (cull/sections.comp) uses it to tell, with a few fetches, whether a box is behind everything
+// already drawn across the whole of its outline.
+//
+// Each level is half the size of the one it is made from, rounded down. When the source has an odd number of texels
+// one way, the last column or row would be left out by plain halving, so every texel also takes in the next column or
+// row. A texel may then hold a depth from a little outside its own region, which only ever makes it farther: a box can
+// be drawn needlessly, never wrongly hidden.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "lib/terrain_frame.glsl"
+
+// what this level is made from: the frame's depth, or the pyramid level above
+layout(binding = 0) uniform sampler2D uSource;
+layout(r32f, binding = 0) uniform writeonly image2D uTarget;
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = imageSize(uTarget);
+	if (texel.x >= size.x || texel.y >= size.y)
+		return;
+	int level = uCull.w;
+	ivec2 sourceSize = textureSize(uSource, level);
+	ivec2 last = sourceSize - 1;
+	ivec2 base = texel * 2;
+	// two texels each way, or three where the source's size is odd
+	ivec2 reach = ivec2(2) + (sourceSize & 1);
+	float farthest = 0.0;
+	for (int y = 0; y < reach.y; y++)
+		for (int x = 0; x < reach.x; x++)
+			farthest = max(farthest, texelFetch(uSource, min(base + ivec2(x, y), last), level).r);
+	imageStore(uTarget, texel, vec4(farthest));
+}

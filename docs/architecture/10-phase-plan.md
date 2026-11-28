@@ -29,7 +29,19 @@ Phase 2 is developed and judged against **Prime's HD Textures FREE [32x]** (Modr
 - It is installed locally in the Modrinth profile "Create Me", under `resourcepacks/Prime's HD Textures (32x).zip`. Its file list was read there on 2026-11-28; nothing was copied.
 - Layout: the LabPBR suffix convention the loader already plans for. Of about 1,475 block PNGs, 450 are `_n` normal maps and 415 are `_s` specular maps; entities have 33 `_n` maps and items 61. Pack format 34 (Minecraft 1.21).
 - It also carries 270 files of OptiFine connected textures (`assets/minecraft/optifine/ctm`, with their own `_n` maps) and a few `lambdabettergrass` files. WorldRender reads neither format, so those blocks will show their plain, unconnected texture. Whether to support connected textures is a decision for phase 2.
-- Not checked yet: what the channels of its `_s` maps contain, and whether its `_n` maps carry height and ambient occlusion as LabPBR specifies (research item R-2.1).
+- Channel contents were read from a handful of its 32×32 maps on 2026-11-28 and match LabPBR 1.3:
+
+  | Map | Channel | Holds | Evidence |
+  |---|---|---|---|
+  | `_n` | R, G | Normal, centred on 128 | Averages of 127 to 128 on stone, gold and oak planks |
+  | `_n` | B | Ambient occlusion, 255 for none | 231 to 254 |
+  | `_n` | A | Height, 255 for the surface | 225 to 255 |
+  | `_s` | R | Smoothness | Stone averages 35, gold block 223 |
+  | `_s` | G | Reflectance; 230 and above name a metal | Stone and oak planks are 10 and 11 (about 4%); gold block is exactly 231, LabPBR's code for gold |
+  | `_s` | B | Porosity up to 64, subsurface scattering above | Stone 0 to 36; diamond block 123 to 255 |
+  | `_s` | A | Emission, 255 for none | 255 on every map read |
+
+- Coverage is partial: `iron_block` and `glowstone` have no textures in the pack at all, and fall back to vanilla's.
 
 ### Held and carried lights (requirement added 2026-11-28, scheduled with phase 3)
 
@@ -103,7 +115,7 @@ Items that are not known well enough to implement. Each blocks only the work nam
 | R-D.1 | How to make `LevelRenderer.hasRenderedAllSections()` and `countRenderedSections()` reflect the engine's meshing state once vanilla sections are hollow (Dailies waits on them before each exported frame) | Dailies exports under milestone 1C | Read both methods and their callers |
 | R-V.2 | Partly resolved 2026-11-28: with trivial work each side, a round trip costs 0.071 ms of CPU time and at most about 0.2 ms on the GPU. Not yet measured with real passes or full-size images | Which passes are worth moving | Re-measure in step V2 |
 | R-V.3 | How DLSS and Frame Generation can be called from Java (NGX native library, a native bridge), and whether they may be distributed with a mod | Step V4 | Read NVIDIA's SDK licence and documentation; owner's decision on shipping native code |
-| R-2.1 | Partly resolved 2026-11-28: the reference pack uses LabPBR `_n` and `_s` suffixes (450 and 415 block maps). Still open: the channel contents of those maps | Automatic PBR loading in phase 2 | Read a few maps' pixels at the start of phase 2 |
+| R-2.1 | Resolved 2026-11-28: the reference pack follows LabPBR 1.3, confirmed from channel statistics of its maps (table under "Reference PBR pack") | — | — |
 | R-L.1 | How a server can raise block light near a moving holder cheaply and without visible artefacts, and how existing dynamic-light mods that affect real light levels do it | The game-light half of held lights (phase 3) | Read the server light engine (`LevelLightEngine`, `BlockLightEngine`) and vanilla's `minecraft:light` block; decide with the owner between light blocks and a light-engine hook |
 | R-X.1 | Sodium, Embeddium and Oculus internals | Nothing: they are incompatible by policy | Not needed |
 

@@ -10,6 +10,17 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	vec4 uFogParams;
 	// x: which G-buffer layer to show in place of the finished picture (0 for the picture)
 	vec4 uDebug;
+	// the camera's position: the block it is in, and where it is within that block. Kept apart so that positions far
+	// from the world's origin lose no precision
+	ivec4 uCameraBlock;
+	vec4 uCameraFraction;
+	// the six planes of the view; a point is inside when dot(plane.xyz, point) + plane.w is not negative
+	vec4 uFrustum[6];
+	// x: section slots in use, y: mesh buffers allowed for, z: most sections one mesh buffer's command list holds,
+	// w: which pass of culling is running, or which mip level the depth pyramid is being built from
+	ivec4 uCull;
+	// xy: size of the depth pyramid's largest level, z: how many levels it has
+	vec4 uPyramid;
 };
 
 // Flags of a terrain vertex (TerrainVertex.FLAG_*).

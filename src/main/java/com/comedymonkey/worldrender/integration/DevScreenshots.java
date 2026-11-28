@@ -113,9 +113,17 @@ final class DevScreenshots {
 	 */
 	private static void report(Minecraft mc, EngineController controller, String name) {
 		Engine engine = controller.engine();
-		LOGGER.info("At the {} picture: the game is drawing {} sections of its own; the engine drew {} sections in {} draw calls", name,
-			mc.levelRenderer.countRenderedSections(), engine == null ? 0 : engine.terrainRenderer().sectionsDrawn(),
-			engine == null ? 0 : engine.terrainRenderer().drawCalls());
+		LOGGER.info("At the {} picture: the game is drawing {} sections of its own; the engine drew {} + {} of its {} solid sections and {} blended",
+			name, mc.levelRenderer.countRenderedSections(), engine == null ? 0 : engine.terrainRenderer().solidDrawnFirstPass(),
+			engine == null ? 0 : engine.terrainRenderer().solidDrawnSecondPass(), engine == null ? 0 : engine.terrainRenderer().solidSections(),
+			engine == null ? 0 : engine.terrainRenderer().sectionsDrawn());
+		LOGGER.info("At the {} picture: {} frames a second by the game's own count", name, mc.getFps());
+		if (engine != null) {
+			LOGGER.info("At the {} picture: frame {} ms median; world pass {} ms CPU, {} ms GPU", name,
+				String.format(java.util.Locale.ROOT, "%.3f", engine.frameTimes().percentileMillis(0.5)),
+				String.format(java.util.Locale.ROOT, "%.3f", engine.levelCpuMillis()), String.format(java.util.Locale.ROOT, "%.3f", engine.levelGpuMillis()));
+			engine.terrainRenderer().timings().lines().forEach(line -> LOGGER.info("  {}", line));
+		}
 	}
 
 	private static void grab(Minecraft mc, String name) {

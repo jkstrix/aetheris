@@ -51,10 +51,15 @@ public final class EngineReport {
 			terrain.vertices(), megabytes(terrain.meshBytes()), terrain.arenaBlocks(), megabytes(terrain.arenaBytes()), terrain.meshMillis(),
 			terrain.meshesBuilt()));
 		lines.add(String.format(Locale.ROOT, "  %.2f ms of the frame, %s KB uploaded last frame", engine.terrainCpuMillis(), terrain.uploadBytes() >> 10));
-		lines.add(String.format(Locale.ROOT, "drawing: %d sections in %d draw calls, %,d triangles, %.2f ms CPU, %,d transparency re-sorts",
-			engine.terrainRenderer().sectionsDrawn(), engine.terrainRenderer().drawCalls(), engine.terrainRenderer().trianglesDrawn(),
-			engine.terrainDrawCpuMillis(), engine.terrain().translucentResorts()));
+		var renderer = engine.terrainRenderer();
+		lines.add(String.format(Locale.ROOT, "drawing: %d of %d solid sections (%d seen before + %d newly in view), chosen on the GPU",
+			renderer.solidDrawnFirstPass() + renderer.solidDrawnSecondPass(), renderer.solidSections(), renderer.solidDrawnFirstPass(),
+			renderer.solidDrawnSecondPass()));
+		lines.add(String.format(Locale.ROOT, "  %d blended sections, %d draw calls, %.2f ms CPU, %,d transparency re-sorts", renderer.sectionsDrawn(),
+			renderer.drawCalls(), engine.terrainDrawCpuMillis(), engine.terrain().translucentResorts()));
 
+		for (String line : renderer.timings().lines())
+			lines.add("  " + line);
 		if (engine.terrainRenderer().debugLayer() != com.comedymonkey.worldrender.terrain.TerrainRenderer.DebugLayer.NONE)
 			lines.add("showing G-buffer layer: " + engine.terrainRenderer().debugLayer().description());
 

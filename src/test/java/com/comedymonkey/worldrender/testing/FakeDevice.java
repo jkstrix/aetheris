@@ -224,7 +224,32 @@ public final class FakeDevice implements GfxDevice {
 
 	public final List<Draw> draws = new ArrayList<>();
 
-	public int fullscreenDraws, clears;
+	public int fullscreenDraws, clears, computeDispatches, scopes;
+
+	@Override
+	public StateScope preserveState() {
+		scopes++;
+		return () -> {};
+	}
+
+	@Override
+	public void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, List<com.comedymonkey.worldrender.gfx.api.TextureBinding> textures,
+		List<com.comedymonkey.worldrender.gfx.api.ImageBinding> images, GpuBuffer uniforms, int groupsX, int groupsY, int groupsZ) {
+		computeDispatches++;
+	}
+
+	/** One recorded draw whose count is left to the GPU: which vertex buffer and the most commands it may draw. */
+	public record CountedDraw(String vertices, long commandOffset, long countOffset, int maxCount) {}
+
+	public final List<CountedDraw> countedDraws = new ArrayList<>();
+
+	@Override
+	public void drawIndexedIndirectCount(GpuFramebuffer target, GpuProgram program, com.comedymonkey.worldrender.gfx.api.GpuVertexLayout layout,
+		GpuBuffer vertices, GpuBuffer indices, GpuBuffer commands, long commandOffset, GpuBuffer counts, long countOffset, int maxCount,
+		List<com.comedymonkey.worldrender.gfx.api.TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms,
+		com.comedymonkey.worldrender.gfx.api.DrawState state) {
+		countedDraws.add(new CountedDraw(vertices.label(), commandOffset, countOffset, maxCount));
+	}
 
 	@Override
 	public void clearColor(GpuFramebuffer target, int index, float red, float green, float blue, float alpha) {
@@ -295,7 +320,7 @@ public final class FakeDevice implements GfxDevice {
 
 		@Override
 		public ByteBuffer mapped() {
-			if (desc.usage() != BufferUsage.CPU_WRITE_PERSISTENT)
+			if (desc.usage() != BufferUsage.CPU_WRITE_PERSISTENT && desc.usage() != BufferUsage.CPU_READ_PERSISTENT)
 				throw new IllegalStateException(desc.label() + " is not a mapped buffer");
 			return memory;
 		}

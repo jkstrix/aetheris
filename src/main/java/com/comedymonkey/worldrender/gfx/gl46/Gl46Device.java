@@ -21,6 +21,7 @@ import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
 import org.lwjgl.opengl.GL45;
+import org.lwjgl.opengl.GL46;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.opengl.NVXGPUMemoryInfo;
 
@@ -39,6 +40,7 @@ import com.comedymonkey.worldrender.gfx.api.GpuSampler;
 import com.comedymonkey.worldrender.gfx.api.GpuTexture;
 import com.comedymonkey.worldrender.gfx.api.GpuTimer;
 import com.comedymonkey.worldrender.gfx.api.GpuVertexLayout;
+import com.comedymonkey.worldrender.gfx.api.ImageBinding;
 import com.comedymonkey.worldrender.gfx.api.ProgramDesc;
 import com.comedymonkey.worldrender.gfx.api.SamplerDesc;
 import com.comedymonkey.worldrender.gfx.api.ShaderCompileException;
@@ -114,6 +116,14 @@ public final class Gl46Device implements GfxDevice {
 		switch (desc.usage()) {
 			case GPU_ONLY -> GL45.glNamedBufferStorage(id, desc.sizeBytes(), 0);
 			case DYNAMIC -> GL45.glNamedBufferStorage(id, desc.sizeBytes(), GL44.GL_DYNAMIC_STORAGE_BIT);
+			case CPU_READ_PERSISTENT -> {
+				GL45.glNamedBufferStorage(id, desc.sizeBytes(), GL30.GL_MAP_READ_BIT | GL44.GL_MAP_PERSISTENT_BIT);
+				mapped = GL45.glMapNamedBufferRange(id, 0, desc.sizeBytes(), GL30.GL_MAP_READ_BIT | GL44.GL_MAP_PERSISTENT_BIT);
+				if (mapped == null) {
+					GL15.glDeleteBuffers(id);
+					throw new IllegalStateException("the driver would not map " + desc.label());
+				}
+			}
 			case CPU_WRITE_PERSISTENT -> {
 				GL45.glNamedBufferStorage(id, desc.sizeBytes(), GL30.GL_MAP_WRITE_BIT | GL44.GL_MAP_PERSISTENT_BIT);
 				mapped = GL45.glMapNamedBufferRange(id, 0, desc.sizeBytes(),
@@ -262,6 +272,38 @@ public final class Gl46Device implements GfxDevice {
 	}
 
 	@Override
+	public void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, List<TextureBinding> textures, List<ImageBinding> images,
+		GpuBuffer uniforms, int groupsX, int groupsY, int groupsZ) {
+		SavedState saved = save(textures, false);
+		GL20.glUseProgram(((Gl46Program) program).id);
+		bindForCompute(textures, uniforms);
+		for (BufferBinding binding : buffers)
+			GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding.index(), id(binding.buffer()));
+		for (ImageBinding image : images)
+			GL42.glBindImageTexture(image.unit(), id(image.texture()), image.level(), false, 0, GL15.GL_WRITE_ONLY,
+				Gl46Formats.internalFormat(image.texture().format()));
+		GL43.glDispatchCompute(groupsX, groupsY, groupsZ);
+		GL42.glMemoryBarrier(GL42.GL_ALL_BARRIER_BITS);
+		for (ImageBinding image : images)
+			GL42.glBindImageTexture(image.unit(), 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
+		for (BufferBinding binding : buffers)
+			GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding.index(), 0);
+		if (uniforms != null)
+			GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, 0);
+		restore(saved);
+	}
+
+	/** Textures and uniforms for a compute dispatch, which draws into nothing and so leaves the framebuffer alone. */
+	private void bindForCompute(List<TextureBinding> textures, GpuBuffer uniforms) {
+		for (TextureBinding binding : textures) {
+			GL45.glBindTextureUnit(binding.unit(), id(binding.texture()));
+			GL33.glBindSampler(binding.unit(), ((Gl46Sampler) binding.sampler()).id);
+		}
+		if (uniforms != null)
+			GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, id(uniforms));
+	}
+
+	@Override
 	public GpuVertexLayout createVertexLayout(VertexLayoutDesc desc) {
 		int id = GL45.glCreateVertexArrays();
 		for (VertexLayoutDesc.Attribute attribute : desc.attributes()) {
@@ -297,13 +339,22 @@ public final class Gl46Device implements GfxDevice {
 		return new Gl46Sampler(id, desc.label());
 	}
 
+	/** The texture units a pass may bind to; a scope saves all of them, since it cannot know which its calls will use. */
+	private static final int[] SCOPE_UNITS = {0, 1, 2, 3, 4, 5, 6, 7};
+
+	/** The scope in progress, whose saved state every call inside it shares; null outside one. */
+	private SavedState scope;
+
 	/**
 	 * The graphics state a draw is about to change, read so it can be put back. The game and every other mod draw with
 	 * this same context and keep their own records of what is bound and enabled; restoring what was really there keeps
 	 * those records true.
+	 * <p>
+	 * Reading state is slow: each query makes the driver wait for its own work to catch up. A pass with hundreds of
+	 * calls must therefore share one of these ({@link #preserveState}) and not make one per call.
 	 */
-	private final class SavedState {
-		private final List<TextureBinding> textures;
+	private final class SavedState implements StateScope {
+		private final int[] units;
 		private final boolean target;
 		private final int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
 		private final int layout = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
@@ -318,14 +369,17 @@ public final class Gl46Device implements GfxDevice {
 		private int drawFramebuffer;
 		private final int[] viewport = new int[4];
 
-		/** @param target the draw goes to a framebuffer of the engine's, so the bound framebuffer and viewport change too */
-		SavedState(List<TextureBinding> textures, boolean target) {
-			this.textures = textures;
+		/**
+		 * @param units  the texture units that will be bound to
+		 * @param target the bound framebuffer and viewport will change too
+		 */
+		SavedState(int[] units, boolean target) {
+			this.units = units;
 			this.target = target;
-			boundTextures = new int[textures.size()];
-			boundSamplers = new int[textures.size()];
-			for (int i = 0; i < textures.size(); i++) {
-				GL13.glActiveTexture(GL13.GL_TEXTURE0 + textures.get(i).unit());
+			boundTextures = new int[units.length];
+			boundSamplers = new int[units.length];
+			for (int i = 0; i < units.length; i++) {
+				GL13.glActiveTexture(GL13.GL_TEXTURE0 + units[i]);
 				boundTextures[i] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
 				boundSamplers[i] = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
 			}
@@ -356,14 +410,46 @@ public final class Gl46Device implements GfxDevice {
 			else
 				GL11.glDisable(GL11.GL_DEPTH_TEST);
 			GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, commands);
-			for (int i = 0; i < textures.size(); i++) {
-				GL45.glBindTextureUnit(textures.get(i).unit(), boundTextures[i]);
-				GL33.glBindSampler(textures.get(i).unit(), boundSamplers[i]);
+			for (int i = 0; i < units.length; i++) {
+				GL45.glBindTextureUnit(units[i], boundTextures[i]);
+				GL33.glBindSampler(units[i], boundSamplers[i]);
 			}
 			GL13.glActiveTexture(unit);
 			GL30.glBindVertexArray(layout);
 			GL20.glUseProgram(program);
 		}
+
+		/** Ends the scope this state was saved for. */
+		@Override
+		public void close() {
+			if (scope == this) {
+				scope = null;
+				restore();
+			}
+		}
+	}
+
+	@Override
+	public StateScope preserveState() {
+		if (scope != null)
+			throw new IllegalStateException("a state scope is already open");
+		scope = new SavedState(SCOPE_UNITS, true);
+		return scope;
+	}
+
+	/** Saves state for one call, unless a scope is open and has already saved it. */
+	private SavedState save(List<TextureBinding> textures, boolean target) {
+		if (scope != null)
+			return null;
+		int[] units = new int[textures.size()];
+		for (int i = 0; i < units.length; i++)
+			units[i] = textures.get(i).unit();
+		return new SavedState(units, target);
+	}
+
+	private static void restore(SavedState saved) {
+		if (saved != null)
+			saved.restore();
 	}
 
 	private void bind(GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms) {
@@ -371,6 +457,10 @@ public final class Gl46Device implements GfxDevice {
 			Gl46Framebuffer framebuffer = (Gl46Framebuffer) target;
 			GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer.id());
 			GL11.glViewport(0, 0, framebuffer.width(), framebuffer.height());
+		} else if (scope != null) {
+			// "the frame's current target" is the one that was bound when the scope began, whatever a call since has bound
+			GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, scope.drawFramebuffer);
+			GL11.glViewport(scope.viewport[0], scope.viewport[1], scope.viewport[2], scope.viewport[3]);
 		}
 		for (TextureBinding binding : textures) {
 			GL45.glBindTextureUnit(binding.unit(), id(binding.texture()));
@@ -387,7 +477,7 @@ public final class Gl46Device implements GfxDevice {
 
 	@Override
 	public void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms) {
-		SavedState saved = new SavedState(textures, target != null);
+		SavedState saved = save(textures, target != null);
 		if (fullscreenLayout == 0)
 			fullscreenLayout = GL45.glCreateVertexArrays();
 		GL20.glUseProgram(((Gl46Program) program).id);
@@ -401,7 +491,7 @@ public final class Gl46Device implements GfxDevice {
 		GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
 		if (uniforms != null)
 			GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, 0);
-		saved.restore();
+		restore(saved);
 	}
 
 	@Override
@@ -410,9 +500,29 @@ public final class Gl46Device implements GfxDevice {
 		DrawState state) {
 		if (commandCount == 0)
 			return;
-		Gl46VertexLayout vertexLayout = (Gl46VertexLayout) layout;
-		SavedState saved = new SavedState(textures, target != null);
+		SavedState saved = beginIndirect(target, program, layout, vertices, indices, commands, textures, storage, uniforms, state);
+		GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, commandOffset, commandCount, 20);
+		endIndirect(saved, storage, uniforms);
+	}
 
+	@Override
+	public void drawIndexedIndirectCount(GpuFramebuffer target, GpuProgram program, GpuVertexLayout layout, GpuBuffer vertices, GpuBuffer indices,
+		GpuBuffer commands, long commandOffset, GpuBuffer counts, long countOffset, int maxCount, List<TextureBinding> textures,
+		List<BufferBinding> storage, GpuBuffer uniforms, DrawState state) {
+		if (maxCount == 0)
+			return;
+		SavedState saved = beginIndirect(target, program, layout, vertices, indices, commands, textures, storage, uniforms, state);
+		// nothing else in the game uses this binding point, so it is left at zero afterwards
+		GL15.glBindBuffer(GL46.GL_PARAMETER_BUFFER, id(counts));
+		GL46.glMultiDrawElementsIndirectCount(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, commandOffset, countOffset, maxCount, 20);
+		GL15.glBindBuffer(GL46.GL_PARAMETER_BUFFER, 0);
+		endIndirect(saved, storage, uniforms);
+	}
+
+	private SavedState beginIndirect(GpuFramebuffer target, GpuProgram program, GpuVertexLayout layout, GpuBuffer vertices, GpuBuffer indices,
+		GpuBuffer commands, List<TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms, DrawState state) {
+		Gl46VertexLayout vertexLayout = (Gl46VertexLayout) layout;
+		SavedState saved = save(textures, target != null);
 		GL20.glUseProgram(((Gl46Program) program).id);
 		GL45.glVertexArrayVertexBuffer(vertexLayout.id, 0, id(vertices), 0, vertexLayout.stride);
 		GL45.glVertexArrayElementBuffer(vertexLayout.id, id(indices));
@@ -432,14 +542,15 @@ public final class Gl46Device implements GfxDevice {
 		} else {
 			GL11.glDisable(GL11.GL_BLEND);
 		}
+		return saved;
+	}
 
-		GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, commandOffset, commandCount, 20);
-
+	private void endIndirect(SavedState saved, List<BufferBinding> storage, GpuBuffer uniforms) {
 		if (uniforms != null)
 			GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, 0);
 		for (BufferBinding binding : storage)
 			GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding.index(), 0);
-		saved.restore();
+		restore(saved);
 	}
 
 	@Override

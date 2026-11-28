@@ -9,8 +9,8 @@ public interface GpuBuffer extends GpuResource {
 	BufferUsage usage();
 
 	/**
-	 * The buffer's memory, for a {@link BufferUsage#CPU_WRITE_PERSISTENT} buffer. Writes are seen by the GPU after
-	 * {@link GfxDevice#flushMapped}.
+	 * The buffer's memory, for a {@link BufferUsage#CPU_WRITE_PERSISTENT} buffer (writes are seen by the GPU after
+	 * {@link GfxDevice#flushMapped}) or a {@link BufferUsage#CPU_READ_PERSISTENT} one.
 	 *
 	 * @throws IllegalStateException for any other usage
 	 */

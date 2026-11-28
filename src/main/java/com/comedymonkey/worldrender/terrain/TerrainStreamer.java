@@ -90,7 +90,7 @@ public final class TerrainStreamer implements AutoCloseable {
 	private static final long SNAPSHOT_BUDGET_NANOS = 1_500_000;
 	/** How many of the nearest dirty sections are considered each frame. */
 	private static final int CANDIDATES = 64;
-	static final long ARENA_BLOCK_BYTES = 64L << 20, UPLOAD_RING_BYTES = 64L << 20;
+	static final long ARENA_BLOCK_BYTES = 64L << 20, BLENDED_ARENA_BLOCK_BYTES = 32L << 20, UPLOAD_RING_BYTES = 64L << 20;
 	/** How many sections may have their translucent quads re-sorted in one frame (the game's own limit is 15). */
 	private static final int RESORTS_PER_FRAME = 16;
 	/** The camera must move this far, in blocks, before a section's translucent quads are sorted again (as in the game). */
@@ -98,6 +98,12 @@ public final class TerrainStreamer implements AutoCloseable {
 
 	private final Source source;
 	private final GeometryArena arena;
+	/**
+	 * Blended meshes are kept apart from solid ones, in buffers of their own. They are drawn in order of distance, and
+	 * consecutive sections can share a draw call only when they are in the same buffer; being small, blended meshes
+	 * normally all fit in one, so the whole blended pass is one call.
+	 */
+	private final GeometryArena blendedArena;
 	private final UploadRing uploads;
 	private final ExecutorService workers;
 	private final int workerCount;
@@ -113,6 +119,8 @@ public final class TerrainStreamer implements AutoCloseable {
 	 */
 	private final LongOpenHashSet blocked = new LongOpenHashSet();
 	private final Long2ObjectOpenHashMap<Stored> stored = new Long2ObjectOpenHashMap<>();
+	/** Those of {@link #stored} that have blended geometry: far fewer, and gone through every frame to be drawn in order. */
+	private final Long2ObjectOpenHashMap<Stored> blended = new Long2ObjectOpenHashMap<>();
 	private final ConcurrentLinkedQueue<Finished> finished = new ConcurrentLinkedQueue<>();
 	/** Finished meshes the upload ring had no room for last frame. */
 	private final ArrayDeque<Finished> awaitingUpload = new ArrayDeque<>();
@@ -132,6 +140,7 @@ public final class TerrainStreamer implements AutoCloseable {
 	public TerrainStreamer(GfxDevice device, Source source) {
 		this.source = source;
 		this.arena = new GeometryArena(device, ARENA_BLOCK_BYTES, TerrainVertex.BYTES);
+		this.blendedArena = new GeometryArena(device, BLENDED_ARENA_BLOCK_BYTES, TerrainVertex.BYTES);
 		this.uploads = new UploadRing(device, UPLOAD_RING_BYTES);
 		this.workerCount = Math.max(1, Runtime.getRuntime().availableProcessors() - 2);
 		AtomicInteger number = new AtomicInteger();
@@ -199,6 +208,22 @@ public final class TerrainStreamer implements AutoCloseable {
 		cameraZ = (int) Math.floor(z / 16);
 	}
 
+	/** Told as sections' solid meshes come and go, so a list of them can be kept without going through them all. */
+	public interface OpaqueListener {
+		/** A section has a solid mesh, new or replacing its old one. */
+		void stored(long section, GeometryArena.Range range, int vertices);
+
+		/** A section's solid mesh is gone. */
+		void released(long section);
+	}
+
+	private OpaqueListener opaqueListener;
+
+	/** Sets who is told of solid meshes coming and going. Meshes already stored are not announced. */
+	public void setOpaqueListener(OpaqueListener listener) {
+		opaqueListener = listener;
+	}
+
 	/** Told of each stored mesh of one pass. */
 	@FunctionalInterface
 	public interface MeshVisitor {
@@ -212,14 +237,18 @@ public final class TerrainStreamer implements AutoCloseable {
 	}
 
 	public void forEachTranslucent(MeshVisitor visitor) {
-		for (var entry : stored.long2ObjectEntrySet())
-			if (entry.getValue().translucent != null)
-				visitor.accept(entry.getLongKey(), entry.getValue().translucent, entry.getValue().translucentVertices);
+		for (var entry : blended.long2ObjectEntrySet())
+			visitor.accept(entry.getLongKey(), entry.getValue().translucent, entry.getValue().translucentVertices);
 	}
 
-	/** The GPU buffer that mesh ranges with this block number are in. */
+	/** The GPU buffer that solid mesh ranges with this block number are in. */
 	public GpuBuffer meshBuffer(int block) {
 		return arena.buffer(new GeometryArena.Range(block, 0, 0));
+	}
+
+	/** The GPU buffer that blended mesh ranges with this block number are in. */
+	public GpuBuffer blendedMeshBuffer(int block) {
+		return blendedArena.buffer(new GeometryArena.Range(block, 0, 0));
 	}
 
 	private long distanceSquared(long section) {
@@ -277,13 +306,13 @@ public final class TerrainStreamer implements AutoCloseable {
 		}
 		float[] centres = null;
 		if (mesh.translucent() != null) {
-			translucent = arena.allocate(mesh.translucent().capacity());
+			translucent = blendedArena.allocate(mesh.translucent().capacity());
 			// blended quads must be drawn farthest first, so they go up already in order for where the camera is now
 			centres = quadCentres(mesh.translucent());
 			ByteBuffer sorted = sortedFarthestFirst(result.section, mesh.translucent(), centres);
-			if (!uploads.upload(sorted, mesh.translucent().capacity(), arena.buffer(translucent), translucent.offset())) {
+			if (!uploads.upload(sorted, mesh.translucent().capacity(), blendedArena.buffer(translucent), translucent.offset())) {
 				// the opaque half's copy is already issued into a range that is now given back: harmless, nothing reads it
-				arena.free(translucent);
+				blendedArena.free(translucent);
 				if (opaque != null)
 					arena.free(opaque);
 				return false;
@@ -296,6 +325,10 @@ public final class TerrainStreamer implements AutoCloseable {
 			entry.sortedY = cameraBlockY;
 			entry.sortedZ = cameraBlockZ;
 			stored.put(result.section, entry);
+			if (translucent != null)
+				blended.put(result.section, entry);
+			if (opaque != null && opaqueListener != null)
+				opaqueListener.stored(result.section, opaque, mesh.opaqueVertices());
 			storedVertices += mesh.opaqueVertices() + mesh.translucentVertices();
 		}
 		meshedTotal++;
@@ -351,9 +384,9 @@ public final class TerrainStreamer implements AutoCloseable {
 		long[] due = new long[RESORTS_PER_FRAME];
 		long[] dueDistance = new long[RESORTS_PER_FRAME];
 		int found = 0;
-		for (var entry : stored.long2ObjectEntrySet()) {
+		for (var entry : blended.long2ObjectEntrySet()) {
 			Stored mesh = entry.getValue();
-			if (mesh.translucent == null || mesh.translucentVertices <= 4)
+			if (mesh.translucentVertices <= 4)
 				continue;
 			double dx = cameraBlockX - mesh.sortedX, dy = cameraBlockY - mesh.sortedY, dz = cameraBlockZ - mesh.sortedZ;
 			if (dx * dx + dy * dy + dz * dz < RESORT_DISTANCE * RESORT_DISTANCE)
@@ -373,7 +406,7 @@ public final class TerrainStreamer implements AutoCloseable {
 		for (int i = 0; i < found; i++) {
 			Stored mesh = stored.get(due[i]);
 			ByteBuffer sorted = sortedFarthestFirst(due[i], mesh.translucentQuads, mesh.translucentCentres);
-			if (!uploads.upload(sorted, mesh.translucentQuads.capacity(), arena.buffer(mesh.translucent), mesh.translucent.offset()))
+			if (!uploads.upload(sorted, mesh.translucentQuads.capacity(), blendedArena.buffer(mesh.translucent), mesh.translucent.offset()))
 				return;
 			mesh.sortedX = cameraBlockX;
 			mesh.sortedY = cameraBlockY;
@@ -391,10 +424,14 @@ public final class TerrainStreamer implements AutoCloseable {
 		Stored old = stored.remove(section);
 		if (old == null)
 			return;
-		if (old.opaque != null)
+		blended.remove(section);
+		if (old.opaque != null) {
 			arena.free(old.opaque);
+			if (opaqueListener != null)
+				opaqueListener.released(section);
+		}
 		if (old.translucent != null)
-			arena.free(old.translucent);
+			blendedArena.free(old.translucent);
 		storedVertices -= old.opaqueVertices + old.translucentVertices;
 	}
 
@@ -460,8 +497,8 @@ public final class TerrainStreamer implements AutoCloseable {
 
 	/** Figures for the overlay and for tests. */
 	public Stats stats() {
-		return new Stats(versions.size(), stored.size(), dirty.size() + blocked.size(), inFlight.get(), storedVertices, arena.usedBytes(), arena.capacityBytes(),
-			arena.blockCount(), meshedTotal, meshMillisSmoothed, uploads.bytesLastFrame(), workerCount);
+		return new Stats(versions.size(), stored.size(), dirty.size() + blocked.size(), inFlight.get(), storedVertices, arena.usedBytes() + blendedArena.usedBytes(),
+			arena.capacityBytes() + blendedArena.capacityBytes(), arena.blockCount() + blendedArena.blockCount(), meshedTotal, meshMillisSmoothed, uploads.bytesLastFrame(), workerCount);
 	}
 
 	/**
@@ -499,7 +536,9 @@ public final class TerrainStreamer implements AutoCloseable {
 		finished.clear();
 		awaitingUpload.clear();
 		stored.clear();
+		blended.clear();
 		arena.close();
+		blendedArena.close();
 		uploads.close();
 	}
 }

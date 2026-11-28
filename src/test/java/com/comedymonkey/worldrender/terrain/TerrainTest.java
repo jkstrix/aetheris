@@ -213,7 +213,7 @@ class TerrainTest {
 			assertEquals(5, stats.waiting(), "sections whose neighbours aren't loaded stay queued");
 			assertEquals(30 * 4 + 15 * 8, stats.vertices());
 			assertEquals(stats.vertices() * TerrainVertex.BYTES, stats.meshBytes());
-			assertEquals(1, stats.arenaBlocks());
+			assertEquals(2, stats.arenaBlocks(), "one buffer of solid meshes and one of blended");
 			assertEquals(Optional.of(true), streamer.hasMesh(3));
 			assertEquals(Optional.of(false), streamer.hasMesh(37), "an empty section is known but has no mesh");
 			assertEquals(Optional.empty(), streamer.hasMesh(99));
@@ -286,7 +286,7 @@ class TerrainTest {
 		float[] height = new float[1];
 		streamer.forEachTranslucent((section, range, vertices) -> {
 			ByteBuffer read = ByteBuffer.allocateDirect(TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
-			device.readBuffer(streamer.meshBuffer(range.block()), range.offset(), read);
+			device.readBuffer(streamer.blendedMeshBuffer(range.block()), range.offset(), read);
 			height[0] = TerrainVertex.unpackPosition(read.getShort(2));
 		});
 		return height[0];
