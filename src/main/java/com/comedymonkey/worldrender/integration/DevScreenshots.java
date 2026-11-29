@@ -44,6 +44,14 @@ final class DevScreenshots {
 	private static final boolean ENTITIES = Boolean.getBoolean("worldrender.devEntities");
 	/** Which way to turn the player before the pictures, as "yaw,pitch" ({@code -Dworldrender.devLook}), or null. */
 	private static final String LOOK = System.getProperty("worldrender.devLook");
+	/** Whether to set some lights on the showcase's floor ({@code -Dworldrender.devLights=true}). */
+	private static final boolean LIGHTS = Boolean.getBoolean("worldrender.devLights");
+	/** Whether to stand the player over the nearest open water, looking east ({@code -Dworldrender.devWater=true}). */
+	private static final boolean WATER = Boolean.getBoolean("worldrender.devWater");
+	/** How many made-up light sources to ring the player with, for measuring what many lights cost ({@code -Dworldrender.devFakeLights}). */
+	private static final int FAKE_LIGHTS = Integer.getInteger("worldrender.devFakeLights", 0);
+	/** Which hotbar slot to select before the pictures, 0 to 8 ({@code -Dworldrender.devHold}), or -1 to leave it. */
+	private static final int HOLD = Integer.getInteger("worldrender.devHold", -1);
 	private static final long TIME = Long.getLong("worldrender.devTime", -1L);
 	/** How long each view is left on screen before its picture, so the picture is of that view and nothing in between. */
 	private static final long SETTLE_NANOS = 1_500_000_000L;
@@ -51,6 +59,7 @@ final class DevScreenshots {
 
 	/** -1: quieten the scene; 0: the engine's picture; 1 to the number of layers: each layer; then vanilla; then done. */
 	private static int stage = -1;
+	private static boolean fakeLightsSet;
 	private static long readyAt;
 
 	private DevScreenshots() {}
@@ -82,6 +91,22 @@ final class DevScreenshots {
 		} else if (stage == 0) {
 			if (engine == null || now < readyAt)
 				return;
+			if (FAKE_LIGHTS > 0 && !fakeLightsSet) {
+				// made-up lights in two rings round the player, a little above the ground; then a wait for the timings to settle
+				double[] lights = new double[FAKE_LIGHTS * 7];
+				for (int light = 0; light < FAKE_LIGHTS; light++) {
+					double turn = light * 2 * Math.PI / FAKE_LIGHTS, ring = 3 + (light % 2) * 5;
+					lights[light * 7] = mc.player.getX() + Math.cos(turn) * ring;
+					lights[light * 7 + 1] = mc.player.getY() + 1.5;
+					lights[light * 7 + 2] = mc.player.getZ() + Math.sin(turn) * ring;
+					lights[light * 7 + 3] = 14;
+					lights[light * 7 + 4] = lights[light * 7 + 5] = lights[light * 7 + 6] = 1;
+				}
+				engine.terrainRenderer().setExtraLights(lights);
+				fakeLightsSet = true;
+				readyAt = now + SETTLE_NANOS * 3;
+				return;
+			}
 			report(mc, controller, "worldrender");
 			grab(mc, "worldrender");
 			next(engine, 1, now);
@@ -150,6 +175,11 @@ final class DevScreenshots {
 					String[] look = LOOK.split(",");
 					player.teleportTo(server.overworld(), player.getX(), player.getY(), player.getZ(), Float.parseFloat(look[0]), Float.parseFloat(look[1]));
 				}
+			if (LIGHTS)
+				lights(server.overworld());
+			if (WATER)
+				for (ServerPlayer player : server.getPlayerList().getPlayers())
+					water(server.overworld(), player);
 			if (ENTITIES)
 				for (ServerPlayer player : server.getPlayerList().getPlayers())
 					entities(server.overworld(), player);
@@ -157,6 +187,11 @@ final class DevScreenshots {
 		// The game remakes its frame's textures, as it does when the interface's scale is changed: the engine must notice,
 		// or every picture after this is drawn into textures that no longer exist.
 		mc.resizeDisplay();
+		// -Dworldrender.devThird=true looks back at the player from in front, to see how an entity is lit
+		if (Boolean.getBoolean("worldrender.devThird"))
+			mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
+		if (HOLD >= 0 && mc.player != null)
+			mc.player.getInventory().selected = HOLD;
 		LOGGER.info("Development screenshots: removed the player's effects and cleared the weather");
 	}
 
@@ -239,6 +274,56 @@ final class DevScreenshots {
 		}
 	}
 
+	/** Sets a torch, a soul lantern and a redstone torch on the showcase's floor, in front of its wall. */
+	private static void lights(ServerLevel level) {
+		java.nio.file.Path record = level.getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("worldrender-showcase.txt");
+		try {
+			String[] at = java.nio.file.Files.readString(record).trim().split(" ");
+			int x = Integer.parseInt(at[0]), floor = Integer.parseInt(at[1]), z = Integer.parseInt(at[2]);
+			level.setBlockAndUpdate(new BlockPos(x - 2, floor + 1, z - 2), Blocks.AIR.defaultBlockState());
+			level.setBlockAndUpdate(new BlockPos(x, floor + 1, z - 3), Blocks.TORCH.defaultBlockState());
+			// and a post beside the torch, for the torch to cast a shadow of
+			level.setBlockAndUpdate(new BlockPos(x - 1, floor + 1, z - 2), Blocks.OAK_LOG.defaultBlockState());
+			level.setBlockAndUpdate(new BlockPos(x - 1, floor + 2, z - 2), Blocks.OAK_LOG.defaultBlockState());
+			level.setBlockAndUpdate(new BlockPos(x - 2, floor + 1, z + 2), Blocks.SOUL_LANTERN.defaultBlockState());
+			level.setBlockAndUpdate(new BlockPos(x, floor + 1, z + 3), Blocks.REDSTONE_TORCH.defaultBlockState());
+		} catch (java.io.IOException | RuntimeException e) {
+			LOGGER.warn("Development lights: there is no showcase to set them on", e);
+		}
+	}
+
+	/**
+	 * Finds the nearest open water at sea level (water for four blocks every way), sets one block just above it to stand
+	 * on, and stands the player there looking east, low over the water, towards the morning sun.
+	 */
+	private static void water(ServerLevel level, ServerPlayer player) {
+		int sea = level.getSeaLevel() - 1;
+		BlockPos from = player.blockPosition();
+		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+		for (int radius = 8; radius <= 160; radius += 8)
+			for (int dx = -radius; dx <= radius; dx += 8)
+				search:
+				for (int dz = -radius; dz <= radius; dz += 8) {
+					if (Math.max(Math.abs(dx), Math.abs(dz)) != radius)
+						continue;
+					for (int ox = -4; ox <= 4; ox += 2)
+						for (int oz = -4; oz <= 4; oz += 2)
+							if (!level.getFluidState(at.set(from.getX() + dx + ox, sea, from.getZ() + dz + oz)).is(net.minecraft.tags.FluidTags.WATER))
+								continue search;
+					// (open to the sky: a flooded cave at sea level is not the lake that is wanted)
+					if (!level.canSeeSky(new BlockPos(from.getX() + dx, sea + 1, from.getZ() + dz)))
+						continue;
+					int x = from.getX() + dx, z = from.getZ() + dz;
+					// -Dworldrender.devHigh=true stands the player 60 blocks above the water instead, looking down across it
+					int up = Boolean.getBoolean("worldrender.devHigh") ? 60 : 1;
+					level.setBlockAndUpdate(new BlockPos(x, sea + up, z), Blocks.STONE.defaultBlockState());
+					player.teleportTo(level, x + 0.5, sea + up + 1, z + 0.5, -90, up > 1 ? 24 : 14);
+					LOGGER.info("Development water view: standing over open water at {} {} {}", x, sea + 2, z);
+					return;
+				}
+		LOGGER.warn("Development water view: no open water within 160 blocks");
+	}
+
 	/** Moves on: shows the next layer, or after the last one hands the frame back to vanilla. */
 	private static void next(Engine engine, int nextStage, long now) {
 		stage = nextStage;
@@ -270,7 +355,8 @@ final class DevScreenshots {
 				String.format(java.util.Locale.ROOT, "%.3f", engine.frameTimes().percentileMillis(0.5)),
 				String.format(java.util.Locale.ROOT, "%.3f", engine.levelCpuMillis()), String.format(java.util.Locale.ROOT, "%.3f", engine.levelGpuMillis()));
 			engine.terrainRenderer().timings().lines().forEach(line -> LOGGER.info("  {}", line));
-			LOGGER.info("  shadow maps drawn that frame: {}", engine.terrainRenderer().shadowRedraws());
+			LOGGER.info("  shadow maps drawn that frame: {}; light sources in use: {}; light shadow pictures drawn: {}", engine.terrainRenderer().shadowRedraws(), engine.terrainRenderer().lightsInUse(),
+					engine.terrainRenderer().lightShadowRedraws());
 		}
 	}
 

@@ -77,15 +77,43 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 		BlockPos origin = pos.origin();
 		PoseStack pose = new PoseStack();
 		RandomSource random = RandomSource.create();
+		ShoreDistance shore = null;
+		float[] lights = new float[0];
+		int lightCount = 0;
 		ModelBlockRenderer.enableCaching();
 		try {
 			for (BlockPos at : BlockPos.betweenClosed(origin, origin.offset(15, 15, 15))) {
 				BlockState state = region.getBlockState(at);
 				FluidState fluid = state.getFluidState();
+				// A block that gives light is recorded as a light source. Of a light-giving fluid (lava) only the surface
+				// counts, and of that one block in four: a lake of lava is otherwise thousands of lights, and would crowd out
+				// every torch near it.
+				int emission = state.getLightEmission(region, at);
+				if (emission > 0 && !fluid.isEmpty() && ((at.getX() & 1) != 0 || (at.getZ() & 1) != 0 || !region.getFluidState(at.above()).isEmpty()))
+					emission = 0;
+				if (emission > 0 && lightCount < MAX_LIGHTS_PER_SECTION) {
+					if ((lightCount + 1) * SectionMesh.LIGHT_FLOATS > lights.length)
+						lights = java.util.Arrays.copyOf(lights, Math.max(8, lightCount * 2) * SectionMesh.LIGHT_FLOATS);
+					int base = lightCount++ * SectionMesh.LIGHT_FLOATS;
+					float[] colour = lightColour(state);
+					lights[base] = SectionPos.sectionRelative(at.getX()) + 0.5f;
+					lights[base + 1] = SectionPos.sectionRelative(at.getY()) + 0.5f;
+					lights[base + 2] = SectionPos.sectionRelative(at.getZ()) + 0.5f;
+					lights[base + 3] = emission;
+					lights[base + 4] = colour[0];
+					lights[base + 5] = colour[1];
+					lights[base + 6] = colour[2];
+				}
 				if (!fluid.isEmpty()) {
 					QuadSink sink = sinkFor(ItemBlockRenderTypes.getRenderLayer(fluid), opaque, translucent, TerrainVertex.FLAG_FLUID);
+					// water's vertices carry how far they are from the shore, for the waves
+					if (fluid.is(net.minecraft.tags.FluidTags.WATER)) {
+						if (shore == null)
+							shore = new ShoreDistance(region, origin);
+						sink.shore(shore);
+					}
 					blocks.renderLiquid(at, unshaded, sink, state, fluid);
-					sink.finishPending();
+					sink.shore(null);
 				}
 				if (state.getRenderShape() == RenderShape.MODEL) {
 					BakedModel model = blocks.getBlockModel(state);
@@ -108,7 +136,34 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 		} finally {
 			ModelBlockRenderer.clearCache();
 		}
-		return new SectionMesh(writers[0].take(), writers[1].take(), System.nanoTime() - start);
+		return new SectionMesh(writers[0].take(), writers[1].take(), System.nanoTime() - start,
+			lightCount == 0 ? null : java.util.Arrays.copyOf(lights, lightCount * SectionMesh.LIGHT_FLOATS));
+	}
+
+	/** A section with more light sources than this has the rest left out (they still light by the game's light levels). */
+	private static final int MAX_LIGHTS_PER_SECTION = 64;
+	private static final float[] PLAIN = {1, 1, 1}, SOUL = {0.45f, 0.8f, 1.15f}, RED = {1.15f, 0.3f, 0.25f}, FIRE = {1.1f, 0.8f, 0.55f},
+		COOL = {0.8f, 0.95f, 1.15f}, PURPLE = {0.85f, 0.6f, 1.2f}, GREEN = {0.6f, 1.1f, 0.6f};
+
+	/**
+	 * A light-giving block's colour, relative to plain torchlight (which the game's own lightmap already tints warm).
+	 * The game has no colour for a light, so this goes by the block's name; anything not recognised is plain.
+	 */
+	public static float[] lightColour(BlockState state) {
+		String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+		if (name.contains("soul"))
+			return SOUL;
+		if (name.contains("redstone"))
+			return RED;
+		if (name.contains("sea_lantern") || name.contains("conduit") || name.contains("beacon") || name.contains("end_rod") || name.contains("sea_pickle"))
+			return COOL;
+		if (name.contains("amethyst") || name.contains("portal") || name.contains("crying_obsidian") || name.contains("respawn_anchor"))
+			return PURPLE;
+		if (name.contains("verdant") || name.contains("glow_lichen") || name.contains("sculk"))
+			return GREEN;
+		if (name.contains("fire") || name.contains("lava") || name.contains("magma") || name.contains("furnace") || name.contains("smoker"))
+			return FIRE;
+		return PLAIN;
 	}
 
 	/** Which pass a Minecraft render layer's geometry goes to, with the sink set to mark it as that layer needs. */

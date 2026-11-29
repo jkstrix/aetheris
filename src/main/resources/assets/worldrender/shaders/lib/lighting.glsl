@@ -1,7 +1,11 @@
 // The engine's lighting, shared by the pass that lights solid terrain from the G-buffer (terrain/resolve.frag) and the
 // pass that draws blended terrain (terrain/forward.frag). Needs lib/terrain_frame.glsl first, and these samplers
-// declared by the shader that includes it: uLightmap (the game's lightmap), uShadowNear and uShadowWide (the shadow
-// maps, as sampler2DShadow).
+// declared by the shader that includes it: uLightmap (the game's lightmap), uShadowNear and uShadowWide (the sun's
+// shadow maps) and uLightShadows (the light sources' shadow pictures) and uEntityShadows (the entities' shadow map), those four as
+// sampler2DShadow; and uLightCells (the grid the light sources are sorted into).
+
+#include "lib/sky.glsl"
+#include "lib/clouds.glsl"
 
 const float PI = 3.14159265359;
 // How bright the finished picture is made before it is fitted to the screen's range, and how much of the sky's share of
@@ -87,6 +91,25 @@ vec2 castShadow(sampler2DShadow map, mat4 toShadow, vec3 position, vec3 faceNorm
 	return vec2(lit / 16.0, edge);
 }
 
+// The same for the entities' shadow map, with four readings where the terrain's maps take sixteen. Every lit pixel
+// asks this, and nearly every one is nowhere near an entity's shadow; an entity's shadow is small and moves, and its
+// edge is not looked at as a wall's is.
+float entityShadow(vec3 position, vec3 faceNormal) {
+	vec4 clip = uEntityShadowMatrix * vec4(position + faceNormal * 0.03, 1.0);
+	if (max(max(abs(clip.x), abs(clip.y)), abs(clip.z)) >= 0.98)
+		return 1.0;
+	vec3 place = clip.xyz * 0.5 + 0.5;
+	float texel = 1.0 / uShadow.x;
+	float lit = 0.0;
+	for (int i = 0; i < 4; i++)
+		lit += texture(uEntityShadows, vec3(place.xy + (vec2(i & 1, i >> 1) * 2.0 - 1.0) * texel, place.z - 2.0e-4));
+	return lit * 0.25;
+}
+
+// Whether entities' shadows fall on what is being lit. A pass lighting the entities themselves turns this off: an
+// entity read against its own depth in the map would shade itself in patches.
+bool entityShadowsFall = true;
+
 // How much of the sun's light arrives at a surface point, 0 to 1: past other blocks, past the surface's own relief,
 // and not at all on a face turned from the sun.
 float sunArrives(vec3 position, vec3 faceNormal, vec4 lightData) {
@@ -100,9 +123,17 @@ float sunArrives(vec3 position, vec3 faceNormal, vec4 lightData) {
 			shadow = vec2(mix(shadow.x, mix(wide.x, arrives, wide.y), shadow.y), 0.0);
 		}
 		arrives = shadow.x;
+		// and what moves: the entities' own map
+		if (entityShadowsFall && uEntityShadow.x > 0.5)
+			arrives *= entityShadow(position, faceNormal);
 	}
-	return arrives * lightData.w;
+	// and the clouds' shadows, which lie over everything alike
+	return arrives * lightData.w * cloudShadow(position);
 }
+
+// What the surface mirrors of the world as the screen shows it, as light, and in alpha how far to trust it; set by a
+// pass that can look (lib/reflection.glsl). Where it is not trusted the stand-in below is used.
+vec4 reflectedScene = vec4(0.0);
 
 // Whether surfaceLight adds the reflection of the surroundings to shine. A pass that mixes that reflection in its own
 // way (blended terrain, which must also work out how opaque the reflection makes it) turns this off and calls
@@ -123,10 +154,159 @@ vec3 surroundings(vec3 direction, float blur, float skySeen) {
 	// ground in the open: a dull green-grey, lit by the sun and the sky
 	vec3 ground = vec3(0.16, 0.17, 0.11) * (sunStrength * 0.8 + 0.35);
 	float height = direction.y * (1.0 - blur);
+	// with the engine's own sky, what is above the horizon is that sky's air (not its sun: the sun's highlight is worked
+	// out apart) and the horizon is its horizon
+	if (uSkyMore.y > 0.5) {
+		horizon = skyAtmosphere(normalize(vec3(direction.x, 0.03, direction.z)));
+		overhead = skyAtmosphere(vec3(0.0, 1.0, 0.0));
+		if (height >= 0.0)
+			return mix(skyAtmosphere(normalize(vec3(direction.x, max(height, 0.02), direction.z))), (horizon + overhead + ground) / 3.0, blur) * skySeen;
+	}
 	vec3 seen = height >= 0.0 ? mix(horizon, overhead, smoothstep(0.0, 0.5, height)) : mix(horizon, ground, smoothstep(0.0, -0.15, height));
 	// a rough surface mirrors a blur of all of it
 	seen = mix(seen, (horizon + overhead + ground) / 3.0, blur);
 	return seen * skySeen;
+}
+
+// The highlight a light in a given direction makes on a surface, as a multiple of that light's strength (GGX, with
+// Smith's shadowing and Schlick's fresnel; the facing term is included).
+vec3 highlightFrom(vec3 toLight, vec3 normal, vec3 toCamera, float roughness, vec3 f0) {
+	float facing = max(dot(normal, toLight), 0.0);
+	if (facing <= 0.0)
+		return vec3(0.0);
+	vec3 halfway = normalize(toLight + toCamera);
+	float nh = max(dot(normal, halfway), 0.0), nv = max(dot(normal, toCamera), 1.0e-3), vh = max(dot(toCamera, halfway), 0.0);
+	float a2 = roughness * roughness;
+	float spread = nh * nh * (a2 - 1.0) + 1.0;
+	float k = roughness * 0.5;
+	float shadowing = (facing / (facing * (1.0 - k) + k)) * (nv / (nv * (1.0 - k) + k));
+	return a2 / (PI * spread * spread) * shadowing * (f0 + (1.0 - f0) * pow(1.0 - vh, 5.0)) / (4.0 * nv) * PI;
+}
+
+// How much of a light source's light reaches a place past the terrain, 0 to 1, from the light's shadow pictures. A
+// light has six, one looking each way along the world's axes, each a square view a right angle wide, kept side by side
+// in one texture with the lights one above another (TerrainRenderer.drawLightShadows; the two must agree on which way
+// each picture looks and which way is up in it).
+//   place    which light's pictures
+//   lightAt  where the light is, relative to the camera, and reach how far its light goes
+float lightShadow(float place, vec3 position, vec3 faceNormal, vec3 lightAt, float reach) {
+	// looked up from a little off the surface, as the sun's shadows are
+	vec3 from = position + faceNormal * 0.06 - lightAt;
+	vec3 size = abs(from);
+	vec3 way;
+	float face;
+	if (size.x >= size.y && size.x >= size.z) {
+		way = vec3(sign(from.x), 0.0, 0.0);
+		face = from.x > 0.0 ? 0.0 : 1.0;
+	} else if (size.y >= size.z) {
+		way = vec3(0.0, sign(from.y), 0.0);
+		face = from.y > 0.0 ? 2.0 : 3.0;
+	} else {
+		way = vec3(0.0, 0.0, sign(from.z));
+		face = from.z > 0.0 ? 4.0 : 5.0;
+	}
+	vec3 up = way.y != 0.0 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+	vec3 right = cross(up, -way);
+	float along = dot(from, way);
+	vec2 across = vec2(dot(from, right), dot(from, up)) / along;
+	// compared a little nearer the light than it is, and more so farther off, where the pictures are coarser
+	float compared = max(along - 0.04 - 0.025 * along, uLightInfo.y);
+	float near = uLightInfo.y, far = reach + 1.0;
+	float depth = ((far + near) / (far - near) - 2.0 * far * near / ((far - near) * compared)) * 0.5 + 0.5;
+	// four readings round the point, each already blended over four texels; kept inside this picture's own square
+	vec2 squares = uLightInfo.zw / vec2(6.0, 8.0);
+	float lit = 0.0;
+	for (int i = 0; i < 4; i++) {
+		vec2 nudge = vec2(i & 1, i >> 1) * 1.5 - 0.75;
+		vec2 within = clamp((across * 0.5 + 0.5) * squares + nudge, vec2(1.0), squares - 1.0);
+		lit += texture(uLightShadows, vec3((vec2(face, place) * squares + within) / uLightInfo.zw, depth));
+	}
+	return lit * 0.25;
+}
+
+// Gives the light from light-giving blocks a direction.
+//
+// How much of that light arrives at a place is still the game's own light level there: the game has already worked out
+// how it spreads round corners and is stopped by walls, and the picture's levels are balanced to it. What the game does
+// not have is where the light comes from. The light sources near the camera supply that: each one that the game's
+// light level agrees could be lighting this place is weighed by how near it is, and the surface is lit by how it faces
+// them, tinted by their colours, and given their highlights.
+//
+//   fromBlocks  the game's block light here, as light; changed to the directed light
+//   level       the game's block light level here, 0 to 15
+//   shine       highlights are added to it
+// A light the player carries is not in the game's light levels at all, and is simply added.
+void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 normal, vec3 faceNormal, vec3 toCamera, float roughness, vec3 f0,
+	inout vec3 shine, out vec3 carried) {
+	carried = vec3(0.0);
+	float weight = 0.0, facing = 0.0;
+	vec3 colour = vec3(0.0), gleam = vec3(0.0);
+	int count = int(uLightInfo.x);
+	// Which lights to look at. The space round the camera is divided into cells of four blocks, 32 by 16 by 32 of them,
+	// and each cell lists the eight lights that matter most in it (TerrainRenderer.sortLightsIntoCells), in a texture two
+	// texels to a cell, each number one more than the light's place in the list. Outside the grid there are none, and
+	// the game's undirected light stands.
+	int listed[9];
+	int listedCount = 0;
+	ivec3 cell = ivec3(floor((position - uLightGrid.xyz) * 0.25));
+	if (uLightGrid.w > 0.5 && all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, ivec3(32, 16, 32)))) {
+		ivec2 at = ivec2((cell.y * 32 + cell.x) * 2, cell.z);
+		vec4 first = texelFetch(uLightCells, at, 0) * 255.0, second = texelFetch(uLightCells, at + ivec2(1, 0), 0) * 255.0;
+		for (int slot = 0; slot < 4; slot++) {
+			int one = int(first[slot] + 0.5), other = int(second[slot] + 0.5);
+			if (one > 0 && one <= count)
+				listed[listedCount++] = one - 1;
+			if (other > 0 && other <= count)
+				listed[listedCount++] = other - 1;
+		}
+	}
+	// a carried light is last in the list and in no cell
+	if (count > 0 && uLightColor[count - 1].w > 0.5 && uLightColor[count - 1].w < 1.5)
+		listed[listedCount++] = count - 1;
+	for (int entry = 0; entry < listedCount; entry++) {
+		int i = listed[entry];
+		vec3 to = uLightPlace[i].xyz - position;
+		float reach = uLightPlace[i].w;
+		float away = length(to);
+		if (away >= reach)
+			continue;
+		vec3 toLight = to / max(away, 1.0e-3);
+		// fading to nothing at the light's reach
+		float nearness = 1.0 - away / reach;
+		nearness *= nearness;
+		// a surface very close to a light (the block a torch is fixed to) is lit as if the light stood a little off it
+		float towards = max(dot(normal, normalize(to + normal * 0.35)), 0.0);
+		if (uLightColor[i].w > 0.5 && uLightColor[i].w < 1.5) {
+			// a carried light: about as bright at arm's length as the same thing set down as a block
+			vec3 strength = toLinear(vec3(1.0, 0.85, 0.65)) * uLightColor[i].rgb * nearness * (reach / 15.0);
+			// its shadow pictures, when it has them, are in the last place of the texture; a fifth of its light is taken
+			// to have bounced about and is left in shadow
+			float reaches = uLightColor[i].w > 1.1 ? lightShadow(7.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0;
+			carried += strength * (0.2 + 0.8 * towards * reaches);
+			shine += strength * reaches * highlightFrom(toLight, normal, toCamera, roughness, f0);
+			continue;
+		}
+		// Does the game's light here agree that this light reaches this place? The game's light falls by one level a
+		// block, counted along the grid, which is up to 1.7 times the straight distance: a place much darker than this
+		// light alone would make it is behind something.
+		float agrees = clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
+		float share = nearness * agrees;
+		// Terrain in the way takes the light's direct part, its facing and its highlight, and leaves the part that has
+		// bounced about, which the game's light level still measures.
+		float reaches = uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0;
+		weight += share;
+		facing += share * towards * reaches;
+		colour += share * uLightColor[i].rgb;
+		gleam += share * reaches * uLightColor[i].rgb * highlightFrom(toLight, normal, toCamera, roughness, f0);
+	}
+	if (weight <= 0.0)
+		return;
+	// how fully the place is accounted for by light sources; where it is not, the game's undirected light stays
+	float known = clamp(weight * 4.0, 0.0, 1.0);
+	// a surface facing its lights gets more than the game gives it and one turned from them less: the same on average
+	vec3 directed = fromBlocks * (0.35 + 1.1 * facing / weight) * (colour / weight);
+	shine += fromBlocks * (gleam / weight) * known;
+	fromBlocks = mix(fromBlocks, directed, known);
 }
 
 // The engine's lighting of one surface point, as light before it is fitted to the screen. What the surface scatters
@@ -177,6 +357,9 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	vec2 levels = lightData.xy * 255.0;
 	vec3 fromBlocks = toLinear(lightmapColor(uLightmap, vec2(levels.x, 0.0)).rgb);
 	vec3 fromSky = max(toLinear(lightmapColor(uLightmap, levels).rgb) - fromBlocks, 0.0);
+	vec3 carried;
+	directBlockLight(fromBlocks, levels.x / 16.0, position, normal, faceNormal, toCamera, roughness, f0, shine, carried);
+	fromBlocks += carried;
 	// More of it reaches a surface facing up than one facing sideways, and least one facing down: about what the game's
 	// own shading of faces by direction amounts to (which is why, measured without this, walls at night were a third
 	// brighter than vanilla's).
@@ -196,7 +379,7 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 		float edgeOn = pow(1.0 - max(dot(normal, toCamera), 0.0), 5.0);
 		vec3 mirrored = (f0 + (1.0 - f0) * edgeOn) * mirror;
 		float skySeen = smoothstep(0.3, 1.0, levels.y / 240.0);
-		shine += surroundings(reflect(-toCamera, normal), material.x, skySeen) * mirrored * material.z;
+		shine += mix(surroundings(reflect(-toCamera, normal), material.x, skySeen), reflectedScene.rgb, reflectedScene.a) * mirrored * material.z;
 	}
 
 	vec3 glow = albedo * lightData.z * 3.0;

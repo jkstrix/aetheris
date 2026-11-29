@@ -89,8 +89,23 @@ public interface GfxDevice extends AutoCloseable {
 	/** Fills one colour texture of a framebuffer with a value. */
 	void clearColor(GpuFramebuffer target, int index, float red, float green, float blue, float alpha);
 
-	/** Fills a framebuffer's depth texture with a value. */
+	/**
+	 * A framebuffer's identifier in the graphics API, for handing it to code outside the engine that draws with that API
+	 * directly (the game's own renderers, drawing entities into a shadow map).
+	 */
+	long nativeHandle(GpuFramebuffer target);
+
+	/** Fills a framebuffer's depth texture with a value: all of it, or the part set by {@link #setRegion}. */
 	void clearDepth(GpuFramebuffer target, float depth);
+
+	/**
+	 * Limits drawing into a framebuffer, and clearing its depth, to a rectangle of it, until set again. Used to keep
+	 * many small pictures in one texture. A framebuffer starts with the whole of itself as its region.
+	 *
+	 * @param x from the left, in pixels
+	 * @param y from the bottom
+	 */
+	void setRegion(GpuFramebuffer target, int x, int y, int width, int height);
 
 	/**
 	 * Runs a fragment shader over every pixel of a target, with no depth test and no blending, and leaves every piece of
@@ -100,6 +115,9 @@ public interface GfxDevice extends AutoCloseable {
 	 * @param uniforms a buffer made visible to the shaders as uniform block 0, or null
 	 */
 	void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms);
+
+	/** As {@link #drawFullscreen}, but what the program writes is mixed over what is there by its alpha, not put in its place. */
+	void drawFullscreenBlended(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms);
 
 	/**
 	 * Draws indexed triangles, one draw per command in {@code commands}, and leaves every piece of graphics state it

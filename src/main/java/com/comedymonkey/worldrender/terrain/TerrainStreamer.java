@@ -121,6 +121,9 @@ public final class TerrainStreamer implements AutoCloseable {
 	private final Long2ObjectOpenHashMap<Stored> stored = new Long2ObjectOpenHashMap<>();
 	/** Those of {@link #stored} that have blended geometry: far fewer, and gone through every frame to be drawn in order. */
 	private final Long2ObjectOpenHashMap<Stored> blended = new Long2ObjectOpenHashMap<>();
+	/** Each section's light sources, as its mesh gave them (SectionMesh.lights). */
+	private final Long2ObjectOpenHashMap<float[]> lights = new Long2ObjectOpenHashMap<>();
+	private int lightsVersion;
 	private final ConcurrentLinkedQueue<Finished> finished = new ConcurrentLinkedQueue<>();
 	/** Finished meshes the upload ring had no room for last frame. */
 	private final ArrayDeque<Finished> awaitingUpload = new ArrayDeque<>();
@@ -193,6 +196,11 @@ public final class TerrainStreamer implements AutoCloseable {
 		blocked.clear();
 		for (long section : stored.keySet().toLongArray())
 			release(section);
+		// a section can have light sources and no geometry (an invisible light block): it is not among the stored meshes
+		if (!lights.isEmpty()) {
+			lights.clear();
+			lightsVersion++;
+		}
 	}
 
 	/**
@@ -206,6 +214,34 @@ public final class TerrainStreamer implements AutoCloseable {
 		cameraX = (int) Math.floor(x / 16);
 		cameraY = (int) Math.floor(y / 16);
 		cameraZ = (int) Math.floor(z / 16);
+	}
+
+	/** Told of each light source near a place. */
+	@FunctionalInterface
+	public interface LightVisitor {
+		/** @param reach how far the light reaches, in blocks */
+		void accept(double x, double y, double z, float reach, float red, float green, float blue);
+	}
+
+	/** Goes up whenever any section's light sources change. */
+	public int lightsVersion() {
+		return lightsVersion;
+	}
+
+	/** Visits every light source whose light could reach within {@code radius} blocks of a place. */
+	public void forEachLightNear(double x, double y, double z, double radius, LightVisitor visitor) {
+		for (var entry : lights.long2ObjectEntrySet()) {
+			long section = entry.getLongKey();
+			double originX = SectionKey.x(section) * 16.0, originY = SectionKey.y(section) * 16.0, originZ = SectionKey.z(section) * 16.0;
+			// the section as a whole first: no light reaches more than 15 blocks
+			double reach = radius + 15;
+			if (originX + 16 < x - reach || originX > x + reach || originY + 16 < y - reach || originY > y + reach || originZ + 16 < z - reach
+				|| originZ > z + reach)
+				continue;
+			float[] list = entry.getValue();
+			for (int i = 0; i + SectionMesh.LIGHT_FLOATS <= list.length; i += SectionMesh.LIGHT_FLOATS)
+				visitor.accept(originX + list[i], originY + list[i + 1], originZ + list[i + 2], list[i + 3], list[i + 4], list[i + 5], list[i + 6]);
+		}
 	}
 
 	/** Told as sections' solid meshes come and go, so a list of them can be kept without going through them all. */
@@ -319,6 +355,10 @@ public final class TerrainStreamer implements AutoCloseable {
 			}
 		}
 		release(result.section);
+		if (mesh.lights() != null) {
+			lights.put(result.section, mesh.lights());
+			lightsVersion++;
+		}
 		if (opaque != null || translucent != null) {
 			Stored entry = new Stored(opaque, mesh.opaqueVertices(), translucent, mesh.translucentVertices(), mesh.translucent(), centres);
 			entry.sortedX = cameraBlockX;
@@ -421,6 +461,8 @@ public final class TerrainStreamer implements AutoCloseable {
 	}
 
 	private void release(long section) {
+		if (lights.remove(section) != null)
+			lightsVersion++;
 		Stored old = stored.remove(section);
 		if (old == null)
 			return;

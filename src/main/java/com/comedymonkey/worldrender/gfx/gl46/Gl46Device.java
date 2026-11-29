@@ -345,7 +345,7 @@ public final class Gl46Device implements GfxDevice {
 	}
 
 	/** The texture units a pass may bind to; a scope saves all of them, since it cannot know which its calls will use. */
-	private static final int[] SCOPE_UNITS = {0, 1, 2, 3, 4, 5, 6, 7};
+	private static final int[] SCOPE_UNITS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
 
 	/** The scope in progress, whose saved state every call inside it shares; null outside one. */
 	private SavedState scope;
@@ -461,7 +461,7 @@ public final class Gl46Device implements GfxDevice {
 		if (target != null) {
 			Gl46Framebuffer framebuffer = (Gl46Framebuffer) target;
 			GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer.id());
-			GL11.glViewport(0, 0, framebuffer.width(), framebuffer.height());
+			GL11.glViewport(framebuffer.regionX, framebuffer.regionY, framebuffer.regionWidth, framebuffer.regionHeight);
 		} else if (scope != null) {
 			// "the frame's current target" is the one that was bound when the scope began, whatever a call since has bound
 			GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, scope.drawFramebuffer);
@@ -507,14 +507,47 @@ public final class Gl46Device implements GfxDevice {
 	@Override
 	public void clearDepth(GpuFramebuffer target, float depth) {
 		// a clear obeys the depth write switch, which the game may have left off
+		Gl46Framebuffer framebuffer = (Gl46Framebuffer) target;
 		boolean writes = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+		// a clear is limited by the scissor box, which is how one part of a framebuffer is cleared
+		boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+		int[] box = new int[4];
+		GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, box);
 		GL11.glDepthMask(true);
-		GL45.glClearNamedFramebufferfv(((Gl46Framebuffer) target).id(), GL11.GL_DEPTH, 0, new float[] {depth});
+		GL11.glEnable(GL11.GL_SCISSOR_TEST);
+		GL11.glScissor(framebuffer.regionX, framebuffer.regionY, framebuffer.regionWidth, framebuffer.regionHeight);
+		GL45.glClearNamedFramebufferfv(framebuffer.id(), GL11.GL_DEPTH, 0, new float[] {depth});
+		GL11.glScissor(box[0], box[1], box[2], box[3]);
+		if (!scissor)
+			GL11.glDisable(GL11.GL_SCISSOR_TEST);
 		GL11.glDepthMask(writes);
 	}
 
 	@Override
+	public long nativeHandle(GpuFramebuffer target) {
+		return ((Gl46Framebuffer) target).id();
+	}
+
+	@Override
+	public void setRegion(GpuFramebuffer target, int x, int y, int width, int height) {
+		Gl46Framebuffer framebuffer = (Gl46Framebuffer) target;
+		framebuffer.regionX = x;
+		framebuffer.regionY = y;
+		framebuffer.regionWidth = width;
+		framebuffer.regionHeight = height;
+	}
+
+	@Override
 	public void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms) {
+		drawFullscreen(program, target, textures, uniforms, false);
+	}
+
+	@Override
+	public void drawFullscreenBlended(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms) {
+		drawFullscreen(program, target, textures, uniforms, true);
+	}
+
+	private void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms, boolean blend) {
 		SavedState saved = save(textures, target != null);
 		if (fullscreenLayout == 0)
 			fullscreenLayout = GL45.glCreateVertexArrays();
@@ -523,7 +556,13 @@ public final class Gl46Device implements GfxDevice {
 		bind(target, textures, uniforms);
 		GL11.glDisable(GL11.GL_DEPTH_TEST);
 		GL11.glDepthMask(false);
-		GL11.glDisable(GL11.GL_BLEND);
+		if (blend) {
+			GL11.glEnable(GL11.GL_BLEND);
+			// colour mixed by the new alpha; the frame's own alpha is kept, since others read it as coverage
+			GL14.glBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ZERO, GL11.GL_ONE);
+		} else {
+			GL11.glDisable(GL11.GL_BLEND);
+		}
 		GL11.glDisable(GL11.GL_CULL_FACE);
 		// one triangle that covers the screen; the vertex shader makes its corners from the vertex number
 		GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);

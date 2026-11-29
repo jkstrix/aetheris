@@ -25,6 +25,61 @@ final class SkyLight {
 
 	private SkyLight() {}
 
+	/** A kind of eclipse to hold every day, for looking at one: "sun" or "moon" ({@code -Dworldrender.devEclipse}), or null. */
+	private static final String FORCED = System.getProperty("worldrender.devEclipse");
+
+	/**
+	 * Whether there is an eclipse now, and how far it has got: 0 for none; 1 to 2 for one of the sun (1 as the moon first
+	 * touches it, 1.5 with the sun covered, 2 as it leaves), 3 to 4 likewise for one of the moon.
+	 * <p>
+	 * An eclipse of the sun comes about one day in thirty, for the hundred seconds round noon. One of the moon comes on
+	 * about one full moon in three, for the hundred seconds round midnight. Which days is fixed by the day's number, as
+	 * for the northern lights.
+	 */
+	static float eclipse(ClientLevel level) {
+		long time = level.getDayTime();
+		long day = time / 24000, ofDay = Math.floorMod(time, 24000L);
+		float chance = (((day + 77) * 0x9E3779B97F4A7C15L >>> 40) & 0xFFFF) / 65535f;
+		boolean sun = "sun".equals(FORCED) || FORCED == null && chance < 1 / 30f;
+		boolean moon = "moon".equals(FORCED) || FORCED == null && level.getMoonPhase() == 0 && chance > 0.66f;
+		if (sun && ofDay >= 5000 && ofDay <= 7000)
+			return 1 + (ofDay - 5000) / 2000f;
+		if (moon && ofDay >= 17000 && ofDay <= 19000)
+			return 3 + (ofDay - 17000) / 2000f;
+		return 0;
+	}
+
+	/** How much of the sun an eclipse covers, 0 to 1 (the same sum as skySunCovered in shaders/lib/sky.glsl). */
+	static float sunCovered(float eclipse) {
+		if (eclipse < 1 || eclipse > 2)
+			return 0;
+		// the moon holds over the sun for the middle eighth of the eclipse (skyEclipseOffset)
+		float across = Math.max(Math.abs((eclipse - 1) * 2 - 1) - 0.12f, 0) / 0.88f;
+		return Mth.clamp(1 - across * 1.1f, 0, 1);
+	}
+
+	/** The direction towards the sun, wherever it is, above the horizon or below: the same turn as {@link #of}, not flipped to the moon. */
+	static float[] sun(ClientLevel level, float partialTick) {
+		float angle = level.getSunAngle(partialTick);
+		float x = -Mth.sin(angle), y = Mth.cos(angle), z = 0.25f;
+		float length = Mth.sqrt(x * x + y * y + z * z);
+		return new float[] {x / length, y / length, z / length};
+	}
+
+	/**
+	 * How strong the northern lights are: nothing by day, in rain, or on most nights; on about one night in four they are
+	 * out, some nights more strongly than others. Which nights is fixed by the day's number, so everyone on a server and
+	 * every recording of the same night sees the same.
+	 */
+	static float aurora(ClientLevel level, float partialTick, float daylight) {
+		long night = (level.getDayTime() + 6000) / 24000;
+		long mixed = night * 0x9E3779B97F4A7C15L;
+		float chance = ((mixed >>> 40) & 0xFFFF) / 65535f;
+		if (chance > 0.25f)
+			return 0;
+		return (0.55f + 0.45f * (chance / 0.25f)) * (1 - daylight) * (1 - level.getRainLevel(partialTick));
+	}
+
 	/**
 	 * @return the direction towards the light (x, y, z), then its colour and strength (red, green, blue). The light is
 	 *         the sun while it is above the horizon and the moon otherwise; in a dimension with no sky it has no strength

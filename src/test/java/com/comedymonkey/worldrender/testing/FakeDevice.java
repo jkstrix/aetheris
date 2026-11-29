@@ -267,7 +267,21 @@ public final class FakeDevice implements GfxDevice {
 	}
 
 	@Override
+	public void setRegion(GpuFramebuffer target, int x, int y, int width, int height) {}
+
+	@Override
+	public long nativeHandle(GpuFramebuffer target) {
+		return 0;
+	}
+
+	@Override
 	public void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<com.comedymonkey.worldrender.gfx.api.TextureBinding> textures,
+		GpuBuffer uniforms) {
+		fullscreenDraws++;
+	}
+
+	@Override
+	public void drawFullscreenBlended(GpuProgram program, GpuFramebuffer target, List<com.comedymonkey.worldrender.gfx.api.TextureBinding> textures,
 		GpuBuffer uniforms) {
 		fullscreenDraws++;
 	}

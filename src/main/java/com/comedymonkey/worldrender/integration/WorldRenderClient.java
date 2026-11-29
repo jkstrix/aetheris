@@ -54,6 +54,8 @@ public final class WorldRenderClient {
 		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F9, "key.categories.worldrender");
 
 	private static EngineController controller;
+	/** How far the eye has closed against glare, eased from frame to frame (TerrainRenderer.setGlareAdapt). */
+	private static float glareAdapt = 1;
 	/** Where each frame's time goes, measured whoever is rendering. */
 	private static final FrameSegments SEGMENTS = new FrameSegments();
 
@@ -90,6 +92,7 @@ public final class WorldRenderClient {
 			DevScreenshots.afterFrame(controller);
 		});
 		NeoForge.EVENT_BUS.addListener(WorldRenderClient::keys);
+		NeoForge.EVENT_BUS.addListener(WorldRenderClient::fogColour);
 		NeoForge.EVENT_BUS.addListener(WorldRenderVideoScreen::onOpening);
 		NeoForge.EVENT_BUS.addListener(WorldRenderClient::chunkLoaded);
 		NeoForge.EVENT_BUS.addListener(WorldRenderClient::chunkUnloaded);
@@ -137,26 +140,142 @@ public final class WorldRenderClient {
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.level == null)
 			return;
+		TerrainRenderer renderer = controller.engine().terrainRenderer();
+		TerrainRenderer.View view = view(mc, renderer, cameraX, cameraY, cameraZ, modelView, projection);
+		float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
+		// entities' shadows: the game draws them into the engine's map before the engine's own passes begin
+		if (pass == TerrainRenderer.Pass.OPAQUE) {
+			renderer.setEntityShadows(WorldRenderConfig.ENTITY_SHADOWS.get());
+			TerrainRenderer.EntityShadowTarget target = renderer.beginEntityShadows(view);
+			if (target != null)
+				EntityShadows.draw(mc, target, target.reach(), partial, cameraX, cameraY, cameraZ);
+		}
+		controller.drawTerrain(pass, view);
+	}
+
+	/** How far the game's own light from the sky is from its night level (0) to its day level (1); 0 where there is no sky. */
+	private static float daylight(Minecraft mc, float partial) {
+		return mc.level.dimensionType().hasSkyLight() ? Math.min(1, Math.max(0, (mc.level.getSkyDarken(partial) - 0.2f) / 0.8f)) : 0;
+	}
+
+	/** Gives the renderer the player's settings and says what the game is drawing this frame, from where. */
+	private static TerrainRenderer.View view(Minecraft mc, TerrainRenderer renderer, double cameraX, double cameraY, double cameraZ, Matrix4f modelView,
+		Matrix4f projection) {
 		// asking for the light layer makes the game publish its lightmap texture, as its own terrain layers do
 		mc.gameRenderer.lightTexture().turnOnLightLayer();
 		float[] fog = RenderSystem.getShaderFogColor();
 		RenderTarget main = mc.getMainRenderTarget();
 		float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
 		float[] light = SkyLight.of(mc.level, partial);
+		// in an eclipse of the sun the sunlight goes as the sun is covered
+		float eclipse = SkyLight.eclipse(mc.level);
+		float left = 1 - 0.95f * SkyLight.sunCovered(eclipse);
+		light[3] *= left;
+		light[4] *= left;
+		light[5] *= left;
 		Vec3 sky = mc.level.getSkyColor(mc.gameRenderer.getMainCamera().getPosition(), partial);
-		TerrainRenderer renderer = controller.engine().terrainRenderer();
+		float[] sun = SkyLight.sun(mc.level, partial);
+		float daylight = daylight(mc, partial);
 		renderer.setPbrAtlases(McPbrAtlases.latest());
 		renderer.setEngineLighting(WorldRenderConfig.ENGINE_LIGHTING.get());
 		renderer.setShadows(WorldRenderConfig.SHADOWS.get(), WorldRenderConfig.SHADOW_DISTANCE.get(), WorldRenderConfig.shadowResolution());
 		renderer.setRelightForeign(WorldRenderConfig.RELIGHT_ENTITIES.get());
 		renderer.setWaterRipples(WorldRenderConfig.WATER_RIPPLES.get() ? 1 : 0);
+		renderer.setReflections(WorldRenderConfig.REFLECTIONS.get());
+		renderer.setClouds(WorldRenderConfig.CLOUDS.get());
+		// The eye closes against glare: looking towards the sun the whole picture is made less bright, over about a second,
+		// and opens again looking away. Only by day, and only while the engine draws the sky.
+		org.joml.Vector3f look = mc.gameRenderer.getMainCamera().getLookVector();
+		float[] sunWay = SkyLight.sun(mc.level, mc.getTimer().getGameTimeDeltaPartialTick(false));
+		float facing = Math.max(0, look.x * sunWay[0] + look.y * sunWay[1] + look.z * sunWay[2]);
+		float wanted = WorldRenderConfig.SKY.get() && sunWay[1] > -0.05f ? 1 - 0.30f * facing * facing * facing * facing * facing * facing : 1;
+		glareAdapt += (wanted - glareAdapt) * 0.04f;
+		renderer.setGlareAdapt(glareAdapt);
+		renderer.setVolumetric(WorldRenderConfig.VOLUMETRIC.get() / 100f);
+		renderer.setLightSources(WorldRenderConfig.LIGHT_SOURCES.get());
+		renderer.setShadowedLights(WorldRenderConfig.LIGHT_SHADOWS.get());
+		float[] held = WorldRenderConfig.HELD_LIGHTS.get() ? heldLight(mc) : null;
+		if (held == null)
+			renderer.setHeldLight(0, 1, 1, 1);
+		else
+			renderer.setHeldLight(held[0], held[1], held[2], held[3]);
 		renderer.setRelief(WorldRenderConfig.PARALLAX.get() ? WorldRenderConfig.PARALLAX_DEPTH.get() / 100f : 0, WorldRenderConfig.PARALLAX_SHADOWS.get());
-		controller.drawTerrain(pass, new TerrainRenderer.View(new Matrix4f(projection).mul(modelView), cameraX, cameraY, cameraZ,
+		return new TerrainRenderer.View(new Matrix4f(projection).mul(modelView), cameraX, cameraY, cameraZ,
 			main.width, main.height, main.getDepthTextureId(), main.getColorTextureId(), mc.getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId(), RenderSystem.getShaderTexture(2),
 			fog[0], fog[1], fog[2], fog[3], RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd(),
 			RenderSystem.getShaderFogShape() == FogShape.CYLINDER, mc.level.effects().constantAmbientLight(), light[0], light[1], light[2],
 			light[3], light[4], light[5], (mc.level.getGameTime() % 3600 + partial) / 20f, (float) sky.x, (float) sky.y, (float) sky.z,
-			mc.level.dimensionType().hasSkyLight() ? Math.min(1, Math.max(0, (mc.level.getSkyDarken(partial) - 0.2f) / 0.8f)) : 0));
+			daylight, projection.m22(), projection.m32(), sun[0], sun[1], sun[2], mc.level.getStarBrightness(partial), mc.level.getMoonPhase(),
+			SkyLight.aurora(mc.level, partial, daylight), cloudsWanted(mc) ? mc.level.effects().getCloudHeight() - (float) cameraY : Float.NaN,
+			(float) ((mc.level.getGameTime() + (double) partial) * 0.03 % 4096), 0.49f + 0.36f * mc.level.getRainLevel(partial), eclipse);
+	}
+
+	/** Whether clouds are wanted at all here: the dimension has them, and the player has not switched clouds off in the game. */
+	private static boolean cloudsWanted(Minecraft mc) {
+		return !Float.isNaN(mc.level.effects().getCloudHeight()) && mc.options.getCloudsType() != net.minecraft.client.CloudStatus.OFF;
+	}
+
+	/**
+	 * From the mixin: whether the engine gives this entity a shadow of its true shape, so the game's round patch under it
+	 * is not wanted. It does where the sun or moon can reach the entity: under a fairly open sky, in a dimension that has
+	 * one, while the engine's entity shadows are on.
+	 */
+	public static boolean shadowsEntity(net.minecraft.world.entity.Entity entity) {
+		Minecraft mc = Minecraft.getInstance();
+		return controller != null && controller.drawsTerrain() && mc.level != null && WorldRenderConfig.ENTITY_SHADOWS.get()
+			&& WorldRenderConfig.SHADOWS.get() && WorldRenderConfig.ENGINE_LIGHTING.get() && mc.level.dimensionType().hasSkyLight()
+			&& mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, entity.blockPosition()) >= 10;
+	}
+
+	/**
+	 * From the mixin: whether the engine is drawing the clouds, so the game must not draw its own. The game's are drawn
+	 * whenever the engine's are not, for whatever reason.
+	 */
+	public static boolean drawsClouds() {
+		Minecraft mc = Minecraft.getInstance();
+		return controller != null && controller.drawsTerrain() && mc.level != null && WorldRenderConfig.CLOUDS.get() && WorldRenderConfig.ENGINE_LIGHTING.get()
+			&& cloudsWanted(mc);
+	}
+
+	/**
+	 * From the mixin: the game is about to draw its sky (the ordinary overworld kind, with nothing blocking it). The
+	 * engine draws its own in its place.
+	 *
+	 * @return true when the engine has drawn the sky and the game must not
+	 */
+	public static boolean sky(Matrix4f modelView, Matrix4f projection) {
+		Minecraft mc = Minecraft.getInstance();
+		if (controller == null || !controller.drawsTerrain() || mc.level == null)
+			return false;
+		TerrainRenderer renderer = controller.engine().terrainRenderer();
+		if (!WorldRenderConfig.SKY.get() || !WorldRenderConfig.ENGINE_LIGHTING.get()
+			|| mc.level.effects().skyType() != net.minecraft.client.renderer.DimensionSpecialEffects.SkyType.NORMAL) {
+			renderer.skyNotDrawn();
+			return false;
+		}
+		Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
+		renderer.drawSky(view(mc, renderer, camera.x, camera.y, camera.z, modelView, projection));
+		return true;
+	}
+
+	/**
+	 * The fog colour the game is about to use. While the engine draws the sky, fog is the colour of that sky's horizon in
+	 * the direction looked in, so that terrain, and what the game and other mods draw with the game's fog, fade into the
+	 * sky that is actually there. Left alone under water, in lava and the like, where the game's colour is the fluid's.
+	 */
+	private static void fogColour(net.neoforged.neoforge.client.event.ViewportEvent.ComputeFogColor event) {
+		Minecraft mc = Minecraft.getInstance();
+		if (controller == null || !controller.drawsTerrain() || mc.level == null || !WorldRenderConfig.SKY.get() || !WorldRenderConfig.ENGINE_LIGHTING.get()
+			|| mc.level.effects().skyType() != net.minecraft.client.renderer.DimensionSpecialEffects.SkyType.NORMAL
+			|| event.getCamera().getFluidInCamera() != net.minecraft.world.level.material.FogType.NONE)
+			return;
+		float partial = (float) event.getPartialTick();
+		float[] sun = SkyLight.sun(mc.level, partial);
+		org.joml.Vector3f look = event.getCamera().getLookVector();
+		float[] colour = com.comedymonkey.worldrender.core.SkyModel.horizon(sun[0], sun[1], sun[2], look.x, look.z, TerrainRenderer.exposure(daylight(mc, partial)));
+		event.setRed(colour[0]);
+		event.setGreen(colour[1]);
+		event.setBlue(colour[2]);
 	}
 
 	/** The engine's terrain streamer, or null while the engine is off. */
@@ -201,6 +320,29 @@ public final class WorldRenderClient {
 		net.minecraft.core.BlockPos at = camera.getBlockPosition();
 		engine.terrainRenderer().relightHand(mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, at),
 			mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, at));
+	}
+
+	/**
+	 * The light the player is carrying: the brighter of what is in either hand, taken as the light the thing would give
+	 * if it were set down as a block.
+	 *
+	 * @return how far it reaches in blocks and its colour (red, green, blue), or null if neither hand holds a light
+	 */
+	private static float[] heldLight(Minecraft mc) {
+		if (mc.player == null || mc.player.isSpectator())
+			return null;
+		float[] best = null;
+		for (net.minecraft.world.InteractionHand hand : net.minecraft.world.InteractionHand.values()) {
+			if (!(mc.player.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BlockItem item))
+				continue;
+			net.minecraft.world.level.block.state.BlockState state = item.getBlock().defaultBlockState();
+			int emission = state.getLightEmission(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO);
+			if (emission > 0 && (best == null || emission > best[0])) {
+				float[] colour = com.comedymonkey.worldrender.integration.terrain.McTerrainSource.lightColour(state);
+				best = new float[] {emission, colour[0], colour[1], colour[2]};
+			}
+		}
+		return best;
 	}
 
 	/** From the mixin: a section's blocks or light changed. */

@@ -78,7 +78,7 @@ Research needed before building (R-S.1): how the game opens its video settings a
 
 ### Entity shadows and reflections (decisions by the project owner, 2026-11-28)
 
-- **Entity shadows are to be true shapes, not bounding boxes.** Offered both; the owner chose true shapes. That means entities drawn into the shadow maps by the game's own entity renderers, which needs the lane B work on the game's entity shaders and so research item R-9.1 (Veil rewrites the same shaders). Until then entities cast only the game's round patch. The shadow maps will have to be redrawn when entities in them move.
+- *(Built 2026-11-29 without the shader work this item expected: see docs/phases/03-lighting-step7-entity-shadows.md.)* **Entity shadows are to be true shapes, not bounding boxes.** Offered both; the owner chose true shapes. That means entities drawn into the shadow maps by the game's own entity renderers, which needs the lane B work on the game's entity shaders and so research item R-9.1 (Veil rewrites the same shaders). Until then entities cast only the game's round patch. The shadow maps will have to be redrawn when entities in them move.
 - **Polished metal is to look like the owner's reference**: real reflections of nearby blocks. The stand-in reflection of sky, horizon and ground (phase 3 step 4) is the first part; screen-space reflections from the previous frame are the second; ray-traced reflections on the Vulkan track are the end state.
 - **Daylight shade must not be harsh.** The fill that stands for sky and bounced light is a constant until global illumination is built; the owner has twice asked for it brighter.
 
@@ -87,6 +87,15 @@ Research needed before building (R-S.1): how the game opens its video settings a
 - Torches, lanterns, lava and the like become real lights to the engine (a position, a colour, a reach), so their light has a direction: it shows the normal maps and gives highlights. The game's block-light level stays the measure of how much light arrives, so levels stay at vanilla's, which the owner approved as the baseline on 2026-11-29.
 - **Their shadows are drawn with shadow maps on the OpenGL path whenever ray tracing is off**, and by ray tracing when it is on. The owner's words: "We should do opengl path if raytracing is off". The shadow-map version is built first, for the nearest few lights, the number being a setting.
 - Order agreed: light sources, then their shadows, then true-shape entity shadows, screen-space reflections, shore-aware waves, the engine's own sky.
+
+### Far terrain is drawn by the engine; Distant Horizons supplies data only (decision by the project owner, 2026-11-29)
+
+Supersedes, for far terrain, the brief's "work alongside Distant Horizons' rendering". The owner's words: "Instead of working with distant horizons can we extend the terrain ourselves?" and, offered the choice, "I like the idea of using DHs data, lets start on that".
+
+- The engine draws distant terrain itself, with its own lighting, haze, shadows and water.
+- When Distant Horizons is installed it is the source of that terrain's data (its terrain data API, verified to exist: `IDhApiTerrainDataRepo`), and its own drawing is switched off while the engine is on.
+- The data source is pluggable: the engine's own record of chunks the player has seen is to follow, so far terrain does not depend on Distant Horizons being installed. Generating unexplored terrain itself is not planned.
+- Design: docs/architecture/13-far-terrain.md (being written). Distant Horizons is not in the development environment, so it must be added before anything can be seen working.
 
 ### Phase 1 milestones
 

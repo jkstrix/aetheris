@@ -17,6 +17,12 @@ layout(binding = 3) uniform sampler2D uLight;
 layout(binding = 5) uniform sampler2D uLightmap;
 layout(binding = 6) uniform sampler2DShadow uShadowNear;
 layout(binding = 7) uniform sampler2DShadow uShadowWide;
+// the light sources' shadow pictures; bound only when some light has them
+layout(binding = 8) uniform sampler2DShadow uLightShadows;
+// which light sources matter in each cell of the space round the camera; bound only when uLightGrid.w says so
+layout(binding = 11) uniform sampler2D uLightCells;
+// the entities as the sun sees them; bound only when uEntityShadow.x says there is such a map
+layout(binding = 10) uniform sampler2DShadow uEntityShadows;
 
 #include "lib/lighting.glsl"
 
@@ -26,6 +32,7 @@ layout(location = 0) out vec4 fragColor;
 
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
+	entityShadowsFall = false;
 	// where the surface is, and which way it faces, from the depth it was drawn at
 	float depth = texelFetch(uForeignDepth, pixel, 0).r;
 	vec4 clip = uInverseViewProjection * vec4(vec3(vScreen, depth) * 2.0 - 1.0, 1.0);
@@ -44,8 +51,34 @@ void main() {
 	// its own, so its position and direction as worked out above are not to be trusted: it is lit as if it faced half
 	// towards the sun, with a little of its shape kept.
 	bool hand = uPyramid.w > 0.5;
-	vec2 levels = hand ? vec2(uSunDirection.w, uSunColor.w)
-		: (texelFetch(uAlbedo, pixel, 0).a > 0.0 ? texelFetch(uLight, pixel, 0).xy * 255.0 : vec2(0.0, 240.0));
+	// The light levels where the creature is are not known; those of the terrain round about on the screen stand in for
+	// them. Taken from a wide spread of places and averaged, not from the one pixel behind: read pixel by pixel, the
+	// outline of whatever stood behind a creature was printed onto it, bright post and dark gap alike, and the creature
+	// looked as if it could be seen through. Places with no terrain (the sky) are left out; with none at all, full sky
+	// light is assumed.
+	vec2 levels;
+	if (hand) {
+		levels = vec2(uSunDirection.w, uSunColor.w);
+	} else {
+		ivec2 size = textureSize(uLight, 0);
+		float reach = float(max(size.y / 14, 8));
+		// Each pixel looks at places a little differently spread (turned by an amount that differs from pixel to pixel),
+		// so that where one of the places crosses the edge of something, the change falls on scattered pixels and not
+		// along a line.
+		float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.28318530718;
+		mat2 spread = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * reach;
+		vec2 sum = vec2(0.0);
+		for (int dy = -2; dy <= 2; dy++)
+			for (int dx = -2; dx <= 2; dx++) {
+				ivec2 place = clamp(pixel + ivec2(spread * vec2(dx, dy)), ivec2(0), size - 1);
+				// A place with no terrain is open sky, and counts as that: full sky light and no block light. (Left out
+				// of the count, as such places first were, a creature seen against the sky was lit by the one or two
+				// places that did find terrain, and the estimate jumped each time one of them crossed a block's edge:
+				// the block's outline showed as a band across the creature.)
+				sum += texelFetch(uAlbedo, place, 0).a > 0.0 ? texelFetch(uLight, place, 0).xy : vec2(0.0, 240.0 / 255.0);
+			}
+		levels = sum / 25.0 * 255.0;
+	}
 	vec3 fromBlocks = toLinear(lightmapColor(uLightmap, vec2(levels.x, 0.0)).rgb);
 	vec3 gameLight = toLinear(lightmapColor(uLightmap, levels).rgb);
 	vec3 fromSky = max(gameLight - fromBlocks, 0.0);
@@ -60,6 +93,13 @@ void main() {
 		faceNormal = uSunDirection.xyz;
 	}
 	vec3 sun = uSunColor.rgb * facing * sunArrives(position, faceNormal, vec4(levels / 255.0, 0.0, 1.0));
+	// Light sources light a creature from where they are, as they do the terrain, and a light the player carries lights
+	// it too. Not the hand: where the hand is and how it faces are not known well enough (see above).
+	if (!hand) {
+		vec3 gleam = vec3(0.0), carried;
+		directBlockLight(fromBlocks, levels.x / 16.0, position, faceNormal, faceNormal, normalize(-position), 1.0, vec3(0.04), gleam, carried);
+		fromBlocks += carried;
+	}
 	vec3 engineLight = fromBlocks + fromSky * SKY_FILL + sun;
 	// never more than a few times brighter than drawn: in deep darkness the game's light is nearly nothing to divide by
 	vec3 change = min(engineLight / max(gameLight, vec3(0.02)), vec3(6.0));

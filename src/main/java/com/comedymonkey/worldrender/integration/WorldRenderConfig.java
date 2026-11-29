@@ -17,9 +17,17 @@ public final class WorldRenderConfig {
 	public static final ModConfigSpec.BooleanValue PARALLAX_SHADOWS;
 	public static final ModConfigSpec.IntValue PARALLAX_DEPTH;
 	public static final ModConfigSpec.BooleanValue SHADOWS;
+	public static final ModConfigSpec.BooleanValue SKY;
+	public static final ModConfigSpec.BooleanValue CLOUDS;
+	public static final ModConfigSpec.IntValue VOLUMETRIC;
+	public static final ModConfigSpec.BooleanValue ENTITY_SHADOWS;
+	public static final ModConfigSpec.BooleanValue REFLECTIONS;
+	public static final ModConfigSpec.BooleanValue LIGHT_SOURCES;
+	public static final ModConfigSpec.BooleanValue HELD_LIGHTS;
 	public static final ModConfigSpec.BooleanValue WATER_RIPPLES;
 	public static final ModConfigSpec.BooleanValue RELIGHT_ENTITIES;
 	public static final ModConfigSpec.IntValue SHADOW_DISTANCE;
+	public static final ModConfigSpec.IntValue LIGHT_SHADOWS;
 	public static final ModConfigSpec.IntValue SHADOW_RESOLUTION;
 
 	static {
@@ -64,10 +72,42 @@ public final class WorldRenderConfig {
 			.comment("Water's surface ripples, which moves its highlights and reflections. Needs engineLighting.")
 			.translation("worldrender.options.waterRipples")
 			.define("waterRipples", true);
+		LIGHT_SOURCES = builder
+			.comment("Light torches, lanterns and other light-giving blocks as lights with a place and a direction. Needs engineLighting.")
+			.translation("worldrender.options.lightSources")
+			.define("lightSources", true);
+		HELD_LIGHTS = builder
+			.comment("A torch or other light in the hand lights what is round you. Seen only: it does not change the game's light levels. Needs lightSources.")
+			.translation("worldrender.options.heldLights")
+			.define("heldLights", true);
+		REFLECTIONS = builder
+			.comment("Smooth and metal surfaces and water mirror what the screen shows of the world. Needs engineLighting.")
+			.translation("worldrender.options.reflections")
+			.define("reflections", true);
+		ENTITY_SHADOWS = builder
+			.comment("Animals, monsters and players cast shadows of their true shapes from the sun and moon. Needs shadows.")
+			.translation("worldrender.options.entityShadows")
+			.define("entityShadows", true);
+		SKY = builder
+			.comment("WorldRender draws the sky: the air's colour worked out from the sun, real sunrises and sunsets, a round sun and moon, a rich night sky with shooting stars, and northern lights on some nights. Off leaves the game's sky. Needs engineLighting.")
+			.translation("worldrender.options.sky")
+			.define("sky", true);
+		VOLUMETRIC = builder
+			.comment("Light in the air: shafts of sunlight through trees and under clouds, and a glow of the air towards the sun, as a percentage of the standard strength. 0 switches it off. Needs shadows.")
+			.translation("worldrender.options.volumetric")
+			.defineInRange("volumetric", 100, 0, 200);
+		CLOUDS = builder
+			.comment("WorldRender draws the clouds: each drift see-through to its own degree, lit by the sun's colour, and shading the ground under it. Off leaves the game's clouds. The game's own Clouds setting still switches clouds off altogether. Needs engineLighting.")
+			.translation("worldrender.options.clouds")
+			.define("clouds", true);
 		SHADOWS = builder
 			.comment("Blocks cast shadows from the sun and moon. Needs engineLighting.")
 			.translation("worldrender.options.shadows")
 			.define("shadows", true);
+		LIGHT_SHADOWS = builder
+			.comment("How many of the nearest light sources cast shadows, 0 to 8. Needs lightSources. With ray tracing on (when built) this limit will not apply.")
+			.translation("worldrender.options.lightShadows")
+			.defineInRange("lightShadows", 4, 0, 8);
 		SHADOW_DISTANCE = builder
 			.comment("How far from the camera shadows reach, in blocks. Farther spreads the shadow map thinner, so shadows are less sharp.")
 			.translation("worldrender.options.shadowDistance")

@@ -27,6 +27,8 @@ final class QuadSink implements VertexConsumer {
 	private final QuadWriter out;
 	/** {@link com.comedymonkey.worldrender.mesh.TerrainVertex} flags for what is being written now. */
 	private int flags;
+	/** What gives each vertex written through the chained setters its material number; null for none (0). */
+	private ShoreDistance shore;
 
 	// a vertex being assembled through the chained setters
 	private boolean pending;
@@ -45,13 +47,22 @@ final class QuadSink implements VertexConsumer {
 		this.flags = flags;
 	}
 
+	/**
+	 * Sets what the fluid vertices that follow take their distance from the shore from, finishing any vertex in progress
+	 * first; null when what follows is not water.
+	 */
+	void shore(ShoreDistance shore) {
+		finishPending();
+		this.shore = shore;
+	}
+
 	/** Finishes the vertex in progress, if any. Call when a block or fluid has been written. */
 	void finishPending() {
 		if (!pending)
 			return;
 		pending = false;
 		// the chained path carries no separate ambient occlusion: fluids have none
-		out.vertex(x, y, z, 0, u, v, red, green, blue, alpha, blockLight, skyLight, 1.0f, flags, nx, ny, nz);
+		out.vertex(x, y, z, shore == null ? 0 : shore.at(x, y, z), u, v, red, green, blue, alpha, blockLight, skyLight, 1.0f, flags, nx, ny, nz);
 	}
 
 	@Override

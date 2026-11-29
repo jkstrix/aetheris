@@ -9,7 +9,8 @@ flat out uint vFlags;
 
 void main() {
 	// which shadow map is being drawn rides in the culling pass's number
-	gl_Position = uShadowViewProjection[uCull.w - 2] * vec4(terrainPosition(), 1.0);
+	// (2 and 3 are the sun's two maps; 4 is a picture of a light source's shadows)
+	gl_Position = (uCull.w >= 4 ? uLightFace : uShadowViewProjection[uCull.w - 2]) * vec4(terrainPosition(), 1.0);
 	vUv = aUv;
 	vFlags = aFlags;
 }

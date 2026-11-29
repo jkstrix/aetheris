@@ -16,15 +16,14 @@ vec2 waterPlace(vec3 position) {
 // to the east and to the south. Six trains from 64 blocks long down to 6: the long ones are the rollers, high and
 // slow, and the short ones chop on top of them, as on real water.
 //
-// The surface rolls between about four tenths of a block below its resting level and one tenth above, not evenly
-// either side of it. Still water lies only an eighth of a block below the top of its block: a swell that rose further
-// than that would come up through the shore. (Higher rollers than these need the water to know how far it is from the
-// shore, so that they can die away as they reach it; the mesher does not record that yet.)
+// This is the swell at its unit size, about a quarter of a block either side of the resting level at most. How much
+// of it a place gets depends on how far the place is from the shore (waterSwellSize): still water lies only an eighth
+// of a block below the top of its block, and a swell that rose further than that at the shore would come up through it.
 float waterSwell(vec2 place, float time, out vec2 slope) {
 	// each train: how many waves cross 1024 blocks east and south, how many beats in 180 seconds, how high
 	const vec4 trains[6] = vec4[6](vec4(14.0, 8.0, 17.0, 0.090), vec4(-20.0, 16.0, 21.0, 0.070), vec4(36.0, -16.0, 26.0, 0.050),
 		vec4(-40.0, -50.0, 34.0, 0.030), vec4(88.0, 52.0, 43.0, 0.020), vec4(-96.0, 128.0, 53.0, 0.012));
-	float height = -0.16;
+	float height = 0.0;
 	slope = vec2(0.0);
 	for (int i = 0; i < 6; i++) {
 		vec2 direction = trains[i].xy * (WATER_TURN / 1024.0);
@@ -33,6 +32,52 @@ float waterSwell(vec2 place, float time, out vec2 slope) {
 		slope += direction * trains[i].w * cos(phase);
 	}
 	return height;
+}
+
+// How big the swell is at a place, from how open the water is there (0 at the shore to 1 seven blocks out and beyond):
+// a third of its unit size at the shore, where it must stay under the block's top, to two and a half times in open
+// water, where the rollers stand about two thirds of a block high.
+float waterSwellSize(float open) {
+	return 0.35 + 2.2 * open;
+}
+
+float waterHash(vec2 cell) {
+	vec3 mixed = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	mixed += dot(mixed, mixed.yzx + 33.33);
+	return fract((mixed.x + mixed.y) * mixed.z);
+}
+
+float waterNoise(vec2 place) {
+	vec2 cell = floor(place), within = fract(place);
+	within = within * within * (3.0 - 2.0 * within);
+	return mix(mix(waterHash(cell), waterHash(cell + vec2(1.0, 0.0)), within.x),
+		mix(waterHash(cell + vec2(0.0, 1.0)), waterHash(cell + vec2(1.0, 1.0)), within.x), within.y);
+}
+
+// The wind on the water: how rough the surface is at a place, from nearly smooth (0.25) to well ruffled (1.5). Wind
+// comes in gusts, so the water is ruffled in patches tens of blocks across with smooth water between, and the patches
+// come and go. This is what keeps a lake from looking the same all over: the trains of ripples are regular, the wind is
+// not. (Two patterns, each fading in as the other fades out, three times in the clock's 180 seconds.)
+float waterWind(vec2 place, float time) {
+	float turn = sin(time * (WATER_TURN / 180.0) * 3.0) * 0.5 + 0.5;
+	float first = waterNoise(place / 29.0) * 0.6 + waterNoise(place / 9.0 + 13.0) * 0.4;
+	float second = waterNoise(place / 31.0 + 57.0) * 0.6 + waterNoise(place / 11.0 + 91.0) * 0.4;
+	float gust = mix(first, second, turn);
+	return 0.25 + 1.25 * smoothstep(0.25, 0.75, gust);
+}
+
+// The look of a large water from far off: lanes. Wind does not ruffle a lake evenly; it lays long streaks of rough water
+// down its own direction, a couple of hundred blocks long and a few tens across, with slicks of smooth water between
+// them, and these shift slowly. Rough water mirrors the sky dully and smooth water sharply, so from a hill a lake is
+// streaked light and dark, and it is by these that its size is seen. They are far too large to see from the shore.
+// Returns how rough, 0 for a slick to 1 for well ruffled.
+float waterLanes(vec2 place, float time) {
+	const vec2 downwind = vec2(0.94, 0.34), across = vec2(-0.34, 0.94);
+	vec2 lane = vec2(dot(place, downwind) / 170.0, dot(place, across) / 26.0);
+	float turn = sin(time * (WATER_TURN / 180.0) * 2.0) * 0.5 + 0.5;
+	float first = waterNoise(lane) * 0.6 + waterNoise(lane * vec2(2.3, 2.9) + 31.0) * 0.4;
+	float second = waterNoise(lane + 71.0) * 0.6 + waterNoise(lane * vec2(2.1, 3.1) + 113.0) * 0.4;
+	return smoothstep(0.3, 0.7, mix(first, second, turn));
 }
 
 // The ripples: seven trains from five and a half blocks down to under one, too small to move the surface, which tilt

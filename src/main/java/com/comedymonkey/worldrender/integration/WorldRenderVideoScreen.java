@@ -74,14 +74,24 @@ public final class WorldRenderVideoScreen extends OptionsSubScreen {
 		header("lighting");
 		list.addSmall(toggle("engineLighting", WorldRenderConfig.ENGINE_LIGHTING.get(), WorldRenderConfig.ENGINE_LIGHTING::set),
 			toggle("shadows", WorldRenderConfig.SHADOWS.get(), WorldRenderConfig.SHADOWS::set),
+			toggle("entityShadows", WorldRenderConfig.ENTITY_SHADOWS.get(), WorldRenderConfig.ENTITY_SHADOWS::set),
 			new OptionInstance<>("worldrender.options.shadowDistance", tip("shadowDistance"),
 				(caption, value) -> Options.genericValueLabel(caption, Component.translatable("worldrender.options.blocks", value)),
 				new OptionInstance.IntRange(32, 256), WorldRenderConfig.SHADOW_DISTANCE.get(), WorldRenderConfig.SHADOW_DISTANCE::set),
 			new OptionInstance<>("worldrender.options.shadowResolution", tip("shadowResolution"),
 				(caption, value) -> Component.literal(Integer.toString(value)),
 				new OptionInstance.Enum<>(List.of(2048, 4096, 8192), Codec.INT), WorldRenderConfig.shadowResolution(), WorldRenderConfig.SHADOW_RESOLUTION::set));
+		list.addSmall(toggle("lightSources", WorldRenderConfig.LIGHT_SOURCES.get(), WorldRenderConfig.LIGHT_SOURCES::set),
+			toggle("heldLights", WorldRenderConfig.HELD_LIGHTS.get(), WorldRenderConfig.HELD_LIGHTS::set),
+			new OptionInstance<>("worldrender.options.lightShadows", tip("lightShadows"),
+				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.literal(Integer.toString(value))),
+				new OptionInstance.IntRange(0, 8), WorldRenderConfig.LIGHT_SHADOWS.get(), WorldRenderConfig.LIGHT_SHADOWS::set));
 		list.addSmall(toggle("relightEntities", WorldRenderConfig.RELIGHT_ENTITIES.get(), WorldRenderConfig.RELIGHT_ENTITIES::set));
-		planned("reflections", "atmosphere");
+		list.addSmall(toggle("reflections", WorldRenderConfig.REFLECTIONS.get(), WorldRenderConfig.REFLECTIONS::set));
+		list.addSmall(toggle("sky", WorldRenderConfig.SKY.get(), WorldRenderConfig.SKY::set), toggle("clouds", WorldRenderConfig.CLOUDS.get(), WorldRenderConfig.CLOUDS::set),
+			new OptionInstance<>("worldrender.options.volumetric", tip("volumetric"),
+				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("worldrender.options.percent", value)),
+				new OptionInstance.IntRange(0, 200), WorldRenderConfig.VOLUMETRIC.get(), WorldRenderConfig.VOLUMETRIC::set));
 
 		header("materials");
 		list.addSmall(toggle("waterRipples", WorldRenderConfig.WATER_RIPPLES.get(), WorldRenderConfig.WATER_RIPPLES::set));

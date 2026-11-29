@@ -22,19 +22,24 @@ flat out float vHandedness;
 flat out uint vFlags;
 // 1 at a vertex of still water's surface, 0 elsewhere: a face is still water's top when it is 1 all over
 out float vStill;
+// how open the water is at a vertex of still water's surface, 0 at the shore to 1 well out
+out float vOpen;
 
 void main() {
 	vPosition = terrainPosition();
 	vStill = 0.0;
+	vOpen = 0.0;
 	// Still water's surface rises and falls with the swell. A vertex is moved when it is at the height still water's
 	// surface lies at (8/9 of the way up its block): the top face's vertices and the upper ones of its sides alike, so the
 	// faces stay joined. Flowing and falling water is left alone. (Moving every vertex in the upper half of its block,
-	// tried first, moved the block-top vertices of falling water too: waves across the middle of a waterfall.) The swell
-	// rises less than the gap between still water and the top of its block, so it never comes up through the shore.
+	// tried first, moved the block-top vertices of falling water too: waves across the middle of a waterfall.) At the
+	// shore the swell rises less than the gap between still water and the top of its block, so it never comes up through it.
 	if ((aFlags & FLAG_FLUID) != 0u && uDebug.y > 0.5 && uTime.y > 0.0
 		&& abs(fract(float(uCameraBlock.y & 1023) + uCameraFraction.y + vPosition.y) - 0.8889) < 0.02) {
 		vec2 slope;
-		vPosition.y += waterSwell(waterPlace(vPosition), uTime.x, slope) * uTime.y;
+		// how far the vertex is from the shore came with it from the mesher (ShoreDistance), in eighths of 255 a block
+		vOpen = clamp((float(aMaterial) / 255.0 * 8.0 - 1.0) / 6.0, 0.0, 1.0);
+		vPosition.y += waterSwell(waterPlace(vPosition), uTime.x, slope) * waterSwellSize(vOpen) * uTime.y;
 		vStill = 1.0;
 	}
 	gl_Position = uViewProjection * vec4(vPosition, 1.0);

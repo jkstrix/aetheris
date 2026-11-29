@@ -14,12 +14,23 @@ layout(binding = 5) uniform sampler2D uLightmap;
 // the terrain's depth as the sun sees it, near the camera and more widely; bound only when uShadow.z says they exist
 layout(binding = 6) uniform sampler2DShadow uShadowNear;
 layout(binding = 7) uniform sampler2DShadow uShadowWide;
+// the light sources' shadow pictures; bound only when some light has them
+layout(binding = 8) uniform sampler2DShadow uLightShadows;
+// which light sources matter in each cell of the space round the camera; bound only when uLightGrid.w says so
+layout(binding = 11) uniform sampler2D uLightCells;
+// the entities as the sun sees them; bound only when uEntityShadow.x says there is such a map
+layout(binding = 10) uniform sampler2DShadow uEntityShadows;
+// the picture as it stood when the last frame's solid world was finished
+layout(binding = 9) uniform sampler2D uHistory;
 
 in vec2 vScreen;
 
 layout(location = 0) out vec4 fragColor;
 
 #include "lib/lighting.glsl"
+#define SCENE_DEPTH uDepth
+#define SCENE_MASK uAlbedo
+#include "lib/reflection.glsl"
 
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -72,7 +83,30 @@ void main() {
 		fragColor = vec4(vec3(lightData.z), 1.0);
 	} else if (layer == 9) {
 		fragColor = vec4(vec3(sunArrives(position, faceNormal, lightData)), 1.0);
+	} else if (layer == 11) {
+		// Every surface as a perfect mirror, by the way its face points: how far what it found is trusted. Not what it
+		// found: that is read from the last frame's picture, which while this layer shows is this layer.
+		fragColor = vec4(vec3(sceneReflection(position, faceNormal, normalize(-position), 0.0).a), 1.0);
+	} else if (layer == 10) {
+		// the nearest light source that has shadow pictures: white where its light reaches, black in its shadow
+		vec3 shown = vec3(0.35);
+		// a carried light that has shadow pictures is shown in preference: it is last in the list, its pictures in place 7
+		int last = int(uLightInfo.x) - 1;
+		bool carried = last >= 0 && uLightColor[last].w > 1.1 && uLightColor[last].w < 1.5;
+		if (carried && distance(uLightPlace[last].xyz, position) < uLightPlace[last].w)
+			shown = vec3(lightShadow(7.0, position, faceNormal, uLightPlace[last].xyz, uLightPlace[last].w));
+		for (int i = 0; i < int(uLightInfo.x) && !carried; i++) {
+			if (uLightColor[i].w < 1.5)
+				continue;
+			if (distance(uLightPlace[i].xyz, position) < uLightPlace[i].w)
+				shown = vec3(lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, uLightPlace[i].w));
+			break;
+		}
+		fragColor = vec4(shown, 1.0);
 	} else if (uDebug.y > 0.5) {
+		// a smooth surface mirrors what the screen shows of the world
+		if (material.x < 0.6)
+			reflectedScene = sceneReflection(position, normal, normalize(-position), material.x);
 		fragColor = vec4(applyFog(lit(albedo.rgb, normal, faceNormal, material, lightData, position), fogDistance(position)), 1.0);
 	} else {
 		float shade = faceShade(normal, normalData.a > 0.5);

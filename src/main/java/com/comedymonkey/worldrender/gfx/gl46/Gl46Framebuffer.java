@@ -8,6 +8,8 @@ final class Gl46Framebuffer implements GpuFramebuffer {
 	private int id;
 	private final String label;
 	private final int status, width, height;
+	/** The part of it that draws and depth clears are limited to. */
+	int regionX, regionY, regionWidth, regionHeight;
 
 	Gl46Framebuffer(int id, String label, int status, int width, int height) {
 		this.id = id;
@@ -15,6 +17,8 @@ final class Gl46Framebuffer implements GpuFramebuffer {
 		this.status = status;
 		this.width = width;
 		this.height = height;
+		this.regionWidth = width;
+		this.regionHeight = height;
 	}
 
 	@Override

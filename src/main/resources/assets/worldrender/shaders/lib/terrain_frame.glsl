@@ -42,6 +42,43 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	vec4 uTime;
 	// rgb: the colour of the sky overhead, as the game has it (uFogColor is the colour at the horizon)
 	vec4 uSkyColor;
+	// x: how many light sources follow (TerrainRenderer.MAX_LIGHTS at most), y: how near a light's shadow pictures
+	// begin, in blocks, zw: the size in texels of the texture those pictures are kept in
+	vec4 uLightInfo;
+	// xyz: where each light source is, relative to the camera, w: how far its light reaches, in blocks
+	vec4 uLightPlace[64];
+	// rgb: its colour relative to plain torchlight, w: 0 for a light-giving block, 1 for a light the game's light levels
+	// know nothing of (one the player carries), 2 and up for a light-giving block with shadow pictures, in place w - 2
+	vec4 uLightColor[64];
+	// from camera-relative world position to the picture being drawn of one light's shadows (terrain/shadow.vert)
+	mat4 uLightFace;
+	// from last frame's camera-relative world position to last frame's clip space
+	mat4 uPreviousViewProjection;
+	// xyz: how far the camera has moved since last frame (added to a position relative to this frame's camera, it gives
+	// the position relative to last frame's), w: 1 when reflections of the screen are on and there is a last frame
+	vec4 uReflection;
+	// from camera-relative world position to the entity shadow map: the entities as the sun sees them
+	mat4 uEntityShadowMatrix;
+	// x: 1 when this frame has an entity shadow map
+	vec4 uEntityShadow;
+	// for turning a depth as stored (0 to 1) into a distance in front of the camera: y / (depth * 2 - 1 + x), which is
+	// the game's own projection undone (its third column's third and fourth numbers)
+	// z: how strong the light in the air is (sky/volumetric.frag), 0 for none
+	vec4 uDepthScale;
+	// xyz: where the corner of the grid the light sources are sorted into is, relative to the camera, w: 1 when there is
+	// such a grid this frame (lib/lighting.glsl, directBlockLight)
+	vec4 uLightGrid;
+	// xyz: the direction towards the sun, wherever it is, above the horizon or below (uSunDirection is towards whichever
+	// of sun and moon is up), w: how far the stars are out, as the game has it (0 by day to a half at night)
+	vec4 uSky;
+	// x: the moon's phase, 0 (full) to 7, y: 1 when the engine draws the sky (lib/sky.glsl), z: how strong the northern
+	// lights are tonight, 0 for none, w: an eclipse: 0 for none, 1 to 2 for one of the sun (1 as the moon first touches it,
+	// 1.5 with the sun covered, 2 as the moon leaves), 3 to 4 likewise for one of the moon
+	vec4 uSkyMore;
+	// x: how far above the camera the underside of the clouds is, in blocks (below zero when the camera is above it),
+	// y: how far the clouds have drifted east, in blocks, z: 1 when the engine draws clouds, w: how much of the sky is
+	// cloud, 0 to 1 (lib/clouds.glsl)
+	vec4 uClouds;
 };
 
 // Flags of a terrain vertex (TerrainVertex.FLAG_*).

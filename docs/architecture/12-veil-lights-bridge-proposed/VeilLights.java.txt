@@ -1,0 +1,177 @@
+// PROPOSED SOURCE, NOT IN THE BUILD. Never compiled: Veil is not on WorldRender's classpath yet.
+// Design and citations: docs/architecture/12-veil-lights-bridge.md
+// Would live at: src/main/java/com/comedymonkey/worldrender/compat/veil/VeilLights.java
+//
+// It needs two things that do not exist yet (both set out in the design document, section 5):
+//   1. TerrainRenderer.setExtraLights taking EIGHT numbers a light, the eighth its kind, and the constants
+//      TerrainRenderer.EXTRA_LIGHT_NUMBERS (8) and TerrainRenderer.EXTRA_ADDED (1).
+//   2. Veil as a compile-only dependency (design document, section 7).
+package com.comedymonkey.worldrender.compat.veil;
+
+import java.util.Arrays;
+import java.util.Collection;
+
+import org.joml.Vector3dc;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.comedymonkey.worldrender.terrain.TerrainRenderer;
+
+import foundry.veil.api.client.color.Color;
+import foundry.veil.api.client.registry.LightTypeRegistry;
+import foundry.veil.api.client.render.VeilRenderSystem;
+import foundry.veil.api.client.render.VeilRenderer;
+import foundry.veil.api.client.render.light.data.PointLightData;
+import foundry.veil.api.client.render.light.renderer.LightRenderHandle;
+import foundry.veil.api.client.render.light.renderer.LightRenderer;
+
+/**
+ * Veil's point lights, given to the engine as light sources, so that the terrain the engine draws is lit by them. Veil
+ * lights what it finds in its own colour buffer, and the engine's terrain is not in it; without this, a coloured lamp
+ * (Flight Goggles Compat's Electric Lights are Veil point lights) would light the creatures round it and not the ground.
+ * <p>
+ * Read only. Nothing here adds, changes or frees a Veil light, and Veil's own light pass is left running: it goes on
+ * lighting what the game and other mods draw. Where each light is, how far it reaches, its colour and its brightness
+ * are taken as Veil has them, every frame, so a lamp's flicker and warm-up show on the terrain as they do elsewhere.
+ * <p>
+ * LOADING. This class names Veil's classes, so it must be loaded only when Veil is installed. Nothing that is always
+ * loaded may name it except inside a branch that has already asked whether the mod "veil" is loaded (see the design
+ * document, section 4). Its one public method takes and returns only the engine's own types for that reason.
+ * <p>
+ * Written against Veil 4.3.2 for NeoForge 1.21.1 (the copy inside Sable 2.0.6).
+ */
+public final class VeilLights {
+	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+
+	/** -Dworldrender.veilLights=false leaves Veil's lights unread, for comparing with and without (the test plan). */
+	private static final boolean ENABLED = !"false".equalsIgnoreCase(System.getProperty("worldrender.veilLights"));
+
+	/**
+	 * Plain torchlight as the engine's lighting has it, in linear light: the shader multiplies every added light by
+	 * this (lib/lighting.glsl, directBlockLight: toLinear(vec3(1.0, 0.85, 0.65))), and a Veil light's colour is not
+	 * relative to torchlight, so it is divided out here. 0.85 and 0.65 to the power 2.2.
+	 */
+	private static final double TORCH_RED = 1.0, TORCH_GREEN = 0.6994, TORCH_BLUE = 0.3876;
+	/** The reach at which the shader leaves an added light's strength as given (it scales by reach / 15). */
+	private static final double FULL_REACH = 15.0;
+	/**
+	 * How much engine light one unit of Veil brightness is. Veil adds its light to the finished picture and the engine
+	 * adds light before the picture is fitted to the screen, so there is no exact figure: this is to be set by eye
+	 * against the game without the engine (the test plan, step 4). NOT YET CALIBRATED.
+	 */
+	private static final double GAIN = 1.0;
+	/**
+	 * A Veil light's radius, as the engine's reach. Veil's light fades as the cube of (1 - distance / radius) and the
+	 * engine's as the square, so at the same reach the engine's is the wider pool. NOT YET CALIBRATED.
+	 */
+	private static final double REACH_SCALE = 1.0;
+	/** Lights fainter than this are left out (a flickering lamp's off frames are at 0). */
+	private static final float FAINTEST = 1.0e-3f;
+
+	/** What was last given, and to which renderer, so an unchanged list is not given again (giving it re-sorts the lights). */
+	private static double[] given = new double[0];
+	private static TerrainRenderer givenTo;
+	private static double[] scratch = new double[16 * TerrainRenderer.EXTRA_LIGHT_NUMBERS];
+	/** Set when Veil turned out not to be the Veil this was written for: it is then left alone for the session. */
+	private static boolean failed;
+
+	private VeilLights() {}
+
+	/**
+	 * Gives the renderer Veil's point lights as they are now. Called on the render thread, once a frame, before the
+	 * engine draws its terrain; Veil's list is only ever changed on that thread, so it can be read without a copy.
+	 */
+	public static void push(TerrainRenderer renderer) {
+		if (failed || !ENABLED) {
+			give(renderer, 0);
+			return;
+		}
+		int count;
+		try {
+			count = read();
+		} catch (LinkageError | RuntimeException e) {
+			// a Veil with other classes or methods than the one this was written against: say so once and stand down
+			failed = true;
+			LOGGER.warn("Veil's lights could not be read ({}); the engine's terrain will not be lit by them", e.toString());
+			count = 0;
+		}
+		give(renderer, count);
+	}
+
+	/** Reads Veil's point lights into {@link #scratch}; returns how many numbers were written. */
+	private static int read() {
+		// null until Veil has started (VeilRenderSystem.init)
+		VeilRenderer veil = VeilRenderSystem.renderer();
+		if (veil == null)
+			return 0;
+		LightRenderer lights = veil.getLightRenderer();
+		// Every point light any mod has added, in view or not. An empty list when none was ever added.
+		Collection<? extends LightRenderHandle<PointLightData>> points = lights.<PointLightData>getLights(LightTypeRegistry.POINT.get());
+		int numbers = 0;
+		for (LightRenderHandle<PointLightData> handle : points) {
+			// (a handle is not valid once Veil's renderer for its kind of light has been freed, on a resource reload)
+			if (!handle.isValid())
+				continue;
+			PointLightData light = handle.getLightData();
+			float brightness = light.getBrightness(), radius = light.getRadius();
+			if (!(brightness > FAINTEST) || !(radius > 0))
+				continue;
+			Color colour = light.getColor();
+			// Veil's colour is as it looks on the screen; the engine's light is linear
+			double red = linear(colour.red()), green = linear(colour.green()), blue = linear(colour.blue());
+			if (red + green + blue <= 0)
+				continue;
+			double reach = radius * REACH_SCALE;
+			// The shader will multiply by torchlight's colour and by reach / 15: both are undone here, so that what
+			// arrives at a surface beside the light is Veil's colour times its brightness, whatever the light's radius.
+			double strength = brightness * GAIN * FULL_REACH / reach;
+			Vector3dc at = light.getPosition();
+			if (numbers + TerrainRenderer.EXTRA_LIGHT_NUMBERS > scratch.length)
+				scratch = Arrays.copyOf(scratch, scratch.length * 2);
+			scratch[numbers] = at.x();
+			scratch[numbers + 1] = at.y();
+			scratch[numbers + 2] = at.z();
+			scratch[numbers + 3] = reach;
+			scratch[numbers + 4] = red * strength / TORCH_RED;
+			scratch[numbers + 5] = green * strength / TORCH_GREEN;
+			scratch[numbers + 6] = blue * strength / TORCH_BLUE;
+			// Added on top of the game's own light, as Veil adds it: the game's light levels know the lamp's white
+			// light (it is a light-giving block, and the engine already has it as one) but nothing of this glow, and
+			// a Veil light need not be a block at all.
+			scratch[numbers + 7] = TerrainRenderer.EXTRA_ADDED;
+			numbers += TerrainRenderer.EXTRA_LIGHT_NUMBERS;
+		}
+		return numbers;
+	}
+
+	/**
+	 * Hands the renderer the first {@code numbers} of {@link #scratch}, unless it has exactly those already. The renderer
+	 * keeps the array it is given, so it is always given one of its own.
+	 */
+	private static void give(TerrainRenderer renderer, int numbers) {
+		if (renderer == givenTo && given.length == numbers && Arrays.equals(given, 0, numbers, scratch, 0, numbers))
+			return;
+		given = Arrays.copyOf(scratch, numbers);
+		givenTo = renderer;
+		renderer.setExtraLights(given);
+	}
+
+	/** A colour channel as it looks on the screen, as linear light (the engine's own toLinear: the power 2.2). */
+	private static double linear(float channel) {
+		return Math.pow(Math.max(0, channel), 2.2);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// THE CALL, in integration/WorldRenderClient.java (always loaded, so it names no Veil class and asks first):
+//
+//	/** Whether Veil is installed: its lights are then read each frame (compat.veil.VeilLights, loaded only if so). */
+//	private static final boolean VEIL = net.neoforged.fml.ModList.get().isLoaded("veil");
+//
+// and in terrainLayer, after renderer.setShadowedLights(...):
+//
+//	if (VEIL && pass == TerrainRenderer.Pass.OPAQUE)
+//		com.comedymonkey.worldrender.compat.veil.VeilLights.push(renderer);
+//
+// (pass is known a few lines above; the opaque pass is the first of the frame, so the lights are read once.)
+// ---------------------------------------------------------------------------------------------------------------------

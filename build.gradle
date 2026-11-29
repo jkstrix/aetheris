@@ -40,6 +40,20 @@ neoForge {
             if (project.hasProperty('devEntities')) systemProperty 'worldrender.devEntities', 'true'
             // -PdevLook=yaw,pitch turns the player before the pictures
             if (project.hasProperty('devLook')) systemProperty 'worldrender.devLook', project.property('devLook').toString()
+            // -PdevLights sets a torch, a soul lantern and a redstone torch on the showcase's floor
+            if (project.hasProperty('devLights')) systemProperty 'worldrender.devLights', 'true'
+            // -PdevWater stands the player over the nearest open water, looking east
+            if (project.hasProperty('devWater')) systemProperty 'worldrender.devWater', 'true'
+            // -PdevSize=3840x2160 opens the window at that size, for measuring at the size the game is played at
+            if (project.hasProperty('devSize')) programArguments.addAll('--width', project.property('devSize').toString().split('x')[0], '--height', project.property('devSize').toString().split('x')[1])
+            // -PdevFakeLights=58 rings the player with that many made-up light sources, for measuring what many lights cost
+            if (project.hasProperty('devFakeLights')) systemProperty 'worldrender.devFakeLights', project.property('devFakeLights').toString()
+            // -PdevHold=0 selects that hotbar slot before the pictures (to carry a torch, say)
+            if (project.hasProperty('devHold')) systemProperty 'worldrender.devHold', project.property('devHold').toString()
+            // -PdevEclipse=sun (or moon) holds that eclipse every day, at noon (or midnight), for looking at one
+            if (project.hasProperty('devEclipse')) systemProperty 'worldrender.devEclipse', project.property('devEclipse').toString()
+            if (project.hasProperty('devThird')) systemProperty 'worldrender.devThird', 'true'
+            if (project.hasProperty('devHigh')) systemProperty 'worldrender.devHigh', 'true'
             if (project.hasProperty('devTime')) systemProperty 'worldrender.devTime', project.property('devTime').toString()
         }
         configureEach {
