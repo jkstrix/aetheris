@@ -10,6 +10,8 @@
 
 // How much of each colour of light the whole depth of air overhead scatters away (red, green, blue), and how much the
 // haze in it does, which is the same for every colour.
+#include "lib/look.glsl"
+
 const vec3 SKY_AIR = vec3(0.0487, 0.1134, 0.2780);
 const float SKY_HAZE = 0.025;
 // How bright the sun and the moon are, in the scale the lighting uses, and the glow of the night sky itself.
@@ -181,7 +183,11 @@ vec3 skyAurora(vec3 direction, float strength) {
 		float up = (float(slice) + 0.5) / 12.0;
 		// where the line of sight is when it has climbed to this slice of the curtains' height
 		vec2 place = direction.xz * (mix(1.0, 2.3, up) / direction.y);
-		vec3 colour = mix(vec3(0.10, 1.00, 0.42), vec3(0.55, 0.22, 0.95), smoothstep(0.3, 1.0, up)) * exp(-up * 2.2);
+		// With the look: the curtains' foot wanders between emerald, teal and cyan along their length, and their top
+		// between violet and magenta, slowly, so no two stretches of them are one colour.
+		vec3 foot = mix(vec3(0.10, 1.00, 0.42), mix(vec3(0.10, 1.00, 0.42), vec3(0.08, 0.80, 1.00), 0.5 + 0.5 * sin(place.x * 0.21 + time)), uLook.x);
+		vec3 crown = mix(vec3(0.55, 0.22, 0.95), mix(vec3(0.50, 0.22, 1.00), vec3(1.00, 0.20, 0.66), 0.5 + 0.5 * sin(place.x * 0.13 - time * 2.0 + 1.7)), uLook.x);
+		vec3 colour = mix(foot, crown, smoothstep(0.3, 1.0, up)) * exp(-up * mix(2.2, 1.7, uLook.x));
 		for (int ribbon = 0; ribbon < 2; ribbon++) {
 			float which = float(ribbon);
 			// the ribbon's middle line: to the north (negative z), wandering gently and slowly

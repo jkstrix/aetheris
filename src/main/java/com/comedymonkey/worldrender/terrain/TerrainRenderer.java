@@ -133,7 +133,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		float x, y, z, distanceSquared;
 	}
 
-	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 3152;
+	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 3168;
 	/**
 	 * The grid the light sources are sorted into: cells of this many blocks, this many of them each way, centred on the
 	 * camera, each holding the lights that matter most in it (lib/lighting.glsl reads it and must agree).
@@ -254,7 +254,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuFramebuffer cloudDepthTarget;
 	private boolean reflections = true, historyValid;
 	/** Where the sky's shared sums are in the uniform block, and the sums as last worked out, with what they were worked out for. */
-	private static final int SKY_TERMS_AT = UNIFORM_BYTES - 80;
+	private static final int SKY_TERMS_AT = UNIFORM_BYTES - 96, LOOK_AT = UNIFORM_BYTES - 16;
+	private float look = 1, underwater, underwaterDepth, underwaterCovered;
 	private final float[] skyTerms = new float[20];
 	private float skyTermsSunX = Float.NaN, skyTermsSunY, skyTermsSunZ, skyTermsCover;
 	private final FarTerrainRenderer far;
@@ -1391,6 +1392,23 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/**
+	 * Whether the camera is under water, for the water's own colouring of what is seen through it (shaders/lib/look.glsl).
+	 *
+	 * @param depth   how far below the water's surface the camera is, in blocks
+	 * @param covered whether that surface has something lying on it (ice)
+	 */
+	public void setUnderwater(boolean submerged, float depth, boolean covered) {
+		underwater = submerged ? 1 : 0;
+		underwaterDepth = submerged ? Math.max(0, depth) : 0;
+		underwaterCovered = submerged && covered ? 1 : 0;
+	}
+
+	/** @param amount how much of the look there is (shaders/lib/look.glsl): 0 for the neutral picture to 1 */
+	public void setLook(float amount) {
+		look = Math.max(0, Math.min(1, amount));
+	}
+
+	/**
 	 * Draws the light in the air over the solid world, the clouds, and the water and glass: shafts where the sun's light
 	 * gets past terrain and clouds, and dark air where it does not. (Entities do not block it: it asks the terrain's
 	 * shadow maps, which they are not in.) Only while there are shadow maps to ask.
@@ -1823,6 +1841,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		for (int i = 0; i < skyTerms.length; i++)
 			uniformBytes.putFloat(SKY_TERMS_AT + i * 4, skyTerms[i]);
+		uniformBytes.putFloat(LOOK_AT, look).putFloat(LOOK_AT + 4, underwater).putFloat(LOOK_AT + 8, underwaterDepth).putFloat(LOOK_AT + 12, underwaterCovered);
 		// (the buffer is only ever written to by position, so it stands at its start with all of itself remaining)
 		device.writeBuffer(uniforms, 0, uniformBytes);
 		passSent = pass;

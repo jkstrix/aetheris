@@ -256,6 +256,17 @@ public final class WorldRenderClient {
 	private static void fogDistance(net.neoforged.neoforge.client.event.ViewportEvent.RenderFog event) {
 		Minecraft mc = Minecraft.getInstance();
 		Engine engine = controller == null ? null : controller.engine();
+		// Under water the game's fog is put out of sight altogether while the engine lights the world: the water's own
+		// colouring of what is seen through it is the engine's (shaders/lib/look.glsl, lookWater), on the terrain and on
+		// the creatures alike. Left in, the game's fog painted every squid and fish one flat blue in water that was no
+		// longer that blue (the owner: "we should really get rid of the blue on the things, it looks dumb").
+		if (engine != null && controller.drawsTerrain() && mc.level != null && WorldRenderConfig.ENGINE_LIGHTING.get()
+			&& event.getType() == net.minecraft.world.level.material.FogType.WATER) {
+			event.setNearPlaneDistance(4096);
+			event.setFarPlaneDistance(8192);
+			event.setCanceled(true);
+			return;
+		}
 		if (engine == null || !controller.drawsTerrain() || mc.level == null || !engine.terrainRenderer().drawsFarTerrain()
 			|| event.getMode() != net.minecraft.client.renderer.FogRenderer.FogMode.FOG_TERRAIN
 			|| event.getType() != net.minecraft.world.level.material.FogType.NONE
@@ -342,6 +353,21 @@ public final class WorldRenderClient {
 		}
 		renderer.setGlareAdapt(glareAdapt);
 		renderer.setVolumetric(WorldRenderConfig.VOLUMETRIC.get() / 100f);
+		renderer.setLook(WorldRenderConfig.LOOK.get() / 100f);
+		// under water: how deep the camera is, found by going up through the water from it, and what lies on the water
+		net.minecraft.client.Camera eye = mc.gameRenderer.getMainCamera();
+		boolean submerged = eye.getFluidInCamera() == net.minecraft.world.level.material.FogType.WATER;
+		float depth = 0;
+		boolean covered = false;
+		if (submerged) {
+			net.minecraft.core.BlockPos.MutableBlockPos at = eye.getBlockPosition().mutable();
+			int top = at.getY();
+			while (top - eye.getBlockPosition().getY() < 64 && mc.level.getFluidState(at.setY(top + 1)).is(net.minecraft.tags.FluidTags.WATER))
+				top++;
+			covered = !mc.level.getBlockState(at.setY(top + 1)).isAir();
+			depth = top + 8f / 9f - (float) eye.getPosition().y;
+		}
+		renderer.setUnderwater(submerged, depth, covered);
 		renderer.setLightSources(WorldRenderConfig.LIGHT_SOURCES.get());
 		renderer.setShadowedLights(WorldRenderConfig.LIGHT_SHADOWS.get());
 		float[] held = WorldRenderConfig.HELD_LIGHTS.get() ? heldLight(mc) : null;

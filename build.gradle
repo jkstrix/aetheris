@@ -44,6 +44,8 @@ neoForge {
             if (project.hasProperty('devLights')) systemProperty 'worldrender.devLights', 'true'
             // -PdevWater stands the player over the nearest open water, looking east
             if (project.hasProperty('devWater')) systemProperty 'worldrender.devWater', 'true'
+            // -PdevDive=4 (with -PdevWater) stands the player that many blocks under the water
+            if (project.hasProperty('devDive')) systemProperty 'worldrender.devDive', project.property('devDive').toString()
             // -PdevSize=3840x2160 opens the window at that size, for measuring at the size the game is played at
             if (project.hasProperty('devSize')) programArguments.addAll('--width', project.property('devSize').toString().split('x')[0], '--height', project.property('devSize').toString().split('x')[1])
             // -PdevFakeLights=58 rings the player with that many made-up light sources, for measuring what many lights cost

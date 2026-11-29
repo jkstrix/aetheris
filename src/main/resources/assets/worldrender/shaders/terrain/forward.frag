@@ -109,6 +109,9 @@ void main() {
 	vec4 lightData = vec4(vLight, glow, smoothstep(0.0, 0.08, dot(faceNormal, uSunDirection.xyz)));
 	vec3 shine;
 	reflectSurroundings = false;
+	// (water's colour is turned by its depth further down; everything else by the look, as solid terrain is)
+	if (!fluid)
+		color.rgb = lookSurface(color.rgb);
 	vec3 scattered = surfaceLight(toLinear(color.rgb), normal, faceNormal, material, lightData, vPosition, shine);
 
 	// The sky, mirrored: little of it straight on, nearly all of it edge-on, less from a rough surface, and none where
@@ -122,6 +125,8 @@ void main() {
 	// what the screen shows of the world where the mirrored line of sight meets it, and the stand-in where it shows nothing
 	// (not looked for where the surface mirrors too little for it to show: water seen from above, mostly)
 	vec4 seen = max(max(mirrored.r, mirrored.g), mirrored.b) > 0.05 ? sceneReflection(vPosition, normal, toCamera, material.x) : vec4(0.0);
+	if (fluid)
+		shine *= lookMoonGlint();
 	vec3 reflected = shine + mix(surroundings(reflect(-toCamera, normal), material.x, skySeen), seen.rgb, seen.a) * mirrored;
 
 	// What is mirrored covers what is behind the surface, however clear the surface is: so the surface is made as
@@ -185,10 +190,34 @@ void main() {
 		// The water's own colour goes with its depth: over the shallows it is pale and green-blue, over deep water dark
 		// and heavy. (Its mirroring is left as it is: that is the sky's colour, not the water's.)
 		float heavy = mix(smoothstep(1.5, 22.0, column), 1.0, handover);
-		vec3 body = picture * mix(vec3(0.90, 1.08, 1.03), vec3(0.46, 0.60, 0.80), heavy);
-		vec3 seen = mix(through, applyFog(mix(body, picture, strength), fromCamera), deep);
+		picture = lookNight(lookNightWater(picture), length(vPosition));
+		vec3 body = picture * mix(lookWaterShallow(), lookWaterDeep(), heavy);
+		vec3 seen = mix(through, lookFog(mix(body, picture, strength), vPosition, fromCamera), deep);
 		fragColor = vec4(seen, 1.0);
 		return;
 	}
-	fragColor = vec4(applyFog(picture, fromCamera), alpha);
+	if (lookSubmerged()) {
+		if (fluid) {
+			// The water's surface from below. Light from the air comes in only within a cone about the straight-up: outside
+			// it the surface is a mirror of the water under it (the light cannot get out, so none gets in). So overhead
+			// there is a round window on the sky, its edge wandering with the waves, and beyond it the surface is the
+			// colour of the deeper water, darker. Through the window is whatever has been drawn above the water (the sky,
+			// ice lying on the water, the land), a little green from the water's skin. (It was drawn as a surface in air
+			// is, mirroring the sky at full strength edge-on: the owner's picture of it was a white disc with a white
+			// ring round it.)
+			vec3 sight = -toCamera;
+			float bent = 1.0 - 1.33 * 1.33 * (1.0 - dot(sight, -normal) * dot(sight, -normal));
+			float window = smoothstep(0.0, 0.16, bent);
+			vec3 below = lookWaterBody(uLook.z + 9.0) * 1.15;
+			vec3 skin = mix(below, vec3(0.50, 0.80, 0.80) * lookWaterLight(), window);
+			fragColor = vec4(lookWater(skin, vPosition), 1.0 - 0.86 * window);
+			return;
+		}
+		// Ice and the like seen from below, lying on the water: thick, and the light that comes through it blue-white.
+		if (vNormal.y < -0.5) {
+			picture = mix(picture, vec3(0.56, 0.78, 0.93) * lookWaterLight(), 0.4);
+			alpha = max(alpha, 0.82);
+		}
+	}
+	fragColor = vec4(lookFog(lookNight(picture, length(vPosition)), vPosition, fromCamera), alpha);
 }

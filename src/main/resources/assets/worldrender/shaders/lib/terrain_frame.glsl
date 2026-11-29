@@ -101,6 +101,10 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	vec4 uSkyMoonAgain;
 	// rgb: the colour of the air straight overhead (skyAtmosphere of straight up)
 	vec4 uSkyOverhead;
+	// x: how much of the look there is (lib/look.glsl), 0 for the neutral picture to 1, y: 1 while the camera is under
+	// water, z: how far below the water's surface the camera then is, in blocks, w: 1 when that surface has something
+	// lying on it (ice)
+	vec4 uLook;
 };
 
 // Flags of a terrain vertex (TerrainVertex.FLAG_*).

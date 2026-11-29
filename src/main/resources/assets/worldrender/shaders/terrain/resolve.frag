@@ -57,11 +57,12 @@ vec3 farWater(vec3 colourScreen, vec3 normal, vec3 faceNormal, vec4 material, ve
 	vec3 mirrored = (f0 + (1.0 - f0) * pow(1.0 - max(dot(normal, toCamera), 0.0), 5.0)) * smoothness * smoothness;
 	float skySeen = smoothstep(0.3, 1.0, lightData.y * 255.0 / 240.0);
 	vec4 seen = max(max(mirrored.r, mirrored.g), mirrored.b) > 0.05 ? sceneReflection(position, normal, toCamera, material.x) : vec4(0.0);
+	shine *= lookMoonGlint();
 	vec3 reflected = shine + mix(surroundings(reflect(-toCamera, normal), material.x, skySeen), seen.rgb, seen.a) * mirrored;
 	float strength = clamp(max(max(mirrored.r, mirrored.g), mirrored.b) * skySeen + dot(shine, vec3(0.3)), 0.0, 1.0);
 	float alpha = 1.0 - (1.0 - WATER_SOLID) * (1.0 - strength);
 	vec3 picture = toScreen((scattered * WATER_SOLID + reflected) / max(alpha, 1.0e-3));
-	vec3 water = applyFog(mix(picture * vec3(0.46, 0.60, 0.80), picture, strength), fromCamera);
+	vec3 water = lookFog(lookNight(lookNightWater(mix(picture * lookWaterDeep(), picture, strength)), away), position, fromCamera);
 	// Near water lets a little of what is under it through, the less the deeper. Far water knows only how shallow it is
 	// (the material's fourth number: 1 at the shore, 0 where it is more than four blocks deep), so it lets through that
 	// share of a bed of a usual colour, seen through that much water. Measured on the owner's lake without this, near
@@ -151,12 +152,43 @@ void main() {
 			reflectedScene = sceneReflection(position, normal, normalize(-position), material.x);
 		// what the fog hides completely is not lit first
 		float fromCamera = fogDistance(position);
-		if (fromCamera >= uFogParams.y && uFogColor.a >= 1.0)
+		if (fromCamera >= uFogParams.y && uFogColor.a >= 1.0 && !lookSubmerged())
 			fragColor = vec4(uFogColor.rgb, 1.0);
 		else if (normalData.b > 0.5)
 			fragColor = vec4(farWater(albedo.rgb, normal, faceNormal, material, lightData, position, fromCamera), 1.0);
 		else
-			fragColor = vec4(applyFog(lit(albedo.rgb, normal, faceNormal, material, lightData, position), fromCamera), 1.0);
+		{
+			// Under water, seen from under water, the sun's beam is a small part of the light: the water scatters most of
+			// it on the way down, more the deeper, and what reaches the bed comes from the whole lit body of water above
+			// and around it. So the beam is cut to a third at the surface and less below, and the water's own light is
+			// added from all round in its place. (Lit as in air, every level stretch of sand was the brightest thing in
+			// the picture: "the seabed appears self-illuminated rather than naturally lit".)
+			float sunk = uLook.z - position.y;
+			bool inWater = lookSubmerged() && sunk > 0.0;
+			if (inWater)
+				sunThroughWater = 0.32 * exp(-sunk * 0.11);
+			vec3 surface = lookNight(lit(albedo.rgb, normal, faceNormal, material, lightData, position), length(position))
+				+ lookRim(normal, position, smoothstep(0.3, 1.0, lightData.y * 255.0 / 240.0));
+			if (inWater) {
+				// the water's light from all round, on every face alike, by the surface's own colour
+				surface += albedo.rgb * lookWaterBody(sunk * 0.5) * 0.55 * smoothstep(0.2, 0.9, lightData.y * 255.0 / 240.0);
+				// and what is still bright is eased down: nothing on the bed is as bright as the surface above it
+				float bright = dot(surface, LOOK_LUMA);
+				surface *= 1.0 / (1.0 + 1.1 * max(bright - 0.32, 0.0));
+			}
+			// Seen from under water, the sea bed has the sun's light wandering on it in bright lines, gathered by the waves
+			// above: fainter the deeper, and only where the sky is open above.
+			float depth = uLook.z - position.y;
+			if (lookSubmerged() && depth > 0.0 && normal.y > 0.3) {
+				float showing = exp(-depth * 0.10) * smoothstep(0.3, 1.0, lightData.y * 255.0 / 240.0) * lookDay() * (1.0 - uLook.w);
+				if (showing > 0.02) {
+					vec2 bed = waterPlace(position) + uSunDirection.xz * depth * 0.4;
+					vec2 lean = waterRipples(bed * 1.7, uTime.x) + waterRipples(bed.yx * 1.1 + 40.0, uTime.x);
+					surface *= 1.0 + 0.4 * (1.0 - smoothstep(0.0, 0.05, abs(lean.x - lean.y))) * showing;
+				}
+			}
+			fragColor = vec4(lookFog(surface, position, fromCamera), 1.0);
+		}
 	} else {
 		float shade = faceShade(normal, normalData.a > 0.5);
 		vec3 color = albedo.rgb * material.z * shade * lightmapColor(uLightmap, light).rgb;

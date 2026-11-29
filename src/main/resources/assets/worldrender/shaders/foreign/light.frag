@@ -128,5 +128,10 @@ void main() {
 	// never more than a few times brighter than drawn: in deep darkness the game's light is nearly nothing to divide by
 	// (the hand with a light in it, more: in the dark it is the one bright thing)
 	vec3 change = min(engineLight / max(gameLight, vec3(0.02)), vec3(held > levels.x ? 30.0 : 6.0));
-	fragColor = vec4(toScreen(toLinear(drawn.rgb) * change), 1.0);
+	vec3 relit = toScreen(toLinear(drawn.rgb) * change);
+	// under water a creature is seen through the water as the terrain is (the game's own fog is put out of sight then);
+	// not the hand, which is at the eye
+	if (lookSubmerged() && !hand)
+		relit = lookWater(relit, position);
+	fragColor = vec4(relit, 1.0);
 }

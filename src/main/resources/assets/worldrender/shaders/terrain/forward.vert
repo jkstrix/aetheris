@@ -39,7 +39,10 @@ void main() {
 		vec2 slope;
 		// how far the vertex is from the shore came with it from the mesher (ShoreDistance), in eighths of 255 a block
 		vOpen = clamp((float(aMaterial) / 255.0 * 8.0 - 1.0) / 6.0, 0.0, 1.0);
-		vPosition.y += waterSwell(waterPlace(vPosition), uTime.x, slope) * waterSwellSize(vOpen) * uTime.y;
+		// (1 marks water with something lying on it, ice or a lily pad: it does not rise and fall at all, or its
+		// waves hung down below the ice as a sheet of their own)
+		if (aMaterial != 1u)
+			vPosition.y += waterSwell(waterPlace(vPosition), uTime.x, slope) * waterSwellSize(vOpen) * uTime.y;
 		vStill = 1.0;
 	}
 	gl_Position = uViewProjection * vec4(vPosition, 1.0);

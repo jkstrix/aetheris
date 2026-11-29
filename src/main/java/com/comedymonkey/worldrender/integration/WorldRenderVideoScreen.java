@@ -93,6 +93,9 @@ public final class WorldRenderVideoScreen extends OptionsSubScreen {
 			new OptionInstance<>("worldrender.options.volumetric", tip("volumetric"),
 				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("worldrender.options.percent", value)),
 				new OptionInstance.IntRange(0, 200), WorldRenderConfig.VOLUMETRIC.get(), WorldRenderConfig.VOLUMETRIC::set));
+		list.addSmall(new OptionInstance<>("worldrender.options.look", tip("look"),
+			(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("worldrender.options.percent", value)),
+			new OptionInstance.IntRange(0, 100), WorldRenderConfig.LOOK.get(), WorldRenderConfig.LOOK::set));
 		list.addSmall(new OptionInstance<>("worldrender.options.farTerrain", tip("farTerrain"),
 			(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("options.chunks", value)),
 			new OptionInstance.IntRange(0, 128), WorldRenderConfig.FAR_TERRAIN.get(), WorldRenderConfig.FAR_TERRAIN::set));

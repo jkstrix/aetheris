@@ -365,6 +365,14 @@ final class DevScreenshots {
 						continue;
 					int x = from.getX() + dx, z = from.getZ() + dz;
 					// -Dworldrender.devHigh=true stands the player 60 blocks above the water instead, looking down across it
+					// -Dworldrender.devDive=4 stands the player that many blocks under the water instead, on a block set there
+					int dive = Integer.getInteger("worldrender.devDive", 0);
+					if (dive > 0) {
+						level.setBlockAndUpdate(new BlockPos(x, sea - dive - 1, z), Blocks.STONE.defaultBlockState());
+						player.teleportTo(level, x + 0.5, sea - dive, z + 0.5, -90, -20);
+						LOGGER.info("Development water view: standing {} blocks under open water at {} {} {}", dive, x, sea - dive, z);
+						return;
+					}
 					int up = Boolean.getBoolean("worldrender.devHigh") ? 60 : 1;
 					level.setBlockAndUpdate(new BlockPos(x, sea + up, z), Blocks.STONE.defaultBlockState());
 					player.teleportTo(level, x + 0.5, sea + up + 1, z + 0.5, -90, up > 1 ? 24 : 14);

@@ -24,7 +24,7 @@ vec3 toLinear(vec3 c) {
 // spot it made the picture a fifth to a third brighter in the middle and up to half darker at the dark end.)
 vec3 toScreen(vec3 c) {
 	c = 1.0 - exp(-c * EXPOSURE);
-	return pow(c, vec3(1.0 / 2.2));
+	return lookGrade(pow(c, vec3(1.0 / 2.2)));
 }
 
 // What a surface reflects seen straight on, from LabPBR's code. For a metal this is its colour and it scatters no
@@ -54,6 +54,11 @@ vec3 reflectance(float code, vec3 albedo, out bool metal) {
 // A further nudge of the place a shadow is looked up from, set by a pass for surfaces that would otherwise shade
 // themselves (plants: a plant's own cards are in the shadow map).
 vec3 shadowNudge = vec3(0.0);
+
+// How much of the sun's own light is left when it reaches the surface being lit, 1 in air. Set by a pass for a surface
+// under water seen from under water (terrain/resolve.frag): most of the sun's light there is scattered by the water on
+// the way down and arrives from all round, not as a beam.
+float sunThroughWater = 1.0;
 
 vec2 castShadow(sampler2DShadow map, mat4 toShadow, vec3 position, vec3 faceNormal) {
 	// Looked up a little way off the surface, for the same reason the map is drawn with a bias. Off along the face
@@ -420,7 +425,7 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 		// what is reflected is not scattered; a metal's stand-in colour is already its reflection
 		vec3 scattered = metal ? scatters * 0.9 : scatters * (1.0 - fresnel);
 		farShadowNormal = normal;
-		vec3 arriving = uSunColor.rgb * facing * sunArrives(position, faceNormal, lightData);
+		vec3 arriving = uSunColor.rgb * lookSun() * sunThroughWater * facing * sunArrives(position, faceNormal, lightData);
 		sun = scattered * arriving;
 		shine = highlight * PI * arriving;
 	}
@@ -437,7 +442,7 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	// brighter than vanilla's).
 	// (A half for sideways faces, tried first, made every step of a terraced hillside a hard stripe.)
 	float open = normal.y >= 0.0 ? mix(0.78, 1.0, normal.y) : mix(0.78, 0.55, -normal.y);
-	vec3 around = (fromBlocks + fromSky * SKY_FILL) * open;
+	vec3 around = (fromBlocks + fromSky * lookFill() * SKY_FILL) * open;
 	// A part of the surface tilted away from the way its face points is in a dip or on the side of a bump, where less
 	// of the light from all round reaches. Without this the normal map shows only in the sun's light, and in shade a
 	// surface with relief looks flat.
@@ -466,6 +471,6 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 // The same for a solid surface, ready for the screen but with no fog.
 vec3 lit(vec3 albedoScreen, vec3 normal, vec3 faceNormal, vec4 material, vec4 lightData, vec3 position) {
 	vec3 shine;
-	vec3 scattered = surfaceLight(toLinear(albedoScreen), normal, faceNormal, material, lightData, position, shine);
+	vec3 scattered = surfaceLight(toLinear(lookSurface(albedoScreen)), normal, faceNormal, material, lightData, position, shine);
 	return toScreen(scattered + shine);
 }

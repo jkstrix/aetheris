@@ -151,7 +151,8 @@ void main() {
 	vec3 air = SKY_AIR + SKY_HAZE;
 	vec3 sun = uSky.xyz, lightWay = uSunDirection.xyz;
 	vec3 sunlight = exp(-air * skyAirmass(sun.y) * 0.9) * exp(-vec3(0.010, 0.045, 0.003) * skyAirmass(sun.y)) * SKY_SUN * 0.75 * smoothstep(-0.1, 0.05, sun.y);
-	vec3 moonlight = vec3(0.6, 0.7, 1.0) * SKY_MOON * 3.0 * smoothstep(-0.1, 0.05, -sun.y);
+	// (with the look, clouds take more of the moon: silver-blue, and their thin edges towards it bright)
+	vec3 moonlight = vec3(0.6, 0.7, 1.0) * SKY_MOON * 3.0 * (1.0 + 3.0 * uLook.x) * smoothstep(-0.1, 0.05, -sun.y);
 	float towards = dot(direction, lightWay);
 	// how much of the light gets through the cloud on this line of sight, by how much cloud the line passed
 	float through = exp(-cloud * 2.6);
@@ -162,6 +163,8 @@ void main() {
 	float shaded = mix(1.0, mix(1.0, 0.45, smoothstep(0.35, 0.95, cloud)), direction.y > 0.0 && lightWay.y > 0.0 ? 1.0 : lee);
 	vec3 light = (sunlight + moonlight) * (brightness * shaded + forwards) + skyAtmosphere(vec3(0.0, 1.0, 0.0)) * 1.2;
 	vec3 colour = pow(1.0 - exp(-light * uTime.z), vec3(1.0 / 2.2));
+	// at sunrise and sunset the clouds take the sun's gold and rose, most on the side towards it
+	colour = mix(colour, colour * vec3(1.14, 0.90, 0.74) + vec3(0.05, 0.012, 0.0), uLook.x * lookTwilight() * (0.4 + 0.6 * lookTowardsSun(direction)));
 	// Far clouds sit in the air as far hills do: they take the horizon's colour with distance, and thin away into it.
 	float hazed = 1.0 - exp(-max(seen - 600.0, 0.0) / 6000.0);
 	fragColor = vec4(mix(colour, uFogColor.rgb, hazed * 0.7), cloud * (1.0 - hazed * 0.5));

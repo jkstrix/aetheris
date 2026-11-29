@@ -24,6 +24,10 @@ final class ShoreDistance {
 	private final RenderChunkRegion region;
 	private final BlockPos origin;
 	private final Map<Integer, byte[]> layers = new HashMap<>();
+	/** For each layer measured, which of its cells are water with something lying on it (ice, a lily pad). */
+	private final Map<Integer, boolean[]> covered = new HashMap<>();
+	/** What {@link #at} answers for a corner of water that has something lying on it: such water does not move at all. */
+	static final int COVERED = 1;
 	private final BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
 
 	ShoreDistance(RenderChunkRegion region, BlockPos origin) {
@@ -42,21 +46,36 @@ final class ShoreDistance {
 		int layer = (int) Math.floor(y - 0.01f);
 		byte[] distances = layers.computeIfAbsent(layer, this::measure);
 		int cornerX = Math.round(x) + MARGIN, cornerZ = Math.round(z) + MARGIN;
+		boolean[] lids = covered.get(layer);
 		int least = FAR;
 		for (int dz = -1; dz <= 0; dz++)
-			for (int dx = -1; dx <= 0; dx++)
+			for (int dx = -1; dx <= 0; dx++) {
+				// a corner one of whose four blocks is covered does not move: the covered quad and the open one beside it
+				// share it, and must agree
+				if (lids[(cornerZ + dz) * SIDE + cornerX + dx])
+					return COVERED;
 				least = Math.min(least, distances[(cornerZ + dz) * SIDE + cornerX + dx]);
+			}
 		return Math.min(255, least * 255 / FAR);
 	}
 
 	/** One layer: every cell's distance from the nearest cell that is not water, spreading out from those a block at a time. */
 	private byte[] measure(int layer) {
 		byte[] distances = new byte[SIDE * SIDE];
+		boolean[] lids = new boolean[SIDE * SIDE];
+		covered.put(layer, lids);
 		int y = origin.getY() + layer;
 		for (int cz = 0; cz < SIDE; cz++)
 			for (int cx = 0; cx < SIDE; cx++) {
 				at.set(origin.getX() + cx - MARGIN, y, origin.getZ() + cz - MARGIN);
-				distances[cz * SIDE + cx] = (byte) (region.getFluidState(at).is(FluidTags.WATER) ? FAR : 0);
+				boolean water = region.getFluidState(at).is(FluidTags.WATER);
+				distances[cz * SIDE + cx] = (byte) (water ? FAR : 0);
+				// Water with ice on it has no waves. (It had: the owner's picture from under the ice showed the water's
+				// surface hanging below the ice in a rippling sheet. "Waves should never go below the bottom of the ice layer.")
+				if (water) {
+					at.setY(y + 1);
+					lids[cz * SIDE + cx] = !region.getBlockState(at).isAir() && !region.getFluidState(at).is(FluidTags.WATER);
+				}
 			}
 		for (int pass = 1; pass < FAR; pass++)
 			for (int cz = 0; cz < SIDE; cz++)

@@ -20,6 +20,7 @@ public final class WorldRenderConfig {
 	public static final ModConfigSpec.BooleanValue SKY;
 	public static final ModConfigSpec.BooleanValue CLOUDS;
 	public static final ModConfigSpec.IntValue VOLUMETRIC;
+	public static final ModConfigSpec.IntValue LOOK;
 	public static final ModConfigSpec.IntValue FAR_TERRAIN;
 	public static final ModConfigSpec.BooleanValue ENTITY_SHADOWS;
 	public static final ModConfigSpec.BooleanValue REFLECTIONS;
@@ -93,6 +94,10 @@ public final class WorldRenderConfig {
 			.comment("WorldRender draws the sky: the air's colour worked out from the sun, real sunrises and sunsets, a round sun and moon, a rich night sky with shooting stars, and northern lights on some nights. Off leaves the game's sky. Needs engineLighting.")
 			.translation("worldrender.options.sky")
 			.define("sky", true);
+		LOOK = builder
+			.comment("Fantasy colour, as a percentage: warm sunlight and cool shade, haze that turns blue and then lavender with distance, mist in far valleys, richer greens, warmer earth, turquoise shallows, and a glowing horizon. 0 is the neutral picture. Needs engineLighting.")
+			.translation("worldrender.options.look")
+			.defineInRange("look", 100, 0, 100);
 		VOLUMETRIC = builder
 			.comment("Light in the air: shafts of sunlight through trees and under clouds, and a glow of the air towards the sun, as a percentage of the standard strength. 0 switches it off. Needs shadows.")
 			.translation("worldrender.options.volumetric")
