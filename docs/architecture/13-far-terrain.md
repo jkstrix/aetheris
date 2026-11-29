@@ -106,13 +106,13 @@ Every claim is marked **V** (verified: the cited lines were read), **I** (inferr
 | 58 | Vanilla clouds: Distant Horizons turns the player's cloud option off, and Fabulous off, inside `LodRenderer.render` on its first drawn frame. With the mode `DISABLED` that method is never reached, so it does not happen in that session. If it happened in an earlier session the option is already off | V | `DH/core/render/renderer/LodRenderer.java:93-99`; `ClientApi.java:288-297` |
 | 59 | Vanilla fog: Distant Horizons cancels vanilla terrain fog only while "quick enable rendering" is true. With the mode `DISABLED` the toggle is false (fact 55), so vanilla fog is left alone | V | `DH/common/commonMixins/MixinVanillaFogCommon_neoforge.java:16-19`; fact 55 |
 | 60 | Distant Horizons' own clouds are drawn inside the LOD pass, so they stop with it | V per [11](11-sky-and-atmosphere.md) §1.2 | `LodRenderer.java:128-141` as cited there; not re-read |
-| 61 | Distant Horizons draws from an injection at the head of `LevelRenderer.renderSectionLayer`. The engine's injection at the same point does not cancel, so Distant Horizons' hook (and its task draining, fact 50) keeps running | V | `DH/neoforge/mixins/client/MixinLevelRenderer.java:28-53`; `WR/java/com/comedymonkey/worldrender/mixin/LevelRendererMixin.java` (`worldrender$terrainLayer`) |
+| 61 | Distant Horizons draws from an injection at the head of `LevelRenderer.renderSectionLayer`. The engine's injection at the same point does not cancel, so Distant Horizons' hook (and its task draining, fact 50) keeps running | V | `DH/neoforge/mixins/client/MixinLevelRenderer.java:28-53`; `WR/java/com/comedymonkey/aetheris/mixin/LevelRendererMixin.java` (`aetheris$terrainLayer`) |
 
 ### 1.7 Mod id and version
 
 | # | Fact | Mark | Evidence |
 |---|---|---|---|
-| 62 | Mod id `distanthorizons`. Detect with the existing `McHost` check (`ModList.get().isLoaded`) | V | `DHROOT/META-INF/neoforge.mods.toml` (`modId = "distanthorizons"`); `DH/coreapi/ModInfo.java:4`; `WR/java/com/comedymonkey/worldrender/integration/McHost.java:21` |
+| 62 | Mod id `distanthorizons`. Detect with the existing `McHost` check (`ModList.get().isLoaded`) | V | `DHROOT/META-INF/neoforge.mods.toml` (`modId = "distanthorizons"`); `DH/coreapi/ModInfo.java:4`; `WR/java/com/comedymonkey/aetheris/integration/McHost.java:21` |
 | 63 | The sources read are mod 3.3.3, API 7.2.0, read at run time with `DhApi.getApiMajorVersion()`, `getApiMinorVersion()`, `getApiPatchVersion()`, `getModVersion()` | V | `DH/api/DhApi.java:33-47`; `ModInfo.java:11-15` |
 | 64 | The **minimum** API version that has these calls: unknown. Only one version is on disk. Guard on major 7 and minor at least 2, and treat anything else as "no source" | U | Looked for `@since`-style markers in `DH/api/**`: the decompiled sources have no Javadoc |
 
@@ -140,7 +140,7 @@ far/ (engine-neutral)                 compat/dh/ (only loaded with DH)        in
 terrain/TerrainRenderer: one new pass (far G-buffer), changes to resolve, haze, clouds, shafts
 ```
 
-`LayeringTest` allows game and mod imports only in the root package, `integration`, `mixin` and `compat` (`WR/../test/java/com/comedymonkey/worldrender/LayeringTest.java:25-26`). All `com.seibel.*` imports go in `compat.dh`. The test's list of game packages does not include `com.seibel.` today; adding it would make the test police this.
+`LayeringTest` allows game and mod imports only in the root package, `integration`, `mixin` and `compat` (`WR/../test/java/com/comedymonkey/aetheris/LayeringTest.java:25-26`). All `com.seibel.*` imports go in `compat.dh`. The test's list of game packages does not include `com.seibel.` today; adding it would make the test police this.
 
 `compat.dh` classes are never named in a field, signature or method body outside `compat.dh`. A facade in `compat` with no Distant Horizons types loads `compat.dh.DhFarTerrainSource` by name after the mod-loaded check ([A3](../analysis/03-distant-horizons-and-iris.md) part 3 (e)).
 
@@ -149,7 +149,7 @@ terrain/TerrainRenderer: one new pass (far G-buffer), changes to resolve, haze, 
 In engine terms only: no Minecraft types, no Distant Horizons types.
 
 ```java
-package com.comedymonkey.worldrender.far;
+package com.comedymonkey.aetheris.far;
 
 /** Somewhere far ground can be read from. Every method may be called from any thread. */
 public interface FarTerrainSource extends AutoCloseable {
@@ -205,7 +205,7 @@ The span limit of four is a rule of the tile format, not of the source: the sour
 
 **Requests**
 
-- Two worker threads named `WorldRender Far 1` and `2` (not `DH-…`, fact 19). At most two requests in flight, so Distant Horizons' IO pool is never flooded by the engine.
+- Two worker threads named `Aetheris Far 1` and `2` (not `DH-…`, fact 19). At most two requests in flight, so Distant Horizons' IO pool is never flooded by the engine.
 - One `createSoftCache()` per request, in try-with-resources (facts 13, 21, 22).
 - Level of detail 0: one call, `getAllTerrainDataAtDetailLevelAndPos(level, (byte) 6, tileX, tileZ, cache)`. The tile is exactly one Distant Horizons section (facts 3, 6), so this is one database read.
 - Level of detail `n` > 0: the tile covers `4^n` sections. For each cell, read a 2×2 pattern of block columns inside it with `getColumnDataAtBlockPos` (for `n` = 1 that is every column). That is 16,384 column calls and `4^n` section loads per tile, whatever `n` is. The cell takes the spans of its highest sample, and is water if at least half its samples are water at the top.
@@ -233,8 +233,8 @@ Because of fact 55 this is the one place the engine edits another mod's saved se
 
 | Event | Action |
 |---|---|
-| Engine becomes active with far terrain on, and a source exists | Read `renderingMode().getTrueValue()`. Store it in WorldRender's own config as `dhRendererModeBefore`. Then `renderingMode().setValue(DISABLED, "WorldRender")` |
-| Engine becomes inactive, far terrain turned off, or the source goes away | If the stored value was `DEFAULT`: `setValue(DEFAULT, "WorldRender")` (fact 56), then `clearValue()`. Otherwise just `clearValue()`. Clear the stored value |
+| Engine becomes active with far terrain on, and a source exists | Read `renderingMode().getTrueValue()`. Store it in Aetheris's own config as `dhRendererModeBefore`. Then `renderingMode().setValue(DISABLED, "Aetheris")` |
+| Engine becomes inactive, far terrain turned off, or the source goes away | If the stored value was `DEFAULT`: `setValue(DEFAULT, "Aetheris")` (fact 56), then `clearValue()`. Otherwise just `clearValue()`. Clear the stored value |
 | Game start with a stored value still present (a crash, or a kill) | Do the "becomes inactive" action once Distant Horizons has initialised, before anything else |
 | Every activation | After the set, check `getValue() == DISABLED`; if not (`getCanBeOverrodeByApi()` false in some version), do not draw far terrain and say why in the log and on the settings screen |
 
@@ -277,7 +277,7 @@ Tile borders: the mesher does not read neighbouring tiles (that would be four mo
 
 Faces with the same height, colour, light and kind are merged along X (greedy in one direction only: cheap, and it removes most of the faces of water and plains).
 
-**Storage: one 16-byte record per face**, expanded to four corners in the vertex shader from `gl_VertexID`, not the 28-byte `TerrainVertex` four times over. A far face is always an axis-aligned rectangle of one flat colour, so the texture coordinates, tangent, material row and opposite-corner fields of `TerrainVertex` (`WR/java/com/comedymonkey/worldrender/mesh/TerrainVertex.java`, header) would all be dead weight, and its position range of −2 to 18 blocks per section does not fit a tile.
+**Storage: one 16-byte record per face**, expanded to four corners in the vertex shader from `gl_VertexID`, not the 28-byte `TerrainVertex` four times over. A far face is always an axis-aligned rectangle of one flat colour, so the texture coordinates, tangent, material row and opposite-corner fields of `TerrainVertex` (`WR/java/com/comedymonkey/aetheris/mesh/TerrainVertex.java`, header) would all be dead weight, and its position range of −2 to 18 blocks per section does not fit a tile.
 
 ```
 far face (16 bytes; proposed lib/far_face.glsl)
@@ -287,7 +287,7 @@ far face (16 bytes; proposed lib/far_face.glsl)
 12  u32  reserved (snow cover, tree cover, a second colour)
 ```
 
-Faces live in a `GeometryArena` of their own (`MemoryCategory.MESH`), uploaded through the existing `UploadRing`. `FarTileTable` is the GPU-side list, shaped like `SectionTable` (`WR/java/com/comedymonkey/worldrender/terrain/SectionTable.java:19-27`): tile origin in blocks, cell size, lowest and highest Y (for culling), buffer, first face, face count.
+Faces live in a `GeometryArena` of their own (`MemoryCategory.MESH`), uploaded through the existing `UploadRing`. `FarTileTable` is the GPU-side list, shaped like `SectionTable` (`WR/java/com/comedymonkey/aetheris/terrain/SectionTable.java:19-27`): tile origin in blocks, cell size, lowest and highest Y (for culling), buffer, first face, face count.
 
 Build step 1 emits top faces and skirts only, from the first span of each cell. The format and the mesher's inputs already carry everything for the rest.
 
@@ -299,11 +299,11 @@ One new pass, **far G-buffer**, drawn at the head of `renderSectionLayer(solid)`
 |---|---|---|
 | Culling | The existing compute culling pattern over `FarTileTable`: frustum test on the tile's box, then the depth pyramid. A tile beyond the game's far plane is tested with its depth clamped to just under 1, so it is hidden by any near terrain in front of it and by nothing else | The pyramid is built from the game's depth (`TerrainRenderer.java:963-968`); last frame's is used, as near terrain's first pass does |
 | G-buffer | Writes the same five layers as near terrain: albedo (the face colour, with a small fixed noise so flat colours do not band), normal (the face's axis), material (a row per class: roughness, and water's smoothness), light (sky and block, scaled to the 0 to 240 range near terrain uses), depth layer (2.8) | Layers: `TerrainRenderer.java:1446-1450`. No atlas, no parallax |
-| Resolve lighting | Unchanged path: the same `lit(...)`, so sun, sky fill, block light and exposure match near terrain by construction | `WR/resources/assets/worldrender/shaders/terrain/resolve.frag:110` |
-| Sun shadow maps | The two existing maps reach at most the shadow distance (default 96 blocks, maximum 256): far pixels are outside them and must read as "no shadow from the map", not "in shadow". Sky light from the data stands in for local shade (under canopy, in ravines) | `TerrainRenderer.java:158-164`, `:803-804`; `WR/java/com/comedymonkey/worldrender/integration/WorldRenderConfig.java:111-114` |
+| Resolve lighting | Unchanged path: the same `lit(...)`, so sun, sky fill, block light and exposure match near terrain by construction | `WR/resources/assets/aetheris/shaders/terrain/resolve.frag:110` |
+| Sun shadow maps | The two existing maps reach at most the shadow distance (default 96 blocks, maximum 256): far pixels are outside them and must read as "no shadow from the map", not "in shadow". Sky light from the data stands in for local shade (under canopy, in ravines) | `TerrainRenderer.java:158-164`, `:803-804`; `WR/java/com/comedymonkey/aetheris/integration/AetherisConfig.java:111-114` |
 | Far sun shadows (build step 5) | A third shadow map, orthographic, covering the far distance at 2 to 4 blocks a texel, drawn from far tiles only, redrawn when the sun has moved a step or a tile in it changed. Sampled by far pixels, and by near pixels beyond the second map, so a mountain's evening shadow falls across the near world too | Reuses `TerrainRenderer.ShadowMap` and its "stale" logic (`:256`, `:818`) |
-| Cloud shadows | Free: `cloudShadow(position)` is evaluated in the shared lighting from world position | `WR/resources/assets/worldrender/shaders/lib/clouds.glsl:48`; `lib/lighting.glsl:131` |
-| Haze | **Must change.** Terrain fog is the game's: it reaches the fog colour at `fogEnd`, which is about the render distance, so far terrain would be invisible. When far terrain is being drawn and the game's fog is its ordinary distance fog, the resolve replaces it with distance haze: `1 − exp(−distance / length)` towards the sky model's colour in that direction, the length set so the farthest ring is nearly gone. Special fogs (under water, lava, Blindness, Darkness, boss fog: recognisable by a `fogEnd` far below the render distance) stay the game's | `WR/resources/assets/worldrender/shaders/lib/terrain_frame.glsl:122-134`; sky model [11](11-sky-and-atmosphere.md) §5 |
+| Cloud shadows | Free: `cloudShadow(position)` is evaluated in the shared lighting from world position | `WR/resources/assets/aetheris/shaders/lib/clouds.glsl:48`; `lib/lighting.glsl:131` |
+| Haze | **Must change.** Terrain fog is the game's: it reaches the fog colour at `fogEnd`, which is about the render distance, so far terrain would be invisible. When far terrain is being drawn and the game's fog is its ordinary distance fog, the resolve replaces it with distance haze: `1 − exp(−distance / length)` towards the sky model's colour in that direction, the length set so the farthest ring is nearly gone. Special fogs (under water, lava, Blindness, Darkness, boss fog: recognisable by a `fogEnd` far below the render distance) stay the game's | `WR/resources/assets/aetheris/shaders/lib/terrain_frame.glsl:122-134`; sky model [11](11-sky-and-atmosphere.md) §5 |
 | Water | Far water is opaque: a top face with the `water` bit, the smooth water material, colour from the biome's water colour darkened by the depth to the sea bed span. Its look comes from reflecting the sky model in the resolve. No refraction, no waves, no blended pass | Near water is blended in the forward pass (`terrain/forward.frag`); the change of treatment happens at the seam, under haze |
 | Engine clouds, light shafts | They read the game's depth and treat 1.0 as "nothing there" (`sky/clouds.frag:24-25`, `sky/volumetric.frag:66-72`). They must read scene distance through the shared function of 2.8, or clouds are drawn over mountains that should hide them | |
 | Screen-space reflections | `lib/reflection.glsl:30` turns the depth layer into distance; through the shared function, near water reflects far mountains | |
@@ -390,7 +390,7 @@ The first fill repeats every session and whenever the player moves far, because 
 - No source: the far streamer has no tiles, the far pass is skipped, the far depth is not allocated, the haze stays the game's fog, the coverage map is not built. The frame is exactly today's.
 - The settings screen shows far terrain as unavailable, with the reason ("needs Distant Horizons, or the engine's own terrain memory, which is not built yet").
 - Distant Horizons installed but its API version not accepted (fact 64), or the renderer mode cannot be overridden (2.4): the same, and Distant Horizons' own drawing is left on, which is the "before phase 8" state of [06](06-distant-horizons.md) §9.
-- Engine switched to vanilla: `DhRenderSwitch` restores Distant Horizons' drawing (2.4) and the game looks as it would without WorldRender.
+- Engine switched to vanilla: `DhRenderSwitch` restores Distant Horizons' drawing (2.4) and the game looks as it would without Aetheris.
 
 ---
 
@@ -481,14 +481,14 @@ Either way:
 
 ## 5. Open questions for the project owner
 
-1. **How far, by default?** The table in 2.5 goes to 6,144 blocks (384 chunks across), which is beyond most Distant Horizons setups. The real limit is the player's Distant Horizons render distance. Suggested: follow that setting, capped by a WorldRender "far distance" slider that starts at 256 chunks.
+1. **How far, by default?** The table in 2.5 goes to 6,144 blocks (384 chunks across), which is beyond most Distant Horizons setups. The real limit is the player's Distant Horizons render distance. Suggested: follow that setting, capped by a Aetheris "far distance" slider that starts at 256 chunks.
 2. **May the Distant Horizons source reach past the public API if run R2 says it must?** Its internal provider can hand over a ready-made coarse section in one read (fact 6), which would make far rings about `4^n` times cheaper to fill and would see coarse-only data. It is not API: it can break on any update. The alternative is to stay on the API and accept a slower fill and possibly less ground.
 3. **Distant Horizons will keep meshing terrain it never draws** (fact 52). Accept that for now and measure it (R5), or look for a way to stop it (none found in the public API)?
-4. **Editing Distant Horizons' saved "rendering enabled" setting** (fact 55, 2.4) is unavoidable with the config route, and is repaired on switch-off and after a crash. Is that acceptable, given the memory note that WorldRender must be switchable back to vanilla cleanly?
+4. **Editing Distant Horizons' saved "rendering enabled" setting** (fact 55, 2.4) is unavoidable with the config route, and is repaired on switch-off and after a crash. Is that acceptable, given the memory note that Aetheris must be switchable back to vanilla cleanly?
 5. **Dimensions with a ceiling** (the Nether): the top span is the bedrock roof. Suggested for now: no engine far terrain there, and leave Distant Horizons' own drawing on in those dimensions. Or nothing far at all?
 6. **Far water is opaque** and far forests are solid canopy. Both are the usual look for distant terrain. Acceptable as the target, or should far water be see-through near the seam?
 7. **Colour of far ground**: average of the block's texture times its biome tint. Blocks from mods that tint by position will show untinted. Acceptable?
-8. **Where the far-terrain setting lives**: one switch and two sliders (distance, detail) on WorldRender's video settings screen, greyed out with a reason when no source exists. Agreed?
+8. **Where the far-terrain setting lives**: one switch and two sliders (distance, detail) on Aetheris's video settings screen, greyed out with a reason when no source exists. Agreed?
 9. **The engine's own terrain memory** (the second source): should the first version of it simply store finished far tiles from whichever source is active, so it starts life as a cache for Distant Horizons and later fills itself from chunks the player has seen?
 
 ---
@@ -525,8 +525,8 @@ The project owner noticed the frame rate stayed low looking straight at the floo
 |---|---|---|
 | Vanilla rendering, no Distant Horizons | 635 | 1.65 |
 | Vanilla rendering, Distant Horizons drawing | 291 | 3.45 |
-| WorldRender, no Distant Horizons | 338 | 2.89 |
-| WorldRender, Distant Horizons drawing | 165 | 4.5 to 5.5 |
+| Aetheris, no Distant Horizons | 338 | 2.89 |
+| Aetheris, Distant Horizons drawing | 165 | 4.5 to 5.5 |
 
 - **Distant Horizons' drawing costs about 1.8 ms a frame in this view, in which none of its terrain can be seen.** It culls by the view's edges but not by what is in front: a floor filling the screen hides nothing from it. The owner's suspicion was right, about Distant Horizons' terrain and not the engine's (the engine drew 2 of its 4,066 sections here).
 - The engine's own cost in the same view is about 1.2 ms, of which the largest parts are the lighting pass (0.62 ms GPU), water and glass (0.50), the relief pass (0.33), light in the air (0.21), and drawing 28 entities into their shadow map (0.56 to 0.88 ms of CPU, every frame, whether or not any of it can be seen).

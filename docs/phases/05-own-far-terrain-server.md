@@ -4,7 +4,7 @@ Date: 2026-11-29. Piece: server component, as set out in `docs/architecture/14-o
 
 ## Summary
 
-- The mod now has a second entry class, `WorldRenderCommon`, that loads on a dedicated server and on a client. The
+- The mod now has a second entry class, `AetherisCommon`, that loads on a dedicated server and on a client. The
   client entry class is unchanged and still client only.
 - A server keeps one far terrain store for each dimension in the world's save folder and serves tiles to clients over
   seven custom payloads, all registered optional.
@@ -21,7 +21,7 @@ Date: 2026-11-29. Piece: server component, as set out in `docs/architecture/14-o
 
 | File | What it is |
 |---|---|
-| `WorldRenderCommon.java` (root package) | `@Mod("worldrender")` with no `dist`: registers the server config and calls `FarServer.install` |
+| `AetherisCommon.java` (root package) | `@Mod("aetheris")` with no `dist`: registers the server config and calls `FarServer.install` |
 | `src/main/templates/META-INF/neoforge.mods.toml` | The two dependencies' `side` changed from `CLIENT` to `BOTH` |
 | `integration/far/net/FarProtocol.java` | Version, size limits, status codes, key packing, distance, "what I hold" |
 | `integration/far/net/FarPayloads.java` | The seven messages, their codecs, registration, and the two receiver slots |
@@ -40,11 +40,11 @@ Date: 2026-11-29. Piece: server component, as set out in `docs/architecture/14-o
 ### How the mod loads on each side
 
 - FML collects every class annotated `@Mod` with the mod's id, keeps those whose `dist` includes the running side,
-  and constructs them with "all sides" classes first. So a dedicated server constructs `WorldRenderCommon` only; a
-  client constructs `WorldRenderCommon`, then `WorldRenderMod`.
-- `worldrender.mixins.json` lists every mixin under `"client"`, so none is applied on a server. Its plugin class
-  (`WorldRenderMixinPlugin`) is loaded on a server but names client classes only as strings.
-- `CommonEntryTest` reads the sources and follows every class reachable from `WorldRenderCommon` through the mod's
+  and constructs them with "all sides" classes first. So a dedicated server constructs `AetherisCommon` only; a
+  client constructs `AetherisCommon`, then `AetherisMod`.
+- `aetheris.mixins.json` lists every mixin under `"client"`, so none is applied on a server. Its plugin class
+  (`AetherisMixinPlugin`) is loaded on a server but names client classes only as strings.
+- `CommonEntryTest` reads the sources and follows every class reachable from `AetherisCommon` through the mod's
   own classes. It fails if any of them uses `net.minecraft.client`, `net.neoforged.neoforge.client`,
   `com.mojang.blaze3d`, `org.lwjgl`, the engine's `gfx` package or a mixin. It currently reaches `FarServer`,
   `FarServing`, `FarPayloads`, the store and nothing of the client.
@@ -61,13 +61,13 @@ Version 1. Written so that another implementation can speak it. All numbers are 
 
 | Channel id | Direction | Message |
 |---|---|---|
-| `worldrender:far/hello` | client to server | Hello |
-| `worldrender:far/request` | client to server | Request |
-| `worldrender:far/cancel` | client to server | Cancel |
-| `worldrender:far/welcome` | server to client | Welcome |
-| `worldrender:far/tiles` | server to client | Tiles |
-| `worldrender:far/part` | server to client | Part |
-| `worldrender:far/status` | server to client | Status |
+| `aetheris:far/hello` | client to server | Hello |
+| `aetheris:far/request` | client to server | Request |
+| `aetheris:far/cancel` | client to server | Cancel |
+| `aetheris:far/welcome` | server to client | Welcome |
+| `aetheris:far/tiles` | server to client | Tiles |
+| `aetheris:far/part` | server to client | Part |
+| `aetheris:far/status` | server to client | Status |
 
 - All are play-phase, registered `optional()`, NeoForge channel version `"1"`.
 - The channel version never changes. NeoForge refuses the whole connection when both sides have a channel at
@@ -192,7 +192,7 @@ Not defended:
 
 ## 4. Settings
 
-File: `<world>/serverconfig/worldrender-server.toml`, section `farTerrain`. Read once when the server starts.
+File: `<world>/serverconfig/aetheris-server.toml`, section `farTerrain`. Read once when the server starts.
 
 | Setting | Default | Range | Meaning |
 |---|---|---|---|
@@ -222,9 +222,9 @@ Client side: `FarClientNet.wantGeneration(boolean)`, default true. There is no c
 |---|---|---|
 | Server thread | Once a tick: writes each player's position, tops up allowances, hands at most `generationInFlight` chunks to the generator. On chunk save and load: one call to capture | Read, encode or send a tile |
 | Network threads | Decode a message, validate its keys, file them in the player's queue | Read the store |
-| `WorldRender far serve` (1) | The pump: starts reads in turn, sends what is ready | Encode |
-| `WorldRender far encode N` | Strip underground, encode, fill the cache | |
-| Client `WorldRender far decode` (1) | Decode tiles and hand them to the cache | |
+| `Aetheris far serve` (1) | The pump: starts reads in turn, sends what is ready | Encode |
+| `Aetheris far encode N` | Strip underground, encode, fill the cache | |
+| Client `Aetheris far decode` (1) | Decode tiles and hand them to the cache | |
 | Client network thread | Pass arrays to the decode thread | Decode |
 
 - Sending from the pump thread: `ServerCommonPacketListenerImpl.send` and `Connection.send` hand the packet to the
@@ -235,7 +235,7 @@ Client side: `FarClientNet.wantGeneration(boolean)`, default true. There is no c
 
 ## 6. Measured, and not measured
 
-Measured with `FarServingMeasurements` (run with `WORLDRENDER_MEASURE=1`), on this machine, without a game. The store
+Measured with `FarServingMeasurements` (run with `AETHERIS_MEASURE=1`), on this machine, without a game. The store
 was a map in memory and tiles were made up (one sky-lit run and three dark runs a column). One run:
 
 | What | Result |
@@ -389,9 +389,9 @@ Not found or not confirmed:
 
 ## 12. Wiring the lead must do
 
-Nothing is needed for the server to load and serve: FML finds `WorldRenderCommon` by its annotation.
+Nothing is needed for the server to load and serve: FML finds `AetherisCommon` by its annotation.
 
-### a. Client (in `WorldRenderClient.install`, on the client, during mod construction)
+### a. Client (in `AetherisClient.install`, on the client, during mod construction)
 
 ```java
 FarClientLink far = FarClientNet.install();
@@ -409,7 +409,7 @@ FarClientLink far = FarClientNet.install();
 
 ### b. Capture on the server
 
-`FarServer.chunkCapture(FarChunkCapture)`, once, from code reachable from `WorldRenderCommon` (so that
+`FarServer.chunkCapture(FarChunkCapture)`, once, from code reachable from `AetherisCommon` (so that
 `CommonEntryTest` covers it). The adapter, given a server-side `ChunkCapture capture`:
 
 ```java
@@ -439,7 +439,7 @@ tile for that chunk.
 ### d. Language file
 
 `FarServerConfig` names its own translation keys. Add to `en_us.json` (names only; the config comments serve as
-tooltips): `worldrender.configuration.far` and `worldrender.configuration.far.<name>` for each of `enabled`,
+tooltips): `aetheris.configuration.far` and `aetheris.configuration.far.<name>` for each of `enabled`,
 `maxDistance`, `bytesPerSecond`, `maxQueue`, `maxSubscriptions`, `maxInFlight`, `requestsPerSecond`, `generation`,
 `generationLevel`, `generationQueue`, `generationInFlight`, `pushIntervalTicks`, `sendUnderground`,
 `undergroundDepth`, `cacheMegabytes`, `serveThreads`, `storeThreads`.

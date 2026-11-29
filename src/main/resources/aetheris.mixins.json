@@ -1,0 +1,19 @@
+{
+  "required": false,
+  "plugin": "com.comedymonkey.aetheris.mixin.AetherisMixinPlugin",
+  "minVersion": "0.8",
+  "package": "com.comedymonkey.aetheris.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "EntityRenderDispatcherMixin",
+    "GameRendererMixin",
+    "LevelRendererMixin",
+    "RenderTargetMixin",
+    "SectionCompilerMixin",
+    "TextureAtlasAccessor",
+    "ViewAreaMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -90,4 +90,4 @@ Switching to `VANILLA` destroys everything down to the device. A leak check at t
 
 ## 9. Reporting
 
-The debug overlay and the `/worldrender` client command report, per category: bytes in use, budget, peak, allocation count. Also frame time by pass (CPU and GPU, from timer queries), draw commands issued, sections total, visible, culled by frustum and by occlusion, mesh count, upload bytes this frame, and queue depths. The same numbers are available as a structured snapshot for tests and for logging to a file.
+The debug overlay and the `/aetheris` client command report, per category: bytes in use, budget, peak, allocation count. Also frame time by pass (CPU and GPU, from timer queries), draw commands issued, sections total, visible, culled by frustum and by occlusion, mesh count, upload bytes this frame, and queue depths. The same numbers are available as a structured snapshot for tests and for logging to a file.

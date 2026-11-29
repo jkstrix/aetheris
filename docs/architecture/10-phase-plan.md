@@ -28,7 +28,7 @@ Phase 2 is developed and judged against **Prime's HD Textures FREE [32x]** (Modr
 - Its licence is all rights reserved. It is used as local test content only: never bundled with the mod, copied into the repository, or redistributed.
 - It is installed locally in the Modrinth profile "Create Me", under `resourcepacks/Prime's HD Textures (32x).zip`. Its file list was read there on 2026-11-28; nothing was copied.
 - Layout: the LabPBR suffix convention the loader already plans for. Of about 1,475 block PNGs, 450 are `_n` normal maps and 415 are `_s` specular maps; entities have 33 `_n` maps and items 61. Pack format 34 (Minecraft 1.21).
-- It also carries 270 files of OptiFine connected textures (`assets/minecraft/optifine/ctm`, with their own `_n` maps) and a few `lambdabettergrass` files. WorldRender reads neither format, so those blocks will show their plain, unconnected texture. Whether to support connected textures is a decision for phase 2.
+- It also carries 270 files of OptiFine connected textures (`assets/minecraft/optifine/ctm`, with their own `_n` maps) and a few `lambdabettergrass` files. Aetheris reads neither format, so those blocks will show their plain, unconnected texture. Whether to support connected textures is a decision for phase 2.
 - Channel contents were read from a handful of its 32×32 maps on 2026-11-28 and match LabPBR 1.3:
 
   | Map | Channel | Holds | Evidence |
@@ -51,8 +51,8 @@ It is two features with different owners.
 
 | Part | What it is | Where it runs | Notes |
 |---|---|---|---|
-| Seen light | A moving light at the holder's hand, shaded by the clustered lighting pass like any other light, with shadows and colour | Client only, inside WorldRender | Colour and strength come from the emitter data for the block the item places (architecture 04, section 6), so a soul torch is blue and a Flight Goggles Compat lamp keeps its dye. Applies to every visible player and entity holding a light, and to dropped light items. Works on any server, including vanilla ones |
-| Game light | The world's actual block light level rises near the holder, so it affects what the game does with light: mob spawning, crop growth, what other players see without WorldRender | Server | Needs a server-side helper, because block light is server-authoritative. WorldRender is client-only today, so this is either a small companion server mod or a server half of this mod. Has its own on/off switch, set by the server |
+| Seen light | A moving light at the holder's hand, shaded by the clustered lighting pass like any other light, with shadows and colour | Client only, inside Aetheris | Colour and strength come from the emitter data for the block the item places (architecture 04, section 6), so a soul torch is blue and a Flight Goggles Compat lamp keeps its dye. Applies to every visible player and entity holding a light, and to dropped light items. Works on any server, including vanilla ones |
+| Game light | The world's actual block light level rises near the holder, so it affects what the game does with light: mob spawning, crop growth, what other players see without Aetheris | Server | Needs a server-side helper, because block light is server-authoritative. Aetheris is client-only today, so this is either a small companion server mod or a server half of this mod. Has its own on/off switch, set by the server |
 
 Design points to settle before building (none decided yet):
 
@@ -63,15 +63,15 @@ Design points to settle before building (none decided yet):
 - Underwater behaviour (vanilla torches don't burn underwater) and which items count as lights, which should be data-driven.
 - Interaction with Dailies recordings, which replay packets: game light changes would be in the recording; seen light would be recomputed at playback.
 
-### WorldRender's own video settings screen (requirement added 2026-11-28)
+### Aetheris's own video settings screen (requirement added 2026-11-28)
 
 The project owner wants a replacement for the game's video settings screen, holding the engine's settings: ray tracing, DLSS and other upscaling, and the rest.
 
-- The Video Settings button always opens WorldRender's screen, whether the engine is on or off, because the engine's on/off switch is on it. The game's own screen is one button away from it.
+- The Video Settings button always opens Aetheris's screen, whether the engine is on or off, because the engine's on/off switch is on it. The game's own screen is one button away from it.
 - The screen keeps the vanilla settings that still mean something under the engine (resolution, fullscreen, VSync, frame limit, render distance, GUI scale, brightness and others) and leaves out graphics mode and chunk-update priority, which are reached through the game's own screen.
 - Engine settings are grouped: engine, lighting, materials, ray tracing and upscaling, system. A feature that is not built yet is listed greyed out as "Not built yet", so the screen shows where it will be; it stores nothing.
-- First version built 2026-11-28 (`integration.WorldRenderVideoScreen`, swapped in on `ScreenEvent.Opening`): engine on/off, overlay, terrain lighting, texture relief with its depth and shadows, video memory, GPU labels. R-S.1's first half is resolved by it; the DLSS half stays open.
-- Every setting is stored in `worldrender-client.toml` and takes effect without a restart where the engine allows.
+- First version built 2026-11-28 (`integration.AetherisVideoScreen`, swapped in on `ScreenEvent.Opening`): engine on/off, overlay, terrain lighting, texture relief with its depth and shadows, video memory, GPU labels. R-S.1's first half is resolved by it; the DLSS half stays open.
+- Every setting is stored in `aetheris-client.toml` and takes effect without a restart where the engine allows.
 - Scheduled directly after phase 3 step 1 (sun and parallax), starting with the settings that already exist: engine on/off, engine lighting, parallax, overlay, VRAM budget.
 
 Research needed before building (R-S.1): how the game opens its video settings and which NeoForge event lets a mod replace a screen as it opens, read from the sources, not assumed; and what DLSS needs (it depends on the Vulkan track, and NVIDIA's licence terms for redistribution must be read before anything is shipped).

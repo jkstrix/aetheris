@@ -1,6 +1,6 @@
 # 01 - Minecraft 1.21.1 + NeoForge 21.1.248 rendering internals
 
-Source-level map for the WorldRender engine. Every class, method, field and event named here was opened and read in the decompiled sources (Mojang mappings, NeoForge patches applied). Nothing is filled in from memory of other versions. Things that could not be found are listed in "Not found / unverified" at the end.
+Source-level map for the Aetheris engine. Every class, method, field and event named here was opened and read in the decompiled sources (Mojang mappings, NeoForge patches applied). Nothing is filled in from memory of other versions. Things that could not be found are listed in "Not found / unverified" at the end.
 
 Source root (all paths below are relative to it):
 

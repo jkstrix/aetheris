@@ -5,7 +5,7 @@ altogether: `docs/research/2026-11-29-replacing-distant-horizons.md`.
 
 ## What was built
 
-The ground beyond the game's render distance is now drawn by WorldRender into its own G-buffer, so it gets the same
+The ground beyond the game's render distance is now drawn by Aetheris into its own G-buffer, so it gets the same
 sunlight, cloud shadows, haze and fog as near terrain and is hidden by nearer things. Distant Horizons (DH) supplies
 the data only; its own drawing is switched off while the engine draws and switched back when it stops.
 
@@ -16,7 +16,7 @@ the data only; its own drawing is switched off while the engine draws and switch
 | Mesher | `terrain/FarMesher.java` | Flat-topped columns with sides down to lower neighbours and skirts where there is no neighbour. A side has the top block's colour for the top block's depth and the colour of what is under it below that (earth, stone). Tops in hollows are shaded. Five levels of detail by distance (cells of 1, 2, 4, 8 and 16 blocks, changing at 18, 28, 40 and 64 chunks). Grouped into regions of 8 by 8 chunks with bounds. |
 | Loader and drawer | `terrain/FarTerrain.java` | Six threads ask the source, nearest chunk first; one thread builds the mesh; the render thread uploads it and draws the regions in view with one multi-draw call. |
 | Shaders | `shaders/far/terrain.vert`, `.frag` | Write the same five G-buffer layers as near terrain. Nothing is drawn nearer than the game's own terrain reaches. |
-| Fog | `WorldRenderClient.fogDistance` | While far terrain is drawn, the game's distance fog is moved out to where far terrain ends (`ViewportEvent.RenderFog`). Fog in water, lava, blindness and darkness is left alone. |
+| Fog | `AetherisClient.fogDistance` | While far terrain is drawn, the game's distance fog is moved out to where far terrain ends (`ViewportEvent.RenderFog`). Fog in water, lava, blindness and darkness is left alone. |
 | Far limit | `mixin/GameRendererMixin` (`getDepthFar`) | While far terrain is drawn the game's far limit of sight is moved out to far terrain's reach, so the game's drawing and the engine's share one projection and one depth. Only ever moved outwards. |
 | Setting | `farTerrain` in the config and on the video settings screen | Reach in chunks, default 96, 0 for off. |
 
@@ -35,9 +35,9 @@ Same view as the earlier measurements: 3840×2160, looking straight down at the 
 
 | Setup | Frames a second |
 |---|---|
-| WorldRender, DH not installed (earlier) | 338 |
-| WorldRender, DH drawing its own terrain (earlier) | 165 |
-| WorldRender drawing far terrain from DH's data, DH's drawing off | 345 |
+| Aetheris, DH not installed (earlier) | 338 |
+| Aetheris, DH drawing its own terrain (earlier) | 165 |
+| Aetheris drawing far terrain from DH's data, DH's drawing off | 345 |
 | Vanilla with DH drawing, same run | 294 |
 
 - Far terrain's own stage: 0.011 ms of GPU looking down (4 of 115 regions in view), 0.07 ms looking at the horizon at

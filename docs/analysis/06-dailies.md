@@ -1,6 +1,6 @@
 # Dailies: how it touches rendering
 
-A quick scan, not a full analysis, done on 2026-11-28 so that WorldRender's design keeps Dailies working. Integration work is deferred by the project owner. Read from the 1.21.1 code in the worktree `E:\Youtube\Dailies\.claude\worktrees\cf-1.21.1`; the `main` branch there targets Minecraft 26.3. Nothing was run.
+A quick scan, not a full analysis, done on 2026-11-28 so that Aetheris's design keeps Dailies working. Integration work is deferred by the project owner. Read from the 1.21.1 code in the worktree `E:\Youtube\Dailies\.claude\worktrees\cf-1.21.1`; the `main` branch there targets Minecraft 26.3. Nothing was run.
 
 ## What Dailies is
 
@@ -18,7 +18,7 @@ A replay and video mod (mod id `dailies`, client only, NeoForge for Minecraft 1.
 | Before each picture it waits for `levelRenderer.hasRenderedAllSections()` and for `countRenderedSections()` to be steady | `export/Export` |
 | Export time is a fixed step per frame: `DeltaTracker.Timer.advanceGameTime` is replaced, and several ticks may run per frame | `mixin/export/TimerMixin` |
 
-## Hooks it shares with WorldRender
+## Hooks it shares with Aetheris
 
 | Hook | What Dailies does there |
 |---|---|
@@ -29,7 +29,7 @@ A replay and video mod (mod id `dailies`, client only, NeoForge for Minecraft 1.
 | `RenderLevelStageEvent` at `AFTER_WEATHER` | Draws camera path lines into the main target, depth test on (editor only, never during an export) |
 | `LightTexture`, `FogRenderer`, weather levels, entity and block entity dispatchers | Looks: full-bright, fog off, weather off, hidden entities |
 
-## What WorldRender must do to stay compatible
+## What Aetheris must do to stay compatible
 
 | # | Requirement | Affects |
 |---|---|---|
@@ -46,7 +46,7 @@ A replay and video mod (mod id `dailies`, client only, NeoForge for Minecraft 1.
 
 ## Its public API
 
-`comedymonkey.dailies.api` is about GUI and recording state (`DailiesCompat`, `Claims`, screen and overlay parts). It has no rendering hook. The one call of use to WorldRender is `DailiesApi.isPlayback()`, to know that playback or an export is running.
+`comedymonkey.dailies.api` is about GUI and recording state (`DailiesCompat`, `Claims`, screen and overlay parts). It has no rendering hook. The one call of use to Aetheris is `DailiesApi.isPlayback()`, to know that playback or an export is running.
 
 ## Not covered by this scan
 

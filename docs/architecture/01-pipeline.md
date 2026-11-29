@@ -4,10 +4,10 @@ Deliverable 2 of 10. The frame as a sequence, the render graph, and what each pa
 
 ## 1. Frame sequence
 
-Left column: what vanilla and other mods do, in the order verified in `docs/analysis/01` §1. Right column: what WorldRender does at each anchor.
+Left column: what vanilla and other mods do, in the order verified in `docs/analysis/01` §1. Right column: what Aetheris does at each anchor.
 
 ```
-VANILLA / OTHER MODS                               WORLDRENDER
+VANILLA / OTHER MODS                               AETHERIS
 ────────────────────────────────────────────────────────────────────────────────────────
 RenderFrameEvent.Pre                               begin frame
                                                      advance staging rings, read back queries

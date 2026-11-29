@@ -49,7 +49,7 @@ Status: built and run with the reference pack on an RTX 5090. Brought forward fr
 
 Asked for by the project owner while this step was being checked, and built straight after it.
 
-- `integration.WorldRenderVideoScreen` replaces the game's Video Settings screen as it opens (`ScreenEvent.Opening`), except when the game's screen is asked for from WorldRender's own or returns from its graphics-mode warning.
-- New settings in `worldrender-client.toml`: `engineLighting`, `parallax`, `parallaxShadows`, `parallaxDepth` (10 to 200%). They are read every frame, so they apply at once. F7 now changes `engineLighting` and is remembered between runs.
+- `integration.AetherisVideoScreen` replaces the game's Video Settings screen as it opens (`ScreenEvent.Opening`), except when the game's screen is asked for from Aetheris's own or returns from its graphics-mode warning.
+- New settings in `aetheris-client.toml`: `engineLighting`, `parallax`, `parallaxShadows`, `parallaxDepth` (10 to 200%). They are read every frame, so they apply at once. F7 now changes `engineLighting` and is remembered between runs.
 - Shadows, reflections, atmosphere, ray tracing, upscaling (DLSS) and frame generation are listed greyed out as "Not built yet".
-- Verified: a dev capture (`-PdevSettings`) asks for the game's screen and logs and pictures what opens; it was WorldRender's, laid out correctly at 854×480. **Not verified:** that each control changes what it should (no control was operated in the capture), the lower half of the list, the resolution control, and the screen at other GUI scales.
+- Verified: a dev capture (`-PdevSettings`) asks for the game's screen and logs and pictures what opens; it was Aetheris's, laid out correctly at 854×480. **Not verified:** that each control changes what it should (no control was operated in the capture), the lower half of the list, the resolution control, and the screen at other GUI scales.

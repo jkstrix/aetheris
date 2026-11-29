@@ -1,6 +1,6 @@
 # Compatibility layer
 
-Deliverable 6 of 10. How WorldRender coexists with Minecraft, NeoForge and other mods in general. The three hard-requirement integrations have their own documents: [06](06-distant-horizons.md), [07](07-flight-goggles-compat-lighting.md), [08](08-create-and-aeronautics.md).
+Deliverable 6 of 10. How Aetheris coexists with Minecraft, NeoForge and other mods in general. The three hard-requirement integrations have their own documents: [06](06-distant-horizons.md), [07](07-flight-goggles-compat-lighting.md), [08](08-create-and-aeronautics.md).
 
 ## 1. Rules
 

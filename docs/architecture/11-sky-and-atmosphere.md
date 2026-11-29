@@ -35,7 +35,7 @@ All in `LevelRenderer.renderLevel` unless stated. Fast/Fancy graphics path (Dist
 | 2 | `renderSky(...)`: sky disc, sunrise fan, sun, moon, stars, dark disc below the horizon. All with depth writes off | call at `LevelRenderer.java:956`; body `:1587-1704`; `depthMask(false)` at `:1605`, restored `:1700` |
 | 3 | NeoForge stage `AFTER_SKY` | `LevelRenderer.java:957`; `NF/client/event/RenderLevelStageEvent.java:158` |
 | 4 | Terrain fog set up; sections culled and compiled | `LevelRenderer.java:959-963` |
-| 5 | `renderSectionLayer(solid)`. At its HEAD: Distant Horizons draws its LODs and copies them onto the main colour (section 1.2). Also at its HEAD: the engine's opaque terrain and resolve | call `LevelRenderer.java:965`; `DH/neoforge/mixins/client/MixinLevelRenderer.java:28-45`; `WR/java/com/comedymonkey/worldrender/mixin/LevelRendererMixin.java:37-41` |
+| 5 | `renderSectionLayer(solid)`. At its HEAD: Distant Horizons draws its LODs and copies them onto the main colour (section 1.2). Also at its HEAD: the engine's opaque terrain and resolve | call `LevelRenderer.java:965`; `DH/neoforge/mixins/client/MixinLevelRenderer.java:28-45`; `WR/java/com/comedymonkey/aetheris/mixin/LevelRendererMixin.java:37-41` |
 | 6 | `renderSectionLayer(cutoutMipped)`, then `(cutout)`. At cutout HEAD Distant Horizons runs its "vanilla fade, opaque" pass, which reads the game's depth and colour and writes the main target | `LevelRenderer.java:967-969`; `MixinLevelRenderer.java:49-50`; `DHRES/fade/gl/vanilla_fade.frag:160-221` |
 | 7 | Entities, block entities | `LevelRenderer.java:1045`, `:1117` (stage dispatches) |
 | 8 | `renderSectionLayer(translucent)` (Distant Horizons: deferred LOD translucents, only if deferring is on; the engine: its blended terrain), then `(tripwire)` (Distant Horizons: "vanilla fade, transparent") | `LevelRenderer.java:1196-1200`; `MixinLevelRenderer.java:45-52` |
@@ -114,7 +114,7 @@ Evidence:
 1. LOD colour is in the main colour texture from the HEAD of the solid layer (`GlDhCopyShader_neoforge.java:42-57`).
 2. LOD depth is not in the main depth texture. The LOD pass draws into Distant Horizons' own framebuffer (`GlDhMetaRenderer_neoforge.java:95-105`, `:173`, `:197-198`), and the copy to the main target has depth test off and writes no depth.
 3. The main depth was cleared to far at `LevelRenderer.java:950` and only near terrain writes it afterwards. An LOD pixel is therefore indistinguishable from a sky pixel by main depth.
-4. The engine's present test is "G-buffer albedo alpha is 0" (`WR/resources/assets/worldrender/shaders/terrain/resolve.frag:47-50`). The G-buffer only ever receives engine terrain, so that test is equivalent for this purpose: LOD pixels fail it exactly as sky pixels do. Today the resolve discards them, which is why LODs survive now ([06] §9). Replacing that `discard` with "write sky" is precisely the erasing case.
+4. The engine's present test is "G-buffer albedo alpha is 0" (`WR/resources/assets/aetheris/shaders/terrain/resolve.frag:47-50`). The G-buffer only ever receives engine terrain, so that test is equivalent for this purpose: LOD pixels fail it exactly as sky pixels do. Today the resolve discards them, which is why LODs survive now ([06] §9). Replacing that `discard` with "write sky" is precisely the erasing case.
 
 Two refinements:
 
@@ -215,7 +215,7 @@ The sky gets its own setting, separate from the engine's master switch, so it ca
 
 ## 5. One sky model for sky, fog and reflections
 
-Today the engine takes two colours from the game: the fog colour as the horizon (`WR/java/.../integration/WorldRenderClient.java:142`, uniform `uFogColor`) and `ClientLevel.getSkyColor` as overhead (`:146`, uniform `uSkyColor`). `applyFog` mixes terrain toward `uFogColor` (`WR/resources/.../shaders/lib/terrain_frame.glsl:116-121`), and `surroundings()` builds reflections from the two (`lib/lighting.glsl:145-157`). They match the vanilla sky because vanilla's sky is built from the same two numbers. Once the engine draws its own sky they will not match unless they come from the same function.
+Today the engine takes two colours from the game: the fog colour as the horizon (`WR/java/.../integration/AetherisClient.java:142`, uniform `uFogColor`) and `ClientLevel.getSkyColor` as overhead (`:146`, uniform `uSkyColor`). `applyFog` mixes terrain toward `uFogColor` (`WR/resources/.../shaders/lib/terrain_frame.glsl:116-121`), and `surroundings()` builds reflections from the two (`lib/lighting.glsl:145-157`). They match the vanilla sky because vanilla's sky is built from the same two numbers. Once the engine draws its own sky they will not match unless they come from the same function.
 
 ### 5.1 The function
 
@@ -223,7 +223,7 @@ One GLSL library, `lib/sky.glsl`, with one entry point: radiance of the sky in a
 
 | Input | Source (Read) |
 |---|---|
-| Sun and moon direction | `Level.getSunAngle` / `getTimeOfDay` (`MC/world/level/Level.java:517`, `MC/world/level/LevelTimeAccess.java:12`); the engine already derives its sun light from these (`SkyLight.of`, `WorldRenderClient.java:145`). Vanilla's rotation is at `LevelRenderer.java:1647-1648` |
+| Sun and moon direction | `Level.getSunAngle` / `getTimeOfDay` (`MC/world/level/Level.java:517`, `MC/world/level/LevelTimeAccess.java:12`); the engine already derives its sun light from these (`SkyLight.of`, `AetherisClient.java:145`). Vanilla's rotation is at `LevelRenderer.java:1647-1648` |
 | Moon phase | `LevelTimeAccess.getMoonPhase` (`LevelTimeAccess.java:16`); vanilla use at `LevelRenderer.java:1661` |
 | Rain and thunder | `Level.getRainLevel`, `getThunderLevel` (`Level.java:998`, `:988`) |
 | Star brightness | `ClientLevel.getStarBrightness` (`MC/client/multiplayer/ClientLevel.java:838`) |

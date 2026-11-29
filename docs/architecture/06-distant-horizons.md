@@ -4,13 +4,13 @@ Deliverable 7 of 10. Verified against Distant Horizons 3.3.3 (API 7.2.0) in `doc
 
 ## 1. Goal
 
-LOD terrain is lit, shadowed, fogged and reflected by the same passes as near terrain, so the seam is not visible. Distant Horizons keeps doing everything it is good at: LOD generation, storage, level-of-detail selection, buffer building and its own draw loop. WorldRender never disables it.
+LOD terrain is lit, shadowed, fogged and reflected by the same passes as near terrain, so the seam is not visible. Distant Horizons keeps doing everything it is good at: LOD generation, storage, level-of-detail selection, buffer building and its own draw loop. Aetheris never disables it.
 
 ## 2. How Distant Horizons renders (the facts the design uses)
 
 | Fact | Consequence |
 |---|---|
-| Its only trigger is `@Inject(HEAD)` on `LevelRenderer.renderSectionLayer`; `solid` → `renderLods()`, `translucent` → `renderDeferredLodsForShaders()`, `cutout` and `tripwire` → fade passes | WorldRender keeps `renderSectionLayer` running (constraint C2) |
+| Its only trigger is `@Inject(HEAD)` on `LevelRenderer.renderSectionLayer`; `solid` → `renderLods()`, `translucent` → `renderDeferredLodsForShaders()`, `cutout` and `tripwire` → fade passes | Aetheris keeps `renderSectionLayer` running (constraint C2) |
 | It draws into its own framebuffer (RGBA8 + DEPTH32F) with its own projection, then copies colour onto the main target | Two depth buffers, two projections |
 | Without Iris its depth is reverse-Z (`GL_GREATER`, clear 0), with no `glClipControl` | The engine chooses its own convention once it supplies the program and cancels the clear |
 | Vertex: 16 bytes. u16 x, y, z; u16 meta (sky light, block light, micro-offset); RGBA8 colour; u8 material class; u8 normal index; u16 tile id. Attribute locations 0, 1, 2 | Enough for unified lighting; no textures or PBR maps |
@@ -38,7 +38,7 @@ Setup happens inside a `DhApiAfterDhInitEvent` handler bound with `DhApi.events.
 
 The route with `DhApiBeforeBufferRenderEvent` is preferred over registering an `IDhApiShaderProgram`, because `overrideThisFrame()` is ignored for shader overrides ([A3]) and the event route leaves Distant Horizons' own vertex array setup in place.
 
-Override priority: the default is 10 and a same-priority bind replaces the existing one. Iris is an incompatible mod for WorldRender, so the two never bind together.
+Override priority: the default is 10 and a same-priority bind replaces the existing one. Iris is an incompatible mod for Aetheris, so the two never bind together.
 
 ## 4. LOD G-buffer and shading
 

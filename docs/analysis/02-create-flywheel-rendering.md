@@ -85,7 +85,7 @@ Mixin configs: `flywheel\flywheel.backend.mixins.json`, `flywheel\flywheel.impl.
 
 Flywheel does not use `RenderLevelStageEvent` at all. Its draw sits one statement after `AFTER_ENTITIES`.
 
-If WorldRender replaces or skips `LevelRenderer.renderLevel`, none of Flywheel's injections run. You must then drive `RenderDispatcher` yourself (A2).
+If Aetheris replaces or skips `LevelRenderer.renderLevel`, none of Flywheel's injections run. You must then drive `RenderDispatcher` yourself (A2).
 
 #### How `RenderContext` is built
 
@@ -430,7 +430,7 @@ Light update listeners in `VisualizationManagerImpl.onLightUpdate(SectionPos, Li
 What this tells you about Flywheel's expectations of another renderer:
 
 - With a foreign shader pipeline, Flywheel expects to be **off**, and content mods to fall back to vanilla `MultiBufferSource` rendering. That is what Create does (B4).
-- A terrain replacement must stop visualized block entities reaching its own block entity list. In vanilla this is `SectionCompilerMixin`; Sodium and Embeddium get explicit hooks. A WorldRender section builder needs the same: call `VisualizationHelper.tryAddBlockEntity(blockEntity)` and skip the block entity when it returns `true`. This call also *creates* the visual (`manager.blockEntities().queueAdd(blockEntity)`); `LevelChunkMixin.setBlockEntity` queues an add as well.
+- A terrain replacement must stop visualized block entities reaching its own block entity list. In vanilla this is `SectionCompilerMixin`; Sodium and Embeddium get explicit hooks. A Aetheris section builder needs the same: call `VisualizationHelper.tryAddBlockEntity(blockEntity)` and skip the block entity when it returns `true`. This call also *creates* the visual (`manager.blockEntities().queueAdd(blockEntity)`); `LevelChunkMixin.setBlockEntity` queues an add as well.
 - Backend selection is only re-run on resource reload end and `LevelRenderer.allChanged()`. A `supported` supplier that changes value at runtime needs one of those to take effect.
 
 ---
@@ -599,7 +599,7 @@ So Create pipe fluids go through Flywheel's OIT path.
 | Ghost blocks | `GhostBlockRenderer`: `BakedModelBufferer.bufferModel(..., (layer, shade) -> buffer.getEarlyBuffer(layer))`, or `buffer.getEarlyBuffer(RenderType.translucent())` wrapped in a `ColoringVertexConsumer` | same | `CATNIP\ghostblock\GhostBlockRenderer.java` (grep) |
 | Outlines | `Outliner.getInstance().renderOutlines(ms, buffer, cameraPos, partialTicks)`; outlines use `PonderRenderTypes.outlineSolid()` (`RENDERTYPE_ENTITY_SOLID_SHADER`, `NEW_ENTITY`) and `PonderRenderTypes.outlineTranslucent(texture, cull)` (`RENDERTYPE_ENTITY_TRANSLUCENT[_CULL]_SHADER`) | same | `CATNIP\outliner\*.java` (grep), `ponder\net\createmod\ponder\PonderClient.java` |
 
-Ghost blocks, outlines and Create's `AFTER_PARTICLES` overlays are drawn into `DefaultSuperRenderTypeBuffer.getInstance()` (`CATNIP\render\DefaultSuperRenderTypeBuffer.java`): three private `MultiBufferSource.BufferSource` phases (early, default, late), flushed with `buffer.draw()`. **This is not the vanilla `RenderBuffers` buffer source**, so a WorldRender that only wraps vanilla's `bufferSource()` will not see these vertices.
+Ghost blocks, outlines and Create's `AFTER_PARTICLES` overlays are drawn into `DefaultSuperRenderTypeBuffer.getInstance()` (`CATNIP\render\DefaultSuperRenderTypeBuffer.java`): three private `MultiBufferSource.BufferSource` phases (early, default, late), flushed with `buffer.draw()`. **This is not the vanilla `RenderBuffers` buffer source**, so a Aetheris that only wraps vanilla's `bufferSource()` will not see these vertices.
 
 #### Custom vanilla `RenderType`s and core shaders
 
@@ -657,7 +657,7 @@ Client events that draw or depend on a render stage:
 | `CREATE\foundation\render\RenderTypes.java` | `Shaders.onRegisterShaders(RegisterShadersEvent)` | - | Registers `create:glowing_shader` |
 | `CREATE\foundation\events\ClientEvents.java` | `onTick(boolean isPreEvent)` | `ClientTickEvent.Pre/Post` | Calls `ContraptionHandler.tick(world)` (line 156) |
 
-If WorldRender does not fire `RenderLevelStageEvent` with `AFTER_PARTICLES` and a valid `PoseStack`, the outlines, ghost blocks, schematics preview, couplings and track selection disappear, and `ContraptionPlayerPassengerRotation.frame()` stops running.
+If Aetheris does not fire `RenderLevelStageEvent` with `AFTER_PARTICLES` and a valid `PoseStack`, the outlines, ghost blocks, schematics preview, couplings and track selection disappear, and `ContraptionPlayerPassengerRotation.frame()` stops running.
 
 ---
 
@@ -807,7 +807,7 @@ Reading these together:
 | `FluidRenderer` beyond `renderFluidStream`; tank fluid rendering call sites | Not read |
 | `AnimationTickHolder` (source of `getPartialTicks()` / `getRenderTime()`) | Not read. Relevant if you render at a partial tick different from the main view |
 | Behaviour of calling `RenderDispatcher.afterEntities` several times per frame (option b2) | Derived from reading; **not executed** |
-| Whether a second `ResourceManager` pack reliably overrides `flywheel:` shader files at the pack order WorldRender can guarantee | Mechanism verified in `ShaderSources`; pack ordering is a Minecraft question outside these sources |
+| Whether a second `ResourceManager` pack reliably overrides `flywheel:` shader files at the pack order Aetheris can guarantee | Mechanism verified in `ShaderSources`; pack ordering is a Minecraft question outside these sources |
 | Minecraft / NeoForge side (`RenderLevelStageEvent` internals, `RenderTarget`, section compile) | Out of scope here; only `LevelRenderer.renderLevel` line positions were cross-checked |
 
 ## Compatibility risks (ranked)
@@ -817,7 +817,7 @@ Reading these together:
 3. **No second view.** Neither mod can render shadow cascades or reflections. Kinetic animation lives in Create's instance vertex shaders (`flw_renderSeconds`), so shadow passes for instanced geometry must run those same shaders.
 4. **Hi-Z culling tied to `Minecraft.getMainRenderTarget()` depth** (indirect backend, default on non-Intel GPUs). Stale or foreign depth there causes missing machinery.
 5. **Dual-path contraptions.** With a backend on, each contraption is drawn partly by Flywheel and partly by `ContraptionEntityRenderer` in the same frame. Any integration must handle both or force one.
-6. **Shader-mod switches recognise only Iris/OptiFine.** `SuperByteBuffer` keeps baking directional shade into vertex colours under WorldRender, and Flywheel keeps its backends on, unless WorldRender intervenes.
+6. **Shader-mod switches recognise only Iris/OptiFine.** `SuperByteBuffer` keeps baking directional shade into vertex colours under Aetheris, and Flywheel keeps its backends on, unless Aetheris intervenes.
 7. **Frame-hook dependence.** Flywheel hangs on `renderLevel` profiler markers; Create/Ponder overlays hang on `RenderLevelStageEvent.Stage.AFTER_PARTICLES`; visualized block entities are filtered in `SectionCompiler.handleBlockEntity`. A renderer that replaces any of these must reproduce the call (`RenderDispatcher`, the stage event, `VisualizationHelper.tryAddBlockEntity`).
 8. **GL state left behind.** After `Engine.render` depth testing is disabled and only VAO/program/buffers/active unit are restored. After an OIT frame the bound framebuffer has changed.
 9. **Silent backend fallback.** Exceptions in `Engine.render` are logged as "Falling back" and switch backend through `allChanged()`, which also rebuilds all visuals. An integration bug can look like a performance drop rather than an error.

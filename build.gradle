@@ -30,57 +30,57 @@ neoForge {
             client()
             programArguments.addAll('--quickPlaySingleplayer', (project.findProperty('world') ?: 'New World').toString())
             // -PdevShots saves a screenshot from the engine and one from vanilla, for comparing (DevScreenshots)
-            if (project.hasProperty('devShots')) systemProperty 'worldrender.devScreenshots', 'true'
+            if (project.hasProperty('devShots')) systemProperty 'aetheris.devScreenshots', 'true'
             // -PdevTime=3000 sets the time of day before those screenshots, so the sun is where the comparison needs it
             // -PdevShowcase builds a small wall of sample blocks on the surface and stands the player in front of it
-            if (project.hasProperty('devShowcase')) systemProperty 'worldrender.devShowcase', 'true'
+            if (project.hasProperty('devShowcase')) systemProperty 'aetheris.devShowcase', 'true'
             // -PdevSettings opens the video settings in the world and saves a picture of the screen that appears
-            if (project.hasProperty('devSettings')) systemProperty 'worldrender.devSettings', 'true'
+            if (project.hasProperty('devSettings')) systemProperty 'aetheris.devSettings', 'true'
             // -PdevEntities stands a few armour stands in front of the player
-            if (project.hasProperty('devEntities')) systemProperty 'worldrender.devEntities', 'true'
+            if (project.hasProperty('devEntities')) systemProperty 'aetheris.devEntities', 'true'
             // -PdevLook=yaw,pitch turns the player before the pictures
-            if (project.hasProperty('devLook')) systemProperty 'worldrender.devLook', project.property('devLook').toString()
+            if (project.hasProperty('devLook')) systemProperty 'aetheris.devLook', project.property('devLook').toString()
             // -PdevLights sets a torch, a soul lantern and a redstone torch on the showcase's floor
-            if (project.hasProperty('devLights')) systemProperty 'worldrender.devLights', 'true'
+            if (project.hasProperty('devLights')) systemProperty 'aetheris.devLights', 'true'
             // -PdevWater stands the player over the nearest open water, looking east
-            if (project.hasProperty('devWater')) systemProperty 'worldrender.devWater', 'true'
+            if (project.hasProperty('devWater')) systemProperty 'aetheris.devWater', 'true'
             // -PdevTraceSpike measures what ray tracing terrain would cost on this machine, as the engine switches on
-            if (project.hasProperty('devTraceSpike')) systemProperty 'worldrender.devTraceSpike', 'true'
+            if (project.hasProperty('devTraceSpike')) systemProperty 'aetheris.devTraceSpike', 'true'
             // -PdevTraced switches traced shadows on for the run, whatever the setting says
-            if (project.hasProperty('devTraced')) systemProperty 'worldrender.devTraced', 'true'
+            if (project.hasProperty('devTraced')) systemProperty 'aetheris.devTraced', 'true'
             // -PdevDive=4 (with -PdevWater) stands the player that many blocks under the water
-            if (project.hasProperty('devDive')) systemProperty 'worldrender.devDive', project.property('devDive').toString()
+            if (project.hasProperty('devDive')) systemProperty 'aetheris.devDive', project.property('devDive').toString()
             // -PdevSize=3840x2160 opens the window at that size, for measuring at the size the game is played at
             if (project.hasProperty('devSize')) programArguments.addAll('--width', project.property('devSize').toString().split('x')[0], '--height', project.property('devSize').toString().split('x')[1])
             // -PdevFakeLights=58 rings the player with that many made-up light sources, for measuring what many lights cost
-            if (project.hasProperty('devFakeLights')) systemProperty 'worldrender.devFakeLights', project.property('devFakeLights').toString()
+            if (project.hasProperty('devFakeLights')) systemProperty 'aetheris.devFakeLights', project.property('devFakeLights').toString()
             // -PdevHold=0 selects that hotbar slot before the pictures (to carry a torch, say)
-            if (project.hasProperty('devHold')) systemProperty 'worldrender.devHold', project.property('devHold').toString()
+            if (project.hasProperty('devHold')) systemProperty 'aetheris.devHold', project.property('devHold').toString()
             // -PdevEclipse=sun (or moon) holds that eclipse every day, at noon (or midnight), for looking at one
-            if (project.hasProperty('devEclipse')) systemProperty 'worldrender.devEclipse', project.property('devEclipse').toString()
-            if (project.hasProperty('devThird')) systemProperty 'worldrender.devThird', 'true'
-            if (project.hasProperty('devHigh')) systemProperty 'worldrender.devHigh', 'true'
+            if (project.hasProperty('devEclipse')) systemProperty 'aetheris.devEclipse', project.property('devEclipse').toString()
+            if (project.hasProperty('devThird')) systemProperty 'aetheris.devThird', 'true'
+            if (project.hasProperty('devHigh')) systemProperty 'aetheris.devHigh', 'true'
             // -PdevCreate builds a Create windmill beside the showcase (Create must be in run/mods)
-            if (project.hasProperty('devCreate')) systemProperty 'worldrender.devCreate', 'true'
+            if (project.hasProperty('devCreate')) systemProperty 'aetheris.devCreate', 'true'
             // -PdevWait=N waits N more seconds before the first picture (far terrain takes a while to arrive)
-            if (project.hasProperty('devWait')) systemProperty 'worldrender.devWait', project.property('devWait').toString()
+            if (project.hasProperty('devWait')) systemProperty 'aetheris.devWait', project.property('devWait').toString()
             // -PdevGameDir=folder runs the game in that folder in place of run/ (a second instance cannot share one: some mods lock files there)
             if (project.hasProperty('devGameDir')) gameDirectory = project.file(project.property('devGameDir').toString())
             // -PfarGenLog writes far terrain generation's rates and the server's tick time to the log every ten seconds
-            if (project.hasProperty('farGenLog')) systemProperty 'worldrender.farGenLog', 'true'
+            if (project.hasProperty('farGenLog')) systemProperty 'aetheris.farGenLog', 'true'
             // for trying generation's throttle: -PfarHoldOff=ticks, -PfarOverrun=milliseconds, -PfarMost=chunks at once
             ['farHoldOff', 'farOverrun', 'farMost', 'farStatus', 'farLinger'].each { name ->
-                if (project.hasProperty(name)) systemProperty 'worldrender.' + name, project.property(name).toString()
+                if (project.hasProperty(name)) systemProperty 'aetheris.' + name, project.property(name).toString()
             }
             // -PdevPrefix=name saves the pictures as name-*.png in place of dev-*.png
-            if (project.hasProperty('devPrefix')) systemProperty 'worldrender.devPrefix', project.property('devPrefix').toString()
+            if (project.hasProperty('devPrefix')) systemProperty 'aetheris.devPrefix', project.property('devPrefix').toString()
             // -PdevFar draws far terrain from a made-up world (far.render.DevFarSource); -PdevFarDetail=384 sets how far its finest level reaches
-            if (project.hasProperty('devFar')) systemProperty 'worldrender.devFar', 'true'
-            if (project.hasProperty('devFarDetail')) systemProperty 'worldrender.farDetail', project.property('devFarDetail').toString()
+            if (project.hasProperty('devFar')) systemProperty 'aetheris.devFar', 'true'
+            if (project.hasProperty('devFarDetail')) systemProperty 'aetheris.farDetail', project.property('devFarDetail').toString()
             // -PdevFly=40 carries the player east at that many blocks a second for eight seconds before the pictures
-            if (project.hasProperty('devFly')) systemProperty 'worldrender.devFly', project.property('devFly').toString()
-            if (project.hasProperty('devClouds')) systemProperty 'worldrender.devClouds', 'true'
-            if (project.hasProperty('devTime')) systemProperty 'worldrender.devTime', project.property('devTime').toString()
+            if (project.hasProperty('devFly')) systemProperty 'aetheris.devFly', project.property('devFly').toString()
+            if (project.hasProperty('devClouds')) systemProperty 'aetheris.devClouds', 'true'
+            if (project.hasProperty('devTime')) systemProperty 'aetheris.devTime', project.property('devTime').toString()
         }
         // a dedicated server in the dev environment (which has the client's libraries on hand, so it does not show whether
         // the server's jar loads on a real server: see docs/phases/05-own-far-terrain-server.md)
@@ -132,9 +132,9 @@ tasks.named('test', Test) {
     useJUnitPlatform()
     maxHeapSize = '2G'
     // the layering test reads the main sources
-    systemProperty 'worldrender.mainSources', file('src/main/java').absolutePath
+    systemProperty 'aetheris.mainSources', file('src/main/java').absolutePath
     // ServerJarTest reads the list of what goes into the server's jar
-    systemProperty 'worldrender.serverJarList', file('gradle/server-jar.txt').absolutePath
+    systemProperty 'aetheris.serverJarList', file('gradle/server-jar.txt').absolutePath
     inputs.file('gradle/server-jar.txt')
     testLogging { events 'failed'; exceptionFormat 'full' }
 }
@@ -162,7 +162,7 @@ neoForge.ideSyncTask generateModMetadata
 // ---- Two jars
 // The client's jar is the whole mod, with the Vulkan binding inside it. The server's jar is the part a dedicated server
 // needs (gradle/server-jar.txt says which classes): it has no mixins, no graphics code and no Vulkan binding, whose
-// module needs the client's LWJGL, which a dedicated server does not have. Both are the same mod, "worldrender", so a
+// module needs the client's LWJGL, which a dedicated server does not have. Both are the same mod, "aetheris", so a
 // game takes one or the other, never both: the client's jar already holds everything the server's does, for the
 // client's own integrated server.
 tasks.named('jar', Jar) {
@@ -198,7 +198,7 @@ var serverJar = tasks.register('serverJar', Jar) {
     }
     // the settings' names, for the server's own configuration screen and for clients that show it
     from(sourceSets.main.resources.srcDirs) {
-        include 'assets/worldrender/lang/**'
+        include 'assets/aetheris/lang/**'
     }
     from(generateServerMetadata)
     dependsOn tasks.named('classes')

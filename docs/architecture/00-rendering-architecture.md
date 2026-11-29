@@ -1,12 +1,12 @@
-# WorldRender rendering architecture
+# Aetheris rendering architecture
 
 Deliverable 1 of 10. This is the top-level design. The other nine documents in this folder expand one subject each.
 
 Every integration point named here was read in source. The evidence is in `docs/analysis/01` to `05`; this document cites those reports as `[A1]` to `[A5]`. Where a point depends on something not yet confirmed, it is listed in the research register in [10-phase-plan.md](10-phase-plan.md) and is not designed around.
 
-## 1. What WorldRender is
+## 1. What Aetheris is
 
-WorldRender is a client-only NeoForge 1.21.1 mod that runs its own rendering engine inside Minecraft. It owns terrain meshing, terrain drawing, lighting, shadows, reflections, water, atmosphere and the post chain. It does not load shaderpacks, and it does not use or depend on Sodium, Iris, Embeddium or Oculus.
+Aetheris is a client-only NeoForge 1.21.1 mod that runs its own rendering engine inside Minecraft. It owns terrain meshing, terrain drawing, lighting, shadows, reflections, water, atmosphere and the post chain. It does not load shaderpacks, and it does not use or depend on Sodium, Iris, Embeddium or Oculus.
 
 It has one switch. With the switch off, every hook is inert and Minecraft renders exactly as it does without the mod.
 
@@ -21,7 +21,7 @@ These are facts about the host that the design must obey.
 | C1 | NeoForge has no API to replace terrain rendering. It needs mixins. | [A1] §8, "Not found" |
 | C2 | `LevelRenderer.renderSectionLayer` must keep running. It dispatches five NeoForge stage events, it is Distant Horizons' only render trigger (`MixinLevelRenderer`, `@Inject(HEAD)`), and Sable draws sub-levels from inside it (inject at `ShaderInstance.clear()`). | [A1] §1, [A3] §1, [A5] §2 |
 | C3 | Vanilla section compilation must keep producing block entity lists, the `VisibilitySet`, and compiled status. Entity rendering tests `LevelRenderer.isSectionCompiled`. | [A1] §2 |
-| C4 | Veil has many `require = 1` injections into `LevelRenderer.renderLevel`. An `@Overwrite` or `@Redirect` of the same calls stops the game starting. WorldRender's mixins into `LevelRenderer` are additive `@Inject` only. | [A4] Part 2 |
+| C4 | Veil has many `require = 1` injections into `LevelRenderer.renderLevel`. An `@Overwrite` or `@Redirect` of the same calls stops the game starting. Aetheris's mixins into `LevelRenderer` are additive `@Inject` only. | [A4] Part 2 |
 | C5 | Vanilla only compiles sections inside the camera frustum, so vanilla meshes cannot feed shadow cascades or reflections. | [A1] §2 |
 | C6 | The vanilla main target is one RGBA8 colour texture and one depth texture. Flywheel's Hi-Z culling, Flywheel's OIT, Veil's light pass and Aeronautics' balloon overlay all read `minecraft:main` depth. | [A1] §5, [A2] A3, [A4], [A5] §7 |
 | C7 | The OpenGL context is created by NeoForge's early window. On the development machine it requests 4.6 and gets 4.6 (RTX 5090, driver 610.88, from `run/logs`). Minecraft's own `Window` hints say 3.2 core. | run log, [A1] §5 |
@@ -34,21 +34,21 @@ C8 and C9 decide the ray tracing plan in section 9.
 ## 3. Engine modes and the vanilla switch
 
 ```
-EngineMode = VANILLA | WORLDRENDER
+EngineMode = VANILLA | AETHERIS
 ```
 
 - `VANILLA`: no mixin changes behaviour, no GPU resource is held, no event listener does work.
-- `WORLDRENDER`: the engine is live.
+- `AETHERIS`: the engine is live.
 
 A transition calls `LevelRenderer.allChanged()` (public, [A1] §2) so vanilla and every mod that listens to it rebuild from a clean state.
 
-The engine refuses `WORLDRENDER` and stays in `VANILLA`, with the reason shown on the debug overlay and in the log, when:
+The engine refuses `AETHERIS` and stays in `VANILLA`, with the reason shown on the debug overlay and in the log, when:
 
 - the context is below OpenGL 4.6 or a required capability is missing (section 4);
 - `sodium`, `embeddium`, `iris`, `oculus` or `optifine` is loaded;
 - the engine has hit an unrecoverable error this session (a failed pass disables the engine and falls back; it never leaves a half-rendered frame).
 
-Fabulous graphics uses a second set of targets (`transparencyChain != null`, [A1] §1). WorldRender does not support it. On activation, if Fabulous is selected, the engine sets graphics to Fancy, tells the player, and restores the setting on deactivation.
+Fabulous graphics uses a second set of targets (`transparencyChain != null`, [A1] §1). Aetheris does not support it. On activation, if Fabulous is selected, the engine sets graphics to Fancy, tells the player, and restores the setting on deactivation.
 
 ## 4. Layering
 
@@ -82,11 +82,11 @@ Wiring is constructor injection from one composition root (`EngineComposition`).
 
 Required capabilities (all core in OpenGL 4.6): direct state access, `glMultiDrawElementsIndirectCount`, compute shaders, shader storage buffers, persistent mapped buffers (`glBufferStorage`), `gl_DrawID` and `gl_BaseInstance`, timer queries, `glClipControl` for the engine's own depth targets, texture views. Optional: `GL_NVX_gpu_memory_info` (VRAM reporting), `GL_KHR_parallel_shader_compile`, `GL_ARB_sparse_buffer`.
 
-## 5. The frame: how WorldRender shares it with vanilla and other mods
+## 5. The frame: how Aetheris shares it with vanilla and other mods
 
 This is the central design decision.
 
-WorldRender draws terrain itself and lights it with a deferred pipeline. Everything else in the world (entities, block entities, Flywheel instances, particles, clouds, weather, any mod's custom renderer) is drawn by its existing code. That foreign geometry must end up correctly occluded, correctly ordered and, where possible, lit by the same model.
+Aetheris draws terrain itself and lights it with a deferred pipeline. Everything else in the world (entities, block entities, Flywheel instances, particles, clouds, weather, any mod's custom renderer) is drawn by its existing code. That foreign geometry must end up correctly occluded, correctly ordered and, where possible, lit by the same model.
 
 ### 5.1 Shared depth
 
@@ -114,7 +114,7 @@ Ownership is decided per section by `SectionOwnership`. The engine owns sections
 **Lane B, captured.** Foreign geometry writes albedo, normal and material into the G-buffer and receives the engine's lighting, shadows and reflections. Two mechanisms supply it:
 
 - vanilla core shaders are patched at load to emit the extra outputs (the technique Veil uses, [A4]);
-- Flywheel geometry is drawn by a WorldRender Flywheel backend registered through `SimpleBackend.builder()…register(id)` ([A2] A2).
+- Flywheel geometry is drawn by a Aetheris Flywheel backend registered through `SimpleBackend.builder()…register(id)` ([A2] A2).
 
 A pixel is in lane B when the material attachment's "captured" bit was written this frame.
 
@@ -237,8 +237,8 @@ What is known and unknown today:
 ## 11. Package structure
 
 ```
-com.comedymonkey.worldrender
-├── WorldRenderMod            mod entry, composition root
+com.comedymonkey.aetheris
+├── AetherisMod            mod entry, composition root
 ├── core                      EngineController, EngineMode, config, lifecycle
 ├── gfx.api                   device interfaces (no GL)
 ├── gfx.gl46                  OpenGL 4.6 implementation

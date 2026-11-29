@@ -4,12 +4,12 @@ Deliverable 4 of 10.
 
 ## 1. Scope
 
-WorldRender has one built-in set of shaders. It does not load shaderpacks and has no shaderpack format. Resource packs can change materials and environments ([04-material-system.md](04-material-system.md)); they cannot replace engine shaders.
+Aetheris has one built-in set of shaders. It does not load shaderpacks and has no shaderpack format. Resource packs can change materials and environments ([04-material-system.md](04-material-system.md)); they cannot replace engine shaders.
 
 ## 2. Source layout
 
 ```
-assets/worldrender/shaders/
+assets/aetheris/shaders/
 ├── lib/            shared code, included by others
 │   ├── frame.glsl        frame constants block
 │   ├── packing.glsl      vertex and G-buffer encode and decode
@@ -69,7 +69,7 @@ Three kinds of shader that the engine does not own still take part in the frame.
 
 Veil rewrites the same shaders when its dynamic buffers are on ([A4]). Two patchers on one source must be ordered and must agree on output locations. That is research item R-9.1 and blocks lane B for vanilla shaders when Veil is present until resolved; lane A is unaffected.
 
-**Flywheel.** The engine does not patch Flywheel's shaders. Flywheel geometry reaches lane B through a WorldRender Flywheel backend with its own shaders ([08-create-and-aeronautics.md](08-create-and-aeronautics.md)).
+**Flywheel.** The engine does not patch Flywheel's shaders. Flywheel geometry reaches lane B through a Aetheris Flywheel backend with its own shaders ([08-create-and-aeronautics.md](08-create-and-aeronautics.md)).
 
 **Distant Horizons.** The engine binds its own program for LOD buffers inside `DhApiBeforeBufferRenderEvent` and reads Distant Horizons' vertex layout at attribute locations 0, 1 and 2 ([A3]).
 

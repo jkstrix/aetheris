@@ -1,6 +1,6 @@
 # Efficiency review, 2026-11-29
 
-Scope: frame time and memory of the engine as it stands in the working tree on 2026-11-29 (`src/main/java/com/comedymonkey/worldrender/**`, `src/main/resources/assets/worldrender/shaders/**`). Target: 200 frames a second at 3840×2160 on an RTX 5090, all features on: 5 ms a frame.
+Scope: frame time and memory of the engine as it stands in the working tree on 2026-11-29 (`src/main/java/com/comedymonkey/aetheris/**`, `src/main/resources/assets/aetheris/shaders/**`). Target: 200 frames a second at 3840×2160 on an RTX 5090, all features on: 5 ms a frame.
 
 The source was being edited while this was written (`TerrainRenderer.java`, `lib/lighting.glsl` and the new `terrain/Far*.java` changed during the review, and the far-terrain files were not read). Line numbers are those of the files as read and may have moved by a few lines; the function names beside them have not.
 
@@ -30,7 +30,7 @@ Savings are per frame at 3840×2160. "Floor" is the view looking straight down (
 | 9 | Shadow maps: any terrain change anywhere redraws both sun maps and every light's pictures; the sun's tick redraws both together | `TerrainRenderer.java:374-387`, `:563`, `:818-820` | **0.03 to 0.06 ms GPU averaged; 0.5 to 0.9 ms on each frame a chunk section arrives** | Medium | Low |
 | 10 | Reflection search: two fetches and a matrix product per step where one fetch and an add would do | `lib/reflection.glsl:18-31`, `:47-71` | **0.05 to 0.12 ms GPU** (lake) | Small | Low |
 | 11 | Two full-frame copies outside every timed stage; "behind water" is copied when no water is in view | `TerrainRenderer.java:1200`, `:1282-1283` | 0.04 to 0.06 ms GPU without water in view | Small | None |
-| 12 | `view()` runs three times a frame, each asking the game for its sky colour, which the shaders ignore while the engine draws the sky | `integration/WorldRenderClient.java:145`, `:163-212`, `:258` | 0.03 to 0.08 ms CPU; about 45 KB of garbage a frame | Small | None |
+| 12 | `view()` runs three times a frame, each asking the game for its sky colour, which the shaders ignore while the engine draws the sky | `integration/AetherisClient.java:145`, `:163-212`, `:258` | 0.03 to 0.08 ms CPU; about 45 KB of garbage a frame | Small | None |
 | 13 | `writeUniforms` rewrites and uploads all 2,912 bytes 18 times a frame (26 on a redraw frame), 11 of them to change one integer | `TerrainRenderer.java:1364-1432`; callers below | 0.03 to 0.05 ms CPU | Small | None |
 | 14 | State is read back from the driver: about 41 `glGet` calls for each of four scopes, more per depth clear, and 14 timer polls, every frame | `gfx/gl46/Gl46Device.java:361-395`, `:508-524`; `diag/StageTimings.java:48-55` | 0.03 to 0.10 ms CPU (uncertain) | Medium | Low |
 | 15 | Blended sections: every one is visited every frame, twice | `TerrainRenderer.java:1509-1535`; `TerrainStreamer.java:427-445` | 0.04 to 0.08 ms CPU | Medium | Low |
@@ -52,7 +52,7 @@ Savings are per frame at 3840×2160. "Floor" is the view looking straight down (
 
 **Why.** Two groups pass that cannot matter:
 
-- Entities under cover: monsters in caves below the player, animals indoors. The mixin already decides that an entity with sky light under 10 keeps the game's round patch and gets no true shadow (`WorldRenderClient.shadowsEntity`, `:224-229`), but the same entity is still drawn into the map.
+- Entities under cover: monsters in caves below the player, animals indoors. The mixin already decides that an entity with sky light under 10 keeps the game's round patch and gets no true shadow (`AetherisClient.shadowsEntity`, `:224-229`), but the same entity is still drawn into the map.
 - Entities whose shadow falls outside the view: behind the camera, or to the side, with the sun throwing the shadow away from the screen. Looking down at a floor, almost all of them.
 
 **Change.**
@@ -261,7 +261,7 @@ Then the three reads everybody takes (`:127-131`). So it is not one extra sample
 
 ## 12. `view()` three times a frame
 
-**What is wasted.** `WorldRenderClient.view` (`:163-212`) is called for the solid pass, the blended pass (`:145`) and the sky (`:258`). Each call: `turnOnLightLayer`; `SkyLight.of`; `SkyLight.sun` twice (`:178`, `:190`); about 17 config reads; three arrays and two matrices; and `mc.level.getSkyColor` (`:177`). As I recall the game's source (it is not in this repository: confirm with a profiler), `getSkyColor` samples biomes at 216 points and allocates several hundred `Vec3`. Its result goes to `uSkyColor`, which `surroundings` reads at `lib/lighting.glsl:153` and overwrites at `:160-161` whenever the engine draws the sky, which is the default.
+**What is wasted.** `AetherisClient.view` (`:163-212`) is called for the solid pass, the blended pass (`:145`) and the sky (`:258`). Each call: `turnOnLightLayer`; `SkyLight.of`; `SkyLight.sun` twice (`:178`, `:190`); about 17 config reads; three arrays and two matrices; and `mc.level.getSkyColor` (`:177`). As I recall the game's source (it is not in this repository: confirm with a profiler), `getSkyColor` samples biomes at 216 points and allocates several hundred `Vec3`. Its result goes to `uSkyColor`, which `surroundings` reads at `lib/lighting.glsl:153` and overwrites at `:160-161` whenever the engine draws the sky, which is the default.
 
 **Change.** Build the frame's settings and sky values once, at the first call of a frame; the later calls take the matrices and reuse the rest. Skip `getSkyColor` when the engine's sky is on.
 
@@ -378,7 +378,7 @@ None of these is a frame-time item on its own; together they are a few kilobytes
 | `:496`, `:499`, `:639` | Arrays per light re-choose |
 | `TerrainStreamer.java:424-425`, `:282`, `:287` | Two arrays a frame; a `Range` per mesh-buffer lookup |
 | `Gl46Device.java:504`, `:514`, `:519` | An array per clear |
-| `WorldRenderClient.java:204`, `SkyLight.java:66`, `:113` | Matrices and arrays per `view()` |
+| `AetherisClient.java:204`, `SkyLight.java:66`, `:113` | Matrices and arrays per `view()` |
 
 ---
 

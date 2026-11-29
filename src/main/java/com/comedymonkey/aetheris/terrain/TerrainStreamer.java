@@ -1,0 +1,632 @@
+package com.comedymonkey.aetheris.terrain;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayDeque;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.comedymonkey.aetheris.gfx.api.GfxDevice;
+import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.mesh.SectionMesh;
+import com.comedymonkey.aetheris.mesh.TerrainVertex;
+import com.comedymonkey.aetheris.scene.SectionKey;
+
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+
+/**
+ * Keeps the GPU's copy of the terrain in step with the world: it learns which sections exist and which have changed,
+ * has them meshed on worker threads nearest the camera first, and uploads the results a bounded amount per frame
+ * (docs/architecture/02-resource-management.md, section 5).
+ * <p>
+ * A section is identified by one number packing its three section coordinates ({@link SectionKey}). Everything here
+ * is called from the render thread; only the meshing jobs run elsewhere.
+ */
+public final class TerrainStreamer implements AutoCloseable {
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
+
+	/** The world, as the streamer sees it. */
+	public interface Source {
+		/** How ready a section is to be meshed. */
+		enum State {
+			/** It has blocks to draw, and so do the neighbours its mesh depends on. */
+			READY,
+			/** It exists but its neighbours aren't all loaded yet: ask again later. */
+			WAITING,
+			/** There is nothing to draw in it. */
+			EMPTY
+		}
+
+		/**
+		 * Takes what is needed from the world to mesh one section, on the render thread.
+		 *
+		 * @return the state, and when {@link State#READY} a job that builds the mesh, safe to run on another thread
+		 */
+		Snapshot snapshot(long section);
+
+		/**
+		 * The copies asked for from here to {@link #endBatch} are taken one after another on the same thread, with nothing
+		 * of the world changing between them: whatever a source has to gather to make one may be kept for the next.
+		 */
+		default void beginBatch() {}
+
+		default void endBatch() {}
+
+		record Snapshot(State state, Supplier<SectionMesh> job) {
+			public static final Snapshot WAITING = new Snapshot(State.WAITING, null), EMPTY = new Snapshot(State.EMPTY, null);
+		}
+	}
+
+	/** A section's mesh on the GPU. */
+	private static final class Stored {
+		final GeometryArena.Range opaque, translucent;
+		final int opaqueVertices, translucentVertices;
+		/** The translucent quads as meshed, kept so they can be put in a new order as the camera moves. */
+		final ByteBuffer translucentQuads;
+		/** Each translucent quad's centre in the section, three numbers a quad. */
+		final float[] translucentCentres;
+		/** Where the camera was, in blocks, when the translucent quads were last put in order. */
+		double sortedX, sortedY, sortedZ;
+
+		Stored(GeometryArena.Range opaque, int opaqueVertices, GeometryArena.Range translucent, int translucentVertices,
+			ByteBuffer translucentQuads, float[] translucentCentres) {
+			this.opaque = opaque;
+			this.opaqueVertices = opaqueVertices;
+			this.translucent = translucent;
+			this.translucentVertices = translucentVertices;
+			this.translucentQuads = translucentQuads;
+			this.translucentCentres = translucentCentres;
+		}
+	}
+
+	/** @param ticket the number given to the copy of the section's blocks this mesh was built from ({@link #scheduled}) */
+	private record Finished(long section, int ticket, SectionMesh mesh) {}
+
+	/** Meshes that may be on their way to or waiting for upload at once, per worker. */
+	private static final int IN_FLIGHT_PER_WORKER = 3;
+	/** How long one frame may spend taking snapshots. */
+	private static final long SNAPSHOT_BUDGET_NANOS = 1_500_000;
+	/** How many of the nearest dirty sections are considered each frame. */
+	private static final int CANDIDATES = 64;
+	static final long ARENA_BLOCK_BYTES = 64L << 20, BLENDED_ARENA_BLOCK_BYTES = 32L << 20, UPLOAD_RING_BYTES = 64L << 20;
+	/** How many sections may have their translucent quads re-sorted in one frame (the game's own limit is 15). */
+	private static final int RESORTS_PER_FRAME = 16;
+	/** The camera must move this far, in blocks, before a section's translucent quads are sorted again (as in the game). */
+	private static final double RESORT_DISTANCE = 1.0;
+	private final long[] resortDue = new long[RESORTS_PER_FRAME], resortDueDistance = new long[RESORTS_PER_FRAME];
+	/** Where the camera was when the blended sections were last looked over, and whether that left nothing waiting. */
+	private double resortScanX, resortScanY, resortScanZ;
+	private boolean resortsSettled;
+
+	private final Source source;
+	private final GeometryArena arena;
+	/**
+	 * Blended meshes are kept apart from solid ones, in buffers of their own. They are drawn in order of distance, and
+	 * consecutive sections can share a draw call only when they are in the same buffer; being small, blended meshes
+	 * normally all fit in one, so the whole blended pass is one call.
+	 */
+	private final GeometryArena blendedArena;
+	private final UploadRing uploads;
+	private final ExecutorService workers;
+	private final int workerCount;
+
+	/** Sections that exist, with a number that goes up each time one changes. */
+	private final Long2IntOpenHashMap versions = new Long2IntOpenHashMap();
+	/** Sections whose mesh is out of date and not being rebuilt yet. */
+	private final DirtyQueue dirty = new DirtyQueue();
+	/**
+	 * The number of the latest copy taken of each section's blocks for meshing; only that copy's mesh is stored. The
+	 * numbers never repeat, so a mesh begun for a section that has since been removed and announced again, or begun in
+	 * a world since left, matches nothing.
+	 */
+	private final Long2IntOpenHashMap scheduled = new Long2IntOpenHashMap();
+	private int tickets;
+	/**
+	 * Sections found to be waiting for a neighbouring chunk. They are kept out of {@link #dirty} so they can't crowd
+	 * ready sections out of each frame's candidates, and go back into it when a new section is announced, since only a
+	 * chunk arriving can make them ready.
+	 */
+	private final LongOpenHashSet blocked = new LongOpenHashSet();
+	private final Long2ObjectOpenHashMap<Stored> stored = new Long2ObjectOpenHashMap<>();
+	/** Those of {@link #stored} that have blended geometry: far fewer, and gone through every frame to be drawn in order. */
+	private final Long2ObjectOpenHashMap<Stored> blended = new Long2ObjectOpenHashMap<>();
+	/** Each section's light sources, as its mesh gave them (SectionMesh.lights). */
+	private final Long2ObjectOpenHashMap<float[]> lights = new Long2ObjectOpenHashMap<>();
+	private int lightsVersion;
+	private final ConcurrentLinkedQueue<Finished> finished = new ConcurrentLinkedQueue<>();
+	/** Finished meshes the upload ring had no room for last frame. */
+	private final ArrayDeque<Finished> awaitingUpload = new ArrayDeque<>();
+	private final AtomicInteger inFlight = new AtomicInteger();
+
+	private long storedVertices;
+	private int cameraX, cameraY, cameraZ;
+	private double cameraBlockX, cameraBlockY, cameraBlockZ;
+	/** Reused while sorting: one number per quad, its distance and its index together. */
+	private long[] sortKeys = new long[256];
+	private ByteBuffer sortScratch = ByteBuffer.allocateDirect(256 * 4 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
+	private long resortsTotal;
+	private long meshedTotal;
+	private double meshMillisSmoothed;
+	private boolean oversizeLogged;
+
+	public TerrainStreamer(GfxDevice device, Source source) {
+		this.source = source;
+		this.arena = new GeometryArena(device, ARENA_BLOCK_BYTES, TerrainVertex.BYTES);
+		this.blendedArena = new GeometryArena(device, BLENDED_ARENA_BLOCK_BYTES, TerrainVertex.BYTES);
+		this.uploads = new UploadRing(device, UPLOAD_RING_BYTES);
+		this.workerCount = Math.max(1, Runtime.getRuntime().availableProcessors() - 2);
+		AtomicInteger number = new AtomicInteger();
+		this.workers = Executors.newFixedThreadPool(workerCount, job -> {
+			Thread thread = new Thread(job, "Aetheris Mesher " + number.incrementAndGet());
+			thread.setDaemon(true);
+			thread.setPriority(Thread.NORM_PRIORITY - 1);
+			return thread;
+		});
+		versions.defaultReturnValue(-1);
+		scheduled.defaultReturnValue(0);
+	}
+
+	/** A section exists, or has changed: its mesh must be (re)built. */
+	public void markDirty(long section) {
+		// an unknown section reads as -1, so its first version is 0
+		int version = versions.get(section) + 1;
+		versions.put(section, version);
+		// A new section may be the neighbour some waiting section was waiting for: but only one beside it. (All of them
+		// used to be sent round again at every arrival; the sections at the edge of the loaded world wait for good, in
+		// their thousands, and each arrival had them copied and turned away once more.)
+		if (version == 0 && !blocked.isEmpty()) {
+			int x = SectionKey.x(section), z = SectionKey.z(section);
+			for (LongIterator waiting = blocked.iterator(); waiting.hasNext();) {
+				long other = waiting.nextLong();
+				if (Math.abs(SectionKey.x(other) - x) <= 1 && Math.abs(SectionKey.z(other) - z) <= 1) {
+					waiting.remove();
+					dirty.add(other);
+				}
+			}
+		}
+		blocked.remove(section);
+		dirty.add(section);
+	}
+
+	/** A section has changed, if it is one the streamer knows. Changes to sections never announced are ignored. */
+	public void markDirtyIfKnown(long section) {
+		if (versions.containsKey(section))
+			markDirty(section);
+	}
+
+	/** A section is gone: its mesh is released. */
+	public void remove(long section) {
+		versions.remove(section);
+		scheduled.remove(section);
+		dirty.remove(section);
+		blocked.remove(section);
+		release(section);
+	}
+
+	/** Every known section must be rebuilt (the game reloaded its models or settings). Old meshes stay until replaced. */
+	public void markAllDirty() {
+		for (long section : versions.keySet().toLongArray())
+			markDirty(section);
+	}
+
+	/** The world is gone: forget every section and release every mesh. */
+	public void clear() {
+		versions.clear();
+		scheduled.clear();
+		dirty.clear();
+		blocked.clear();
+		for (long section : stored.keySet().toLongArray())
+			release(section);
+		// a section can have light sources and no geometry (an invisible light block): it is not among the stored meshes
+		if (!lights.isEmpty()) {
+			lights.clear();
+			lightsVersion++;
+		}
+	}
+
+	/**
+	 * Where the camera is, in blocks. Sections nearest it are meshed first, and translucent quads are drawn in order of
+	 * their distance from it.
+	 */
+	public void setCamera(double x, double y, double z) {
+		cameraBlockX = x;
+		cameraBlockY = y;
+		cameraBlockZ = z;
+		cameraX = (int) Math.floor(x / 16);
+		cameraY = (int) Math.floor(y / 16);
+		cameraZ = (int) Math.floor(z / 16);
+	}
+
+	/** Told of each light source near a place. */
+	@FunctionalInterface
+	public interface LightVisitor {
+		/** @param reach how far the light reaches, in blocks */
+		void accept(double x, double y, double z, float reach, float red, float green, float blue);
+	}
+
+	/** Goes up whenever any section's light sources change. */
+	public int lightsVersion() {
+		return lightsVersion;
+	}
+
+	/** Visits every light source whose light could reach within {@code radius} blocks of a place. */
+	public void forEachLightNear(double x, double y, double z, double radius, LightVisitor visitor) {
+		for (var entry : lights.long2ObjectEntrySet()) {
+			long section = entry.getLongKey();
+			double originX = SectionKey.x(section) * 16.0, originY = SectionKey.y(section) * 16.0, originZ = SectionKey.z(section) * 16.0;
+			// the section as a whole first: no light reaches more than 15 blocks
+			double reach = radius + 15;
+			if (originX + 16 < x - reach || originX > x + reach || originY + 16 < y - reach || originY > y + reach || originZ + 16 < z - reach
+				|| originZ > z + reach)
+				continue;
+			float[] list = entry.getValue();
+			for (int i = 0; i + SectionMesh.LIGHT_FLOATS <= list.length; i += SectionMesh.LIGHT_FLOATS)
+				visitor.accept(originX + list[i], originY + list[i + 1], originZ + list[i + 2], list[i + 3], list[i + 4], list[i + 5], list[i + 6]);
+		}
+	}
+
+	/** Told as sections' solid meshes come and go, so a list of them can be kept without going through them all. */
+	public interface OpaqueListener {
+		/** A section has a solid mesh, new or replacing its old one. */
+		void stored(long section, GeometryArena.Range range, int vertices);
+
+		/** A section's solid mesh is gone. */
+		void released(long section);
+
+		/**
+		 * The same moment as {@link #stored}, with the mesh itself: for whoever keeps something made from the vertices.
+		 *
+		 * @param vertices the packed vertices as they go to the GPU, only to be read during the call
+		 */
+		default void storedMesh(long section, java.nio.ByteBuffer vertices, int vertexCount) {}
+	}
+
+	private OpaqueListener opaqueListener;
+
+	/** Sets who is told of solid meshes coming and going. Meshes already stored are not announced. */
+	public void setOpaqueListener(OpaqueListener listener) {
+		opaqueListener = listener;
+	}
+
+	/** Told of each stored mesh of one pass. */
+	@FunctionalInterface
+	public interface MeshVisitor {
+		void accept(long section, GeometryArena.Range range, int vertices);
+	}
+
+	public void forEachOpaque(MeshVisitor visitor) {
+		for (var entry : stored.long2ObjectEntrySet())
+			if (entry.getValue().opaque != null)
+				visitor.accept(entry.getLongKey(), entry.getValue().opaque, entry.getValue().opaqueVertices);
+	}
+
+	public void forEachTranslucent(MeshVisitor visitor) {
+		for (var entry : blended.long2ObjectEntrySet())
+			visitor.accept(entry.getLongKey(), entry.getValue().translucent, entry.getValue().translucentVertices);
+	}
+
+	/** The GPU buffer that solid mesh ranges with this block number are in. */
+	public GpuBuffer meshBuffer(int block) {
+		return arena.buffer(new GeometryArena.Range(block, 0, 0));
+	}
+
+	/** The GPU buffer that blended mesh ranges with this block number are in. */
+	public GpuBuffer blendedMeshBuffer(int block) {
+		return blendedArena.buffer(new GeometryArena.Range(block, 0, 0));
+	}
+
+	private long distanceSquared(long section) {
+		long dx = SectionKey.x(section) - cameraX, dy = SectionKey.y(section) - cameraY, dz = SectionKey.z(section) - cameraZ;
+		return dx * dx + dy * dy + dz * dz;
+	}
+
+	/** One frame's work: take in finished meshes, then start new ones. */
+	public void frame() {
+		uploads.beginFrame();
+		upload();
+		resortTranslucent();
+		schedule();
+		uploads.endFrame();
+	}
+
+	private void upload() {
+		Finished next;
+		while ((next = finished.poll()) != null)
+			awaitingUpload.addLast(next);
+		while (!awaitingUpload.isEmpty()) {
+			Finished result = awaitingUpload.peekFirst();
+			// the section went away while its mesh was being built (perhaps with its whole world); or it was copied again
+			// after this mesh's copy was taken, and that later mesh is on its way or already here. Two jobs for one section
+			// can finish in either order, and the older must never land on top of the newer.
+			if (!versions.containsKey(result.section) || result.ticket != scheduled.get(result.section)) {
+				awaitingUpload.pollFirst();
+				inFlight.decrementAndGet();
+				continue;
+			}
+			if (!store(result))
+				break;
+			awaitingUpload.pollFirst();
+			inFlight.decrementAndGet();
+		}
+	}
+
+	/** @return false when the upload ring is full for this frame, having changed nothing */
+	private boolean store(Finished result) {
+		SectionMesh mesh = result.mesh;
+		long bytes = (long) (mesh.opaqueVertices() + mesh.translucentVertices()) * TerrainVertex.BYTES;
+		// (half the ring: an upload that does not fit before the ring's end costs the skipped tail as well as itself, and
+		// one larger than half could be refused for ever, with every mesh behind it)
+		if (bytes > uploads.capacity() / 2) {
+			if (!oversizeLogged) {
+				oversizeLogged = true;
+				LOGGER.warn("A section's mesh is {} MB, more than can be uploaded at once; it is left out. Logged once.", bytes >> 20);
+			}
+			release(result.section);
+			return true;
+		}
+		GeometryArena.Range opaque = null, translucent = null;
+		if (mesh.opaque() != null) {
+			opaque = arena.allocate(mesh.opaque().capacity());
+			if (!uploads.upload(mesh.opaque(), arena.buffer(opaque), opaque.offset())) {
+				arena.free(opaque);
+				return false;
+			}
+		}
+		float[] centres = null;
+		if (mesh.translucent() != null) {
+			translucent = blendedArena.allocate(mesh.translucent().capacity());
+			// blended quads must be drawn farthest first, so they go up already in order for where the camera is now
+			centres = quadCentres(mesh.translucent());
+			ByteBuffer sorted = sortedFarthestFirst(result.section, mesh.translucent(), centres);
+			if (!uploads.upload(sorted, mesh.translucent().capacity(), blendedArena.buffer(translucent), translucent.offset())) {
+				// the opaque half's copy is already issued into a range that is now given back: harmless, nothing reads it
+				blendedArena.free(translucent);
+				if (opaque != null)
+					arena.free(opaque);
+				return false;
+			}
+		}
+		release(result.section);
+		if (mesh.lights() != null) {
+			lights.put(result.section, mesh.lights());
+			lightsVersion++;
+		}
+		if (opaque != null || translucent != null) {
+			Stored entry = new Stored(opaque, mesh.opaqueVertices(), translucent, mesh.translucentVertices(), mesh.translucent(), centres);
+			entry.sortedX = cameraBlockX;
+			entry.sortedY = cameraBlockY;
+			entry.sortedZ = cameraBlockZ;
+			stored.put(result.section, entry);
+			if (translucent != null)
+				blended.put(result.section, entry);
+			if (opaque != null && opaqueListener != null) {
+				opaqueListener.stored(result.section, opaque, mesh.opaqueVertices());
+				opaqueListener.storedMesh(result.section, mesh.opaque(), mesh.opaqueVertices());
+			}
+			storedVertices += mesh.opaqueVertices() + mesh.translucentVertices();
+		}
+		meshedTotal++;
+		meshMillisSmoothed += (mesh.nanos() / 1.0e6 - meshMillisSmoothed) * 0.05;
+		return true;
+	}
+
+	/** The centre of each quad of a mesh, in the section's own coordinates. */
+	private static float[] quadCentres(ByteBuffer quads) {
+		int count = quads.capacity() / (4 * TerrainVertex.BYTES);
+		float[] centres = new float[count * 3];
+		for (int quad = 0; quad < count; quad++)
+			for (int axis = 0; axis < 3; axis++) {
+				float sum = 0;
+				for (int corner = 0; corner < 4; corner++)
+					sum += TerrainVertex.unpackPosition(quads.getShort((quad * 4 + corner) * TerrainVertex.BYTES + axis * 2));
+				centres[quad * 3 + axis] = sum / 4;
+			}
+		return centres;
+	}
+
+	/**
+	 * A section's translucent quads in the order they must be drawn for where the camera is: farthest first, so nearer
+	 * ones blend over those behind them. The result is in a buffer reused by the next call.
+	 */
+	private ByteBuffer sortedFarthestFirst(long section, ByteBuffer quads, float[] centres) {
+		int count = centres.length / 3;
+		if (sortKeys.length < count)
+			sortKeys = new long[count];
+		if (sortScratch.capacity() < quads.capacity())
+			sortScratch = ByteBuffer.allocateDirect(quads.capacity()).order(ByteOrder.nativeOrder());
+		float x = (float) (cameraBlockX - SectionKey.x(section) * 16.0), y = (float) (cameraBlockY - SectionKey.y(section) * 16.0),
+			z = (float) (cameraBlockZ - SectionKey.z(section) * 16.0);
+		for (int quad = 0; quad < count; quad++) {
+			float dx = centres[quad * 3] - x, dy = centres[quad * 3 + 1] - y, dz = centres[quad * 3 + 2] - z;
+			// a distance is never negative, so its bits sort as it does; the quad's index rides along below them
+			sortKeys[quad] = (long) Float.floatToRawIntBits(dx * dx + dy * dy + dz * dz) << 32 | quad;
+		}
+		java.util.Arrays.sort(sortKeys, 0, count);
+		int quadBytes = 4 * TerrainVertex.BYTES;
+		for (int place = 0; place < count; place++) {
+			int quad = (int) sortKeys[count - 1 - place];
+			sortScratch.put(place * quadBytes, quads, quad * quadBytes, quadBytes);
+		}
+		return sortScratch;
+	}
+
+	/**
+	 * Puts translucent quads back in order in the sections nearest the camera, once it has moved far enough since each
+	 * was last sorted. Bounded per frame; the rest follow in later frames.
+	 */
+	private void resortTranslucent() {
+		// with the camera where it was when everything due was last dealt with, nothing can have become due
+		if (resortsSettled && cameraBlockX == resortScanX && cameraBlockY == resortScanY && cameraBlockZ == resortScanZ)
+			return;
+		long[] due = resortDue, dueDistance = resortDueDistance;
+		int found = 0;
+		for (var entry : blended.long2ObjectEntrySet()) {
+			Stored mesh = entry.getValue();
+			if (mesh.translucentVertices <= 4)
+				continue;
+			double dx = cameraBlockX - mesh.sortedX, dy = cameraBlockY - mesh.sortedY, dz = cameraBlockZ - mesh.sortedZ;
+			double moved = dx * dx + dy * dy + dz * dz;
+			if (moved < RESORT_DISTANCE * RESORT_DISTANCE)
+				continue;
+			long distance = distanceSquared(entry.getLongKey());
+			// the farther off a section is, the farther the camera must travel before the order of its quads can change:
+			// a sixteenth of the distance to it (which is counted here in sections of sixteen blocks), and never less than
+			// the block that serves near by
+			if (moved < distance)
+				continue;
+			if (found == due.length && distance >= dueDistance[found - 1])
+				continue;
+			int at = found < due.length ? found++ : found - 1;
+			while (at > 0 && dueDistance[at - 1] > distance) {
+				due[at] = due[at - 1];
+				dueDistance[at] = dueDistance[at - 1];
+				at--;
+			}
+			due[at] = entry.getLongKey();
+			dueDistance[at] = distance;
+		}
+		resortScanX = cameraBlockX;
+		resortScanY = cameraBlockY;
+		resortScanZ = cameraBlockZ;
+		// settled only when this frame can deal with all that was found; a full list may have left others out
+		resortsSettled = found < due.length;
+		for (int i = 0; i < found; i++) {
+			Stored mesh = stored.get(due[i]);
+			ByteBuffer sorted = sortedFarthestFirst(due[i], mesh.translucentQuads, mesh.translucentCentres);
+			if (!uploads.upload(sorted, mesh.translucentQuads.capacity(), blendedArena.buffer(mesh.translucent), mesh.translucent.offset())) {
+				resortsSettled = false;
+				return;
+			}
+			mesh.sortedX = cameraBlockX;
+			mesh.sortedY = cameraBlockY;
+			mesh.sortedZ = cameraBlockZ;
+			resortsTotal++;
+		}
+	}
+
+	/** How many times a section's translucent quads have been re-sorted since the engine switched on. */
+	public long translucentResorts() {
+		return resortsTotal;
+	}
+
+	private void release(long section) {
+		if (lights.remove(section) != null)
+			lightsVersion++;
+		Stored old = stored.remove(section);
+		if (old == null)
+			return;
+		blended.remove(section);
+		if (old.opaque != null) {
+			arena.free(old.opaque);
+			if (opaqueListener != null)
+				opaqueListener.released(section);
+		}
+		if (old.translucent != null)
+			blendedArena.free(old.translucent);
+		storedVertices -= old.opaqueVertices + old.translucentVertices;
+	}
+
+	private void schedule() {
+		int room = workerCount * IN_FLIGHT_PER_WORKER - inFlight.get();
+		if (room <= 0 || dirty.isEmpty())
+			return;
+		long[] nearest = dirty.nearest(Math.min(CANDIDATES, Math.max(room, 8)), cameraX, cameraY, cameraZ);
+		long deadline = System.nanoTime() + SNAPSHOT_BUDGET_NANOS;
+		source.beginBatch();
+		try {
+			scheduleEach(nearest, room, deadline);
+		} finally {
+			source.endBatch();
+		}
+	}
+
+	private void scheduleEach(long[] nearest, int room, long deadline) {
+		for (long section : nearest) {
+			if (room <= 0 || System.nanoTime() > deadline)
+				break;
+			Source.Snapshot snapshot = source.snapshot(section);
+			dirty.remove(section);
+			if (snapshot.state() == Source.State.WAITING) {
+				blocked.add(section);
+				continue;
+			}
+			if (snapshot.state() == Source.State.EMPTY) {
+				release(section);
+				continue;
+			}
+			int ticket = ++tickets;
+			scheduled.put(section, ticket);
+			Supplier<SectionMesh> job = snapshot.job();
+			inFlight.incrementAndGet();
+			room--;
+			workers.execute(() -> {
+				SectionMesh mesh;
+				try {
+					mesh = job.get();
+				} catch (RuntimeException | Error e) {
+					LOGGER.error("Meshing a section failed; it is left empty", e);
+					mesh = new SectionMesh(null, null, 0);
+				}
+				finished.add(new Finished(section, ticket, mesh));
+			});
+		}
+	}
+
+	/** Figures for the overlay and for tests. */
+	public Stats stats() {
+		return new Stats(versions.size(), stored.size(), dirty.size() + blocked.size(), inFlight.get(), storedVertices, arena.usedBytes() + blendedArena.usedBytes(),
+			arena.capacityBytes() + blendedArena.capacityBytes(), arena.blockCount() + blendedArena.blockCount(), meshedTotal, meshMillisSmoothed, uploads.bytesLastFrame(), workerCount);
+	}
+
+	/**
+	 * @param known            sections the world has announced
+	 * @param meshed           sections with a mesh on the GPU (empty sections have none)
+	 * @param waiting          sections whose mesh is out of date and not yet being rebuilt
+	 * @param building         meshes being built or waiting to be uploaded
+	 * @param vertices         vertices stored
+	 * @param meshBytes        bytes of mesh stored
+	 * @param arenaBytes       bytes of buffer held for meshes
+	 * @param arenaBlocks      buffers held for meshes
+	 * @param meshesBuilt      meshes built since the engine switched on
+	 * @param meshMillis       how long one mesh takes to build, smoothed
+	 * @param uploadBytes      bytes uploaded in the last frame
+	 * @param workers          meshing threads
+	 */
+	public record Stats(int known, int meshed, int waiting, int building, long vertices, long meshBytes, long arenaBytes, int arenaBlocks,
+		long meshesBuilt, double meshMillis, long uploadBytes, int workers) {}
+
+	/** Whether a section the world announced has a mesh, or was found to have nothing to draw. */
+	public Optional<Boolean> hasMesh(long section) {
+		if (!versions.containsKey(section))
+			return Optional.empty();
+		return Optional.of(stored.containsKey(section));
+	}
+
+	@Override
+	public void close() {
+		workers.shutdownNow();
+		try {
+			workers.awaitTermination(2, TimeUnit.SECONDS);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+		finished.clear();
+		awaitingUpload.clear();
+		stored.clear();
+		blended.clear();
+		arena.close();
+		blendedArena.close();
+		uploads.close();
+	}
+}

@@ -21,11 +21,11 @@ Veil lights are registered only when Veil is loaded and neither Iris nor Colorfu
 
 Lamps on Create contraptions and in Ponder, light strips, festoons and floodlight spots register no Veil light. They emit only vanilla block light, and their colour is in the block state (`LightBlock.COLOR`).
 
-**The requirement "do not replace or bypass, integrate" is met by treating both sources as authoritative and read-only.** WorldRender never computes its own colour, position, radius or brightness for these lights, never registers or frees Veil lights, never assigns Flight Goggles Compat's static hooks (`LightBlockEntity.clientLooks`, `clientCue`), and never mixes into the mod.
+**The requirement "do not replace or bypass, integrate" is met by treating both sources as authoritative and read-only.** Aetheris never computes its own colour, position, radius or brightness for these lights, never registers or frees Veil lights, never assigns Flight Goggles Compat's static hooks (`LightBlockEntity.clientLooks`, `clientCue`), and never mixes into the mod.
 
 ## 2. Why something must change at all
 
-Veil's light pass lights a pixel only where Veil's albedo buffer has non-zero alpha, and that buffer is written only by Veil-rewritten vanilla shaders ([A4]). Once WorldRender draws terrain with its own shaders, terrain is absent from Veil's buffers. Left alone, coloured lamps would light entities and machines but not the ground and walls around them.
+Veil's light pass lights a pixel only where Veil's albedo buffer has non-zero alpha, and that buffer is written only by Veil-rewritten vanilla shaders ([A4]). Once Aetheris draws terrain with its own shaders, terrain is absent from Veil's buffers. Left alone, coloured lamps would light entities and machines but not the ground and walls around them.
 
 ## 3. Design: split by who owns the pixel
 
@@ -33,7 +33,7 @@ No mixin into Veil, no change to Flight Goggles Compat.
 
 | Pixels | Lit by | How |
 |---|---|---|
-| Engine terrain, and any geometry captured into the G-buffer (lane B) | WorldRender | The engine reads Veil's light list and shades those lights in its clustered deferred pass |
+| Engine terrain, and any geometry captured into the G-buffer (lane B) | Aetheris | The engine reads Veil's light list and shades those lights in its clustered deferred pass |
 | Foreign geometry in lane A (entities, block entities, Flywheel parts drawn by their own shaders) | Veil, unchanged | Veil's pass finds them in its albedo buffer as it does today, and adds light at `renderLevel` TAIL. That lands in the foreign layer and is composited by the engine |
 
 The engine never writes Veil's albedo buffer for its own pixels, so Veil's pass discards them and no pixel is lit twice.
@@ -111,7 +111,7 @@ Direct light from Veil lights is injected into the radiance volume after shadowi
 
 These keep working and are relied on, not replaced:
 
-| Patch | Effect under WorldRender |
+| Patch | Effect under Aetheris |
 |---|---|
 | `VeilFlywheelOutputs` / `FlywheelSourceFileMixin`: Flywheel's fragment shader writes Veil's albedo and normal | Flywheel parts in lane A keep receiving Veil light. When the engine's Flywheel backend is active, Flywheel's built-in shaders are not used and the patch is inert |
 | `LevelRendererVeilFlywheelMixin`: unbind after Flywheel draws | Unaffected; additive inject on a call the engine does not touch |

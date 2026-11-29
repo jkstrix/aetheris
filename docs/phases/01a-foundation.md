@@ -6,7 +6,7 @@ Status: built and verified as described under "What was verified". Milestones 1B
 
 | Area | Classes | Notes |
 |---|---|---|
-| Mod entry and settings | `WorldRenderMod`, `integration.WorldRenderConfig` | Client-only mod. Settings: use WorldRender, show overlay, video memory budget, label GPU objects. Settings screen through NeoForge's `ConfigurationScreen`. |
+| Mod entry and settings | `AetherisMod`, `integration.AetherisConfig` | Client-only mod. Settings: use Aetheris, show overlay, video memory budget, label GPU objects. Settings screen through NeoForge's `ConfigurationScreen`. |
 | Mode switch | `core.EngineController`, `EngineMode`, `ActivationBlocker`, `IncompatibleMods` | Decides each frame whether the engine or vanilla renders. F10 toggles it, F9 toggles the overlay (both rebindable). |
 | Host boundary | `core.HostEnvironment`, `integration.McHost` | The engine core knows Minecraft only through this interface. |
 | Device | `gfx.api.*`, `gfx.gl46.*` | API-neutral device interface and its OpenGL 4.6 implementation: buffers (GPU-only, dynamic, persistently mapped), textures, imported textures, framebuffers, programs, compute dispatch, timers, fences, debug groups, video memory query. |
@@ -32,7 +32,7 @@ Status: built and verified as described under "What was verified". Milestones 1B
 |---|---|---|
 | Unit tests | `gradlew test` | 34 tests pass |
 | Mixin applies | Dev client start (`gradlew runClient`); `LevelRenderer` is constructed at start-up and the mixin config has `defaultRequire = 1` | Client started with no mixin error |
-| Engine starts on real hardware | Dev client log | `WorldRender is on: NVIDIA GeForce RTX 5090/PCIe/SSE2 (OpenGL 4.6), 16303 MB budget` |
+| Engine starts on real hardware | Dev client log | `Aetheris is on: NVIDIA GeForce RTX 5090/PCIe/SSE2 (OpenGL 4.6), 16303 MB budget` |
 | Self-checks on real hardware | The line above is logged only after all four pass | Passed: capabilities, compute round trip, mapped upload round trip, shared depth framebuffer complete |
 | No errors after start | Log scanned for errors for several seconds on the title screen | None from the mod |
 
@@ -64,7 +64,7 @@ The overlay now reports the CPU and GPU time of vanilla's world pass. That is th
 - `GfxDevice` has no draw calls, samplers, vertex layouts or pipeline state yet. They are added in 1C with the first pass that needs them, so the interface is not designed ahead of its first real use.
 - Program binary caching (architecture 03, section 6) is not built; there is one tiny program so far.
 - The Fabulous graphics handling (architecture 00, section 3) is not built; nothing conflicts with it until 1C.
-- The self-check compute shader is a string in `SelfChecks`, not a file under `assets/worldrender/shaders`, so it works before resources are loaded.
+- The self-check compute shader is a string in `SelfChecks`, not a file under `assets/aetheris/shaders`, so it works before resources are loaded.
 
 ## Next: milestone 1B
 

@@ -2,7 +2,7 @@
 
 Read-only review of the working tree by reading the code, the shaders and the decompiled Minecraft 1.21.1 / NeoForge 21.1.248 sources. Nothing was run in the game. The unit tests were run once: 83 tests, all pass.
 
-**The source was being edited while this review was written.** Line numbers are those of a copy of the tree taken at 10:47. Files that changed after that (`TerrainRenderer.java`, `WorldRenderClient.java`, `WorldRenderConfig.java`, `WorldRenderVideoScreen.java`, `en_us.json`, `terrain_frame.glsl`) will have moved by tens of lines; each finding also names the method, so it can be found. Far terrain (`terrain/Far*.java`, `compat/dh/`, `shaders/far/`) arrived during the review and was not reviewed, apart from its two new members of the uniform block.
+**The source was being edited while this review was written.** Line numbers are those of a copy of the tree taken at 10:47. Files that changed after that (`TerrainRenderer.java`, `AetherisClient.java`, `AetherisConfig.java`, `AetherisVideoScreen.java`, `en_us.json`, `terrain_frame.glsl`) will have moved by tens of lines; each finding also names the method, so it can be found. Far terrain (`terrain/Far*.java`, `compat/dh/`, `shaders/far/`) arrived during the review and was not reviewed, apart from its two new members of the uniform block.
 
 Confidence is one of: **confirmed** (both sides read and they disagree), **likely** (the code path is confirmed; whether it shows depends on something only a run can tell), **suspicion**.
 
@@ -12,27 +12,27 @@ No finding is ranked Critical. Nothing found crashes the game or corrupts anothe
 
 | # | Rank | Finding | Where | Confidence |
 |---|---|---|---|---|
-| 1 | Major | With Fabulous graphics, everything the engine draws at the translucent stage goes into the window's own framebuffer and is lost: no water, glass, clouds, shafts or entity relighting | `WorldRenderClient.terrainLayer` :131; `Gl46Device.bind` :465 | confirmed |
+| 1 | Major | With Fabulous graphics, everything the engine draws at the translucent stage goes into the window's own framebuffer and is lost: no water, glass, clouds, shafts or entity relighting | `AetherisClient.terrainLayer` :131; `Gl46Device.bind` :465 | confirmed |
 | 2 | Major | A mesh built from older blocks can replace a newer one: a finished mesh's version is recorded and never compared | `TerrainStreamer` :85, :311, :511 | confirmed (the code); likely (the race) |
 | 3 | Major | After a meshing job throws, the next section meshed on that thread gets the failed section's leftover vertices | `McTerrainSource.mesh` :74; `QuadWriter.take` :120 | confirmed |
 | 4 | Major | The hand's relighting pass relights the whole screen when a screen overlay has written depth (F1 under water, or with the head in a block) | `foreign/copy.frag` :24; `TerrainRenderer.relightHand` :1251 | likely |
 | 5 | Major | Every fluid face is stored with the normal (0, 1, 0) and with the game's shade removed, so the sides of water and lava are lit as if they faced up, and vanilla shading is not vanilla's | `McTerrainSource` :115; `UnshadedRegion` :30; `forward.vert` :52 | confirmed |
 | 6 | Major | The entity shadow map is no longer cleared each frame: after a failure, or when the "nothing changed" check matches on a newly made map, a stale or never-written picture is read as shadow | `EntityShadows` :54, :89, :131; `TerrainRenderer.beginEntityShadows` :772 | confirmed (after a failure); likely (new map) |
-| 7 | Major | Four effects do not repeat where time or place is wrapped, and jump: haze drifts and aurora patches every 180 s, the whole cloud field every 114 minutes and at every 4096 blocks, water's wind, lanes and caustics at every 1024 blocks | `volumetric.frag` :37; `sky.glsl` :188; `WorldRenderClient` :211; `clouds.glsl` :27; `water.glsl` :61, :74; `forward.frag` :165 | confirmed (arithmetic) |
+| 7 | Major | Four effects do not repeat where time or place is wrapped, and jump: haze drifts and aurora patches every 180 s, the whole cloud field every 114 minutes and at every 4096 blocks, water's wind, lanes and caustics at every 1024 blocks | `volumetric.frag` :37; `sky.glsl` :188; `AetherisClient` :211; `clouds.glsl` :27; `water.glsl` :61, :74; `forward.frag` :165 | confirmed (arithmetic) |
 | 8 | Major | The clouds pass samples the game's depth texture while that texture is the depth attachment of the framebuffer being drawn into: a feedback loop, undefined in OpenGL | `TerrainRenderer.drawClouds` :1165; `clouds.frag` :11, :24 | confirmed |
 | 9 | Major | The PBR atlas images are built and kept in memory at every resource reload whether or not the engine is on or even allowed to run; 5.3 bytes a pixel of the block atlas, twice | `McPbrAtlases.onStitched` :45; `AtlasImage` :36 | confirmed (the code); likely (running out of memory) |
 | 10 | Minor | Several bindings are set to zero, not put back; restoring a unit that had no 2D texture unbinds its other targets; draws rely on state the device never sets | `Gl46Device` :293, :289, :291, :419, :503, :595 | confirmed (the code); suspicion (that a mod is hurt) |
-| 11 | Minor | Four ways into the engine are outside the controller's guard, so an exception there reaches the game instead of switching to vanilla | `WorldRenderClient` :150, :152, :258, :322 | confirmed (the code); no throwing case found |
+| 11 | Minor | Four ways into the engine are outside the controller's guard, so an exception there reaches the game instead of switching to vanilla | `AetherisClient` :150, :152, :258, :322 | confirmed (the code); no throwing case found |
 | 12 | Minor | If the renderer's constructor throws (a shader that will not compile), the streamer made just before it is never closed: 64 MB of mapped buffer and the programs already built are left, each time the player tries again | `Engine` :49–50; `EngineController.activate` :146 | confirmed |
 | 13 | Minor | Three faults in what the mesher takes from the game: other mods' extra geometry in sections with no blocks is dropped; one sink shared by three layers can stamp the wrong flags; waterlogged light blocks are never light sources | `McTerrainSource` :61, :92, :170 | confirmed |
-| 14 | Minor | A change to the shadow map size arriving between two passes of one frame (the config file reloaded from another thread) leaves the passes binding a closed shadow map | `TerrainRenderer.setShadows` :729; `WorldRenderClient.view` :182 | suspicion |
+| 14 | Minor | A change to the shadow map size arriving between two passes of one frame (the config file reloaded from another thread) leaves the passes binding a closed shadow map | `TerrainRenderer.setShadows` :729; `AetherisClient.view` :182 | suspicion |
 | 15 | Minor | Entity shadows restore "the main target", not what was bound | `EntityShadows` :139 | confirmed (the code); suspicion (that it matters) |
 | 16 | Minor | With a LabPBR pack loaded, "shaded exactly as vanilla" is not: the pack's occlusion and normal map are still applied | `resolve.frag` :112–113; `gbuffer.frag` :135–150 | confirmed |
 | 17 | Minor | The foreign copy's depth layer is never cleared, so the relighting pass takes screen derivatives across stale values at outlines | `TerrainRenderer.relightForeign` :1278; `foreign/light.frag` :40, :48 | confirmed (the code); suspicion (visible) |
 | 18 | Minor | Changing Shadowed Lights does nothing until the lights are next chosen (the camera moves two blocks or a light changes) | `TerrainRenderer.setShadowedLights` :491 | confirmed |
 | 19 | Minor | The video memory budget is counted and shown and never enforced | `MemoryBudget.isOver` :61 (no caller) | confirmed |
 | 20 | Minor | The upload ring can refuse an upload for ever although it is empty, when the upload is larger than half the ring | `RingAllocator.allocate` :42–51 | confirmed (unreachable with real section sizes) |
-| 21 | Minor | Any injection that fails to apply stops the game from starting, engine on or off; the soft check the design describes is not built | `worldrender.mixins.json` :2, :16 | confirmed |
+| 21 | Minor | Any injection that fails to apply stops the game from starting, engine on or off; the soft check the design describes is not built | `aetheris.mixins.json` :2, :16 | confirmed |
 | 22 | Minor | Comments and texts that say what the code no longer does | listed in the section | confirmed |
 | 23 | Minor | The tests would pass with the uniform block, the shader files, or the lifetime of GPU objects wrong | `src/test` | confirmed |
 | 24 | Minor | Three places where a shader normalises or divides by what can be exactly zero | `sky.glsl` :62, :391; `lighting.glsl` :212 | suspicion |
@@ -43,7 +43,7 @@ Counts: Critical 0, Major 9, Minor 15.
 
 ### 1. Fabulous graphics: the translucent stage is drawn into framebuffer 0
 
-`LevelRendererMixin` hooks `renderSectionLayer` at HEAD. In the Fabulous branch of `LevelRenderer.renderLevel` (decompiled lines 1171–1177) the call for the translucent layer is preceded by `translucentTarget.copyDepthFrom(main)`, and `RenderTarget.copyDepthFrom` ends with `GlStateManager._glBindFramebuffer(36160, 0)` (decompiled line 86). The layer's own `setupRenderState()`, which binds the translucent target, is the first statement of `renderSectionLayer`, after the HEAD hook. So when `WorldRenderClient.terrainLayer` (:131) runs for `RenderType.translucent()`, the bound draw framebuffer is 0.
+`LevelRendererMixin` hooks `renderSectionLayer` at HEAD. In the Fabulous branch of `LevelRenderer.renderLevel` (decompiled lines 1171–1177) the call for the translucent layer is preceded by `translucentTarget.copyDepthFrom(main)`, and `RenderTarget.copyDepthFrom` ends with `GlStateManager._glBindFramebuffer(36160, 0)` (decompiled line 86). The layer's own `setupRenderState()`, which binds the translucent target, is the first statement of `renderSectionLayer`, after the HEAD hook. So when `AetherisClient.terrainLayer` (:131) runs for `RenderType.translucent()`, the bound draw framebuffer is 0.
 
 `Gl46Device.preserveState` records that binding, and every draw with a null target binds "the framebuffer bound when the scope began" (`Gl46Device.bind`, :465–468). `TerrainRenderer.drawTranslucent` (:1299) therefore draws the relit entities, the clouds, the light shafts and all blended terrain into the window's back buffer, which the game overwrites when it presents the main target. The game's own sections are hollow, so nothing draws water or glass at all.
 
@@ -90,7 +90,7 @@ Consequences, both read from the shaders:
 
 This is this morning's change (the map is now 2048², kept from frame to frame, and cleared only by `EntityShadows` when it decides to draw again).
 
-- **After a failure.** When an entity cannot be drawn, `EntityShadows` sets `failed` (:131) and from then on returns at once (:54). `TerrainRenderer.beginEntityShadows` still sets `entityMapReady` (:774, just after the "Not cleared here" comment at :772), so the lighting keeps reading the map, which holds the half-drawn picture of the failing frame for the rest of the session. The picture belongs to one position of the map's grid; as the camera moves the map's matrix moves on and the frozen shadows slide over the ground. `WorldRenderClient.shadowsEntity` (:224) does not know about `failed`, so the game's round patches stay removed as well. Before the change the map was cleared every frame, and a failure left no shadows, not wrong ones.
+- **After a failure.** When an entity cannot be drawn, `EntityShadows` sets `failed` (:131) and from then on returns at once (:54). `TerrainRenderer.beginEntityShadows` still sets `entityMapReady` (:774, just after the "Not cleared here" comment at :772), so the lighting keeps reading the map, which holds the half-drawn picture of the failing frame for the rest of the session. The picture belongs to one position of the map's grid; as the camera moves the map's matrix moves on and the frozen shadows slide over the ground. `AetherisClient.shadowsEntity` (:224) does not know about `failed`, so the game's round patches stay removed as well. Before the change the map was cleared every frame, and a failure left no shadows, not wrong ones.
 - **A newly made map.** `drawnPicture` is static (:43) and outlives the engine; `entityMapMade`, which is meant to make a new map's number differ, starts again at 1 in a new `TerrainRenderer`. Switch the engine off and on (F10) with the daylight cycle stopped and nothing within reach moving, and the number matches (:89): the new texture is never cleared or drawn, and its undefined contents are read as shadow until something moves.
 - The number does not include the map's radius; and creatures whose only motion is not among the things hashed (a shulker's lid, a blaze's rods, an armour stand's pose) keep a frozen shadow until something else in reach changes.
 
@@ -114,7 +114,7 @@ The comment at `sky.glsl` :173 ("everything that moves does so a whole number of
 
 Place is wrapped as well, and three patterns are not periodic over the wrap:
 
-- **Clouds, drift.** `cloudDrift` is `(gameTime + partial) · 0.03 % 4096` (`WorldRenderClient` :211): it wraps every 136 533 ticks, 114 minutes. The pattern is `cloudNoise(cell / 7.0)` and `/ 2.6`, `/ 11.0`, `/ 3.7` (`clouds.glsl` :36, :43); 4096 blocks is 256 cells and 256/7 is not whole. The whole cloud field, and its shadows on the ground, change in one frame.
+- **Clouds, drift.** `cloudDrift` is `(gameTime + partial) · 0.03 % 4096` (`AetherisClient` :211): it wraps every 136 533 ticks, 114 minutes. The pattern is `cloudNoise(cell / 7.0)` and `/ 2.6`, `/ 11.0`, `/ 3.7` (`clouds.glsl` :36, :43); 4096 blocks is 256 cells and 256/7 is not whole. The whole cloud field, and its shadows on the ground, change in one frame.
 - **Clouds, camera.** `cloudPlace` (:27) adds `uCameraBlock.xz & 4095`. For a fixed point of the world that is "its position less 4096 times the camera's cell", so there is no seam in space, as the comment has it: when the camera crosses a multiple of 4096 blocks in x or z, every cloud changes at once.
 - **Water and haze, camera.** `waterPlace` and `hazeAt` do the same with 1023. The wave trains repeat exactly over 1024 blocks, as `water.glsl`'s header says. `waterWind` (:61), `waterLanes` (:74) and the haze drifts are noise and do not; the caustics read the ripples at `bottom · 1.7` and `bottom.yx · 1.1` (`forward.frag` :165), where a shift of 1024 is no longer a whole number of waves (96 · 1.7 = 163.2). All of them change in one frame when the camera crosses a multiple of 1024 blocks.
 
@@ -140,7 +140,7 @@ OpenGL 4.6 §9.3.1 makes the fetched values undefined whenever a texture level i
 
 ### 11. Entry points outside the controller's guard
 
-`EngineController.guarded` turns an exception into "the engine is off, for this reason". These calls do not go through it: `renderer.beginEntityShadows` and `EntityShadows.draw` (`WorldRenderClient` :150, :152; the latter's own `try` covers only the loop, not the `endBatch` at :102), `view()` itself (:163, which uploads the PBR atlases), `renderer.drawSky` (:258) and `relightHand` (:322). `beginEntityShadows` throws `IllegalStateException` by design when its framebuffer is incomplete. No case that throws today was found; the point is that the promise in `EngineController`'s header does not cover them.
+`EngineController.guarded` turns an exception into "the engine is off, for this reason". These calls do not go through it: `renderer.beginEntityShadows` and `EntityShadows.draw` (`AetherisClient` :150, :152; the latter's own `try` covers only the loop, not the `endBatch` at :102), `view()` itself (:163, which uploads the PBR atlases), `renderer.drawSky` (:258) and `relightHand` (:322). `beginEntityShadows` throws `IllegalStateException` by design when its framebuffer is incomplete. No case that throws today was found; the point is that the promise in `EngineController`'s header does not cover them.
 
 A related point for whoever runs it: a failure inside `drawTerrain` calls `deactivate`, and so `LevelRenderer.allChanged()`, from inside `renderSectionLayer`, in the middle of the game's frame (`EngineController` :179, `McHost` :73). By reading, the game survives it (the section list is cleared before it is iterated). It has not been tried.
 
@@ -176,7 +176,7 @@ With engine lighting off, `resolve.frag` :113 multiplies by `material.z`, which 
 
 ### 19. The video memory budget
 
-`MemoryBudget.isOver` has no caller. The setting is read once, at activation, to size limits that are only displayed. The tooltip says "how much video memory WorldRender may use".
+`MemoryBudget.isOver` has no caller. The setting is read once, at activation, to size limits that are only displayed. The tooltip says "how much video memory Aetheris may use".
 
 ### 20. Upload ring
 
@@ -190,7 +190,7 @@ All targets were checked against the decompiled sources and match (see below). T
 
 ### 22. Comments and texts that no longer hold
 
-- `en_us.json`, `worldrender.options.relightEntities.tooltip`: "They do not cast shadows yet." They do.
+- `en_us.json`, `aetheris.options.relightEntities.tooltip`: "They do not cast shadows yet." They do.
 - `TerrainRenderer.beginEntityShadows` javadoc: "clears the map". It no longer does.
 - `TerrainVertex` header: decoding "lives in `lib/packing.glsl`". There is no such file; it is in `terrain_frame.glsl` and `terrain_vertex.glsl`.
 - `TerrainRenderer` :225, `resolve.frag` and `forward.frag` on `uHistory`: "as it stood when the last frame's solid world was finished". `keepHistory` runs after the blended pass and its own javadoc says so.
@@ -201,7 +201,7 @@ All targets were checked against the decompiled sources and match (see below). T
 ### 23. Tests
 
 - Nothing compares `TerrainFrame` in GLSL with `writeUniforms`. `LightChoosingTest` reads the bytes back at the same offsets the Java wrote them to.
-- No test loads a real shader file. `GlslPreprocessorTest` uses strings of its own, so a wrong `#include` path or a missing file in `assets/worldrender/shaders` is found only in the game.
+- No test loads a real shader file. `GlslPreprocessorTest` uses strings of its own, so a wrong `#include` path or a missing file in `assets/aetheris/shaders` is found only in the game.
 - `FakeDevice`'s textures and buffers record `closed` but using one afterwards does not fail; its framebuffers, programs, samplers and fences do not record it at all. A leak or a use after close in `TerrainRenderer` (resize, a setting changing) passes.
 - `TerrainTest` has no case of two results for one section (finding 2) or of a job that throws (finding 3).
 - `EngineControllerTest.aFailureWhileRunningSwitchesToVanilla` calls `fail` directly; no test makes a guarded call throw.
@@ -244,7 +244,7 @@ Declared and not always bound: units 6 and 7 (no shadows), 8 (no light has pictu
 
 **Mixins.** Method names, descriptors and call sites of all seven mixins match the decompiled game: `renderLevel`, `renderSectionLayer`, `allChanged`, `setLevel`, `renderSky` (first `skyType()`), the one `renderClouds` call, `renderItemInHand`, the static `renderShadow` call, `createBuffers`, `ViewArea.setDirty`, the three calls in the five-argument `SectionCompiler.compile`, and the three private fields of `TextureAtlas`.
 
-**Settings.** Every key in `WorldRenderConfig` has a control on the screen and is read each frame, or once at activation where its tooltip says so. Every language key the code uses exists.
+**Settings.** Every key in `AetherisConfig` has a control on the screen and is read each frame, or once at activation where its tooltip says so. Every language key the code uses exists.
 
 **GLSL.** No reserved word is used as a name. `discard` in the two passes with several outputs comes before any output is written.
 

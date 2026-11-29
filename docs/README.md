@@ -1,4 +1,4 @@
-# WorldRender documentation
+# Aetheris documentation
 
 ## Source analysis
 
@@ -13,7 +13,7 @@ Read from source before any design was done. Each report cites file, class and m
 | [analysis/05](analysis/05-sable-aeronautics-rendering.md) | Sable 2.0.6 and Create Aeronautics 1.3.2 |
 | [analysis/06](analysis/06-dailies.md) | Dailies (quick scan): frame capture, shared hooks, and ten requirements for staying compatible |
 
-Sodium, Embeddium and Oculus were not analysed. WorldRender does not use them and treats them as incompatible.
+Sodium, Embeddium and Oculus were not analysed. Aetheris does not use them and treats them as incompatible.
 
 ## Architecture
 

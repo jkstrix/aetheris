@@ -265,15 +265,15 @@ sections, which needs a world.
 
 - Capture cost on real chunks, client and server. Instrumentation: `ChunkCapture.stats()` (microseconds a chunk on
   the owner thread and on the worker, runs a chunk before and after reducing, refused, failed);
-  `ClientFarCapture.stats()`; `-Dworldrender.farCaptureLog=true` logs it every 512 chunks.
+  `ClientFarCapture.stats()`; `-Daetheris.farCaptureLog=true` logs it every 512 chunks.
 - **Chunks a second generated at a budget that holds 20 ticks a second: not measured. I have no number and will not
   guess one.** To get it: call `FarGenDev.install()` once from the mod's constructor (wiring below), then run a
-  throwaway world with `-Dworldrender.farGenTest=32 -Dworldrender.farGenLog=true`. Every ten seconds the log has a
+  throwaway world with `-Daetheris.farGenTest=32 -Daetheris.farGenLog=true`. Every ten seconds the log has a
   line `far generation: ... made N loaded + N saved + N generated, ... X a second, tick Y ms` and a capture cost
   line. Read: the rate while "generated" is climbing in a new world (route b), the rate on a second run of the same
   world (route a, everything is saved), the tick average during both, and the size of the world folder before and
   after (the generated chunks are saved). With moddev: add
-  `if (project.hasProperty('farGenTest')) { systemProperty 'worldrender.farGenTest', project.property('farGenTest').toString(); systemProperty 'worldrender.farGenLog', 'true' }`
+  `if (project.hasProperty('farGenTest')) { systemProperty 'aetheris.farGenTest', project.property('farGenTest').toString(); systemProperty 'aetheris.farGenLog', 'true' }`
   to the `clientWorld` run in `build.gradle` (not mine to edit).
 - Sprite-average read time on the render thread (once per resource load).
 - Bytes or runs per tile on real terrain.
@@ -332,14 +332,14 @@ sections, which needs a world.
   change. Not optimised further; the machine was too busy to measure small gains honestly.
 - `FarMaterials` never forgets materials or biomes; they are bounded by the game's registries.
 - `MaterialRules.BUILT_WORDS` is a hand list.
-- `FarGenServer` and `ClientFarCapture` are static singletons, like `WorldRenderClient`.
+- `FarGenServer` and `ClientFarCapture` are static singletons, like `AetherisClient`.
 - The identities scheme (1.2) is a workaround for colours-only palettes.
 
 ## 8. Wiring
 
-Nothing below is done; I did not edit `WorldRenderClient`, the entry classes or the server agent's files.
+Nothing below is done; I did not edit `AetherisClient`, the entry classes or the server agent's files.
 
-**Client (lead), in `WorldRenderClient.install`:**
+**Client (lead), in `AetherisClient.install`:**
 
 ```java
 // sinks: the client's store for this world, or null to capture nothing here (far terrain off, or singleplayer where
@@ -347,7 +347,7 @@ Nothing below is done; I did not edit `WorldRenderClient`, the entry classes or 
 ClientFarCapture.install(level -> /* FarStore of this client world, or null */);
 ```
 
-and in `WorldRenderClient.sectionChanged(int, int, int)`, as its first line (it runs on the main thread, from the
+and in `AetherisClient.sectionChanged(int, int, int)`, as its first line (it runs on the main thread, from the
 existing `ViewAreaMixin`):
 
 ```java
@@ -371,7 +371,7 @@ FarServer.generationDriver(new FarGenerationDriver() {
 	public boolean request(ResourceKey<Level> dimension, int chunkX, int chunkZ) { return FarGenServer.request(dimension, chunkX, chunkZ); }
 	public int pending() { return FarGenServer.pending(); }
 });
-FarGenDev.install();   // optional: does nothing without -Dworldrender.farGenTest
+FarGenDev.install();   // optional: does nothing without -Daetheris.farGenTest
 ```
 
 - `FarGenServer.install` registers `ServerStartedEvent`, `ServerTickEvent.Pre/Post`, `ServerStoppingEvent` itself.
@@ -408,7 +408,7 @@ terrain noise, which is where the rates below come from.
   before the server thread stops looking for more work.
 - `integration/far/FarFrontier` (the lead's): only its two limits raised, 64 to 2,048 pending and 512 to 4,096 chunks
   looked at a tick.
-- The `-Dworldrender.farGenLog=true` line now reads: `... N rough waiting to be made real, made N rough + N loaded +
+- The `-Daetheris.farGenLog=true` line now reads: `... N rough waiting to be made real, made N rough + N loaded +
   N saved + N generated, ... rough X a second, real Y a second, tick Z ms`.
 
 ### 9.2 How the height is found
@@ -485,7 +485,7 @@ them was not measured. Expected limits in the game, not measurements: the server
 hundred chunks a tick; the store must take tiles at that rate; and the rough workers share the machine with the
 game's own world generation once refinement starts.
 
-**To measure:** run the singleplayer world with `-Dworldrender.farGenLog=true` and read, every ten seconds, "rough X a
+**To measure:** run the singleplayer world with `-Daetheris.farGenLog=true` and read, every ten seconds, "rough X a
 second, real Y a second, tick Z ms", and whether "Can't keep up" appears. To see the rough pass alone, set
 `generate` false in `FarGeneration.Settings.defaults()` (there is no config entry for it yet).
 

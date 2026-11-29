@@ -1,6 +1,6 @@
 # Replacing Distant Horizons entirely, including its server part
 
-Research for the project owner, 2026-11-29. Nothing was built or run for this document. It asks what it would take for WorldRender (or a companion mod) to own the whole far-terrain pipeline: collecting level-of-detail data, storing it, generating terrain nobody has visited, and supplying it from a server to clients.
+Research for the project owner, 2026-11-29. Nothing was built or run for this document. It asks what it would take for Aetheris (or a companion mod) to own the whole far-terrain pipeline: collecting level-of-detail data, storing it, generating terrain nobody has visited, and supplying it from a server to clients.
 
 **Short answer.** A full replacement is feasible and legally clean, but it is a second product of about the same size as the renderer work done so far: roughly 20 to 30 weeks of focused work, with one part (generating unvisited terrain off the game's own chunk pipeline) that is fragile by nature and that Distant Horizons itself has never made fully reliable with modded world generation. Most of the player-visible gain comes from the first third of that work. The recommendation is a staged path: keep Distant Horizons as a source now, build the engine's own store and seen-chunk capture next (it is needed anyway), add a server part that serves stored data, and only then decide on generation with measurements in hand. See sections 6 and 7.
 
@@ -166,10 +166,10 @@ DH's server part is the same jar, with the same core running on the server (VD: 
 ### 1.7 Licence
 
 - DH is LGPL-3.0 (W: https://modrinth.com/mod/distanthorizons/version/2.3.0-b-1.21.1 ; file headers at https://gitlab.com/distant-horizons-team/distant-horizons-core/-/raw/main/api/src/main/java/com/seibel/distanthorizons/api/DhApi.java ). The jar ships both the GPL and LGPL texts because LGPL-3 is written as additions to GPL-3 (V: `DHROOT/LICENSE.txt`, `DHROOT/LICENSE.LESSER.txt`).
-- WorldRender is MIT (V: `WR/gradle.properties:17`).
+- Aetheris is MIT (V: `WR/gradle.properties:17`).
 - What follows is a plain reading, not legal advice (I):
-  - **Using DH's API from WorldRender** (the current plan) is what the LGPL is for. No effect on WorldRender's licence.
-  - **Copying or translating DH code** into WorldRender would make those parts a derived work that must stay LGPL. Do not do it. That includes pasting from the decompiled tree used for this research.
+  - **Using DH's API from Aetheris** (the current plan) is what the LGPL is for. No effect on Aetheris's licence.
+  - **Copying or translating DH code** into Aetheris would make those parts a derived work that must stay LGPL. Do not do it. That includes pasting from the decompiled tree used for this research.
   - **Reimplementing ideas** (columns of runs, quad tree of sections, timestamps for sync) is not restricted. Write from this document's descriptions, not from the code, and keep our own format different where that is natural anyway (section 2.1).
   - **Reading DH's database** or **speaking DH's protocol** for interoperability is not copying, provided the reader or codec is written independently.
   - **The Bukkit plugin is GPL-3.0-only**, stricter than DH itself. Nothing from it may be copied into an MIT mod.
@@ -211,7 +211,7 @@ Sizes are rough lines of Java including tests. Difficulty is relative to what th
 | | |
 |---|---|
 | Must do | Turn a loaded chunk into 256 columns of runs and merge them into the level-0 tile; mark the parents stale; rebuild parents in the background (the 2×2 merge of fact 7 is the natural rule and is not DH-specific) |
-| Client hooks | `ChunkEvent.Load` is posted when a chunk arrives from the server (`MC/client/multiplayer/ClientChunkCache.java:127`) and `ChunkEvent.Unload` when it is dropped (`:66`). Capturing on **unload** as well as load matters: it records the chunk as the player last saw it. Block changes on the client have no NeoForge event; the vanilla entry points are `ClientLevel.setBlocksDirty` and `sendBlockUpdated` (`MC/client/multiplayer/ClientLevel.java:657`, `:662`) and the packet handlers `handleBlockUpdate`, `handleChunkBlocksUpdate` (`MC/client/multiplayer/ClientPacketListener.java:702`, `:804`). The engine already tracks dirty sections for its own mesher (`WR/src/main/java/com/comedymonkey/worldrender/terrain/TerrainStreamer.java`, `mixin/ViewAreaMixin`), so capture can ride on that with no new mixin (I) |
+| Client hooks | `ChunkEvent.Load` is posted when a chunk arrives from the server (`MC/client/multiplayer/ClientChunkCache.java:127`) and `ChunkEvent.Unload` when it is dropped (`:66`). Capturing on **unload** as well as load matters: it records the chunk as the player last saw it. Block changes on the client have no NeoForge event; the vanilla entry points are `ClientLevel.setBlocksDirty` and `sendBlockUpdated` (`MC/client/multiplayer/ClientLevel.java:657`, `:662`) and the packet handlers `handleBlockUpdate`, `handleChunkBlocksUpdate` (`MC/client/multiplayer/ClientPacketListener.java:702`, `:804`). The engine already tracks dirty sections for its own mesher (`WR/src/main/java/com/comedymonkey/aetheris/terrain/TerrainStreamer.java`, `mixin/ViewAreaMixin`), so capture can ride on that with no new mixin (I) |
 | Server hooks | `ChunkEvent.Load` for server chunks (`MC/world/level/chunk/status/ChunkStatusTasks.java:215`); `ChunkEvent.Unload` (`MC/server/level/ChunkMap.java:514`); `ChunkDataEvent.Save` on every chunk save (`MC/server/level/ChunkMap.java:764`), which gives DH's save hook (fact 10) **without a mixin**; `ChunkAccess.isUnsaved()` (`MC/world/level/chunk/ChunkAccess.java:273`). Finer-grained: `ServerChunkCache.blockChanged(BlockPos)` (`MC/server/level/ServerChunkCache.java:423`) is where the server learns of every block change it will send to clients; a mixin there gives exact dirty columns |
 | Light | The client has the game's light for loaded chunks; the server has it once a chunk is `FULL`. Unlike DH (fact 15) we can read it rather than bake our own. For generated-and-discarded chunks light must be approximated (sky light from the height map) |
 | Sable | **Must skip plot chunks.** Sable's moving structures live in real chunks at far-away "plot" coordinates and `ChunkEvent.Load` fires for them; the test is `SubLevelContainer.inBounds(chunkX, chunkZ)` (`WR/docs/analysis/05-sable-aeronautics-rendering.md`, summary point 1 and line 130) |
@@ -243,7 +243,7 @@ Recommendation inside this component: **G0, then G1 and G2, then G3; never G4 un
 | | |
 |---|---|
 | Must do | Handshake (versions, world id, limits); tile requests with "only if newer than version N"; tile responses; pushed updates; cancel; errors. Request-driven like DH's (the client knows what it can see and already has), with the server free to refuse |
-| NeoForge hooks | `RegisterPayloadHandlersEvent` (`NF/network/event/RegisterPayloadHandlersEvent.java:31`, mod bus) → `registrar(version)` (`:40`) → `PayloadRegistrar.optional()` (`NF/network/registration/PayloadRegistrar.java:158`), `playToClient` / `playToServer` (`:44`, `:52`), `executesOn(HandlerThread)` (`:129`) to keep decoding off the main thread. Send with `PacketDistributor.sendToServer` / `sendToPlayer` (`NF/network/PacketDistributor.java:38`, `:50`). Detect the other side with `ICommonPacketListener.hasChannel(type)` (`NF/common/extensions/ICommonPacketListener.java:58-65`). **`optional()` is essential**: without it a client with WorldRender cannot join a server without it (W: https://raw.githubusercontent.com/neoforged/NeoForge/1.21.1/src/main/java/net/neoforged/neoforge/network/registration/PayloadRegistrar.java ) |
+| NeoForge hooks | `RegisterPayloadHandlersEvent` (`NF/network/event/RegisterPayloadHandlersEvent.java:31`, mod bus) → `registrar(version)` (`:40`) → `PayloadRegistrar.optional()` (`NF/network/registration/PayloadRegistrar.java:158`), `playToClient` / `playToServer` (`:44`, `:52`), `executesOn(HandlerThread)` (`:129`) to keep decoding off the main thread. Send with `PacketDistributor.sendToServer` / `sendToPlayer` (`NF/network/PacketDistributor.java:38`, `:50`). Detect the other side with `ICommonPacketListener.hasChannel(type)` (`NF/common/extensions/ICommonPacketListener.java:58-65`). **`optional()` is essential**: without it a client with Aetheris cannot join a server without it (W: https://raw.githubusercontent.com/neoforged/NeoForge/1.21.1/src/main/java/net/neoforged/neoforge/network/registration/PayloadRegistrar.java ) |
 | Size limits | Clientbound custom payload 1,048,576 bytes; serverbound 32,767 (`MC/network/protocol/common/ClientboundCustomPayloadPacket.java:36`, `ServerboundCustomPayloadPacket.java:16`; NeoForge docs, W: https://docs.neoforged.net/docs/1.21.1/networking/payload ). Whole-packet caps 2 MiB compressed, 8 MiB uncompressed (`MC/network/CompressionDecoder.java:13-14`). NeoForge has an internal packet splitter (`NF/network/filters/GenericPacketSplitter.java:41`, `:98-123`) but it is internal: **do our own slicing and keep every payload well under 1 MiB**, as DH does (1,048,000-byte slices, 1.6). With a per-store palette (2.1) a tile should be tens of kilobytes, so slicing is the exception |
 | Compression | Compress tiles ourselves once, when stored, and send the stored bytes: no per-send CPU. The connection's own compression then finds little to do |
 | Throttling | Per player: requests in flight, requests per second, bytes per second, maximum distance. Global: bytes per second, generation budget per tick. DH's defaults (1.6) are a sane starting point |
@@ -260,7 +260,7 @@ Size: 800 to 1,200 lines beyond 2.1. Difficulty: medium, mostly the merge rules.
 
 ### 2.6 LOD mesh building and hand-off to the renderer
 
-This already exists in design ([13] §2.5 to §2.9) and partly in code (`WR/src/main/java/com/comedymonkey/worldrender/terrain/FarMesher.java`, `FarTerrain.java`, `FarTerrainSource.java`). A replacement changes nothing here: the new store is one more `FarTerrainSource`. Two gains fall out for free:
+This already exists in design ([13] §2.5 to §2.9) and partly in code (`WR/src/main/java/com/comedymonkey/aetheris/terrain/FarMesher.java`, `FarTerrain.java`, `FarTerrainSource.java`). A replacement changes nothing here: the new store is one more `FarTerrainSource`. Two gains fall out for free:
 
 - The source can answer a coarse tile in **one** read. Through DH's public API a coarse tile costs `4^n` section loads and 16,384 column calls ([13] §2.3), and each call costs 1 to 11 ms with spikes to 460 ms ([13], measured).
 - The source can announce changes and arrivals exactly, so the streamer's re-asking with back-off ([13] §2.5 step 5) is not needed for it.
@@ -313,7 +313,7 @@ On a **server**, the same route A works if DH is installed there: the API has th
 **One jar with a server side is the right shape.** Reasons:
 
 - Singleplayer needs the server code inside the client anyway (the integrated server).
-- NeoForge already supports it. WorldRender's entry point is `@Mod(value = …, dist = Dist.CLIENT)` (`WR/src/main/java/com/comedymonkey/worldrender/WorldRenderMod.java:15`). A second entry point without the `dist` restriction (or a common one) can register the payloads, the server events and the store. The mixin file already lists all its mixins under `"client"` (`WR/src/main/resources/worldrender.mixins.json`), so none load on a dedicated server; server mixins, if any, go in a `"mixins"`/`"server"` list.
+- NeoForge already supports it. Aetheris's entry point is `@Mod(value = …, dist = Dist.CLIENT)` (`WR/src/main/java/com/comedymonkey/aetheris/AetherisMod.java:15`). A second entry point without the `dist` restriction (or a common one) can register the payloads, the server events and the store. The mixin file already lists all its mixins under `"client"` (`WR/src/main/resources/aetheris.mixins.json`), so none load on a dedicated server; server mixins, if any, go in a `"mixins"`/`"server"` list.
 - What must change: the `side = "CLIENT"` entries in `WR/src/main/templates/META-INF/neoforge.mods.toml`, and a hard rule (worth a `LayeringTest` rule) that the far-data packages import nothing from `net.minecraft.client` or the engine's GL code. DH's own generator has exactly this kind of slip: a client-only call on a server path (VD: `DhLitWorldGenRegion_neoforge.java:272`).
 - Whether a dedicated server loads a jar whose other `@Mod` class is client-only without touching it: expected from how the annotation is documented, **not run here** (Q13).
 
@@ -324,7 +324,7 @@ A separate small server jar is the alternative. It is easier to hand to a server
 **Out of scope, with one cheap door left open.**
 
 - A Bukkit plugin is a different codebase against a different API (Bukkit events, no NeoForge payload registration, different chunk access). DH itself did not write one into its mod; a separate GPL plugin exists (1.6).
-- The owner's stack is NeoForge with Create and Create Aeronautics, which do not run on Paper. A WorldRender player on a Paper server is playing a vanilla-content world; the client-only fallback (2.8) serves them.
+- The owner's stack is NeoForge with Create and Create Aeronautics, which do not run on Paper. A Aetheris player on a Paper server is playing a vanilla-content world; the client-only fallback (2.8) serves them.
 - The door: if the wire protocol (2.4) is written down as a short specification and uses only plain bytes over a custom channel (no NeoForge registry ids in payloads; block states by name), anyone, including us later, can write a plugin for it. LoD Server Support (1.8) shows one project can serve several loaders including Paper.
 - Hybrid servers that run NeoForge mods under a Bukkit API are not considered.
 
@@ -356,8 +356,8 @@ No file under `E:\Repos\Flight Goggles Compat\src` or its build files mentions D
 
 | Reader | What it uses | If DH is absent |
 |---|---|---|
-| WorldRender itself | `compat/dh/DhFarTerrain.java`, by reflection; `integration/DevDhProbe.java` | Already optional by design ([13] §2.11) |
-| Shader packs through Iris | DH's render integration | Not relevant: WorldRender does not run Iris or shader packs (project rule) |
+| Aetheris itself | `compat/dh/DhFarTerrain.java`, by reflection; `integration/DevDhProbe.java` | Already optional by design ([13] §2.11) |
+| Shader packs through Iris | DH's render integration | Not relevant: Aetheris does not run Iris or shader packs (project rule) |
 | Other mods in a player's pack that call `DhApi` (LOD entity or block-entity add-ons, map or pregeneration tools that feed DH) | DH's events, overrides, terrain repo | They simply find no DH. A replacement does **not** provide DH's API and should not pretend to. Players who depend on such add-ons keep DH; the staged plan never forces its removal |
 | Server tools (Chunky has DH-specific handling inside DH, 1.4) | n/a | For our generator, the equivalent rule: pause our generation while a pregenerator runs, and capture what it generates through `ChunkEvent.Load` |
 
@@ -449,7 +449,7 @@ What to build first, concretely: the tile store and its file format with a versi
 
 ## 9. What was and was not verified
 
-- Read directly for this document (V): DH's SQL scripts, data point layout, chunk-to-columns builder, down-sampling entry points, blob encoder, id serialisation, save locations, NeoForge event subscriptions, mixin list, the client chunk-update path; every Minecraft and NeoForge hook named in section 2 unless marked otherwise; WorldRender's mod entry point, mixin file, licence and existing far-terrain classes; searches of Flight Goggles Compat and the seven decompiled companion mods for references to DH.
+- Read directly for this document (V): DH's SQL scripts, data point layout, chunk-to-columns builder, down-sampling entry points, blob encoder, id serialisation, save locations, NeoForge event subscriptions, mixin list, the client chunk-update path; every Minecraft and NeoForge hook named in section 2 unless marked otherwise; Aetheris's mod entry point, mixin file, licence and existing far-terrain classes; searches of Flight Goggles Compat and the seven decompiled companion mods for references to DH.
 - Read by delegated readers under the cite-or-say-not-found rule (VD): DH's generation internals (1.4) and network internals (1.6), including the Minecraft methods DH calls. Spot checks against files I opened agreed (the mixin list, the `ChunkEvent.Load` subscription, `shouldProcessChunkUpdate`, the hashed-seed identifier).
 - From the web (W): licences, the server plugin, comparable projects, NeoForge documentation, community reports. The DH wiki pages could not be fetched; DH's defaults come from its Config source on GitLab's main branch, which may differ slightly from 3.3.3.
 - Nothing in this document was run. All effort figures, sizes and disk estimates are estimates.

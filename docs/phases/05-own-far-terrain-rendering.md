@@ -1,4 +1,4 @@
-# Phase 5: WorldRender's own far terrain, the rendering piece
+# Phase 5: Aetheris's own far terrain, the rendering piece
 
 Date: 2026-11-29. Contract: `docs/architecture/14-own-far-terrain.md`. Replaces the first attempt
 (`docs/phases/04-far-terrain-step1.md`), whose files (`terrain/FarTerrain.java`, `FarMesher.java`,
@@ -49,7 +49,7 @@ where they meet (walls of cut ground round the real terrain) is that disagreemen
 ### Levels of detail
 
 - Patches form a quadtree (a level n+1 patch covers four level n patches). Level 0 out to 384 blocks, level 1 to 768,
-  level 2 to the reach (1,536 at the default 96 chunks). `-PdevFarDetail` / `-Dworldrender.farDetail` changes 384.
+  level 2 to the reach (1,536 at the default 96 chunks). `-PdevFarDetail` / `-Daetheris.farDetail` changes 384.
 - No cracks, no skirts: where two levels meet, both are drawn through a band 15% of the distance wide, and the shader
   dissolves one into the other by one number a pixel that both use. Each level is a whole closed surface under the
   other, so there is no edge between them. Camera movement moves the band smoothly; nothing switches at once.
@@ -100,14 +100,14 @@ where they meet (walls of cut ground round the real terrain) is that disagreemen
   (`cloudDepth`), which has entities in it. One full-frame copy.
 - Review finding 7 (jump every 4,096 blocks / 114 minutes): the pattern is now periodic over 4,096 blocks (noise
   steps of 8, 2.56, 10.24 and 256/70 cells, lattice wrapped). **No change is needed to the `cloudDrift` line in
-  `WorldRenderClient`.** The pattern is slightly different from before (7 became 8 cells, and so on).
+  `AetherisClient`.** The pattern is slightly different from before (7 became 8 cells, and so on).
 - A line of sight that meets the layer behind something already drawn is dropped before any walking.
 
 ### Haze and fog
 
 - `sky/volumetric.frag`: with far terrain the veil follows `0.72 * (1 - exp(-distance / (0.45 * reach)))` instead of
   rising evenly to the fog: about 16% at 400 blocks, 23% at 800, 27% at 1,200.
-- `WorldRenderClient.fogDistance`: fog from 62% to 97% of the reach. Far terrain dissolves into the sky behind it
+- `AetherisClient.fogDistance`: fog from 62% to 97% of the reach. Far terrain dissolves into the sky behind it
   from 90% to 100%, so there is no edge against the sky.
 
 ### Threads
@@ -198,8 +198,8 @@ timings after the last changes; memory under a render distance of 32.
 
 ## What the lead must do to connect the real store
 
-1. In `WorldRenderClient.farSource()` return the dimension's `FarStore` (it is a `FarTileSource`). The dev source is
-   used only with `-Dworldrender.devFar=true`.
+1. In `AetherisClient.farSource()` return the dimension's `FarStore` (it is a `FarTileSource`). The dev source is
+   used only with `-Daetheris.devFar=true`.
 2. Keep passing a `world` number to `setFarTerrain` that changes with the world or dimension: the renderer drops
    everything and listens to the new source when the source object or that number changes.
 3. `setFarTerrain(source, on, world, nearChunks, reach, detailBlocks)` has one new argument (384).

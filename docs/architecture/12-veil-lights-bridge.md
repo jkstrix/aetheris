@@ -1,6 +1,6 @@
 # 12 — Veil lights bridge
 
-Researched 2026-11-29. Nothing here has been compiled or run: Veil is not on WorldRender's classpath, and neither Gradle nor the game was started. The proposed source is in [`12-veil-lights-bridge-proposed/VeilLights.java.txt`](12-veil-lights-bridge-proposed/VeilLights.java.txt).
+Researched 2026-11-29. Nothing here has been compiled or run: Veil is not on Aetheris's classpath, and neither Gradle nor the game was started. The proposed source is in [`12-veil-lights-bridge-proposed/VeilLights.java.txt`](12-veil-lights-bridge-proposed/VeilLights.java.txt).
 
 Every claim is marked:
 
@@ -16,12 +16,12 @@ Path prefixes:
 | `VEIL-res/` | `<scratchpad>\analysis\veil\assets\veil\pinwheel\` |
 | `FGC/` | `E:\Repos\Flight Goggles Compat\` |
 | `FGC-src/` | `E:\Repos\Flight Goggles Compat\src\main\java\com\comedymonkey\createaddons\` |
-| `WR/` | `E:\Repos\WorldRender\src\main\java\com\comedymonkey\worldrender\` |
-| `WR-sh/` | `E:\Repos\WorldRender\src\main\resources\assets\worldrender\shaders\` |
+| `WR/` | `E:\Repos\WorldRender\src\main\java\com\comedymonkey\aetheris\` |
+| `WR-sh/` | `E:\Repos\WorldRender\src\main\resources\assets\aetheris\shaders\` |
 
 `<scratchpad>` = `C:\Users\bones\AppData\Local\Temp\claude\963e6a0e2d4af93d\7880360a-1f4d-4c73-9d14-b49d5ed7eeea\scratchpad`
 
-WorldRender's working tree was being edited while this was written (`TerrainRenderer.java` and `lighting.glsl` moved by a few lines between two reads). WorldRender line numbers are as last read; the method names are the stable reference.
+Aetheris's working tree was being edited while this was written (`TerrainRenderer.java` and `lighting.glsl` moved by a few lines between two reads). Aetheris line numbers are as last read; the method names are the stable reference.
 
 ## 1. Summary
 
@@ -241,7 +241,7 @@ One cost: near the camera the same lamp can take two of the shadow places (defau
 | Never registers or frees a Veil light | Yes. Only `getLights` and getters are called. |
 | Never assigns the mod's static hooks, never mixes into it or Veil | Yes. No mixin, no Flight Goggles Compat class is named. |
 | Veil's pass keeps running | Yes. Nothing cancels or reroutes `drawLights`. |
-| Engine off (vanilla) | Nothing is read: `terrainLayer` returns at its first line (`WR/integration/WorldRenderClient.java:128-129`) **[V]**. |
+| Engine off (vanilla) | Nothing is read: `terrainLayer` returns at its first line (`WR/integration/AetherisClient.java:128-129`) **[V]**. |
 | The mod's own switches | `lightColouredLight` off frees the Veil lights, so the list is empty and the engine shows none. **[V]** from `LightGlow.java:168-171`. |
 
 Departures from [07](07-flight-goggles-compat-lighting.md), all because the engine's lighting pass is not the clustered deferred pass that document assumed:
@@ -254,9 +254,9 @@ Departures from [07](07-flight-goggles-compat-lighting.md), all because the engi
 
 The class names Veil types, so the JVM must never load it when Veil is absent.
 
-- It lives in `com.comedymonkey.worldrender.compat.veil`, which `LayeringTest` already counts as integration (`src/test/java/com/comedymonkey/worldrender/LayeringTest.java:26, 40`) **[V]**. No `compat` package exists yet **[V]**.
+- It lives in `com.comedymonkey.aetheris.compat.veil`, which `LayeringTest` already counts as integration (`src/test/java/com/comedymonkey/aetheris/LayeringTest.java:26, 40`) **[V]**. No `compat` package exists yet **[V]**.
 - Its one public method, `push(TerrainRenderer)`, has only engine types in its signature.
-- The only reference to it is one static call inside `if (VEIL ...)` in `WorldRenderClient.terrainLayer`, where `VEIL = ModList.get().isLoaded("veil")`, a static final set when `WorldRenderClient` loads. `ModList.get().isLoaded` is what `McHost.isModLoaded` already uses (`WR/integration/McHost.java:20-22`) **[V]**.
+- The only reference to it is one static call inside `if (VEIL ...)` in `AetherisClient.terrainLayer`, where `VEIL = ModList.get().isLoaded("veil")`, a static final set when `AetherisClient` loads. `ModList.get().isLoaded` is what `McHost.isModLoaded` already uses (`WR/integration/McHost.java:20-22`) **[V]**.
 - No always-loaded class has a field, parameter, lambda or `catch` typed with a Veil class.
 
 That the JVM resolves the class only when the guarded call first runs is **[I]**: it is standard lazy linking and is the same pattern the owner's own mod ships (`ComedyMonkeysCreateAddonsClient.java:151-152` calls `LightGlow.install` behind `colouredLight()`) **[V]**.
@@ -267,7 +267,7 @@ Optional: add `"foundry."` to `GAME_PACKAGES` in `LayeringTest` (`:25`), so Veil
 
 ### 5.8 Where it is called, and cost
 
-In `terrainLayer`, after `renderer.setShadowedLights(...)` (`WorldRenderClient.java:155`), on the opaque pass only, so once a frame. Flight Goggles Compat has already updated its lights by then (it does so in `RenderFrameEvent.Pre`). **[V]** for both orders.
+In `terrainLayer`, after `renderer.setShadowedLights(...)` (`AetherisClient.java:155`), on the opaque pass only, so once a frame. Flight Goggles Compat has already updated its lights by then (it does so in `RenderFrameEvent.Pre`). **[V]** for both orders.
 
 `setExtraLights` forces every light to be chosen again, terrain's included. So the bridge compares what it read with what it last gave and calls only on a change. A still scene costs one list walk a frame. A flickering or warming lamp, or one on a moving ship, changes every frame and re-chooses every frame; that is a sort of at most a few hundred entries.
 
@@ -333,14 +333,14 @@ and inside the existing `dependencies { ... }` block (`:76-91`):
     })
 ```
 
-`compileOnly` keeps Veil out of the jar and out of dev runs, so `runClient` still starts without it and the "Veil absent" path is what the dev environment exercises. To run with it in dev, add `runtimeOnly("maven.modrinth:sable:${sableVersion}")`; that brings all of Sable, and is **[U]** for WorldRender (never tried).
+`compileOnly` keeps Veil out of the jar and out of dev runs, so `runClient` still starts without it and the "Veil absent" path is what the dev environment exercises. To run with it in dev, add `runtimeOnly("maven.modrinth:sable:${sableVersion}")`; that brings all of Sable, and is **[U]** for Aetheris (never tried).
 
 Optional, in `src/main/templates/META-INF/neoforge.mods.toml`: an `optional` dependency on `veil` with `ordering = "AFTER"`. Not needed for this bridge, which touches Veil only while drawing.
 
 ## 8. What could not be verified without Veil on the classpath
 
 1. **That `VeilLights.java.txt` compiles.** In particular the generic call `lights.<PointLightData>getLights(LightTypeRegistry.POINT.get())`. Flight Goggles Compat compiles `addLight` and the `PointLightData` setters against the same jar, but calls neither `getLights` nor `LightTypeRegistry`.
-2. **Compiler warnings.** WorldRender builds with `-Xlint:all` (`build.gradle:18`). Veil's classes carry annotations (`org.jetbrains.annotations`) and implement an ImGui-facing interface; missing-annotation warnings are possible. They are warnings, not errors (no `-Werror`).
+2. **Compiler warnings.** Aetheris builds with `-Xlint:all` (`build.gradle:18`). Veil's classes carry annotations (`org.jetbrains.annotations`) and implement an ImGui-facing interface; missing-annotation warnings are possible. They are warnings, not errors (no `-Werror`).
 3. **That Gradle's `exclusiveContent` and the `jarJar` configuration already in use do not interfere** with the new configuration.
 4. **JOML's `Vector3dc.x()/y()/z()`.** JOML's source was not in the analysis folder; Veil itself calls `this.position.x()` on the same type (`PointLightData.java:121`), and Minecraft ships JOML.
 5. **Everything about how it looks**: `GAIN`, `REACH_SCALE`, whether Veil's pass really skips engine terrain, whether it still lights entities with the engine on.
@@ -354,7 +354,7 @@ Before starting: the changes of 5.2, 5.3 and 7 made, the class moved into `src`,
 |---|---|---|---|
 | 0 | Start the pack **without** Veil and Sable (dev `runClient` does this) | Game starts, no `NoClassDefFoundError` mentioning `foundry/veil` in the log | The guard in 5.7 is wrong: something always-loaded names `VeilLights` outside the `if` |
 | 1 | Start the full pack, enter a world with no lamps | No log line "Veil's lights could not be read" | The API differs from 4.3.2; the line says which class or method |
-| 2 | Place and power the red lamp on a stone floor. Engine on. Start once with `-Dworldrender.veilLights=false` | Floor round the lamp is lit white only, no red at all | If there is red: Veil's pass does reach engine terrain, 5.5 (a) is wrong, and the bridge would double it. Stop and report |
+| 2 | Place and power the red lamp on a stone floor. Engine on. Start once with `-Daetheris.veilLights=false` | Floor round the lamp is lit white only, no red at all | If there is red: Veil's pass does reach engine terrain, 5.5 (a) is wrong, and the bridge would double it. Stop and report |
 | 3 | Same scene, bridge on (no property) | A red pool on the floor and walls round the lamp, about 9 blocks across for a full lamp, over the white light | No red: check the F9 overlay's light count rises by one when the lamp lights |
 | 4 | F10 back and forth at the same spot (vanilla with Veil, then the engine) | The red is about as strong and reaches about as far in both | Too strong or weak: change `GAIN`. Too wide: lower `REACH_SCALE` towards 0.8. Report the values that match |
 | 5 | Stand an armour stand or a mob beside the lamp, engine on | It is tinted red about as much as in vanilla, not twice as much | No red on it: Veil's pass does not reach foreign pixels under the engine; remove `addedLightsFall = false` from `foreign/light.frag`. Much too red: the relight pass is still adding the glow |

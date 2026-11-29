@@ -5,7 +5,7 @@ generation, the server component and rendering have their own.
 
 ## What was built
 
-Everything is in `src/main/java/com/comedymonkey/worldrender/far/store/`, plain Java with no Minecraft, NeoForge or
+Everything is in `src/main/java/com/comedymonkey/aetheris/far/store/`, plain Java with no Minecraft, NeoForge or
 new dependency. The public methods of `FarStore` and `FarTileCodec` are as the contract had them; two were added (see
 "What the lead must wire").
 
@@ -173,7 +173,7 @@ Other figures:
 
 ## Verification
 
-- `./gradlew test --tests "com.comedymonkey.worldrender.far.store.*"`: 41 tests pass, 1 skipped (the measurements).
+- `./gradlew test --tests "com.comedymonkey.aetheris.far.store.*"`: 41 tests pass, 1 skipped (the measurements).
   Run four times over without a failure.
 - The whole `./gradlew test`, run at the end: 275 tests, 3 failed, 2 skipped. The three failures are not in this
   piece: `EngineControllerTest.theReportSaysWhatIsRunningOrWhyNot`,
@@ -253,8 +253,8 @@ threads handing in and asking at once.
   - `request` for a tile whose record turns out damaged answers null, after which `has` is false and the tile can be
     supplied again.
   - `FarTileCodec.decode` rejects kinds other than the three, and more than 65,536 runs or materials.
-- **To run the measurements:** `WORLDRENDER_MEASURE=1 ./gradlew test --tests
-  "com.comedymonkey.worldrender.far.store.FarStoreMeasurements"` from Git Bash; the figures go to
+- **To run the measurements:** `AETHERIS_MEASURE=1 ./gradlew test --tests
+  "com.comedymonkey.aetheris.far.store.FarStoreMeasurements"` from Git Bash; the figures go to
   `build/reports/far-store-measurements.txt`.
 
 ## Changes to the contract I would like

@@ -1,0 +1,155 @@
+package com.comedymonkey.aetheris.integration;
+
+import com.comedymonkey.aetheris.core.EngineSettings;
+
+import net.neoforged.neoforge.common.ModConfigSpec;
+
+/** The player's settings (client config file, and the mod's settings screen). */
+public final class AetherisConfig {
+	public static final ModConfigSpec SPEC;
+
+	public static final ModConfigSpec.BooleanValue ENABLED;
+	public static final ModConfigSpec.BooleanValue SHOW_OVERLAY;
+	public static final ModConfigSpec.IntValue VRAM_BUDGET_MB;
+	public static final ModConfigSpec.BooleanValue GPU_DEBUG;
+	public static final ModConfigSpec.BooleanValue ENGINE_LIGHTING;
+	public static final ModConfigSpec.BooleanValue PARALLAX;
+	public static final ModConfigSpec.BooleanValue PARALLAX_SHADOWS;
+	public static final ModConfigSpec.IntValue PARALLAX_DEPTH;
+	public static final ModConfigSpec.BooleanValue SHADOWS;
+	public static final ModConfigSpec.BooleanValue SKY;
+	public static final ModConfigSpec.BooleanValue CLOUDS;
+	public static final ModConfigSpec.IntValue VOLUMETRIC;
+	public static final ModConfigSpec.IntValue LOOK;
+	public static final ModConfigSpec.BooleanValue TRACED_SHADOWS;
+	public static final ModConfigSpec.IntValue FAR_TERRAIN;
+	public static final ModConfigSpec.BooleanValue ENTITY_SHADOWS;
+	public static final ModConfigSpec.BooleanValue REFLECTIONS;
+	public static final ModConfigSpec.BooleanValue LIGHT_SOURCES;
+	public static final ModConfigSpec.BooleanValue HELD_LIGHTS;
+	public static final ModConfigSpec.BooleanValue WATER_RIPPLES;
+	public static final ModConfigSpec.BooleanValue RELIGHT_ENTITIES;
+	public static final ModConfigSpec.IntValue SHADOW_DISTANCE;
+	public static final ModConfigSpec.IntValue LIGHT_SHADOWS;
+	public static final ModConfigSpec.IntValue SHADOW_RESOLUTION;
+
+	static {
+		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
+		ENABLED = builder
+			.comment("Use Aetheris. Off renders the game exactly as vanilla does.")
+			.translation("aetheris.configuration.enabled")
+			.define("enabled", true);
+		SHOW_OVERLAY = builder
+			.comment("Show engine state, frame timings and memory use in the top-left corner.")
+			.translation("aetheris.configuration.showOverlay")
+			.define("showOverlay", false);
+		VRAM_BUDGET_MB = builder
+			.comment("The amount of video memory, in megabytes, that Aetheris measures its own use against in the overlay and its reports. It is not yet a limit. 0 chooses half of the graphics card's memory.")
+			.translation("aetheris.configuration.vramBudgetMb")
+			.defineInRange("vramBudgetMb", 0, 0, 65536);
+		GPU_DEBUG = builder
+			.comment("Name Aetheris's passes and objects for graphics debuggers. Costs a little time. Applies the next time Aetheris is switched on.")
+			.translation("aetheris.configuration.gpuDebug")
+			.define("gpuDebug", false);
+		ENGINE_LIGHTING = builder
+			.comment("Light solid terrain with Aetheris's sun, materials and relief. Off shades it exactly as vanilla does.")
+			.translation("aetheris.options.engineLighting")
+			.define("engineLighting", true);
+		PARALLAX = builder
+			.comment("Give textures that have a height map real-looking depth. Needs engineLighting.")
+			.translation("aetheris.options.parallax")
+			.define("parallax", true);
+		PARALLAX_SHADOWS = builder
+			.comment("Let a texture's relief shade itself from the sun.")
+			.translation("aetheris.options.parallaxShadows")
+			.define("parallaxShadows", true);
+		PARALLAX_DEPTH = builder
+			.comment("How deep relief looks, as a percentage of the standard quarter of a block.")
+			.translation("aetheris.options.parallaxDepth")
+			.defineInRange("parallaxDepth", 100, 10, 200);
+		RELIGHT_ENTITIES = builder
+			.comment("Relight entities, block entities and whatever other mods draw so they match the terrain: sun, shadows, the same exposure. Needs engineLighting.")
+			.translation("aetheris.options.relightEntities")
+			.define("relightEntities", true);
+		WATER_RIPPLES = builder
+			.comment("Water's surface ripples, which moves its highlights and reflections. Needs engineLighting.")
+			.translation("aetheris.options.waterRipples")
+			.define("waterRipples", true);
+		LIGHT_SOURCES = builder
+			.comment("Light torches, lanterns and other light-giving blocks as lights with a place and a direction. Needs engineLighting.")
+			.translation("aetheris.options.lightSources")
+			.define("lightSources", true);
+		HELD_LIGHTS = builder
+			.comment("A torch or other light in the hand lights what is round you. Seen only: it does not change the game's light levels. Needs lightSources.")
+			.translation("aetheris.options.heldLights")
+			.define("heldLights", true);
+		REFLECTIONS = builder
+			.comment("Smooth and metal surfaces and water mirror what the screen shows of the world. Needs engineLighting.")
+			.translation("aetheris.options.reflections")
+			.define("reflections", true);
+		ENTITY_SHADOWS = builder
+			.comment("Animals, monsters and players cast shadows of their true shapes from the sun and moon. Needs shadows.")
+			.translation("aetheris.options.entityShadows")
+			.define("entityShadows", true);
+		SKY = builder
+			.comment("Aetheris draws the sky: the air's colour worked out from the sun, real sunrises and sunsets, a round sun and moon, a rich night sky with shooting stars, and northern lights on some nights. Off leaves the game's sky. Needs engineLighting.")
+			.translation("aetheris.options.sky")
+			.define("sky", true);
+		TRACED_SHADOWS = builder
+			.comment("The sun's and moon's shadows on solid terrain by hardware ray tracing, in place of the shadow maps: sharp where things touch, and right at any distance within the loaded chunks. Needs a graphics card with ray tracing, and shadows. Off, shadows are exactly as they are without it. First version: leaves cast whole-block shadows and plants cast none.")
+			.translation("aetheris.options.tracedShadows")
+			.define("tracedShadows", false);
+		LOOK = builder
+			.comment("Fantasy colour, as a percentage: warm sunlight and cool shade, haze that turns blue and then lavender with distance, mist in far valleys, richer greens, warmer earth, turquoise shallows, and a glowing horizon. 0 is the neutral picture. Needs engineLighting.")
+			.translation("aetheris.options.look")
+			.defineInRange("look", 100, 0, 100);
+		VOLUMETRIC = builder
+			.comment("Light in the air: shafts of sunlight through trees and under clouds, and a glow of the air towards the sun, as a percentage of the standard strength. 0 switches it off. Needs shadows.")
+			.translation("aetheris.options.volumetric")
+			.defineInRange("volumetric", 100, 0, 200);
+		FAR_TERRAIN = builder
+			.comment("Aetheris draws the ground beyond the game's render distance, out to this many chunks, lit and hazed like the rest of the world, from its own record of the world. 0 switches far terrain off.")
+			.translation("aetheris.options.farTerrain")
+			.defineInRange("farTerrain", 96, 0, 128);
+		CLOUDS = builder
+			.comment("Aetheris draws the clouds: each drift see-through to its own degree, lit by the sun's colour, and shading the ground under it. Off leaves the game's clouds. The game's own Clouds setting still switches clouds off altogether. Needs engineLighting.")
+			.translation("aetheris.options.clouds")
+			.define("clouds", true);
+		SHADOWS = builder
+			.comment("Blocks cast shadows from the sun and moon. Needs engineLighting.")
+			.translation("aetheris.options.shadows")
+			.define("shadows", true);
+		LIGHT_SHADOWS = builder
+			.comment("How many of the nearest light sources cast shadows, 0 to 8. Needs lightSources. With ray tracing on (when built) this limit will not apply.")
+			.translation("aetheris.options.lightShadows")
+			.defineInRange("lightShadows", 4, 0, 8);
+		SHADOW_DISTANCE = builder
+			.comment("How far from the camera shadows reach, in blocks. Farther spreads the shadow map thinner, so shadows are less sharp.")
+			.translation("aetheris.options.shadowDistance")
+			.defineInRange("shadowDistance", 96, 32, 256);
+		SHADOW_RESOLUTION = builder
+			.comment("The shadow map's width and height in texels: 2048, 4096 or 8192. Other values are rounded to the nearest of these.")
+			.translation("aetheris.options.shadowResolution")
+			.defineInRange("shadowResolution", 4096, 2048, 8192);
+		SPEC = builder.build();
+	}
+
+	private AetherisConfig() {}
+
+	/** The settings as they are now; vanilla rendering until the config file has been read. */
+	public static EngineSettings settings() {
+		if (!SPEC.isLoaded())
+			return EngineSettings.OFF;
+		return new EngineSettings(ENABLED.get(), VRAM_BUDGET_MB.get(), GPU_DEBUG.get());
+	}
+
+	/** The shadow map's size: the setting, held to one of the three sizes offered. */
+	public static int shadowResolution() {
+		int asked = SHADOW_RESOLUTION.get();
+		return asked < 3072 ? 2048 : asked < 6144 ? 4096 : 8192;
+	}
+
+	public static boolean showOverlay() {
+		return SPEC.isLoaded() && SHOW_OVERLAY.get();
+	}
+}

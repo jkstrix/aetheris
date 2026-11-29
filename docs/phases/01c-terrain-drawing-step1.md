@@ -1,6 +1,6 @@
 # Phase 1, milestone 1C, step 1: the engine draws the terrain
 
-Status: built, unit tested, and compared against vanilla by screenshot on an RTX 5090. While the engine is on, the world's terrain on screen is drawn by WorldRender from its own meshes, and Minecraft draws none. It is shaded to match vanilla on purpose. Step 2 (the G-buffer and GPU culling) is not started.
+Status: built, unit tested, and compared against vanilla by screenshot on an RTX 5090. While the engine is on, the world's terrain on screen is drawn by Aetheris from its own meshes, and Minecraft draws none. It is shaded to match vanilla on purpose. Step 2 (the G-buffer and GPU culling) is not started.
 
 ## What exists
 
@@ -8,7 +8,7 @@ Status: built, unit tested, and compared against vanilla by screenshot on an RTX
 |---|---|---|
 | Draw calls | `gfx.api.GfxDevice.drawIndexedIndirect`, `VertexLayoutDesc`, `SamplerDesc`, `TextureBinding`, `DrawState` and their `gfx.gl46` implementations | Multi-draw indirect. Every piece of GL state the draw changes is read first and restored after |
 | Terrain renderer | `terrain.TerrainRenderer` | Frustum test per section; one indirect draw call per mesh buffer; opaque nearest first, translucent farthest first |
-| Shaders | `assets/worldrender/shaders/terrain/forward.vert`, `.frag`, `lib/terrain_frame.glsl` | The first engine shaders loaded through the preprocessor from resources |
+| Shaders | `assets/aetheris/shaders/terrain/forward.vert`, `.frag`, `lib/terrain_frame.glsl` | The first engine shaders loaded through the preprocessor from resources |
 | Vanilla terrain off | `mixin.SectionCompilerMixin` | Wraps the three calls in `SectionCompiler.compile` that produce terrain geometry; block entities and the visibility graph are still built |
 | Draw hook | `mixin.LevelRendererMixin` (`renderSectionLayer` HEAD) | Opaque at the game's solid layer, translucent at its translucent layer |
 | Section keys | `scene.SectionKey` | The engine core no longer relies on Minecraft's packing class |

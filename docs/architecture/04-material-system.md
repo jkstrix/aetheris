@@ -45,7 +45,7 @@ Fluids do not come from baked quads. Water and lava get fixed material classes s
 | Blocks | Sprite or block-state lookup in the mesher | Engine terrain |
 | Fluids | Fluid class in the mesher | Engine translucents |
 | Block entities, entities, armour, held and dropped items | Texture-keyed lookup in the patched vanilla shader path: the material id for the bound texture is supplied as a uniform when the render type is set up | B, when captured |
-| Flywheel instances (Create machinery) | Flywheel `Material` texture → material id, in the WorldRender Flywheel backend | B |
+| Flywheel instances (Create machinery) | Flywheel `Material` texture → material id, in the Aetheris Flywheel backend | B |
 | Distant Horizons LODs | Its per-vertex material class (16 values) → 16 fixed material rows | LOD G-buffer |
 | Anything not captured | None; arrives already lit | A |
 
@@ -53,10 +53,10 @@ Entity and item textures are separate textures, not atlas sprites, so their PBR 
 
 ## 4. Resource format
 
-Everything lives under `assets/<namespace>/worldrender/` and is loaded by a client reload listener (`RegisterClientReloadListenersEvent`). Packs layer in normal resource-pack order. Every file carries a `format` number so later versions can migrate older files.
+Everything lives under `assets/<namespace>/aetheris/` and is loaded by a client reload listener (`RegisterClientReloadListenersEvent`). Packs layer in normal resource-pack order. Every file carries a `format` number so later versions can migrate older files.
 
 ```
-assets/<ns>/worldrender/
+assets/<ns>/aetheris/
 ├── materials/<name>.json        material definitions
 ├── bindings/blocks.json         block and block-state → material
 ├── bindings/textures.json       texture path → material (entities, items, armour)
@@ -70,7 +70,7 @@ assets/<ns>/worldrender/
 ```json
 {
   "format": 1,
-  "parent": "worldrender:base/metal",
+  "parent": "aetheris:base/metal",
   "roughness": 0.35,
   "metallic": 1.0,
   "emissive": { "color": "#FFB557", "strength": 4.0, "mask": "texture" },
@@ -97,10 +97,10 @@ Most blocks never get hand-authored materials. `bindings/blocks.json` matches by
 {
   "format": 1,
   "rules": [
-    { "match": "#minecraft:logs",              "material": "worldrender:base/wood" },
-    { "match": "#c:storage_blocks/iron",       "material": "worldrender:base/metal" },
-    { "match": "create:brass_casing",          "material": "worldrender:create/brass" },
-    { "match": "minecraft:farmland[moisture=7]","material": "worldrender:base/soil_wet" }
+    { "match": "#minecraft:logs",              "material": "aetheris:base/wood" },
+    { "match": "#c:storage_blocks/iron",       "material": "aetheris:base/metal" },
+    { "match": "create:brass_casing",          "material": "aetheris:create/brass" },
+    { "match": "minecraft:farmland[moisture=7]","material": "aetheris:base/soil_wet" }
   ]
 }
 ```

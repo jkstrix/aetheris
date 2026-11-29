@@ -1,0 +1,619 @@
+package com.comedymonkey.aetheris.integration;
+
+import org.joml.Matrix4f;
+import org.lwjgl.glfw.GLFW;
+
+import com.comedymonkey.aetheris.core.ActivationBlocker;
+import com.comedymonkey.aetheris.core.Engine;
+import com.comedymonkey.aetheris.core.EngineController;
+import com.comedymonkey.aetheris.diag.FrameSegments;
+import com.comedymonkey.aetheris.integration.material.McPbrAtlases;
+import com.comedymonkey.aetheris.scene.SectionKey;
+import com.comedymonkey.aetheris.terrain.TerrainRenderer;
+import com.comedymonkey.aetheris.terrain.TerrainStreamer;
+import com.mojang.blaze3d.shaders.FogShape;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.InputConstants;
+
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.settings.KeyConflictContext;
+import net.neoforged.neoforge.common.NeoForge;
+
+/**
+ * Where the game's events and the mod's mixins reach the engine. Everything here runs on the render thread, and does
+ * nothing beyond asking the {@link EngineController}, which does nothing while the engine is off.
+ */
+public final class AetherisClient {
+	public static final String MOD_ID = "aetheris";
+
+	private static final KeyMapping TOGGLE_ENGINE = new KeyMapping("key.aetheris.toggle_engine", KeyConflictContext.IN_GAME,
+		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F10, "key.categories.aetheris");
+	private static final KeyMapping NEXT_LAYER = new KeyMapping("key.aetheris.next_layer", KeyConflictContext.IN_GAME,
+		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F8, "key.categories.aetheris");
+	private static final KeyMapping TOGGLE_LIGHTING = new KeyMapping("key.aetheris.toggle_lighting", KeyConflictContext.IN_GAME,
+		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F7, "key.categories.aetheris");
+	private static final KeyMapping TOGGLE_OVERLAY = new KeyMapping("key.aetheris.toggle_overlay", KeyConflictContext.IN_GAME,
+		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F9, "key.categories.aetheris");
+
+	private static EngineController controller;
+	/** How far the eye has closed against glare, eased from frame to frame (TerrainRenderer.setGlareAdapt). */
+	private static float glareAdapt = 1;
+	/** Where each frame's time goes, measured whoever is rendering. */
+	private static final FrameSegments SEGMENTS = new FrameSegments();
+
+	public static FrameSegments segments() {
+		return SEGMENTS;
+	}
+
+	private AetherisClient() {}
+
+	/** Called once, as the mod is constructed. */
+	public static void install(IEventBus modBus) {
+		controller = new EngineController(new McHost(), AetherisConfig::settings);
+		modBus.addListener((RegisterKeyMappingsEvent event) -> {
+			event.register(TOGGLE_ENGINE);
+			event.register(TOGGLE_OVERLAY);
+			event.register(NEXT_LAYER);
+			event.register(TOGGLE_LIGHTING);
+		});
+		modBus.addListener(McPbrAtlases::onStitched);
+		// Far terrain, the client's end. The link is the renderer's one source of tiles whatever kind of world this is:
+		// in singleplayer it reads the store of the client's own server; on a server with the mod it asks that server and
+		// keeps what arrives; on a server without it, it keeps what this client captures from the chunks it is sent.
+		farLink = com.comedymonkey.aetheris.integration.far.net.client.FarClientNet.install();
+		// (when the world, the dimension or the kind of world changes, every tile the renderer holds is of the wrong place)
+		farLink.onSwitched(() -> farSwitches++);
+		// The client captures chunks itself only where no server does it for it. (It is installed even so: it also keeps
+		// the texture colours that the client's own server gives its tiles.)
+		com.comedymonkey.aetheris.integration.far.capture.client.ClientFarCapture.install(
+			level -> farLink.mode() == com.comedymonkey.aetheris.integration.far.net.FarClientLink.Mode.LOCAL ? farLink.sink() : null);
+		com.comedymonkey.aetheris.integration.far.FarWiring.materials(com.comedymonkey.aetheris.integration.far.capture.client.ClientFarCapture::materials);
+		modBus.addListener((RegisterGuiLayersEvent event) ->
+			event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(MOD_ID, "overlay"), new DebugOverlay(controller)));
+		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre event) -> {
+			SEGMENTS.mark(FrameSegments.FRAME_START, System.nanoTime());
+			TerrainStreamer terrain = terrain();
+			if (terrain != null) {
+				Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+				terrain.setCamera(camera.x, camera.y, camera.z);
+			}
+			controller.frameStart(System.nanoTime());
+			fancyNotFabulous();
+		});
+		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Post event) -> {
+			SEGMENTS.mark(FrameSegments.FRAME_END, System.nanoTime());
+			controller.frameEnd();
+			DevScreenshots.afterFrame(controller);
+		});
+		NeoForge.EVENT_BUS.addListener(AetherisClient::keys);
+		NeoForge.EVENT_BUS.addListener(AetherisClient::fogColour);
+		NeoForge.EVENT_BUS.addListener(AetherisClient::fogDistance);
+		NeoForge.EVENT_BUS.addListener(AetherisVideoScreen::onOpening);
+		NeoForge.EVENT_BUS.addListener(AetherisClient::chunkLoaded);
+		NeoForge.EVENT_BUS.addListener(AetherisClient::chunkUnloaded);
+	}
+
+	/** The engine's controller; null only before the mod is constructed. */
+	public static EngineController controller() {
+		return controller;
+	}
+
+	/** From the mixin: the game starts drawing the world. */
+	public static void levelStart() {
+		SEGMENTS.mark(FrameSegments.WORLD_START, System.nanoTime());
+		if (controller != null && controller.isActive())
+			controller.levelStart();
+	}
+
+	/** From the mixin: the game has drawn the world. */
+	public static void levelEnd() {
+		SEGMENTS.mark(FrameSegments.WORLD_END, System.nanoTime());
+		if (controller != null && controller.isActive())
+			controller.levelEnd();
+	}
+
+	/** From the mixin, on the game's chunk-building threads too: whether the engine draws terrain, so the game must not. */
+	public static boolean drawsTerrain() {
+		return controller != null && controller.drawsTerrain();
+	}
+
+	/**
+	 * From the mixin: the game is about to draw one of its terrain layers. The engine draws its own terrain at the two
+	 * points that matter: everything opaque where the game draws its solid layer, and everything blended where the game
+	 * draws its translucent layer.
+	 */
+	public static void terrainLayer(RenderType layer, double cameraX, double cameraY, double cameraZ, Matrix4f modelView, Matrix4f projection) {
+		if (controller == null || !controller.isActive())
+			return;
+		TerrainRenderer.Pass pass;
+		if (layer == RenderType.solid())
+			pass = TerrainRenderer.Pass.OPAQUE;
+		else if (layer == RenderType.translucent())
+			pass = TerrainRenderer.Pass.TRANSLUCENT;
+		else
+			return;
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.level == null)
+			return;
+		TerrainRenderer renderer = controller.engine().terrainRenderer();
+		TerrainRenderer.View view;
+		// what is done here is the engine's work as much as the drawing is: a failure switches the engine off, with its
+		// reason, and does not go up into the game's frame
+		try {
+			view = view(mc, renderer, cameraX, cameraY, cameraZ, modelView, projection);
+			float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
+			// entities' shadows: the game draws them into the engine's map before the engine's own passes begin
+			if (pass == TerrainRenderer.Pass.OPAQUE) {
+				renderer.setEntityShadows(AetherisConfig.ENTITY_SHADOWS.get() && !EntityShadows.failed());
+				TerrainRenderer.EntityShadowTarget target = renderer.beginEntityShadows(view);
+				if (target != null)
+					EntityShadows.draw(mc, renderer, target, target.reach(), partial, cameraX, cameraY, cameraZ);
+			}
+		} catch (RuntimeException | Error e) {
+			controller.fail("preparing the terrain pass", e);
+			return;
+		}
+		controller.drawTerrain(pass, view);
+	}
+
+	/** How far the game's own light from the sky is from its night level (0) to its day level (1); 0 where there is no sky. */
+	private static float daylight(Minecraft mc, float partial) {
+		return mc.level.dimensionType().hasSkyLight() ? Math.min(1, Math.max(0, (mc.level.getSkyDarken(partial) - 0.2f) / 0.8f)) : 0;
+	}
+
+	/** Gives the renderer the player's settings and says what the game is drawing this frame, from where. */
+	private static TerrainRenderer.View view(Minecraft mc, TerrainRenderer renderer, double cameraX, double cameraY, double cameraZ, Matrix4f modelView,
+		Matrix4f projection) {
+		// asking for the light layer makes the game publish its lightmap texture, as its own terrain layers do
+		mc.gameRenderer.lightTexture().turnOnLightLayer();
+		float[] fog = RenderSystem.getShaderFogColor();
+		RenderTarget main = mc.getMainRenderTarget();
+		float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
+		// The sky's light and colours are the same for every pass of a frame (the sky, the solid pass, the blended pass),
+		// and the game's own sky colour alone reads the biomes at a couple of hundred points: worked out once a frame.
+		long frame = controller.engine().frames();
+		boolean fresh = frame != skyFrame || mc.level != skyLevel;
+		if (fresh) {
+			skyFrame = frame;
+			skyLevel = mc.level;
+			skyLightNow = SkyLight.of(mc.level, partial);
+			// in an eclipse of the sun the sunlight goes as the sun is covered
+			skyEclipse = SkyLight.eclipse(mc.level);
+			float left = 1 - 0.95f * SkyLight.sunCovered(skyEclipse);
+			skyLightNow[3] *= left;
+			skyLightNow[4] *= left;
+			skyLightNow[5] *= left;
+			skyColour = mc.level.getSkyColor(mc.gameRenderer.getMainCamera().getPosition(), partial);
+			skySun = SkyLight.sun(mc.level, partial);
+			skyDaylight = daylight(mc, partial);
+		}
+		float[] light = skyLightNow, sun = skySun;
+		float eclipse = skyEclipse, daylight = skyDaylight;
+		Vec3 sky = skyColour;
+		// The player's settings are given to the renderer once a frame, before its first pass. Given again before each
+		// pass, a setting that changed between two passes of one frame (the config file is reloaded on another thread)
+		// could close a shadow map that the later pass still meant to read.
+		if (fresh)
+			settings(mc, renderer, sun, true);
+		return new TerrainRenderer.View(new Matrix4f(projection).mul(modelView), cameraX, cameraY, cameraZ,
+			main.width, main.height, main.getDepthTextureId(), main.getColorTextureId(), mc.getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId(), RenderSystem.getShaderTexture(2),
+			fog[0], fog[1], fog[2], fog[3], RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd(),
+			RenderSystem.getShaderFogShape() == FogShape.CYLINDER, mc.level.effects().constantAmbientLight(), light[0], light[1], light[2],
+			light[3], light[4], light[5], (mc.level.getGameTime() % 3600 + partial) / 20f, (float) sky.x, (float) sky.y, (float) sky.z,
+			daylight, projection.m22(), projection.m32(), sun[0], sun[1], sun[2], mc.level.getStarBrightness(partial), mc.level.getMoonPhase(),
+			SkyLight.aurora(mc.level, partial, daylight), cloudsWanted(mc) ? mc.level.effects().getCloudHeight() - (float) cameraY : Float.NaN,
+			(float) ((mc.level.getGameTime() + (double) partial) * 0.03 % 4096), 0.49f + 0.36f * mc.level.getRainLevel(partial), eclipse);
+	}
+
+	private static com.comedymonkey.aetheris.far.FarTileSource farSource;
+	private static com.comedymonkey.aetheris.integration.far.net.FarClientLink farLink;
+	/** Counts the times the link has changed what it reads from; part of the number that tells the renderer one world from another. */
+	private static volatile int farSwitches;
+	/** How far from the camera far terrain's columns are one block wide ({@code -Daetheris.farDetail}, for trying other distances). */
+	private static final int FAR_DETAIL = Integer.getInteger("aetheris.farDetail", 384);
+
+	private static volatile float farLimit;
+
+	/**
+	 * From the mixin: how far the game's view must reach, in blocks, for the engine's far terrain to fit inside it; 0
+	 * when the engine is not drawing far terrain.
+	 */
+	public static float farLimit() {
+		return controller != null && controller.drawsTerrain() && Minecraft.getInstance().level != null ? farLimit : 0;
+	}
+
+	/** Where far terrain's data comes from: the client's link to the world's far terrain (see where it is installed). */
+	private static com.comedymonkey.aetheris.far.FarTileSource farSource() {
+		// a made-up world to develop far terrain against, only when asked for (-Daetheris.devFar=true)
+		if (farSource == null && com.comedymonkey.aetheris.far.render.DevFarSource.ENABLED)
+			farSource = new com.comedymonkey.aetheris.far.render.DevFarSource();
+		return farSource != null ? farSource : farLink;
+	}
+
+	/**
+	 * While the engine draws far terrain the game's fog stands back to where far terrain ends; left where it is, at the
+	 * render distance, it would hide all of it. Only the ordinary fog of distance in the open air is moved: fog in water
+	 * or lava, or from blindness or darkness, ends much nearer and is left alone.
+	 */
+	private static void fogDistance(net.neoforged.neoforge.client.event.ViewportEvent.RenderFog event) {
+		Minecraft mc = Minecraft.getInstance();
+		Engine engine = controller == null ? null : controller.engine();
+		// Under water the game's fog is put out of sight altogether while the engine lights the world: the water's own
+		// colouring of what is seen through it is the engine's (shaders/lib/look.glsl, lookWater), on the terrain and on
+		// the creatures alike. Left in, the game's fog painted every squid and fish one flat blue in water that was no
+		// longer that blue (the owner: "we should really get rid of the blue on the things, it looks dumb").
+		if (engine != null && controller.drawsTerrain() && mc.level != null && AetherisConfig.ENGINE_LIGHTING.get()
+			&& event.getType() == net.minecraft.world.level.material.FogType.WATER) {
+			event.setNearPlaneDistance(4096);
+			event.setFarPlaneDistance(8192);
+			event.setCanceled(true);
+			return;
+		}
+		if (engine == null || !controller.drawsTerrain() || mc.level == null || !engine.terrainRenderer().drawsFarTerrain()
+			|| event.getMode() != net.minecraft.client.renderer.FogRenderer.FogMode.FOG_TERRAIN
+			|| event.getType() != net.minecraft.world.level.material.FogType.NONE
+			|| event.getFarPlaneDistance() < mc.options.getEffectiveRenderDistance() * 16 * 0.9f)
+			return;
+		float reach = engine.terrainRenderer().farReachBlocks();
+		// the air's haze gathers gently over the whole distance (the engine's own, sky/volumetric.frag); the fog that takes
+		// the end of the world into the sky's colour keeps to the last third of it, and is complete just before far terrain
+		// thins out against the sky (far/terrain.frag)
+		event.setNearPlaneDistance(reach * 0.62f);
+		event.setFarPlaneDistance(reach * 0.97f);
+		event.setCanceled(true);
+	}
+
+	private static long skyFrame = -1, glareAt;
+	private static net.minecraft.client.multiplayer.ClientLevel skyLevel;
+	private static float[] skyLightNow, skySun;
+	private static float skyEclipse, skyDaylight;
+	private static Vec3 skyColour;
+
+	private static boolean tookFabulous;
+
+	/**
+	 * The game's Fabulous graphics draws see-through things into targets of their own and puts the picture together
+	 * afterwards; the engine draws them itself, into the game's main target, and the two cannot both be done. So while
+	 * the engine draws, Fabulous is set down to Fancy and the player is told; when the engine stops, the player's choice
+	 * is put back, unless they have chosen something else in the meantime. (docs/architecture/00, section 3.)
+	 */
+	private static void fancyNotFabulous() {
+		Minecraft mc = Minecraft.getInstance();
+		net.minecraft.client.OptionInstance<net.minecraft.client.GraphicsStatus> graphics = mc.options.graphicsMode();
+		boolean drawing = controller != null && controller.drawsTerrain();
+		if (drawing && graphics.get() == net.minecraft.client.GraphicsStatus.FABULOUS) {
+			tookFabulous = true;
+			graphics.set(net.minecraft.client.GraphicsStatus.FANCY);
+			mc.levelRenderer.allChanged();
+			org.slf4j.LoggerFactory.getLogger("Aetheris").info("Fabulous graphics is set to Fancy while Aetheris draws");
+			net.minecraft.client.gui.components.toasts.SystemToast.addOrUpdate(mc.getToasts(),
+				net.minecraft.client.gui.components.toasts.SystemToast.SystemToastId.PERIODIC_NOTIFICATION,
+				net.minecraft.network.chat.Component.translatable("aetheris.toast.title"), net.minecraft.network.chat.Component.translatable("aetheris.toast.fancy"));
+		} else if (!drawing && tookFabulous) {
+			tookFabulous = false;
+			if (graphics.get() == net.minecraft.client.GraphicsStatus.FANCY) {
+				graphics.set(net.minecraft.client.GraphicsStatus.FABULOUS);
+				if (mc.level != null)
+					mc.levelRenderer.allChanged();
+			}
+		}
+	}
+
+	/** Gives the renderer the player's settings; see where it is called. */
+	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("Aetheris");
+	private static boolean tracedShadowsFailed;
+	private static int tracedShadowsFrames;
+
+	private static void settings(Minecraft mc, TerrainRenderer renderer, float[] sun, boolean fresh) {
+		// the stages are timed only while their figures are shown or being written down
+		renderer.timings().setWanted(AetherisConfig.showOverlay() || Boolean.getBoolean("aetheris.devScreenshots"));
+		renderer.setPbrAtlases(McPbrAtlases.latest());
+		renderer.setEngineLighting(AetherisConfig.ENGINE_LIGHTING.get());
+		renderer.setShadows(AetherisConfig.SHADOWS.get(), AetherisConfig.SHADOW_DISTANCE.get(), AetherisConfig.shadowResolution());
+		renderer.setRelightForeign(AetherisConfig.RELIGHT_ENTITIES.get());
+		renderer.setWaterRipples(AetherisConfig.WATER_RIPPLES.get() ? 1 : 0);
+		renderer.setReflections(AetherisConfig.REFLECTIONS.get());
+		renderer.setClouds(AetherisConfig.CLOUDS.get());
+		// far terrain: out to what the player asks for, and only under a sky
+		int near = mc.options.getEffectiveRenderDistance();
+		int reach = AetherisConfig.FAR_TERRAIN.get();
+		boolean far = reach > near && mc.level.dimensionType().hasSkyLight() && farSource() != null;
+		farLimit = far ? reach * 16 + 64 : 0;
+		// in singleplayer, the ground out to there that nobody has visited is asked for (a server with players over a
+		// network does that from their requests)
+		com.comedymonkey.aetheris.integration.far.FarFrontier.reach(far ? reach : 0);
+		renderer.setFarTerrain(farSource(), far, System.identityHashCode(mc.level) * 31 + farSwitches, near, reach, FAR_DETAIL);
+		// The eye closes against glare: looking towards the sun the whole picture is made less bright, over about a second,
+		// and opens again looking away. Only by day, and only while the engine draws the sky.
+		org.joml.Vector3f look = mc.gameRenderer.getMainCamera().getLookVector();
+		float[] sunWay = sun;
+		float facing = Math.max(0, look.x * sunWay[0] + look.y * sunWay[1] + look.z * sunWay[2]);
+		float wanted = AetherisConfig.SKY.get() && sunWay[1] > -0.05f ? 1 - 0.30f * facing * facing * facing * facing * facing * facing : 1;
+		// (once a frame, and by the clock: it used to move on with every pass, three times a frame, and so faster the
+		// higher the frame rate; the rate here is what it was at about 300 frames a second)
+		if (fresh) {
+			long now = System.nanoTime();
+			float seconds = Math.min((now - glareAt) / 1.0e9f, 0.25f);
+			glareAt = now;
+			glareAdapt += (wanted - glareAdapt) * (1 - (float) Math.exp(-seconds * 36.0));
+		}
+		renderer.setGlareAdapt(glareAdapt);
+		renderer.setVolumetric(AetherisConfig.VOLUMETRIC.get() / 100f);
+		renderer.setLook(AetherisConfig.LOOK.get() / 100f);
+		// traced shadows: made when switched on, closed when switched off (the renderer closes what it is given)
+		boolean traced = (AetherisConfig.TRACED_SHADOWS.get() || Boolean.getBoolean("aetheris.devTraced")) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
+		if (!traced) {
+			renderer.setSunTracer(null);
+			tracedShadowsFailed = false;
+		} else if (renderer.sunTracer() == null && !tracedShadowsFailed) {
+			try {
+				renderer.setSunTracer(com.comedymonkey.aetheris.gfx.vk.TracedSun.create(controller.engine().device()));
+				LOGGER.info("Traced shadows are on");
+			} catch (RuntimeException | LinkageError e) {
+				tracedShadowsFailed = true;
+				LOGGER.warn("Traced shadows could not start; the shadow maps are used. {}", e.toString());
+			}
+		} else if (fresh && Boolean.getBoolean("aetheris.devScreenshots") && renderer.sunTracer() != null && ++tracedShadowsFrames % 600 == 0) {
+			LOGGER.info("{}", renderer.sunTracer().stats());
+		}
+		// under water: how deep the camera is, found by going up through the water from it, and what lies on the water
+		net.minecraft.client.Camera eye = mc.gameRenderer.getMainCamera();
+		boolean submerged = eye.getFluidInCamera() == net.minecraft.world.level.material.FogType.WATER;
+		float depth = 0;
+		boolean covered = false;
+		if (submerged) {
+			net.minecraft.core.BlockPos.MutableBlockPos at = eye.getBlockPosition().mutable();
+			int top = at.getY();
+			while (top - eye.getBlockPosition().getY() < 64 && mc.level.getFluidState(at.setY(top + 1)).is(net.minecraft.tags.FluidTags.WATER))
+				top++;
+			covered = !mc.level.getBlockState(at.setY(top + 1)).isAir();
+			depth = top + 8f / 9f - (float) eye.getPosition().y;
+		}
+		renderer.setUnderwater(submerged, depth, covered);
+		renderer.setLightSources(AetherisConfig.LIGHT_SOURCES.get());
+		renderer.setShadowedLights(AetherisConfig.LIGHT_SHADOWS.get());
+		float[] held = AetherisConfig.HELD_LIGHTS.get() ? heldLight(mc) : null;
+		if (held == null)
+			renderer.setHeldLight(0, 1, 1, 1);
+		else
+			renderer.setHeldLight(held[0], held[1], held[2], held[3]);
+		renderer.setRelief(AetherisConfig.PARALLAX.get() ? AetherisConfig.PARALLAX_DEPTH.get() / 100f : 0, AetherisConfig.PARALLAX_SHADOWS.get());
+	}
+
+	/** Whether clouds are wanted at all here: the dimension has them, and the player has not switched clouds off in the game. */
+	private static boolean cloudsWanted(Minecraft mc) {
+		return !Float.isNaN(mc.level.effects().getCloudHeight()) && mc.options.getCloudsType() != net.minecraft.client.CloudStatus.OFF;
+	}
+
+	/**
+	 * From the mixin: whether the engine gives this entity a shadow of its true shape, so the game's round patch under it
+	 * is not wanted. It does where the sun or moon can reach the entity: under a fairly open sky, in a dimension that has
+	 * one, while the engine's entity shadows are on.
+	 */
+	public static boolean shadowsEntity(net.minecraft.world.entity.Entity entity) {
+		Minecraft mc = Minecraft.getInstance();
+		return controller != null && controller.drawsTerrain() && mc.level != null && AetherisConfig.ENTITY_SHADOWS.get() && !EntityShadows.failed()
+			&& AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get() && mc.level.dimensionType().hasSkyLight()
+			&& mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, entity.blockPosition()) >= 10;
+	}
+
+	/**
+	 * From the mixin: whether the engine is drawing the clouds, so the game must not draw its own. The game's are drawn
+	 * whenever the engine's are not, for whatever reason.
+	 */
+	public static boolean drawsClouds() {
+		Minecraft mc = Minecraft.getInstance();
+		return controller != null && controller.drawsTerrain() && mc.level != null && AetherisConfig.CLOUDS.get() && AetherisConfig.ENGINE_LIGHTING.get()
+			&& cloudsWanted(mc);
+	}
+
+	/**
+	 * From the mixin: the game is about to draw its sky (the ordinary overworld kind, with nothing blocking it). The
+	 * engine draws its own in its place.
+	 *
+	 * @return true when the engine has drawn the sky and the game must not
+	 */
+	public static boolean sky(Matrix4f modelView, Matrix4f projection) {
+		Minecraft mc = Minecraft.getInstance();
+		if (controller == null || !controller.drawsTerrain() || mc.level == null)
+			return false;
+		TerrainRenderer renderer = controller.engine().terrainRenderer();
+		if (!AetherisConfig.SKY.get() || !AetherisConfig.ENGINE_LIGHTING.get()
+			|| mc.level.effects().skyType() != net.minecraft.client.renderer.DimensionSpecialEffects.SkyType.NORMAL) {
+			renderer.skyNotDrawn();
+			return false;
+		}
+		Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
+		try {
+			renderer.drawSky(view(mc, renderer, camera.x, camera.y, camera.z, modelView, projection));
+		} catch (RuntimeException | Error e) {
+			controller.fail("drawing the sky", e);
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * The fog colour the game is about to use. While the engine draws the sky, fog is the colour of that sky's horizon in
+	 * the direction looked in, so that terrain, and what the game and other mods draw with the game's fog, fade into the
+	 * sky that is actually there. Left alone under water, in lava and the like, where the game's colour is the fluid's.
+	 */
+	private static void fogColour(net.neoforged.neoforge.client.event.ViewportEvent.ComputeFogColor event) {
+		Minecraft mc = Minecraft.getInstance();
+		if (controller == null || !controller.drawsTerrain() || mc.level == null || !AetherisConfig.SKY.get() || !AetherisConfig.ENGINE_LIGHTING.get()
+			|| mc.level.effects().skyType() != net.minecraft.client.renderer.DimensionSpecialEffects.SkyType.NORMAL
+			|| event.getCamera().getFluidInCamera() != net.minecraft.world.level.material.FogType.NONE)
+			return;
+		float partial = (float) event.getPartialTick();
+		float[] sun = SkyLight.sun(mc.level, partial);
+		org.joml.Vector3f look = event.getCamera().getLookVector();
+		float[] colour = com.comedymonkey.aetheris.core.SkyModel.horizon(sun[0], sun[1], sun[2], look.x, look.z, TerrainRenderer.exposure(daylight(mc, partial)));
+		event.setRed(colour[0]);
+		event.setGreen(colour[1]);
+		event.setBlue(colour[2]);
+	}
+
+	/** The engine's terrain streamer, or null while the engine is off. */
+	private static TerrainStreamer terrain() {
+		Engine engine = controller == null ? null : controller.engine();
+		return engine == null ? null : engine.terrain();
+	}
+
+	private static void chunkLoaded(ChunkEvent.Load event) {
+		TerrainStreamer terrain = terrain();
+		if (terrain != null && event.getLevel().isClientSide())
+			announce(terrain, event.getChunk().getPos().x, event.getChunk().getPos().z, event.getChunk().getMinSection(), event.getChunk().getMaxSection());
+	}
+
+	private static void chunkUnloaded(ChunkEvent.Unload event) {
+		TerrainStreamer terrain = terrain();
+		if (terrain == null || !event.getLevel().isClientSide())
+			return;
+		ChunkPos pos = event.getChunk().getPos();
+		for (int y = event.getChunk().getMinSection(); y < event.getChunk().getMaxSection(); y++)
+			terrain.remove(SectionKey.pack(pos.x, y, pos.z));
+	}
+
+	private static void announce(TerrainStreamer terrain, int chunkX, int chunkZ, int minSection, int maxSection) {
+		for (int y = minSection; y < maxSection; y++)
+			terrain.markDirty(SectionKey.pack(chunkX, y, chunkZ));
+	}
+
+	/** From the mixin: the game has remade a render target's textures. Only the game's main one matters to the engine. */
+	public static void targetRemade(RenderTarget target) {
+		Engine engine = controller == null ? null : controller.engine();
+		if (engine != null && target == Minecraft.getInstance().getMainRenderTarget())
+			engine.terrainRenderer().targetRemade();
+	}
+
+	/** From the mixin: the game has drawn the player's hand. */
+	public static void handDrawn(net.minecraft.client.Camera camera) {
+		Engine engine = controller == null ? null : controller.engine();
+		Minecraft mc = Minecraft.getInstance();
+		if (engine == null || mc.level == null || !controller.drawsTerrain())
+			return;
+		// The game draws no hand with the interface hidden, in third person, or for a spectator, but still draws its
+		// screen overlays here (the inside of water, of a block), and those can leave a depth over the whole screen: the
+		// relight takes whatever has a depth for the hand, and would relight the entire picture.
+		if (mc.options.hideGui || !mc.options.getCameraType().isFirstPerson() || mc.player == null || mc.player.isSpectator() || mc.player.isSleeping())
+			return;
+		net.minecraft.core.BlockPos at = camera.getBlockPosition();
+		try {
+			engine.terrainRenderer().relightHand(mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, at),
+				mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, at));
+		} catch (RuntimeException | Error e) {
+			controller.fail("lighting the hand", e);
+		}
+	}
+
+	/**
+	 * The light the player is carrying: the brighter of what is in either hand, taken as the light the thing would give
+	 * if it were set down as a block.
+	 *
+	 * @return how far it reaches in blocks and its colour (red, green, blue), or null if neither hand holds a light
+	 */
+	private static float[] heldLight(Minecraft mc) {
+		if (mc.player == null || mc.player.isSpectator())
+			return null;
+		float[] best = null;
+		for (net.minecraft.world.InteractionHand hand : net.minecraft.world.InteractionHand.values()) {
+			if (!(mc.player.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BlockItem item))
+				continue;
+			net.minecraft.world.level.block.state.BlockState state = item.getBlock().defaultBlockState();
+			int emission = state.getLightEmission(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO);
+			if (emission > 0 && (best == null || emission > best[0])) {
+				float[] colour = com.comedymonkey.aetheris.integration.terrain.McTerrainSource.lightColour(state);
+				best = new float[] {emission, colour[0], colour[1], colour[2]};
+			}
+		}
+		return best;
+	}
+
+	/** From the mixin: a section's blocks or light changed. */
+	public static void sectionChanged(int sectionX, int sectionY, int sectionZ) {
+		com.comedymonkey.aetheris.integration.far.capture.client.ClientFarCapture.sectionChanged(sectionX, sectionY, sectionZ);
+		TerrainStreamer terrain = terrain();
+		if (terrain != null)
+			terrain.markDirtyIfKnown(SectionKey.pack(sectionX, sectionY, sectionZ));
+	}
+
+	/**
+	 * From the mixin: the game is rebuilding all its chunks (settings or resources changed, or the engine has just
+	 * switched on). Every chunk loaded around the camera is announced again, which also catches chunks that loaded
+	 * before the engine was on.
+	 */
+	public static void allChanged() {
+		TerrainStreamer terrain = terrain();
+		Minecraft mc = Minecraft.getInstance();
+		ClientLevel level = mc.level;
+		if (terrain == null || level == null)
+			return;
+		terrain.markAllDirty();
+		ChunkPos centre = new ChunkPos(mc.gameRenderer.getMainCamera().getBlockPosition());
+		// the server may keep a couple of chunks more than the client's own render distance
+		int radius = mc.options.getEffectiveRenderDistance() + 3;
+		for (int z = centre.z - radius; z <= centre.z + radius; z++)
+			for (int x = centre.x - radius; x <= centre.x + radius; x++)
+				if (level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false) != null)
+					announce(terrain, x, z, level.getMinSection(), level.getMaxSection());
+	}
+
+	/** From the mixin: the client's world was replaced or closed. */
+	public static void levelChanged() {
+		TerrainStreamer terrain = terrain();
+		if (terrain != null)
+			terrain.clear();
+	}
+
+	private static void keys(ClientTickEvent.Post event) {
+		while (TOGGLE_LIGHTING.consumeClick()) {
+			boolean on = !AetherisConfig.ENGINE_LIGHTING.get();
+			AetherisConfig.ENGINE_LIGHTING.set(on);
+			AetherisConfig.SPEC.save();
+			Minecraft.getInstance().gui.setOverlayMessage(Component.translatable(on ? "aetheris.lighting.engine" : "aetheris.lighting.vanilla"), false);
+		}
+		while (NEXT_LAYER.consumeClick()) {
+			Engine engine = controller.engine();
+			if (engine == null)
+				continue;
+			TerrainRenderer.DebugLayer layer = engine.terrainRenderer().debugLayer().next();
+			engine.terrainRenderer().setDebugLayer(layer);
+			Minecraft.getInstance().gui.setOverlayMessage(Component.translatable("aetheris.layer", layer.description()), false);
+		}
+		while (TOGGLE_OVERLAY.consumeClick()) {
+			String state = DebugOverlay.cycle();
+			AetherisConfig.SPEC.save();
+			Minecraft.getInstance().gui.setOverlayMessage(Component.translatable("aetheris.overlay", state), false);
+		}
+		while (TOGGLE_ENGINE.consumeClick()) {
+			boolean on = !AetherisConfig.ENABLED.get();
+			AetherisConfig.ENABLED.set(on);
+			AetherisConfig.SPEC.save();
+			// switching on with something in the way changes nothing the player can see, so say why
+			if (on && !controller.blockers().isEmpty()) {
+				ActivationBlocker blocker = controller.blockers().get(0);
+				Minecraft mc = Minecraft.getInstance();
+				SystemToast.addOrUpdate(mc.getToasts(), SystemToast.SystemToastId.PERIODIC_NOTIFICATION,
+					Component.translatable("aetheris.toast.title"), Component.translatable("aetheris.toast.blocked", blocker.message()));
+			}
+		}
+	}
+}

@@ -1,4 +1,4 @@
-# 14. WorldRender's own far terrain
+# 14. Aetheris's own far terrain
 
 Date: 2026-11-29. Replaces the approach of `13-far-terrain.md` (Distant Horizons as the data source).
 
@@ -45,7 +45,7 @@ changed says so in its report instead of changing it.
 | Generation | `integration/far/capture/**`, `integration/far/gen/**`, its tests | Chunk to level-0 tile (client and server), materials from block states, making unvisited terrain exist on a server level, measured rates. |
 | Server component | `integration/far/net/**`, `integration/far/server/**`, the mod's common entry class, `neoforge.mods.toml`, its tests | Mod loads on a dedicated server; protocol; per-player serving with limits; client requester with fallback where the server lacks the mod. |
 | Rendering | `far/render/**`, `shaders/far/**`, `terrain/TerrainRenderer.java`, `terrain/Far*.java` (to remove), shader libraries where far terrain needs them, its tests | Meshing from runs, levels of detail without seams, GPU buffers and culling, far shadows, distant clouds, haze. Only this piece launches the game. |
-| Lead (main session) | Everything else, including `integration/WorldRenderClient.java` wiring between the pieces, and fixes from the 2026-11-29 reviews | Integration, measurement, the owner's validation. |
+| Lead (main session) | Everything else, including `integration/AetherisClient.java` wiring between the pieces, and fixes from the 2026-11-29 reviews | Integration, measurement, the owner's validation. |
 
 Layering (`LayeringTest`): `far/**` must not import Minecraft or NeoForge; only `integration/**`, `mixin/**` and the
 mod's root package may.
@@ -57,13 +57,13 @@ not done, risks, debt, and any wiring the lead must do.
 
 The owner chose two jars over one: "one client and one server".
 
-- **Client jar** (`worldrender-<mc>-<version>-client.jar`, the `jar` task): the whole mod, with the Vulkan binding
+- **Client jar** (`aetheris-<mc>-<version>-client.jar`, the `jar` task): the whole mod, with the Vulkan binding
   inside it. It includes the server side as well, for the client's own integrated server.
 - **Server jar** (`…-server.jar`, the `serverJar` task): only what `gradle/server-jar.txt` lists, which is the common
   entry class, the tile contract, the store, and capture, generation, the protocol and serving, without their client
   subpackages. No mixins, no graphics code, no Vulkan binding. Its own `neoforge.mods.toml` is
   `src/server/templates/META-INF/neoforge.mods.toml`.
-- Both are the mod `worldrender`, so a game takes one or the other. Both in one mods folder is a duplicate mod.
+- Both are the mod `aetheris`, so a game takes one or the other. Both in one mods folder is a duplicate mod.
 - `ServerJarTest` holds the list closed: nothing in it may use a client class, a graphics library, a mixin, or one of
   the mod's own classes that is not in it too. `FarWiring` joins serving, capture and generation and is installed
   from the common entry class.

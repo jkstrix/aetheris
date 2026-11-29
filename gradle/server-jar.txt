@@ -1,9 +1,9 @@
 # What goes into the server jar, as paths of compiled classes: "+" lines are taken, "-" lines are then left out.
-# The server jar is the part of WorldRender a dedicated server needs: it keeps, makes and serves far terrain and draws
+# The server jar is the part of Aetheris a dedicated server needs: it keeps, makes and serves far terrain and draws
 # nothing. build.gradle builds the jar from this list, and ServerJarTest holds the list to two promises: everything
 # the server's entry class can reach is in it, and nothing in it uses a client class or a class left out of it.
-+ com/comedymonkey/worldrender/WorldRenderCommon*.class
-+ com/comedymonkey/worldrender/far/*.class
-+ com/comedymonkey/worldrender/far/store/**
-+ com/comedymonkey/worldrender/integration/far/**
-- com/comedymonkey/worldrender/integration/far/**/client/**
++ com/comedymonkey/aetheris/AetherisCommon*.class
++ com/comedymonkey/aetheris/far/*.class
++ com/comedymonkey/aetheris/far/store/**
++ com/comedymonkey/aetheris/integration/far/**
+- com/comedymonkey/aetheris/integration/far/**/client/**
