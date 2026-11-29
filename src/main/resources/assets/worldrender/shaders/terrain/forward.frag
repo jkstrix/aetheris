@@ -16,17 +16,15 @@ layout(binding = 8) uniform sampler2DShadow uLightShadows;
 layout(binding = 11) uniform sampler2D uLightCells;
 // the entities as the sun sees them; bound only when uEntityShadow.x says there is such a map
 layout(binding = 10) uniform sampler2DShadow uEntityShadows;
-// the solid terrain behind and around: its depth this frame and (alpha) where that depth is real; and the picture as it
-// stood when the last frame's solid world was finished
+// the solid terrain behind and around: its depth this frame (1 where there is none); and the last frame's picture, kept
+// after its see-through things and the light in the air were drawn
 layout(binding = 4) uniform sampler2D uSceneDepth;
-layout(binding = 5) uniform sampler2D uSceneMask;
 layout(binding = 9) uniform sampler2D uHistory;
 // the picture as it stood just before the blended terrain was drawn: what is behind the water
 layout(binding = 12) uniform sampler2D uBehind;
 
 #include "lib/lighting.glsl"
 #define SCENE_DEPTH uSceneDepth
-#define SCENE_MASK uSceneMask
 #include "lib/reflection.glsl"
 #include "lib/water.glsl"
 

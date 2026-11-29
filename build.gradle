@@ -62,6 +62,10 @@ neoForge {
             if (project.hasProperty('devGameDir')) gameDirectory = project.file(project.property('devGameDir').toString())
             // -PfarGenLog writes far terrain generation's rates and the server's tick time to the log every ten seconds
             if (project.hasProperty('farGenLog')) systemProperty 'worldrender.farGenLog', 'true'
+            // for trying generation's throttle: -PfarHoldOff=ticks, -PfarOverrun=milliseconds, -PfarMost=chunks at once
+            ['farHoldOff', 'farOverrun', 'farMost', 'farStatus', 'farLinger'].each { name ->
+                if (project.hasProperty(name)) systemProperty 'worldrender.' + name, project.property(name).toString()
+            }
             // -PdevPrefix=name saves the pictures as name-*.png in place of dev-*.png
             if (project.hasProperty('devPrefix')) systemProperty 'worldrender.devPrefix', project.property('devPrefix').toString()
             // -PdevFar draws far terrain from a made-up world (far.render.DevFarSource); -PdevFarDetail=384 sets how far its finest level reaches

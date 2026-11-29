@@ -29,7 +29,6 @@ layout(location = 0) out vec4 fragColor;
 
 #include "lib/lighting.glsl"
 #define SCENE_DEPTH uDepth
-#define SCENE_MASK uAlbedo
 #include "lib/reflection.glsl"
 #include "lib/water.glsl"
 

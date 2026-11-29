@@ -83,10 +83,10 @@ public final class FarGenServer {
 				capture = workers;
 				generation = new FarGeneration(event.getServer(), workers, new FarGeneration.Output() {
 					@Override
-					public boolean has(ResourceKey<Level> dimension, int chunkX, int chunkZ) {
+					public int kind(ResourceKey<Level> dimension, int chunkX, int chunkZ) {
 						FarStore store = stores.apply(dimension);
 						// no store: said to be held, so that nothing is made for it
-						return store == null || store.has(new FarTileKey(0, chunkX, chunkZ));
+						return store == null ? FarTile.KIND_SEEN : store.kind(new FarTileKey(0, chunkX, chunkZ));
 					}
 
 					@Override

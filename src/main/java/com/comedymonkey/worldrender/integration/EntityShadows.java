@@ -80,12 +80,14 @@ final class EntityShadows {
 		// nothing has moved, and drawing them all again every frame was the engine's largest cost on the CPU.
 		double limit = (reach + 8.0) * (reach + 8.0);
 		long now = target.picture();
+		int casting = 0;
 		for (Entity entity : mc.level.entitiesForRendering()) {
 			double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()),
 				z = Mth.lerp(partialTick, entity.zOld, entity.getZ());
 			double dx = x - cameraX, dz = z - cameraZ;
 			if (!casts(mc, entity, dx, dz, limit))
 				continue;
+			casting++;
 			now = now * 31 + entity.getId();
 			now = now * 31 + Double.doubleToLongBits(x) * 3 + Double.doubleToLongBits(y) * 5 + Double.doubleToLongBits(z) * 7;
 			now = now * 31 + Float.floatToIntBits(Mth.lerp(partialTick, entity.yRotO, entity.getYRot()));
@@ -107,6 +109,19 @@ final class EntityShadows {
 				else
 					now = now * 31 + living.tickCount;
 			}
+		}
+		// With nothing in reach to cast a shadow the map is empty, and the renderer is told so: it then reads no map, where
+		// it used to read an empty one for every sunlit pixel near the camera. The map is emptied once, if the last picture
+		// had something in it, and after that left alone: its view changes with every tick of the sun, and it used to be
+		// emptied again for each.
+		if (casting == 0) {
+			renderer.noEntityShadows();
+			drawnPicture = now;
+			drawnView = target.picture();
+			drawnLast = 0;
+			skipped++;
+			millis += ((System.nanoTime() - began) / 1.0e6 - millis) * 0.05;
+			return;
 		}
 		// And when something has moved, the picture is still not drawn more often than about eighty times a second: at a
 		// few hundred frames a second a shadow that is one or two frames behind the creature casting it cannot be told
@@ -157,6 +172,7 @@ final class EntityShadows {
 			}
 			buffers.endBatch();
 			drawnLast = drawn;
+			renderer.entityShadowsDrawn(drawn);
 		} catch (RuntimeException e) {
 			// some mod's entity cannot be drawn this way: entity shadows are given up for the session, not the frame
 			failed = true;

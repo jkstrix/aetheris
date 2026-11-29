@@ -1,7 +1,7 @@
 // Reflections of what is on the screen. Needs lib/terrain_frame.glsl and lib/lighting.glsl first, the sampler uHistory
-// (the last frame's picture, kept after its see-through things were drawn), and two names defined by the shader that
-// includes it: SCENE_DEPTH, a sampler of the depth of the engine's solid terrain this frame, and SCENE_MASK, a sampler
-// whose alpha is above zero where that depth is real.
+// (the last frame's picture, kept after its see-through things were drawn), and one name defined by the shader that
+// includes it: SCENE_DEPTH, a sampler of the depth of the engine's solid terrain this frame, which is 1 (the far end of
+// the view) where there is none: TerrainRenderer clears the layer to that before the terrain is drawn.
 //
 // The mirrored line of sight is followed out from the surface, a step at a time, and at each step it is asked whether
 // the line has gone behind the terrain as the screen shows it. Where it has, that point of the terrain is what the
@@ -13,21 +13,22 @@ vec3 fromScreen(vec3 colour) {
 	return -log(max(1.0 - pow(colour, vec3(2.2)), vec3(1.0e-3))) / EXPOSURE;
 }
 
-// Where a point relative to the camera is on the screen (xy, 0 to 1) and how far it is in front of the camera (z and
-// w; below zero for a point behind the camera).
-vec4 onScreen(vec3 point) {
-	vec4 clip = uViewProjection * vec4(point, 1.0);
+// Where a point is on the screen (xy, 0 to 1) and how far it is in front of the camera (z and w; below zero for a
+// point behind the camera), from the point as the view makes it (uViewProjection times the point relative to the camera).
+vec4 onScreen(vec4 clip) {
 	return vec4(clip.xy / max(clip.w, 1.0e-4) * 0.5 + 0.5, clip.w, clip.w);
 }
 
 // How far in front of the camera the solid terrain is at a place on the screen, or a great distance where there is
 // none. (Worked out from the stored depth with two numbers, not by undoing the whole view: this is asked at every step
-// of every reflecting pixel, and undoing the view each time was the larger part of what reflections cost.)
+// of every reflecting pixel, and undoing the view each time was the larger part of what reflections cost. For the same
+// reason one texture is read here and not two: the depth says by itself where there is no terrain.)
 float terrainDistance(vec2 place) {
 	ivec2 pixel = ivec2(place * vec2(textureSize(SCENE_DEPTH, 0)));
-	if (texelFetch(SCENE_MASK, pixel, 0).a <= 0.0)
+	float depth = texelFetch(SCENE_DEPTH, pixel, 0).r;
+	if (depth >= 1.0)
 		return 1.0e6;
-	return uDepthScale.y / (texelFetch(SCENE_DEPTH, pixel, 0).r * 2.0 - 1.0 + uDepthScale.x);
+	return uDepthScale.y / (depth * 2.0 - 1.0 + uDepthScale.x);
 }
 
 // What a surface mirrors, as light, and in alpha how far that is to be trusted (0: not found, use the stand-in).
@@ -40,6 +41,9 @@ vec4 sceneReflection(vec3 position, vec3 normal, vec3 toCamera, float roughness)
 		return vec4(0.0);
 	vec3 way = reflect(-toCamera, normal);
 	vec3 from = position + normal * 0.06;
+	// A point so far along the line is the start plus so much of the way, and the view keeps that sum: the start and the
+	// way are put through the view once, here, and not every point at every step.
+	vec4 clipFrom = uViewProjection * vec4(from, 1.0), clipWay = uViewProjection * vec4(way, 0.0);
 	// steps that lengthen as they go: fine near the surface, where a reflection is sharpest, and 50 blocks in all
 	float reached = 0.0, stride = 0.15, before = 0.0;
 	bool found = false;
@@ -48,7 +52,7 @@ vec4 sceneReflection(vec3 position, vec3 normal, vec3 toCamera, float roughness)
 		before = reached;
 		reached += stride;
 		stride *= 1.27;
-		at = onScreen(from + way * reached);
+		at = onScreen(clipFrom + clipWay * reached);
 		if (at.w <= 0.0 || at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0)
 			return vec4(0.0);
 		float terrain = terrainDistance(at.xy);
@@ -63,14 +67,14 @@ vec4 sceneReflection(vec3 position, vec3 normal, vec3 toCamera, float roughness)
 		float near = before, far = reached;
 		for (int i = 0; i < 5; i++) {
 			float middle = (near + far) * 0.5;
-			vec4 probe = onScreen(from + way * middle);
+			vec4 probe = onScreen(clipFrom + clipWay * middle);
 			if (probe.z > terrainDistance(probe.xy))
 				far = middle;
 			else
 				near = middle;
 		}
 		reached = far;
-		at = onScreen(from + way * reached);
+		at = onScreen(clipFrom + clipWay * reached);
 	} else if (terrainDistance(at.xy) < 1.0e5) {
 		// the line ended in front of terrain without meeting it: nothing to show
 		return vec4(0.0);

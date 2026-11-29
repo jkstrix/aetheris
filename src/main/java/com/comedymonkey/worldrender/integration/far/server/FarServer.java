@@ -319,7 +319,7 @@ public final class FarServer {
 		capture(event.getLevel(), event.getChunk(), false);
 	}
 
-	/** A chunk loaded from disk that the store has never seen: worlds that existed before the mod fill in as they are visited. */
+	/** A chunk loaded from disk that the store has never seen, or knows only roughly: worlds that existed before the mod fill in as they are visited. */
 	private static void onChunkLoaded(ChunkEvent.Load event) {
 		capture(event.getLevel(), event.getChunk(), true);
 	}
@@ -331,7 +331,7 @@ public final class FarServer {
 			|| !chunk.getPersistedStatus().isOrAfter(ChunkStatus.FULL))
 			return;
 		Open open = running.open(serverLevel);
-		if (open == null || onlyIfMissing && open.store.has(new FarTileKey(0, chunk.getPos().x, chunk.getPos().z)))
+		if (open == null || onlyIfMissing && open.store.kind(new FarTileKey(0, chunk.getPos().x, chunk.getPos().z)) >= FarTile.KIND_GENERATED)
 			return;
 		try {
 			capture.capture(serverLevel, chunk, open.store);

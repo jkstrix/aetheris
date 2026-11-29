@@ -51,8 +51,8 @@ public final class FarGenDev {
 			capture = new ChunkCapture("gen test", Math.max(1, Runtime.getRuntime().availableProcessors() / 4), 64, new FarMaterials(MapColours.INSTANCE));
 			generation = new FarGeneration(event.getServer(), capture, new FarGeneration.Output() {
 				@Override
-				public boolean has(ResourceKey<Level> dimension, int chunkX, int chunkZ) {
-					return made.contains(key(dimension, chunkX, chunkZ));
+				public int kind(ResourceKey<Level> dimension, int chunkX, int chunkZ) {
+					return made.contains(key(dimension, chunkX, chunkZ)) ? FarTile.KIND_GENERATED : -1;
 				}
 
 				@Override

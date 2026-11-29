@@ -25,15 +25,35 @@ public final class TickGovernor {
 	private int sinceStep;
 	/** Ticks still to pass, after one that overran, before anything new may be started. */
 	private int holdOff;
-	public static final int HOLD_OFF_TICKS = 40;
+	/**
+	 * (Forty at first, with any tick over fifty milliseconds counting. That was set while asking for a chunk still made
+	 * the server thread wait for it, FarGeneration.startGenerating, and every chunk overran. With that gone, measured in
+	 * the owner's world: ten ticks, and a tick counting as overrun at half as long again as a full one, made about 60
+	 * chunks a second with the longest tick near 110 ms and the server never behind; forty and fifty made about 35.)
+	 */
+	public static final int HOLD_OFF_TICKS = 10;
+	private final int holdOffTicks;
+	private final double overrunMillis;
+	private int overruns;
+	private double worst;
 
 	/**
 	 * @param most           the most chunks ever generating at once
 	 * @param fullTickMillis how long a tick may take: 50 at twenty ticks a second
 	 */
 	public TickGovernor(int most, double fullTickMillis) {
+		this(most, fullTickMillis, HOLD_OFF_TICKS, 1.5 * fullTickMillis);
+	}
+
+	/**
+	 * @param holdOffTicks  how many ticks nothing new is started for after a tick that overran
+	 * @param overrunMillis how long a tick must take to count as having overrun
+	 */
+	public TickGovernor(int most, double fullTickMillis, int holdOffTicks, double overrunMillis) {
 		this.most = Math.max(1, most);
 		this.fullTickMillis = fullTickMillis;
+		this.holdOffTicks = holdOffTicks;
+		this.overrunMillis = overrunMillis;
 		this.limit = Math.min(2, this.most);
 	}
 
@@ -49,10 +69,12 @@ public final class TickGovernor {
 		// whatever kept the server just behind: each overrun stopped new work for one tick only, and the next tick, short
 		// again, started more. (Measured in a real world: the server sat two to three seconds behind for as long as
 		// generation ran.)
-		if (tookMillis > fullTickMillis)
-			holdOff = HOLD_OFF_TICKS;
-		else if (holdOff > 0)
+		if (tookMillis > overrunMillis) {
+			holdOff = holdOffTicks;
+			overruns++;
+		} else if (holdOff > 0)
 			holdOff--;
+		worst = Math.max(worst, tookMillis);
 		// one very long tick counts as no more than two full ones, so that it cannot stand for a second of slow ticks
 		average += (Math.min(tookMillis, 2 * fullTickMillis) - average) * 0.1;
 		sinceStep++;
@@ -69,7 +91,7 @@ public final class TickGovernor {
 
 	/** Whether the server is too busy for anything new to be started this tick. */
 	public boolean behind() {
-		return average > SHRINK_ABOVE * fullTickMillis || last > fullTickMillis || holdOff > 0;
+		return average > SHRINK_ABOVE * fullTickMillis || last > overrunMillis || holdOff > 0;
 	}
 
 	/** How many chunks may be generating at once now; 0 while the server is behind. */
@@ -84,5 +106,13 @@ public final class TickGovernor {
 
 	public double averageMillis() {
 		return average;
+	}
+
+	/** How many ticks have overrun since this was last asked, and the longest tick since then: for the log. */
+	public String overrunsSinceAsked() {
+		String said = overruns + " ticks overran, the longest tick " + Math.round(worst) + " ms";
+		overruns = 0;
+		worst = 0;
+		return said;
 	}
 }

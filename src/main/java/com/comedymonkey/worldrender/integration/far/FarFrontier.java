@@ -1,5 +1,6 @@
 package com.comedymonkey.worldrender.integration.far;
 
+import com.comedymonkey.worldrender.far.FarTile;
 import com.comedymonkey.worldrender.far.FarTileKey;
 import com.comedymonkey.worldrender.far.store.FarStore;
 import com.comedymonkey.worldrender.integration.far.gen.FarGenServer;
@@ -22,7 +23,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  * stop where the player had been.
  * <p>
  * It walks outward from the player, nearest chunks first, a few hundred a tick, asking generation for each chunk the
- * store has no tile for, and never keeps more waiting than generation can take. Generation itself decides how fast the
+ * store has no tile for or only a rough one, and never keeps more waiting than generation can take. Generation itself decides how fast the
  * chunks are made, by how long the server's ticks are taking.
  */
 public final class FarFrontier {
@@ -88,7 +89,8 @@ public final class FarFrontier {
 		}
 		for (int looked = 0; looked < LOOKED_AT_A_TICK && at < ring.length; looked++) {
 			int chunkX = centreX + (int) (ring[at] >> 32), chunkZ = centreZ + (int) ring[at];
-			if (!store.has(new FarTileKey(0, chunkX, chunkZ))) {
+			// (a chunk known only roughly is asked for as well: generation makes the real chunk of it and no second rough tile)
+			if (store.kind(new FarTileKey(0, chunkX, chunkZ)) < FarTile.KIND_GENERATED) {
 				// (whether this one was taken or was already waiting cannot be told apart, so the count is what holds the walk back)
 				if (FarGenServer.pending() >= WAITING)
 					return;

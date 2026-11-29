@@ -83,8 +83,11 @@ public final class FarGeneration implements AutoCloseable {
 
 	/** Where tiles go, and what is already there. Both may be called from any thread. */
 	public interface Output {
-		/** Whether this chunk's tile is already held, so that nothing need be done for it. */
-		boolean has(ResourceKey<Level> dimension, int chunkX, int chunkZ);
+		/**
+		 * What kind of tile is held for this chunk (FarTile.KIND_ROUGH and so on), or -1 for none. Nothing is done for a
+		 * chunk whose tile is generated or seen; one whose tile is rough is made real and gets no second rough tile.
+		 */
+		int kind(ResourceKey<Level> dimension, int chunkX, int chunkZ);
 
 		/**
 		 * @param identities what each palette entry stands for (see TileRecolour), for sending on to clients with the tile
@@ -162,7 +165,20 @@ public final class FarGeneration implements AutoCloseable {
 	private final AtomicInteger reading = new AtomicInteger();
 	// the server thread's own
 	private final ArrayDeque<Read> held = new ArrayDeque<>();
-	private final ArrayDeque<Wanted> toGenerate = new ArrayDeque<>();
+	/**
+	 * Chunks waiting for the game to make them real, the one to be made next last. Put in order of distance from the
+	 * players (furthest first) every few seconds, so that what is made real first is what the players are nearest to
+	 * now, not what was asked for first.
+	 */
+	private final ArrayList<Wanted> toGenerate = new ArrayList<>();
+	/** Every chunk in toGenerate or being generated, so that none is put in line twice. */
+	private final java.util.HashSet<Wanted> refining = new java.util.HashSet<>();
+	/** Chunks made and captured whose tickets are kept a little longer, oldest first, and the tick each is let go at. */
+	private final ArrayDeque<Generating> lingering = new ArrayDeque<>();
+	private final ArrayDeque<Integer> lingeringUntil = new ArrayDeque<>();
+	private static final int LINGER_TICKS = Integer.getInteger("worldrender.farLinger", 100), LINGERING_MOST = 1024;
+	/** Chunks being looked for among the saved ones that have a rough tile already. */
+	private final java.util.HashSet<Wanted> roughHeld = new java.util.HashSet<>();
 	private final List<Generating> generating = new ArrayList<>();
 	private final long[] polled = new long[64];
 	private final int[] polledDimensions = new int[64];
@@ -198,7 +214,8 @@ public final class FarGeneration implements AutoCloseable {
 		this.output = output;
 		this.settings = settings;
 		this.queue = new GenQueue(settings.queueCapacity());
-		this.governor = new TickGovernor(settings.generating(), 50);
+		this.governor = new TickGovernor(Integer.getInteger("worldrender.farMost", settings.generating()), 50,
+			Integer.getInteger("worldrender.farHoldOff", TickGovernor.HOLD_OFF_TICKS), Integer.getInteger("worldrender.farOverrun", 75));
 		AtomicInteger number = new AtomicInteger();
 		int threads = Math.max(2, Runtime.getRuntime().availableProcessors() / 2);
 		// the queue has no bound of its own: roughWaiting is the bound, checked before more is taken on
@@ -283,6 +300,7 @@ public final class FarGeneration implements AutoCloseable {
 		if (ticks % 20 == 1)
 			players();
 		finishGenerating(until);
+		releaseLingering();
 		passOn(until);
 		if (!paused) {
 			startGenerating(until);
@@ -313,6 +331,44 @@ public final class FarGeneration implements AutoCloseable {
 		for (int dimension = 0; dimension < count; dimension++)
 			queue.setCentres(dimension, around[dimension] == null ? new long[0] : around[dimension].toLongArray());
 		queue.prune(settings.furthestChunks());
+		if (ticks % 100 == 1 && toGenerate.size() > 1) {
+			// (the players move, so the order goes stale even when nothing has been added)
+			long[][] centres = new long[count][];
+			for (int dimension = 0; dimension < count; dimension++)
+				centres[dimension] = around[dimension] == null ? new long[0] : around[dimension].toLongArray();
+			// By patches, the nearest patch to a player first and all of a patch together. To make one chunk the game
+			// must have its neighbours for eight chunks round at some earlier step, and it saves and drops them when
+			// the chunk is let go. Chunks taken singly in order of distance lie all round a ring, share nothing, and
+			// each cost the server thread a tenth of a second of saving (measured: two at once, and the server ran a
+			// tick late every time). Chunks of one patch share nearly all their neighbours.
+			toGenerate.sort(Comparator.comparingLong((Wanted wanted) -> distance(wanted, centres)).thenComparingLong(FarGeneration::patch).reversed());
+		}
+	}
+
+	/** Patches are this many chunks square, as a power of two. */
+	private static final int PATCH_SHIFT = 3;
+
+	private static long patch(Wanted wanted) {
+		return GenQueue.pack(GenQueue.x(wanted.chunk) >> PATCH_SHIFT, GenQueue.z(wanted.chunk) >> PATCH_SHIFT);
+	}
+
+	/** How far a chunk's patch is from the nearest player in its dimension, squared, in patches; very far where there is none. */
+	private static long distance(Wanted wanted, long[][] centres) {
+		long least = Long.MAX_VALUE;
+		if (wanted.dimension < centres.length)
+			for (long centre : centres[wanted.dimension]) {
+				long dx = (GenQueue.x(wanted.chunk) >> PATCH_SHIFT) - (GenQueue.x(centre) >> PATCH_SHIFT),
+					dz = (GenQueue.z(wanted.chunk) >> PATCH_SHIFT) - (GenQueue.z(centre) >> PATCH_SHIFT);
+				least = Math.min(least, dx * dx + dz * dz);
+			}
+		return least;
+	}
+
+	/** Puts a chunk in line to be made real by the game, unless it is there already or the line is full. */
+	private void toRefine(Wanted wanted) {
+		// more waiting than this and the rest are let go: they keep their rough tiles, and are asked for again later
+		if (toGenerate.size() < REFINE_WAITING && refining.add(wanted))
+			toGenerate.add(wanted);
 	}
 
 	private void finishGenerating(long until) {
@@ -333,8 +389,9 @@ public final class FarGeneration implements AutoCloseable {
 			if (capture.saturated())
 				break;
 			if (capture.capture(work.level, chunk, FarTile.KIND_GENERATED, taker(work.wanted, generated))) {
-				release(work);
+				releaseLater(work);
 				generating.remove(i);
+				refining.remove(work.wanted);
 			} else {
 				giveUp(i, work);
 			}
@@ -344,12 +401,30 @@ public final class FarGeneration implements AutoCloseable {
 	private void giveUp(int index, Generating work) {
 		release(work);
 		generating.remove(index);
+		refining.remove(work.wanted);
 		queue.done(work.wanted.dimension, work.wanted.chunk);
 		failed.incrementAndGet();
 	}
 
 	private void release(Generating work) {
 		work.level.getChunkSource().removeRegionTicket(TICKET, work.pos, TICKET_DISTANCE, work.pos);
+	}
+
+	/**
+	 * A chunk that has been captured is held a while longer. Its neighbours in the patch are being made next and need
+	 * it, and the chunks round it at earlier steps; let go at once, the game saved and dropped them all, and loaded them
+	 * again for the next chunk.
+	 */
+	private void releaseLater(Generating work) {
+		lingering.add(work);
+		lingeringUntil.add(ticks + LINGER_TICKS);
+	}
+
+	private void releaseLingering() {
+		while (!lingering.isEmpty() && (lingeringUntil.peekFirst() <= ticks || lingering.size() > LINGERING_MOST)) {
+			release(lingering.poll());
+			lingeringUntil.poll();
+		}
 	}
 
 	/** Saved chunks that have been read go to the workers; chunks with nothing usable saved go on to be generated. */
@@ -369,6 +444,7 @@ public final class FarGeneration implements AutoCloseable {
 			ServerLevel level = server.getLevel(dimension(read.wanted.dimension));
 			if (level == null) {
 				reading.decrementAndGet();
+				roughHeld.remove(read.wanted);
 				queue.done(read.wanted.dimension, read.wanted.chunk);
 				continue;
 			}
@@ -391,13 +467,23 @@ public final class FarGeneration implements AutoCloseable {
 	 */
 	private void generateOrDrop(Wanted wanted) {
 		ResourceKey<Level> key = dimension(wanted.dimension);
+		// A chunk that has its rough tile already (from an earlier session, or asked for again while it waits) gets no
+		// second one: it only goes in line. Its request is answered at once, as a rough tile's is when the tile is made.
+		if (roughHeld.remove(wanted)) {
+			queue.done(wanted.dimension, wanted.chunk);
+			if (settings.generate())
+				toRefine(wanted);
+			return;
+		}
 		ServerLevel level = settings.rough() ? server.getLevel(key) : null;
 		RoughPass pass = level == null ? null : roughPasses.computeIfAbsent(level, of -> Optional.ofNullable(RoughPass.of(of))).orElse(null);
 		if (pass == null) {
-			if (settings.generate())
-				toGenerate.add(wanted);
-			else
+			// (no rough tile, so the request stays open until the real chunk is made, and the line is not bounded here:
+			// the queue of requests bounds it)
+			if (!settings.generate())
 				queue.done(wanted.dimension, wanted.chunk);
+			else if (refining.add(wanted))
+				toGenerate.add(wanted);
 			return;
 		}
 		long stamp = level.getGameTime();
@@ -416,24 +502,32 @@ public final class FarGeneration implements AutoCloseable {
 				queue.done(wanted.dimension, wanted.chunk);
 			}
 		});
-		// more waiting than this and the furthest are let go: they keep their rough tiles
-		if (settings.generate() && toGenerate.size() < REFINE_WAITING)
-			toGenerate.add(wanted);
+		if (settings.generate())
+			toRefine(wanted);
 	}
 
 	private void startGenerating(long until) {
 		int allowed = governor.allowed();
 		while (generating.size() < allowed && !toGenerate.isEmpty() && System.nanoTime() < until) {
-			Wanted wanted = toGenerate.poll();
+			Wanted wanted = toGenerate.remove(toGenerate.size() - 1);
 			ServerLevel level = server.getLevel(dimension(wanted.dimension));
 			if (level == null) {
+				refining.remove(wanted);
 				queue.done(wanted.dimension, wanted.chunk);
 				continue;
 			}
 			ChunkPos pos = new ChunkPos(GenQueue.x(wanted.chunk), GenQueue.z(wanted.chunk));
 			ServerChunkCache chunks = level.getChunkSource();
 			chunks.addRegionTicket(TICKET, pos, TICKET_DISTANCE, pos);
-			generating.add(new Generating(wanted, level, pos, chunks.getChunkFuture(pos.x, pos.z, ChunkStatus.LIGHT, true), ticks));
+			// Asked from another thread, and so not waited for. Called on the server thread, getChunkFuture does not come
+			// back until the chunk is made: the server thread stands still for the whole of the chunk's generation
+			// (ServerChunkCache.getChunkFuture: "managedBlock(completablefuture::isDone)"). Called from any other thread
+			// it puts the question to the server thread and comes back at once with the future. Measured before this:
+			// three samples in four of a busy server thread were inside that wait, and every pair of chunks started made
+			// a tick a tenth of a second late.
+			CompletableFuture<ChunkResult<ChunkAccess>> chunk = CompletableFuture.supplyAsync(() -> chunks.getChunkFuture(pos.x, pos.z, ChunkStatus.LIGHT, true))
+				.thenCompose(asked -> asked);
+			generating.add(new Generating(wanted, level, pos, chunk, ticks));
 		}
 	}
 
@@ -457,7 +551,9 @@ public final class FarGeneration implements AutoCloseable {
 			queue.done(wanted.dimension, wanted.chunk);
 			return;
 		}
-		if (output.has(key, x, z)) {
+		int kind = output.kind(key, x, z);
+		// done already; or roughly known and in line to be made real already
+		if (kind >= FarTile.KIND_GENERATED || kind == FarTile.KIND_ROUGH && refining.contains(wanted)) {
 			had.incrementAndGet();
 			queue.done(wanted.dimension, wanted.chunk);
 			return;
@@ -469,6 +565,8 @@ public final class FarGeneration implements AutoCloseable {
 				queue.done(wanted.dimension, wanted.chunk);
 			return;
 		}
+		if (kind == FarTile.KIND_ROUGH)
+			roughHeld.add(wanted);
 		reading.incrementAndGet();
 		CompletableFuture<Optional<CompoundTag>> read;
 		try {
@@ -513,6 +611,7 @@ public final class FarGeneration implements AutoCloseable {
 		rateMade = made;
 		if (LOG) {
 			LOGGER.info("{}", progress());
+			LOGGER.info("far generation: {}", governor.overrunsSinceAsked());
 			LOGGER.info("{}", capture.stats());
 		}
 	}
@@ -523,9 +622,15 @@ public final class FarGeneration implements AutoCloseable {
 		for (Generating work : generating)
 			release(work);
 		generating.clear();
+		for (Generating work : lingering)
+			release(work);
+		lingering.clear();
+		lingeringUntil.clear();
 		roughWorkers.shutdownNow();
 		roughPasses.clear();
 		toGenerate.clear();
+		refining.clear();
+		roughHeld.clear();
 		held.clear();
 		arrived.clear();
 		unusable.clear();

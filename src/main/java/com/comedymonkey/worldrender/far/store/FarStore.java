@@ -413,6 +413,20 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	}
 
 	/**
+	 * What kind of tile is held for this key (FarTile.KIND_ROUGH and so on), or -1 for none, without loading the tile:
+	 * for telling ground that is only roughly known, and still to be made real, from ground that is done. The first
+	 * question about a region whose tiles are only on disk reads that file's table of slots, once; after that it is a
+	 * look-up.
+	 */
+	public int kind(FarTileKey key) {
+		Held held = cache.get(key);
+		if (held != null)
+			return held.tile.kind();
+		Meta stored = diskMeta(key);
+		return stored == null ? -1 : stored.kind();
+	}
+
+	/**
 	 * Writes out everything not yet written and stops the store's threads. Coarser tiles still owed are not built first:
 	 * they are found again when the store is next opened.
 	 */

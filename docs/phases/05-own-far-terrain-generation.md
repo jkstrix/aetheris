@@ -503,3 +503,35 @@ second, real Y a second, tick Z ms", and whether "Can't keep up" appears. To see
 - Tests: `RoughPassGameTest` (4). The changed paths in `FarGeneration` have no test of their own; they need a server.
 - Whole suite after these changes: passes (`./gradlew test`, exit 0, results sent to a separate folder as before).
 - Sections 1.4 and 5 above say route (c) was not built; this addendum replaces that.
+
+## 10. Addendum, 2026-11-29 afternoon: making rough ground real, quickly
+
+The owner's world stayed treeless: rough tiles filled in seconds and real chunks replaced them at 1 to 2 a second, or
+not at all after a restart. Three causes, found by measuring in a copy of that world (`-PfarGenLog`), in this order.
+
+| Step | Real chunks a second | Server |
+|---|---|---|
+| As it was, after a restart | 0 | idle: every chunk in reach "had a tile", rough or not |
+| Rough tiles asked for again (`FarStore.kind`, `FarFrontier`) | 2 to 4 | a tick overran for every pair of chunks |
+| Patches of 8 by 8 chunks, tickets kept 100 ticks | 16 to 19 | 6 to 10 overruns in 10 s, longest tick 200 to 650 ms |
+| Chunks asked for without the server thread waiting | 30 to 110 | no "Can't keep up", longest tick 89 ms |
+| Throttle retuned (pause 10 ticks, overrun at 75 ms) | about 60, steady | no "Can't keep up", longest tick about 110 ms |
+
+- **Rough tiles are refined, also from earlier sessions.** `FarStore.kind(key)` says what kind of tile is held without
+  loading it; the frontier asks for chunks whose tile is rough as well as chunks with none; generation gives such a
+  chunk no second rough tile and never puts one in line twice (`refining`). A chunk a player loads replaces a rough
+  tile too (`FarServer.onChunkLoaded` used to skip it).
+- **The server thread waited for every chunk.** `ServerChunkCache.getChunkFuture`, called on the server thread, does
+  not return until the chunk is made (`managedBlock(completablefuture::isDone)`). Section 1.4 says the future "is
+  polled in our tick"; it was, after the wait. Found by sampling the server thread's stack 60 times: of the 12 samples
+  that were not idle, most were inside that wait. It is now asked from another thread, which is the branch of that
+  method that does not wait.
+- **Nearest patch first.** The line of chunks to be made real is sorted every 100 ticks by the distance of each
+  chunk's 8 by 8 patch from the nearest player, so chunks made together share the neighbours the game needs round
+  them, and what is made first follows the player.
+- Trial switches, dev only: `-PfarHoldOff`, `-PfarOverrun`, `-PfarMost`, `-PfarLinger`.
+
+Not done: `FarServing` (players on a dedicated server) still asks `has`, so a rough tile from an earlier session is
+not refined for remote players until someone loads the chunk. C2ME was not tried: the bottleneck it would have
+relieved turned out to be our own wait. Stopping at an earlier chunk status was not tried either. The rate was
+measured with one player standing still; in flight it was not measured.

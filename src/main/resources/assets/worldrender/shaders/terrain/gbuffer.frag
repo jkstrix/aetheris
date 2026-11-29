@@ -29,7 +29,7 @@ layout(location = 2) out vec4 oMaterial;
 // x: block light, y: sky light, each 0 to 240 over 255; z: light the surface gives off; w: how much of the sun's light
 // reaches the surface past its own face and its own relief (1 for all of it)
 layout(location = 3) out vec4 oLight;
-// the depth this fragment was drawn at
+// the depth this fragment was drawn at (the layer is cleared to 1, the far end of the view, which reads as "no terrain")
 layout(location = 4) out float oDepth;
 
 // How far below its face a texture's relief can reach, in blocks (LabPBR: a height of 0 is a quarter of a block down).

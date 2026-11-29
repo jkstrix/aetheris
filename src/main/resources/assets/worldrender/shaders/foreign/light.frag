@@ -100,6 +100,12 @@ void main() {
 	vec3 fromBlocks = toLinear(lightmapColor(uLightmap, vec2(levels.x, 0.0)).rgb);
 	vec3 gameLight = toLinear(lightmapColor(uLightmap, levels).rgb);
 	vec3 fromSky = max(gameLight - fromBlocks, 0.0);
+	// A light carried in the hand lights the hand, and the thing itself glows: the game draws both in the light of the
+	// place the player stands, so in the dark a torch in the hand was as dark as the hand. With a light carried
+	// (uPyramid.w says how strong, above the 1 that says this is the hand) the hand is lit by block light of that level.
+	float held = hand ? (uPyramid.w - 1.0) * 256.0 : 0.0;
+	if (held > levels.x)
+		fromBlocks = toLinear(lightmapColor(uLightmap, vec2(held, 0.0)).rgb);
 
 	// Softer than terrain's: a creature is not made of flat faces, and the direction worked out from depth is coarse.
 	// A surface turned from the sun still takes a little of it, so no side of a creature goes flat black.
@@ -120,6 +126,7 @@ void main() {
 	}
 	vec3 engineLight = fromBlocks + fromSky * SKY_FILL + sun;
 	// never more than a few times brighter than drawn: in deep darkness the game's light is nearly nothing to divide by
-	vec3 change = min(engineLight / max(gameLight, vec3(0.02)), vec3(6.0));
+	// (the hand with a light in it, more: in the dark it is the one bright thing)
+	vec3 change = min(engineLight / max(gameLight, vec3(0.02)), vec3(held > levels.x ? 30.0 : 6.0));
 	fragColor = vec4(toScreen(toLinear(drawn.rgb) * change), 1.0);
 }
