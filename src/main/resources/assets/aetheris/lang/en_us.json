@@ -76,7 +76,7 @@
   "aetheris.options.parallaxDepth": "Relief Depth",
   "aetheris.options.parallaxDepth.tooltip": "How deep relief looks. 100% is the standard quarter of a block.",
   "aetheris.options.tracedShadows": "Traced Shadows",
-  "aetheris.options.tracedShadows.tooltip": "The sun's and moon's shadows on solid terrain by hardware ray tracing, in place of the shadow maps. Needs a graphics card with ray tracing, and Shadows. Off, shadows are exactly as they are without it. First version: leaves cast whole-block shadows and plants cast none.",
+  "aetheris.options.tracedShadows.tooltip": "The sun's and moon's shadows on solid terrain by hardware ray tracing, in place of the shadow maps. On a graphics card without ray tracing the shadow maps are used. Needs Shadows. Leaves cast whole-block shadows, and torches, plants and other small things cast none, until rays read textures.",
   "aetheris.options.rayTracing": "Ray Tracing",
   "aetheris.options.rayTracing.tooltip": "Ray-traced lighting, shadows and reflections, through Vulkan.",
   "aetheris.options.upscaling": "Upscaling (DLSS)",

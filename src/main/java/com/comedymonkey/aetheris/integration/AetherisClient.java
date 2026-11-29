@@ -102,6 +102,7 @@ public final class AetherisClient {
 			SEGMENTS.mark(FrameSegments.FRAME_END, System.nanoTime());
 			controller.frameEnd();
 			DevScreenshots.afterFrame(controller);
+			DevRemote.afterFrame(controller);
 		});
 		NeoForge.EVENT_BUS.addListener(AetherisClient::keys);
 		NeoForge.EVENT_BUS.addListener(AetherisClient::fogColour);
@@ -324,7 +325,7 @@ public final class AetherisClient {
 
 	private static void settings(Minecraft mc, TerrainRenderer renderer, float[] sun, boolean fresh) {
 		// the stages are timed only while their figures are shown or being written down
-		renderer.timings().setWanted(AetherisConfig.showOverlay() || Boolean.getBoolean("aetheris.devScreenshots"));
+		renderer.timings().setWanted(AetherisConfig.showOverlay() || Boolean.getBoolean("aetheris.devScreenshots") || DevRemote.ENABLED);
 		renderer.setPbrAtlases(McPbrAtlases.latest());
 		renderer.setEngineLighting(AetherisConfig.ENGINE_LIGHTING.get());
 		renderer.setShadows(AetherisConfig.SHADOWS.get(), AetherisConfig.SHADOW_DISTANCE.get(), AetherisConfig.shadowResolution());

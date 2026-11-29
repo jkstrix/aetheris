@@ -50,6 +50,8 @@ neoForge {
             if (project.hasProperty('devTraced')) systemProperty 'aetheris.devTraced', 'true'
             // -PdevTorches sets four torches on the ground round the player before the pictures
             if (project.hasProperty('devTorches')) systemProperty 'aetheris.devTorches', 'true'
+            // -PdevRemote: the game takes instructions from text files put in <game directory>/aetheris-dev (integration.DevRemote)
+            if (project.hasProperty('devRemote')) systemProperty 'aetheris.devRemote', 'true'
             // -PdevTracedShow draws what the traced shadows' rays did in place of the lit picture
             if (project.hasProperty('devTracedShow')) systemProperty 'aetheris.devTracedShow', 'true'
             if (project.hasProperty('devTracedSync')) systemProperty 'aetheris.devTracedSync', 'true'

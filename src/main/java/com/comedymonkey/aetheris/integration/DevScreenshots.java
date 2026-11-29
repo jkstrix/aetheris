@@ -453,7 +453,7 @@ final class DevScreenshots {
 	 * Says who is drawing the terrain at the moment of a picture: how many sections the game itself has geometry for and
 	 * is drawing, and how many the engine drew. While the engine is on the first must be zero.
 	 */
-	private static void report(Minecraft mc, EngineController controller, String name) {
+	static void report(Minecraft mc, EngineController controller, String name) {
 		Engine engine = controller.engine();
 		LOGGER.info("At the {} picture: the game is drawing {} sections of its own; the engine drew {} + {} of its {} solid sections and {} blended",
 			name, mc.levelRenderer.countRenderedSections(), engine == null ? 0 : engine.terrainRenderer().solidDrawnFirstPass(),
@@ -474,7 +474,7 @@ final class DevScreenshots {
 		}
 	}
 
-	private static void grab(Minecraft mc, String name) {
+	static void grab(Minecraft mc, String name) {
 		// (the first part of the name can be chosen, so that two instances taking pictures at once do not overwrite each other's)
 		Screenshot.grab(mc.gameDirectory, System.getProperty("aetheris.devPrefix", "dev") + "-" + name + ".png", mc.getMainRenderTarget(), message -> LOGGER.info("Saved {}", message.getString()));
 	}

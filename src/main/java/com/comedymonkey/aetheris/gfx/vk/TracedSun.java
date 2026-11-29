@@ -353,7 +353,23 @@ public final class TracedSun implements SunTracer {
 		long from = MemoryUtil.memAddress(mesh);
 		for (int quad = 0; quad < quads; quad++) {
 			long first = from + (long) quad * 4 * TerrainVertex.BYTES;
-			if ((MemoryUtil.memGetByte(first + 19) & TerrainVertex.FLAG_CUTOUT) != 0 && (NO_CUTOUT || slanted(first)))
+			// A thing that gives light casts no shadow where it is as bright as what is round it or brighter: a torch in a
+			// cave or under a roof is a flame, not a post. In the open by day it is the dimmer thing, and its post does cast
+			// (the owner: "torches wouldn't cast shadows, they are a light source", "only if they are lighter or the same
+			// as the area around them"). The mesh does not say which quads are a light's own, so they are known by what
+			// they are in every case that matters: drawn with holes in them (torches, lanterns, fires) and lit by block
+			// light of thirteen or more at their first corner, which only a light's own block has within it. "Brighter
+			// than what is round it" is taken as: its block light is more than the sky light there. That does not change
+			// with the hour, so in the open at night a torch's post still casts the moon's shadow, into ground the
+			// torch itself lights.
+			boolean cutout = (MemoryUtil.memGetByte(first + 19) & TerrainVertex.FLAG_CUTOUT) != 0;
+			int blockLight = MemoryUtil.memGetByte(first + 16) & 0xFF, skyLight = MemoryUtil.memGetByte(first + 17) & 0xFF;
+			// And a quad with holes in it is kept only if it is a whole face of a block, lying on the block grid: leaves. No
+			// texture is read here yet, so a quad counts as solid all over, and the game draws small things as large quads
+			// that are mostly hole: a torch is four planes a block square with a post painted in the middle of each. Kept,
+			// a torch cast the shadow of those planes, a wedge a block wide that did not meet its foot (the owner: "torches'
+			// shadows are an odd shape"). Until rays read textures, such things cast no traced shadow at all.
+			if (cutout && (NO_CUTOUT || slanted(first) || blockLight >= 13 * 16 && blockLight > skyLight || !wholeFace(first)))
 				continue;
 			for (int corner = 0; corner < 4; corner++)
 				MemoryUtil.memPutLong(bytesAt + ((long) kept * 4 + corner) * POSITION_BYTES, MemoryUtil.memGetLong(first + (long) corner * TerrainVertex.BYTES));
@@ -378,6 +394,17 @@ public final class TracedSun implements SunTracer {
 			return;
 		}
 		waiting.add(new Waiting(section, bytesAt, kept * 4 * POSITION_BYTES, kept, ticket));
+	}
+
+	/** Whether a quad is a whole face of a block on the block grid: every corner at a whole number of blocks each way. */
+	private static boolean wholeFace(long first) {
+		for (int corner = 0; corner < 4; corner++)
+			for (int axis = 0; axis < 3; axis++) {
+				float blocks = (MemoryUtil.memGetShort(first + (long) corner * TerrainVertex.BYTES + axis * 2L) & 0xFFFF) / 65535f * 20;
+				if (Math.abs(blocks - Math.round(blocks)) > 0.01f)
+					return false;
+			}
+		return true;
 	}
 
 	/** Whether a quad lies at a slant to the block grid: its first two edges' cross product has more than one large part. */

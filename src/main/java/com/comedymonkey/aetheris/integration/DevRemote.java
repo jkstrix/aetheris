@@ -1,0 +1,163 @@
+package com.comedymonkey.aetheris.integration;
+
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.Locale;
+import java.util.stream.Stream;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.comedymonkey.aetheris.core.EngineController;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.common.ModConfigSpec;
+
+/**
+ * A running game told what to do from outside, for development ({@code -Daetheris.devRemote=true}): so that one game,
+ * started once, can be moved about, have its settings changed and its picture taken many times over, where each trial
+ * used to start a game of its own and wait a minute and a half for it.
+ * <p>
+ * Scripts are text files put into {@code <game directory>/aetheris-dev/}. Each is run a line at a time, in the order
+ * the files are named, and when one is finished a file of the same name with {@code .done} added is written beside
+ * it. The lines:
+ * <pre>
+ * cmd &lt;a game command, as the player&gt;   cmd time set 1800      cmd tp @s 10 80 10 -90 20
+ * set &lt;setting&gt; &lt;value&gt;                   set tracedShadows false (a setting's name as in the config file)
+ * wait &lt;seconds&gt;                           lets the picture settle
+ * shot &lt;name&gt;                              saves screenshots/&lt;prefix&gt;-&lt;name&gt;.png
+ * report &lt;name&gt;                            writes the frame's timings to the log, as the dev pictures do
+ * engine on|off                            switches between the engine and vanilla rendering
+ * quit                                     closes the game
+ * </pre>
+ * Only in a singleplayer world: game commands are run on the game's own server.
+ */
+final class DevRemote {
+	static final boolean ENABLED = Boolean.getBoolean("aetheris.devRemote");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
+
+	private static final ArrayDeque<String> lines = new ArrayDeque<>();
+	private static Path running;
+	private static long waitUntil, lookedAt;
+
+	private DevRemote() {}
+
+	/** Called after every frame, on the render thread. */
+	static void afterFrame(EngineController controller) {
+		Minecraft mc = Minecraft.getInstance();
+		if (!ENABLED || mc.level == null || mc.player == null)
+			return;
+		long now = System.nanoTime();
+		if (now < waitUntil)
+			return;
+		if (running == null) {
+			// (the folder is looked in five times a second, not every frame)
+			if (now - lookedAt < 200_000_000L)
+				return;
+			lookedAt = now;
+			Path folder = mc.gameDirectory.toPath().resolve("aetheris-dev");
+			try {
+				Files.createDirectories(folder);
+				try (Stream<Path> files = Files.list(folder)) {
+					running = files.filter(file -> file.getFileName().toString().endsWith(".txt") && !Files.exists(done(file))).sorted().findFirst().orElse(null);
+				}
+				if (running == null)
+					return;
+				lines.addAll(Files.readAllLines(running));
+				LOGGER.info("Dev remote: running {}", running.getFileName());
+			} catch (IOException e) {
+				LOGGER.warn("Dev remote: could not read the scripts folder", e);
+				return;
+			}
+		}
+		// one line a frame, so that what a line changes is drawn before the next line is run
+		String line = lines.pollFirst();
+		if (line == null) {
+			try {
+				Files.writeString(done(running), "done\n");
+			} catch (IOException e) {
+				LOGGER.warn("Dev remote: could not mark {} as done", running.getFileName(), e);
+			}
+			LOGGER.info("Dev remote: finished {}", running.getFileName());
+			running = null;
+			return;
+		}
+		line = line.strip();
+		if (line.isEmpty() || line.startsWith("#"))
+			return;
+		try {
+			run(mc, controller, line);
+		} catch (RuntimeException e) {
+			LOGGER.warn("Dev remote: \"{}\" failed: {}", line, e.toString());
+		}
+	}
+
+	private static Path done(Path script) {
+		return script.resolveSibling(script.getFileName() + ".done");
+	}
+
+	private static void run(Minecraft mc, EngineController controller, String line) {
+		int space = line.indexOf(' ');
+		String word = space < 0 ? line : line.substring(0, space), rest = space < 0 ? "" : line.substring(space + 1).strip();
+		switch (word.toLowerCase(Locale.ROOT)) {
+			case "cmd" -> {
+				MinecraftServer server = mc.getSingleplayerServer();
+				if (server == null)
+					throw new IllegalStateException("there is no singleplayer server to run a command on");
+				java.util.UUID id = mc.player.getUUID();
+				server.execute(() -> {
+					ServerPlayer player = server.getPlayerList().getPlayer(id);
+					if (player != null)
+						server.getCommands().performPrefixedCommand(player.createCommandSourceStack().withPermission(4).withSuppressedOutput(), rest);
+				});
+				// (the server runs it on its own thread, and what it changes reaches the client a tick or two later)
+				waitUntil = System.nanoTime() + 250_000_000L;
+			}
+			case "set" -> {
+				String[] parts = rest.split("\\s+", 2);
+				set(parts[0], parts.length > 1 ? parts[1] : "");
+			}
+			case "wait" -> waitUntil = System.nanoTime() + (long) (Double.parseDouble(rest) * 1.0e9);
+			case "shot" -> DevScreenshots.grab(mc, rest);
+			case "report" -> DevScreenshots.report(mc, controller, rest);
+			case "engine" -> AetherisConfig.ENABLED.set(rest.equalsIgnoreCase("on"));
+			case "quit" -> mc.stop();
+			default -> throw new IllegalArgumentException("no such instruction");
+		}
+	}
+
+	/** Sets one of the mod's client settings by the name it has in the config file. */
+	@SuppressWarnings({"unchecked", "rawtypes"})
+	private static void set(String name, String value) {
+		try {
+			for (Field field : AetherisConfig.class.getDeclaredFields()) {
+				if (!Modifier.isStatic(field.getModifiers()) || !ModConfigSpec.ConfigValue.class.isAssignableFrom(field.getType()))
+					continue;
+				ModConfigSpec.ConfigValue setting = (ModConfigSpec.ConfigValue) field.get(null);
+				List<String> path = setting.getPath();
+				if (!path.get(path.size() - 1).equalsIgnoreCase(name))
+					continue;
+				Object now = setting.get();
+				if (now instanceof Boolean)
+					setting.set(Boolean.parseBoolean(value));
+				else if (now instanceof Integer)
+					setting.set(Integer.parseInt(value));
+				else if (now instanceof Double)
+					setting.set(Double.parseDouble(value));
+				else
+					throw new IllegalArgumentException("a setting of a kind this cannot set: " + now.getClass().getSimpleName());
+				return;
+			}
+		} catch (IllegalAccessException e) {
+			throw new IllegalStateException(e);
+		}
+		throw new IllegalArgumentException("no setting named " + name);
+	}
+}

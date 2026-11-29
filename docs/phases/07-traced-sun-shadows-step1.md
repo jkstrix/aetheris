@@ -55,3 +55,16 @@ be switched off, and with it off the picture that was dialled in must be unchang
 - More than 16,384 sections with solid geometry: the rest cast nothing (logged once).
 - Windows only. No unit tests: all of it needs a GPU. Checked from two viewpoints at two times of day.
 - With traced shadows on, the shadow maps are still drawn at full cost, so nothing is saved yet.
+
+## Later the same day
+
+- **On by default** (the owner, having tried it: "traced shadows are amazing and should be on by default"). A card
+  without ray tracing, or any failure to start, falls back to the shadow maps with a line in the log. Reading
+  textures (leaves' real shapes, torches, plants) and everything else rays could do are left for the ray tracing work
+  proper, by the owner's decision.
+- **The stripes** were not the two causes given above alone. OpenGL and Vulkan lay the shared image's memory out in
+  tiles of 128 pixels by 8 in different orders, so the ray shader had each pixel's depth but the wrong idea of which
+  pixel it was. OpenGL now works out each ray's start (`shaders/trace/depth.comp`) and the tracer answers in the same
+  pixel of the same image.
+- Cutout quads are kept only when they are whole block faces (leaves); a light brighter than the sky light where it
+  stands casts nothing.

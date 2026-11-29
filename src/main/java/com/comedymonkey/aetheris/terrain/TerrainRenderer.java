@@ -1268,7 +1268,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		// (the frame's numbers are written first: the tracer takes the view's matrix and the camera's place from them, and
 		// what stands in them before this is whatever pass came last, a shadow map's or a light's among them)
-		writeUniforms(view, 0);
+		if (sunTracer != null)
+			writeUniforms(view, 0);
 		traceSun();
 		writeUniforms(view, 0);
 

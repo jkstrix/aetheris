@@ -96,9 +96,9 @@ public final class AetherisConfig {
 			.translation("aetheris.options.sky")
 			.define("sky", true);
 		TRACED_SHADOWS = builder
-			.comment("The sun's and moon's shadows on solid terrain by hardware ray tracing, in place of the shadow maps: sharp where things touch, and right at any distance within the loaded chunks. Needs a graphics card with ray tracing, and shadows. Off, shadows are exactly as they are without it. First version: leaves cast whole-block shadows and plants cast none.")
+			.comment("The sun's and moon's shadows on solid terrain by hardware ray tracing, in place of the shadow maps: sharp where things touch, and right at any distance within the loaded chunks. On a graphics card without ray tracing the shadow maps are used, as they are with this off. Needs shadows. Leaves cast whole-block shadows, and torches, plants and other small things cast none, until rays read textures.")
 			.translation("aetheris.options.tracedShadows")
-			.define("tracedShadows", false);
+			.define("tracedShadows", true);
 		LOOK = builder
 			.comment("Fantasy colour, as a percentage: warm sunlight and cool shade, haze that turns blue and then lavender with distance, mist in far valleys, richer greens, warmer earth, turquoise shallows, and a glowing horizon. 0 is the neutral picture. Needs engineLighting.")
 			.translation("aetheris.options.look")
