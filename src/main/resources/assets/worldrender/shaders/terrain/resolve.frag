@@ -22,6 +22,8 @@ layout(binding = 11) uniform sampler2D uLightCells;
 layout(binding = 10) uniform sampler2DShadow uEntityShadows;
 // the last frame's picture, kept after its see-through things were drawn
 layout(binding = 9) uniform sampler2D uHistory;
+// where the sun reaches, as rays found it; bound only when uEntityShadow.y says there is such a picture this frame
+layout(binding = 12) uniform sampler2D uTracedSun;
 
 in vec2 vScreen;
 
@@ -147,6 +149,15 @@ void main() {
 		}
 		fragColor = vec4(shown, 1.0);
 	} else if (uDebug.y > 0.5) {
+		// The sun's shadow as rays found it, where there is such an answer: for the game's own terrain, which is what the
+		// rays were sent through, and not for far terrain, which keeps its own shadow map. One ray a pixel gives an edge
+		// one pixel hard, so the pixel's answer is taken with its four neighbours'.
+		if (uEntityShadow.y > 0.5 && (uFar.y <= 0.0 || length(position.xz) < uFar.x)) {
+			ivec2 last = textureSize(uTracedSun, 0) - 1;
+			tracedSun = 0.4 * texelFetch(uTracedSun, pixel, 0).r
+				+ 0.15 * (texelFetch(uTracedSun, min(pixel + ivec2(1, 0), last), 0).r + texelFetch(uTracedSun, max(pixel - ivec2(1, 0), ivec2(0)), 0).r
+					+ texelFetch(uTracedSun, min(pixel + ivec2(0, 1), last), 0).r + texelFetch(uTracedSun, max(pixel - ivec2(0, 1), ivec2(0)), 0).r);
+		}
 		// a smooth surface mirrors what the screen shows of the world
 		if (material.x < 0.6)
 			reflectedScene = sceneReflection(position, normal, normalize(-position), material.x);

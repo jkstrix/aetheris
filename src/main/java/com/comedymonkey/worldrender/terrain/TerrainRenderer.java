@@ -256,6 +256,16 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** Where the sky's shared sums are in the uniform block, and the sums as last worked out, with what they were worked out for. */
 	private static final int SKY_TERMS_AT = UNIFORM_BYTES - 96, LOOK_AT = UNIFORM_BYTES - 16;
 	private float look = 1, underwater, underwaterDepth, underwaterCovered;
+	// the sun's shadows by ray tracing, when one is set: see setSunTracer
+	private SunTracer sunTracer;
+	private GpuTexture tracedLight;
+	private final float[] tracerMatrix = new float[16];
+	/** Sections whose meshes were stored before the tracer was set, still to be read back from the GPU and given to it. */
+	private final java.util.ArrayDeque<long[]> tracerBacklog = new java.util.ArrayDeque<>();
+	/** Sections the tracer has been given since it was set: what is in the backlog for them is out of date. */
+	private final it.unimi.dsi.fastutil.longs.LongOpenHashSet tracerKnows = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+	private ByteBuffer tracerScratch;
+	private boolean tracerFailed;
 	private final float[] skyTerms = new float[20];
 	private float skyTermsSunX = Float.NaN, skyTermsSunY, skyTermsSunZ, skyTermsCover;
 	private final FarTerrainRenderer far;
@@ -472,6 +482,16 @@ public final class TerrainRenderer implements AutoCloseable {
 					far.nearChunk(SectionKey.x(section), SectionKey.z(section), -1);
 				table.remove(section);
 				solidChanged(section);
+				if (sunTracer != null)
+					sunTracer.sectionReleased(section);
+			}
+
+			@Override
+			public void storedMesh(long section, ByteBuffer vertices, int vertexCount) {
+				if (sunTracer != null) {
+					sunTracer.sectionStored(section, vertices, vertexCount);
+					tracerKnows.add(section);
+				}
 			}
 		});
 		// the attributes of TerrainVertex, at the locations lib/terrain_vertex.glsl declares
@@ -1244,6 +1264,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		} else {
 			drawFar(view);
 		}
+		traceSun();
 		writeUniforms(view, 0);
 
 		device.pushDebugGroup("terrain resolve");
@@ -1268,6 +1289,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			layers.add(bound(FOR_RESOLVE, 10, entityMap.depth, shadowSampler));
 		if (farShadowActive)
 			layers.add(bound(FOR_RESOLVE, 13, far.shadowTexture(), shadowSampler));
+		if (tracedLight != null)
+			layers.add(new TextureBinding(12, tracedLight, layerSampler));
 		device.drawFullscreen(resolveProgram, null, layers, uniforms);
 		timings.end(RESOLVE);
 		device.popDebugGroup();
@@ -1401,6 +1424,67 @@ public final class TerrainRenderer implements AutoCloseable {
 		underwater = submerged ? 1 : 0;
 		underwaterDepth = submerged ? Math.max(0, depth) : 0;
 		underwaterCovered = submerged && covered ? 1 : 0;
+	}
+
+	/**
+	 * Sets, or with null takes away, the tracer that says where the sun reaches solid terrain. With one set, the
+	 * lighting pass reads its answer in place of the shadow maps for solid terrain; with none, everything is as it was
+	 * before there was such a thing. The renderer closes a tracer it is given, when it is given another or is itself closed.
+	 */
+	public void setSunTracer(SunTracer tracer) {
+		if (tracer == sunTracer)
+			return;
+		if (sunTracer != null)
+			sunTracer.close();
+		sunTracer = tracer;
+		tracedLight = null;
+		tracerFailed = false;
+		tracerBacklog.clear();
+		tracerKnows.clear();
+		// the meshes already on the GPU are read back from it, a few a frame, and given to the tracer
+		if (tracer != null)
+			terrain.forEachOpaque((section, range, vertices) -> tracerBacklog.add(new long[] {section, range.block(), range.offset(), vertices}));
+	}
+
+	public SunTracer sunTracer() {
+		return sunTracer;
+	}
+
+	/** This frame's rays: the frame's depth is drawn where the tracer reads it, and the tracer is asked. */
+	private void traceSun() {
+		tracedLight = null;
+		if (sunTracer == null || tracerFailed || !shadowActive || !engineLighting || debugLayer != DebugLayer.NONE || gbuffer == null)
+			return;
+		try {
+			for (int read = 0; read < 24 && !tracerBacklog.isEmpty(); read++) {
+				long[] next = tracerBacklog.pollFirst();
+				long section = next[0];
+				int vertices = (int) next[3];
+				// gone, or stored again since: the tracer has been told already
+				if (tracerKnows.contains(section) || table.slotOf(section) < 0)
+					continue;
+				int bytes = vertices * TerrainVertex.BYTES;
+				if (tracerScratch == null || tracerScratch.capacity() < bytes)
+					tracerScratch = direct(Math.max(bytes, 1 << 20));
+				tracerScratch.clear().limit(bytes);
+				device.readBuffer(terrain.meshBuffer((int) next[1]), next[2], tracerScratch);
+				tracerScratch.clear().limit(bytes);
+				sunTracer.sectionStored(section, tracerScratch, vertices);
+			}
+			GpuFramebuffer target = sunTracer.depthTarget(gbufferWidth, gbufferHeight);
+			if (target == null)
+				return;
+			device.drawFullscreen(copyProgram, target, List.of(new TextureBinding(0, depthCopy, layerSampler)), uniforms);
+			for (int i = 0; i < 16; i++)
+				tracerMatrix[i] = uniformBytes.getFloat(64 + i * 4);
+			tracedLight = sunTracer.trace(tracerMatrix, uniformBytes.getInt(176), uniformBytes.getInt(180), uniformBytes.getInt(184), uniformBytes.getFloat(192),
+				uniformBytes.getFloat(196), uniformBytes.getFloat(200), uniformBytes.getFloat(336), uniformBytes.getFloat(340), uniformBytes.getFloat(344));
+		} catch (RuntimeException e) {
+			// the shadow maps are still there: traced shadows stop, and the picture goes on with the maps
+			tracerFailed = true;
+			tracedLight = null;
+			org.slf4j.LoggerFactory.getLogger("Aetheris").error("Traced shadows failed and are off until switched on again; the shadow maps are used", e);
+		}
 	}
 
 	/** @param amount how much of the look there is (shaders/lib/look.glsl): 0 for the neutral picture to 1 */
@@ -1819,7 +1903,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			.putFloat(2860, lightCells != null && lightCount > 0 ? 1 : 0);
 		uniformBytes.putFloat(2832, view.depthScale()).putFloat(2836, view.depthOffset()).putFloat(2840, volumetric).putFloat(2844, 0);
 		entityMap.matrix.get(2752, uniformBytes);
-		uniformBytes.putFloat(2816, entityMapRead() ? 1 : 0).putFloat(2820, 0).putFloat(2824, 0).putFloat(2828, 0);
+		uniformBytes.putFloat(2816, entityMapRead() ? 1 : 0).putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, 0).putFloat(2828, 0);
 		previousViewProjection.get(2672, uniformBytes);
 		uniformBytes.putFloat(2736, (float) (view.cameraX() - previousX)).putFloat(2740, (float) (view.cameraY() - previousY))
 			.putFloat(2744, (float) (view.cameraZ() - previousZ)).putFloat(2748, historyValid && reflections && engineLighting ? 1 : 0);
@@ -2068,6 +2152,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	@Override
 	public void close() {
+		setSunTracer(null);
 		terrain.setOpaqueListener(null);
 		far.close();
 		timings.close();

@@ -77,7 +77,7 @@ import com.comedymonkey.worldrender.far.store.RegionFile.Meta;
  * thousand files), and closing waits for what has not been written.
  */
 public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 
 	/** How much decoded terrain {@link #open(Path, int)} lets the cache hold. A tile of hilly ground is about 9 KB decoded. */
 	public static final long DEFAULT_CACHE_BYTES = 64L << 20;
@@ -227,7 +227,7 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 		workers = new Thread[threads];
 		for (int i = 0; i < threads; i++) {
 			int worker = i;
-			workers[i] = new Thread(() -> work(worker), "WorldRender far store " + (i + 1));
+			workers[i] = new Thread(() -> work(worker), "Aetheris far store " + (i + 1));
 			workers[i].setDaemon(true);
 			// a little under the game's own threads: none of this is worth a dropped frame
 			workers[i].setPriority(Thread.NORM_PRIORITY - 1);

@@ -29,7 +29,7 @@ import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 
 /**
- * WorldRender's video settings, opened in place of the game's own Video Settings screen. It holds the engine's
+ * Aetheris's video settings, opened in place of the game's own Video Settings screen. It holds the engine's
  * settings in groups, then those of the game's video settings that still mean something while the engine draws the
  * world. The game's own screen stays one button away, and is the only place for the settings left out here.
  * <p>
@@ -109,6 +109,7 @@ public final class WorldRenderVideoScreen extends OptionsSubScreen {
 				new OptionInstance.IntRange(10, 200), WorldRenderConfig.PARALLAX_DEPTH.get(), WorldRenderConfig.PARALLAX_DEPTH::set));
 
 		header("raytracing");
+		list.addSmall(toggle("tracedShadows", WorldRenderConfig.TRACED_SHADOWS.get(), WorldRenderConfig.TRACED_SHADOWS::set));
 		planned("rayTracing", "upscaling", "frameGeneration");
 
 		header("system");
@@ -203,7 +204,7 @@ public final class WorldRenderVideoScreen extends OptionsSubScreen {
 	}
 
 	/**
-	 * The one setting for clouds: off, the game's own (fast or fancy), or WorldRender's. It stands for two settings, the
+	 * The one setting for clouds: off, the game's own (fast or fancy), or Aetheris's. It stands for two settings, the
 	 * game's Clouds and the engine's, which were first shown as two buttons; the owner's verdict: "there are now two
 	 * cloud settings". The engine's clouds are drawn only while the game's are not off, so choosing them switches the
 	 * game's on as well.

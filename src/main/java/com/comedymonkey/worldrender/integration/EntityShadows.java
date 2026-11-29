@@ -32,7 +32,7 @@ import net.minecraft.world.entity.Entity;
  * after: the view, the framebuffer that was bound and its viewport are put back as they were.
  */
 final class EntityShadows {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	/** The most entities drawn into the map in a frame; beyond it the rest, in the game's own order, are simply left out. */
 	private static final int MOST = 256;
 	private static boolean failed;

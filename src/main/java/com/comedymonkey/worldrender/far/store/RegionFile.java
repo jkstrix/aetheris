@@ -57,7 +57,7 @@ import com.comedymonkey.worldrender.far.FarTileKey;
  * tiles the file has ({@link #has}) stays in memory throughout and takes no lock.
  */
 final class RegionFile {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 
 	/** A region is 2^SHIFT tiles along each side. */
 	static final int SHIFT = 5, SIDE = 1 << SHIFT, TILES = SIDE * SIDE;

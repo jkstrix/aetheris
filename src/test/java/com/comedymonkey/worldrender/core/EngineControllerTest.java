@@ -210,7 +210,7 @@ class EngineControllerTest {
 	@Test
 	void aMissingHookKeepsVanillaAndSaysWhy() {
 		Host host = new Host();
-		host.problems = List.of("the game has changed what WorldRender hooks into (LevelRendererMixin)");
+		host.problems = List.of("the game has changed what Aetheris hooks into (LevelRendererMixin)");
 		EngineController controller = controller(host);
 		controller.frameStart(1);
 		assertFalse(controller.isActive());
@@ -280,10 +280,10 @@ class EngineControllerTest {
 	void theReportSaysWhatIsRunningOrWhyNot() {
 		Host host = new Host();
 		EngineController controller = controller(host);
-		assertEquals(List.of("WorldRender: off (vanilla rendering)"), EngineReport.lines(controller, false));
+		assertEquals(List.of("Aetheris: off (vanilla rendering)"), EngineReport.lines(controller, false));
 		controller.frameStart(1);
 		List<String> on = EngineReport.lines(controller, true);
-		assertEquals("WorldRender: on", on.get(0));
+		assertEquals("Aetheris: on", on.get(0));
 		assertEquals("Fake Card, Fake 1.0", on.get(1));
 		assertTrue(on.stream().anyMatch(line -> line.startsWith("engine video memory: 64 of 8192 MB")), on.toString());
 		assertTrue(on.stream().anyMatch(line -> line.startsWith("terrain: 0 sections known")), on.toString());

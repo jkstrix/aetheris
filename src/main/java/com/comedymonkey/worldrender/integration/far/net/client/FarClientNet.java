@@ -40,7 +40,7 @@ import net.neoforged.neoforge.common.NeoForge;
  * Client only. Nothing that a dedicated server loads may name this class.
  */
 public final class FarClientNet {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender/FarClient");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris/FarClient");
 	/** Ticks to wait for a welcome before making do without the server. */
 	private static final int WELCOME_TIMEOUT = 100;
 	private static final int CACHE_THREADS = 2;
@@ -59,7 +59,7 @@ public final class FarClientNet {
 
 	private FarClientNet() {
 		ThreadPoolExecutor decoder = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>(DECODE_BACKLOG), runnable -> {
-			Thread thread = new Thread(runnable, "WorldRender far decode");
+			Thread thread = new Thread(runnable, "Aetheris far decode");
 			thread.setDaemon(true);
 			thread.setPriority(Thread.NORM_PRIORITY - 1);
 			return thread;

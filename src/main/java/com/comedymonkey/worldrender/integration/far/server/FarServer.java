@@ -57,7 +57,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  * own threads.
  */
 public final class FarServer {
-	static final Logger LOGGER = LoggerFactory.getLogger("WorldRender/FarServer");
+	static final Logger LOGGER = LoggerFactory.getLogger("Aetheris/FarServer");
 
 	private static volatile FarServer current;
 	private static volatile FarGenerationDriver generationDriver;
@@ -129,10 +129,10 @@ public final class FarServer {
 		this.limits = FarServerConfig.limits();
 		this.storeThreads = FarServerConfig.STORE_THREADS.get();
 		Path root = server.getWorldPath(LevelResource.ROOT);
-		this.pump = Executors.newSingleThreadExecutor(runnable -> thread(runnable, "WorldRender far serve"));
+		this.pump = Executors.newSingleThreadExecutor(runnable -> thread(runnable, "Aetheris far serve"));
 		AtomicInteger number = new AtomicInteger();
 		this.encoders = Executors.newFixedThreadPool(FarServerConfig.SERVE_THREADS.get(),
-			runnable -> thread(runnable, "WorldRender far encode " + number.incrementAndGet()));
+			runnable -> thread(runnable, "Aetheris far encode " + number.incrementAndGet()));
 		this.serving = new FarServing(limits, worldId(root), pump, encoders);
 		if (generationDriver != null)
 			serving.generator(new Generation());

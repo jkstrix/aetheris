@@ -21,6 +21,7 @@ public final class WorldRenderConfig {
 	public static final ModConfigSpec.BooleanValue CLOUDS;
 	public static final ModConfigSpec.IntValue VOLUMETRIC;
 	public static final ModConfigSpec.IntValue LOOK;
+	public static final ModConfigSpec.BooleanValue TRACED_SHADOWS;
 	public static final ModConfigSpec.IntValue FAR_TERRAIN;
 	public static final ModConfigSpec.BooleanValue ENTITY_SHADOWS;
 	public static final ModConfigSpec.BooleanValue REFLECTIONS;
@@ -35,7 +36,7 @@ public final class WorldRenderConfig {
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
 		ENABLED = builder
-			.comment("Use WorldRender. Off renders the game exactly as vanilla does.")
+			.comment("Use Aetheris. Off renders the game exactly as vanilla does.")
 			.translation("worldrender.configuration.enabled")
 			.define("enabled", true);
 		SHOW_OVERLAY = builder
@@ -43,15 +44,15 @@ public final class WorldRenderConfig {
 			.translation("worldrender.configuration.showOverlay")
 			.define("showOverlay", false);
 		VRAM_BUDGET_MB = builder
-			.comment("The amount of video memory, in megabytes, that WorldRender measures its own use against in the overlay and its reports. It is not yet a limit. 0 chooses half of the graphics card's memory.")
+			.comment("The amount of video memory, in megabytes, that Aetheris measures its own use against in the overlay and its reports. It is not yet a limit. 0 chooses half of the graphics card's memory.")
 			.translation("worldrender.configuration.vramBudgetMb")
 			.defineInRange("vramBudgetMb", 0, 0, 65536);
 		GPU_DEBUG = builder
-			.comment("Name WorldRender's passes and objects for graphics debuggers. Costs a little time. Applies the next time WorldRender is switched on.")
+			.comment("Name Aetheris's passes and objects for graphics debuggers. Costs a little time. Applies the next time Aetheris is switched on.")
 			.translation("worldrender.configuration.gpuDebug")
 			.define("gpuDebug", false);
 		ENGINE_LIGHTING = builder
-			.comment("Light solid terrain with WorldRender's sun, materials and relief. Off shades it exactly as vanilla does.")
+			.comment("Light solid terrain with Aetheris's sun, materials and relief. Off shades it exactly as vanilla does.")
 			.translation("worldrender.options.engineLighting")
 			.define("engineLighting", true);
 		PARALLAX = builder
@@ -91,9 +92,13 @@ public final class WorldRenderConfig {
 			.translation("worldrender.options.entityShadows")
 			.define("entityShadows", true);
 		SKY = builder
-			.comment("WorldRender draws the sky: the air's colour worked out from the sun, real sunrises and sunsets, a round sun and moon, a rich night sky with shooting stars, and northern lights on some nights. Off leaves the game's sky. Needs engineLighting.")
+			.comment("Aetheris draws the sky: the air's colour worked out from the sun, real sunrises and sunsets, a round sun and moon, a rich night sky with shooting stars, and northern lights on some nights. Off leaves the game's sky. Needs engineLighting.")
 			.translation("worldrender.options.sky")
 			.define("sky", true);
+		TRACED_SHADOWS = builder
+			.comment("The sun's and moon's shadows on solid terrain by hardware ray tracing, in place of the shadow maps: sharp where things touch, and right at any distance within the loaded chunks. Needs a graphics card with ray tracing, and shadows. Off, shadows are exactly as they are without it. First version: leaves cast whole-block shadows and plants cast none.")
+			.translation("worldrender.options.tracedShadows")
+			.define("tracedShadows", false);
 		LOOK = builder
 			.comment("Fantasy colour, as a percentage: warm sunlight and cool shade, haze that turns blue and then lavender with distance, mist in far valleys, richer greens, warmer earth, turquoise shallows, and a glowing horizon. 0 is the neutral picture. Needs engineLighting.")
 			.translation("worldrender.options.look")
@@ -103,11 +108,11 @@ public final class WorldRenderConfig {
 			.translation("worldrender.options.volumetric")
 			.defineInRange("volumetric", 100, 0, 200);
 		FAR_TERRAIN = builder
-			.comment("WorldRender draws the ground beyond the game's render distance, out to this many chunks, lit and hazed like the rest of the world, from its own record of the world. 0 switches far terrain off.")
+			.comment("Aetheris draws the ground beyond the game's render distance, out to this many chunks, lit and hazed like the rest of the world, from its own record of the world. 0 switches far terrain off.")
 			.translation("worldrender.options.farTerrain")
 			.defineInRange("farTerrain", 96, 0, 128);
 		CLOUDS = builder
-			.comment("WorldRender draws the clouds: each drift see-through to its own degree, lit by the sun's colour, and shading the ground under it. Off leaves the game's clouds. The game's own Clouds setting still switches clouds off altogether. Needs engineLighting.")
+			.comment("Aetheris draws the clouds: each drift see-through to its own degree, lit by the sun's colour, and shading the ground under it. Off leaves the game's clouds. The game's own Clouds setting still switches clouds off altogether. Needs engineLighting.")
 			.translation("worldrender.options.clouds")
 			.define("clouds", true);
 		SHADOWS = builder

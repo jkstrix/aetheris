@@ -33,7 +33,7 @@ public final class EngineReport {
 			return lines(controller, enabled);
 		List<String> lines = new ArrayList<>();
 		FrameTimeHistogram frames = engine.frameTimes();
-		lines.add(String.format(Locale.ROOT, "WorldRender: %.2f ms (%.0f fps), 99th %.2f ms", frames.percentileMillis(0.5), frames.medianFps(),
+		lines.add(String.format(Locale.ROOT, "Aetheris: %.2f ms (%.0f fps), 99th %.2f ms", frames.percentileMillis(0.5), frames.medianFps(),
 			frames.percentileMillis(0.99)));
 		var renderer = engine.terrainRenderer();
 		double cpu = 0, gpu = 0;
@@ -51,7 +51,7 @@ public final class EngineReport {
 		List<String> lines = new ArrayList<>();
 		Engine engine = controller.engine();
 		if (engine == null) {
-			lines.add("WorldRender: off (vanilla rendering)");
+			lines.add("Aetheris: off (vanilla rendering)");
 			if (enabled)
 				for (ActivationBlocker blocker : controller.blockers())
 					lines.add("  can't run: " + blocker.message());
@@ -59,7 +59,7 @@ public final class EngineReport {
 		}
 
 		Capabilities caps = engine.device().capabilities();
-		lines.add("WorldRender: on");
+		lines.add("Aetheris: on");
 		lines.add(caps.renderer() + ", " + caps.api());
 		lines.addAll(engine.tracingDevice());
 

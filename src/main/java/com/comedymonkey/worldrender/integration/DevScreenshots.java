@@ -32,7 +32,7 @@ import net.minecraft.server.level.ServerPlayer;
  * never on by default.
  */
 final class DevScreenshots {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	private static final boolean ENABLED = Boolean.getBoolean("worldrender.devScreenshots");
 	/** The time of day to set before the pictures ({@code -Dworldrender.devTime}), or -1 to leave it. */
 	/** Whether to build the showcase wall and move the player to it ({@code -Dworldrender.devShowcase=true}). */
@@ -136,7 +136,7 @@ final class DevScreenshots {
 
 	/**
 	 * Asks for the game's video settings screen, as the Options screen's button does, and saves a picture of whatever
-	 * opens: with the mod working, that is WorldRender's own screen.
+	 * opens: with the mod working, that is Aetheris's own screen.
 	 */
 	private static void settingsPicture(EngineController controller) {
 		Minecraft mc = Minecraft.getInstance();

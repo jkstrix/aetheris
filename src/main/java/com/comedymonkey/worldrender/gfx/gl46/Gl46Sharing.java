@@ -34,6 +34,11 @@ public final class Gl46Sharing {
 			this.depth = depth;
 		}
 
+		/** The texture's OpenGL name, for giving it to the engine's device as a texture of its own. */
+		public int id() {
+			return texture;
+		}
+
 		/** Fills the whole image: a colour image with these bytes (0 to 255), a depth image with {@code depthValue}. */
 		public void fill(int red, int green, int blue, int alpha, float depthValue) {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -120,6 +125,23 @@ public final class Gl46Sharing {
 			}
 		}
 
+		/** Holds OpenGL's later use of both textures until the other API has signalled that it is done with them. */
+		public void waitFor(Texture first, Texture second) {
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				EXTSemaphore.glWaitSemaphoreEXT(semaphore, stack.mallocInt(0), stack.ints(first.texture, second.texture),
+					stack.ints(EXTSemaphore.GL_LAYOUT_GENERAL_EXT, EXTSemaphore.GL_LAYOUT_GENERAL_EXT));
+			}
+		}
+
+		/** Tells the other API that OpenGL's work on both textures, as submitted so far, is done; and submits it. */
+		public void signal(Texture first, Texture second) {
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				EXTSemaphore.glSignalSemaphoreEXT(semaphore, stack.mallocInt(0), stack.ints(first.texture, second.texture),
+					stack.ints(EXTSemaphore.GL_LAYOUT_GENERAL_EXT, EXTSemaphore.GL_LAYOUT_GENERAL_EXT));
+			}
+			GL11.glFlush();
+		}
+
 		/** Tells the other API that OpenGL's work on the texture, as submitted so far, is done; and submits it. */
 		public void signal(Texture texture) {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -146,6 +168,18 @@ public final class Gl46Sharing {
 		int texture = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
 		EXTMemoryObject.glTextureStorageMem2DEXT(texture, 1, depth ? GL30.GL_DEPTH_COMPONENT32F : GL11.GL_RGBA8, width, height, memory, 0);
 		return new Texture(memory, texture, depth);
+	}
+
+	/**
+	 * A colour texture of any format on another API's memory.
+	 *
+	 * @param internalFormat the OpenGL format that is the same as the format the other API made the image in (GL_R32F, say)
+	 */
+	public static Texture importColourTexture(long memoryHandle, long memoryBytes, int width, int height, int internalFormat) {
+		int memory = importMemory(memoryHandle, memoryBytes);
+		int texture = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+		EXTMemoryObject.glTextureStorageMem2DEXT(texture, 1, internalFormat, width, height, memory, 0);
+		return new Texture(memory, texture, false);
 	}
 
 	/** @param memoryHandle the Windows handle of memory exported by the other API, holding one buffer */

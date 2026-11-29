@@ -59,7 +59,8 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	vec4 uReflection;
 	// from camera-relative world position to the entity shadow map: the entities as the sun sees them
 	mat4 uEntityShadowMatrix;
-	// x: 1 when this frame has an entity shadow map
+	// x: 1 when this frame has an entity shadow map, y: 1 when the sun's shadows on solid terrain have been traced this
+	// frame (terrain/resolve.frag reads them)
 	vec4 uEntityShadow;
 	// for turning a depth as stored (0 to 1) into a distance in front of the camera: y / (depth * 2 - 1 + x), which is
 	// the game's own projection undone (its third column's third and fourth numbers)

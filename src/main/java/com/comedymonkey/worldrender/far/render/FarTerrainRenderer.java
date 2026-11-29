@@ -71,7 +71,7 @@ import com.comedymonkey.worldrender.terrain.UploadRing;
  * Apart from what the workers do, everything here is for the render thread.
  */
 public final class FarTerrainRenderer implements AutoCloseable {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	private static final int COMMAND_BYTES = 20, PATCH_BYTES = 48;
 	/** A patch fades in over this long when there is coarser ground under it to fade in over. */
 	private static final long FADE_NANOS = 400_000_000L;
@@ -281,7 +281,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			workerCount = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors() / 3));
 			AtomicInteger named = new AtomicInteger();
 			workers = Executors.newFixedThreadPool(workerCount, task -> {
-				Thread thread = new Thread(task, "WorldRender far terrain mesher " + named.incrementAndGet());
+				Thread thread = new Thread(task, "Aetheris far terrain mesher " + named.incrementAndGet());
 				thread.setDaemon(true);
 				thread.setPriority(Thread.NORM_PRIORITY - 1);
 				return thread;

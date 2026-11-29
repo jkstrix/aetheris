@@ -39,7 +39,7 @@ final class LargeStackThread {
 			} catch (Throwable t) {
 				failure.set(t);
 			}
-		}, "WorldRender Vulkan set-up");
+		}, "Aetheris Vulkan set-up");
 		thread.setDaemon(true);
 		thread.start();
 		try {

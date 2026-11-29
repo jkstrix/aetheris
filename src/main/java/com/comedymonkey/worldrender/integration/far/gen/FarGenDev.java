@@ -32,7 +32,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  * property is set. The chunks it has the game generate are real and are saved in the world, so use a throwaway world.
  */
 public final class FarGenDev {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	private static final Integer RADIUS = Integer.getInteger("worldrender.farGenTest");
 
 	private static ChunkCapture capture;

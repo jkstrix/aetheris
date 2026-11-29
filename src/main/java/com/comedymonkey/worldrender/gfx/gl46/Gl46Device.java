@@ -446,7 +446,7 @@ public final class Gl46Device implements GfxDevice {
 					for (int i = 0; i < HostStateRecord.FIRST_TEXTURE; i++)
 						if (recorded[i] != switchesAsRecorded(i)) {
 							recordTrusted = false;
-							org.slf4j.LoggerFactory.getLogger("WorldRender").info(
+							org.slf4j.LoggerFactory.getLogger("Aetheris").info(
 								"The game's record of graphics state differs from the driver's (value {}: {} against {}); the driver is asked from now on", i,
 								recorded[i], switchesAsRecorded(i));
 							break;
@@ -571,9 +571,9 @@ public final class Gl46Device implements GfxDevice {
 				if (MEASURE_SCOPES) {
 					scopeRestoreNanos += System.nanoTime() - began;
 					if (++scopesMeasured == 4000) {
-						org.slf4j.LoggerFactory.getLogger("WorldRender").info("state scope: {} microseconds to save and {} to restore, on average over {} scopes",
+						org.slf4j.LoggerFactory.getLogger("Aetheris").info("state scope: {} microseconds to save and {} to restore, on average over {} scopes",
 							String.format(java.util.Locale.ROOT, "%.1f", scopeSaveNanos / 1000.0 / scopesMeasured), String.format(java.util.Locale.ROOT, "%.1f", scopeRestoreNanos / 1000.0 / scopesMeasured), scopesMeasured);
-						org.slf4j.LoggerFactory.getLogger("WorldRender").info("state scope: the game's record disagreed with the driver {} times in those scopes (by value: {}); unread {} times",
+						org.slf4j.LoggerFactory.getLogger("Aetheris").info("state scope: the game's record disagreed with the driver {} times in those scopes (by value: {}); unread {} times",
 							java.util.Arrays.stream(recordWrong).sum(), java.util.Arrays.toString(recordWrong), recordUnread);
 						java.util.Arrays.fill(recordWrong, 0);
 						recordUnread = 0;

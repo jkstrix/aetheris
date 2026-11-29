@@ -34,7 +34,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
  * is called from the render thread; only the meshing jobs run elsewhere.
  */
 public final class TerrainStreamer implements AutoCloseable {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 
 	/** The world, as the streamer sees it. */
 	public interface Source {
@@ -168,7 +168,7 @@ public final class TerrainStreamer implements AutoCloseable {
 		this.workerCount = Math.max(1, Runtime.getRuntime().availableProcessors() - 2);
 		AtomicInteger number = new AtomicInteger();
 		this.workers = Executors.newFixedThreadPool(workerCount, job -> {
-			Thread thread = new Thread(job, "WorldRender Mesher " + number.incrementAndGet());
+			Thread thread = new Thread(job, "Aetheris Mesher " + number.incrementAndGet());
 			thread.setDaemon(true);
 			thread.setPriority(Thread.NORM_PRIORITY - 1);
 			return thread;
@@ -283,6 +283,13 @@ public final class TerrainStreamer implements AutoCloseable {
 
 		/** A section's solid mesh is gone. */
 		void released(long section);
+
+		/**
+		 * The same moment as {@link #stored}, with the mesh itself: for whoever keeps something made from the vertices.
+		 *
+		 * @param vertices the packed vertices as they go to the GPU, only to be read during the call
+		 */
+		default void storedMesh(long section, java.nio.ByteBuffer vertices, int vertexCount) {}
 	}
 
 	private OpaqueListener opaqueListener;
@@ -403,8 +410,10 @@ public final class TerrainStreamer implements AutoCloseable {
 			stored.put(result.section, entry);
 			if (translucent != null)
 				blended.put(result.section, entry);
-			if (opaque != null && opaqueListener != null)
+			if (opaque != null && opaqueListener != null) {
 				opaqueListener.stored(result.section, opaque, mesh.opaqueVertices());
+				opaqueListener.storedMesh(result.section, mesh.opaque(), mesh.opaqueVertices());
+			}
 			storedVertices += mesh.opaqueVertices() + mesh.translucentVertices();
 		}
 		meshedTotal++;

@@ -63,7 +63,7 @@ public final class McHost implements HostEnvironment {
 	public java.util.List<String> startProblems() {
 		java.util.List<String> missing = com.comedymonkey.worldrender.mixin.WorldRenderMixinPlugin.missing();
 		return missing.isEmpty() ? java.util.List.of()
-			: java.util.List.of("this version of the game or another mod has changed what WorldRender hooks into (" + String.join(", ", missing) + ")");
+			: java.util.List.of("this version of the game or another mod has changed what Aetheris hooks into (" + String.join(", ", missing) + ")");
 	}
 
 	@Override

@@ -36,7 +36,7 @@ public final class SablePlots {
 		} catch (ClassNotFoundException e) {
 			// no Sable
 		} catch (ReflectiveOperationException | LinkageError e) {
-			LoggerFactory.getLogger("WorldRender").warn("Sable is installed but its plot grid could not be found; its chunks will be captured as far terrain", e);
+			LoggerFactory.getLogger("Aetheris").warn("Sable is installed but its plot grid could not be found; its chunks will be captured as far terrain", e);
 			container = null;
 			inBounds = null;
 		}

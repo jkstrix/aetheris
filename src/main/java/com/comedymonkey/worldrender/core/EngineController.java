@@ -22,7 +22,7 @@ import com.comedymonkey.worldrender.memory.MemoryBudget;
  * All methods are called on the render thread.
  */
 public final class EngineController {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 
 	/** The memory budget before the device has said how much memory the card has, and when it never says. */
 	static final long DEFAULT_BUDGET_BYTES = 2L << 30;
@@ -45,7 +45,7 @@ public final class EngineController {
 		this.settings = settings;
 		permanentBlockers.addAll(IncompatibleMods.find(host::isModLoaded));
 		for (ActivationBlocker blocker : permanentBlockers)
-			LOGGER.warn("WorldRender will stay off: {}", blocker.message());
+			LOGGER.warn("Aetheris will stay off: {}", blocker.message());
 	}
 
 	/** Whether the engine is rendering. Every hook into the game asks this first and does nothing when it is false. */
@@ -119,7 +119,7 @@ public final class EngineController {
 
 	/** Switches the engine off because something went wrong, keeping the reason. */
 	public void fail(String doing, Throwable error) {
-		LOGGER.error("WorldRender failed while {} and has switched to vanilla rendering", doing, error);
+		LOGGER.error("Aetheris failed while {} and has switched to vanilla rendering", doing, error);
 		failure = new ActivationBlocker(ActivationBlocker.Kind.ENGINE_ERROR, "it failed while " + doing + ": " + describe(error));
 		if (engine != null)
 			deactivate();
@@ -153,16 +153,16 @@ public final class EngineController {
 			if (device != null)
 				device.close();
 			if (e instanceof EngineException known && known.kind() == ActivationBlocker.Kind.UNSUPPORTED_DEVICE) {
-				LOGGER.warn("WorldRender will stay off: {}", known.getMessage());
+				LOGGER.warn("Aetheris will stay off: {}", known.getMessage());
 				permanentBlockers.add(new ActivationBlocker(known.kind(), known.getMessage()));
 			} else {
-				LOGGER.error("WorldRender could not start and has stayed on vanilla rendering", e);
+				LOGGER.error("Aetheris could not start and has stayed on vanilla rendering", e);
 				failure = new ActivationBlocker(ActivationBlocker.Kind.ENGINE_ERROR, "it could not start: " + describe(e));
 			}
 			return;
 		}
 		drawsTerrain = true;
-		LOGGER.info("WorldRender is on: {} ({}), {} MB budget", device.capabilities().renderer(), device.capabilities().api(),
+		LOGGER.info("Aetheris is on: {} ({}), {} MB budget", device.capabilities().renderer(), device.capabilities().api(),
 			budget.totalLimit() >> 20);
 		host.onModeChanged(EngineMode.WORLDRENDER);
 	}
@@ -174,11 +174,11 @@ public final class EngineController {
 		try {
 			closing.close();
 			if (!closing.budget().isEmpty())
-				LOGGER.error("WorldRender left GPU memory allocated when it switched off: {}", closing.budget().snapshot());
+				LOGGER.error("Aetheris left GPU memory allocated when it switched off: {}", closing.budget().snapshot());
 		} catch (RuntimeException | Error e) {
-			LOGGER.error("WorldRender failed while switching off", e);
+			LOGGER.error("Aetheris failed while switching off", e);
 		}
-		LOGGER.info("WorldRender is off: vanilla rendering");
+		LOGGER.info("Aetheris is off: vanilla rendering");
 		host.onModeChanged(EngineMode.VANILLA);
 	}
 

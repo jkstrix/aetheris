@@ -10,7 +10,7 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 
 /**
- * The part of WorldRender that runs wherever there is a server: on a dedicated server, and inside a client for its
+ * The part of Aetheris that runs wherever there is a server: on a dedicated server, and inside a client for its
  * integrated one. It keeps and serves far terrain; it draws nothing.
  * <p>
  * This is the mod's entry class for both sides. {@link WorldRenderMod} is a second entry class for the same mod that

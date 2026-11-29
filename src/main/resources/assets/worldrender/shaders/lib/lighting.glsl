@@ -60,6 +60,10 @@ vec3 shadowNudge = vec3(0.0);
 // the way down and arrives from all round, not as a beam.
 float sunThroughWater = 1.0;
 
+// How much of the sun's light reaches this pixel past the terrain, as rays have found it (terrain.SunTracer), or less
+// than nothing when no ray was sent and the shadow maps are to be read. Set by the pass that has such an answer.
+float tracedSun = -1.0;
+
 vec2 castShadow(sampler2DShadow map, mat4 toShadow, vec3 position, vec3 faceNormal) {
 	// Looked up a little way off the surface, for the same reason the map is drawn with a bias. Off along the face
 	// itself: the normal map's direction changes from pixel to pixel and would make the shadow's edge follow it.
@@ -184,15 +188,20 @@ float sunArrives(vec3 position, vec3 faceNormal, vec4 lightData) {
 	// Where there is no shadow map, the game's sky light stands in for one: full only where the sky is open overhead.
 	float arrives = smoothstep(11.0 / 15.0, 1.0, lightData.y * 255.0 / 240.0);
 	if (uShadow.z > 0.5) {
-		// the sharp map where it reaches, the wide one beyond it, beyond that the far map, and beyond that the stand-in
-		vec2 shadow = castShadow(uShadowNear, uShadowViewProjection[0], position, faceNormal);
-		if (shadow.y > 0.0) {
-			vec2 wide = castShadow(uShadowWide, uShadowViewProjection[1], position, faceNormal);
-			if (wide.y > 0.0)
-				arrives = farShadow(position, arrives);
-			shadow = vec2(mix(shadow.x, mix(wide.x, arrives, wide.y), shadow.y), 0.0);
+		if (tracedSun >= 0.0) {
+			// a ray was sent: the maps are not read
+			arrives = tracedSun;
+		} else {
+			// the sharp map where it reaches, the wide one beyond it, beyond that the far map, and beyond that the stand-in
+			vec2 shadow = castShadow(uShadowNear, uShadowViewProjection[0], position, faceNormal);
+			if (shadow.y > 0.0) {
+				vec2 wide = castShadow(uShadowWide, uShadowViewProjection[1], position, faceNormal);
+				if (wide.y > 0.0)
+					arrives = farShadow(position, arrives);
+				shadow = vec2(mix(shadow.x, mix(wide.x, arrives, wide.y), shadow.y), 0.0);
+			}
+			arrives = shadow.x;
 		}
-		arrives = shadow.x;
 		// and what moves: the entities' own map
 		if (entityShadowsFall && uEntityShadow.x > 0.5)
 			arrives *= entityShadow(position, faceNormal);

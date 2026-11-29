@@ -102,7 +102,7 @@ public final class VulkanProbe {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkApplicationInfo application = VkApplicationInfo.calloc(stack)
 				.sType$Default()
-				.pApplicationName(stack.UTF8("WorldRender"))
+				.pApplicationName(stack.UTF8("Aetheris"))
 				.apiVersion(VK12.VK_API_VERSION_1_2);
 			VkInstanceCreateInfo createInfo = VkInstanceCreateInfo.calloc(stack)
 				.sType$Default()

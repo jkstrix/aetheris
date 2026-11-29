@@ -37,7 +37,7 @@ public final class FarServerConfig {
 	static {
 		FarServerLimits defaults = FarServerLimits.DEFAULTS;
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
-		builder.comment("Far terrain: what this server keeps of its world beyond view distance, and sends to players who have WorldRender.",
+		builder.comment("Far terrain: what this server keeps of its world beyond view distance, and sends to players who have Aetheris.",
 			"Changes take effect the next time the server starts.").translation("worldrender.configuration.far").push("farTerrain");
 		ENABLED = builder
 			.comment("Keep and serve far terrain. Off: nothing is stored, and players see only what their own game has seen.")

@@ -30,7 +30,7 @@ import net.neoforged.neoforge.client.event.TextureAtlasStitchedEvent;
  * An animated texture's companions are read from their first frame only.
  */
 public final class McPbrAtlases {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 
 	private static volatile PbrAtlases latest = PbrAtlases.none();
 	private static long versions;

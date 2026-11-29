@@ -272,7 +272,7 @@ public final class FarClientLink implements FarTileSource {
 			if (closeable != null)
 				closeable.close();
 		} catch (Exception e) {
-			org.slf4j.LoggerFactory.getLogger("WorldRender/FarClient").warn("Far terrain: closing the cache failed", e);
+			org.slf4j.LoggerFactory.getLogger("Aetheris/FarClient").warn("Far terrain: closing the cache failed", e);
 		}
 	}
 

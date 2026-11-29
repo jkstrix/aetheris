@@ -32,7 +32,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
  * game's copies of the block containers and the tiles themselves.
  */
 public final class ChunkCapture implements AutoCloseable {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	/** -Dworldrender.farCaptureLog=true writes a line of {@link Stats} to the log every 512 chunks captured. */
 	private static final boolean LOG = Boolean.getBoolean("worldrender.farCaptureLog");
 
@@ -91,7 +91,7 @@ public final class ChunkCapture implements AutoCloseable {
 		AtomicInteger number = new AtomicInteger();
 		// The queue itself has no bound; the count in waiting is the bound, checked before anything is put in.
 		workers = new ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
-			Thread thread = new Thread(task, "WorldRender far " + name + " " + number.incrementAndGet());
+			Thread thread = new Thread(task, "Aetheris far " + name + " " + number.incrementAndGet());
 			thread.setDaemon(true);
 			// below the game's own threads: far terrain can always wait
 			thread.setPriority(Thread.NORM_PRIORITY - 2);

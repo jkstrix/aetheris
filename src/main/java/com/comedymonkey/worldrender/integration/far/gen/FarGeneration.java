@@ -69,7 +69,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  * {@link #afterTick} and {@link #close} are for the server thread.
  */
 public final class FarGeneration implements AutoCloseable {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	/** -Dworldrender.farGenLog=true writes {@link #progress} and the capture's costs to the log every ten seconds. */
 	private static final boolean LOG = Boolean.getBoolean("worldrender.farGenLog");
 
@@ -221,7 +221,7 @@ public final class FarGeneration implements AutoCloseable {
 		// the queue has no bound of its own: roughWaiting is the bound, checked before more is taken on
 		this.roughWorkers = new java.util.concurrent.ThreadPoolExecutor(threads, threads, 30, java.util.concurrent.TimeUnit.SECONDS,
 			new java.util.concurrent.LinkedBlockingQueue<>(), task -> {
-				Thread thread = new Thread(task, "WorldRender far rough " + number.incrementAndGet());
+				Thread thread = new Thread(task, "Aetheris far rough " + number.incrementAndGet());
 				thread.setDaemon(true);
 				thread.setPriority(Thread.NORM_PRIORITY - 2);
 				return thread;

@@ -470,6 +470,47 @@ public final class VulkanDevice implements AutoCloseable {
 		return physical;
 	}
 
+	VkQueue queue() {
+		return queue;
+	}
+
+	long commandPool() {
+		return commandPool;
+	}
+
+	/**
+	 * An image whose memory OpenGL can import, of any colour format, for shaders of both APIs to read and write.
+	 *
+	 * @param format a Vulkan colour format (VK_FORMAT_R32_SFLOAT, say)
+	 */
+	public SharedImage createSharedColourImage(int width, int height, int format) {
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			LongBuffer handle = stack.mallocLong(1);
+			check(vkCreateImage(device, VkImageCreateInfo.calloc(stack)
+				.sType$Default()
+				.pNext(VkExternalMemoryImageCreateInfo.calloc(stack)
+					.sType$Default()
+					.handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT))
+				.imageType(VK_IMAGE_TYPE_2D)
+				.format(format)
+				.extent(extent -> extent.set(width, height, 1))
+				.mipLevels(1)
+				.arrayLayers(1)
+				.samples(VK_SAMPLE_COUNT_1_BIT)
+				.tiling(VK_IMAGE_TILING_OPTIMAL)
+				.usage(VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+					| VK_IMAGE_USAGE_STORAGE_BIT)
+				.sharingMode(VK_SHARING_MODE_EXCLUSIVE)
+				.initialLayout(VK_IMAGE_LAYOUT_UNDEFINED), null, handle), "creating a shared image");
+			long image = handle.get(0);
+			VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
+			vkGetImageMemoryRequirements(device, image, requirements);
+			long memory = allocateExported(requirements, VkMemoryDedicatedAllocateInfo.calloc(stack).sType$Default().image(image), stack);
+			check(vkBindImageMemory(device, image, memory, 0), "binding a shared image's memory");
+			return new SharedImage(image, memory, exportMemory(memory, stack), requirements.size(), width, height, false);
+		}
+	}
+
 	/** Records one batch of commands, submits it, and waits until the GPU has done it. For the rest of this package. */
 	void runAndWait(Consumer<VkCommandBuffer> record) {
 		submit(record, null, null);
@@ -575,7 +616,7 @@ public final class VulkanDevice implements AutoCloseable {
 				.sType$Default()
 				.pApplicationInfo(VkApplicationInfo.calloc(stack)
 					.sType$Default()
-					.pApplicationName(stack.UTF8("WorldRender"))
+					.pApplicationName(stack.UTF8("Aetheris"))
 					.apiVersion(VK12.VK_API_VERSION_1_2));
 			PointerBuffer pointer = stack.mallocPointer(1);
 			check(vkCreateInstance(info, null, pointer), "creating the instance");

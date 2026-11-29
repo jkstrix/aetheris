@@ -34,7 +34,7 @@ public final class Engine implements AutoCloseable {
 	private final int terrainDrawScope = profiler.scope("terrain drawing");
 	private final int terrainScope = profiler.scope("terrain streaming");
 
-	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("WorldRender");
+	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("Aetheris");
 	private boolean terrainReported;
 	private long terrainQuietSince;
 	private long lastFrameStart;

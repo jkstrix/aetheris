@@ -14,7 +14,7 @@ import com.mojang.blaze3d.platform.GlStateManager;
  * record simply cannot be read and the device goes on asking the driver.
  */
 final class McStateRecord implements HostStateRecord {
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 
 	private final Object blend, depth, cull, scissor, offset, colorMask;
 	private final Object[] textures;

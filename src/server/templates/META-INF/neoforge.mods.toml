@@ -7,7 +7,7 @@ modId = "${mod_id}"
 version = "${mod_version}"
 displayName = "${mod_name} Server"
 authors = "${mod_authors}"
-description = '''The server side of WorldRender: keeps, makes and serves the far terrain that WorldRender clients draw. It draws nothing itself and is not needed on a client, whose own WorldRender jar includes it.'''
+description = '''The server side of Aetheris: keeps, makes and serves the far terrain that Aetheris clients draw. It draws nothing itself and is not needed on a client, whose own Aetheris jar includes it.'''
 
 [[dependencies.${mod_id}]]
 modId = "neoforge"

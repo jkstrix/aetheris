@@ -58,7 +58,7 @@ public final class DevFarSource implements FarTileSource, AutoCloseable {
 	public DevFarSource() {
 		AtomicInteger named = new AtomicInteger();
 		pool = Executors.newFixedThreadPool(Math.max(2, Runtime.getRuntime().availableProcessors() / 2), task -> {
-			Thread thread = new Thread(task, "WorldRender made-up far terrain " + named.incrementAndGet());
+			Thread thread = new Thread(task, "Aetheris made-up far terrain " + named.incrementAndGet());
 			thread.setDaemon(true);
 			thread.setPriority(Thread.NORM_PRIORITY - 1);
 			return thread;

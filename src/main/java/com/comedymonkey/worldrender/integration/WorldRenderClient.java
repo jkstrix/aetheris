@@ -303,7 +303,7 @@ public final class WorldRenderClient {
 			tookFabulous = true;
 			graphics.set(net.minecraft.client.GraphicsStatus.FANCY);
 			mc.levelRenderer.allChanged();
-			org.slf4j.LoggerFactory.getLogger("WorldRender").info("Fabulous graphics is set to Fancy while WorldRender draws");
+			org.slf4j.LoggerFactory.getLogger("Aetheris").info("Fabulous graphics is set to Fancy while Aetheris draws");
 			net.minecraft.client.gui.components.toasts.SystemToast.addOrUpdate(mc.getToasts(),
 				net.minecraft.client.gui.components.toasts.SystemToast.SystemToastId.PERIODIC_NOTIFICATION,
 				net.minecraft.network.chat.Component.translatable("worldrender.toast.title"), net.minecraft.network.chat.Component.translatable("worldrender.toast.fancy"));
@@ -318,6 +318,10 @@ public final class WorldRenderClient {
 	}
 
 	/** Gives the renderer the player's settings; see where it is called. */
+	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("Aetheris");
+	private static boolean tracedShadowsFailed;
+	private static int tracedShadowsFrames;
+
 	private static void settings(Minecraft mc, TerrainRenderer renderer, float[] sun, boolean fresh) {
 		// the stages are timed only while their figures are shown or being written down
 		renderer.timings().setWanted(WorldRenderConfig.showOverlay() || Boolean.getBoolean("worldrender.devScreenshots"));
@@ -354,6 +358,22 @@ public final class WorldRenderClient {
 		renderer.setGlareAdapt(glareAdapt);
 		renderer.setVolumetric(WorldRenderConfig.VOLUMETRIC.get() / 100f);
 		renderer.setLook(WorldRenderConfig.LOOK.get() / 100f);
+		// traced shadows: made when switched on, closed when switched off (the renderer closes what it is given)
+		boolean traced = (WorldRenderConfig.TRACED_SHADOWS.get() || Boolean.getBoolean("worldrender.devTraced")) && WorldRenderConfig.SHADOWS.get() && WorldRenderConfig.ENGINE_LIGHTING.get();
+		if (!traced) {
+			renderer.setSunTracer(null);
+			tracedShadowsFailed = false;
+		} else if (renderer.sunTracer() == null && !tracedShadowsFailed) {
+			try {
+				renderer.setSunTracer(com.comedymonkey.worldrender.gfx.vk.TracedSun.create(controller.engine().device()));
+				LOGGER.info("Traced shadows are on");
+			} catch (RuntimeException | LinkageError e) {
+				tracedShadowsFailed = true;
+				LOGGER.warn("Traced shadows could not start; the shadow maps are used. {}", e.toString());
+			}
+		} else if (fresh && Boolean.getBoolean("worldrender.devScreenshots") && renderer.sunTracer() != null && ++tracedShadowsFrames % 600 == 0) {
+			LOGGER.info("{}", renderer.sunTracer().stats());
+		}
 		// under water: how deep the camera is, found by going up through the water from it, and what lies on the water
 		net.minecraft.client.Camera eye = mc.gameRenderer.getMainCamera();
 		boolean submerged = eye.getFluidInCamera() == net.minecraft.world.level.material.FogType.WATER;

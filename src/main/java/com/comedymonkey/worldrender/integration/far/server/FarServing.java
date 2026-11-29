@@ -117,7 +117,7 @@ public final class FarServing implements AutoCloseable {
 	private static final int READY_LIMIT = 2 * FarProtocol.MAX_BODY;
 	/** Between ticks, tiles are sent only once there are this many bytes of them: enough to be worth a message. */
 	private static final int SEND_THRESHOLD = FarProtocol.MAX_BODY / 2;
-	private static final Logger LOGGER = LoggerFactory.getLogger("WorldRender/FarServing");
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris/FarServing");
 	/** A subscription is dropped when its tile is this much further away than a request for it would be allowed. */
 	private static final int PRUNE_SLACK = 64;
 	private static final int TICKS_PER_SECOND = 20;
