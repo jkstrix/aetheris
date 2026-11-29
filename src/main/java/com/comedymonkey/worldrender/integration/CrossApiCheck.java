@@ -56,6 +56,9 @@ final class CrossApiCheck {
 			lines.add(part("depth image", () -> depth(vulkan)));
 			lines.add(part("buffer and run-time shader compile", () -> buffer(vulkan)));
 			lines.add(part("hand-over cost", () -> timing(vulkan)));
+			// -Dworldrender.devTraceSpike=true measures what ray tracing terrain would cost here (gfx.vk.TraceSpike)
+			if (Boolean.getBoolean("worldrender.devTraceSpike"))
+				lines.addAll(com.comedymonkey.worldrender.gfx.vk.TraceSpike.run(vulkan, 3840, 2160));
 			String error = Gl46Sharing.pendingError();
 			if (error != null)
 				lines.add("sharing with Vulkan: OpenGL raised error " + error);

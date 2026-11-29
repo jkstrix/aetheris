@@ -461,6 +461,20 @@ public final class VulkanDevice implements AutoCloseable {
 		}
 	}
 
+	/** The device itself, for the rest of this package. */
+	VkDevice device() {
+		return device;
+	}
+
+	VkPhysicalDevice physical() {
+		return physical;
+	}
+
+	/** Records one batch of commands, submits it, and waits until the GPU has done it. For the rest of this package. */
+	void runAndWait(Consumer<VkCommandBuffer> record) {
+		submit(record, null, null);
+	}
+
 	/** Waits until the GPU has finished everything submitted here, and frees what those submissions used. */
 	public void waitIdle() {
 		check(vkQueueWaitIdle(queue), "waiting for the GPU");
@@ -617,7 +631,7 @@ public final class VulkanDevice implements AutoCloseable {
 		throw new IllegalStateException("the device has no graphics queue");
 	}
 
-	private static int memoryType(VkPhysicalDevice device, int allowedTypes, int properties, MemoryStack stack) {
+	static int memoryType(VkPhysicalDevice device, int allowedTypes, int properties, MemoryStack stack) {
 		VkPhysicalDeviceMemoryProperties memory = VkPhysicalDeviceMemoryProperties.malloc(stack);
 		vkGetPhysicalDeviceMemoryProperties(device, memory);
 		for (int i = 0; i < memory.memoryTypeCount(); i++)

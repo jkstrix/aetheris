@@ -44,6 +44,8 @@ neoForge {
             if (project.hasProperty('devLights')) systemProperty 'worldrender.devLights', 'true'
             // -PdevWater stands the player over the nearest open water, looking east
             if (project.hasProperty('devWater')) systemProperty 'worldrender.devWater', 'true'
+            // -PdevTraceSpike measures what ray tracing terrain would cost on this machine, as the engine switches on
+            if (project.hasProperty('devTraceSpike')) systemProperty 'worldrender.devTraceSpike', 'true'
             // -PdevDive=4 (with -PdevWater) stands the player that many blocks under the water
             if (project.hasProperty('devDive')) systemProperty 'worldrender.devDive', project.property('devDive').toString()
             // -PdevSize=3840x2160 opens the window at that size, for measuring at the size the game is played at
