@@ -40,6 +40,10 @@ final class DevScreenshots {
 	/** Whether to open the video settings and save a picture of the screen ({@code -Dworldrender.devSettings=true}). */
 	private static final boolean SETTINGS = Boolean.getBoolean("worldrender.devSettings");
 	private static int settingsStage;
+	/** Whether to stand some entities in front of the player ({@code -Dworldrender.devEntities=true}). */
+	private static final boolean ENTITIES = Boolean.getBoolean("worldrender.devEntities");
+	/** Which way to turn the player before the pictures, as "yaw,pitch" ({@code -Dworldrender.devLook}), or null. */
+	private static final String LOOK = System.getProperty("worldrender.devLook");
 	private static final long TIME = Long.getLong("worldrender.devTime", -1L);
 	/** How long each view is left on screen before its picture, so the picture is of that view and nothing in between. */
 	private static final long SETTLE_NANOS = 1_500_000_000L;
@@ -141,6 +145,14 @@ final class DevScreenshots {
 			if (SHOWCASE)
 				for (ServerPlayer player : server.getPlayerList().getPlayers())
 					showcase(server.overworld(), player);
+			if (LOOK != null)
+				for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+					String[] look = LOOK.split(",");
+					player.teleportTo(server.overworld(), player.getX(), player.getY(), player.getZ(), Float.parseFloat(look[0]), Float.parseFloat(look[1]));
+				}
+			if (ENTITIES)
+				for (ServerPlayer player : server.getPlayerList().getPlayers())
+					entities(server.overworld(), player);
 		});
 		// The game remakes its frame's textures, as it does when the interface's scale is changed: the engine must notice,
 		// or every picture after this is drawn into textures that no longer exist.
@@ -149,10 +161,30 @@ final class DevScreenshots {
 	}
 
 	/**
-	 * Builds, on the surface above the player, a floor and a wall of blocks whose textures have relief and varied
+	 * Builds, once for a world, on the surface above the player, a floor and a wall of blocks whose textures have relief and varied
 	 * materials, facing east so the morning sun strikes it, and stands the player in front of it looking at it.
 	 */
 	private static void showcase(ServerLevel level, ServerPlayer player) {
+		// Built once for a world: where it stands is written down, and later runs only put the player back in front of it.
+		// (Before it was written down each run built another on top of the last, and they climbed towards the sky.)
+		java.nio.file.Path record = level.getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("worldrender-showcase.txt");
+		try {
+			if (java.nio.file.Files.exists(record)) {
+				String[] at = java.nio.file.Files.readString(record).trim().split(" ");
+				player.teleportTo(level, Integer.parseInt(at[0]) + 1.5, Integer.parseInt(at[1]) + 1, Integer.parseInt(at[2]) + 0.5, 90, 18);
+				return;
+			}
+			// a showcase from before they were written down: the player is standing on its floor, so that one is kept
+			net.minecraft.world.level.block.state.BlockState under = level.getBlockState(player.blockPosition().below());
+			if (under.is(Blocks.STONE_BRICKS) || under.is(Blocks.COBBLESTONE)) {
+				java.nio.file.Files.writeString(record, (player.blockPosition().getX() - 1) + " " + (player.blockPosition().getY() - 1) + " " + player.blockPosition().getZ());
+				LOGGER.info("Development showcase: keeping the one the player is standing on");
+				return;
+			}
+		} catch (java.io.IOException | RuntimeException e) {
+			LOGGER.warn("Development showcase: its record could not be read or written, so it is not built", e);
+			return;
+		}
 		int x = player.blockPosition().getX(), z = player.blockPosition().getZ();
 		int floor = level.getMinBuildHeight();
 		for (int dx = -4; dx <= 3; dx++)
@@ -173,8 +205,38 @@ final class DevScreenshots {
 					state = state.setValue(FurnaceBlock.FACING, Direction.EAST);
 				level.setBlockAndUpdate(new BlockPos(x - 3, floor + 1 + row, z - 2 + column), state);
 			}
+		// a shallow pool between the player and the wall, and glass at either end of it, for the blended pass
+		for (int dx = -2; dx <= -1; dx++)
+			for (int dz = -1; dz <= 1; dz++) {
+				level.setBlockAndUpdate(new BlockPos(x + dx, floor - 1, z + dz), Blocks.STONE.defaultBlockState());
+				level.setBlockAndUpdate(new BlockPos(x + dx, floor, z + dz), Blocks.WATER.defaultBlockState());
+			}
+		level.setBlockAndUpdate(new BlockPos(x - 2, floor + 1, z + 3), Blocks.LIGHT_BLUE_STAINED_GLASS.defaultBlockState());
+		level.setBlockAndUpdate(new BlockPos(x - 2, floor + 2, z + 3), Blocks.GLASS.defaultBlockState());
+		level.setBlockAndUpdate(new BlockPos(x - 2, floor + 1, z - 3), Blocks.RED_STAINED_GLASS.defaultBlockState());
 		// yaw 90 looks west, at the wall
-		player.teleportTo(level, x + 0.5, floor + 1, z + 0.5, 90, 8);
+		player.teleportTo(level, x + 1.5, floor + 1, z + 0.5, 90, 18);
+		try {
+			java.nio.file.Files.writeString(record, x + " " + floor + " " + z);
+		} catch (java.io.IOException e) {
+			LOGGER.warn("Development showcase: where it stands could not be written down", e);
+		}
+	}
+
+	/**
+	 * Stands a few creatures that do not wander (armour stands) and a chest in front of the player, for judging how what
+	 * the game draws is lit. They stay in the world; asked for again, more are added.
+	 */
+	private static void entities(ServerLevel level, ServerPlayer player) {
+		BlockPos feet = player.blockPosition();
+		for (int i = -1; i <= 1; i++) {
+			net.minecraft.world.entity.decoration.ArmorStand stand = new net.minecraft.world.entity.decoration.ArmorStand(level, feet.getX() - 1.5,
+				feet.getY(), feet.getZ() + 0.5 + i * 1.5);
+			stand.setYRot(-90);
+			stand.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, new net.minecraft.world.item.ItemStack(
+				i == 0 ? net.minecraft.world.item.Items.IRON_CHESTPLATE : net.minecraft.world.item.Items.LEATHER_CHESTPLATE));
+			level.addFreshEntity(stand);
+		}
 	}
 
 	/** Moves on: shows the next layer, or after the last one hands the frame back to vanilla. */
@@ -208,6 +270,7 @@ final class DevScreenshots {
 				String.format(java.util.Locale.ROOT, "%.3f", engine.frameTimes().percentileMillis(0.5)),
 				String.format(java.util.Locale.ROOT, "%.3f", engine.levelCpuMillis()), String.format(java.util.Locale.ROOT, "%.3f", engine.levelGpuMillis()));
 			engine.terrainRenderer().timings().lines().forEach(line -> LOGGER.info("  {}", line));
+			LOGGER.info("  shadow maps drawn that frame: {}", engine.terrainRenderer().shadowRedraws());
 		}
 	}
 

@@ -76,6 +76,18 @@ The project owner wants a replacement for the game's video settings screen, hold
 
 Research needed before building (R-S.1): how the game opens its video settings and which NeoForge event lets a mod replace a screen as it opens, read from the sources, not assumed; and what DLSS needs (it depends on the Vulkan track, and NVIDIA's licence terms for redistribution must be read before anything is shipped).
 
+### Entity shadows and reflections (decisions by the project owner, 2026-11-28)
+
+- **Entity shadows are to be true shapes, not bounding boxes.** Offered both; the owner chose true shapes. That means entities drawn into the shadow maps by the game's own entity renderers, which needs the lane B work on the game's entity shaders and so research item R-9.1 (Veil rewrites the same shaders). Until then entities cast only the game's round patch. The shadow maps will have to be redrawn when entities in them move.
+- **Polished metal is to look like the owner's reference**: real reflections of nearby blocks. The stand-in reflection of sky, horizon and ground (phase 3 step 4) is the first part; screen-space reflections from the previous frame are the second; ray-traced reflections on the Vulkan track are the end state.
+- **Daylight shade must not be harsh.** The fill that stands for sky and bounced light is a constant until global illumination is built; the owner has twice asked for it brighter.
+
+### Light sources and their shadows (decision by the project owner, 2026-11-29)
+
+- Torches, lanterns, lava and the like become real lights to the engine (a position, a colour, a reach), so their light has a direction: it shows the normal maps and gives highlights. The game's block-light level stays the measure of how much light arrives, so levels stay at vanilla's, which the owner approved as the baseline on 2026-11-29.
+- **Their shadows are drawn with shadow maps on the OpenGL path whenever ray tracing is off**, and by ray tracing when it is on. The owner's words: "We should do opengl path if raytracing is off". The shadow-map version is built first, for the nearest few lights, the number being a setting.
+- Order agreed: light sources, then their shadows, then true-shape entity shadows, screen-space reflections, shore-aware waves, the engine's own sky.
+
 ### Phase 1 milestones
 
 Phase 1 is large, so it is delivered in three milestones, each runnable.

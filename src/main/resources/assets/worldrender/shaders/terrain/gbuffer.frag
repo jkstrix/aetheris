@@ -63,7 +63,9 @@ void main() {
 		// the sun's direction in the surface's own frame: across the texture, down it, and out of the face
 		vec3 sun = vec3(dot(uSunDirection.xyz, vTangent), dot(uSunDirection.xyz, down), dot(uSunDirection.xyz, vNormal));
 		// a face turned from the sun gets none of it, whatever its normal map says
-		sunReaches = smoothstep(0.0, 0.08, sun.z);
+		// Plants and the like, which the game does not shade by direction, are thin cards standing upright: lit by which
+		// way a card faces, half of each plant would be black. They take the sun whichever way they face.
+		sunReaches = (vFlags & FLAG_UNSHADED) != 0u ? 1.0 : smoothstep(0.0, 0.08, sun.z);
 
 		float fade = 1.0 - smoothstep(RELIEF_RANGE * 0.6, RELIEF_RANGE, length(vPosition));
 		vec3 toCamera = normalize(-vPosition);
@@ -126,8 +128,17 @@ void main() {
 	// the map's normal is given across and down the texture, centred on 128 of 255; turn it into the world's
 	// directions with the surface's own frame
 	vec2 tilt = clamp((normalMap.xy * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+	// The map's tilt is drawn stronger than it is given. With the sun and the light from all round balanced to vanilla's
+	// levels, the sun is a smaller share of the light than a shader pack gives it, and the map's shading with it; the
+	// project owner found the relief's shading had been lost.
+	if (engineLit)
+		tilt = clamp(tilt * 1.6, -0.95, 0.95);
 	float out_ = sqrt(max(0.0, 1.0 - dot(tilt, tilt)));
 	vec3 normal = normalize(vTangent * tilt.x + down * tilt.y + vNormal * out_);
+
+	// and they are lit as the ground they grow from is: as if they faced up
+	if (engineLit && (vFlags & FLAG_UNSHADED) != 0u)
+		normal = vec3(0.0, 1.0, 0.0);
 
 	oAlbedo = vec4(color.rgb, 1.0);
 	oNormal = vec4(packNormal(normal) * 0.5 + 0.5, 0.0, (vFlags & FLAG_UNSHADED) != 0u ? 1.0 : 0.0);

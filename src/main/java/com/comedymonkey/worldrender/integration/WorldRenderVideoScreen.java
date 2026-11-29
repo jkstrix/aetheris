@@ -80,9 +80,11 @@ public final class WorldRenderVideoScreen extends OptionsSubScreen {
 			new OptionInstance<>("worldrender.options.shadowResolution", tip("shadowResolution"),
 				(caption, value) -> Component.literal(Integer.toString(value)),
 				new OptionInstance.Enum<>(List.of(2048, 4096, 8192), Codec.INT), WorldRenderConfig.shadowResolution(), WorldRenderConfig.SHADOW_RESOLUTION::set));
+		list.addSmall(toggle("relightEntities", WorldRenderConfig.RELIGHT_ENTITIES.get(), WorldRenderConfig.RELIGHT_ENTITIES::set));
 		planned("reflections", "atmosphere");
 
 		header("materials");
+		list.addSmall(toggle("waterRipples", WorldRenderConfig.WATER_RIPPLES.get(), WorldRenderConfig.WATER_RIPPLES::set));
 		list.addSmall(toggle("parallax", WorldRenderConfig.PARALLAX.get(), WorldRenderConfig.PARALLAX::set),
 			toggle("parallaxShadows", WorldRenderConfig.PARALLAX_SHADOWS.get(), WorldRenderConfig.PARALLAX_SHADOWS::set),
 			new OptionInstance<>("worldrender.options.parallaxDepth", tip("parallaxDepth"),

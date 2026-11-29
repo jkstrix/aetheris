@@ -56,3 +56,16 @@ All four were found by the project owner watching the game; none showed in still
 Also found in the same session: changing the interface's scale left the engine drawing into textures the game had just replaced (same size, sometimes the same identifiers). `mixin.RenderTargetMixin` now tells the engine whenever the game remakes its main target's textures, and the dev capture forces that once before its pictures. Confirmed fixed by the owner.
 
 What remains: some movement of shadow edges with the sun is inherent in one map at this resolution (a texel is about 5 cm of ground, stretched along the ground at low sun). Cascades are the remedy.
+
+## Follow-up: two maps, drawn only when they change
+
+Built after the owner's verdict above, then checked by the owner by eye: "That's really good". The points under "Not verified" below were not separately confirmed.
+
+- **Two shadow maps** in place of one: a near one reaching 24 blocks (about 85 texels a block at 4096, four times the wide map's sharpness) and the wide one reaching the shadow distance. The lighting pass reads the near one where it reaches and blends to the wide one over its outer 15%. The culling shader fills a fourth command list; the frame uniforms are 512 bytes.
+- **A map is redrawn only when its picture is out of date**: the light's direction changed (the game moves the sun once a tick, twenty times a second), a section's solid geometry was stored or released, the camera moved far enough that the map's square stepped (32 texels across or up, 8 blocks along the light), or a setting changed. Between redraws the same picture is read with a matrix that allows for how far the camera has moved.
+- Measured in the showcase scene, standing still, 854×480: the shadow stage went from 0.54 ms to 0.027 ms of GPU time a frame averaged, and from 0.035 to 0.002 ms of CPU. The whole terrain pass is 0.16 ms GPU with shadows on. A frame that does redraw both maps still costs what it did, or more (two maps), so this is an average, not a worst case; while chunks are loading every frame redraws.
+- Memory: two maps, 128 MB at 4096 and 512 MB at 8192.
+
+**Not verified:** the join between the two maps while moving; whether the once-a-tick redraw shows as a hitch at high frame rates; the redraw rate while walking or flying (expected a few to a few dozen a second, not measured).
+
+This closes "One map, not several" and "The map is redrawn in full every frame" under Known gaps.

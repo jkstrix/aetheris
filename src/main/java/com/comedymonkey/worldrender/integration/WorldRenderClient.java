@@ -141,17 +141,22 @@ public final class WorldRenderClient {
 		mc.gameRenderer.lightTexture().turnOnLightLayer();
 		float[] fog = RenderSystem.getShaderFogColor();
 		RenderTarget main = mc.getMainRenderTarget();
-		float[] light = SkyLight.of(mc.level, mc.getTimer().getGameTimeDeltaPartialTick(false));
+		float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
+		float[] light = SkyLight.of(mc.level, partial);
+		Vec3 sky = mc.level.getSkyColor(mc.gameRenderer.getMainCamera().getPosition(), partial);
 		TerrainRenderer renderer = controller.engine().terrainRenderer();
 		renderer.setPbrAtlases(McPbrAtlases.latest());
 		renderer.setEngineLighting(WorldRenderConfig.ENGINE_LIGHTING.get());
 		renderer.setShadows(WorldRenderConfig.SHADOWS.get(), WorldRenderConfig.SHADOW_DISTANCE.get(), WorldRenderConfig.shadowResolution());
+		renderer.setRelightForeign(WorldRenderConfig.RELIGHT_ENTITIES.get());
+		renderer.setWaterRipples(WorldRenderConfig.WATER_RIPPLES.get() ? 1 : 0);
 		renderer.setRelief(WorldRenderConfig.PARALLAX.get() ? WorldRenderConfig.PARALLAX_DEPTH.get() / 100f : 0, WorldRenderConfig.PARALLAX_SHADOWS.get());
 		controller.drawTerrain(pass, new TerrainRenderer.View(new Matrix4f(projection).mul(modelView), cameraX, cameraY, cameraZ,
-			main.width, main.height, main.getDepthTextureId(), mc.getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId(), RenderSystem.getShaderTexture(2),
+			main.width, main.height, main.getDepthTextureId(), main.getColorTextureId(), mc.getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId(), RenderSystem.getShaderTexture(2),
 			fog[0], fog[1], fog[2], fog[3], RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd(),
 			RenderSystem.getShaderFogShape() == FogShape.CYLINDER, mc.level.effects().constantAmbientLight(), light[0], light[1], light[2],
-			light[3], light[4], light[5]));
+			light[3], light[4], light[5], (mc.level.getGameTime() % 3600 + partial) / 20f, (float) sky.x, (float) sky.y, (float) sky.z,
+			mc.level.dimensionType().hasSkyLight() ? Math.min(1, Math.max(0, (mc.level.getSkyDarken(partial) - 0.2f) / 0.8f)) : 0));
 	}
 
 	/** The engine's terrain streamer, or null while the engine is off. */
@@ -185,6 +190,17 @@ public final class WorldRenderClient {
 		Engine engine = controller == null ? null : controller.engine();
 		if (engine != null && target == Minecraft.getInstance().getMainRenderTarget())
 			engine.terrainRenderer().targetRemade();
+	}
+
+	/** From the mixin: the game has drawn the player's hand. */
+	public static void handDrawn(net.minecraft.client.Camera camera) {
+		Engine engine = controller == null ? null : controller.engine();
+		Minecraft mc = Minecraft.getInstance();
+		if (engine == null || mc.level == null || !controller.drawsTerrain())
+			return;
+		net.minecraft.core.BlockPos at = camera.getBlockPosition();
+		engine.terrainRenderer().relightHand(mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, at),
+			mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, at));
 	}
 
 	/** From the mixin: a section's blocks or light changed. */

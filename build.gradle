@@ -36,6 +36,10 @@ neoForge {
             if (project.hasProperty('devShowcase')) systemProperty 'worldrender.devShowcase', 'true'
             // -PdevSettings opens the video settings in the world and saves a picture of the screen that appears
             if (project.hasProperty('devSettings')) systemProperty 'worldrender.devSettings', 'true'
+            // -PdevEntities stands a few armour stands in front of the player
+            if (project.hasProperty('devEntities')) systemProperty 'worldrender.devEntities', 'true'
+            // -PdevLook=yaw,pitch turns the player before the pictures
+            if (project.hasProperty('devLook')) systemProperty 'worldrender.devLook', project.property('devLook').toString()
             if (project.hasProperty('devTime')) systemProperty 'worldrender.devTime', project.property('devTime').toString()
         }
         configureEach {

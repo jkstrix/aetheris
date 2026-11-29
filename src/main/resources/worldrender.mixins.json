@@ -4,6 +4,7 @@
   "package": "com.comedymonkey.worldrender.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "GameRendererMixin",
     "LevelRendererMixin",
     "RenderTargetMixin",
     "SectionCompilerMixin",

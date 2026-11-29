@@ -19,19 +19,29 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// the six planes of the view; a point is inside when dot(plane.xyz, point) + plane.w is not negative
 	vec4 uFrustum[6];
 	// x: section slots in use, y: mesh buffers allowed for, z: most sections one mesh buffer's command list holds,
-	// w: which pass of culling is running (2 chooses for the shadow map), or which mip level the depth pyramid is being
+	// w: which pass of culling is running (2 and 3 choose for the two shadow maps), or which mip level the depth pyramid is being
 	// built from
 	ivec4 uCull;
-	// xy: size of the depth pyramid's largest level, z: how many levels it has
+	// xy: size of the depth pyramid's largest level, z: how many levels it has, w: 1 while the player's hand is being
+	// relit (foreign/copy.frag); the block and sky light where the player stands, 0 to 240, are then in the fourth
+	// components of uSunDirection and uSunColor
 	vec4 uPyramid;
 	// xyz: the direction towards the sun, or towards the moon when the sun is down
 	vec4 uSunDirection;
 	// rgb: that light's colour times its strength; zero where there is no sky
 	vec4 uSunColor;
-	// from camera-relative world position to the shadow map: the world as the sun sees it
-	mat4 uShadowViewProjection;
-	// x: the shadow map's size in texels, y: how far from the camera it reaches, in blocks, z: 1 when this frame has one
+	// from camera-relative world position to each shadow map, the world as the sun sees it: first the sharp map near the
+	// camera, then the wide one
+	mat4 uShadowViewProjection[2];
+	// x: the shadow maps' size in texels, y: how far from the camera the wide one reaches, in blocks, z: 1 when this
+	// frame has shadow maps, w: how far the near one reaches
 	vec4 uShadow;
+	// x: the game's own time in seconds, starting again every 180 (effects timed by it must repeat in 180 seconds),
+	// y: how strongly water ripples (0 for still water), z: the exposure, w: the share of sky light kept as fill (see
+	// lib/lighting.glsl)
+	vec4 uTime;
+	// rgb: the colour of the sky overhead, as the game has it (uFogColor is the colour at the horizon)
+	vec4 uSkyColor;
 };
 
 // Flags of a terrain vertex (TerrainVertex.FLAG_*).

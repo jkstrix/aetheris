@@ -1,24 +1,52 @@
 #version 460 core
-// Terrain drawn straight into the game's frame, shaded as the game shades it. Used for blended geometry (water, glass),
-// which cannot go through the G-buffer because more than one surface shows in a pixel.
+// Terrain drawn straight into the game's frame. Used for blended geometry (water, glass), which cannot go through the
+// G-buffer because more than one surface shows in a pixel. See forward.frag for the two ways it is lit.
 
 #include "lib/terrain_frame.glsl"
 #include "lib/terrain_vertex.glsl"
+#include "lib/water.glsl"
 
 layout(binding = 1) uniform sampler2D uLightmap;
 
 out vec2 vUv;
+// the vertex's own colour (a biome's tint, a stain), and what the game's shading multiplies it by
 out vec4 vColor;
-out float vFogDistance;
+out vec3 vVanillaShade;
+out float vOcclusion;
+out vec2 vLight;
+// where the surface is, relative to the camera
+out vec3 vPosition;
+flat out vec3 vNormal;
+flat out vec3 vTangent;
+flat out float vHandedness;
 flat out uint vFlags;
+// 1 at a vertex of still water's surface, 0 elsewhere: a face is still water's top when it is 1 all over
+out float vStill;
 
 void main() {
-	vec3 position = terrainPosition();
-	gl_Position = uViewProjection * vec4(position, 1.0);
+	vPosition = terrainPosition();
+	vStill = 0.0;
+	// Still water's surface rises and falls with the swell. A vertex is moved when it is at the height still water's
+	// surface lies at (8/9 of the way up its block): the top face's vertices and the upper ones of its sides alike, so the
+	// faces stay joined. Flowing and falling water is left alone. (Moving every vertex in the upper half of its block,
+	// tried first, moved the block-top vertices of falling water too: waves across the middle of a waterfall.) The swell
+	// rises less than the gap between still water and the top of its block, so it never comes up through the shore.
+	if ((aFlags & FLAG_FLUID) != 0u && uDebug.y > 0.5 && uTime.y > 0.0
+		&& abs(fract(float(uCameraBlock.y & 1023) + uCameraFraction.y + vPosition.y) - 0.8889) < 0.02) {
+		vec2 slope;
+		vPosition.y += waterSwell(waterPlace(vPosition), uTime.x, slope) * uTime.y;
+		vStill = 1.0;
+	}
+	gl_Position = uViewProjection * vec4(vPosition, 1.0);
 
-	float shade = faceShade(unpackNormal(aNormal), (aFlags & FLAG_UNSHADED) != 0u);
-	vColor = vec4(aColor.rgb * aOcclusion * shade, aColor.a) * lightmapColor(uLightmap, vec2(aLight));
+	vNormal = unpackNormal(aNormal);
+	vTangent = terrainTangent(vNormal);
+	vHandedness = (aFlags & FLAG_MIRRORED) != 0u ? -1.0 : 1.0;
+	vColor = aColor;
+	vOcclusion = aOcclusion;
+	vVanillaShade = aOcclusion * faceShade(vNormal, (aFlags & FLAG_UNSHADED) != 0u) * lightmapColor(uLightmap, vec2(aLight)).rgb;
+	// light is 0 to 240; the lighting takes it as that over 255
+	vLight = vec2(aLight) / 255.0;
 	vUv = aUv;
-	vFogDistance = fogDistance(position);
 	vFlags = aFlags;
 }

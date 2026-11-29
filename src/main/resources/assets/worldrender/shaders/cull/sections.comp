@@ -101,9 +101,9 @@ void main() {
 		return;
 	}
 
-	// the shadow map takes everything within its bounds: uFrustum then holds those bounds, not the view's
-	if (pass == 2u) {
-		draw(slot, section, 2u);
+	// a shadow map takes everything within its bounds: uFrustum then holds those bounds, not the view's
+	if (pass >= 2u) {
+		draw(slot, section, pass);
 		return;
 	}
 	if (pass == 0u) {

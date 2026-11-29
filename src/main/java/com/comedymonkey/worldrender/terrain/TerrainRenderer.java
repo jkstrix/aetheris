@@ -95,17 +95,22 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * @param viewProjection      from camera-relative world position to clip space, as the game itself uses this frame
 	 * @param targetWidth         the size of the game's frame
 	 * @param depthHandle         the game's depth texture, as a texture identifier in the graphics API
+	 * @param colorHandle         the game's colour texture, likewise
 	 * @param atlasHandle         the block texture atlas, likewise
 	 * @param lightmapHandle      the game's lightmap texture, likewise
 	 * @param fogCylinder         the game's "cylinder" fog shape; otherwise distance in every direction
 	 * @param sameShadeEverywhere the dimension lights every face alike (the Nether)
 	 * @param lightX              the direction towards the sun, or towards the moon when the sun is down
 	 * @param lightRed            that light's colour and strength, already dimmed for weather; zero where there is no sky
+	 * @param skyRed              the colour of the sky overhead, as the game has it
+	 * @param daylight            how far the game's own light from the sky is from its night level (0) to its day level (1)
+	 * @param seconds             the game's own time in seconds, starting again every 180: what moving effects are timed by,
+	 *                            so that a paused game or a recording made frame by frame shows them where they should be
 	 */
 	public record View(Matrix4fc viewProjection, double cameraX, double cameraY, double cameraZ, int targetWidth, int targetHeight,
-		long depthHandle, long atlasHandle, long lightmapHandle, float fogRed, float fogGreen, float fogBlue, float fogAlpha, float fogStart,
+		long depthHandle, long colorHandle, long atlasHandle, long lightmapHandle, float fogRed, float fogGreen, float fogBlue, float fogAlpha, float fogStart,
 		float fogEnd, boolean fogCylinder, boolean sameShadeEverywhere, float lightX, float lightY, float lightZ, float lightRed,
-		float lightGreen, float lightBlue) {}
+		float lightGreen, float lightBlue, float seconds, float skyRed, float skyGreen, float skyBlue, float daylight) {}
 
 	/** One section to draw this pass. */
 	private static final class Item {
@@ -113,11 +118,26 @@ public final class TerrainRenderer implements AutoCloseable {
 		float x, y, z, distanceSquared;
 	}
 
-	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 448;
-	/** Lists of draw commands the culling shader fills for each mesh buffer: the two passes of the view, and the shadow map. */
-	private static final int LISTS = 3;
+	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 544;
+	/** Lists of draw commands the culling shader fills for each mesh buffer: the two passes of the view, and each shadow map. */
+	private static final int LISTS = 4;
+	/** The near shadow map's reach in blocks (less when the shadow distance is short). */
+	private static final float SHADOW_NEAR = 24;
+	/** A shadow map's square moves in steps of this many texels, and along the light in steps of this many blocks. */
+	private static final int SHADOW_STEP_TEXELS = 32;
+	private static final double SHADOW_STEP_AWAY = 8;
 	/** How far either side of the camera, along the sun's direction, the shadow map reaches for things that cast shadows. */
 	private static final float SHADOW_DEPTH = 256;
+	/** How bright the picture is made before it is fitted to the screen: under a full sun, and with no sun at all. */
+	private static final float EXPOSURE_DAY = 0.62f, EXPOSURE_NIGHT = 1.0f;
+	/**
+	 * How much light from all round a place open to the sky gets under a full sun, as a multiple of the sky's share of
+	 * the game's light. More than 1 because it stands for two things: the sky itself, and sunlight bounced off the ground
+	 * and walls round about, which the engine does not work out yet. It was a half, then 0.85; both times the project
+	 * owner found daylight shade too dark ("there should be enough light bouncing around"). Sunlit to shaded is now
+	 * about three to one. Under cover the game's sky light falls, and this light with it.
+	 */
+	private static final float SKY_FILL_DAY = 0.9f;
 	/** The size of the cells, in blocks, whose corners the shadow map's grid is laid out from. */
 	private static final double SHADOW_ANCHOR = 64;
 	/** How far the shadow map's grid is turned from the world's axes: 37 degrees, no simple fraction of a right angle. */
@@ -126,7 +146,8 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	private final GfxDevice device;
 	private final TerrainStreamer terrain;
-	private final GpuProgram forwardProgram, gbufferProgram, resolveProgram, cullProgram, pyramidProgram, shadowProgram;
+	private final GpuProgram forwardProgram, gbufferProgram, resolveProgram, cullProgram, pyramidProgram, shadowProgram, foreignCopyProgram,
+		foreignLightProgram;
 	private final GpuVertexLayout layout;
 	private final GpuSampler atlasSampler, lightmapSampler, layerSampler, shadowSampler;
 	private final GpuBuffer uniforms;
@@ -154,6 +175,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	// the G-buffer: remade when the game's frame changes size or its depth texture is replaced
 	private GpuTexture albedo, normal, material, light, depthCopy, sharedDepth;
 	private GpuFramebuffer gbuffer;
+	// what the game and mods drew over the terrain, copied aside to be relit; and the game's own colour texture
+	private GpuTexture foreignColor, foreignDepth, frameColor;
+	private GpuFramebuffer foreignTarget;
+	private long frameColorHandle = -1;
+	private boolean relightForeign = true;
 	private int gbufferWidth, gbufferHeight;
 	private long gbufferDepthHandle = -1;
 
@@ -166,17 +192,51 @@ public final class TerrainRenderer implements AutoCloseable {
 	private long atlasHandle = -1, lightmapHandle = -1;
 
 	private static final int CLEAR = 0, CULL_FIRST = 1, DRAW_FIRST = 2, PYRAMID = 3, CULL_SECOND = 4, DRAW_SECOND = 5, RESOLVE = 6, BLENDED = 7,
-		SHADOW = 8;
+		SHADOW = 8, FOREIGN = 9;
 
-	// the shadow map: the terrain's depth as the sun sees it, around the camera. Made when shadows are first wanted
-	private GpuTexture shadowMap;
-	private GpuFramebuffer shadowTarget;
+	/**
+	 * One shadow map: the terrain's depth as the sun sees it, over a square of ground around the camera. There are two,
+	 * a small sharp one near the camera and a wide one beyond it.
+	 * <p>
+	 * A map is drawn again only when what it shows has changed. Its square does not follow the camera continuously: it
+	 * moves in steps of many texels, and in between the same picture is read with a matrix that allows for how far the
+	 * camera has moved since.
+	 */
+	private static final class ShadowMap {
+		GpuTexture depth;
+		GpuFramebuffer target;
+		/** From camera-relative world position to this map, for this frame. */
+		final Matrix4f matrix = new Matrix4f();
+		float radius;
+		/** What the map's picture was drawn for; it is drawn again when any of this differs. */
+		long drawnAcross = Long.MIN_VALUE, drawnUp, drawnAway;
+		double drawnAnchorX, drawnAnchorY, drawnAnchorZ;
+		float drawnLightX, drawnLightY, drawnLightZ, drawnRadius;
+		int drawnTerrain = -1;
+		/** The same, for this frame. */
+		long across, up, away;
+		boolean stale;
+
+		void close() {
+			if (depth == null)
+				return;
+			target.close();
+			depth.close();
+			depth = null;
+			drawnAcross = Long.MIN_VALUE;
+		}
+	}
+
+	private final ShadowMap[] shadowMaps = {new ShadowMap(), new ShadowMap()};
 	private boolean shadowsWanted = true;
 	private int shadowSize = 4096;
 	private float shadowDistance = 96;
-	/** From camera-relative world position to the shadow map; and whether this frame has a shadow map at all. */
-	private final Matrix4f shadowMatrix = new Matrix4f();
+	/** Whether this frame has shadow maps at all. */
 	private boolean shadowActive;
+	/** Goes up whenever a section's solid geometry is stored or released: the shadow maps' pictures are then out of date. */
+	private int terrainVersion;
+	private int shadowRedraws;
+
 	private final StageTimings timings;
 
 	private DebugLayer debugLayer = DebugLayer.NONE;
@@ -185,11 +245,12 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** How deep textures' relief is drawn, 1 for the standard quarter of a block and 0 for none; and whether it shades itself. */
 	private float reliefDepth = 1;
 	private boolean reliefShadows = true;
+	private float waterRipples = 1;
 	private final List<Item> items = new ArrayList<>(), pool = new ArrayList<>();
 	private final FrustumIntersection frustum = new FrustumIntersection();
 	private int sectionsDrawn, drawCalls;
 	private long trianglesDrawn;
-	private int sectionsThisFrame, callsThisFrame;
+	private int sectionsThisFrame, callsThisFrame, redrawsThisFrame;
 	private long trianglesThisFrame;
 
 	public TerrainRenderer(GfxDevice device, TerrainStreamer terrain, GlslPreprocessor.SourceLoader shaders) {
@@ -200,6 +261,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("terrain/gbuffer.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
 			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, Map.of()).source()));
 		this.resolveProgram = program(shaders, "terrain/resolve", "lib/fullscreen.vert", "terrain/resolve.frag");
+		this.foreignCopyProgram = program(shaders, "foreign/copy", "lib/fullscreen.vert", "foreign/copy.frag");
+		this.foreignLightProgram = program(shaders, "foreign/light", "lib/fullscreen.vert", "foreign/light.frag");
 		this.cullProgram = device.createProgram(ProgramDesc.compute("cull/sections",
 			GlslPreprocessor.process("cull/sections.comp", shaders, Map.of()).source()));
 		this.pyramidProgram = device.createProgram(ProgramDesc.compute("cull/pyramid",
@@ -211,12 +274,14 @@ public final class TerrainRenderer implements AutoCloseable {
 			@Override
 			public void stored(long section, GeometryArena.Range range, int vertices) {
 				table.put(section, range.block(), (int) (range.offset() / TerrainVertex.BYTES), vertices / 4 * 6);
+				terrainVersion++;
 				reserveIndices(vertices / 4);
 			}
 
 			@Override
 			public void released(long section) {
 				table.remove(section);
+				terrainVersion++;
 			}
 		});
 		// the attributes of TerrainVertex, at the locations lib/terrain_vertex.glsl declares
@@ -236,7 +301,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.layerSampler = device.createSampler(new SamplerDesc("g-buffer layer", false, SamplerDesc.Mips.NONE));
 		this.shadowSampler = device.createSampler(new SamplerDesc("shadow map", true, SamplerDesc.Mips.NONE, true));
 		this.uniforms = device.createBuffer(new BufferDesc("terrain/frame uniforms", UNIFORM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow");
+		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign");
 		reserve(4096);
 		reserveIndices(16384);
 	}
@@ -251,7 +316,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		sectionsDrawn = sectionsThisFrame;
 		drawCalls = callsThisFrame;
 		trianglesDrawn = trianglesThisFrame;
-		sectionsThisFrame = callsThisFrame = 0;
+		shadowRedraws = redrawsThisFrame;
+		sectionsThisFrame = callsThisFrame = redrawsThisFrame = 0;
 		trianglesThisFrame = 0;
 		timings.endFrame();
 	}
@@ -277,6 +343,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		engineLighting = on;
 	}
 
+	/** @param strength how strongly water ripples, 1 for the standard amount and 0 for still water */
+	public void setWaterRipples(float strength) {
+		waterRipples = strength;
+	}
+
 	public void setRelief(float depth, boolean shadows) {
 		reliefDepth = depth;
 		reliefShadows = shadows;
@@ -285,28 +356,30 @@ public final class TerrainRenderer implements AutoCloseable {
 	/**
 	 * @param on       whether blocks cast shadows (they do only while the engine's lighting is on and there is a sun or moon)
 	 * @param distance how far from the camera shadows reach, in blocks
-	 * @param size     the shadow map's width and height in texels
+	 * @param size     each shadow map's width and height in texels
 	 */
 	public void setShadows(boolean on, float distance, int size) {
 		shadowsWanted = on;
 		shadowDistance = distance;
 		if (size != shadowSize) {
 			shadowSize = size;
-			closeShadowMap();
+			closeShadowMaps();
 		}
 	}
 
-	private void closeShadowMap() {
-		if (shadowMap == null)
-			return;
-		shadowTarget.close();
-		shadowMap.close();
-		shadowMap = null;
+	private void closeShadowMaps() {
+		for (ShadowMap map : shadowMaps)
+			map.close();
+	}
+
+	/** How many times a shadow map was drawn in the last finished frame: 0 when neither had changed, 2 at most. */
+	public int shadowRedraws() {
+		return shadowRedraws;
 	}
 
 	/**
-	 * Works out how the sun sees the world this frame: looking along its light at a square of ground centred on the
-	 * camera. The square moves in whole texels of the shadow map, so shadows do not shimmer as the camera moves.
+	 * Works out how the sun sees the world this frame: looking along its light at a square of ground around the camera,
+	 * once for each shadow map, and whether each map's picture is still good.
 	 */
 	private void updateShadow(View view) {
 		float lx = view.lightX(), ly = view.lightY(), lz = view.lightZ();
@@ -324,7 +397,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		// slant, the steps are spread along it, and the filter that softens the edge hides them.
 		float rx = ax * SHADOW_TURN_COS + bx * SHADOW_TURN_SIN, ry = ay * SHADOW_TURN_COS + by * SHADOW_TURN_SIN, rz = az * SHADOW_TURN_COS + bz * SHADOW_TURN_SIN;
 		float ux = bx * SHADOW_TURN_COS - ax * SHADOW_TURN_SIN, uy = by * SHADOW_TURN_COS - ay * SHADOW_TURN_SIN, uz = bz * SHADOW_TURN_COS - az * SHADOW_TURN_SIN;
-		double texel = 2.0 * shadowDistance / shadowSize;
 		// The map's grid of texels is laid out from a fixed point near the camera, not from the world's origin. As the sun
 		// moves the grid turns about that point, and anything far from it sees the grid slide past: laid out from the
 		// origin, a thousand blocks away, it slid a hundred texels a second and every shadow's edge shook. The point
@@ -332,32 +404,70 @@ public final class TerrainRenderer implements AutoCloseable {
 		double anchorX = Math.floor(view.cameraX() / SHADOW_ANCHOR) * SHADOW_ANCHOR, anchorY = Math.floor(view.cameraY() / SHADOW_ANCHOR) * SHADOW_ANCHOR,
 			anchorZ = Math.floor(view.cameraZ() / SHADOW_ANCHOR) * SHADOW_ANCHOR;
 		double fromX = view.cameraX() - anchorX, fromY = view.cameraY() - anchorY, fromZ = view.cameraZ() - anchorZ;
+		// where the camera is from that point, measured along the map's three directions (the third is away from the sun)
 		double across = fromX * rx + fromY * ry + fromZ * rz;
 		double up = fromX * ux + fromY * uy + fromZ * uz;
-		float shiftX = (float) (across - Math.floor(across / texel) * texel), shiftY = (float) (up - Math.floor(up / texel) * texel);
-		float r = shadowDistance;
-		// depth grows away from the sun
-		shadowMatrix.set(rx / r, ux / r, -lx / SHADOW_DEPTH, 0, ry / r, uy / r, -ly / SHADOW_DEPTH, 0, rz / r, uz / r, -lz / SHADOW_DEPTH, 0,
-			shiftX / r, shiftY / r, 0, 1);
+		double away = -(fromX * lx + fromY * ly + fromZ * lz);
+
+		shadowMaps[0].radius = Math.min(SHADOW_NEAR, shadowDistance / 2);
+		shadowMaps[1].radius = shadowDistance;
+		for (ShadowMap map : shadowMaps) {
+			// The square's middle sits on the grid, a whole number of steps from the fixed point; the camera is somewhere
+			// within a step of it. The matrix carries that remainder, so it changes every frame while the picture does not.
+			double step = 2.0 * map.radius / shadowSize * SHADOW_STEP_TEXELS;
+			map.across = (long) Math.floor(across / step);
+			map.up = (long) Math.floor(up / step);
+			map.away = (long) Math.floor(away / SHADOW_STEP_AWAY);
+			float shiftX = (float) (across - map.across * step), shiftY = (float) (up - map.up * step), shiftZ = (float) (away - map.away * SHADOW_STEP_AWAY);
+			float r = map.radius;
+			// depth grows away from the sun
+			map.matrix.set(rx / r, ux / r, -lx / SHADOW_DEPTH, 0, ry / r, uy / r, -ly / SHADOW_DEPTH, 0, rz / r, uz / r, -lz / SHADOW_DEPTH, 0,
+				shiftX / r, shiftY / r, shiftZ / SHADOW_DEPTH, 1);
+			map.stale = map.depth == null || map.across != map.drawnAcross || map.up != map.drawnUp || map.away != map.drawnAway
+				|| anchorX != map.drawnAnchorX || anchorY != map.drawnAnchorY || anchorZ != map.drawnAnchorZ || lx != map.drawnLightX
+				|| ly != map.drawnLightY || lz != map.drawnLightZ || map.radius != map.drawnRadius || terrainVersion != map.drawnTerrain;
+			if (map.stale) {
+				map.drawnAnchorX = anchorX;
+				map.drawnAnchorY = anchorY;
+				map.drawnAnchorZ = anchorZ;
+			}
+		}
 	}
 
-	/** Draws the terrain's depth as the sun sees it. The culling shader chooses the sections, by the map's own bounds. */
-	private void drawShadowMap(View view, List<BufferBinding> cullBuffers, List<TextureBinding> pyramidTexture, List<TextureBinding> atlasTexture,
+	/**
+	 * Draws the terrain's depth as the sun sees it, into each shadow map whose picture is out of date. The culling
+	 * shader chooses the sections, by the map's own bounds.
+	 */
+	private void drawShadowMaps(View view, List<BufferBinding> cullBuffers, List<TextureBinding> pyramidTexture, List<TextureBinding> atlasTexture,
 		int groups) {
-		if (shadowMap == null) {
-			shadowMap = device.createTexture(TextureDesc.of("shadow map", shadowSize, shadowSize, TextureFormat.DEPTH32F, MemoryCategory.FRAME));
-			shadowTarget = device.createFramebuffer(new FramebufferDesc("shadow map", List.of(), shadowMap));
-			if (!shadowTarget.isComplete())
-				throw new IllegalStateException("the shadow map could not be built: " + shadowTarget.status());
-		}
-		device.pushDebugGroup("shadow map");
 		timings.begin(SHADOW);
-		writeUniforms(view, 2);
-		device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
-		device.clearDepth(shadowTarget, 1);
-		drawCulled(2, shadowTarget, shadowProgram, atlasTexture);
+		for (int i = 0; i < shadowMaps.length; i++) {
+			ShadowMap map = shadowMaps[i];
+			if (map.depth == null) {
+				map.depth = device.createTexture(TextureDesc.of("shadow map " + i, shadowSize, shadowSize, TextureFormat.DEPTH32F, MemoryCategory.FRAME));
+				map.target = device.createFramebuffer(new FramebufferDesc("shadow map " + i, List.of(), map.depth));
+				if (!map.target.isComplete())
+					throw new IllegalStateException("a shadow map could not be built: " + map.target.status());
+			}
+			if (!map.stale)
+				continue;
+			device.pushDebugGroup("shadow map " + i);
+			writeUniforms(view, 2 + i, i);
+			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
+			device.clearDepth(map.target, 1);
+			drawCulled(2 + i, map.target, shadowProgram, atlasTexture);
+			device.popDebugGroup();
+			map.drawnAcross = map.across;
+			map.drawnUp = map.up;
+			map.drawnAway = map.away;
+			map.drawnLightX = view.lightX();
+			map.drawnLightY = view.lightY();
+			map.drawnLightZ = view.lightZ();
+			map.drawnRadius = map.radius;
+			map.drawnTerrain = terrainVersion;
+			redrawsThisFrame++;
+		}
 		timings.end(SHADOW);
-		device.popDebugGroup();
 	}
 
 	/**
@@ -404,7 +514,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		// one save and restore of graphics state for the whole pass, not one for each of its many calls
 		GfxDevice.StateScope scope = device.preserveState();
 		try {
-			updateShadow(view);
+			// the blended pass comes after the solid one in the same frame, and reads the shadow maps that one drew
+			if (pass == Pass.OPAQUE)
+				updateShadow(view);
+			if (pass == Pass.OPAQUE)
+				lastView = view;
 			writeUniforms(view, 0);
 			if (pass == Pass.OPAQUE)
 				drawOpaque(view);
@@ -474,7 +588,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.popDebugGroup();
 			requestCounts();
 			if (shadowActive)
-				drawShadowMap(view, cullBuffers, pyramidTexture, atlasTexture, groups);
+				drawShadowMaps(view, cullBuffers, pyramidTexture, atlasTexture, groups);
 			writeUniforms(view, 0);
 		} else {
 			// nothing was drawn into a shadow map this frame, so none may be read
@@ -487,8 +601,10 @@ public final class TerrainRenderer implements AutoCloseable {
 		List<TextureBinding> layers = new ArrayList<>(List.of(new TextureBinding(0, albedo, layerSampler), new TextureBinding(1, normal, layerSampler),
 			new TextureBinding(2, material, layerSampler), new TextureBinding(3, light, layerSampler), new TextureBinding(4, depthCopy, layerSampler),
 			new TextureBinding(5, texture(view.lightmapHandle(), false), lightmapSampler)));
-		if (shadowActive)
-			layers.add(new TextureBinding(6, shadowMap, shadowSampler));
+		if (shadowActive) {
+			layers.add(new TextureBinding(6, shadowMaps[0].depth, shadowSampler));
+			layers.add(new TextureBinding(7, shadowMaps[1].depth, shadowSampler));
+		}
 		device.drawFullscreen(resolveProgram, null, layers, uniforms);
 		timings.end(RESOLVE);
 		device.popDebugGroup();
@@ -578,7 +694,76 @@ public final class TerrainRenderer implements AutoCloseable {
 		tableBuffer = null;
 	}
 
+	/** Whether entities and whatever else is drawn over the terrain are relit to match it (only while the engine's lighting is on). */
+	public void setRelightForeign(boolean on) {
+		relightForeign = on;
+	}
+
+	/**
+	 * Relights what the game and other mods have drawn over the terrain since it was lit: entities, block entities,
+	 * anything drawn with a shader of its own. Run where the game is about to draw its blended terrain, which is after
+	 * all of those. Nothing about how they are drawn is changed; their pixels are found by depth and rewritten.
+	 */
+	/** The view of the frame's last solid pass, for the hand, which is drawn after the world. */
+	private View lastView;
+	/** While the hand is being relit: the block and sky light where the player stands, 0 to 240. Otherwise -1. */
+	private float handBlockLight = -1, handSkyLight;
+
+	/**
+	 * Relights the player's hand, which the game draws after the world and after clearing the frame's depth.
+	 *
+	 * @param blockLight the block light where the player stands, 0 to 15
+	 * @param skyLight   the sky light there, 0 to 15
+	 */
+	public void relightHand(int blockLight, int skyLight) {
+		if (lastView == null)
+			return;
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			handBlockLight = blockLight * 16;
+			handSkyLight = skyLight * 16;
+			writeUniforms(lastView, 0);
+			relightForeign(lastView, false);
+		} finally {
+			handBlockLight = -1;
+			scope.close();
+		}
+	}
+
+	private void relightForeign(View view) {
+		relightForeign(view, true);
+	}
+
+	private void relightForeign(View view, boolean timed) {
+		if (!relightForeign || !engineLighting || debugLayer != DebugLayer.NONE || gbuffer == null || view.targetWidth() != gbufferWidth
+			|| view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
+			return;
+		if (frameColor == null || frameColorHandle != view.colorHandle()) {
+			frameColor = device.importTexture("game colour", view.colorHandle());
+			frameColorHandle = view.colorHandle();
+		}
+		if (timed)
+			timings.begin(FOREIGN);
+		device.pushDebugGroup("relight foreign geometry");
+		device.clearColor(foreignTarget, 0, 0, 0, 0, 0);
+		device.drawFullscreen(foreignCopyProgram, foreignTarget, List.of(new TextureBinding(0, frameColor, layerSampler),
+			new TextureBinding(1, sharedDepth, layerSampler), new TextureBinding(2, albedo, layerSampler), new TextureBinding(3, depthCopy, layerSampler)),
+			uniforms);
+		List<TextureBinding> textures = new ArrayList<>(List.of(new TextureBinding(0, foreignColor, layerSampler),
+			new TextureBinding(1, foreignDepth, layerSampler), new TextureBinding(2, albedo, layerSampler), new TextureBinding(3, light, layerSampler),
+			new TextureBinding(5, texture(view.lightmapHandle(), false), lightmapSampler)));
+		if (shadowActive) {
+			textures.add(new TextureBinding(6, shadowMaps[0].depth, shadowSampler));
+			textures.add(new TextureBinding(7, shadowMaps[1].depth, shadowSampler));
+		}
+		device.drawFullscreen(foreignLightProgram, null, textures, uniforms);
+		device.popDebugGroup();
+		if (timed)
+			timings.end(FOREIGN);
+	}
+
 	private void drawTranslucent(View view) {
+		relightForeign(view);
 		timings.begin(BLENDED);
 		try {
 			drawTranslucentSections(view);
@@ -593,8 +778,14 @@ public final class TerrainRenderer implements AutoCloseable {
 			return;
 		items.sort(FARTHEST_FIRST);
 		device.pushDebugGroup("terrain translucent");
-		submit(null, forwardProgram, List.of(new TextureBinding(0, texture(view.atlasHandle(), true), atlasSampler),
-			new TextureBinding(1, texture(view.lightmapHandle(), false), lightmapSampler)), DrawState.TRANSLUCENT);
+		List<TextureBinding> textures = new ArrayList<>(List.of(new TextureBinding(0, texture(view.atlasHandle(), true), atlasSampler),
+			new TextureBinding(1, texture(view.lightmapHandle(), false), lightmapSampler), new TextureBinding(2, normalAtlas, atlasSampler),
+			new TextureBinding(3, specularAtlas, atlasSampler)));
+		if (shadowActive) {
+			textures.add(new TextureBinding(6, shadowMaps[0].depth, shadowSampler));
+			textures.add(new TextureBinding(7, shadowMaps[1].depth, shadowSampler));
+		}
+		submit(null, forwardProgram, textures, DrawState.TRANSLUCENT);
 		device.popDebugGroup();
 	}
 
@@ -634,6 +825,11 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** @param pass which culling pass is about to run, or which pyramid level is about to be read */
 	private void writeUniforms(View view, int pass) {
+		writeUniforms(view, pass, -1);
+	}
+
+	/** @param shadowPass which shadow map is about to be culled for and drawn, or -1 for the view itself */
+	private void writeUniforms(View view, int pass, int shadowPass) {
 		view.viewProjection().get(0, uniformBytes);
 		view.viewProjection().invert(inverse).get(64, uniformBytes);
 		uniformBytes.putFloat(128, view.fogRed()).putFloat(132, view.fogGreen()).putFloat(136, view.fogBlue()).putFloat(140, view.fogAlpha());
@@ -647,16 +843,26 @@ public final class TerrainRenderer implements AutoCloseable {
 		uniformBytes.putFloat(192, (float) (view.cameraX() - blockX)).putFloat(196, (float) (view.cameraY() - blockY))
 			.putFloat(200, (float) (view.cameraZ() - blockZ)).putFloat(204, 0);
 		for (int plane = 0; plane < 6; plane++) {
-			// the shadow map's culling pass keeps what is inside the map's own bounds
-			(pass == 2 ? shadowMatrix : view.viewProjection()).frustumPlane(plane, planeScratch);
+			// a shadow map's culling pass keeps what is inside the map's own bounds
+			(shadowPass >= 0 ? shadowMaps[shadowPass].matrix : view.viewProjection()).frustumPlane(plane, planeScratch);
 			uniformBytes.putFloat(208 + plane * 16, planeScratch.x).putFloat(212 + plane * 16, planeScratch.y)
 				.putFloat(216 + plane * 16, planeScratch.z).putFloat(220 + plane * 16, planeScratch.w);
 		}
 		uniformBytes.putInt(304, table.slotCount()).putInt(308, blockCapacity).putInt(312, slotCapacity).putInt(316, pass);
 		uniformBytes.putFloat(320, pyramid == null ? 1 : pyramid.width()).putFloat(324, pyramid == null ? 1 : pyramid.height())
-			.putFloat(328, pyramidLevels).putFloat(332, 0);
-		shadowMatrix.get(368, uniformBytes);
-		uniformBytes.putFloat(432, shadowSize).putFloat(436, shadowDistance).putFloat(440, shadowActive ? 1 : 0).putFloat(444, 0);
+			.putFloat(328, pyramidLevels).putFloat(332, handBlockLight >= 0 ? 1 : 0);
+		if (handBlockLight >= 0)
+			uniformBytes.putFloat(348, handBlockLight).putFloat(364, handSkyLight);
+		// How much of a day this is, by the game's own light from the sky and not by the sun's strength: at dawn the game's
+		// light is at its day level well before the sun is up to strength, and exposure that waited for the sun left the
+		// morning a quarter brighter than vanilla.
+		float day = view.daylight();
+		uniformBytes.putFloat(512, view.seconds()).putFloat(516, waterRipples).putFloat(520, EXPOSURE_NIGHT + (EXPOSURE_DAY - EXPOSURE_NIGHT) * day)
+			.putFloat(524, 1 - (1 - SKY_FILL_DAY) * day);
+		uniformBytes.putFloat(528, view.skyRed()).putFloat(532, view.skyGreen()).putFloat(536, view.skyBlue()).putFloat(540, 0);
+		shadowMaps[0].matrix.get(368, uniformBytes);
+		shadowMaps[1].matrix.get(432, uniformBytes);
+		uniformBytes.putFloat(496, shadowSize).putFloat(500, shadowMaps[1].radius).putFloat(504, shadowActive ? 1 : 0).putFloat(508, shadowMaps[0].radius);
 		device.writeBuffer(uniforms, 0, uniformBytes.slice(0, UNIFORM_BYTES));
 	}
 
@@ -679,6 +885,10 @@ public final class TerrainRenderer implements AutoCloseable {
 		depthCopy = layer("depth", TextureFormat.R32F);
 		sharedDepth = device.importTexture("game depth", view.depthHandle());
 		gbuffer = device.createFramebuffer(new FramebufferDesc("g-buffer", List.of(albedo, normal, material, light, depthCopy), sharedDepth));
+		foreignColor = layer("foreign colour", TextureFormat.RGBA8);
+		foreignDepth = layer("foreign depth", TextureFormat.R32F);
+		foreignTarget = device.createFramebuffer(new FramebufferDesc("foreign copy", List.of(foreignColor, foreignDepth), null));
+		frameColor = null;
 		// the depth pyramid: half the frame's size at its largest, halving down to a single texel
 		int width = Math.max(1, gbufferWidth / 2), height = Math.max(1, gbufferHeight / 2);
 		pyramidLevels = 32 - Integer.numberOfLeadingZeros(Math.max(width, height));
@@ -710,6 +920,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		depthCopy.close();
 		sharedDepth.close();
 		pyramid.close();
+		foreignTarget.close();
+		foreignColor.close();
+		foreignDepth.close();
 		gbuffer = null;
 	}
 
@@ -833,9 +1046,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		timings.close();
 		closePbrAtlases();
 		closeGbuffer();
-		closeShadowMap();
+		closeShadowMaps();
 		closeCullBuffers();
 		shadowProgram.close();
+		foreignCopyProgram.close();
+		foreignLightProgram.close();
 		cullProgram.close();
 		pyramidProgram.close();
 		forwardProgram.close();

@@ -17,6 +17,8 @@ public final class WorldRenderConfig {
 	public static final ModConfigSpec.BooleanValue PARALLAX_SHADOWS;
 	public static final ModConfigSpec.IntValue PARALLAX_DEPTH;
 	public static final ModConfigSpec.BooleanValue SHADOWS;
+	public static final ModConfigSpec.BooleanValue WATER_RIPPLES;
+	public static final ModConfigSpec.BooleanValue RELIGHT_ENTITIES;
 	public static final ModConfigSpec.IntValue SHADOW_DISTANCE;
 	public static final ModConfigSpec.IntValue SHADOW_RESOLUTION;
 
@@ -54,6 +56,14 @@ public final class WorldRenderConfig {
 			.comment("How deep relief looks, as a percentage of the standard quarter of a block.")
 			.translation("worldrender.options.parallaxDepth")
 			.defineInRange("parallaxDepth", 100, 10, 200);
+		RELIGHT_ENTITIES = builder
+			.comment("Relight entities, block entities and whatever other mods draw so they match the terrain: sun, shadows, the same exposure. Needs engineLighting.")
+			.translation("worldrender.options.relightEntities")
+			.define("relightEntities", true);
+		WATER_RIPPLES = builder
+			.comment("Water's surface ripples, which moves its highlights and reflections. Needs engineLighting.")
+			.translation("worldrender.options.waterRipples")
+			.define("waterRipples", true);
 		SHADOWS = builder
 			.comment("Blocks cast shadows from the sun and moon. Needs engineLighting.")
 			.translation("worldrender.options.shadows")
