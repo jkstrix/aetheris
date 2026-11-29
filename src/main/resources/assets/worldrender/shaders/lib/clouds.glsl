@@ -14,33 +14,52 @@ float cloudHash(vec2 cell) {
 	return fract((mixed.x + mixed.y) * mixed.z);
 }
 
-// A smoothly varying number over the ground, 0 to 1.
-float cloudNoise(vec2 place) {
+// A smoothly varying number over the ground, 0 to 1, that repeats every `period` whole steps each way.
+float cloudNoise(vec2 place, float period) {
 	vec2 cell = floor(place), within = fract(place);
 	within = within * within * (3.0 - 2.0 * within);
-	return mix(mix(cloudHash(cell), cloudHash(cell + vec2(1.0, 0.0)), within.x),
-		mix(cloudHash(cell + vec2(0.0, 1.0)), cloudHash(cell + vec2(1.0, 1.0)), within.x), within.y);
+	vec2 here = mod(cell, period), next = mod(cell + 1.0, period);
+	return mix(mix(cloudHash(here), cloudHash(vec2(next.x, here.y)), within.x),
+		mix(cloudHash(vec2(here.x, next.y)), cloudHash(next), within.x), within.y);
 }
 
 // Where a point is on the clouds' pattern, from its position relative to the camera: in blocks, drifting with the
-// clouds. (The camera's place is wrapped every 4096 blocks to stay precise; the pattern has a seam there.)
+// clouds. The camera's place and the drift are each wrapped every 4096 blocks to stay precise, and the pattern itself
+// repeats every 4096 blocks (256 cells), so nothing is seen at either wrap. (It did not repeat at first, and the whole
+// sky and every cloud's shadow changed at once whenever the camera crossed a multiple of 4096 blocks, and every 114
+// minutes as the drift wrapped.)
 vec2 cloudPlace(vec3 position) {
 	return vec2(uCameraBlock.xz & 4095) + uCameraFraction.xz + position.xz + vec2(uClouds.y, 0.0);
 }
 
-// How much cloud there is over a place: 0 for clear sky, up to 1 for the thickest. Each cell is cloud or not, by a
-// pattern of large and small drifts; how thick its cloud is depends on which drift it belongs to.
+// The pattern of large and small drifts at a place given in cells: cloud where this is above 1 - uClouds.w. The steps
+// of the two noises are 8 and 2.56 cells, which go into 256 cells a whole number of times (32 and 100).
+float cloudDrifts(vec2 cells) {
+	return cloudNoise(cells * 0.125, 32.0) * 0.65 + cloudNoise(cells * 0.390625 + 40.0, 100.0) * 0.35;
+}
+
+// How thick a drift's cloud is, 0.5 to nearly 1: the same over a wide area, different from the next drift's. It varies
+// smoothly from place to place, not cell by cell: varying by cell, every cell of a bank of cloud was a slightly
+// different grey and an overcast sky was a sheet of squares. (Steps of 10.24 and about 3.66 cells: 25 and 70 to the
+// 256.)
+float cloudThickness(vec2 cells) {
+	return 0.50 + 0.48 * (cloudNoise(cells * 0.09765625 + 100.0, 25.0) * 0.7 + cloudNoise(cells * 0.2734375 + 160.0, 70.0) * 0.3);
+}
+
+// How much cloud there is over a place: 0 for clear sky, up to 1 for the thickest. Each cell is cloud or not, by the
+// pattern of drifts; how thick its cloud is depends on which drift it belongs to.
 //   uClouds.w  how much of the sky is cloud, 0 to 1 (more in rain)
 float cloudAt(vec2 place) {
 	vec2 cell = floor(place / CLOUD_CELL);
-	float drifts = cloudNoise(cell / 7.0) * 0.65 + cloudNoise(cell / 2.6 + 40.0) * 0.35;
-	if (drifts < 1.0 - uClouds.w)
+	if (cloudDrifts(cell) < 1.0 - uClouds.w)
 		return 0.0;
-	// The drift's own thickness: the same over a wide area, different from the next drift's. It varies smoothly from
-	// place to place, not cell by cell: varying by cell, every cell of a bank of cloud was a slightly different grey and
-	// an overcast sky was a sheet of squares.
-	vec2 smooth_ = place / CLOUD_CELL;
-	return 0.50 + 0.48 * (cloudNoise(smooth_ / 11.0 + 100.0) * 0.7 + cloudNoise(smooth_ / 3.7 + 160.0) * 0.3);
+	return cloudThickness(place / CLOUD_CELL);
+}
+
+// The same read smoothly, not cell by cell, for where the cells cannot be seen: in the clouds' shadows, and in clouds
+// far away. None outside a drift, rising inside its edge over `soft` of the pattern's range, and thicker drifts more.
+float cloudSmooth(vec2 cells, float soft) {
+	return smoothstep(0.0, soft, cloudDrifts(cells) - (1.0 - uClouds.w)) * cloudThickness(cells);
 }
 
 // How much of the sun's light the clouds let through to a point, 0 to 1. The point's place under the clouds is found
@@ -54,14 +73,11 @@ float cloudShadow(vec3 position) {
 	// The clouds' pattern read smoothly, not cell by cell: two readings give a shadow with a soft edge, where reading
 	// the cells themselves took four places of five readings each to soften it. A cloud is high up, and its shadow is
 	// never sharp. (Measured at 3840×2160 over a lake, this lookup was a large part of the lighting pass's time.)
-	vec2 place = cloudPlace(under) / CLOUD_CELL;
-	float drifts = cloudNoise(place / 7.0) * 0.65 + cloudNoise(place / 2.6 + 40.0) * 0.35;
-	// how much cloud is overhead along the light: none outside a drift, rising quickly inside its edge, and thicker
-	// drifts keeping off more
-	float thickness = 0.50 + 0.48 * (cloudNoise(place / 11.0 + 100.0) * 0.7 + cloudNoise(place / 3.7 + 160.0) * 0.3);
-	float cloud = smoothstep(0.0, 0.035, drifts - (1.0 - uClouds.w)) * thickness;
+	float cloud = cloudSmooth(cloudPlace(under) / CLOUD_CELL, 0.035);
 	// A thick cloud keeps off nearly all the sun's direct light; what is left on the ground under it is the light from
-	// all round. (At under half, as it first was, the shadows were there and nobody could see them.) Far away, where the
-	// shadows are too small to see, they fade out.
-	return 1.0 - min(cloud * 1.15, 0.92) * (1.0 - smoothstep(600.0, 1000.0, length(under.xz)));
+	// all round. (At under half, as it first was, the shadows were there and nobody could see them.) They fade out far
+	// away: by a thousand blocks without far terrain, and at far terrain's end with it, where the shadows of clouds
+	// drifting over distant hills are a good part of what makes them look far.
+	float end = max(1000.0, uFar.y);
+	return 1.0 - min(cloud * 1.15, 0.92) * (1.0 - smoothstep(end * 0.6, end, length(under.xz)));
 }

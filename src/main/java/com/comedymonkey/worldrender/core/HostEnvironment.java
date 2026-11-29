@@ -28,6 +28,14 @@ public interface HostEnvironment {
 	/** The engine's shader files, by path under its shader folder. */
 	com.comedymonkey.worldrender.shader.GlslPreprocessor.SourceLoader shaderSource();
 
+	/**
+	 * Reasons the engine must not switch on that only the host can know (a hook into the game that did not take), in
+	 * words a player can read; empty when there are none. Asked each time the engine is about to switch on.
+	 */
+	default java.util.List<String> startProblems() {
+		return java.util.List.of();
+	}
+
 	/** The engine switched on or off: the game must rebuild what it draws. */
 	void onModeChanged(EngineMode mode);
 

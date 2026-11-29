@@ -97,6 +97,11 @@ Supersedes, for far terrain, the brief's "work alongside Distant Horizons' rende
 - The data source is pluggable: the engine's own record of chunks the player has seen is to follow, so far terrain does not depend on Distant Horizons being installed. Generating unexplored terrain itself is not planned.
 - Design: docs/architecture/13-far-terrain.md (being written). Distant Horizons is not in the development environment, so it must be added before anything can be seen working.
 
+### To do, asked for by the project owner
+
+- **Motion blur for fast-moving things** (2026-11-29, looking at a Create windmill turning at full speed: "when things move fast like this we need motion blur"). It needs to know how far each pixel moved since the last frame. The camera's own movement is known already (last frame's view is kept for reflections); terrain does not move; what does move is drawn by other renderers (Create's contraptions through Flywheel, entities by the game), which give the engine no motion. Two ways: blur by the difference between this frame's and last frame's picture where depth says something moved (approximate, works for anything), or have those renderers write motion (exact; for Flywheel that is the engine's own Flywheel backend, already planned). The owner's Dailies mod records frame by frame, so the blur must depend on game time, not on how long a frame took (requirement D10).
+- **Frame-rate target: 200 frames a second at 3840×2160** with features on (2026-11-29). Measured there and reported against that, not against vanilla.
+
 ### Phase 1 milestones
 
 Phase 1 is large, so it is delivered in three milestones, each runnable.

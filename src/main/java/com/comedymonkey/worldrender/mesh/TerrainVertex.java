@@ -21,7 +21,7 @@ import java.nio.ByteBuffer;
  *                     of the texture the quad shows, which parallax mapping must stay inside
  * </pre>
  *
- * The shaders' decoding of this lives in {@code lib/packing.glsl}; the two must be changed together.
+ * The shaders' decoding of this lives in {@code lib/terrain_frame.glsl} and {@code lib/terrain_vertex.glsl}; the two must be changed together.
  */
 public final class TerrainVertex {
 	public static final int BYTES = 28;

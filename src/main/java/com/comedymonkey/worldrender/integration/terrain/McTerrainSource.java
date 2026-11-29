@@ -46,6 +46,19 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 	/** Per worker thread: the two passes' writers, reused from section to section. */
 	private static final ThreadLocal<QuadWriter[]> WRITERS = ThreadLocal.withInitial(() -> new QuadWriter[] {new QuadWriter(4096), new QuadWriter(512)});
 
+	/** The game's copies of chunks, shared by the snapshots of one batch; null between batches. */
+	private RenderRegionCache batch;
+
+	@Override
+	public void beginBatch() {
+		batch = new RenderRegionCache();
+	}
+
+	@Override
+	public void endBatch() {
+		batch = null;
+	}
+
 	@Override
 	public Snapshot snapshot(long section) {
 		Minecraft mc = Minecraft.getInstance();
@@ -58,11 +71,14 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 			for (int dx = -1; dx <= 1; dx++)
 				if (level.getChunkSource().getChunk(pos.x() + dx, pos.z() + dz, ChunkStatus.FULL, false) == null)
 					return Snapshot.WAITING;
-		RenderChunkRegion region = new RenderRegionCache().createRegion(level, pos);
-		if (region == null)
-			return Snapshot.EMPTY;
 		// mods' extra section geometry is asked for here, on the render thread, as vanilla does
 		List<AddSectionGeometryEvent.AdditionalSectionRenderer> extra = ClientHooks.gatherAdditionalRenderers(pos.origin(), level);
+		// a section with no blocks of its own is still built when a mod has geometry to add to it, as the game does
+		// (one cache for a frame's batch, as the game has: the sections of a column all need the same nine chunks' copies)
+		RenderRegionCache regions = batch != null ? batch : new RenderRegionCache();
+		RenderChunkRegion region = regions.createRegion(level, pos, extra.isEmpty());
+		if (region == null)
+			return Snapshot.EMPTY;
 		BlockRenderDispatcher blocks = mc.getBlockRenderer();
 		Supplier<SectionMesh> job = () -> mesh(pos, region, extra, blocks);
 		return new Snapshot(State.READY, job);
@@ -72,6 +88,9 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 		BlockRenderDispatcher blocks) {
 		long start = System.nanoTime();
 		QuadWriter[] writers = WRITERS.get();
+		// a section that failed part-way on this thread left its quads in the writers; they are not this section's
+		writers[0].reset();
+		writers[1].reset();
 		QuadSink opaque = new QuadSink(writers[0]), translucent = new QuadSink(writers[1]);
 		UnshadedRegion unshaded = new UnshadedRegion(region);
 		BlockPos origin = pos.origin();
@@ -85,11 +104,12 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 			for (BlockPos at : BlockPos.betweenClosed(origin, origin.offset(15, 15, 15))) {
 				BlockState state = region.getBlockState(at);
 				FluidState fluid = state.getFluidState();
-				// A block that gives light is recorded as a light source. Of a light-giving fluid (lava) only the surface
+				// A block that gives light is recorded as a light source. Of a light-giving fluid itself (lava; not a lantern
+				// or a sea pickle that merely stands in water) only the surface
 				// counts, and of that one block in four: a lake of lava is otherwise thousands of lights, and would crowd out
 				// every torch near it.
 				int emission = state.getLightEmission(region, at);
-				if (emission > 0 && !fluid.isEmpty() && ((at.getX() & 1) != 0 || (at.getZ() & 1) != 0 || !region.getFluidState(at.above()).isEmpty()))
+				if (emission > 0 && state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock && ((at.getX() & 1) != 0 || (at.getZ() & 1) != 0 || !region.getFluidState(at.above()).isEmpty()))
 					emission = 0;
 				if (emission > 0 && lightCount < MAX_LIGHTS_PER_SECTION) {
 					if ((lightCount + 1) * SectionMesh.LIGHT_FLOATS > lights.length)
@@ -130,7 +150,19 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 				}
 			}
 			// mods' extra geometry draws against the plain region, so it keeps whatever shading its renderer applies
-			ClientHooks.addAdditionalGeometry(extra, layer -> (VertexConsumer) sinkFor(layer, opaque, translucent, 0), region, pose);
+			// Each layer a mod asks for gets a sink of its own, with that layer's marks: a mod's renderer may take two
+			// layers' consumers first and write to them afterwards, and one shared sink would mark the first's quads as
+			// the second's.
+			if (!extra.isEmpty()) {
+				java.util.Map<RenderType, QuadSink> own = new java.util.IdentityHashMap<>();
+				ClientHooks.addAdditionalGeometry(extra, layer -> (VertexConsumer) own.computeIfAbsent(layer, wanted -> {
+					boolean blended = wanted == RenderType.translucent() || wanted == RenderType.tripwire();
+					QuadSink sink = new QuadSink(writers[blended ? 1 : 0]);
+					sink.flags(blended ? 0 : flagsFor(wanted));
+					return sink;
+				}), region, pose);
+				own.values().forEach(QuadSink::finishPending);
+			}
 			opaque.finishPending();
 			translucent.finishPending();
 		} finally {
@@ -172,12 +204,16 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 			translucent.flags(extraFlags);
 			return translucent;
 		}
-		int flags = extraFlags;
-		if (layer == RenderType.cutoutMipped())
-			flags |= TerrainVertex.FLAG_CUTOUT;
-		else if (layer == RenderType.cutout())
-			flags |= TerrainVertex.FLAG_CUTOUT | TerrainVertex.FLAG_NO_MIPS;
-		opaque.flags(flags);
+		opaque.flags(extraFlags | flagsFor(layer));
 		return opaque;
+	}
+
+	/** The marks a solid layer's vertices carry. */
+	private static int flagsFor(RenderType layer) {
+		if (layer == RenderType.cutoutMipped())
+			return TerrainVertex.FLAG_CUTOUT;
+		if (layer == RenderType.cutout())
+			return TerrainVertex.FLAG_CUTOUT | TerrainVertex.FLAG_NO_MIPS;
+		return 0;
 	}
 }

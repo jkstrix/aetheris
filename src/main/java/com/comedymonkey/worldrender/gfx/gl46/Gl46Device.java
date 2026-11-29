@@ -345,7 +345,10 @@ public final class Gl46Device implements GfxDevice {
 	}
 
 	/** The texture units a pass may bind to; a scope saves all of them, since it cannot know which its calls will use. */
-	private static final int[] SCOPE_UNITS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+	private static final int[] SCOPE_UNITS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
+
+	private final java.nio.ByteBuffer clearMask = java.nio.ByteBuffer.allocateDirect(4);
+	private final float[] clearValue = new float[4];
 
 	/** The scope in progress, whose saved state every call inside it shares; null outside one. */
 	private SavedState scope;
@@ -363,16 +366,26 @@ public final class Gl46Device implements GfxDevice {
 		private final boolean target;
 		private final int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
 		private final int layout = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
-		private final int unit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+		private int unit;
 		private final int commands = GL11.glGetInteger(GL40.GL_DRAW_INDIRECT_BUFFER_BINDING);
 		private final int[] boundTextures, boundSamplers;
-		private final boolean blend = GL11.glIsEnabled(GL11.GL_BLEND), depthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST),
-			cull = GL11.glIsEnabled(GL11.GL_CULL_FACE), depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
-		private final int depthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
-		private final int sourceColor = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB), targetColor = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB),
-			sourceAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA), targetAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+		// The switches and their settings below come from the host's own record when it has one that has proved true
+		// (readSwitches), and from the driver otherwise.
+		private boolean blend, depthTest, cull, depthMask;
+		private int depthFunc, sourceColor, targetColor, sourceAlpha, targetAlpha;
 		private int drawFramebuffer;
 		private final int[] viewport = new int[4];
+		// What the engine's draws never set but always depend on: whoever drew last may have left any of these in a state
+		// that spoils them (a colour mask, a scissor box, a stencil test, a depth offset, faces wound the other way). They
+		// are read, put to what the engine's draws assume for the length of the scope, and put back after.
+		private boolean scissor, offset;
+		private final boolean stencil = GL11.glIsEnabled(GL11.GL_STENCIL_TEST);
+		private int cullMode;
+		private final int frontFace = GL11.glGetInteger(GL11.GL_FRONT_FACE),
+			blendColor = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_RGB), blendAlpha = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_ALPHA);
+		private final java.nio.ByteBuffer colorMask = java.nio.ByteBuffer.allocateDirect(4);
+		// the uniform block the engine's programs read is bound at point 0, which another mod may be using too
+		private final int uniformPoint = GL30.glGetIntegeri(GL31.GL_UNIFORM_BUFFER_BINDING, 0), uniformGeneral = GL11.glGetInteger(GL31.GL_UNIFORM_BUFFER_BINDING);
 
 		/**
 		 * @param units  the texture units that will be bound to
@@ -381,6 +394,7 @@ public final class Gl46Device implements GfxDevice {
 		SavedState(int[] units, boolean target) {
 			this.units = units;
 			this.target = target;
+			readSwitches();
 			boundTextures = new int[units.length];
 			boundSamplers = new int[units.length];
 			for (int i = 0; i < units.length; i++) {
@@ -392,6 +406,114 @@ public final class Gl46Device implements GfxDevice {
 				drawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
 				GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
 			}
+			GL11.glColorMask(true, true, true, true);
+			GL11.glDisable(GL11.GL_SCISSOR_TEST);
+			GL11.glDisable(GL11.GL_STENCIL_TEST);
+			GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
+			GL11.glFrontFace(GL11.GL_CCW);
+			GL11.glCullFace(GL11.GL_BACK);
+			GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+		}
+
+		/**
+		 * Fourteen of the values a scope saves are ones the game keeps its own record of. Asking the driver for them is
+		 * the slow way (each question makes the driver catch up with its own work), so the record is used instead, for
+		 * as long as it is true: one scope in every 256 asks the driver as well and compares, and at the first
+		 * difference the record is given up for good. (Measured with Create, Flywheel, Sable and Veil loaded: these
+		 * values agreed in every one of some tens of thousands of scopes. The record's texture bindings did not: units
+		 * 6 and 7 differed in every scope, something else binding there without telling the game. So textures and
+		 * samplers are always asked of the driver, and a pass says which units it will use to keep the asking short.)
+		 */
+		private void readSwitches() {
+			boolean check = (++scopesOpened & 255) == 0;
+			boolean fromRecord = hostRecord != null && recordTrusted && hostRecord.read(recorded);
+			if (!fromRecord || check) {
+				unit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+				blend = GL11.glIsEnabled(GL11.GL_BLEND);
+				depthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+				cull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+				depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+				depthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
+				sourceColor = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
+				targetColor = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+				sourceAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
+				targetAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+				scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+				offset = GL11.glIsEnabled(GL11.GL_POLYGON_OFFSET_FILL);
+				cullMode = GL11.glGetInteger(GL11.GL_CULL_FACE_MODE);
+				GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, colorMask);
+				if (fromRecord)
+					for (int i = 0; i < HostStateRecord.FIRST_TEXTURE; i++)
+						if (recorded[i] != switchesAsRecorded(i)) {
+							recordTrusted = false;
+							org.slf4j.LoggerFactory.getLogger("WorldRender").info(
+								"The game's record of graphics state differs from the driver's (value {}: {} against {}); the driver is asked from now on", i,
+								recorded[i], switchesAsRecorded(i));
+							break;
+						}
+				return;
+			}
+			unit = GL13.GL_TEXTURE0 + recorded[HostStateRecord.ACTIVE_UNIT];
+			blend = recorded[HostStateRecord.BLEND] != 0;
+			depthTest = recorded[HostStateRecord.DEPTH_TEST] != 0;
+			cull = recorded[HostStateRecord.CULL] != 0;
+			depthMask = recorded[HostStateRecord.DEPTH_MASK] != 0;
+			depthFunc = recorded[HostStateRecord.DEPTH_FUNC];
+			sourceColor = recorded[HostStateRecord.BLEND_SOURCE_COLOR];
+			targetColor = recorded[HostStateRecord.BLEND_TARGET_COLOR];
+			sourceAlpha = recorded[HostStateRecord.BLEND_SOURCE_ALPHA];
+			targetAlpha = recorded[HostStateRecord.BLEND_TARGET_ALPHA];
+			scissor = recorded[HostStateRecord.SCISSOR] != 0;
+			offset = recorded[HostStateRecord.POLYGON_OFFSET] != 0;
+			cullMode = recorded[HostStateRecord.CULL_MODE];
+			int mask = recorded[HostStateRecord.COLOR_MASK];
+			colorMask.put(0, (byte) (mask & 1)).put(1, (byte) (mask >> 1 & 1)).put(2, (byte) (mask >> 2 & 1)).put(3, (byte) (mask >> 3 & 1));
+		}
+
+		/** One of the switches as this state holds it, numbered as a HostStateRecord numbers them. */
+		private int switchesAsRecorded(int which) {
+			return switch (which) {
+				case HostStateRecord.BLEND -> blend ? 1 : 0;
+				case HostStateRecord.BLEND_SOURCE_COLOR -> sourceColor;
+				case HostStateRecord.BLEND_TARGET_COLOR -> targetColor;
+				case HostStateRecord.BLEND_SOURCE_ALPHA -> sourceAlpha;
+				case HostStateRecord.BLEND_TARGET_ALPHA -> targetAlpha;
+				case HostStateRecord.DEPTH_TEST -> depthTest ? 1 : 0;
+				case HostStateRecord.DEPTH_MASK -> depthMask ? 1 : 0;
+				case HostStateRecord.DEPTH_FUNC -> depthFunc;
+				case HostStateRecord.CULL -> cull ? 1 : 0;
+				case HostStateRecord.CULL_MODE -> cullMode;
+				case HostStateRecord.SCISSOR -> scissor ? 1 : 0;
+				case HostStateRecord.POLYGON_OFFSET -> offset ? 1 : 0;
+				case HostStateRecord.COLOR_MASK ->
+					(colorMask.get(0) != 0 ? 1 : 0) | (colorMask.get(1) != 0 ? 2 : 0) | (colorMask.get(2) != 0 ? 4 : 0) | (colorMask.get(3) != 0 ? 8 : 0);
+				default -> unit - GL13.GL_TEXTURE0;
+			};
+		}
+
+		/** What was read from the driver, laid out as a HostStateRecord is; Integer.MIN_VALUE for what was not read. */
+		int[] asRecorded() {
+			int[] real = new int[HostStateRecord.SIZE];
+			real[HostStateRecord.BLEND] = blend ? 1 : 0;
+			real[HostStateRecord.BLEND_SOURCE_COLOR] = sourceColor;
+			real[HostStateRecord.BLEND_TARGET_COLOR] = targetColor;
+			real[HostStateRecord.BLEND_SOURCE_ALPHA] = sourceAlpha;
+			real[HostStateRecord.BLEND_TARGET_ALPHA] = targetAlpha;
+			real[HostStateRecord.DEPTH_TEST] = depthTest ? 1 : 0;
+			real[HostStateRecord.DEPTH_MASK] = depthMask ? 1 : 0;
+			real[HostStateRecord.DEPTH_FUNC] = depthFunc;
+			real[HostStateRecord.CULL] = cull ? 1 : 0;
+			real[HostStateRecord.CULL_MODE] = cullMode;
+			real[HostStateRecord.SCISSOR] = scissor ? 1 : 0;
+			real[HostStateRecord.POLYGON_OFFSET] = offset ? 1 : 0;
+			real[HostStateRecord.COLOR_MASK] = (colorMask.get(0) != 0 ? 1 : 0) | (colorMask.get(1) != 0 ? 2 : 0) | (colorMask.get(2) != 0 ? 4 : 0) | (colorMask.get(3) != 0 ? 8 : 0);
+			real[HostStateRecord.ACTIVE_UNIT] = unit - GL13.GL_TEXTURE0;
+			for (int i = 0; i < HostStateRecord.TEXTURES; i++)
+				real[HostStateRecord.FIRST_TEXTURE + i] = Integer.MIN_VALUE;
+			for (int i = 0; i < units.length; i++)
+				if (units[i] < HostStateRecord.TEXTURES)
+					real[HostStateRecord.FIRST_TEXTURE + units[i]] = boundTextures[i];
+			return real;
 		}
 
 		void restore() {
@@ -404,6 +526,18 @@ public final class Gl46Device implements GfxDevice {
 			else
 				GL11.glDisable(GL11.GL_BLEND);
 			GL14.glBlendFuncSeparate(sourceColor, targetColor, sourceAlpha, targetAlpha);
+			GL20.glBlendEquationSeparate(blendColor, blendAlpha);
+			GL11.glColorMask(colorMask.get(0) != 0, colorMask.get(1) != 0, colorMask.get(2) != 0, colorMask.get(3) != 0);
+			if (scissor)
+				GL11.glEnable(GL11.GL_SCISSOR_TEST);
+			if (stencil)
+				GL11.glEnable(GL11.GL_STENCIL_TEST);
+			if (offset)
+				GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL);
+			GL11.glFrontFace(frontFace);
+			GL11.glCullFace(cullMode);
+			GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, uniformPoint);
+			GL15.glBindBuffer(GL31.GL_UNIFORM_BUFFER, uniformGeneral);
 			if (cull)
 				GL11.glEnable(GL11.GL_CULL_FACE);
 			else
@@ -416,7 +550,10 @@ public final class Gl46Device implements GfxDevice {
 				GL11.glDisable(GL11.GL_DEPTH_TEST);
 			GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, commands);
 			for (int i = 0; i < units.length; i++) {
-				GL45.glBindTextureUnit(units[i], boundTextures[i]);
+				// (not glBindTextureUnit: given no texture, that one empties every kind of texture the unit holds, and
+				// another mod may keep a buffer or array texture on the same unit)
+				GL13.glActiveTexture(GL13.GL_TEXTURE0 + units[i]);
+				GL11.glBindTexture(GL11.GL_TEXTURE_2D, boundTextures[i]);
 				GL33.glBindSampler(units[i], boundSamplers[i]);
 			}
 			GL13.glActiveTexture(unit);
@@ -429,17 +566,76 @@ public final class Gl46Device implements GfxDevice {
 		public void close() {
 			if (scope == this) {
 				scope = null;
+				long began = MEASURE_SCOPES ? System.nanoTime() : 0;
 				restore();
+				if (MEASURE_SCOPES) {
+					scopeRestoreNanos += System.nanoTime() - began;
+					if (++scopesMeasured == 4000) {
+						org.slf4j.LoggerFactory.getLogger("WorldRender").info("state scope: {} microseconds to save and {} to restore, on average over {} scopes",
+							String.format(java.util.Locale.ROOT, "%.1f", scopeSaveNanos / 1000.0 / scopesMeasured), String.format(java.util.Locale.ROOT, "%.1f", scopeRestoreNanos / 1000.0 / scopesMeasured), scopesMeasured);
+						org.slf4j.LoggerFactory.getLogger("WorldRender").info("state scope: the game's record disagreed with the driver {} times in those scopes (by value: {}); unread {} times",
+							java.util.Arrays.stream(recordWrong).sum(), java.util.Arrays.toString(recordWrong), recordUnread);
+						java.util.Arrays.fill(recordWrong, 0);
+						recordUnread = 0;
+						scopeSaveNanos = scopeRestoreNanos = scopesMeasured = 0;
+					}
+				}
 			}
 		}
 	}
 
 	@Override
+	public void readOwnPixels() {
+		GL45.glTextureBarrier();
+	}
+
+	@Override
 	public StateScope preserveState() {
+		return preserveState(SCOPE_UNITS.length);
+	}
+
+	@Override
+	public StateScope preserveState(int unitCount) {
 		if (scope != null)
 			throw new IllegalStateException("a state scope is already open");
-		scope = new SavedState(SCOPE_UNITS, true);
+		if (unitCount < 0 || unitCount > SCOPE_UNITS.length)
+			throw new IllegalArgumentException(unitCount + " texture units");
+		long began = MEASURE_SCOPES ? System.nanoTime() : 0;
+		scope = new SavedState(unitCount == SCOPE_UNITS.length ? SCOPE_UNITS : java.util.Arrays.copyOf(SCOPE_UNITS, unitCount), true);
+		if (MEASURE_SCOPES) {
+			scopeSaveNanos += System.nanoTime() - began;
+			checkRecord(scope);
+		}
 		return scope;
+	}
+
+	/** Development: what saving and restoring state costs, logged now and then (-Dworldrender.devScreenshots=true). */
+	private static final boolean MEASURE_SCOPES = Boolean.getBoolean("worldrender.devScreenshots");
+	private long scopeSaveNanos, scopeRestoreNanos, scopesMeasured;
+	private HostStateRecord hostRecord;
+	/** Whether the host's record has so far agreed with the driver every time the two were compared. */
+	private boolean recordTrusted = true;
+	private int scopesOpened;
+	private final int[] recorded = new int[HostStateRecord.SIZE];
+	/** Development: how often each recorded value differed from what the driver said, since the last log line. */
+	private final int[] recordWrong = new int[HostStateRecord.SIZE];
+	private int recordUnread;
+
+	/** The host's own record of the state it has set, or null for none (see HostStateRecord). */
+	public void setHostStateRecord(HostStateRecord record) {
+		hostRecord = record;
+	}
+
+	/** Development: compares the host's record with what the driver has just been asked. */
+	private void checkRecord(SavedState saved) {
+		if (hostRecord == null || !hostRecord.read(recorded)) {
+			recordUnread++;
+			return;
+		}
+		int[] real = saved.asRecorded();
+		for (int i = HostStateRecord.FIRST_TEXTURE; i < real.length; i++)
+			if (real[i] != recorded[i] && real[i] != Integer.MIN_VALUE)
+				recordWrong[i]++;
 	}
 
 	/** Saves state for one call, unless a scope is open and has already saved it. */
@@ -501,7 +697,19 @@ public final class Gl46Device implements GfxDevice {
 
 	@Override
 	public void clearColor(GpuFramebuffer target, int index, float red, float green, float blue, float alpha) {
-		GL45.glClearNamedFramebufferfv(((Gl46Framebuffer) target).id(), GL11.GL_COLOR, index, new float[] {red, green, blue, alpha});
+		// a clear obeys the scissor box and the colour mask, either of which the game may have left set
+		boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+		GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, clearMask);
+		GL11.glDisable(GL11.GL_SCISSOR_TEST);
+		GL11.glColorMask(true, true, true, true);
+		clearValue[0] = red;
+		clearValue[1] = green;
+		clearValue[2] = blue;
+		clearValue[3] = alpha;
+		GL45.glClearNamedFramebufferfv(((Gl46Framebuffer) target).id(), GL11.GL_COLOR, index, clearValue);
+		GL11.glColorMask(clearMask.get(0) != 0, clearMask.get(1) != 0, clearMask.get(2) != 0, clearMask.get(3) != 0);
+		if (scissor)
+			GL11.glEnable(GL11.GL_SCISSOR_TEST);
 	}
 
 	@Override

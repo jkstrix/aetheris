@@ -54,7 +54,29 @@ neoForge {
             if (project.hasProperty('devEclipse')) systemProperty 'worldrender.devEclipse', project.property('devEclipse').toString()
             if (project.hasProperty('devThird')) systemProperty 'worldrender.devThird', 'true'
             if (project.hasProperty('devHigh')) systemProperty 'worldrender.devHigh', 'true'
+            // -PdevCreate builds a Create windmill beside the showcase (Create must be in run/mods)
+            if (project.hasProperty('devCreate')) systemProperty 'worldrender.devCreate', 'true'
+            // -PdevWait=N waits N more seconds before the first picture (far terrain takes a while to arrive)
+            if (project.hasProperty('devWait')) systemProperty 'worldrender.devWait', project.property('devWait').toString()
+            // -PdevGameDir=folder runs the game in that folder in place of run/ (a second instance cannot share one: some mods lock files there)
+            if (project.hasProperty('devGameDir')) gameDirectory = project.file(project.property('devGameDir').toString())
+            // -PfarGenLog writes far terrain generation's rates and the server's tick time to the log every ten seconds
+            if (project.hasProperty('farGenLog')) systemProperty 'worldrender.farGenLog', 'true'
+            // -PdevPrefix=name saves the pictures as name-*.png in place of dev-*.png
+            if (project.hasProperty('devPrefix')) systemProperty 'worldrender.devPrefix', project.property('devPrefix').toString()
+            // -PdevFar draws far terrain from a made-up world (far.render.DevFarSource); -PdevFarDetail=384 sets how far its finest level reaches
+            if (project.hasProperty('devFar')) systemProperty 'worldrender.devFar', 'true'
+            if (project.hasProperty('devFarDetail')) systemProperty 'worldrender.farDetail', project.property('devFarDetail').toString()
+            // -PdevFly=40 carries the player east at that many blocks a second for eight seconds before the pictures
+            if (project.hasProperty('devFly')) systemProperty 'worldrender.devFly', project.property('devFly').toString()
+            if (project.hasProperty('devClouds')) systemProperty 'worldrender.devClouds', 'true'
             if (project.hasProperty('devTime')) systemProperty 'worldrender.devTime', project.property('devTime').toString()
+        }
+        // a dedicated server in the dev environment (which has the client's libraries on hand, so it does not show whether
+        // the server's jar loads on a real server: see docs/phases/05-own-far-terrain-server.md)
+        server {
+            server()
+            programArguments.add('--nogui')
         }
         configureEach {
             logLevel = org.slf4j.event.Level.INFO
@@ -101,6 +123,9 @@ tasks.named('test', Test) {
     maxHeapSize = '2G'
     // the layering test reads the main sources
     systemProperty 'worldrender.mainSources', file('src/main/java').absolutePath
+    // ServerJarTest reads the list of what goes into the server's jar
+    systemProperty 'worldrender.serverJarList', file('gradle/server-jar.txt').absolutePath
+    inputs.file('gradle/server-jar.txt')
     testLogging { events 'failed'; exceptionFormat 'full' }
 }
 
@@ -124,9 +149,63 @@ var generateModMetadata = tasks.register('generateModMetadata', ProcessResources
 sourceSets.main.resources.srcDir generateModMetadata
 neoForge.ideSyncTask generateModMetadata
 
+// ---- Two jars
+// The client's jar is the whole mod, with the Vulkan binding inside it. The server's jar is the part a dedicated server
+// needs (gradle/server-jar.txt says which classes): it has no mixins, no graphics code and no Vulkan binding, whose
+// module needs the client's LWJGL, which a dedicated server does not have. Both are the same mod, "worldrender", so a
+// game takes one or the other, never both: the client's jar already holds everything the server's does, for the
+// client's own integrated server.
+tasks.named('jar', Jar) {
+    archiveClassifier = 'client'
+}
+
+var serverJarList = file('gradle/server-jar.txt').readLines().collect { it.trim() }.findAll { it && !it.startsWith('#') }
+
+var generateServerMetadata = tasks.register('generateServerMetadata', ProcessResources) {
+    var replaceProperties = [
+            minecraft_version_range: minecraft_version_range,
+            neo_version_range      : neo_version_range,
+            loader_version_range   : loader_version_range,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+            mod_authors            : mod_authors,
+    ]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from 'src/server/templates'
+    into 'build/generated/sources/serverMetadata'
+}
+
+var serverJar = tasks.register('serverJar', Jar) {
+    group = 'build'
+    description = "Builds the server's jar: far terrain's server side, and nothing a dedicated server cannot load."
+    archiveClassifier = 'server'
+    from(sourceSets.main.output.classesDirs) {
+        include serverJarList.findAll { it.startsWith('+') }.collect { it.substring(1).trim() }
+        exclude serverJarList.findAll { it.startsWith('-') }.collect { it.substring(1).trim() }
+    }
+    // the settings' names, for the server's own configuration screen and for clients that show it
+    from(sourceSets.main.resources.srcDirs) {
+        include 'assets/worldrender/lang/**'
+    }
+    from(generateServerMetadata)
+    dependsOn tasks.named('classes')
+}
+tasks.named('assemble') { dependsOn serverJar }
+
 idea {
     module {
         downloadSources = true
         downloadJavadoc = true
+    }
+}
+
+// -PdevMark=text puts -Dwrmark=text on the game's own command line, so that one of two instances running at once can be
+// told from the other (and closed without closing both)
+if (project.hasProperty('devMark')) {
+    tasks.matching { it.name == 'runClientWorld' }.configureEach {
+        jvmArgs "-Dwrmark=${project.property('devMark')}"
     }
 }

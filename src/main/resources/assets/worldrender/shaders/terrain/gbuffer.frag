@@ -36,7 +36,7 @@ layout(location = 4) out float oDepth;
 const float RELIEF_DEPTH = 0.25;
 // Beyond this many blocks from the camera relief is not drawn; it fades out over the last two fifths of the way.
 const float RELIEF_RANGE = 48.0;
-const int RELIEF_STEPS = 32, REFINE_STEPS = 5, SHADOW_STEPS = 16;
+const int RELIEF_STEPS = 32, REFINE_STEPS = 6, SHADOW_STEPS = 16;
 
 // Keeps a texture coordinate inside the part of the atlas this quad shows, by repeating that part.
 vec2 withinQuad(vec2 uv) {
@@ -76,21 +76,30 @@ void main() {
 			vec2 alongDown = vec2(dot(positionAcross, down), dot(positionDown, down));
 			vec2 uvPerBlock = vec2(dot(vec2(uvAcross.x, uvDown.x), alongTangent) / max(dot(alongTangent, alongTangent), 1.0e-12),
 				dot(vec2(uvAcross.y, uvDown.y), alongDown) / max(dot(alongDown, alongDown), 1.0e-12));
-			vec2 uvPerDepth = uvPerBlock * RELIEF_DEPTH * uDebug.z * fade;
+			// Seen nearly edge-on, relief is eased away: the line of sight then crosses many texels for each step of depth,
+			// more than the steps can follow, and what should be relief comes out as lines across the surface.
+			float glancing = smoothstep(0.06, 0.32, view.z);
+			vec2 uvPerDepth = uvPerBlock * RELIEF_DEPTH * uDebug.z * fade * glancing;
 
 			// Follow the line of sight down into the texture until it meets the relief. The line is held to a least
 			// steepness so that faces seen edge-on do not smear.
 			vec2 sightSlope = -view.xy / max(view.z, 0.2) * uvPerDepth;
 			float stride = 1.0 / float(RELIEF_STEPS);
-			float depth = 0.0;
+			// Each pixel begins its steps a different fraction of a step down. Begun alike, every pixel's steps fall at the
+			// same depths, and the depths show as bands (the project owner saw them as horizontal lines on a floor).
+			float depth = -stride * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 			float surface = reliefDepth(vUv);
-			for (int i = 0; i < RELIEF_STEPS && depth < surface; i++) {
+			// A point at the very top of the relief cannot be passed by the line of sight, nor shaded by relief: and that
+			// is every point of a texture that has no height map at all, which used to cost eight readings here, and
+			// twenty-four in the sun, to learn nothing.
+			bool sunk = surface > 0.0;
+			for (int i = 0; sunk && i < RELIEF_STEPS && depth < surface; i++) {
 				depth += stride;
 				surface = reliefDepth(vUv + sightSlope * depth);
 			}
-			if (depth > 0.0) {
+			if (sunk && depth > 0.0) {
 				// the meeting point is within the last stride: halve down onto it
-				float above = depth - stride, below = depth;
+				float above = max(depth - stride, 0.0), below = depth;
 				for (int i = 0; i < REFINE_STEPS; i++) {
 					float middle = (above + below) * 0.5;
 					if (middle < reliefDepth(vUv + sightSlope * middle))
@@ -136,13 +145,19 @@ void main() {
 	float out_ = sqrt(max(0.0, 1.0 - dot(tilt, tilt)));
 	vec3 normal = normalize(vTangent * tilt.x + down * tilt.y + vNormal * out_);
 
+	// Shaded as the game shades, a surface is shaded by the way its face points and by nothing else: a resource pack's
+	// normal map must not tilt it, or "as vanilla" is bumpier than vanilla.
+	if (!engineLit)
+		normal = vNormal;
+
 	// and they are lit as the ground they grow from is: as if they faced up
 	if (engineLit && (vFlags & FLAG_UNSHADED) != 0u)
 		normal = vec3(0.0, 1.0, 0.0);
 
 	oAlbedo = vec4(color.rgb, 1.0);
 	oNormal = vec4(packNormal(normal) * 0.5 + 0.5, 0.0, (vFlags & FLAG_UNSHADED) != 0u ? 1.0 : 0.0);
-	oMaterial = vec4(1.0 - specularMap.r, specularMap.g, vOcclusion * normalMap.b, specularMap.b);
+	// (the normal map's own occlusion belongs to the engine's lighting only, for the same reason)
+	oMaterial = vec4(1.0 - specularMap.r, specularMap.g, vOcclusion * (engineLit ? normalMap.b : 1.0), specularMap.b);
 	// LabPBR: alpha 255 means the surface gives off no light; below that it is the strength
 	oLight = vec4(vLight, specularMap.a > 0.999 ? 0.0 : specularMap.a, sunReaches);
 	oDepth = gl_FragCoord.z;

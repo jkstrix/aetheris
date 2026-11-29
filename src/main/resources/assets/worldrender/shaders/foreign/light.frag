@@ -1,5 +1,6 @@
 #version 460 core
-// Relights what the game and other mods drew over the terrain (see foreign/copy.frag), so that it sits in the same
+// Relights what the game and other mods drew over the engine's terrain since the terrain was lit (entities, block
+// entities, anything a mod draws with its own shader), so that it sits in the same
 // light as the terrain: the sun and its shadows, less light from the sky, and the same fitting to the screen.
 //
 // Those pixels arrive already lit by whoever drew them. Their own colour is not known, only the lit result, so the
@@ -10,8 +11,15 @@
 
 #include "lib/terrain_frame.glsl"
 
+// The frame being drawn into, and its depth: each pixel reads its own colour and depth and writes the colour back
+// relit (TerrainRenderer.relightForeign says so to the device first). With FOREIGN_COPY defined these are instead
+// the copies foreign/copy.frag made, whose colour has alpha 1 where a pixel is to be relit.
 layout(binding = 0) uniform sampler2D uForeign;
 layout(binding = 1) uniform sampler2D uForeignDepth;
+#ifndef FOREIGN_COPY
+// the engine's terrain, as deep as it was drawn
+layout(binding = 4) uniform sampler2D uTerrainDepth;
+#endif
 layout(binding = 2) uniform sampler2D uAlbedo;
 layout(binding = 3) uniform sampler2D uLight;
 layout(binding = 5) uniform sampler2D uLightmap;
@@ -40,9 +48,19 @@ void main() {
 	vec3 faceNormal = normalize(cross(dFdx(position), dFdy(position)));
 	if (dot(faceNormal, position) > 0.0)
 		faceNormal = -faceNormal;
+#ifdef FOREIGN_COPY
 	vec4 drawn = texelFetch(uForeign, pixel, 0);
 	if (drawn.a == 0.0)
 		discard;
+#else
+	// A pixel is someone else's when the frame's depth there is nearer than the terrain's. The hand is drawn after the
+	// game has cleared the frame's depth, so it is whatever has a depth at all.
+	float terrainDepth = uPyramid.w < 0.5 && texelFetch(uAlbedo, pixel, 0).a > 0.0 ? texelFetch(uTerrainDepth, pixel, 0).r : 1.0;
+	// the two depths of a terrain pixel are the same number kept two ways, and differ by less than this
+	if (depth >= terrainDepth - 3.0e-7)
+		discard;
+	vec4 drawn = vec4(texelFetch(uForeign, pixel, 0).rgb, 1.0);
+#endif
 	// an outline pixel has a neighbour on another surface, and no direction can be had from it: it is lit as if it
 	// faced half towards the sun
 	bool outline = abs(dFdx(depth)) + abs(dFdy(depth)) > 0.002 * (1.0 - depth) + 1.0e-5;

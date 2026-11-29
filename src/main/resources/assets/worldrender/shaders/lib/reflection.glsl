@@ -1,5 +1,5 @@
 // Reflections of what is on the screen. Needs lib/terrain_frame.glsl and lib/lighting.glsl first, the sampler uHistory
-// (the picture as it stood when the last frame's solid world was finished), and two names defined by the shader that
+// (the last frame's picture, kept after its see-through things were drawn), and two names defined by the shader that
 // includes it: SCENE_DEPTH, a sampler of the depth of the engine's solid terrain this frame, and SCENE_MASK, a sampler
 // whose alpha is above zero where that depth is real.
 //

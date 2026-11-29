@@ -11,6 +11,7 @@ import com.mojang.blaze3d.platform.Window;
 import com.mojang.serialization.Codec;
 
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.CloudStatus;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -88,10 +89,13 @@ public final class WorldRenderVideoScreen extends OptionsSubScreen {
 				new OptionInstance.IntRange(0, 8), WorldRenderConfig.LIGHT_SHADOWS.get(), WorldRenderConfig.LIGHT_SHADOWS::set));
 		list.addSmall(toggle("relightEntities", WorldRenderConfig.RELIGHT_ENTITIES.get(), WorldRenderConfig.RELIGHT_ENTITIES::set));
 		list.addSmall(toggle("reflections", WorldRenderConfig.REFLECTIONS.get(), WorldRenderConfig.REFLECTIONS::set));
-		list.addSmall(toggle("sky", WorldRenderConfig.SKY.get(), WorldRenderConfig.SKY::set), toggle("clouds", WorldRenderConfig.CLOUDS.get(), WorldRenderConfig.CLOUDS::set),
+		list.addSmall(toggle("sky", WorldRenderConfig.SKY.get(), WorldRenderConfig.SKY::set), clouds(),
 			new OptionInstance<>("worldrender.options.volumetric", tip("volumetric"),
 				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("worldrender.options.percent", value)),
 				new OptionInstance.IntRange(0, 200), WorldRenderConfig.VOLUMETRIC.get(), WorldRenderConfig.VOLUMETRIC::set));
+		list.addSmall(new OptionInstance<>("worldrender.options.farTerrain", tip("farTerrain"),
+			(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("options.chunks", value)),
+			new OptionInstance.IntRange(0, 128), WorldRenderConfig.FAR_TERRAIN.get(), WorldRenderConfig.FAR_TERRAIN::set));
 
 		header("materials");
 		list.addSmall(toggle("waterRipples", WorldRenderConfig.WATER_RIPPLES.get(), WorldRenderConfig.WATER_RIPPLES::set));
@@ -117,7 +121,7 @@ public final class WorldRenderVideoScreen extends OptionsSubScreen {
 		list.addSmall(new GuiScaleSlider(), options.framerateLimit().createButton(options));
 		list.addSmall(options.fullscreen(), options.enableVsync(), options.renderDistance(),
 			options.simulationDistance(), options.gamma(), options.ambientOcclusion(), options.biomeBlendRadius(), options.mipmapLevels(),
-			options.cloudStatus(), options.particles(), options.entityShadows(), options.entityDistanceScaling(), options.bobView(),
+			options.particles(), options.entityShadows(), options.entityDistanceScaling(), options.bobView(),
 			options.fovEffectScale(), options.screenEffectScale(), options.attackIndicator(), options.showAutosaveIndicator(), options.glintSpeed(),
 			options.glintStrength(), options.menuBackgroundBlurriness());
 	}
@@ -193,6 +197,29 @@ public final class WorldRenderVideoScreen extends OptionsSubScreen {
 	private static <T> OptionInstance.TooltipSupplier<T> tip(String name) {
 		// a tooltip that is the same for every value does not care what type the value is
 		return (OptionInstance.TooltipSupplier<T>) (OptionInstance.TooltipSupplier<?>) rawTip(name);
+	}
+
+	/**
+	 * The one setting for clouds: off, the game's own (fast or fancy), or WorldRender's. It stands for two settings, the
+	 * game's Clouds and the engine's, which were first shown as two buttons; the owner's verdict: "there are now two
+	 * cloud settings". The engine's clouds are drawn only while the game's are not off, so choosing them switches the
+	 * game's on as well.
+	 */
+	private OptionInstance<Integer> clouds() {
+		CloudStatus game = options.cloudStatus().get();
+		int now = game == CloudStatus.OFF ? 0 : WorldRenderConfig.CLOUDS.get() ? 3 : game == CloudStatus.FAST ? 1 : 2;
+		return new OptionInstance<>("worldrender.options.clouds", tip("clouds"),
+			(caption, value) -> Component.translatable(switch (value) {
+				case 0 -> "options.off";
+				case 1 -> "options.clouds.fast";
+				case 2 -> "options.clouds.fancy";
+				default -> "worldrender.options.clouds.engine";
+			}),
+			new OptionInstance.Enum<>(List.of(0, 1, 2, 3), Codec.INT), now, value -> {
+				options.cloudStatus().set(value == 0 ? CloudStatus.OFF : value == 1 ? CloudStatus.FAST : CloudStatus.FANCY);
+				if (value != 0)
+					WorldRenderConfig.CLOUDS.set(value == 3);
+			});
 	}
 
 	private static OptionInstance<Boolean> toggle(String name, boolean now, Consumer<Boolean> set) {

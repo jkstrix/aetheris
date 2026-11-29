@@ -45,16 +45,11 @@ in float vOpen;
 
 layout(location = 0) out vec4 fragColor;
 
-// The haze of the air between the eye and a thing, laid over its colour: the same haze the solid world has
-// (sky/volumetric.frag), which is drawn before the water and so never reaches it. Without it distant water was the one
-// clear thing in a hazy view, and met the sky at a hard line. On water it gathers half as fast again, so that a lake
-// goes over into the sky's colour before it reaches the horizon.
-vec3 hazed(vec3 colour, float away, bool water) {
-	float toFog = clamp(away / max(uFogParams.x, 48.0), 0.0, 1.0);
-	float low = 1.0 - smoothstep(0.1, 0.6, uSunDirection.y);
-	float veil = min(uDepthScale.z * (0.44 + 0.12 * low) * pow(toFog, 0.9) * (water ? 1.5 : 1.0), 0.9);
-	return mix(colour, uFogColor.rgb, veil);
-}
+// The haze of the air between the eye and a thing is not laid on here: the light in the air (sky/volumetric.frag) is
+// drawn after the water and glass and falls on them as on everything else. (Water first gave itself a haze of its own,
+// because that pass was drawn before it and never reached it; but the pass's shafts of sunlight never reached it either,
+// and far water, which is part of the solid world, had both: the owner's lake changed shade along the line where the
+// game's chunks end.)
 
 void main() {
 	// the game's "cutout" layer reads the full-size texture only; its other layers use mip levels
@@ -161,25 +156,41 @@ void main() {
 		// Sunlight comes down through the same waves, and each wave gathers it or spreads it: bright wandering lines on
 		// the bottom of shallow water, where the surface's lean changes over. Fainter with depth, and only where the sun
 		// reaches the water.
-		vec2 bottom = waterPlace(vPosition + sight * column) + uSunDirection.xz * column * 0.4;
-		vec2 lean = waterRipples(bottom * 1.7, uTime.x) + waterRipples(bottom.yx * 1.1 + 40.0, uTime.x);
-		float gathered = 1.0 - smoothstep(0.0, 0.022, abs(lean.x - lean.y));
-		float sunOnWater = clamp(max(uSunColor.r, max(uSunColor.g, uSunColor.b)), 0.0, 1.0) * skySeen * cloudShadow(vPosition);
-		through *= 1.0 + 0.45 * gathered * sunOnWater * exp(-column * 0.35) * smoothstep(0.0, 0.3, column);
+		// (Not worked out where they could not show: under more than a few blocks of water they are a hundredth of what
+		// little the water lets through, and their fourteen trains of ripples were paid for by every pixel of a deep lake.)
+		float showing = exp(-column * 0.35) * smoothstep(0.0, 0.3, column);
+		if (showing > 0.02) {
+			vec2 bottom = waterPlace(vPosition + sight * column) + uSunDirection.xz * column * 0.4;
+			vec2 lean = waterRipples(bottom * 1.7, uTime.x) + waterRipples(bottom.yx * 1.1 + 40.0, uTime.x);
+			float gathered = 1.0 - smoothstep(0.0, 0.022, abs(lean.x - lean.y));
+			float sunOnWater = clamp(max(uSunColor.r, max(uSunColor.g, uSunColor.b)), 0.0, 1.0) * skySeen * cloudShadow(vPosition);
+			through *= 1.0 + 0.45 * gathered * sunOnWater * showing;
+		}
 
 		// Water takes light out of what is seen through it, red first, then green, and blue last: so the bottom keeps
 		// its colours in a hand's depth of water, turns blue-green in a few blocks, and is gone in a dozen. That is what
 		// lets depth be judged by eye.
 		through *= exp(-column * vec3(0.23, 0.065, 0.040));
+		// Towards where the game's chunks end and far terrain's water takes over, near water goes over into what far
+		// water is (terrain/resolve.frag, farWater): water that is not looked through, with a bed of a usual colour and
+		// a depth known only roughly. So the two are the same water where they meet, and what differs between them
+		// comes in gradually over the last stretch of near water, not at a line along the chunks' edges. (The owner, of
+		// the join once its colour matched: "almost, I think a bit of blending on the join and you're there".)
+		float handover = uFar.y > 0.0 ? smoothstep(0.45 * uFar.x, 0.8 * uFar.x, length(vPosition)) : 0.0;
+		if (handover > 0.0) {
+			float rough = mix(column, clamp(column, 1.0, 8.0), handover);
+			through = mix(through, vec3(0.10, 0.17, 0.38) * exp(-rough * vec3(0.23, 0.065, 0.040)), handover);
+			column = rough;
+		}
 		// and it scatters a little light of its own back, which is the colour of deep water
 		float deep = 1.0 - (1.0 - alpha) * exp(-column * 0.13);
 		// The water's own colour goes with its depth: over the shallows it is pale and green-blue, over deep water dark
 		// and heavy. (Its mirroring is left as it is: that is the sky's colour, not the water's.)
-		float heavy = smoothstep(1.5, 22.0, column);
+		float heavy = mix(smoothstep(1.5, 22.0, column), 1.0, handover);
 		vec3 body = picture * mix(vec3(0.90, 1.08, 1.03), vec3(0.46, 0.60, 0.80), heavy);
 		vec3 seen = mix(through, applyFog(mix(body, picture, strength), fromCamera), deep);
-		fragColor = vec4(hazed(seen, length(vPosition), true), 1.0);
+		fragColor = vec4(seen, 1.0);
 		return;
 	}
-	fragColor = vec4(applyFog(hazed(picture, length(vPosition), false), fromCamera), alpha);
+	fragColor = vec4(applyFog(picture, fromCamera), alpha);
 }

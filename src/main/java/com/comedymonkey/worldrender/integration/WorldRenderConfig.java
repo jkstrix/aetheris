@@ -20,6 +20,7 @@ public final class WorldRenderConfig {
 	public static final ModConfigSpec.BooleanValue SKY;
 	public static final ModConfigSpec.BooleanValue CLOUDS;
 	public static final ModConfigSpec.IntValue VOLUMETRIC;
+	public static final ModConfigSpec.IntValue FAR_TERRAIN;
 	public static final ModConfigSpec.BooleanValue ENTITY_SHADOWS;
 	public static final ModConfigSpec.BooleanValue REFLECTIONS;
 	public static final ModConfigSpec.BooleanValue LIGHT_SOURCES;
@@ -41,7 +42,7 @@ public final class WorldRenderConfig {
 			.translation("worldrender.configuration.showOverlay")
 			.define("showOverlay", false);
 		VRAM_BUDGET_MB = builder
-			.comment("How much video memory WorldRender may use, in megabytes. 0 chooses half of the graphics card's memory.")
+			.comment("The amount of video memory, in megabytes, that WorldRender measures its own use against in the overlay and its reports. It is not yet a limit. 0 chooses half of the graphics card's memory.")
 			.translation("worldrender.configuration.vramBudgetMb")
 			.defineInRange("vramBudgetMb", 0, 0, 65536);
 		GPU_DEBUG = builder
@@ -96,6 +97,10 @@ public final class WorldRenderConfig {
 			.comment("Light in the air: shafts of sunlight through trees and under clouds, and a glow of the air towards the sun, as a percentage of the standard strength. 0 switches it off. Needs shadows.")
 			.translation("worldrender.options.volumetric")
 			.defineInRange("volumetric", 100, 0, 200);
+		FAR_TERRAIN = builder
+			.comment("WorldRender draws the ground beyond the game's render distance, out to this many chunks, lit and hazed like the rest of the world, from its own record of the world. 0 switches far terrain off.")
+			.translation("worldrender.options.farTerrain")
+			.defineInRange("farTerrain", 96, 0, 128);
 		CLOUDS = builder
 			.comment("WorldRender draws the clouds: each drift see-through to its own degree, lit by the sun's colour, and shading the ground under it. Off leaves the game's clouds. The game's own Clouds setting still switches clouds off altogether. Needs engineLighting.")
 			.translation("worldrender.options.clouds")

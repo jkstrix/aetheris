@@ -47,6 +47,44 @@ public final class SkyModel {
 	}
 
 	/**
+	 * The parts of the sky's sums that are the same for every pixel of a frame, for the shaders (lib/sky.glsl,
+	 * skyScatter, which does only what differs from pixel to pixel). Twenty numbers: for the sun, how much of its light
+	 * arrives (three colours) and its twilight fade; its light scattered twice (three colours) and how much more the
+	 * haze scatters in wet weather; the same eight for the moon; and the colour of the air straight overhead with a
+	 * spare.
+	 *
+	 * @param cloudCover how much of the sky is cloud, 0 to 1, which is how the weather is known
+	 */
+	public static void frameTerms(float sunX, float sunY, float sunZ, float cloudCover, float[] into) {
+		float wetter = 1 + 1.8f * smoothstep(0.52f, 0.85f, cloudCover);
+		for (int c = 0; c < 3; c++)
+			into[16 + c] = NIGHT[c];
+		into[19] = 0;
+		for (int which = 0; which < 2; which++) {
+			int at = which * 8;
+			float ly = which == 0 ? sunY : -sunY, strength = which == 0 ? SUN : MOON;
+			// (a light well below the horizon gives the sky nothing)
+			float twilight = ly <= -0.2f ? 0 : smoothstep(-0.2f, 0.03f, ly);
+			float lightAirmass = airmass(ly);
+			// straight up: the light is as far from the line of sight as it is from overhead
+			float towards = ly, byAir = 0.75f * (1 + towards * towards);
+			float byHaze = (float) (0.4224 / Math.pow(1.5776 - 1.52 * towards, 1.5) * 0.55 + 0.1351 / Math.pow(1.8649 - 1.86 * towards, 1.5) * 0.020) * wetter;
+			float sightAirmass = Math.min(airmass(1), 12);
+			for (int c = 0; c < 3; c++) {
+				float air = AIR[c] + HAZE;
+				float arriving = (float) Math.exp(-air * lightAirmass * 1.25) * (float) Math.exp(-OZONE[c] * lightAirmass) * twilight;
+				float again = AIR[c] / air * (float) Math.exp(-air * Math.min(lightAirmass, 6) * 0.6) * 0.28f * twilight;
+				into[at + c] = arriving;
+				into[at + 4 + c] = again;
+				float share = (AIR[c] * byAir + HAZE * byHaze) / air;
+				into[16 + c] += (share * arriving + again) * (float) (1 - Math.exp(-air * sightAirmass)) * strength;
+			}
+			into[at + 3] = twilight;
+			into[at + 7] = wetter;
+		}
+	}
+
+	/**
 	 * The sky's colour at the horizon in the direction the camera looks, as a colour for the screen (0 to 1).
 	 *
 	 * @param sunX     the direction towards the sun, wherever it is, above the horizon or below

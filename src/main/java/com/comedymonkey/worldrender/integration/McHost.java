@@ -24,7 +24,9 @@ public final class McHost implements HostEnvironment {
 	@Override
 	public GfxDevice createDevice(MemoryBudget budget, EngineSettings settings) {
 		RenderSystem.assertOnRenderThread();
-		return new Gl46Device(budget, settings.gpuDebug());
+		Gl46Device device = new Gl46Device(budget, settings.gpuDebug());
+		device.setHostStateRecord(McStateRecord.find());
+		return device;
 	}
 
 	@Override
@@ -54,6 +56,14 @@ public final class McHost implements HostEnvironment {
 					throw new java.io.UncheckedIOException(e);
 				}
 			});
+	}
+
+	/** The engine draws nothing right with one of its hooks into the game missing, so it does not start without them all. */
+	@Override
+	public java.util.List<String> startProblems() {
+		java.util.List<String> missing = com.comedymonkey.worldrender.mixin.WorldRenderMixinPlugin.missing();
+		return missing.isEmpty() ? java.util.List.of()
+			: java.util.List.of("this version of the game or another mod has changed what WorldRender hooks into (" + String.join(", ", missing) + ")");
 	}
 
 	@Override

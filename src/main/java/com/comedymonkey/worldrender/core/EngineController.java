@@ -137,6 +137,9 @@ public final class EngineController {
 		MemoryBudget budget = new MemoryBudget(DEFAULT_BUDGET_BYTES);
 		GfxDevice device = null;
 		try {
+			java.util.List<String> problems = host.startProblems();
+			if (!problems.isEmpty())
+				throw new EngineException(ActivationBlocker.Kind.ENGINE_ERROR, String.join("; ", problems));
 			device = host.createDevice(budget, current);
 			budget.resize(budgetBytes(current, device.capabilities().totalVideoMemoryBytes()));
 			SelfChecks.run(device, host);

@@ -254,6 +254,43 @@ class TerrainTest {
 		assertTrue(budget.isEmpty(), "closing the streamer frees the upload ring and every mesh");
 	}
 
+	/**
+	 * A section copied twice while its first mesh is still being built: whichever job finishes last, the mesh kept is the
+	 * one from the later copy.
+	 */
+	@Test
+	void anOlderMeshNeverLandsOnTopOfANewerOne() throws InterruptedException {
+		FakeDevice device = new FakeDevice(new MemoryBudget(1 << 30));
+		java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+		int[] copies = new int[1];
+		TerrainStreamer.Source source = section -> {
+			int copy = ++copies[0];
+			return new TerrainStreamer.Source.Snapshot(TerrainStreamer.Source.State.READY, () -> {
+				// the first copy's job is held back until the second's mesh has been stored
+				if (copy == 1)
+					try {
+						release.await();
+					} catch (InterruptedException e) {
+						throw new IllegalStateException(e);
+					}
+				return new SectionMesh(ByteBuffer.allocateDirect(copy * 4 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder()), null, 1_000);
+			});
+		};
+		try (TerrainStreamer streamer = new TerrainStreamer(device, source)) {
+			streamer.markDirty(5);
+			streamer.frame();
+			streamer.markDirty(5);
+			for (int i = 0; i < 2000 && streamer.stats().vertices() != 8; i++) {
+				streamer.frame();
+				Thread.sleep(1);
+			}
+			assertEquals(8, streamer.stats().vertices(), "the later copy's mesh is stored");
+			release.countDown();
+			runUntilIdle(streamer);
+			assertEquals(8, streamer.stats().vertices(), "and the earlier copy's mesh, arriving after it, is thrown away");
+		}
+	}
+
 	/** Two translucent quads, one above the other: whichever is farther from the camera is stored, and so drawn, first. */
 	@Test
 	void translucentQuadsAreKeptFarthestFirstAsTheCameraMoves() throws InterruptedException {

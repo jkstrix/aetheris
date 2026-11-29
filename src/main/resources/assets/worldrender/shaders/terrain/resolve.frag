@@ -20,7 +20,7 @@ layout(binding = 8) uniform sampler2DShadow uLightShadows;
 layout(binding = 11) uniform sampler2D uLightCells;
 // the entities as the sun sees them; bound only when uEntityShadow.x says there is such a map
 layout(binding = 10) uniform sampler2DShadow uEntityShadows;
-// the picture as it stood when the last frame's solid world was finished
+// the last frame's picture, kept after its see-through things were drawn
 layout(binding = 9) uniform sampler2D uHistory;
 
 in vec2 vScreen;
@@ -31,6 +31,49 @@ layout(location = 0) out vec4 fragColor;
 #define SCENE_DEPTH uDepth
 #define SCENE_MASK uAlbedo
 #include "lib/reflection.glsl"
+#include "lib/water.glsl"
+
+// How see-through the game's water texture is: what terrain/forward.frag reads from the texture for near water.
+const float WATER_SOLID = 0.7;
+
+// Far terrain's water (far/terrain.frag marks it in the normal layer's third number), as terrain/forward.frag draws
+// near water over deep water, step for step: the same sheen in lanes, the same mirroring of the sky and of the screen,
+// the same heavy colour of its depth. Far water is not looked through, so what near water does with
+// what lies under it is left out; everything else must stay the same as there, or a lake changes colour along the
+// line where the game's chunks end. (It was first lit as a painted floor of a chosen dark blue, and the owner's
+// verdict on the join: "terrain join looks good, water not so much".)
+vec3 farWater(vec3 colourScreen, vec3 normal, vec3 faceNormal, vec4 material, vec4 lightData, vec3 position, float fromCamera) {
+	float away = length(position);
+	vec3 toCamera = normalize(-position);
+	material.x = 0.12;
+	if (uTime.y > 0.0)
+		material.x = mix(0.05, 0.36, waterLanes(waterPlace(position), uTime.x)) + 0.10 * smoothstep(40.0, 200.0, away);
+	vec3 colour = toLinear(colourScreen);
+	vec3 shine;
+	reflectSurroundings = false;
+	vec3 scattered = surfaceLight(colour, normal, faceNormal, material, lightData, position, shine);
+	bool metal;
+	vec3 f0 = reflectance(material.y, colour, metal);
+	float smoothness = 1.0 - material.x;
+	vec3 mirrored = (f0 + (1.0 - f0) * pow(1.0 - max(dot(normal, toCamera), 0.0), 5.0)) * smoothness * smoothness;
+	float skySeen = smoothstep(0.3, 1.0, lightData.y * 255.0 / 240.0);
+	vec4 seen = max(max(mirrored.r, mirrored.g), mirrored.b) > 0.05 ? sceneReflection(position, normal, toCamera, material.x) : vec4(0.0);
+	vec3 reflected = shine + mix(surroundings(reflect(-toCamera, normal), material.x, skySeen), seen.rgb, seen.a) * mirrored;
+	float strength = clamp(max(max(mirrored.r, mirrored.g), mirrored.b) * skySeen + dot(shine, vec3(0.3)), 0.0, 1.0);
+	float alpha = 1.0 - (1.0 - WATER_SOLID) * (1.0 - strength);
+	vec3 picture = toScreen((scattered * WATER_SOLID + reflected) / max(alpha, 1.0e-3));
+	vec3 water = applyFog(mix(picture * vec3(0.46, 0.60, 0.80), picture, strength), fromCamera);
+	// Near water lets a little of what is under it through, the less the deeper. Far water knows only how shallow it is
+	// (the material's fourth number: 1 at the shore, 0 where it is more than four blocks deep), so it lets through that
+	// share of a bed of a usual colour, seen through that much water. Measured on the owner's lake without this, near
+	// water was a seventh darker in red than far water across the join, and a twentieth in blue.
+	float shallow = material.w;
+	float column = 1.0 + 7.0 * (1.0 - shallow) * (1.0 - shallow);
+	vec3 through = vec3(0.10, 0.17, 0.38) * exp(-column * vec3(0.23, 0.065, 0.040));
+	water = mix(through, water, 1.0 - (1.0 - alpha) * exp(-column * 0.13));
+	// (the haze of the air is laid over near and far water alike afterwards: sky/volumetric.frag)
+	return water;
+}
 
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -107,7 +150,14 @@ void main() {
 		// a smooth surface mirrors what the screen shows of the world
 		if (material.x < 0.6)
 			reflectedScene = sceneReflection(position, normal, normalize(-position), material.x);
-		fragColor = vec4(applyFog(lit(albedo.rgb, normal, faceNormal, material, lightData, position), fogDistance(position)), 1.0);
+		// what the fog hides completely is not lit first
+		float fromCamera = fogDistance(position);
+		if (fromCamera >= uFogParams.y && uFogColor.a >= 1.0)
+			fragColor = vec4(uFogColor.rgb, 1.0);
+		else if (normalData.b > 0.5)
+			fragColor = vec4(farWater(albedo.rgb, normal, faceNormal, material, lightData, position, fromCamera), 1.0);
+		else
+			fragColor = vec4(applyFog(lit(albedo.rgb, normal, faceNormal, material, lightData, position), fromCamera), 1.0);
 	} else {
 		float shade = faceShade(normal, normalData.a > 0.5);
 		vec3 color = albedo.rgb * material.z * shade * lightmapColor(uLightmap, light).rgb;

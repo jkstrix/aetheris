@@ -28,6 +28,13 @@ class EngineControllerTest {
 		/** Applied to each new device before the engine sees it. */
 		java.util.function.Consumer<FakeDevice> setup = device -> {};
 		boolean deviceCreationFails;
+		List<String> problems = List.of();
+		boolean snapshotFails;
+
+		@Override
+		public List<String> startProblems() {
+			return problems;
+		}
 
 		@Override
 		public boolean isModLoaded(String modId) {
@@ -54,6 +61,8 @@ class EngineControllerTest {
 			return new com.comedymonkey.worldrender.terrain.TerrainStreamer.Source() {
 				@Override
 				public Snapshot snapshot(long section) {
+					if (snapshotFails)
+						throw new IllegalStateException("the world is not there");
 					return Snapshot.EMPTY;
 				}
 
@@ -175,6 +184,39 @@ class EngineControllerTest {
 		notDepth.frameStart(1);
 		assertFalse(notDepth.isActive());
 		assertEquals(ActivationBlocker.Kind.ENGINE_ERROR, notDepth.blockers().get(0).kind());
+	}
+
+	/**
+	 * A call the controller guards throws (here the world's own terrain source, while the frame begins): the engine is
+	 * switched off with what it was doing as the reason, nothing reaches the game, and nothing made is left open.
+	 */
+	@Test
+	void aGuardedCallThatThrowsSwitchesToVanillaAndLeavesNothingBehind() {
+		Host host = new Host();
+		host.snapshotFails = true;
+		EngineController controller = controller(host);
+		controller.frameStart(1);
+		assertTrue(controller.isActive());
+		controller.engine().terrain().markDirty(1);
+		controller.frameStart(2);
+		assertFalse(controller.isActive());
+		assertEquals(ActivationBlocker.Kind.ENGINE_ERROR, controller.blockers().get(0).kind());
+		assertEquals("it failed while beginning the frame: the world is not there", controller.blockers().get(0).message());
+		assertTrue(host.devices.get(0).closed);
+		assertEquals(List.of(), host.devices.get(0).leaked(), "everything the engine made was closed");
+	}
+
+	/** A hook into the game that did not take: the engine stays off and says which, and no device is made. */
+	@Test
+	void aMissingHookKeepsVanillaAndSaysWhy() {
+		Host host = new Host();
+		host.problems = List.of("the game has changed what WorldRender hooks into (LevelRendererMixin)");
+		EngineController controller = controller(host);
+		controller.frameStart(1);
+		assertFalse(controller.isActive());
+		assertEquals(ActivationBlocker.Kind.ENGINE_ERROR, controller.blockers().get(0).kind());
+		assertTrue(controller.blockers().get(0).message().contains("LevelRendererMixin"), controller.blockers().get(0).message());
+		assertTrue(host.devices.isEmpty());
 	}
 
 	@Test

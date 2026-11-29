@@ -12,6 +12,8 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 
 import com.comedymonkey.worldrender.diag.StageTimings;
+import com.comedymonkey.worldrender.far.FarTileSource;
+import com.comedymonkey.worldrender.far.render.FarTerrainRenderer;
 import com.comedymonkey.worldrender.gfx.api.BufferBinding;
 import com.comedymonkey.worldrender.gfx.api.BufferDesc;
 import com.comedymonkey.worldrender.gfx.api.BufferUsage;
@@ -131,7 +133,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		float x, y, z, distanceSquared;
 	}
 
-	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 2912;
+	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 3152;
 	/**
 	 * The grid the light sources are sorted into: cells of this many blocks, this many of them each way, centred on the
 	 * camera, each holding the lights that matter most in it (lib/lighting.glsl reads it and must agree).
@@ -228,7 +230,18 @@ public final class TerrainRenderer implements AutoCloseable {
 	// what is behind the water: the picture as it stands just before the blended terrain is drawn, for water to look through
 	private GpuTexture behindWater;
 	private GpuFramebuffer behindWaterTarget;
+	// the frame's depth as it stands when the clouds are drawn, for the clouds to read
+	private GpuTexture cloudDepth;
+	private GpuFramebuffer cloudDepthTarget;
 	private boolean reflections = true, historyValid;
+	/** Where the sky's shared sums are in the uniform block, and the sums as last worked out, with what they were worked out for. */
+	private static final int SKY_TERMS_AT = UNIFORM_BYTES - 80;
+	private final float[] skyTerms = new float[20];
+	private float skyTermsSunX = Float.NaN, skyTermsSunY, skyTermsSunZ, skyTermsCover;
+	private final FarTerrainRenderer far;
+	/** Whether the far shadow map may be read this frame. */
+	private boolean farShadowActive;
+	private final Matrix4f farShadowBuilding = new Matrix4f();
 	private final Matrix4f previousViewProjection = new Matrix4f();
 	private double previousX, previousY, previousZ;
 	private int gbufferWidth, gbufferHeight;
@@ -243,7 +256,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	private long atlasHandle = -1, lightmapHandle = -1;
 
 	private static final int CLEAR = 0, CULL_FIRST = 1, DRAW_FIRST = 2, PYRAMID = 3, CULL_SECOND = 4, DRAW_SECOND = 5, RESOLVE = 6, BLENDED = 7,
-		SHADOW = 8, FOREIGN = 9, SKY = 10, CLOUDS = 11, SHAFTS = 12;
+		SHADOW = 8, FOREIGN = 9, SKY = 10, CLOUDS = 11, SHAFTS = 12, FAR = 13, FAR_SHADOW = 14, FAR_UPLOAD = 15;
 
 	/**
 	 * One shadow map: the terrain's depth as the sun sees it, over a square of ground around the camera. There are two,
@@ -288,7 +301,18 @@ public final class TerrainRenderer implements AutoCloseable {
 	private boolean entityShadows = true, entityMapReady;
 
 	/** Where the game is to draw entities for their shadows this frame. */
-	public record EntityShadowTarget(long framebuffer, int size, Matrix4fc matrix, float reach) {}
+	/**
+	 * @param picture a number that is the same from frame to frame for as long as the map would show the same picture of
+	 *                the same entities: it changes when the sun moves, when the map's square steps with the camera, and
+	 *                when the map is made anew
+	 */
+	public record EntityShadowTarget(long framebuffer, int size, Matrix4fc matrix, float reach, long picture) {}
+
+	/** The entity shadow map's width and height in texels: 64 texels a block over its 32 blocks, a quarter of the work of 4096. */
+	private static final int ENTITY_SHADOW_SIZE = 2048;
+	// starts somewhere different in every renderer, so that a new renderer's first map is never taken for the map an
+	// earlier renderer left drawn (EntityShadows keeps the number of the picture it last drew)
+	private int entityMapMade = (int) System.nanoTime();
 	private boolean shadowsWanted = true;
 	private int shadowSize = 4096;
 	private float shadowDistance = 96;
@@ -356,9 +380,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.gbufferProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer",
 			GlslPreprocessor.process("terrain/gbuffer.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
 			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, Map.of()).source()));
-		this.resolveProgram = program(shaders, "terrain/resolve", "lib/fullscreen.vert", "terrain/resolve.frag");
-		this.foreignCopyProgram = program(shaders, "foreign/copy", "lib/fullscreen.vert", "foreign/copy.frag");
-		this.foreignLightProgram = program(shaders, "foreign/light", "lib/fullscreen.vert", "foreign/light.frag");
+		// (the pass that lights the G-buffer is the one that reads the far shadow map: lib/lighting.glsl)
+		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("terrain/resolve.frag", shaders, Map.of("FAR_SHADOWS", "")).source()));
+		this.foreignCopyProgram = FOREIGN_COPY ? program(shaders, "foreign/copy", "lib/fullscreen.vert", "foreign/copy.frag") : null;
+		this.foreignLightProgram = device.createProgram(ProgramDesc.graphics("foreign/light",
+			GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("foreign/light.frag", shaders, FOREIGN_COPY ? Map.of("FOREIGN_COPY", "") : Map.of()).source()));
 		this.copyProgram = program(shaders, "util/copy", "lib/fullscreen.vert", "util/copy.frag");
 		this.skyProgram = program(shaders, "sky/sky", "lib/fullscreen.vert", "sky/sky.frag");
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
@@ -374,6 +402,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		terrain.setOpaqueListener(new TerrainStreamer.OpaqueListener() {
 			@Override
 			public void stored(long section, GeometryArena.Range range, int vertices) {
+				// (a section stored again without having been released is one chunk section still, not two)
+				if (table.slotOf(section) < 0)
+					far.nearChunk(SectionKey.x(section), SectionKey.z(section), 1);
 				table.put(section, range.block(), (int) (range.offset() / TerrainVertex.BYTES), vertices / 4 * 6);
 				terrainVersion++;
 				reserveIndices(vertices / 4);
@@ -381,6 +412,8 @@ public final class TerrainRenderer implements AutoCloseable {
 
 			@Override
 			public void released(long section) {
+				if (table.slotOf(section) >= 0)
+					far.nearChunk(SectionKey.x(section), SectionKey.z(section), -1);
 				table.remove(section);
 				terrainVersion++;
 			}
@@ -402,7 +435,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.layerSampler = device.createSampler(new SamplerDesc("g-buffer layer", false, SamplerDesc.Mips.NONE));
 		this.shadowSampler = device.createSampler(new SamplerDesc("shadow map", true, SamplerDesc.Mips.NONE, true));
 		this.uniforms = device.createBuffer(new BufferDesc("terrain/frame uniforms", UNIFORM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts");
+		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload");
+		this.far = new FarTerrainRenderer(device, shaders);
 		reserve(4096);
 		reserveIndices(16384);
 	}
@@ -753,14 +787,27 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (!shadowActive)
 			return null;
 		if (entityMap.depth == null) {
-			entityMap.depth = device.createTexture(TextureDesc.of("entity shadow map", shadowSize, shadowSize, TextureFormat.DEPTH32F, MemoryCategory.FRAME));
+			entityMap.depth = device.createTexture(TextureDesc.of("entity shadow map", ENTITY_SHADOW_SIZE, ENTITY_SHADOW_SIZE, TextureFormat.DEPTH32F,
+				MemoryCategory.FRAME));
+			entityMapMade++;
 			entityMap.target = device.createFramebuffer(new FramebufferDesc("entity shadow map", List.of(), entityMap.depth));
 			if (!entityMap.target.isComplete())
 				throw new IllegalStateException("the entity shadow map could not be built: " + entityMap.target.status());
 		}
-		device.clearDepth(entityMap.target, 1);
+		// Not cleared here: the map keeps last frame's picture, and whoever draws into it clears it first only when the
+		// picture has to change (clearEntityShadows). Most frames nothing in it has moved.
 		entityMapReady = true;
-		return new EntityShadowTarget(device.nativeHandle(entityMap.target), shadowSize, new Matrix4f(entityMap.matrix), entityMap.radius);
+		long picture = entityMapMade * 31L + entityMap.across * 1_000_003L + entityMap.up * 998_244_353L + entityMap.away * 7_919L
+			+ Float.floatToIntBits(view.lightX()) * 131L + Float.floatToIntBits(view.lightY()) * 137L + Float.floatToIntBits(view.lightZ()) * 139L
+			+ Double.hashCode(Math.floor(view.cameraX() / SHADOW_ANCHOR)) * 149L + Double.hashCode(Math.floor(view.cameraZ() / SHADOW_ANCHOR)) * 151L
+			+ Double.hashCode(Math.floor(view.cameraY() / SHADOW_ANCHOR)) * 157L;
+		return new EntityShadowTarget(device.nativeHandle(entityMap.target), ENTITY_SHADOW_SIZE, new Matrix4f(entityMap.matrix), entityMap.radius, picture);
+	}
+
+	/** Empties the entity shadow map, before it is drawn into afresh. */
+	public void clearEntityShadows() {
+		if (entityMap.target != null)
+			device.clearDepth(entityMap.target, 1);
 	}
 
 	/** How many times a shadow map was drawn in the last finished frame: 0 when neither had changed, 2 at most. */
@@ -806,7 +853,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		for (ShadowMap map : new ShadowMap[] {shadowMaps[0], shadowMaps[1], entityMap}) {
 			// The square's middle sits on the grid, a whole number of steps from the fixed point; the camera is somewhere
 			// within a step of it. The matrix carries that remainder, so it changes every frame while the picture does not.
-			double step = 2.0 * map.radius / shadowSize * SHADOW_STEP_TEXELS;
+			double step = 2.0 * map.radius / (map == entityMap ? ENTITY_SHADOW_SIZE : shadowSize) * SHADOW_STEP_TEXELS;
 			map.across = (long) Math.floor(across / step);
 			map.up = (long) Math.floor(up / step);
 			map.away = (long) Math.floor(away / SHADOW_STEP_AWAY);
@@ -931,6 +978,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		device.clearColor(gbuffer, 0, 0, 0, 0, 0);
 		timings.end(CLEAR);
 
+		// far terrain's housekeeping: meshes the workers have finished go to the GPU, within the frame's allowance
+		timings.begin(FAR_UPLOAD);
+		far.frame(view.cameraX(), view.cameraY(), view.cameraZ());
+		timings.end(FAR_UPLOAD);
+
 		if (table.slotCount() > 0 && table.blockCount() <= MAX_BLOCKS) {
 			ensureCullBuffers();
 			readCounts();
@@ -981,6 +1033,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			timings.end(DRAW_SECOND);
 			device.popDebugGroup();
 			requestCounts();
+			drawFar(view);
 			if (shadowActive)
 				drawShadowMaps(view, cullBuffers, pyramidTexture, atlasTexture, groups);
 			timings.begin(SHADOW);
@@ -990,6 +1043,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		} else {
 			// nothing was drawn into a shadow map this frame, so none may be read
 			shadowActive = false;
+			drawFar(view);
 			writeUniforms(view, 0);
 		}
 
@@ -1009,9 +1063,37 @@ public final class TerrainRenderer implements AutoCloseable {
 			layers.add(new TextureBinding(11, lightCells, layerSampler));
 		if (entityMapReady && shadowActive)
 			layers.add(new TextureBinding(10, entityMap.depth, shadowSampler));
+		if (farShadowActive)
+			layers.add(new TextureBinding(13, far.shadowTexture(), shadowSampler));
 		device.drawFullscreen(resolveProgram, null, layers, uniforms);
 		timings.end(RESOLVE);
 		device.popDebugGroup();
+	}
+
+	/**
+	 * Draws far terrain into the G-buffer, after the game's own terrain so that what that hides costs nothing, and brings
+	 * the far shadow map a step nearer to up to date.
+	 */
+	private void drawFar(View view) {
+		timings.begin(FAR);
+		if (far.drawing()) {
+			reserveIndices(far.mostQuads());
+			writeUniforms(view, 0);
+			device.pushDebugGroup("far terrain");
+			trianglesThisFrame += far.draw(gbuffer, view.viewProjection(), indices, uniforms);
+			callsThisFrame += far.drawCalls();
+			device.popDebugGroup();
+		}
+		timings.end(FAR);
+		timings.begin(FAR_SHADOW);
+		device.pushDebugGroup("far shadow map");
+		far.updateShadow(shadowActive, view.lightX(), view.lightY(), view.lightZ(), indices, uniforms, building -> {
+			farShadowBuilding.set(building);
+			writeUniforms(view, 0);
+		});
+		device.popDebugGroup();
+		farShadowActive = shadowActive && far.shadowReady();
+		timings.end(FAR_SHADOW);
 	}
 
 	/** Draws what one culling pass chose: one call per mesh buffer, each reading how many commands it has from the GPU. */
@@ -1104,7 +1186,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/**
-	 * Draws the light in the air over the solid world and the clouds: shafts where the sun's light gets past terrain,
+	 * Draws the light in the air over the solid world, the clouds, and the water and glass: shafts where the sun's light gets past terrain,
 	 * entities and clouds, and dark air where it does not. Only while there are shadow maps to ask.
 	 */
 	private void drawVolumetric(View view) {
@@ -1140,7 +1222,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			return;
 		timings.begin(CLOUDS);
 		device.pushDebugGroup("clouds");
-		device.drawFullscreenBlended(cloudsProgram, null, List.of(new TextureBinding(0, sharedDepth, layerSampler)), uniforms);
+		// The clouds are drawn into the game's frame, whose depth buffer they must also read to be hidden by what is nearer;
+		// reading the depth buffer of the frame being drawn into is undefined, so they read a copy made just now, which
+		// has in it everything drawn so far: the terrain, far terrain, entities and whatever other mods drew.
+		device.drawFullscreen(copyProgram, cloudDepthTarget, List.of(new TextureBinding(0, sharedDepth, layerSampler)), uniforms);
+		device.drawFullscreenBlended(cloudsProgram, null, List.of(new TextureBinding(0, cloudDepth, layerSampler)), uniforms);
 		device.popDebugGroup();
 		timings.end(CLOUDS);
 	}
@@ -1155,7 +1241,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * before any terrain.
 	 */
 	public void drawSky(View view) {
-		GfxDevice.StateScope scope = device.preserveState();
+		// (the sky binds no texture, so no texture unit is saved)
+		GfxDevice.StateScope scope = device.preserveState(0);
 		try {
 			skyDrawn = true;
 			writeUniforms(view, 0);
@@ -1175,6 +1262,35 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/** Whether smooth surfaces and water mirror what the screen shows of the world (only while the engine's lighting is on). */
+	/**
+	 * The world beyond the game's loaded chunks (far.render.FarTerrainRenderer).
+	 *
+	 * @param source       where its tiles come from, or null for none
+	 * @param world        a number that is different for a different world or dimension
+	 * @param nearChunks   how far the game's own terrain reaches
+	 * @param reach        how far out to draw, in chunks
+	 * @param detailBlocks how far from the camera far terrain's columns are one block wide; each coarser level of detail
+	 *                     reaches twice as far as the one before
+	 */
+	public void setFarTerrain(FarTileSource source, boolean on, int world, int nearChunks, int reach, int detailBlocks) {
+		far.want(source, on, world, nearChunks, reach, detailBlocks);
+	}
+
+	/** Whether far terrain is being drawn, and so whether the game's fog should stand back to let it be seen. */
+	public boolean drawsFarTerrain() {
+		return far.drawing();
+	}
+
+	/** How far out far terrain reaches, in blocks. */
+	public float farReachBlocks() {
+		return far.reachBlocks();
+	}
+
+	/** Far terrain's state in words, for the overlay and the logs. */
+	public String describeFarTerrain() {
+		return far.describe();
+	}
+
 	public void setReflections(boolean on) {
 		reflections = on;
 	}
@@ -1245,6 +1361,15 @@ public final class TerrainRenderer implements AutoCloseable {
 		relightForeign(view, true);
 	}
 
+	/** -Dworldrender.relightCopy=true relights by way of a copy, as it used to be done (see relightForeign). */
+	private static final boolean FOREIGN_COPY = Boolean.getBoolean("worldrender.relightCopy");
+
+	/** The copy's textures, made only when the copy is used; two more the size of the frame. */
+	private void ensureForeignCopy() {
+		if (foreignTarget != null)
+			return;
+	}
+
 	private void relightForeign(View view, boolean timed) {
 		if (!relightForeign || !engineLighting || debugLayer != DebugLayer.NONE || gbuffer == null || view.targetWidth() != gbufferWidth
 			|| view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
@@ -1253,13 +1378,27 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (timed)
 			timings.begin(FOREIGN);
 		device.pushDebugGroup("relight foreign geometry");
-		device.clearColor(foreignTarget, 0, 0, 0, 0, 0);
-		device.drawFullscreen(foreignCopyProgram, foreignTarget, List.of(new TextureBinding(0, frameColor, layerSampler),
-			new TextureBinding(1, sharedDepth, layerSampler), new TextureBinding(2, albedo, layerSampler), new TextureBinding(3, depthCopy, layerSampler)),
-			uniforms);
-		List<TextureBinding> textures = new ArrayList<>(List.of(new TextureBinding(0, foreignColor, layerSampler),
-			new TextureBinding(1, foreignDepth, layerSampler), new TextureBinding(2, albedo, layerSampler), new TextureBinding(3, light, layerSampler),
-			new TextureBinding(5, texture(view.lightmapHandle(), false), lightmapSampler)));
+		List<TextureBinding> textures;
+		if (FOREIGN_COPY) {
+			// the old way, kept for a driver that will not let a pass read the pixel it writes: copy the pixels aside first
+			ensureForeignCopy();
+			device.clearColor(foreignTarget, 0, 0, 0, 0, 0);
+			device.clearColor(foreignTarget, 1, 1, 0, 0, 0);
+			device.drawFullscreen(foreignCopyProgram, foreignTarget, List.of(new TextureBinding(0, frameColor, layerSampler),
+				new TextureBinding(1, sharedDepth, layerSampler), new TextureBinding(2, albedo, layerSampler), new TextureBinding(3, depthCopy, layerSampler)),
+				uniforms);
+			textures = new ArrayList<>(List.of(new TextureBinding(0, foreignColor, layerSampler), new TextureBinding(1, foreignDepth, layerSampler),
+				new TextureBinding(2, albedo, layerSampler), new TextureBinding(3, light, layerSampler),
+				new TextureBinding(5, texture(view.lightmapHandle(), false), lightmapSampler)));
+		} else {
+			// One pass, over the frame itself: each pixel reads its own colour and depth from the frame and, if someone
+			// other than the engine drew it, writes it back relit. (There used to be a pass before this one that copied
+			// those pixels into two more frame-sized textures, only so that this one could read them.)
+			device.readOwnPixels();
+			textures = new ArrayList<>(List.of(new TextureBinding(0, frameColor, layerSampler), new TextureBinding(1, sharedDepth, layerSampler),
+				new TextureBinding(2, albedo, layerSampler), new TextureBinding(3, light, layerSampler), new TextureBinding(4, depthCopy, layerSampler),
+				new TextureBinding(5, texture(view.lightmapHandle(), false), lightmapSampler)));
+		}
 		if (shadowActive) {
 			textures.add(new TextureBinding(6, shadowMaps[0].depth, shadowSampler));
 			textures.add(new TextureBinding(7, shadowMaps[1].depth, shadowSampler));
@@ -1277,7 +1416,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private void drawTranslucent(View view) {
 		relightForeign(view);
 		drawClouds(view);
-		drawVolumetric(view);
 		// water bends the view of what is behind it, so it needs that picture to read while it is itself being drawn
 		if (gbuffer != null && view.targetWidth() == gbufferWidth && view.targetHeight() == gbufferHeight && view.depthHandle() == gbufferDepthHandle)
 			device.drawFullscreen(copyProgram, behindWaterTarget, List.of(new TextureBinding(0, frameColor(view), layerSampler)), uniforms);
@@ -1289,6 +1427,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		} finally {
 			timings.end(BLENDED);
 		}
+		// The light in the air is laid over everything, the water and glass included, so it comes after them. (It came
+		// before them at first, and near water, which it never reached, did not match far water, which it did.)
+		drawVolumetric(view);
 		keepHistory(view);
 	}
 
@@ -1428,6 +1569,21 @@ public final class TerrainRenderer implements AutoCloseable {
 		shadowMaps[0].matrix.get(368, uniformBytes);
 		shadowMaps[1].matrix.get(432, uniformBytes);
 		uniformBytes.putFloat(496, shadowSize).putFloat(500, shadowMaps[1].radius).putFloat(504, shadowActive ? 1 : 0).putFloat(508, shadowMaps[0].radius);
+		uniformBytes.putFloat(2912, farShadowActive ? 1 : 0).putFloat(2916, 1f / far.shadowSize()).putFloat(2920, far.shadowTexelBlocks()).putFloat(2924, 0);
+		boolean farDrawn = far.drawing();
+		uniformBytes.putFloat(2928, far.coverBlocks()).putFloat(2932, farDrawn ? far.reachBlocks() : 0).putFloat(2936, far.dissolveBlocks()).putFloat(2940, far.bandShare());
+		(farShadowActive ? far.shadowMatrix() : farShadowBuilding).get(2944, uniformBytes);
+		farShadowBuilding.get(3008, uniformBytes);
+		// the sky's sums that every pixel shares (five four-part numbers at the block's end)
+		if (view.sunX() != skyTermsSunX || view.sunY() != skyTermsSunY || view.sunZ() != skyTermsSunZ || view.cloudCover() != skyTermsCover) {
+			skyTermsSunX = view.sunX();
+			skyTermsSunY = view.sunY();
+			skyTermsSunZ = view.sunZ();
+			skyTermsCover = view.cloudCover();
+			com.comedymonkey.worldrender.core.SkyModel.frameTerms(skyTermsSunX, skyTermsSunY, skyTermsSunZ, skyTermsCover, skyTerms);
+		}
+		for (int i = 0; i < skyTerms.length; i++)
+			uniformBytes.putFloat(SKY_TERMS_AT + i * 4, skyTerms[i]);
 		device.writeBuffer(uniforms, 0, uniformBytes.slice(0, UNIFORM_BYTES));
 	}
 
@@ -1458,6 +1614,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		shaftsTarget = device.createFramebuffer(new FramebufferDesc("light in the air", List.of(shafts), null));
 		behindWater = layer("behind water", TextureFormat.RGBA8);
 		behindWaterTarget = device.createFramebuffer(new FramebufferDesc("behind water", List.of(behindWater), null));
+		cloudDepth = layer("depth for the clouds", TextureFormat.R32F);
+		cloudDepthTarget = device.createFramebuffer(new FramebufferDesc("depth for the clouds", List.of(cloudDepth), null));
 		history = layer("history", TextureFormat.RGBA8);
 		historyTarget = device.createFramebuffer(new FramebufferDesc("history", List.of(history), null));
 		historyValid = false;
@@ -1493,15 +1651,20 @@ public final class TerrainRenderer implements AutoCloseable {
 		depthCopy.close();
 		sharedDepth.close();
 		pyramid.close();
-		foreignTarget.close();
+		if (foreignTarget != null) {
+			foreignTarget.close();
+			foreignColor.close();
+			foreignDepth.close();
+			foreignTarget = null;
+		}
 		historyTarget.close();
 		history.close();
+		cloudDepthTarget.close();
+		cloudDepth.close();
 		behindWaterTarget.close();
 		behindWater.close();
 		shaftsTarget.close();
 		shafts.close();
-		foreignColor.close();
-		foreignDepth.close();
 		gbuffer = null;
 	}
 
@@ -1622,6 +1785,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	@Override
 	public void close() {
 		terrain.setOpaqueListener(null);
+		far.close();
 		timings.close();
 		closePbrAtlases();
 		closeGbuffer();
@@ -1634,7 +1798,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			lightCells.close();
 		closeCullBuffers();
 		shadowProgram.close();
-		foreignCopyProgram.close();
+		if (foreignCopyProgram != null)
+			foreignCopyProgram.close();
 		copyProgram.close();
 		skyProgram.close();
 		cloudsProgram.close();

@@ -52,6 +52,8 @@ final class DevScreenshots {
 	private static final int FAKE_LIGHTS = Integer.getInteger("worldrender.devFakeLights", 0);
 	/** Which hotbar slot to select before the pictures, 0 to 8 ({@code -Dworldrender.devHold}), or -1 to leave it. */
 	private static final int HOLD = Integer.getInteger("worldrender.devHold", -1);
+	/** Whether to build a Create windmill beside the showcase ({@code -Dworldrender.devCreate=true}); needs Create installed. */
+	private static final boolean CREATE = Boolean.getBoolean("worldrender.devCreate");
 	private static final long TIME = Long.getLong("worldrender.devTime", -1L);
 	/** How long each view is left on screen before its picture, so the picture is of that view and nothing in between. */
 	private static final long SETTLE_NANOS = 1_500_000_000L;
@@ -86,9 +88,11 @@ final class DevScreenshots {
 				return;
 			}
 			// longer than the rest: the effects and the weather take a few ticks to reach the client and fade out
-			readyAt = now + SETTLE_NANOS * 4;
+			readyAt = now + SETTLE_NANOS * 4 + Long.getLong("worldrender.devWait", 0L) * 1_000_000_000L;
 			stage = 0;
 		} else if (stage == 0) {
+			if (engine != null && FLY > 0 && fly(mc, engine, now))
+				return;
 			if (engine == null || now < readyAt)
 				return;
 			if (FAKE_LIGHTS > 0 && !fakeLightsSet) {
@@ -153,6 +157,47 @@ final class DevScreenshots {
 		}
 	}
 
+	/**
+	 * Blocks a second to carry the player east through the last eight seconds of the wait before the pictures
+	 * ({@code -Dworldrender.devFly}), 0 for not at all: for measuring what far terrain costs while the camera moves.
+	 */
+	private static final double FLY = Double.parseDouble(System.getProperty("worldrender.devFly", "0"));
+	private static long flyBegan;
+	private static double flyFromX;
+	private static boolean flyPictured;
+
+	/** Carries the player east; says what far terrain did meanwhile when the flight is over. Whether the flight is still on. */
+	private static boolean fly(Minecraft mc, Engine engine, long now) {
+		IntegratedServer server = mc.getSingleplayerServer();
+		if (server == null || mc.player == null || flyBegan < 0 || now < readyAt - 8_000_000_000L)
+			return false;
+		if (flyBegan == 0) {
+			flyBegan = now;
+			flyFromX = mc.player.getX();
+			// (asking empties the "most" figures, so that what is said after the flight is of the flight alone)
+			LOGGER.info("Development flight begins; far terrain before it: {}", engine.terrainRenderer().describeFarTerrain());
+		}
+		if (now >= readyAt) {
+			flyBegan = -1;
+			LOGGER.info("Development flight: {} blocks in 8 seconds; far terrain during it: {}", Math.round(mc.player.getX() - flyFromX),
+				engine.terrainRenderer().describeFarTerrain());
+			// and a wait for what the flight left behind to settle before the pictures
+			readyAt = now + SETTLE_NANOS * 4;
+			return true;
+		}
+		// a picture in mid-flight, of far terrain as it is while it is still arriving
+		if (!flyPictured && now - flyBegan > 5_000_000_000L) {
+			flyPictured = true;
+			grab(mc, "flight");
+		}
+		double x = flyFromX + (now - flyBegan) / 1.0e9 * FLY;
+		server.execute(() -> {
+			for (ServerPlayer player : server.getPlayerList().getPlayers())
+				player.teleportTo(server.overworld(), x, player.getY(), player.getZ(), player.getYRot(), player.getXRot());
+		});
+		return true;
+	}
+
 	/** Removes the player's effects and clears the weather, on the single-player server. Does nothing on a remote server. */
 	private static void quieten(Minecraft mc) {
 		IntegratedServer server = mc.getSingleplayerServer();
@@ -177,6 +222,8 @@ final class DevScreenshots {
 				}
 			if (LIGHTS)
 				lights(server.overworld());
+			if (CREATE)
+				windmill(server.overworld());
 			if (WATER)
 				for (ServerPlayer player : server.getPlayerList().getPlayers())
 					water(server.overworld(), player);
@@ -190,6 +237,9 @@ final class DevScreenshots {
 		// -Dworldrender.devThird=true looks back at the player from in front, to see how an entity is lit
 		if (Boolean.getBoolean("worldrender.devThird"))
 			mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
+		// -Dworldrender.devClouds=true switches the game's clouds on, which the engine's clouds wait for
+		if (Boolean.getBoolean("worldrender.devClouds"))
+			mc.options.cloudStatus().set(net.minecraft.client.CloudStatus.FANCY);
 		if (HOLD >= 0 && mc.player != null)
 			mc.player.getInventory().selected = HOLD;
 		LOGGER.info("Development screenshots: removed the player's effects and cleared the weather");
@@ -324,6 +374,49 @@ final class DevScreenshots {
 		LOGGER.warn("Development water view: no open water within 160 blocks");
 	}
 
+	/**
+	 * Builds a Create windmill behind the showcase's wall, facing the player: a post, a windmill bearing on top of it,
+	 * and nine sails in a cross in front of the bearing, then asks the bearing to assemble them, after which Create turns
+	 * them by itself. Create is not something this mod is built against, so its blocks are found by name and the
+	 * bearing's "assemble" is called by name; if any of that is not there, it is logged and nothing is built.
+	 */
+	private static void windmill(ServerLevel level) {
+		java.nio.file.Path record = level.getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("worldrender-showcase.txt");
+		try {
+			String[] at = java.nio.file.Files.readString(record).trim().split(" ");
+			int x = Integer.parseInt(at[0]) - 8, floor = Integer.parseInt(at[1]), z = Integer.parseInt(at[2]);
+			Block bearing = net.minecraft.core.registries.BuiltInRegistries.BLOCK.get(net.minecraft.resources.ResourceLocation.parse("create:windmill_bearing"));
+			Block sail = net.minecraft.core.registries.BuiltInRegistries.BLOCK.get(net.minecraft.resources.ResourceLocation.parse("create:white_sail"));
+			if (bearing == Blocks.AIR || sail == Blocks.AIR) {
+				LOGGER.warn("Development windmill: Create's blocks were not found, so none is built");
+				return;
+			}
+			for (int dy = 0; dy <= 7; dy++)
+				level.setBlockAndUpdate(new BlockPos(x, floor + dy, z), Blocks.SPRUCE_LOG.defaultBlockState());
+			BlockPos hub = new BlockPos(x, floor + 8, z);
+			BlockState facing = bearing.defaultBlockState();
+			if (facing.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING))
+				facing = facing.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING, Direction.EAST);
+			level.setBlockAndUpdate(hub, facing);
+			BlockState cloth = sail.defaultBlockState();
+			if (cloth.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING))
+				cloth = cloth.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING, Direction.EAST);
+			for (int arm = -3; arm <= 3; arm++) {
+				level.setBlockAndUpdate(hub.offset(1, arm, 0), cloth);
+				level.setBlockAndUpdate(hub.offset(1, 0, arm), cloth);
+			}
+			net.minecraft.world.level.block.entity.BlockEntity entity = level.getBlockEntity(hub);
+			if (entity == null) {
+				LOGGER.warn("Development windmill: the bearing has no block entity");
+				return;
+			}
+			entity.getClass().getMethod("assemble").invoke(entity);
+			LOGGER.info("Development windmill: built and asked to assemble at {} ({})", hub, entity.getClass().getName());
+		} catch (java.io.IOException | ReflectiveOperationException | RuntimeException e) {
+			LOGGER.warn("Development windmill: could not be built", e);
+		}
+	}
+
 	/** Moves on: shows the next layer, or after the last one hands the frame back to vanilla. */
 	private static void next(Engine engine, int nextStage, long now) {
 		stage = nextStage;
@@ -355,12 +448,16 @@ final class DevScreenshots {
 				String.format(java.util.Locale.ROOT, "%.3f", engine.frameTimes().percentileMillis(0.5)),
 				String.format(java.util.Locale.ROOT, "%.3f", engine.levelCpuMillis()), String.format(java.util.Locale.ROOT, "%.3f", engine.levelGpuMillis()));
 			engine.terrainRenderer().timings().lines().forEach(line -> LOGGER.info("  {}", line));
+			LOGGER.info("  entity shadows: {} ms of CPU a frame; {} entities; drawn again on {} frames and left alone on {}", String.format(java.util.Locale.ROOT, "%.3f", EntityShadows.millis),
+					EntityShadows.drawnLast, EntityShadows.redrawn, EntityShadows.skipped);
+			LOGGER.info("  far terrain: {}", engine.terrainRenderer().describeFarTerrain());
 			LOGGER.info("  shadow maps drawn that frame: {}; light sources in use: {}; light shadow pictures drawn: {}", engine.terrainRenderer().shadowRedraws(), engine.terrainRenderer().lightsInUse(),
 					engine.terrainRenderer().lightShadowRedraws());
 		}
 	}
 
 	private static void grab(Minecraft mc, String name) {
-		Screenshot.grab(mc.gameDirectory, "dev-" + name + ".png", mc.getMainRenderTarget(), message -> LOGGER.info("Saved {}", message.getString()));
+		// (the first part of the name can be chosen, so that two instances taking pictures at once do not overwrite each other's)
+		Screenshot.grab(mc.gameDirectory, System.getProperty("worldrender.devPrefix", "dev") + "-" + name + ".png", mc.getMainRenderTarget(), message -> LOGGER.info("Saved {}", message.getString()));
 	}
 }

@@ -17,6 +17,7 @@ import com.comedymonkey.worldrender.gfx.api.GpuTimer;
  */
 public final class StageTimings implements AutoCloseable {
 	private static final double SMOOTHING = 0.05;
+	private boolean wanted = true, wantedNext = true;
 
 	private final String[] names;
 	private final GpuTimer[] timers;
@@ -34,18 +35,35 @@ public final class StageTimings implements AutoCloseable {
 		gpuMillis = new double[names.length];
 	}
 
+	/**
+	 * Whether anyone is looking at the figures. Timing is not free (each stage is two queries of the GPU, and each frame
+	 * polls every one for an answer), so with the overlay hidden and no report being written nothing is timed. Takes
+	 * effect at the next frame's start, so that a stage begun is always ended.
+	 */
+	public void setWanted(boolean wanted) {
+		wantedNext = wanted;
+	}
+
 	public void begin(int stage) {
+		if (!wanted)
+			return;
 		timers[stage].begin();
 		started[stage] = System.nanoTime();
 	}
 
 	public void end(int stage) {
+		if (!wanted)
+			return;
 		cpuThisFrame[stage] += System.nanoTime() - started[stage];
 		timers[stage].end();
 	}
 
 	/** A frame is over: its CPU times are taken into the smoothed figures, with whatever GPU times have come back. */
 	public void endFrame() {
+		if (!wanted) {
+			wanted = wantedNext;
+			return;
+		}
 		for (int i = 0; i < names.length; i++) {
 			cpuMillis[i] += (cpuThisFrame[i] / 1.0e6 - cpuMillis[i]) * SMOOTHING;
 			cpuThisFrame[i] = 0;
@@ -53,6 +71,7 @@ public final class StageTimings implements AutoCloseable {
 			while ((gpu = timers[i].poll()).isPresent())
 				gpuMillis[i] += (gpu.getAsLong() / 1.0e6 - gpuMillis[i]) * SMOOTHING;
 		}
+		wanted = wantedNext;
 	}
 
 	public double cpuMillis(int stage) {

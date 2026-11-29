@@ -7,8 +7,13 @@
 #include "lib/sky.glsl"
 #include "lib/clouds.glsl"
 
-// the depth of everything drawn so far (the game's own depth buffer)
+// The depth of everything drawn so far: a copy of the game's own depth buffer. (A copy, because the clouds are drawn
+// into the game's frame, and a pass may not read the depth buffer of the frame it is drawing into.)
 layout(binding = 0) uniform sampler2D uDepth;
+
+// Near by, the clouds are walked cell by cell; from CLOUD_BLEND_FROM to CLOUD_BLEND_TO blocks that gives way to reading
+// their pattern smoothly, which carries them on to CLOUD_END.
+const float CLOUD_BLEND_FROM = 700.0, CLOUD_BLEND_TO = 1100.0, CLOUD_END = 9000.0;
 
 in vec2 vScreen;
 
@@ -32,16 +37,19 @@ void main() {
 	// verdict: "the clouds now have no sides and look wrong".)
 	float under = uClouds.x, top = uClouds.x + CLOUD_THICK;
 	// the stretch of the line that lies within the layer's height
-	float from = 0.0, to = 1900.0;
+	float from = 0.0, leaves = CLOUD_END;
 	if (abs(direction.y) > 1.0e-5) {
 		float a = under / direction.y, b = top / direction.y;
 		from = max(min(a, b), 0.0);
-		to = min(max(a, b), to);
+		leaves = min(max(a, b), leaves);
 	} else if (under > 0.0 || top < 0.0) {
 		discard;
 	}
-	if (to <= from)
+	// nothing to draw where the line never reaches the layer, or where something already drawn is nearer than the layer
+	if (leaves <= from || from * aheadPer > terrain)
 		discard;
+	// the walk by cells goes no farther than where it has faded out
+	float to = min(leaves, CLOUD_BLEND_TO);
 
 	vec2 start = cloudPlace(direction * from);
 	vec2 cell = floor(start / CLOUD_CELL);
@@ -51,19 +59,20 @@ void main() {
 	vec2 next = from + ((cell + max(way, 0.0)) * CLOUD_CELL - start) / vec2(direction.x == 0.0 ? 1.0e-6 : direction.x, direction.z == 0.0 ? 1.0e-6 : direction.z);
 	// the face come in by: 0 the top or underside, 1 a side facing east or west, 2 a side facing north or south
 	int face = 0;
-	float along = from, cover = 0.0, lit = 0.0;
+	// (seen: the distance of what was seen, weighed by how much of it there was)
+	float along = from, cover = 0.0, lit = 0.0, seen = 0.0;
 	bool inside = false;
 	float entered = 1.0;
 	for (int i = 0; i < 64 && along < to && cover < 0.98; i++) {
 		// whether this cell is cloud is decided for the cell; how thick its cloud is, at the very place the line is
 		float isCloud = cloudAt((cell + 0.5) * CLOUD_CELL);
-		float leaves = min(min(next.x, next.y), to);
+		float out_ = min(min(next.x, next.y), to);
 		if (isCloud > 0.0) {
 			if (along * aheadPer > terrain)
 				break;
-			float thickness = cloudAt(cloudPlace(direction * (along + leaves) * 0.5));
+			float thickness = cloudAt(cloudPlace(direction * (along + out_) * 0.5));
 			thickness = thickness > 0.0 ? thickness : isCloud;
-			float fade = 1.0 - smoothstep(900.0, 1900.0, along);
+			float fade = 1.0 - smoothstep(CLOUD_BLEND_FROM, CLOUD_BLEND_TO, along);
 			if (!inside) {
 				// coming into cloud from clear air: a face, lit by which way it points. Seen from below the underside
 				// is in shade and the sides half lit; from above the top is in full light
@@ -71,12 +80,14 @@ void main() {
 				float adds = thickness * 0.75 * fade * (1.0 - cover);
 				lit += adds * entered;
 				cover += adds;
+				seen += adds * along;
 			}
 			// and on through it: thicker the farther the line goes through cloud, with no step from one cell to the
 			// next, so a bank of cloud is seamless inside
-			float adds = (1.0 - exp(-(leaves - along) * thickness / 60.0)) * fade * (1.0 - cover);
+			float adds = (1.0 - exp(-(out_ - along) * thickness / 60.0)) * fade * (1.0 - cover);
 			lit += adds * entered;
 			cover += adds;
+			seen += adds * along;
 			inside = true;
 		} else {
 			inside = false;
@@ -93,10 +104,43 @@ void main() {
 			face = 2;
 		}
 	}
+
+	// Far clouds. Their cells are smaller than a pixel one way and their layer is seen all but edge-on, so walking them
+	// cell by cell would cost a great many steps and shimmer; and at that distance nobody can see that they are blocks.
+	// So the pattern is read smoothly at a few places along the stretch of the line that is inside the layer, each
+	// reading standing for its share of the stretch. They carry on over far terrain's hills to the horizon, and thin
+	// away there. (The walk by cells alone stopped at 1,900 blocks and had faded by half at 1,400: with far terrain's
+	// hills 1,500 blocks off, the clouds ended well short of them, in the middle of the sky.)
+	float farFrom = max(from, CLOUD_BLEND_FROM);
+	if (leaves > farFrom && cover < 0.98) {
+		const int FAR_STEPS = 4;
+		// spaced by a constant ratio, so that a long stretch (seen from inside the layer) is read more closely near by
+		float ratio = pow(leaves / farFrom, 1.0 / float(FAR_STEPS));
+		// which face is come in by: seen from below the underside, in shade; from above the top, in full light; and the
+		// more level the line, the more of what is seen is sides
+		float entered = mix(0.84, direction.y > 0.0 ? 0.70 : 1.0, smoothstep(0.0, 0.12, abs(direction.y)));
+		float begins = farFrom;
+		for (int i = 0; i < FAR_STEPS && cover < 0.98; i++) {
+			float ends = begins * ratio, at = (begins + ends) * 0.5;
+			if (at * aheadPer > terrain)
+				break;
+			// the drifts' edges are softened as they get smaller on the screen
+			float amount = cloudSmooth(cloudPlace(direction * at) / CLOUD_CELL, 0.035 + at * 0.00002);
+			float fade = smoothstep(CLOUD_BLEND_FROM, CLOUD_BLEND_TO, at) * (1.0 - smoothstep(CLOUD_END * 0.55, CLOUD_END, at));
+			// as near by: a face's worth of cloud on coming in (shared out among the readings), and more the farther the
+			// line goes through it
+			float adds = (1.0 - (1.0 - amount * 0.75 / float(FAR_STEPS)) * exp(-(ends - begins) * amount / 60.0)) * fade * (1.0 - cover);
+			lit += adds * entered;
+			cover += adds;
+			seen += adds * at;
+			begins = ends;
+		}
+	}
 	float cloud = cover;
 	if (cloud <= 0.002)
 		discard;
 	float brightness = lit / cloud;
+	seen /= cloud;
 
 	// A cloud is water in the air, and light goes into it. What comes out depends on how much cloud it went through:
 	//  - through thin cloud, most of the light comes on forwards, so thin cloud between the eye and the sun is bright,
@@ -118,5 +162,7 @@ void main() {
 	float shaded = mix(1.0, mix(1.0, 0.45, smoothstep(0.35, 0.95, cloud)), direction.y > 0.0 && lightWay.y > 0.0 ? 1.0 : lee);
 	vec3 light = (sunlight + moonlight) * (brightness * shaded + forwards) + skyAtmosphere(vec3(0.0, 1.0, 0.0)) * 1.2;
 	vec3 colour = pow(1.0 - exp(-light * uTime.z), vec3(1.0 / 2.2));
-	fragColor = vec4(colour, cloud);
+	// Far clouds sit in the air as far hills do: they take the horizon's colour with distance, and thin away into it.
+	float hazed = 1.0 - exp(-max(seen - 600.0, 0.0) / 6000.0);
+	fragColor = vec4(mix(colour, uFogColor.rgb, hazed * 0.7), cloud * (1.0 - hazed * 0.5));
 }

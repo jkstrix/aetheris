@@ -79,6 +79,28 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// y: how far the clouds have drifted east, in blocks, z: 1 when the engine draws clouds, w: how much of the sky is
 	// cloud, 0 to 1 (lib/clouds.glsl)
 	vec4 uClouds;
+	// the far shadow map (far/render/FarTerrainRenderer.updateShadow): x: 1 when there is one to read this frame, y: one
+	// texel of it as a share of its width, z: how many blocks of ground one texel covers
+	vec4 uShadowFar;
+	// far terrain (far/terrain.frag): x: nearer the camera than this many blocks, chunks the game's own terrain is drawn
+	// for are left out, y: how far out far terrain reaches, in blocks (0 when there is none), z: where it begins to thin
+	// out into the sky, w: the width of the band in which two levels of detail are both drawn, as a share of the
+	// distance it begins at
+	vec4 uFar;
+	// from camera-relative world position to the far shadow map being read, and to the one being drawn
+	mat4 uShadowFarMatrix;
+	mat4 uShadowFarBuilding;
+	// The sky's sums that are the same for every pixel of a frame, worked out once (core.SkyModel.frameTerms), for
+	// lib/sky.glsl's skyScatter. For the sun: rgb: how much of its light is left when it reaches the air overhead, times
+	// the twilight fade, w: that fade (0 when the sun gives the sky nothing)
+	vec4 uSkySunIn;
+	// rgb: its light scattered twice, likewise faded, w: how much more the haze scatters for the weather (1 in dry air)
+	vec4 uSkySunAgain;
+	// the same two for the moon
+	vec4 uSkyMoonIn;
+	vec4 uSkyMoonAgain;
+	// rgb: the colour of the air straight overhead (skyAtmosphere of straight up)
+	vec4 uSkyOverhead;
 };
 
 // Flags of a terrain vertex (TerrainVertex.FLAG_*).

@@ -113,6 +113,11 @@ public final class QuadWriter {
 		return vertices;
 	}
 
+	/** Throws away whatever has been written: for a writer reused after a mesh that failed part-way. */
+	public void reset() {
+		vertices = 0;
+	}
+
 	/**
 	 * The finished mesh as a buffer of its own (null if nothing was written), and an empty writer. A trailing part-quad,
 	 * which only a broken model could leave, is dropped.

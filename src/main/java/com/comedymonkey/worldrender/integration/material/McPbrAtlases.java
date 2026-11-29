@@ -37,19 +37,40 @@ public final class McPbrAtlases {
 
 	private McPbrAtlases() {}
 
-	/** The atlases for the game's current block atlas. */
+	private static volatile boolean stale;
+
+	/**
+	 * The atlases for the game's current block atlas, built now if the game has stitched its atlas since they were last
+	 * built. Called on the render thread, and only while the engine draws: with the engine off nothing is read and
+	 * nothing is held, however large the resource pack (two images the size of the block atlas are hundreds of megabytes
+	 * for a large one).
+	 */
 	public static PbrAtlases latest() {
+		if (stale) {
+			stale = false;
+			try {
+				build(Minecraft.getInstance().getModelManager().getAtlas(InventoryMenu.BLOCK_ATLAS));
+			} catch (OutOfMemoryError | RuntimeException e) {
+				latest = PbrAtlases.none();
+				LOGGER.warn("The PBR atlases could not be built; textures are drawn without normal and specular maps: {}", e.toString());
+			}
+		}
 		return latest;
 	}
 
+	/** The game has stitched its block atlas: the companion atlases are out of date, and are built when next wanted. */
 	public static void onStitched(TextureAtlasStitchedEvent event) {
-		TextureAtlas atlas = event.getAtlas();
-		if (!atlas.location().equals(InventoryMenu.BLOCK_ATLAS))
-			return;
+		if (event.getAtlas().location().equals(InventoryMenu.BLOCK_ATLAS))
+			stale = true;
+	}
+
+	private static void build(TextureAtlas atlas) {
 		long start = System.nanoTime();
 		TextureAtlasAccessor size = (TextureAtlasAccessor) atlas;
 		// one more than the game's count of halvings
 		int levels = size.worldrender$mipLevel() + 1;
+		if ((long) size.worldrender$width() * size.worldrender$height() > 1L << 28)
+			throw new IllegalStateException("the block atlas is too large (" + size.worldrender$width() + " by " + size.worldrender$height() + ")");
 		AtlasImage normal = new AtlasImage(size.worldrender$width(), size.worldrender$height(), levels, PbrAtlases.DEFAULT_NORMAL);
 		AtlasImage specular = new AtlasImage(size.worldrender$width(), size.worldrender$height(), levels, PbrAtlases.DEFAULT_SPECULAR);
 		ResourceManager resources = Minecraft.getInstance().getResourceManager();

@@ -32,14 +32,17 @@ const int STEPS = 18;
 float hazeAt(vec3 point, float eye) {
 	float height = eye + point.y;
 	float low = exp2(-max(height - 63.0, 0.0) / 40.0) * (1.0 + 0.5 * smoothstep(66.0, 58.0, height));
-	// where the point is in the world, wrapped to stay precise; the drifts move a block every two seconds
+	// where the point is in the world, wrapped to stay precise; the drifts move a block every two seconds, round a wide
+	// circle, so that they are back where they began when the clock starts again after 180 seconds (noise does not
+	// repeat, and a drift in a straight line made the mist jump at that moment)
 	vec3 world = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + point;
-	float drifts = skyNoise3(vec3(world.x + uTime.x * 0.5, world.y * 2.2, world.z) / 37.0);
+	float turn = uTime.x * (6.2831853 / 180.0);
+	float drifts = skyNoise3(vec3(world.x + 14.3 * cos(turn), world.y * 2.2, world.z + 14.3 * sin(turn)) / 37.0);
 	return low * (0.45 + 1.1 * drifts * drifts * 2.0);
 }
 
 // Whether the light reaches a point of the air, 0 or 1 (softened by the shadow maps' own blending), past terrain and
-// clouds. One reading of a shadow map, not sixteen: ten steps, each begun at a different place, average out what one
+// clouds. One reading of a shadow map, not sixteen: the walk's steps, each begun at a different place, average out what one
 // reading lacks.
 float reaches(vec3 point) {
 	vec4 near = uShadowViewProjection[0] * vec4(point, 1.0);
@@ -84,6 +87,11 @@ void main() {
 	// game darkens its fog, and the haze with it.
 	float thickHere = exp2(-max(eye + position.y * 0.5 - 63.0, 0.0) / 96.0);
 	float toFog = clamp(away / max(uFogParams.x, 48.0), 0.0, 1.0);
+	// With far terrain the fog stands a mile off, and haze that went on thickening evenly all the way to it left the far
+	// hills washed out. There it gathers quickly at first and then ever more slowly: enough to set each ridge apart from
+	// the one behind it, never enough to take the colour out of the farthest.
+	if (uFar.y > 0.0)
+		toFog = 0.72 * (1.0 - exp(-away / (0.45 * uFar.y)));
 	float veil = sky ? 0.0 : strength * (0.44 + 0.12 * low) * pow(toFog, 0.9) * thickHere;
 	vec3 veilColour = uFogColor.rgb;
 
@@ -109,8 +117,11 @@ void main() {
 	float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 	const float NEAR = 44.0;
 	float lit = 0.0, before = 0.0;
-	for (int i = 0; i < STEPS; i++) {
-		float share = (float(i) + grain) / float(STEPS), next = (float(i) + 1.0) / float(STEPS);
+	// As many steps as the line's length needs: the steps fall where they would on the longest line, and a line that
+	// ends at a floor two blocks off stops there, where it used to crowd all its steps into those two blocks.
+	int steps = clamp(int(ceil(float(STEPS) * pow(far / REACH, 1.0 / 3.0))), 4, STEPS);
+	for (int i = 0; i < steps; i++) {
+		float share = (float(i) + grain) / float(steps), next = (float(i) + 1.0) / float(steps);
 		// (cubed: a third of the steps fall within the first eight blocks, where the gaps between leaves are)
 		float along = far * share * share * share, until = far * next * next * next;
 		vec3 point = direction * along;

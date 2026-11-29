@@ -44,6 +44,48 @@ public final class FakeDevice implements GfxDevice {
 	public boolean closed;
 	public final List<String> debugGroups = new ArrayList<>();
 
+	/** Everything made by this device and not yet closed, with its label; and everything closed. */
+	private final java.util.Map<Object, String> open = new java.util.IdentityHashMap<>();
+	private final java.util.Set<Object> shut = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+	private void opened(Object resource, String label) {
+		open.put(resource, label);
+	}
+
+	private void shut(Object resource) {
+		open.remove(resource);
+		shut.add(resource);
+	}
+
+	/**
+	 * Fails if any of these has been closed: a real device would be reading memory it had given back. Bindings are
+	 * looked into; null is nothing.
+	 */
+	private void use(Object... resources) {
+		for (Object resource : resources) {
+			if (resource instanceof List<?> several)
+				use(several.toArray());
+			else if (resource instanceof BufferBinding binding)
+				use(binding.buffer());
+			else if (resource instanceof com.comedymonkey.worldrender.gfx.api.TextureBinding binding)
+				use(binding.texture(), binding.sampler());
+			else if (resource instanceof com.comedymonkey.worldrender.gfx.api.ImageBinding binding)
+				use(binding.texture());
+			else if (resource != null && shut.contains(resource))
+				throw new IllegalStateException("used after it was closed: " + resource.getClass().getSimpleName() + " " + labelOf(resource));
+		}
+	}
+
+	private static String labelOf(Object resource) {
+		return resource instanceof GpuBuffer buffer ? buffer.label() : resource instanceof GpuTexture texture ? texture.label()
+			: resource instanceof GpuFramebuffer target ? target.label() : resource instanceof GpuProgram program ? program.label() : "";
+	}
+
+	/** The labels of what was made and never closed: for a test that the engine leaves nothing behind. */
+	public List<String> leaked() {
+		return open.values().stream().sorted().toList();
+	}
+
 	public FakeDevice(MemoryBudget budget) {
 		this.budget = budget;
 	}
@@ -77,7 +119,12 @@ public final class FakeDevice implements GfxDevice {
 	@Override
 	public GpuFramebuffer createFramebuffer(FramebufferDesc desc) {
 		boolean complete = !incompleteFramebuffers;
+		use(desc.colors(), desc.depth());
 		return new GpuFramebuffer() {
+			{
+				opened(this, "framebuffer " + desc.label());
+			}
+
 			@Override
 			public int width() {
 				return 320;
@@ -104,20 +151,28 @@ public final class FakeDevice implements GfxDevice {
 			}
 
 			@Override
-			public void close() {}
+			public void close() {
+				shut(this);
+			}
 		};
 	}
 
 	@Override
 	public GpuProgram createProgram(ProgramDesc desc) {
 		return new GpuProgram() {
+			{
+				opened(this, "program " + desc.label());
+			}
+
 			@Override
 			public String label() {
 				return desc.label();
 			}
 
 			@Override
-			public void close() {}
+			public void close() {
+				shut(this);
+			}
 		};
 	}
 
@@ -126,6 +181,10 @@ public final class FakeDevice implements GfxDevice {
 		if (failTimers)
 			throw new IllegalStateException("no timers on this device");
 		return new GpuTimer() {
+			{
+				opened(this, "timer " + label);
+			}
+
 			@Override
 			public void begin() {}
 
@@ -143,13 +202,19 @@ public final class FakeDevice implements GfxDevice {
 			}
 
 			@Override
-			public void close() {}
+			public void close() {
+				shut(this);
+			}
 		};
 	}
 
 	@Override
 	public GpuFence createFence() {
 		return new GpuFence() {
+			{
+				opened(this, "fence");
+			}
+
 			@Override
 			public boolean isSignaled() {
 				return true;
@@ -161,24 +226,29 @@ public final class FakeDevice implements GfxDevice {
 			}
 
 			@Override
-			public void close() {}
+			public void close() {
+				shut(this);
+			}
 		};
 	}
 
 	@Override
 	public void writeBuffer(GpuBuffer buffer, long offset, ByteBuffer data) {
+		use(buffer);
 		ByteBuffer memory = ((Buffer) buffer).memory;
 		memory.put((int) offset, data, data.position(), data.remaining());
 	}
 
 	@Override
 	public void readBuffer(GpuBuffer buffer, long offset, ByteBuffer into) {
+		use(buffer);
 		ByteBuffer memory = ((Buffer) buffer).memory;
 		into.put(into.position(), memory, (int) offset, into.remaining());
 	}
 
 	@Override
 	public void copyBuffer(GpuBuffer from, long fromOffset, GpuBuffer to, long toOffset, long sizeBytes) {
+		use(from, to);
 		((Buffer) to).memory.put((int) toOffset, ((Buffer) from).memory, (int) fromOffset, (int) sizeBytes);
 	}
 
@@ -188,6 +258,7 @@ public final class FakeDevice implements GfxDevice {
 	/** Imitates the self-check's program: value i of the first buffer becomes 7i + 3. */
 	@Override
 	public void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, int groupsX, int groupsY, int groupsZ) {
+		use(program, buffers);
 		ByteBuffer memory = ((Buffer) buffers.get(0).buffer()).memory;
 		for (int i = 0; i < memory.capacity() / Integer.BYTES; i++)
 			memory.putInt(i * Integer.BYTES, brokenCompute ? 0 : i * 7 + 3);
@@ -196,26 +267,38 @@ public final class FakeDevice implements GfxDevice {
 	@Override
 	public com.comedymonkey.worldrender.gfx.api.GpuVertexLayout createVertexLayout(com.comedymonkey.worldrender.gfx.api.VertexLayoutDesc desc) {
 		return new com.comedymonkey.worldrender.gfx.api.GpuVertexLayout() {
+			{
+				opened(this, "layout " + desc.label());
+			}
+
 			@Override
 			public String label() {
 				return desc.label();
 			}
 
 			@Override
-			public void close() {}
+			public void close() {
+				shut(this);
+			}
 		};
 	}
 
 	@Override
 	public com.comedymonkey.worldrender.gfx.api.GpuSampler createSampler(com.comedymonkey.worldrender.gfx.api.SamplerDesc desc) {
 		return new com.comedymonkey.worldrender.gfx.api.GpuSampler() {
+			{
+				opened(this, "sampler " + desc.label());
+			}
+
 			@Override
 			public String label() {
 				return desc.label();
 			}
 
 			@Override
-			public void close() {}
+			public void close() {
+				shut(this);
+			}
 		};
 	}
 
@@ -228,6 +311,7 @@ public final class FakeDevice implements GfxDevice {
 
 	@Override
 	public void writeTexture(GpuTexture texture, int level, ByteBuffer pixels) {
+		use(texture);
 		textureWrites++;
 	}
 
@@ -240,6 +324,7 @@ public final class FakeDevice implements GfxDevice {
 	@Override
 	public void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, List<com.comedymonkey.worldrender.gfx.api.TextureBinding> textures,
 		List<com.comedymonkey.worldrender.gfx.api.ImageBinding> images, GpuBuffer uniforms, int groupsX, int groupsY, int groupsZ) {
+		use(program, buffers, textures, images, uniforms);
 		computeDispatches++;
 	}
 
@@ -253,16 +338,19 @@ public final class FakeDevice implements GfxDevice {
 		GpuBuffer vertices, GpuBuffer indices, GpuBuffer commands, long commandOffset, GpuBuffer counts, long countOffset, int maxCount,
 		List<com.comedymonkey.worldrender.gfx.api.TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms,
 		com.comedymonkey.worldrender.gfx.api.DrawState state) {
+		use(target, program, layout, vertices, indices, commands, counts, textures, storage, uniforms);
 		countedDraws.add(new CountedDraw(vertices.label(), commandOffset, countOffset, maxCount));
 	}
 
 	@Override
 	public void clearColor(GpuFramebuffer target, int index, float red, float green, float blue, float alpha) {
+		use(target);
 		clears++;
 	}
 
 	@Override
 	public void clearDepth(GpuFramebuffer target, float depth) {
+		use(target);
 		clears++;
 	}
 
@@ -277,12 +365,14 @@ public final class FakeDevice implements GfxDevice {
 	@Override
 	public void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<com.comedymonkey.worldrender.gfx.api.TextureBinding> textures,
 		GpuBuffer uniforms) {
+		use(program, target, textures, uniforms);
 		fullscreenDraws++;
 	}
 
 	@Override
 	public void drawFullscreenBlended(GpuProgram program, GpuFramebuffer target, List<com.comedymonkey.worldrender.gfx.api.TextureBinding> textures,
 		GpuBuffer uniforms) {
+		use(program, target, textures, uniforms);
 		fullscreenDraws++;
 	}
 
@@ -291,6 +381,7 @@ public final class FakeDevice implements GfxDevice {
 		GpuBuffer vertices, GpuBuffer indices, GpuBuffer commands, long commandOffset, int commandCount,
 		List<com.comedymonkey.worldrender.gfx.api.TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms,
 		com.comedymonkey.worldrender.gfx.api.DrawState state) {
+		use(target, program, layout, vertices, indices, commands, textures, storage, uniforms);
 		ByteBuffer memory = ((Buffer) commands).memory;
 		int[][] read = new int[commandCount][5];
 		for (int i = 0; i < commandCount; i++)
@@ -325,6 +416,7 @@ public final class FakeDevice implements GfxDevice {
 		Buffer(BufferDesc desc) {
 			this.desc = desc;
 			this.memory = ByteBuffer.allocateDirect((int) desc.sizeBytes()).order(ByteOrder.nativeOrder());
+			opened(this, "buffer " + desc.label());
 		}
 
 		@Override
@@ -354,6 +446,7 @@ public final class FakeDevice implements GfxDevice {
 			if (closed)
 				return;
 			closed = true;
+			shut(this);
 			budget.onFree(desc.category(), desc.sizeBytes());
 		}
 	}
@@ -370,6 +463,7 @@ public final class FakeDevice implements GfxDevice {
 			this.width = width;
 			this.height = height;
 			this.format = format;
+			opened(this, "texture " + label);
 			this.owned = owned;
 		}
 
@@ -403,6 +497,7 @@ public final class FakeDevice implements GfxDevice {
 			if (closed)
 				return;
 			closed = true;
+			shut(this);
 			if (owned != null)
 				budget.onFree(owned.category(), owned.sizeBytes());
 		}

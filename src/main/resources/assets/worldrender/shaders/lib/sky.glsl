@@ -28,7 +28,15 @@ float skyAirmass(float up) {
 }
 
 // The light of a sun or moon in one direction, scattered towards the eye from another, for a light of strength 1.
-vec3 skyScatter(vec3 direction, vec3 light) {
+// Only what differs from pixel to pixel is worked out here. What depends on the light alone (how much of it is left
+// when it reaches the air, its share scattered twice, its fade through twilight, the weather) is the same for every
+// pixel of the frame, and is worked out once and handed in (core.SkyModel.frameTerms; the two must be changed
+// together):
+//   arriving  rgb: the light's whole loss on its way in, with the loss of its green and orange to the ozone high up
+//             (which is why a twilight sky is blue and rose and not yellow-green), times the twilight fade
+//   again     rgb: light scattered twice, which comes from all over the sky and keeps the sky overhead blue when the
+//             sun is on the horizon, likewise faded; w: how much more the haze scatters for the weather
+vec3 skyScatter(vec3 direction, vec3 light, vec4 arriving, vec4 again) {
 	vec3 air = SKY_AIR + SKY_HAZE;
 	float towards = dot(direction, light);
 	// air scatters most forwards and backwards; haze scatters nearly all forwards, which is the glow round the sun
@@ -36,32 +44,28 @@ vec3 skyScatter(vec3 direction, vec3 light) {
 	// Haze (dust, moisture) scatters nearly all forwards, and this is the whole of the glow round the sun: a tight
 	// brightness close in, from the larger drops, and a broad one beyond it. Nothing is painted round the sun's disc; the
 	// air towards it is simply lit, and more so the more there is in the air, which wet weather adds to.
-	float wet = smoothstep(0.52, 0.85, uClouds.w);
 	float broad = 0.4224 / pow(1.5776 - 1.52 * towards, 1.5);
 	float tight = 0.1351 / pow(1.8649 - 1.86 * towards, 1.5);
-	float byHaze = (broad * 0.55 + tight * 0.020) * (1.0 + 1.8 * wet);
+	float byHaze = (broad * 0.55 + tight * 0.020) * again.w;
 	vec3 share = (SKY_AIR * byAir + SKY_HAZE * byHaze) / air;
-	// how much air the line of sight passes through, and how much the light came through before being scattered
+	// how much air the line of sight passes through
 	// (held to twelve depths: with all 38 the whole horizon went white at midday)
 	vec3 scattered = 1.0 - exp(-air * min(skyAirmass(direction.y), 12.0));
-	float lightAirmass = skyAirmass(light.y);
-	// (the light's whole loss on its way in: with less than all of it the low sun's sky stayed white, not orange)
-	// Low sunlight also loses its green and orange to the ozone high up, which is why a twilight sky is blue and rose and
-	// not the yellow-green that scattering alone gives (and gave, until this was added).
-	vec3 once = share * exp(-air * lightAirmass * 1.25) * exp(-vec3(0.010, 0.045, 0.003) * lightAirmass);
-	// light scattered twice comes from all over the sky, has no direction, and is what keeps the sky overhead blue
-	// when the sun is on the horizon
-	vec3 twice = SKY_AIR / air * exp(-air * min(lightAirmass, 6.0) * 0.6) * 0.28;
-	// below the horizon the light still reaches the air above for a while: twilight
-	return (once + twice) * scattered * smoothstep(-0.2, 0.03, light.y);
+	return (share * arriving.rgb + again.rgb) * scattered;
 }
 
 // The colour of the air in a direction, as light: day, twilight and night, without sun, moon or stars. Below the horizon
 // it is the horizon's colour, darkening downwards.
 vec3 skyAtmosphere(vec3 direction) {
-	vec3 above = normalize(vec3(direction.x, max(direction.y, 0.0), direction.z));
+	// (the least bit sideways, so that straight down is still a direction once it is lifted to the horizon)
+	vec3 above = normalize(vec3(direction.x + 1.0e-6, max(direction.y, 0.0), direction.z));
 	vec3 sun = uSky.xyz;
-	vec3 light = skyScatter(above, sun) * SKY_SUN + skyScatter(above, -sun) * SKY_MOON + SKY_NIGHT;
+	// a light that gives the sky nothing (by day the moon, by night the sun) is not summed
+	vec3 light = SKY_NIGHT;
+	if (uSkySunIn.w > 0.0)
+		light += skyScatter(above, sun, uSkySunIn, uSkySunAgain) * SKY_SUN;
+	if (uSkyMoonIn.w > 0.0)
+		light += skyScatter(above, -sun, uSkyMoonIn, uSkyMoonAgain) * SKY_MOON;
 	return light * mix(1.0, 0.35, smoothstep(0.0, -0.4, direction.y));
 }
 
@@ -121,7 +125,9 @@ vec3 skyStars(vec3 direction) {
 	float dust = skyStarLayer(place.yzx, 260.0, 0.05 + 0.12 * band, tint);
 	stars += vec3(0.85, 0.9, 1.0) * dust * 0.45;
 	// bright and few, some blue, some gold, a few red
-	float large = skyStarLayer(place.zxy, 60.0, 0.02, tint);
+	// (Bright by being bright, not by being big: at half this many cells across the sky they were discs a third of a
+	// degree wide, and the project owner asked for stars of that size to go.)
+	float large = skyStarLayer(place.zxy, 135.0, 0.004, tint);
 	vec3 colour = tint < 0.5 ? vec3(0.7, 0.82, 1.0) : (tint < 0.88 ? vec3(1.0, 0.92, 0.7) : vec3(1.0, 0.6, 0.45));
 	stars += colour * large * 2.2;
 	// the glow of the band itself: blue-white, with a warmer heart
@@ -182,8 +188,10 @@ vec3 skyAurora(vec3 direction, float strength) {
 			float middle = -2.6 - 2.4 * which + 0.9 * sin(place.x * 0.33 + time * 2.0 + which * 2.1) + 0.4 * sin(place.x * 0.81 - time * 3.0 + which);
 			float across = (place.y - middle) / (0.20 + 0.10 * which);
 			float rays = 0.45 + 0.55 * skyNoise(place.x * 5.0 + which * 31.0 + sin(time * 4.0 + which) * 0.6);
-			// soft patches along its length, drifting, so it is not a band of even brightness
-			float patches = 0.35 + 0.65 * skyNoise(place.x * 0.6 + which * 11.0 + time * 1.5);
+			// soft patches along its length, drifting one way and then back, so it is not a band of even brightness. (The
+			// clock starts again every 180 seconds and noise does not repeat, so the drift has to come round by itself:
+			// twice there and back in that time.)
+			float patches = 0.35 + 0.65 * skyNoise(place.x * 0.6 + which * 11.0 + 12.0 * sin(time * (6.2831853 / 180.0) * 2.0));
 			sum += colour * exp(-across * across) * rays * patches;
 		}
 	}
@@ -360,8 +368,11 @@ vec3 skyLight(vec3 direction) {
 		float dark = max(1.0 - smoothstep(-0.15, 0.05, sun.y), covered * covered * covered);
 		// (uSky.w is the game's own measure of how far the stars are out, 0 by day to a half at night)
 		float out_ = max(uSky.w * 2.0, covered * covered * covered) * dark * smoothstep(-0.02, 0.12, direction.y);
-		light += skyStars(direction) * out_ * 1.5 * (1.0 - behindMoon);
-		light += vec3(1.0, 0.97, 0.9) * skyShootingStar(direction) * out_ * 2.5 * (1.0 - behindMoon);
+		// (by day they are not out, and are not worked out: three layers of stars are the sky's dearest part)
+		if (out_ > 0.0) {
+			light += skyStars(direction) * out_ * 1.5 * (1.0 - behindMoon);
+			light += vec3(1.0, 0.97, 0.9) * skyShootingStar(direction) * out_ * 2.5 * (1.0 - behindMoon);
+		}
 		light += aurora;
 
 		// the sun: a round disc, white high up and red as it sets, as its light is by then
@@ -386,7 +397,8 @@ vec3 skyLight(vec3 direction) {
 			// the corona: the sun's faint outer light, seen only when the disc is all but covered; streaked outwards
 			float nearTotal = smoothstep(0.85, 1.0, covered);
 			float beyond = max(fromSun - SKY_SUN_SIZE, 0.0);
-			vec3 round = normalize(direction - sun * dot(direction, sun));
+			// (the least bit off, so that the sun's exact middle still has a direction round it)
+			vec3 round = normalize(direction - sun * dot(direction, sun) + sideways * 1.0e-6);
 			// (whole numbers of streaks round the circle, so there is no seam where the angle starts again)
 			float angle = atan(dot(round, sideways), dot(round, cross(sun, sideways)));
 			float streaks = 0.72 + 0.28 * sin(angle * 7.0 + 0.6) * sin(angle * 3.0 + 2.0) + 0.10 * sin(angle * 19.0);

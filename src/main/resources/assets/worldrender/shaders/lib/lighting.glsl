@@ -80,9 +80,20 @@ vec2 castShadow(sampler2DShadow map, mat4 toShadow, vec3 position, vec3 faceNorm
 	float steepest = 0.004 / (3.5 * texel);
 	slope = clamp(slope, -steepest, steepest);
 
+	// Sixteen places on Vogel's spiral: each a golden angle on from the last, at a radius that keeps them evenly dense.
+	// Every other one is read first, eight spread over the whole disc from its middle to its rim. Nearly every pixel is
+	// wholly in the light or wholly out of it, and those eight agree: the answer is theirs. Only where they differ, at a
+	// shadow's edge, are the other eight read, and the answer is then all sixteen's, as it always was.
 	float lit = 0.0;
-	for (int i = 0; i < 16; i++) {
-		// Vogel's spiral: each place a golden angle on from the last, at a radius that keeps them evenly dense
+	for (int i = 1; i < 16; i += 2) {
+		float angle = float(i) * 2.39996323;
+		float radius = sqrt((float(i) + 0.5) / 16.0) * 2.5 * texel;
+		vec2 offset = vec2(cos(angle), sin(angle)) * radius;
+		lit += texture(map, vec3(place.xy + offset, place.z + dot(slope, offset)));
+	}
+	if (lit <= 0.0 || lit >= 8.0)
+		return vec2(lit / 8.0, edge);
+	for (int i = 0; i < 16; i += 2) {
 		float angle = float(i) * 2.39996323;
 		float radius = sqrt((float(i) + 0.5) / 16.0) * 2.5 * texel;
 		vec2 offset = vec2(cos(angle), sin(angle)) * radius;
@@ -99,7 +110,8 @@ float entityShadow(vec3 position, vec3 faceNormal) {
 	if (max(max(abs(clip.x), abs(clip.y)), abs(clip.z)) >= 0.98)
 		return 1.0;
 	vec3 place = clip.xyz * 0.5 + 0.5;
-	float texel = 1.0 / uShadow.x;
+	// (the entity map has a size of its own)
+	float texel = 1.0 / float(textureSize(uEntityShadows, 0).x);
 	float lit = 0.0;
 	for (int i = 0; i < 4; i++)
 		lit += texture(uEntityShadows, vec3(place.xy + (vec2(i & 1, i >> 1) * 2.0 - 1.0) * texel, place.z - 2.0e-4));
@@ -110,16 +122,69 @@ float entityShadow(vec3 position, vec3 faceNormal) {
 // entity read against its own depth in the map would shade itself in patches.
 bool entityShadowsFall = true;
 
+#ifdef FAR_SHADOWS
+// The far shadow map: everything far terrain holds, as the sun sees it, out to far terrain's whole reach
+// (far/render/FarTerrainRenderer.updateShadow). Its texels are most of a block across: it is for a tree's shadow on the
+// ground beside it and a mountain's across a valley, seen from far off. Only the pass that lights the G-buffer has it.
+layout(binding = 13) uniform sampler2DShadow uShadowFarMap;
+#endif
+// The way the surface being lit points, for the far shadow map; set by surfaceLight.
+vec3 farShadowNormal = vec3(0.0, 1.0, 0.0);
+
+// How much of the sun's light reaches a point by the far shadow map, 0 to 1; or `otherwise` where there is no such map
+// or the point is outside it.
+float farShadow(vec3 position, float otherwise) {
+#ifdef FAR_SHADOWS
+	if (uShadowFar.x < 0.5)
+		return otherwise;
+	// Looked up from most of a texel off the surface. Off along the block's own face: the world is blocks, and a
+	// direction taken from a normal map, or worked out across the edge of something, would scatter the lookups.
+	vec3 size = abs(farShadowNormal);
+	vec3 face = size.y >= size.x && size.y >= size.z ? vec3(0.0, sign(farShadowNormal.y), 0.0)
+		: size.x >= size.z ? vec3(sign(farShadowNormal.x), 0.0, 0.0) : vec3(0.0, 0.0, sign(farShadowNormal.z));
+	vec4 clip = uShadowFarMatrix * vec4(position + face * (0.7 * uShadowFar.z + 0.05), 1.0);
+	float edge = smoothstep(0.9, 1.0, max(max(abs(clip.x), abs(clip.y)), abs(clip.z)));
+	if (edge >= 1.0)
+		return otherwise;
+	vec3 place = clip.xyz * 0.5 + 0.5;
+	// each reading is compared with the face's own depth at the place it is taken, as castShadow does and for its reason
+	mat3 toMap = mat3(uShadowFarMatrix);
+	vec3 across = vec3(toMap[0][0], toMap[1][0], toMap[2][0]), up = vec3(toMap[0][1], toMap[1][1], toMap[2][1]),
+		away = vec3(toMap[0][2], toMap[1][2], toMap[2][2]);
+	vec3 inMap = vec3(dot(face, across) / dot(across, across), dot(face, up) / dot(up, up), dot(face, away) / dot(away, away));
+	vec2 slope = -inMap.xy / min(inMap.z, -1.0e-6);
+	// held to a block and a half of depth over two texels
+	float steepest = 0.75 * length(away) / (2.0 * uShadowFar.y);
+	slope = clamp(slope, -steepest, steepest);
+	// four readings, each already blended over four texels, at the corners of a square turned so that no two share a
+	// row or a column of texels: an edge some two texels soft
+	float lit = 0.0;
+	const vec2 PLACES[4] = vec2[4](vec2(0.9, 0.3), vec2(-0.3, 0.9), vec2(-0.9, -0.3), vec2(0.3, -0.9));
+	for (int i = 0; i < 4; i++) {
+		vec2 offset = PLACES[i] * uShadowFar.y;
+		lit += texture(uShadowFarMap, vec3(place.xy + offset, place.z + dot(slope, offset)));
+	}
+	return mix(lit * 0.25, otherwise, edge);
+#else
+	return otherwise;
+#endif
+}
+
 // How much of the sun's light arrives at a surface point, 0 to 1: past other blocks, past the surface's own relief,
 // and not at all on a face turned from the sun.
 float sunArrives(vec3 position, vec3 faceNormal, vec4 lightData) {
+	// a face turned from the sun, or shaded by its own relief, gets none whatever the maps say: they are not read
+	if (lightData.w <= 0.0)
+		return 0.0;
 	// Where there is no shadow map, the game's sky light stands in for one: full only where the sky is open overhead.
 	float arrives = smoothstep(11.0 / 15.0, 1.0, lightData.y * 255.0 / 240.0);
 	if (uShadow.z > 0.5) {
-		// the sharp map where it reaches, the wide one beyond it, and beyond that the stand-in
+		// the sharp map where it reaches, the wide one beyond it, beyond that the far map, and beyond that the stand-in
 		vec2 shadow = castShadow(uShadowNear, uShadowViewProjection[0], position, faceNormal);
 		if (shadow.y > 0.0) {
 			vec2 wide = castShadow(uShadowWide, uShadowViewProjection[1], position, faceNormal);
+			if (wide.y > 0.0)
+				arrives = farShadow(position, arrives);
 			shadow = vec2(mix(shadow.x, mix(wide.x, arrives, wide.y), shadow.y), 0.0);
 		}
 		arrives = shadow.x;
@@ -158,7 +223,8 @@ vec3 surroundings(vec3 direction, float blur, float skySeen) {
 	// out apart) and the horizon is its horizon
 	if (uSkyMore.y > 0.5) {
 		horizon = skyAtmosphere(normalize(vec3(direction.x, 0.03, direction.z)));
-		overhead = skyAtmosphere(vec3(0.0, 1.0, 0.0));
+		// (the same for every pixel, and so worked out once a frame)
+		overhead = uSkyOverhead.rgb;
 		if (height >= 0.0)
 			return mix(skyAtmosphere(normalize(vec3(direction.x, max(height, 0.02), direction.z))), (horizon + overhead + ground) / 3.0, blur) * skySeen;
 	}
@@ -208,6 +274,8 @@ float lightShadow(float place, vec3 position, vec3 faceNormal, vec3 lightAt, flo
 	vec3 up = way.y != 0.0 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
 	vec3 right = cross(up, -way);
 	float along = dot(from, way);
+	// (a point exactly where the light is has no direction from it)
+	along = max(along, 1.0e-4);
 	vec2 across = vec2(dot(from, right), dot(from, up)) / along;
 	// compared a little nearer the light than it is, and more so farther off, where the pictures are coarser
 	float compared = max(along - 0.04 - 0.025 * along, uLightInfo.y);
@@ -291,6 +359,9 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// light alone would make it is behind something.
 		float agrees = clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
 		float share = nearness * agrees;
+		// a light that gives this place nothing has no shadow worth reading
+		if (share <= 0.0)
+			continue;
 		// Terrain in the way takes the light's direct part, its facing and its highlight, and leaves the part that has
 		// bounced about, which the game's light level still measures.
 		float reaches = uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0;
@@ -348,6 +419,7 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 		vec3 highlight = distribution * shadowing * fresnel / (4.0 * facing * nv);
 		// what is reflected is not scattered; a metal's stand-in colour is already its reflection
 		vec3 scattered = metal ? scatters * 0.9 : scatters * (1.0 - fresnel);
+		farShadowNormal = normal;
 		vec3 arriving = uSunColor.rgb * facing * sunArrives(position, faceNormal, lightData);
 		sun = scattered * arriving;
 		shine = highlight * PI * arriving;
@@ -377,9 +449,14 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	// and strongly edge-on
 	if (reflectSurroundings) {
 		float edgeOn = pow(1.0 - max(dot(normal, toCamera), 0.0), 5.0);
-		vec3 mirrored = (f0 + (1.0 - f0) * edgeOn) * mirror;
-		float skySeen = smoothstep(0.3, 1.0, levels.y / 240.0);
-		shine += mix(surroundings(reflect(-toCamera, normal), material.x, skySeen), reflectedScene.rgb, reflectedScene.a) * mirrored * material.z;
+		vec3 mirrored = (f0 + (1.0 - f0) * edgeOn) * mirror * material.z;
+		// Most surfaces mirror nothing at all (a texture with no specular map has no smoothness), and working out what
+		// the surroundings would have shown them, the sky's colour in three directions, was about half the arithmetic of
+		// a lit pixel, multiplied by nought. Below this much it could not change the picture by a step of the screen.
+		if (max(mirrored.r, max(mirrored.g, mirrored.b)) > 0.0005) {
+			float skySeen = smoothstep(0.3, 1.0, levels.y / 240.0);
+			shine += mix(surroundings(reflect(-toCamera, normal), material.x, skySeen), reflectedScene.rgb, reflectedScene.a) * mirrored;
+		}
 	}
 
 	vec3 glow = albedo * lightData.z * 3.0;

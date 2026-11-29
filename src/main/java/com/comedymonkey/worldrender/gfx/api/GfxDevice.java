@@ -74,6 +74,23 @@ public interface GfxDevice extends AutoCloseable {
 	 */
 	StateScope preserveState();
 
+	/**
+	 * Says that the next draw may read, from a texture it is also drawing into, the very pixel it is about to write
+	 * (and may read a depth texture it tests against but does not write). Without this the graphics API leaves such a
+	 * reading undefined; with it, one reading of one's own pixel is well defined, and a copy made only to be read can be
+	 * done without.
+	 */
+	default void readOwnPixels() {}
+
+	/**
+	 * The same, for a pass that binds textures only to the first {@code unitCount} texture units (0 for a pass that binds
+	 * none): only those units' bindings are saved and put back, which is most of what saving costs. A call inside the
+	 * scope that binds to a higher unit leaves that unit changed.
+	 */
+	default StateScope preserveState(int unitCount) {
+		return preserveState();
+	}
+
 	/** A run of calls sharing one save and restore of graphics state; see {@link #preserveState}. */
 	interface StateScope extends AutoCloseable {
 		@Override

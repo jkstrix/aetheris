@@ -55,6 +55,14 @@ public final class TerrainStreamer implements AutoCloseable {
 		 */
 		Snapshot snapshot(long section);
 
+		/**
+		 * The copies asked for from here to {@link #endBatch} are taken one after another on the same thread, with nothing
+		 * of the world changing between them: whatever a source has to gather to make one may be kept for the next.
+		 */
+		default void beginBatch() {}
+
+		default void endBatch() {}
+
 		record Snapshot(State state, Supplier<SectionMesh> job) {
 			public static final Snapshot WAITING = new Snapshot(State.WAITING, null), EMPTY = new Snapshot(State.EMPTY, null);
 		}
@@ -82,7 +90,8 @@ public final class TerrainStreamer implements AutoCloseable {
 		}
 	}
 
-	private record Finished(long section, int version, SectionMesh mesh) {}
+	/** @param ticket the number given to the copy of the section's blocks this mesh was built from ({@link #scheduled}) */
+	private record Finished(long section, int ticket, SectionMesh mesh) {}
 
 	/** Meshes that may be on their way to or waiting for upload at once, per worker. */
 	private static final int IN_FLIGHT_PER_WORKER = 3;
@@ -95,6 +104,10 @@ public final class TerrainStreamer implements AutoCloseable {
 	private static final int RESORTS_PER_FRAME = 16;
 	/** The camera must move this far, in blocks, before a section's translucent quads are sorted again (as in the game). */
 	private static final double RESORT_DISTANCE = 1.0;
+	private final long[] resortDue = new long[RESORTS_PER_FRAME], resortDueDistance = new long[RESORTS_PER_FRAME];
+	/** Where the camera was when the blended sections were last looked over, and whether that left nothing waiting. */
+	private double resortScanX, resortScanY, resortScanZ;
+	private boolean resortsSettled;
 
 	private final Source source;
 	private final GeometryArena arena;
@@ -111,7 +124,14 @@ public final class TerrainStreamer implements AutoCloseable {
 	/** Sections that exist, with a number that goes up each time one changes. */
 	private final Long2IntOpenHashMap versions = new Long2IntOpenHashMap();
 	/** Sections whose mesh is out of date and not being rebuilt yet. */
-	private final LongOpenHashSet dirty = new LongOpenHashSet();
+	private final DirtyQueue dirty = new DirtyQueue();
+	/**
+	 * The number of the latest copy taken of each section's blocks for meshing; only that copy's mesh is stored. The
+	 * numbers never repeat, so a mesh begun for a section that has since been removed and announced again, or begun in
+	 * a world since left, matches nothing.
+	 */
+	private final Long2IntOpenHashMap scheduled = new Long2IntOpenHashMap();
+	private int tickets;
 	/**
 	 * Sections found to be waiting for a neighbouring chunk. They are kept out of {@link #dirty} so they can't crowd
 	 * ready sections out of each frame's candidates, and go back into it when a new section is announced, since only a
@@ -154,6 +174,7 @@ public final class TerrainStreamer implements AutoCloseable {
 			return thread;
 		});
 		versions.defaultReturnValue(-1);
+		scheduled.defaultReturnValue(0);
 	}
 
 	/** A section exists, or has changed: its mesh must be (re)built. */
@@ -161,9 +182,18 @@ public final class TerrainStreamer implements AutoCloseable {
 		// an unknown section reads as -1, so its first version is 0
 		int version = versions.get(section) + 1;
 		versions.put(section, version);
+		// A new section may be the neighbour some waiting section was waiting for: but only one beside it. (All of them
+		// used to be sent round again at every arrival; the sections at the edge of the loaded world wait for good, in
+		// their thousands, and each arrival had them copied and turned away once more.)
 		if (version == 0 && !blocked.isEmpty()) {
-			dirty.addAll(blocked);
-			blocked.clear();
+			int x = SectionKey.x(section), z = SectionKey.z(section);
+			for (LongIterator waiting = blocked.iterator(); waiting.hasNext();) {
+				long other = waiting.nextLong();
+				if (Math.abs(SectionKey.x(other) - x) <= 1 && Math.abs(SectionKey.z(other) - z) <= 1) {
+					waiting.remove();
+					dirty.add(other);
+				}
+			}
 		}
 		blocked.remove(section);
 		dirty.add(section);
@@ -178,6 +208,7 @@ public final class TerrainStreamer implements AutoCloseable {
 	/** A section is gone: its mesh is released. */
 	public void remove(long section) {
 		versions.remove(section);
+		scheduled.remove(section);
 		dirty.remove(section);
 		blocked.remove(section);
 		release(section);
@@ -192,6 +223,7 @@ public final class TerrainStreamer implements AutoCloseable {
 	/** The world is gone: forget every section and release every mesh. */
 	public void clear() {
 		versions.clear();
+		scheduled.clear();
 		dirty.clear();
 		blocked.clear();
 		for (long section : stored.keySet().toLongArray())
@@ -307,8 +339,10 @@ public final class TerrainStreamer implements AutoCloseable {
 			awaitingUpload.addLast(next);
 		while (!awaitingUpload.isEmpty()) {
 			Finished result = awaitingUpload.peekFirst();
-			// the section went away while its mesh was being built
-			if (!versions.containsKey(result.section)) {
+			// the section went away while its mesh was being built (perhaps with its whole world); or it was copied again
+			// after this mesh's copy was taken, and that later mesh is on its way or already here. Two jobs for one section
+			// can finish in either order, and the older must never land on top of the newer.
+			if (!versions.containsKey(result.section) || result.ticket != scheduled.get(result.section)) {
 				awaitingUpload.pollFirst();
 				inFlight.decrementAndGet();
 				continue;
@@ -324,7 +358,9 @@ public final class TerrainStreamer implements AutoCloseable {
 	private boolean store(Finished result) {
 		SectionMesh mesh = result.mesh;
 		long bytes = (long) (mesh.opaqueVertices() + mesh.translucentVertices()) * TerrainVertex.BYTES;
-		if (bytes > uploads.capacity()) {
+		// (half the ring: an upload that does not fit before the ring's end costs the skipped tail as well as itself, and
+		// one larger than half could be refused for ever, with every mesh behind it)
+		if (bytes > uploads.capacity() / 2) {
 			if (!oversizeLogged) {
 				oversizeLogged = true;
 				LOGGER.warn("A section's mesh is {} MB, more than can be uploaded at once; it is left out. Logged once.", bytes >> 20);
@@ -421,17 +457,25 @@ public final class TerrainStreamer implements AutoCloseable {
 	 * was last sorted. Bounded per frame; the rest follow in later frames.
 	 */
 	private void resortTranslucent() {
-		long[] due = new long[RESORTS_PER_FRAME];
-		long[] dueDistance = new long[RESORTS_PER_FRAME];
+		// with the camera where it was when everything due was last dealt with, nothing can have become due
+		if (resortsSettled && cameraBlockX == resortScanX && cameraBlockY == resortScanY && cameraBlockZ == resortScanZ)
+			return;
+		long[] due = resortDue, dueDistance = resortDueDistance;
 		int found = 0;
 		for (var entry : blended.long2ObjectEntrySet()) {
 			Stored mesh = entry.getValue();
 			if (mesh.translucentVertices <= 4)
 				continue;
 			double dx = cameraBlockX - mesh.sortedX, dy = cameraBlockY - mesh.sortedY, dz = cameraBlockZ - mesh.sortedZ;
-			if (dx * dx + dy * dy + dz * dz < RESORT_DISTANCE * RESORT_DISTANCE)
+			double moved = dx * dx + dy * dy + dz * dz;
+			if (moved < RESORT_DISTANCE * RESORT_DISTANCE)
 				continue;
 			long distance = distanceSquared(entry.getLongKey());
+			// the farther off a section is, the farther the camera must travel before the order of its quads can change:
+			// a sixteenth of the distance to it (which is counted here in sections of sixteen blocks), and never less than
+			// the block that serves near by
+			if (moved < distance)
+				continue;
 			if (found == due.length && distance >= dueDistance[found - 1])
 				continue;
 			int at = found < due.length ? found++ : found - 1;
@@ -443,11 +487,18 @@ public final class TerrainStreamer implements AutoCloseable {
 			due[at] = entry.getLongKey();
 			dueDistance[at] = distance;
 		}
+		resortScanX = cameraBlockX;
+		resortScanY = cameraBlockY;
+		resortScanZ = cameraBlockZ;
+		// settled only when this frame can deal with all that was found; a full list may have left others out
+		resortsSettled = found < due.length;
 		for (int i = 0; i < found; i++) {
 			Stored mesh = stored.get(due[i]);
 			ByteBuffer sorted = sortedFarthestFirst(due[i], mesh.translucentQuads, mesh.translucentCentres);
-			if (!uploads.upload(sorted, mesh.translucentQuads.capacity(), blendedArena.buffer(mesh.translucent), mesh.translucent.offset()))
+			if (!uploads.upload(sorted, mesh.translucentQuads.capacity(), blendedArena.buffer(mesh.translucent), mesh.translucent.offset())) {
+				resortsSettled = false;
 				return;
+			}
 			mesh.sortedX = cameraBlockX;
 			mesh.sortedY = cameraBlockY;
 			mesh.sortedZ = cameraBlockZ;
@@ -481,8 +532,17 @@ public final class TerrainStreamer implements AutoCloseable {
 		int room = workerCount * IN_FLIGHT_PER_WORKER - inFlight.get();
 		if (room <= 0 || dirty.isEmpty())
 			return;
-		long[] nearest = nearestDirty(Math.min(CANDIDATES, Math.max(room, 8)));
+		long[] nearest = dirty.nearest(Math.min(CANDIDATES, Math.max(room, 8)), cameraX, cameraY, cameraZ);
 		long deadline = System.nanoTime() + SNAPSHOT_BUDGET_NANOS;
+		source.beginBatch();
+		try {
+			scheduleEach(nearest, room, deadline);
+		} finally {
+			source.endBatch();
+		}
+	}
+
+	private void scheduleEach(long[] nearest, int room, long deadline) {
 		for (long section : nearest) {
 			if (room <= 0 || System.nanoTime() > deadline)
 				break;
@@ -496,7 +556,8 @@ public final class TerrainStreamer implements AutoCloseable {
 				release(section);
 				continue;
 			}
-			int version = versions.get(section);
+			int ticket = ++tickets;
+			scheduled.put(section, ticket);
 			Supplier<SectionMesh> job = snapshot.job();
 			inFlight.incrementAndGet();
 			room--;
@@ -508,33 +569,9 @@ public final class TerrainStreamer implements AutoCloseable {
 					LOGGER.error("Meshing a section failed; it is left empty", e);
 					mesh = new SectionMesh(null, null, 0);
 				}
-				finished.add(new Finished(section, version, mesh));
+				finished.add(new Finished(section, ticket, mesh));
 			});
 		}
-	}
-
-	/** The {@code count} dirty sections nearest the camera, nearest first. */
-	private long[] nearestDirty(int count) {
-		long[] best = new long[Math.min(count, dirty.size())];
-		long[] bestDistance = new long[best.length];
-		int filled = 0;
-		LongIterator all = dirty.iterator();
-		while (all.hasNext()) {
-			long section = all.nextLong();
-			long distance = distanceSquared(section);
-			if (filled == best.length && distance >= bestDistance[filled - 1])
-				continue;
-			// insert in order, dropping the farthest when full
-			int at = filled < best.length ? filled++ : filled - 1;
-			while (at > 0 && bestDistance[at - 1] > distance) {
-				best[at] = best[at - 1];
-				bestDistance[at] = bestDistance[at - 1];
-				at--;
-			}
-			best[at] = section;
-			bestDistance[at] = distance;
-		}
-		return best;
 	}
 
 	/** Figures for the overlay and for tests. */

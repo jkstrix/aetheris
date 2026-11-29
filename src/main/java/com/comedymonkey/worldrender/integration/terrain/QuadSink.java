@@ -36,6 +36,10 @@ final class QuadSink implements VertexConsumer {
 	private int red, green, blue, alpha, blockLight, skyLight;
 
 	private final Vector3f position = new Vector3f(), normal = new Vector3f();
+	/** A fluid quad's corners so far (see finishPending). */
+	private final float[][] held = new float[4][5];
+	private final int[][] heldWhole = new int[4][7];
+	private int heldCount;
 
 	QuadSink(QuadWriter out) {
 		this.out = out;
@@ -44,6 +48,8 @@ final class QuadSink implements VertexConsumer {
 	/** Sets the flags for the vertices that follow, finishing any vertex in progress first. */
 	void flags(int flags) {
 		finishPending();
+		// (a part-quad left by a broken renderer goes no further)
+		heldCount = 0;
 		this.flags = flags;
 	}
 
@@ -61,8 +67,51 @@ final class QuadSink implements VertexConsumer {
 		if (!pending)
 			return;
 		pending = false;
-		// the chained path carries no separate ambient occlusion: fluids have none
-		out.vertex(x, y, z, shore == null ? 0 : shore.at(x, y, z), u, v, red, green, blue, alpha, blockLight, skyLight, 1.0f, flags, nx, ny, nz);
+		int material = shore == null ? 0 : shore.at(x, y, z);
+		if ((flags & TerrainVertex.FLAG_FLUID) == 0) {
+			// the chained path carries no separate ambient occlusion
+			out.vertex(x, y, z, material, u, v, red, green, blue, alpha, blockLight, skyLight, 1.0f, flags, nx, ny, nz);
+			return;
+		}
+		// A fluid's vertices are held until its quad is whole, because the game gives every one of them the normal
+		// (0, 1, 0), whichever way the face points, and puts the face's shade into its colour instead; the engine meshes
+		// with that shade left out, so a fluid's sides arrived here with no direction at all and were lit as level ground.
+		// The face's real direction is worked out from its corners.
+		float[] corner = held[heldCount];
+		corner[0] = x;
+		corner[1] = y;
+		corner[2] = z;
+		corner[3] = u;
+		corner[4] = v;
+		int[] whole = heldWhole[heldCount];
+		whole[0] = material;
+		whole[1] = red;
+		whole[2] = green;
+		whole[3] = blue;
+		whole[4] = alpha;
+		whole[5] = blockLight;
+		whole[6] = skyLight;
+		if (++heldCount < 4)
+			return;
+		heldCount = 0;
+		float ax = held[1][0] - held[0][0], ay = held[1][1] - held[0][1], az = held[1][2] - held[0][2];
+		float bx = held[3][0] - held[0][0], by = held[3][1] - held[0][1], bz = held[3][2] - held[0][2];
+		float faceX = ay * bz - az * by, faceY = az * bx - ax * bz, faceZ = ax * by - ay * bx;
+		float length = (float) Math.sqrt(faceX * faceX + faceY * faceY + faceZ * faceZ);
+		// A face that is level or nearly so keeps pointing up, as it always has: the top of still water is drawn from
+		// both sides, and the shaders know the surface by its pointing up and turn it to face the viewer themselves.
+		if (length < 1.0e-6f || Math.abs(faceY) > 0.9f * length) {
+			faceX = 0;
+			faceY = 1;
+			faceZ = 0;
+		} else {
+			faceX /= length;
+			faceY /= length;
+			faceZ /= length;
+		}
+		for (int i = 0; i < 4; i++)
+			out.vertex(held[i][0], held[i][1], held[i][2], heldWhole[i][0], held[i][3], held[i][4], heldWhole[i][1], heldWhole[i][2], heldWhole[i][3],
+				heldWhole[i][4], heldWhole[i][5], heldWhole[i][6], 1.0f, flags, faceX, faceY, faceZ);
 	}
 
 	@Override

@@ -46,10 +46,22 @@ public final class Engine implements AutoCloseable {
 		com.comedymonkey.worldrender.shader.GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
 		this.budget = budget;
-		this.terrain = new TerrainStreamer(device, terrainSource);
-		this.terrainRenderer = new TerrainRenderer(device, terrain, shaders);
 		this.tracingDevice = java.util.List.copyOf(tracingDevice);
-		this.levelTimer = device.createTimer("level (game)");
+		// Whatever is made here before a later step fails (a shader the driver rejects, say) is closed again: the caller
+		// closes only the device, and without this every failed start left the streamer's threads and buffers behind.
+		TerrainStreamer streamer = new TerrainStreamer(device, terrainSource);
+		TerrainRenderer renderer = null;
+		try {
+			renderer = new TerrainRenderer(device, streamer, shaders);
+			this.levelTimer = device.createTimer("level (game)");
+		} catch (RuntimeException | Error e) {
+			if (renderer != null)
+				renderer.close();
+			streamer.close();
+			throw e;
+		}
+		this.terrain = streamer;
+		this.terrainRenderer = renderer;
 	}
 
 	/** A frame starts. */
