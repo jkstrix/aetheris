@@ -99,7 +99,8 @@ void main() {
 	}
 	vec3 fromBlocks = toLinear(lightmapColor(uLightmap, vec2(levels.x, 0.0)).rgb);
 	vec3 gameLight = toLinear(lightmapColor(uLightmap, levels).rgb);
-	vec3 fromSky = max(gameLight - fromBlocks, 0.0);
+	// (the sky's share is worked out without the block light, as lib/lighting.glsl's surfaceLight does and for its reason)
+	vec3 fromSky = max(toLinear(lightmapColor(uLightmap, vec2(0.0, levels.y)).rgb) - toLinear(lightmapColor(uLightmap, vec2(0.0)).rgb), 0.0);
 	// A light carried in the hand lights the hand, and the thing itself glows: the game draws both in the light of the
 	// place the player stands, so in the dark a torch in the hand was as dark as the hand. With a light carried
 	// (uPyramid.w says how strong, above the 1 that says this is the hand) the hand is lit by block light of that level.

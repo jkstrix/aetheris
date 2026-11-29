@@ -182,7 +182,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	private final GfxDevice device;
 	private final TerrainStreamer terrain;
-	private final GpuProgram forwardProgram, gbufferProgram, resolveProgram, cullProgram, pyramidProgram, shadowProgram, foreignCopyProgram,
+	private final GpuProgram forwardProgram, gbufferProgram, resolveProgram, cullProgram, pyramidProgram, traceDepthProgram, shadowProgram, foreignCopyProgram,
 		foreignLightProgram, copyProgram, skyProgram, cloudsProgram, volumetricProgram, blitProgram;
 	// the light in the air, drawn at half the frame's size
 	private GpuTexture shafts;
@@ -460,6 +460,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.blitProgram = program(shaders, "util/blit", "lib/fullscreen.vert", "util/blit.frag");
 		this.cullProgram = device.createProgram(ProgramDesc.compute("cull/sections",
 			GlslPreprocessor.process("cull/sections.comp", shaders, Map.of()).source()));
+		this.traceDepthProgram = device.createProgram(ProgramDesc.compute("trace/depth",
+			GlslPreprocessor.process("trace/depth.comp", shaders, Map.of()).source()));
 		this.pyramidProgram = device.createProgram(ProgramDesc.compute("cull/pyramid",
 			GlslPreprocessor.process("cull/pyramid.comp", shaders, Map.of()).source()));
 		this.shadowProgram = device.createProgram(ProgramDesc.graphics("terrain/shadow",
@@ -1264,6 +1266,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		} else {
 			drawFar(view);
 		}
+		// (the frame's numbers are written first: the tracer takes the view's matrix and the camera's place from them, and
+		// what stands in them before this is whatever pass came last, a shadow map's or a light's among them)
+		writeUniforms(view, 0);
 		traceSun();
 		writeUniforms(view, 0);
 
@@ -1471,10 +1476,12 @@ public final class TerrainRenderer implements AutoCloseable {
 				tracerScratch.clear().limit(bytes);
 				sunTracer.sectionStored(section, tracerScratch, vertices);
 			}
-			GpuFramebuffer target = sunTracer.depthTarget(gbufferWidth, gbufferHeight);
-			if (target == null)
+			GpuTexture image = sunTracer.depthImage(gbufferWidth, gbufferHeight);
+			if (image == null)
 				return;
-			device.drawFullscreen(copyProgram, target, List.of(new TextureBinding(0, depthCopy, layerSampler)), uniforms);
+			// (stored by a compute shader, not drawn: shaders/trace/depth.comp says why)
+			device.dispatchCompute(traceDepthProgram, List.of(), List.of(new TextureBinding(0, depthCopy, layerSampler)), List.of(new ImageBinding(0, image, 0)),
+				uniforms, (gbufferWidth + 7) / 8, (gbufferHeight + 7) / 8, 1);
 			for (int i = 0; i < 16; i++)
 				tracerMatrix[i] = uniformBytes.getFloat(64 + i * 4);
 			tracedLight = sunTracer.trace(tracerMatrix, uniformBytes.getInt(176), uniformBytes.getInt(180), uniformBytes.getInt(184), uniformBytes.getFloat(192),
@@ -2177,6 +2184,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		foreignLightProgram.close();
 		cullProgram.close();
 		pyramidProgram.close();
+		traceDepthProgram.close();
 		forwardProgram.close();
 		gbufferProgram.close();
 		resolveProgram.close();

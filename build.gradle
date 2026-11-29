@@ -48,6 +48,14 @@ neoForge {
             if (project.hasProperty('devTraceSpike')) systemProperty 'aetheris.devTraceSpike', 'true'
             // -PdevTraced switches traced shadows on for the run, whatever the setting says
             if (project.hasProperty('devTraced')) systemProperty 'aetheris.devTraced', 'true'
+            // -PdevTorches sets four torches on the ground round the player before the pictures
+            if (project.hasProperty('devTorches')) systemProperty 'aetheris.devTorches', 'true'
+            // -PdevTracedShow draws what the traced shadows' rays did in place of the lit picture
+            if (project.hasProperty('devTracedShow')) systemProperty 'aetheris.devTracedShow', 'true'
+            if (project.hasProperty('devTracedSync')) systemProperty 'aetheris.devTracedSync', 'true'
+            if (project.hasProperty('devTracedNoCutout')) systemProperty 'aetheris.devTracedNoCutout', 'true'
+            if (project.hasProperty('devTracedHeights')) systemProperty 'aetheris.devTracedHeights', 'true'
+            if (project.hasProperty('devDump')) { def at = project.property('devDump').toString().split(','); systemProperty 'aetheris.devDumpX', at[0]; systemProperty 'aetheris.devDumpY', at[1]; systemProperty 'aetheris.devDumpZ', at[2] }
             // -PdevDive=4 (with -PdevWater) stands the player that many blocks under the water
             if (project.hasProperty('devDive')) systemProperty 'aetheris.devDive', project.property('devDive').toString()
             // -PdevSize=3840x2160 opens the window at that size, for measuring at the size the game is played at

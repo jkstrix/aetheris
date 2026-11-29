@@ -1,0 +1,53 @@
+#version 460 core
+// For the sun tracer (terrain.SunTracer): where each pixel's ray towards the light is to start, worked out from the
+// frame's depth and stored in the image the tracer reads. xyz: the place, relative to the camera; w: 1 for a pixel that
+// is to send a ray, 0 for sky.
+//
+// The place is worked out here, by OpenGL, and not by the tracer from a depth. The image's memory is shared with
+// another graphics API, and the two do not agree on which pixel of the picture a given piece of that memory is: within
+// the image they lay the same memory out in tiles of 128 pixels by 8 in different orders. Whatever one stores at a
+// pixel the other does read back at "a pixel", and what it stores there the first reads back at the pixel it began
+// with, so a value survives the round trip; but the other API's idea of which pixel it is looking at is wrong, and a
+// place it worked out from "its" pixel and the depth was a place in the wrong part of the screen. Rays started from
+// wrong places in bands, and level ground had dark lines along it (the owner: "stripey lines", three times).
+// So nothing the tracer does may depend on which pixel it thinks it is at: it is given the ray's start, and gives
+// back an answer in the same pixel of the same image.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "lib/terrain_frame.glsl"
+
+layout(binding = 0) uniform sampler2D uSource;
+layout(rgba32f, binding = 0) uniform writeonly image2D uTarget;
+
+vec3 placeOf(ivec2 texel, ivec2 size, float deep) {
+	vec4 clip = uInverseViewProjection * vec4(vec3((vec2(texel) + 0.5) / vec2(size), deep) * 2.0 - 1.0, 1.0);
+	return clip.xyz / clip.w;
+}
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = imageSize(uTarget);
+	if (texel.x >= size.x || texel.y >= size.y)
+		return;
+	float deep = texelFetch(uSource, texel, 0).r;
+	if (deep >= 1.0) {
+		imageStore(uTarget, texel, vec4(0.0));
+		return;
+	}
+	vec3 place = placeOf(texel, size, deep);
+	// which way the surface faces, from the neighbour each way whose depth is nearer this pixel's own (that one is on
+	// the same surface, if either is). Rough: used only to lift the ray's start off the surface.
+	ivec2 right = min(texel + ivec2(1, 0), size - 1), left = max(texel - ivec2(1, 0), ivec2(0));
+	ivec2 above = min(texel + ivec2(0, 1), size - 1), below = max(texel - ivec2(0, 1), ivec2(0));
+	float deepRight = texelFetch(uSource, right, 0).r, deepLeft = texelFetch(uSource, left, 0).r;
+	float deepAbove = texelFetch(uSource, above, 0).r, deepBelow = texelFetch(uSource, below, 0).r;
+	vec3 across = abs(deepRight - deep) < abs(deepLeft - deep) ? placeOf(right, size, deepRight) - place : place - placeOf(left, size, deepLeft);
+	vec3 up = abs(deepAbove - deep) < abs(deepBelow - deep) ? placeOf(above, size, deepAbove) - place : place - placeOf(below, size, deepBelow);
+	vec3 facing = normalize(cross(across, up));
+	if (dot(facing, place) > 0.0)
+		facing = -facing;
+	float away = length(place);
+	// a little off the surface, and a little back towards the eye, the more the farther off
+	imageStore(uTarget, texel, vec4(place + facing * 0.01 - place / max(away, 1.0e-4) * (0.004 + away * 0.0015), 1.0));
+}

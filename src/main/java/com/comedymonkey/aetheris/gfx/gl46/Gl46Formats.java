@@ -22,6 +22,7 @@ final class Gl46Formats {
 			case RGB10_A2 -> GL11.GL_RGB10_A2;
 			case R11G11B10F -> GL30.GL_R11F_G11F_B10F;
 			case RGBA16F -> GL30.GL_RGBA16F;
+			case RGBA32F -> GL30.GL_RGBA32F;
 			case R32F -> GL30.GL_R32F;
 			case R8UI -> GL30.GL_R8UI;
 			case DEPTH24 -> GL14.GL_DEPTH_COMPONENT24;

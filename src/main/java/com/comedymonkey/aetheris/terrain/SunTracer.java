@@ -2,7 +2,6 @@ package com.comedymonkey.aetheris.terrain;
 
 import java.nio.ByteBuffer;
 
-import com.comedymonkey.aetheris.gfx.api.GpuFramebuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 
 /**
@@ -27,13 +26,14 @@ public interface SunTracer extends AutoCloseable {
 	void sectionReleased(long section);
 
 	/**
-	 * Where the frame's depth is to be drawn for the tracer to read, one number a pixel as the G-buffer keeps it; made
-	 * again when the size changes. Null if the tracer cannot work at this size.
+	 * The image the frame's depth is to be stored in for the tracer to read, one number a pixel as the G-buffer keeps
+	 * it; made again when the size changes. Null if the tracer cannot work at this size. It is to be written by a
+	 * compute shader's image store and not drawn into as a render target: see shaders/trace/depth.comp for why.
 	 */
-	GpuFramebuffer depthTarget(int width, int height);
+	GpuTexture depthImage(int width, int height);
 
 	/**
-	 * Sends this frame's rays. To be called after the depth has been drawn into {@link #depthTarget}.
+	 * Sends this frame's rays. To be called after the depth has been stored in {@link #depthImage}.
 	 *
 	 * @param inverseViewProjection from clip space to camera-relative world position, sixteen numbers, column by column
 	 * @param cameraBlockX          the block the camera is in

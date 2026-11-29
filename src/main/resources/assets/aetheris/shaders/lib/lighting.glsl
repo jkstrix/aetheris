@@ -442,7 +442,12 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	// light from all round: the game's light levels, the sky's share scaled by the fill
 	vec2 levels = lightData.xy * 255.0;
 	vec3 fromBlocks = toLinear(lightmapColor(uLightmap, vec2(levels.x, 0.0)).rgb);
-	vec3 fromSky = max(toLinear(lightmapColor(uLightmap, levels).rgb) - fromBlocks, 0.0);
+	// The sky's share of the game's light: what the lightmap gives at this sky level with no block light, less what it
+	// gives with neither. (It was "the whole, less the block light's share". But the game's whole is capped: beside a
+	// torch in daylight the whole hardly rises while the block light's share does, so the sky's share came out smaller,
+	// and setting a torch down made the ground round it darker by day. The owner: "when I put torches down it seems to
+	// get darker".) Where there is no block light the two sums are the same.
+	vec3 fromSky = max(toLinear(lightmapColor(uLightmap, vec2(0.0, levels.y)).rgb) - toLinear(lightmapColor(uLightmap, vec2(0.0)).rgb), 0.0);
 	vec3 carried;
 	directBlockLight(fromBlocks, levels.x / 16.0, position, normal, faceNormal, toCamera, roughness, f0, shine, carried);
 	fromBlocks += carried;

@@ -7,6 +7,7 @@ public enum TextureFormat {
 	RGB10_A2(4, Kind.COLOR),
 	R11G11B10F(4, Kind.COLOR),
 	RGBA16F(8, Kind.COLOR),
+	RGBA32F(16, Kind.COLOR),
 	R32F(4, Kind.COLOR),
 	R8UI(1, Kind.COLOR),
 	DEPTH24(4, Kind.DEPTH),

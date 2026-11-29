@@ -224,6 +224,16 @@ final class DevScreenshots {
 				lights(server.overworld());
 			if (CREATE)
 				windmill(server.overworld());
+			// -Daetheris.devTorches=true sets four torches on the ground round the player, for seeing what a torch set down does
+			if (Boolean.getBoolean("aetheris.devTorches"))
+				for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+					ServerLevel level = player.serverLevel();
+					for (int[] offset : new int[][] {{2, 0}, {-2, 0}, {0, 2}, {0, -2}}) {
+						BlockPos at = level.getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+							player.blockPosition().offset(offset[0], 0, offset[1]));
+						level.setBlockAndUpdate(at, Blocks.TORCH.defaultBlockState());
+					}
+				}
 			if (WATER)
 				for (ServerPlayer player : server.getPlayerList().getPlayers())
 					water(server.overworld(), player);
