@@ -240,7 +240,7 @@ brief before it was built.
 
 ## Tests
 
-881 tests, 14 skipped, none failing, before the merge with main (counted from the test reports). New:
+892 tests, 14 skipped, none failing, after the merge with main at b08e80c (881 before it; counted from the test reports). New:
 `integration.SignTextTest` (7: the game's draw counts; the layout equal to the game's font quad for quad in all three
 ways; the outline's order; obfuscated and foreign render types left to the game; a face laid out once in a hundred
 frames and again only on change, both outline layouts kept, faces let go when unseen, a refused face not tried again;
