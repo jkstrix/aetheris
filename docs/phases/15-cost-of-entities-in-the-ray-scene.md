@@ -164,7 +164,7 @@ the two live ones drawn, as they are near.
 
 ## Tests
 
-`./gradlew test`: 788 tests, 0 failures, 11 skipped (the measurements, on request only), after the merge of main.
+`./gradlew test`: 816 tests, 0 failures, 13 skipped (measurements, on request only), after the merge of main at c336c18.
 (One run had `FarStoreTest.manyThreadsHandingInAndAskingAtOnceAgreeOnTheLatestTile` fail, a test of threads in the far
 store, untouched here; it passed alone three times and in the next whole run.)
 
