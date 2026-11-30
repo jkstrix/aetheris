@@ -185,6 +185,53 @@ class ShapeCaptureTest {
 		}
 	}
 
+	/**
+	 * With nothing of Flywheel's that can be drawn (E14), a frame does nothing at all: no frame begun, no result, no copy,
+	 * no fence; only when the tracer still has parts is one empty frame written down, to take them away.
+	 */
+	@Test
+	void anIdleFrameDoesNothingUnlessTheTracerHasPartsToLose() {
+		int[] fences = new int[1], copies = new int[1];
+		GfxDevice counting = (GfxDevice) Proxy.newProxyInstance(GfxDevice.class.getClassLoader(), new Class<?>[] {GfxDevice.class}, (proxy, method, arguments) -> {
+			if (method.getName().equals("createFence"))
+				fences[0]++;
+			if (method.getName().equals("copyBuffer"))
+				copies[0]++;
+			try {
+				return method.invoke(device, arguments);
+			} catch (InvocationTargetException e) {
+				throw e.getCause();
+			}
+		});
+		try (ShapeCapture counted = new ShapeCapture(counting, 7)) {
+			for (int frame = 0; frame < 3; frame++) {
+				counted.idle(0, 0, 0);
+				assertFalse(counted.poll(tracer), "no result");
+			}
+			assertTrue(counted.describe().contains("0 of 0 results"), counted.describe());
+			assertEquals(0, tracer.given, "the tracer is told nothing");
+			// parts given, then nothing to draw: told once, and nothing after
+			counted.beginFrame(0, 0, 0);
+			counted.reserve(4, 1, null);
+			counted.endFrame();
+			// (on its way back: the idle frame waits for it)
+			counted.idle(0, 0, 0);
+			assertTrue(counted.poll(tracer));
+			assertEquals(1, tracer.quads);
+			counted.idle(0, 0, 0);
+			assertTrue(counted.poll(tracer), "the empty result");
+			assertEquals(0, tracer.quads);
+			assertEquals(2, tracer.given, "told once that there are none");
+			for (int frame = 0; frame < 3; frame++) {
+				counted.idle(0, 0, 0);
+				assertFalse(counted.poll(tracer), "and then nothing at all");
+			}
+			assertEquals(1, fences[0], "the one frame with something written down had a fence; no other");
+			assertEquals(1, copies[0]);
+			assertEquals(2, tracer.given);
+		}
+	}
+
 	/** A tracer that keeps only what it is told of parts. */
 	private static final class PartsTracer implements SunTracer {
 		ByteBuffer corners;
