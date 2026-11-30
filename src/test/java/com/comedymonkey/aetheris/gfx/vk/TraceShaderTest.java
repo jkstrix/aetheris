@@ -74,9 +74,14 @@ class TraceShaderTest {
 		return field.getInt(null);
 	}
 
-	/** The tracer's shader as TracedSun compiles it, with the mirror's debug picture on or off. */
+	/** The tracer's shader as TracedSun compiles it, with the mirror's debug picture on or off: the whole of the frame's rays in one. */
 	private static Spirv tracer(boolean debugMirror) {
-		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shader.replace("%DEBUG_MIRROR%", Boolean.toString(debugMirror)));
+		return tracer(debugMirror, 0);
+	}
+
+	/** The tracer's shader as TracedSun compiles it for one part of the frame's rays (TracedSun.PART_*). */
+	private static Spirv tracer(boolean debugMirror, int part) {
+		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shader.replace("%DEBUG_MIRROR%", Boolean.toString(debugMirror)).replace("%PART%", Integer.toString(part)));
 		try {
 			return new Spirv(spirv);
 		} finally {
@@ -101,6 +106,40 @@ class TraceShaderTest {
 	void theTracersShaderCompilesForVulkanWithTheMirrorsDebugPictureOnAndOff() {
 		assertFalse(tracer(false).bindings.isEmpty());
 		assertFalse(tracer(true).bindings.isEmpty());
+	}
+
+	@Test
+	void eachPartOfTheFramesRaysCompilesBindsOnlyWhatTheSetHasAndIsSentInTheOrderItsReadsWant() throws ReflectiveOperationException {
+		// (docs/phases/15-cost-of-the-frames-rays.md) the shader compiled for each part: what it binds is in the one set
+		assertEquals(0, constant("PART_WHOLE"));
+		assertEquals(1, constant("PART_FIRST"));
+		assertEquals(2, constant("PART_SECOND"));
+		assertTrue(shader.contains("const int PART = %PART%;"));
+		for (int part = 0; part < 3; part++) {
+			List<DescriptorBinding> read = tracer(false, part).bindings;
+			assertFalse(read.isEmpty());
+			assertTrue(TracedSun.BINDINGS.containsAll(read), "part " + part + " binds " + read);
+		}
+		// what each part sends: the second the mirrored and bounced rays alone; the first everything else; the whole all
+		String rays = spaced(shader);
+		assertTrue(rays.contains("if (PART == 2) { mirroredAndBounced(pixel); return; }"));
+		assertTrue(rays.contains("bool mirrors = PART == 0 && (frame.bases.w & 1) != 0 && mirrored(pixel);"));
+		assertTrue(rays.contains("if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors) bouncedOrNot(pixel, place, normal, grain);"));
+		assertTrue(rays.contains("if (PART != 2 && (frame.bases.w & MODE_MAPS) != 0)") && rays.contains("if (PART != 2 && (frame.bases.w & MODE_LATE) != 0)"));
+		assertTrue(rays.contains("void mirroredAndBounced(ivec2 pixel) { bool mirrors = (frame.bases.w & 1) != 0 && mirrored(pixel); "
+			+ "if ((frame.bases.w & 2) == 0 || mirrors) return; vec4 start = imageLoad(rays, pixel); if (start.w < 0.5) { imageStore(mirror, pixel, vec4(0.0)); return; } "
+			+ "bouncedOrNot(pixel, start.xyz, normalOf(start), hash(start.xyz * 37.0 + frame.towardsSun.w)); }"), "the bounced ray from the same start and grain as the whole's");
+		assertTrue(rays.contains("vec3 normal = normalOf(start); vec3 place = start.xyz; float grain = hash(place * 37.0 + frame.towardsSun.w);"));
+		// The second reads the starts the first writes its answers over: it is sent first, and the first waits for it. Only
+		// where there are mirrored or bounced rays to send. The sun's maps and the late rays go with the first.
+		String java = spaced(readJava("gfx/vk/TracedSun.java"));
+		int second = java.indexOf("VulkanDevice.ComputePipeline second = pipeline(PART_SECOND);"), waits = java.indexOf(
+			"vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, null, null);"),
+			first = java.indexOf("vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.handle());");
+		assertTrue(second > 0 && second < waits && waits < first, "the second part, then a wait, then the first");
+		assertTrue(java.contains("if (several && mirrorLight != null && ((int) mirrorLight[10] & 3) != 0) {"));
+		assertTrue(java.contains("VulkanDevice.ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE);"));
+		assertTrue(java.contains("VulkanDevice.ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);"));
 	}
 
 	@Test
@@ -439,7 +478,9 @@ class TraceShaderTest {
 		assertTrue(java.contains("putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0))"), "the late rays");
 		// the straight ray first; the bent way only where it met glass, and only with light to be bent
 		assertTrue(shader.contains("if (bent && glassMet && !viaGlass) {"));
-		assertTrue(shader.contains("if (!glassMet || (frame.bases.w & MODE_BENT) == 0)"), "meetThroughGlass is meet without glass or bending");
+		assertTrue(spaced(shader).contains("bool bent = (frame.bases.w & MODE_BENT) != 0; trackGlass = bent; glassAhead = reach + 1.0; "
+			+ "bool met = meet(from, way, reach, mask, colour, normal, there, marks, far); trackGlass = false; if (!glassMet || !bent) return met;"),
+			"meetThroughGlass is meet without glass or bending");
 		// what is mirrored and bounced is seen through glass as it is
 		assertTrue(shader.contains("meetThroughGlass(start.xyz, way, 256.0,") && shader.contains("meetThroughGlass(place, way, 48.0,"));
 		// light that leaves the glass going another way than it went in is not the sun's
@@ -883,20 +924,36 @@ class TraceShaderTest {
 		// the ray, 0 for every ray but a lamp's
 		assertTrue(shader.contains("float holesCountFrom = 0.0;"));
 		assertTrue(shader.contains("if (rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom && solidThere(query, marks)"));
-		// thrown down: beyond the own block everything, asked first; within it the terrain alone, no quad with holes counting
-		// (from past the end of that query)
+		// thrown down: one query from the lamp (docs/phases/15-cost-of-the-frames-rays.md), within the own block the terrain
+		// alone and no quad with holes counting, beyond it everything
 		String rays = spaced(shader);
-		assertTrue(rays.contains("bool stopped = false; if (reach > 0.01) { if (down) { "
-			+ "stopped = reach > clear && blocked(from + along * clear, along, reach - clear, true, false, MASK_ALL); "
-			+ "holesCountFrom = clear + 1.0; stopped = stopped || blocked(from, along, clear, true, false, MASK_TERRAIN); "), "a ray thrown down");
+		assertTrue(rays.contains("bool stopped = false; if (reach > 0.01) { if (down) { stopped = blockedThrownDown(from, along, reach, clear); "), "a ray thrown down");
 		// any other: everything, all the way, in one query from the lamp, quads with holes counting from the own block's end;
 		// and back to 0 for every ray after
 		assertTrue(rays.contains("} else { holesCountFrom = clear; stopped = blocked(from, along, reach, true, false, MASK_ALL); } holesCountFrom = 0.0; }"),
 			"any other ray");
-		assertEquals(4, shader.split("holesCountFrom = ", -1).length - 1, "set at its start, for each kind of lamp ray, and back");
+		assertEquals(3, shader.split("holesCountFrom = ", -1).length - 1, "set at its start, for a lamp ray not thrown down, and back");
 		// the own block's extent, and the grain that says which rays count as thrown down, as the owner's lamps have them
 		assertTrue(shader.contains("float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));"));
 		assertTrue(shader.contains("bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);"));
+	}
+
+	@Test
+	void howManyLampsAndBouncedRaysAreSentRidesInThePushConstantsSpareNumbersAndAPixelNotAskedSaysSo() throws IOException {
+		// (docs/phases/15-cost-of-the-frames-rays.md) the two numbers of the push constants no one read: the sky's colours' fourth
+		String java = readJava("gfx/vk/TracedSun.java");
+		assertTrue(java.contains("push.putFloat(60, lampTurn).putFloat(76, bounceShare);"));
+		assertTrue(shader.contains("int lampTurn = int(frame.overhead.w + 0.5);") && shader.contains("float share = frame.horizon.w;"));
+		assertFalse(shader.contains("frame.overhead.rgb") || shader.contains("frame.overhead.xyz"), "nothing else reads the first of them");
+		// a pixel not sent its bounced ray this frame says so, 3 in alpha, which the gathering passes by and every other
+		// reader of the mirror's image takes for no mirrored answer (theirs are those in alpha 1)
+		assertTrue(spaced(shader).contains("if (share <= 1.0 || hash(place * 211.0 + frame.towardsSun.w * 3.7 + 5.0) * share < 1.0) bounced(pixel, place, normal, grain); "
+			+ "else imageStore(mirror, pixel, vec4(0.0, 0.0, 0.0, 3.0));"));
+		String bounce = spaced(Files.readString(ROOT.resolve("trace/bounce.frag")));
+		assertTrue(bounce.contains("if (one.a < 1.5 || one.a > 2.5 || there >= 1.0) continue;"));
+		assertTrue(bounce.contains("else if (count == 0.0 && unasked > 0.0) now = kept.rgb;"), "where none round about was asked, what was kept stands");
+		assertTrue(Files.readString(ROOT.resolve("terrain/resolve.frag")).contains("traced.a > 0.5 && traced.a < 1.5"));
+		assertTrue(Files.readString(ROOT.resolve("terrain/forward.frag")).contains("traced.a > 0.5 && traced.a < 1.5"));
 	}
 
 	/** A source with every run of spaces, tabs and line ends made one space, for finding lines in it however they are laid out. */

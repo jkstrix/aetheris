@@ -32,6 +32,9 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.IntValue TRACED_BOUNCE;
 	// light bent by glass (docs/phases/14-light-through-glass.md)
 	public static final ModConfigSpec.BooleanValue TRACED_REFRACTION;
+	// how many of the frame's rays are sent, traded for the picture (docs/phases/15-cost-of-the-frames-rays.md)
+	public static final ModConfigSpec.IntValue TRACED_LAMP_RAYS;
+	public static final ModConfigSpec.IntValue TRACED_BOUNCE_RAYS;
 	public static final ModConfigSpec.IntValue BLOOM;
 	public static final ModConfigSpec.IntValue FAR_TERRAIN;
 	public static final ModConfigSpec.BooleanValue ENTITY_SHADOWS;
@@ -152,6 +155,14 @@ public final class AetherisConfig {
 			.comment("Light that passes through glass is bent, as light is going into glass and out of it: the coloured patch a window throws lies where the bent light falls, moved over by how thick the glass is and how slantwise the light, a little darker where the light comes in slantwise; and what traced reflections see through glass is moved over likewise. Off, light passes glass straight, coloured by it. Needs tracedShadows.")
 			.translation("aetheris.options.tracedRefraction")
 			.define("tracedRefraction", true);
+		TRACED_LAMP_RAYS = builder
+			.comment("How many lamps each pixel's rays ask about each frame, for the lamps' traced shadows. 1: every lamp in reach, every frame, as the picture was approved. 2: half of them, the other half the next frame, and each lamp's answer taken from the pixels beside that asked about it: about half the lamps' rays, at the cost of shadows' edges a little less steady in motion, and a lamp's light through stained glass in its own colour taken from the pixel beside. A lamp switched off or broken still goes at once. Needs tracedShadows.")
+			.translation("aetheris.options.tracedLampRays")
+			.defineInRange("tracedLampRays", 1, 1, 2);
+		TRACED_BOUNCE_RAYS = builder
+			.comment("Bounced light's rays: one pixel in this many is sent a bounced ray each frame, chosen afresh each frame, and the bounced light is gathered from those. 1: every pixel, every frame, as the picture was approved. 2 to 4: a half to a quarter of the bounced rays, at the cost of bounced light that settles more slowly and shimmers a little more in motion. Needs tracedBounce.")
+			.translation("aetheris.options.tracedBounceRays")
+			.defineInRange("tracedBounceRays", 1, 1, 4);
 		BLOOM = builder
 			.comment("Bloom: lamps' bulbs, flames and whatever else gives off light glow beyond their own outlines. As a percentage of the standard strength; 0 switches it off. Needs engineLighting.")
 			.translation("aetheris.options.bloom")

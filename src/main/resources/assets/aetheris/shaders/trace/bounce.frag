@@ -26,14 +26,19 @@ void main() {
 	vec2 facing = texelFetch(uNormals, pixel, 0).xy;
 	float ahead = distanceAhead(vScreen, depth);
 	// this frame's answers from a patch round the pixel, those on the same surface only
+	// (A pixel the tracer was not asked about this frame says so, 3 in alpha: only one pixel in a few is sent its ray
+	// each frame where the bounced light's rays are set so, docs/phases/15-cost-of-the-frames-rays.md. Such a pixel has no
+	// say; and where no pixel round about has any, what was kept stands, as it does for a place newly in view.)
 	vec3 sum = vec3(0.0);
-	float count = 0.0;
+	float count = 0.0, unasked = 0.0;
 	for (int dy = -2; dy <= 2; dy++)
 		for (int dx = -2; dx <= 2; dx++) {
 			ivec2 at = clamp(pixel + ivec2(dx, dy) * 2, ivec2(0), last);
 			vec4 one = texelFetch(uTraced, at, 0);
 			float there = texelFetch(uDepth, at, 0).r;
-			if (one.a < 1.5 || there >= 1.0)
+			if (one.a > 2.5)
+				unasked += 1.0;
+			if (one.a < 1.5 || one.a > 2.5 || there >= 1.0)
 				continue;
 			float thereAhead = distanceAhead((vec2(at) + 0.5) / vec2(last + 1), there);
 			vec2 turned = texelFetch(uNormals, at, 0).xy - facing;
@@ -54,5 +59,7 @@ void main() {
 	vec4 kept = textureLod(uKept, place, 0.0);
 	if (!(kept.r >= 0.0 && kept.g >= 0.0 && kept.b >= 0.0 && kept.a > 0.5))
 		kept.rgb = now;
+	else if (count == 0.0 && unasked > 0.0)
+		now = kept.rgb;
 	oLight = vec4(mix(kept.rgb, now, 0.07), 1.0);
 }

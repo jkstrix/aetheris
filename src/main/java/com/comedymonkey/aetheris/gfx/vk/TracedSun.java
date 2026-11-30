@@ -165,6 +165,13 @@ public final class TracedSun implements SunTracer {
 	 * added to the frame's and the late rays while light through glass is to be bent (setBentLight).
 	 */
 	private static final int MODE_LATE = 4, MODE_MAPS = 8, MODE_BENT = 16;
+	/**
+	 * Which part of the frame's rays a pipeline of the ray shader sends (the shader's PART; inSeveralParts): all of them
+	 * in one dispatch; all but the mirrored and bounced rays, with the late rays and the sun's maps; the mirrored and
+	 * bounced rays alone.
+	 */
+	static final int PART_WHOLE = 0, PART_FIRST = 1, PART_SECOND = 2;
+	private static final String[] PART_NAMES = {"traced light", "traced light: sun, lamps, late rays and maps", "traced light: mirrored and bounced rays"};
 	/** The entities' quads, and the block entities': no more than this many of each, twelve bytes a corner. */
 	private static final int MOST_SHAPE_QUADS = 60_000, SHAPE_VERTEX_BYTES = 12;
 	/**
@@ -476,7 +483,12 @@ public final class TracedSun implements SunTracer {
 	private final boolean[] fenceInUse = new boolean[FRAMES], lateFenceInUse = new boolean[FRAMES];
 	private final VulkanDevice.SharedSemaphore toVulkan, toOpenGl;
 	private final Gl46Sharing.Semaphore glToVulkan, glToOpenGl;
-	private final VulkanDevice.ComputePipeline pipeline;
+	/**
+	 * The ray shader's pipelines, one for each part of the frame's rays it may be compiled to send (PART_WHOLE,
+	 * PART_FIRST, PART_SECOND: the shader's PART), each made when first wanted; and the layout they are made with.
+	 */
+	private final VulkanDevice.ComputePipeline[] pipelines = new VulkanDevice.ComputePipeline[3];
+	private final VulkanDevice.DescriptorLayout layout;
 	private final VulkanDevice.DescriptorSet set;
 	private final VulkanDevice.Sampler sampler;
 	private final List<VulkanDevice.Buffer> buffers = new ArrayList<>();
@@ -504,6 +516,12 @@ public final class TracedSun implements SunTracer {
 	private boolean lateAllowed;
 	/** Whether light through glass is bent (setBentLight). */
 	private boolean bentLight;
+	/**
+	 * How many of the frame's rays are sent (setRayShares): 0 for every lamp at every pixel, or 1 and 2 for half of them in
+	 * turn; and one pixel in how many is sent a bounced ray. Given to the shader in the push constants' two spare numbers,
+	 * the sky's colours' fourth (frame.overhead.w and frame.horizon.w).
+	 */
+	private int lampTurn, bounceShare = 1;
 	private float lateTowardsX, lateTowardsY, lateTowardsZ;
 
 	// the sun's maps (sunMaps): where they are traced to, shared with OpenGL, and where each frame's two views go
@@ -641,12 +659,13 @@ public final class TracedSun implements SunTracer {
 
 			sampler = vulkan.createSampler(new SamplerDesc("traced light: atlas", false, SamplerDesc.Mips.NONE));
 
-			VulkanDevice.DescriptorLayout layout = vulkan.descriptorLayout(BINDINGS.toArray(new DescriptorBinding[0]));
-			ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", SHADER.replace("%DEBUG_MIRROR%", Boolean.getBoolean("aetheris.devMirrorDebug") ? "true" : "false"));
-			try {
-				pipeline = vulkan.computePipeline("traced light", spirv, layout, PUSH_BYTES);
-			} finally {
-				MemoryUtil.memFree(spirv);
+			layout = vulkan.descriptorLayout(BINDINGS.toArray(new DescriptorBinding[0]));
+			// (the parts wanted now; the others, should the switch be thrown, when first wanted: inSeveralParts)
+			if (inSeveralParts()) {
+				pipeline(PART_FIRST);
+				pipeline(PART_SECOND);
+			} else {
+				pipeline(PART_WHOLE);
 			}
 			set = vulkan.createDescriptorSet("traced light", layout);
 			set.writeAccelerationStructure(0, world);
@@ -729,10 +748,21 @@ public final class TracedSun implements SunTracer {
 		return geometry;
 	}
 
+	/**
+	 * How the top-level structure is built every frame. It was built for a fast build; it is now built for fast tracing,
+	 * which is what NVIDIA advises for a top level built anew each frame and traced by many rays: every one of the frame's
+	 * rays (at native 3840 by 2160, tens of millions of queries a frame) begins by finding its way down it, and the build
+	 * was 0.17 ms a frame where the rays were 10.5 (docs/phases/15-cost-of-the-frames-rays.md). Read once, when the tracer
+	 * is made (the structure's size is asked for with the same flag): {@code -Daetheris.tlasFastBuild=true}, or the dev
+	 * remote's {@code prop aetheris.tlasFastBuild true} and ray tracing switched off and on, builds it as it was, to compare.
+	 */
+	private final int worldBuildFlags = Boolean.getBoolean("aetheris.tlasFastBuild") ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR
+		: VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+
 	private VkAccelerationStructureBuildGeometryInfoKHR.Buffer worldBuild(MemoryStack stack, VkAccelerationStructureGeometryKHR.Buffer geometry) {
 		return VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack).sType$Default()
 			.type(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR)
-			.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
+			.flags(worldBuildFlags)
 			.mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
 			.pGeometries(geometry)
 			.geometryCount(1);
@@ -1314,6 +1344,44 @@ public final class TracedSun implements SunTracer {
 		bentLight = on;
 	}
 
+	@Override
+	public void setRayShares(int lampTurn, int bounceShare) {
+		this.lampTurn = Math.max(0, Math.min(2, lampTurn));
+		this.bounceShare = Math.max(1, Math.min(4, bounceShare));
+	}
+
+	/**
+	 * Whether the frame's rays are sent in two dispatches, each by a pipeline of its own: the mirrored and bounced rays
+	 * (PART_SECOND), then the rest (PART_FIRST), which also sends the late rays and traces the sun's maps. They were one
+	 * dispatch of one shader that did everything, and a GPU gives every thread of a shader as many registers as its
+	 * deepest path needs, here the mirrored ray's (a meeting, the way through glass face by face, far terrain, the sun
+	 * at what it met): every lamp's and sun's ray was sent by threads sized for that, so fewer of them could be in
+	 * flight at once to hide how long a ray takes (docs/phases/15-cost-of-the-frames-rays.md). The same answers either
+	 * way. Read every frame: {@code -Daetheris.raysOnePass=true}, or the dev remote's {@code prop aetheris.raysOnePass
+	 * true}, sends them in one dispatch as before, to compare.
+	 */
+	static boolean inSeveralParts() {
+		return !Boolean.getBoolean("aetheris.raysOnePass");
+	}
+
+	/** The ray shader's text for one part of the frame's rays (the shader's PART). */
+	static String shaderSource(int part) {
+		return SHADER.replace("%DEBUG_MIRROR%", Boolean.getBoolean("aetheris.devMirrorDebug") ? "true" : "false").replace("%PART%", Integer.toString(part));
+	}
+
+	/** The pipeline for one part of the frame's rays, made when first wanted. */
+	private VulkanDevice.ComputePipeline pipeline(int part) {
+		if (pipelines[part] == null) {
+			ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shaderSource(part));
+			try {
+				pipelines[part] = vulkan.computePipeline(PART_NAMES[part], spirv, layout, PUSH_BYTES);
+			} finally {
+				MemoryUtil.memFree(spirv);
+			}
+		}
+		return pipelines[part];
+	}
+
 	private void releaseImages() {
 		if (raysImage == null)
 			return;
@@ -1511,10 +1579,24 @@ public final class TracedSun implements SunTracer {
 					.putInt(28, (mirrorLight != null ? (int) mirrorLight[10] : 0) | (bentLight ? MODE_BENT : 0));
 				for (int i = 0; i < 9; i++)
 					push.putFloat(32 + (i / 3) * 16 + (i % 3) * 4, mirrorLight != null ? mirrorLight[i] : 0);
-				push.putFloat(44, mirrorLight != null ? mirrorLight[9] : 0).putFloat(60, 0).putFloat(76, 0);
-				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle());
-				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, stack.longs(set.handle()), null);
-				vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+				push.putFloat(44, mirrorLight != null ? mirrorLight[9] : 0);
+				// (the two spare numbers: how many lamps' and bounced rays are sent, setRayShares)
+				push.putFloat(60, lampTurn).putFloat(76, bounceShare);
+				// (in two parts, inSeveralParts: the mirrored and bounced rays first, where there are any to send, and the rest
+				// once they have read the starts the rest write their answers over; or all in one, as before)
+				boolean several = inSeveralParts();
+				VulkanDevice.ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE);
+				if (several && mirrorLight != null && ((int) mirrorLight[10] & 3) != 0) {
+					VulkanDevice.ComputePipeline second = pipeline(PART_SECOND);
+					vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, second.handle());
+					vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, second.layout(), 0, stack.longs(set.handle()), null);
+					vkCmdPushConstants(commandBuffer, second.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+					vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
+					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, null, null);
+				}
+				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.handle());
+				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.layout(), 0, stack.longs(set.handle()), null);
+				vkCmdPushConstants(commandBuffer, frameRays.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
 				vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
 				if (stamping)
 					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 5);
@@ -1525,7 +1607,7 @@ public final class TracedSun implements SunTracer {
 					for (int i = 0; i < 32; i++)
 						MemoryUtil.memPutFloat(viewsTo + i * 4L, mapsWanted[i]);
 					push.putInt(20, slot * 2).putInt(24, SUN_MAP_SIZE).putInt(28, MODE_MAPS).putFloat(32, mapsDepthRange);
-					vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+					vkCmdPushConstants(commandBuffer, frameRays.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
 					vkCmdDispatch(commandBuffer, SUN_MAP_SIZE / 8, SUN_MAP_SIZE * 2 / 8, 1);
 				}
 				lateAllowed = true;
@@ -1655,9 +1737,11 @@ public final class TracedSun implements SunTracer {
 			ByteBuffer push = stack.calloc(PUSH_BYTES);
 			push.putFloat(0, lateTowardsX).putFloat(4, lateTowardsY).putFloat(8, lateTowardsZ).putFloat(12, frame & 255);
 			push.putInt(16, slot * MOST_INSTANCES).putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0));
-			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle());
-			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, stack.longs(set.handle()), null);
-			vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+			// (sent by the pipeline that sends the frame's sun and lamps' rays, which has the late rays in it)
+			VulkanDevice.ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);
+			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, lateRays.handle());
+			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, lateRays.layout(), 0, stack.longs(set.handle()), null);
+			vkCmdPushConstants(commandBuffer, lateRays.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
 			if (lateGroupsMemory != null) {
 				// As many groups as OpenGL said: the whole image once it stored a start, none in a frame with nothing to send
 				// a late ray from (no water or glass in sight, nothing drawn over the terrain), which then costs no pass over
@@ -2469,7 +2553,13 @@ public final class TracedSun implements SunTracer {
 	 * image, which is written in the same pixel (lampColourImage); and in alpha how much of the sun's light arrives, with
 	 * the colours glass gave it and the rest of the lamps' light.
 	 */
-	private static final String SHADER = """
+	private static final String SHADER = String.join("", TracedSun.SHADER_BEGINNING, TracedSun.SHADER_REST);
+
+	/**
+	 * The ray shader's text, in two text blocks: in one it would be longer than a class file lets a constant be (64 kB).
+	 * Its beginning: the bindings, the numbers both sides spell out, and how a ray reads what it meets.
+	 */
+	private static final String SHADER_BEGINNING = """
 		#version 460
 		#extension GL_EXT_ray_query : require
 		#extension GL_EXT_buffer_reference : require
@@ -2711,9 +2801,12 @@ public final class TracedSun implements SunTracer {
 		//   mask     what may stop it (MASK_ALL: terrain, entities and block entities alike)
 		// While a lamp's ray is inside the lamp's own block (see where the lamps' rays are sent): quads with holes do not
 		// count there. They count only from this far along the ray: 0 for every other ray, the end of the lamp's own block
-		// for a lamp's ray asked about all the way in one, and past the end of the ray for one asked about its own block
-		// alone.
+		// for a lamp's ray that is not thrown down (one thrown down is asked by blockedThrownDown, which has the rule in it).
 		float holesCountFrom = 0.0;
+		// Whether a ray towards the sun that meets glass is to stop there at once, unanswered: set only while the first of
+		// a place's sun rays is asked straight with light to be bent, whose way is then traced again bent through the
+		// glass whatever the straight ray found (sunRay).
+		bool stopAtGlass = false;
 
 		bool blocked(vec3 from, vec3 towards, float reach, bool culling, bool sun, uint mask) {
 			rayQueryEXT query;
@@ -2728,11 +2821,54 @@ public final class TracedSun implements SunTracer {
 					if (rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom && solidThere(query, marks) && !(sun && (marks & MARK_OWN_LIGHT) != 0u)
 						&& !(!sun && (marks & 72u) == 72u))
 						rayQueryConfirmIntersectionEXT(query);
+					else if (stopAtGlass && glassMet)
+						rayQueryTerminateEXT(query);
 				}
 			}
 			return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
 		}
 
+		// Whether anything stands in the way of a lamp's ray thrown down (see where the lamps' rays are sent), asked in one
+		// query from the lamp: nearer than `clear` (the lamp's own block) only the terrain's quads without holes count, and
+		// from there on everything does, quads with holes by what the atlas says there. It was two queries, everything beyond
+		// the own block and the terrain alone within it, and a ray that got through paid for both (a query's cost is mostly
+		// in finding its way down the structure to where the ray begins, before it meets anything). What tells the two
+		// stretches apart is how far along the ray a thing is met, and what it is: things drawn apart from the terrain (the
+		// entities, block entities and Flywheel's parts) have their faces marked opaque, and an opaque face counts as soon as
+		// it is met, without the shader being asked. So this query is made with every face asked about (NoOpaque), and each
+		// is counted or not by those same rules here. The same faces count as in the two queries, with the same culling;
+		// a ray that is stopped is stopped at the first face that counts, as before.
+		// (docs/phases/15-cost-of-the-frames-rays.md)
+		bool blockedThrownDown(vec3 from, vec3 along, float reach, float clear) {
+			rayQueryEXT query;
+			rayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullBackFacingTrianglesEXT | gl_RayFlagsNoOpaqueEXT, MASK_ALL, from, 0.0,
+				along, reach);
+			while (rayQueryProceedEXT(query)) {
+				if (rayQueryGetIntersectionTypeEXT(query, false) != gl_RayQueryCandidateIntersectionTriangleEXT)
+					continue;
+				uvec4 entry = section[uint(frame.bases.x + rayQueryGetIntersectionInstanceCustomIndexEXT(query, false)) * 2u];
+				uint kind = entry.w >> (2u * uint(rayQueryGetIntersectionGeometryIndexEXT(query, false))) & 3u;
+				bool holed = (entry.w & SHAPE) == 0u && (kind == KIND_HOLED || kind == KIND_TINTS);
+				if (rayQueryGetIntersectionTEXT(query, false) < clear) {
+					// (within the lamp's own block: the terrain's and the moving structures' quads without holes, nothing else)
+					if ((entry.w & SHAPE) == 0u && !holed)
+						rayQueryConfirmIntersectionEXT(query);
+				} else if (!holed) {
+					// (beyond it, a face the structure says is solid counts as it did when it counted unasked)
+					rayQueryConfirmIntersectionEXT(query);
+				} else {
+					uint marks;
+					if (solidThere(query, marks) && (marks & 72u) != 72u)
+						rayQueryConfirmIntersectionEXT(query);
+				}
+			}
+			return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+		}
+
+		""";
+
+	/** And the rest: far terrain, glass, what mirrored and bounced rays see, the sun, the lamps, and main. */
+	private static final String SHADER_REST = """
 		// ---- far terrain (TracedSun.farStored; docs/phases/14-far-terrain-in-the-ray-scene.md)
 
 		// This frame's region of what far terrain's rays are told.
@@ -2808,6 +2944,21 @@ public final class TracedSun implements SunTracer {
 			return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT ? rayQueryGetIntersectionTEXT(query, true) : -1.0;
 		}
 
+		// Which way a face of glass points out of the glass: from its quad's first three corners, which the terrain's quads
+		// have wound outwards (counter-clockwise seen from the front, as the game draws them), turned as its structure is
+		// placed.
+		vec3 outwardOf(int structure, int geometry, int primitive, mat3 turn) {
+			uint first, kind;
+			Vertices vertices = Vertices(quadAt(structure, geometry, primitive, first, kind));
+			vec3 at[3];
+			for (int i = 0; i < 3; i++) {
+				uint v = (first + uint(i)) * WORDS;
+				uint xy = vertices.word[v], zm = vertices.word[v + 1u];
+				at[i] = vec3(xy & 0xFFFFu, xy >> 16, zm & 0xFFFFu);
+			}
+			return normalize(turn * cross(at[1] - at[0], at[2] - at[0]));
+		}
+
 		// What a ray meets first, faces of glass counting: 0 nothing within reach, 1 something solid, 2 a face of glass;
 		// how far along that is; and for glass, which way the face points out of the glass (worked out from its corners,
 		// which the terrain's quads have wound outwards, counter-clockwise seen from the front, as the game draws them) and
@@ -2837,15 +2988,7 @@ public final class TracedSun implements SunTracer {
 			uint marks;
 			if (metThere(structure, geometry, primitive, rayQueryGetIntersectionBarycentricsEXT(query, true), marks, glass) != 2u)
 				return 1u;
-			uint first, kind;
-			Vertices vertices = Vertices(quadAt(structure, geometry, primitive, first, kind));
-			vec3 at[3];
-			for (int i = 0; i < 3; i++) {
-				uint v = (first + uint(i)) * WORDS;
-				uint xy = vertices.word[v], zm = vertices.word[v + 1u];
-				at[i] = vec3(xy & 0xFFFFu, xy >> 16, zm & 0xFFFFu);
-			}
-			outward = normalize(mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true)) * cross(at[1] - at[0], at[2] - at[0]));
+			outward = outwardOf(structure, geometry, primitive, mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true)));
 			return 2u;
 		}
 
@@ -2916,6 +3059,18 @@ public final class TracedSun implements SunTracer {
 			return normalize(n);
 		}
 
+		// The nearest face of glass a ray asked by nearest passed on its way, while trackGlass is set (meetThroughGlass's
+		// first meeting): how far along it is (more than the ray's reach where it passed none), its colour there, and which
+		// way it points out of the glass. Every face nearer than what the ray met is passed on the way, the query being made
+		// to look at every candidate nearer than the nearest it has so far; so where this is nearer than what was met, it is
+		// the nearest glass on the ray, the face firstMet would find first. (Which way it points is worked out as each nearer
+		// face is passed, a few reads, rather than kept as the face and its structure's turn to be worked out after: seven
+		// numbers to carry through the meeting, not sixteen, in the shader's deepest path, which sets how many registers
+		// every thread of it is given.)
+		bool trackGlass = false;
+		float glassAhead;
+		vec3 glassColour, glassOutward;
+
 		// The nearest thing a ray meets that it may (mask), seen through the holes in quads with holes and stained glass:
 		// which structure it is, which of its geometries and triangles, where on the triangle, and how far. False where it
 		// meets nothing.
@@ -2924,9 +3079,24 @@ public final class TracedSun implements SunTracer {
 			rayQueryInitializeEXT(query, world, 0u, mask, from, 0.0, way, reach);
 			while (rayQueryProceedEXT(query)) {
 				if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
-					uint candidate;
-					if (solidThere(query, candidate))
+					// (as solidThere, with the face of glass kept where it is to be)
+					uint marks;
+					vec3 glass;
+					int candidate = rayQueryGetIntersectionInstanceCustomIndexEXT(query, false), part = rayQueryGetIntersectionGeometryIndexEXT(query, false),
+						triangle = rayQueryGetIntersectionPrimitiveIndexEXT(query, false);
+					uint what = metThere(candidate, part, triangle, rayQueryGetIntersectionBarycentricsEXT(query, false), marks, glass);
+					if (what == 1u)
 						rayQueryConfirmIntersectionEXT(query);
+					else if (what == 2u) {
+						tintSeen *= glass;
+						glassMet = true;
+						float t = rayQueryGetIntersectionTEXT(query, false);
+						if (trackGlass && t < glassAhead) {
+							glassAhead = t;
+							glassColour = glass;
+							glassOutward = outwardOf(candidate, part, triangle, mat3(rayQueryGetIntersectionObjectToWorldEXT(query, false)));
+						}
+					}
 				}
 			}
 			if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT)
@@ -2944,14 +3114,19 @@ public final class TracedSun implements SunTracer {
 		// its marks (for the light levels it is drawn in: see marksOf), and how far off it is. False where the ray meets
 		// nothing. The terrain and moving structures say what they look like in their vertices; the entities, the block
 		// entities and Flywheel's parts in the looks their capture gave (TracedSun.Shapes), a colour for each quad.
+		// (whether the last meet met a set of shapes first, and asked the terrain again: see meetThroughGlass)
+		bool shapeMet = false;
+
 		bool meet(vec3 from, vec3 way, float reach, uint mask, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far) {
 			int structure, geometry, primitive;
 			vec2 across;
 			mat3 turn;
+			shapeMet = false;
 			if (!nearest(from, way, reach, mask, structure, geometry, primitive, across, turn, far))
 				return false;
 			uvec4 entry = section[uint(frame.bases.x + structure) * 2u];
 			if ((entry.w & SHAPE) != 0u) {
+				shapeMet = true;
 				// A thing that lies on the terrain or a moving structure (a contraption's blocks, which Flywheel draws and the
 				// engine meshes, both of which are here; a creature's sole on the ground) is the terrain there: on the same
 				// place to within two centimetres, the terrain is what the ray meets, whose look is in its own texels. Asked
@@ -3043,11 +3218,25 @@ public final class TracedSun implements SunTracer {
 		// one, more the more slantwise. What the glass made of the light that comes back along the way (each face's colour,
 		// and what each lets through) is given in tint. With no glass on the way, or light not to be bent, it is meet's
 		// answer and white, as it always was. What the ray may meet is meet's mask; the glass is the terrain's.
+		// (What the first meeting passed is kept (trackGlass), and asks nothing more of the structure. It said only whether
+		// the ray had met glass at all, and every such ray was traced again from its start face by face: where the glass it
+		// passed lay beyond what it met (a window behind a wall the mirror shows) that was two queries more, which found the
+		// same thing again; and where the glass lay before it, the first of those queries found the face of glass the
+		// meeting had already passed. Now: glass only beyond what was met, and the answer is the meeting's, as it was;
+		// glass before it, and the way is followed on from that face. Where the meeting met a creature or the like first,
+		// and asked the terrain a second time (shapeMet), the faces are looked for from the start as before.)
 		bool meetThroughGlass(vec3 from, vec3 way, float reach, uint mask, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far, out vec3 tint) {
 			tint = vec3(1.0);
 			glassMet = false;
+			bool bent = (frame.bases.w & MODE_BENT) != 0;
+			trackGlass = bent;
+			glassAhead = reach + 1.0;
 			bool met = meet(from, way, reach, mask, colour, normal, there, marks, far);
-			if (!glassMet || (frame.bases.w & MODE_BENT) == 0)
+			trackGlass = false;
+			if (!glassMet || !bent)
+				return met;
+			bool known = !shapeMet;
+			if (known && !(glassAhead < (met ? far : reach)))
 				return met;
 			vec3 at = from, along = way;
 			float gone = 0.0;
@@ -3055,7 +3244,15 @@ public final class TracedSun implements SunTracer {
 			for (int face = 0; face < MOST_GLASS_FACES; face++) {
 				float ahead;
 				vec3 outward, glass;
-				uint what = firstMet(at, along, reach - gone, MASK_TERRAIN, false, ahead, outward, glass);
+				uint what;
+				if (face == 0 && known) {
+					what = 2u;
+					ahead = glassAhead;
+					glass = glassColour;
+					outward = glassOutward;
+				} else {
+					what = firstMet(at, along, reach - gone, MASK_TERRAIN, false, ahead, outward, glass);
+				}
 				// (a creature or a block entity met before the first glass, which the faces are not looked for among, is
 				// what is seen, as meet found it)
 				if (face == 0 && met && far < ahead)
@@ -3163,7 +3360,13 @@ public final class TracedSun implements SunTracer {
 			}
 			tintSeen = vec3(1.0);
 			glassMet = false;
+			// (With light to be bent, a straight ray that meets glass is traced again bent, and the bent answer is the one
+			// taken: so the straight one stops at the first glass it meets (stopAtGlass), where it went on to the end of its
+			// reach for nothing, through the glass and out into the sky. Only where the bent way cannot be followed, through
+			// more faces than are followed, is the straight answer wanted after all, and then it is asked again in full.)
+			stopAtGlass = bent && !viaGlass;
 			float arrives = blocked(place, towards, 1024.0, false, true, mask) ? 0.0 : 1.0;
+			stopAtGlass = false;
 			tint = tintSeen;
 			if (bent && glassMet && !viaGlass) {
 				viaGlass = true;
@@ -3172,6 +3375,10 @@ public final class TracedSun implements SunTracer {
 				if (bentArrives >= 0.0) {
 					arrives = bentArrives;
 					tint = bentTint;
+				} else {
+					tintSeen = vec3(1.0);
+					arrives = blocked(place, towards, 1024.0, false, true, mask) ? 0.0 : 1.0;
+					tint = tintSeen;
 				}
 			}
 			// and far terrain, beyond what the terrain's rays reach and the game draws: a light that got past the terrain may
@@ -3263,12 +3470,48 @@ public final class TracedSun implements SunTracer {
 			mapDepth[texel.y * size + texel.x] = found;
 		}
 
+		// A pixel's bounced ray, or where one pixel in a few is sent one each frame and this one is not, that it was not asked
+		// (one pixel in frame.horizon.w, chosen afresh each frame: 1, every pixel, by default; the others say so with 3 in
+		// alpha, and trace/bounce.frag gathers the answers there are).
+		void bouncedOrNot(ivec2 pixel, vec3 place, vec3 normal, float grain) {
+			float share = frame.horizon.w;
+			if (share <= 1.0 || hash(place * 211.0 + frame.towardsSun.w * 3.7 + 5.0) * share < 1.0)
+				bounced(pixel, place, normal, grain);
+			else
+				imageStore(mirror, pixel, vec4(0.0, 0.0, 0.0, 3.0));
+		}
+
+		// The way a pixel's surface faces, as OpenGL squeezed it into its start's w: two numbers of ten bits.
+		vec3 normalOf(vec4 start) {
+			uint squeezed = uint(start.w - 1.0 + 0.5);
+			return unpackNormal(vec2(squeezed & 1023u, squeezed >> 10 & 1023u) / 1023.0 * 2.0 - 1.0);
+		}
+
+		// Which part of the frame's rays this pipeline sends (TracedSun's PART_ numbers; the shader is compiled once for each
+		// part used, and what a part does not send is not in it): 0 all of them in one dispatch, as they always were; 1 all
+		// but the mirrored and bounced rays (and the late rays and the sun's maps); 2 the mirrored and bounced rays alone,
+		// dispatched before part 1, which writes its answers over the starts the bounced rays begin from.
+		const int PART = %PART%;
+
+		// Part 2: the mirrored rays and the bounced light, as the whole does them.
+		void mirroredAndBounced(ivec2 pixel) {
+			bool mirrors = (frame.bases.w & 1) != 0 && mirrored(pixel);
+			if ((frame.bases.w & 2) == 0 || mirrors)
+				return;
+			vec4 start = imageLoad(rays, pixel);
+			if (start.w < 0.5) {
+				imageStore(mirror, pixel, vec4(0.0));
+				return;
+			}
+			bouncedOrNot(pixel, start.xyz, normalOf(start), hash(start.xyz * 37.0 + frame.towardsSun.w));
+		}
+
 		void main() {
-			if ((frame.bases.w & MODE_MAPS) != 0) {
+			if (PART != 2 && (frame.bases.w & MODE_MAPS) != 0) {
 				sunMaps(ivec2(gl_GlobalInvocationID.xy));
 				return;
 			}
-			if ((frame.bases.w & MODE_LATE) != 0) {
+			if (PART != 2 && (frame.bases.w & MODE_LATE) != 0) {
 				ivec2 at = ivec2(gl_GlobalInvocationID.xy), whole = imageSize(late);
 				if (at.x < whole.x && at.y < whole.y)
 					lateRays(at);
@@ -3277,18 +3520,21 @@ public final class TracedSun implements SunTracer {
 			ivec2 pixel = ivec2(gl_GlobalInvocationID.xy), size = imageSize(rays);
 			if (pixel.x >= size.x || pixel.y >= size.y)
 				return;
-			bool mirrors = (frame.bases.w & 1) != 0 && mirrored(pixel);
-			// (which pixel of the picture this is, is not known here and must not be used: shaders/trace/depth.comp)
+			if (PART == 2) {
+				mirroredAndBounced(pixel);
+				return;
+			}
+			bool mirrors = PART == 0 && (frame.bases.w & 1) != 0 && mirrored(pixel);
+			// (which pixel of the picture this is, is not known here and must not be used for a place: shaders/trace/depth.comp;
+			// the lamps' halves, below, go only by whether its column is even or odd)
 			vec4 start = imageLoad(rays, pixel);
 			if (start.w < 0.5) {
 				imageStore(rays, pixel, vec4(0.0, 0.0, 0.0, 0.5));
-				if ((frame.bases.w & 2) != 0 && !mirrors)
+				if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors)
 					imageStore(mirror, pixel, vec4(0.0));
 				return;
 			}
-			// the way the surface faces, as OpenGL squeezed it: two numbers of ten bits
-			uint squeezed = uint(start.w - 1.0 + 0.5);
-			vec3 normal = unpackNormal(vec2(squeezed & 1023u, squeezed >> 10 & 1023u) / 1023.0 * 2.0 - 1.0);
+			vec3 normal = normalOf(start);
 			vec3 place = start.xyz;
 			float grain = hash(place * 37.0 + frame.towardsSun.w);
 
@@ -3320,7 +3566,17 @@ public final class TracedSun implements SunTracer {
 			uint listedCount = 0u;
 			vec3 lampTint = vec3(0.0);
 			float lampsCounted = 0.0;
+			// Half the lamps at each pixel, where that is asked for (TracedSun.setRayShares; a setting, off by default): those
+			// whose number added to the pixel's column and to the turn is even, the turn changing every frame, so that the
+			// pixels beside, in the next column, ask the other half. The passes that read the answers know the rule and take
+			// each lamp's answer from the pixels that asked (trace/lamps.comp, lib/lighting.glsl). This is the one place the
+			// tracer goes by which pixel it is at: it rests on the two APIs agreeing which pixel of a shared image is where,
+			// as they have since docs/phases/09-vulkan-device-compute.md (and even the fault found there kept a pixel's
+			// column even or odd: it moved whole blocks four pixels wide).
+			int lampTurn = int(frame.overhead.w + 0.5);
 			for (int i = 0; i < frame.bases.z; i++) {
+				if (lampTurn != 0 && ((pixel.x + i + lampTurn - 1) & 1) != 0)
+					continue;
 				vec4 one = light[frame.bases.y + i];
 				vec3 to = place - one.xyz;
 				float away = length(to);
@@ -3358,19 +3614,19 @@ public final class TracedSun implements SunTracer {
 				// evenly from end to end, tried).
 				// (Asked of the acceleration structure in as few queries as give those answers: a query has a cost of its own,
 				// in finding its way down the structure to where the ray begins, before it meets anything. A ray thrown down is
-				// two questions, the terrain alone in the lamp's own block and everything beyond it, and is asked them
-				// beyond first, where a ray is most often stopped, and its own block only where it was not. Any other ray asks
-				// everything all the way, in one query from the lamp, which passes quads with holes while they are within the
-				// lamp's own block: what the two queries it was asked in answered. docs/phases/15-cost-of-the-lamps-passes.md)
+				// two questions, the terrain alone in the lamp's own block and everything beyond it, asked in one query that
+				// tells them apart by how far along the ray a face is met (blockedThrownDown; it was two queries, beyond first
+				// and the own block where that one was not stopped: docs/phases/15-cost-of-the-lamps-passes.md, and
+				// 15-cost-of-the-frames-rays.md). Any other ray asks everything all the way, in one query from the lamp, which
+				// passes quads with holes while they are within the lamp's own block: what the two queries it was asked in
+				// answered.)
 				vec3 along = way / far;
 				float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));
 				bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
 				bool stopped = false;
 				if (reach > 0.01) {
 					if (down) {
-						stopped = reach > clear && blocked(from + along * clear, along, reach - clear, true, false, MASK_ALL);
-						holesCountFrom = clear + 1.0;
-						stopped = stopped || blocked(from, along, clear, true, false, MASK_TERRAIN);
+						stopped = blockedThrownDown(from, along, reach, clear);
 					} else {
 						holesCountFrom = clear;
 						stopped = blocked(from, along, reach, true, false, MASK_ALL);
@@ -3436,8 +3692,8 @@ public final class TracedSun implements SunTracer {
 				}
 				imageStore(lamps, pixel, uvec4(words, 0u, 0u));
 			}
-			if ((frame.bases.w & 2) != 0 && !mirrors)
-				bounced(pixel, place, normal, grain);
+			if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors)
+				bouncedOrNot(pixel, place, normal, grain);
 		}
 		""";
 }

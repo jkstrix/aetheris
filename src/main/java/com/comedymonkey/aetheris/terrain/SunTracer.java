@@ -105,6 +105,19 @@ public interface SunTracer extends AutoCloseable {
 	default void setBentLight(boolean on) {}
 
 	/**
+	 * How many of the frame's rays the next {@link #trace} sends, where they are traded for the picture
+	 * (docs/phases/15-cost-of-the-frames-rays.md). Both as they were by default.
+	 *
+	 * @param lampTurn    0: every lamp in reach is asked about at every pixel. 1 or 2: each pixel asks about half of them,
+	 *                    those whose number added to the pixel's column and to {@code lampTurn - 1} is even, and the
+	 *                    passes that read the answers (trace/lamps.comp, lib/lighting.glsl) take the other half from the
+	 *                    pixels beside it; the renderer gives 1 and 2 in turn
+	 * @param bounceShare one pixel in this many (1 to 4) is sent a bounced ray each frame, chosen afresh each frame; the
+	 *                    others answer 3 in the mirror image's alpha, "not asked" (trace/bounce.frag)
+	 */
+	default void setRayShares(int lampTurn, int bounceShare) {}
+
+	/**
 	 * The shapes of what moves (entities), for rays to be stopped by: {@code quadCount} quads, four corners each, three
 	 * 32-bit floats a corner, relative to the place given (where the camera was when they were taken). They stand
 	 * until given again; none for no entities. Only read during the call.
