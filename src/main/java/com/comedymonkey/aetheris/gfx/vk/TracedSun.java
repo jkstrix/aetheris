@@ -699,9 +699,9 @@ public final class TracedSun implements SunTracer {
 			set.writeStorageImage(1, raysView);
 			set.writeStorageImage(5, mirrorView);
 			// 0x8814 is GL_RGBA32F: the same format as OpenGL names it
-			glRays = Gl46Sharing.importColourTexture(raysImage.memoryHandle(), raysImage.memoryBytes(), paddedWidth, paddedHeight, 0x8814);
+			glRays = Gl46Sharing.importColourTexture(raysImage.memoryHandle(), raysImage.memoryBytes(), raysImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
 			raysTexture = gfx.importTexture("traced light: rays", glRays.id());
-			glMirror = Gl46Sharing.importColourTexture(mirrorImage.memoryHandle(), mirrorImage.memoryBytes(), paddedWidth, paddedHeight, 0x8814);
+			glMirror = Gl46Sharing.importColourTexture(mirrorImage.memoryHandle(), mirrorImage.memoryBytes(), mirrorImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
 			mirrorTexture = gfx.importTexture("traced light: mirrored rays", glMirror.id());
 		}
 		return raysTexture;

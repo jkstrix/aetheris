@@ -90,10 +90,10 @@ new layout; pool sizes; a pipeline is its shader, layout and push size and nothi
 
 ## Debt
 
-- The engine's render graph cannot place a pass on the Vulkan device, which is what V1 is accepted on. That needs a
-  second Vulkan pass worth placing, a compute interface in `gfx.api` that both devices implement, and an answer to
-  the binding numbering (a `#define` per binding in the shader preprocessor, say).
-- Images are described by a Vulkan format, not by the engine's `TextureDesc`, and are not `GpuTexture`s.
+- *(Paid the same day: `09-vulkan-device-compute.md`.)* The engine's render graph could not place a pass on the
+  Vulkan device, which is what V1 is accepted on.
+- The tracer's own images are described by a Vulkan format, not by the engine's `TextureDesc` (the device now also
+  makes textures that are `GpuTexture`s, which the tracer does not use yet).
 - Command buffers are not objects: they come from the device's pool and go with it.
 - Each descriptor set has a pool of its own; fine for the two sets that exist.
 - The Windows handles of exported memory are still closed only when the device closes, so each change of window size

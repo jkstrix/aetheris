@@ -19,6 +19,8 @@ import com.comedymonkey.aetheris.gfx.api.BufferDesc;
 import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuTexture;
+import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 
 /**
@@ -160,6 +162,43 @@ public final class Gl46Sharing {
 			GL11.glFlush();
 		}
 
+		/**
+		 * Holds OpenGL's later use of these textures until the other API has signalled that it is done with them.
+		 *
+		 * @param textures textures of the engine's own on memory shared with the other API ({@link #importEngineTexture})
+		 */
+		public void waitForTextures(Collection<GpuTexture> textures) {
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				EXTSemaphore.glWaitSemaphoreEXT(semaphore, stack.mallocInt(0), textureIds(textures, stack), generalLayouts(textures.size(), stack));
+			}
+		}
+
+		/**
+		 * Tells the other API that OpenGL's work on these textures, as submitted so far, is done; and submits it.
+		 *
+		 * @param textures textures of the engine's own on memory shared with the other API ({@link #importEngineTexture})
+		 */
+		public void signalTextures(Collection<GpuTexture> textures) {
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				EXTSemaphore.glSignalSemaphoreEXT(semaphore, stack.mallocInt(0), textureIds(textures, stack), generalLayouts(textures.size(), stack));
+			}
+			GL11.glFlush();
+		}
+
+		private static IntBuffer textureIds(Collection<GpuTexture> textures, MemoryStack stack) {
+			IntBuffer ids = stack.mallocInt(textures.size());
+			for (GpuTexture texture : textures)
+				ids.put(((Gl46Texture) texture).id());
+			return ids.flip();
+		}
+
+		private static IntBuffer generalLayouts(int count, MemoryStack stack) {
+			IntBuffer layouts = stack.mallocInt(count);
+			for (int i = 0; i < count; i++)
+				layouts.put(EXTSemaphore.GL_LAYOUT_GENERAL_EXT);
+			return layouts.flip();
+		}
+
 		private static IntBuffer ids(Collection<GpuBuffer> buffers, MemoryStack stack) {
 			IntBuffer ids = stack.mallocInt(buffers.size());
 			for (GpuBuffer buffer : buffers)
@@ -186,10 +225,11 @@ public final class Gl46Sharing {
 	/**
 	 * @param memoryHandle the Windows handle of memory exported by the other API, holding one image with an allocation
 	 *                     of its own
+	 * @param dedicated    whether the memory was allocated as dedicated to the image, as the exporter says
 	 * @param depth        a 32-bit floating-point depth image; otherwise RGBA8
 	 */
-	public static Texture importTexture(long memoryHandle, long memoryBytes, int width, int height, boolean depth) {
-		int memory = importMemory(memoryHandle, memoryBytes);
+	public static Texture importTexture(long memoryHandle, long memoryBytes, boolean dedicated, int width, int height, boolean depth) {
+		int memory = importMemory(memoryHandle, memoryBytes, dedicated);
 		int texture = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
 		EXTMemoryObject.glTextureStorageMem2DEXT(texture, 1, depth ? GL30.GL_DEPTH_COMPONENT32F : GL11.GL_RGBA8, width, height, memory, 0);
 		return new Texture(memory, texture, depth);
@@ -198,10 +238,11 @@ public final class Gl46Sharing {
 	/**
 	 * A colour texture of any format on another API's memory.
 	 *
+	 * @param dedicated      whether the memory was allocated as dedicated to the image, as the exporter says
 	 * @param internalFormat the OpenGL format that is the same as the format the other API made the image in (GL_R32F, say)
 	 */
-	public static Texture importColourTexture(long memoryHandle, long memoryBytes, int width, int height, int internalFormat) {
-		int memory = importMemory(memoryHandle, memoryBytes);
+	public static Texture importColourTexture(long memoryHandle, long memoryBytes, boolean dedicated, int width, int height, int internalFormat) {
+		int memory = importMemory(memoryHandle, memoryBytes, dedicated);
 		int texture = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
 		EXTMemoryObject.glTextureStorageMem2DEXT(texture, 1, internalFormat, width, height, memory, 0);
 		return new Texture(memory, texture, false);
@@ -209,7 +250,8 @@ public final class Gl46Sharing {
 
 	/** @param memoryHandle the Windows handle of memory exported by the other API, holding one buffer */
 	public static Buffer importBuffer(long memoryHandle, long memoryBytes, long sizeBytes) {
-		int memory = importMemory(memoryHandle, memoryBytes);
+		// (the exporter gives each shared buffer an allocation of its own)
+		int memory = importMemory(memoryHandle, memoryBytes, true);
 		int buffer = GL45.glCreateBuffers();
 		EXTMemoryObject.glNamedBufferStorageMemEXT(buffer, sizeBytes, memory, 0);
 		return new Buffer(memory, buffer);
@@ -229,11 +271,38 @@ public final class Gl46Sharing {
 		Runnable released) {
 		if (!(device instanceof Gl46Device gl))
 			throw new IllegalArgumentException("not an OpenGL device: " + device);
-		int memory = importMemory(memoryHandle, memoryBytes);
+		int memory = importMemory(memoryHandle, memoryBytes, true);
 		int buffer = GL45.glCreateBuffers();
 		EXTMemoryObject.glNamedBufferStorageMemEXT(buffer, sizeBytes, memory, 0);
 		gl.budget().onAllocate(category, sizeBytes);
 		return new Gl46Buffer(buffer, new BufferDesc(label, sizeBytes, BufferUsage.GPU_ONLY, category), null, gl.budget(), () -> {
+			EXTMemoryObject.glDeleteMemoryObjectsEXT(memory);
+			released.run();
+		});
+	}
+
+	/**
+	 * A texture on memory another API allocated, made one of the engine's own textures: the device samples it, binds it
+	 * as an image and attaches it as it does any other, and it is charged to the device's memory budget. Closing it
+	 * deletes the OpenGL texture and its memory object and then runs {@code released}: the other API may free the memory
+	 * once the GPU has finished what was asked of it before then.
+	 *
+	 * @param device       the engine's device, which must be this package's
+	 * @param desc         what the other API made the image as: its size, the format that is the same bits as the other
+	 *                     API's, and one mip level
+	 * @param memoryHandle the Windows handle of memory exported by the other API, holding one image
+	 * @param dedicated    whether the memory was allocated as dedicated to the image, as the exporter says
+	 */
+	public static GpuTexture importEngineTexture(GfxDevice device, TextureDesc desc, long memoryHandle, long memoryBytes, boolean dedicated, Runnable released) {
+		if (!(device instanceof Gl46Device gl))
+			throw new IllegalArgumentException("not an OpenGL device: " + device);
+		if (desc.mipLevels() != 1)
+			throw new IllegalArgumentException(desc.label() + ": a texture on shared memory has one mip level");
+		int memory = importMemory(memoryHandle, memoryBytes, dedicated);
+		int texture = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+		EXTMemoryObject.glTextureStorageMem2DEXT(texture, 1, Gl46Formats.internalFormat(desc.format()), desc.width(), desc.height(), memory, 0);
+		gl.budget().onAllocate(desc.category(), desc.sizeBytes());
+		return new Gl46Texture(texture, desc.label(), desc.width(), desc.height(), desc.format(), desc, gl.budget(), () -> {
 			EXTMemoryObject.glDeleteMemoryObjectsEXT(memory);
 			released.run();
 		});
@@ -246,10 +315,15 @@ public final class Gl46Sharing {
 		return new Semaphore(semaphore);
 	}
 
-	private static int importMemory(long handle, long bytes) {
+	/**
+	 * @param dedicated whether the exporter made the memory as an allocation dedicated to the one image or buffer in it.
+	 *                  It must be said exactly as it is: told that an image's memory is dedicated when it is not, the
+	 *                  driver lays the image's pixels out differently from the exporter, and each API then finds the
+	 *                  other's picture cut into blocks and shuffled (seen on NVIDIA, driver 621.40)
+	 */
+	private static int importMemory(long handle, long bytes, boolean dedicated) {
 		int memory = EXTMemoryObject.glCreateMemoryObjectsEXT();
-		// the exporter gave each image and buffer an allocation of its own, and the importer must say so
-		EXTMemoryObject.glMemoryObjectParameteriEXT(memory, EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, GL11.GL_TRUE);
+		EXTMemoryObject.glMemoryObjectParameteriEXT(memory, EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, dedicated ? GL11.GL_TRUE : GL11.GL_FALSE);
 		EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(memory, bytes, EXTMemoryObjectWin32.GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, handle);
 		return memory;
 	}

@@ -52,7 +52,7 @@ class EngineControllerTest {
 		}
 
 		@Override
-		public List<String> describeTracingDevice() {
+		public List<String> describeTracingDevice(GfxDevice device) {
 			return List.of("Vulkan: not available (test)");
 		}
 

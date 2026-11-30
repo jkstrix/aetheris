@@ -66,7 +66,9 @@ import org.lwjgl.vulkan.VkExternalBufferProperties;
 import org.lwjgl.vulkan.VkExternalMemoryBufferCreateInfo;
 import org.lwjgl.vulkan.VkExternalMemoryImageCreateInfo;
 import org.lwjgl.vulkan.VkFenceCreateInfo;
+import org.lwjgl.vulkan.VkFormatProperties;
 import org.lwjgl.vulkan.VkImageCreateInfo;
+import org.lwjgl.vulkan.VkImageMemoryRequirementsInfo2;
 import org.lwjgl.vulkan.VkImageMemoryBarrier;
 import org.lwjgl.vulkan.VkImageSubresourceRange;
 import org.lwjgl.vulkan.VkImageViewCreateInfo;
@@ -74,9 +76,12 @@ import org.lwjgl.vulkan.VkInstance;
 import org.lwjgl.vulkan.VkInstanceCreateInfo;
 import org.lwjgl.vulkan.VkMemoryAllocateFlagsInfo;
 import org.lwjgl.vulkan.VkMemoryAllocateInfo;
+import org.lwjgl.vulkan.VkMemoryBarrier;
 import org.lwjgl.vulkan.VkMemoryDedicatedAllocateInfo;
+import org.lwjgl.vulkan.VkMemoryDedicatedRequirements;
 import org.lwjgl.vulkan.VkMemoryGetWin32HandleInfoKHR;
 import org.lwjgl.vulkan.VkMemoryRequirements;
+import org.lwjgl.vulkan.VkMemoryRequirements2;
 import org.lwjgl.vulkan.VkPhysicalDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructureFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceExternalBufferInfo;
@@ -100,12 +105,23 @@ import org.lwjgl.vulkan.VkWriteDescriptorSetAccelerationStructureKHR;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.comedymonkey.aetheris.gfx.api.BufferBinding;
 import com.comedymonkey.aetheris.gfx.api.BufferDesc;
 import com.comedymonkey.aetheris.gfx.api.BufferUsage;
+import com.comedymonkey.aetheris.gfx.api.ComputeDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuProgram;
 import com.comedymonkey.aetheris.gfx.api.GpuResource;
 import com.comedymonkey.aetheris.gfx.api.GpuSampler;
+import com.comedymonkey.aetheris.gfx.api.GpuTexture;
+import com.comedymonkey.aetheris.gfx.api.ImageBinding;
+import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
 import com.comedymonkey.aetheris.gfx.api.SamplerDesc;
+import com.comedymonkey.aetheris.gfx.api.ShaderCompileException;
+import com.comedymonkey.aetheris.gfx.api.ShaderStage;
+import com.comedymonkey.aetheris.gfx.api.TextureBinding;
+import com.comedymonkey.aetheris.gfx.api.TextureDesc;
+import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 
 /**
@@ -119,10 +135,12 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * whenever the same is asked for; they belong to the device and go with it. Pipelines are built through a Vulkan
  * pipeline cache, which can be kept in a file between runs ({@link PipelineCacheFile}).
  * <p>
- * It is not an implementation of the engine's {@code GfxDevice}: that interface is for drawing into the frame OpenGL
- * shares with the game and every other mod, which stays OpenGL (docs/phases/09-vulkan-device.md says why). Where the
- * engine's own descriptions fit they are used: a buffer is described by a {@link BufferDesc} and is a {@link GpuBuffer},
- * a sampler by a {@link SamplerDesc}, and everything closable is a {@link GpuResource}.
+ * It is one of the engine's devices as far as computing goes ({@link ComputeDevice}): buffers, textures and compute
+ * programs are made on it from the engine's own descriptions, and a compute shader written for the OpenGL device runs
+ * on it unchanged, so the render graph can place a compute pass on either. It is not a {@code GfxDevice}: drawing into
+ * the frame OpenGL shares with the game and every other mod stays OpenGL (docs/phases/09-vulkan-device.md says why).
+ * Beside that it has what only Vulkan has, by its own names: acceleration structures, descriptor sets and pipelines for
+ * shaders written for Vulkan, and command buffers.
  * <p>
  * What it creates can be shared with the game's OpenGL context without copying: images and buffers are allocated here
  * and exported as Windows handles for OpenGL to import, and work is handed from one API to the other through exported
@@ -132,10 +150,12 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * <p>
  * Windows only so far. Not thread-safe: use it from one thread.
  */
-public final class VulkanDevice implements AutoCloseable {
+public final class VulkanDevice implements ComputeDevice {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	/** How much the CPU can read back in one go. */
 	private static final long READBACK_BYTES = 64 << 10;
+	/** How much can be on its way into {@link BufferUsage#DYNAMIC} buffers at once, before the GPU is waited for. */
+	private static final long STAGING_BYTES = 256 << 10;
 
 	/**
 	 * What every object the device hands out to be closed has: a name, and a close that lets it go, once. The user
@@ -155,7 +175,13 @@ public final class VulkanDevice implements AutoCloseable {
 
 		@Override
 		public void close() {
+			// (descriptor sets kept for dispatches that bound it are of no more use, and would name a thing that is gone)
+			forgetBound(this);
 			entry.release();
+		}
+
+		final VulkanDevice device() {
+			return VulkanDevice.this;
 		}
 
 		/** @throws IllegalStateException once it is closed, so a closed object's handle is never handed to Vulkan */
@@ -288,11 +314,21 @@ public final class VulkanDevice implements AutoCloseable {
 	/** An image shared with OpenGL. Closing it waits until the GPU is idle. */
 	public final class SharedImage extends Image {
 		private final long memoryHandle, memoryBytes;
+		private final boolean dedicated;
 
-		SharedImage(VulkanResources.Entry entry, long handle, int width, int height, int format, boolean depth, long memoryHandle, long memoryBytes) {
+		SharedImage(VulkanResources.Entry entry, long handle, int width, int height, int format, boolean depth, long memoryHandle, long memoryBytes, boolean dedicated) {
 			super(entry, handle, width, height, format, depth);
 			this.memoryHandle = memoryHandle;
 			this.memoryBytes = memoryBytes;
+			this.dedicated = dedicated;
+		}
+
+		/**
+		 * Whether its memory was allocated as dedicated to it, which is done when the card asks for that and not
+		 * otherwise. OpenGL must be told the same when it imports the memory, or it lays the pixels out differently.
+		 */
+		public boolean dedicated() {
+			return dedicated;
 		}
 
 		/** The Windows handle OpenGL imports the memory by. */
@@ -302,6 +338,97 @@ public final class VulkanDevice implements AutoCloseable {
 
 		public long memoryBytes() {
 			return memoryBytes;
+		}
+	}
+
+	/**
+	 * A texture as the engine describes one: an image and a view of it, kept in the general layout from the moment it is
+	 * made, in which it can be sampled, written as an image and handed to OpenGL alike.
+	 */
+	public class Texture extends Resource implements GpuTexture {
+		private final TextureDesc desc;
+		final Image image;
+		final ImageView view;
+
+		Texture(VulkanResources.Entry entry, TextureDesc desc, Image image, ImageView view) {
+			super(entry);
+			this.desc = desc;
+			this.image = image;
+			this.view = view;
+		}
+
+		@Override
+		public int width() {
+			return desc.width();
+		}
+
+		@Override
+		public int height() {
+			return desc.height();
+		}
+
+		@Override
+		public TextureFormat format() {
+			return desc.format();
+		}
+
+		@Override
+		public boolean owned() {
+			return true;
+		}
+	}
+
+	/** A texture whose memory OpenGL can import. Closing it waits until the GPU is idle. */
+	public final class ExportedTexture extends Texture {
+		ExportedTexture(VulkanResources.Entry entry, TextureDesc desc, SharedImage image, ImageView view) {
+			super(entry, desc, image, view);
+		}
+
+		/** The Windows handle OpenGL imports the memory by. */
+		public long memoryHandle() {
+			return ((SharedImage) image).memoryHandle();
+		}
+
+		public long memoryBytes() {
+			return ((SharedImage) image).memoryBytes();
+		}
+
+		/** Whether the memory is dedicated to the image, for OpenGL to be told the same ({@link SharedImage#dedicated}). */
+		public boolean dedicated() {
+			return ((SharedImage) image).dedicated();
+		}
+	}
+
+	/**
+	 * A compute program made from the engine's GLSL: its pipeline, and the layout of the one descriptor set it binds,
+	 * read from the compiled shader. Both belong to the device and are shared with any other program of the same shader.
+	 */
+	public final class Program extends Resource implements GpuProgram {
+		final DescriptorLayout layout;
+		final ComputePipeline pipeline;
+
+		Program(VulkanResources.Entry entry, DescriptorLayout layout, ComputePipeline pipeline) {
+			super(entry);
+			this.layout = layout;
+			this.pipeline = pipeline;
+		}
+	}
+
+	/** What one dispatch bound: a descriptor set written for this is good for every later dispatch that binds the same. */
+	private record Bound(Program program, List<BufferBinding> buffers, List<TextureBinding> textures, List<ImageBinding> images, GpuBuffer uniforms) {
+		boolean mentions(Object resource) {
+			if (program == resource || uniforms == resource)
+				return true;
+			for (BufferBinding binding : buffers)
+				if (binding.buffer() == resource)
+					return true;
+			for (TextureBinding binding : textures)
+				if (binding.texture() == resource || binding.sampler() == resource)
+					return true;
+			for (ImageBinding binding : images)
+				if (binding.texture() == resource)
+					return true;
+			return false;
 		}
 	}
 
@@ -434,11 +561,20 @@ public final class VulkanDevice implements AutoCloseable {
 
 		/** An image a shader samples, in the layout for being read by shaders. */
 		public void writeSampledImage(int binding, ImageView view, Sampler sampler) {
+			writeSampledImage(binding, view, sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		}
+
+		/**
+		 * An image a shader samples.
+		 *
+		 * @param imageLayout the Vulkan layout the image will be in when the shader runs
+		 */
+		public void writeSampledImage(int binding, ImageView view, Sampler sampler, int imageLayout) {
 			typeAt(binding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				vkUpdateDescriptorSets(device, VkWriteDescriptorSet.calloc(1, stack).sType$Default().dstSet(handle()).dstBinding(binding)
 					.descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(1)
-					.pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler.handle()).imageView(view.handle()).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)),
+					.pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler.handle()).imageView(view.handle()).imageLayout(imageLayout)),
 					null);
 			}
 		}
@@ -519,7 +655,21 @@ public final class VulkanDevice implements AutoCloseable {
 	private final Map<ShaderKey.Pipeline, ComputePipeline> pipelines = new HashMap<>();
 	/** For {@link #runCompute}: one set for each layout it has used, written again on each run. */
 	private final Map<DescriptorLayout, DescriptorSet> runSets = new HashMap<>();
+	/** For {@link #dispatchCompute}: the set written for each distinct list of things bound, until one of them is closed. */
+	private final Map<Bound, DescriptorSet> dispatchSets = new HashMap<>();
 	private final Buffer readback;
+	/**
+	 * Where bytes for {@link #writeBuffer} wait for the GPU to copy them: filled from the start, and begun again each
+	 * time the GPU is idle.
+	 */
+	private final Buffer staging;
+	private long stagingAt;
+	/** The commands being gathered between {@link #beginBatch} and {@link #endBatch}; null outside one. */
+	private VkCommandBuffer batch;
+	/** What the batch's first submission must wait for; null once it has been submitted, or for nothing. */
+	private SharedSemaphore batchAfter;
+	/** Whether the batch holds commands not yet submitted that read {@link #staging}. */
+	private boolean stagingPinned;
 	/** Command buffers submitted without waiting, freed when the device is next idle. */
 	private final List<VkCommandBuffer> submitted = new ArrayList<>();
 	private final List<Long> windowsHandles = new ArrayList<>();
@@ -541,6 +691,8 @@ public final class VulkanDevice implements AutoCloseable {
 		this.pipelineCache = createPipelineCache();
 		// a buffer the CPU can read, to copy results into
 		this.readback = createBuffer(new BufferDesc("read-back", READBACK_BYTES, BufferUsage.CPU_READ_PERSISTENT, MemoryCategory.STAGING), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+			VulkanResources.Owner.DEVICE);
+		this.staging = createBuffer(new BufferDesc("staging", STAGING_BYTES, BufferUsage.CPU_WRITE_PERSISTENT, MemoryCategory.STAGING), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
 			VulkanResources.Owner.DEVICE);
 	}
 
@@ -706,21 +858,31 @@ public final class VulkanDevice implements AutoCloseable {
 	 * A buffer with memory of its own, for its caller to close.
 	 *
 	 * @param usage Vulkan buffer usage flags; with VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT it has a
-	 *              {@link Buffer#deviceAddress}, which needs ray tracing to be on
-	 * @throws IllegalArgumentException for {@link BufferUsage#DYNAMIC}, which is written through a call this device does
-	 *                                  not have; a buffer the CPU writes is {@link BufferUsage#CPU_WRITE_PERSISTENT}
+	 *              {@link Buffer#deviceAddress}, which needs ray tracing to be on. A {@link BufferUsage#DYNAMIC} buffer
+	 *              must have VK_BUFFER_USAGE_TRANSFER_DST_BIT, since {@link #writeBuffer} fills it by a copy
 	 */
 	public Buffer createBuffer(BufferDesc desc, int usage) {
 		return createBuffer(desc, usage, VulkanResources.Owner.CALLER);
 	}
 
+	/**
+	 * A buffer for compute shaders to read and write as a storage block or a uniform block, and to copy into and out of.
+	 * A {@link BufferUsage#DYNAMIC} one is in the card's own memory and written through {@link #writeBuffer}.
+	 */
+	@Override
+	public Buffer createBuffer(BufferDesc desc) {
+		return createBuffer(desc,
+			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+	}
+
 	private Buffer createBuffer(BufferDesc desc, int usage, VulkanResources.Owner owner) {
 		requireOpen();
 		boolean cpu = switch (desc.usage()) {
-			case GPU_ONLY -> false;
+			case GPU_ONLY, DYNAMIC -> false;
 			case CPU_WRITE_PERSISTENT, CPU_READ_PERSISTENT -> true;
-			case DYNAMIC -> throw new IllegalArgumentException(desc.label() + ": a Vulkan buffer the CPU writes is CPU_WRITE_PERSISTENT, mapped for its life");
 		};
+		if (desc.usage() == BufferUsage.DYNAMIC && (usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0)
+			throw new IllegalArgumentException(desc.label() + ": a dynamic buffer is filled by copies, and was not made to be copied into");
 		boolean addressed = (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0;
 		if (addressed && !rayTracing)
 			throw new IllegalStateException(desc.label() + ": buffers are addressed by the GPU only on a device with ray tracing");
@@ -874,6 +1036,8 @@ public final class VulkanDevice implements AutoCloseable {
 				.pNext(VkExternalMemoryImageCreateInfo.calloc(stack)
 					.sType$Default()
 					.handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT))
+				// (asked of an image that an OpenGL texture will be laid over, where OpenGL has texture views: EXT_external_objects, issue 17)
+				.flags(VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)
 				.imageType(VK_IMAGE_TYPE_2D)
 				.format(format)
 				.extent(extent -> extent.set(width, height, 1))
@@ -886,9 +1050,15 @@ public final class VulkanDevice implements AutoCloseable {
 				.initialLayout(VK_IMAGE_LAYOUT_UNDEFINED), null, handle), "creating a shared image, " + label);
 			long image = handle.get(0), memory = VK_NULL_HANDLE;
 			try {
-				VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
-				vkGetImageMemoryRequirements(device, image, requirements);
-				memory = allocateExported(requirements, VkMemoryDedicatedAllocateInfo.calloc(stack).sType$Default().image(image), stack);
+				// Memory dedicated to the image only where the card asks for it. OpenGL is told which it was, and must be:
+				// an image given dedicated memory it did not ask for, and OpenGL told so, was laid out by the two APIs in
+				// different orders of the same blocks.
+				VkMemoryDedicatedRequirements wants = VkMemoryDedicatedRequirements.calloc(stack).sType$Default();
+				VkMemoryRequirements2 asked = VkMemoryRequirements2.calloc(stack).sType$Default().pNext(wants.address());
+				VK11.vkGetImageMemoryRequirements2(device, VkImageMemoryRequirementsInfo2.calloc(stack).sType$Default().image(image), asked);
+				VkMemoryRequirements requirements = asked.memoryRequirements();
+				boolean dedicated = wants.requiresDedicatedAllocation() || wants.prefersDedicatedAllocation();
+				memory = allocateExported(requirements, dedicated ? VkMemoryDedicatedAllocateInfo.calloc(stack).sType$Default().image(image) : null, stack);
 				check(vkBindImageMemory(device, image, memory, 0), "binding a shared image's memory");
 				long exported = exportMemory(memory, stack), own = memory;
 				VulkanResources.Entry entry = resources.add("shared image", label, requirements.size(), MemoryCategory.FRAME, VulkanResources.Owner.CALLER, () -> {
@@ -896,7 +1066,7 @@ public final class VulkanDevice implements AutoCloseable {
 					vkDestroyImage(device, image, null);
 					vkFreeMemory(device, own, null);
 				});
-				return new SharedImage(entry, image, width, height, format, depth, exported, requirements.size());
+				return new SharedImage(entry, image, width, height, format, depth, exported, requirements.size(), dedicated);
 			} catch (RuntimeException | Error e) {
 				vkDestroyImage(device, image, null);
 				if (memory != VK_NULL_HANDLE)
@@ -906,14 +1076,18 @@ public final class VulkanDevice implements AutoCloseable {
 		}
 	}
 
-	/** Memory of its own for one image or buffer, exportable. Drivers commonly require the dedicated allocation. */
+	/**
+	 * Memory for one image or buffer, exportable.
+	 *
+	 * @param dedicated what makes the allocation dedicated to that image or buffer, or null for an ordinary allocation
+	 */
 	private long allocateExported(VkMemoryRequirements requirements, VkMemoryDedicatedAllocateInfo dedicated, MemoryStack stack) {
 		LongBuffer handle = stack.mallocLong(1);
 		check(vkAllocateMemory(device, VkMemoryAllocateInfo.calloc(stack)
 			.sType$Default()
 			.pNext(VkExportMemoryAllocateInfo.calloc(stack)
 				.sType$Default()
-				.pNext(dedicated.address())
+				.pNext(dedicated == null ? 0 : dedicated.address())
 				.handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT))
 			.allocationSize(requirements.size())
 			.memoryTypeIndex(memoryType(physical, requirements.memoryTypeBits(), VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, stack)), null, handle),
@@ -938,6 +1112,10 @@ public final class VulkanDevice implements AutoCloseable {
 	 * @param usage  Vulkan image usage flags
 	 */
 	public Image createImage(String label, int width, int height, int format, int usage, MemoryCategory category) {
+		return createImage(label, width, height, format, usage, false, category);
+	}
+
+	private Image createImage(String label, int width, int height, int format, int usage, boolean depth, MemoryCategory category) {
 		requireOpen();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			LongBuffer handle = stack.mallocLong(1);
@@ -963,7 +1141,7 @@ public final class VulkanDevice implements AutoCloseable {
 					vkDestroyImage(device, image, null);
 					vkFreeMemory(device, own, null);
 				});
-				return new Image(entry, image, width, height, format, false);
+				return new Image(entry, image, width, height, format, depth);
 			} catch (RuntimeException | Error e) {
 				vkDestroyImage(device, image, null);
 				if (memory != VK_NULL_HANDLE)
@@ -1007,6 +1185,306 @@ public final class VulkanDevice implements AutoCloseable {
 			long sampler = handle.get(0);
 			return new Sampler(resources.add("sampler", desc.label(), 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySampler(device, sampler, null)), sampler);
 		}
+	}
+
+	/**
+	 * A texture of one mip level, in the card's own memory, for compute shaders to sample and (a colour texture) to write
+	 * as an image.
+	 *
+	 * @throws IllegalArgumentException for a texture with a mip chain, which this device does not make yet
+	 */
+	@Override
+	public Texture createTexture(TextureDesc desc) {
+		return texture(desc, false);
+	}
+
+	/** As {@link #createTexture}, on memory OpenGL can import: the same texture for both APIs. */
+	public ExportedTexture createExportedTexture(TextureDesc desc) {
+		return (ExportedTexture) texture(desc, true);
+	}
+
+	private Texture texture(TextureDesc desc, boolean exported) {
+		requireOpen();
+		if (desc.mipLevels() != 1)
+			throw new IllegalArgumentException(desc.label() + ": the Vulkan device makes textures of one mip level, not " + desc.mipLevels());
+		int format = VulkanFormats.of(desc.format());
+		boolean depth = desc.format().kind() != TextureFormat.Kind.COLOR;
+		int usage = textureUsage(format, depth);
+		Image image = exported ? sharedImage(desc.label(), desc.width(), desc.height(), format, usage, depth)
+			: createImage(desc.label(), desc.width(), desc.height(), format, usage, depth, desc.category());
+		ImageView view = null;
+		try {
+			view = createImageView(desc.label(), image);
+			// (what it holds is undefined until something writes it, as a new texture's is anywhere)
+			submit(commands -> {
+				try (MemoryStack stack = MemoryStack.stackPush()) {
+					transition(commands, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, stack);
+				}
+			}, null, null);
+		} catch (RuntimeException | Error e) {
+			if (view != null)
+				view.close();
+			image.close();
+			throw e;
+		}
+		ImageView made = view;
+		VulkanResources.Entry entry = resources.add("texture", desc.label(), 0, null, VulkanResources.Owner.CALLER, () -> {
+			made.close();
+			image.close();
+		});
+		return exported ? new ExportedTexture(entry, desc, (SharedImage) image, made) : new Texture(entry, desc, image, made);
+	}
+
+	/** Every use the card allows a texture of this format that the engine might make of it. */
+	private int textureUsage(int format, boolean depth) {
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			VkFormatProperties properties = VkFormatProperties.malloc(stack);
+			vkGetPhysicalDeviceFormatProperties(physical, format, properties);
+			int can = properties.optimalTilingFeatures();
+			int usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+			if (depth)
+				return usage | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+			if ((can & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0)
+				usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+			if ((can & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) != 0)
+				usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+			return usage;
+		}
+	}
+
+	/**
+	 * A compute program from the engine's GLSL, compiled here for Vulkan with each kind of binding moved to its own range
+	 * ({@link VulkanShaderCompiler#compileEngineCompute}). What it binds is read from the compiled shader.
+	 *
+	 * @throws IllegalArgumentException for a program with stages other than compute, or one that binds something a
+	 *                                  dispatch cannot supply (an array of textures, an acceleration structure)
+	 * @throws ShaderCompileException   with the compiler's message when it doesn't compile
+	 */
+	@Override
+	public Program createProgram(ProgramDesc desc) {
+		requireOpen();
+		String source = desc.sources().get(ShaderStage.COMPUTE);
+		if (source == null)
+			throw new IllegalArgumentException(desc.label() + ": the Vulkan device runs compute programs only");
+		ByteBuffer spirv;
+		try {
+			spirv = VulkanShaderCompiler.compileEngineCompute(desc.label(), source);
+		} catch (IllegalStateException e) {
+			throw new ShaderCompileException(desc.label(), "COMPUTE stage did not compile for Vulkan", e.getMessage());
+		}
+		try {
+			List<DescriptorBinding> bindings = SpirvBindings.read(spirv);
+			for (DescriptorBinding binding : bindings) {
+				boolean bindable = binding.type() == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || binding.type() == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+					|| binding.type() == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || binding.type() == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+				if (!bindable || binding.count() != 1)
+					throw new IllegalArgumentException(desc.label() + ": binding " + binding.binding() + " (descriptor type " + binding.type() + ", " + binding.count()
+						+ " of them) is not something a dispatch can bind");
+			}
+			DescriptorLayout layout = descriptorLayout(bindings.toArray(new DescriptorBinding[0]));
+			ComputePipeline pipeline = computePipeline(desc.label(), spirv, layout, 0);
+			return new Program(resources.add("program", desc.label(), 0, null, VulkanResources.Owner.CALLER, () -> {}), layout, pipeline);
+		} finally {
+			MemoryUtil.memFree(spirv);
+		}
+	}
+
+	/**
+	 * Copies bytes into a {@link BufferUsage#DYNAMIC} buffer, in order with the dispatches around it: the bytes wait in
+	 * the device's staging memory and the GPU copies them from there when it reaches this point of the work.
+	 *
+	 * @param data a direct buffer; its remaining bytes are written, and its position is not moved
+	 */
+	@Override
+	public void writeBuffer(GpuBuffer buffer, long offset, ByteBuffer data) {
+		requireOpen();
+		Buffer target = own(buffer);
+		if (target.usage() != BufferUsage.DYNAMIC)
+			throw new IllegalArgumentException(buffer.label() + " is not a dynamic buffer");
+		long bytes = data.remaining();
+		if (offset < 0 || offset + bytes > target.sizeBytes())
+			throw new IllegalArgumentException(buffer.label() + ": " + bytes + " bytes at " + offset + " do not fit in its " + target.sizeBytes());
+		if (bytes > STAGING_BYTES)
+			throw new IllegalArgumentException(buffer.label() + ": " + bytes + " bytes are more than can be written in one go (" + STAGING_BYTES + ")");
+		if (bytes == 0)
+			return;
+		if (stagingAt + bytes > STAGING_BYTES) {
+			// the staging memory is full: everything that still reads it is sent off and waited for, and it begins again
+			if (batch != null)
+				submitBatchSoFar();
+			waitIdle();
+		}
+		long from = stagingAt, to = offset;
+		stagingAt += bytes + 3 & ~3L;
+		MemoryUtil.memCopy(MemoryUtil.memAddress(data), staging.mappedAddress() + from, bytes);
+		Consumer<VkCommandBuffer> record = commands -> {
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				vkCmdCopyBuffer(commands, staging.handle(), target.handle(), VkBufferCopy.calloc(1, stack).srcOffset(from).dstOffset(to).size(bytes));
+				seenByWhatFollows(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, stack);
+			}
+		};
+		if (batch != null) {
+			record.accept(batch);
+			stagingPinned = true;
+		} else {
+			submit(record, null, null);
+		}
+	}
+
+	/**
+	 * Runs a compute program. Outside a batch it waits until the GPU has done it; between {@link #beginBatch} and
+	 * {@link #endBatch} it is added to the batch, and done when the batch is.
+	 * <p>
+	 * Storage block N of the shader is the buffer bound with index N, texture N the one bound at unit N, image N likewise,
+	 * and uniform block 0 is {@code uniforms}. Something the shader declares and the dispatch does not bind is left
+	 * unbound, which is sound only if the shader never touches it. Images are bound at mip level 0.
+	 *
+	 * @throws IllegalArgumentException for anything bound that this device did not make
+	 */
+	@Override
+	public void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, List<TextureBinding> textures, List<ImageBinding> images, GpuBuffer uniforms,
+		int groupsX, int groupsY, int groupsZ) {
+		requireOpen();
+		if (!(program instanceof Program compiled) || compiled.device() != this)
+			throw new IllegalArgumentException(program.label() + " is not a program of this Vulkan device");
+		compiled.ensureOpen();
+		Bound bound = new Bound(compiled, List.copyOf(buffers), List.copyOf(textures), List.copyOf(images), uniforms);
+		DescriptorSet set = dispatchSets.get(bound);
+		if (set == null) {
+			set = createDescriptorSet(compiled.label(), compiled.layout, VulkanResources.Owner.DEVICE);
+			try {
+				write(set, bound);
+			} catch (RuntimeException e) {
+				set.close();
+				throw e;
+			}
+			dispatchSets.put(bound, set);
+		}
+		long descriptors = set.handle();
+		Consumer<VkCommandBuffer> record = commands -> {
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, compiled.pipeline.handle());
+				vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, compiled.pipeline.layout(), 0, stack.longs(descriptors), null);
+				vkCmdDispatch(commands, groupsX, groupsY, groupsZ);
+				seenByWhatFollows(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, stack);
+			}
+		};
+		if (batch != null)
+			record.accept(batch);
+		else
+			submit(record, null, null);
+	}
+
+	/** Writes into a new set everything a dispatch bound that the program's shader declares. */
+	private void write(DescriptorSet set, Bound bound) {
+		for (DescriptorBinding binding : bound.program().layout.bindings()) {
+			int number = binding.binding();
+			switch (binding.type()) {
+				case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER -> {
+					for (BufferBinding given : bound.buffers())
+						if (given.index() == number - VulkanShaderCompiler.STORAGE_BASE)
+							set.writeBuffer(number, own(given.buffer()));
+				}
+				case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER -> {
+					if (number == VulkanShaderCompiler.UNIFORM_BASE && bound.uniforms() != null)
+						set.writeBuffer(number, own(bound.uniforms()));
+				}
+				case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER -> {
+					for (TextureBinding given : bound.textures())
+						if (given.unit() == number - VulkanShaderCompiler.TEXTURE_BASE) {
+							if (!(given.sampler() instanceof Sampler sampler) || sampler.device() != this)
+								throw new IllegalArgumentException(given.sampler().label() + " is not a sampler of this Vulkan device");
+							set.writeSampledImage(number, own(given.texture()).view, sampler, VK_IMAGE_LAYOUT_GENERAL);
+						}
+				}
+				case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE -> {
+					for (ImageBinding given : bound.images())
+						if (given.unit() == number - VulkanShaderCompiler.IMAGE_BASE) {
+							if (given.level() != 0)
+								throw new IllegalArgumentException(given.texture().label() + ": the Vulkan device's textures have one mip level, and level " + given.level() + " was bound");
+							set.writeStorageImage(number, own(given.texture()).view);
+						}
+				}
+				default -> throw new IllegalStateException("a program was made with a binding of descriptor type " + binding.type());
+			}
+		}
+	}
+
+	private Buffer own(GpuBuffer buffer) {
+		if (!(buffer instanceof Buffer own) || own.device() != this)
+			throw new IllegalArgumentException(buffer.label() + " is not a buffer of this Vulkan device");
+		return own;
+	}
+
+	private Texture own(GpuTexture texture) {
+		if (!(texture instanceof Texture own) || own.device() != this)
+			throw new IllegalArgumentException(texture.label() + " is not a texture of this Vulkan device");
+		return own;
+	}
+
+	/** Lets go of the descriptor sets kept for dispatches that bound something now being closed. */
+	private void forgetBound(Object resource) {
+		if (dispatchSets.isEmpty())
+			return;
+		List<Bound> stale = new ArrayList<>();
+		for (Bound bound : dispatchSets.keySet())
+			if (bound.mentions(resource))
+				stale.add(bound);
+		if (stale.isEmpty())
+			return;
+		// (a dispatch already sent to the GPU may still be using them)
+		waitIdleUnlessClosing();
+		for (Bound bound : stale)
+			dispatchSets.remove(bound).close();
+	}
+
+	/** What the commands so far wrote is seen by every command after them, of any kind. */
+	private static void seenByWhatFollows(VkCommandBuffer commands, int writingStage, int writeAccess, MemoryStack stack) {
+		vkCmdPipelineBarrier(commands, writingStage, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
+			VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(writeAccess).dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT), null, null);
+	}
+
+	/**
+	 * Begins gathering dispatches and buffer writes to send to the GPU together, without waiting for them: for work
+	 * handed over from OpenGL and handed back.
+	 *
+	 * @param after a semaphore OpenGL signals when its own work before this is done, which the GPU waits for before
+	 *              starting on the batch; null to start straight away
+	 * @throws IllegalStateException when a batch is already begun
+	 */
+	public void beginBatch(SharedSemaphore after) {
+		requireOpen();
+		if (batch != null)
+			throw new IllegalStateException("a batch is already begun on the Vulkan device");
+		batch = beginCommands();
+		batchAfter = after;
+	}
+
+	/**
+	 * Sends the batch to the GPU.
+	 *
+	 * @param signal a semaphore to signal when the GPU has done it, for OpenGL to wait on; null to wait here instead
+	 * @throws IllegalStateException when no batch is begun
+	 */
+	public void endBatch(SharedSemaphore signal) {
+		if (batch == null)
+			throw new IllegalStateException("no batch is begun on the Vulkan device");
+		VkCommandBuffer commands = batch;
+		SharedSemaphore after = batchAfter;
+		batch = null;
+		batchAfter = null;
+		stagingPinned = false;
+		submitCommands(commands, after, signal, signal == null);
+	}
+
+	/** Sends what the batch has gathered so far, without waiting for it, and carries on gathering. */
+	private void submitBatchSoFar() {
+		VkCommandBuffer commands = batch;
+		SharedSemaphore after = batchAfter;
+		batchAfter = null;
+		stagingPinned = false;
+		submitCommands(commands, after, null, false);
+		batch = beginCommands();
 	}
 
 	/** The layout of a compute shader's descriptor set: made the first time these bindings are asked for, then found again. */
@@ -1311,6 +1789,9 @@ public final class VulkanDevice implements AutoCloseable {
 		for (VkCommandBuffer commands : submitted)
 			vkFreeCommandBuffers(device, commandPool, commands);
 		submitted.clear();
+		// (nothing sent still reads the staging memory; commands gathered and not yet sent may)
+		if (!stagingPinned)
+			stagingAt = 0;
 	}
 
 	/** Before letting go of something OpenGL may still be using; while the device closes it is idle already. */
@@ -1320,13 +1801,20 @@ public final class VulkanDevice implements AutoCloseable {
 	}
 
 	/**
-	 * Records and submits one batch of commands.
+	 * Records and submits one lot of commands.
 	 *
 	 * @param after  a semaphore that must be signalled before the GPU starts on them, or null
 	 * @param signal a semaphore to signal when they are done; null waits here until they are
 	 */
 	private void submit(Consumer<VkCommandBuffer> record, SharedSemaphore after, SharedSemaphore signal) {
 		requireOpen();
+		VkCommandBuffer commands = beginCommands();
+		record.accept(commands);
+		submitCommands(commands, after, signal, signal == null);
+	}
+
+	/** A command buffer from the device's pool, begun, to be recorded into and given to {@link #submitCommands}. */
+	private VkCommandBuffer beginCommands() {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			PointerBuffer pointer = stack.mallocPointer(1);
 			check(vkAllocateCommandBuffers(device, VkCommandBufferAllocateInfo.calloc(stack)
@@ -1335,13 +1823,21 @@ public final class VulkanDevice implements AutoCloseable {
 				.level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
 				.commandBufferCount(1), pointer), "allocating a command buffer");
 			VkCommandBuffer commands = new VkCommandBuffer(pointer.get(0), device);
-			submitted.add(commands);
 			check(vkBeginCommandBuffer(commands, VkCommandBufferBeginInfo.calloc(stack)
 				.sType$Default()
 				.flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)), "beginning a command buffer");
-			record.accept(commands);
-			check(vkEndCommandBuffer(commands), "ending a command buffer");
+			return commands;
+		}
+	}
 
+	/**
+	 * @param after  a semaphore that must be signalled before the GPU starts on the commands, or null
+	 * @param signal a semaphore to signal when they are done, or null
+	 * @param wait   whether to wait here until the GPU has done them
+	 */
+	private void submitCommands(VkCommandBuffer commands, SharedSemaphore after, SharedSemaphore signal, boolean wait) {
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			check(vkEndCommandBuffer(commands), "ending a command buffer");
 			VkSubmitInfo info = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commands));
 			if (after != null)
 				info.waitSemaphoreCount(1)
@@ -1349,9 +1845,11 @@ public final class VulkanDevice implements AutoCloseable {
 					.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT));
 			if (signal != null)
 				info.pSignalSemaphores(stack.longs(signal.semaphore()));
+			// (freed when the device is next idle)
+			submitted.add(commands);
 			check(vkQueueSubmit(queue, info, VK_NULL_HANDLE), "submitting");
 		}
-		if (signal == null)
+		if (wait)
 			waitIdle();
 	}
 
@@ -1370,7 +1868,9 @@ public final class VulkanDevice implements AutoCloseable {
 	}
 
 	private static int aspect(Image target) {
-		return target.depth() ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+		if (!target.depth())
+			return VK_IMAGE_ASPECT_COLOR_BIT;
+		return VulkanFormats.hasStencil(target.format()) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
 	}
 
 	/**

@@ -20,7 +20,7 @@ public interface HostEnvironment {
 	 * What a second graphics API on this machine offers for hardware ray tracing, as lines of text for the log and the
 	 * overlay. Called once each time the engine switches on.
 	 */
-	java.util.List<String> describeTracingDevice();
+	java.util.List<String> describeTracingDevice(GfxDevice device);
 
 	/** The world's terrain, for the engine to mesh. */
 	com.comedymonkey.aetheris.terrain.TerrainStreamer.Source terrainSource();

@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.comedymonkey.aetheris.gfx.api.ComputeDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
@@ -15,6 +16,10 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * (docs/architecture/01-pipeline.md, section 2). Passes are declared in the order they run. {@link #compile} then
  * drops the passes nothing depends on, works out how long each texture is needed, and lets textures that are never
  * needed at the same time share memory.
+ * <p>
+ * A pass runs on the device that draws the frame unless it says otherwise ({@link Pass#on}). A pass that only computes
+ * can be put on the second device, where there is one, and a texture that passes on both devices touch is then made
+ * on memory both use; {@link CompiledGraph} hands the work from one device to the other as the passes run.
  */
 public final class RenderGraph {
 	/** A texture in the graph, by declaration. */
@@ -28,6 +33,19 @@ public final class RenderGraph {
 	 */
 	public record TextureSpec(int width, int height, TextureFormat format, MemoryCategory category) {}
 
+	/** Which of the engine's devices a pass runs on. */
+	public enum Side {
+		/** The device that draws the frame. */
+		DRAWING,
+		/** The device beside it ({@link com.comedymonkey.aetheris.gfx.api.DeviceLink}), which only computes. */
+		SECOND
+	}
+
+	/** Where a texture of the graph's own is made, by which devices' passes touch it. */
+	enum Placement {
+		DRAWING, SECOND, SHARED
+	}
+
 	/** What a pass does when it runs. */
 	@FunctionalInterface
 	public interface PassBody {
@@ -36,8 +54,17 @@ public final class RenderGraph {
 
 	/** What a running pass can ask for. */
 	public interface PassContext {
-		/** The real texture behind a resource this pass declared that it reads or writes. */
+		/**
+		 * The real texture behind a resource this pass declared that it reads or writes, as the device the pass runs on
+		 * sees it: for binding on {@link #device} and no other.
+		 */
 		GpuTexture texture(Resource resource);
+
+		/**
+		 * The device the pass runs on. A pass that makes its programs and buffers on this, and does nothing but dispatch
+		 * compute shaders, can be placed on either side.
+		 */
+		ComputeDevice device();
 	}
 
 	/** The graph was declared wrongly: a name used twice, or a texture read that nothing wrote. */
@@ -66,6 +93,7 @@ public final class RenderGraph {
 		final List<Resource> reads = new ArrayList<>();
 		final List<Resource> writes = new ArrayList<>();
 		boolean sideEffect;
+		Side side = Side.DRAWING;
 		PassBody body = context -> {};
 
 		Pass(String name) {
@@ -79,6 +107,15 @@ public final class RenderGraph {
 
 		public Pass writes(Resource... resources) {
 			writes.addAll(List.of(resources));
+			return this;
+		}
+
+		/**
+		 * Puts the pass on one of the two devices; without this it is on the drawing device. A pass on the second device
+		 * can touch only the graph's own textures, not ones supplied from outside.
+		 */
+		public Pass on(Side side) {
+			this.side = java.util.Objects.requireNonNull(side);
 			return this;
 		}
 
@@ -179,10 +216,30 @@ public final class RenderGraph {
 			}
 		}
 
-		// textures of the same kind that are never alive together share one real texture
+		// which devices' passes touch each texture (what the frame wants at the end, the drawing device reads)
+		boolean[] onDrawing = new boolean[resourceList.size()], onSecond = new boolean[resourceList.size()];
+		for (int index = outputs.nextSetBit(0); index >= 0; index = outputs.nextSetBit(index + 1))
+			onDrawing[index] = true;
+		for (Pass pass : kept) {
+			List<Resource> touched = new ArrayList<>(pass.reads);
+			touched.addAll(pass.writes);
+			for (Resource resource : touched) {
+				if (pass.side == Side.DRAWING) {
+					onDrawing[resource.index()] = true;
+				} else {
+					if (resourceList.get(resource.index()).spec == null)
+						throw new GraphException("pass " + pass.name + " runs on the second device and touches " + resource.name()
+							+ ", which was supplied from outside the graph and is the drawing device's alone");
+					onSecond[resource.index()] = true;
+				}
+			}
+		}
+
+		// textures of the same kind, in the same place, that are never alive together share one real texture
 		int[] slotOf = new int[resourceList.size()];
 		java.util.Arrays.fill(slotOf, -1);
 		List<TextureSpec> slotSpecs = new ArrayList<>();
+		List<Placement> slotPlacements = new ArrayList<>();
 		List<Integer> slotFreeAfter = new ArrayList<>();
 		Integer[] order = new Integer[resourceList.size()];
 		for (int i = 0; i < order.length; i++)
@@ -192,15 +249,17 @@ public final class RenderGraph {
 			ResourceDecl decl = resourceList.get(index);
 			if (decl.spec == null || first[index] < 0)
 				continue;
+			Placement placement = !onSecond[index] ? Placement.DRAWING : onDrawing[index] ? Placement.SHARED : Placement.SECOND;
 			int slot = -1;
 			for (int s = 0; s < slotSpecs.size(); s++)
-				if (slotSpecs.get(s).equals(decl.spec) && slotFreeAfter.get(s) < first[index]) {
+				if (slotSpecs.get(s).equals(decl.spec) && slotPlacements.get(s) == placement && slotFreeAfter.get(s) < first[index]) {
 					slot = s;
 					break;
 				}
 			if (slot < 0) {
 				slot = slotSpecs.size();
 				slotSpecs.add(decl.spec);
+				slotPlacements.add(placement);
 				slotFreeAfter.add(last[index]);
 			} else {
 				slotFreeAfter.set(slot, last[index]);
@@ -208,7 +267,7 @@ public final class RenderGraph {
 			slotOf[index] = slot;
 		}
 
-		return new CompiledGraph(kept, List.copyOf(culled), List.copyOf(resourceList), slotOf, List.copyOf(slotSpecs));
+		return new CompiledGraph(kept, List.copyOf(culled), List.copyOf(resourceList), slotOf, List.copyOf(slotSpecs), List.copyOf(slotPlacements));
 	}
 
 	private static void touch(int[] first, int[] last, int resource, int pass) {

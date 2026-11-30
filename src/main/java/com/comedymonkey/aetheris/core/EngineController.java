@@ -145,7 +145,7 @@ public final class EngineController {
 			SelfChecks.run(device, host);
 			if (!budget.isEmpty())
 				throw new EngineException(ActivationBlocker.Kind.ENGINE_ERROR, "the self-checks left GPU memory allocated");
-			java.util.List<String> tracing = host.describeTracingDevice();
+			java.util.List<String> tracing = host.describeTracingDevice(device);
 			engine = new Engine(device, budget, tracing, host.terrainSource(), host.shaderSource());
 			tracing.forEach(LOGGER::info);
 			LOGGER.info("OpenGL can import another API's memory: {}", device.capabilities().crossApiSharing() ? "yes" : "no");

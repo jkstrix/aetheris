@@ -15,8 +15,15 @@ final class Gl46Texture implements GpuTexture {
 	/** What it was created from; null for a texture that belongs to someone else. */
 	private final TextureDesc owned;
 	private final MemoryBudget budget;
+	/** Run after an owned texture is deleted (to let go of memory it was on, say); null for nothing. */
+	private final Runnable afterClose;
 
 	Gl46Texture(int id, String label, int width, int height, TextureFormat format, TextureDesc owned, MemoryBudget budget) {
+		this(id, label, width, height, format, owned, budget, null);
+	}
+
+	Gl46Texture(int id, String label, int width, int height, TextureFormat format, TextureDesc owned, MemoryBudget budget, Runnable afterClose) {
+		this.afterClose = afterClose;
 		this.id = id;
 		this.label = label;
 		this.width = width;
@@ -66,5 +73,7 @@ final class Gl46Texture implements GpuTexture {
 			budget.onFree(owned.category(), owned.sizeBytes());
 		}
 		id = 0;
+		if (afterClose != null)
+			afterClose.run();
 	}
 }

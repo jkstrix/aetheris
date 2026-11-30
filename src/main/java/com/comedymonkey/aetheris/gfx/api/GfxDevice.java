@@ -5,17 +5,14 @@ import java.util.List;
 import java.util.OptionalLong;
 
 /**
- * The graphics device, as the engine sees it. Nothing above this interface knows which graphics API is underneath.
+ * The graphics device that draws the frame, as the engine sees it. Nothing above this interface knows which graphics
+ * API is underneath. What it shares with a device that only computes is in {@link ComputeDevice}.
  * <p>
  * Every method must be called on the render thread. Every resource it creates is charged to the memory budget the
  * device was built with, and credited when the resource is closed.
  */
-public interface GfxDevice extends AutoCloseable {
+public interface GfxDevice extends ComputeDevice {
 	Capabilities capabilities();
-
-	GpuBuffer createBuffer(BufferDesc desc);
-
-	GpuTexture createTexture(TextureDesc desc);
 
 	/**
 	 * A texture that already exists and belongs to someone else (Minecraft's depth buffer, another mod's target), to
@@ -27,16 +24,10 @@ public interface GfxDevice extends AutoCloseable {
 
 	GpuFramebuffer createFramebuffer(FramebufferDesc desc);
 
-	/** @throws ShaderCompileException with the driver's log when a stage doesn't compile or the program doesn't link */
-	GpuProgram createProgram(ProgramDesc desc);
-
 	GpuTimer createTimer(String label);
 
 	/** A fence after everything submitted so far. */
 	GpuFence createFence();
-
-	/** Copies {@code data}'s remaining bytes into a {@link BufferUsage#DYNAMIC} buffer at {@code offset}. */
-	void writeBuffer(GpuBuffer buffer, long offset, ByteBuffer data);
 
 	/**
 	 * Fills {@code into} with one level of a texture as red, green, blue and alpha bytes, row by row from the texture's
@@ -58,18 +49,7 @@ public interface GfxDevice extends AutoCloseable {
 	 */
 	void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, int groupsX, int groupsY, int groupsZ);
 
-	/**
-	 * Runs a compute program with storage buffers, sampled textures, writable images and a uniform block, makes its writes
-	 * visible to what follows, and leaves every piece of graphics state it touched as it found it.
-	 *
-	 * @param uniforms a buffer made visible to the shader as uniform block 0, or null
-	 */
-	void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, List<TextureBinding> textures, List<ImageBinding> images,
-		GpuBuffer uniforms, int groupsX, int groupsY, int groupsZ);
-
 	GpuVertexLayout createVertexLayout(VertexLayoutDesc desc);
-
-	GpuSampler createSampler(SamplerDesc desc);
 
 	/**
 	 * Starts a run of draws and compute dispatches that share one save and restore of the graphics state they touch:

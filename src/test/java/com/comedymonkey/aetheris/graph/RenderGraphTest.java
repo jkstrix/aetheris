@@ -7,15 +7,20 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import com.comedymonkey.aetheris.gfx.api.ComputeDevice;
+import com.comedymonkey.aetheris.gfx.api.DeviceLink;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
+import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.graph.RenderGraph.GraphException;
 import com.comedymonkey.aetheris.graph.RenderGraph.Resource;
+import com.comedymonkey.aetheris.graph.RenderGraph.Side;
 import com.comedymonkey.aetheris.graph.RenderGraph.TextureSpec;
 import com.comedymonkey.aetheris.memory.MemoryBudget;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
@@ -130,5 +135,182 @@ class RenderGraphTest {
 		unwritten.output(out);
 		GraphException e = assertThrows(GraphException.class, unwritten::compile);
 		assertTrue(e.getMessage().contains("reads x") && e.getMessage().contains("before any pass has written it"), e.getMessage());
+	}
+
+	/** Two fake devices tied together, noting every hand-over and every shared texture made and closed. */
+	private static final class FakeLink implements DeviceLink {
+		final FakeDevice drawing, second;
+		final List<String> events;
+		final List<SharedTexture> made = new ArrayList<>();
+		int open;
+
+		FakeLink(FakeDevice drawing, FakeDevice second, List<String> events) {
+			this.drawing = drawing;
+			this.second = second;
+			this.events = events;
+		}
+
+		@Override
+		public ComputeDevice second() {
+			return second;
+		}
+
+		@Override
+		public SharedTexture createSharedTexture(TextureDesc desc) {
+			GpuTexture onDrawing = drawing.createTexture(desc), onSecond = second.createTexture(desc);
+			open++;
+			SharedTexture both = new SharedTexture() {
+				@Override
+				public GpuTexture onDrawing() {
+					return onDrawing;
+				}
+
+				@Override
+				public GpuTexture onSecond() {
+					return onSecond;
+				}
+
+				@Override
+				public void close() {
+					onDrawing.close();
+					onSecond.close();
+					open--;
+				}
+			};
+			made.add(both);
+			return both;
+		}
+
+		@Override
+		public void toSecond(Collection<SharedTexture> textures) {
+			events.add("to second with " + textures.size());
+		}
+
+		@Override
+		public void toDrawing(Collection<SharedTexture> textures) {
+			events.add("to drawing with " + textures.size());
+		}
+
+		@Override
+		public void close() {}
+	}
+
+	private static final CompiledGraph.PassListener SILENT = new CompiledGraph.PassListener() {
+		@Override
+		public void beginPass(String name) {}
+
+		@Override
+		public void endPass(String name) {}
+	};
+
+	@Test
+	void aTextureTouchedFromBothDevicesIsSharedAndTheWorkIsHandedOver() {
+		MemoryBudget drawingBudget = new MemoryBudget(1 << 30), secondBudget = new MemoryBudget(1 << 30);
+		FakeDevice drawing = new FakeDevice(drawingBudget), second = new FakeDevice(secondBudget);
+		List<String> events = new ArrayList<>();
+		FakeLink link = new FakeLink(drawing, second, events);
+
+		RenderGraph graph = new RenderGraph();
+		Resource main = graph.external("main");
+		Resource traced = graph.texture("traced", HDR), scratch = graph.texture("scratch", HDR), lit = graph.texture("lit", HDR);
+		GpuTexture[] seen = new GpuTexture[4];
+		graph.pass("trace").on(Side.SECOND).writes(scratch).executes(context -> {
+			events.add("trace");
+			assertSame(second, context.device());
+			seen[0] = context.texture(scratch);
+		});
+		graph.pass("denoise").on(Side.SECOND).reads(scratch).writes(traced).executes(context -> {
+			events.add("denoise");
+			seen[1] = context.texture(traced);
+		});
+		graph.pass("light").reads(traced).writes(lit).executes(context -> {
+			events.add("light");
+			assertSame(drawing, context.device());
+			seen[2] = context.texture(traced);
+			seen[3] = context.texture(lit);
+			assertThrows(IllegalStateException.class, () -> context.texture(scratch), "a texture that is on the other device alone");
+		});
+		graph.pass("present").reads(lit).writes(main);
+		graph.output(main);
+		CompiledGraph compiled = graph.compile();
+		assertTrue(compiled.usesSecondDevice());
+		assertEquals(1, compiled.sharedTextureCount(), "only the texture both devices touch is on shared memory");
+		assertEquals(3, compiled.physicalTextureCount());
+
+		assertThrows(IllegalStateException.class, () -> compiled.allocate(drawing), "a graph with passes on the second device needs one");
+		try (CompiledGraph.Textures textures = compiled.allocate(drawing, link)) {
+			compiled.execute(textures, Map.of(main, drawing.importTexture("main", 7)), SILENT);
+			assertEquals(List.of("to second with 1", "trace", "denoise", "to drawing with 1", "light"), events);
+			assertSame(link.made.get(0).onSecond(), seen[1], "the pass on the second device is given that device's view of the shared texture");
+			assertSame(link.made.get(0).onDrawing(), seen[2], "and the pass on the drawing device the other view of the same one");
+			assertNotEquals(seen[0], seen[1]);
+			// the scratch texture is the second device's alone, the lit one the drawing device's, the traced one on both
+			assertEquals(2L * 64 * 64 * 8, secondBudget.used(MemoryCategory.FRAME));
+			assertEquals(2L * 64 * 64 * 8, drawingBudget.used(MemoryCategory.FRAME));
+		}
+		assertEquals(0, link.open, "closing the graph's textures closes the shared ones");
+		assertTrue(drawingBudget.isEmpty() && secondBudget.isEmpty());
+	}
+
+	@Test
+	void theWorkEndsBackWithTheDrawingDevice() {
+		FakeDevice drawing = new FakeDevice(new MemoryBudget(1 << 30)), second = new FakeDevice(new MemoryBudget(1 << 30));
+		List<String> events = new ArrayList<>();
+		FakeLink link = new FakeLink(drawing, second, events);
+
+		RenderGraph graph = new RenderGraph();
+		Resource a = graph.texture("a", HDR);
+		graph.pass("draw").writes(a).executes(context -> events.add("draw"));
+		graph.pass("measure").on(Side.SECOND).reads(a).sideEffect().executes(context -> events.add("measure"));
+		CompiledGraph compiled = graph.compile();
+		try (CompiledGraph.Textures textures = compiled.allocate(drawing, link)) {
+			compiled.execute(textures, Map.of(), SILENT);
+		}
+		assertEquals(List.of("draw", "to second with 1", "measure", "to drawing with 1"), events);
+
+		// and when a pass on the second device fails, the work is still handed back before the failure is passed on
+		events.clear();
+		RenderGraph failing = new RenderGraph();
+		Resource b = failing.texture("b", HDR);
+		failing.pass("fail").on(Side.SECOND).writes(b).sideEffect().executes(context -> {
+			throw new IllegalArgumentException("no");
+		});
+		CompiledGraph failed = failing.compile();
+		try (CompiledGraph.Textures textures = failed.allocate(drawing, link)) {
+			assertThrows(IllegalArgumentException.class, () -> failed.execute(textures, Map.of(), SILENT));
+		}
+		assertEquals(List.of("to second with 0", "to drawing with 0"), events);
+	}
+
+	@Test
+	void texturesOnDifferentDevicesDoNotShareMemory() {
+		RenderGraph graph = new RenderGraph();
+		Resource a = graph.texture("a", HDR), b = graph.texture("b", HDR), c = graph.texture("c", HDR);
+		graph.pass("1").writes(a).sideEffect();
+		graph.pass("2").on(Side.SECOND).writes(b).sideEffect();
+		graph.pass("3").writes(c).sideEffect();
+		CompiledGraph compiled = graph.compile();
+		assertNotEquals(compiled.physicalIndex(a), compiled.physicalIndex(b), "never alive together, but on different devices");
+		assertEquals(compiled.physicalIndex(a), compiled.physicalIndex(c), "never alive together and both the drawing device's");
+		assertEquals(0, compiled.sharedTextureCount());
+	}
+
+	@Test
+	void aPassOnTheSecondDeviceCannotTouchATextureFromOutside() {
+		RenderGraph graph = new RenderGraph();
+		Resource main = graph.external("main");
+		graph.pass("trace").on(Side.SECOND).writes(main);
+		graph.output(main);
+		GraphException e = assertThrows(GraphException.class, graph::compile);
+		assertTrue(e.getMessage().contains("trace") && e.getMessage().contains("main"), e.getMessage());
+	}
+
+	@Test
+	void whatTheFrameWantsAtTheEndIsForTheDrawingDevice() {
+		RenderGraph graph = new RenderGraph();
+		Resource traced = graph.texture("traced", HDR);
+		graph.pass("trace").on(Side.SECOND).writes(traced);
+		graph.output(traced);
+		assertEquals(1, graph.compile().sharedTextureCount(), "written on the second device and wanted by the frame, so on memory both use");
 	}
 }
