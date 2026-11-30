@@ -15,6 +15,12 @@ dealt with, and the owner has seen the early steps (S1, 2026-11-30). Every ray t
 is done, has run on the graphics card, and was seen and approved by the owner in their own game on 2026-11-30,
 with the lamps' fittings (the soul lantern, the pendant lamp, the bollards' pools) and light bent through glass. What follows is the optimisation pass.
 
+**How the optimisation pass is measured (the owner, 2026-11-30): at the worst case.** "We should be testing at worse
+case and optimising for it." So: native 3840x2160 with no DLSS and no frame generation, every feature on and at its
+highest, in a heavy scene, with only one game on the graphics card. The owner's own figure that day was about 60
+frames a second at native 3840x2160. Of the place where that was: "There was a lot of lights, transparent objects and
+reflections", which is the heavy scene to measure in: many lamps, much glass and water, and mirroring surfaces, together. Figures with DLSS are given beside those, not in their place.
+
 **The optimisation pass, which the owner has put at the end (6):** RT22 (what capturing entities' colours for
 reflections costs the CPU), RT23 (the lamp shadows' steadying pass, about 0.3 ms among lamps at night), E11 (moving
 structures and the Flywheel backend, about 0.3 ms a frame where there is nothing of theirs), FR1 and FR5 (far
@@ -88,7 +94,7 @@ with O7.
 
 - [x] **O5. End portal.** Passed by the owner on 2026-11-30 ("looks good") after the ringed worlds were made rare, scattered and drifting. `lib/endvoid.glsl`, `integration/VoidParticles.java`. Not to be changed without being asked.
 - [ ] **O6. Styling the End.** Asked for by the owner on 2026-11-30 as a task of its own: the End as a place (its sky, its light, its ground and islands, the void below), as the Nether is to be styled (O4). Not started. The End portal (O5) is done and is not part of this.
-- [ ] **O7. A new settings screen.** The owner, 2026-11-30: the screen "is getting busy"; once all the features are dialled in it is to be redone, and that work comes last. `integration/AetherisVideoScreen.java` as it stands gains a control with each feature and has no grouping to speak of. Not to be started until the features are settled. Wanted in it (the owner, 2026-11-30, for when the implementations are finished): **a target frame rate** the player sets, with the engine choosing what to give up or generate to hold it (the frame generation interface has a target frame rate of its own, `DLSSG.TargetFrameRate`, and the render scale and the number of generated frames are the other things that could follow it); and **options grouped into sets** that switch on and off together.
+- [ ] **O7. A new settings screen.** The owner, 2026-11-30: the screen "is getting busy"; once all the features are dialled in it is to be redone, and that work comes last. `integration/AetherisVideoScreen.java` as it stands gains a control with each feature and has no grouping to speak of. Not to be started until the features are settled. Wanted in it (the owner, 2026-11-30, for when the implementations are finished): **a target frame rate** the player sets, with the engine choosing what to give up or generate to hold it (the frame generation interface has a target frame rate of its own, `DLSSG.TargetFrameRate`, and the render scale and the number of generated frames are the other things that could follow it); and **options grouped into sets** that switch on and off together. **A quality slider** (the owner, 2026-11-30, after seeing what each traced feature costs at native 3840x2160): one slider that switches features on and off and turns them up and down as it is moved. What each position sets is not to be decided now: "when we have finished everything and gone through the optimisation pass we can measure everything and decide what the slider does". So the optimisation pass ends with a measurement of every feature's cost at each of its settings, and the slider's positions are chosen from that table with the owner. The first such measurements (native 3840x2160 over a lake, 2026-11-30, GPU ms in the world pass): the sun's rays and the tracer's base about 2.3, bounced sunlight 1.4, far terrain in the ray scene 1.0, lamps' shadows 0.4, traced reflections 0.3, light bent through glass nothing.
 
 ## Not yet seen by the owner
 
