@@ -20,6 +20,7 @@ import org.lwjgl.system.JNI;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.windows.WinBase;
+import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VK12;
 import org.lwjgl.vulkan.VkApplicationInfo;
 import org.lwjgl.vulkan.VkBufferCopy;
@@ -44,6 +45,7 @@ import org.lwjgl.vulkan.VkDeviceQueueCreateInfo;
 import org.lwjgl.vulkan.VkExportMemoryAllocateInfo;
 import org.lwjgl.vulkan.VkExportSemaphoreCreateInfo;
 import org.lwjgl.vulkan.VkExtensionProperties;
+import org.lwjgl.vulkan.VkExternalBufferProperties;
 import org.lwjgl.vulkan.VkExternalMemoryBufferCreateInfo;
 import org.lwjgl.vulkan.VkExternalMemoryImageCreateInfo;
 import org.lwjgl.vulkan.VkImageCreateInfo;
@@ -51,12 +53,14 @@ import org.lwjgl.vulkan.VkImageMemoryBarrier;
 import org.lwjgl.vulkan.VkImageSubresourceRange;
 import org.lwjgl.vulkan.VkInstance;
 import org.lwjgl.vulkan.VkInstanceCreateInfo;
+import org.lwjgl.vulkan.VkMemoryAllocateFlagsInfo;
 import org.lwjgl.vulkan.VkMemoryAllocateInfo;
 import org.lwjgl.vulkan.VkMemoryDedicatedAllocateInfo;
 import org.lwjgl.vulkan.VkMemoryGetWin32HandleInfoKHR;
 import org.lwjgl.vulkan.VkMemoryRequirements;
 import org.lwjgl.vulkan.VkPhysicalDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructureFeaturesKHR;
+import org.lwjgl.vulkan.VkPhysicalDeviceExternalBufferInfo;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
@@ -284,6 +288,56 @@ public final class VulkanDevice implements AutoCloseable {
 			check(vkBindBufferMemory(device, buffer, memory, 0), "binding a shared buffer's memory");
 			return new SharedBuffer(buffer, memory, exportMemory(memory, stack), requirements.size(), sizeBytes);
 		}
+	}
+
+	/**
+	 * A buffer whose memory OpenGL can import, made for the uses given (which may include being read by the GPU by its
+	 * address, for building acceleration structures from: its memory is then allocated so that it can be).
+	 *
+	 * @param usage Vulkan buffer usage bits; see {@link #canShareBuffers}
+	 */
+	public SharedBuffer createSharedBuffer(long sizeBytes, int usage) {
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			LongBuffer handle = stack.mallocLong(1);
+			check(vkCreateBuffer(device, VkBufferCreateInfo.calloc(stack)
+				.sType$Default()
+				.pNext(VkExternalMemoryBufferCreateInfo.calloc(stack)
+					.sType$Default()
+					.handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT))
+				.size(sizeBytes)
+				.usage(usage)
+				.sharingMode(VK_SHARING_MODE_EXCLUSIVE), null, handle), "creating a shared buffer");
+			long buffer = handle.get(0);
+			VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
+			vkGetBufferMemoryRequirements(device, buffer, requirements);
+			VkMemoryDedicatedAllocateInfo dedicated = VkMemoryDedicatedAllocateInfo.calloc(stack).sType$Default().buffer(buffer);
+			if ((usage & VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0)
+				dedicated.pNext(VkMemoryAllocateFlagsInfo.calloc(stack).sType$Default().flags(VK12.VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT).address());
+			long memory = allocateExported(requirements, dedicated, stack);
+			check(vkBindBufferMemory(device, buffer, memory, 0), "binding a shared buffer's memory");
+			return new SharedBuffer(buffer, memory, exportMemory(memory, stack), requirements.size(), sizeBytes);
+		}
+	}
+
+	/** Whether the card can make buffers for these uses whose memory OpenGL can import ({@link #createSharedBuffer(long, int)}). */
+	public boolean canShareBuffers(int usage) {
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			VkExternalBufferProperties properties = VkExternalBufferProperties.calloc(stack).sType$Default();
+			VK11.vkGetPhysicalDeviceExternalBufferProperties(physical, VkPhysicalDeviceExternalBufferInfo.calloc(stack)
+				.sType$Default()
+				.usage(usage)
+				.handleType(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT), properties);
+			return (properties.externalMemoryProperties().externalMemoryFeatures() & VK11.VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) != 0;
+		}
+	}
+
+	/**
+	 * Closes the Windows handle of shared memory that has been freed, here and on the OpenGL side, before the device is
+	 * closed: a handle keeps the memory it was made for alive. For what is made and freed while the device runs.
+	 */
+	public void closeHandle(long handle) {
+		if (windowsHandles.remove(Long.valueOf(handle)))
+			closeWindowsHandle(handle);
 	}
 
 	/** Memory of its own for one image or buffer, exportable. Drivers commonly require the dedicated allocation. */

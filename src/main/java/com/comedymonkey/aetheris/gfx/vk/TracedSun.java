@@ -10,6 +10,7 @@ import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -42,6 +43,7 @@ import org.lwjgl.vulkan.VkDescriptorSetLayoutBinding;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutCreateInfo;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkFenceCreateInfo;
+import org.lwjgl.vulkan.VkFormatProperties;
 import org.lwjgl.vulkan.VkImageCreateInfo;
 import org.lwjgl.vulkan.VkImageMemoryBarrier;
 import org.lwjgl.vulkan.VkImageViewCreateInfo;
@@ -57,49 +59,69 @@ import org.lwjgl.vulkan.VkSubmitInfo;
 import org.lwjgl.vulkan.VkWriteDescriptorSet;
 import org.lwjgl.vulkan.VkWriteDescriptorSetAccelerationStructureKHR;
 
+import com.comedymonkey.aetheris.gfx.api.BufferDesc;
+import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
+import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
+import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.mesh.TerrainVertex;
 import com.comedymonkey.aetheris.scene.SectionKey;
+import com.comedymonkey.aetheris.terrain.GeometryArena;
+import com.comedymonkey.aetheris.terrain.StructureBook;
 import com.comedymonkey.aetheris.terrain.SunTracer;
-
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 
 /**
  * Shadows by hardware ray tracing, of the sun and of the light sources: Vulkan beside the game's OpenGL
- * (docs/architecture/10-phase-plan.md, Vulkan track; docs/phases/07-traced-sun-shadows-step1.md and 08).
+ * (docs/architecture/10-phase-plan.md, Vulkan track; docs/phases/07-traced-sun-shadows-step1.md, 08 and 09).
  * <p>
- * Each section's solid quads are kept here a second time, sixteen bytes a vertex (where it is, its place in the block
- * atlas, its tint and its marks), and a bottom-level acceleration structure is built from them, a few sections a
- * frame as they are meshed. Quads with holes in them (leaves, plants, torches) are a geometry of their own in that
- * structure, and a ray that meets one reads the atlas there and goes on through a hole. Every frame a top-level
- * structure is built over all sections, placed relative to the camera, and a compute shader sends rays from every
- * pixel: towards the sun or moon, and from each light source in reach to the pixel.
+ * The terrain's solid meshes are not copied. While this is set, the geometry arena's buffers are memory allocated here
+ * and shared with OpenGL ({@link #meshBuffers}): OpenGL draws from them, and a bottom-level acceleration structure is
+ * built for each section from its mesh where it lies, a few sections a frame as they are meshed, and the ray shader
+ * reads what it needs of a quad (its place in the block atlas, tint, flags and light levels) from there too. The mesher
+ * puts a section's quads with holes (leaves, plants, torches) after its others, and they are a geometry of their own
+ * in its structure: a ray that meets one reads the atlas there and goes on through a hole. Only a section's stained
+ * glass is copied, being in the blended meshes, which are put in a new order as the camera moves: a third geometry.
+ * Every frame a top-level structure is built over all sections, placed relative to the camera, with the entities and
+ * the moving structures, and a compute shader sends rays from every pixel: towards the sun or moon, and from each light
+ * source in reach to the pixel.
+ * <p>
+ * Moving structures (Create's contraptions, Sable's sub-levels) are meshes in the terrain's vertex form, copied here,
+ * built once and placed each frame by a transform of their own (terrain.StructureBook keeps account of them and of the
+ * sections).
  * <p>
  * One image is shared with OpenGL and both read and write it. OpenGL stores where each pixel's rays are to start and
  * which way its surface faces; the answers come back in the same pixel. Nothing here may depend on which pixel of the
  * picture a piece of that image is: the two APIs lay the image's memory out differently (shaders/trace/depth.comp).
  * <p>
- * Missing still: entities, block entities and moving structures are not in the structures (entities keep their shadow
- * map); far terrain keeps its own shadow map. Windows only.
+ * Missing still: block entities are not in the structures; far terrain keeps its own shadow map. Windows only.
  */
 public final class TracedSun implements SunTracer {
-	/** A vertex here: x, y, z and marks as four unsigned 16-bit numbers, then its place in the atlas, then its tint. */
-	private static final int VERTEX_BYTES = 16;
-	/** In a vertex's marks: its quad belongs to a thing that gives light, where that light is more than the sky's. */
-	private static final int MARK_OWN_LIGHT = 0x100;
+	/** A vertex, here as in the arena: mesh.TerrainVertex's 28 bytes. */
+	private static final int VERTEX_BYTES = TerrainVertex.BYTES;
 	/**
-	 * The quad is of blended terrain (stained glass): it stops no light, and colours what passes through it. Such quads
-	 * are kept among a section's quads with holes, which are the ones a ray asks about one by one.
+	 * How the structures read a vertex's position: its first four unsigned 16-bit numbers, of which the fourth (the
+	 * material) is not used, 28 bytes apart. The card must say it can build from this; see the constructor.
 	 */
-	private static final int MARK_TINTS = 0x200;
-	/** With MARK_TINTS: the quad's colour is taken from its middle, all over. */
-	private static final int MARK_EVEN = 0x400;
+	private static final int VERTEX_FORMAT = VK_FORMAT_R16G16B16A16_UNORM;
+	/** What a structure's geometry is, in two bits for each geometry in a table entry (the shader has the same numbers). */
+	private static final int KIND_SOLID = 0, KIND_HOLED = 1, KIND_TINTS = 2;
 	private static final long SLAB_BYTES = 128L << 20, STAGING_BYTES = 96L << 20, SCRATCH_BYTES = 48L << 20;
+	/**
+	 * The slabs of the tracer's own copies of vertices (stained glass, moving structures), which are small now that the
+	 * terrain is read where it lies: large enough for the most quads one structure may have (see indexedQuads).
+	 */
+	private static final long COPY_SLAB_BYTES = 32L << 20;
 	private static final int MOST_INSTANCES = 16384, MOST_BUILDS_A_FRAME = 96, FRAMES = 3, MOST_LIGHTS = 63;
 	private static final int USE_BUILD_INPUT = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-	private static final int TABLE_ENTRY_BYTES = 16, PUSH_BYTES = 80;
+	/**
+	 * What the geometry arena's shared buffers are for, on the Vulkan side: built from and read by address here; drawn
+	 * from and copied into and out of by OpenGL.
+	 */
+	private static final int USE_ARENA = USE_BUILD_INPUT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
+		| VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	private static final int TABLE_ENTRY_BYTES = 32, PUSH_BYTES = 80;
 	/** The entities' quads: no more than this many, twelve bytes a corner. */
 	private static final int MOST_ENTITY_QUADS = 60_000, ENTITY_VERTEX_BYTES = 12;
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("Aetheris");
@@ -107,18 +129,20 @@ public final class TracedSun implements SunTracer {
 	/** Memory handed out in pieces from large buffers: a first-fit free list in each. Every piece is a multiple of 256 bytes. */
 	private final class Slab {
 		private final int usage;
+		private final long blockBytes;
 		private final List<long[]> blocks = new ArrayList<>();
 		private final List<TreeMap<Long, Long>> free = new ArrayList<>();
 		long used;
 
-		Slab(int usage) {
+		Slab(int usage, long blockBytes) {
 			this.usage = usage;
+			this.blockBytes = blockBytes;
 		}
 
 		/** @return {block, offset}, the bytes rounded up to a multiple of 256 */
 		long[] allocate(long bytes) {
 			long wanted = bytes + 255 & ~255L;
-			if (wanted > SLAB_BYTES)
+			if (wanted > blockBytes)
 				throw new IllegalStateException("a piece of " + bytes + " bytes is larger than a slab");
 			for (int block = 0; block < blocks.size(); block++)
 				for (Map.Entry<Long, Long> gap : free.get(block).entrySet())
@@ -130,10 +154,10 @@ public final class TracedSun implements SunTracer {
 						used += wanted;
 						return new long[] {block, offset};
 					}
-			long[] made = TracedSun.this.buffer(SLAB_BYTES, usage, false);
+			long[] made = TracedSun.this.buffer(blockBytes, usage, false);
 			blocks.add(new long[] {made[0], made[1], TracedSun.this.address(made[0])});
 			TreeMap<Long, Long> gaps = new TreeMap<>();
-			gaps.put(wanted, SLAB_BYTES - wanted);
+			gaps.put(wanted, blockBytes - wanted);
 			free.add(gaps);
 			used += wanted;
 			return new long[] {blocks.size() - 1, 0};
@@ -164,27 +188,49 @@ public final class TracedSun implements SunTracer {
 		}
 	}
 
-	/** One section's geometry here. */
+	/** One structure here, a section's or a moving one's: its bottom-level structure and where its vertices are. */
 	private static final class Held {
-		int vertexBlock, structureBlock;
-		long vertexOffset, vertexBytes, structureOffset, structureBytes;
-		long structure, structureAddress, vertexAddress;
-		int solidQuads, holedQuads, freedAtFrame;
+		int copyBlock, structureBlock;
+		long copyOffset, copyBytes, structureOffset, structureBytes;
+		long structure, structureAddress;
+		/** Where its solid quads and those with holes are (the arena, or its copy), 0 for none; and its stained glass. */
+		long meshAddress, tintAddress;
+		/** The first vertex of its quads with holes at meshAddress, and the kind of each of its geometries, two bits each. */
+		int holedFirst, kinds, quads;
 	}
 
-	/** A section's vertices waiting to go to the GPU: its solid quads first, then those with holes. */
-	private record Waiting(long section, long bytesAt, int bytes, int solidQuads, int holedQuads, int ticket) {}
+	/**
+	 * What a structure is built from: quads already on the GPU where the geometry arena has them (none if
+	 * {@code meshAddress} is 0), and quads to be copied there from ordinary memory; in the order solid, with holes,
+	 * stained glass. When the solid quads and those with holes are not in the arena they are the first of the copy.
+	 */
+	private record Source(long meshAddress, int solidQuads, int holedQuads, int tintedQuads, long bytesAt, int bytes) {}
+
+	/** One of the geometry arena's buffers, on memory allocated here and shared with OpenGL. */
+	private static final class ArenaBlock {
+		final VulkanDevice.SharedBuffer memory;
+		final long address;
+		GpuBuffer engine;
+		int freedAtFrame;
+
+		ArenaBlock(VulkanDevice.SharedBuffer memory, long address) {
+			this.memory = memory;
+			this.address = address;
+		}
+	}
 
 	private final GfxDevice gfx;
 	private final VulkanDevice vulkan;
 	private final VkDevice device;
-	private final Slab vertices = new Slab(USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-	private final Slab structures = new Slab(VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
-	private final Long2ObjectOpenHashMap<Held> held = new Long2ObjectOpenHashMap<>();
-	private final Long2ObjectOpenHashMap<Integer> tickets = new Long2ObjectOpenHashMap<>();
-	private final ArrayDeque<Waiting> waiting = new ArrayDeque<>();
-	private final ArrayDeque<Held> retired = new ArrayDeque<>();
-	private int nextTicket;
+	/** The tracer's own copies: stained glass, and moving structures' meshes. */
+	private final Slab vertices = new Slab(USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, COPY_SLAB_BYTES);
+	private final Slab structures = new Slab(VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, SLAB_BYTES);
+	private final StructureBook<Source, Held> sections = StructureBook.inPlace(FRAMES, TracedSun::free, this::destroy);
+	private final StructureBook<Source, Held> moving = StructureBook.moving(FRAMES, TracedSun::free, this::destroy);
+	/** The geometry arena's buffers made here, by the engine's buffer each is; and those closed, waiting for the GPU to finish with them. */
+	private final IdentityHashMap<GpuBuffer, ArenaBlock> arenaBlocks = new IdentityHashMap<>();
+	private final ArrayDeque<ArenaBlock> retiredBlocks = new ArrayDeque<>();
+	private boolean arenaFallbackLogged, unsharedMeshLogged;
 
 	private final long[] staging, scratch, instances, indices, table, lights;
 	private final long stagingAt, instancesAt, tableAt, lightsAt, scratchAddress, instancesAddress, indicesAddress;
@@ -217,6 +263,8 @@ public final class TracedSun implements SunTracer {
 	private GpuTexture raysTexture, mirrorTexture;
 
 	private int frame;
+	/** How many instances this frame's top-level structure has so far, while it is being put together. */
+	private int placedCount;
 	/** Time spent on the CPU in each part of a frame's work, in nanoseconds, since stats() was last asked. */
 	private final long[] spent = new long[5];
 	private int spentFrames;
@@ -243,6 +291,16 @@ public final class TracedSun implements SunTracer {
 		this.gfx = gfx;
 		this.vulkan = vulkan;
 		this.device = vulkan.device();
+		// The terrain's meshes are built from where they lie, in memory OpenGL draws from: the card must be able to share
+		// such memory, and to build structures from the vertices as they are packed. Without either, nothing is traced.
+		if (!vulkan.canShareBuffers(USE_ARENA))
+			throw new IllegalStateException("the card cannot share the terrain's vertex memory between OpenGL and Vulkan for ray tracing");
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			VkFormatProperties format = VkFormatProperties.malloc(stack);
+			vkGetPhysicalDeviceFormatProperties(vulkan.physical(), VERTEX_FORMAT, format);
+			if ((format.bufferFeatures() & VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR) == 0)
+				throw new IllegalStateException("the card cannot build ray tracing structures from the terrain's packed vertex positions");
+		}
 		staging = buffer(STAGING_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
 		stagingAt = map(staging[1], STAGING_BYTES);
 		scratch = buffer(SCRATCH_BYTES + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
@@ -523,103 +581,185 @@ public final class TracedSun implements SunTracer {
 		atlasImage = 0;
 	}
 
-	/** Whether a quad is of glass with the same glass beside it (its material number says: shaders/lib/glass.glsl). */
-	private static boolean joins(long first) {
-		int material = MemoryUtil.memGetShort(first + 6) & 0xFFFF, flags = MemoryUtil.memGetByte(first + 19) & 0xFF;
-		return (flags & TerrainVertex.FLAG_FLUID) == 0 && (material & 0xFFF0) == 16 && (material & 15) != 0;
+	@Override
+	public GeometryArena.BufferSource meshBuffers() {
+		return this::arenaBuffer;
 	}
 
-	/** Whether a solid mesh's quad is of clear glass that joins up, which is left out of what rays are sent through. */
-	private static boolean joinedGlass(long first) {
-		return (MemoryUtil.memGetByte(first + 19) & TerrainVertex.FLAG_CUTOUT) != 0 && joins(first);
+	/**
+	 * A buffer for the geometry arena: memory allocated here, exported, and imported by OpenGL as one of the engine's
+	 * own buffers. Should that fail, the device's own buffer, which OpenGL draws from as well but rays do not see: the
+	 * sections in it cast nothing, which is said once in the log, and nothing else is the worse.
+	 */
+	private GpuBuffer arenaBuffer(String label, long bytes) {
+		if (!closed) {
+			try {
+				VulkanDevice.SharedBuffer memory = vulkan.createSharedBuffer(bytes, USE_ARENA);
+				ArenaBlock block = new ArenaBlock(memory, address(memory.buffer()));
+				try {
+					block.engine = Gl46Sharing.importEngineBuffer(gfx, label, memory.memoryHandle(), memory.memoryBytes(), bytes, MemoryCategory.MESH,
+						() -> arenaBufferClosed(block));
+				} catch (RuntimeException e) {
+					destroyBlock(block);
+					throw e;
+				}
+				arenaBlocks.put(block.engine, block);
+				return block.engine;
+			} catch (RuntimeException e) {
+				if (!arenaFallbackLogged) {
+					arenaFallbackLogged = true;
+					LOGGER.warn("Traced shadows: a terrain buffer could not be shared with Vulkan; the sections in it cast no traced shadow. Logged once.", e);
+				}
+			}
+		}
+		return gfx.createBuffer(new BufferDesc(label, bytes, BufferUsage.GPU_ONLY, MemoryCategory.MESH));
+	}
+
+	/**
+	 * OpenGL has let go of one of the arena's buffers. Its memory is freed when no frame still in the GPU's hands can be
+	 * reading it: at once if there is none, else as many frames on as there may be frames in flight. (OpenGL's own use
+	 * of it, in what it has been asked to draw, keeps OpenGL's share of the memory alive until it is done.)
+	 */
+	private void arenaBufferClosed(ArenaBlock block) {
+		arenaBlocks.remove(block.engine);
+		if (closed)
+			return;
+		if (noFrameInFlight()) {
+			destroyBlock(block);
+		} else {
+			block.freedAtFrame = frame;
+			retiredBlocks.add(block);
+		}
+	}
+
+	private boolean noFrameInFlight() {
+		for (int i = 0; i < FRAMES; i++)
+			if (fenceInUse[i] && vkGetFenceStatus(device, fences[i]) != VK_SUCCESS)
+				return false;
+		return true;
+	}
+
+	private void destroyBlock(ArenaBlock block) {
+		vkDestroyBuffer(device, block.memory.buffer(), null);
+		vkFreeMemory(device, block.memory.memory(), null);
+		vulkan.closeHandle(block.memory.memoryHandle());
+	}
+
+	/** Whether a blended quad colours light: not water, which is dealt with by itself, nor a portal. */
+	private static boolean tints(long first) {
+		return (MemoryUtil.memGetByte(first + 19) & (TerrainVertex.FLAG_FLUID | TerrainVertex.FLAG_RIFT)) == 0;
+	}
+
+	/** How many of these blended quads colour light. */
+	private static int tintedQuads(long from, int quads) {
+		int tinted = 0;
+		for (int quad = 0; quad < quads; quad++)
+			if (tints(from + (long) quad * 4 * VERTEX_BYTES))
+				tinted++;
+		return tinted;
+	}
+
+	/** Copies those of these blended quads that colour light to {@code to}, as they are. */
+	private static void copyTinted(long from, int quads, long to) {
+		for (int quad = 0; quad < quads; quad++) {
+			long first = from + (long) quad * 4 * VERTEX_BYTES;
+			if (tints(first)) {
+				MemoryUtil.memCopy(first, to, 4L * VERTEX_BYTES);
+				to += 4L * VERTEX_BYTES;
+			}
+		}
 	}
 
 	@Override
-	public void sectionStored(long section, ByteBuffer mesh, int vertexCount, ByteBuffer blended, int blendedCount) {
-		int quads = vertexCount / 4;
-		long from = mesh == null ? 0 : MemoryUtil.memAddress(mesh);
-		// the blended quads that colour light: not water, which is dealt with by itself, nor a portal
-		long blendedFrom = blended == null ? 0 : MemoryUtil.memAddress0(blended);
-		int blendedQuads = blended == null ? 0 : blendedCount / 4, tinted = 0;
-		for (int quad = 0; quad < blendedQuads; quad++)
-			if ((MemoryUtil.memGetByte(blendedFrom + (long) quad * 4 * TerrainVertex.BYTES + 19) & (TerrainVertex.FLAG_FLUID | TerrainVertex.FLAG_RIFT)) == 0)
-				tinted++;
-		// (Clear glass that joins up with more of the same has no frame drawn along the join; nor does it cast the
-		// frame's thin shadow: such quads are left out, glass with no join keeping its frame and the shadow of it.)
-		int holed = 0, left = 0, given = quads;
-		for (int quad = 0; quad < given; quad++) {
-			long first = from + (long) quad * 4 * TerrainVertex.BYTES;
-			if (joinedGlass(first))
-				left++;
-			else if ((MemoryUtil.memGetByte(first + 19) & TerrainVertex.FLAG_CUTOUT) != 0)
-				holed++;
+	public void sectionStored(long section, GpuBuffer meshBuffer, long meshOffset, int solidVertices, int holedVertices, ByteBuffer blended, int blendedCount) {
+		if (closed)
+			return;
+		// The section's solid quads and those with holes are read where the arena has them. (Clear glass that joins up
+		// with more of the same, which casts no frame lines, is among those with holes, and rays pass it there: see the
+		// shader.) What is there is not changed until the section is stored again or released, and the renderer tells
+		// of either before anything else can be put in its place.
+		long meshAddress = 0;
+		int solid = solidVertices / 4, holed = holedVertices / 4;
+		ArenaBlock block = meshBuffer == null ? null : arenaBlocks.get(meshBuffer);
+		if (block != null && solid + holed > 0) {
+			meshAddress = block.address + meshOffset;
+		} else {
+			if (meshBuffer != null && solid + holed > 0 && !unsharedMeshLogged) {
+				unsharedMeshLogged = true;
+				LOGGER.warn("Traced shadows: a section's mesh is in a buffer not shared with Vulkan; it casts no traced shadow. Logged once.");
+			}
+			solid = holed = 0;
 		}
-		int solid = quads - holed - left;
-		holed += tinted;
-		quads += tinted - left;
-		int ticket = ++nextTicket;
-		tickets.put(section, Integer.valueOf(ticket));
+		// Its stained glass is copied: the blended meshes are put in a new order as the camera moves.
+		long blendedFrom = blended == null ? 0 : MemoryUtil.memAddress0(blended);
+		int blendedQuads = blended == null ? 0 : blendedCount / 4, tinted = tintedQuads(blendedFrom, blendedQuads);
+		int quads = solid + holed + tinted;
 		if (quads == 0 || quads > indexedQuads) {
-			retire(held.remove(section));
+			sections.release(section);
 			return;
 		}
-		// the solid quads first, then those with holes: the two are separate geometries of the one structure
-		long bytesAt = MemoryUtil.nmemAlloc((long) quads * 4 * VERTEX_BYTES);
-		int solidAt = 0, holedAt = solid;
-		for (int quad = 0; quad < given; quad++) {
-			long first = from + (long) quad * 4 * TerrainVertex.BYTES;
-			if (joinedGlass(first))
-				continue;
-			boolean hasHoles = (MemoryUtil.memGetByte(first + 19) & TerrainVertex.FLAG_CUTOUT) != 0;
-			// A thing that gives light casts no shadow of the sun's where it is as bright as what is round it or brighter
-			// (the owner: "torches wouldn't cast shadows, they are a light source", "only if they are lighter or the same
-			// as the area around them"). The mesh does not say which quads are a light's own; they are known as quads with
-			// holes (torches, lanterns, fires, lamps' models) lit by block light of thirteen or more, more than the sky
-			// light there. Marked, not left out: the same quads shape the light that the thing itself gives.
-			int blockLight = MemoryUtil.memGetByte(first + 16) & 0xFF, skyLight = MemoryUtil.memGetByte(first + 17) & 0xFF;
-			int marks = MemoryUtil.memGetByte(first + 19) & 0xFF | (hasHoles && blockLight >= 13 * 16 && blockLight > skyLight ? MARK_OWN_LIGHT : 0)
-				| blockLight >> 5 << 10 | skyLight >> 5 << 13;
-			long to = bytesAt + (long) (hasHoles ? holedAt++ : solidAt++) * 4 * VERTEX_BYTES;
-			for (int corner = 0; corner < 4; corner++) {
-				long vertex = first + (long) corner * TerrainVertex.BYTES, out = to + (long) corner * VERTEX_BYTES;
-				MemoryUtil.memPutInt(out, MemoryUtil.memGetInt(vertex));
-				MemoryUtil.memPutShort(out + 4, MemoryUtil.memGetShort(vertex + 4));
-				MemoryUtil.memPutShort(out + 6, (short) marks);
-				MemoryUtil.memPutInt(out + 8, MemoryUtil.memGetInt(vertex + 8));
-				MemoryUtil.memPutInt(out + 12, MemoryUtil.memGetInt(vertex + 12));
-			}
-		}
-		for (int quad = 0; quad < blendedQuads; quad++) {
-			long first = blendedFrom + (long) quad * 4 * TerrainVertex.BYTES;
-			int flags = MemoryUtil.memGetByte(first + 19) & 0xFF;
-			if ((flags & (TerrainVertex.FLAG_FLUID | TerrainVertex.FLAG_RIFT)) != 0)
-				continue;
-			long to = bytesAt + (long) holedAt++ * 4 * VERTEX_BYTES;
-			for (int corner = 0; corner < 4; corner++) {
-				long vertex = first + (long) corner * TerrainVertex.BYTES, out = to + (long) corner * VERTEX_BYTES;
-				MemoryUtil.memPutInt(out, MemoryUtil.memGetInt(vertex));
-				MemoryUtil.memPutShort(out + 4, MemoryUtil.memGetShort(vertex + 4));
-				// (stained glass that joins up colours the light evenly: its frame's darker line is not in it)
-				MemoryUtil.memPutShort(out + 6, (short) (flags | MARK_TINTS | (joins(first) ? MARK_EVEN : 0)));
-				MemoryUtil.memPutInt(out + 8, MemoryUtil.memGetInt(vertex + 8));
-				MemoryUtil.memPutInt(out + 12, MemoryUtil.memGetInt(vertex + 12));
-			}
-		}
-		waiting.add(new Waiting(section, bytesAt, quads * 4 * VERTEX_BYTES, solid, holed, ticket));
+		int bytes = tinted * 4 * VERTEX_BYTES;
+		long bytesAt = bytes == 0 ? 0 : MemoryUtil.nmemAlloc(bytes);
+		copyTinted(blendedFrom, blendedQuads, bytesAt);
+		sections.store(section, new Source(meshAddress, solid, holed, tinted, bytesAt, bytes));
 	}
 
 	@Override
 	public void sectionReleased(long section) {
-		tickets.remove(section);
-		retire(held.remove(section));
+		sections.release(section);
 	}
 
-	/** A section's geometry is no longer wanted: it is freed three frames on, when no frame still in the GPU's hands can be using it. */
-	private void retire(Held old) {
-		if (old == null)
+	@Override
+	public void structureStored(long structure, ByteBuffer mesh, int vertexCount, ByteBuffer blended, int blendedCount) {
+		if (closed)
 			return;
-		old.freedAtFrame = frame;
-		retired.add(old);
+		long from = mesh == null ? 0 : MemoryUtil.memAddress0(mesh);
+		int given = mesh == null ? 0 : vertexCount / 4, holed = 0;
+		for (int quad = 0; quad < given; quad++)
+			if ((MemoryUtil.memGetByte(from + (long) quad * 4 * VERTEX_BYTES + 19) & TerrainVertex.FLAG_CUTOUT) != 0)
+				holed++;
+		long blendedFrom = blended == null ? 0 : MemoryUtil.memAddress0(blended);
+		int blendedQuads = blended == null ? 0 : blendedCount / 4, tinted = tintedQuads(blendedFrom, blendedQuads);
+		int quads = given + tinted;
+		if (quads == 0 || quads > indexedQuads) {
+			moving.release(structure);
+			return;
+		}
+		// copied as they are: the quads with no holes first, then those with, then the stained glass
+		int bytes = quads * 4 * VERTEX_BYTES;
+		long bytesAt = MemoryUtil.nmemAlloc(bytes), to = bytesAt;
+		for (int pass = 0; pass < 2; pass++)
+			for (int quad = 0; quad < given; quad++) {
+				long first = from + (long) quad * 4 * VERTEX_BYTES;
+				if (((MemoryUtil.memGetByte(first + 19) & TerrainVertex.FLAG_CUTOUT) != 0) == (pass == 1)) {
+					MemoryUtil.memCopy(first, to, 4L * VERTEX_BYTES);
+					to += 4L * VERTEX_BYTES;
+				}
+			}
+		copyTinted(blendedFrom, blendedQuads, to);
+		moving.store(structure, new Source(0, given - holed, holed, tinted, bytesAt, bytes));
+	}
+
+	@Override
+	public void structurePlaced(long structure, float[] rotation, double x, double y, double z) {
+		if (!closed)
+			moving.place(structure, new StructureBook.Placement(rotation, x, y, z));
+	}
+
+	@Override
+	public void structureReleased(long structure) {
+		if (!closed)
+			moving.release(structure);
+	}
+
+	/** A structure that no frame in the GPU's hands can be using any more (terrain.StructureBook says when). */
+	private void destroy(Held old) {
+		if (old.structure != 0) {
+			vkDestroyAccelerationStructureKHR(device, old.structure, null);
+			structures.free(old.structureBlock, old.structureOffset, old.structureBytes);
+		}
+		if (old.copyBytes > 0)
+			vertices.free(old.copyBlock, old.copyOffset, old.copyBytes);
 	}
 
 	@Override
@@ -721,14 +861,10 @@ public final class TracedSun implements SunTracer {
 				fenceInUse[slot] = false;
 			}
 			// what was let go three frames ago is in no frame the GPU still has
-			while (!retired.isEmpty() && frame - retired.peekFirst().freedAtFrame >= FRAMES) {
-				Held old = retired.pollFirst();
-				if (old.structure != 0) {
-					vkDestroyAccelerationStructureKHR(device, old.structure, null);
-					structures.free(old.structureBlock, old.structureOffset, old.structureBytes);
-				}
-				vertices.free(old.vertexBlock, old.vertexOffset, old.vertexBytes);
-			}
+			sections.frame(frame);
+			moving.frame(frame);
+			while (!retiredBlocks.isEmpty() && frame - retiredBlocks.peekFirst().freedAtFrame >= FRAMES)
+				destroyBlock(retiredBlocks.pollFirst());
 
 			long t1 = System.nanoTime();
 			VkCommandBuffer commandBuffer = commands[slot];
@@ -744,7 +880,7 @@ public final class TracedSun implements SunTracer {
 					.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_READ_BIT
 						| VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT),
 				null, null);
-			build(commandBuffer, slot);
+			boolean fromArena = build(commandBuffer, slot);
 			if (entitiesChanged) {
 				entitiesChanged = false;
 				entityQuadsBuilt = entityQuads;
@@ -763,37 +899,39 @@ public final class TracedSun implements SunTracer {
 			}
 
 			long t2 = System.nanoTime();
-			// the top-level structure: every section that has a structure, placed relative to the camera; and beside it, for
-			// each, where its vertices are, for a ray that needs to know what it has met
-			int count = 0;
+			// the top-level structure: every section that has a structure, placed relative to the camera, and every moving
+			// structure that has been placed; and beside them, for each, where its vertices are, for a ray that needs to
+			// know what it has met
+			placedCount = 0;
 			// (Written in ordinary memory and copied over in one go: written field by field into the memory the GPU reads,
 			// four thousand of these took 1.6 ms.)
 			VkAccelerationStructureInstanceKHR.Buffer placed = VkAccelerationStructureInstanceKHR.create(instancesScratch, MOST_INSTANCES);
 			// a position is 0 to 1 over -2 to 18 blocks of its section
 			float scale = TerrainVertex.POSITION_MAX - TerrainVertex.POSITION_MIN;
-			for (var entry : held.long2ObjectEntrySet()) {
-				if (count == MOST_INSTANCES) {
-					if (!tooManyLogged) {
-						tooManyLogged = true;
-						LOGGER.warn("Traced shadows: more than {} sections have solid geometry; the rest cast no traced shadow. Logged once.", MOST_INSTANCES);
-					}
-					break;
+			sections.forEachShown((section, one, unplaced) -> {
+				VkAccelerationStructureInstanceKHR instance = place(placed, one);
+				if (instance != null)
+					instance.transform()
+						.matrix(0, scale).matrix(3, SectionKey.x(section) * 16 - cameraBlockX + TerrainVertex.POSITION_MIN - cameraFractionX)
+						.matrix(5, scale).matrix(7, SectionKey.y(section) * 16 - cameraBlockY + TerrainVertex.POSITION_MIN - cameraFractionY)
+						.matrix(10, scale).matrix(11, SectionKey.z(section) * 16 - cameraBlockZ + TerrainVertex.POSITION_MIN - cameraFractionZ);
+			});
+			// A moving structure's vertex at local place p (in blocks: scale times its packed position, plus the least a
+			// position can be) is at rotation times p plus where it was placed, which is taken relative to the camera here.
+			moving.forEachShown((structure, one, where) -> {
+				VkAccelerationStructureInstanceKHR instance = place(placed, one);
+				if (instance == null)
+					return;
+				float[] rotation = where.rotation();
+				double[] origin = {where.x() - cameraX, where.y() - cameraY, where.z() - cameraZ};
+				for (int row = 0; row < 3; row++) {
+					for (int column = 0; column < 3; column++)
+						instance.transform().matrix(row * 4 + column, rotation[row * 3 + column] * scale);
+					instance.transform().matrix(row * 4 + 3,
+						(float) (origin[row] + TerrainVertex.POSITION_MIN * (rotation[row * 3] + rotation[row * 3 + 1] + rotation[row * 3 + 2])));
 				}
-				long section = entry.getLongKey();
-				Held one = entry.getValue();
-				long tableEntry = tableScratch + (long) count * TABLE_ENTRY_BYTES;
-				MemoryUtil.memPutLong(tableEntry, one.vertexAddress);
-				MemoryUtil.memPutInt(tableEntry + 8, one.solidQuads * 4);
-				MemoryUtil.memPutInt(tableEntry + 12, 0);
-				VkAccelerationStructureInstanceKHR instance = placed.get(count);
-				MemoryUtil.memSet(instance.address(), 0, VkAccelerationStructureInstanceKHR.SIZEOF);
-				instance.transform()
-					.matrix(0, scale).matrix(3, SectionKey.x(section) * 16 - cameraBlockX + TerrainVertex.POSITION_MIN - cameraFractionX)
-					.matrix(5, scale).matrix(7, SectionKey.y(section) * 16 - cameraBlockY + TerrainVertex.POSITION_MIN - cameraFractionY)
-					.matrix(10, scale).matrix(11, SectionKey.z(section) * 16 - cameraBlockZ + TerrainVertex.POSITION_MIN - cameraFractionZ);
-				instance.instanceCustomIndex(count).mask(0x01).flags(0).accelerationStructureReference(one.structureAddress);
-				count++;
-			}
+			});
+			int count = placedCount;
 			// The entities, placed where they were taken relative to where the camera is now. Their own bit of the mask:
 			// rays that only ask whether the light is stopped meet them; rays that ask what a thing looks like (mirrored,
 			// bounced) pass them by, their vertices being positions and nothing more. Every face of theirs stops a ray,
@@ -818,6 +956,10 @@ public final class TracedSun implements SunTracer {
 			for (int i = 0; i < lit * 4; i++)
 				MemoryUtil.memPutFloat(lightsTo + i * 4L, lightPlaces[i]);
 			boolean tracing = count > 0;
+			// A frame that builds a section's structure reads the arena, which OpenGL writes: it waits for OpenGL as a frame
+			// that traces does, so that it finds there what OpenGL wrote, and OpenGL waits for it before writing there
+			// again. (One that builds a section has that section to place, so traces too; this says it outright.)
+			boolean handOver = tracing || fromArena;
 			long t3 = System.nanoTime();
 			if (tracing) {
 				VkAccelerationStructureBuildGeometryInfoKHR.Buffer worldBuild = worldBuild(stack, worldGeometry(stack, slot));
@@ -843,9 +985,10 @@ public final class TracedSun implements SunTracer {
 			check(vkEndCommandBuffer(commandBuffer), "ending a command buffer");
 
 			VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commandBuffer));
-			if (tracing) {
-				// OpenGL says it has finished storing the rays' starts; Vulkan starts when the GPU has; and says when it is done
-				glToVulkan.signal(glRays, glMirror);
+			if (handOver) {
+				// OpenGL says it has finished storing the rays' starts, and writing the meshes the arena holds; Vulkan starts
+				// when the GPU has; and says when it is done
+				glToVulkan.signal(glRays, glMirror, arenaBlocks.keySet());
 				submit.waitSemaphoreCount(1)
 					.pWaitSemaphores(stack.longs(toVulkan.semaphore()))
 					.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))
@@ -854,8 +997,8 @@ public final class TracedSun implements SunTracer {
 			check(vkQueueSubmit(vulkan.queue(), submit, fences[slot]), "submitting the frame's rays");
 			fenceInUse[slot] = true;
 			long t4 = System.nanoTime();
-			if (tracing)
-				glToOpenGl.waitFor(glRays, glMirror);
+			if (handOver)
+				glToOpenGl.waitFor(glRays, glMirror, arenaBlocks.keySet());
 			long t5 = System.nanoTime();
 			spent[0] += t1 - t0;
 			spent[1] += t2 - t1;
@@ -867,104 +1010,145 @@ public final class TracedSun implements SunTracer {
 		}
 	}
 
-	/** Sends waiting sections' vertices to the GPU and builds their structures, as many as this frame has room for. */
-	private void build(VkCommandBuffer commandBuffer, int slot) {
-		if (waiting.isEmpty())
-			return;
+	/**
+	 * The next instance of this frame's top-level structure, given to a structure, with its entry in the table beside it
+	 * written; null, said once in the log, when there is no room for more.
+	 */
+	private VkAccelerationStructureInstanceKHR place(VkAccelerationStructureInstanceKHR.Buffer placed, Held one) {
+		if (placedCount == MOST_INSTANCES) {
+			if (!tooManyLogged) {
+				tooManyLogged = true;
+				LOGGER.warn("Traced shadows: more than {} sections and moving structures have geometry; the rest cast no traced shadow. Logged once.", MOST_INSTANCES);
+			}
+			return null;
+		}
+		long tableEntry = tableScratch + (long) placedCount * TABLE_ENTRY_BYTES;
+		MemoryUtil.memPutLong(tableEntry, one.meshAddress);
+		MemoryUtil.memPutInt(tableEntry + 8, one.holedFirst);
+		MemoryUtil.memPutInt(tableEntry + 12, one.kinds);
+		MemoryUtil.memPutLong(tableEntry + 16, one.tintAddress);
+		MemoryUtil.memPutLong(tableEntry + 24, 0);
+		VkAccelerationStructureInstanceKHR instance = placed.get(placedCount);
+		MemoryUtil.memSet(instance.address(), 0, VkAccelerationStructureInstanceKHR.SIZEOF);
+		instance.instanceCustomIndex(placedCount).mask(0x01).flags(0).accelerationStructureReference(one.structureAddress);
+		placedCount++;
+		return instance;
+	}
+
+	/**
+	 * Builds the structures waiting, sections' first and then moving ones', as many as this frame has room for; what is
+	 * to be copied (stained glass, moving structures' meshes) goes to the GPU first.
+	 *
+	 * @return whether any was built from the geometry arena's memory
+	 */
+	private boolean build(VkCommandBuffer commandBuffer, int slot) {
+		if (sections.nextPending() == null && moving.nextPending() == null)
+			return false;
 		long stagingSlot = STAGING_BYTES / FRAMES, stagingFrom = slot * stagingSlot;
-		int most = Math.min(waiting.size(), MOST_BUILDS_A_FRAME);
-		// (two geometries a section at most: its solid quads, and those with holes)
-		VkAccelerationStructureGeometryKHR.Buffer geometries = VkAccelerationStructureGeometryKHR.calloc(most * 2);
+		int most = MOST_BUILDS_A_FRAME;
+		// (three geometries a structure at most: its solid quads, those with holes, and its stained glass)
+		VkAccelerationStructureGeometryKHR.Buffer geometries = VkAccelerationStructureGeometryKHR.calloc(most * 3);
 		VkAccelerationStructureBuildGeometryInfoKHR.Buffer builds = VkAccelerationStructureBuildGeometryInfoKHR.calloc(most);
-		VkAccelerationStructureBuildRangeInfoKHR.Buffer ranges = VkAccelerationStructureBuildRangeInfoKHR.calloc(most * 2);
+		VkAccelerationStructureBuildRangeInfoKHR.Buffer ranges = VkAccelerationStructureBuildRangeInfoKHR.calloc(most * 3);
 		PointerBuffer rangePointers = MemoryUtil.memAllocPointer(most);
+		boolean fromArena = false;
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
 			LongBuffer handle = stack.mallocLong(1);
 			long staged = 0, scratched = 0;
 			int count = 0;
-			while (count < most && !waiting.isEmpty()) {
-				Waiting next = waiting.peekFirst();
-				// replaced or released since it was put in line
-				Integer latest = tickets.get(next.section);
-				if (latest == null || latest != next.ticket) {
-					waiting.pollFirst();
-					MemoryUtil.nmemFree(next.bytesAt);
-					continue;
-				}
-				if (staged + next.bytes > stagingSlot)
-					break;
-				try (MemoryStack each = stack.push()) {
-					int totalQuads = next.solidQuads + next.holedQuads, parts = 0;
-					int[] primitives = new int[2];
-					for (int part = 0; part < 2; part++) {
-						int quads = part == 0 ? next.solidQuads : next.holedQuads;
-						if (quads == 0)
-							continue;
-						VkAccelerationStructureGeometryKHR geometry = geometries.get(count * 2 + parts).sType$Default()
-							.geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR)
-							// (a quad that colours the light must be asked about once, not twice)
-							.flags(part == 0 ? VK_GEOMETRY_OPAQUE_BIT_KHR : org.lwjgl.vulkan.KHRAccelerationStructure.VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR);
-						geometry.geometry().triangles().sType$Default()
-							.vertexFormat(VK_FORMAT_R16G16B16A16_UNORM)
-							.vertexStride(VERTEX_BYTES)
-							.maxVertex(totalQuads * 4 - 1)
-							.indexType(VK_INDEX_TYPE_UINT32);
-						geometry.geometry().triangles().indexData().deviceAddress(indicesAddress);
-						ranges.get(count * 2 + parts).primitiveCount(quads * 2).primitiveOffset(0).firstVertex(part == 0 ? 0 : next.solidQuads * 4).transformOffset(0);
-						primitives[parts] = quads * 2;
-						parts++;
+			building:
+			for (StructureBook<Source, Held> book : List.of(sections, moving)) {
+				StructureBook.Pending<Source> next;
+				while (count < most && (next = book.nextPending()) != null) {
+					Source source = next.payload();
+					if (staged + source.bytes() > stagingSlot)
+						break building;
+					try (MemoryStack each = stack.push()) {
+						// The solid quads and those with holes share their vertices (the arena's, or the start of the copy),
+						// those with holes beginning after the solid ones; the stained glass has its own, in the copy.
+						int meshQuads = source.solidQuads() + source.holedQuads(), parts = 0, kinds = 0;
+						int[] quadsOf = {source.solidQuads(), source.holedQuads(), source.tintedQuads()}, primitives = new int[3];
+						boolean[] ofTints = new boolean[3];
+						for (int kind = KIND_SOLID; kind <= KIND_TINTS; kind++) {
+							int quads = quadsOf[kind];
+							if (quads == 0)
+								continue;
+							VkAccelerationStructureGeometryKHR geometry = geometries.get(count * 3 + parts).sType$Default()
+								.geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR)
+								// (a quad that colours the light must be asked about once, not twice)
+								.flags(kind == KIND_SOLID ? VK_GEOMETRY_OPAQUE_BIT_KHR : VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR);
+							geometry.geometry().triangles().sType$Default()
+								.vertexFormat(VERTEX_FORMAT)
+								.vertexStride(VERTEX_BYTES)
+								.maxVertex((kind == KIND_TINTS ? quads : meshQuads) * 4 - 1)
+								.indexType(VK_INDEX_TYPE_UINT32);
+							geometry.geometry().triangles().indexData().deviceAddress(indicesAddress);
+							ranges.get(count * 3 + parts).primitiveCount(quads * 2).primitiveOffset(0).firstVertex(kind == KIND_HOLED ? source.solidQuads() * 4 : 0)
+								.transformOffset(0);
+							primitives[parts] = quads * 2;
+							ofTints[parts] = kind == KIND_TINTS;
+							kinds |= kind << 2 * parts;
+							parts++;
+						}
+						VkAccelerationStructureBuildGeometryInfoKHR build = builds.get(count).sType$Default()
+							.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
+							.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR)
+							.mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
+							.pGeometries(VkAccelerationStructureGeometryKHR.create(geometries.address(count * 3), parts))
+							.geometryCount(parts);
+						vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, build,
+							each.ints(java.util.Arrays.copyOf(primitives, parts)), sizes);
+						long scratchNeeded = sizes.buildScratchSize() + 255 & ~255L;
+						if (scratched + scratchNeeded > SCRATCH_BYTES)
+							break building;
+
+						Held made = new Held();
+						made.quads = meshQuads + source.tintedQuads();
+						made.copyBytes = source.bytes();
+						long copyAddress = 0;
+						if (source.bytes() > 0) {
+							long[] copyAt = vertices.allocate(source.bytes());
+							made.copyBlock = (int) copyAt[0];
+							made.copyOffset = copyAt[1];
+							copyAddress = vertices.addressOf(made.copyBlock) + made.copyOffset;
+							MemoryUtil.memCopy(source.bytesAt(), stagingAt + stagingFrom + staged, source.bytes());
+							vkCmdCopyBuffer(commandBuffer, staging[0], vertices.bufferOf(made.copyBlock),
+								VkBufferCopy.calloc(1, each).srcOffset(stagingFrom + staged).dstOffset(made.copyOffset).size(source.bytes()));
+						}
+						boolean inArena = source.meshAddress() != 0;
+						made.meshAddress = inArena ? source.meshAddress() : meshQuads > 0 ? copyAddress : 0;
+						made.tintAddress = source.tintedQuads() == 0 ? 0 : inArena ? copyAddress : copyAddress + (long) meshQuads * 4 * VERTEX_BYTES;
+						made.holedFirst = source.solidQuads() * 4;
+						made.kinds = kinds;
+						made.structureBytes = sizes.accelerationStructureSize();
+						long[] structureAt = structures.allocate(made.structureBytes);
+						made.structureBlock = (int) structureAt[0];
+						made.structureOffset = structureAt[1];
+						check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(each)
+							.sType$Default()
+							.buffer(structures.bufferOf(made.structureBlock))
+							.offset(made.structureOffset)
+							.size(made.structureBytes)
+							.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR), null, handle), "creating a structure");
+						made.structure = handle.get(0);
+						made.structureAddress = vkGetAccelerationStructureDeviceAddressKHR(device,
+							VkAccelerationStructureDeviceAddressInfoKHR.calloc(each).sType$Default().accelerationStructure(made.structure));
+
+						for (int part = 0; part < parts; part++)
+							geometries.get(count * 3 + part).geometry().triangles().vertexData().deviceAddress(ofTints[part] ? made.tintAddress : made.meshAddress);
+						build.dstAccelerationStructure(made.structure);
+						build.scratchData().deviceAddress(scratchAddress + scratched);
+						rangePointers.put(count, ranges.address(count * 3));
+
+						staged += source.bytes();
+						scratched += scratchNeeded;
+						count++;
+						fromArena |= inArena;
+						// (in the top-level structure from this very frame: the build is in the same commands, before it)
+						book.built(next, made);
+						free(source);
 					}
-					VkAccelerationStructureBuildGeometryInfoKHR build = builds.get(count).sType$Default()
-						.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
-						.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR)
-						.mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
-						.pGeometries(VkAccelerationStructureGeometryKHR.create(geometries.address(count * 2), parts))
-						.geometryCount(parts);
-					vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, build,
-						parts == 2 ? each.ints(primitives[0], primitives[1]) : each.ints(primitives[0]), sizes);
-					long scratchNeeded = sizes.buildScratchSize() + 255 & ~255L;
-					if (scratched + scratchNeeded > SCRATCH_BYTES)
-						break;
-
-					Held made = new Held();
-					made.solidQuads = next.solidQuads;
-					made.holedQuads = next.holedQuads;
-					made.vertexBytes = next.bytes;
-					long[] vertexAt = vertices.allocate(next.bytes);
-					made.vertexBlock = (int) vertexAt[0];
-					made.vertexOffset = vertexAt[1];
-					made.vertexAddress = vertices.addressOf(made.vertexBlock) + made.vertexOffset;
-					made.structureBytes = sizes.accelerationStructureSize();
-					long[] structureAt = structures.allocate(made.structureBytes);
-					made.structureBlock = (int) structureAt[0];
-					made.structureOffset = structureAt[1];
-					check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(each)
-						.sType$Default()
-						.buffer(structures.bufferOf(made.structureBlock))
-						.offset(made.structureOffset)
-						.size(made.structureBytes)
-						.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR), null, handle), "creating a section's structure");
-					made.structure = handle.get(0);
-					made.structureAddress = vkGetAccelerationStructureDeviceAddressKHR(device,
-						VkAccelerationStructureDeviceAddressInfoKHR.calloc(each).sType$Default().accelerationStructure(made.structure));
-
-					MemoryUtil.memCopy(next.bytesAt, stagingAt + stagingFrom + staged, next.bytes);
-					vkCmdCopyBuffer(commandBuffer, staging[0], vertices.bufferOf(made.vertexBlock),
-						VkBufferCopy.calloc(1, each).srcOffset(stagingFrom + staged).dstOffset(made.vertexOffset).size(next.bytes));
-					for (int part = 0; part < parts; part++)
-						geometries.get(count * 2 + part).geometry().triangles().vertexData().deviceAddress(made.vertexAddress);
-					build.dstAccelerationStructure(made.structure);
-					build.scratchData().deviceAddress(scratchAddress + scratched);
-					rangePointers.put(count, ranges.address(count * 2));
-
-					staged += next.bytes;
-					scratched += scratchNeeded;
-					count++;
-					waiting.pollFirst();
-					MemoryUtil.nmemFree(next.bytesAt);
-					// (in the top-level structure from this very frame: the build is in the same commands, before it)
-					retire(held.put(next.section, made));
 				}
 			}
 			if (count > 0) {
@@ -985,19 +1169,31 @@ public final class TracedSun implements SunTracer {
 			builds.free();
 			geometries.free();
 		}
+		return fromArena;
+	}
+
+	/** The ordinary memory a structure's waiting copy was in, when there was a copy. */
+	private static void free(Source source) {
+		if (source.bytesAt() != 0)
+			MemoryUtil.nmemFree(source.bytesAt());
 	}
 
 	@Override
 	public String stats() {
-		long quads = 0;
-		for (Held section : held.values())
-			quads += section.solidQuads + section.holedQuads;
+		long quads = 0, shared = 0;
+		for (Held one : sections.allBuilt())
+			quads += one.quads;
+		for (Held one : moving.allBuilt())
+			quads += one.quads;
+		for (ArenaBlock block : arenaBlocks.values())
+			shared += block.memory.sizeBytes();
 		double frames = Math.max(spentFrames, 1) * 1.0e6;
 		String said = String.format(Locale.ROOT,
-			"traced light: %,d sections (%,d triangles) held, %,d waiting, %,d built in all; %d MB of vertices, %d MB of structures; CPU ms a frame: %.3f waiting for an "
-				+ "earlier frame, %.3f building, %.3f placing sections, %.3f recording and submitting, %.3f handing back to OpenGL",
-			held.size(), quads * 2, waiting.size(), builtTotal, vertices.used >> 20, structures.used >> 20, spent[0] / frames, spent[1] / frames, spent[2] / frames,
-			spent[3] / frames, spent[4] / frames);
+			"traced light: %,d sections and %,d moving structures (%,d triangles) held, %,d waiting, %,d built in all; terrain read where it lies in %d MB of shared "
+				+ "buffers (%d of them), %d MB copied (stained glass and moving structures), %d MB of structures; CPU ms a frame: %.3f waiting for an earlier frame, "
+				+ "%.3f building, %.3f placing structures, %.3f recording and submitting, %.3f handing back to OpenGL",
+			sections.builtCount(), moving.builtCount(), quads * 2, sections.waitingCount() + moving.waitingCount(), builtTotal, shared >> 20, arenaBlocks.size(),
+			vertices.used >> 20, structures.used >> 20, spent[0] / frames, spent[1] / frames, spent[2] / frames, spent[3] / frames, spent[4] / frames);
 		java.util.Arrays.fill(spent, 0);
 		spentFrames = 0;
 		return said;
@@ -1008,18 +1204,22 @@ public final class TracedSun implements SunTracer {
 		if (closed)
 			return;
 		closed = true;
+		// OpenGL may still be copying the terrain's meshes out of the shared buffers (the renderer moves them back into the
+		// device's own before closing this): it finishes first, and then so does Vulkan.
+		Gl46Sharing.finish();
 		vkQueueWaitIdle(vulkan.queue());
 		releaseImages();
-		for (Waiting next : waiting)
-			MemoryUtil.nmemFree(next.bytesAt);
-		waiting.clear();
-		for (Held section : held.values())
-			vkDestroyAccelerationStructureKHR(device, section.structure, null);
-		for (Held section : retired)
-			if (section.structure != 0)
-				vkDestroyAccelerationStructureKHR(device, section.structure, null);
-		held.clear();
-		retired.clear();
+		sections.clear();
+		moving.clear();
+		for (ArenaBlock block : retiredBlocks)
+			destroyBlock(block);
+		retiredBlocks.clear();
+		if (!arenaBlocks.isEmpty()) {
+			LOGGER.warn("Traced shadows: closed while OpenGL still had {} terrain buffers on its memory; they are let go of", arenaBlocks.size());
+			for (ArenaBlock block : arenaBlocks.values())
+				destroyBlock(block);
+			arenaBlocks.clear();
+		}
 		vkDestroyAccelerationStructureKHR(device, world, null);
 		vkDestroyAccelerationStructureKHR(device, entityStructure, null);
 		vkUnmapMemory(device, entityVertices[1]);
@@ -1106,7 +1306,9 @@ public final class TracedSun implements SunTracer {
 		#extension GL_EXT_buffer_reference_uvec2 : require
 		layout(local_size_x = 8, local_size_y = 8) in;
 
-		// a section's vertices: four words each (x and y; z and marks; place in the atlas; tint)
+		// Vertices as the engine keeps them (mesh.TerrainVertex), where the geometry arena has them or in a copy: seven words
+		// each (x and y; z and the material; place in the atlas; tint; block light, sky light, occlusion and flags; normal and
+		// tangent; the opposite corner's place in the atlas)
 		layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Vertices {
 			uint word[];
 		};
@@ -1114,7 +1316,9 @@ public final class TracedSun implements SunTracer {
 		layout(set = 0, binding = 0) uniform accelerationStructureEXT world;
 		layout(set = 0, binding = 1, rgba32f) uniform image2D rays;
 		layout(set = 0, binding = 2) uniform sampler2D atlas;
-		// for each section placed this frame: xy the address of its vertices, z the first vertex of its quads with holes
+		// For each structure placed this frame, two entries. In the first: xy the address of its solid quads and its quads with
+		// holes, z the first vertex of those with holes there, w which kind each of its geometries is (two bits each, the
+		// first geometry's lowest). In the second: xy the address of its stained glass.
 		layout(set = 0, binding = 3, std430) readonly buffer Table {
 			uvec4 section[];
 		};
@@ -1126,14 +1330,23 @@ public final class TracedSun implements SunTracer {
 		layout(set = 0, binding = 5, rgba32f) uniform image2D mirror;
 		layout(push_constant) uniform Frame {
 			vec4 towardsSun;   // w: the frame's number, for the grain
-			ivec4 bases;       // x: this frame's first table entry, y: its first light, z: how many lights, w: 1 for mirrored rays
+			ivec4 bases;       // x: this frame's first structure in the table, y: its first light, z: how many lights, w: 1 for mirrored rays
 			vec4 sunLight;     // the sun's or moon's light, as the lighting pass has it
 			vec4 overhead;     // the colour of the sky overhead, as the screen has it
 			vec4 horizon;      // and of the horizon
 		} frame;
 
+		// A quad's marks, worked out from its first vertex (marksOf): the vertex's flags in the low byte; then
+		//   MARK_OWN_LIGHT  it belongs to a thing that gives light, where that light is more than the sky's
+		//   MARK_TINTS      it is of blended terrain (stained glass): it stops no light, and colours what passes through it
+		//   MARK_EVEN       with MARK_TINTS: its colour is taken from its middle, all over
+		// and for a quad that is not stained glass, its light levels from lamps and from the sky, three bits each, from bit 10.
 		const uint MARK_OWN_LIGHT = 0x100u;
 		const uint MARK_TINTS = 0x200u;
+		const uint MARK_EVEN = 0x400u;
+		// the kinds of geometry (TracedSun's KIND_ numbers), and the words in a vertex
+		const uint KIND_HOLED = 1u, KIND_TINTS = 2u;
+		const uint WORDS = 7u;
 		const bool DEBUG_MIRROR = %DEBUG_MIRROR%;
 
 		float hash(vec3 p) {
@@ -1145,24 +1358,63 @@ public final class TracedSun implements SunTracer {
 		// What the stained glass a ray has passed through has made of its light, since this was last set to white.
 		vec3 tintSeen = vec3(1.0);
 
-		// Whether the quad a ray has met is solid where it met it, and the quad's marks. Only asked of quads with holes.
+		// Where the quad a ray has met is, from the structure, geometry and triangle the query says it met: the address of
+		// its vertices, which is returned, its first vertex there, and the kind of geometry it is in. (The query is asked
+		// by the caller: whether it asks of the candidate or the committed meeting must be a constant there.)
+		uvec2 quadAt(int structure, int geometry, int primitive, out uint first, out uint kind) {
+			uint at = uint(frame.bases.x + structure) * 2u;
+			uvec4 entry = section[at];
+			kind = entry.w >> (2u * uint(geometry)) & 3u;
+			first = (kind == KIND_HOLED ? entry.z : 0u) + uint(primitive >> 1) * 4u;
+			return kind == KIND_TINTS ? section[at + 1u].xy : entry.xy;
+		}
+
+		// Whether a quad is of the game's glass with the same glass beside it, as its material number says
+		// (shaders/lib/glass.glsl).
+		bool joins(uint material, uint flags) {
+			return (flags & 8u) == 0u && (material & 0xFFF0u) == 16u && (material & 15u) != 0u;
+		}
+
+		// A quad's marks (see MARK_OWN_LIGHT), from its first vertex.
+		uint marksOf(Vertices vertices, uint first, uint kind) {
+			uint lit = vertices.word[first * WORDS + 4u], flags = lit >> 24;
+			// (stained glass that joins up colours the light evenly: its frame's darker line is not in it)
+			if (kind == KIND_TINTS)
+				return flags | MARK_TINTS | (joins(vertices.word[first * WORDS + 1u] >> 16, flags) ? MARK_EVEN : 0u);
+			// A thing that gives light casts no shadow of the sun's where it is as bright as what is round it or brighter
+			// (the owner: "torches wouldn't cast shadows, they are a light source", "only if they are lighter or the same
+			// as the area around them"). The mesh does not say which quads are a light's own; they are known as quads with
+			// holes (torches, lanterns, fires, lamps' models) lit by block light of thirteen or more, more than the sky
+			// light there. Marked, not left out: the same quads shape the light that the thing itself gives.
+			uint block = lit & 0xFFu, sky = lit >> 8 & 0xFFu;
+			bool own = (flags & 1u) != 0u && block >= 208u && block > sky;
+			return flags | (own ? MARK_OWN_LIGHT : 0u) | (block >> 5) << 10 | (sky >> 5) << 13;
+		}
+
+		// Whether the quad a ray has met is solid where it met it, and the quad's marks. Only asked of quads with holes and
+		// of stained glass.
 		bool solidThere(rayQueryEXT query, out uint marks) {
-			uvec4 entry = section[frame.bases.x + rayQueryGetIntersectionInstanceCustomIndexEXT(query, false)];
-			Vertices vertices = Vertices(entry.xy);
 			int primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, false);
-			uint first = entry.z + uint(primitive >> 1) * 4u;
+			uint first, kind;
+			Vertices vertices = Vertices(quadAt(rayQueryGetIntersectionInstanceCustomIndexEXT(query, false), rayQueryGetIntersectionGeometryIndexEXT(query, false), primitive,
+				first, kind));
+			marks = marksOf(vertices, first, kind);
+			// (Clear glass that joins up with more of the same has no frame drawn along the join; nor does it cast the
+			// frame's thin shadow: rays pass such quads as if they were not there, glass with no join keeping its frame and
+			// the shadow of it.)
+			if (kind == KIND_HOLED && (marks & 1u) != 0u && joins(vertices.word[first * WORDS + 1u] >> 16, marks & 0xFFu))
+				return false;
 			uvec3 corner = (primitive & 1) == 0 ? uvec3(0u, 1u, 2u) : uvec3(0u, 2u, 3u);
 			vec2 across = rayQueryGetIntersectionBarycentricsEXT(query, false);
 			vec3 share = vec3(1.0 - across.x - across.y, across.x, across.y);
 			vec2 place = vec2(0.0);
 			for (int i = 0; i < 3; i++) {
-				uint squeezed = vertices.word[(first + corner[i]) * 4u + 2u];
+				uint squeezed = vertices.word[(first + corner[i]) * WORDS + 2u];
 				place += share[i] * vec2(squeezed & 0xFFFFu, squeezed >> 16);
 			}
-			marks = vertices.word[first * 4u + 1u] >> 16;
 			// (stained glass that joins up: its colour from the middle of its texture, between two opposite corners)
-			if ((marks & 0x600u) == 0x600u) {
-				uint one = vertices.word[first * 4u + 2u], other = vertices.word[(first + 2u) * 4u + 2u];
+			if ((marks & (MARK_TINTS | MARK_EVEN)) == (MARK_TINTS | MARK_EVEN)) {
+				uint one = vertices.word[first * WORDS + 2u], other = vertices.word[(first + 2u) * WORDS + 2u];
 				place = (vec2(one & 0xFFFFu, one >> 16) + vec2(other & 0xFFFFu, other >> 16)) * 0.5;
 			}
 			vec4 texel = texelFetch(atlas, ivec2(place / 65535.0 * vec2(textureSize(atlas, 0))), 0);
@@ -1219,26 +1471,25 @@ public final class TracedSun implements SunTracer {
 			}
 			if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT)
 				return false;
-			uvec4 entry = section[frame.bases.x + rayQueryGetIntersectionInstanceCustomIndexEXT(query, true)];
-			Vertices vertices = Vertices(entry.xy);
 			int primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
-			// (a section's quads with holes are its second geometry when it has solid ones too, and its only one when it
-			// has none: either way they begin at the vertex the table gives, which is then nought)
-			uint first = (rayQueryGetIntersectionGeometryIndexEXT(query, true) == 0 ? 0u : entry.z) + uint(primitive >> 1) * 4u;
+			uint first, kind;
+			Vertices vertices = Vertices(quadAt(rayQueryGetIntersectionInstanceCustomIndexEXT(query, true), rayQueryGetIntersectionGeometryIndexEXT(query, true), primitive,
+				first, kind));
 			uvec3 corner = (primitive & 1) == 0 ? uvec3(0u, 1u, 2u) : uvec3(0u, 2u, 3u);
 			vec2 across = rayQueryGetIntersectionBarycentricsEXT(query, true);
 			vec3 share = vec3(1.0 - across.x - across.y, across.x, across.y);
 			vec2 place = vec2(0.0);
 			vec3 at[3];
 			for (int i = 0; i < 3; i++) {
-				uint v = (first + corner[i]) * 4u;
+				uint v = (first + corner[i]) * WORDS;
 				uint xy = vertices.word[v], zm = vertices.word[v + 1u], uv = vertices.word[v + 2u];
 				at[i] = vec3(xy & 0xFFFFu, xy >> 16, zm & 0xFFFFu);
 				place += share[i] * vec2(uv & 0xFFFFu, uv >> 16);
 			}
-			marks = vertices.word[first * 4u + 1u] >> 16;
-			uint tint = vertices.word[first * 4u + 3u];
-			normal = normalize(cross(at[1] - at[0], at[2] - at[0]));
+			marks = marksOf(vertices, first, kind);
+			uint tint = vertices.word[first * WORDS + 3u];
+			// (the corners are where the structure has them: turned as it is placed, for a moving one)
+			normal = normalize(mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true)) * cross(at[1] - at[0], at[2] - at[0]));
 			if (dot(normal, way) > 0.0)
 				normal = -normal;
 			colour = pow(texelFetch(atlas, ivec2(place / 65535.0 * vec2(textureSize(atlas, 0))), 0).rgb * vec3(tint & 255u, tint >> 8 & 255u, tint >> 16 & 255u) / 255.0, vec3(2.2));

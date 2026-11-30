@@ -1,6 +1,8 @@
 package com.comedymonkey.aetheris.gfx.gl46;
 
 import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import java.util.Collection;
 
 import org.lwjgl.opengl.EXTMemoryObject;
 import org.lwjgl.opengl.EXTMemoryObjectWin32;
@@ -12,6 +14,12 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL44;
 import org.lwjgl.opengl.GL45;
 import org.lwjgl.system.MemoryStack;
+
+import com.comedymonkey.aetheris.gfx.api.BufferDesc;
+import com.comedymonkey.aetheris.gfx.api.BufferUsage;
+import com.comedymonkey.aetheris.gfx.api.GfxDevice;
+import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.memory.MemoryCategory;
 
 /**
  * The OpenGL side of sharing with Vulkan: textures and buffers whose storage is memory Vulkan allocated, and
@@ -125,21 +133,38 @@ public final class Gl46Sharing {
 			}
 		}
 
-		/** Holds OpenGL's later use of both textures until the other API has signalled that it is done with them. */
-		public void waitFor(Texture first, Texture second) {
+		/**
+		 * Holds OpenGL's later use of both textures and of the buffers until the other API has signalled that it is done
+		 * with them.
+		 *
+		 * @param buffers buffers of the engine's own on memory shared with the other API ({@link #importEngineBuffer})
+		 */
+		public void waitFor(Texture first, Texture second, Collection<GpuBuffer> buffers) {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
-				EXTSemaphore.glWaitSemaphoreEXT(semaphore, stack.mallocInt(0), stack.ints(first.texture, second.texture),
+				EXTSemaphore.glWaitSemaphoreEXT(semaphore, ids(buffers, stack), stack.ints(first.texture, second.texture),
 					stack.ints(EXTSemaphore.GL_LAYOUT_GENERAL_EXT, EXTSemaphore.GL_LAYOUT_GENERAL_EXT));
 			}
 		}
 
-		/** Tells the other API that OpenGL's work on both textures, as submitted so far, is done; and submits it. */
-		public void signal(Texture first, Texture second) {
+		/**
+		 * Tells the other API that OpenGL's work on both textures and on the buffers, as submitted so far, is done; and
+		 * submits it. What OpenGL wrote into the buffers before this is what the other API then finds in them.
+		 *
+		 * @param buffers buffers of the engine's own on memory shared with the other API ({@link #importEngineBuffer})
+		 */
+		public void signal(Texture first, Texture second, Collection<GpuBuffer> buffers) {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
-				EXTSemaphore.glSignalSemaphoreEXT(semaphore, stack.mallocInt(0), stack.ints(first.texture, second.texture),
+				EXTSemaphore.glSignalSemaphoreEXT(semaphore, ids(buffers, stack), stack.ints(first.texture, second.texture),
 					stack.ints(EXTSemaphore.GL_LAYOUT_GENERAL_EXT, EXTSemaphore.GL_LAYOUT_GENERAL_EXT));
 			}
 			GL11.glFlush();
+		}
+
+		private static IntBuffer ids(Collection<GpuBuffer> buffers, MemoryStack stack) {
+			IntBuffer ids = stack.mallocInt(buffers.size());
+			for (GpuBuffer buffer : buffers)
+				ids.put(((Gl46Buffer) buffer).id());
+			return ids.flip();
 		}
 
 		/** Tells the other API that OpenGL's work on the texture, as submitted so far, is done; and submits it. */
@@ -188,6 +213,30 @@ public final class Gl46Sharing {
 		int buffer = GL45.glCreateBuffers();
 		EXTMemoryObject.glNamedBufferStorageMemEXT(buffer, sizeBytes, memory, 0);
 		return new Buffer(memory, buffer);
+	}
+
+	/**
+	 * A buffer on memory another API allocated, made one of the engine's own buffers: the device draws from it and copies
+	 * into and out of it as from any other, and it is charged to the device's memory budget. Closing it deletes the
+	 * OpenGL buffer and its memory object and then runs {@code released}: the other API may free the memory once the GPU
+	 * has finished what was asked of it before then.
+	 *
+	 * @param device       the engine's device, which must be this package's
+	 * @param memoryHandle the Windows handle of memory exported by the other API, holding one buffer with an allocation of
+	 *                     its own
+	 */
+	public static GpuBuffer importEngineBuffer(GfxDevice device, String label, long memoryHandle, long memoryBytes, long sizeBytes, MemoryCategory category,
+		Runnable released) {
+		if (!(device instanceof Gl46Device gl))
+			throw new IllegalArgumentException("not an OpenGL device: " + device);
+		int memory = importMemory(memoryHandle, memoryBytes);
+		int buffer = GL45.glCreateBuffers();
+		EXTMemoryObject.glNamedBufferStorageMemEXT(buffer, sizeBytes, memory, 0);
+		gl.budget().onAllocate(category, sizeBytes);
+		return new Gl46Buffer(buffer, new BufferDesc(label, sizeBytes, BufferUsage.GPU_ONLY, category), null, gl.budget(), () -> {
+			EXTMemoryObject.glDeleteMemoryObjectsEXT(memory);
+			released.run();
+		});
 	}
 
 	/** @param handle the Windows handle of a semaphore exported by the other API */

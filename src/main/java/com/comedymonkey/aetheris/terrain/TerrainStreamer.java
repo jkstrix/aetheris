@@ -72,6 +72,8 @@ public final class TerrainStreamer implements AutoCloseable {
 	private static final class Stored {
 		final GeometryArena.Range opaque, translucent;
 		final int opaqueVertices, translucentVertices;
+		/** How many of the opaque vertices, from the first, are of quads with no holes (SectionMesh.opaqueSolidVertices). */
+		int opaqueSolidVertices;
 		/** The translucent quads as meshed, kept so they can be put in a new order as the camera moves. */
 		final ByteBuffer translucentQuads;
 		/** Each translucent quad's centre in the section, three numbers a quad. */
@@ -284,13 +286,6 @@ public final class TerrainStreamer implements AutoCloseable {
 		/** A section's solid mesh is gone. */
 		void released(long section);
 
-		/**
-		 * The same moment as {@link #stored}, with the mesh itself: for whoever keeps something made from the vertices.
-		 *
-		 * @param vertices the packed vertices as they go to the GPU, only to be read during the call
-		 */
-		default void storedMesh(long section, java.nio.ByteBuffer vertices, int vertexCount) {}
-
 		/** A section has blended quads and no solid ones (a roof of stained glass); and it is gone again. */
 		default void storedBlendedOnly(long section) {}
 
@@ -319,6 +314,24 @@ public final class TerrainStreamer implements AutoCloseable {
 	public int blendedVertices(long section) {
 		Stored entry = stored.get(section);
 		return entry == null || entry.translucentQuads == null ? 0 : entry.translucentVertices;
+	}
+
+	/**
+	 * How many of a section's solid mesh's vertices, from its first, are of quads with no holes in them; the rest, to the
+	 * end of the mesh, have holes (mesh.SectionMesh.opaqueSolidVertices). 0 for a section with no solid mesh.
+	 */
+	public int opaqueSolidVertices(long section) {
+		Stored entry = stored.get(section);
+		return entry == null || entry.opaque == null ? 0 : entry.opaqueSolidVertices;
+	}
+
+	/**
+	 * Sets where the buffers that hold solid meshes come from, null for the device's own, and moves the meshes already
+	 * held into buffers from there (GeometryArena.setSource). Blended meshes stay in the device's own buffers: they are
+	 * put in a new order as the camera moves, and are not read where they lie by anything else.
+	 */
+	public void setMeshBufferSource(GeometryArena.BufferSource source) {
+		arena.setSource(source);
 	}
 
 	public void forEachOpaque(MeshVisitor visitor) {
@@ -420,16 +433,15 @@ public final class TerrainStreamer implements AutoCloseable {
 		}
 		if (opaque != null || translucent != null) {
 			Stored entry = new Stored(opaque, mesh.opaqueVertices(), translucent, mesh.translucentVertices(), mesh.translucent(), centres);
+			entry.opaqueSolidVertices = mesh.opaqueSolidVertices();
 			entry.sortedX = cameraBlockX;
 			entry.sortedY = cameraBlockY;
 			entry.sortedZ = cameraBlockZ;
 			stored.put(result.section, entry);
 			if (translucent != null)
 				blended.put(result.section, entry);
-			if (opaque != null && opaqueListener != null) {
+			if (opaque != null && opaqueListener != null)
 				opaqueListener.stored(result.section, opaque, mesh.opaqueVertices());
-				opaqueListener.storedMesh(result.section, mesh.opaque(), mesh.opaqueVertices());
-			}
 			if (opaque == null && opaqueListener != null)
 				opaqueListener.storedBlendedOnly(result.section);
 			storedVertices += mesh.opaqueVertices() + mesh.translucentVertices();

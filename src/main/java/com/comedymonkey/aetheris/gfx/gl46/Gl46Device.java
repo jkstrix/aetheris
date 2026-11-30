@@ -110,6 +110,11 @@ public final class Gl46Device implements GfxDevice {
 		return capabilities;
 	}
 
+	/** Where allocations are reported, for buffers made in this package on memory shared with another API (Gl46Sharing). */
+	MemoryBudget budget() {
+		return budget;
+	}
+
 	@Override
 	public GpuBuffer createBuffer(BufferDesc desc) {
 		int id = GL45.glCreateBuffers();

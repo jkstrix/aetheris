@@ -218,7 +218,7 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 		} finally {
 			ModelBlockRenderer.clearCache();
 		}
-		return new SectionMesh(writers[0].take(), writers[1].take(), System.nanoTime() - start,
+		return new SectionMesh(writers[0].takeCutoutLast(), writers[1].take(), System.nanoTime() - start,
 			lightCount == 0 ? null : java.util.Arrays.copyOf(lights, lightCount * SectionMesh.LIGHT_FLOATS));
 	}
 

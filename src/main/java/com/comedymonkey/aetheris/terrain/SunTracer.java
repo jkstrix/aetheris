@@ -2,6 +2,7 @@ package com.comedymonkey.aetheris.terrain;
 
 import java.nio.ByteBuffer;
 
+import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 
 /**
@@ -11,21 +12,59 @@ import com.comedymonkey.aetheris.gfx.api.GpuTexture;
  * none set, nothing changes. The shadow maps are still drawn either way: water, glass, entities and the light in the
  * air read them.
  * <p>
+ * The terrain's solid meshes are not copied: while a tracer is set, the geometry arena's buffers are memory the tracer
+ * gave ({@link #meshBuffers}), and it builds its structures from the meshes where they lie.
+ * <p>
  * All of it is called on the render thread.
  */
 public interface SunTracer extends AutoCloseable {
 	/**
-	 * A section has a solid mesh, new or replacing its old one.
-	 *
-	 * @param vertices the mesh as it goes to the GPU: {@code vertexCount} packed vertices, four to a quad
-	 *                 (mesh.TerrainVertex). Only read during the call
-	 * @param blended  the section's blended quads (stained glass and the like), which colour the light that passes
-	 *                 through them; null for none. Only read during the call
+	 * Where the buffers that hold the terrain's solid meshes are to come from while this tracer is set: memory it can
+	 * read where the meshes lie. The renderer moves the meshes into such buffers when the tracer is set, and back into
+	 * the device's own before it is closed; the tracer must keep the memory of a buffer it gave until the GPU has done
+	 * with it after the buffer is closed.
 	 */
-	void sectionStored(long section, ByteBuffer vertices, int vertexCount, ByteBuffer blended, int blendedCount);
+	GeometryArena.BufferSource meshBuffers();
 
-	/** A section's solid mesh is gone. */
+	/**
+	 * A section has a solid mesh, or blended quads, or both, new or replacing what it had.
+	 *
+	 * @param meshBuffer    the arena buffer its solid mesh is in, one {@link #meshBuffers} gave; null for none
+	 * @param meshOffset    where in that buffer the mesh begins, in bytes: packed vertices, four to a quad
+	 *                      (mesh.TerrainVertex), not to be changed by anyone until the section is stored again or released
+	 * @param solidVertices how many vertices, from the first, are of quads with no holes
+	 * @param holedVertices how many follow them, of quads with holes (leaves, plants, torches, glass)
+	 * @param blended       the section's blended quads (stained glass and the like), which colour the light that passes
+	 *                      through them; null for none. Only read during the call
+	 */
+	void sectionStored(long section, GpuBuffer meshBuffer, long meshOffset, int solidVertices, int holedVertices, ByteBuffer blended, int blendedCount);
+
+	/** A section's solid mesh and blended quads are gone: its range in the arena may be given to another at once. */
 	void sectionReleased(long section);
+
+	/**
+	 * A structure that moves (a Create contraption's blocks, one section of a Sable sub-level), new or with a new mesh. It
+	 * casts shadows and is mirrored as the terrain is, once it has been placed ({@link #structurePlaced}). Until the new
+	 * mesh is ready the old one, if there was one, goes on being shown.
+	 *
+	 * @param structure a number the caller chooses for it, its own to keep apart from others
+	 * @param vertices  its solid and cut-out quads, packed as the terrain's are (mesh.TerrainVertex), positions within the
+	 *                  range a section's may have; only read during the call
+	 * @param blended   its blended quads, which colour the light that passes through them; null for none. Only read
+	 *                  during the call
+	 */
+	void structureStored(long structure, ByteBuffer vertices, int vertexCount, ByteBuffer blended, int blendedCount);
+
+	/**
+	 * Where a moving structure is now, until placed again: a vertex at {@code local} (mesh.TerrainVertex's position in
+	 * blocks) is at {@code rotation} times {@code local} plus {@code (x, y, z)} in the world.
+	 *
+	 * @param rotation three rows of three numbers; only read during the call
+	 */
+	void structurePlaced(long structure, float[] rotation, double x, double y, double z);
+
+	/** A moving structure is gone. */
+	void structureReleased(long structure);
 
 	/**
 	 * The image each pixel's rays' start and facing are to be stored in for the tracer (shaders/trace/depth.comp);

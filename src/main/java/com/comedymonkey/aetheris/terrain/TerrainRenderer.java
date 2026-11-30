@@ -295,11 +295,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private boolean tracedReflections = true;
 	private final float[] mirrorLight = new float[11];
 	private int tracerAtlasWidth, tracerAtlasHeight;
-	/** Sections whose meshes were stored before the tracer was set, still to be read back from the GPU and given to it. */
-	private final java.util.ArrayDeque<long[]> tracerBacklog = new java.util.ArrayDeque<>();
-	/** Sections the tracer has been given since it was set: what is in the backlog for them is out of date. */
-	private final it.unimi.dsi.fastutil.longs.LongOpenHashSet tracerKnows = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
-	private ByteBuffer tracerScratch;
 	private boolean tracerFailed;
 	private final float[] skyTerms = new float[20];
 	private float skyTermsSunX = Float.NaN, skyTermsSunY, skyTermsSunZ, skyTermsCover;
@@ -522,6 +517,8 @@ public final class TerrainRenderer implements AutoCloseable {
 				table.put(section, range.block(), (int) (range.offset() / TerrainVertex.BYTES), vertices / 4 * 6);
 				solidChanged(section);
 				reserveIndices(vertices / 4);
+				if (sunTracer != null)
+					tellTracer(sunTracer, section, range, vertices);
 			}
 
 			@Override
@@ -537,21 +534,13 @@ public final class TerrainRenderer implements AutoCloseable {
 			@Override
 			public void storedBlendedOnly(long section) {
 				if (sunTracer != null)
-					sunTracer.sectionStored(section, null, 0, terrain.blendedQuads(section), terrain.blendedVertices(section));
+					sunTracer.sectionStored(section, null, 0, 0, 0, terrain.blendedQuads(section), terrain.blendedVertices(section));
 			}
 
 			@Override
 			public void releasedBlendedOnly(long section) {
 				if (sunTracer != null)
 					sunTracer.sectionReleased(section);
-			}
-
-			@Override
-			public void storedMesh(long section, ByteBuffer vertices, int vertexCount) {
-				if (sunTracer != null) {
-					sunTracer.sectionStored(section, vertices, vertexCount, terrain.blendedQuads(section), terrain.blendedVertices(section));
-					tracerKnows.add(section);
-				}
 			}
 		});
 		// the attributes of TerrainVertex, at the locations lib/terrain_vertex.glsl declares
@@ -1513,17 +1502,30 @@ public final class TerrainRenderer implements AutoCloseable {
 	public void setSunTracer(SunTracer tracer) {
 		if (tracer == sunTracer)
 			return;
+		// The solid meshes move into memory the new tracer can read where they lie, or back into the device's own, before
+		// the old tracer is closed: the meshes may be in its memory.
+		terrain.setMeshBufferSource(tracer == null ? null : tracer.meshBuffers());
 		if (sunTracer != null)
 			sunTracer.close();
 		sunTracer = tracer;
 		tracedLight = null;
 		tracerAtlas = null;
 		tracerFailed = false;
-		tracerBacklog.clear();
-		tracerKnows.clear();
-		// the meshes already on the GPU are read back from it, a few a frame, and given to the tracer
-		if (tracer != null)
-			terrain.forEachOpaque((section, range, vertices) -> tracerBacklog.add(new long[] {section, range.block(), range.offset(), vertices}));
+		// the meshes already stored are told of at once: the tracer reads them where they now lie, with nothing read back
+		if (tracer != null) {
+			terrain.forEachOpaque((section, range, vertices) -> tellTracer(tracer, section, range, vertices));
+			terrain.forEachTranslucent((section, range, vertices) -> {
+				if (table.slotOf(section) < 0)
+					tracer.sectionStored(section, null, 0, 0, 0, terrain.blendedQuads(section), terrain.blendedVertices(section));
+			});
+		}
+	}
+
+	/** Tells a tracer of a section's solid mesh where it lies, with its blended quads. */
+	private void tellTracer(SunTracer tracer, long section, GeometryArena.Range range, int vertices) {
+		int solid = terrain.opaqueSolidVertices(section);
+		tracer.sectionStored(section, terrain.meshBuffer(range.block()), range.offset(), solid, vertices - solid, terrain.blendedQuads(section),
+			terrain.blendedVertices(section));
 	}
 
 	/** Whether still water and smooth blocks mirror what rays find, while there is a tracer (and reflections are on). */
@@ -1548,21 +1550,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (sunTracer == null || tracerFailed || !shadowActive || !engineLighting || debugLayer != DebugLayer.NONE || gbuffer == null)
 			return;
 		try {
-			for (int read = 0; read < 24 && !tracerBacklog.isEmpty(); read++) {
-				long[] next = tracerBacklog.pollFirst();
-				long section = next[0];
-				int vertices = (int) next[3];
-				// gone, or stored again since: the tracer has been told already
-				if (tracerKnows.contains(section) || table.slotOf(section) < 0)
-					continue;
-				int bytes = vertices * TerrainVertex.BYTES;
-				if (tracerScratch == null || tracerScratch.capacity() < bytes)
-					tracerScratch = direct(Math.max(bytes, 1 << 20));
-				tracerScratch.clear().limit(bytes);
-				device.readBuffer(terrain.meshBuffer((int) next[1]), next[2], tracerScratch);
-				tracerScratch.clear().limit(bytes);
-				sunTracer.sectionStored(section, tracerScratch, vertices, terrain.blendedQuads(section), terrain.blendedVertices(section));
-			}
 			GpuTexture image = sunTracer.depthImage(gbufferWidth, gbufferHeight);
 			if (image == null)
 				return;
