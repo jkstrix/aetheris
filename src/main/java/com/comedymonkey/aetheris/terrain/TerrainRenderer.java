@@ -523,6 +523,14 @@ public final class TerrainRenderer implements AutoCloseable {
 	private float waterRipples = 1;
 	/** How far the eye has closed against glare: 1 for not at all, less looking towards the sun. */
 	private float glareAdapt = 1;
+	/**
+	 * Automatic exposure's change to the exposure, as a multiple (integration.AutoExposure, docs/phases/13-automatic-exposure.md).
+	 * 1 while it is off; a product with 1 is exactly the number it was, so the exposure is then exactly what the rule and
+	 * the glare make it.
+	 */
+	private float exposureGain = 1;
+	/** The exposure this frame's passes were given, for the exposure meter to take out again; NaN until the frame's first pass. */
+	private float frameExposure = Float.NaN;
 	private final List<Item> items = new ArrayList<>(), pool = new ArrayList<>();
 	private final FrustumIntersection frustum = new FrustumIntersection();
 	/** The camera of the view blended sections are being gathered for. */
@@ -737,6 +745,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		motionMade = false;
 		motionValid = false;
 		motionView = null;
+		frameExposure = Float.NaN;
 	}
 
 	/** Whether motion vectors are made each frame (stage U2); the motion debug layer makes them whatever this says. */
@@ -882,6 +891,16 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	public void setGlareAdapt(float adapt) {
 		glareAdapt = adapt;
+	}
+
+	/** @param gain automatic exposure's change to the exposure, as a multiple; 1 for none */
+	public void setExposureGain(float gain) {
+		exposureGain = gain;
+	}
+
+	/** The exposure this frame's passes were drawn with; NaN when none of the engine's passes has run this frame. */
+	public float frameExposure() {
+		return frameExposure;
 	}
 
 	/** @param strength how strongly water ripples, 1 for the standard amount and 0 for still water */
@@ -2379,7 +2398,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		uniformBytes.putFloat(2896, cloudy ? view.cloudHeight() : 0).putFloat(2900, view.cloudDrift()).putFloat(2904, cloudy ? 1 : 0).putFloat(2908, view.cloudCover());
 		uniformBytes.putFloat(2864, view.sunX()).putFloat(2868, view.sunY()).putFloat(2872, view.sunZ()).putFloat(2876, view.stars());
 		uniformBytes.putFloat(2880, view.moonPhase()).putFloat(2884, skyDrawn ? 1 : 0).putFloat(2888, view.aurora()).putFloat(2892, view.eclipse());
-		uniformBytes.putFloat(512, view.seconds()).putFloat(516, waterRipples).putFloat(520, exposure(day) * glareAdapt)
+		frameExposure = exposure(day) * glareAdapt * exposureGain;
+		uniformBytes.putFloat(512, view.seconds()).putFloat(516, waterRipples).putFloat(520, frameExposure)
 			.putFloat(524, 1 - (1 - SKY_FILL_DAY) * day);
 		uniformBytes.putFloat(528, view.skyRed()).putFloat(532, view.skyGreen()).putFloat(536, view.skyBlue()).putFloat(540, 0);
 		// the light sources, each relative to the camera; a carried light goes last, just below the eye

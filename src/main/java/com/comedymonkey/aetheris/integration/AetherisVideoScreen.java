@@ -101,6 +101,11 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 		list.addSmall(new OptionInstance<>("aetheris.options.look", tip("look"),
 			(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("aetheris.options.percent", value)),
 			new OptionInstance.IntRange(0, 100), AetherisConfig.LOOK.get(), AetherisConfig.LOOK::set));
+		// automatic exposure (docs/phases/13-automatic-exposure.md): on or off, and the player's compensation in tenths of a stop
+		list.addSmall(toggle("autoExposure", AetherisConfig.AUTO_EXPOSURE.get(), AetherisConfig.AUTO_EXPOSURE::set),
+			new OptionInstance<>("aetheris.options.exposureCompensation", tip("exposureCompensation"),
+				(caption, value) -> Options.genericValueLabel(caption, Component.translatable("aetheris.options.stops", String.format(java.util.Locale.ROOT, "%+.1f", value / 10.0))),
+				new OptionInstance.IntRange(-20, 20), AetherisConfig.EXPOSURE_COMPENSATION.get(), AetherisConfig.EXPOSURE_COMPENSATION::set));
 		list.addSmall(new OptionInstance<>("aetheris.options.farTerrain", tip("farTerrain"),
 			(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("options.chunks", value)),
 			new OptionInstance.IntRange(0, 128), AetherisConfig.FAR_TERRAIN.get(), AetherisConfig.FAR_TERRAIN::set));
