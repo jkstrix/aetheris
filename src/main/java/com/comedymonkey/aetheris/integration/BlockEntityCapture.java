@@ -4,6 +4,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 import com.comedymonkey.aetheris.mixin.RenderStateShardAccessor;
+import com.comedymonkey.aetheris.terrain.ShapeLooks;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -21,12 +22,12 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  * The block entities' shapes, for the ray tracer (terrain.SunTracer.setBlockEntities): chests, signs, beds, banners,
  * bells, skulls, lecterns, everything the game draws with a block entity renderer and not in the terrain's meshes. With
  * rays they cast shadows by being in what the rays are sent through, from the sun, the moon and every lamp, as the
- * terrain does.
+ * terrain does; and with traced reflections they are seen in water, glass and polished blocks, by how each quad looks.
  * <p>
  * As with entities (EntityCapture), nothing is drawn: each block entity in reach is put through the game's own
- * renderer for it, with a buffer source that only writes down where the corners of its quads are, so the shape is the
- * one the game draws, whatever mod the block is from. What is not a solid shape is left out (ShapeKinds.castsShadow):
- * a beacon's beam, the End portal's surface, the writing on a sign.
+ * renderer for it, with a buffer source that only writes down where the corners of its quads are and how each looks
+ * (ShapeWriter), so the shape is the one the game draws, whatever mod the block is from. What is not a solid shape is
+ * left out (ShapeKinds.castsShadow): a beacon's beam, the End portal's surface, the writing on a sign.
  * <p>
  * Which block entities: those in the loaded chunks within the entity ray reach (AetherisClient.ENTITY_RAY_REACH) of
  * the camera, whether on the screen or not, since one behind the camera casts its shadow in front of it; and of those,
@@ -47,13 +48,11 @@ final class BlockEntityCapture {
 	/** The cell the shapes are kept relative to, in blocks (as the shadow maps' own fixed point). */
 	private static final double ANCHOR = 64;
 
-	private static final CornerWriter WRITER = new CornerWriter(MOST_QUADS);
-	/** Takes what is not kept, and keeps none of it. */
-	private static final CornerWriter NOTHING = new CornerWriter(0);
+	private static final ShapeWriter WRITER = new ShapeWriter(MOST_QUADS);
 	/** Which render types draw solid shapes: decided once for each, by its name. */
 	private static final Map<RenderType, Boolean> SHAPED = new IdentityHashMap<>();
-	private static final MultiBufferSource SOURCE = type -> shaped(type) ? WRITER : NOTHING;
-	private static final CaptureSchedule SCHEDULE = new CaptureSchedule(MOST_QUADS * CornerWriter.QUAD_BYTES);
+	private static final MultiBufferSource SOURCE = type -> shaped(type) ? WRITER.lane(type, TextureLooks.textureOf(type)) : ShapeWriter.NOTHING;
+	private static final CaptureSchedule SCHEDULE = new CaptureSchedule(MOST_QUADS * ShapeWriter.QUAD_BYTES, MOST_QUADS * ShapeLooks.BYTES);
 	private static final PoseStack POSE = new PoseStack();
 	private static boolean failed, fullLogged;
 
@@ -63,6 +62,9 @@ final class BlockEntityCapture {
 		Boolean known = SHAPED.get(type);
 		if (known == null) {
 			known = type.mode() == VertexFormat.Mode.QUADS && ShapeKinds.castsShadow(((RenderStateShardAccessor) type).aetheris$name());
+			// (a mod that makes a render type each time it draws would fill this without end)
+			if (SHAPED.size() >= 4096)
+				SHAPED.clear();
 			SHAPED.put(type, known);
 		}
 		return known;
@@ -84,7 +86,7 @@ final class BlockEntityCapture {
 		if (!SCHEDULE.due(tick))
 			return;
 		double anchorX = Math.floor(cameraX / ANCHOR) * ANCHOR, anchorY = Math.floor(cameraY / ANCHOR) * ANCHOR, anchorZ = Math.floor(cameraZ / ANCHOR) * ANCHOR;
-		WRITER.clear();
+		WRITER.begin(TextureLooks.SOURCE);
 		BlockEntityRenderDispatcher dispatcher = mc.getBlockEntityRenderDispatcher();
 		double limit = (double) reach * reach;
 		int chunks = (int) Math.ceil(reach / 16.0);
@@ -105,6 +107,7 @@ final class BlockEntityCapture {
 						// (one Flywheel draws in place of its renderer comes to the tracer from Flywheel's drawing: FlywheelFeed)
 						if (FlywheelFeed.shapeFromFlywheel(entity))
 							continue;
+						WRITER.thing();
 						POSE.pushPose();
 						POSE.translate(at.getX() - anchorX, at.getY() - anchorY, at.getZ() - anchorZ);
 						try {
@@ -121,6 +124,7 @@ final class BlockEntityCapture {
 			MovingStructureFeed.forEachSubLevelBlockEntity(mc.level, cameraX, cameraY, cameraZ, reach, (entity, placement) -> {
 				if (thrown[0] != null || dispatcher.getRenderer(entity) == null || FlywheelFeed.shapeFromFlywheel(entity))
 					return;
+				WRITER.thing();
 				BlockPos at = entity.getBlockPos();
 				double shiftX = placement[0] * at.getX() + placement[1] * at.getY() + placement[2] * at.getZ() + placement[3] - anchorX;
 				double shiftY = placement[4] * at.getX() + placement[5] * at.getY() + placement[6] * at.getZ() + placement[7] - anchorY;
@@ -146,13 +150,16 @@ final class BlockEntityCapture {
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("A block entity could not be given to the ray tracer; block entities cast no traced shadows this session", e);
 			return;
 		}
+		// (whole quads only: a shape cut off at the limit loses its last corners)
+		int quads = WRITER.finish();
 		if (WRITER.full() && !fullLogged) {
 			fullLogged = true;
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("More than {} quads of block entities are in reach; the rest cast no traced shadow. Logged once.", MOST_QUADS);
 		}
-		// (whole quads only: a shape cut off at the limit loses its last corners)
-		int quads = WRITER.quads();
-		if (SCHEDULE.taken(tick, WRITER.corners(), quads * CornerWriter.QUAD_BYTES))
-			renderer.sunTracer().setBlockEntities(WRITER.corners(), quads, anchorX, anchorY, anchorZ);
+		if (SCHEDULE.taken(tick, WRITER.corners(), quads * ShapeWriter.QUAD_BYTES, WRITER.looks(), quads * ShapeLooks.BYTES))
+			renderer.sunTracer().setBlockEntities(WRITER.corners(), WRITER.looks(), quads, anchorX, anchorY, anchorZ);
+		// (a texture not yet read back: taken again the next frame, when it may be)
+		if (WRITER.unknown())
+			SCHEDULE.again();
 	}
 }

@@ -625,6 +625,11 @@ public final class Gl46Device implements GfxDevice {
 	}
 
 	@Override
+	public void blendConstant(float red, float green, float blue, float alpha) {
+		GL14.glBlendColor(red, green, blue, alpha);
+	}
+
+	@Override
 	public void drawForeign(GpuFramebuffer target, List<TextureBinding> textures, List<BufferBinding> storage, Runnable draw) {
 		SavedState open = scope;
 		SavedState around = null;

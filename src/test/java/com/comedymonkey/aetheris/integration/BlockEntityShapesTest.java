@@ -9,9 +9,12 @@ import java.nio.ByteOrder;
 
 import org.junit.jupiter.api.Test;
 
+import com.mojang.blaze3d.vertex.VertexConsumer;
+
 /**
  * The parts of giving block entities to the ray tracer (BlockEntityCapture) that need no game running: which render
  * types are shapes that stop light, how corners are written down, and when the shapes are taken again and given anew.
+ * How the writer gathers quads and their looks is ShapeWriterTest's.
  */
 class BlockEntityShapesTest {
 	/** The render types of solid things are kept; light, writing, overlays and the End portal's surfaces are not. */
@@ -23,7 +26,8 @@ class BlockEntityShapesTest {
 			"cutout", "translucent", "translucent_moving_block", "some_mod:its_own"})
 			assertTrue(ShapeKinds.castsShadow(solid), solid);
 		for (String light : new String[] {"beacon_beam", "end_portal", "end_gateway", "lightning", "dragon_rays", "dragon_rays_depth", "text", "text_intensity",
-			"text_see_through", "text_background", "text_polygon_offset", "glint", "glint_translucent", "entity_glint", "entity_glint_direct", "armor_entity_glint",
+			"text_see_through", "text_background", "text_polygon_offset", "neoforge_text", "neoforge_text_see_through", "glint", "glint_translucent", "entity_glint",
+			"entity_glint_direct", "armor_entity_glint",
 			"eyes", "breeze_eyes", "energy_swirl", "breeze_wind", "crumbling", "entity_shadow", "leash", "water_mask"})
 			assertFalse(ShapeKinds.castsShadow(light), light);
 		assertTrue(ShapeKinds.castsShadow(null), "a type with no name is kept");
@@ -32,27 +36,51 @@ class BlockEntityShapesTest {
 	/** Corners go down three floats each, four to a quad; past the limit nothing more is kept, and a cut-off quad is not counted. */
 	@Test
 	void cornersAreWrittenFourToAQuadUpToTheLimit() {
-		CornerWriter writer = new CornerWriter(2);
+		ShapeWriter writer = new ShapeWriter(2);
+		writer.begin(texture -> TextureMeans.NONE);
+		VertexConsumer lane = writer.lane("a type", "its texture");
 		for (int i = 0; i < 4; i++)
-			writer.addVertex(i, i + 0.5f, -i).setColor(1, 2, 3, 4).setUv(0.1f, 0.2f).setUv1(1, 2).setUv2(3, 4).setNormal(0, 1, 0);
-		assertEquals(1, writer.quads());
+			lane.addVertex(i, i + 0.5f, -i).setColor(1, 2, 3, 255).setUv(0.1f, 0.2f).setUv1(1, 2).setUv2(3, 4).setNormal(0, 1, 0);
+		assertEquals(1, writer.finish());
 		assertFalse(writer.full());
 		assertEquals(3f, writer.corners().getFloat(3 * 12));
 		assertEquals(3.5f, writer.corners().getFloat(3 * 12 + 4));
 		assertEquals(-3f, writer.corners().getFloat(3 * 12 + 8));
 		for (int i = 0; i < 7; i++)
-			writer.addVertex(9, 9, 9);
-		assertEquals(2, writer.quads(), "eight corners kept of eleven");
+			lane.addVertex(9, 9, 9);
+		assertEquals(2, writer.finish(), "eight corners kept of eleven");
+		lane.addVertex(1, 1, 1).addVertex(1, 1, 1).addVertex(1, 1, 1).addVertex(1, 1, 1);
+		assertEquals(2, writer.finish(), "no room for a third");
 		assertTrue(writer.full());
-		writer.clear();
+		writer.begin(texture -> TextureMeans.NONE);
 		assertEquals(0, writer.quads());
 		assertFalse(writer.full());
-		writer.addVertex(1, 1, 1).addVertex(1, 1, 1).addVertex(1, 1, 1);
-		assertEquals(0, writer.quads(), "three corners are no quad");
+		lane.addVertex(1, 1, 1).addVertex(1, 1, 1).addVertex(1, 1, 1);
+		assertEquals(0, writer.finish(), "three corners are no quad");
 
-		CornerWriter nothing = new CornerWriter(0);
-		nothing.addVertex(1, 2, 3);
-		assertEquals(0, nothing.quads());
+		ShapeWriter.NOTHING.addVertex(1, 2, 3).addVertex(1, 2, 3).addVertex(1, 2, 3).addVertex(1, 2, 3);
+		assertEquals(0, writer.finish(), "what is not kept writes nothing");
+	}
+
+	/** The block entities' shapes and looks are compared to see whether they are new, and an unread texture has them taken again. */
+	@Test
+	void aChangeInHowTheyLookIsAChangeAndAnUnreadTextureIsTakenAgain() {
+		CaptureSchedule schedule = new CaptureSchedule(64, 64);
+		ByteBuffer corners = shapes(1, 2, 3), looks = shapes(5);
+		assertTrue(schedule.taken(10, corners, 12, looks, 4));
+		assertFalse(schedule.taken(10, corners, 12, looks, 4), "the same shapes looking the same");
+		assertFalse(schedule.due(10));
+		looks.putFloat(0, 6);
+		assertTrue(schedule.taken(11, corners, 12, looks, 4), "the same shapes, looking otherwise (a texture read since)");
+		assertFalse(schedule.taken(11, corners, 12, looks, 4));
+		assertTrue(schedule.taken(12, corners, 12, null, 0), "shapes given with looks, then without");
+		assertTrue(schedule.due(12), "a change: taken again the next frame, to see whether it goes on");
+		assertFalse(schedule.taken(12, corners, 12, null, 0));
+		assertFalse(schedule.due(12));
+		schedule.again();
+		assertTrue(schedule.due(12), "taken again the next frame whatever the tick");
+		assertFalse(schedule.taken(12, corners, 12, null, 0));
+		assertFalse(schedule.due(12), "and then not again");
 	}
 
 	private static ByteBuffer shapes(float... values) {

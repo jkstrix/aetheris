@@ -1,11 +1,10 @@
 package com.comedymonkey.aetheris.integration;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import java.util.IdentityHashMap;
+import java.util.Map;
 
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 
 import net.minecraft.client.Minecraft;
@@ -17,13 +16,17 @@ import net.minecraft.world.entity.Entity;
 
 /**
  * The entities' shapes, for the ray tracer (terrain.SunTracer.setEntities): with rays, a creature casts its shadow by
- * being in what the rays are sent through, from the sun, the moon and every lamp alike.
+ * being in what the rays are sent through, from the sun, the moon and every lamp alike; and with traced reflections it
+ * is seen in water, glass and polished blocks, by how each of its quads looks (ShapeWriter: the colour of the part of its
+ * texture each shows, the light it is drawn in). The player is among them, in the first person too: the game leaves the
+ * one it looks out of undrawn (LevelRenderer leaves the camera's entity out), but its renderer draws it whole when asked,
+ * so a player looking down into a pool sees themselves, as their shadow already fell.
  * <p>
  * Nothing is drawn. Each entity in reach is put through the game's own entity renderers with a buffer source that
- * only writes down where the corners of its quads are, so the shape is the one the game draws, whatever mod the
- * entity is from; and no framebuffer is bound, which is what went wrong with drawing entities into a shadow map
- * while another mod (Veil) sends entity drawing to buffers of its own (the owner saw creatures many blocks away drawn
- * on the screen as dark shapes in mid air, and none of them casting a shadow).
+ * only writes down where the corners of its quads are and how they look, so the shape is the one the game draws,
+ * whatever mod the entity is from; and no framebuffer is bound, which is what went wrong with drawing entities into a
+ * shadow map while another mod (Veil) sends entity drawing to buffers of its own (the owner saw creatures many blocks
+ * away drawn on the screen as dark shapes in mid air, and none of them casting a shadow).
  * <p>
  * The shapes are kept relative to where the camera was when they were taken, and taken again only when something in
  * reach has moved or changed its pose.
@@ -31,93 +34,36 @@ import net.minecraft.world.entity.Entity;
 final class EntityCapture {
 	/** No more quads than this are kept: about four hundred creatures' worth. */
 	private static final int MOST_QUADS = 60_000;
-	private static final int QUAD_BYTES = 4 * 3 * Float.BYTES;
+	private static final int QUAD_BYTES = ShapeWriter.QUAD_BYTES;
 
-	private static final ByteBuffer quads = ByteBuffer.allocateDirect(MOST_QUADS * QUAD_BYTES).order(ByteOrder.nativeOrder());
-	private static int vertices;
+	private static final ShapeWriter WRITER = new ShapeWriter(MOST_QUADS);
 	private static long taken = Long.MIN_VALUE;
 	private static boolean failed;
 
-	/** Writes down positions, four to a quad, and nothing else. */
-	private static final VertexConsumer WRITER = new VertexConsumer() {
-		@Override
-		public VertexConsumer addVertex(float x, float y, float z) {
-			if (vertices < MOST_QUADS * 4) {
-				quads.putFloat(vertices * 12, x).putFloat(vertices * 12 + 4, y).putFloat(vertices * 12 + 8, z);
-				vertices++;
-			}
-			return this;
-		}
-
-		@Override
-		public VertexConsumer setColor(int red, int green, int blue, int alpha) {
-			return this;
-		}
-
-		@Override
-		public VertexConsumer setUv(float u, float v) {
-			return this;
-		}
-
-		@Override
-		public VertexConsumer setUv1(int u, int v) {
-			return this;
-		}
-
-		@Override
-		public VertexConsumer setUv2(int u, int v) {
-			return this;
-		}
-
-		@Override
-		public VertexConsumer setNormal(float x, float y, float z) {
-			return this;
-		}
-	};
-
-	/** Takes what is not made of quads (lines: a fishing line, a lead) and keeps none of it. */
-	private static final VertexConsumer NOTHING = new VertexConsumer() {
-		@Override
-		public VertexConsumer addVertex(float x, float y, float z) {
-			return this;
-		}
-
-		@Override
-		public VertexConsumer setColor(int red, int green, int blue, int alpha) {
-			return this;
-		}
-
-		@Override
-		public VertexConsumer setUv(float u, float v) {
-			return this;
-		}
-
-		@Override
-		public VertexConsumer setUv1(int u, int v) {
-			return this;
-		}
-
-		@Override
-		public VertexConsumer setUv2(int u, int v) {
-			return this;
-		}
-
-		@Override
-		public VertexConsumer setNormal(float x, float y, float z) {
-			return this;
-		}
-	};
+	/** Which render types draw what is kept: decided once for each, by its kind and name. */
+	private static final Map<RenderType, Boolean> KEPT = new IdentityHashMap<>();
 
 	/**
-	 * Quads are kept, except text: the name the game writes over an entity (another player, a named creature looked at,
-	 * an armour stand whose name is shown) is drawn as quads too, its letters and the dark plate behind them, and kept
-	 * it cast a floating rectangle of shadow over the entity's head. The game's text kinds are named "text..." (the plate
-	 * behind a name among them), and NeoForge's, which take the place of the game's letters, "neoforge_text...".
+	 * Quads are kept, except what is not a thing or lies on one and adds nothing to its shape (ShapeKinds.castsShadow):
+	 * text above all. The name the game writes over an entity (another player, a named creature looked at, an armour
+	 * stand whose name is shown) is drawn as quads too, its letters and the dark plate behind them, and kept it cast a
+	 * floating rectangle of shadow over the entity's head. The game's text kinds are named "text..." (the plate behind a
+	 * name among them), and NeoForge's, which take the place of the game's letters, "neoforge_text...". So are the glint of
+	 * an enchantment (drawn over an item's own quads, it wrote every corner twice), glowing eyes (the head drawn again) and
+	 * a charged creeper's swirl. Lines (a fishing line) and strips (a lead) are not quads, and none of them is kept.
 	 */
-	private static final MultiBufferSource SOURCE = type -> type.mode() == VertexFormat.Mode.QUADS && !isText(type) ? WRITER : NOTHING;
+	private static final MultiBufferSource SOURCE = type -> kept(type) ? WRITER.lane(type, TextureLooks.textureOf(type)) : ShapeWriter.NOTHING;
 
-	private static boolean isText(net.minecraft.client.renderer.RenderType type) {
-		return type.name.startsWith("text") || type.name.startsWith("neoforge_text");
+	private static boolean kept(RenderType type) {
+		Boolean known = KEPT.get(type);
+		if (known == null) {
+			known = type.mode() == VertexFormat.Mode.QUADS && ShapeKinds.castsShadow(type.name);
+			// (a mod that makes a render type each time it draws would fill this without end)
+			if (KEPT.size() >= 4096)
+				KEPT.clear();
+			KEPT.put(type, known);
+		}
+		return known;
 	}
 
 	private EntityCapture() {}
@@ -158,56 +104,67 @@ final class EntityCapture {
 	}
 
 	/**
-	 * Gives the tracer the shapes of the entities within {@code reach} blocks of the camera, if they have changed since
-	 * they were last given.
+	 * Gives the tracer the shapes of the entities within {@code reach} blocks of the camera, and how they look, if they
+	 * have changed since they were last given.
+	 *
+	 * @param castShadows whether they stop the light (entity shadows on); if not, they are given only to be seen in
+	 *                    mirrors (traced reflections on)
 	 */
-	static void update(Minecraft mc, TerrainRenderer renderer, float reach, float partialTick, double cameraX, double cameraY, double cameraZ) {
+	static void update(Minecraft mc, TerrainRenderer renderer, float reach, float partialTick, double cameraX, double cameraY, double cameraZ, boolean castShadows) {
 		noFrame();
 		if (failed || mc.level == null || renderer.sunTracer() == null)
 			return;
 		double limit = (double) reach * reach;
 		frame(partialTick, cameraX, cameraY, cameraZ, limit);
-		long now = 17;
+		// (whether they cast shadows is worked into the mark: switching it gives them anew)
+		long now = castShadows ? 17 : 19;
 		for (Entity entity : mc.level.entitiesForRendering())
 			if (given(entity, partialTick, cameraX, cameraY, cameraZ, limit))
 				now = mark(now, entity, partialTick);
 		if (now == taken)
 			return;
 		taken = now;
-		vertices = 0;
+		WRITER.begin(TextureLooks.SOURCE);
 		EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
 		PoseStack pose = new PoseStack();
+		int quads;
 		try {
 			// the round patch the game draws under an entity is not part of its shape
 			dispatcher.setRenderShadow(false);
 			for (Entity entity : mc.level.entitiesForRendering()) {
 				if (!given(entity, partialTick, cameraX, cameraY, cameraZ, limit))
 					continue;
+				WRITER.thing();
 				double x = Mth.lerp(partialTick, entity.xOld, entity.getX()) - cameraX, y = Mth.lerp(partialTick, entity.yOld, entity.getY()) - cameraY,
 					z = Mth.lerp(partialTick, entity.zOld, entity.getZ()) - cameraZ;
 				dispatcher.render(entity, x, y, z, Mth.lerp(partialTick, entity.yRotO, entity.getYRot()), partialTick, pose, SOURCE,
 					dispatcher.getPackedLightCoords(entity, partialTick));
 			}
+			// (whole quads only: a shape cut off at the limit loses its last corners)
+			quads = WRITER.finish();
 		} catch (RuntimeException e) {
 			// some mod's entity cannot be put through this way: entities cast no traced shadow for the session
 			failed = true;
-			vertices = 0;
+			quads = 0;
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("An entity could not be given to the ray tracer; entities cast no traced shadows this session", e);
 		} finally {
 			dispatcher.setRenderShadow(true);
 		}
-		// (whole quads only: a shape cut off at the limit loses its last corners)
-		renderer.sunTracer().setEntities(quads, vertices / 4, cameraX, cameraY, cameraZ);
+		// (a texture not yet read back: taken again the next frame, when it may be)
+		if (WRITER.unknown())
+			taken = Long.MIN_VALUE;
+		renderer.sunTracer().setEntities(WRITER.corners(), WRITER.looks(), quads, castShadows, cameraX, cameraY, cameraZ);
 	}
 
 	/**
-	 * Whether an entity's shape is given to the tracer: it is not invisible, and where it is drawn this frame is within
+	 * Whether an entity's shape is given to the tracer: it is not invisible nor a spectator, and where it is drawn this frame is within
 	 * {@code limit} (the reach, squared) of the camera, every way alike.
 	 */
 	static boolean given(Entity entity, float partialTick, double cameraX, double cameraY, double cameraZ, double limit) {
 		double dx = Mth.lerp(partialTick, entity.xOld, entity.getX()) - cameraX, dy = Mth.lerp(partialTick, entity.yOld, entity.getY()) - cameraY,
 			dz = Mth.lerp(partialTick, entity.zOld, entity.getZ()) - cameraZ;
-		return !(dx * dx + dy * dy + dz * dz > limit) && !entity.isInvisible();
+		// (nor a player watching as a spectator, whom the game draws to other spectators as a floating head)
+		return !(dx * dx + dy * dy + dz * dz > limit) && !entity.isInvisible() && !entity.isSpectator();
 	}
 
 	/**

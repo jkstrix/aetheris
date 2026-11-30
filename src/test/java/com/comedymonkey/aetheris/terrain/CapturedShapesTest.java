@@ -55,6 +55,30 @@ class CapturedShapesTest {
 		assertEquals(1, CapturedShapes.assemble(numbered(64), 20, draws, corners(16), 16), "the second draw's vertices were not all written down");
 	}
 
+	/** Vertices of one quad facing up and one triangle, each with how it looks as the vertex shader writes it. */
+	@Test
+	void eachQuadLooksAsItsVerticesSayTheMeanOfTheirColoursTheMostOfTheirLight() {
+		ByteBuffer positions = ByteBuffer.allocateDirect(7 * CapturedShapes.VERTEX_BYTES).order(ByteOrder.nativeOrder());
+		float[][] places = {{0, 0, 0}, {0, 0, 1}, {1, 0, 1}, {1, 0, 0}, {0, 0, 0}, {0, 1, 0}, {1, 0, 0}};
+		// red, green, blue and a light word for each: the quad two reds and two blacks; the triangle all white, one corner lit
+		int[] looks = {0x2F0000FF, 0x2F0000FF, 0x2F000000, 0x5F000000, 0x00FFFFFF, 0x00FFFFFF, 0xF3FFFFFF};
+		for (int i = 0; i < 7; i++)
+			positions.putFloat(i * 16, places[i][0]).putFloat(i * 16 + 4, places[i][1]).putFloat(i * 16 + 8, places[i][2]).putInt(i * 16 + 12, looks[i]);
+		ByteBuffer corners = corners(2), lookBuffer = ByteBuffer.allocateDirect(2 * ShapeLooks.BYTES).order(ByteOrder.nativeOrder());
+		List<CapturedShapes.Draw> draws = List.of(new CapturedShapes.Draw(0, 4, 1, null), new CapturedShapes.Draw(4, 3, 1, new int[] {0, 1, 2}));
+		assertEquals(2, CapturedShapes.assemble(positions, 7, draws, corners, lookBuffer, 2));
+		// the quad: half red; block light the most of 15, 15, 15, 15; sky light the most of 2, 2, 2, 5
+		assertEquals(ShapeLooks.colour(127.5f / 255f, 0, 0, 15, 5), lookBuffer.getInt(0));
+		float[] up = ShapeLooks.unpackFacing(lookBuffer.getInt(4));
+		assertEquals(1, up[1], 1e-3, "it faces up, the way it is wound");
+		// the triangle: its three corners, not four with the last twice; white, block light 3 and sky light 15 from its last
+		assertEquals(ShapeLooks.colour(1, 1, 1, 3, 15), lookBuffer.getInt(ShapeLooks.BYTES));
+		float[] facing = ShapeLooks.unpackFacing(lookBuffer.getInt(ShapeLooks.BYTES + 4));
+		assertEquals(-1, facing[2], 1e-3, "a triangle in the plane of x and y, wound to face -z");
+		// and without somewhere to put them, the corners alone, as before
+		assertEquals(2, CapturedShapes.assemble(positions, 7, draws, corners(2), 2));
+	}
+
 	@Test
 	void quadsOfCountsWhatADrawMakes() {
 		assertEquals(6, CapturedShapes.quadsOf(new CapturedShapes.Draw(0, 8, 3, null)));
