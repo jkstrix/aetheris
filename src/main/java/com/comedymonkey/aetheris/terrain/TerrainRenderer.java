@@ -628,6 +628,25 @@ public final class TerrainRenderer implements AutoCloseable {
 	private int sectionsThisFrame, callsThisFrame, redrawsThisFrame;
 	private long trianglesThisFrame;
 
+	/** The signs' text, laid out once and drawn from the engine's buffers (integration.SignTexts). */
+	private final PreparedText preparedText;
+	/** Run once the engine has relit what the game drew over the terrain, in the blended pass; null for nothing. */
+	private Runnable afterRelight;
+
+	/** The signs' text, laid out once and drawn from the engine's buffers (integration.SignTexts). */
+	public PreparedText preparedText() {
+		return preparedText;
+	}
+
+	/**
+	 * Sets what is run once the engine has relit what the game drew over the terrain (whether or not it relit anything this
+	 * frame), and before it draws its water, glass and clouds: integration.SignTexts draws glowing text there. Null for
+	 * nothing.
+	 */
+	public void setAfterRelight(Runnable run) {
+		afterRelight = run;
+	}
+
 	public TerrainRenderer(GfxDevice device, TerrainStreamer terrain, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
 		this.terrain = terrain;
@@ -668,6 +687,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("terrain/shadow.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
 			GlslPreprocessor.process("terrain/shadow.frag", shaders, Map.of()).source()));
 		this.motionProgram = program(shaders, "upscale/motion", "lib/fullscreen.vert", "upscale/motion.frag");
+		this.preparedText = new PreparedText(device, shaders);
 		this.motionViewProgram = program(shaders, "upscale/motion view", "lib/fullscreen.vert", "upscale/motion_view.frag");
 		this.traceLateProgram = device.createProgram(ProgramDesc.compute("trace/late", GlslPreprocessor.process("trace/late.comp", shaders, Map.of()).source()));
 		this.seeThroughProgram = program(shaders, "trace/see-through", "terrain/forward.vert", "trace/seethrough.frag");
@@ -2846,6 +2866,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			writeUniforms(view, 0);
 		}
 		relightForeign(view);
+		// Glowing text the engine draws (the signs': PreparedText), after the relighting, which leaves it as the game draws
+		// it, and before the water and glass, through which it is seen
+		if (afterRelight != null)
+			afterRelight.run();
 		drawClouds(view);
 		timings.begin(BLENDED);
 		try {
@@ -3397,6 +3421,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (foreignCopyProgram != null)
 			foreignCopyProgram.close();
 		copyProgram.close();
+		preparedText.close();
 		skyProgram.close();
 		cloudsProgram.close();
 		volumetricProgram.close();
