@@ -120,6 +120,44 @@ class TracedSunTest {
 	}
 
 	@Test
+	void emptyBlocksAreGivenBackAllButOneAndTheirNumbersUsedAgain() {
+		List<Integer> givenBack = new ArrayList<>();
+		int[] made = {0};
+		TracedSun.Slab slab = new TracedSun.Slab(1024, () -> {
+			made[0]++;
+			return null;
+		}, block -> givenBack.add(made[0]));
+		long[] a = slab.allocate(1024), b = slab.allocate(1024), c = slab.allocate(512);
+		assertEquals(3, made[0]);
+		assertEquals(3 * 1024, slab.held());
+		assertEquals(0, slab.trim(), "nothing is empty");
+		// (a compacted copy goes into a gap low down and the first build is let go of: the higher blocks empty out)
+		slab.free((int) b[0], b[1], 1024);
+		slab.free((int) c[0], c[1], 512);
+		assertEquals(1, slab.trim(), "two empty: the first is kept, the second given back");
+		assertEquals(1, givenBack.size());
+		assertEquals(2 * 1024, slab.held());
+		assertEquals(0, slab.trim(), "the one kept stays kept");
+		assertArrayEquals(new long[] {1, 0}, slab.allocate(1024), "into the kept block");
+		assertArrayEquals(new long[] {2, 0}, slab.allocate(256), "a new block takes the number given back");
+		assertEquals(4, made[0]);
+		assertEquals(3 * 1024, slab.held());
+		assertEquals(1024 + 1024 + 256, slab.used);
+		assertEquals(0, a[1]);
+	}
+
+	@Test
+	void aStructureIsCompactedOnlyWhenItsCompactedSizeTakesFewerOfTheSlabsPieces() {
+		assertTrue(TracedSun.worthCompacting(100_000, 48_000), "about half, as the card usually says");
+		assertTrue(TracedSun.worthCompacting(1024, 768));
+		assertTrue(!TracedSun.worthCompacting(1024, 1000), "both round up to 1024: nothing saved");
+		assertTrue(!TracedSun.worthCompacting(1024, 1024));
+		assertTrue(!TracedSun.worthCompacting(1024, 2048), "a card that says larger is not believed");
+		assertTrue(!TracedSun.worthCompacting(1024, 0), "no answer");
+		assertTrue(!TracedSun.worthCompacting(1024, -1));
+	}
+
+	@Test
 	void theCopySlabsBlocksHoldTheLargestStructureATracerTakes() throws ReflectiveOperationException {
 		// (a structure of more quads than one list of indices covers, 2^18, is let go of rather than built)
 		long largest = (1L << 18) * QUAD;

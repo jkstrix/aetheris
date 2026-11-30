@@ -108,6 +108,7 @@ import org.lwjgl.vulkan.VkPipelineCacheCreateInfo;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
 import org.lwjgl.vulkan.VkPresentInfoKHR;
 import org.lwjgl.vulkan.VkPushConstantRange;
+import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
 import org.lwjgl.vulkan.VkQueue;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
 import org.lwjgl.vulkan.VkSamplerCreateInfo;
@@ -503,6 +504,21 @@ public final class VulkanDevice implements ComputeDevice {
 		public long address() {
 			ensureOpen();
 			return address;
+		}
+	}
+
+	/** A pool of queries of one kind, which commands write their answers into and the CPU reads them back from. */
+	public final class QueryPool extends Resource {
+		private final long handle;
+
+		QueryPool(VulkanResources.Entry entry, long handle) {
+			super(entry);
+			this.handle = handle;
+		}
+
+		public long handle() {
+			ensureOpen();
+			return handle;
 		}
 	}
 
@@ -1827,6 +1843,21 @@ public final class VulkanDevice implements ComputeDevice {
 			return new AccelerationStructure(
 				resources.add("acceleration structure", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyAccelerationStructureKHR(device, structure, null)),
 				structure, address);
+		}
+	}
+
+	/**
+	 * A pool of {@code count} queries of one kind (Vulkan's VK_QUERY_TYPE_ numbers), for its caller to close once no work
+	 * that writes into it is still on the GPU. Each query must be reset by a command before a command writes into it.
+	 */
+	public QueryPool createQueryPool(String label, int queryType, int count) {
+		requireOpen();
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			LongBuffer handle = stack.mallocLong(1);
+			check(vkCreateQueryPool(device, VkQueryPoolCreateInfo.calloc(stack).sType$Default().queryType(queryType).queryCount(count), null, handle),
+				"creating the query pool " + label);
+			long pool = handle.get(0);
+			return new QueryPool(resources.add("query pool", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyQueryPool(device, pool, null)), pool);
 		}
 	}
 
