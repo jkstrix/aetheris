@@ -274,8 +274,20 @@ void main() {
 			float bent = 1.0 - 1.33 * 1.33 * (1.0 - dot(sight, -normal) * dot(sight, -normal));
 			float window = smoothstep(0.0, 0.16, bent);
 			vec3 below = lookWaterBody(uLook.z + 9.0) * 1.15;
+			// By day the window is veiled by the water's own light and reads as its skin. By night there is next to none of
+			// that light, and the window was the sky itself, every star sharp, in a black surround: the owner, looking
+			// straight up from under water at night, saw "a hole in the surface", and asked for it to be "real dark", with
+			// "no hole, just a faint glimmer of the moon". So as the light goes the window closes, and in the dark the
+			// surface is the dark water's colour all over, but for the moon: where the line of sight, bent as it leaves the
+			// water, points at the moon, a soft light on the skin, broken up by the waves, and the fuller the moon the more.
+			float dark = 1.0 - smoothstep(0.04, 0.30, lookWaterLight());
 			vec3 skin = mix(below, vec3(0.50, 0.80, 0.80) * lookWaterLight(), window);
-			fragColor = vec4(lookWater(skin, vPosition), 1.0 - 0.86 * window);
+			if (dark > 0.0) {
+				vec3 out_ = refract(sight, normal, 1.33);
+				float towards = max(dot(out_, uSunDirection.xyz), 0.0), full = 0.25 + 0.75 * abs(1.0 - uSkyMore.x / 4.0);
+				skin += vec3(0.55, 0.64, 0.80) * (0.050 * pow(towards, 400.0) + 0.012 * pow(towards, 40.0)) * full * dark * window;
+			}
+			fragColor = vec4(lookWater(skin, vPosition), 1.0 - mix(0.86, 0.0, dark) * window);
 			return;
 		}
 		// Ice and the like seen from below, lying on the water: thick, and the light that comes through it blue-white.
