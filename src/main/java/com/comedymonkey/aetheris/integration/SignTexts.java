@@ -183,9 +183,12 @@ public final class SignTexts {
 				left++;
 				return false;
 			}
+			taken++;
+			// (a face with nothing on it, as the back of most signs: the game would draw nothing either)
+			if (piece.quads() == 0)
+				return true;
 			matrix.get(MATRIX);
 			prepared.add(glows ? PreparedText.Batch.GLOWING : PreparedText.Batch.LIT, piece, MATRIX, glows ? FULL_BRIGHT : light);
-			taken++;
 			return true;
 		} catch (RuntimeException e) {
 			fail("laying a sign's text out", e);
