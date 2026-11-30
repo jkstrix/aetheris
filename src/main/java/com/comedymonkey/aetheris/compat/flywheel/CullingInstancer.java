@@ -48,7 +48,14 @@ final class CullingInstancer<I extends Instance> extends InstancedInstancer<I> {
 		this.model = key.model();
 		InstanceBounds.Reader found = InstanceBounds.of(key.type());
 		boolean still = true, solid = false;
+		// (Flywheel makes the instancer before it checks the model, and never sets up one whose mesh or material has a
+		// part missing: such a one is simply not listed, and is never drawn either)
 		for (Model.ConfiguredMesh mesh : model.meshes()) {
+			if (mesh == null || mesh.material() == null || mesh.material().shaders() == null || mesh.material().transparency() == null
+				|| mesh.material().writeMask() == null || mesh.material().depthTest() == null) {
+				still = false;
+				continue;
+			}
 			still &= STILL_MATERIALS.contains(String.valueOf(mesh.material().shaders().vertexSource()));
 			solid |= GbufferDrawManager.intoGbuffer(mesh.material());
 		}
