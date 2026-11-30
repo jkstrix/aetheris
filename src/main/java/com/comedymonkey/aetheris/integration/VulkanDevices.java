@@ -4,6 +4,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.gfx.vk.DeviceShare;
+import com.comedymonkey.aetheris.gfx.vk.Dlss;
+import com.comedymonkey.aetheris.gfx.vk.Ngx;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 
 /**
@@ -55,6 +57,18 @@ final class VulkanDevices {
 	/** The share itself, for what users share on the device (NGX's instance). */
 	static DeviceShare<VulkanDevice> share() {
 		return SHARE;
+	}
+
+	/**
+	 * NGX started on the device as it is now, for DLSS and frame generation to share: NVIDIA's library is started once for
+	 * each device (gfx.vk.Ngx says where the guides say so). Started on the first asking, with the libraries of whichever
+	 * asks first (both are the same bridge and the same folders), and shut down before the device is closed or made
+	 * again. Ask only while holding the device.
+	 *
+	 * @throws Dlss.Unavailable when NGX will not start, in a player's words
+	 */
+	static Ngx ngx(Dlss.Libraries libraries) throws Dlss.Unavailable {
+		return SHARE.shared("NGX", Ngx.class, device -> Ngx.open(device, libraries));
 	}
 
 	/** Who uses the device, for the report: "DLSS and presenting", or "nobody". */

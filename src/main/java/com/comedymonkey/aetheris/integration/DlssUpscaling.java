@@ -106,7 +106,8 @@ final class DlssUpscaling implements AutoCloseable {
 		}
 		Dlss started = null;
 		try {
-			started = Dlss.open(device, libraries);
+			// (on NGX as it is started on the device for frame generation too: once for each device)
+			started = Dlss.on(VulkanDevices.ngx(libraries));
 			link = new SharedDevices(gfx, device);
 			dlss = started;
 			vulkan = device;
@@ -121,8 +122,9 @@ final class DlssUpscaling implements AutoCloseable {
 	}
 
 	/**
-	 * The shared device is to be made again for another of its users: everything made on it goes now, NGX's instance
-	 * last, and the device is taken up again at the next frame. Its place on the device is kept.
+	 * The shared device is to be made again for another of its users: everything made on it goes now (NGX's instance,
+	 * which frame generation shares, goes with the device), and the device is taken up again at the next frame. Its place
+	 * on the device is kept.
 	 */
 	private void letGo() {
 		if (vulkan == null)

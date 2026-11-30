@@ -72,6 +72,12 @@ public final class VulkanPresenting {
 		if (presenter == null)
 			return true;
 		try {
+			// frame generation started or stopped on the presenter as its setting is switched (FrameGenerating); when it
+			// needs extensions the device was not made with, the presenter is made again on a device that has them
+			if (!FrameGenerating.atSwap(presenter)) {
+				letGo();
+				return true;
+			}
 			// minimised: nothing to present to, and nothing for OpenGL to show either
 			if (GLFW.glfwGetWindowAttrib(window.getWindow(), GLFW.GLFW_ICONIFIED) != 0)
 				return false;
@@ -96,8 +102,19 @@ public final class VulkanPresenting {
 			long hwnd = GLFWNativeWin32.glfwGetWin32Window(window.getWindow());
 			if (hwnd == 0)
 				throw new IllegalStateException("GLFW gave no Windows handle for the game's window");
-			// the device DLSS uses too, when it is on (VulkanDevices); made for presenting if it was not already
-			VulkanDevice device = VulkanDevices.take(VulkanDevices.PRESENTING, VulkanDevice.Extensions.PRESENTATION, VulkanPresenting::letGo);
+			// the device DLSS uses too, when it is on (VulkanDevices); made for presenting if it was not already, and with
+			// what frame generation needs of it while that is switched on
+			VulkanDevice.Extensions generation = FrameGenerating.extensions();
+			VulkanDevice device;
+			try {
+				device = VulkanDevices.take(VulkanDevices.PRESENTING, VulkanDevice.Extensions.PRESENTATION.with(generation), VulkanPresenting::letGo);
+			} catch (RuntimeException e) {
+				if (generation.equals(VulkanDevice.Extensions.NONE))
+					throw e;
+				// (a device that cannot have frame generation's extensions must not keep presenting off)
+				FrameGenerating.deviceRefused(e.getMessage());
+				device = VulkanDevices.take(VulkanDevices.PRESENTING, VulkanDevice.Extensions.PRESENTATION, VulkanPresenting::letGo);
+			}
 			try {
 				presenter = VulkanPresenter.create(device, hwnd, window.getWidth(), window.getHeight());
 			} catch (RuntimeException | LinkageError e) {
@@ -186,6 +203,11 @@ public final class VulkanPresenting {
 	/** Whether Vulkan is presenting the game's picture now. */
 	public static boolean presenting() {
 		return presenter != null;
+	}
+
+	/** The presenter while Vulkan presents, for frame generation to give its frames to; null otherwise. */
+	static VulkanPresenter presenter() {
+		return presenter;
 	}
 
 	/**
