@@ -22,6 +22,9 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue CLOUDS;
 	public static final ModConfigSpec.IntValue VOLUMETRIC;
 	public static final ModConfigSpec.IntValue LOOK;
+	// automatic exposure (docs/phases/13-automatic-exposure.md)
+	public static final ModConfigSpec.BooleanValue AUTO_EXPOSURE;
+	public static final ModConfigSpec.IntValue EXPOSURE_COMPENSATION;
 	public static final ModConfigSpec.BooleanValue TRACED_SHADOWS;
 	public static final ModConfigSpec.BooleanValue TRACED_REFLECTIONS;
 	public static final ModConfigSpec.IntValue TRACED_BOUNCE;
@@ -44,6 +47,9 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue TEMPORAL_UPSCALER;
 	public static final ModConfigSpec.BooleanValue DLSS;
 	public static final ModConfigSpec.BooleanValue FRAME_GENERATION;
+	// motion blur (docs/phases/13-motion-blur.md)
+	public static final ModConfigSpec.BooleanValue MOTION_BLUR;
+	public static final ModConfigSpec.IntValue MOTION_BLUR_SHUTTER;
 
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -139,6 +145,14 @@ public final class AetherisConfig {
 			.comment("Fantasy colour, as a percentage: warm sunlight and cool shade, haze that turns blue and then lavender with distance, mist in far valleys, richer greens, warmer earth, turquoise shallows, and a glowing horizon. 0 is the neutral picture. Needs engineLighting.")
 			.translation("aetheris.options.look")
 			.defineInRange("look", 100, 0, 100);
+		AUTO_EXPOSURE = builder
+			.comment("Automatic exposure: Aetheris measures how bright the picture is and the exposure follows it over the game's time, as eyes and cameras do. A usual day and a usual night keep the exposure they have with this off; a cave by day opens up slowly, coming out into daylight dazzles for a moment, and lava or a blazing sky are turned down. Off is the exposure exactly as before. Needs engineLighting.")
+			.translation("aetheris.options.autoExposure")
+			.define("autoExposure", false);
+		EXPOSURE_COMPENSATION = builder
+			.comment("With automatic exposure on: the picture made brighter or darker than the meter chooses, in tenths of a stop (10 is twice as bright, -10 half). 0 leaves it as the meter chooses. Needs autoExposure.")
+			.translation("aetheris.options.exposureCompensation")
+			.defineInRange("exposureCompensation", 0, -20, 20);
 		VOLUMETRIC = builder
 			.comment("Light in the air: shafts of sunlight through trees and under clouds, and a glow of the air towards the sun, as a percentage of the standard strength. 0 switches it off. Needs shadows.")
 			.translation("aetheris.options.volumetric")
@@ -191,6 +205,14 @@ public final class AetherisConfig {
 			.comment("Experimental, Windows only. NVIDIA DLSS Frame Generation: a frame made between each two the game draws, so about twice as many are shown, on NVIDIA RTX 40-series cards and newer. It needs Present through Vulkan, which switching this on in the video settings switches on too (switching this off leaves it on), and a file of NVIDIA's (nvngx_dlssg.dll) in the aetheris/nvidia folder of the game folder; the video settings screen offers to download it. Real frames are held back about half a frame so the made one can be shown between them. If it fails, the real frames are shown alone and the reason is in the log and the overlay; switch this off and on to try again.")
 			.translation("aetheris.options.frameGeneration")
 			.define("frameGeneration", false);
+		MOTION_BLUR = builder
+			.comment("Motion blur: what moves on the screen as the camera moves is smeared along its way, as a film camera's shutter smears it. It follows the game's time, not the frame rate: each frame is blurred over the step of game time since the last one, so the faster the frames come the shorter the streaks, and a paused game or a video export keeps the blur of the step that led to the picture. The hand and the interface stay sharp. Creatures and other mods' moving parts are blurred by the camera's motion only. Off costs nothing.")
+			.translation("aetheris.options.motionBlur")
+			.define("motionBlur", false);
+		MOTION_BLUR_SHUTTER = builder
+			.comment("How long the shutter is open, as a percentage of each frame's step of game time: 50 is a film camera's usual half (a 180-degree shutter), 100 smears over the whole step. Needs motionBlur.")
+			.translation("aetheris.options.motionBlurShutter")
+			.defineInRange("motionBlurShutter", 50, 0, 100);
 		SPEC = builder.build();
 	}
 

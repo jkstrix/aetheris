@@ -29,6 +29,16 @@ final class Gl46Fence implements GpuFence {
 	}
 
 	@Override
+	public boolean await(long timeoutNanos) {
+		if (isSignaled())
+			return true;
+		// (the commands before the fence are sent to the GPU first, or a wait in the same context might never end)
+		int result = GL32.glClientWaitSync(sync, GL32.GL_SYNC_FLUSH_COMMANDS_BIT, Math.max(0, timeoutNanos));
+		signaled = result == GL32.GL_ALREADY_SIGNALED || result == GL32.GL_CONDITION_SATISFIED;
+		return signaled;
+	}
+
+	@Override
 	public void close() {
 		if (sync == 0)
 			return;

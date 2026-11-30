@@ -1,0 +1,64 @@
+#version 460 core
+// The exposure meter, first of its two passes (exposure.ExposureMeter): a histogram of how bright the finished picture
+// of the world is, before the hand and the interface are drawn over it.
+//
+// The picture is already fitted to the screen (lib/lighting.glsl, toScreen: 1 - exp(-light * exposure), then the gamma),
+// so each sample is taken back through that curve to the light that made it, times the exposure it was drawn with; the
+// meter's Java side takes the exposure out again. What is counted is the base-2 logarithm of that, in BINS steps from
+// LOG2_LOW to LOG2_HIGH, so that the darkest and the brightest parts of a scene each get bins of their own.
+//
+// Each sample is the average of a block of two by two pixels (one blended read at the corner the four share), so the
+// whole picture is metered, and the sub-pixel jitter of the upscalers, which moves every edge by a fraction of a pixel
+// from frame to frame, moves the sums by next to nothing. Samples near the middle of the picture count four times as
+// much as those in its corners: what is looked at is in the middle, and the edges are often sky above and the ground at
+// one's feet.
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+#if !defined(BINS) || !defined(LOG2_LOW) || !defined(LOG2_HIGH) || !defined(CENTRE_WEIGHT)
+#error "the meter's numbers are given by exposure.ExposureMeter"
+#endif
+
+layout(std140, binding = 0) uniform Meter {
+	// xy: the picture's size in pixels, zw: one over that
+	vec4 uSize;
+};
+
+// the finished picture of the world, read blended between its pixels
+layout(binding = 0) uniform sampler2D uPicture;
+
+// the frame's histogram: the weight of the samples in each bin, darkest first; emptied by exposure/take.comp
+layout(std430, binding = 0) buffer Histogram {
+	uint bins[BINS];
+};
+
+shared uint counted[BINS];
+
+// what the engine takes brightness to be from red, green and blue (lib/look.glsl, LOOK_LUMA)
+const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+
+void main() {
+	uint index = gl_LocalInvocationIndex;
+	for (uint bin = index; bin < uint(BINS); bin += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
+		counted[bin] = 0u;
+	barrier();
+	// the corner shared by this sample's four pixels
+	vec2 corner = vec2(gl_GlobalInvocationID.xy) * 2.0 + 1.0;
+	if (corner.x - 1.0 < uSize.x && corner.y - 1.0 < uSize.y) {
+		vec2 place = corner * uSize.zw;
+		vec3 shown = textureLod(uPicture, place, 0.0).rgb;
+		// back through the curve, as lib/reflection.glsl does it; a white pixel is taken as the brightest the curve can
+		// say apart, whatever made it
+		vec3 light = -log(max(1.0 - pow(shown, vec3(2.2)), vec3(1.0e-3)));
+		float brightness = dot(light, LUMA);
+		int bin = brightness > 0.0 ? clamp(int(floor((log2(brightness) - LOG2_LOW) * (float(BINS) / (LOG2_HIGH - LOG2_LOW)))), 0, BINS - 1) : 0;
+		// 1 at the middle, falling to a quarter at the corners (where the offset squared adds up to 2)
+		vec2 offset = place * 2.0 - 1.0;
+		float weight = 1.0 - 0.375 * dot(offset, offset);
+		atomicAdd(counted[bin], uint(round(weight * float(CENTRE_WEIGHT))));
+	}
+	barrier();
+	for (uint bin = index; bin < uint(BINS); bin += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
+		if (counted[bin] != 0u)
+			atomicAdd(bins[bin], counted[bin]);
+}

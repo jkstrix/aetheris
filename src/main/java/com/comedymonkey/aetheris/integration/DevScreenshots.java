@@ -465,6 +465,8 @@ final class DevScreenshots {
 		LOGGER.info("At the {} picture: {}", name, VulkanPresenting.describe());
 		// frame generation: frames drawn and shown a second, whether generated ones are shown, its GPU time, the delay it adds
 		LOGGER.info("At the {} picture: {}", name, FrameGenerating.describe());
+		// motion blur: the shutter, what this frame was measured against, whether the hand was kept out, its GPU time
+		LOGGER.info("At the {} picture: {}", name, MotionBlurring.describe(engine));
 		if (engine != null) {
 			LOGGER.info("At the {} picture: frame {} ms median; world pass {} ms CPU, {} ms GPU", name,
 				String.format(java.util.Locale.ROOT, "%.3f", engine.frameTimes().percentileMillis(0.5)),
@@ -472,6 +474,8 @@ final class DevScreenshots {
 			engine.terrainRenderer().timings().lines().forEach(line -> LOGGER.info("  {}", line));
 			LOGGER.info("  far terrain: {}", engine.terrainRenderer().describeFarTerrain());
 			LOGGER.info("  upscaling: {}", AetherisClient.upscalingState());
+			if (AetherisConfig.AUTO_EXPOSURE.get())
+				LOGGER.info("  {}", AutoExposure.describe());
 			LOGGER.info("  shadow maps drawn that frame: {}; light sources in use: {}; light shadow pictures drawn: {}", engine.terrainRenderer().shadowRedraws(), engine.terrainRenderer().lightsInUse(),
 					engine.terrainRenderer().lightShadowRedraws());
 		}

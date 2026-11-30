@@ -101,6 +101,11 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 		list.addSmall(new OptionInstance<>("aetheris.options.look", tip("look"),
 			(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("aetheris.options.percent", value)),
 			new OptionInstance.IntRange(0, 100), AetherisConfig.LOOK.get(), AetherisConfig.LOOK::set));
+		// automatic exposure (docs/phases/13-automatic-exposure.md): on or off, and the player's compensation in tenths of a stop
+		list.addSmall(toggle("autoExposure", AetherisConfig.AUTO_EXPOSURE.get(), AetherisConfig.AUTO_EXPOSURE::set),
+			new OptionInstance<>("aetheris.options.exposureCompensation", tip("exposureCompensation"),
+				(caption, value) -> Options.genericValueLabel(caption, Component.translatable("aetheris.options.stops", String.format(java.util.Locale.ROOT, "%+.1f", value / 10.0))),
+				new OptionInstance.IntRange(-20, 20), AetherisConfig.EXPOSURE_COMPENSATION.get(), AetherisConfig.EXPOSURE_COMPENSATION::set));
 		list.addSmall(new OptionInstance<>("aetheris.options.farTerrain", tip("farTerrain"),
 			(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("options.chunks", value)),
 			new OptionInstance.IntRange(0, 128), AetherisConfig.FAR_TERRAIN.get(), AetherisConfig.FAR_TERRAIN::set));
@@ -126,6 +131,11 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 			toggle("frameGeneration", AetherisConfig.FRAME_GENERATION.get(), this::frameGenerationSwitched));
 		list.addSmall(toggle("jitter", AetherisConfig.JITTER.get(), AetherisConfig.JITTER::set),
 			toggle("motionVectors", AetherisConfig.MOTION_VECTORS.get(), AetherisConfig.MOTION_VECTORS::set));
+		// motion blur and its shutter (docs/phases/13-motion-blur.md)
+		list.addSmall(toggle("motionBlur", AetherisConfig.MOTION_BLUR.get(), AetherisConfig.MOTION_BLUR::set),
+			new OptionInstance<>("aetheris.options.motionBlurShutter", tip("motionBlurShutter"),
+				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("aetheris.options.percent", value)),
+				new OptionInstance.IntRange(0, 100), AetherisConfig.MOTION_BLUR_SHUTTER.get(), AetherisConfig.MOTION_BLUR_SHUTTER::set));
 
 		header("system");
 		list.addSmall(new OptionInstance<>("aetheris.options.vramBudget", tip("vramBudget"),

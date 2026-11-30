@@ -222,6 +222,11 @@ public final class FakeDevice implements GfxDevice {
 			}
 
 			@Override
+			public boolean await(long timeoutNanos) {
+				return true;
+			}
+
+			@Override
 			public String label() {
 				return "fence";
 			}
