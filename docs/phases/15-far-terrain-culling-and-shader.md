@@ -274,3 +274,70 @@ frames with far terrain looking where none is; the first and second passes, and 
 chunks in stripes, arriving, going and coming back; the far shadow map; the switches flipped in turn. On the code before
 the cure it fails with the card's exception, and with the overflow (an IndexOutOfBoundsException). Whole suite after
 merging `main` at `b1fba70`: 850 tests, 0 failed, 14 skipped (the measurements).
+
+## Third round: what the card said, what was kept, what was removed
+
+Measured by the coordinator at 079aaf4, native 3840×2160, GPU ms of "far first" + "far":
+
+| View | Default (then) | Old path | Notes |
+|---|---|---|---|
+| Straight down from 125 blocks | 0.332 | 0.460 | farAllCurtains 0.661, farNoCurtains 0.269, farShortCurtains 0.255 |
+| Horizon over the lake | 0.678 to 0.713 | 0.527 | farVerticesOnly 0.423, farPlainFragments 0.571, farEmptyCommands 0.008, farHalf 0.465 |
+| Valley at ground level | 0.486 | 0.351 | |
+
+CPU was 0.18 to 0.21 against the old 0.11 to 0.13.
+
+What I read from it:
+- **Curtains** were the cost looking down; sending only the cut lines is a real gain.
+- **At the horizon** the cost is vertex work: every vertex thrown outside the view still costs 0.42. Fragments are the
+  other 0.15 to 0.3. Commands cost nothing (0.008 with every command drawn no times).
+- **The second version drew slower than the old one** for fewer triangles. Faces turned away were 14% of the real
+  world's triangles, not the 29 to 42% of the made-up world.
+- **`farOneCommand`'s 4.19 ms** was my switch's fault. It sent every patch's curtains, 4,100 blocks tall, at every
+  distance, where they had only ever been sent near the game's terrain. It was not a measure of commands.
+
+**Kept, on by default:**
+- curtains only along cut lines (`farAllCurtains` undoes it);
+- faces turned away not sent (`farAllFaces`); it costs nothing on the GPU;
+- the shader without discard for patches that can leave nothing out (`farNeverWhole`);
+- nearest first within each buffer;
+- the `far drawn:` line, the tests, the crash fixes.
+
+**Removed or turned off:**
+- **Up to four buffers of quads bound to one call, chosen in the vertex shader by each patch.** This was the one change
+  that touched every vertex. A choice among four storage buffers is likely compiled as four loads, or off the driver's
+  fast path. A call binds one buffer again, as before. With three buffers in use: three calls for each shader, where
+  there had been 19 to 23.
+- **The occlusion test** is off unless `farOcclusion` is set. Over the lake it hid nothing. In the valley the branch was
+  slower than the old path. That figure includes the slower vertex fetch above, so it does not say what the test itself
+  costs or saves there. It has its compute passes, its split into two passes and its CPU. With it off, its code runs not
+  at all; turned on, it works as before (tested).
+- **The 64-byte FarPatch** is 48 bytes again: the switches ride in the level's word (`origin.w` from bit 8), and the
+  curtains' foot in `fade.w`.
+
+**New, on by default: the lean hand-over** (`far/terrain.vert` and `.frag` with FAR_LEAN; `farFullVertices` gives the full
+form of before).
+- The vertex shader hands over the place, where on the quad, where in the patch, the quad's four words unchanged, and the
+  patch's number: 12 numbers a vertex where there were 32. It reads only the patch's origin.
+- The fragment shader takes the quad apart and reads the patch's fading numbers itself, with the very same sums: a test
+  checks that every line of the vertex shader's taking apart is in the fragment shader's `takeApart`. So the picture is
+  the same.
+- Fragments pay a few unpackings and one read of the patch (32 bytes, the same for the whole quad).
+
+**Level of detail.** At 2560×1440 with a 70° view, a pixel is 0.00097 blocks per block of distance. A level-0 column (one
+block) is 2.7 pixels wide at 384 blocks, a level-1 column 5.3 to 2.7 pixels from 384 to 768, a level-2 column 5.3 to 2.7
+from 768 to 1,536. Choosing each patch's level by its size on the screen (a column a pixel or more) would make far terrain
+finer, not coarser: the bands are already coarser than the pixels. What is small on the screen is the tops of hills seen
+almost edge on (14 to 21% of the quads sent cover no pixel's centre), and no level chooses those away.
+
+A coarser picture is a quality choice: `prop aetheris.farDetail 256` or `192`, now read every frame (default 384). Counted
+on the made-up world over the lake:
+- 256: 7 to 17% fewer triangles; 192: 17 to 35% fewer.
+- But the fragments rasterised are two to three times as many. Coarser patches lie near the game's chunks and carry more,
+  and taller, curtains.
+- It changes the approved look. If wanted, it is a step of the quality slider; its worth is to be read on the card.
+
+**Not built:** leaving out in the vertex shader the quads that cover no pixel's centre (each vertex would work out its
+quad's four corners). It is the next candidate if the lean form is not enough.
+
+Whole suite after merging `main` at `7a25d95`: 855 tests, 0 failed, 14 skipped (the measurements).
