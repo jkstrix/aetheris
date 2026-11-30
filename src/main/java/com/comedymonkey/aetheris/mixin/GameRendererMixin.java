@@ -8,6 +8,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.comedymonkey.aetheris.integration.AetherisClient;
+import com.comedymonkey.aetheris.integration.PortalCrossing;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
 
 import net.minecraft.client.Camera;
@@ -24,6 +26,9 @@ import net.minecraft.client.renderer.GameRenderer;
  * <p>
  * And, with jitter on (docs/architecture/13-upscaling-and-frame-generation.md, stage U1), shifts the world's projection
  * by a fraction of a pixel just before the game makes it the projection of the frame; see {@link #aetheris$jitter}.
+ * <p>
+ * And, while the Portal Crossing replaces a Nether portal's effects, leaves out the game's wobble; see
+ * {@link #aetheris$noWobble}.
  */
 @Mixin(GameRenderer.class)
 public abstract class GameRendererMixin {
@@ -63,6 +68,19 @@ public abstract class GameRendererMixin {
 	@Inject(method = "render", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/pipeline/RenderTarget;bindWrite(Z)V"))
 	private void aetheris$worldFinished(DeltaTracker delta, boolean renderLevel, CallbackInfo ci) {
 		AetherisClient.worldFinished();
+	}
+
+	/**
+	 * The strength of the game's wobble, which it interpolates between the player's last tick and this one
+	 * ({@code Mth.lerp(partialTick, oSpinningEffectIntensity, spinningEffectIntensity)}, the only {@code Mth.lerp} in
+	 * {@code renderLevel}) and, when above nothing, warps the projection by. While the Portal Crossing replaces the
+	 * portal's effects (docs/phases/16-the-portal-crossing.md) the strength is taken as nothing, so the projection is left
+	 * as it is; with the Confusion effect, or the crossing off, the game's own value goes on untouched. Not required: if
+	 * this does not apply, the game's wobble simply stays.
+	 */
+	@ModifyExpressionValue(method = "renderLevel", at = @At(value = "INVOKE", target = "Lnet/minecraft/util/Mth;lerp(FFF)F"), require = 0)
+	private float aetheris$noWobble(float strength) {
+		return PortalCrossing.wobble(strength);
 	}
 
 	/** The window has changed size: the game has resized its targets and post chains to it, so the world's own sizes are set again. */
