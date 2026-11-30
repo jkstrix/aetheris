@@ -23,6 +23,13 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * tracer as its parts, with how each looks, for mirrored rays ({@link #poll}). The shadows and reflections of what turns
  * are therefore that frame or two behind it.
  * <p>
+ * Making the quads again costs about 31 ns a quad on the CPU (IdleStructuresMeasurements: a third of a millisecond for
+ * ten thousand), and the tracer builds its structure of them again each time it is given them. Most of what Flywheel
+ * draws does not move from one frame to the next (a chest, a machine standing still, all of it out of sight): what comes
+ * back is then the same, byte for byte, as what came back last time, and is neither made into quads again nor given to
+ * the tracer again, which has it already. Comparing costs about a twentieth of the making. A frame with nothing written
+ * down asks nothing of the GPU at all: no copy and no fence.
+ * <p>
  * One capture is in flight at a time: a frame that begins while the last one's has not come back writes nothing down.
  * Render thread only.
  */
@@ -40,8 +47,22 @@ public final class ShapeCapture implements AutoCloseable {
 	private GpuFence fence;
 	private int used, inFlightUsed;
 	private boolean recordingThisFrame;
+	/** A frame with nothing written down has ended: its (empty) result is there to be taken at the next poll. */
+	private boolean emptyReady;
 	private int originX, originY, originZ, flightX, flightY, flightZ;
 	private int quadsGiven;
+	/**
+	 * What the quads in {@link #corners} were last made from: the vertices as they came back (in {@code held}, the first
+	 * {@code heldUsed} of them), the draws and the place they were drawn from. {@code incoming} is where the next result is
+	 * copied to be compared with it; the two change places when it differs. Both grow as they are needed.
+	 */
+	private ByteBuffer held, incoming;
+	private int heldUsed, heldQuads, heldX, heldY, heldZ;
+	private List<CapturedShapes.Draw> heldDraws;
+	/** The tracer the quads in {@link #corners} were last given to, or null. */
+	private SunTracer givenTo;
+	/** How many results have come back, and how many of them were the same as the one before (for the report). */
+	private long results, unchanged;
 
 	/** @param bindingIndex the storage buffer binding the vertex shaders write at */
 	public ShapeCapture(GfxDevice device, int bindingIndex) {
@@ -96,7 +117,10 @@ public final class ShapeCapture implements AutoCloseable {
 		return base;
 	}
 
-	/** The frame's draws are written: what they wrote is sent on its way back. */
+	/**
+	 * The frame's draws are written: what they wrote is sent on its way back. When nothing was written down there is
+	 * nothing to send and nothing to wait for: the empty result is there for the next poll at once.
+	 */
 	public void endFrame() {
 		if (!recordingThisFrame)
 			return;
@@ -106,32 +130,84 @@ public final class ShapeCapture implements AutoCloseable {
 		flightX = originX;
 		flightY = originY;
 		flightZ = originZ;
-		if (used > 0)
-			device.copyBuffer(written, 0, readback, 0, (long) used * CapturedShapes.VERTEX_BYTES);
+		if (used == 0) {
+			emptyReady = true;
+			return;
+		}
+		device.copyBuffer(written, 0, readback, 0, (long) used * CapturedShapes.VERTEX_BYTES);
 		fence = device.createFence();
 	}
 
 	/**
 	 * Gives the tracer what has come back since the last call, if anything has: the quads of every draw written down,
-	 * relative to the place they were drawn from. Nothing waits for the GPU.
+	 * relative to the place they were drawn from. Nothing waits for the GPU. What is the same as what this tracer was last
+	 * given is not given again.
 	 *
-	 * @return whether the tracer was given anything new
+	 * @return whether anything came back (given to the tracer or not, because it has it already)
 	 */
 	public boolean poll(SunTracer tracer) {
-		if (fence == null || !fence.isSignaled())
-			return false;
-		fence.close();
-		fence = null;
-		int quads = inFlightUsed == 0 ? 0 : CapturedShapes.assemble(readback.mapped(), inFlightUsed, inFlight, corners, looks, MOST_QUADS);
-		if (tracer != null && (quads > 0 || quadsGiven > 0))
-			tracer.setParts(corners, looks, quads, flightX, flightY, flightZ);
-		quadsGiven = quads;
+		if (emptyReady) {
+			emptyReady = false;
+		} else {
+			if (fence == null || !fence.isSignaled())
+				return false;
+			fence.close();
+			fence = null;
+		}
+		results++;
+		boolean same = sameAsHeld();
+		if (same)
+			unchanged++;
+		else
+			heldQuads = inFlightUsed == 0 ? 0 : CapturedShapes.assemble(held, inFlightUsed, inFlight, corners, looks, MOST_QUADS);
+		// (a tracer not given these yet has had none of them: a new one is given them even when they have not changed)
+		int before = tracer != null && tracer == givenTo ? quadsGiven : 0;
+		if (tracer != null && (!same || tracer != givenTo) && (heldQuads > 0 || before > 0)) {
+			tracer.setParts(corners, looks, heldQuads, heldX, heldY, heldZ);
+			givenTo = tracer;
+		}
+		quadsGiven = heldQuads;
 		return true;
+	}
+
+	/**
+	 * Whether what has just come back is what the quads in {@link #corners} were made from. When it is not it becomes so:
+	 * it is kept, with its draws and place, for the next to be compared with.
+	 */
+	private boolean sameAsHeld() {
+		// (at most MOST_VERTICES of sixteen bytes: under four megabytes)
+		int bytes = inFlightUsed * CapturedShapes.VERTEX_BYTES;
+		if (bytes > 0) {
+			if (incoming == null || incoming.capacity() < bytes)
+				incoming = ByteBuffer.allocateDirect(Math.min(MOST_VERTICES * CapturedShapes.VERTEX_BYTES, Math.max(1 << 16, Integer.highestOneBit(bytes) << 1)))
+					.order(ByteOrder.nativeOrder());
+			// (copied once from the mapped memory, which may be slow to read; compared and made into quads from the copy)
+			incoming.put(0, readback.mapped(), 0, bytes);
+		}
+		// (as many vertices as were held means a held buffer with them in it, when there are any)
+		boolean same = heldDraws != null && inFlightUsed == heldUsed && flightX == heldX && flightY == heldY && flightZ == heldZ && inFlight.equals(heldDraws)
+			&& (bytes == 0 || incoming.slice(0, bytes).mismatch(held.slice(0, bytes)) == -1);
+		if (same)
+			return true;
+		ByteBuffer swap = held;
+		held = incoming;
+		incoming = swap;
+		heldUsed = inFlightUsed;
+		heldDraws = inFlight;
+		heldX = flightX;
+		heldY = flightY;
+		heldZ = flightZ;
+		return false;
 	}
 
 	/** How many quads the tracer was last given. */
 	public int quadsGiven() {
 		return quadsGiven;
+	}
+
+	/** What has come back so far, in words, for the report. */
+	public String describe() {
+		return String.format(java.util.Locale.ROOT, "%,d quads given; %d of %d results the same as the one before, not made into quads again", quadsGiven, unchanged, results);
 	}
 
 	@Override
