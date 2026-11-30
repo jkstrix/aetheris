@@ -842,6 +842,7 @@ public final class AetherisClient {
 		renderer.setTracedFarTerrain(AetherisConfig.TRACED_FAR_TERRAIN.get());
 		renderer.setTracedBounce(AetherisConfig.TRACED_BOUNCE.get() / 100f);
 		renderer.setTracedRefraction(AetherisConfig.TRACED_REFRACTION.get());
+		renderer.setTracedRayShares(AetherisConfig.TRACED_LAMP_RAYS.get(), AetherisConfig.TRACED_BOUNCE_RAYS.get());
 		boolean traced = (AetherisConfig.TRACED_SHADOWS.get() || Boolean.getBoolean("aetheris.devTraced")) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
 		com.comedymonkey.aetheris.terrain.SunTracer tracerBefore = renderer.sunTracer();
 		// (the driver's compiled pipeline is kept in the game's folder, so a restart does not compile it again; and the new
@@ -1213,6 +1214,8 @@ public final class AetherisClient {
 			terrain.clear();
 		// moving structures belong to the world left (a contraption's number is its entity's, which a new world gives out again)
 		MovingStructureFeed.levelChanged(null);
+		// (the entities kept to be copied from the last capture belong to the world left, and are let go of)
+		EntityCapture.forget();
 		Engine engine = controller == null ? null : controller.engine();
 		if (engine != null)
 			engine.terrainRenderer().structures().clear();

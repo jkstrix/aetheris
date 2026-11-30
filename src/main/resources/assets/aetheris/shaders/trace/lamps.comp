@@ -61,7 +61,10 @@ layout(rgb10_a2, binding = 0) uniform writeonly image2D uSteady;
 layout(rgba32f, binding = 1) uniform writeonly image2D uAir;
 // Where the groups are sent (terrain.LampReach): uRegion, x0, y0, x1, y1 in the frame's pixels, inclusive and in whole
 // groups from the corner, the rectangle the lamps' reach can cover; uArea.xy the first pixel of the first group sent
-// (groups outside uRegion only put this turn's picture back to nothing), uArea.z 1 when the air's answers are kept.
+// (groups outside uRegion only put this turn's picture back to nothing), uArea.z 1 when the air's answers are kept,
+// uArea.w 0 when the tracer asked about every lamp at every pixel, and 1 or 2 when it asked each pixel about half of
+// them in turn (gfx.vk.TracedSun's setRayShares; a setting, docs/phases/15-cost-of-the-frames-rays.md): lamp i at a pixel
+// whose column is x was asked about where x + i + uArea.w - 1 is even.
 layout(std430, binding = 0) readonly buffer LampsRegion {
 	ivec4 uRegion;
 	ivec4 uArea;
@@ -135,6 +138,9 @@ void countIn(inout uvec3 ones, inout uvec3 twos, inout uvec3 fours, uvec3 one) {
 	twos ^= carry;
 	fours |= carryOn;
 }
+
+vec4 keptShare(vec3 position, float weight, vec3 blockAll, vec3 blockNow, vec3 blockLeast, vec3 blockMost, vec3 addedAll, vec3 addedNow, vec3 addedLeast,
+	vec3 addedMost);
 
 // This pixel's steadied share (the picture's rgb) and whether it holds (alpha).
 //   centre    the pixel's place in the group's shared memory
@@ -220,6 +226,14 @@ vec4 steadied(int centre, vec3 position, int listedCount, uvec2 listed) {
 			addedMost += unshadowed * most;
 		}
 	}
+	return keptShare(position, weight, blockAll, blockNow, blockLeast, blockMost, addedAll, addedNow, addedLeast, addedMost);
+}
+
+// From the lamps' light at a place, if nothing stood in the way (all), the light the rays let through this frame (now),
+// and the least and most the neighbours' answers would let through, for the light-giving blocks and the added lights
+// apart: the steadied share, built on what was kept for the place last frame.
+vec4 keptShare(vec3 position, float weight, vec3 blockAll, vec3 blockNow, vec3 blockLeast, vec3 blockMost, vec3 addedAll, vec3 addedNow, vec3 addedLeast,
+	vec3 addedMost) {
 	// the blocks' light as the lighting pass puts it into the picture (its "full * direct * 1.7", taken by "known")
 	vec3 toPicture = tileFull * 1.7 * clamp(weight * 4.0, 0.0, 1.0);
 	vec3 all = blockAll * toPicture + addedAll;
@@ -252,6 +266,137 @@ vec4 steadied(int centre, vec3 position, int listedCount, uvec2 listed) {
 	return vec4(mix(steady, share, TAKE), 1.0);
 }
 
+// ---- half the lamps at each pixel, in turn (uArea.w 1 or 2)
+//
+// Each pixel's rays asked about the lamps whose number added to its column and to the turn is even: so the lamps a pixel
+// asked about are, in its own column, those the pixels above and below it asked about too, and in the columns beside,
+// the other half. Each lamp's answer is taken from the pixels that asked about it alone: the pixel itself and those above
+// and below it for its own half, the six in the columns beside for the other. The weights are those of the whole: the
+// pixel four, those beside it two, the corners one; so either half is counted from about eight of the sixteen. (A pixel
+// at the frame's edge, whose neighbour beyond is the frame's last column again, counts that one with its own half.)
+
+// The lamps the pixel in this column asked about, for each of the three numbers of twenty-one bits: in a number, lamp i's
+// bit is i % 21, and 21 being odd, i's evenness is its bit's and its number's together.
+uvec3 askedIn(int column) {
+	int turn = uArea.w - 1;
+	uvec3 asked;
+	for (int word = 0; word < 3; word++)
+		asked[word] = ((column + word + turn) & 1) == 0 ? 0x155555u : 0x0AAAAAu;
+	return asked;
+}
+
+// As steadied, for half the lamps at each pixel.
+vec4 steadiedInTurn(int centre, ivec2 pixel, vec3 position, int listedCount, uvec2 listed) {
+	if (tileDepth[centre] >= 1.0 || listedCount == 0)
+		return vec4(0.0);
+	vec2 facing = tileFacing[centre];
+	vec3 normal = unpackNormal(facing * 2.0 - 1.0);
+	int lastColumn = textureSize(uDepth, 0).x - 1;
+
+	// The neighbours on the same surface, in the pixel's own half (its column's, sameAll and sameSome with the pixel
+	// itself) and in the other (otherAll, otherSome); the counts of those saying yes, beside and in the corners apart.
+	float ahead = tileAhead[centre];
+	uvec3 own = tileAnswers[centre], sameAll = own, sameSome = own, otherAll = uvec3(0xFFFFFFFFu), otherSome = uvec3(0u);
+	uvec3 sameBesideOnes = uvec3(0u), sameBesideTwos = uvec3(0u), sameBesideFours = uvec3(0u);
+	uvec3 sameCornerOnes = uvec3(0u), sameCornerTwos = uvec3(0u), sameCornerFours = uvec3(0u);
+	uvec3 otherBesideOnes = uvec3(0u), otherBesideTwos = uvec3(0u), otherBesideFours = uvec3(0u);
+	uvec3 otherCornerOnes = uvec3(0u), otherCornerTwos = uvec3(0u), otherCornerFours = uvec3(0u);
+	float sameCounted = 4.0, otherCounted = 0.0;
+	for (int dy = -1; dy <= 1; dy++)
+		for (int dx = -1; dx <= 1; dx++) {
+			if (dx == 0 && dy == 0)
+				continue;
+			int there = centre + dy * SPAN + dx;
+			if (tileDepth[there] >= 1.0)
+				continue;
+			vec2 turned = tileFacing[there] - facing;
+			if (abs(tileAhead[there] - ahead) > 0.05 * ahead + 0.3 || dot(turned, turned) > 0.02)
+				continue;
+			uvec3 answers = tileAnswers[there];
+			// (the column it was read from: the frame's edge stands in for what lies beyond it)
+			bool sameHalf = ((clamp(pixel.x + dx, 0, lastColumn) - pixel.x) & 1) == 0;
+			bool beside = dx == 0 || dy == 0;
+			if (sameHalf) {
+				sameAll &= answers;
+				sameSome |= answers;
+				if (beside) {
+					countIn(sameBesideOnes, sameBesideTwos, sameBesideFours, answers);
+					sameCounted += 2.0;
+				} else {
+					countIn(sameCornerOnes, sameCornerTwos, sameCornerFours, answers);
+					sameCounted += 1.0;
+				}
+			} else {
+				otherAll &= answers;
+				otherSome |= answers;
+				if (beside) {
+					countIn(otherBesideOnes, otherBesideTwos, otherBesideFours, answers);
+					otherCounted += 2.0;
+				} else {
+					countIn(otherCornerOnes, otherCornerTwos, otherCornerFours, answers);
+					otherCounted += 1.0;
+				}
+			}
+		}
+	uvec3 asked = askedIn(pixel.x);
+
+	vec3 blockAll = vec3(0.0), blockNow = vec3(0.0), blockLeast = vec3(0.0), blockMost = vec3(0.0);
+	vec3 addedAll = vec3(0.0), addedNow = vec3(0.0), addedLeast = vec3(0.0), addedMost = vec3(0.0);
+	float weight = 0.0;
+	for (int entry = 0; entry < listedCount; entry++) {
+		int i = int(listed[entry >> 2] >> uint((entry & 3) * 8) & 255u);
+		Lamp lamp = lampAt(i);
+		if (i >= 63 || lamp.shadowless || lamp.kind == LAMP_CARRIED)
+			continue;
+		vec3 to = lamp.at - position;
+		float away = length(to);
+		if (away >= lamp.reach)
+			continue;
+		if (lamp.kind == LAMP_BLOCK) {
+			float nearness = 1.0 - away / lamp.reach;
+			weight += nearness * nearness;
+		}
+		vec3 unshadowed = lampDirect(lamp, position, normal);
+		if (max(unshadowed.r, max(unshadowed.g, unshadowed.b)) <= 0.0)
+			continue;
+		int word = i / 21;
+		uint bit = uint(i % 21);
+		float now, least, most;
+		if ((asked[word] >> bit & 1u) != 0u) {
+			uint sum = (own[word] >> bit & 1u) * 4u
+				+ ((sameBesideOnes[word] >> bit & 1u) + (sameBesideTwos[word] >> bit & 1u) * 2u + (sameBesideFours[word] >> bit & 1u) * 4u) * 2u
+				+ (sameCornerOnes[word] >> bit & 1u) + (sameCornerTwos[word] >> bit & 1u) * 2u + (sameCornerFours[word] >> bit & 1u) * 4u;
+			now = float(sum) / sameCounted;
+			least = float(sameAll[word] >> bit & 1u);
+			most = float(sameSome[word] >> bit & 1u);
+		} else if (otherCounted > 0.0) {
+			uint sum = ((otherBesideOnes[word] >> bit & 1u) + (otherBesideTwos[word] >> bit & 1u) * 2u + (otherBesideFours[word] >> bit & 1u) * 4u) * 2u
+				+ (otherCornerOnes[word] >> bit & 1u) + (otherCornerTwos[word] >> bit & 1u) * 2u + (otherCornerFours[word] >> bit & 1u) * 4u;
+			now = float(sum) / otherCounted;
+			least = float(otherAll[word] >> bit & 1u);
+			most = float(otherSome[word] >> bit & 1u);
+		} else {
+			// (no pixel on the same surface asked about it this frame, on a sliver of a surface one column wide: taken as
+			// reaching, and what was kept free to be anything)
+			now = 1.0;
+			least = 0.0;
+			most = 1.0;
+		}
+		if (lamp.kind == LAMP_BLOCK) {
+			blockAll += unshadowed;
+			blockNow += unshadowed * now;
+			blockLeast += unshadowed * least;
+			blockMost += unshadowed * most;
+		} else {
+			addedAll += unshadowed;
+			addedNow += unshadowed * now;
+			addedLeast += unshadowed * least;
+			addedMost += unshadowed * most;
+		}
+	}
+	return keptShare(position, weight, blockAll, blockNow, blockLeast, blockMost, addedAll, addedNow, addedLeast, addedMost);
+}
+
 // The air's answers for the pixel of its half-size picture whose first pixel of the frame this is (centre, in the
 // group's shared memory): for each lamp whether its light reaches the surface there, as most of the four pixels that lie
 // on the same surface say, and how many of them did.
@@ -272,6 +417,37 @@ vec4 airReach(int centre) {
 	// of none against none is a tie)
 	uvec3 reach = answered == 0 ? uvec3(LAMP_BITS) : answered <= 2 ? ones | twos | fours : twos | fours;
 	return vec4(vec3(reach), float(answered));
+}
+
+// As airReach, for half the lamps at each pixel: each lamp's answer from those of the four pixels that asked about it,
+// the two in its column (the first pixel's, or the one beside it), by the same rule: most of those that answered, a tie
+// counting as reaching, and every bit where none did. (At the frame's last column the column beyond is that one again,
+// and all four are in it.)
+vec4 airReachInTurn(int centre, ivec2 pixel) {
+	if (tileDepth[centre] >= 1.0)
+		return vec4(0.0);
+	float ahead = tileAhead[centre];
+	int lastColumn = textureSize(uDepth, 0).x - 1;
+	uvec3 sameOnes = uvec3(0u), sameTwos = uvec3(0u), sameFours = uvec3(0u), otherOnes = uvec3(0u), otherTwos = uvec3(0u), otherFours = uvec3(0u);
+	int sameAnswered = 0, otherAnswered = 0;
+	for (int k = 0; k < 4; k++) {
+		int one = centre + (k >> 1) * SPAN + (k & 1);
+		if (tileDepth[one] < 1.0 && abs(tileAhead[one] - ahead) <= 0.05 * ahead + 0.3) {
+			// (the column it was read from: the frame's last stands in for the one beyond it)
+			if ((min(pixel.x + (k & 1), lastColumn) - pixel.x) == 0) {
+				countIn(sameOnes, sameTwos, sameFours, tileAnswers[one] & uvec3(LAMP_BITS));
+				sameAnswered++;
+			} else {
+				countIn(otherOnes, otherTwos, otherFours, tileAnswers[one] & uvec3(LAMP_BITS));
+				otherAnswered++;
+			}
+		}
+	}
+	uvec3 sameReach = sameAnswered == 0 ? uvec3(LAMP_BITS) : sameAnswered <= 2 ? sameOnes | sameTwos | sameFours : sameTwos | sameFours;
+	uvec3 otherReach = otherAnswered == 0 ? uvec3(LAMP_BITS) : otherAnswered <= 2 ? otherOnes | otherTwos | otherFours : otherTwos | otherFours;
+	uvec3 asked = askedIn(pixel.x);
+	uvec3 reach = (sameReach & asked) | (otherReach & ~asked & uvec3(LAMP_BITS));
+	return vec4(vec3(reach), float(sameAnswered + otherAnswered));
 }
 
 void main() {
@@ -331,8 +507,17 @@ void main() {
 
 	if (!inside)
 		return;
-	imageStore(uSteady, pixel, steadied(centre, position, listedCount, listed));
+	// (half the lamps at each pixel, uArea.w 1 or 2: the same, each lamp's answer from the pixels that asked about it)
+	bool halved = uArea.w != 0;
+	if (halved)
+		imageStore(uSteady, pixel, steadiedInTurn(centre, pixel, position, listedCount, listed));
+	else
+		imageStore(uSteady, pixel, steadied(centre, position, listedCount, listed));
 	// (the air's picture is half the frame's size, rounded down: its pixel at half this one's, from the first of its four)
-	if (uArea.z == 1 && (pixel.x & 1) == 0 && (pixel.y & 1) == 0 && all(lessThan(pixel >> 1, imageSize(uAir))))
-		imageStore(uAir, pixel >> 1, airReach(centre));
+	if (uArea.z == 1 && (pixel.x & 1) == 0 && (pixel.y & 1) == 0 && all(lessThan(pixel >> 1, imageSize(uAir)))) {
+		if (halved)
+			imageStore(uAir, pixel >> 1, airReachInTurn(centre, pixel));
+		else
+			imageStore(uAir, pixel >> 1, airReach(centre));
+	}
 }

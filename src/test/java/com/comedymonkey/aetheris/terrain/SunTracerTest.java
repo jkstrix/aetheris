@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
@@ -65,6 +66,8 @@ class SunTracerTest {
 		int lightCount;
 		float[] mirrorLight;
 		GpuTexture depth, mirror, answer;
+		/** What it was last told of how many rays to send (setRayShares), before each trace. */
+		final List<String> shares = new ArrayList<>();
 
 		/** What the buffers it gives are named, to be told from another tracer's. */
 		final String name;
@@ -124,6 +127,11 @@ class SunTracerTest {
 
 		@Override
 		public void setEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {}
+
+		@Override
+		public void setRayShares(int lampTurn, int bounceShare) {
+			shares.add(lampTurn + " " + bounceShare);
+		}
 
 		@Override
 		public void setAtlas(ByteBuffer pixels, int width, int height) {
@@ -483,6 +491,61 @@ class SunTracerTest {
 				double away = Math.hypot(tracer.lights[i * 4], tracer.lights[i * 4 + 2]);
 				assertTrue(away < 4 + 63 * 0.1 - 0.05, "light " + i + " is one of the 63 nearest: " + away);
 			}
+		}
+	}
+
+	@Test
+	void aLightTerrainDoesNotStopIsGivenNoReachAndSoIsSentNoRay() throws InterruptedException {
+		// (docs/phases/15-cost-of-the-frames-rays.md) no pass reads the answer for a light whose maker asked for no shadows:
+		// the tracer is given it with no reach, so it sends it no ray (its rule: nothing at or beyond a light's reach)
+		try (Rig rig = new Rig()) {
+			rig.solidSection(HERE);
+			Recorder tracer = rig.tracer();
+			double[] added = new double[2 * AddedLights.NUMBERS];
+			assertTrue(AddedLights.point(added, 0, CAMERA_X + 2, CAMERA_Y + 1, CAMERA_Z, 9, 1, 0.5, 0.25, true, false));
+			assertTrue(AddedLights.point(added, AddedLights.NUMBERS, CAMERA_X - 2, CAMERA_Y + 1, CAMERA_Z, 11, 1, 0.5, 0.25, false, false));
+			rig.renderer.setAddedLights(added);
+			rig.draw();
+			assertEquals(2, tracer.lightCount, "both are among the lights, and keep their places in the list");
+			// (nearest first, both two blocks off: whichever is first, the shadowed one keeps its reach and the other has none)
+			float first = tracer.lights[3], second = tracer.lights[7];
+			assertEquals(Set.of(9f, 0f), Set.of(first, second), "the shadowed light reaches as far as it was given; the shadowless one nowhere");
+			assertEquals(2, Math.abs(tracer.lights[first == 9f ? 0 : 4]), 1e-4, "and its place is as given");
+		}
+	}
+
+	@Test
+	void theTracerIsToldHowManyRaysToSendAndTheLightingPassWhichHalfOfTheLampsEachPixelAsked() throws InterruptedException {
+		// (docs/phases/15-cost-of-the-frames-rays.md) by default every lamp at every pixel and every pixel's bounced ray
+		try (Rig rig = new Rig()) {
+			rig.solidSection(HERE);
+			Recorder tracer = rig.tracer();
+			rig.draw();
+			assertEquals(List.of("0 1"), tracer.shares, "every lamp, every pixel: as the picture was approved");
+			assertEquals(1, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT), "the lighting pass: every lamp was asked about");
+			// half the lamps in turn, and one pixel in three's bounced ray: the half changes every frame, and the lighting
+			// pass is told which it was
+			rig.renderer.setTracedRayShares(2, 3);
+			rig.draw();
+			rig.draw();
+			assertEquals(List.of("0 1", "1 3", "2 3"), tracer.shares);
+			assertEquals(2, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT), "half the lamps");
+			assertEquals(1, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT + 4), "the second half, as the tracer was told (2 - 1)");
+			rig.draw();
+			assertEquals(0, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT + 4), "and the first again");
+			// out of range is held to what there is; and back to all
+			rig.renderer.setTracedRayShares(7, 9);
+			rig.draw();
+			assertTrue(tracer.shares.get(tracer.shares.size() - 1).endsWith(" 4"));
+			rig.renderer.setTracedRayShares(1, 1);
+			rig.draw();
+			assertEquals("0 1", tracer.shares.get(tracer.shares.size() - 1));
+			assertEquals(1, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT));
+			// a frame whose rays gave no answer tells the lighting pass nothing of halves
+			rig.renderer.setTracedRayShares(2, 1);
+			tracer.answerNothing = true;
+			rig.draw();
+			assertEquals(1, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT));
 		}
 	}
 

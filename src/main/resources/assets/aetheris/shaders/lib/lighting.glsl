@@ -107,6 +107,22 @@ uvec3 tracedAround[8] = uvec3[8](uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uve
 // the sum taken down by this share; their answers one by one (tracedLight) are not read.
 vec4 tracedLampsSteady = vec4(0.0);
 
+// Where the tracer asked each pixel about half the lamps, in turn (uRayShares.x 2; a setting, off by default:
+// docs/phases/15-cost-of-the-frames-rays.md): whether it did this frame, which half this pixel asked about (lamp i where
+// i + tracedLampsParity is even), and for the other half the answers of the pixel beside, in the next column, which asked
+// about them: its lamps' bits, its lamps glass coloured and the mean colour of the rest. Set with tracedLights.
+bool tracedLampsHalved = false;
+int tracedLampsParity = 0;
+uvec3 tracedLightsBeside = uvec3(0u);
+uint tracedLampsListedBeside = 0u;
+uint tracedLampEntriesBeside[LAMPS_LISTED] = uint[LAMPS_LISTED](0u, 0u, 0u);
+vec3 tracedLampTintBeside = vec3(1.0);
+
+// Whether this pixel's rays asked about light i (every light they are asked about, unless they asked about half).
+bool tracedAskedHere(int i) {
+	return i >= 63 || !tracedLampsHalved || ((i + tracedLampsParity) & 1) == 0;
+}
+
 float tracedLight(int i) {
 	if (i >= 63)
 		return 1.0;
@@ -115,13 +131,24 @@ float tracedLight(int i) {
 	float around = 0.0;
 	for (int n = 0; n < 8; n++)
 		around += float(tracedAround[n][word] >> bit & 1u);
-	return float(tracedLights[word] >> bit & 1u) * 0.2 + around * 0.1;
+	uvec3 answered = tracedAskedHere(i) ? tracedLights : tracedLightsBeside;
+	return float(answered[word] >> bit & 1u) * 0.2 + around * 0.1;
 }
 
 // The colour stained glass gave light i's light on its way here: its own where it is listed, else the mean for the
 // rest. (A lamp is listed only where its own ray reached this pixel; one listed whose ray the pixel's bits say did not
-// reach it is not believed, and takes the mean.)
+// reach it is not believed, and takes the mean.) A light this pixel's rays did not ask about takes the colour the pixel
+// beside found for it, by the same rule.
 vec3 tracedLampColour(int i) {
+	if (!tracedAskedHere(i)) {
+		if (i < 63 && (tracedLightsBeside[i / 21] >> uint(i % 21) & 1u) != 0u)
+			for (uint k = 0u; k < tracedLampsListedBeside; k++) {
+				uint entry = tracedLampEntriesBeside[k];
+				if ((entry & 63u) == uint(i))
+					return 1.0 - vec3(entry >> 6 & 31u, entry >> 11 & 31u, entry >> 16 & 31u) / float(LAMP_STEPS);
+			}
+		return tracedLampTintBeside;
+	}
 	if (i < 63 && (tracedLights[i / 21] >> uint(i % 21) & 1u) != 0u)
 		for (uint k = 0u; k < tracedLampsListed; k++) {
 			uint entry = tracedLampEntries[k];

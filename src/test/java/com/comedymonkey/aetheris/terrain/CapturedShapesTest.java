@@ -79,6 +79,34 @@ class CapturedShapesTest {
 		assertEquals(2, CapturedShapes.assemble(positions, 7, draws, corners(2), 2));
 	}
 
+	/**
+	 * What is put together for a made-up frame of Flywheel's parts (meshes of quads and of triangles, many instances, every
+	 * colour and light, quads turned every way) is, corners and looks, the bytes it was before it was made faster: their
+	 * CRC-32, taken as it was (commit 0e603b4).
+	 */
+	@Test
+	void aFrameOfPartsIsPutTogetherAsTheBytesItWasBefore() {
+		int vertices = 12_000;
+		ByteBuffer positions = ByteBuffer.allocateDirect(vertices * CapturedShapes.VERTEX_BYTES).order(ByteOrder.nativeOrder());
+		java.util.Random random = new java.util.Random(22);
+		for (int i = 0; i < vertices; i++)
+			positions.putFloat(i * 16, random.nextFloat() * 40 - 20).putFloat(i * 16 + 4, random.nextFloat() * 8).putFloat(i * 16 + 8, random.nextFloat() * 40 - 20)
+				.putInt(i * 16 + 12, random.nextInt());
+		List<CapturedShapes.Draw> draws = List.of(new CapturedShapes.Draw(0, 24, 100, null), new CapturedShapes.Draw(2400, 9, 200, new int[] {0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 0, 4}),
+			new CapturedShapes.Draw(4200, 4, 1500, null));
+		int most = 4000;
+		ByteBuffer corners = corners(most), looks = ByteBuffer.allocateDirect(most * ShapeLooks.BYTES).order(ByteOrder.nativeOrder());
+		int quads = CapturedShapes.assemble(positions, vertices, draws, corners, looks, most);
+		assertEquals(EXPECTED_QUADS, quads);
+		java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+		crc.update(corners.slice(0, quads * 4 * CapturedShapes.CORNER_BYTES));
+		crc.update(looks.slice(0, quads * ShapeLooks.BYTES));
+		assertEquals(EXPECTED_CRC, crc.getValue());
+	}
+
+	private static final int EXPECTED_QUADS = 2900;
+	private static final long EXPECTED_CRC = 2514876053L;
+
 	@Test
 	void quadsOfCountsWhatADrawMakes() {
 		assertEquals(6, CapturedShapes.quadsOf(new CapturedShapes.Draw(0, 8, 3, null)));

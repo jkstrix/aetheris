@@ -269,6 +269,23 @@ void main() {
 				for (uint k = 0u; k < tracedLampsListed; k++)
 					tracedLampEntries[k] = lampEntry(words, k);
 			}
+			// (where the rays asked each pixel about half the lamps, the other half's answers from the pixel beside, in the
+			// next column, which asked about them: docs/phases/15-cost-of-the-frames-rays.md)
+			if (uRayShares.x > 1.5) {
+				tracedLampsHalved = true;
+				tracedLampsParity = (pixel.x + int(uRayShares.y + 0.5)) & 1;
+				ivec2 beside = ivec2(pixel.x < last.x ? pixel.x + 1 : max(pixel.x - 1, 0), pixel.y);
+				vec4 there = texelFetch(uTracedSun, beside, 0);
+				float besideTaken = floor(there.a);
+				tracedLampTintBeside = 1.0 - vec3(mod(floor(besideTaken / 4096.0), 8.0), mod(floor(besideTaken / 32768.0), 8.0), floor(besideTaken / 262144.0)) / 7.0;
+				tracedLightsBeside = uvec3(there.rgb + 0.5);
+				tracedLampsListedBeside = min(tracedLightsBeside.r >> LAMPS_LISTED_SHIFT, LAMPS_LISTED);
+				if (tracedLampsListedBeside > 0u) {
+					uvec2 words = texelFetch(uTracedLamps, beside, 0).xy;
+					for (uint k = 0u; k < tracedLampsListedBeside; k++)
+						tracedLampEntriesBeside[k] = lampEntry(words, k);
+				}
+			}
 			if (uEntityShadow.w > 0.5)
 				tracedBounce = texelFetch(uTracedBounce, pixel, 0).rgb * uEntityShadow.w;
 			// (the lamps' answers steadied over time, where they have been: then they are all that is read of the lamps. A
