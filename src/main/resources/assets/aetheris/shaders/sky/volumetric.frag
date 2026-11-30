@@ -266,6 +266,11 @@ vec4 lampGlow(vec3 direction, float far, float eye, bool submerged, float grain)
 		Lamp lamp = lampAt(i);
 		if (lamp.portal)
 			continue;
+		// Far lamps have no glow in the air (docs/phases/16-far-lamps.md): a light being handed over to them at the edge of
+		// the lights chosen (lampHandOver) has its glow faded out with its rays, so that it does not go out at once.
+		float handed = lampHandOver(i);
+		if (handed >= 1.0)
+			continue;
 		// its colour as a hue, and how bright it is: a light-giving block as strong as directBlockLight makes its own
 		// light where rays say it reaches; an added light by its own colour's brightness
 		vec3 colour;
@@ -304,7 +309,7 @@ vec4 lampGlow(vec3 direction, float far, float eye, bool submerged, float grain)
 		float caught = sum / float(LAMP_STEPS) * 12.5 * (angleTo - angleFrom) / wide;
 		// how much of the glow the game's fog hides where the line passes the lamp
 		float hidden = 1.0 - smoothstep(uFogParams.x, uFogParams.y, clamp(along, from, to)) * uFogColor.a;
-		glow += colour * bright * caught * reaches * hidden;
+		glow += colour * bright * caught * reaches * hidden * (1.0 - handed);
 	}
 	float brightness = dot(glow, LOOK_LUMA);
 	if (brightness <= 0.0)

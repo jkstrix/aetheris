@@ -889,6 +889,8 @@ public final class AetherisClient {
 		renderer.setEyeLight(mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, eyeAt),
 			mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, eyeAt));
 		renderer.setLightSources(AetherisConfig.LIGHT_SOURCES.get());
+		// (no farther than the game's render distance: beyond it there are no sections, and so no lamps, to light with)
+		renderer.setLampDistance(Math.min(AetherisConfig.lampDistance(), mc.options.getEffectiveRenderDistance() * 16));
 		renderer.setShadowedLights(AetherisConfig.LIGHT_SHADOWS.get());
 		float[] held = AetherisConfig.HELD_LIGHTS.get() ? heldLight(mc) : null;
 		if (held == null)

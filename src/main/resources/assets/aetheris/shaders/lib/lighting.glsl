@@ -2,7 +2,8 @@
 // pass that draws blended terrain (terrain/forward.frag). Needs lib/terrain_frame.glsl first, and these samplers
 // declared by the shader that includes it: uLightmap (the game's lightmap), uShadowNear and uShadowWide (the sun's
 // shadow maps) and uLightShadows (the light sources' shadow pictures), those three as sampler2DShadow; and uLightCells
-// (the grid the light sources are sorted into).
+// (the grid the light sources are sorted into). The far lamps' two textures it declares itself, at units 17 and 18,
+// which none of those shaders uses for anything else.
 
 #include "lib/sky.glsl"
 #include "lib/clouds.glsl"
@@ -212,6 +213,62 @@ vec2 castShadow(sampler2DShadow map, mat4 toShadow, vec3 position, vec3 faceNorm
 // this off, so that such a light is not added to them twice.
 bool sharedLightsFall = true;
 
+// ---- the far lamps (docs/phases/16-far-lamps.md)
+//
+// Every light within the setting Lamp Distance that is not one of the lights above (uLightPlace: at most 63, chosen near
+// the camera, with rays or shadow pictures) is a far lamp, lit without rays: the same colour, falloff, aim and pool as the
+// lights above, with what stops its light taken from the game's light level at the surface (directBlockLight's "agrees":
+// a place much darker than this lamp alone would make it is behind something), as every lamp was lit before there were
+// rays. They are sorted into a grid of their own (terrain.FarLamps): bricks of 16 blocks, a brick that no more than eight
+// lamps reach listing them all, and a crowded one holding 64 cells of 4 blocks, each listing the eight lamps that matter
+// most in it. uFarGridMap holds, as whole numbers in floats four to a texel, first the bricks (0 for none; for a brick that
+// lists its lamps, one more than its list's word; for a crowded one, less than nought, minus one more than its place among
+// the crowded), then from uFarGrid.w the crowded bricks' cells (each a list's word), then from uFarShape.w the lists (one
+// more than each lamp's number). A list's word is where it begins among the lists, in texels, times 16, plus how many lamps
+// it holds. uFarLampMap holds two texels a lamp: where it is
+// from the grid's corner and its reach (written negative while the lamp is one of the lights above, nought while it is
+// left out), then its colour and marks exactly as uLightColor carries them and the light level of the block an added
+// light stands at (uLightPair's). Bound only while uFarShape says there is a grid.
+layout(binding = 17) uniform sampler2D uFarGridMap;
+layout(binding = 18) uniform sampler2D uFarLampMap;
+
+// A far lamp's light shown in a false colour (prop aetheris.farLampsShown), and the far rule's part of a light above that is
+// being handed over (lampHandOver), so the card can show which lamps are which.
+const vec3 FAR_SHOWN = vec3(1.0, 0.1, 0.9), HANDED_SHOWN = vec3(0.1, 1.0, 0.2);
+
+// Texel n of one of the far lamps' textures, which are 4096 texels wide (terrain.FarLamps.TEXELS_WIDE).
+vec4 farTexel(sampler2D map, int n) {
+	return texelFetch(map, ivec2(n & 4095, n >> 12), 0);
+}
+
+// The far lamps listed in the cell a place is in: how many (0 outside the grid, or in a brick or cell no lamp reaches),
+// and in start the texel their list begins at.
+int farCellList(vec3 position, out int start) {
+	start = 0;
+	if (uFarShape.x < 0.5)
+		return 0;
+	vec3 inGrid = position - uFarGrid.xyz;
+	ivec3 brick = ivec3(floor(inGrid / 16.0)), bricks = ivec3(uFarShape.xyz + 0.5);
+	if (any(lessThan(brick, ivec3(0))) || any(greaterThanEqual(brick, bricks)))
+		return 0;
+	int b = (brick.z * bricks.y + brick.y) * bricks.x + brick.x;
+	float word = farTexel(uFarGridMap, b >> 2)[b & 3];
+	int entry;
+	if (word > 0.5) {
+		// a brick no more than eight lamps reach lists them all (each lamp's own reach is asked after)
+		entry = int(word + 0.5) - 1;
+	} else if (word < -0.5) {
+		// a crowded brick has cells of its own, 64 from its place among those that have them
+		ivec3 cell = clamp(ivec3(floor(inGrid * 0.25)) - brick * 4, ivec3(0), ivec3(3));
+		int c = (int(-word + 0.5) - 1) * 64 + (cell.z * 4 + cell.y) * 4 + cell.x;
+		entry = int(farTexel(uFarGridMap, int(uFarGrid.w + 0.5) + (c >> 2))[c & 3] + 0.5);
+	} else {
+		return 0;
+	}
+	start = int(uFarShape.w + 0.5) + (entry >> 4);
+	return entry & 15;
+}
+
 #ifdef FAR_SHADOWS
 // The far shadow map: everything far terrain holds, as the sun sees it, out to far terrain's whole reach
 // (far/render/FarTerrainRenderer.updateShadow). Its texels are most of a block across: it is for a tree's shadow on the
@@ -384,6 +441,169 @@ float lightShadow(float place, vec3 position, vec3 faceNormal, vec3 lightAt, flo
 	return lit * 0.25;
 }
 
+// The far lamps' light at a place (see uFarGridMap above): added to directBlockLight's sums as the lights above add theirs,
+// by the same arithmetic step for step, with what stops it the game's light level's guess in place of rays or shadow
+// pictures. A far lamp is lit as one of the lights above would be at the moment it stops being one of them (lampHandOver),
+// so a lamp changing kind is not seen to. The light-giving blocks' light that rays would take down by the steadied share
+// goes into direct and directGleam, which the caller keeps apart from that share's: no rays were asked about these.
+//   inNearGrid  whether the place is inside the grid the lights above are sorted into: outside it they are listed nowhere
+//               else, so they are lit here, by the far rule, with the far lamps
+void farLampsLight(float level, vec3 position, vec3 normal, vec3 toCamera, float roughness, vec3 f0, bool inNearGrid, inout float weight,
+	inout float facing, inout vec3 colour, inout vec3 gleam, inout vec3 direct, inout vec3 directGleam, inout vec3 carried, inout vec3 shine) {
+	if (uFarLamps.x < 0.5)
+		return;
+	// (within uFarGather.w of where the lights were chosen, every light that can reach a place is one of the lights above:
+	// a light reaching a place that near was itself near enough, and the lights left without a place were all farther)
+	if (inNearGrid && distance(position, uFarGather.xyz) < uFarGather.w)
+		return;
+	int start;
+	int count = farCellList(position, start);
+	bool shown = uFarLamps.x > 1.5;
+	vec4 ids = vec4(0.0);
+	for (int k = 0; k < count; k++) {
+		if ((k & 3) == 0)
+			ids = farTexel(uFarGridMap, start + (k >> 2));
+		int id = int(ids[k & 3] + 0.5) - 1;
+		vec4 place = farTexel(uFarLampMap, id * 2);
+		// one of the lights above, which lights this place itself; or one left out for now (reach nought)
+		if (place.w < 0.0 && inNearGrid)
+			continue;
+		float reach = abs(place.w);
+		vec3 lamp = place.xyz + uFarGrid.xyz;
+		vec3 to = lamp - position;
+		float away = length(to);
+		if (away >= reach)
+			continue;
+		// fading out over the last 16 blocks of the setting's distance from the camera
+		float kept = 1.0 - smoothstep(uFarLamps.w - 16.0, uFarLamps.w, length(lamp));
+		if (kept <= 0.0)
+			continue;
+		vec4 look = farTexel(uFarLampMap, id * 2 + 1);
+		vec3 toLight = to / max(away, 1.0e-3);
+		float nearness = 1.0 - away / reach;
+		nearness *= nearness;
+		float towards = max(dot(normal, normalize(to + normal * (tracedLightsKnown ? 0.6 : 0.35))), 0.0);
+		vec3 lift = highlightFrom(toLight, normal, toCamera, roughness, f0);
+		vec3 hue = look.rgb;
+		float addedMarks = floor(hue.b / 8.0);
+		if (addedMarks > 127.5) {
+			// a light from outside the engine (terrain.AddedLights), taken apart and lit as directBlockLight lights one
+			vec3 own = hue;
+			vec2 folded = floor(own.rg / 8.0);
+			own.rg -= folded * 8.0;
+			own.b -= addedMarks * 8.0;
+			addedMarks -= 128.0;
+			bool shadowless = mod(addedMarks, 2.0) > 0.5, alsoDrawn = mod(floor(addedMarks / 2.0), 2.0) > 0.5;
+			float cone = floor(addedMarks / 4.0);
+			if (alsoDrawn && !sharedLightsFall)
+				continue;
+			float left = 1.0 - away / reach;
+			float strength = left * left * left * kept;
+			float faces;
+			if (cone > 0.5) {
+				vec2 f = folded / 255.0 * 2.0 - 1.0;
+				vec3 way = vec3(f, 1.0 - abs(f.x) - abs(f.y));
+				float under = max(-way.z, 0.0);
+				way.xy += vec2(way.x >= 0.0 ? -under : under, way.y >= 0.0 ? -under : under);
+				way = normalize(way);
+				float spread = cone / 255.0 * 6.2831853;
+				float off = acos(clamp(dot(-toLight, way), -1.0, 1.0));
+				strength *= 1.0 - smoothstep(0.0, 1.0, min(off, spread) / spread);
+				faces = (dot(normal, toLight) * 0.5 + 0.5 + 0.4) / 1.4;
+			} else {
+				faces = (max(dot(normal, toLight), 0.0) + 0.4) / 1.4;
+			}
+			if (strength <= 0.0)
+				continue;
+			// What stops it: the game's light levels know nothing of it, but where it stands at a light-giving block of its
+			// own (a lamp whose colour another mod gives through Veil, at the lamp's lens) the game's light level of that
+			// block's light is the guess, as for the block itself; elsewhere nothing does, as for one of the lights above
+			// with neither rays nor shadow pictures.
+			float pair = look.w;
+			float reaches = shadowless || pair < 0.5 ? 1.0 : clamp((level - (pair - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
+			if (shown)
+				own = FAR_SHOWN * dot(own, vec3(0.299, 0.587, 0.114));
+			carried += own * strength * faces * reaches;
+			shine += own * strength * reaches * lift;
+			continue;
+		}
+		// a light-giving block: its marks taken apart as directBlockLight takes them
+		float aim = floor(hue.b / 8.0);
+		hue.b -= aim * 8.0;
+		float wavers = 1.0;
+		if (aim > 63.5)
+			aim -= 64.0;
+		if (aim > 31.5)
+			aim -= 32.0;
+		if (aim > 15.5) {
+			aim -= 16.0;
+			riftShade = max(riftShade, nearness * kept);
+		}
+		if (aim > 7.5) {
+			aim -= 8.0;
+			vec3 at = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + lamp;
+			float own = at.x * 1.7 + at.z * 2.3 + at.y * 0.9, turn = 6.2831853 * uTime.x / 180.0;
+			wavers = 0.8 + 0.2 * (0.6 * sin(turn * 67.0 + own) + 0.4 * sin(turn * 151.0 + own * 1.9));
+			hue *= wavers;
+		}
+		float open = 1.0;
+		if (aim > 0.5) {
+			vec3 way = aim < 1.5 ? vec3(1.0, 0.0, 0.0) : aim < 2.5 ? vec3(-1.0, 0.0, 0.0) : aim < 3.5 ? vec3(0.0, 1.0, 0.0)
+				: aim < 4.5 ? vec3(0.0, -1.0, 0.0) : aim < 5.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
+			open = smoothstep(-0.3, 0.15, dot(-toLight, way));
+		}
+		// The far rule: the game's light level's guess at what stops it. With rays it stands where the rays' answer would,
+		// so it takes the direct part and is in how much of the place the lamps account for; without, as for any of the
+		// lights above that has no shadow pictures.
+		float agrees = clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
+		float share = nearness * agrees * kept;
+		if (share <= 0.0)
+			continue;
+		float reaches = open * (tracedLightsKnown ? agrees : 1.0);
+		if (shown)
+			hue = FAR_SHOWN;
+		weight += share;
+		facing += share * towards * reaches;
+		colour += share * hue;
+		gleam += share * reaches * hue * lift;
+		float left = 1.0 - away / reach;
+		float strength = left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0) * wavers * kept;
+		vec3 own = hue / max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);
+		own = max(mix(vec3(dot(own, vec3(0.299, 0.587, 0.114))), own, 2.2), 0.0);
+		direct += strength * reaches * towards * own;
+		directGleam += strength * reaches * own * lift;
+	}
+}
+
+// Whether something bright drawn over the terrain at a place is inside a far lamp's block (or in a far beacon's beam,
+// within the beacon's reach), as foreign/light.frag asks of the lights above: how much it glows, 0 for not.
+float farFittingGlow(vec3 position, float most) {
+	if (uFarLamps.x < 0.5)
+		return 0.0;
+	int start;
+	int count = farCellList(position, start);
+	vec4 ids = vec4(0.0);
+	for (int k = 0; k < count; k++) {
+		if ((k & 3) == 0)
+			ids = farTexel(uFarGridMap, start + (k >> 2));
+		int id = int(ids[k & 3] + 0.5) - 1;
+		vec4 place = farTexel(uFarLampMap, id * 2);
+		if (place.w == 0.0)
+			continue;
+		float blue = farTexel(uFarLampMap, id * 2 + 1).b;
+		// (no light from outside the engine, which is no block: terrain.AddedLights, marks of 128 and up)
+		if (blue >= 8.0 * 128.0)
+			continue;
+		vec3 lamp = place.xyz + uFarGrid.xyz;
+		vec3 from = abs(position - lamp);
+		if (mod(floor(blue / 8.0), 64.0) > 31.5 && max(from.x, from.z) < 0.45 && position.y > lamp.y)
+			return 0.8;
+		if (max(from.x, max(from.y, from.z)) < 0.56)
+			return smoothstep(0.45, 0.8, most);
+	}
+	return 0.0;
+}
+
 // Gives the light from light-giving blocks a direction.
 //
 // How much of that light arrives at a place is still the game's own light level there: the game has already worked out
@@ -404,6 +624,10 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 	// (the added lights' light that the steadied share is to take down, and their highlights, gathered apart)
 	bool steadied = tracedLightsKnown && tracedLampsSteady.a > 0.5;
 	vec3 addedSteadied = vec3(0.0), addedSteadiedGleam = vec3(0.0);
+	// (the far rule's part of the light-giving blocks' direct light, which no rays were asked about and the steadied share
+	// is not to take down: the far lamps', and that of lights above being handed over to them)
+	vec3 farDirect = vec3(0.0), farDirectGleam = vec3(0.0);
+	bool shown = uFarLamps.x > 1.5;
 	int count = int(uLightInfo.x);
 	// Which lights to look at. The space round the camera is divided into cells of four blocks, 32 by 16 by 32 of them,
 	// and each cell lists the eight lights that matter most in it (TerrainRenderer.sortLightsIntoCells), in a texture two
@@ -412,7 +636,8 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 	int listed[9];
 	int listedCount = 0;
 	ivec3 cell = ivec3(floor((position - uLightGrid.xyz) * 0.25));
-	if (uLightGrid.w > 0.5 && all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, ivec3(32, 16, 32)))) {
+	bool inNearGrid = uLightGrid.w > 0.5 && all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, ivec3(32, 16, 32)));
+	if (inNearGrid) {
 		ivec2 at = ivec2((cell.y * 32 + cell.x) * 2, cell.z);
 		vec4 first = texelFetch(uLightCells, at, 0) * 255.0, second = texelFetch(uLightCells, at + ivec2(1, 0), 0) * 255.0;
 		for (int slot = 0; slot < 4; slot++) {
@@ -489,16 +714,28 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 			// (coloured by stained glass on its way, as rays found it: made strong as a lamp's is, below)
 			vec3 glass = tracedLightsKnown && !shadowless ? tracedLampColour(i) : vec3(1.0);
 			glass *= glass;
+			vec3 lift = highlightFrom(toLight, normal, toCamera, roughness, f0);
+			// Near the edge of the lights chosen it is handed over to the far rule (lampHandOver; farLampsLight lights a far
+			// added light so): that share of its light is stopped as the game's light level of the block it stands at says,
+			// and is not coloured by glass. (One that nothing stops is lit alike by both rules.)
+			float handed = shadowless ? 0.0 : lampHandOver(i);
+			if (handed > 0.0) {
+				float pair = uLightPair[i >> 2][i & 3];
+				float given = pair < 0.5 ? 1.0 : clamp((level - (pair - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
+				vec3 handedOwn = shown ? HANDED_SHOWN * dot(own, vec3(0.299, 0.587, 0.114)) : own;
+				carried += handedOwn * strength * faces * given * handed;
+				shine += handedOwn * strength * given * handed * lift;
+			}
 			if (steadied && !shadowless) {
 				// (its own colour through glass light by light; the steadied share, for all such lamps, after the loop)
-				addedSteadied += own * strength * faces * glass;
-				addedSteadiedGleam += own * strength * glass * highlightFrom(toLight, normal, toCamera, roughness, f0);
+				addedSteadied += own * strength * faces * glass * (1.0 - handed);
+				addedSteadiedGleam += own * strength * glass * lift * (1.0 - handed);
 				continue;
 			}
 			float reaches = shadowless ? 1.0 : tracedLightsKnown ? tracedLight(i)
 				: uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0;
-			carried += own * strength * faces * reaches * glass;
-			shine += own * strength * reaches * glass * highlightFrom(toLight, normal, toCamera, roughness, f0);
+			carried += own * strength * faces * reaches * glass * (1.0 - handed);
+			shine += own * strength * reaches * glass * lift * (1.0 - handed);
 			continue;
 		}
 		// Does the game's light here agree that this light reaches this place? The game's light falls by one level a
@@ -538,7 +775,11 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 				: aim < 4.5 ? vec3(0.0, -1.0, 0.0) : aim < 5.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
 			open = smoothstep(-0.3, 0.15, dot(-toLight, way));
 		}
-		float agrees = tracedLightsKnown ? 1.0 : clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
+		float guess = clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
+		// Near the edge of the lights chosen, a light is handed over to the far rule (lampHandOver), which farLampsLight lights
+		// the far lamps by: in that share, the guess above stands where the rays' answer (or the shadow pictures') would.
+		float handed = lampHandOver(i);
+		float agrees = tracedLightsKnown ? mix(1.0, guess, handed) : guess;
 		float share = nearness * agrees;
 		// a light that gives this place nothing has no shadow worth reading
 		if (share <= 0.0)
@@ -548,10 +789,13 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// (as rays found it, where they were sent: every light then has its shadows, not only the few with shadow pictures)
 		float reaches = open * (steadied ? 1.0 : tracedLightsKnown ? tracedLight(i)
 			: uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0);
+		// (and as the far rule has it: the guess where rays would answer, nothing in the way where they would not)
+		float given = open * (tracedLightsKnown ? guess : 1.0) * handed;
+		vec3 lift = highlightFrom(toLight, normal, toCamera, roughness, f0);
 		weight += share;
-		facing += share * towards * reaches;
+		facing += share * towards * reaches * (1.0 - handed) + share * towards * given;
 		colour += share * hue;
-		gleam += share * reaches * hue * highlightFrom(toLight, normal, toCamera, roughness, f0);
+		gleam += share * reaches * hue * lift * (1.0 - handed) + share * given * hue * lift;
 		// each light's own light, in its own colour, where it reaches: as strong as its reach, falling off with distance
 		// How strong: as a real lamp's light falls, quickly at first and then ever more slowly, to nothing at its reach.
 		// So there is a bright pool close to each lamp and dimmer ground between lamps, where the game's light levels
@@ -567,15 +811,23 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// all the lamps at a pixel was before: the tint made strong (docs/phases/08, "stronger tints").
 		vec3 glass = tracedLightsKnown ? tracedLampColour(i) : vec3(1.0);
 		glass *= glass;
-		direct += strength * reaches * towards * own * glass;
-		directGleam += strength * reaches * own * glass * highlightFrom(toLight, normal, toCamera, roughness, f0);
+		direct += strength * reaches * towards * own * glass * (1.0 - handed);
+		directGleam += strength * reaches * own * glass * lift * (1.0 - handed);
+		// (the far rule's share, coloured by no glass and kept from the steadied share; in the false colour it is shown in)
+		vec3 handedOwn = shown ? HANDED_SHOWN : own;
+		farDirect += strength * given * towards * handedOwn;
+		farDirectGleam += strength * given * handedOwn * lift;
 	}
+	// the far lamps, by the far rule (none within uFarGather.w of where the lights were chosen)
+	farLampsLight(level, position, normal, toCamera, roughness, f0, inNearGrid, weight, facing, colour, gleam, farDirect, farDirectGleam, carried, shine);
 	if (steadied) {
 		carried += addedSteadied * tracedLampsSteady.rgb;
 		shine += addedSteadiedGleam * tracedLampsSteady.rgb;
 		direct *= tracedLampsSteady.rgb;
 		directGleam *= tracedLampsSteady.rgb;
 	}
+	direct += farDirect;
+	directGleam += farDirectGleam;
 	if (weight <= 0.0)
 		return;
 	// how fully the place is accounted for by light sources; where it is not, the game's undirected light stays

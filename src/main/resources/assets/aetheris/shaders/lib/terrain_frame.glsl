@@ -139,7 +139,40 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// the position relative to that frame's), w: 1 when there was such a frame, 0 when the chain was broken (the first
 	// frame, or a frame in which the world was not drawn)
 	vec4 uMotionFrame;
+	// The far lamps (docs/phases/16-far-lamps.md, terrain.FarLamps): every light within the setting Lamp Distance that has
+	// no place among the lights above, lit without rays (lib/lighting.glsl, farLampsLight). x: 0 when there are none this
+	// frame (the setting at 48 blocks, Light Sources off, or the dev remote's prop aetheris.farLampsOff), 1 when there are,
+	// 2 when their light is to be shown in a false colour (prop aetheris.farLampsShown); y: how far a light may be from
+	// where the lights were chosen, less its reach, to be one of the lights above (TerrainRenderer.LIGHT_RANGE); z: where
+	// more lights in view were in range than there are places, how far off the nearest of them left without a place was,
+	// else a great distance; w: how far from the camera a far lamp is lit, its light fading over the last 16 blocks
+	vec4 uFarLamps;
+	// xyz: where the far lamps' grid's corner is, relative to the camera; w: where its cells begin, in texels of uFarGridMap
+	vec4 uFarGrid;
+	// xyz: how many bricks of 16 blocks the grid has each way, nought each way while it has none; w: where its lists begin
+	vec4 uFarShape;
+	// xyz: where the lights above were chosen, relative to the camera; w: how far from there every light that can reach a
+	// place is one of the lights above, so that no far lamp lights it
+	vec4 uFarGather;
+	// For each light above that is from outside the engine (terrain.AddedLights), the light level of the light-giving block
+	// it stands at (0 for none), four to a vector: the far rule takes what stops its light from the game's light level as
+	// that block's (lib/lighting.glsl)
+	vec4 uLightPair[16];
 };
+
+// How far light i of those above is handed over from the near rule (its rays, or its shadow pictures) to the far rule, 0 to
+// 1 (lib/lighting.glsl, docs/phases/16-far-lamps.md). Nought well inside the lights chosen, and 1 a little before the edge
+// past which a light, moving off, is no longer one of them, so that when it changes kind it is already lit as a far lamp
+// is and nothing is seen to change. The edge is LIGHT_RANGE beyond its reach from where the lights were chosen, or, where
+// lights in view were left without a place, the distance of the nearest of those, whichever is nearer; the camera goes
+// up to two blocks before the lights are chosen again, which the last 2.5 blocks of the band allow for.
+const float HAND_OVER_BAND = 10.0, HAND_OVER_SLACK = 2.5;
+float lampHandOver(int i) {
+	if (uFarLamps.x < 0.5)
+		return 0.0;
+	float edge = min(uFarLamps.y + uLightPlace[i].w, uFarLamps.z);
+	return smoothstep(edge - HAND_OVER_BAND, edge - HAND_OVER_SLACK, length(uLightPlace[i].xyz));
+}
 
 // How far in front of the camera what was drawn at a place on the screen is (0 to 1 across and up), from its depth as
 // stored. Exact for whatever the game has put into its projection: with view bobbing on, the game tilts and shifts the

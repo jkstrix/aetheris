@@ -159,7 +159,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		float x, y, z, distanceSquared;
 	}
 
-	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 3264;
+	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 3264 + FarLamps.UNIFORM_BYTES;
 	/**
 	 * The grid the light sources are sorted into: cells of this many blocks, this many of them each way, centred on the
 	 * camera, each holding the lights that matter most in it (lib/lighting.glsl reads it and must agree).
@@ -175,8 +175,15 @@ public final class TerrainRenderer implements AutoCloseable {
 	private static final float[][] LIGHT_FACES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
 	/** The most light sources the lighting pass takes; the nearest to the camera are chosen. */
 	private static final int MAX_LIGHTS = 64;
-	/** Light sources farther from the camera than this, in blocks, are left to the game's light levels. */
+	/**
+	 * Light sources farther from the camera than this, in blocks, beyond their reach, are not among the 63 the lighting pass
+	 * lights with rays: they are far lamps (FarLamps) out to lampDistance, and left to the game's light levels beyond that.
+	 */
 	private static final double LIGHT_RANGE = 48;
+	/** The farthest the setting Lamp Distance goes, in blocks (docs/phases/16-far-lamps.md). */
+	private static final double MOST_LAMP_DISTANCE = 256;
+	/** Where the far lamps' numbers begin in the uniform block (lib/terrain_frame.glsl's uFarLamps), and how many bytes they take. */
+	static final int FAR_LAMPS_AT = 3264;
 	/** The share of its lamps' light below which a lamp is faint at a pixel, at the setting "Not for Faint Lamps" (gfx.vk.LampKeeping's FAINT_SHARE). */
 	private static final float FAINT_LAMPS_SHARE = 0.02f;
 	/** Lists of draw commands the culling shader fills for each mesh buffer: the two passes of the view, and each shadow map. */
@@ -543,6 +550,14 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	// light sources: the nearest to the camera, where they are in the world, how far each reaches, and its colour
 	private boolean lightSources = true;
+	/**
+	 * The far lamps (docs/phases/16-far-lamps.md): every light within lampDistance that is not among those chosen here;
+	 * how many times the lights have been chosen (FarLamps marks the chosen in its grid each time); and which version of
+	 * the added lights' places this is (a list whose lights only changed colour is the same version).
+	 */
+	private final FarLamps farLamps;
+	private double lampDistance = LIGHT_RANGE;
+	private int lightsChosen, addedGeneration;
 	private int lightCount, gatheredVersion = -1;
 	private double gatheredX = Double.NaN, gatheredY, gatheredZ;
 	private final double[] lightPlace = new double[MAX_LIGHTS * 3];
@@ -748,6 +763,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.layerSampler = device.createSampler(new SamplerDesc("g-buffer layer", false, SamplerDesc.Mips.NONE));
 		this.shadowSampler = device.createSampler(new SamplerDesc("shadow map", true, SamplerDesc.Mips.NONE, true));
 		this.uniforms = device.createBuffer(new BufferDesc("terrain/frame uniforms", UNIFORM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+		this.farLamps = new FarLamps(device);
 		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload", "history", "motion",
 			"lamp shadows", "structures", "far first");
 		this.far = new FarTerrainRenderer(device, shaders);
@@ -1049,6 +1065,31 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/**
+	 * How far from the camera lights are lit, in blocks (the setting Lamp Distance; docs/phases/16-far-lamps.md). The 63
+	 * chosen near the camera are lit as they always were; every other light within this distance is a far lamp, lit without
+	 * rays (terrain.FarLamps). At LIGHT_RANGE (48) and below there are none, exactly as before there were far lamps, as there
+	 * are until this is told.
+	 */
+	public void setLampDistance(int blocks) {
+		lampDistance = Math.max(LIGHT_RANGE, Math.min(blocks, MOST_LAMP_DISTANCE));
+	}
+
+	/** For the tests: the far lamps' grid built at once on the render thread, not on a thread of its own. */
+	void setFarLampsExecutor(java.util.concurrent.Executor executor) {
+		farLamps.setExecutor(executor);
+	}
+
+	/** The far lamps, for the tests. */
+	FarLamps farLamps() {
+		return farLamps;
+	}
+
+	/** For the dev remote's report: how many of the light sources are far lamps, and the far lamps' grid. */
+	public String describeFarLamps() {
+		return farLamps.describe();
+	}
+
+	/**
 	 * A light the player is carrying, which lights what is round the camera.
 	 *
 	 * @param reach how far it reaches, in blocks (the light level the carried thing would give as a block); 0 for none
@@ -1250,7 +1291,12 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * empty for none.
 	 */
 	public void setAddedLights(double[] lights) {
-		addedLights = lights == null ? new double[0] : lights;
+		double[] next = lights == null ? new double[0] : lights;
+		// (the far lamps' grid holds the added lights by their places in the list; one whose lights have only changed colour
+		// is the same list to it)
+		if (!FarLamps.samePlaces(addedLights, next))
+			addedGeneration++;
+		addedLights = next;
 		addedInUse = new boolean[addedLights.length / AddedLights.NUMBERS];
 		gatheredVersion = -1;
 	}
@@ -1261,7 +1307,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * switched off).
 	 */
 	public boolean addedLightInUse(int index) {
-		return index >= 0 && index < addedInUse.length && addedInUse[index];
+		// (among the 63, or lit as a far lamp: docs/phases/16-far-lamps.md)
+		return index >= 0 && index < addedInUse.length && addedInUse[index] || farLamps.addedInUse(index);
 	}
 
 	/**
@@ -1284,6 +1331,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	private void gatherLights(View view) {
 		if (!lightSources || !engineLighting) {
 			lightCount = 0;
+			lightsChosen++;
 			gatheredVersion = -1;
 			java.util.Arrays.fill(addedInUse, false);
 			return;
@@ -1351,6 +1399,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			lightLook[i * 4 + 3] = (float) candidate[7];
 		}
 		lightCount = count;
+		// (the far lamps are whatever this choice did not take: FarLamps marks it, after)
+		lightsChosen++;
 		double cornerX = Math.floor(gatheredX / CELL) * CELL - CELLS_X * CELL / 2, cornerY = Math.floor(gatheredY / CELL) * CELL - CELLS_Y * CELL / 2,
 			cornerZ = Math.floor(gatheredZ / CELL) * CELL - CELLS_Z * CELL / 2;
 		// The same lights in the same order, and the grid's corner where it was: the places and the grid made last time are
@@ -1683,6 +1733,10 @@ public final class TerrainRenderer implements AutoCloseable {
 				lateRays = null;
 				takeMotionView(view);
 				gatherLights(view);
+				// every other light within the setting's distance, as a far lamp (docs/phases/16-far-lamps.md)
+				farLamps.frame(lightSources && engineLighting && lampDistance > LIGHT_RANGE && !Boolean.getBoolean("aetheris.farLampsOff"), lampDistance, LIGHT_RANGE,
+					terrain, extraLights, addedLights, addedGeneration, lightsChosen, lightCandidates, candidateCount, lightCount, lightsByView, lampsInView, gatheredX,
+					gatheredY, gatheredZ, view.cameraX(), view.cameraY(), view.cameraZ());
 			}
 			// (the solid pass sends the frame's numbers itself, once it knows how many sections and buffers there are)
 			if (pass == Pass.OPAQUE) {
@@ -1819,6 +1873,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		layers.add(bound(FOR_RESOLVE, 9, history, layerSampler));
 		if (lightCells != null)
 			layers.add(bound(FOR_RESOLVE, 11, lightCells, layerSampler));
+		farLamps.bind(layers, layerSampler);
 		// (solid terrain reads the drawn maps where it has no traced answer, as before: far terrain among it, when far terrain
 		// is not in the rays' world; when it is, nothing reads the far map in a frame with traced answers)
 		if (farShadowActive)
@@ -2846,6 +2901,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			textures.add(bound(FOR_FOREIGN, 8, lightShadows, shadowSampler));
 		if (lightCells != null)
 			textures.add(bound(FOR_FOREIGN, 11, lightCells, layerSampler));
+		farLamps.bind(textures, layerSampler);
 		if (lateRays != null)
 			textures.add(bound(FOR_FOREIGN, 12, lateRays, layerSampler));
 		device.drawFullscreen(foreignLightProgram, null, textures, uniforms);
@@ -2930,6 +2986,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		if (lightCells != null)
 			textures.add(bound(FOR_FORWARD, 11, lightCells, layerSampler));
+		farLamps.bind(textures, layerSampler);
 		if (tracedMirror != null)
 			textures.add(new TextureBinding(5, tracedMirror, layerSampler));
 		// drawn into the frame's own colour with the glow beside it (lighting off, or no G-buffer: into the frame alone)
@@ -3120,6 +3177,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		motionPrevious.get(MOTION_PREVIOUS_AT, uniformBytes);
 		uniformBytes.putFloat(MOTION_FRAME_AT, (float) (view.cameraX() - motionPreviousX)).putFloat(MOTION_FRAME_AT + 4, (float) (view.cameraY() - motionPreviousY))
 			.putFloat(MOTION_FRAME_AT + 8, (float) (view.cameraZ() - motionPreviousZ)).putFloat(MOTION_FRAME_AT + 12, motionKnown ? 1 : 0);
+		// the far lamps (all noughts while there are none, and the shaders then do exactly as before there were any)
+		farLamps.putUniforms(uniformBytes, FAR_LAMPS_AT, view.cameraX(), view.cameraY(), view.cameraZ());
 		// (the buffer is only ever written to by position, so it stands at its start with all of itself remaining)
 		device.writeBuffer(uniforms, 0, uniformBytes);
 		passSent = pass;
@@ -3403,6 +3462,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		setSunTracer(null);
 		terrain.setOpaqueListener(null);
 		far.close();
+		farLamps.close();
 		timings.close();
 		closePbrAtlases();
 		closeGbuffer();

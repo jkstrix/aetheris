@@ -786,8 +786,11 @@ public final class Gl46Device implements GfxDevice {
 	@Override
 	public void writeTexture(GpuTexture texture, int level, ByteBuffer pixels) {
 		int width = Math.max(1, texture.width() >> level), height = Math.max(1, texture.height() >> level);
-		if (pixels.remaining() < width * height * 4)
-			throw new IllegalArgumentException(texture.label() + " level " + level + " needs " + width * height * 4 + " bytes, given " + pixels.remaining());
+		// (an RGBA32F texture is given four floats a pixel, as it holds them; any other, four bytes)
+		boolean floats = texture.format() == TextureFormat.RGBA32F;
+		int bytes = floats ? 16 : 4;
+		if (pixels.remaining() < width * height * bytes)
+			throw new IllegalArgumentException(texture.label() + " level " + level + " needs " + width * height * bytes + " bytes, given " + pixels.remaining());
 		int[] names = {GL12.GL_UNPACK_ROW_LENGTH, GL12.GL_UNPACK_SKIP_PIXELS, GL12.GL_UNPACK_SKIP_ROWS, GL11.GL_UNPACK_ALIGNMENT};
 		int[] defaults = {0, 0, 0, 1}, previous = new int[names.length];
 		int previousBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
@@ -796,7 +799,7 @@ public final class Gl46Device implements GfxDevice {
 			GL11.glPixelStorei(names[i], defaults[i]);
 		}
 		GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
-		GL45.glTextureSubImage2D(id(texture), level, 0, 0, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+		GL45.glTextureSubImage2D(id(texture), level, 0, 0, width, height, GL11.GL_RGBA, floats ? GL11.GL_FLOAT : GL11.GL_UNSIGNED_BYTE, pixels);
 		GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, previousBuffer);
 		for (int i = 0; i < names.length; i++)
 			GL11.glPixelStorei(names[i], previous[i]);

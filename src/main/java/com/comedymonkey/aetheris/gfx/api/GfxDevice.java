@@ -95,7 +95,8 @@ public interface GfxDevice extends ComputeDevice {
 
 	/**
 	 * Fills one mip level of an RGBA8 texture from memory: four bytes a pixel, red first, rows from the top, with no
-	 * padding between rows.
+	 * padding between rows. An RGBA32F texture is filled likewise with four floats a pixel, in the machine's own byte
+	 * order (terrain.FarLamps' grid and lamps).
 	 */
 	void writeTexture(GpuTexture texture, int level, ByteBuffer pixels);
 
