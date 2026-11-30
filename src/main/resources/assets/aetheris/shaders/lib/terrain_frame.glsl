@@ -112,6 +112,17 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	vec4 uLook;
 };
 
+// How far in front of the camera what was drawn at a place on the screen is (0 to 1 across and up), from its depth as
+// stored. Exact for whatever the game has put into its projection: with view bobbing on, the game tilts and shifts the
+// projection as the player walks, so the distance is not a matter of the depth alone but of where on the screen it is
+// too. (It was first worked out from the depth with two numbers, uDepthScale's, which is right only for a plain
+// projection: with bobbing it was out by a little that came and went with each step, and where water is thinnest, at
+// its edges, the depth of water worked out from it flickered.) One row of the view undone, so it costs a dot product.
+float distanceAhead(vec2 place, float depth) {
+	vec4 at = vec4(vec3(place, depth) * 2.0 - 1.0, 1.0);
+	return 1.0 / dot(vec4(uInverseViewProjection[0][3], uInverseViewProjection[1][3], uInverseViewProjection[2][3], uInverseViewProjection[3][3]), at);
+}
+
 // Flags of a terrain vertex (TerrainVertex.FLAG_*).
 const uint FLAG_CUTOUT = 1u;
 const uint FLAG_NO_MIPS = 2u;

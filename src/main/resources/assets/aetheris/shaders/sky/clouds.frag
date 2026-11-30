@@ -27,7 +27,7 @@ void main() {
 	// another mod has drawn, from the game's own depth. A great distance where there is nothing. (Compared with the
 	// engine's terrain alone, as it first was, clouds were drawn over every animal that stood against the sky.)
 	float drawn = texelFetch(uDepth, pixel, 0).r;
-	float terrain = drawn < 1.0 ? uDepthScale.y / (drawn * 2.0 - 1.0 + uDepthScale.x) : 1.0e9;
+	float terrain = drawn < 1.0 ? distanceAhead(vScreen, drawn) : 1.0e9;
 	// how far in front of the camera a point along the line of sight is, per block travelled
 	float aheadPer = (uViewProjection * vec4(direction, 0.0)).w;
 

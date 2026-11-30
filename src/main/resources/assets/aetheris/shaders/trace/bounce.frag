@@ -24,7 +24,7 @@ void main() {
 		return;
 	}
 	vec2 facing = texelFetch(uNormals, pixel, 0).xy;
-	float ahead = uDepthScale.y / (depth * 2.0 - 1.0 + uDepthScale.x);
+	float ahead = distanceAhead(vScreen, depth);
 	// this frame's answers from a patch round the pixel, those on the same surface only
 	vec3 sum = vec3(0.0);
 	float count = 0.0;
@@ -35,7 +35,7 @@ void main() {
 			float there = texelFetch(uDepth, at, 0).r;
 			if (one.a < 1.5 || there >= 1.0)
 				continue;
-			float thereAhead = uDepthScale.y / (there * 2.0 - 1.0 + uDepthScale.x);
+			float thereAhead = distanceAhead((vec2(at) + 0.5) / vec2(last + 1), there);
 			vec2 turned = texelFetch(uNormals, at, 0).xy - facing;
 			if (abs(thereAhead - ahead) > 0.05 * ahead + 0.3 || dot(turned, turned) > 0.02)
 				continue;

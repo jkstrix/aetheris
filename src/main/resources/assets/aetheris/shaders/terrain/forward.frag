@@ -224,7 +224,10 @@ void main() {
 		float handover = uFar.y > 0.0 ? smoothstep(0.45 * uFar.x, 0.8 * uFar.x, length(vPosition)) : 0.0;
 		if (handover > 0.0) {
 			float rough = mix(column, clamp(column, 1.0, 8.0), handover);
-			through = mix(through, vec3(0.10, 0.17, 0.38) * exp(-rough * vec3(0.23, 0.065, 0.040)), handover);
+			// (the usual bed is lit by what light there is and graded by night, exactly as terrain/resolve.frag has it)
+			float lit = dot(scattered, LOOK_LUMA) / max(dot(toLinear(color.rgb), LOOK_LUMA), 1.0e-3);
+			vec3 usual = toScreen(toLinear(vec3(0.10, 0.17, 0.38) * exp(-rough * vec3(0.23, 0.065, 0.040))) * min(lit / FAR_BED_DAYLIGHT, 1.0));
+			through = mix(through, lookNight(lookNightWater(usual), length(vPosition)), handover);
 			column = rough;
 		}
 		// and it scatters a little light of its own back, which is the colour of deep water

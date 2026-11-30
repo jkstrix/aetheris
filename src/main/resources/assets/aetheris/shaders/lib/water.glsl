@@ -34,6 +34,11 @@ float waterSwell(vec2 place, float time, out vec2 slope) {
 	return height;
 }
 
+// The light on water (the brightness of its lit colour over that of its colour) at and above which the bed far water is
+// given is shown in its full daytime colour (terrain/resolve.frag, farWater; terrain/forward.frag, where near water goes
+// over into far water).
+const float FAR_BED_DAYLIGHT = 0.2;
+
 // How big the swell is at a place, from how open the water is there (0 at the shore to 1 seven blocks out and beyond):
 // a third of its unit size at the shore, where it must stay under the block's top, to two and a half times in open
 // water, where the rollers stand about two thirds of a block high.

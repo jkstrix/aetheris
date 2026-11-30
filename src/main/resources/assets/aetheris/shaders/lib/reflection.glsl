@@ -20,15 +20,16 @@ vec4 onScreen(vec4 clip) {
 }
 
 // How far in front of the camera the solid terrain is at a place on the screen, or a great distance where there is
-// none. (Worked out from the stored depth with two numbers, not by undoing the whole view: this is asked at every step
-// of every reflecting pixel, and undoing the view each time was the larger part of what reflections cost. For the same
-// reason one texture is read here and not two: the depth says by itself where there is no terrain.)
+// none. (Worked out from the stored depth with one row of the view undone, not the whole of it: this is asked at every
+// step of every reflecting pixel, and undoing the view each time was the larger part of what reflections cost. For the
+// same reason one texture is read here and not two: the depth says by itself where there is no terrain.)
 float terrainDistance(vec2 place) {
-	ivec2 pixel = ivec2(place * vec2(textureSize(SCENE_DEPTH, 0)));
+	vec2 size = vec2(textureSize(SCENE_DEPTH, 0));
+	ivec2 pixel = ivec2(place * size);
 	float depth = texelFetch(SCENE_DEPTH, pixel, 0).r;
 	if (depth >= 1.0)
 		return 1.0e6;
-	return uDepthScale.y / (depth * 2.0 - 1.0 + uDepthScale.x);
+	return distanceAhead((vec2(pixel) + 0.5) / size, depth);
 }
 
 // What a surface mirrors, as light, and in alpha how far that is to be trusted (0: not found, use the stand-in).

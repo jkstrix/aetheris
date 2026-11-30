@@ -78,6 +78,13 @@ vec3 farWater(vec3 colourScreen, vec3 normal, vec3 faceNormal, vec4 material, ve
 	float shallow = material.w;
 	float column = 1.0 + 7.0 * (1.0 - shallow) * (1.0 - shallow);
 	vec3 through = vec3(0.10, 0.17, 0.38) * exp(-column * vec3(0.23, 0.065, 0.040));
+	// The bed is lit by what light there is, as the water over it is: by day it is the colour above, and as the light
+	// goes it goes with it, and takes the night's grading as the water does. (It was the day's colour at any hour, so by
+	// night far water's shallows stood out pale against dark water, and far water was paler than the near water it
+	// joins: a line across a lake along the chunks' edges.) How much light there is, is read off the water's own lit
+	// colour. terrain/forward.frag does the same where near water goes over into this.
+	float lit = dot(scattered, LOOK_LUMA) / max(dot(colour, LOOK_LUMA), 1.0e-3);
+	through = lookNight(lookNightWater(toScreen(toLinear(through) * min(lit / FAR_BED_DAYLIGHT, 1.0))), away);
 	water = mix(through, water, 1.0 - (1.0 - alpha) * exp(-column * 0.13));
 	// (the haze of the air is laid over near and far water alike afterwards: sky/volumetric.frag)
 	return water;
