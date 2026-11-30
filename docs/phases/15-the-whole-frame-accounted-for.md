@@ -33,8 +33,26 @@ the next belongs to whichever part was current between them, on both clocks.
 **What a GPU figure means.** How long the GPU took to get from the mark before the part to the mark after it. In a
 frame the GPU holds back (the 4K case), that is the part's own work. When the GPU runs out of work it idles, and the idle
 stretch falls in the part during which the CPU was getting the next work ready. A wait on the CPU (a fence) gives the
-GPU nothing to do between its two marks, so a CPU wait shows about 0 on the GPU. OpenGL waiting on the GPU for Vulkan
-(the semaphore wait at a hand-over back) shows as GPU time in the hand-over part in which OpenGL was told to wait.
+GPU nothing to do between its two marks, so a CPU wait shows about 0 on the GPU. OpenGL's queue held on the GPU for
+Vulkan (the semaphore wait at a hand-over back) is found where the driver really holds it, and given to that hand-over as
+a wait of its own: see "OpenGL held for Vulkan" below.
+
+**OpenGL held for Vulkan (open item RT26).** First written, the ledger took OpenGL's wait for Vulkan to be the GPU
+stretch between the marks either side of `glWaitSemaphoreEXT`. On the card (driver 621.40) it is not: that stretch had
+next to no GPU time, and the GPU time of the frame's rays (Vulkan's own 10.45 ms in the street of lights) fell instead
+in the stretch round the `glFlush` that ends each hand-over to Vulkan, "OpenGL's flush at a hand-over to Vulkan", 12.99
+ms of GPU against 0.004 ms of CPU. The driver holds OpenGL's queue for a wait not where the wait is asked for but from
+the start of the batch of OpenGL's work the wait is in, and that batch starts where the last flush before the wait ended
+the one before. The stretch round a flush has nothing of OpenGL's own work in it (a flush asks the GPU for nothing), so
+its GPU time is OpenGL's queue held at the start of the next batch.
+
+So the time is attributed by construction, when a frame is counted (`FrameLedger.attribute`): the GPU time of the
+stretch round a flush is held back and given to the first of OpenGL's waits for Vulkan that follows it in the frame,
+before another flush, as that hand-over's "OpenGL held for Vulkan (a wait)"; a flush that no such wait follows in the
+frame keeps its own. Every wait of OpenGL's for Vulkan follows a flush of the engine's own: the frame rays' and the late
+rays' each follow the flush of their own signal, DLSS's output follows the flush of its input's hand-over. Nothing is
+counted twice and the frame still adds up: GPU time only moves from the flush's part to the hand-over's. On the CPU
+nothing moves.
 
 **Late readings go to the frame they measured.** OpenGL's readings arrive a few frames late; Vulkan's later still (the
 tracer reads its readings when it uses the same slot again, three frames on). Each reading is kept with the frame it
@@ -99,8 +117,9 @@ whole frame, last 200 frames (GPU read back for 200): 5.912 ms CPU, 5.905 ms GPU
   the game, ms CPU / GPU: game: light updates, culling, clear, its own sky 0.080 / 0.020, game: entities 0.210 / 0.150, ...
   other mods, ms CPU / GPU: other mods at the game's stage events 0.120 / 0.050, other mods at the end of the world (AFTER_LEVEL: Veil's lights and others) 0.190 / 0.070
   not accounted for, ms CPU / GPU: before the world (camera, light texture, picking, other mods' frame start) 0.160 / 0.011, between frames (events, sound, server tasks) 0.283 / 0.220
-  hand-overs between OpenGL and Vulkan, ms CPU / GPU: total 0.231 / 1.104: frame rays: to Vulkan (OpenGL's signal) 0.040 / 0.000, frame rays: back to OpenGL (OpenGL's wait) 0.010 / 0.840, late rays: to Vulkan 0.030 / 0.000, ...
-  OpenGL's GPU time over each hand-over, ms: rays 0.840, of which Vulkan's own work 0.700, the rest 0.140, late rays 0.200, of which Vulkan's own work 0.160, the rest 0.040, DLSS ..., presenting ...
+  hand-overs between OpenGL and Vulkan, ms CPU / GPU: total 0.231 / 1.104: frame rays: to Vulkan (OpenGL's signal) 0.040 / 0.000, frame rays: back to OpenGL (OpenGL's wait) 0.010 / 0.002, ...,
+     frame rays: OpenGL held for Vulkan (a wait) 0.000 / 0.838, late rays: OpenGL held for Vulkan (a wait) 0.000 / 0.200, ...
+  OpenGL held for Vulkan, ms GPU (found after the flush before each wait; the rest is an estimate, on two clocks): rays 0.840, Vulkan's own work 0.700, the rest about 0.140, late rays 0.200, Vulkan's own work 0.160, the rest about 0.040, DLSS ..., presenting 0.000, Vulkan's own work 0.140, the rest not known (OpenGL was seen held for less than Vulkan worked: the clocks disagree here, or the driver held OpenGL elsewhere), taken as 0
   Vulkan's own GPU work, ms a frame (its own queue, beside OpenGL's; not in the GPU total): total 1.900: rays 0.700 (compaction 0.000, structures built 0.020, entities' and parts' structures 0.010, top level 0.040, frame rays 0.560, sun maps 0.070), late rays 0.160, DLSS 0.900, presenting 0.140
   (frames counted 1400; marks out of step 0; GPU readings missing for 0; Vulkan readings too late 0)
 ```
@@ -123,9 +142,13 @@ whole frame, last 200 frames (GPU read back for 200): 5.912 ms CPU, 5.905 ms GPU
 3. **engine, waits, the game, other mods, not accounted for**: each kind's parts, with their CPU and GPU time. Parts
    that took no time in the frames counted are left out (which changes no total).
 4. **hand-overs between OpenGL and Vulkan** (R-V.2): every hand-over, CPU / GPU, and their total.
-5. **OpenGL's GPU time over each hand-over**: for each Vulkan submission, OpenGL's GPU time over its hand-overs, Vulkan's
-   own GPU time for it, and the rest: what the sharing itself costs the GPU (the semaphores, the time from OpenGL's
-   signal to Vulkan's starting, and from Vulkan's finishing to OpenGL's going on).
+5. **OpenGL held for Vulkan**: for each Vulkan submission, the GPU time OpenGL's queue was held for it (its waits' own
+   stretches and the held time found after the flush before them), Vulkan's own GPU time for the same work, and the
+   rest: what the sharing itself costs the GPU (the semaphores, the time from OpenGL's signal to Vulkan's starting, and
+   from Vulkan's finishing to OpenGL's going on), with anything else Vulkan's queue was doing first. The two figures are
+   read on two clocks, OpenGL's timestamps and Vulkan's, so the rest is "about": an estimate. It is never printed
+   negative: where OpenGL was seen held for less than Vulkan's own work took, the line says the rest is not known and is
+   taken as 0, since either the clocks disagree or the driver held OpenGL somewhere this does not look.
 6. **Vulkan's own GPU work**: each submission's total, with its parts.
 7. **the faults**: frames counted since the ledger started; frames whose marks were out of step (a part entered and
    never left, which a failure can cause; non-zero in steady play means a mark is missing); frames counted without their
@@ -183,9 +206,10 @@ submitting the rays; recording the late rays; submitting the late rays.
 
 The hand-overs, each with its own line: frame rays to Vulkan (OpenGL's signal) and back (OpenGL's wait); late rays to
 Vulkan and back; DLSS's input to Vulkan and its output back (the device link's two calls); the presented frame: OpenGL
-waiting for the last to be read, the copy into the shared image, the hand-over to Vulkan. The flush that every signal to
-Vulkan makes (`Gl46Sharing`'s `glFlush`) is a wait of its own inside whichever hand-over made it: the driver blocks there
-while its queue of work is full.
+waiting for the last to be read, the copy into the shared image, the hand-over to Vulkan; and for each of the four
+submissions, "OpenGL held for Vulkan (a wait)", on the GPU only. The flush that every signal to Vulkan makes
+(`Gl46Sharing`'s `glFlush`) is a wait of its own inside whichever hand-over made it: on the CPU, the driver blocks there
+while its queue of work is full; on the GPU it keeps only the time no wait of OpenGL's for Vulkan claimed.
 
 The waits, besides those: presenting's wait for a free frame slot, for a swapchain image, and in `vkQueuePresentKHR`
 (where FIFO's vertical sync waits); frame generation's wait for a free set and for a set's last work; OpenGL's swap; the
@@ -264,28 +288,45 @@ report lake-ledger-on
   the figures move.
 - Read, in the log, the lines `At the lake-all-on picture: whole frame ...`: the first line for the frame, "by kind" for
   where it goes, then each kind's parts. For R-V.2 read "hand-overs between OpenGL and Vulkan" (each hand-over's CPU and
-  GPU, and the total) and "OpenGL's GPU time over each hand-over" (the rest beyond Vulkan's own work is what sharing
+  GPU, and the total) and "OpenGL held for Vulkan" (the rest beyond Vulkan's own work, an estimate, is what sharing
   costs the GPU). The fault line should read 0 marks out of step and few or no GPU readings missing.
 - `prop aetheris.wholeFrame off` stops the ledger: the report then says it is not being told, and the frame's median
   (the line `frame N ms median; world pass ...`) with it off against with it on is what measuring costs.
 
 ## Tests
 
-`diag/FrameLedgerTest` (12 tests, on a made-up CPU clock and the fake device's made-up GPU clock): the parts add up to
+`diag/FrameLedgerTest` (14 tests, on a made-up CPU clock and the fake device's made-up GPU clock): the parts add up to
 the frame exactly on both clocks and a nested part is counted once; a GPU reading held back for frames is taken for the
 frame it measured (frame k's work is k ms, so a reading given to the wrong frame shows); frames whose readings never came
 are counted on the CPU alone and said to be; Vulkan's readings go to the frame they were submitted in and too-late ones
 are counted; marks out of step are counted and the frame still adds up; a frame with more marks than readings is left
 out of the GPU's figures only; the figures are of the last 200 frames; the report's text; the CPU-only report; nothing is
 timed or made while nobody looks, and what was made goes when the overlay closes; the engine's device closing takes the
-readings with it; a stage timed inside a part is a part of its own.
+readings with it; a stage timed inside a part is a part of its own; the time held round a flush goes to the first wait
+for Vulkan after it, before another flush, a flush no wait follows keeps it, and the frame still adds up (RT26); what
+sharing costs beyond Vulkan's own work is an estimate and never negative.
+
+## What remains unseparable in the time OpenGL is held
+
+- **A wait that shares a batch with another.** Two of OpenGL's waits for Vulkan with no flush between them are held
+  from the same batch start; the held time goes to the first. The presented frame's wait (for the last frame's image to
+  be read) comes after DLSS's or the late rays' in the same batch, and so shows nothing held of its own; it is almost
+  always over long before, which the presenting line's Vulkan-only figure bears out.
+- **A batch the driver starts by itself.** Should the driver end a batch of its own accord (its buffer full) between
+  the engine's flush and the wait, the held time falls in whatever stretch follows that boundary, which no mark can find.
+  It then stays with that part, and the hand-over's "held" reads low, and its rest "not known".
+- **GPU idle at the flush.** Were the GPU to run out of OpenGL's work right at the flush, the idle stretch would be in
+  the held time too. In a frame the GPU holds back, as at 4K, there is next to none.
+- **The rest itself**: latency through the semaphores, and any work queued ahead on Vulkan's queue, cannot be told
+  apart; and the two clocks are only taken to agree.
 
 ## Not verified
 
 Nothing here has been seen running: it was written without the game. In particular, on the card:
 
-- that an OpenGL timestamp issued just after `glWaitSemaphoreEXT` is written only once the wait is over (what "back to
-  OpenGL" on the GPU relies on);
+- (found false on the card, and put right: RT26 above) that an OpenGL timestamp issued just after `glWaitSemaphoreEXT`
+  is written only once the wait is over. That the driver holds OpenGL's queue from the flush before the wait is read from
+  the card's figures, not from a driver document;
 - that a Vulkan timestamp at `VK_PIPELINE_STAGE_ALL_COMMANDS_BIT` at the start of a submission is written after the
   submission's semaphore wait (if it were written before, Vulkan's own work would include waiting for OpenGL, and "the
   rest" of a hand-over would read smaller than it is, never larger);
