@@ -59,15 +59,19 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// xyz: how far the camera has moved since last frame (added to a position relative to this frame's camera, it gives
 	// the position relative to last frame's), w: 1 when reflections of the screen are on and there is a last frame
 	vec4 uReflection;
+	// The lamps (docs/phases/14): x: the game's block light where the eye is, 0 to 15, or -1 when it is not known, y: its
+	// sky light there likewise (both for the light lamps give the air, sky/volumetric.frag), z: 1 when the lamps' traced
+	// shadows steadied over time (trace/lamps.frag) are bound this frame for the lighting pass, w: 1 when that pass's
+	// picture of last frame is there for it to build on. (It and the three after it are the room the entity shadow map's
+	// view had, which went with that map in docs/phases/13.)
+	vec4 uLamps;
 	// Where on the screen the picture may be bent this frame (terrain.Bending, terrain/resolve.frag): x0, y0, x1, y1 in the
 	// G-buffer's pixels, inclusive, empty when x0 is past x1; the heat over lava's region, then the portals'. Outside its
 	// region a pixel's taps can find nothing that bends it, and are not taken.
 	vec4 uBendHeat;
 	vec4 uBendPortal;
-	// Not used. These two and the two above held the view of the entity shadow map, which went with that map
-	// (docs/phases/13); they are kept so that the members after them keep their places, at which TerrainRenderer writes them.
-	vec4 uUnusedA;
-	vec4 uUnusedB;
+	// Not used; kept so that the members after it keep their places, at which TerrainRenderer writes them.
+	vec4 uUnused;
 	// x: 1 when far terrain was in this frame's rays (docs/phases/14-far-terrain-in-the-ray-scene.md), so that far terrain's
 	// pixels too read the traced answer (it once said whether there was an entity shadow map), y: 1 when the sun's shadows
 	// on solid terrain have been traced this frame (terrain/resolve.frag reads them), z: 1 when mirrored rays have been

@@ -216,6 +216,10 @@ public final class TerrainRenderer implements AutoCloseable {
 	// with rays: the late rays' starts (trace/late.comp), where the water and glass are (trace/seethrough.frag), and the
 	// sun's traced maps made into depth textures (trace/sunmap.frag)
 	private final GpuProgram traceLateProgram, seeThroughProgram, sunMapProgram;
+	// with rays and light sources: the lamps' traced shadows steadied over time (trace/lamps.frag)
+	private final GpuProgram traceLampsProgram;
+	// and the lamps' reach kept aside for the light in the air (trace/airlamps.frag)
+	private final GpuProgram traceAirLampsProgram;
 	// the light in the air, drawn at half the frame's size
 	private GpuTexture shafts;
 	private GpuFramebuffer shaftsTarget;
@@ -354,6 +358,29 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final GpuFramebuffer[] gatheredBounceTarget = new GpuFramebuffer[2];
 	private float tracedBounce = 1;
 	private boolean bounceTraced;
+	/**
+	 * The lamps' traced shadows steadied over time (shaders/trace/lamps.frag): for each pixel lit by lamps that rays are
+	 * asked about, the share of their direct light that arrives, in red, green and blue. Two pictures that turn about with
+	 * the sun's (steadyTurn), made when first wanted (rays on, light sources in use) and let go of with the G-buffer.
+	 * Whether this frame's has been made, for the lighting pass to read; and whether the one made in the frame before is
+	 * in the other picture, for this frame's to build on.
+	 */
+	private final GpuTexture[] steadyLamps = new GpuTexture[2];
+	private final GpuFramebuffer[] steadyLampsTarget = new GpuFramebuffer[2];
+	private boolean lampsSteadied, lampsKept;
+	/**
+	 * The lamps' reach as the light in the air reads it (shaders/trace/airlamps.frag), at the light in the air's size: kept
+	 * aside after the frame's rays, since by the time the light in the air is drawn the late rays have taken the tracer's
+	 * image over. Made when first wanted (rays, light sources and the light in the air in use); whether made this frame.
+	 */
+	private GpuTexture airLamps;
+	private GpuFramebuffer airLampsTarget;
+	private boolean airLampsMade;
+	/** The game's block and sky light where the eye is, 0 to 15, for the light lamps give the air; -1 when not known. */
+	private float eyeBlockLight = -1, eyeSkyLight = -1;
+	/** Where the lamps' four numbers (uLamps) are in the uniform block, and those numbers alone, for sending by themselves. */
+	private static final int LAMPS_AT = 2752;
+	private final ByteBuffer lampBytes = direct(4 * Float.BYTES);
 	private boolean tracedReflections = true, tracedRefraction = true;
 	/** Whether far terrain is given to the tracer (setTracedFarTerrain). */
 	private boolean tracedFarTerrain = true;
@@ -410,13 +437,13 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final Bending bending = new Bending();
 	private int[] bendHeat = {1, 1, 0, 0}, bendPortal = {1, 1, 0, 0};
 	/** Where lib/terrain_frame.glsl has uBendHeat; uBendPortal follows it. */
-	static final int BEND_AT = 2752;
+	static final int BEND_AT = 2768;
 
 	private GpuTexture atlas, lightmap;
 	private long atlasHandle = -1, lightmapHandle = -1;
 
 	private static final int CLEAR = 0, CULL_FIRST = 1, DRAW_FIRST = 2, PYRAMID = 3, CULL_SECOND = 4, DRAW_SECOND = 5, RESOLVE = 6, BLENDED = 7,
-		SHADOW = 8, FOREIGN = 9, SKY = 10, CLOUDS = 11, SHAFTS = 12, FAR = 13, FAR_SHADOW = 14, FAR_UPLOAD = 15, HISTORY = 16, MOTION = 17;
+		SHADOW = 8, FOREIGN = 9, SKY = 10, CLOUDS = 11, SHAFTS = 12, FAR = 13, FAR_SHADOW = 14, FAR_UPLOAD = 15, HISTORY = 16, MOTION = 17, LAMP_SHADOWS = 18;
 
 	/**
 	 * One shadow map: the terrain's depth as the sun sees it, over a square of ground around the camera. There are two,
@@ -591,6 +618,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("cull/sections.comp", shaders, Map.of()).source()));
 		this.traceBounceProgram = program(shaders, "trace/bounce", "lib/fullscreen.vert", "trace/bounce.frag");
 		this.traceDenoiseProgram = program(shaders, "trace/denoise", "lib/fullscreen.vert", "trace/denoise.frag");
+		this.traceLampsProgram = program(shaders, "trace/lamps", "lib/fullscreen.vert", "trace/lamps.frag");
+		this.traceAirLampsProgram = program(shaders, "trace/air lamps", "lib/fullscreen.vert", "trace/airlamps.frag");
 		this.traceMirrorProgram = device.createProgram(ProgramDesc.compute("trace/mirror",
 			GlslPreprocessor.process("trace/mirror.comp", shaders, Map.of()).source()));
 		this.traceWaterProgram = program(shaders, "trace/water", "terrain/forward.vert", "trace/water.frag");
@@ -661,7 +690,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.layerSampler = device.createSampler(new SamplerDesc("g-buffer layer", false, SamplerDesc.Mips.NONE));
 		this.shadowSampler = device.createSampler(new SamplerDesc("shadow map", true, SamplerDesc.Mips.NONE, true));
 		this.uniforms = device.createBuffer(new BufferDesc("terrain/frame uniforms", UNIFORM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload", "history", "motion");
+		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload", "history", "motion",
+			"lamp shadows");
 		this.far = new FarTerrainRenderer(device, shaders);
 		reserve(4096);
 		reserveIndices(16384);
@@ -970,6 +1000,18 @@ public final class TerrainRenderer implements AutoCloseable {
 		heldRed = red;
 		heldGreen = green;
 		heldBlue = blue;
+	}
+
+	/**
+	 * The game's light where the eye is, for the light lamps give the air (shaders/sky/volumetric.frag): of a lamp out of
+	 * view, whether the game's light here agrees that it could be lighting the air round the eye. Told each frame.
+	 *
+	 * @param blockLight the block light there, 0 to 15, or -1 when it is not known
+	 * @param skyLight   the sky light there, 0 to 15, or -1 when it is not known
+	 */
+	public void setEyeLight(int blockLight, int skyLight) {
+		eyeBlockLight = blockLight < 0 ? -1 : Math.min(blockLight, 15);
+		eyeSkyLight = skyLight < 0 ? -1 : Math.min(skyLight, 15);
 	}
 
 	/**
@@ -1705,6 +1747,8 @@ public final class TerrainRenderer implements AutoCloseable {
 				layers.add(new TextureBinding(23, lampColours, layerSampler));
 			if (bounceTraced)
 				layers.add(new TextureBinding(16, gatheredBounce[steadyTurn], layerSampler));
+			if (lampsSteadied)
+				layers.add(new TextureBinding(10, steadyLamps[steadyTurn], layerSampler));
 		}
 		if (tracedMirror != null)
 			layers.add(new TextureBinding(14, tracedMirror, layerSampler));
@@ -1950,6 +1994,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		tracerFailed = false;
 		lateRays = null;
 		tracedMapsMade = false;
+		// (no rays, nothing to steady: the lamps' pictures go; with a new tracer they are made again when first wanted)
+		closeSteadyLamps();
 		// the meshes already stored are told of at once: the tracer reads them where they now lie, with nothing read back
 		if (tracer != null) {
 			terrain.forEachOpaque((section, range, vertices) -> tellTracer(tracer, section, range, vertices));
@@ -2017,6 +2063,10 @@ public final class TerrainRenderer implements AutoCloseable {
 		tracedMirror = null;
 		bounceTraced = false;
 		tracedMapsMade = false;
+		// (what the lamps' steadying made last frame is there to build on only if it was made last frame)
+		boolean lampsLastFrame = lampsSteadied;
+		lampsSteadied = false;
+		airLampsMade = false;
 		if (sunTracer == null || tracerFailed || !shadowActive || !engineLighting || layerShown() || gbuffer == null)
 			return;
 		try {
@@ -2095,6 +2145,14 @@ public final class TerrainRenderer implements AutoCloseable {
 					device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], List.of(new TextureBinding(0, mirror, layerSampler),
 						new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler),
 						new TextureBinding(3, normal, layerSampler)), uniforms);
+				// the lamps' answers, while they are still in the tracer's image: steadied for the lighting pass, and kept aside
+				// for the light in the air, which is drawn after the late rays have taken the image over
+				if (lightCount > 0) {
+					timings.begin(LAMP_SHADOWS);
+					steadyLampShadows(view, lampsLastFrame);
+					keepLampsForAir();
+					timings.end(LAMP_SHADOWS);
+				}
 			}
 		} catch (RuntimeException e) {
 			// the shadow maps are still there: traced shadows stop, and the picture goes on with the maps
@@ -2103,6 +2161,87 @@ public final class TerrainRenderer implements AutoCloseable {
 			tracedMirror = null;
 			org.slf4j.LoggerFactory.getLogger("Aetheris").error("Traced shadows failed and are off until switched on again; the shadow maps are used", e);
 		}
+	}
+
+	/**
+	 * The lamps' traced shadows steadied over time (shaders/trace/lamps.frag), made from this frame's rays into the picture
+	 * of this turn, building on the other turn's when that was made last frame. Only while light sources are in use and
+	 * sorted into the grid (the lamps rays are asked about are among them); the carried light is not asked about.
+	 *
+	 * @param lastFrame whether the other turn's picture was made last frame
+	 */
+	private void steadyLampShadows(View view, boolean lastFrame) {
+		if (lightCells == null)
+			return;
+		if (steadyLamps[0] == null) {
+			for (int i = 0; i < 2; i++) {
+				// (the share in red, green and blue, ten bits each, and whether it holds in alpha: lib/lighting.glsl)
+				steadyLamps[i] = layer("lamp shadows, steadied " + i, TextureFormat.RGB10_A2);
+				steadyLampsTarget[i] = device.createFramebuffer(new FramebufferDesc("lamp shadows, steadied " + i, List.of(steadyLamps[i]), null));
+				device.clearColor(steadyLampsTarget[i], 0, 0, 0, 0, 0);
+			}
+			lastFrame = false;
+		}
+		device.pushDebugGroup("lamp shadows, steadied");
+		lampsKept = lastFrame;
+		writeLamps();
+		device.drawFullscreen(traceLampsProgram, steadyLampsTarget[steadyTurn], List.of(new TextureBinding(0, tracedLight, layerSampler),
+			new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, steadyLamps[steadyTurn ^ 1], lightmapSampler),
+			new TextureBinding(3, normal, layerSampler), new TextureBinding(4, lightCells, layerSampler),
+			new TextureBinding(5, texture(view.lightmapHandle(), false), lightmapSampler)), uniforms);
+		device.popDebugGroup();
+		lampsSteadied = true;
+	}
+
+	/**
+	 * Keeps the lamps' answers aside for the light in the air (shaders/trace/airlamps.frag), at its size, while they are
+	 * still in the tracer's image: the late rays store their starts and answers in that same image (trace/late.comp)
+	 * before the light in the air is drawn. Only while the light in the air is drawn.
+	 */
+	private void keepLampsForAir() {
+		if (volumetric <= 0)
+			return;
+		if (airLamps == null) {
+			airLamps = device.createTexture(TextureDesc.of("g-buffer/lamps' reach for the air", Math.max(1, gbufferWidth / 2), Math.max(1, gbufferHeight / 2),
+				TextureFormat.RGBA32F, MemoryCategory.FRAME));
+			airLampsTarget = device.createFramebuffer(new FramebufferDesc("lamps' reach for the air", List.of(airLamps), null));
+		}
+		device.pushDebugGroup("lamps' reach for the air");
+		device.drawFullscreen(traceAirLampsProgram, airLampsTarget, List.of(new TextureBinding(0, tracedLight, layerSampler),
+			new TextureBinding(1, depthCopy, layerSampler)), uniforms);
+		device.popDebugGroup();
+		airLampsMade = true;
+	}
+
+	/** Lets go of the lamps' steadied pictures (with the G-buffer, and when there are no rays to steady). */
+	private void closeSteadyLamps() {
+		lampsSteadied = false;
+		airLampsMade = false;
+		if (airLamps != null) {
+			airLampsTarget.close();
+			airLamps.close();
+			airLampsTarget = null;
+			airLamps = null;
+		}
+		if (steadyLamps[0] == null)
+			return;
+		for (int i = 0; i < 2; i++) {
+			steadyLampsTarget[i].close();
+			steadyLamps[i].close();
+			steadyLampsTarget[i] = null;
+			steadyLamps[i] = null;
+		}
+	}
+
+	/** Sends the lamps' four numbers alone (uLamps); everything else in the block stays as {@link #writeUniforms} last sent it. */
+	private void writeLamps() {
+		putLamps(uniformBytes, LAMPS_AT);
+		putLamps(lampBytes, 0);
+		device.writeBuffer(uniforms, LAMPS_AT, lampBytes);
+	}
+
+	private void putLamps(ByteBuffer into, int at) {
+		into.putFloat(at, eyeBlockLight).putFloat(at + 4, eyeSkyLight).putFloat(at + 8, lampsSteadied ? 1 : 0).putFloat(at + 12, lampsKept ? 1 : 0);
 	}
 
 	/**
@@ -2205,6 +2344,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * gets past terrain and clouds, and dark air where it does not. It asks the sun's shadow maps: with rays, the sun's
 	 * maps traced by rays (sunMap), in which block entities and moving structures stand as the terrain does; entities are
 	 * in neither and do not block it. Only while there are shadow maps to ask.
+	 * <p>
+	 * With light sources in use, the lamps' light caught in the same air too (docs/phases/14): a glow round each lamp,
+	 * stopped by terrain as far as can be told without asking at every step. What the pass is given for that: the
+	 * terrain's own depth, normals and light levels at the end of each line of sight, the rays' answers there as kept aside (with
+	 * rays), and the lamps' shadow pictures (without rays; with them the pictures may not be drawn at all).
 	 */
 	private void drawVolumetric(View view) {
 		if (volumetric <= 0 || !shadowActive || !engineLighting || layerShown() || gbuffer == null
@@ -2217,6 +2361,16 @@ public final class TerrainRenderer implements AutoCloseable {
 		// (with rays, the sun's maps traced by rays: the air is lit as the rays find the sun reaches it)
 		asked.add(bound(FOR_SHAFTS, 6, sunMap(0), shadowSampler));
 		asked.add(bound(FOR_SHAFTS, 7, sunMap(1), shadowSampler));
+		if (lightCount > 0) {
+			asked.add(bound(FOR_SHAFTS, 1, depthCopy, layerSampler));
+			asked.add(bound(FOR_SHAFTS, 2, normal, layerSampler));
+			asked.add(bound(FOR_SHAFTS, 3, light, layerSampler));
+			// (the rays' answers as kept aside for the air: the tracer's image holds the late rays' by now)
+			if (tracedLight != null && airLampsMade)
+				asked.add(bound(FOR_SHAFTS, 4, airLamps, layerSampler));
+			else if (lightShadows != null)
+				asked.add(bound(FOR_SHAFTS, 8, lightShadows, shadowSampler));
+		}
 		device.drawFullscreen(volumetricProgram, shaftsTarget, asked, uniforms);
 		// laid over the frame, smoothed between its pixels (the lightmap's sampler is the one that blends neighbours)
 		List<TextureBinding> laid = textures();
@@ -2739,6 +2893,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			uniformBytes.putFloat(BEND_AT + i * 4, bendHeat[i]).putFloat(BEND_AT + 16 + i * 4, bendPortal[i]);
 		uniformBytes.putFloat(2736, (float) (view.cameraX() - previousX)).putFloat(2740, (float) (view.cameraY() - previousY))
 			.putFloat(2744, (float) (view.cameraZ() - previousZ)).putFloat(2748, historyValid && reflections && engineLighting ? 1 : 0);
+		putLamps(uniformBytes, LAMPS_AT);
 		shadowMaps[0].matrix.get(368, uniformBytes);
 		shadowMaps[1].matrix.get(432, uniformBytes);
 		uniformBytes.putFloat(496, shadowSize).putFloat(500, shadowMaps[1].radius).putFloat(504, shadowActive ? 1 : 0).putFloat(508, shadowMaps[0].radius);
@@ -2908,6 +3063,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			gatheredBounceTarget[i].close();
 			gatheredBounce[i].close();
 		}
+		closeSteadyLamps();
 		waterDepthTarget.close();
 		waterDepth.close();
 		waterDepthBuffer.close();
@@ -3079,6 +3235,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		traceDepthProgram.close();
 		traceMirrorProgram.close();
 		traceDenoiseProgram.close();
+		traceLampsProgram.close();
+		traceAirLampsProgram.close();
 		traceBounceProgram.close();
 		traceWaterProgram.close();
 		traceLateProgram.close();

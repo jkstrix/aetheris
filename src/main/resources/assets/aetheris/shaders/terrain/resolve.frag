@@ -28,6 +28,8 @@ layout(binding = 14) uniform sampler2D uTracedMirror;
 layout(binding = 15) uniform sampler2D uTracedSunSteady;
 // bounced light, gathered (trace/bounce.frag); bound only when uEntityShadow.w says there is such a picture
 layout(binding = 16) uniform sampler2D uTracedBounce;
+// the lamps' traced reach, steadied over time (trace/lamps.frag); bound only when uLamps.z says there is such a picture
+layout(binding = 10) uniform sampler2D uTracedLampsSteady;
 // the colour stained glass gave the traced sun's light, steadied over time with its shadow (trace/denoise.frag); bound
 // with uTracedSun
 layout(binding = 24) uniform sampler2D uTracedTintSteady;
@@ -268,14 +270,21 @@ void main() {
 			}
 			if (uEntityShadow.w > 0.5)
 				tracedBounce = texelFetch(uTracedBounce, pixel, 0).rgb * uEntityShadow.w;
-			// (the eight neighbours' answers too: a light is a little ball to the rays, each pixel's ray going to its own
-			// place on it, so along a shadow's edge pixels disagree in a grain; each light's reach is taken as the share
-			// of nine pixels that it reached)
-			int around = 0;
-			for (int dy = -1; dy <= 1; dy++)
-				for (int dx = -1; dx <= 1; dx++)
-					if (dx != 0 || dy != 0)
-						tracedAround[around++] = uvec3(texelFetch(uTracedSun, clamp(pixel + ivec2(dx, dy), ivec2(0), last), 0).rgb + 0.5);
+			// (the lamps' answers steadied over time, where they have been: then they are all that is read of the lamps. A
+			// pixel the steadied picture holds nothing for is lit directly by no lamp that rays are asked about, and needs
+			// no answers at all)
+			if (uLamps.z > 0.5) {
+				tracedLampsSteady = texelFetch(uTracedLampsSteady, pixel, 0);
+			} else {
+				// (without it, the eight neighbours' answers too: a light is a little ball to the rays, each pixel's
+				// ray going to its own place on it, so along a shadow's edge pixels disagree in a grain; each light's
+				// reach is taken as the share of nine pixels that it reached)
+				int around = 0;
+				for (int dy = -1; dy <= 1; dy++)
+					for (int dx = -1; dx <= 1; dx++)
+						if (dx != 0 || dy != 0)
+							tracedAround[around++] = uvec3(texelFetch(uTracedSun, clamp(pixel + ivec2(dx, dy), ivec2(0), last), 0).rgb + 0.5);
+			}
 		}
 		// a smooth surface mirrors what the screen shows of the world
 		if (material.x < 0.6) {

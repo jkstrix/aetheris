@@ -47,7 +47,11 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
 class TracedFrameTest {
 	/** Where lib/terrain_frame.glsl has the two shadow maps' views and the late rays' flag (uDepthScale.w). */
 	private static final int SHADOW_VIEWS = 368, LATE_FLAG = 2844;
+	/** Where lib/terrain_frame.glsl has the lamps' four numbers (uLamps; docs/phases/14). */
+	private static final int LAMPS = 2752;
 	private static final double CAMERA_X = 100.5, CAMERA_Y = 64, CAMERA_Z = -200.5;
+	/** A torch two blocks from the camera, as setExtraLights takes it: where, how far it reaches, its colour. */
+	private static final double[] TORCH = {CAMERA_X + 2, CAMERA_Y + 1, CAMERA_Z - 3, 14, 1, 0.8, 0.6};
 	/** The section the camera is in, and the one in front of it, which is in view. */
 	private static final long HERE = SectionKey.pack(6, 4, -13), AHEAD = SectionKey.pack(6, 4, -14);
 
@@ -165,8 +169,9 @@ class TracedFrameTest {
 		public void close() {}
 	}
 
-	/** One call to the device that draws or dispatches: which program, what it was given at each texture unit, its images and its storage buffers. */
-	private record Call(String method, String program, Map<Integer, String> textures, List<String> images, Map<Integer, String> buffers) {}
+	/** One call to the device that draws or dispatches: which program, what it was given at each texture unit (and in what format), its images and its storage buffers. */
+	private record Call(String method, String program, Map<Integer, String> textures, List<String> images, Map<Integer, String> buffers,
+		Map<Integer, TextureFormat> formats) {}
 
 	private static final class Rig implements AutoCloseable {
 		final Map<Long, SectionMesh> meshes = new HashMap<>();
@@ -208,21 +213,24 @@ class TracedFrameTest {
 		private static Call call(String name, Object[] arguments) {
 			String program = null;
 			Map<Integer, String> textures = new HashMap<>(), buffers = new HashMap<>();
+			Map<Integer, TextureFormat> formats = new HashMap<>();
 			List<String> images = new ArrayList<>();
 			for (Object argument : arguments) {
 				if (argument instanceof GpuProgram one)
 					program = one.label();
 				if (argument instanceof List<?> list)
 					for (Object item : list) {
-						if (item instanceof TextureBinding binding)
+						if (item instanceof TextureBinding binding) {
 							textures.put(binding.unit(), binding.texture().label());
+							formats.put(binding.unit(), binding.texture().format());
+						}
 						if (item instanceof ImageBinding binding)
 							images.add(binding.texture().label());
 						if (item instanceof BufferBinding binding)
 							buffers.put(binding.index(), binding.buffer().label());
 					}
 			}
-			return new Call(name, program, textures, images, buffers);
+			return new Call(name, program, textures, images, buffers, formats);
 		}
 
 		private static ByteBuffer quad() {
@@ -504,6 +512,201 @@ class TracedFrameTest {
 			assertEquals(0, rig.lateFlag());
 			for (String reader : new String[] {"sky/volumetric", "foreign/light", "terrain/forward"})
 				assertEquals("shadow map 0", rig.only(reader).textures().get(6), reader);
+		}
+	}
+
+	// ---- the lamps (docs/phases/14)
+
+	/**
+	 * With rays and a lamp, the lamps' traced shadows are steadied once a frame, after the sun's, from this frame's rays,
+	 * the depth, the normals and the grid, building on the other turn's picture; and the lighting pass reads them.
+	 */
+	@Test
+	void theLampsTracedShadowsAreSteadiedEachFrameAndReadByTheLightingPass() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.renderer.setExtraLights(TORCH);
+			rig.frame();
+
+			Call steadied = rig.only("trace/lamps");
+			assertTrue(rig.calls.indexOf(rig.only("trace/denoise")) < rig.calls.indexOf(steadied), "after the sun's steadying");
+			assertTrue(rig.calls.indexOf(steadied) < rig.calls.indexOf(rig.only("terrain/resolve")), "before the lighting pass");
+			assertEquals("tracer rays", steadied.textures().get(0));
+			assertEquals("g-buffer/depth", steadied.textures().get(1));
+			assertTrue(steadied.textures().get(2).startsWith("g-buffer/lamp shadows, steadied "), "what was kept: " + steadied.textures().get(2));
+			assertEquals(TextureFormat.RGB10_A2, steadied.formats().get(2), "the share in ten bits a colour, and whether it holds");
+			assertEquals("g-buffer/normal", steadied.textures().get(3));
+			assertEquals("light cells", steadied.textures().get(4));
+			assertNotNull(steadied.textures().get(5), "the lightmap");
+			String kept = steadied.textures().get(2);
+			String made = kept.endsWith("0") ? kept.replace(" 0", " 1") : kept.replace(" 1", " 0");
+			assertEquals(made, rig.only("terrain/resolve").textures().get(10), "the lighting pass reads what was made this frame");
+			assertEquals(1, rig.uniforms.getFloat(LAMPS + 8), "and is told it is there");
+			assertEquals(0, rig.uniforms.getFloat(LAMPS + 12), "the first frame has nothing of last frame's to build on");
+
+			// the next frame builds on this one's, and the two pictures turn about
+			rig.frame();
+			assertEquals(made, rig.only("trace/lamps").textures().get(2));
+			assertEquals(kept, rig.only("terrain/resolve").textures().get(10));
+			assertEquals(1, rig.uniforms.getFloat(LAMPS + 12), "last frame's is there to build on");
+		}
+	}
+
+	/** Without lamps, with light sources off, or without rays, nothing is steadied and the lighting pass reads as before. */
+	@Test
+	void nothingIsSteadiedWithoutLampsOrRays() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			assertTrue(rig.of("trace/lamps").isEmpty(), "no lamps");
+			assertNull(rig.only("terrain/resolve").textures().get(10));
+			assertEquals(0, rig.uniforms.getFloat(LAMPS + 8));
+
+			rig.renderer.setExtraLights(TORCH);
+			rig.renderer.setLightSources(false);
+			rig.frame();
+			assertTrue(rig.of("trace/lamps").isEmpty(), "light sources off");
+			assertNull(rig.only("terrain/resolve").textures().get(10));
+			assertEquals(0, rig.uniforms.getFloat(LAMPS + 8));
+
+			rig.renderer.setLightSources(true);
+			rig.frame();
+			assertEquals(1, rig.of("trace/lamps").size(), "on again");
+			// a frame without the steadying in between: what is in the other picture is not last frame's
+			rig.renderer.setLightSources(false);
+			rig.frame();
+			rig.renderer.setLightSources(true);
+			rig.frame();
+			assertEquals(0, rig.uniforms.getFloat(LAMPS + 12), "what was made two frames ago is not built on");
+
+			// the tracer gone: nothing steadied, nothing read
+			rig.renderer.setSunTracer(null);
+			rig.frame();
+			assertTrue(rig.of("trace/lamps").isEmpty(), "no rays");
+			assertNull(rig.only("terrain/resolve").textures().get(10));
+			assertEquals(0, rig.uniforms.getFloat(LAMPS + 8));
+		}
+	}
+
+	/** A frame whose rays found nothing has nothing to steady. */
+	@Test
+	void withoutAPictureFromTheTracerNoLampsAreSteadied() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			tracer.picture = false;
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.renderer.setExtraLights(TORCH);
+			rig.frame();
+			assertTrue(rig.of("trace/lamps").isEmpty());
+			assertNull(rig.only("terrain/resolve").textures().get(10));
+			assertEquals(0, rig.uniforms.getFloat(LAMPS + 8));
+		}
+	}
+
+	/**
+	 * The light in the air is given what it needs for the lamps' glow while there are lamps: the terrain's depth, normals
+	 * and light levels, and the rays' answers with rays or the lamps' shadow pictures without; and nothing of it without
+	 * lamps.
+	 */
+	@Test
+	void theLightInTheAirIsGivenTheLampsTexturesOnlyWhileThereAreLamps() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setVolumetric(1);
+			rig.frame();
+			Call air = rig.only("sky/volumetric");
+			for (int unit : new int[] {1, 2, 3, 4, 8})
+				assertNull(air.textures().get(unit), "no lamps, nothing at " + unit);
+
+			// lamps without rays: the terrain's layers, and the lamps' shadow pictures once some lamp has them
+			rig.renderer.setExtraLights(TORCH);
+			rig.frame();
+			rig.frame();
+			air = rig.only("sky/volumetric");
+			assertEquals("g-buffer/depth", air.textures().get(1));
+			assertEquals("g-buffer/normal", air.textures().get(2));
+			assertEquals("g-buffer/light", air.textures().get(3));
+			assertNull(air.textures().get(4), "no rays");
+			assertEquals("light shadows", air.textures().get(8));
+
+			// with rays, their answers as kept aside for the air, and not the pictures (which may not be drawn at all while
+			// rays answer)
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			air = rig.only("sky/volumetric");
+			assertEquals("g-buffer/lamps' reach for the air", air.textures().get(4));
+			assertNull(air.textures().get(8));
+			Call kept = rig.only("trace/air lamps");
+			assertEquals("tracer rays", kept.textures().get(0));
+			assertEquals("g-buffer/depth", kept.textures().get(1));
+
+			// the light in the air off: nothing kept aside for it
+			rig.renderer.setVolumetric(0);
+			rig.frame();
+			assertTrue(rig.of("trace/air lamps").isEmpty());
+		}
+	}
+
+	/**
+	 * With the late rays in the frame's own image (docs/phases/14-tracer-structures-and-cost.md), both readers of the
+	 * lamps' answers read them before the late starts are stored over them, and the light in the air, drawn after,
+	 * reads what was kept aside and nothing of the tracer's image.
+	 */
+	@Test
+	void theLampsAnswersAreReadBeforeTheLateRaysTakeTheImageOver() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake) {
+				@Override
+				public GpuTexture lateImage() {
+					return rays;
+				}
+
+				@Override
+				public GpuTexture traceLate() {
+					super.traceLate();
+					return rays;
+				}
+			};
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			rig.renderer.setVolumetric(1);
+			rig.renderer.setExtraLights(TORCH);
+			rig.frame();
+			int late = indexOf(rig.calls, "trace/late"), steadied = indexOf(rig.calls, "trace/lamps"), kept = indexOf(rig.calls, "trace/air lamps"),
+				air = indexOf(rig.calls, "sky/volumetric");
+			assertTrue(late >= 0 && steadied >= 0 && kept >= 0 && air >= 0, "every pass ran: " + rig.calls);
+			assertTrue(steadied < late && kept < late, "the lamps' answers are read before the late starts are stored over them");
+			assertEquals("tracer rays", rig.calls.get(steadied).textures().get(0));
+			assertEquals("tracer rays", rig.calls.get(kept).textures().get(0));
+			assertTrue(air > late);
+			assertFalse(rig.calls.get(air).textures().containsValue("tracer rays"), "the light in the air reads nothing of the tracer's image");
+			assertEquals("g-buffer/lamps' reach for the air", rig.calls.get(air).textures().get(4));
+		}
+	}
+
+	/** The game's light where the eye is goes to the shaders as it is told, and as "not known" until it is. */
+	@Test
+	void theLightWhereTheEyeIsIsSentAsItIsTold() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			rig.section(HERE, false);
+			rig.frame();
+			assertEquals(-1, rig.uniforms.getFloat(LAMPS));
+			assertEquals(-1, rig.uniforms.getFloat(LAMPS + 4));
+			rig.renderer.setEyeLight(11, 4);
+			rig.frame();
+			assertEquals(11, rig.uniforms.getFloat(LAMPS));
+			assertEquals(4, rig.uniforms.getFloat(LAMPS + 4));
+			rig.renderer.setEyeLight(40, -3);
+			rig.frame();
+			assertEquals(15, rig.uniforms.getFloat(LAMPS), "held to the game's levels");
+			assertEquals(-1, rig.uniforms.getFloat(LAMPS + 4));
 		}
 	}
 

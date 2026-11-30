@@ -3,7 +3,9 @@
 Date: 2026-11-30. Open items RT8 ("Far terrain casts no traced shadow") and RT17 ("Portal bending costs eight G-buffer
 reads a terrain pixel"). Built on branch `rt-far-and-portal`, merged with `main` at `a1883ab` (the tracer's structures
 compacted, RT1's maps, light through glass) and at `36be8d8` (entities in reflections, which took the mask's bit 16:
-far terrain's is 32, `MASK_FAR`, in no other ray's mask, `MASK_MIRRORED` included), and reconciled with both. Compiled, unit-tested, the ray shader compiled for
+far terrain's is 32, `MASK_FAR`, in no other ray's mask, `MASK_MIRRORED` included) and at `5be3b01` (lamp haze and lamp
+shadows, which took the first of the four unused vec4s for `uLamps`: the bending regions are the next two, at 2768 and
+2784), and reconciled with each. Compiled, unit-tested, the ray shader compiled for
 Vulkan by the tests; **nothing here has run on a graphics card or in the game.** See "Not verified, plainly" and the check
 lists at the end of each part.
 
