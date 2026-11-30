@@ -46,13 +46,15 @@ public final class FlywheelGuest implements GbufferGuest {
 		SunTracer tracer = frame.tracer();
 		boolean parts = tracer != null && AetherisConfig.FLYWHEEL_SHADOWS.get();
 		if (parts) {
-			if (capture == null || captureDevice != frame.device()) {
+			if (capture != null && captureDevice != frame.device()) {
+				// (another renderer: what this tracer was given came from the capture let go of here)
+				if (partsGiven == tracer)
+					tracer.setParts(null, 0, 0, 0, 0);
+				partsGiven = null;
 				closeCapture();
-				capture = new ShapeCapture(frame.device(), GbufferPrograms.CAPTURE_BINDING);
-				captureDevice = frame.device();
 			}
 			// what came back of an earlier frame's shapes goes to the tracer (a tracer made since has none yet)
-			if (capture.poll(tracer) || partsGiven != tracer)
+			if (capture != null && (capture.poll(tracer) || partsGiven != tracer))
 				partsGiven = tracer;
 		} else {
 			if (tracer != null && partsGiven == tracer)
@@ -60,12 +62,37 @@ public final class FlywheelGuest implements GbufferGuest {
 			partsGiven = null;
 			closeCapture();
 		}
-		engine.drawGbuffer(context, frame, parts ? capture : null);
+		if (!engine.wantsGbuffer()) {
+			// Nothing of Flywheel's can go into the G-buffer this frame: nothing is done here at all, not even waiting for
+			// Flywheel's work for the frame (docs/phases/15-flywheel-parts-out-of-sight.md, E14); the tracer is told once that
+			// its parts are gone, if it has any.
+			if (capture != null) {
+				net.minecraft.core.Vec3i origin = engine.renderOrigin();
+				capture.idle(origin.getX(), origin.getY(), origin.getZ());
+			}
+			return;
+		}
+		if (parts && capture == null) {
+			// (made when first there is something to write down, so a world with nothing of Flywheel's holds none of it)
+			capture = new ShapeCapture(frame.device(), GbufferPrograms.CAPTURE_BINDING);
+			captureDevice = frame.device();
+			partsGiven = tracer;
+		}
+		engine.drawGbuffer(context, frame, parts ? capture : null, REACH);
 	}
+
+	/**
+	 * How far from the camera Flywheel's parts are written down for the tracer, in blocks: the reach within which the
+	 * entities and the other block entities are given to it (AetherisClient's entity ray reach, sixteen chunks), every way
+	 * alike, the part's own size added; in sight or not. Flywheel's parts are block entities' visuals, and are treated as
+	 * the block entities drawn by the game's renderers are. Beyond it a part casts no traced shadow and is not seen in
+	 * traced reflections; it is still drawn, and lit, where it is in view (docs/phases/15-flywheel-parts-out-of-sight.md).
+	 */
+	static final float REACH = com.comedymonkey.aetheris.integration.AetherisClient.ENTITY_RAY_REACH;
 
 	/** What the tracer is given of Flywheel's drawing, in words, for the report. */
 	String describeParts() {
-		return capture == null ? "no parts written down for the tracer (Flywheel Shadows off, or no tracer)" : "parts for the tracer: " + capture.describe();
+		return capture == null ? "no parts written down for the tracer (Flywheel Shadows off, no tracer, or nothing of Flywheel's drawn since)" : "parts for the tracer: " + capture.describe();
 	}
 
 	private void closeCapture() {

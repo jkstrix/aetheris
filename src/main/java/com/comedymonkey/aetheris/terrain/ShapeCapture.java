@@ -140,6 +140,21 @@ public final class ShapeCapture implements AutoCloseable {
 	}
 
 	/**
+	 * A frame in which there is nothing at all to write down (nothing of the other renderer's can be drawn), at this place
+	 * in the world. Only when the tracer may still hold parts from before (the last result gave it some) is an empty frame
+	 * written down, once, so that it loses them; its result is there at the next poll, with nothing asked of the GPU.
+	 * Otherwise nothing at all is done: no frame, no result, no copy and no fence (docs/phases/15-flywheel-parts-out-of-sight.md,
+	 * E14). A result already on its way is waited for: once it has come and given the tracer its parts, the next such frame
+	 * takes them away.
+	 */
+	public void idle(int x, int y, int z) {
+		if (fence != null || emptyReady || quadsGiven == 0)
+			return;
+		beginFrame(x, y, z);
+		endFrame();
+	}
+
+	/**
 	 * Gives the tracer what has come back since the last call, if anything has: the quads of every draw written down,
 	 * relative to the place they were drawn from. Nothing waits for the GPU. What is the same as what this tracer was last
 	 * given is not given again.
