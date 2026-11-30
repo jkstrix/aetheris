@@ -34,8 +34,13 @@ public final class McHost implements HostEnvironment {
 		com.comedymonkey.aetheris.gfx.vk.VulkanProbe.Report report = com.comedymonkey.aetheris.gfx.vk.VulkanProbe.run();
 		java.util.List<String> lines = new java.util.ArrayList<>(report.lines());
 		// what the driver says it offers is then tried for real
-		if (report.available() && report.memorySharing())
+		if (report.available() && report.memorySharing()) {
 			lines.addAll(CrossApiCheck.run(device));
+			// DLSS is tried only when NVIDIA's library is in the game's folder already; nothing is downloaded here
+			if (com.comedymonkey.aetheris.gfx.vk.DlssFiles.platformSupported())
+				lines.addAll(DlssCheck.run(device, Minecraft.getInstance().gameDirectory.toPath(), ModList.get().getModContainerById(AetherisClient.MOD_ID)
+					.map(mod -> mod.getModInfo().getVersion().toString()).orElse("unknown")));
+		}
 		return lines;
 	}
 

@@ -1,0 +1,359 @@
+// Aetheris's bridge from Java to NVIDIA's NGX library, for DLSS Super Resolution on the mod's own Vulkan device.
+//
+// Every function here is a thin call into NGX for Vulkan, as NVIDIA's DLSS programming guide describes it (the
+// sections are named beside each function). Nothing is kept between calls except what NGX hands back: the parameter
+// maps of one NGX instance, kept in a Context, and feature handles. The Java side (gfx.vk.NgxBridge and gfx.vk.Dlss)
+// owns both and says when each is let go of. NGX is not thread-safe (guide 5.2.4), and neither is this: the Java side
+// calls it from one thread.
+//
+// Results are NGX's own result codes, handed back to Java as ints, which turns them into words for the player.
+
+#include <jni.h>
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <string>
+#include <vector>
+
+// The Vulkan types the NGX headers use. Only the core header is needed: NGX takes handles, formats and one struct.
+#include <vulkan/vulkan_core.h>
+
+#include "nvsdk_ngx_vk.h"
+#include "nvsdk_ngx_helpers.h"
+#include "nvsdk_ngx_helpers_vk.h"
+
+namespace {
+
+// Bumped whenever a native method's signature or meaning changes, so that a Java side and a native library that do
+// not belong together are told apart before anything is called.
+constexpr jint ABI_VERSION = 1;
+
+// What the Java side keeps for one NGX instance on one Vulkan device.
+struct Context {
+	VkDevice device;
+	// Filled by NGX with what the system offers, and holding the optimal-settings and statistics callbacks (guide 5.2.6).
+	NVSDK_NGX_Parameter *capabilities;
+	// Empty to begin with: the parameters handed to feature creation and evaluation (guide 5.3, 5.4).
+	NVSDK_NGX_Parameter *parameters;
+};
+
+// A Java string as a wide string, which is what Windows paths and NGX's data path are.
+std::wstring wide(JNIEnv *env, jstring text) {
+	if (text == nullptr)
+		return std::wstring();
+	const jchar *chars = env->GetStringChars(text, nullptr);
+	std::wstring result(reinterpret_cast<const wchar_t *>(chars), env->GetStringLength(text));
+	env->ReleaseStringChars(text, chars);
+	return result;
+}
+
+// A Java string as plain bytes, for the project id and engine version, which are ASCII.
+std::string narrow(JNIEnv *env, jstring text) {
+	if (text == nullptr)
+		return std::string();
+	const char *chars = env->GetStringUTFChars(text, nullptr);
+	std::string result(chars);
+	env->ReleaseStringUTFChars(text, chars);
+	return result;
+}
+
+void put(JNIEnv *env, jintArray into, jint index, jint value) {
+	env->SetIntArrayRegion(into, index, 1, &value);
+}
+
+// How the mod names itself to NGX, and where NGX is to look and write: everything the initialisation and the
+// discovery queries share (guide 2.3, 5.2, 5.2.1). Kept together so the strings outlive the structs that point at them.
+struct Identity {
+	std::string projectId, engineVersion;
+	std::wstring dataPath, featurePath;
+	const wchar_t *paths[1];
+	NVSDK_NGX_FeatureCommonInfo common;
+	NVSDK_NGX_FeatureDiscoveryInfo discovery;
+
+	Identity(JNIEnv *env, jstring project, jstring version, jstring data, jstring feature, jint loggingLevel)
+		: projectId(narrow(env, project)), engineVersion(narrow(env, version)), dataPath(wide(env, data)), featurePath(wide(env, feature)) {
+		paths[0] = featurePath.c_str();
+		common = {};
+		// NGX looks for nvngx_dlss.dll in these folders before the program's own (guide 4.2, 5.1)
+		common.PathListInfo.Path = paths;
+		common.PathListInfo.Length = 1;
+		// no callback: NGX writes its log files into the data path, at this level or at what the registry sets (guide 3.19)
+		common.LoggingInfo.LoggingCallback = nullptr;
+		common.LoggingInfo.MinimumLoggingLevel = static_cast<NVSDK_NGX_Logging_Level>(loggingLevel);
+		common.LoggingInfo.DisableOtherLoggingSinks = false;
+		discovery = {};
+		discovery.SDKVersion = NVSDK_NGX_Version_API;
+		discovery.FeatureID = NVSDK_NGX_Feature_SuperSampling;
+		// a project id with the custom engine type: the way in for an engine with no application id from NVIDIA (guide 2.3, 5.2.1)
+		discovery.Identifier.IdentifierType = NVSDK_NGX_Application_Identifier_Type_Project_Id;
+		discovery.Identifier.v.ProjectDesc.ProjectId = projectId.c_str();
+		discovery.Identifier.v.ProjectDesc.EngineType = NVSDK_NGX_ENGINE_TYPE_CUSTOM;
+		discovery.Identifier.v.ProjectDesc.EngineVersion = engineVersion.c_str();
+		discovery.ApplicationDataPath = dataPath.c_str();
+		discovery.FeatureInfo = &common;
+	}
+};
+
+jobjectArray names(JNIEnv *env, uint32_t count, const VkExtensionProperties *properties) {
+	jobjectArray result = env->NewObjectArray(static_cast<jsize>(count), env->FindClass("java/lang/String"), nullptr);
+	for (uint32_t i = 0; i < count; i++) {
+		jstring name = env->NewStringUTF(properties[i].extensionName);
+		env->SetObjectArrayElement(result, static_cast<jsize>(i), name);
+		env->DeleteLocalRef(name);
+	}
+	return result;
+}
+
+NVSDK_NGX_Resource_VK imageResource(VkImage image, VkImageView view, VkFormat format, jint width, jint height, VkImageAspectFlags aspect, bool readWrite) {
+	VkImageSubresourceRange range = {};
+	range.aspectMask = aspect;
+	range.baseMipLevel = 0;
+	range.levelCount = 1;
+	range.baseArrayLayer = 0;
+	range.layerCount = 1;
+	return NVSDK_NGX_Create_ImageView_Resource_VK(view, image, range, format, static_cast<unsigned int>(width), static_cast<unsigned int>(height), readWrite);
+}
+
+} // namespace
+
+extern "C" {
+
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_abiVersion(JNIEnv *, jclass) {
+	return ABI_VERSION;
+}
+
+// The instance extensions DLSS needs, asked before the Vulkan instance exists (guide 2.3.1). Null on failure, with
+// NGX's result in result[0].
+JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_instanceExtensions(JNIEnv *env, jclass, jstring project, jstring version,
+	jstring data, jstring feature, jintArray result) {
+	Identity identity(env, project, version, data, feature, NVSDK_NGX_LOGGING_LEVEL_OFF);
+	uint32_t count = 0;
+	VkExtensionProperties *properties = nullptr;
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements(&identity.discovery, &count, &properties);
+	put(env, result, 0, status);
+	if (NVSDK_NGX_FAILED(status))
+		return nullptr;
+	return names(env, count, properties);
+}
+
+// The device extensions DLSS needs on this card, asked between making the instance and making the device (guide 2.3.1).
+JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_deviceExtensions(JNIEnv *env, jclass, jlong instance, jlong physical,
+	jstring project, jstring version, jstring data, jstring feature, jintArray result) {
+	Identity identity(env, project, version, data, feature, NVSDK_NGX_LOGGING_LEVEL_OFF);
+	uint32_t count = 0;
+	VkExtensionProperties *properties = nullptr;
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements(reinterpret_cast<VkInstance>(instance),
+		reinterpret_cast<VkPhysicalDevice>(physical), &identity.discovery, &count, &properties);
+	put(env, result, 0, status);
+	if (NVSDK_NGX_FAILED(status))
+		return nullptr;
+	return names(env, count, properties);
+}
+
+// What the system says about DLSS before NGX is started: result[0] NGX's result, result[1] the reasons it is not
+// supported as a bit field (0 when it is), result[2] the oldest hardware architecture it runs on (guide 2.3).
+JNIEXPORT void JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_featureRequirements(JNIEnv *env, jclass, jlong instance, jlong physical,
+	jstring project, jstring version, jstring data, jstring feature, jintArray result) {
+	Identity identity(env, project, version, data, feature, NVSDK_NGX_LOGGING_LEVEL_OFF);
+	NVSDK_NGX_FeatureRequirement requirement = {};
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetFeatureRequirements(reinterpret_cast<VkInstance>(instance), reinterpret_cast<VkPhysicalDevice>(physical),
+		&identity.discovery, &requirement);
+	put(env, result, 0, status);
+	put(env, result, 1, static_cast<jint>(requirement.FeatureSupported));
+	put(env, result, 2, static_cast<jint>(requirement.MinHWArchitecture));
+}
+
+// Starts NGX on a Vulkan device, identified by the mod's project id with the custom engine type (guide 5.2, 5.2.1),
+// and allocates the two parameter maps. Returns the context, or 0 with NGX's result in result[0].
+JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_init(JNIEnv *env, jclass, jlong instance, jlong physical, jlong device,
+	jlong getInstanceProcAddr, jlong getDeviceProcAddr, jstring project, jstring version, jstring data, jstring feature, jint loggingLevel, jintArray result) {
+	Identity identity(env, project, version, data, feature, loggingLevel);
+	VkDevice vkDevice = reinterpret_cast<VkDevice>(device);
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_Init_with_ProjectID(identity.projectId.c_str(), NVSDK_NGX_ENGINE_TYPE_CUSTOM, identity.engineVersion.c_str(),
+		identity.dataPath.c_str(), reinterpret_cast<VkInstance>(instance), reinterpret_cast<VkPhysicalDevice>(physical), vkDevice,
+		reinterpret_cast<PFN_vkGetInstanceProcAddr>(getInstanceProcAddr), reinterpret_cast<PFN_vkGetDeviceProcAddr>(getDeviceProcAddr), &identity.common,
+		NVSDK_NGX_Version_API);
+	put(env, result, 0, status);
+	if (NVSDK_NGX_FAILED(status))
+		return 0;
+	Context *context = new Context{vkDevice, nullptr, nullptr};
+	status = NVSDK_NGX_VULKAN_GetCapabilityParameters(&context->capabilities);
+	if (NVSDK_NGX_SUCCEED(status))
+		status = NVSDK_NGX_VULKAN_AllocateParameters(&context->parameters);
+	if (NVSDK_NGX_FAILED(status)) {
+		put(env, result, 0, status);
+		if (context->capabilities != nullptr)
+			NVSDK_NGX_VULKAN_DestroyParameters(context->capabilities);
+		NVSDK_NGX_VULKAN_Shutdown1(vkDevice);
+		delete context;
+		return 0;
+	}
+	return reinterpret_cast<jlong>(context);
+}
+
+// Whether DLSS can run, as NGX reports it once started (guide 5.2.6): out[0] available, out[1] needs a newer driver,
+// out[2] and out[3] the oldest driver it runs on, out[4] the feature's initialisation result (0 when NVIDIA has denied
+// it to this application). Each value NGX would not give is -1.
+JNIEXPORT void JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_capabilities(JNIEnv *env, jclass, jlong handle, jintArray out) {
+	Context *context = reinterpret_cast<Context *>(handle);
+	int available = -1, needsDriver = -1, initResult = -1;
+	unsigned int major = 0, minor = 0;
+	if (NVSDK_NGX_FAILED(context->capabilities->Get(NVSDK_NGX_Parameter_SuperSampling_Available, &available)))
+		available = -1;
+	if (NVSDK_NGX_FAILED(context->capabilities->Get(NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needsDriver)))
+		needsDriver = -1;
+	bool haveMajor = NVSDK_NGX_SUCCEED(context->capabilities->Get(NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMajor, &major));
+	bool haveMinor = NVSDK_NGX_SUCCEED(context->capabilities->Get(NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMinor, &minor));
+	if (NVSDK_NGX_FAILED(context->capabilities->Get(NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult, &initResult)))
+		initResult = -1;
+	put(env, out, 0, available);
+	put(env, out, 1, needsDriver);
+	put(env, out, 2, haveMajor ? static_cast<jint>(major) : -1);
+	put(env, out, 3, haveMinor ? static_cast<jint>(minor) : -1);
+	put(env, out, 4, initResult);
+}
+
+// The render size DLSS wants for an output size and quality mode, with the range it accepts (guide 3.2.2, 5.2.8):
+// out = optimal width, height, largest width, height, smallest width, height. A width of 0 means the mode is not
+// offered for this output size.
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_optimalSettings(JNIEnv *env, jclass, jlong handle, jint outWidth, jint outHeight,
+	jint quality, jintArray out) {
+	Context *context = reinterpret_cast<Context *>(handle);
+	unsigned int width = 0, height = 0, maxWidth = 0, maxHeight = 0, minWidth = 0, minHeight = 0;
+	float sharpness = 0.0f;
+	NVSDK_NGX_Result status = NGX_DLSS_GET_OPTIMAL_SETTINGS(context->capabilities, static_cast<unsigned int>(outWidth), static_cast<unsigned int>(outHeight),
+		static_cast<NVSDK_NGX_PerfQuality_Value>(quality), &width, &height, &maxWidth, &maxHeight, &minWidth, &minHeight, &sharpness);
+	jint values[6] = {static_cast<jint>(width), static_cast<jint>(height), static_cast<jint>(maxWidth), static_cast<jint>(maxHeight),
+		static_cast<jint>(minWidth), static_cast<jint>(minHeight)};
+	env->SetIntArrayRegion(out, 0, 6, values);
+	return status;
+}
+
+// Creates the DLSS feature, recording what it needs into a command buffer the caller submits (guide 5.3). Returns its
+// handle, or 0 with NGX's result in result[0].
+JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_createFeature(JNIEnv *env, jclass, jlong handle, jlong commandBuffer, jint renderWidth,
+	jint renderHeight, jint outWidth, jint outHeight, jint quality, jint flags, jintArray result) {
+	Context *context = reinterpret_cast<Context *>(handle);
+	NVSDK_NGX_DLSS_Create_Params create = {};
+	create.Feature.InWidth = static_cast<unsigned int>(renderWidth);
+	create.Feature.InHeight = static_cast<unsigned int>(renderHeight);
+	create.Feature.InTargetWidth = static_cast<unsigned int>(outWidth);
+	create.Feature.InTargetHeight = static_cast<unsigned int>(outHeight);
+	create.Feature.InPerfQualityValue = static_cast<NVSDK_NGX_PerfQuality_Value>(quality);
+	create.InFeatureCreateFlags = flags;
+	create.InEnableOutputSubrects = false;
+	NVSDK_NGX_Handle *feature = nullptr;
+	// one GPU: the creation and visibility masks are both node 0 (guide 7)
+	NVSDK_NGX_Result status = NGX_VULKAN_CREATE_DLSS_EXT1(context->device, reinterpret_cast<VkCommandBuffer>(commandBuffer), 1, 1, &feature,
+		context->parameters, &create);
+	put(env, result, 0, status);
+	if (NVSDK_NGX_FAILED(status))
+		return 0;
+	return reinterpret_cast<jlong>(feature);
+}
+
+// Records one DLSS evaluation into a command buffer (guide 5.4, 5.4.1).
+//
+// handles: colour image, view, depth image, view, motion image, view, output image, view, exposure image, view (the
+//          last two 0 for none)
+// ints:    colour format, width, height; depth format, width, height, aspect; motion format, width, height; output
+//          format, width, height; exposure format; render width, render height; reset
+// floats:  jitter x, jitter y (in render pixels), motion-vector scale x, y
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_evaluate(JNIEnv *env, jclass, jlong handle, jlong feature, jlong commandBuffer,
+	jlongArray handles, jintArray ints, jfloatArray floats) {
+	Context *context = reinterpret_cast<Context *>(handle);
+	jlong h[10];
+	jint i[17];
+	jfloat f[4];
+	env->GetLongArrayRegion(handles, 0, 10, h);
+	env->GetIntArrayRegion(ints, 0, 17, i);
+	env->GetFloatArrayRegion(floats, 0, 4, f);
+
+	// inputs are read, the output is written as a storage image (guide 3.4)
+	NVSDK_NGX_Resource_VK colour = imageResource(reinterpret_cast<VkImage>(h[0]), reinterpret_cast<VkImageView>(h[1]), static_cast<VkFormat>(i[0]), i[1], i[2],
+		VK_IMAGE_ASPECT_COLOR_BIT, false);
+	NVSDK_NGX_Resource_VK depth = imageResource(reinterpret_cast<VkImage>(h[2]), reinterpret_cast<VkImageView>(h[3]), static_cast<VkFormat>(i[3]), i[4], i[5],
+		static_cast<VkImageAspectFlags>(i[6]), false);
+	NVSDK_NGX_Resource_VK motion = imageResource(reinterpret_cast<VkImage>(h[4]), reinterpret_cast<VkImageView>(h[5]), static_cast<VkFormat>(i[7]), i[8], i[9],
+		VK_IMAGE_ASPECT_COLOR_BIT, false);
+	NVSDK_NGX_Resource_VK output = imageResource(reinterpret_cast<VkImage>(h[6]), reinterpret_cast<VkImageView>(h[7]), static_cast<VkFormat>(i[10]), i[11], i[12],
+		VK_IMAGE_ASPECT_COLOR_BIT, true);
+	NVSDK_NGX_Resource_VK exposure = imageResource(reinterpret_cast<VkImage>(h[8]), reinterpret_cast<VkImageView>(h[9]), static_cast<VkFormat>(i[13]), 1, 1,
+		VK_IMAGE_ASPECT_COLOR_BIT, false);
+
+	NVSDK_NGX_VK_DLSS_Eval_Params eval = {};
+	eval.Feature.pInColor = &colour;
+	eval.Feature.pInOutput = &output;
+	eval.pInDepth = &depth;
+	eval.pInMotionVectors = &motion;
+	eval.pInExposureTexture = h[8] != 0 ? &exposure : nullptr;
+	// jitter in render pixels, in the same directions as motion vectors (guide 3.7.3)
+	eval.InJitterOffsetX = f[0];
+	eval.InJitterOffsetY = f[1];
+	eval.InMVScaleX = f[2];
+	eval.InMVScaleY = f[3];
+	eval.InRenderSubrectDimensions.Width = static_cast<unsigned int>(i[14]);
+	eval.InRenderSubrectDimensions.Height = static_cast<unsigned int>(i[15]);
+	eval.InReset = i[16];
+	return NGX_VULKAN_EVALUATE_DLSS_EXT(reinterpret_cast<VkCommandBuffer>(commandBuffer), reinterpret_cast<NVSDK_NGX_Handle *>(feature), context->parameters,
+		&eval);
+}
+
+// Releases a feature. The caller has made sure the GPU has finished every evaluation of it (guide 5.5).
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_releaseFeature(JNIEnv *, jclass, jlong, jlong feature) {
+	return NVSDK_NGX_VULKAN_ReleaseFeature(reinterpret_cast<NVSDK_NGX_Handle *>(feature));
+}
+
+// What DLSS holds in video memory over all its features, and whether the library is NVIDIA's development build
+// (guide 3.14): out = bytes, optimisation level, development branch. Returns NGX's result.
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_stats(JNIEnv *env, jclass, jlong handle, jlongArray out) {
+	Context *context = reinterpret_cast<Context *>(handle);
+	unsigned long long bytes = 0;
+	unsigned int optLevel = 0, devBranch = 0;
+	NVSDK_NGX_Result status = NGX_DLSS_GET_STATS_2(context->capabilities, &bytes, &optLevel, &devBranch);
+	jlong values[3] = {static_cast<jlong>(bytes), static_cast<jlong>(optLevel), static_cast<jlong>(devBranch)};
+	env->SetLongArrayRegion(out, 0, 3, values);
+	return status;
+}
+
+// Lets go of the parameter maps and shuts NGX down on this device, once every feature is released (guide 5.6, 5.7).
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_shutdown(JNIEnv *, jclass, jlong handle) {
+	Context *context = reinterpret_cast<Context *>(handle);
+	NVSDK_NGX_VULKAN_DestroyParameters(context->parameters);
+	NVSDK_NGX_VULKAN_DestroyParameters(context->capabilities);
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_Shutdown1(context->device);
+	delete context;
+	return status;
+}
+
+// NGX's own words for a result, for the log (the guide calls it a debugging aid, not for official use: guide 5.2).
+JNIEXPORT jstring JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_resultText(JNIEnv *env, jclass, jint result) {
+	const wchar_t *text = GetNGXResultAsString(static_cast<NVSDK_NGX_Result>(result));
+	if (text == nullptr)
+		return nullptr;
+	return env->NewString(reinterpret_cast<const jchar *>(text), static_cast<jsize>(wcslen(text)));
+}
+
+// The file version written into a Windows library's version resource, as "a.b.c.d", or null when it has none: how
+// the version of nvngx_dlss.dll is told, NGX having no query for it.
+JNIEXPORT jstring JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_fileVersion(JNIEnv *env, jclass, jstring path) {
+	std::wstring file = wide(env, path);
+	DWORD ignored = 0;
+	DWORD size = GetFileVersionInfoSizeW(file.c_str(), &ignored);
+	if (size == 0)
+		return nullptr;
+	std::vector<unsigned char> data(size);
+	if (!GetFileVersionInfoW(file.c_str(), 0, size, data.data()))
+		return nullptr;
+	VS_FIXEDFILEINFO *info = nullptr;
+	UINT length = 0;
+	if (!VerQueryValueW(data.data(), L"\\", reinterpret_cast<void **>(&info), &length) || info == nullptr)
+		return nullptr;
+	wchar_t text[64];
+	swprintf(text, 64, L"%u.%u.%u.%u", HIWORD(info->dwFileVersionMS), LOWORD(info->dwFileVersionMS), HIWORD(info->dwFileVersionLS),
+		LOWORD(info->dwFileVersionLS));
+	return env->NewString(reinterpret_cast<const jchar *>(text), static_cast<jsize>(wcslen(text)));
+}
+
+} // extern "C"
