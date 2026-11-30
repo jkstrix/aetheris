@@ -132,8 +132,14 @@ final class GbufferEngine extends EngineImpl {
 		if (capture != null)
 			storage.addAll(capture.buffer());
 		if (parts != null) {
-			// this frame's entries to the GPU, and those in view tested against the terrain's depth pyramid
-			parts.send(viewProjection, manager.lists());
+			try {
+				// this frame's entries to the GPU, and those in view tested against the terrain's depth pyramid
+				parts.send(viewProjection, manager.lists());
+			} catch (RuntimeException e) {
+				// (without this frame's entries the listed draws cannot be drawn: Flywheel draws everything its own way)
+				failedInGbuffer(e);
+				return;
+			}
 			storage.addAll(parts.entries(ENTRIES_BINDING));
 		}
 		List<TextureBinding> maps = List.of(new TextureBinding(GbufferPrograms.NORMAL_UNIT, frame.normalAtlas(), frame.atlasSampler()),

@@ -46,8 +46,13 @@ public final class FlywheelGuest implements GbufferGuest {
 		SunTracer tracer = frame.tracer();
 		boolean parts = tracer != null && AetherisConfig.FLYWHEEL_SHADOWS.get();
 		if (parts) {
-			if (capture != null && captureDevice != frame.device())
+			if (capture != null && captureDevice != frame.device()) {
+				// (another renderer: what this tracer was given came from the capture let go of here)
+				if (partsGiven == tracer)
+					tracer.setParts(null, 0, 0, 0, 0);
+				partsGiven = null;
 				closeCapture();
+			}
 			// what came back of an earlier frame's shapes goes to the tracer (a tracer made since has none yet)
 			if (capture != null && (capture.poll(tracer) || partsGiven != tracer))
 				partsGiven = tracer;
@@ -87,7 +92,7 @@ public final class FlywheelGuest implements GbufferGuest {
 
 	/** What the tracer is given of Flywheel's drawing, in words, for the report. */
 	String describeParts() {
-		return capture == null ? "no parts written down for the tracer (Flywheel Shadows off, or no tracer)" : "parts for the tracer: " + capture.describe();
+		return capture == null ? "no parts written down for the tracer (Flywheel Shadows off, no tracer, or nothing of Flywheel's drawn since)" : "parts for the tracer: " + capture.describe();
 	}
 
 	private void closeCapture() {
