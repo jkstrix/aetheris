@@ -73,6 +73,8 @@ public final class AetherisClient {
 	/** Called once, as the mod is constructed. */
 	public static void install(IEventBus modBus) {
 		controller = new EngineController(new McHost(), AetherisConfig::settings);
+		// the engine's own Flywheel backend, registered with Flywheel's own as mods are constructed (only with Flywheel there)
+		FlywheelFeed.register();
 		modBus.addListener((RegisterKeyMappingsEvent event) -> {
 			event.register(TOGGLE_ENGINE);
 			event.register(TOGGLE_OVERLAY);
@@ -363,11 +365,30 @@ public final class AetherisClient {
 	/** From the mixin: the game starts drawing the world. */
 	public static void levelStart() {
 		SEGMENTS.mark(FrameSegments.WORLD_START, System.nanoTime());
+		// Sable's plot grid, read once for each world, before the game builds any chunk of it this frame
+		ClientLevel level = Minecraft.getInstance().level;
+		if (level != gridLevel) {
+			gridLevel = level;
+			MovingStructureFeed.readGrid(level);
+		}
 		if (controller != null && controller.isActive())
 			controller.levelStart();
 		// with the engine off, Veil draws all its lights as it always does
 		else
 			withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.stop());
+	}
+
+	/** The world Sable's plot grid was last read for (MovingStructureFeed.readGrid). */
+	private static ClientLevel gridLevel;
+
+	/**
+	 * From the mixin: the game marks a section to be built again, before its own record of sections hears of it (Sable
+	 * takes those of its plots there and tells no one else). Only plot sections are taken here; the rest come through
+	 * {@link #sectionChanged}.
+	 */
+	public static void sectionDirtied(int sectionX, int sectionY, int sectionZ) {
+		if (MovingStructureFeed.isPlot(sectionX, sectionZ))
+			MovingStructureFeed.plotSectionChanged(sectionX, sectionY, sectionZ);
 	}
 
 	/** From the mixin: the game has drawn the world. */
@@ -452,6 +473,10 @@ public final class AetherisClient {
 				// engine chooses among them with its own lights in the solid pass that follows.
 				withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.push(renderer, AetherisConfig.VEIL_LIGHTS.get(),
 					AetherisConfig.VEIL_LIGHT_STRENGTH.get() / 100.0));
+				// Sable's sub-levels and Create's contraptions as they are this frame, and the frame's matrices for what
+				// Flywheel draws into the G-buffer (docs/phases/13-create-and-sub-levels.md)
+				MovingStructureFeed.update(mc, renderer, partial, cameraX, cameraY, cameraZ);
+				FlywheelFeed.frame(mc, renderer, modelView, projection, partial, controller.engine().frames());
 			}
 		} catch (RuntimeException | Error e) {
 			controller.fail("preparing the terrain pass", e);
@@ -861,8 +886,19 @@ public final class AetherisClient {
 
 	private static void chunkLoaded(ChunkEvent.Load event) {
 		TerrainStreamer terrain = terrain();
-		if (terrain != null && event.getLevel().isClientSide())
-			announce(terrain, event.getChunk().getPos().x, event.getChunk().getPos().z, event.getChunk().getMinSection(), event.getChunk().getMaxSection());
+		if (terrain == null || !event.getLevel().isClientSide())
+			return;
+		ChunkPos pos = event.getChunk().getPos();
+		// (chunks come while the world is still loading, before it is first drawn: the grid is read for it here too)
+		if (event.getLevel() != gridLevel && event.getLevel() instanceof ClientLevel arrived) {
+			gridLevel = arrived;
+			MovingStructureFeed.readGrid(arrived);
+		}
+		// one of Sable's plot chunks is not terrain: it is a moving structure's (MovingStructureFeed)
+		if (MovingStructureFeed.isPlot(pos.x, pos.z))
+			MovingStructureFeed.plotChunkLoaded(pos.x, pos.z, event.getChunk().getMinSection(), event.getChunk().getMaxSection());
+		else
+			announce(terrain, pos.x, pos.z, event.getChunk().getMinSection(), event.getChunk().getMaxSection());
 	}
 
 	private static void chunkUnloaded(ChunkEvent.Unload event) {
@@ -870,6 +906,8 @@ public final class AetherisClient {
 		if (terrain == null || !event.getLevel().isClientSide())
 			return;
 		ChunkPos pos = event.getChunk().getPos();
+		if (MovingStructureFeed.isPlot(pos.x, pos.z))
+			return;
 		for (int y = event.getChunk().getMinSection(); y < event.getChunk().getMaxSection(); y++)
 			terrain.remove(SectionKey.pack(pos.x, y, pos.z));
 	}
@@ -983,6 +1021,10 @@ public final class AetherisClient {
 	/** From the mixin: a section's blocks or light changed. */
 	public static void sectionChanged(int sectionX, int sectionY, int sectionZ) {
 		com.comedymonkey.aetheris.integration.far.capture.client.ClientFarCapture.sectionChanged(sectionX, sectionY, sectionZ);
+		if (MovingStructureFeed.isPlot(sectionX, sectionZ)) {
+			MovingStructureFeed.plotSectionChanged(sectionX, sectionY, sectionZ);
+			return;
+		}
 		TerrainStreamer terrain = terrain();
 		if (terrain != null)
 			terrain.markDirtyIfKnown(SectionKey.pack(sectionX, sectionY, sectionZ));
@@ -997,6 +1039,8 @@ public final class AetherisClient {
 		TerrainStreamer terrain = terrain();
 		Minecraft mc = Minecraft.getInstance();
 		ClientLevel level = mc.level;
+		// (before the game builds its chunks again: which of them are Sable's plots is known by then)
+		MovingStructureFeed.allChanged(level);
 		if (terrain == null || level == null)
 			return;
 		terrain.markAllDirty();
@@ -1014,9 +1058,16 @@ public final class AetherisClient {
 		TerrainStreamer terrain = terrain();
 		if (terrain != null)
 			terrain.clear();
+		// moving structures belong to the world left (a contraption's number is its entity's, which a new world gives out again)
+		MovingStructureFeed.levelChanged(null);
+		Engine engine = controller == null ? null : controller.engine();
+		if (engine != null)
+			engine.terrainRenderer().structures().clear();
 	}
 
 	private static void keys(ClientTickEvent.Post event) {
+		// (a switched setting for moving structures or Flywheel rebuilds the game's chunks: MovingStructureFeed)
+		MovingStructureFeed.tick(Minecraft.getInstance());
 		// (and what comes off Nether portals, while the engine draws: the look's part of them that is not a shader)
 		TerrainStreamer lit = terrain();
 		if (lit != null && controller.drawsTerrain()) {

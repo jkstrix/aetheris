@@ -586,9 +586,19 @@ public final class Gl46Device implements GfxDevice {
 			GL20.glUseProgram(program);
 		}
 
+		/**
+		 * The state saved in this one's place when foreign code drew in the middle of its scope (drawForeign), which the
+		 * scope ends with instead; null while there is none.
+		 */
+		private SavedState replacedBy;
+
 		/** Ends the scope this state was saved for. */
 		@Override
 		public void close() {
+			if (replacedBy != null) {
+				replacedBy.close();
+				return;
+			}
 			if (scope == this) {
 				scope = null;
 				long began = MEASURE_SCOPES ? System.nanoTime() : 0;
@@ -612,6 +622,63 @@ public final class Gl46Device implements GfxDevice {
 	@Override
 	public void readOwnPixels() {
 		GL45.glTextureBarrier();
+	}
+
+	@Override
+	public void drawForeign(GpuFramebuffer target, List<TextureBinding> textures, List<BufferBinding> storage, Runnable draw) {
+		SavedState open = scope;
+		SavedState around = null;
+		if (open != null) {
+			// The foreign code keeps its own record of the game's state (through the game's GlStateManager) and binds and
+			// enables by it: the state is made what that record says first, which is what it was when the scope began.
+			scope = null;
+			open.restore();
+		} else {
+			int[] units = new int[textures.size()];
+			for (int i = 0; i < units.length; i++)
+				units[i] = textures.get(i).unit();
+			around = new SavedState(units, true);
+			// (a SavedState sets what the engine's own draws assume; foreign code expects the game's state, so it goes back)
+			around.restore();
+		}
+		Gl46Framebuffer framebuffer = (Gl46Framebuffer) target;
+		GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer.id());
+		GL11.glViewport(framebuffer.regionX, framebuffer.regionY, framebuffer.regionWidth, framebuffer.regionHeight);
+		for (TextureBinding binding : textures) {
+			GL45.glBindTextureUnit(binding.unit(), id(binding.texture()));
+			GL33.glBindSampler(binding.unit(), ((Gl46Sampler) binding.sampler()).id);
+		}
+		for (BufferBinding binding : storage)
+			GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding.index(), id(binding.buffer()));
+		try {
+			draw.run();
+		} finally {
+			// what the foreign shaders wrote to the storage buffers is seen by copies and shaders that come after
+			if (!storage.isEmpty())
+				GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+			for (BufferBinding binding : storage)
+				GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding.index(), 0);
+			// (the unit the foreign code left active is what the game's record says, and is put back after the unbinding)
+			int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+			for (TextureBinding binding : textures) {
+				// (not glBindTextureUnit with no texture, which empties every kind of texture the unit holds)
+				GL13.glActiveTexture(GL13.GL_TEXTURE0 + binding.unit());
+				GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+				GL33.glBindSampler(binding.unit(), 0);
+			}
+			GL13.glActiveTexture(active);
+			if (open != null) {
+				GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, open.drawFramebuffer);
+				GL11.glViewport(open.viewport[0], open.viewport[1], open.viewport[2], open.viewport[3]);
+				// The state as the foreign code left it is what its record (and the game's) now says; the scope goes on from
+				// here, and puts this back when it ends.
+				SavedState fresh = new SavedState(open.units, true);
+				open.replacedBy = fresh;
+				scope = fresh;
+			} else {
+				around.restore();
+			}
+		}
 	}
 
 	@Override

@@ -27,7 +27,9 @@ Planned mixins, with the verified target for each. "Phase" is when it is introdu
 | `ShaderInstance` | construction | `@ModifyVariable` on source | Lane B: extra outputs on vanilla core shaders | 2 |
 | `LightTexture` | — | read only, no mixin | Lightmap is sampled as a texture | 3 |
 | `FogRenderer` | — | no mixin; `ViewportEvent.RenderFog` | Take fog away from vanilla | 7 |
-| Sable `SubLevelRenderer` | `getDispatcher()` | `@Inject(RETURN)` wrapping the result | Sub-levels as renderable worlds | 10 |
+| Sable `SubLevelRenderer` | `getDispatcher()` | `@Inject(RETURN)` wrapping the result | Sub-levels as renderable worlds. **Not built**: plot sections are kept hollow instead (docs/phases/13-create-and-sub-levels.md, decision 4) | 10 |
+| `LevelRenderer` | `setSectionDirty(int, int, int, boolean)` | `@Inject(HEAD)` | Dirty notifications for Sable's plot sections, which Sable takes out of `ViewArea.setDirty` | 10 |
+| `SectionCompiler` | `compile(...)` | the three `@WrapWithCondition`s above, with the section's position (`@Local`) | Plot sections hollow only while the engine draws sub-levels | 10 |
 | Distant Horizons internals | see [06](06-distant-horizons.md) §6 | `@Inject(HEAD, cancellable)` | Shadow pass flag, ungated post passes | 8 |
 
 There is no mixin into Flywheel, Create, Veil or Flight Goggles Compat.

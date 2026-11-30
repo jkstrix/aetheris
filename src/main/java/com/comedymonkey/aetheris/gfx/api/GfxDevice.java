@@ -98,6 +98,22 @@ public interface GfxDevice extends ComputeDevice {
 	 */
 	long nativeHandle(GpuFramebuffer target);
 
+	/**
+	 * Lets code outside the engine draw with the graphics API itself into one of the engine's framebuffers (Flywheel,
+	 * drawing its instances into the G-buffer through the engine's Flywheel backend). For the length of {@code draw} the
+	 * target is bound, with its region as the viewport, these textures and storage buffers are bound at their units and
+	 * indices, and every other piece of state is as the game believes it to be: inside a state scope
+	 * ({@link #preserveState}), the state the scope began with is put back first, since the foreign code keeps its own
+	 * record of the game's state and draws by it. Afterwards the textures and buffers are unbound, the frame's own target
+	 * is bound again, and a scope that was open goes on as if just opened, putting back at its end the state as the
+	 * foreign code left it.
+	 * <p>
+	 * A device with nothing to bind (a test's) only runs it.
+	 */
+	default void drawForeign(GpuFramebuffer target, List<TextureBinding> textures, List<BufferBinding> storage, Runnable draw) {
+		draw.run();
+	}
+
 	/** Fills a framebuffer's depth texture with a value: all of it, or the part set by {@link #setRegion}. */
 	void clearDepth(GpuFramebuffer target, float depth);
 

@@ -40,6 +40,16 @@ public abstract class LevelRendererMixin {
 		AetherisClient.terrainLayer(layer, cameraX, cameraY, cameraZ, modelView, projection);
 	}
 
+	/**
+	 * A section is to be built again, said here before the game's record of sections hears of it: Sable takes those of
+	 * its plots out of that record's method and tells no one else, and the engine draws them (docs/phases/
+	 * 13-create-and-sub-levels.md). Additive; nothing is changed.
+	 */
+	@Inject(method = "setSectionDirty(IIIZ)V", at = @At("HEAD"))
+	private void aetheris$sectionDirty(int sectionX, int sectionY, int sectionZ, boolean reRenderOnMainThread, CallbackInfo ci) {
+		AetherisClient.sectionDirtied(sectionX, sectionY, sectionZ);
+	}
+
 	/** The game is rebuilding all its chunks: the engine's meshes are rebuilt too. */
 	@Inject(method = "allChanged", at = @At("TAIL"))
 	private void aetheris$allChanged(CallbackInfo ci) {

@@ -1,0 +1,364 @@
+package com.comedymonkey.aetheris.compat.flywheel;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+
+import com.comedymonkey.aetheris.terrain.ShapeCapture;
+import com.mojang.datafixers.util.Pair;
+
+import dev.engine_room.flywheel.api.backend.Engine;
+import dev.engine_room.flywheel.api.instance.Instance;
+import dev.engine_room.flywheel.api.material.DepthTest;
+import dev.engine_room.flywheel.api.material.Material;
+import dev.engine_room.flywheel.api.material.Transparency;
+import dev.engine_room.flywheel.api.material.WriteMask;
+import dev.engine_room.flywheel.api.model.Model;
+import dev.engine_room.flywheel.backend.Samplers;
+import dev.engine_room.flywheel.backend.compile.ContextShader;
+import dev.engine_room.flywheel.backend.compile.InstancingPrograms;
+import dev.engine_room.flywheel.backend.compile.PipelineCompiler;
+import dev.engine_room.flywheel.backend.engine.AbstractInstancer;
+import dev.engine_room.flywheel.backend.engine.CommonCrumbling;
+import dev.engine_room.flywheel.backend.engine.DrawManager;
+import dev.engine_room.flywheel.backend.engine.GroupKey;
+import dev.engine_room.flywheel.backend.engine.InstanceHandleImpl;
+import dev.engine_room.flywheel.backend.engine.InstancerKey;
+import dev.engine_room.flywheel.backend.engine.LightStorage;
+import dev.engine_room.flywheel.backend.engine.MaterialRenderState;
+import dev.engine_room.flywheel.backend.engine.MeshPool;
+import dev.engine_room.flywheel.backend.engine.TextureBinder;
+import dev.engine_room.flywheel.backend.engine.embed.Environment;
+import dev.engine_room.flywheel.backend.engine.embed.EnvironmentStorage;
+import dev.engine_room.flywheel.backend.engine.indirect.OitFramebuffer;
+import dev.engine_room.flywheel.backend.engine.instancing.InstancedDraw;
+import dev.engine_room.flywheel.backend.engine.instancing.InstancedDrawManager;
+import dev.engine_room.flywheel.backend.engine.instancing.InstancedInstancer;
+import dev.engine_room.flywheel.backend.engine.instancing.InstancedLight;
+import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
+import dev.engine_room.flywheel.backend.gl.TextureBuffer;
+import dev.engine_room.flywheel.backend.gl.array.GlVertexArray;
+import dev.engine_room.flywheel.backend.gl.shader.GlProgram;
+import dev.engine_room.flywheel.lib.material.SimpleMaterial;
+import dev.engine_room.flywheel.lib.model.QuadIndexSequence;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.client.resources.model.ModelBakery;
+import net.minecraft.resources.ResourceLocation;
+
+/**
+ * Flywheel's instancing draw manager (InstancedDrawManager, Flywheel 1.0.6) with its draws in two parts. Those whose
+ * material is opaque and is drawn and depth-tested as solid things are (most of what Flywheel draws: Create's machines and
+ * contraptions) are drawn into the engine's G-buffer, before the frame is lit, with the engine's own programs
+ * (GbufferPrograms) and the engine's material maps; the rest (blended, glowing, see-through) are drawn where and as
+ * Flywheel draws them, into the frame with Flywheel's own programs, and are relit with whatever else other mods draw.
+ * Its instancers, mesh pool, light and instance buffers are Flywheel's own classes, used as Flywheel's manager uses them.
+ * <p>
+ * In a frame with no G-buffer pass (the engine not drawing this view, or this frame) every draw goes the second way, so
+ * nothing Flywheel draws is ever left out.
+ */
+final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
+	private static final Comparator<InstancedDraw> DRAW_COMPARATOR = Comparator.comparingInt(InstancedDraw::bias)
+		.thenComparingInt(InstancedDraw::indexOfMeshInModel)
+		.thenComparing(InstancedDraw::material, MaterialRenderState.COMPARATOR);
+	private static final ResourceLocation BLOCK_ATLAS = InventoryMenu.BLOCK_ATLAS;
+
+	private final List<InstancedDraw> allDraws = new ArrayList<>();
+	private boolean needSort;
+	/** Drawn into the G-buffer; drawn into the frame as Flywheel draws them; and drawn by order-independent blending. */
+	private final List<InstancedDraw> gbufferDraws = new ArrayList<>(), forwardDraws = new ArrayList<>(), oitDraws = new ArrayList<>();
+	private final InstancingPrograms programs;
+	private final MeshPool meshPool;
+	private final GlVertexArray vao;
+	private final TextureBuffer instanceTexture;
+	private final InstancedLight light;
+	private final OitFramebuffer oitFramebuffer;
+	/** Whether this frame's draws have been made ready (instancers' buffers written, meshes and light sent). */
+	private boolean prepared;
+
+	GbufferDrawManager(InstancingPrograms programs) {
+		programs.acquire();
+		this.programs = programs;
+		this.meshPool = new MeshPool();
+		this.vao = GlVertexArray.create();
+		this.instanceTexture = new TextureBuffer();
+		this.light = new InstancedLight();
+		this.meshPool.bind(this.vao);
+		this.oitFramebuffer = new OitFramebuffer(programs.oitPrograms());
+	}
+
+	/** Whether a material is one the G-buffer can hold: opaque, writing colour and depth, tested as solid things are. */
+	static boolean intoGbuffer(Material material) {
+		return material.transparency() == Transparency.OPAQUE && material.writeMask() == WriteMask.COLOR_DEPTH
+			&& (material.depthTest() == DepthTest.LEQUAL || material.depthTest() == DepthTest.LESS);
+	}
+
+	@Override
+	public void render(LightStorage lightStorage, EnvironmentStorage environmentStorage) {
+		// (Flywheel's engine calls this; the engine's own does not: see prepare, drawGbuffer and drawForward)
+		prepare(lightStorage);
+		drawForward(true);
+	}
+
+	/**
+	 * This frame's draws made ready, once a frame, as Flywheel's manager makes them ready before it draws: new
+	 * instancers set up, empty ones let go of, changed instances written to their buffers, the draws put in order, the
+	 * meshes and the light sent.
+	 */
+	void prepare(LightStorage lightStorage) {
+		super.render(lightStorage, null);
+		this.instancers.values().removeIf(instancer -> {
+			if (instancer.instanceCount() == 0) {
+				instancer.delete();
+				return true;
+			}
+			instancer.updateBuffer();
+			return false;
+		});
+		this.needSort |= this.allDraws.removeIf(InstancedDraw::deleted);
+		this.infos.keySet().removeIf(InstancedDraw::deleted);
+		if (this.needSort) {
+			this.allDraws.sort(DRAW_COMPARATOR);
+			this.gbufferDraws.clear();
+			this.forwardDraws.clear();
+			this.oitDraws.clear();
+			for (InstancedDraw draw : this.allDraws) {
+				if (draw.material().transparency() == Transparency.ORDER_INDEPENDENT)
+					this.oitDraws.add(draw);
+				else if (intoGbuffer(draw.material()))
+					this.gbufferDraws.add(draw);
+				else
+					this.forwardDraws.add(draw);
+			}
+			this.needSort = false;
+		}
+		this.meshPool.flush();
+		this.light.flush(lightStorage);
+		prepared = true;
+	}
+
+	/** Whether there is anything at all to draw into the G-buffer. */
+	boolean anyForGbuffer() {
+		return !gbufferDraws.isEmpty();
+	}
+
+	/**
+	 * The G-buffer's draws, with the engine's programs, into whatever framebuffer is bound (the engine binds its G-buffer
+	 * around this: GfxDevice.drawForeign). Flywheel's uniforms must be up to date for this frame.
+	 *
+	 * @param capture where to write the places the vertices end up, or null not to
+	 */
+	void drawGbuffer(float sunX, float sunY, float sunZ, boolean engineLit, ShapeCapture capture) {
+		if (gbufferDraws.isEmpty())
+			return;
+		Uniforms.bindAll();
+		this.vao.bindForDraw();
+		TextureBinder.bindLightAndOverlay();
+		this.light.bind();
+		for (InstancedDraw drawCall : gbufferDraws) {
+			Material material = drawCall.material();
+			GroupKey<?> groupKey = drawCall.groupKey;
+			Environment environment = groupKey.environment();
+			GlProgram program = GbufferPrograms.get(groupKey.instanceType(), environment.contextShader(), material);
+			if (program == null)
+				continue;
+			program.bind();
+			environment.setupDraw(program);
+			InstancedDrawManager.uploadMaterialUniform(program, material);
+			program.setUInt("_flw_baseVertex", drawCall.mesh().baseVertex());
+			program.setVec4("_aetheris_sun", sunX, sunY, sunZ, engineLit ? 1 : 0);
+			program.setUInt("_aetheris_blockAtlas", BLOCK_ATLAS.equals(material.texture()) ? 1 : 0);
+			DrawInfo info = infos.get(drawCall);
+			int vertices = drawCall.mesh().vertexCount();
+			int instances = drawCall.mesh().isInvalid() || info == null ? 0 : info.instancer().instanceCount();
+			int base = capture == null || info == null ? -1 : capture.reserve(vertices, instances, info.triangles());
+			program.setUInt("_aetheris_captureBase", Math.max(base, 0));
+			program.setUInt("_aetheris_captureVertices", base < 0 ? 0 : vertices);
+			program.setUInt("_aetheris_captureLimit", capture == null ? 0 : capture.limit());
+			MaterialRenderState.setup(material);
+			Samplers.INSTANCE_BUFFER.makeActive();
+			drawCall.render(this.instanceTexture);
+		}
+		MaterialRenderState.reset();
+		TextureBinder.resetLightAndOverlay();
+	}
+
+	/**
+	 * What is kept of each draw beside what Flywheel's InstancedDraw keeps to itself: its instancer, and its mesh's
+	 * triangles as indices of the mesh's vertices (null for a mesh of quads, four vertices each in order, which is
+	 * Flywheel's QuadIndexSequence and nearly every mesh there is).
+	 */
+	private record DrawInfo(InstancedInstancer<?> instancer, int[] triangles) {}
+
+	private final java.util.IdentityHashMap<InstancedDraw, DrawInfo> infos = new java.util.IdentityHashMap<>();
+
+	/** A mesh's triangles as its index sequence fills them in, or null for a mesh of quads. */
+	private static int[] triangles(dev.engine_room.flywheel.api.model.Mesh mesh) {
+		if (mesh.indexSequence() == QuadIndexSequence.INSTANCE || mesh.indexCount() <= 0)
+			return null;
+		long at = org.lwjgl.system.MemoryUtil.nmemAlloc(mesh.indexCount() * 4L);
+		try {
+			mesh.indexSequence().fill(at, mesh.indexCount());
+			int[] indices = new int[mesh.indexCount()];
+			for (int i = 0; i < indices.length; i++)
+				indices[i] = org.lwjgl.system.MemoryUtil.memGetInt(at + i * 4L);
+			return indices;
+		} finally {
+			org.lwjgl.system.MemoryUtil.nmemFree(at);
+		}
+	}
+
+	/**
+	 * The draws that go into the frame, with Flywheel's own programs, as its manager draws them: the blended and other
+	 * not-solid ones, the order-independent ones, and, when the G-buffer was not drawn into this frame, the solid ones too.
+	 */
+	void drawForward(boolean withSolid) {
+		if (!prepared)
+			return;
+		prepared = false;
+		boolean any = !forwardDraws.isEmpty() || !oitDraws.isEmpty() || withSolid && !gbufferDraws.isEmpty();
+		if (!any)
+			return;
+		Uniforms.bindAll();
+		this.vao.bindForDraw();
+		TextureBinder.bindLightAndOverlay();
+		this.light.bind();
+		if (withSolid)
+			submit(gbufferDraws);
+		submit(forwardDraws);
+		if (!this.oitDraws.isEmpty()) {
+			this.oitFramebuffer.prepare();
+			this.oitFramebuffer.depthRange();
+			submitOit(PipelineCompiler.OitMode.DEPTH_RANGE);
+			this.oitFramebuffer.renderTransmittance();
+			submitOit(PipelineCompiler.OitMode.GENERATE_COEFFICIENTS);
+			this.oitFramebuffer.renderDepthFromTransmittance();
+			this.vao.bindForDraw();
+			this.oitFramebuffer.accumulate();
+			submitOit(PipelineCompiler.OitMode.EVALUATE);
+			this.oitFramebuffer.composite();
+		}
+		MaterialRenderState.reset();
+		TextureBinder.resetLightAndOverlay();
+	}
+
+	private void submit(List<InstancedDraw> draws) {
+		for (InstancedDraw drawCall : draws) {
+			Material material = drawCall.material();
+			GroupKey<?> groupKey = drawCall.groupKey;
+			Environment environment = groupKey.environment();
+			GlProgram program = this.programs.get(groupKey.instanceType(), environment.contextShader(), material, PipelineCompiler.OitMode.OFF);
+			program.bind();
+			environment.setupDraw(program);
+			InstancedDrawManager.uploadMaterialUniform(program, material);
+			program.setUInt("_flw_baseVertex", drawCall.mesh().baseVertex());
+			MaterialRenderState.setup(material);
+			Samplers.INSTANCE_BUFFER.makeActive();
+			drawCall.render(this.instanceTexture);
+		}
+	}
+
+	private void submitOit(PipelineCompiler.OitMode mode) {
+		for (InstancedDraw drawCall : this.oitDraws) {
+			Material material = drawCall.material();
+			GroupKey<?> groupKey = drawCall.groupKey;
+			Environment environment = groupKey.environment();
+			GlProgram program = this.programs.get(groupKey.instanceType(), environment.contextShader(), material, mode);
+			program.bind();
+			environment.setupDraw(program);
+			InstancedDrawManager.uploadMaterialUniform(program, material);
+			program.setUInt("_flw_baseVertex", drawCall.mesh().baseVertex());
+			MaterialRenderState.setupOit(material);
+			Samplers.INSTANCE_BUFFER.makeActive();
+			drawCall.render(this.instanceTexture);
+		}
+	}
+
+	@Override
+	public void delete() {
+		this.instancers.values().forEach(InstancedInstancer::delete);
+		this.allDraws.forEach(InstancedDraw::delete);
+		this.allDraws.clear();
+		this.infos.clear();
+		this.gbufferDraws.clear();
+		this.forwardDraws.clear();
+		this.oitDraws.clear();
+		this.meshPool.delete();
+		this.instanceTexture.delete();
+		this.programs.release();
+		this.vao.delete();
+		this.light.delete();
+		this.oitFramebuffer.delete();
+		super.delete();
+	}
+
+	@Override
+	protected <I extends Instance> InstancedInstancer<I> create(InstancerKey<I> key) {
+		return new InstancedInstancer<>(key, new AbstractInstancer.Recreate<>(key, this));
+	}
+
+	@Override
+	protected <I extends Instance> void initialize(InstancerKey<I> key, InstancedInstancer<?> instancer) {
+		instancer.init();
+		List<Model.ConfiguredMesh> meshes = key.model().meshes();
+		for (int i = 0; i < meshes.size(); i++) {
+			Model.ConfiguredMesh entry = meshes.get(i);
+			MeshPool.PooledMesh mesh = this.meshPool.alloc(entry.mesh());
+			GroupKey<?> groupKey = new GroupKey<>(key.type(), key.environment());
+			InstancedDraw instancedDraw = new InstancedDraw(instancer, mesh, groupKey, entry.material(), key.bias(), i);
+			this.allDraws.add(instancedDraw);
+			this.infos.put(instancedDraw, new DrawInfo(instancer, triangles(entry.mesh())));
+			this.needSort = true;
+			instancer.addDrawCall(instancedDraw);
+		}
+	}
+
+	@Override
+	public void renderCrumbling(List<Engine.CrumblingBlock> crumblingBlocks) {
+		Map<GroupKey<?>, ? extends Int2ObjectMap<? extends List<? extends Pair<? extends InstancedInstancer<?>, InstanceHandleImpl<?>>>>> byType = doCrumblingSort(
+			crumblingBlocks, handle -> handle instanceof InstancedInstancer<?> instancer ? instancer : null);
+		if (byType.isEmpty())
+			return;
+		SimpleMaterial.Builder crumblingMaterial = SimpleMaterial.builder();
+		Uniforms.bindAll();
+		this.vao.bindForDraw();
+		TextureBinder.bindLightAndOverlay();
+		for (var groupEntry : byType.entrySet()) {
+			GroupKey<?> shader = groupEntry.getKey();
+			for (var progressEntry : groupEntry.getValue().int2ObjectEntrySet()) {
+				Samplers.CRUMBLING.makeActive();
+				TextureBinder.bind(ModelBakery.BREAKING_LOCATIONS.get(progressEntry.getIntKey()));
+				for (Pair<? extends InstancedInstancer<?>, InstanceHandleImpl<?>> pair : progressEntry.getValue()) {
+					InstancedInstancer<?> instancer = pair.getFirst();
+					int index = pair.getSecond().index;
+					for (InstancedDraw draw : instancer.draws()) {
+						CommonCrumbling.applyCrumblingProperties(crumblingMaterial, draw.material());
+						GlProgram program = this.programs.get(shader.instanceType(), ContextShader.CRUMBLING, crumblingMaterial, PipelineCompiler.OitMode.OFF);
+						program.bind();
+						program.setInt("_flw_baseInstance", index);
+						InstancedDrawManager.uploadMaterialUniform(program, crumblingMaterial);
+						MaterialRenderState.setup(crumblingMaterial);
+						Samplers.INSTANCE_BUFFER.makeActive();
+						draw.renderOne(this.instanceTexture);
+					}
+				}
+			}
+		}
+		MaterialRenderState.reset();
+		TextureBinder.resetLightAndOverlay();
+	}
+
+	@Override
+	public void triggerFallback() {
+		// the engine's programs are given up on until the next resource reload; Flywheel chooses its backend again
+		GbufferPrograms.broken();
+		Minecraft.getInstance().levelRenderer.allChanged();
+	}
+
+	@Override
+	public MeshPool meshPool() {
+		return this.meshPool;
+	}
+}

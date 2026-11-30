@@ -6,8 +6,9 @@ import java.util.function.Function;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-import com.comedymonkey.aetheris.integration.AetherisClient;
+import com.comedymonkey.aetheris.integration.MovingStructureFeed;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
@@ -16,6 +17,7 @@ import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.chunk.RenderChunkRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
@@ -31,27 +33,31 @@ import net.neoforged.neoforge.client.model.data.ModelData;
  * <p>
  * The calls are wrapped, not replaced, so other mods' hooks on this method keep working. The game rebuilds every
  * section when the engine switches on or off, so sections never stay in the wrong state.
+ * <p>
+ * Sable's plot sections (the blocks of its moving structures) are built this way only while the engine draws those
+ * structures itself; otherwise their geometry is built as the game builds it, and Sable draws it
+ * (integration.MovingStructureFeed.hollows; docs/phases/13-create-and-sub-levels.md).
  */
 @Mixin(SectionCompiler.class)
 public abstract class SectionCompilerMixin {
 	@WrapWithCondition(method = "compile(Lnet/minecraft/core/SectionPos;Lnet/minecraft/client/renderer/chunk/RenderChunkRegion;Lcom/mojang/blaze3d/vertex/VertexSorting;Lnet/minecraft/client/renderer/SectionBufferBuilderPack;Ljava/util/List;)Lnet/minecraft/client/renderer/chunk/SectionCompiler$Results;",
 		at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/block/BlockRenderDispatcher;renderBatched(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/BlockAndTintGetter;Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;ZLnet/minecraft/util/RandomSource;Lnet/neoforged/neoforge/client/model/data/ModelData;Lnet/minecraft/client/renderer/RenderType;)V"))
 	private boolean aetheris$blocks(BlockRenderDispatcher dispatcher, BlockState state, BlockPos pos, BlockAndTintGetter level, PoseStack pose,
-		VertexConsumer consumer, boolean checkSides, RandomSource random, ModelData modelData, RenderType renderType) {
-		return !AetherisClient.drawsTerrain();
+		VertexConsumer consumer, boolean checkSides, RandomSource random, ModelData modelData, RenderType renderType, @Local(argsOnly = true) SectionPos section) {
+		return !MovingStructureFeed.hollows(section.x(), section.z());
 	}
 
 	@WrapWithCondition(method = "compile(Lnet/minecraft/core/SectionPos;Lnet/minecraft/client/renderer/chunk/RenderChunkRegion;Lcom/mojang/blaze3d/vertex/VertexSorting;Lnet/minecraft/client/renderer/SectionBufferBuilderPack;Ljava/util/List;)Lnet/minecraft/client/renderer/chunk/SectionCompiler$Results;",
 		at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/block/BlockRenderDispatcher;renderLiquid(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/BlockAndTintGetter;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/material/FluidState;)V"))
 	private boolean aetheris$fluids(BlockRenderDispatcher dispatcher, BlockPos pos, BlockAndTintGetter level, VertexConsumer consumer,
-		BlockState state, FluidState fluid) {
-		return !AetherisClient.drawsTerrain();
+		BlockState state, FluidState fluid, @Local(argsOnly = true) SectionPos section) {
+		return !MovingStructureFeed.hollows(section.x(), section.z());
 	}
 
 	@WrapWithCondition(method = "compile(Lnet/minecraft/core/SectionPos;Lnet/minecraft/client/renderer/chunk/RenderChunkRegion;Lcom/mojang/blaze3d/vertex/VertexSorting;Lnet/minecraft/client/renderer/SectionBufferBuilderPack;Ljava/util/List;)Lnet/minecraft/client/renderer/chunk/SectionCompiler$Results;",
 		at = @At(value = "INVOKE", target = "Lnet/neoforged/neoforge/client/ClientHooks;addAdditionalGeometry(Ljava/util/List;Ljava/util/function/Function;Lnet/minecraft/client/renderer/chunk/RenderChunkRegion;Lcom/mojang/blaze3d/vertex/PoseStack;)V"))
 	private boolean aetheris$extraGeometry(List<AddSectionGeometryEvent.AdditionalSectionRenderer> renderers,
-		Function<RenderType, VertexConsumer> buffers, RenderChunkRegion region, PoseStack pose) {
-		return !AetherisClient.drawsTerrain();
+		Function<RenderType, VertexConsumer> buffers, RenderChunkRegion region, PoseStack pose, @Local(argsOnly = true) SectionPos section) {
+		return !MovingStructureFeed.hollows(section.x(), section.z());
 	}
 }

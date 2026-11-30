@@ -90,6 +90,15 @@ public interface SunTracer extends AutoCloseable {
 	void setEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ);
 
 	/**
+	 * The shapes of what another renderer draws and moves on the GPU (Flywheel's kinetic parts and block entity visuals,
+	 * Create's contraption actors), for rays to be stopped by, as {@link #setEntities} takes the entities': quads, four
+	 * corners each, three floats a corner, relative to the place given. A set of their own beside the entities', so that
+	 * neither has to wait for the other to be given again. They stand until given again; none for none. A tracer that
+	 * keeps no such set leaves them out.
+	 */
+	default void setParts(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {}
+
+	/**
 	 * The shapes of the block entities (chests, signs, beds, banners: what the game draws with a block entity renderer
 	 * and not in the terrain's meshes), as {@link #setEntities} has the entities' and kept apart from them: they stop the
 	 * sun's, the moon's and the lamps' light as the terrain does, and are given again only when they change, where the

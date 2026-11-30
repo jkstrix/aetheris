@@ -31,7 +31,11 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  * Which block entities: those in the loaded chunks within the entity ray reach (AetherisClient.ENTITY_RAY_REACH) of
  * the camera, whether on the screen or not, since one behind the camera casts its shadow in front of it; and of those,
  * only what the game itself would draw from where the camera is (the renderer's own view distance, 64 blocks for the
- * game's, by way of BlockEntityRenderDispatcher.render), so nothing casts a shadow that is not itself drawn.
+ * game's, by way of BlockEntityRenderDispatcher.render), so nothing casts a shadow that is not itself drawn. And the block
+ * entities of Sable's sub-levels within that reach, each where its sub-level is (they are in plot chunks far away: see
+ * compat.sable.SableStructures.forEachBlockEntity). Left out: one Flywheel draws in place of its renderer while the
+ * engine's backend reads Flywheel's drawing back for the tracer (FlywheelFeed.shapeFromFlywheel), so no shape is given
+ * twice; and a Create contraption's, which come with the contraption's entity (EntityCapture).
  * <p>
  * The shapes are kept relative to a fixed point near the camera, which moves only when the camera crosses into another
  * 64-block cell, so that standing shapes taken twice are the same bytes and are not built again. When they are taken
@@ -98,6 +102,9 @@ final class BlockEntityCapture {
 						double dx = at.getX() + 0.5 - cameraX, dy = at.getY() + 0.5 - cameraY, dz = at.getZ() + 0.5 - cameraZ;
 						if (dx * dx + dy * dy + dz * dz > limit || dispatcher.getRenderer(entity) == null)
 							continue;
+						// (one Flywheel draws in place of its renderer comes to the tracer from Flywheel's drawing: FlywheelFeed)
+						if (FlywheelFeed.shapeFromFlywheel(entity))
+							continue;
 						POSE.pushPose();
 						POSE.translate(at.getX() - anchorX, at.getY() - anchorY, at.getZ() - anchorZ);
 						try {
@@ -108,6 +115,30 @@ final class BlockEntityCapture {
 						}
 					}
 				}
+			// The block entities of Sable's sub-levels, which are in plot chunks far out from here: each placed where its
+			// sub-level is (docs/phases/13-create-and-sub-levels.md). A contraption's come with the entities (EntityCapture).
+			RuntimeException[] thrown = {null};
+			MovingStructureFeed.forEachSubLevelBlockEntity(mc.level, cameraX, cameraY, cameraZ, reach, (entity, placement) -> {
+				if (thrown[0] != null || dispatcher.getRenderer(entity) == null || FlywheelFeed.shapeFromFlywheel(entity))
+					return;
+				BlockPos at = entity.getBlockPos();
+				double shiftX = placement[0] * at.getX() + placement[1] * at.getY() + placement[2] * at.getZ() + placement[3] - anchorX;
+				double shiftY = placement[4] * at.getX() + placement[5] * at.getY() + placement[6] * at.getZ() + placement[7] - anchorY;
+				double shiftZ = placement[8] * at.getX() + placement[9] * at.getY() + placement[10] * at.getZ() + placement[11] - anchorZ;
+				POSE.pushPose();
+				// the block's own corner taken where its sub-level has it, column by column
+				POSE.last().pose().set((float) placement[0], (float) placement[4], (float) placement[8], 0, (float) placement[1], (float) placement[5],
+					(float) placement[9], 0, (float) placement[2], (float) placement[6], (float) placement[10], 0, (float) shiftX, (float) shiftY, (float) shiftZ, 1);
+				try {
+					dispatcher.render(entity, partialTick, POSE, SOURCE);
+				} catch (RuntimeException e) {
+					thrown[0] = e;
+				} finally {
+					POSE.popPose();
+				}
+			});
+			if (thrown[0] != null)
+				throw thrown[0];
 		} catch (RuntimeException e) {
 			// some mod's block entity cannot be put through this way: block entities cast no traced shadow for the session
 			failed = true;

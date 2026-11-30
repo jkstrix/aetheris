@@ -75,7 +75,9 @@ import com.comedymonkey.aetheris.terrain.SunTracer;
  * picture a piece of that image is: the two APIs lay the image's memory out differently (shaders/trace/depth.comp).
  * <p>
  * Block entities (chests, signs, beds) are given as the entities are, as bare corners, in a structure and a bit of the
- * mask of their own, built again only when they change (integration.BlockEntityCapture).
+ * mask of their own, built again only when they change (integration.BlockEntityCapture). What Flywheel turns and moves on
+ * the GPU comes back from there as bare corners too (setParts, terrain.ShapeCapture) and is a third such set, in a bit of
+ * its own; Create's contraptions and Sable's sub-levels are moving structures, in the terrain's bit.
  * <p>
  * Missing still: far terrain keeps its own shadow map. Windows only.
  */
@@ -115,10 +117,10 @@ public final class TracedSun implements SunTracer {
 	private static final int MOST_SHAPE_QUADS = 60_000, SHAPE_VERTEX_BYTES = 12;
 	/**
 	 * The bits of the mask each kind of thing is in, by which a ray chooses what it may meet: the terrain and the moving
-	 * structures (whose vertices say what they look like, so mirrored and bounced rays meet them), the entities, and the
-	 * block entities.
+	 * structures (whose vertices say what they look like, so mirrored and bounced rays meet them), the entities, the
+	 * block entities, and what other renderers move on the GPU (setParts: Flywheel's parts as they turn).
 	 */
-	private static final int MASK_TERRAIN = 0x01, MASK_ENTITIES = 0x02, MASK_BLOCK_ENTITIES = 0x04;
+	private static final int MASK_TERRAIN = 0x01, MASK_ENTITIES = 0x02, MASK_BLOCK_ENTITIES = 0x04, MASK_PARTS = 0x08;
 	/**
 	 * What the ray shader binds, and what the descriptor set is written with: the top-level structure, the rays' image,
 	 * the block atlas, the table of structures, the lights, the mirrored rays' image, the late rays' image, the buffer
@@ -272,7 +274,7 @@ public final class TracedSun implements SunTracer {
 	private final List<GpuBuffer> handed = new ArrayList<>();
 
 	// the entities and the block entities, each as bare corners in a structure of its own (Shapes)
-	private final Shapes entities, blockEntities;
+	private final Shapes entities, blockEntities, parts;
 	private VulkanDevice.Image atlasImage;
 	private VulkanDevice.ImageView atlasView;
 	private int width, height, paddedWidth, paddedHeight;
@@ -425,6 +427,8 @@ public final class TracedSun implements SunTracer {
 		entities = new Shapes("entities'", MASK_ENTITIES, true);
 		// (a block entity's faces are wound as the game draws them, outwards, as the terrain's are)
 		blockEntities = new Shapes("block entities'", MASK_BLOCK_ENTITIES, false);
+		// (what Flywheel turns and moves: closed models whose every face stops light, as an entity's do)
+		parts = new Shapes("Flywheel's parts'", MASK_PARTS, true);
 		// until the block atlas is given: one white texel, which has no holes
 		ByteBuffer white = MemoryUtil.memAlloc(4);
 		white.putInt(0, -1);
@@ -586,6 +590,12 @@ public final class TracedSun implements SunTracer {
 	public void setBlockEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {
 		if (!closed)
 			blockEntities.set(corners, quadCount, anchorX, anchorY, anchorZ);
+	}
+
+	@Override
+	public void setParts(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {
+		if (!closed)
+			parts.set(corners, quadCount, anchorX, anchorY, anchorZ);
 	}
 
 	@Override
@@ -956,6 +966,7 @@ public final class TracedSun implements SunTracer {
 			boolean fromArena = build(commandBuffer, slot);
 			entities.build(commandBuffer, stack, slot);
 			blockEntities.build(commandBuffer, stack, slot);
+			parts.build(commandBuffer, stack, slot);
 
 			long t2 = System.nanoTime();
 			// the top-level structure: every section that has a structure, placed relative to the camera, and every moving
@@ -976,10 +987,12 @@ public final class TracedSun implements SunTracer {
 					placeMoving(instance.transform().address(), where, cameraX, cameraY, cameraZ);
 			});
 			int count = placedCount;
-			// the entities and the block entities, placed where they were taken relative to where the camera is now
+			// the entities, the block entities and Flywheel's parts, placed where they were taken relative to where the camera is now
 			if (entities.place(placed, count, cameraX, cameraY, cameraZ))
 				count++;
 			if (blockEntities.place(placed, count, cameraX, cameraY, cameraZ))
+				count++;
+			if (parts.place(placed, count, cameraX, cameraY, cameraZ))
 				count++;
 			MemoryUtil.memCopy(instancesScratch, instancesAt + (long) slot * MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF,
 				(long) count * VkAccelerationStructureInstanceKHR.SIZEOF);
@@ -1394,6 +1407,7 @@ public final class TracedSun implements SunTracer {
 		mapsMemory.close();
 		entities.close();
 		blockEntities.close();
+		parts.close();
 		// (the pipeline and its layouts are the device's, and go with it)
 		set.close();
 		sampler.close();
@@ -1489,12 +1503,15 @@ public final class TracedSun implements SunTracer {
 		// bounced light added; the late rays; the sun's maps.
 		const int MODE_LATE = 4, MODE_MAPS = 8;
 		// Which things a ray may meet, by the bits of the mask they are in (TracedSun's MASK_ numbers): terrain and moving
-		// structures 1, entities 2, block entities 4. A ray from the surface of something the game drew over the terrain
-		// (an entity or a block entity: the two are not told apart on the screen) meets the terrain alone: a thing read
-		// against its own shape, its start lifted off a surface whose way is guessed from depth, would shade itself in
-		// patches, and its sides turned from the sun are given some sun by the pass that lights it. The sun's maps leave
-		// out the entities for the same reason, being read for the hand and for entities a late ray did not reach.
-		const uint MASK_ALL = 0x07u, MASK_NOT_ENTITIES = 0x05u, MASK_TERRAIN = 0x01u;
+		// structures 1, entities 2, block entities 4, what Flywheel turns and moves 8. A ray from the surface of something the
+		// game drew over the terrain (an entity or a block entity: the two are not told apart on the screen) meets the
+		// terrain and Flywheel's parts alone (MASK_DRAWN_OVER): a thing read against its own shape, its start lifted off a
+		// surface whose way is guessed from depth, would shade itself in patches, and its sides turned from the sun are given
+		// some sun by the pass that lights it. (Flywheel's solid parts are drawn into the G-buffer, not over the terrain, so
+		// they are not the surfaces such rays start from; a creature under a turning sail is shaded by it as by a block.) The
+		// sun's maps leave out the entities for the same reason, being read for the hand and for entities a late ray did not
+		// reach.
+		const uint MASK_ALL = 0x0Fu, MASK_NOT_ENTITIES = 0x0Du, MASK_DRAWN_OVER = 0x09u, MASK_TERRAIN = 0x01u;
 
 		// A quad's marks, worked out from its first vertex (marksOf): the vertex's flags in the low byte; then
 		//   MARK_OWN_LIGHT  it belongs to a thing that gives light, where that light is more than the sky's
@@ -1746,7 +1763,7 @@ public final class TracedSun implements SunTracer {
 			if (kind == 0u || kind > 2u)
 				return;
 			vec3 tint;
-			float arrives = sunArrives(start.xyz, hash(start.xyz * 37.0 + frame.towardsSun.w), kind == 1u ? MASK_TERRAIN : MASK_ALL, tint);
+			float arrives = sunArrives(start.xyz, hash(start.xyz * 37.0 + frame.towardsSun.w), kind == 1u ? MASK_DRAWN_OVER : MASK_ALL, tint);
 			uvec3 taken = uvec3(clamp((1.0 - tint) * 15.0 + 0.5, 0.0, 15.0));
 			imageStore(late, pixel, vec4(arrives * 0.5 + float(taken.r | taken.g << 4 | taken.b << 8), float(kind), 0.0, 0.0));
 		}

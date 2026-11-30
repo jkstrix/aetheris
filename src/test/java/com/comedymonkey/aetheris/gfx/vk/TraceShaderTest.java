@@ -333,10 +333,18 @@ class TraceShaderTest {
 		// what each dispatch is to do, and what each kind of thing is in, numbered alike on both sides
 		assertEquals(constant("MODE_LATE"), Integer.parseInt(find(shader, "MODE_LATE = (\\d+)", "MODE_LATE")));
 		assertEquals(constant("MODE_MAPS"), Integer.parseInt(find(shader, "MODE_MAPS = (\\d+)", "MODE_MAPS")));
-		int terrain = constant("MASK_TERRAIN"), entities = constant("MASK_ENTITIES"), blockEntities = constant("MASK_BLOCK_ENTITIES");
-		assertEquals(terrain | entities | blockEntities, Integer.decode(find(shader, "MASK_ALL = (0x[0-9a-fA-F]+)u", "MASK_ALL")));
-		assertEquals(terrain | blockEntities, Integer.decode(find(shader, "MASK_NOT_ENTITIES = (0x[0-9a-fA-F]+)u", "MASK_NOT_ENTITIES")));
+		int terrain = constant("MASK_TERRAIN"), entities = constant("MASK_ENTITIES"), blockEntities = constant("MASK_BLOCK_ENTITIES"), parts = constant("MASK_PARTS");
+		// each kind of thing a bit of its own, all within the eight an instance's mask has
+		assertEquals(4, Integer.bitCount(terrain | entities | blockEntities | parts), "four kinds, four bits");
+		assertTrue((terrain | entities | blockEntities | parts) < 0x100, "within an instance's mask");
+		assertEquals(terrain | entities | blockEntities | parts, Integer.decode(find(shader, "MASK_ALL = (0x[0-9a-fA-F]+)u", "MASK_ALL")));
+		assertEquals(terrain | blockEntities | parts, Integer.decode(find(shader, "MASK_NOT_ENTITIES = (0x[0-9a-fA-F]+)u", "MASK_NOT_ENTITIES")));
+		// what the game drew over the terrain is shaded by the terrain (moving structures among it) and Flywheel's parts
+		assertEquals(terrain | parts, Integer.decode(find(shader, "MASK_DRAWN_OVER = (0x[0-9a-fA-F]+)u", "MASK_DRAWN_OVER")));
+		find(shader, "kind == 1u \\? (MASK_DRAWN_OVER) : MASK_ALL", "the late rays from what the game drew");
 		assertEquals(terrain, Integer.decode(find(shader, "MASK_TERRAIN = (0x[0-9a-fA-F]+)u", "MASK_TERRAIN")));
+		// Flywheel's shapes as the engine reads them back are as many as the tracer's set of them holds
+		assertEquals(constant("MOST_SHAPE_QUADS"), com.comedymonkey.aetheris.terrain.ShapeCapture.MOST_QUADS);
 		// the maps' views are one mat4 each, two a frame in flight, as trace() writes them; the maps one float a texel
 		Spirv spirv = tracer(false);
 		assertEquals(64, spirv.arrayStride(spirv.struct("MapViews"), 0));

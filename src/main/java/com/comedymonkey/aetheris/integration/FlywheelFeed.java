@@ -1,0 +1,76 @@
+package com.comedymonkey.aetheris.integration;
+
+import org.joml.Matrix4f;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.comedymonkey.aetheris.terrain.TerrainRenderer;
+
+import net.minecraft.client.Minecraft;
+import net.neoforged.fml.ModList;
+
+/**
+ * Where Flywheel reaches the engine (docs/phases/13-create-and-sub-levels.md): the engine's own Flywheel backend is
+ * registered as the mod is constructed, and while Flywheel draws with it the renderer is given Flywheel as the guest that
+ * draws into its G-buffer (compat.flywheel). The classes that name Flywheel's are reached only from here and only when
+ * Flywheel is installed; should one fail to link against the Flywheel installed, Flywheel is left to itself.
+ */
+final class FlywheelFeed {
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
+	private static final boolean FLYWHEEL = ModList.get() != null && ModList.get().isLoaded("flywheel");
+	private static boolean registered, broken;
+
+	private FlywheelFeed() {}
+
+	/** Registers the engine's backend with Flywheel, if Flywheel is there. As the mod is constructed. */
+	static void register() {
+		if (!FLYWHEEL)
+			return;
+		try {
+			com.comedymonkey.aetheris.compat.flywheel.AetherisBackend.register();
+			registered = true;
+		} catch (LinkageError | RuntimeException e) {
+			broken = true;
+			LOGGER.warn("Aetheris's Flywheel backend could not be registered ({}); Flywheel draws with its own", e.toString());
+		}
+	}
+
+	/**
+	 * Whether a block entity's shape reaches the ray tracer from Flywheel's own drawing (the engine's backend reads back
+	 * what it draws, Flywheel Shadows being on), so that it is not taken from its block entity renderer as well: Flywheel
+	 * draws it in place of that renderer (its visualiser says the game's own drawing is to be skipped).
+	 */
+	static boolean shapeFromFlywheel(net.minecraft.world.level.block.entity.BlockEntity entity) {
+		if (!registered || broken || !AetherisConfig.FLYWHEEL_SHADOWS.get())
+			return false;
+		try {
+			return com.comedymonkey.aetheris.compat.flywheel.AetherisBackend.drawsInPlaceOf(entity);
+		} catch (LinkageError e) {
+			broken = true;
+			return false;
+		}
+	}
+
+	/**
+	 * The solid pass of a frame is about to be drawn: while Flywheel draws with the engine's backend, the renderer is given
+	 * Flywheel as its guest, with this frame's matrices; otherwise it has none.
+	 */
+	static void frame(Minecraft mc, TerrainRenderer renderer, Matrix4f modelView, Matrix4f projection, float partialTick, long frameNumber) {
+		if (!registered || broken) {
+			renderer.setGbufferGuest(null);
+			return;
+		}
+		try {
+			if (com.comedymonkey.aetheris.compat.flywheel.AetherisBackend.active()) {
+				com.comedymonkey.aetheris.compat.flywheel.FlywheelGuest.INSTANCE.frame(mc, modelView, projection, partialTick, frameNumber);
+				renderer.setGbufferGuest(com.comedymonkey.aetheris.compat.flywheel.FlywheelGuest.INSTANCE);
+			} else {
+				renderer.setGbufferGuest(null);
+			}
+		} catch (LinkageError e) {
+			broken = true;
+			renderer.setGbufferGuest(null);
+			LOGGER.warn("Flywheel could not be reached ({}); it draws with its own backend", e.toString());
+		}
+	}
+}
