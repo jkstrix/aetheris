@@ -3,11 +3,10 @@ package com.comedymonkey.aetheris.gfx.vk;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.*;
 import static org.lwjgl.vulkan.VK10.*;
 import static org.lwjgl.vulkan.VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-import static org.lwjgl.vulkan.VK12.VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
-import static org.lwjgl.vulkan.VK12.vkGetBufferDeviceAddress;
 
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,45 +20,24 @@ import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkAccelerationStructureBuildGeometryInfoKHR;
 import org.lwjgl.vulkan.VkAccelerationStructureBuildRangeInfoKHR;
 import org.lwjgl.vulkan.VkAccelerationStructureBuildSizesInfoKHR;
-import org.lwjgl.vulkan.VkAccelerationStructureCreateInfoKHR;
-import org.lwjgl.vulkan.VkAccelerationStructureDeviceAddressInfoKHR;
 import org.lwjgl.vulkan.VkAccelerationStructureGeometryKHR;
 import org.lwjgl.vulkan.VkAccelerationStructureInstanceKHR;
 import org.lwjgl.vulkan.VkBufferCopy;
-import org.lwjgl.vulkan.VkBufferCreateInfo;
-import org.lwjgl.vulkan.VkBufferDeviceAddressInfo;
 import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
-import org.lwjgl.vulkan.VkCommandBufferAllocateInfo;
 import org.lwjgl.vulkan.VkCommandBufferBeginInfo;
-import org.lwjgl.vulkan.VkComputePipelineCreateInfo;
-import org.lwjgl.vulkan.VkDescriptorBufferInfo;
-import org.lwjgl.vulkan.VkDescriptorImageInfo;
-import org.lwjgl.vulkan.VkDescriptorPoolCreateInfo;
-import org.lwjgl.vulkan.VkDescriptorPoolSize;
-import org.lwjgl.vulkan.VkDescriptorSetAllocateInfo;
-import org.lwjgl.vulkan.VkDescriptorSetLayoutBinding;
-import org.lwjgl.vulkan.VkDescriptorSetLayoutCreateInfo;
 import org.lwjgl.vulkan.VkDevice;
-import org.lwjgl.vulkan.VkFenceCreateInfo;
-import org.lwjgl.vulkan.VkImageCreateInfo;
 import org.lwjgl.vulkan.VkImageMemoryBarrier;
-import org.lwjgl.vulkan.VkImageViewCreateInfo;
-import org.lwjgl.vulkan.VkMemoryAllocateFlagsInfo;
-import org.lwjgl.vulkan.VkMemoryAllocateInfo;
 import org.lwjgl.vulkan.VkMemoryBarrier;
-import org.lwjgl.vulkan.VkMemoryRequirements;
-import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
-import org.lwjgl.vulkan.VkPushConstantRange;
-import org.lwjgl.vulkan.VkSamplerCreateInfo;
-import org.lwjgl.vulkan.VkShaderModuleCreateInfo;
 import org.lwjgl.vulkan.VkSubmitInfo;
-import org.lwjgl.vulkan.VkWriteDescriptorSet;
-import org.lwjgl.vulkan.VkWriteDescriptorSetAccelerationStructureKHR;
 
+import com.comedymonkey.aetheris.gfx.api.BufferDesc;
+import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
+import com.comedymonkey.aetheris.gfx.api.SamplerDesc;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
+import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.mesh.TerrainVertex;
 import com.comedymonkey.aetheris.scene.SectionKey;
 import com.comedymonkey.aetheris.terrain.SunTracer;
@@ -107,7 +85,7 @@ public final class TracedSun implements SunTracer {
 	/** Memory handed out in pieces from large buffers: a first-fit free list in each. Every piece is a multiple of 256 bytes. */
 	private final class Slab {
 		private final int usage;
-		private final List<long[]> blocks = new ArrayList<>();
+		private final List<VulkanDevice.Buffer> blocks = new ArrayList<>();
 		private final List<TreeMap<Long, Long>> free = new ArrayList<>();
 		long used;
 
@@ -130,8 +108,7 @@ public final class TracedSun implements SunTracer {
 						used += wanted;
 						return new long[] {block, offset};
 					}
-			long[] made = TracedSun.this.buffer(SLAB_BYTES, usage, false);
-			blocks.add(new long[] {made[0], made[1], TracedSun.this.address(made[0])});
+			blocks.add(TracedSun.this.buffer("traced light: slab", SLAB_BYTES, usage, false));
 			TreeMap<Long, Long> gaps = new TreeMap<>();
 			gaps.put(wanted, SLAB_BYTES - wanted);
 			free.add(gaps);
@@ -156,11 +133,15 @@ public final class TracedSun implements SunTracer {
 		}
 
 		long bufferOf(int block) {
-			return blocks.get(block)[0];
+			return blocks.get(block).handle();
+		}
+
+		VulkanDevice.Buffer block(int block) {
+			return blocks.get(block);
 		}
 
 		long addressOf(int block) {
-			return blocks.get(block)[2];
+			return blocks.get(block).deviceAddress();
 		}
 	}
 
@@ -168,7 +149,8 @@ public final class TracedSun implements SunTracer {
 	private static final class Held {
 		int vertexBlock, structureBlock;
 		long vertexOffset, vertexBytes, structureOffset, structureBytes;
-		long structure, structureAddress, vertexAddress;
+		VulkanDevice.AccelerationStructure structure;
+		long structureAddress, vertexAddress;
 		int solidQuads, holedQuads, freedAtFrame;
 	}
 
@@ -186,33 +168,38 @@ public final class TracedSun implements SunTracer {
 	private final ArrayDeque<Held> retired = new ArrayDeque<>();
 	private int nextTicket;
 
-	private final long[] staging, scratch, instances, indices, table, lights;
+	private final VulkanDevice.Buffer staging, scratch, instances, indices, table, lights;
 	private final long stagingAt, instancesAt, tableAt, lightsAt, scratchAddress, instancesAddress, indicesAddress;
 	private final long instancesScratch = MemoryUtil.nmemAlloc((long) MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF);
 	private final long tableScratch = MemoryUtil.nmemAlloc((long) MOST_INSTANCES * TABLE_ENTRY_BYTES);
 	private final int indexedQuads;
-	private final long world, worldScratchAddress;
-	private final long[] worldStorage, worldScratch;
-	private final VkCommandBuffer[] commands = new VkCommandBuffer[FRAMES];
-	private final long[] fences = new long[FRAMES];
+	private final VulkanDevice.AccelerationStructure world;
+	private final long worldScratchAddress;
+	private final VulkanDevice.Buffer worldStorage, worldScratch;
+	private final VkCommandBuffer[] commands;
+	private final VulkanDevice.Fence[] fences = new VulkanDevice.Fence[FRAMES];
 	private final boolean[] fenceInUse = new boolean[FRAMES];
 	private final VulkanDevice.SharedSemaphore toVulkan, toOpenGl;
 	private final Gl46Sharing.Semaphore glToVulkan, glToOpenGl;
-	private final long module, setLayout, pipelineLayout, pipeline, pool, set, sampler;
-	private final List<long[]> buffers = new ArrayList<>();
+	private final VulkanDevice.ComputePipeline pipeline;
+	private final VulkanDevice.DescriptorSet set;
+	private final VulkanDevice.Sampler sampler;
+	private final List<VulkanDevice.Buffer> buffers = new ArrayList<>();
 
 	// the entities: their corners as last given (in ordinary memory), a region of GPU memory for each frame in flight,
 	// and one structure built again whenever they are given anew
 	private final long entityScratch = MemoryUtil.nmemAlloc((long) MOST_ENTITY_QUADS * 4 * ENTITY_VERTEX_BYTES);
-	private long[] entityVertices, entityStorage, entityBuildScratch;
-	private long entityVerticesAt, entityVerticesAddress, entityStructure, entityStructureAddress, entityBuildScratchAddress;
+	private VulkanDevice.Buffer entityVertices, entityStorage, entityBuildScratch;
+	private VulkanDevice.AccelerationStructure entityStructure;
+	private long entityVerticesAt, entityVerticesAddress, entityStructureAddress, entityBuildScratchAddress;
 	private int entityQuads, entityQuadsBuilt;
 	private boolean entitiesChanged;
 	private double entityAnchorX, entityAnchorY, entityAnchorZ;
-	private long atlasImage, atlasMemory, atlasView;
+	private VulkanDevice.Image atlasImage;
+	private VulkanDevice.ImageView atlasView;
 	private int width, height, paddedWidth, paddedHeight;
 	private VulkanDevice.SharedImage raysImage, mirrorImage;
-	private long raysView, mirrorView;
+	private VulkanDevice.ImageView raysView, mirrorView;
 	private Gl46Sharing.Texture glRays, glMirror;
 	private GpuTexture raysTexture, mirrorTexture;
 
@@ -224,17 +211,19 @@ public final class TracedSun implements SunTracer {
 	private boolean closed, tooManyLogged;
 
 	/**
+	 * @param pipelineCache where to keep the driver's compiled pipeline between runs, or null for nowhere
 	 * @throws IllegalStateException when the machine cannot do it, saying why
 	 * @throws LinkageError          when Vulkan or its binding is missing
 	 */
-	public static TracedSun create(GfxDevice gfx) {
-		VulkanDevice vulkan = VulkanDevice.create();
+	public static TracedSun create(GfxDevice gfx, Path pipelineCache) {
+		VulkanDevice vulkan = VulkanDevice.create(pipelineCache);
 		try {
 			if (!vulkan.rayTracing())
 				throw new IllegalStateException("the graphics card has no hardware ray tracing");
 			return new TracedSun(gfx, vulkan);
 		} catch (RuntimeException | Error e) {
-			vulkan.close();
+			// (what was made before the failure goes with the device)
+			vulkan.closeAfterFailedSetUp();
 			throw e;
 		}
 	}
@@ -243,29 +232,29 @@ public final class TracedSun implements SunTracer {
 		this.gfx = gfx;
 		this.vulkan = vulkan;
 		this.device = vulkan.device();
-		staging = buffer(STAGING_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
-		stagingAt = map(staging[1], STAGING_BYTES);
-		scratch = buffer(SCRATCH_BYTES + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
-		scratchAddress = address(scratch[0]) + 255 & ~255L;
+		staging = buffer("traced light: staging", STAGING_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+		stagingAt = staging.mappedAddress();
+		scratch = buffer("traced light: build scratch", SCRATCH_BYTES + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
+		scratchAddress = scratch.deviceAddress() + 255 & ~255L;
 		// A region for each frame that may be in the GPU's hands at once, in every buffer the CPU writes each frame. The CPU
 		// runs up to three frames ahead of the GPU; with one region, a frame's numbers were overwritten by the next frame's
 		// before the GPU had read them, and after half a minute the device was lost.
 		long instanceBytes = (long) MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF * FRAMES;
-		instances = buffer(instanceBytes, USE_BUILD_INPUT, true);
-		instancesAt = map(instances[1], instanceBytes);
-		instancesAddress = address(instances[0]);
+		instances = buffer("traced light: instances", instanceBytes, USE_BUILD_INPUT, true);
+		instancesAt = instances.mappedAddress();
+		instancesAddress = instances.deviceAddress();
 		long tableBytes = (long) MOST_INSTANCES * TABLE_ENTRY_BYTES * FRAMES;
-		table = buffer(tableBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
-		tableAt = map(table[1], tableBytes);
+		table = buffer("traced light: section table", tableBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+		tableAt = table.mappedAddress();
 		long lightBytes = (long) (MOST_LIGHTS + 1) * 16 * FRAMES;
-		lights = buffer(lightBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
-		lightsAt = map(lights[1], lightBytes);
+		lights = buffer("traced light: lights", lightBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+		lightsAt = lights.mappedAddress();
 
 		// Every section's quads are indexed the same way (0 1 2, 0 2 3, then the next four), so one list of indices serves all.
 		indexedQuads = 1 << 18;
 		long indexBytes = (long) indexedQuads * 6 * Integer.BYTES;
-		long[] indexStage = buffer(indexBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
-		long indexAt = map(indexStage[1], indexBytes);
+		VulkanDevice.Buffer indexStage = buffer("traced light: index upload", indexBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+		long indexAt = indexStage.mappedAddress();
 		for (int quad = 0; quad < indexedQuads; quad++) {
 			long at = indexAt + quad * 24L;
 			int first = quad * 4;
@@ -276,14 +265,16 @@ public final class TracedSun implements SunTracer {
 			MemoryUtil.memPutInt(at + 16, first + 2);
 			MemoryUtil.memPutInt(at + 20, first + 3);
 		}
-		vkUnmapMemory(device, indexStage[1]);
-		indices = buffer(indexBytes, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
+		indices = buffer("traced light: indices", indexBytes, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
 		vulkan.runAndWait(commandBuffer -> {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
-				vkCmdCopyBuffer(commandBuffer, indexStage[0], indices[0], VkBufferCopy.calloc(1, stack).size(indexBytes));
+				vkCmdCopyBuffer(commandBuffer, indexStage.handle(), indices.handle(), VkBufferCopy.calloc(1, stack).size(indexBytes));
 			}
 		});
-		indicesAddress = address(indices[0]);
+		// (the copy has been waited for: the upload is not needed again)
+		buffers.remove(indexStage);
+		indexStage.close();
+		indicesAddress = indices.deviceAddress();
 
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			// the top-level structure: made once, large enough for the most sections there may be, and built again every frame
@@ -291,109 +282,57 @@ public final class TracedSun implements SunTracer {
 			VkAccelerationStructureBuildGeometryInfoKHR.Buffer build = worldBuild(stack, geometry);
 			VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
 			vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, build.get(0), stack.ints(MOST_INSTANCES), sizes);
-			worldStorage = buffer(sizes.accelerationStructureSize(), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+			worldStorage = buffer("traced light: top-level structure", sizes.accelerationStructureSize(),
+				VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
+			worldScratch = buffer("traced light: top-level build scratch", sizes.buildScratchSize() + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
 				false);
-			worldScratch = buffer(sizes.buildScratchSize() + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
-			worldScratchAddress = address(worldScratch[0]) + 255 & ~255L;
-			LongBuffer handle = stack.mallocLong(1);
-			check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(stack)
-				.sType$Default()
-				.buffer(worldStorage[0])
-				.size(sizes.accelerationStructureSize())
-				.type(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR), null, handle), "creating the top-level structure");
-			world = handle.get(0);
+			worldScratchAddress = worldScratch.deviceAddress() + 255 & ~255L;
+			world = vulkan.createAccelerationStructure("traced light: top-level structure", worldStorage, 0, sizes.accelerationStructureSize(), true);
 
-			PointerBuffer pointer = stack.mallocPointer(FRAMES);
-			check(vkAllocateCommandBuffers(device, VkCommandBufferAllocateInfo.calloc(stack)
-				.sType$Default()
-				.commandPool(vulkan.commandPool())
-				.level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
-				.commandBufferCount(FRAMES), pointer), "allocating command buffers");
-			for (int i = 0; i < FRAMES; i++) {
-				commands[i] = new VkCommandBuffer(pointer.get(i), device);
-				check(vkCreateFence(device, VkFenceCreateInfo.calloc(stack).sType$Default(), null, handle), "creating a fence");
-				fences[i] = handle.get(0);
-			}
-			toVulkan = vulkan.createSharedSemaphore();
-			toOpenGl = vulkan.createSharedSemaphore();
-			glToVulkan = Gl46Sharing.importSemaphore(toVulkan.handle());
-			glToOpenGl = Gl46Sharing.importSemaphore(toOpenGl.handle());
+			commands = vulkan.allocateCommandBuffers(FRAMES);
+			for (int i = 0; i < FRAMES; i++)
+				fences[i] = vulkan.createFence("traced light: frame in flight " + i);
+			toVulkan = vulkan.createSharedSemaphore("traced light: OpenGL to Vulkan");
+			toOpenGl = vulkan.createSharedSemaphore("traced light: Vulkan to OpenGL");
+			glToVulkan = Gl46Sharing.importSemaphore(toVulkan.windowsHandle());
+			glToOpenGl = Gl46Sharing.importSemaphore(toOpenGl.windowsHandle());
 
-			check(vkCreateSampler(device, VkSamplerCreateInfo.calloc(stack).sType$Default()
-				.magFilter(VK_FILTER_NEAREST).minFilter(VK_FILTER_NEAREST).mipmapMode(VK_SAMPLER_MIPMAP_MODE_NEAREST)
-				.addressModeU(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE).addressModeV(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
-				.addressModeW(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE), null, handle), "creating the atlas's sampler");
-			sampler = handle.get(0);
+			sampler = vulkan.createSampler(new SamplerDesc("traced light: atlas", false, SamplerDesc.Mips.NONE));
 
+			VulkanDevice.DescriptorLayout layout = vulkan.descriptorLayout(
+				new DescriptorBinding(0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR),
+				new DescriptorBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
+				new DescriptorBinding(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER),
+				new DescriptorBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+				new DescriptorBinding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+				new DescriptorBinding(5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE));
 			ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", SHADER.replace("%DEBUG_MIRROR%", Boolean.getBoolean("aetheris.devMirrorDebug") ? "true" : "false"));
 			try {
-				check(vkCreateShaderModule(device, VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(spirv), null, handle), "creating the shader module");
-				module = handle.get(0);
+				pipeline = vulkan.computePipeline("traced light", spirv, layout, PUSH_BYTES);
 			} finally {
 				MemoryUtil.memFree(spirv);
 			}
-			VkDescriptorSetLayoutBinding.Buffer bindings = VkDescriptorSetLayoutBinding.calloc(6, stack);
-			bindings.get(0).binding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
-			bindings.get(1).binding(1).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
-			bindings.get(2).binding(2).descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
-			bindings.get(3).binding(3).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
-			bindings.get(4).binding(4).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
-			bindings.get(5).binding(5).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
-			check(vkCreateDescriptorSetLayout(device, VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default().pBindings(bindings), null, handle),
-				"creating the descriptor layout");
-			setLayout = handle.get(0);
-			check(vkCreatePipelineLayout(device, VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
-				.pSetLayouts(stack.longs(setLayout))
-				.pPushConstantRanges(VkPushConstantRange.calloc(1, stack).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT).offset(0).size(PUSH_BYTES)), null, handle),
-				"creating the pipeline layout");
-			pipelineLayout = handle.get(0);
-			VkComputePipelineCreateInfo.Buffer pipelineInfo = VkComputePipelineCreateInfo.calloc(1, stack)
-				.sType$Default()
-				.stage(stage -> stage.sType$Default().stage(VK_SHADER_STAGE_COMPUTE_BIT).module(module).pName(stack.UTF8("main")))
-				.layout(pipelineLayout);
-			check(vkCreateComputePipelines(device, VK_NULL_HANDLE, pipelineInfo, null, handle), "creating the tracing pipeline");
-			pipeline = handle.get(0);
-			VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(4, stack);
-			poolSizes.get(0).type(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(1);
-			poolSizes.get(1).type(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(2);
-			poolSizes.get(2).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(1);
-			poolSizes.get(3).type(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(2);
-			check(vkCreateDescriptorPool(device, VkDescriptorPoolCreateInfo.calloc(stack).sType$Default().maxSets(1).pPoolSizes(poolSizes), null, handle),
-				"creating the descriptor pool");
-			pool = handle.get(0);
-			check(vkAllocateDescriptorSets(device, VkDescriptorSetAllocateInfo.calloc(stack).sType$Default().descriptorPool(pool).pSetLayouts(stack.longs(setLayout)),
-				handle), "allocating the descriptor set");
-			set = handle.get(0);
-			VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(3, stack);
-			writes.get(0).sType$Default().dstSet(set).dstBinding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(1)
-				.pNext(VkWriteDescriptorSetAccelerationStructureKHR.calloc(stack).sType$Default().pAccelerationStructures(stack.longs(world)).address());
-			writes.get(1).sType$Default().dstSet(set).dstBinding(3).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1)
-				.pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(table[0]).offset(0).range(VK_WHOLE_SIZE));
-			writes.get(2).sType$Default().dstSet(set).dstBinding(4).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1)
-				.pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(lights[0]).offset(0).range(VK_WHOLE_SIZE));
-			vkUpdateDescriptorSets(device, writes, null);
+			set = vulkan.createDescriptorSet("traced light", layout);
+			set.writeAccelerationStructure(0, world);
+			set.writeBuffer(3, table);
+			set.writeBuffer(4, lights);
 		}
 		long entityBytes = (long) MOST_ENTITY_QUADS * 4 * ENTITY_VERTEX_BYTES;
-		entityVertices = buffer(entityBytes * FRAMES, USE_BUILD_INPUT, true);
-		entityVerticesAt = map(entityVertices[1], entityBytes * FRAMES);
-		entityVerticesAddress = address(entityVertices[0]);
+		entityVertices = buffer("traced light: entities' corners", entityBytes * FRAMES, USE_BUILD_INPUT, true);
+		entityVerticesAt = entityVertices.mappedAddress();
+		entityVerticesAddress = entityVertices.deviceAddress();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkAccelerationStructureGeometryKHR.Buffer geometry = entityGeometry(stack, 0, MOST_ENTITY_QUADS);
 			VkAccelerationStructureBuildGeometryInfoKHR.Buffer build = entityBuild(stack, geometry);
 			VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
 			vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, build.get(0), stack.ints(MOST_ENTITY_QUADS * 2), sizes);
-			entityStorage = buffer(sizes.accelerationStructureSize(), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
-			entityBuildScratch = buffer(sizes.buildScratchSize() + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
-			entityBuildScratchAddress = address(entityBuildScratch[0]) + 255 & ~255L;
-			LongBuffer handle = stack.mallocLong(1);
-			check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(stack)
-				.sType$Default()
-				.buffer(entityStorage[0])
-				.size(sizes.accelerationStructureSize())
-				.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR), null, handle), "creating the entities' structure");
-			entityStructure = handle.get(0);
-			entityStructureAddress = vkGetAccelerationStructureDeviceAddressKHR(device,
-				VkAccelerationStructureDeviceAddressInfoKHR.calloc(stack).sType$Default().accelerationStructure(entityStructure));
+			entityStorage = buffer("traced light: entities' structure", sizes.accelerationStructureSize(),
+				VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
+			entityBuildScratch = buffer("traced light: entities' build scratch", sizes.buildScratchSize() + 256,
+				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
+			entityBuildScratchAddress = entityBuildScratch.deviceAddress() + 255 & ~255L;
+			entityStructure = vulkan.createAccelerationStructure("traced light: entities' structure", entityStorage, 0, sizes.accelerationStructureSize(), false);
+			entityStructureAddress = entityStructure.address();
 		}
 		// until the block atlas is given: one white texel, which has no holes
 		ByteBuffer white = MemoryUtil.memAlloc(4);
@@ -461,66 +400,41 @@ public final class TracedSun implements SunTracer {
 			return;
 		long bytes = (long) atlasWidth * atlasHeight * 4;
 		waitForAll();
-		long[] stage = buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
-		long at = map(stage[1], bytes);
-		MemoryUtil.memCopy(MemoryUtil.memAddress(pixels), at, bytes);
-		vkUnmapMemory(device, stage[1]);
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			LongBuffer handle = stack.mallocLong(1);
-			check(vkCreateImage(device, VkImageCreateInfo.calloc(stack).sType$Default()
-				.imageType(VK_IMAGE_TYPE_2D)
-				.format(VK_FORMAT_R8G8B8A8_UNORM)
-				.extent(extent -> extent.set(atlasWidth, atlasHeight, 1))
-				.mipLevels(1).arrayLayers(1).samples(VK_SAMPLE_COUNT_1_BIT).tiling(VK_IMAGE_TILING_OPTIMAL)
-				.usage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
-				.sharingMode(VK_SHARING_MODE_EXCLUSIVE).initialLayout(VK_IMAGE_LAYOUT_UNDEFINED), null, handle), "creating the atlas's image");
-			long image = handle.get(0);
-			VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
-			vkGetImageMemoryRequirements(device, image, requirements);
-			check(vkAllocateMemory(device, VkMemoryAllocateInfo.calloc(stack).sType$Default()
-				.allocationSize(requirements.size())
-				.memoryTypeIndex(VulkanDevice.memoryType(vulkan.physical(), requirements.memoryTypeBits(), VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, stack)), null, handle),
-				"allocating the atlas's image");
-			long memory = handle.get(0);
-			check(vkBindImageMemory(device, image, memory, 0), "binding the atlas's image");
-			vulkan.runAndWait(commandBuffer -> {
-				try (MemoryStack inner = MemoryStack.stackPush()) {
-					VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, inner).sType$Default()
-						.dstAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).oldLayout(VK_IMAGE_LAYOUT_UNDEFINED).newLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
-						.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).image(image);
-					barrier.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
-					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, null, barrier);
-					VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, inner);
-					region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
-					region.imageExtent().set(atlasWidth, atlasHeight, 1);
-					vkCmdCopyBufferToImage(commandBuffer, stage[0], image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
-					barrier.srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT).oldLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
-						.newLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, null, barrier);
-				}
-			});
-			long view = view(image, VK_FORMAT_R8G8B8A8_UNORM);
-			VkWriteDescriptorSet.Buffer write = VkWriteDescriptorSet.calloc(1, stack);
-			write.get(0).sType$Default().dstSet(set).dstBinding(2).descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(1)
-				.pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(view).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
-			vkUpdateDescriptorSets(device, write, null);
-			destroyAtlas();
-			atlasImage = image;
-			atlasMemory = memory;
-			atlasView = view;
-		}
+		VulkanDevice.Buffer stage = buffer("traced light: atlas upload", bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+		MemoryUtil.memCopy(MemoryUtil.memAddress(pixels), stage.mappedAddress(), bytes);
+		VulkanDevice.Image image = vulkan.createImage("traced light: atlas", atlasWidth, atlasHeight, VK_FORMAT_R8G8B8A8_UNORM,
+			VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, MemoryCategory.TEXTURE);
+		vulkan.runAndWait(commandBuffer -> {
+			try (MemoryStack inner = MemoryStack.stackPush()) {
+				VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, inner).sType$Default()
+					.dstAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).oldLayout(VK_IMAGE_LAYOUT_UNDEFINED).newLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+					.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).image(image.handle());
+				barrier.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, null, barrier);
+				VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, inner);
+				region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+				region.imageExtent().set(atlasWidth, atlasHeight, 1);
+				vkCmdCopyBufferToImage(commandBuffer, stage.handle(), image.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+				barrier.srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT).oldLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+					.newLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, null, barrier);
+			}
+		});
+		VulkanDevice.ImageView view = vulkan.createImageView("traced light: atlas", image);
+		set.writeSampledImage(2, view, sampler);
+		destroyAtlas();
+		atlasImage = image;
+		atlasView = view;
 		buffers.remove(stage);
-		vkDestroyBuffer(device, stage[0], null);
-		vkFreeMemory(device, stage[1], null);
+		stage.close();
 	}
 
 	private void destroyAtlas() {
-		if (atlasImage == 0)
+		if (atlasImage == null)
 			return;
-		vkDestroyImageView(device, atlasView, null);
-		vkDestroyImage(device, atlasImage, null);
-		vkFreeMemory(device, atlasMemory, null);
-		atlasImage = 0;
+		atlasView.close();
+		atlasImage.close();
+		atlasImage = null;
 	}
 
 	/** Whether a quad is of glass with the same glass beside it (its material number says: shaders/lib/glass.glsl). */
@@ -637,22 +551,16 @@ public final class TracedSun implements SunTracer {
 			paddedWidth = width + 255 & ~255;
 			paddedHeight = height + 255 & ~255;
 			// one image, read and written by both: the rays' starts go in, the answers come back in their places
-			raysImage = vulkan.createSharedColourImage(paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
+			raysImage = vulkan.createSharedColourImage("traced light: rays", paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
 			// (the fill leaves the image in the layout in which it changes hands)
 			vulkan.fill(raysImage, 0, 0, 0, 0, null, null);
-			raysView = view(raysImage.image(), VK_FORMAT_R32G32B32A32_SFLOAT);
+			raysView = vulkan.createImageView("traced light: rays", raysImage);
 			// and a second, made exactly as the first is, for the mirrored rays
-			mirrorImage = vulkan.createSharedColourImage(paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
+			mirrorImage = vulkan.createSharedColourImage("traced light: mirrored rays", paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
 			vulkan.fill(mirrorImage, 0, 0, 0, 0, null, null);
-			mirrorView = view(mirrorImage.image(), VK_FORMAT_R32G32B32A32_SFLOAT);
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(2, stack);
-				writes.get(0).sType$Default().dstSet(set).dstBinding(1).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(1)
-					.pImageInfo(VkDescriptorImageInfo.calloc(1, stack).imageView(raysView).imageLayout(VK_IMAGE_LAYOUT_GENERAL));
-				writes.get(1).sType$Default().dstSet(set).dstBinding(5).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(1)
-					.pImageInfo(VkDescriptorImageInfo.calloc(1, stack).imageView(mirrorView).imageLayout(VK_IMAGE_LAYOUT_GENERAL));
-				vkUpdateDescriptorSets(device, writes, null);
-			}
+			mirrorView = vulkan.createImageView("traced light: mirrored rays", mirrorImage);
+			set.writeStorageImage(1, raysView);
+			set.writeStorageImage(5, mirrorView);
 			// 0x8814 is GL_RGBA32F: the same format as OpenGL names it
 			glRays = Gl46Sharing.importColourTexture(raysImage.memoryHandle(), raysImage.memoryBytes(), paddedWidth, paddedHeight, 0x8814);
 			raysTexture = gfx.importTexture("traced light: rays", glRays.id());
@@ -667,26 +575,16 @@ public final class TracedSun implements SunTracer {
 		return closed ? null : mirrorTexture;
 	}
 
-	private long view(long image, int format) {
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			VkImageViewCreateInfo info = VkImageViewCreateInfo.calloc(stack).sType$Default().image(image).viewType(VK_IMAGE_VIEW_TYPE_2D).format(format);
-			info.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
-			LongBuffer handle = stack.mallocLong(1);
-			check(vkCreateImageView(device, info, null, handle), "creating an image view");
-			return handle.get(0);
-		}
-	}
-
 	private void releaseImages() {
 		if (raysImage == null)
 			return;
 		waitForAll();
 		glRays.close();
 		glMirror.close();
-		vkDestroyImageView(device, raysView, null);
-		vkDestroyImageView(device, mirrorView, null);
-		vulkan.destroy(raysImage);
-		vulkan.destroy(mirrorImage);
+		raysView.close();
+		mirrorView.close();
+		raysImage.close();
+		mirrorImage.close();
 		raysImage = mirrorImage = null;
 		raysTexture = mirrorTexture = null;
 		width = height = 0;
@@ -700,7 +598,10 @@ public final class TracedSun implements SunTracer {
 		for (int i = 0; i < FRAMES; i++)
 			fenceInUse[i] = false;
 		try (MemoryStack stack = MemoryStack.stackPush()) {
-			int reset = vkResetFences(device, stack.longs(fences));
+			LongBuffer all = stack.mallocLong(FRAMES);
+			for (int i = 0; i < FRAMES; i++)
+				all.put(i, fences[i].handle());
+			int reset = vkResetFences(device, all);
 			if (!closed)
 				check(reset, "resetting fences");
 		}
@@ -716,15 +617,15 @@ public final class TracedSun implements SunTracer {
 		long t0 = System.nanoTime();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			if (fenceInUse[slot]) {
-				check(vkWaitForFences(device, stack.longs(fences[slot]), true, 2_000_000_000L), "waiting for an earlier frame");
-				check(vkResetFences(device, stack.longs(fences[slot])), "resetting a fence");
+				check(vkWaitForFences(device, stack.longs(fences[slot].handle()), true, 2_000_000_000L), "waiting for an earlier frame");
+				check(vkResetFences(device, stack.longs(fences[slot].handle())), "resetting a fence");
 				fenceInUse[slot] = false;
 			}
 			// what was let go three frames ago is in no frame the GPU still has
 			while (!retired.isEmpty() && frame - retired.peekFirst().freedAtFrame >= FRAMES) {
 				Held old = retired.pollFirst();
-				if (old.structure != 0) {
-					vkDestroyAccelerationStructureKHR(device, old.structure, null);
+				if (old.structure != null) {
+					old.structure.close();
 					structures.free(old.structureBlock, old.structureOffset, old.structureBytes);
 				}
 				vertices.free(old.vertexBlock, old.vertexOffset, old.vertexBytes);
@@ -751,7 +652,7 @@ public final class TracedSun implements SunTracer {
 				if (entityQuads > 0) {
 					MemoryUtil.memCopy(entityScratch, entityVerticesAt + (long) slot * MOST_ENTITY_QUADS * 4 * ENTITY_VERTEX_BYTES, (long) entityQuads * 4 * ENTITY_VERTEX_BYTES);
 					VkAccelerationStructureBuildGeometryInfoKHR.Buffer entityBuild = entityBuild(stack, entityGeometry(stack, slot, entityQuads));
-					entityBuild.get(0).dstAccelerationStructure(entityStructure);
+					entityBuild.get(0).dstAccelerationStructure(entityStructure.handle());
 					entityBuild.get(0).scratchData().deviceAddress(entityBuildScratchAddress);
 					VkAccelerationStructureBuildRangeInfoKHR.Buffer entityRange = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(entityQuads * 2);
 					vkCmdBuildAccelerationStructuresKHR(commandBuffer, entityBuild, stack.pointers(entityRange.address()));
@@ -821,7 +722,7 @@ public final class TracedSun implements SunTracer {
 			long t3 = System.nanoTime();
 			if (tracing) {
 				VkAccelerationStructureBuildGeometryInfoKHR.Buffer worldBuild = worldBuild(stack, worldGeometry(stack, slot));
-				worldBuild.get(0).dstAccelerationStructure(world);
+				worldBuild.get(0).dstAccelerationStructure(world.handle());
 				worldBuild.get(0).scratchData().deviceAddress(worldScratchAddress);
 				VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(count);
 				vkCmdBuildAccelerationStructuresKHR(commandBuffer, worldBuild, stack.pointers(range.address()));
@@ -835,9 +736,9 @@ public final class TracedSun implements SunTracer {
 				for (int i = 0; i < 9; i++)
 					push.putFloat(32 + (i / 3) * 16 + (i % 3) * 4, mirrorLight != null ? mirrorLight[i] : 0);
 				push.putFloat(44, mirrorLight != null ? mirrorLight[9] : 0).putFloat(60, 0).putFloat(76, 0);
-				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, stack.longs(set), null);
-				vkCmdPushConstants(commandBuffer, pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle());
+				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, stack.longs(set.handle()), null);
+				vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
 				vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
 			}
 			check(vkEndCommandBuffer(commandBuffer), "ending a command buffer");
@@ -851,7 +752,7 @@ public final class TracedSun implements SunTracer {
 					.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))
 					.pSignalSemaphores(stack.longs(toOpenGl.semaphore()));
 			}
-			check(vkQueueSubmit(vulkan.queue(), submit, fences[slot]), "submitting the frame's rays");
+			check(vkQueueSubmit(vulkan.queue(), submit, fences[slot].handle()), "submitting the frame's rays");
 			fenceInUse[slot] = true;
 			long t4 = System.nanoTime();
 			if (tracing)
@@ -880,7 +781,6 @@ public final class TracedSun implements SunTracer {
 		PointerBuffer rangePointers = MemoryUtil.memAllocPointer(most);
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
-			LongBuffer handle = stack.mallocLong(1);
 			long staged = 0, scratched = 0;
 			int count = 0;
 			while (count < most && !waiting.isEmpty()) {
@@ -939,22 +839,16 @@ public final class TracedSun implements SunTracer {
 					long[] structureAt = structures.allocate(made.structureBytes);
 					made.structureBlock = (int) structureAt[0];
 					made.structureOffset = structureAt[1];
-					check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(each)
-						.sType$Default()
-						.buffer(structures.bufferOf(made.structureBlock))
-						.offset(made.structureOffset)
-						.size(made.structureBytes)
-						.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR), null, handle), "creating a section's structure");
-					made.structure = handle.get(0);
-					made.structureAddress = vkGetAccelerationStructureDeviceAddressKHR(device,
-						VkAccelerationStructureDeviceAddressInfoKHR.calloc(each).sType$Default().accelerationStructure(made.structure));
+					made.structure = vulkan.createAccelerationStructure("traced light: a section's structure", structures.block(made.structureBlock), made.structureOffset,
+						made.structureBytes, false);
+					made.structureAddress = made.structure.address();
 
 					MemoryUtil.memCopy(next.bytesAt, stagingAt + stagingFrom + staged, next.bytes);
-					vkCmdCopyBuffer(commandBuffer, staging[0], vertices.bufferOf(made.vertexBlock),
+					vkCmdCopyBuffer(commandBuffer, staging.handle(), vertices.bufferOf(made.vertexBlock),
 						VkBufferCopy.calloc(1, each).srcOffset(stagingFrom + staged).dstOffset(made.vertexOffset).size(next.bytes));
 					for (int part = 0; part < parts; part++)
 						geometries.get(count * 2 + part).geometry().triangles().vertexData().deviceAddress(made.vertexAddress);
-					build.dstAccelerationStructure(made.structure);
+					build.dstAccelerationStructure(made.structure.handle());
 					build.scratchData().deviceAddress(scratchAddress + scratched);
 					rangePointers.put(count, ranges.address(count * 2));
 
@@ -1014,79 +908,43 @@ public final class TracedSun implements SunTracer {
 			MemoryUtil.nmemFree(next.bytesAt);
 		waiting.clear();
 		for (Held section : held.values())
-			vkDestroyAccelerationStructureKHR(device, section.structure, null);
+			section.structure.close();
 		for (Held section : retired)
-			if (section.structure != 0)
-				vkDestroyAccelerationStructureKHR(device, section.structure, null);
+			if (section.structure != null)
+				section.structure.close();
 		held.clear();
 		retired.clear();
-		vkDestroyAccelerationStructureKHR(device, world, null);
-		vkDestroyAccelerationStructureKHR(device, entityStructure, null);
-		vkUnmapMemory(device, entityVertices[1]);
+		world.close();
+		entityStructure.close();
 		MemoryUtil.nmemFree(entityScratch);
-		vkDestroyDescriptorPool(device, pool, null);
-		vkDestroyPipeline(device, pipeline, null);
-		vkDestroyPipelineLayout(device, pipelineLayout, null);
-		vkDestroyDescriptorSetLayout(device, setLayout, null);
-		vkDestroyShaderModule(device, module, null);
-		vkDestroySampler(device, sampler, null);
+		// (the pipeline and its layouts are the device's, and go with it)
+		set.close();
+		sampler.close();
 		destroyAtlas();
-		for (long fence : fences)
-			vkDestroyFence(device, fence, null);
+		for (VulkanDevice.Fence fence : fences)
+			fence.close();
 		glToVulkan.close();
 		glToOpenGl.close();
-		vulkan.destroy(toVulkan);
-		vulkan.destroy(toOpenGl);
-		vkUnmapMemory(device, staging[1]);
-		vkUnmapMemory(device, instances[1]);
-		vkUnmapMemory(device, table[1]);
-		vkUnmapMemory(device, lights[1]);
+		toVulkan.close();
+		toOpenGl.close();
 		MemoryUtil.nmemFree(instancesScratch);
 		MemoryUtil.nmemFree(tableScratch);
-		for (long[] made : buffers) {
-			vkDestroyBuffer(device, made[0], null);
-			vkFreeMemory(device, made[1], null);
-		}
+		for (VulkanDevice.Buffer made : buffers)
+			made.close();
 		buffers.clear();
+		// anything not closed above is let go of by the device too, and named in the log as forgotten
 		vulkan.close();
 	}
 
-	/** A buffer with memory of its own: {buffer, memory}. Freed when this is closed. */
-	private long[] buffer(long bytes, int usage, boolean hostVisible) {
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			LongBuffer handle = stack.mallocLong(1);
-			check(vkCreateBuffer(device, VkBufferCreateInfo.calloc(stack).sType$Default().size(bytes).usage(usage).sharingMode(VK_SHARING_MODE_EXCLUSIVE), null, handle),
-				"creating a buffer of " + bytes + " bytes");
-			long buffer = handle.get(0);
-			VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
-			vkGetBufferMemoryRequirements(device, buffer, requirements);
-			VkMemoryAllocateInfo info = VkMemoryAllocateInfo.calloc(stack).sType$Default()
-				.allocationSize(requirements.size())
-				.memoryTypeIndex(VulkanDevice.memoryType(vulkan.physical(), requirements.memoryTypeBits(),
-					hostVisible ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, stack));
-			if ((usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0)
-				info.pNext(VkMemoryAllocateFlagsInfo.calloc(stack).sType$Default().flags(VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT).address());
-			check(vkAllocateMemory(device, info, null, handle), "allocating " + requirements.size() + " bytes");
-			long memory = handle.get(0);
-			check(vkBindBufferMemory(device, buffer, memory, 0), "binding a buffer's memory");
-			long[] made = {buffer, memory};
-			buffers.add(made);
-			return made;
-		}
-	}
-
-	private long map(long memory, long bytes) {
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			PointerBuffer pointer = stack.mallocPointer(1);
-			check(vkMapMemory(device, memory, 0, bytes, 0, pointer), "mapping memory");
-			return pointer.get(0);
-		}
-	}
-
-	private long address(long buffer) {
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			return vkGetBufferDeviceAddress(device, VkBufferDeviceAddressInfo.calloc(stack).sType$Default().buffer(buffer));
-		}
+	/**
+	 * A buffer with memory of its own, closed when this is. One the CPU writes is mapped for its life and counted as
+	 * staging; one in the card's own memory is counted as mesh (vertices, structures and the scratch to build them).
+	 */
+	private VulkanDevice.Buffer buffer(String label, long bytes, int usage, boolean hostVisible) {
+		VulkanDevice.Buffer made = vulkan.createBuffer(new BufferDesc(label, bytes, hostVisible ? BufferUsage.CPU_WRITE_PERSISTENT : BufferUsage.GPU_ONLY,
+			hostVisible ? MemoryCategory.STAGING : MemoryCategory.MESH), usage);
+		buffers.add(made);
+		return made;
 	}
 
 	private static void check(int result, String doing) {

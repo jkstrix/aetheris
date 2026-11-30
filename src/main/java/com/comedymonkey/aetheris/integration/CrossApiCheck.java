@@ -8,9 +8,12 @@ import java.util.Locale;
 import org.lwjgl.system.MemoryUtil;
 
 import com.comedymonkey.aetheris.core.SelfChecks;
+import com.comedymonkey.aetheris.gfx.api.BufferDesc;
+import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 import com.comedymonkey.aetheris.gfx.vk.VulkanShaderCompiler;
+import com.comedymonkey.aetheris.memory.MemoryCategory;
 
 /**
  * Proves, on this machine and inside the game, that Vulkan and the game's OpenGL context can work on the same memory
@@ -43,7 +46,8 @@ final class CrossApiCheck {
 		long start = System.nanoTime();
 		VulkanDevice vulkan;
 		try {
-			vulkan = VulkanDevice.create();
+			// (no pipeline cache file: the check's one small shader is not worth keeping)
+			vulkan = VulkanDevice.create(null);
 		} catch (LinkageError | RuntimeException e) {
 			lines.add("sharing with Vulkan: FAILED creating a Vulkan device, " + e.getMessage());
 			return lines;
@@ -83,11 +87,11 @@ final class CrossApiCheck {
 	}
 
 	private static String colour(VulkanDevice vulkan) {
-		VulkanDevice.SharedImage image = vulkan.createSharedImage(SIZE, SIZE, false);
-		VulkanDevice.SharedSemaphore toOpenGl = vulkan.createSharedSemaphore(), toVulkan = vulkan.createSharedSemaphore();
+		VulkanDevice.SharedImage image = vulkan.createSharedImage("cross-API check: colour", SIZE, SIZE, false);
+		VulkanDevice.SharedSemaphore toOpenGl = vulkan.createSharedSemaphore("cross-API check: to OpenGL"), toVulkan = vulkan.createSharedSemaphore("cross-API check: to Vulkan");
 		try (Gl46Sharing.Texture texture = Gl46Sharing.importTexture(image.memoryHandle(), image.memoryBytes(), SIZE, SIZE, false);
-			Gl46Sharing.Semaphore vulkanDone = Gl46Sharing.importSemaphore(toOpenGl.handle());
-			Gl46Sharing.Semaphore openGlDone = Gl46Sharing.importSemaphore(toVulkan.handle())) {
+			Gl46Sharing.Semaphore vulkanDone = Gl46Sharing.importSemaphore(toOpenGl.windowsHandle());
+			Gl46Sharing.Semaphore openGlDone = Gl46Sharing.importSemaphore(toVulkan.windowsHandle())) {
 			vulkan.fill(image, channel(FROM_VULKAN, 0), channel(FROM_VULKAN, 8), channel(FROM_VULKAN, 16), channel(FROM_VULKAN, 24), null, toOpenGl);
 			vulkanDone.waitFor(texture);
 			expect("Vulkan wrote", FROM_VULKAN, "OpenGL read", texture.readPixel());
@@ -97,14 +101,14 @@ final class CrossApiCheck {
 			expect("OpenGL wrote", FROM_OPENGL, "Vulkan read", vulkan.readPixel(image, toVulkan));
 			return null;
 		} finally {
-			vulkan.destroy(toOpenGl);
-			vulkan.destroy(toVulkan);
-			vulkan.destroy(image);
+			toOpenGl.close();
+			toVulkan.close();
+			image.close();
 		}
 	}
 
 	private static String depth(VulkanDevice vulkan) {
-		VulkanDevice.SharedImage image = vulkan.createSharedImage(SIZE, SIZE, true);
+		VulkanDevice.SharedImage image = vulkan.createSharedImage("cross-API check: depth", SIZE, SIZE, true);
 		try (Gl46Sharing.Texture texture = Gl46Sharing.importTexture(image.memoryHandle(), image.memoryBytes(), SIZE, SIZE, true)) {
 			// each side waits for the GPU here: the semaphore hand-over is proven by the colour part
 			vulkan.fill(image, DEPTH_FROM_VULKAN, 0, 0, 0, null, null);
@@ -114,13 +118,14 @@ final class CrossApiCheck {
 			expect("OpenGL wrote", Float.floatToIntBits(DEPTH_FROM_OPENGL), "Vulkan read", vulkan.readPixel(image, null));
 			return null;
 		} finally {
-			vulkan.destroy(image);
+			image.close();
 		}
 	}
 
 	private static String buffer(VulkanDevice vulkan) {
 		int count = SelfChecks.COMPUTE_VALUES;
-		VulkanDevice.SharedBuffer shared = vulkan.createSharedBuffer((long) count * Integer.BYTES);
+		VulkanDevice.SharedBuffer shared = vulkan.createSharedBuffer(
+			new BufferDesc("cross-API check: buffer", (long) count * Integer.BYTES, BufferUsage.GPU_ONLY, MemoryCategory.STAGING));
 		// the same shader source the OpenGL self-check runs, compiled here for Vulkan
 		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("selfcheck/compute", SelfChecks.COMPUTE_SOURCE);
 		try (Gl46Sharing.Buffer buffer = Gl46Sharing.importBuffer(shared.memoryHandle(), shared.memoryBytes(), shared.sizeBytes())) {
@@ -140,17 +145,17 @@ final class CrossApiCheck {
 			return spirv.remaining() + " bytes of SPIR-V";
 		} finally {
 			MemoryUtil.memFree(spirv);
-			vulkan.destroy(shared);
+			shared.close();
 		}
 	}
 
 	/** The image goes Vulkan, OpenGL, Vulkan, OpenGL... with each side writing it, and neither waiting for the GPU. */
 	private static String timing(VulkanDevice vulkan) {
-		VulkanDevice.SharedImage image = vulkan.createSharedImage(SIZE, SIZE, false);
-		VulkanDevice.SharedSemaphore toOpenGl = vulkan.createSharedSemaphore(), toVulkan = vulkan.createSharedSemaphore();
+		VulkanDevice.SharedImage image = vulkan.createSharedImage("cross-API check: hand-overs", SIZE, SIZE, false);
+		VulkanDevice.SharedSemaphore toOpenGl = vulkan.createSharedSemaphore("cross-API check: to OpenGL"), toVulkan = vulkan.createSharedSemaphore("cross-API check: to Vulkan");
 		try (Gl46Sharing.Texture texture = Gl46Sharing.importTexture(image.memoryHandle(), image.memoryBytes(), SIZE, SIZE, false);
-			Gl46Sharing.Semaphore vulkanDone = Gl46Sharing.importSemaphore(toOpenGl.handle());
-			Gl46Sharing.Semaphore openGlDone = Gl46Sharing.importSemaphore(toVulkan.handle())) {
+			Gl46Sharing.Semaphore vulkanDone = Gl46Sharing.importSemaphore(toOpenGl.windowsHandle());
+			Gl46Sharing.Semaphore openGlDone = Gl46Sharing.importSemaphore(toVulkan.windowsHandle())) {
 			Gl46Sharing.finish();
 			long start = System.nanoTime();
 			for (int i = 0; i < HANDOVERS; i++) {
@@ -167,9 +172,9 @@ final class CrossApiCheck {
 			return String.format(Locale.ROOT, "%.3f ms of CPU time per round trip over %d, and the GPU finished them all %.1f ms after the last",
 				(submitted - start) / 1.0e6 / HANDOVERS, HANDOVERS, (finished - submitted) / 1.0e6);
 		} finally {
-			vulkan.destroy(toOpenGl);
-			vulkan.destroy(toVulkan);
-			vulkan.destroy(image);
+			toOpenGl.close();
+			toVulkan.close();
+			image.close();
 		}
 	}
 
