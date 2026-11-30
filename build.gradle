@@ -162,6 +162,8 @@ dependencies {
     implementation(lwjglShaderc) { transitive = false }
     additionalRuntimeClasspath(lwjglShaderc) { transitive = false }
     additionalRuntimeClasspath("${lwjglShaderc}:natives-windows") { transitive = false }
+    // (and where the unit tests can load it: they compile the ray tracer's shader, gfx.vk.TraceShaderTest)
+    testRuntimeOnly("${lwjglShaderc}:natives-windows") { transitive = false }
 
     sableJar("maven.modrinth:sable:${sableVersion}") { transitive = false }
     compileOnly(fileTree(layout.buildDirectory.dir('veil')) {
