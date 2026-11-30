@@ -1,0 +1,338 @@
+#version 460 core
+// The lamps' traced shadows, steadied, and the lamps' answers kept aside for the light in the air: one pass for both
+// (docs/phases/15-cost-of-the-lamps-passes.md). They were two passes over the whole frame, trace/lamps.frag and
+// trace/airlamps.frag, in which every pixel read its own depth, normal and answers and those of its eight neighbours
+// (nine reads of each), and the air's pass read the same answers again. Here each group of 16 by 16 pixels reads the 18
+// by 18 it needs once, into memory the group shares, and every pixel takes its neighbours from there. What is worked out
+// from them is what the two passes worked out, step for step.
+//
+// Where it runs. The renderer works out on the CPU the rectangle of the screen the spheres of the lamps' reach can
+// cover (terrain.LampReach), and sends groups over that rectangle alone, and over whatever this turn's picture last held
+// outside it, which is put back to nothing. And a group none of whose pixels lies in a cell of the light grid that lists
+// a light (all of them inside the grid) reads nothing more: no light reaches any of them, the steadied picture holds
+// nothing for them, and the light in the air asks nothing of them.
+//
+// The steadying. The tracer answers each pixel with a yes or a no for each lamp, from one ray to a place on the lamp's
+// little ball chosen afresh every frame, so along a shadow's edge the answers are a grain that changes from frame to
+// frame and crawls (docs/open-items.md, RT14). They cannot be gathered over time one by one: that is 63 numbers a pixel.
+// What is gathered is how much of the lamps' light gets through: for each of red, green and blue, the light the lamps
+// would give this place directly if nothing stood in the way, and the share of it that the rays say arrives. The lighting
+// pass (lib/lighting.glsl, directBlockLight) works each lamp's light out afresh every frame as if it arrived, and takes
+// the sum down by this share. So a lamp that flickers (lava, a Veil light) flickers at once, the share being the same
+// however bright it is, and only the shadows' edges are smoothed.
+//
+// This frame's share is taken from the pixel's own answers and those of its eight neighbours that lie on the same
+// surface (a neighbour on another surface, the sky, or a face the tracer did not ask about the lamp from has no say: a
+// "no" from a face turned away from the lamp, taken with its neighbours, drew a dark line along every edge). What was
+// kept for this place last frame is found again wherever the camera has moved, held to what this frame's answers round
+// the pixel allow (so a lamp switched off or moved, or ground newly in view, takes its new value at once and leaves no
+// ghost), and a little of this frame's share mixed in, as trace/denoise.frag does for the sun.
+//
+// The steadied answer: rgb the share for red, green and blue, alpha 1 where lamps that rays are asked about light this
+// place and 0 elsewhere. A pixel with no such lamps holds nothing, not "all": it is in no lamp's light, and a neighbour
+// that takes its kept value over (between pixels, last frame's picture is read blended) must not be lit by it. The share
+// is kept multiplied by alpha for that reason, and divided by the blended alpha when read back.
+//
+// The air's answers. The light in the air (sky/volumetric.frag) is drawn last of all, after the late rays have stored
+// their starts and answers in the tracer's image (trace/late.comp), so by then it holds no lamps' answers; this keeps
+// what it needs, at its size: for each pixel of the half-size picture, the surface the line of sight ends on at the
+// first of the four pixels of the frame it covers, and for each lamp whether its light reaches that surface, as most of
+// those four pixels that lie on the same surface say (a tie counts as reaching). rgb: a bit for each of the first 63
+// lamps, twenty-one in each number, as the tracer packs them (and nothing above them: the tracer's red carries how many
+// lamps glass coloured in its bits above the lamps', which are not kept here); alpha: how many of the four pixels gave
+// an answer, 0 where none did (sky, or no engine terrain).
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+#include "lib/terrain_frame.glsl"
+#include "lib/lamps.glsl"
+
+// the tracer's answers (rgb: the lamps' bits, twenty-one to a number), the frame's depth (the engine's terrain's, 1 where
+// there is none), what this pass kept last frame, the G-buffer's normals, the grid the lights are sorted into, and the
+// game's lightmap
+layout(binding = 0) uniform sampler2D uTraced;
+layout(binding = 1) uniform sampler2D uDepth;
+layout(binding = 2) uniform sampler2D uKept;
+layout(binding = 3) uniform sampler2D uNormals;
+layout(binding = 4) uniform sampler2D uLightCells;
+layout(binding = 5) uniform sampler2D uLightmap;
+// this turn's steadied picture, at the frame's size; the air's answers, at half of it
+layout(rgb10_a2, binding = 0) uniform writeonly image2D uSteady;
+layout(rgba32f, binding = 1) uniform writeonly image2D uAir;
+// Where the groups are sent (terrain.LampReach): uRegion, x0, y0, x1, y1 in the frame's pixels, inclusive and in whole
+// groups from the corner, the rectangle the lamps' reach can cover; uArea.xy the first pixel of the first group sent
+// (groups outside uRegion only put this turn's picture back to nothing), uArea.z 1 when the air's answers are kept.
+layout(std430, binding = 0) readonly buffer LampsRegion {
+	ivec4 uRegion;
+	ivec4 uArea;
+};
+
+// How much of this frame's share is mixed into what was kept: a little more than the sun's, for lamps move.
+const float TAKE = 0.15;
+// the bits of one of the tracer's numbers that are lamps
+const uint LAMP_BITS = (1u << 21) - 1u;
+// a group's pixels each way, and with the row and column round them that their neighbours are in
+const int TILE = 16, SPAN = TILE + 2;
+
+// The group's pixels and the ring round them, row by row from the bottom left: the depth, and where it is less than 1,
+// the distance ahead, the normal as the G-buffer holds it, and the tracer's answers. (Where the ring lies off the frame,
+// the frame's last row or column stands in for it, as the neighbours were read before.)
+shared float tileDepth[SPAN * SPAN];
+shared float tileAhead[SPAN * SPAN];
+shared vec2 tileFacing[SPAN * SPAN];
+shared uvec3 tileAnswers[SPAN * SPAN];
+// whether any pixel of the group is in a cell that lists a light, or outside the grid
+shared uint tileWanted;
+// the lightmap's colour at full block light, made linear: the same for every pixel
+shared vec3 tileFull;
+
+// The lamps directBlockLight looks at for a place: the eight its cell of the grid lists (the same reading of the same
+// texture), each one's place in the list a byte of listed, in the order directBlockLight takes them; how many there are.
+// inGrid: whether the place is inside the grid (outside it no light is listed, and none is known not to reach).
+int lampsListed(vec3 position, out uvec2 listed, out bool inGrid) {
+	int count = int(uLightInfo.x), found = 0;
+	listed = uvec2(0u);
+	ivec3 cell = ivec3(floor((position - uLightGrid.xyz) * 0.25));
+	inGrid = uLightGrid.w > 0.5 && all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, ivec3(32, 16, 32)));
+	if (inGrid) {
+		ivec2 at = ivec2((cell.y * 32 + cell.x) * 2, cell.z);
+		vec4 first = texelFetch(uLightCells, at, 0) * 255.0, second = texelFetch(uLightCells, at + ivec2(1, 0), 0) * 255.0;
+		for (int slot = 0; slot < 4; slot++) {
+			int one = int(first[slot] + 0.5), other = int(second[slot] + 0.5);
+			if (one > 0 && one <= count) {
+				listed[found >> 2] |= uint(one - 1) << uint((found & 3) * 8);
+				found++;
+			}
+			if (other > 0 && other <= count) {
+				listed[found >> 2] |= uint(other - 1) << uint((found & 3) * 8);
+				found++;
+			}
+		}
+	}
+	return found;
+}
+
+// The share of the light that arrives, for each of red, green and blue, of all there would be. (A colour none of the
+// lamps has, or as good as none, takes the share of the light as a whole.)
+vec3 lampShare(vec3 arriving, vec3 all) {
+	float strongest = max(all.r, max(all.g, all.b));
+	vec3 each = arriving / max(all, vec3(1.0e-12));
+	vec3 share = mix(vec3(dot(arriving, vec3(1.0)) / dot(all, vec3(1.0))), each, step(vec3(strongest * 1.0e-3), all));
+	return clamp(share, 0.0, 1.0);
+}
+
+vec3 placeAt(vec2 screen, float depth) {
+	vec4 clip = uInverseViewProjection * vec4(vec3(screen, depth) * 2.0 - 1.0, 1.0);
+	return clip.xyz / clip.w;
+}
+
+// Counts one more for each lamp whose bit is set in one: each lamp's count, 0 to 4, kept in three bits' places at once
+// for all of them (the lamp's bit of ones, twos and fours).
+void countIn(inout uvec3 ones, inout uvec3 twos, inout uvec3 fours, uvec3 one) {
+	uvec3 carry = ones & one;
+	ones ^= one;
+	uvec3 carryOn = twos & carry;
+	twos ^= carry;
+	fours |= carryOn;
+}
+
+// This pixel's steadied share (the picture's rgb) and whether it holds (alpha).
+//   centre    the pixel's place in the group's shared memory
+//   position  its surface, relative to the camera
+vec4 steadied(int centre, vec3 position, int listedCount, uvec2 listed) {
+	if (tileDepth[centre] >= 1.0 || listedCount == 0)
+		return vec4(0.0);
+	vec2 facing = tileFacing[centre];
+	vec3 normal = unpackNormal(facing * 2.0 - 1.0);
+
+	// The neighbours on the same surface, and how much each counts: the pixel itself four, the four beside it two, the
+	// four corners one. On the same surface: at about the same distance, its normal about the same. For every lamp at
+	// once: whether all of them say it reaches, whether any does, and how many of the four beside and of the four
+	// corners do, in bits' places.
+	float ahead = tileAhead[centre];
+	uvec3 own = tileAnswers[centre], allReach = own, someReach = own;
+	uvec3 besideOnes = uvec3(0u), besideTwos = uvec3(0u), besideFours = uvec3(0u);
+	uvec3 cornerOnes = uvec3(0u), cornerTwos = uvec3(0u), cornerFours = uvec3(0u);
+	float counted = 4.0;
+	for (int dy = -1; dy <= 1; dy++)
+		for (int dx = -1; dx <= 1; dx++) {
+			if (dx == 0 && dy == 0)
+				continue;
+			int there = centre + dy * SPAN + dx;
+			if (tileDepth[there] >= 1.0)
+				continue;
+			vec2 turned = tileFacing[there] - facing;
+			if (abs(tileAhead[there] - ahead) > 0.05 * ahead + 0.3 || dot(turned, turned) > 0.02)
+				continue;
+			uvec3 answers = tileAnswers[there];
+			allReach &= answers;
+			someReach |= answers;
+			if (dx == 0 || dy == 0) {
+				countIn(besideOnes, besideTwos, besideFours, answers);
+				counted += 2.0;
+			} else {
+				countIn(cornerOnes, cornerTwos, cornerFours, answers);
+				counted += 1.0;
+			}
+		}
+
+	// For the light-giving blocks and the added lights apart (the blocks' light is put into the picture with the
+	// lightmap's colour and how fully the lamps account for the place; the added lights' is added as it is): the light
+	// if nothing stood in the way, the light the rays let through this frame, and the least and most the neighbours'
+	// answers would let through.
+	vec3 blockAll = vec3(0.0), blockNow = vec3(0.0), blockLeast = vec3(0.0), blockMost = vec3(0.0);
+	vec3 addedAll = vec3(0.0), addedNow = vec3(0.0), addedLeast = vec3(0.0), addedMost = vec3(0.0);
+	float weight = 0.0;
+	for (int entry = 0; entry < listedCount; entry++) {
+		int i = int(listed[entry >> 2] >> uint((entry & 3) * 8) & 255u);
+		Lamp lamp = lampAt(i);
+		// (rays are asked about the first 63 lights only, and a light terrain does not stop has no answer to steady)
+		if (i >= 63 || lamp.shadowless || lamp.kind == LAMP_CARRIED)
+			continue;
+		vec3 to = lamp.at - position;
+		float away = length(to);
+		if (away >= lamp.reach)
+			continue;
+		if (lamp.kind == LAMP_BLOCK) {
+			float nearness = 1.0 - away / lamp.reach;
+			weight += nearness * nearness;
+		}
+		vec3 unshadowed = lampDirect(lamp, position, normal);
+		if (max(unshadowed.r, max(unshadowed.g, unshadowed.b)) <= 0.0)
+			continue;
+		int word = i / 21;
+		uint bit = uint(i % 21);
+		// how many say it reaches, each counted as much as it counts
+		uint sum = (own[word] >> bit & 1u) * 4u
+			+ ((besideOnes[word] >> bit & 1u) + (besideTwos[word] >> bit & 1u) * 2u + (besideFours[word] >> bit & 1u) * 4u) * 2u
+			+ (cornerOnes[word] >> bit & 1u) + (cornerTwos[word] >> bit & 1u) * 2u + (cornerFours[word] >> bit & 1u) * 4u;
+		float now = float(sum) / max(counted, 1.0e-3);
+		float least = float(allReach[word] >> bit & 1u), most = float(someReach[word] >> bit & 1u);
+		if (lamp.kind == LAMP_BLOCK) {
+			blockAll += unshadowed;
+			blockNow += unshadowed * now;
+			blockLeast += unshadowed * least;
+			blockMost += unshadowed * most;
+		} else {
+			addedAll += unshadowed;
+			addedNow += unshadowed * now;
+			addedLeast += unshadowed * least;
+			addedMost += unshadowed * most;
+		}
+	}
+	// the blocks' light as the lighting pass puts it into the picture (its "full * direct * 1.7", taken by "known")
+	vec3 toPicture = tileFull * 1.7 * clamp(weight * 4.0, 0.0, 1.0);
+	vec3 all = blockAll * toPicture + addedAll;
+	float strongest = max(all.r, max(all.g, all.b));
+	if (strongest <= 1.0e-6)
+		return vec4(0.0);
+	vec3 share = lampShare(blockNow * toPicture + addedNow, all), lowest = lampShare(blockLeast * toPicture + addedLeast, all),
+		highest = lampShare(blockMost * toPicture + addedMost, all);
+
+	// Where this place was on the screen last frame: by the view the screen's reflections keep (as trace/denoise.frag
+	// finds it) while they are on, else by the one the motion vectors keep, which is there whatever the settings. Both
+	// are last frame's view without its jitter. (uLamps.w: whether this pass ran last frame, so that what is in the
+	// kept picture is last frame's)
+	vec4 before;
+	if (uReflection.w > 0.5)
+		before = uPreviousViewProjection * vec4(position + uReflection.xyz, 1.0);
+	else if (uMotionFrame.w > 0.5)
+		before = uMotionPrevious * vec4(position + uMotionFrame.xyz, 1.0);
+	else
+		before = vec4(0.0);
+	vec2 place = before.xy / max(before.w, 1.0e-4) * 0.5 + 0.5;
+	if (uLamps.w < 0.5 || before.w <= 0.0 || place.x < 0.0 || place.x > 1.0 || place.y < 0.0 || place.y > 1.0)
+		return vec4(share, 1.0);
+	vec4 kept = textureLod(uKept, place, 0.0);
+	// (kept multiplied by whether it was lit by lamps at all; taken back out, a blend with an unlit neighbour is a blend
+	// with nothing. Mostly unlit, or no number at all, and it is not kept.)
+	if (!(kept.a > 0.25) || !(kept.r >= 0.0 && kept.g >= 0.0 && kept.b >= 0.0))
+		return vec4(share, 1.0);
+	vec3 steady = clamp(kept.rgb / kept.a, lowest, highest);
+	return vec4(mix(steady, share, TAKE), 1.0);
+}
+
+// The air's answers for the pixel of its half-size picture whose first pixel of the frame this is (centre, in the
+// group's shared memory): for each lamp whether its light reaches the surface there, as most of the four pixels that lie
+// on the same surface say, and how many of them did.
+vec4 airReach(int centre) {
+	if (tileDepth[centre] >= 1.0)
+		return vec4(0.0);
+	float ahead = tileAhead[centre];
+	uvec3 ones = uvec3(0u), twos = uvec3(0u), fours = uvec3(0u);
+	int answered = 0;
+	for (int k = 0; k < 4; k++) {
+		int one = centre + (k >> 1) * SPAN + (k & 1);
+		if (tileDepth[one] < 1.0 && abs(tileAhead[one] - ahead) <= 0.05 * ahead + 0.3) {
+			countIn(ones, twos, fours, tileAnswers[one] & uvec3(LAMP_BITS));
+			answered++;
+		}
+	}
+	// (a tie counting as reaching: one of one or two, two of three or four; with none answering, every bit, as a count
+	// of none against none is a tie)
+	uvec3 reach = answered == 0 ? uvec3(LAMP_BITS) : answered <= 2 ? ones | twos | fours : twos | fours;
+	return vec4(vec3(reach), float(answered));
+}
+
+void main() {
+	ivec2 size = textureSize(uDepth, 0), last = size - 1;
+	ivec2 local = ivec2(gl_LocalInvocationID.xy), corner = uArea.xy + ivec2(gl_WorkGroupID.xy) * TILE, pixel = corner + local;
+	bool inside = all(lessThan(pixel, size));
+	int index = local.y * TILE + local.x;
+	// A group outside where the lamps reach: in what this turn's picture last held, which is put back to nothing. (The
+	// rectangles are in whole groups, so a group is wholly in or wholly out.)
+	if (any(lessThan(corner, uRegion.xy)) || any(greaterThan(corner, uRegion.zw))) {
+		if (inside)
+			imageStore(uSteady, pixel, vec4(0.0));
+		return;
+	}
+
+	// The depths, and for each pixel the lights its cell lists.
+	if (index == 0) {
+		tileWanted = 0u;
+		tileFull = pow(lightmapColor(uLightmap, vec2(240.0, 0.0)).rgb, vec3(2.2));
+	}
+	for (int k = index; k < SPAN * SPAN; k += TILE * TILE)
+		tileDepth[k] = texelFetch(uDepth, clamp(corner + ivec2(k % SPAN, k / SPAN) - 1, ivec2(0), last), 0).r;
+	memoryBarrierShared();
+	barrier();
+	int centre = (local.y + 1) * SPAN + local.x + 1;
+	float depth = tileDepth[centre];
+	vec3 position = placeAt((vec2(pixel) + 0.5) / vec2(size), depth);
+	uvec2 listed = uvec2(0u);
+	bool inGrid = true;
+	int listedCount = 0;
+	if (inside && depth < 1.0) {
+		listedCount = lampsListed(position, listed, inGrid);
+		if (listedCount > 0 || !inGrid)
+			atomicOr(tileWanted, 1u);
+	}
+	memoryBarrierShared();
+	barrier();
+	// (no light reaches any pixel of the group: nothing steadied, and nothing the air will ask)
+	if (tileWanted == 0u) {
+		if (inside)
+			imageStore(uSteady, pixel, vec4(0.0));
+		return;
+	}
+
+	// The rest of what the neighbours need, where there is a surface.
+	for (int k = index; k < SPAN * SPAN; k += TILE * TILE) {
+		float deep = tileDepth[k];
+		if (deep < 1.0) {
+			ivec2 at = clamp(corner + ivec2(k % SPAN, k / SPAN) - 1, ivec2(0), last);
+			tileAhead[k] = distanceAhead((vec2(at) + 0.5) / vec2(size), deep);
+			tileFacing[k] = texelFetch(uNormals, at, 0).xy;
+			tileAnswers[k] = uvec3(texelFetch(uTraced, at, 0).rgb + 0.5);
+		}
+	}
+	memoryBarrierShared();
+	barrier();
+
+	if (!inside)
+		return;
+	imageStore(uSteady, pixel, steadied(centre, position, listedCount, listed));
+	// (the air's picture is half the frame's size, rounded down: its pixel at half this one's, from the first of its four)
+	if (uArea.z == 1 && (pixel.x & 1) == 0 && (pixel.y & 1) == 0 && all(lessThan(pixel >> 1, imageSize(uAir))))
+		imageStore(uAir, pixel >> 1, airReach(centre));
+}

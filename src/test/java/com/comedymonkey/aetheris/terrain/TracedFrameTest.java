@@ -1,5 +1,6 @@
 package com.comedymonkey.aetheris.terrain;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -169,9 +170,12 @@ class TracedFrameTest {
 		public void close() {}
 	}
 
-	/** One call to the device that draws or dispatches: which program, what it was given at each texture unit (and in what format), its images and its storage buffers. */
+	/**
+	 * One call to the device that draws or dispatches: which program, what it was given at each texture unit (and in what
+	 * format), its images and its storage buffers, and for a dispatch how many groups each way.
+	 */
 	private record Call(String method, String program, Map<Integer, String> textures, List<String> images, Map<Integer, String> buffers,
-		Map<Integer, TextureFormat> formats) {}
+		Map<Integer, TextureFormat> formats, List<Integer> groups) {}
 
 	private static final class Rig implements AutoCloseable {
 		final Map<Long, SectionMesh> meshes = new HashMap<>();
@@ -180,6 +184,8 @@ class TracedFrameTest {
 		final TerrainRenderer renderer;
 		final List<Call> calls = new ArrayList<>();
 		ByteBuffer uniforms;
+		/** What was last sent of where the lamps' pass runs (trace/lamps.comp's LampsRegion: the region, then the area's corner and the air's flag). */
+		final int[] lampsRegion = new int[8];
 
 		Rig() {
 			GfxDevice device = (GfxDevice) Proxy.newProxyInstance(GfxDevice.class.getClassLoader(), new Class<?>[] {GfxDevice.class},
@@ -191,6 +197,11 @@ class TracedFrameTest {
 						if (uniforms == null)
 							uniforms = ByteBuffer.allocateDirect(4096).order(ByteOrder.nativeOrder());
 						uniforms.put(offset, data, data.position(), data.remaining());
+					}
+					if (name.equals("writeBuffer") && "lamp shadows' region".equals(((GpuBuffer) arguments[0]).label())) {
+						ByteBuffer data = ((ByteBuffer) arguments[2]).duplicate().order(ByteOrder.nativeOrder());
+						for (int i = 0; i < 8; i++)
+							lampsRegion[i] = data.getInt(data.position() + i * 4);
 					}
 					if (name.startsWith("draw") || name.equals("dispatchCompute") && arguments.length > 5)
 						calls.add(call(name, arguments));
@@ -215,6 +226,10 @@ class TracedFrameTest {
 			Map<Integer, String> textures = new HashMap<>(), buffers = new HashMap<>();
 			Map<Integer, TextureFormat> formats = new HashMap<>();
 			List<String> images = new ArrayList<>();
+			List<Integer> groups = new ArrayList<>();
+			if (name.equals("dispatchCompute"))
+				for (int i = arguments.length - 3; i < arguments.length; i++)
+					groups.add((Integer) arguments[i]);
 			for (Object argument : arguments) {
 				if (argument instanceof GpuProgram one)
 					program = one.label();
@@ -230,7 +245,7 @@ class TracedFrameTest {
 							buffers.put(binding.index(), binding.buffer().label());
 					}
 			}
-			return new Call(name, program, textures, images, buffers, formats);
+			return new Call(name, program, textures, images, buffers, formats, groups);
 		}
 
 		private static ByteBuffer quad() {
@@ -545,6 +560,13 @@ class TracedFrameTest {
 			assertEquals(made, rig.only("terrain/resolve").textures().get(10), "the lighting pass reads what was made this frame");
 			assertEquals(1, rig.uniforms.getFloat(LAMPS + 8), "and is told it is there");
 			assertEquals(0, rig.uniforms.getFloat(LAMPS + 12), "the first frame has nothing of last frame's to build on");
+			// one dispatch makes it, and keeps the lamps' answers aside for the light in the air (on unless set off)
+			assertEquals("dispatchCompute", steadied.method());
+			assertEquals(List.of(made, "g-buffer/lamps' reach for the air"), steadied.images(), "into this turn's picture, and the air's");
+			assertEquals("lamp shadows' region", steadied.buffers().get(0));
+			// the torch is two blocks off, the camera inside the box round its reach: the whole screen, in groups of 16
+			assertArrayEquals(new int[] {0, 0, 319, 239, 0, 0, 1, 0}, rig.lampsRegion);
+			assertEquals(List.of(20, 15, 1), steadied.groups());
 
 			// the next frame builds on this one's, and the two pictures turn about
 			rig.frame();
@@ -642,14 +664,17 @@ class TracedFrameTest {
 			air = rig.only("sky/volumetric");
 			assertEquals("g-buffer/lamps' reach for the air", air.textures().get(4));
 			assertNull(air.textures().get(8));
-			Call kept = rig.only("trace/air lamps");
+			Call kept = rig.only("trace/lamps");
+			assertTrue(kept.images().contains("g-buffer/lamps' reach for the air"), "kept aside by the lamps' pass");
 			assertEquals("tracer rays", kept.textures().get(0));
 			assertEquals("g-buffer/depth", kept.textures().get(1));
+			assertEquals(1, rig.lampsRegion[6], "told to keep them");
 
 			// the light in the air off: nothing kept aside for it
 			rig.renderer.setVolumetric(0);
 			rig.frame();
-			assertTrue(rig.of("trace/air lamps").isEmpty());
+			assertEquals(List.of(1), rig.of("trace/lamps").stream().map(call -> call.images().size()).toList(), "the steadied picture alone");
+			assertEquals(0, rig.lampsRegion[6], "told not to keep them");
 		}
 	}
 
@@ -679,15 +704,121 @@ class TracedFrameTest {
 			rig.renderer.setVolumetric(1);
 			rig.renderer.setExtraLights(TORCH);
 			rig.frame();
-			int late = indexOf(rig.calls, "trace/late"), steadied = indexOf(rig.calls, "trace/lamps"), kept = indexOf(rig.calls, "trace/air lamps"),
-				air = indexOf(rig.calls, "sky/volumetric");
-			assertTrue(late >= 0 && steadied >= 0 && kept >= 0 && air >= 0, "every pass ran: " + rig.calls);
-			assertTrue(steadied < late && kept < late, "the lamps' answers are read before the late starts are stored over them");
+			int late = indexOf(rig.calls, "trace/late"), steadied = indexOf(rig.calls, "trace/lamps"), air = indexOf(rig.calls, "sky/volumetric");
+			assertTrue(late >= 0 && steadied >= 0 && air >= 0, "every pass ran: " + rig.calls);
+			assertTrue(steadied < late, "the lamps' answers are read, for the steadying and for the air, before the late starts are stored over them");
 			assertEquals("tracer rays", rig.calls.get(steadied).textures().get(0));
-			assertEquals("tracer rays", rig.calls.get(kept).textures().get(0));
+			assertTrue(rig.calls.get(steadied).images().contains("g-buffer/lamps' reach for the air"));
 			assertTrue(air > late);
 			assertFalse(rig.calls.get(air).textures().containsValue("tracer rays"), "the light in the air reads nothing of the tracer's image");
 			assertEquals("g-buffer/lamps' reach for the air", rig.calls.get(air).textures().get(4));
+		}
+	}
+
+	// ---- what the lamps' passes cost (docs/phases/15-cost-of-the-lamps-passes.md)
+
+	/** A torch behind the camera, as setExtraLights takes it: its reach in no part of the view. */
+	private static final double[] TORCH_BEHIND = {CAMERA_X, CAMERA_Y + 1, CAMERA_Z + 20, 6, 1, 0.8, 0.6};
+	/** A torch thirty blocks ahead: its reach in a small part of the view. */
+	private static final double[] TORCH_AHEAD = {CAMERA_X, CAMERA_Y, CAMERA_Z - 30, 3, 1, 0.8, 0.6};
+
+	/** The rectangle LampReach gives for these lights, seen from the rig's view. */
+	private static int[] reachOf(Rig rig, double[] lights) {
+		LampReach reach = new LampReach();
+		reach.begin(320, 240);
+		for (int i = 0; i < lights.length; i += 7)
+			reach.add(rig.view().viewProjection(), (float) (lights[i] - CAMERA_X), (float) (lights[i + 1] - CAMERA_Y), (float) (lights[i + 2] - CAMERA_Z), (float) lights[i + 3]);
+		return reach.region();
+	}
+
+	/**
+	 * Lamps whose reach covers no part of the screen: the pass is not run, the lighting pass is told no pixel has a
+	 * steadied share (and reads no picture), the light in the air is given no kept answers; and when a lamp comes into
+	 * view again, nothing of two frames ago is built on.
+	 */
+	@Test
+	void lampsThatCanLightNoPixelAreNotSteadiedAndNothingIsRead() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.renderer.setVolumetric(1);
+			rig.renderer.setExtraLights(TORCH);
+			rig.frame();
+			assertEquals(1, rig.of("trace/lamps").size());
+
+			rig.renderer.setExtraLights(TORCH_BEHIND);
+			rig.frame();
+			assertTrue(LampReach.isEmpty(reachOf(rig, TORCH_BEHIND)));
+			assertTrue(rig.of("trace/lamps").isEmpty(), "not run");
+			assertEquals(2, rig.uniforms.getFloat(LAMPS + 8), "no pixel has a steadied share");
+			assertNull(rig.only("terrain/resolve").textures().get(10), "no picture read");
+			assertNull(rig.only("sky/volumetric").textures().get(4), "nothing kept aside for the air");
+			assertEquals("tracer rays", rig.only("terrain/resolve").textures().get(12), "the rays' answers read as ever");
+
+			rig.renderer.setExtraLights(TORCH);
+			rig.frame();
+			assertEquals(1, rig.of("trace/lamps").size());
+			assertEquals(1, rig.uniforms.getFloat(LAMPS + 8));
+			assertEquals(0, rig.uniforms.getFloat(LAMPS + 12), "what was made two frames ago is not built on");
+			rig.frame();
+			assertEquals(1, rig.uniforms.getFloat(LAMPS + 12));
+
+			// to compare, the whole screen whatever the lamps cover, as before there were rectangles
+			rig.renderer.setExtraLights(TORCH_BEHIND);
+			System.setProperty("aetheris.lampsEverywhere", "true");
+			try {
+				rig.frame();
+			} finally {
+				System.clearProperty("aetheris.lampsEverywhere");
+			}
+			assertEquals(List.of(20, 15, 1), rig.only("trace/lamps").groups());
+			assertArrayEquals(new int[] {0, 0, 319, 239}, java.util.Arrays.copyOf(rig.lampsRegion, 4));
+			assertEquals(1, rig.uniforms.getFloat(LAMPS + 8));
+		}
+	}
+
+	/**
+	 * The pass runs only over the rectangle the lamps' reach covers, in whole groups, and over what this turn's picture held
+	 * outside it before, which it puts back to nothing; once that is done, the rectangle alone.
+	 */
+	@Test
+	void theLampsPassRunsWhereTheLampsReachAndPutsBackWhatItsPictureHeldBefore() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			int[] small = reachOf(rig, TORCH_AHEAD);
+			assertFalse(LampReach.isEmpty(small));
+			assertTrue((small[2] - small[0] + 1) * (small[3] - small[1] + 1) < 320 * 240 / 4, "a small part of the screen: " + java.util.Arrays.toString(small));
+
+			// the whole screen, into the first picture
+			rig.renderer.setExtraLights(TORCH);
+			rig.frame();
+			String whole = rig.only("trace/lamps").images().get(0);
+			assertEquals(List.of(20, 15, 1), rig.only("trace/lamps").groups());
+
+			// the torch ahead, into the second picture, which has held nothing: its rectangle alone
+			rig.renderer.setExtraLights(TORCH_AHEAD);
+			rig.frame();
+			Call second = rig.only("trace/lamps");
+			assertFalse(whole.equals(second.images().get(0)));
+			assertArrayEquals(new int[] {small[0], small[1], small[2], small[3], small[0], small[1]}, java.util.Arrays.copyOf(rig.lampsRegion, 6));
+			assertEquals(List.of(LampReach.groups(small[0], small[2]), LampReach.groups(small[1], small[3]), 1), second.groups());
+
+			// into the first again, which held the whole screen: all of it, to put back to nothing outside the rectangle
+			rig.frame();
+			Call third = rig.only("trace/lamps");
+			assertEquals(whole, third.images().get(0));
+			assertArrayEquals(new int[] {small[0], small[1], small[2], small[3], 0, 0}, java.util.Arrays.copyOf(rig.lampsRegion, 6));
+			assertEquals(List.of(20, 15, 1), third.groups());
+
+			// and from then on the rectangle alone, in each
+			for (int frame = 0; frame < 2; frame++) {
+				rig.frame();
+				assertEquals(List.of(LampReach.groups(small[0], small[2]), LampReach.groups(small[1], small[3]), 1), rig.only("trace/lamps").groups());
+			}
+			assertEquals(1, rig.uniforms.getFloat(LAMPS + 12), "each built on the frame before");
 		}
 	}
 

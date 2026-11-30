@@ -705,8 +705,12 @@ class TraceShaderTest {
 
 	@Test
 	void theLampsSteadyingTheLightInTheAirAndTheLightingPassCompileWithTheTexturesTheRendererGives() {
-		// as TerrainRenderer.steadyLampShadows draws it: the answers, the depth, what was kept, the normals, the grid, the lightmap
-		assertEquals(List.of(0, 1, 2, 3, 4, 5), samplers(fragment("trace/lamps.frag")));
+		// as TerrainRenderer.steadyLampShadows dispatches it: where to run as storage buffer 0; the answers, the depth, what
+		// was kept, the normals, the grid, the lightmap as textures from 0; this turn's steadied picture as image 0 and the
+		// air's answers as image 1. For OpenGL, as the driver compiles it, and with the kinds moved apart as for Vulkan.
+		assertEquals(List.of(0, 1, 2, 3, 4, 5), samplers(computeModule("trace/lamps.comp").bindings));
+		assertEquals(List.of(storage(0), texture(0), texture(1), texture(2), texture(3), texture(4), texture(5), image(0), image(1), uniform(0)),
+			sorted(engineCompute("trace/lamps.comp")));
 		// as drawVolumetric: the frame's depth; the terrain's depth, normals and light levels and the rays' answers; the
 		// sun's two maps; the lamps' shadow pictures
 		assertEquals(List.of(0, 1, 2, 3, 4, 6, 7, 8), samplers(fragment("sky/volumetric.frag")));
@@ -718,7 +722,7 @@ class TraceShaderTest {
 
 	@Test
 	void theFramesLampNumbersAreWhereTheRendererWritesThem() throws ReflectiveOperationException {
-		Spirv spirv = fragmentModule("trace/lamps.frag", Map.of());
+		Spirv spirv = computeModule("trace/lamps.comp");
 		Map<String, Integer> offsets = spirv.memberOffsets(spirv.struct("TerrainFrame"));
 		assertEquals(field(com.comedymonkey.aetheris.terrain.TerrainRenderer.class, "LAMPS_AT").getInt(null), offsets.get("uLamps"), "uLamps");
 		// (the room it took was the unused view's: what comes after it has not moved)
@@ -732,13 +736,13 @@ class TraceShaderTest {
 	void theLampsBitsAreReadWhereTheTracerWritesThemBySteadyingAndByTheAir() throws ReflectiveOperationException {
 		int most = constant("MOST_LIGHTS");
 		int perNumber = Integer.parseInt(find(shader, "reaches\\[i / (\\d+)\\]", "the lights a number holds"));
-		for (String path : new String[] {"trace/lamps.frag", "sky/volumetric.frag"}) {
+		for (String path : new String[] {"trace/lamps.comp", "sky/volumetric.frag"}) {
 			String source = file(path);
 			assertEquals(perNumber, Integer.parseInt(find(source, "int word = i / (\\d+);", path + ": lights a number")));
 			assertEquals(perNumber, Integer.parseInt(find(source, "uint bit = uint\\(i % (\\d+)\\);", path + ": the bit")));
 			assertTrue(source.contains(".rgb + 0.5)"), path + " rounds the answer back to whole numbers");
 		}
-		assertEquals(most, Integer.parseInt(find(file("trace/lamps.frag"), "if \\(i >= (\\d+) \\|\\|", "the steadying's last traced light")));
+		assertEquals(most, Integer.parseInt(find(file("trace/lamps.comp"), "if \\(i >= (\\d+) \\|\\|", "the steadying's last traced light")));
 		assertEquals(most, Integer.parseInt(find(file("sky/volumetric.frag"), "else if \\(i < (\\d+) &&", "the air's last traced light")));
 		// The air takes a surface's answer for a lamp only where the tracer asked: from a surface that faces the lamp, by
 		// the same rule (with the way from the lamp to the surface, and the light taken to stand off the surface alike).
@@ -811,21 +815,93 @@ class TraceShaderTest {
 	}
 
 	@Test
-	void theLampsReachKeptAsideForTheAirCompilesAndKeepsTheLampsBitsAlone() throws IOException {
-		// as TerrainRenderer.keepLampsForAir draws it: the tracer's answers and the terrain's depth
-		assertEquals(List.of(0, 1), samplers(fragment("trace/airlamps.frag")));
+	void theLampsReachKeptAsideForTheAirKeepsTheLampsBitsAlone() throws IOException {
 		int perNumber = Integer.parseInt(find(shader, "reaches\\[i / (\\d+)\\]", "the lights a number holds"));
-		String kept = file("trace/airlamps.frag");
+		String kept = file("trace/lamps.comp");
 		// the lamps' bits and nothing above them: the tracer's red carries how many lamps glass coloured just above
 		// (lib/lighting.glsl, LAMPS_LISTED_SHIFT), which the air must not take for lamps
 		assertTrue(kept.contains("const uint LAMP_BITS = (1u << " + perNumber + ") - 1u;"), "the lamps' bits of a number");
-		assertTrue(kept.contains("& uvec3(LAMP_BITS)"), "masked off as they are read");
-		assertTrue(kept.contains("bit < " + perNumber + "u"), "every lamp's bit kept");
+		assertTrue(kept.contains("countIn(ones, twos, fours, tileAnswers[one] & uvec3(LAMP_BITS));"), "masked off as they are read");
+		// every lamp's bit kept, all twenty-one of each number at once (the counts in bits' places: LampsArithmeticTest)
+		assertTrue(kept.contains("uvec3 reach = answered == 0 ? uvec3(LAMP_BITS) : answered <= 2 ? ones | twos | fours : twos | fours;"));
+		// at its own pixel of the half-size picture, from the first of the four pixels of the frame it covers and the three
+		// beyond it, right and up, as the light in the air reads the surface there (readLineEnd's base)
+		assertTrue(kept.contains("imageStore(uAir, pixel >> 1, airReach(centre));"));
+		assertTrue(kept.contains("(pixel.x & 1) == 0 && (pixel.y & 1) == 0 && all(lessThan(pixel >> 1, imageSize(uAir)))"));
+		assertTrue(kept.contains("int one = centre + (k >> 1) * SPAN + (k & 1);"));
+		assertTrue(file("sky/volumetric.frag").contains("ivec2 base = clamp(ivec2(gl_FragCoord.xy) * 2, ivec2(0), max(size - 2, ivec2(0)));"));
+		// and at half the frame's size, as the light in the air is drawn
+		String renderer = readJava("terrain/TerrainRenderer.java");
+		assertTrue(renderer.contains("\"g-buffer/lamps' reach for the air\", Math.max(1, gbufferWidth / 2), Math.max(1, gbufferHeight / 2)"));
 		String lighting = Files.readString(ROOT.resolve("lib/lighting.glsl"));
 		assertEquals(perNumber, Integer.parseInt(find(lighting, "LAMPS_LISTED_SHIFT = (\\d+)u", "where the count of lamps glass coloured begins")),
 			"the count of lamps glass coloured begins just above the lamps' bits");
 		// and the air reads one kept answer at its own pixel, at the size it is drawn
 		assertTrue(file("sky/volumetric.frag").contains("texelFetch(uLampsForAir, ivec2(gl_FragCoord.xy), 0)"));
+	}
+
+	// ---- what the lamps' passes cost (docs/phases/15-cost-of-the-lamps-passes.md)
+
+	@Test
+	void theLampsPassIsSentInGroupsOfTheSizeTheRendererCountsAndReadsItsNeighboursAsTheTwoPassesDid() throws IOException {
+		String pass = file("trace/lamps.comp");
+		int tile = com.comedymonkey.aetheris.terrain.LampReach.TILE;
+		assertTrue(pass.contains("layout(local_size_x = " + tile + ", local_size_y = " + tile + ") in;"), "groups of LampReach.TILE each way");
+		assertEquals(tile, Integer.parseInt(find(pass, "const int TILE = (\\d+), SPAN = TILE \\+ 2;", "the group's size in the shader")));
+		// the neighbours on the same surface, by the two passes' own rules: the steadying's (distance and normal) and the
+		// air's (distance alone), each against the pixel's own distance ahead
+		assertTrue(pass.contains("if (abs(tileAhead[there] - ahead) > 0.05 * ahead + 0.3 || dot(turned, turned) > 0.02)"));
+		assertTrue(pass.contains("if (tileDepth[one] < 1.0 && abs(tileAhead[one] - ahead) <= 0.05 * ahead + 0.3) {"));
+		// the distance ahead of every pixel by its middle, the same as the tracer starts its rays from (trace/depth.comp)
+		assertTrue(pass.contains("tileAhead[k] = distanceAhead((vec2(at) + 0.5) / vec2(size), deep);"));
+		assertTrue(pass.contains("vec3 position = placeAt((vec2(pixel) + 0.5) / vec2(size), depth);"));
+		assertTrue(file("trace/depth.comp").contains("(vec2(texel) + 0.5) / vec2(size)"));
+		// off the frame, its last row or column, as the neighbours were read before
+		assertTrue(pass.contains("clamp(corner + ivec2(k % SPAN, k / SPAN) - 1, ivec2(0), last)"));
+		// the pixel four, those beside it two, the corners one; the counts of those saying yes, in bits' places
+		assertTrue(pass.contains("float counted = 4.0;"));
+		assertTrue(spaced(pass).contains("if (dx == 0 || dy == 0) { countIn(besideOnes, besideTwos, besideFours, answers); counted += 2.0; } "
+			+ "else { countIn(cornerOnes, cornerTwos, cornerFours, answers); counted += 1.0; }"));
+	}
+
+	@Test
+	void whereNoLampLightsAnyPixelTheLightingPassReadsNoSteadiedShare() throws IOException {
+		// uLamps.z: 1 with this frame's picture bound, 2 when the lamps light no pixel of the screen (the pass was not run)
+		String resolve = Files.readString(ROOT.resolve("terrain/resolve.frag"));
+		assertTrue(spaced(resolve).contains("if (uLamps.z > 0.5) { if (uLamps.z < 1.5) tracedLampsSteady = texelFetch(uTracedLampsSteady, pixel, 0); } else {"),
+			"the picture read only when it is bound; with 2 neither it nor the neighbours' answers");
+		String renderer = readJava("terrain/TerrainRenderer.java");
+		assertTrue(renderer.contains("lampsSteadied ? 1 : lampsNowhere ? 2 : 0"));
+		// (and no other pass reads it)
+		for (String path : new String[] {"terrain/forward.frag", "foreign/light.frag", "sky/volumetric.frag", "trace/lamps.comp"})
+			assertFalse(file(path).contains("uLamps.z"), path);
+	}
+
+	@Test
+	void aLampsRayIsAskedInAsFewQueriesAsGiveTheSameAnswers() {
+		// (docs/phases/15) quads with holes do not count within the lamp's own block: they count from holesCountFrom along
+		// the ray, 0 for every ray but a lamp's
+		assertTrue(shader.contains("float holesCountFrom = 0.0;"));
+		assertTrue(shader.contains("if (rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom && solidThere(query, marks)"));
+		// thrown down: beyond the own block everything, asked first; within it the terrain alone, no quad with holes counting
+		// (from past the end of that query)
+		String rays = spaced(shader);
+		assertTrue(rays.contains("bool stopped = false; if (reach > 0.01) { if (down) { "
+			+ "stopped = reach > clear && blocked(from + along * clear, along, reach - clear, true, false, MASK_ALL); "
+			+ "holesCountFrom = clear + 1.0; stopped = stopped || blocked(from, along, clear, true, false, MASK_TERRAIN); "), "a ray thrown down");
+		// any other: everything, all the way, in one query from the lamp, quads with holes counting from the own block's end;
+		// and back to 0 for every ray after
+		assertTrue(rays.contains("} else { holesCountFrom = clear; stopped = blocked(from, along, reach, true, false, MASK_ALL); } holesCountFrom = 0.0; }"),
+			"any other ray");
+		assertEquals(4, shader.split("holesCountFrom = ", -1).length - 1, "set at its start, for each kind of lamp ray, and back");
+		// the own block's extent, and the grain that says which rays count as thrown down, as the owner's lamps have them
+		assertTrue(shader.contains("float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));"));
+		assertTrue(shader.contains("bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);"));
+	}
+
+	/** A source with every run of spaces, tabs and line ends made one space, for finding lines in it however they are laid out. */
+	private static String spaced(String source) {
+		return source.replaceAll("\\s+", " ");
 	}
 
 	private static Field field(Class<?> owner, String name) throws NoSuchFieldException {
@@ -955,6 +1031,15 @@ class TraceShaderTest {
 
 	/** A fragment shader of the engine's, compiled for OpenGL, as a module to look into. */
 	private static Spirv fragmentModule(String path, Map<String, String> defines) {
+		return openGlModule(path, defines, shaderc_glsl_fragment_shader);
+	}
+
+	/** A compute shader of the engine's, compiled for OpenGL as the renderer has the driver compile it, as a module to look into. */
+	private static Spirv computeModule(String path) {
+		return openGlModule(path, Map.of(), shaderc_glsl_compute_shader);
+	}
+
+	private static Spirv openGlModule(String path, Map<String, String> defines, int stage) {
 		long compiler = shaderc_compiler_initialize(), options = shaderc_compile_options_initialize(), result = 0;
 		// (the source is put in memory of its own, not on LWJGL's scratch stack: the lighting pass with its includes is
 		// larger than the 64 KB that stack has)
@@ -964,7 +1049,7 @@ class TraceShaderTest {
 			shaderc_compile_options_set_target_env(options, shaderc_target_env_opengl, shaderc_env_version_opengl_4_5);
 			// (the stages' inputs and outputs are matched by name in OpenGL; SPIR-V wants them numbered)
 			shaderc_compile_options_set_auto_map_locations(options, true);
-			result = shaderc_compile_into_spv(compiler, source, shaderc_glsl_fragment_shader, name, entry, options);
+			result = shaderc_compile_into_spv(compiler, source, stage, name, entry, options);
 			assertTrue(result != 0, path + ": the compiler returned nothing");
 			assertEquals(shaderc_compilation_status_success, shaderc_result_get_compilation_status(result), path + " did not compile:\n" + shaderc_result_get_error_message(result));
 			return new Spirv(shaderc_result_get_bytes(result));

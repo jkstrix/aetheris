@@ -2442,8 +2442,10 @@ public final class TracedSun implements SunTracer {
 		//   sun      quads that belong to a light brighter than its surroundings do not count
 		//   mask     what may stop it (MASK_ALL: terrain, entities and block entities alike)
 		// While a lamp's ray is inside the lamp's own block (see where the lamps' rays are sent): quads with holes do not
-		// count there.
-		bool inLampsOwnBlock = false;
+		// count there. They count only from this far along the ray: 0 for every other ray, the end of the lamp's own block
+		// for a lamp's ray asked about all the way in one, and past the end of the ray for one asked about its own block
+		// alone.
+		float holesCountFrom = 0.0;
 
 		bool blocked(vec3 from, vec3 towards, float reach, bool culling, bool sun, uint mask) {
 			rayQueryEXT query;
@@ -2455,7 +2457,8 @@ public final class TracedSun implements SunTracer {
 					// (Nor does a fluid that gives light stand in a lamp's way, lava: its surface is drawn facing down as well
 					// as up, so a ray from a light in the lava met the underside of the lava's own surface at once, and a
 					// lake of lava lit nothing round it. The marks' low bits are the vertex's: 8 a fluid, 64 its own light.)
-					if (!inLampsOwnBlock && solidThere(query, marks) && !(sun && (marks & MARK_OWN_LIGHT) != 0u) && !(!sun && (marks & 72u) == 72u))
+					if (rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom && solidThere(query, marks) && !(sun && (marks & MARK_OWN_LIGHT) != 0u)
+						&& !(!sun && (marks & 72u) == 72u))
 						rayQueryConfirmIntersectionEXT(query);
 				}
 			}
@@ -3059,7 +3062,7 @@ public final class TracedSun implements SunTracer {
 				if (away >= one.w || dot(normal, to - normal * 0.6) > 0.2 * away)
 					continue;
 				// (the light is taken to be a little ball, not a point, so its shadows' edges are not razor sharp)
-				// (and a different place in the ball each frame: the lamps' answers are steadied over time, shaders/trace/lamps.frag,
+				// (and a different place in the ball each frame: the lamps' answers are steadied over time, shaders/trace/lamps.comp,
 				// which has nothing to steady while every frame asks the same question; the grain stood still, and showed
 				// wherever a lamp shines through its own louvres)
 				float turn = frame.towardsSun.w;
@@ -3077,7 +3080,7 @@ public final class TracedSun implements SunTracer {
 				//   nothing drawn apart from the terrain there (by a block entity or Flywheel: another mod's lamp head) stops
 				//   the light it throws down, which is what a shade is for. Whether a ray counts as going down is decided
 				//   with a grain that changes each frame, between a seventh and a half of its length downwards, and the
-				//   answers are steadied over time (shaders/trace/lamps.frag): with one fixed slope there was a bright disc
+				//   answers are steadied over time (shaders/trace/lamps.comp): with one fixed slope there was a bright disc
 				//   with a hard edge under every lamp (tried).
 				// The terrain's own quads without holes always count, there as anywhere: a lamp that is not at its block's
 				// middle (another mod's light, put where its lens is) has a wall within that half block, and with nothing
@@ -3085,13 +3088,27 @@ public final class TracedSun implements SunTracer {
 				// Veil light a block and a half behind a wall). Sideways and up a fitting still shapes its lamp's light: a
 				// bollard's cap and louvres (with nothing in a lamp's own block counting, a street of bollards was lit
 				// evenly from end to end, tried).
+				// (Asked of the acceleration structure in as few queries as give those answers: a query has a cost of its own,
+				// in finding its way down the structure to where the ray begins, before it meets anything. A ray thrown down is
+				// two questions, the terrain alone in the lamp's own block and everything beyond it, and is asked them
+				// beyond first, where a ray is most often stopped, and its own block only where it was not. Any other ray asks
+				// everything all the way, in one query from the lamp, which passes quads with holes while they are within the
+				// lamp's own block: what the two queries it was asked in answered. docs/phases/15-cost-of-the-lamps-passes.md)
 				vec3 along = way / far;
 				float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));
 				bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
-				inLampsOwnBlock = true;
-				bool stopped = reach > 0.01 && blocked(from, along, clear, true, false, down ? MASK_TERRAIN : MASK_ALL);
-				inLampsOwnBlock = false;
-				stopped = stopped || reach > clear && blocked(from + along * clear, along, reach - clear, true, false, MASK_ALL);
+				bool stopped = false;
+				if (reach > 0.01) {
+					if (down) {
+						stopped = reach > clear && blocked(from + along * clear, along, reach - clear, true, false, MASK_ALL);
+						holesCountFrom = clear + 1.0;
+						stopped = stopped || blocked(from, along, clear, true, false, MASK_TERRAIN);
+					} else {
+						holesCountFrom = clear;
+						stopped = blocked(from, along, reach, true, false, MASK_ALL);
+					}
+					holesCountFrom = 0.0;
+				}
 				if (!stopped) {
 					reaches[i / 21] |= 1u << uint(i % 21);
 					uvec3 steps = uvec3(clamp((1.0 - tintSeen) * float(LAMP_STEPS) + 0.5, 0.0, float(LAMP_STEPS)));
