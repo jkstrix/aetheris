@@ -120,8 +120,16 @@ class LampRaysCountTest {
 		street.lamps.add(new Lamp(new double[] {x, y, z}, new ArrayList<>(street.boxes.subList(before, street.boxes.size()))));
 	}
 
-	/** What one pixel's lamps cost: lamps in reach that it faces, queries as it was, and kept (expected over frames). */
-	record Pixel(int lamps, double before, double kept, double nearStopped, double proven, double whole, double blocks) {}
+	/**
+	 * What one pixel's lamps cost: lamps in reach that it faces, queries as it was, and kept (expected over frames); and,
+	 * for the approach weighed and not built (docs/phases/15-the-lamps-rays.md, "a lamp too faint to matter"), how many of
+	 * its lamps give it less than WEAK of the lamps' light it would have if nothing stood in the way, and how many of the
+	 * queries kept are those faint lamps'.
+	 */
+	record Pixel(int lamps, double before, double kept, double nearStopped, double proven, double whole, double blocks, int weak, double keptWeak) {}
+
+	/** A lamp's share of a pixel's unshadowed lamp light below which it is counted as faint. */
+	static final double WEAK = 0.02;
 
 	/**
 	 * A pixel's lamps, by the tracer's rules: each in reach (15) whose light the surface faces (the lamps' loop's test); for
@@ -131,6 +139,10 @@ class LampRaysCountTest {
 	static Pixel pixel(Street street, double[] place, double[] normal, int frames, Random random) {
 		int lamps = 0;
 		double kept = 0, nearStopped = 0, proven = 0, whole = 0, blocks = 0;
+		// (each lamp's light at the pixel if nothing stood in the way, as lib/lighting.glsl's directBlockLight weighs it:
+		// left cubed over 1 + 0.08 d squared, by how the surface faces it)
+		List<Double> strengths = new ArrayList<>();
+		List<Double> keptEach = new ArrayList<>();
 		for (Lamp lamp : street.lamps) {
 			double[] to = new double[3];
 			double away = 0;
@@ -147,6 +159,9 @@ class LampRaysCountTest {
 			if (facing > 0.2 * away)
 				continue;
 			lamps++;
+			double left = 1 - away / 15, towards = Math.max(0, -(normal[0] * to[0] + normal[1] * to[1] + normal[2] * to[2]) / away);
+			strengths.add(left * left * left / (1 + 0.08 * away * away) * towards);
+			double keptBefore = kept;
 			for (int f = 0; f < frames; f++) {
 				double[] from = new double[3], way = new double[3];
 				double far = 0;
@@ -186,8 +201,19 @@ class LampRaysCountTest {
 				else
 					kept += 1.0 / frames;
 			}
+			keptEach.add(kept - keptBefore);
 		}
-		return new Pixel(lamps, lamps, kept, nearStopped, proven, whole, blocks);
+		double total = 0;
+		for (double one : strengths)
+			total += one;
+		int weak = 0;
+		double keptWeak = 0;
+		for (int k = 0; k < strengths.size(); k++)
+			if (strengths.get(k) < WEAK * total) {
+				weak++;
+				keptWeak += keptEach.get(k);
+			}
+		return new Pixel(lamps, lamps, kept, nearStopped, proven, whole, blocks, weak, keptWeak);
 	}
 
 	@Test
@@ -220,7 +246,7 @@ class LampRaysCountTest {
 		// grouped by where the pixel is and by how many lamps it has, as FrameRaysCountTest's rows are
 		int[][] groups = {{0, 64, 0}, {0, 64, 1}, {1, 3, 2}, {7, 9, 2}, {10, 14, 2}, {15, 22, 2}, {0, 64, 2}};
 		String[] names = {"the floor", "the walls", "1 to 3 lamps", "7 to 9 lamps", "10 to 14 lamps", "15 to 22 lamps", "every pixel"};
-		double[][] sums = new double[groups.length][8];
+		double[][] sums = new double[groups.length][10];
 		double floorBefore = 0, floorKept = 0;
 		for (int p = 0; p < places.size(); p += 3) {
 			Pixel one = pixel(street, places.get(p), normals.get(p), 24, random);
@@ -239,6 +265,8 @@ class LampRaysCountTest {
 					sum[5] += one.proven();
 					sum[6] += one.whole();
 					sum[7] += one.blocks();
+					sum[8] += one.weak();
+					sum[9] += one.keptWeak();
 				}
 		}
 		StringBuilder table = new StringBuilder("the lamps' queries a pixel in the model street (lamps in reach the surface faces; as it was; kept):\n");
@@ -253,9 +281,9 @@ class LampRaysCountTest {
 			double kept = sum[1] - sum[6], readBytes = (sum[1] * 16 + kept * (8 + 16) + sum[7] * 12) / n;
 			table.append(String.format(Locale.ROOT,
 				"%-15s %5d pixels: %5.1f lamps; queries %5.1f -> %4.2f (%.0f%%); of the lamps' rays, %4.1f%% stopped by the fitting, %4.1f%% proven clear beyond, "
-					+ "%4.1f%% sent whole (within the sphere); %5.1f blocks walked, %4.0f bytes read%n",
+					+ "%4.1f%% sent whole (within the sphere); %5.1f blocks walked, %4.0f bytes read; %4.1f lamps under 2%% of its light, %4.2f of the queries kept theirs%n",
 				names[g], (int) n, sum[1] / n, sum[2] / n, sum[3] / n, 100 * sum[3] / sum[2], 100 * sum[4] / sum[1], 100 * sum[5] / sum[1], 100 * sum[6] / sum[1],
-				sum[7] / n, readBytes));
+				sum[7] / n, readBytes, sum[8] / n, sum[9] / n));
 		}
 		System.out.print(table);
 		// the street's floor as a whole: kept, a small part of the queries, the share FrameRaysCountTest's "kept" rows take
