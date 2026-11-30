@@ -477,6 +477,7 @@ final class DevScreenshots {
 			LOGGER.info("  {}", MovingStructureFeed.describe(engine.terrainRenderer()));
 			LOGGER.info("  far terrain: {}", engine.terrainRenderer().describeFarTerrain());
 			LOGGER.info("  {}", EntityCapture.describe());
+			LOGGER.info("  {}", BlockEntityCapture.describe());
 			LOGGER.info("  upscaling: {}", AetherisClient.upscalingState());
 			if (AetherisConfig.AUTO_EXPOSURE.get())
 				LOGGER.info("  {}", AutoExposure.describe());

@@ -418,4 +418,115 @@ class EntityCaptureMeasurements {
 			System.out.printf(Locale.ROOT, "six creatures and the player, %s: %.1f us a frame on average (the marks %.2f us of it), %s%n",
 				strategy == 0 ? "every one drawn again (as it was)" : "the unchanged copied (as now)", best[strategy], bestMarks[strategy], counts[strategy]);
 	}
+
+	/**
+	 * The lake as the card found it (open item RT22): 78 entities in the 256-block ball, every one alive and moving each tick
+	 * (as the card's report showed: none copied), placed at random in the ball (so most are far: within 32 blocks are about
+	 * 0.2 per cent of the ball, within 96 about 5), three of them close by, and the player, whose arms sway. 150 frames a
+	 * second, 20 ticks. Every entity drawn every frame (as opt-b first had it, and as with aetheris.entitiesEveryFrame), against
+	 * the near drawn every frame and the far drawn once a tick (or four) and moved between, worked out as EntityCapture does.
+	 */
+	@Test
+	void whatAFrameOverTheLakeCosts() {
+		List<Kind> kinds = kinds();
+		drawnElsewhere(kinds);
+		TextureMeans skin = skin();
+		ShapeWriter.Textures textures = key -> skin;
+		double[] best = {Double.MAX_VALUE, Double.MAX_VALUE};
+		String[] counts = new String[2];
+		for (int round = 0; round < 8; round++) {
+			int strategy = round % 2;
+			java.util.Random random = new java.util.Random(78);
+			List<Creature> scene = new ArrayList<>();
+			for (int i = 0; i < 78; i++) {
+				double distance = i < 3 ? 6 + i * 6 : 256 * Math.cbrt(random.nextDouble()), angle = random.nextDouble() * Math.PI * 2;
+				scene.add(new Creature(kinds.get(i % 3), Math.cos(angle) * distance, Math.sin(angle) * distance, true, false));
+			}
+			scene.add(new Creature(kinds.get(3), 0.5, 0.5, false, true));
+			ShapeWriter writer = new ShapeWriter(60_000, true);
+			ReusedShapes reused = new ReusedShapes(writer);
+			PoseStack pose = new PoseStack();
+			long spent = 0;
+			int frames = 0, draws = 0, moves = 0;
+			float partialTick = 0;
+			long tick = 0;
+			double framesPerTick = 7.5;
+			int n = scene.size();
+			long[] marks = new long[n], changes = new long[n];
+			int[] every = new int[n];
+			for (int frame = 0; frame < 9_000; frame++) {
+				partialTick += 20f / 150;
+				if (partialTick >= 1) {
+					partialTick -= 1;
+					tick++;
+					for (Creature creature : scene)
+						creature.tick();
+				}
+				long t0 = System.nanoTime();
+				double farDraws = 0;
+				for (int i = 0; i < n; i++) {
+					ArmorStand state = scene.get(i).state;
+					marks[i] = EntityCapture.mark(17, state, partialTick);
+					changes[i] = EntityCapture.changes(state);
+					double x = Mth.lerp(partialTick, state.xOld, state.getX()), z = state.getZ(), away = x * x + z * z;
+					every[i] = strategy == 0 || away <= EntityCapture.NEAR * EntityCapture.NEAR || i == n - 1 ? 0 : away <= EntityCapture.FAR * EntityCapture.FAR ? 1
+						: EntityCapture.FAR_EVERY_TICKS;
+					if (every[i] > 0)
+						farDraws += 1.0 / every[i];
+				}
+				writer.begin(textures);
+				reused.begin(tick, 0, 0, 64, 0, (int) Math.ceil(farDraws / framesPerTick) + 1, false);
+				for (int i = 0; i < n; i++) {
+					Creature creature = scene.get(i);
+					ArmorStand state = creature.state;
+					double x = Mth.lerp(partialTick, state.xOld, state.getX());
+					float yaw = EntityCapture.yaw(state, partialTick);
+					boolean written = every[i] == 0 ? reused.reuse(creature, marks[i], changes[i], x, 64, state.getZ(), yaw)
+						: reused.reuseMoved(creature, changes[i], every[i], x, 64, state.getZ(), yaw);
+					if (written)
+						continue;
+					creature.draw(pose, writer, partialTick, 0, 0);
+					reused.drawn();
+				}
+				writer.finish();
+				reused.finish();
+				writer.sameAsLast();
+				long t1 = System.nanoTime();
+				if (frame >= 3_000) {
+					frames++;
+					spent += t1 - t0;
+					draws += reused.drawnCount() + reused.triedCount();
+					moves += reused.movedCount();
+				}
+			}
+			if (spent / 1e3 / frames < best[strategy])
+				best[strategy] = spent / 1e3 / frames;
+			counts[strategy] = String.format(Locale.ROOT, "%.2f drawn and %.2f moved a frame", draws / (double) frames, moves / (double) frames);
+		}
+		for (int strategy = 0; strategy < 2; strategy++)
+			System.out.printf(Locale.ROOT, "the lake, 78 moving and the player, %s: %.1f us a frame on average, %s%n",
+				strategy == 0 ? "every one drawn every frame" : "near every frame, far once a tick and moved", best[strategy], counts[strategy]);
+		// and what moving one creature's quads costs, against drawing it
+		ShapeWriter writer = new ShapeWriter(60_000, true);
+		writer.begin(textures);
+		Creature cow = new Creature(kinds.get(0), 100, 0, true, false);
+		cow.draw(new PoseStack(), writer, 0, 0, 0);
+		int quads = writer.finish();
+		long bestMove = Long.MAX_VALUE;
+		for (int pass = 0; pass < 2_000; pass++) {
+			writer.begin(textures);
+			long t0 = System.nanoTime();
+			for (int i = 0; i < 100; i++)
+				writer.copyLastMoved(0, quads, 100, 0, 0, 0.999f, 0.04f, 100.1f + i * 0.001f, 0, 0.05f);
+			long t1 = System.nanoTime();
+			if (pass > 200)
+				bestMove = Math.min(bestMove, t1 - t0);
+			writer.finish();
+			// (what was moved last time is what is moved from next time: a cow's quads, a hundred times)
+			writer.begin(textures);
+			writer.copyLast(0, quads);
+			writer.finish();
+		}
+		System.out.printf(Locale.ROOT, "moving a cow's %d quads: %.2f us (%.1f ns a quad)%n", quads, bestMove / 100e3, bestMove / 100.0 / quads);
+	}
 }

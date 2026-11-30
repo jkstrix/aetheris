@@ -35,9 +35,13 @@ import net.minecraft.world.entity.LivingEntity;
  * <p>
  * The shapes are kept relative to a fixed point near the camera, which moves only when the camera crosses into another
  * 64-block cell (as the block entities' are), and taken again only when something in reach has moved or changed (its
- * mark, {@link #mark}), or a texture not known when they were taken has become known. Taken again, an entity whose mark
- * has not changed is not drawn again but copied from the capture before (ReusedShapes), so that what a capture costs goes
- * with the entities that changed, not with all of them in reach (docs/phases/15-cost-of-entities-in-the-ray-scene.md).
+ * mark, {@link #mark}), or a texture not known when they were taken has become known. Taken again, an entity within
+ * {@link #NEAR} blocks (and always the player, what it looks out of, what it rides and its fishing hook) is drawn as the
+ * game would draw it, or copied from the capture before where its mark has not changed. One farther off is drawn once a
+ * tick (beyond {@link #FAR}, once in {@link #FAR_EVERY_TICKS}), the draws spread over the frames; between them its last
+ * quads are moved as far as it has gone and turned as far as its body has turned; and it is drawn at once when it looks
+ * otherwise ({@link #changes}) (ReusedShapes; docs/phases/15-cost-of-entities-in-the-ray-scene.md). Every entity in reach
+ * is still given, as mirrored rays reach anything within 256 blocks: only how often the far ones are drawn is less.
  */
 final class EntityCapture {
 	/** No more quads than this are kept: about four hundred creatures' worth. */
@@ -55,14 +59,38 @@ final class EntityCapture {
 	/** What the tracer was last given: whether anything since this was forgotten, whether they cast shadows, and where they were kept relative to. */
 	private static boolean handed, handedCastShadows;
 	private static double handedX, handedY, handedZ;
-	/** Where the last capture's shapes were kept relative to. */
-	private static double takenX = Double.NaN, takenY = Double.NaN, takenZ = Double.NaN;
-	/** This frame's entities in reach, in the order the game lists them, and each one's mark. */
+	/**
+	 * Within this many blocks of the camera an entity is drawn every frame, as the game would draw it (or copied where it
+	 * cannot have changed); beyond it, drawn once a tick and moved between (ReusedShapes.reuseMoved). Not a setting: it is
+	 * meant not to be seen. What is examined closely, a creature's shadow on the ground beside you or its reflection in the
+	 * pool you stand at, is within a couple of dozen blocks. At 32 blocks a block is about 48 pixels across at 3840 by 2160
+	 * (a 70 degree field of view), and a walking cow's leg swings at most about a third of a block in a tick: at the edge of
+	 * this the most a limb can be behind is some 15 pixels at the leg's tip in a shadow, mostly far less, and it keeps the
+	 * game's own twenty poses a second while its body glides and turns every frame. At 100 blocks a creature is a few pixels
+	 * in a reflection. (The open item's suggestion was 24 to 32; the larger is taken.)
+	 */
+	static final double NEAR = 32;
+	/** Beyond this many blocks an entity is drawn once in {@link #FAR_EVERY_TICKS} ticks, not every tick: a speck of shadow, a few pixels of reflection. */
+	static final double FAR = 96;
+	static final int FAR_EVERY_TICKS = 4;
+	/**
+	 * A system property that, set to true, draws every entity in reach as a near one (every frame, as before this): for
+	 * comparing the two on the card (the dev remote's "prop aetheris.entitiesEveryFrame true").
+	 */
+	static final String EVERY_FRAME_PROPERTY = "aetheris.entitiesEveryFrame";
+	/** This frame's entities in reach, in the order the game lists them, and for each: its mark, its changes, where it is, which way it faces, how often it is drawn (0: every frame). */
 	private static final ArrayList<Entity> IN_REACH = new ArrayList<>();
-	private static long[] marks = new long[64];
+	private static long[] marks = new long[64], changes = new long[64];
+	private static double[] xs = new double[64], ys = new double[64], zs = new double[64];
+	private static float[] yaws = new float[64];
+	private static int[] everyTicks = new int[64];
+	/** The game's tick last seen, the frames in it so far, and the frames a tick on average. */
+	private static long lastTick = Long.MIN_VALUE;
+	private static int framesThisTick;
+	private static double framesPerTick = 3;
 
-	/** Counted since the engine's report last asked (describe): frames, captures, entities in reach, drawn, tried, copied, given to the tracer. */
-	private static long countedFrames, countedCaptures, countedInReach, countedDrawn, countedTried, countedCopied, countedHanded;
+	/** Counted since the engine's report last asked (describe): frames, captures, entities in reach and near, drawn, tried, copied, moved, given to the tracer. */
+	private static long countedFrames, countedCaptures, countedInReach, countedNear, countedDrawn, countedTried, countedCopied, countedMoved, countedHanded;
 
 	/** What each render type is written into: its lane in the writer, or nothing (decided once for each, by its kind and name). */
 	private static final Map<RenderType, VertexConsumer> LANES = new IdentityHashMap<>();
@@ -145,36 +173,67 @@ final class EntityCapture {
 		double limit = (double) reach * reach;
 		frame(partialTick, cameraX, cameraY, cameraZ, limit);
 		double anchorX = Math.floor(cameraX / ANCHOR) * ANCHOR, anchorY = Math.floor(cameraY / ANCHOR) * ANCHOR, anchorZ = Math.floor(cameraZ / ANCHOR) * ANCHOR;
+		long tick = mc.level.getGameTime();
+		// (how many frames a tick there are, smoothed: what the budget of far draws a frame is worked out from)
+		if (tick != lastTick) {
+			if (framesThisTick > 0 && tick == lastTick + 1)
+				framesPerTick += (framesThisTick - framesPerTick) * 0.2;
+			lastTick = tick;
+			framesThisTick = 0;
+		}
+		framesThisTick++;
+		boolean everyFrame = Boolean.getBoolean(EVERY_FRAME_PROPERTY);
+		Entity player = mc.player, camera = mc.getCameraEntity();
+		Entity riding = player == null ? null : player.getRootVehicle();
+		Entity hook = mc.player == null ? null : mc.player.fishing;
 		// (whether they cast shadows, where they are kept relative to and the textures' generation are worked into the
 		// mark: a change in any is a capture)
 		long now = castShadows ? 17 : 19;
 		now = now * 31 + Double.doubleToLongBits(anchorX) * 3 + Double.doubleToLongBits(anchorY) * 5 + Double.doubleToLongBits(anchorZ) * 7;
 		now = now * 31 + TextureLooks.generation();
 		IN_REACH.clear();
+		double farDraws = 0;
+		int near = 0;
 		for (Entity entity : mc.level.entitiesForRendering())
 			if (given(entity, partialTick, cameraX, cameraY, cameraZ, limit)) {
-				if (IN_REACH.size() == marks.length)
-					marks = java.util.Arrays.copyOf(marks, marks.length * 2);
+				int i = IN_REACH.size();
+				if (i == marks.length)
+					grow();
+				double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()),
+					z = Mth.lerp(partialTick, entity.zOld, entity.getZ());
+				xs[i] = x;
+				ys[i] = y;
+				zs[i] = z;
+				yaws[i] = yaw(entity, partialTick);
+				changes[i] = changes(entity);
 				long mark = mark(17, entity, partialTick);
-				marks[IN_REACH.size()] = mark;
+				marks[i] = mark;
+				double dx = x - cameraX, dy = y - cameraY, dz = z - cameraZ, away = dx * dx + dy * dy + dz * dz;
+				// near: within NEAR, or the player, what it looks out of, what it rides and rides with, its fishing hook
+				boolean close = everyFrame || away <= NEAR * NEAR || entity == player || entity == camera || entity == hook
+					|| riding != null && entity.getRootVehicle() == riding;
+				everyTicks[i] = close ? 0 : away <= FAR * FAR ? 1 : FAR_EVERY_TICKS;
+				if (close)
+					near++;
+				else
+					farDraws += 1.0 / everyTicks[i];
 				IN_REACH.add(entity);
 				now = now * 31 + mark;
 			}
 		countedFrames++;
 		countedInReach += IN_REACH.size();
+		countedNear += near;
 		// (a texture not known when they were last taken, and known now, makes them come out otherwise: taken again)
-		if (now == taken && !WRITER.texturesNowKnown(TextureLooks.SOURCE))
+		boolean texturesNew = WRITER.texturesNowKnown(TextureLooks.SOURCE);
+		if (now == taken && !texturesNew)
 			return;
 		countedCaptures++;
 		taken = now;
-		// (kept relative to another place: nothing of the last capture is where it was)
-		if (anchorX != takenX || anchorY != takenY || anchorZ != takenZ)
-			REUSED.forget();
-		takenX = anchorX;
-		takenY = anchorY;
-		takenZ = anchorZ;
 		WRITER.begin(TextureLooks.SOURCE);
-		REUSED.begin(mc.level.getGameTime(), TextureLooks.generation());
+		// The far draws due in a tick, spread over its frames, with one to spare: about ten a frame with seventy-eight far
+		// creatures at 150 frames a second. One that must be drawn (new, or changed) is drawn whatever the budget.
+		int budget = (int) Math.ceil(farDraws / Math.max(framesPerTick, 1)) + 1;
+		REUSED.begin(tick, TextureLooks.generation(), anchorX, anchorY, anchorZ, budget, texturesNew);
 		EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
 		PoseStack pose = new PoseStack();
 		int quads;
@@ -183,12 +242,12 @@ final class EntityCapture {
 			dispatcher.setRenderShadow(false);
 			for (int i = 0; i < IN_REACH.size(); i++) {
 				Entity entity = IN_REACH.get(i);
-				if (REUSED.reuse(entity, marks[i]))
+				boolean written = everyTicks[i] == 0 ? REUSED.reuse(entity, marks[i], changes[i], xs[i], ys[i], zs[i], yaws[i])
+					: REUSED.reuseMoved(entity, changes[i], everyTicks[i], xs[i], ys[i], zs[i], yaws[i]);
+				if (written)
 					continue;
-				double x = Mth.lerp(partialTick, entity.xOld, entity.getX()) - anchorX, y = Mth.lerp(partialTick, entity.yOld, entity.getY()) - anchorY,
-					z = Mth.lerp(partialTick, entity.zOld, entity.getZ()) - anchorZ;
-				dispatcher.render(entity, x, y, z, Mth.lerp(partialTick, entity.yRotO, entity.getYRot()), partialTick, pose, SOURCE,
-					dispatcher.getPackedLightCoords(entity, partialTick));
+				dispatcher.render(entity, xs[i] - anchorX, ys[i] - anchorY, zs[i] - anchorZ, Mth.lerp(partialTick, entity.yRotO, entity.getYRot()), partialTick, pose,
+					SOURCE, dispatcher.getPackedLightCoords(entity, partialTick));
 				REUSED.drawn();
 			}
 			// (whole quads only: a shape cut off at the limit loses its last corners)
@@ -197,6 +256,7 @@ final class EntityCapture {
 			countedDrawn += REUSED.drawnCount();
 			countedTried += REUSED.triedCount();
 			countedCopied += REUSED.copiedCount();
+			countedMoved += REUSED.movedCount();
 		} catch (RuntimeException e) {
 			// some mod's entity cannot be put through this way: entities cast no traced shadow for the session
 			failed = true;
@@ -219,17 +279,37 @@ final class EntityCapture {
 		renderer.sunTracer().setEntities(WRITER.corners(), WRITER.looks(), quads, castShadows, anchorX, anchorY, anchorZ);
 	}
 
+	private static void grow() {
+		int more = marks.length * 2;
+		marks = java.util.Arrays.copyOf(marks, more);
+		changes = java.util.Arrays.copyOf(changes, more);
+		xs = java.util.Arrays.copyOf(xs, more);
+		ys = java.util.Arrays.copyOf(ys, more);
+		zs = java.util.Arrays.copyOf(zs, more);
+		yaws = java.util.Arrays.copyOf(yaws, more);
+		everyTicks = java.util.Arrays.copyOf(everyTicks, more);
+	}
+
+	/** Which way an entity faces as the game turns its model this frame, in degrees: a creature's body; anything else, its own. */
+	static float yaw(Entity entity, float partialTick) {
+		return entity instanceof LivingEntity living ? Mth.rotLerp(partialTick, living.yBodyRotO, living.yBodyRot) : Mth.lerp(partialTick, entity.yRotO, entity.getYRot());
+	}
+
 	/**
-	 * For the engine's report: a frame's entities in reach, captures, and entities drawn, tried and copied, on average
-	 * over the frames since it last asked (counted only while the capture runs), and how often the tracer was given them.
+	 * For the engine's report: a frame's entities in reach (and of them near), captures, and entities drawn, tried, copied
+	 * and moved, on average over the frames since it last asked (counted only while the capture runs), and how often the
+	 * tracer was given them.
 	 */
 	static String describe() {
 		long frames = Math.max(countedFrames, 1);
 		String line = String.format(java.util.Locale.ROOT,
-			"entities for the rays, a frame on average over %d frames: %.1f in reach; %.2f captures; %.2f drawn, %.2f tried, %.2f copied; given to the tracer %.2f times",
-			countedFrames, countedInReach / (double) frames, countedCaptures / (double) frames, countedDrawn / (double) frames, countedTried / (double) frames,
-			countedCopied / (double) frames, countedHanded / (double) frames);
-		countedFrames = countedCaptures = countedInReach = countedDrawn = countedTried = countedCopied = countedHanded = 0;
+			"entities for the rays, a frame on average over %d frames: %.1f in reach, %.1f of them near%s; %.2f captures; %.2f drawn, %.2f tried, %.2f copied, "
+				+ "%.2f moved without drawing; given to the tracer %.2f times",
+			countedFrames, countedInReach / (double) frames, countedNear / (double) frames,
+			Boolean.getBoolean(EVERY_FRAME_PROPERTY) ? " (all drawn as near: " + EVERY_FRAME_PROPERTY + ")" : "", countedCaptures / (double) frames,
+			countedDrawn / (double) frames, countedTried / (double) frames, countedCopied / (double) frames, countedMoved / (double) frames,
+			countedHanded / (double) frames);
+		countedFrames = countedCaptures = countedInReach = countedNear = countedDrawn = countedTried = countedCopied = countedMoved = countedHanded = 0;
 		return line;
 	}
 
@@ -245,16 +325,12 @@ final class EntityCapture {
 	}
 
 	/**
-	 * {@code mark} with what of an entity says its shape, or how it looks, may have changed worked into it: an entity is
+	 * {@code mark} with what of an entity says its shape, or how it looks, may have changed worked into it: a near entity is
 	 * drawn again only when its mark is not what it was (ReusedShapes), and the entities' shapes are taken again only when
 	 * the mark of all of them is not what it was.
 	 * <p>
 	 * Where it is drawn, which way it faces, its tick (anything may move some part of itself that cannot be seen from here
-	 * with each tick), and every frame while its limbs are in motion. Besides, what changes in a frame that is not a tick,
-	 * as the game applies what arrives from the server whenever it arrives: its synched data (EntityDataChanges: its pose,
-	 * a sheep's wool and colour, a villager's profession, a horse's markings, the item an item entity is), the way its body
-	 * faces, its being hurt or dying, what it holds and wears (each stack by identity: the game puts in a new stack when one
-	 * changes), and a player's skin.
+	 * with each tick), and every frame while its limbs are in motion; its head and its body's turn; and its {@link #changes}.
 	 */
 	static long mark(long mark, Entity entity, float partialTick) {
 		double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()),
@@ -265,13 +341,27 @@ final class EntityCapture {
 		// (anything may be moving some part of itself that cannot be seen from here: it is taken to change every tick,
 		// and every frame while its limbs are in motion)
 		now = now * 31 + entity.tickCount;
-		if (entity.getEntityData() instanceof EntityDataChanges changes)
-			now = now * 31 + changes.aetheris$changes();
 		if (entity instanceof LivingEntity living) {
 			now = now * 31 + Float.floatToIntBits(Mth.lerp(partialTick, living.yHeadRotO, living.yHeadRot)) + Float.floatToIntBits(living.getXRot()) * 13L;
 			if (living.walkAnimation.isMoving() || living.swinging || living.isUsingItem())
 				now = now * 31 + Float.floatToIntBits(partialTick);
 			now = now * 31 + Float.floatToIntBits(Mth.rotLerp(partialTick, living.yBodyRotO, living.yBodyRot));
+		}
+		return now * 31 + changes(entity);
+	}
+
+	/**
+	 * What of an entity says it looks otherwise, apart from where it is and its pose: what a mirror shows at once even of a
+	 * far entity, which is then drawn that frame (ReusedShapes.reuseMoved). The game applies what arrives from the server
+	 * whenever it arrives, in any frame, not only in ticks: its synched data (EntityDataChanges: its pose, a sheep's wool and
+	 * colour, a villager's profession, a horse's markings, the item an item entity is), its being hurt or dying, what it holds
+	 * and wears (each stack by identity: the game puts in a new stack when one changes), and a player's skin.
+	 */
+	static long changes(Entity entity) {
+		long now = entity.getId();
+		if (entity.getEntityData() instanceof EntityDataChanges changes)
+			now = now * 31 + changes.aetheris$changes();
+		if (entity instanceof LivingEntity living) {
 			now = now * 31 + living.hurtTime * 41 + living.deathTime;
 			for (EquipmentSlot slot : SLOTS)
 				now = now * 31 + System.identityHashCode(living.getItemBySlot(slot));

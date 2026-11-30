@@ -5,97 +5,158 @@ import java.util.Iterator;
 import java.util.Map;
 
 /**
- * Which things' quads a capture copies from the capture before rather than drawing them again (EntityCapture): a
- * creature that has not moved, turned or changed since keeps the quads it was drawn as, in a writer that keeps the last
- * capture's (ShapeWriter). Drawing a creature again through the game's renderer is most of what a capture costs
- * (docs/phases/15-cost-of-entities-in-the-ray-scene.md), and before this every creature in reach was drawn again
- * whenever any one of them moved.
+ * Which things' quads a capture writes without drawing them again through the game's renderers (EntityCapture), in a
+ * writer that keeps the last capture's quads (ShapeWriter). Drawing a creature again is most of what a capture costs
+ * (docs/phases/15-cost-of-entities-in-the-ray-scene.md).
  * <p>
- * A thing is told by a mark the caller works out each frame from whatever of it says it may have changed
- * (EntityCapture.mark: where it is, which way it faces, its tick, its pose and equipment, its synched data). What a mark
- * cannot see is what moves between ticks without changing any of that (an idle player's arms swaying with the time, a
- * spinning item, a model turned towards the camera): such a thing comes out otherwise when drawn at another moment of the
- * same tick. So the first time in each tick that a thing would be copied it is drawn instead and compared with what it
- * was (it is "tried"): the same, and it is copied for the rest of the tick; not the same, and it is drawn afresh in every
- * capture for the rest of the tick, as every thing used to be. A thing found steady through a tick, drawn at the next
- * because its tick is in its mark, and coming out the same, is steady through that tick too without being tried (see
- * {@link #drawn}): a creature standing still is drawn once a tick. Its quads are therefore always what drawing it would
- * give, but for a thing that does not change between two moments of a tick and yet does between two others, or that
- * starts to change between ticks with nothing in its mark to say so (an animation the server starts by an entity event, a
- * sheep putting its head down to eat): that is drawn afresh from the next tick, a twentieth of a second later.
+ * <b>Near things</b> ({@link #reuse}) are what is examined closely, and are given as drawing them would give them, every
+ * frame. One whose mark has not changed is copied from the capture before. A thing is told by a mark the caller works out
+ * each frame from whatever of it says it may have changed (EntityCapture.mark: where it is, which way it faces, its tick,
+ * its pose and equipment, its synched data). What a mark cannot see is what moves between ticks without changing any of
+ * that (an idle player's arms swaying with the time, a spinning item): such a thing comes out otherwise when drawn at
+ * another moment of the same tick. So the first time in each tick that a thing would be copied it is drawn instead and
+ * compared with what it was (it is "tried"): the same, and it is copied for the rest of the tick; not the same, and it is
+ * drawn afresh in every capture for the rest of the tick. A thing found steady through a tick, drawn at the next because
+ * its tick is in its mark, and coming out the same, is steady through that tick too without being tried (see
+ * {@link #drawn}). Its quads are therefore always what drawing it would give, but for a thing that does not change
+ * between two moments of a tick and yet does between two others, or that starts to change between ticks with nothing in
+ * its mark to say so (an animation the server starts by an entity event, a sheep putting its head down to eat): that is
+ * drawn afresh from the next tick, a twentieth of a second later. In a real world almost every creature moves or turns
+ * its head every frame, so near things are mostly drawn: what this saves is what stands still (armour stands, item frames,
+ * creatures without their wits).
  * <p>
- * Quads are copied only from the capture just before, while the textures' means they were written with still hold
- * (TextureLooks.generation), and when none of them was written with a texture not yet known or cut off by the writer's
- * limit. The order things come in is the caller's, so the quads come out in the order drawing them all would give.
+ * <b>Far things</b> ({@link #reuseMoved}) are not drawn every frame at all: a creature's shadow or reflection fifty or a
+ * hundred blocks off is a few pixels, and whether its legs are at this frame's pose or at one of a tick ago cannot be
+ * seen there. Such a thing is drawn through the game's renderer when it is due (once in so many ticks, as the caller
+ * says), the draws spread over the frames by a budget a capture; on the frames between, its last quads are moved
+ * rigidly, carried as far as it has gone and turned as far as its body has turned since (ShapeWriter.copyLastMoved), so
+ * that it still glides and turns smoothly and only its limbs keep to the draws. What a mirror would show at once (its
+ * colours: dyed, hurt, dying, what it holds and wears, a texture read) is a change of its "changes" mark, and it is drawn
+ * that frame, budget or not.
+ * <p>
+ * Quads are taken only from the capture just before, while the textures' means they were written with still hold
+ * (TextureLooks.generation), and when none of them was cut off by the writer's limit (nor, to be copied as they are,
+ * written with a texture not yet known). The order things come in is the caller's, so the quads come out in the order
+ * drawing them all would give.
  * <p>
  * Knows nothing of the game: a thing is any object, kept apart from others by identity. Render thread only.
  */
 final class ReusedShapes {
+	/** A mark no thing has: given to one whose quads were last moved or drawn as far, so that they are never copied as they are. */
+	private static final long MOVED = 0x8000_0000_0000_0001L;
+
 	/** What is known of a thing from the capture it was last written down in. */
 	private static final class Entry {
-		long mark;
+		long mark = MOVED, changes;
 		/** Where its quads are in that capture's writing, and how many. */
 		int from, count;
 		/** The capture, and the textures' generation, it was written down in. */
 		long capture;
 		int generation;
-		/** Whether its quads may be copied: none of them unknown or cut off. */
-		boolean whole;
-		/** The tick it was last written down in. */
-		long tickTaken = Long.MIN_VALUE;
+		/** Whether any of its quads were written with a texture not yet known, or cut off by the writer's limit. */
+		boolean unknown, cutOff = true;
+		/** The textures not yet known in the capture it was drawn in (some of them its own), while it is so. */
+		Object[] unknownTextures;
+		/** The tick it was last written down in, and last drawn in. */
+		long tickTaken = Long.MIN_VALUE, drawnTick = Long.MIN_VALUE;
 		/** The tick it was found the same at another moment of the tick (so copied for the rest of it), and the tick it was found not to be. */
 		long steadyTick = Long.MIN_VALUE, changingTick = Long.MIN_VALUE;
+		/** Where it was and which way it faced (degrees, as the game turns its model) when its quads were last written down; NaN for not known. */
+		double placedX = Double.NaN, placedY, placedZ;
+		float placedYaw;
 	}
 
 	private final ShapeWriter writer;
 	private final Map<Object, Entry> entries = new IdentityHashMap<>();
 	private long capture, tick;
-	private int generation;
+	private int generation, budget;
+	private boolean texturesNew;
+	/** Where this capture's and the last capture's shapes are kept relative to. */
+	private double anchorX = Double.NaN, anchorY, anchorZ, lastAnchorX = Double.NaN, lastAnchorY, lastAnchorZ;
 	/** The thing being drawn: its entry, where its quads begin, how many unknown quads there were before it, whether it is being tried, and where it was. */
 	private Entry drawing;
 	private int drawingFrom, drawingUnknown, triedFrom, triedCount;
 	private boolean trying, wasSteady;
-	/** How many things the capture drew, copied and tried (the last two also drawn): for measuring and the engine's report. */
-	private int drawn, copied, tried;
+	private double drawingX, drawingY, drawingZ;
+	private float drawingYaw;
+	private long drawingChanges;
+	/** How many things the capture drew, copied, tried (also drawn) and moved: for measuring and the engine's report. */
+	private int drawn, copied, tried, moved;
 
 	/** @param writer a writer that keeps the last capture's quads ({@link ShapeWriter#ShapeWriter(int, boolean)}) */
 	ReusedShapes(ShapeWriter writer) {
 		this.writer = writer;
 	}
 
-	/**
-	 * A capture begins, after the writer's ({@link ShapeWriter#begin}).
-	 *
-	 * @param gameTick   the game's tick now: a thing found the same at another moment of a tick is copied for the rest of it
-	 * @param generation the textures' generation now (TextureLooks.generation)
-	 */
+	/** A capture begins, after the writer's, for things all near and kept relative to the same place. */
 	void begin(long gameTick, int generation) {
-		capture++;
-		tick = gameTick;
-		this.generation = generation;
-		drawing = null;
-		drawn = copied = tried = 0;
+		begin(gameTick, generation, 0, 0, 0, 0, false);
 	}
 
 	/**
-	 * The next thing, in the order the capture takes them: its quads are copied from the last capture where they cannot
-	 * have changed, and this says so; otherwise it is to be drawn into the writer now, and {@link #drawn} called after.
+	 * A capture begins, after the writer's ({@link ShapeWriter#begin}).
 	 *
-	 * @param key  the thing, by identity
-	 * @param mark what of it says it may have changed, worked out now
-	 * @return whether its quads were copied (and it is not to be drawn)
+	 * @param gameTick    the game's tick now
+	 * @param generation  the textures' generation now (TextureLooks.generation)
+	 * @param anchorX     where this capture's shapes are kept relative to (in the terms the places given are in)
+	 * @param farBudget   how many far things that are due may be drawn in this capture (one that must be, new or changed, is
+	 *                    drawn whatever is left)
+	 * @param texturesNew whether a texture not known in the last capture is known now: far things written with one are drawn
 	 */
-	boolean reuse(Object key, long mark) {
+	void begin(long gameTick, int generation, double anchorX, double anchorY, double anchorZ, int farBudget, boolean texturesNew) {
+		capture++;
+		tick = gameTick;
+		this.generation = generation;
+		lastAnchorX = this.anchorX;
+		lastAnchorY = this.anchorY;
+		lastAnchorZ = this.anchorZ;
+		this.anchorX = anchorX;
+		this.anchorY = anchorY;
+		this.anchorZ = anchorZ;
+		budget = farBudget;
+		this.texturesNew = texturesNew;
+		drawing = null;
+		drawn = copied = tried = moved = 0;
+	}
+
+	private Entry entry(Object key) {
 		writer.thing();
 		Entry entry = entries.get(key);
 		if (entry == null) {
 			entry = new Entry();
 			entries.put(key, entry);
 		}
-		boolean last = entry.whole && entry.capture == capture - 1 && entry.generation == generation, same = last && entry.mark == mark;
+		return entry;
+	}
+
+	/** Whether a thing's quads from the last capture are there, whole, and written with the textures' means that hold now. */
+	private boolean atHand(Entry entry) {
+		return entry.capture == capture - 1 && !entry.cutOff && entry.generation == generation;
+	}
+
+	/**
+	 * A near thing, in the order the capture takes them: its quads are copied from the last capture where they cannot have
+	 * changed, and this says so; otherwise it is to be drawn into the writer now, and {@link #drawn} called after.
+	 *
+	 * @param key  the thing, by identity
+	 * @param mark what of it says it may have changed, worked out now
+	 * @return whether its quads were copied (and it is not to be drawn)
+	 */
+	boolean reuse(Object key, long mark) {
+		return reuse(key, mark, 0, Double.NaN, 0, 0, 0);
+	}
+
+	/**
+	 * As {@link #reuse(Object, long)}, saying also its changes mark and where it is and which way it faces (as for
+	 * {@link #reuseMoved}), so that it can be moved when it is far in a later capture.
+	 */
+	boolean reuse(Object key, long mark, long changes, double x, double y, double z, float yaw) {
+		Entry entry = entry(key);
+		boolean last = atHand(entry) && !entry.unknown && anchorX == lastAnchorX && anchorY == lastAnchorY && anchorZ == lastAnchorZ,
+			same = last && entry.mark == mark;
 		if (same && entry.steadyTick == tick && entry.changingTick != tick) {
 			int at = writer.quads();
-			entry.whole = writer.copyLast(entry.from, entry.count);
+			entry.cutOff = !writer.copyLast(entry.from, entry.count);
 			entry.from = at;
 			entry.capture = capture;
 			entry.tickTaken = tick;
@@ -106,16 +167,85 @@ final class ReusedShapes {
 		trying = same && entry.changingTick != tick;
 		// (steady through the tick it was last written down in, and its quads from then at hand to compare with)
 		wasSteady = last && entry.steadyTick == entry.tickTaken;
+		toDraw(entry, mark, changes, x, y, z, yaw);
+		return false;
+	}
+
+	/**
+	 * A far thing, in the order the capture takes them: its last quads are moved to where it is now, and this says so;
+	 * unless it is to be drawn into the writer now, and {@link #drawn} called after: when it is new or its last quads are not
+	 * at hand, when its changes mark is not what it was, when it was written with a texture that has become known, or when
+	 * it is due (drawn {@code everyTicks} ticks ago or more) and the capture's budget allows.
+	 *
+	 * @param changes what of it says it looks otherwise (its colours, what it holds and wears; not where it is, nor its pose)
+	 * @param x       where it is now, in the world, as the game draws it this frame
+	 * @param yaw     which way it faces now, in degrees, as the game turns its model (a creature's body)
+	 * @return whether its quads were moved (and it is not to be drawn)
+	 */
+	boolean reuseMoved(Object key, long changes, int everyTicks, double x, double y, double z, float yaw) {
+		Entry entry = entry(key);
+		boolean must = !atHand(entry) || Double.isNaN(entry.placedX) || Double.isNaN(lastAnchorX) || entry.changes != changes || entry.unknown && texturesNew;
+		boolean due = tick - entry.drawnTick >= everyTicks;
+		if (!must && !(due && budget > 0)) {
+			int at = writer.quads();
+			// (as the game turns a model by 180 less its yaw: from as it faced then to as it faces now)
+			double turn = Math.toRadians(entry.placedYaw - yaw);
+			// (not moved at all, nor the anchor: the very bytes, which moving through the pivot and back would round)
+			if (entry.placedX == x && entry.placedY == y && entry.placedZ == z && entry.placedYaw == yaw && lastAnchorX == anchorX && lastAnchorY == anchorY
+				&& lastAnchorZ == anchorZ)
+				entry.cutOff = !writer.copyLast(entry.from, entry.count);
+			else
+				entry.cutOff = !writer.copyLastMoved(entry.from, entry.count, (float) (entry.placedX - lastAnchorX), (float) (entry.placedY - lastAnchorY),
+				(float) (entry.placedZ - lastAnchorZ), (float) Math.cos(turn), (float) Math.sin(turn), (float) (x - anchorX), (float) (y - anchorY), (float) (z - anchorZ));
+			entry.from = at;
+			entry.capture = capture;
+			entry.tickTaken = tick;
+			entry.placedX = x;
+			entry.placedY = y;
+			entry.placedZ = z;
+			entry.placedYaw = yaw;
+			entry.mark = MOVED;
+			entry.steadyTick = Long.MIN_VALUE;
+			// (moved grey: this capture is to be taken again, and it drawn, once its texture is known)
+			if (entry.unknown)
+				writer.stillUnknown(entry.unknownTextures, entry.count);
+			moved++;
+			return true;
+		}
+		if (!must)
+			budget--;
+		trying = false;
+		wasSteady = false;
+		toDraw(entry, MOVED, changes, x, y, z, yaw);
+		return false;
+	}
+
+	/**
+	 * A thing that is drawn whatever it was before (a near block entity, drawn each time as it always was): it is to be
+	 * drawn into the writer now, and {@link #drawn} called after; known from then on, to be moved if it is far later.
+	 */
+	void drawNext(Object key, long changes, double x, double y, double z, float yaw) {
+		Entry entry = entry(key);
+		trying = false;
+		wasSteady = false;
+		toDraw(entry, MOVED, changes, x, y, z, yaw);
+	}
+
+	private void toDraw(Entry entry, long mark, long changes, double x, double y, double z, float yaw) {
 		triedFrom = entry.from;
 		triedCount = entry.count;
 		entry.mark = mark;
 		drawing = entry;
 		drawingFrom = writer.quads();
 		drawingUnknown = writer.unknownQuads();
-		return false;
+		drawingChanges = changes;
+		drawingX = x;
+		drawingY = y;
+		drawingZ = z;
+		drawingYaw = yaw;
 	}
 
-	/** The thing {@link #reuse} said was to be drawn has been drawn into the writer. */
+	/** The thing {@link #reuse} or {@link #reuseMoved} said was to be drawn has been drawn into the writer. */
 	void drawn() {
 		writer.thing();
 		Entry entry = drawing;
@@ -140,9 +270,16 @@ final class ReusedShapes {
 		entry.count = count;
 		entry.capture = capture;
 		entry.tickTaken = tick;
+		entry.drawnTick = tick;
 		entry.generation = generation;
-		// (none of it written with a texture not yet known, nor cut off: what drawing it again would give)
-		entry.whole = !writer.full() && writer.unknownQuads() == drawingUnknown;
+		entry.changes = drawingChanges;
+		entry.placedX = drawingX;
+		entry.placedY = drawingY;
+		entry.placedZ = drawingZ;
+		entry.placedYaw = drawingYaw;
+		entry.unknown = writer.unknownQuads() != drawingUnknown;
+		entry.unknownTextures = entry.unknown ? writer.unknownTextures().toArray() : null;
+		entry.cutOff = writer.full();
 	}
 
 	/** The capture is finished: what was not in it is forgotten. */
@@ -155,9 +292,10 @@ final class ReusedShapes {
 	/** Forgets everything, so that the next capture draws every thing (the writer's last capture is another's, or none). */
 	void forget() {
 		entries.clear();
+		anchorX = Double.NaN;
 	}
 
-	/** How many things the last capture drew afresh (changed, or new). */
+	/** How many things the last capture drew afresh (changed, new, or far and due). */
 	int drawnCount() {
 		return drawn;
 	}
@@ -170,5 +308,10 @@ final class ReusedShapes {
 	/** How many things the last capture tried: drew, though unchanged by their marks, to compare with the one before. */
 	int triedCount() {
 		return tried;
+	}
+
+	/** How many far things the last capture moved from where they were in the one before, without drawing them. */
+	int movedCount() {
+		return moved;
 	}
 }

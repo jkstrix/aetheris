@@ -133,6 +133,8 @@ final class ShapeWriter {
 	/** The textures found not yet known in this capture, by the keys their lanes were given. */
 	private final ArrayList<Object> unknownTextures = new ArrayList<>();
 	private final float[] mean = new float[4], quadCorners = new float[12];
+	/** The corners of a thing being moved (copyLastMoved), grown as needed. */
+	private float[] moving = new float[1024];
 	private Textures textures = texture -> TextureMeans.NONE;
 	private int quads, capture, thing, layers, unknownQuads;
 	private boolean full;
@@ -259,6 +261,17 @@ final class ShapeWriter {
 	}
 
 	/**
+	 * Quads written in an earlier capture with these textures not yet known have been copied or moved into this one
+	 * (ReusedShapes): they count as this capture's not known, so that it is taken again once they are known.
+	 */
+	void stillUnknown(Object[] textures, int quadCount) {
+		for (Object texture : textures)
+			if (!unknownTextures.contains(texture))
+				unknownTextures.add(texture);
+		unknownQuads += quadCount;
+	}
+
+	/**
 	 * Whether a texture the capture did not know is known now, so that taken again it would come out otherwise: each is
 	 * asked of {@code textures} as a lane asks for it (and may be read in the asking, as it would be by a lane).
 	 */
@@ -294,6 +307,40 @@ final class ShapeWriter {
 		int room = Math.max(0, Math.min(count, mostQuads - quads));
 		if (room > 0) {
 			corners.put(quads * QUAD_BYTES, lastCorners, from * QUAD_BYTES, room * QUAD_BYTES);
+			looks.put(quads * ShapeLooks.BYTES, lastLooks, from * ShapeLooks.BYTES, room * ShapeLooks.BYTES);
+			quads += room;
+		}
+		if (room < count)
+			full = true;
+		return room == count;
+	}
+
+	/**
+	 * As {@link #copyLast}, the quads moved rigidly as they go: each corner turned about the upright line through
+	 * {@code (pivotX, pivotZ)} by the angle whose cosine and sine are given (as the game turns a model: x to cos x + sin z,
+	 * z to cos z - sin x), and then carried so that the pivot, {@code (pivotX, pivotY, pivotZ)}, ends up at {@code (toX,
+	 * toY, toZ)}: a creature that has walked and turned a little since it was drawn (EntityCapture, ReusedShapes). The looks
+	 * are copied as they were: which way a quad faces is not turned (a tick's turn, at the distances this is used at, is not
+	 * seen in how a quad is lit).
+	 *
+	 * @return whether every one of them was written down
+	 */
+	boolean copyLastMoved(int from, int count, float pivotX, float pivotY, float pivotZ, float cos, float sin, float toX, float toY, float toZ) {
+		int room = Math.max(0, Math.min(count, mostQuads - quads));
+		// (all of its corners at once: out of the memory, turned and carried, and back)
+		if (moving.length < room * 12)
+			moving = new float[Math.max(room * 12, moving.length * 2)];
+		float[] all = moving;
+		lastCornerFloats.get(from * 12, all, 0, room * 12);
+		float carryY = toY - pivotY;
+		for (int corner = 0; corner < room * 12; corner += 3) {
+			float x = all[corner] - pivotX, z = all[corner + 2] - pivotZ;
+			all[corner] = cos * x + sin * z + toX;
+			all[corner + 1] += carryY;
+			all[corner + 2] = cos * z - sin * x + toZ;
+		}
+		cornerFloats.put(quads * 12, all, 0, room * 12);
+		if (room > 0) {
 			looks.put(quads * ShapeLooks.BYTES, lastLooks, from * ShapeLooks.BYTES, room * ShapeLooks.BYTES);
 			quads += room;
 		}
