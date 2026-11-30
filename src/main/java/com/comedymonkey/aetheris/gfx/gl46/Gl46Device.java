@@ -279,6 +279,11 @@ public final class Gl46Device implements GfxDevice {
 		checkRange(from, fromOffset, sizeBytes);
 		checkRange(to, toOffset, sizeBytes);
 		GL45.glCopyNamedBufferSubData(id(from), id(to), fromOffset, toOffset, sizeBytes);
+		// A buffer read by the CPU is mapped without MAP_COHERENT_BIT, and OpenGL then makes what the GPU writes into it
+		// visible to the mapping only after this barrier, issued before the fence the reader waits for (OpenGL 4.6, 6.2,
+		// "MAP_PERSISTENT_BIT"); without it the CPU may read what was there before. It does not wait.
+		if (to.usage() == BufferUsage.CPU_READ_PERSISTENT)
+			GL42.glMemoryBarrier(GL44.GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT);
 	}
 
 	@Override

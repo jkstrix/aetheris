@@ -34,8 +34,15 @@ final class InstanceBounds {
 		void read(long at, float modelX, float modelY, float modelZ, float modelRadius, float[] out, int to);
 	}
 
+	/** Whether one instance, from its bytes at {@code at}, moves by itself: its vertex shader turns or scrolls it with time. */
+	interface Motion {
+		boolean moving(long at);
+	}
+
 	private static final Reader NONE = (at, x, y, z, r, out, to) -> PartCulling.unbounded(out, to);
+	private static final Motion STILL = at -> false;
 	private static final Map<InstanceType<?>, Reader> READERS = new IdentityHashMap<>();
+	private static final Map<InstanceType<?>, Motion> MOTIONS = new IdentityHashMap<>();
 
 	private InstanceBounds() {}
 
@@ -43,6 +50,41 @@ final class InstanceBounds {
 	static Reader of(InstanceType<?> type) {
 		Reader reader = READERS.computeIfAbsent(type, InstanceBounds::make);
 		return reader == NONE ? null : reader;
+	}
+
+	/**
+	 * How to tell whether a type's instance moves by itself, or null for a type none of whose instances does (its vertex
+	 * shader takes nothing from the time). Of the types InstanceBounds knows, Create's rotating instances turn by
+	 * flw_renderSeconds times their speed (create:instance/rotating.vert), and its scrolling and scrolling-transformed ones
+	 * move their texture by flw_renderTicks times their speed (scrolling.vert, scrolling_transformed.vert), which changes the
+	 * colour written down for the tracer though not the place; each moves while its speed is not zero. Flywheel's own types,
+	 * Create's fluid and the shadows take nothing from the time.
+	 */
+	static Motion motionOf(InstanceType<?> type) {
+		Motion motion = MOTIONS.computeIfAbsent(type, InstanceBounds::makeMotion);
+		return motion == STILL ? null : motion;
+	}
+
+	private static Motion makeMotion(InstanceType<?> type) {
+		try {
+			String vertex = String.valueOf(type.vertexShader());
+			Layout layout = type.layout();
+			switch (vertex) {
+				case "create:instance/rotating.vert": {
+					int speed = scalar(layout, "speed");
+					// (a layout not as expected: taken as always moving, so it is written down every frame as before)
+					return speed < 0 ? at -> true : at -> MemoryUtil.memGetFloat(at + speed) != 0;
+				}
+				case "create:instance/scrolling.vert", "create:instance/scrolling_transformed.vert": {
+					int speed = vector(layout, "speed", 2);
+					return speed < 0 ? at -> true : at -> MemoryUtil.memGetFloat(at + speed) != 0 || MemoryUtil.memGetFloat(at + speed + 4) != 0;
+				}
+				default:
+					return STILL;
+			}
+		} catch (RuntimeException | LinkageError e) {
+			return at -> true;
+		}
 	}
 
 	private static Reader make(InstanceType<?> type) {

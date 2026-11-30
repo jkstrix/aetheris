@@ -159,18 +159,28 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 	}
 
 	/**
-	 * Lists this frame's instances that go into the G-buffer (terrain.PartCulling): for each listed instancer, those within
-	 * {@code reach} of the camera for the tracer, then those in view. Called after Flywheel's work for the frame is finished
-	 * (nothing changes the instances after it this frame) and before the preparing, which the lists are kept for: an
-	 * instancer that is to be set up there is in {@link #instancers} already, and is listed with the rest.
+	 * Lists this frame's instances that go into the G-buffer (terrain.PartCulling): for each listed instancer, those in
+	 * view, and, when it is to be written down for the tracer this frame, first those within {@code reach} of the camera.
+	 * Called after Flywheel's work for the frame is finished (nothing changes the instances after it this frame) and before
+	 * the preparing, which the lists are kept for: an instancer that is to be set up there is in {@link #instancers} already,
+	 * and is listed with the rest.
+	 * <p>
+	 * An instancer is written down only when what was written down of it before is no longer right
+	 * (docs/phases/15-flywheel-parts-out-of-sight.md, second part): an instance of it within the reach moves by itself
+	 * (turns, scrolls), an instance has changed since (Flywheel's own marks: added, moved, removed, its numbers changed), the
+	 * instances within the reach are not those of last time, or what came back of one of its draws is not held (never
+	 * written down, let go of, or written down from another origin). Otherwise its draws are kept from before. An instancer
+	 * not listed is written down whole every frame the capture can be, as before.
 	 *
 	 * @param viewProjection the matrix Flywheel draws with (its uniforms' flw_viewProjection), from places relative to its
 	 *                       render origin to clip space
-	 * @param reach          how far from the camera parts are written down for the tracer; below zero for none
+	 * @param reach          how far from the camera parts are for the tracer; below zero for none
+	 * @param capture        where parts are written down, or null for nowhere
 	 */
-	void cull(Matrix4fc viewProjection, float cameraX, float cameraY, float cameraZ, float reach) {
-		lists.begin(viewProjection, cameraX, cameraY, cameraZ, reach);
+	void cull(Matrix4fc viewProjection, float cameraX, float cameraY, float cameraZ, float reach, ShapeCapture capture, int originX, int originY, int originZ) {
+		lists.begin(viewProjection, cameraX, cameraY, cameraZ, capture == null ? -1 : reach);
 		listed.clear();
+		recording = capture != null && reach >= 0 && capture.canRecord();
 		int whole = 0;
 		for (InstancedInstancer<?> instancer : instancers.values()) {
 			if (!(instancer instanceof CullingInstancer<?> culling) || !culling.intoGbuffer())
@@ -183,10 +193,49 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 				continue;
 			}
 			culling.refreshBounds();
-			listed.put(culling, lists.add(culling.spheres(), count));
+			listed.put(culling, lists.add(culling.spheres(), culling.moving(), count, (inReach, reached, anyMoving) -> {
+				if (!recording)
+					return false;
+				if (!anyMoving && !culling.materialMoves() && culling.capturedStill(inReach, reached) && allHeld(culling, capture, originX, originY, originZ))
+					return false;
+				culling.captured(inReach, reached);
+				return true;
+			}));
 		}
 		wholeInstances = whole;
-		capturingWhole = reach >= 0;
+		capturingWhole = recording;
+	}
+
+	/** Whether what came back of every G-buffer draw of an instancer, drawn from this origin, is held by the capture. */
+	private static boolean allHeld(CullingInstancer<?> instancer, ShapeCapture capture, int originX, int originY, int originZ) {
+		for (InstancedDraw draw : instancer.draws())
+			if (intoGbuffer(draw.material()) && !capture.holds(draw, originX, originY, originZ))
+				return false;
+		return true;
+	}
+
+	/** Whether this frame's listing found the capture able to write down (no result on its way back). */
+	boolean recording() {
+		return recording;
+	}
+
+	/**
+	 * This frame's plan for the tracer when nothing is drawn into the G-buffer: every G-buffer draw of each listed instancer
+	 * with anything within the reach is kept from before (none is written down: one that was to be would have entries, and
+	 * the G-buffer pass would not have been left out). The draws are those the last preparing left, which are this frame's:
+	 * an instancer that is new would be written down, and one emptied has nothing within the reach. A plan that is the last
+	 * one again does nothing (ShapeCapture.endFrame).
+	 */
+	void planKept(ShapeCapture capture, int originX, int originY, int originZ) {
+		if (!recording || !capture.beginFrame(originX, originY, originZ))
+			return;
+		for (InstancedDraw draw : gbufferDraws) {
+			DrawInfo info = infos.get(draw);
+			PartCulling.Listed list = info == null ? null : listed.get(info.instancer());
+			if (list != null && list.inReach() > 0 && !draw.mesh().isInvalid())
+				capture.keep(draw);
+		}
+		capture.endFrame();
 	}
 
 	/** This frame's lists, to be sent to the GPU before the drawing. */
@@ -207,7 +256,8 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 		String instances = String.format(java.util.Locale.ROOT, "; instances into the G-buffer: %,d, of them %,d in view", lists.instances() + wholeInstances,
 			lists.inView() + wholeInstances);
 		String whole = wholeInstances == 0 ? "" : String.format(java.util.Locale.ROOT, " (%,d of a kind drawn whole)", wholeInstances);
-		String traced = String.format(java.util.Locale.ROOT, ", %,d written down for the tracer", lists.captured() + (capturingWhole ? wholeInstances : 0));
+		String traced = String.format(java.util.Locale.ROOT, ", %,d within the tracer's reach, %,d written down for it this frame", lists.inReach() + wholeInstances,
+			lists.captured() + (capturingWhole ? wholeInstances : 0));
 		return instancers.size() + " instancers, " + gbufferDraws.size() + " draws into the G-buffer, " + (forwardDraws.size() + oitDraws.size())
 			+ " drawn as Flywheel draws them" + instances + whole + traced;
 	}
@@ -218,6 +268,8 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 	/** Instances of instancers drawn whole this frame (not listed), and whether they are written down too. */
 	private int wholeInstances;
 	private boolean capturingWhole;
+	/** Whether this frame's capture can write down (decided at the listing). */
+	private boolean recording;
 
 	/**
 	 * The G-buffer's draws, with the engine's programs, into whatever framebuffer is bound (the engine binds its G-buffer
@@ -242,6 +294,21 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 				continue;
 			PartCulling.Listed list = listed.get(info.instancer());
 			int count = list == null ? info.instancer().instanceCount() : list.count();
+			int vertices = drawCall.mesh().vertexCount();
+			// this frame's plan for the tracer: an instancer not listed is written down whole, as before; a listed one with
+			// anything within the reach is written down (its first entries) or kept from before
+			int forTracer = 0, base = -1;
+			if (capture != null) {
+				if (list == null) {
+					forTracer = count;
+					base = capture.reserve(drawCall, vertices, count, info.triangles());
+				} else if (list.captured() > 0) {
+					forTracer = list.captured();
+					base = capture.reserve(drawCall, vertices, forTracer, info.triangles());
+				} else if (list.inReach() > 0) {
+					capture.keep(drawCall);
+				}
+			}
 			if (count == 0)
 				continue;
 			Material material = drawCall.material();
@@ -256,12 +323,8 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 			program.setUInt("_flw_baseVertex", drawCall.mesh().baseVertex());
 			program.setVec4("_aetheris_sun", sunX, sunY, sunZ, engineLit ? 1 : 0);
 			program.setUInt("_aetheris_blockAtlas", BLOCK_ATLAS.equals(material.texture()) ? 1 : 0);
-			// (an instancer not listed is written down whole, as before; a listed one, its first entries)
-			int forTracer = list == null ? count : list.captured();
 			program.setUInt("_aetheris_list", list == null ? 0 : list.base() + 1);
-			program.setUInt("_aetheris_listCaptured", forTracer);
-			int vertices = drawCall.mesh().vertexCount();
-			int base = capture == null ? -1 : capture.reserve(vertices, forTracer, info.triangles());
+			program.setUInt("_aetheris_listCaptured", base < 0 ? 0 : forTracer);
 			program.setUInt("_aetheris_captureBase", Math.max(base, 0));
 			program.setUInt("_aetheris_captureVertices", base < 0 ? 0 : vertices);
 			program.setUInt("_aetheris_captureLimit", capture == null ? 0 : capture.limit());
