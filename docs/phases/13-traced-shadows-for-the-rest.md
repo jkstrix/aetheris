@@ -134,7 +134,8 @@ Why these and not others:
 ## Tests
 
 `./gradlew test`: 489 tests, 0 failures, 2 skipped (the far store's and far serving's measurements, run only on
-request): 481 before this work, nine added, the entity map's one taken out.
+request): 481 before this work, nine added, the entity map's one taken out. After `main` was merged in (the tracer
+tests, motion blur, automatic exposure; commit 7ba13c1): 594 tests, 0 failures, 2 skipped.
 
 - `BlockEntityShapesTest` (3): which render types cast shadows and which do not; corners written four to a quad, cut off
   at the limit, a part quad not counted; when shapes are taken again and given anew (each tick, every frame while they
@@ -151,7 +152,13 @@ request): 481 before this work, nine added, the entity map's one taken out.
 - **Shaders.** The unit tests cannot load the shader compiler's native library (another class loader in the test
   environment has LWJGL's), so the ray shader and every OpenGL program, with their variants, were compiled outside the
   game with shaderc 3.3.3 (LWJGL's, as the game has it): the ray shader for Vulkan 1.2, the rest for OpenGL 4.5. All
-  compile, the new ones and the changed ones among them.
+  compile, the new ones and the changed ones among them. Since the merge the unit tests can load the compiler
+  (`testing.TestNatives`, from main), and `TraceShaderTest` compiles the ray shader and checks its bindings against
+  `TracedSun.BINDINGS` (now with the late image and the maps' two buffers) and its push constants; three tests were added
+  there: `trace/late.comp` and `trace/seethrough.frag` compile with the bindings the renderer gives, `trace/sunmap.frag`
+  compiles reading one storage buffer, and the modes, masks, the maps' strides and the late answer's packing agree
+  between the shader, `lib/late_rays.glsl` and the Java side. `EntityCaptureTest` reads the shapes' limit by its new
+  name (`MOST_SHAPE_QUADS`).
 
 ## Risks
 
