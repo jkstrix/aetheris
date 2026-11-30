@@ -76,6 +76,18 @@ public abstract class GameRendererMixin {
 		AetherisClient.handToBeDrawn();
 	}
 
+	/**
+	 * The hands are drawn and the screen's overlays (the inside of water, of a block, fire) are next. Motion blur marks the
+	 * hand here (integration.MotionBlurring), while the depth the hands were drawn into holds them alone: the overlays come
+	 * after and can leave a depth over the whole screen. Reached only in first person when not sleeping, as the overlays
+	 * are; in any other frame the game draws no hand.
+	 */
+	@Inject(method = "renderItemInHand", at = @At(value = "INVOKE",
+		target = "Lnet/minecraft/client/renderer/ScreenEffectRenderer;renderScreenEffect(Lnet/minecraft/client/Minecraft;Lcom/mojang/blaze3d/vertex/PoseStack;)V"))
+	private void aetheris$handsDrawn(Camera camera, float partialTick, Matrix4f projection, CallbackInfo ci) {
+		AetherisClient.handsDrawn();
+	}
+
 	@Inject(method = "renderItemInHand", at = @At("RETURN"))
 	private void aetheris$handDrawn(Camera camera, float partialTick, Matrix4f projection, CallbackInfo ci) {
 		AetherisClient.handDrawn(camera);

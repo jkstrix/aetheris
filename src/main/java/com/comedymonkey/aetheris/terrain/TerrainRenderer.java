@@ -775,6 +775,14 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/**
+	 * This frame's main view, the one the motion vectors are measured for (the first solid pass's), for motion blur
+	 * (blur.MotionBlur), which measures its own streaks from it; null before it is drawn in this frame.
+	 */
+	public View mainView() {
+		return motionTaken ? motionView : null;
+	}
+
+	/**
 	 * Takes this frame's main view for the motion vectors, at the first solid pass of the frame: last frame's view
 	 * without its jitter becomes the one measured against, and this frame's is kept for the next.
 	 */

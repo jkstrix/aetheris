@@ -126,6 +126,11 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 			toggle("frameGeneration", AetherisConfig.FRAME_GENERATION.get(), this::frameGenerationSwitched));
 		list.addSmall(toggle("jitter", AetherisConfig.JITTER.get(), AetherisConfig.JITTER::set),
 			toggle("motionVectors", AetherisConfig.MOTION_VECTORS.get(), AetherisConfig.MOTION_VECTORS::set));
+		// motion blur and its shutter (docs/phases/13-motion-blur.md)
+		list.addSmall(toggle("motionBlur", AetherisConfig.MOTION_BLUR.get(), AetherisConfig.MOTION_BLUR::set),
+			new OptionInstance<>("aetheris.options.motionBlurShutter", tip("motionBlurShutter"),
+				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("aetheris.options.percent", value)),
+				new OptionInstance.IntRange(0, 100), AetherisConfig.MOTION_BLUR_SHUTTER.get(), AetherisConfig.MOTION_BLUR_SHUTTER::set));
 
 		header("system");
 		list.addSmall(new OptionInstance<>("aetheris.options.vramBudget", tip("vramBudget"),
