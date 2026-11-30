@@ -353,11 +353,12 @@ public final class FrameLedger implements AutoCloseable {
 		if (record.gpuBroken || record.stamps == 0 || next.frame != f + 1 || next.stamps == 0)
 			return false;
 		int base = (int) (f % RING) * STAMPS, nextBase = (int) ((f + 1) % RING) * STAMPS;
-		for (int k = 0; k < record.stamps; k++)
-			if (!timestamps.ready(base + k))
-				return false;
+		// (latest first: a frame not yet done is found out at the first question)
 		if (!timestamps.ready(nextBase))
 			return false;
+		for (int k = record.stamps - 1; k >= 0; k--)
+			if (!timestamps.ready(base + k))
+				return false;
 		java.util.Arrays.fill(gpuScratch, 0);
 		long first = timestamps.read(base), previous = first;
 		for (int k = 1; k < record.stamps; k++) {
