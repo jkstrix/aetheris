@@ -104,12 +104,26 @@ public final class WholeFrame {
 	public static final int HAND_PRESENT_BACK = PARTS.define("presented frame: OpenGL waits for the last to be read", Kind.HAND_OVER, "presenting");
 	public static final int HAND_PRESENT_COPY = PARTS.define("presented frame: copied into the shared image", Kind.HAND_OVER, "presenting");
 	public static final int HAND_PRESENT_OUT = PARTS.define("presented frame: to Vulkan", Kind.HAND_OVER, "presenting");
+	// OpenGL's queue held for Vulkan, for each wait of OpenGL's: a wait, shown with the hand-over it belongs to. On the
+	// GPU only; found where the driver holds OpenGL's queue, the stretch round the flush before the wait (FrameLedger.attribute)
+	public static final int HELD_RAYS = PARTS.define("frame rays: OpenGL held for Vulkan (a wait)", Kind.HAND_OVER, "rays");
+	public static final int HELD_LATE = PARTS.define("late rays: OpenGL held for Vulkan (a wait)", Kind.HAND_OVER, "late rays");
+	public static final int HELD_DLSS = PARTS.define("DLSS: OpenGL held for Vulkan (a wait)", Kind.HAND_OVER, "DLSS");
+	public static final int HELD_PRESENT = PARTS.define("presented frame: OpenGL held for Vulkan (a wait)", Kind.HAND_OVER, "presenting");
 
 	// ---- waits
 	public static final int WAIT_TRACER_FRAME = PARTS.define("tracer: waiting for an earlier frame's rays", Kind.WAIT);
 	public static final int WAIT_TRACER_LATE = PARTS.define("tracer: waiting for an earlier frame's late rays", Kind.WAIT);
 	/** OpenGL's glFlush at every hand-over to Vulkan: sends OpenGL's queued work, and blocks while the driver's queue is full. */
 	public static final int WAIT_FLUSH = PARTS.define("OpenGL's flush at a hand-over to Vulkan", Kind.WAIT);
+
+	static {
+		PARTS.flush(WAIT_FLUSH);
+		PARTS.semaphoreWait(HAND_RAYS_BACK, HELD_RAYS);
+		PARTS.semaphoreWait(HAND_LATE_BACK, HELD_LATE);
+		PARTS.semaphoreWait(HAND_DLSS_BACK, HELD_DLSS);
+		PARTS.semaphoreWait(HAND_PRESENT_BACK, HELD_PRESENT);
+	}
 	public static final int WAIT_PRESENT_SLOT = PARTS.define("presenting: waiting for a free frame slot", Kind.WAIT);
 	public static final int WAIT_ACQUIRE = PARTS.define("presenting: waiting for a swapchain image", Kind.WAIT);
 	public static final int PRESENT_SUBMIT = PARTS.define("presenting: recording and submitting the blit", Kind.ENGINE);
