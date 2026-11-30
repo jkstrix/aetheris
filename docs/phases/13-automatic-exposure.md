@@ -232,8 +232,10 @@ The constants are at the top of `exposure/EyeAdaptation.java`; tell me the three
 
 ## Not verified, plainly
 
-Nothing of this has run in the game or on the card. Not seen: the two compute shaders compiling on the driver (they went
-through the preprocessor only); the histogram's numbers on a real picture; the readings in the report for a day, a night,
+Nothing of this has run in the game or on the card. The two compute shaders were compiled outside the game, for OpenGL
+4.5, with the shaderc the mod ships, by a throwaway test (not committed): both compile with no warning, and without the
+meter's numbers both stop at their `#error`, as they should; compiling is not running. Not seen: the shaders compiled by
+the driver; the histogram's numbers on a real picture; the readings in the report for a day, a night,
 a cave, lava; the exposure moving, its speed, the snap after a teleport or a dimension change; the fog matching the sky
 while the gain is not 1; the glare ease by game time; the picture with the setting off compared with `main` (it should be
 identical: the only arithmetic change is a product with 1); the meter's GPU time; the wait counter staying at 0 with
