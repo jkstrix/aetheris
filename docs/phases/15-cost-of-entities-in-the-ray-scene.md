@@ -131,7 +131,7 @@ Reasoned, not measured:
 
 ## Tests
 
-`./gradlew test`: 769 tests, 0 failures, 10 skipped (the measurements, on request only), after the merge of main.
+`./gradlew test`: 771 tests, 0 failures, 10 skipped (the measurements, on request only), after the merge of main.
 
 - `ShapeWriterBytesTest` (1, new): the game's cow, sheep and wool, villager and player, posed and drawn every way the
   game gives corners (whole, part by part, baked quads), with a texture with holes and one not known, come out as the
