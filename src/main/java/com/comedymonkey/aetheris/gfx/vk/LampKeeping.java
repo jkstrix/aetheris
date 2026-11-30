@@ -83,8 +83,20 @@ final class LampKeeping {
 	static final int JOB_CLEAR = 1, JOB_PACKED = 2, JOB_CORNERS = 3, JOB_COMPARE = 4;
 	/** The ray shader's mode for making a lamp's picture (TracedSun's MODE_ numbers: 4, 8 and 16 are taken). */
 	static final int MODE_NEAR = 32;
-	/** How far off its face's plane a flat face is put, into the block behind it; and how much wider a quad's box is made. */
+	/** How far off its plane a face lying flat across an axis is put, into the block behind it. */
 	static final float EDGE = 0.002f;
+	/**
+	 * How much narrower than its corners' box a quad's box is taken, each way, for the blocks it marks: more than the
+	 * terrain's packing moves a corner (half of 20 / 65535 blocks), so that a face meant to end on a block's side does not
+	 * spill into the block beside it.
+	 */
+	static final float PACKING = 3.0e-4f;
+	/**
+	 * Within this much of a block's side, in blocks, the walk does not trust a float to say which side a stretch is on: where
+	 * it begins or ends that near a side, or leaves a block that near two of its sides at once, the blocks it might be in
+	 * instead are asked too.
+	 */
+	static final float TIE = 2.0e-4f;
 	/** How many lamps' pictures are made in a frame at most, and how many sections' bits are made again. */
 	static final int MAKES_A_FRAME = 2, SECTIONS_A_FRAME = 32;
 	/** Marks no picture: a lamp not kept. */
@@ -117,6 +129,7 @@ final class LampKeeping {
 		const uint NEAR_UNKNOWN = 255u;
 		const int WINDOW = %WINDOW%, SECTION_WORDS = %SECTION_WORDS%, WRAP = %WRAP%, KEPT_LAMPS = %LAMPS%;
 		const int MODE_NEAR = %MODE_NEAR%;
+		const float TIE = %TIE%;
 
 		layout(buffer_reference, std430, buffer_reference_align = 4) buffer KeptWords {
 			uint word[];
@@ -179,19 +192,43 @@ final class LampKeeping {
 			return mix(mix(a, b, part.x), mix(c, d, part.x), part.y) / 254.0;
 		}
 
+		// Whether a block (from the window's first block) can be said to hold nothing a ray could meet: in the window and not
+		// on its edge, in a section whose bits are known, and its bit clear in the terrain's grid and the shapes'.
+		bool blockEmpty(ivec3 cell, int at, ivec3 centre, KeptWords terrain, KeptWords shapes) {
+			ivec3 inWindow = cell >> 4;
+			if (any(lessThan(inWindow, ivec3(1))) || any(greaterThan(inWindow, ivec3(WINDOW - 2))))
+				return false;
+			uvec3 wrapped = uvec3(centre - WINDOW / 2 + inWindow + WINDOW * WRAP) % uint(WINDOW);
+			uint place = (wrapped.x * uint(WINDOW) + wrapped.y) * uint(WINDOW) + wrapped.z;
+			if (kept[at].state[place] == 0u)
+				return false;
+			ivec3 local = cell & 15;
+			uint bit = uint((local.y * 16 + local.z) * 16 + local.x), word = place * uint(SECTION_WORDS) + (bit >> 5);
+			return ((terrain.word[word] | shapes.word[word]) >> (bit & 31u) & 1u) == 0u;
+		}
+
 		// Whether nothing a ray could meet lies along a stretch from `begin` to `end` (places from the window's first block):
-		// every block it passes through is empty in the terrain's grid and in the shapes'. False where that cannot be said:
-		// a block with anything in it, a block on the window's edge or beyond, a section whose bits are not known yet. The
-		// blocks are visited in the order the stretch passes into them (Amanatides and Woo's walk).
+		// every block it passes through is empty (blockEmpty). False where that cannot be said. The blocks are visited in the
+		// order the stretch passes into them (Amanatides and Woo's walk); and where a float cannot be trusted to say which
+		// side of a block's side the stretch is on (within TIE of it: where it begins or ends, or where it leaves a block near
+		// two or three of its sides at once and the order it crosses them in is in doubt), the blocks it might be in instead
+		// are asked too.
 		bool provenClear(vec3 begin, vec3 end) {
 			int at = keptFrameAt();
 			ivec3 centre = kept[at].window.xyz;
 			KeptWords terrain = KeptWords(kept[at].maps.zw), shapes = KeptWords(kept[at].grids.xy);
 			vec3 span = end - begin;
+			float stretch = length(span);
 			ivec3 cell = ivec3(floor(begin)), last = ivec3(floor(end));
 			ivec3 step = ivec3(sign(span));
 			vec3 next, delta;
 			for (int k = 0; k < 3; k++) {
+				ivec3 across = ivec3(0);
+				across[k] = 1;
+				float b = begin[k] - float(cell[k]), e = end[k] - float(last[k]);
+				if (b < TIE && !blockEmpty(cell - across, at, centre, terrain, shapes) || b > 1.0 - TIE && !blockEmpty(cell + across, at, centre, terrain, shapes)
+					|| e < TIE && !blockEmpty(last - across, at, centre, terrain, shapes) || e > 1.0 - TIE && !blockEmpty(last + across, at, centre, terrain, shapes))
+					return false;
 				if (step[k] == 0) {
 					// (never crossed: the stretch runs from 0 to 1)
 					next[k] = 2.0;
@@ -201,32 +238,29 @@ final class LampKeeping {
 					delta[k] = abs(1.0 / span[k]);
 				}
 			}
+			if (!blockEmpty(cell, at, centre, terrain, shapes))
+				return false;
 			for (int guard = 0; guard < 96; guard++) {
-				ivec3 inWindow = cell >> 4;
-				if (any(lessThan(inWindow, ivec3(1))) || any(greaterThan(inWindow, ivec3(WINDOW - 2))))
-					return false;
-				uvec3 wrapped = uvec3(centre - WINDOW / 2 + inWindow + WINDOW * WRAP) % uint(WINDOW);
-				uint place = (wrapped.x * uint(WINDOW) + wrapped.y) * uint(WINDOW) + wrapped.z;
-				if (kept[at].state[place] == 0u)
-					return false;
-				ivec3 local = cell & 15;
-				uint bit = uint((local.y * 16 + local.z) * 16 + local.x), word = place * uint(SECTION_WORDS) + (bit >> 5);
-				if (((terrain.word[word] | shapes.word[word]) >> (bit & 31u) & 1u) != 0u)
-					return false;
 				if (all(equal(cell, last)))
 					return true;
-				if (min(next.x, min(next.y, next.z)) > 1.0)
+				int k = next.x <= next.y && next.x <= next.z ? 0 : next.y <= next.z ? 1 : 2;
+				if (next[k] > 1.0)
 					return true;
-				if (next.x <= next.y && next.x <= next.z) {
-					cell.x += step.x;
-					next.x += delta.x;
-				} else if (next.y <= next.z) {
-					cell.y += step.y;
-					next.y += delta.y;
-				} else {
-					cell.z += step.z;
-					next.z += delta.z;
-				}
+				ivec3 tied = ivec3(0);
+				for (int j = 0; j < 3; j++)
+					if (j != k && step[j] != 0 && (next[j] - next[k]) * stretch < TIE) {
+						tied[j] = step[j];
+						ivec3 instead = cell;
+						instead[j] += step[j];
+						if (!blockEmpty(instead, at, centre, terrain, shapes))
+							return false;
+					}
+				if (tied != ivec3(0) && tied.x * tied.x + tied.y * tied.y + tied.z * tied.z == 2 && !blockEmpty(cell + tied, at, centre, terrain, shapes))
+					return false;
+				cell[k] += step[k];
+				next[k] += delta[k];
+				if (!blockEmpty(cell, at, centre, terrain, shapes))
+					return false;
 			}
 			return false;
 		}
@@ -340,7 +374,7 @@ final class LampKeeping {
 
 		const int WINDOW = %WINDOW%, SECTION_WORDS = %SECTION_WORDS%, WRAP = %WRAP%, KEPT_LAMPS = %LAMPS%;
 		const uint JOB_CLEAR = %JOB_CLEAR%u, JOB_PACKED = %JOB_PACKED%u, JOB_CORNERS = %JOB_CORNERS%u, JOB_COMPARE = %JOB_COMPARE%u;
-		const float EDGE = %EDGE%;
+		const float EDGE = %EDGE%, PACKING = %PACKING%;
 
 		layout(buffer_reference, std430, buffer_reference_align = 4) buffer KeptWords {
 			uint word[];
@@ -438,18 +472,23 @@ final class LampKeeping {
 
 		void markQuad(Job one, uint q, ivec3 centre, int lamps, uint at, KeptWords hashes) {
 			vec3 c0 = cornerOf(one, q, 0u), c1 = cornerOf(one, q, 1u), c2 = cornerOf(one, q, 2u), c3 = cornerOf(one, q, 3u);
-			vec3 low = min(min(c0, c1), min(c2, c3)) - EDGE, high = max(max(c0, c1), max(c2, c3)) + EDGE;
-			// A face lying flat (across one of the world's axes) is marked in the block behind it alone, a hair off its plane
-			// the way it does not face: a floor's top marks the floor's block, not the air over it, where rays to the floor
-			// end. (The terrain's quads are wound outwards, as the game draws them: the cross of the first two edges points
-			// the way the face faces.) Every other quad marks every block its corners' box touches, a hair wider.
+			// Every block its corners' box touches, the box a hair narrower each way than the corners (PACKING: a face meant to
+			// end on a block's side, moved a hair over it by the terrain's packing, does not spill into the block beside it).
+			// A face lying flat across one of the world's axes is marked in the block behind it alone, a hair off its plane the
+			// way it does not face: a floor's top marks the floor's block, not the air over it, where rays to the floor end.
+			// (The terrain's quads are wound outwards, as the game draws them: the cross of the first two edges points the way
+			// the face faces.)
+			vec3 low = min(min(c0, c1), min(c2, c3)), high = max(max(c0, c1), max(c2, c3)), middle = (low + high) * 0.5;
+			vec3 thick = high - low;
+			low = min(low + PACKING, middle);
+			high = max(high - PACKING, middle);
 			vec3 normal = cross(c1 - c0, c2 - c0);
 			float size = length(normal);
 			if (size > 1.0e-10) {
 				normal /= size;
 				for (int a = 0; a < 3; a++)
-					if (abs(normal[a]) > 0.9999 && high[a] - low[a] < 2.0 * EDGE + 0.001) {
-						float behind = (low[a] + high[a]) * 0.5 - sign(normal[a]) * EDGE;
+					if (abs(normal[a]) > 0.9999 && thick[a] < 0.001) {
+						float behind = middle[a] - sign(normal[a]) * EDGE;
 						low[a] = behind;
 						high[a] = behind;
 					}
@@ -511,7 +550,7 @@ final class LampKeeping {
 			.replace("%LAMPS%", Integer.toString(LAMPS)).replace("%MODE_NEAR%", Integer.toString(MODE_NEAR)).replace("%STATES%", Integer.toString(STATES))
 			.replace("%JOB_CLEAR%", Integer.toString(JOB_CLEAR)).replace("%JOB_PACKED%", Integer.toString(JOB_PACKED))
 			.replace("%JOB_CORNERS%", Integer.toString(JOB_CORNERS)).replace("%JOB_COMPARE%", Integer.toString(JOB_COMPARE))
-			.replace("%EDGE%", Float.toString(EDGE));
+			.replace("%EDGE%", Float.toString(EDGE)).replace("%PACKING%", Float.toString(PACKING)).replace("%TIE%", Float.toString(TIE));
 	}
 
 	// ---- the arithmetic, as the shaders have it (for the tests, which play it against rays)
@@ -563,10 +602,14 @@ final class LampKeeping {
 	 * it may mark (inclusive).
 	 */
 	static void markQuad(float[][] corners, int[] least, int[] most, BlockMarks marks) {
-		float[] low = new float[3], high = new float[3];
+		float[] low = new float[3], high = new float[3], middle = new float[3], thick = new float[3];
 		for (int a = 0; a < 3; a++) {
-			low[a] = Math.min(Math.min(corners[0][a], corners[1][a]), Math.min(corners[2][a], corners[3][a])) - EDGE;
-			high[a] = Math.max(Math.max(corners[0][a], corners[1][a]), Math.max(corners[2][a], corners[3][a])) + EDGE;
+			low[a] = Math.min(Math.min(corners[0][a], corners[1][a]), Math.min(corners[2][a], corners[3][a]));
+			high[a] = Math.max(Math.max(corners[0][a], corners[1][a]), Math.max(corners[2][a], corners[3][a]));
+			middle[a] = (low[a] + high[a]) * 0.5f;
+			thick[a] = high[a] - low[a];
+			low[a] = Math.min(low[a] + PACKING, middle[a]);
+			high[a] = Math.max(high[a] - PACKING, middle[a]);
 		}
 		float[] e1 = new float[3], e2 = new float[3];
 		for (int a = 0; a < 3; a++) {
@@ -578,8 +621,8 @@ final class LampKeeping {
 		if (size > 1.0e-10f) {
 			for (int a = 0; a < 3; a++) {
 				float n = normal[a] / size;
-				if (Math.abs(n) > 0.9999f && high[a] - low[a] < 2 * EDGE + 0.001f) {
-					float behind = (low[a] + high[a]) * 0.5f - Math.signum(n) * EDGE;
+				if (Math.abs(n) > 0.9999f && thick[a] < 0.001f) {
+					float behind = middle[a] - Math.signum(n) * EDGE;
 					low[a] = behind;
 					high[a] = behind;
 				}
@@ -610,6 +653,15 @@ final class LampKeeping {
 			span[k] = end[k] - begin[k];
 			cell[k] = (int) Math.floor(begin[k]);
 			last[k] = (int) Math.floor(end[k]);
+		}
+		float stretch = (float) Math.sqrt(span[0] * span[0] + span[1] * span[1] + span[2] * span[2]);
+		for (int k = 0; k < 3; k++) {
+			int[] across = new int[3];
+			across[k] = 1;
+			float b = begin[k] - cell[k], e = end[k] - last[k];
+			if (b < TIE && !emptyBeside(blocks, cell, across, -1) || b > 1 - TIE && !emptyBeside(blocks, cell, across, 1)
+				|| e < TIE && !emptyBeside(blocks, last, across, -1) || e > 1 - TIE && !emptyBeside(blocks, last, across, 1))
+				return false;
 			step[k] = (int) Math.signum(span[k]);
 			if (step[k] == 0) {
 				next[k] = 2;
@@ -619,18 +671,37 @@ final class LampKeeping {
 				delta[k] = Math.abs(1 / span[k]);
 			}
 		}
+		if (!blocks.empty(cell[0], cell[1], cell[2]))
+			return false;
 		for (int guard = 0; guard < 96; guard++) {
-			if (!blocks.empty(cell[0], cell[1], cell[2]))
-				return false;
 			if (cell[0] == last[0] && cell[1] == last[1] && cell[2] == last[2])
 				return true;
-			if (Math.min(next[0], Math.min(next[1], next[2])) > 1)
-				return true;
 			int k = next[0] <= next[1] && next[0] <= next[2] ? 0 : next[1] <= next[2] ? 1 : 2;
+			if (next[k] > 1)
+				return true;
+			int[] tied = new int[3];
+			int ties = 0;
+			for (int j = 0; j < 3; j++)
+				if (j != k && step[j] != 0 && (next[j] - next[k]) * stretch < TIE) {
+					tied[j] = step[j];
+					ties++;
+					int[] instead = cell.clone();
+					instead[j] += step[j];
+					if (!blocks.empty(instead[0], instead[1], instead[2]))
+						return false;
+				}
+			if (ties == 2 && !blocks.empty(cell[0] + tied[0], cell[1] + tied[1], cell[2] + tied[2]))
+				return false;
 			cell[k] += step[k];
 			next[k] += delta[k];
+			if (!blocks.empty(cell[0], cell[1], cell[2]))
+				return false;
 		}
 		return false;
+	}
+
+	private static boolean emptyBeside(EmptyBlocks blocks, int[] cell, int[] across, int way) {
+		return blocks.empty(cell[0] + across[0] * way, cell[1] + across[1] * way, cell[2] + across[2] * way);
 	}
 
 	/** A section's place in the window: each axis's number modulo WINDOW. */
