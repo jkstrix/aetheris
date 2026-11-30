@@ -12,6 +12,7 @@ import com.comedymonkey.aetheris.core.EngineController;
 import com.comedymonkey.aetheris.gfx.api.Capabilities;
 import com.comedymonkey.aetheris.memory.MemoryBudget;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
+import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.comedymonkey.aetheris.terrain.TerrainStreamer;
 
 /**
@@ -80,6 +81,7 @@ public final class EngineReport {
 		lines.add(String.format(Locale.ROOT, "drawing: %d of %d solid sections (%d seen before + %d newly in view), chosen on the GPU",
 			renderer.solidDrawnFirstPass() + renderer.solidDrawnSecondPass(), renderer.solidSections(), renderer.solidDrawnFirstPass(),
 			renderer.solidDrawnSecondPass()));
+		lines.add("  " + cullingLine(renderer.cullingCounts()));
 		lines.add(String.format(Locale.ROOT, "  %d blended sections, %d draw calls, %.2f ms CPU, %,d transparency re-sorts", renderer.sectionsDrawn(),
 			renderer.drawCalls(), engine.terrainDrawCpuMillis(), engine.terrain().translucentResorts()));
 
@@ -102,6 +104,16 @@ public final class EngineReport {
 		if (free.isPresent() && total.isPresent())
 			lines.add("card video memory: " + megabytes(free.getAsLong()) + " MB free of " + megabytes(total.getAsLong()));
 		return lines;
+	}
+
+	/**
+	 * What region-level culling did in the view's two passes, as one line: how many regions there are, how many each pass
+	 * passed over and why, and how many sections were then tested one by one.
+	 */
+	public static String cullingLine(TerrainRenderer.CullingCounts counts) {
+		return String.format(Locale.ROOT, "regions: %d holding %d solid sections; first pass %d outside the view, %d sections tested; "
+			+ "second pass %d outside the view, %d hidden, %d sections tested", counts.regions(), counts.sections(), counts.firstOutside(),
+			counts.firstTested(), counts.secondOutside(), counts.secondHidden(), counts.secondTested());
 	}
 
 	private static String megabytes(long bytes) {

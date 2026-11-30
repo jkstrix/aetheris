@@ -17,8 +17,10 @@ import java.util.Optional;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
+import com.comedymonkey.aetheris.gfx.api.BufferBinding;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuProgram;
 import com.comedymonkey.aetheris.material.PbrAtlases;
 import com.comedymonkey.aetheris.memory.MemoryBudget;
 import com.comedymonkey.aetheris.mesh.QuadWriter;
@@ -36,7 +38,9 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
  * the shaders, read at the places lib/terrain_frame.glsl declares.
  */
 class RendererFrameTest {
-	private static final int UNIFORM_BYTES = 3168, PASS = 316, RELIEF = 168, LIGHT_INFO = 544, LIGHT_KIND = 1584 + 12, ENTITY_MAP = 2816;
+	/** Lists of draw commands for each mesh buffer (TerrainRenderer.LISTS); the culling statistics come after them all. */
+	private static final int LISTS = 5;
+	private static final int UNIFORM_BYTES = 3168, SLOTS = 304, BLOCKS = 308, LIST_CAPACITY = 312, PASS = 316, RELIEF = 168, LIGHT_INFO = 544, LIGHT_KIND = 1584 + 12, ENTITY_MAP = 2816;
 	private static final double CAMERA_X = 100.5, CAMERA_Y = 64, CAMERA_Z = -200.5;
 	/** The section the camera is in (its corner is at 96, 64, -208), and the one in front of it, which is in view. */
 	private static final long HERE = SectionKey.pack(6, 4, -13), AHEAD = SectionKey.pack(6, 4, -14);
@@ -52,11 +56,35 @@ class RendererFrameTest {
 		int wholeSendings;
 		/** Each sending of a part of the block since the count was last emptied: where it began and how long it was. */
 		final List<int[]> partSendings = new ArrayList<>();
+		/** Each dispatch of the culling shader: which pass, the buffers it was given, and how many work groups. */
+		final List<CullDispatch> cullDispatches = new ArrayList<>();
+		/**
+		 * What the culling shader's statistics come to in each of the view's two passes, written where the shader writes them
+		 * as each pass is dispatched (the fake device runs no shader); null to write nothing.
+		 */
+		int[][] statistics;
 		boolean sun;
+
+		record CullDispatch(int pass, List<BufferBinding> buffers, int groups) {}
 
 		Rig() {
 			GfxDevice device = (GfxDevice) Proxy.newProxyInstance(GfxDevice.class.getClassLoader(), new Class<?>[] {GfxDevice.class},
 				(proxy, method, arguments) -> {
+					if (method.getName().equals("dispatchCompute") && arguments.length == 8 && ((GpuProgram) arguments[0]).label().equals("cull/sections")) {
+						@SuppressWarnings("unchecked")
+						List<BufferBinding> buffers = (List<BufferBinding>) arguments[1];
+						int pass = uniforms.getInt(PASS);
+						cullDispatches.add(new CullDispatch(pass, buffers, (int) arguments[5]));
+						if (statistics != null && pass <= 1) {
+							// four numbers a pass, after every list's count (cull/sections.comp, statistic)
+							GpuBuffer counts = buffers.stream().filter(binding -> binding.index() == 4).findFirst().orElseThrow().buffer();
+							ByteBuffer values = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder());
+							for (int value : statistics[pass])
+								values.putInt(value);
+							values.flip();
+							fake.writeBuffer(counts, (LISTS * (long) uniforms.getInt(BLOCKS) + 4 * pass) * Integer.BYTES, values);
+						}
+					}
 					if (method.getName().equals("writeBuffer") && "terrain/frame uniforms".equals(((GpuBuffer) arguments[0]).label())) {
 						ByteBuffer data = (ByteBuffer) arguments[2];
 						int offset = (int) (long) arguments[1];
@@ -95,6 +123,19 @@ class RendererFrameTest {
 		void section(long section, boolean blended, float... lights) throws InterruptedException {
 			meshes.put(section, new SectionMesh(quad(), blended ? quad() : null, 0, lights.length == 0 ? null : lights));
 			streamer.markDirty(section);
+			waitForStreamer();
+		}
+
+		/** Gives each of these sections a mesh of one solid quad, and waits for them all to be on the GPU. */
+		void sections(long... sections) throws InterruptedException {
+			for (long section : sections) {
+				meshes.put(section, new SectionMesh(quad(), null, 0, null));
+				streamer.markDirty(section);
+			}
+			waitForStreamer();
+		}
+
+		private void waitForStreamer() throws InterruptedException {
 			for (int i = 0; i < 2000; i++) {
 				streamer.frame();
 				TerrainStreamer.Stats stats = streamer.stats();
@@ -434,6 +475,75 @@ class RendererFrameTest {
 			rig.renderer.setRelief(0, true);
 			rig.draw();
 			assertEquals(0, rig.uniforms.getFloat(RELIEF));
+		}
+	}
+
+	/**
+	 * The culling shader goes through the section table a region at a time: one work group for each region's page of
+	 * slots, with the list of region entries bound beside the table, saying where each region is.
+	 */
+	@Test
+	void cullingGoesThroughTheTableARegionAtATime() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			// the camera's section and the one ahead share a region (sections 4 to 7 along x and y, -16 to -13 along z); a
+			// section forty chunks east is in another
+			rig.sections(HERE, AHEAD, SectionKey.pack(46, 4, -13));
+			rig.draw();
+			rig.cullDispatches.clear();
+			rig.draw();
+			assertEquals(2 * SectionTable.REGION_SECTIONS, rig.uniforms.getInt(SLOTS), "two pages of slots");
+			assertEquals(List.of(0, 1), rig.cullDispatches.stream().map(Rig.CullDispatch::pass).toList(), "the view's two passes");
+			for (Rig.CullDispatch dispatch : rig.cullDispatches) {
+				assertEquals(2, dispatch.groups(), "one work group for each page");
+				GpuBuffer regions = dispatch.buffers().stream().filter(binding -> binding.index() == 6).findFirst().orElseThrow().buffer();
+				assertEquals("terrain/section regions", regions.label());
+				ByteBuffer entries = ByteBuffer.allocateDirect(2 * SectionTable.REGION_BYTES).order(ByteOrder.nativeOrder());
+				rig.fake.readBuffer(regions, 0, entries);
+				// (the pages are given out in the order the sections reach the GPU, which the streamer's workers decide)
+				int near = entries.getInt(0) == 4 ? 0 : SectionTable.REGION_BYTES, far = SectionTable.REGION_BYTES - near;
+				assertEquals(List.of(4, 4, -16), List.of(entries.getInt(near), entries.getInt(near + 4), entries.getInt(near + 8)));
+				assertEquals(2 | 2 << 4 | 2 << 6 | 3 << 10 | 2 << 12, entries.getInt(near + 12), "two sections, at places 2, 0, 2 and 2, 0, 3");
+				assertEquals(List.of(44, 4, -16), List.of(entries.getInt(far), entries.getInt(far + 4), entries.getInt(far + 8)));
+				assertEquals(2 | 3 << 4 | 2 << 6 | 3 << 10 | 1 << 12, entries.getInt(far + 12));
+			}
+		}
+	}
+
+	/**
+	 * Slots come in whole pages, mostly empty when sections are spread out, so each list of commands is sized by the number
+	 * of sections: a list never holds more commands than there are sections.
+	 */
+	@Test
+	void commandListsAreSizedBySectionsNotBySlots() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			// seventy sections, each in a region of its own: seventy pages, more slots than the table first has room for
+			long[] spread = new long[70];
+			for (int i = 0; i < spread.length; i++)
+				spread[i] = SectionKey.pack(6 + 4 * (i % 10), 4, -13 - 4 * (i / 10));
+			rig.sections(spread);
+			rig.draw();
+			rig.fake.countedDraws.clear();
+			rig.draw();
+			assertEquals(70 * SectionTable.REGION_SECTIONS, rig.uniforms.getInt(SLOTS));
+			assertEquals(4096, rig.uniforms.getInt(LIST_CAPACITY), "room for 4,096 commands a list, though the table has 8,192 slots");
+			List<FakeDevice.CountedDraw> draws = rig.fake.countedDraws.stream().filter(draw -> draw.vertices().startsWith("terrain/arena")).toList();
+			assertEquals(2, draws.size(), "one mesh buffer, drawn once for each pass");
+			assertEquals((long) rig.uniforms.getInt(BLOCKS) * 4096 * 20, draws.get(1).commandOffset(), "the second pass's list begins where the shader writes it");
+			assertEquals(70, draws.get(1).maxCount());
+		}
+	}
+
+	/** What the culling shader counts for the overlay (regions passed over, sections tested one by one) is read back a frame later. */
+	@Test
+	void theCullingStatisticsAreReadBack() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			rig.sections(HERE, AHEAD, SectionKey.pack(46, 4, -13));
+			// as the shader would write them: outside the view, hidden, sections tested, and a fourth number not used
+			rig.statistics = new int[][] {{7, 0, 11, 0}, {13, 17, 19, 23}};
+			rig.draw();
+			assertEquals(new TerrainRenderer.CullingCounts(0, 0, 0, 0, 0, 0, 0), rig.renderer.cullingCounts(), "nothing has come back yet");
+			rig.draw();
+			assertEquals(new TerrainRenderer.CullingCounts(2, 3, 7, 11, 13, 17, 19), rig.renderer.cullingCounts());
 		}
 	}
 }

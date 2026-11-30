@@ -59,8 +59,10 @@ import com.comedymonkey.aetheris.shader.GlslPreprocessor;
  * list of sections ({@link SectionTable}), drops those outside the view or hidden behind terrain already drawn, and
  * writes the draw commands itself, so the CPU's work no longer grows with the number of sections. It runs twice a frame
  * around the building of a depth pyramid, so a section coming into view is drawn in that same frame
- * (docs/architecture/09-performance-strategy.md, section 3). Blended sections, which are few and must be drawn in
- * order, are still chosen and sorted on the CPU.
+ * (docs/architecture/09-performance-strategy.md, section 3). It tests a region of four by four by four sections first,
+ * and the sections of a region outside the view or hidden are passed over without each being tested
+ * (docs/phases/10-region-culling.md). Blended sections, which are few and must be drawn in order, are still chosen and
+ * sorted on the CPU.
  */
 public final class TerrainRenderer implements AutoCloseable {
 	public enum Pass {
@@ -153,8 +155,16 @@ public final class TerrainRenderer implements AutoCloseable {
 	private static final int MAX_LIGHTS = 64;
 	/** Light sources farther from the camera than this, in blocks, are left to the game's light levels. */
 	private static final double LIGHT_RANGE = 48;
-	/** Lists of draw commands the culling shader fills for each mesh buffer: the two passes of the view, and each shadow map. */
+	/**
+	 * Lists of draw commands the culling shader fills for each mesh buffer: the two passes of the view, and each shadow map.
+	 * The shader's copy of this number (cull/sections.comp, LISTS) must agree: it finds its statistics after the lists.
+	 */
 	private static final int LISTS = 5;
+	/**
+	 * The culling statistics that follow the lists' counts in the counts buffer: four numbers for each of the view's two
+	 * passes, of which three are used (regions outside the view, regions hidden, sections tested one by one).
+	 */
+	private static final int STATISTICS = 8;
 	/** The list the culling shader fills for one face of one light's shadow pictures, used again for each. */
 	private static final int LIGHT_LIST = 4;
 	/** The near shadow map's reach in blocks (less when the shadow distance is short). */
@@ -214,9 +224,13 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	// GPU culling: the list of sections, what the culling shader writes, and the depth pyramid it tests against
 	private final SectionTable table = new SectionTable(4096);
-	private GpuBuffer tableBuffer, visibility, counts, culledCommands, countsReadback;
-	/** How many slots and how many mesh buffers the culling buffers were made for. */
-	private int slotCapacity, blockCapacity;
+	private GpuBuffer tableBuffer, regionBuffer, visibility, counts, culledCommands, countsReadback;
+	/**
+	 * How many slots and how many mesh buffers the culling buffers were made for, and the most commands one list holds.
+	 * Slots come in whole pages of a region each, many of them empty, so a list is sized by the number of sections and not
+	 * by the number of slots: a list never holds more commands than there are sections.
+	 */
+	private int slotCapacity, blockCapacity, listCapacity;
 	/** Noughts, never written to: as many as every list's count takes, and as many as one list's, to empty them with. */
 	private ByteBuffer countsZero, listZero;
 	// What the culling passes are given, kept from frame to frame: the same buffers and textures until one is remade.
@@ -234,8 +248,9 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuTexture pyramid;
 	private int pyramidLevels;
 	private com.comedymonkey.aetheris.gfx.api.GpuFence readbackFence;
-	private int readbackLists;
+	private int readbackLists, readbackRegions, readbackSections;
 	private int culledFirstPass, culledSecondPass;
+	private CullingCounts cullingCounts = CullingCounts.NONE;
 	/** The most mesh buffers culling allows for; 64 of them is 4 GB of mesh. */
 	private static final int MAX_BLOCKS = 64;
 
@@ -1397,54 +1412,68 @@ public final class TerrainRenderer implements AutoCloseable {
 				continue;
 			long list = (long) pass * blockCapacity + block;
 			device.drawIndexedIndirectCount(target, program, layout, terrain.meshBuffer(block), indices, culledCommands,
-				list * slotCapacity * COMMAND_BYTES, counts, list * Integer.BYTES, Math.min(sections, slotCapacity), textures, storage, uniforms,
+				list * listCapacity * COMMAND_BYTES, counts, list * Integer.BYTES, Math.min(sections, listCapacity), textures, storage, uniforms,
 				DrawState.OPAQUE);
 			callsThisFrame++;
 		}
 	}
 
 	/**
-	 * Makes the GPU's side of culling fit the section table, and sends it the slots that changed. When the table or the
-	 * number of mesh buffers outgrows the buffers they are remade; every section then counts as not seen before, so the
-	 * second pass draws them all once.
+	 * Makes the GPU's side of culling fit the section table, and sends it the slots and region entries that changed. When
+	 * the table, the number of sections or the number of mesh buffers outgrows the buffers they are remade; every section
+	 * then counts as not seen before, so the second pass draws them all once.
 	 */
 	private void ensureCullBuffers() {
 		int blocks = Math.max(4, Integer.highestOneBit(Math.max(1, table.blockCount() - 1)) * 2);
-		if (tableBuffer == null || table.capacity() != slotCapacity || blocks > blockCapacity) {
+		int lists = Math.max(4096, Integer.highestOneBit(Math.max(1, table.sectionCount() - 1)) * 2);
+		if (tableBuffer == null || table.capacity() != slotCapacity || blocks > blockCapacity || lists > listCapacity) {
 			closeCullBuffers();
 			slotCapacity = table.capacity();
 			blockCapacity = Math.min(MAX_BLOCKS, blocks);
+			listCapacity = lists;
 			tableBuffer = device.createBuffer(new BufferDesc("terrain/section table", (long) slotCapacity * SectionTable.SLOT_BYTES,
 				BufferUsage.DYNAMIC, MemoryCategory.MESH));
+			regionBuffer = device.createBuffer(new BufferDesc("terrain/section regions",
+				(long) slotCapacity / SectionTable.REGION_SECTIONS * SectionTable.REGION_BYTES, BufferUsage.DYNAMIC, MemoryCategory.MESH));
 			visibility = device.createBuffer(new BufferDesc("terrain/section visibility", (long) slotCapacity * Integer.BYTES, BufferUsage.DYNAMIC,
 				MemoryCategory.MESH));
 			device.writeBuffer(visibility, 0, direct(slotCapacity * Integer.BYTES));
-			counts = device.createBuffer(new BufferDesc("terrain/command counts", (long) LISTS * blockCapacity * Integer.BYTES, BufferUsage.DYNAMIC,
-				MemoryCategory.FRAME));
-			culledCommands = device.createBuffer(new BufferDesc("terrain/culled commands", (long) LISTS * blockCapacity * slotCapacity * COMMAND_BYTES,
+			counts = device.createBuffer(new BufferDesc("terrain/command counts", countsBytes(), BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+			culledCommands = device.createBuffer(new BufferDesc("terrain/culled commands", (long) LISTS * blockCapacity * listCapacity * COMMAND_BYTES,
 				BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
-			countsReadback = device.createBuffer(new BufferDesc("terrain/command counts read-back", 2L * blockCapacity * Integer.BYTES,
-				BufferUsage.CPU_READ_PERSISTENT, MemoryCategory.FRAME));
+			countsReadback = device.createBuffer(new BufferDesc("terrain/command counts read-back", countsBytes(), BufferUsage.CPU_READ_PERSISTENT,
+				MemoryCategory.FRAME));
 			cullBuffers = List.of(new BufferBinding(2, tableBuffer), new BufferBinding(3, visibility), new BufferBinding(4, counts),
-				new BufferBinding(5, culledCommands));
+				new BufferBinding(5, culledCommands), new BufferBinding(6, regionBuffer));
 			tableStorage = List.of(new BufferBinding(2, tableBuffer));
-			countsZero = direct(LISTS * blockCapacity * Integer.BYTES);
+			countsZero = direct((int) countsBytes());
 			listZero = direct(blockCapacity * Integer.BYTES);
 			table.markAllDirty();
 		}
-		if (table.isDirty()) {
+		if (table.slotsDirty())
 			device.writeBuffer(tableBuffer, table.dirtyOffset(), table.dirtyBytes());
-			table.clearDirty();
-		}
+		if (table.regionsDirty())
+			device.writeBuffer(regionBuffer, table.regionDirtyOffset(), table.regionDirtyBytes());
+		table.clearDirty();
 	}
 
-	/** Asks for this frame's command counts, for the overlay. They are read a frame or more later, without waiting. */
+	/** The counts buffer's size: every list's count, then the culling statistics. */
+	private long countsBytes() {
+		return (long) (LISTS * blockCapacity + STATISTICS) * Integer.BYTES;
+	}
+
+	/**
+	 * Asks for this frame's command counts and culling statistics, for the overlay. They are read a frame or more later,
+	 * without waiting. (The whole counts buffer is copied: a few hundred bytes at most, in one copy.)
+	 */
 	private void requestCounts() {
 		if (readbackFence != null)
 			return;
-		device.copyBuffer(counts, 0, countsReadback, 0, 2L * blockCapacity * Integer.BYTES);
+		device.copyBuffer(counts, 0, countsReadback, 0, countsBytes());
 		readbackFence = device.createFence();
 		readbackLists = blockCapacity;
+		readbackRegions = table.regionCount();
+		readbackSections = table.sectionCount();
 	}
 
 	private void readCounts() {
@@ -1460,6 +1489,10 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		culledFirstPass = first;
 		culledSecondPass = second;
+		// (where cull/sections.comp's statistic puts them: four numbers for each pass, after every list's count)
+		int statistics = LISTS * readbackLists * Integer.BYTES;
+		cullingCounts = new CullingCounts(readbackRegions, readbackSections, read.getInt(statistics), read.getInt(statistics + 2 * Integer.BYTES),
+			read.getInt(statistics + 4 * Integer.BYTES), read.getInt(statistics + 5 * Integer.BYTES), read.getInt(statistics + 6 * Integer.BYTES));
 	}
 
 	private void closeCullBuffers() {
@@ -1470,6 +1503,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (tableBuffer == null)
 			return;
 		tableBuffer.close();
+		regionBuffer.close();
 		visibility.close();
 		counts.close();
 		culledCommands.close();
@@ -2073,7 +2107,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			uniformBytes.putFloat(208 + plane * 16, planeScratch.x).putFloat(212 + plane * 16, planeScratch.y)
 				.putFloat(216 + plane * 16, planeScratch.z).putFloat(220 + plane * 16, planeScratch.w);
 		}
-		uniformBytes.putInt(304, table.slotCount()).putInt(308, blockCapacity).putInt(312, slotCapacity).putInt(316, pass);
+		uniformBytes.putInt(304, table.slotCount()).putInt(308, blockCapacity).putInt(312, listCapacity).putInt(316, pass);
 		uniformBytes.putFloat(320, pyramid == null ? 1 : pyramid.width()).putFloat(324, pyramid == null ? 1 : pyramid.height())
 			.putFloat(328, pyramidLevels).putFloat(332, handBlockLight >= 0 ? 1 + 2 * (heldReach > 0 ? heldSides : 0) + Math.min(heldReach, 15) / 16 : 0);
 		if (handBlockLight >= 0)
@@ -2395,6 +2429,28 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** Solid sections the second culling pass added (those that had just come into view), as last read back. */
 	public int solidDrawnSecondPass() {
 		return culledSecondPass;
+	}
+
+	/**
+	 * What region-level culling did in the view's two passes of a recent frame, as read back from the GPU a frame or more
+	 * late, like the counts of sections drawn.
+	 *
+	 * @param regions       regions holding solid sections, each tested as a whole in every culling pass
+	 * @param sections      solid sections in those regions
+	 * @param firstOutside  regions the first pass found wholly outside the view, whose sections it did not test
+	 * @param firstTested   sections the first pass tested one by one: those of the regions it did not pass over
+	 * @param secondOutside regions the second pass found wholly outside the view
+	 * @param secondHidden  regions in view that the second pass found hidden behind what the first pass drew, whose
+	 *                      sections it did not test
+	 * @param secondTested  sections the second pass tested one by one
+	 */
+	public record CullingCounts(int regions, int sections, int firstOutside, int firstTested, int secondOutside, int secondHidden, int secondTested) {
+		static final CullingCounts NONE = new CullingCounts(0, 0, 0, 0, 0, 0, 0);
+	}
+
+	/** What region-level culling did in a recent frame, as last read back from the GPU. */
+	public CullingCounts cullingCounts() {
+		return cullingCounts;
 	}
 
 	/** Draw calls issued in the last finished frame. */

@@ -42,7 +42,7 @@ Quality tiers scale these: each pass has explicit knobs (resolution scale, sampl
 The CPU does not decide per section what to draw.
 
 1. **Section table.** One row per loaded section: bounds, mesh ranges, renderable-world index, flags. Updated incrementally through the staging ring.
-2. **Hierarchical culling in compute.** Sections are grouped into regions (8×4×8 sections). A compute pass tests regions, then the sections of surviving regions, against the view frustum and against the previous frame's Hi-Z depth pyramid, and writes compacted indirect commands and a count.
+2. **Hierarchical culling in compute.** Sections are grouped into regions (8×4×8 sections). A compute pass tests regions, then the sections of surviving regions, against the view frustum and against the previous frame's Hi-Z depth pyramid, and writes compacted indirect commands and a count. (As built, regions are 4×4×4 sections, one work group each, tested by the box their sections fill: `docs/phases/10-region-culling.md`.)
 3. **Submission.** One `glMultiDrawElementsIndirectCount` per pass per view. The count stays on the GPU; nothing is read back to draw.
 4. **Two-phase occlusion.** Sections visible last frame are drawn first; the Hi-Z pyramid is rebuilt; sections that were occluded last frame are re-tested and the newly visible ones drawn. This removes the one-frame lag of pure previous-frame occlusion.
 5. **Statistics** are read back asynchronously, a few frames late, for the overlay only.

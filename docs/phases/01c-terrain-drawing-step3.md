@@ -21,7 +21,7 @@ Blended sections are still chosen and sorted on the CPU: there are few of them a
 - **Two passes, not last frame's depth.** Testing against the previous frame's depth is simpler but shows holes for a frame when the camera turns. With two passes a section that has just come into view is drawn in the same frame.
 - **Visibility is one number per slot, kept on the GPU.** A slot reused for another section may carry the old section's flag for one frame; the worst that does is draw a hidden section once.
 - **When the table or the number of mesh buffers outgrows the culling buffers, they are remade** and every section counts as unseen, so pass 1 draws them all once.
-- **Not done: region-level (hierarchical) culling.** Every slot is tested individually. At a few thousand sections that is a few dozen compute work groups; the hierarchy in the performance strategy is deferred until section counts make it worth measuring.
+- **Not done: region-level (hierarchical) culling.** Every slot is tested individually. At a few thousand sections that is a few dozen compute work groups; the hierarchy in the performance strategy is deferred until section counts make it worth measuring. (Built since, unmeasured: `docs/phases/10-region-culling.md`.)
 
 ## What was verified
 

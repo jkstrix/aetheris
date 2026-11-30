@@ -7,6 +7,22 @@
 //   pass 1  tests every section in view against that pyramid, draws those that are visible but were not drawn in
 //           pass 0, and records each section's visibility for the next frame.
 // A section that has just come into view is therefore drawn in the same frame, by pass 1.
+//
+// Sections are tested a region at a time. The section table is laid out in pages of 64 slots, one page for each region
+// of four by four by four sections that holds any (SectionTable), and one work group goes through one page. The group
+// first tests a box round all of the region's sections. When that box is outside the view, or in pass 1 hidden, every
+// section in it would fail its own test too, so the group stops there without reading a single slot. Only the sections
+// of a region that passes are tested one by one, exactly as they always were.
+//
+// Why a region that fails never drops a section its own test would keep (docs/phases/10-region-culling.md has the long
+// form): the region's box holds every one of its sections' boxes, and a block more each way.
+//   outside the view  a plane that has the whole of the larger box behind it has every box inside it behind it too.
+//   hidden            each of the larger box's figures is the safe side of the smaller's: its outline on the screen
+//                     holds the smaller's, its nearest depth is nearer, and a corner of it is at least as near the
+//                     camera. Its pyramid level is the same or coarser, and each texel the smaller box reads lies within
+//                     a texel the larger reads at its own level, which holds the farthest depth of all of it
+//                     (cull/pyramid.comp). So the farthest depth the larger box is compared with is at least as far.
+// The block more each way covers the rounding of the two sets of sums, which are not the same sums.
 
 layout(local_size_x = 64) in;
 
@@ -17,7 +33,8 @@ layout(local_size_x = 64) in;
 layout(std430, binding = 3) buffer Visibility {
 	uint visibleBefore[];
 };
-// how many commands each list holds so far; one list per pass per mesh buffer
+// how many commands each list holds so far; one list per pass per mesh buffer. After the lists come the culling
+// statistics for the overlay, four numbers for each of the view's two passes (see statistic)
 layout(std430, binding = 4) buffer Counts {
 	uint counts[];
 };
@@ -31,9 +48,27 @@ struct Command {
 layout(std430, binding = 5) writeonly buffer Commands {
 	Command commands[];
 };
+// one entry for each page of the section table, saying which region's sections it holds (SectionTable): xyz, the
+// section coordinates of the region's corner; w, which part of the region its sections fill (the lowest place along x,
+// y and z in bits 0 to 5, two bits each, the highest in bits 6 to 11) and from bit 12 how many there are. 0 for a page
+// no region has
+layout(std430, binding = 6) readonly buffer Regions {
+	ivec4 regions[];
+};
 
 // the farthest depth in each region of the screen, at every scale (cull/pyramid.comp)
 layout(binding = 0) uniform sampler2D uPyramidDepth;
+
+// How many lists of commands there are for each mesh buffer (TerrainRenderer.LISTS): the statistics come after them all.
+const uint LISTS = 5u;
+// How far beyond its sections' boxes a region's box reaches each way, in blocks.
+const float REGION_MARGIN = 1.0;
+
+// Where one of the statistics is, for pass 0 or 1: 0 counts regions outside the view, 1 regions in view but hidden (pass
+// 1 only), 2 the sections of the regions that passed, each then tested by itself. TerrainRenderer.readCounts reads them.
+uint statistic(uint pass, uint which) {
+	return LISTS * uint(uCull.y) + pass * 4u + which;
+}
 
 void draw(uint slot, Section section, uint pass) {
 	uint list = pass * uint(uCull.y) + section.mesh.x;
@@ -86,10 +121,42 @@ void main() {
 	uint slot = gl_GlobalInvocationID.x;
 	if (slot >= uint(uCull.x))
 		return;
+	uint pass = uint(uCull.w);
+
+	// The region first. Every lane of the group reads the same entry and works out the same answer, so the group takes
+	// each branch below as one.
+	ivec4 region = regions[gl_WorkGroupID.x];
+	if (region.w == 0)
+		return;
+	uint fill = uint(region.w);
+	ivec3 lowest = region.xyz + ivec3(fill & 3u, (fill >> 2) & 3u, (fill >> 4) & 3u);
+	ivec3 highest = region.xyz + ivec3((fill >> 6) & 3u, (fill >> 8) & 3u, (fill >> 10) & 3u);
+	// (each section's own box, below, is its corner less 2 to its corner plus 18; this holds all of them)
+	vec3 regionLow = sectionCorner(lowest) - (2.0 + REGION_MARGIN), regionHigh = sectionCorner(highest) + (18.0 + REGION_MARGIN);
+	// (one lane of the group counts for the overlay; shadow maps' and lights' passes are not counted)
+	bool counting = pass <= 1u && gl_LocalInvocationIndex == 0u;
+	if (outsideView(regionLow, regionHigh)) {
+		// so is every section in it: none is drawn, and pass 1 records that none was seen, as each section's own test would
+		if (pass == 1u)
+			visibleBefore[slot] = 0u;
+		if (counting)
+			atomicAdd(counts[statistic(pass, 0u)], 1u);
+		return;
+	}
+	if (pass == 1u && hidden(regionLow, regionHigh)) {
+		// so is every section in it
+		visibleBefore[slot] = 0u;
+		if (counting)
+			atomicAdd(counts[statistic(1u, 1u)], 1u);
+		return;
+	}
+	if (counting)
+		atomicAdd(counts[statistic(pass, 2u)], fill >> 12);
+
+	// Then each section by itself.
 	Section section = sections[slot];
 	if (section.coord.w == 0)
 		return;
-	uint pass = uint(uCull.w);
 
 	// a section's geometry may reach a little outside it (TerrainVertex.POSITION_MIN and POSITION_MAX)
 	vec3 origin = sectionOrigin(section);

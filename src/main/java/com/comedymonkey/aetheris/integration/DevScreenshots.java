@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.core.Engine;
 import com.comedymonkey.aetheris.core.EngineController;
+import com.comedymonkey.aetheris.diag.EngineReport;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 
 import net.minecraft.client.Minecraft;
@@ -459,6 +460,8 @@ final class DevScreenshots {
 			name, mc.levelRenderer.countRenderedSections(), engine == null ? 0 : engine.terrainRenderer().solidDrawnFirstPass(),
 			engine == null ? 0 : engine.terrainRenderer().solidDrawnSecondPass(), engine == null ? 0 : engine.terrainRenderer().solidSections(),
 			engine == null ? 0 : engine.terrainRenderer().sectionsDrawn());
+		if (engine != null)
+			LOGGER.info("At the {} picture: culling by region: {}", name, EngineReport.cullingLine(engine.terrainRenderer().cullingCounts()));
 		LOGGER.info("At the {} picture: {} frames a second by the game's own count", name, mc.getFps());
 		LOGGER.info("At the {} picture: {}", name, AetherisClient.segments().line());
 		if (engine != null) {

@@ -71,4 +71,23 @@ class ShaderFilesTest {
 		written.setAccessible(true);
 		assertEquals(written.getInt(null), bytes, "lib/terrain_frame.glsl and TerrainRenderer.UNIFORM_BYTES disagree");
 	}
+
+	/**
+	 * The culling shader writes its statistics after every list of commands, and the renderer reads them from there: the
+	 * two must agree on how many lists there are, and on there being room for two passes' four numbers each.
+	 */
+	@Test
+	void theCullingShaderAndTheRendererAgreeOnWhereTheStatisticsAre() throws Exception {
+		String source = Files.readString(ROOT.resolve("cull/sections.comp"));
+		Matcher lists = Pattern.compile("const uint LISTS = ([0-9]+)u;").matcher(source);
+		assertTrue(lists.find(), "cull/sections.comp declares no LISTS");
+		Class<?> renderer = Class.forName("com.comedymonkey.aetheris.terrain.TerrainRenderer");
+		Field written = renderer.getDeclaredField("LISTS");
+		written.setAccessible(true);
+		assertEquals(written.getInt(null), Integer.parseInt(lists.group(1)), "cull/sections.comp and TerrainRenderer.LISTS disagree");
+		assertTrue(source.contains("return LISTS * uint(uCull.y) + pass * 4u + which;"), "the shader's statistics are not where the renderer reads them");
+		Field statistics = renderer.getDeclaredField("STATISTICS");
+		statistics.setAccessible(true);
+		assertEquals(8, statistics.getInt(null), "two passes of four numbers");
+	}
 }
