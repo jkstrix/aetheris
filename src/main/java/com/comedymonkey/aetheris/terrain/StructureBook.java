@@ -165,6 +165,22 @@ public final class StructureBook<P, B> {
 			destroy.accept(retired.pollFirst().built());
 	}
 
+	/**
+	 * What has taken the place of part of a built structure, which the caller has changed where it stands (a compacted copy
+	 * of its bottom-level structure in place of the one first built): the part given up is destroyed, as a retired
+	 * structure is, when no frame still in flight can be using it.
+	 *
+	 * @param old the part given up, as something to destroy
+	 */
+	public void replaced(B old) {
+		retire(old);
+	}
+
+	/** The structure built and shown for a key, or null if there is none (not yet built, or let go of, or replaced). */
+	public B builtFor(long key) {
+		return built.get(key);
+	}
+
 	private void retire(B old) {
 		if (old != null)
 			retired.add(new Retired<>(old, frame));

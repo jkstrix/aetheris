@@ -188,6 +188,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	private static final double SHADOW_STEP_AWAY = 8;
 	/** How far either side of the camera, along the sun's direction, the shadow map reaches for things that cast shadows. */
 	private static final float SHADOW_DEPTH = 256;
+	/**
+	 * How much nearer than where far terrain begins a drawn map is taken to be read (drawnMapRead): a pixel is looked up a
+	 * little off its surface, by up to three quarters of a block towards the sun for a plant (terrain/resolve.frag).
+	 */
+	private static final float DRAWN_MAP_MARGIN = 2;
 	/** How bright the picture is made before it is fitted to the screen: under a full sun, and with no sun at all. */
 	private static final float EXPOSURE_DAY = 0.62f, EXPOSURE_NIGHT = 1.0f;
 	/**
@@ -337,8 +342,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final float[] tracerLights = new float[63 * 4];
 	private GpuTexture tracerAtlas, tracedMirror, waterDepth, waterDepthBuffer;
 	private GpuFramebuffer waterDepthTarget;
-	/** The traced sun's shadow steadied over time: two pictures, this frame's made from the last's, turn about. */
-	private final GpuTexture[] steadySun = new GpuTexture[2];
+	/**
+	 * The traced sun's shadow steadied over time: two pictures, this frame's made from the last's, turn about; and beside
+	 * each, in the same target, the colour stained glass gave the sun's light, steadied with it (trace/denoise.frag).
+	 */
+	private final GpuTexture[] steadySun = new GpuTexture[2], steadyTint = new GpuTexture[2];
 	private final GpuFramebuffer[] steadySunTarget = new GpuFramebuffer[2];
 	private int steadyTurn;
 	/** Bounced light gathered over time, likewise two pictures turn about; and how strong it is (0 for none). */
@@ -346,7 +354,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final GpuFramebuffer[] gatheredBounceTarget = new GpuFramebuffer[2];
 	private float tracedBounce = 1;
 	private boolean bounceTraced;
-	private boolean tracedReflections = true;
+	private boolean tracedReflections = true, tracedRefraction = true;
 	private final float[] mirrorLight = new float[11];
 	private int tracerAtlasWidth, tracerAtlasHeight;
 	private boolean tracerFailed;
@@ -358,6 +366,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuTexture lateRays;
 	/** Whether the late rays' sending this frame gathered the blended sections in view already, for the blended pass to use. */
 	private boolean lateGathered;
+	/** Where trace/late.comp says it stored starts, for a tracer that keeps no such buffer (SunTracer.lateGroups); made when first needed. */
+	private GpuBuffer lateGroupsUnused;
 	/**
 	 * The sun's maps as the tracer traced them this frame (SunTracer.sunMaps), made into depth textures the shadow-map code
 	 * reads as it reads the drawn maps, and read in their place by what reads the world from the sun's side: the light in
@@ -424,6 +434,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		boolean terrainChanged;
 		/** The same, for this frame. */
 		long across, up, away;
+		double anchorX, anchorY, anchorZ;
 		boolean stale;
 
 		void close() {
@@ -1371,20 +1382,23 @@ public final class TerrainRenderer implements AutoCloseable {
 			map.stale = map.depth == null || map.across != map.drawnAcross || map.up != map.drawnUp || map.away != map.drawnAway
 				|| anchorX != map.drawnAnchorX || anchorY != map.drawnAnchorY || anchorZ != map.drawnAnchorZ || lx != map.drawnLightX
 				|| ly != map.drawnLightY || lz != map.drawnLightZ || map.radius != map.drawnRadius || map.terrainChanged;
-			if (map.stale) {
-				map.drawnAnchorX = anchorX;
-				map.drawnAnchorY = anchorY;
-				map.drawnAnchorZ = anchorZ;
-			}
+			// (the point the picture is laid out from is written down as the picture's when it is drawn, not before: a map
+			// left undrawn this frame keeps the point its old picture was drawn from, so it is still known to be out of date)
+			map.anchorX = anchorX;
+			map.anchorY = anchorY;
+			map.anchorZ = anchorZ;
 		}
 	}
 
 	/**
 	 * Draws the terrain's depth as the sun sees it, into each shadow map whose picture is out of date. The culling
 	 * shader chooses the sections, by the map's own bounds.
+	 *
+	 * @param onlyRead with rays: only the maps something will still read this frame (drawnMapRead). A map left out keeps
+	 *                 its old picture and stays out of date, and is drawn the first frame something reads it again.
 	 */
 	private void drawShadowMaps(View view, List<BufferBinding> cullBuffers, List<TextureBinding> pyramidTexture, List<TextureBinding> atlasTexture,
-		int groups) {
+		int groups, boolean onlyRead) {
 		timings.begin(SHADOW);
 		for (int i = 0; i < shadowMaps.length; i++) {
 			ShadowMap map = shadowMaps[i];
@@ -1394,7 +1408,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				if (!map.target.isComplete())
 					throw new IllegalStateException("a shadow map could not be built: " + map.target.status());
 			}
-			if (!map.stale)
+			if (!map.stale || onlyRead && !drawnMapRead(i))
 				continue;
 			device.pushDebugGroup(SHADOW_MAP_NAMES[i]);
 			writeUniforms(view, 2 + i, i);
@@ -1406,6 +1420,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			map.drawnAcross = map.across;
 			map.drawnUp = map.up;
 			map.drawnAway = map.away;
+			map.drawnAnchorX = map.anchorX;
+			map.drawnAnchorY = map.anchorY;
+			map.drawnAnchorZ = map.anchorZ;
 			map.drawnLightX = view.lightX();
 			map.drawnLightY = view.lightY();
 			map.drawnLightZ = view.lightZ();
@@ -1418,6 +1435,38 @@ public final class TerrainRenderer implements AutoCloseable {
 			redrawsThisFrame++;
 		}
 		timings.end(SHADOW);
+	}
+
+	/**
+	 * Whether anything will read drawn shadow map {@code i} this frame, once the frame's rays have been asked for (RT1).
+	 * Without a traced answer this frame (no tracer, one that failed or found nothing, or a debug layer shown) everything
+	 * reads the drawn maps, as it always did. With one, the light in the air, the hand, entities and the water and glass
+	 * read the sun's maps traced by rays (sunMap), and the game's terrain reads its rays; what still reads the drawn maps is
+	 * the lighting pass at a pixel beyond where far terrain begins (terrain/resolve.frag takes the traced answer only
+	 * nearer than uFar.x while far terrain is drawn), and only where such a pixel can be inside the map's box.
+	 */
+	private boolean drawnMapRead(int i) {
+		if (tracedLight == null || !tracedMapsMade)
+			return true;
+		return far.drawing() && reachesBeyond(shadowMaps[i].matrix, far.coverBlocks() - DRAWN_MAP_MARGIN);
+	}
+
+	/**
+	 * Whether any point a shadow map holds can be {@code distance} blocks or more from the camera across the ground (in x
+	 * and z): whether the farthest corner of the box it covers (its clip space, -1 to 1 each way, read with {@code toMap},
+	 * which takes a place relative to the camera into it) is that far. The box is the whole of what the map is ever read
+	 * over (lib/lighting.glsl castShadow reads nothing outside it), and across the ground nothing in a box is farther than
+	 * its farthest corner.
+	 */
+	static boolean reachesBeyond(Matrix4fc toMap, float distance) {
+		Matrix4f back = toMap.invert(new Matrix4f());
+		org.joml.Vector4f corner = new org.joml.Vector4f();
+		double farthest = 0;
+		for (int i = 0; i < 8; i++) {
+			back.transform(corner.set((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1, 1));
+			farthest = Math.max(farthest, Math.hypot(corner.x / corner.w, corner.z / corner.w));
+		}
+		return farthest >= distance;
 	}
 
 	/**
@@ -1506,6 +1555,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		timings.end(FAR_UPLOAD);
 
 		boolean sections = table.slotCount() > 0 && table.blockCount() <= MAX_BLOCKS;
+		// With a tracer the sun's drawn maps wait until the frame's rays have been asked for, and are drawn then only where
+		// something will still read them (drawnMapRead); without one they are drawn where and when they always were.
+		boolean mapsAfterRays = sunTracer != null && !tracerFailed;
 		if (sections) {
 			ensureCullBuffers();
 			readCounts();
@@ -1565,8 +1617,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.popDebugGroup();
 			requestCounts();
 			drawFar(view);
-			if (shadowActive)
-				drawShadowMaps(view, cullBuffers, pyramidTexture, atlasTexture, groups);
+			if (shadowActive && !mapsAfterRays)
+				drawShadowMaps(view, cullBuffers, pyramidTexture, atlasTexture, groups, false);
 			timings.begin(SHADOW);
 			drawLightShadows(view, cullBuffers, pyramidTexture, atlasTexture, groups);
 			timings.end(SHADOW);
@@ -1579,6 +1631,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (sunTracer != null)
 			writeUniforms(view, 0);
 		traceSun(view);
+		if (sections && shadowActive && mapsAfterRays)
+			drawShadowMaps(view, cullBuffers, pyramidList, atlasList, (table.slotCount() + 63) / 64, true);
 		writeUniforms(view, 0);
 
 		device.pushDebugGroup("terrain resolve");
@@ -1606,6 +1660,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (tracedLight != null) {
 			layers.add(new TextureBinding(12, tracedLight, layerSampler));
 			layers.add(new TextureBinding(15, steadySun[steadyTurn], layerSampler));
+			layers.add(new TextureBinding(24, steadyTint[steadyTurn], layerSampler));
+			// (each lamp's colour through glass, where the tracer keeps them)
+			GpuTexture lampColours = sunTracer != null ? sunTracer.lampColourImage() : null;
+			if (lampColours != null)
+				layers.add(new TextureBinding(23, lampColours, layerSampler));
 			if (bounceTraced)
 				layers.add(new TextureBinding(16, gatheredBounce[steadyTurn], layerSampler));
 		}
@@ -1836,6 +1895,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		return tracedReflections && reflections;
 	}
 
+	/** Whether light through glass is bent, while there is a tracer (SunTracer.setBentLight). */
+	public void setTracedRefraction(boolean on) {
+		tracedRefraction = on;
+	}
+
 	/** How strong light that has bounced once is, while there is a tracer: 1 for as the rays find it, 0 for none. */
 	public void setTracedBounce(float strength) {
 		tracedBounce = Math.max(0, strength);
@@ -1911,6 +1975,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			for (int i = 0; i < 2; i++)
 				shadowMaps[i].matrix.invert(mapView).get(mapViews, i * 16);
 			GpuBuffer maps = sunTracer.sunMaps(mapViews, 2 * SHADOW_DEPTH);
+			sunTracer.setBentLight(tracedRefraction);
 			tracedLight = sunTracer.trace(view.cameraX(), view.cameraY(), view.cameraZ(), uniformBytes.getInt(176), uniformBytes.getInt(180), uniformBytes.getInt(184), uniformBytes.getFloat(192),
 				uniformBytes.getFloat(196), uniformBytes.getFloat(200), uniformBytes.getFloat(336), uniformBytes.getFloat(340), uniformBytes.getFloat(344), tracerLights, lit,
 				mirror != null ? mirrorLight : null);
@@ -1919,10 +1984,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			tracedMirror = tracedLight != null && mirroring ? mirror : null;
 			bounceTraced = tracedLight != null && mirror != null && bouncing;
 			if (tracedLight != null) {
-				// the sun's answer, steadied over time (shaders/trace/denoise.frag)
+				// the sun's answer and the colour glass gave it, steadied over time (shaders/trace/denoise.frag)
 				steadyTurn ^= 1;
 				device.drawFullscreen(traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(0, tracedLight, layerSampler),
-					new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, steadySun[steadyTurn ^ 1], lightmapSampler)), uniforms);
+					new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, steadySun[steadyTurn ^ 1], lightmapSampler),
+					new TextureBinding(3, steadyTint[steadyTurn ^ 1], lightmapSampler)), uniforms);
 				if (bounceTraced)
 					device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], List.of(new TextureBinding(0, mirror, layerSampler),
 						new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler),
@@ -2002,9 +2068,16 @@ public final class TerrainRenderer implements AutoCloseable {
 				structures.drawSeeThrough(waterDepthTarget, List.of(new TextureBinding(0, texture(view.atlasHandle(), true), atlasSampler)), uniforms, steady(view),
 					view.cameraX(), view.cameraY(), view.cameraZ());
 			}
-			// (the pass's number tells the shader whether what others drew is to be given rays: only while it is relit)
+			// (the pass's number tells the shader whether what others drew is to be given rays: only while it is relit; and it
+			// says in the tracer's buffer whether it stored any start, or in one of the renderer's own for a tracer with none)
 			writePass(foreign ? 1 : 0);
-			device.dispatchCompute(traceLateProgram, List.of(),
+			GpuBuffer groups = sunTracer.lateGroups();
+			if (groups == null) {
+				if (lateGroupsUnused == null)
+					lateGroupsUnused = device.createBuffer(new BufferDesc("late rays' groups, for a tracer that keeps none", 256, BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
+				groups = lateGroupsUnused;
+			}
+			device.dispatchCompute(traceLateProgram, List.of(new BufferBinding(0, groups)),
 				List.of(new TextureBinding(0, sharedDepth, layerSampler), new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, albedo, layerSampler),
 					new TextureBinding(3, waterDepth, layerSampler)),
 				List.of(new ImageBinding(0, image, 0)), uniforms, (image.width() + 7) / 8, (image.height() + 7) / 8, 1);
@@ -2636,8 +2709,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		for (int i = 0; i < 2; i++) {
 			steadySun[i] = layer("traced sun, steadied " + i, TextureFormat.R32F);
-			steadySunTarget[i] = device.createFramebuffer(new FramebufferDesc("traced sun, steadied " + i, List.of(steadySun[i]), null));
+			// (ten bits a colour: steadied a little at a time, eight bits would stop short of the colour by a few steps)
+			steadyTint[i] = layer("traced sun's colour, steadied " + i, TextureFormat.RGB10_A2);
+			steadySunTarget[i] = device.createFramebuffer(new FramebufferDesc("traced sun, steadied " + i, List.of(steadySun[i], steadyTint[i]), null));
 			device.clearColor(steadySunTarget[i], 0, 1, 0, 0, 0);
+			device.clearColor(steadySunTarget[i], 1, 1, 1, 1, 1);
 		}
 		for (int i = 0; i < 2; i++) {
 			gatheredBounce[i] = layer("bounced light " + i, TextureFormat.RGBA16F);
@@ -2720,6 +2796,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		for (int i = 0; i < 2; i++) {
 			steadySunTarget[i].close();
 			steadySun[i].close();
+			steadyTint[i].close();
 		}
 		for (int i = 0; i < 2; i++) {
 			gatheredBounceTarget[i].close();
@@ -2899,6 +2976,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		traceBounceProgram.close();
 		traceWaterProgram.close();
 		traceLateProgram.close();
+		if (lateGroupsUnused != null)
+			lateGroupsUnused.close();
 		seeThroughProgram.close();
 		sunMapProgram.close();
 		for (int i = 0; i < 2; i++)

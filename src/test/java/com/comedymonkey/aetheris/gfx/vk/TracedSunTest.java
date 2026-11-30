@@ -120,6 +120,62 @@ class TracedSunTest {
 	}
 
 	@Test
+	void emptyBlocksAreGivenBackAllButOneAndTheirNumbersUsedAgain() {
+		List<Integer> givenBack = new ArrayList<>();
+		int[] made = {0};
+		TracedSun.Slab slab = new TracedSun.Slab(1024, () -> {
+			made[0]++;
+			return null;
+		}, block -> givenBack.add(made[0]));
+		long[] a = slab.allocate(1024), b = slab.allocate(1024), c = slab.allocate(512);
+		assertEquals(3, made[0]);
+		assertEquals(3 * 1024, slab.held());
+		assertEquals(0, slab.trim(1), "nothing is empty");
+		// (a compacted copy goes into a gap low down and the first build is let go of: the higher blocks empty out)
+		slab.free((int) b[0], b[1], 1024);
+		slab.free((int) c[0], c[1], 512);
+		assertEquals(1, slab.trim(1), "two empty: the first is kept, the second given back");
+		assertEquals(1, givenBack.size());
+		assertEquals(2 * 1024, slab.held());
+		assertEquals(0, slab.trim(1), "the one kept stays kept");
+		assertArrayEquals(new long[] {1, 0}, slab.allocate(1024), "into the kept block");
+		assertArrayEquals(new long[] {2, 0}, slab.allocate(256), "a new block takes the number given back");
+		assertEquals(4, made[0]);
+		assertEquals(3 * 1024, slab.held());
+		assertEquals(1024 + 1024 + 256, slab.used);
+		assertEquals(0, a[1]);
+		// and with none to be kept, every empty block goes
+		slab.free(1, 0, 1024);
+		slab.free(2, 0, 256);
+		assertEquals(2, slab.trim(0));
+		assertEquals(1024, slab.held());
+	}
+
+	@Test
+	void sectionsStructuresGoInSmallBlocksAndMovingOnesAndTheLargestInLargeOnes() throws ReflectiveOperationException {
+		long small = longConstant("STRUCTURE_BLOCK_BYTES"), large = longConstant("SLAB_BYTES");
+		assertTrue(small < large);
+		assertTrue(!TracedSun.inLargeSlab(false, 60_000), "a section's, about 60 kB");
+		assertTrue(!TracedSun.inLargeSlab(false, small), "one that fills a small block exactly");
+		assertTrue(TracedSun.inLargeSlab(false, small + 1), "one that would not fit one");
+		assertTrue(TracedSun.inLargeSlab(true, 1000), "a moving structure's, however small");
+		// (a section's mesh has at most a quad for each face of each of its 4,096 blocks, say twice that with plants and the
+		// like: at a generous 100 bytes a triangle (the owner's world has 62, 237 MB over 3.8 million) it fits a small block)
+		assertTrue(2L * 6 * 4096 * 2 * 100 < small);
+	}
+
+	@Test
+	void aStructureIsCompactedOnlyWhenItsCompactedSizeTakesFewerOfTheSlabsPieces() {
+		assertTrue(TracedSun.worthCompacting(100_000, 48_000), "about half, as the card usually says");
+		assertTrue(TracedSun.worthCompacting(1024, 768));
+		assertTrue(!TracedSun.worthCompacting(1024, 1000), "both round up to 1024: nothing saved");
+		assertTrue(!TracedSun.worthCompacting(1024, 1024));
+		assertTrue(!TracedSun.worthCompacting(1024, 2048), "a card that says larger is not believed");
+		assertTrue(!TracedSun.worthCompacting(1024, 0), "no answer");
+		assertTrue(!TracedSun.worthCompacting(1024, -1));
+	}
+
+	@Test
 	void theCopySlabsBlocksHoldTheLargestStructureATracerTakes() throws ReflectiveOperationException {
 		// (a structure of more quads than one list of indices covers, 2^18, is let go of rather than built)
 		long largest = (1L << 18) * QUAD;
@@ -335,5 +391,68 @@ class TracedSunTest {
 		assertEquals(6, at[0], 2e-3);
 		assertEquals(-2, at[1], 2e-3);
 		assertEquals(0, at[2], 2e-3, "its own origin stays where it was placed");
+	}
+
+	// ---- at the limit of instances (RT20)
+
+	@Test
+	void theShapesAndTheMovingStructuresHaveTheirPlacesBeforeTheSections() throws ReflectiveOperationException {
+		int most = constant("MOST_INSTANCES");
+		assertEquals(most - 3, TracedSun.roomForSections(3, 0), "the entities, the block entities and Flywheel's parts: one each");
+		assertEquals(most - 3 - 40, TracedSun.roomForSections(3, 40), "and every moving structure placed");
+		assertEquals(most, TracedSun.roomForSections(0, 0));
+		assertEquals(0, TracedSun.roomForSections(3, most), "never less than none");
+	}
+
+	@Test
+	void atTheLimitTheFarthestSectionsAreLeftOut() {
+		// a line of sections running east from the camera's, and one far below it
+		List<Long> keys = new ArrayList<>();
+		for (int x = 0; x < 10; x++)
+			keys.add(SectionKey.pack(x, 4, 0));
+		keys.add(SectionKey.pack(0, -4, 0));
+		long[] given = keys.stream().mapToLong(Long::longValue).toArray();
+		long[] out = TracedSun.farthest(given, given.length, 7, 0, 4, 0);
+		// distances: 0..9 along the line, 8 below; room for seven keeps 0 to 6
+		assertArrayEquals(new long[] {SectionKey.pack(7, 4, 0), SectionKey.pack(0, -4, 0), SectionKey.pack(8, 4, 0), SectionKey.pack(9, 4, 0)}, out,
+			"those beyond the seventh nearest, nearest first; the one below is as far as the eighth along and comes before it by key");
+		assertEquals(0, TracedSun.farthest(given, given.length, 11, 0, 4, 0).length, "all fit: none left out");
+		assertEquals(0, TracedSun.farthest(given, given.length, 50, 0, 4, 0).length);
+		assertEquals(11, TracedSun.farthest(given, given.length, 0, 0, 4, 0).length, "no room: every one");
+		assertEquals(2, TracedSun.farthest(given, 5, 3, 0, 4, 0).length, "only the first count of the keys are counted");
+	}
+
+	@Test
+	void whichSectionsAreLeftOutDoesNotDependOnTheOrderTheyComeIn() {
+		java.util.Random random = new java.util.Random(7);
+		long[] keys = new long[2000];
+		for (int i = 0; i < keys.length; i++)
+			keys[i] = SectionKey.pack(random.nextInt(81) - 40, random.nextInt(24) - 4, random.nextInt(81) - 40);
+		long[] first = TracedSun.farthest(keys, keys.length, 1500, 3, 4, -2);
+		assertEquals(500, first.length);
+		for (int round = 0; round < 5; round++) {
+			for (int i = keys.length - 1; i > 0; i--) {
+				int j = random.nextInt(i + 1);
+				long swap = keys[i];
+				keys[i] = keys[j];
+				keys[j] = swap;
+			}
+			assertArrayEquals(first, TracedSun.farthest(keys, keys.length, 1500, 3, 4, -2), "the same answer for the same sections in another order");
+		}
+		// and every one kept is no farther than every one left out
+		java.util.Set<Long> left = new java.util.HashSet<>();
+		long nearestLeft = Long.MAX_VALUE;
+		for (long key : first) {
+			left.add(key);
+			nearestLeft = Math.min(nearestLeft, distance(key, 3, 4, -2));
+		}
+		for (long key : keys)
+			if (!left.contains(key))
+				assertTrue(distance(key, 3, 4, -2) <= nearestLeft, "a kept section farther than one left out");
+	}
+
+	private static long distance(long key, int x, int y, int z) {
+		long dx = SectionKey.x(key) - x, dy = SectionKey.y(key) - y, dz = SectionKey.z(key) - z;
+		return dx * dx + dy * dy + dz * dz;
 	}
 }

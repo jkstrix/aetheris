@@ -24,7 +24,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -252,16 +251,21 @@ class TraceShaderTest {
 			at[i] = Integer.parseInt(shifts.group(i));
 		int sunMost = Integer.parseInt(find(shader, "\\(1\\.0 - sunTint\\) \\* (\\d+)\\.0 \\+ 0\\.5", "the sun's colour steps"));
 		int lampMost = Integer.parseInt(find(shader, "lampTint / lampsCounted : vec3\\(1\\.0\\)\\)\\) \\* (\\d+)\\.0 \\+ 0\\.5", "the lamps' colour steps"));
-		// whoever reads the answer: the divisors it takes the number apart by
-		String reader = readerOfTheAnswer();
+		// whoever reads the answer, and the divisors each takes the number apart by: the sun's colour is taken out by the
+		// pass that steadies it with the shadow (denoise.frag), the lamps' by the lighting pass (resolve.frag)
+		String sunReader = Files.readString(ROOT.resolve("trace/denoise.frag")), lampReader = Files.readString(ROOT.resolve("terrain/resolve.frag"));
 		int[] divisors = new int[6];
-		Matcher divisor = Pattern.compile("floor\\(taken / (\\d+)\\.0\\)").matcher(reader);
-		for (int i = 1; i <= 5 && divisor.find(); i++)
+		Matcher divisor = Pattern.compile("floor\\(taken / (\\d+)\\.0\\)").matcher(sunReader);
+		for (int i = 1; i <= 2 && divisor.find(); i++)
+			divisors[i] = Integer.parseInt(divisor.group(1));
+		divisor = Pattern.compile("floor\\(taken / (\\d+)\\.0\\)").matcher(lampReader);
+		for (int i = 3; i <= 5 && divisor.find(); i++)
 			divisors[i] = Integer.parseInt(divisor.group(1));
 		for (int i = 1; i <= 5; i++)
 			assertEquals(1 << at[i], divisors[i], "colour " + i + " is read where it was written");
-		assertTrue(reader.contains("mod(taken, " + (sunMost + 1) + ".0)"), "the sun's red is read as " + (sunMost + 1) + " steps");
-		assertTrue(reader.contains("mod(floor(taken / " + divisors[3] + ".0), " + (lampMost + 1) + ".0)"), "the lamps' red as " + (lampMost + 1));
+		assertTrue(sunReader.contains("mod(taken, " + (sunMost + 1) + ".0)"), "the sun's red is read as " + (sunMost + 1) + " steps");
+		assertTrue(lampReader.contains("mod(floor(taken / " + divisors[3] + ".0), " + (lampMost + 1) + ".0)"), "the lamps' red as " + (lampMost + 1));
+		assertTrue(sunReader.contains("fract(answer) * 2.0") && sunReader.contains("floor(answer)"), "the steadying pass reads both parts of the one number");
 
 		// every value at its largest and its smallest, with every amount of sun there can be: nothing is lost in the float
 		int[] most = {sunMost, sunMost, sunMost, lampMost, lampMost, lampMost};
@@ -282,16 +286,271 @@ class TraceShaderTest {
 			}
 	}
 
-	/** The shader that takes the tracer's answer apart: whichever of the engine's has the divisors (resolve.frag, as it is). */
-	private static String readerOfTheAnswer() throws IOException {
-		try (Stream<Path> all = Files.walk(ROOT)) {
-			for (Path path : all.filter(Files::isRegularFile).toList()) {
-				String source = Files.readString(path);
-				if (source.contains("floor(taken / ") && source.contains("tracedSunTint"))
-					return source;
+	// ---- light bent by glass (open item RT3)
+
+	/** GLSL's refract: the zero vector where the light cannot get through (total internal reflection). */
+	private static double[] refract(double[] i, double[] n, double eta) {
+		double d = dot(n, i), k = 1 - eta * eta * (1 - d * d);
+		if (k < 0)
+			return new double[3];
+		double s = eta * d + Math.sqrt(k);
+		return new double[] {eta * i[0] - s * n[0], eta * i[1] - s * n[1], eta * i[2] - s * n[2]};
+	}
+
+	private static double[] reflect(double[] i, double[] n) {
+		double d = 2 * dot(n, i);
+		return new double[] {i[0] - d * n[0], i[1] - d * n[1], i[2] - d * n[2]};
+	}
+
+	private static double dot(double[] a, double[] b) {
+		return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+	}
+
+	private static double[] normalized(double x, double y, double z) {
+		double length = Math.sqrt(x * x + y * y + z * z);
+		return new double[] {x / length, y / length, z / length};
+	}
+
+	/**
+	 * The tracer's bendAt, step for step, with its numbers read from the shader: {way, at} changed in place, inside in
+	 * {@code inside[0]}; returns what the face lets through.
+	 */
+	private static final class Bend {
+		final double index, offset, straightOn;
+
+		Bend() {
+			index = Double.parseDouble(find(shader, "const float GLASS_INDEX = ([0-9.]+);", "the glass's index"));
+			offset = Double.parseDouble(find(shader, "at -= facing \\* ([0-9.]+);", "how far past a face a ray is carried"));
+			straightOn = Double.parseDouble(find(shader, "return 1\\.0 - \\(([0-9.]+) \\+ [0-9.]+ \\* slant \\* slant \\* slant \\* slant \\* slant\\);", "Schlick's straight-on share"));
+		}
+
+		double at(double[] outward, boolean[] inside, double[] way, double[] at) {
+			boolean into = dot(way, outward) < 0;
+			double[] facing = into ? outward : new double[] {-outward[0], -outward[1], -outward[2]};
+			if (into == inside[0]) {
+				for (int i = 0; i < 3; i++)
+					at[i] -= facing[i] * offset;
+				return 1;
+			}
+			double[] bent = refract(way, facing, inside[0] ? index : 1 / index);
+			if (dot(bent, bent) < 1.0e-6) {
+				System.arraycopy(reflect(way, facing), 0, way, 0, 3);
+				for (int i = 0; i < 3; i++)
+					at[i] += facing[i] * offset;
+				return 1;
+			}
+			double air = inside[0] ? -dot(bent, facing) : -dot(way, facing);
+			System.arraycopy(normalized(bent[0], bent[1], bent[2]), 0, way, 0, 3);
+			inside[0] = into;
+			for (int i = 0; i < 3; i++)
+				at[i] -= facing[i] * offset;
+			double slant = 1 - Math.max(0, Math.min(1, air));
+			return 1 - (straightOn + (1 - straightOn) * Math.pow(slant, 5));
+		}
+	}
+
+	@Test
+	void lightThroughASlabOfGlassLeavesGoingTheWayItCameMovedOverByAsMuchAsSnellsLawSays() {
+		Bend bend = new Bend();
+		assertEquals(0.04, bend.straightOn, 1.0e-9, "Schlick's straight-on share for glass: ((n - 1) / (n + 1))^2 at n = 1.5");
+		assertEquals(Math.pow((bend.index - 1) / (bend.index + 1), 2), bend.straightOn, 1.0e-9, "and the index the shader bends by gives it");
+		// A slab from y = 0 to y = thick (a block of glass is 1, a pane 2/16), the ray coming down at each angle from
+		// straight down to nearly flat; traced from above, as the tracer goes from a place towards the sun (Snell's law
+		// is the same either way).
+		for (double thick : new double[] {1.0, 2.0 / 16}) {
+			for (int degrees = 0; degrees < 89; degrees += 4) {
+				double angle = Math.toRadians(degrees);
+				double[] way = {Math.sin(angle), -Math.cos(angle), 0}, came = way.clone();
+				boolean[] inside = {false};
+				// into the top face (pointing up), then out of the bottom (pointing down)
+				double[] at = {0, thick, 0};
+				double through = bend.at(new double[] {0, 1, 0}, inside, way, at);
+				assertTrue(inside[0], "in the glass");
+				double down = (at[1]) / -way[1];
+				at = new double[] {at[0] + way[0] * down, 0, 0};
+				through *= bend.at(new double[] {0, -1, 0}, inside, way, at);
+				assertTrue(!inside[0], "out again");
+				for (int i = 0; i < 3; i++)
+					assertEquals(came[i], way[i], 1.0e-9, "leaves going the way it came, at " + degrees + " degrees");
+				// moved over sideways from the straight line by thick sin(i - t) / cos t
+				double inGlass = Math.asin(Math.sin(angle) / bend.index);
+				double expected = thick * Math.sin(angle - inGlass) / Math.cos(inGlass);
+				double straightAt = thick * Math.tan(angle);
+				double crossed = straightAt - at[0];
+				// (the gap where it reaches the bottom, measured square to the light)
+				assertEquals(expected, crossed * Math.cos(angle), 2.5e-3, "moved over by Snell's law at " + degrees + " degrees, " + thick + " thick");
+				// what two faces let through: 92% straight on, less as the light comes in more slantwise, never more
+				if (degrees == 0)
+					assertEquals(0.96 * 0.96, through, 1.0e-9);
+				assertTrue(through <= 0.96 * 0.96 + 1.0e-9 && through > 0, "at " + degrees + " degrees: " + through);
 			}
 		}
-		throw new AssertionError("no shader takes the tracer's answer apart (floor(taken / ...) and tracedSunTint)");
+	}
+
+	@Test
+	void lightIntoABlockOfGlassByOneFaceCannotLeaveByAFaceBesideIt() {
+		// (why the tracer may take light that leaves the last glass going another way than it went in as not from the sun:
+		// with the index above the square root of two, light that went in by one face of a block meets every face beside
+		// it too slantwise to leave, and is turned back, to leave by the face opposite, parallel to the first)
+		Bend bend = new Bend();
+		assertTrue(bend.index > Math.sqrt(2), "glass's index is above the square root of two");
+		for (int a = 0; a < 90; a += 3)
+			for (int b = 0; b < 360; b += 10) {
+				double tilt = Math.toRadians(a), turn = Math.toRadians(b);
+				double[] way = {Math.sin(tilt) * Math.cos(turn), -Math.cos(tilt), Math.sin(tilt) * Math.sin(turn)};
+				boolean[] inside = {false};
+				double[] at = {0.5, 1, 0.5};
+				bend.at(new double[] {0, 1, 0}, inside, way, at);
+				// now in the glass: every side face turns it back
+				for (double[] side : new double[][] {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}) {
+					if (dot(way, side) <= 0)
+						continue;
+					double[] inner = way.clone();
+					boolean[] stillInside = {true};
+					bend.at(side, stillInside, inner, at.clone());
+					assertTrue(stillInside[0], "turned back by the side " + java.util.Arrays.toString(side) + " at " + a + ", " + b);
+					assertTrue(dot(inner, side) < 0, "and going back in");
+				}
+			}
+	}
+
+	@Test
+	void aFaceMetFromTheSideItWasNotExpectedIsPassedStraight() {
+		// two blocks of different glass back to back: out of one, and the other's face, in the same plane, passed edge on
+		Bend bend = new Bend();
+		double[] way = normalized(0.4, -1, 0.1), came = way.clone(), at = {0, 0, 0};
+		boolean[] inside = {false};
+		assertEquals(1, bend.at(new double[] {0, -1, 0}, inside, way, at), 0, "going out of glass it is not in");
+		assertFalse(inside[0]);
+		for (int i = 0; i < 3; i++)
+			assertEquals(came[i], way[i], 0);
+		assertTrue(at[1] < 0, "carried past the face");
+	}
+
+	@Test
+	void bentLightIsAskedForByAModeOfItsOwnAndOnlyRaysThatMetGlassAreTracedAgain() throws ReflectiveOperationException {
+		int bent = constant("MODE_BENT");
+		assertEquals(bent, Integer.parseInt(find(shader, "MODE_BENT = (\\d+)", "MODE_BENT")));
+		assertEquals(1, Integer.bitCount(bent));
+		assertEquals(0, bent & (1 | 2 | constant("MODE_LATE") | constant("MODE_MAPS")), "a bit of its own beside mirrored, bounced, late and maps");
+		// both the frame's and the late rays' dispatches carry it; the maps', which stained glass does not stop, do not
+		String java = readJava("gfx/vk/TracedSun.java");
+		assertTrue(java.contains("(int) mirrorLight[10] : 0) | (bentLight ? MODE_BENT : 0));"), "the frame's rays");
+		assertTrue(java.contains("putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0))"), "the late rays");
+		// the straight ray first; the bent way only where it met glass, and only with light to be bent
+		assertTrue(shader.contains("if (bent && glassMet && !viaGlass) {"));
+		assertTrue(shader.contains("if (!glassMet || (frame.bases.w & MODE_BENT) == 0)"), "meetThroughGlass is meet without glass or bending");
+		// what is mirrored and bounced is seen through glass as it is
+		assertTrue(shader.contains("meetThroughGlass(start.xyz, way, 256.0,") && shader.contains("meetThroughGlass(place, way, 48.0,"));
+		// light that leaves the glass going another way than it went in is not the sun's
+		assertTrue(shader.contains("return dot(way, towards) > 0.9999 ? 1.0 : 0.0;"));
+	}
+
+	private static String readJava(String path) {
+		try {
+			return Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris").resolve(path));
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/** A constant {@code const uint NAME = <n>u} (among others on the line) in a shader's source. */
+	private static int uintConstant(String source, String name) {
+		return Integer.parseInt(find(source, "\\b" + name + " = (\\d+)u", name));
+	}
+
+	/** Lamp k's bits put into the two numbers as the tracer puts them (the same steps, in Java's 32-bit ints). */
+	private static int[] packLamps(int[] entries, int entryBits) {
+		int x = 0, y = 0;
+		for (int k = 0; k < entries.length; k++) {
+			int bit = k * entryBits;
+			if (bit < 32)
+				x |= entries[k] << bit;
+			if (bit + entryBits > 32)
+				y |= bit >= 32 ? entries[k] << (bit - 32) : entries[k] >>> (32 - bit);
+		}
+		return new int[] {x, y};
+	}
+
+	/** Lamp k taken out again as lib/lighting.glsl's lampEntry takes it. */
+	private static int lampEntry(int x, int y, int k, int entryBits) {
+		int bit = k * entryBits;
+		int entry = bit < 32 ? x >>> bit : 0;
+		if (bit + entryBits > 32)
+			entry |= bit >= 32 ? y >>> (bit - 32) : y << (32 - bit);
+		return entry & ((1 << entryBits) - 1);
+	}
+
+	@Test
+	void eachLampsColourThroughGlassIsListedAndTakenApartAsItWasPacked() throws ReflectiveOperationException, IOException {
+		// (open item RT18) both sides spell out the same numbers
+		String lighting = Files.readString(ROOT.resolve("lib/lighting.glsl")), resolve = Files.readString(ROOT.resolve("terrain/resolve.frag"));
+		int listed = uintConstant(shader, "LAMPS_LISTED"), entryBits = uintConstant(shader, "LAMP_ENTRY_BITS"), steps = uintConstant(shader, "LAMP_STEPS"),
+			shift = uintConstant(shader, "LAMPS_LISTED_SHIFT");
+		for (String name : new String[] {"LAMPS_LISTED", "LAMP_ENTRY_BITS", "LAMP_STEPS", "LAMPS_LISTED_SHIFT"})
+			assertEquals(uintConstant(shader, name), uintConstant(lighting, name), name + " is the same on both sides");
+		// the lamp's number, then three colours of as many bits as their steps need, fill an entry; the entries fit the image's sixty-four bits
+		int stepBits = 32 - Integer.numberOfLeadingZeros(steps);
+		assertEquals((1 << stepBits) - 1, steps, "the steps fill their bits");
+		assertTrue(1 << 6 >= constant("MOST_LIGHTS"), "six bits name every light traced");
+		assertEquals(6 + 3 * stepBits, entryBits);
+		assertTrue(listed * entryBits <= 64, "every entry in the two 32-bit numbers");
+		Matcher at = Pattern.compile("uint entry = uint\\(i\\) \\| steps\\.r << (\\d+) \\| steps\\.g << (\\d+) \\| steps\\.b << (\\d+);").matcher(shader);
+		assertTrue(at.find(), "the tracer's entry");
+		int[] colourAt = {Integer.parseInt(at.group(1)), Integer.parseInt(at.group(2)), Integer.parseInt(at.group(3))};
+		assertEquals(List.of(6, 6 + stepBits, 6 + 2 * stepBits), List.of(colourAt[0], colourAt[1], colourAt[2]));
+		String taken = "entry >> " + colourAt[0] + " & " + steps + "u, entry >> " + colourAt[1] + " & " + steps + "u, entry >> " + colourAt[2] + " & " + steps + "u";
+		assertTrue(lighting.contains(taken), "the lighting takes the colours from where the tracer put them");
+		assertTrue(shader.contains(taken.replace("entry", "dropped")), "and so does the tracer, for a lamp it does not keep");
+		assertTrue(lighting.contains("(entry & 63u) == uint(i)"), "the lamp's number in the low six bits");
+		// how many are listed rides in red above its twenty-one lights, and still comes back exactly from the float
+		int perNumber = Integer.parseInt(find(shader, "reaches\\[i / (\\d+)\\]", "the lights a number holds"));
+		assertEquals(perNumber, shift, "just above red's lights");
+		assertTrue(shader.contains("reaches.r |= listedCount << LAMPS_LISTED_SHIFT;"));
+		assertTrue(resolve.contains("tracedLampsListed = min(tracedLights.r >> LAMPS_LISTED_SHIFT, LAMPS_LISTED);"));
+		int countBits = 32 - Integer.numberOfLeadingZeros(listed);
+		assertTrue(shift + countBits <= 24, "a whole number a 32-bit float holds exactly");
+		for (int count = 0; count <= listed; count++) {
+			int red = (1 << perNumber) - 1 | count << shift;
+			int back = (int) ((float) red + 0.5f);
+			assertEquals(count, Math.min(back >>> shift, listed), "the count of " + count);
+			assertEquals((1 << perNumber) - 1, back & (1 << perNumber) - 1, "and every light's bit beside it");
+		}
+		// the packing and the taking apart, step for step as the two shaders have them
+		assertTrue(shader.contains("words.x |= listed[k] << bit;") && shader.contains("words.y |= bit >= 32u ? listed[k] << (bit - 32u) : listed[k] >> (32u - bit);"));
+		assertTrue(lighting.contains("uint entry = bit < 32u ? words.x >> bit : 0u;") && lighting.contains("entry |= bit >= 32u ? words.y >> (bit - 32u) : words.y << (32u - bit);"));
+		int mask = (1 << entryBits) - 1;
+		int[][] patterns = {{mask, mask, mask}, {0, mask, 0}, {mask, 0, mask}, {0x15555 & mask, 0xAAAAA & mask, 1}, {62 | 31 << 6, 5 | 1 << 16, 0x1F0000 | 17}};
+		for (int[] pattern : patterns)
+			for (int count = 1; count <= listed; count++) {
+				int[] entries = java.util.Arrays.copyOf(pattern, count);
+				int[] words = packLamps(entries, entryBits);
+				for (int k = 0; k < count; k++)
+					assertEquals(entries[k], lampEntry(words[0], words[1], k, entryBits), "lamp " + k + " of " + count + " in " + java.util.Arrays.toString(entries));
+			}
+		// and the lighting colours each light's own part by its own colour, not every lamp's by one
+		assertTrue(lighting.contains("vec3 glass = tracedLightsKnown ? tracedLampColour(i) : vec3(1.0);"));
+		assertFalse(lighting.contains("tracedLampTint * tracedLampTint"), "the one colour for all lamps is gone");
+	}
+
+	@Test
+	void theSunsColourIsSteadiedWithItsShadowAndTheLightingReadsItFromThere() throws IOException {
+		// (open item RT4) the lighting pass no longer takes the sun's colour from the raw answer, one hard sample, but from
+		// the steadied picture the denoiser writes beside the shadow, at the same pace and held to the same neighbourhood
+		String resolve = Files.readString(ROOT.resolve("terrain/resolve.frag")), denoise = Files.readString(ROOT.resolve("trace/denoise.frag"));
+		assertTrue(resolve.contains("tracedSunTint = texelFetch(uTracedTintSteady, pixel, 0).rgb;"), "the lighting reads the steadied colour");
+		assertFalse(resolve.contains("mod(taken, 16.0)"), "and not the raw answer's");
+		assertEquals("0.12", find(denoise, "oSun = mix\\(kept, now, ([0-9.]+)\\);", "the shadow's pace"));
+		assertEquals("0.12", find(denoise, "oTint = vec4\\(mix\\(keptTint, tintNow, ([0-9.]+)\\), 1\\.0\\);", "the colour's pace"), "the colour is gathered at the shadow's pace");
+		assertTrue(denoise.contains("keptTint = clamp(keptTint, tintLeast, tintMost);"), "what was kept is held to this frame's neighbourhood: no ghost");
+		assertTrue(denoise.contains("layout(location = 1) out vec4 oTint;"), "written beside the shadow, as the renderer's target has it");
+		// the tracer sends the two more rays to the disc where the first two disagree on the colour as on the light, so
+		// the colour's edge is as wide as the shadow's; and the colour sent back is that of the light that arrives
+		assertTrue(shader.contains("if (middle == edge && all(lessThan(abs(middleTint - edgeTint), vec3(0.5 / 15.0)))) {"));
+		assertTrue(shader.contains("vec4 weight = vec4(middle, edge, third, fourth) + 0.02;"));
+		// the late rays' colour is softened over the same neighbours as their amount
+		String late = Files.readString(ROOT.resolve("lib/late_rays.glsl"));
+		assertTrue(late.contains("tint = tintSum / tintWeight;"));
 	}
 
 	// ---- the engine's own trace shaders
@@ -307,16 +566,26 @@ class TraceShaderTest {
 	@Test
 	void theDenoiseBounceAndWaterShadersCompileWithTheTexturesTheRendererGives() {
 		// (the engine draws these with OpenGL, so they are compiled for OpenGL; the bindings are OpenGL's own numbers)
-		assertEquals(List.of(0, 1, 2), samplers(fragment("trace/denoise.frag")), "the answer, the depth and what was kept");
+		assertEquals(List.of(0, 1, 2, 3), samplers(fragment("trace/denoise.frag")), "the answer, the depth, and the shadow and the colour kept");
 		assertEquals(List.of(0, 1, 2, 3), samplers(fragment("trace/bounce.frag")), "the answers, the depth, what was kept and the normals");
 		assertEquals(List.of(), samplers(fragment("trace/water.frag")), "drawn with no textures");
 	}
 
 	@Test
+	void theLightingPassesThatReadTheTracersAnswersCompile() {
+		// (as TerrainRenderer makes them: the lighting pass with the far shadow map, the blended pass, the relight)
+		List<Integer> resolve = samplers(fragment("terrain/resolve.frag", Map.of("FAR_SHADOWS", "")));
+		assertTrue(resolve.containsAll(List.of(12, 15, 23, 24)), "the answers, the steadied shadow, the lamps' colours and the steadied colour: " + resolve);
+		assertFalse(samplers(fragment("terrain/forward.frag")).isEmpty());
+		assertFalse(samplers(fragment("foreign/light.frag")).isEmpty());
+	}
+
+	@Test
 	void theLateRaysStartsAndTheSeeThroughDepthCompileWithTheBindingsTheRendererGives() {
 		// as TerrainRenderer.traceLate dispatches it: the frame's depth, the terrain's depth and colour, the see-through
-		// depth as textures from 0, and the tracer's late image as image 0
-		assertEquals(List.of(texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/late.comp")));
+		// depth as textures from 0, the tracer's late image as image 0, and where it says it stored starts as storage
+		// buffer 0
+		assertEquals(List.of(storage(0), texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/late.comp")));
 		assertEquals(List.of(0), samplers(fragment("trace/seethrough.frag")), "the block atlas, for what forward.frag cuts out");
 	}
 
@@ -371,8 +640,10 @@ class TraceShaderTest {
 		assertEquals(0, all & mirroredOnly, "no shadow ray meets what is only to be mirrored");
 		assertEquals(terrain | entities | blockEntities | parts | mirroredOnly, Integer.decode(find(shader, "MASK_MIRRORED = (0x[0-9a-fA-F]+)u", "MASK_MIRRORED")));
 		// who asks for what: mirrored rays everything, bounced light the terrain (its colour is in its vertices)
-		find(shader, "meet\\(start\\.xyz, way, 256\\.0, (MASK_MIRRORED),", "the mirrored rays' mask");
-		find(shader, "meet\\(place, way, 48\\.0, (MASK_TERRAIN),", "the bounced rays' mask");
+		find(shader, "meetThroughGlass\\(start\\.xyz, way, 256\\.0, (MASK_MIRRORED),", "the mirrored rays' mask");
+		// (and seen through glass, both meetings ask with the mask they were given)
+		assertEquals(2, shader.split("= meet\\((from, way, reach|at, along, reach - gone), mask,", -1).length - 1, "meetThroughGlass passes its mask on");
+		find(shader, "meetThroughGlass\\(place, way, 48\\.0, (MASK_TERRAIN),", "the bounced rays' mask");
 		// and a set of shapes is told from a structure by the mark its entry has, the same on both sides
 		assertEquals(constant("SHAPE_ENTRY"), (int) Long.parseLong(find(shader, "const uint SHAPE = 0x([0-9a-fA-F]+)u;", "SHAPE"), 16));
 	}
@@ -430,10 +701,32 @@ class TraceShaderTest {
 		assertEquals(9, packed >>> 28);
 	}
 
+	/**
+	 * The late rays are sent in as many groups as trace/late.comp says (TracedSun.traceLate): the groups it writes are the
+	 * image's size over 8, the ray shader's groups are 8 by 8 as the direct dispatch counts them, and the three numbers fit
+	 * the tracer's buffer for them.
+	 */
+	@Test
+	void theLateRaysGroupsAreCountedAsTheRayShadersGroupsAre() throws IOException, ReflectiveOperationException {
+		String starts = Files.readString(ROOT.resolve("trace/late.comp"));
+		assertTrue(starts.contains("atomicMax(uLateGroups[0], uint(whole.x / 8))") && starts.contains("atomicMax(uLateGroups[1], uint(whole.y / 8))"),
+			"the image's size in groups of 8 by 8");
+		assertTrue(starts.contains("atomicMax(uLateGroups[2], 1u)"), "one deep");
+		assertTrue(shader.contains("layout(local_size_x = 8, local_size_y = 8) in;"), "the ray shader's groups are 8 by 8");
+		int bytes = constant("LATE_GROUPS_BYTES");
+		assertTrue(bytes >= 3 * Integer.BYTES && bytes % 4 == 0, "three numbers, filled with nothing four bytes at a time");
+		// every start stored says so
+		assertEquals(2, starts.split("startStored\\(whole\\);", -1).length - 1, "both kinds of start, the see-through and what others drew");
+	}
+
 	private static List<DescriptorBinding> sorted(List<DescriptorBinding> bindings) {
 		List<DescriptorBinding> sorted = new ArrayList<>(bindings);
 		sorted.sort(Comparator.comparingInt(DescriptorBinding::binding));
 		return sorted;
+	}
+
+	private static DescriptorBinding storage(int n) {
+		return new DescriptorBinding(VulkanShaderCompiler.STORAGE_BASE + n, org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
 	}
 
 	private static DescriptorBinding uniform(int n) {
@@ -471,11 +764,15 @@ class TraceShaderTest {
 	/** The same, with these defined, as the renderer gives them. */
 	private static List<DescriptorBinding> fragment(String path, Map<String, String> defines) {
 		long compiler = shaderc_compiler_initialize(), options = shaderc_compile_options_initialize(), result = 0;
+		// (the source is put in memory of its own, not on LWJGL's scratch stack: the lighting pass with its includes is
+		// larger than the 64 KB that stack has)
+		ByteBuffer source = MemoryUtil.memUTF8(GlslPreprocessor.process(path, FILES, defines).source(), false), name = MemoryUtil.memUTF8(path),
+			entry = MemoryUtil.memUTF8("main");
 		try {
 			shaderc_compile_options_set_target_env(options, shaderc_target_env_opengl, shaderc_env_version_opengl_4_5);
 			// (the stages' inputs and outputs are matched by name in OpenGL; SPIR-V wants them numbered)
 			shaderc_compile_options_set_auto_map_locations(options, true);
-			result = shaderc_compile_into_spv(compiler, GlslPreprocessor.process(path, FILES, defines).source(), shaderc_glsl_fragment_shader, path, "main", options);
+			result = shaderc_compile_into_spv(compiler, source, shaderc_glsl_fragment_shader, name, entry, options);
 			assertTrue(result != 0, path + ": the compiler returned nothing");
 			assertEquals(shaderc_compilation_status_success, shaderc_result_get_compilation_status(result), path + " did not compile:\n" + shaderc_result_get_error_message(result));
 			return new Spirv(shaderc_result_get_bytes(result)).bindings;
@@ -484,6 +781,9 @@ class TraceShaderTest {
 				shaderc_result_release(result);
 			shaderc_compile_options_release(options);
 			shaderc_compiler_release(compiler);
+			MemoryUtil.memFree(source);
+			MemoryUtil.memFree(name);
+			MemoryUtil.memFree(entry);
 		}
 	}
 

@@ -188,6 +188,17 @@ With traced shadows and Traced Reflections on, at 3840 by 2160:
     Enter a world with many kinds of creature: note any hitch in the first second (textures being read).
 12. Change resource pack: creatures' reflections take the new textures' colours within a few frames.
 
+## After the merge of main (light bent through glass, the tracer's structures)
+
+Main brought `meetThroughGlass` (rt-glass: mirrored and bounced rays traced on, bent, through glass) and instances placed
+shapes first at the limit (the structures branch). Reconciled: `meetThroughGlass` takes the mask its caller gives and
+passes it to both its meetings, before the glass and beyond it, so mirrored rays still meet creatures, block entities and
+parts (`MASK_MIRRORED`) and bounced light the terrain alone; the glass faces between are looked for among the terrain, as
+the glass is terrain, and a creature or block entity met before the first glass face is what is seen (it was passed by
+before, the faces being looked for among the terrain only). `TraceShaderTest` checks both meetings are given the mask.
+The shapes' looks and table entries go with the shapes' instances wherever they are placed. 687 tests, 0 failures, 2
+skipped, after the merge.
+
 # Glowing eyes by day (RT13)
 
 ## Why the relighting took them away

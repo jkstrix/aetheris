@@ -98,6 +98,8 @@
   "aetheris.options.tracedShadows.tooltip": "Hardware ray tracing through Vulkan. Shadows from the sun, the moon and every light source, each in its own colour, cast by terrain, leaves, plants and creatures alike. Traced Reflections and Bounced Light need it. On a graphics card without ray tracing the shadow maps are used. Needs Shadows.",
   "aetheris.options.tracedBounce": "Bounced Light",
   "aetheris.options.tracedBounce.tooltip": "Sunlight that has bounced once, by ray tracing: a sunlit wall lights the shade beside it in its own colour. Needs Ray Tracing.",
+  "aetheris.options.tracedRefraction": "Light Through Glass",
+  "aetheris.options.tracedRefraction.tooltip": "Light that passes through glass is bent, as real light is: a window's coloured patch lies where the bent light falls, shifted by the glass's thickness, and traced reflections see through glass the same way. Off, light passes glass straight. Needs Ray Tracing.",
   "aetheris.options.tracedReflections": "Traced Reflections",
   "aetheris.options.tracedReflections.tooltip": "Still water and smooth blocks mirror what rays find, what is off the screen included. Needs Ray Tracing and Reflections.",
   "aetheris.options.rayTracing": "Ray Tracing",
