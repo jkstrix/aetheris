@@ -174,6 +174,14 @@ void main() {
 	// (the third number marks a water top, which terrain/resolve.frag lights as water)
 	oNormal = vec4(packNormal(waterCut ? vec3(0.0, 1.0, 0.0) : vNormal) * 0.5 + 0.5, water && top ? 1.0 : 0.0, 0.0);
 	oMaterial = vec4(roughness, reflects, open, shallows);
-	oLight = vec4(vLight.y * 240.0 / 255.0, vLight.x * 240.0 / 255.0, vLight.z, 1.0);
+	// How much it glows. The most there is means lava to the lighting (lib/lighting.glsl), which then draws it as near
+	// lava is drawn; a far tile says only how much light its block gives and what colour it is, so lava is known here
+	// by both: the strongest light, and lava's deep orange. Anything else that gives the strongest light (glowstone, a
+	// sea lantern) glows a shade under the most. (A jack o'lantern is near enough lava's orange to be taken for it.)
+	float glows = vLight.z;
+	bool molten = glows > 0.97 && colour.r > 0.4 && colour.g < colour.r * 0.52 && colour.b < colour.r * 0.3;
+	if (!molten)
+		glows = min(glows, 0.96);
+	oLight = vec4(vLight.y * 240.0 / 255.0, vLight.x * 240.0 / 255.0, glows, 1.0);
 	oDepth = gl_FragCoord.z;
 }

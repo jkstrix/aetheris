@@ -168,8 +168,10 @@ void main() {
 		glows = max(glows, 0.55 * smoothstep(0.55, 0.9, bright));
 	}
 	// (a face its model says gives off light glows all over: nothing about it is guessed)
+	// (and a fluid that gives light, lava, is nothing but its own light: the most there is, which the lighting takes to
+	// mean that nothing else lights it)
 	if ((vFlags & FLAG_EMITS_WHOLE) != 0u)
-		glows = max(glows, 0.55);
+		glows = (vFlags & FLAG_FLUID) != 0u ? 1.0 : max(glows, 0.55);
 	oLight = vec4(vLight, glows, sunReaches);
 	oDepth = gl_FragCoord.z;
 }

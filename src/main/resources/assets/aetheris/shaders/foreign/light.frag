@@ -57,6 +57,7 @@ void main() {
 	vec4 drawn = texelFetch(uForeign, pixel, 0);
 	if (drawn.a == 0.0)
 		discard;
+	float marked = drawn.a;
 #else
 	// A pixel is someone else's when the frame's depth there is nearer than the terrain's. The hand is drawn after the
 	// game has cleared the frame's depth, so it is whatever has a depth at all.
@@ -64,7 +65,9 @@ void main() {
 	// the two depths of a terrain pixel are the same number kept two ways, and differ by less than this
 	if (depth >= terrainDepth - 3.0e-7)
 		discard;
-	vec4 drawn = vec4(texelFetch(uForeign, pixel, 0).rgb, 1.0);
+	vec4 drawn = texelFetch(uForeign, pixel, 0);
+	float marked = drawn.a;
+	drawn.a = 1.0;
 #endif
 	// an outline pixel has a neighbour on another surface, and no direction can be had from it: it is lit as if it
 	// faced half towards the sun
@@ -144,17 +147,19 @@ void main() {
 	// not the hand, which is at the eye
 	if (lookSubmerged() && !hand)
 		relit = lookWater(relit, position);
-	// What gives off light of its own: a lamp's lit lens, lava in a tank, drawn by the block that holds it and not part
-	// of its model. It is known by where it is: inside a block that is a light source, and drawn bright. (Its being
-	// drawn brighter than the light of the place could make it tells nothing: the place is lit by the thing itself, to
-	// the game's fullest, so nothing there can be brighter. That was tried, and the owner's lit lamps stayed painted.)
-	// It is left as bright as it was drawn, and marked in the frame's alpha for bloom to spread (bloom/bright.frag).
+	// What gives off light of its own: a lamp's lit lens, lava in a tank, a creature's glowing eyes. Its maker draws it
+	// at full brightness whatever the light where it is, and what is drawn so carries a mark in the frame's alpha (239
+	// of 255 by the game's shaders, 251 by Flywheel's: mixin.LightTextureMixin, AetherisClient.FULL_BRIGHT_MARK). It is left as bright as it was drawn, and marked in this frame's alpha for
+	// bloom to spread (bloom/bright.frag); its darker parts less, so that a fitting drawn with its lens does not shine.
+	// (Its being drawn brighter than the light of the place could make it tells nothing: the place is lit by the thing
+	// itself. Nor does its being inside a light-giving block: a lamp's head may hang a block away from what gives the
+	// light. Both were tried, and the owner's lamps stayed painted, or glowed in part.)
 	float most = max(drawn.r, max(drawn.g, drawn.b));
-	float glows = 0.0;
-	if (!hand && most > 0.45) {
+	float glows = !hand && marked * 255.0 > 236.5 && marked * 255.0 < 252.5 ? smoothstep(0.3, 0.65, most) : 0.0;
+	// (and, for what is drawn in a way that loses the mark: what is bright and inside a block that is a light source)
+	if (!hand && glows == 0.0 && most > 0.45) {
 		int count = int(uLightInfo.x + 0.5);
 		for (int i = 0; i < count; i++) {
-			// (not a light that is carried: it is in no block)
 			if (uLightColor[i].w > 0.5 && uLightColor[i].w < 1.5)
 				continue;
 			vec3 from = abs(position - uLightPlace[i].xyz);

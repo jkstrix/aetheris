@@ -85,9 +85,34 @@ vec3 farWater(vec3 colourScreen, vec3 normal, vec3 faceNormal, vec4 material, ve
 
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
+	vec2 screen = vScreen;
+	// Heat shimmer (part of the look): what is seen across lava is seen through the hot air over it, and wavers. A pixel
+	// with lava a little way below it on the screen, and nearer the eye than itself, is drawn from the picture a pixel
+	// or two to the side, by an amount that runs up the screen in waves. Lava within about fifty blocks only.
+	if (uLook.x > 0.0) {
+		ivec2 size = textureSize(uDepth, 0);
+		float unit = float(size.y) / 1080.0, here = texelFetch(uDepth, pixel, 0).r, hot = 0.0;
+		for (int tap = 0; tap < 3; tap++) {
+			ivec2 below = ivec2(pixel.x, max(pixel.y - int((tap == 0 ? 14.0 : tap == 1 ? 40.0 : 90.0) * unit), 0));
+			if (texelFetch(uLight, below, 0).z > 0.998 && texelFetch(uAlbedo, below, 0).a > 0.0) {
+				float lavaDepth = texelFetch(uDepth, below, 0).r;
+				if (lavaDepth < here) {
+					vec4 there = uInverseViewProjection * vec4(vec3((vec2(below) + 0.5) / vec2(size), lavaDepth) * 2.0 - 1.0, 1.0);
+					hot = max(hot, (1.0 - 0.3 * float(tap)) * (1.0 - smoothstep(20.0, 56.0, length(there.xyz / there.w))));
+				}
+			}
+		}
+		if (hot > 0.0) {
+			float turn = 6.2831853 * uTime.x / 180.0;
+			float sway = sin(gl_FragCoord.y * 0.19 / unit + turn * 270.0) + 0.6 * sin(gl_FragCoord.y * 0.43 / unit - turn * 410.0 + gl_FragCoord.x * 0.05 / unit);
+			int shift = int(round(sway * 1.7 * unit * hot * uLook.x));
+			pixel.x = clamp(pixel.x + shift, 0, size.x - 1);
+			screen.x += float(shift) / float(size.x);
+		}
+	}
 	// where the surface is, relative to the camera
 	float depth = texelFetch(uDepth, pixel, 0).r;
-	vec4 clip = uInverseViewProjection * vec4(vec3(vScreen, depth) * 2.0 - 1.0, 1.0);
+	vec4 clip = uInverseViewProjection * vec4(vec3(screen, depth) * 2.0 - 1.0, 1.0);
 	vec3 position = clip.xyz / clip.w;
 	// The way the face itself points, from how the position changes across the screen (the stored normal is the normal
 	// map's). Wrong along the outlines of things, where neighbouring pixels are of different surfaces; it is used only

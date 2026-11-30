@@ -71,3 +71,85 @@ holds with them on, as the owner expected.
 - No unit tests of any of it: it all needs a GPU. Checked in one tunnel and from three outdoor viewpoints.
 
 Pictures: `docs/reviews/2026-11-29-rt-*.png`.
+
+## Since this note was first written (29 and 30 November)
+
+What follows supersedes the list above where the two disagree.
+
+### Done since
+
+- **Traced sun steadied over time** (`trace/denoise.frag`) and each lamp's answer filtered over 3 by 3 pixels.
+- **One bounce of light** (`trace/bounce.frag`), a setting.
+- **Entities cast traced shadows** by being in what the rays are sent through (`integration/EntityCapture`): each
+  entity within 48 blocks is put through the game's own renderers with a buffer that only writes down corners.
+  While tracing is on, the entity shadow map pass is not run at all.
+- **Bloom** (`bloom/*.frag`), a setting, spread from what gives off light.
+- **Lamp light by distance**: a bright pool near each lamp falling off to its reach, in the lamp's own hue, with less
+  undirected light; the owner's lamp street and the test tunnel were dialled in on this.
+- **The owner's lamps were looked at**: their colours are picked up from `color=<dye>`.
+- **What glows**, in order of authority:
+  1. a face its model marks (`"neoforge_data": {"block_light": 1..15}`): all of it, and nothing else on that state;
+  2. a LabPBR `_s` map's alpha, per pixel;
+  3. for a block that says nothing: the bright parts of the textures its lit state has and its dark states have not;
+  4. what another renderer draws at `LightTexture.FULL_BRIGHT` (a lamp's lit lens): known by a mark put in the
+     corner of the game's light texture (`mixin/LightTextureMixin`, alpha 239 of 255), which the game's shaders and
+     Flywheel's multiply into the frame's alpha and `foreign/light.frag` reads back.
+- **Which way a lamp throws its light** (`McTerrainSource.aim`): found from where its lens sits in the model, sent
+  with the light's blue in steps of 8, and no direct light is given behind the lens.
+- **Lava is its own light**: its own colour all over, lit by nothing, and with a fifth of the bloom.
+
+### Faults found and what was done
+
+- **Dark shapes of far-off creatures in mid air, and no entity shadows.** Veil sends entity drawing to framebuffers
+  of its own, so the entity shadow map pass drew to the screen and left its map empty. Three guards on framebuffer
+  binding did not cure it. Cured for the traced path by not running that pass. **Without tracing it is still
+  broken when Veil is present.**
+- **A copper tank's casing glowed.** Glow was decided per block; it is now per texture, and a model that declares
+  faces is believed outright.
+- **Lit lamp lenses looked painted.** Two rules failed before the mark: "brighter than the light of the place could
+  make it" (the place is lit by the lamp itself, so nothing is), and "inside a light-giving block" (a head on an arm
+  is a block away; lenses glowed in part). The second is kept as a fallback where the mark is lost.
+- **Lava dark with a grid of bright patches up close**: it was lit as ground by the lights it is counted as.
+
+### Risks and debt
+
+- The full-bright mark is 6% of alpha on everything drawn at full brightness while the engine is on; a blended
+  full-bright thing is that much fainter. Flywheel carries it only because it samples the light texture between
+  texels; another version of Flywheel may not.
+- Anything drawn at the world's light inside a light-giving block under open sky has the same light coordinates as
+  full brightness and is marked too; only its bright pixels glow.
+- A lamp's direction is one of six axes, and is found only when the lit model lacks glass the dark one has, or
+  declares faces. Lamps whose renderer draws the glass in both states light all round. Checked by the owner in
+  game, not by me: lamps placed by command had no power.
+- The direction rides in the blue of the light's colour. One writer, one reader, but it is a packed number.
+- A LabPBR map does not switch off rule 3 on a block that declares nothing: the stronger of the two wins.
+- Lava was checked as a still pool at night only: not flowing, not in the Nether.
+- A GL error, "Depth formats do not match", is logged many times a frame; it predates this work and is not
+  looked into.
+- Not measured at 4K since bounce, bloom and entity capture went in. The lamp street was 8 to 12 ms at 1080p with
+  two games running, which says little.
+
+### Still not done
+
+Stage 6 (coloured shadows through glass, bent light), stage 7 (upscaling), haze in lamp light, block entities and
+Create's and Sable's moving structures in the ray scene, entities in reflections, translucent lenses and held items
+in bloom.
+
+## Lava, and entity shadows without rays (30 November)
+
+- **Lava as molten rock** (`lib/lava.glsl`, part of the look): drifting crust plates, glowing cracks, hot channels,
+  gas domes that swell and burst, small bubbles, a slow pulse; all from world position and time, in the texture's own
+  pixels. Far lava is drawn the same way (`far/terrain.frag` knows it by the strongest light and lava's orange; a far
+  jack o'lantern can be taken for it).
+- **Lava lights what is round it**: deep orange, wavering, from just over its surface. Three faults were in the way:
+  a ray from a light in the lava was stopped by the underside of the lava's own surface (lava no longer stands in a
+  lamp's way); a large lake used the whole list of lights near the camera (shore one block in four, open lake one in
+  sixteen); and the light sat below the rim of the bank.
+- **Heat shimmer** in `terrain/resolve.frag`: terrain seen across lava within about fifty blocks is drawn from a pixel
+  or two to the side. Three more reads of the G-buffer for every terrain pixel while the look is on. Terrain only.
+- **Without rays, entities have the game's round shadow** and the engine draws no entity shadow map. This is the cure
+  for the Veil fault on that path. `integration/EntityShadows` and the two mixins that guarded it
+  (`RenderTargetMixin`, `GlStateManagerMixin`) are no longer reached and should be taken out.
+
+Not seen: the flicker and the shimmer in motion (stills only), flowing lava, the Nether, entity shadows in game with
+rays off. The owner saw the lava in game and was pleased with it.

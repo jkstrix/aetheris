@@ -27,6 +27,10 @@ void main() {
 			// terrain says in the G-buffer how much it glows; what the game or another mod drew in front of it (a lamp's
 			// lens, lava in a tank) was marked in the frame's alpha when it was relit (foreign/light.frag)
 			float glows = terrain ? texelFetch(uLight, pixel, 0).z : clamp((1.0 - frame.a) / 0.9, 0.0, 1.0);
+			// (lava, which glows all over and is marked with the most there is: a lake of it spreading at full strength
+			// went white)
+			if (terrain && glows > 0.998)
+				glows = 0.2;
 			if (glows > 0.0)
 				sum += frame.rgb * glows;
 		}

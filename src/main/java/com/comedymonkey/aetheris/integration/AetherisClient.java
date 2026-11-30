@@ -112,6 +112,14 @@ public final class AetherisClient {
 		NeoForge.EVENT_BUS.addListener(AetherisClient::chunkUnloaded);
 	}
 
+	/**
+	 * The alpha, of 255, that what is drawn at full brightness carries in the frame (mixin.LightTextureMixin puts it in
+	 * the game's light texture; foreign/light.frag looks for it). The game's own shaders read that texel whole and
+	 * write 239; Flywheel reads the light texture between texels, a quarter of this one and the rest its neighbours',
+	 * and writes 251. The shader takes anything from 237 to 252 as the mark.
+	 */
+	public static final int FULL_BRIGHT_MARK = 239;
+
 	/** The engine's controller; null only before the mod is constructed. */
 	public static EngineController controller() {
 		return controller;
@@ -163,20 +171,20 @@ public final class AetherisClient {
 			float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
 			// entities' shadows: the game draws them into the engine's map before the engine's own passes begin
 			if (pass == TerrainRenderer.Pass.OPAQUE) {
-				// With rays, entities cast their shadows by being in what the rays are sent through, and the shadow map of
-				// entities is neither drawn nor read (the owner: "if raytracing is on turn the other shadows off and use a
-				// proper shadow pass"). Without rays the map is drawn as before.
+				// With rays, entities cast their shadows by being in what the rays are sent through. Without rays they have
+				// the round patch the game draws under them, as in the game itself, and the engine draws no shadow map of
+				// entities at all: drawn through another mod's framebuffers (Veil's) that pass put far-off creatures on the
+				// screen as dark shapes and left its map empty, and no guard on it held (the owner, asked whether entities
+				// should simply have the game's shadows when ray tracing is off: "yeah that works for the shadows").
 				boolean byRays = renderer.sunTracer() != null && AetherisConfig.ENTITY_SHADOWS.get();
-				renderer.setEntityShadows(AetherisConfig.ENTITY_SHADOWS.get() && !EntityShadows.failed() && renderer.sunTracer() == null);
+				entitiesByRays = byRays;
+				renderer.setEntityShadows(false);
 				if (byRays) {
 					EntityCapture.update(mc, renderer, 48, partial, cameraX, cameraY, cameraZ);
 				} else {
 					if (renderer.sunTracer() != null)
 						renderer.sunTracer().setEntities(null, 0, 0, 0, 0);
 					EntityCapture.forget();
-					TerrainRenderer.EntityShadowTarget target = renderer.beginEntityShadows(view);
-					if (target != null)
-						EntityShadows.draw(mc, renderer, target, target.reach(), partial, cameraX, cameraY, cameraZ);
 				}
 			}
 		} catch (RuntimeException | Error e) {
@@ -419,14 +427,17 @@ public final class AetherisClient {
 		return !Float.isNaN(mc.level.effects().getCloudHeight()) && mc.options.getCloudsType() != net.minecraft.client.CloudStatus.OFF;
 	}
 
+	/** Whether entities are in what the rays are sent through this frame, and so cast shadows of their true shape. */
+	private static volatile boolean entitiesByRays;
+
 	/**
 	 * From the mixin: whether the engine gives this entity a shadow of its true shape, so the game's round patch under it
-	 * is not wanted. It does where the sun or moon can reach the entity: under a fairly open sky, in a dimension that has
-	 * one, while the engine's entity shadows are on.
+	 * is not wanted. It does only with ray tracing on, where the sun or moon can reach the entity: under a fairly open sky,
+	 * in a dimension that has one, while the engine's entity shadows are on.
 	 */
 	public static boolean shadowsEntity(net.minecraft.world.entity.Entity entity) {
 		Minecraft mc = Minecraft.getInstance();
-		return controller != null && controller.drawsTerrain() && mc.level != null && AetherisConfig.ENTITY_SHADOWS.get() && !EntityShadows.failed()
+		return entitiesByRays && controller != null && controller.drawsTerrain() && mc.level != null && AetherisConfig.ENTITY_SHADOWS.get()
 			&& AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get() && mc.level.dimensionType().hasSkyLight()
 			&& mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, entity.blockPosition()) >= 10;
 	}

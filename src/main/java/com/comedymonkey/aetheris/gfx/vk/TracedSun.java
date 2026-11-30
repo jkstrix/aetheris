@@ -1119,7 +1119,10 @@ public final class TracedSun implements SunTracer {
 			while (rayQueryProceedEXT(query)) {
 				if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
 					uint marks;
-					if (solidThere(query, marks) && !(sun && (marks & MARK_OWN_LIGHT) != 0u))
+					// (Nor does a fluid that gives light stand in a lamp's way, lava: its surface is drawn facing down as well
+					// as up, so a ray from a light in the lava met the underside of the lava's own surface at once, and a
+					// lake of lava lit nothing round it. The marks' low bits are the vertex's: 8 a fluid, 64 its own light.)
+					if (solidThere(query, marks) && !(sun && (marks & MARK_OWN_LIGHT) != 0u) && !(!sun && (marks & 72u) == 72u))
 						rayQueryConfirmIntersectionEXT(query);
 				}
 			}

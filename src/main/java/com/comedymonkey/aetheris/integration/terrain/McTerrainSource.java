@@ -105,27 +105,41 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 				BlockState state = region.getBlockState(at);
 				FluidState fluid = state.getFluidState();
 				// A block that gives light is recorded as a light source. Of a light-giving fluid itself (lava; not a lantern
-				// or a sea pickle that merely stands in water) only the surface
-				// counts, and of that one block in four: a lake of lava is otherwise thousands of lights, and would crowd out
-				// every torch near it.
+				// or a sea pickle that merely stands in water) only the surface counts, and not every block of that: a lake
+				// of lava is otherwise thousands of lights, and would crowd out every torch near it. Along its shore, where
+				// its light falls on something, one block in four; out in the lake one in sixteen. (One in four all over, a
+				// lake of four hundred blocks was a hundred lights; the sixty or so nearest the camera were used, and the
+				// banks further off had none and stood dark beside it.)
 				int emission = state.getLightEmission(region, at);
-				if (emission > 0 && state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock && ((at.getX() & 1) != 0 || (at.getZ() & 1) != 0 || !region.getFluidState(at.above()).isEmpty()))
-					emission = 0;
+				if (emission > 0 && state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) {
+					boolean atEdge = region.getFluidState(at.east()).isEmpty() || region.getFluidState(at.west()).isEmpty()
+						|| region.getFluidState(at.south()).isEmpty() || region.getFluidState(at.north()).isEmpty();
+					int every = atEdge ? 1 : 3;
+					if ((at.getX() & every) != 0 || (at.getZ() & every) != 0 || !region.getFluidState(at.above()).isEmpty())
+						emission = 0;
+				}
 				if (emission > 0 && lightCount < MAX_LIGHTS_PER_SECTION) {
 					if ((lightCount + 1) * SectionMesh.LIGHT_FLOATS > lights.length)
 						lights = java.util.Arrays.copyOf(lights, Math.max(8, lightCount * 2) * SectionMesh.LIGHT_FLOATS);
 					int base = lightCount++ * SectionMesh.LIGHT_FLOATS;
-					float[] colour = lightColour(state);
+					// (lava's light is deep orange, and wavers: see FLICKERS)
+					boolean molten = state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock;
+					float[] colour = molten ? MOLTEN : lightColour(state);
 					lights[base] = SectionPos.sectionRelative(at.getX()) + 0.5f;
-					lights[base + 1] = SectionPos.sectionRelative(at.getY()) + 0.5f;
+					// (lava's light is from its surface, a little over it: from the middle of the block, below the rim of
+					// the bank, it reached nothing that did not stand up out of the ground)
+					lights[base + 1] = SectionPos.sectionRelative(at.getY()) + (state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock ? 1.05f : 0.5f);
 					lights[base + 2] = SectionPos.sectionRelative(at.getZ()) + 0.5f;
 					lights[base + 3] = emission;
 					lights[base + 4] = colour[0];
 					lights[base + 5] = colour[1];
-					lights[base + 6] = colour[2];
+					// (which way the light is thrown rides in with the blue: see aim)
+					lights[base + 6] = colour[2] + AIM_STEP * (aim(state, blocks) + (molten ? FLICKERS : 0));
 				}
 				if (!fluid.isEmpty()) {
-					QuadSink sink = sinkFor(ItemBlockRenderTypes.getRenderLayer(fluid), opaque, translucent, TerrainVertex.FLAG_FLUID);
+					// a fluid that gives light (lava) is its own light all over: it is not lit by anything, itself included
+					QuadSink sink = sinkFor(ItemBlockRenderTypes.getRenderLayer(fluid), opaque, translucent,
+						TerrainVertex.FLAG_FLUID | (fluid.createLegacyBlock().getLightEmission() > 0 ? TerrainVertex.FLAG_EMITS_WHOLE : 0));
 					// water's vertices carry how far they are from the shore, for the waves
 					if (fluid.is(net.minecraft.tags.FluidTags.WATER)) {
 						if (shore == null)
@@ -234,6 +248,75 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 		}
 		GLOWS.put(state, glows);
 		return glows;
+	}
+
+	/**
+	 * A light's blue is sent with the way it is thrown added to it, in steps of this (lib/lighting.glsl takes them apart
+	 * again): no light's blue comes near it.
+	 */
+	private static final float AIM_STEP = 8.0f;
+	/** Added to the way a light is thrown (which is 0 to 6) for a light that wavers as lava's does. */
+	private static final int FLICKERS = 8;
+	private static final float[] MOLTEN = {1.3f, 0.6f, 0.22f};
+	private static final java.util.concurrent.ConcurrentHashMap<BlockState, Integer> AIMS = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/**
+	 * Which way a light-giving block throws its light: 0 for all round (a torch, glowstone), else 1 to 6 for east, west,
+	 * up, down, south, north. A lamp whose lens is on its underside lights what is below it and not the ceiling it is
+	 * fixed to (the owner: "some lamps that face down cast light up").
+	 * <p>
+	 * The lens is found, not guessed from a property's name: it is the part of the model its maker marked as giving
+	 * light ({@link QuadSink#declaresLight}), or the part the dark block has and the lit one has not (the unlit glass,
+	 * which a lamp that draws its lit lens itself leaves out of its lit model). Where that part sits clearly to one side
+	 * of the block, that side is the way the light goes. A block with no such part, or with it all round, lights all round.
+	 */
+	private static int aim(BlockState state, BlockRenderDispatcher blocks) {
+		Integer known = AIMS.get(state);
+		if (known != null)
+			return known;
+		java.util.List<net.minecraft.client.renderer.block.model.BakedQuad> lit = quads(state, blocks);
+		java.util.Set<net.minecraft.client.renderer.block.model.BakedQuad> inLit = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+		inLit.addAll(lit);
+		java.util.Set<net.minecraft.client.renderer.block.model.BakedQuad> lens = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+		for (net.minecraft.client.renderer.block.model.BakedQuad quad : lit)
+			if (QuadSink.declaresLight(quad))
+				lens.add(quad);
+		for (net.minecraft.world.level.block.state.properties.Property<?> property : state.getProperties())
+			for (BlockState other : others(state, property))
+				if (other.getLightEmission() == 0) {
+					java.util.List<net.minecraft.client.renderer.block.model.BakedQuad> dark = quads(other, blocks);
+					// (a block whose dark state is another model altogether shares no quads with it, and tells nothing)
+					boolean shares = false;
+					for (net.minecraft.client.renderer.block.model.BakedQuad quad : dark)
+						shares |= inLit.contains(quad);
+					if (shares)
+						for (net.minecraft.client.renderer.block.model.BakedQuad quad : dark)
+							if (!inLit.contains(quad))
+								lens.add(quad);
+				}
+		double x = 0, y = 0, z = 0;
+		int corners = 0;
+		for (net.minecraft.client.renderer.block.model.BakedQuad quad : lens) {
+			int[] data = quad.getVertices();
+			for (int at = 0; at + net.neoforged.neoforge.client.model.IQuadTransformer.STRIDE <= data.length; at += net.neoforged.neoforge.client.model.IQuadTransformer.STRIDE) {
+				x += Float.intBitsToFloat(data[at + net.neoforged.neoforge.client.model.IQuadTransformer.POSITION]) - 0.5;
+				y += Float.intBitsToFloat(data[at + net.neoforged.neoforge.client.model.IQuadTransformer.POSITION + 1]) - 0.5;
+				z += Float.intBitsToFloat(data[at + net.neoforged.neoforge.client.model.IQuadTransformer.POSITION + 2]) - 0.5;
+				corners++;
+			}
+		}
+		int aim = 0;
+		if (corners > 0) {
+			x /= corners;
+			y /= corners;
+			z /= corners;
+			double length = Math.sqrt(x * x + y * y + z * z), most = Math.max(Math.abs(x), Math.max(Math.abs(y), Math.abs(z)));
+			// clearly off centre, and clearly along one axis
+			if (length > 0.15 && most > 0.8 * length)
+				aim = most == Math.abs(x) ? (x > 0 ? 1 : 2) : most == Math.abs(y) ? (y > 0 ? 3 : 4) : (z > 0 ? 5 : 6);
+		}
+		AIMS.put(state, aim);
+		return aim;
 	}
 
 	private static <T extends Comparable<T>> java.util.List<BlockState> others(BlockState state, net.minecraft.world.level.block.state.properties.Property<T> property) {

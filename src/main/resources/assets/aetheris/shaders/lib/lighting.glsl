@@ -6,6 +6,7 @@
 
 #include "lib/sky.glsl"
 #include "lib/clouds.glsl"
+#include "lib/lava.glsl"
 
 const float PI = 3.14159265359;
 // How bright the finished picture is made before it is fitted to the screen's range, and how much of the sky's share of
@@ -395,6 +396,27 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// block, counted along the grid, which is up to 1.7 times the straight distance: a place much darker than this
 		// light alone would make it is behind something.
 		// (where rays have been sent the question is answered properly, light by light, and this guess is not made)
+		// The light's colour comes with the way the light is thrown added to its blue, in steps of 8 (0 for all round, 1
+		// to 6 for east, west, up, down, south, north: McTerrainSource.aim). A lamp with its lens on one side gives no
+		// direct light behind the lens: one fixed under a ceiling does not light the ceiling.
+		vec3 hue = uLightColor[i].rgb;
+		float aim = floor(hue.b / 8.0);
+		hue.b -= aim * 8.0;
+		// (and 8 more for a light that wavers, lava's: each in its own time, never still and never out)
+		float wavers = 1.0;
+		if (aim > 7.5) {
+			aim -= 8.0;
+			vec3 at = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + uLightPlace[i].xyz;
+			float own = at.x * 1.7 + at.z * 2.3 + at.y * 0.9, turn = 6.2831853 * uTime.x / 180.0;
+			wavers = 0.8 + 0.2 * (0.6 * sin(turn * 67.0 + own) + 0.4 * sin(turn * 151.0 + own * 1.9));
+			hue *= wavers;
+		}
+		float open = 1.0;
+		if (aim > 0.5) {
+			vec3 way = aim < 1.5 ? vec3(1.0, 0.0, 0.0) : aim < 2.5 ? vec3(-1.0, 0.0, 0.0) : aim < 3.5 ? vec3(0.0, 1.0, 0.0)
+				: aim < 4.5 ? vec3(0.0, -1.0, 0.0) : aim < 5.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
+			open = smoothstep(-0.3, 0.15, dot(-toLight, way));
+		}
 		float agrees = tracedLightsKnown ? 1.0 : clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
 		float share = nearness * agrees;
 		// a light that gives this place nothing has no shadow worth reading
@@ -403,22 +425,22 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// Terrain in the way takes the light's direct part, its facing and its highlight, and leaves the part that has
 		// bounced about, which the game's light level still measures.
 		// (as rays found it, where they were sent: every light then has its shadows, not only the few with shadow pictures)
-		float reaches = tracedLightsKnown ? tracedLight(i)
-			: uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0;
+		float reaches = open * (tracedLightsKnown ? tracedLight(i)
+			: uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0);
 		weight += share;
 		facing += share * towards * reaches;
-		colour += share * uLightColor[i].rgb;
-		gleam += share * reaches * uLightColor[i].rgb * highlightFrom(toLight, normal, toCamera, roughness, f0);
+		colour += share * hue;
+		gleam += share * reaches * hue * highlightFrom(toLight, normal, toCamera, roughness, f0);
 		// each light's own light, in its own colour, where it reaches: as strong as its reach, falling off with distance
 		// How strong: as a real lamp's light falls, quickly at first and then ever more slowly, to nothing at its reach.
 		// So there is a bright pool close to each lamp and dimmer ground between lamps, where the game's light levels
 		// (one step a block, and a street of lamps all at the top level) have everything evenly lit.
 		float left = 1.0 - away / reach;
-		float strength = left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0);
+		float strength = left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0) * wavers;
 		// its colour as a hue at plain light's brightness, and that hue made strong
-		vec3 own = uLightColor[i].rgb / max(dot(uLightColor[i].rgb, vec3(0.299, 0.587, 0.114)), 0.3);
+		vec3 own = hue / max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);
 		own = max(mix(vec3(dot(own, vec3(0.299, 0.587, 0.114))), own, 2.2), 0.0);
-		whole += strength * own;
+		whole += strength * own * (0.35 + 0.65 * open);
 		direct += strength * reaches * towards * own;
 		directGleam += strength * reaches * own * highlightFrom(toLight, normal, toCamera, roughness, f0);
 	}
@@ -545,6 +567,14 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 		}
 	}
 
+	// A surface that is nothing but its own light (lava: terrain/gbuffer.frag gives it the most glow there is) shows its
+	// own colour and nothing else. Lit like other ground, a lake of lava was dark with a bright patch round each of the
+	// light sources it is counted as (one block in four), and even all over only from far off (the owner: "lava
+	// inconsistent rendering").
+	if (lightData.z > 0.998) {
+		shine = vec3(0.0);
+		return lavaSurface(albedo, position, faceNormal);
+	}
 	vec3 glow = albedo * lightData.z * 3.0;
 	return sun + fill + glow;
 }

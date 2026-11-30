@@ -9,6 +9,7 @@
     "GameRendererMixin",
     "GlStateManagerMixin",
     "LevelRendererMixin",
+    "LightTextureMixin",
     "RenderTargetMixin",
     "SectionCompilerMixin",
     "TextureAtlasAccessor",
