@@ -1869,7 +1869,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.pushDebugGroup("far terrain");
 			// (far terrain takes the matrix only to choose by; its shaders draw with the frame's own, jitter and all)
 			if (culled)
-				far.drawSecond(gbuffer, steady(view), indices, uniforms, pyramidList.get(0));
+				trianglesThisFrame += far.drawSecond(gbuffer, steady(view), indices, uniforms, pyramidList.get(0));
 			else
 				trianglesThisFrame += far.draw(gbuffer, steady(view), indices, uniforms);
 			callsThisFrame += far.drawCalls();

@@ -31,7 +31,8 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
 /**
  * Where the work of the "far" stage goes (docs/phases/15-far-terrain-culling-and-shader.md), counted on the made-up world
  * (DevFarSource) at the default reach and detail, with the game's terrain twelve chunks round the camera, from a camera a
- * few blocks over a lake, at the render size of 3840 by 2160 with DLSS at quality (2560 by 1440).
+ * few blocks over a lake and from one on the ground in a valley, at the render size of 3840 by 2160 with DLSS at quality
+ * (2560 by 1440).
  * <p>
  * Far terrain is drawn through the fake device exactly as the renderer draws it, and what it sent (every command, every
  * quad, every patch's numbers) is read back and drawn again here by a small rasteriser on the CPU, with the shader's own
@@ -66,8 +67,31 @@ class FarCullMeasurements {
 					lakeZ = z;
 				}
 			}
-		double cameraX = lakeX + 0.5, cameraY = DevFarSource.SEA + 6.6, cameraZ = lakeZ + 0.5;
-		System.out.printf(Locale.ROOT, "camera over a lake at %.1f %.1f %.1f (the bed %d blocks down)%n", cameraX, cameraY, cameraZ, (int) cameraY - deepest);
+		System.out.printf(Locale.ROOT, "over a lake (the bed %d blocks down):%n", DevFarSource.SEA + 6 - deepest);
+		measureFrom(lakeX + 0.5, DevFarSource.SEA + 6.6, lakeZ + 0.5);
+		// a valley: dry ground standing lowest against the ground 200 blocks round it, the eye where a player's is
+		int valleyX = 0, valleyZ = 0;
+		double sunk = -Double.MAX_VALUE;
+		for (int z = -600; z <= 600; z += 16)
+			for (int x = -600; x <= 600; x += 16) {
+				int ground = DevFarSource.ground(x, z);
+				if (ground <= DevFarSource.SEA + 2)
+					continue;
+				double round = 0;
+				for (int i = 0; i < 16; i++)
+					round += DevFarSource.ground(x + (int) (200 * Math.cos(i * Math.PI / 8)), z + (int) (200 * Math.sin(i * Math.PI / 8))) / 16.0;
+				if (round - ground > sunk) {
+					sunk = round - ground;
+					valleyX = x;
+					valleyZ = z;
+				}
+			}
+		System.out.printf(Locale.ROOT, "%non the ground in a valley (the ground 200 blocks round %.0f blocks higher on average):%n", sunk);
+		measureFrom(valleyX + 0.5, DevFarSource.ground(valleyX, valleyZ) + 1.62, valleyZ + 0.5);
+	}
+
+	private static void measureFrom(double cameraX, double cameraY, double cameraZ) throws InterruptedException {
+		System.out.printf(Locale.ROOT, "camera at %.1f %.1f %.1f%n", cameraX, cameraY, cameraZ);
 		FakeDevice fake = new FakeDevice(new MemoryBudget(1L << 33));
 		try (FarTerrainRenderer far = new FarTerrainRenderer(fake, SHADERS); DevFarSource source = new DevFarSource()) {
 			far.want(source, true, 1, NEAR, REACH, DETAIL);

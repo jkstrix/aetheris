@@ -1125,6 +1125,9 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		double reach = rings.reach();
 		long now = System.nanoTime();
 		float covers = coverBlocks(), dissolve = dissolveBlocks();
+		// (to compare on the card, each saving can be undone: every face of every patch sent, and every patch drawn with the
+		// shader that may leave fragments out; the dev remote's "prop" sets them while the game runs)
+		boolean allFaces = Boolean.getBoolean("aetheris.farAllFaces"), neverWhole = Boolean.getBoolean("aetheris.farNeverWhole");
 		for (Patch patch : patches.values()) {
 			if (!patch.drawable() || patch.quads == 0 || patch.distance > reach)
 				continue;
@@ -1138,7 +1141,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			patch.nearestNow = FarRings.nearest(cameraX, cameraZ, originX, originZ, blocks);
 			patch.seen = facesSeen(patch, cameraX, cameraY, cameraZ);
 			fading(patch, now, true);
-			patch.whole = !mayDiscard(patch.nearestNow, FarRings.farthest(cameraX, cameraZ, originX, originZ, blocks), (patch.seen >> FarMesher.CURTAINS & 1) != 0
+			patch.whole = !neverWhole && !mayDiscard(patch.nearestNow, FarRings.farthest(cameraX, cameraZ, originX, originZ, blocks), (patch.seen >> FarMesher.CURTAINS & 1) != 0
 				&& patch.faceStarts[FarMesher.CURTAINS + 1] > patch.faceStarts[FarMesher.CURTAINS], covers, patch.finerFrom, patch.coarserFrom, patch.arrived,
 				patch.cells != 0, FarRings.BAND, dissolve);
 			list.chosen.add(patch);
@@ -1154,7 +1157,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		long triangles = 0;
 		long[] counts = new long[4];
 		for (Patch patch : list.chosen) {
-			int written = commands(list, command, patch, kept, patch.seen, true, counts);
+			int written = commands(list, command, patch, kept, patch.seen, !allFaces, counts);
 			trianglesTurned += counts[3];
 			if (written == 0)
 				continue;
@@ -1273,6 +1276,10 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			clearDrawn();
 			return 0;
 		}
+		// (-Daetheris.farNoOcclusion=true, or the dev remote's "prop": no test, to compare; the second pass then draws
+		// everything in view)
+		if (Boolean.getBoolean("aetheris.farNoOcclusion"))
+			return 0;
 		readCullCounts();
 		choose(viewProjection);
 		firstPassFrame = frame;
@@ -1293,22 +1300,23 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 * first pass this frame, everything in view is drawn as {@link #draw} draws it.
 	 *
 	 * @param pyramid the depth pyramid (cull/pyramid.comp), bound at unit 0
+	 * @return how many triangles were sent when there was no first pass, as {@link #draw} says; otherwise 0 (the first pass
+	 *         said them)
 	 */
-	public void drawSecond(GpuFramebuffer target, Matrix4fc viewProjection, GpuBuffer indices, GpuBuffer uniforms, TextureBinding pyramid) {
+	public int drawSecond(GpuFramebuffer target, Matrix4fc viewProjection, GpuBuffer indices, GpuBuffer uniforms, TextureBinding pyramid) {
 		if (!drawing()) {
 			clearDrawn();
-			return;
+			return 0;
 		}
-		if (firstPassFrame != frame) {
-			draw(target, viewProjection, indices, uniforms);
-			return;
-		}
+		if (firstPassFrame != frame)
+			return draw(target, viewProjection, indices, uniforms);
 		if (viewList.commandCount == 0)
-			return;
+			return 0;
 		device.dispatchCompute(cullSecond, cullStorage(viewList.secondCommands), List.of(pyramid), List.of(), uniforms, (patchesDrawn + 63) / 64, 1, 1);
 		occlusionTested = true;
 		drawList(viewList, viewList.secondCommands, target, program, wholeProgram, indices, uniforms, true);
 		requestCullCounts();
+		return 0;
 	}
 
 	/** What far/cull.comp is bound to, writing the commands it chooses into {@code chosen}. */
@@ -1630,7 +1638,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		}
 		// (the occlusion test's figures come back from the GPU a frame or more late)
 		String occlusion = occlusionTested ? String.format(Locale.ROOT, "occlusion test: %d patches hidden, %,d triangles left out, %,d drawn (%d patches, %,d triangles by the first pass)",
-			cullRead[0], cullRead[1], cullRead[3] + cullRead[4], cullRead[2], cullRead[3]) : "no occlusion test (no depth pyramid)";
+			cullRead[0], cullRead[1], cullRead[3] + cullRead[4], cullRead[2], cullRead[3]) : "no occlusion test (no depth pyramid, or switched off)";
 		return String.format(Locale.ROOT,
 			"%d patches wanted (%d meshed, %d whole, %d waiting; with ground: %s); %d drawn in %d calls, %,d triangles (%d patches with nothing left out of them; "
 				+ "%,d triangles turned away not sent); %s; held %,d quads, %.1f MB of %.1f MB in %d buffers; "

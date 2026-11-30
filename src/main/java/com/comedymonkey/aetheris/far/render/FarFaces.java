@@ -107,25 +107,33 @@ public final class FarFaces {
 	public static long front(int[] table, int face, int count, double originX, double originZ, int scale, double x, double y, double z) {
 		if (table == null || (table[7] >> face & 1) == 0 || count == 0)
 			return count;
-		int from = table[face], to = face == 5 ? table[6] : table[face + 1];
 		// faces seen from their low side (an underside, a west and a north face) keep a run at the end; the others, at the start
 		boolean atEnd = face == FarMesher.FACE_DOWN || face == FarMesher.FACE_WEST || face == FarMesher.FACE_NORTH;
-		for (int pair = from; pair < to; pair += 2) {
-			int key = table[pair];
-			boolean kept = switch (face) {
-				case FarMesher.FACE_UP -> key < y + SPARE;
-				case FarMesher.FACE_DOWN -> key > y - SPARE;
-				case FarMesher.FACE_EAST -> originX + (double) (key + 1) * scale < x + SPARE;
-				case FarMesher.FACE_WEST -> originX + (double) key * scale > x - SPARE;
-				case FarMesher.FACE_SOUTH -> originZ + (double) (key + 1) * scale < z + SPARE;
-				default -> originZ + (double) key * scale > z - SPARE;
-			};
-			if (atEnd && kept)
-				return (long) table[pair + 1] << 32 | count;
-			if (!atEnd && !kept)
-				return table[pair + 1];
+		// the planes are in order, so whether one is kept changes once along them: found by halving
+		int low = 0, high = ((face == 5 ? table[6] : table[face + 1]) - table[face]) / 2;
+		while (low < high) {
+			int middle = (low + high) >>> 1;
+			if (kept(face, table[table[face] + middle * 2], originX, originZ, scale, x, y, z) == atEnd)
+				high = middle;
+			else
+				low = middle + 1;
 		}
-		return atEnd ? (long) count << 32 | count : count;
+		// low is now the first plane kept (at the end) or the first not kept (at the start), or the number of planes
+		int planes = ((face == 5 ? table[6] : table[face + 1]) - table[face]) / 2;
+		int at = low < planes ? table[table[face] + low * 2 + 1] : count;
+		return atEnd ? (long) at << 32 | count : at;
+	}
+
+	/** Whether the quads on a plane of a face are kept for a place: they may face it, with the block to spare. */
+	private static boolean kept(int face, int key, double originX, double originZ, int scale, double x, double y, double z) {
+		return switch (face) {
+			case FarMesher.FACE_UP -> key < y + SPARE;
+			case FarMesher.FACE_DOWN -> key > y - SPARE;
+			case FarMesher.FACE_EAST -> originX + (double) (key + 1) * scale < x + SPARE;
+			case FarMesher.FACE_WEST -> originX + (double) key * scale > x - SPARE;
+			case FarMesher.FACE_SOUTH -> originZ + (double) (key + 1) * scale < z + SPARE;
+			default -> originZ + (double) key * scale > z - SPARE;
+		};
 	}
 
 	/** The highest block a mesh's curtains reach, or the lowest there can be when it has none. */

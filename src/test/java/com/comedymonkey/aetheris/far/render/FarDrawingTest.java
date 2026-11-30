@@ -42,7 +42,8 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
  * <li>with one: the first pass and the second each choose from the same commands, into lists of their own, from boxes that
  * hold every quad of their part of the patch, each patch with a place of its own in what was seen last frame;</li>
  * <li>a second pass without a first draws everything, as without a pyramid; far terrain off draws and tests nothing;</li>
- * <li>the far shadow map is still drawn; everything far terrain made is let go of when it is closed.</li>
+ * <li>the far shadow map is still drawn; everything far terrain made is let go of when it is closed;</li>
+ * <li>each saving can be undone by a property, to compare on the card.</li>
  * </ul>
  */
 class FarDrawingTest {
@@ -292,6 +293,46 @@ class FarDrawingTest {
 				assertFalse(left.contains("far terrain") || left.contains("far/"), "left behind: " + left);
 		} finally {
 			rig.source.close();
+		}
+	}
+
+	@Test
+	void eachSavingCanBeUndoneToCompareOnTheCard() throws InterruptedException {
+		try (Rig rig = rig()) {
+			FarTerrainRenderer far = rig.far;
+			TextureBinding pyramid = new TextureBinding(0, rig.fake.createTexture(TextureDesc.of("depth pyramid", 160, 90, TextureFormat.R32F, MemoryCategory.FRAME)),
+				rig.fake.createSampler(new SamplerDesc("layer", false, SamplerDesc.Mips.NONE)));
+			far.frame(X, Y, Z);
+			int trimmed = far.draw(rig.target, view(30), rig.indices, rig.uniforms);
+			try {
+				System.setProperty("aetheris.farAllFaces", "true");
+				far.frame(X, Y, Z);
+				int all = far.draw(rig.target, view(30), rig.indices, rig.uniforms);
+				assertTrue(all > trimmed, "every face sent: " + all + " triangles against " + trimmed);
+				System.clearProperty("aetheris.farAllFaces");
+
+				System.setProperty("aetheris.farNeverWhole", "true");
+				far.frame(X, Y, Z);
+				rig.fake.draws.clear();
+				far.draw(rig.target, view(30), rig.indices, rig.uniforms);
+				for (FakeDevice.Draw draw : rig.fake.draws)
+					assertEquals("far/terrain", draw.program(), "every patch drawn with the shader that may leave fragments out");
+				System.clearProperty("aetheris.farNeverWhole");
+
+				System.setProperty("aetheris.farNoOcclusion", "true");
+				far.frame(X, Y, Z);
+				rig.fake.draws.clear();
+				rig.fake.dispatches.clear();
+				assertEquals(0, far.drawFirst(rig.target, view(30), rig.indices, rig.uniforms));
+				assertTrue(rig.fake.draws.isEmpty(), "no first pass");
+				assertEquals(trimmed, far.drawSecond(rig.target, view(30), rig.indices, rig.uniforms, pyramid), "the second draws everything in view");
+				assertTrue(rig.fake.dispatches.isEmpty(), "and tests nothing");
+				assertTrue(far.describe().contains("no occlusion test"));
+			} finally {
+				System.clearProperty("aetheris.farAllFaces");
+				System.clearProperty("aetheris.farNeverWhole");
+				System.clearProperty("aetheris.farNoOcclusion");
+			}
 		}
 	}
 
