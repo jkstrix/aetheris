@@ -414,12 +414,22 @@ public final class TerrainRenderer implements AutoCloseable {
 	private double gatheredX = Double.NaN, gatheredY, gatheredZ;
 	private final double[] lightPlace = new double[MAX_LIGHTS * 3];
 	private final float[] lightLook = new float[MAX_LIGHTS * 4];
-	/** The lights in range, eight numbers each (distance first), in arrays used again at each choosing; and how many. */
+	/**
+	 * The lights in range, nine numbers each (distance first, and last which of the added lights it is, or -1 for one that
+	 * is not), in arrays used again at each choosing; and how many.
+	 */
 	private double[][] lightCandidates = new double[128][];
 	private int candidateCount;
 	private static final Comparator<double[]> NEAREST_FIRST = Comparator.comparingDouble(candidate -> candidate[0]);
-	private final TerrainStreamer.LightVisitor candidateVisitor = this::candidate;
+	private final TerrainStreamer.LightVisitor candidateVisitor = (x, y, z, reach, red, green, blue) -> candidate(x, y, z, reach, red, green, blue, -1);
 	private double[] extraLights = new double[0];
+	/** Lights from outside that the game's light levels know nothing of (AddedLights), and which of them were chosen. */
+	private double[] addedLights = new double[0];
+	private boolean[] addedInUse = new boolean[0];
+	/** Which of the chosen lights may have shadow pictures, in order (assignLightPlaces). */
+	private final int[] picturedLights = new int[MAX_SHADOWED_LIGHTS];
+	/** Whether what the game and other mods drew over the terrain has been relit this frame (not counting the hand). */
+	private boolean foreignRelit;
 	// the grid: for each cell the numbers of its lights (one more than the light's place in the list, 0 for none), kept in a
 	// texture two texels to a cell; and where the grid's corner is in the world
 	private GpuTexture lightCells;
@@ -636,6 +646,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		shadowRedraws = redrawsThisFrame;
 		lightRedraws = lightRedrawsThisFrame;
 		lightRedrawsThisFrame = 0;
+		foreignRelit = false;
 		sectionsThisFrame = callsThisFrame = redrawsThisFrame = 0;
 		trianglesThisFrame = 0;
 		timings.endFrame();
@@ -726,29 +737,35 @@ public final class TerrainRenderer implements AutoCloseable {
 	private void assignLightPlaces() {
 		boolean[] taken = placeTaken;
 		java.util.Arrays.fill(taken, false);
-		// the last place in the texture is kept for a carried light
-		int wanted = Math.min(Math.min(shadowedLights, lightCount), CARRIED_PLACE);
 		long[] keys = placeKeys;
 		for (int i = 0; i < lightCount; i++)
 			lightPlaceOf[i] = -1;
-		for (int i = 0; i < wanted; i++) {
-			keys[i] = (long) Math.floor(lightPlace[i * 3] * 2) * 73856093L ^ (long) Math.floor(lightPlace[i * 3 + 1] * 2) * 19349663L
+		// The nearest lights whose light terrain stops, as many as are to have pictures; the last place in the texture is
+		// kept for a carried light. (A light from outside whose maker asked for no shadows has none to draw.)
+		int wanted = Math.min(shadowedLights, CARRIED_PLACE), pictured = 0;
+		for (int i = 0; i < lightCount && pictured < wanted; i++)
+			if (!AddedLights.shadowless(lightLook[i * 4 + 3]))
+				picturedLights[pictured++] = i;
+		for (int n = 0; n < pictured; n++) {
+			int i = picturedLights[n];
+			keys[n] = (long) Math.floor(lightPlace[i * 3] * 2) * 73856093L ^ (long) Math.floor(lightPlace[i * 3 + 1] * 2) * 19349663L
 				^ (long) Math.floor(lightPlace[i * 3 + 2] * 2) * 83492791L | 1L;
 			for (int place = 0; place < CARRIED_PLACE; place++)
-				if (placeLight[place] == keys[i] && !taken[place]) {
+				if (placeLight[place] == keys[n] && !taken[place]) {
 					lightPlaceOf[i] = place;
 					taken[place] = true;
 					break;
 				}
 		}
-		for (int i = 0; i < wanted; i++) {
+		for (int n = 0; n < pictured; n++) {
+			int i = picturedLights[n];
 			if (lightPlaceOf[i] >= 0)
 				continue;
 			for (int place = 0; place < CARRIED_PLACE; place++)
 				if (!taken[place]) {
 					lightPlaceOf[i] = place;
 					taken[place] = true;
-					placeLight[place] = keys[i];
+					placeLight[place] = keys[n];
 					placeDrawn[place] = false;
 					break;
 				}
@@ -847,6 +864,36 @@ public final class TerrainRenderer implements AutoCloseable {
 		gatheredVersion = -1;
 	}
 
+	/**
+	 * Light sources from outside the engine that the game's light levels know nothing of (another mod's dynamic lights):
+	 * {@link AddedLights#NUMBERS} numbers each, as {@link AddedLights} writes them. Their light is added to what a surface
+	 * receives, where the terrain's own lights only give the game's light a direction. They are chosen among with the
+	 * terrain's own and the other lights from outside, nearest first. The array is kept as it is, not copied; null or
+	 * empty for none.
+	 */
+	public void setAddedLights(double[] lights) {
+		addedLights = lights == null ? new double[0] : lights;
+		addedInUse = new boolean[addedLights.length / AddedLights.NUMBERS];
+		gatheredVersion = -1;
+	}
+
+	/**
+	 * Whether one of the lights given to {@link #setAddedLights}, by its place in that list, is among those the lighting
+	 * pass was given at the last choosing (it may not be: too far off, or crowded out by nearer lights, or light sources
+	 * switched off).
+	 */
+	public boolean addedLightInUse(int index) {
+		return index >= 0 && index < addedInUse.length && addedInUse[index];
+	}
+
+	/**
+	 * Whether what the game and other mods drew over the terrain this frame (entities, block entities and the like, not
+	 * the hand) has been relit by the engine, with the light sources it was given among the light.
+	 */
+	public boolean foreignRelit() {
+		return foreignRelit;
+	}
+
 	/** How many light sources the lighting pass was given in the last frame. */
 	public int lightsInUse() {
 		return lightCount;
@@ -860,6 +907,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (!lightSources || !engineLighting) {
 			lightCount = 0;
 			gatheredVersion = -1;
+			java.util.Arrays.fill(addedInUse, false);
 			return;
 		}
 		double dx = view.cameraX() - gatheredX, dy = view.cameraY() - gatheredY, dz = view.cameraZ() - gatheredZ;
@@ -872,16 +920,25 @@ public final class TerrainRenderer implements AutoCloseable {
 		candidateCount = 0;
 		terrain.forEachLightNear(gatheredX, gatheredY, gatheredZ, LIGHT_RANGE, candidateVisitor);
 		for (int i = 0; i + 7 <= extraLights.length; i += 7)
-			candidate(extraLights[i], extraLights[i + 1], extraLights[i + 2], extraLights[i + 3], extraLights[i + 4], extraLights[i + 5], extraLights[i + 6]);
+			candidate(extraLights[i], extraLights[i + 1], extraLights[i + 2], extraLights[i + 3], extraLights[i + 4], extraLights[i + 5], extraLights[i + 6], -1);
+		for (int i = 0; i + AddedLights.NUMBERS <= addedLights.length; i += AddedLights.NUMBERS)
+			candidate(addedLights[i], addedLights[i + 1], addedLights[i + 2], addedLights[i + 3], addedLights[i + 4], addedLights[i + 5], addedLights[i + 6],
+				i / AddedLights.NUMBERS);
 		java.util.Arrays.sort(lightCandidates, 0, candidateCount, NEAREST_FIRST);
 		// one place is kept for a carried light
 		int count = Math.min(MAX_LIGHTS - 1, candidateCount);
+		java.util.Arrays.fill(addedInUse, false);
+		// Whether the places and the grid made last time stand: they depend on where each light is, how far it reaches and
+		// its marks (which say whether it may have shadow pictures), not on its colour. A light from outside that flickers
+		// or warms up changes its colour every frame, and is then chosen again every frame; only its colour is new.
 		boolean same = count == lightCount;
 		for (int i = 0; i < count; i++) {
 			double[] candidate = lightCandidates[i];
 			same &= lightPlace[i * 3] == candidate[1] && lightPlace[i * 3 + 1] == candidate[2] && lightPlace[i * 3 + 2] == candidate[3]
-				&& lightLook[i * 4] == (float) candidate[4] && lightLook[i * 4 + 1] == (float) candidate[5] && lightLook[i * 4 + 2] == (float) candidate[6]
-				&& lightLook[i * 4 + 3] == (float) candidate[7];
+				&& lightLook[i * 4] == (float) candidate[4] && AddedLights.marks(lightLook[i * 4 + 3]) == AddedLights.marks((float) candidate[7]);
+			int added = (int) candidate[8];
+			if (added >= 0 && added < addedInUse.length)
+				addedInUse[added] = true;
 			lightPlace[i * 3] = candidate[1];
 			lightPlace[i * 3 + 1] = candidate[2];
 			lightPlace[i * 3 + 2] = candidate[3];
@@ -909,8 +966,10 @@ public final class TerrainRenderer implements AutoCloseable {
 	/**
 	 * Takes a light as one to choose among, if its light can reach within range of where the lights are being chosen for.
 	 * (The terrain's lights come as single-precision numbers and those from outside as double; both are kept as double.)
+	 *
+	 * @param added which of the added lights it is ({@link #setAddedLights}), or -1 for any other light
 	 */
-	private void candidate(double x, double y, double z, double reach, double red, double green, double blue) {
+	private void candidate(double x, double y, double z, double reach, double red, double green, double blue, int added) {
 		double ax = x - gatheredX, ay = y - gatheredY, az = z - gatheredZ;
 		double distance = Math.sqrt(ax * ax + ay * ay + az * az);
 		if (distance - reach >= LIGHT_RANGE)
@@ -919,7 +978,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			lightCandidates = java.util.Arrays.copyOf(lightCandidates, candidateCount * 2);
 		double[] candidate = lightCandidates[candidateCount];
 		if (candidate == null)
-			candidate = lightCandidates[candidateCount] = new double[8];
+			candidate = lightCandidates[candidateCount] = new double[9];
 		candidateCount++;
 		candidate[0] = distance;
 		candidate[1] = x;
@@ -929,6 +988,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		candidate[5] = red;
 		candidate[6] = green;
 		candidate[7] = blue;
+		candidate[8] = added;
 	}
 
 	/**
@@ -1224,6 +1284,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				updateShadow(view);
 			if (pass == Pass.OPAQUE) {
 				lastView = view;
+				foreignRelit = false;
 				gatherLights(view);
 			}
 			// (the solid pass sends the frame's numbers itself, once it knows how many sections and buffers there are)
@@ -1932,8 +1993,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			textures.add(bound(FOR_FOREIGN, 11, lightCells, layerSampler));
 		device.drawFullscreen(foreignLightProgram, null, textures, uniforms);
 		device.popDebugGroup();
-		if (timed)
+		if (timed) {
 			timings.end(FOREIGN);
+			foreignRelit = true;
+		}
 	}
 
 	private void drawTranslucent(View view) {

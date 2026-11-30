@@ -33,7 +33,21 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 		TARGETS.put("TextureAtlasAccessor", "net.minecraft.client.renderer.texture.TextureAtlas");
 		TARGETS.put("ViewAreaMixin", "net.minecraft.client.renderer.ViewArea");
 	}
+	/**
+	 * Mixins into other mods, by name, and the mod each needs. They are applied only when that mod is installed (their
+	 * targets do not exist otherwise), and the engine does not depend on them: it asks {@link #applied} and does without
+	 * what such a mixin gives when it is not there. So they are not in {@link #TARGETS}.
+	 */
+	private static final Map<String, String> OPTIONAL = Map.of("VeilLightRendererMixin", "veil");
 	private static final Set<String> APPLIED = ConcurrentHashMap.newKeySet();
+
+	/**
+	 * Whether a mixin, by its class's simple name, has been applied. A mixin is applied when its target class is first
+	 * loaded, so for a mixin into another mod this says nothing until that mod has loaded the class.
+	 */
+	public static boolean applied(String mixin) {
+		return APPLIED.contains(mixin);
+	}
 
 	/**
 	 * The mixins that have not been applied, by name; empty when all is well. A mixin is applied when its target class
@@ -68,7 +82,18 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 
 	@Override
 	public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-		return true;
+		String mod = OPTIONAL.get(mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1));
+		if (mod == null)
+			return true;
+		// The mods as the loader has found them, a list that exists before any mod is constructed (mixins are applied
+		// before NeoForge's ModList is ready). Should it not be there for some reason, the mixin is left out: the engine
+		// then does without it.
+		try {
+			net.neoforged.fml.loading.LoadingModList mods = net.neoforged.fml.loading.LoadingModList.get();
+			return mods != null && mods.getModFileById(mod) != null;
+		} catch (LinkageError | RuntimeException e) {
+			return false;
+		}
 	}
 
 	@Override

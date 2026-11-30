@@ -48,7 +48,9 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// xyz: where each light source is, relative to the camera, w: how far its light reaches, in blocks
 	vec4 uLightPlace[64];
 	// rgb: its colour relative to plain torchlight, w: 0 for a light-giving block, 1 for a light the game's light levels
-	// know nothing of (one the player carries), 2 and up for a light-giving block with shadow pictures, in place w - 2
+	// know nothing of (one the player carries), 2 and up for a light-giving block with shadow pictures, in place w - 2;
+	// marks ride in the whole part of blue in steps of 8 (integration.terrain.McTerrainSource), and a light from outside
+	// the engine (terrain.AddedLights) has marks of 128 and up and its colour as linear light, with w as a block's
 	vec4 uLightColor[64];
 	// from camera-relative world position to the picture being drawn of one light's shadows (terrain/shadow.vert)
 	mat4 uLightFace;

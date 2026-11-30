@@ -117,6 +117,35 @@ neoForge {
     }
 }
 
+// Veil, the rendering library that comes inside Sable: only compiled against, so that the engine can read the lights other
+// mods make through it (compat.veil.VeilLights) and keep Veil from drawing a second time those the engine lights itself
+// (mixin.VeilLightRendererMixin). Never packed into the jar and never needed to run: nothing of Veil's is touched unless
+// Veil is installed, and the dev runs and unit tests run without it. Veil has no coordinates of its own in this build; the
+// jar is taken out of Sable's, as Flight Goggles Compat's build does.
+def sableVersion = '2.0.6+mc1.21.1'
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven { name = 'Modrinth'; url = 'https://api.modrinth.com/maven' }
+        }
+        filter { includeGroup 'maven.modrinth' }
+    }
+}
+
+configurations {
+    sableJar
+}
+
+var extractVeil = tasks.register('extractVeil', Copy) {
+    from({ zipTree(configurations.sableJar.singleFile) }) {
+        include 'META-INF/jarjar/veil-neoforge-*.jar'
+        eachFile { path = name }
+    }
+    includeEmptyDirs = false
+    into layout.buildDirectory.dir('veil')
+}
+
 // The Vulkan binding that matches the LWJGL Minecraft 1.21.1 ships (3.3.3). Minecraft has no Vulkan binding of its own,
 // so it travels inside the mod's jar. It needs no native library on Windows or Linux: it calls the system's Vulkan loader.
 def lwjglVulkan = 'org.lwjgl:lwjgl-vulkan:3.3.3'
@@ -133,6 +162,12 @@ dependencies {
     implementation(lwjglShaderc) { transitive = false }
     additionalRuntimeClasspath(lwjglShaderc) { transitive = false }
     additionalRuntimeClasspath("${lwjglShaderc}:natives-windows") { transitive = false }
+
+    sableJar("maven.modrinth:sable:${sableVersion}") { transitive = false }
+    compileOnly(fileTree(layout.buildDirectory.dir('veil')) {
+        include '*.jar'
+        builtBy extractVeil
+    })
 
     testImplementation(platform('org.junit:junit-bom:5.10.2'))
     testImplementation('org.junit.jupiter:junit-jupiter')

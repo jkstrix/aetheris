@@ -1,6 +1,7 @@
 package com.comedymonkey.aetheris.terrain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -354,6 +355,79 @@ class LightChoosingTest {
 			assertEquals(LIMIT, sent.size());
 			for (Sent light : sent)
 				assertTrue(light.y() < LIMIT * 0.1875f - 0.01f, "one of the " + LIMIT + " lowest, which are the nearest: " + light);
+		}
+	}
+
+	/** Lights from outside that the game's light levels know nothing of (AddedLights) are chosen with the rest, and the renderer says which were. */
+	@Test
+	void theRendererSaysWhichAddedLightsWereChosen() {
+		try (Rig rig = new Rig()) {
+			double[] added = new double[3 * AddedLights.NUMBERS];
+			AddedLights.point(added, 0, CAMERA_X + 4, CAMERA_Y, CAMERA_Z, 9.25, 0.5, 0.1, 0.05, true, false);
+			// far out of range
+			AddedLights.point(added, AddedLights.NUMBERS, CAMERA_X + 300, CAMERA_Y, CAMERA_Z, 9.25, 0.5, 0.5, 0.5, true, false);
+			AddedLights.spot(added, 2 * AddedLights.NUMBERS, CAMERA_X, CAMERA_Y + 2, CAMERA_Z, 15, 0.2, 0.3, 0.4, false, true, 0, -1, 0, 1);
+			rig.renderer.setAddedLights(added);
+			rig.renderer.setExtraLights(new double[] {CAMERA_X + 1, CAMERA_Y, CAMERA_Z, 10, 1, 1, 1});
+			rig.draw();
+			assertEquals(3, rig.renderer.lightsInUse(), "the other light from outside, and two of the added lights");
+			assertTrue(rig.renderer.addedLightInUse(0));
+			assertFalse(rig.renderer.addedLightInUse(1), "out of range");
+			assertTrue(rig.renderer.addedLightInUse(2));
+			assertFalse(rig.renderer.addedLightInUse(3), "there is no fourth");
+			assertFalse(rig.renderer.addedLightInUse(-1));
+
+			// the numbers reach the shaders as they were written, relative to the camera: marks, way and colour intact
+			List<Sent> sent = rig.sent();
+			Sent spot = sent.get(1), lamp = sent.get(2);
+			assertEquals(2, spot.y(), 1e-4);
+			assertEquals(15, spot.reach());
+			assertEquals((float) added[2 * AddedLights.NUMBERS + 4], spot.red());
+			assertEquals((float) added[2 * AddedLights.NUMBERS + 5], spot.green());
+			assertEquals((float) added[2 * AddedLights.NUMBERS + 6], spot.blue());
+			assertEquals(4, lamp.x(), 1e-4);
+			assertEquals((float) added[6], lamp.blue());
+			assertTrue(AddedLights.isAdded(lamp.blue()));
+			assertFalse(AddedLights.isAdded(sent.get(0).blue()), "the other light from outside is of a block's kind");
+
+			// light sources off: none was chosen
+			rig.renderer.setLightSources(false);
+			rig.draw();
+			assertFalse(rig.renderer.addedLightInUse(0));
+			assertFalse(rig.renderer.addedLightInUse(2));
+			rig.renderer.setLightSources(true);
+			rig.draw();
+			assertTrue(rig.renderer.addedLightInUse(0));
+
+			// a new list: nothing is said of it until it has been chosen among
+			rig.renderer.setAddedLights(new double[0]);
+			assertFalse(rig.renderer.addedLightInUse(0));
+			rig.draw();
+			assertEquals(1, rig.renderer.lightsInUse());
+		}
+	}
+
+	/** The added lights crowd out and are crowded out by the others alike: the nearest are kept, whichever kind. */
+	@Test
+	void addedLightsAreHeldToTheLimitWithTheRest() {
+		try (Rig rig = new Rig()) {
+			double[] added = new double[50 * AddedLights.NUMBERS];
+			for (int i = 0; i < 50; i++)
+				AddedLights.point(added, i * AddedLights.NUMBERS, CAMERA_X + 1 + i * 0.5, CAMERA_Y, CAMERA_Z, 6, 0.5, 0.5, 0.5, true, false);
+			double[] distances = new double[50];
+			for (int i = 0; i < 50; i++)
+				distances[i] = 1.25 + i * 0.5;
+			rig.renderer.setAddedLights(added);
+			rig.renderer.setExtraLights(row(distances, 6));
+			rig.draw();
+			assertEquals(LIMIT, rig.renderer.lightsInUse());
+			int chosen = 0;
+			for (int i = 0; i < 50; i++)
+				if (rig.renderer.addedLightInUse(i))
+					chosen++;
+			assertEquals(32, chosen, "the 63 nearest of the two interleaved rows: 32 added and 31 others");
+			assertTrue(rig.renderer.addedLightInUse(31));
+			assertFalse(rig.renderer.addedLightInUse(32));
 		}
 	}
 }
