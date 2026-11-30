@@ -6,7 +6,7 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 
 ## What is left, sorted
 
-Brought up to date at the end of 2026-11-30, after the last ray tracing items were built: 34 items are open and
+Brought up to date at the end of 2026-11-30, after the last ray tracing items were built: 35 items are open and
 90 are ticked. The sorting is a judgement, made by the assistant and not yet gone over by the owner; the items
 themselves are in their sections below.
 
@@ -24,6 +24,8 @@ reflections", which is the heavy scene to measure in: many lamps, much glass and
 **The optimisation pass, which the owner has put at the end (1):** RT28 (the lamps' rays: 5.3 ms of the frame's 7.7 at the worst case, now nearly all in walking a grid of blocks
 for every pixel and lamp; the rays themselves are 0.45 ms). Done on 2026-11-30: E11, RT23, R-V.2, RT26, RT25, RT22, E12, E14, FR1, FR5, RT24, RT27, E13.
 
+**For the owner to see (1):** O12 (the new portal crossing, built 2026-11-30, to be judged in motion and tuned).
+
 **Later by the owner's decision (4):** O4 (styling the Nether), O6 (styling the End), O7 (the new settings screen,
 with a target frame rate and options grouped into sets), and FR4 (far detail on the settings screen), which belongs
 with O7.
@@ -37,7 +39,7 @@ with O7.
 - Far terrain refinements: FR2, FR3, FG1, FG2, FG3, FT1, FT2, FT3, FT5, FT6.
 - Research that closes when its subject is built or tried: R-1.2, R-9.1 and R-9.2, R-10.3.
 
-(1 + 1 + 4 + 15 + 13 = 34.)
+(1 + 1 + 1 + 4 + 15 + 13 = 35.)
 
 ## Blockers and faults
 
@@ -93,6 +95,7 @@ with O7.
 - [x] **O5. End portal.** Passed by the owner on 2026-11-30 ("looks good") after the ringed worlds were made rare, scattered and drifting. `lib/endvoid.glsl`, `integration/VoidParticles.java`. Not to be changed without being asked.
 - [ ] **O6. Styling the End.** Asked for by the owner on 2026-11-30 as a task of its own: the End as a place (its sky, its light, its ground and islands, the void below), as the Nether is to be styled (O4). Not started. The End portal (O5) is done and is not part of this.
 - [ ] **O7. A new settings screen.** The owner, 2026-11-30: the screen "is getting busy"; once all the features are dialled in it is to be redone, and that work comes last. `integration/AetherisVideoScreen.java` as it stands gains a control with each feature and has no grouping to speak of. Not to be started until the features are settled. Wanted in it (the owner, 2026-11-30, for when the implementations are finished): **a target frame rate** the player sets, with the engine choosing what to give up or generate to hold it (the frame generation interface has a target frame rate of its own, `DLSSG.TargetFrameRate`, and the render scale and the number of generated frames are the other things that could follow it); and **options grouped into sets** that switch on and off together. **A quality slider** (the owner, 2026-11-30, after seeing what each traced feature costs at native 3840x2160): one slider that switches features on and off and turns them up and down as it is moved. What each position sets is not to be decided now: "when we have finished everything and gone through the optimisation pass we can measure everything and decide what the slider does". So the optimisation pass ends with a measurement of every feature's cost at each of its settings, and the slider's positions are chosen from that table with the owner. The first such measurements (native 3840x2160 over a lake, 2026-11-30, GPU ms in the world pass): the sun's rays and the tracer's base about 2.3, bounced sunlight 1.4, far terrain in the ray scene 1.0, lamps' shadows 0.4, traced reflections 0.3, light bent through glass nothing.
+- [ ] **O12. The portal crossing: to be seen and tuned by the owner.** The owner, 2026-11-30: "I want a new nether portal transition. I want to remove the wobble and lean into the lighting and craziness of our new portal design"; "flashing lights, swirling vortexes and colourful lightning, no more purple wobble". Built and merged that day (`docs/phases/16-the-portal-crossing.md`, setting Portal Crossing, `portalCrossing`, on by default; off, the game's wobble and purple overlay): standing in a Nether portal the view is no longer distorted and no purple sheet is drawn; the portal's own tear closes in from the screen's edges, turning, with whirlpools, forked lightning in several colours and flashes, until the screen is all tear; on arriving it burns open from the middle. The game's Hide Lightning Flashes and Distortion Effects options are obeyed, and the whole screen never flashes more than three times a second. Seen in the test game held still at nine moments (`prop aetheris.crossing 0.5`), 0.3 ms of GPU; not yet seen in motion, through a real portal, or by the owner. Every number that shapes it is named at the top of `shaders/crossing/crossing.frag` and `crossing/CrossingTimeline.java`.
 
 ## Not yet seen by the owner
 
