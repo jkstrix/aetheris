@@ -1051,6 +1051,9 @@ class TraceShaderTest {
 		String java = spaced(readJava("gfx/vk/TracedSun.java"));
 		assertTrue(java.contains("new LampKeeping.Frame(slot, frame, LampKeeping.on(),"));
 		assertTrue(java.contains("set.writeBuffer(11, keeping.frames());"));
+		// (what the rays count of each lamp's reach is copied out to what the CPU reads after the frame's rays, RT28)
+		assertTrue(java.contains("vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1); // (what the rays counted of each lamp's reach, for the CPU: LampKeeping) "
+			+ "keeping.afterRays(commandBuffer, stack, slot);"));
 	}
 
 	@Test

@@ -96,11 +96,14 @@ final class LampKeeping {
 	/**
 	 * The words of the buffer of what lies near each lamp (open item RT28, docs/phases/15-culling-the-lights.md): the shapes'
 	 * hash near each light this frame, and near each picture's lamp when it was begun; the terrain's hash near each picture's
-	 * lamp as it is now, and when the picture was begun; and for each light whether its picture is to be believed this frame,
-	 * as the comparison found (1) or not (0).
+	 * lamp as it is now, and when the picture was begun; for each light whether its picture is to be believed this frame,
+	 * as the comparison found (1) or not (0); and for each light how many groups of the frame's pixels have a surface within
+	 * its reach, counted by the rays (in the card's own memory: some two million additions a frame at native 3840 by 2160,
+	 * which over the bus into memory the CPU reads would be a cost of their own) and copied to what the CPU is told once
+	 * the rays are done (afterRays).
 	 */
 	static final int SHAPES_NOW = 0, SHAPES_MADE = LAMPS, TERRAIN_NOW = LAMPS + SLOTS, TERRAIN_MADE = LAMPS + 2 * SLOTS, TRUST = LAMPS + 3 * SLOTS,
-		HASH_WORDS = 2 * LAMPS + 3 * SLOTS;
+		SEEN = 2 * LAMPS + 3 * SLOTS, HASH_WORDS = 3 * LAMPS + 3 * SLOTS;
 	/**
 	 * What the GPU tells the CPU of each frame, a region a frame in flight: for each picture, why it is out of date (1 the
 	 * shapes near its lamp, 2 the terrain); for each light, why its picture was not believed though the CPU said it could be
@@ -209,7 +212,7 @@ final class LampKeeping {
 		const float TIE = %TIE%;
 		// (the words of what lies near each lamp: LampKeeping's SHAPES_NOW and the rest)
 		const int SHAPES_MADE = %SHAPES_MADE%, TERRAIN_NOW = %TERRAIN_NOW%, TERRAIN_MADE = %TERRAIN_MADE%, TRUST = %TRUST%;
-		const int TOLD_SEEN = %TOLD_SEEN%;
+		const int SEEN = %SEEN%;
 		const uint FLAG_WALK_ALL = %FLAG_WALK_ALL%u, FLAG_FROM_SPHERE = %FLAG_FROM_SPHERE%u;
 
 		layout(buffer_reference, std430, buffer_reference_align = 4) buffer KeptWords {
@@ -230,7 +233,7 @@ final class LampKeeping {
 			uvec4 grids;    // xy: the shapes' grid, zw: what lies near each lamp (LampKeeping's SHAPES_NOW and the rest)
 			ivec4 window;   // xyz: the section the window is round; w: 1 while the lamps' rays are kept
 			ivec4 offset;   // xyz: the camera's block less the window's first block; w: how many lights
-			uvec4 feedback; // xy: where this frame tells the CPU what it found (LampKeeping's TOLD_), 0 for nowhere; z: FLAG_ bits (the switches to
+			uvec4 feedback; // xy: where the rays count what they found (LampKeeping's SEEN words), 0 for nowhere; z: FLAG_ bits (the switches to
 			                // compare); w: the faint lamps' share (a float: a lamp giving a pixel less of its lamps' light is not asked where its
 			                // way is not proven clear: the setting tracedFaintLamps), 0 for none
 			KeptLamp lamp[KEPT_LAMPS];
@@ -765,7 +768,7 @@ final class LampKeeping {
 			.replace("%EDGE%", Float.toString(EDGE)).replace("%PACKING%", Float.toString(PACKING)).replace("%TIE%", Float.toString(TIE))
 			.replace("%JOB_TERRAIN%", Integer.toString(JOB_TERRAIN)).replace("%SHAPES_MADE%", Integer.toString(SHAPES_MADE))
 			.replace("%TERRAIN_NOW%", Integer.toString(TERRAIN_NOW)).replace("%TERRAIN_MADE%", Integer.toString(TERRAIN_MADE)).replace("%TRUST%", Integer.toString(TRUST))
-			.replace("%TOLD_SEEN%", Integer.toString(TOLD_SEEN)).replace("%TOLD_DISTRUST%", Integer.toString(TOLD_DISTRUST))
+			.replace("%SEEN%", Integer.toString(SEEN)).replace("%TOLD_DISTRUST%", Integer.toString(TOLD_DISTRUST))
 			.replace("%STALE_SHAPES%", Integer.toString(STALE_SHAPES)).replace("%STALE_TERRAIN%", Integer.toString(STALE_TERRAIN))
 			.replace("%FLAG_WALK_ALL%", Integer.toString(FLAG_WALK_ALL)).replace("%FLAG_FROM_SPHERE%", Integer.toString(FLAG_FROM_SPHERE));
 	}
@@ -1497,8 +1500,9 @@ final class LampKeeping {
 		long gridBytes = (long) PLACES * SECTION_WORDS * 4;
 		terrain = buffers.make("traced light: the terrain's grid for lamps", gridBytes, USAGE | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
 		shapes = buffers.make("traced light: the shapes' grid for lamps", gridBytes, USAGE | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
-		hashes = buffers.make("traced light: what lies near each lamp", (long) HASH_WORDS * 4, USAGE | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
-		readback = buffers.make("traced light: what the lamps' rays found", (long) TOLD_WORDS * 4 * FRAMES, USAGE, true);
+		hashes = buffers.make("traced light: what lies near each lamp", (long) HASH_WORDS * 4, USAGE | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+			false);
+		readback = buffers.make("traced light: what the lamps' rays found", (long) TOLD_WORDS * 4 * FRAMES, USAGE | VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
 		readbackAt = readback.mappedAddress();
 		readbackAddress = readback.deviceAddress();
 		MemoryUtil.memSet(readbackAt, 0, (long) TOLD_WORDS * 4 * FRAMES);
@@ -1535,6 +1539,24 @@ final class LampKeeping {
 
 	/** The faint lamps' share the setting gives (tracedFaintLamps, by way of TracedSun.setFaintLamps): 0 for every lamp asked. */
 	float faintSetting;
+	/** Whether this frame's rays count the groups of pixels each light reaches (record said where), to be copied out after them. */
+	private boolean countedSeen;
+
+	/**
+	 * Recorded after the frame's rays: what they counted of each light (the groups of pixels its reach holds a surface of)
+	 * copied from the card's own memory to this frame's region of what the CPU is told, read once the frame's fence has been
+	 * waited for (takeTold). Nothing where this frame's rays counted nothing.
+	 */
+	void afterRays(VkCommandBuffer commandBuffer, MemoryStack stack, int frameSlot) {
+		if (!countedSeen)
+			return;
+		vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+			VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT).dstAccessMask(VK_ACCESS_TRANSFER_READ_BIT), null, null);
+		vkCmdCopyBuffer(commandBuffer, hashes.handle(), readback.handle(), org.lwjgl.vulkan.VkBufferCopy.calloc(1, stack).srcOffset((long) SEEN * 4)
+			.dstOffset(((long) frameSlot * TOLD_WORDS + TOLD_SEEN) * 4).size((long) LAMPS * 4));
+		vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
+			VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_HOST_READ_BIT), null, null);
+	}
 
 	/** Everything the frame's lamps need before its rays (see the class's notes), recorded after the top-level structure. */
 	record Frame(int slot, int number, boolean on, int cameraBlockX, int cameraBlockY, int cameraBlockZ, double cameraX, double cameraY, double cameraZ,
@@ -1602,11 +1624,12 @@ final class LampKeeping {
 		slots.remakeOnSectionChange = Boolean.getBoolean(REMAKE_ON_SECTION_CHANGE);
 		// (where the rays tell what they found, which the groups of pixels' lists of lamps count into whether the lamps are
 		// kept or not; and whether every pixel is to walk every lamp, the switch to compare)
-		MemoryUtil.memPutLong(region + 64, readbackAddress + (long) frame.slot() * TOLD_WORDS * 4);
+		MemoryUtil.memPutLong(region + 64, 0);
 		MemoryUtil.memPutInt(region + 72, (walkEveryLamp() ? FLAG_WALK_ALL : 0) | (Boolean.getBoolean(QUERY_FROM_SPHERE) ? FLAG_FROM_SPHERE : 0));
 		MemoryUtil.memPutFloat(region + 76, faintShare(faintSetting));
 		toldLights[frame.slot()] = 0;
 		toldReady[frame.slot()] = 0;
+		countedSeen = false;
 		if (!frame.on() || frame.lights() <= 0) {
 			// (Nothing is kept this frame. What changes meanwhile is still told, sectionChanged: the sections waiting to be
 			// made again and the terrain near the lamps to be looked at again are known when the keeping is back.)
@@ -1795,6 +1818,10 @@ final class LampKeeping {
 			.srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
 		vkCmdFillBuffer(commandBuffer, shapes.handle(), 0, VK_WHOLE_SIZE, 0);
 		vkCmdFillBuffer(commandBuffer, hashes.handle(), 0, (long) LAMPS * 4, 0);
+		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) SEEN * 4, (long) LAMPS * 4, 0);
+		// (where the rays count the groups of pixels each light's reach holds a surface of, copied out after them: afterRays)
+		MemoryUtil.memPutLong(region + 64, hashes.deviceAddress() + (long) SEEN * 4);
+		countedSeen = true;
 		for (int s : rehashing)
 			vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) (TERRAIN_NOW + s) * 4, 4, 0);
 		vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle());

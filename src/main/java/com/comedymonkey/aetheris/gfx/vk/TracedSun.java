@@ -1635,6 +1635,8 @@ public final class TracedSun implements SunTracer {
 				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.layout(), 0, stack.longs(set.handle()), null);
 				vkCmdPushConstants(commandBuffer, frameRays.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
 				vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
+				// (what the rays counted of each lamp's reach, for the CPU: LampKeeping)
+				keeping.afterRays(commandBuffer, stack, slot);
 				if (stamping)
 					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 5);
 				// The sun's maps, when they were asked for: a ray from each texel of each, from the map's sunward side away
@@ -3564,7 +3566,7 @@ public final class TracedSun implements SunTracer {
 		// make a group matters only to how short the lists are, never to the answers: shaders/trace/depth.comp says why a
 		// pixel's place on the screen must not be relied on here.) A lamp whose reach holds no surface on the screen at all,
 		// out of view or wholly behind something, is on no group's list and walked by no pixel; and how many groups list each
-		// lamp is told back to the CPU (LampKeeping's TOLD_SEEN), which makes pictures only for lamps that light something to
+		// lamp is counted for the CPU (LampKeeping's SEEN), which makes pictures only for lamps that light something to
 		// be seen, those that light most of the screen first.
 		shared int groupLow[3], groupHigh[3];
 		shared uint groupLamps[2];
@@ -3634,9 +3636,9 @@ public final class TracedSun implements SunTracer {
 			memoryBarrierShared();
 			barrier();
 			uvec2 list = uvec2(groupLamps[0], groupLamps[1]);
-			uvec2 told = kept[at].feedback.xy;
-			if (int(index) < frame.bases.z && (told.x | told.y) != 0u && ((index < 32u ? list.x >> index : list.y >> (index - 32u)) & 1u) != 0u)
-				atomicAdd(KeptWords(told).word[uint(TOLD_SEEN) + index], 1u);
+			uvec2 seen = kept[at].feedback.xy;
+			if (int(index) < frame.bases.z && (seen.x | seen.y) != 0u && ((index < 32u ? list.x >> index : list.y >> (index - 32u)) & 1u) != 0u)
+				atomicAdd(KeptWords(seen).word[index], 1u);
 			return list;
 		}
 
