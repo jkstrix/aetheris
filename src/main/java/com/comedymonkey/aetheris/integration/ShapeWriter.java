@@ -2,11 +2,18 @@ package com.comedymonkey.aetheris.integration;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+
 import com.comedymonkey.aetheris.terrain.ShapeLooks;
+import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 /**
@@ -33,6 +40,14 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
  * drawn with are moved out along the way they face, a {@link #LAYER_STEP} more for each, and the last drawn is met
  * first, as it is the one seen in the game.</li>
  * </ul>
+ * A writer may keep what the capture before wrote down ({@link #ShapeWriter(int, boolean)}), so that what has not changed
+ * since can be copied from there rather than drawn again (ReusedShapes).
+ * <p>
+ * What it costs (docs/phases/15-cost-of-entities-in-the-ray-scene.md): the game's models give a corner in one call, which
+ * a lane takes in one call too (the game's own default would make six of it, one for each part of the corner); a corner's
+ * normal, which nothing here reads, is not turned by the pose; and a quad's corners and look go into memory in one go
+ * each. The bytes written are the same as they were (ShapeWriterBytesTest).
+ * <p>
  * Render thread only.
  */
 final class ShapeWriter {
@@ -79,6 +94,20 @@ final class ShapeWriter {
 		public VertexConsumer setNormal(float x, float y, float z) {
 			return this;
 		}
+
+		// (nothing is kept, so a corner given whole, or turned by a pose, need not be looked at)
+		@Override
+		public void addVertex(float x, float y, float z, int argb, float u, float v, int overlay, int packedLight, float normalX, float normalY, float normalZ) {}
+
+		@Override
+		public VertexConsumer addVertex(Matrix4f pose, float x, float y, float z) {
+			return this;
+		}
+
+		@Override
+		public VertexConsumer setNormal(PoseStack.Pose pose, float x, float y, float z) {
+			return this;
+		}
 	};
 
 	/** Where lanes find the mean colours of their textures (TextureLooks in the game). */
@@ -90,37 +119,88 @@ final class ShapeWriter {
 		TextureMeans means(Object texture);
 	}
 
-	private final ByteBuffer corners, looks;
 	private final int mostQuads;
+	private final boolean keepsLast;
+	/** This capture's corners and looks, and (when the last is kept) the last capture's: swapped as a capture begins. */
+	private ByteBuffer corners, looks, lastCorners, lastLooks;
+	/** The same memory as floats and as words, for writing a quad's corners and its look in one go each. */
+	private FloatBuffer cornerFloats, lastCornerFloats;
+	private IntBuffer lookWords, lastLookWords;
+	private int lastQuads;
 	private final Map<Object, Lane> lanes = new IdentityHashMap<>();
 	/** The lanes written to while the present thing has been drawn: to be finished with it. */
 	private final ArrayList<Lane> busy = new ArrayList<>();
-	private final float[] mean = new float[4];
+	/** The textures found not yet known in this capture, by the keys their lanes were given. */
+	private final ArrayList<Object> unknownTextures = new ArrayList<>();
+	private final float[] mean = new float[4], quadCorners = new float[12];
 	private Textures textures = texture -> TextureMeans.NONE;
-	private int quads, capture, thing, layers;
-	private boolean full, unknown;
+	private int quads, capture, thing, layers, unknownQuads;
+	private boolean full;
 
 	ShapeWriter(int mostQuads) {
-		this.mostQuads = mostQuads;
-		corners = ByteBuffer.allocateDirect(Math.max(mostQuads, 1) * QUAD_BYTES).order(ByteOrder.nativeOrder());
-		looks = ByteBuffer.allocateDirect(Math.max(mostQuads, 1) * ShapeLooks.BYTES).order(ByteOrder.nativeOrder());
+		this(mostQuads, false);
 	}
 
-	/** A capture begins: everything written down before is forgotten, and textures are looked up in {@code textures}. */
+	/**
+	 * @param keepLast whether what a capture wrote down is kept through the next, to be copied from ({@link #copyLast}) and
+	 *                 compared with ({@link #sameAsLast}): twice the memory
+	 */
+	ShapeWriter(int mostQuads, boolean keepLast) {
+		this.mostQuads = mostQuads;
+		keepsLast = keepLast;
+		corners = cornersFor(mostQuads);
+		looks = looksFor(mostQuads);
+		cornerFloats = corners.asFloatBuffer();
+		lookWords = looks.asIntBuffer();
+		if (keepLast) {
+			lastCorners = cornersFor(mostQuads);
+			lastLooks = looksFor(mostQuads);
+			lastCornerFloats = lastCorners.asFloatBuffer();
+			lastLookWords = lastLooks.asIntBuffer();
+		}
+	}
+
+	private static ByteBuffer cornersFor(int mostQuads) {
+		return ByteBuffer.allocateDirect(Math.max(mostQuads, 1) * QUAD_BYTES).order(ByteOrder.nativeOrder());
+	}
+
+	private static ByteBuffer looksFor(int mostQuads) {
+		return ByteBuffer.allocateDirect(Math.max(mostQuads, 1) * ShapeLooks.BYTES).order(ByteOrder.nativeOrder());
+	}
+
+	/**
+	 * A capture begins: everything written down before is forgotten (or, by a writer that keeps the last, kept as the
+	 * last), and textures are looked up in {@code textures}.
+	 */
 	void begin(Textures textures) {
+		if (keepsLast) {
+			ByteBuffer swapCorners = corners, swapLooks = looks;
+			corners = lastCorners;
+			looks = lastLooks;
+			lastCorners = swapCorners;
+			lastLooks = swapLooks;
+			FloatBuffer swapFloats = cornerFloats;
+			cornerFloats = lastCornerFloats;
+			lastCornerFloats = swapFloats;
+			IntBuffer swapWords = lookWords;
+			lookWords = lastLookWords;
+			lastLookWords = swapWords;
+			lastQuads = quads;
+		}
 		busy.clear();
+		unknownTextures.clear();
 		this.textures = textures;
 		quads = 0;
 		full = false;
-		unknown = false;
+		unknownQuads = 0;
 		capture++;
 		thing();
 	}
 
 	/** The thing drawn so far is finished (its last quads are written down), and another begins. */
 	void thing() {
-		for (Lane lane : busy)
-			lane.finish();
+		for (int i = 0; i < busy.size(); i++)
+			busy.get(i).finish();
 		busy.clear();
 		thing++;
 		layers = 0;
@@ -160,9 +240,33 @@ final class ShapeWriter {
 		return full;
 	}
 
-	/** Whether some texture was not yet known, so that its quads are kept whole and grey: the capture is to be taken again. */
+	/**
+	 * Whether some texture was not yet known, so that its quads are kept whole and grey: the capture is to be taken again
+	 * once it is ({@link #texturesNowKnown}).
+	 */
 	boolean unknown() {
-		return unknown;
+		return unknownQuads > 0;
+	}
+
+	/** How many quads have come with a texture not yet known since the capture began (written down or not). */
+	int unknownQuads() {
+		return unknownQuads;
+	}
+
+	/** The textures found not yet known since the capture began, by the keys their lanes were given ({@link #lane}). */
+	List<Object> unknownTextures() {
+		return unknownTextures;
+	}
+
+	/**
+	 * Whether a texture the capture did not know is known now, so that taken again it would come out otherwise: each is
+	 * asked of {@code textures} as a lane asks for it (and may be read in the asking, as it would be by a lane).
+	 */
+	boolean texturesNowKnown(Textures textures) {
+		for (int i = 0; i < unknownTextures.size(); i++)
+			if (textures.means(unknownTextures.get(i)) != null)
+				return true;
+		return false;
 	}
 
 	/** The corners: {@link #quads} times four of them from the start, three floats each in the machine's own order. */
@@ -175,15 +279,54 @@ final class ShapeWriter {
 		return looks;
 	}
 
+	/** How many quads the last capture wrote down (by a writer that keeps the last). */
+	int lastQuads() {
+		return lastQuads;
+	}
+
+	/**
+	 * Writes down {@code count} quads and their looks as the last capture wrote them from its {@code from}th, after those
+	 * written so far (by a writer that keeps the last). Past the most quads the rest are let go of, as drawn quads are.
+	 *
+	 * @return whether every one of them was written down
+	 */
+	boolean copyLast(int from, int count) {
+		int room = Math.max(0, Math.min(count, mostQuads - quads));
+		if (room > 0) {
+			corners.put(quads * QUAD_BYTES, lastCorners, from * QUAD_BYTES, room * QUAD_BYTES);
+			looks.put(quads * ShapeLooks.BYTES, lastLooks, from * ShapeLooks.BYTES, room * ShapeLooks.BYTES);
+			quads += room;
+		}
+		if (room < count)
+			full = true;
+		return room == count;
+	}
+
+	/**
+	 * Whether {@code count} quads written down in this capture from its {@code from}th are, corners and looks, what the
+	 * last capture wrote from its {@code lastFrom}th (by a writer that keeps the last).
+	 */
+	boolean sameAsLast(int from, int lastFrom, int count) {
+		return corners.slice(from * QUAD_BYTES, count * QUAD_BYTES).mismatch(lastCorners.slice(lastFrom * QUAD_BYTES, count * QUAD_BYTES)) == -1
+			&& looks.slice(from * ShapeLooks.BYTES, count * ShapeLooks.BYTES).mismatch(lastLooks.slice(lastFrom * ShapeLooks.BYTES, count * ShapeLooks.BYTES)) == -1;
+	}
+
+	/** Whether this capture wrote down exactly what the last one did (by a writer that keeps the last). */
+	boolean sameAsLast() {
+		return quads == lastQuads && sameAsLast(0, 0, quads);
+	}
+
 	/** Writes down a lane's whole quad, or leaves it out. */
 	private void write(Lane lane) {
 		if (lane.capture != capture) {
 			lane.capture = capture;
 			lane.means = lane.texture == null ? TextureMeans.NONE : textures.means(lane.texture);
+			if (lane.means == null)
+				unknownTextures.add(lane.texture);
 		}
 		TextureMeans means = lane.means;
 		if (means == null) {
-			unknown = true;
+			unknownQuads++;
 			means = TextureMeans.NONE;
 		}
 		float[] uv = lane.uv;
@@ -212,13 +355,19 @@ final class ShapeWriter {
 			nz /= length;
 			out = lane.layer * LAYER_STEP;
 		}
-		for (int corner = 0; corner < 4; corner++)
-			corners.putFloat((quads * 4 + corner) * 12, at[corner * 3] + nx * out).putFloat((quads * 4 + corner) * 12 + 4, at[corner * 3 + 1] + ny * out)
-				.putFloat((quads * 4 + corner) * 12 + 8, at[corner * 3 + 2] + nz * out);
+		float[] put = quadCorners;
+		for (int corner = 0; corner < 12; corner += 3) {
+			put[corner] = at[corner] + nx * out;
+			put[corner + 1] = at[corner + 1] + ny * out;
+			put[corner + 2] = at[corner + 2] + nz * out;
+		}
+		cornerFloats.put(quads * 12, put, 0, 12);
 		// the light it is drawn in: the most of its corners', block and sky (the game's 0 to 240, in sixteens)
 		int[] light = lane.light;
 		int block = Math.max(Math.max(light[0], light[2]), Math.max(light[4], light[6])), sky = Math.max(Math.max(light[1], light[3]), Math.max(light[5], light[7]));
-		ShapeLooks.put(looks, quads, ShapeLooks.colour(mean[0] * red, mean[1] * green, mean[2] * blue, block >> 4, sky >> 4), ShapeLooks.facing(nx, ny, nz));
+		// (two words a quad, in the order ShapeLooks.put writes them)
+		lookWords.put(quads * 2, ShapeLooks.colour(mean[0] * red, mean[1] * green, mean[2] * blue, block >> 4, sky >> 4));
+		lookWords.put(quads * 2 + 1, ShapeLooks.facing(nx, ny, nz));
 		quads++;
 	}
 
@@ -228,6 +377,8 @@ final class ShapeWriter {
 		/** The quad being gathered: its corners' places, texture places, colours (red, green, blue, alpha, 0 to 255) and light (block, sky, 0 to 240). */
 		final float[] at = new float[12], uv = new float[8];
 		final int[] colour = new int[16], light = new int[8];
+		/** Where a corner given through a pose ends up, worked out as the game's own default works it out. */
+		final Vector3f turned = new Vector3f();
 		int vertices;
 		/** Which thing it was last written to in, and which layer of that thing's drawing it is. */
 		int thing = -1, layer;
@@ -246,8 +397,8 @@ final class ShapeWriter {
 			vertices = 0;
 		}
 
-		@Override
-		public VertexConsumer addVertex(float x, float y, float z) {
+		/** A corner begins at this place, after the quad before it is written down if that was whole. @return which corner of its quad it is */
+		private int corner(float x, float y, float z) {
 			if (thing != ShapeWriter.this.thing) {
 				// (a quad left from another thing was finished with it)
 				thing = ShapeWriter.this.thing;
@@ -260,10 +411,36 @@ final class ShapeWriter {
 			at[v * 3] = x;
 			at[v * 3 + 1] = y;
 			at[v * 3 + 2] = z;
+			return v;
+		}
+
+		@Override
+		public VertexConsumer addVertex(float x, float y, float z) {
+			int v = corner(x, y, z);
 			uv[v * 2] = uv[v * 2 + 1] = 0;
 			colour[v * 4] = colour[v * 4 + 1] = colour[v * 4 + 2] = colour[v * 4 + 3] = 255;
 			light[v * 2] = light[v * 2 + 1] = 0;
 			return this;
+		}
+
+		/** A whole corner in one call, as the game's models give theirs: what the six calls the game's default makes of it would do. */
+		@Override
+		public void addVertex(float x, float y, float z, int argb, float u, float v, int overlay, int packedLight, float normalX, float normalY, float normalZ) {
+			int c = corner(x, y, z);
+			colour[c * 4] = argb >> 16 & 255;
+			colour[c * 4 + 1] = argb >> 8 & 255;
+			colour[c * 4 + 2] = argb & 255;
+			colour[c * 4 + 3] = argb >>> 24;
+			uv[c * 2] = u;
+			uv[c * 2 + 1] = v;
+			light[c * 2] = packedLight & 65535;
+			light[c * 2 + 1] = packedLight >> 16 & 65535;
+		}
+
+		@Override
+		public VertexConsumer addVertex(Matrix4f pose, float x, float y, float z) {
+			pose.transformPosition(x, y, z, turned);
+			return addVertex(turned.x(), turned.y(), turned.z());
 		}
 
 		@Override
@@ -276,6 +453,11 @@ final class ShapeWriter {
 				colour[v + 3] = alpha & 255;
 			}
 			return this;
+		}
+
+		@Override
+		public VertexConsumer setColor(int argb) {
+			return setColor(argb >> 16 & 255, argb >> 8 & 255, argb & 255, argb >>> 24);
 		}
 
 		@Override
@@ -293,6 +475,11 @@ final class ShapeWriter {
 		}
 
 		@Override
+		public VertexConsumer setOverlay(int overlay) {
+			return this;
+		}
+
+		@Override
 		public VertexConsumer setUv2(int u, int v) {
 			if (vertices > 0) {
 				light[(vertices - 1) * 2] = u;
@@ -302,7 +489,18 @@ final class ShapeWriter {
 		}
 
 		@Override
+		public VertexConsumer setLight(int packedLight) {
+			return setUv2(packedLight & 65535, packedLight >> 16 & 65535);
+		}
+
+		@Override
 		public VertexConsumer setNormal(float x, float y, float z) {
+			return this;
+		}
+
+		/** (a normal is not kept, so it is not turned by the pose either) */
+		@Override
+		public VertexConsumer setNormal(PoseStack.Pose pose, float x, float y, float z) {
 			return this;
 		}
 	}
