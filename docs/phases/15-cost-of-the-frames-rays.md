@@ -270,8 +270,9 @@ everything on is not reached by the defaults on these estimates; it is a questio
 ## Tests
 
 `./gradlew test`: 756 before (`main` at 0c12fb5, 7 skipped: counted as the first full run on this branch, 769, less the 13
-tests it had added by then); 771 on this branch before `main` was merged in, 0 failures (7 skipped); **811 with `main`
-merged in at c336c18, 0 failures (9 skipped**: the measurements, which run only when asked). Added and changed:
+tests it had added by then); 771 on this branch before `main` was merged in, 0 failures (7 skipped); 811 with `main`
+merged in at c336c18, 0 failures (9 skipped); **831 with `main` merged in again at 2d612dc, 0 failures (13 skipped**: the
+measurements, which run only when asked). Added and changed:
 
 - `FrameRaysModelTest` (new, 4): the down ray, the sun ray stopping at glass and the first face of glass from the meeting,
   each played against what it replaced over 200,000 random rays with Vulkan's rules for a query; a lamp ray that gets
