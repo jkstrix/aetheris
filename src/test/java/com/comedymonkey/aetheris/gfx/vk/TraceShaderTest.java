@@ -927,15 +927,98 @@ class TraceShaderTest {
 		// thrown down: one query from the lamp (docs/phases/15-cost-of-the-frames-rays.md), within the own block the terrain
 		// alone and no quad with holes counting, beyond it everything
 		String rays = spaced(shader);
-		assertTrue(rays.contains("bool stopped = false; if (reach > 0.01) { if (down) { stopped = blockedThrownDown(from, along, reach, clear); "), "a ray thrown down");
+		// (where the lamp is kept, docs/phases/15-the-lamps-rays.md, its picture and the grids answer first; -1 where the ray
+		// is to be sent whole, as before)
+		assertTrue(rays.contains("bool stopped = false; if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn); "
+			+ "if (kept >= 0) { stopped = kept == 1; } else if (down) { stopped = blockedThrownDown(from, along, reach, clear); "), "a ray thrown down");
 		// any other: everything, all the way, in one query from the lamp, quads with holes counting from the own block's end;
 		// and back to 0 for every ray after
 		assertTrue(rays.contains("} else { holesCountFrom = clear; stopped = blocked(from, along, reach, true, false, MASK_ALL); } holesCountFrom = 0.0; }"),
 			"any other ray");
-		assertEquals(3, shader.split("holesCountFrom = ", -1).length - 1, "set at its start, for a lamp ray not thrown down, and back");
+		// set at its start, for a lamp ray not thrown down and back, and the same in making a lamp's picture (makeNear), whose
+		// rays are the lamps' loop's by its two rules
+		assertEquals(5, shader.split("holesCountFrom = ", -1).length - 1, "set at its start, for a lamp ray not thrown down, and back; and in makeNear");
+		assertTrue(rays.contains("holesCountFrom = clear; if (blocked(from, going, reach, true, false, MASK_ALL)) stops += 1.0 - downChance; holesCountFrom = 0.0;"));
+		assertTrue(rays.contains("if (blockedThrownDown(from, going, reach, clear)) stops += downChance;"));
+		// counted by the chance the lamps' loop gives a ray of counting as thrown down (its slope against 0.15 + 0.35 x a grain)
+		assertTrue(rays.contains("float downChance = clamp((-going.y - 0.15) / 0.35, 0.0, 1.0);"));
+		assertTrue(rays.contains("bool down = -along.y >= 0.15 + 0.35 * hash("), "the same rule as the lamps' loop");
+		// a query begins where it is told: 0 but for a kept lamp's ray asked from where it leaves the lamp's sphere
+		assertTrue(rays.contains("float queryFrom = 0.0;") && rays.contains("mask, from, queryFrom, towards, reach);"));
+		assertTrue(rays.contains("queryFrom = near; bool stopped = blocked(from, along, reach, true, false, MASK_ALL); queryFrom = 0.0;"));
+		assertEquals(3, shader.split("queryFrom = ", -1).length - 1, "declared 0, set for the stretch beyond a lamp's sphere, and back");
 		// the own block's extent, and the grain that says which rays count as thrown down, as the owner's lamps have them
 		assertTrue(shader.contains("float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));"));
 		assertTrue(shader.contains("bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);"));
+	}
+
+	/**
+	 * The lamps kept (docs/phases/15-the-lamps-rays.md): the keeping shader compiles for Vulkan and binds only what the
+	 * tracer's set has; what both shaders are told each frame (KeptFrame) is laid out as LampKeeping writes it, and as long;
+	 * the keeping shader's jobs and push constants as LampKeeping.putJob and record write them; the mode that makes a
+	 * lamp's picture is a bit of its own; and a picture's texel is read as it is written.
+	 */
+	@Test
+	void theLampsKeptAreReadAsLampKeepingWritesThem() throws ReflectiveOperationException {
+		ByteBuffer module = VulkanShaderCompiler.compileCompute("traced light: lamps kept", LampKeeping.KEEPING_SOURCE);
+		Spirv keeping;
+		try {
+			keeping = new Spirv(module);
+		} finally {
+			MemoryUtil.memFree(module);
+		}
+		assertTrue(TracedSun.BINDINGS.containsAll(keeping.bindings), "binds " + keeping.bindings);
+		assertTrue(keeping.bindings.contains(new DescriptorBinding(11, org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)));
+		Spirv rays = tracer(false, 1);
+		Map<String, Integer> frameLayout = new LinkedHashMap<>();
+		frameLayout.put("maps", 0);
+		frameLayout.put("grids", 16);
+		frameLayout.put("window", 32);
+		frameLayout.put("offset", 48);
+		frameLayout.put("lamp", 64);
+		frameLayout.put("lampAt", 64 + LampKeeping.LAMPS * 16);
+		frameLayout.put("state", 64 + LampKeeping.LAMPS * 32);
+		for (Spirv one : List.of(rays, keeping)) {
+			assertEquals(frameLayout, one.memberOffsets(one.struct("KeptFrame")));
+			assertEquals(LampKeeping.FRAME_BYTES, one.arrayStride(one.struct("KeptFrames"), 0), "a frame's region as long as LampKeeping steps over");
+			assertEquals(Map.of("slot", 0, "ready", 4, "unused0", 8, "unused1", 12), one.memberOffsets(one.struct("KeptLamp")));
+		}
+		assertEquals(LampKeeping.FRAME_BYTES, 64 + LampKeeping.LAMPS * 32 + LampKeeping.STATES * 4);
+		assertTrue(LampKeeping.STATES >= LampKeeping.PLACES);
+		assertEquals(constant("MOST_LIGHTS") + 1, LampKeeping.LAMPS, "a light of every frame's region told of");
+		assertEquals(Map.of("head", 0, "where", 16, "low", 32, "high", 48, "rows", 64), keeping.memberOffsets(keeping.struct("Job")));
+		assertEquals(LampKeeping.JOB_BYTES, keeping.arrayStride(keeping.struct("KeptJobs"), 0));
+		assertEquals(Map.of("jobs", 0, "first", 8, "frameAt", 12), keeping.memberOffsets(keeping.pushConstantBlock()));
+		// the jobs' rows taken to a vertex as the shader takes them, three floats a row and the place last
+		assertTrue(LampKeeping.KEEPING_SOURCE.contains("return vec3(dot(one.rows[0], kept), dot(one.rows[1], kept), dot(one.rows[2], kept));"));
+		// the shapes near a lamp hashed from their corners measured from the lamp, which does not move (not from the window's
+		// first block, which moves as the camera goes from section to section)
+		String keepingText = spaced(LampKeeping.KEEPING_SOURCE);
+		assertTrue(keepingText.contains("vec3 c = (k == 0 ? c0 : k == 1 ? c1 : k == 2 ? c2 : c3) - lamp; ivec3 q = ivec3(floor(c * 64.0 + 0.5));"));
+		assertTrue(keepingText.contains("atomicAdd(hashes.word[i], quadHash(c0, c1, c2, c3, lamp.xyz));"));
+		// the mode: a bit no other dispatch of the ray shader has
+		int near = LampKeeping.MODE_NEAR;
+		for (String other : List.of("MODE_LATE", "MODE_MAPS", "MODE_BENT"))
+			assertEquals(0, near & constant(other), other);
+		assertEquals(0, near & 3, "nor the mirrored and bounced rays' bits");
+		assertTrue(shader.contains("const int MODE_NEAR = " + near + ";"));
+		// a texel: of rays side by side, the share stopped in the low sixteen bits; of rays meeting NEAR_MEET out, in the high;
+		// all set for not to be believed (no share is more than NEAR_WHOLE, 65534)
+		String text = spaced(shader);
+		assertTrue(text.contains("const uint NEAR_UNKNOWN = 0xFFFFu; const float NEAR_WHOLE = 65534.0;"));
+		assertTrue(text.contains("uvec2 shares = uvec2(stopped * NEAR_WHOLE / float(NEAR_SAMPLES) + 0.5);"));
+		assertTrue(text.contains("uint word = glass ? 0xFFFFFFFFu : shares.x | shares.y << 16;"));
+		assertTrue(text.contains("float meet = clamp(NEAR_MEET / away, 0.0, 1.0); vec4 shares = mix(vec4(four & 0xFFFFu), vec4(four >> 16), meet);"));
+		assertTrue(text.contains("return mix(mix(shares.x, shares.y, part.x), mix(shares.z, shares.w, part.x), part.y) / NEAR_WHOLE;"));
+		// written and read at the same texel: face by face, row by row
+		assertTrue(text.contains("maps.word[uint(frame.bases.y) * uint(NEAR_TEXELS) + uint((face * NEAR_SIZE + texel.y) * NEAR_SIZE + texel.x)] = word;"));
+		assertTrue(text.contains("int face = int(frame.towardsSun.x + 0.5), axis = face / 2;"), "a face at a time, its number where LampKeeping puts it");
+		assertTrue(text.contains("uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);"));
+		// the lamps' loop asks first what is kept, and the switch reads every frame
+		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn);"));
+		String java = spaced(readJava("gfx/vk/TracedSun.java"));
+		assertTrue(java.contains("new LampKeeping.Frame(slot, frame, LampKeeping.on(),"));
+		assertTrue(java.contains("set.writeBuffer(11, keeping.frames());"));
 	}
 
 	@Test
@@ -1190,11 +1273,20 @@ class TraceShaderTest {
 			throw new AssertionError("the shader has no push constants");
 		}
 
-		/** The struct type of this name. */
+		/**
+		 * The struct type of this name: the one laid out in memory where there are two (a struct read whole out of a buffer
+		 * into a variable has a copy of its type with no offsets).
+		 */
 		int struct(String name) {
+			Integer any = null;
 			for (Map.Entry<Integer, String> entry : names.entrySet())
-				if (entry.getValue().equals(name) && structs.containsKey(entry.getKey()))
-					return entry.getKey();
+				if (entry.getValue().equals(name) && structs.containsKey(entry.getKey())) {
+					if (memberOffsets.containsKey(entry.getKey()))
+						return entry.getKey();
+					any = entry.getKey();
+				}
+			if (any != null)
+				return any;
 			throw new AssertionError("no block named " + name + " (names: " + names.values() + ")");
 		}
 

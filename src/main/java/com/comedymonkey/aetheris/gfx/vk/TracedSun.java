@@ -197,8 +197,8 @@ public final class TracedSun implements SunTracer {
 	/**
 	 * What the ray shader binds, and what the descriptor set is written with: the top-level structure, the rays' image,
 	 * the block atlas, the table of structures, the lights, the mirrored rays' image, the late rays' image, the buffer
-	 * the sun's maps are traced into, their views, the lamps' colours' image, and what far terrain's rays are told each
-	 * frame.
+	 * the sun's maps are traced into, their views, the lamps' colours' image, what far terrain's rays are told each
+	 * frame, and what they are told of the lamps kept (LampKeeping).
 	 */
 	static final List<DescriptorBinding> BINDINGS = List.of(
 		new DescriptorBinding(0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR),
@@ -211,7 +211,8 @@ public final class TracedSun implements SunTracer {
 		new DescriptorBinding(7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
 		new DescriptorBinding(8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
 		new DescriptorBinding(9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-		new DescriptorBinding(10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER));
+		new DescriptorBinding(10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+		new DescriptorBinding(11, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER));
 	/**
 	 * The lamps' colours' image (lampColourImage): two 32-bit whole numbers a pixel, as both APIs name the format. Eight
 	 * bytes a pixel, where the rays' images are sixteen.
@@ -362,6 +363,8 @@ public final class TracedSun implements SunTracer {
 		long meshAddress, tintAddress;
 		/** The first vertex of its quads with holes at meshAddress, and the kind of each of its geometries, two bits each. */
 		int holedFirst, kinds, quads;
+		/** How many quads are at meshAddress (solid and with holes) and at tintAddress (LampKeeping marks them in its grid). */
+		int meshQuads, tintedQuads;
 		/** A patch of far terrain's: its copy is in the far slab, its vertices far.render.FarRayMesh's. */
 		boolean far;
 		/** The book it is kept in (sections, or far terrain's), by which compact asks whether it is still the one shown. */
@@ -490,6 +493,8 @@ public final class TracedSun implements SunTracer {
 	private final VulkanDevice.ComputePipeline[] pipelines = new VulkanDevice.ComputePipeline[3];
 	private final VulkanDevice.DescriptorLayout layout;
 	private final VulkanDevice.DescriptorSet set;
+	/** The lamps' rays kept where they can be: their pictures, the grids, and what the ray shader is told of them. */
+	private final LampKeeping keeping;
 	private final VulkanDevice.Sampler sampler;
 	private final List<VulkanDevice.Buffer> buffers = new ArrayList<>();
 	private final List<GpuBuffer> handed = new ArrayList<>();
@@ -687,6 +692,8 @@ public final class TracedSun implements SunTracer {
 			set.writeBuffer(7, mapsMemory);
 			set.writeBuffer(8, mapViews);
 			set.writeBuffer(10, farFrames);
+			keeping = new LampKeeping(vulkan, this::buffer, layout);
+			set.writeBuffer(11, keeping.frames());
 		}
 		// The late rays' groups: memory OpenGL writes and the late rays' dispatch reads its size from (traceLate), put to
 		// nothing to begin with. If the card cannot share such memory, the late rays go over the whole image every time.
@@ -795,6 +802,8 @@ public final class TracedSun implements SunTracer {
 		final VulkanDevice.AccelerationStructure structure;
 		final long verticesAt, verticesAddress, buildScratchAddress, structureAddress;
 		int quads, quadsBuilt;
+		/** The frame region their corners were last built from, where they stay until they are built again. */
+		int builtSlot;
 		boolean changed;
 		double anchorX, anchorY, anchorZ;
 
@@ -808,7 +817,8 @@ public final class TracedSun implements SunTracer {
 			this.mask = mask;
 			this.twoSided = twoSided;
 			long bytes = (long) MOST_SHAPE_QUADS * 4 * SHAPE_VERTEX_BYTES;
-			vertices = buffer("traced light: " + label + " corners", bytes * FRAMES, USE_BUILD_INPUT, true);
+			// (read by the lamps' keeping too, by address: LampKeeping marks the shapes' quads in its grid)
+			vertices = buffer("traced light: " + label + " corners", bytes * FRAMES, USE_BUILD_INPUT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
 			verticesAt = vertices.mappedAddress();
 			verticesAddress = vertices.deviceAddress();
 			looks = buffer("traced light: " + label + " looks", (long) MOST_SHAPE_QUADS * ShapeLooks.BYTES * FRAMES,
@@ -886,6 +896,7 @@ public final class TracedSun implements SunTracer {
 			if (quads == 0)
 				return;
 			MemoryUtil.memCopy(scratch, verticesAt + (long) slot * MOST_SHAPE_QUADS * 4 * SHAPE_VERTEX_BYTES, (long) quads * 4 * SHAPE_VERTEX_BYTES);
+			builtSlot = slot;
 			VkAccelerationStructureBuildGeometryInfoKHR.Buffer build = buildInfo(stack, geometry(stack, slot, quads));
 			build.get(0).dstAccelerationStructure(structure.handle());
 			build.get(0).scratchData().deviceAddress(buildScratchAddress);
@@ -900,6 +911,15 @@ public final class TracedSun implements SunTracer {
 		/** Whether they have a structure to be placed this frame (asked once they have been built for it: see trace). */
 		boolean placeable() {
 			return quadsBuilt > 0;
+		}
+
+		/**
+		 * As the lamps' keeping reads them (LampKeeping.ShapeSet): where the corners they were last built from are, how many
+		 * quads, where they are anchored, and whether they stop lamps' light (not when given to be seen in mirrors alone).
+		 */
+		LampKeeping.ShapeSet forLamps() {
+			return new LampKeeping.ShapeSet(verticesAddress + (long) builtSlot * MOST_SHAPE_QUADS * 4 * SHAPE_VERTEX_BYTES, quadsBuilt, anchorX, anchorY, anchorZ,
+				maskBuilt != MASK_MIRRORED_ONLY);
 		}
 
 		/**
@@ -1142,6 +1162,7 @@ public final class TracedSun implements SunTracer {
 		sectionsVersion++;
 		// (stored again, its structure stops being shown at once: StructureBook.inPlace)
 		sectionsTouched.add(section);
+		keeping.sectionChanged(section);
 		if (quads == 0 || quads > indexedQuads) {
 			sections.release(section);
 			return;
@@ -1154,9 +1175,12 @@ public final class TracedSun implements SunTracer {
 
 	@Override
 	public void sectionReleased(long section) {
+		if (closed)
+			return;
 		sectionsVersion++;
 		sectionsTouched.add(section);
 		sections.release(section);
+		keeping.sectionChanged(section);
 	}
 
 	@Override
@@ -1586,6 +1610,14 @@ public final class TracedSun implements SunTracer {
 				// once they have read the starts the rest write their answers over; or all in one, as before)
 				boolean several = inSeveralParts();
 				VulkanDevice.ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE);
+				// The lamps' rays kept (LampKeeping; docs/phases/15-the-lamps-rays.md): the sections' bits made again, the
+				// shapes' grid, the lamps' pictures to make; all of it before the frame's rays that read it, and within the
+				// stretch the report gives as the frame's rays, so that it is counted with them.
+				List<LampKeeping.ShapeSet> shapeSets = List.of(entities.forLamps(), blockEntities.forLamps(), parts.forLamps());
+				if (keeping.record(commandBuffer, stack, new LampKeeping.Frame(slot, frame, LampKeeping.on(), cameraBlockX, cameraBlockY, cameraBlockZ, cameraX, cameraY,
+					cameraZ, lightPlaces, lit), set, sections, moving, shapeSets, frameRays, push))
+					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+						VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT), null, null);
 				if (several && mirrorLight != null && ((int) mirrorLight[10] & 3) != 0) {
 					VulkanDevice.ComputePipeline second = pipeline(PART_SECOND);
 					vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, second.handle());
@@ -2329,6 +2361,8 @@ public final class TracedSun implements SunTracer {
 						made.meshAddress = inArena ? source.meshAddress() : meshQuads > 0 ? copyAddress : 0;
 						made.tintAddress = source.tintedQuads() == 0 ? 0 : inArena ? copyAddress : copyAddress + (long) meshQuads * 4 * VERTEX_BYTES;
 						made.holedFirst = source.solidQuads() * 4;
+						made.meshQuads = meshQuads;
+						made.tintedQuads = source.tintedQuads();
 						made.kinds = made.far ? KIND_FAR : kinds(source.solidQuads(), source.holedQuads(), source.tintedQuads());
 						made.structureBytes = made.builtBytes = sizes.accelerationStructureSize();
 						if (made.far)
@@ -2354,6 +2388,9 @@ public final class TracedSun implements SunTracer {
 						// (in the top-level structure from this very frame: the build is in the same commands, before it)
 						book.built(next, made);
 						touched(made);
+						// (and in the lamps' grid, and the lamps near it to be pictured again: LampKeeping)
+						if (book == sections)
+							keeping.sectionChanged(made.key);
 						if (compactable) {
 							if (book == sections)
 								sectionsVersion++;
@@ -2457,6 +2494,7 @@ public final class TracedSun implements SunTracer {
 				"; far terrain: %,d patches (%,d triangles) held, %d placed last frame, %,d waiting; %d MB of their vertices, structures %d MB as built, %d MB now (%,d compacted)",
 				far.builtCount(), farQuads * 2, farPlaced, far.waitingCount(), farVertices.used >> 20, farBuilt >> 20, farNow >> 20, farCompacted);
 		}
+		said += "; " + keeping.stats();
 		java.util.Arrays.fill(spent, 0);
 		spentFrames = 0;
 		spentLate = 0;
@@ -2553,11 +2591,12 @@ public final class TracedSun implements SunTracer {
 	 * image, which is written in the same pixel (lampColourImage); and in alpha how much of the sun's light arrives, with
 	 * the colours glass gave it and the rest of the lamps' light.
 	 */
-	private static final String SHADER = String.join("", TracedSun.SHADER_BEGINNING, TracedSun.SHADER_REST);
+	private static final String SHADER = String.join("", TracedSun.SHADER_BEGINNING, LampKeeping.RAY_SOURCE, TracedSun.SHADER_REST);
 
 	/**
-	 * The ray shader's text, in two text blocks: in one it would be longer than a class file lets a constant be (64 kB).
-	 * Its beginning: the bindings, the numbers both sides spell out, and how a ray reads what it meets.
+	 * The ray shader's text, in two text blocks and LampKeeping's between them: in one it would be longer than a class file
+	 * lets a constant be (64 kB). Its beginning: the bindings, the numbers both sides spell out, and how a ray reads what it
+	 * meets. (LampKeeping.RAY_SOURCE, after it: how the lamps' rays are kept, docs/phases/15-the-lamps-rays.md.)
 	 */
 	private static final String SHADER_BEGINNING = """
 		#version 460
@@ -2803,6 +2842,9 @@ public final class TracedSun implements SunTracer {
 		// count there. They count only from this far along the ray: 0 for every other ray, the end of the lamp's own block
 		// for a lamp's ray that is not thrown down (one thrown down is asked by blockedThrownDown, which has the rule in it).
 		float holesCountFrom = 0.0;
+		// How far along the ray the query begins: 0 for every ray but a lamp's whose part within the lamp's sphere is answered
+		// by the lamp's kept picture (LampKeeping's keptAnswer), which is asked from where it leaves the sphere.
+		float queryFrom = 0.0;
 		// Whether a ray towards the sun that meets glass is to stop there at once, unanswered: set only while the first of
 		// a place's sun rays is asked straight with light to be bent, whose way is then traced again bent through the
 		// glass whatever the straight ray found (sunRay).
@@ -2810,8 +2852,8 @@ public final class TracedSun implements SunTracer {
 
 		bool blocked(vec3 from, vec3 towards, float reach, bool culling, bool sun, uint mask) {
 			rayQueryEXT query;
-			rayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | (culling ? gl_RayFlagsCullBackFacingTrianglesEXT : 0u), mask, from, 0.0, towards,
-				reach);
+			rayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | (culling ? gl_RayFlagsCullBackFacingTrianglesEXT : 0u), mask, from, queryFrom,
+				towards, reach);
 			while (rayQueryProceedEXT(query)) {
 				if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
 					uint marks;
@@ -3507,6 +3549,11 @@ public final class TracedSun implements SunTracer {
 		}
 
 		void main() {
+			// (a lamp's picture of its own fitting: LampKeeping, made before the frame's rays that read it)
+			if (PART != 2 && (frame.bases.w & MODE_NEAR) != 0) {
+				makeNear(ivec2(gl_GlobalInvocationID.xy));
+				return;
+			}
 			if (PART != 2 && (frame.bases.w & MODE_MAPS) != 0) {
 				sunMaps(ivec2(gl_GlobalInvocationID.xy));
 				return;
@@ -3620,12 +3667,18 @@ public final class TracedSun implements SunTracer {
 				// 15-cost-of-the-frames-rays.md). Any other ray asks everything all the way, in one query from the lamp, which
 				// passes quads with holes while they are within the lamp's own block: what the two queries it was asked in
 				// answered.)
+				// (And where the lamp is kept, LampKeeping, its ray within a sphere round it, where those rules hold, is answered
+				// by the lamp's picture made by rays by those same rules; beyond it the ray is proven clear where nothing lies in
+				// its way, else asked from the sphere on: keptAnswer, docs/phases/15-the-lamps-rays.md. -1: sent whole, as here.)
 				vec3 along = way / far;
 				float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));
 				bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
 				bool stopped = false;
 				if (reach > 0.01) {
-					if (down) {
+					int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn);
+					if (kept >= 0) {
+						stopped = kept == 1;
+					} else if (down) {
 						stopped = blockedThrownDown(from, along, reach, clear);
 					} else {
 						holesCountFrom = clear;
