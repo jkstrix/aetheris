@@ -88,6 +88,15 @@ public interface SunTracer extends AutoCloseable {
 	void setEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ);
 
 	/**
+	 * The shapes of the block entities (chests, signs, beds, banners: what the game draws with a block entity renderer
+	 * and not in the terrain's meshes), as {@link #setEntities} has the entities' and kept apart from them: they stop the
+	 * sun's, the moon's and the lamps' light as the terrain does, and are given again only when they change, where the
+	 * entities change most frames. Only read during the call; none for no block entities. A tracer that does not take
+	 * them lets them go, and block entities then cast no traced shadow.
+	 */
+	default void setBlockEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {}
+
+	/**
 	 * The block atlas, for rays that meet a quad with holes in it to read: red, green, blue and alpha bytes, row by row.
 	 * Only read during the call. Until it is given, every quad counts as solid all over.
 	 */

@@ -425,6 +425,9 @@ public final class AetherisClient {
 						renderer.sunTracer().setEntities(null, 0, 0, 0, 0);
 					EntityCapture.forget();
 				}
+				// Block entities (chests, signs, beds) are part of the world, as the terrain is: with rays they cast shadows
+				// whatever the entity shadows setting, and within the same reach as entities, for the same reason.
+				BlockEntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ);
 				// Lights other mods make through Veil, as they are this frame (their flicker and warm-up with them). The
 				// engine chooses among them with its own lights in the solid pass that follows.
 				withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.push(renderer, AetherisConfig.VEIL_LIGHTS.get(),
@@ -668,6 +671,7 @@ public final class AetherisClient {
 				renderer.setSunTracer(com.comedymonkey.aetheris.gfx.vk.TracedSun.create(controller.engine().device(),
 					mc.gameDirectory.toPath().resolve(MOD_ID).resolve("vulkan-pipeline-cache.bin")));
 				EntityCapture.forget();
+				BlockEntityCapture.forget();
 				LOGGER.info("Traced shadows are on");
 			} catch (RuntimeException | LinkageError e) {
 				tracedShadowsFailed = true;
