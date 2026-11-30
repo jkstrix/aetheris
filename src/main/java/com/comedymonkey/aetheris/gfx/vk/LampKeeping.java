@@ -132,10 +132,10 @@ final class LampKeeping {
 		//
 		// A lamp does not move, and nor does most of the world. A lamp's ray is split where it leaves a sphere of NEAR_REACH
 		// round the lamp's middle. Within it, a picture made by rays by the lamps' own rules says for each way out of the lamp
-		// what share of its little ball a ray that way is stopped from (for a ray thrown down, and for one not); a pixel draws
-		// its answer from that share, with a grain of its own each frame, as its ray's place on the ball was chosen afresh each
-		// frame. Beyond it, a ray that passes through no block in which anything a ray could meet lies cannot be stopped there,
-		// and is not sent; any other is sent from the sphere on, everything counting as it did there.
+		// what share of its little ball a ray to a pixel that way is stopped from; a pixel draws its answer from that share,
+		// with a grain of its own each frame, as its ray's place on the ball was chosen afresh each frame. Beyond it, a ray
+		// that passes through no block in which anything a ray could meet lies cannot be stopped there, and is not sent; any
+		// other is sent from the sphere on, everything counting as it did there.
 		const int NEAR_SIZE = %NEAR_SIZE%, NEAR_SAMPLES = %NEAR_SAMPLES%, NEAR_TEXELS = %NEAR_TEXELS%;
 		const float NEAR_REACH = %NEAR_REACH%, NEAR_MEET = %NEAR_MEET%;
 		// (a share is kept in sixteen bits, of NEAR_WHOLE; NEAR_UNKNOWN for a texel not to be believed)
@@ -1185,16 +1185,21 @@ final class LampKeeping {
 
 		// the shapes and the moving structures, into the shapes' grid made afresh, their quads hashed into the lamps near them
 		int shapesFrom = jobCount;
+		boolean[] full = {false};
 		for (ShapeSet set1 : shapeSets) {
 			if (!set1.stopsLamps() || set1.quads() <= 0)
 				continue;
 			float[] rows = {1, 0, 0, (float) (set1.anchorX() - originX), 0, 1, 0, (float) (set1.anchorY() - originY), 0, 0, 1, (float) (set1.anchorZ() - originZ)};
-			for (int first = 0; first < set1.quads() && jobCount < MOST_JOBS - 1; first += QUADS_A_JOB)
+			for (int first = 0; first < set1.quads(); first += QUADS_A_JOB) {
+				if (jobCount >= MOST_JOBS - 1) {
+					full[0] = true;
+					break;
+				}
 				putJob(jobsRegion + (long) jobCount++ * JOB_BYTES, JOB_CORNERS, first, Math.min(QUADS_A_JOB, set1.quads() - first), true, set1.corners(),
 					shapes.deviceAddress(), least, most, 0, rows);
+			}
 		}
 		int[] count = {jobCount};
-		boolean[] full = {false};
 		moving.forEachShown((key, one, where) -> {
 			if (where == null)
 				return;
@@ -1211,7 +1216,8 @@ final class LampKeeping {
 		});
 		jobCount = count[0];
 		if (full[0]) {
-			// (a moving structure not marked would be passed through: nothing is believed beyond the spheres this frame)
+			// (a shape or a moving structure not marked would be passed through: nothing is believed beyond the spheres this
+			// frame; and the hashes near the lamps are short of its quads, so no picture is believed either)
 			for (int i = 0; i < STATES; i++)
 				MemoryUtil.memPutInt(region + 2112 + i * 4L, 0);
 		}
@@ -1236,7 +1242,7 @@ final class LampKeeping {
 			long lamp = region + 64 + i * 16L, at = region + 64 + LAMPS * 16L + i * 16L;
 			int slot = i < lights ? slotOf[i] : NO_SLOT;
 			MemoryUtil.memPutInt(lamp, slot);
-			MemoryUtil.memPutInt(lamp + 4, slot != NO_SLOT && slots.ready(slot) ? 1 : 0);
+			MemoryUtil.memPutInt(lamp + 4, slot != NO_SLOT && slots.ready(slot) && !full[0] ? 1 : 0);
 			if (i < lights && frame.lightPlaces()[i * 4 + 3] > 0) {
 				MemoryUtil.memPutFloat(at, (float) (frame.cameraX() + frame.lightPlaces()[i * 4] - originX));
 				MemoryUtil.memPutFloat(at + 4, (float) (frame.cameraY() + frame.lightPlaces()[i * 4 + 1] - originY));

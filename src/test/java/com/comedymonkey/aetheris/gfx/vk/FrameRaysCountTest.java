@@ -23,6 +23,10 @@ import org.junit.jupiter.api.Test;
  * <p>
  * Each case states what it assumes; the table is printed (run with --info to see it) and its numbers are asserted, so
  * that the note's table is this one.
+ * <p>
+ * "Kept" is with the lamps' rays kept (gfx.vk.LampKeeping; docs/phases/15-the-lamps-rays.md): a lamp's ray is asked only
+ * where its picture lets it past its fitting and the grid cannot prove the rest of the way clear, the share of the lamps'
+ * rays that is so taken from the model street's floor (LampRaysCountTest, which asserts it lies within the bounds here).
  */
 class FrameRaysCountTest {
 	/** One pixel's queries, by kind. */
@@ -159,7 +163,17 @@ class FrameRaysCountTest {
 		return sum / area;
 	}
 
-	record Row(String name, Count before, Count after, Count halved) {}
+	/**
+	 * Of the lamps' rays to the floor of the model street, the share still asked with the lamps kept (LampRaysCountTest:
+	 * counted 0.187; it asserts its own between KEPT_LEAST and KEPT_MOST).
+	 */
+	static final double KEPT_SHARE = 0.19, KEPT_LEAST = 0.16, KEPT_MOST = 0.22;
+
+	record Row(String name, Count before, Count after, Count halved, Count kept) {
+		Row(String name, Count before, Count after, Count halved) {
+			this(name, before, after, halved, after);
+		}
+	}
 
 	@Test
 	void theFramesRaysPixelByPixelBeforeAndAfter() {
@@ -195,8 +209,10 @@ class FrameRaysCountTest {
 
 		StringBuilder table = new StringBuilder(String.format(Locale.ROOT, "downShare: post %.3f, bollard %.3f, used %.3f%n", post, bollard, down));
 		for (Row row : rows) {
-			table.append(String.format(Locale.ROOT, "%-36s before %s%n%-36s after  %s%n%-36s halves %s%n", row.name(), row.before(), "", row.after(), "", row.halved()));
+			table.append(String.format(Locale.ROOT, "%-36s before %s%n%-36s after  %s%n%-36s halves %s%n%-36s kept   %s%n", row.name(), row.before(), "",
+				row.after(), "", row.halved(), "", row.kept()));
 			assertTrue(row.after().total() <= row.before().total() + 1e-9, row.name());
+			assertTrue(row.kept().total() <= row.after().total() + 1e-9, row.name());
 		}
 		System.out.println(table);
 
@@ -217,21 +233,29 @@ class FrameRaysCountTest {
 		Row behind = rows.get(9);
 		assertEquals(6, behind.before().total(), 1e-9);
 		assertEquals(4, behind.after().total(), 1e-9);
+		// kept: the lamps' queries a share of what they were; the rest as after
+		assertEquals(8 * KEPT_SHARE, eight.kept().lamp, 1e-9);
+		assertEquals(eight.after().total() - eight.after().lamp, eight.kept().total() - eight.kept().lamp, 1e-9);
+		assertEquals(20 * KEPT_SHARE, rows.get(4).kept().lamp, 1e-9);
+		assertEquals(rows.get(8).after().total(), rows.get(8).kept().total(), 1e-9, "no lamps by day under the glass");
 	}
 
 	/** One case's row: before, after, and after with half the lamps and one bounced ray in two. */
 	static Row row(String name, boolean edge, boolean sunThroughGlass, int lamps, double down, boolean mirror, boolean mirrorThroughGlass, boolean bounceThroughGlass,
 		double bounceFacing) {
-		Count[] counts = new Count[3];
-		for (int k = 0; k < 3; k++) {
+		Count[] counts = new Count[4];
+		for (int k = 0; k < 4; k++) {
 			boolean after = k > 0, traded = k == 2;
-			Count count = sun(edge, sunThroughGlass, after).plus(lamps(lamps, down, after, traded));
+			Count lampCount = lamps(lamps, down, after, traded);
+			if (k == 3)
+				lampCount.lamp *= KEPT_SHARE;
+			Count count = sun(edge, sunThroughGlass, after).plus(lampCount);
 			if (mirror)
 				count = count.plus(mirror(mirrorThroughGlass, false, !mirrorThroughGlass, after));
 			else
 				count = count.plus(bounce(bounceFacing, bounceThroughGlass, after, traded ? 2 : 1));
 			counts[k] = count;
 		}
-		return new Row(name, counts[0], counts[1], counts[2]);
+		return new Row(name, counts[0], counts[1], counts[2], counts[3]);
 	}
 }
