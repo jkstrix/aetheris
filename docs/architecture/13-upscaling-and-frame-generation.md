@@ -104,9 +104,22 @@ after a turn, shows no trails behind the hand-over mask's pixels worse than a fr
 ### N1. The bridge to NGX
 
 A native library of the mod's own, `native/` in the repository, built by a Gradle task with the installed Visual
-Studio Build Tools, loaded only when NVIDIA's files are found in `<game>/aetheris/nvidia/`. NGX directly, not
-Streamline, for super resolution: fewer parts, and no swapchain is involved. It needs the DLSS SDK's headers and
-import library on the build machine (not committed), and `nvngx_dlss.dll` at run time (not shipped).
+Studio Build Tools. NGX directly, not Streamline, for super resolution: fewer parts, and no swapchain is involved. It
+needs the DLSS SDK's headers and static library on the build machine (not committed; on the owner's machine the SDK
+is at `E:/SDKs/NVIDIA-DLSS`, DLSS 310.9.16, and where it is can be set), and `nvngx_dlss.dll` at run time.
+
+Where the two libraries come from on a player's machine (the owner's decision, 2026-11-30):
+
+- **The mod's own library is packed in the mod's jar**, unpacked to `<game>/aetheris/native/` and loaded from there
+  when DLSS is switched on. It is the mod's own code and matches the mod's version.
+- **NVIDIA's `nvngx_dlss.dll` is never in the jar.** When the player switches DLSS on and it is not yet in
+  `<game>/aetheris/nvidia/`, the mod asks first: a screen naming the file, where it comes from (NVIDIA's own public
+  repository, never a copy of the mod's), its size, and NVIDIA's licence with a link, with accept and cancel. On
+  accept it downloads that one file of one pinned version, checks its SHA-256 against the value built into the mod
+  before it is ever loaded, and keeps it. A wrong hash, a failed download or a cancel leaves DLSS off and says why.
+  A player may also put the file in that folder by hand, for a machine that is offline.
+- Before a public release: CurseForge's rules on mods that download code at run time are to be read (not yet done),
+  and the licence's terms on showing NVIDIA's marks apply to the integration however the file arrives.
 
 - NGX's required instance and device extensions are asked for before the Vulkan device is made;
   `VulkanDevice.create` gains a way to be given extra extensions.
