@@ -314,8 +314,9 @@ class TraceShaderTest {
 	@Test
 	void theLateRaysStartsAndTheSeeThroughDepthCompileWithTheBindingsTheRendererGives() {
 		// as TerrainRenderer.traceLate dispatches it: the frame's depth, the terrain's depth and colour, the see-through
-		// depth as textures from 0, and the tracer's late image as image 0
-		assertEquals(List.of(texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/late.comp")));
+		// depth as textures from 0, the tracer's late image as image 0, and where it says it stored starts as storage
+		// buffer 0
+		assertEquals(List.of(storage(0), texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/late.comp")));
 		assertEquals(List.of(0), samplers(fragment("trace/seethrough.frag")), "the block atlas, for what forward.frag cuts out");
 	}
 
@@ -357,10 +358,32 @@ class TraceShaderTest {
 		assertTrue(reader.contains("mod(floor(taken / " + (1 << Integer.parseInt(shifts.group(2))) + ".0), 16.0)"), "blue read where it was written");
 	}
 
+	/**
+	 * The late rays are sent in as many groups as trace/late.comp says (TracedSun.traceLate): the groups it writes are the
+	 * image's size over 8, the ray shader's groups are 8 by 8 as the direct dispatch counts them, and the three numbers fit
+	 * the tracer's buffer for them.
+	 */
+	@Test
+	void theLateRaysGroupsAreCountedAsTheRayShadersGroupsAre() throws IOException, ReflectiveOperationException {
+		String starts = Files.readString(ROOT.resolve("trace/late.comp"));
+		assertTrue(starts.contains("atomicMax(uLateGroups[0], uint(whole.x / 8))") && starts.contains("atomicMax(uLateGroups[1], uint(whole.y / 8))"),
+			"the image's size in groups of 8 by 8");
+		assertTrue(starts.contains("atomicMax(uLateGroups[2], 1u)"), "one deep");
+		assertTrue(shader.contains("layout(local_size_x = 8, local_size_y = 8) in;"), "the ray shader's groups are 8 by 8");
+		int bytes = constant("LATE_GROUPS_BYTES");
+		assertTrue(bytes >= 3 * Integer.BYTES && bytes % 4 == 0, "three numbers, filled with nothing four bytes at a time");
+		// every start stored says so
+		assertEquals(2, starts.split("startStored\\(whole\\);", -1).length - 1, "both kinds of start, the see-through and what others drew");
+	}
+
 	private static List<DescriptorBinding> sorted(List<DescriptorBinding> bindings) {
 		List<DescriptorBinding> sorted = new ArrayList<>(bindings);
 		sorted.sort(Comparator.comparingInt(DescriptorBinding::binding));
 		return sorted;
+	}
+
+	private static DescriptorBinding storage(int n) {
+		return new DescriptorBinding(VulkanShaderCompiler.STORAGE_BASE + n, org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
 	}
 
 	private static DescriptorBinding uniform(int n) {

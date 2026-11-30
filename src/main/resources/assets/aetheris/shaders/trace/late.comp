@@ -22,6 +22,22 @@ layout(binding = 2) uniform sampler2D uAlbedo;
 // the nearest see-through surface's depth (1 where there is none)
 layout(binding = 3) uniform sampler2D uSeeThrough;
 layout(rgba32f, binding = 0) uniform writeonly image2D uTarget;
+// How many groups of 8 by 8 the tracer is to send the late rays in (gfx.vk.TracedSun.traceLate): the image's size in
+// groups once a start is stored here, and nothing in a frame that stores none, which then costs the tracer no pass over
+// the image. The tracer puts it back to nothing once it has read it.
+layout(std430, binding = 0) buffer LateGroups {
+	uint uLateGroups[3];
+};
+
+// A start has been stored: the tracer is to go over the whole image. (The first start of the frame says so; those after
+// it mostly find it said. The look is not made coherent: at worst a few more of the same numbers are written.)
+void startStored(ivec2 whole) {
+	if (uLateGroups[2] == 0u) {
+		atomicMax(uLateGroups[0], uint(whole.x / 8));
+		atomicMax(uLateGroups[1], uint(whole.y / 8));
+		atomicMax(uLateGroups[2], 1u);
+	}
+}
 
 vec3 placeOf(ivec2 texel, ivec2 size, float deep) {
 	vec4 clip = uInverseViewProjection * vec4(vec3((vec2(texel) + 0.5) / vec2(size), deep) * 2.0 - 1.0, 1.0);
@@ -64,6 +80,7 @@ void main() {
 	float frame = texelFetch(uFrameDepth, texel, 0).r, seeThrough = texelFetch(uSeeThrough, texel, 0).r;
 	if (seeThrough < frame) {
 		imageStore(uTarget, texel, vec4(startOn(uSeeThrough, texel, size, seeThrough), 2.0));
+		startStored(whole);
 		return;
 	}
 	// (the culling pass's number, uCull.w, is borrowed while this runs: 1 when what others drew is to be given rays, 0 when
@@ -72,6 +89,7 @@ void main() {
 	// (the two depths of a terrain pixel are the same number kept two ways, and differ by less than this)
 	if (uCull.w == 1 && frame < 1.0 && frame < terrain - 3.0e-7) {
 		imageStore(uTarget, texel, vec4(startOn(uFrameDepth, texel, size, frame), 1.0));
+		startStored(whole);
 		return;
 	}
 	imageStore(uTarget, texel, vec4(0.0));

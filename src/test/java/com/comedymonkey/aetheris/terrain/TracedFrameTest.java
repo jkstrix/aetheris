@@ -19,6 +19,7 @@ import java.util.Optional;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
+import com.comedymonkey.aetheris.gfx.api.BufferBinding;
 import com.comedymonkey.aetheris.gfx.api.BufferDesc;
 import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
@@ -145,8 +146,8 @@ class TracedFrameTest {
 		public void close() {}
 	}
 
-	/** One call to the device that draws or dispatches: which program, and what it was given at each texture unit. */
-	private record Call(String method, String program, Map<Integer, String> textures, List<String> images) {}
+	/** One call to the device that draws or dispatches: which program, what it was given at each texture unit, its images and its storage buffers. */
+	private record Call(String method, String program, Map<Integer, String> textures, List<String> images, Map<Integer, String> buffers) {}
 
 	private static final class Rig implements AutoCloseable {
 		final Map<Long, SectionMesh> meshes = new HashMap<>();
@@ -187,7 +188,7 @@ class TracedFrameTest {
 
 		private static Call call(String name, Object[] arguments) {
 			String program = null;
-			Map<Integer, String> textures = new HashMap<>();
+			Map<Integer, String> textures = new HashMap<>(), buffers = new HashMap<>();
 			List<String> images = new ArrayList<>();
 			for (Object argument : arguments) {
 				if (argument instanceof GpuProgram one)
@@ -198,9 +199,11 @@ class TracedFrameTest {
 							textures.put(binding.unit(), binding.texture().label());
 						if (item instanceof ImageBinding binding)
 							images.add(binding.texture().label());
+						if (item instanceof BufferBinding binding)
+							buffers.put(binding.index(), binding.buffer().label());
 					}
 			}
-			return new Call(name, program, textures, images);
+			return new Call(name, program, textures, images, buffers);
 		}
 
 		private static ByteBuffer quad() {
@@ -538,5 +541,71 @@ class TracedFrameTest {
 			if (program.equals(calls.get(i).program()))
 				return i;
 		return -1;
+	}
+
+	// ---- what the late rays cost (RT21)
+
+	/**
+	 * The late rays' starts say in a buffer of the tracer's whether any was stored, for the tracer to send the late rays over
+	 * the image or not at all; with a tracer that keeps none the shader is given one of the renderer's own.
+	 */
+	@Test
+	void theLateRaysStartsSayInTheTracersBufferWhetherAnyWasStored() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			assertEquals("late rays' groups, for a tracer that keeps none", rig.only("trace/late").buffers().get(0));
+
+			GpuBuffer groups = rig.fake.createBuffer(new BufferDesc("tracer late groups", 256, BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
+			Tracer keeping = new Tracer(rig.fake) {
+				@Override
+				public GpuBuffer lateGroups() {
+					return groups;
+				}
+			};
+			rig.renderer.setSunTracer(keeping);
+			rig.frame();
+			assertEquals("tracer late groups", rig.only("trace/late").buffers().get(0));
+			assertEquals(1, keeping.lateTraces);
+		}
+	}
+
+	/**
+	 * A tracer may give its first image for the late rays: the frame's own answers in it have been read by the lighting pass
+	 * before the late rays' starts are stored over them, and the late answers are what is read after.
+	 */
+	@Test
+	void theLateRaysMayGoInTheFramesOwnImageOnceItsAnswersAreRead() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake) {
+				@Override
+				public GpuTexture lateImage() {
+					return rays;
+				}
+
+				@Override
+				public GpuTexture traceLate() {
+					super.traceLate();
+					return rays;
+				}
+			};
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			int resolve = indexOf(rig.calls, "terrain/resolve"), denoise = indexOf(rig.calls, "trace/denoise"), late = indexOf(rig.calls, "trace/late");
+			assertEquals("tracer rays", rig.calls.get(resolve).textures().get(12), "the lighting pass reads the frame's answers");
+			assertTrue(denoise >= 0 && denoise < late && resolve < late, "both readers of the frame's answers come before the late starts are stored over them");
+			assertEquals(List.of("tracer rays"), rig.only("trace/late").images());
+			for (int i = late + 1; i < rig.calls.size(); i++)
+				assertFalse("terrain/resolve".equals(rig.calls.get(i).program()) || "trace/denoise".equals(rig.calls.get(i).program()),
+					"nothing reads the frame's own answers after the late starts: " + rig.calls.get(i));
+			assertEquals("tracer rays", rig.only("foreign/light").textures().get(12));
+			assertEquals("tracer rays", rig.only("terrain/forward").textures().get(13));
+			assertEquals(1, rig.lateFlag());
+		}
 	}
 }

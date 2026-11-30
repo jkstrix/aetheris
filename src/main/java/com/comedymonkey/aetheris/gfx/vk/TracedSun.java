@@ -64,8 +64,9 @@ import com.comedymonkey.aetheris.terrain.SunTracer;
  * source in reach to the pixel. The same shader, in the same submission, traces the sun's maps (sunMaps): the shadow
  * maps' two pictures made by rays, into a buffer OpenGL reads. Later in the frame, once the entities are drawn and before
  * the water and glass are, it sends the late rays (traceLate): towards the sun from each pixel of what the game drew over
- * the terrain and of the nearest water or glass, through the structure the frame's rays went through, in a third shared
- * image and a submission of its own, handed over and back as the first.
+ * the terrain and of the nearest water or glass, through the structure the frame's rays went through, in the first shared
+ * image again (its own answers read by then) and a submission of its own, handed over and back as the first, over as
+ * much of the image as OpenGL found starts in: all of it, or none.
  * <p>
  * Moving structures (Create's contraptions, Sable's sub-levels) are meshes in the terrain's vertex form, copied here,
  * built once and placed each frame by a transform of their own (terrain.StructureBook keeps account of them and of the
@@ -114,6 +115,12 @@ public final class TracedSun implements SunTracer {
 	private static final int USE_ARENA = USE_BUILD_INPUT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
 		| VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 	private static final int TABLE_ENTRY_BYTES = 32, PUSH_BYTES = 80;
+	/**
+	 * The late rays' groups (traceLate): three 32-bit numbers, in a buffer of this many bytes, shared with OpenGL, which
+	 * writes them and the dispatch reads them.
+	 */
+	static final int LATE_GROUPS_BYTES = 256;
+	private static final int USE_LATE_GROUPS = USE_ARENA | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 	/**
 	 * What a dispatch of the ray shader does, in the fourth of its numbers (the shader has the same): the frame's rays, with
 	 * 1 for mirrored rays and 2 for bounced light added; the late rays (traceLate); the sun's maps (sunMaps).
@@ -355,10 +362,19 @@ public final class TracedSun implements SunTracer {
 	private VulkanDevice.Image atlasImage;
 	private VulkanDevice.ImageView atlasView;
 	private int width, height, paddedWidth, paddedHeight;
-	private VulkanDevice.SharedImage raysImage, mirrorImage, lateImage;
-	private VulkanDevice.ImageView raysView, mirrorView, lateView;
-	private Gl46Sharing.Texture glRays, glMirror, glLate;
-	private GpuTexture raysTexture, mirrorTexture, lateTexture;
+	private VulkanDevice.SharedImage raysImage, mirrorImage;
+	private VulkanDevice.ImageView raysView, mirrorView;
+	private Gl46Sharing.Texture glRays, glMirror;
+	private GpuTexture raysTexture, mirrorTexture;
+	/**
+	 * How many groups the late rays are sent in (traceLate), three numbers written by OpenGL as it stores their starts
+	 * (shaders/trace/late.comp: the image's size in groups once it has stored a start, nothing otherwise) and put back to
+	 * nothing here once read; memory shared with OpenGL. Null if it could not be shared: the late rays are then sent over
+	 * the whole image every time.
+	 */
+	private final VulkanDevice.SharedBuffer lateGroupsMemory;
+	private final GpuBuffer lateGroups;
+	private final List<GpuBuffer> lateHanded;
 	/** Whether this frame's top-level structure has been built and late rays may be sent through it (traceLate). */
 	private boolean lateAllowed;
 	private float lateTowardsX, lateTowardsY, lateTowardsZ;
@@ -385,6 +401,9 @@ public final class TracedSun implements SunTracer {
 	/** Time spent on the CPU in each part of a frame's work, in nanoseconds, since stats() was last asked. */
 	private final long[] spent = new long[5];
 	private int spentFrames;
+	/** And in sending the late rays (traceLate), and in how many frames they were sent. */
+	private long spentLate;
+	private int lateFrames;
 	private long builtTotal;
 	private boolean closed, tooManyLogged;
 
@@ -511,6 +530,29 @@ public final class TracedSun implements SunTracer {
 			set.writeBuffer(7, mapsMemory);
 			set.writeBuffer(8, mapViews);
 		}
+		// The late rays' groups: memory OpenGL writes and the late rays' dispatch reads its size from (traceLate), put to
+		// nothing to begin with. If the card cannot share such memory, the late rays go over the whole image every time.
+		VulkanDevice.SharedBuffer groupsMemory = null;
+		GpuBuffer groups = null;
+		if (vulkan.canShareBuffers(USE_LATE_GROUPS)) {
+			try {
+				groupsMemory = vulkan.createSharedBuffer(new BufferDesc("traced light: the late rays' groups", LATE_GROUPS_BYTES, BufferUsage.GPU_ONLY, MemoryCategory.FRAME),
+					USE_LATE_GROUPS);
+				VulkanDevice.SharedBuffer zeroed = groupsMemory;
+				vulkan.runAndWait(commandBuffer -> vkCmdFillBuffer(commandBuffer, zeroed.handle(), 0, LATE_GROUPS_BYTES, 0));
+				groups = Gl46Sharing.importEngineBuffer(gfx, "traced light: the late rays' groups", groupsMemory.memoryHandle(), groupsMemory.memoryBytes(),
+					LATE_GROUPS_BYTES, MemoryCategory.FRAME, () -> {});
+			} catch (RuntimeException e) {
+				if (groupsMemory != null)
+					groupsMemory.close();
+				groupsMemory = null;
+				groups = null;
+				LOGGER.warn("Traced shadows: the late rays' size could not be shared with OpenGL; they are sent over the whole picture every frame", e);
+			}
+		}
+		lateGroupsMemory = groupsMemory;
+		lateGroups = groups;
+		lateHanded = groups == null ? List.of() : List.of(groups);
 		entities = new Shapes("entities'", MASK_ENTITIES, true);
 		// (a block entity's faces are wound as the game draws them, outwards, as the terrain's are)
 		blockEntities = new Shapes("block entities'", MASK_BLOCK_ENTITIES, false);
@@ -956,20 +998,18 @@ public final class TracedSun implements SunTracer {
 			mirrorImage = vulkan.createSharedColourImage("traced light: mirrored rays", paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
 			vulkan.fill(mirrorImage, 0, 0, 0, 0, null, null);
 			mirrorView = vulkan.createImageView("traced light: mirrored rays", mirrorImage);
-			// and a third, for the late rays (traceLate)
-			lateImage = vulkan.createSharedColourImage("traced light: late rays", paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
-			vulkan.fill(lateImage, 0, 0, 0, 0, null, null);
-			lateView = vulkan.createImageView("traced light: late rays", lateImage);
 			set.writeStorageImage(1, raysView);
 			set.writeStorageImage(5, mirrorView);
-			set.writeStorageImage(6, lateView);
+			// The late rays (traceLate) go in the first image again: by the time they are sent, the frame's own answers have
+			// been read (the lighting pass and the steadying of the sun's answer, both in the solid pass), and nothing reads
+			// them after; the next frame stores its starts over all of it. That is one image the size of the frame fewer
+			// than with a third of their own (142 MB at native 4K).
+			set.writeStorageImage(6, raysView);
 			// 0x8814 is GL_RGBA32F: the same format as OpenGL names it
 			glRays = Gl46Sharing.importColourTexture(raysImage.memoryHandle(), raysImage.memoryBytes(), raysImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
 			raysTexture = gfx.importTexture("traced light: rays", glRays.id());
 			glMirror = Gl46Sharing.importColourTexture(mirrorImage.memoryHandle(), mirrorImage.memoryBytes(), mirrorImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
 			mirrorTexture = gfx.importTexture("traced light: mirrored rays", glMirror.id());
-			glLate = Gl46Sharing.importColourTexture(lateImage.memoryHandle(), lateImage.memoryBytes(), lateImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
-			lateTexture = gfx.importTexture("traced light: late rays", glLate.id());
 		}
 		return raysTexture;
 	}
@@ -985,15 +1025,12 @@ public final class TracedSun implements SunTracer {
 		waitForAll();
 		glRays.close();
 		glMirror.close();
-		glLate.close();
 		raysView.close();
 		mirrorView.close();
-		lateView.close();
 		raysImage.close();
 		mirrorImage.close();
-		lateImage.close();
-		raysImage = mirrorImage = lateImage = null;
-		raysTexture = mirrorTexture = lateTexture = null;
+		raysImage = mirrorImage = null;
+		raysTexture = mirrorTexture = null;
 		width = height = 0;
 	}
 
@@ -1195,15 +1232,22 @@ public final class TracedSun implements SunTracer {
 		return mapsBuffer;
 	}
 
+	/** The first image again: see depthImage. */
 	@Override
 	public GpuTexture lateImage() {
-		return closed ? null : lateTexture;
+		return closed ? null : raysTexture;
+	}
+
+	@Override
+	public GpuBuffer lateGroups() {
+		return closed ? null : lateGroups;
 	}
 
 	@Override
 	public GpuTexture traceLate() {
-		if (closed || !lateAllowed || lateImage == null)
+		if (closed || !lateAllowed || raysImage == null)
 			return null;
+		long started = System.nanoTime();
 		lateAllowed = false;
 		int slot = frame % FRAMES;
 		try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -1211,10 +1255,12 @@ public final class TracedSun implements SunTracer {
 			check(vkResetCommandBuffer(commandBuffer, 0), "resetting a command buffer");
 			check(vkBeginCommandBuffer(commandBuffer, VkCommandBufferBeginInfo.calloc(stack).sType$Default().flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)),
 				"beginning a command buffer");
-			// (after everything of this frame's main work: the top-level structure it built is what these rays go through)
-			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
-				VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_WRITE_BIT)
-					.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT),
+			// (after everything of this frame's main work: the top-level structure it built is what these rays go through; and
+			// after the last frame's late groups were put back to nothing, though OpenGL has written them since)
+			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0,
+				VkMemoryBarrier.calloc(1, stack).sType$Default()
+					.srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT)
+					.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT),
 				null, null);
 			ByteBuffer push = stack.calloc(PUSH_BYTES);
 			push.putFloat(0, lateTowardsX).putFloat(4, lateTowardsY).putFloat(8, lateTowardsZ).putFloat(12, frame & 255);
@@ -1222,17 +1268,28 @@ public final class TracedSun implements SunTracer {
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle());
 			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, stack.longs(set.handle()), null);
 			vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
-			vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
+			if (lateGroupsMemory != null) {
+				// As many groups as OpenGL said: the whole image once it stored a start, none in a frame with nothing to send
+				// a late ray from (no water or glass in sight, nothing drawn over the terrain), which then costs no pass over
+				// the image. The count is put back to nothing for the next frame once it has been read.
+				vkCmdDispatchIndirect(commandBuffer, lateGroupsMemory.handle(), 0);
+				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, null, null);
+				vkCmdFillBuffer(commandBuffer, lateGroupsMemory.handle(), 0, LATE_GROUPS_BYTES, 0);
+			} else {
+				vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
+			}
 			check(vkEndCommandBuffer(commandBuffer), "ending a command buffer");
-			// OpenGL has stored the late rays' starts; Vulkan answers in the same image and hands it back
-			glToVulkan.signal(glLate);
+			// OpenGL has stored the late rays' starts and their groups; Vulkan answers in the same image and hands both back
+			glToVulkan.signal(glRays, lateHanded);
 			VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commandBuffer)).waitSemaphoreCount(1)
 				.pWaitSemaphores(stack.longs(toVulkan.semaphore())).pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))
 				.pSignalSemaphores(stack.longs(toOpenGl.semaphore()));
 			check(vkQueueSubmit(vulkan.queue(), submit, lateFences[slot].handle()), "submitting the late rays");
 			lateFenceInUse[slot] = true;
-			glToOpenGl.waitFor(glLate);
-			return lateTexture;
+			glToOpenGl.waitFor(glRays, lateHanded);
+			spentLate += System.nanoTime() - started;
+			lateFrames++;
+			return raysTexture;
 		}
 	}
 
@@ -1658,12 +1715,16 @@ public final class TracedSun implements SunTracer {
 			"traced light: %,d sections and %,d moving structures (%,d triangles) held, %,d waiting, %,d built in all; terrain read where it lies in %d MB of shared "
 				+ "buffers (%d of them), %d MB copied (stained glass and moving structures); structures %d MB as built, %d MB now (%,d of %,d sections compacted, "
 				+ "%,d compacted in all), %d MB in use of %d MB held; CPU ms a frame: %.3f waiting for an earlier frame, "
-				+ "%.3f building, %.3f placing structures, %.3f recording and submitting, %.3f handing back to OpenGL",
+				+ "%.3f building, %.3f placing structures, %.3f recording and submitting, %.3f handing back to OpenGL; late rays in %d of %d frames, "
+				+ "%.3f ms a frame they were sent (recording, submitting and both hand-overs)",
 			sections.builtCount(), moving.builtCount(), quads * 2, sections.waitingCount() + moving.waitingCount(), builtTotal, shared >> 20, arenaBlocks.size(),
 			vertices.used >> 20, built >> 20, now >> 20, compacted, sections.builtCount(), compactedTotal, structures.used >> 20, structures.held() >> 20,
-			spent[0] / frames, spent[1] / frames, spent[2] / frames, spent[3] / frames, spent[4] / frames);
+			spent[0] / frames, spent[1] / frames, spent[2] / frames, spent[3] / frames, spent[4] / frames, lateFrames, spentFrames,
+			spentLate / (Math.max(lateFrames, 1) * 1.0e6));
 		java.util.Arrays.fill(spent, 0);
 		spentFrames = 0;
+		spentLate = 0;
+		lateFrames = 0;
 		return said;
 	}
 
@@ -1693,6 +1754,10 @@ public final class TracedSun implements SunTracer {
 		// (OpenGL lets go of its share of the maps' memory first)
 		mapsBuffer.close();
 		mapsMemory.close();
+		if (lateGroups != null) {
+			lateGroups.close();
+			lateGroupsMemory.close();
+		}
 		entities.close();
 		blockEntities.close();
 		parts.close();

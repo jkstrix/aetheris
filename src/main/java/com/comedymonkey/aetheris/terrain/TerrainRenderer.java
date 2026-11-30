@@ -363,6 +363,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuTexture lateRays;
 	/** Whether the late rays' sending this frame gathered the blended sections in view already, for the blended pass to use. */
 	private boolean lateGathered;
+	/** Where trace/late.comp says it stored starts, for a tracer that keeps no such buffer (SunTracer.lateGroups); made when first needed. */
+	private GpuBuffer lateGroupsUnused;
 	/**
 	 * The sun's maps as the tracer traced them this frame (SunTracer.sunMaps), made into depth textures the shadow-map code
 	 * reads as it reads the drawn maps, and read in their place by what reads the world from the sun's side: the light in
@@ -2043,9 +2045,16 @@ public final class TerrainRenderer implements AutoCloseable {
 				structures.drawSeeThrough(waterDepthTarget, List.of(new TextureBinding(0, texture(view.atlasHandle(), true), atlasSampler)), uniforms, steady(view),
 					view.cameraX(), view.cameraY(), view.cameraZ());
 			}
-			// (the pass's number tells the shader whether what others drew is to be given rays: only while it is relit)
+			// (the pass's number tells the shader whether what others drew is to be given rays: only while it is relit; and it
+			// says in the tracer's buffer whether it stored any start, or in one of the renderer's own for a tracer with none)
 			writePass(foreign ? 1 : 0);
-			device.dispatchCompute(traceLateProgram, List.of(),
+			GpuBuffer groups = sunTracer.lateGroups();
+			if (groups == null) {
+				if (lateGroupsUnused == null)
+					lateGroupsUnused = device.createBuffer(new BufferDesc("late rays' groups, for a tracer that keeps none", 256, BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
+				groups = lateGroupsUnused;
+			}
+			device.dispatchCompute(traceLateProgram, List.of(new BufferBinding(0, groups)),
 				List.of(new TextureBinding(0, sharedDepth, layerSampler), new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, albedo, layerSampler),
 					new TextureBinding(3, waterDepth, layerSampler)),
 				List.of(new ImageBinding(0, image, 0)), uniforms, (image.width() + 7) / 8, (image.height() + 7) / 8, 1);
@@ -2940,6 +2949,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		traceBounceProgram.close();
 		traceWaterProgram.close();
 		traceLateProgram.close();
+		if (lateGroupsUnused != null)
+			lateGroupsUnused.close();
 		seeThroughProgram.close();
 		sunMapProgram.close();
 		for (int i = 0; i < 2; i++)
