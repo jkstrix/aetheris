@@ -77,6 +77,66 @@ class EntityCaptureMeasurements {
 		}
 	}
 
+	/**
+	 * Other kinds of buffer a model is drawn into, as the game draws into several (its own buffers, the outline's, the
+	 * crumbling overlay's, one that sends each corner to two): drawn into first, so that the game's code calling a buffer
+	 * does not know which kind it is calling, as in the game, where it calls them all. Outside the game it would know, and
+	 * call it as cheaply as if it were the only one.
+	 */
+	private static final class Elsewhere implements VertexConsumer {
+		final int kind;
+		float sink;
+
+		Elsewhere(int kind) {
+			this.kind = kind;
+		}
+
+		@Override
+		public VertexConsumer addVertex(float x, float y, float z) {
+			sink += x * kind;
+			return this;
+		}
+
+		@Override
+		public VertexConsumer setColor(int red, int green, int blue, int alpha) {
+			sink += red;
+			return this;
+		}
+
+		@Override
+		public VertexConsumer setUv(float u, float v) {
+			sink += u;
+			return this;
+		}
+
+		@Override
+		public VertexConsumer setUv1(int u, int v) {
+			return this;
+		}
+
+		@Override
+		public VertexConsumer setUv2(int u, int v) {
+			sink += u;
+			return this;
+		}
+
+		@Override
+		public VertexConsumer setNormal(float x, float y, float z) {
+			sink += y;
+			return this;
+		}
+	}
+
+	/** Draws every kind into several kinds of buffer, so that the game's code calls buffers as it does in the game. */
+	private static void drawnElsewhere(List<Kind> kinds) {
+		PoseStack pose = new PoseStack();
+		VertexConsumer[] elsewhere = {new Elsewhere(1), new Elsewhere(2), ShapeWriter.NOTHING,
+			com.mojang.blaze3d.vertex.VertexMultiConsumer.create(new Elsewhere(3), new Elsewhere(4))};
+		for (int i = 0; i < 20_000; i++)
+			for (VertexConsumer into : elsewhere)
+				draw(kinds.get(i % kinds.size()), pose, into, into, i & 7, i & 3, i * 0.01f, i * 0.1f);
+	}
+
 	/** A model and the entity it is posed for (null for one whose posing needs a level: drawn as it was made). */
 	private record Kind(String name, EntityModel<Entity> model, EntityModel<Entity> layer, Entity entity) {}
 
@@ -121,16 +181,20 @@ class EntityCaptureMeasurements {
 
 	@Test
 	void whatAQuadCostsDrawnAndWrittenDown() {
+		List<Kind> kinds = kinds();
+		drawnElsewhere(kinds);
 		PoseStack pose = new PoseStack();
 		Counting counting = new Counting();
 		ShapeWriter writer = new ShapeWriter(60_000);
 		TextureMeans skin = skin();
-		for (Kind kind : kinds()) {
+		for (Kind kind : kinds) {
 			counting.vertices = 0;
 			draw(kind, pose, counting, counting, 0, 0, 0, 0);
 			long quads = counting.vertices / 4;
 			int rounds = (int) Math.max(1, 3_000_000 / quads);
-			for (int pass = 0; pass < 3; pass++) {
+			// (the best of seven passes: the machine is shared with whatever else runs on it)
+			long bestDrawn = Long.MAX_VALUE, bestWritten = Long.MAX_VALUE;
+			for (int pass = 0; pass < 7; pass++) {
 				long t0 = System.nanoTime();
 				for (int i = 0; i < rounds; i++)
 					draw(kind, pose, counting, counting, i & 7, i & 3, i * 0.01f, i * 0.1f);
@@ -145,11 +209,13 @@ class EntityCaptureMeasurements {
 					writer.finish();
 				}
 				long t2 = System.nanoTime();
-				if (pass == 2)
-					System.out.printf(Locale.ROOT, "%-15s %4d quads: posed and drawn %6.1f ns a quad (%5.2f us a creature); and written down %6.1f ns a quad (%5.2f us)%n",
-						kind.name(), quads, (t1 - t0) / (double) (rounds * quads), (t1 - t0) / 1e3 / rounds, (t2 - t1) / (double) (rounds * quads),
-						(t2 - t1) / 1e3 / rounds);
+				if (pass > 0) {
+					bestDrawn = Math.min(bestDrawn, t1 - t0);
+					bestWritten = Math.min(bestWritten, t2 - t1);
+				}
 			}
+			System.out.printf(Locale.ROOT, "%-15s %4d quads: posed and drawn %6.1f ns a quad (%5.2f us a creature); and written down %6.1f ns a quad (%5.2f us)%n",
+				kind.name(), quads, bestDrawn / (double) (rounds * quads), bestDrawn / 1e3 / rounds, bestWritten / (double) (rounds * quads), bestWritten / 1e3 / rounds);
 		}
 		System.out.println("(sink " + counting.sink + ")");
 	}
@@ -162,7 +228,8 @@ class EntityCaptureMeasurements {
 		int n = 2_000_000;
 		float sink = 0;
 		int words = 0;
-		for (int pass = 0; pass < 3; pass++) {
+		long bestMean = Long.MAX_VALUE, bestColour = Long.MAX_VALUE, bestFacing = Long.MAX_VALUE;
+		for (int pass = 0; pass < 7; pass++) {
 			long t0 = System.nanoTime();
 			for (int i = 0; i < n; i++) {
 				float u = (i & 63) / 64f, v = ((i >> 6) & 63) / 64f;
@@ -176,10 +243,14 @@ class EntityCaptureMeasurements {
 			for (int i = 0; i < n; i++)
 				words += ShapeLooks.facing((i & 255) - 128, 64, (i & 15) - 8);
 			long t3 = System.nanoTime();
-			if (pass == 2)
-				System.out.printf(Locale.ROOT, "a texture's mean %.1f ns; the colour word %.1f ns; the facing word %.1f ns%n", (t1 - t0) / (double) n,
-					(t2 - t1) / (double) n, (t3 - t2) / (double) n);
+			if (pass > 0) {
+				bestMean = Math.min(bestMean, t1 - t0);
+				bestColour = Math.min(bestColour, t2 - t1);
+				bestFacing = Math.min(bestFacing, t3 - t2);
+			}
 		}
+		System.out.printf(Locale.ROOT, "a texture's mean %.1f ns; the colour word %.1f ns; the facing word %.1f ns%n", bestMean / (double) n, bestColour / (double) n,
+			bestFacing / (double) n);
 		// Flywheel's parts: their quads and looks put together from what the GPU wrote down (CapturedShapes), per quad
 		int quads = 20_000;
 		ByteBuffer positions = ByteBuffer.allocateDirect(quads * 4 * CapturedShapes.VERTEX_BYTES).order(ByteOrder.nativeOrder());
@@ -188,16 +259,20 @@ class EntityCaptureMeasurements {
 		ByteBuffer corners = ByteBuffer.allocateDirect(quads * 4 * CapturedShapes.CORNER_BYTES).order(ByteOrder.nativeOrder());
 		ByteBuffer looks = ByteBuffer.allocateDirect(quads * ShapeLooks.BYTES).order(ByteOrder.nativeOrder());
 		List<CapturedShapes.Draw> draws = List.of(new CapturedShapes.Draw(0, 4, quads, null));
-		for (int pass = 0; pass < 200; pass++) {
+		long bestCorners = Long.MAX_VALUE, bestLooks = Long.MAX_VALUE;
+		for (int pass = 0; pass < 300; pass++) {
 			long t0 = System.nanoTime();
 			CapturedShapes.assemble(positions, quads * 4, draws, corners, null, quads);
 			long t1 = System.nanoTime();
 			CapturedShapes.assemble(positions, quads * 4, draws, corners, looks, quads);
 			long t2 = System.nanoTime();
-			if (pass == 199)
-				System.out.printf(Locale.ROOT, "Flywheel's parts put together: corners alone %.1f ns a quad, with their looks %.1f ns a quad%n", (t1 - t0) / (double) quads,
-					(t2 - t1) / (double) quads);
+			if (pass >= 100) {
+				bestCorners = Math.min(bestCorners, t1 - t0);
+				bestLooks = Math.min(bestLooks, t2 - t1);
+			}
 		}
+		System.out.printf(Locale.ROOT, "Flywheel's parts put together: corners alone %.1f ns a quad, with their looks %.1f ns a quad%n", bestCorners / (double) quads,
+			bestLooks / (double) quads);
 		System.out.println("(sink " + sink + " " + words + ")");
 	}
 
@@ -263,6 +338,7 @@ class EntityCaptureMeasurements {
 	@Test
 	void whatAFrameOfSixCreaturesAndThePlayerCosts() {
 		List<Kind> kinds = kinds();
+		drawnElsewhere(kinds);
 		TextureMeans skin = skin();
 		ShapeWriter.Textures textures = key -> skin;
 		// (each way five times, in turn, so that neither has the other's warming, and the best of each given: the machine is
