@@ -991,6 +991,11 @@ class TraceShaderTest {
 		assertEquals(Map.of("jobs", 0, "first", 8, "frameAt", 12), keeping.memberOffsets(keeping.pushConstantBlock()));
 		// the jobs' rows taken to a vertex as the shader takes them, three floats a row and the place last
 		assertTrue(LampKeeping.KEEPING_SOURCE.contains("return vec3(dot(one.rows[0], kept), dot(one.rows[1], kept), dot(one.rows[2], kept));"));
+		// the shapes near a lamp hashed from their corners measured from the lamp, which does not move (not from the window's
+		// first block, which moves as the camera goes from section to section)
+		String keepingText = spaced(LampKeeping.KEEPING_SOURCE);
+		assertTrue(keepingText.contains("vec3 c = (k == 0 ? c0 : k == 1 ? c1 : k == 2 ? c2 : c3) - lamp; ivec3 q = ivec3(floor(c * 64.0 + 0.5));"));
+		assertTrue(keepingText.contains("atomicAdd(hashes.word[i], quadHash(c0, c1, c2, c3, lamp.xyz));"));
 		// the mode: a bit no other dispatch of the ray shader has
 		int near = LampKeeping.MODE_NEAR;
 		for (String other : List.of("MODE_LATE", "MODE_MAPS", "MODE_BENT"))
