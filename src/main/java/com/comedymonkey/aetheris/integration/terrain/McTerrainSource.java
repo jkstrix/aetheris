@@ -84,7 +84,18 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 		return new Snapshot(State.READY, job);
 	}
 
-	private static SectionMesh mesh(SectionPos pos, RenderChunkRegion region, List<AddSectionGeometryEvent.AdditionalSectionRenderer> extra,
+	/**
+	 * Meshes sixteen blocks cubed of something that is not the game's own terrain, exactly as a terrain section is meshed:
+	 * a Create contraption's blocks, as Create keeps them in a world of the contraption's own. Its positions are relative
+	 * to the cube's corner, which is to be at a multiple of sixteen. On the render thread: the blocks are read where they
+	 * are, not copied.
+	 */
+	public static SectionMesh meshBlocks(net.minecraft.world.level.BlockAndTintGetter blocks, int cornerX, int cornerY, int cornerZ) {
+		return mesh(SectionPos.of(SectionPos.blockToSectionCoord(cornerX), SectionPos.blockToSectionCoord(cornerY), SectionPos.blockToSectionCoord(cornerZ)), blocks,
+			List.of(), Minecraft.getInstance().getBlockRenderer());
+	}
+
+	private static SectionMesh mesh(SectionPos pos, net.minecraft.world.level.BlockAndTintGetter region, List<AddSectionGeometryEvent.AdditionalSectionRenderer> extra,
 		BlockRenderDispatcher blocks) {
 		long start = System.nanoTime();
 		QuadWriter[] writers = WRITERS.get();
@@ -203,14 +214,14 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 			// Each layer a mod asks for gets a sink of its own, with that layer's marks: a mod's renderer may take two
 			// layers' consumers first and write to them afterwards, and one shared sink would mark the first's quads as
 			// the second's.
-			if (!extra.isEmpty()) {
+			if (!extra.isEmpty() && region instanceof RenderChunkRegion chunkRegion) {
 				java.util.Map<RenderType, QuadSink> own = new java.util.IdentityHashMap<>();
 				ClientHooks.addAdditionalGeometry(extra, layer -> (VertexConsumer) own.computeIfAbsent(layer, wanted -> {
 					boolean blended = wanted == RenderType.translucent() || wanted == RenderType.tripwire();
 					QuadSink sink = new QuadSink(writers[blended ? 1 : 0]);
 					sink.flags(blended ? 0 : flagsFor(wanted));
 					return sink;
-				}), region, pose);
+				}), chunkRegion, pose);
 				own.values().forEach(QuadSink::finishPending);
 			}
 			opaque.finishPending();

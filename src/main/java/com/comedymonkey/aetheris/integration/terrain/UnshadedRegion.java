@@ -1,6 +1,5 @@
 package com.comedymonkey.aetheris.integration.terrain;
 
-import net.minecraft.client.renderer.chunk.RenderChunkRegion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.BlockAndTintGetter;
@@ -14,15 +13,15 @@ import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.common.world.AuxiliaryLightManager;
 
 /**
- * A section's surroundings exactly as Minecraft snapshots them for meshing, except that no face is darkened for the
+ * A section's surroundings exactly as Minecraft snapshots them for meshing (or a contraption's blocks, as Create keeps them), except that no face is darkened for the
  * direction it points in. Minecraft bakes that directional shade into vertex colours; the engine lights faces from
  * their normals instead, so the colour it stores must be free of it (and a mesh on a ship stays right when the ship
  * turns).
  */
 final class UnshadedRegion implements BlockAndTintGetter {
-	private final RenderChunkRegion region;
+	private final BlockAndTintGetter region;
 
-	UnshadedRegion(RenderChunkRegion region) {
+	UnshadedRegion(BlockAndTintGetter region) {
 		this.region = region;
 	}
 

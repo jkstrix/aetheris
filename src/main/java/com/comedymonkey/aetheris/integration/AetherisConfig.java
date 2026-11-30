@@ -44,6 +44,9 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue TEMPORAL_UPSCALER;
 	public static final ModConfigSpec.BooleanValue DLSS;
 	public static final ModConfigSpec.BooleanValue FRAME_GENERATION;
+	public static final ModConfigSpec.BooleanValue MOVING_STRUCTURES;
+	public static final ModConfigSpec.BooleanValue FLYWHEEL_BACKEND;
+	public static final ModConfigSpec.BooleanValue FLYWHEEL_SHADOWS;
 
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -191,6 +194,18 @@ public final class AetherisConfig {
 			.comment("Experimental, Windows only. NVIDIA DLSS Frame Generation: a frame made between each two the game draws, so about twice as many are shown, on NVIDIA RTX 40-series cards and newer. It needs Present through Vulkan, which switching this on in the video settings switches on too (switching this off leaves it on), and a file of NVIDIA's (nvngx_dlssg.dll) in the aetheris/nvidia folder of the game folder; the video settings screen offers to download it. Real frames are held back about half a frame so the made one can be shown between them. If it fails, the real frames are shown alone and the reason is in the log and the overlay; switch this off and on to try again.")
 			.translation("aetheris.options.frameGeneration")
 			.define("frameGeneration", false);
+		MOVING_STRUCTURES = builder
+			.comment("Sable's sub-levels (Create Aeronautics' airships and the like) are drawn by Aetheris with the terrain, lit by its sun, shadows and lights, and they and Create's contraptions cast shadows (by ray tracing too, where it is on) and are mirrored. Off leaves sub-levels to Sable's own drawing, which Aetheris relights afterwards as it does other mods' drawing, and moving structures cast no shadows of their own. Does nothing without Sable or Create.")
+			.translation("aetheris.options.movingStructures")
+			.define("movingStructures", true);
+		FLYWHEEL_BACKEND = builder
+			.comment("What Flywheel draws (Create's machines, contraptions and other mods' block entity visuals) is drawn into Aetheris's G-buffer by Aetheris's own Flywheel backend, so it is lit as the terrain is, with real shadows on it. Off leaves Flywheel's own backend to draw it, relit afterwards as other mods' drawing is. Only while Aetheris is on, and only when Flywheel's backend setting is DEFAULT. Switching it rebuilds the world's drawing once. Does nothing without Flywheel.")
+			.translation("aetheris.options.flywheelBackend")
+			.define("flywheelBackend", true);
+		FLYWHEEL_SHADOWS = builder
+			.comment("What Flywheel draws through Aetheris's backend casts traced shadows: shafts, cogs, belts and the rest, as they turn. Costs reading their shapes back from the graphics card each frame. Needs flywheelBackend and tracedShadows.")
+			.translation("aetheris.options.flywheelShadows")
+			.define("flywheelShadows", true);
 		SPEC = builder.build();
 	}
 

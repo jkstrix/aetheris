@@ -3,9 +3,9 @@ package com.comedymonkey.aetheris.integration.terrain;
 import java.util.HashMap;
 import java.util.Map;
 
-import net.minecraft.client.renderer.chunk.RenderChunkRegion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.BlockAndTintGetter;
 
 /**
  * How far each corner of a section's water is from the shore, so that waves can be high in open water and die away
@@ -21,7 +21,7 @@ final class ShoreDistance {
 	/** A layer's cells: the section's 16 across, and a margin of FAR and one more on every side. */
 	private static final int MARGIN = FAR + 1, SIDE = 16 + 2 * MARGIN;
 
-	private final RenderChunkRegion region;
+	private final BlockAndTintGetter region;
 	private final BlockPos origin;
 	private final Map<Integer, byte[]> layers = new HashMap<>();
 	/** For each layer measured, which of its cells are water with something lying on it (ice, a lily pad). */
@@ -30,7 +30,7 @@ final class ShoreDistance {
 	static final int COVERED = 1;
 	private final BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
 
-	ShoreDistance(RenderChunkRegion region, BlockPos origin) {
+	ShoreDistance(BlockAndTintGetter region, BlockPos origin) {
 		this.region = region;
 		this.origin = origin;
 	}

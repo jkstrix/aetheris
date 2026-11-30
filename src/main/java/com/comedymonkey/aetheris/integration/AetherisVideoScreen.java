@@ -86,6 +86,9 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.literal(Integer.toString(value))),
 				new OptionInstance.IntRange(0, 8), AetherisConfig.LIGHT_SHADOWS.get(), AetherisConfig.LIGHT_SHADOWS::set));
 		list.addSmall(toggle("relightEntities", AetherisConfig.RELIGHT_ENTITIES.get(), AetherisConfig.RELIGHT_ENTITIES::set));
+		// Create, Sable and Flywheel (docs/phases/13-create-and-sub-levels.md)
+		list.addSmall(toggle("movingStructures", AetherisConfig.MOVING_STRUCTURES.get(), AetherisConfig.MOVING_STRUCTURES::set),
+			toggle("flywheelBackend", AetherisConfig.FLYWHEEL_BACKEND.get(), AetherisConfig.FLYWHEEL_BACKEND::set));
 		list.addSmall(toggle("veilLights", AetherisConfig.VEIL_LIGHTS.get(), AetherisConfig.VEIL_LIGHTS::set),
 			new OptionInstance<>("aetheris.options.veilLightStrength", tip("veilLightStrength"),
 				(caption, value) -> Options.genericValueLabel(caption, Component.translatable("aetheris.options.percent", value)),
@@ -116,6 +119,7 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 		header("raytracing");
 		list.addSmall(toggle("tracedShadows", AetherisConfig.TRACED_SHADOWS.get(), AetherisConfig.TRACED_SHADOWS::set),
 			toggle("tracedReflections", AetherisConfig.TRACED_REFLECTIONS.get(), AetherisConfig.TRACED_REFLECTIONS::set),
+			toggle("flywheelShadows", AetherisConfig.FLYWHEEL_SHADOWS.get(), AetherisConfig.FLYWHEEL_SHADOWS::set),
 			new OptionInstance<>("aetheris.options.tracedBounce", tip("tracedBounce"),
 				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("aetheris.options.percent", value)),
 				new OptionInstance.IntRange(0, 300), AetherisConfig.TRACED_BOUNCE.get(), AetherisConfig.TRACED_BOUNCE::set));
