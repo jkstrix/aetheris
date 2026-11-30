@@ -24,7 +24,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -251,16 +250,21 @@ class TraceShaderTest {
 			at[i] = Integer.parseInt(shifts.group(i));
 		int sunMost = Integer.parseInt(find(shader, "\\(1\\.0 - sunTint\\) \\* (\\d+)\\.0 \\+ 0\\.5", "the sun's colour steps"));
 		int lampMost = Integer.parseInt(find(shader, "lampTint / lampsCounted : vec3\\(1\\.0\\)\\)\\) \\* (\\d+)\\.0 \\+ 0\\.5", "the lamps' colour steps"));
-		// whoever reads the answer: the divisors it takes the number apart by
-		String reader = readerOfTheAnswer();
+		// whoever reads the answer, and the divisors each takes the number apart by: the sun's colour is taken out by the
+		// pass that steadies it with the shadow (denoise.frag), the lamps' by the lighting pass (resolve.frag)
+		String sunReader = Files.readString(ROOT.resolve("trace/denoise.frag")), lampReader = Files.readString(ROOT.resolve("terrain/resolve.frag"));
 		int[] divisors = new int[6];
-		Matcher divisor = Pattern.compile("floor\\(taken / (\\d+)\\.0\\)").matcher(reader);
-		for (int i = 1; i <= 5 && divisor.find(); i++)
+		Matcher divisor = Pattern.compile("floor\\(taken / (\\d+)\\.0\\)").matcher(sunReader);
+		for (int i = 1; i <= 2 && divisor.find(); i++)
+			divisors[i] = Integer.parseInt(divisor.group(1));
+		divisor = Pattern.compile("floor\\(taken / (\\d+)\\.0\\)").matcher(lampReader);
+		for (int i = 3; i <= 5 && divisor.find(); i++)
 			divisors[i] = Integer.parseInt(divisor.group(1));
 		for (int i = 1; i <= 5; i++)
 			assertEquals(1 << at[i], divisors[i], "colour " + i + " is read where it was written");
-		assertTrue(reader.contains("mod(taken, " + (sunMost + 1) + ".0)"), "the sun's red is read as " + (sunMost + 1) + " steps");
-		assertTrue(reader.contains("mod(floor(taken / " + divisors[3] + ".0), " + (lampMost + 1) + ".0)"), "the lamps' red as " + (lampMost + 1));
+		assertTrue(sunReader.contains("mod(taken, " + (sunMost + 1) + ".0)"), "the sun's red is read as " + (sunMost + 1) + " steps");
+		assertTrue(lampReader.contains("mod(floor(taken / " + divisors[3] + ".0), " + (lampMost + 1) + ".0)"), "the lamps' red as " + (lampMost + 1));
+		assertTrue(sunReader.contains("fract(answer) * 2.0") && sunReader.contains("floor(answer)"), "the steadying pass reads both parts of the one number");
 
 		// every value at its largest and its smallest, with every amount of sun there can be: nothing is lost in the float
 		int[] most = {sunMost, sunMost, sunMost, lampMost, lampMost, lampMost};
@@ -281,16 +285,24 @@ class TraceShaderTest {
 			}
 	}
 
-	/** The shader that takes the tracer's answer apart: whichever of the engine's has the divisors (resolve.frag, as it is). */
-	private static String readerOfTheAnswer() throws IOException {
-		try (Stream<Path> all = Files.walk(ROOT)) {
-			for (Path path : all.filter(Files::isRegularFile).toList()) {
-				String source = Files.readString(path);
-				if (source.contains("floor(taken / ") && source.contains("tracedSunTint"))
-					return source;
-			}
-		}
-		throw new AssertionError("no shader takes the tracer's answer apart (floor(taken / ...) and tracedSunTint)");
+	@Test
+	void theSunsColourIsSteadiedWithItsShadowAndTheLightingReadsItFromThere() throws IOException {
+		// (open item RT4) the lighting pass no longer takes the sun's colour from the raw answer, one hard sample, but from
+		// the steadied picture the denoiser writes beside the shadow, at the same pace and held to the same neighbourhood
+		String resolve = Files.readString(ROOT.resolve("terrain/resolve.frag")), denoise = Files.readString(ROOT.resolve("trace/denoise.frag"));
+		assertTrue(resolve.contains("tracedSunTint = texelFetch(uTracedTintSteady, pixel, 0).rgb;"), "the lighting reads the steadied colour");
+		assertFalse(resolve.contains("mod(taken, 16.0)"), "and not the raw answer's");
+		assertEquals("0.12", find(denoise, "oSun = mix\\(kept, now, ([0-9.]+)\\);", "the shadow's pace"));
+		assertEquals("0.12", find(denoise, "oTint = vec4\\(mix\\(keptTint, tintNow, ([0-9.]+)\\), 1\\.0\\);", "the colour's pace"), "the colour is gathered at the shadow's pace");
+		assertTrue(denoise.contains("keptTint = clamp(keptTint, tintLeast, tintMost);"), "what was kept is held to this frame's neighbourhood: no ghost");
+		assertTrue(denoise.contains("layout(location = 1) out vec4 oTint;"), "written beside the shadow, as the renderer's target has it");
+		// the tracer sends the two more rays to the disc where the first two disagree on the colour as on the light, so
+		// the colour's edge is as wide as the shadow's; and the colour sent back is that of the light that arrives
+		assertTrue(shader.contains("if (middle == edge && all(lessThan(abs(middleTint - edgeTint), vec3(0.5 / 15.0)))) {"));
+		assertTrue(shader.contains("vec4 weight = vec4(middle, edge, third, fourth) + 0.02;"));
+		// the late rays' colour is softened over the same neighbours as their amount
+		String late = Files.readString(ROOT.resolve("lib/late_rays.glsl"));
+		assertTrue(late.contains("tint = tintSum / tintWeight;"));
 	}
 
 	// ---- the engine's own trace shaders
@@ -306,9 +318,18 @@ class TraceShaderTest {
 	@Test
 	void theDenoiseBounceAndWaterShadersCompileWithTheTexturesTheRendererGives() {
 		// (the engine draws these with OpenGL, so they are compiled for OpenGL; the bindings are OpenGL's own numbers)
-		assertEquals(List.of(0, 1, 2), samplers(fragment("trace/denoise.frag")), "the answer, the depth and what was kept");
+		assertEquals(List.of(0, 1, 2, 3), samplers(fragment("trace/denoise.frag")), "the answer, the depth, and the shadow and the colour kept");
 		assertEquals(List.of(0, 1, 2, 3), samplers(fragment("trace/bounce.frag")), "the answers, the depth, what was kept and the normals");
 		assertEquals(List.of(), samplers(fragment("trace/water.frag")), "drawn with no textures");
+	}
+
+	@Test
+	void theLightingPassesThatReadTheTracersAnswersCompile() {
+		// (as TerrainRenderer makes them: the lighting pass with the far shadow map, the blended pass, the relight)
+		List<Integer> resolve = samplers(fragment("terrain/resolve.frag", Map.of("FAR_SHADOWS", "")));
+		assertTrue(resolve.containsAll(List.of(12, 15, 24)), "the answers, the steadied shadow and the steadied colour: " + resolve);
+		assertFalse(samplers(fragment("terrain/forward.frag")).isEmpty());
+		assertFalse(samplers(fragment("foreign/light.frag")).isEmpty());
 	}
 
 	@Test
@@ -398,11 +419,15 @@ class TraceShaderTest {
 	/** The same, with these defined, as the renderer gives them. */
 	private static List<DescriptorBinding> fragment(String path, Map<String, String> defines) {
 		long compiler = shaderc_compiler_initialize(), options = shaderc_compile_options_initialize(), result = 0;
+		// (the source is put in memory of its own, not on LWJGL's scratch stack: the lighting pass with its includes is
+		// larger than the 64 KB that stack has)
+		ByteBuffer source = MemoryUtil.memUTF8(GlslPreprocessor.process(path, FILES, defines).source(), false), name = MemoryUtil.memUTF8(path),
+			entry = MemoryUtil.memUTF8("main");
 		try {
 			shaderc_compile_options_set_target_env(options, shaderc_target_env_opengl, shaderc_env_version_opengl_4_5);
 			// (the stages' inputs and outputs are matched by name in OpenGL; SPIR-V wants them numbered)
 			shaderc_compile_options_set_auto_map_locations(options, true);
-			result = shaderc_compile_into_spv(compiler, GlslPreprocessor.process(path, FILES, defines).source(), shaderc_glsl_fragment_shader, path, "main", options);
+			result = shaderc_compile_into_spv(compiler, source, shaderc_glsl_fragment_shader, name, entry, options);
 			assertTrue(result != 0, path + ": the compiler returned nothing");
 			assertEquals(shaderc_compilation_status_success, shaderc_result_get_compilation_status(result), path + " did not compile:\n" + shaderc_result_get_error_message(result));
 			return new Spirv(shaderc_result_get_bytes(result)).bindings;
@@ -411,6 +436,9 @@ class TraceShaderTest {
 				shaderc_result_release(result);
 			shaderc_compile_options_release(options);
 			shaderc_compiler_release(compiler);
+			MemoryUtil.memFree(source);
+			MemoryUtil.memFree(name);
+			MemoryUtil.memFree(entry);
 		}
 	}
 

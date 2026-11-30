@@ -1731,23 +1731,40 @@ public final class TracedSun implements SunTracer {
 			imageStore(mirror, pixel, vec4(came, 2.0));
 		}
 
+		// One ray towards a point on the sun's disc: 1 where the light from there arrives, 0 where it does not, and what
+		// stained glass made of it on the way (tint).
+		float sunRay(vec3 place, vec3 towards, uint mask, out vec3 tint) {
+			tintSeen = vec3(1.0);
+			float arrives = blocked(place, towards, 1024.0, false, true, mask) ? 0.0 : 1.0;
+			tint = tintSeen;
+			return arrives;
+		}
+
 		// How much of the sun's light arrives at a place, 0 to 1 in quarters, and what stained glass made of it on the way
 		// (tint). The sun's disc has a width, so a shadow's edge is soft, and wider the farther the thing that casts it: one
 		// ray to the middle of the disc and one to a place on it; where the two disagree the place is on an edge, and two
-		// more are sent.
+		// more are sent. The edge of a coloured patch is soft in the same way (open item RT4): where the two rays agree on
+		// the light but not on its colour, the place is on the edge of what glass throws, and the two more are sent too.
+		// The colour given is that of the light that arrives: each ray's weighed by whether its light got here, and a
+		// little for a ray stopped on the way, so a place in shadow under glass keeps the glass's colour for the light from
+		// all round (lib/lighting.glsl).
 		float sunArrives(vec3 place, float grain, uint mask, out vec3 tint) {
 			vec3 sun = frame.towardsSun.xyz;
 			vec3 side = normalize(cross(sun, abs(sun.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), up = cross(sun, side);
 			float turn = grain * 6.2831853;
 			const float WIDE = 0.018;
-			tintSeen = vec3(1.0);
-			float middle = blocked(place, sun, 1024.0, false, true, mask) ? 0.0 : 1.0;
-			tint = tintSeen;
-			float edge = blocked(place, normalize(sun + (side * cos(turn) + up * sin(turn)) * WIDE), 1024.0, false, true, mask) ? 0.0 : 1.0;
-			if (middle == edge)
+			vec3 middleTint, edgeTint, thirdTint, fourthTint;
+			float middle = sunRay(place, sun, mask, middleTint);
+			float edge = sunRay(place, normalize(sun + (side * cos(turn) + up * sin(turn)) * WIDE), mask, edgeTint);
+			// (half a step of the colour as it is sent back, fifteen steps: closer than that the two are the same colour)
+			if (middle == edge && all(lessThan(abs(middleTint - edgeTint), vec3(0.5 / 15.0)))) {
+				tint = (middleTint + edgeTint) * 0.5;
 				return middle;
-			float third = blocked(place, normalize(sun + (side * cos(turn + 2.1) + up * sin(turn + 2.1)) * WIDE), 1024.0, false, true, mask) ? 0.0 : 1.0;
-			float fourth = blocked(place, normalize(sun + (side * cos(turn + 4.2) + up * sin(turn + 4.2)) * WIDE * 0.5), 1024.0, false, true, mask) ? 0.0 : 1.0;
+			}
+			float third = sunRay(place, normalize(sun + (side * cos(turn + 2.1) + up * sin(turn + 2.1)) * WIDE), mask, thirdTint);
+			float fourth = sunRay(place, normalize(sun + (side * cos(turn + 4.2) + up * sin(turn + 4.2)) * WIDE * 0.5), mask, fourthTint);
+			vec4 weight = vec4(middle, edge, third, fourth) + 0.02;
+			tint = (middleTint * weight.x + edgeTint * weight.y + thirdTint * weight.z + fourthTint * weight.w) / (weight.x + weight.y + weight.z + weight.w);
 			return (middle + edge + third + fourth) * 0.25;
 		}
 

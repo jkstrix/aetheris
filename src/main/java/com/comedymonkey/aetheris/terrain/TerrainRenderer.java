@@ -337,8 +337,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final float[] tracerLights = new float[63 * 4];
 	private GpuTexture tracerAtlas, tracedMirror, waterDepth, waterDepthBuffer;
 	private GpuFramebuffer waterDepthTarget;
-	/** The traced sun's shadow steadied over time: two pictures, this frame's made from the last's, turn about. */
-	private final GpuTexture[] steadySun = new GpuTexture[2];
+	/**
+	 * The traced sun's shadow steadied over time: two pictures, this frame's made from the last's, turn about; and beside
+	 * each, in the same target, the colour stained glass gave the sun's light, steadied with it (trace/denoise.frag).
+	 */
+	private final GpuTexture[] steadySun = new GpuTexture[2], steadyTint = new GpuTexture[2];
 	private final GpuFramebuffer[] steadySunTarget = new GpuFramebuffer[2];
 	private int steadyTurn;
 	/** Bounced light gathered over time, likewise two pictures turn about; and how strong it is (0 for none). */
@@ -1606,6 +1609,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (tracedLight != null) {
 			layers.add(new TextureBinding(12, tracedLight, layerSampler));
 			layers.add(new TextureBinding(15, steadySun[steadyTurn], layerSampler));
+			layers.add(new TextureBinding(24, steadyTint[steadyTurn], layerSampler));
 			if (bounceTraced)
 				layers.add(new TextureBinding(16, gatheredBounce[steadyTurn], layerSampler));
 		}
@@ -1911,10 +1915,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			tracedMirror = tracedLight != null && mirroring ? mirror : null;
 			bounceTraced = tracedLight != null && mirror != null && bouncing;
 			if (tracedLight != null) {
-				// the sun's answer, steadied over time (shaders/trace/denoise.frag)
+				// the sun's answer and the colour glass gave it, steadied over time (shaders/trace/denoise.frag)
 				steadyTurn ^= 1;
 				device.drawFullscreen(traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(0, tracedLight, layerSampler),
-					new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, steadySun[steadyTurn ^ 1], lightmapSampler)), uniforms);
+					new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, steadySun[steadyTurn ^ 1], lightmapSampler),
+					new TextureBinding(3, steadyTint[steadyTurn ^ 1], lightmapSampler)), uniforms);
 				if (bounceTraced)
 					device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], List.of(new TextureBinding(0, mirror, layerSampler),
 						new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler),
@@ -2628,8 +2633,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		for (int i = 0; i < 2; i++) {
 			steadySun[i] = layer("traced sun, steadied " + i, TextureFormat.R32F);
-			steadySunTarget[i] = device.createFramebuffer(new FramebufferDesc("traced sun, steadied " + i, List.of(steadySun[i]), null));
+			// (ten bits a colour: steadied a little at a time, eight bits would stop short of the colour by a few steps)
+			steadyTint[i] = layer("traced sun's colour, steadied " + i, TextureFormat.RGB10_A2);
+			steadySunTarget[i] = device.createFramebuffer(new FramebufferDesc("traced sun, steadied " + i, List.of(steadySun[i], steadyTint[i]), null));
 			device.clearColor(steadySunTarget[i], 0, 1, 0, 0, 0);
+			device.clearColor(steadySunTarget[i], 1, 1, 1, 1, 1);
 		}
 		for (int i = 0; i < 2; i++) {
 			gatheredBounce[i] = layer("bounced light " + i, TextureFormat.RGBA16F);
@@ -2712,6 +2720,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		for (int i = 0; i < 2; i++) {
 			steadySunTarget[i].close();
 			steadySun[i].close();
+			steadyTint[i].close();
 		}
 		for (int i = 0; i < 2; i++) {
 			gatheredBounceTarget[i].close();

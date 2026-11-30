@@ -325,6 +325,32 @@ class TracedFrameTest {
 		}
 	}
 
+	/**
+	 * The colour stained glass gave the sun's light is steadied with the shadow (open item RT4): the denoiser reads what it
+	 * kept of both last frame and writes both, and the lighting pass reads both as written this frame; the two pictures
+	 * turn about from frame to frame.
+	 */
+	@Test
+	void theSunsColourIsSteadiedWithItsShadowAndReadAsSteadied() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			for (int frame = 0; frame < 2; frame++) {
+				rig.frame();
+				Call denoise = rig.only("trace/denoise");
+				Call resolve = rig.only("terrain/resolve");
+				String kept = denoise.textures().get(3), made = resolve.textures().get(24);
+				assertNotNull(kept, "the colour kept last frame is read");
+				assertNotNull(made, "the lighting reads the steadied colour");
+				assertTrue(kept.contains("traced sun's colour, steadied") && made.contains("traced sun's colour, steadied"), kept + ", " + made);
+				assertFalse(kept.equals(made), "read from one picture and written to the other");
+				// (and the shadow beside it, from the same turn)
+				assertEquals(made.replace("traced sun's colour, steadied", "traced sun, steadied"), resolve.textures().get(15));
+			}
+		}
+	}
+
 	/** A frame whose own rays found nothing to answer sends no late rays and traces no maps: the drawn maps are read. */
 	@Test
 	void withoutAPictureFromTheTracerTheDrawnMapsAreRead() throws InterruptedException {
