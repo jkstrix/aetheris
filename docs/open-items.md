@@ -18,7 +18,8 @@ with the lamps' fittings (the soul lantern, the pendant lamp, the bollards' pool
 **How the optimisation pass is measured (the owner, 2026-11-30): at the worst case.** "We should be testing at worse
 case and optimising for it." So: native 3840x2160 with no DLSS and no frame generation, every feature on and at its
 highest, in a heavy scene, with only one game on the graphics card. The owner's own figure that day was about 60
-frames a second at native 3840x2160. Figures with DLSS are given beside those, not in their place.
+frames a second at native 3840x2160. Of the place where that was: "There was a lot of lights, transparent objects and
+reflections", which is the heavy scene to measure in: many lamps, much glass and water, and mirroring surfaces, together. Figures with DLSS are given beside those, not in their place.
 
 **The optimisation pass, which the owner has put at the end (6):** RT22 (what capturing entities' colours for
 reflections costs the CPU), RT23 (the lamp shadows' steadying pass, about 0.3 ms among lamps at night), E11 (moving
