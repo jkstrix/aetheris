@@ -22,6 +22,11 @@ the end says how to settle what is not.
   frame work (`FlwTaskExecutor.syncPoint`) before it found that out, and wrote an empty frame down for the tracer every
   frame (the "573 results in 573 frames"). Now it asks first, without waiting, and does nothing at all: no wait, no state
   saved or put back, no capture, no fence, no result. The tracer is told once, when it still has parts to lose.
+- **Second round, after the card** (at the end: "Second round"): the culling was right but the cost did not move, and
+  `syncPoint` was 1 µs. The cost followed what was written down for the tracer, every frame, in reach or not in view. Now
+  a draw is written down only when its parts changed (moved by themselves, changed, came into reach, or are not held);
+  still lamps, signs and machines cost nothing after their first capture; with nothing in view and nothing to write down,
+  the pass is left out. Its pieces are now in the whole-frame report, each on its own line.
 
 ## How Flywheel culls, and what an instancing backend can take of it
 
@@ -268,3 +273,172 @@ everything on and at its highest, a heavy scene, only one game on the card), whe
    and looks right; at most its first frame is lit as with Flywheel in Lighting off (should not be seen).
 8. **Contraptions** (a bearing, a minecart contraption, an airship's block entities): drawn and shadowed as before.
 9. **The log** has no "Aetheris's Flywheel backend failed" and no "The parts' depth test could not be made" line.
+
+## Second round, after the card
+
+The first round ran on the card (3840x2160, DLSS quality) and was merged. The culling was right: a line of Create cogs
+and the street's lamps drew as before, with nothing missing while turning at 200 degrees a second or 0.12 s after
+snapping round. The cost had not moved (the coordinator's readings, measured on the card):
+
+| Where | engine stage: structures, CPU / GPU | What the report line said |
+|---|---|---|
+| Over the lake | 0.42 / 0.39 ms | 20 instancers, 48 instances, 0 in view, 48 written down (the street's lamps 120 blocks overhead, within the reach); waited 1 µs; 912 quads; 584 of 587 results the same |
+| Facing six cogs | 0.67 / 0.63 | 97 instances, 16 in view |
+| Facing away from them | 0.93 / 0.55 | 210 instances, 79 in view (the street came into view) |
+| In the street | 0.91 / 0.69 | 235 instances, 95 in view |
+| In the street, facing away | 0.75 / 0.73 | 236, 85 in view, 78 behind the terrain |
+
+So `syncPoint` was not it (1 µs), the lake was not an empty case, and the cost followed what was written down, not what
+was drawn.
+
+### What the wait was
+
+The whole path was read again end to end (`FlywheelGuest`, `GbufferEngine`, `GbufferDrawManager`, `terrain/ShapeCapture`,
+`CapturedShapes`, `PartOcclusion`, and `Gl46Device`'s buffers, copies, fences and `drawForeign`). Findings:
+
+1. **No call in it waits for the GPU by its own definition.** A fence is only asked whether it has passed
+   (`Gl46Fence.isSignaled`: `glClientWaitSync` with no flags and a timeout of 0); the read-back buffer is persistently
+   mapped; nothing calls `glFinish`, `glGetBufferSubData` or `glMapBuffer`, and no query's result is fetched here.
+2. **But every frame, everything within reach was written down**, whether it had moved or not: each part's vertex shader
+   wrote every vertex, a barrier, a copy into the read-back buffer and a fence; the next frame the fence was asked, the
+   whole result copied out of the mapped memory and compared with the last (584 of 587 the same); and the pass, with its
+   state saved and put back and Flywheel's preparing, ran even with nothing in view, because the 48 lamps were "for the
+   tracer".
+3. **Two of those calls are of the kind a threaded OpenGL driver answers only after its own thread has caught up** with
+   everything queued before them (NVIDIA's "threaded optimisation", on by default): asking a fence (`glClientWaitSync`),
+   and the `glGet` queries with which `drawForeign` takes up the state the foreign code left (`SavedState`, after the
+   draw). Queued before them is the whole terrain pass. A wait for the driver's thread is CPU time during which the stage
+   gives the card nothing, which makes the stage's GPU time (between its two timestamps) follow its CPU time: what was
+   seen. This is reasoned from how such drivers behave, not measured: the new marks below show which piece the time is in.
+4. **A fault found on the way**: buffers read by the CPU are mapped without `MAP_COHERENT_BIT`, and OpenGL makes what the
+   GPU copies into such a buffer visible to the mapping only after a `glMemoryBarrier(GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT)`
+   before the fence (OpenGL 4.6, section 6.2). There was none, so the CPU could read stale bytes (which would also have
+   looked "the same as the one before"). `Gl46Device.copyBuffer` now issues it after any copy into such a buffer. It does
+   not wait. (It serves the exposure meter's, frame generation's and the parts' depth test's read-backs too.)
+
+So the fix is to stop doing the work in the frames where nothing has changed, and to stop asking fences every frame.
+
+### What is written down when now
+
+Each G-buffer draw of a listed instancer is written down under its own key (the draw), and what came back of it is kept
+by `ShapeCapture` with its quads. Each frame the capture can record (no result on its way back), each listed instancer
+with anything within the reach is **written down** when, and only when:
+
+- an instance of it within the reach moves by itself: a Create rotating instance with a speed (it turns by
+  `flw_renderSeconds` in `create:instance/rotating.vert`), a scrolling or scrolling-transformed one with a speed (its
+  texture moves by `flw_renderTicks`, which changes the colour written down), read from the instance's bytes
+  (`InstanceBounds.motionOf`), or a mesh's material is Flywheel's glint; or
+- an instance of it has changed since it was last written down: Flywheel's own changed marks, which every add, removal,
+  move by a removal and change of numbers sets (a part that starts or stops turning changes its speed, so it is written
+  down that frame); or
+- the instances of it within the reach are not those it was last written down with (one came into reach or left it); or
+- what came back of one of its draws is not held (never written down, let go of, written down from another render origin,
+  or there was no room for it last time).
+
+Otherwise its draws are **kept**: the tracer has them as last written down, and nothing of them is drawn for the tracer.
+A frame's plan is the draws whose parts the tracer is to have, in order. A frame whose plan is the last one again and
+writes nothing down does nothing at all: no copy, no fence, no result. A draw that leaves the plan (out of reach, gone) is
+taken out of the tracer without anything written down (a result with no copy and no fence). When a result comes, the
+draws written down are made into quads again only if what came back differs from what is held for them; the kept ones
+are copied from what is held; only the draws made again are copied into place when nothing else moved. A new tracer is
+given what is held at once (`offer`). With nothing in view and nothing to write down, the G-buffer pass is left out, and
+Flywheel's preparing is done at Flywheel's own draw (the game's block entities stage), where Flywheel's own backends do it.
+
+The places are relative to Flywheel's render origin, which moves only when the camera has gone 256 blocks from it (and
+then Flywheel clears and makes again every instance), so no cell of its own is needed.
+
+**Per instancer: built.** A base of turning machines costs only the instancers that turn. **Per instance: not built.**
+Within one instancer (all of one model, a shaft say) the still instances are written down with the turning ones. Keeping
+them apart would need what is held to be kept per instance and joined again in the order of each frame's in-reach
+instances, whose indices Flywheel shifts on every removal; it is possible, but more to get wrong for a smaller saving, and
+it was left.
+
+**Still written down every frame the capture can record**, as before: instancers not listed (a type the backend does
+not know, a contraption's or sub-level's embedding), shown in the line as "of a kind drawn whole". What comes back of them
+is compared per draw, and the same is not made into quads again.
+
+**The parts' depth test's count** (for the report) is read back once in 32 tests, and its fence asked only three frames
+after, so that no fence is asked every frame.
+
+### Per-frame counts, counted from the code
+
+| | Before (first round) | Now, from the second frame on |
+|---|---|---|
+| **Over the lake** (48 still instances in 20 instancers, all within the reach, none in view) | wait for Flywheel's work; the 48 listed; their entries sent; the state saved and put back; Flywheel's preparing; 20 draws, every vertex of the 48 written down (912 quads, 58 KB); a copy and a fence; the next frame the fence asked, 58 KB copied out of the mapped memory and compared | wait for Flywheel's work (1 µs on the card); the 48 listed and 20 instancers decided (all still, all held); the plan of 20 kept draws compared with the last, the same: nothing more. No entries sent, no state saved, no draws, no copy, no fence, no fence asked, no read-back. Flywheel's preparing at Flywheel's own draw |
+| **In the street** (235 still instances, 95 in view) | as above for 235, the 95 in view drawn | wait; 235 listed and decided; 95 entries sent and one test of 95 against the pyramid; the state saved and put back; Flywheel's preparing; the draws of the instancers with something in view, only those in view doing the vertex work; the plan kept, compared, the same: no copy, no fence, no read-back. A fence asked once in 32 frames for the report |
+| **Six turning cogs** | everything within reach written down each frame | only the cogs' instancer(s) written down each frame the capture can record; everything else kept |
+
+Not measured: none of this has run. The targets were the lake's stage at about 0.00 ms and the street's at its draws
+alone, well under 0.2 ms.
+
+### The pass in the whole-frame report
+
+New parts of the whole-frame ledger (`diag/WholeFrame`, after "engine: moving structures and Flywheel into the
+G-buffer"), each with its CPU and GPU time on its own line:
+
+| Part | What is in it |
+|---|---|
+| Flywheel: waiting for its frame work at the G-buffer pass | `syncPoint` |
+| Flywheel: choosing what is drawn and written down | the listing, the decisions, a plan of kept draws |
+| Flywheel: parts' entries sent and tested against the depth pyramid | `PartOcclusion.send` |
+| Flywheel: graphics state saved, bound and put back round its drawing | `drawForeign`, but what is inside the two parts below |
+| Flywheel: its preparing (uniforms, instance buffers, meshes, light) | `Uniforms.update`, `environmentStorage().flush()`, `prepare` |
+| Flywheel: draws into the G-buffer | the draws, and the plan (written down or kept) |
+| Flywheel's parts for the tracer: copied for the CPU, fenced | `endFrame`'s copy and fence |
+| Flywheel's parts for the tracer: read back | the copy out of the mapped memory |
+| Flywheel's parts for the tracer: compared and made into quads | the comparing and making |
+| Flywheel's parts for the tracer: handed to the tracer | laying out and `setParts` |
+
+(The ledger's limit of parts went from 128 to 192 to take them, with the stages the tests define.)
+
+### What changes in the picture
+
+Within the reach, nothing that is drawn or moves. One thing does change: a still part with an animated texture (a sprite
+that changes frame by frame in the atlas) keeps, in traced reflections only, the colour it had when last written down (a
+mean over a small mip level); before, it was written down every frame. Its shadows and its drawing are unchanged.
+
+### Tests
+
+`./gradlew test`: **799 tests, 0 failures, 9 skipped**. New or changed in this round:
+
+- `ShapeCaptureTest.whatIsKeptIsGivenAsItWasAndAFrameThatOnlyKeepsWhatItKeptDoesNothing`: a lamp kept beside a cog
+  written down again; the lamp as first written down, the cog as now; three frames that only keep: no result, no fence,
+  no copy, the tracer told nothing; a new tracer given what is held; the cog let go of with no fence; the lamp written down
+  again from the same bytes not given again; held only for the origin it was drawn from.
+- `ShapeCaptureTest.aFrameCannotWriteDownWhileAResultIsOnItsWayBack`.
+- `ShapeCaptureTest.aFrameWithNothingWrittenDownAsksNothingOfTheGpu`, changed: the first empty frame gives its result at
+  once; the same empty plan again gives none (E11's version gave an empty result every frame, which E14 removes).
+- `PartCullingTest.anInstancerNotWrittenDownThisFrameListsOnlyWhatIsInViewAndTheDeciderIsToldWhatIsInReachAndWhetherItMoves`.
+- `PartOcclusionTest`: the count read back only after three frames, and once in 32.
+
+The decisions in `compat/flywheel` (which instancer is written down) cannot be run without Flywheel's classes; they are
+the rules above, in `GbufferDrawManager.cull` and `CullingInstancer`.
+
+### Risks of this round
+
+- **A part whose look changes without its instance changing** (an animated texture) keeps its reflected colour (above).
+- **A visual that changes an instance without marking it changed** was already wrong on the GPU; now its traced shadow
+  also stays as it was until something marks it.
+- **Flywheel's marks**: the decision reads Flywheel 1.0.6's `changed` bits through `CullingInstancer`; the marks seen by
+  the listing are not counted twice when Flywheel's writing clears them in the same frame.
+- **The barrier** now issued after every copy into a CPU-read buffer: it does not wait; it is what OpenGL asks for.
+- **If point 3 is the cause in the street**, the state queries after the foreign draw remain (the street must draw); the
+  report's "graphics state saved, bound and put back" line will say so, and the cure would be in `drawForeign` itself.
+
+### Card check list, second round
+
+1. **Over the lake**, lamps overhead, nothing in view: `report`. "engine stage: structures" about 0.00 ms CPU and GPU.
+   The moving structures line: `48 within the tracer's reach, 0 written down for it this frame`, and in the parts' text
+   `written down in N frames, K frames only kept or let go of`, with N no longer growing from frame to frame. In the
+   whole-frame report, every "Flywheel..." line about 0 but the wait and the choosing (a few µs).
+2. **In the street**: the stage should be about its draws: read "Flywheel: draws into the G-buffer", "...its preparing"
+   and "...graphics state saved, bound and put back" (if the last is large, it is the driver catching up at the state
+   queries: point 3 above). The "parts for the tracer" lines about 0. Target: well under 0.2 ms for the stage.
+3. **Facing six turning cogs**: "written down for it this frame" is the cogs' instancer(s) only; the read-back and quads
+   lines show their cost; the cogs' traced shadows turn smoothly, a frame or two behind as before.
+4. **Start and stop a machine** (a lever on a motor): its cogs' shadows stop where they stop, and start turning when it
+   starts, the same frame or the next.
+5. **Walk 256 blocks away from a still machine and back**: its traced shadow goes and comes back.
+6. **Place and break a lamp or a cog within reach**: its traced shadow appears and goes at once.
+7. **A contraption** (a bearing, an airship): drawn and shadowed as before ("of a kind drawn whole" in the line).
+8. **The log**: no "backend failed", no "depth test could not be made".
