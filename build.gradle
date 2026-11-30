@@ -208,12 +208,12 @@ neoForge.ideSyncTask generateModMetadata
 // ---- The mod's own bridge to NVIDIA's NGX (native/aetheris_dlss.cpp; docs/phases/11-dlss-bridge.md)
 // Built with the Visual Studio Build Tools against NVIDIA's DLSS SDK, and packed into the client's jar as a resource
 // (aetheris-native/aetheris_dlss.dll). No file of NVIDIA's is committed or packed as it is: the SDK stays where it is on
-// the build machine, its static library is linked into the bridge, and NVIDIA's own nvngx_dlss.dll is fetched by the
-// player, with consent, at run time.
+// the build machine, its static library is linked into the bridge, and NVIDIA's own nvngx_dlss.dll and nvngx_dlssg.dll
+// are fetched by the player, with consent, at run time.
 //
 // Where the SDK is: the environment variable DLSS_SDK, or else -PdlssSdk=folder, or else gradle.properties (this machine's path).
 // Where the Vulkan headers come from: -PvulkanHeaders=folder (one holding vulkan/vulkan_core.h), or the Vulkan SDK's
-// Include folder when VULKAN_SDK is set; otherwise two files of Khronos's Vulkan-Headers at a pinned tag are fetched
+// Include folder when VULKAN_SDK is set; otherwise three files of Khronos's Vulkan-Headers at a pinned tag are fetched
 // into build/ and checked against their SHA-256 (they are not committed either).
 // When the SDK, the Build Tools or Windows is missing the task is skipped, saying why, and the mod builds without DLSS.
 def dlssSdkPath = (System.getenv('DLSS_SDK') ?: findProperty('dlssSdk'))?.toString()
@@ -223,6 +223,8 @@ def khronosHeadersTag = 'v1.3.236'
 def khronosHeaders = [
         'vulkan_core.h': '2bbf8f9b4a2804423ac1d7d44b428441aade43d3ee5702d3fb559ea0eebf4753',
         'vk_platform.h': '6103e0dd164567caaf887a18ea0f8c267e227ad4afaf94437bd9919b8d50d050',
+        // (NVIDIA's frame generation helpers include vulkan.h, which with no platform named includes only the two above)
+        'vulkan.h': '3271c3f271bcef2efe7543a36e44034527d321fafbcb5aaaeb076f6862ce98b0',
 ]
 def fetchedHeaders = layout.buildDirectory.dir('vulkan-headers')
 def vswhere = new File(System.getenv('ProgramFiles(x86)') ?: 'C:/Program Files (x86)', 'Microsoft Visual Studio/Installer/vswhere.exe')
@@ -248,7 +250,7 @@ def givenVulkanHeaders = {
 }.call()
 
 var fetchVulkanHeaders = tasks.register('fetchVulkanHeaders') {
-    description = "Fetches Khronos's Vulkan core header (pinned tag and SHA-256) for building the DLSS bridge."
+    description = "Fetches Khronos's Vulkan headers (pinned tag and SHA-256) for building the DLSS bridge."
     outputs.dir fetchedHeaders
     onlyIf('the Vulkan headers were not given') { givenVulkanHeaders == null }
     doLast {

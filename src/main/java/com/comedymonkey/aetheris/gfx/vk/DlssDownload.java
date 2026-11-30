@@ -109,7 +109,12 @@ public final class DlssDownload {
 
 	/** NVIDIA's DLSS library, of the one pinned version, from NVIDIA's own repository into the mod's folder for it. */
 	public static DlssDownload ofNvidia(DlssFiles files) {
-		return new DlssDownload(files.nvidiaFile(), DlssFiles.NVIDIA_SHA256, DlssFiles.NVIDIA_BYTES, () -> https(DlssFiles.NVIDIA_URL));
+		return of(files, DlssFiles.Nvidia.SUPER_RESOLUTION);
+	}
+
+	/** One of NVIDIA's libraries, of the one pinned version, from NVIDIA's own repository into the mod's folder for them. */
+	public static DlssDownload of(DlssFiles files, DlssFiles.Nvidia library) {
+		return new DlssDownload(files.file(library), library.sha256(), library.bytes(), () -> https(library.url()));
 	}
 
 	/** A GET over HTTPS, following redirects; nothing about the player is sent beyond what any request carries. */
