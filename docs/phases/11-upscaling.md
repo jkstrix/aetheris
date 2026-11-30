@@ -129,13 +129,14 @@ into the shifted world (it would sit half a pixel off). None was found in the so
 - True motion of anything that moves by itself. The engine draws no moving structures yet (E5); the mask and the free
   room in the format are where they would go.
 
-## U3. Render size apart from output size: research R-U.1, and why this work stops here
+## U3. Render size apart from output size
 
 U3 began, as the plan asks, with research written down before any code: how the game sizes its main target, what each
 installed mod does with that size, and which of the plan's two ways is sound. Read from the decompiled sources of
 Minecraft 1.21.1 with NeoForge, Veil 4.3.2 (as shipped in Sable 2.0.6), Flywheel, Sable, Aeronautics, Simulated and
-Create. The evidence says **neither way is sound without changing another mod**, so no code of U3 was written and,
-as instructed, U4 was not started either.
+Create. The first round of it (this section down to "Decision") found **neither way sound as it stood**, and the work
+stopped there. The owner then asked for the first option it named, made by the mod and not by a change to Veil: that
+second round, Veil's own resizing path, and what was built on it follow under "R-U.1 continued".
 
 ### How the game sizes and uses its main target
 
@@ -215,15 +216,14 @@ Flywheel's culling reads the whole depth texture as the picture, so it would cul
 (Create's contraptions vanishing or flickering). Veil's lights would reconstruct places with `gl_FragCoord / ScreenSize`
 over the whole window while the picture is in a corner. Each of these is another mod's shader or code.
 
-### Decision
+### Decision (first round)
 
 Neither way can be made sound with what this work may change (additive mixins; nothing of another mod's redirected,
 overwritten or patched). The deciding fact is Veil's cached dynamic-buffer framebuffer, which is in play in the owner's
 pack whenever a lamp is lit; Flywheel's whole-texture depth pyramid and Sable's window-sized `ScreenSize` close off the
-viewport way independently. So, as the brief says, this work stops at the end of U2: no half of U3 was built, and U4,
-which the plan builds on U3, was not started.
+viewport way independently. So, as the brief said, the first round stopped at the end of U2.
 
-What would open U3, for the owner to choose between (none is done here):
+What would open U3, as offered to the owner then (the owner chose the first, made by the mod; see "R-U.1 continued"):
 
 1. **Smaller targets, with Veil's cooperation**: Veil dropping or rebuilding its per-name dynamic-buffer framebuffers when
    the main target's textures change (a change in Veil, or an API of Veil's to ask for it). With that, the Veil-style
@@ -243,7 +243,87 @@ writes into the game's main colour, which is RGBA8 (constraint C6), and the game
 texture in screen colour. "Tone mapping and the look's grading moved after the upscaler" (plan, section 2) needs an
 HDR main target, which changes what Flywheel, Veil and Aeronautics read: the same kind of change as U3, and to be
 researched with it. Bloom alone could move (it is composited over the frame in one pass). Whether DLSS's path for
-screen-colour input is good enough is for N2 to find out.
+screen-colour input is good enough is for N2 to find out. (The owner has since decided: no HDR main target; see "What
+NVIDIA's guide says".)
+
+### R-U.1 continued: Veil's own resizing path, and the smaller-targets way checked again
+
+**What Veil does when the window is resized** (Veil 4.3.2). Its `PipelineGameRendererMixin` injects at the tail of
+`GameRenderer.resize` and calls `VeilRenderSystem.resize(main.width, main.height)` (marked `@Internal`), which is
+`VeilRenderer.resize` (`VeilRenderer.java:193-198`):
+
+1. `FramebufferManager.resizeFramebuffers`: every framebuffer whose definition has no fixed size is made again from its
+   definition at the new size, and the old one freed (`initFramebuffer`). In the installed mods that is `veil:light`
+   (RGB16F with a depth renderbuffer) and `veil:post` (RGB16F); Simulated's is fixed at 1024, and no other mod defines
+   one.
+2. `DynamicBufferManager.resizeFramebuffers`: `deleteFramebuffers()` frees every framebuffer it had made, both the
+   cached one per render type (the one that wrapped the main target's textures as they were when made, the fact that
+   stopped the first round) and the per-frame pool from `getDynamicFbo`, and removes them from the framebuffer manager;
+   then each of the five dynamic buffers (albedo RGBA8, normal RGB8 snorm, light UV RG8, light colour RGB8, debug
+   RGBA16F) is given storage of the new size in place (`glTexImage2D` on the same texture name).
+3. `VeilFirstPersonRenderer.free()` and `VeilBloomRenderer.free()`: both framebuffers are freed; each is made again from
+   the main target the next time it is wanted (both also remake themselves whenever the main target's size differs from
+   theirs).
+
+So Veil already has, in one call, everything needed to make all of its screen-sized state agree with the main target
+as it is at that moment: the cache that stopped the first round is dropped by it. Nothing listens for anything; it is
+called, and it can be called by the mod. It costs, each call: two framebuffers and three textures made anew (the
+`veil:light` colour and depth, `veil:post`), five textures given new storage, every cached framebuffer freed (made
+again lazily, framebuffer objects only), and the first-person framebuffer and its depth texture made again at the hand.
+
+**Keeping two sets and swapping which is current** was weighed and not taken. Veil keeps its framebuffers in a private
+map, its dynamic buffers in a private map of a private nested record type in an internal class, and its first-person
+and bloom framebuffers in private statics; swapping them would mean reaching into all of those by reflection, and its
+caches would still need dropping at every swap. Driving Veil's own resize is one call into a path Veil runs itself.
+
+**The way built**: smaller targets, done as Veil's own perspective renderer does it, with Veil's resize driven at each
+change of size:
+
+- At the call of `resetProjectionMatrix` in `GameRenderer.renderLevel` (the jitter's hook), before the game culls and
+  draws: the main target lends itself the framebuffer, colour and depth textures, width, height and view size of a
+  render-size `TextureTarget` of the mod's own (`RenderSize.lend`); the window's width and height are set to the render
+  size (as Veil's `VeilLevelPerspectiveRenderer` does for its views); `VeilRenderSystem.resize(render size)` is called
+  (`compat.veil.VeilSizes`, only when Veil is installed); the game's entity-outline post chain is resized to the render
+  size, with the main target lent, whenever that size or the window has changed (`LevelRenderer.resize`, which
+  `PostChain.resize` reads the main target's size in); and the main target is bound with its (now render-size) viewport.
+- At the profiler's "hand" section in `GameRenderer.renderLevel` (after the `AFTER_LEVEL` stage, before the depth clear
+  Veil redirects and before Veil's first-person pass binds): the main target gets its own textures and size back, the
+  window its own size, Veil `resize(window size)`, and the world is brought up to the window's size into the main
+  target's own colour (`upscale.Upscaler`: a smooth stretch; U4's temporal upscaler when that is on).
+- Safety: should the frame be cut short between the two, the main target is given back at the frame's end; and before
+  the main target's textures are destroyed (`RenderTarget.destroyBuffers`, a window resize) it is given back first.
+- At a render scale of 100, with the engine off, in panoramic screenshots, or after Veil could not be driven, nothing is
+  lent, made or resized; going back to 100 gives the outline chain the window's size again and frees the target.
+
+**The other things the first round named, checked against truly smaller targets:**
+
+| Who | What it does | With the main target and window lent at render size |
+|---|---|---|
+| Flywheel | Depth pyramid sized from `main.width/height` every frame and read over the whole depth texture; OIT buffers sized from the main target every frame, the main depth attached every frame, pixels read by `gl_FragCoord` | Consistent: the whole texture is the picture again. `flw_viewportSize` (line width) is the window's, now the render size, which is right for lines drawn into it |
+| Sable | Water occlusion buffers sized from the main target every frame, drawn with their own full viewport, read at `gl_FragCoord / ScreenSize`, `ScreenSize` the window's | Consistent, the window being the render size during the world |
+| Aeronautics | Balloon overlay sized from the window, compared every frame; Veil post pipeline over `minecraft:main` and `veil:post`; levitite reads main depth at `gl_FragCoord / ScreenSize` | Consistent: the overlay follows the (lent) window, `veil:post` is resized with Veil, and the main target is the render size |
+| Simulated | Fixed-size framebuffers; sub-levels through Veil's `getDynamicFbo` and `AdvancedFbo.unbind` (main `bindWrite(true)`) | Consistent: unbind binds the lent main target at the render size |
+| Veil, world | Light pass into `veil:light`, a full-rect depth blit from main, lights at `gl_FragCoord / ScreenSize`; composite at the tail of `renderLevel`; post at each stage | Consistent: all render size |
+| Veil, nested views | `VeilLevelPerspectiveRenderer` saves the main target's fields and the window's size and puts them back | It saves and restores the lent values, so the world goes on lent after it |
+| Veil, after the hand | First-person framebuffer made from the main target's size; lights into `veil:light`; `renderPost(null)` after the outlines | Consistent: Veil has been resized back to the window, the main target is its own |
+| Vanilla | Entity outlines: `entityTarget.clear()` sets its own viewport and main is then bound with `bindWrite(false)`; `doEntityOutline` after the hand stretches `entityTarget` over the window | Consistent with the chain at the render size: the viewport it leaves is the render size, and the stretch to the window is what an upscale is. The transparency chain exists only under Fabulous, which the engine sets to Fancy. `GameRenderer`'s post effect (a spectator's mob view) runs after the hand on the window-size main target |
+| Vanilla, resize | `Minecraft.resizeDisplay` resizes the main target and calls `GameRenderer.resize`, which resizes the outline chain and Veil to the window | Happens between frames, with nothing lent; the mod's hook at `GameRenderer.resize` marks the outline chain to be sized again at the next frame, and Veil is resized at each frame anyway |
+| The engine | G-buffer, motion vectors and every pass sized from the view, which is made from the main target | Render size, as the plan wants; its hand relight is left out while scaled (below) |
+
+**Decision (second round): sound on the evidence, at a cost, and built behind the render scale setting (default 100).**
+The cost is Veil's resize twice a frame while scaled with Veil installed: about ten texture allocations or
+re-allocations and a dozen framebuffer objects a frame at the render and window sizes. Not measured; it is to be
+measured on the card before render scale is recommended, and if it is too dear, the two-sets way above is what would
+replace it.
+
+**What is not right at a render scale below 100:**
+
+- The engine's own relighting of the hand, and the glow of a carried light, are left out: the hand is drawn at the
+  window's size over the upscaled world, and the engine's pictures of the frame are the render size's. The hand keeps
+  the game's own light, and Veil's first-person light as before.
+- Anything another mod sizes once from the window outside a resize and keeps (none was found) would be wrong.
+- The window's width and height are the render size for the length of the world pass, which anything reading them for
+  another purpose then sees.
 
 ## What NVIDIA's guide says (read 2026-11-30)
 
@@ -312,7 +392,9 @@ better picture.
 
 ## Debt
 
-- U3 and U4 are not built (above). The greyed-out "Upscaling (DLSS)" button stays greyed out.
+- The greyed-out "Upscaling (DLSS)" button stays greyed out until N2.
+- At render scales below 100 the engine's hand relight is left out (U3, "What is not right").
+- Veil's resize twice a frame while scaled is not measured.
 - `uJitter.zw` (phase, number of phases) is read by no shader yet; it is there for a frame capture to show and for U4.
 - The motion image is not read by anything but its debug view until U4 or N2 exists.
 
@@ -334,7 +416,7 @@ program that is not committed: all compile. Compiling is not running.
 
 With the full mod set (Create, Sable, Aeronautics, Veil, Flight Goggles Compat), engine on, settings on the Aetheris
 video screen under "Ray tracing and upscaling". The overlay's report, or `-Daetheris.devScreenshots=true`, writes the
-line `upscaling: render WxH, output WxH; jitter ...; motion vectors ...` to the log.
+line `upscaling: render WxH, output WxH; jitter ...; motion vectors ...; upscaler ...` to the log.
 
 1. **Everything off** (as installed): the frame is as on `main`; the log line says `jitter off; motion vectors not made`.
 2. **Jitter on**, standing still: the world shimmers by under a pixel (edges crawl, fine detail flickers); the hand,
@@ -348,5 +430,13 @@ line `upscaling: render WxH, output WxH; jitter ...; motion vectors ...` to the 
    magenta along the edge that has just come into view. Walking forward: colours grow from the middle outwards, strong
    near and faint far. Creatures and Create's moving parts show the camera's motion only and are darker. With Motion
    Vectors switched on (and the debug layer back to the picture) the log gives their GPU time.
-4. **Upscaling (U3, U4)**: nothing to see; the button stays greyed out. The choice to make is in "U3 ... Decision".
+4. **Render scale (U3)**, Temporal Upscaler off: set Render Scale to Performance (50%). The game is whole and playable;
+   the world is softer (stretched), the hand, crosshair, hotbar and chat sharp at the window's size. The log line says
+   `render 1920x1080, output 3840x2160` (at 4K) and the log has `The world is drawn at ... for a window of ...`. Look at,
+   with jitter off, each of: Create's contraptions and belts (Flywheel), a Sable ship and its water occlusion, an
+   Aeronautics balloon's overlay and levitite, Flight Goggles Compat's lamps lit at night (Veil's lights on entities and
+   blocks), a glowing entity (spectral arrow: the outline), block outlines, F3. Nothing may be drawn in a corner, at the
+   wrong scale or offset, or missing. Then compare the world pass's GPU time (overlay, "level (game)") at 100 and 50:
+   it should fall roughly with the pixel count, less Veil's resize. Then back to Native: the frame is as on `main`, and
+   the log says `The world is drawn at the window's size again`. Resize the window and toggle fullscreen while at 50.
 

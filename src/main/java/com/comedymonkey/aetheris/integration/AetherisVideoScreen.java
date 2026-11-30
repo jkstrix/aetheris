@@ -123,7 +123,8 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 				new OptionInstance.IntRange(0, 300), AetherisConfig.TRACED_BOUNCE.get(), AetherisConfig.TRACED_BOUNCE::set));
 		// (ray tracing itself is built: the settings above are it. What is not built yet is listed as such.)
 		planned("upscaling", "frameGeneration");
-		// the groundwork for upscaling that is built (docs/architecture/13-upscaling-and-frame-generation.md)
+		// the engine's own upscaling (docs/architecture/13-upscaling-and-frame-generation.md, stages U1 to U4)
+		list.addSmall(renderScale());
 		list.addSmall(toggle("jitter", AetherisConfig.JITTER.get(), AetherisConfig.JITTER::set),
 			toggle("motionVectors", AetherisConfig.MOTION_VECTORS.get(), AetherisConfig.MOTION_VECTORS::set));
 
@@ -239,6 +240,22 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 				if (value != 0)
 					AetherisConfig.CLOUDS.set(value == 3);
 			});
+	}
+
+	/**
+	 * The render scale, stepping through DLSS's named steps. A percentage between them, set in the config file, is kept
+	 * among the steps so the button can show it and step on from it.
+	 */
+	private static OptionInstance<Integer> renderScale() {
+		int now = AetherisConfig.RENDER_SCALE.get();
+		List<Integer> steps = new ArrayList<>(List.of(com.comedymonkey.aetheris.upscale.RenderScale.NATIVE, com.comedymonkey.aetheris.upscale.RenderScale.QUALITY,
+			com.comedymonkey.aetheris.upscale.RenderScale.BALANCED, com.comedymonkey.aetheris.upscale.RenderScale.PERFORMANCE));
+		if (!steps.contains(now))
+			steps.add(now);
+		return new OptionInstance<>("aetheris.options.renderScale", tip("renderScale"),
+			(caption, value) -> Options.genericValueLabel(caption,
+				Component.translatable("aetheris.options.renderScale." + com.comedymonkey.aetheris.upscale.RenderScale.stepName(value), value)),
+			new OptionInstance.Enum<>(steps, Codec.INT), now, AetherisConfig.RENDER_SCALE::set);
 	}
 
 	private static OptionInstance<Boolean> toggle(String name, boolean now, Consumer<Boolean> set) {

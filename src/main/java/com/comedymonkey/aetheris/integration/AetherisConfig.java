@@ -39,6 +39,7 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.IntValue SHADOW_RESOLUTION;
 	public static final ModConfigSpec.BooleanValue JITTER;
 	public static final ModConfigSpec.BooleanValue MOTION_VECTORS;
+	public static final ModConfigSpec.IntValue RENDER_SCALE;
 
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -166,6 +167,10 @@ public final class AetherisConfig {
 			.comment("Work out, for every pixel, where its surface was on the screen last frame, as a temporal upscaler needs. Costs one pass over the frame. The last debug layer (F8) shows them, and makes them while it is shown.")
 			.translation("aetheris.options.motionVectors")
 			.define("motionVectors", false);
+		RENDER_SCALE = builder
+			.comment("Draw the world at this percentage of the window's width and height and bring it up to the window's size afterwards; the hand and the interface are drawn at the window's size. 100 draws at the window's size, exactly as without this. The named steps are DLSS's: 67 quality, 58 balanced, 50 performance. Without the Temporal Upscaler the picture is stretched smoothly; with it, it is rebuilt from several frames.")
+			.translation("aetheris.options.renderScale")
+			.defineInRange("renderScale", 100, 50, 100);
 		SPEC = builder.build();
 	}
 

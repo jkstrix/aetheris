@@ -106,6 +106,8 @@ public final class AetherisClient {
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Post event) -> {
 			SEGMENTS.mark(FrameSegments.FRAME_END, System.nanoTime());
 			withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.close());
+			// (should the frame have been cut short between the world and the hand, the main target is never left lent)
+			RenderSize.end(Minecraft.getInstance());
 			controller.frameEnd();
 			DevScreenshots.afterFrame(controller);
 			DevRemote.afterFrame(controller);
@@ -144,45 +146,94 @@ public final class AetherisClient {
 	private static float jitterClipX, jitterClipY;
 
 	/**
-	 * From the mixin, just before the game makes the world's projection the frame's: shifts it by this frame's jitter
-	 * while the engine draws and jitter is on, and otherwise leaves it exactly as it is. The shift is a translation in
-	 * clip space put in front of the whole projection, so it moves every point on the screen by the same fraction of a
-	 * pixel whatever its depth, and leaves depth, the far and near planes and the view bobbing the game has folded in as
-	 * they were.
+	 * From the mixin, just before the game makes the world's projection the frame's. First, while the engine draws, the
+	 * world is set to be drawn at its render size this frame (stage U3, {@link RenderSize}: at a render scale of 100 that
+	 * does nothing). Then the projection is shifted by this frame's jitter while jitter is wanted, and otherwise left
+	 * exactly as it is. The shift is a translation in clip space put in front of the whole projection, so it moves every
+	 * point on the screen by the same fraction of a pixel of the render size whatever its depth, and leaves depth, the far
+	 * and near planes and the view bobbing the game has folded in as they were.
 	 */
-	public static void jitterProjection(Matrix4f projection) {
+	public static void worldProjection(Matrix4f projection) {
 		jitteredThisFrame = false;
 		jitterClipX = jitterClipY = 0;
 		Minecraft mc = Minecraft.getInstance();
-		if (controller == null || !controller.drawsTerrain() || mc.level == null || !AetherisConfig.JITTER.get()) {
+		boolean drawing = controller != null && controller.drawsTerrain() && mc.level != null;
+		if (drawing) {
+			try {
+				RenderSize.begin(mc, AetherisConfig.RENDER_SCALE.get());
+			} catch (RuntimeException | Error e) {
+				RenderSize.stop(mc);
+				controller.fail("setting the world's render size", e);
+				drawing = false;
+			}
+		} else if (RenderSize.scaled()) {
+			RenderSize.stop(mc);
+		}
+		if (!drawing || !jitterWanted()) {
 			JITTER.reset();
 			return;
 		}
-		RenderTarget main = mc.getMainRenderTarget();
-		// (the world is drawn at the size of the game's frame: render size and output size are one until stage U3)
-		JITTER.advance(main.width, main.width);
-		jitterClipX = JITTER.clipX(main.width);
-		jitterClipY = JITTER.clipY(main.height);
+		JITTER.advance(RenderSize.outputWidth(), RenderSize.renderWidth());
+		jitterClipX = JITTER.clipX(RenderSize.renderWidth());
+		jitterClipY = JITTER.clipY(RenderSize.renderHeight());
 		projection.translateLocal(jitterClipX, jitterClipY, 0);
 		jitteredProjection.set(projection);
 		jitteredThisFrame = true;
 	}
 
+	/** Whether the world is to be drawn with jitter. */
+	private static boolean jitterWanted() {
+		return AetherisConfig.JITTER.get();
+	}
+
 	/**
-	 * The state of the groundwork for upscaling in words, for the dev report: the size the world is drawn at and the size
-	 * it is shown at (one and the same: there is no render size apart from the output size, stage U3 not being built),
-	 * whether this frame's world is shifted, by which phase of how many, and whether motion vectors were made, with the
-	 * GPU time their pass takes.
+	 * From the mixin: the world is drawn, the {@code AFTER_LEVEL} stage too, and the hand is next. The main target is
+	 * given back its own textures, and the world, drawn at the render size, is brought up to the window's size into them.
+	 */
+	public static void worldFinished() {
+		Minecraft mc = Minecraft.getInstance();
+		if (!RenderSize.lent())
+			return;
+		int source = RenderSize.renderColour();
+		RenderSize.end(mc);
+		Engine engine = controller == null ? null : controller.engine();
+		if (engine == null)
+			return;
+		RenderTarget main = mc.getMainRenderTarget();
+		try {
+			engine.upscaler().resolve(source, RenderSize.renderWidth(), RenderSize.renderHeight(), main.getColorTextureId(), main.width, main.height);
+		} catch (RuntimeException | Error e) {
+			controller.fail("bringing the world up to the window's size", e);
+		}
+		main.bindWrite(true);
+	}
+
+	/** From the mixin: the window was resized, and the game with it resized its targets and post chains. */
+	public static void windowResized() {
+		RenderSize.windowResized();
+	}
+
+	/** From the mixin: a target's textures are about to be destroyed. */
+	public static void targetToBeDestroyed(RenderTarget target) {
+		RenderSize.targetToBeDestroyed(Minecraft.getInstance(), target);
+	}
+
+	/**
+	 * The state of upscaling in words, for the dev report: the size the world is drawn at and the size it is shown at,
+	 * whether this frame's world is shifted, by which phase of how many, whether motion vectors were made, with the GPU
+	 * time their pass takes, and how the world was brought up to the window's size, with that pass's GPU time.
 	 */
 	public static String upscalingState() {
-		RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
 		String jitter = jitteredThisFrame
 			? String.format(java.util.Locale.ROOT, "phase %d of %d (%+.3f, %+.3f px)", JITTER.phase(), JITTER.phases(), JITTER.pixelX(), JITTER.pixelY())
 			: "off";
 		Engine engine = controller == null ? null : controller.engine();
 		String motion = engine == null || engine.terrainRenderer().motionVectors() == null ? "not made"
 			: String.format(java.util.Locale.ROOT, "made, %.3f ms GPU", engine.terrainRenderer().motionGpuMillis());
-		return "render " + main.width + "x" + main.height + ", output " + main.width + "x" + main.height + "; jitter " + jitter + "; motion vectors " + motion;
+		String upscale = !RenderSize.scaled() || engine == null ? "none (drawn at the window's size)"
+			: String.format(java.util.Locale.ROOT, "stretched, %.3f ms GPU", engine.upscaler().gpuMillis());
+		return "render " + RenderSize.renderWidth() + "x" + RenderSize.renderHeight() + ", output " + RenderSize.outputWidth() + "x" + RenderSize.outputHeight()
+			+ "; jitter " + jitter + "; motion vectors " + motion + "; upscaler " + upscale;
 	}
 
 	/** From the mixin: the game starts drawing the world. */
@@ -439,7 +490,9 @@ public final class AetherisClient {
 
 	private static void settings(Minecraft mc, TerrainRenderer renderer, float[] sun, boolean fresh) {
 		// the stages are timed only while their figures are shown or being written down
-		renderer.timings().setWanted(AetherisConfig.showOverlay() || Boolean.getBoolean("aetheris.devScreenshots") || DevRemote.ENABLED);
+		boolean timed = AetherisConfig.showOverlay() || Boolean.getBoolean("aetheris.devScreenshots") || DevRemote.ENABLED;
+		renderer.timings().setWanted(timed);
+		controller.engine().upscaler().timings().setWanted(timed);
 		renderer.setPbrAtlases(McPbrAtlases.latest());
 		renderer.setEngineLighting(AetherisConfig.ENGINE_LIGHTING.get());
 		renderer.setShadows(AetherisConfig.SHADOWS.get(), AetherisConfig.SHADOW_DISTANCE.get(), AetherisConfig.shadowResolution());
@@ -626,8 +679,10 @@ public final class AetherisClient {
 	/** From the mixin: the game has remade a render target's textures. Only the game's main one matters to the engine. */
 	public static void targetRemade(RenderTarget target) {
 		Engine engine = controller == null ? null : controller.engine();
-		if (engine != null && target == Minecraft.getInstance().getMainRenderTarget())
+		if (engine != null && target == Minecraft.getInstance().getMainRenderTarget()) {
 			engine.terrainRenderer().targetRemade();
+			engine.upscaler().targetsRemade();
+		}
 	}
 
 	/** From the mixin: the game is about to draw the player's hand. */
@@ -635,7 +690,9 @@ public final class AetherisClient {
 		// Veil draws its lights again after the hand, on the hand alone; the engine does not light the hand with them
 		withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.close());
 		Engine engine = controller == null ? null : controller.engine();
-		if (engine == null || Minecraft.getInstance().level == null || !controller.drawsTerrain())
+		// (with the world drawn smaller than the window, the hand is drawn at the window's size over the upscaled world, and the
+		// engine's pictures of the frame are the render size's: the hand keeps the game's own light)
+		if (engine == null || Minecraft.getInstance().level == null || !controller.drawsTerrain() || RenderSize.scaled())
 			return;
 		try {
 			engine.terrainRenderer().beforeHand();
@@ -648,7 +705,7 @@ public final class AetherisClient {
 	public static void handDrawn(net.minecraft.client.Camera camera) {
 		Engine engine = controller == null ? null : controller.engine();
 		Minecraft mc = Minecraft.getInstance();
-		if (engine == null || mc.level == null || !controller.drawsTerrain())
+		if (engine == null || mc.level == null || !controller.drawsTerrain() || RenderSize.scaled())
 			return;
 		// The game draws no hand with the interface hidden, in third person, or for a spectator, but still draws its
 		// screen overlays here (the inside of water, of a block), and those can leave a depth over the whole screen: the
