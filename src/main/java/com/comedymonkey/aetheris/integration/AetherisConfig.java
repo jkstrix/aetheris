@@ -43,6 +43,7 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.IntValue RENDER_SCALE;
 	public static final ModConfigSpec.BooleanValue TEMPORAL_UPSCALER;
 	public static final ModConfigSpec.BooleanValue DLSS;
+	public static final ModConfigSpec.BooleanValue FRAME_GENERATION;
 
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -186,6 +187,10 @@ public final class AetherisConfig {
 			.comment("NVIDIA DLSS in place of Aetheris's own upscaler, on cards that have it. It needs a file of NVIDIA's (nvngx_dlss.dll) in the aetheris/nvidia folder of the game folder; the video settings screen offers to download it. At a render scale of 100 it is DLAA. Switches Jitter and Motion Vectors on while it is on.")
 			.translation("aetheris.options.dlss")
 			.define("dlss", false);
+		FRAME_GENERATION = builder
+			.comment("Experimental, Windows only. NVIDIA DLSS Frame Generation: a frame made between each two the game draws, so about twice as many are shown, on NVIDIA RTX 40-series cards and newer. It needs Present through Vulkan, which switching this on in the video settings switches on too (switching this off leaves it on), and a file of NVIDIA's (nvngx_dlssg.dll) in the aetheris/nvidia folder of the game folder; the video settings screen offers to download it. Real frames are held back about half a frame so the made one can be shown between them. If it fails, the real frames are shown alone and the reason is in the log and the overlay; switch this off and on to try again.")
+			.translation("aetheris.options.frameGeneration")
+			.define("frameGeneration", false);
 		SPEC = builder.build();
 	}
 

@@ -62,9 +62,24 @@ public final class Upscaler implements AutoCloseable {
 	private long historyFrame = Long.MIN_VALUE;
 	private int passes;
 	private boolean historyRead;
+	/**
+	 * What frame generation is given of the world (docs/phases/12-frame-generation.md): made only once it is first asked
+	 * for, so that with frame generation never switched on nothing of it exists. The world's depth kept at the end of the
+	 * world pass, at the render size, and the frame it was kept in; the program that turns depth and motion over into the
+	 * shared pictures; those pictures as imported, by their identifiers and the number of the making they belong to.
+	 */
+	private final GlslPreprocessor.SourceLoader shaders;
+	private GpuProgram generationProgram;
+	private GpuTexture worldDepth;
+	private GpuFramebuffer worldDepthTarget;
+	private long worldDepthFrame = Long.MIN_VALUE;
+	private GpuTexture generationDepth, generationMotion;
+	private GpuFramebuffer generationTarget;
+	private long generationTargets = Long.MIN_VALUE;
 
 	public Upscaler(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
+		this.shaders = shaders;
 		this.stretchProgram = program(device, shaders, "upscale/stretch", "util/blit.frag");
 		this.temporalProgram = program(device, shaders, "upscale/temporal", "upscale/temporal.frag");
 		this.copyProgram = program(device, shaders, "upscale/copy", "util/copy.frag");
@@ -184,6 +199,99 @@ public final class Upscaler implements AutoCloseable {
 		} finally {
 			scope.close();
 		}
+	}
+
+	/**
+	 * Keeps the world's depth for frame generation, at the end of the world pass of the frame's main view: the game clears
+	 * the depth before it draws the hand, and frame generation needs the depth of what the picture shows
+	 * (shaders/upscale/fg_pack.frag reads it back). Made at the render size when first wanted and again when that changes.
+	 *
+	 * @param depthHandle the frame's depth as the world left it, as a texture identifier in the graphics API
+	 * @param frame       the engine's frame number, which the depth is then known to belong to
+	 */
+	public void frameGenerationWorldDepth(long depthHandle, int renderWidth, int renderHeight, long frame) {
+		if (worldDepth == null || worldDepth.width() != renderWidth || worldDepth.height() != renderHeight) {
+			closeWorldDepth();
+			worldDepth = device.createTexture(TextureDesc.of("frame generation/the world's depth", renderWidth, renderHeight, TextureFormat.R32F, MemoryCategory.FRAME));
+			worldDepthTarget = device.createFramebuffer(new FramebufferDesc("frame generation/the world's depth", List.of(worldDepth), null));
+		}
+		GpuTexture from = importDepth(depthHandle);
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			device.pushDebugGroup("frame generation: the world's depth, kept");
+			device.drawFullscreen(copyProgram, worldDepthTarget, List.of(new TextureBinding(0, from, exact)), null);
+			device.popDebugGroup();
+		} finally {
+			scope.close();
+		}
+		worldDepthFrame = frame;
+	}
+
+	/**
+	 * Writes what frame generation reads of the world into two pictures on memory shared with Vulkan, turned over so their
+	 * first row is the top of the screen (shaders/upscale/fg_pack.frag): the depth, and the motion in render pixels with y
+	 * down. Once the world is drawn and brought up to the window's size.
+	 *
+	 * @param frameDepthHandle the frame's depth now, after the hand, at the render size
+	 * @param motion           this frame's motion vectors (terrain.TerrainRenderer.motionVectors)
+	 * @param depthTarget      the shared depth picture's identifier in the graphics API, R32F at the render size
+	 * @param motionTarget     the shared motion picture's, RG16F at the render size
+	 * @param targets          a number that changes whenever those pictures are made again, so that a new picture under an
+	 *                         identifier OpenGL gave out before is never taken for the old one
+	 * @param frame            the engine's frame number: the world's depth is used if it was kept in this frame
+	 */
+	public void frameGenerationPack(long frameDepthHandle, GpuTexture motion, int renderWidth, int renderHeight, long depthTarget, long motionTarget, long targets,
+		long frame) {
+		if (generationProgram == null)
+			generationProgram = program(device, shaders, "upscale/frame generation pack", "upscale/fg_pack.frag");
+		if (targets != generationTargets) {
+			closeGenerationTargets();
+			generationDepth = device.importTexture("frame generation/depth", depthTarget);
+			generationMotion = device.importTexture("frame generation/motion", motionTarget);
+			generationTarget = device.createFramebuffer(new FramebufferDesc("frame generation/what it is given", List.of(generationDepth, generationMotion), null));
+			generationTargets = targets;
+		}
+		GpuTexture frameDepth = importDepth(frameDepthHandle);
+		boolean kept = worldDepthFrame == frame && worldDepth != null && worldDepth.width() == renderWidth && worldDepth.height() == renderHeight;
+		uniformBytes.putFloat(0, renderWidth).putFloat(4, renderHeight).putFloat(8, 0).putFloat(12, 0);
+		uniformBytes.putFloat(16, kept ? 1 : 0).putFloat(20, 0).putFloat(24, 0).putFloat(28, 0);
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			device.writeBuffer(uniforms, 0, uniformBytes);
+			device.pushDebugGroup("frame generation: depth and motion, turned over");
+			// (with no world depth kept, the frame's depth is bound in its place and not read past the first test)
+			device.drawFullscreen(generationProgram, generationTarget, List.of(new TextureBinding(0, kept ? worldDepth : frameDepth, exact),
+				new TextureBinding(1, frameDepth, exact), new TextureBinding(2, motion, exact)), uniforms);
+			device.popDebugGroup();
+		} finally {
+			scope.close();
+		}
+	}
+
+	/** Lets go of what frame generation was given, while it is not in use: the kept depth and the imported pictures. */
+	public void releaseFrameGeneration() {
+		closeWorldDepth();
+		closeGenerationTargets();
+		worldDepthFrame = Long.MIN_VALUE;
+	}
+
+	private void closeWorldDepth() {
+		if (worldDepth == null)
+			return;
+		worldDepthTarget.close();
+		worldDepth.close();
+		worldDepthTarget = null;
+		worldDepth = null;
+	}
+
+	private void closeGenerationTargets() {
+		if (generationTarget == null)
+			return;
+		// (the pictures themselves are the presenter's; only the framebuffer over them is this one's)
+		generationTarget.close();
+		generationTarget = null;
+		generationDepth = generationMotion = null;
+		generationTargets = Long.MIN_VALUE;
 	}
 
 	/** The GPU time of the two OpenGL passes round DLSS and whatever of the hand-over the timer sees, smoothed, in milliseconds. */
@@ -306,6 +414,9 @@ public final class Upscaler implements AutoCloseable {
 	public void close() {
 		closeAttached();
 		closeHistory();
+		releaseFrameGeneration();
+		if (generationProgram != null)
+			generationProgram.close();
 		if (outputTarget != null)
 			outputTarget.close();
 		timings.close();

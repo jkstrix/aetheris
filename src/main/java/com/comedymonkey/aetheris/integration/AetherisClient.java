@@ -101,6 +101,8 @@ public final class AetherisClient {
 				terrain.setCamera(camera.x, camera.y, camera.z);
 			}
 			controller.frameStart(System.nanoTime());
+			// (frame generation forgets what it was given for the last frame; nothing runs while it is off)
+			FrameGenerating.frameStarted();
 			fancyNotFabulous();
 		});
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Post event) -> {
@@ -307,6 +309,13 @@ public final class AetherisClient {
 		} catch (RuntimeException | Error e) {
 			controller.fail("bringing the world up to the window's size", e);
 		}
+		// frame generation is given the frame as it is now, before the interface, with depth, motion and the camera (only
+		// while it runs; it puts back what it touches, as the upscaler does)
+		if (FrameGenerating.active())
+			FrameGenerating.worldFinished(engine, depth, RenderSize.renderWidth(), RenderSize.renderHeight(), main.getColorTextureId(), main.width, main.height,
+				jitteredThisFrame ? jitterClipX : 0, jitteredThisFrame ? jitterClipY : 0);
+		else
+			engine.upscaler().releaseFrameGeneration();
 		// (the upscaler puts back whatever framebuffer and viewport were bound, which with the world scaled is the main
 		// target as RenderSize.end bound it; with nothing done here no state is touched, so the frame is as it always was)
 	}
@@ -353,8 +362,20 @@ public final class AetherisClient {
 	/** From the mixin: the game has drawn the world. */
 	public static void levelEnd() {
 		SEGMENTS.mark(FrameSegments.WORLD_END, System.nanoTime());
-		if (controller != null && controller.isActive())
+		if (controller != null && controller.isActive()) {
 			controller.levelEnd();
+			// frame generation keeps the world's depth here, before the game clears it for the hand (only while it runs)
+			Engine engine = controller.engine();
+			if (engine != null && controller.drawsTerrain() && FrameGenerating.active()) {
+				Minecraft mc = Minecraft.getInstance();
+				long depth = RenderSize.lent() ? RenderSize.renderDepth() : mc.getMainRenderTarget().getDepthTextureId();
+				try {
+					FrameGenerating.levelDrawn(engine, depth, RenderSize.renderWidth(), RenderSize.renderHeight());
+				} catch (RuntimeException | Error e) {
+					controller.fail("keeping the world's depth for frame generation", e);
+				}
+			}
+		}
 	}
 
 	/** From the mixin, on the game's chunk-building threads too: whether the engine draws terrain, so the game must not. */
@@ -604,7 +625,8 @@ public final class AetherisClient {
 		renderer.setWaterRipples(AetherisConfig.WATER_RIPPLES.get() ? 1 : 0);
 		renderer.setReflections(AetherisConfig.REFLECTIONS.get());
 		// (the temporal upscaler is built on the motion vectors, so they are made while it is on)
-		renderer.setMotionVectors(AetherisConfig.MOTION_VECTORS.get() || AetherisConfig.TEMPORAL_UPSCALER.get() || AetherisConfig.DLSS.get());
+		// (and frame generation is given them, so they are made while it is wanted too)
+		renderer.setMotionVectors(AetherisConfig.MOTION_VECTORS.get() || AetherisConfig.TEMPORAL_UPSCALER.get() || AetherisConfig.DLSS.get() || FrameGenerating.wanted());
 		renderer.setClouds(AetherisConfig.CLOUDS.get());
 		// far terrain: out to what the player asks for, and only under a sky
 		int near = mc.options.getEffectiveRenderDistance();

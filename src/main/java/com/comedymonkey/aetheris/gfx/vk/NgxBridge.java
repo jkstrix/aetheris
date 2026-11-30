@@ -2,14 +2,15 @@ package com.comedymonkey.aetheris.gfx.vk;
 
 /**
  * The mod's native library, {@value DlssFiles#NATIVE_NAME}: thin calls into NVIDIA's NGX for Vulkan (native/aetheris_dlss.cpp
- * says what each does and which section of NVIDIA's DLSS programming guide it follows). Only {@link Dlss} calls it, from
- * one thread, after loading the library with {@link #load}.
+ * says what each does and which section of NVIDIA's DLSS and DLSS Frame Generation programming guides it follows). Only
+ * {@link Ngx}, {@link Dlss} and {@link FrameGeneration} call it, from one thread, after loading the library with
+ * {@link #load}.
  * <p>
  * Results are NGX's result codes; a code is a failure when its top twelve bits are 0xBAD ({@link #failed}).
  */
 final class NgxBridge {
 	/** The version of the methods below that this class was written for; the library says its own ({@link #abiVersion}). */
-	static final int ABI_VERSION = 1;
+	static final int ABI_VERSION = 2;
 	/** NVSDK_NGX_Result_Success. */
 	static final int SUCCESS = 1;
 	/** NVSDK_NGX_Result_FAIL_OutOfDate: NGX in the driver is too old for the call. */
@@ -18,6 +19,10 @@ final class NgxBridge {
 	static final int FAIL_DENIED = 0xBAD00011;
 	/** NVSDK_NGX_Result_FAIL_FeatureNotSupported. */
 	static final int FAIL_FEATURE_NOT_SUPPORTED = 0xBAD00001;
+	/** NVSDK_NGX_Feature_SuperSampling: DLSS Super Resolution. */
+	static final int FEATURE_SUPER_RESOLUTION = 1;
+	/** NVSDK_NGX_Feature_FrameGeneration: DLSS Frame Generation. */
+	static final int FEATURE_FRAME_GENERATION = 11;
 
 	private static String loaded;
 
@@ -44,13 +49,13 @@ final class NgxBridge {
 
 	static native int abiVersion();
 
-	static native String[] instanceExtensions(String projectId, String engineVersion, String dataPath, String featurePath, int[] result);
+	static native String[] instanceExtensions(int feature, String projectId, String engineVersion, String dataPath, String featurePath, int[] result);
 
-	static native String[] deviceExtensions(long instance, long physicalDevice, String projectId, String engineVersion, String dataPath, String featurePath,
-		int[] result);
+	static native String[] deviceExtensions(int feature, long instance, long physicalDevice, String projectId, String engineVersion, String dataPath,
+		String featurePath, int[] result);
 
-	static native void featureRequirements(long instance, long physicalDevice, String projectId, String engineVersion, String dataPath, String featurePath,
-		int[] result);
+	static native void featureRequirements(int feature, long instance, long physicalDevice, String projectId, String engineVersion, String dataPath,
+		String featurePath, int[] result);
 
 	static native long init(long instance, long physicalDevice, long device, long getInstanceProcAddr, long getDeviceProcAddr, String projectId,
 		String engineVersion, String dataPath, String featurePath, int loggingLevel, int[] result);
@@ -67,6 +72,15 @@ final class NgxBridge {
 	static native int releaseFeature(long context, long feature);
 
 	static native int stats(long context, long[] out);
+
+	static native int generationCapabilities(long context, int[] out);
+
+	static native long generationCreate(long context, long commandBuffer, int width, int height, int backbufferFormat, int renderWidth, int renderHeight,
+		int[] result);
+
+	static native int generationEvaluate(long context, long feature, long commandBuffer, long[] handles, int[] ints, float[] floats);
+
+	static native int generationRelease(long context, long feature);
 
 	static native int shutdown(long context);
 

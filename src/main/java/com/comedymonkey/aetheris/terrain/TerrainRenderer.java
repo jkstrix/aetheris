@@ -756,6 +756,25 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/**
+	 * This frame's main view without its jitter, the last frame's, and how far the camera moved from the one to the other:
+	 * the two views the motion vectors are measured between, for frame generation to be told the same
+	 * (integration.FrameGenerating). Read only.
+	 *
+	 * @param moved filled with this frame's camera place less the last frame's
+	 * @return false, filling nothing, when this frame's main view has not been drawn yet or the last frame had none
+	 */
+	public boolean frameViews(Matrix4f current, Matrix4f previous, double[] moved) {
+		if (!motionTaken || !motionKnown)
+			return false;
+		current.set(motionLast);
+		previous.set(motionPrevious);
+		moved[0] = motionLastX - motionPreviousX;
+		moved[1] = motionLastY - motionPreviousY;
+		moved[2] = motionLastZ - motionPreviousZ;
+		return true;
+	}
+
+	/**
 	 * Takes this frame's main view for the motion vectors, at the first solid pass of the frame: last frame's view
 	 * without its jitter becomes the one measured against, and this frame's is kept for the next.
 	 */

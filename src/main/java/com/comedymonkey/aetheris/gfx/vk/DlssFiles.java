@@ -12,18 +12,22 @@ import java.util.HexFormat;
 import java.util.Locale;
 
 /**
- * Where DLSS's two libraries live on a player's machine, and the checks made on them before anything loads them
- * (docs/architecture/13-upscaling-and-frame-generation.md, stage N1):
+ * Where DLSS's libraries live on a player's machine, and the checks made on them before anything loads them
+ * (docs/architecture/13-upscaling-and-frame-generation.md, stages N1 and F1):
  * <ul>
  * <li>The mod's own bridge to NGX, {@value #NATIVE_NAME}, travels inside the mod's jar and is unpacked to
  * {@code <game>/aetheris/native/}, replaced whenever its bytes differ from the jar's. It is loaded only from there, and
  * only after its bytes have been found to be the jar's.</li>
- * <li>NVIDIA's {@value #NVIDIA_NAME} is never in the jar. It is in {@code <game>/aetheris/nvidia/}, fetched from
- * NVIDIA's own repository with the player's consent ({@link DlssDownload}) or put there by hand, and it is used only if
- * its SHA-256 is the one pinned here: version {@value #NVIDIA_VERSION}, the version this bridge was built and tested
- * with. A file of any other content is refused, signed by NVIDIA or not (docs/phases/11-dlss-bridge.md says why).</li>
+ * <li>NVIDIA's own libraries ({@link Nvidia}: {@value #NVIDIA_NAME} for DLSS, {@value #GENERATION_NAME} for DLSS Frame
+ * Generation) are never in the jar. They are in {@code <game>/aetheris/nvidia/}, fetched from NVIDIA's own repository
+ * with the player's consent ({@link DlssDownload}) or put there by hand, and each is used only if its SHA-256 is the one
+ * pinned here: version {@value #NVIDIA_VERSION}, the version this bridge was built and tested with. A file of any other
+ * content is refused, signed by NVIDIA or not (docs/phases/11-dlss-bridge.md says why), with one exception for the
+ * developer: with {@code -Daetheris.ngxDevelopmentLibraries=true} the development builds in the same SDK are taken too,
+ * by their own pinned SHA-256, for NVIDIA's on-screen debugging aids (docs/phases/12-frame-generation.md).</li>
  * </ul>
- * Nothing here unpacks, downloads or loads anything until it is asked to: with DLSS never switched on, none of it runs.
+ * Nothing here unpacks, downloads or loads anything until it is asked to: with DLSS and frame generation never switched
+ * on, none of it runs.
  */
 public final class DlssFiles {
 	/** NVIDIA's DLSS library: the file NGX looks for in the folders it is given. */
@@ -44,6 +48,81 @@ public final class DlssFiles {
 	public static final String NVIDIA_URL = "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlss.dll";
 	/** NVIDIA's licence for it, at the same tag. */
 	public static final String NVIDIA_LICENCE_URL = "https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt";
+	/** NVIDIA's DLSS Frame Generation library, of the same version and from the same tag. */
+	public static final String GENERATION_NAME = "nvngx_dlssg.dll";
+	/** Its size in bytes (the SDK's file; NVIDIA's repository offered the same length to a HEAD request on 2026-11-30). */
+	public static final long GENERATION_BYTES = 7_506_544L;
+	/** Its SHA-256, computed from the file in NVIDIA's DLSS SDK at tag v310.9.16 (lib/Windows_x86_64/rel). */
+	public static final String GENERATION_SHA256 = "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7";
+	/** Whether the developer has asked for NVIDIA's development builds to be taken as well ({@link Nvidia#developmentSha256}). */
+	static final boolean DEVELOPMENT_LIBRARIES = Boolean.getBoolean("aetheris.ngxDevelopmentLibraries");
+
+	/** NVIDIA's libraries, each a file of its own, each for one feature of NGX's. */
+	public enum Nvidia {
+		/** DLSS Super Resolution, the upscaler. */
+		SUPER_RESOLUTION(NVIDIA_NAME, "DLSS", NVIDIA_BYTES, NVIDIA_SHA256, "90f2f70d4d48978e0314900e85ef2e74dc79113c0a4e6b9841a1e50a1bf2b940",
+			NgxBridge.FEATURE_SUPER_RESOLUTION),
+		/** DLSS Frame Generation. */
+		FRAME_GENERATION(GENERATION_NAME, "DLSS Frame Generation", GENERATION_BYTES, GENERATION_SHA256,
+			"b49508de88b4c590a84f56128871d784cb87aaa2d32a0258f7786fffaf837fdc", NgxBridge.FEATURE_FRAME_GENERATION);
+
+		private final String fileName, feature, sha256, developmentSha256;
+		private final long bytes;
+		private final int ngxFeature;
+
+		Nvidia(String fileName, String feature, long bytes, String sha256, String developmentSha256, int ngxFeature) {
+			this.fileName = fileName;
+			this.feature = feature;
+			this.bytes = bytes;
+			this.sha256 = sha256;
+			this.developmentSha256 = developmentSha256;
+			this.ngxFeature = ngxFeature;
+		}
+
+		/** The file's name, which is what NGX looks for. */
+		public String fileName() {
+			return fileName;
+		}
+
+		/** The feature it is, as a player knows it: "DLSS", "DLSS Frame Generation". */
+		public String feature() {
+			return feature;
+		}
+
+		/** Its size in bytes, as NVIDIA publishes it. */
+		public long bytes() {
+			return bytes;
+		}
+
+		/** The SHA-256 of the pinned release build, lower-case hexadecimal. */
+		public String sha256() {
+			return sha256;
+		}
+
+		/**
+		 * The SHA-256 of NVIDIA's development build of the same version (lib/Windows_x86_64/dev in the SDK), which draws a
+		 * watermark and NVIDIA's debugging aids and must never be shipped. Taken only with
+		 * {@code -Daetheris.ngxDevelopmentLibraries=true}, and never downloaded.
+		 */
+		public String developmentSha256() {
+			return developmentSha256;
+		}
+
+		/** Where it comes from: NVIDIA's own public repository, at the release's tag (which names commit 9981c63). */
+		public String url() {
+			return "https://raw.githubusercontent.com/NVIDIA/DLSS/v" + NVIDIA_VERSION + "/lib/Windows_x86_64/rel/" + fileName;
+		}
+
+		/** NGX's number for the feature (NVSDK_NGX_Feature). */
+		int ngxFeature() {
+			return ngxFeature;
+		}
+
+		/** Whether a file of this hash is to be used. */
+		boolean accepts(String hash) {
+			return sha256.equals(hash) || DEVELOPMENT_LIBRARIES && developmentSha256.equals(hash);
+		}
+	}
 
 	/** The mod's own bridge to NGX. */
 	public static final String NATIVE_NAME = "aetheris_dlss.dll";
@@ -68,7 +147,12 @@ public final class DlssFiles {
 	}
 
 	public Path nvidiaFile() {
-		return nvidiaFolder().resolve(NVIDIA_NAME);
+		return file(Nvidia.SUPER_RESOLUTION);
+	}
+
+	/** Where one of NVIDIA's libraries should be. */
+	public Path file(Nvidia library) {
+		return nvidiaFolder().resolve(library.fileName());
 	}
 
 	/** Where NGX may write its logs and other files of its own (the DLSS programming guide requires a folder it can write). */
@@ -88,13 +172,18 @@ public final class DlssFiles {
 		UNREADABLE
 	}
 
-	/** Looks at NVIDIA's library where it should be, reading the whole file to hash it when it is there. */
+	/** Looks at NVIDIA's DLSS library where it should be, reading the whole file to hash it when it is there. */
 	public NvidiaState nvidiaState() {
-		Path file = nvidiaFile();
+		return state(Nvidia.SUPER_RESOLUTION);
+	}
+
+	/** Looks at one of NVIDIA's libraries where it should be, reading the whole file to hash it when it is there. */
+	public NvidiaState state(Nvidia library) {
+		Path file = file(library);
 		if (!Files.isRegularFile(file))
 			return NvidiaState.MISSING;
 		try {
-			return NVIDIA_SHA256.equals(sha256(file)) ? NvidiaState.READY : NvidiaState.WRONG;
+			return library.accepts(sha256(file)) ? NvidiaState.READY : NvidiaState.WRONG;
 		} catch (IOException e) {
 			return NvidiaState.UNREADABLE;
 		}
@@ -102,12 +191,18 @@ public final class DlssFiles {
 
 	/** Why DLSS cannot be used, for a state other than {@link NvidiaState#READY}, in words a player can read; null for ready. */
 	public String nvidiaProblem(NvidiaState state) {
+		return problem(Nvidia.SUPER_RESOLUTION, state);
+	}
+
+	/** Why one of NVIDIA's libraries cannot be used, for a state other than ready, in words a player can read; null for ready. */
+	public String problem(Nvidia library, NvidiaState state) {
+		String name = library.fileName();
 		return switch (state) {
 			case READY -> null;
-			case MISSING -> "NVIDIA's DLSS library (" + NVIDIA_NAME + ") is not in " + nvidiaFolder() + " yet";
-			case WRONG -> "the " + NVIDIA_NAME + " in " + nvidiaFolder() + " is not version " + NVIDIA_VERSION
+			case MISSING -> "NVIDIA's " + library.feature() + " library (" + name + ") is not in " + nvidiaFolder() + " yet";
+			case WRONG -> "the " + name + " in " + nvidiaFolder() + " is not version " + NVIDIA_VERSION
 				+ ", the one Aetheris is made for (its contents do not match); delete it and let Aetheris fetch the right one";
-			case UNREADABLE -> "the " + NVIDIA_NAME + " in " + nvidiaFolder() + " could not be read";
+			case UNREADABLE -> "the " + name + " in " + nvidiaFolder() + " could not be read";
 		};
 	}
 

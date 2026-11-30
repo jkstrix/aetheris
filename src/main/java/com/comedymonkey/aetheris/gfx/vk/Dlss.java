@@ -14,7 +14,6 @@ import java.util.Set;
 
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.vulkan.VK;
 import org.lwjgl.vulkan.VK12;
 import org.lwjgl.vulkan.VkApplicationInfo;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -134,12 +133,26 @@ public final class Dlss implements GpuResource {
 		 * @throws Unavailable saying why not, in words a player can read
 		 */
 		public static Libraries load(Path gameDirectory, String engineVersion) throws Unavailable {
+			return load(gameDirectory, engineVersion, Set.of(DlssFiles.Nvidia.SUPER_RESOLUTION));
+		}
+
+		/**
+		 * As {@link #load(Path, String)}, checking the NVIDIA libraries named: DLSS's for DLSS, frame generation's for frame
+		 * generation, each feature needing only its own.
+		 *
+		 * @throws Unavailable saying why not, in words a player can read
+		 */
+		public static Libraries load(Path gameDirectory, String engineVersion, Set<DlssFiles.Nvidia> needed) throws Unavailable {
 			if (!DlssFiles.platformSupported())
 				throw new Unavailable("DLSS needs 64-bit Windows on an Intel or AMD processor");
 			DlssFiles files = new DlssFiles(gameDirectory);
-			DlssFiles.NvidiaState state = files.nvidiaState();
-			if (state != DlssFiles.NvidiaState.READY)
-				throw new Unavailable(files.nvidiaProblem(state));
+			for (DlssFiles.Nvidia library : DlssFiles.Nvidia.values()) {
+				if (!needed.contains(library))
+					continue;
+				DlssFiles.NvidiaState state = files.state(library);
+				if (state != DlssFiles.NvidiaState.READY)
+					throw new Unavailable(files.problem(library, state));
+			}
 			byte[] bridge;
 			try {
 				bridge = DlssFiles.nativeFromJar();
@@ -166,9 +179,14 @@ public final class Dlss implements GpuResource {
 			return new Libraries(files, engineVersion);
 		}
 
-		/** The file version of NVIDIA's library, "310.9.16.0", or null if it has none. */
+		/** The file version of NVIDIA's DLSS library, "310.9.16.0", or null if it has none. */
 		public String nvidiaVersion() {
-			return NgxBridge.fileVersion(files.nvidiaFile().toAbsolutePath().toString());
+			return version(DlssFiles.Nvidia.SUPER_RESOLUTION);
+		}
+
+		/** The file version of one of NVIDIA's libraries, "310.9.16.0", or null if it has none or is not there. */
+		public String version(DlssFiles.Nvidia library) {
+			return NgxBridge.fileVersion(files.file(library).toAbsolutePath().toString());
 		}
 
 		public DlssFiles files() {
@@ -183,15 +201,25 @@ public final class Dlss implements GpuResource {
 		 * @throws Unavailable when NGX cannot say, Vulkan is missing, or the system cannot run DLSS
 		 */
 		public Extensions extensions() throws Unavailable {
+			return extensions(DlssFiles.Nvidia.SUPER_RESOLUTION);
+		}
+
+		/**
+		 * As {@link #extensions()}, for one feature of NGX's: DLSS, or DLSS Frame Generation (frame generation guide 4, and
+		 * its API reference for the two extension queries).
+		 *
+		 * @throws Unavailable when NGX cannot say, Vulkan is missing, or the system cannot run the feature
+		 */
+		public Extensions extensions(DlssFiles.Nvidia feature) throws Unavailable {
 			int[] result = new int[3];
-			String[] instance = NgxBridge.instanceExtensions(PROJECT_ID, engineVersion, dataPath(), featurePath(), result);
+			String[] instance = NgxBridge.instanceExtensions(feature.ngxFeature(), PROJECT_ID, engineVersion, dataPath(), featurePath(), result);
 			if (instance == null)
-				throw new Unavailable("NVIDIA's driver could not say what DLSS needs from Vulkan (" + describe(result[0]) + ")");
+				throw new Unavailable("NVIDIA's driver could not say what " + feature.feature() + " needs from Vulkan (" + describe(result[0]) + ")");
 			List<String> instanceList = List.of(instance);
 			Object[] device;
 			try {
 				// (making an instance needs LWJGL's large scratch stack: see LargeStackThread)
-				device = LargeStackThread.call(() -> askDevice(instanceList));
+				device = LargeStackThread.call(() -> askDevice(feature, instanceList));
 			} catch (LinkageError | RuntimeException | OutOfMemoryError e) {
 				// (LWJGL reports a scratch stack too small for the card's extension list as running out of memory)
 				throw new Unavailable("Vulkan is not available: " + e.getMessage(), e);
@@ -202,7 +230,7 @@ public final class Dlss implements GpuResource {
 		}
 
 		/** @return a problem in [0], or null there and the device extensions in [1] */
-		private Object[] askDevice(List<String> instanceExtensions) {
+		private Object[] askDevice(DlssFiles.Nvidia feature, List<String> instanceExtensions) {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				PointerBuffer names = stack.mallocPointer(instanceExtensions.size());
 				for (String name : instanceExtensions)
@@ -218,12 +246,14 @@ public final class Dlss implements GpuResource {
 				try {
 					VkPhysicalDevice physical = VulkanDevice.discreteDevice(instance, VkPhysicalDeviceProperties.malloc(stack), stack);
 					int[] result = new int[3];
-					NgxBridge.featureRequirements(instance.address(), physical.address(), PROJECT_ID, engineVersion, dataPath(), featurePath(), result);
+					NgxBridge.featureRequirements(feature.ngxFeature(), instance.address(), physical.address(), PROJECT_ID, engineVersion, dataPath(), featurePath(),
+						result);
 					if (!NgxBridge.failed(result[0]) && result[1] != 0)
-						return new Object[] {requirementProblem(result[1]), null};
-					String[] device = NgxBridge.deviceExtensions(instance.address(), physical.address(), PROJECT_ID, engineVersion, dataPath(), featurePath(), result);
+						return new Object[] {requirementProblem(result[1], feature), null};
+					String[] device = NgxBridge.deviceExtensions(feature.ngxFeature(), instance.address(), physical.address(), PROJECT_ID, engineVersion, dataPath(),
+						featurePath(), result);
 					if (device == null)
-						return new Object[] {"NVIDIA's driver could not say what DLSS needs from this graphics card (" + describe(result[0]) + ")", null};
+						return new Object[] {"NVIDIA's driver could not say what " + feature.feature() + " needs from this graphics card (" + describe(result[0]) + ")", null};
 					return new Object[] {null, device};
 				} finally {
 					vkDestroyInstance(instance, null);
@@ -244,55 +274,62 @@ public final class Dlss implements GpuResource {
 		}
 	}
 
+	private final Ngx ngx;
+	/** Whether NGX was started for this alone, and is shut down with it. */
+	private final boolean ownsNgx;
 	private final VulkanDevice device;
 	private final Libraries libraries;
 	private final long context;
-	private final VulkanResources.Entry entry;
+	private boolean closed;
 
-	private Dlss(VulkanDevice device, Libraries libraries, long context) {
-		this.device = device;
-		this.libraries = libraries;
-		this.context = context;
-		this.entry = device.track("NGX instance", "DLSS on " + device.name(), () -> NgxBridge.shutdown(context));
+	private Dlss(Ngx ngx, boolean ownsNgx) {
+		this.ngx = ngx;
+		this.ownsNgx = ownsNgx;
+		this.device = ngx.device();
+		this.libraries = ngx.libraries();
+		this.context = ngx.context;
 	}
 
 	/**
 	 * Starts NGX on a device made with the {@link Libraries#extensions extensions} it asked for (DLSS programming guide,
-	 * section 5.2), and asks whether DLSS may run (section 5.2.6). One per device.
+	 * section 5.2), for DLSS alone, and asks whether DLSS may run (section 5.2.6). Closing it shuts NGX down. The start-up
+	 * check uses this; the frame uses {@link #on} with the NGX it shares with frame generation.
 	 *
 	 * @throws Unavailable saying why not
 	 */
 	public static Dlss open(VulkanDevice device, Libraries libraries) throws Unavailable {
-		int[] result = new int[1];
-		VkInstance instance = device.instance();
-		long getInstanceProcAddr = VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr");
-		long getDeviceProcAddr = vkGetInstanceProcAddr(instance, "vkGetDeviceProcAddr");
-		long context = NgxBridge.init(instance.address(), device.physical().address(), device.device().address(), getInstanceProcAddr, getDeviceProcAddr,
-			PROJECT_ID, libraries.engineVersion(), libraries.dataPath(), libraries.featurePath(), loggingLevel(), result);
-		if (context == 0)
-			throw new Unavailable(startProblem(result[0], libraries.dataPath()));
-		int[] capabilities = new int[5];
-		NgxBridge.capabilities(context, capabilities);
-		String problem = capabilityProblem(capabilities);
-		if (problem != null) {
-			NgxBridge.shutdown(context);
-			throw new Unavailable(problem);
+		Ngx ngx = Ngx.open(device, libraries);
+		try {
+			return on(ngx, true);
+		} catch (Unavailable | RuntimeException e) {
+			ngx.close();
+			throw e;
 		}
-		return new Dlss(device, libraries, context);
 	}
 
-	/** -Daetheris.ngxLog=on (or verbose) has NGX write its log files into the mod's NGX folder (DLSS programming guide, section 3.19). */
-	private static int loggingLevel() {
-		return switch (System.getProperty("aetheris.ngxLog", "").toLowerCase(Locale.ROOT)) {
-			case "on" -> 1;
-			case "verbose" -> 2;
-			default -> 0;
-		};
+	/**
+	 * DLSS on NGX started already, and shared: asks whether DLSS may run (DLSS programming guide, section 5.2.6). Closing
+	 * it leaves NGX started, for its owner to shut down.
+	 *
+	 * @throws Unavailable saying why not
+	 */
+	public static Dlss on(Ngx ngx) throws Unavailable {
+		return on(ngx, false);
+	}
+
+	private static Dlss on(Ngx ngx, boolean owns) throws Unavailable {
+		ngx.ensureOpen();
+		int[] capabilities = new int[5];
+		NgxBridge.capabilities(ngx.context, capabilities);
+		String problem = capabilityProblem(capabilities);
+		if (problem != null)
+			throw new Unavailable(problem);
+		return new Dlss(ngx, owns);
 	}
 
 	@Override
 	public String label() {
-		return entry.label();
+		return "DLSS on " + device.name();
 	}
 
 	/** The version of NVIDIA's library that was checked and handed to NGX, as its file says: "310.9.16.0". */
@@ -353,14 +390,21 @@ public final class Dlss implements GpuResource {
 		return !NgxBridge.failed(NgxBridge.stats(context, out)) && out[2] != 0;
 	}
 
-	/** Shuts NGX down on the device. Every feature must be closed first (DLSS programming guide, section 5.6). */
+	/**
+	 * Done with DLSS: every feature must be closed first (DLSS programming guide, section 5.6). NGX is shut down with it
+	 * only when it was started for DLSS alone ({@link #open}).
+	 */
 	@Override
 	public void close() {
-		entry.release();
+		if (closed)
+			return;
+		closed = true;
+		if (ownsNgx)
+			ngx.close();
 	}
 
 	private void ensureOpen() {
-		if (!entry.isOpen())
+		if (closed || !ngx.isOpen())
 			throw new IllegalStateException(label() + " was closed");
 	}
 
@@ -529,10 +573,15 @@ public final class Dlss implements GpuResource {
 	 * staying in the general layout. Done on all stages: what NGX records inside is its own.
 	 */
 	private static void layouts(VkCommandBuffer commands, List<VulkanDevice.Image> inputs, VulkanDevice.Image output, int from, int to, MemoryStack stack) {
-		VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(inputs.size() + 1, stack);
-		for (int i = 0; i <= inputs.size(); i++) {
-			boolean isOutput = i == inputs.size();
-			VulkanDevice.Image image = isOutput ? output : inputs.get(i);
+		layouts(commands, inputs, List.of(output), from, to, stack);
+	}
+
+	/** As above, for any number of outputs, all staying in the general layout (frame generation writes two). */
+	static void layouts(VkCommandBuffer commands, List<VulkanDevice.Image> inputs, List<VulkanDevice.Image> outputs, int from, int to, MemoryStack stack) {
+		VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(inputs.size() + outputs.size(), stack);
+		for (int i = 0; i < inputs.size() + outputs.size(); i++) {
+			boolean isOutput = i >= inputs.size();
+			VulkanDevice.Image image = isOutput ? outputs.get(i - inputs.size()) : inputs.get(i);
 			barriers.get(i)
 				.sType$Default()
 				.srcAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT)
@@ -585,21 +634,31 @@ public final class Dlss implements GpuResource {
 	 * @param bits NVSDK_NGX_Feature_Support_Result's bits: 1 no check, 2 driver, 4 graphics card, 8 Windows, 16 not built
 	 */
 	static String requirementProblem(int bits) {
+		return requirementProblem(bits, DlssFiles.Nvidia.SUPER_RESOLUTION);
+	}
+
+	/**
+	 * As {@link #requirementProblem(int)}, for one feature of NGX's, by its name and the cards it needs: any RTX card for
+	 * DLSS, an RTX 40-series card or newer for frame generation (frame generation guide, "System Requirements").
+	 */
+	static String requirementProblem(int bits, DlssFiles.Nvidia feature) {
 		if (bits == 0)
 			return null;
+		String name = feature.feature();
 		List<String> reasons = new ArrayList<>();
 		if ((bits & 4) != 0)
-			reasons.add("this graphics card does not support DLSS (it needs an NVIDIA RTX card)");
+			reasons.add("this graphics card does not support " + name + " (it needs an NVIDIA RTX "
+				+ (feature == DlssFiles.Nvidia.FRAME_GENERATION ? "40-series card or newer" : "card") + ")");
 		if ((bits & 2) != 0)
-			reasons.add("DLSS needs a newer NVIDIA graphics driver");
+			reasons.add(name + " needs a newer NVIDIA graphics driver");
 		if ((bits & 8) != 0)
-			reasons.add("DLSS needs a newer version of Windows");
+			reasons.add(name + " needs a newer version of Windows");
 		if ((bits & 16) != 0)
-			reasons.add("NVIDIA's driver does not offer DLSS for Vulkan here");
+			reasons.add("NVIDIA's driver does not offer " + name + " for Vulkan here");
 		if ((bits & 1) != 0 && reasons.isEmpty())
-			reasons.add("NVIDIA's driver could not check whether this system can run DLSS");
+			reasons.add("NVIDIA's driver could not check whether this system can run " + name);
 		if (reasons.isEmpty())
-			reasons.add("NVIDIA's driver says this system cannot run DLSS (reason " + bits + ")");
+			reasons.add("NVIDIA's driver says this system cannot run " + name + " (reason " + bits + ")");
 		return String.join("; ", reasons);
 	}
 

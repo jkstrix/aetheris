@@ -82,6 +82,9 @@ public final class DebugOverlay implements LayeredDraw.Layer {
 				// (only when presenting through Vulkan is switched on: otherwise the report is as it always was)
 				if (AetherisConfig.PRESENT_THROUGH_VULKAN.get())
 					lines.add(VulkanPresenting.describe());
+				// (likewise only when frame generation is switched on)
+				if (AetherisConfig.FRAME_GENERATION.get())
+					lines.add(FrameGenerating.describe());
 				lines.add("(this full report costs about a millisecond a frame to draw)");
 			} else {
 				lines = EngineReport.brief(controller, enabled);

@@ -1,6 +1,7 @@
 package com.comedymonkey.aetheris.integration;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -8,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.gfx.vk.DlssDownload;
+import com.comedymonkey.aetheris.gfx.vk.DlssDownloads;
 import com.comedymonkey.aetheris.gfx.vk.DlssFiles;
 
 import net.minecraft.client.Minecraft;
@@ -19,17 +21,18 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
 /**
- * Asks the player before NVIDIA's DLSS library is downloaded, and shows the download (stage N1 of
- * docs/architecture/13-upscaling-and-frame-generation.md). One plain box in the middle of the screen says what the file
- * is (its name and size), where it comes from (NVIDIA's own repository), and links to NVIDIA's licence, with Download and
- * Cancel. Once the player says yes the same box shows a bar filling as the file comes down, with the megabytes done of
- * the total, then a short check of the file, then that DLSS is ready or what went wrong, with Try again and Close.
+ * Asks the player before NVIDIA's libraries are downloaded, and shows the download (stage N1 of
+ * docs/architecture/13-upscaling-and-frame-generation.md, and F1 for frame generation's file). One plain box in the
+ * middle of the screen says what is to come (each file's name and size, and plainly that there are two when there are),
+ * where it comes from (NVIDIA's own repository), and links to NVIDIA's licence, with Download and Cancel. Once the player
+ * says yes the same box shows a bar filling as the files come down, with the megabytes done of the total, then a short
+ * check of each file, then that the feature is ready or what went wrong, with Try again and Close.
  * <p>
- * The download runs on a thread of its own ({@link DlssDownload}); the box only reads how far it has got, every frame.
- * Cancel works at any point before the file is in place, and leaves nothing behind. The texts are in the language file
- * under {@code aetheris.dlss.download}.
+ * The downloads run on a thread of their own ({@link DlssDownloads}); the box only reads how far they have got, every
+ * frame. Cancel works at any point before the last file is in place. The texts are in the language file under
+ * {@code aetheris.dlss.download}.
  * <p>
- * The settings screen's DLSS switch calls {@link #open} (stage N2); nothing else opens it.
+ * The settings screen's DLSS and Frame Generation switches call {@link #open}; nothing else opens it.
  */
 public final class DlssDownloadScreen extends Screen {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
@@ -39,10 +42,16 @@ public final class DlssDownloadScreen extends Screen {
 
 	private final Screen parent;
 	private final DlssFiles files;
+	/** What is to be downloaded, in order: one file or two. */
+	private final List<DlssFiles.Nvidia> missing;
+	/** The feature they are for, as the player knows it: "DLSS", "DLSS Frame Generation". */
+	private final String feature;
 	private final Consumer<Boolean> whenDone;
-	/** Whether a file was there already that is not the right one: the box says that downloading replaces it. */
-	private final boolean replacing;
-	private DlssDownload download;
+	/** The files that are there already but are not the right ones: the box says that downloading replaces them. */
+	private final List<DlssFiles.Nvidia> replacing;
+	private DlssDownloads download;
+	/** The files the download running now fetches, in order: those still missing when it was begun. */
+	private List<DlssFiles.Nvidia> coming = List.of();
 	/** The stage the buttons were last laid out for. */
 	private DlssDownload.Stage shown;
 	private boolean finished;
@@ -50,34 +59,60 @@ public final class DlssDownloadScreen extends Screen {
 	private boolean linking;
 	private int boxTop, boxHeight;
 
-	private DlssDownloadScreen(Screen parent, DlssFiles files, boolean replacing, Consumer<Boolean> whenDone) {
-		super(Component.translatable("aetheris.dlss.download.title"));
+	private DlssDownloadScreen(Screen parent, DlssFiles files, List<DlssFiles.Nvidia> missing, List<DlssFiles.Nvidia> replacing, String feature,
+		Consumer<Boolean> whenDone) {
+		super(Component.translatable(missing.size() == 1 ? "aetheris.dlss.download.title" : "aetheris.dlss.download.title.two", feature));
 		this.parent = parent;
 		this.files = files;
-		this.replacing = replacing;
+		this.missing = List.copyOf(missing);
+		this.replacing = List.copyOf(replacing);
+		this.feature = feature;
 		this.whenDone = whenDone;
 	}
 
-	/**
-	 * Makes sure NVIDIA's DLSS library is in the game's folder, asking the player first. When the right file is there
-	 * already nothing is shown and {@code whenDone} is told yes at once; otherwise the box is opened over {@code parent},
-	 * and when the player closes it {@code parent} is shown again and {@code whenDone} is told whether the file is now
-	 * there and checked. Call on the render thread.
-	 *
-	 * @param whenDone told true when DLSS's file is ready, false when the player cancelled or it failed
-	 */
+	/** For DLSS: makes sure NVIDIA's DLSS library is in the game's folder, as {@link #open(Screen, Path, List, String, Consumer)}. */
 	public static void open(Screen parent, Path gameDirectory, Consumer<Boolean> whenDone) {
+		open(parent, gameDirectory, List.of(DlssFiles.Nvidia.SUPER_RESOLUTION), "DLSS", whenDone);
+	}
+
+	/**
+	 * Makes sure NVIDIA's libraries named are in the game's folder, asking the player first. When the right files are
+	 * there already nothing is shown and {@code whenDone} is told yes at once; otherwise the box is opened over
+	 * {@code parent} for the ones missing or wrong, and when the player closes it {@code parent} is shown again and
+	 * {@code whenDone} is told whether every file is now there and checked. Call on the render thread.
+	 *
+	 * @param feature  what the files are for, as a player knows it
+	 * @param whenDone told true when every file is ready, false when the player cancelled or a download failed
+	 */
+	public static void open(Screen parent, Path gameDirectory, List<DlssFiles.Nvidia> needed, String feature, Consumer<Boolean> whenDone) {
 		DlssFiles files = new DlssFiles(gameDirectory);
-		DlssFiles.NvidiaState state = files.nvidiaState();
-		if (state == DlssFiles.NvidiaState.READY) {
+		List<DlssFiles.Nvidia> missing = new ArrayList<>(), replacing = new ArrayList<>();
+		for (DlssFiles.Nvidia library : needed) {
+			DlssFiles.NvidiaState state = files.state(library);
+			if (state == DlssFiles.NvidiaState.READY)
+				continue;
+			missing.add(library);
+			if (state == DlssFiles.NvidiaState.WRONG)
+				replacing.add(library);
+		}
+		if (missing.isEmpty()) {
 			whenDone.accept(true);
 			return;
 		}
-		Minecraft.getInstance().setScreen(new DlssDownloadScreen(parent, files, state == DlssFiles.NvidiaState.WRONG, whenDone));
+		Minecraft.getInstance().setScreen(new DlssDownloadScreen(parent, files, missing, replacing, feature, whenDone));
 	}
 
 	private DlssDownload.Stage stage() {
 		return download == null ? DlssDownload.Stage.WAITING : download.progress().stage();
+	}
+
+	private boolean two() {
+		return missing.size() > 1;
+	}
+
+	/** Whether the download running now fetches two files (the box says which of them is coming). */
+	private boolean twoComing() {
+		return coming.size() > 1;
 	}
 
 	@Override
@@ -122,34 +157,49 @@ public final class DlssDownloadScreen extends Screen {
 
 	/** What the box says at this stage, a paragraph each. */
 	private List<Component> lines() {
-		String megabytes = DlssDownload.megabytes(DlssFiles.NVIDIA_BYTES);
 		return switch (shown) {
 			case WAITING -> {
-				List<Component> said = new java.util.ArrayList<>(List.of(
-					Component.translatable("aetheris.dlss.download.intro"),
-					Component.translatable("aetheris.dlss.download.what", DlssFiles.NVIDIA_NAME, megabytes, DlssFiles.NVIDIA_VERSION),
-					Component.translatable("aetheris.dlss.download.from"),
-					Component.translatable("aetheris.dlss.download.where")));
-				if (replacing)
-					said.add(Component.translatable("aetheris.dlss.download.replacing", DlssFiles.NVIDIA_NAME));
-				said.add(Component.translatable("aetheris.dlss.download.licence"));
+				List<Component> said = new ArrayList<>();
+				if (two()) {
+					DlssFiles.Nvidia first = missing.get(0), second = missing.get(1);
+					long all = first.bytes() + second.bytes();
+					said.add(Component.translatable("aetheris.dlss.download.intro.two", feature));
+					said.add(Component.translatable("aetheris.dlss.download.what.two", first.feature(), first.fileName(), DlssDownload.megabytes(first.bytes()), second.feature(),
+						second.fileName(), DlssDownload.megabytes(second.bytes()), DlssFiles.NVIDIA_VERSION, DlssDownload.megabytes(all)));
+					said.add(Component.translatable("aetheris.dlss.download.from.two"));
+					said.add(Component.translatable("aetheris.dlss.download.where.two"));
+				} else {
+					DlssFiles.Nvidia only = missing.get(0);
+					said.add(Component.translatable("aetheris.dlss.download.intro", feature));
+					said.add(Component.translatable("aetheris.dlss.download.what", only.feature(), only.fileName(), DlssDownload.megabytes(only.bytes()), DlssFiles.NVIDIA_VERSION));
+					said.add(Component.translatable("aetheris.dlss.download.from"));
+					said.add(Component.translatable("aetheris.dlss.download.where"));
+				}
+				for (DlssFiles.Nvidia wrong : replacing)
+					said.add(Component.translatable("aetheris.dlss.download.replacing", wrong.fileName()));
+				said.add(Component.translatable(two() ? "aetheris.dlss.download.licence.two" : "aetheris.dlss.download.licence"));
 				yield said;
 			}
-			case DOWNLOADING -> List.of(Component.translatable("aetheris.dlss.download.downloading"));
-			case CHECKING -> List.of(Component.translatable("aetheris.dlss.download.checking"));
-			case DONE -> List.of(Component.translatable("aetheris.dlss.download.done"));
-			case CANCELLED -> List.of(Component.translatable("aetheris.dlss.download.cancelled"));
+			case DOWNLOADING -> List.of(twoComing()
+				? Component.translatable("aetheris.dlss.download.downloading.two", download.current() + 1, coming.size(), coming.get(download.current()).fileName())
+				: Component.translatable("aetheris.dlss.download.downloading", coming.get(0).feature()));
+			case CHECKING -> List.of(Component.translatable("aetheris.dlss.download.checking", coming.get(download.current()).fileName()));
+			case DONE -> List.of(Component.translatable("aetheris.dlss.download.done", feature));
+			case CANCELLED -> List.of(Component.translatable(two() ? "aetheris.dlss.download.cancelled.two" : "aetheris.dlss.download.cancelled", feature));
 			case FAILED -> List.of(Component.translatable(switch (download.progress().failure()) {
 				case NO_CONNECTION -> "aetheris.dlss.download.failed.connection";
 				case SERVER -> "aetheris.dlss.download.failed.server";
 				case MISMATCH -> "aetheris.dlss.download.failed.mismatch";
 				case WRITE -> "aetheris.dlss.download.failed.write";
-			}));
+			}, feature));
 		};
 	}
 
 	private void start() {
-		download = DlssDownload.ofNvidia(files);
+		// (only what is still missing: a file that came whole on an earlier try is kept and not fetched again)
+		List<DlssFiles.Nvidia> still = missing.stream().filter(library -> files.state(library) != DlssFiles.NvidiaState.READY).toList();
+		coming = still.isEmpty() ? missing : still;
+		download = DlssDownloads.of(files, coming);
 		download.start();
 		rebuildWidgets();
 	}
@@ -160,9 +210,10 @@ public final class DlssDownloadScreen extends Screen {
 		if (now != shown) {
 			DlssDownload.Progress progress = download.progress();
 			if (now == DlssDownload.Stage.FAILED)
-				LOGGER.warn("Downloading NVIDIA's DLSS library failed ({}): {}", progress.failure(), progress.detail());
+				LOGGER.warn("Downloading NVIDIA's {} failed ({}): {}", coming.get(download.current()).fileName(), progress.failure(), progress.detail());
 			else if (now == DlssDownload.Stage.DONE)
-				LOGGER.info("NVIDIA's DLSS library {} was downloaded to {} and its SHA-256 checked", DlssFiles.NVIDIA_VERSION, files.nvidiaFile());
+				LOGGER.info("NVIDIA's {} {} downloaded to {} and checked against its SHA-256", String.join(" and ", missing.stream().map(DlssFiles.Nvidia::fileName).toList()),
+					two() ? "were" : "was", files.nvidiaFolder());
 			rebuildWidgets();
 		}
 	}
@@ -207,7 +258,7 @@ public final class DlssDownloadScreen extends Screen {
 		close();
 	}
 
-	/** Leaves the box: a download still running is cancelled first, and the caller is told whether the file is ready. */
+	/** Leaves the box: a download still running is cancelled first, and the caller is told whether the files are ready. */
 	private void close() {
 		if (download != null && !download.progress().finished())
 			download.cancel();
@@ -226,7 +277,7 @@ public final class DlssDownloadScreen extends Screen {
 			download.cancel();
 		if (!finished) {
 			finished = true;
-			whenDone.accept(download != null && download.progress().stage() == DlssDownload.Stage.DONE);
+			whenDone.accept(missing.stream().allMatch(library -> files.state(library) == DlssFiles.NvidiaState.READY));
 		}
 	}
 

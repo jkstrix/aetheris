@@ -1,10 +1,13 @@
-// Aetheris's bridge from Java to NVIDIA's NGX library, for DLSS Super Resolution on the mod's own Vulkan device.
+// Aetheris's bridge from Java to NVIDIA's NGX library, for DLSS Super Resolution and DLSS Frame Generation on the
+// mod's own Vulkan device.
 //
-// Every function here is a thin call into NGX for Vulkan, as NVIDIA's DLSS programming guide describes it (the
-// sections are named beside each function). Nothing is kept between calls except what NGX hands back: the parameter
-// maps of one NGX instance, kept in a Context, and feature handles. The Java side (gfx.vk.NgxBridge and gfx.vk.Dlss)
-// owns both and says when each is let go of. NGX is not thread-safe (guide 5.2.4), and neither is this: the Java side
-// calls it from one thread.
+// Every function here is a thin call into NGX for Vulkan, as NVIDIA's guides describe it: "guide" is the DLSS
+// programming guide, "FG guide" the DLSS Frame Generation programming guide, and the section each function follows is
+// named beside it. Nothing is kept between calls except what NGX hands back: the parameter maps of one NGX instance,
+// kept in a Context, feature handles, and a frame generation feature's own parameter map beside its handle. The Java
+// side (gfx.vk.NgxBridge, gfx.vk.Ngx, gfx.vk.Dlss and gfx.vk.FrameGeneration) owns all of them and says when each is let
+// go of. NGX is not thread-safe (guide 5.2.4; FG guide 1, "General Usage"), and neither is this: the Java side calls it
+// from one thread.
 //
 // Results are NGX's own result codes, handed back to Java as ints, which turns them into words for the player.
 
@@ -22,12 +25,23 @@
 #include "nvsdk_ngx_vk.h"
 #include "nvsdk_ngx_helpers.h"
 #include "nvsdk_ngx_helpers_vk.h"
+#include "nvsdk_ngx_helpers_dlssg_vk.h"
+
+#include <cfloat>
+#include <cstring>
 
 namespace {
 
 // Bumped whenever a native method's signature or meaning changes, so that a Java side and a native library that do
 // not belong together are told apart before anything is called.
-constexpr jint ABI_VERSION = 1;
+constexpr jint ABI_VERSION = 2;
+
+// What the Java side keeps for one frame generation feature: its handle, and the parameter map given only to it, as the
+// FG guide asks of a program that runs more than one feature (FG guide 3, "Allocation").
+struct GenerationFeature {
+	NVSDK_NGX_Handle *handle;
+	NVSDK_NGX_Parameter *parameters;
+};
 
 // What the Java side keeps for one NGX instance on one Vulkan device.
 struct Context {
@@ -71,11 +85,12 @@ struct Identity {
 	NVSDK_NGX_FeatureCommonInfo common;
 	NVSDK_NGX_FeatureDiscoveryInfo discovery;
 
-	Identity(JNIEnv *env, jstring project, jstring version, jstring data, jstring feature, jint loggingLevel)
+	Identity(JNIEnv *env, jstring project, jstring version, jstring data, jstring feature, jint loggingLevel, jint featureId)
 		: projectId(narrow(env, project)), engineVersion(narrow(env, version)), dataPath(wide(env, data)), featurePath(wide(env, feature)) {
 		paths[0] = featurePath.c_str();
 		common = {};
-		// NGX looks for nvngx_dlss.dll in these folders before the program's own (guide 4.2, 5.1)
+		// NGX looks for nvngx_dlss.dll and nvngx_dlssg.dll in these folders before the program's own (guide 4.2, 5.1; FG
+		// guide 1, "Feature Dynamic Libraries")
 		common.PathListInfo.Path = paths;
 		common.PathListInfo.Length = 1;
 		// no callback: NGX writes its log files into the data path, at this level or at what the registry sets (guide 3.19)
@@ -84,7 +99,8 @@ struct Identity {
 		common.LoggingInfo.DisableOtherLoggingSinks = false;
 		discovery = {};
 		discovery.SDKVersion = NVSDK_NGX_Version_API;
-		discovery.FeatureID = NVSDK_NGX_Feature_SuperSampling;
+		// the feature asked about: DLSS Super Resolution or DLSS Frame Generation (FG guide 4)
+		discovery.FeatureID = static_cast<NVSDK_NGX_Feature>(featureId);
 		// a project id with the custom engine type: the way in for an engine with no application id from NVIDIA (guide 2.3, 5.2.1)
 		discovery.Identifier.IdentifierType = NVSDK_NGX_Application_Identifier_Type_Project_Id;
 		discovery.Identifier.v.ProjectDesc.ProjectId = projectId.c_str();
@@ -123,11 +139,11 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_abiVersio
 	return ABI_VERSION;
 }
 
-// The instance extensions DLSS needs, asked before the Vulkan instance exists (guide 2.3.1). Null on failure, with
-// NGX's result in result[0].
-JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_instanceExtensions(JNIEnv *env, jclass, jstring project, jstring version,
-	jstring data, jstring feature, jintArray result) {
-	Identity identity(env, project, version, data, feature, NVSDK_NGX_LOGGING_LEVEL_OFF);
+// The instance extensions a feature needs, asked before the Vulkan instance exists (guide 2.3.1; FG guide, API
+// reference, NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements). Null on failure, with NGX's result in result[0].
+JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_instanceExtensions(JNIEnv *env, jclass, jint featureId, jstring project,
+	jstring version, jstring data, jstring feature, jintArray result) {
+	Identity identity(env, project, version, data, feature, NVSDK_NGX_LOGGING_LEVEL_OFF, featureId);
 	uint32_t count = 0;
 	VkExtensionProperties *properties = nullptr;
 	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements(&identity.discovery, &count, &properties);
@@ -137,10 +153,11 @@ JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_i
 	return names(env, count, properties);
 }
 
-// The device extensions DLSS needs on this card, asked between making the instance and making the device (guide 2.3.1).
-JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_deviceExtensions(JNIEnv *env, jclass, jlong instance, jlong physical,
-	jstring project, jstring version, jstring data, jstring feature, jintArray result) {
-	Identity identity(env, project, version, data, feature, NVSDK_NGX_LOGGING_LEVEL_OFF);
+// The device extensions a feature needs on this card, asked between making the instance and making the device (guide
+// 2.3.1; FG guide, API reference, NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements).
+JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_deviceExtensions(JNIEnv *env, jclass, jint featureId, jlong instance,
+	jlong physical, jstring project, jstring version, jstring data, jstring feature, jintArray result) {
+	Identity identity(env, project, version, data, feature, NVSDK_NGX_LOGGING_LEVEL_OFF, featureId);
 	uint32_t count = 0;
 	VkExtensionProperties *properties = nullptr;
 	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements(reinterpret_cast<VkInstance>(instance),
@@ -151,11 +168,12 @@ JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_d
 	return names(env, count, properties);
 }
 
-// What the system says about DLSS before NGX is started: result[0] NGX's result, result[1] the reasons it is not
-// supported as a bit field (0 when it is), result[2] the oldest hardware architecture it runs on (guide 2.3).
-JNIEXPORT void JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_featureRequirements(JNIEnv *env, jclass, jlong instance, jlong physical,
-	jstring project, jstring version, jstring data, jstring feature, jintArray result) {
-	Identity identity(env, project, version, data, feature, NVSDK_NGX_LOGGING_LEVEL_OFF);
+// What the system says about a feature before NGX is started: result[0] NGX's result, result[1] the reasons it is not
+// supported as a bit field (0 when it is), result[2] the oldest hardware architecture it runs on (guide 2.3; FG guide 4,
+// "Querying Feature Requirements Before Initializing the NGX SDK").
+JNIEXPORT void JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_featureRequirements(JNIEnv *env, jclass, jint featureId, jlong instance,
+	jlong physical, jstring project, jstring version, jstring data, jstring feature, jintArray result) {
+	Identity identity(env, project, version, data, feature, NVSDK_NGX_LOGGING_LEVEL_OFF, featureId);
 	NVSDK_NGX_FeatureRequirement requirement = {};
 	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetFeatureRequirements(reinterpret_cast<VkInstance>(instance), reinterpret_cast<VkPhysicalDevice>(physical),
 		&identity.discovery, &requirement);
@@ -168,7 +186,7 @@ JNIEXPORT void JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_featureRe
 // and allocates the two parameter maps. Returns the context, or 0 with NGX's result in result[0].
 JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_init(JNIEnv *env, jclass, jlong instance, jlong physical, jlong device,
 	jlong getInstanceProcAddr, jlong getDeviceProcAddr, jstring project, jstring version, jstring data, jstring feature, jint loggingLevel, jintArray result) {
-	Identity identity(env, project, version, data, feature, loggingLevel);
+	Identity identity(env, project, version, data, feature, loggingLevel, NVSDK_NGX_Feature_SuperSampling);
 	VkDevice vkDevice = reinterpret_cast<VkDevice>(device);
 	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_Init_with_ProjectID(identity.projectId.c_str(), NVSDK_NGX_ENGINE_TYPE_CUSTOM, identity.engineVersion.c_str(),
 		identity.dataPath.c_str(), reinterpret_cast<VkInstance>(instance), reinterpret_cast<VkPhysicalDevice>(physical), vkDevice,
@@ -314,6 +332,166 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_stats(JNI
 	NVSDK_NGX_Result status = NGX_DLSS_GET_STATS_2(context->capabilities, &bytes, &optLevel, &devBranch);
 	jlong values[3] = {static_cast<jlong>(bytes), static_cast<jlong>(optLevel), static_cast<jlong>(devBranch)};
 	env->SetLongArrayRegion(out, 0, 3, values);
+	return status;
+}
+
+// Whether DLSS Frame Generation can run, as NGX reports it once started (FG guide 4, "Querying Feature Support After
+// Initializing the NGX SDK" and "Checking for Multi-Frame Generation Support"; API reference, "Capability Parameters"):
+// out[0] available, out[1] needs a newer driver, out[2] and out[3] the oldest driver it runs on, out[4] the feature's
+// initialisation result, out[5] how many frames it can make between two drawn ones. Each value NGX would not give is -1.
+// A capability map is allocated afresh for the asking (NVSDK_NGX_GetCapabilityParameters allocates a map "pre-populated
+// with NGX capabilities"), so that NVIDIA's library put in its folder after NGX was started on the device is seen.
+// Returns NGX's result for allocating the map.
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generationCapabilities(JNIEnv *env, jclass, jlong, jintArray out) {
+	NVSDK_NGX_Parameter *capabilities = nullptr;
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetCapabilityParameters(&capabilities);
+	if (NVSDK_NGX_FAILED(status))
+		return status;
+	int available = -1, needsDriver = -1, initResult = -1;
+	unsigned int major = 0, minor = 0, most = 0;
+	if (NVSDK_NGX_FAILED(capabilities->Get(NVSDK_NGX_Parameter_FrameGeneration_Available, &available)))
+		available = -1;
+	if (NVSDK_NGX_FAILED(capabilities->Get(NVSDK_NGX_Parameter_FrameGeneration_NeedsUpdatedDriver, &needsDriver)))
+		needsDriver = -1;
+	bool haveMajor = NVSDK_NGX_SUCCEED(capabilities->Get(NVSDK_NGX_Parameter_FrameGeneration_MinDriverVersionMajor, &major));
+	bool haveMinor = NVSDK_NGX_SUCCEED(capabilities->Get(NVSDK_NGX_Parameter_FrameGeneration_MinDriverVersionMinor, &minor));
+	if (NVSDK_NGX_FAILED(capabilities->Get(NVSDK_NGX_Parameter_FrameGeneration_FeatureInitResult, &initResult)))
+		initResult = -1;
+	bool haveMost = NVSDK_NGX_SUCCEED(capabilities->Get(NVSDK_NGX_DLSSG_Parameter_MultiFrameCountMax, &most));
+	NVSDK_NGX_VULKAN_DestroyParameters(capabilities);
+	jint values[6] = {available, needsDriver, haveMajor ? static_cast<jint>(major) : -1, haveMinor ? static_cast<jint>(minor) : -1, initResult,
+		haveMost ? static_cast<jint>(most) : -1};
+	env->SetIntArrayRegion(out, 0, 6, values);
+	return status;
+}
+
+// Creates a DLSS Frame Generation feature with a parameter map of its own, recording what it needs into a command buffer
+// the caller submits (FG guide 5, "Creating the Feature"; API reference, NGX_CREATE_DLSSG). The backbuffer's size and
+// format are given to the helper; the render size of the depth and motion vectors is set on the map beside them, since
+// the helper does not set it and "your depth and motion vector resources must match the Render Width and Height
+// specified during feature creation" (API reference, NVSDK_NGX_DLSSG_Parameter_InternalWidth). Returns the feature, or 0
+// with NGX's result in result[0].
+JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generationCreate(JNIEnv *env, jclass, jlong, jlong commandBuffer, jint width,
+	jint height, jint backbufferFormat, jint renderWidth, jint renderHeight, jintArray result) {
+	NVSDK_NGX_Parameter *parameters = nullptr;
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_AllocateParameters(&parameters);
+	if (NVSDK_NGX_FAILED(status)) {
+		put(env, result, 0, status);
+		return 0;
+	}
+	NVSDK_NGX_Parameter_SetUI(parameters, NVSDK_NGX_DLSSG_Parameter_InternalWidth, static_cast<unsigned int>(renderWidth));
+	NVSDK_NGX_Parameter_SetUI(parameters, NVSDK_NGX_DLSSG_Parameter_InternalHeight, static_cast<unsigned int>(renderHeight));
+	NVSDK_NGX_Parameter_SetUI(parameters, NVSDK_NGX_DLSSG_Parameter_DynamicResolution, 0);
+	NVSDK_NGX_DLSSG_Create_Params create = {};
+	create.Width = static_cast<unsigned int>(width);
+	create.Height = static_cast<unsigned int>(height);
+	create.NativeBackbufferFormat = static_cast<unsigned int>(backbufferFormat);
+	create.RenderWidth = static_cast<unsigned int>(renderWidth);
+	create.RenderHeight = static_cast<unsigned int>(renderHeight);
+	create.DynamicResolutionScaling = false;
+	NVSDK_NGX_Handle *handle = nullptr;
+	// one GPU: the node masks are 0, as the FG guide's API reference says of NGX_CREATE_DLSSG
+	status = NGX_VK_CREATE_DLSSG(reinterpret_cast<VkCommandBuffer>(commandBuffer), 0, 0, &handle, parameters, &create);
+	put(env, result, 0, status);
+	if (NVSDK_NGX_FAILED(status)) {
+		NVSDK_NGX_VULKAN_DestroyParameters(parameters);
+		return 0;
+	}
+	return reinterpret_cast<jlong>(new GenerationFeature{handle, parameters});
+}
+
+// Records the making of one frame between the last drawn frame and this one (FG guide 6; API reference,
+// NGX_EVALUATE_DLSSG and NVSDK_NGX_DLSSG_Opt_Eval_Params).
+//
+// handles: backbuffer image, view; depth image, view; motion image, view; HUD-less image, view; generated (output)
+//          image, view; real (output) image, view; the buffer told whether interpolation was left out (0 for none)
+// ints:    backbuffer format, width, height; depth format, width, height; motion format, width, height; HUD-less
+//          format, width, height; generated format, width, height; real format, width, height; that buffer's size in
+//          bytes; reset; depth inverted; camera motion included; not rendering game frames
+// floats:  camera view to clip, clip to camera view, clip to previous clip, previous clip to clip (16 each, in the order
+//          NGX reads a float[4][4]); jitter x, y; motion vector scale x, y; camera position, up, right, forward (3 each);
+//          near, far, vertical field of view in radians, aspect ratio
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generationEvaluate(JNIEnv *env, jclass, jlong, jlong feature, jlong commandBuffer,
+	jlongArray handles, jintArray ints, jfloatArray floats) {
+	GenerationFeature *generation = reinterpret_cast<GenerationFeature *>(feature);
+	jlong h[13];
+	jint i[23];
+	jfloat f[84];
+	env->GetLongArrayRegion(handles, 0, 13, h);
+	env->GetIntArrayRegion(ints, 0, 23, i);
+	env->GetFloatArrayRegion(floats, 0, 84, f);
+
+	// inputs are read, outputs written as storage images (FG guide 6, "Required Inputs" and "Output Resources")
+	NVSDK_NGX_Resource_VK backbuffer = imageResource(reinterpret_cast<VkImage>(h[0]), reinterpret_cast<VkImageView>(h[1]), static_cast<VkFormat>(i[0]), i[1], i[2],
+		VK_IMAGE_ASPECT_COLOR_BIT, false);
+	NVSDK_NGX_Resource_VK depth = imageResource(reinterpret_cast<VkImage>(h[2]), reinterpret_cast<VkImageView>(h[3]), static_cast<VkFormat>(i[3]), i[4], i[5],
+		VK_IMAGE_ASPECT_COLOR_BIT, false);
+	NVSDK_NGX_Resource_VK motion = imageResource(reinterpret_cast<VkImage>(h[4]), reinterpret_cast<VkImageView>(h[5]), static_cast<VkFormat>(i[6]), i[7], i[8],
+		VK_IMAGE_ASPECT_COLOR_BIT, false);
+	NVSDK_NGX_Resource_VK hudless = imageResource(reinterpret_cast<VkImage>(h[6]), reinterpret_cast<VkImageView>(h[7]), static_cast<VkFormat>(i[9]), i[10], i[11],
+		VK_IMAGE_ASPECT_COLOR_BIT, false);
+	NVSDK_NGX_Resource_VK generated = imageResource(reinterpret_cast<VkImage>(h[8]), reinterpret_cast<VkImageView>(h[9]), static_cast<VkFormat>(i[12]), i[13], i[14],
+		VK_IMAGE_ASPECT_COLOR_BIT, true);
+	NVSDK_NGX_Resource_VK real = imageResource(reinterpret_cast<VkImage>(h[10]), reinterpret_cast<VkImageView>(h[11]), static_cast<VkFormat>(i[15]), i[16], i[17],
+		VK_IMAGE_ASPECT_COLOR_BIT, true);
+	NVSDK_NGX_Resource_VK leftOut = NVSDK_NGX_Create_Buffer_Resource_VK(reinterpret_cast<VkBuffer>(h[12]), static_cast<unsigned int>(i[18]), true);
+
+	NVSDK_NGX_VK_DLSSG_Eval_Params eval = {};
+	eval.pBackbuffer = &backbuffer;
+	eval.pDepth = &depth;
+	eval.pMVecs = &motion;
+	eval.pHudless = h[6] != 0 ? &hudless : nullptr;
+	eval.pOutputInterpFrame = &generated;
+	eval.pOutputRealFrame = h[10] != 0 ? &real : nullptr;
+	eval.pOutputDisableInterpolation = h[12] != 0 ? &leftOut : nullptr;
+
+	NVSDK_NGX_DLSSG_Opt_Eval_Params opt = {};
+	// one frame between each two drawn ones (FG guide 6: both must be 1 for single-frame generation)
+	opt.multiFrameCount = 1;
+	opt.multiFrameIndex = 1;
+	std::memcpy(opt.cameraViewToClip, f, sizeof opt.cameraViewToClip);
+	std::memcpy(opt.clipToCameraView, f + 16, sizeof opt.clipToCameraView);
+	std::memcpy(opt.clipToPrevClip, f + 32, sizeof opt.clipToPrevClip);
+	std::memcpy(opt.prevClipToClip, f + 48, sizeof opt.prevClipToClip);
+	// no lens distortion: the helper hands NGX this matrix whatever, so it is the identity, not left at zero
+	std::memset(opt.clipToLensClip, 0, sizeof opt.clipToLensClip);
+	for (int d = 0; d < 4; d++)
+		opt.clipToLensClip[d][d] = 1.0f;
+	opt.jitterOffset[0] = f[64];
+	opt.jitterOffset[1] = f[65];
+	opt.mvecScale[0] = f[66];
+	opt.mvecScale[1] = f[67];
+	for (int c = 0; c < 3; c++) {
+		opt.cameraPos[c] = f[68 + c];
+		opt.cameraUp[c] = f[71 + c];
+		opt.cameraRight[c] = f[74 + c];
+		opt.cameraFwd[c] = f[77 + c];
+	}
+	opt.cameraNear = f[80];
+	opt.cameraFar = f[81];
+	opt.cameraFOV = f[82];
+	opt.cameraAspectRatio = f[83];
+	opt.colorBuffersHDR = false;
+	opt.reset = i[19] != 0;
+	opt.depthInverted = i[20] != 0;
+	opt.cameraMotionIncluded = i[21] != 0;
+	opt.notRenderingGameFrames = i[22] != 0;
+	opt.orthoProjection = false;
+	// The value that marks a motion vector as missing: none of the engine's is, and 0 is a real motion (standing still),
+	// so it is the largest float, which no motion vector ever is. The guide does not say what 0 would mean here.
+	opt.motionVectorsInvalidValue = FLT_MAX;
+	opt.motionVectorsDilated = false;
+	opt.menuDetectionEnabled = false;
+	return NGX_VK_EVALUATE_DLSSG(reinterpret_cast<VkCommandBuffer>(commandBuffer), generation->handle, generation->parameters, &eval, &opt);
+}
+
+// Releases a frame generation feature and its parameter map. The caller has made sure the GPU has finished every
+// evaluation of it (FG guide 5, "Destroying the Feature").
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generationRelease(JNIEnv *, jclass, jlong, jlong feature) {
+	GenerationFeature *generation = reinterpret_cast<GenerationFeature *>(feature);
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_ReleaseFeature(generation->handle);
+	NVSDK_NGX_VULKAN_DestroyParameters(generation->parameters);
+	delete generation;
 	return status;
 }
 

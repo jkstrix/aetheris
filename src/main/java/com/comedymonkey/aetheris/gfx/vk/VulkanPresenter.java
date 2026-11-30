@@ -2,7 +2,7 @@ package com.comedymonkey.aetheris.gfx.vk;
 
 import static org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 import static org.lwjgl.vulkan.KHRSwapchain.vkAcquireNextImageKHR;
-import static org.lwjgl.vulkan.KHRSwapchain.vkQueuePresentKHR;
+
 import static org.lwjgl.vulkan.VK10.*;
 
 import java.nio.IntBuffer;
@@ -27,8 +27,9 @@ import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
  * It is what any frame generation needs: NVIDIA's DLSS Frame Generation and the driver's Smooth Motion work only on
  * Direct3D or Vulkan presentation.
  * <p>
- * It owns a Vulkan device made for presenting, a child window laid over the game's ({@link PresentWindow}), a surface
- * on that window and a swapchain on the surface. Each frame, at the point the game would swap its buffers:
+ * It is given a Vulkan device made for presenting, which it shares with whatever else uses it (DLSS) and never closes,
+ * and owns a child window laid over the game's ({@link PresentWindow}), a surface on that window and a swapchain on the
+ * surface. Each frame, at the point the game would swap its buffers:
  * <ol>
  * <li>OpenGL copies the game's finished picture (its main target, GUI and all, as the game's own blit to the window
  * reads it) into an image both APIs share, upside down ({@link Gl46FrameCopy}), and signals a shared semaphore;</li>
@@ -40,7 +41,15 @@ import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
  * swapchain is made again when the window changes size, when vertical sync is switched, and when Vulkan says it no
  * longer fits ({@link SwapchainState}); the shared image is made again when the window's size changes.
  * <p>
- * Any failure is thrown, with the reason, for the caller to close this and let OpenGL present again. Windows only.
+ * With frame generation started ({@link #startGeneration}; docs/phases/12-frame-generation.md), the second step is
+ * different: the render thread submits one evaluation of NVIDIA's frame generation (or, in a frame it is not run on, a
+ * copy of the frame) into one of two sets of outputs ({@link GeneratedFrames}), and hands the set to a thread of its own
+ * ({@link FramePacer}), which shows the generated frame as soon as it is made and the real one half a frame's time after.
+ * That thread alone acquires and presents while it runs; the render thread makes the swapchain again only once it is
+ * idle. Frame generation failing by itself is let go of at once, with one line said ({@link #onGenerationFailed}), and
+ * the real frames are presented as before.
+ * <p>
+ * Any other failure is thrown, with the reason, for the caller to close this and let OpenGL present again. Windows only.
  * Call everything on the render thread, which is the thread that made the game's window.
  */
 public final class VulkanPresenter implements AutoCloseable {
@@ -76,6 +85,15 @@ public final class VulkanPresenter implements AutoCloseable {
 	private VulkanDevice.Semaphore[] presentable = new VulkanDevice.Semaphore[0];
 	private SharedFrame frame;
 	private int slot;
+	/** Around {@link #state}, which the presenting thread of frame generation also uses. */
+	private final Object stateLock = new Object();
+	/** Frame generation while it runs: what it reads and writes, what the presenting thread uses, and the thread; null while off. */
+	private GeneratedFrames generation;
+	private Paced paced;
+	private FramePacer pacer;
+	private final FramePacing pacing = new FramePacing();
+	private String generationFailure;
+	private java.util.function.Consumer<String> generationFailed;
 	/** Whether Vulkan has signalled the semaphore OpenGL must wait on before it next writes the shared image. */
 	private boolean vulkanOwes;
 	private long presented, skipped, remade;
@@ -154,20 +172,22 @@ public final class VulkanPresenter implements AutoCloseable {
 	}
 
 	/**
-	 * Makes a presenter over the game's window. Nothing is presented until the first {@link #present}.
+	 * Makes a presenter over the game's window, on a device made for presenting ({@link VulkanDevice.Extensions#PRESENTATION}
+	 * among its extensions), which stays its caller's: the presenter closes what it makes on it and never the device.
+	 * Nothing is presented until the first {@link #present}.
 	 *
 	 * @param parent the game window's Windows handle
 	 * @param width  the game window's client width in pixels
 	 * @throws IllegalStateException saying what failed; nothing is left made
 	 * @throws LinkageError          when the Vulkan binding or the system's Vulkan is missing
 	 */
-	public static VulkanPresenter create(long parent, int width, int height) {
-		VulkanDevice device = VulkanDevice.create(null, VulkanDevice.Extensions.PRESENTATION);
+	public static VulkanPresenter create(VulkanDevice device, long parent, int width, int height) {
 		PresentWindow window = null;
+		VulkanDevice.Surface surface = null;
 		Gl46FrameCopy copy = null;
 		try {
 			window = PresentWindow.create(parent, width, height);
-			VulkanDevice.Surface surface = device.createWin32Surface("presenting: the game's window", window.hwnd());
+			surface = device.createWin32Surface("presenting: the game's window", window.hwnd());
 			if (!device.canPresentTo(surface))
 				throw new IllegalStateException("the Vulkan device's queue cannot present to a window over the game's");
 			SwapchainChoice.Offer offer = device.surfaceOffer(surface);
@@ -176,7 +196,8 @@ public final class VulkanPresenter implements AutoCloseable {
 		} catch (RuntimeException | Error e) {
 			if (copy != null)
 				copy.close();
-			device.closeAfterFailedSetUp();
+			if (surface != null)
+				closeQuietly(surface);
 			if (window != null)
 				window.close();
 			throw e;
@@ -200,20 +221,50 @@ public final class VulkanPresenter implements AutoCloseable {
 	public Outcome present(int source, int sourceWidth, int sourceHeight, int windowWidth, int windowHeight, boolean vsync) {
 		if (closed)
 			throw new IllegalStateException("the presenter is closed");
+		if (pacer != null && pacer.failure() != null)
+			throw new IllegalStateException("presenting frame generation's frames failed: " + reason(pacer.failure()), pacer.failure());
 		long start = System.nanoTime();
 		window.fit(windowWidth, windowHeight);
-		SwapchainState.Before before = state.before(windowWidth, windowHeight, SwapchainChoice.presentMode(presentModes, vsync));
+		SwapchainState.Before before;
+		synchronized (stateLock) {
+			before = state.before(windowWidth, windowHeight, SwapchainChoice.presentMode(presentModes, vsync));
+		}
+		if (before == SwapchainState.Before.REMAKE && pacer != null)
+			// (the presenting thread must be idle before the swapchain is touched: it alone uses it while it runs)
+			pacer.drain();
 		if (before == SwapchainState.Before.SKIP || before == SwapchainState.Before.REMAKE && !remake(windowWidth, windowHeight, vsync, true)) {
 			skipped++;
 			return Outcome.SKIPPED;
 		}
 
-		// OpenGL: the picture into the shared image, once Vulkan has finished reading the last one out of it
+		// OpenGL: the picture into the shared image, once Vulkan has finished reading the last one out of it (with frame
+		// generation on, OpenGL may have waited already this frame, before writing what frame generation is given)
+		Gl46Sharing.Texture[] handed = openGlTextures();
 		if (vulkanOwes)
-			frame.vulkanDone.waitFor(frame.texture);
+			frame.vulkanDone.waitFor(handed);
+		vulkanOwes = false;
 		copy.copyFlipped(source, sourceWidth, sourceHeight, frame.texture.id(), frame.width, frame.height);
-		frame.openGlDone.signal(frame.texture);
+		frame.openGlDone.signal(handed);
 		long handedOver = System.nanoTime();
+
+		if (generation != null) {
+			try {
+				int set = generation.nextSet();
+				pacer.awaitSet(set);
+				if (pacer.failure() != null)
+					throw new IllegalStateException("presenting frame generation's frames failed: " + reason(pacer.failure()), pacer.failure());
+				boolean made = generation.submit(set, frame.toVulkan, frame.toOpenGl);
+				vulkanOwes = true;
+				pacer.hand(new FramePacer.Job(set, made, System.nanoTime()));
+				handOverMillis = average(handOverMillis, handedOver - start);
+				presentMillis = average(presentMillis, System.nanoTime() - handedOver);
+				return Outcome.PRESENTED;
+			} catch (GeneratedFrames.Refused e) {
+				// Frame generation alone failed, before anything was submitted: it is let go of at once and this frame is
+				// presented as every frame was before it, real frames only from now on.
+				dropGeneration(e.getMessage());
+			}
+		}
 
 		// Vulkan: an image to present it in
 		slot = (slot + 1) % SLOTS;
@@ -258,7 +309,9 @@ public final class VulkanPresenter implements AutoCloseable {
 	/** {@link SwapchainState#acquired}, with Vulkan's own number added to a failure's reason. */
 	private SwapchainState.AfterAcquire acquired(int result, boolean retried) {
 		try {
-			return state.acquired(SwapchainState.classify(result), retried);
+			synchronized (stateLock) {
+				return state.acquired(SwapchainState.classify(result), retried);
+			}
 		} catch (IllegalStateException e) {
 			throw new IllegalStateException(e.getMessage() + " (Vulkan result " + result + ")", e);
 		}
@@ -307,15 +360,17 @@ public final class VulkanPresenter implements AutoCloseable {
 				.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT))
 				.pCommandBuffers(stack.pointers(recording))
 				.pSignalSemaphores(stack.longs(presentable[image].handle(), frame.toOpenGl.semaphore()));
-			check(vkQueueSubmit(device.queue(), info, fence), "submitting the present's commands");
+			check(device.submit(info, fence), "submitting the present's commands");
 
-			int result = vkQueuePresentKHR(device.queue(), VkPresentInfoKHR.calloc(stack).sType$Default()
+			int result = device.present(VkPresentInfoKHR.calloc(stack).sType$Default()
 				.pWaitSemaphores(stack.longs(presentable[image].handle()))
 				.swapchainCount(1)
 				.pSwapchains(stack.longs(swapchain.handle()))
 				.pImageIndices(stack.ints(image)));
 			try {
-				state.presented(SwapchainState.classify(result));
+				synchronized (stateLock) {
+					state.presented(SwapchainState.classify(result));
+				}
 			} catch (IllegalStateException e) {
 				throw new IllegalStateException(e.getMessage() + " (Vulkan result " + result + ")", e);
 			}
@@ -335,7 +390,7 @@ public final class VulkanPresenter implements AutoCloseable {
 				.pWaitSemaphores(stack.longs(frame.toVulkan.semaphore()))
 				.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))
 				.pSignalSemaphores(stack.longs(frame.toOpenGl.semaphore()));
-			check(vkQueueSubmit(device.queue(), info, fence), "letting a frame go by");
+			check(device.submit(info, fence), "letting a frame go by");
 		}
 	}
 
@@ -358,12 +413,21 @@ public final class VulkanPresenter implements AutoCloseable {
 			}
 			frame = new SharedFrame(windowWidth, windowHeight);
 			vulkanOwes = false;
+			if (generation != null) {
+				try {
+					generation.frameMade(frame.image);
+				} catch (RuntimeException e) {
+					dropGeneration("its pictures could not be made for the window's new size: " + reason(e));
+				}
+			}
 		}
 		SwapchainChoice.Offer offer = device.surfaceOffer(surface);
 		presentModes = offer.presentModes();
 		int[] extent = SwapchainChoice.extent(offer, windowWidth, windowHeight);
 		if (extent[0] <= 0 || extent[1] <= 0) {
-			state.none();
+			synchronized (stateLock) {
+				state.none();
+			}
 			return false;
 		}
 		SwapchainChoice.SurfaceFormat format = SwapchainChoice.surfaceFormat(offer.formats(), device::canBlitTo);
@@ -391,9 +455,298 @@ public final class VulkanPresenter implements AutoCloseable {
 		presentable = new VulkanDevice.Semaphore[swapchain.imageCount()];
 		for (int i = 0; i < presentable.length; i++)
 			presentable[i] = device.createSemaphore("presenting: swapchain image " + i + " ready");
-		state.made(windowWidth, windowHeight, mode);
+		synchronized (stateLock) {
+			state.made(windowWidth, windowHeight, mode);
+		}
 		remade++;
 		return true;
+	}
+
+	/** OpenGL's textures handed over each frame: the frame, and with frame generation on everything it is given. */
+	private Gl46Sharing.Texture[] openGlTextures() {
+		if (generation == null)
+			return new Gl46Sharing.Texture[] {frame.texture};
+		List<Gl46Sharing.Texture> all = new ArrayList<>(4);
+		all.add(frame.texture);
+		all.addAll(generation.openGlTextures());
+		return all.toArray(new Gl46Sharing.Texture[0]);
+	}
+
+	/**
+	 * Starts frame generation (docs/phases/12-frame-generation.md): what it reads and writes is made on this presenter's
+	 * device, and the thread that shows its frames is started. From the next frame each frame handed over is generated
+	 * from, when what it is given was written ({@link #generationInputs}), and shown in pairs by that thread.
+	 *
+	 * @param made frame generation on NGX started on this presenter's device
+	 * @throws IllegalStateException when Vulkan cannot make what it needs; nothing is left made, and presenting goes on
+	 */
+	public void startGeneration(FrameGeneration made) {
+		if (generation != null)
+			return;
+		GeneratedFrames frames = new GeneratedFrames(device, made, copy);
+		Paced screen = null;
+		try {
+			if (frame != null) {
+				device.waitIdle();
+				frames.frameMade(frame.image);
+			}
+			screen = new Paced(frames);
+		} catch (RuntimeException | Error e) {
+			if (screen != null)
+				screen.close();
+			frames.close();
+			throw e;
+		}
+		generation = frames;
+		paced = screen;
+		pacer = new FramePacer(screen, pacing);
+		generationFailure = null;
+	}
+
+	/** Stops frame generation, after the frame in hand: the thread is stopped and everything it made let go of. Real frames from the next on. */
+	public void stopGeneration() {
+		if (generation == null)
+			return;
+		FramePacer stopping = pacer;
+		pacer = null;
+		RuntimeException failed = null;
+		try {
+			stopping.close();
+			device.waitIdle();
+		} catch (RuntimeException e) {
+			failed = e;
+		}
+		failed = closeQuietly(paced, failed);
+		failed = closeQuietly(generation, failed);
+		paced = null;
+		generation = null;
+		if (failed != null)
+			throw failed;
+	}
+
+	/** Frame generation failed by itself: it is stopped, the reason kept and passed on, and presenting goes on with real frames. */
+	private void dropGeneration(String why) {
+		generationFailure = why;
+		try {
+			stopGeneration();
+		} catch (RuntimeException e) {
+			generationFailure = why + "; and letting go of it did not go cleanly: " + reason(e);
+		}
+		if (generationFailed != null)
+			generationFailed.accept(generationFailure);
+	}
+
+	/** Who is told, once, when frame generation fails by itself and presenting goes on without it. */
+	public void onGenerationFailed(java.util.function.Consumer<String> told) {
+		generationFailed = told;
+	}
+
+	/** Whether frame generation is running on this presenter. */
+	public boolean generating() {
+		return generation != null;
+	}
+
+	/**
+	 * The world is drawn and brought up to the window's size, and the interface is next: OpenGL is to write what frame
+	 * generation is given. Makes depth and motion at this render size if they are not, and has OpenGL wait for Vulkan to
+	 * finish with every shared picture before it writes any (the hand-over the frame's copy would otherwise wait for).
+	 *
+	 * @return false, doing nothing, while frame generation is not running or there is no frame yet
+	 * @throws IllegalStateException when Vulkan cannot make the pictures; the caller stops frame generation
+	 */
+	public boolean generationInputs(int renderWidth, int renderHeight) {
+		if (generation == null || frame == null)
+			return false;
+		generation.renderSize(renderWidth, renderHeight);
+		if (vulkanOwes) {
+			frame.vulkanDone.waitFor(openGlTextures());
+			vulkanOwes = false;
+		}
+		return true;
+	}
+
+	/** Copies the frame before the interface for frame generation, turned over as the frame is; after {@link #generationInputs}. */
+	public void captureHudless(int source, int sourceWidth, int sourceHeight) {
+		generation.captureHudless(source, sourceWidth, sourceHeight);
+	}
+
+	/** OpenGL's name of frame generation's depth picture, R32F at the render size; after {@link #generationInputs}. */
+	public long generationDepthTexture() {
+		return generation.depthTexture();
+	}
+
+	/** OpenGL's name of frame generation's motion picture, RG16F at the render size. */
+	public long generationMotionTexture() {
+		return generation.motionTexture();
+	}
+
+	/** A number that changes whenever frame generation's shared pictures are made again. */
+	public long generationMakings() {
+		return generation.makings();
+	}
+
+	/** Everything frame generation is given this frame is written, and this is the camera; the frame handed over next is generated from. */
+	public void generationReady(GenerationCamera camera, boolean reset) {
+		if (generation != null)
+			generation.inputsReady(camera, reset);
+	}
+
+	/** A frame of the game starts: frame generation forgets what it was given for the last. */
+	public void frameStarted() {
+		if (generation != null)
+			generation.frameStarted();
+	}
+
+	/** Why frame generation last stopped by itself on this presenter, or null. */
+	public String generationFailure() {
+		return generationFailure;
+	}
+
+	/** Frames handed over to be shown in the last whole second, per second (frame generation on). */
+	public double drawnPerSecond() {
+		return pacing.drawnPerSecond();
+	}
+
+	/** Frames presented, generated and real, in the last whole second, per second (frame generation on). */
+	public double shownPerSecond() {
+		return pacing.shownPerSecond();
+	}
+
+	/** Generated frames presented in the last whole second, per second. */
+	public double generatedPerSecond() {
+		return pacing.generatedPerSecond();
+	}
+
+	/** How long real frames are held back between being handed over and presented, smoothed, in milliseconds; NaN before one was. */
+	public double heldBackMillis() {
+		return pacing.heldBackMillis();
+	}
+
+	/** The GPU time of the last generation, in milliseconds; NaN while none has run. */
+	public double generationGpuMillis() {
+		return generation == null ? Double.NaN : generation.gpuMillis();
+	}
+
+	/**
+	 * What the presenting thread of frame generation uses on its own: a command pool, and for each of a few presents on
+	 * their way at once a command buffer, a fence and a semaphore for acquiring. Everything else it reads (the swapchain,
+	 * the semaphore each swapchain image is presented after, the sets' images) is the presenter's, which the render thread
+	 * changes only while the thread is idle.
+	 */
+	private final class Paced implements FramePacer.Screen, AutoCloseable {
+		private static final int PRESENTS = 4;
+		private final GeneratedFrames frames;
+		private final VulkanDevice.CommandPool pool;
+		private final VulkanDevice.Fence[] done = new VulkanDevice.Fence[PRESENTS];
+		private final VulkanDevice.Semaphore[] imageAcquired = new VulkanDevice.Semaphore[PRESENTS];
+		private int next;
+
+		Paced(GeneratedFrames frames) {
+			this.frames = frames;
+			List<AutoCloseable> made = new ArrayList<>();
+			try {
+				pool = device.createCommandPool("presenting: frame generation's presents", PRESENTS);
+				made.add(pool);
+				for (int i = 0; i < PRESENTS; i++) {
+					done[i] = device.createFence("presenting: frame generation's present " + i + " done", true);
+					made.add(done[i]);
+					imageAcquired[i] = device.createSemaphore("presenting: frame generation's image " + i + " acquired");
+					made.add(imageAcquired[i]);
+				}
+			} catch (RuntimeException | Error e) {
+				for (int i = made.size() - 1; i >= 0; i--)
+					closeQuietly(made.get(i), null);
+				throw e;
+			}
+		}
+
+		@Override
+		public boolean finished(int set) {
+			frames.waitFor(set);
+			return !frames.leftOut(set);
+		}
+
+		@Override
+		public boolean show(int set, boolean generatedFrame) {
+			int at = next;
+			next = (next + 1) % PRESENTS;
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				int waited = vkWaitForFences(device.device(), stack.longs(done[at].handle()), true, FENCE_TIMEOUT_NANOS);
+				if (waited != VK_SUCCESS)
+					throw new IllegalStateException("the GPU did not finish presenting a frame (Vulkan result " + waited + ")");
+				IntBuffer index = stack.mallocInt(1);
+				int result = vkAcquireNextImageKHR(device.device(), swapchain.handle(), ACQUIRE_TIMEOUT_NANOS, imageAcquired[at].handle(), VK_NULL_HANDLE, index);
+				SwapchainState.AfterAcquire step;
+				synchronized (stateLock) {
+					// (asked as a second asking: this thread never makes the swapchain again; one out of date is marked for the
+					// render thread to make again at its next frame, and this picture goes by)
+					step = acquired(result, true);
+				}
+				if (step != SwapchainState.AfterAcquire.DRAW)
+					return false;
+				int image = index.get(0);
+				long target = swapchain.image(image);
+				VulkanDevice.Image from = generatedFrame ? frames.generated(set) : frames.real(set);
+				VkCommandBuffer recording = pool.buffer(at);
+				check(vkBeginCommandBuffer(recording, VkCommandBufferBeginInfo.calloc(stack).sType$Default().flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)),
+					"beginning a generated frame's present");
+				// (the set's work, submitted before on the same queue, has written the picture: made visible to the blit)
+				VkImageMemoryBarrier.Buffer source = VkImageMemoryBarrier.calloc(1, stack).sType$Default()
+					.srcAccessMask(VK_ACCESS_MEMORY_WRITE_BIT).dstAccessMask(VK_ACCESS_TRANSFER_READ_BIT)
+					.oldLayout(VK_IMAGE_LAYOUT_GENERAL).newLayout(VK_IMAGE_LAYOUT_GENERAL)
+					.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).image(from.handle());
+				source.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+				vkCmdPipelineBarrier(recording, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, null, source);
+				barrier(recording, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
+					VK_ACCESS_TRANSFER_WRITE_BIT, stack);
+				VkImageBlit.Buffer region = VkImageBlit.calloc(1, stack);
+				region.srcSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+				region.srcOffsets(1).set(from.width(), from.height(), 1);
+				region.dstSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+				region.dstOffsets(1).set(swapchain.width(), swapchain.height(), 1);
+				boolean same = from.width() == swapchain.width() && from.height() == swapchain.height();
+				vkCmdBlitImage(recording, from.handle(), VK_IMAGE_LAYOUT_GENERAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region, same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+				barrier(recording, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+					VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, stack);
+				check(vkEndCommandBuffer(recording), "ending a generated frame's present");
+				check(vkResetFences(device.device(), stack.longs(done[at].handle())), "resetting a present's fence");
+				VkSubmitInfo info = VkSubmitInfo.calloc(stack).sType$Default()
+					.waitSemaphoreCount(1)
+					.pWaitSemaphores(stack.longs(imageAcquired[at].handle()))
+					.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_TRANSFER_BIT))
+					.pCommandBuffers(stack.pointers(recording))
+					.pSignalSemaphores(stack.longs(presentable[image].handle()));
+				check(device.submit(info, done[at].handle()), "submitting a generated frame's present");
+				int shown = device.present(VkPresentInfoKHR.calloc(stack).sType$Default()
+					.pWaitSemaphores(stack.longs(presentable[image].handle()))
+					.swapchainCount(1)
+					.pSwapchains(stack.longs(swapchain.handle()))
+					.pImageIndices(stack.ints(image)));
+				synchronized (stateLock) {
+					try {
+						state.presented(SwapchainState.classify(shown));
+					} catch (IllegalStateException e) {
+						throw new IllegalStateException(e.getMessage() + " (Vulkan result " + shown + ")", e);
+					}
+				}
+				return true;
+			}
+		}
+
+		/** After the thread has stopped and the GPU is idle. */
+		@Override
+		public void close() {
+			for (int i = 0; i < PRESENTS; i++) {
+				closeQuietly(done[i], null);
+				closeQuietly(imageAcquired[i], null);
+			}
+			closeQuietly(pool, null);
+		}
+	}
+
+	private static String reason(Throwable error) {
+		String message = error.getMessage();
+		return message == null || message.isBlank() ? error.getClass().getSimpleName() : message;
 	}
 
 	private static void barrier(VkCommandBuffer commands, long image, int from, int to, int sourceStage, int sourceAccess, int destinationStage, int destinationAccess,
@@ -426,6 +779,10 @@ public final class VulkanPresenter implements AutoCloseable {
 		String made = swapchain == null ? "no swapchain yet"
 			: swapchain.width() + "x" + swapchain.height() + " " + SwapchainChoice.formatName(swapchain.format()) + ", " + swapchain.imageCount() + " images, "
 				+ presentMode();
+		if (generation != null)
+			return String.format(Locale.ROOT, "%s; frame generation: %.0f frames a second drawn, %.0f shown, %.0f of them generated; real frames held back %.2f ms; %s; CPU per frame, averaged: hand-over %.3f ms, generation's submission %.3f ms; swapchain made %d times",
+				made, pacing.drawnPerSecond(), pacing.shownPerSecond(), pacing.generatedPerSecond(), pacing.heldBackMillis(), generation.describe(), handOverMillis, presentMillis,
+				remade);
 		return String.format(Locale.ROOT, "%s; CPU per frame, averaged: hand-over %.3f ms, waiting for an image %.3f ms, blit and present %.3f ms; %d presented, %d not, swapchain made %d times",
 			made, handOverMillis, waitMillis, presentMillis, presented, skipped, remade);
 	}
@@ -469,8 +826,9 @@ public final class VulkanPresenter implements AutoCloseable {
 	}
 
 	/**
-	 * Lets go of everything, waiting first for the GPU: the shared image on both sides, the swapchain, the surface, the
-	 * device, and last the window, so the game's own window shows again. The window is destroyed whatever else fails.
+	 * Lets go of everything it made, waiting first for the GPU: the shared image on both sides, the swapchain, the surface,
+	 * and last the window, so the game's own window shows again. The device is its caller's and stays open. The window is
+	 * destroyed whatever else fails.
 	 *
 	 * @throws IllegalStateException after everything is let go of, when some of it failed
 	 */
@@ -482,9 +840,14 @@ public final class VulkanPresenter implements AutoCloseable {
 		RuntimeException failed = null;
 		try {
 			try {
-				device.waitIdle();
+				stopGeneration();
 			} catch (RuntimeException e) {
 				failed = e;
+			}
+			try {
+				device.waitIdle();
+			} catch (RuntimeException e) {
+				failed = failed != null ? failed : e;
 			}
 			if (frame != null)
 				failed = closeQuietly(frame, failed);
@@ -497,8 +860,9 @@ public final class VulkanPresenter implements AutoCloseable {
 				failed = closeQuietly(fences[i], failed);
 				failed = closeQuietly(acquired[i], failed);
 			}
+			// (the device lives on after the presenter, so its command buffers go back to the device's pool now)
+			failed = closeQuietly(() -> device.freeCommandBuffers(commands), failed);
 			failed = closeQuietly(surface, failed);
-			failed = closeQuietly(device, failed);
 		} finally {
 			window.close();
 		}

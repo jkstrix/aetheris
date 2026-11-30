@@ -6,6 +6,7 @@ import java.util.Locale;
 
 import org.lwjgl.glfw.GLFWNativeWin32;
 
+import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 import com.comedymonkey.aetheris.gfx.vk.VulkanPresenter;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.Window;
@@ -47,11 +48,20 @@ final class PresentCheck {
 		Window window = mc.getWindow();
 		long hwnd = GLFWNativeWin32.glfwGetWin32Window(window.getWindow());
 		long start = System.nanoTime();
+		// (a device of the check's own, made for presenting and closed after it: the game's shared device is not touched)
+		VulkanDevice device;
 		VulkanPresenter presenter;
 		try {
-			presenter = VulkanPresenter.create(hwnd, window.getWidth(), window.getHeight());
+			device = VulkanDevice.create(null, VulkanDevice.Extensions.PRESENTATION);
 		} catch (RuntimeException | LinkageError e) {
-			lines.add("presenting through Vulkan: FAILED making the device, the window over the game's or its surface, " + e.getMessage());
+			lines.add("presenting through Vulkan: FAILED making the device, " + e.getMessage());
+			return lines;
+		}
+		try {
+			presenter = VulkanPresenter.create(device, hwnd, window.getWidth(), window.getHeight());
+		} catch (RuntimeException | LinkageError e) {
+			device.close();
+			lines.add("presenting through Vulkan: FAILED making the window over the game's or its surface, " + e.getMessage());
 			return lines;
 		}
 		try {
@@ -83,6 +93,8 @@ final class PresentCheck {
 				presenter.close();
 			} catch (RuntimeException e) {
 				lines.add("  closing: FAILED, " + e.getMessage());
+			} finally {
+				device.close();
 			}
 		}
 		return lines;

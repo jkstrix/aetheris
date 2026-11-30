@@ -18,6 +18,7 @@ import static org.lwjgl.vulkan.KHRSwapchain.VK_KHR_SWAPCHAIN_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRSwapchain.vkCreateSwapchainKHR;
 import static org.lwjgl.vulkan.KHRSwapchain.vkDestroySwapchainKHR;
 import static org.lwjgl.vulkan.KHRSwapchain.vkGetSwapchainImagesKHR;
+import static org.lwjgl.vulkan.KHRSwapchain.vkQueuePresentKHR;
 import static org.lwjgl.vulkan.KHRWin32Surface.VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRWin32Surface.vkCreateWin32SurfaceKHR;
 import static org.lwjgl.vulkan.KHRWin32Surface.vkGetPhysicalDeviceWin32PresentationSupportKHR;
@@ -105,6 +106,7 @@ import org.lwjgl.vulkan.VkPhysicalDeviceRayQueryFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
 import org.lwjgl.vulkan.VkPipelineCacheCreateInfo;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
+import org.lwjgl.vulkan.VkPresentInfoKHR;
 import org.lwjgl.vulkan.VkPushConstantRange;
 import org.lwjgl.vulkan.VkQueue;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
@@ -556,6 +558,22 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 	}
 
+	/** A command pool of its own and the command buffers allocated from it, which go with it. */
+	public final class CommandPool extends Resource {
+		private final VkCommandBuffer[] buffers;
+
+		CommandPool(VulkanResources.Entry entry, VkCommandBuffer[] buffers) {
+			super(entry);
+			this.buffers = buffers;
+		}
+
+		/** Its command buffer of this index. */
+		public VkCommandBuffer buffer(int index) {
+			ensureOpen();
+			return buffers[index];
+		}
+	}
+
 	/** A surface on a window of Windows, for a swapchain to present to. Close its swapchains first. */
 	public final class Surface extends Resource {
 		private final long handle;
@@ -642,7 +660,20 @@ public final class VulkanDevice implements ComputeDevice {
 
 		/** Whether these include everything presenting to a window of Windows needs. */
 		boolean presentation() {
-			return instance.containsAll(PRESENTATION.instance) && device.containsAll(PRESENTATION.device);
+			return covers(PRESENTATION);
+		}
+
+		/** Whether these include every extension the others name. */
+		public boolean covers(Extensions others) {
+			return instance.containsAll(others.instance) && device.containsAll(others.device);
+		}
+
+		/** These and the others together, each named once, these first. */
+		public Extensions with(Extensions others) {
+			Set<String> instances = new java.util.LinkedHashSet<>(instance), devices = new java.util.LinkedHashSet<>(device);
+			instances.addAll(others.instance);
+			devices.addAll(others.device);
+			return new Extensions(List.copyOf(instances), List.copyOf(devices));
 		}
 	}
 
@@ -802,6 +833,8 @@ public final class VulkanDevice implements ComputeDevice {
 	/** Command buffers submitted without waiting, freed when the device is next idle. */
 	private final List<VkCommandBuffer> submitted = new ArrayList<>();
 	private final List<Long> windowsHandles = new ArrayList<>();
+	/** Held round every use of the queue ({@link #submit}). */
+	private final Object queueLock = new Object();
 	private boolean closed;
 
 	private VulkanDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice device, VkQueue queue, int family, long commandPool, boolean rayTracing, boolean presentation,
@@ -1974,6 +2007,21 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 	}
 
+	/**
+	 * Gives command buffers {@link #allocateCommandBuffers} handed out back to the device's pool, for a user that closes
+	 * before the device does. The GPU must be done with them.
+	 */
+	public void freeCommandBuffers(VkCommandBuffer... buffers) {
+		if (closed || buffers.length == 0)
+			return;
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			PointerBuffer pointers = stack.mallocPointer(buffers.length);
+			for (VkCommandBuffer buffer : buffers)
+				pointers.put(buffer);
+			vkFreeCommandBuffers(device, commandPool, pointers.flip());
+		}
+	}
+
 	/** A semaphore OpenGL can import, to hand work between the two APIs. */
 	public SharedSemaphore createSharedSemaphore(String label) {
 		requireOpen();
@@ -2134,6 +2182,58 @@ public final class VulkanDevice implements ComputeDevice {
 		return queue;
 	}
 
+	/**
+	 * Submits work on the device's queue, holding the queue's lock. Vulkan has a queue "externally synchronized": the
+	 * presenting thread of frame generation (FramePacer) presents on it while the render thread submits, so every use of
+	 * the queue by this device and its users goes through here, {@link #present} or {@link #waitIdle}.
+	 *
+	 * @return Vulkan's result
+	 */
+	int submit(VkSubmitInfo info, long fence) {
+		synchronized (queueLock) {
+			return vkQueueSubmit(queue, info, fence);
+		}
+	}
+
+	/** Presents on the device's queue, holding the queue's lock (see {@link #submit}). @return Vulkan's result */
+	int present(VkPresentInfoKHR info) {
+		synchronized (queueLock) {
+			return vkQueuePresentKHR(queue, info);
+		}
+	}
+
+	/**
+	 * A command pool of its own, for a thread other than the one the device is used from (a pool is externally
+	 * synchronized, so the presenting thread cannot record from the device's): its command buffers are allocated now,
+	 * on the device's thread, and from then on used only by that other thread. Closed after that thread has stopped and
+	 * the GPU is done with them; the buffers go with it.
+	 */
+	public CommandPool createCommandPool(String label, int buffers) {
+		requireOpen();
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			LongBuffer handle = stack.mallocLong(1);
+			check(vkCreateCommandPool(device, VkCommandPoolCreateInfo.calloc(stack)
+				.sType$Default()
+				.flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT)
+				.queueFamilyIndex(family), null, handle), "creating the command pool " + label);
+			long pool = handle.get(0);
+			PointerBuffer pointer = stack.mallocPointer(buffers);
+			int allocated = vkAllocateCommandBuffers(device, VkCommandBufferAllocateInfo.calloc(stack)
+				.sType$Default()
+				.commandPool(pool)
+				.level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+				.commandBufferCount(buffers), pointer);
+			if (allocated != VK_SUCCESS) {
+				vkDestroyCommandPool(device, pool, null);
+				check(allocated, "allocating the command buffers of " + label);
+			}
+			VkCommandBuffer[] made = new VkCommandBuffer[buffers];
+			for (int i = 0; i < buffers; i++)
+				made[i] = new VkCommandBuffer(pointer.get(i), device);
+			return new CommandPool(resources.add("command pool", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyCommandPool(device, pool, null)), made);
+		}
+	}
+
 	/** Records one batch of commands, submits it, and waits until the GPU has done it. For the rest of this package. */
 	void runAndWait(Consumer<VkCommandBuffer> record) {
 		submit(record, null, null);
@@ -2141,7 +2241,9 @@ public final class VulkanDevice implements ComputeDevice {
 
 	/** Waits until the GPU has finished everything submitted here, and frees what those submissions used. */
 	public void waitIdle() {
-		check(vkQueueWaitIdle(queue), "waiting for the GPU");
+		synchronized (queueLock) {
+			check(vkQueueWaitIdle(queue), "waiting for the GPU");
+		}
 		for (VkCommandBuffer commands : submitted)
 			vkFreeCommandBuffers(device, commandPool, commands);
 		submitted.clear();
@@ -2203,7 +2305,7 @@ public final class VulkanDevice implements ComputeDevice {
 				info.pSignalSemaphores(stack.longs(signal.semaphore()));
 			// (freed when the device is next idle)
 			submitted.add(commands);
-			check(vkQueueSubmit(queue, info, VK_NULL_HANDLE), "submitting");
+			check(submit(info, VK_NULL_HANDLE), "submitting");
 		}
 		if (wait)
 			waitIdle();
@@ -2252,7 +2354,9 @@ public final class VulkanDevice implements ComputeDevice {
 		if (closed)
 			return;
 		closed = true;
-		vkDeviceWaitIdle(device);
+		synchronized (queueLock) {
+			vkDeviceWaitIdle(device);
+		}
 		for (VkCommandBuffer commands : submitted)
 			vkFreeCommandBuffers(device, commandPool, commands);
 		submitted.clear();

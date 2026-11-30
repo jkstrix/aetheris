@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.gfx.vk.PresentLifecycle;
+import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 import com.comedymonkey.aetheris.gfx.vk.VulkanPresenter;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.Window;
@@ -30,6 +31,11 @@ public final class VulkanPresenting {
 	private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
 	private static final PresentLifecycle LIFECYCLE = new PresentLifecycle();
 	private static VulkanPresenter presenter;
+	/**
+	 * Set while the presenter has been let go of for the shared device to be made again for another user: it keeps its
+	 * place on the device and starts again at the next swap.
+	 */
+	private static boolean restarting;
 	/** Set once the game's window is closing: nothing is made after that. */
 	private static boolean windowClosing;
 
@@ -45,9 +51,13 @@ public final class VulkanPresenting {
 	public static boolean openGlSwaps() {
 		if (windowClosing)
 			return true;
-		boolean wanted = WINDOWS && AetherisConfig.SPEC.isLoaded() && AetherisConfig.PRESENT_THROUGH_VULKAN.get() && AetherisClient.controller() != null
-			&& AetherisClient.controller().isActive();
+		boolean wanted = wanted();
 		PresentLifecycle.Action action = LIFECYCLE.frame(wanted);
+		if (!wanted && restarting) {
+			// (let go of for another user's sake and not wanted again since: its place on the shared device is given up)
+			restarting = false;
+			VulkanDevices.release(VulkanDevices.PRESENTING);
+		}
 		// (with the setting off this is all that runs: nothing of the game's is touched)
 		if (action == PresentLifecycle.Action.NONE && presenter == null)
 			return true;
@@ -62,6 +72,12 @@ public final class VulkanPresenting {
 		if (presenter == null)
 			return true;
 		try {
+			// frame generation started or stopped on the presenter as its setting is switched (FrameGenerating); when it
+			// needs extensions the device was not made with, the presenter is made again on a device that has them
+			if (!FrameGenerating.atSwap(presenter)) {
+				letGo();
+				return true;
+			}
 			// minimised: nothing to present to, and nothing for OpenGL to show either
 			if (GLFW.glfwGetWindowAttrib(window.getWindow(), GLFW.GLFW_ICONIFIED) != 0)
 				return false;
@@ -75,19 +91,68 @@ public final class VulkanPresenting {
 		}
 	}
 
+	/** Whether presenting through Vulkan is asked for and possible now: the setting is on, the engine is on, and this is Windows. */
+	static boolean wanted() {
+		return WINDOWS && !windowClosing && AetherisConfig.SPEC.isLoaded() && AetherisConfig.PRESENT_THROUGH_VULKAN.get() && AetherisClient.controller() != null
+			&& AetherisClient.controller().isActive();
+	}
+
 	private static void start(Window window) {
 		try {
 			long hwnd = GLFWNativeWin32.glfwGetWin32Window(window.getWindow());
 			if (hwnd == 0)
 				throw new IllegalStateException("GLFW gave no Windows handle for the game's window");
-			presenter = VulkanPresenter.create(hwnd, window.getWidth(), window.getHeight());
+			// the device DLSS uses too, when it is on (VulkanDevices); made for presenting if it was not already, and with
+			// what frame generation needs of it while that is switched on
+			VulkanDevice.Extensions generation = FrameGenerating.extensions();
+			VulkanDevice device;
+			try {
+				device = VulkanDevices.take(VulkanDevices.PRESENTING, VulkanDevice.Extensions.PRESENTATION.with(generation), VulkanPresenting::letGo);
+			} catch (RuntimeException e) {
+				if (generation.equals(VulkanDevice.Extensions.NONE))
+					throw e;
+				// (a device that cannot have frame generation's extensions must not keep presenting off)
+				FrameGenerating.deviceRefused(e.getMessage());
+				device = VulkanDevices.take(VulkanDevices.PRESENTING, VulkanDevice.Extensions.PRESENTATION, VulkanPresenting::letGo);
+			}
+			try {
+				presenter = VulkanPresenter.create(device, hwnd, window.getWidth(), window.getHeight());
+			} catch (RuntimeException | LinkageError e) {
+				VulkanDevices.release(VulkanDevices.PRESENTING);
+				throw e;
+			}
+			boolean again = restarting;
+			restarting = false;
 			LIFECYCLE.started();
-			LOGGER.info("Presenting through Vulkan, on a window over the game's; the surface offers {}", presenter.offered());
+			if (again)
+				LOGGER.info("Presenting through Vulkan again, on the Vulkan device as it was made again");
+			else
+				LOGGER.info("Presenting through Vulkan, on a window over the game's; the surface offers {}", presenter.offered());
 		} catch (RuntimeException | LinkageError e) {
 			presenter = null;
+			restarting = false;
 			LIFECYCLE.failed(reason("could not start", e));
 			LOGGER.warn("Presenting through Vulkan is not in effect: {}; OpenGL presents", LIFECYCLE.failure());
 		}
+	}
+
+	/**
+	 * The shared Vulkan device is to be made again for another of its users (DLSS asking for NGX's extensions): the
+	 * presenter is closed at once, and made again on the new device at the next frame's swap. Not a failure. Until then
+	 * OpenGL shows the picture, so nothing is left black.
+	 */
+	private static void letGo() {
+		if (presenter == null)
+			return;
+		VulkanPresenter closing = presenter;
+		presenter = null;
+		try {
+			closing.close();
+		} catch (RuntimeException | LinkageError e) {
+			LOGGER.warn("Letting go of the Vulkan presenter did not go cleanly: {}", e.toString());
+		}
+		LIFECYCLE.stopped();
+		restarting = true;
 	}
 
 	/** Closes the presenter after a failure and keeps the reason: one line in the log says why. */
@@ -102,9 +167,11 @@ public final class VulkanPresenting {
 		LOGGER.info(message);
 	}
 
+	/** Closes the presenter, if there is one, and lets go of the shared device: the last of its users closes it. */
 	private static void closePresenter() {
 		VulkanPresenter closing = presenter;
 		presenter = null;
+		restarting = false;
 		if (closing == null)
 			return;
 		try {
@@ -113,6 +180,7 @@ public final class VulkanPresenting {
 			// (the window over the game's is gone whatever failed, so OpenGL's picture shows)
 			LOGGER.warn("Letting go of the Vulkan presenter did not go cleanly: {}", e.toString());
 		}
+		VulkanDevices.release(VulkanDevices.PRESENTING);
 	}
 
 	/** From the mixin: the game's window is about to be destroyed. The presenter's surface and window must go first. */
@@ -121,6 +189,9 @@ public final class VulkanPresenting {
 		if (presenter != null) {
 			closePresenter();
 			LIFECYCLE.stopped();
+		} else if (restarting) {
+			restarting = false;
+			VulkanDevices.release(VulkanDevices.PRESENTING);
 		}
 	}
 
@@ -132,6 +203,11 @@ public final class VulkanPresenting {
 	/** Whether Vulkan is presenting the game's picture now. */
 	public static boolean presenting() {
 		return presenter != null;
+	}
+
+	/** The presenter while Vulkan presents, for frame generation to give its frames to; null otherwise. */
+	static VulkanPresenter presenter() {
+		return presenter;
 	}
 
 	/**

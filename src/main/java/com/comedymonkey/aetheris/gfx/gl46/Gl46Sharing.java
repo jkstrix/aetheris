@@ -21,6 +21,7 @@ import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
+import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 
 /**
@@ -222,6 +223,33 @@ public final class Gl46Sharing {
 			return ids.flip();
 		}
 
+		/**
+		 * Holds OpenGL's later use of these textures until the other API has signalled that it is done with them: the
+		 * presenter's frame and everything frame generation reads with it, handed over together.
+		 *
+		 * @param textures textures on memory shared with the other API ({@link #importTexture}, {@link #importColourTexture})
+		 */
+		public void waitFor(Texture... textures) {
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				EXTSemaphore.glWaitSemaphoreEXT(semaphore, stack.mallocInt(0), rawIds(textures, stack), generalLayouts(textures.length, stack));
+			}
+		}
+
+		/** Tells the other API that OpenGL's work on these textures, as submitted so far, is done; and submits it. */
+		public void signal(Texture... textures) {
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				EXTSemaphore.glSignalSemaphoreEXT(semaphore, stack.mallocInt(0), rawIds(textures, stack), generalLayouts(textures.length, stack));
+			}
+			GL11.glFlush();
+		}
+
+		private static IntBuffer rawIds(Texture[] textures, MemoryStack stack) {
+			IntBuffer ids = stack.mallocInt(textures.length);
+			for (Texture texture : textures)
+				ids.put(texture.texture);
+			return ids.flip();
+		}
+
 		/** Tells the other API that OpenGL's work on the texture, as submitted so far, is done; and submits it. */
 		public void signal(Texture texture) {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -262,6 +290,11 @@ public final class Gl46Sharing {
 		int texture = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
 		EXTMemoryObject.glTextureStorageMem2DEXT(texture, 1, internalFormat, width, height, memory, 0);
 		return new Texture(memory, texture, false);
+	}
+
+	/** As {@link #importColourTexture(long, long, boolean, int, int, int)}, in one of the engine's colour formats. */
+	public static Texture importColourTexture(long memoryHandle, long memoryBytes, boolean dedicated, int width, int height, TextureFormat format) {
+		return importColourTexture(memoryHandle, memoryBytes, dedicated, width, height, Gl46Formats.internalFormat(format));
 	}
 
 	/** @param memoryHandle the Windows handle of memory exported by the other API, holding one buffer */
