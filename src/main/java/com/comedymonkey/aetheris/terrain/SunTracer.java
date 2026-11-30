@@ -84,6 +84,26 @@ public interface SunTracer extends AutoCloseable {
 	GpuTexture mirrorImage();
 
 	/**
+	 * The colours stained glass gave each lamp's light, beside {@link #trace}'s picture and the same size, written with it
+	 * (docs/phases/14-light-through-glass.md): for each pixel where the light of any lamp reached it through glass, the
+	 * lamps that give it the most light of those, each with its colour, packed into two 32-bit whole numbers (lamp k's
+	 * twenty-one bits from bit 21k: its number in the low six, and how much of red, green and blue glass took out in five
+	 * bits each above). How many lamps a pixel lists is in the bits of the picture's red above its lights' (bit 21 and
+	 * up), 0 where none is, and the image is then not written there. Null if there is none.
+	 */
+	default GpuTexture lampColourImage() {
+		return null;
+	}
+
+	/**
+	 * Whether light that passes through glass is bent from the next {@link #trace} on, as light is going into glass and
+	 * out of it (docs/phases/14-light-through-glass.md): the sun's light, so the patch glass throws lies where the bent
+	 * light falls, and what mirrored and bounced rays see through glass. Off, rays pass glass straight, coloured by it, as
+	 * they always did. A tracer that cannot bend light leaves it straight.
+	 */
+	default void setBentLight(boolean on) {}
+
+	/**
 	 * The shapes of what moves (entities), for rays to be stopped by: {@code quadCount} quads, four corners each, three
 	 * 32-bit floats a corner, relative to the place given (where the camera was when they were taken). They stand
 	 * until given again; none for no entities. Only read during the call.

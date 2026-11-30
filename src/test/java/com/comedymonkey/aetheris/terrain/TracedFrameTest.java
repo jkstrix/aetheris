@@ -54,7 +54,7 @@ class TracedFrameTest {
 	/** A tracer that answers with textures of the fake device and writes down what it was asked. */
 	private static class Tracer implements SunTracer {
 		final FakeDevice fake;
-		final GpuTexture rays, mirror, late;
+		final GpuTexture rays, mirror, late, lamps;
 		final GpuBuffer maps;
 		boolean picture = true, lateAnswers = true;
 		int traces, lateTraces, mapRequests;
@@ -68,6 +68,8 @@ class TracedFrameTest {
 			rays = fake.createTexture(TextureDesc.of("tracer rays", 512, 512, TextureFormat.RGBA32F, MemoryCategory.FRAME));
 			mirror = fake.createTexture(TextureDesc.of("tracer mirror", 512, 512, TextureFormat.RGBA32F, MemoryCategory.FRAME));
 			late = fake.createTexture(TextureDesc.of("tracer late rays", 512, 512, TextureFormat.RGBA32F, MemoryCategory.FRAME));
+			// (two whole numbers a pixel in the tracer; the fake device's format does not matter here)
+			lamps = fake.createTexture(TextureDesc.of("tracer lamps' colours", 512, 512, TextureFormat.RGBA16F, MemoryCategory.FRAME));
 			maps = fake.createBuffer(new BufferDesc("tracer maps", (long) SUN_MAP_SIZE * SUN_MAP_SIZE * 8, BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
 		}
 
@@ -102,6 +104,21 @@ class TracedFrameTest {
 		}
 
 		@Override
+		public GpuTexture lampColourImage() {
+			return lamps;
+		}
+
+		/** What it was last told of bent light before a trace, and whether it was told before the trace it was for. */
+		Boolean bent;
+		boolean bentBeforeTrace;
+
+		@Override
+		public void setBentLight(boolean on) {
+			bent = on;
+			bentBeforeTrace = true;
+		}
+
+		@Override
 		public void setEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {}
 
 		@Override
@@ -113,6 +130,8 @@ class TracedFrameTest {
 			float[] mirrorLight) {
 			traces++;
 			tracedThisFrame = picture;
+			assertTrue(bentBeforeTrace, "told whether to bend light before the frame's rays are sent");
+			bentBeforeTrace = false;
 			return picture ? rays : null;
 		}
 
@@ -337,6 +356,69 @@ class TracedFrameTest {
 			rig.renderer.relightHand(0, 15);
 			Call hand = rig.only("foreign/light");
 			assertEquals("traced sun map 0", hand.textures().get(6));
+		}
+	}
+
+	/**
+	 * The colour stained glass gave the sun's light is steadied with the shadow (open item RT4): the denoiser reads what it
+	 * kept of both last frame and writes both, and the lighting pass reads both as written this frame; the two pictures
+	 * turn about from frame to frame.
+	 */
+	@Test
+	void theSunsColourIsSteadiedWithItsShadowAndReadAsSteadied() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			for (int frame = 0; frame < 2; frame++) {
+				rig.frame();
+				Call denoise = rig.only("trace/denoise");
+				Call resolve = rig.only("terrain/resolve");
+				String kept = denoise.textures().get(3), made = resolve.textures().get(24);
+				assertNotNull(kept, "the colour kept last frame is read");
+				assertNotNull(made, "the lighting reads the steadied colour");
+				assertTrue(kept.contains("traced sun's colour, steadied") && made.contains("traced sun's colour, steadied"), kept + ", " + made);
+				assertFalse(kept.equals(made), "read from one picture and written to the other");
+				// (and the shadow beside it, from the same turn)
+				assertEquals(made.replace("traced sun's colour, steadied", "traced sun, steadied"), resolve.textures().get(15));
+			}
+		}
+	}
+
+	/** Each lamp's colour through glass (open item RT18) is read by the lighting pass beside the rays' answers, and only with them. */
+	@Test
+	void theLampsColoursAreReadWithTheRaysAnswers() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			Call resolve = rig.only("terrain/resolve");
+			assertEquals("tracer rays", resolve.textures().get(12));
+			assertEquals("tracer lamps' colours", resolve.textures().get(23));
+
+			// no answer this frame: nothing of it is read
+			tracer.picture = false;
+			rig.frame();
+			assertNull(rig.only("terrain/resolve").textures().get(23));
+		}
+	}
+
+	/** Light through glass is bent as the setting says (open item RT3), told to the tracer every frame before its rays. */
+	@Test
+	void theTracerIsToldWhetherToBendLightThroughGlass() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			assertEquals(Boolean.TRUE, tracer.bent, "bent unless switched off");
+			rig.renderer.setTracedRefraction(false);
+			rig.frame();
+			assertEquals(Boolean.FALSE, tracer.bent);
+			rig.renderer.setTracedRefraction(true);
+			rig.frame();
+			assertEquals(Boolean.TRUE, tracer.bent);
 		}
 	}
 

@@ -75,6 +75,10 @@ import com.comedymonkey.aetheris.terrain.SunTracer;
  * One image is shared with OpenGL and both read and write it. OpenGL stores where each pixel's rays are to start and
  * which way its surface faces; the answers come back in the same pixel. Nothing here may depend on which pixel of the
  * picture a piece of that image is: the two APIs lay the image's memory out differently (shaders/trace/depth.comp).
+ * The colours glass gave each lamp's light go into a fourth image, of eight bytes a pixel, written at the pixel the
+ * start was read from in the first: that it is the same pixel for OpenGL rests on the two APIs agreeing which pixel is
+ * where in a shared image, as they have since the cure of docs/phases/09-vulkan-device-compute.md; the lighting pass
+ * believes an entry only for a lamp the first image says reached the pixel (docs/phases/14-light-through-glass.md).
  * <p>
  * Block entities (chests, signs, beds) are given as the entities are, as bare corners, in a structure and a bit of the
  * mask of their own, built again only when they change (integration.BlockEntityCapture). What Flywheel turns and moves on
@@ -129,9 +133,10 @@ public final class TracedSun implements SunTracer {
 	private static final int USE_LATE_GROUPS = USE_ARENA | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 	/**
 	 * What a dispatch of the ray shader does, in the fourth of its numbers (the shader has the same): the frame's rays, with
-	 * 1 for mirrored rays and 2 for bounced light added; the late rays (traceLate); the sun's maps (sunMaps).
+	 * 1 for mirrored rays and 2 for bounced light added; the late rays (traceLate); the sun's maps (sunMaps). MODE_BENT is
+	 * added to the frame's and the late rays while light through glass is to be bent (setBentLight).
 	 */
-	private static final int MODE_LATE = 4, MODE_MAPS = 8;
+	private static final int MODE_LATE = 4, MODE_MAPS = 8, MODE_BENT = 16;
 	/** The entities' quads, and the block entities': no more than this many of each, twelve bytes a corner. */
 	private static final int MOST_SHAPE_QUADS = 60_000, SHAPE_VERTEX_BYTES = 12;
 	/**
@@ -143,7 +148,7 @@ public final class TracedSun implements SunTracer {
 	/**
 	 * What the ray shader binds, and what the descriptor set is written with: the top-level structure, the rays' image,
 	 * the block atlas, the table of structures, the lights, the mirrored rays' image, the late rays' image, the buffer
-	 * the sun's maps are traced into, and their views.
+	 * the sun's maps are traced into, their views, and the lamps' colours' image.
 	 */
 	static final List<DescriptorBinding> BINDINGS = List.of(
 		new DescriptorBinding(0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR),
@@ -154,7 +159,13 @@ public final class TracedSun implements SunTracer {
 		new DescriptorBinding(5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
 		new DescriptorBinding(6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
 		new DescriptorBinding(7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-		new DescriptorBinding(8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER));
+		new DescriptorBinding(8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+		new DescriptorBinding(9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE));
+	/**
+	 * The lamps' colours' image (lampColourImage): two 32-bit whole numbers a pixel, as both APIs name the format. Eight
+	 * bytes a pixel, where the rays' images are sixteen.
+	 */
+	private static final int LAMPS_FORMAT = VK_FORMAT_R32G32_UINT, LAMPS_GL_FORMAT = 0x823C;
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("Aetheris");
 
 	/**
@@ -379,10 +390,10 @@ public final class TracedSun implements SunTracer {
 	private VulkanDevice.Image atlasImage;
 	private VulkanDevice.ImageView atlasView;
 	private int width, height, paddedWidth, paddedHeight;
-	private VulkanDevice.SharedImage raysImage, mirrorImage;
-	private VulkanDevice.ImageView raysView, mirrorView;
-	private Gl46Sharing.Texture glRays, glMirror;
-	private GpuTexture raysTexture, mirrorTexture;
+	private VulkanDevice.SharedImage raysImage, mirrorImage, lampsImage;
+	private VulkanDevice.ImageView raysView, mirrorView, lampsView;
+	private Gl46Sharing.Texture glRays, glMirror, glLamps;
+	private GpuTexture raysTexture, mirrorTexture, lampsTexture;
 	/**
 	 * How many groups the late rays are sent in (traceLate), three numbers written by OpenGL as it stores their starts
 	 * (shaders/trace/late.comp: the image's size in groups once it has stored a start, nothing otherwise) and put back to
@@ -394,6 +405,8 @@ public final class TracedSun implements SunTracer {
 	private final List<GpuBuffer> lateHanded;
 	/** Whether this frame's top-level structure has been built and late rays may be sent through it (traceLate). */
 	private boolean lateAllowed;
+	/** Whether light through glass is bent (setBentLight). */
+	private boolean bentLight;
 	private float lateTowardsX, lateTowardsY, lateTowardsZ;
 
 	// the sun's maps (sunMaps): where they are traced to, shared with OpenGL, and where each frame's two views go
@@ -1015,6 +1028,10 @@ public final class TracedSun implements SunTracer {
 			mirrorImage = vulkan.createSharedColourImage("traced light: mirrored rays", paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
 			vulkan.fill(mirrorImage, 0, 0, 0, 0, null, null);
 			mirrorView = vulkan.createImageView("traced light: mirrored rays", mirrorImage);
+			// and a third, of half the size a pixel, for the colours stained glass gave each lamp's light (lampColourImage)
+			lampsImage = vulkan.createSharedColourImage("traced light: lamps' colours", paddedWidth, paddedHeight, LAMPS_FORMAT);
+			vulkan.fill(lampsImage, 0, 0, 0, 0, null, null);
+			lampsView = vulkan.createImageView("traced light: lamps' colours", lampsImage);
 			set.writeStorageImage(1, raysView);
 			set.writeStorageImage(5, mirrorView);
 			// The late rays (traceLate) go in the first image again: by the time they are sent, the frame's own answers have
@@ -1022,11 +1039,14 @@ public final class TracedSun implements SunTracer {
 			// them after; the next frame stores its starts over all of it. That is one image the size of the frame fewer
 			// than with a third of their own (142 MB at native 4K).
 			set.writeStorageImage(6, raysView);
+			set.writeStorageImage(9, lampsView);
 			// 0x8814 is GL_RGBA32F: the same format as OpenGL names it
 			glRays = Gl46Sharing.importColourTexture(raysImage.memoryHandle(), raysImage.memoryBytes(), raysImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
 			raysTexture = gfx.importTexture("traced light: rays", glRays.id());
 			glMirror = Gl46Sharing.importColourTexture(mirrorImage.memoryHandle(), mirrorImage.memoryBytes(), mirrorImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
 			mirrorTexture = gfx.importTexture("traced light: mirrored rays", glMirror.id());
+			glLamps = Gl46Sharing.importColourTexture(lampsImage.memoryHandle(), lampsImage.memoryBytes(), lampsImage.dedicated(), paddedWidth, paddedHeight, LAMPS_GL_FORMAT);
+			lampsTexture = gfx.importTexture("traced light: lamps' colours", glLamps.id());
 		}
 		return raysTexture;
 	}
@@ -1036,18 +1056,31 @@ public final class TracedSun implements SunTracer {
 		return closed ? null : mirrorTexture;
 	}
 
+	@Override
+	public GpuTexture lampColourImage() {
+		return closed ? null : lampsTexture;
+	}
+
+	@Override
+	public void setBentLight(boolean on) {
+		bentLight = on;
+	}
+
 	private void releaseImages() {
 		if (raysImage == null)
 			return;
 		waitForAll();
 		glRays.close();
 		glMirror.close();
+		glLamps.close();
 		raysView.close();
 		mirrorView.close();
+		lampsView.close();
 		raysImage.close();
 		mirrorImage.close();
-		raysImage = mirrorImage = null;
-		raysTexture = mirrorTexture = null;
+		lampsImage.close();
+		raysImage = mirrorImage = lampsImage = null;
+		raysTexture = mirrorTexture = lampsTexture = null;
 		width = height = 0;
 	}
 
@@ -1182,7 +1215,8 @@ public final class TracedSun implements SunTracer {
 					null, null);
 				ByteBuffer push = stack.malloc(PUSH_BYTES);
 				push.putFloat(0, towardsLightX).putFloat(4, towardsLightY).putFloat(8, towardsLightZ).putFloat(12, frame & 255);
-				push.putInt(16, slot * MOST_INSTANCES).putInt(20, slot * (MOST_LIGHTS + 1)).putInt(24, lit).putInt(28, mirrorLight != null ? (int) mirrorLight[10] : 0);
+				push.putInt(16, slot * MOST_INSTANCES).putInt(20, slot * (MOST_LIGHTS + 1)).putInt(24, lit)
+					.putInt(28, (mirrorLight != null ? (int) mirrorLight[10] : 0) | (bentLight ? MODE_BENT : 0));
 				for (int i = 0; i < 9; i++)
 					push.putFloat(32 + (i / 3) * 16 + (i % 3) * 4, mirrorLight != null ? mirrorLight[i] : 0);
 				push.putFloat(44, mirrorLight != null ? mirrorLight[9] : 0).putFloat(60, 0).putFloat(76, 0);
@@ -1212,7 +1246,7 @@ public final class TracedSun implements SunTracer {
 			if (handOver) {
 				// OpenGL says it has finished storing the rays' starts, and writing the meshes the arena holds; Vulkan starts
 				// when the GPU has; and says when it is done
-				glToVulkan.signal(glRays, glMirror, handedBuffers());
+				glToVulkan.signal(handedBuffers(), glRays, glMirror, glLamps);
 				submit.waitSemaphoreCount(1)
 					.pWaitSemaphores(stack.longs(toVulkan.semaphore()))
 					.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))
@@ -1222,7 +1256,7 @@ public final class TracedSun implements SunTracer {
 			fenceInUse[slot] = true;
 			long t4 = System.nanoTime();
 			if (handOver)
-				glToOpenGl.waitFor(glRays, glMirror, handedBuffers());
+				glToOpenGl.waitFor(handedBuffers(), glRays, glMirror, glLamps);
 			long t5 = System.nanoTime();
 			spent[0] += t1 - t0;
 			spent[1] += t2 - t1;
@@ -1283,7 +1317,7 @@ public final class TracedSun implements SunTracer {
 				null, null);
 			ByteBuffer push = stack.calloc(PUSH_BYTES);
 			push.putFloat(0, lateTowardsX).putFloat(4, lateTowardsY).putFloat(8, lateTowardsZ).putFloat(12, frame & 255);
-			push.putInt(16, slot * MOST_INSTANCES).putInt(28, MODE_LATE);
+			push.putInt(16, slot * MOST_INSTANCES).putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0));
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle());
 			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, stack.longs(set.handle()), null);
 			vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
@@ -1843,7 +1877,9 @@ public final class TracedSun implements SunTracer {
 	/**
 	 * For each pixel the image holds a start for: rays towards the sun or moon, and a ray from each light source in
 	 * reach. The answers go back into the same pixel: in red, green and blue a bit for each light that reaches the place
-	 * (twenty-one lights a channel, as whole numbers), and in alpha how much of the sun's light arrives.
+	 * (twenty-one lights a channel, as whole numbers), and above red's how many lamps are listed in the lamps' colours'
+	 * image, which is written in the same pixel (lampColourImage); and in alpha how much of the sun's light arrives, with
+	 * the colours glass gave it and the rest of the lamps' light.
 	 */
 	private static final String SHADER = """
 		#version 460
@@ -1886,6 +1922,10 @@ public final class TracedSun implements SunTracer {
 		layout(set = 0, binding = 8, std430) readonly buffer MapViews {
 			mat4 mapView[];
 		};
+		// The colours stained glass gave the light of the lamps listed at each pixel (SunTracer.lampColourImage), written in
+		// the pixel the start was read from, as every answer is, and only where a lamp is listed: how many are is in the
+		// bits of red above its lamps' in the rays' image (LAMPS_LISTED_SHIFT).
+		layout(set = 0, binding = 9, rg32ui) uniform writeonly uimage2D lamps;
 		layout(push_constant) uniform Frame {
 			vec4 towardsSun;   // w: the frame's number, for the grain
 			ivec4 bases;       // x: this frame's first structure in the table, y: its first light (for the maps: their first view), z: how many lights (for the maps: their size), w: what to do (MODE_)
@@ -1895,8 +1935,15 @@ public final class TracedSun implements SunTracer {
 		} frame;
 
 		// What this dispatch is to do (TracedSun's MODE_ numbers): the frame's own rays, with 1 for mirrored rays and 2 for
-		// bounced light added; the late rays; the sun's maps.
-		const int MODE_LATE = 4, MODE_MAPS = 8;
+		// bounced light added; the late rays; the sun's maps. With MODE_BENT added to the frame's or the late rays, light
+		// that passes through glass is bent (TracedSun.setBentLight).
+		const int MODE_LATE = 4, MODE_MAPS = 8, MODE_BENT = 16;
+		// How much denser to light glass is than air (and so every see-through block: the tracer does not tell ice from
+		// glass). Above the square root of two, light that goes into a block by one face cannot leave by a face beside it,
+		// only by the opposite one, parallel to the first: so it leaves going the way it went in.
+		const float GLASS_INDEX = 1.5;
+		// The most faces of glass a bent ray is followed through (a block is two; a greenhouse's two walls four)
+		const int MOST_GLASS_FACES = 8;
 		// Which things a ray may meet, by the bits of the mask they are in (TracedSun's MASK_ numbers): terrain and moving
 		// structures 1, entities 2, block entities 4, what Flywheel turns and moves 8. A ray from the surface of something the
 		// game drew over the terrain (an entity or a block entity: the two are not told apart on the screen) meets the
@@ -1919,6 +1966,12 @@ public final class TracedSun implements SunTracer {
 		// the kinds of geometry (TracedSun's KIND_ numbers), and the words in a vertex
 		const uint KIND_HOLED = 1u, KIND_TINTS = 2u;
 		const uint WORDS = 7u;
+		// The lamps whose light came through stained glass, each listed with its own colour in the lamps' image (open item
+		// RT18; lib/lighting.glsl has the same numbers): at most LAMPS_LISTED a pixel, each LAMP_ENTRY_BITS long (the lamp's
+		// number in the low six bits, then how much of red, green and blue glass took out, 0 to LAMP_STEPS, five bits
+		// each), lamp k's from bit LAMP_ENTRY_BITS * k of the sixty-four bits of the image's two numbers; how many there
+		// are in red's bits from LAMPS_LISTED_SHIFT, above the twenty-one lights' a number holds.
+		const uint LAMPS_LISTED = 3u, LAMP_ENTRY_BITS = 21u, LAMP_STEPS = 31u, LAMPS_LISTED_SHIFT = 21u;
 		const bool DEBUG_MIRROR = %DEBUG_MIRROR%;
 
 		float hash(vec3 p) {
@@ -1929,6 +1982,9 @@ public final class TracedSun implements SunTracer {
 
 		// What the stained glass a ray has passed through has made of its light, since this was last set to white.
 		vec3 tintSeen = vec3(1.0);
+		// Whether a ray has met a face of glass (stained, or the game's clear glass where it is clear), since this was last
+		// set to false: such a ray's way is traced again, bent, where light is to be bent (bentToSun, meetThroughGlass).
+		bool glassMet = false;
 
 		// Where the quad a ray has met is, from the structure, geometry and triangle the query says it met: the address of
 		// its vertices, which is returned, its first vertex there, and the kind of geometry it is in. (The query is asked
@@ -1941,10 +1997,15 @@ public final class TracedSun implements SunTracer {
 			return kind == KIND_TINTS ? section[at + 1u].xy : entry.xy;
 		}
 
-		// Whether a quad is of the game's glass with the same glass beside it, as its material number says
-		// (shaders/lib/glass.glsl).
+		// Whether a quad is of a block of the game's own glass (clear, stained or tinted; not a pane), as its material number
+		// says: 16 and a bit for each side that joins up (shaders/lib/glass.glsl). Not a fluid, whose number is another thing.
+		bool gameGlass(uint material, uint flags) {
+			return (flags & 8u) == 0u && (material & 0xFFF0u) == 16u;
+		}
+
+		// Whether a quad is of the game's glass with the same glass beside it.
 		bool joins(uint material, uint flags) {
-			return (flags & 8u) == 0u && (material & 0xFFF0u) == 16u && (material & 15u) != 0u;
+			return gameGlass(material, flags) && (material & 15u) != 0u;
 		}
 
 		// A quad's marks (see MARK_OWN_LIGHT), from its first vertex.
@@ -1963,21 +2024,27 @@ public final class TracedSun implements SunTracer {
 			return flags | (own ? MARK_OWN_LIGHT : 0u) | (block >> 5) << 10 | (sky >> 5) << 13;
 		}
 
-		// Whether the quad a ray has met is solid where it met it, and the quad's marks. Only asked of quads with holes and
-		// of stained glass.
-		bool solidThere(rayQueryEXT query, out uint marks) {
-			int primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, false);
+		// What a ray has met where it meets a quad: the structure, geometry, triangle and place on it that the query says,
+		// asked by the caller of the candidate or of the committed meeting. 0 nothing, where the quad has a hole; 1 something
+		// solid; 2 a face of glass, which stops nothing, and whose colour there is given in glass: stained glass by its own
+		// colour, the game's clear glass where it is clear white. And the quad's marks (none for solid geometry, nor for
+		// what has an empty entry in the table, the entities and the like, whose vertices are not read).
+		uint metThere(int structure, int geometry, int primitive, vec2 across, out uint marks, out vec3 glass) {
+			glass = vec3(1.0);
+			marks = 0u;
 			uint first, kind;
-			Vertices vertices = Vertices(quadAt(rayQueryGetIntersectionInstanceCustomIndexEXT(query, false), rayQueryGetIntersectionGeometryIndexEXT(query, false), primitive,
-				first, kind));
+			uvec2 address = quadAt(structure, geometry, primitive, first, kind);
+			if (kind != KIND_HOLED && kind != KIND_TINTS)
+				return 1u;
+			Vertices vertices = Vertices(address);
 			marks = marksOf(vertices, first, kind);
+			uint material = vertices.word[first * WORDS + 1u] >> 16;
 			// (Clear glass that joins up with more of the same has no frame drawn along the join; nor does it cast the
-			// frame's thin shadow: rays pass such quads as if they were not there, glass with no join keeping its frame and
-			// the shadow of it.)
-			if (kind == KIND_HOLED && (marks & 1u) != 0u && joins(vertices.word[first * WORDS + 1u] >> 16, marks & 0xFFu))
-				return false;
+			// frame's thin shadow: rays pass such quads as clear glass, glass with no join keeping its frame and the shadow
+			// of it.)
+			if (kind == KIND_HOLED && (marks & 1u) != 0u && joins(material, marks & 0xFFu))
+				return 2u;
 			uvec3 corner = (primitive & 1) == 0 ? uvec3(0u, 1u, 2u) : uvec3(0u, 2u, 3u);
-			vec2 across = rayQueryGetIntersectionBarycentricsEXT(query, false);
 			vec3 share = vec3(1.0 - across.x - across.y, across.x, across.y);
 			vec2 place = vec2(0.0);
 			for (int i = 0; i < 3; i++) {
@@ -1994,10 +2061,28 @@ public final class TracedSun implements SunTracer {
 			// it is there. (A block of it is met twice, going in and coming out.)
 			if ((marks & MARK_TINTS) != 0u) {
 				vec3 hue = texel.rgb / max(max(texel.r, max(texel.g, texel.b)), 0.05);
-				tintSeen *= mix(vec3(1.0), hue * hue * hue * 0.95, clamp(texel.a * 2.0, 0.0, 0.97));
-				return false;
+				glass = mix(vec3(1.0), hue * hue * hue * 0.95, clamp(texel.a * 2.0, 0.0, 0.97));
+				return 2u;
 			}
-			return texel.a > 0.3;
+			if (texel.a > 0.3)
+				return 1u;
+			// (the game's clear glass where it is clear is a face of glass too, which bends what passes it; any other hole
+			// is nothing)
+			return kind == KIND_HOLED && gameGlass(material, marks & 0xFFu) ? 2u : 0u;
+		}
+
+		// Whether the quad a ray has met is solid where it met it, and the quad's marks. Only asked of quads with holes and
+		// of stained glass. A face of glass stops nothing: what it made of the light is kept in tintSeen, and that it was
+		// met in glassMet.
+		bool solidThere(rayQueryEXT query, out uint marks) {
+			vec3 glass;
+			uint what = metThere(rayQueryGetIntersectionInstanceCustomIndexEXT(query, false), rayQueryGetIntersectionGeometryIndexEXT(query, false),
+				rayQueryGetIntersectionPrimitiveIndexEXT(query, false), rayQueryGetIntersectionBarycentricsEXT(query, false), marks, glass);
+			if (what == 2u) {
+				tintSeen *= glass;
+				glassMet = true;
+			}
+			return what == 1u;
 		}
 
 		// Whether anything stands in a ray's way.
@@ -2019,6 +2104,107 @@ public final class TracedSun implements SunTracer {
 				}
 			}
 			return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+		}
+
+		// What a ray meets first, faces of glass counting: 0 nothing within reach, 1 something solid, 2 a face of glass;
+		// how far along that is; and for glass, which way the face points out of the glass (worked out from its corners,
+		// which the terrain's quads have wound outwards, counter-clockwise seen from the front, as the game draws them) and
+		// the glass's colour there.
+		//   sun  quads that belong to a light brighter than its surroundings do not count, as for the sun in blocked
+		uint firstMet(vec3 from, vec3 way, float reach, uint mask, bool sun, out float far, out vec3 outward, out vec3 glass) {
+			far = reach;
+			outward = -way;
+			glass = vec3(1.0);
+			rayQueryEXT query;
+			rayQueryInitializeEXT(query, world, 0u, mask, from, 0.0, way, reach);
+			while (rayQueryProceedEXT(query)) {
+				if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+					uint marks;
+					vec3 colour;
+					uint what = metThere(rayQueryGetIntersectionInstanceCustomIndexEXT(query, false), rayQueryGetIntersectionGeometryIndexEXT(query, false),
+						rayQueryGetIntersectionPrimitiveIndexEXT(query, false), rayQueryGetIntersectionBarycentricsEXT(query, false), marks, colour);
+					if (what == 2u || what == 1u && !(sun && (marks & MARK_OWN_LIGHT) != 0u))
+						rayQueryConfirmIntersectionEXT(query);
+				}
+			}
+			if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT)
+				return 0u;
+			far = rayQueryGetIntersectionTEXT(query, true);
+			int structure = rayQueryGetIntersectionInstanceCustomIndexEXT(query, true), geometry = rayQueryGetIntersectionGeometryIndexEXT(query, true);
+			int primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
+			uint marks;
+			if (metThere(structure, geometry, primitive, rayQueryGetIntersectionBarycentricsEXT(query, true), marks, glass) != 2u)
+				return 1u;
+			uint first, kind;
+			Vertices vertices = Vertices(quadAt(structure, geometry, primitive, first, kind));
+			vec3 at[3];
+			for (int i = 0; i < 3; i++) {
+				uint v = (first + uint(i)) * WORDS;
+				uint xy = vertices.word[v], zm = vertices.word[v + 1u];
+				at[i] = vec3(xy & 0xFFFFu, xy >> 16, zm & 0xFFFFu);
+			}
+			outward = normalize(mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true)) * cross(at[1] - at[0], at[2] - at[0]));
+			return 2u;
+		}
+
+		// A ray's way through a face of glass that points `outward`, the ray having got to `at` on it: bent as light is
+		// where it goes from air into glass or from glass out into air (Snell's law), or turned back where it meets the
+		// face from within too slantwise to leave by it (total internal reflection); and carried just past the face, or
+		// kept before it if turned back. `inside`: whether the ray is in glass, changed as it goes in or out. A face it
+		// goes in by while already in glass, or out by while in air (two blocks of different glass back to back, or a face
+		// passed edge on), it goes straight through: what matters is the way it has when it leaves the last glass. Returns
+		// how much of the light the face lets through, by Schlick's approximation of Fresnel's equations (4% reflected
+		// straight on, more the more slantwise, reckoned on the side of the air).
+		float bendAt(vec3 outward, inout bool inside, inout vec3 way, inout vec3 at) {
+			bool into = dot(way, outward) < 0.0;
+			// (the face's direction against the ray, as refract and reflect want it)
+			vec3 facing = into ? outward : -outward;
+			if (into == inside) {
+				at -= facing * 0.002;
+				return 1.0;
+			}
+			vec3 bent = refract(way, facing, inside ? GLASS_INDEX : 1.0 / GLASS_INDEX);
+			if (dot(bent, bent) < 1.0e-6) {
+				way = reflect(way, facing);
+				at += facing * 0.002;
+				return 1.0;
+			}
+			float air = inside ? -dot(bent, facing) : -dot(way, facing);
+			way = normalize(bent);
+			inside = into;
+			at -= facing * 0.002;
+			float slant = 1.0 - clamp(air, 0.0, 1.0);
+			return 1.0 - (0.04 + 0.96 * slant * slant * slant * slant * slant);
+		}
+
+		// Sunlight through glass, bent (open item RT3; MODE_BENT). The way from a place towards a point on the sun's disc
+		// is traced again through the glass on it, face by face (bendAt), to whatever it meets beyond. Light from that
+		// point arrives only if the way leaves the last glass going where it went in, as it does through a pane or a block,
+		// whose far face is parallel to its near one; one turned back off a block's side goes off to another part of the
+		// sky. So the coloured patch glass throws lies where the bent light falls: moved over by how thick the glass is and
+		// how slantwise the light (a third of a block through a block of glass with the sun at 45 degrees, a twenty-fourth
+		// through a pane), with a dark edge along a block's sides where they turn the light back, and a little darker where
+		// the light comes in slantwise and more of it is reflected. Returns 1 or 0 as sunRay does, and the colour (each
+		// face's, and what each lets through) in tint; less than nothing where there are more faces on the way than are
+		// followed.
+		float bentToSun(vec3 place, vec3 towards, uint mask, out vec3 tint) {
+			vec3 from = place, way = towards;
+			tint = vec3(1.0);
+			bool inside = false;
+			for (int face = 0; face < MOST_GLASS_FACES; face++) {
+				float far;
+				vec3 outward, glass;
+				uint what = firstMet(from, way, 1024.0, mask, true, far, outward, glass);
+				if (what == 0u)
+					return dot(way, towards) > 0.9999 ? 1.0 : 0.0;
+				if (what == 1u)
+					return 0.0;
+				tint *= glass;
+				from += way * far;
+				tint *= bendAt(outward, inside, way, from);
+			}
+			tint = vec3(1.0);
+			return -1.0;
 		}
 
 		vec3 unpackNormal(vec2 encoded) {
@@ -2070,6 +2256,41 @@ public final class TracedSun implements SunTracer {
 			return true;
 		}
 
+		// What a mirrored or bounced ray sees, as meet has it, through the glass on its way (open item RT3). Where the ray
+		// met glass and light is to be bent (MODE_BENT), its way is traced again face by face, bent at each as the sun's is
+		// (bendAt), to what it meets beyond: so what is seen through a block of glass is moved over as it is seen through
+		// one, more the more slantwise. What the glass made of the light that comes back along the way (each face's colour,
+		// and what each lets through) is given in tint. With no glass on the way, or light not to be bent, it is meet's
+		// answer and white, as it always was.
+		bool meetThroughGlass(vec3 from, vec3 way, float reach, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far, out vec3 tint) {
+			tint = vec3(1.0);
+			glassMet = false;
+			bool met = meet(from, way, reach, colour, normal, there, marks, far);
+			if (!glassMet || (frame.bases.w & MODE_BENT) == 0)
+				return met;
+			vec3 at = from, along = way;
+			float gone = 0.0;
+			bool inside = false;
+			for (int face = 0; face < MOST_GLASS_FACES; face++) {
+				float ahead;
+				vec3 outward, glass;
+				uint what = firstMet(at, along, reach - gone, MASK_TERRAIN, false, ahead, outward, glass);
+				if (what == 0u)
+					return false;
+				if (what == 1u)
+					break;
+				tint *= glass;
+				gone += ahead;
+				at += along * ahead;
+				tint *= bendAt(outward, inside, along, at);
+				if (gone >= reach)
+					return false;
+			}
+			met = meet(at, along, reach - gone, colour, normal, there, marks, far);
+			far += gone;
+			return met;
+		}
+
 		// The sun's or moon's own light on a place, where it reaches it.
 		vec3 sunOn(vec3 there, vec3 normal) {
 			vec3 sun = frame.towardsSun.xyz;
@@ -2087,10 +2308,10 @@ public final class TracedSun implements SunTracer {
 				return false;
 			uint squeezed = uint(start.w - 1.0 + 0.5);
 			vec3 way = unpackNormal(vec2(squeezed & 2047u, squeezed >> 11 & 2047u) / 2047.0 * 2.0 - 1.0);
-			vec3 colour, normal, there;
+			vec3 colour, normal, there, tint;
 			uint marks;
 			float far;
-			if (!meet(start.xyz, way, 256.0, colour, normal, there, marks, far)) {
+			if (!meetThroughGlass(start.xyz, way, 256.0, colour, normal, there, marks, far, tint)) {
 				imageStore(mirror, pixel, vec4(0.0));
 				return true;
 			}
@@ -2103,7 +2324,8 @@ public final class TracedSun implements SunTracer {
 			lit += mix(vec3(0.09, 0.11, 0.17), vec3(0.92), frame.sunLight.w) * fromSky * fromSky;
 			lit += vec3(1.0, 0.82, 0.6) * 0.8 * fromLamps * fromLamps;
 			// far things go over into the horizon's colour, as they do seen straight
-			vec3 back = mix(colour * lit, pow(frame.horizon.rgb, vec3(2.2)) * brightness, 1.0 - exp(-far / 900.0));
+			// (seen through glass, in what the glass made of it: white where there was none, or light is not bent)
+			vec3 back = mix(colour * lit * tint, pow(frame.horizon.rgb, vec3(2.2)) * brightness, 1.0 - exp(-far / 900.0));
 			imageStore(mirror, pixel, vec4(back, 1.0));
 			return true;
 		}
@@ -2117,32 +2339,68 @@ public final class TracedSun implements SunTracer {
 			vec3 side = normalize(cross(normal, abs(normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), up = cross(normal, side);
 			float wide = sqrt(out_);
 			vec3 way = normalize(side * cos(turn) * wide + up * sin(turn) * wide + normal * sqrt(1.0 - out_));
-			vec3 colour, hitNormal, there;
+			vec3 colour, hitNormal, there, tint;
 			uint marks;
 			float far;
 			vec3 came = vec3(0.0);
-			if (meet(place, way, 48.0, colour, hitNormal, there, marks, far))
-				came = colour * sunOn(there, hitNormal);
+			if (meetThroughGlass(place, way, 48.0, colour, hitNormal, there, marks, far, tint))
+				came = colour * sunOn(there, hitNormal) * tint;
 			imageStore(mirror, pixel, vec4(came, 2.0));
+		}
+
+		// One ray towards a point on the sun's disc: 1 where the light from there arrives, 0 where it does not, and what
+		// stained glass made of it on the way (tint). Where light is to be bent (MODE_BENT) and the ray met glass, the way is
+		// traced again bent (bentToSun) and that is the answer; once one of a place's rays has met glass (viaGlass) the
+		// rest are traced bent at once, which with no glass on the way gives what the straight ray would.
+		float sunRay(vec3 place, vec3 towards, uint mask, inout bool viaGlass, out vec3 tint) {
+			bool bent = (frame.bases.w & MODE_BENT) != 0;
+			if (bent && viaGlass) {
+				float arrives = bentToSun(place, towards, mask, tint);
+				if (arrives >= 0.0)
+					return arrives;
+			}
+			tintSeen = vec3(1.0);
+			glassMet = false;
+			float arrives = blocked(place, towards, 1024.0, false, true, mask) ? 0.0 : 1.0;
+			tint = tintSeen;
+			if (bent && glassMet && !viaGlass) {
+				viaGlass = true;
+				vec3 bentTint;
+				float bentArrives = bentToSun(place, towards, mask, bentTint);
+				if (bentArrives >= 0.0) {
+					arrives = bentArrives;
+					tint = bentTint;
+				}
+			}
+			return arrives;
 		}
 
 		// How much of the sun's light arrives at a place, 0 to 1 in quarters, and what stained glass made of it on the way
 		// (tint). The sun's disc has a width, so a shadow's edge is soft, and wider the farther the thing that casts it: one
 		// ray to the middle of the disc and one to a place on it; where the two disagree the place is on an edge, and two
-		// more are sent.
+		// more are sent. The edge of a coloured patch is soft in the same way (open item RT4): where the two rays agree on
+		// the light but not on its colour, the place is on the edge of what glass throws, and the two more are sent too.
+		// The colour given is that of the light that arrives: each ray's weighed by whether its light got here, and a
+		// little for a ray stopped on the way, so a place in shadow under glass keeps the glass's colour for the light from
+		// all round (lib/lighting.glsl).
 		float sunArrives(vec3 place, float grain, uint mask, out vec3 tint) {
 			vec3 sun = frame.towardsSun.xyz;
 			vec3 side = normalize(cross(sun, abs(sun.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), up = cross(sun, side);
 			float turn = grain * 6.2831853;
 			const float WIDE = 0.018;
-			tintSeen = vec3(1.0);
-			float middle = blocked(place, sun, 1024.0, false, true, mask) ? 0.0 : 1.0;
-			tint = tintSeen;
-			float edge = blocked(place, normalize(sun + (side * cos(turn) + up * sin(turn)) * WIDE), 1024.0, false, true, mask) ? 0.0 : 1.0;
-			if (middle == edge)
+			vec3 middleTint, edgeTint, thirdTint, fourthTint;
+			bool viaGlass = false;
+			float middle = sunRay(place, sun, mask, viaGlass, middleTint);
+			float edge = sunRay(place, normalize(sun + (side * cos(turn) + up * sin(turn)) * WIDE), mask, viaGlass, edgeTint);
+			// (half a step of the colour as it is sent back, fifteen steps: closer than that the two are the same colour)
+			if (middle == edge && all(lessThan(abs(middleTint - edgeTint), vec3(0.5 / 15.0)))) {
+				tint = (middleTint + edgeTint) * 0.5;
 				return middle;
-			float third = blocked(place, normalize(sun + (side * cos(turn + 2.1) + up * sin(turn + 2.1)) * WIDE), 1024.0, false, true, mask) ? 0.0 : 1.0;
-			float fourth = blocked(place, normalize(sun + (side * cos(turn + 4.2) + up * sin(turn + 4.2)) * WIDE * 0.5), 1024.0, false, true, mask) ? 0.0 : 1.0;
+			}
+			float third = sunRay(place, normalize(sun + (side * cos(turn + 2.1) + up * sin(turn + 2.1)) * WIDE), mask, viaGlass, thirdTint);
+			float fourth = sunRay(place, normalize(sun + (side * cos(turn + 4.2) + up * sin(turn + 4.2)) * WIDE * 0.5), mask, viaGlass, fourthTint);
+			vec4 weight = vec4(middle, edge, third, fourth) + 0.02;
+			tint = (middleTint * weight.x + edgeTint * weight.y + thirdTint * weight.z + fourthTint * weight.w) / (weight.x + weight.y + weight.z + weight.w);
 			return (middle + edge + third + fourth) * 0.25;
 		}
 
@@ -2236,7 +2494,14 @@ public final class TracedSun implements SunTracer {
 			// own block or its own fitting, and a ray that begins there leaves by the faces' backs, which are not counted,
 			// and is stopped only by what stands between: a wall, or the shade of the lamp itself.
 			uvec3 reaches = uvec3(0u);
-			// (and what stained glass made of the lamps' light: the mean over the lamps that reach here)
+			// And what stained glass made of the lamps' light (open item RT18). A red window and a blue one lit by different
+			// lamps must not make one purple light where both reach: the lamps whose light came here through glass are each
+			// listed with their own colour, the LAMPS_LISTED of them that give this place the most light (as the lighting pass
+			// weighs a lamp by its distance and reach, lib/lighting.glsl); for the rest that reach here, glass or none, the
+			// mean of what glass made of their light, which is white where none of them came through glass.
+			uint listed[LAMPS_LISTED];
+			float listedStrength[LAMPS_LISTED];
+			uint listedCount = 0u;
 			vec3 lampTint = vec3(0.0);
 			float lampsCounted = 0.0;
 			for (int i = 0; i < frame.bases.z; i++) {
@@ -2255,19 +2520,63 @@ public final class TracedSun implements SunTracer {
 				tintSeen = vec3(1.0);
 				if (far < 0.06 || !blocked(from, way / far, far - 0.05, true, false, MASK_ALL)) {
 					reaches[i / 21] |= 1u << uint(i % 21);
-					lampTint += tintSeen;
-					lampsCounted += 1.0;
+					uvec3 steps = uvec3(clamp((1.0 - tintSeen) * float(LAMP_STEPS) + 0.5, 0.0, float(LAMP_STEPS)));
+					if (steps == uvec3(0u)) {
+						lampTint += vec3(1.0);
+						lampsCounted += 1.0;
+					} else {
+						float left = 1.0 - away / one.w;
+						float strength = left * left * left / (1.0 + 0.08 * away * away) * one.w;
+						uint entry = uint(i) | steps.r << 6 | steps.g << 11 | steps.b << 16;
+						// (kept if there is room, or in place of the weakest listed if this one is stronger; whichever is
+						// not kept goes into the mean for the rest)
+						uint weakest = 0u;
+						for (uint k = 1u; k < listedCount; k++)
+							if (listedStrength[k] < listedStrength[weakest])
+								weakest = k;
+						uint dropped = entry;
+						bool drops = true;
+						if (listedCount < LAMPS_LISTED) {
+							listed[listedCount] = entry;
+							listedStrength[listedCount] = strength;
+							listedCount++;
+							drops = false;
+						} else if (strength > listedStrength[weakest]) {
+							dropped = listed[weakest];
+							listed[weakest] = entry;
+							listedStrength[weakest] = strength;
+						}
+						if (drops) {
+							lampTint += 1.0 - vec3(dropped >> 6 & 31u, dropped >> 11 & 31u, dropped >> 16 & 31u) / float(LAMP_STEPS);
+							lampsCounted += 1.0;
+						}
+					}
 				}
 			}
 			// The sun's answer and the colour glass gave it go back in the one number: how much arrives, halved, and added
 			// to it a whole number that is how much of each of red, green and blue was taken out. (GL's
 			// side takes them apart: terrain/resolve.frag, trace/denoise.frag.)
-			// (four bits a colour for the sun's, 0 to 15; then three a colour for the lamps', 0 to 7. With how much
-			// arrives, which is a whole number of quarters, that is the whole of what the number can hold exactly.)
+			// (four bits a colour for the sun's, 0 to 15; then three a colour for the lamps' that are not listed, 0 to 7.
+			// With how much arrives, which is a whole number of quarters, that is the whole of what the number can hold
+			// exactly.)
 			uvec3 taken = uvec3(clamp((1.0 - sunTint) * 15.0 + 0.5, 0.0, 15.0));
 			uvec3 lampTaken = uvec3(clamp((1.0 - (lampsCounted > 0.0 ? lampTint / lampsCounted : vec3(1.0))) * 7.0 + 0.5, 0.0, 7.0));
+			// how many lamps are listed, above red's lights (a whole number under 2^24 still, which the float holds exactly)
+			reaches.r |= listedCount << LAMPS_LISTED_SHIFT;
 			imageStore(rays, pixel, vec4(vec3(reaches), arrives * 0.5
 				+ float(taken.r | taken.g << 4 | taken.b << 8 | lampTaken.r << 12 | lampTaken.g << 15 | lampTaken.b << 18)));
+			// and the lamps listed, lamp k's bits from bit LAMP_ENTRY_BITS * k of the sixty-four in the two numbers
+			if (listedCount > 0u) {
+				uvec2 words = uvec2(0u);
+				for (uint k = 0u; k < listedCount; k++) {
+					uint bit = k * LAMP_ENTRY_BITS;
+					if (bit < 32u)
+						words.x |= listed[k] << bit;
+					if (bit + LAMP_ENTRY_BITS > 32u)
+						words.y |= bit >= 32u ? listed[k] << (bit - 32u) : listed[k] >> (32u - bit);
+				}
+				imageStore(lamps, pixel, uvec4(words, 0u, 0u));
+			}
 			if ((frame.bases.w & 2) != 0 && !mirrors)
 				bounced(pixel, place, normal, grain);
 		}
