@@ -105,6 +105,7 @@ public final class AetherisClient {
 			// (frame generation forgets what it was given for the last frame; nothing runs while it is off)
 			FrameGenerating.frameStarted();
 			fancyNotFabulous();
+			stencilForVeil();
 		});
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Post event) -> {
 			SEGMENTS.mark(FrameSegments.FRAME_END, System.nanoTime());
@@ -452,6 +453,16 @@ public final class AetherisClient {
 	 * (Each call is written as a lambda, not a method reference: a reference to one of VeilLights's methods is resolved,
 	 * loading the class, where it is written, before this could ask whether Veil is there.)
 	 */
+	/** For the dev remote: a point light of Veil at this place (compat.veil.VeilLights.devLight); nothing without Veil. */
+	static void devVeilLight(double x, double y, double z) {
+		withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.devLight(x, y, z));
+	}
+
+	/** For the dev remote: Veil's light framebuffer and the main target as OpenGL has them, into the log. */
+	static void devVeilBuffers() {
+		withVeil(() -> LOGGER.info("Dev: {}", com.comedymonkey.aetheris.compat.veil.VeilLights.devBuffers()));
+	}
+
 	private static void withVeil(Runnable call) {
 		if (!VEIL || veilBroken)
 			return;
@@ -580,6 +591,32 @@ public final class AetherisClient {
 	private static Vec3 skyColour;
 
 	private static boolean tookFabulous;
+
+	/**
+	 * With Veil installed, the main target is given a stencil buffer while the engine draws, if no mod has given it one.
+	 * <p>
+	 * Veil's light pass copies the main target's depth into its own light framebuffer before it draws its lights, so that
+	 * a light is not drawn on what stands in front of it. OpenGL makes such a copy only between depth buffers of the very
+	 * same format. Veil's light framebuffer holds depth and stencil in one (DEPTH32F_STENCIL8, seen on the card), which
+	 * is exactly what NeoForge gives a target whose stencil is switched on ({@code RenderTarget.enableStencil}); the main
+	 * target without it holds plain depth, the copy is refused ("GL_INVALID_OPERATION error generated. Depth formats do
+	 * not match", once for every light pass with a light of Veil in view) and Veil's lights are drawn against whatever
+	 * depth its framebuffer last held. That is so with Aetheris switched off as well: the fault is not of the engine's
+	 * making, but the engine draws into the main target and is where the cure belongs while it does.
+	 * <p>
+	 * Switching the stencil on is what other mods do (Create's library among them) and cannot be undone for a target:
+	 * it stays on when the engine is switched off, which harms nothing. The smaller target the world is drawn into at a
+	 * render scale under 100 follows the main target's (RenderSize).
+	 */
+	private static void stencilForVeil() {
+		if (!VEIL || controller == null || !controller.drawsTerrain())
+			return;
+		com.mojang.blaze3d.pipeline.RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
+		if (main.isStencilEnabled())
+			return;
+		main.enableStencil();
+		LOGGER.info("The main target is given a stencil buffer, as Veil's light pass needs of it to copy its depth");
+	}
 
 	/**
 	 * The game's Fabulous graphics draws see-through things into targets of their own and puts the picture together

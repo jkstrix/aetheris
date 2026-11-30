@@ -138,6 +138,9 @@ final class DevRemote {
 				String[] parts = rest.split("\s+", 2);
 				System.setProperty(parts[0], parts.length > 1 ? parts[1] : "");
 			}
+			// a point light of Veil where the player stands, as another mod would make one (nothing without Veil)
+			case "veillight" -> AetherisClient.devVeilLight(mc.player.getX(), mc.player.getY() + 1, mc.player.getZ());
+			case "veilbuffers" -> AetherisClient.devVeilBuffers();
 			case "quit" -> mc.stop();
 			default -> throw new IllegalArgumentException("no such instruction");
 		}
