@@ -68,7 +68,11 @@ class FarCullMeasurements {
 				}
 			}
 		System.out.printf(Locale.ROOT, "over a lake (the bed %d blocks down):%n", DevFarSource.SEA + 6 - deepest);
-		measureFrom(lakeX + 0.5, DevFarSource.SEA + 6.6, lakeZ + 0.5);
+		measureFrom(lakeX + 0.5, DevFarSource.SEA + 6.6, lakeZ + 0.5, new int[][] {{20, 4}, {110, 4}, {200, 4}, {290, 4}});
+		System.out.printf(Locale.ROOT, "%n125 blocks over the lake, straight down and at 45 degrees:%n");
+		measureFrom(lakeX + 0.5, DevFarSource.SEA + 125.6, lakeZ + 0.5, new int[][] {{20, 90}, {20, 45}});
+		System.out.printf(Locale.ROOT, "%n300 blocks over the lake, at 45 degrees:%n");
+		measureFrom(lakeX + 0.5, DevFarSource.SEA + 300.6, lakeZ + 0.5, new int[][] {{20, 45}});
 		// a valley: dry ground standing lowest against the ground 200 blocks round it, the eye where a player's is
 		int valleyX = 0, valleyZ = 0;
 		double sunk = -Double.MAX_VALUE;
@@ -87,10 +91,11 @@ class FarCullMeasurements {
 				}
 			}
 		System.out.printf(Locale.ROOT, "%non the ground in a valley (the ground 200 blocks round %.0f blocks higher on average):%n", sunk);
-		measureFrom(valleyX + 0.5, DevFarSource.ground(valleyX, valleyZ) + 1.62, valleyZ + 0.5);
+		measureFrom(valleyX + 0.5, DevFarSource.ground(valleyX, valleyZ) + 1.62, valleyZ + 0.5, new int[][] {{20, 4}, {110, 4}, {200, 4}, {290, 4}});
 	}
 
-	private static void measureFrom(double cameraX, double cameraY, double cameraZ) throws InterruptedException {
+	/** @param views the directions looked in: yaw and how far down, in degrees */
+	private static void measureFrom(double cameraX, double cameraY, double cameraZ, int[][] views) throws InterruptedException {
 		System.out.printf(Locale.ROOT, "camera at %.1f %.1f %.1f%n", cameraX, cameraY, cameraZ);
 		FakeDevice fake = new FakeDevice(new MemoryBudget(1L << 33));
 		try (FarTerrainRenderer far = new FarTerrainRenderer(fake, SHADERS); DevFarSource source = new DevFarSource()) {
@@ -112,16 +117,19 @@ class FarCullMeasurements {
 				fake.createTexture(TextureDesc.of("depth", WIDTH, HEIGHT, TextureFormat.DEPTH32F, MemoryCategory.FRAME))));
 			GpuBuffer indices = fake.createBuffer(new BufferDesc("indices", 4, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 			GpuBuffer uniforms = fake.createBuffer(new BufferDesc("uniforms", 4, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-			for (int view = 0; view < 4; view++) {
-				float yaw = (float) Math.toRadians(view * 90 + 20);
+			for (int view = 0; view < views.length; view++) {
+				float yaw = (float) Math.toRadians(views[view][0]);
 				Matrix4f matrix = new Matrix4f().perspective((float) Math.toRadians(70), WIDTH / (float) HEIGHT, 0.05f, REACH * 16 + 64)
-					.rotateX((float) Math.toRadians(4)).rotateY(yaw);
+					.rotateX((float) Math.toRadians(views[view][1])).rotateY(yaw);
 				fake.draws.clear();
 				far.frame(cameraX, cameraY, cameraZ);
 				int triangles = far.draw(target, matrix, indices, uniforms);
 				Scene scene = Scene.read(fake, far, cameraX, cameraY, cameraZ, covered);
-				System.out.printf(Locale.ROOT, "%nview %d (yaw %d degrees): %d patches drawn in %d calls, %,d triangles%n", view, view * 90 + 20, far.patchesDrawnLastFrame(),
-					far.drawCalls(), triangles);
+				int commands = 0;
+				for (FakeDevice.Draw draw : fake.draws)
+					commands += draw.commands().length;
+				System.out.printf(Locale.ROOT, "%nview %d (yaw %d, %d degrees down): %d patches drawn in %d calls, %d commands, %,d triangles%n", view, views[view][0], views[view][1],
+					far.patchesDrawnLastFrame(), far.drawCalls(), commands, triangles);
 				scene.measure(matrix, cameraX, cameraY, cameraZ, covered, far);
 			}
 		}
@@ -145,7 +153,7 @@ class FarCullMeasurements {
 	}
 
 	/** One quad as drawn: its corners relative to the camera, its face, flags and the numbers of its patch. */
-	record Quad(double[] corners, int face, boolean curtain, int patch, int command, boolean whole) {}
+	record Quad(double[] corners, int face, boolean curtain, int patch, int command, boolean whole, boolean water) {}
 
 	/** One patch as drawn: its place and level relative to the camera, and its numbers for the shader. */
 	record DrawnPatch(int index, double originX, double originY, double originZ, int level, float[] fade, int[] cells) {}
@@ -177,7 +185,7 @@ class FarCullMeasurements {
 					ByteBuffer bytes = ByteBuffer.allocateDirect((int) patchBuffer.sizeBytes()).order(ByteOrder.nativeOrder());
 					fake.readBuffer(patchBuffer, 0, bytes);
 					for (int i = 0; i < far.patchesDrawnLastFrame(); i++) {
-						int at = i * 48;
+						int at = i * 64;
 						int level = bytes.getInt(at + 12);
 						scene.patches.add(new DrawnPatch(i, bytes.getInt(at) - fractionX, bytes.getInt(at + 4) - fractionY, bytes.getInt(at + 8) - fractionZ, level,
 							new float[] {bytes.getFloat(at + 16), bytes.getFloat(at + 20), bytes.getFloat(at + 24)},
@@ -198,7 +206,7 @@ class FarCullMeasurements {
 					ByteBuffer quadBytes = quadBytesOf[slot];
 					int first = command[3] / 4, count = command[0] / 6;
 					for (int q = first; q < first + count; q++) {
-						int word0 = quadBytes.getInt(q * 16), word1 = quadBytes.getInt(q * 16 + 4);
+						int word0 = quadBytes.getInt(q * 16), word1 = quadBytes.getInt(q * 16 + 4), word2 = quadBytes.getInt(q * 16 + 8);
 						FarQuads.corners(word0, word1, corners);
 						double[] world = new double[12];
 						for (int c = 0; c < 4; c++) {
@@ -206,7 +214,8 @@ class FarCullMeasurements {
 							world[c * 3 + 1] = patch.originY + corners[c * 3 + 1];
 							world[c * 3 + 2] = patch.originZ + ((long) corners[c * 3 + 2] << patch.level);
 						}
-						scene.quads.add(new Quad(world, FarQuads.face(word0), FarQuads.curtain(word1), command[4], commandIndex, whole));
+						scene.quads.add(new Quad(world, FarQuads.face(word0), FarQuads.curtain(word1), command[4], commandIndex, whole,
+							(FarQuads.materialFlags(word2) & FarTile.MATERIAL_WATER) != 0));
 					}
 				}
 			}
@@ -273,6 +282,7 @@ class FarCullMeasurements {
 			// far terrain, in the order it is drawn, with the shader's own rules for what it leaves out
 			long back = 0, offScreen = 0, noCentre = 0, inCovered = 0, rasterised = 0, shadedEarly = 0, blocks = 0, quadsTotal = quads.size();
 			long wholeRasterised = 0, wholePassed = 0, wholeBlocks = 0, otherBlocks = 0, otherPassedBlocks = 0, wholePassedBlocks = 0;
+			long[] kindQuads = new long[3], kindPixels = new long[3], kindPassed = new long[3], kindShown = new long[3];
 			for (Quad quad : quads) {
 				DrawnPatch patch = patches.get(quad.patch);
 				if (wholeInCovered(quad, covered, cameraX, cameraZ, coverBlocks))
@@ -287,6 +297,12 @@ class FarCullMeasurements {
 					noCentre++;
 				rasterised += counts.pixels();
 				shadedEarly += counts.passed();
+				int kind = quad.curtain ? 0 : quad.water ? 1 : 2;
+				kindQuads[kind]++;
+				kindPixels[kind] += counts.pixels();
+				kindPassed[kind] += counts.passed();
+				if (!counts.back() && !counts.outside() && counts.pixels() > 0)
+					kindShown[kind]++;
 				blocks += counts.blocks();
 				if (whole[quad.patch]) {
 					wholeRasterised += counts.pixels();
@@ -298,6 +314,10 @@ class FarCullMeasurements {
 					otherPassedBlocks += counts.passedBlocks();
 				}
 			}
+			String[] kinds = {"curtains", "water", "the rest"};
+			for (int kind = 0; kind < 3; kind++)
+				System.out.printf(Locale.ROOT, "  %s: %,d quads (%,d covering a pixel's centre), %,d fragments rasterised, %,d passing the depth test%n", kinds[kind], kindQuads[kind],
+					kindShown[kind], kindPixels[kind], kindPassed[kind]);
 			System.out.printf(Locale.ROOT, "  drawable without leaving anything out: %d of %d patches, %,d of %,d triangles (%.1f%%), %,d of %,d fragments rasterised (%.1f%%), %,d of %,d passing%n",
 				wholePatches, patches.size(), wholeTriangles, quadsTotal * 2, 100.0 * wholeTriangles / Math.max(quadsTotal * 2, 1), wholeRasterised, rasterised,
 				100.0 * wholeRasterised / Math.max(rasterised, 1), wholePassed, shadedEarly);

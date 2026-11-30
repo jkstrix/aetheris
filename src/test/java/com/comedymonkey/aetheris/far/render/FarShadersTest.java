@@ -145,6 +145,15 @@ class FarShadersTest {
 		for (int binding : bindings)
 			assertTrue(quad.contains("layout(std430, binding = " + binding + ") readonly buffer FarQuads"), "a buffer of quads at " + binding);
 		assertTrue(quad.contains("uint holder = drawn.cells.w;"), "a patch says which holds its quads");
+		// FarPatch: four four-part members, as the renderer writes it
+		int start = quad.indexOf("struct FarPatch {"), end = quad.indexOf("};", start);
+		assertEquals(4, java.util.regex.Pattern.compile("(?m)^[ \t]*(ivec4|vec4|uvec4) [A-Za-z0-9_]+;").matcher(quad.substring(start, end)).results().count());
+		assertEquals(64, field("PATCH_BYTES"));
+		// the switches the shaders read
+		String vertex = Files.readString(ROOT.resolve("far/terrain.vert")), fragment = Files.readString(ROOT.resolve("far/terrain.frag"));
+		assertTrue(vertex.contains("SHADER_VERTICES_ONLY = " + FarTerrainRenderer.SHADER_VERTICES_ONLY + "u, SHADER_NO_WATER = " + FarTerrainRenderer.SHADER_NO_WATER
+			+ "u, SHADER_SHORT_CURTAINS = " + FarTerrainRenderer.SHADER_SHORT_CURTAINS + "u;"));
+		assertTrue(fragment.contains("if ((vSwitches & " + FarTerrainRenderer.SHADER_PLAIN + "u) != 0u) {"));
 	}
 
 	private static int field(String name) throws Exception {

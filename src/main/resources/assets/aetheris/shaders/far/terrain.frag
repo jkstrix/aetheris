@@ -30,6 +30,7 @@ flat in uvec4 vKind;
 flat in vec4 vLight;
 flat in vec4 vFade;
 flat in uvec4 vCells;
+flat in uint vSwitches;
 
 layout(location = 0) out vec4 oAlbedo;
 layout(location = 1) out vec4 oNormal;
@@ -60,6 +61,15 @@ float acrossCorners(uint corners) {
 }
 
 void main() {
+	// (for measuring, far/render/FarTerrainRenderer.SHADER_PLAIN: one plain colour at once, nothing else worked out)
+	if ((vSwitches & 8u) != 0u) {
+		oAlbedo = vec4(0.5, 0.5, 0.5, 1.0);
+		oNormal = vec4(0.5, 1.0, 0.0, 0.0);
+		oMaterial = vec4(0.9, 0.04, 1.0, 0.0);
+		oLight = vec4(0.0, 0.94, 0.0, 1.0);
+		oDepth = gl_FragCoord.z;
+		return;
+	}
 	float away = length(vPosition.xz);
 	uint level = vKind.w;
 	float scale = float(1u << level);

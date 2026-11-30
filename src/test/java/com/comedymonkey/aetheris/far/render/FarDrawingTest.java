@@ -336,6 +336,118 @@ class FarDrawingTest {
 		}
 	}
 
+	@Test
+	void theSwitchesForFindingTheTimeEachDoOneThingAndNothingUnlessSet() throws InterruptedException {
+		try (Rig rig = rig()) {
+			FarTerrainRenderer far = rig.far;
+			far.setWorldFloor(-64);
+			far.frame(X, Y, Z);
+			rig.fake.draws.clear();
+			int plain = far.draw(rig.target, view(30), rig.indices, rig.uniforms);
+			FarCullMeasurements.Scene before = FarCullMeasurements.Scene.read(rig.fake, far, X, Y, Z, rig.covered);
+			int patches = far.patchesDrawnLastFrame();
+			long curtains = before.quads.stream().filter(FarCullMeasurements.Quad::curtain).count();
+			assertTrue(curtains > 0, "curtains are drawn near the game's terrain");
+			assertFalse(far.describeDrawn().contains("switches set"), far.describeDrawn());
+			assertTrue(far.describeDrawn().startsWith(patches + " patches, "), far.describeDrawn());
+			for (int[] patch : patchNumbers(rig, far))
+				assertEquals(0, patch[0], "no switch reaches the shaders unless set");
+			try {
+				System.setProperty("aetheris.farNoCurtains", "true");
+				FarCullMeasurements.Scene scene = drawn(rig, far);
+				assertEquals(0, scene.quads.stream().filter(FarCullMeasurements.Quad::curtain).count(), "no curtains");
+				// (patches whose boxes were in view only because their curtains hang far down drop out with them)
+				assertTrue(scene.quads.size() <= before.quads.size() - curtains && scene.quads.size() > (before.quads.size() - curtains) / 2,
+					"nothing else left out but patches in view only by their curtains: " + scene.quads.size());
+				assertTrue(far.describeDrawn().contains("switches set: farNoCurtains"), far.describeDrawn());
+				System.clearProperty("aetheris.farNoCurtains");
+
+				System.setProperty("aetheris.farOneCommand", "true");
+				far.frame(X, Y, Z);
+				rig.fake.draws.clear();
+				far.draw(rig.target, view(30), rig.indices, rig.uniforms);
+				int commands = 0;
+				for (FakeDevice.Draw draw : rig.fake.draws)
+					commands += draw.commands().length;
+				assertEquals(far.patchesDrawnLastFrame(), commands, "a command a patch");
+				System.clearProperty("aetheris.farOneCommand");
+
+				System.setProperty("aetheris.farEmptyCommands", "true");
+				far.frame(X, Y, Z);
+				rig.fake.draws.clear();
+				assertEquals(0, far.drawFirst(rig.target, view(30), rig.indices, rig.uniforms), "no occlusion test with empty commands");
+				far.draw(rig.target, view(30), rig.indices, rig.uniforms);
+				for (FakeDevice.Draw draw : rig.fake.draws)
+					for (int[] command : draw.commands())
+						assertEquals(0, command[1], "every command drawn no times");
+				System.clearProperty("aetheris.farEmptyCommands");
+
+				System.setProperty("aetheris.farHalf", "true");
+				far.frame(X, Y, Z);
+				far.draw(rig.target, view(30), rig.indices, rig.uniforms);
+				assertTrue(far.patchesDrawnLastFrame() < patches * 3 / 4 && far.patchesDrawnLastFrame() > patches / 4, "about half the patches: " + far.patchesDrawnLastFrame());
+				System.clearProperty("aetheris.farHalf");
+
+				System.setProperty("aetheris.farSkipNear", "true");
+				scene = drawn(rig, far);
+				assertTrue(scene.quads.size() < before.quads.size(), "fewer quads");
+				for (FarCullMeasurements.Quad quad : scene.quads)
+					assertFalse(FarCullMeasurements.wholeInCovered(quad, rig.covered, X, Z, far.coverBlocks()), "patches with the game's chunks in them are not drawn");
+				System.clearProperty("aetheris.farSkipNear");
+
+				System.setProperty("aetheris.farVerticesOnly", "true");
+				System.setProperty("aetheris.farNoWater", "true");
+				System.setProperty("aetheris.farShortCurtains", "true");
+				far.frame(X, Y, Z);
+				rig.fake.draws.clear();
+				// (with curtains ending at the floor, patches in view only by their curtains' old depth drop out)
+				int sent = far.draw(rig.target, view(30), rig.indices, rig.uniforms);
+				assertTrue(sent <= plain && sent > plain / 2, "no more triangles sent: " + sent + " against " + plain);
+				for (int[] patch : patchNumbers(rig, far)) {
+					assertEquals(FarTerrainRenderer.SHADER_VERTICES_ONLY | FarTerrainRenderer.SHADER_NO_WATER | FarTerrainRenderer.SHADER_SHORT_CURTAINS, patch[0],
+						"the shaders are told");
+					assertEquals(-64, patch[1], "curtains end at the world's floor");
+				}
+				System.clearProperty("aetheris.farVerticesOnly");
+				System.clearProperty("aetheris.farNoWater");
+				System.clearProperty("aetheris.farShortCurtains");
+
+				System.setProperty("aetheris.farPlainFragments", "true");
+				far.frame(X, Y, Z);
+				rig.fake.draws.clear();
+				far.draw(rig.target, view(30), rig.indices, rig.uniforms);
+				for (FakeDevice.Draw draw : rig.fake.draws)
+					assertEquals("far/terrain, whole", draw.program(), "every patch with the shader that cannot discard");
+				for (int[] patch : patchNumbers(rig, far))
+					assertEquals(FarTerrainRenderer.SHADER_PLAIN, patch[0]);
+			} finally {
+				for (String name : new String[] {"farNoCurtains", "farOneCommand", "farEmptyCommands", "farHalf", "farSkipNear", "farVerticesOnly", "farNoWater",
+					"farShortCurtains", "farPlainFragments"})
+					System.clearProperty("aetheris." + name);
+			}
+		}
+	}
+
+	private static FarCullMeasurements.Scene drawn(Rig rig, FarTerrainRenderer far) {
+		far.frame(X, Y, Z);
+		rig.fake.draws.clear();
+		far.draw(rig.target, view(30), rig.indices, rig.uniforms);
+		return FarCullMeasurements.Scene.read(rig.fake, far, X, Y, Z, rig.covered);
+	}
+
+	/** Each drawn patch's switches and curtains' foot (FarPatch.more.xy), from the last draw. */
+	private static List<int[]> patchNumbers(Rig rig, FarTerrainRenderer far) {
+		GpuBuffer patches = null;
+		for (BufferBinding binding : rig.fake.draws.get(0).storage())
+			if (binding.index() == 4)
+				patches = binding.buffer();
+		ByteBuffer bytes = read(rig.fake, patches);
+		List<int[]> numbers = new java.util.ArrayList<>();
+		for (int i = 0; i < far.patchesDrawnLastFrame(); i++)
+			numbers.add(new int[] {bytes.getInt(i * 64 + 48), bytes.getInt(i * 64 + 52)});
+		return numbers;
+	}
+
 	private static GpuBuffer binding(FakeDevice.Dispatch dispatch, int index) {
 		for (BufferBinding binding : dispatch.buffers())
 			if (binding.index() == index)

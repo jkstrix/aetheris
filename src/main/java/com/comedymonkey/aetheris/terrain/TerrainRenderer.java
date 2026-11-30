@@ -2529,6 +2529,16 @@ public final class TerrainRenderer implements AutoCloseable {
 		far.want(source, on, world, nearChunks, reach, detailBlocks);
 	}
 
+	/** The lowest block the world can have, for far terrain's curtains (FarTerrainRenderer.setWorldFloor). */
+	public void setFarFloor(int y) {
+		far.setWorldFloor(y);
+	}
+
+	/** What far terrain drew last frame, on one short line (FarTerrainRenderer.describeDrawn). */
+	public String describeFarDrawn() {
+		return far.describeDrawn();
+	}
+
 	/** Whether far terrain is being drawn, and so whether the game's fog should stand back to let it be seen. */
 	public boolean drawsFarTerrain() {
 		return far.drawing();

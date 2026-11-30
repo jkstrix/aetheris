@@ -33,6 +33,9 @@ struct FarPatch {
 	// z: how far each of the four finer patches has faded in, eight bits each, w: which of the draw's buffers of quads
 	// holds the patch's quads, 0 to 3
 	uvec4 cells;
+	// x: switches for finding on the card where far terrain's time goes (FarTerrainRenderer.SHADER_*; 0 unless asked for),
+	// y: the lowest block curtains reach this frame (with the switch for short curtains, the world's floor)
+	ivec4 more;
 };
 layout(std430, binding = 4) readonly buffer FarPatches {
 	FarPatch farPatches[];
