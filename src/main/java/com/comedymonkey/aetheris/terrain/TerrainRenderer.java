@@ -2205,6 +2205,9 @@ public final class TerrainRenderer implements AutoCloseable {
 				lampReach.add(matrix, (float) (lightPlace[i * 3] - view.cameraX()), (float) (lightPlace[i * 3 + 1] - view.cameraY()),
 					(float) (lightPlace[i * 3 + 2] - view.cameraZ()), lightLook[i * 4]);
 		int[] region = lampReach.region();
+		// (-Daetheris.lampsEverywhere=true, or the dev remote's "prop": the whole screen, as before there were rectangles, to compare)
+		if (Boolean.getBoolean("aetheris.lampsEverywhere"))
+			region = new int[] {0, 0, gbufferWidth - 1, gbufferHeight - 1};
 		if (LampReach.isEmpty(region)) {
 			lampsNowhere = true;
 			return;

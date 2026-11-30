@@ -763,6 +763,18 @@ class TracedFrameTest {
 			assertEquals(0, rig.uniforms.getFloat(LAMPS + 12), "what was made two frames ago is not built on");
 			rig.frame();
 			assertEquals(1, rig.uniforms.getFloat(LAMPS + 12));
+
+			// to compare, the whole screen whatever the lamps cover, as before there were rectangles
+			rig.renderer.setExtraLights(TORCH_BEHIND);
+			System.setProperty("aetheris.lampsEverywhere", "true");
+			try {
+				rig.frame();
+			} finally {
+				System.clearProperty("aetheris.lampsEverywhere");
+			}
+			assertEquals(List.of(20, 15, 1), rig.only("trace/lamps").groups());
+			assertArrayEquals(new int[] {0, 0, 319, 239}, java.util.Arrays.copyOf(rig.lampsRegion, 4));
+			assertEquals(1, rig.uniforms.getFloat(LAMPS + 8));
 		}
 	}
 
