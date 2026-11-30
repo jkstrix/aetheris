@@ -1,7 +1,7 @@
 # Far terrain: where its time goes, faces turned away, nearest first, an occlusion test and a shader without discard
 
 Date: 2026-11-30. Open items FR1 ("Hi-Z occlusion culling of patches") and FR5 ("A cheaper patch shader without
-discard"), `docs/open-items.md`, on branch `opt-d`, merged with `main` at `aa3f4b4` (which added the "structures" stage
+discard"), `docs/open-items.md`, on branch `opt-d`, merged with `main` at `a989bc3` (which added the "structures" stage
 and the whole-frame ledger) and reconciled. Built, unit-tested, every far shader compiled in the tests with shaderc in
 every form it is built in. **Nothing here has run on a graphics card or in the game.** Counts below are counted on the
 CPU, on the made-up world (`DevFarSource`); times are estimated. See "Counted, and estimated", "Not verified, plainly"
@@ -151,7 +151,7 @@ a timer pair of its own. CPU: choosing is as before plus the halving (a few step
 - `far/render/FarCullMeasurements` (measurement, on request): `AETHERIS_MEASURE=1 ./gradlew test --tests
   "com.comedymonkey.aetheris.far.render.FarCullMeasurements"`.
 
-Whole suite after merging `main`: 771 tests, 0 failed, 8 skipped.
+Whole suite after merging `main`: 773 tests, 0 failed, 8 skipped (the measurements, which run on request).
 
 ## Risks
 
