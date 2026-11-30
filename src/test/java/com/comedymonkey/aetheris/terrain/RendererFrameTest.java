@@ -37,7 +37,9 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
  * the shaders, read at the places lib/terrain_frame.glsl declares.
  */
 class RendererFrameTest {
-	private static final int UNIFORM_BYTES = 3168, PASS = 316, RELIEF = 168, LIGHT_INFO = 544, LIGHT_KIND = 1584 + 12, ENTITY_MAP = 2816;
+	private static final int UNIFORM_BYTES = 3184, PASS = 316, RELIEF = 168, LIGHT_INFO = 544, LIGHT_KIND = 1584 + 12, ENTITY_MAP = 2816;
+	/** Where lib/terrain_frame.glsl has the view, the view's bounds, last frame's view for reflections, and the jitter. */
+	private static final int VIEW_PROJECTION = 0, FRUSTUM = 208, PREVIOUS_VIEW = 2672, REFLECTION = 2736, JITTER = 3168;
 	private static final double CAMERA_X = 100.5, CAMERA_Y = 64, CAMERA_Z = -200.5;
 	/** The section the camera is in (its corner is at 96, 64, -208), and the one in front of it, which is in view. */
 	private static final long HERE = SectionKey.pack(6, 4, -13), AHEAD = SectionKey.pack(6, 4, -14);
@@ -107,10 +109,21 @@ class RendererFrameTest {
 		}
 
 		TerrainRenderer.View view(double x, double y, double z) {
-			Matrix4f viewProjection = new Matrix4f().setPerspective((float) Math.toRadians(70), 320f / 240f, 0.05f, 512);
 			float light = sun ? 1 : 0;
-			return new TerrainRenderer.View(viewProjection, x, y, z, 320, 240, 1, 2, 3, 4, 0.5f, 0.6f, 0.7f, 1, 100, 200, false, false, 0.6f, 0.8f, 0, light,
+			return new TerrainRenderer.View(plainProjection(), x, y, z, 320, 240, 1, 2, 3, 4, 0.5f, 0.6f, 0.7f, 1, 100, 200, false, false, 0.6f, 0.8f, 0, light,
 				light, light, 0, 0.4f, 0.6f, 1, 0, 1, 0, 0.6f, 0.8f, 0, 0, 0, 0, Float.NaN, 0, 0.4f, 0);
+		}
+
+		/** A view whose projection is shifted by a jitter, given in clip space for each unit of w, as AetherisClient shifts the game's. */
+		TerrainRenderer.View jitteredView(double x, double y, double z, float jitterX, float jitterY) {
+			float light = sun ? 1 : 0;
+			Matrix4f shifted = plainProjection().translateLocal(jitterX, jitterY, 0);
+			return new TerrainRenderer.View(shifted, x, y, z, 320, 240, 1, 2, 3, 4, 0.5f, 0.6f, 0.7f, 1, 100, 200, false, false, 0.6f, 0.8f, 0, light,
+				light, light, 0, 0.4f, 0.6f, 1, 0, 1, 0, 0.6f, 0.8f, 0, 0, 0, 0, Float.NaN, 0, 0.4f, 0, jitterX, jitterY, 3, 8);
+		}
+
+		static Matrix4f plainProjection() {
+			return new Matrix4f().setPerspective((float) Math.toRadians(70), 320f / 240f, 0.05f, 512);
 		}
 
 		/** Draws one frame's solid pass with the camera at a place. */
@@ -487,6 +500,61 @@ class RendererFrameTest {
 			assertEquals(sent, rig.fake.textureWrites, "the grid stands");
 			assertEquals(kind, rig.kind(0), "the light keeps its place");
 			assertEquals(0.0625, rig.uniforms.getFloat(1584), 1e-6, "the new colour is what the shaders have");
+		}
+	}
+
+	/** The 16 numbers of a matrix in the uniform block, at a place. */
+	private static Matrix4f matrixAt(ByteBuffer uniforms, int at) {
+		return new Matrix4f().set(at, uniforms);
+	}
+
+	/**
+	 * With jitter (stage U1) the view the shaders draw with is the shifted one, as the game's; the view's bounds that
+	 * culling tests against, and the view the picture kept for reflections was seen from, are without the shift; and
+	 * the shift itself is in the block.
+	 */
+	@Test
+	void jitterShiftsTheDrawingAndNotTheCullingOrTheKeptView() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			rig.section(HERE, false);
+			float jitterX = 2 * 0.25f / 320, jitterY = 2 * -0.375f / 240;
+			TerrainRenderer.View view = rig.jitteredView(CAMERA_X, CAMERA_Y, CAMERA_Z, jitterX, jitterY);
+			rig.renderer.beginFrame();
+			rig.renderer.draw(TerrainRenderer.Pass.OPAQUE, view);
+			assertTrue(matrixAt(rig.uniforms, VIEW_PROJECTION).equals(view.viewProjection(), 0), "the shaders draw with the shifted view");
+			Matrix4f plain = Rig.plainProjection();
+			org.joml.Vector4f plane = new org.joml.Vector4f();
+			for (int i = 0; i < 6; i++) {
+				plain.frustumPlane(i, plane);
+				for (int c = 0; c < 4; c++)
+					assertEquals(plane.get(c), rig.uniforms.getFloat(FRUSTUM + i * 16 + c * 4), 1e-6f, "plane " + i + " is the unshifted view's");
+			}
+			assertEquals(jitterX, rig.uniforms.getFloat(JITTER));
+			assertEquals(jitterY, rig.uniforms.getFloat(JITTER + 4));
+			assertEquals(3, rig.uniforms.getFloat(JITTER + 8), "the phase");
+			assertEquals(8, rig.uniforms.getFloat(JITTER + 12), "of how many");
+
+			// the blended pass keeps the picture for the next frame's reflections, with the view it was seen from
+			rig.renderer.draw(TerrainRenderer.Pass.TRANSLUCENT, view);
+			rig.renderer.beginFrame();
+			rig.renderer.draw(TerrainRenderer.Pass.OPAQUE, rig.jitteredView(CAMERA_X, CAMERA_Y, CAMERA_Z, -jitterX, jitterY));
+			assertEquals(1, rig.uniforms.getFloat(REFLECTION + 12), "there is a kept picture to read");
+			assertTrue(matrixAt(rig.uniforms, PREVIOUS_VIEW).equals(plain, 1e-6f), "and the view it was seen from is without the shift");
+		}
+	}
+
+	/** Without jitter the block says so, and every matrix in it is the view's own, as before there was jitter. */
+	@Test
+	void withoutJitterTheBlockIsAsBefore() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			rig.section(HERE, false);
+			TerrainRenderer.View view = rig.view(CAMERA_X, CAMERA_Y, CAMERA_Z);
+			assertFalse(view.jittered());
+			assertTrue(rig.renderer.steady(view) == view.viewProjection(), "the very same matrix, not a copy worked out again");
+			rig.draw();
+			for (int i = 0; i < 4; i++)
+				assertEquals(0, rig.uniforms.getFloat(JITTER + i * 4));
+			assertTrue(matrixAt(rig.uniforms, VIEW_PROJECTION).equals(view.viewProjection(), 0));
 		}
 	}
 

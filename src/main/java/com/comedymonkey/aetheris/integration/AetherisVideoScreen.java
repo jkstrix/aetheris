@@ -123,6 +123,8 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 				new OptionInstance.IntRange(0, 300), AetherisConfig.TRACED_BOUNCE.get(), AetherisConfig.TRACED_BOUNCE::set));
 		// (ray tracing itself is built: the settings above are it. What is not built yet is listed as such.)
 		planned("upscaling", "frameGeneration");
+		// the groundwork for upscaling that is built (docs/architecture/13-upscaling-and-frame-generation.md)
+		list.addSmall(toggle("jitter", AetherisConfig.JITTER.get(), AetherisConfig.JITTER::set));
 
 		header("system");
 		list.addSmall(new OptionInstance<>("aetheris.options.vramBudget", tip("vramBudget"),

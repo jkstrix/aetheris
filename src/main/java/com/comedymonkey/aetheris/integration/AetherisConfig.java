@@ -37,6 +37,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.IntValue SHADOW_DISTANCE;
 	public static final ModConfigSpec.IntValue LIGHT_SHADOWS;
 	public static final ModConfigSpec.IntValue SHADOW_RESOLUTION;
+	public static final ModConfigSpec.BooleanValue JITTER;
+	public static final ModConfigSpec.BooleanValue MOTION_VECTORS;
 
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -156,6 +158,14 @@ public final class AetherisConfig {
 			.comment("The shadow map's width and height in texels: 2048, 4096 or 8192. Other values are rounded to the nearest of these.")
 			.translation("aetheris.options.shadowResolution")
 			.defineInRange("shadowResolution", 4096, 2048, 8192);
+		JITTER = builder
+			.comment("Shift the world by a different fraction of a pixel every frame, as a temporal upscaler needs; the game, Aetheris and every other mod draw the world with the same shift, and the hand and the interface are not shifted. With nothing yet to put the frames together, the world shimmers by under a pixel: for checking only.")
+			.translation("aetheris.options.jitter")
+			.define("jitter", false);
+		MOTION_VECTORS = builder
+			.comment("Work out, for every pixel, where its surface was on the screen last frame, as a temporal upscaler needs. Costs one pass over the frame. The debug layer \"motion\" (F8) shows them, and makes them while it is shown.")
+			.translation("aetheris.options.motionVectors")
+			.define("motionVectors", false);
 		SPEC = builder.build();
 	}
 

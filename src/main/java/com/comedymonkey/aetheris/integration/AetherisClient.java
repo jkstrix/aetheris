@@ -131,6 +131,56 @@ public final class AetherisClient {
 		return controller;
 	}
 
+	/** The sub-pixel jitter's sequence (stage U1 of docs/architecture/13-upscaling-and-frame-generation.md). */
+	private static final com.comedymonkey.aetheris.upscale.Jitter JITTER = new com.comedymonkey.aetheris.upscale.Jitter();
+	/**
+	 * The world's projection as it was left after this frame's shift, and the shift, in clip space for each unit of w;
+	 * the shift is 0 in a frame that was not shifted. A projection handed to the engine is known to carry the shift by
+	 * being equal to this one: another mod that draws the world again from a view of its own (Veil's perspective
+	 * renderer) hands the engine a projection that was never shifted.
+	 */
+	private static final Matrix4f jitteredProjection = new Matrix4f();
+	private static boolean jitteredThisFrame;
+	private static float jitterClipX, jitterClipY;
+
+	/**
+	 * From the mixin, just before the game makes the world's projection the frame's: shifts it by this frame's jitter
+	 * while the engine draws and jitter is on, and otherwise leaves it exactly as it is. The shift is a translation in
+	 * clip space put in front of the whole projection, so it moves every point on the screen by the same fraction of a
+	 * pixel whatever its depth, and leaves depth, the far and near planes and the view bobbing the game has folded in as
+	 * they were.
+	 */
+	public static void jitterProjection(Matrix4f projection) {
+		jitteredThisFrame = false;
+		jitterClipX = jitterClipY = 0;
+		Minecraft mc = Minecraft.getInstance();
+		if (controller == null || !controller.drawsTerrain() || mc.level == null || !AetherisConfig.JITTER.get()) {
+			JITTER.reset();
+			return;
+		}
+		RenderTarget main = mc.getMainRenderTarget();
+		// (the world is drawn at the size of the game's frame: render size and output size are one until stage U3)
+		JITTER.advance(main.width, main.width);
+		jitterClipX = JITTER.clipX(main.width);
+		jitterClipY = JITTER.clipY(main.height);
+		projection.translateLocal(jitterClipX, jitterClipY, 0);
+		jitteredProjection.set(projection);
+		jitteredThisFrame = true;
+	}
+
+	/**
+	 * The state of the groundwork for upscaling in words, for the dev report: the size the world is drawn at and the size
+	 * it is shown at (one and the same: there is no render size apart from the output size, stage U3 not being built),
+	 * and whether this frame's world is shifted, by which phase of how many.
+	 */
+	public static String upscalingState() {
+		RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
+		String jitter = jitteredThisFrame
+			? String.format(java.util.Locale.ROOT, "phase %d of %d (%+.3f, %+.3f px)", JITTER.phase(), JITTER.phases(), JITTER.pixelX(), JITTER.pixelY())
+			: "off";
+		return "render " + main.width + "x" + main.height + ", output " + main.width + "x" + main.height + "; jitter " + jitter;
+	}
+
 	/** From the mixin: the game starts drawing the world. */
 	public static void levelStart() {
 		SEGMENTS.mark(FrameSegments.WORLD_START, System.nanoTime());
@@ -271,6 +321,8 @@ public final class AetherisClient {
 		// could close a shadow map that the later pass still meant to read.
 		if (fresh)
 			settings(mc, renderer, sun, true);
+		// the shift this projection carries: this frame's, when it is the projection the shift was put into
+		boolean shifted = jitteredThisFrame && projection.equals(jitteredProjection);
 		return new TerrainRenderer.View(new Matrix4f(projection).mul(modelView), cameraX, cameraY, cameraZ,
 			main.width, main.height, main.getDepthTextureId(), main.getColorTextureId(), mc.getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId(), RenderSystem.getShaderTexture(2),
 			fog[0], fog[1], fog[2], fog[3], RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd(),
@@ -278,7 +330,8 @@ public final class AetherisClient {
 			light[3], light[4], light[5], (mc.level.getGameTime() % 3600 + partial) / 20f, (float) sky.x, (float) sky.y, (float) sky.z,
 			daylight, projection.m22(), projection.m32(), sun[0], sun[1], sun[2], mc.level.getStarBrightness(partial), mc.level.getMoonPhase(),
 			SkyLight.aurora(mc.level, partial, daylight), cloudsWanted(mc) ? mc.level.effects().getCloudHeight() - (float) cameraY : Float.NaN,
-			(float) ((mc.level.getGameTime() + (double) partial) * 0.03 % 4096), 0.49f + 0.36f * mc.level.getRainLevel(partial), eclipse);
+			(float) ((mc.level.getGameTime() + (double) partial) * 0.03 % 4096), 0.49f + 0.36f * mc.level.getRainLevel(partial), eclipse,
+			shifted ? jitterClipX : 0, shifted ? jitterClipY : 0, shifted ? JITTER.phase() : 0, shifted ? JITTER.phases() : 0);
 	}
 
 	private static com.comedymonkey.aetheris.far.FarTileSource farSource;

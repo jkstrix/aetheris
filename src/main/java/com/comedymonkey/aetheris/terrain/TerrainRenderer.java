@@ -121,11 +121,31 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * @param daylight            how far the game's own light from the sky is from its night level (0) to its day level (1)
 	 * @param seconds             the game's own time in seconds, starting again every 180: what moving effects are timed by,
 	 *                            so that a paused game or a recording made frame by frame shows them where they should be
+	 * @param jitterX             the sub-pixel shift the game's projection carries this frame (stage U1 of
+	 *                            docs/architecture/13-upscaling-and-frame-generation.md), across and up, in clip space for
+	 *                            each unit of w; 0 when the world is not shifted. {@code viewProjection} includes it.
+	 * @param jitterPhase         which phase of the shift's sequence this frame is, and how many it has (0 when not shifted)
 	 */
 	public record View(Matrix4fc viewProjection, double cameraX, double cameraY, double cameraZ, int targetWidth, int targetHeight,
 		long depthHandle, long colorHandle, long atlasHandle, long lightmapHandle, float fogRed, float fogGreen, float fogBlue, float fogAlpha, float fogStart,
 		float fogEnd, boolean fogCylinder, boolean sameShadeEverywhere, float lightX, float lightY, float lightZ, float lightRed,
-		float lightGreen, float lightBlue, float seconds, float skyRed, float skyGreen, float skyBlue, float daylight, float depthScale, float depthOffset, float sunX, float sunY, float sunZ, float stars, float moonPhase, float aurora, float cloudHeight, float cloudDrift, float cloudCover, float eclipse) {}
+		float lightGreen, float lightBlue, float seconds, float skyRed, float skyGreen, float skyBlue, float daylight, float depthScale, float depthOffset, float sunX, float sunY, float sunZ, float stars, float moonPhase, float aurora, float cloudHeight, float cloudDrift, float cloudCover, float eclipse,
+		float jitterX, float jitterY, float jitterPhase, float jitterPhases) {
+		/** A view whose projection carries no jitter. */
+		public View(Matrix4fc viewProjection, double cameraX, double cameraY, double cameraZ, int targetWidth, int targetHeight,
+			long depthHandle, long colorHandle, long atlasHandle, long lightmapHandle, float fogRed, float fogGreen, float fogBlue, float fogAlpha, float fogStart,
+			float fogEnd, boolean fogCylinder, boolean sameShadeEverywhere, float lightX, float lightY, float lightZ, float lightRed,
+			float lightGreen, float lightBlue, float seconds, float skyRed, float skyGreen, float skyBlue, float daylight, float depthScale, float depthOffset, float sunX, float sunY, float sunZ, float stars, float moonPhase, float aurora, float cloudHeight, float cloudDrift, float cloudCover, float eclipse) {
+			this(viewProjection, cameraX, cameraY, cameraZ, targetWidth, targetHeight, depthHandle, colorHandle, atlasHandle, lightmapHandle, fogRed, fogGreen, fogBlue, fogAlpha,
+				fogStart, fogEnd, fogCylinder, sameShadeEverywhere, lightX, lightY, lightZ, lightRed, lightGreen, lightBlue, seconds, skyRed, skyGreen, skyBlue, daylight,
+				depthScale, depthOffset, sunX, sunY, sunZ, stars, moonPhase, aurora, cloudHeight, cloudDrift, cloudCover, eclipse, 0, 0, 0, 0);
+		}
+
+		/** Whether the projection carries a sub-pixel shift this frame. */
+		public boolean jittered() {
+			return jitterX != 0 || jitterY != 0;
+		}
+	}
 
 	/** One section to draw this pass. */
 	private static final class Item {
@@ -133,7 +153,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		float x, y, z, distanceSquared;
 	}
 
-	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 3168;
+	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 3184;
 	/**
 	 * The grid the light sources are sorted into: cells of this many blocks, this many of them each way, centred on the
 	 * camera, each holding the lights that matter most in it (lib/lighting.glsl reads it and must agree).
@@ -275,7 +295,9 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuFramebuffer cloudDepthTarget;
 	private boolean reflections = true, historyValid;
 	/** Where the sky's shared sums are in the uniform block, and the sums as last worked out, with what they were worked out for. */
-	private static final int SKY_TERMS_AT = UNIFORM_BYTES - 96, LOOK_AT = UNIFORM_BYTES - 16;
+	private static final int SKY_TERMS_AT = 3072, LOOK_AT = 3152;
+	/** Where the jitter is in the uniform block (uJitter, stage U1). */
+	private static final int JITTER_AT = 3168;
 	private float look = 1, underwater, underwaterDepth, underwaterCovered;
 	// the sun's shadows by ray tracing, when one is set: see setSunTracer
 	private SunTracer sunTracer;
@@ -1436,7 +1458,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			// (the frame's numbers are as the solid pass sent them; all that has changed since is the culling pass's
 			// number, which far terrain's shaders do not read)
 			device.pushDebugGroup("far terrain");
-			trianglesThisFrame += far.draw(gbuffer, view.viewProjection(), indices, uniforms);
+			// (far terrain takes the matrix only to cull by; its shaders draw with the frame's own, jitter and all)
+			trianglesThisFrame += far.draw(gbuffer, steady(view), indices, uniforms);
 			callsThisFrame += far.drawCalls();
 			device.popDebugGroup();
 		}
@@ -1888,7 +1911,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		frame.add(bound(FOR_FRAME_COPY, 0, frameColor(view), layerSampler));
 		device.drawFullscreen(copyProgram, historyTarget, frame, uniforms);
 		timings.end(HISTORY);
-		previousViewProjection.set(view.viewProjection());
+		// (without its jitter: a point is found again in the kept picture where it was, not where that frame's shift put it)
+		previousViewProjection.set(steady(view));
 		previousX = view.cameraX();
 		previousY = view.cameraY();
 		previousZ = view.cameraZ();
@@ -2108,6 +2132,30 @@ public final class TerrainRenderer implements AutoCloseable {
 		sectionsThisFrame += items.size();
 	}
 
+	/** The view-projection without its jitter, as last worked out, and the view it was worked out for. */
+	private final Matrix4f steadyScratch = new Matrix4f();
+	private View steadyFor;
+
+	/**
+	 * The view-projection without this frame's sub-pixel jitter. What must not move with the jitter measures against
+	 * this: culling by the view's bounds (CPU and GPU), the view that the picture kept for reflections was seen from,
+	 * and (stage U2) last frame's view for motion vectors. What draws into the frame, and what finds a surface again
+	 * from the depth it was drawn at, uses the view as drawn, jitter and all (see the phase note,
+	 * docs/phases/11-upscaling.md). With no jitter this is the view's own matrix, the very object, so every number is
+	 * as it was before there was jitter.
+	 */
+	Matrix4fc steady(View view) {
+		if (!view.jittered())
+			return view.viewProjection();
+		if (steadyFor != view) {
+			// the jitter is a translation in clip space in front of the whole projection: the same translation the other
+			// way takes it out again
+			steadyScratch.set(view.viewProjection()).translateLocal(-view.jitterX(), -view.jitterY(), 0);
+			steadyFor = view;
+		}
+		return steadyScratch;
+	}
+
 	/** @param pass which culling pass is about to run, or which pyramid level is about to be read */
 	private void writeUniforms(View view, int pass) {
 		writeUniforms(view, pass, -1);
@@ -2131,8 +2179,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		uniformBytes.putFloat(192, (float) (view.cameraX() - blockX)).putFloat(196, (float) (view.cameraY() - blockY))
 			.putFloat(200, (float) (view.cameraZ() - blockZ)).putFloat(204, 0);
 		for (int plane = 0; plane < 6; plane++) {
-			// a shadow map's culling pass keeps what is inside the map's own bounds
-			(cullByMatrix ? cullMatrix : shadowPass >= 0 ? shadowMaps[shadowPass].matrix : view.viewProjection()).frustumPlane(plane, planeScratch);
+			// a shadow map's culling pass keeps what is inside the map's own bounds; the view's, what is inside the view
+			// without its jitter, as the game's own culling does
+			(cullByMatrix ? cullMatrix : shadowPass >= 0 ? shadowMaps[shadowPass].matrix : steady(view)).frustumPlane(plane, planeScratch);
 			uniformBytes.putFloat(208 + plane * 16, planeScratch.x).putFloat(212 + plane * 16, planeScratch.y)
 				.putFloat(216 + plane * 16, planeScratch.z).putFloat(220 + plane * 16, planeScratch.w);
 		}
@@ -2200,6 +2249,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		for (int i = 0; i < skyTerms.length; i++)
 			uniformBytes.putFloat(SKY_TERMS_AT + i * 4, skyTerms[i]);
 		uniformBytes.putFloat(LOOK_AT, look).putFloat(LOOK_AT + 4, underwater).putFloat(LOOK_AT + 8, underwaterDepth).putFloat(LOOK_AT + 12, underwaterCovered);
+		uniformBytes.putFloat(JITTER_AT, view.jitterX()).putFloat(JITTER_AT + 4, view.jitterY()).putFloat(JITTER_AT + 8, view.jitterPhase())
+			.putFloat(JITTER_AT + 12, view.jitterPhases());
 		// (the buffer is only ever written to by position, so it stands at its start with all of itself remaining)
 		device.writeBuffer(uniforms, 0, uniformBytes);
 		passSent = pass;
@@ -2353,7 +2404,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	private void gatherTranslucent(View view) {
 		pool.addAll(items);
 		items.clear();
-		frustum.set(view.viewProjection());
+		frustum.set(steady(view));
 		gatherX = view.cameraX();
 		gatherY = view.cameraY();
 		gatherZ = view.cameraZ();
