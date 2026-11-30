@@ -74,9 +74,14 @@ class TraceShaderTest {
 		return field.getInt(null);
 	}
 
-	/** The tracer's shader as TracedSun compiles it, with the mirror's debug picture on or off. */
+	/** The tracer's shader as TracedSun compiles it, with the mirror's debug picture on or off: the whole of the frame's rays in one. */
 	private static Spirv tracer(boolean debugMirror) {
-		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shader.replace("%DEBUG_MIRROR%", Boolean.toString(debugMirror)));
+		return tracer(debugMirror, 0);
+	}
+
+	/** The tracer's shader as TracedSun compiles it for one part of the frame's rays (TracedSun.PART_*). */
+	private static Spirv tracer(boolean debugMirror, int part) {
+		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shader.replace("%DEBUG_MIRROR%", Boolean.toString(debugMirror)).replace("%PART%", Integer.toString(part)));
 		try {
 			return new Spirv(spirv);
 		} finally {
@@ -101,6 +106,40 @@ class TraceShaderTest {
 	void theTracersShaderCompilesForVulkanWithTheMirrorsDebugPictureOnAndOff() {
 		assertFalse(tracer(false).bindings.isEmpty());
 		assertFalse(tracer(true).bindings.isEmpty());
+	}
+
+	@Test
+	void eachPartOfTheFramesRaysCompilesBindsOnlyWhatTheSetHasAndIsSentInTheOrderItsReadsWant() throws ReflectiveOperationException {
+		// (docs/phases/15-cost-of-the-frames-rays.md) the shader compiled for each part: what it binds is in the one set
+		assertEquals(0, constant("PART_WHOLE"));
+		assertEquals(1, constant("PART_FIRST"));
+		assertEquals(2, constant("PART_SECOND"));
+		assertTrue(shader.contains("const int PART = %PART%;"));
+		for (int part = 0; part < 3; part++) {
+			List<DescriptorBinding> read = tracer(false, part).bindings;
+			assertFalse(read.isEmpty());
+			assertTrue(TracedSun.BINDINGS.containsAll(read), "part " + part + " binds " + read);
+		}
+		// what each part sends: the second the mirrored and bounced rays alone; the first everything else; the whole all
+		String rays = spaced(shader);
+		assertTrue(rays.contains("if (PART == 2) { mirroredAndBounced(pixel); return; }"));
+		assertTrue(rays.contains("bool mirrors = PART == 0 && (frame.bases.w & 1) != 0 && mirrored(pixel);"));
+		assertTrue(rays.contains("if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors) bouncedOrNot(pixel, place, normal, grain);"));
+		assertTrue(rays.contains("if (PART != 2 && (frame.bases.w & MODE_MAPS) != 0)") && rays.contains("if (PART != 2 && (frame.bases.w & MODE_LATE) != 0)"));
+		assertTrue(rays.contains("void mirroredAndBounced(ivec2 pixel) { bool mirrors = (frame.bases.w & 1) != 0 && mirrored(pixel); "
+			+ "if ((frame.bases.w & 2) == 0 || mirrors) return; vec4 start = imageLoad(rays, pixel); if (start.w < 0.5) { imageStore(mirror, pixel, vec4(0.0)); return; } "
+			+ "bouncedOrNot(pixel, start.xyz, normalOf(start), hash(start.xyz * 37.0 + frame.towardsSun.w)); }"), "the bounced ray from the same start and grain as the whole's");
+		assertTrue(rays.contains("vec3 normal = normalOf(start); vec3 place = start.xyz; float grain = hash(place * 37.0 + frame.towardsSun.w);"));
+		// The second reads the starts the first writes its answers over: it is sent first, and the first waits for it. Only
+		// where there are mirrored or bounced rays to send. The sun's maps and the late rays go with the first.
+		String java = spaced(readJava("gfx/vk/TracedSun.java"));
+		int second = java.indexOf("VulkanDevice.ComputePipeline second = pipeline(PART_SECOND);"), waits = java.indexOf(
+			"vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, null, null);"),
+			first = java.indexOf("vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.handle());");
+		assertTrue(second > 0 && second < waits && waits < first, "the second part, then a wait, then the first");
+		assertTrue(java.contains("if (several && mirrorLight != null && ((int) mirrorLight[10] & 3) != 0) {"));
+		assertTrue(java.contains("VulkanDevice.ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE);"));
+		assertTrue(java.contains("VulkanDevice.ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);"));
 	}
 
 	@Test

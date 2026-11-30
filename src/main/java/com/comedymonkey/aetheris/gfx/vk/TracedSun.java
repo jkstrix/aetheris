@@ -165,6 +165,13 @@ public final class TracedSun implements SunTracer {
 	 * added to the frame's and the late rays while light through glass is to be bent (setBentLight).
 	 */
 	private static final int MODE_LATE = 4, MODE_MAPS = 8, MODE_BENT = 16;
+	/**
+	 * Which part of the frame's rays a pipeline of the ray shader sends (the shader's PART; inSeveralParts): all of them
+	 * in one dispatch; all but the mirrored and bounced rays, with the late rays and the sun's maps; the mirrored and
+	 * bounced rays alone.
+	 */
+	static final int PART_WHOLE = 0, PART_FIRST = 1, PART_SECOND = 2;
+	private static final String[] PART_NAMES = {"traced light", "traced light: sun, lamps, late rays and maps", "traced light: mirrored and bounced rays"};
 	/** The entities' quads, and the block entities': no more than this many of each, twelve bytes a corner. */
 	private static final int MOST_SHAPE_QUADS = 60_000, SHAPE_VERTEX_BYTES = 12;
 	/**
@@ -461,7 +468,12 @@ public final class TracedSun implements SunTracer {
 	private final boolean[] fenceInUse = new boolean[FRAMES], lateFenceInUse = new boolean[FRAMES];
 	private final VulkanDevice.SharedSemaphore toVulkan, toOpenGl;
 	private final Gl46Sharing.Semaphore glToVulkan, glToOpenGl;
-	private final VulkanDevice.ComputePipeline pipeline;
+	/**
+	 * The ray shader's pipelines, one for each part of the frame's rays it may be compiled to send (PART_WHOLE,
+	 * PART_FIRST, PART_SECOND: the shader's PART), each made when first wanted; and the layout they are made with.
+	 */
+	private final VulkanDevice.ComputePipeline[] pipelines = new VulkanDevice.ComputePipeline[3];
+	private final VulkanDevice.DescriptorLayout layout;
 	private final VulkanDevice.DescriptorSet set;
 	private final VulkanDevice.Sampler sampler;
 	private final List<VulkanDevice.Buffer> buffers = new ArrayList<>();
@@ -630,12 +642,13 @@ public final class TracedSun implements SunTracer {
 
 			sampler = vulkan.createSampler(new SamplerDesc("traced light: atlas", false, SamplerDesc.Mips.NONE));
 
-			VulkanDevice.DescriptorLayout layout = vulkan.descriptorLayout(BINDINGS.toArray(new DescriptorBinding[0]));
-			ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", SHADER.replace("%DEBUG_MIRROR%", Boolean.getBoolean("aetheris.devMirrorDebug") ? "true" : "false"));
-			try {
-				pipeline = vulkan.computePipeline("traced light", spirv, layout, PUSH_BYTES);
-			} finally {
-				MemoryUtil.memFree(spirv);
+			layout = vulkan.descriptorLayout(BINDINGS.toArray(new DescriptorBinding[0]));
+			// (the parts wanted now; the others, should the switch be thrown, when first wanted: inSeveralParts)
+			if (inSeveralParts()) {
+				pipeline(PART_FIRST);
+				pipeline(PART_SECOND);
+			} else {
+				pipeline(PART_WHOLE);
 			}
 			set = vulkan.createDescriptorSet("traced light", layout);
 			set.writeAccelerationStructure(0, world);
@@ -1298,6 +1311,38 @@ public final class TracedSun implements SunTracer {
 		this.bounceShare = Math.max(1, Math.min(4, bounceShare));
 	}
 
+	/**
+	 * Whether the frame's rays are sent in two dispatches, each by a pipeline of its own: the mirrored and bounced rays
+	 * (PART_SECOND), then the rest (PART_FIRST), which also sends the late rays and traces the sun's maps. They were one
+	 * dispatch of one shader that did everything, and a GPU gives every thread of a shader as many registers as its
+	 * deepest path needs, here the mirrored ray's (a meeting, the way through glass face by face, far terrain, the sun
+	 * at what it met): every lamp's and sun's ray was sent by threads sized for that, so fewer of them could be in
+	 * flight at once to hide how long a ray takes (docs/phases/15-cost-of-the-frames-rays.md). The same answers either
+	 * way. Read every frame: {@code -Daetheris.raysOnePass=true}, or the dev remote's {@code prop aetheris.raysOnePass
+	 * true}, sends them in one dispatch as before, to compare.
+	 */
+	static boolean inSeveralParts() {
+		return !Boolean.getBoolean("aetheris.raysOnePass");
+	}
+
+	/** The ray shader's text for one part of the frame's rays (the shader's PART). */
+	static String shaderSource(int part) {
+		return SHADER.replace("%DEBUG_MIRROR%", Boolean.getBoolean("aetheris.devMirrorDebug") ? "true" : "false").replace("%PART%", Integer.toString(part));
+	}
+
+	/** The pipeline for one part of the frame's rays, made when first wanted. */
+	private VulkanDevice.ComputePipeline pipeline(int part) {
+		if (pipelines[part] == null) {
+			ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shaderSource(part));
+			try {
+				pipelines[part] = vulkan.computePipeline(PART_NAMES[part], spirv, layout, PUSH_BYTES);
+			} finally {
+				MemoryUtil.memFree(spirv);
+			}
+		}
+		return pipelines[part];
+	}
+
 	private void releaseImages() {
 		if (raysImage == null)
 			return;
@@ -1493,9 +1538,21 @@ public final class TracedSun implements SunTracer {
 				push.putFloat(44, mirrorLight != null ? mirrorLight[9] : 0);
 				// (the two spare numbers: how many lamps' and bounced rays are sent, setRayShares)
 				push.putFloat(60, lampTurn).putFloat(76, bounceShare);
-				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle());
-				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, stack.longs(set.handle()), null);
-				vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+				// (in two parts, inSeveralParts: the mirrored and bounced rays first, where there are any to send, and the rest
+				// once they have read the starts the rest write their answers over; or all in one, as before)
+				boolean several = inSeveralParts();
+				VulkanDevice.ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE);
+				if (several && mirrorLight != null && ((int) mirrorLight[10] & 3) != 0) {
+					VulkanDevice.ComputePipeline second = pipeline(PART_SECOND);
+					vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, second.handle());
+					vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, second.layout(), 0, stack.longs(set.handle()), null);
+					vkCmdPushConstants(commandBuffer, second.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+					vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
+					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, null, null);
+				}
+				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.handle());
+				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.layout(), 0, stack.longs(set.handle()), null);
+				vkCmdPushConstants(commandBuffer, frameRays.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
 				vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
 				if (stamping)
 					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 5);
@@ -1506,7 +1563,7 @@ public final class TracedSun implements SunTracer {
 					for (int i = 0; i < 32; i++)
 						MemoryUtil.memPutFloat(viewsTo + i * 4L, mapsWanted[i]);
 					push.putInt(20, slot * 2).putInt(24, SUN_MAP_SIZE).putInt(28, MODE_MAPS).putFloat(32, mapsDepthRange);
-					vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+					vkCmdPushConstants(commandBuffer, frameRays.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
 					vkCmdDispatch(commandBuffer, SUN_MAP_SIZE / 8, SUN_MAP_SIZE * 2 / 8, 1);
 				}
 				lateAllowed = true;
@@ -1636,9 +1693,11 @@ public final class TracedSun implements SunTracer {
 			ByteBuffer push = stack.calloc(PUSH_BYTES);
 			push.putFloat(0, lateTowardsX).putFloat(4, lateTowardsY).putFloat(8, lateTowardsZ).putFloat(12, frame & 255);
 			push.putInt(16, slot * MOST_INSTANCES).putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0));
-			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle());
-			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, stack.longs(set.handle()), null);
-			vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+			// (sent by the pipeline that sends the frame's sun and lamps' rays, which has the late rays in it)
+			VulkanDevice.ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);
+			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, lateRays.handle());
+			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, lateRays.layout(), 0, stack.longs(set.handle()), null);
+			vkCmdPushConstants(commandBuffer, lateRays.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
 			if (lateGroupsMemory != null) {
 				// As many groups as OpenGL said: the whole image once it stored a start, none in a frame with nothing to send
 				// a late ray from (no water or glass in sight, nothing drawn over the terrain), which then costs no pass over
@@ -3244,12 +3303,48 @@ public final class TracedSun implements SunTracer {
 			mapDepth[texel.y * size + texel.x] = found;
 		}
 
+		// A pixel's bounced ray, or where one pixel in a few is sent one each frame and this one is not, that it was not asked
+		// (one pixel in frame.horizon.w, chosen afresh each frame: 1, every pixel, by default; the others say so with 3 in
+		// alpha, and trace/bounce.frag gathers the answers there are).
+		void bouncedOrNot(ivec2 pixel, vec3 place, vec3 normal, float grain) {
+			float share = frame.horizon.w;
+			if (share <= 1.0 || hash(place * 211.0 + frame.towardsSun.w * 3.7 + 5.0) * share < 1.0)
+				bounced(pixel, place, normal, grain);
+			else
+				imageStore(mirror, pixel, vec4(0.0, 0.0, 0.0, 3.0));
+		}
+
+		// The way a pixel's surface faces, as OpenGL squeezed it into its start's w: two numbers of ten bits.
+		vec3 normalOf(vec4 start) {
+			uint squeezed = uint(start.w - 1.0 + 0.5);
+			return unpackNormal(vec2(squeezed & 1023u, squeezed >> 10 & 1023u) / 1023.0 * 2.0 - 1.0);
+		}
+
+		// Which part of the frame's rays this pipeline sends (TracedSun's PART_ numbers; the shader is compiled once for each
+		// part used, and what a part does not send is not in it): 0 all of them in one dispatch, as they always were; 1 all
+		// but the mirrored and bounced rays (and the late rays and the sun's maps); 2 the mirrored and bounced rays alone,
+		// dispatched before part 1, which writes its answers over the starts the bounced rays begin from.
+		const int PART = %PART%;
+
+		// Part 2: the mirrored rays and the bounced light, as the whole does them.
+		void mirroredAndBounced(ivec2 pixel) {
+			bool mirrors = (frame.bases.w & 1) != 0 && mirrored(pixel);
+			if ((frame.bases.w & 2) == 0 || mirrors)
+				return;
+			vec4 start = imageLoad(rays, pixel);
+			if (start.w < 0.5) {
+				imageStore(mirror, pixel, vec4(0.0));
+				return;
+			}
+			bouncedOrNot(pixel, start.xyz, normalOf(start), hash(start.xyz * 37.0 + frame.towardsSun.w));
+		}
+
 		void main() {
-			if ((frame.bases.w & MODE_MAPS) != 0) {
+			if (PART != 2 && (frame.bases.w & MODE_MAPS) != 0) {
 				sunMaps(ivec2(gl_GlobalInvocationID.xy));
 				return;
 			}
-			if ((frame.bases.w & MODE_LATE) != 0) {
+			if (PART != 2 && (frame.bases.w & MODE_LATE) != 0) {
 				ivec2 at = ivec2(gl_GlobalInvocationID.xy), whole = imageSize(late);
 				if (at.x < whole.x && at.y < whole.y)
 					lateRays(at);
@@ -3258,19 +3353,21 @@ public final class TracedSun implements SunTracer {
 			ivec2 pixel = ivec2(gl_GlobalInvocationID.xy), size = imageSize(rays);
 			if (pixel.x >= size.x || pixel.y >= size.y)
 				return;
-			bool mirrors = (frame.bases.w & 1) != 0 && mirrored(pixel);
+			if (PART == 2) {
+				mirroredAndBounced(pixel);
+				return;
+			}
+			bool mirrors = PART == 0 && (frame.bases.w & 1) != 0 && mirrored(pixel);
 			// (which pixel of the picture this is, is not known here and must not be used for a place: shaders/trace/depth.comp;
 			// the lamps' halves, below, go only by whether its column is even or odd)
 			vec4 start = imageLoad(rays, pixel);
 			if (start.w < 0.5) {
 				imageStore(rays, pixel, vec4(0.0, 0.0, 0.0, 0.5));
-				if ((frame.bases.w & 2) != 0 && !mirrors)
+				if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors)
 					imageStore(mirror, pixel, vec4(0.0));
 				return;
 			}
-			// the way the surface faces, as OpenGL squeezed it: two numbers of ten bits
-			uint squeezed = uint(start.w - 1.0 + 0.5);
-			vec3 normal = unpackNormal(vec2(squeezed & 1023u, squeezed >> 10 & 1023u) / 1023.0 * 2.0 - 1.0);
+			vec3 normal = normalOf(start);
 			vec3 place = start.xyz;
 			float grain = hash(place * 37.0 + frame.towardsSun.w);
 
@@ -3428,15 +3525,8 @@ public final class TracedSun implements SunTracer {
 				}
 				imageStore(lamps, pixel, uvec4(words, 0u, 0u));
 			}
-			if ((frame.bases.w & 2) != 0 && !mirrors) {
-				// (one pixel in frame.horizon.w is sent its bounced ray each frame, chosen afresh each frame: 1, every pixel, by
-				// default; the others say they were not asked, 3 in alpha, and trace/bounce.frag gathers the answers there are)
-				float share = frame.horizon.w;
-				if (share <= 1.0 || hash(place * 211.0 + frame.towardsSun.w * 3.7 + 5.0) * share < 1.0)
-					bounced(pixel, place, normal, grain);
-				else
-					imageStore(mirror, pixel, vec4(0.0, 0.0, 0.0, 3.0));
-			}
+			if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors)
+				bouncedOrNot(pixel, place, normal, grain);
 		}
 		""";
 }
