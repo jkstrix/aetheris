@@ -40,7 +40,8 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  * <p>
  * The shapes are kept relative to a fixed point near the camera, which moves only when the camera crosses into another
  * 64-block cell, so that standing shapes taken twice are the same bytes and are not built again. When they are taken
- * is CaptureSchedule's: once a game tick, and every frame while they change.
+ * is CaptureSchedule's: once a game tick, and every frame while they change; and when a texture not known when they were
+ * last taken has become known.
  */
 final class BlockEntityCapture {
 	/** No more quads than this are kept: some three thousand chests' worth. */
@@ -48,13 +49,27 @@ final class BlockEntityCapture {
 	/** The cell the shapes are kept relative to, in blocks (as the shadow maps' own fixed point). */
 	private static final double ANCHOR = 64;
 
-	private static final ShapeWriter WRITER = new ShapeWriter(MOST_QUADS);
+	private static final ShapeWriter WRITER = new ShapeWriter(MOST_QUADS, true);
+	/**
+	 * Block entities farther than EntityCapture.NEAR from the camera are drawn once in {@link #FAR_EVERY_TICKS} ticks and
+	 * copied as they were between (ReusedShapes.reuseMoved: they do not move, so the copy is the bytes as drawn, carried
+	 * only when the anchor moves): a sign or a lamp across the street never changes, and what does change over there (a
+	 * banner's sway, a chest's lid, the light when a lamp is switched) is a speck of shadow or a few pixels of reflection,
+	 * and keeps up to a fifth of a second behind. A change of block state (a lamp switched by its state, a door's block, a
+	 * chest turned) has it drawn that capture. The near are drawn every capture, as they always were.
+	 */
+	private static final int FAR_EVERY_TICKS = 4;
+	private static final ReusedShapes REUSED = new ReusedShapes(WRITER);
+	/** The near drawn, and far drawn and copied, in the captures since the engine's report last asked. */
+	private static long countedCaptures, countedDrawn, countedCopied;
 	/** Which render types draw solid shapes: decided once for each, by its name. */
 	private static final Map<RenderType, Boolean> SHAPED = new IdentityHashMap<>();
 	private static final MultiBufferSource SOURCE = type -> shaped(type) ? WRITER.lane(type, TextureLooks.textureOf(type)) : ShapeWriter.NOTHING;
 	private static final CaptureSchedule SCHEDULE = new CaptureSchedule(MOST_QUADS * ShapeWriter.QUAD_BYTES, MOST_QUADS * ShapeLooks.BYTES);
 	private static final PoseStack POSE = new PoseStack();
 	private static boolean failed, fullLogged;
+	/** How many block entities were far in the last capture. */
+	private static int lastFar;
 
 	private BlockEntityCapture() {}
 
@@ -73,6 +88,21 @@ final class BlockEntityCapture {
 	/** Forgets what was taken, so that the next call takes everything afresh (a new tracer has nothing). */
 	static void forget() {
 		SCHEDULE.forget();
+		REUSED.forget();
+	}
+
+	/** For the engine's report: block entities drawn and copied a capture, on average over the captures since it last asked. */
+	static String describe() {
+		long captures = Math.max(countedCaptures, 1);
+		String line = String.format(java.util.Locale.ROOT, "block entities for the rays: %d captures; a capture on average %.1f drawn, %.1f copied without drawing (far, not due)",
+			countedCaptures, countedDrawn / (double) captures, countedCopied / (double) captures);
+		countedCaptures = countedDrawn = countedCopied = 0;
+		return line;
+	}
+
+	/** Which of a block entity's changes are drawn at once even when far: its block state (each is one object in the game). */
+	private static long changes(BlockEntity entity) {
+		return System.identityHashCode(entity.getBlockState());
 	}
 
 	/**
@@ -83,10 +113,16 @@ final class BlockEntityCapture {
 		if (failed || mc.level == null || renderer.sunTracer() == null)
 			return;
 		long tick = mc.level.getGameTime();
-		if (!SCHEDULE.due(tick))
+		// (and when a texture the last capture did not know is known now: taken again, as it would come out otherwise)
+		boolean texturesNew = WRITER.texturesNowKnown(TextureLooks.SOURCE);
+		if (!SCHEDULE.due(tick) && !texturesNew)
 			return;
 		double anchorX = Math.floor(cameraX / ANCHOR) * ANCHOR, anchorY = Math.floor(cameraY / ANCHOR) * ANCHOR, anchorZ = Math.floor(cameraZ / ANCHOR) * ANCHOR;
 		WRITER.begin(TextureLooks.SOURCE);
+		// (the far due a capture, by how many were far the last time, with one to spare)
+		REUSED.begin(tick, TextureLooks.generation(), anchorX, anchorY, anchorZ, (int) Math.ceil(lastFar / (double) FAR_EVERY_TICKS) + 1, texturesNew);
+		int far = 0;
+		double near = EntityCapture.NEAR * EntityCapture.NEAR;
 		BlockEntityRenderDispatcher dispatcher = mc.getBlockEntityRenderDispatcher();
 		double limit = (double) reach * reach;
 		int chunks = (int) Math.ceil(reach / 16.0);
@@ -107,7 +143,13 @@ final class BlockEntityCapture {
 						// (one Flywheel draws in place of its renderer comes to the tracer from Flywheel's drawing: FlywheelFeed)
 						if (FlywheelFeed.shapeFromFlywheel(entity))
 							continue;
-						WRITER.thing();
+						if (dx * dx + dy * dy + dz * dz <= near)
+							REUSED.drawNext(entity, changes(entity), at.getX(), at.getY(), at.getZ(), 0);
+						else {
+							far++;
+							if (REUSED.reuseMoved(entity, changes(entity), FAR_EVERY_TICKS, at.getX(), at.getY(), at.getZ(), 0))
+								continue;
+						}
 						POSE.pushPose();
 						POSE.translate(at.getX() - anchorX, at.getY() - anchorY, at.getZ() - anchorZ);
 						try {
@@ -116,6 +158,7 @@ final class BlockEntityCapture {
 						} finally {
 							POSE.popPose();
 						}
+						REUSED.drawn();
 					}
 				}
 			// The block entities of Sable's sub-levels, which are in plot chunks far out from here: each placed where its
@@ -124,7 +167,8 @@ final class BlockEntityCapture {
 			MovingStructureFeed.forEachSubLevelBlockEntity(mc.level, cameraX, cameraY, cameraZ, reach, (entity, placement) -> {
 				if (thrown[0] != null || dispatcher.getRenderer(entity) == null || FlywheelFeed.shapeFromFlywheel(entity))
 					return;
-				WRITER.thing();
+				// (drawn each time: their sub-level moves them)
+				REUSED.drawNext(entity, changes(entity), Double.NaN, 0, 0, 0);
 				BlockPos at = entity.getBlockPos();
 				double shiftX = placement[0] * at.getX() + placement[1] * at.getY() + placement[2] * at.getZ() + placement[3] - anchorX;
 				double shiftY = placement[4] * at.getX() + placement[5] * at.getY() + placement[6] * at.getZ() + placement[7] - anchorY;
@@ -140,26 +184,33 @@ final class BlockEntityCapture {
 				} finally {
 					POSE.popPose();
 				}
+				REUSED.drawn();
 			});
 			if (thrown[0] != null)
 				throw thrown[0];
 		} catch (RuntimeException e) {
 			// some mod's block entity cannot be put through this way: block entities cast no traced shadow for the session
 			failed = true;
+			REUSED.forget();
 			renderer.sunTracer().setBlockEntities(null, 0, 0, 0, 0);
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("A block entity could not be given to the ray tracer; block entities cast no traced shadows this session", e);
 			return;
 		}
 		// (whole quads only: a shape cut off at the limit loses its last corners)
 		int quads = WRITER.finish();
+		REUSED.finish();
+		lastFar = far;
+		countedCaptures++;
+		countedDrawn += REUSED.drawnCount();
+		countedCopied += REUSED.movedCount();
 		if (WRITER.full() && !fullLogged) {
 			fullLogged = true;
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("More than {} quads of block entities are in reach; the rest cast no traced shadow. Logged once.", MOST_QUADS);
 		}
 		if (SCHEDULE.taken(tick, WRITER.corners(), quads * ShapeWriter.QUAD_BYTES, WRITER.looks(), quads * ShapeLooks.BYTES))
 			renderer.sunTracer().setBlockEntities(WRITER.corners(), WRITER.looks(), quads, anchorX, anchorY, anchorZ);
-		// (a texture not yet read back: taken again the next frame, when it may be)
-		if (WRITER.unknown())
-			SCHEDULE.again();
+		// (A texture not yet read back has its quads kept, grey, until it is known, and then the shapes are taken again: see
+		// the top. They were taken again every frame until then, which for a texture the game had not loaded, of a creature's
+		// head on a skull nobody had looked at, was every frame for good: docs/phases/15-cost-of-entities-in-the-ray-scene.md.)
 	}
 }
