@@ -236,7 +236,8 @@ public final class AetherisClient {
 		} catch (RuntimeException | Error e) {
 			controller.fail("bringing the world up to the window's size", e);
 		}
-		main.bindWrite(true);
+		// (the upscaler puts back whatever framebuffer and viewport were bound, which with the world scaled is the main
+		// target as RenderSize.end bound it; with nothing done here no state is touched, so the frame is as it always was)
 	}
 
 	/** From the mixin: the window was resized, and the game with it resized its targets and post chains. */
