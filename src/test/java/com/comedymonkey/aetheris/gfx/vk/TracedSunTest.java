@@ -130,20 +130,38 @@ class TracedSunTest {
 		long[] a = slab.allocate(1024), b = slab.allocate(1024), c = slab.allocate(512);
 		assertEquals(3, made[0]);
 		assertEquals(3 * 1024, slab.held());
-		assertEquals(0, slab.trim(), "nothing is empty");
+		assertEquals(0, slab.trim(1), "nothing is empty");
 		// (a compacted copy goes into a gap low down and the first build is let go of: the higher blocks empty out)
 		slab.free((int) b[0], b[1], 1024);
 		slab.free((int) c[0], c[1], 512);
-		assertEquals(1, slab.trim(), "two empty: the first is kept, the second given back");
+		assertEquals(1, slab.trim(1), "two empty: the first is kept, the second given back");
 		assertEquals(1, givenBack.size());
 		assertEquals(2 * 1024, slab.held());
-		assertEquals(0, slab.trim(), "the one kept stays kept");
+		assertEquals(0, slab.trim(1), "the one kept stays kept");
 		assertArrayEquals(new long[] {1, 0}, slab.allocate(1024), "into the kept block");
 		assertArrayEquals(new long[] {2, 0}, slab.allocate(256), "a new block takes the number given back");
 		assertEquals(4, made[0]);
 		assertEquals(3 * 1024, slab.held());
 		assertEquals(1024 + 1024 + 256, slab.used);
 		assertEquals(0, a[1]);
+		// and with none to be kept, every empty block goes
+		slab.free(1, 0, 1024);
+		slab.free(2, 0, 256);
+		assertEquals(2, slab.trim(0));
+		assertEquals(1024, slab.held());
+	}
+
+	@Test
+	void sectionsStructuresGoInSmallBlocksAndMovingOnesAndTheLargestInLargeOnes() throws ReflectiveOperationException {
+		long small = longConstant("STRUCTURE_BLOCK_BYTES"), large = longConstant("SLAB_BYTES");
+		assertTrue(small < large);
+		assertTrue(!TracedSun.inLargeSlab(false, 60_000), "a section's, about 60 kB");
+		assertTrue(!TracedSun.inLargeSlab(false, small), "one that fills a small block exactly");
+		assertTrue(TracedSun.inLargeSlab(false, small + 1), "one that would not fit one");
+		assertTrue(TracedSun.inLargeSlab(true, 1000), "a moving structure's, however small");
+		// (a section's mesh has at most a quad for each face of each of its 4,096 blocks, say twice that with plants and the
+		// like: at a generous 100 bytes a triangle (the owner's world has 62, 237 MB over 3.8 million) it fits a small block)
+		assertTrue(2L * 6 * 4096 * 2 * 100 < small);
 	}
 
 	@Test

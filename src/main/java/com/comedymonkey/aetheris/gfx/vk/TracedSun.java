@@ -98,6 +98,12 @@ public final class TracedSun implements SunTracer {
 	private static final int KIND_SOLID = 0, KIND_HOLED = 1, KIND_TINTS = 2;
 	private static final long SLAB_BYTES = 128L << 20, STAGING_BYTES = 96L << 20, SCRATCH_BYTES = 48L << 20;
 	/**
+	 * The blocks of the slabs that hold sections' structures (see builtStructures): small, so that what compaction saves is
+	 * given back in whole blocks. A section's structure is about 60 kB (237 MB over 4,039 in the owner's world); one whose
+	 * structure would not fit a block goes in the large slab, and one whose compacted copy would not is not compacted.
+	 */
+	static final long STRUCTURE_BLOCK_BYTES = 16L << 20;
+	/**
 	 * The slabs of the tracer's own copies of vertices (stained glass, moving structures), which are small now that the
 	 * terrain is read where it lies: large enough for the most quads one structure may have (see indexedQuads).
 	 */
@@ -155,8 +161,8 @@ public final class TracedSun implements SunTracer {
 	 * Memory handed out in pieces from large buffers: a first-fit free list in each. Every piece is a multiple of 256 bytes.
 	 * (Static, with its buffers made by whoever owns it, so that its accounting can be tested without a GPU.)
 	 * <p>
-	 * A block that has come to hold nothing is given back by trim, all but one such kept for what comes next; its number
-	 * is then free for a block made later. (Pieces are let go of only once no frame in flight can be using them, so a
+	 * A block that has come to hold nothing is given back by trim, all but as many such as are to be kept for what comes
+	 * next; its number is then free for a block made later. (Pieces are let go of only once no frame in flight can be using them, so a
 	 * block with nothing in it is in no frame's use either.)
 	 */
 	static final class Slab {
@@ -232,19 +238,18 @@ public final class TracedSun implements SunTracer {
 		}
 
 		/**
-		 * Gives back every block that holds nothing but the first such, which is kept for what comes next.
+		 * Gives back every block that holds nothing but the first {@code spares} such, which are kept for what comes next.
 		 *
 		 * @return how many were given back
 		 */
-		int trim() {
-			int given = 0;
-			boolean kept = false;
+		int trim(int spares) {
+			int given = 0, kept = 0;
 			for (int block = 0; block < blocks.size(); block++) {
 				TreeMap<Long, Long> gaps = free.get(block);
 				if (gaps == null || gaps.size() != 1 || gaps.firstEntry().getKey() != 0 || gaps.firstEntry().getValue() != blockBytes)
 					continue;
-				if (!kept) {
-					kept = true;
+				if (kept < spares) {
+					kept++;
 					continue;
 				}
 				giveBack.accept(blocks.get(block));
@@ -283,6 +288,8 @@ public final class TracedSun implements SunTracer {
 		long key;
 		int copyBlock, structureBlock;
 		long copyOffset, copyBytes, structureOffset, structureBytes;
+		/** The slab its bottom-level structure is in: see the three slabs of structures. */
+		Slab structureSlab;
 		/** How large its bottom-level structure was as first built, and whether a compacted copy has taken its place (compact). */
 		long builtBytes;
 		boolean compacted;
@@ -319,9 +326,19 @@ public final class TracedSun implements SunTracer {
 	/** The tracer's own copies: stained glass, and moving structures' meshes. */
 	private final Slab vertices = new Slab(COPY_SLAB_BYTES,
 		() -> buffer("traced light: slab", COPY_SLAB_BYTES, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false));
-	private final Slab structures = new Slab(SLAB_BYTES,
-		() -> buffer("traced light: slab", SLAB_BYTES, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false),
+	/**
+	 * The bottom-level structures, in three slabs. Sections' structures as first built, in small blocks, there only until
+	 * their compacted copies take their place (compact); the compacted copies, in small blocks too, packed closely; and the
+	 * moving structures' and any section's too large for a small block, in large ones. With one slab of large blocks, as it
+	 * was, the copies and the first builds they replace shared blocks, which held memory in whole large blocks however
+	 * little was in them, and compaction gave nothing back. Blocks that empty out are given back (Slab.trim): all but one
+	 * of the small slabs' (kept for what comes next), every one of the large slab's (it is seldom used).
+	 */
+	private final Slab builtStructures = new Slab(STRUCTURE_BLOCK_BYTES, () -> structureBlock("traced light: structures as built", STRUCTURE_BLOCK_BYTES),
 		this::giveBack);
+	private final Slab compactedStructures = new Slab(STRUCTURE_BLOCK_BYTES, () -> structureBlock("traced light: compacted structures", STRUCTURE_BLOCK_BYTES),
+		this::giveBack);
+	private final Slab largeStructures = new Slab(SLAB_BYTES, () -> structureBlock("traced light: large and moving structures", SLAB_BYTES), this::giveBack);
 	private final StructureBook<Source, Held> sections = StructureBook.inPlace(FRAMES, TracedSun::free, this::destroy);
 	private final StructureBook<Source, Held> moving = StructureBook.moving(FRAMES, TracedSun::free, this::destroy);
 	/** The geometry arena's buffers made here, by the engine's buffer each is; and those closed, waiting for the GPU to finish with them. */
@@ -969,7 +986,7 @@ public final class TracedSun implements SunTracer {
 	private void destroy(Held old) {
 		if (old.structure != null) {
 			old.structure.close();
-			structures.free(old.structureBlock, old.structureOffset, old.structureBytes);
+			old.structureSlab.free(old.structureBlock, old.structureOffset, old.structureBytes);
 		}
 		if (old.copyBytes > 0)
 			vertices.free(old.copyBlock, old.copyOffset, old.copyBytes);
@@ -1079,8 +1096,10 @@ public final class TracedSun implements SunTracer {
 			moving.frame(frame);
 			while (!retiredBlocks.isEmpty() && frame - retiredBlocks.peekFirst().freedAtFrame >= FRAMES)
 				destroyBlock(retiredBlocks.pollFirst());
-			// (blocks of structures that the compacted copies have emptied go back to the card)
-			structures.trim();
+			// (blocks of structures that have emptied, as compacted copies take the first builds' places, go back to the card)
+			builtStructures.trim(1);
+			compactedStructures.trim(1);
+			largeStructures.trim(0);
 
 			long t1 = System.nanoTime();
 			VkCommandBuffer commandBuffer = commands[slot];
@@ -1496,20 +1515,22 @@ public final class TracedSun implements SunTracer {
 			for (int i = 0; i < waiting.size(); i++) {
 				Held one = waiting.get(i);
 				long compactedBytes = sizes.get(i);
-				if (sections.builtFor(one.key) != one || !worthCompacting(one.structureBytes, compactedBytes))
+				if (sections.builtFor(one.key) != one || !worthCompacting(one.structureBytes, compactedBytes) || compactedBytes > STRUCTURE_BLOCK_BYTES)
 					continue;
-				long[] at = structures.allocate(compactedBytes);
-				VulkanDevice.AccelerationStructure smaller = vulkan.createAccelerationStructure("traced light: a structure, compacted", structures.block((int) at[0]), at[1],
-					compactedBytes, false);
+				long[] at = compactedStructures.allocate(compactedBytes);
+				VulkanDevice.AccelerationStructure smaller = vulkan.createAccelerationStructure("traced light: a structure, compacted",
+					compactedStructures.block((int) at[0]), at[1], compactedBytes, false);
 				vkCmdCopyAccelerationStructureKHR(commandBuffer, copy.src(one.structure.handle()).dst(smaller.handle()));
 				// the first build goes when no frame can be reading it; the section is the copy from this frame on
 				Held first = new Held();
 				first.structure = one.structure;
+				first.structureSlab = one.structureSlab;
 				first.structureBlock = one.structureBlock;
 				first.structureOffset = one.structureOffset;
 				first.structureBytes = one.structureBytes;
 				sections.replaced(first);
 				one.structure = smaller;
+				one.structureSlab = compactedStructures;
 				one.structureBlock = (int) at[0];
 				one.structureOffset = at[1];
 				one.structureBytes = compactedBytes;
@@ -1527,6 +1548,19 @@ public final class TracedSun implements SunTracer {
 					null, null);
 			}
 		}
+	}
+
+	/**
+	 * Whether a structure as built goes in the slab of large blocks: a moving structure's always, a section's when it would
+	 * not fit a small block (see builtStructures).
+	 */
+	static boolean inLargeSlab(boolean moving, long builtBytes) {
+		return moving || (builtBytes + 255 & ~255L) > STRUCTURE_BLOCK_BYTES;
+	}
+
+	/** A block of one of the structures' slabs: memory structures are made in, in the card's own memory. */
+	private VulkanDevice.Buffer structureBlock(String label, long bytes) {
+		return buffer(label, bytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
 	}
 
 	/**
@@ -1627,10 +1661,11 @@ public final class TracedSun implements SunTracer {
 						made.holedFirst = source.solidQuads() * 4;
 						made.kinds = kinds(source.solidQuads(), source.holedQuads(), source.tintedQuads());
 						made.structureBytes = made.builtBytes = sizes.accelerationStructureSize();
-						long[] structureAt = structures.allocate(made.structureBytes);
+						made.structureSlab = inLargeSlab(!compactable, made.structureBytes) ? largeStructures : builtStructures;
+						long[] structureAt = made.structureSlab.allocate(made.structureBytes);
 						made.structureBlock = (int) structureAt[0];
 						made.structureOffset = structureAt[1];
-						made.structure = vulkan.createAccelerationStructure("traced light: a structure", structures.block(made.structureBlock), made.structureOffset,
+						made.structure = vulkan.createAccelerationStructure("traced light: a structure", made.structureSlab.block(made.structureBlock), made.structureOffset,
 							made.structureBytes, false);
 
 						for (int part = 0; part < parts; part++)
@@ -1718,7 +1753,8 @@ public final class TracedSun implements SunTracer {
 				+ "%.3f building, %.3f placing structures, %.3f recording and submitting, %.3f handing back to OpenGL; late rays in %d of %d frames, "
 				+ "%.3f ms a frame they were sent (recording, submitting and both hand-overs)",
 			sections.builtCount(), moving.builtCount(), quads * 2, sections.waitingCount() + moving.waitingCount(), builtTotal, shared >> 20, arenaBlocks.size(),
-			vertices.used >> 20, built >> 20, now >> 20, compacted, sections.builtCount(), compactedTotal, structures.used >> 20, structures.held() >> 20,
+			vertices.used >> 20, built >> 20, now >> 20, compacted, sections.builtCount(), compactedTotal,
+			builtStructures.used + compactedStructures.used + largeStructures.used >> 20, builtStructures.held() + compactedStructures.held() + largeStructures.held() >> 20,
 			spent[0] / frames, spent[1] / frames, spent[2] / frames, spent[3] / frames, spent[4] / frames, lateFrames, spentFrames,
 			spentLate / (Math.max(lateFrames, 1) * 1.0e6));
 		java.util.Arrays.fill(spent, 0);
