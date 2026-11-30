@@ -2393,7 +2393,13 @@ public final class TracedSun implements SunTracer {
 	 * image, which is written in the same pixel (lampColourImage); and in alpha how much of the sun's light arrives, with
 	 * the colours glass gave it and the rest of the lamps' light.
 	 */
-	private static final String SHADER = """
+	private static final String SHADER = String.join("", TracedSun.SHADER_BEGINNING, TracedSun.SHADER_REST);
+
+	/**
+	 * The ray shader's text, in two text blocks: in one it would be longer than a class file lets a constant be (64 kB).
+	 * Its beginning: the bindings, the numbers both sides spell out, and how a ray reads what it meets.
+	 */
+	private static final String SHADER_BEGINNING = """
 		#version 460
 		#extension GL_EXT_ray_query : require
 		#extension GL_EXT_buffer_reference : require
@@ -2699,6 +2705,10 @@ public final class TracedSun implements SunTracer {
 			return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
 		}
 
+		""";
+
+	/** And the rest: far terrain, glass, what mirrored and bounced rays see, the sun, the lamps, and main. */
+	private static final String SHADER_REST = """
 		// ---- far terrain (TracedSun.farStored; docs/phases/14-far-terrain-in-the-ray-scene.md)
 
 		// This frame's region of what far terrain's rays are told.
@@ -2891,15 +2901,15 @@ public final class TracedSun implements SunTracer {
 
 		// The nearest face of glass a ray asked by nearest passed on its way, while trackGlass is set (meetThroughGlass's
 		// first meeting): how far along it is (more than the ray's reach where it passed none), its colour there, and which
-		// structure, geometry and triangle it is, with its structure's turn, for which way it points. Every face nearer
-		// than what the ray met is passed on the way, the query being made to look at every candidate nearer than the
-		// nearest it has so far; so where this is nearer than what was met, it is the nearest glass on the ray, the face
-		// firstMet would find first.
+		// way it points out of the glass. Every face nearer than what the ray met is passed on the way, the query being made
+		// to look at every candidate nearer than the nearest it has so far; so where this is nearer than what was met, it is
+		// the nearest glass on the ray, the face firstMet would find first. (Which way it points is worked out as each nearer
+		// face is passed, a few reads, rather than kept as the face and its structure's turn to be worked out after: seven
+		// numbers to carry through the meeting, not sixteen, in the shader's deepest path, which sets how many registers
+		// every thread of it is given.)
 		bool trackGlass = false;
 		float glassAhead;
-		vec3 glassColour;
-		int glassStructure, glassGeometry, glassPrimitive;
-		mat3 glassTurn;
+		vec3 glassColour, glassOutward;
 
 		// The nearest thing a ray meets that it may (mask), seen through the holes in quads with holes and stained glass:
 		// which structure it is, which of its geometries and triangles, where on the triangle, and how far. False where it
@@ -2924,10 +2934,7 @@ public final class TracedSun implements SunTracer {
 						if (trackGlass && t < glassAhead) {
 							glassAhead = t;
 							glassColour = glass;
-							glassStructure = candidate;
-							glassGeometry = part;
-							glassPrimitive = triangle;
-							glassTurn = mat3(rayQueryGetIntersectionObjectToWorldEXT(query, false));
+							glassOutward = outwardOf(candidate, part, triangle, mat3(rayQueryGetIntersectionObjectToWorldEXT(query, false)));
 						}
 					}
 				}
@@ -3082,7 +3089,7 @@ public final class TracedSun implements SunTracer {
 					what = 2u;
 					ahead = glassAhead;
 					glass = glassColour;
-					outward = outwardOf(glassStructure, glassGeometry, glassPrimitive, glassTurn);
+					outward = glassOutward;
 				} else {
 					what = firstMet(at, along, reach - gone, MASK_TERRAIN, false, ahead, outward, glass);
 				}
