@@ -1,42 +1,43 @@
 # Open items
 
-The one list of what is not done. Each item was checked against the code on 2026-11-30 (working tree, uncommitted changes included), not taken from the phase reports, which are behind the code in places. Tick an item when it is done and say where; add new items at the end of their section with the next number.
+The one list of what is not done. Each item was checked against the code on 2026-11-30, and the list was brought up to date at the end of that day, not taken from the phase reports, which are behind the code in places. Tick an item when it is done and say where; add new items at the end of their section with the next number.
 
 Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `src/main/resources/assets/aetheris/shaders/`.
 
 ## What is left, sorted
 
-Sorted on 2026-11-30 at the owner's asking: the 62 open items by what they stand in the way of. The sorting is a
-judgement, made by the assistant and not yet gone over by the owner; the items themselves are in their sections below.
+Brought up to date at the end of 2026-11-30: 53 items are open and 54 are ticked. The sorting is a judgement, made
+by the assistant and not yet gone over by the owner; the items themselves are in their sections below.
 
-**Needed before the engine is called finished: all built by the end of 2026-11-30, one left that is the owner's.**
-- Done: frame generation (RT16, F1); Create, Sable and Flywheel (E5, RT6); the ray tracing gaps (RT9, RT5, RT2); the
-  faults (B3 seen, B4 cured, B6 cured, B5 found not to be a fault); what the owner asked for (O1 motion blur, O3
-  automatic exposure, O8 the moon); housekeeping (RT15 the tracer's tests, B2 dead shadow-map code).
-- Left: S1, the steps the owner has not yet said they have seen. Each done item says in its own text what was seen
-  running and what was not.
-- Found on the way and not cured, at the bottom of the list: B8 (frame generation and the hand with Veil), B9 (an
-  entity at the edge of the reach), RT20 (the instance limit), RT21 (what the late rays cost), E11 (what moving
-  structures cost where there are none).
+**Needed before the engine is called finished (4):** every feature asked for is built; what is left is three faults
+found on 2026-11-30 and the owner's own looking.
+- B8 (frame generation is probably given the wrong motion for the hand with Veil: found by reading, not seen).
+- B9 (an entity crossing the 16-chunk edge can go a frame with no shadow).
+- B10 (a sub-level drawn by Sable itself reads too bright: cured where the engine draws it, the default; left with
+  Moving Structures off and for one-block sub-levels).
+- S1 (the steps the owner has not yet said they have seen; what of 2026-11-30 is not yet seen is listed there).
 
-**The optimisation pass, which the owner has put at the end (6):** RT1 (shadow maps drawn though rays are traced),
-RT17 (portal bending's cost on every pixel), RT19 (ray tracing structures not compacted, 237 MB), FR1 and FR5 (far
-terrain's culling and a cheaper shader), R-V.2 (what sharing between the two graphics APIs costs at full size).
+**The optimisation pass, which the owner has put at the end (8):** RT1 (shadow maps drawn though rays are traced),
+RT17 (portal bending's cost on every pixel), RT19 (ray tracing structures not compacted, 237 MB), RT21 (the late
+rays, about 0.8 ms a frame over water), E11 (moving structures and the Flywheel backend, about 0.3 ms a frame where
+there is nothing of theirs), FR1 and FR5 (far terrain's culling and a cheaper shader), R-V.2 (what sharing between
+the two graphics APIs costs at full size).
 
-**Later by the owner's decision (4):** O4 (styling the Nether), O6 (styling the End), O7 (the new settings screen),
-and FR4 (far detail on the settings screen), which belongs with O7.
+**Later by the owner's decision (4):** O4 (styling the Nether), O6 (styling the End), O7 (the new settings screen,
+with a target frame rate and options grouped into sets), and FR4 (far detail on the settings screen), which belongs
+with O7.
 
 **Needed before a public release or the server, not before the engine works (15):**
 - Shipping ray tracing and DLSS outside the dev game: B1, R-V.6, R-V.5.
 - Far terrain on a server with other players: FS1 to FS8, FG4, FG5.
 - FT4 (two games opening the same far-terrain folder), E7 (Dailies' section counts).
 
-**Good to have, none of it in the way (21):**
-- Ray tracing refinements: RT3, RT4, RT7, RT8, RT11, RT13, RT14, RT18.
+**Good to have, none of it in the way (22):**
+- Ray tracing refinements: RT3, RT4, RT7, RT8, RT11, RT13, RT14, RT18, RT20.
 - Far terrain refinements: FR2, FR3, FG1, FG2, FG3, FT1, FT2, FT3, FT5, FT6.
-- Research that closes when its subject is built or tried: R-1.2, R-9.1 and R-9.2, R-10.1 to R-10.3.
+- Research that closes when its subject is built or tried: R-1.2, R-9.1 and R-9.2, R-10.3.
 
-(15 + 6 + 4 + 15 + 21 = 61 items in 62 lines: RT16 and its part F1 are two lines.)
+(4 + 8 + 4 + 15 + 22 = 53.)
 
 ## Blockers and faults
 
@@ -48,7 +49,7 @@ and FR4 (far detail on the settings screen), which belongs with O7.
 
 ## Ray tracing
 
-- [ ] **RT1. Shadow maps drawn while tracing.** `drawShadowMaps`, `drawLightShadows` and the far shadow map run every frame before `traceSun` (`TerrainRenderer.java:1328-1340, 1396`): full cost, nothing saved.
+- [ ] **RT1. Shadow maps drawn while tracing.** `drawShadowMaps`, `drawLightShadows` and the far shadow map run every frame before `traceSun` (`TerrainRenderer.java:1328-1340, 1396`): full cost, nothing saved. Since RT2 (2026-11-30) the light shafts and the hand read sun maps made by rays while rays are on, so with rays on the drawn sun maps are read only where the traced answer is missing; what still needs them is to be worked out in the optimisation pass.
 - [x] **RT2. Everything else reads the traced sun.** Done 2026-11-30 (`docs/phases/13-traced-shadows-for-the-rest.md`): water, glass, entities and block entities by rays sent late in the frame; the light shafts and the hand by two sun maps made by rays. With rays off nothing of it runs. Seen in the test game: shadows of the chest, the banner, the bell and a sheep fall on water, and stained glass tints the water and the floor under it; no OpenGL error; no leak on switching rays, the engine or the render scale. Cost, measured back to back against the commit before over a lake at 3840x2160 with DLSS quality, another game sharing the card: about 0.8 ms a frame (RT21). Not yet seen: the hand in shade, shafts past a chest, a mob behind glass.
 - [ ] **RT3. Bent light through glass** (stage 6, second half). Glass tints rays but does not refract them.
 - [ ] **RT4. Stained-glass tint is one hard ray**, unfiltered; the denoiser discards it (`trace/denoise.frag:33`).
@@ -95,7 +96,7 @@ and FR4 (far detail on the settings screen), which belongs with O7.
 
 ## Not yet seen by the owner
 
-- [ ] **S1.** Materials step 1 (02) and lighting steps 4 to 8 (03).
+- [ ] **S1.** Materials step 1 (02) and lighting steps 4 to 8 (03). And of 2026-11-30, all run by the assistant in the test game and not yet by the owner: the moon at the sun's size and the eclipses with it (O8); Motion Blur and Shutter (O1); Auto Exposure (O3); traced shadows of chests, signs and the like, and on water and glass (RT5, RT2); Create's parts and Sable's sub-levels drawn and shadowed by the engine (E5, RT6); names over entities casting no shadow (RT15); a Flight Goggles lamp in view with no OpenGL error (B4). Frame generation the owner has running.
 - [x] **S2.** Section culling above ground and while moving fast (01c step 3). Verified by the owner on 2026-11-30: works, no glitches.
 - [x] **S3.** Lava's flicker and heat shimmer in motion. Seen by the owner on 2026-11-30: "I love it", with one fault, faint strips on the lava's texture. Those were the heat shimmer moving the lava's own rows; the lava itself is now left out of the shimmer (`terrain/resolve.frag`). Seen again by the owner the same day: "spot on". (Lava itself, flowing and in the Nether: seen by the owner, "looks great". That is the lava only: see O4.)
 - [x] **S5.** Phase 09 (the Vulkan device, and structures from the arena), merged to main on 2026-11-30 and run on the RTX 5090 in the test world. Seen working, in stills: tracing starts and is switched off and on without error, device loss or a leak warning at close; the pipeline cache file is written; morning shadows of a stone slab, of leaves and of the player; red and blue shadows through stained glass; a lamp's shadows through iron bars at night; a lamp's light red through red glass; leaves removed and their shadow gone. Verified by the owner on 2026-11-30: fast flight, 32 chunks, reflections, the memory saved and 4K frame time. The moving-structure calls have no caller yet (they wait for the Create and Sable work).
@@ -155,7 +156,8 @@ and FR4 (far detail on the settings screen), which belongs with O7.
 
 - [ ] **R-1.2** vanilla core shaders and post chains extracted.
 - [ ] **R-9.1, R-9.2** Veil shader rewriting order and composite alpha.
-- [ ] **R-10.1, R-10.2, R-10.3** Sable pose rate, Create structure draw suppression, balloon overlay.
+- [x] **R-10.1, R-10.2** Sable pose rate, Create structure draw suppression. Closed by E5 on 2026-11-30 (`docs/phases/13-create-and-sub-levels.md`): sub-levels are placed by `ClientSubLevel.renderPose()` each frame, Sable's own drawing of them is kept off by compiling their sections hollow while the engine draws them, and Create's contraptions are left for Flywheel to draw, through the engine's backend.
+- [ ] **R-10.3** Aeronautics' balloon overlay, and its levitite look, which is lost on sub-levels the engine draws (E5).
 - [ ] **R-V.2** cross-API cost with real passes at full size.
 - [x] **R-V.3** DLSS from Java and its licence. Resolved 2026-11-30 (`docs/architecture/13-upscaling-and-frame-generation.md`, section 1), and DLSS is built and running.
 - [ ] **R-V.5** the `Unsafe` scratch stack on other Java versions and launchers. The fallback to OpenGL exists (`gfx/vk/LargeStackThread.java:63`, `AetherisClient.java:394`); not tested off this machine.
