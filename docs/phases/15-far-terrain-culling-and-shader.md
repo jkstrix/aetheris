@@ -212,3 +212,52 @@ Whole suite after merging `main`: 773 tests, 0 failed, 8 skipped (the measuremen
    (mountains' shadows and their reflection in the lake), water far and near, the fade where far meets near.
 7. **Switching.** Far terrain off and on, F10 off and on, render distance changed: no error, and no "left GPU memory
    allocated" at close.
+
+## Addendum, the same day: the card said none of it saved anything; curtains
+
+On the card (RTX 5090), native 3840×2160 over the lake, three alternations: new "far first" + "far" 0.526, 0.505, 0.501
+ms GPU against the old path (all three switches set) 0.514, 0.505, 0.507; CPU 0.19 against 0.11 to 0.13; in a valley 0.376
+against 0.339; at DLSS quality 0.393 against 0.388. Picture the same (stills agree, no holes turning at 120°/s or after a
+teleport). Old path: horizon 0.486, straight up 0.001, **straight down from 125 blocks 0.456**, 45° down from 300 blocks
+0.967; the horizon at DLSS quality about the same as native. So the time is in none of what was cut (triangles turned
+away, calls, hidden patches), and barely follows the number of pixels. My split above (two fifths geometry, three fifths
+fragments) was wrong for this card.
+
+**What the code says about straight down.** A patch near the game's terrain (nearer than the cover reaches, 240 blocks
+at 12 chunks) was tested against the view with its box reaching to y −4096, because its curtains hang that far: the
+whole cut face of the ground "down to the bottom of the world" (FarMesher.CURTAIN_FOOT, 4,095 blocks down). Looking
+straight down, the view reaches 1,600 blocks below the camera and some 2,000 across at that depth, so every such patch
+not wholly under the game's chunks is drawn, whole: on the made-up world 47 patches, 334,390 triangles, of which 93% are
+off the screen; and about 10,000 curtains, walls 4,100 blocks high along every chunk edge of those patches, each crossing
+the far plane. Counted (`FarCullMeasurements`, now also from 125 and 300 blocks up, and curtains, water and the rest
+apart): curtains are 1.5 to 2% of the quads but **86 to 99.7% of far terrain's fragments**: 29 to 36 million of 33 to
+42 million over the lake, **54.6 million of 54.75 million looking straight down**, where far terrain shows in no pixel at
+all. None of the savings above touched them: they are never turned away, and their box to y −4096 is never hidden. The
+shader throws almost all of them away fragment by fragment: a curtain shows only where its chunk is far terrain's and the
+chunk it faces is the game's.
+
+Why the time barely follows the pixels I cannot say from the code. The counts make curtains the suspect. Things about
+them that cost by the triangle and not by the pixel: each crosses the far plane (clipped), and each spans thousands of
+the rasteriser's tiles. The switches below are to find out on the card.
+
+**Built.**
+- **Curtains only along lines where a chunk is cut** (on by default; `aetheris.farAllCurtains` sends them all as before).
+  The mesher writes curtains face by face and line by line; `FarFaces.table` keeps where each line begins; each frame a
+  line is sent only if somewhere along it (a chunk more at each end) the chunk it stands in is not the game's and the
+  chunk it faces is, the shader's own test of the same bits (`FarTerrainRenderer.cutAlong`). Exact: a line left out
+  could show no fragment. Counted over the lake: curtain quads 6,675 → 695; **far fragments rasterised 33.5 → 12.8
+  million** (view 20°), 33.1 → 13.7, 34.8 → 12.6, 41.5 → 13.3; straight down 54.75 → 14.3 million; the pixels far
+  terrain shows identical in every view.
+- **Switches, one cause each, each changing nothing unless set** (`prop aetheris.<name> true` in the dev remote): see the
+  list under `FarTerrainRenderer.switches`. `farNoCurtains`, `farShortCurtains` (curtains and their boxes end at the
+  world's floor, given from the game; with it as well, straight down 14.3 → 7.2 million fragments, the horizon hardly
+  changes; picture unchanged from above a solid floor, so a switch for now), `farVerticesOnly`, `farEmptyCommands`,
+  `farPlainFragments`, `farSkipNear`, `farNoWater`, `farHalf`, `farOneCommand`, `farAllCurtains`, and the three of before.
+- **A report line of its own**: `far drawn: P patches, C commands in K calls, T triangles sent, X turned away not sent,
+  Y of curtains not cut not sent, H patches hidden by the occlusion test (L triangles left out)[; switches set: ...]`.
+
+Tests: `FarFacesTest` checks every curtain lies on the line the table gives it; `FarDrawingTest` (+2) checks that every
+curtain left out would have shown nothing by the shader's test (at random places, a fiftieth past each end) and that
+those along the cut are sent, and that each switch does its one thing and nothing reaches the shaders unless set;
+`FarShadersTest` checks `FarPatch` (now 64 bytes, a fourth member for the switches and the curtains' foot) and the
+switches' numbers in the shaders. Whole suite: 775 tests, 0 failed, 8 skipped (the measurements).
