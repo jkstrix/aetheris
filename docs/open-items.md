@@ -7,7 +7,7 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 ## Blockers and faults
 
 - [ ] **B1. shaderc is not in the built jar.** `build.gradle` jar-in-jars `lwjgl-vulkan` only; `lwjgl-shaderc` and its Windows natives are dev classpath only. Outside a dev run `TracedSun` cannot compile its shader, catches the `LinkageError` and falls back to shadow maps (`integration/AetherisClient.java:394`). Blocks shipping ray tracing (R-V.6).
-- [ ] **B2. Dead entity-shadow-map code.** `EntityShadows` and `GlStateManagerMixin` are deleted (uncommitted), but left behind: the entity map, its target and `setEntityShadows`/`beginEntityShadows`/`clearEntityShadows`/`entityShadowsDrawn`/`noEntityShadows` in `terrain/TerrainRenderer.java:370-410, 1017-1085, 1361`; `uEntityShadows` in `lib/lighting.glsl`, `terrain/forward.frag`, `terrain/resolve.frag`, `foreign/light.frag`; the test at `src/test/.../terrain/RendererFrameTest.java:385-415`; stale comments at `gfx/vk/TracedSun.java:84` and `terrain/SunTracer.java:11`. `RenderTargetMixin` stays (it rebuilds the G-buffer on resize).
+- [ ] **B2. Dead entity-shadow-map code.** `EntityShadows` and `GlStateManagerMixin` are deleted (uncommitted), but left behind: the entity map, its target and `setEntityShadows`/`beginEntityShadows`/`clearEntityShadows`/`entityShadowsDrawn`/`noEntityShadows` in `terrain/TerrainRenderer.java:370-410, 1017-1085, 1361`; `uEntityShadows` in `lib/lighting.glsl`, `terrain/forward.frag`, `terrain/resolve.frag`, `foreign/light.frag`; the test at `src/test/.../terrain/RendererFrameTest.java:385-415`; a stale comment at `terrain/SunTracer.java:11` (the one in `gfx/vk/TracedSun.java` went in phase 09). `RenderTargetMixin` stays (it rebuilds the G-buffer on resize).
 - [ ] **B3. Rays-off entity shadows not seen in game.** The game's round shadow is now used there to cure the Veil fault; checked in code only.
 - [ ] **B4. "Depth formats do not match" GL error**, many times a frame. The mod makes no depth blit. Likely Veil's `LightRenderer` blitting the main depth into `veil:light` (see analysis/04), or vanilla `copyDepthFrom`.
 
@@ -18,11 +18,11 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 - [ ] **RT3. Bent light through glass** (stage 6, second half). Glass tints rays but does not refract them.
 - [ ] **RT4. Stained-glass tint is one hard ray**, unfiltered; the denoiser discards it (`trace/denoise.frag:33`).
 - [ ] **RT5. Block entities in the ray scene** (chests etc.). `EntityCapture` walks entities only.
-- [ ] **RT6. Create, Sable and Flywheel moving structures in the ray scene.** A contraption entity passes through `EntityCapture`, but Flywheel's blocks are probably not captured (unchecked).
+- [ ] **RT6. Create, Sable and Flywheel moving structures in the ray scene.** A contraption entity passes through `EntityCapture`, but Flywheel's blocks are probably not captured (unchecked). The tracer can now hold and move such structures (`SunTracer.structureStored/structurePlaced/structureReleased`, phase 09); nothing captures their meshes yet (E5).
 - [ ] **RT7. Entities in reflections.** The reflection ray uses mask `0x01`, terrain only (`TracedSun.java:1211`).
 - [ ] **RT8. Far terrain casts no traced shadow**; it keeps its own map.
-- [ ] **RT9. 16,384-section limit** is a constant (`TracedSun.java:100`); beyond it sections cast nothing.
-- [ ] **RT10. Second copy of the vertices.** The tracer repacks each section into its own memory (`TracedSun.java:567-607`) instead of using the geometry arena; 237 MB, not compacted.
+- [ ] **RT9. 16,384-instance limit** is a constant (`MOST_INSTANCES` in `gfx/vk/TracedSun.java`), shared since phase 09 by sections, moving structures and the entities; beyond it they cast nothing.
+- [ ] **RT10. Second copy of the vertices.** Done in code, not yet run on the GPU (phase 09, `docs/phases/09-structures-from-the-arena.md`): while tracing, the arena's solid buffers are Vulkan memory OpenGL imports, and the tracer builds from and reads the meshes where they lie. Only stained glass is still copied (it lives in the blended meshes, which are re-sorted). To tick once seen in game. The structures' own 237 MB is RT19.
 - [ ] **RT11. Haze in lamp light.** `sky/volumetric.frag` is sun and moon only.
 - [x] **RT12. Lensing and heat haze at portals.** Done in `terrain/resolve.frag:107-137`: wavering beside a Nether portal's frame, a pull towards the End portal. Terrain only (not sky, entities or the hand), and eight more G-buffer reads a pixel with the look on: see RT17. Seen in stills only.
 - [ ] **RT13. Glowing eyes by day**: switched off where the place is bright (`foreign/light.frag:193`).
@@ -30,6 +30,7 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 - [ ] **RT15. No unit tests** for `TracedSun`, `SunTracer`, `EntityCapture` or the trace shaders.
 - [ ] **RT17. Portal bending costs eight G-buffer reads a terrain pixel** whenever the look is on, portal in view or not (`terrain/resolve.frag:116-127`). For the optimisation pass.
 - [ ] **RT18. Lamp light through stained glass is one tint for all lamps at a pixel**, three bits a colour, the mean over the lamps that reach it (`gfx/vk/TracedSun.java`, `terrain/resolve.frag:225`). A red and a blue window lit by different lamps average.
+- [ ] **RT19. Bottom-level structures are not compacted**: 237 MB in the owner's world (`docs/phases/07-traced-sun-shadows-step1.md`). Compaction (a size query after the build, a copy into a structure of that size) usually halves it.
 - [ ] **RT16. Upscaling** (stage 7, Vulkan V4). Only a greyed-out button (`integration/AetherisVideoScreen.java:121`). Needs R-V.3 and R-11.2.
 
 ## Owner's decisions
@@ -52,6 +53,7 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 - [ ] **S1.** Materials step 1 (02) and lighting steps 4 to 8 (03).
 - [ ] **S2.** Section culling above ground and while moving fast (01c step 3).
 - [ ] **S3.** Lava's flicker and heat shimmer in motion. (Lava itself, flowing and in the Nether: seen by the owner, "looks great". That is the lava only: see O4.)
+- [ ] **S5.** Phase 09 (structures from the arena) has not run on a GPU at all: everything under "To be looked at in game" in `docs/phases/09-structures-from-the-arena.md`.
 - [ ] **S4.** From the night of 30 November, stills only on my side: Nether portal bending and inward smoke in motion, daylight dimming beside a Nether portal, joined glass no longer casting frame lines, lamp light through stained glass, a section that is glass only.
 
 ## Far terrain: rendering
@@ -93,7 +95,7 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 ## Engine and phase plan
 
 - [ ] **E1. Vulkan device behind `GfxDevice`** (V1). `VulkanDevice` implements only `AutoCloseable`; `runCompute` builds a pipeline per call; no pipeline cache.
-- [ ] **E2. Acceleration structures from the geometry arena, with moving structures** (V2). Per-section structures and block-change tracking work, from the tracer's own copy (see RT10).
+- [ ] **E2. Acceleration structures from the geometry arena, with moving structures** (V2). Done in code, not yet run on the GPU (phase 09): per-section structures built from the shared arena as sections are meshed and re-meshed on block changes; moving structures built once and placed each frame through `SunTracer`, with the bookkeeping in `terrain/StructureBook` (unit-tested). Not measured against the frame budget. To tick once seen in game (S5).
 - [ ] **E3. Region-level culling.** `cull/sections.comp` tests every section.
 - [ ] **E4. Veil lights in the engine's lighting** (phase 9). Veil is only worked around.
 - [ ] **E5. Engine Flywheel backend and meshing of contraptions and sub-levels** (phase 10).
