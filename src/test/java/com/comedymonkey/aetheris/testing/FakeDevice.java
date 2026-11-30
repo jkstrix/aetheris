@@ -313,12 +313,20 @@ public final class FakeDevice implements GfxDevice {
 		};
 	}
 
-	/** One recorded draw: which vertex buffer, the commands as they were in the command buffer, and whether it blended. */
-	public record Draw(String vertices, int[][] commands, boolean blend) {}
+	/**
+	 * One recorded draw: which vertex buffer, the commands as they were in the command buffer, whether it blended, and the
+	 * program and storage buffers it drew with.
+	 */
+	public record Draw(String vertices, int[][] commands, boolean blend, String program, List<BufferBinding> storage) {}
 
 	public final List<Draw> draws = new ArrayList<>();
 
 	public int fullscreenDraws, clears, computeDispatches, scopes, textureWrites;
+
+	/** One recorded compute dispatch (of the kind with textures and images): the program, what was bound, and how many groups. */
+	public record Dispatch(String program, List<BufferBinding> buffers, List<com.comedymonkey.aetheris.gfx.api.TextureBinding> textures, int groupsX) {}
+
+	public final List<Dispatch> dispatches = new ArrayList<>();
 	/** Of the full-screen draws, those that write a target's depth. */
 	public int depthDraws;
 
@@ -339,6 +347,7 @@ public final class FakeDevice implements GfxDevice {
 		List<com.comedymonkey.aetheris.gfx.api.ImageBinding> images, GpuBuffer uniforms, int groupsX, int groupsY, int groupsZ) {
 		use(program, buffers, textures, images, uniforms);
 		computeDispatches++;
+		dispatches.add(new Dispatch(program.label(), List.copyOf(buffers), List.copyOf(textures), groupsX));
 	}
 
 	/** One recorded draw whose count is left to the GPU: which vertex buffer and the most commands it may draw. */
@@ -408,7 +417,7 @@ public final class FakeDevice implements GfxDevice {
 		for (int i = 0; i < commandCount; i++)
 			for (int j = 0; j < 5; j++)
 				read[i][j] = memory.getInt((int) commandOffset + i * 20 + j * 4);
-		draws.add(new Draw(vertices.label(), read, state.blend()));
+		draws.add(new Draw(vertices.label(), read, state.blend(), program.label(), List.copyOf(storage)));
 	}
 
 	@Override

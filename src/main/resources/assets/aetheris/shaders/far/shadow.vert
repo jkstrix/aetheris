@@ -6,6 +6,7 @@
 
 void main() {
 	vec2 corner, within;
-	vec3 position = farVertex(farQuads[gl_VertexID >> 2], farPatches[gl_BaseInstance], 0.0, corner, within);
+	FarPatch drawn = farPatches[gl_BaseInstance];
+	vec3 position = farVertex(farQuad(drawn, gl_VertexID >> 2), drawn, 0.0, corner, within);
 	gl_Position = uShadowFarBuilding * vec4(position, 1.0);
 }

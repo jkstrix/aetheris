@@ -443,7 +443,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private long atlasHandle = -1, lightmapHandle = -1;
 
 	private static final int CLEAR = 0, CULL_FIRST = 1, DRAW_FIRST = 2, PYRAMID = 3, CULL_SECOND = 4, DRAW_SECOND = 5, RESOLVE = 6, BLENDED = 7,
-		SHADOW = 8, FOREIGN = 9, SKY = 10, CLOUDS = 11, SHAFTS = 12, FAR = 13, FAR_SHADOW = 14, FAR_UPLOAD = 15, HISTORY = 16, MOTION = 17, LAMP_SHADOWS = 18;
+		SHADOW = 8, FOREIGN = 9, SKY = 10, CLOUDS = 11, SHAFTS = 12, FAR = 13, FAR_SHADOW = 14, FAR_UPLOAD = 15, HISTORY = 16, MOTION = 17, LAMP_SHADOWS = 18,
+		FAR_FIRST = 19;
 
 	/**
 	 * One shadow map: the terrain's depth as the sun sees it, over a square of ground around the camera. There are two,
@@ -691,7 +692,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.shadowSampler = device.createSampler(new SamplerDesc("shadow map", true, SamplerDesc.Mips.NONE, true));
 		this.uniforms = device.createBuffer(new BufferDesc("terrain/frame uniforms", UNIFORM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload", "history", "motion",
-			"lamp shadows");
+			"lamp shadows", "far first");
 		this.far = new FarTerrainRenderer(device, shaders);
 		reserve(4096);
 		reserveIndices(16384);
@@ -1668,6 +1669,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			drawCulled(0, gbuffer, gbufferProgram, atlasTexture);
 			timings.end(DRAW_FIRST);
 			device.popDebugGroup();
+			drawFarFirst(view);
 
 			// the depth pyramid, from what that drew
 			device.pushDebugGroup("depth pyramid");
@@ -1694,14 +1696,14 @@ public final class TerrainRenderer implements AutoCloseable {
 			timings.end(DRAW_SECOND);
 			device.popDebugGroup();
 			requestCounts();
-			drawFar(view);
+			drawFar(view, true);
 			if (shadowActive && !mapsAfterRays)
 				drawShadowMaps(view, cullBuffers, pyramidTexture, atlasTexture, groups, false);
 			timings.begin(SHADOW);
 			drawLightShadows(view, cullBuffers, pyramidTexture, atlasTexture, groups);
 			timings.end(SHADOW);
 		} else {
-			drawFar(view);
+			drawFar(view, false);
 		}
 		drawStructuresAndGuest(view);
 		findBending(view);
@@ -1837,18 +1839,39 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/**
-	 * Draws far terrain into the G-buffer, after the game's own terrain so that what that hides costs nothing, and brings
-	 * the far shadow map a step nearer to up to date.
+	 * Far terrain's first pass (FarTerrainRenderer.drawFirst): the patches seen last frame, drawn just before the depth
+	 * pyramid is built, so that the pyramid holds them as well as the game's terrain and the second pass (drawFar) can
+	 * leave out the patches hidden behind either.
 	 */
-	private void drawFar(View view) {
+	private void drawFarFirst(View view) {
+		timings.begin(FAR_FIRST);
+		if (far.drawing()) {
+			reserveIndices(far.mostQuads());
+			device.pushDebugGroup("far terrain, first pass");
+			// (far terrain takes the matrix only to choose by; its shaders draw and test with the frame's own, jitter and all)
+			trianglesThisFrame += far.drawFirst(gbuffer, steady(view), indices, uniforms);
+			device.popDebugGroup();
+		}
+		timings.end(FAR_FIRST);
+	}
+
+	/**
+	 * Draws far terrain into the G-buffer, after the game's own terrain so that what that hides costs nothing, and brings
+	 * the far shadow map a step nearer to up to date. With the depth pyramid built this frame ({@code culled}), this is far
+	 * terrain's second pass: what the first pass did not draw, tested against the pyramid.
+	 */
+	private void drawFar(View view, boolean culled) {
 		timings.begin(FAR);
 		if (far.drawing()) {
 			reserveIndices(far.mostQuads());
 			// (the frame's numbers are as the solid pass sent them; all that has changed since is the culling pass's
 			// number, which far terrain's shaders do not read)
 			device.pushDebugGroup("far terrain");
-			// (far terrain takes the matrix only to cull by; its shaders draw with the frame's own, jitter and all)
-			trianglesThisFrame += far.draw(gbuffer, steady(view), indices, uniforms);
+			// (far terrain takes the matrix only to choose by; its shaders draw with the frame's own, jitter and all)
+			if (culled)
+				far.drawSecond(gbuffer, steady(view), indices, uniforms, pyramidList.get(0));
+			else
+				trianglesThisFrame += far.draw(gbuffer, steady(view), indices, uniforms);
 			callsThisFrame += far.drawCalls();
 			device.popDebugGroup();
 		}

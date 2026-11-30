@@ -4,8 +4,20 @@
 // Nothing is stored per vertex. A patch of far terrain is tens of thousands of quads, and at four full vertices each
 // the meshes were four times the size to build, to send and to keep.
 
+// A draw call is given up to four of the buffers far terrain keeps its quads in (far/render/FarTerrainRenderer.GROUP),
+// so that the patches can be drawn nearest first in a call or two whichever buffer each patch's quads are in; each patch
+// says which of the four holds its own (FarPatch.cells.w).
 layout(std430, binding = 3) readonly buffer FarQuads {
 	uvec4 farQuads[];
+};
+layout(std430, binding = 6) readonly buffer FarQuads1 {
+	uvec4 farQuads1[];
+};
+layout(std430, binding = 7) readonly buffer FarQuads2 {
+	uvec4 farQuads2[];
+};
+layout(std430, binding = 8) readonly buffer FarQuads3 {
+	uvec4 farQuads3[];
 };
 
 // One of these for each patch drawn; a draw's base instance says which.
@@ -18,12 +30,25 @@ struct FarPatch {
 	// patch has faded in since it arrived, 0 to 1
 	vec4 fade;
 	// xy: which eighths of the patch, 8 by 8, a finer patch has ground for (bit z * 8 + x, x in the low word first),
-	// z: how far each of the four finer patches has faded in, eight bits each
+	// z: how far each of the four finer patches has faded in, eight bits each, w: which of the draw's buffers of quads
+	// holds the patch's quads, 0 to 3
 	uvec4 cells;
 };
 layout(std430, binding = 4) readonly buffer FarPatches {
 	FarPatch farPatches[];
 };
+
+// The quad of this number in the patch's buffer.
+uvec4 farQuad(FarPatch drawn, int index) {
+	uint holder = drawn.cells.w;
+	if (holder == 0u)
+		return farQuads[index];
+	if (holder == 1u)
+		return farQuads1[index];
+	if (holder == 2u)
+		return farQuads2[index];
+	return farQuads3[index];
+}
 
 const uint FAR_UP = 0u, FAR_DOWN = 1u, FAR_EAST = 2u, FAR_WEST = 3u, FAR_SOUTH = 4u, FAR_NORTH = 5u;
 const vec3 FAR_NORMALS[6] = vec3[6](vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0),

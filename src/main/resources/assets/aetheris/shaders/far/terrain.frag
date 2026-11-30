@@ -1,5 +1,16 @@
 #version 460 core
 // See far/terrain.vert. Writes the layers terrain/gbuffer.frag writes, for terrain/resolve.frag to light.
+//
+// Built twice. As it stands, for patches some of whose fragments are left out (in the game's chunks, along curtains, in
+// the bands where one level of detail dissolves into the next, at far terrain's end). With FAR_WHOLE, for the patches
+// none of whose fragments can be (far/render/FarTerrainRenderer.mayDiscard): nothing is left out, and the depth test is
+// made before the shader runs, so that what nearer ground hides is never shaded. A shader that may leave fragments out
+// cannot have its depth written until it has run, and the graphics driver may then test depth only afterwards too. Every
+// fragment either one keeps is written exactly as the other would write it.
+
+#ifdef FAR_WHOLE
+layout(early_fragment_tests) in;
+#endif
 
 #include "lib/terrain_frame.glsl"
 
@@ -56,14 +67,16 @@ void main() {
 	// the face's own edges
 	vec3 inside = vPosition + uCameraFraction.xyz - vNormal * 0.03;
 
-	// Where the game's own terrain is drawn, far terrain is not. Chunk by chunk, not by distance: a chunk the game has
-	// not yet built is still far terrain's to show, so nothing is missing while chunks load, and the two never lie over
-	// one another to fight.
+	// (a patch drawn with FAR_WHOLE has no curtains drawn)
 	bool curtain = (vKind.x & 0x400u) != 0u;
 	// Water's cut face is drawn as more of its surface, facing up. The game's water goes on from where far water
 	// stops, and rises and falls a little with its swell, so slivers of the cut show along the join: shaded as a
 	// side they were a dark line across a lake, and left out they were specks of the lake's bed.
 	bool waterCut = curtain && (vKind.x & WATER) != 0u;
+#ifndef FAR_WHOLE
+	// Where the game's own terrain is drawn, far terrain is not. Chunk by chunk, not by distance: a chunk the game has
+	// not yet built is still far terrain's to show, so nothing is missing while chunks load, and the two never lie over
+	// one another to fight.
 	if (away < uFar.x) {
 		if (covered(inside.xz))
 			discard;
@@ -99,6 +112,7 @@ void main() {
 	// and at the very end of far terrain it thins out into the sky behind it, so there is no edge against the sky
 	if (away > uFar.z && pixelNumber > 1.0 - smoothstep(uFar.z, uFar.y, away))
 		discard;
+#endif
 
 	uint flags = vKind.x;
 	bool water = (flags & WATER) != 0u, foliage = (flags & FOLIAGE) != 0u, snow = (flags & SNOW) != 0u;

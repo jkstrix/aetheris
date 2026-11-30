@@ -24,8 +24,8 @@ flat out vec4 vFade;
 flat out uvec4 vCells;
 
 void main() {
-	uvec4 quad = farQuads[gl_VertexID >> 2];
 	FarPatch drawn = farPatches[gl_BaseInstance];
+	uvec4 quad = farQuad(drawn, gl_VertexID >> 2);
 	// (a fifth of a pixel: uPyramid.y is half the frame's height, and the view is about 1.4 times as high as it is far)
 	vPosition = farVertex(quad, drawn, 0.14 / uPyramid.y, vCorner, vWithin);
 	uint face = quad.x >> 25 & 7u;
