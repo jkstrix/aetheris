@@ -162,9 +162,9 @@ public interface SunTracer extends AutoCloseable {
 	/**
 	 * Sends the late rays: rays towards the sun or moon from each start stored in {@link #lateImage}, through what this
 	 * frame's {@link #trace} put together, for what was drawn after it was asked (the entities, the water and glass). A
-	 * start on something the game drew is not stopped by the entities, its own shape among them; one on water or glass
-	 * is stopped by everything the frame's rays are. To be called after a {@link #trace} that returned a picture, in the
-	 * same frame.
+	 * start on something the game drew (an entity, a block entity) is stopped by the terrain and the moving structures
+	 * alone, not by its own shape or its like; one on water or glass is stopped by everything the frame's rays are. To be
+	 * called after a {@link #trace} that returned a picture, in the same frame.
 	 *
 	 * @return the late image with each pixel's answer in place of its start: in x the sun's, as the alpha of
 	 *         {@link #trace}'s picture has it (how much arrives, halved, plus the colour stained glass gave it as a whole

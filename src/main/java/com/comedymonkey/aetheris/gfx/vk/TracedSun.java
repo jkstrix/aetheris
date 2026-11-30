@@ -1416,10 +1416,12 @@ public final class TracedSun implements SunTracer {
 		// bounced light added; the late rays; the sun's maps.
 		const int MODE_LATE = 4, MODE_MAPS = 8;
 		// Which things a ray may meet, by the bits of the mask they are in (TracedSun's MASK_ numbers): terrain and moving
-		// structures 1, entities 2, block entities 4. A ray from an entity's own surface does not meet the entities: a
-		// creature read against its own shape would shade itself in patches, and its sides turned from the sun are given
-		// some sun by the pass that lights it.
-		const uint MASK_ALL = 0x07u, MASK_NOT_ENTITIES = 0x05u;
+		// structures 1, entities 2, block entities 4. A ray from the surface of something the game drew over the terrain
+		// (an entity or a block entity: the two are not told apart on the screen) meets the terrain alone: a thing read
+		// against its own shape, its start lifted off a surface whose way is guessed from depth, would shade itself in
+		// patches, and its sides turned from the sun are given some sun by the pass that lights it. The sun's maps leave
+		// out the entities for the same reason, being read for the hand and for entities a late ray did not reach.
+		const uint MASK_ALL = 0x07u, MASK_NOT_ENTITIES = 0x05u, MASK_TERRAIN = 0x01u;
 
 		// A quad's marks, worked out from its first vertex (marksOf): the vertex's flags in the low byte; then
 		//   MARK_OWN_LIGHT  it belongs to a thing that gives light, where that light is more than the sky's
@@ -1671,7 +1673,7 @@ public final class TracedSun implements SunTracer {
 			if (kind == 0u || kind > 2u)
 				return;
 			vec3 tint;
-			float arrives = sunArrives(start.xyz, hash(start.xyz * 37.0 + frame.towardsSun.w), kind == 1u ? MASK_NOT_ENTITIES : MASK_ALL, tint);
+			float arrives = sunArrives(start.xyz, hash(start.xyz * 37.0 + frame.towardsSun.w), kind == 1u ? MASK_TERRAIN : MASK_ALL, tint);
 			uvec3 taken = uvec3(clamp((1.0 - tint) * 15.0 + 0.5, 0.0, 15.0));
 			imageStore(late, pixel, vec4(arrives * 0.5 + float(taken.r | taken.g << 4 | taken.b << 8), float(kind), 0.0, 0.0));
 		}
