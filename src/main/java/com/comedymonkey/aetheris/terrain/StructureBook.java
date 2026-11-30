@@ -181,6 +181,11 @@ public final class StructureBook<P, B> {
 		return built.get(key);
 	}
 
+	/** Where a moving structure was last placed, or null if it has not been (or is placed by its key alone). */
+	public Placement placementFor(long key) {
+		return placements.get(key);
+	}
+
 	private void retire(B old) {
 		if (old != null)
 			retired.add(new Retired<>(old, frame));
