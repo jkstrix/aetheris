@@ -83,6 +83,14 @@ public final class FrameLedger implements AutoCloseable {
 		private final List<String> names = new ArrayList<>();
 		private final List<Kind> kinds = new ArrayList<>();
 		private final List<String> groups = new ArrayList<>();
+		/** For a part that is OpenGL's wait for Vulkan, the part its queue's being held goes to; -1 for any other. */
+		private final int[] held = new int[MOST];
+		/** Whether a part is OpenGL's flush of its queued work. */
+		private final boolean[] flushes = new boolean[MOST];
+
+		{
+			java.util.Arrays.fill(held, -1);
+		}
 
 		/** A part, or the one already defined by that name. */
 		public int define(String name, Kind kind) {
@@ -122,6 +130,31 @@ public final class FrameLedger implements AutoCloseable {
 
 		public synchronized String group(int part) {
 			return groups.get(part);
+		}
+
+		/**
+		 * Says that {@code waitPart} is where OpenGL is told to wait for Vulkan, and that the GPU time OpenGL's queue is
+		 * held for that wait goes to {@code heldPart}, which must be of the same group. See {@link FrameLedger} for where
+		 * that time is found.
+		 */
+		public synchronized void semaphoreWait(int waitPart, int heldPart) {
+			if (kinds.get(heldPart) != Kind.HAND_OVER || !groups.get(heldPart).equals(groups.get(waitPart)))
+				throw new IllegalArgumentException("the time held for \"" + names.get(waitPart) + "\" goes to a hand-over of its own group");
+			held[waitPart] = heldPart;
+		}
+
+		/** Says that {@code part} is OpenGL's flush of its queued work, which ends one of the driver's batches of it. */
+		public synchronized void flush(int part) {
+			flushes[part] = true;
+		}
+
+		/** The part the held time of OpenGL's wait {@code part} goes to, or -1 for a part that is not such a wait. */
+		public synchronized int heldFor(int part) {
+			return held[part];
+		}
+
+		public synchronized boolean isFlush(int part) {
+			return flushes[part];
 		}
 	}
 
@@ -360,19 +393,55 @@ public final class FrameLedger implements AutoCloseable {
 			if (!timestamps.ready(base + k))
 				return false;
 		java.util.Arrays.fill(gpuScratch, 0);
+		heldFlush = -1;
+		heldTime = 0;
 		long first = timestamps.read(base), previous = first;
 		for (int k = 1; k < record.stamps; k++) {
 			long now = timestamps.read(base + k);
 			if (now < previous)
 				return false;
-			gpuScratch[record.owner[k]] += now - previous;
+			attribute(record.owner[k], now - previous);
 			previous = now;
 		}
 		long end = timestamps.read(nextBase);
 		if (end < previous)
 			return false;
-		gpuScratch[record.closingOwner] += end - previous;
+		attribute(record.closingOwner, end - previous);
+		// (a flush with no wait of OpenGL's for Vulkan after it in the frame keeps its time)
+		if (heldFlush >= 0)
+			gpuScratch[heldFlush] += heldTime;
 		return true;
+	}
+
+	/** The flush whose stretch's GPU time has not yet been claimed by a wait after it, -1 for none; and that time. */
+	private int heldFlush;
+	private long heldTime;
+
+	/**
+	 * Gives the GPU's time for one stretch to the part that owns it, but for OpenGL's waiting for Vulkan. The driver
+	 * holds OpenGL's queue for a wait not where the wait was asked for but from the start of the batch of OpenGL's work
+	 * the wait is in, which is where OpenGL's last flush before it ended the batch before: on the card, the GPU's time
+	 * for a frame's rays fell in the stretch round the flush that sent them, and next to none in the stretch round the
+	 * wait itself (open item RT26). So the GPU time of a flush's stretch is held back, and given to the first wait for
+	 * Vulkan that follows it before another flush, as that wait's held time; a flush that no wait follows in the frame
+	 * keeps it. The stretch round a flush has nothing of OpenGL's own work in it (a flush asks the GPU for nothing), so
+	 * nothing of anything else's is moved.
+	 */
+	private void attribute(int owner, long nanos) {
+		if (parts.isFlush(owner)) {
+			if (heldFlush >= 0)
+				gpuScratch[heldFlush] += heldTime;
+			heldFlush = owner;
+			heldTime = nanos;
+			return;
+		}
+		int held = parts.heldFor(owner);
+		if (held >= 0 && heldFlush >= 0) {
+			gpuScratch[held] += heldTime;
+			heldFlush = -1;
+			heldTime = 0;
+		}
+		gpuScratch[owner] += nanos;
 	}
 
 	/** Puts a frame into the figures, in place of the oldest when the window is full. */
@@ -534,6 +603,7 @@ public final class FrameLedger implements AutoCloseable {
 	 * Vulkan work, and what OpenGL's waiting came to beyond it.
 	 */
 	private void handOvers(List<String> lines, int count, boolean gpu) {
+		// for each group, OpenGL's GPU time waiting for Vulkan: its waits' own stretches and the time held for them
 		Map<String, double[]> groups = new LinkedHashMap<>();
 		List<String> items = new ArrayList<>();
 		double cpuTotal = 0, gpuTotal = 0;
@@ -543,7 +613,9 @@ public final class FrameLedger implements AutoCloseable {
 			items.add(parts.name(p) + " " + pair(cpuMillis(p), gpuMillis(p), gpu));
 			cpuTotal += cpuMillis(p);
 			gpuTotal += gpuMillis(p);
-			groups.computeIfAbsent(parts.group(p), group -> new double[2])[0] += gpuMillis(p);
+			double[] group = groups.computeIfAbsent(parts.group(p), name -> new double[1]);
+			if (parts.heldFor(p) >= 0 || isHeldPart(p, count))
+				group[0] += gpuMillis(p);
 		}
 		wrap(lines, String.format(Locale.ROOT, "  hand-overs between OpenGL and Vulkan, ms CPU / GPU: total %s:", pair(cpuTotal, gpuTotal, gpu)), items);
 		if (!gpu)
@@ -559,10 +631,34 @@ public final class FrameLedger implements AutoCloseable {
 					vulkan += vulkanMillis(p);
 					any |= sumVulkan[p] != 0;
 				}
-			beyond.add(any ? String.format(Locale.ROOT, "%s %.3f, of which Vulkan's own work %.3f, the rest %.3f", group.getKey(), group.getValue()[0], vulkan,
-				group.getValue()[0] - vulkan) : String.format(Locale.ROOT, "%s %.3f (Vulkan's own work not read back)", group.getKey(), group.getValue()[0]));
+			beyond.add(sharingCost(group.getKey(), group.getValue()[0], any ? vulkan : Double.NaN));
 		}
-		wrap(lines, "  OpenGL's GPU time over each hand-over, ms:", beyond);
+		wrap(lines, "  OpenGL held for Vulkan, ms GPU (found after the flush before each wait; the rest is an estimate, on two clocks):", beyond);
+	}
+
+	/** Whether {@code part} is where some wait's held time goes. */
+	private boolean isHeldPart(int part, int count) {
+		for (int p = 0; p < count; p++)
+			if (parts.heldFor(p) == part)
+				return true;
+		return false;
+	}
+
+	/**
+	 * One group's line: OpenGL's GPU time held for Vulkan, Vulkan's own GPU time for the same work, and the rest, what
+	 * sharing costs the GPU beyond Vulkan's own work. The two are read on two clocks (OpenGL's timestamps and Vulkan's), so
+	 * the rest is an estimate; never negative: where OpenGL was held for less than Vulkan's own work took, the two clocks
+	 * or the place the held time is looked for do not agree, and that is said in place of a figure.
+	 *
+	 * @param vulkan Vulkan's own GPU time, or NaN where none was read back
+	 */
+	static String sharingCost(String group, double held, double vulkan) {
+		if (Double.isNaN(vulkan))
+			return String.format(Locale.ROOT, "%s %.3f (Vulkan's own work not read back)", group, held);
+		if (held >= vulkan)
+			return String.format(Locale.ROOT, "%s %.3f, Vulkan's own work %.3f, the rest about %.3f", group, held, vulkan, held - vulkan);
+		return String.format(Locale.ROOT, "%s %.3f, Vulkan's own work %.3f, the rest not known (OpenGL was seen held for less than Vulkan worked: "
+			+ "the clocks disagree here, or the driver held OpenGL elsewhere), taken as 0", group, held, vulkan);
 	}
 
 	/** Vulkan's own GPU work, each submission with its total and its parts. */
