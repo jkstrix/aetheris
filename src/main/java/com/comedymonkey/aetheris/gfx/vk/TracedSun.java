@@ -80,6 +80,9 @@ import com.comedymonkey.aetheris.terrain.SunTracer;
  * the GPU comes back from there as bare corners too (setParts, terrain.ShapeCapture) and is a third such set, in a bit of
  * its own; Create's contraptions and Sable's sub-levels are moving structures, in the terrain's bit.
  * <p>
+ * A section's bottom-level structure is compacted three frames after it is built, without anything waiting for it
+ * (compact); blocks of the structures' memory that empty out go back to the card.
+ * <p>
  * Missing still: far terrain keeps its own shadow map. Windows only.
  */
 public final class TracedSun implements SunTracer {
