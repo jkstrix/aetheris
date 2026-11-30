@@ -98,7 +98,9 @@ public final class TracedSun implements SunTracer {
 	 */
 	private static final long COPY_SLAB_BYTES = 32L << 20;
 	// (65,536 instances: a 32-chunk view holds some 28,000 sections with geometry, which at the 16,384 this first was left
-	// the farther ones casting no traced shadow; the instance and table memory for it is about 16 MB over the three frames)
+	// the farther ones casting no traced shadow; the instance and table memory for it is about 16 MB over the three frames.
+	// At the limit the shapes and the moving structures keep their places and the farthest sections are left out:
+	// sectionsLeftOut)
 	private static final int MOST_INSTANCES = 65536, MOST_BUILDS_A_FRAME = 96, FRAMES = 3, MOST_LIGHTS = 63;
 	private static final int USE_BUILD_INPUT = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 	/**
@@ -296,8 +298,15 @@ public final class TracedSun implements SunTracer {
 	private float mapsDepthRange;
 
 	private int frame;
-	/** How many instances this frame's top-level structure has so far, while it is being put together. */
-	private int placedCount;
+	/** How many instances this frame's top-level structure has so far, while it is being put together; and how many sections and moving structures it has room for. */
+	private int placedCount, placeRoom;
+	/**
+	 * The sections left out this frame because there were more than there was room for (sectionsLeftOut), and what that
+	 * was worked out for: the count of changes to the sections (sectionsVersion), the room and the camera's section.
+	 */
+	private it.unimi.dsi.fastutil.longs.LongOpenHashSet leftOut;
+	private int sectionsVersion, leftOutVersion, leftOutRoom, leftOutX, leftOutY, leftOutZ;
+	private boolean sectionsLeftOutLogged;
 	/** Time spent on the CPU in each part of a frame's work, in nanoseconds, since stats() was last asked. */
 	private final long[] spent = new long[5];
 	private int spentFrames;
@@ -553,6 +562,11 @@ public final class TracedSun implements SunTracer {
 				null, null);
 		}
 
+		/** Whether they have a structure to be placed this frame (asked once they have been built for it: see trace). */
+		boolean placeable() {
+			return quadsBuilt > 0;
+		}
+
 		/**
 		 * Puts them in this frame's top-level structure as instance {@code count}, with an empty entry in the table beside
 		 * them (no ray reads it: their geometry is opaque and never asked about).
@@ -755,6 +769,7 @@ public final class TracedSun implements SunTracer {
 		long blendedFrom = blended == null ? 0 : MemoryUtil.memAddress0(blended);
 		int blendedQuads = blended == null ? 0 : blendedCount / 4, tinted = tintedQuads(blendedFrom, blendedQuads);
 		int quads = solid + holed + tinted;
+		sectionsVersion++;
 		if (quads == 0 || quads > indexedQuads) {
 			sections.release(section);
 			return;
@@ -767,6 +782,7 @@ public final class TracedSun implements SunTracer {
 
 	@Override
 	public void sectionReleased(long section) {
+		sectionsVersion++;
 		sections.release(section);
 	}
 
@@ -976,15 +992,25 @@ public final class TracedSun implements SunTracer {
 			// (Written in ordinary memory and copied over in one go: written field by field into the memory the GPU reads,
 			// four thousand of these took 1.6 ms.)
 			VkAccelerationStructureInstanceKHR.Buffer placed = VkAccelerationStructureInstanceKHR.create(instancesScratch, MOST_INSTANCES);
-			sections.forEachShown((section, one, unplaced) -> {
-				VkAccelerationStructureInstanceKHR instance = place(placed, one);
-				if (instance != null)
-					placeSection(instance.transform().address(), section, cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ);
-			});
+			// At the limit, what has to give is the farthest sections. The entities, the block entities and Flywheel's parts
+			// (one instance each) and the moving structures have their places first; the sections share what is left, and
+			// if there are more of them than that, those farthest from the camera are left out (sectionsLeftOut). They used
+			// to be placed in the order of a hash map, the shapes last, so the entities' one instance was the one that went.
+			int shapes = (entities.placeable() ? 1 : 0) + (blockEntities.placeable() ? 1 : 0) + (parts.placeable() ? 1 : 0);
+			placeRoom = roomForSections(shapes, 0);
 			moving.forEachShown((structure, one, where) -> {
 				VkAccelerationStructureInstanceKHR instance = place(placed, one);
 				if (instance != null)
 					placeMoving(instance.transform().address(), where, cameraX, cameraY, cameraZ);
+			});
+			it.unimi.dsi.fastutil.longs.LongOpenHashSet out = sectionsLeftOut(roomForSections(shapes, placedCount), cameraBlockX >> 4, cameraBlockY >> 4,
+				cameraBlockZ >> 4);
+			sections.forEachShown((section, one, unplaced) -> {
+				if (out != null && out.contains(section))
+					return;
+				VkAccelerationStructureInstanceKHR instance = place(placed, one);
+				if (instance != null)
+					placeSection(instance.transform().address(), section, cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ);
 			});
 			int count = placedCount;
 			// the entities, the block entities and Flywheel's parts, placed where they were taken relative to where the camera is now
@@ -1134,10 +1160,10 @@ public final class TracedSun implements SunTracer {
 	 * written; null, said once in the log, when there is no room for more.
 	 */
 	private VkAccelerationStructureInstanceKHR place(VkAccelerationStructureInstanceKHR.Buffer placed, Held one) {
-		if (placedCount == MOST_INSTANCES) {
+		if (placedCount >= placeRoom) {
 			if (!tooManyLogged) {
 				tooManyLogged = true;
-				LOGGER.warn("Traced shadows: more than {} sections and moving structures have geometry; the rest cast no traced shadow. Logged once.", MOST_INSTANCES);
+				LOGGER.warn("Traced shadows: more than {} moving structures have geometry; the rest cast no traced shadow. Logged once.", placeRoom);
 			}
 			return null;
 		}
@@ -1147,6 +1173,72 @@ public final class TracedSun implements SunTracer {
 		instance.instanceCustomIndex(placedCount).mask(MASK_TERRAIN).flags(0).accelerationStructureReference(one.structure.address());
 		placedCount++;
 		return instance;
+	}
+
+	/**
+	 * The sections to leave out of this frame's top-level structure, when there are more shown than {@code room}: the
+	 * farthest (see farthest). Null when all of them fit. Worked out again only when the sections built or let go of, the
+	 * camera's section or the room have changed since it was last worked out; otherwise the same answer is given again.
+	 */
+	private it.unimi.dsi.fastutil.longs.LongOpenHashSet sectionsLeftOut(int room, int cameraSectionX, int cameraSectionY, int cameraSectionZ) {
+		int shown = sections.builtCount();
+		if (shown <= room) {
+			leftOut = null;
+			return null;
+		}
+		if (leftOut != null && leftOutVersion == sectionsVersion && leftOutRoom == room && leftOutX == cameraSectionX && leftOutY == cameraSectionY
+			&& leftOutZ == cameraSectionZ)
+			return leftOut;
+		long[] keys = new long[shown];
+		int[] at = {0};
+		sections.forEachShown((section, one, unplaced) -> keys[at[0]++] = section);
+		long[] out = farthest(keys, at[0], room, cameraSectionX, cameraSectionY, cameraSectionZ);
+		leftOut = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(out);
+		leftOutVersion = sectionsVersion;
+		leftOutRoom = room;
+		leftOutX = cameraSectionX;
+		leftOutY = cameraSectionY;
+		leftOutZ = cameraSectionZ;
+		if (!sectionsLeftOutLogged) {
+			sectionsLeftOutLogged = true;
+			LOGGER.warn("Traced shadows: {} sections have geometry and the ray scene has room for {} of them; the farthest cast no traced shadow. Logged once.", shown,
+				Math.max(room, 0));
+		}
+		return leftOut;
+	}
+
+	/**
+	 * How many instances of a top-level structure are left for sections once the shapes (the entities, the block entities
+	 * and Flywheel's parts, one instance each when they have any) and the moving structures placed have theirs.
+	 */
+	static int roomForSections(int shapes, int movingPlaced) {
+		return Math.max(MOST_INSTANCES - shapes - movingPlaced, 0);
+	}
+
+	/**
+	 * Which sections to leave out of a top-level structure that has room for only {@code keep} of these: the farthest from
+	 * the camera's section, measured from section to section, and of two as far the one with the larger key. So the same
+	 * sections and the same camera give the same answer, whatever order the sections come in (a hash map's).
+	 *
+	 * @return the keys left out, nearest first; none if all fit
+	 */
+	static long[] farthest(long[] keys, int count, int keep, int cameraSectionX, int cameraSectionY, int cameraSectionZ) {
+		if (count <= keep)
+			return new long[0];
+		long[] sorted = java.util.Arrays.copyOf(keys, count);
+		java.util.Arrays.sort(sorted);
+		// each section's distance (squared, held to what 31 bits can say) above its place in key order: one sort of these
+		// puts them nearest first, and of two as far the smaller key first
+		long[] packed = new long[count];
+		for (int i = 0; i < count; i++) {
+			long dx = SectionKey.x(sorted[i]) - cameraSectionX, dy = SectionKey.y(sorted[i]) - cameraSectionY, dz = SectionKey.z(sorted[i]) - cameraSectionZ;
+			packed[i] = Math.min(dx * dx + dy * dy + dz * dz, Integer.MAX_VALUE) << 32 | i;
+		}
+		java.util.Arrays.sort(packed);
+		long[] out = new long[count - keep];
+		for (int i = keep; i < count; i++)
+			out[i - keep] = sorted[(int) packed[i]];
+		return out;
 	}
 
 	/**
@@ -1328,6 +1420,8 @@ public final class TracedSun implements SunTracer {
 						fromArena |= inArena;
 						// (in the top-level structure from this very frame: the build is in the same commands, before it)
 						book.built(next, made);
+						if (book == sections)
+							sectionsVersion++;
 						free(source);
 					}
 				}

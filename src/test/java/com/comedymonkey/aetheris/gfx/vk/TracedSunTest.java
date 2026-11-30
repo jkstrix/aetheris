@@ -309,4 +309,67 @@ class TracedSunTest {
 		assertEquals(-2, at[1], 2e-3);
 		assertEquals(0, at[2], 2e-3, "its own origin stays where it was placed");
 	}
+
+	// ---- at the limit of instances (RT20)
+
+	@Test
+	void theShapesAndTheMovingStructuresHaveTheirPlacesBeforeTheSections() throws ReflectiveOperationException {
+		int most = constant("MOST_INSTANCES");
+		assertEquals(most - 3, TracedSun.roomForSections(3, 0), "the entities, the block entities and Flywheel's parts: one each");
+		assertEquals(most - 3 - 40, TracedSun.roomForSections(3, 40), "and every moving structure placed");
+		assertEquals(most, TracedSun.roomForSections(0, 0));
+		assertEquals(0, TracedSun.roomForSections(3, most), "never less than none");
+	}
+
+	@Test
+	void atTheLimitTheFarthestSectionsAreLeftOut() {
+		// a line of sections running east from the camera's, and one far below it
+		List<Long> keys = new ArrayList<>();
+		for (int x = 0; x < 10; x++)
+			keys.add(SectionKey.pack(x, 4, 0));
+		keys.add(SectionKey.pack(0, -4, 0));
+		long[] given = keys.stream().mapToLong(Long::longValue).toArray();
+		long[] out = TracedSun.farthest(given, given.length, 7, 0, 4, 0);
+		// distances: 0..9 along the line, 8 below; room for seven keeps 0 to 6
+		assertArrayEquals(new long[] {SectionKey.pack(7, 4, 0), SectionKey.pack(0, -4, 0), SectionKey.pack(8, 4, 0), SectionKey.pack(9, 4, 0)}, out,
+			"those beyond the seventh nearest, nearest first; the one below is as far as the eighth along and comes before it by key");
+		assertEquals(0, TracedSun.farthest(given, given.length, 11, 0, 4, 0).length, "all fit: none left out");
+		assertEquals(0, TracedSun.farthest(given, given.length, 50, 0, 4, 0).length);
+		assertEquals(11, TracedSun.farthest(given, given.length, 0, 0, 4, 0).length, "no room: every one");
+		assertEquals(2, TracedSun.farthest(given, 5, 3, 0, 4, 0).length, "only the first count of the keys are counted");
+	}
+
+	@Test
+	void whichSectionsAreLeftOutDoesNotDependOnTheOrderTheyComeIn() {
+		java.util.Random random = new java.util.Random(7);
+		long[] keys = new long[2000];
+		for (int i = 0; i < keys.length; i++)
+			keys[i] = SectionKey.pack(random.nextInt(81) - 40, random.nextInt(24) - 4, random.nextInt(81) - 40);
+		long[] first = TracedSun.farthest(keys, keys.length, 1500, 3, 4, -2);
+		assertEquals(500, first.length);
+		for (int round = 0; round < 5; round++) {
+			for (int i = keys.length - 1; i > 0; i--) {
+				int j = random.nextInt(i + 1);
+				long swap = keys[i];
+				keys[i] = keys[j];
+				keys[j] = swap;
+			}
+			assertArrayEquals(first, TracedSun.farthest(keys, keys.length, 1500, 3, 4, -2), "the same answer for the same sections in another order");
+		}
+		// and every one kept is no farther than every one left out
+		java.util.Set<Long> left = new java.util.HashSet<>();
+		long nearestLeft = Long.MAX_VALUE;
+		for (long key : first) {
+			left.add(key);
+			nearestLeft = Math.min(nearestLeft, distance(key, 3, 4, -2));
+		}
+		for (long key : keys)
+			if (!left.contains(key))
+				assertTrue(distance(key, 3, 4, -2) <= nearestLeft, "a kept section farther than one left out");
+	}
+
+	private static long distance(long key, int x, int y, int z) {
+		long dx = SectionKey.x(key) - x, dy = SectionKey.y(key) - y, dz = SectionKey.z(key) - z;
+		return dx * dx + dy * dy + dz * dz;
+	}
 }
