@@ -231,6 +231,11 @@ public final class Gl46Device implements GfxDevice {
 	}
 
 	@Override
+	public com.comedymonkey.aetheris.gfx.api.GpuTimestamps createTimestamps(String label, int size) {
+		return new Gl46Timestamps(label, size);
+	}
+
+	@Override
 	public GpuFence createFence() {
 		return new Gl46Fence(GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
 	}

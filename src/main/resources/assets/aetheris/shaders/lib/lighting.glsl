@@ -101,7 +101,7 @@ bool tracedLightsKnown = false;
 // (the same from the eight pixels round this one, for softening: set with tracedLights, or left as nothing)
 uvec3 tracedAround[8] = uvec3[8](uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u));
 
-// The lamps' traced reach steadied over time (trace/lamps.frag), where there is such an answer: for each of red, green
+// The lamps' traced reach steadied over time (trace/lamps.comp), where there is such an answer: for each of red, green
 // and blue, the share of the light the lamps rays are asked about would give this place directly that does reach it;
 // alpha 1 where it holds. Set by the pass that has one. With it, those lamps' light is worked out as if it arrived, and
 // the sum taken down by this share; their answers one by one (tracedLight) are not read.

@@ -23,6 +23,8 @@ public final class StageTimings implements AutoCloseable {
 	private final GpuTimer[] timers;
 	private final long[] started, cpuThisFrame;
 	private final double[] cpuMillis, gpuMillis;
+	/** Each stage as a part of the whole frame (WholeFrame), which it is entered as while it is timed. */
+	private final int[] parts;
 
 	public StageTimings(GfxDevice device, String... names) {
 		this.names = names;
@@ -33,6 +35,9 @@ public final class StageTimings implements AutoCloseable {
 		cpuThisFrame = new long[names.length];
 		cpuMillis = new double[names.length];
 		gpuMillis = new double[names.length];
+		parts = new int[names.length];
+		for (int i = 0; i < names.length; i++)
+			parts[i] = WholeFrame.PARTS.define("engine stage: " + names[i], FrameLedger.Kind.ENGINE);
 	}
 
 	/**
@@ -47,6 +52,7 @@ public final class StageTimings implements AutoCloseable {
 	public void begin(int stage) {
 		if (!wanted)
 			return;
+		WholeFrame.enter(parts[stage]);
 		timers[stage].begin();
 		started[stage] = System.nanoTime();
 	}
@@ -56,6 +62,7 @@ public final class StageTimings implements AutoCloseable {
 			return;
 		cpuThisFrame[stage] += System.nanoTime() - started[stage];
 		timers[stage].end();
+		WholeFrame.leave(parts[stage]);
 	}
 
 	/** A frame is over: its CPU times are taken into the smoothed figures, with whatever GPU times have come back. */

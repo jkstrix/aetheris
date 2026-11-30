@@ -209,6 +209,67 @@ public final class FakeDevice implements GfxDevice {
 		};
 	}
 
+	/**
+	 * The fake GPU's clock, in nanoseconds: what a timestamp asked for now will read. A test moves it on to stand for the
+	 * GPU's work between two points.
+	 */
+	public long gpuClock;
+	/** Whether readings asked for have arrived; a test holds them back to stand for a GPU a few frames behind. */
+	public boolean timestampsArrive = true;
+	/** How many timestamps have been asked for, in all. */
+	public int timestampsAsked;
+
+	@Override
+	public com.comedymonkey.aetheris.gfx.api.GpuTimestamps createTimestamps(String label, int size) {
+		return new com.comedymonkey.aetheris.gfx.api.GpuTimestamps() {
+			private final long[] readings = new long[size];
+			private final boolean[] arrived = new boolean[size];
+			{
+				opened(this, "timestamps " + label);
+			}
+
+			@Override
+			public int size() {
+				return size;
+			}
+
+			@Override
+			public void stamp(int index) {
+				use(this);
+				timestampsAsked++;
+				readings[index] = gpuClock;
+				arrived[index] = false;
+			}
+
+			@Override
+			public boolean ready(int index) {
+				use(this);
+				// (a reading arrives once the test lets them, and stays arrived)
+				if (timestampsArrive)
+					arrived[index] = true;
+				return arrived[index];
+			}
+
+			@Override
+			public long read(int index) {
+				use(this);
+				if (!arrived[index])
+					throw new IllegalStateException("a timestamp was read before it arrived: a real device would have waited for the GPU");
+				return readings[index];
+			}
+
+			@Override
+			public String label() {
+				return label;
+			}
+
+			@Override
+			public void close() {
+				shut(this);
+			}
+		};
+	}
+
 	@Override
 	public GpuFence createFence() {
 		return new GpuFence() {

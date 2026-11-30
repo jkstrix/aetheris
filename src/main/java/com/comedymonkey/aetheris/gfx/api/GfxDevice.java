@@ -26,6 +26,9 @@ public interface GfxDevice extends ComputeDevice {
 
 	GpuTimer createTimer(String label);
 
+	/** A row of {@code size} places for readings of the GPU's clock, for timing the whole frame point by point (diag.FrameLedger). */
+	GpuTimestamps createTimestamps(String label, int size);
+
 	/** A fence after everything submitted so far. */
 	GpuFence createFence();
 

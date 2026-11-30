@@ -61,8 +61,9 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	vec4 uReflection;
 	// The lamps (docs/phases/14): x: the game's block light where the eye is, 0 to 15, or -1 when it is not known, y: its
 	// sky light there likewise (both for the light lamps give the air, sky/volumetric.frag), z: 1 when the lamps' traced
-	// shadows steadied over time (trace/lamps.frag) are bound this frame for the lighting pass, w: 1 when that pass's
-	// picture of last frame is there for it to build on. (It and the three after it are the room the entity shadow map's
+	// shadows steadied over time (trace/lamps.comp) are bound this frame for the lighting pass, 2 when those lamps light
+	// no pixel of the screen and no pixel has a steadied share (nothing is bound, nothing is to be read), w: 1 when that
+	// pass's picture of last frame is there for it to build on. (It and the three after it are the room the entity shadow map's
 	// view had, which went with that map in docs/phases/13.)
 	vec4 uLamps;
 	// Where on the screen the picture may be bent this frame (terrain.Bending, terrain/resolve.frag): x0, y0, x1, y1 in the

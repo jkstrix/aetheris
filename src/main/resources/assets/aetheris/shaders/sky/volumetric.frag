@@ -24,7 +24,7 @@ layout(binding = 6) uniform sampler2DShadow uShadowNear;
 layout(binding = 7) uniform sampler2DShadow uShadowWide;
 // For the lamps, bound while there are any: the engine's terrain alone (its depth, 1 where it is not; its normals; its
 // light levels), what the rays answered for it, kept aside at this picture's size before the late rays took the
-// tracer's image over (trace/airlamps.frag; bound when uEntityShadow.y says there are rays this frame), and the lamps'
+// tracer's image over (trace/lamps.comp; bound when uEntityShadow.y says there are rays this frame), and the lamps'
 // shadow pictures (bound when there are no rays and some lamp has pictures)
 layout(binding = 1) uniform sampler2D uTerrainDepth;
 layout(binding = 2) uniform sampler2D uTerrainNormal;
@@ -166,7 +166,7 @@ struct LineEnd {
 	float level;
 	float sky;
 	// the rays' answers there, for each lamp as most of the four pixels of the frame this pixel covers that lie on the
-	// same surface had them (trace/airlamps.frag), and whether there are any
+	// same surface had them (trace/lamps.comp), and whether there are any
 	uvec3 answers;
 	bool answered;
 };

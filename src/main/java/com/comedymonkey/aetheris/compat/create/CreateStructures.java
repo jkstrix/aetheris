@@ -53,6 +53,8 @@ public final class CreateStructures {
 	}
 
 	private static final Long2ObjectOpenHashMap<State> states = new Long2ObjectOpenHashMap<>();
+	/** The contraptions told of in this frame's update. */
+	private static final LongOpenHashSet seen = new LongOpenHashSet();
 	private static final double[] placement = new double[12];
 	private static final float[] columns = new float[16];
 
@@ -74,7 +76,9 @@ public final class CreateStructures {
 	 * MovingStructures.beginUpdate and endUpdate, on the render thread.
 	 */
 	public static void update(ClientLevel level, MovingStructures structures, float partialTick) {
-		LongOpenHashSet seen = new LongOpenHashSet();
+		// (one set kept from frame to frame, and nothing to take out when nothing was kept: in a world with no contraption
+		// this makes nothing at all each frame)
+		seen.clear();
 		long deadline = System.nanoTime() + MESH_BUDGET_NANOS;
 		boolean meshedOne = false;
 		for (Entity entity : level.entitiesForRendering()) {
@@ -129,6 +133,7 @@ public final class CreateStructures {
 			StructurePlacement.ofMatrix(columns, x, y, z, placement);
 			structures.place(id, placement, 1);
 		}
-		states.keySet().removeIf(id -> !seen.contains(id));
+		if (!states.isEmpty())
+			states.keySet().removeIf(id -> !seen.contains(id));
 	}
 }

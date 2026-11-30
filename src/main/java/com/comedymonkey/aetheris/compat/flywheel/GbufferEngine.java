@@ -59,6 +59,31 @@ final class GbufferEngine extends EngineImpl {
 		// (with no programs this frame, nothing is drawn here and Flywheel's draw takes everything, as without the G-buffer)
 		if (fallbackDue || !GbufferPrograms.available())
 			return;
+		boolean any;
+		try {
+			// Flywheel's work for the frame (its visuals' and instancers' updates, begun at the start of the game's drawing
+			// of the world) is finished first, as Flywheel finishes it before it draws. (It is work on the CPU alone, run on
+			// Flywheel's workers and on this thread: it needs none of the graphics state the drawing below sets up.)
+			FlwTaskExecutor.get().syncPoint();
+			any = manager.mayDrawIntoGbuffer();
+		} catch (RuntimeException | LinkageError e) {
+			failedInGbuffer(e);
+			return;
+		}
+		if (!any) {
+			// Nothing of Flywheel's can go into the G-buffer this frame (nothing of it at all, or only what is drawn as
+			// Flywheel draws it): the engine's framebuffer and the graphics state are not touched. The frame's preparing is
+			// done at Flywheel's own draw instead, with this context, and only what is not solid is drawn there, exactly as
+			// when the preparing is done here; the tracer is told it has no parts, once.
+			preparedLater = context;
+			drawnIntoGbuffer = false;
+			if (capture != null) {
+				Vec3i origin = renderOrigin();
+				capture.beginFrame(origin.getX(), origin.getY(), origin.getZ());
+				capture.endFrame();
+			}
+			return;
+		}
 		List<TextureBinding> maps = List.of(new TextureBinding(GbufferPrograms.NORMAL_UNIT, frame.normalAtlas(), frame.atlasSampler()),
 			new TextureBinding(GbufferPrograms.SPECULAR_UNIT, frame.specularAtlas(), frame.atlasSampler()));
 		List<BufferBinding> storage = capture == null ? List.of() : capture.buffer();
@@ -66,30 +91,40 @@ final class GbufferEngine extends EngineImpl {
 		frame.device().drawForeign(frame.gbuffer(), maps, storage, () -> {
 			GlStateTracker.State state = GlStateTracker.getRestoreState();
 			try {
-				// Flywheel's work for the frame (its visuals' and instancers' updates, begun at the start of the game's drawing
-				// of the world) is finished first, as Flywheel finishes it before it draws
-				FlwTaskExecutor.get().syncPoint();
 				Uniforms.update(context);
 				environmentStorage().flush();
 				manager.prepare(lightStorage());
 				drawnIntoGbuffer = true;
-				if (manager.anyForGbuffer()) {
-					Vec3i origin = renderOrigin();
-					if (capture != null)
-						capture.beginFrame(origin.getX(), origin.getY(), origin.getZ());
+				// (written down even when the preparing has left nothing to draw: the tracer is then told it has no parts)
+				Vec3i origin = renderOrigin();
+				if (capture != null)
+					capture.beginFrame(origin.getX(), origin.getY(), origin.getZ());
+				if (manager.anyForGbuffer())
 					manager.drawGbuffer(view.lightX(), view.lightY(), view.lightZ(), frame.engineLit(), capture != null && capture.limit() > 0 ? capture : null);
-					if (capture != null)
-						capture.endFrame();
-				}
+				if (capture != null)
+					capture.endFrame();
 			} catch (RuntimeException | LinkageError e) {
-				LOGGER.error("Aetheris's Flywheel backend failed while drawing into the G-buffer; Flywheel draws with its own backend from its next draw", e);
-				drawnIntoGbuffer = false;
-				fallbackDue = true;
-				GbufferPrograms.broken();
+				failedInGbuffer(e);
 			} finally {
 				state.restore();
 			}
 		});
+	}
+
+	/** The context of a frame whose preparing was left to Flywheel's own draw, there being nothing for the G-buffer; or null. */
+	private RenderContext preparedLater;
+
+	private void failedInGbuffer(Throwable e) {
+		LOGGER.error("Aetheris's Flywheel backend failed while drawing into the G-buffer; Flywheel draws with its own backend from its next draw", e);
+		drawnIntoGbuffer = false;
+		preparedLater = null;
+		fallbackDue = true;
+		GbufferPrograms.broken();
+	}
+
+	/** What there is to draw, in words, for the report. */
+	String describe() {
+		return manager.describe();
 	}
 
 	@Override
@@ -97,11 +132,14 @@ final class GbufferEngine extends EngineImpl {
 		if (fallbackDue) {
 			fallbackDue = false;
 			drawnIntoGbuffer = false;
+			preparedLater = null;
 			// (this engine is deleted with it: Flywheel makes another, of the backend it chooses now)
 			drawManager().triggerFallback();
 			return;
 		}
-		if (!drawnIntoGbuffer) {
+		RenderContext prepareWith = preparedLater;
+		preparedLater = null;
+		if (!drawnIntoGbuffer && prepareWith == null) {
 			// no G-buffer pass this frame: everything as Flywheel draws it (its uniforms, its embeddings, its light, its draws)
 			super.render(context);
 			return;
@@ -109,6 +147,12 @@ final class GbufferEngine extends EngineImpl {
 		drawnIntoGbuffer = false;
 		GlStateTracker.State state = GlStateTracker.getRestoreState();
 		try {
+			if (prepareWith != null) {
+				// the G-buffer pass had nothing to draw and left this frame's preparing here: done as it would have done it
+				Uniforms.update(prepareWith);
+				environmentStorage().flush();
+				manager.prepare(lightStorage());
+			}
 			manager.drawForward(false);
 		} catch (RuntimeException e) {
 			LOGGER.error("Aetheris's Flywheel backend failed while drawing; Flywheel chooses its backend again", e);

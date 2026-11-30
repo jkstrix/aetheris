@@ -413,16 +413,24 @@ public final class Dlss implements GpuResource {
 			throw new IllegalStateException(label() + " was closed");
 	}
 
+	/** How many evaluations' timestamps a feature keeps. */
+	public static final int TIMED_EVALUATIONS = 4;
+
 	/** One DLSS: a render size upscaled to an output size, with its history from frame to frame. */
 	public final class Feature implements GpuResource {
 		private final long handle;
 		private final int renderWidth, renderHeight, outputWidth, outputHeight;
 		private final Set<Flag> flags;
 		private final VulkanResources.Entry featureEntry;
-		/** Two timestamps around each evaluation, or 0 where the queue cannot take them. */
+		/**
+		 * Two timestamps around each evaluation, in a ring of {@link #TIMED_EVALUATIONS} pairs so that an evaluation's are
+		 * still there to read when the GPU has done it, a frame or two later; or 0 where the queue cannot take them.
+		 */
 		private final long queries;
 		private final float timestampNanos;
-		private boolean timed;
+		/** Evaluations recorded so far; each pair's evaluation was timed (NGX accepted it). */
+		private int evaluations;
+		private final boolean[] timed = new boolean[TIMED_EVALUATIONS];
 
 		private Feature(String label, long handle, int renderWidth, int renderHeight, int outputWidth, int outputHeight, Set<Flag> flags) {
 			this.handle = handle;
@@ -438,7 +446,7 @@ public final class Dlss implements GpuResource {
 				vkGetPhysicalDeviceProperties(device.physical(), properties);
 				if (properties.limits().timestampComputeAndGraphics()) {
 					LongBuffer made = stack.mallocLong(1);
-					if (vkCreateQueryPool(device.device(), VkQueryPoolCreateInfo.calloc(stack).sType$Default().queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(2), null,
+					if (vkCreateQueryPool(device.device(), VkQueryPoolCreateInfo.calloc(stack).sType$Default().queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(2 * TIMED_EVALUATIONS), null,
 						made) == VK_SUCCESS) {
 						pool = made.get(0);
 						period = properties.limits().timestampPeriod();
@@ -527,22 +535,48 @@ public final class Dlss implements GpuResource {
 			if (exposure != null)
 				inputs.add(exposure.image());
 			int[] result = new int[1];
+			int pair = evaluations % TIMED_EVALUATIONS;
 			device.record(commands -> {
 				try (MemoryStack stack = MemoryStack.stackPush()) {
 					layouts(commands, inputs, output.image(), VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, stack);
 					if (queries != 0) {
-						vkCmdResetQueryPool(commands, queries, 0, 2);
-						vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries, 0);
+						vkCmdResetQueryPool(commands, queries, 2 * pair, 2);
+						vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries, 2 * pair);
 					}
 					result[0] = NgxBridge.evaluate(context, handle, commands.address(), handles, ints, floats);
 					if (queries != 0)
-						vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, 1);
+						vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, 2 * pair + 1);
 					layouts(commands, inputs, output.image(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, stack);
 				}
 			});
-			timed = queries != 0;
+			timed[pair] = queries != 0 && !NgxBridge.failed(result[0]);
+			evaluations++;
 			if (NgxBridge.failed(result[0]))
 				throw new IllegalStateException(label() + ": DLSS refused the evaluation (" + describe(result[0]) + ")");
+		}
+
+		/** The number of the last evaluation recorded, counting from 0; -1 before the first. */
+		public int lastEvaluation() {
+			return evaluations - 1;
+		}
+
+		/**
+		 * How long the GPU took over evaluation {@code evaluation} ({@link #lastEvaluation} as it was just after it), in
+		 * milliseconds, once it has run; NaN before then, once {@link #TIMED_EVALUATIONS} later ones have taken its
+		 * timestamps' places, or where the card cannot time it. Does not wait.
+		 */
+		public double gpuMillis(int evaluation) {
+			if (evaluation < 0 || evaluation >= evaluations || evaluations - evaluation > TIMED_EVALUATIONS || !featureEntry.isOpen())
+				return Double.NaN;
+			int pair = evaluation % TIMED_EVALUATIONS;
+			if (!timed[pair])
+				return Double.NaN;
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				LongBuffer stamps = stack.mallocLong(2);
+				if (vkGetQueryPoolResults(device.device(), queries, 2 * pair, 2, stamps, Long.BYTES, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
+					return Double.NaN;
+				return (stamps.get(1) - stamps.get(0)) * (double) timestampNanos / 1.0e6;
+			}
 		}
 
 		/**
@@ -550,14 +584,7 @@ public final class Dlss implements GpuResource {
 		 * card cannot time it. Does not wait.
 		 */
 		public double lastGpuMillis() {
-			if (!timed || !featureEntry.isOpen())
-				return Double.NaN;
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				LongBuffer stamps = stack.mallocLong(2);
-				if (vkGetQueryPoolResults(device.device(), queries, 0, 2, stamps, Long.BYTES, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
-					return Double.NaN;
-				return (stamps.get(1) - stamps.get(0)) * (double) timestampNanos / 1.0e6;
-			}
+			return gpuMillis(evaluations - 1);
 		}
 
 		/** Releases the feature, after waiting for the GPU to finish with it. */

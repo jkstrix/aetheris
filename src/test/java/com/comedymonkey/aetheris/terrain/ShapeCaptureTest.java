@@ -4,12 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.memory.MemoryBudget;
@@ -84,6 +87,102 @@ class ShapeCaptureTest {
 		capture.endFrame();
 		capture.poll(tracer);
 		assertEquals(given + 1, tracer.given, "and not told again");
+	}
+
+	/** A frame with a draw of {@code count} vertices at (n, n, n) from {@code first}, written down from (0, 0, 0). */
+	private void frameOf(int first, int count) {
+		capture.beginFrame(0, 0, 0);
+		capture.reserve(count, 1, null);
+		GpuBuffer buffer = capture.buffer().get(0).buffer();
+		ByteBuffer vertices = ByteBuffer.allocateDirect(count * CapturedShapes.VERTEX_BYTES).order(ByteOrder.nativeOrder());
+		for (int i = 0; i < count; i++)
+			vertices.putFloat(i * 16, first + i).putFloat(i * 16 + 4, first + i).putFloat(i * 16 + 8, first + i).putFloat(i * 16 + 12, 1);
+		device.writeBuffer(buffer, 0, vertices);
+		capture.endFrame();
+	}
+
+	/**
+	 * What does not move comes back the same each time: it is not given to the tracer again (which would build its
+	 * structure of it again), until it changes, or another tracer is to have it.
+	 */
+	@Test
+	void whatComesBackUnchangedIsNotGivenAgainButANewTracerIsGivenIt() {
+		frameOf(0, 8);
+		assertTrue(capture.poll(tracer));
+		assertEquals(1, tracer.given);
+		assertEquals(2, tracer.quads);
+		for (int frame = 0; frame < 3; frame++) {
+			frameOf(0, 8);
+			assertTrue(capture.poll(tracer), "it came back");
+			assertEquals(1, tracer.given, "and was the same: not given again");
+		}
+		assertEquals(2, capture.quadsGiven());
+		PartsTracer another = new PartsTracer();
+		frameOf(0, 8);
+		capture.poll(another);
+		assertEquals(1, another.given, "a tracer that has not had them is given them, unchanged as they are");
+		assertEquals(2, another.quads);
+		assertEquals(5, another.corners.getFloat(5 * CapturedShapes.CORNER_BYTES), 0, "the quads made the first time, still there");
+		frameOf(0, 8);
+		capture.poll(another);
+		assertEquals(1, another.given);
+
+		// one vertex moved (a cog turning), and the tracer has the new quads
+		frameOf(1, 8);
+		capture.poll(another);
+		assertEquals(2, another.given);
+		assertEquals(6, another.corners.getFloat(5 * CapturedShapes.CORNER_BYTES), 0);
+		// the same vertices from another place are other quads in the world
+		capture.beginFrame(16, 0, 0);
+		capture.reserve(8, 1, null);
+		capture.endFrame();
+		capture.poll(another);
+		assertEquals(3, another.given);
+		assertEquals(16, another.anchorX);
+		// and the same bytes drawn as other draws are other quads too
+		capture.beginFrame(16, 0, 0);
+		capture.reserve(4, 2, null);
+		capture.endFrame();
+		capture.poll(another);
+		assertEquals(4, another.given);
+	}
+
+	/**
+	 * A frame with nothing written down asks nothing of the GPU, neither a copy nor a fence, and its empty result is there
+	 * at the next poll: the tracer loses the parts it had, once.
+	 */
+	@Test
+	void aFrameWithNothingWrittenDownAsksNothingOfTheGpu() {
+		int[] fences = new int[1], copies = new int[1];
+		GfxDevice counting = (GfxDevice) Proxy.newProxyInstance(GfxDevice.class.getClassLoader(), new Class<?>[] {GfxDevice.class}, (proxy, method, arguments) -> {
+			if (method.getName().equals("createFence"))
+				fences[0]++;
+			if (method.getName().equals("copyBuffer"))
+				copies[0]++;
+			try {
+				return method.invoke(device, arguments);
+			} catch (InvocationTargetException e) {
+				throw e.getCause();
+			}
+		});
+		try (ShapeCapture counted = new ShapeCapture(counting, 7)) {
+			counted.beginFrame(0, 0, 0);
+			counted.reserve(4, 1, null);
+			counted.endFrame();
+			assertEquals(1, fences[0]);
+			assertEquals(1, copies[0]);
+			counted.poll(tracer);
+			assertEquals(1, tracer.quads);
+			for (int frame = 0; frame < 3; frame++) {
+				assertTrue(counted.beginFrame(0, 0, 0));
+				counted.endFrame();
+				assertTrue(counted.poll(tracer), "the empty result is there at once");
+			}
+			assertEquals(1, fences[0], "no fence for a frame with nothing written down");
+			assertEquals(1, copies[0], "nor a copy");
+			assertEquals(0, tracer.quads);
+			assertEquals(2, tracer.given, "told once that there are none");
+		}
 	}
 
 	/** A tracer that keeps only what it is told of parts. */
