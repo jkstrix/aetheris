@@ -107,6 +107,16 @@ class TracedFrameTest {
 			return lamps;
 		}
 
+		/** What it was last told of bent light before a trace, and whether it was told before the trace it was for. */
+		Boolean bent;
+		boolean bentBeforeTrace;
+
+		@Override
+		public void setBentLight(boolean on) {
+			bent = on;
+			bentBeforeTrace = true;
+		}
+
 		@Override
 		public void setEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {}
 
@@ -119,6 +129,8 @@ class TracedFrameTest {
 			float[] mirrorLight) {
 			traces++;
 			tracedThisFrame = picture;
+			assertTrue(bentBeforeTrace, "told whether to bend light before the frame's rays are sent");
+			bentBeforeTrace = false;
 			return picture ? rays : null;
 		}
 
@@ -374,6 +386,24 @@ class TracedFrameTest {
 			tracer.picture = false;
 			rig.frame();
 			assertNull(rig.only("terrain/resolve").textures().get(23));
+		}
+	}
+
+	/** Light through glass is bent as the setting says (open item RT3), told to the tracer every frame before its rays. */
+	@Test
+	void theTracerIsToldWhetherToBendLightThroughGlass() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			assertEquals(Boolean.TRUE, tracer.bent, "bent unless switched off");
+			rig.renderer.setTracedRefraction(false);
+			rig.frame();
+			assertEquals(Boolean.FALSE, tracer.bent);
+			rig.renderer.setTracedRefraction(true);
+			rig.frame();
+			assertEquals(Boolean.TRUE, tracer.bent);
 		}
 	}
 

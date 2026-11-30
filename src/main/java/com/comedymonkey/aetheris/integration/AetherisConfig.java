@@ -28,6 +28,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue TRACED_SHADOWS;
 	public static final ModConfigSpec.BooleanValue TRACED_REFLECTIONS;
 	public static final ModConfigSpec.IntValue TRACED_BOUNCE;
+	// light bent by glass (docs/phases/14-light-through-glass.md)
+	public static final ModConfigSpec.BooleanValue TRACED_REFRACTION;
 	public static final ModConfigSpec.IntValue BLOOM;
 	public static final ModConfigSpec.IntValue FAR_TERRAIN;
 	public static final ModConfigSpec.BooleanValue ENTITY_SHADOWS;
@@ -140,6 +142,10 @@ public final class AetherisConfig {
 			.comment("Sunlight that has bounced once, by ray tracing: a sunlit wall lights the shade beside it in its own colour. As a percentage of what the rays find; 0 switches it off. Needs tracedShadows.")
 			.translation("aetheris.options.tracedBounce")
 			.defineInRange("tracedBounce", 100, 0, 300);
+		TRACED_REFRACTION = builder
+			.comment("Light that passes through glass is bent, as light is going into glass and out of it: the coloured patch a window throws lies where the bent light falls, moved over by how thick the glass is and how slantwise the light, a little darker where the light comes in slantwise; and what traced reflections see through glass is moved over likewise. Off, light passes glass straight, coloured by it. Needs tracedShadows.")
+			.translation("aetheris.options.tracedRefraction")
+			.define("tracedRefraction", true);
 		BLOOM = builder
 			.comment("Bloom: lamps' bulbs, flames and whatever else gives off light glow beyond their own outlines. As a percentage of the standard strength; 0 switches it off. Needs engineLighting.")
 			.translation("aetheris.options.bloom")

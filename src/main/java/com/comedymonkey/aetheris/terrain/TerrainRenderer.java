@@ -349,7 +349,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final GpuFramebuffer[] gatheredBounceTarget = new GpuFramebuffer[2];
 	private float tracedBounce = 1;
 	private boolean bounceTraced;
-	private boolean tracedReflections = true;
+	private boolean tracedReflections = true, tracedRefraction = true;
 	private final float[] mirrorLight = new float[11];
 	private int tracerAtlasWidth, tracerAtlasHeight;
 	private boolean tracerFailed;
@@ -1836,6 +1836,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		tracedReflections = on;
 	}
 
+	/** Whether light through glass is bent, while there is a tracer (SunTracer.setBentLight). */
+	public void setTracedRefraction(boolean on) {
+		tracedRefraction = on;
+	}
+
 	/** How strong light that has bounced once is, while there is a tracer: 1 for as the rays find it, 0 for none. */
 	public void setTracedBounce(float strength) {
 		tracedBounce = Math.max(0, strength);
@@ -1911,6 +1916,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			for (int i = 0; i < 2; i++)
 				shadowMaps[i].matrix.invert(mapView).get(mapViews, i * 16);
 			GpuBuffer maps = sunTracer.sunMaps(mapViews, 2 * SHADOW_DEPTH);
+			sunTracer.setBentLight(tracedRefraction);
 			tracedLight = sunTracer.trace(view.cameraX(), view.cameraY(), view.cameraZ(), uniformBytes.getInt(176), uniformBytes.getInt(180), uniformBytes.getInt(184), uniformBytes.getFloat(192),
 				uniformBytes.getFloat(196), uniformBytes.getFloat(200), uniformBytes.getFloat(336), uniformBytes.getFloat(340), uniformBytes.getFloat(344), tracerLights, lit,
 				mirror != null ? mirrorLight : null);

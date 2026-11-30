@@ -95,6 +95,14 @@ public interface SunTracer extends AutoCloseable {
 	}
 
 	/**
+	 * Whether light that passes through glass is bent from the next {@link #trace} on, as light is going into glass and
+	 * out of it (docs/phases/14-light-through-glass.md): the sun's light, so the patch glass throws lies where the bent
+	 * light falls, and what mirrored and bounced rays see through glass. Off, rays pass glass straight, coloured by it, as
+	 * they always did. A tracer that cannot bend light leaves it straight.
+	 */
+	default void setBentLight(boolean on) {}
+
+	/**
 	 * The shapes of what moves (entities), for rays to be stopped by: {@code quadCount} quads, four corners each, three
 	 * 32-bit floats a corner, relative to the place given (where the camera was when they were taken). They stand
 	 * until given again; none for no entities. Only read during the call.

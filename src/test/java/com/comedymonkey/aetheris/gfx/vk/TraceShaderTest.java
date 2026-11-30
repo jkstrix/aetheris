@@ -285,6 +285,174 @@ class TraceShaderTest {
 			}
 	}
 
+	// ---- light bent by glass (open item RT3)
+
+	/** GLSL's refract: the zero vector where the light cannot get through (total internal reflection). */
+	private static double[] refract(double[] i, double[] n, double eta) {
+		double d = dot(n, i), k = 1 - eta * eta * (1 - d * d);
+		if (k < 0)
+			return new double[3];
+		double s = eta * d + Math.sqrt(k);
+		return new double[] {eta * i[0] - s * n[0], eta * i[1] - s * n[1], eta * i[2] - s * n[2]};
+	}
+
+	private static double[] reflect(double[] i, double[] n) {
+		double d = 2 * dot(n, i);
+		return new double[] {i[0] - d * n[0], i[1] - d * n[1], i[2] - d * n[2]};
+	}
+
+	private static double dot(double[] a, double[] b) {
+		return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+	}
+
+	private static double[] normalized(double x, double y, double z) {
+		double length = Math.sqrt(x * x + y * y + z * z);
+		return new double[] {x / length, y / length, z / length};
+	}
+
+	/**
+	 * The tracer's bendAt, step for step, with its numbers read from the shader: {way, at} changed in place, inside in
+	 * {@code inside[0]}; returns what the face lets through.
+	 */
+	private static final class Bend {
+		final double index, offset, straightOn;
+
+		Bend() {
+			index = Double.parseDouble(find(shader, "const float GLASS_INDEX = ([0-9.]+);", "the glass's index"));
+			offset = Double.parseDouble(find(shader, "at -= facing \\* ([0-9.]+);", "how far past a face a ray is carried"));
+			straightOn = Double.parseDouble(find(shader, "return 1\\.0 - \\(([0-9.]+) \\+ [0-9.]+ \\* slant \\* slant \\* slant \\* slant \\* slant\\);", "Schlick's straight-on share"));
+		}
+
+		double at(double[] outward, boolean[] inside, double[] way, double[] at) {
+			boolean into = dot(way, outward) < 0;
+			double[] facing = into ? outward : new double[] {-outward[0], -outward[1], -outward[2]};
+			if (into == inside[0]) {
+				for (int i = 0; i < 3; i++)
+					at[i] -= facing[i] * offset;
+				return 1;
+			}
+			double[] bent = refract(way, facing, inside[0] ? index : 1 / index);
+			if (dot(bent, bent) < 1.0e-6) {
+				System.arraycopy(reflect(way, facing), 0, way, 0, 3);
+				for (int i = 0; i < 3; i++)
+					at[i] += facing[i] * offset;
+				return 1;
+			}
+			double air = inside[0] ? -dot(bent, facing) : -dot(way, facing);
+			System.arraycopy(normalized(bent[0], bent[1], bent[2]), 0, way, 0, 3);
+			inside[0] = into;
+			for (int i = 0; i < 3; i++)
+				at[i] -= facing[i] * offset;
+			double slant = 1 - Math.max(0, Math.min(1, air));
+			return 1 - (straightOn + (1 - straightOn) * Math.pow(slant, 5));
+		}
+	}
+
+	@Test
+	void lightThroughASlabOfGlassLeavesGoingTheWayItCameMovedOverByAsMuchAsSnellsLawSays() {
+		Bend bend = new Bend();
+		assertEquals(0.04, bend.straightOn, 1.0e-9, "Schlick's straight-on share for glass: ((n - 1) / (n + 1))^2 at n = 1.5");
+		assertEquals(Math.pow((bend.index - 1) / (bend.index + 1), 2), bend.straightOn, 1.0e-9, "and the index the shader bends by gives it");
+		// A slab from y = 0 to y = thick (a block of glass is 1, a pane 2/16), the ray coming down at each angle from
+		// straight down to nearly flat; traced from above, as the tracer goes from a place towards the sun (Snell's law
+		// is the same either way).
+		for (double thick : new double[] {1.0, 2.0 / 16}) {
+			for (int degrees = 0; degrees < 89; degrees += 4) {
+				double angle = Math.toRadians(degrees);
+				double[] way = {Math.sin(angle), -Math.cos(angle), 0}, came = way.clone();
+				boolean[] inside = {false};
+				// into the top face (pointing up), then out of the bottom (pointing down)
+				double[] at = {0, thick, 0};
+				double through = bend.at(new double[] {0, 1, 0}, inside, way, at);
+				assertTrue(inside[0], "in the glass");
+				double down = (at[1]) / -way[1];
+				at = new double[] {at[0] + way[0] * down, 0, 0};
+				through *= bend.at(new double[] {0, -1, 0}, inside, way, at);
+				assertTrue(!inside[0], "out again");
+				for (int i = 0; i < 3; i++)
+					assertEquals(came[i], way[i], 1.0e-9, "leaves going the way it came, at " + degrees + " degrees");
+				// moved over sideways from the straight line by thick sin(i - t) / cos t
+				double inGlass = Math.asin(Math.sin(angle) / bend.index);
+				double expected = thick * Math.sin(angle - inGlass) / Math.cos(inGlass);
+				double straightAt = thick * Math.tan(angle);
+				double crossed = straightAt - at[0];
+				// (the gap where it reaches the bottom, measured square to the light)
+				assertEquals(expected, crossed * Math.cos(angle), 2.5e-3, "moved over by Snell's law at " + degrees + " degrees, " + thick + " thick");
+				// what two faces let through: 92% straight on, less as the light comes in more slantwise, never more
+				if (degrees == 0)
+					assertEquals(0.96 * 0.96, through, 1.0e-9);
+				assertTrue(through <= 0.96 * 0.96 + 1.0e-9 && through > 0, "at " + degrees + " degrees: " + through);
+			}
+		}
+	}
+
+	@Test
+	void lightIntoABlockOfGlassByOneFaceCannotLeaveByAFaceBesideIt() {
+		// (why the tracer may take light that leaves the last glass going another way than it went in as not from the sun:
+		// with the index above the square root of two, light that went in by one face of a block meets every face beside
+		// it too slantwise to leave, and is turned back, to leave by the face opposite, parallel to the first)
+		Bend bend = new Bend();
+		assertTrue(bend.index > Math.sqrt(2), "glass's index is above the square root of two");
+		for (int a = 0; a < 90; a += 3)
+			for (int b = 0; b < 360; b += 10) {
+				double tilt = Math.toRadians(a), turn = Math.toRadians(b);
+				double[] way = {Math.sin(tilt) * Math.cos(turn), -Math.cos(tilt), Math.sin(tilt) * Math.sin(turn)};
+				boolean[] inside = {false};
+				double[] at = {0.5, 1, 0.5};
+				bend.at(new double[] {0, 1, 0}, inside, way, at);
+				// now in the glass: every side face turns it back
+				for (double[] side : new double[][] {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}) {
+					if (dot(way, side) <= 0)
+						continue;
+					double[] inner = way.clone();
+					boolean[] stillInside = {true};
+					bend.at(side, stillInside, inner, at.clone());
+					assertTrue(stillInside[0], "turned back by the side " + java.util.Arrays.toString(side) + " at " + a + ", " + b);
+					assertTrue(dot(inner, side) < 0, "and going back in");
+				}
+			}
+	}
+
+	@Test
+	void aFaceMetFromTheSideItWasNotExpectedIsPassedStraight() {
+		// two blocks of different glass back to back: out of one, and the other's face, in the same plane, passed edge on
+		Bend bend = new Bend();
+		double[] way = normalized(0.4, -1, 0.1), came = way.clone(), at = {0, 0, 0};
+		boolean[] inside = {false};
+		assertEquals(1, bend.at(new double[] {0, -1, 0}, inside, way, at), 0, "going out of glass it is not in");
+		assertFalse(inside[0]);
+		for (int i = 0; i < 3; i++)
+			assertEquals(came[i], way[i], 0);
+		assertTrue(at[1] < 0, "carried past the face");
+	}
+
+	@Test
+	void bentLightIsAskedForByAModeOfItsOwnAndOnlyRaysThatMetGlassAreTracedAgain() throws ReflectiveOperationException {
+		int bent = constant("MODE_BENT");
+		assertEquals(bent, Integer.parseInt(find(shader, "MODE_BENT = (\\d+)", "MODE_BENT")));
+		assertEquals(1, Integer.bitCount(bent));
+		assertEquals(0, bent & (1 | 2 | constant("MODE_LATE") | constant("MODE_MAPS")), "a bit of its own beside mirrored, bounced, late and maps");
+		// both the frame's and the late rays' dispatches carry it; the maps', which stained glass does not stop, do not
+		String java = readJava("gfx/vk/TracedSun.java");
+		assertTrue(java.contains("(int) mirrorLight[10] : 0) | (bentLight ? MODE_BENT : 0));"), "the frame's rays");
+		assertTrue(java.contains("putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0))"), "the late rays");
+		// the straight ray first; the bent way only where it met glass, and only with light to be bent
+		assertTrue(shader.contains("if (bent && glassMet && !viaGlass) {"));
+		assertTrue(shader.contains("if (!glassMet || (frame.bases.w & MODE_BENT) == 0)"), "meetThroughGlass is meet without glass or bending");
+		// what is mirrored and bounced is seen through glass as it is
+		assertTrue(shader.contains("meetThroughGlass(start.xyz, way, 256.0,") && shader.contains("meetThroughGlass(place, way, 48.0,"));
+		// light that leaves the glass going another way than it went in is not the sun's
+		assertTrue(shader.contains("return dot(way, towards) > 0.9999 ? 1.0 : 0.0;"));
+	}
+
+	private static String readJava(String path) {
+		try {
+			return Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris").resolve(path));
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
 	/** A constant {@code const uint NAME = <n>u} (among others on the line) in a shader's source. */
 	private static int uintConstant(String source, String name) {
 		return Integer.parseInt(find(source, "\\b" + name + " = (\\d+)u", name));
