@@ -59,9 +59,14 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// xyz: how far the camera has moved since last frame (added to a position relative to this frame's camera, it gives
 	// the position relative to last frame's), w: 1 when reflections of the screen are on and there is a last frame
 	vec4 uReflection;
-	// Not used. It held the view of the entity shadow map, which went with that map (docs/phases/13); it is kept so that
-	// the members after it keep their places, at which TerrainRenderer writes them.
-	mat4 uUnused;
+	// The lamps (docs/phases/14): x: the game's block light where the eye is, 0 to 15, or -1 when it is not known, y: its
+	// sky light there likewise (both for the light lamps give the air, sky/volumetric.frag), z: 1 when the lamps' traced
+	// shadows steadied over time (trace/lamps.frag) are bound this frame for the lighting pass, w: 1 when that pass's
+	// picture of last frame is there for it to build on. (It and the three after it are the room the entity shadow map's
+	// view had, which went with that map in docs/phases/13.)
+	vec4 uLamps;
+	// Not used; kept so that the members after them keep their places, at which TerrainRenderer writes them.
+	vec4 uUnused[3];
 	// x: not used (it said whether there was an entity shadow map), y: 1 when the sun's shadows on solid terrain have been
 	// traced this frame (terrain/resolve.frag reads them), z: 1 when mirrored rays have been traced this frame
 	// (uTracedMirror), w: 1 when bounced light has been traced and gathered this frame (uTracedBounce)

@@ -792,6 +792,11 @@ public final class AetherisClient {
 			depth = top + 8f / 9f - (float) eye.getPosition().y;
 		}
 		renderer.setUnderwater(submerged, depth, covered);
+		// the game's light where the eye is, for the light lamps give the air (of a lamp out of view, whether it could be
+		// lighting the air round the eye at all)
+		net.minecraft.core.BlockPos eyeAt = eye.getBlockPosition();
+		renderer.setEyeLight(mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, eyeAt),
+			mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, eyeAt));
 		renderer.setLightSources(AetherisConfig.LIGHT_SOURCES.get());
 		renderer.setShadowedLights(AetherisConfig.LIGHT_SHADOWS.get());
 		float[] held = AetherisConfig.HELD_LIGHTS.get() ? heldLight(mc) : null;

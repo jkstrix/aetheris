@@ -701,6 +701,140 @@ class TraceShaderTest {
 		assertEquals(9, packed >>> 28);
 	}
 
+	// ---- the lamps: their light in the air and their traced shadows steadied (docs/phases/14)
+
+	@Test
+	void theLampsSteadyingTheLightInTheAirAndTheLightingPassCompileWithTheTexturesTheRendererGives() {
+		// as TerrainRenderer.steadyLampShadows draws it: the answers, the depth, what was kept, the normals, the grid, the lightmap
+		assertEquals(List.of(0, 1, 2, 3, 4, 5), samplers(fragment("trace/lamps.frag")));
+		// as drawVolumetric: the frame's depth; the terrain's depth, normals and light levels and the rays' answers; the
+		// sun's two maps; the lamps' shadow pictures
+		assertEquals(List.of(0, 1, 2, 3, 4, 6, 7, 8), samplers(fragment("sky/volumetric.frag")));
+		// and the lighting pass, which reads what was steadied at 10 (a unit it did not use)
+		List<Integer> resolve = samplers(fragment("terrain/resolve.frag", Map.of("FAR_SHADOWS", "")));
+		assertTrue(resolve.contains(10), "the lighting pass reads the steadied lamps at 10: " + resolve);
+		assertEquals(resolve.stream().distinct().count(), resolve.size(), "no unit twice");
+	}
+
+	@Test
+	void theFramesLampNumbersAreWhereTheRendererWritesThem() throws ReflectiveOperationException {
+		Spirv spirv = fragmentModule("trace/lamps.frag", Map.of());
+		Map<String, Integer> offsets = spirv.memberOffsets(spirv.struct("TerrainFrame"));
+		assertEquals(field(com.comedymonkey.aetheris.terrain.TerrainRenderer.class, "LAMPS_AT").getInt(null), offsets.get("uLamps"), "uLamps");
+		// (the room it took was the unused view's: what comes after it has not moved)
+		assertEquals(2736, offsets.get("uReflection"));
+		assertEquals(2816, offsets.get("uEntityShadow"));
+		assertEquals(2832, offsets.get("uDepthScale"));
+		assertEquals(3248, offsets.get("uMotionFrame"));
+	}
+
+	@Test
+	void theLampsBitsAreReadWhereTheTracerWritesThemBySteadyingAndByTheAir() throws ReflectiveOperationException {
+		int most = constant("MOST_LIGHTS");
+		int perNumber = Integer.parseInt(find(shader, "reaches\\[i / (\\d+)\\]", "the lights a number holds"));
+		for (String path : new String[] {"trace/lamps.frag", "sky/volumetric.frag"}) {
+			String source = file(path);
+			assertEquals(perNumber, Integer.parseInt(find(source, "int word = i / (\\d+);", path + ": lights a number")));
+			assertEquals(perNumber, Integer.parseInt(find(source, "uint bit = uint\\(i % (\\d+)\\);", path + ": the bit")));
+			assertTrue(source.contains(".rgb + 0.5)"), path + " rounds the answer back to whole numbers");
+		}
+		assertEquals(most, Integer.parseInt(find(file("trace/lamps.frag"), "if \\(i >= (\\d+) \\|\\|", "the steadying's last traced light")));
+		assertEquals(most, Integer.parseInt(find(file("sky/volumetric.frag"), "else if \\(i < (\\d+) &&", "the air's last traced light")));
+		// The air takes a surface's answer for a lamp only where the tracer asked: from a surface that faces the lamp, by
+		// the same rule (with the way from the lamp to the surface, and the light taken to stand off the surface alike).
+		Matcher tracer = Pattern.compile("away >= one\\.w \\|\\| dot\\(normal, to - normal \\* ([0-9.]+)\\) > ([0-9.]+) \\* away").matcher(shader);
+		assertTrue(tracer.find(), "the tracer's rule for which surfaces it asks about a lamp was not found");
+		assertTrue(shader.contains("vec3 to = place - one.xyz;"), "the tracer's way is from the lamp to the surface");
+		String air = file("sky/volumetric.frag");
+		assertTrue(air.contains("vec3 to = end.place - lamp.at;"), "the air's way is from the lamp to the surface");
+		assertTrue(air.contains("dot(end.normal, to - end.normal * " + tracer.group(1) + ") <= " + tracer.group(2) + " * away"),
+			"the air asks the surface where the tracer did, and only there");
+	}
+
+	@Test
+	void theLampsAreTakenApartAndLitAsDirectBlockLightDoes() throws IOException, ReflectiveOperationException {
+		String lighting = Files.readString(ROOT.resolve("lib/lighting.glsl")), lamps = Files.readString(ROOT.resolve("lib/lamps.glsl"));
+		// the same text in both, for each rule lib/lamps.glsl copies
+		for (String rule : List.of(
+			// the marks: a carried light, shadow pictures, the steps, an added light's, a block's
+			"uLightColor[i].w > 0.5 && uLightColor[i].w < 1.5", "uLightColor[i].w >= 1.5", "floor(hue.b / 8.0)", "rg / 8.0);",
+			"> 127.5", "> 63.5", "> 31.5", "> 15.5", "> 7.5",
+			// an added light's way, unfolded, and its spread
+			"vec2 f = folded / 255.0 * 2.0 - 1.0;", "float under = max(-way.z, 0.0);",
+			"way.xy += vec2(way.x >= 0.0 ? -under : under, way.y >= 0.0 ? -under : under);", "cone / 255.0 * 6.2831853",
+			"1.0 - smoothstep(0.0, 1.0, min(off, spread) / spread)",
+			// lava's wavering
+			"vec3 at = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + uLightPlace[i].xyz;",
+			"float own = at.x * 1.7 + at.z * 2.3 + at.y * 0.9, turn = 6.2831853 * uTime.x / 180.0;",
+			"0.8 + 0.2 * (0.6 * sin(turn * 67.0 + own) + 0.4 * sin(turn * 151.0 + own * 1.9))",
+			// a block's lens on one side
+			"aim < 1.5 ? vec3(1.0, 0.0, 0.0) : aim < 2.5 ? vec3(-1.0, 0.0, 0.0) : aim < 3.5 ? vec3(0.0, 1.0, 0.0)",
+			": aim < 4.5 ? vec3(0.0, -1.0, 0.0) : aim < 5.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);", "smoothstep(-0.3, 0.15, dot(",
+			// how strong, the colour, the facing
+			"left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0)",
+			"vec3 own = hue / max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);",
+			"own = max(mix(vec3(dot(own, vec3(0.299, 0.587, 0.114))), own, 2.2), 0.0);",
+			"(dot(normal, toLight) * 0.5 + 0.5 + 0.4) / 1.4", "(max(dot(normal, toLight), 0.0) + 0.4) / 1.4"))
+		{
+			assertTrue(lighting.contains(rule), "lib/lighting.glsl no longer has: " + rule + " (lib/lamps.glsl copies it; change both)");
+			assertTrue(lamps.contains(rule), "lib/lamps.glsl does not have: " + rule);
+		}
+		// with rays, a surface close to a light is lit as if the light stood this far off it, in both
+		assertTrue(lighting.contains("normalize(to + normal * (tracedLightsKnown ? 0.6 : 0.35))"));
+		assertTrue(lamps.contains("normalize(to + normal * 0.6)"));
+		// and the marks are AddedLights' own
+		Class<?> added = com.comedymonkey.aetheris.terrain.AddedLights.class;
+		assertEquals(8.0, field(added, "STEP").getDouble(null));
+		assertEquals(128, field(added, "ADDED").getInt(null));
+		assertEquals(1, field(added, "SHADOWLESS").getInt(null));
+		assertTrue(lamps.contains("lamp.shadowless = mod(marks, 2.0) > 0.5;"));
+		assertTrue(lamps.contains("floor(marks / " + field(added, "CONE").getInt(null) + ".0)"));
+		assertEquals(255, field(added, "MOST_CONE").getInt(null));
+		assertEquals(255, field(added, "WAY_STEPS").getInt(null));
+		// (the air tells an added light from a block's by its blue before taking it apart: 128 marks of 8 and up)
+		int addedBlue = (int) (field(added, "ADDED").getInt(null) * field(added, "STEP").getDouble(null));
+		assertTrue(file("sky/volumetric.frag").contains("uLightColor[i].b >= " + addedBlue + ".0"), "an added light's blue begins at " + addedBlue);
+	}
+
+	@Test
+	void theAirReadsTheLampsShadowPicturesAsTheLightingPassDoes() throws IOException {
+		String lighting = Files.readString(ROOT.resolve("lib/lighting.glsl")), air = Files.readString(ROOT.resolve("sky/volumetric.frag"));
+		for (String rule : List.of("face = from.x > 0.0 ? 0.0 : 1.0;", "face = from.y > 0.0 ? 2.0 : 3.0;", "face = from.z > 0.0 ? 4.0 : 5.0;",
+			"vec3 up = way.y != 0.0 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);", "vec3 right = cross(up, -way);",
+			"float compared = max(along - 0.04 - 0.025 * along, uLightInfo.y);", "float near = uLightInfo.y, far = reach + 1.0;",
+			"float depth = ((far + near) / (far - near) - 2.0 * far * near / ((far - near) * compared)) * 0.5 + 0.5;",
+			"vec2 squares = uLightInfo.zw / vec2(6.0, 8.0);", "(vec2(face, place) * squares + within) / uLightInfo.zw"))
+		{
+			assertTrue(lighting.contains(rule), "lightShadow no longer has: " + rule + " (sky/volumetric.frag's lampPicture copies it; change both)");
+			assertTrue(air.contains(rule), "lampPicture does not have: " + rule);
+		}
+	}
+
+	@Test
+	void theLampsReachKeptAsideForTheAirCompilesAndKeepsTheLampsBitsAlone() throws IOException {
+		// as TerrainRenderer.keepLampsForAir draws it: the tracer's answers and the terrain's depth
+		assertEquals(List.of(0, 1), samplers(fragment("trace/airlamps.frag")));
+		int perNumber = Integer.parseInt(find(shader, "reaches\\[i / (\\d+)\\]", "the lights a number holds"));
+		String kept = file("trace/airlamps.frag");
+		// the lamps' bits and nothing above them: the tracer's red carries how many lamps glass coloured just above
+		// (lib/lighting.glsl, LAMPS_LISTED_SHIFT), which the air must not take for lamps
+		assertTrue(kept.contains("const uint LAMP_BITS = (1u << " + perNumber + ") - 1u;"), "the lamps' bits of a number");
+		assertTrue(kept.contains("& uvec3(LAMP_BITS)"), "masked off as they are read");
+		assertTrue(kept.contains("bit < " + perNumber + "u"), "every lamp's bit kept");
+		String lighting = Files.readString(ROOT.resolve("lib/lighting.glsl"));
+		assertEquals(perNumber, Integer.parseInt(find(lighting, "LAMPS_LISTED_SHIFT = (\\d+)u", "where the count of lamps glass coloured begins")),
+			"the count of lamps glass coloured begins just above the lamps' bits");
+		// and the air reads one kept answer at its own pixel, at the size it is drawn
+		assertTrue(file("sky/volumetric.frag").contains("texelFetch(uLampsForAir, ivec2(gl_FragCoord.xy), 0)"));
+	}
+
+	private static Field field(Class<?> owner, String name) throws NoSuchFieldException {
+		Field field = owner.getDeclaredField(name);
+		field.setAccessible(true);
+		return field;
+	}
+
+
 	/**
 	 * The late rays are sent in as many groups as trace/late.comp says (TracedSun.traceLate): the groups it writes are the
 	 * image's size over 8, the ray shader's groups are 8 by 8 as the direct dispatch counts them, and the three numbers fit
@@ -763,6 +897,11 @@ class TraceShaderTest {
 
 	/** The same, with these defined, as the renderer gives them. */
 	private static List<DescriptorBinding> fragment(String path, Map<String, String> defines) {
+		return fragmentModule(path, defines).bindings;
+	}
+
+	/** A fragment shader of the engine's, compiled for OpenGL, as a module to look into. */
+	private static Spirv fragmentModule(String path, Map<String, String> defines) {
 		long compiler = shaderc_compiler_initialize(), options = shaderc_compile_options_initialize(), result = 0;
 		// (the source is put in memory of its own, not on LWJGL's scratch stack: the lighting pass with its includes is
 		// larger than the 64 KB that stack has)
@@ -775,7 +914,7 @@ class TraceShaderTest {
 			result = shaderc_compile_into_spv(compiler, source, shaderc_glsl_fragment_shader, name, entry, options);
 			assertTrue(result != 0, path + ": the compiler returned nothing");
 			assertEquals(shaderc_compilation_status_success, shaderc_result_get_compilation_status(result), path + " did not compile:\n" + shaderc_result_get_error_message(result));
-			return new Spirv(shaderc_result_get_bytes(result)).bindings;
+			return new Spirv(shaderc_result_get_bytes(result));
 		} finally {
 			if (result != 0)
 				shaderc_result_release(result);

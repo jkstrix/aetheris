@@ -101,6 +101,12 @@ bool tracedLightsKnown = false;
 // (the same from the eight pixels round this one, for softening: set with tracedLights, or left as nothing)
 uvec3 tracedAround[8] = uvec3[8](uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u));
 
+// The lamps' traced reach steadied over time (trace/lamps.frag), where there is such an answer: for each of red, green
+// and blue, the share of the light the lamps rays are asked about would give this place directly that does reach it;
+// alpha 1 where it holds. Set by the pass that has one. With it, those lamps' light is worked out as if it arrived, and
+// the sum taken down by this share; their answers one by one (tracedLight) are not read.
+vec4 tracedLampsSteady = vec4(0.0);
+
 float tracedLight(int i) {
 	if (i >= 63)
 		return 1.0;
@@ -368,6 +374,9 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 	carried = vec3(0.0);
 	float weight = 0.0, facing = 0.0;
 	vec3 colour = vec3(0.0), gleam = vec3(0.0), direct = vec3(0.0), directGleam = vec3(0.0), whole = vec3(0.0);
+	// (the added lights' light that the steadied share is to take down, and their highlights, gathered apart)
+	bool steadied = tracedLightsKnown && tracedLampsSteady.a > 0.5;
+	vec3 addedSteadied = vec3(0.0), addedSteadiedGleam = vec3(0.0);
 	int count = int(uLightInfo.x);
 	// Which lights to look at. The space round the camera is divided into cells of four blocks, 32 by 16 by 32 of them,
 	// and each cell lists the eight lights that matter most in it (TerrainRenderer.sortLightsIntoCells), in a texture two
@@ -450,11 +459,17 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 			}
 			if (strength <= 0.0)
 				continue;
-			float reaches = shadowless ? 1.0 : tracedLightsKnown ? tracedLight(i)
-				: uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0;
-			// (and coloured by stained glass on its way, as rays found it: made strong as a lamp's is, below)
+			// (coloured by stained glass on its way, as rays found it: made strong as a lamp's is, below)
 			vec3 glass = tracedLightsKnown && !shadowless ? tracedLampColour(i) : vec3(1.0);
 			glass *= glass;
+			if (steadied && !shadowless) {
+				// (its own colour through glass light by light; the steadied share, for all such lamps, after the loop)
+				addedSteadied += own * strength * faces * glass;
+				addedSteadiedGleam += own * strength * glass * highlightFrom(toLight, normal, toCamera, roughness, f0);
+				continue;
+			}
+			float reaches = shadowless ? 1.0 : tracedLightsKnown ? tracedLight(i)
+				: uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0;
 			carried += own * strength * faces * reaches * glass;
 			shine += own * strength * reaches * glass * highlightFrom(toLight, normal, toCamera, roughness, f0);
 			continue;
@@ -504,7 +519,7 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// Terrain in the way takes the light's direct part, its facing and its highlight, and leaves the part that has
 		// bounced about, which the game's light level still measures.
 		// (as rays found it, where they were sent: every light then has its shadows, not only the few with shadow pictures)
-		float reaches = open * (tracedLightsKnown ? tracedLight(i)
+		float reaches = open * (steadied ? 1.0 : tracedLightsKnown ? tracedLight(i)
 			: uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0);
 		weight += share;
 		facing += share * towards * reaches;
@@ -527,6 +542,12 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		glass *= glass;
 		direct += strength * reaches * towards * own * glass;
 		directGleam += strength * reaches * own * glass * highlightFrom(toLight, normal, toCamera, roughness, f0);
+	}
+	if (steadied) {
+		carried += addedSteadied * tracedLampsSteady.rgb;
+		shine += addedSteadiedGleam * tracedLampsSteady.rgb;
+		direct *= tracedLampsSteady.rgb;
+		directGleam *= tracedLampsSteady.rgb;
 	}
 	if (weight <= 0.0)
 		return;
