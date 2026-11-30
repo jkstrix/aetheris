@@ -161,6 +161,36 @@ Streamline reports it supported on a Vulkan device (first thing to check: the do
 Reflex markers, colour without the HUD, depth and motion vectors; otherwise Smooth Motion through F0, which needs
 nothing more from the mod than F0 itself and a note in the settings screen saying where to switch it on.
 
+#### F1 as settled on 2026-11-30
+
+F0 passed: the frame is presented through a Vulkan swapchain of the mod's own on the owner's card. And the DLSS SDK
+turned out to have what Streamline's pages did not say: NGX's own interface to DLSS Frame Generation for Vulkan
+(`nvsdk_ngx_defs_dlssg.h`, `nvsdk_ngx_helpers_dlssg_vk.h`, and `doc/DLSS-FG Programming Guide.pdf`). The application
+gives it the finished frame, depth, motion vectors and the camera's matrices, is given back a frame between this one
+and the last, and presents both itself. No swapchain is taken over and Streamline is not needed. So:
+
+- **Two routes, both kept.** Smooth Motion needs nothing more than `presentThroughVulkan` and the owner's switch in
+  NVIDIA's app; it is tried first because it costs nothing. DLSS Frame Generation through NGX is built as the mod's own.
+- **One Vulkan device for upscaling, frame generation and presenting.** Today DLSS runs on one device and the
+  presenter on another; frame generation needs the frame, its depth and its motion on the device that presents. A
+  single device is made with NGX's extensions and the presenting ones together, and both users are given it.
+- **The bridge** gains frame generation: whether the card and driver offer it, the extensions it asks for, create for
+  a size and backbuffer format, evaluate, release; and NVIDIA's second file, `nvngx_dlssg.dll`, pinned, hash-checked
+  and fetched by the same box as the first.
+- **What it is given**: the finished frame as presented (with the interface); the frame before the interface was drawn
+  (the engine has it at the point where it brings the world up to the window's size), so that the interface is not
+  smeared; depth and motion at the render size, the same pictures DLSS is given; clip-to-previous-clip and the other
+  matrices, without jitter.
+- **Presenting two frames for one drawn**: the generated frame first, then the real one half a frame's time later.
+  The pacing is the hard part and is designed from NVIDIA's guide, not guessed: who waits, on which thread, and what
+  vertical sync and the game's frame limiter mean then.
+- **Latency.** Showing a frame between two means holding the newer one back. NVIDIA pairs frame generation with
+  Reflex for that reason; whether the mod can use Reflex on its Vulkan device (`NvLowLatencyVk`) is to be found out.
+
+Accepted when: with it on, the frame rate shown is about twice the frame rate drawn, the generated frames are not
+visibly wrong standing still or turning, the interface does not smear, switching it off restores today's presenting
+without a restart, and the added delay is measured.
+
 ### Later, not planned here
 
 Ray Reconstruction in place of the denoiser; FSR as a third upscaler; true motion vectors for entities.
