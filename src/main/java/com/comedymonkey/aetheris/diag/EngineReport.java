@@ -83,6 +83,9 @@ public final class EngineReport {
 		lines.add(String.format(Locale.ROOT, "  %d blended sections, %d draw calls, %.2f ms CPU, %,d transparency re-sorts", renderer.sectionsDrawn(),
 			renderer.drawCalls(), engine.terrainDrawCpuMillis(), engine.terrain().translucentResorts()));
 
+		// (Sable's sub-levels and Create's contraptions; shown only when there are any)
+		if (renderer.structures().structureCount() > 0)
+			lines.add("structures: " + renderer.structures().describe());
 		lines.add("materials: " + renderer.pbrCoverage());
 		for (String line : renderer.timings().lines())
 			lines.add("  " + line);

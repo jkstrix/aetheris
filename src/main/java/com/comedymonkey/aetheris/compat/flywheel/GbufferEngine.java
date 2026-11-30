@@ -56,7 +56,8 @@ final class GbufferEngine extends EngineImpl {
 	 * given. Called by the engine where it draws its solid terrain, with the frame's context.
 	 */
 	void drawGbuffer(RenderContext context, GbufferGuest.Frame frame, ShapeCapture capture) {
-		if (fallbackDue)
+		// (with no programs this frame, nothing is drawn here and Flywheel's draw takes everything, as without the G-buffer)
+		if (fallbackDue || !GbufferPrograms.available())
 			return;
 		List<TextureBinding> maps = List.of(new TextureBinding(GbufferPrograms.NORMAL_UNIT, frame.normalAtlas(), frame.atlasSampler()),
 			new TextureBinding(GbufferPrograms.SPECULAR_UNIT, frame.specularAtlas(), frame.atlasSampler()));
