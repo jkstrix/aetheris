@@ -146,9 +146,9 @@ final class AutoExposure {
 	 * automatic exposure is off: the same rate, and no more than a quarter of a second at a step.
 	 */
 	static float easeGlare(Minecraft mc, float glare, float wanted) {
-		double now = mc.level == null ? glareSeconds : (mc.level.getGameTime() + (double) mc.getTimer().getGameTimeDeltaPartialTick(false)) / 20.0;
-		double step = Double.isNaN(glareSeconds) || Double.isNaN(now) ? 0 : Math.max(0, Math.min(now - glareSeconds, GLARE_STEP_SECONDS));
-		glareSeconds = now;
+		double seconds = mc.level == null ? glareSeconds : (mc.level.getGameTime() + (double) mc.getTimer().getGameTimeDeltaPartialTick(false)) / 20.0;
+		double step = Double.isNaN(glareSeconds) || Double.isNaN(seconds) ? 0 : Math.max(0, Math.min(seconds - glareSeconds, GLARE_STEP_SECONDS));
+		glareSeconds = seconds;
 		return glare + (wanted - glare) * (float) -Math.expm1(-step * GLARE_RATE);
 	}
 
