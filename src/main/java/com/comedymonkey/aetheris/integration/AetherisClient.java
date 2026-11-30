@@ -83,6 +83,10 @@ public final class AetherisClient {
 		});
 		modBus.addListener(McPbrAtlases::onStitched);
 		modBus.addListener(DrownedGlow::onAddLayers);
+		// (the textures creatures and block entities are drawn with, whose colours the ray tracer is told: another resource
+		// pack may make every one of them another)
+		modBus.addListener((net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent event) -> event
+			.registerReloadListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) resources -> TextureLooks.forget()));
 		// Far terrain, the client's end. The link is the renderer's one source of tiles whatever kind of world this is:
 		// in singleplayer it reads the store of the client's own server; on a server with the mod it asks that server and
 		// keeps what arrives; on a server without it, it keeps what this client captures from the chunks it is sent.
@@ -460,8 +464,12 @@ public final class AetherisClient {
 				// should simply have the game's shadows when ray tracing is off: "yeah that works for the shadows").
 				boolean byRays = renderer.sunTracer() != null && AetherisConfig.ENTITY_SHADOWS.get();
 				entitiesByRays = byRays;
-				if (byRays) {
-					EntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ);
+				// (the textures the captures below find their colours in, a few read back a frame)
+				TextureLooks.frame(controller.engine().device());
+				// With traced reflections creatures and the player are seen in water, glass and polished blocks: they are in
+				// what the rays are sent through for that even with entity shadows off, where only mirrored rays meet them.
+				if (byRays || renderer.sunTracer() != null && renderer.mirrorsByRays()) {
+					EntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ, byRays);
 				} else {
 					EntityCapture.noFrame();
 					if (renderer.sunTracer() != null)

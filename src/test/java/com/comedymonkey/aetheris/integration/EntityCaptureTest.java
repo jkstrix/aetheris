@@ -51,24 +51,27 @@ class EntityCaptureTest {
 		return (MultiBufferSource) read(EntityCapture.class, "SOURCE");
 	}
 
+	private static ShapeWriter writer() throws ReflectiveOperationException {
+		return (ShapeWriter) read(EntityCapture.class, "WRITER");
+	}
+
 	private static ByteBuffer quads() throws ReflectiveOperationException {
-		return (ByteBuffer) read(EntityCapture.class, "quads");
+		return writer().corners();
 	}
 
-	private static int vertices() throws ReflectiveOperationException {
-		return (int) read(EntityCapture.class, "vertices");
+	/** The quads written down since the capture began, the last of them finished as a capture finishes them. */
+	private static int written() throws ReflectiveOperationException {
+		return writer().finish();
 	}
 
-	private static void setVertices(int count) throws ReflectiveOperationException {
-		Field field = EntityCapture.class.getDeclaredField("vertices");
-		field.setAccessible(true);
-		field.setInt(null, count);
-	}
-
+	/**
+	 * A capture begun, as EntityCapture.update begins one, with every texture taken as one that cannot be read (the tests
+	 * have no game to read textures from): a mid grey, covered all over, so that nothing is left out for being holes.
+	 */
 	@BeforeEach
 	@AfterEach
 	void nothingWrittenDown() throws ReflectiveOperationException {
-		setVertices(0);
+		writer().begin(texture -> TextureMeans.NONE);
 	}
 
 	/** An armour stand where the camera's frame finds it, that was {@code dx, dy, dz} from where it is now a tick ago. */
@@ -129,6 +132,7 @@ class EntityCaptureTest {
 
 	@Test
 	void anInvisibleEntityIsNeverGiven() throws ReflectiveOperationException {
+		// (nor a player watching as a spectator, which needs a level to make and is not made here: EntityCapture.given)
 		ArmorStand stand = standAt(2, 0, 0);
 		assertTrue(given(stand, 0));
 		stand.setInvisible(true);
@@ -178,29 +182,53 @@ class EntityCaptureTest {
 	}
 
 	@Test
-	void quadsAreWrittenDownAndLinesStripsAndTextAreNot() throws ReflectiveOperationException {
+	void quadsAreWrittenDownAndLinesStripsTextGlintAndEyesAreNot() throws ReflectiveOperationException {
 		MultiBufferSource source = source();
-		VertexConsumer writer = source.getBuffer(RenderType.entitySolid(SKIN));
-		assertSame(writer, source.getBuffer(RenderType.entityCutoutNoCull(SKIN)), "every kind of quads an entity is drawn with");
-		assertSame(writer, source.getBuffer(RenderType.entityTranslucent(SKIN)));
-		assertSame(writer, source.getBuffer(RenderType.armorCutoutNoCull(SKIN)));
-		assertSame(writer, source.getBuffer(RenderType.solid()), "and a falling block's own");
-		assertNotSame(writer, source.getBuffer(RenderType.lines()), "a fishing line");
-		assertNotSame(writer, source.getBuffer(RenderType.leash()), "a lead, drawn as a strip of triangles");
+		// every kind of quads an entity is drawn with, each in a lane of its own (ShapeWriter), and a falling block's own
+		RenderType[] kept = {RenderType.entitySolid(SKIN), RenderType.entityCutoutNoCull(SKIN), RenderType.entityTranslucent(SKIN), RenderType.armorCutoutNoCull(SKIN),
+			RenderType.solid()};
+		for (RenderType type : kept) {
+			VertexConsumer lane = source.getBuffer(type);
+			assertNotSame(ShapeWriter.NOTHING, lane, type.name + " is kept");
+			assertSame(lane, source.getBuffer(type), "the same lane each time for " + type.name);
+		}
+		assertSame(ShapeWriter.NOTHING, source.getBuffer(RenderType.lines()), "a fishing line");
+		assertSame(ShapeWriter.NOTHING, source.getBuffer(RenderType.leash()), "a lead, drawn as a strip of triangles");
 		// The name over an entity is quads as well: kept, it cast a floating rectangle of shadow over a player's or a named
 		// creature's head.
 		ResourceLocation font = ResourceLocation.withDefaultNamespace("default/0");
-		assertNotSame(writer, source.getBuffer(RenderType.text(font)), "a name's letters");
-		assertNotSame(writer, source.getBuffer(RenderType.textSeeThrough(font)), "seen through walls");
-		assertNotSame(writer, source.getBuffer(RenderType.textPolygonOffset(font)));
-		assertNotSame(writer, source.getBuffer(RenderType.textIntensity(font)));
-		assertNotSame(writer, source.getBuffer(RenderType.textBackground()), "the plate behind a name");
-		assertNotSame(writer, source.getBuffer(RenderType.textBackgroundSeeThrough()));
+		assertSame(ShapeWriter.NOTHING, source.getBuffer(RenderType.text(font)), "a name's letters");
+		assertSame(ShapeWriter.NOTHING, source.getBuffer(RenderType.textSeeThrough(font)), "seen through walls");
+		assertSame(ShapeWriter.NOTHING, source.getBuffer(RenderType.textPolygonOffset(font)));
+		assertSame(ShapeWriter.NOTHING, source.getBuffer(RenderType.textIntensity(font)));
+		assertSame(ShapeWriter.NOTHING, source.getBuffer(RenderType.textBackground()), "the plate behind a name");
+		assertSame(ShapeWriter.NOTHING, source.getBuffer(RenderType.textBackgroundSeeThrough()));
+		// An enchantment's glint is the item's quads again: written to the same writer, every corner went down twice and the
+		// item's quads came out as nothing. Glowing eyes are the head again, and a charged creeper's swirl is light.
+		assertSame(ShapeWriter.NOTHING, source.getBuffer(RenderType.entityGlint()), "the glint");
+		assertSame(ShapeWriter.NOTHING, source.getBuffer(RenderType.armorEntityGlint()));
+		assertSame(ShapeWriter.NOTHING, source.getBuffer(RenderType.eyes(SKIN)), "glowing eyes");
+		assertSame(ShapeWriter.NOTHING, source.getBuffer(RenderType.energySwirl(SKIN, 0, 0)), "a charged creeper's swirl");
 
 		VertexConsumer nothing = source.getBuffer(RenderType.lines());
 		nothing.addVertex(1, 2, 3).setColor(-1).setNormal(0, 1, 0);
 		nothing.addVertex(4, 5, 6).setColor(-1).setNormal(0, 1, 0);
-		assertEquals(0, vertices(), "nothing of a line is kept");
+		assertEquals(0, written(), "nothing of a line is kept");
+	}
+
+	@Test
+	void anEnchantedItemsQuadsAreWrittenOnceWholeThoughItsGlintTakesEveryCornerToo() throws ReflectiveOperationException {
+		MultiBufferSource source = source();
+		// as ItemRenderer.getFoilBuffer gives them: one consumer that passes each corner to the glint's buffer and the item's
+		VertexConsumer both = com.mojang.blaze3d.vertex.VertexMultiConsumer.create(source.getBuffer(RenderType.entityGlint()),
+			source.getBuffer(RenderType.itemEntityTranslucentCull(SKIN)));
+		float[][] corners = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+		for (float[] corner : corners)
+			both.addVertex(corner[0], corner[1], corner[2]).setColor(-1).setUv(0, 0).setOverlay(0).setLight(0xF000F0).setNormal(0, 0, 1);
+		assertEquals(1, written(), "one quad");
+		for (int i = 0; i < 4; i++)
+			for (int axis = 0; axis < 3; axis++)
+				assertEquals(corners[i][axis], quads().getFloat(i * 12 + axis * 4), 1e-6, "corner " + i + " axis " + axis);
 	}
 
 	@Test
@@ -214,7 +242,13 @@ class EntityCaptureTest {
 		for (float[] corner : corners)
 			writer.addVertex(pose.last(), corner[0], corner[1], corner[2]).setColor(255, 255, 255, 255).setUv(0, 0).setOverlay(0).setLight(0xF000F0)
 				.setNormal(pose.last(), 0, 0, 1);
-		assertEquals(4, vertices(), "four corners, and nothing for colour, texture, light or normal");
+		assertEquals(1, written(), "four corners, one quad");
+		// how it looks: a mid grey (no texture can be read here) in full light, facing the way it is wound (towards +z,
+		// turned a quarter about up: towards +x)
+		int look = writer().looks().getInt(0);
+		assertEquals(com.comedymonkey.aetheris.terrain.ShapeLooks.colour(0.6f, 0.6f, 0.6f, 15, 15), look);
+		float[] facing = com.comedymonkey.aetheris.terrain.ShapeLooks.unpackFacing(writer().looks().getInt(4));
+		assertEquals(1, facing[0], 1e-3);
 		// turned a quarter about up: x goes to -z
 		float[][] expected = {{3, -1, 4}, {3, -1, 3}, {3, 0, 3}, {3, 0, 4}};
 		ByteBuffer quads = quads();
@@ -238,7 +272,7 @@ class EntityCaptureTest {
 		PoseStack pose = new PoseStack();
 		pose.translate(-2, 0.5, 0);
 		source().getBuffer(RenderType.entityCutout(SKIN)).putBulkData(pose.last(), quad, 1, 1, 1, 1, 0xF000F0, 0);
-		assertEquals(4, vertices());
+		assertEquals(1, written());
 		assertEquals(-2, quads().getFloat(0), 1e-6);
 		assertEquals(1.5, quads().getFloat(4), 1e-6);
 		assertEquals(-1, quads().getFloat(2 * 12), 1e-6, "the third corner, moved with the pose");
@@ -251,19 +285,22 @@ class EntityCaptureTest {
 		VertexConsumer writer = source().getBuffer(RenderType.entitySolid(SKIN));
 		for (int i = 0; i < most * 4 + 7; i++)
 			writer.addVertex(i, 0, 0);
-		assertEquals(most * 4, vertices(), "the rest are dropped, not written past the end");
+		assertEquals(most, written(), "the rest are dropped, not written past the end");
+		assertTrue(writer().full());
 		assertEquals(most * 4 - 1, quads().getFloat((most * 4 - 1) * 12), "the last kept is the last there was room for");
 
-		setVertices(0);
+		writer().begin(texture -> TextureMeans.NONE);
 		for (int i = 0; i < 4 * 5 + 2; i++)
 			writer.addVertex(i, 0, 0);
-		assertEquals(5, vertices() / 4, "a quad cut off part way is not given (update gives vertices / 4)");
+		assertEquals(5, written(), "a quad cut off part way is not given");
 	}
 
 	@Test
 	void whatIsWrittenDownIsWhatTheTracerTakesAndNoMoreThanItHasRoomFor() throws ReflectiveOperationException {
 		Class<?> tracer = Class.forName("com.comedymonkey.aetheris.gfx.vk.TracedSun");
 		int most = (int) read(EntityCapture.class, "MOST_QUADS"), quadBytes = (int) read(EntityCapture.class, "QUAD_BYTES");
+		assertEquals(most * com.comedymonkey.aetheris.terrain.ShapeLooks.BYTES, writer().looks().capacity(), "a look for every quad");
+		assertTrue(writer().looks().isDirect());
 		// (the entities and the block entities have room for as many quads each: TracedSun.Shapes)
 		int tracerMost = (int) read(tracer, "MOST_SHAPE_QUADS"), cornerBytes = (int) read(tracer, "SHAPE_VERTEX_BYTES");
 		assertTrue(most <= tracerMost, "the tracer has room for every quad taken: " + most + " against " + tracerMost);

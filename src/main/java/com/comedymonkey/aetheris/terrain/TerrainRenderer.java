@@ -1828,6 +1828,14 @@ public final class TerrainRenderer implements AutoCloseable {
 		tracedReflections = on;
 	}
 
+	/**
+	 * Whether mirrored rays are sent while there is a tracer: traced reflections and reflections both on. What is to be
+	 * seen in them (creatures, the player) is then given to the tracer even where it casts no traced shadow.
+	 */
+	public boolean mirrorsByRays() {
+		return tracedReflections && reflections;
+	}
+
 	/** How strong light that has bounced once is, while there is a tracer: 1 for as the rays find it, 0 for none. */
 	public void setTracedBounce(float strength) {
 		tracedBounce = Math.max(0, strength);

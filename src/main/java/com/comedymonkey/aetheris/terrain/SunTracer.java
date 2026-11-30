@@ -108,6 +108,33 @@ public interface SunTracer extends AutoCloseable {
 	default void setBlockEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {}
 
 	/**
+	 * The entities' shapes as {@link #setEntities} takes them, with how each quad looks ({@link ShapeLooks}: its colour,
+	 * the light it is drawn in, which way it faces), so that mirrored rays may meet them and bring back what they look like:
+	 * creatures and the player seen in water, glass and polished blocks. Only read during the call.
+	 *
+	 * @param looks       one for each quad, in the order of the corners; null for none known (they are then not mirrored)
+	 * @param castShadows whether they stop the sun's, the moon's and the lamps' light; if not, mirrored rays alone meet
+	 *                    them (entity shadows off, traced reflections on). A tracer that cannot keep them for mirrors
+	 *                    alone then has none
+	 */
+	default void setEntities(ByteBuffer corners, ByteBuffer looks, int quadCount, boolean castShadows, double anchorX, double anchorY, double anchorZ) {
+		if (castShadows)
+			setEntities(corners, quadCount, anchorX, anchorY, anchorZ);
+		else
+			setEntities(null, 0, anchorX, anchorY, anchorZ);
+	}
+
+	/** The block entities' shapes as {@link #setBlockEntities} takes them, with how each quad looks, as for the entities. */
+	default void setBlockEntities(ByteBuffer corners, ByteBuffer looks, int quadCount, double anchorX, double anchorY, double anchorZ) {
+		setBlockEntities(corners, quadCount, anchorX, anchorY, anchorZ);
+	}
+
+	/** The shapes of what another renderer moves on the GPU as {@link #setParts} takes them, with how each quad looks. */
+	default void setParts(ByteBuffer corners, ByteBuffer looks, int quadCount, double anchorX, double anchorY, double anchorZ) {
+		setParts(corners, quadCount, anchorX, anchorY, anchorZ);
+	}
+
+	/**
 	 * The block atlas, for rays that meet a quad with holes in it to read: red, green, blue and alpha bytes, row by row.
 	 * Only read during the call. Until it is given, every quad counts as solid all over.
 	 */

@@ -32,6 +32,7 @@ import org.lwjgl.system.MemoryUtil;
 
 import com.comedymonkey.aetheris.mesh.TerrainVertex;
 import com.comedymonkey.aetheris.shader.GlslPreprocessor;
+import com.comedymonkey.aetheris.terrain.ShapeLooks;
 import com.comedymonkey.aetheris.testing.TestNatives;
 
 /**
@@ -355,6 +356,78 @@ class TraceShaderTest {
 		String reader = Files.readString(ROOT.resolve("lib/late_rays.glsl"));
 		assertTrue(reader.contains("mod(floor(taken / " + (1 << Integer.parseInt(shifts.group(1))) + ".0), 16.0)"), "green read where it was written");
 		assertTrue(reader.contains("mod(floor(taken / " + (1 << Integer.parseInt(shifts.group(2))) + ".0), 16.0)"), "blue read where it was written");
+	}
+
+	@Test
+	void mirroredRaysMeetEverythingWithALookAndBouncedLightTheTerrainAlone() throws ReflectiveOperationException {
+		int terrain = constant("MASK_TERRAIN"), entities = constant("MASK_ENTITIES"), blockEntities = constant("MASK_BLOCK_ENTITIES"), parts = constant("MASK_PARTS");
+		int mirroredOnly = constant("MASK_MIRRORED_ONLY");
+		// entities given only to be seen in mirrors are in a bit of their own, which no ray that asks whether light is
+		// stopped asks for
+		assertEquals(1, Integer.bitCount(mirroredOnly));
+		assertEquals(0, mirroredOnly & (terrain | entities | blockEntities | parts));
+		assertTrue(mirroredOnly < 0x100, "within an instance's mask");
+		int all = Integer.decode(find(shader, "MASK_ALL = (0x[0-9a-fA-F]+)u", "MASK_ALL"));
+		assertEquals(0, all & mirroredOnly, "no shadow ray meets what is only to be mirrored");
+		assertEquals(terrain | entities | blockEntities | parts | mirroredOnly, Integer.decode(find(shader, "MASK_MIRRORED = (0x[0-9a-fA-F]+)u", "MASK_MIRRORED")));
+		// who asks for what: mirrored rays everything, bounced light the terrain (its colour is in its vertices)
+		find(shader, "meet\\(start\\.xyz, way, 256\\.0, (MASK_MIRRORED),", "the mirrored rays' mask");
+		find(shader, "meet\\(place, way, 48\\.0, (MASK_TERRAIN),", "the bounced rays' mask");
+		// and a set of shapes is told from a structure by the mark its entry has, the same on both sides
+		assertEquals(constant("SHAPE_ENTRY"), (int) Long.parseLong(find(shader, "const uint SHAPE = 0x([0-9a-fA-F]+)u;", "SHAPE"), 16));
+	}
+
+	@Test
+	void aShapesLookIsTakenApartAsShapeLooksPutsItTogether() {
+		Spirv spirv = tracer(false);
+		assertEquals(4, spirv.arrayStride(spirv.struct("Looks"), 0), "read a word at a time");
+		int perQuad = Integer.parseInt(find(shader, "look = looks\\.look\\[quad \\* (\\d+)u\\];", "the words a quad's look has"));
+		assertEquals(ShapeLooks.BYTES, perQuad * 4, "as many words as ShapeLooks has bytes");
+		find(shader, "(facing = looks\\.look\\[quad \\* " + perQuad + "u \\+ 1u\\];)", "the facing, the second word");
+		// colour: a byte each from the bottom, made linear as the terrain's is
+		find(shader, "(colour = pow\\(vec3\\(look & 255u, look >> 8 & 255u, look >> 16 & 255u\\) / 255\\.0, vec3\\(2\\.2\\)\\);)", "the colour");
+		// light: block light the low four bits of the top byte, sky light the high four, as three bits for marks' places
+		find(shader, "(\\(look >> 24 & 15u\\) >> 1 << 10 \\| \\(look >> 28 & 15u\\) >> 1 << 13)", "the light levels");
+		int block = ShapeLooks.colour(0, 0, 0, 13, 0), sky = ShapeLooks.colour(0, 0, 0, 0, 9);
+		assertEquals(13, block >>> 24 & 15);
+		assertEquals(9, sky >>> 28 & 15);
+		// and the terrain's marks hold light levels at the same places, three bits each (marksOf)
+		find(shader, "(\\(block >> 5\\) << 10 \\| \\(sky >> 5\\) << 13)", "the terrain's marks' light levels");
+		// facing: two numbers of sixteen bits, -1 to 1 over 0 to 65535, through the same unpackNormal as directions from OpenGL
+		find(shader, "(unpackNormal\\(vec2\\(facing & 65535u, facing >> 16\\) / 65535\\.0 \\* 2\\.0 - 1\\.0\\))", "the facing");
+		find(shader, "(vec3 n = vec3\\(encoded, 1\\.0 - abs\\(encoded\\.x\\) - abs\\(encoded\\.y\\)\\);)", "unpackNormal");
+		// (unpackNormal as the shader has it, against the packing's own inverse, for a direction with z above and below 0)
+		for (float[] direction : new float[][] {{0.3f, -0.8f, 0.52f}, {-0.6f, 0.2f, -0.77f}}) {
+			int word = ShapeLooks.facing(direction[0], direction[1], direction[2]);
+			float u = (word & 0xFFFF) / 65535f * 2 - 1, v = (word >>> 16) / 65535f * 2 - 1;
+			float x = u, y = v, z = 1 - Math.abs(u) - Math.abs(v);
+			if (z < 0) {
+				x = (1 - Math.abs(v)) * (u >= 0 ? 1 : -1);
+				y = (1 - Math.abs(u)) * (v >= 0 ? 1 : -1);
+			}
+			float length = (float) Math.sqrt(x * x + y * y + z * z);
+			float[] back = ShapeLooks.unpackFacing(word);
+			assertEquals(back[0], x / length, 1e-6);
+			assertEquals(back[1], y / length, 1e-6);
+			assertEquals(back[2], z / length, 1e-6);
+		}
+		find(shader, "(n\\.xy = \\(1\\.0 - abs\\(n\\.yx\\)\\) \\* vec2\\(n\\.x >= 0\\.0 \\? 1\\.0 : -1\\.0, n\\.y >= 0\\.0 \\? 1\\.0 : -1\\.0\\);)", "unpackNormal's lower half");
+	}
+
+	@Test
+	void flywheelsVerticesAreWrittenDownAsCapturedShapesReadsThem() throws IOException {
+		// assets/aetheris/flywheel/gbuffer.vert is put together by Flywheel's compiler and cannot be compiled here: its
+		// writing is checked as text against CapturedShapes' reading
+		String vertex = Files.readString(ROOT.resolveSibling("flywheel").resolve("gbuffer.vert"));
+		assertTrue(vertex.contains("uvec4 _aetheris_captured[];"), "four words a vertex");
+		assertEquals(16, com.comedymonkey.aetheris.terrain.CapturedShapes.VERTEX_BYTES);
+		assertTrue(vertex.contains("uvec4(floatBitsToUint(flw_vertexPos.xyz), look)"), "x, y and z as floats' bits, then the look");
+		assertTrue(vertex.contains("packUnorm4x8(vec4(colour, 0.0)) | (light.x | light.y << 4u) << 24u"),
+			"red, green and blue a byte each from the bottom, block light then sky light in the top byte");
+		// which CapturedShapes reads as ShapeLooks packs it (CapturedShapesTest): the same layout
+		int packed = ShapeLooks.colour(1, 0, 0, 5, 9);
+		assertEquals(5, packed >>> 24 & 15);
+		assertEquals(9, packed >>> 28);
 	}
 
 	private static List<DescriptorBinding> sorted(List<DescriptorBinding> bindings) {

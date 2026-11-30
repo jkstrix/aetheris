@@ -24,6 +24,8 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 	/** Every mixin the engine depends on, and the class it changes. */
 	private static final Map<String, String> TARGETS = new LinkedHashMap<>();
 	static {
+		TARGETS.put("CompositeRenderTypeAccessor", "net.minecraft.client.renderer.RenderType$CompositeRenderType");
+		TARGETS.put("CompositeStateAccessor", "net.minecraft.client.renderer.RenderType$CompositeState");
 		TARGETS.put("EntityRenderDispatcherMixin", "net.minecraft.client.renderer.entity.EntityRenderDispatcher");
 		TARGETS.put("GameRendererMixin", "net.minecraft.client.renderer.GameRenderer");
 		TARGETS.put("LevelRendererMixin", "net.minecraft.client.renderer.LevelRenderer");
@@ -33,6 +35,7 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 		TARGETS.put("RenderTargetMixin", "com.mojang.blaze3d.pipeline.RenderTarget");
 		TARGETS.put("SectionCompilerMixin", "net.minecraft.client.renderer.chunk.SectionCompiler");
 		TARGETS.put("TextureAtlasAccessor", "net.minecraft.client.renderer.texture.TextureAtlas");
+		TARGETS.put("TextureStateShardAccessor", "net.minecraft.client.renderer.RenderStateShard$EmptyTextureStateShard");
 		TARGETS.put("ViewAreaMixin", "net.minecraft.client.renderer.ViewArea");
 		TARGETS.put("WindowMixin", "com.mojang.blaze3d.platform.Window");
 	}

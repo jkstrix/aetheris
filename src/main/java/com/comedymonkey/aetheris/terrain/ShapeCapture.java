@@ -20,7 +20,8 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * ended up into a buffer of this class's ({@link #buffer}, at the place {@link #reserve} gives the draw); once the frame's
  * draws are written ({@link #endFrame}) the buffer is copied to memory the CPU can read, and when the GPU has done that
  * (a frame or two later; nothing waits for it) the vertices are made into quads again (CapturedShapes) and given to the
- * tracer as its parts ({@link #poll}). The shadows of what turns are therefore that frame or two behind it.
+ * tracer as its parts, with how each looks, for mirrored rays ({@link #poll}). The shadows and reflections of what turns
+ * are therefore that frame or two behind it.
  * <p>
  * One capture is in flight at a time: a frame that begins while the last one's has not come back writes nothing down.
  * Render thread only.
@@ -33,6 +34,7 @@ public final class ShapeCapture implements AutoCloseable {
 	private final GpuBuffer written, readback;
 	private final List<BufferBinding> binding;
 	private final ByteBuffer corners = ByteBuffer.allocateDirect(MOST_QUADS * 4 * CapturedShapes.CORNER_BYTES).order(ByteOrder.nativeOrder());
+	private final ByteBuffer looks = ByteBuffer.allocateDirect(MOST_QUADS * ShapeLooks.BYTES).order(ByteOrder.nativeOrder());
 	private final ArrayList<CapturedShapes.Draw> recording = new ArrayList<>();
 	private List<CapturedShapes.Draw> inFlight = List.of();
 	private GpuFence fence;
@@ -120,9 +122,9 @@ public final class ShapeCapture implements AutoCloseable {
 			return false;
 		fence.close();
 		fence = null;
-		int quads = inFlightUsed == 0 ? 0 : CapturedShapes.assemble(readback.mapped(), inFlightUsed, inFlight, corners, MOST_QUADS);
+		int quads = inFlightUsed == 0 ? 0 : CapturedShapes.assemble(readback.mapped(), inFlightUsed, inFlight, corners, looks, MOST_QUADS);
 		if (tracer != null && (quads > 0 || quadsGiven > 0))
-			tracer.setParts(corners, quads, flightX, flightY, flightZ);
+			tracer.setParts(corners, looks, quads, flightX, flightY, flightZ);
 		quadsGiven = quads;
 		return true;
 	}
