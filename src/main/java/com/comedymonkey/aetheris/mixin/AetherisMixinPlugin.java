@@ -51,10 +51,13 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 	/**
 	 * Mixins into the game that the engine does not depend on, and the class each changes: always applied, but not in
 	 * {@link #TARGETS}, so the engine switches on without them. What uses one asks {@link #applied} first and, without
-	 * it, leaves the game to do as it does (integration.SignTexts: the signs' text is then drawn by the game).
+	 * it, leaves the game to do as it does (integration.SignTexts: the signs' text is then drawn by the game). The portal
+	 * crossing's two (docs/phases/16-the-portal-crossing.md) need not even ask: each only leaves out something of the
+	 * game's, and without it the game's purple overlay or loading screen simply stays.
 	 */
 	public static final Map<String, String> NOT_DEPENDED_ON = Map.of("BlockEntityPassMixin", "net.minecraft.client.renderer.LevelRenderer",
-		"SignRendererMixin", "net.minecraft.client.renderer.blockentity.SignRenderer");
+		"SignRendererMixin", "net.minecraft.client.renderer.blockentity.SignRenderer", "GuiMixin", "net.minecraft.client.gui.Gui",
+		"ReceivingLevelScreenMixin", "net.minecraft.client.gui.screens.ReceivingLevelScreen");
 	private static final Set<String> APPLIED = ConcurrentHashMap.newKeySet();
 
 	/**

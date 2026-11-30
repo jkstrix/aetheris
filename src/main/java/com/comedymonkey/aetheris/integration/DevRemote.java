@@ -33,6 +33,8 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * set &lt;setting&gt; &lt;value&gt;                   set tracedShadows false (a setting's name as in the config file)
  * wait &lt;seconds&gt;                           lets the picture settle
  * shot &lt;name&gt;                              saves screenshots/&lt;prefix&gt;-&lt;name&gt;.png
+ * gui off|on                               hides the interface for the shots that follow (as F1 does), or shows it again
+ * prop &lt;name&gt; &lt;value&gt;                      sets a system property (aetheris.crossing 0.5 holds the portal crossing)
  * report &lt;name&gt;                            writes the frame's timings to the log, as the dev pictures do
  * engine on|off                            switches between the engine and vanilla rendering
  * reload                                   reads the game's resources again, shaders among them
@@ -137,6 +139,8 @@ final class DevRemote {
 			}
 			case "wait" -> waitUntil = System.nanoTime() + (long) (Double.parseDouble(rest) * 1.0e9);
 			case "shot" -> DevScreenshots.grab(mc, rest);
+			// "gui off" hides the interface, as F1 does, so that the next "shot" has the picture alone; "gui on" shows it again
+			case "gui" -> mc.options.hideGui = rest.equalsIgnoreCase("off");
 			case "report" -> {
 				DevScreenshots.report(mc, controller, rest);
 				// (the tracer's own count of what it holds and spends, which it otherwise says only now and then)
