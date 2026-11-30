@@ -27,6 +27,7 @@ import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkCommandBufferBeginInfo;
+import org.lwjgl.vulkan.VkCopyAccelerationStructureInfoKHR;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkFormatProperties;
 import org.lwjgl.vulkan.VkImageMemoryBarrier;
@@ -63,8 +64,9 @@ import com.comedymonkey.aetheris.terrain.SunTracer;
  * source in reach to the pixel. The same shader, in the same submission, traces the sun's maps (sunMaps): the shadow
  * maps' two pictures made by rays, into a buffer OpenGL reads. Later in the frame, once the entities are drawn and before
  * the water and glass are, it sends the late rays (traceLate): towards the sun from each pixel of what the game drew over
- * the terrain and of the nearest water or glass, through the structure the frame's rays went through, in a third shared
- * image and a submission of its own, handed over and back as the first.
+ * the terrain and of the nearest water or glass, through the structure the frame's rays went through, in the first shared
+ * image again (its own answers read by then) and a submission of its own, handed over and back as the first, over as
+ * much of the image as OpenGL found starts in: all of it, or none.
  * <p>
  * Moving structures (Create's contraptions, Sable's sub-levels) are meshes in the terrain's vertex form, copied here,
  * built once and placed each frame by a transform of their own (terrain.StructureBook keeps account of them and of the
@@ -78,6 +80,9 @@ import com.comedymonkey.aetheris.terrain.SunTracer;
  * mask of their own, built again only when they change (integration.BlockEntityCapture). What Flywheel turns and moves on
  * the GPU comes back from there as bare corners too (setParts, terrain.ShapeCapture) and is a third such set, in a bit of
  * its own; Create's contraptions and Sable's sub-levels are moving structures, in the terrain's bit.
+ * <p>
+ * A section's bottom-level structure is compacted three frames after it is built, without anything waiting for it
+ * (compact); blocks of the structures' memory that empty out go back to the card.
  * <p>
  * Missing still: far terrain keeps its own shadow map. Windows only.
  */
@@ -93,12 +98,20 @@ public final class TracedSun implements SunTracer {
 	private static final int KIND_SOLID = 0, KIND_HOLED = 1, KIND_TINTS = 2;
 	private static final long SLAB_BYTES = 128L << 20, STAGING_BYTES = 96L << 20, SCRATCH_BYTES = 48L << 20;
 	/**
+	 * The blocks of the slabs that hold sections' structures (see builtStructures): small, so that what compaction saves is
+	 * given back in whole blocks. A section's structure is about 60 kB (237 MB over 4,039 in the owner's world); one whose
+	 * structure would not fit a block goes in the large slab, and one whose compacted copy would not is not compacted.
+	 */
+	static final long STRUCTURE_BLOCK_BYTES = 16L << 20;
+	/**
 	 * The slabs of the tracer's own copies of vertices (stained glass, moving structures), which are small now that the
 	 * terrain is read where it lies: large enough for the most quads one structure may have (see indexedQuads).
 	 */
 	private static final long COPY_SLAB_BYTES = 32L << 20;
 	// (65,536 instances: a 32-chunk view holds some 28,000 sections with geometry, which at the 16,384 this first was left
-	// the farther ones casting no traced shadow; the instance and table memory for it is about 16 MB over the three frames)
+	// the farther ones casting no traced shadow; the instance and table memory for it is about 16 MB over the three frames.
+	// At the limit the shapes and the moving structures keep their places and the farthest sections are left out:
+	// sectionsLeftOut)
 	private static final int MOST_INSTANCES = 65536, MOST_BUILDS_A_FRAME = 96, FRAMES = 3, MOST_LIGHTS = 63;
 	private static final int USE_BUILD_INPUT = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 	/**
@@ -108,6 +121,12 @@ public final class TracedSun implements SunTracer {
 	private static final int USE_ARENA = USE_BUILD_INPUT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
 		| VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 	private static final int TABLE_ENTRY_BYTES = 32, PUSH_BYTES = 80;
+	/**
+	 * The late rays' groups (traceLate): three 32-bit numbers, in a buffer of this many bytes, shared with OpenGL, which
+	 * writes them and the dispatch reads them.
+	 */
+	static final int LATE_GROUPS_BYTES = 256;
+	private static final int USE_LATE_GROUPS = USE_ARENA | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 	/**
 	 * What a dispatch of the ray shader does, in the fourth of its numbers (the shader has the same): the frame's rays, with
 	 * 1 for mirrored rays and 2 for bounced light added; the late rays (traceLate); the sun's maps (sunMaps).
@@ -141,18 +160,30 @@ public final class TracedSun implements SunTracer {
 	/**
 	 * Memory handed out in pieces from large buffers: a first-fit free list in each. Every piece is a multiple of 256 bytes.
 	 * (Static, with its buffers made by whoever owns it, so that its accounting can be tested without a GPU.)
+	 * <p>
+	 * A block that has come to hold nothing is given back by trim, all but as many such as are to be kept for what comes
+	 * next; its number is then free for a block made later. (Pieces are let go of only once no frame in flight can be using them, so a
+	 * block with nothing in it is in no frame's use either.)
 	 */
 	static final class Slab {
 		private final long blockBytes;
 		private final java.util.function.Supplier<VulkanDevice.Buffer> newBlock;
+		private final java.util.function.Consumer<VulkanDevice.Buffer> giveBack;
 		private final List<VulkanDevice.Buffer> blocks = new ArrayList<>();
+		/** Each block's gaps, offset to size; null for a number whose block has been given back. */
 		private final List<TreeMap<Long, Long>> free = new ArrayList<>();
 		long used;
 
 		/** @param newBlock makes another buffer of {@code blockBytes}, when no gap in those made so far is large enough */
 		Slab(long blockBytes, java.util.function.Supplier<VulkanDevice.Buffer> newBlock) {
+			this(blockBytes, newBlock, block -> {});
+		}
+
+		/** @param giveBack lets go of a block's buffer, when trim gives one back */
+		Slab(long blockBytes, java.util.function.Supplier<VulkanDevice.Buffer> newBlock, java.util.function.Consumer<VulkanDevice.Buffer> giveBack) {
 			this.blockBytes = blockBytes;
 			this.newBlock = newBlock;
+			this.giveBack = giveBack;
 		}
 
 		/** @return {block, offset}, the bytes rounded up to a multiple of 256 */
@@ -160,22 +191,34 @@ public final class TracedSun implements SunTracer {
 			long wanted = bytes + 255 & ~255L;
 			if (wanted > blockBytes)
 				throw new IllegalStateException("a piece of " + bytes + " bytes is larger than a slab");
-			for (int block = 0; block < blocks.size(); block++)
-				for (Map.Entry<Long, Long> gap : free.get(block).entrySet())
+			for (int block = 0; block < blocks.size(); block++) {
+				TreeMap<Long, Long> gaps = free.get(block);
+				if (gaps == null)
+					continue;
+				for (Map.Entry<Long, Long> gap : gaps.entrySet())
 					if (gap.getValue() >= wanted) {
 						long offset = gap.getKey(), size = gap.getValue();
-						free.get(block).remove(offset);
+						gaps.remove(offset);
 						if (size > wanted)
-							free.get(block).put(offset + wanted, size - wanted);
+							gaps.put(offset + wanted, size - wanted);
 						used += wanted;
 						return new long[] {block, offset};
 					}
-			blocks.add(newBlock.get());
+			}
+			// (a number given back is used again before a new one is taken)
+			int block = free.indexOf(null);
 			TreeMap<Long, Long> gaps = new TreeMap<>();
 			gaps.put(wanted, blockBytes - wanted);
-			free.add(gaps);
+			if (block < 0) {
+				block = blocks.size();
+				blocks.add(newBlock.get());
+				free.add(gaps);
+			} else {
+				blocks.set(block, newBlock.get());
+				free.set(block, gaps);
+			}
 			used += wanted;
-			return new long[] {blocks.size() - 1, 0};
+			return new long[] {block, 0};
 		}
 
 		void free(int block, long offset, long bytes) {
@@ -194,6 +237,38 @@ public final class TracedSun implements SunTracer {
 			used -= bytes + 255 & ~255L;
 		}
 
+		/**
+		 * Gives back every block that holds nothing but the first {@code spares} such, which are kept for what comes next.
+		 *
+		 * @return how many were given back
+		 */
+		int trim(int spares) {
+			int given = 0, kept = 0;
+			for (int block = 0; block < blocks.size(); block++) {
+				TreeMap<Long, Long> gaps = free.get(block);
+				if (gaps == null || gaps.size() != 1 || gaps.firstEntry().getKey() != 0 || gaps.firstEntry().getValue() != blockBytes)
+					continue;
+				if (kept < spares) {
+					kept++;
+					continue;
+				}
+				giveBack.accept(blocks.get(block));
+				blocks.set(block, null);
+				free.set(block, null);
+				given++;
+			}
+			return given;
+		}
+
+		/** How many bytes of blocks it holds, in use or not. */
+		long held() {
+			long held = 0;
+			for (TreeMap<Long, Long> gaps : free)
+				if (gaps != null)
+					held += blockBytes;
+			return held;
+		}
+
 		long bufferOf(int block) {
 			return blocks.get(block).handle();
 		}
@@ -209,8 +284,15 @@ public final class TracedSun implements SunTracer {
 
 	/** One structure here, a section's or a moving one's: its bottom-level structure and where its vertices are. */
 	private static final class Held {
+		/** The section's or moving structure's key, by which compact asks whether this is still the one shown. */
+		long key;
 		int copyBlock, structureBlock;
 		long copyOffset, copyBytes, structureOffset, structureBytes;
+		/** The slab its bottom-level structure is in: see the three slabs of structures. */
+		Slab structureSlab;
+		/** How large its bottom-level structure was as first built, and whether a compacted copy has taken its place (compact). */
+		long builtBytes;
+		boolean compacted;
 		VulkanDevice.AccelerationStructure structure;
 		/** Where its solid quads and those with holes are (the arena, or its copy), 0 for none; and its stained glass. */
 		long meshAddress, tintAddress;
@@ -244,8 +326,19 @@ public final class TracedSun implements SunTracer {
 	/** The tracer's own copies: stained glass, and moving structures' meshes. */
 	private final Slab vertices = new Slab(COPY_SLAB_BYTES,
 		() -> buffer("traced light: slab", COPY_SLAB_BYTES, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false));
-	private final Slab structures = new Slab(SLAB_BYTES,
-		() -> buffer("traced light: slab", SLAB_BYTES, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false));
+	/**
+	 * The bottom-level structures, in three slabs. Sections' structures as first built, in small blocks, there only until
+	 * their compacted copies take their place (compact); the compacted copies, in small blocks too, packed closely; and the
+	 * moving structures' and any section's too large for a small block, in large ones. With one slab of large blocks, as it
+	 * was, the copies and the first builds they replace shared blocks, which held memory in whole large blocks however
+	 * little was in them, and compaction gave nothing back. Blocks that empty out are given back (Slab.trim): all but one
+	 * of the small slabs' (kept for what comes next), every one of the large slab's (it is seldom used).
+	 */
+	private final Slab builtStructures = new Slab(STRUCTURE_BLOCK_BYTES, () -> structureBlock("traced light: structures as built", STRUCTURE_BLOCK_BYTES),
+		this::giveBack);
+	private final Slab compactedStructures = new Slab(STRUCTURE_BLOCK_BYTES, () -> structureBlock("traced light: compacted structures", STRUCTURE_BLOCK_BYTES),
+		this::giveBack);
+	private final Slab largeStructures = new Slab(SLAB_BYTES, () -> structureBlock("traced light: large and moving structures", SLAB_BYTES), this::giveBack);
 	private final StructureBook<Source, Held> sections = StructureBook.inPlace(FRAMES, TracedSun::free, this::destroy);
 	private final StructureBook<Source, Held> moving = StructureBook.moving(FRAMES, TracedSun::free, this::destroy);
 	/** The geometry arena's buffers made here, by the engine's buffer each is; and those closed, waiting for the GPU to finish with them. */
@@ -253,6 +346,14 @@ public final class TracedSun implements SunTracer {
 	private final ArrayDeque<ArenaBlock> retiredBlocks = new ArrayDeque<>();
 	private boolean arenaFallbackLogged, unsharedMeshLogged;
 
+	/**
+	 * Compaction (compact): for each frame in flight, the sections' structures built in it, each to be asked its compacted
+	 * size in the query of the same number in that frame's share of the pool; read back and acted on when the same frame
+	 * slot comes round again, by when that frame has finished on the GPU.
+	 */
+	private final VulkanDevice.QueryPool compactedSizes;
+	private final List<List<Held>> toCompact = new ArrayList<>();
+	private long compactedTotal;
 	private final VulkanDevice.Buffer staging, scratch, instances, indices, table, lights;
 	private final long stagingAt, instancesAt, tableAt, lightsAt, scratchAddress, instancesAddress, indicesAddress;
 	private final long instancesScratch = MemoryUtil.nmemAlloc((long) MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF);
@@ -278,10 +379,19 @@ public final class TracedSun implements SunTracer {
 	private VulkanDevice.Image atlasImage;
 	private VulkanDevice.ImageView atlasView;
 	private int width, height, paddedWidth, paddedHeight;
-	private VulkanDevice.SharedImage raysImage, mirrorImage, lateImage;
-	private VulkanDevice.ImageView raysView, mirrorView, lateView;
-	private Gl46Sharing.Texture glRays, glMirror, glLate;
-	private GpuTexture raysTexture, mirrorTexture, lateTexture;
+	private VulkanDevice.SharedImage raysImage, mirrorImage;
+	private VulkanDevice.ImageView raysView, mirrorView;
+	private Gl46Sharing.Texture glRays, glMirror;
+	private GpuTexture raysTexture, mirrorTexture;
+	/**
+	 * How many groups the late rays are sent in (traceLate), three numbers written by OpenGL as it stores their starts
+	 * (shaders/trace/late.comp: the image's size in groups once it has stored a start, nothing otherwise) and put back to
+	 * nothing here once read; memory shared with OpenGL. Null if it could not be shared: the late rays are then sent over
+	 * the whole image every time.
+	 */
+	private final VulkanDevice.SharedBuffer lateGroupsMemory;
+	private final GpuBuffer lateGroups;
+	private final List<GpuBuffer> lateHanded;
 	/** Whether this frame's top-level structure has been built and late rays may be sent through it (traceLate). */
 	private boolean lateAllowed;
 	private float lateTowardsX, lateTowardsY, lateTowardsZ;
@@ -296,11 +406,21 @@ public final class TracedSun implements SunTracer {
 	private float mapsDepthRange;
 
 	private int frame;
-	/** How many instances this frame's top-level structure has so far, while it is being put together. */
-	private int placedCount;
+	/** How many instances this frame's top-level structure has so far, while it is being put together; and how many sections and moving structures it has room for. */
+	private int placedCount, placeRoom;
+	/**
+	 * The sections left out this frame because there were more than there was room for (sectionsLeftOut), and what that
+	 * was worked out for: the count of changes to the sections (sectionsVersion), the room and the camera's section.
+	 */
+	private it.unimi.dsi.fastutil.longs.LongOpenHashSet leftOut;
+	private int sectionsVersion, leftOutVersion, leftOutRoom, leftOutX, leftOutY, leftOutZ;
+	private boolean sectionsLeftOutLogged;
 	/** Time spent on the CPU in each part of a frame's work, in nanoseconds, since stats() was last asked. */
 	private final long[] spent = new long[5];
 	private int spentFrames;
+	/** And in sending the late rays (traceLate), and in how many frames they were sent. */
+	private long spentLate;
+	private int lateFrames;
 	private long builtTotal;
 	private boolean closed, tooManyLogged;
 
@@ -384,6 +504,9 @@ public final class TracedSun implements SunTracer {
 			worldScratchAddress = worldScratch.deviceAddress() + 255 & ~255L;
 			world = vulkan.createAccelerationStructure("traced light: top-level structure", worldStorage, 0, sizes.accelerationStructureSize(), true);
 
+			compactedSizes = vulkan.createQueryPool("traced light: compacted sizes", VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, FRAMES * MOST_BUILDS_A_FRAME);
+			for (int i = 0; i < FRAMES; i++)
+				toCompact.add(new ArrayList<>());
 			commands = vulkan.allocateCommandBuffers(FRAMES);
 			lateCommands = vulkan.allocateCommandBuffers(FRAMES);
 			for (int i = 0; i < FRAMES; i++) {
@@ -424,6 +547,29 @@ public final class TracedSun implements SunTracer {
 			set.writeBuffer(7, mapsMemory);
 			set.writeBuffer(8, mapViews);
 		}
+		// The late rays' groups: memory OpenGL writes and the late rays' dispatch reads its size from (traceLate), put to
+		// nothing to begin with. If the card cannot share such memory, the late rays go over the whole image every time.
+		VulkanDevice.SharedBuffer groupsMemory = null;
+		GpuBuffer groups = null;
+		if (vulkan.canShareBuffers(USE_LATE_GROUPS)) {
+			try {
+				groupsMemory = vulkan.createSharedBuffer(new BufferDesc("traced light: the late rays' groups", LATE_GROUPS_BYTES, BufferUsage.GPU_ONLY, MemoryCategory.FRAME),
+					USE_LATE_GROUPS);
+				VulkanDevice.SharedBuffer zeroed = groupsMemory;
+				vulkan.runAndWait(commandBuffer -> vkCmdFillBuffer(commandBuffer, zeroed.handle(), 0, LATE_GROUPS_BYTES, 0));
+				groups = Gl46Sharing.importEngineBuffer(gfx, "traced light: the late rays' groups", groupsMemory.memoryHandle(), groupsMemory.memoryBytes(),
+					LATE_GROUPS_BYTES, MemoryCategory.FRAME, () -> {});
+			} catch (RuntimeException e) {
+				if (groupsMemory != null)
+					groupsMemory.close();
+				groupsMemory = null;
+				groups = null;
+				LOGGER.warn("Traced shadows: the late rays' size could not be shared with OpenGL; they are sent over the whole picture every frame", e);
+			}
+		}
+		lateGroupsMemory = groupsMemory;
+		lateGroups = groups;
+		lateHanded = groups == null ? List.of() : List.of(groups);
 		entities = new Shapes("entities'", MASK_ENTITIES, true);
 		// (a block entity's faces are wound as the game draws them, outwards, as the terrain's are)
 		blockEntities = new Shapes("block entities'", MASK_BLOCK_ENTITIES, false);
@@ -551,6 +697,11 @@ public final class TracedSun implements SunTracer {
 				VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR)
 					.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR),
 				null, null);
+		}
+
+		/** Whether they have a structure to be placed this frame (asked once they have been built for it: see trace). */
+		boolean placeable() {
+			return quadsBuilt > 0;
 		}
 
 		/**
@@ -755,6 +906,7 @@ public final class TracedSun implements SunTracer {
 		long blendedFrom = blended == null ? 0 : MemoryUtil.memAddress0(blended);
 		int blendedQuads = blended == null ? 0 : blendedCount / 4, tinted = tintedQuads(blendedFrom, blendedQuads);
 		int quads = solid + holed + tinted;
+		sectionsVersion++;
 		if (quads == 0 || quads > indexedQuads) {
 			sections.release(section);
 			return;
@@ -767,6 +919,7 @@ public final class TracedSun implements SunTracer {
 
 	@Override
 	public void sectionReleased(long section) {
+		sectionsVersion++;
 		sections.release(section);
 	}
 
@@ -833,7 +986,7 @@ public final class TracedSun implements SunTracer {
 	private void destroy(Held old) {
 		if (old.structure != null) {
 			old.structure.close();
-			structures.free(old.structureBlock, old.structureOffset, old.structureBytes);
+			old.structureSlab.free(old.structureBlock, old.structureOffset, old.structureBytes);
 		}
 		if (old.copyBytes > 0)
 			vertices.free(old.copyBlock, old.copyOffset, old.copyBytes);
@@ -862,20 +1015,18 @@ public final class TracedSun implements SunTracer {
 			mirrorImage = vulkan.createSharedColourImage("traced light: mirrored rays", paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
 			vulkan.fill(mirrorImage, 0, 0, 0, 0, null, null);
 			mirrorView = vulkan.createImageView("traced light: mirrored rays", mirrorImage);
-			// and a third, for the late rays (traceLate)
-			lateImage = vulkan.createSharedColourImage("traced light: late rays", paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
-			vulkan.fill(lateImage, 0, 0, 0, 0, null, null);
-			lateView = vulkan.createImageView("traced light: late rays", lateImage);
 			set.writeStorageImage(1, raysView);
 			set.writeStorageImage(5, mirrorView);
-			set.writeStorageImage(6, lateView);
+			// The late rays (traceLate) go in the first image again: by the time they are sent, the frame's own answers have
+			// been read (the lighting pass and the steadying of the sun's answer, both in the solid pass), and nothing reads
+			// them after; the next frame stores its starts over all of it. That is one image the size of the frame fewer
+			// than with a third of their own (142 MB at native 4K).
+			set.writeStorageImage(6, raysView);
 			// 0x8814 is GL_RGBA32F: the same format as OpenGL names it
 			glRays = Gl46Sharing.importColourTexture(raysImage.memoryHandle(), raysImage.memoryBytes(), raysImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
 			raysTexture = gfx.importTexture("traced light: rays", glRays.id());
 			glMirror = Gl46Sharing.importColourTexture(mirrorImage.memoryHandle(), mirrorImage.memoryBytes(), mirrorImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
 			mirrorTexture = gfx.importTexture("traced light: mirrored rays", glMirror.id());
-			glLate = Gl46Sharing.importColourTexture(lateImage.memoryHandle(), lateImage.memoryBytes(), lateImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
-			lateTexture = gfx.importTexture("traced light: late rays", glLate.id());
 		}
 		return raysTexture;
 	}
@@ -891,15 +1042,12 @@ public final class TracedSun implements SunTracer {
 		waitForAll();
 		glRays.close();
 		glMirror.close();
-		glLate.close();
 		raysView.close();
 		mirrorView.close();
-		lateView.close();
 		raysImage.close();
 		mirrorImage.close();
-		lateImage.close();
-		raysImage = mirrorImage = lateImage = null;
-		raysTexture = mirrorTexture = lateTexture = null;
+		raysImage = mirrorImage = null;
+		raysTexture = mirrorTexture = null;
 		width = height = 0;
 	}
 
@@ -948,6 +1096,10 @@ public final class TracedSun implements SunTracer {
 			moving.frame(frame);
 			while (!retiredBlocks.isEmpty() && frame - retiredBlocks.peekFirst().freedAtFrame >= FRAMES)
 				destroyBlock(retiredBlocks.pollFirst());
+			// (blocks of structures that have emptied, as compacted copies take the first builds' places, go back to the card)
+			builtStructures.trim(1);
+			compactedStructures.trim(1);
+			largeStructures.trim(0);
 
 			long t1 = System.nanoTime();
 			VkCommandBuffer commandBuffer = commands[slot];
@@ -963,6 +1115,7 @@ public final class TracedSun implements SunTracer {
 					.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_READ_BIT
 						| VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT),
 				null, null);
+			compact(commandBuffer, stack, slot);
 			boolean fromArena = build(commandBuffer, slot);
 			entities.build(commandBuffer, stack, slot);
 			blockEntities.build(commandBuffer, stack, slot);
@@ -976,15 +1129,25 @@ public final class TracedSun implements SunTracer {
 			// (Written in ordinary memory and copied over in one go: written field by field into the memory the GPU reads,
 			// four thousand of these took 1.6 ms.)
 			VkAccelerationStructureInstanceKHR.Buffer placed = VkAccelerationStructureInstanceKHR.create(instancesScratch, MOST_INSTANCES);
-			sections.forEachShown((section, one, unplaced) -> {
-				VkAccelerationStructureInstanceKHR instance = place(placed, one);
-				if (instance != null)
-					placeSection(instance.transform().address(), section, cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ);
-			});
+			// At the limit, what has to give is the farthest sections. The entities, the block entities and Flywheel's parts
+			// (one instance each) and the moving structures have their places first; the sections share what is left, and
+			// if there are more of them than that, those farthest from the camera are left out (sectionsLeftOut). They used
+			// to be placed in the order of a hash map, the shapes last, so the entities' one instance was the one that went.
+			int shapes = (entities.placeable() ? 1 : 0) + (blockEntities.placeable() ? 1 : 0) + (parts.placeable() ? 1 : 0);
+			placeRoom = roomForSections(shapes, 0);
 			moving.forEachShown((structure, one, where) -> {
 				VkAccelerationStructureInstanceKHR instance = place(placed, one);
 				if (instance != null)
 					placeMoving(instance.transform().address(), where, cameraX, cameraY, cameraZ);
+			});
+			it.unimi.dsi.fastutil.longs.LongOpenHashSet out = sectionsLeftOut(roomForSections(shapes, placedCount), cameraBlockX >> 4, cameraBlockY >> 4,
+				cameraBlockZ >> 4);
+			sections.forEachShown((section, one, unplaced) -> {
+				if (out != null && out.contains(section))
+					return;
+				VkAccelerationStructureInstanceKHR instance = place(placed, one);
+				if (instance != null)
+					placeSection(instance.transform().address(), section, cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ);
 			});
 			int count = placedCount;
 			// the entities, the block entities and Flywheel's parts, placed where they were taken relative to where the camera is now
@@ -1088,15 +1251,22 @@ public final class TracedSun implements SunTracer {
 		return mapsBuffer;
 	}
 
+	/** The first image again: see depthImage. */
 	@Override
 	public GpuTexture lateImage() {
-		return closed ? null : lateTexture;
+		return closed ? null : raysTexture;
+	}
+
+	@Override
+	public GpuBuffer lateGroups() {
+		return closed ? null : lateGroups;
 	}
 
 	@Override
 	public GpuTexture traceLate() {
-		if (closed || !lateAllowed || lateImage == null)
+		if (closed || !lateAllowed || raysImage == null)
 			return null;
+		long started = System.nanoTime();
 		lateAllowed = false;
 		int slot = frame % FRAMES;
 		try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -1104,10 +1274,12 @@ public final class TracedSun implements SunTracer {
 			check(vkResetCommandBuffer(commandBuffer, 0), "resetting a command buffer");
 			check(vkBeginCommandBuffer(commandBuffer, VkCommandBufferBeginInfo.calloc(stack).sType$Default().flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)),
 				"beginning a command buffer");
-			// (after everything of this frame's main work: the top-level structure it built is what these rays go through)
-			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
-				VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_WRITE_BIT)
-					.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT),
+			// (after everything of this frame's main work: the top-level structure it built is what these rays go through; and
+			// after the last frame's late groups were put back to nothing, though OpenGL has written them since)
+			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0,
+				VkMemoryBarrier.calloc(1, stack).sType$Default()
+					.srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT)
+					.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT),
 				null, null);
 			ByteBuffer push = stack.calloc(PUSH_BYTES);
 			push.putFloat(0, lateTowardsX).putFloat(4, lateTowardsY).putFloat(8, lateTowardsZ).putFloat(12, frame & 255);
@@ -1115,17 +1287,28 @@ public final class TracedSun implements SunTracer {
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle());
 			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, stack.longs(set.handle()), null);
 			vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
-			vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
+			if (lateGroupsMemory != null) {
+				// As many groups as OpenGL said: the whole image once it stored a start, none in a frame with nothing to send
+				// a late ray from (no water or glass in sight, nothing drawn over the terrain), which then costs no pass over
+				// the image. The count is put back to nothing for the next frame once it has been read.
+				vkCmdDispatchIndirect(commandBuffer, lateGroupsMemory.handle(), 0);
+				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, null, null);
+				vkCmdFillBuffer(commandBuffer, lateGroupsMemory.handle(), 0, LATE_GROUPS_BYTES, 0);
+			} else {
+				vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
+			}
 			check(vkEndCommandBuffer(commandBuffer), "ending a command buffer");
-			// OpenGL has stored the late rays' starts; Vulkan answers in the same image and hands it back
-			glToVulkan.signal(glLate);
+			// OpenGL has stored the late rays' starts and their groups; Vulkan answers in the same image and hands both back
+			glToVulkan.signal(glRays, lateHanded);
 			VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commandBuffer)).waitSemaphoreCount(1)
 				.pWaitSemaphores(stack.longs(toVulkan.semaphore())).pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))
 				.pSignalSemaphores(stack.longs(toOpenGl.semaphore()));
 			check(vkQueueSubmit(vulkan.queue(), submit, lateFences[slot].handle()), "submitting the late rays");
 			lateFenceInUse[slot] = true;
-			glToOpenGl.waitFor(glLate);
-			return lateTexture;
+			glToOpenGl.waitFor(glRays, lateHanded);
+			spentLate += System.nanoTime() - started;
+			lateFrames++;
+			return raysTexture;
 		}
 	}
 
@@ -1134,10 +1317,10 @@ public final class TracedSun implements SunTracer {
 	 * written; null, said once in the log, when there is no room for more.
 	 */
 	private VkAccelerationStructureInstanceKHR place(VkAccelerationStructureInstanceKHR.Buffer placed, Held one) {
-		if (placedCount == MOST_INSTANCES) {
+		if (placedCount >= placeRoom) {
 			if (!tooManyLogged) {
 				tooManyLogged = true;
-				LOGGER.warn("Traced shadows: more than {} sections and moving structures have geometry; the rest cast no traced shadow. Logged once.", MOST_INSTANCES);
+				LOGGER.warn("Traced shadows: more than {} moving structures have geometry; the rest cast no traced shadow. Logged once.", placeRoom);
 			}
 			return null;
 		}
@@ -1147,6 +1330,72 @@ public final class TracedSun implements SunTracer {
 		instance.instanceCustomIndex(placedCount).mask(MASK_TERRAIN).flags(0).accelerationStructureReference(one.structure.address());
 		placedCount++;
 		return instance;
+	}
+
+	/**
+	 * The sections to leave out of this frame's top-level structure, when there are more shown than {@code room}: the
+	 * farthest (see farthest). Null when all of them fit. Worked out again only when the sections built or let go of, the
+	 * camera's section or the room have changed since it was last worked out; otherwise the same answer is given again.
+	 */
+	private it.unimi.dsi.fastutil.longs.LongOpenHashSet sectionsLeftOut(int room, int cameraSectionX, int cameraSectionY, int cameraSectionZ) {
+		int shown = sections.builtCount();
+		if (shown <= room) {
+			leftOut = null;
+			return null;
+		}
+		if (leftOut != null && leftOutVersion == sectionsVersion && leftOutRoom == room && leftOutX == cameraSectionX && leftOutY == cameraSectionY
+			&& leftOutZ == cameraSectionZ)
+			return leftOut;
+		long[] keys = new long[shown];
+		int[] at = {0};
+		sections.forEachShown((section, one, unplaced) -> keys[at[0]++] = section);
+		long[] out = farthest(keys, at[0], room, cameraSectionX, cameraSectionY, cameraSectionZ);
+		leftOut = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(out);
+		leftOutVersion = sectionsVersion;
+		leftOutRoom = room;
+		leftOutX = cameraSectionX;
+		leftOutY = cameraSectionY;
+		leftOutZ = cameraSectionZ;
+		if (!sectionsLeftOutLogged) {
+			sectionsLeftOutLogged = true;
+			LOGGER.warn("Traced shadows: {} sections have geometry and the ray scene has room for {} of them; the farthest cast no traced shadow. Logged once.", shown,
+				Math.max(room, 0));
+		}
+		return leftOut;
+	}
+
+	/**
+	 * How many instances of a top-level structure are left for sections once the shapes (the entities, the block entities
+	 * and Flywheel's parts, one instance each when they have any) and the moving structures placed have theirs.
+	 */
+	static int roomForSections(int shapes, int movingPlaced) {
+		return Math.max(MOST_INSTANCES - shapes - movingPlaced, 0);
+	}
+
+	/**
+	 * Which sections to leave out of a top-level structure that has room for only {@code keep} of these: the farthest from
+	 * the camera's section, measured from section to section, and of two as far the one with the larger key. So the same
+	 * sections and the same camera give the same answer, whatever order the sections come in (a hash map's).
+	 *
+	 * @return the keys left out, nearest first; none if all fit
+	 */
+	static long[] farthest(long[] keys, int count, int keep, int cameraSectionX, int cameraSectionY, int cameraSectionZ) {
+		if (count <= keep)
+			return new long[0];
+		long[] sorted = java.util.Arrays.copyOf(keys, count);
+		java.util.Arrays.sort(sorted);
+		// each section's distance (squared, held to what 31 bits can say) above its place in key order: one sort of these
+		// puts them nearest first, and of two as far the smaller key first
+		long[] packed = new long[count];
+		for (int i = 0; i < count; i++) {
+			long dx = SectionKey.x(sorted[i]) - cameraSectionX, dy = SectionKey.y(sorted[i]) - cameraSectionY, dz = SectionKey.z(sorted[i]) - cameraSectionZ;
+			packed[i] = Math.min(dx * dx + dy * dy + dz * dz, Integer.MAX_VALUE) << 32 | i;
+		}
+		java.util.Arrays.sort(packed);
+		long[] out = new long[count - keep];
+		for (int i = keep; i < count; i++)
+			out[i - keep] = sorted[(int) packed[i]];
+		return out;
 	}
 
 	/**
@@ -1226,6 +1475,103 @@ public final class TracedSun implements SunTracer {
 	}
 
 	/**
+	 * Compaction (RT19). A bottom-level structure as built takes room for the worst its build could need; once built, the
+	 * card can say how much it really needs and copy it into a structure of that size, usually about half. So each
+	 * section's structure is built allowing it, asked its compacted size straight after its build (in build), and when its
+	 * frame slot comes round again, three frames on, by when the answer is in (this frame has waited for that frame's
+	 * fence), a structure of that size is made and the first copied into it, in this frame's commands, before this frame's
+	 * top-level structure is built, which places the copy. Until then the section is traced from its first build; nothing
+	 * waits for anything, and the copies are spread over the frames as the builds are (no more than a frame's builds in any
+	 * one frame). The first build is given up as a retired structure is (StructureBook.replaced), destroyed three frames on,
+	 * when no frame still in flight can be reading it, which every frame since the copy no longer does.
+	 * <p>
+	 * What is not compacted, and why: moving structures (Create's contraptions, Sable's sub-levels), which are few and
+	 * small, their meshes the tracer's own copies, and given new meshes as their blocks change while they move, a saving of
+	 * a few megabytes at most for a copy and a structure more each time; and the entities', block entities' and Flywheel
+	 * parts' structures, which are one structure each, made once at the size of the most quads there may be and built again
+	 * in place up to every frame: a compacted copy would be out of date by the next frame, and a structure cannot be built
+	 * into one of its compacted size.
+	 * <p>
+	 * A section whose structure was let go of or replaced since is passed over (it is no longer the one built for its key),
+	 * as is one whose compacted size would save nothing.
+	 */
+	private void compact(VkCommandBuffer commandBuffer, MemoryStack stack, int slot) {
+		List<Held> waiting = toCompact.get(slot);
+		if (waiting.isEmpty())
+			return;
+		try (MemoryStack inner = stack.push()) {
+			LongBuffer sizes = inner.mallocLong(waiting.size());
+			// (the frame that asked has finished, so the answers are there; without the wait flag a query not answered
+			// would say so rather than hold the CPU, and its structure stays as it was built)
+			int asked = vkGetQueryPoolResults(device, compactedSizes.handle(), slot * MOST_BUILDS_A_FRAME, waiting.size(), sizes, Long.BYTES,
+				VK_QUERY_RESULT_64_BIT);
+			if (asked == VK_NOT_READY) {
+				waiting.clear();
+				return;
+			}
+			check(asked, "reading the structures' compacted sizes");
+			VkCopyAccelerationStructureInfoKHR copy = VkCopyAccelerationStructureInfoKHR.calloc(inner).sType$Default().mode(VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR);
+			int copied = 0;
+			for (int i = 0; i < waiting.size(); i++) {
+				Held one = waiting.get(i);
+				long compactedBytes = sizes.get(i);
+				if (sections.builtFor(one.key) != one || !worthCompacting(one.structureBytes, compactedBytes) || compactedBytes > STRUCTURE_BLOCK_BYTES)
+					continue;
+				long[] at = compactedStructures.allocate(compactedBytes);
+				VulkanDevice.AccelerationStructure smaller = vulkan.createAccelerationStructure("traced light: a structure, compacted",
+					compactedStructures.block((int) at[0]), at[1], compactedBytes, false);
+				vkCmdCopyAccelerationStructureKHR(commandBuffer, copy.src(one.structure.handle()).dst(smaller.handle()));
+				// the first build goes when no frame can be reading it; the section is the copy from this frame on
+				Held first = new Held();
+				first.structure = one.structure;
+				first.structureSlab = one.structureSlab;
+				first.structureBlock = one.structureBlock;
+				first.structureOffset = one.structureOffset;
+				first.structureBytes = one.structureBytes;
+				sections.replaced(first);
+				one.structure = smaller;
+				one.structureSlab = compactedStructures;
+				one.structureBlock = (int) at[0];
+				one.structureOffset = at[1];
+				one.structureBytes = compactedBytes;
+				one.compacted = true;
+				copied++;
+			}
+			waiting.clear();
+			if (copied > 0) {
+				compactedTotal += copied;
+				// (the copies are written in the build stage; the top-level structure's build and the rays read them)
+				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+					VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+					VkMemoryBarrier.calloc(1, inner).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR)
+						.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR),
+					null, null);
+			}
+		}
+	}
+
+	/**
+	 * Whether a structure as built goes in the slab of large blocks: a moving structure's always, a section's when it would
+	 * not fit a small block (see builtStructures).
+	 */
+	static boolean inLargeSlab(boolean moving, long builtBytes) {
+		return moving || (builtBytes + 255 & ~255L) > STRUCTURE_BLOCK_BYTES;
+	}
+
+	/** A block of one of the structures' slabs: memory structures are made in, in the card's own memory. */
+	private VulkanDevice.Buffer structureBlock(String label, long bytes) {
+		return buffer(label, bytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
+	}
+
+	/**
+	 * Whether a structure of {@code builtBytes} is worth copying into one of {@code compactedBytes}: the card gave a size,
+	 * and in the slab's pieces of 256 bytes it is smaller.
+	 */
+	static boolean worthCompacting(long builtBytes, long compactedBytes) {
+		return compactedBytes > 0 && (compactedBytes + 255 & ~255L) < (builtBytes + 255 & ~255L);
+	}
+
+	/**
 	 * Builds the structures waiting, sections' first and then moving ones', as many as this frame has room for; what is
 	 * to be copied (stained glass, moving structures' meshes) goes to the GPU first.
 	 *
@@ -1242,6 +1588,8 @@ public final class TracedSun implements SunTracer {
 		VkAccelerationStructureBuildRangeInfoKHR.Buffer ranges = VkAccelerationStructureBuildRangeInfoKHR.calloc(most * 3);
 		PointerBuffer rangePointers = MemoryUtil.memAllocPointer(most);
 		boolean fromArena = false;
+		List<Held> compacting = toCompact.get(slot);
+		compacting.clear();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
 			long staged = 0, scratched = 0;
@@ -1279,9 +1627,11 @@ public final class TracedSun implements SunTracer {
 							ofTints[parts] = kind == KIND_TINTS;
 							parts++;
 						}
+						// (a section's structure is built to be compacted later: see compact, and why moving ones are not)
+						boolean compactable = book == sections;
 						VkAccelerationStructureBuildGeometryInfoKHR build = builds.get(count).sType$Default()
 							.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
-							.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR)
+							.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | (compactable ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR : 0))
 							.mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
 							.pGeometries(VkAccelerationStructureGeometryKHR.create(geometries.address(count * 3), parts))
 							.geometryCount(parts);
@@ -1292,6 +1642,7 @@ public final class TracedSun implements SunTracer {
 							break building;
 
 						Held made = new Held();
+						made.key = next.key();
 						made.quads = meshQuads + source.tintedQuads();
 						made.copyBytes = source.bytes();
 						long copyAddress = 0;
@@ -1309,11 +1660,12 @@ public final class TracedSun implements SunTracer {
 						made.tintAddress = source.tintedQuads() == 0 ? 0 : inArena ? copyAddress : copyAddress + (long) meshQuads * 4 * VERTEX_BYTES;
 						made.holedFirst = source.solidQuads() * 4;
 						made.kinds = kinds(source.solidQuads(), source.holedQuads(), source.tintedQuads());
-						made.structureBytes = sizes.accelerationStructureSize();
-						long[] structureAt = structures.allocate(made.structureBytes);
+						made.structureBytes = made.builtBytes = sizes.accelerationStructureSize();
+						made.structureSlab = inLargeSlab(!compactable, made.structureBytes) ? largeStructures : builtStructures;
+						long[] structureAt = made.structureSlab.allocate(made.structureBytes);
 						made.structureBlock = (int) structureAt[0];
 						made.structureOffset = structureAt[1];
-						made.structure = vulkan.createAccelerationStructure("traced light: a structure", structures.block(made.structureBlock), made.structureOffset,
+						made.structure = vulkan.createAccelerationStructure("traced light: a structure", made.structureSlab.block(made.structureBlock), made.structureOffset,
 							made.structureBytes, false);
 
 						for (int part = 0; part < parts; part++)
@@ -1328,6 +1680,10 @@ public final class TracedSun implements SunTracer {
 						fromArena |= inArena;
 						// (in the top-level structure from this very frame: the build is in the same commands, before it)
 						book.built(next, made);
+						if (compactable) {
+							sectionsVersion++;
+							compacting.add(made);
+						}
 						free(source);
 					}
 				}
@@ -1343,6 +1699,18 @@ public final class TracedSun implements SunTracer {
 						.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT),
 					null, null);
 				builtTotal += count;
+				// Each section's structure is asked how small it can be made, into this frame's share of the queries; the
+				// answers are read when this frame slot comes round again (compact). The barrier above has the builds
+				// finished before the asking, which reads the structures in the build stage. The queries are reset first:
+				// a query must be reset before it is written, and the reset is ordered before the writing by Vulkan itself.
+				if (!compacting.isEmpty()) {
+					LongBuffer asked = stack.mallocLong(compacting.size());
+					for (int i = 0; i < compacting.size(); i++)
+						asked.put(i, compacting.get(i).structure.handle());
+					vkCmdResetQueryPool(commandBuffer, compactedSizes.handle(), slot * MOST_BUILDS_A_FRAME, compacting.size());
+					vkCmdWriteAccelerationStructuresPropertiesKHR(commandBuffer, asked, VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
+						compactedSizes.handle(), slot * MOST_BUILDS_A_FRAME);
+				}
 			}
 		} finally {
 			MemoryUtil.memFree(rangePointers);
@@ -1361,22 +1729,38 @@ public final class TracedSun implements SunTracer {
 
 	@Override
 	public String stats() {
-		long quads = 0, shared = 0;
-		for (Held one : sections.allBuilt())
+		long quads = 0, shared = 0, built = 0, now = 0;
+		int compacted = 0;
+		for (Held one : sections.allBuilt()) {
 			quads += one.quads;
-		for (Held one : moving.allBuilt())
+			built += one.builtBytes;
+			now += one.structureBytes;
+			if (one.compacted)
+				compacted++;
+		}
+		for (Held one : moving.allBuilt()) {
 			quads += one.quads;
+			built += one.builtBytes;
+			now += one.structureBytes;
+		}
 		for (ArenaBlock block : arenaBlocks.values())
 			shared += block.memory.sizeBytes();
 		double frames = Math.max(spentFrames, 1) * 1.0e6;
 		String said = String.format(Locale.ROOT,
 			"traced light: %,d sections and %,d moving structures (%,d triangles) held, %,d waiting, %,d built in all; terrain read where it lies in %d MB of shared "
-				+ "buffers (%d of them), %d MB copied (stained glass and moving structures), %d MB of structures; CPU ms a frame: %.3f waiting for an earlier frame, "
-				+ "%.3f building, %.3f placing structures, %.3f recording and submitting, %.3f handing back to OpenGL",
+				+ "buffers (%d of them), %d MB copied (stained glass and moving structures); structures %d MB as built, %d MB now (%,d of %,d sections compacted, "
+				+ "%,d compacted in all), %d MB in use of %d MB held; CPU ms a frame: %.3f waiting for an earlier frame, "
+				+ "%.3f building, %.3f placing structures, %.3f recording and submitting, %.3f handing back to OpenGL; late rays in %d of %d frames, "
+				+ "%.3f ms a frame they were sent (recording, submitting and both hand-overs)",
 			sections.builtCount(), moving.builtCount(), quads * 2, sections.waitingCount() + moving.waitingCount(), builtTotal, shared >> 20, arenaBlocks.size(),
-			vertices.used >> 20, structures.used >> 20, spent[0] / frames, spent[1] / frames, spent[2] / frames, spent[3] / frames, spent[4] / frames);
+			vertices.used >> 20, built >> 20, now >> 20, compacted, sections.builtCount(), compactedTotal,
+			builtStructures.used + compactedStructures.used + largeStructures.used >> 20, builtStructures.held() + compactedStructures.held() + largeStructures.held() >> 20,
+			spent[0] / frames, spent[1] / frames, spent[2] / frames, spent[3] / frames, spent[4] / frames, lateFrames, spentFrames,
+			spentLate / (Math.max(lateFrames, 1) * 1.0e6));
 		java.util.Arrays.fill(spent, 0);
 		spentFrames = 0;
+		spentLate = 0;
+		lateFrames = 0;
 		return said;
 	}
 
@@ -1402,9 +1786,14 @@ public final class TracedSun implements SunTracer {
 			arenaBlocks.clear();
 		}
 		world.close();
+		compactedSizes.close();
 		// (OpenGL lets go of its share of the maps' memory first)
 		mapsBuffer.close();
 		mapsMemory.close();
+		if (lateGroups != null) {
+			lateGroups.close();
+			lateGroupsMemory.close();
+		}
 		entities.close();
 		blockEntities.close();
 		parts.close();
@@ -1438,6 +1827,12 @@ public final class TracedSun implements SunTracer {
 			hostVisible ? MemoryCategory.STAGING : MemoryCategory.MESH), usage);
 		buffers.add(made);
 		return made;
+	}
+
+	/** A block of the structures' slab that holds nothing any more, given back (Slab.trim). */
+	private void giveBack(VulkanDevice.Buffer block) {
+		buffers.remove(block);
+		block.close();
 	}
 
 	private static void check(int result, String doing) {

@@ -250,6 +250,29 @@ public final class Gl46Sharing {
 			return ids.flip();
 		}
 
+		/**
+		 * Tells the other API that OpenGL's work on the texture and on the buffers, as submitted so far, is done; and submits
+		 * it.
+		 *
+		 * @param buffers buffers of the engine's own on memory shared with the other API ({@link #importEngineBuffer})
+		 */
+		public void signal(Texture texture, Collection<GpuBuffer> buffers) {
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				EXTSemaphore.glSignalSemaphoreEXT(semaphore, ids(buffers, stack), stack.ints(texture.texture), stack.ints(EXTSemaphore.GL_LAYOUT_GENERAL_EXT));
+			}
+			GL11.glFlush();
+		}
+
+		/**
+		 * Holds OpenGL's later use of the texture and of the buffers until the other API has signalled that it is done with
+		 * them.
+		 */
+		public void waitFor(Texture texture, Collection<GpuBuffer> buffers) {
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				EXTSemaphore.glWaitSemaphoreEXT(semaphore, ids(buffers, stack), stack.ints(texture.texture), stack.ints(EXTSemaphore.GL_LAYOUT_GENERAL_EXT));
+			}
+		}
+
 		/** Tells the other API that OpenGL's work on the texture, as submitted so far, is done; and submits it. */
 		public void signal(Texture texture) {
 			try (MemoryStack stack = MemoryStack.stackPush()) {

@@ -206,6 +206,36 @@ class StructureBookTest {
 		assertTrue(shown(book).isEmpty());
 	}
 
+	/** A compacted copy takes the place of a structure's first build (RT19): the first goes as a retired one would. */
+	@Test
+	void aPartReplacedInPlaceIsDestroyedOnlyWhenNoFrameCanUseIt() {
+		StructureBook<String, String> book = sections();
+		book.frame(1);
+		book.store(5, "mesh a");
+		buildAll(book);
+		assertEquals("built mesh a", book.builtFor(5));
+		assertNull(book.builtFor(6), "nothing built for a key never given");
+		book.frame(4);
+		book.replaced("first build of a");
+		assertEquals(Map.of(5L, "built mesh a"), shown(book), "what is shown is the caller's, changed where it stands");
+		book.frame(5);
+		book.frame(6);
+		assertEquals(List.of(), destroyed, "frames 4 to 6 may still be reading the first build");
+		book.frame(7);
+		assertEquals(List.of("first build of a"), destroyed);
+		// a structure let go of, or stored again, is built for its key no more
+		book.release(5);
+		assertNull(book.builtFor(5));
+		book.store(8, "mesh c");
+		buildAll(book);
+		book.store(8, "mesh d");
+		assertNull(book.builtFor(8), "replaced by a mesh still waiting");
+		// and clearing destroys what was given up, if it is still waiting
+		book.replaced("first build of c");
+		book.clear();
+		assertTrue(destroyed.contains("first build of c"));
+	}
+
 	@Test
 	void atLeastOneFrameIsInFlight() {
 		assertThrows(IllegalArgumentException.class, () -> StructureBook.<String, String>inPlace(0, discarded::add, destroyed::add));

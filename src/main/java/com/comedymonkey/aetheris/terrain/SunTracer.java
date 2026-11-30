@@ -11,8 +11,9 @@ import com.comedymonkey.aetheris.gfx.api.GpuTexture;
  * in place of reading its shadow maps when one is set ({@link TerrainRenderer#setSunTracer}); with none set, nothing
  * changes. Solid terrain reads the frame's own rays ({@link #trace}); water, glass and what the game drew over the
  * terrain read the late rays, sent once those are drawn ({@link #traceLate}); the light in the air and the hand read
- * the sun's maps traced by rays ({@link #sunMaps}). The shadow maps are still drawn: far terrain reads them, and so does
- * whatever has no traced answer in a frame.
+ * the sun's maps traced by rays ({@link #sunMaps}). The sun's drawn shadow maps are drawn, after the rays are asked for,
+ * only in a frame that has no traced answer and where far terrain can read them (TerrainRenderer.drawnMapRead); the
+ * light sources' shadow pictures and far terrain's own map as before.
  * <p>
  * The terrain's solid meshes are not copied: while a tracer is set, the geometry arena's buffers are memory the tracer
  * gave ({@link #meshBuffers}), and it builds its structures from the meshes where they lie.
@@ -159,12 +160,23 @@ public interface SunTracer extends AutoCloseable {
 
 	/**
 	 * The image for the late rays ({@link #traceLate}), the same size as {@link #depthImage}'s, which must have been asked
-	 * for first; null if there is none. It is to be written by a compute shader's image store, for the reason
-	 * {@link #depthImage}'s is: each pixel a start, xyz relative to the camera, and in w 1 for something the game or
-	 * another mod drew over the terrain, 2 for the nearest see-through surface of the terrain, 0 for nothing
-	 * (shaders/trace/late.comp).
+	 * for first; null if there is none. It may be the depth image itself, whose answers have been read by the time the late
+	 * rays' starts are stored (the lighting pass, in the solid pass) and are not read after. It is to be written by a
+	 * compute shader's image store, for the reason {@link #depthImage}'s is: each pixel a start, xyz relative to the
+	 * camera, and in w 1 for something the game or another mod drew over the terrain, 2 for the nearest see-through surface
+	 * of the terrain, 0 for nothing (shaders/trace/late.comp).
 	 */
 	default GpuTexture lateImage() {
+		return null;
+	}
+
+	/**
+	 * Where the shader that stores the late rays' starts says how many groups of 8 by 8 pixels the late rays are to be sent
+	 * in: three 32-bit numbers, the late image's size in groups once it has stored a start, nothing while it has stored
+	 * none (shaders/trace/late.comp); put back to nothing by the tracer once read. The device's own buffer, bound to that
+	 * shader as storage buffer 0. Null for none: the tracer then sends the late rays over the whole image.
+	 */
+	default GpuBuffer lateGroups() {
 		return null;
 	}
 

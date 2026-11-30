@@ -19,6 +19,7 @@ import java.util.Optional;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
+import com.comedymonkey.aetheris.gfx.api.BufferBinding;
 import com.comedymonkey.aetheris.gfx.api.BufferDesc;
 import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
@@ -51,7 +52,7 @@ class TracedFrameTest {
 	private static final long HERE = SectionKey.pack(6, 4, -13), AHEAD = SectionKey.pack(6, 4, -14);
 
 	/** A tracer that answers with textures of the fake device and writes down what it was asked. */
-	private static final class Tracer implements SunTracer {
+	private static class Tracer implements SunTracer {
 		final FakeDevice fake;
 		final GpuTexture rays, mirror, late;
 		final GpuBuffer maps;
@@ -145,8 +146,8 @@ class TracedFrameTest {
 		public void close() {}
 	}
 
-	/** One call to the device that draws or dispatches: which program, and what it was given at each texture unit. */
-	private record Call(String method, String program, Map<Integer, String> textures, List<String> images) {}
+	/** One call to the device that draws or dispatches: which program, what it was given at each texture unit, its images and its storage buffers. */
+	private record Call(String method, String program, Map<Integer, String> textures, List<String> images, Map<Integer, String> buffers) {}
 
 	private static final class Rig implements AutoCloseable {
 		final Map<Long, SectionMesh> meshes = new HashMap<>();
@@ -187,7 +188,7 @@ class TracedFrameTest {
 
 		private static Call call(String name, Object[] arguments) {
 			String program = null;
-			Map<Integer, String> textures = new HashMap<>();
+			Map<Integer, String> textures = new HashMap<>(), buffers = new HashMap<>();
 			List<String> images = new ArrayList<>();
 			for (Object argument : arguments) {
 				if (argument instanceof GpuProgram one)
@@ -198,9 +199,11 @@ class TracedFrameTest {
 							textures.put(binding.unit(), binding.texture().label());
 						if (item instanceof ImageBinding binding)
 							images.add(binding.texture().label());
+						if (item instanceof BufferBinding binding)
+							buffers.put(binding.index(), binding.buffer().label());
 					}
 			}
-			return new Call(name, program, textures, images);
+			return new Call(name, program, textures, images, buffers);
 		}
 
 		private static ByteBuffer quad() {
@@ -246,6 +249,18 @@ class TracedFrameTest {
 			List<Call> found = of(program);
 			assertEquals(1, found.size(), "one call of " + program + " in " + calls);
 			return found.get(0);
+		}
+
+		/** How many of the sun's two drawn maps the last frame drew. */
+		int sunMapsDrawn() {
+			renderer.beginFrame();
+			return renderer.shadowRedraws();
+		}
+
+		/** How many of the light sources' shadow pictures the last frame drew. */
+		int lightPicturesDrawn() {
+			renderer.beginFrame();
+			return renderer.lightShadowRedraws();
 		}
 
 		float lateFlag() {
@@ -407,6 +422,190 @@ class TracedFrameTest {
 			assertEquals(0, rig.lateFlag());
 			for (String reader : new String[] {"sky/volumetric", "foreign/light", "terrain/forward"})
 				assertEquals("shadow map 0", rig.only(reader).textures().get(6), reader);
+		}
+	}
+
+	// ---- the drawn maps while rays answer (RT1)
+
+	/** While the tracer answers and there is no far terrain, nothing reads the sun's drawn maps, and they are not drawn. */
+	@Test
+	void theSunsDrawnMapsAreNotDrawnWhileRaysAnswer() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			rig.renderer.setVolumetric(1);
+			rig.frame();
+			assertEquals(1, tracer.traces);
+			assertEquals(0, rig.sunMapsDrawn(), "the rays and the traced maps answer for everything that read them");
+			// the lighting pass is still given the drawn maps' textures (it reads them nowhere while rays answer)
+			assertEquals("shadow map 0", rig.only("terrain/resolve").textures().get(6));
+			for (String reader : new String[] {"sky/volumetric", "foreign/light", "terrain/forward"})
+				assertEquals("traced sun map 0", rig.only(reader).textures().get(6), reader);
+			rig.frame();
+			assertEquals(0, rig.sunMapsDrawn());
+		}
+	}
+
+	/**
+	 * A frame without an answer from the tracer draws the drawn maps after asking it, out of date as they are from the
+	 * frames that left them undrawn, before anything reads them; the next frame that has an answer leaves them again.
+	 */
+	@Test
+	void aFrameWithoutAnAnswerDrawsTheMapsItReads() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			assertEquals(0, rig.sunMapsDrawn());
+
+			tracer.picture = false;
+			rig.frame();
+			assertEquals(2, rig.sunMapsDrawn(), "both maps, never drawn before, are read this frame");
+			// drawn after the rays were asked for and before the lighting pass and the water read them
+			int shadow = indexOf(rig.calls, "terrain/shadow"), resolve = indexOf(rig.calls, "terrain/resolve");
+			assertTrue(shadow >= 0 && shadow < resolve, "drawn before the lighting pass: " + rig.calls);
+			assertEquals("shadow map 0", rig.only("terrain/forward").textures().get(6));
+
+			rig.frame();
+			assertEquals(0, rig.sunMapsDrawn(), "up to date now, and not drawn again for nothing changed");
+			tracer.picture = true;
+			rig.frame();
+			assertEquals(0, rig.sunMapsDrawn());
+		}
+	}
+
+	/** A tracer that fails leaves the frame to the drawn maps, which are drawn in that same frame. */
+	@Test
+	void aTracerThatFailsLeavesTheFrameToTheDrawnMapsDrawnThatFrame() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake) {
+				@Override
+				public GpuTexture trace(double cameraX, double cameraY, double cameraZ, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX,
+					float cameraFractionY, float cameraFractionZ, float towardsLightX, float towardsLightY, float towardsLightZ, float[] lightPlaces, int lightCount,
+					float[] mirrorLight) {
+					throw new IllegalStateException("a device lost, say");
+				}
+			};
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			assertEquals(2, rig.sunMapsDrawn());
+			assertEquals("shadow map 0", rig.only("terrain/resolve").textures().get(6));
+			// and after it, with the tracer no longer asked, where they always were
+			rig.frame();
+			assertEquals(0, rig.sunMapsDrawn());
+		}
+	}
+
+	/**
+	 * The light sources' shadow pictures are still drawn while rays answer: a carried light is not among the lights the
+	 * rays are sent from, and the water, glass and entities take every lamp's shadows from the pictures.
+	 */
+	@Test
+	void theLightSourcesPicturesAreStillDrawnWhileRaysAnswer() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.renderer.setShadowedLights(2);
+			rig.renderer.setHeldLight(14, 1, 1, 1);
+			rig.frame();
+			assertEquals(1, tracer.traces);
+			assertEquals(6, rig.lightPicturesDrawn(), "the carried light's six");
+		}
+	}
+
+	/** What a drawn map covers reaches across the ground as far as its box's farthest corner, and no farther. */
+	@Test
+	void aDrawnMapReachesAsFarAsTheFarthestCornerOfItsBox() {
+		// a map 96 blocks either way and 256 deep, the sun overhead: its box stands on a square 192 across
+		Matrix4f overhead = new Matrix4f().ortho(-96, 96, -96, 96, -256, 256).lookAlong(0, -1, 0, 0, 0, -1);
+		assertTrue(TerrainRenderer.reachesBeyond(overhead, 135));
+		assertFalse(TerrainRenderer.reachesBeyond(overhead, 136), "the square's corner is 96 times the root of two away");
+		// the sun on the horizon in the east: the box lies along the ground, 256 east and west and 96 north and south
+		Matrix4f low = new Matrix4f().ortho(-96, 96, -96, 96, -256, 256).lookAlong(-1, 0, 0, 0, 1, 0);
+		assertTrue(TerrainRenderer.reachesBeyond(low, 273));
+		assertFalse(TerrainRenderer.reachesBeyond(low, 274), "hypot(256, 96) is 273.4");
+		// a map read with the camera off its middle, as between the steps its picture moves in
+		Matrix4f shifted = new Matrix4f().ortho(-96, 96, -96, 96, -256, 256).lookAlong(0, -1, 0, 0, 0, -1).translate(-40, 0, 0);
+		assertTrue(TerrainRenderer.reachesBeyond(shifted, Math.round(Math.hypot(136, 96)) - 1));
+		assertFalse(TerrainRenderer.reachesBeyond(shifted, Math.round(Math.hypot(136, 96)) + 1));
+	}
+
+	private static int indexOf(List<Call> calls, String program) {
+		for (int i = 0; i < calls.size(); i++)
+			if (program.equals(calls.get(i).program()))
+				return i;
+		return -1;
+	}
+
+	// ---- what the late rays cost (RT21)
+
+	/**
+	 * The late rays' starts say in a buffer of the tracer's whether any was stored, for the tracer to send the late rays over
+	 * the image or not at all; with a tracer that keeps none the shader is given one of the renderer's own.
+	 */
+	@Test
+	void theLateRaysStartsSayInTheTracersBufferWhetherAnyWasStored() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			assertEquals("late rays' groups, for a tracer that keeps none", rig.only("trace/late").buffers().get(0));
+
+			GpuBuffer groups = rig.fake.createBuffer(new BufferDesc("tracer late groups", 256, BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
+			Tracer keeping = new Tracer(rig.fake) {
+				@Override
+				public GpuBuffer lateGroups() {
+					return groups;
+				}
+			};
+			rig.renderer.setSunTracer(keeping);
+			rig.frame();
+			assertEquals("tracer late groups", rig.only("trace/late").buffers().get(0));
+			assertEquals(1, keeping.lateTraces);
+		}
+	}
+
+	/**
+	 * A tracer may give its first image for the late rays: the frame's own answers in it have been read by the lighting pass
+	 * before the late rays' starts are stored over them, and the late answers are what is read after.
+	 */
+	@Test
+	void theLateRaysMayGoInTheFramesOwnImageOnceItsAnswersAreRead() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake) {
+				@Override
+				public GpuTexture lateImage() {
+					return rays;
+				}
+
+				@Override
+				public GpuTexture traceLate() {
+					super.traceLate();
+					return rays;
+				}
+			};
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			int resolve = indexOf(rig.calls, "terrain/resolve"), denoise = indexOf(rig.calls, "trace/denoise"), late = indexOf(rig.calls, "trace/late");
+			assertEquals("tracer rays", rig.calls.get(resolve).textures().get(12), "the lighting pass reads the frame's answers");
+			assertTrue(denoise >= 0 && denoise < late && resolve < late, "both readers of the frame's answers come before the late starts are stored over them");
+			assertEquals(List.of("tracer rays"), rig.only("trace/late").images());
+			for (int i = late + 1; i < rig.calls.size(); i++)
+				assertFalse("terrain/resolve".equals(rig.calls.get(i).program()) || "trace/denoise".equals(rig.calls.get(i).program()),
+					"nothing reads the frame's own answers after the late starts: " + rig.calls.get(i));
+			assertEquals("tracer rays", rig.only("foreign/light").textures().get(12));
+			assertEquals("tracer rays", rig.only("terrain/forward").textures().get(13));
+			assertEquals(1, rig.lateFlag());
 		}
 	}
 }
