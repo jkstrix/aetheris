@@ -204,8 +204,25 @@ public final class PartCulling {
 		return !(dx * dx + dy * dy + dz * dz > most * most);
 	}
 
-	/** One instancer's place in this frame's list: where its entries begin, how many there are, and how many of them, the first, are for the tracer. */
-	public record Listed(int base, int count, int captured) {}
+	/**
+	 * One instancer's place in this frame's list: where its entries begin, how many there are, how many of them, the first,
+	 * are written down for the tracer this frame (none when it is not written down this frame), and how many of its
+	 * instances are within the reach at all (whose parts the tracer is to have, written down now or kept from before).
+	 */
+	public record Listed(int base, int count, int captured, int inReach) {}
+
+	/**
+	 * Decides whether an instancer is written down this frame, given which of its instances are within the reach (their
+	 * indices, the first {@code count} of {@code inReach}, in order) and whether any of them moves by itself (turns or
+	 * scrolls in its vertex shader). The array is the lists' own, good only for the call.
+	 */
+	@FunctionalInterface
+	public interface Decider {
+		boolean capture(int[] inReach, int count, boolean anyMoving);
+	}
+
+	/** Writes down every instancer that has anything within the reach, every frame. */
+	public static final Decider ALWAYS = (inReach, count, anyMoving) -> count > 0;
 
 	/**
 	 * This frame's entries for every instancer that is listed, one after another, and the tests for the depth pyramid of
@@ -216,12 +233,13 @@ public final class PartCulling {
 		private float[] tests = new float[1024 * 4];
 		private int[] testEntries = new int[1024];
 		private byte[] marks = new byte[1024];
+		private int[] reachIndices = new int[1024];
 		private int size, testCount;
 		private final View view = new View();
 		private float cameraX, cameraY, cameraZ, reach;
 		private boolean capturing;
-		/** For the report: instances listed, of them in view, of them for the tracer. */
-		private int instances, inView, captured;
+		/** For the report: instances listed, of them in view, written down this frame, and within the reach. */
+		private int instances, inView, captured, inReach;
 
 		/**
 		 * A new frame.
@@ -237,33 +255,57 @@ public final class PartCulling {
 			this.reach = reach;
 			capturing = reach >= 0;
 			size = testCount = 0;
-			instances = inView = captured = 0;
+			instances = inView = captured = inReach = 0;
 		}
 
 		/**
-		 * Lists an instancer's instances, {@code count} spheres of {@link #SPHERE} floats from the start of {@code spheres}:
-		 * those for the tracer first, in the order of their indices, then those only in view.
+		 * Lists an instancer's instances, {@code count} spheres of {@link #SPHERE} floats from the start of {@code spheres},
+		 * every one within the reach written down: those for the tracer first, in the order of their indices, then those
+		 * only in view.
 		 */
 		public Listed add(float[] spheres, int count) {
+			return add(spheres, null, count, ALWAYS);
+		}
+
+		/**
+		 * The same, with the instancer written down this frame only when {@code decider} says so: then those within the
+		 * reach first, then those only in view; otherwise only those in view, in the order of their indices.
+		 *
+		 * @param moving for each instance, not 0 when it moves by itself in its vertex shader; null for none that do
+		 */
+		public Listed add(float[] spheres, byte[] moving, int count, Decider decider) {
 			int base = size;
 			grow(size + count);
 			if (marks.length < count)
 				marks = new byte[Math.max(count, marks.length * 2)];
+			if (reachIndices.length < count)
+				reachIndices = new int[Math.max(count, reachIndices.length * 2)];
+			int reached = 0;
+			boolean anyMoving = false;
 			for (int i = 0; i < count; i++) {
 				int at = i * SPHERE;
 				float x = spheres[at], y = spheres[at + 1], z = spheres[at + 2], r = spheres[at + 3];
 				boolean seen = view.holds(x, y, z, r), kept = capturing && within(x, y, z, r, cameraX, cameraY, cameraZ, reach);
 				marks[i] = (byte) ((seen ? 1 : 0) | (kept ? 2 : 0));
-				if (kept)
-					entry(i, seen, spheres, at);
+				if (kept) {
+					reachIndices[reached++] = i;
+					anyMoving |= moving != null && moving[i] != 0;
+				}
 			}
+			boolean writing = reached > 0 && decider.capture(reachIndices, reached, anyMoving);
+			if (writing)
+				for (int k = 0; k < reached; k++) {
+					int i = reachIndices[k];
+					entry(i, (marks[i] & 1) != 0, spheres, i * SPHERE);
+				}
 			int forTracer = size - base;
 			for (int i = 0; i < count; i++)
-				if (marks[i] == 1)
+				if (writing ? marks[i] == 1 : (marks[i] & 1) != 0)
 					entry(i, true, spheres, i * SPHERE);
 			instances += count;
 			captured += forTracer;
-			return new Listed(base, size - base, forTracer);
+			inReach += reached;
+			return new Listed(base, size - base, forTracer, reached);
 		}
 
 		private void entry(int index, boolean seen, float[] spheres, int at) {
@@ -337,9 +379,14 @@ public final class PartCulling {
 			return inView;
 		}
 
-		/** Of them, how many are written down for the tracer. */
+		/** Of them, how many are written down for the tracer this frame. */
 		public int captured() {
 			return captured;
+		}
+
+		/** Of them, how many are within the reach (the tracer has their parts, written down now or before). */
+		public int inReach() {
+			return inReach;
 		}
 	}
 

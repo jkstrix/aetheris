@@ -11,11 +11,13 @@ layout(std430, binding = 3) readonly buffer FarQuads {
 // One of these for each patch drawn; a draw's base instance says which.
 struct FarPatch {
 	// xyz: the block the patch's quads are measured from, relative to the block the camera is in, w: the patch's level
-	// of detail (a column is two to that power blocks wide)
+	// of detail (a column is two to that power blocks wide) in its low eight bits, and from bit 8 the switches for finding
+	// on the card where far terrain's time goes (FarTerrainRenderer.SHADER_*; 0 unless asked for)
 	ivec4 origin;
 	// x: nearer the camera than this many blocks a finer patch takes over where it has ground (and through a band beyond
 	// it the two dissolve into one another), y: farther than this a coarser patch takes over likewise, z: how far this
-	// patch has faded in since it arrived, 0 to 1
+	// patch has faded in since it arrived, 0 to 1, w: the lowest block curtains reach this frame (with the switch for
+	// short curtains, the world's floor)
 	vec4 fade;
 	// xy: which eighths of the patch, 8 by 8, a finer patch has ground for (bit z * 8 + x, x in the low word first),
 	// z: how far each of the four finer patches has faded in, eight bits each
@@ -29,6 +31,9 @@ const uint FAR_UP = 0u, FAR_DOWN = 1u, FAR_EAST = 2u, FAR_WEST = 3u, FAR_SOUTH =
 const vec3 FAR_NORMALS[6] = vec3[6](vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0),
 	vec3(0.0, 0.0, -1.0));
 
+// (a fragment shader that reads the quads and patches, far/terrain.frag with FAR_LEAN, has no vertex's number: it defines
+// FAR_FRAGMENT before this)
+#ifndef FAR_FRAGMENT
 // Where this vertex is, relative to the camera, and where it is on its quad (0 or 1 each way).
 //   within  where it is within its patch, in columns
 //   grow    how far each edge of the quad is moved outwards, as a share of the vertex's distance in front of the camera
@@ -56,7 +61,8 @@ vec3 farVertex(uvec4 quad, FarPatch drawn, float grow, out vec2 corner, out vec2
 		place += ivec3(at.x * along, at.y * across, 0);
 	within = vec2(place.xz);
 	// whole blocks are taken from whole blocks before anything becomes a float, so nothing is lost far from the origin
-	vec3 position = vec3(drawn.origin.xyz + ivec3(place.x << drawn.origin.w, place.y, place.z << drawn.origin.w)) - uCameraFraction.xyz;
+	int level = drawn.origin.w & 255;
+	vec3 position = vec3(drawn.origin.xyz + ivec3(place.x << level, place.y, place.z << level)) - uCameraFraction.xyz;
 	if (grow > 0.0) {
 		// Merged quads meet at places where one long edge runs past the corners of several short ones, and there the
 		// rasteriser can leave a pixel to neither: a speck of sky in the middle of a hillside. Every quad is therefore
@@ -81,3 +87,4 @@ vec3 farVertex(uvec4 quad, FarPatch drawn, float grow, out vec2 corner, out vec2
 	}
 	return position;
 }
+#endif

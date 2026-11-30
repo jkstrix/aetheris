@@ -78,8 +78,11 @@ public final class FrameLedger implements AutoCloseable {
 
 	/** The parts a frame is told in: defined once each, by name, and the same for every ledger made with them. */
 	public static final class Parts {
-		/** The most parts there can be. */
-		public static final int MOST = 128;
+		/**
+		 * The most parts there can be. (It was 128; Flywheel's pass told piece by piece took it past that, with the engine's
+		 * stages, which define their own parts, as many as the tests make: docs/phases/15-flywheel-parts-out-of-sight.md.)
+		 */
+		public static final int MOST = 192;
 		private final List<String> names = new ArrayList<>();
 		private final List<Kind> kinds = new ArrayList<>();
 		private final List<String> groups = new ArrayList<>();

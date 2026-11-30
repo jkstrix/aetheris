@@ -67,6 +67,17 @@ public final class WholeFrame {
 	public static final int FLYWHEEL = PARTS.define("engine: Flywheel's frame", Kind.ENGINE);
 	public static final int SOLID_PASS = PARTS.define("engine: solid pass, outside its stages", Kind.ENGINE);
 	public static final int STRUCTURES_AND_GUEST = PARTS.define("engine: moving structures and Flywheel into the G-buffer", Kind.ENGINE);
+	// inside that, Flywheel's pass, piece by piece (compat.flywheel, terrain.ShapeCapture; docs/phases/15-flywheel-parts-out-of-sight.md)
+	public static final int FLYWHEEL_WAIT = PARTS.define("Flywheel: waiting for its frame work at the G-buffer pass", Kind.WAIT);
+	public static final int FLYWHEEL_CHOOSING = PARTS.define("Flywheel: choosing what is drawn and written down", Kind.ENGINE);
+	public static final int FLYWHEEL_SEND = PARTS.define("Flywheel: parts' entries sent and tested against the depth pyramid", Kind.ENGINE);
+	public static final int FLYWHEEL_FOREIGN = PARTS.define("Flywheel: graphics state saved, bound and put back round its drawing", Kind.ENGINE);
+	public static final int FLYWHEEL_PREPARE = PARTS.define("Flywheel: its preparing (uniforms, instance buffers, meshes, light)", Kind.ENGINE);
+	public static final int FLYWHEEL_DRAWS = PARTS.define("Flywheel: draws into the G-buffer", Kind.ENGINE);
+	public static final int FLYWHEEL_CAPTURE_SEND = PARTS.define("Flywheel's parts for the tracer: copied for the CPU, fenced", Kind.ENGINE);
+	public static final int FLYWHEEL_READ_BACK = PARTS.define("Flywheel's parts for the tracer: read back", Kind.ENGINE);
+	public static final int FLYWHEEL_QUADS = PARTS.define("Flywheel's parts for the tracer: compared and made into quads", Kind.ENGINE);
+	public static final int FLYWHEEL_TO_TRACER = PARTS.define("Flywheel's parts for the tracer: handed to the tracer", Kind.ENGINE);
 	public static final int RAYS = PARTS.define("engine: rays, outside the tracer", Kind.ENGINE);
 	public static final int BLENDED_PASS = PARTS.define("engine: blended pass, outside its stages", Kind.ENGINE);
 	public static final int LATE_RAYS = PARTS.define("engine: late rays, outside the tracer", Kind.ENGINE);
