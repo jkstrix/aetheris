@@ -261,3 +261,16 @@ curtain left out would have shown nothing by the shader's test (at random places
 those along the cut are sent, and that each switch does its one thing and nothing reaches the shaders unless set;
 `FarShadersTest` checks `FarPatch` (now 64 bytes, a fourth member for the switches and the curtains' foot) and the
 switches' numbers in the shaders. Whole suite after merging main at c336c18: 813 tests, 0 failed, 10 skipped (the measurements).
+
+**A crash on the card, and its cure.** That version crashed twelve seconds after the world loaded (NullPointerException:
+`list.cullBytes` is null, in `choose`, from `drawFirst`). The first frame with far terrain to draw had chosen no patch:
+the first patches to arrive lay under the game's chunks, or none was in view. `DrawList.reserve(0, 0)` returned before
+making anything, so the list's buffers did not exist when its header was written. The first version had the same flaw and
+was lucky. `reserve` now always makes the buffers the first time. Found while reading for it: since curtains are sent only
+along lines that are cut, a patch's curtains can be a command for each run of lines; the list made room for seven
+commands a patch, which a patch of a coarse level near the camera can pass. It now makes room for six and one a line of
+curtains. `FarRealOrderTest` plays the game's order: frames with no patches; tiles arriving a few a frame; the first
+frames with far terrain looking where none is; the first and second passes, and frames without a pyramid; the game's
+chunks in stripes, arriving, going and coming back; the far shadow map; the switches flipped in turn. On the code before
+the cure it fails with the card's exception, and with the overflow (an IndexOutOfBoundsException). Whole suite after
+merging `main` at `b1fba70`: 850 tests, 0 failed, 14 skipped (the measurements).
