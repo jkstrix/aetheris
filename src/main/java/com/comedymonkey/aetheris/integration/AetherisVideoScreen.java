@@ -15,7 +15,6 @@ import net.minecraft.client.CloudStatus;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.components.AbstractSliderButton;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.client.gui.components.Tooltip;
@@ -34,8 +33,7 @@ import net.neoforged.neoforge.client.event.ScreenEvent;
  * world. The game's own screen stays one button away, and is the only place for the settings left out here.
  * <p>
  * The engine's settings are kept in the mod's config file ({@link AetherisConfig}) and take effect as they are
- * changed, except where a setting's tooltip says otherwise. Features the engine does not have yet are listed, greyed
- * out, so the screen shows where they will be; they do nothing and store nothing.
+ * changed, except where a setting's tooltip says otherwise.
  */
 public final class AetherisVideoScreen extends OptionsSubScreen {
 	private static final Component TITLE = Component.translatable("aetheris.options.title");
@@ -121,11 +119,11 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 			new OptionInstance<>("aetheris.options.tracedBounce", tip("tracedBounce"),
 				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("aetheris.options.percent", value)),
 				new OptionInstance.IntRange(0, 300), AetherisConfig.TRACED_BOUNCE.get(), AetherisConfig.TRACED_BOUNCE::set));
-		// (ray tracing itself is built: the settings above are it. What is not built yet is listed as such.)
-		planned("upscaling", "frameGeneration");
 		// the engine's own upscaling (docs/architecture/13-upscaling-and-frame-generation.md, stages U1 to U4)
 		list.addSmall(renderScale(), toggle("temporalUpscaler", AetherisConfig.TEMPORAL_UPSCALER.get(), AetherisConfig.TEMPORAL_UPSCALER::set));
-		list.addSmall(toggle("dlss", AetherisConfig.DLSS.get(), this::dlssSwitched));
+		// NVIDIA's DLSS (stage N2) and frame generation (stage F1, docs/phases/12-frame-generation.md)
+		list.addSmall(toggle("dlss", AetherisConfig.DLSS.get(), this::dlssSwitched),
+			toggle("frameGeneration", AetherisConfig.FRAME_GENERATION.get(), this::frameGenerationSwitched));
 		list.addSmall(toggle("jitter", AetherisConfig.JITTER.get(), AetherisConfig.JITTER::set),
 			toggle("motionVectors", AetherisConfig.MOTION_VECTORS.get(), AetherisConfig.MOTION_VECTORS::set));
 
@@ -278,21 +276,32 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 		DlssDownloadScreen.open(this, game, ready -> AetherisConfig.DLSS.set(ready));
 	}
 
-	private static OptionInstance<Boolean> toggle(String name, boolean now, Consumer<Boolean> set) {
-		return OptionInstance.createBoolean("aetheris.options." + name, tip(name), now, set);
+	/**
+	 * Frame generation switched on or off. It needs the picture presented through Vulkan, so switching it on switches
+	 * that on too (switching it off leaves presenting as it is). Switched on without NVIDIA's frame generation file in the
+	 * game's folder (and DLSS's too, when DLSS is on and its file has gone), it first offers to download what is missing
+	 * (DlssDownloadScreen, which says plainly when there are two files): frame generation is on only if that ends with
+	 * every file there.
+	 */
+	private void frameGenerationSwitched(boolean on) {
+		if (!on) {
+			AetherisConfig.FRAME_GENERATION.set(false);
+			return;
+		}
+		List<com.comedymonkey.aetheris.gfx.vk.DlssFiles.Nvidia> needed = new ArrayList<>(List.of(com.comedymonkey.aetheris.gfx.vk.DlssFiles.Nvidia.FRAME_GENERATION));
+		if (AetherisConfig.DLSS.get())
+			needed.add(0, com.comedymonkey.aetheris.gfx.vk.DlssFiles.Nvidia.SUPER_RESOLUTION);
+		AetherisConfig.FRAME_GENERATION.set(false);
+		DlssDownloadScreen.open(this, minecraft.gameDirectory.toPath(), needed, "DLSS Frame Generation", ready -> {
+			if (!ready)
+				return;
+			AetherisConfig.PRESENT_THROUGH_VULKAN.set(true);
+			AetherisConfig.FRAME_GENERATION.set(true);
+		});
 	}
 
-	/** Greyed-out buttons for features the engine does not have yet. */
-	private void planned(String... names) {
-		List<AbstractWidget> buttons = new ArrayList<>();
-		for (String name : names) {
-			Button button = Button.builder(Options.genericValueLabel(Component.translatable("aetheris.options." + name),
-				Component.translatable("aetheris.options.planned")), pressed -> {}).width(150)
-				.tooltip(Tooltip.create(Component.translatable("aetheris.options." + name + ".tooltip"))).build();
-			button.active = false;
-			buttons.add(button);
-		}
-		list.addSmall(buttons);
+	private static OptionInstance<Boolean> toggle(String name, boolean now, Consumer<Boolean> set) {
+		return OptionInstance.createBoolean("aetheris.options." + name, tip(name), now, set);
 	}
 
 	/** The fullscreen resolution, as the game's own video settings screen offers it (VideoSettingsScreen.addOptions). */

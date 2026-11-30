@@ -463,6 +463,8 @@ final class DevScreenshots {
 		LOGGER.info("At the {} picture: {}", name, AetherisClient.segments().line());
 		// who shows the picture: OpenGL's swap, or Vulkan's swapchain with its present mode and what the hand-over costs
 		LOGGER.info("At the {} picture: {}", name, VulkanPresenting.describe());
+		// frame generation: frames drawn and shown a second, whether generated ones are shown, its GPU time, the delay it adds
+		LOGGER.info("At the {} picture: {}", name, FrameGenerating.describe());
 		if (engine != null) {
 			LOGGER.info("At the {} picture: frame {} ms median; world pass {} ms CPU, {} ms GPU", name,
 				String.format(java.util.Locale.ROOT, "%.3f", engine.frameTimes().percentileMillis(0.5)),
