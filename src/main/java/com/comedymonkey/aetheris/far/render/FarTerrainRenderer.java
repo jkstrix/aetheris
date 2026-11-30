@@ -189,8 +189,12 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			this.culled = culled;
 		}
 
+		/**
+		 * Makes the buffers hold this many patches and commands. The first call always makes them, whatever it asks for (a
+		 * frame with nothing in view writes the list's header all the same).
+		 */
 		void reserve(int count, int commandsWanted) {
-			if (count <= capacity && commandsWanted <= commandCapacity)
+			if (commands != null && count <= capacity && commandsWanted <= commandCapacity)
 				return;
 			close();
 			capacity = Math.max(count + 64, capacity * 2);
@@ -1280,8 +1284,11 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		}
 		list.chosen.sort(NEAREST_FIRST);
 		int count = list.chosen.size();
-		// (a patch's faces in view are at most six runs of its quads, and its curtains one more)
-		list.reserve(count, count * 7);
+		// (a patch's faces in view are at most six runs of its quads, and its curtains a run for each line at most)
+		int commandsAtMost = 0;
+		for (Patch patch : list.chosen)
+			commandsAtMost += 6 + Math.max(1, FarFaces.curtainLines(patch.faceLines));
+		list.reserve(count, commandsAtMost);
 		list.calls.clear();
 		int command = 0, kept = 0, callFrom = 0;
 		boolean callWhole = false;
