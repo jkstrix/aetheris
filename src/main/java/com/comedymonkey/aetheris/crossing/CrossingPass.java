@@ -27,7 +27,10 @@ import com.comedymonkey.aetheris.shader.GlslPreprocessor;
  * The Portal Crossing's one pass (docs/phases/16-the-portal-crossing.md): once the world, the hand and everything after
  * them are drawn and brought up to the window's size, and before frame generation is given the frame and before the
  * interface, the window's colour is copied and drawn back over itself by shaders/crossing/crossing.frag: the tear closing
- * in, the world seen through it falling inward, the lightning and the flashes. Two draws: the copy and the crossing.
+ * in, the world seen through it falling inward, the lightning and the flashes. Three draws: the copy; the tear, once for
+ * each of the portal's pixels on the screen, into a small picture of its own (the tear is blocky, and working it out for
+ * every pixel of a 4K window cost some 0.6 ms of a fast card where this costs next to nothing); and the crossing at the
+ * window's size, which reads both.
  * <p>
  * Nothing exists until the first frame that draws it. When the crossing is over ({@link #idle}) the copy of the window's
  * colour, the one large thing held, is let go of at once; {@link #release} lets go of everything, the programs too, and
@@ -39,6 +42,12 @@ public final class CrossingPass implements AutoCloseable {
 	/** Where in the block each part is written (std140: each a vec4). */
 	static final int TIME_AT = 0, CROSSING_AT = 16, MOTION_AT = 32, BEAT_AT = 48, FLASH_AT = 64, COUNT_AT = 80, BOLT_WHERE_AT = 96,
 		BOLT_LOOK_AT = BOLT_WHERE_AT + CrossingTimeline.MOST_BOLTS * 16;
+	/**
+	 * How many of the portal's pixels up the screen the tear's own picture holds: shaders/crossing/crossing.frag's
+	 * SCREEN_BLOCKS_HIGH may be up to a tenth of this (sixteen pixels to a block). Across, as many as the window's shape
+	 * asks; both even, so that the middle of the screen is at the picture's middle.
+	 */
+	public static final int TEAR_CELLS_UP = 160;
 
 	/**
 	 * What a frame's pass is given.
@@ -61,7 +70,7 @@ public final class CrossingPass implements AutoCloseable {
 	private final GlslPreprocessor.SourceLoader shaders;
 	private final ByteBuffer uniformBytes = ByteBuffer.allocateDirect(UNIFORM_BYTES).order(ByteOrder.nativeOrder());
 	/** Made at the first frame that draws the crossing, let go of by {@link #release}. */
-	private GpuProgram copyProgram, crossingProgram;
+	private GpuProgram copyProgram, tearProgram, crossingProgram;
 	private GpuSampler exact, smooth;
 	private GpuBuffer uniforms;
 	private StageTimings timings;
@@ -69,6 +78,9 @@ public final class CrossingPass implements AutoCloseable {
 	/** The copy of the window's colour the crossing reads, and the window's colour it writes into, imported by its identifier. */
 	private GpuTexture copy, shown;
 	private GpuFramebuffer copyTarget, shownTarget;
+	/** The tear, one texel for each of the portal's pixels on the screen. */
+	private GpuTexture tear;
+	private GpuFramebuffer tearTarget;
 	private long shownHandle = -1;
 	private long drawnFrame = Long.MIN_VALUE;
 
@@ -88,6 +100,7 @@ public final class CrossingPass implements AutoCloseable {
 			return false;
 		make();
 		ensureCopy(frame.width(), frame.height());
+		ensureTear(tearCellsAcross(frame.width(), frame.height()));
 		importShown(frame.colourHandle());
 		writeUniforms(frame);
 		GfxDevice.StateScope scope = device.preserveState();
@@ -96,7 +109,8 @@ public final class CrossingPass implements AutoCloseable {
 			timings.begin(0);
 			device.pushDebugGroup("portal crossing");
 			device.drawFullscreen(copyProgram, copyTarget, List.of(new TextureBinding(0, shown, exact)), null);
-			device.drawFullscreen(crossingProgram, shownTarget, List.of(new TextureBinding(0, copy, smooth)), uniforms);
+			device.drawFullscreen(tearProgram, tearTarget, List.of(), uniforms);
+			device.drawFullscreen(crossingProgram, shownTarget, List.of(new TextureBinding(0, copy, smooth), new TextureBinding(1, tear, exact)), uniforms);
 			device.popDebugGroup();
 			timings.end(0);
 		} finally {
@@ -122,7 +136,7 @@ public final class CrossingPass implements AutoCloseable {
 			.putFloat(FLASH_AT + 12, timeline.flashReach());
 		List<CrossingTimeline.Bolt> bolts = frame.flashes() ? timeline.bolts() : List.of();
 		int count = Math.min(bolts.size(), CrossingTimeline.MOST_BOLTS);
-		b.putFloat(COUNT_AT, count);
+		b.putFloat(COUNT_AT, count).putFloat(COUNT_AT + 4, tearCellsAcross(frame.width(), frame.height())).putFloat(COUNT_AT + 8, TEAR_CELLS_UP);
 		for (int i = 0; i < count; i++) {
 			CrossingTimeline.Bolt bolt = bolts.get(i);
 			int where = BOLT_WHERE_AT + i * 16, look = BOLT_LOOK_AT + i * 16;
@@ -140,8 +154,9 @@ public final class CrossingPass implements AutoCloseable {
 		if (crossingProgram != null)
 			return;
 		try {
-			copyProgram = program("crossing/copy", "util/copy.frag");
-			crossingProgram = program("crossing/the crossing", "crossing/crossing.frag");
+			copyProgram = program("crossing/copy", "util/copy.frag", Map.of());
+			tearProgram = program("crossing/the tear", "crossing/crossing.frag", Map.of("TEAR", ""));
+			crossingProgram = program("crossing/the crossing", "crossing/crossing.frag", Map.of());
 			exact = device.createSampler(new SamplerDesc("crossing/exact", false, SamplerDesc.Mips.NONE));
 			// (the world seen through the opening is read between pixels as it falls inward)
 			smooth = device.createSampler(new SamplerDesc("crossing/smooth", true, SamplerDesc.Mips.NONE));
@@ -155,9 +170,31 @@ public final class CrossingPass implements AutoCloseable {
 		}
 	}
 
-	private GpuProgram program(String name, String fragment) {
+	private GpuProgram program(String name, String fragment, Map<String, String> defines) {
 		return device.createProgram(ProgramDesc.graphics(name, GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
-			GlslPreprocessor.process(fragment, shaders, Map.of()).source()));
+			GlslPreprocessor.process(fragment, shaders, defines).source()));
+	}
+
+	/** How many of the portal's pixels across the tear's picture holds for a window of this shape: enough, and even. */
+	public static int tearCellsAcross(int width, int height) {
+		return 2 * (int) Math.ceil(TEAR_CELLS_UP / 2.0 * width / Math.max(1, height));
+	}
+
+	private void ensureTear(int across) {
+		if (tear != null && tear.width() == across)
+			return;
+		closeTear();
+		tear = device.createTexture(TextureDesc.of("crossing/the tear", across, TEAR_CELLS_UP, TextureFormat.RGBA16F, MemoryCategory.FRAME));
+		tearTarget = device.createFramebuffer(new FramebufferDesc("crossing/the tear", List.of(tear), null));
+	}
+
+	private void closeTear() {
+		if (tear == null)
+			return;
+		tearTarget.close();
+		tear.close();
+		tearTarget = null;
+		tear = null;
 	}
 
 	private void ensureCopy(int width, int height) {
@@ -202,9 +239,10 @@ public final class CrossingPass implements AutoCloseable {
 		copy = null;
 	}
 
-	/** No crossing this frame: the window-sized copy and what was imported are let go of at once; the programs are kept. */
+	/** No crossing this frame: the window-sized copy, the tear's picture and what was imported are let go of at once; the programs are kept. */
 	public void idle() {
 		closeCopy();
+		closeTear();
 		forgetShown();
 	}
 
@@ -256,11 +294,10 @@ public final class CrossingPass implements AutoCloseable {
 		if (smooth != null)
 			smooth.close();
 		exact = smooth = null;
-		if (copyProgram != null)
-			copyProgram.close();
-		if (crossingProgram != null)
-			crossingProgram.close();
-		copyProgram = crossingProgram = null;
+		for (GpuProgram program : new GpuProgram[] {copyProgram, tearProgram, crossingProgram})
+			if (program != null)
+				program.close();
+		copyProgram = tearProgram = crossingProgram = null;
 	}
 
 	@Override

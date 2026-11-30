@@ -125,7 +125,7 @@ public final class CrossingTimeline {
 	private double arrivalFlashAsked = Double.NaN;
 	/** The game's time of the last flash's start, kept from one crossing to the next: a crossing begun at once after another may not flash sooner. */
 	private double lastFlashGameSeconds = Double.NEGATIVE_INFINITY;
-	private int flashesStarted;
+	private int flashesStarted, boltsStarted;
 
 	public CrossingTimeline() {
 		for (int i = 0; i < MOST_BOLTS; i++)
@@ -142,17 +142,17 @@ public final class CrossingTimeline {
 	 * @param phase       this frame's phase
 	 */
 	public void advance(double gameSeconds, float levelRift, float strength, CrossingStrength.Phase phase, Settings settings) {
-		float step;
+		double step;
 		if (!started) {
 			start(gameSeconds, levelRift);
 			step = 0;
 		} else {
 			double moved = gameSeconds - lastSeconds;
-			step = moved < 0 || moved > LONGEST_STEP ? 0 : (float) moved;
+			step = moved < 0 || moved > LONGEST_STEP ? 0 : moved;
 		}
 		lastSeconds = gameSeconds;
 		clock += step;
-		riftSeconds = (riftSeconds + step) % 180;
+		riftSeconds = (float) ((riftSeconds + step) % 180);
 		float s = Math.max(0, Math.min(1, strength));
 		boolean arriving = phase == CrossingStrength.Phase.ARRIVING;
 		boolean finale = phase == CrossingStrength.Phase.BETWEEN || phase == CrossingStrength.Phase.GOING_IN && s >= FINALE_FROM;
@@ -168,7 +168,7 @@ public final class CrossingTimeline {
 
 		// the heartbeat: quickened only where it may flash
 		beatRate = settings.flashes() ? 1 + BEAT_QUICKENS * s : 1;
-		beatPhase += step * BEAT_RATE * beatRate;
+		beatPhase += (float) (step * BEAT_RATE * beatRate);
 		boolean stroke = beatPhase >= 1;
 		beatPhase -= (float) Math.floor(beatPhase);
 
@@ -227,25 +227,29 @@ public final class CrossingTimeline {
 			if (chance <= 0 || hash(k, 1) >= chance)
 				continue;
 			Live bolt = spawn(k, k * BOLT_STEP);
-			if (bolt != null)
-				best = stronger(best, new Request(BOLT_FLASH, bolt.colour, bolt.kind == 0 ? bolt.from : 0, bolt.kind == 0 ? bolt.reach * 0.5f : -1));
+			best = stronger(best, new Request(BOLT_FLASH, bolt.colour, bolt.kind == 0 ? bolt.from : 0, bolt.kind == 0 ? bolt.reach * 0.5f : -1));
 		}
 		nextBoltStep = now + 1;
 		return best;
 	}
 
-	/** A new bolt from this step's hash, started at {@code start} on the crossing's clock; null when every place is taken. */
+	/**
+	 * A new bolt from this step's hash, started at {@code start} on the crossing's clock. When every place is taken, the
+	 * bolt furthest through its life gives way to it.
+	 */
 	private Live spawn(long step, double start) {
 		Live free = null;
-		for (Live bolt : bolts)
-			if (!bolt.alive || clock - bolt.start >= bolt.life) {
+		double furthest = -1;
+		for (Live bolt : bolts) {
+			double through = bolt.alive ? (clock - bolt.start) / bolt.life : 2;
+			if (through > furthest) {
+				furthest = through;
 				free = bolt;
-				break;
 			}
-		if (free == null)
-			return null;
+		}
 		free.alive = true;
 		free.start = start;
+		boltsStarted++;
 		free.life = (float) (BOLT_SHORTEST + (BOLT_LONGEST - BOLT_SHORTEST) * hash(step, 2));
 		free.kind = hash(step, 3) < BETWEEN_WHIRLPOOLS ? 1 : 0;
 		if (free.kind == 0) {
@@ -403,6 +407,11 @@ public final class CrossingTimeline {
 	/** How many flashes over the whole screen have started since this was made (for the report and the tests). */
 	public int flashesStarted() {
 		return flashesStarted;
+	}
+
+	/** How many bolts have started since this was made (for the tests). */
+	int boltsStarted() {
+		return boltsStarted;
 	}
 
 	/** The bolts alive now, at most {@link #MOST_BOLTS}. */

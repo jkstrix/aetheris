@@ -73,6 +73,8 @@ public final class CrossingStrength {
 	private boolean arrivalStarted;
 	private int arrivalTick;
 	private float arrivalPartial;
+	/** The arrival's strength at the last frame: it only ever falls. */
+	private float arrivalShown = 1;
 
 	/**
 	 * This frame's crossing.
@@ -124,14 +126,17 @@ public final class CrossingStrength {
 			arrivalStarted = true;
 			arrivalTick = ticks;
 			arrivalPartial = partial;
+			arrivalShown = 1;
 		}
 		float clock = Math.max(0, ticks - arrivalTick + partial - arrivalPartial) / TICKS_A_SECOND;
-		float strength = Math.max(clamp(interpolated(before, now, partial)), 1 - clock / ARRIVAL_SECONDS);
+		// (never rising on the way: the copied numbers' last rise, 0.9875 to 1, ends after the arrival has begun)
+		float strength = Math.min(arrivalShown, Math.max(clamp(interpolated(before, now, partial)), 1 - clock / ARRIVAL_SECONDS));
+		arrivalShown = strength;
 		if (strength <= 0) {
 			crossed = false;
 			return Moment.NONE;
 		}
-		return new Moment(Math.min(1, strength), Phase.ARRIVING);
+		return new Moment(strength, Phase.ARRIVING);
 	}
 
 	/** Forgets everything: no player, no crossing (when the crossing is not drawn at all, or the player is gone). */
