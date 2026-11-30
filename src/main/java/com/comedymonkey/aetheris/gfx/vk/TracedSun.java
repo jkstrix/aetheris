@@ -2194,15 +2194,9 @@ public final class TracedSun implements SunTracer {
 		//   culling  only faces the ray goes in by count (for rays that begin inside a block: a light's own)
 		//   sun      quads that belong to a light brighter than its surroundings do not count
 		//   mask     what may stop it (MASK_ALL: terrain, entities and block entities alike)
-		// Where the lamp is whose ray is being sent (see blocked); far from everything otherwise.
-		vec3 lampsOwnPlace = vec3(1.0e9);
-
-		// Whether a place on a lamp's ray is inside the lamp's own block, off its faces: a lamp that is a block is at its
-		// block's middle, so that is within half a block of it each way. (Places here are relative to the camera, and where
-		// the blocks' edges fall is not known; the lamp's place is.)
-		bool inLampsOwnBlock(vec3 at) {
-			return all(lessThan(abs(at - lampsOwnPlace), vec3(0.49)));
-		}
+		// While a lamp's ray is inside the lamp's own block (see where the lamps' rays are sent): quads with holes do not
+		// count there.
+		bool inLampsOwnBlock = false;
 
 		bool blocked(vec3 from, vec3 towards, float reach, bool culling, bool sun, uint mask) {
 			rayQueryEXT query;
@@ -2214,12 +2208,7 @@ public final class TracedSun implements SunTracer {
 					// (Nor does a fluid that gives light stand in a lamp's way, lava: its surface is drawn facing down as well
 					// as up, so a ray from a light in the lava met the underside of the lava's own surface at once, and a
 					// lake of lava lit nothing round it. The marks' low bits are the vertex's: 8 a fluid, 64 its own light.)
-					// (Nor does a lamp's own fitting: a lantern's light is at its block's middle, above the lantern's body, and the
-					// body's top stopped every ray that went down steeply, so a lantern on a floor stood in a dark square three
-					// blocks wide, grainy at its edge. The owner: "strange dark square around it". The quads of a model with
-					// holes (flag 1: lanterns, torches, fires) inside the block the ray began in do not count.)
-					if (solidThere(query, marks) && !(sun && (marks & MARK_OWN_LIGHT) != 0u) && !(!sun && (marks & 72u) == 72u)
-						&& !(!sun && (marks & 1u) != 0u && inLampsOwnBlock(from + towards * rayQueryGetIntersectionTEXT(query, false))))
+					if (!inLampsOwnBlock && solidThere(query, marks) && !(sun && (marks & MARK_OWN_LIGHT) != 0u) && !(!sun && (marks & 72u) == 72u))
 						rayQueryConfirmIntersectionEXT(query);
 				}
 			}
@@ -2691,13 +2680,37 @@ public final class TracedSun implements SunTracer {
 				if (away >= one.w || dot(normal, to - normal * 0.6) > 0.2 * away)
 					continue;
 				// (the light is taken to be a little ball, not a point, so its shadows' edges are not razor sharp)
-				vec3 from = one.xyz + (vec3(hash(place * 91.0 + float(i)), hash(place * 53.0 + float(i) + 7.0), hash(place * 71.0 + float(i) + 3.0)) - 0.5) * 0.07;
+				// (and a different place in the ball each frame: the lamps' answers are steadied over time, shaders/trace/lamps.frag,
+				// which has nothing to steady while every frame asks the same question; the grain stood still, and showed
+				// wherever a lamp shines through its own louvres)
+				float turn = frame.towardsSun.w;
+				vec3 from = one.xyz + (vec3(hash(place * 91.0 + float(i) + turn), hash(place * 53.0 + float(i) + 7.0 + turn), hash(place * 71.0 + float(i) + 3.0 + turn)) - 0.5)
+					* 0.07;
 				vec3 way = place - from;
 				float far = length(way);
 				tintSeen = vec3(1.0);
-				lampsOwnPlace = one.xyz;
-				bool stopped = far >= 0.06 && blocked(from, way / far, far - 0.05, true, false, MASK_ALL);
-				lampsOwnPlace = vec3(1.0e9);
+				// A lamp's own fitting, and the light it throws. A lantern's light is at its block's middle, above the lantern's
+				// body, and the body's top stopped every ray that went down steeply: a lantern on a floor stood in a dark
+				// square three blocks wide (the owner: "strange dark square around it"); a hanging lamp's shade left the floor
+				// under it dark ("pedestal lamp should be casting light downward"). Within half a block of the lamp each way,
+				// its own block:
+				//   quads with holes (the models of lanterns, torches, fires) never stop its light;
+				//   nothing there stops the light it throws down, which is what a shade is for. Whether a ray counts as going
+				//   down is decided with a grain that changes each frame, between a seventh and a half of its length
+				//   downwards, and the answers are steadied over time (shaders/trace/lamps.frag): with one fixed slope there
+				//   was a bright disc with a hard edge under every lamp (tried).
+				// Sideways and up, a fitting that is not of holes still shapes its lamp's light: a bollard's cap and louvres
+				// (with nothing in a lamp's own block counting, a street of bollards was lit evenly from end to end, tried).
+				// A whole block's faces are at its edges and are met as before.
+				vec3 along = way / far;
+				float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));
+				bool stopped = false;
+				if (-along.y < 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn)) {
+					inLampsOwnBlock = true;
+					stopped = reach > 0.01 && blocked(from, along, clear, true, false, MASK_ALL);
+					inLampsOwnBlock = false;
+				}
+				stopped = stopped || reach > clear && blocked(from + along * clear, along, reach - clear, true, false, MASK_ALL);
 				if (!stopped) {
 					reaches[i / 21] |= 1u << uint(i % 21);
 					uvec3 steps = uvec3(clamp((1.0 - tintSeen) * float(LAMP_STEPS) + 0.5, 0.0, float(LAMP_STEPS)));
