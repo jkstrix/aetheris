@@ -238,8 +238,8 @@ Each read every frame by the dev remote's `prop` (true restores what was before)
 
 ## Tests
 
-`./gradlew test`: 870 before this branch (RT27 merged, 14 skipped); see the end of this note for the count with `main`
-merged. Added and changed:
+`./gradlew test`: 870 before this branch (RT27 merged, 14 skipped: the measurements, run only when asked); **881 with
+`main` merged in at 4db9cc8, 0 failures (14 skipped)**. Added and changed:
 
 - `LampStillStreetModelTest` (new, 5): the still street played through the keeping, no picture made again; a block placed
   and a creature by a lamp distrusted that frame and made again; a section waiting to be built; the terrain hash takes what
