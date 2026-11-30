@@ -1822,7 +1822,7 @@ public final class TracedSun implements SunTracer {
 			else
 				run.putSection(key, mask, one.structureAddress, one.meshAddress, one.holedFirst, one.kinds, one.tintAddress);
 		}
-		touched.clear();
+		empty(touched);
 		return out;
 	}
 
@@ -1851,8 +1851,17 @@ public final class TracedSun implements SunTracer {
 				all &= run.putPlaced(key, where, MASK_FAR, shown == FAR_PARTLY_COVERED ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR,
 					one.structureAddress, one.meshAddress, 0, one.kinds, 0);
 		}
-		touched.clear();
+		empty(touched);
 		return all;
+	}
+
+	/**
+	 * Empties a set of keys touched, giving back the room a burst of them took: a set once grown to thousands (every
+	 * section, as the world loads) has its whole table cleared each time it is emptied, some microseconds a frame.
+	 */
+	private static void empty(it.unimi.dsi.fastutil.longs.LongOpenHashSet touched) {
+		touched.clear();
+		touched.trim(64);
 	}
 
 	/**
