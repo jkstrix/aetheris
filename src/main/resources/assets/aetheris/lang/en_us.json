@@ -104,6 +104,8 @@
   "aetheris.options.renderScale.balanced": "Balanced (58%%)",
   "aetheris.options.renderScale.performance": "Performance (50%%)",
   "aetheris.options.renderScale.other": "%s%%",
+  "aetheris.options.dlss": "NVIDIA DLSS",
+  "aetheris.options.dlss.tooltip": "NVIDIA DLSS in place of Aetheris's own upscaler, on NVIDIA cards that have it. Set Render Scale to choose its mode: Native is DLAA, then Quality, Balanced and Performance. It needs a file from NVIDIA, which Aetheris offers to download the first time.",
   "aetheris.options.temporalUpscaler": "Temporal Upscaler",
   "aetheris.options.temporalUpscaler.tooltip": "Aetheris's own upscaler: builds each frame from several slightly shifted frames, following the motion of the picture. At Native render scale it is temporal anti-aliasing. Switches Jitter and Motion Vectors on while it is on.",
   "aetheris.options.motionVectors": "Motion Vectors",

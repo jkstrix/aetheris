@@ -341,3 +341,34 @@ tracing device path with the buffer-address feature, and the build on any machin
    warning. If it fails, the line names the first wrong pixel or NGX's result; `-Daetheris.ngxLog=verbose` writes NGX's
    logs to `<game>/aetheris/ngx/`.
 3. With a wrong file (any other file named `nvngx_dlss.dll`): the refusal's reason in the log.
+
+## DLSS in the frame (stage N2, 2026-11-30)
+
+Built on the bridge and on the upscaling groundwork (`11-upscaling.md`), and run on the card.
+
+- `integration/DlssUpscaling` owns a Vulkan device made with NGX's extensions, the link to the engine's OpenGL device,
+  four pictures on shared memory (colour, depth and motion at the render size, colour at the window's) and DLSS's
+  feature, all made again when a size changes. Each frame: one OpenGL pass writes the three inputs
+  (`shaders/upscale/dlss_pack.frag`, by `Upscaler.dlssPack`), the work is handed to Vulkan, DLSS is recorded into the
+  device's batch, the work is handed back, and OpenGL copies the output into the window's colour.
+- It takes the temporal upscaler's place when the setting `dlss` is on and DLSS can be started; when it cannot, or
+  fails while running, the reason is logged once and the engine's own upscaler does the work until the setting is
+  switched off and on. The render scale chooses the mode: 100 is DLAA, 67 quality, 58 balanced, 50 performance.
+- The depth is given as a plain 32-bit number in a colour picture, not as a depth picture; motion is in pixels of the
+  render size; nothing is flipped, since every picture keeps OpenGL's rows and DLSS cannot tell a picture consistently
+  upside down from one the right way up. The colour is the frame's after tone mapping, so the feature is made without
+  the high-dynamic-range flag.
+- The video screen's DLSS switch, switched on without NVIDIA's file in the folder, opens the download box and is on
+  only if that ends with the file there.
+- The start-up check (`DlssCheck`) starts NGX, which takes seconds, so it now runs only with
+  `-Daetheris.devDlssCheck=true`.
+
+Seen on the card (RTX 5090, 1920 by 1080 window, the test world, standing still): DLAA, quality and performance all
+give a whole, steady picture with clean edges, distant detail held better than by the engine's own upscaler; DLSS
+0.32 to 0.35 ms of GPU time; switching between modes and off again without a fault, and nothing reported left open at
+close. The jitter's direction was settled by running with each of the four combinations of signs: as the engine has
+it, 0.1% of pixels change between two frames standing still; with any sign turned about, 12 to 26%.
+
+Not seen: 4K; anything moving (entities and other mods' drawing have the camera's motion only, and the hand is drawn
+before the upscale with the world's motion); the download box used for real; a second Vulkan device beside the ray
+tracer's and the presenter's measured for what three devices cost; DLSS on a card that is not NVIDIA's.

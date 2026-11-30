@@ -41,9 +41,11 @@ public final class Upscaler implements AutoCloseable {
 		GpuTexture motion, float jitterPixelX, float jitterPixelY, long frame, boolean reset) {}
 
 	private static final int UNIFORM_BYTES = 32;
-	private static final int STRETCH = 0, TEMPORAL = 1;
+	private static final int STRETCH = 0, TEMPORAL = 1, DLSS = 2;
 	private final GfxDevice device;
-	private final GpuProgram stretchProgram, temporalProgram, copyProgram;
+	private final GpuProgram stretchProgram, temporalProgram, copyProgram, packProgram;
+	/** Closed with this, before anything of its own: what brings the picture up by other means (DLSS) and holds textures of the device's. */
+	private AutoCloseable attached;
 	private final GpuSampler smooth, exact;
 	private final GpuBuffer uniforms;
 	private final ByteBuffer uniformBytes = ByteBuffer.allocateDirect(UNIFORM_BYTES).order(ByteOrder.nativeOrder());
@@ -66,10 +68,11 @@ public final class Upscaler implements AutoCloseable {
 		this.stretchProgram = program(device, shaders, "upscale/stretch", "util/blit.frag");
 		this.temporalProgram = program(device, shaders, "upscale/temporal", "upscale/temporal.frag");
 		this.copyProgram = program(device, shaders, "upscale/copy", "util/copy.frag");
+		this.packProgram = program(device, shaders, "upscale/dlss pack", "upscale/dlss_pack.frag");
 		this.smooth = device.createSampler(new SamplerDesc("upscale/smooth", true, SamplerDesc.Mips.NONE));
 		this.exact = device.createSampler(new SamplerDesc("upscale/exact", false, SamplerDesc.Mips.NONE));
 		this.uniforms = device.createBuffer(new BufferDesc("upscale/frame uniforms", UNIFORM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-		this.timings = new StageTimings(device, "stretch", "temporal");
+		this.timings = new StageTimings(device, "stretch", "temporal", "dlss");
 	}
 
 	private static GpuProgram program(GfxDevice device, GlslPreprocessor.SourceLoader shaders, String name, String fragment) {
@@ -134,6 +137,77 @@ public final class Upscaler implements AutoCloseable {
 			passes++;
 		} finally {
 			scope.close();
+		}
+	}
+
+	/**
+	 * Writes what DLSS reads into three pictures on memory shared with Vulkan (shaders/upscale/dlss_pack.frag): the world
+	 * as drawn, its depth as a plain number, and its motion in pixels of the render size.
+	 *
+	 * @param target a framebuffer over those three pictures in that order, at the render size
+	 */
+	public void dlssPack(Frame frame, GpuFramebuffer target) {
+		historyFrame = Long.MIN_VALUE;
+		GpuTexture colour = importSource(frame.sourceHandle());
+		GpuTexture depthTexture = importDepth(frame.depthHandle());
+		uniformBytes.putFloat(0, frame.renderWidth()).putFloat(4, frame.renderHeight()).putFloat(8, frame.outputWidth()).putFloat(12, frame.outputHeight());
+		uniformBytes.putFloat(16, frame.jitterPixelX()).putFloat(20, frame.jitterPixelY()).putFloat(24, 0).putFloat(28, 0);
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			device.writeBuffer(uniforms, 0, uniformBytes);
+			timings.begin(DLSS);
+			device.pushDebugGroup("upscale: what DLSS is given");
+			device.drawFullscreen(packProgram, target, List.of(new TextureBinding(0, colour, exact), new TextureBinding(1, frame.motion(), exact),
+				new TextureBinding(2, depthTexture, exact)), uniforms);
+			device.popDebugGroup();
+		} finally {
+			scope.close();
+		}
+	}
+
+	/**
+	 * Copies what DLSS wrote into the window's colour, and ends the timing {@link #dlssPack} began: the two OpenGL passes
+	 * round DLSS, with the hand-over to Vulkan and back between them, are timed as one stage.
+	 *
+	 * @param upscaled     DLSS's output as OpenGL sees it, at the window's size
+	 * @param outputHandle the main target's own colour
+	 */
+	public void dlssOutput(GpuTexture upscaled, long outputHandle) {
+		importOutput(outputHandle);
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			device.pushDebugGroup("upscale: what DLSS made");
+			device.drawFullscreen(copyProgram, outputTarget, List.of(new TextureBinding(0, upscaled, exact)), null);
+			device.popDebugGroup();
+			timings.end(DLSS);
+			passes++;
+		} finally {
+			scope.close();
+		}
+	}
+
+	/** The GPU time of the two OpenGL passes round DLSS and whatever of the hand-over the timer sees, smoothed, in milliseconds. */
+	public double dlssGpuMillis() {
+		return timings.gpuMillis(DLSS);
+	}
+
+	/** Has something closed when this is, before this lets go of anything; whatever was attached before is closed now. */
+	public void attach(AutoCloseable with) {
+		closeAttached();
+		attached = with;
+	}
+
+	private void closeAttached() {
+		AutoCloseable was = attached;
+		attached = null;
+		if (was != null) {
+			try {
+				was.close();
+			} catch (RuntimeException e) {
+				throw e;
+			} catch (Exception e) {
+				throw new IllegalStateException(e);
+			}
 		}
 	}
 
@@ -230,6 +304,7 @@ public final class Upscaler implements AutoCloseable {
 
 	@Override
 	public void close() {
+		closeAttached();
 		closeHistory();
 		if (outputTarget != null)
 			outputTarget.close();
@@ -237,6 +312,7 @@ public final class Upscaler implements AutoCloseable {
 		uniforms.close();
 		smooth.close();
 		exact.close();
+		packProgram.close();
 		copyProgram.close();
 		temporalProgram.close();
 		stretchProgram.close();

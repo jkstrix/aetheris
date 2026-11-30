@@ -183,7 +183,71 @@ public final class AetherisClient {
 
 	/** Whether the world is to be drawn with jitter: asked for, or wanted by the temporal upscaler, which is built on it. */
 	private static boolean jitterWanted() {
-		return AetherisConfig.JITTER.get() || AetherisConfig.TEMPORAL_UPSCALER.get();
+		return AetherisConfig.JITTER.get() || AetherisConfig.TEMPORAL_UPSCALER.get() || AetherisConfig.DLSS.get();
+	}
+
+	/** DLSS while it is in use (stage N2); null before it is first wanted, after it is switched off, and when it cannot be used. */
+	private static DlssUpscaling dlss;
+	/** Why DLSS is not in use though asked for, in a player's words; null when it is in use or not asked for. Kept until the setting is switched off. */
+	private static String dlssRefused;
+	/** The engine DLSS was started for: a new engine has a new device, and what was made on the old one went with it. */
+	private static Engine dlssEngine;
+
+	/**
+	 * Whether this frame is to be brought up by DLSS: it is asked for and is, or can be, started. Starting it happens here
+	 * the first time, and takes seconds while NVIDIA's library loads; a failure is remembered, logged once, and the engine's
+	 * own temporal upscaler does the work instead until the setting is switched off and on.
+	 */
+	private static boolean dlssWanted(Engine engine) {
+		if (!AetherisConfig.DLSS.get()) {
+			if (dlss != null && dlssEngine == engine)
+				engine.upscaler().attach(null);
+			dlss = null;
+			dlssRefused = null;
+			return false;
+		}
+		if (dlss != null && dlssEngine == engine)
+			return true;
+		if (dlssRefused != null && dlssEngine == engine)
+			return false;
+		dlss = null;
+		dlssEngine = engine;
+		Minecraft mc = Minecraft.getInstance();
+		try {
+			String version = net.neoforged.fml.ModList.get().getModContainerById(MOD_ID).map(mod -> mod.getModInfo().getVersion().toString()).orElse("unknown");
+			DlssUpscaling started = DlssUpscaling.open(controller.engine().device(), mc.gameDirectory.toPath(), version);
+			engine.upscaler().attach(started);
+			dlss = started;
+			dlssRefused = null;
+			return true;
+		} catch (com.comedymonkey.aetheris.gfx.vk.Dlss.Unavailable | LinkageError | RuntimeException e) {
+			dlssRefused = e.getMessage();
+			LOGGER.warn("DLSS is not in use: {}. Aetheris's own upscaler is used instead", dlssRefused);
+			return false;
+		}
+	}
+
+	/** One frame by DLSS; false, with DLSS given up for this engine, when it fails. */
+	private static boolean dlssFrame(Engine engine, com.comedymonkey.aetheris.upscale.Upscaler.Frame frame) {
+		try {
+			dlss.frame(engine.upscaler(), frame);
+			return true;
+		} catch (RuntimeException | Error e) {
+			dlssRefused = "it failed while running: " + e;
+			LOGGER.warn("DLSS is not in use: {}. Aetheris's own upscaler is used instead", dlssRefused, e);
+			try {
+				engine.upscaler().attach(null);
+			} catch (RuntimeException closing) {
+				LOGGER.warn("DLSS could not be closed cleanly", closing);
+			}
+			dlss = null;
+			return false;
+		}
+	}
+
+	/** Why DLSS is not in use though asked for, for the settings screen and the report; null when there is nothing to say. */
+	public static String dlssRefused() {
+		return AetherisConfig.DLSS.get() ? dlssRefused : null;
 	}
 
 	/** Where the camera was, and in which world, at the last frame the temporal upscaler ran: to know a teleport by. */
@@ -213,7 +277,9 @@ public final class AetherisClient {
 		if (engine == null || mc.level == null || !controller.drawsTerrain())
 			return;
 		TerrainRenderer renderer = engine.terrainRenderer();
-		boolean temporal = AetherisConfig.TEMPORAL_UPSCALER.get() && renderer.debugLayer() == TerrainRenderer.DebugLayer.NONE && renderer.motionVectors() != null;
+		boolean steady = renderer.debugLayer() == TerrainRenderer.DebugLayer.NONE && renderer.motionVectors() != null;
+		boolean byDlss = steady && dlssWanted(engine);
+		boolean temporal = steady && (byDlss || AetherisConfig.TEMPORAL_UPSCALER.get());
 		try {
 			if (temporal) {
 				Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
@@ -223,12 +289,17 @@ public final class AetherisClient {
 				upscaledY = camera.y;
 				upscaledZ = camera.z;
 				upscaledLevel = mc.level;
-				engine.upscaler().temporal(new com.comedymonkey.aetheris.upscale.Upscaler.Frame(source, depth, RenderSize.renderWidth(), RenderSize.renderHeight(),
-					main.getColorTextureId(), main.width, main.height, renderer.motionVectors(), jitteredThisFrame ? JITTER.pixelX() : 0,
-					jitteredThisFrame ? JITTER.pixelY() : 0, engine.frames(), reset));
-				upscaledHow = engine.upscaler().historyRead() ? "temporal" : "temporal (history started again)";
+				com.comedymonkey.aetheris.upscale.Upscaler.Frame frame = new com.comedymonkey.aetheris.upscale.Upscaler.Frame(source, depth, RenderSize.renderWidth(),
+					RenderSize.renderHeight(), main.getColorTextureId(), main.width, main.height, renderer.motionVectors(), jitteredThisFrame ? JITTER.pixelX() : 0,
+					jitteredThisFrame ? JITTER.pixelY() : 0, engine.frames(), reset);
+				if (byDlss && dlssFrame(engine, frame)) {
+					upscaledHow = dlss.describe();
+				} else {
+					engine.upscaler().temporal(frame);
+					upscaledHow = engine.upscaler().historyRead() ? "temporal" : "temporal (history started again)";
+				}
 			} else {
-				if (!AetherisConfig.TEMPORAL_UPSCALER.get())
+				if (!AetherisConfig.TEMPORAL_UPSCALER.get() && !AetherisConfig.DLSS.get())
 					engine.upscaler().releaseHistory();
 				if (lent && engine.upscaler().stretch(source, RenderSize.renderWidth(), RenderSize.renderHeight(), main.getColorTextureId(), main.width, main.height))
 					upscaledHow = "stretched";
@@ -533,7 +604,7 @@ public final class AetherisClient {
 		renderer.setWaterRipples(AetherisConfig.WATER_RIPPLES.get() ? 1 : 0);
 		renderer.setReflections(AetherisConfig.REFLECTIONS.get());
 		// (the temporal upscaler is built on the motion vectors, so they are made while it is on)
-		renderer.setMotionVectors(AetherisConfig.MOTION_VECTORS.get() || AetherisConfig.TEMPORAL_UPSCALER.get());
+		renderer.setMotionVectors(AetherisConfig.MOTION_VECTORS.get() || AetherisConfig.TEMPORAL_UPSCALER.get() || AetherisConfig.DLSS.get());
 		renderer.setClouds(AetherisConfig.CLOUDS.get());
 		// far terrain: out to what the player asks for, and only under a sky
 		int near = mc.options.getEffectiveRenderDistance();

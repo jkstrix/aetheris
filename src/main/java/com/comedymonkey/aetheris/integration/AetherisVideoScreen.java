@@ -125,6 +125,7 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 		planned("upscaling", "frameGeneration");
 		// the engine's own upscaling (docs/architecture/13-upscaling-and-frame-generation.md, stages U1 to U4)
 		list.addSmall(renderScale(), toggle("temporalUpscaler", AetherisConfig.TEMPORAL_UPSCALER.get(), AetherisConfig.TEMPORAL_UPSCALER::set));
+		list.addSmall(toggle("dlss", AetherisConfig.DLSS.get(), this::dlssSwitched));
 		list.addSmall(toggle("jitter", AetherisConfig.JITTER.get(), AetherisConfig.JITTER::set),
 			toggle("motionVectors", AetherisConfig.MOTION_VECTORS.get(), AetherisConfig.MOTION_VECTORS::set));
 
@@ -256,6 +257,25 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 			(caption, value) -> Options.genericValueLabel(caption,
 				Component.translatable("aetheris.options.renderScale." + com.comedymonkey.aetheris.upscale.RenderScale.stepName(value), value)),
 			new OptionInstance.Enum<>(steps, Codec.INT), now, AetherisConfig.RENDER_SCALE::set);
+	}
+
+	/**
+	 * DLSS switched on or off. Switched on without NVIDIA's file in the game's folder, it first offers to download it
+	 * (DlssDownloadScreen): DLSS is on only if that ends with the file there.
+	 */
+	private void dlssSwitched(boolean on) {
+		if (!on) {
+			AetherisConfig.DLSS.set(false);
+			return;
+		}
+		java.nio.file.Path game = minecraft.gameDirectory.toPath();
+		java.nio.file.Path file = game.resolve("aetheris").resolve("nvidia").resolve(com.comedymonkey.aetheris.gfx.vk.DlssFiles.NVIDIA_NAME);
+		if (java.nio.file.Files.isRegularFile(file)) {
+			AetherisConfig.DLSS.set(true);
+			return;
+		}
+		AetherisConfig.DLSS.set(false);
+		DlssDownloadScreen.open(this, game, ready -> AetherisConfig.DLSS.set(ready));
 	}
 
 	private static OptionInstance<Boolean> toggle(String name, boolean now, Consumer<Boolean> set) {

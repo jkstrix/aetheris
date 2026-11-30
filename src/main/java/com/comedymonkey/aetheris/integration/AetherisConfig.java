@@ -42,6 +42,7 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue MOTION_VECTORS;
 	public static final ModConfigSpec.IntValue RENDER_SCALE;
 	public static final ModConfigSpec.BooleanValue TEMPORAL_UPSCALER;
+	public static final ModConfigSpec.BooleanValue DLSS;
 
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -181,6 +182,10 @@ public final class AetherisConfig {
 			.comment("Aetheris's own temporal upscaler: builds each frame from several jittered frames, with the motion vectors. At a render scale of 100 it is temporal anti-aliasing. Switches Jitter and Motion Vectors on while it is on.")
 			.translation("aetheris.options.temporalUpscaler")
 			.define("temporalUpscaler", false);
+		DLSS = builder
+			.comment("NVIDIA DLSS in place of Aetheris's own upscaler, on cards that have it. It needs a file of NVIDIA's (nvngx_dlss.dll) in the aetheris/nvidia folder of the game folder; the video settings screen offers to download it. At a render scale of 100 it is DLAA. Switches Jitter and Motion Vectors on while it is on.")
+			.translation("aetheris.options.dlss")
+			.define("dlss", false);
 		SPEC = builder.build();
 	}
 
