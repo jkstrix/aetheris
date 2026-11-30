@@ -5,6 +5,9 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
+import org.joml.Matrix4fc;
+
+import com.comedymonkey.aetheris.terrain.PartCulling;
 import com.comedymonkey.aetheris.terrain.ShapeCapture;
 import com.mojang.datafixers.util.Pair;
 
@@ -155,14 +158,73 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 		return !gbufferDraws.isEmpty() || !initializationQueue.isEmpty();
 	}
 
-	/** How many instancers, G-buffer draws and other draws there are, in words, for the report. */
-	String describe() {
-		return instancers.size() + " instancers, " + gbufferDraws.size() + " draws into the G-buffer, " + (forwardDraws.size() + oitDraws.size()) + " drawn as Flywheel draws them";
+	/**
+	 * Lists this frame's instances that go into the G-buffer (terrain.PartCulling): for each listed instancer, those within
+	 * {@code reach} of the camera for the tracer, then those in view. Called after Flywheel's work for the frame is finished
+	 * (nothing changes the instances after it this frame) and before the preparing, which the lists are kept for: an
+	 * instancer that is to be set up there is in {@link #instancers} already, and is listed with the rest.
+	 *
+	 * @param viewProjection the matrix Flywheel draws with (its uniforms' flw_viewProjection), from places relative to its
+	 *                       render origin to clip space
+	 * @param reach          how far from the camera parts are written down for the tracer; below zero for none
+	 */
+	void cull(Matrix4fc viewProjection, float cameraX, float cameraY, float cameraZ, float reach) {
+		lists.begin(viewProjection, cameraX, cameraY, cameraZ, reach);
+		listed.clear();
+		int whole = 0;
+		for (InstancedInstancer<?> instancer : instancers.values()) {
+			if (!(instancer instanceof CullingInstancer<?> culling) || !culling.intoGbuffer())
+				continue;
+			int count = culling.instanceCount();
+			if (count == 0)
+				continue;
+			if (!culling.listed()) {
+				whole += count;
+				continue;
+			}
+			culling.refreshBounds();
+			listed.put(culling, lists.add(culling.spheres(), count));
+		}
+		wholeInstances = whole;
+		capturingWhole = reach >= 0;
+	}
+
+	/** This frame's lists, to be sent to the GPU before the drawing. */
+	PartCulling.Lists lists() {
+		return lists;
 	}
 
 	/**
+	 * Whether this frame's lists leave nothing at all to draw into the G-buffer or to write down: no instance in view or
+	 * in reach, and no instancer drawn whole.
+	 */
+	boolean nothingListed() {
+		return lists.size() == 0 && wholeInstances == 0;
+	}
+
+	/** How many instancers, G-buffer draws and other draws there are, and what this frame drew, in words, for the report. */
+	String describe() {
+		String instances = String.format(java.util.Locale.ROOT, "; instances into the G-buffer: %,d, of them %,d in view", lists.instances() + wholeInstances,
+			lists.inView() + wholeInstances);
+		String whole = wholeInstances == 0 ? "" : String.format(java.util.Locale.ROOT, " (%,d of a kind drawn whole)", wholeInstances);
+		String traced = String.format(java.util.Locale.ROOT, ", %,d written down for the tracer", lists.captured() + (capturingWhole ? wholeInstances : 0));
+		return instancers.size() + " instancers, " + gbufferDraws.size() + " draws into the G-buffer, " + (forwardDraws.size() + oitDraws.size())
+			+ " drawn as Flywheel draws them" + instances + whole + traced;
+	}
+
+	private final PartCulling.Lists lists = new PartCulling.Lists();
+	/** This frame's place in the lists of each listed instancer; one not in it is drawn and written down whole. */
+	private final java.util.IdentityHashMap<InstancedInstancer<?>, PartCulling.Listed> listed = new java.util.IdentityHashMap<>();
+	/** Instances of instancers drawn whole this frame (not listed), and whether they are written down too. */
+	private int wholeInstances;
+	private boolean capturingWhole;
+
+	/**
 	 * The G-buffer's draws, with the engine's programs, into whatever framebuffer is bound (the engine binds its G-buffer
-	 * around this: GfxDevice.drawForeign). Flywheel's uniforms must be up to date for this frame.
+	 * around this: GfxDevice.drawForeign, with this frame's entries bound for the vertex shader). Flywheel's uniforms must be
+	 * up to date for this frame, and {@link #cull} done. A listed instancer's draws draw its entries (those for the tracer
+	 * first, then those in view; the vertex shader leaves out what is neither drawn nor written down); one with no entries
+	 * is not drawn at all. An instancer not listed is drawn whole, as Flywheel draws it.
 	 *
 	 * @param capture where to write the places the vertices end up, or null not to
 	 */
@@ -174,6 +236,14 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 		TextureBinder.bindLightAndOverlay();
 		this.light.bind();
 		for (InstancedDraw drawCall : gbufferDraws) {
+			DrawInfo info = infos.get(drawCall);
+			// (every draw is made with its information in initialize; one without would have nothing to draw it by)
+			if (info == null || drawCall.mesh().isInvalid())
+				continue;
+			PartCulling.Listed list = listed.get(info.instancer());
+			int count = list == null ? info.instancer().instanceCount() : list.count();
+			if (count == 0)
+				continue;
 			Material material = drawCall.material();
 			GroupKey<?> groupKey = drawCall.groupKey;
 			Environment environment = groupKey.environment();
@@ -186,16 +256,20 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 			program.setUInt("_flw_baseVertex", drawCall.mesh().baseVertex());
 			program.setVec4("_aetheris_sun", sunX, sunY, sunZ, engineLit ? 1 : 0);
 			program.setUInt("_aetheris_blockAtlas", BLOCK_ATLAS.equals(material.texture()) ? 1 : 0);
-			DrawInfo info = infos.get(drawCall);
+			// (an instancer not listed is written down whole, as before; a listed one, its first entries)
+			int forTracer = list == null ? count : list.captured();
+			program.setUInt("_aetheris_list", list == null ? 0 : list.base() + 1);
+			program.setUInt("_aetheris_listCaptured", forTracer);
 			int vertices = drawCall.mesh().vertexCount();
-			int instances = drawCall.mesh().isInvalid() || info == null ? 0 : info.instancer().instanceCount();
-			int base = capture == null || info == null ? -1 : capture.reserve(vertices, instances, info.triangles());
+			int base = capture == null ? -1 : capture.reserve(vertices, forTracer, info.triangles());
 			program.setUInt("_aetheris_captureBase", Math.max(base, 0));
 			program.setUInt("_aetheris_captureVertices", base < 0 ? 0 : vertices);
 			program.setUInt("_aetheris_captureLimit", capture == null ? 0 : capture.limit());
 			MaterialRenderState.setup(material);
 			Samplers.INSTANCE_BUFFER.makeActive();
-			drawCall.render(this.instanceTexture);
+			// (InstancedDraw.render, with this frame's count in place of the instancer's whole count)
+			info.instancer().bind(this.instanceTexture);
+			drawCall.mesh().draw(count);
 		}
 		MaterialRenderState.reset();
 		TextureBinder.resetLightAndOverlay();
@@ -298,6 +372,7 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 		this.allDraws.forEach(InstancedDraw::delete);
 		this.allDraws.clear();
 		this.infos.clear();
+		this.listed.clear();
 		this.gbufferDraws.clear();
 		this.forwardDraws.clear();
 		this.oitDraws.clear();
@@ -312,7 +387,8 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 	@Override
 	protected <I extends Instance> InstancedInstancer<I> create(InstancerKey<I> key) {
-		return new InstancedInstancer<>(key, new AbstractInstancer.Recreate<>(key, this));
+		// (Flywheel's instancer, keeping the sphere of each instance beside it for the lists: CullingInstancer)
+		return new CullingInstancer<>(key, new AbstractInstancer.Recreate<>(key, this));
 	}
 
 	@Override

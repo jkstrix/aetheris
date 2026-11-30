@@ -26,9 +26,12 @@ public interface GbufferGuest {
 	 * @param atlasSampler how the terrain samples the atlases
 	 * @param engineLit    whether the engine lights the G-buffer (otherwise it is shaded exactly as the game shades)
 	 * @param tracer       the ray tracer, while there is one; null otherwise
+	 * @param parts        for choosing which of the guest's instanced parts are drawn: their entries sent to the GPU and
+	 *                     those in view tested against this frame's depth pyramid, when there is one (PartCulling,
+	 *                     PartOcclusion)
 	 */
 	record Frame(GfxDevice device, GpuFramebuffer gbuffer, GpuTexture normalAtlas, GpuTexture specularAtlas, GpuSampler atlasSampler, TerrainRenderer.View view,
-		boolean engineLit, SunTracer tracer) {}
+		boolean engineLit, SunTracer tracer, PartOcclusion parts) {}
 
 	void drawIntoGbuffer(Frame frame);
 

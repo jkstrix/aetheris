@@ -901,9 +901,10 @@ public final class AetherisClient {
 	 * chunks. Beyond it an entity has the game's simple round shadow, so that a long view full of creatures does not cost
 	 * the frame their shapes (the owner, 2026-11-30: "we should be sticking to simple shadows for entities over 16
 	 * chunks so we don't kill frames"). It was 48 blocks, and an entity farther off than that had no shadow at all: the
-	 * round one was left out for every entity alike.
+	 * round one was left out for every entity alike. The block entities are given within the same reach, and so are
+	 * Flywheel's parts (compat.flywheel.FlywheelGuest.REACH, docs/phases/15-flywheel-parts-out-of-sight.md).
 	 */
-	private static final float ENTITY_RAY_REACH = 16 * 16;
+	public static final float ENTITY_RAY_REACH = 16 * 16;
 
 	/**
 	 * From the mixin: whether the engine gives this entity a shadow of its true shape, so the game's round patch under it
