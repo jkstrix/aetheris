@@ -24,8 +24,13 @@ layout(binding = 9) uniform sampler2D uHistory;
 layout(binding = 12) uniform sampler2D uBehind;
 // what mirrored rays brought back; bound only when uEntityShadow.z says there is such a picture this frame
 layout(binding = 5) uniform sampler2D uTracedMirror;
+// the tracer's late rays (lib/late_rays.glsl), and the depth of the nearest see-through surface they were sent from
+// (trace/seethrough.frag); both bound only when uDepthScale.w says there are such answers this frame
+layout(binding = 13) uniform sampler2D uLateRays;
+layout(binding = 14) uniform sampler2D uSeeThrough;
 
 #include "lib/lighting.glsl"
+#include "lib/late_rays.glsl"
 #define SCENE_DEPTH uSceneDepth
 #include "lib/reflection.glsl"
 #include "lib/water.glsl"
@@ -140,6 +145,23 @@ void main() {
 		normal = reflect(normal, toCamera) * -1.0;
 
 	vec4 lightData = vec4(vLight, glow, smoothstep(0.0, 0.08, dot(faceNormal, uSunDirection.xyz)));
+	// With rays, the nearest see-through surface at each pixel was given a ray of its own towards the sun (the late
+	// rays), read here in place of the shadow maps, with the colour any stained glass on its way gave the light. A
+	// surface behind that one (water seen through glass) reads the maps, which with rays are the sun's maps traced by
+	// rays (the renderer binds them in the drawn maps' place).
+	if (uDepthScale.w > 0.5) {
+		ivec2 pixel = ivec2(gl_FragCoord.xy);
+		vec2 place = gl_FragCoord.xy / vec2(textureSize(uSeeThrough, 0));
+		float ahead = distanceAhead(place, gl_FragCoord.z);
+		if (abs(distanceAhead(place, texelFetch(uSeeThrough, pixel, 0).r) - ahead) < 0.002 + 0.0005 * ahead) {
+			vec3 tint;
+			float arrives = lateSun(uLateRays, pixel, 2.0, tint);
+			if (arrives >= 0.0) {
+				tracedSun = arrives;
+				tracedSunTint = tint;
+			}
+		}
+	}
 	vec3 shine;
 	reflectSurroundings = false;
 	// (water's colour is turned by its depth further down; everything else by the look, as solid terrain is)

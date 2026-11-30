@@ -780,6 +780,30 @@ public final class Gl46Device implements GfxDevice {
 		drawFullscreen(program, target, textures, uniforms, true);
 	}
 
+	@Override
+	public void drawFullscreenDepth(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, List<BufferBinding> buffers, GpuBuffer uniforms) {
+		SavedState saved = save(textures, target != null);
+		if (fullscreenLayout == 0)
+			fullscreenLayout = GL45.glCreateVertexArrays();
+		GL20.glUseProgram(((Gl46Program) program).id);
+		GL30.glBindVertexArray(fullscreenLayout);
+		bind(target, textures, uniforms);
+		for (BufferBinding binding : buffers)
+			GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding.index(), id(binding.buffer()));
+		// (depth is written only while the test is on: so it is on, and always passes)
+		GL11.glEnable(GL11.GL_DEPTH_TEST);
+		GL11.glDepthFunc(GL11.GL_ALWAYS);
+		GL11.glDepthMask(true);
+		GL11.glDisable(GL11.GL_BLEND);
+		GL11.glDisable(GL11.GL_CULL_FACE);
+		GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+		if (uniforms != null)
+			GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, 0);
+		for (BufferBinding binding : buffers)
+			GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding.index(), 0);
+		restore(saved);
+	}
+
 	private void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms, boolean blend) {
 		SavedState saved = save(textures, target != null);
 		if (fullscreenLayout == 0)

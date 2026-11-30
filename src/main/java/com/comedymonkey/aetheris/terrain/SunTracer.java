@@ -8,9 +8,11 @@ import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 /**
  * Something that can say, for each pixel of the frame, whether the sun (or moon) reaches what is drawn there, by
  * sending a ray towards it through the terrain: hardware ray tracing, where the machine has it. The renderer uses it
- * in place of reading its shadow maps for solid terrain when one is set ({@link TerrainRenderer#setSunTracer}); with
- * none set, nothing changes. The shadow maps are still drawn either way: water, glass, entities and the light in the
- * air read them.
+ * in place of reading its shadow maps when one is set ({@link TerrainRenderer#setSunTracer}); with none set, nothing
+ * changes. Solid terrain reads the frame's own rays ({@link #trace}); water, glass and what the game drew over the
+ * terrain read the late rays, sent once those are drawn ({@link #traceLate}); the light in the air and the hand read
+ * the sun's maps traced by rays ({@link #sunMaps}). The shadow maps are still drawn: far terrain reads them, and so does
+ * whatever has no traced answer in a frame.
  * <p>
  * The terrain's solid meshes are not copied: while a tracer is set, the geometry arena's buffers are memory the tracer
  * gave ({@link #meshBuffers}), and it builds its structures from the meshes where they lie.
@@ -122,6 +124,55 @@ public interface SunTracer extends AutoCloseable {
 	 */
 	GpuTexture trace(double cameraX, double cameraY, double cameraZ, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX, float cameraFractionY, float cameraFractionZ,
 		float towardsLightX, float towardsLightY, float towardsLightZ, float[] lightPlaces, int lightCount, float[] mirrorLight);
+
+	/** The width and height in texels of each of the sun's traced maps ({@link #sunMaps}). */
+	int SUN_MAP_SIZE = 1024;
+
+	/**
+	 * Asks for the sun's maps to be traced with this frame's rays: the shadow maps' two pictures of the world as the sun
+	 * sees it, made by rays, for what reads the world from the sun's side and not from the screen's: the light in the air,
+	 * the hand, and whatever has no traced answer of its own on the screen. To be called before {@link #trace}; the maps
+	 * are there to be read once it has returned a picture.
+	 * <p>
+	 * Each map is {@link #SUN_MAP_SIZE} texels square, and each texel holds how far from the map's sunward side (clip
+	 * depth -1) a ray sent away from the sun went before it met something, as a share of the map's whole depth, 0 to 1 (1
+	 * where it met nothing): the depth a drawn shadow map would hold, with no bias. The first map's texels come first, row
+	 * by row from the bottom, then the second's: 32-bit floats.
+	 *
+	 * @param fromMaps   the two maps' views turned about, column by column: from a map's clip space to a place relative to
+	 *                   the camera, sixteen numbers each; only read during the call
+	 * @param depthRange how many blocks a map's depth spans from -1 to 1
+	 * @return the buffer the maps are traced into, the device's own; null if this tracer has no maps
+	 */
+	default GpuBuffer sunMaps(float[] fromMaps, float depthRange) {
+		return null;
+	}
+
+	/**
+	 * The image for the late rays ({@link #traceLate}), the same size as {@link #depthImage}'s, which must have been asked
+	 * for first; null if there is none. It is to be written by a compute shader's image store, for the reason
+	 * {@link #depthImage}'s is: each pixel a start, xyz relative to the camera, and in w 1 for something the game or
+	 * another mod drew over the terrain, 2 for the nearest see-through surface of the terrain, 0 for nothing
+	 * (shaders/trace/late.comp).
+	 */
+	default GpuTexture lateImage() {
+		return null;
+	}
+
+	/**
+	 * Sends the late rays: rays towards the sun or moon from each start stored in {@link #lateImage}, through what this
+	 * frame's {@link #trace} put together, for what was drawn after it was asked (the entities, the water and glass). A
+	 * start on something the game drew is not stopped by the entities, its own shape among them; one on water or glass
+	 * is stopped by everything the frame's rays are. To be called after a {@link #trace} that returned a picture, in the
+	 * same frame.
+	 *
+	 * @return the late image with each pixel's answer in place of its start: in x the sun's, as the alpha of
+	 *         {@link #trace}'s picture has it (how much arrives, halved, plus the colour stained glass gave it as a whole
+	 *         number); in y the 1 or 2 its start had, 0 where it had none; null if nothing was sent
+	 */
+	default GpuTexture traceLate() {
+		return null;
+	}
 
 	/** What it holds and has done, as a line of text for the log. */
 	String stats();

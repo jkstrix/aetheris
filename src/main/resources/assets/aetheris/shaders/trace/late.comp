@@ -1,0 +1,78 @@
+#version 460 core
+// For the tracer's late rays (terrain.SunTracer.traceLate): where each pixel's ray towards the sun is to start, for what
+// was not in the frame's depth when the frame's own rays were sent (trace/depth.comp): what the game and other mods drew
+// over the terrain since (entities, block entities), and the water and glass about to be drawn. Stored in the image the
+// tracer reads, as trace/depth.comp stores its starts and for its reason: the place is worked out here, by OpenGL, and
+// nothing the tracer does may depend on which pixel it thinks it is at.
+//
+// xyz: the start, relative to the camera, a little off the surface; w: 2 where the nearest thing is a see-through
+// surface of the terrain (water, stained glass, ice: shaders/trace/seethrough.frag drew where those are), 1 where it is
+// something someone else drew (the frame's depth is nearer there than the terrain's, as foreign/light.frag knows such a
+// pixel), 0 for nothing (the terrain itself, which the frame's own rays have answered, or the sky).
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "lib/terrain_frame.glsl"
+
+// the frame's depth as it is now: the terrain and everything drawn over it since
+layout(binding = 0) uniform sampler2D uFrameDepth;
+// the engine's terrain, as deep as it was drawn, and its colour (alpha 0 where there is none)
+layout(binding = 1) uniform sampler2D uTerrainDepth;
+layout(binding = 2) uniform sampler2D uAlbedo;
+// the nearest see-through surface's depth (1 where there is none)
+layout(binding = 3) uniform sampler2D uSeeThrough;
+layout(rgba32f, binding = 0) uniform writeonly image2D uTarget;
+
+vec3 placeOf(ivec2 texel, ivec2 size, float deep) {
+	vec4 clip = uInverseViewProjection * vec4(vec3((vec2(texel) + 0.5) / vec2(size), deep) * 2.0 - 1.0, 1.0);
+	return clip.xyz / clip.w;
+}
+
+// The start for a pixel whose surface is at this depth in this picture of depths: a little off the surface and a little
+// back towards the eye, the more the farther off, as trace/depth.comp has it. Which way the surface faces is worked out
+// from the neighbour each way whose depth is nearer this pixel's own (that one is on the same surface, if either is):
+// rough, and used only to lift the start off the surface.
+vec3 startOn(sampler2D depths, ivec2 texel, ivec2 size, float deep) {
+	vec3 place = placeOf(texel, size, deep);
+	ivec2 right = min(texel + ivec2(1, 0), size - 1), left = max(texel - ivec2(1, 0), ivec2(0));
+	ivec2 above = min(texel + ivec2(0, 1), size - 1), below = max(texel - ivec2(0, 1), ivec2(0));
+	float deepRight = texelFetch(depths, right, 0).r, deepLeft = texelFetch(depths, left, 0).r;
+	float deepAbove = texelFetch(depths, above, 0).r, deepBelow = texelFetch(depths, below, 0).r;
+	vec3 across = abs(deepRight - deep) < abs(deepLeft - deep) ? placeOf(right, size, deepRight) - place : place - placeOf(left, size, deepLeft);
+	vec3 up = abs(deepAbove - deep) < abs(deepBelow - deep) ? placeOf(above, size, deepAbove) - place : place - placeOf(below, size, deepBelow);
+	vec3 facing = normalize(cross(across, up));
+	// (a thing a pixel or two across has no direction to be had from its neighbours: it is lifted towards the eye alone)
+	if (any(isnan(facing)) || any(isinf(facing)))
+		facing = vec3(0.0);
+	if (dot(facing, place) > 0.0)
+		facing = -facing;
+	float away = length(place);
+	return place + facing * 0.01 - place / max(away, 1.0e-4) * (0.004 + away * 0.0015);
+}
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	// (the picture's size is the frame's; the image is larger, rounded up to whole tiles, and what lies beyond the frame
+	// in it is given nothing to do)
+	ivec2 size = textureSize(uFrameDepth, 0), whole = imageSize(uTarget);
+	if (texel.x >= whole.x || texel.y >= whole.y)
+		return;
+	if (texel.x >= size.x || texel.y >= size.y) {
+		imageStore(uTarget, texel, vec4(0.0));
+		return;
+	}
+	float frame = texelFetch(uFrameDepth, texel, 0).r, seeThrough = texelFetch(uSeeThrough, texel, 0).r;
+	if (seeThrough < frame) {
+		imageStore(uTarget, texel, vec4(startOn(uSeeThrough, texel, size, seeThrough), 2.0));
+		return;
+	}
+	// (the culling pass's number, uCull.w, is borrowed while this runs: 1 when what others drew is to be given rays, 0 when
+	// it is not relit and only the water and glass are)
+	float terrain = texelFetch(uAlbedo, texel, 0).a > 0.0 ? texelFetch(uTerrainDepth, texel, 0).r : 1.0;
+	// (the two depths of a terrain pixel are the same number kept two ways, and differ by less than this)
+	if (uCull.w == 1 && frame < 1.0 && frame < terrain - 3.0e-7) {
+		imageStore(uTarget, texel, vec4(startOn(uFrameDepth, texel, size, frame), 1.0));
+		return;
+	}
+	imageStore(uTarget, texel, vec4(0.0));
+}

@@ -102,7 +102,9 @@ vec2 castShadow(sampler2DShadow map, mat4 toShadow, vec3 position, vec3 faceNorm
 	if (edge >= 1.0)
 		return vec2(1.0, 1.0);
 	vec3 place = clip.xyz * 0.5 + 0.5;
-	float texel = 1.0 / uShadow.x;
+	// (the map's own size: with rays, the sun's maps traced by rays are read here in the drawn maps' place, and are
+	// smaller)
+	float texel = 1.0 / float(textureSize(map, 0).x);
 
 	// Each of the sixteen places is somewhere else on the face, and the face is at a different depth there: the lower
 	// the sun, the more different. Comparing them all with the depth at the middle makes a face shade itself in

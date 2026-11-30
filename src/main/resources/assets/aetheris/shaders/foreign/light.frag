@@ -34,7 +34,11 @@ layout(binding = 11) uniform sampler2D uLightCells;
 // the entities as the sun sees them; bound only when uEntityShadow.x says there is such a map
 layout(binding = 10) uniform sampler2DShadow uEntityShadows;
 
+// the tracer's late rays (lib/late_rays.glsl); bound only when uDepthScale.w says there are such answers this frame
+layout(binding = 12) uniform sampler2D uLateRays;
+
 #include "lib/lighting.glsl"
+#include "lib/late_rays.glsl"
 
 in vec2 vScreen;
 
@@ -139,7 +143,20 @@ void main() {
 		position = vec3(0.0);
 		faceNormal = uSunDirection.xyz;
 	}
-	vec3 sun = uSunColor.rgb * facing * sunArrives(position, faceNormal, vec4(levels / 255.0, 0.0, 1.0));
+	// With rays, a thing drawn over the terrain was given a ray of its own towards the sun once it was drawn (the late
+	// rays), read here in place of the shadow maps, with the colour stained glass on its way gave the light. Not the hand,
+	// which is drawn later still and is lit as the place the player stands is lit: from the maps, which with rays are the
+	// sun's maps traced by rays (the renderer binds them in the drawn maps' place). Nor what is seen through water or
+	// glass, whose ray went from the water or glass: it reads the traced maps too.
+	if (!hand && uDepthScale.w > 0.5) {
+		vec3 tint;
+		float arrives = lateSun(uLateRays, pixel, 1.0, tint);
+		if (arrives >= 0.0) {
+			tracedSun = arrives;
+			tracedSunTint = tint;
+		}
+	}
+	vec3 sun = uSunColor.rgb * facing * sunArrives(position, faceNormal, vec4(levels / 255.0, 0.0, 1.0)) * tracedSunTint;
 	// Light sources light a creature from where they are, as they do the terrain, and a light the player carries lights
 	// it too. Not the hand: where the hand is and how it faces are not known well enough (see above).
 	if (!hand) {

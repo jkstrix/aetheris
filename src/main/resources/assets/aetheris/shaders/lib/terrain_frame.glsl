@@ -67,7 +67,8 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	vec4 uEntityShadow;
 	// for turning a depth as stored (0 to 1) into a distance in front of the camera: y / (depth * 2 - 1 + x), which is
 	// the game's own projection undone (its third column's third and fourth numbers)
-	// z: how strong the light in the air is (sky/volumetric.frag), 0 for none
+	// z: how strong the light in the air is (sky/volumetric.frag), 0 for none, w: 1 when the tracer's late rays have
+	// answers this frame for what was drawn over the terrain and the nearest water and glass (lib/late_rays.glsl)
 	vec4 uDepthScale;
 	// xyz: where the corner of the grid the light sources are sorted into is, relative to the camera, w: 1 when there is
 	// such a grid this frame (lib/lighting.glsl, directBlockLight)
