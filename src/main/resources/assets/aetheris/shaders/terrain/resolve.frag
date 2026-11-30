@@ -96,6 +96,12 @@ vec3 farWater(vec3 colourScreen, vec3 normal, vec3 faceNormal, vec4 material, ve
 	return water;
 }
 
+// Whether a pixel is within a region of the screen that may be bent this frame (uBendHeat, uBendPortal: x0, y0, x1, y1,
+// inclusive; empty when x0 is past x1).
+bool bentHere(ivec2 pixel, vec4 region) {
+	return all(greaterThanEqual(vec2(pixel), region.xy)) && all(lessThanEqual(vec2(pixel), region.zw));
+}
+
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	vec2 screen = vScreen;
@@ -104,56 +110,66 @@ void main() {
 	// or two to the side, by an amount that runs up the screen in waves. Lava within about fifty blocks only.
 	if (uLook.x > 0.0) {
 		ivec2 size = textureSize(uDepth, 0);
-		float unit = float(size.y) / 1080.0, here = texelFetch(uDepth, pixel, 0).r, hot = 0.0;
-		// (the lava itself is not seen through the air over it: with its own rows moved about by the shimmer its surface
-		// showed faint strips, the owner's words, where the edges of its plates were stepped from row to row)
-		bool molten = texelFetch(uLight, pixel, 0).z > 0.998 && texelFetch(uAlbedo, pixel, 0).a > 0.0;
-		for (int tap = 0; tap < 3 && !molten; tap++) {
-			ivec2 below = ivec2(pixel.x, max(pixel.y - int((tap == 0 ? 14.0 : tap == 1 ? 40.0 : 90.0) * unit), 0));
-			if (texelFetch(uLight, below, 0).z > 0.998 && texelFetch(uAlbedo, below, 0).a > 0.0) {
-				float lavaDepth = texelFetch(uDepth, below, 0).r;
-				if (lavaDepth < here) {
-					vec4 there = uInverseViewProjection * vec4(vec3((vec2(below) + 0.5) / vec2(size), lavaDepth) * 2.0 - 1.0, 1.0);
-					hot = max(hot, (1.0 - 0.3 * float(tap)) * (1.0 - smoothstep(20.0, 56.0, length(there.xyz / there.w))));
+		float unit = float(size.y) / 1080.0;
+		// (Each of the two is looked for only within its own region of the screen this frame, uBendHeat and uBendPortal,
+		// found on the CPU from the quads that can leave the marks it looks for (terrain.Bending). Outside its region none of
+		// its taps can fall on such a mark, so it would change nothing there: it is not looked for, and costs no reading of
+		// the G-buffer. The test is the same for whole blocks of pixels together, so the GPU takes one way for all of them.
+		// Within its region each is exactly as it was.)
+		if (bentHere(pixel, uBendHeat)) {
+			float here = texelFetch(uDepth, pixel, 0).r, hot = 0.0;
+			// (the lava itself is not seen through the air over it: with its own rows moved about by the shimmer its surface
+			// showed faint strips, the owner's words, where the edges of its plates were stepped from row to row)
+			bool molten = texelFetch(uLight, pixel, 0).z > 0.998 && texelFetch(uAlbedo, pixel, 0).a > 0.0;
+			for (int tap = 0; tap < 3 && !molten; tap++) {
+				ivec2 below = ivec2(pixel.x, max(pixel.y - int((tap == 0 ? 14.0 : tap == 1 ? 40.0 : 90.0) * unit), 0));
+				if (texelFetch(uLight, below, 0).z > 0.998 && texelFetch(uAlbedo, below, 0).a > 0.0) {
+					float lavaDepth = texelFetch(uDepth, below, 0).r;
+					if (lavaDepth < here) {
+						vec4 there = uInverseViewProjection * vec4(vec3((vec2(below) + 0.5) / vec2(size), lavaDepth) * 2.0 - 1.0, 1.0);
+						hot = max(hot, (1.0 - 0.3 * float(tap)) * (1.0 - smoothstep(20.0, 56.0, length(there.xyz / there.w))));
+					}
 				}
 			}
-		}
-		if (hot > 0.0) {
-			float turn = 6.2831853 * uTime.x / 180.0;
-			float sway = sin(gl_FragCoord.y * 0.19 / unit + turn * 270.0) + 0.6 * sin(gl_FragCoord.y * 0.43 / unit - turn * 410.0 + gl_FragCoord.x * 0.05 / unit);
-			int shift = int(round(sway * 1.7 * unit * hot * uLook.x));
-			pixel.x = clamp(pixel.x + shift, 0, size.x - 1);
-			screen.x += float(shift) / float(size.x);
+			if (hot > 0.0) {
+				float turn = 6.2831853 * uTime.x / 180.0;
+				float sway = sin(gl_FragCoord.y * 0.19 / unit + turn * 270.0) + 0.6 * sin(gl_FragCoord.y * 0.43 / unit - turn * 410.0 + gl_FragCoord.x * 0.05 / unit);
+				int shift = int(round(sway * 1.7 * unit * hot * uLook.x));
+				pixel.x = clamp(pixel.x + shift, 0, size.x - 1);
+				screen.x += float(shift) / float(size.x);
+			}
 		}
 		// And what is seen close beside a portal is not seen straight. Beside the frame of a Nether portal (marked in the
 		// G-buffer: a quarter in the normal's spare number) it wavers as over a fire, both ways. Beside the End portal's
 		// surface (253 of 255 in the glow) it is drawn in towards the portal, a little and slowly, as light is bent by
 		// something heavy. Looked for a little way to each side on the screen, in what is not itself the portal.
-		float own = texelFetch(uLight, pixel, 0).z;
-		if (!(own > 0.988 && own < 0.996) && abs(texelFetch(uNormal, pixel, 0).b - 0.25) > 0.05) {
-			vec2 drawn = vec2(0.0);
-			float torn = 0.0;
-			for (int tap = 0; tap < 4; tap++) {
-				ivec2 way = tap == 0 ? ivec2(1, 0) : tap == 1 ? ivec2(-1, 0) : tap == 2 ? ivec2(0, 1) : ivec2(0, -1);
-				ivec2 at = clamp(pixel + way * int(26.0 * unit), ivec2(0), size - 1);
-				if (texelFetch(uAlbedo, at, 0).a <= 0.0)
-					continue;
-				float glow = texelFetch(uLight, at, 0).z;
-				if (glow > 0.988 && glow < 0.996)
-					drawn += vec2(way);
-				else if (abs(texelFetch(uNormal, at, 0).b - 0.25) < 0.05)
-					torn += 1.0;
-			}
-			float turn = 6.2831853 * uTime.x / 180.0;
-			vec2 moved = drawn * (2.0 + 1.2 * sin(turn * 40.0 + gl_FragCoord.x * 0.03 / unit + gl_FragCoord.y * 0.04 / unit));
-			if (torn > 0.0)
-				// (waves about seventy pixels long at 1080 rows; at 27, as they first were, the owner found the wobble too tight)
-				moved += min(torn, 2.0) * 1.3 * vec2(sin(gl_FragCoord.y * 0.09 / unit + turn * 300.0), sin(gl_FragCoord.x * 0.08 / unit - turn * 240.0));
-			ivec2 by = ivec2(round(moved * unit * uLook.x));
-			if (by != ivec2(0)) {
-				ivec2 to = clamp(pixel + by, ivec2(0), size - 1);
-				screen += vec2(to - pixel) / vec2(size);
-				pixel = to;
+		if (bentHere(pixel, uBendPortal)) {
+			float own = texelFetch(uLight, pixel, 0).z;
+			if (!(own > 0.988 && own < 0.996) && abs(texelFetch(uNormal, pixel, 0).b - 0.25) > 0.05) {
+				vec2 drawn = vec2(0.0);
+				float torn = 0.0;
+				for (int tap = 0; tap < 4; tap++) {
+					ivec2 way = tap == 0 ? ivec2(1, 0) : tap == 1 ? ivec2(-1, 0) : tap == 2 ? ivec2(0, 1) : ivec2(0, -1);
+					ivec2 at = clamp(pixel + way * int(26.0 * unit), ivec2(0), size - 1);
+					if (texelFetch(uAlbedo, at, 0).a <= 0.0)
+						continue;
+					float glow = texelFetch(uLight, at, 0).z;
+					if (glow > 0.988 && glow < 0.996)
+						drawn += vec2(way);
+					else if (abs(texelFetch(uNormal, at, 0).b - 0.25) < 0.05)
+						torn += 1.0;
+				}
+				float turn = 6.2831853 * uTime.x / 180.0;
+				vec2 moved = drawn * (2.0 + 1.2 * sin(turn * 40.0 + gl_FragCoord.x * 0.03 / unit + gl_FragCoord.y * 0.04 / unit));
+				if (torn > 0.0)
+					// (waves about seventy pixels long at 1080 rows; at 27, as they first were, the owner found the wobble too tight)
+					moved += min(torn, 2.0) * 1.3 * vec2(sin(gl_FragCoord.y * 0.09 / unit + turn * 300.0), sin(gl_FragCoord.x * 0.08 / unit - turn * 240.0));
+				ivec2 by = ivec2(round(moved * unit * uLook.x));
+				if (by != ivec2(0)) {
+					ivec2 to = clamp(pixel + by, ivec2(0), size - 1);
+					screen += vec2(to - pixel) / vec2(size);
+					pixel = to;
+				}
 			}
 		}
 	}
@@ -228,9 +244,10 @@ void main() {
 		fragColor = vec4(shown, 1.0);
 	} else if (uDebug.y > 0.5) {
 		// The sun's shadow as rays found it, where there is such an answer: for the game's own terrain, which is what the
-		// rays were sent through, and not for far terrain, which keeps its own shadow map. One ray a pixel gives an edge
-		// one pixel hard, so the pixel's answer is taken with its four neighbours'.
-		if (uEntityShadow.y > 0.5 && (uFar.y <= 0.0 || length(position.xz) < uFar.x)) {
+		// rays were sent through, and for far terrain when it was in the rays' world this frame too (uEntityShadow.x);
+		// otherwise far terrain keeps its own shadow map. One ray a pixel gives an edge one pixel hard, so the pixel's answer
+		// is taken with its four neighbours'.
+		if (uEntityShadow.y > 0.5 && (uEntityShadow.x > 0.5 || uFar.y <= 0.0 || length(position.xz) < uFar.x)) {
 			ivec2 last = textureSize(uDepth, 0) - 1;
 			vec4 here = texelFetch(uTracedSun, pixel, 0);
 			tracedSun = texelFetch(uTracedSunSteady, pixel, 0).r;

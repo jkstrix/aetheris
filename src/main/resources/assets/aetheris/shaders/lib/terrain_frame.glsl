@@ -65,11 +65,17 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// picture of last frame is there for it to build on. (It and the three after it are the room the entity shadow map's
 	// view had, which went with that map in docs/phases/13.)
 	vec4 uLamps;
-	// Not used; kept so that the members after them keep their places, at which TerrainRenderer writes them.
-	vec4 uUnused[3];
-	// x: not used (it said whether there was an entity shadow map), y: 1 when the sun's shadows on solid terrain have been
-	// traced this frame (terrain/resolve.frag reads them), z: 1 when mirrored rays have been traced this frame
-	// (uTracedMirror), w: 1 when bounced light has been traced and gathered this frame (uTracedBounce)
+	// Where on the screen the picture may be bent this frame (terrain.Bending, terrain/resolve.frag): x0, y0, x1, y1 in the
+	// G-buffer's pixels, inclusive, empty when x0 is past x1; the heat over lava's region, then the portals'. Outside its
+	// region a pixel's taps can find nothing that bends it, and are not taken.
+	vec4 uBendHeat;
+	vec4 uBendPortal;
+	// Not used; kept so that the members after it keep their places, at which TerrainRenderer writes them.
+	vec4 uUnused;
+	// x: 1 when far terrain was in this frame's rays (docs/phases/14-far-terrain-in-the-ray-scene.md), so that far terrain's
+	// pixels too read the traced answer (it once said whether there was an entity shadow map), y: 1 when the sun's shadows
+	// on solid terrain have been traced this frame (terrain/resolve.frag reads them), z: 1 when mirrored rays have been
+	// traced this frame (uTracedMirror), w: 1 when bounced light has been traced and gathered this frame (uTracedBounce)
 	vec4 uEntityShadow;
 	// for turning a depth as stored (0 to 1) into a distance in front of the camera: y / (depth * 2 - 1 + x), which is
 	// the game's own projection undone (its third column's third and fourth numbers)

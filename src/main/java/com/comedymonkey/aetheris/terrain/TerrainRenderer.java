@@ -382,6 +382,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private static final int LAMPS_AT = 2752;
 	private final ByteBuffer lampBytes = direct(4 * Float.BYTES);
 	private boolean tracedReflections = true, tracedRefraction = true;
+	/** Whether far terrain is given to the tracer (setTracedFarTerrain). */
+	private boolean tracedFarTerrain = true;
 	private final float[] mirrorLight = new float[11];
 	private int tracerAtlasWidth, tracerAtlasHeight;
 	private boolean tracerFailed;
@@ -409,8 +411,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final float[] skyTerms = new float[20];
 	private float skyTermsSunX = Float.NaN, skyTermsSunY, skyTermsSunZ, skyTermsCover;
 	private final FarTerrainRenderer far;
-	/** Whether the far shadow map may be read this frame. */
-	private boolean farShadowActive;
+	/** Whether the far shadow map may be read this frame; and whether far terrain was answered by rays last frame (farTraced). */
+	private boolean farShadowActive, farTracedLast;
 	private final Matrix4f farShadowBuilding = new Matrix4f();
 	/** Given to far terrain to call before it draws into the far shadow map: puts that picture's matrix in the frame's numbers. */
 	private final java.util.function.Consumer<Matrix4fc> farShadowStep = building -> {
@@ -426,6 +428,16 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuTexture normalAtlas, specularAtlas;
 	private long pbrVersion = -1;
 	private int pbrNormals, pbrSpeculars, pbrTextures;
+	/** Whether a texture's specular map gives off light anywhere (PbrAtlases.anyGlow): see Bending. */
+	private boolean specularGlows;
+	/**
+	 * Where on the screen the heat over lava and the portals may bend the picture this frame (terrain/resolve.frag's
+	 * uBendHeat and uBendPortal), found once the G-buffer is drawn: see Bending, and findBending.
+	 */
+	private final Bending bending = new Bending();
+	private int[] bendHeat = {1, 1, 0, 0}, bendPortal = {1, 1, 0, 0};
+	/** Where lib/terrain_frame.glsl has uBendHeat; uBendPortal follows it. */
+	static final int BEND_AT = 2768;
 
 	private GpuTexture atlas, lightmap;
 	private long atlasHandle = -1, lightmapHandle = -1;
@@ -1485,12 +1497,35 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * reads the drawn maps, as it always did. With one, the light in the air, the hand, entities and the water and glass
 	 * read the sun's maps traced by rays (sunMap), and the game's terrain reads its rays; what still reads the drawn maps is
 	 * the lighting pass at a pixel beyond where far terrain begins (terrain/resolve.frag takes the traced answer only
-	 * nearer than uFar.x while far terrain is drawn), and only where such a pixel can be inside the map's box.
+	 * nearer than uFar.x while far terrain is drawn), and only where such a pixel can be inside the map's box. With far
+	 * terrain in the rays' world (farTraced) the lighting pass takes the traced answer everywhere, and nothing reads them.
 	 */
 	private boolean drawnMapRead(int i) {
-		if (tracedLight == null || !tracedMapsMade)
+		return drawnMapRead(tracedLight != null && tracedMapsMade, far.drawing(), farTraced(),
+			() -> reachesBeyond(shadowMaps[i].matrix, far.coverBlocks() - DRAWN_MAP_MARGIN));
+	}
+
+	/**
+	 * drawnMapRead's rule, apart from the renderer, to be tested.
+	 *
+	 * @param answered  whether this frame has traced answers (and the sun's maps traced by rays)
+	 * @param farDrawn  whether far terrain is drawn
+	 * @param farTraced whether far terrain was in this frame's rays
+	 * @param reaches   whether the map holds a point beyond where far terrain begins
+	 */
+	static boolean drawnMapRead(boolean answered, boolean farDrawn, boolean farTraced, java.util.function.BooleanSupplier reaches) {
+		if (!answered)
 			return true;
-		return far.drawing() && reachesBeyond(shadowMaps[i].matrix, far.coverBlocks() - DRAWN_MAP_MARGIN);
+		return farDrawn && !farTraced && reaches.getAsBoolean();
+	}
+
+	/**
+	 * Whether far terrain was in this frame's rays (docs/phases/14-far-terrain-in-the-ray-scene.md): there are traced
+	 * answers, far terrain is given to the tracer and is drawn. terrain/resolve.frag then takes the traced answer for far
+	 * terrain's pixels too (uEntityShadow.x), and reads neither the drawn sun's maps nor far terrain's own.
+	 */
+	private boolean farTraced() {
+		return tracedLight != null && far.inRays() && far.drawing();
 	}
 
 	/**
@@ -1522,6 +1557,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		pbrTextures = atlases.textures();
 		pbrNormals = atlases.normals();
 		pbrSpeculars = atlases.speculars();
+		specularGlows = atlases.anyGlow();
 		closePbrAtlases();
 		normalAtlas = upload("normal atlas", atlases.normal());
 		specularAtlas = upload("specular atlas", atlases.specular());
@@ -1668,11 +1704,13 @@ public final class TerrainRenderer implements AutoCloseable {
 			drawFar(view);
 		}
 		drawStructuresAndGuest(view);
+		findBending(view);
 		// (the frame's numbers are written first: the tracer takes the view's matrix and the camera's place from them, and
 		// what stands in them before this is whatever pass came last, a shadow map's or a light's among them)
 		if (sunTracer != null)
 			writeUniforms(view, 0);
 		traceSun(view);
+		farTracedLast = farTraced();
 		if (sections && shadowActive && mapsAfterRays)
 			drawShadowMaps(view, cullBuffers, pyramidList, atlasList, (table.slotCount() + 63) / 64, true);
 		writeUniforms(view, 0);
@@ -1695,8 +1733,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		layers.add(bound(FOR_RESOLVE, 9, history, layerSampler));
 		if (lightCells != null)
 			layers.add(bound(FOR_RESOLVE, 11, lightCells, layerSampler));
-		// (solid terrain reads the drawn maps where it has no traced answer, as before: far terrain, which is not in the rays'
-		// world, among it)
+		// (solid terrain reads the drawn maps where it has no traced answer, as before: far terrain among it, when far terrain
+		// is not in the rays' world; when it is, nothing reads the far map in a frame with traced answers)
 		if (farShadowActive)
 			layers.add(bound(FOR_RESOLVE, 13, far.shadowTexture(), shadowSampler));
 		if (tracedLight != null) {
@@ -1743,6 +1781,47 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 	}
 
+	/**
+	 * Finds where on the screen the heat over lava and the portals may bend the picture this frame (Bending), from the
+	 * quads drawn into the G-buffer that can leave the marks the lighting pass looks for: the terrain's, the moving
+	 * structures', and far terrain's that may be lava. Outside those regions the pass does not look, and the picture is
+	 * exactly what it was when it looked everywhere. {@code -Daetheris.bendEverywhere=true} (or the dev remote's "prop")
+	 * makes both regions the whole screen, as before, to compare.
+	 */
+	private void findBending(View view) {
+		bending.begin(gbufferWidth, gbufferHeight);
+		// (with no look the pass bends nothing, and reads neither region)
+		if (look > 0) {
+			if (Boolean.getBoolean("aetheris.bendEverywhere")) {
+				bending.everywhere();
+			} else {
+				if (specularGlows)
+					bending.portalEverywhere();
+				// the matrix the G-buffer was drawn with, jitter and all
+				Matrix4fc matrix = view.viewProjection();
+				double cameraX = view.cameraX(), cameraY = view.cameraY(), cameraZ = view.cameraZ();
+				terrain.forEachBending((section, marks) -> {
+					double x = SectionKey.x(section) * 16.0 - cameraX, y = SectionKey.y(section) * 16.0 - cameraY, z = SectionKey.z(section) * 16.0 - cameraZ;
+					for (int kind = 0; kind < 2; kind++)
+						if (Bending.has(marks, kind * 6))
+							bending.add(kind == 0 ? Bending.PORTAL : Bending.HEAT, matrix, (float) (x + marks[kind * 6]), (float) (y + marks[kind * 6 + 1]),
+								(float) (z + marks[kind * 6 + 2]), (float) (x + marks[kind * 6 + 3]), (float) (y + marks[kind * 6 + 4]), (float) (z + marks[kind * 6 + 5]));
+				});
+				structures.forEachBending((kinds, lowX, lowY, lowZ, highX, highY, highZ) -> bending.add(kinds, matrix, (float) (lowX - cameraX), (float) (lowY - cameraY),
+					(float) (lowZ - cameraZ), (float) (highX - cameraX), (float) (highY - cameraY), (float) (highZ - cameraZ)));
+				far.forEachHottest((lowX, lowY, lowZ, highX, highY, highZ) -> bending.add(Bending.HEAT, matrix, (float) (lowX - cameraX), (float) (lowY - cameraY),
+					(float) (lowZ - cameraZ), (float) (highX - cameraX), (float) (highY - cameraY), (float) (highZ - cameraZ)));
+			}
+		}
+		bendHeat = bending.heat();
+		bendPortal = bending.portal();
+	}
+
+	/** Where the picture may be bent this frame, in words, for the overlay. */
+	public String describeBending() {
+		return look > 0 ? bending.describe() : "off (no look)";
+	}
+
 	/** Sable's sub-levels and Create's contraptions, for the integration code that knows them to keep up to date. */
 	public MovingStructures structures() {
 		return structures;
@@ -1776,9 +1855,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		timings.end(FAR);
 		timings.begin(FAR_SHADOW);
 		device.pushDebugGroup("far shadow map");
-		far.updateShadow(shadowActive, view.lightX(), view.lightY(), view.lightZ(), indices, uniforms, farShadowStep);
+		// (not while far terrain is answered by rays, as it was last frame: nothing reads the far map then (farTraced). It is
+		// begun again the first frame without, and the wide map and the sky light stand in for it while it is drawn.)
+		far.updateShadow(shadowActive && !farTracedLast, view.lightX(), view.lightY(), view.lightZ(), indices, uniforms, farShadowStep);
 		device.popDebugGroup();
-		farShadowActive = shadowActive && far.shadowReady();
+		farShadowActive = shadowActive && !farTracedLast && far.shadowReady();
 		timings.end(FAR_SHADOW);
 	}
 
@@ -1899,11 +1980,15 @@ public final class TerrainRenderer implements AutoCloseable {
 		// The solid meshes move into memory the new tracer can read where they lie, or back into the device's own, before
 		// the old tracer is closed: the meshes may be in its memory.
 		terrain.setMeshBufferSource(tracer == null ? null : tracer.meshBuffers());
+		// (far terrain lets go of what it gave the old tracer while that is still open)
+		far.setTracer(null);
 		if (sunTracer != null)
 			sunTracer.close();
 		sunTracer = tracer;
 		// (moving structures are given to a new tracer whole; a closed one has let go of them itself)
 		structures.setTracer(tracer);
+		// (far terrain is given to it patch by patch, from far terrain's workers)
+		far.setTracer(tracedFarTerrain ? tracer : null);
 		tracedLight = null;
 		tracerAtlas = null;
 		tracerFailed = false;
@@ -1944,6 +2029,23 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** Whether light through glass is bent, while there is a tracer (SunTracer.setBentLight). */
 	public void setTracedRefraction(boolean on) {
 		tracedRefraction = on;
+	}
+
+	/**
+	 * Whether far terrain is in the rays' world while there is a tracer (docs/phases/14-far-terrain-in-the-ray-scene.md): it
+	 * then casts the sun's and moon's traced shadows on everything, its own pixels take the traced answer, and traced
+	 * reflections mirror it. Off, far terrain keeps its own shadow map exactly as without it.
+	 */
+	/** Whether far terrain is given to a tracer now (setTracedFarTerrain, with a tracer set). */
+	public boolean farTerrainInRays() {
+		return far.inRays();
+	}
+
+	public void setTracedFarTerrain(boolean on) {
+		if (on == tracedFarTerrain)
+			return;
+		tracedFarTerrain = on;
+		far.setTracer(on ? sunTracer : null);
 	}
 
 	/** How strong light that has bounced once is, while there is a tracer: 1 for as the rays find it, 0 for none. */
@@ -2783,8 +2885,12 @@ public final class TerrainRenderer implements AutoCloseable {
 		uniformBytes.putFloat(2848, (float) (gridX - view.cameraX())).putFloat(2852, (float) (gridY - view.cameraY())).putFloat(2856, (float) (gridZ - view.cameraZ()))
 			.putFloat(2860, lightCells != null && lightCount > 0 ? 1 : 0);
 		uniformBytes.putFloat(2832, view.depthScale()).putFloat(2836, view.depthOffset()).putFloat(2840, volumetric).putFloat(2844, lateRays != null ? 1 : 0);
+		// (uEntityShadow.x: far terrain was in this frame's rays, so its pixels too read the traced answer)
+		uniformBytes.putFloat(2816, farTraced() ? 1 : 0);
 		uniformBytes.putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, tracedMirror != null ? 1 : 0).putFloat(2828, bounceTraced ? tracedBounce : 0);
 		previousViewProjection.get(2672, uniformBytes);
+		for (int i = 0; i < 4; i++)
+			uniformBytes.putFloat(BEND_AT + i * 4, bendHeat[i]).putFloat(BEND_AT + 16 + i * 4, bendPortal[i]);
 		uniformBytes.putFloat(2736, (float) (view.cameraX() - previousX)).putFloat(2740, (float) (view.cameraY() - previousY))
 			.putFloat(2744, (float) (view.cameraZ() - previousZ)).putFloat(2748, historyValid && reflections && engineLighting ? 1 : 0);
 		putLamps(uniformBytes, LAMPS_AT);

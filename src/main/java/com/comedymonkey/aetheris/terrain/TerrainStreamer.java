@@ -145,6 +145,11 @@ public final class TerrainStreamer implements AutoCloseable {
 	private final Long2ObjectOpenHashMap<Stored> blended = new Long2ObjectOpenHashMap<>();
 	/** Each section's light sources, as its mesh gave them (SectionMesh.lights). */
 	private final Long2ObjectOpenHashMap<float[]> lights = new Long2ObjectOpenHashMap<>();
+	/**
+	 * The sections whose solid mesh has quads that can bend the picture (a portal's, lava's: terrain.Bending.marks), with
+	 * where in the section those quads are. Few: most sections have none, and are not here.
+	 */
+	private final Long2ObjectOpenHashMap<float[]> bending = new Long2ObjectOpenHashMap<>();
 	private int lightsVersion;
 	private final ConcurrentLinkedQueue<Finished> finished = new ConcurrentLinkedQueue<>();
 	/** Finished meshes the upload ring had no room for last frame. */
@@ -276,6 +281,19 @@ public final class TerrainStreamer implements AutoCloseable {
 			for (int i = 0; i + SectionMesh.LIGHT_FLOATS <= list.length; i += SectionMesh.LIGHT_FLOATS)
 				visitor.accept(originX + list[i], originY + list[i + 1], originZ + list[i + 2], list[i + 3], list[i + 4], list[i + 5], list[i + 6]);
 		}
+	}
+
+	/** Told of each section whose solid mesh can bend the picture. */
+	@FunctionalInterface
+	public interface BendingVisitor {
+		/** @param marks as terrain.Bending.marks gives them, in the section's own blocks; not to be changed */
+		void accept(long section, float[] marks);
+	}
+
+	/** Visits every section whose solid mesh has quads that can bend the picture (terrain.Bending): few, or none. */
+	public void forEachBending(BendingVisitor visitor) {
+		for (var entry : bending.long2ObjectEntrySet())
+			visitor.accept(entry.getLongKey(), entry.getValue());
 	}
 
 	/** Told as sections' solid meshes come and go, so a list of them can be kept without going through them all. */
@@ -431,6 +449,9 @@ public final class TerrainStreamer implements AutoCloseable {
 			lights.put(result.section, mesh.lights());
 			lightsVersion++;
 		}
+		float[] marks = opaque == null ? null : Bending.marks(mesh.opaque(), mesh.opaqueVertices());
+		if (marks != null)
+			bending.put(result.section, marks);
 		if (opaque != null || translucent != null) {
 			Stored entry = new Stored(opaque, mesh.opaqueVertices(), translucent, mesh.translucentVertices(), mesh.translucent(), centres);
 			entry.opaqueSolidVertices = mesh.opaqueSolidVertices();
@@ -553,6 +574,7 @@ public final class TerrainStreamer implements AutoCloseable {
 	private void release(long section) {
 		if (lights.remove(section) != null)
 			lightsVersion++;
+		bending.remove(section);
 		Stored old = stored.remove(section);
 		if (old == null)
 			return;
@@ -657,6 +679,7 @@ public final class TerrainStreamer implements AutoCloseable {
 		awaitingUpload.clear();
 		stored.clear();
 		blended.clear();
+		bending.clear();
 		arena.close();
 		blendedArena.close();
 		uploads.close();

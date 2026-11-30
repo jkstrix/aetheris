@@ -87,6 +87,8 @@ public final class EngineReport {
 		if (renderer.structures().structureCount() > 0)
 			lines.add("structures: " + renderer.structures().describe());
 		lines.add("materials: " + renderer.pbrCoverage());
+		// (where the lighting pass looks for the heat over lava and the portals this frame: terrain.Bending)
+		lines.add("bending looked for: " + renderer.describeBending());
 		for (String line : renderer.timings().lines())
 			lines.add("  " + line);
 		if (engine.terrainRenderer().debugLayer() != com.comedymonkey.aetheris.terrain.TerrainRenderer.DebugLayer.NONE)

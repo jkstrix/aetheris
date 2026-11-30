@@ -27,6 +27,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.IntValue EXPOSURE_COMPENSATION;
 	public static final ModConfigSpec.BooleanValue TRACED_SHADOWS;
 	public static final ModConfigSpec.BooleanValue TRACED_REFLECTIONS;
+	// far terrain in the rays' world (docs/phases/14-far-terrain-in-the-ray-scene.md)
+	public static final ModConfigSpec.BooleanValue TRACED_FAR_TERRAIN;
 	public static final ModConfigSpec.IntValue TRACED_BOUNCE;
 	// light bent by glass (docs/phases/14-light-through-glass.md)
 	public static final ModConfigSpec.BooleanValue TRACED_REFRACTION;
@@ -138,6 +140,10 @@ public final class AetherisConfig {
 			.comment("Still water and smooth blocks mirror what rays find: the world as it is, what is off the screen included. Needs tracedShadows and reflections. Off, they mirror what the screen shows, as without ray tracing.")
 			.translation("aetheris.options.tracedReflections")
 			.define("tracedReflections", true);
+		TRACED_FAR_TERRAIN = builder
+			.comment("Far terrain is in the ray tracer's world: distant mountains cast traced shadows of the sun and moon on the ground, water and creatures near by and on far terrain itself, far terrain takes its own light from rays, and traced reflections mirror it. Costs video memory for far terrain's ray tracing structures (some 150 to 200 MB at a far terrain of 96 chunks). Needs tracedShadows and farTerrain. Off, far terrain keeps its own shadow map, exactly as without ray tracing.")
+			.translation("aetheris.options.tracedFarTerrain")
+			.define("tracedFarTerrain", true);
 		TRACED_BOUNCE = builder
 			.comment("Sunlight that has bounced once, by ray tracing: a sunlit wall lights the shade beside it in its own colour. As a percentage of what the rays find; 0 switches it off. Needs tracedShadows.")
 			.translation("aetheris.options.tracedBounce")

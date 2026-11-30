@@ -512,4 +512,41 @@ class SunTracerTest {
 			assertEquals(2, tracer.mirrorLight[10], "with the game's reflections off, bounced light only");
 		}
 	}
+
+	/** Where lib/terrain_frame.glsl has "far terrain was in this frame's rays" (uEntityShadow.x). */
+	private static final int FAR_TRACED = 2816;
+
+	@Test
+	void farTerrainIsGivenToATracerOnlyWhileItsSettingIsOnAndTheLightingPassIsToldOnlyWhenItIsDrawn() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			assertFalse(rig.renderer.farTerrainInRays(), "no tracer, nothing to give it to");
+			Recorder tracer = rig.tracer();
+			assertTrue(rig.renderer.farTerrainInRays(), "given while the setting is on (its default)");
+			rig.renderer.setTracedFarTerrain(false);
+			assertFalse(rig.renderer.farTerrainInRays());
+			rig.renderer.setTracedFarTerrain(true);
+			assertTrue(rig.renderer.farTerrainInRays());
+			rig.solidSection(HERE);
+			rig.draw();
+			assertTrue(rig.tracedRead());
+			assertEquals(0, rig.uniforms.getFloat(FAR_TRACED), "with no far terrain drawn the lighting pass keeps its rule for far terrain's pixels");
+			rig.renderer.setSunTracer(null);
+			assertTrue(tracer.closed);
+			assertFalse(rig.renderer.farTerrainInRays(), "the tracer gone, far terrain is given to nothing");
+			rig.draw();
+			assertEquals(0, rig.uniforms.getFloat(FAR_TRACED));
+		}
+	}
+
+	@Test
+	void theDrawnSunMapsAreReadByNothingWhileFarTerrainIsInTheRays() {
+		// without a traced answer, everything reads them
+		assertTrue(TerrainRenderer.drawnMapRead(false, true, false, () -> false));
+		assertTrue(TerrainRenderer.drawnMapRead(false, false, false, () -> false));
+		// with one: only far terrain's pixels inside the map, while far terrain is drawn and not in the rays
+		assertTrue(TerrainRenderer.drawnMapRead(true, true, false, () -> true));
+		assertFalse(TerrainRenderer.drawnMapRead(true, true, false, () -> false));
+		assertFalse(TerrainRenderer.drawnMapRead(true, false, false, () -> true));
+		assertFalse(TerrainRenderer.drawnMapRead(true, true, true, () -> true), "far terrain in the rays takes the traced answer everywhere");
+	}
 }

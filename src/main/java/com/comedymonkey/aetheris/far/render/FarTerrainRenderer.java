@@ -104,6 +104,14 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		int quads, minY, maxY, tileMask;
 		/** Where each face's quads begin in the mesh (FarMesher.Mesh.faceStarts). */
 		int[] faceStarts;
+		/** The box of its quads that may be drawn as lava (FarQuads.hottest), null for none. */
+		int[] hottest;
+		// in the rays' world (setTracer): whether it is wanted there now, whether the tracer holds its quads, how it was last
+		// said to be shown there (SunTracer.FAR_*, -1 for not yet), whether a job for its quads alone is out, whether it has
+		// none the tracer would hold, and since when it has not been wanted there
+		boolean rayWanted, inRays, rayAsked, rayEmpty;
+		int rayHow = -1;
+		long rayUnwantedNanos;
 		long readyNanos, unwantedNanos;
 		double distance;
 
@@ -127,7 +135,12 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		}
 	}
 
-	private record Result(Patch patch, int version, FarMesher.Mesh mesh, long nanos) {}
+	/**
+	 * A patch meshed on a worker: its mesh and the box of what may be lava; and, while far terrain is in the rays' world,
+	 * its quads as the tracer holds them, made for the tracer of that number (rayLink). A job for those alone (rayOnly) has
+	 * no mesh to draw.
+	 */
+	private record Result(Patch patch, int version, FarMesher.Mesh mesh, int[] hottest, FarRayMesh.Mesh rays, int link, boolean rayOnly, long nanos) {}
 
 	/** The commands and per-patch numbers of one pass, and the buffers they are sent in. */
 	private final class DrawList implements AutoCloseable {
@@ -195,6 +208,15 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	private final Map<Long, long[]> nearChunksDrawn = new HashMap<>();
 	private boolean coverDirty = true;
 	private int coverChunkX = Integer.MIN_VALUE, coverChunkZ;
+
+	// far terrain in the rays' world (setTracer): the tracer it is given to, null for none; a number that goes up each time
+	// that changes, so that quads made for one tracer are not given to the next; what the patches' place there was last
+	// worked out from, the highest block of what is shown there, and how near the camera there is none (farCover)
+	private com.comedymonkey.aetheris.terrain.SunTracer rays;
+	private int rayLink, rayMeshVersion = -1, rayCoverVersion = -1, raySelectVersion = -1, rayLinkSeen = -1, coverVersion, selectVersion;
+	private boolean raysHeldBack;
+	private float rayTop = Float.NEGATIVE_INFINITY, rayClear;
+	private final List<Patch> rayCandidates = new ArrayList<>();
 
 	// for the overlay and the logs
 	private int patchesDrawn, drawCalls, mostQuads, quadsHeld, patchesHeld;
@@ -306,7 +328,10 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			patch.cancelled = true;
 			if (patch.range != null)
 				arena.free(patch.range);
+			releaseRays(patch);
 		}
+		if (rays != null)
+			rays.farCover(null, 0, 0, 0);
 		patches.clear();
 		waiting.clear();
 		changed.clear();
@@ -387,6 +412,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			for (Result result; (result = finished.poll()) != null;)
 				inFlight--;
 		cover();
+		if (on)
+			updateRays();
 		uploads.endFrame();
 		uploadedLastFrame = uploadedThisFrame;
 		uploadedMost = Math.max(uploadedMost, uploadedThisFrame);
@@ -412,6 +439,12 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	private void upload() {
 		for (Result result; (result = finished.poll()) != null;) {
 			inFlight--;
+			// (a job for a patch's quads in the rays' world alone has nothing to draw: they are given at once)
+			if (result.rayOnly) {
+				result.patch.rayAsked = false;
+				giveRays(result);
+				continue;
+			}
 			result.patch.inFlight = false;
 			if (result.mesh != null && !result.patch.cancelled)
 				waiting.add(result);
@@ -448,12 +481,16 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			patch.range = range;
 			patch.quads = mesh.count();
 			patch.faceStarts = mesh.faceStarts();
+			patch.hottest = result.hottest;
 			patch.minY = mesh.minY();
 			patch.maxY = mesh.maxY();
 			patch.tileMask = mesh.tileMask();
 			if (!patch.meshed)
 				patch.readyNanos = System.nanoTime();
 			patch.meshed = true;
+			// (made without the rays' world, it is not known whether it has quads the tracer would hold)
+			patch.rayEmpty = false;
+			giveRays(result);
 			mostQuads = Math.max(mostQuads, mesh.count());
 			meshVersion++;
 			sent += bytes;
@@ -522,8 +559,10 @@ public final class FarTerrainRenderer implements AutoCloseable {
 				quadsHeld -= patch.quads;
 				meshVersion++;
 			}
+			releaseRays(patch);
 			each.remove();
 		}
+		selectVersion++;
 	}
 
 	private Patch patch(int level, int x, int z) {
@@ -550,12 +589,19 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			patch.dirty = false;
 			patch.inFlight = true;
 			inFlight++;
-			ask(patch, patch.version, source);
+			ask(patch, patch.version, source, false);
 		}
 	}
 
-	/** Asks for a patch's tiles and, when they have all been answered, meshes it on a worker. Never waits. */
-	private void ask(Patch patch, int version, FarTileSource from) {
+	/**
+	 * Asks for a patch's tiles and, when they have all been answered, meshes it on a worker. Never waits.
+	 *
+	 * @param rayOnly for its quads in the rays' world alone (it is drawn already, and the tracer has not got them)
+	 */
+	private void ask(Patch patch, int version, FarTileSource from, boolean rayOnly) {
+		// (made into what the tracer holds on the worker too, while there is a tracer to give it to)
+		boolean forRays = rays != null;
+		int link = rayLink;
 		@SuppressWarnings({"unchecked", "rawtypes"})
 		CompletableFuture<FarTile>[] asked = new CompletableFuture[FarMesher.INPUT_TILES * FarMesher.INPUT_TILES];
 		for (int z = 0; z < FarMesher.INPUT_TILES; z++)
@@ -572,6 +618,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			}
 		CompletableFuture.allOf(asked).whenCompleteAsync((nothing, error) -> {
 			FarMesher.Mesh mesh = null;
+			FarRayMesh.Mesh rayMesh = null;
+			int[] hottest = null;
 			long began = System.nanoTime();
 			try {
 				if (!patch.cancelled) {
@@ -579,11 +627,14 @@ public final class FarTerrainRenderer implements AutoCloseable {
 					for (int i = 0; i < asked.length; i++)
 						tiles[i] = asked[i].getNow(null);
 					mesh = FarMesher.mesh(tiles);
+					hottest = FarQuads.hottest(mesh);
+					if (forRays)
+						rayMesh = FarRayMesh.of(mesh);
 				}
 			} catch (RuntimeException e) {
 				LOGGER.warn("Far terrain: a patch could not be meshed (level {}, {} {})", patch.level, patch.x, patch.z, e);
 			}
-			finished.add(new Result(patch, version, mesh, System.nanoTime() - began));
+			finished.add(new Result(patch, version, rayOnly ? null : mesh, hottest, rayMesh, link, rayOnly, System.nanoTime() - began));
 		}, workers);
 	}
 
@@ -618,6 +669,177 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			coverBytes.putInt(bit >> 5 << 2, coverBytes.getInt(bit >> 5 << 2) | 1 << (bit & 31));
 		}
 		device.writeBuffer(coverBuffer, 0, coverBytes.slice(0, coverBytes.capacity()));
+		coverVersion++;
+	}
+
+	// ---- far terrain in the rays' world (docs/phases/14-far-terrain-in-the-ray-scene.md)
+
+	/**
+	 * Sets, or with null takes away, the ray tracer far terrain is given to, so that it casts traced shadows and is mirrored
+	 * by traced reflections. The patches in the rays' world are those drawn, less those a finer patch has wholly taken
+	 * over and those the game's own terrain is drawn over entirely; each is given as far.render.FarRayMesh makes it, from a
+	 * worker, and let go of when it leaves (after the same while a patch no longer wanted is kept). Everything given to the
+	 * old tracer is let go of there first: a tracer about to be closed is still open when this is called.
+	 */
+	public void setTracer(com.comedymonkey.aetheris.terrain.SunTracer tracer) {
+		if (tracer == rays)
+			return;
+		for (Patch patch : patches.values()) {
+			releaseRays(patch);
+			patch.rayAsked = false;
+			patch.rayHow = -1;
+		}
+		if (rays != null)
+			rays.farCover(null, 0, 0, 0);
+		rays = tracer;
+		rayLink++;
+		rayTop = Float.NEGATIVE_INFINITY;
+	}
+
+	/** Whether far terrain is given to a tracer (setTracer). */
+	public boolean inRays() {
+		return rays != null;
+	}
+
+	private void releaseRays(Patch patch) {
+		if (patch.inRays && rays != null)
+			rays.farReleased(patch.key);
+		patch.inRays = false;
+		patch.rayHow = -1;
+		patch.rayUnwantedNanos = 0;
+	}
+
+	/** Gives the tracer a patch's quads as a worker made them, if they were made for this tracer and the patch is wanted there. */
+	private void giveRays(Result result) {
+		Patch patch = result.patch;
+		if (rays == null || result.link != rayLink || patch.cancelled)
+			return;
+		if (result.rays() == null) {
+			// (nothing of it is what the tracer holds: tops and water only)
+			releaseRays(patch);
+			patch.rayEmpty = true;
+			return;
+		}
+		patch.rayWanted = wantedInRays(patch);
+		if (!patch.rayWanted && !patch.inRays)
+			return;
+		rays.farStored(patch.key, result.rays().vertices(), result.rays().quads(), patch.level, (long) patch.x * patch.blocks(), (long) patch.z * patch.blocks());
+		if (!patch.inRays)
+			patch.rayHow = -1;
+		patch.inRays = true;
+		// (how it is shown is said, and the highest block reckoned, when the patches are next looked over)
+		rayMeshVersion = -1;
+	}
+
+	/**
+	 * Looks the patches over for the rays' world when anything they depend on has changed (what is meshed, which chunks
+	 * the game draws, which patches are wanted, the tracer), and every frame while one is waiting out its while before it
+	 * is let go of: says how each is shown, asks for the quads of those wanted that the tracer has not got, lets go of those
+	 * no longer wanted; and every frame tells the tracer the cover and the numbers that go with it.
+	 */
+	private void updateRays() {
+		if (rays == null)
+			return;
+		if (meshVersion != rayMeshVersion || coverVersion != rayCoverVersion || selectVersion != raySelectVersion || rayLink != rayLinkSeen || raysHeldBack) {
+			rayMeshVersion = meshVersion;
+			rayCoverVersion = coverVersion;
+			raySelectVersion = selectVersion;
+			rayLinkSeen = rayLink;
+			raysHeldBack = false;
+			long now = System.nanoTime();
+			float top = Float.NEGATIVE_INFINITY;
+			rayCandidates.clear();
+			for (Patch patch : patches.values()) {
+				boolean wanted = wantedInRays(patch);
+				patch.rayWanted = wanted;
+				if (wanted) {
+					patch.rayUnwantedNanos = 0;
+					if (patch.inRays) {
+						int how = partlyCovered(patch) ? com.comedymonkey.aetheris.terrain.SunTracer.FAR_PARTLY_COVERED : com.comedymonkey.aetheris.terrain.SunTracer.FAR_WHOLE;
+						if (how != patch.rayHow) {
+							rays.farShown(patch.key, how);
+							patch.rayHow = how;
+						}
+						top = Math.max(top, patch.maxY);
+					} else if (!patch.rayAsked && !patch.rayEmpty && !patch.inFlight && !patch.dirty) {
+						rayCandidates.add(patch);
+					}
+				} else if (patch.inRays) {
+					if (patch.rayHow != com.comedymonkey.aetheris.terrain.SunTracer.FAR_HIDDEN) {
+						rays.farShown(patch.key, com.comedymonkey.aetheris.terrain.SunTracer.FAR_HIDDEN);
+						patch.rayHow = com.comedymonkey.aetheris.terrain.SunTracer.FAR_HIDDEN;
+					}
+					if (patch.rayUnwantedNanos == 0)
+						patch.rayUnwantedNanos = now;
+					if (now - patch.rayUnwantedNanos >= KEEP_NANOS)
+						releaseRays(patch);
+					else
+						raysHeldBack = true;
+				}
+			}
+			rayTop = top;
+			rayClear = clearBlocks();
+			rayCandidates.sort(Comparator.comparingDouble(patch -> patch.distance));
+		}
+		// the quads of those the tracer has not got, nearest first, as the workers have room
+		for (int i = 0; i < rayCandidates.size() && inFlight < workerCount * 3; i++) {
+			Patch patch = rayCandidates.get(i);
+			if (patch.cancelled || patch.inRays || patch.rayAsked || patch.inFlight || patch.dirty)
+				continue;
+			patch.rayAsked = true;
+			inFlight++;
+			ask(patch, patch.version, source, true);
+		}
+		rayCandidates.removeIf(patch -> patch.rayAsked || patch.inRays || patch.cancelled);
+		rays.farCover(coverBytes, coverBlocks(), rayClear, rayTop);
+	}
+
+	/**
+	 * Whether a patch is to be in the rays' world: it is drawn, and neither wholly taken over by finer patches (it would
+	 * only cast their shadows again, coarser) nor wholly under the game's own terrain.
+	 */
+	private boolean wantedInRays(Patch patch) {
+		return patch.drawable() && patch.quads > 0 && patch.distance <= rings.reach() && !(patch.level > 0 && replaced(patch)) && !hidden(patch);
+	}
+
+	/** How many patches have been meshed and sent to be drawn since far terrain started (a job for the rays' world alone is not one). */
+	long patchesMeshed() {
+		return meshed;
+	}
+
+	/** Whether the game's own terrain is drawn over some of a patch, near enough that rays must ask where (SunTracer.FAR_PARTLY_COVERED). */
+	private boolean partlyCovered(Patch patch) {
+		if (patch.distance >= coverBlocks())
+			return false;
+		int half = COVER_CHUNKS / 2 - 1;
+		long chunks = Math.max(1, patch.blocks() >> 4), fromX = patch.x * chunks, fromZ = patch.z * chunks;
+		long x0 = Math.max(fromX, coverChunkX - half), x1 = Math.min(fromX + chunks - 1, coverChunkX + half);
+		long z0 = Math.max(fromZ, coverChunkZ - half), z1 = Math.min(fromZ + chunks - 1, coverChunkZ + half);
+		for (long z = z0; z <= z1; z++)
+			for (long x = x0; x <= x1; x++)
+				if (covered((int) x, (int) z))
+					return true;
+		return false;
+	}
+
+	/**
+	 * How near the camera, over the ground, there can be no far terrain for a ray to meet: as near as the nearest chunk the
+	 * game does not draw, from anywhere in the chunk the camera is in (the cover is worked out again when it moves to
+	 * another), and no farther than the cover is asked about.
+	 */
+	private float clearBlocks() {
+		float covers = coverBlocks();
+		double nearest = covers;
+		int half = COVER_CHUNKS / 2 - 1, most = (int) Math.ceil(covers / 16) + 1;
+		for (int dz = -most; dz <= most; dz++)
+			for (int dx = -most; dx <= most; dx++) {
+				double gapX = Math.max(Math.abs(dx) - 1, 0) * 16.0, gapZ = Math.max(Math.abs(dz) - 1, 0) * 16.0, gap = Math.sqrt(gapX * gapX + gapZ * gapZ);
+				if (gap >= nearest)
+					continue;
+				if (Math.abs(dx) > half || Math.abs(dz) > half || !covered(coverChunkX + dx, coverChunkZ + dz))
+					nearest = gap;
+			}
+		return (float) nearest;
 	}
 
 	private boolean covered(int chunkX, int chunkZ) {
@@ -797,6 +1019,28 @@ public final class FarTerrainRenderer implements AutoCloseable {
 
 	public int drawCalls() {
 		return drawCalls;
+	}
+
+	/** Told of a box of the world, in blocks. */
+	@FunctionalInterface
+	public interface BoxVisitor {
+		void accept(double lowX, double lowY, double lowZ, double highX, double highY, double highZ);
+	}
+
+	/**
+	 * Visits, for every patch drawn into the G-buffer this frame ({@link #draw}), the box of its quads that may be drawn
+	 * as lava (the strongest light: far/terrain.frag), for the heat over lava that bends the picture (terrain.Bending).
+	 */
+	public void forEachHottest(BoxVisitor visitor) {
+		for (int i = 0; i < patchesDrawn; i++) {
+			Patch patch = viewList.chosen.get(i);
+			int[] box = patch.hottest;
+			if (box == null)
+				continue;
+			double x = (double) patch.x * patch.blocks(), z = (double) patch.z * patch.blocks();
+			visitor.accept(x + ((long) box[0] << patch.level), box[1], z + ((long) box[2] << patch.level), x + ((long) box[3] << patch.level), box[4],
+				z + ((long) box[5] << patch.level));
+		}
 	}
 
 	// ---- the far shadow map
@@ -1000,13 +1244,24 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		for (int level = 0; level < byLevel.length; level++)
 			if (byLevel[level] > 0)
 				levels.append(levels.length() > 0 ? ", " : "").append(byLevel[level]).append(" of level ").append(level);
+		String inRays = "";
+		if (rays != null) {
+			int given = 0, shown = 0, partly = 0;
+			for (Patch patch : patches.values()) {
+				given += patch.inRays ? 1 : 0;
+				shown += patch.inRays && patch.rayHow > com.comedymonkey.aetheris.terrain.SunTracer.FAR_HIDDEN ? 1 : 0;
+				partly += patch.inRays && patch.rayHow == com.comedymonkey.aetheris.terrain.SunTracer.FAR_PARTLY_COVERED ? 1 : 0;
+			}
+			inRays = String.format(Locale.ROOT, "; in the rays' world: %d patches given, %d shown (%d with the game's terrain in part of them), %d asked for, none to meet within %.0f blocks",
+				given, shown, partly, rayCandidates.size(), rayClear);
+		}
 		return String.format(Locale.ROOT,
 			"%d patches wanted (%d meshed, %d whole, %d waiting; with ground: %s); %d drawn in %d calls, %,d triangles; held %,d quads, %.1f MB of %.1f MB in %d buffers; "
 				+ "%d threads, %.2f ms a patch to mesh, %d meshed; sent %.1f KB last frame (most %.1f KB), %.3f ms a frame sending (most %.3f); "
-				+ "far shadow map %s, drawn %d times; detail to %d blocks, reach %d",
+				+ "far shadow map %s, drawn %d times; detail to %d blocks, reach %d%s",
 			patchesHeld, ready, whole, dirty, levels, patchesDrawn, drawCalls, trianglesDrawn, quadsHeld, arena.usedBytes() / 1048576.0, arena.capacityBytes() / 1048576.0,
 			arena.blockCount(), workerCount, meshMillis, meshed, uploadedLastFrame / 1024.0, mostBytes / 1024.0, uploadMillis, mostMillis,
-			shadowValid ? "in use" : "not ready", shadowBuilds, rings.detail(), rings.reach());
+			shadowValid ? "in use" : "not ready", shadowBuilds, rings.detail(), rings.reach(), inRays);
 	}
 
 	@Override

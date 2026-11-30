@@ -25,6 +25,14 @@ public record PbrAtlases(AtlasImage normal, AtlasImage specular, long version, i
 		return red | green << 8 | blue << 16 | alpha << 24;
 	}
 
+	/**
+	 * Whether any texture's specular map gives off light anywhere (an alpha under 255). Without one, nothing the G-buffer
+	 * is given from the specular atlas glows at all.
+	 */
+	public boolean anyGlow() {
+		return specular.leastAlphaPlaced() < 255;
+	}
+
 	/** Images for when the game has no atlas yet: one pixel each of "nothing special". */
 	public static PbrAtlases none() {
 		return new PbrAtlases(new AtlasImage(1, 1, 1, DEFAULT_NORMAL), new AtlasImage(1, 1, 1, DEFAULT_SPECULAR), 0, 0, 0, 0);

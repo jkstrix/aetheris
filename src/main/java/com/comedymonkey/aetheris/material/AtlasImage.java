@@ -59,10 +59,22 @@ public final class AtlasImage {
 			int sourceY = Math.min(sourceHeight - 1, row * sourceHeight / textureHeight);
 			for (int column = 0; column < textureWidth; column++) {
 				int sourceX = Math.min(sourceWidth - 1, column * sourceWidth / textureWidth);
-				full.putInt(((y + row) * width + x + column) * 4, source.pixel(sourceX, sourceY));
+				int pixel = source.pixel(sourceX, sourceY);
+				full.putInt(((y + row) * width + x + column) * 4, pixel);
+				leastAlpha = Math.min(leastAlpha, pixel >>> 24);
 			}
 		}
 		placed.add(new Placed(x, y, textureWidth, textureHeight));
+	}
+
+	private int leastAlpha = 255;
+
+	/**
+	 * The least alpha of any pixel placed: 255 when none has been placed or none has less. Pixels not placed keep the
+	 * "nothing special" value, whose alpha is 255 in both kinds of map; the smaller levels are averages of the full one.
+	 */
+	public int leastAlphaPlaced() {
+		return leastAlpha;
 	}
 
 	/**
