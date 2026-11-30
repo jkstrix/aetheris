@@ -108,7 +108,17 @@ final class EntityCapture {
 		}
 	};
 
-	private static final MultiBufferSource SOURCE = type -> type.mode() == VertexFormat.Mode.QUADS ? WRITER : NOTHING;
+	/**
+	 * Quads are kept, except text: the name the game writes over an entity (another player, a named creature looked at,
+	 * an armour stand whose name is shown) is drawn as quads too, its letters and the dark plate behind them, and kept
+	 * it cast a floating rectangle of shadow over the entity's head. The game's text kinds are named "text..." (the plate
+	 * behind a name among them), and NeoForge's, which take the place of the game's letters, "neoforge_text...".
+	 */
+	private static final MultiBufferSource SOURCE = type -> type.mode() == VertexFormat.Mode.QUADS && !isText(type) ? WRITER : NOTHING;
+
+	private static boolean isText(net.minecraft.client.renderer.RenderType type) {
+		return type.name.startsWith("text") || type.name.startsWith("neoforge_text");
+	}
 
 	private EntityCapture() {}
 
@@ -126,24 +136,9 @@ final class EntityCapture {
 			return;
 		double limit = (double) reach * reach;
 		long now = 17;
-		for (Entity entity : mc.level.entitiesForRendering()) {
-			double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()),
-				z = Mth.lerp(partialTick, entity.zOld, entity.getZ());
-			double dx = x - cameraX, dy = y - cameraY, dz = z - cameraZ;
-			if (dx * dx + dy * dy + dz * dz > limit || entity.isInvisible())
-				continue;
-			now = now * 31 + entity.getId();
-			now = now * 31 + Double.doubleToLongBits(x) * 3 + Double.doubleToLongBits(y) * 5 + Double.doubleToLongBits(z) * 7;
-			now = now * 31 + Float.floatToIntBits(Mth.lerp(partialTick, entity.yRotO, entity.getYRot()));
-			// (anything may be moving some part of itself that cannot be seen from here: it is taken to change every tick,
-			// and every frame while its limbs are in motion)
-			now = now * 31 + entity.tickCount;
-			if (entity instanceof net.minecraft.world.entity.LivingEntity living) {
-				now = now * 31 + Float.floatToIntBits(Mth.lerp(partialTick, living.yHeadRotO, living.yHeadRot)) + Float.floatToIntBits(living.getXRot()) * 13L;
-				if (living.walkAnimation.isMoving() || living.swinging || living.isUsingItem())
-					now = now * 31 + Float.floatToIntBits(partialTick);
-			}
-		}
+		for (Entity entity : mc.level.entitiesForRendering())
+			if (given(entity, partialTick, cameraX, cameraY, cameraZ, limit))
+				now = mark(now, entity, partialTick);
 		if (now == taken)
 			return;
 		taken = now;
@@ -154,10 +149,10 @@ final class EntityCapture {
 			// the round patch the game draws under an entity is not part of its shape
 			dispatcher.setRenderShadow(false);
 			for (Entity entity : mc.level.entitiesForRendering()) {
+				if (!given(entity, partialTick, cameraX, cameraY, cameraZ, limit))
+					continue;
 				double x = Mth.lerp(partialTick, entity.xOld, entity.getX()) - cameraX, y = Mth.lerp(partialTick, entity.yOld, entity.getY()) - cameraY,
 					z = Mth.lerp(partialTick, entity.zOld, entity.getZ()) - cameraZ;
-				if (x * x + y * y + z * z > limit || entity.isInvisible())
-					continue;
 				dispatcher.render(entity, x, y, z, Mth.lerp(partialTick, entity.yRotO, entity.getYRot()), partialTick, pose, SOURCE,
 					dispatcher.getPackedLightCoords(entity, partialTick));
 			}
@@ -171,5 +166,36 @@ final class EntityCapture {
 		}
 		// (whole quads only: a shape cut off at the limit loses its last corners)
 		renderer.sunTracer().setEntities(quads, vertices / 4, cameraX, cameraY, cameraZ);
+	}
+
+	/**
+	 * Whether an entity's shape is given to the tracer: it is not invisible, and where it is drawn this frame is within
+	 * {@code limit} (the reach, squared) of the camera, every way alike.
+	 */
+	static boolean given(Entity entity, float partialTick, double cameraX, double cameraY, double cameraZ, double limit) {
+		double dx = Mth.lerp(partialTick, entity.xOld, entity.getX()) - cameraX, dy = Mth.lerp(partialTick, entity.yOld, entity.getY()) - cameraY,
+			dz = Mth.lerp(partialTick, entity.zOld, entity.getZ()) - cameraZ;
+		return !(dx * dx + dy * dy + dz * dz > limit) && !entity.isInvisible();
+	}
+
+	/**
+	 * {@code mark} with what of an entity says its shape may have changed worked into it: the entities' shapes are taken
+	 * again only when the mark of all of them is not what it was.
+	 */
+	static long mark(long mark, Entity entity, float partialTick) {
+		double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()),
+			z = Mth.lerp(partialTick, entity.zOld, entity.getZ());
+		long now = mark * 31 + entity.getId();
+		now = now * 31 + Double.doubleToLongBits(x) * 3 + Double.doubleToLongBits(y) * 5 + Double.doubleToLongBits(z) * 7;
+		now = now * 31 + Float.floatToIntBits(Mth.lerp(partialTick, entity.yRotO, entity.getYRot()));
+		// (anything may be moving some part of itself that cannot be seen from here: it is taken to change every tick,
+		// and every frame while its limbs are in motion)
+		now = now * 31 + entity.tickCount;
+		if (entity instanceof net.minecraft.world.entity.LivingEntity living) {
+			now = now * 31 + Float.floatToIntBits(Mth.lerp(partialTick, living.yHeadRotO, living.yHeadRot)) + Float.floatToIntBits(living.getXRot()) * 13L;
+			if (living.walkAnimation.isMoving() || living.swinging || living.isUsingItem())
+				now = now * 31 + Float.floatToIntBits(partialTick);
+		}
+		return now;
 	}
 }
