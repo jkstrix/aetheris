@@ -457,7 +457,7 @@ counts both reaching and shut; "the fitting's picture" is a picture that stopped
 
 ## Tests (this round)
 
-`./gradlew test`: 886, 0 failures (14 skipped), before main was merged.
+`./gradlew test`: 886, 0 failures (14 skipped), before main was merged; **897, 0 failures (14 skipped), with `main` merged in at 7ac16d2**.
 
 - **Added:** `LampVolumeModelTest` (4 tests: the walk, the picture, a block placed, the shader as the Java side has it),
   and the volumes' counts in `LampCullingCountTest`.
