@@ -98,7 +98,7 @@ A lava pool in front of a stone-brick wall, with a cow beside it.
 
 | Do this | You should see |
 |---|---|
-| `/time set 18000` and look at the wall and the cow | The wall glows warm orange from the lava below, brightest low down. The cow is lit orange on the side facing the lava. The lava itself flickers and shimmers. |
+| `/time set 18000` and look at the wall and the cow | The wall glows warm orange from the lava below, brightest low down. The cow is lit orange on the side facing the lava and casts a soft shadow away from it. The lava itself flickers and shimmers. (By day the sun swamps the lava's light and this shadow cannot be seen: look at night.) |
 | `/time set 3000`, look at the cow's shadow on the floor, then at the creatures at station 2 | Each casts a shadow of its own shape (legs, head), not a round blob, falling away from the sun. |
 | Switch **Ray Tracing** off | Creatures now have the game's round shadow under them, and still exactly one shadow each. Switch it back on. |
 | Switch **Entity Shadows** off, then on | Off: no creature casts the shaped shadow (the round one returns). On: as above. |

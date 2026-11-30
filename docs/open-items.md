@@ -6,12 +6,11 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 
 ## What is left, sorted
 
-Brought up to date at the end of 2026-11-30: 50 items are open and 57 are ticked. The sorting is a judgement, made
+Brought up to date at the end of 2026-11-30: 49 items are open and 58 are ticked. The sorting is a judgement, made
 by the assistant and not yet gone over by the owner; the items themselves are in their sections below.
 
-**Needed before the engine is called finished (1):** every feature asked for is built, and the three faults found
-on 2026-11-30 are dealt with (B8 and B9 cured; B10 cured where the engine draws the sub-level, the default).
-- S1 (the steps the owner has not yet said they have seen; `docs/testing-s1.md` says how to look at each).
+**Needed before the engine is called finished: nothing.** Every feature asked for is built, the faults found are
+dealt with, and the owner has seen the early steps (S1, 2026-11-30). What follows is the optimisation pass.
 
 **The optimisation pass, which the owner has put at the end (8):** RT1 (shadow maps drawn though rays are traced),
 RT17 (portal bending's cost on every pixel), RT19 (ray tracing structures not compacted, 237 MB), RT21 (the late
@@ -33,7 +32,7 @@ with O7.
 - Far terrain refinements: FR2, FR3, FG1, FG2, FG3, FT1, FT2, FT3, FT5, FT6.
 - Research that closes when its subject is built or tried: R-1.2, R-9.1 and R-9.2, R-10.3.
 
-(1 + 8 + 4 + 15 + 22 = 50.)
+(0 + 8 + 4 + 15 + 22 = 49.)
 
 ## Blockers and faults
 
@@ -92,7 +91,7 @@ with O7.
 
 ## Not yet seen by the owner
 
-- [ ] **S1.** Materials step 1 (02) and lighting steps 4 to 8 (03). And of 2026-11-30, all run by the assistant in the test game and not yet by the owner: the moon at the sun's size and the eclipses with it (O8); Motion Blur and Shutter (O1); Auto Exposure (O3); traced shadows of chests, signs and the like, and on water and glass (RT5, RT2); Create's parts and Sable's sub-levels drawn and shadowed by the engine (E5, RT6); names over entities casting no shadow (RT15); a Flight Goggles lamp in view with no OpenGL error (B4). Frame generation the owner has running.
+- [x] **S1.** Materials step 1 (02) and lighting steps 4 to 8 (03). Seen by the owner on 2026-11-30 at the test site (`docs/testing-s1.md`, six stations built by `/function aetheris_s1:start`): "everything else was perfect", the one doubt being that lava cast no creature shadows, which was the hour (looked at by day, when the sun swamps the lava's light; at night the owner saw them: "that did it"). Of 2026-11-30 and still not seen by the owner, each noted in its own item: the moon and the eclipses (O8), Motion Blur (O1), Auto Exposure (O3), traced shadows of chests and on water and glass (RT5, RT2), Create's parts and Sable's sub-levels drawn by the engine (E5, RT6), the hand in generated frames with Veil (B8).
 - [x] **S2.** Section culling above ground and while moving fast (01c step 3). Verified by the owner on 2026-11-30: works, no glitches.
 - [x] **S3.** Lava's flicker and heat shimmer in motion. Seen by the owner on 2026-11-30: "I love it", with one fault, faint strips on the lava's texture. Those were the heat shimmer moving the lava's own rows; the lava itself is now left out of the shimmer (`terrain/resolve.frag`). Seen again by the owner the same day: "spot on". (Lava itself, flowing and in the Nether: seen by the owner, "looks great". That is the lava only: see O4.)
 - [x] **S5.** Phase 09 (the Vulkan device, and structures from the arena), merged to main on 2026-11-30 and run on the RTX 5090 in the test world. Seen working, in stills: tracing starts and is switched off and on without error, device loss or a leak warning at close; the pipeline cache file is written; morning shadows of a stone slab, of leaves and of the player; red and blue shadows through stained glass; a lamp's shadows through iron bars at night; a lamp's light red through red glass; leaves removed and their shadow gone. Verified by the owner on 2026-11-30: fast flight, 32 chunks, reflections, the memory saved and 4K frame time. The moving-structure calls have no caller yet (they wait for the Create and Sable work).
