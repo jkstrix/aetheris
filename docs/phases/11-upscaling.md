@@ -28,9 +28,9 @@ flat projection, set in `GameRenderer.render`).
 
 ### What was built
 
-- `upscale.Jitter`: the Halton (2, 3) sequence, shifts from -0.5 to 0.5 of a pixel, 8 phases at the native size and
-  8 × (output ÷ render)² when upscaling, rounded up (the number DLSS's programming guide asks for, as the plan cites
-  it; the guide itself was not read for this work).
+- `upscale.Jitter`: the Halton (2, 3) sequence, shifts from -0.5 to 0.5 of a pixel, 8 × (output ÷ render)² phases
+  rounded up and never fewer than 16 (first built with 8 at the native size from the plan's unread citation; corrected
+  after reading the guide, see "What NVIDIA's guide says" below).
 - `GameRendererMixin.aetheris$jitter`: an `@Inject` at the call of `resetProjectionMatrix` inside `renderLevel`, which
   takes the local projection (MixinExtras `@Local`) and shifts it in place, so the very object the game goes on to use
   carries the shift. The shift is a translation in clip space put in front of the whole projection
@@ -245,6 +245,46 @@ HDR main target, which changes what Flywheel, Veil and Aeronautics read: the sam
 researched with it. Bloom alone could move (it is composited over the frame in one pass). Whether DLSS's path for
 screen-colour input is good enough is for N2 to find out.
 
+## What NVIDIA's guide says (read 2026-11-30)
+
+Read in `E:\SDKs\NVIDIA-DLSS\doc\DLSS_Programming_Guide_Release.pdf`, the release dated 31 March 2026 (text taken out
+with a PDF library in a scratch folder; nothing of NVIDIA's is in the repository). The owner's decision for this work
+is that the upscaler is given the colour as it is today: after tone mapping, in the game's RGBA8 main colour, with no
+HDR main target.
+
+- **Colour that is not HDR: section 3.1.2, "Color Ranges for LDR and HDR".** DLSS takes LDR (SDR) colour when
+  `NVSDK_NGX_DLSS_Feature_Flags_IsHDR` is 0 (section 5.3 for the flag), on three conditions: values from 0 to 1; a
+  perceptually even encoding such as sRGB, since DLSS then works at 8 bits ("this is often the case after tone mapping");
+  and never linear values, which band and shift colour. The engine's frame meets all three: an RGBA8 texture (0 to 1),
+  written after `toScreen`, which raises the fitted light to the power 1/2.2, and the game and other mods write their
+  usual screen colour into it. LDR mode is also the faster one, the guide says. Its section 3.1 still asks for DLSS
+  before tone mapping "for best image quality"; LDR mode is its sanctioned exception, not its preference. No exposure
+  value is needed in LDR mode (section 3.9 is for HDR).
+- **Jitter phases: section 3.7.1.1, "Pattern Phases"** (the plan's "8.3" is now the debugging section). Total phases =
+  8 × (target ÷ render)², with a table of the least for each mode: ultra performance (3.0) 72, performance (2.0) 32,
+  balanced (1.724) 24, quality (1.5) 18, DLAA (1.0) 8. Section 2.2, the summary of what an engine must do, asks for "at
+  least 16 jitter phases (32 or more is preferred)". `upscale.Jitter` had 8 × factor² with at least 8; it now has at
+  least 16, which meets both (16 at native, 18, 24, 32, 72 above it). Section 3.7.1 recommends Halton, which the DLSS
+  network was trained on; that is what `Jitter` uses.
+- **For N2, read but not used yet.** Jitter is given in pixels at the render size, between -0.5 and 0.5, in the same
+  co-ordinates as the motion vectors (section 3.7.3). Motion vectors are RG16F or RG32F, in pixels at the render size,
+  with [0, 0] the upper left, pointing to where the pixel was in the previous frame (sections 3.6.1, 3.6.3); the
+  engine's are a share of the screen with y up, so N2 passes them with `InMVScaleX` = render width and `InMVScaleY` =
+  minus render height (section 3.6.3 allows any scale but zero), and the jitter's y with its sign turned. The engine's
+  motion vectors carry no jitter, so `MVJittered` stays 0 (section 3.6.2). These signs are to be checked on the card with
+  the SDK's debug overlay (section 8).
+
+**What leaving bloom and the look's grading before the upscaler costs.** Both stay where they are (in the frame before
+it is upscaled). Bloom is drawn at a quarter of the render size and is smooth, so upscaling it loses nothing; the
+upscaler's history settles the small shimmer jitter gives the bright-pass, and its neighbourhood clamp treats a glow as
+part of the picture. Grading is a gentle curve per pixel, so averaging samples after it rather than before differs only
+at hard edges, by little. The real cost is that the upscaler (Aetheris's, or DLSS in LDR mode) works on 8-bit,
+already-fitted colour: highlights above white were folded into the top of the range by `toScreen` and cannot be
+told apart again, so a bright sub-pixel highlight is averaged in screen colour and comes out a little dimmer and softer
+than an HDR resolve would leave it, and dark gradients keep the 8-bit steps the input had (history kept at 16 bits
+does not add precision the input never had). With DLSS this is NVIDIA's own LDR caveat; NVIDIA says HDR mode gives the
+better picture.
+
 ## Design decisions
 
 - **The jitter goes in front of the projection, in the one place the game makes it**, so the game and every mod share
@@ -299,7 +339,7 @@ line `upscaling: render WxH, output WxH; jitter ...; motion vectors ...` to the 
 1. **Everything off** (as installed): the frame is as on `main`; the log line says `jitter off; motion vectors not made`.
 2. **Jitter on**, standing still: the world shimmers by under a pixel (edges crawl, fine detail flickers); the hand,
    the crosshair and the interface are steady; no culling pops at the screen's edges; shadows do not crawl more than
-   without it; the log says `jitter phase p of 8`. Then, still with jitter on, look at what other mods draw against the
+   without it; the log says `jitter phase p of 16`. Then, still with jitter on, look at what other mods draw against the
    terrain: Create's contraptions and belts, a Sable ship, an Aeronautics balloon (its overlay), Flight Goggles Compat's
    lamps and their light, block outlines, entity shadows. None should sit or flicker half a pixel apart from the terrain
    behind it. F10 to vanilla and back works with jitter on.

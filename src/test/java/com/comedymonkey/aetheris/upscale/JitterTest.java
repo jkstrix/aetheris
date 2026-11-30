@@ -27,15 +27,19 @@ class JitterTest {
 		assertEquals(7 / 9f, Jitter.halton(5, 3), 1e-7);
 	}
 
-	/** Eight phases at the native size, and eight times the square of the factor when upscaling, as DLSS's guide asks. */
+	/**
+	 * Eight times the square of the factor, as the table in section 3.7.1.1 of DLSS's guide has it for each mode, and
+	 * never fewer than the sixteen its section 2.2 asks for.
+	 */
 	@Test
 	void thePhasesGrowWithTheSquareOfTheUpscalingFactor() {
-		assertEquals(8, Jitter.phases(3840, 3840), "native");
-		assertEquals(8, Jitter.phases(3840, 7680), "drawn larger than shown is never fewer than eight");
-		assertEquals(8, Jitter.phases(3840, 0));
-		assertEquals(32, Jitter.phases(3840, 1920), "half size each way: four times as many");
-		assertEquals(18, Jitter.phases(3840, 2560), "two thirds (quality): 8 times 2.25");
-		assertEquals(24, Jitter.phases(3840, 2227), "0.58 (balanced): 8 times 2.97, rounded up");
+		assertEquals(16, Jitter.phases(3840, 3840), "native (DLAA): the guide's table says 8, its summary at least 16");
+		assertEquals(16, Jitter.phases(3840, 7680), "drawn larger than shown is never fewer than sixteen");
+		assertEquals(16, Jitter.phases(3840, 0));
+		assertEquals(18, Jitter.phases(3840, 2560), "quality, factor 1.5");
+		assertEquals(24, Jitter.phases(3840, 2227), "balanced, factor 1.724");
+		assertEquals(32, Jitter.phases(3840, 1920), "performance, factor 2");
+		assertEquals(72, Jitter.phases(3840, 1280), "ultra performance, factor 3");
 	}
 
 	@Test
@@ -45,7 +49,7 @@ class JitterTest {
 		Set<Long> seen = new HashSet<>();
 		double sumX = 0, sumY = 0;
 		float firstX = 0, firstY = 0;
-		for (int frame = 0; frame < 8; frame++) {
+		for (int frame = 0; frame < 16; frame++) {
 			jitter.advance(1920, 1920);
 			assertEquals(frame, jitter.phase());
 			assertTrue(jitter.pixelX() >= -0.5f && jitter.pixelX() < 0.5f, "across: " + jitter.pixelX());
@@ -59,10 +63,10 @@ class JitterTest {
 			}
 		}
 		// over a whole sequence the shifts nearly balance: the picture is not dragged to one side
-		assertEquals(0, sumX / 8, 0.07);
-		assertEquals(0, sumY / 8, 0.07);
+		assertEquals(0, sumX / 16, 0.05);
+		assertEquals(0, sumY / 16, 0.05);
 		jitter.advance(1920, 1920);
-		assertEquals(0, jitter.phase(), "after eight, the first again");
+		assertEquals(0, jitter.phase(), "after sixteen, the first again");
 		assertEquals(firstX, jitter.pixelX());
 		assertEquals(firstY, jitter.pixelY());
 		assertEquals(0, firstX, "the first phase is Halton place 1 less a half: the middle across");
@@ -75,6 +79,7 @@ class JitterTest {
 		for (int frame = 0; frame < 5; frame++)
 			jitter.advance(3840, 3840);
 		assertEquals(4, jitter.phase());
+		assertEquals(16, jitter.phases());
 		jitter.advance(3840, 1920);
 		assertEquals(0, jitter.phase());
 		assertEquals(32, jitter.phases());

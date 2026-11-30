@@ -7,18 +7,21 @@ package com.comedymonkey.aetheris.upscale;
  * them.
  * <p>
  * The shifts follow the Halton sequence in bases 2 and 3, the usual choice because its points fill the pixel evenly
- * however many of them are taken. The sequence starts again after {@link #phases} frames. NVIDIA's DLSS programming
- * guide asks for a number of phases that grows with the square of the upscaling factor, 8 of them at the native size
- * (section 8.3 as the plan cites it; not read in the guide itself for this work, so the factor is to be checked when
- * DLSS is plugged in).
+ * however many of them are taken, and the one NVIDIA trained DLSS on. The sequence starts again after {@link #phases}
+ * frames. NVIDIA's DLSS programming guide (release of 31 March 2026, section 3.7.1.1 "Pattern Phases") gives the
+ * number of phases as a base of 8 times the square of the upscaling factor, with a table of the least for each mode
+ * (72, 32, 24, 18 and 8 for factors 3, 2, 1.724, 1.5 and 1); its summary of what an engine must do (section 2.2) asks
+ * for at least 16 phases, 32 or more preferred. Both are kept: 8 times the square of the factor, never fewer than 16.
  * <p>
  * One instance for the render thread; it holds which phase the current frame is in.
  */
 public final class Jitter {
-	/** The number of phases at the native size, multiplied by the square of the upscaling factor. */
+	/** The base the number of phases is worked out from: multiplied by the square of the upscaling factor. */
 	static final int BASE_PHASES = 8;
+	/** The fewest phases the sequence ever has (the guide's section 2.2). */
+	static final int LEAST_PHASES = 16;
 
-	private int phase = -1, phases = BASE_PHASES;
+	private int phase = -1, phases = LEAST_PHASES;
 	private float pixelX, pixelY;
 
 	/**
@@ -36,13 +39,13 @@ public final class Jitter {
 
 	/**
 	 * How many phases the sequence has for a picture drawn at {@code renderWidth} pixels across and shown at
-	 * {@code outputWidth}: 8 times the square of the factor between the two, rounded up, and never fewer than 8.
+	 * {@code outputWidth}: 8 times the square of the factor between the two, rounded up, and never fewer than 16.
 	 */
 	public static int phases(int outputWidth, int renderWidth) {
 		if (renderWidth <= 0 || outputWidth <= renderWidth)
-			return BASE_PHASES;
+			return LEAST_PHASES;
 		double factor = (double) outputWidth / renderWidth;
-		return Math.max(BASE_PHASES, (int) Math.ceil(BASE_PHASES * factor * factor - 1.0e-9));
+		return Math.max(LEAST_PHASES, (int) Math.ceil(BASE_PHASES * factor * factor - 1.0e-9));
 	}
 
 	/**
