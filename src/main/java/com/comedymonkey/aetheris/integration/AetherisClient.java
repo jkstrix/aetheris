@@ -54,6 +54,11 @@ public final class AetherisClient {
 		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F9, "key.categories.aetheris");
 
 	private static EngineController controller;
+	/**
+	 * Whether Veil is installed. Its lights are then given to the engine each frame, and kept from being drawn twice
+	 * (compat.veil.VeilLights, a class that names Veil's and so is reached only behind this).
+	 */
+	private static final boolean VEIL = net.neoforged.fml.ModList.get() != null && net.neoforged.fml.ModList.get().isLoaded("veil");
 	/** How far the eye has closed against glare, eased from frame to frame (TerrainRenderer.setGlareAdapt). */
 	private static float glareAdapt = 1;
 	/** Where each frame's time goes, measured whoever is rendering. */
@@ -100,6 +105,7 @@ public final class AetherisClient {
 		});
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Post event) -> {
 			SEGMENTS.mark(FrameSegments.FRAME_END, System.nanoTime());
+			withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.close());
 			controller.frameEnd();
 			DevScreenshots.afterFrame(controller);
 			DevRemote.afterFrame(controller);
@@ -130,6 +136,9 @@ public final class AetherisClient {
 		SEGMENTS.mark(FrameSegments.WORLD_START, System.nanoTime());
 		if (controller != null && controller.isActive())
 			controller.levelStart();
+		// with the engine off, Veil draws all its lights as it always does
+		else
+			withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.stop());
 	}
 
 	/** From the mixin: the game has drawn the world. */
@@ -186,12 +195,41 @@ public final class AetherisClient {
 						renderer.sunTracer().setEntities(null, 0, 0, 0, 0);
 					EntityCapture.forget();
 				}
+				// Lights other mods make through Veil, as they are this frame (their flicker and warm-up with them). The
+				// engine chooses among them with its own lights in the solid pass that follows.
+				withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.push(renderer, AetherisConfig.VEIL_LIGHTS.get(),
+					AetherisConfig.VEIL_LIGHT_STRENGTH.get() / 100.0));
 			}
 		} catch (RuntimeException | Error e) {
 			controller.fail("preparing the terrain pass", e);
 			return;
 		}
 		controller.drawTerrain(pass, view);
+		// The blended pass is the engine's last before Veil draws its lights over the world (at the end of the game's
+		// drawing of it): from here until the hand, Veil leaves out the lights the engine has lit.
+		if (pass == TerrainRenderer.Pass.TRANSLUCENT && controller.isActive())
+			withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.terrainDrawn(renderer));
+	}
+
+	/** Set when a call into compat.veil.VeilLights could not be linked: Veil is then left entirely to itself. */
+	private static boolean veilBroken;
+
+	/**
+	 * Makes a call into compat.veil.VeilLights, only if Veil is installed. That class names Veil's, and is first loaded by
+	 * the first such call; should the Veil installed lack one of them, that call fails to link, which is reported once and
+	 * leaves Veil to itself, never switching the engine off.
+	 * (Each call is written as a lambda, not a method reference: a reference to one of VeilLights's methods is resolved,
+	 * loading the class, where it is written, before this could ask whether Veil is there.)
+	 */
+	private static void withVeil(Runnable call) {
+		if (!VEIL || veilBroken)
+			return;
+		try {
+			call.run();
+		} catch (LinkageError e) {
+			veilBroken = true;
+			LOGGER.warn("Veil is installed but its lights could not be reached ({}); Veil goes on drawing them itself", e.toString());
+		}
 	}
 
 	/** How far the game's own light from the sky is from its night level (0) to its day level (1); 0 where there is no sky. */
@@ -536,6 +574,8 @@ public final class AetherisClient {
 
 	/** From the mixin: the game is about to draw the player's hand. */
 	public static void handToBeDrawn() {
+		// Veil draws its lights again after the hand, on the hand alone; the engine does not light the hand with them
+		withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.close());
 		Engine engine = controller == null ? null : controller.engine();
 		if (engine == null || Minecraft.getInstance().level == null || !controller.drawsTerrain())
 			return;

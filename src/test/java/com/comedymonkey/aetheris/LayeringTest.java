@@ -22,7 +22,8 @@ import org.junit.jupiter.api.Test;
  */
 class LayeringTest {
 	private static final String ROOT_PACKAGE = "com/comedymonkey/aetheris/";
-	private static final List<String> GAME_PACKAGES = List.of("net.minecraft.", "net.neoforged.", "com.mojang.");
+	// (and Veil, foundry.veil: another mod, reached only from compat.veil and the mixin that goes with it)
+	private static final List<String> GAME_PACKAGES = List.of("net.minecraft.", "net.neoforged.", "com.mojang.", "foundry.");
 	private static final List<String> INTEGRATION = List.of("integration/", "mixin/", "compat/");
 
 	@Test

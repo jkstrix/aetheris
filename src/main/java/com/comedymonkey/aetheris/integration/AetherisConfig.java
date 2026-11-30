@@ -32,6 +32,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue HELD_LIGHTS;
 	public static final ModConfigSpec.BooleanValue WATER_RIPPLES;
 	public static final ModConfigSpec.BooleanValue RELIGHT_ENTITIES;
+	public static final ModConfigSpec.BooleanValue VEIL_LIGHTS;
+	public static final ModConfigSpec.IntValue VEIL_LIGHT_STRENGTH;
 	public static final ModConfigSpec.IntValue SHADOW_DISTANCE;
 	public static final ModConfigSpec.IntValue LIGHT_SHADOWS;
 	public static final ModConfigSpec.IntValue SHADOW_RESOLUTION;
@@ -86,6 +88,14 @@ public final class AetherisConfig {
 			.comment("A torch or other light in the hand lights what is round you. Seen only: it does not change the game's light levels. Needs lightSources.")
 			.translation("aetheris.options.heldLights")
 			.define("heldLights", true);
+		VEIL_LIGHTS = builder
+			.comment("Lights other mods make through Veil (Flight Goggles Compat's coloured lamps among them) light the terrain, entities and everything else in Aetheris's lighting, with their colour, flicker and warm-up, and terrain stops their light; Veil then does not draw those lights over the picture itself. Off leaves them to Veil as before, which lights entities and not Aetheris's terrain. Does nothing without Veil. Needs lightSources.")
+			.translation("aetheris.options.veilLights")
+			.define("veilLights", true);
+		VEIL_LIGHT_STRENGTH = builder
+			.comment("How strong Veil's lights are in Aetheris's lighting, as a percentage of the standard strength. Veil adds its light to the finished picture and Aetheris adds it before the picture is fitted to the screen, so the two cannot match exactly; this sets the balance. Needs veilLights.")
+			.translation("aetheris.options.veilLightStrength")
+			.defineInRange("veilLightStrength", 100, 10, 300);
 		REFLECTIONS = builder
 			.comment("Smooth and metal surfaces and water mirror what the screen shows of the world. Needs engineLighting.")
 			.translation("aetheris.options.reflections")

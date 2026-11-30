@@ -1,6 +1,7 @@
 package com.comedymonkey.aetheris.terrain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -434,6 +435,77 @@ class RendererFrameTest {
 			rig.renderer.setRelief(0, true);
 			rig.draw();
 			assertEquals(0, rig.uniforms.getFloat(RELIEF));
+		}
+	}
+
+	/** Two lights from outside the engine that the game's light levels know nothing of (AddedLights), three and six blocks east. */
+	private static double[] twoAddedLights(boolean firstShadowed, double red) {
+		double[] lights = new double[2 * AddedLights.NUMBERS];
+		AddedLights.point(lights, 0, CAMERA_X + 3, CAMERA_Y, CAMERA_Z, 10, red, 0.25, 0.125, firstShadowed, false);
+		AddedLights.point(lights, AddedLights.NUMBERS, CAMERA_X + 6, CAMERA_Y, CAMERA_Z, 10, 0.5, 0.5, 0.5, true, false);
+		return lights;
+	}
+
+	/** A light from outside whose maker asked for terrain not to stop its light takes no shadow pictures; the next light has them. */
+	@Test
+	void anAddedLightWithoutShadowsTakesNoShadowPlace() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			rig.section(HERE, false);
+			rig.renderer.setAddedLights(twoAddedLights(false, 0.5));
+			rig.renderer.setShadowedLights(1);
+			rig.draw();
+			assertEquals(0, rig.kind(0), "the nearest has no shadow pictures");
+			assertEquals(2, rig.kind(1), "the place goes to the next, which terrain does stop");
+
+			// with its shadows asked for again, the nearest light takes the place
+			rig.renderer.setAddedLights(twoAddedLights(true, 0.5));
+			rig.draw();
+			rig.draw();
+			assertEquals(2, rig.kind(0));
+			assertEquals(0, rig.kind(1));
+		}
+	}
+
+	/**
+	 * A light from outside that flickers or warms up changes only its colour, every frame: the new colour reaches the
+	 * shaders, and the light grid and the shadow places, which do not depend on it, are not made again.
+	 */
+	@Test
+	void anAddedLightsColourAloneChangingDoesNotRemakeTheGrid() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			rig.section(HERE, false);
+			rig.renderer.setShadowedLights(2);
+			rig.renderer.setAddedLights(twoAddedLights(true, 0.5));
+			rig.draw();
+			rig.draw();
+			int sent = rig.fake.textureWrites;
+			float kind = rig.kind(0);
+			assertEquals(2, kind);
+
+			rig.renderer.setAddedLights(twoAddedLights(true, 0.0625));
+			assertEquals(0, rig.lightPicturesDrawn(), "no shadow pictures drawn again");
+			assertEquals(sent, rig.fake.textureWrites, "the grid stands");
+			assertEquals(kind, rig.kind(0), "the light keeps its place");
+			assertEquals(0.0625, rig.uniforms.getFloat(1584), 1e-6, "the new colour is what the shaders have");
+		}
+	}
+
+	/** Whether what was drawn over the terrain was relit this frame: only after the blended pass relit it, and only with the relight on. */
+	@Test
+	void theRendererSaysWhetherItRelitWhatWasDrawnOverTheTerrain() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			rig.section(HERE, false);
+			rig.draw();
+			assertFalse(rig.renderer.foreignRelit(), "not before the blended pass");
+			rig.renderer.draw(TerrainRenderer.Pass.TRANSLUCENT, rig.view(CAMERA_X, CAMERA_Y, CAMERA_Z));
+			assertTrue(rig.renderer.foreignRelit());
+			rig.renderer.beginFrame();
+			assertFalse(rig.renderer.foreignRelit(), "a new frame has relit nothing yet");
+
+			rig.renderer.setRelightForeign(false);
+			rig.draw();
+			rig.renderer.draw(TerrainRenderer.Pass.TRANSLUCENT, rig.view(CAMERA_X, CAMERA_Y, CAMERA_Z));
+			assertFalse(rig.renderer.foreignRelit(), "with the relight off");
 		}
 	}
 }

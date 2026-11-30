@@ -1,5 +1,7 @@
 # 12 — Veil lights bridge
 
+> Built on 2026-11-30 in a changed form: see `docs/phases/10-veil-lights.md`. The engine also lights entities with Veil's lights, and keeps Veil from drawing those it lit, in place of section 5.5 (b); the light kind rides in the colour's marks (`terrain.AddedLights`), not a negative `w`; area lights are bridged as lights that shine one way. What follows is the proposal as researched.
+
 Researched 2026-11-29. Nothing here has been compiled or run: Veil is not on Aetheris's classpath, and neither Gradle nor the game was started. The proposed source is in [`12-veil-lights-bridge-proposed/VeilLights.java.txt`](12-veil-lights-bridge-proposed/VeilLights.java.txt).
 
 Every claim is marked:

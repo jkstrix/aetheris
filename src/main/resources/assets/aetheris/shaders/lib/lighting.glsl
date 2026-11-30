@@ -161,6 +161,11 @@ float entityShadow(vec3 position, vec3 faceNormal) {
 // entity read against its own depth in the map would shade itself in patches.
 bool entityShadowsFall = true;
 
+// Whether lights from outside the engine that something else also draws on what the game and other mods draw (a Veil
+// light whose drawing Veil keeps: terrain.AddedLights.SHARED) are added here. The pass that relights those pixels turns
+// this off, so that such a light is not added to them twice.
+bool sharedLightsFall = true;
+
 #ifdef FAR_SHADOWS
 // The far shadow map: everything far terrain holds, as the sun sees it, out to far terrain's whole reach
 // (far/render/FarTerrainRenderer.updateShadow). Its texels are most of a block across: it is for a tree's shadow on the
@@ -396,6 +401,49 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 			float reaches = uLightColor[i].w > 1.1 ? lightShadow(7.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0;
 			carried += strength * (0.2 + 0.8 * towards * reaches);
 			shine += strength * reaches * highlightFrom(toLight, normal, toCamera, roughness, f0);
+			continue;
+		}
+		// A light from outside the engine that the game's light levels know nothing of (another mod's dynamic light: a
+		// Veil light, compat.veil.VeilLights), its marks in its blue as terrain.AddedLights writes them, 128 and up. Its
+		// light is added, as a carried light's is, and falls off and turns to a surface as Veil's own does, so a lamp lights
+		// the ground with the colour, reach and shape its maker gave it: as the cube of how far short of its reach the
+		// place is, and on a face turned from it still 0.4 of 1.4. Terrain stops it as it stops other lights (rays, or the
+		// light's shadow pictures), unless its maker asked for none to.
+		float addedMarks = floor(uLightColor[i].b / 8.0);
+		if (addedMarks > 127.5) {
+			vec3 own = uLightColor[i].rgb;
+			vec2 folded = floor(own.rg / 8.0);
+			own.rg -= folded * 8.0;
+			own.b -= addedMarks * 8.0;
+			addedMarks -= 128.0;
+			bool shadowless = mod(addedMarks, 2.0) > 0.5, alsoDrawn = mod(floor(addedMarks / 2.0), 2.0) > 0.5;
+			float cone = floor(addedMarks / 4.0);
+			if (alsoDrawn && !sharedLightsFall)
+				continue;
+			float left = 1.0 - away / reach;
+			float strength = left * left * left;
+			float faces;
+			if (cone > 0.5) {
+				// one that shines one way (a Veil area light): the way unfolded from the octahedron it was folded onto, and
+				// its light fading as Veil's does, to nothing at its spread from that way; a face is lit as Veil lights one
+				vec2 f = folded / 255.0 * 2.0 - 1.0;
+				vec3 way = vec3(f, 1.0 - abs(f.x) - abs(f.y));
+				float under = max(-way.z, 0.0);
+				way.xy += vec2(way.x >= 0.0 ? -under : under, way.y >= 0.0 ? -under : under);
+				way = normalize(way);
+				float spread = cone / 255.0 * 6.2831853;
+				float off = acos(clamp(dot(-toLight, way), -1.0, 1.0));
+				strength *= 1.0 - smoothstep(0.0, 1.0, min(off, spread) / spread);
+				faces = (dot(normal, toLight) * 0.5 + 0.5 + 0.4) / 1.4;
+			} else {
+				faces = (max(dot(normal, toLight), 0.0) + 0.4) / 1.4;
+			}
+			if (strength <= 0.0)
+				continue;
+			float reaches = shadowless ? 1.0 : tracedLightsKnown ? tracedLight(i)
+				: uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0;
+			carried += own * strength * faces * reaches;
+			shine += own * strength * reaches * highlightFrom(toLight, normal, toCamera, roughness, f0);
 			continue;
 		}
 		// Does the game's light here agree that this light reaches this place? The game's light falls by one level a

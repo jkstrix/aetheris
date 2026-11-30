@@ -88,6 +88,10 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.literal(Integer.toString(value))),
 				new OptionInstance.IntRange(0, 8), AetherisConfig.LIGHT_SHADOWS.get(), AetherisConfig.LIGHT_SHADOWS::set));
 		list.addSmall(toggle("relightEntities", AetherisConfig.RELIGHT_ENTITIES.get(), AetherisConfig.RELIGHT_ENTITIES::set));
+		list.addSmall(toggle("veilLights", AetherisConfig.VEIL_LIGHTS.get(), AetherisConfig.VEIL_LIGHTS::set),
+			new OptionInstance<>("aetheris.options.veilLightStrength", tip("veilLightStrength"),
+				(caption, value) -> Options.genericValueLabel(caption, Component.translatable("aetheris.options.percent", value)),
+				new OptionInstance.IntRange(10, 300), AetherisConfig.VEIL_LIGHT_STRENGTH.get(), AetherisConfig.VEIL_LIGHT_STRENGTH::set));
 		list.addSmall(toggle("reflections", AetherisConfig.REFLECTIONS.get(), AetherisConfig.REFLECTIONS::set));
 		list.addSmall(toggle("sky", AetherisConfig.SKY.get(), AetherisConfig.SKY::set), clouds(),
 			new OptionInstance<>("aetheris.options.volumetric", tip("volumetric"),

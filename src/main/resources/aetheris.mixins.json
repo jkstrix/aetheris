@@ -12,6 +12,7 @@
     "RenderTargetMixin",
     "SectionCompilerMixin",
     "TextureAtlasAccessor",
+    "VeilLightRendererMixin",
     "ViewAreaMixin"
   ],
   "injectors": {

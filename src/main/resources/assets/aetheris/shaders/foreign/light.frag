@@ -43,6 +43,8 @@ layout(location = 0) out vec4 fragColor;
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	entityShadowsFall = false;
+	// a light from outside that Veil also draws on these pixels is left to Veil here (lib/lighting.glsl, sharedLightsFall)
+	sharedLightsFall = false;
 	// where the surface is, and which way it faces, from the depth it was drawn at
 	float depth = texelFetch(uForeignDepth, pixel, 0).r;
 	vec4 clip = uInverseViewProjection * vec4(vec3(vScreen, depth) * 2.0 - 1.0, 1.0);
@@ -173,6 +175,9 @@ void main() {
 		int count = int(uLightInfo.x + 0.5);
 		for (int i = 0; i < count; i++) {
 			if (uLightColor[i].w > 0.5 && uLightColor[i].w < 1.5)
+				continue;
+			// (nor a light from outside the engine, which is no block: terrain.AddedLights, marks of 128 and up)
+			if (uLightColor[i].b >= 8.0 * 128.0)
 				continue;
 			vec3 from = abs(position - uLightPlace[i].xyz);
 			// (a beacon's beam: what is bright and stands in the column over a beacon, however high. A beacon's light is
