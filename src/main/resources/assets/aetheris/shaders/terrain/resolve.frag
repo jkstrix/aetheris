@@ -24,6 +24,12 @@ layout(binding = 10) uniform sampler2DShadow uEntityShadows;
 layout(binding = 9) uniform sampler2D uHistory;
 // where the sun reaches, as rays found it; bound only when uEntityShadow.y says there is such a picture this frame
 layout(binding = 12) uniform sampler2D uTracedSun;
+// what mirrored rays brought back; bound only when uEntityShadow.z says there is such a picture this frame
+layout(binding = 14) uniform sampler2D uTracedMirror;
+// the traced sun's shadow, steadied over time (trace/denoise.frag); bound with uTracedSun
+layout(binding = 15) uniform sampler2D uTracedSunSteady;
+// bounced light, gathered (trace/bounce.frag); bound only when uEntityShadow.w says there is such a picture
+layout(binding = 16) uniform sampler2D uTracedBounce;
 
 in vec2 vScreen;
 
@@ -153,14 +159,29 @@ void main() {
 		// rays were sent through, and not for far terrain, which keeps its own shadow map. One ray a pixel gives an edge
 		// one pixel hard, so the pixel's answer is taken with its four neighbours'.
 		if (uEntityShadow.y > 0.5 && (uFar.y <= 0.0 || length(position.xz) < uFar.x)) {
-			ivec2 last = textureSize(uTracedSun, 0) - 1;
-			tracedSun = 0.4 * texelFetch(uTracedSun, pixel, 0).r
-				+ 0.15 * (texelFetch(uTracedSun, min(pixel + ivec2(1, 0), last), 0).r + texelFetch(uTracedSun, max(pixel - ivec2(1, 0), ivec2(0)), 0).r
-					+ texelFetch(uTracedSun, min(pixel + ivec2(0, 1), last), 0).r + texelFetch(uTracedSun, max(pixel - ivec2(0, 1), ivec2(0)), 0).r);
+			ivec2 last = textureSize(uDepth, 0) - 1;
+			vec4 here = texelFetch(uTracedSun, pixel, 0);
+			tracedSun = texelFetch(uTracedSunSteady, pixel, 0).r;
+			tracedLights = uvec3(here.rgb + 0.5);
+			tracedLightsKnown = true;
+			if (uEntityShadow.w > 0.5)
+				tracedBounce = texelFetch(uTracedBounce, pixel, 0).rgb * uEntityShadow.w;
+			// (the eight neighbours' answers too: a light is a little ball to the rays, each pixel's ray going to its own
+			// place on it, so along a shadow's edge pixels disagree in a grain; each light's reach is taken as the share
+			// of nine pixels that it reached)
+			int around = 0;
+			for (int dy = -1; dy <= 1; dy++)
+				for (int dx = -1; dx <= 1; dx++)
+					if (dx != 0 || dy != 0)
+						tracedAround[around++] = uvec3(texelFetch(uTracedSun, clamp(pixel + ivec2(dx, dy), ivec2(0), last), 0).rgb + 0.5);
 		}
 		// a smooth surface mirrors what the screen shows of the world
-		if (material.x < 0.6)
-			reflectedScene = sceneReflection(position, normal, normalize(-position), material.x);
+		if (material.x < 0.6) {
+			// (as a ray found it, where rays were sent: what is off the screen is mirrored too; where the ray went off into
+			// the sky, or none was sent, the screen is searched as before and the stand-in sky fills in)
+			vec4 traced = uEntityShadow.z > 0.5 ? texelFetch(uTracedMirror, pixel, 0) : vec4(0.0);
+			reflectedScene = traced.a > 0.5 && traced.a < 1.5 ? vec4(traced.rgb, 1.0) : sceneReflection(position, normal, normalize(-position), material.x);
+		}
 		// what the fog hides completely is not lit first
 		float fromCamera = fogDistance(position);
 		if (fromCamera >= uFogParams.y && uFogColor.a >= 1.0 && !lookSubmerged())

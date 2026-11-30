@@ -55,6 +55,7 @@ neoForge {
             // -PdevTracedShow draws what the traced shadows' rays did in place of the lit picture
             if (project.hasProperty('devTracedShow')) systemProperty 'aetheris.devTracedShow', 'true'
             if (project.hasProperty('devTracedSync')) systemProperty 'aetheris.devTracedSync', 'true'
+            if (project.hasProperty('devMirrorDebug')) systemProperty 'aetheris.devMirrorDebug', 'true'
             if (project.hasProperty('devTracedNoCutout')) systemProperty 'aetheris.devTracedNoCutout', 'true'
             if (project.hasProperty('devTracedHeights')) systemProperty 'aetheris.devTracedHeights', 'true'
             if (project.hasProperty('devDump')) { def at = project.property('devDump').toString().split(','); systemProperty 'aetheris.devDumpX', at[0]; systemProperty 'aetheris.devDumpY', at[1]; systemProperty 'aetheris.devDumpZ', at[2] }

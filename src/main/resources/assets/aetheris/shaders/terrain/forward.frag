@@ -22,6 +22,8 @@ layout(binding = 4) uniform sampler2D uSceneDepth;
 layout(binding = 9) uniform sampler2D uHistory;
 // the picture as it stood just before the blended terrain was drawn: what is behind the water
 layout(binding = 12) uniform sampler2D uBehind;
+// what mirrored rays brought back; bound only when uEntityShadow.z says there is such a picture this frame
+layout(binding = 5) uniform sampler2D uTracedMirror;
 
 #include "lib/lighting.glsl"
 #define SCENE_DEPTH uSceneDepth
@@ -125,6 +127,15 @@ void main() {
 	// what the screen shows of the world where the mirrored line of sight meets it, and the stand-in where it shows nothing
 	// (not looked for where the surface mirrors too little for it to show: water seen from above, mostly)
 	vec4 seen = max(max(mirrored.r, mirrored.g), mirrored.b) > 0.05 ? sceneReflection(vPosition, normal, toCamera, material.x) : vec4(0.0);
+	// Still water mirrors what a ray found, where rays were sent (trace/mirror.comp sends one from every pixel of its
+	// surface, as if the water lay flat): the ripples move the picture about, more the nearer the water.
+	if (uEntityShadow.z > 0.5 && fluid && vNormal.y > 0.9) {
+		ivec2 size = textureSize(uSceneDepth, 0);
+		vec2 moved = gl_FragCoord.xy + normal.xz * (float(size.y) * 0.35 / max(length(vPosition), 2.0));
+		vec4 traced = texelFetch(uTracedMirror, clamp(ivec2(moved), ivec2(0), size - 1), 0);
+		if (traced.a > 0.5 && traced.a < 1.5)
+			seen = vec4(traced.rgb, 1.0);
+	}
 	if (fluid)
 		shine *= lookMoonGlint();
 	vec3 reflected = shine + mix(surroundings(reflect(-toCamera, normal), material.x, skySeen), seen.rgb, seen.a) * mirrored;

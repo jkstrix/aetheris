@@ -159,6 +159,17 @@ void main() {
 	// (the normal map's own occlusion belongs to the engine's lighting only, for the same reason)
 	oMaterial = vec4(1.0 - specularMap.r, specularMap.g, vOcclusion * (engineLit ? normalMap.b : 1.0), specularMap.b);
 	// LabPBR: alpha 255 means the surface gives off no light; below that it is the strength
-	oLight = vec4(vLight, specularMap.a > 0.999 ? 0.0 : specularMap.a, sunReaches);
+	// What gives off light of its own: what the pack's map says, and the bright parts of a block that is a light (its
+	// bulb, lens or flame, not its dark fitting). Without the second a lit lamp was a painted shape, lit like the wall
+	// behind it (the owner: "lights don't seem bright, they are just a flat colour, like they are painted").
+	float glows = specularMap.a > 0.999 ? 0.0 : specularMap.a;
+	if ((vFlags & FLAG_EMITS) != 0u) {
+		float bright = max(color.r, max(color.g, color.b));
+		glows = max(glows, 0.55 * smoothstep(0.55, 0.9, bright));
+	}
+	// (a face its model says gives off light glows all over: nothing about it is guessed)
+	if ((vFlags & FLAG_EMITS_WHOLE) != 0u)
+		glows = max(glows, 0.55);
+	oLight = vec4(vLight, glows, sunReaches);
 	oDepth = gl_FragCoord.z;
 }

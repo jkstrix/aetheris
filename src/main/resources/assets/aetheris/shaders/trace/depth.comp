@@ -1,7 +1,8 @@
 #version 460 core
 // For the sun tracer (terrain.SunTracer): where each pixel's ray towards the light is to start, worked out from the
-// frame's depth and stored in the image the tracer reads. xyz: the place, relative to the camera; w: 1 for a pixel that
-// is to send a ray, 0 for sky.
+// frame's depth and stored in the image the tracer reads. xyz: the place, relative to the camera; w: 0 for sky, and for
+// a pixel that is to send rays one more than the way its surface faces, squeezed as the G-buffer has it (two numbers of
+// ten bits: a whole number under a million, which a 32-bit float holds exactly).
 //
 // The place is worked out here, by OpenGL, and not by the tracer from a depth. The image's memory is shared with
 // another graphics API, and the two do not agree on which pixel of the picture a given piece of that memory is: within
@@ -18,6 +19,8 @@ layout(local_size_x = 8, local_size_y = 8) in;
 #include "lib/terrain_frame.glsl"
 
 layout(binding = 0) uniform sampler2D uSource;
+// the G-buffer's normals: the way each surface faces, normal map and all
+layout(binding = 1) uniform sampler2D uNormals;
 layout(rgba32f, binding = 0) uniform writeonly image2D uTarget;
 
 vec3 placeOf(ivec2 texel, ivec2 size, float deep) {
@@ -27,9 +30,15 @@ vec3 placeOf(ivec2 texel, ivec2 size, float deep) {
 
 void main() {
 	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
-	ivec2 size = imageSize(uTarget);
-	if (texel.x >= size.x || texel.y >= size.y)
+	// (the picture's size is the frame's; the image is larger, rounded up to whole tiles, and what lies beyond the
+	// frame in it is given nothing to do)
+	ivec2 size = textureSize(uSource, 0), whole = imageSize(uTarget);
+	if (texel.x >= whole.x || texel.y >= whole.y)
 		return;
+	if (texel.x >= size.x || texel.y >= size.y) {
+		imageStore(uTarget, texel, vec4(0.0));
+		return;
+	}
 	float deep = texelFetch(uSource, texel, 0).r;
 	if (deep >= 1.0) {
 		imageStore(uTarget, texel, vec4(0.0));
@@ -49,5 +58,6 @@ void main() {
 		facing = -facing;
 	float away = length(place);
 	// a little off the surface, and a little back towards the eye, the more the farther off
-	imageStore(uTarget, texel, vec4(place + facing * 0.01 - place / max(away, 1.0e-4) * (0.004 + away * 0.0015), 1.0));
+	vec2 squeezed = floor(texelFetch(uNormals, texel, 0).xy * 1023.0 + 0.5);
+	imageStore(uTarget, texel, vec4(place + facing * 0.01 - place / max(away, 1.0e-4) * (0.004 + away * 0.0015), 1.0 + squeezed.x + squeezed.y * 1024.0));
 }

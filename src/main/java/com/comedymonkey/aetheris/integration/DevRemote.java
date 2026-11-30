@@ -35,6 +35,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * shot &lt;name&gt;                              saves screenshots/&lt;prefix&gt;-&lt;name&gt;.png
  * report &lt;name&gt;                            writes the frame's timings to the log, as the dev pictures do
  * engine on|off                            switches between the engine and vanilla rendering
+ * reload                                   reads the game's resources again, shaders among them
  * quit                                     closes the game
  * </pre>
  * Only in a singleplayer world: game commands are run on the game's own server.
@@ -128,6 +129,15 @@ final class DevRemote {
 			case "shot" -> DevScreenshots.grab(mc, rest);
 			case "report" -> DevScreenshots.report(mc, controller, rest);
 			case "engine" -> AetherisConfig.ENABLED.set(rest.equalsIgnoreCase("on"));
+			case "reload" -> {
+				// the game's resources read again, the engine's shaders among them (after "gradlew processResources")
+				mc.reloadResourcePacks();
+				waitUntil = System.nanoTime() + 6_000_000_000L;
+			}
+			case "prop" -> {
+				String[] parts = rest.split("\s+", 2);
+				System.setProperty(parts[0], parts.length > 1 ? parts[1] : "");
+			}
 			case "quit" -> mc.stop();
 			default -> throw new IllegalArgumentException("no such instruction");
 		}

@@ -60,9 +60,32 @@ vec3 shadowNudge = vec3(0.0);
 // the way down and arrives from all round, not as a beam.
 float sunThroughWater = 1.0;
 
+// Sunlight that has bounced off something near by and arrives here, as rays found it (shaders/trace/bounce.frag);
+// nothing where no rays were sent. Set by the pass that has such an answer.
+vec3 tracedBounce = vec3(0.0);
+
 // How much of the sun's light reaches this pixel past the terrain, as rays have found it (terrain.SunTracer), or less
 // than nothing when no ray was sent and the shadow maps are to be read. Set by the pass that has such an answer.
 float tracedSun = -1.0;
+
+// Which light sources' light reaches this pixel past the terrain, as rays have found it: a bit for each of the first 63
+// in the list (twenty-one in each number), and whether there is such an answer. Set by the pass that has one.
+uvec3 tracedLights = uvec3(0u);
+bool tracedLightsKnown = false;
+
+// (the same from the eight pixels round this one, for softening: set with tracedLights, or left as nothing)
+uvec3 tracedAround[8] = uvec3[8](uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u));
+
+float tracedLight(int i) {
+	if (i >= 63)
+		return 1.0;
+	int word = i / 21;
+	uint bit = uint(i % 21);
+	float around = 0.0;
+	for (int n = 0; n < 8; n++)
+		around += float(tracedAround[n][word] >> bit & 1u);
+	return float(tracedLights[word] >> bit & 1u) * 0.2 + around * 0.1;
+}
 
 vec2 castShadow(sampler2DShadow map, mat4 toShadow, vec3 position, vec3 faceNormal) {
 	// Looked up a little way off the surface, for the same reason the map is drawn with a bias. Off along the face
@@ -322,7 +345,7 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 	inout vec3 shine, out vec3 carried) {
 	carried = vec3(0.0);
 	float weight = 0.0, facing = 0.0;
-	vec3 colour = vec3(0.0), gleam = vec3(0.0);
+	vec3 colour = vec3(0.0), gleam = vec3(0.0), direct = vec3(0.0), directGleam = vec3(0.0), whole = vec3(0.0);
 	int count = int(uLightInfo.x);
 	// Which lights to look at. The space round the camera is divided into cells of four blocks, 32 by 16 by 32 of them,
 	// and each cell lists the eight lights that matter most in it (TerrainRenderer.sortLightsIntoCells), in a texture two
@@ -357,7 +380,7 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		float nearness = 1.0 - away / reach;
 		nearness *= nearness;
 		// a surface very close to a light (the block a torch is fixed to) is lit as if the light stood a little off it
-		float towards = max(dot(normal, normalize(to + normal * 0.35)), 0.0);
+		float towards = max(dot(normal, normalize(to + normal * (tracedLightsKnown ? 0.6 : 0.35))), 0.0);
 		if (uLightColor[i].w > 0.5 && uLightColor[i].w < 1.5) {
 			// a carried light: about as bright at arm's length as the same thing set down as a block
 			vec3 strength = toLinear(vec3(1.0, 0.85, 0.65)) * uLightColor[i].rgb * nearness * (reach / 15.0);
@@ -371,25 +394,69 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// Does the game's light here agree that this light reaches this place? The game's light falls by one level a
 		// block, counted along the grid, which is up to 1.7 times the straight distance: a place much darker than this
 		// light alone would make it is behind something.
-		float agrees = clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
+		// (where rays have been sent the question is answered properly, light by light, and this guess is not made)
+		float agrees = tracedLightsKnown ? 1.0 : clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
 		float share = nearness * agrees;
 		// a light that gives this place nothing has no shadow worth reading
 		if (share <= 0.0)
 			continue;
 		// Terrain in the way takes the light's direct part, its facing and its highlight, and leaves the part that has
 		// bounced about, which the game's light level still measures.
-		float reaches = uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0;
+		// (as rays found it, where they were sent: every light then has its shadows, not only the few with shadow pictures)
+		float reaches = tracedLightsKnown ? tracedLight(i)
+			: uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0;
 		weight += share;
 		facing += share * towards * reaches;
 		colour += share * uLightColor[i].rgb;
 		gleam += share * reaches * uLightColor[i].rgb * highlightFrom(toLight, normal, toCamera, roughness, f0);
+		// each light's own light, in its own colour, where it reaches: as strong as its reach, falling off with distance
+		// How strong: as a real lamp's light falls, quickly at first and then ever more slowly, to nothing at its reach.
+		// So there is a bright pool close to each lamp and dimmer ground between lamps, where the game's light levels
+		// (one step a block, and a street of lamps all at the top level) have everything evenly lit.
+		float left = 1.0 - away / reach;
+		float strength = left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0);
+		// its colour as a hue at plain light's brightness, and that hue made strong
+		vec3 own = uLightColor[i].rgb / max(dot(uLightColor[i].rgb, vec3(0.299, 0.587, 0.114)), 0.3);
+		own = max(mix(vec3(dot(own, vec3(0.299, 0.587, 0.114))), own, 2.2), 0.0);
+		whole += strength * own;
+		direct += strength * reaches * towards * own;
+		directGleam += strength * reaches * own * highlightFrom(toLight, normal, toCamera, roughness, f0);
 	}
 	if (weight <= 0.0)
 		return;
 	// how fully the place is accounted for by light sources; where it is not, the game's undirected light stays
 	float known = clamp(weight * 4.0, 0.0, 1.0);
+	if (tracedLightsKnown) {
+		// With every light's reach known by rays, the light is put together from the lights themselves: each one's own,
+		// in its own colour, where it gets to; and for the light that has bounced about, a part of the game's undirected
+		// light, tinted by the lights near by. (The game's light alone fills a lit tunnel evenly, whatever stands in it:
+		// measured so, a row of coloured lamps made one bluish grey and iron bars cast nothing.)
+		// How bright the place is stays what the game's light level says, which is what the whole picture is balanced
+		// to: the lights' own sums would be several times that where a few lamps stand together (tried: a tunnel of lamps
+		// came out white from end to end). What the rays give is how that brightness is shared: each light's part of it
+		// in its own colour, only where that light gets to, and more on a face turned towards it.
+		// With every light's reach known by rays, the light is put together from the lights themselves: each one's own,
+		// in its own colour, as strong as its distance makes it, only where it gets to and more on a face turned to it.
+		// Of the game's undirected light a little is kept, tinted by the lights near by, for what has bounced about: so
+		// what no lamp reaches is dim, not black, and not lit as if it glowed by itself. (The owner's direction for a
+		// corridor of lamps: bright near each, a falling away, pools of light, darker between; "prevent walls, floors
+		// and ceilings from appearing self-illuminated". An earlier attempt at the lights' own sums came out white from
+		// end to end; that one had no falling away with distance beyond the reach's, and three times this strength.)
+		vec3 full = toLinear(lightmapColor(uLightmap, vec2(240.0, 0.0)).rgb);
+		vec3 hue = colour / weight;
+		hue /= max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);
+		vec3 lit = full * direct * 1.7 + fromBlocks * 0.14 * hue;
+		shine += full * directGleam * known;
+		fromBlocks = mix(fromBlocks, lit, known);
+		return;
+	}
 	// a surface facing its lights gets more than the game gives it and one turned from them less: the same on average
-	vec3 directed = fromBlocks * (0.35 + 1.1 * facing / weight) * (colour / weight);
+	// The lights' colour is a hue, at the brightness of plain light: a strongly coloured lamp has a colour whose parts
+	// add up to much less than white's, and taken as it stands it halved the light. (Seen on the owner's street of dyed
+	// lamps: a pig under them was drawn at half its brightness, and a bat black.)
+	vec3 hue = colour / weight;
+	hue /= max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);
+	vec3 directed = fromBlocks * (0.35 + 1.1 * facing / weight) * hue;
 	shine += fromBlocks * (gleam / weight) * known;
 	fromBlocks = mix(fromBlocks, directed, known);
 }
@@ -462,7 +529,7 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	// surface with relief looks flat.
 	float tilted = max(dot(normal, faceNormal), 0.3);
 	around *= mix(1.0, tilted * tilted, 0.7);
-	vec3 fill = scatters * around * material.z;
+	vec3 fill = scatters * (around + tracedBounce) * material.z;
 
 	// the surroundings, mirrored: for a metal in its own colour at every angle, for anything else faintly straight on
 	// and strongly edge-on

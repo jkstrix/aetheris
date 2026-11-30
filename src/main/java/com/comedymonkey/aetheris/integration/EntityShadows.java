@@ -31,7 +31,7 @@ import net.minecraft.world.entity.Entity;
  * Run before the engine's own passes, on the frames when the picture has to change, with the game's state restored
  * after: the view, the framebuffer that was bound and its viewport are put back as they were.
  */
-final class EntityShadows {
+public final class EntityShadows {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	/** The most entities drawn into the map in a frame; beyond it the rest, in the game's own order, are simply left out. */
 	private static final int MOST = 256;
@@ -49,6 +49,35 @@ final class EntityShadows {
 	 * Whether entity shadows have been given up for the session. The map is then no longer drawn, so nothing may read it
 	 * and the game's round patches must come back.
 	 */
+	/** While the map is being drawn into: its framebuffer and size, to be bound again whenever the game binds another. */
+	private static int drawingInto = -1, drawingSize;
+
+	/**
+	 * From the mixin, as the game is about to bind a render target for drawing: while the shadow map is being drawn,
+	 * binds the map instead and answers true (the game's own bind is then left out).
+	 */
+	private static int layers() {
+		return Integer.getInteger("aetheris.devShadowLayers", 7);
+	}
+
+	public static boolean keepTarget() {
+		if (drawingInto < 0 || (layers() & 1) == 0)
+			return false;
+		GlStateManager._glBindFramebuffer(GlConst.GL_FRAMEBUFFER, drawingInto);
+		RenderSystem.viewport(0, 0, drawingSize, drawingSize);
+		return true;
+	}
+
+	/**
+	 * From the mixin, as a framebuffer is about to be bound through the game's state manager: while the shadow map is
+	 * being drawn, a bind for drawing of any framebuffer but the map's is not made (the map stays bound), and true is
+	 * answered. A bind for reading only is let through.
+	 */
+	public static boolean holdsTarget(int target, int framebuffer) {
+		// 36160 is GL_FRAMEBUFFER and 36009 GL_DRAW_FRAMEBUFFER
+		return drawingInto >= 0 && (layers() & 2) != 0 && framebuffer != drawingInto && (target == 36160 || target == 36009);
+	}
+
 	static boolean failed() {
 		return failed;
 	}
@@ -156,6 +185,8 @@ final class EntityShadows {
 			RenderSystem.applyModelViewMatrix();
 			GlStateManager._glBindFramebuffer(GlConst.GL_FRAMEBUFFER, (int) target.framebuffer());
 			RenderSystem.viewport(0, 0, target.size(), target.size());
+			drawingInto = (int) target.framebuffer();
+			drawingSize = target.size();
 			// the round patch the game draws under an entity is not part of its shape
 			dispatcher.setRenderShadow(false);
 			PoseStack pose = new PoseStack();
@@ -167,6 +198,11 @@ final class EntityShadows {
 					continue;
 				dispatcher.render(entity, x, y, z, Mth.lerp(partialTick, entity.yRotO, entity.getYRot()), partialTick, pose, buffers,
 					dispatcher.getPackedLightCoords(entity, partialTick));
+				// Each entity is drawn out at once, and the map bound again after it: a mod that binds framebuffers past
+				// the game's state manager cannot be stopped, but what it leaves bound then lasts for no entity but its own.
+				buffers.endBatch();
+				GlStateManager._glBindFramebuffer(GlConst.GL_FRAMEBUFFER, drawingInto);
+				RenderSystem.viewport(0, 0, drawingSize, drawingSize);
 				if (++drawn >= MOST)
 					break;
 			}
@@ -183,8 +219,19 @@ final class EntityShadows {
 			view.popMatrix();
 			RenderSystem.applyModelViewMatrix();
 			RenderSystem.restoreProjectionMatrix();
+			drawingInto = -1;
 			GlStateManager._glBindFramebuffer(GlConst.GL_FRAMEBUFFER, boundBefore);
 			RenderSystem.viewport(viewX, viewY, viewWidth, viewHeight);
+			// Whatever went astray into the game's own frame in spite of everything is wiped from its depth. This runs
+			// just before the first of the world's solid things is drawn, when that depth holds nothing yet (the sky
+			// writes none), so emptying it loses nothing; and a creature's shape left in it from the moon's side was a
+			// hole in the terrain drawn afterwards, a black shape hanging in the air (the owner saw them come and go
+			// for as long as entity shadows were on, and not with them off).
+			if ((layers() & 4) != 0) {
+				RenderSystem.depthMask(true);
+				RenderSystem.clearDepth(1.0);
+				RenderSystem.clear(GlConst.GL_DEPTH_BUFFER_BIT, false);
+			}
 		}
 		millis += ((System.nanoTime() - began) / 1.0e6 - millis) * 0.05;
 	}

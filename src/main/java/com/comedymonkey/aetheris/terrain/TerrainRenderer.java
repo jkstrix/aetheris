@@ -182,11 +182,16 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	private final GfxDevice device;
 	private final TerrainStreamer terrain;
-	private final GpuProgram forwardProgram, gbufferProgram, resolveProgram, cullProgram, pyramidProgram, traceDepthProgram, shadowProgram, foreignCopyProgram,
+	private final GpuProgram forwardProgram, gbufferProgram, resolveProgram, cullProgram, pyramidProgram, traceDepthProgram, traceMirrorProgram, traceWaterProgram, traceDenoiseProgram, traceBounceProgram, shadowProgram, foreignCopyProgram,
 		foreignLightProgram, copyProgram, skyProgram, cloudsProgram, volumetricProgram, blitProgram;
 	// the light in the air, drawn at half the frame's size
 	private GpuTexture shafts;
 	private GpuFramebuffer shaftsTarget;
+	// bloom: the glow at a quarter of the frame's size (near: spread a little; wide: spread a lot; spare: for the spreading)
+	private GpuProgram bloomBrightProgram, bloomCompositeProgram, bloomAcrossProgram, bloomDownProgram;
+	private final GpuTexture[] bloom = new GpuTexture[3];
+	private final GpuFramebuffer[] bloomTarget = new GpuFramebuffer[3];
+	private float bloomStrength = 1;
 	/** How strong the light in the air is, 1 for the standard amount and 0 for none. */
 	private float volumetric = 1;
 	private boolean clouds = true;
@@ -259,7 +264,21 @@ public final class TerrainRenderer implements AutoCloseable {
 	// the sun's shadows by ray tracing, when one is set: see setSunTracer
 	private SunTracer sunTracer;
 	private GpuTexture tracedLight;
-	private final float[] tracerMatrix = new float[16];
+	private final float[] tracerLights = new float[63 * 4];
+	private GpuTexture tracerAtlas, tracedMirror, waterDepth, waterDepthBuffer;
+	private GpuFramebuffer waterDepthTarget;
+	/** The traced sun's shadow steadied over time: two pictures, this frame's made from the last's, turn about. */
+	private final GpuTexture[] steadySun = new GpuTexture[2];
+	private final GpuFramebuffer[] steadySunTarget = new GpuFramebuffer[2];
+	private int steadyTurn;
+	/** Bounced light gathered over time, likewise two pictures turn about; and how strong it is (0 for none). */
+	private final GpuTexture[] gatheredBounce = new GpuTexture[2];
+	private final GpuFramebuffer[] gatheredBounceTarget = new GpuFramebuffer[2];
+	private float tracedBounce = 1;
+	private boolean bounceTraced;
+	private boolean tracedReflections = true;
+	private final float[] mirrorLight = new float[11];
+	private int tracerAtlasWidth, tracerAtlasHeight;
 	/** Sections whose meshes were stored before the tracer was set, still to be read back from the GPU and given to it. */
 	private final java.util.ArrayDeque<long[]> tracerBacklog = new java.util.ArrayDeque<>();
 	/** Sections the tracer has been given since it was set: what is in the backlog for them is out of date. */
@@ -458,8 +477,18 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
 		this.volumetricProgram = program(shaders, "sky/volumetric", "lib/fullscreen.vert", "sky/volumetric.frag");
 		this.blitProgram = program(shaders, "util/blit", "lib/fullscreen.vert", "util/blit.frag");
+		this.bloomBrightProgram = program(shaders, "bloom/bright", "lib/fullscreen.vert", "bloom/bright.frag");
+		this.bloomCompositeProgram = program(shaders, "bloom/composite", "lib/fullscreen.vert", "bloom/composite.frag");
+		this.bloomAcrossProgram = device.createProgram(ProgramDesc.graphics("bloom/blur across", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("bloom/blur.frag", shaders, Map.of("HORIZONTAL", "")).source()));
+		this.bloomDownProgram = program(shaders, "bloom/blur down", "lib/fullscreen.vert", "bloom/blur.frag");
 		this.cullProgram = device.createProgram(ProgramDesc.compute("cull/sections",
 			GlslPreprocessor.process("cull/sections.comp", shaders, Map.of()).source()));
+		this.traceBounceProgram = program(shaders, "trace/bounce", "lib/fullscreen.vert", "trace/bounce.frag");
+		this.traceDenoiseProgram = program(shaders, "trace/denoise", "lib/fullscreen.vert", "trace/denoise.frag");
+		this.traceMirrorProgram = device.createProgram(ProgramDesc.compute("trace/mirror",
+			GlslPreprocessor.process("trace/mirror.comp", shaders, Map.of()).source()));
+		this.traceWaterProgram = program(shaders, "trace/water", "terrain/forward.vert", "trace/water.frag");
 		this.traceDepthProgram = device.createProgram(ProgramDesc.compute("trace/depth",
 			GlslPreprocessor.process("trace/depth.comp", shaders, Map.of()).source()));
 		this.pyramidProgram = device.createProgram(ProgramDesc.compute("cull/pyramid",
@@ -1270,7 +1299,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		// what stands in them before this is whatever pass came last, a shadow map's or a light's among them)
 		if (sunTracer != null)
 			writeUniforms(view, 0);
-		traceSun();
+		traceSun(view);
 		writeUniforms(view, 0);
 
 		device.pushDebugGroup("terrain resolve");
@@ -1295,8 +1324,14 @@ public final class TerrainRenderer implements AutoCloseable {
 			layers.add(bound(FOR_RESOLVE, 10, entityMap.depth, shadowSampler));
 		if (farShadowActive)
 			layers.add(bound(FOR_RESOLVE, 13, far.shadowTexture(), shadowSampler));
-		if (tracedLight != null)
+		if (tracedLight != null) {
 			layers.add(new TextureBinding(12, tracedLight, layerSampler));
+			layers.add(new TextureBinding(15, steadySun[steadyTurn], layerSampler));
+			if (bounceTraced)
+				layers.add(new TextureBinding(16, gatheredBounce[steadyTurn], layerSampler));
+		}
+		if (tracedMirror != null)
+			layers.add(new TextureBinding(14, tracedMirror, layerSampler));
 		device.drawFullscreen(resolveProgram, null, layers, uniforms);
 		timings.end(RESOLVE);
 		device.popDebugGroup();
@@ -1444,6 +1479,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			sunTracer.close();
 		sunTracer = tracer;
 		tracedLight = null;
+		tracerAtlas = null;
 		tracerFailed = false;
 		tracerBacklog.clear();
 		tracerKnows.clear();
@@ -1452,13 +1488,25 @@ public final class TerrainRenderer implements AutoCloseable {
 			terrain.forEachOpaque((section, range, vertices) -> tracerBacklog.add(new long[] {section, range.block(), range.offset(), vertices}));
 	}
 
+	/** Whether still water and smooth blocks mirror what rays find, while there is a tracer (and reflections are on). */
+	public void setTracedReflections(boolean on) {
+		tracedReflections = on;
+	}
+
+	/** How strong light that has bounced once is, while there is a tracer: 1 for as the rays find it, 0 for none. */
+	public void setTracedBounce(float strength) {
+		tracedBounce = Math.max(0, strength);
+	}
+
 	public SunTracer sunTracer() {
 		return sunTracer;
 	}
 
 	/** This frame's rays: the frame's depth is drawn where the tracer reads it, and the tracer is asked. */
-	private void traceSun() {
+	private void traceSun(View view) {
 		tracedLight = null;
+		tracedMirror = null;
+		bounceTraced = false;
 		if (sunTracer == null || tracerFailed || !shadowActive || !engineLighting || debugLayer != DebugLayer.NONE || gbuffer == null)
 			return;
 		try {
@@ -1481,16 +1529,75 @@ public final class TerrainRenderer implements AutoCloseable {
 			if (image == null)
 				return;
 			// (stored by a compute shader, not drawn: shaders/trace/depth.comp says why)
-			device.dispatchCompute(traceDepthProgram, List.of(), List.of(new TextureBinding(0, depthCopy, layerSampler)), List.of(new ImageBinding(0, image, 0)),
-				uniforms, (gbufferWidth + 7) / 8, (gbufferHeight + 7) / 8, 1);
-			for (int i = 0; i < 16; i++)
-				tracerMatrix[i] = uniformBytes.getFloat(64 + i * 4);
-			tracedLight = sunTracer.trace(tracerMatrix, uniformBytes.getInt(176), uniformBytes.getInt(180), uniformBytes.getInt(184), uniformBytes.getFloat(192),
-				uniformBytes.getFloat(196), uniformBytes.getFloat(200), uniformBytes.getFloat(336), uniformBytes.getFloat(340), uniformBytes.getFloat(344));
+			device.dispatchCompute(traceDepthProgram, List.of(),
+				List.of(new TextureBinding(0, depthCopy, layerSampler), new TextureBinding(1, normal, layerSampler)), List.of(new ImageBinding(0, image, 0)), uniforms,
+				(image.width() + 7) / 8, (image.height() + 7) / 8, 1);
+			// the block atlas, for rays to read where quads have holes: sent when it is first seen and when it is made again
+			GpuTexture blocks = texture(view.atlasHandle(), true);
+			if (blocks != tracerAtlas || blocks.width() != tracerAtlasWidth || blocks.height() != tracerAtlasHeight) {
+				tracerAtlas = blocks;
+				tracerAtlasWidth = blocks.width();
+				tracerAtlasHeight = blocks.height();
+				ByteBuffer pixels = direct(blocks.width() * blocks.height() * 4);
+				device.readTexture(blocks, 0, pixels);
+				sunTracer.setAtlas(pixels, blocks.width(), blocks.height());
+			}
+			int lit = Math.min(lightCount, 63);
+			for (int i = 0; i < lit; i++) {
+				tracerLights[i * 4] = (float) (lightPlace[i * 3] - view.cameraX());
+				tracerLights[i * 4 + 1] = (float) (lightPlace[i * 3 + 1] - view.cameraY());
+				tracerLights[i * 4 + 2] = (float) (lightPlace[i * 3 + 2] - view.cameraZ());
+				tracerLights[i * 4 + 3] = lightLook[i * 4];
+			}
+			// Mirrored rays, for still water and smooth blocks. Water is not in the G-buffer, so its surface is drawn first,
+			// depth only, to say where those rays begin.
+			boolean mirroring = tracedReflections && reflections, bouncing = tracedBounce > 0;
+			GpuTexture mirror = mirroring || bouncing ? sunTracer.mirrorImage() : null;
+			if (mirror != null) {
+				device.clearColor(waterDepthTarget, 0, 1, 0, 0, 0);
+				device.clearDepth(waterDepthTarget, 1);
+				gatherTranslucent(view);
+				if (mirroring && !items.isEmpty()) {
+					int sections = sectionsThisFrame, calls = callsThisFrame;
+					submit(waterDepthTarget, traceWaterProgram, List.of(), DrawState.OPAQUE);
+					// (not counted among the sections drawn: they are drawn for the picture later)
+					sectionsThisFrame = sections;
+					callsThisFrame = calls;
+				}
+				// (the pass's number tells the shader whether mirrored rays are wanted, or the image only cleared for bounced light)
+				writePass(mirroring ? 1 : 0);
+				device.dispatchCompute(traceMirrorProgram, List.of(),
+					List.of(new TextureBinding(0, depthCopy, layerSampler), new TextureBinding(1, normal, layerSampler), new TextureBinding(2, material, layerSampler),
+						new TextureBinding(3, waterDepth, layerSampler)),
+					List.of(new ImageBinding(0, mirror, 0)), uniforms, (mirror.width() + 7) / 8, (mirror.height() + 7) / 8, 1);
+				for (int i = 0; i < 3; i++) {
+					mirrorLight[i] = uniformBytes.getFloat(352 + i * 4);
+					mirrorLight[3 + i] = uniformBytes.getFloat(528 + i * 4);
+					mirrorLight[6 + i] = uniformBytes.getFloat(128 + i * 4);
+				}
+				mirrorLight[9] = view.daylight();
+				mirrorLight[10] = (mirroring ? 1 : 0) + (bouncing ? 2 : 0);
+			}
+			tracedLight = sunTracer.trace(view.cameraX(), view.cameraY(), view.cameraZ(), uniformBytes.getInt(176), uniformBytes.getInt(180), uniformBytes.getInt(184), uniformBytes.getFloat(192),
+				uniformBytes.getFloat(196), uniformBytes.getFloat(200), uniformBytes.getFloat(336), uniformBytes.getFloat(340), uniformBytes.getFloat(344), tracerLights, lit,
+				mirror != null ? mirrorLight : null);
+			tracedMirror = tracedLight != null && mirroring ? mirror : null;
+			bounceTraced = tracedLight != null && mirror != null && bouncing;
+			if (tracedLight != null) {
+				// the sun's answer, steadied over time (shaders/trace/denoise.frag)
+				steadyTurn ^= 1;
+				device.drawFullscreen(traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(0, tracedLight, layerSampler),
+					new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, steadySun[steadyTurn ^ 1], lightmapSampler)), uniforms);
+				if (bounceTraced)
+					device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], List.of(new TextureBinding(0, mirror, layerSampler),
+						new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler),
+						new TextureBinding(3, normal, layerSampler)), uniforms);
+			}
 		} catch (RuntimeException e) {
 			// the shadow maps are still there: traced shadows stop, and the picture goes on with the maps
 			tracerFailed = true;
 			tracedLight = null;
+			tracedMirror = null;
 			org.slf4j.LoggerFactory.getLogger("Aetheris").error("Traced shadows failed and are off until switched on again; the shadow maps are used", e);
 		}
 	}
@@ -1634,6 +1741,37 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * laid over both, for the next frame's reflections to read; and the view it was drawn from, so a point can be found
 	 * in it again.
 	 */
+	/**
+	 * Bloom: what gives off light glows beyond its own outline. Drawn last, over everything, and after the picture has
+	 * been kept for the next frame's reflections (which would otherwise bloom a second time).
+	 */
+	private void drawBloom(View view) {
+		if (bloomStrength <= 0 || !engineLighting || debugLayer != DebugLayer.NONE || gbuffer == null || view.targetWidth() != gbufferWidth
+			|| view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
+			return;
+		device.pushDebugGroup("bloom");
+		device.drawFullscreen(bloomBrightProgram, bloomTarget[0], List.of(new TextureBinding(0, frameColor(view), layerSampler), new TextureBinding(1, light, layerSampler),
+			new TextureBinding(2, albedo, layerSampler), new TextureBinding(3, sharedDepth, layerSampler), new TextureBinding(4, depthCopy, layerSampler)), uniforms);
+		// spread a little: across into the spare, down into "near"
+		device.drawFullscreen(bloomAcrossProgram, bloomTarget[2], List.of(new TextureBinding(0, bloom[0], lightmapSampler)), uniforms);
+		device.drawFullscreen(bloomDownProgram, bloomTarget[0], List.of(new TextureBinding(0, bloom[2], lightmapSampler)), uniforms);
+		// and a lot: three times more, from "near" into "wide"
+		device.drawFullscreen(bloomAcrossProgram, bloomTarget[2], List.of(new TextureBinding(0, bloom[0], lightmapSampler)), uniforms);
+		device.drawFullscreen(bloomDownProgram, bloomTarget[1], List.of(new TextureBinding(0, bloom[2], lightmapSampler)), uniforms);
+		for (int more = 0; more < 2; more++) {
+			device.drawFullscreen(bloomAcrossProgram, bloomTarget[2], List.of(new TextureBinding(0, bloom[1], lightmapSampler)), uniforms);
+			device.drawFullscreen(bloomDownProgram, bloomTarget[1], List.of(new TextureBinding(0, bloom[2], lightmapSampler)), uniforms);
+		}
+		device.drawFullscreenBlended(bloomCompositeProgram, null, List.of(new TextureBinding(0, bloom[0], lightmapSampler), new TextureBinding(1, bloom[1], lightmapSampler)),
+			uniforms);
+		device.popDebugGroup();
+	}
+
+	/** @param strength how strong bloom is: 1 for the standard amount, 0 for none */
+	public void setBloom(float strength) {
+		bloomStrength = Math.max(0, strength);
+	}
+
 	private void keepHistory(View view) {
 		historyValid = false;
 		if (!reflections || !engineLighting || debugLayer != DebugLayer.NONE && debugLayer != DebugLayer.REFLECTIONS || gbuffer == null || view.targetWidth() != gbufferWidth || view.targetHeight() != gbufferHeight
@@ -1774,6 +1912,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		// before them at first, and near water, which it never reached, did not match far water, which it did.)
 		drawVolumetric(view);
 		keepHistory(view);
+		drawBloom(view);
 	}
 
 	/** Draws the blended sections that {@link #gatherTranslucent} found, farthest first. */
@@ -1801,6 +1940,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			textures.add(bound(FOR_FORWARD, 11, lightCells, layerSampler));
 		if (entityMapRead())
 			textures.add(bound(FOR_FORWARD, 10, entityMap.depth, shadowSampler));
+		if (tracedMirror != null)
+			textures.add(new TextureBinding(5, tracedMirror, layerSampler));
 		submit(null, forwardProgram, textures, DrawState.TRANSLUCENT);
 		device.popDebugGroup();
 	}
@@ -1911,14 +2052,14 @@ public final class TerrainRenderer implements AutoCloseable {
 			.putFloat(2860, lightCells != null && lightCount > 0 ? 1 : 0);
 		uniformBytes.putFloat(2832, view.depthScale()).putFloat(2836, view.depthOffset()).putFloat(2840, volumetric).putFloat(2844, 0);
 		entityMap.matrix.get(2752, uniformBytes);
-		uniformBytes.putFloat(2816, entityMapRead() ? 1 : 0).putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, 0).putFloat(2828, 0);
+		uniformBytes.putFloat(2816, entityMapRead() ? 1 : 0).putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, tracedMirror != null ? 1 : 0).putFloat(2828, bounceTraced ? tracedBounce : 0);
 		previousViewProjection.get(2672, uniformBytes);
 		uniformBytes.putFloat(2736, (float) (view.cameraX() - previousX)).putFloat(2740, (float) (view.cameraY() - previousY))
 			.putFloat(2744, (float) (view.cameraZ() - previousZ)).putFloat(2748, historyValid && reflections && engineLighting ? 1 : 0);
 		shadowMaps[0].matrix.get(368, uniformBytes);
 		shadowMaps[1].matrix.get(432, uniformBytes);
 		uniformBytes.putFloat(496, shadowSize).putFloat(500, shadowMaps[1].radius).putFloat(504, shadowActive ? 1 : 0).putFloat(508, shadowMaps[0].radius);
-		uniformBytes.putFloat(2912, farShadowActive ? 1 : 0).putFloat(2916, 1f / far.shadowSize()).putFloat(2920, far.shadowTexelBlocks()).putFloat(2924, 0);
+		uniformBytes.putFloat(2912, farShadowActive ? 1 : 0).putFloat(2916, 1f / far.shadowSize()).putFloat(2920, far.shadowTexelBlocks()).putFloat(2924, bloomStrength);
 		boolean farDrawn = far.drawing();
 		uniformBytes.putFloat(2928, far.coverBlocks()).putFloat(2932, farDrawn ? far.reachBlocks() : 0).putFloat(2936, far.dissolveBlocks()).putFloat(2940, far.bandShare());
 		(farShadowActive ? far.shadowMatrix() : farShadowBuilding).get(2944, uniformBytes);
@@ -1977,6 +2118,24 @@ public final class TerrainRenderer implements AutoCloseable {
 		shafts = device.createTexture(TextureDesc.of("g-buffer/light in the air", Math.max(1, gbufferWidth / 2), Math.max(1, gbufferHeight / 2), TextureFormat.RGBA8,
 			MemoryCategory.FRAME));
 		shaftsTarget = device.createFramebuffer(new FramebufferDesc("light in the air", List.of(shafts), null));
+		for (int i = 0; i < 3; i++) {
+			bloom[i] = device.createTexture(TextureDesc.of("g-buffer/bloom " + i, Math.max(1, gbufferWidth / 4), Math.max(1, gbufferHeight / 4), TextureFormat.RGBA16F,
+				MemoryCategory.FRAME));
+			bloomTarget[i] = device.createFramebuffer(new FramebufferDesc("bloom " + i, List.of(bloom[i]), null));
+		}
+		for (int i = 0; i < 2; i++) {
+			steadySun[i] = layer("traced sun, steadied " + i, TextureFormat.R32F);
+			steadySunTarget[i] = device.createFramebuffer(new FramebufferDesc("traced sun, steadied " + i, List.of(steadySun[i]), null));
+			device.clearColor(steadySunTarget[i], 0, 1, 0, 0, 0);
+		}
+		for (int i = 0; i < 2; i++) {
+			gatheredBounce[i] = layer("bounced light " + i, TextureFormat.RGBA16F);
+			gatheredBounceTarget[i] = device.createFramebuffer(new FramebufferDesc("bounced light " + i, List.of(gatheredBounce[i]), null));
+			device.clearColor(gatheredBounceTarget[i], 0, 0, 0, 0, 0);
+		}
+		waterDepth = layer("water's surface", TextureFormat.R32F);
+		waterDepthBuffer = layer("water's surface, depth", TextureFormat.DEPTH32F);
+		waterDepthTarget = device.createFramebuffer(new FramebufferDesc("water's surface", List.of(waterDepth), waterDepthBuffer));
 		behindWater = layer("behind water", TextureFormat.RGBA8);
 		behindWaterTarget = device.createFramebuffer(new FramebufferDesc("behind water", List.of(behindWater), null));
 		cloudDepth = layer("depth for the clouds", TextureFormat.R32F);
@@ -2032,7 +2191,22 @@ public final class TerrainRenderer implements AutoCloseable {
 		cloudDepth.close();
 		behindWaterTarget.close();
 		behindWater.close();
+		for (int i = 0; i < 2; i++) {
+			steadySunTarget[i].close();
+			steadySun[i].close();
+		}
+		for (int i = 0; i < 2; i++) {
+			gatheredBounceTarget[i].close();
+			gatheredBounce[i].close();
+		}
+		waterDepthTarget.close();
+		waterDepth.close();
+		waterDepthBuffer.close();
 		shaftsTarget.close();
+		for (int i = 0; i < 3; i++) {
+			bloomTarget[i].close();
+			bloom[i].close();
+		}
 		shafts.close();
 		gbuffer = null;
 	}
@@ -2182,10 +2356,18 @@ public final class TerrainRenderer implements AutoCloseable {
 		cloudsProgram.close();
 		volumetricProgram.close();
 		blitProgram.close();
+		bloomBrightProgram.close();
+		bloomCompositeProgram.close();
+		bloomAcrossProgram.close();
+		bloomDownProgram.close();
 		foreignLightProgram.close();
 		cullProgram.close();
 		pyramidProgram.close();
 		traceDepthProgram.close();
+		traceMirrorProgram.close();
+		traceDenoiseProgram.close();
+		traceBounceProgram.close();
+		traceWaterProgram.close();
 		forwardProgram.close();
 		gbufferProgram.close();
 		resolveProgram.close();

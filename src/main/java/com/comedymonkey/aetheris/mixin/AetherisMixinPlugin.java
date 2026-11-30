@@ -26,6 +26,7 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 	static {
 		TARGETS.put("EntityRenderDispatcherMixin", "net.minecraft.client.renderer.entity.EntityRenderDispatcher");
 		TARGETS.put("GameRendererMixin", "net.minecraft.client.renderer.GameRenderer");
+		TARGETS.put("GlStateManagerMixin", "com.mojang.blaze3d.platform.GlStateManager");
 		TARGETS.put("LevelRendererMixin", "net.minecraft.client.renderer.LevelRenderer");
 		TARGETS.put("RenderTargetMixin", "com.mojang.blaze3d.pipeline.RenderTarget");
 		TARGETS.put("SectionCompilerMixin", "net.minecraft.client.renderer.chunk.SectionCompiler");

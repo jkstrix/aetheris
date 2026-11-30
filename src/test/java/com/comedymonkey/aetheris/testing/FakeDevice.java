@@ -240,6 +240,11 @@ public final class FakeDevice implements GfxDevice {
 	}
 
 	@Override
+	public void readTexture(GpuTexture texture, int level, ByteBuffer into) {
+		use(texture);
+	}
+
+	@Override
 	public void readBuffer(GpuBuffer buffer, long offset, ByteBuffer into) {
 		use(buffer);
 		ByteBuffer memory = ((Buffer) buffer).memory;

@@ -29,6 +29,8 @@ final class QuadSink implements VertexConsumer {
 	private int flags;
 	/** What gives each vertex written through the chained setters its material number; null for none (0). */
 	private ShoreDistance shore;
+	/** With FLAG_EMITS set: the only textures whose quads keep it; null for all of them. */
+	private java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> glowing;
 
 	// a vertex being assembled through the chained setters
 	private boolean pending;
@@ -51,6 +53,11 @@ final class QuadSink implements VertexConsumer {
 		// (a part-quad left by a broken renderer goes no further)
 		heldCount = 0;
 		this.flags = flags;
+	}
+
+	/** Sets which textures' quads may be marked as glowing among those that follow; null for any. */
+	void glowing(java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> glowing) {
+		this.glowing = glowing;
 	}
 
 	/**
@@ -168,6 +175,15 @@ final class QuadSink implements VertexConsumer {
 	}
 
 	/**
+	 * Whether a quad's model gave it block light of its own ("neoforge_data": {"block_light": 1 to 15} on the face or
+	 * its element, which NeoForge bakes into the quad's light coordinates).
+	 */
+	static boolean declaresLight(BakedQuad quad) {
+		int[] data = quad.getVertices();
+		return data.length >= IQuadTransformer.STRIDE && (data[IQuadTransformer.UV2] & 0xFFFF) >> 4 > 0;
+	}
+
+	/**
 	 * One quad of a block model. {@code brightness} is, per corner, ambient occlusion times directional shade; meshing
 	 * runs with the shade switched off ({@link UnshadedRegion}), so it is ambient occlusion alone and is stored as such.
 	 */
@@ -180,6 +196,12 @@ final class QuadSink implements VertexConsumer {
 		Matrix4f transform = pose.pose();
 		int corners = data.length / IQuadTransformer.STRIDE;
 		int quadFlags = quad.isShade() ? flags : flags | TerrainVertex.FLAG_UNSHADED;
+		if (glowing != null && !glowing.contains(quad.getSprite()))
+			quadFlags &= ~TerrainVertex.FLAG_EMITS;
+		// A quad whose model gives it block light of its own is one its maker says gives off light: all of it glows, and
+		// the guess made for the rest of a light-giving block (the bright parts of its texture) is not made for it.
+		if (declaresLight(quad))
+			quadFlags = quadFlags & ~TerrainVertex.FLAG_EMITS | TerrainVertex.FLAG_EMITS_WHOLE;
 		for (int corner = 0; corner < corners; corner++) {
 			int at = corner * IQuadTransformer.STRIDE;
 			transform.transformPosition(Float.intBitsToFloat(data[at + IQuadTransformer.POSITION]),

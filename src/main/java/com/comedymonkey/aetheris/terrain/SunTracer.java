@@ -26,24 +26,52 @@ public interface SunTracer extends AutoCloseable {
 	void sectionReleased(long section);
 
 	/**
-	 * The image the frame's depth is to be stored in for the tracer to read, one number a pixel as the G-buffer keeps
-	 * it; made again when the size changes. Null if the tracer cannot work at this size. It is to be written by a
+	 * The image each pixel's rays' start and facing are to be stored in for the tracer (shaders/trace/depth.comp);
+	 * made again when the size changes. Null if the tracer cannot work at this size. It is to be written by a
 	 * compute shader's image store and not drawn into as a render target: see shaders/trace/depth.comp for why.
 	 */
 	GpuTexture depthImage(int width, int height);
 
 	/**
-	 * Sends this frame's rays. To be called after the depth has been stored in {@link #depthImage}.
-	 *
-	 * @param inverseViewProjection from clip space to camera-relative world position, sixteen numbers, column by column
-	 * @param cameraBlockX          the block the camera is in
-	 * @param cameraFractionX       and where in that block it is
-	 * @param towardsLightX         the direction towards the sun or moon
-	 * @return for each pixel, in red, how much of the light arrives (0 to 1); or null if there is nothing to read this
-	 *         frame (nothing built yet), and the shadow maps are to be read as before
+	 * The image mirrored rays' starts and directions are to be stored in (shaders/trace/mirror.comp), the same size as
+	 * {@link #depthImage}'s, which must have been asked for first. The tracer answers in it: the light that came back
+	 * along each ray, and in alpha whether the ray met anything. Null if there is none.
 	 */
-	GpuTexture trace(float[] inverseViewProjection, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX, float cameraFractionY,
-		float cameraFractionZ, float towardsLightX, float towardsLightY, float towardsLightZ);
+	GpuTexture mirrorImage();
+
+	/**
+	 * The shapes of what moves (entities), for rays to be stopped by: {@code quadCount} quads, four corners each, three
+	 * 32-bit floats a corner, relative to the place given (where the camera was when they were taken). They stand
+	 * until given again; none for no entities. Only read during the call.
+	 */
+	void setEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ);
+
+	/**
+	 * The block atlas, for rays that meet a quad with holes in it to read: red, green, blue and alpha bytes, row by row.
+	 * Only read during the call. Until it is given, every quad counts as solid all over.
+	 */
+	void setAtlas(ByteBuffer pixels, int width, int height);
+
+	/**
+	 * Sends this frame's rays. To be called after the rays' starts have been stored in {@link #depthImage}.
+	 *
+	 * @param cameraX         where the camera is in the world
+	 * @param cameraBlockX    the block the camera is in
+	 * @param cameraFractionX and where in that block it is
+	 * @param towardsLightX   the direction towards the sun or moon
+	 * @param lightPlaces     the light sources, four numbers each: where it is relative to the camera, and how far its
+	 *                        light reaches in blocks
+	 * @param lightCount      how many of them; no more than 63 are asked about
+	 * @param mirrorLight     null for neither mirrored nor bounced rays this frame; else eleven numbers, ten for lighting what such rays meet: the
+	 *                        sun's or moon's light (red, green, blue, as the lighting pass has it), the colour of the sky
+	 *                        overhead, the colour of the horizon (both as the screen has them), how far it is day (0 to 1); and last which rays are wanted: 1 mirrored, 2 bounced, 3 both. The
+	 *                        mirror image must have been given its starts, or cleared, first
+	 * @return for each pixel: in alpha how much of the sun's light arrives (0 to 1), and in red, green and blue a bit
+	 *         for each light source whose light reaches the place, twenty-one a channel as whole numbers (light 0 is
+	 *         red's lowest bit); or null if there is nothing to read this frame, and the shadow maps are to be read
+	 */
+	GpuTexture trace(double cameraX, double cameraY, double cameraZ, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX, float cameraFractionY, float cameraFractionZ,
+		float towardsLightX, float towardsLightY, float towardsLightZ, float[] lightPlaces, int lightCount, float[] mirrorLight);
 
 	/** What it holds and has done, as a line of text for the log. */
 	String stats();

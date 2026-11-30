@@ -163,10 +163,21 @@ public final class AetherisClient {
 			float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
 			// entities' shadows: the game draws them into the engine's map before the engine's own passes begin
 			if (pass == TerrainRenderer.Pass.OPAQUE) {
-				renderer.setEntityShadows(AetherisConfig.ENTITY_SHADOWS.get() && !EntityShadows.failed());
-				TerrainRenderer.EntityShadowTarget target = renderer.beginEntityShadows(view);
-				if (target != null)
-					EntityShadows.draw(mc, renderer, target, target.reach(), partial, cameraX, cameraY, cameraZ);
+				// With rays, entities cast their shadows by being in what the rays are sent through, and the shadow map of
+				// entities is neither drawn nor read (the owner: "if raytracing is on turn the other shadows off and use a
+				// proper shadow pass"). Without rays the map is drawn as before.
+				boolean byRays = renderer.sunTracer() != null && AetherisConfig.ENTITY_SHADOWS.get();
+				renderer.setEntityShadows(AetherisConfig.ENTITY_SHADOWS.get() && !EntityShadows.failed() && renderer.sunTracer() == null);
+				if (byRays) {
+					EntityCapture.update(mc, renderer, 48, partial, cameraX, cameraY, cameraZ);
+				} else {
+					if (renderer.sunTracer() != null)
+						renderer.sunTracer().setEntities(null, 0, 0, 0, 0);
+					EntityCapture.forget();
+					TerrainRenderer.EntityShadowTarget target = renderer.beginEntityShadows(view);
+					if (target != null)
+						EntityShadows.draw(mc, renderer, target, target.reach(), partial, cameraX, cameraY, cameraZ);
+				}
 			}
 		} catch (RuntimeException | Error e) {
 			controller.fail("preparing the terrain pass", e);
@@ -359,7 +370,10 @@ public final class AetherisClient {
 		renderer.setGlareAdapt(glareAdapt);
 		renderer.setVolumetric(AetherisConfig.VOLUMETRIC.get() / 100f);
 		renderer.setLook(AetherisConfig.LOOK.get() / 100f);
+		renderer.setBloom(AetherisConfig.BLOOM.get() / 100f);
 		// traced shadows: made when switched on, closed when switched off (the renderer closes what it is given)
+		renderer.setTracedReflections(AetherisConfig.TRACED_REFLECTIONS.get());
+		renderer.setTracedBounce(AetherisConfig.TRACED_BOUNCE.get() / 100f);
 		boolean traced = (AetherisConfig.TRACED_SHADOWS.get() || Boolean.getBoolean("aetheris.devTraced")) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
 		if (!traced) {
 			renderer.setSunTracer(null);
@@ -367,6 +381,7 @@ public final class AetherisClient {
 		} else if (renderer.sunTracer() == null && !tracedShadowsFailed) {
 			try {
 				renderer.setSunTracer(com.comedymonkey.aetheris.gfx.vk.TracedSun.create(controller.engine().device()));
+				EntityCapture.forget();
 				LOGGER.info("Traced shadows are on");
 			} catch (RuntimeException | LinkageError e) {
 				tracedShadowsFailed = true;

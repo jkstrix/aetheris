@@ -38,6 +38,12 @@ public interface GfxDevice extends AutoCloseable {
 	/** Copies {@code data}'s remaining bytes into a {@link BufferUsage#DYNAMIC} buffer at {@code offset}. */
 	void writeBuffer(GpuBuffer buffer, long offset, ByteBuffer data);
 
+	/**
+	 * Fills {@code into} with one level of a texture as red, green, blue and alpha bytes, row by row from the texture's
+	 * first row. Waits for the GPU; not for use every frame.
+	 */
+	void readTexture(GpuTexture texture, int level, ByteBuffer into);
+
 	/** Fills {@code into}'s remaining bytes from a buffer at {@code offset}. Waits for the GPU; not for use in a frame. */
 	void readBuffer(GpuBuffer buffer, long offset, ByteBuffer into);
 

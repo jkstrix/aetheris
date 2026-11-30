@@ -40,6 +40,13 @@ public final class TerrainVertex {
 	public static final int FLAG_FLUID = 8;
 	/** The model asks that this quad not be darkened for the way it faces. */
 	public static final int FLAG_UNSHADED = 16;
+	/** The quad belongs to a block that gives light: the bright parts of its texture glow (a lamp's bulb, a torch's flame). */
+	public static final int FLAG_EMITS = 32;
+	/**
+	 * The quad's model says the quad itself gives off light (NeoForge's "neoforge_data": {"block_light": ...} on a face
+	 * or element): the whole of it glows, whatever its texture's brightness. Nothing is guessed for such a quad.
+	 */
+	public static final int FLAG_EMITS_WHOLE = 64;
 
 	private TerrainVertex() {}
 

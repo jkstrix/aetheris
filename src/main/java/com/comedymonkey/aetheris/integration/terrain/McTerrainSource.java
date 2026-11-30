@@ -140,12 +140,15 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 					ModelData data = model.getModelData(unshaded, at, state, region.getModelData(at));
 					random.setSeed(state.getSeed(at));
 					for (RenderType layer : model.getRenderTypes(state, random, data)) {
-						QuadSink sink = sinkFor(layer, opaque, translucent, 0);
+						java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> glowing = glows(state, blocks);
+						QuadSink sink = sinkFor(layer, opaque, translucent, glowing == NONE ? 0 : TerrainVertex.FLAG_EMITS);
+						sink.glowing(glowing == ANY ? null : glowing);
 						pose.pushPose();
 						pose.translate(SectionPos.sectionRelative(at.getX()), SectionPos.sectionRelative(at.getY()), SectionPos.sectionRelative(at.getZ()));
 						blocks.renderBatched(state, at, unshaded, pose, sink, true, random, data, layer);
 						pose.popPose();
 						sink.finishPending();
+						sink.glowing(null);
 					}
 				}
 			}
@@ -181,21 +184,135 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 	 * A light-giving block's colour, relative to plain torchlight (which the game's own lightmap already tints warm).
 	 * The game has no colour for a light, so this goes by the block's name; anything not recognised is plain.
 	 */
+	private static final java.util.concurrent.ConcurrentHashMap<BlockState, java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite>> GLOWS = new java.util.concurrent.ConcurrentHashMap<>();
+	/** Stands for "no part of it glows" and for "any part of it may" (a block that is never dark: glowstone, a torch). */
+	private static final java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> NONE = java.util.Set.of(), ANY = new java.util.HashSet<>();
+
+	/**
+	 * Which of a block's textures are what gives its light, so that the bright parts of them glow: a lamp's lit face, a
+	 * torch's flame, a furnace's burning front. {@link #NONE} for a block no part of which does, {@link #ANY} for one
+	 * all of which may. Not the casing of a block that gives light because of what is in it: a tank is as bright with
+	 * lava in it as with water, and it is the lava that glows (the owner, of a copper tank drawn glowing: "it's the lava
+	 * inside this that's emissive, not the casing; if there was water in it it wouldn't glow").
+	 * <p>
+	 * This is a guess, made only for a block whose model does not say for itself: a model that marks faces as giving
+	 * light ("neoforge_data": {"block_light": ...}) has those faces glow and no others ({@link QuadSink#declaresLight}).
+	 * The guess: the state itself must give light, and what glows is the textures it has that the same block's dark
+	 * states have not (those one change of a property away: the lamp switched off, the tank holding water).
+	 */
+	private static java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> glows(BlockState state, BlockRenderDispatcher blocks) {
+		java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> known = GLOWS.get(state);
+		if (known != null)
+			return known;
+		java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> glows = NONE;
+		if (state.getLightEmission() > 0) {
+			java.util.List<net.minecraft.client.renderer.block.model.BakedQuad> lit = quads(state, blocks);
+			boolean declared = false;
+			for (net.minecraft.client.renderer.block.model.BakedQuad quad : lit)
+				declared |= QuadSink.declaresLight(quad);
+			if (!declared) {
+				boolean anyDark = false;
+				java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> dark = new java.util.HashSet<>();
+				for (net.minecraft.world.level.block.state.properties.Property<?> property : state.getProperties())
+					for (BlockState other : others(state, property))
+						if (other.getLightEmission() == 0) {
+							anyDark = true;
+							for (net.minecraft.client.renderer.block.model.BakedQuad quad : quads(other, blocks))
+								dark.add(quad.getSprite());
+						}
+				if (anyDark) {
+					glows = new java.util.HashSet<>();
+					for (net.minecraft.client.renderer.block.model.BakedQuad quad : lit)
+						if (!dark.contains(quad.getSprite()))
+							glows.add(quad.getSprite());
+					if (glows.isEmpty())
+						glows = NONE;
+				} else if (!state.hasBlockEntity())
+					// (never dark, and keeping nothing inside it; one that does is a machine whose contents glow)
+					glows = ANY;
+			}
+		}
+		GLOWS.put(state, glows);
+		return glows;
+	}
+
+	private static <T extends Comparable<T>> java.util.List<BlockState> others(BlockState state, net.minecraft.world.level.block.state.properties.Property<T> property) {
+		java.util.List<BlockState> others = new java.util.ArrayList<>();
+		for (T value : property.getPossibleValues())
+			if (!value.equals(state.getValue(property)))
+				others.add(state.setValue(property, value));
+		return others;
+	}
+
+	/**
+	 * Every quad a state is drawn with, in order. (The model object itself cannot be compared: a block put together from
+	 * parts by its state has one model for all its states, which chooses its parts when asked for its quads.)
+	 */
+	private static java.util.List<net.minecraft.client.renderer.block.model.BakedQuad> quads(BlockState state, BlockRenderDispatcher blocks) {
+		BakedModel model = blocks.getBlockModel(state);
+		java.util.List<net.minecraft.client.renderer.block.model.BakedQuad> all = new java.util.ArrayList<>();
+		RandomSource random = RandomSource.create(42);
+		all.addAll(model.getQuads(state, null, random));
+		for (net.minecraft.core.Direction side : net.minecraft.core.Direction.values()) {
+			random.setSeed(42);
+			all.addAll(model.getQuads(state, side, random));
+		}
+		return all;
+	}
+
 	public static float[] lightColour(BlockState state) {
+		// A block that says what colour it is (a lamp that can be dyed: a property named "color" whose value is a dye's
+		// name) gives light of that colour.
+		for (var property : state.getProperties())
+			if (property.getName().equals("color") || property.getName().equals("colour")) {
+				net.minecraft.world.item.DyeColor dye = net.minecraft.world.item.DyeColor.byName(String.valueOf(state.getValue(property)).toLowerCase(java.util.Locale.ROOT), null);
+				if (dye != null)
+					return dyeLight(dye);
+			}
 		String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
 		if (name.contains("soul"))
 			return SOUL;
+		// (before "redstone": a redstone lamp's light is warm white, not red)
+		if (name.contains("lamp") || name.contains("bulb") || name.contains("glowstone") || name.contains("ochre"))
+			return WARM;
 		if (name.contains("redstone"))
 			return RED;
 		if (name.contains("sea_lantern") || name.contains("conduit") || name.contains("beacon") || name.contains("end_rod") || name.contains("sea_pickle"))
 			return COOL;
+		if (name.contains("pearlescent"))
+			return PINK;
 		if (name.contains("amethyst") || name.contains("portal") || name.contains("crying_obsidian") || name.contains("respawn_anchor"))
 			return PURPLE;
 		if (name.contains("verdant") || name.contains("glow_lichen") || name.contains("sculk"))
 			return GREEN;
+		if (name.contains("shroomlight") || name.contains("jack_o"))
+			return ORANGE;
 		if (name.contains("fire") || name.contains("lava") || name.contains("magma") || name.contains("furnace") || name.contains("smoker"))
 			return FIRE;
 		return PLAIN;
+	}
+
+	private static final float[] WARM = {1.1f, 0.92f, 0.62f}, PINK = {1.15f, 0.7f, 1.0f}, ORANGE = {1.15f, 0.7f, 0.4f};
+	private static final float[][] DYE_LIGHTS = new float[net.minecraft.world.item.DyeColor.values().length][];
+
+	/** A dye's colour as a light's: its hue kept and made strong, as bright as the other lights' colours are. */
+	private static float[] dyeLight(net.minecraft.world.item.DyeColor dye) {
+		float[] light = DYE_LIGHTS[dye.ordinal()];
+		if (light == null) {
+			int colour = dye.getTextureDiffuseColor();
+			float red = (colour >> 16 & 255) / 255f, green = (colour >> 8 & 255) / 255f, blue = (colour & 255) / 255f;
+			float most = Math.max(red, Math.max(green, blue)), least = Math.min(red, Math.min(green, blue));
+			if (most - least < 0.08f)
+				// white, grey and black dyes: plain light
+				light = PLAIN;
+			else {
+				// the hue made stronger (the least part taken down), and the brightest part brought to a little over one
+				float scale = 1.15f / most;
+				light = new float[] {(red - least * 0.6f) * scale, (green - least * 0.6f) * scale, (blue - least * 0.6f) * scale};
+			}
+			DYE_LIGHTS[dye.ordinal()] = light;
+		}
+		return light;
 	}
 
 	/** Which pass a Minecraft render layer's geometry goes to, with the sink set to mark it as that layer needs. */

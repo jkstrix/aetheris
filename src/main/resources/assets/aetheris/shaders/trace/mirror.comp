@@ -1,0 +1,64 @@
+#version 460 core
+// For the tracer's mirrored rays (terrain.SunTracer): where each pixel's ray is to start and which way it goes, stored
+// in the second image the tracer shares. xyz: the start, relative to the camera; w: 0 for a pixel that mirrors nothing,
+// else one more than the ray's direction packed as two numbers of eleven bits (a whole number a 32-bit float holds
+// exactly). The tracer answers in the same pixel: the light that comes back along the ray, and in alpha 1 where the
+// ray met something and 0 where it went off into the sky.
+//
+// A pixel mirrors if still water's surface is the nearest thing in it (trace/water.frag), or if its solid surface is
+// smooth. As with trace/depth.comp, everything that depends on where the pixel is on the screen is worked out here.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "lib/terrain_frame.glsl"
+
+layout(binding = 0) uniform sampler2D uSource;
+layout(binding = 1) uniform sampler2D uNormals;
+layout(binding = 2) uniform sampler2D uMaterial;
+layout(binding = 3) uniform sampler2D uWater;
+layout(rgba32f, binding = 0) uniform writeonly image2D uTarget;
+
+vec3 placeOf(ivec2 texel, ivec2 size, float deep) {
+	vec4 clip = uInverseViewProjection * vec4(vec3((vec2(texel) + 0.5) / vec2(size), deep) * 2.0 - 1.0, 1.0);
+	return clip.xyz / clip.w;
+}
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	// (the picture's size is the frame's; the image is larger, rounded up to whole tiles, and what lies beyond the
+	// frame in it is given nothing to do)
+	ivec2 size = textureSize(uSource, 0), whole = imageSize(uTarget);
+	if (texel.x >= whole.x || texel.y >= whole.y)
+		return;
+	if (texel.x >= size.x || texel.y >= size.y) {
+		imageStore(uTarget, texel, vec4(0.0));
+		return;
+	}
+	// (the culling pass's number, uCull.w, is borrowed while this runs: 1 when mirrored rays are wanted, 0 when the image is only to be cleared
+	// of starts, for bounced light to be written into)
+	if (uCull.w == 0) {
+		imageStore(uTarget, texel, vec4(0.0));
+		return;
+	}
+	float deep = texelFetch(uSource, texel, 0).r, water = texelFetch(uWater, texel, 0).r;
+	vec3 place, normal;
+	if (water < deep) {
+		place = placeOf(texel, size, water);
+		normal = vec3(0.0, 1.0, 0.0);
+	} else if (deep < 1.0 && texelFetch(uMaterial, texel, 0).x < 0.45) {
+		place = placeOf(texel, size, deep);
+		normal = unpackNormal(texelFetch(uNormals, texel, 0).xy * 2.0 - 1.0);
+	} else {
+		imageStore(uTarget, texel, vec4(0.0));
+		return;
+	}
+	float away = length(place);
+	vec3 way = reflect(place / max(away, 1.0e-4), normal);
+	// (nothing from far off, where a mirrored thing is a pixel or two; nor from a surface seen from behind)
+	if (away > 220.0 || dot(way, normal) <= 0.01) {
+		imageStore(uTarget, texel, vec4(0.0));
+		return;
+	}
+	vec2 squeezed = floor((packNormal(way) * 0.5 + 0.5) * 2047.0 + 0.5);
+	imageStore(uTarget, texel, vec4(place + normal * (0.02 + away * 0.002), 1.0 + squeezed.x + squeezed.y * 2048.0));
+}

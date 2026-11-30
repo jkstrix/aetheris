@@ -20,4 +20,18 @@ public abstract class RenderTargetMixin {
 	private void aetheris$buffersRemade(int width, int height, boolean clearError, CallbackInfo ci) {
 		AetherisClient.targetRemade((RenderTarget) (Object) this);
 	}
+
+	/**
+	 * While the entities are being drawn into their shadow map, nothing may bind another target for drawing. Some of the
+	 * game's ways of drawing (item entities, translucent things, weather) finish by binding the game's main target, so
+	 * that whatever was drawn after them in the same batch went to the screen: creatures many blocks away appeared on it
+	 * as flat black shapes seen from the sun's or moon's side, coming and going as the map was redrawn (the owner:
+	 * "strange entity shadow flickering ... entities I can't see and are many blocks away from me"). The bind is turned
+	 * into a bind of the shadow map; outside that pass the game's code runs as before.
+	 */
+	@Inject(method = "bindWrite", at = @At("HEAD"), cancellable = true)
+	private void aetheris$keepShadowTarget(boolean setViewport, CallbackInfo ci) {
+		if (com.comedymonkey.aetheris.integration.EntityShadows.keepTarget())
+			ci.cancel();
+	}
 }

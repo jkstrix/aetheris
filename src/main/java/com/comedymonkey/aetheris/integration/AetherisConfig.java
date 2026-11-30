@@ -22,6 +22,9 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.IntValue VOLUMETRIC;
 	public static final ModConfigSpec.IntValue LOOK;
 	public static final ModConfigSpec.BooleanValue TRACED_SHADOWS;
+	public static final ModConfigSpec.BooleanValue TRACED_REFLECTIONS;
+	public static final ModConfigSpec.IntValue TRACED_BOUNCE;
+	public static final ModConfigSpec.IntValue BLOOM;
 	public static final ModConfigSpec.IntValue FAR_TERRAIN;
 	public static final ModConfigSpec.BooleanValue ENTITY_SHADOWS;
 	public static final ModConfigSpec.BooleanValue REFLECTIONS;
@@ -96,9 +99,21 @@ public final class AetherisConfig {
 			.translation("aetheris.options.sky")
 			.define("sky", true);
 		TRACED_SHADOWS = builder
-			.comment("The sun's and moon's shadows on solid terrain by hardware ray tracing, in place of the shadow maps: sharp where things touch, and right at any distance within the loaded chunks. On a graphics card without ray tracing the shadow maps are used, as they are with this off. Needs shadows. Leaves cast whole-block shadows, and torches, plants and other small things cast none, until rays read textures.")
+			.comment("Shadows by hardware ray tracing, in place of the shadow maps: the sun's and moon's, with soft edges, through leaves, plants and bars as their textures are; and every light source's, each in its own colour. On a graphics card without ray tracing the shadow maps are used, as they are with this off. Needs shadows.")
 			.translation("aetheris.options.tracedShadows")
 			.define("tracedShadows", true);
+		TRACED_REFLECTIONS = builder
+			.comment("Still water and smooth blocks mirror what rays find: the world as it is, what is off the screen included. Needs tracedShadows and reflections. Off, they mirror what the screen shows, as without ray tracing.")
+			.translation("aetheris.options.tracedReflections")
+			.define("tracedReflections", true);
+		TRACED_BOUNCE = builder
+			.comment("Sunlight that has bounced once, by ray tracing: a sunlit wall lights the shade beside it in its own colour. As a percentage of what the rays find; 0 switches it off. Needs tracedShadows.")
+			.translation("aetheris.options.tracedBounce")
+			.defineInRange("tracedBounce", 100, 0, 300);
+		BLOOM = builder
+			.comment("Bloom: lamps' bulbs, flames and whatever else gives off light glow beyond their own outlines. As a percentage of the standard strength; 0 switches it off. Needs engineLighting.")
+			.translation("aetheris.options.bloom")
+			.defineInRange("bloom", 100, 0, 200);
 		LOOK = builder
 			.comment("Fantasy colour, as a percentage: warm sunlight and cool shade, haze that turns blue and then lavender with distance, mist in far valleys, richer greens, warmer earth, turquoise shallows, and a glowing horizon. 0 is the neutral picture. Needs engineLighting.")
 			.translation("aetheris.options.look")

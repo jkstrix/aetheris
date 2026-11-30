@@ -28,10 +28,12 @@ import org.lwjgl.vulkan.VkAccelerationStructureInstanceKHR;
 import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkBufferCreateInfo;
 import org.lwjgl.vulkan.VkBufferDeviceAddressInfo;
+import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkCommandBufferAllocateInfo;
 import org.lwjgl.vulkan.VkCommandBufferBeginInfo;
 import org.lwjgl.vulkan.VkComputePipelineCreateInfo;
+import org.lwjgl.vulkan.VkDescriptorBufferInfo;
 import org.lwjgl.vulkan.VkDescriptorImageInfo;
 import org.lwjgl.vulkan.VkDescriptorPoolCreateInfo;
 import org.lwjgl.vulkan.VkDescriptorPoolSize;
@@ -40,6 +42,8 @@ import org.lwjgl.vulkan.VkDescriptorSetLayoutBinding;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutCreateInfo;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkFenceCreateInfo;
+import org.lwjgl.vulkan.VkImageCreateInfo;
+import org.lwjgl.vulkan.VkImageMemoryBarrier;
 import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkMemoryAllocateFlagsInfo;
 import org.lwjgl.vulkan.VkMemoryAllocateInfo;
@@ -47,6 +51,7 @@ import org.lwjgl.vulkan.VkMemoryBarrier;
 import org.lwjgl.vulkan.VkMemoryRequirements;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
 import org.lwjgl.vulkan.VkPushConstantRange;
+import org.lwjgl.vulkan.VkSamplerCreateInfo;
 import org.lwjgl.vulkan.VkShaderModuleCreateInfo;
 import org.lwjgl.vulkan.VkSubmitInfo;
 import org.lwjgl.vulkan.VkWriteDescriptorSet;
@@ -62,26 +67,35 @@ import com.comedymonkey.aetheris.terrain.SunTracer;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 
 /**
- * The sun's shadows on solid terrain by hardware ray tracing: Vulkan beside the game's OpenGL
- * (docs/architecture/10-phase-plan.md, Vulkan track; measured feasible in docs/phases/06-vulkan-trace-spike.md).
+ * Shadows by hardware ray tracing, of the sun and of the light sources: Vulkan beside the game's OpenGL
+ * (docs/architecture/10-phase-plan.md, Vulkan track; docs/phases/07-traced-sun-shadows-step1.md and 08).
  * <p>
- * Each section's solid quads are kept here a second time, positions only, and a bottom-level acceleration structure
- * is built from them, a few sections a frame as they are meshed. Every frame a top-level structure is built over all
- * of them, placed relative to the camera; the frame's depth, drawn by OpenGL into an image both APIs see, is read by a
- * compute shader that sends one ray from each pixel towards the light; and what it finds goes into a second shared
- * image for OpenGL's lighting pass to read. Work is handed over and back through two shared semaphores, so neither API
- * waits on the CPU for the other.
+ * Each section's solid quads are kept here a second time, sixteen bytes a vertex (where it is, its place in the block
+ * atlas, its tint and its marks), and a bottom-level acceleration structure is built from them, a few sections a
+ * frame as they are meshed. Quads with holes in them (leaves, plants, torches) are a geometry of their own in that
+ * structure, and a ray that meets one reads the atlas there and goes on through a hole. Every frame a top-level
+ * structure is built over all sections, placed relative to the camera, and a compute shader sends rays from every
+ * pixel: towards the sun or moon, and from each light source in reach to the pixel.
  * <p>
- * First version. Known to be missing: leaves and plants are not tested against their textures (a leaf block casts a
- * whole block's shadow; plants drawn as crossed quads cast none); the shadow's edge is softened only by blurring; the
- * positions are a copy, not the engine's own vertex memory; entities and far terrain cast nothing here. Windows only.
+ * One image is shared with OpenGL and both read and write it. OpenGL stores where each pixel's rays are to start and
+ * which way its surface faces; the answers come back in the same pixel. Nothing here may depend on which pixel of the
+ * picture a piece of that image is: the two APIs lay the image's memory out differently (shaders/trace/depth.comp).
+ * <p>
+ * Missing still: entities, block entities and moving structures are not in the structures (entities keep their shadow
+ * map); far terrain keeps its own shadow map. Windows only.
  */
 public final class TracedSun implements SunTracer {
-	/** A structure is built from positions as four unsigned 16-bit numbers: TerrainVertex's first eight bytes. */
-	private static final int POSITION_BYTES = 8;
-	private static final long SLAB_BYTES = 128L << 20, STAGING_BYTES = 48L << 20, SCRATCH_BYTES = 48L << 20;
-	private static final int MOST_INSTANCES = 16384, MOST_BUILDS_A_FRAME = 96, FRAMES = 3;
+	/** A vertex here: x, y, z and marks as four unsigned 16-bit numbers, then its place in the atlas, then its tint. */
+	private static final int VERTEX_BYTES = 16;
+	/** In a vertex's marks: its quad belongs to a thing that gives light, where that light is more than the sky's. */
+	private static final int MARK_OWN_LIGHT = 0x100;
+	private static final long SLAB_BYTES = 128L << 20, STAGING_BYTES = 96L << 20, SCRATCH_BYTES = 48L << 20;
+	private static final int MOST_INSTANCES = 16384, MOST_BUILDS_A_FRAME = 96, FRAMES = 3, MOST_LIGHTS = 63;
 	private static final int USE_BUILD_INPUT = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+	private static final int TABLE_ENTRY_BYTES = 16, PUSH_BYTES = 80;
+	/** The entities' quads: no more than this many, twelve bytes a corner. */
+	private static final int MOST_ENTITY_QUADS = 60_000, ENTITY_VERTEX_BYTES = 12;
+	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("Aetheris");
 
 	/** Memory handed out in pieces from large buffers: a first-fit free list in each. Every piece is a multiple of 256 bytes. */
 	private final class Slab {
@@ -147,17 +161,17 @@ public final class TracedSun implements SunTracer {
 	private static final class Held {
 		int vertexBlock, structureBlock;
 		long vertexOffset, vertexBytes, structureOffset, structureBytes;
-		long structure, structureAddress;
-		int quads, freedAtFrame;
+		long structure, structureAddress, vertexAddress;
+		int solidQuads, holedQuads, freedAtFrame;
 	}
 
-	/** A section's positions waiting to go to the GPU. */
-	private record Waiting(long section, long bytesAt, int bytes, int quads, int ticket) {}
+	/** A section's vertices waiting to go to the GPU: its solid quads first, then those with holes. */
+	private record Waiting(long section, long bytesAt, int bytes, int solidQuads, int holedQuads, int ticket) {}
 
 	private final GfxDevice gfx;
 	private final VulkanDevice vulkan;
 	private final VkDevice device;
-	private final Slab vertices = new Slab(USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+	private final Slab vertices = new Slab(USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 	private final Slab structures = new Slab(VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
 	private final Long2ObjectOpenHashMap<Held> held = new Long2ObjectOpenHashMap<>();
 	private final Long2ObjectOpenHashMap<Integer> tickets = new Long2ObjectOpenHashMap<>();
@@ -165,9 +179,10 @@ public final class TracedSun implements SunTracer {
 	private final ArrayDeque<Held> retired = new ArrayDeque<>();
 	private int nextTicket;
 
-	private final long[] staging, scratch, instances, indices;
-	private final long stagingAt, instancesAt, scratchAddress, instancesAddress, indicesAddress;
+	private final long[] staging, scratch, instances, indices, table, lights;
+	private final long stagingAt, instancesAt, tableAt, lightsAt, scratchAddress, instancesAddress, indicesAddress;
 	private final long instancesScratch = MemoryUtil.nmemAlloc((long) MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF);
+	private final long tableScratch = MemoryUtil.nmemAlloc((long) MOST_INSTANCES * TABLE_ENTRY_BYTES);
 	private final int indexedQuads;
 	private final long world, worldScratchAddress;
 	private final long[] worldStorage, worldScratch;
@@ -176,18 +191,26 @@ public final class TracedSun implements SunTracer {
 	private final boolean[] fenceInUse = new boolean[FRAMES];
 	private final VulkanDevice.SharedSemaphore toVulkan, toOpenGl;
 	private final Gl46Sharing.Semaphore glToVulkan, glToOpenGl;
-	private final long module, setLayout, pipelineLayout, pipeline, pool, set;
+	private final long module, setLayout, pipelineLayout, pipeline, pool, set, sampler;
 	private final List<long[]> buffers = new ArrayList<>();
 
-	private int width, height;
-	private VulkanDevice.SharedImage depthImage;
-	private long depthView;
-	private Gl46Sharing.Texture glDepth;
-	private GpuTexture depthTexture;
+	// the entities: their corners as last given (in ordinary memory), a region of GPU memory for each frame in flight,
+	// and one structure built again whenever they are given anew
+	private final long entityScratch = MemoryUtil.nmemAlloc((long) MOST_ENTITY_QUADS * 4 * ENTITY_VERTEX_BYTES);
+	private long[] entityVertices, entityStorage, entityBuildScratch;
+	private long entityVerticesAt, entityVerticesAddress, entityStructure, entityStructureAddress, entityBuildScratchAddress;
+	private int entityQuads, entityQuadsBuilt;
+	private boolean entitiesChanged;
+	private double entityAnchorX, entityAnchorY, entityAnchorZ;
+	private long atlasImage, atlasMemory, atlasView;
+	private int width, height, paddedWidth, paddedHeight;
+	private VulkanDevice.SharedImage raysImage, mirrorImage;
+	private long raysView, mirrorView;
+	private Gl46Sharing.Texture glRays, glMirror;
+	private GpuTexture raysTexture, mirrorTexture;
 
 	private int frame;
-	private float lastLightY;
-	/** Time spent on the CPU in each part of a frame's work, in nanoseconds, since stats() was last asked: waiting for an earlier frame, building, placing, submitting, the hand-over to OpenGL. */
+	/** Time spent on the CPU in each part of a frame's work, in nanoseconds, since stats() was last asked. */
 	private final long[] spent = new long[5];
 	private int spentFrames;
 	private long builtTotal;
@@ -217,13 +240,19 @@ public final class TracedSun implements SunTracer {
 		stagingAt = map(staging[1], STAGING_BYTES);
 		scratch = buffer(SCRATCH_BYTES + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
 		scratchAddress = address(scratch[0]) + 255 & ~255L;
-		// (A region for each frame that may be in the GPU's hands at once, here and in the staging buffer. The CPU runs up
-		// to three frames ahead of the GPU; with one region, a frame's placements were overwritten by the next frame's
-		// before the GPU had read them, structures not yet built among them, and after half a minute the device was lost.)
+		// A region for each frame that may be in the GPU's hands at once, in every buffer the CPU writes each frame. The CPU
+		// runs up to three frames ahead of the GPU; with one region, a frame's numbers were overwritten by the next frame's
+		// before the GPU had read them, and after half a minute the device was lost.
 		long instanceBytes = (long) MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF * FRAMES;
 		instances = buffer(instanceBytes, USE_BUILD_INPUT, true);
 		instancesAt = map(instances[1], instanceBytes);
 		instancesAddress = address(instances[0]);
+		long tableBytes = (long) MOST_INSTANCES * TABLE_ENTRY_BYTES * FRAMES;
+		table = buffer(tableBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+		tableAt = map(table[1], tableBytes);
+		long lightBytes = (long) (MOST_LIGHTS + 1) * 16 * FRAMES;
+		lights = buffer(lightBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+		lightsAt = map(lights[1], lightBytes);
 
 		// Every section's quads are indexed the same way (0 1 2, 0 2 3, then the next four), so one list of indices serves all.
 		indexedQuads = 1 << 18;
@@ -283,17 +312,26 @@ public final class TracedSun implements SunTracer {
 			glToVulkan = Gl46Sharing.importSemaphore(toVulkan.handle());
 			glToOpenGl = Gl46Sharing.importSemaphore(toOpenGl.handle());
 
-			ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced sun", SHADER);
+			check(vkCreateSampler(device, VkSamplerCreateInfo.calloc(stack).sType$Default()
+				.magFilter(VK_FILTER_NEAREST).minFilter(VK_FILTER_NEAREST).mipmapMode(VK_SAMPLER_MIPMAP_MODE_NEAREST)
+				.addressModeU(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE).addressModeV(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+				.addressModeW(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE), null, handle), "creating the atlas's sampler");
+			sampler = handle.get(0);
+
+			ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", SHADER.replace("%DEBUG_MIRROR%", Boolean.getBoolean("aetheris.devMirrorDebug") ? "true" : "false"));
 			try {
 				check(vkCreateShaderModule(device, VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(spirv), null, handle), "creating the shader module");
 				module = handle.get(0);
 			} finally {
 				MemoryUtil.memFree(spirv);
 			}
-			VkDescriptorSetLayoutBinding.Buffer bindings = VkDescriptorSetLayoutBinding.calloc(3, stack);
+			VkDescriptorSetLayoutBinding.Buffer bindings = VkDescriptorSetLayoutBinding.calloc(6, stack);
 			bindings.get(0).binding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
 			bindings.get(1).binding(1).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
-			bindings.get(2).binding(2).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
+			bindings.get(2).binding(2).descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
+			bindings.get(3).binding(3).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
+			bindings.get(4).binding(4).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
+			bindings.get(5).binding(5).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
 			check(vkCreateDescriptorSetLayout(device, VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default().pBindings(bindings), null, handle),
 				"creating the descriptor layout");
 			setLayout = handle.get(0);
@@ -308,26 +346,58 @@ public final class TracedSun implements SunTracer {
 				.layout(pipelineLayout);
 			check(vkCreateComputePipelines(device, VK_NULL_HANDLE, pipelineInfo, null, handle), "creating the tracing pipeline");
 			pipeline = handle.get(0);
-			VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(2, stack);
+			VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(4, stack);
 			poolSizes.get(0).type(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(1);
 			poolSizes.get(1).type(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(2);
+			poolSizes.get(2).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(1);
+			poolSizes.get(3).type(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(2);
 			check(vkCreateDescriptorPool(device, VkDescriptorPoolCreateInfo.calloc(stack).sType$Default().maxSets(1).pPoolSizes(poolSizes), null, handle),
 				"creating the descriptor pool");
 			pool = handle.get(0);
 			check(vkAllocateDescriptorSets(device, VkDescriptorSetAllocateInfo.calloc(stack).sType$Default().descriptorPool(pool).pSetLayouts(stack.longs(setLayout)),
 				handle), "allocating the descriptor set");
 			set = handle.get(0);
-			VkWriteDescriptorSet.Buffer write = VkWriteDescriptorSet.calloc(1, stack);
-			write.get(0).sType$Default().dstSet(set).dstBinding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(1)
+			VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(3, stack);
+			writes.get(0).sType$Default().dstSet(set).dstBinding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(1)
 				.pNext(VkWriteDescriptorSetAccelerationStructureKHR.calloc(stack).sType$Default().pAccelerationStructures(stack.longs(world)).address());
-			vkUpdateDescriptorSets(device, write, null);
+			writes.get(1).sType$Default().dstSet(set).dstBinding(3).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1)
+				.pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(table[0]).offset(0).range(VK_WHOLE_SIZE));
+			writes.get(2).sType$Default().dstSet(set).dstBinding(4).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1)
+				.pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(lights[0]).offset(0).range(VK_WHOLE_SIZE));
+			vkUpdateDescriptorSets(device, writes, null);
 		}
+		long entityBytes = (long) MOST_ENTITY_QUADS * 4 * ENTITY_VERTEX_BYTES;
+		entityVertices = buffer(entityBytes * FRAMES, USE_BUILD_INPUT, true);
+		entityVerticesAt = map(entityVertices[1], entityBytes * FRAMES);
+		entityVerticesAddress = address(entityVertices[0]);
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			VkAccelerationStructureGeometryKHR.Buffer geometry = entityGeometry(stack, 0, MOST_ENTITY_QUADS);
+			VkAccelerationStructureBuildGeometryInfoKHR.Buffer build = entityBuild(stack, geometry);
+			VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
+			vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, build.get(0), stack.ints(MOST_ENTITY_QUADS * 2), sizes);
+			entityStorage = buffer(sizes.accelerationStructureSize(), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
+			entityBuildScratch = buffer(sizes.buildScratchSize() + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
+			entityBuildScratchAddress = address(entityBuildScratch[0]) + 255 & ~255L;
+			LongBuffer handle = stack.mallocLong(1);
+			check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(stack)
+				.sType$Default()
+				.buffer(entityStorage[0])
+				.size(sizes.accelerationStructureSize())
+				.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR), null, handle), "creating the entities' structure");
+			entityStructure = handle.get(0);
+			entityStructureAddress = vkGetAccelerationStructureDeviceAddressKHR(device,
+				VkAccelerationStructureDeviceAddressInfoKHR.calloc(stack).sType$Default().accelerationStructure(entityStructure));
+		}
+		// until the block atlas is given: one white texel, which has no holes
+		ByteBuffer white = MemoryUtil.memAlloc(4);
+		white.putInt(0, -1);
+		setAtlas(white, 1, 1);
+		MemoryUtil.memFree(white);
 	}
 
 	private VkAccelerationStructureGeometryKHR.Buffer worldGeometry(MemoryStack stack, int slot) {
 		VkAccelerationStructureGeometryKHR.Buffer geometry = VkAccelerationStructureGeometryKHR.calloc(1, stack).sType$Default()
-			.geometryType(VK_GEOMETRY_TYPE_INSTANCES_KHR)
-			.flags(VK_GEOMETRY_OPAQUE_BIT_KHR);
+			.geometryType(VK_GEOMETRY_TYPE_INSTANCES_KHR);
 		geometry.geometry().instances().sType$Default().arrayOfPointers(false);
 		geometry.geometry().instances().data().deviceAddress(instancesAddress + (long) slot * MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF);
 		return geometry;
@@ -342,82 +412,150 @@ public final class TracedSun implements SunTracer {
 			.geometryCount(1);
 	}
 
+	private VkAccelerationStructureGeometryKHR.Buffer entityGeometry(MemoryStack stack, int slot, int quads) {
+		VkAccelerationStructureGeometryKHR.Buffer geometry = VkAccelerationStructureGeometryKHR.calloc(1, stack).sType$Default()
+			.geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR)
+			.flags(VK_GEOMETRY_OPAQUE_BIT_KHR);
+		geometry.geometry().triangles().sType$Default()
+			.vertexFormat(VK_FORMAT_R32G32B32_SFLOAT)
+			.vertexStride(ENTITY_VERTEX_BYTES)
+			.maxVertex(Math.max(quads * 4 - 1, 0))
+			.indexType(VK_INDEX_TYPE_UINT32);
+		geometry.geometry().triangles().vertexData().deviceAddress(entityVerticesAddress + (long) slot * MOST_ENTITY_QUADS * 4 * ENTITY_VERTEX_BYTES);
+		geometry.geometry().triangles().indexData().deviceAddress(indicesAddress);
+		return geometry;
+	}
+
+	private VkAccelerationStructureBuildGeometryInfoKHR.Buffer entityBuild(MemoryStack stack, VkAccelerationStructureGeometryKHR.Buffer geometry) {
+		return VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack).sType$Default()
+			.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
+			.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
+			.mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
+			.pGeometries(geometry)
+			.geometryCount(1);
+	}
+
+	@Override
+	public void setEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {
+		if (closed)
+			return;
+		entityQuads = Math.min(Math.max(quadCount, 0), MOST_ENTITY_QUADS);
+		if (entityQuads > 0)
+			MemoryUtil.memCopy(MemoryUtil.memAddress(corners), entityScratch, (long) entityQuads * 4 * ENTITY_VERTEX_BYTES);
+		entityAnchorX = anchorX;
+		entityAnchorY = anchorY;
+		entityAnchorZ = anchorZ;
+		entitiesChanged = true;
+	}
+
+	@Override
+	public void setAtlas(ByteBuffer pixels, int atlasWidth, int atlasHeight) {
+		if (closed)
+			return;
+		long bytes = (long) atlasWidth * atlasHeight * 4;
+		waitForAll();
+		long[] stage = buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+		long at = map(stage[1], bytes);
+		MemoryUtil.memCopy(MemoryUtil.memAddress(pixels), at, bytes);
+		vkUnmapMemory(device, stage[1]);
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			LongBuffer handle = stack.mallocLong(1);
+			check(vkCreateImage(device, VkImageCreateInfo.calloc(stack).sType$Default()
+				.imageType(VK_IMAGE_TYPE_2D)
+				.format(VK_FORMAT_R8G8B8A8_UNORM)
+				.extent(extent -> extent.set(atlasWidth, atlasHeight, 1))
+				.mipLevels(1).arrayLayers(1).samples(VK_SAMPLE_COUNT_1_BIT).tiling(VK_IMAGE_TILING_OPTIMAL)
+				.usage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+				.sharingMode(VK_SHARING_MODE_EXCLUSIVE).initialLayout(VK_IMAGE_LAYOUT_UNDEFINED), null, handle), "creating the atlas's image");
+			long image = handle.get(0);
+			VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
+			vkGetImageMemoryRequirements(device, image, requirements);
+			check(vkAllocateMemory(device, VkMemoryAllocateInfo.calloc(stack).sType$Default()
+				.allocationSize(requirements.size())
+				.memoryTypeIndex(VulkanDevice.memoryType(vulkan.physical(), requirements.memoryTypeBits(), VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, stack)), null, handle),
+				"allocating the atlas's image");
+			long memory = handle.get(0);
+			check(vkBindImageMemory(device, image, memory, 0), "binding the atlas's image");
+			vulkan.runAndWait(commandBuffer -> {
+				try (MemoryStack inner = MemoryStack.stackPush()) {
+					VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, inner).sType$Default()
+						.dstAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).oldLayout(VK_IMAGE_LAYOUT_UNDEFINED).newLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+						.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).image(image);
+					barrier.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, null, barrier);
+					VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, inner);
+					region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+					region.imageExtent().set(atlasWidth, atlasHeight, 1);
+					vkCmdCopyBufferToImage(commandBuffer, stage[0], image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+					barrier.srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT).oldLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+						.newLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, null, barrier);
+				}
+			});
+			long view = view(image, VK_FORMAT_R8G8B8A8_UNORM);
+			VkWriteDescriptorSet.Buffer write = VkWriteDescriptorSet.calloc(1, stack);
+			write.get(0).sType$Default().dstSet(set).dstBinding(2).descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(1)
+				.pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(view).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+			vkUpdateDescriptorSets(device, write, null);
+			destroyAtlas();
+			atlasImage = image;
+			atlasMemory = memory;
+			atlasView = view;
+		}
+		buffers.remove(stage);
+		vkDestroyBuffer(device, stage[0], null);
+		vkFreeMemory(device, stage[1], null);
+	}
+
+	private void destroyAtlas() {
+		if (atlasImage == 0)
+			return;
+		vkDestroyImageView(device, atlasView, null);
+		vkDestroyImage(device, atlasImage, null);
+		vkFreeMemory(device, atlasMemory, null);
+		atlasImage = 0;
+	}
+
 	@Override
 	public void sectionStored(long section, ByteBuffer mesh, int vertexCount) {
-		// Kept: every solid quad, and of the cutout ones those that lie along the block grid (leaves, which then cast a
-		// whole block's shadow). Left out: cutout quads at a slant, which are plants drawn as two crossed cards, and
-		// would cast a card's shadow each.
 		int quads = vertexCount / 4;
-		long bytesAt = MemoryUtil.nmemAlloc((long) Math.max(quads, 1) * 4 * POSITION_BYTES);
-		int kept = 0;
 		long from = MemoryUtil.memAddress(mesh);
-		for (int quad = 0; quad < quads; quad++) {
-			long first = from + (long) quad * 4 * TerrainVertex.BYTES;
-			// A thing that gives light casts no shadow where it is as bright as what is round it or brighter: a torch in a
-			// cave or under a roof is a flame, not a post. In the open by day it is the dimmer thing, and its post does cast
-			// (the owner: "torches wouldn't cast shadows, they are a light source", "only if they are lighter or the same
-			// as the area around them"). The mesh does not say which quads are a light's own, so they are known by what
-			// they are in every case that matters: drawn with holes in them (torches, lanterns, fires) and lit by block
-			// light of thirteen or more at their first corner, which only a light's own block has within it. "Brighter
-			// than what is round it" is taken as: its block light is more than the sky light there. That does not change
-			// with the hour, so in the open at night a torch's post still casts the moon's shadow, into ground the
-			// torch itself lights.
-			boolean cutout = (MemoryUtil.memGetByte(first + 19) & TerrainVertex.FLAG_CUTOUT) != 0;
-			int blockLight = MemoryUtil.memGetByte(first + 16) & 0xFF, skyLight = MemoryUtil.memGetByte(first + 17) & 0xFF;
-			// And a quad with holes in it is kept only if it is a whole face of a block, lying on the block grid: leaves. No
-			// texture is read here yet, so a quad counts as solid all over, and the game draws small things as large quads
-			// that are mostly hole: a torch is four planes a block square with a post painted in the middle of each. Kept,
-			// a torch cast the shadow of those planes, a wedge a block wide that did not meet its foot (the owner: "torches'
-			// shadows are an odd shape"). Until rays read textures, such things cast no traced shadow at all.
-			if (cutout && (NO_CUTOUT || slanted(first) || blockLight >= 13 * 16 && blockLight > skyLight || !wholeFace(first)))
-				continue;
-			for (int corner = 0; corner < 4; corner++)
-				MemoryUtil.memPutLong(bytesAt + ((long) kept * 4 + corner) * POSITION_BYTES, MemoryUtil.memGetLong(first + (long) corner * TerrainVertex.BYTES));
-			kept++;
-		}
-		if (SHOW_LOG && SectionKey.x(section) == Integer.getInteger("aetheris.devDumpX", Integer.MIN_VALUE) && SectionKey.y(section) == Integer.getInteger("aetheris.devDumpY", 0)
-			&& SectionKey.z(section) == Integer.getInteger("aetheris.devDumpZ", 0)) {
-			StringBuilder dump = new StringBuilder("traced shadows: quads of the section, " + kept + " kept of " + quads + ":");
-			for (int quad = 0; quad < kept; quad++) {
-				dump.append(System.lineSeparator()).append("Q");
-				for (int corner = 0; corner < 4; corner++)
-					for (int axis = 0; axis < 3; axis++)
-						dump.append(String.format(Locale.ROOT, " %.4f", (MemoryUtil.memGetShort(bytesAt + ((long) quad * 4 + corner) * POSITION_BYTES + axis * 2L) & 0xFFFF) / 65535f * 20 - 2));
-			}
-			LOGGER.info("{}", dump);
-		}
+		int holed = 0;
+		for (int quad = 0; quad < quads; quad++)
+			if ((MemoryUtil.memGetByte(from + (long) quad * 4 * TerrainVertex.BYTES + 19) & TerrainVertex.FLAG_CUTOUT) != 0)
+				holed++;
+		int solid = quads - holed;
 		int ticket = ++nextTicket;
 		tickets.put(section, Integer.valueOf(ticket));
-		if (kept == 0 || kept > indexedQuads) {
-			MemoryUtil.nmemFree(bytesAt);
+		if (quads == 0 || quads > indexedQuads) {
 			retire(held.remove(section));
 			return;
 		}
-		waiting.add(new Waiting(section, bytesAt, kept * 4 * POSITION_BYTES, kept, ticket));
-	}
-
-	/** Whether a quad is a whole face of a block on the block grid: every corner at a whole number of blocks each way. */
-	private static boolean wholeFace(long first) {
-		for (int corner = 0; corner < 4; corner++)
-			for (int axis = 0; axis < 3; axis++) {
-				float blocks = (MemoryUtil.memGetShort(first + (long) corner * TerrainVertex.BYTES + axis * 2L) & 0xFFFF) / 65535f * 20;
-				if (Math.abs(blocks - Math.round(blocks)) > 0.01f)
-					return false;
+		// the solid quads first, then those with holes: the two are separate geometries of the one structure
+		long bytesAt = MemoryUtil.nmemAlloc((long) quads * 4 * VERTEX_BYTES);
+		int solidAt = 0, holedAt = solid;
+		for (int quad = 0; quad < quads; quad++) {
+			long first = from + (long) quad * 4 * TerrainVertex.BYTES;
+			boolean hasHoles = (MemoryUtil.memGetByte(first + 19) & TerrainVertex.FLAG_CUTOUT) != 0;
+			// A thing that gives light casts no shadow of the sun's where it is as bright as what is round it or brighter
+			// (the owner: "torches wouldn't cast shadows, they are a light source", "only if they are lighter or the same
+			// as the area around them"). The mesh does not say which quads are a light's own; they are known as quads with
+			// holes (torches, lanterns, fires, lamps' models) lit by block light of thirteen or more, more than the sky
+			// light there. Marked, not left out: the same quads shape the light that the thing itself gives.
+			int blockLight = MemoryUtil.memGetByte(first + 16) & 0xFF, skyLight = MemoryUtil.memGetByte(first + 17) & 0xFF;
+			int marks = MemoryUtil.memGetByte(first + 19) & 0xFF | (hasHoles && blockLight >= 13 * 16 && blockLight > skyLight ? MARK_OWN_LIGHT : 0)
+				| blockLight >> 5 << 10 | skyLight >> 5 << 13;
+			long to = bytesAt + (long) (hasHoles ? holedAt++ : solidAt++) * 4 * VERTEX_BYTES;
+			for (int corner = 0; corner < 4; corner++) {
+				long vertex = first + (long) corner * TerrainVertex.BYTES, out = to + (long) corner * VERTEX_BYTES;
+				MemoryUtil.memPutInt(out, MemoryUtil.memGetInt(vertex));
+				MemoryUtil.memPutShort(out + 4, MemoryUtil.memGetShort(vertex + 4));
+				MemoryUtil.memPutShort(out + 6, (short) marks);
+				MemoryUtil.memPutInt(out + 8, MemoryUtil.memGetInt(vertex + 8));
+				MemoryUtil.memPutInt(out + 12, MemoryUtil.memGetInt(vertex + 12));
 			}
-		return true;
-	}
-
-	/** Whether a quad lies at a slant to the block grid: its first two edges' cross product has more than one large part. */
-	private static boolean slanted(long first) {
-		float[] corner = new float[9];
-		for (int i = 0; i < 3; i++)
-			for (int axis = 0; axis < 3; axis++)
-				corner[i * 3 + axis] = MemoryUtil.memGetShort(first + (long) i * TerrainVertex.BYTES + axis * 2L) & 0xFFFF;
-		float ax = corner[3] - corner[0], ay = corner[4] - corner[1], az = corner[5] - corner[2];
-		float bx = corner[6] - corner[3], by = corner[7] - corner[4], bz = corner[8] - corner[5];
-		float nx = Math.abs(ay * bz - az * by), ny = Math.abs(az * bx - ax * bz), nz = Math.abs(ax * by - ay * bx);
-		float most = Math.max(nx, Math.max(ny, nz));
-		return nx + ny + nz - most > most * 0.2f;
+		}
+		waiting.add(new Waiting(section, bytesAt, quads * 4 * VERTEX_BYTES, solid, holed, ticket));
 	}
 
 	@Override
@@ -442,22 +580,41 @@ public final class TracedSun implements SunTracer {
 			releaseImages();
 			width = wantedWidth;
 			height = wantedHeight;
+			// The images are made a whole number of 256 pixels each way. The two APIs lay an image's memory out in tiles in
+			// different orders, and what one stores at a pixel the other finds at some pixel: but only among whole tiles.
+			// In the part-tiles along the last rows of an image that was the frame's own size, some pixels one API wrote
+			// were ones the other never visited, and the picture had a row of pale rectangles along its top.
+			paddedWidth = width + 255 & ~255;
+			paddedHeight = height + 255 & ~255;
 			// one image, read and written by both: the rays' starts go in, the answers come back in their places
-			depthImage = vulkan.createSharedColourImage(width, height, VK_FORMAT_R32G32B32A32_SFLOAT);
-			// (the fill leaves each image in the layout in which it changes hands)
-			vulkan.fill(depthImage, 1, 1, 1, 1, null, null);
-			depthView = view(depthImage.image(), VK_FORMAT_R32G32B32A32_SFLOAT);
+			raysImage = vulkan.createSharedColourImage(paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
+			// (the fill leaves the image in the layout in which it changes hands)
+			vulkan.fill(raysImage, 0, 0, 0, 0, null, null);
+			raysView = view(raysImage.image(), VK_FORMAT_R32G32B32A32_SFLOAT);
+			// and a second, made exactly as the first is, for the mirrored rays
+			mirrorImage = vulkan.createSharedColourImage(paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
+			vulkan.fill(mirrorImage, 0, 0, 0, 0, null, null);
+			mirrorView = view(mirrorImage.image(), VK_FORMAT_R32G32B32A32_SFLOAT);
 			try (MemoryStack stack = MemoryStack.stackPush()) {
-				VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(1, stack);
+				VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(2, stack);
 				writes.get(0).sType$Default().dstSet(set).dstBinding(1).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(1)
-					.pImageInfo(VkDescriptorImageInfo.calloc(1, stack).imageView(depthView).imageLayout(VK_IMAGE_LAYOUT_GENERAL));
+					.pImageInfo(VkDescriptorImageInfo.calloc(1, stack).imageView(raysView).imageLayout(VK_IMAGE_LAYOUT_GENERAL));
+				writes.get(1).sType$Default().dstSet(set).dstBinding(5).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(1)
+					.pImageInfo(VkDescriptorImageInfo.calloc(1, stack).imageView(mirrorView).imageLayout(VK_IMAGE_LAYOUT_GENERAL));
 				vkUpdateDescriptorSets(device, writes, null);
 			}
 			// 0x8814 is GL_RGBA32F: the same format as OpenGL names it
-			glDepth = Gl46Sharing.importColourTexture(depthImage.memoryHandle(), depthImage.memoryBytes(), width, height, 0x8814);
-			depthTexture = gfx.importTexture("traced sun: rays", glDepth.id());
+			glRays = Gl46Sharing.importColourTexture(raysImage.memoryHandle(), raysImage.memoryBytes(), paddedWidth, paddedHeight, 0x8814);
+			raysTexture = gfx.importTexture("traced light: rays", glRays.id());
+			glMirror = Gl46Sharing.importColourTexture(mirrorImage.memoryHandle(), mirrorImage.memoryBytes(), paddedWidth, paddedHeight, 0x8814);
+			mirrorTexture = gfx.importTexture("traced light: mirrored rays", glMirror.id());
 		}
-		return depthTexture;
+		return raysTexture;
+	}
+
+	@Override
+	public GpuTexture mirrorImage() {
+		return closed ? null : mirrorTexture;
 	}
 
 	private long view(long image, int format) {
@@ -471,14 +628,17 @@ public final class TracedSun implements SunTracer {
 	}
 
 	private void releaseImages() {
-		if (depthImage == null)
+		if (raysImage == null)
 			return;
 		waitForAll();
-		glDepth.close();
-		vkDestroyImageView(device, depthView, null);
-		vulkan.destroy(depthImage);
-		depthImage = null;
-		depthTexture = null;
+		glRays.close();
+		glMirror.close();
+		vkDestroyImageView(device, raysView, null);
+		vkDestroyImageView(device, mirrorView, null);
+		vulkan.destroy(raysImage);
+		vulkan.destroy(mirrorImage);
+		raysImage = mirrorImage = null;
+		raysTexture = mirrorTexture = null;
 		width = height = 0;
 	}
 
@@ -497,9 +657,9 @@ public final class TracedSun implements SunTracer {
 	}
 
 	@Override
-	public GpuTexture trace(float[] inverseViewProjection, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX, float cameraFractionY,
-		float cameraFractionZ, float towardsLightX, float towardsLightY, float towardsLightZ) {
-		if (closed || depthImage == null)
+	public GpuTexture trace(double cameraX, double cameraY, double cameraZ, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX, float cameraFractionY, float cameraFractionZ,
+		float towardsLightX, float towardsLightY, float towardsLightZ, float[] lightPlaces, int lightCount, float[] mirrorLight) {
+		if (closed || raysImage == null)
 			return null;
 		frame++;
 		int slot = frame % FRAMES;
@@ -525,11 +685,8 @@ public final class TracedSun implements SunTracer {
 			check(vkResetCommandBuffer(commandBuffer, 0), "resetting a command buffer");
 			check(vkBeginCommandBuffer(commandBuffer, VkCommandBufferBeginInfo.calloc(stack).sType$Default().flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)),
 				"beginning a command buffer");
-			// Nothing of this frame's may begin until everything of the last frame's has finished. The top-level structure,
-			// the scratch memory and the slabs are written again by this frame, and without this the GPU is free to start on
-			// them while the last frame's rays are still going through the very same structure: at five hundred frames a
-			// second they mostly were, and a still scene had dark dashes along its rows where rays had read a structure
-			// half rebuilt under them (the owner's picture of a stone floor at a low sun).
+			// Nothing of this frame's may begin until everything of the last frame's has finished: the top-level structure,
+			// the scratch memory and the slabs are written again by this frame.
 			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
 				VkMemoryBarrier.calloc(1, stack).sType$Default()
 					.srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_READ_BIT
@@ -538,12 +695,29 @@ public final class TracedSun implements SunTracer {
 						| VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT),
 				null, null);
 			build(commandBuffer, slot);
+			if (entitiesChanged) {
+				entitiesChanged = false;
+				entityQuadsBuilt = entityQuads;
+				if (entityQuads > 0) {
+					MemoryUtil.memCopy(entityScratch, entityVerticesAt + (long) slot * MOST_ENTITY_QUADS * 4 * ENTITY_VERTEX_BYTES, (long) entityQuads * 4 * ENTITY_VERTEX_BYTES);
+					VkAccelerationStructureBuildGeometryInfoKHR.Buffer entityBuild = entityBuild(stack, entityGeometry(stack, slot, entityQuads));
+					entityBuild.get(0).dstAccelerationStructure(entityStructure);
+					entityBuild.get(0).scratchData().deviceAddress(entityBuildScratchAddress);
+					VkAccelerationStructureBuildRangeInfoKHR.Buffer entityRange = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(entityQuads * 2);
+					vkCmdBuildAccelerationStructuresKHR(commandBuffer, entityBuild, stack.pointers(entityRange.address()));
+					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0,
+						VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR)
+							.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR),
+						null, null);
+				}
+			}
 
 			long t2 = System.nanoTime();
-			// the top-level structure: every section that has a structure, placed relative to the camera
+			// the top-level structure: every section that has a structure, placed relative to the camera; and beside it, for
+			// each, where its vertices are, for a ray that needs to know what it has met
 			int count = 0;
-			// (Written in ordinary memory and copied over in one go. Written field by field into the memory the GPU reads,
-			// which is slow to read back from and whose flags are set by reading, four thousand of these took 1.6 ms.)
+			// (Written in ordinary memory and copied over in one go: written field by field into the memory the GPU reads,
+			// four thousand of these took 1.6 ms.)
 			VkAccelerationStructureInstanceKHR.Buffer placed = VkAccelerationStructureInstanceKHR.create(instancesScratch, MOST_INSTANCES);
 			// a position is 0 to 1 over -2 to 18 blocks of its section
 			float scale = TerrainVertex.POSITION_MAX - TerrainVertex.POSITION_MIN;
@@ -556,26 +730,43 @@ public final class TracedSun implements SunTracer {
 					break;
 				}
 				long section = entry.getLongKey();
-				VkAccelerationStructureInstanceKHR instance = placed.get(count++);
+				Held one = entry.getValue();
+				long tableEntry = tableScratch + (long) count * TABLE_ENTRY_BYTES;
+				MemoryUtil.memPutLong(tableEntry, one.vertexAddress);
+				MemoryUtil.memPutInt(tableEntry + 8, one.solidQuads * 4);
+				MemoryUtil.memPutInt(tableEntry + 12, 0);
+				VkAccelerationStructureInstanceKHR instance = placed.get(count);
 				MemoryUtil.memSet(instance.address(), 0, VkAccelerationStructureInstanceKHR.SIZEOF);
 				instance.transform()
 					.matrix(0, scale).matrix(3, SectionKey.x(section) * 16 - cameraBlockX + TerrainVertex.POSITION_MIN - cameraFractionX)
 					.matrix(5, scale).matrix(7, SectionKey.y(section) * 16 - cameraBlockY + TerrainVertex.POSITION_MIN - cameraFractionY)
 					.matrix(10, scale).matrix(11, SectionKey.z(section) * 16 - cameraBlockZ + TerrainVertex.POSITION_MIN - cameraFractionZ);
-				// (the section's own place, eight bits each way, for looking at which section a ray was stopped by)
-				instance.instanceCustomIndex((SectionKey.x(section) & 0xFF) << 16 | (SectionKey.y(section) & 0xFF) << 8 | SectionKey.z(section) & 0xFF);
-				instance.mask(0xFF).flags(0).accelerationStructureReference(entry.getValue().structureAddress);
-				if (SHOW_LOG && frame % 2000 == 0) {
-					int lx = SectionKey.x(section) & 0xFF, ly = SectionKey.y(section) & 0xFF, lz = SectionKey.z(section) & 0xFF;
-					if ((lx == 232 || lx == 233) && (ly == 6 || ly == 7) && (lz >= 31 && lz <= 33) || SectionKey.x(section) == cameraBlockX >> 4
-						&& SectionKey.y(section) == (cameraBlockY - 1) >> 4 && SectionKey.z(section) == cameraBlockZ >> 4)
-						LOGGER.info("traced shadows: section {} {} {} (label {} {} {}) placed at {} {} {} from the camera, {} quads, structure {}", SectionKey.x(section),
-							SectionKey.y(section), SectionKey.z(section), lx, ly, lz, SectionKey.x(section) * 16 - cameraBlockX, SectionKey.y(section) * 16 - cameraBlockY,
-							SectionKey.z(section) * 16 - cameraBlockZ, entry.getValue().quads, Long.toHexString(entry.getValue().structureAddress));
-				}
+				instance.instanceCustomIndex(count).mask(0x01).flags(0).accelerationStructureReference(one.structureAddress);
+				count++;
+			}
+			// The entities, placed where they were taken relative to where the camera is now. Their own bit of the mask:
+			// rays that only ask whether the light is stopped meet them; rays that ask what a thing looks like (mirrored,
+			// bounced) pass them by, their vertices being positions and nothing more. Every face of theirs stops a ray,
+			// whichever way it is wound.
+			if (entityQuadsBuilt > 0 && count < MOST_INSTANCES) {
+				MemoryUtil.memSet(tableScratch + (long) count * TABLE_ENTRY_BYTES, 0, TABLE_ENTRY_BYTES);
+				VkAccelerationStructureInstanceKHR instance = placed.get(count);
+				MemoryUtil.memSet(instance.address(), 0, VkAccelerationStructureInstanceKHR.SIZEOF);
+				instance.transform()
+					.matrix(0, 1).matrix(3, (float) (entityAnchorX - cameraX))
+					.matrix(5, 1).matrix(7, (float) (entityAnchorY - cameraY))
+					.matrix(10, 1).matrix(11, (float) (entityAnchorZ - cameraZ));
+				instance.instanceCustomIndex(count).mask(0x02).flags(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR)
+					.accelerationStructureReference(entityStructureAddress);
+				count++;
 			}
 			MemoryUtil.memCopy(instancesScratch, instancesAt + (long) slot * MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF,
 				(long) count * VkAccelerationStructureInstanceKHR.SIZEOF);
+			MemoryUtil.memCopy(tableScratch, tableAt + (long) slot * MOST_INSTANCES * TABLE_ENTRY_BYTES, (long) count * TABLE_ENTRY_BYTES);
+			int lit = Math.min(lightCount, MOST_LIGHTS);
+			long lightsTo = lightsAt + (long) slot * (MOST_LIGHTS + 1) * 16;
+			for (int i = 0; i < lit * 4; i++)
+				MemoryUtil.memPutFloat(lightsTo + i * 4L, lightPlaces[i]);
 			boolean tracing = count > 0;
 			long t3 = System.nanoTime();
 			if (tracing) {
@@ -589,24 +780,22 @@ public final class TracedSun implements SunTracer {
 						.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR),
 					null, null);
 				ByteBuffer push = stack.malloc(PUSH_BYTES);
-				for (int i = 0; i < 16; i++)
-					push.putFloat(i * 4, inverseViewProjection[i]);
-				push.putFloat(64, towardsLightX).putFloat(68, towardsLightY).putFloat(72, towardsLightZ).putFloat(76, cameraFractionY);
+				push.putFloat(0, towardsLightX).putFloat(4, towardsLightY).putFloat(8, towardsLightZ).putFloat(12, frame & 255);
+				push.putInt(16, slot * MOST_INSTANCES).putInt(20, slot * (MOST_LIGHTS + 1)).putInt(24, lit).putInt(28, mirrorLight != null ? (int) mirrorLight[10] : 0);
+				for (int i = 0; i < 9; i++)
+					push.putFloat(32 + (i / 3) * 16 + (i % 3) * 4, mirrorLight != null ? mirrorLight[i] : 0);
+				push.putFloat(44, mirrorLight != null ? mirrorLight[9] : 0).putFloat(60, 0).putFloat(76, 0);
 				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
 				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, stack.longs(set), null);
 				vkCmdPushConstants(commandBuffer, pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
-				vkCmdDispatch(commandBuffer, (width + 7) / 8, (height + 7) / 8, 1);
+				vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
 			}
 			check(vkEndCommandBuffer(commandBuffer), "ending a command buffer");
 
 			VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commandBuffer));
 			if (tracing) {
-				// (-Daetheris.devTracedSync: each API waits on the CPU for the other to have finished, to tell a fault of
-				// timing from any other)
-				if (SYNC)
-					Gl46Sharing.finish();
-				// OpenGL says it has finished drawing the depth; Vulkan starts when the GPU has; and says when it is done
-				glToVulkan.signal(glDepth);
+				// OpenGL says it has finished storing the rays' starts; Vulkan starts when the GPU has; and says when it is done
+				glToVulkan.signal(glRays, glMirror);
 				submit.waitSemaphoreCount(1)
 					.pWaitSemaphores(stack.longs(toVulkan.semaphore()))
 					.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))
@@ -614,11 +803,9 @@ public final class TracedSun implements SunTracer {
 			}
 			check(vkQueueSubmit(vulkan.queue(), submit, fences[slot]), "submitting the frame's rays");
 			fenceInUse[slot] = true;
-			if (SYNC)
-				vkQueueWaitIdle(vulkan.queue());
 			long t4 = System.nanoTime();
 			if (tracing)
-				glToOpenGl.waitFor(glDepth);
+				glToOpenGl.waitFor(glRays, glMirror);
 			long t5 = System.nanoTime();
 			spent[0] += t1 - t0;
 			spent[1] += t2 - t1;
@@ -626,20 +813,20 @@ public final class TracedSun implements SunTracer {
 			spent[3] += t4 - t3;
 			spent[4] += t5 - t4;
 			spentFrames++;
-			lastLightY = towardsLightY;
-			return tracing ? depthTexture : null;
+			return tracing ? raysTexture : null;
 		}
 	}
 
-	/** Sends waiting sections' positions to the GPU and builds their structures, as many as this frame has room for. */
+	/** Sends waiting sections' vertices to the GPU and builds their structures, as many as this frame has room for. */
 	private void build(VkCommandBuffer commandBuffer, int slot) {
-		long stagingSlot = STAGING_BYTES / FRAMES, stagingFrom = slot * stagingSlot;
 		if (waiting.isEmpty())
 			return;
+		long stagingSlot = STAGING_BYTES / FRAMES, stagingFrom = slot * stagingSlot;
 		int most = Math.min(waiting.size(), MOST_BUILDS_A_FRAME);
-		VkAccelerationStructureGeometryKHR.Buffer geometries = VkAccelerationStructureGeometryKHR.calloc(most);
+		// (two geometries a section at most: its solid quads, and those with holes)
+		VkAccelerationStructureGeometryKHR.Buffer geometries = VkAccelerationStructureGeometryKHR.calloc(most * 2);
 		VkAccelerationStructureBuildGeometryInfoKHR.Buffer builds = VkAccelerationStructureBuildGeometryInfoKHR.calloc(most);
-		VkAccelerationStructureBuildRangeInfoKHR.Buffer ranges = VkAccelerationStructureBuildRangeInfoKHR.calloc(most);
+		VkAccelerationStructureBuildRangeInfoKHR.Buffer ranges = VkAccelerationStructureBuildRangeInfoKHR.calloc(most * 2);
 		PointerBuffer rangePointers = MemoryUtil.memAllocPointer(most);
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
@@ -658,32 +845,45 @@ public final class TracedSun implements SunTracer {
 				if (staged + next.bytes > stagingSlot)
 					break;
 				try (MemoryStack each = stack.push()) {
-					VkAccelerationStructureGeometryKHR geometry = geometries.get(count).sType$Default()
-						.geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR)
-						.flags(VK_GEOMETRY_OPAQUE_BIT_KHR);
-					geometry.geometry().triangles().sType$Default()
-						.vertexFormat(VK_FORMAT_R16G16B16A16_UNORM)
-						.vertexStride(POSITION_BYTES)
-						.maxVertex(next.quads * 4 - 1)
-						.indexType(VK_INDEX_TYPE_UINT32);
-					geometry.geometry().triangles().indexData().deviceAddress(indicesAddress);
+					int totalQuads = next.solidQuads + next.holedQuads, parts = 0;
+					int[] primitives = new int[2];
+					for (int part = 0; part < 2; part++) {
+						int quads = part == 0 ? next.solidQuads : next.holedQuads;
+						if (quads == 0)
+							continue;
+						VkAccelerationStructureGeometryKHR geometry = geometries.get(count * 2 + parts).sType$Default()
+							.geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR)
+							.flags(part == 0 ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0);
+						geometry.geometry().triangles().sType$Default()
+							.vertexFormat(VK_FORMAT_R16G16B16A16_UNORM)
+							.vertexStride(VERTEX_BYTES)
+							.maxVertex(totalQuads * 4 - 1)
+							.indexType(VK_INDEX_TYPE_UINT32);
+						geometry.geometry().triangles().indexData().deviceAddress(indicesAddress);
+						ranges.get(count * 2 + parts).primitiveCount(quads * 2).primitiveOffset(0).firstVertex(part == 0 ? 0 : next.solidQuads * 4).transformOffset(0);
+						primitives[parts] = quads * 2;
+						parts++;
+					}
 					VkAccelerationStructureBuildGeometryInfoKHR build = builds.get(count).sType$Default()
 						.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
 						.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR)
 						.mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
-						.pGeometries(VkAccelerationStructureGeometryKHR.create(geometries.address(count), 1))
-						.geometryCount(1);
-					vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, build, each.ints(next.quads * 2), sizes);
+						.pGeometries(VkAccelerationStructureGeometryKHR.create(geometries.address(count * 2), parts))
+						.geometryCount(parts);
+					vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, build,
+						parts == 2 ? each.ints(primitives[0], primitives[1]) : each.ints(primitives[0]), sizes);
 					long scratchNeeded = sizes.buildScratchSize() + 255 & ~255L;
 					if (scratched + scratchNeeded > SCRATCH_BYTES)
 						break;
 
 					Held made = new Held();
-					made.quads = next.quads;
+					made.solidQuads = next.solidQuads;
+					made.holedQuads = next.holedQuads;
 					made.vertexBytes = next.bytes;
 					long[] vertexAt = vertices.allocate(next.bytes);
 					made.vertexBlock = (int) vertexAt[0];
 					made.vertexOffset = vertexAt[1];
+					made.vertexAddress = vertices.addressOf(made.vertexBlock) + made.vertexOffset;
 					made.structureBytes = sizes.accelerationStructureSize();
 					long[] structureAt = structures.allocate(made.structureBytes);
 					made.structureBlock = (int) structureAt[0];
@@ -701,11 +901,11 @@ public final class TracedSun implements SunTracer {
 					MemoryUtil.memCopy(next.bytesAt, stagingAt + stagingFrom + staged, next.bytes);
 					vkCmdCopyBuffer(commandBuffer, staging[0], vertices.bufferOf(made.vertexBlock),
 						VkBufferCopy.calloc(1, each).srcOffset(stagingFrom + staged).dstOffset(made.vertexOffset).size(next.bytes));
-					geometry.geometry().triangles().vertexData().deviceAddress(vertices.addressOf(made.vertexBlock) + made.vertexOffset);
+					for (int part = 0; part < parts; part++)
+						geometries.get(count * 2 + part).geometry().triangles().vertexData().deviceAddress(made.vertexAddress);
 					build.dstAccelerationStructure(made.structure);
 					build.scratchData().deviceAddress(scratchAddress + scratched);
-					ranges.get(count).primitiveCount(next.quads * 2).primitiveOffset(0).firstVertex(0).transformOffset(0);
-					rangePointers.put(count, ranges.address(count));
+					rangePointers.put(count, ranges.address(count * 2));
 
 					staged += next.bytes;
 					scratched += scratchNeeded;
@@ -721,9 +921,10 @@ public final class TracedSun implements SunTracer {
 					VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT), null, null);
 				vkCmdBuildAccelerationStructuresKHR(commandBuffer, VkAccelerationStructureBuildGeometryInfoKHR.create(builds.address(), count),
 					MemoryUtil.memPointerBuffer(rangePointers.address(), count));
-				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0,
-					VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR)
-						.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR),
+				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+					VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+					VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_TRANSFER_WRITE_BIT)
+						.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT),
 					null, null);
 				builtTotal += count;
 			}
@@ -739,10 +940,10 @@ public final class TracedSun implements SunTracer {
 	public String stats() {
 		long quads = 0;
 		for (Held section : held.values())
-			quads += section.quads;
+			quads += section.solidQuads + section.holedQuads;
 		double frames = Math.max(spentFrames, 1) * 1.0e6;
 		String said = String.format(Locale.ROOT,
-			"traced shadows (light's height " + lastLightY + "): %,d sections (%,d triangles) held, %,d waiting, %,d built in all; %d MB of positions, %d MB of structures; CPU ms a frame: %.3f waiting for an "
+			"traced light: %,d sections (%,d triangles) held, %,d waiting, %,d built in all; %d MB of vertices, %d MB of structures; CPU ms a frame: %.3f waiting for an "
 				+ "earlier frame, %.3f building, %.3f placing sections, %.3f recording and submitting, %.3f handing back to OpenGL",
 			held.size(), quads * 2, waiting.size(), builtTotal, vertices.used >> 20, structures.used >> 20, spent[0] / frames, spent[1] / frames, spent[2] / frames,
 			spent[3] / frames, spent[4] / frames);
@@ -769,11 +970,16 @@ public final class TracedSun implements SunTracer {
 		held.clear();
 		retired.clear();
 		vkDestroyAccelerationStructureKHR(device, world, null);
+		vkDestroyAccelerationStructureKHR(device, entityStructure, null);
+		vkUnmapMemory(device, entityVertices[1]);
+		MemoryUtil.nmemFree(entityScratch);
 		vkDestroyDescriptorPool(device, pool, null);
 		vkDestroyPipeline(device, pipeline, null);
 		vkDestroyPipelineLayout(device, pipelineLayout, null);
 		vkDestroyDescriptorSetLayout(device, setLayout, null);
 		vkDestroyShaderModule(device, module, null);
+		vkDestroySampler(device, sampler, null);
+		destroyAtlas();
 		for (long fence : fences)
 			vkDestroyFence(device, fence, null);
 		glToVulkan.close();
@@ -782,7 +988,10 @@ public final class TracedSun implements SunTracer {
 		vulkan.destroy(toOpenGl);
 		vkUnmapMemory(device, staging[1]);
 		vkUnmapMemory(device, instances[1]);
+		vkUnmapMemory(device, table[1]);
+		vkUnmapMemory(device, lights[1]);
 		MemoryUtil.nmemFree(instancesScratch);
+		MemoryUtil.nmemFree(tableScratch);
 		for (long[] made : buffers) {
 			vkDestroyBuffer(device, made[0], null);
 			vkFreeMemory(device, made[1], null);
@@ -834,43 +1043,256 @@ public final class TracedSun implements SunTracer {
 			throw new IllegalStateException("Vulkan error " + result + " while " + doing);
 	}
 
-	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("Aetheris");
-	private static final int PUSH_BYTES = 80;
-	private static final boolean NO_CUTOUT = Boolean.getBoolean("aetheris.devTracedNoCutout");
-	private static final boolean SHOW_LOG = Boolean.getBoolean("aetheris.devTracedShow");
-	private static final boolean SYNC = Boolean.getBoolean("aetheris.devTracedSync");
-
-	/** One ray towards the light from each start the image holds; the answer goes back into the same pixel. */
+	/**
+	 * For each pixel the image holds a start for: rays towards the sun or moon, and a ray from each light source in
+	 * reach. The answers go back into the same pixel: in red, green and blue a bit for each light that reaches the place
+	 * (twenty-one lights a channel, as whole numbers), and in alpha how much of the sun's light arrives.
+	 */
 	private static final String SHADER = """
 		#version 460
 		#extension GL_EXT_ray_query : require
+		#extension GL_EXT_buffer_reference : require
+		#extension GL_EXT_buffer_reference_uvec2 : require
 		layout(local_size_x = 8, local_size_y = 8) in;
+
+		// a section's vertices: four words each (x and y; z and marks; place in the atlas; tint)
+		layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Vertices {
+			uint word[];
+		};
+
 		layout(set = 0, binding = 0) uniform accelerationStructureEXT world;
 		layout(set = 0, binding = 1, rgba32f) uniform image2D rays;
+		layout(set = 0, binding = 2) uniform sampler2D atlas;
+		// for each section placed this frame: xy the address of its vertices, z the first vertex of its quads with holes
+		layout(set = 0, binding = 3, std430) readonly buffer Table {
+			uvec4 section[];
+		};
+		// xyz: where each light source is, relative to the camera, w: how far its light reaches
+		layout(set = 0, binding = 4, std430) readonly buffer Lights {
+			vec4 light[];
+		};
+		// the mirrored rays: where each begins and which way it goes; and, written back, what it found
+		layout(set = 0, binding = 5, rgba32f) uniform image2D mirror;
 		layout(push_constant) uniform Frame {
-			mat4 unused;
-			vec4 towardsLight;
+			vec4 towardsSun;   // w: the frame's number, for the grain
+			ivec4 bases;       // x: this frame's first table entry, y: its first light, z: how many lights, w: 1 for mirrored rays
+			vec4 sunLight;     // the sun's or moon's light, as the lighting pass has it
+			vec4 overhead;     // the colour of the sky overhead, as the screen has it
+			vec4 horizon;      // and of the horizon
 		} frame;
+
+		const uint MARK_OWN_LIGHT = 0x100u;
+		const bool DEBUG_MIRROR = %DEBUG_MIRROR%;
+
+		float hash(vec3 p) {
+			p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+			p += dot(p, p.yzx + 33.33);
+			return fract((p.x + p.y) * p.z);
+		}
+
+		// Whether the quad a ray has met is solid where it met it, and the quad's marks. Only asked of quads with holes.
+		bool solidThere(rayQueryEXT query, out uint marks) {
+			uvec4 entry = section[frame.bases.x + rayQueryGetIntersectionInstanceCustomIndexEXT(query, false)];
+			Vertices vertices = Vertices(entry.xy);
+			int primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, false);
+			uint first = entry.z + uint(primitive >> 1) * 4u;
+			uvec3 corner = (primitive & 1) == 0 ? uvec3(0u, 1u, 2u) : uvec3(0u, 2u, 3u);
+			vec2 across = rayQueryGetIntersectionBarycentricsEXT(query, false);
+			vec3 share = vec3(1.0 - across.x - across.y, across.x, across.y);
+			vec2 place = vec2(0.0);
+			for (int i = 0; i < 3; i++) {
+				uint squeezed = vertices.word[(first + corner[i]) * 4u + 2u];
+				place += share[i] * vec2(squeezed & 0xFFFFu, squeezed >> 16);
+			}
+			marks = vertices.word[first * 4u + 1u] >> 16;
+			return texelFetch(atlas, ivec2(place / 65535.0 * vec2(textureSize(atlas, 0))), 0).a > 0.3;
+		}
+
+		// Whether anything stands in a ray's way.
+		//   culling  only faces the ray goes in by count (for rays that begin inside a block: a light's own)
+		//   sun      quads that belong to a light brighter than its surroundings do not count
+		bool blocked(vec3 from, vec3 towards, float reach, bool culling, bool sun) {
+			rayQueryEXT query;
+			// (mask 3: terrain and entities alike stop the light)
+			rayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | (culling ? gl_RayFlagsCullBackFacingTrianglesEXT : 0u), 0x03u, from, 0.0, towards,
+				reach);
+			while (rayQueryProceedEXT(query)) {
+				if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+					uint marks;
+					if (solidThere(query, marks) && !(sun && (marks & MARK_OWN_LIGHT) != 0u))
+						rayQueryConfirmIntersectionEXT(query);
+				}
+			}
+			return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+		}
+
+		vec3 unpackNormal(vec2 encoded) {
+			vec3 n = vec3(encoded, 1.0 - abs(encoded.x) - abs(encoded.y));
+			if (n.z < 0.0)
+				n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+			return normalize(n);
+		}
+
+		// What a ray meets first: its own colour (linear), which way it faces, a place just off it, its marks, and how
+		// far off it is. False where the ray meets nothing.
+		bool meet(vec3 from, vec3 way, float reach, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far) {
+			rayQueryEXT query;
+			// (mask 1: terrain only; an entity's vertices say nothing of how it looks)
+			rayQueryInitializeEXT(query, world, 0u, 0x01u, from, 0.0, way, reach);
+			while (rayQueryProceedEXT(query)) {
+				if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+					uint candidate;
+					if (solidThere(query, candidate))
+						rayQueryConfirmIntersectionEXT(query);
+				}
+			}
+			if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT)
+				return false;
+			uvec4 entry = section[frame.bases.x + rayQueryGetIntersectionInstanceCustomIndexEXT(query, true)];
+			Vertices vertices = Vertices(entry.xy);
+			int primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
+			// (a section's quads with holes are its second geometry when it has solid ones too, and its only one when it
+			// has none: either way they begin at the vertex the table gives, which is then nought)
+			uint first = (rayQueryGetIntersectionGeometryIndexEXT(query, true) == 0 ? 0u : entry.z) + uint(primitive >> 1) * 4u;
+			uvec3 corner = (primitive & 1) == 0 ? uvec3(0u, 1u, 2u) : uvec3(0u, 2u, 3u);
+			vec2 across = rayQueryGetIntersectionBarycentricsEXT(query, true);
+			vec3 share = vec3(1.0 - across.x - across.y, across.x, across.y);
+			vec2 place = vec2(0.0);
+			vec3 at[3];
+			for (int i = 0; i < 3; i++) {
+				uint v = (first + corner[i]) * 4u;
+				uint xy = vertices.word[v], zm = vertices.word[v + 1u], uv = vertices.word[v + 2u];
+				at[i] = vec3(xy & 0xFFFFu, xy >> 16, zm & 0xFFFFu);
+				place += share[i] * vec2(uv & 0xFFFFu, uv >> 16);
+			}
+			marks = vertices.word[first * 4u + 1u] >> 16;
+			uint tint = vertices.word[first * 4u + 3u];
+			normal = normalize(cross(at[1] - at[0], at[2] - at[0]));
+			if (dot(normal, way) > 0.0)
+				normal = -normal;
+			colour = pow(texelFetch(atlas, ivec2(place / 65535.0 * vec2(textureSize(atlas, 0))), 0).rgb * vec3(tint & 255u, tint >> 8 & 255u, tint >> 16 & 255u) / 255.0, vec3(2.2));
+			far = rayQueryGetIntersectionTEXT(query, true);
+			there = from + way * far + normal * 0.03;
+			return true;
+		}
+
+		// The sun's or moon's own light on a place, where it reaches it.
+		vec3 sunOn(vec3 there, vec3 normal) {
+			vec3 sun = frame.towardsSun.xyz;
+			float facing = max(dot(normal, sun), 0.0);
+			if (facing <= 0.0 || max(frame.sunLight.r, max(frame.sunLight.g, frame.sunLight.b)) <= 0.0 || blocked(there, sun, 1024.0, false, true))
+				return vec3(0.0);
+			return frame.sunLight.rgb * facing;
+		}
+
+		// What a mirrored ray brings back: the nearest thing along it, lit by the sun where the sun reaches it and by the
+		// sky and the lamps as far as its own light levels say; nothing (alpha 0) where the ray goes off into the sky.
+		bool mirrored(ivec2 pixel) {
+			vec4 start = imageLoad(mirror, pixel);
+			if (start.w < 0.5)
+				return false;
+			uint squeezed = uint(start.w - 1.0 + 0.5);
+			vec3 way = unpackNormal(vec2(squeezed & 2047u, squeezed >> 11 & 2047u) / 2047.0 * 2.0 - 1.0);
+			vec3 colour, normal, there;
+			uint marks;
+			float far;
+			if (!meet(start.xyz, way, 256.0, colour, normal, there, marks, far)) {
+				imageStore(mirror, pixel, vec4(0.0));
+				return true;
+			}
+			float brightness = 0.25 + max(frame.sunLight.r, max(frame.sunLight.g, frame.sunLight.b)) * 0.3;
+			vec3 lit = sunOn(there, normal);
+			// its own light levels, three bits each: from the sky, and from lamps
+			float fromSky = float(marks >> 13 & 7u) / 7.0, fromLamps = float(marks >> 10 & 7u) / 7.0;
+			// (the sky's light from all round is near white by day and dim and blue by night, as the game's light levels
+			// have it: in the sky's own blue, as it first was, a shaded hillside came back from the water nearly black)
+			lit += mix(vec3(0.09, 0.11, 0.17), vec3(0.92), frame.sunLight.w) * fromSky * fromSky;
+			lit += vec3(1.0, 0.82, 0.6) * 0.8 * fromLamps * fromLamps;
+			// far things go over into the horizon's colour, as they do seen straight
+			vec3 back = mix(colour * lit, pow(frame.horizon.rgb, vec3(2.2)) * brightness, 1.0 - exp(-far / 900.0));
+			imageStore(mirror, pixel, vec4(back, 1.0));
+			return true;
+		}
+
+		// Light that has bounced once: sunlight that fell on something near by and comes on from it, in that thing's
+		// colour. One ray a pixel, in a direction chosen afresh each frame (more of them towards the way the surface
+		// faces, as more light arrives from there); the answers are gathered over time by the lighting side
+		// (shaders/trace/denoise.frag). Written into the mirror's image, with 2 in alpha, for pixels that mirror nothing.
+		void bounced(ivec2 pixel, vec3 place, vec3 normal, float grain) {
+			float turn = 6.2831853 * grain, out_ = hash(place * 113.0 + frame.towardsSun.w * 1.7);
+			vec3 side = normalize(cross(normal, abs(normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), up = cross(normal, side);
+			float wide = sqrt(out_);
+			vec3 way = normalize(side * cos(turn) * wide + up * sin(turn) * wide + normal * sqrt(1.0 - out_));
+			vec3 colour, hitNormal, there;
+			uint marks;
+			float far;
+			vec3 came = vec3(0.0);
+			if (meet(place, way, 48.0, colour, hitNormal, there, marks, far))
+				came = colour * sunOn(there, hitNormal);
+			imageStore(mirror, pixel, vec4(came, 2.0));
+		}
 
 		void main() {
 			ivec2 pixel = ivec2(gl_GlobalInvocationID.xy), size = imageSize(rays);
 			if (pixel.x >= size.x || pixel.y >= size.y)
 				return;
+			bool mirrors = (frame.bases.w & 1) != 0 && mirrored(pixel);
 			// (which pixel of the picture this is, is not known here and must not be used: shaders/trace/depth.comp)
 			vec4 start = imageLoad(rays, pixel);
 			if (start.w < 0.5) {
-				imageStore(rays, pixel, vec4(1.0));
+				imageStore(rays, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+				if ((frame.bases.w & 2) != 0 && !mirrors)
+					imageStore(mirror, pixel, vec4(0.0));
 				return;
 			}
-			// Only faces the ray goes in by are counted. Blocks are closed shapes, so whatever stands in the light's way is
-			// gone into before it is come out of; and a ray that starts a hair inside its own block comes out through that
-			// block's face without being stopped by it.
-			rayQueryEXT query;
-			rayQueryInitializeEXT(query, world, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullBackFacingTrianglesEXT, 0xFFu, start.xyz, 0.0,
-				frame.towardsLight.xyz, 1024.0);
-			while (rayQueryProceedEXT(query)) {}
-			float arrives = rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
-			imageStore(rays, pixel, vec4(arrives));
+			// the way the surface faces, as OpenGL squeezed it: two numbers of ten bits
+			uint squeezed = uint(start.w - 1.0 + 0.5);
+			vec3 normal = unpackNormal(vec2(squeezed & 1023u, squeezed >> 10 & 1023u) / 1023.0 * 2.0 - 1.0);
+			vec3 place = start.xyz;
+			float grain = hash(place * 37.0 + frame.towardsSun.w);
+
+			// The sun. Its disc has a width, so a shadow's edge is soft, and wider the farther the thing that casts it: one
+			// ray to the middle of the disc and one to a place on it; where the two disagree the pixel is on an edge, and
+			// two more are sent.
+			vec3 sun = frame.towardsSun.xyz;
+			float arrives = 1.0;
+			if (dot(normal, sun) > -0.05) {
+				vec3 side = normalize(cross(sun, abs(sun.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), up = cross(sun, side);
+				float turn = grain * 6.2831853;
+				const float WIDE = 0.018;
+				float middle = blocked(place, sun, 1024.0, false, true) ? 0.0 : 1.0;
+				float edge = blocked(place, normalize(sun + (side * cos(turn) + up * sin(turn)) * WIDE), 1024.0, false, true) ? 0.0 : 1.0;
+				arrives = (middle + edge) * 0.5;
+				if (middle != edge) {
+					float third = blocked(place, normalize(sun + (side * cos(turn + 2.1) + up * sin(turn + 2.1)) * WIDE), 1024.0, false, true) ? 0.0 : 1.0;
+					float fourth = blocked(place, normalize(sun + (side * cos(turn + 4.2) + up * sin(turn + 4.2)) * WIDE * 0.5), 1024.0, false, true) ? 0.0 : 1.0;
+					arrives = (middle + edge + third + fourth) * 0.25;
+				}
+			}
+
+			// The light sources. A ray from each one in reach to this place: from the light, because a light is inside its
+			// own block or its own fitting, and a ray that begins there leaves by the faces' backs, which are not counted,
+			// and is stopped only by what stands between: a wall, or the shade of the lamp itself.
+			uvec3 reaches = uvec3(0u);
+			for (int i = 0; i < frame.bases.z; i++) {
+				vec4 one = light[frame.bases.y + i];
+				vec3 to = place - one.xyz;
+				float away = length(to);
+				// (A surface turned from the light gets none and no ray is sent. But a light set into a wall is behind the
+				// wall's own face, half a block back: the light is taken to stand that far out from the surface, as the
+				// lighting pass takes it, or a sea lantern in a wall lit nothing of the wall round it.)
+				if (away >= one.w || dot(normal, to - normal * 0.6) > 0.2 * away)
+					continue;
+				// (the light is taken to be a little ball, not a point, so its shadows' edges are not razor sharp)
+				vec3 from = one.xyz + (vec3(hash(place * 91.0 + float(i)), hash(place * 53.0 + float(i) + 7.0), hash(place * 71.0 + float(i) + 3.0)) - 0.5) * 0.07;
+				vec3 way = place - from;
+				float far = length(way);
+				if (far < 0.06 || !blocked(from, way / far, far - 0.05, true, false))
+					reaches[i / 21] |= 1u << uint(i % 21);
+			}
+			imageStore(rays, pixel, vec4(vec3(reaches), arrives));
+			if ((frame.bases.w & 2) != 0 && !mirrors)
+				bounced(pixel, place, normal, grain);
 		}
 		""";
 }

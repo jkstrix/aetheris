@@ -239,6 +239,26 @@ public final class Gl46Device implements GfxDevice {
 	}
 
 	@Override
+	public void readTexture(GpuTexture texture, int level, ByteBuffer into) {
+		int width = Math.max(1, texture.width() >> level), height = Math.max(1, texture.height() >> level);
+		if (into.remaining() < width * height * 4)
+			throw new IllegalArgumentException(texture.label() + " level " + level + " needs " + width * height * 4 + " bytes, given " + into.remaining());
+		// the game leaves pixel-pack state set after screenshots: read with the defaults, and put its own back
+		int[] names = {GL12.GL_PACK_ROW_LENGTH, GL12.GL_PACK_SKIP_PIXELS, GL12.GL_PACK_SKIP_ROWS, GL11.GL_PACK_ALIGNMENT};
+		int[] defaults = {0, 0, 0, 1}, previous = new int[names.length];
+		int previousBuffer = GL11.glGetInteger(GL21.GL_PIXEL_PACK_BUFFER_BINDING);
+		for (int i = 0; i < names.length; i++) {
+			previous[i] = GL11.glGetInteger(names[i]);
+			GL11.glPixelStorei(names[i], defaults[i]);
+		}
+		GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
+		GL45.glGetTextureImage(id(texture), level, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, into);
+		GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, previousBuffer);
+		for (int i = 0; i < names.length; i++)
+			GL11.glPixelStorei(names[i], previous[i]);
+	}
+
+	@Override
 	public void readBuffer(GpuBuffer buffer, long offset, ByteBuffer into) {
 		checkRange(buffer, offset, into.remaining());
 		GL45.glGetNamedBufferSubData(id(buffer), offset, into);
@@ -345,7 +365,7 @@ public final class Gl46Device implements GfxDevice {
 	}
 
 	/** The texture units a pass may bind to; a scope saves all of them, since it cannot know which its calls will use. */
-	private static final int[] SCOPE_UNITS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
+	private static final int[] SCOPE_UNITS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
 
 	private final java.nio.ByteBuffer clearMask = java.nio.ByteBuffer.allocateDirect(4);
 	private final float[] clearValue = new float[4];

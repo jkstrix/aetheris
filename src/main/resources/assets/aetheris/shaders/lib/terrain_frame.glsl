@@ -60,7 +60,8 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// from camera-relative world position to the entity shadow map: the entities as the sun sees them
 	mat4 uEntityShadowMatrix;
 	// x: 1 when this frame has an entity shadow map, y: 1 when the sun's shadows on solid terrain have been traced this
-	// frame (terrain/resolve.frag reads them)
+	// frame (terrain/resolve.frag reads them), z: 1 when mirrored rays have been traced this frame (uTracedMirror),
+	// w: 1 when bounced light has been traced and gathered this frame (uTracedBounce)
 	vec4 uEntityShadow;
 	// for turning a depth as stored (0 to 1) into a distance in front of the camera: y / (depth * 2 - 1 + x), which is
 	// the game's own projection undone (its third column's third and fourth numbers)
@@ -81,7 +82,8 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// cloud, 0 to 1 (lib/clouds.glsl)
 	vec4 uClouds;
 	// the far shadow map (far/render/FarTerrainRenderer.updateShadow): x: 1 when there is one to read this frame, y: one
-	// texel of it as a share of its width, z: how many blocks of ground one texel covers
+	// texel of it as a share of its width, z: how many blocks of ground one texel covers, w: how strong bloom is (0 for
+	// none; bloom/composite.frag)
 	vec4 uShadowFar;
 	// far terrain (far/terrain.frag): x: nearer the camera than this many blocks, chunks the game's own terrain is drawn
 	// for are left out, y: how far out far terrain reaches, in blocks (0 when there is none), z: where it begins to thin
@@ -114,6 +116,8 @@ const uint FLAG_NO_MIPS = 2u;
 const uint FLAG_MIRRORED = 4u;
 const uint FLAG_FLUID = 8u;
 const uint FLAG_UNSHADED = 16u;
+const uint FLAG_EMITS = 32u;
+const uint FLAG_EMITS_WHOLE = 64u;
 
 // The normal stored as two numbers (octahedral mapping; TerrainVertex.unpackNormal).
 vec3 unpackNormal(vec2 encoded) {

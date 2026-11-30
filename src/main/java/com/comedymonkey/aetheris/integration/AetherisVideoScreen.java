@@ -93,6 +93,9 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 			new OptionInstance<>("aetheris.options.volumetric", tip("volumetric"),
 				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("aetheris.options.percent", value)),
 				new OptionInstance.IntRange(0, 200), AetherisConfig.VOLUMETRIC.get(), AetherisConfig.VOLUMETRIC::set));
+		list.addSmall(new OptionInstance<>("aetheris.options.bloom", tip("bloom"),
+			(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("aetheris.options.percent", value)),
+			new OptionInstance.IntRange(0, 200), AetherisConfig.BLOOM.get(), AetherisConfig.BLOOM::set));
 		list.addSmall(new OptionInstance<>("aetheris.options.look", tip("look"),
 			(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("aetheris.options.percent", value)),
 			new OptionInstance.IntRange(0, 100), AetherisConfig.LOOK.get(), AetherisConfig.LOOK::set));
@@ -109,8 +112,13 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 				new OptionInstance.IntRange(10, 200), AetherisConfig.PARALLAX_DEPTH.get(), AetherisConfig.PARALLAX_DEPTH::set));
 
 		header("raytracing");
-		list.addSmall(toggle("tracedShadows", AetherisConfig.TRACED_SHADOWS.get(), AetherisConfig.TRACED_SHADOWS::set));
-		planned("rayTracing", "upscaling", "frameGeneration");
+		list.addSmall(toggle("tracedShadows", AetherisConfig.TRACED_SHADOWS.get(), AetherisConfig.TRACED_SHADOWS::set),
+			toggle("tracedReflections", AetherisConfig.TRACED_REFLECTIONS.get(), AetherisConfig.TRACED_REFLECTIONS::set),
+			new OptionInstance<>("aetheris.options.tracedBounce", tip("tracedBounce"),
+				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("aetheris.options.percent", value)),
+				new OptionInstance.IntRange(0, 300), AetherisConfig.TRACED_BOUNCE.get(), AetherisConfig.TRACED_BOUNCE::set));
+		// (ray tracing itself is built: the settings above are it. What is not built yet is listed as such.)
+		planned("upscaling", "frameGeneration");
 
 		header("system");
 		list.addSmall(new OptionInstance<>("aetheris.options.vramBudget", tip("vramBudget"),

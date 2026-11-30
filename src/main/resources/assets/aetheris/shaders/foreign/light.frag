@@ -46,6 +46,11 @@ void main() {
 	vec4 clip = uInverseViewProjection * vec4(vec3(vScreen, depth) * 2.0 - 1.0, 1.0);
 	vec3 position = clip.xyz / clip.w;
 	vec3 faceNormal = normalize(cross(dFdx(position), dFdy(position)));
+	// (A small thing far off is a pixel or two, and no direction can be had from one pixel: the sum above is then no
+	// number at all, and everything worked out from it. Such a thing is taken to face the eye. Left as it was, bats
+	// and spiders seen against lit walls were drawn black, and flickered as they moved from pixel to pixel.)
+	if (any(isnan(faceNormal)) || any(isinf(faceNormal)))
+		faceNormal = -normalize(position);
 	if (dot(faceNormal, position) > 0.0)
 		faceNormal = -faceNormal;
 #ifdef FOREIGN_COPY
@@ -124,6 +129,11 @@ void main() {
 		vec3 gleam = vec3(0.0), carried;
 		directBlockLight(fromBlocks, levels.x / 16.0, position, faceNormal, faceNormal, normalize(-position), 1.0, vec3(0.04), gleam, carried);
 		fromBlocks += carried;
+		// With rays the terrain near a lamp takes the lamp's light directly and is a good deal brighter for it than the
+		// game's level alone made it (lib/lighting.glsl, directBlockLight); no rays are sent for creatures, so they are
+		// given as much more by rule, or a pig under a street lamp stands dark against a bright wall.
+		if (uEntityShadow.y > 0.5)
+			fromBlocks *= 1.8;
 	}
 	vec3 engineLight = fromBlocks + fromSky * SKY_FILL + sun;
 	// never more than a few times brighter than drawn: in deep darkness the game's light is nearly nothing to divide by
@@ -134,5 +144,29 @@ void main() {
 	// not the hand, which is at the eye
 	if (lookSubmerged() && !hand)
 		relit = lookWater(relit, position);
-	fragColor = vec4(relit, 1.0);
+	// What gives off light of its own: a lamp's lit lens, lava in a tank, drawn by the block that holds it and not part
+	// of its model. It is known by where it is: inside a block that is a light source, and drawn bright. (Its being
+	// drawn brighter than the light of the place could make it tells nothing: the place is lit by the thing itself, to
+	// the game's fullest, so nothing there can be brighter. That was tried, and the owner's lit lamps stayed painted.)
+	// It is left as bright as it was drawn, and marked in the frame's alpha for bloom to spread (bloom/bright.frag).
+	float most = max(drawn.r, max(drawn.g, drawn.b));
+	float glows = 0.0;
+	if (!hand && most > 0.45) {
+		int count = int(uLightInfo.x + 0.5);
+		for (int i = 0; i < count; i++) {
+			// (not a light that is carried: it is in no block)
+			if (uLightColor[i].w > 0.5 && uLightColor[i].w < 1.5)
+				continue;
+			vec3 from = abs(position - uLightPlace[i].xyz);
+			if (max(from.x, max(from.y, from.z)) < 0.56) {
+				glows = smoothstep(0.45, 0.8, most);
+				break;
+			}
+		}
+	}
+	relit = mix(relit, drawn.rgb, glows);
+	// and whatever else may go wrong in the sums, a thing is never painted out: it keeps the colour it was drawn in
+	if (any(isnan(relit)) || any(isinf(relit)))
+		relit = drawn.rgb;
+	fragColor = vec4(relit, 1.0 - 0.9 * glows);
 }

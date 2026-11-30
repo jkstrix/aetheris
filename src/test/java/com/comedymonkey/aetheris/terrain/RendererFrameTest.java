@@ -348,6 +348,8 @@ class RendererFrameTest {
 	@Test
 	void theCopyBehindWaterIsMadeOnlyWithBlendedTerrainInView() throws InterruptedException {
 		try (Rig rig = new Rig()) {
+			// (bloom's own passes are not what is counted here)
+			rig.renderer.setBloom(0);
 			rig.section(HERE, false);
 			rig.draw();
 			int before = rig.fake.fullscreenDraws;
