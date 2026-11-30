@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 /**
  * The lamps' arithmetic (docs/phases/14-lamp-haze-and-lamp-shadows.md), done here in Java step for step as the shaders
  * do it: shaders/sky/volumetric.frag's walk along a lamp's stretch of a line of sight, against the light a fine walk
- * finds; and shaders/trace/lamps.frag's share of the lamps' light that arrives and how it is kept from frame to frame,
+ * finds; and shaders/trace/lamps.comp's share of the lamps' light that arrives and how it is kept from frame to frame,
  * against what steadying must do (smooth a grain, follow a change at once, take nothing from pixels no lamp lights). The
  * numbers the shaders are built on are read from the shaders themselves, so a change there is a change here.
  */
@@ -109,7 +109,7 @@ class LampsArithmeticTest {
 
 	// ---- the lamps' shadows, steadied
 
-	/** trace/lamps.frag's lampShare, line for line, for one colour of three. */
+	/** trace/lamps.comp's lampShare, line for line, for one colour of three. */
 	private static double[] share(double[] arriving, double[] all) {
 		double strongest = Math.max(all[0], Math.max(all[1], all[2]));
 		double whole = (arriving[0] + arriving[1] + arriving[2]) / (all[0] + all[1] + all[2]);
@@ -132,14 +132,14 @@ class LampsArithmeticTest {
 		assertEquals(0.5, both[1], 1.0e-12);
 	}
 
-	/** trace/lamps.frag's keeping, line for line: what was kept, held to what this frame allows, and this frame's mixed in. */
+	/** trace/lamps.comp's keeping, line for line: what was kept, held to what this frame allows, and this frame's mixed in. */
 	private static double keep(double kept, double now, double lowest, double highest, double take) {
 		return Math.max(lowest, Math.min(highest, kept)) * (1 - take) + now * take;
 	}
 
 	@Test
 	void keptSharesSmoothAShadowsGrainFollowAChangeAtOnceAndTakeNothingFromUnlitPixels() throws IOException {
-		String steadying = shader("trace/lamps.frag");
+		String steadying = shader("trace/lamps.comp");
 		double take = constant(steadying, "const float TAKE = ([0-9.]+);");
 		assertTrue(steadying.contains("clamp(kept.rgb / kept.a, lowest, highest)"), "kept is divided by its alpha and held to this frame's");
 		assertTrue(steadying.contains("mix(steady, share, TAKE)"));
@@ -173,6 +173,137 @@ class LampsArithmeticTest {
 		// towards "all" nor lowered towards "none".
 		double share = 0.3, lit = 0.25, sharedRed = share * 1 * (1 - lit) + 0 * 0 * lit, alpha = 1 * (1 - lit) + 0 * lit;
 		assertEquals(share, sharedRed / alpha, 1.0e-12);
-		assertTrue(steadying.contains("oLamps = vec4(0.0);"), "a pixel no lamp lights holds nothing");
+		String spaced = spaced(steadying);
+		assertTrue(spaced.contains("if (tileDepth[centre] >= 1.0 || listedCount == 0) return vec4(0.0);"), "a pixel no lamp lights holds nothing");
+		assertTrue(spaced.contains("if (strongest <= 1.0e-6) return vec4(0.0);"), "nor one they light with nothing");
+		// and nor does a pixel of a group no lamp reaches, nor one outside where the lamps reach
+		assertTrue(spaced.contains("if (tileWanted == 0u) { if (inside) imageStore(uSteady, pixel, vec4(0.0)); return; }"));
+		assertTrue(spaced.contains("if (any(lessThan(corner, uRegion.xy)) || any(greaterThan(corner, uRegion.zw))) { if (inside) imageStore(uSteady, pixel, vec4(0.0)); return; }"));
+	}
+
+	/** A source with every run of spaces, tabs and line ends made one space, for finding lines in it however they are laid out. */
+	private static String spaced(String source) {
+		return source.replaceAll("\\s+", " ");
+	}
+
+	// ---- the votes counted in bits' places (docs/phases/15-cost-of-the-lamps-passes.md)
+
+	/** trace/lamps.comp's countIn, line for line, for the bits of one number: ones, twos and fours, in and out. */
+	private static int[] countIn(int[] counts, int one) {
+		int ones = counts[0], twos = counts[1], fours = counts[2];
+		int carry = ones & one;
+		ones ^= one;
+		int carryOn = twos & carry;
+		twos ^= carry;
+		fours |= carryOn;
+		return new int[] {ones, twos, fours};
+	}
+
+	private static int bit(int number, int bit) {
+		return number >>> bit & 1;
+	}
+
+	@Test
+	void theVotesCountedForEveryLampAtOnceAreTheVotesTakenLampByLamp() throws IOException {
+		String pass = spaced(shader("trace/lamps.comp"));
+		// the counting as the shader has it, and the sum it is read back as
+		assertTrue(pass.contains("uvec3 carry = ones & one; ones ^= one; uvec3 carryOn = twos & carry; twos ^= carry; fours |= carryOn;"));
+		assertTrue(pass.contains("uint sum = (own[word] >> bit & 1u) * 4u "
+			+ "+ ((besideOnes[word] >> bit & 1u) + (besideTwos[word] >> bit & 1u) * 2u + (besideFours[word] >> bit & 1u) * 4u) * 2u "
+			+ "+ (cornerOnes[word] >> bit & 1u) + (cornerTwos[word] >> bit & 1u) * 2u + (cornerFours[word] >> bit & 1u) * 4u;"));
+		assertTrue(pass.contains("float now = float(sum) / max(counted, 1.0e-3);"));
+		assertTrue(pass.contains("float least = float(allReach[word] >> bit & 1u), most = float(someReach[word] >> bit & 1u);"));
+		assertTrue(pass.contains("allReach &= answers; someReach |= answers;"));
+
+		// The steadying's vote as trace/lamps.frag took it before: for each lamp, each of the nine pixels on the same surface
+		// counted by its weight, and the least and most of their answers. Against the counts in bits' places, over random
+		// answers and random neighbours on another surface, for all twenty-one lamps of a number.
+		int[] weights = {1, 2, 1, 2, 4, 2, 1, 2, 1};
+		Random random = new Random(11);
+		for (int trial = 0; trial < 20_000; trial++) {
+			int[] answers = new int[9];
+			boolean[] same = new boolean[9];
+			for (int n = 0; n < 9; n++) {
+				// (and above the lamps' bits, what the tracer's red carries there, which no lamp's count may take in)
+				answers[n] = random.nextInt(1 << 21) | random.nextInt(1 << 11) << 21;
+				same[n] = n == 4 || random.nextInt(3) > 0;
+			}
+			int[] beside = {0, 0, 0}, corner = {0, 0, 0};
+			int all = answers[4], some = answers[4];
+			float counted = 4;
+			for (int n = 0; n < 9; n++) {
+				if (n == 4 || !same[n])
+					continue;
+				all &= answers[n];
+				some |= answers[n];
+				if (weights[n] == 2) {
+					beside = countIn(beside, answers[n]);
+					counted += 2;
+				} else {
+					corner = countIn(corner, answers[n]);
+					counted += 1;
+				}
+			}
+			for (int lamp = 0; lamp < 21; lamp++) {
+				float sum = 0, weighed = 0, least = 1, most = 0;
+				for (int n = 0; n < 9; n++) {
+					if (!same[n])
+						continue;
+					float one = bit(answers[n], lamp);
+					sum += one * weights[n];
+					weighed += weights[n];
+					least = Math.min(least, one);
+					most = Math.max(most, one);
+				}
+				int counts = bit(answers[4], lamp) * 4 + (bit(beside[0], lamp) + bit(beside[1], lamp) * 2 + bit(beside[2], lamp) * 4) * 2
+					+ bit(corner[0], lamp) + bit(corner[1], lamp) * 2 + bit(corner[2], lamp) * 4;
+				assertEquals(weighed, counted, "the weights of those on the same surface");
+				assertEquals(sum / Math.max(weighed, 1.0e-3f), (float) counts / Math.max(counted, 1.0e-3f), "trial " + trial + ", lamp " + lamp);
+				assertEquals(least, bit(all, lamp), "least, trial " + trial);
+				assertEquals(most, bit(some, lamp), "most, trial " + trial);
+			}
+		}
+	}
+
+	@Test
+	void theAirsAnswerCountedForEveryLampAtOnceIsMostOfTheFourPixelsAsBefore() throws IOException {
+		String pass = spaced(shader("trace/lamps.comp"));
+		assertTrue(pass.contains("uvec3 reach = answered == 0 ? uvec3(LAMP_BITS) : answered <= 2 ? ones | twos | fours : twos | fours;"));
+		// trace/airlamps.frag's rule before: a lamp reaches where twice the pixels saying so are at least as many as answered.
+		// Every way four pixels can answer for a lamp, each on the surface or not, yes or no; and random numbers for all
+		// twenty-one lamps at once.
+		for (int ways = 0; ways < 1 << 8; ways++) {
+			int answered = 0, yes = 0;
+			int[] counts = {0, 0, 0};
+			for (int k = 0; k < 4; k++) {
+				if ((ways >> k & 1) == 0)
+					continue;
+				int says = ways >> 4 + k & 1;
+				counts = countIn(counts, says);
+				answered++;
+				yes += says;
+			}
+			int reach = answered == 0 ? 1 : answered <= 2 ? counts[0] | counts[1] | counts[2] : counts[1] | counts[2];
+			assertEquals(yes * 2 >= answered ? 1 : 0, reach & 1, "answered " + answered + ", yes " + yes);
+		}
+		Random random = new Random(5);
+		int lampBits = (1 << 21) - 1;
+		for (int trial = 0; trial < 20_000; trial++) {
+			int answered = 1 + random.nextInt(4);
+			int[] counts = {0, 0, 0};
+			int[] answers = new int[answered];
+			for (int k = 0; k < answered; k++) {
+				answers[k] = random.nextInt() & lampBits;
+				counts = countIn(counts, answers[k]);
+			}
+			int reach = answered <= 2 ? counts[0] | counts[1] | counts[2] : counts[1] | counts[2];
+			for (int lamp = 0; lamp < 21; lamp++) {
+				int yes = 0;
+				for (int k = 0; k < answered; k++)
+					yes += bit(answers[k], lamp);
+				assertEquals(yes * 2 >= answered ? 1 : 0, bit(reach, lamp), "trial " + trial + ", lamp " + lamp);
+			}
+			assertEquals(0, reach & ~lampBits, "nothing above the lamps' bits");
+		}
 	}
 }

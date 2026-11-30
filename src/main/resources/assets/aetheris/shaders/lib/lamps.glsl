@@ -1,6 +1,6 @@
 // The light sources the lighting pass is given (uLightPlace, uLightColor in lib/terrain_frame.glsl), taken apart for the
 // passes that use them beside lib/lighting.glsl's directBlockLight: the light lamps give the air (sky/volumetric.frag)
-// and the steadying of the lamps' traced shadows over time (trace/lamps.frag). The marks are read here as
+// and the steadying of the lamps' traced shadows over time (trace/lamps.comp). The marks are read here as
 // directBlockLight reads them, and the light a lamp gives a surface directly is worked out as it works it out: the two
 // must be changed together (TraceShaderTest holds them to the same rules). Needs lib/terrain_frame.glsl first.
 
