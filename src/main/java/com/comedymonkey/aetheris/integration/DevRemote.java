@@ -47,6 +47,9 @@ final class DevRemote {
 	private static final ArrayDeque<String> lines = new ArrayDeque<>();
 	private static Path running;
 	private static long waitUntil, lookedAt;
+	/** Degrees a second the player is being turned to the right ("turn"), 0 for not; and when they were last turned. */
+	private static double turnRate;
+	private static long turnedAt;
 
 	private DevRemote() {}
 
@@ -56,6 +59,13 @@ final class DevRemote {
 		if (!ENABLED || mc.level == null || mc.player == null)
 			return;
 		long now = System.nanoTime();
+		// "turn": the player is turned a little every frame, as a mouse turns them, so that the camera moves smoothly
+		// (a teleport turns it once a tick and leaves the frames between still)
+		if (turnRate != 0) {
+			if (turnedAt != 0)
+				mc.player.turn(turnRate * (now - turnedAt) * 1.0e-9 / 0.15, 0);
+			turnedAt = now;
+		}
 		if (now < waitUntil)
 			return;
 		if (running == null) {
@@ -140,6 +150,11 @@ final class DevRemote {
 			}
 			// a point light of Veil where the player stands, as another mod would make one (nothing without Veil)
 			case "veillight" -> AetherisClient.devVeilLight(mc.player.getX(), mc.player.getY() + 1, mc.player.getZ());
+			// "turn 90" turns the player to the right at that many degrees a second, every frame, until "turn 0"
+			case "turn" -> {
+				turnRate = Double.parseDouble(rest);
+				turnedAt = 0;
+			}
 			case "veilbuffers" -> AetherisClient.devVeilBuffers();
 			case "quit" -> mc.stop();
 			default -> throw new IllegalArgumentException("no such instruction");
