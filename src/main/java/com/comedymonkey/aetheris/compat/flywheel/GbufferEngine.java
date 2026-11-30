@@ -76,7 +76,11 @@ final class GbufferEngine extends EngineImpl {
 		try {
 			// (the draws as the last preparing left them, and the instancers queued to be set up, which Flywheel's workers
 			// add to while they work: a queue made to be read from any thread)
-			return manager.mayDrawIntoGbuffer();
+			boolean may = manager.mayDrawIntoGbuffer();
+			if (!may)
+				// (nothing waited for this frame, which the report's smoothed figure takes in)
+				waited -= waited * 0.05;
+			return may;
 		} catch (RuntimeException | LinkageError e) {
 			failedInGbuffer(e);
 			return false;
