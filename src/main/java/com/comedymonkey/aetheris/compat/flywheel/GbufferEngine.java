@@ -7,6 +7,7 @@ import org.joml.Matrix4f;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.comedymonkey.aetheris.diag.WholeFrame;
 import com.comedymonkey.aetheris.gfx.api.BufferBinding;
 import com.comedymonkey.aetheris.gfx.api.TextureBinding;
 import com.comedymonkey.aetheris.terrain.GbufferGuest;
@@ -98,71 +99,88 @@ final class GbufferEngine extends EngineImpl {
 		if (fallbackDue || !GbufferPrograms.available())
 			return;
 		Matrix4f viewProjection;
+		Vec3i origin;
 		try {
 			// Flywheel's work for the frame (its visuals' and instancers' updates, begun at the start of the game's drawing
 			// of the world) is finished first, as Flywheel finishes it before it draws. (It is work on the CPU alone, run on
 			// Flywheel's workers and on this thread: it needs none of the graphics state the drawing below sets up.)
+			WholeFrame.enter(WholeFrame.FLYWHEEL_WAIT);
 			long start = System.nanoTime();
 			FlwTaskExecutor.get().syncPoint();
 			waited += (System.nanoTime() - start - waited) * 0.05;
+			WholeFrame.leave(WholeFrame.FLYWHEEL_WAIT);
 			// Which instances are drawn and which written down: with the matrix Flywheel draws with (its uniforms'
-			// flw_viewProjection: FrameUniforms.update), from places relative to its render origin.
-			Vec3i origin = renderOrigin();
+			// flw_viewProjection: FrameUniforms.update), from places relative to its render origin, which the parts written
+			// down are relative to as well.
+			WholeFrame.enter(WholeFrame.FLYWHEEL_CHOOSING);
+			origin = renderOrigin();
 			Vec3 camera = context.camera().getPosition();
 			float cameraX = (float) (camera.x - origin.getX()), cameraY = (float) (camera.y - origin.getY()), cameraZ = (float) (camera.z - origin.getZ());
 			viewProjection = new Matrix4f(context.viewProjection()).translate(-cameraX, -cameraY, -cameraZ);
-			boolean capturing = capture != null && capture.limit() > 0;
-			manager.cull(viewProjection, cameraX, cameraY, cameraZ, capturing ? reach : -1);
+			manager.cull(viewProjection, cameraX, cameraY, cameraZ, reach, capture, origin.getX(), origin.getY(), origin.getZ());
+			WholeFrame.leave(WholeFrame.FLYWHEEL_CHOOSING);
 		} catch (RuntimeException | LinkageError e) {
+			WholeFrame.leave(WholeFrame.FLYWHEEL_CHOOSING);
 			failedInGbuffer(e);
 			return;
 		}
+		boolean recording = capture != null && manager.recording();
 		if (manager.nothingListed()) {
-			// Nothing in view and nothing within reach: nothing goes into the G-buffer this frame, and the engine's framebuffer
+			// Nothing in view and nothing to write down: nothing goes into the G-buffer this frame, and the engine's framebuffer
 			// and the graphics state are not touched. The preparing is done at Flywheel's own draw instead, with this context,
-			// and only what is not solid is drawn there, exactly as when the preparing is done here; the tracer is told it has
-			// no parts, once.
+			// and only what is not solid is drawn there, exactly as when the preparing is done here. The tracer keeps what it
+			// has of the parts within the reach (a plan that is the last one again does nothing at all), and loses what has
+			// gone out of it.
 			preparedLater = context;
 			drawnIntoGbuffer = false;
-			if (capture != null) {
-				Vec3i origin = renderOrigin();
-				capture.idle(origin.getX(), origin.getY(), origin.getZ());
+			if (recording) {
+				WholeFrame.enter(WholeFrame.FLYWHEEL_CHOOSING);
+				manager.planKept(capture, origin.getX(), origin.getY(), origin.getZ());
+				WholeFrame.leave(WholeFrame.FLYWHEEL_CHOOSING);
 			}
 			return;
 		}
 		PartOcclusion parts = frame.parts();
 		lastParts = parts;
 		List<BufferBinding> storage = new ArrayList<>(2);
-		if (capture != null)
+		if (recording)
 			storage.addAll(capture.buffer());
 		if (parts != null) {
+			WholeFrame.enter(WholeFrame.FLYWHEEL_SEND);
 			try {
 				// this frame's entries to the GPU, and those in view tested against the terrain's depth pyramid
 				parts.send(viewProjection, manager.lists());
 			} catch (RuntimeException e) {
 				// (without this frame's entries the listed draws cannot be drawn: Flywheel draws everything its own way)
+				WholeFrame.leave(WholeFrame.FLYWHEEL_SEND);
 				failedInGbuffer(e);
 				return;
 			}
+			WholeFrame.leave(WholeFrame.FLYWHEEL_SEND);
 			storage.addAll(parts.entries(ENTRIES_BINDING));
 		}
 		List<TextureBinding> maps = List.of(new TextureBinding(GbufferPrograms.NORMAL_UNIT, frame.normalAtlas(), frame.atlasSampler()),
 			new TextureBinding(GbufferPrograms.SPECULAR_UNIT, frame.specularAtlas(), frame.atlasSampler()));
 		TerrainRenderer.View view = frame.view();
+		// (what is inside the parts below is told as its own; what is left of this is the state's saving, binding and putting back)
+		WholeFrame.enter(WholeFrame.FLYWHEEL_FOREIGN);
 		frame.device().drawForeign(frame.gbuffer(), maps, storage, () -> {
 			GlStateTracker.State state = GlStateTracker.getRestoreState();
 			try {
+				WholeFrame.enter(WholeFrame.FLYWHEEL_PREPARE);
 				Uniforms.update(context);
 				environmentStorage().flush();
 				manager.prepare(lightStorage());
+				WholeFrame.leave(WholeFrame.FLYWHEEL_PREPARE);
 				drawnIntoGbuffer = true;
-				// (written down even when the preparing has left nothing to draw: the tracer is then told it has no parts)
-				Vec3i origin = renderOrigin();
-				if (capture != null)
-					capture.beginFrame(origin.getX(), origin.getY(), origin.getZ());
+				// (this frame's plan for the tracer: what is written down and what is kept; a plan that is the last one again
+				// and writes nothing down does nothing)
+				boolean writing = recording && capture.beginFrame(origin.getX(), origin.getY(), origin.getZ());
+				WholeFrame.enter(WholeFrame.FLYWHEEL_DRAWS);
 				if (manager.anyForGbuffer())
-					manager.drawGbuffer(view.lightX(), view.lightY(), view.lightZ(), frame.engineLit(), capture != null && capture.limit() > 0 ? capture : null);
-				if (capture != null)
+					manager.drawGbuffer(view.lightX(), view.lightY(), view.lightZ(), frame.engineLit(), writing ? capture : null);
+				WholeFrame.leave(WholeFrame.FLYWHEEL_DRAWS);
+				if (writing)
 					capture.endFrame();
 			} catch (RuntimeException | LinkageError e) {
 				failedInGbuffer(e);
@@ -170,6 +188,7 @@ final class GbufferEngine extends EngineImpl {
 				state.restore();
 			}
 		});
+		WholeFrame.leave(WholeFrame.FLYWHEEL_FOREIGN);
 	}
 
 	/** The context of a frame whose preparing was left to Flywheel's own draw, nothing being in view or reach; or null. */

@@ -269,14 +269,14 @@ class PartCullingTest {
 		// 0: in view, near; 1: behind, near; 2: in view, far; 3: behind, far; 4: holds anything
 		float[] first = {0, 0, -5, 1, 0, 0, 5, 1, 0, 0, -100, 1, 0, 0, 100, 1, 0, 0, 0, Float.POSITIVE_INFINITY};
 		PartCulling.Listed one = lists.add(first, 5);
-		assertEquals(new PartCulling.Listed(0, 4, 3), one, "four listed, of them three for the tracer (0, 1 and 4), first");
+		assertEquals(new PartCulling.Listed(0, 4, 3, 3), one, "four listed, of them three for the tracer (0, 1 and 4), first");
 		assertEquals(0 | PartCulling.IN_VIEW, lists.entry(0));
 		assertEquals(1, lists.entry(1), "for the tracer and not drawn");
 		assertEquals(4 | PartCulling.IN_VIEW, lists.entry(2));
 		assertEquals(2 | PartCulling.IN_VIEW, lists.entry(3), "only in view, after");
 		// a second instancer follows the first
 		PartCulling.Listed two = lists.add(new float[] {0, 0, -10, 1, 0, 0, 50, 1}, 2);
-		assertEquals(new PartCulling.Listed(4, 1, 1), two);
+		assertEquals(new PartCulling.Listed(4, 1, 1, 1), two);
 		assertEquals(0 | PartCulling.IN_VIEW, lists.entry(4));
 		// the pyramid is asked about what is in view and has a size: 0, 2 and the second's 0, not the one that holds anything
 		assertEquals(3, lists.testCount());
@@ -297,7 +297,40 @@ class PartCullingTest {
 		assertEquals(3, tests.getInt(PartCulling.TEST_BYTES + 16));
 		// with nothing for the tracer, only what is in view
 		lists.begin(m, 0, 0, 0, -1);
-		assertEquals(new PartCulling.Listed(0, 3, 0), lists.add(first, 5));
+		assertEquals(new PartCulling.Listed(0, 3, 0, 0), lists.add(first, 5));
+	}
+
+	@Test
+	void anInstancerNotWrittenDownThisFrameListsOnlyWhatIsInViewAndTheDeciderIsToldWhatIsInReachAndWhetherItMoves() {
+		Matrix4f m = new Matrix4f().perspective((float) Math.toRadians(90), 1, 0.05f, 512);
+		PartCulling.Lists lists = new PartCulling.Lists();
+		lists.begin(m, 0, 0, 0, 20);
+		// 0: in view, near; 1: behind, near; 2: in view, far
+		float[] spheres = {0, 0, -5, 1, 0, 0, 5, 1, 0, 0, -100, 1};
+		int[][] told = new int[1][];
+		boolean[] movingTold = new boolean[1];
+		PartCulling.Listed kept = lists.add(spheres, new byte[] {0, 1, 0}, 3, (inReach, count, anyMoving) -> {
+			told[0] = java.util.Arrays.copyOf(inReach, count);
+			movingTold[0] = anyMoving;
+			return false;
+		});
+		assertTrue(java.util.Arrays.equals(new int[] {0, 1}, told[0]), "told the two within the reach");
+		assertTrue(movingTold[0], "one of them moves by itself");
+		assertEquals(new PartCulling.Listed(0, 2, 0, 2), kept, "only the two in view, none written down, two within the reach");
+		assertEquals(0 | PartCulling.IN_VIEW, lists.entry(0));
+		assertEquals(2 | PartCulling.IN_VIEW, lists.entry(1));
+		assertEquals(2, lists.testCount());
+		// the same, written down
+		PartCulling.Listed written = lists.add(spheres, null, 3, (inReach, count, anyMoving) -> !anyMoving);
+		assertEquals(new PartCulling.Listed(2, 3, 2, 2), written);
+		assertEquals(1, lists.entry(3), "the one behind, for the tracer and not drawn");
+		assertEquals(2, lists.captured());
+		assertEquals(4, lists.inReach());
+		// nothing within the reach: the decider is not asked
+		lists.begin(m, 0, 0, 1000, 20);
+		lists.add(spheres, null, 3, (inReach, count, anyMoving) -> {
+			throw new AssertionError("asked with nothing within the reach");
+		});
 	}
 
 	@Test
@@ -311,7 +344,7 @@ class PartCullingTest {
 			spheres[i * 4 + 3] = 0.5f;
 		}
 		// (the first thousand, one to a thousand blocks ahead, are within the reach)
-		assertEquals(new PartCulling.Listed(0, 5000, 1000), lists.add(spheres, 5000));
+		assertEquals(new PartCulling.Listed(0, 5000, 1000, 1000), lists.add(spheres, 5000));
 		assertEquals(5000, lists.testCount());
 		assertEquals(1000 | PartCulling.IN_VIEW, lists.entry(1000));
 		assertEquals(4999 | PartCulling.IN_VIEW, lists.entry(4999));
