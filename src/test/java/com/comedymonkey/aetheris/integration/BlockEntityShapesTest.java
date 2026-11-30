@@ -62,9 +62,12 @@ class BlockEntityShapesTest {
 		assertEquals(0, writer.finish(), "what is not kept writes nothing");
 	}
 
-	/** The block entities' shapes and looks are compared to see whether they are new, and an unread texture has them taken again. */
+	/**
+	 * The block entities' shapes and looks are compared to see whether they are new. (An unread texture has them taken
+	 * again when it is read: ShapeWriterTest, aTextureNotKnownHasTheCaptureTakenAgainOnlyOnceItIsKnown.)
+	 */
 	@Test
-	void aChangeInHowTheyLookIsAChangeAndAnUnreadTextureIsTakenAgain() {
+	void aChangeInHowTheyLookIsAChange() {
 		CaptureSchedule schedule = new CaptureSchedule(64, 64);
 		ByteBuffer corners = shapes(1, 2, 3), looks = shapes(5);
 		assertTrue(schedule.taken(10, corners, 12, looks, 4));
@@ -77,10 +80,6 @@ class BlockEntityShapesTest {
 		assertTrue(schedule.due(12), "a change: taken again the next frame, to see whether it goes on");
 		assertFalse(schedule.taken(12, corners, 12, null, 0));
 		assertFalse(schedule.due(12));
-		schedule.again();
-		assertTrue(schedule.due(12), "taken again the next frame whatever the tick");
-		assertFalse(schedule.taken(12, corners, 12, null, 0));
-		assertFalse(schedule.due(12), "and then not again");
 	}
 
 	private static ByteBuffer shapes(float... values) {

@@ -114,6 +114,69 @@ class ShapeWriterTest {
 		assertEquals(1, writer.finish(), "a fifth opaque: left out");
 	}
 
+	/**
+	 * A texture not known in a capture has it taken again once it is known, and not before: it used to be taken again
+	 * every frame until then, which for a texture the game had not loaded (a creature's nobody had looked at yet) was every
+	 * frame for good. Asking whether it is known now asks as a lane asks.
+	 */
+	@Test
+	void aTextureNotKnownHasTheCaptureTakenAgainOnlyOnceItIsKnown() {
+		Map<String, TextureMeans> known = new HashMap<>();
+		int[] asked = {0};
+		ShapeWriter.Textures textures = key -> {
+			asked[0]++;
+			return known.get((String) key);
+		};
+		ShapeWriter writer = new ShapeWriter(4);
+		writer.begin(textures);
+		upQuad(writer.lane("cow", "cow"), 0, 0, 0, 1, 1, -1, 0);
+		upQuad(writer.lane("cow", "cow"), 1, 0, 0, 1, 1, -1, 0);
+		assertEquals(2, writer.finish());
+		assertTrue(writer.unknown());
+		assertEquals(2, writer.unknownQuads());
+		assertEquals(java.util.List.of("cow"), writer.unknownTextures(), "asked once in the capture, for its lane");
+		assertEquals(1, asked[0]);
+		assertFalse(writer.texturesNowKnown(textures), "still not known: nothing to take it again for");
+		assertFalse(writer.texturesNowKnown(textures));
+		known.put("cow", TextureMeans.WHITE);
+		assertTrue(writer.texturesNowKnown(textures), "known now");
+		writer.begin(textures);
+		assertTrue(writer.unknownTextures().isEmpty(), "a capture begins knowing of none");
+		assertFalse(writer.texturesNowKnown(textures));
+	}
+
+	/** A writer that keeps the last capture copies from it and compares with it; past its most, what is copied is cut off as drawn quads are. */
+	@Test
+	void aWriterThatKeepsTheLastCaptureCopiesAndComparesWithIt() {
+		ShapeWriter writer = new ShapeWriter(3, true);
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		writer.begin(textures);
+		VertexConsumer lane = writer.lane("type", "white");
+		for (int i = 0; i < 3; i++)
+			upQuad(lane, i, 0, 0, 1, 1, -1, 0);
+		assertEquals(3, writer.finish());
+		writer.begin(textures);
+		assertEquals(3, writer.lastQuads());
+		assertTrue(writer.copyLast(1, 2), "the last two");
+		assertEquals(2, writer.quads());
+		assertEquals(1, writer.corners().getFloat(4), 0, "the second quad's height first");
+		assertTrue(writer.sameAsLast(0, 1, 2));
+		assertFalse(writer.sameAsLast(0, 0, 2));
+		assertFalse(writer.copyLast(0, 2), "room for one more");
+		assertTrue(writer.full());
+		assertEquals(3, writer.finish());
+		writer.begin(textures);
+		upQuad(lane, 1, 0, 0, 1, 1, -1, 0);
+		upQuad(lane, 2, 0, 0, 1, 1, -1, 0);
+		upQuad(lane, 0, 0, 0, 1, 1, -1, 0);
+		writer.finish();
+		assertTrue(writer.sameAsLast(), "written as the last was");
+		writer.begin(textures);
+		upQuad(lane, 1, 0, 0, 1, 1, -1, 0);
+		writer.finish();
+		assertFalse(writer.sameAsLast(), "fewer");
+	}
+
 	@Test
 	void aRenderTypeWhoseTextureCannotBeKnownIsAMidGreyAndOneWithNoTextureIsItsVerticesColour() {
 		ShapeWriter writer = new ShapeWriter(4);

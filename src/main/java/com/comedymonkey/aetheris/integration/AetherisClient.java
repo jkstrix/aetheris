@@ -1213,6 +1213,8 @@ public final class AetherisClient {
 			terrain.clear();
 		// moving structures belong to the world left (a contraption's number is its entity's, which a new world gives out again)
 		MovingStructureFeed.levelChanged(null);
+		// (the entities kept to be copied from the last capture belong to the world left, and are let go of)
+		EntityCapture.forget();
 		Engine engine = controller == null ? null : controller.engine();
 		if (engine != null)
 			engine.terrainRenderer().structures().clear();

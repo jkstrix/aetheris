@@ -85,6 +85,7 @@ class EntityCaptureTest {
 		stand.setYRot(0);
 		stand.yRotO = 0;
 		stand.yHeadRot = stand.yHeadRotO = 0;
+		stand.yBodyRot = stand.yBodyRotO = 0;
 		return stand;
 	}
 
@@ -170,6 +171,45 @@ class EntityCaptureTest {
 
 		stand.swinging = true;
 		assertNotEquals(EntityCapture.mark(17, stand, 0.5f), EntityCapture.mark(17, stand, 0.9f), "while swinging an arm, every frame is a change");
+	}
+
+	/**
+	 * What changes in a frame that is not a tick, as the game applies what the server sends whenever it arrives, is a
+	 * change that frame: being hurt (the red flash) or dying, the body turning, what is held or worn. (The synched data's
+	 * count, EntityDataChanges, is a mixin's, which the unit tests' launcher does not apply: in the game the engine does
+	 * not switch on without it.)
+	 */
+	@Test
+	void anEntityHurtDyingTurningItsBodyOrChangingWhatItHoldsOrWearsIsAChangeThatFrame() {
+		ArmorStand stand = standAt(3, 0, 4);
+		long still = EntityCapture.mark(17, stand, 0.5f);
+		stand.hurtTime = 10;
+		assertNotEquals(still, EntityCapture.mark(17, stand, 0.5f), "hurt");
+		stand.hurtTime = 9;
+		assertNotEquals(EntityCapture.mark(17, stand, 0.5f), still, "and as the flash fades");
+		stand.hurtTime = 0;
+		assertEquals(still, EntityCapture.mark(17, stand, 0.5f));
+		stand.deathTime = 1;
+		assertNotEquals(still, EntityCapture.mark(17, stand, 0.5f), "dying (it falls over)");
+		stand.deathTime = 0;
+
+		stand.yBodyRot = 30;
+		assertNotEquals(still, EntityCapture.mark(17, stand, 0.5f), "its body turned");
+		assertNotEquals(EntityCapture.mark(17, stand, 0.5f), EntityCapture.mark(17, stand, 0.9f), "and while it turns, every frame");
+		stand.yBodyRot = 0;
+		assertEquals(still, EntityCapture.mark(17, stand, 0.5f));
+
+		net.minecraft.world.item.ItemStack sword = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_SWORD);
+		stand.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, sword);
+		long holding = EntityCapture.mark(17, stand, 0.5f);
+		assertNotEquals(still, holding, "a sword in its hand");
+		assertEquals(holding, EntityCapture.mark(17, stand, 0.9f), "and holding it still, no change");
+		stand.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_SWORD));
+		assertNotEquals(holding, EntityCapture.mark(17, stand, 0.5f), "another sword (renamed, enchanted, dyed: the game puts in a new stack)");
+		stand.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, net.minecraft.world.item.ItemStack.EMPTY);
+		assertEquals(still, EntityCapture.mark(17, stand, 0.5f), "empty-handed again");
+		stand.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.LEATHER_HELMET));
+		assertNotEquals(still, EntityCapture.mark(17, stand, 0.5f), "a helmet on");
 	}
 
 	@Test

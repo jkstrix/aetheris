@@ -1,6 +1,8 @@
 package com.comedymonkey.aetheris.terrain;
 
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.util.List;
 
 /**
@@ -60,8 +62,15 @@ public final class CapturedShapes {
 	/**
 	 * The same, and how each quad looks put into {@code looks} (ShapeLooks.BYTES a quad, in the order of the corners), when
 	 * that is not null.
+	 * <p>
+	 * Each vertex is read once, as floats and words, and a quad's corners and look are put down in one go each: reading the
+	 * corners back out of the buffer they had just been put in, a quad's look cost several times its corners
+	 * (docs/phases/15-cost-of-entities-in-the-ray-scene.md). The bytes are those it gave before (CapturedShapesTest).
 	 */
 	public static int assemble(ByteBuffer positions, int vertexLimit, List<Draw> draws, ByteBuffer corners, ByteBuffer looks, int mostQuads) {
+		FloatBuffer from = whole(positions).asFloatBuffer(), to = whole(corners).asFloatBuffer();
+		IntBuffer words = whole(positions).asIntBuffer(), lookWords = looks == null ? null : whole(looks).asIntBuffer();
+		float[] quad = new float[12];
 		int quads = 0;
 		for (Draw draw : draws) {
 			if (draw.vertices() <= 0 || draw.instances() <= 0 || (long) draw.base() + (long) draw.vertices() * draw.instances() > vertexLimit)
@@ -70,25 +79,31 @@ public final class CapturedShapes {
 			for (int instance = 0; instance < draw.instances(); instance++) {
 				int first = draw.base() + instance * draw.vertices();
 				if (triangles == null) {
-					for (int quad = 0; quad + 4 <= draw.vertices(); quad += 4) {
+					for (int at = 0; at + 4 <= draw.vertices(); at += 4) {
 						if (quads == mostQuads)
 							return quads;
-						for (int corner = 0; corner < 4; corner++)
-							copy(positions, first + quad + corner, corners, quads * 4 + corner);
-						if (looks != null)
-							look(positions, first + quad, first + quad + 1, first + quad + 2, first + quad + 3, corners, quads, looks);
+						int a = first + at;
+						corner(from, a, quad, 0);
+						corner(from, a + 1, quad, 1);
+						corner(from, a + 2, quad, 2);
+						corner(from, a + 3, quad, 3);
+						to.put(quads * 12, quad, 0, 12);
+						if (lookWords != null)
+							look(words, a, a + 1, a + 2, a + 3, quad, quads, lookWords);
 						quads++;
 					}
 				} else {
 					for (int triangle = 0; triangle + 3 <= triangles.length; triangle += 3) {
 						if (quads == mostQuads)
 							return quads;
-						for (int corner = 0; corner < 4; corner++)
-							copy(positions, first + triangles[triangle + Math.min(corner, 2)], corners, quads * 4 + corner);
-						if (looks != null) {
-							int one = first + triangles[triangle], two = first + triangles[triangle + 1], three = first + triangles[triangle + 2];
-							look(positions, one, two, three, three, corners, quads, looks);
-						}
+						int one = first + triangles[triangle], two = first + triangles[triangle + 1], three = first + triangles[triangle + 2];
+						corner(from, one, quad, 0);
+						corner(from, two, quad, 1);
+						corner(from, three, quad, 2);
+						corner(from, three, quad, 3);
+						to.put(quads * 12, quad, 0, 12);
+						if (lookWords != null)
+							look(words, one, two, three, three, quad, quads, lookWords);
 						quads++;
 					}
 				}
@@ -97,17 +112,29 @@ public final class CapturedShapes {
 		return quads;
 	}
 
+	/** All of a buffer from its start, in its own byte order, whatever its position (its contents are read and written by place). */
+	private static ByteBuffer whole(ByteBuffer buffer) {
+		return buffer.duplicate().clear().order(buffer.order());
+	}
+
+	/** A vertex's place as the {@code corner}th corner of a quad. */
+	private static void corner(FloatBuffer from, int vertex, float[] quad, int corner) {
+		int at = vertex * (VERTEX_BYTES / Float.BYTES);
+		quad[corner * 3] = from.get(at);
+		quad[corner * 3 + 1] = from.get(at + 1);
+		quad[corner * 3 + 2] = from.get(at + 2);
+	}
+
 	/**
-	 * A quad's look, from its vertices (the last given twice for a triangle, which then counts once) and its corners as
-	 * already put in: the mean of the vertices' colours, the most of their light, and which way the corners face, across
-	 * their diagonals.
+	 * A quad's look, from its vertices (the last given twice for a triangle, which then counts once) and its corners: the
+	 * mean of the vertices' colours, the most of their light, and which way the corners face, across their diagonals.
 	 */
-	private static void look(ByteBuffer positions, int a, int b, int c, int d, ByteBuffer corners, int quad, ByteBuffer looks) {
+	private static void look(IntBuffer words, int a, int b, int c, int d, float[] quad, int index, IntBuffer looks) {
 		int count = c == d ? 3 : 4;
 		float red = 0, green = 0, blue = 0;
 		int block = 0, sky = 0;
 		for (int i = 0; i < count; i++) {
-			int word = positions.getInt((i == 0 ? a : i == 1 ? b : i == 2 ? c : d) * VERTEX_BYTES + 12);
+			int word = words.get((i == 0 ? a : i == 1 ? b : i == 2 ? c : d) * (VERTEX_BYTES / Integer.BYTES) + 3);
 			red += word & 255;
 			green += word >> 8 & 255;
 			blue += word >> 16 & 255;
@@ -115,18 +142,10 @@ public final class CapturedShapes {
 			sky = Math.max(sky, word >>> 28);
 		}
 		float most = count * 255f;
-		int at = quad * 4 * CORNER_BYTES;
-		float ax = corners.getFloat(at + 2 * CORNER_BYTES) - corners.getFloat(at), ay = corners.getFloat(at + 2 * CORNER_BYTES + 4) - corners.getFloat(at + 4),
-			az = corners.getFloat(at + 2 * CORNER_BYTES + 8) - corners.getFloat(at + 8);
-		float bx = corners.getFloat(at + 3 * CORNER_BYTES) - corners.getFloat(at + CORNER_BYTES),
-			by = corners.getFloat(at + 3 * CORNER_BYTES + 4) - corners.getFloat(at + CORNER_BYTES + 4),
-			bz = corners.getFloat(at + 3 * CORNER_BYTES + 8) - corners.getFloat(at + CORNER_BYTES + 8);
-		ShapeLooks.put(looks, quad, ShapeLooks.colour(red / most, green / most, blue / most, block, sky),
-			ShapeLooks.facing(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx));
-	}
-
-	private static void copy(ByteBuffer positions, int vertex, ByteBuffer corners, int corner) {
-		int from = vertex * VERTEX_BYTES, to = corner * CORNER_BYTES;
-		corners.putFloat(to, positions.getFloat(from)).putFloat(to + 4, positions.getFloat(from + 4)).putFloat(to + 8, positions.getFloat(from + 8));
+		float ax = quad[6] - quad[0], ay = quad[7] - quad[1], az = quad[8] - quad[2];
+		float bx = quad[9] - quad[3], by = quad[10] - quad[4], bz = quad[11] - quad[5];
+		// (two words a quad, in the order ShapeLooks.put writes them)
+		looks.put(index * 2, ShapeLooks.colour(red / most, green / most, blue / most, block, sky));
+		looks.put(index * 2 + 1, ShapeLooks.facing(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx));
 	}
 }
