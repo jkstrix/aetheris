@@ -25,7 +25,9 @@ there: see "To be looked at in game" at the end.
   there is no way to hand an OpenGL buffer to Vulkan. So the arena's buffers must be made by Vulkan when they are to be
   traced. `GeometryArena` was given a `BufferSource`: where its buffers come from when not from the device in the
   ordinary way. `SunTracer.meshBuffers()` is such a source; `TracedSun` makes a Vulkan buffer with exportable memory
-  (built-from and read-by-address usage, a dedicated allocation with the device-address flag), and
+  (built-from and read-by-address usage, a dedicated allocation with the device-address flag: on the Vulkan device of
+  phase 09's other half, `docs/phases/09-vulkan-device.md`, that is `VulkanDevice.createSharedBuffer(BufferDesc, usage)`,
+  an object the device counts and lets go of like the rest, whose close does not wait for the GPU), and
   `Gl46Sharing.importEngineBuffer` makes it one of the engine's own buffers, charged to the memory budget, which the
   device draws from and copies into like any other.
 - **Switching.** When a tracer is set, the arena moves every buffer it holds into one from the tracer (a GPU copy each,
@@ -40,7 +42,8 @@ there: see "To be looked at in game" at the end.
   `R16G16B16A16_UNORM` (the fourth, the material, is not used), as the 16-byte copy was read. The stride is a multiple of
   the component size and every range starts at a whole vertex, so addresses are aligned. The spike measured that the
   card builds from 16-bit positions; `TracedSun` now asks the card, at start, that it can build from this format and
-  can share buffers made for these uses, and if either is refused it does not start (shadow maps, as before).
+  can share buffers made for these uses, and if either is refused it does not start: the refusal goes back through
+  `TracedSun.create`, which lets the device go as a set-up that failed, and the game uses the shadow maps as before.
 - **Hand-over.** OpenGL writes the arena (uploads, the switching copies); Vulkan reads it. Every Vulkan submission that
   builds from the arena or traces waits on OpenGL's semaphore, which now lists the arena's buffers, and OpenGL waits for
   Vulkan before going on. A frame that built a section always also traces it, and this is said outright in the code
@@ -50,7 +53,7 @@ there: see "To be looked at in game" at the end.
   nothing until its new structure is built, which is normally the same frame (it was already so: the renderer releases
   before it stores). A structure let go of is destroyed only three frames on, when no frame the GPU still has can use
   it. An arena buffer OpenGL closes is freed on the Vulkan side at once if no frame is in flight, else three frames on;
-  its Windows handle is closed then (`VulkanDevice.closeHandle`), since a handle keeps the memory alive.
+  its Windows handle is closed with it, since a handle keeps the memory alive.
 
 ## How the marks survive without the copy
 

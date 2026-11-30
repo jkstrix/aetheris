@@ -388,7 +388,9 @@ public final class AetherisClient {
 			tracedShadowsFailed = false;
 		} else if (renderer.sunTracer() == null && !tracedShadowsFailed) {
 			try {
-				renderer.setSunTracer(com.comedymonkey.aetheris.gfx.vk.TracedSun.create(controller.engine().device()));
+				// (the driver's compiled pipeline is kept in the game's folder, so a restart does not compile it again)
+				renderer.setSunTracer(com.comedymonkey.aetheris.gfx.vk.TracedSun.create(controller.engine().device(),
+					mc.gameDirectory.toPath().resolve(MOD_ID).resolve("vulkan-pipeline-cache.bin")));
 				EntityCapture.forget();
 				LOGGER.info("Traced shadows are on");
 			} catch (RuntimeException | LinkageError e) {
