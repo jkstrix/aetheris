@@ -24,11 +24,15 @@ import com.comedymonkey.aetheris.upscale.Upscaler;
  * DLSS in the frame (stage N2 of docs/architecture/13-upscaling-and-frame-generation.md): the world, drawn at the render
  * size with jitter, is brought up to the window's size by NVIDIA's DLSS in place of the engine's own temporal upscaler.
  * <p>
- * It runs on a Vulkan device of its own, made with the extensions NGX asks for, tied to the engine's OpenGL device
- * ({@link SharedDevices}). Four pictures are on memory both use: the colour, depth and motion DLSS reads, at the render
- * size, and the colour it writes, at the window's. Each frame OpenGL writes the first three in one pass
- * ({@link Upscaler#dlssPack}), the frame's work is handed to Vulkan, DLSS is run, the work is handed back, and OpenGL
- * copies the fourth into the window's colour.
+ * It runs on the Vulkan device it shares with presenting through Vulkan ({@link VulkanDevices}), made with the extensions
+ * NGX asks for, tied to the engine's OpenGL device ({@link SharedDevices}). Four pictures are on memory both use: the
+ * colour, depth and motion DLSS reads, at the render size, and the colour it writes, at the window's. Each frame OpenGL
+ * writes the first three in one pass ({@link Upscaler#dlssPack}), the frame's work is handed to Vulkan, DLSS is run, the
+ * work is handed back, and OpenGL copies the fourth into the window's colour.
+ * <p>
+ * When the shared device is to be made again for another of its users (frame generation switched on, needing more
+ * extensions), this lets go of everything it made on it at once and takes the new device up again at its next frame:
+ * NGX is started again there and DLSS's feature made again, which is a reset of its history.
  * <p>
  * The colour is the frame's as it is after tone mapping, 0 to 1, so DLSS is made without its high-dynamic-range flag
  * (docs/phases/11-upscaling.md says why and what it costs).
@@ -39,9 +43,12 @@ final class DlssUpscaling implements AutoCloseable {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 
 	private final GfxDevice gfx;
-	private final VulkanDevice vulkan;
-	private final Dlss dlss;
-	private final SharedDevices link;
+	private final Dlss.Libraries libraries;
+	private final VulkanDevice.Extensions extensions;
+	/** What lives on the shared device: null while it is let go of, until the next frame takes the device up again. */
+	private VulkanDevice vulkan;
+	private Dlss dlss;
+	private SharedDevices link;
 	private DeviceLink.SharedTexture colour, depth, motion, output;
 	private List<DeviceLink.SharedTexture> all = List.of();
 	private GpuFramebuffer packTarget;
@@ -51,16 +58,16 @@ final class DlssUpscaling implements AutoCloseable {
 	private boolean fresh;
 	private boolean closed;
 
-	private DlssUpscaling(GfxDevice gfx, VulkanDevice vulkan, Dlss dlss, SharedDevices link) {
+	private DlssUpscaling(GfxDevice gfx, Dlss.Libraries libraries, VulkanDevice.Extensions extensions) {
 		this.gfx = gfx;
-		this.vulkan = vulkan;
-		this.dlss = dlss;
-		this.link = link;
+		this.libraries = libraries;
+		this.extensions = extensions;
 	}
 
 	/**
-	 * Starts DLSS: loads the mod's own library and NVIDIA's from the game's folder, makes the Vulkan device and ties it to
-	 * the engine's. Takes seconds the first time (NVIDIA's library loads its model); nothing is downloaded here.
+	 * Starts DLSS: loads the mod's own library and NVIDIA's from the game's folder, takes the shared Vulkan device (made
+	 * with NGX's extensions if it was not) and ties it to the engine's. Takes seconds the first time (NVIDIA's library
+	 * loads its model); nothing is downloaded here.
 	 *
 	 * @throws Dlss.Unavailable with the reason in a player's words, when either library is missing or refused, the card
 	 *                          cannot run it, or the device cannot be made
@@ -68,27 +75,68 @@ final class DlssUpscaling implements AutoCloseable {
 	static DlssUpscaling open(GfxDevice gfx, Path gameDirectory, String modVersion) throws Dlss.Unavailable {
 		long start = System.nanoTime();
 		Dlss.Libraries libraries = Dlss.Libraries.load(gameDirectory, modVersion);
-		Dlss.Extensions extensions = libraries.extensions();
-		VulkanDevice vulkan;
+		Dlss.Extensions asked = libraries.extensions();
+		DlssUpscaling made = new DlssUpscaling(gfx, libraries, new VulkanDevice.Extensions(asked.instance(), asked.device()));
+		made.takeUp();
+		LOGGER.info("DLSS {} on {} is in use, started in {} ms", made.dlss.version(), made.vulkan.name(), (System.nanoTime() - start) / 1_000_000);
+		return made;
+	}
+
+	/**
+	 * Takes the shared device and starts NGX on it, with the link to OpenGL.
+	 *
+	 * @throws Dlss.Unavailable saying why not; nothing is left held
+	 */
+	private void takeUp() throws Dlss.Unavailable {
+		VulkanDevice device;
 		try {
-			vulkan = VulkanDevice.create(null, extensions.instance(), extensions.device());
+			// (with presenting through Vulkan switched on too, the device is made fit for it from the first, so that the
+			// presenter starting a moment later does not have it made again)
+			VulkanDevice.Extensions wanted = VulkanPresenting.wanted() ? extensions.with(VulkanDevice.Extensions.PRESENTATION) : extensions;
+			try {
+				device = VulkanDevices.take(VulkanDevices.UPSCALING, wanted, this::letGo);
+			} catch (RuntimeException e) {
+				if (wanted == extensions)
+					throw e;
+				// (a device that cannot present must not keep DLSS off: DLSS works without presenting)
+				device = VulkanDevices.take(VulkanDevices.UPSCALING, extensions, this::letGo);
+			}
 		} catch (LinkageError | RuntimeException e) {
 			throw new Dlss.Unavailable("a Vulkan device with the extensions DLSS needs could not be made: " + e.getMessage());
 		}
-		Dlss dlss = null;
+		Dlss started = null;
 		try {
-			dlss = Dlss.open(vulkan, libraries);
-			SharedDevices link = new SharedDevices(gfx, vulkan);
-			LOGGER.info("DLSS {} on {} is in use, started in {} ms", dlss.version(), vulkan.name(), (System.nanoTime() - start) / 1_000_000);
-			return new DlssUpscaling(gfx, vulkan, dlss, link);
+			started = Dlss.open(device, libraries);
+			link = new SharedDevices(gfx, device);
+			dlss = started;
+			vulkan = device;
 		} catch (Dlss.Unavailable | RuntimeException | Error e) {
-			if (dlss != null)
-				dlss.close();
-			vulkan.close();
+			if (started != null)
+				started.close();
+			VulkanDevices.release(VulkanDevices.UPSCALING);
 			if (e instanceof Dlss.Unavailable known)
 				throw known;
 			throw new Dlss.Unavailable("DLSS could not be tied to the game's OpenGL: " + e.getMessage());
 		}
+	}
+
+	/**
+	 * The shared device is to be made again for another of its users: everything made on it goes now, NGX's instance
+	 * last, and the device is taken up again at the next frame. Its place on the device is kept.
+	 */
+	private void letGo() {
+		if (vulkan == null)
+			return;
+		try {
+			releaseSized();
+			link.close();
+			dlss.close();
+		} finally {
+			link = null;
+			dlss = null;
+			vulkan = null;
+		}
+		LOGGER.info("DLSS has let go of the Vulkan device, which is being made again; it starts again on the new one at the next frame");
 	}
 
 	/** The DLSS mode whose render size is nearest this one: the modes are named by how much smaller the world is drawn. */
@@ -105,9 +153,17 @@ final class DlssUpscaling implements AutoCloseable {
 	 * One frame: the world brought up to the window's size by DLSS and put into the window's colour.
 	 *
 	 * @param frame as the engine's own temporal upscaler is given it; its jitter is in pixels of the render size
-	 * @throws RuntimeException when DLSS or the hand-over fails; the caller stops using DLSS
+	 * @throws RuntimeException when DLSS or the hand-over fails, or the device cannot be taken up again after it was
+	 *                          made again; the caller stops using DLSS
 	 */
 	void frame(Upscaler upscaler, Upscaler.Frame frame) {
+		if (vulkan == null) {
+			try {
+				takeUp();
+			} catch (Dlss.Unavailable e) {
+				throw new IllegalStateException("DLSS could not start again on the Vulkan device as it was made again: " + e.getMessage(), e);
+			}
+		}
 		ensureSizes(frame.renderWidth(), frame.renderHeight(), frame.outputWidth(), frame.outputHeight());
 		upscaler.dlssPack(frame, packTarget);
 		link.toSecond(all);
@@ -163,6 +219,8 @@ final class DlssUpscaling implements AutoCloseable {
 
 	/** What it is doing, for the report: the sizes, the mode and how long the last upscale took on the GPU. */
 	String describe() {
+		if (dlss == null)
+			return "DLSS, starting again on the Vulkan device as it was made again";
 		if (feature == null)
 			return "DLSS " + dlss.version() + ", not yet run";
 		return String.format(java.util.Locale.ROOT, "DLSS %s, %s mode, %.3f ms GPU", dlss.version(), quality.name().toLowerCase(java.util.Locale.ROOT), feature.lastGpuMillis());
@@ -174,11 +232,17 @@ final class DlssUpscaling implements AutoCloseable {
 			return;
 		closed = true;
 		try {
-			releaseSized();
-			link.close();
-			dlss.close();
+			if (vulkan != null) {
+				releaseSized();
+				link.close();
+				dlss.close();
+			}
 		} finally {
-			vulkan.close();
+			vulkan = null;
+			link = null;
+			dlss = null;
+			// (the last user of the shared device closes it)
+			VulkanDevices.release(VulkanDevices.UPSCALING);
 		}
 	}
 }

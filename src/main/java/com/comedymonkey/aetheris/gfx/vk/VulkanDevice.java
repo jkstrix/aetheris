@@ -642,7 +642,20 @@ public final class VulkanDevice implements ComputeDevice {
 
 		/** Whether these include everything presenting to a window of Windows needs. */
 		boolean presentation() {
-			return instance.containsAll(PRESENTATION.instance) && device.containsAll(PRESENTATION.device);
+			return covers(PRESENTATION);
+		}
+
+		/** Whether these include every extension the others name. */
+		public boolean covers(Extensions others) {
+			return instance.containsAll(others.instance) && device.containsAll(others.device);
+		}
+
+		/** These and the others together, each named once, these first. */
+		public Extensions with(Extensions others) {
+			Set<String> instances = new java.util.LinkedHashSet<>(instance), devices = new java.util.LinkedHashSet<>(device);
+			instances.addAll(others.instance);
+			devices.addAll(others.device);
+			return new Extensions(List.copyOf(instances), List.copyOf(devices));
 		}
 	}
 
@@ -1971,6 +1984,21 @@ public final class VulkanDevice implements ComputeDevice {
 			for (int i = 0; i < count; i++)
 				made[i] = new VkCommandBuffer(pointer.get(i), device);
 			return made;
+		}
+	}
+
+	/**
+	 * Gives command buffers {@link #allocateCommandBuffers} handed out back to the device's pool, for a user that closes
+	 * before the device does. The GPU must be done with them.
+	 */
+	public void freeCommandBuffers(VkCommandBuffer... buffers) {
+		if (closed || buffers.length == 0)
+			return;
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			PointerBuffer pointers = stack.mallocPointer(buffers.length);
+			for (VkCommandBuffer buffer : buffers)
+				pointers.put(buffer);
+			vkFreeCommandBuffers(device, commandPool, pointers.flip());
 		}
 	}
 

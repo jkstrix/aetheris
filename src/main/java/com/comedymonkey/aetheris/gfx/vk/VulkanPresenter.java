@@ -27,8 +27,9 @@ import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
  * It is what any frame generation needs: NVIDIA's DLSS Frame Generation and the driver's Smooth Motion work only on
  * Direct3D or Vulkan presentation.
  * <p>
- * It owns a Vulkan device made for presenting, a child window laid over the game's ({@link PresentWindow}), a surface
- * on that window and a swapchain on the surface. Each frame, at the point the game would swap its buffers:
+ * It is given a Vulkan device made for presenting, which it shares with whatever else uses it (DLSS) and never closes,
+ * and owns a child window laid over the game's ({@link PresentWindow}), a surface on that window and a swapchain on the
+ * surface. Each frame, at the point the game would swap its buffers:
  * <ol>
  * <li>OpenGL copies the game's finished picture (its main target, GUI and all, as the game's own blit to the window
  * reads it) into an image both APIs share, upside down ({@link Gl46FrameCopy}), and signals a shared semaphore;</li>
@@ -154,20 +155,22 @@ public final class VulkanPresenter implements AutoCloseable {
 	}
 
 	/**
-	 * Makes a presenter over the game's window. Nothing is presented until the first {@link #present}.
+	 * Makes a presenter over the game's window, on a device made for presenting ({@link VulkanDevice.Extensions#PRESENTATION}
+	 * among its extensions), which stays its caller's: the presenter closes what it makes on it and never the device.
+	 * Nothing is presented until the first {@link #present}.
 	 *
 	 * @param parent the game window's Windows handle
 	 * @param width  the game window's client width in pixels
 	 * @throws IllegalStateException saying what failed; nothing is left made
 	 * @throws LinkageError          when the Vulkan binding or the system's Vulkan is missing
 	 */
-	public static VulkanPresenter create(long parent, int width, int height) {
-		VulkanDevice device = VulkanDevice.create(null, VulkanDevice.Extensions.PRESENTATION);
+	public static VulkanPresenter create(VulkanDevice device, long parent, int width, int height) {
 		PresentWindow window = null;
+		VulkanDevice.Surface surface = null;
 		Gl46FrameCopy copy = null;
 		try {
 			window = PresentWindow.create(parent, width, height);
-			VulkanDevice.Surface surface = device.createWin32Surface("presenting: the game's window", window.hwnd());
+			surface = device.createWin32Surface("presenting: the game's window", window.hwnd());
 			if (!device.canPresentTo(surface))
 				throw new IllegalStateException("the Vulkan device's queue cannot present to a window over the game's");
 			SwapchainChoice.Offer offer = device.surfaceOffer(surface);
@@ -176,7 +179,8 @@ public final class VulkanPresenter implements AutoCloseable {
 		} catch (RuntimeException | Error e) {
 			if (copy != null)
 				copy.close();
-			device.closeAfterFailedSetUp();
+			if (surface != null)
+				closeQuietly(surface);
 			if (window != null)
 				window.close();
 			throw e;
@@ -469,8 +473,9 @@ public final class VulkanPresenter implements AutoCloseable {
 	}
 
 	/**
-	 * Lets go of everything, waiting first for the GPU: the shared image on both sides, the swapchain, the surface, the
-	 * device, and last the window, so the game's own window shows again. The window is destroyed whatever else fails.
+	 * Lets go of everything it made, waiting first for the GPU: the shared image on both sides, the swapchain, the surface,
+	 * and last the window, so the game's own window shows again. The device is its caller's and stays open. The window is
+	 * destroyed whatever else fails.
 	 *
 	 * @throws IllegalStateException after everything is let go of, when some of it failed
 	 */
@@ -497,8 +502,9 @@ public final class VulkanPresenter implements AutoCloseable {
 				failed = closeQuietly(fences[i], failed);
 				failed = closeQuietly(acquired[i], failed);
 			}
+			// (the device lives on after the presenter, so its command buffers go back to the device's pool now)
+			failed = closeQuietly(() -> device.freeCommandBuffers(commands), failed);
 			failed = closeQuietly(surface, failed);
-			failed = closeQuietly(device, failed);
 		} finally {
 			window.close();
 		}
