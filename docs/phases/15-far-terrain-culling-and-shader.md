@@ -260,4 +260,4 @@ Tests: `FarFacesTest` checks every curtain lies on the line the table gives it; 
 curtain left out would have shown nothing by the shader's test (at random places, a fiftieth past each end) and that
 those along the cut are sent, and that each switch does its one thing and nothing reaches the shaders unless set;
 `FarShadersTest` checks `FarPatch` (now 64 bytes, a fourth member for the switches and the curtains' foot) and the
-switches' numbers in the shaders. Whole suite: 775 tests, 0 failed, 8 skipped (the measurements).
+switches' numbers in the shaders. Whole suite after merging main at c336c18: 813 tests, 0 failed, 10 skipped (the measurements).
