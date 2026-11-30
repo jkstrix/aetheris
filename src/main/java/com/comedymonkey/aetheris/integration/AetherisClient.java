@@ -171,14 +171,18 @@ public final class AetherisClient {
 	/**
 	 * The state of the groundwork for upscaling in words, for the dev report: the size the world is drawn at and the size
 	 * it is shown at (one and the same: there is no render size apart from the output size, stage U3 not being built),
-	 * and whether this frame's world is shifted, by which phase of how many.
+	 * whether this frame's world is shifted, by which phase of how many, and whether motion vectors were made, with the
+	 * GPU time their pass takes.
 	 */
 	public static String upscalingState() {
 		RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
 		String jitter = jitteredThisFrame
 			? String.format(java.util.Locale.ROOT, "phase %d of %d (%+.3f, %+.3f px)", JITTER.phase(), JITTER.phases(), JITTER.pixelX(), JITTER.pixelY())
 			: "off";
-		return "render " + main.width + "x" + main.height + ", output " + main.width + "x" + main.height + "; jitter " + jitter;
+		Engine engine = controller == null ? null : controller.engine();
+		String motion = engine == null || engine.terrainRenderer().motionVectors() == null ? "not made"
+			: String.format(java.util.Locale.ROOT, "made, %.3f ms GPU", engine.terrainRenderer().motionGpuMillis());
+		return "render " + main.width + "x" + main.height + ", output " + main.width + "x" + main.height + "; jitter " + jitter + "; motion vectors " + motion;
 	}
 
 	/** From the mixin: the game starts drawing the world. */
@@ -442,6 +446,7 @@ public final class AetherisClient {
 		renderer.setRelightForeign(AetherisConfig.RELIGHT_ENTITIES.get());
 		renderer.setWaterRipples(AetherisConfig.WATER_RIPPLES.get() ? 1 : 0);
 		renderer.setReflections(AetherisConfig.REFLECTIONS.get());
+		renderer.setMotionVectors(AetherisConfig.MOTION_VECTORS.get());
 		renderer.setClouds(AetherisConfig.CLOUDS.get());
 		// far terrain: out to what the player asks for, and only under a sky
 		int near = mc.options.getEffectiveRenderDistance();

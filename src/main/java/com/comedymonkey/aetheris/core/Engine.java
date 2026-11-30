@@ -70,6 +70,7 @@ public final class Engine implements AutoCloseable {
 			frameTimes.record(nowNanos - lastFrameStart);
 		lastFrameStart = nowNanos;
 		frames++;
+		terrainRenderer.frameStarted();
 		OptionalLong gpu;
 		while ((gpu = levelTimer.poll()).isPresent())
 			levelGpuMillis += (gpu.getAsLong() / 1.0e6 - levelGpuMillis) * 0.1;
@@ -119,6 +120,8 @@ public final class Engine implements AutoCloseable {
 		if (!inLevel)
 			return;
 		inLevel = false;
+		// the frame's world is complete and the hand not yet drawn: the motion vectors are made from its depth
+		terrainRenderer.levelDrawn();
 		levelTimer.end();
 		profiler.end(levelScope);
 	}

@@ -76,7 +76,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		OCCLUSION("ambient occlusion"), DISTANCE("distance from the camera"), ROUGHNESS("roughness (white is rough)"),
 		REFLECTANCE("reflectance (gold marks metals)"), EMISSION("light given off"), SUNLIGHT("how much of the sun's light arrives"),
 		LIGHT_SHADOWS("light sources' shadows (white: lit by the nearest shadowed light; black: in its shadow; grey: out of its reach)"),
-		REFLECTIONS("where a mirror would find something on the screen to show (white: found; black: not, and the stand-in is used)");
+		REFLECTIONS("where a mirror would find something on the screen to show (white: found; black: not, and the stand-in is used)"),
+		/**
+		 * Not a layer of the G-buffer: the motion vectors (stage U2), drawn in place of the world once it is drawn, with the
+		 * hand and the interface over them as usual. While this is shown they are made, whatever the setting says.
+		 */
+		MOTION("motion vectors: how far each pixel's surface has moved on the screen since last frame (grey: not at all; more or less red: across; more or less "
+			+ "green: up; darker: drawn by the game or another mod, which get the camera's motion only; magenta: not on the screen last frame)");
 
 		private final String description;
 
@@ -153,7 +159,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		float x, y, z, distanceSquared;
 	}
 
-	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 3184;
+	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 3264;
 	/**
 	 * The grid the light sources are sorted into: cells of this many blocks, this many of them each way, centred on the
 	 * camera, each holding the lights that matter most in it (lib/lighting.glsl reads it and must agree).
@@ -249,8 +255,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * after frame until one is remade, so a binding is kept and made anew only when its texture or sampler differs.
 	 */
 	private static final int FOR_RESOLVE = 0, FOR_FORWARD = 1, FOR_FOREIGN = 2, FOR_GBUFFER = 3, FOR_CULL = 4, FOR_SHAFTS = 5, FOR_BLIT = 6,
-		FOR_CLOUD_DEPTH = 7, FOR_CLOUDS = 8, FOR_FRAME_COPY = 9, FOR_PYRAMID = 10;
-	private final TextureBinding[] keptBindings = new TextureBinding[11 * 16];
+		FOR_CLOUD_DEPTH = 7, FOR_CLOUDS = 8, FOR_FRAME_COPY = 9, FOR_PYRAMID = 10, FOR_MOTION = 11;
+	private final TextureBinding[] keptBindings = new TextureBinding[12 * 16];
 	private GpuTexture pyramid;
 	private int pyramidLevels;
 	private com.comedymonkey.aetheris.gfx.api.GpuFence readbackFence;
@@ -296,8 +302,33 @@ public final class TerrainRenderer implements AutoCloseable {
 	private boolean reflections = true, historyValid;
 	/** Where the sky's shared sums are in the uniform block, and the sums as last worked out, with what they were worked out for. */
 	private static final int SKY_TERMS_AT = 3072, LOOK_AT = 3152;
-	/** Where the jitter is in the uniform block (uJitter, stage U1). */
-	private static final int JITTER_AT = 3168;
+	/**
+	 * Where the jitter (uJitter, stage U1), last frame's view without its jitter (uMotionPrevious) and the camera's
+	 * movement since then (uMotionFrame, both stage U2) are in the uniform block.
+	 */
+	private static final int JITTER_AT = 3168, MOTION_PREVIOUS_AT = 3184, MOTION_FRAME_AT = 3248;
+	/**
+	 * Motion vectors (stage U2 of docs/architecture/13-upscaling-and-frame-generation.md): for every pixel, where its
+	 * surface was on the screen last frame (upscale/motion.frag). Made at the frame's size once the world is drawn, while
+	 * they are wanted; the texture is made when first wanted and let go of when no longer.
+	 */
+	private boolean motionVectors;
+	private GpuTexture motion;
+	private GpuFramebuffer motionTarget;
+	private final GpuProgram motionProgram, motionViewProgram;
+	/** The frame's own colour as a framebuffer of the engine's, for drawing the motion vectors' debug view over it. */
+	private GpuFramebuffer frameTarget;
+	private long frameTargetColour;
+	/**
+	 * The view without its jitter and the camera's place, as the main view of last frame had them (motionPrevious) and as
+	 * this frame's has them (motionLast, which becomes the previous at the next frame); whether last frame had a main
+	 * view at all; whether this frame's has been taken yet; and this frame's view itself, for the pass that makes the
+	 * vectors once the world is drawn.
+	 */
+	private final Matrix4f motionPrevious = new Matrix4f(), motionLast = new Matrix4f();
+	private double motionPreviousX, motionPreviousY, motionPreviousZ, motionLastX, motionLastY, motionLastZ;
+	private boolean motionKnown, motionLastKnown, motionTaken, motionMade, motionValid;
+	private View motionView;
 	private float look = 1, underwater, underwaterDepth, underwaterCovered;
 	// the sun's shadows by ray tracing, when one is set: see setSunTracer
 	private SunTracer sunTracer;
@@ -343,7 +374,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	private long atlasHandle = -1, lightmapHandle = -1;
 
 	private static final int CLEAR = 0, CULL_FIRST = 1, DRAW_FIRST = 2, PYRAMID = 3, CULL_SECOND = 4, DRAW_SECOND = 5, RESOLVE = 6, BLENDED = 7,
-		SHADOW = 8, FOREIGN = 9, SKY = 10, CLOUDS = 11, SHAFTS = 12, FAR = 13, FAR_SHADOW = 14, FAR_UPLOAD = 15, HISTORY = 16;
+		SHADOW = 8, FOREIGN = 9, SKY = 10, CLOUDS = 11, SHAFTS = 12, FAR = 13, FAR_SHADOW = 14, FAR_UPLOAD = 15, HISTORY = 16, MOTION = 17;
 
 	/**
 	 * One shadow map: the terrain's depth as the sun sees it, over a square of ground around the camera. There are two,
@@ -540,6 +571,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.shadowProgram = device.createProgram(ProgramDesc.graphics("terrain/shadow",
 			GlslPreprocessor.process("terrain/shadow.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
 			GlslPreprocessor.process("terrain/shadow.frag", shaders, Map.of()).source()));
+		this.motionProgram = program(shaders, "upscale/motion", "lib/fullscreen.vert", "upscale/motion.frag");
+		this.motionViewProgram = program(shaders, "upscale/motion view", "lib/fullscreen.vert", "upscale/motion_view.frag");
 		terrain.setOpaqueListener(new TerrainStreamer.OpaqueListener() {
 			@Override
 			public void stored(long section, GeometryArena.Range range, int vertices) {
@@ -592,7 +625,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.layerSampler = device.createSampler(new SamplerDesc("g-buffer layer", false, SamplerDesc.Mips.NONE));
 		this.shadowSampler = device.createSampler(new SamplerDesc("shadow map", true, SamplerDesc.Mips.NONE, true));
 		this.uniforms = device.createBuffer(new BufferDesc("terrain/frame uniforms", UNIFORM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload", "history");
+		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload", "history", "motion");
 		this.far = new FarTerrainRenderer(device, shaders);
 		reserve(4096);
 		reserveIndices(16384);
@@ -681,6 +714,133 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	public DebugLayer debugLayer() {
 		return debugLayer;
+	}
+
+	/**
+	 * Whether a layer of the G-buffer is shown in place of the finished picture, which switches off what would be drawn
+	 * over it. The motion vectors' view is not such a layer: it is drawn over the finished picture.
+	 */
+	private boolean layerShown() {
+		return debugLayer != DebugLayer.NONE && debugLayer != DebugLayer.MOTION;
+	}
+
+	/**
+	 * A frame of the game starts (once for each frame, however many times the world is drawn in it). The first solid
+	 * pass after this is the frame's main view, from which the motion vectors are measured.
+	 */
+	public void frameStarted() {
+		// a frame in which the world was not drawn at all (a menu over a loading screen) breaks the chain: the next view
+		// has no "last frame" to be measured against
+		if (!motionTaken)
+			motionLastKnown = false;
+		motionTaken = false;
+		motionMade = false;
+		motionValid = false;
+		motionView = null;
+	}
+
+	/** Whether motion vectors are made each frame (stage U2); the motion debug layer makes them whatever this says. */
+	public void setMotionVectors(boolean on) {
+		motionVectors = on;
+	}
+
+	/**
+	 * This frame's motion vectors, or null when none were made this frame: RGBA16F at the frame's size; red and green
+	 * how far the pixel's surface was from where it is now, as a share of the frame's width and height (last frame's
+	 * place minus this frame's, neither with its jitter), blue 1 where the engine drew the surface itself or there is
+	 * only sky and 0 where the game or another mod drew it (the camera's motion only), alpha 1 where the surface was on
+	 * the screen last frame.
+	 */
+	public GpuTexture motionVectors() {
+		return motionValid ? motion : null;
+	}
+
+	/**
+	 * Takes this frame's main view for the motion vectors, at the first solid pass of the frame: last frame's view
+	 * without its jitter becomes the one measured against, and this frame's is kept for the next.
+	 */
+	private void takeMotionView(View view) {
+		if (motionTaken)
+			return;
+		motionTaken = true;
+		motionKnown = motionLastKnown;
+		motionPrevious.set(motionLast);
+		motionPreviousX = motionLastX;
+		motionPreviousY = motionLastY;
+		motionPreviousZ = motionLastZ;
+		motionLast.set(steady(view));
+		motionLastX = view.cameraX();
+		motionLastY = view.cameraY();
+		motionLastZ = view.cameraZ();
+		motionLastKnown = true;
+		motionView = view;
+	}
+
+	/**
+	 * The game has drawn the world (everything but the hand and the interface): makes this frame's motion vectors if
+	 * they are wanted, from the frame's depth, and draws their debug view over the picture if it is chosen. Once a frame,
+	 * for the frame's main view.
+	 */
+	public void levelDrawn() {
+		boolean wanted = motionVectors || debugLayer == DebugLayer.MOTION;
+		if (!wanted) {
+			closeMotion();
+			return;
+		}
+		View view = motionView;
+		if (motionMade || view == null || gbuffer == null || view.targetWidth() != gbufferWidth || view.targetHeight() != gbufferHeight
+			|| view.depthHandle() != gbufferDepthHandle)
+			return;
+		motionMade = true;
+		if (motion == null) {
+			motion = layer("motion vectors", TextureFormat.RGBA16F);
+			motionTarget = device.createFramebuffer(new FramebufferDesc("motion vectors", List.of(motion), null));
+		}
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			writeUniforms(view, 0);
+			timings.begin(MOTION);
+			device.pushDebugGroup("motion vectors");
+			List<TextureBinding> read = textures();
+			read.add(bound(FOR_MOTION, 0, sharedDepth, layerSampler));
+			read.add(bound(FOR_MOTION, 1, depthCopy, layerSampler));
+			read.add(bound(FOR_MOTION, 2, albedo, layerSampler));
+			device.drawFullscreen(motionProgram, motionTarget, read, uniforms);
+			device.popDebugGroup();
+			timings.end(MOTION);
+			motionValid = true;
+			if (debugLayer == DebugLayer.MOTION) {
+				if (frameTarget == null || frameTargetColour != view.colorHandle()) {
+					if (frameTarget != null)
+						frameTarget.close();
+					frameTarget = device.createFramebuffer(new FramebufferDesc("the frame's colour", List.of(frameColor(view)), null));
+					frameTargetColour = view.colorHandle();
+				}
+				List<TextureBinding> shown = textures();
+				shown.add(bound(FOR_MOTION, 3, motion, layerSampler));
+				device.drawFullscreen(motionViewProgram, frameTarget, shown, uniforms);
+			}
+		} finally {
+			scope.close();
+		}
+	}
+
+	/** The GPU time the motion vectors' pass takes, smoothed, in milliseconds (while the stages are being timed). */
+	public double motionGpuMillis() {
+		return timings.gpuMillis(MOTION);
+	}
+
+	private void closeMotion() {
+		motionValid = false;
+		if (frameTarget != null) {
+			frameTarget.close();
+			frameTarget = null;
+		}
+		if (motion == null)
+			return;
+		motionTarget.close();
+		motion.close();
+		motion = null;
 	}
 
 	public void setDebugLayer(DebugLayer layer) {
@@ -1307,6 +1467,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			if (pass == Pass.OPAQUE) {
 				lastView = view;
 				foreignRelit = false;
+				takeMotionView(view);
 				gatherLights(view);
 			}
 			// (the solid pass sends the frame's numbers itself, once it knows how many sections and buffers there are)
@@ -1631,7 +1792,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		tracedLight = null;
 		tracedMirror = null;
 		bounceTraced = false;
-		if (sunTracer == null || tracerFailed || !shadowActive || !engineLighting || debugLayer != DebugLayer.NONE || gbuffer == null)
+		if (sunTracer == null || tracerFailed || !shadowActive || !engineLighting || layerShown() || gbuffer == null)
 			return;
 		try {
 			GpuTexture image = sunTracer.depthImage(gbufferWidth, gbufferHeight);
@@ -1722,7 +1883,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * shadow maps, which they are not in.) Only while there are shadow maps to ask.
 	 */
 	private void drawVolumetric(View view) {
-		if (volumetric <= 0 || !shadowActive || !engineLighting || debugLayer != DebugLayer.NONE || gbuffer == null
+		if (volumetric <= 0 || !shadowActive || !engineLighting || layerShown() || gbuffer == null
 			|| view.targetWidth() != gbufferWidth || view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
 			return;
 		timings.begin(SHAFTS);
@@ -1754,7 +1915,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * has been drawn nearer than a cloud hides it: terrain, entities, other mods' geometry alike (the game's own depth).
 	 */
 	private void drawClouds(View view) {
-		if (!cloudsActive(view) || debugLayer != DebugLayer.NONE || gbuffer == null || view.targetWidth() != gbufferWidth
+		if (!cloudsActive(view) || layerShown() || gbuffer == null || view.targetWidth() != gbufferWidth
 			|| view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
 			return;
 		timings.begin(CLOUDS);
@@ -1855,7 +2016,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * been kept for the next frame's reflections (which would otherwise bloom a second time).
 	 */
 	private void drawBloom(View view) {
-		if (bloomStrength <= 0 || !engineLighting || debugLayer != DebugLayer.NONE || gbuffer == null || view.targetWidth() != gbufferWidth
+		if (bloomStrength <= 0 || !engineLighting || layerShown() || gbuffer == null || view.targetWidth() != gbufferWidth
 			|| view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
 			return;
 		device.pushDebugGroup("bloom");
@@ -1884,7 +2045,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	public void beforeHand() {
 		handBeforeKept = false;
 		View view = lastView;
-		if (view == null || !relightForeign || !engineLighting || debugLayer != DebugLayer.NONE || gbuffer == null || view.targetWidth() != gbufferWidth
+		if (view == null || !relightForeign || !engineLighting || layerShown() || gbuffer == null || view.targetWidth() != gbufferWidth
 			|| view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
 			return;
 		GfxDevice.StateScope scope = device.preserveState();
@@ -1903,7 +2064,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	private void keepHistory(View view) {
 		historyValid = false;
-		if (!reflections || !engineLighting || debugLayer != DebugLayer.NONE && debugLayer != DebugLayer.REFLECTIONS || gbuffer == null || view.targetWidth() != gbufferWidth || view.targetHeight() != gbufferHeight
+		if (!reflections || !engineLighting || layerShown() && debugLayer != DebugLayer.REFLECTIONS || gbuffer == null || view.targetWidth() != gbufferWidth || view.targetHeight() != gbufferHeight
 			|| view.depthHandle() != gbufferDepthHandle)
 			return;
 		timings.begin(HISTORY);
@@ -1973,7 +2134,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	private void relightForeign(View view, boolean timed) {
-		if (!relightForeign || !engineLighting || debugLayer != DebugLayer.NONE || gbuffer == null || view.targetWidth() != gbufferWidth
+		if (!relightForeign || !engineLighting || layerShown() || gbuffer == null || view.targetWidth() != gbufferWidth
 			|| view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
 			return;
 		frameColor(view);
@@ -2170,7 +2331,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			.putFloat(156, view.sameShadeEverywhere() ? 1 : 0);
 		// (with no normal map in the whole atlas, as with no resource pack that has them, no texture has relief: none is
 		// asked for, and the shader does not go looking in every texel for a height that is not there)
-		uniformBytes.putFloat(160, debugLayer.ordinal()).putFloat(164, engineLighting ? 1 : 0).putFloat(168, pbrNormals == 0 ? 0 : reliefDepth)
+		// (the motion vectors' view is drawn over the finished picture: to the shaders the picture is shown as it is)
+		uniformBytes.putFloat(160, layerShown() ? debugLayer.ordinal() : 0).putFloat(164, engineLighting ? 1 : 0).putFloat(168, pbrNormals == 0 ? 0 : reliefDepth)
 			.putFloat(172, reliefShadows ? 1 : 0);
 		uniformBytes.putFloat(336, view.lightX()).putFloat(340, view.lightY()).putFloat(344, view.lightZ()).putFloat(348, 0);
 		uniformBytes.putFloat(352, view.lightRed()).putFloat(356, view.lightGreen()).putFloat(360, view.lightBlue()).putFloat(364, 0);
@@ -2251,6 +2413,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		uniformBytes.putFloat(LOOK_AT, look).putFloat(LOOK_AT + 4, underwater).putFloat(LOOK_AT + 8, underwaterDepth).putFloat(LOOK_AT + 12, underwaterCovered);
 		uniformBytes.putFloat(JITTER_AT, view.jitterX()).putFloat(JITTER_AT + 4, view.jitterY()).putFloat(JITTER_AT + 8, view.jitterPhase())
 			.putFloat(JITTER_AT + 12, view.jitterPhases());
+		// last frame's main view without its jitter, and how far the camera has moved since (worked out in doubles, so a
+		// camera far from the world's origin loses nothing)
+		motionPrevious.get(MOTION_PREVIOUS_AT, uniformBytes);
+		uniformBytes.putFloat(MOTION_FRAME_AT, (float) (view.cameraX() - motionPreviousX)).putFloat(MOTION_FRAME_AT + 4, (float) (view.cameraY() - motionPreviousY))
+			.putFloat(MOTION_FRAME_AT + 8, (float) (view.cameraZ() - motionPreviousZ)).putFloat(MOTION_FRAME_AT + 12, motionKnown ? 1 : 0);
 		// (the buffer is only ever written to by position, so it stands at its start with all of itself remaining)
 		device.writeBuffer(uniforms, 0, uniformBytes);
 		passSent = pass;
@@ -2354,6 +2521,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private void closeGbuffer() {
 		if (gbuffer == null)
 			return;
+		// (the motion vectors are the frame's size too, and the frame's colour framebuffer is over the game's old texture)
+		closeMotion();
 		gbuffer.close();
 		albedo.close();
 		normal.close();
@@ -2537,6 +2706,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (lightCells != null)
 			lightCells.close();
 		closeCullBuffers();
+		closeMotion();
+		motionProgram.close();
+		motionViewProgram.close();
 		shadowProgram.close();
 		if (foreignCopyProgram != null)
 			foreignCopyProgram.close();

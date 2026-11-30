@@ -115,6 +115,13 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// off a point's clip position takes it out again. z: which phase of the shift's sequence this frame is, w: how many
 	// phases it has. All 0 while the world is not shifted.
 	vec4 uJitter;
+	// from last frame's camera-relative world position to last frame's clip space, without last frame's jitter: the main
+	// view of the frame before, for motion vectors (stage U2; upscale/motion.frag)
+	mat4 uMotionPrevious;
+	// xyz: how far the camera has moved since that frame (added to a position relative to this frame's camera, it gives
+	// the position relative to that frame's), w: 1 when there was such a frame, 0 when the chain was broken (the first
+	// frame, or a frame in which the world was not drawn)
+	vec4 uMotionFrame;
 };
 
 // How far in front of the camera what was drawn at a place on the screen is (0 to 1 across and up), from its depth as

@@ -37,9 +37,13 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
  * the shaders, read at the places lib/terrain_frame.glsl declares.
  */
 class RendererFrameTest {
-	private static final int UNIFORM_BYTES = 3184, PASS = 316, RELIEF = 168, LIGHT_INFO = 544, LIGHT_KIND = 1584 + 12, ENTITY_MAP = 2816;
-	/** Where lib/terrain_frame.glsl has the view, the view's bounds, last frame's view for reflections, and the jitter. */
-	private static final int VIEW_PROJECTION = 0, FRUSTUM = 208, PREVIOUS_VIEW = 2672, REFLECTION = 2736, JITTER = 3168;
+	private static final int UNIFORM_BYTES = 3264, PASS = 316, RELIEF = 168, LIGHT_INFO = 544, LIGHT_KIND = 1584 + 12, ENTITY_MAP = 2816;
+	/**
+	 * Where lib/terrain_frame.glsl has the view, the view's bounds, last frame's view for reflections, the jitter, last
+	 * frame's view for motion vectors and the camera's movement since.
+	 */
+	private static final int VIEW_PROJECTION = 0, FRUSTUM = 208, PREVIOUS_VIEW = 2672, REFLECTION = 2736, JITTER = 3168, MOTION_PREVIOUS = 3184,
+		MOTION_FRAME = 3248;
 	private static final double CAMERA_X = 100.5, CAMERA_Y = 64, CAMERA_Z = -200.5;
 	/** The section the camera is in (its corner is at 96, 64, -208), and the one in front of it, which is in view. */
 	private static final long HERE = SectionKey.pack(6, 4, -13), AHEAD = SectionKey.pack(6, 4, -14);
@@ -555,6 +559,93 @@ class RendererFrameTest {
 			for (int i = 0; i < 4; i++)
 				assertEquals(0, rig.uniforms.getFloat(JITTER + i * 4));
 			assertTrue(matrixAt(rig.uniforms, VIEW_PROJECTION).equals(view.viewProjection(), 0));
+		}
+	}
+
+	/** One whole frame of the world as the engine sees it: a new frame, the solid pass, the blended pass, the world drawn. */
+	private static void frame(Rig rig, TerrainRenderer.View view) {
+		rig.renderer.frameStarted();
+		rig.renderer.beginFrame();
+		rig.renderer.draw(TerrainRenderer.Pass.OPAQUE, view);
+		rig.renderer.draw(TerrainRenderer.Pass.TRANSLUCENT, view);
+		rig.renderer.levelDrawn();
+	}
+
+	/**
+	 * Motion vectors (stage U2) cost nothing while they are off: no pass, no texture. On, one full-screen pass once the world
+	 * is drawn; with their debug layer, one more to show them. Off again, their texture is let go of.
+	 */
+	@Test
+	void motionVectorsAreMadeOnlyWhenWanted() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			rig.section(HERE, false);
+			TerrainRenderer.View view = rig.view(CAMERA_X, CAMERA_Y, CAMERA_Z);
+			frame(rig, view);
+			int before = rig.fake.fullscreenDraws;
+			frame(rig, view);
+			int plain = rig.fake.fullscreenDraws - before;
+			assertEquals(null, rig.renderer.motionVectors(), "off: none");
+			assertFalse(rig.fake.leaked().contains("texture g-buffer/motion vectors"));
+
+			rig.renderer.setMotionVectors(true);
+			before = rig.fake.fullscreenDraws;
+			frame(rig, view);
+			assertEquals(plain + 1, rig.fake.fullscreenDraws - before, "one pass makes them");
+			assertNotNull(rig.renderer.motionVectors());
+			assertEquals(TerrainRenderer.DebugLayer.NONE, rig.renderer.debugLayer());
+			// the world drawn a second time in the frame (another mod's view of it) makes them no second time
+			before = rig.fake.fullscreenDraws;
+			rig.renderer.levelDrawn();
+			assertEquals(0, rig.fake.fullscreenDraws - before);
+
+			rig.renderer.setDebugLayer(TerrainRenderer.DebugLayer.MOTION);
+			before = rig.fake.fullscreenDraws;
+			frame(rig, view);
+			assertEquals(plain + 2, rig.fake.fullscreenDraws - before, "and one more shows them; the finished picture is drawn as usual under them");
+			assertEquals(0, rig.uniforms.getFloat(160), "to the shaders no G-buffer layer is shown");
+
+			rig.renderer.setMotionVectors(false);
+			before = rig.fake.fullscreenDraws;
+			frame(rig, view);
+			assertEquals(plain + 2, rig.fake.fullscreenDraws - before, "the debug layer makes them whatever the setting says");
+			rig.renderer.setDebugLayer(TerrainRenderer.DebugLayer.NONE);
+			before = rig.fake.fullscreenDraws;
+			frame(rig, view);
+			assertEquals(plain, rig.fake.fullscreenDraws - before);
+			assertEquals(null, rig.renderer.motionVectors());
+			assertFalse(rig.fake.leaked().contains("texture g-buffer/motion vectors"), "the texture is let go of");
+		}
+	}
+
+	/**
+	 * What the motion vectors' pass is given: last frame's main view without its jitter, the camera's movement since, and
+	 * this frame's jitter (upscale.MotionArithmeticTest shows what motion.frag makes of these). The first frame, and a
+	 * frame after one in which the world was not drawn, have no last frame to be measured against.
+	 */
+	@Test
+	void theMotionPassIsGivenLastFramesUnshiftedView() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			rig.section(HERE, false);
+			rig.renderer.setMotionVectors(true);
+			float jitterX = 2 * 0.25f / 320, jitterY = 2 * 0.125f / 240;
+			frame(rig, rig.jitteredView(CAMERA_X, CAMERA_Y, CAMERA_Z, jitterX, jitterY));
+			assertEquals(0, rig.uniforms.getFloat(MOTION_FRAME + 12), "the first frame has no last frame");
+
+			frame(rig, rig.jitteredView(CAMERA_X + 0.5, CAMERA_Y - 0.25, CAMERA_Z + 2, -jitterX, jitterY));
+			assertEquals(1, rig.uniforms.getFloat(MOTION_FRAME + 12));
+			assertTrue(matrixAt(rig.uniforms, MOTION_PREVIOUS).equals(Rig.plainProjection(), 1e-6f), "last frame's view, its jitter taken out");
+			assertEquals(0.5f, rig.uniforms.getFloat(MOTION_FRAME), 1e-6f, "this camera less last frame's");
+			assertEquals(-0.25f, rig.uniforms.getFloat(MOTION_FRAME + 4), 1e-6f);
+			assertEquals(2f, rig.uniforms.getFloat(MOTION_FRAME + 8), 1e-6f);
+			assertEquals(-jitterX, rig.uniforms.getFloat(JITTER), "and this frame's jitter");
+
+			// a frame in which the world is not drawn breaks the chain
+			rig.renderer.frameStarted();
+			frame(rig, rig.view(CAMERA_X, CAMERA_Y, CAMERA_Z));
+			assertEquals(0, rig.uniforms.getFloat(MOTION_FRAME + 12));
+			frame(rig, rig.view(CAMERA_X, CAMERA_Y, CAMERA_Z));
+			assertEquals(1, rig.uniforms.getFloat(MOTION_FRAME + 12));
+			assertEquals(0, rig.uniforms.getFloat(MOTION_FRAME), "standing still");
 		}
 	}
 

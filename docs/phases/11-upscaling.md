@@ -83,9 +83,57 @@ What could still break: a mod that keeps last frame's projection and compares it
 redo work (it would redo it every frame), or one that draws a screen-aligned thing from its own unshifted projection
 into the shifted world (it would sit half a pixel off). None was found in the sources read, but nothing was run.
 
+## U2. Motion vectors
+
+### What was built
+
+- `upscale/motion.frag`: one full-screen pass at the frame's size, once the world is drawn (at the return of
+  `LevelRenderer.renderLevel`, `Engine.endLevel` → `TerrainRenderer.levelDrawn`), before the game clears depth for the
+  hand. For each pixel: the point it shows, from the frame's depth with the view as drawn (`uInverseViewProjection`,
+  jitter and all, since that wrote the depth); that point moved to last frame's camera (`uMotionFrame.xyz`) and put
+  through last frame's view without its jitter (`uMotionPrevious`); and where the point is this frame without its
+  jitter (the pixel's middle less `uJitter.xy / 2`). The image (`RGBA16F`, frame size) holds:
+  - red, green: last frame's place less this frame's, as a share of the frame's width and height (the convention DLSS
+    takes with a scale; neither place has its frame's jitter in it);
+  - blue, the mask: 1 where the engine drew the surface itself (the frame's depth equals the engine's terrain depth,
+    the test `foreign/light.frag` already makes) or nothing at all was drawn (sky); 0 for what the game and other mods
+    drew (creatures, block entities, Flywheel, Sable's sub-levels, particles), which get the camera's motion only, and
+    also for the engine's own water and glass, which are not in the G-buffer (water's surface moves of itself, so
+    trusting its history less is apt; glass loses a little);
+  - alpha: 1 where the surface was on the screen last frame and there was a last frame, else 0 (and no motion).
+- `TerrainRenderer` keeps, from the first solid pass after each game frame starts (`frameStarted`, called from
+  `Engine.beginFrame`), the main view without its jitter and the camera's place, which become next frame's
+  `uMotionPrevious` and the base of `uMotionFrame`. Only the first solid pass of a frame counts, so a world drawn again
+  from another view later in the frame (Veil's perspective renderer) does not take its place. A frame in which the world
+  was not drawn breaks the chain (`uMotionFrame.w` 0 next frame). The motion vectors are made once a frame for that view.
+  Motion vectors are not tied to the picture kept for reflections, whose view is kept only while reflections are on.
+- The uniform block gains `uMotionPrevious` and `uMotionFrame`: 3264 bytes.
+- Setting `motionVectors` (off), "Motion Vectors" on the video screen. The texture exists only while they are wanted
+  and is let go of when they are not; with them off there is no pass and no texture.
+- Debug view: the last debug layer (F8 steps to it), "motion vectors", draws them in place of the world after it is
+  drawn (the hand and the interface come over it as usual): grey for no motion, red up or down with motion across,
+  green with motion up (16 pixels of motion is half the range), darker where the game or another mod drew, magenta where
+  the surface was not on the screen last frame. While it is shown the vectors are made whatever the setting says. To
+  the shaders no G-buffer layer is shown, so the finished picture, its relight, clouds and bloom are drawn as usual
+  under it (`TerrainRenderer.layerShown`).
+- The pass is timed as the terrain stage "motion"; the dev report's upscaling line says whether motion vectors were made
+  and their GPU time.
+- `TerrainRenderer.motionVectors()` hands the image to whatever will read it (U4, or DLSS in N2), null in a frame
+  without them.
+
+### What is not in it
+
+- The hand: it is drawn after the world, at output size and without jitter (plan, section 2), so it needs no motion.
+- True motion of anything that moves by itself. The engine draws no moving structures yet (E5); the mask and the free
+  room in the format are where they would go.
+
 ## Not verified, plainly
 
 Nothing in this note has been seen running. In particular for U1: that the world shimmers by under a pixel and nothing
 else moves; that Create, Sable's sub-levels, Aeronautics, Veil's lights and Flight Goggles Compat are drawn with the
 same shift as the terrain; that the hand and the interface are steady; that `@Local` finds the projection in the game
 as it does in the dev build's compile.
+
+For U2: that the debug view shows grey standing still, the same colour along a row when turning, more near than far
+when walking; that the mask is dark on creatures and Create's parts; that the two new shaders compile on the card (they
+were put through the preprocessor by `ShaderFilesTest`, not through a GLSL compiler); and the pass's GPU time.

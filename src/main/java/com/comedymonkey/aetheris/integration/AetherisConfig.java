@@ -163,7 +163,7 @@ public final class AetherisConfig {
 			.translation("aetheris.options.jitter")
 			.define("jitter", false);
 		MOTION_VECTORS = builder
-			.comment("Work out, for every pixel, where its surface was on the screen last frame, as a temporal upscaler needs. Costs one pass over the frame. The debug layer \"motion\" (F8) shows them, and makes them while it is shown.")
+			.comment("Work out, for every pixel, where its surface was on the screen last frame, as a temporal upscaler needs. Costs one pass over the frame. The last debug layer (F8) shows them, and makes them while it is shown.")
 			.translation("aetheris.options.motionVectors")
 			.define("motionVectors", false);
 		SPEC = builder.build();

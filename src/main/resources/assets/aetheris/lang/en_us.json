@@ -95,6 +95,8 @@
   "aetheris.options.frameGeneration.tooltip": "Extra frames made between drawn ones. Depends on the Vulkan path.",
   "aetheris.options.jitter": "Jitter",
   "aetheris.options.jitter.tooltip": "Shifts the world by a different fraction of a pixel every frame, as a temporal upscaler needs. The game, Aetheris and every other mod draw the world with the same shift; the hand and the interface are not shifted. Until the upscaler is built nothing puts the frames together, so the world shimmers by under a pixel: for checking only.",
+  "aetheris.options.motionVectors": "Motion Vectors",
+  "aetheris.options.motionVectors.tooltip": "Works out, for every pixel, where its surface was on the screen last frame, as a temporal upscaler needs. Exact for terrain and water; creatures and other mods' moving parts get the camera's motion only. Costs one pass over the frame and shows nothing by itself: the last debug layer (F8) shows them.",
   "aetheris.options.vramBudget": "Video Memory",
   "aetheris.options.vramBudget.auto": "Automatic",
   "aetheris.options.vramBudget.tooltip": "The amount of video memory Aetheris measures its own use against in the overlay and its reports. It is not yet a limit. Automatic is half of the graphics card's memory. Applies the next time Aetheris is switched on.",
