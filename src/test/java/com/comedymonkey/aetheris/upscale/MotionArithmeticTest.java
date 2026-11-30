@@ -110,6 +110,24 @@ class MotionArithmeticTest {
 		assertTrue(near[0] < 0 && near[1] > 0, "to the right and below: it was further left and higher, towards the middle");
 	}
 
+	/**
+	 * shaders/upscale/temporal.frag looks for a point of the unshifted screen among this frame's samples at its place plus
+	 * the jitter, in pixels of the render size: a point drawn with the shifted projection does land there.
+	 */
+	@Test
+	void theUpscalerFindsAPointAmongTheSamplesAtItsPlacePlusTheJitter() {
+		int width = 1280, height = 720;
+		Jitter jitter = new Jitter();
+		for (int phase = 0; phase < 5; phase++) {
+			jitter.advance(2560, width);
+			Matrix4f plain = view(0.1f), drawn = new Matrix4f(plain).translateLocal(jitter.clipX(width), jitter.clipY(height), 0);
+			Vector3f point = new Vector3f(1.5f, -0.75f, -9);
+			float[] unshifted = screen(plain, point), sampled = screen(drawn, point);
+			assertEquals(unshifted[0] * width + jitter.pixelX(), sampled[0] * width, 1e-3, "across");
+			assertEquals(unshifted[1] * height + jitter.pixelY(), sampled[1] * height, 1e-3, "up");
+		}
+	}
+
 	/** What was behind the camera last frame, or off the side of the screen, has no motion: it is marked as not seen. */
 	@Test
 	void whatWasNotOnTheScreenIsMarked() {

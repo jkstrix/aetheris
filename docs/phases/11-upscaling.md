@@ -1,10 +1,12 @@
 # Upscaling groundwork: jitter, motion vectors, render size
 
 Date: 2026-11-30. Stages U1 to U4 of `docs/architecture/13-upscaling-and-frame-generation.md` (items RT16 and E6 in
-`docs/open-items.md`). **U1 (jitter) and U2 (motion vectors) are built** and unit-tested on branch `u-upscaling`.
-**U3 stopped at its research (R-U.1)**: neither of the plan's two ways is sound without changing Veil, so no code of U3
-was written, and **U4 was not started**. Nothing here has been run in the game. Every setting is off by default, and
-with them off the frame is the frame of `main`.
+`docs/open-items.md`), built and unit-tested on branch `u-upscaling` in two rounds: **U1 (jitter) and U2 (motion
+vectors)** first; U3 then stopped at its research (R-U.1). In the second round, at the owner's word, **U3 (render size
+apart from the window's)** was built the "smaller targets" way with Veil's own resizing path driven by the mod, the
+jitter's phase count was corrected from NVIDIA's guide, and **U4 (the engine's own temporal upscaler)** was built,
+working at a render scale of 100 (temporal anti-aliasing) and below. Nothing here has been run in the game. Every
+setting is off by default (render scale 100), and with them so the frame is the frame of `main`.
 
 ## U1. Jitter
 
@@ -325,6 +327,51 @@ replace it.
 - The window's width and height are the render size for the length of the world pass, which anything reading them for
   another purpose then sees.
 
+## U4. Aetheris's own temporal upscaler
+
+### What was built
+
+- `upscale/temporal.frag`, one pass at the window's size, run at the profiler's "hand" mark (after the world, the
+  `AFTER_LEVEL` stage and the main target being given back, before the hand), into a history of two RGBA16F pictures
+  at the window's size that turn about, followed by a copy of the result into the main target's own colour. For each
+  pixel of the window:
+  1. this frame's samples in the 3 × 3 render pixels round the pixel's middle, found at its place plus the jitter in
+     render pixels (a sample at render pixel i shows the unshifted point i + ½ less the jitter; tested in
+     `MotionArithmeticTest`), weighed by `exp(-2.29 d²)` of their distance in render pixels, give this frame's
+     estimate; their mean and spread (in YCoCg) give a box of the colours this frame has there (mean ± 1.25 spread,
+     within their least and most);
+  2. the motion vector of the nearest surface of the nine (least depth) says where the pixel was last frame, so an edge
+     takes its own motion and not the background's; the history is read there with a five-reading Catmull-Rom curve,
+     which keeps it from softening frame by frame;
+  3. the history is pulled straight towards the box's middle until it is inside it, so what is no longer there does not
+     trail;
+  4. the estimate is mixed in by how much this frame says about this very pixel: `exp(-2.29 d²)` of the nearest
+     sample's distance in window pixels (at a render scale of 100 at least 0.32, at 50 as little as 0.02 when no sample
+     fell near), against the weight the history holds, which is capped at 12 frames' worth for the engine's own surfaces
+     and 3 for what the game and other mods drew (the motion mask), and falls towards 1 for motion of 64 window pixels or
+     more in a frame. The weight is kept in the history's alpha.
+  Where there is nothing to build on (the first frame, a pixel not on the screen last frame, a reset), the estimate is
+  taken alone with only its own weight.
+- `upscale.Upscaler.temporal`: the two pictures, made at the window's size when first wanted and again when that
+  changes, freed while the setting is off. The history is read only when it was written in the frame just before, at
+  this size, and no reset was asked for; a reset is asked for when the world changes or the camera moves more than 8
+  blocks (summed over the axes) in a frame. A frame that was only stretched, a gap, or the game remaking its targets
+  starts it again.
+- It stands aside while a debug layer is shown (F8), and in a frame without motion vectors; the plain stretch is then
+  used when the world is drawn smaller, and nothing at a render scale of 100.
+- Setting `temporalUpscaler` (off), "Temporal Upscaler" beside Render Scale. While it is on, jitter and motion vectors
+  are made whatever their own settings say.
+- The dev report's upscaling line says whether this frame was `temporal`, `temporal (history started again)`,
+  `stretched` or `none`, with the GPU time of the stretch and of the temporal upscaler (both its passes).
+
+### What is not in it
+
+- No sharpening after it, and no lowering of texture detail bias at render scales below 100 (DLSS's guide, section 2.2,
+  asks an engine for a negative bias; the game's and other mods' textures are sampled as they are, so they look
+  softer at lower scales).
+- No test of depth against last frame's: there is no depth history. Uncovered surfaces rely on the colour box.
+- The hand is drawn after it, at the window's size, and is not in it.
+
 ## What NVIDIA's guide says (read 2026-11-30)
 
 Read in `E:\SDKs\NVIDIA-DLSS\doc\DLSS_Programming_Guide_Release.pdf`, the release dated 31 March 2026 (text taken out
@@ -389,14 +436,24 @@ better picture.
   the plan says; they will smear under any temporal upscaler until the engine draws them (E5).
 - **A world drawn again inside the frame before the main view** (no mod read does this; Veil's perspectives come after)
   would be taken as the main view for motion.
+- **Render scale changes what every mod sees** of the main target and the window during the world, and calls an
+  internal Veil method twice a frame. Everything read agrees with it (U3's table), but nothing has run. A Veil release
+  that changes `VeilRenderSystem.resize` is caught (render scale is then not used for the session, and the log says so);
+  one that changes what it does is not.
+- **The temporal upscaler works on 8-bit, tone-mapped colour**, so bright sub-pixel highlights come out dimmer and
+  softer than an HDR resolve would leave them (see "What NVIDIA's guide says").
+- **Ghosting** where the colour box does not catch a change (a surface uncovered whose colour is close to what covered
+  it), and on creatures and other mods' moving parts, which have the camera's motion only: held to three frames' worth.
 
 ## Debt
 
 - The greyed-out "Upscaling (DLSS)" button stays greyed out until N2.
 - At render scales below 100 the engine's hand relight is left out (U3, "What is not right").
 - Veil's resize twice a frame while scaled is not measured.
-- `uJitter.zw` (phase, number of phases) is read by no shader yet; it is there for a frame capture to show and for U4.
-- The motion image is not read by anything but its debug view until U4 or N2 exists.
+- `uJitter.zw` (phase, number of phases) is read by no shader; it is there for a frame capture to show.
+- The temporal upscaler has no sharpening and no texture detail bias for lower render scales (U4, "What is not in it").
+- Its constants (12 and 3 frames' worth, the box at 1.25 spreads, motion of 64 pixels) are starting values, not tuned
+  on the card.
 
 ## Not verified, plainly
 
@@ -411,6 +468,15 @@ the programs that include the grown uniform block (`terrain/resolve.frag` with `
 `cull/sections.comp`, `terrain/forward.frag`, `foreign/light.frag`, `sky/sky.frag`, `far/terrain.vert`,
 `trace/denoise.frag`), were compiled outside the game with the shaderc the mod ships, for OpenGL 4.5, by a throwaway
 program that is not committed: all compile. Compiling is not running.
+
+For U3: everything in its table, and the cost of Veil's resize twice a frame. That `INVOKE_STRING` finds the profiler's
+"hand" mark, and that the game's own `RenderTarget` fields can be lent as they are written to be (both compile; neither
+has run).
+
+For U4: the plan's acceptance in full (steady when still, converging within a quarter of a second after a turn, no
+trails worse than a frame or two behind what the game and other mods draw, under 1 ms at 4K and a scale of 0.5); and
+that `upscale/temporal.frag` (compiled with shaderc for OpenGL 4.5 by the same throwaway program) does on the card what
+`MotionArithmeticTest` and `UpscalerTest` say its inputs are.
 
 ## To be looked at in game
 
@@ -439,4 +505,14 @@ line `upscaling: render WxH, output WxH; jitter ...; motion vectors ...; upscale
    wrong scale or offset, or missing. Then compare the world pass's GPU time (overlay, "level (game)") at 100 and 50:
    it should fall roughly with the pixel count, less Veil's resize. Then back to Native: the frame is as on `main`, and
    the log says `The world is drawn at the window's size again`. Resize the window and toggle fullscreen while at 50.
+5. **Temporal Upscaler (U4) at Native**: switch it on (it switches jitter and motion vectors on by itself). The log
+   line says `upscaler temporal`. Standing still: edges smooth and steady, no shimmer, fine detail (leaves, fences,
+   far terrain) steady; the hand and interface sharp. Turning: the picture keeps up, smearing for no longer than about a
+   quarter of a second; walking past a creature or a moving Create contraption, no trail longer than a frame or two
+   behind it. Teleport (`/tp` far): the log says `temporal (history started again)` for that frame and the picture is
+   clean at once. F8 to any debug layer: the upscaler stands aside (the layers are as without it). Its GPU time in the
+   log line, at 4K.
+6. **Temporal Upscaler at Quality, Balanced, Performance**: the picture sharper than the plain stretch of step 4 at the
+   same scale and close to Native when standing still; textures somewhat softer (no detail bias). Compare the frame time
+   at Native without it and at Performance with it.
 

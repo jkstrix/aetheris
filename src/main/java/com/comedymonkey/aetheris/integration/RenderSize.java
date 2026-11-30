@@ -202,6 +202,11 @@ final class RenderSize {
 		return target == null ? 0 : ((TargetTextures) target).aetheris$colourTexture();
 	}
 
+	/** The smaller target's depth texture, for the temporal upscaler; 0 while there is none. */
+	static int renderDepth() {
+		return target == null ? 0 : ((TargetTextures) target).aetheris$depthTexture();
+	}
+
 	/** The window has been resized: the game has given the outline chain the window's size again. */
 	static void windowResized() {
 		outlineResized = true;
