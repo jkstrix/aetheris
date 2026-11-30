@@ -109,12 +109,16 @@ class FarDrawingTest {
 				assertTrue(triangles > 0, "something is drawn looking at " + yaw);
 				assertEquals(far.drawCalls(), rig.fake.draws.size());
 				// (one buffer of quads is in use at this reach, so one call for each shader)
-				assertTrue(rig.fake.draws.size() <= 2, "at most a call for each shader: " + rig.fake.draws.size());
+				// (a call for each shader and each of the arena's buffers in use, each with that one buffer of quads)
+				long buffers = rig.fake.draws.stream().map(FakeDevice.Draw::vertices).distinct().count();
+				assertTrue(rig.fake.draws.size() <= 2 * buffers, "at most a call for each shader and buffer: " + rig.fake.draws.size());
+				for (FakeDevice.Draw draw : rig.fake.draws)
+					assertEquals(1, draw.storage().stream().filter(binding -> binding.index() == 3 || binding.index() >= 6).count(), "one buffer of quads a call");
 				long sum = 0;
 				boolean seenWhole = false;
 				for (FakeDevice.Draw draw : rig.fake.draws) {
-					boolean whole = draw.program().equals("far/terrain, whole");
-					assertTrue(whole || draw.program().equals("far/terrain"), draw.program());
+					boolean whole = draw.program().equals("far/terrain, lean, whole");
+					assertTrue(whole || draw.program().equals("far/terrain, lean"), "the lean shaders by default: " + draw.program());
 					assertFalse(seenWhole && !whole, "those that may leave fragments out are drawn first");
 					seenWhole |= whole;
 					for (int[] command : draw.commands())
@@ -123,19 +127,19 @@ class FarDrawingTest {
 				assertEquals(triangles, sum, "the triangles said are those sent");
 
 				FarCullMeasurements.Scene scene = FarCullMeasurements.Scene.read(rig.fake, far, X, Y, Z, rig.covered);
-				// each patch's commands together, its curtains last and apart; and nearest first within each shader
-				int lastPatch = -1;
-				boolean lastWhole = false, curtainsDone = false;
+				// each patch's commands together, its curtains last and apart; and nearest first within each call
+				int lastPatch = -1, lastCall = -1;
+				boolean curtainsDone = false;
 				double lastNearest = -1;
 				for (FarCullMeasurements.Quad quad : scene.quads) {
 					if (quad.patch() != lastPatch) {
 						assertTrue(quad.patch() > lastPatch, "a patch's commands are together, in the patches' order");
 						FarCullMeasurements.DrawnPatch patch = scene.patches.get(quad.patch());
 						double nearest = FarRings.nearest(0, 0, patch.originX(), patch.originZ(), FarMesher.COLUMNS << patch.level());
-						if (quad.whole() == lastWhole)
+						if (quad.call() == lastCall)
 							assertTrue(nearest >= lastNearest - 1e-6, "nearest first: " + nearest + " after " + lastNearest);
 						lastNearest = nearest;
-						lastWhole = quad.whole();
+						lastCall = quad.call();
 						lastPatch = quad.patch();
 						curtainsDone = false;
 					}
@@ -181,6 +185,9 @@ class FarDrawingTest {
 			FarTerrainRenderer far = rig.far;
 			TextureBinding pyramid = new TextureBinding(0, rig.fake.createTexture(TextureDesc.of("depth pyramid", 160, 90, TextureFormat.R32F, MemoryCategory.FRAME)),
 				rig.fake.createSampler(new SamplerDesc("layer", false, SamplerDesc.Mips.NONE)));
+			// (the occlusion test is off unless asked for)
+			System.setProperty("aetheris.farOcclusion", "true");
+			try {
 			for (int yaw = 0; yaw < 360; yaw += 90) {
 				// what is drawn without the test, read back (the fake device runs no compute shader, so the passes' own lists
 				// stay empty): the same camera chooses the same commands next frame
@@ -252,6 +259,9 @@ class FarDrawingTest {
 				assertEquals(firstDraws * 2, rig.fake.draws.size(), "the same calls again, from the second pass's list");
 				assertTrue(far.describe().contains("occlusion test:"), far.describe());
 			}
+			} finally {
+				System.clearProperty("aetheris.farOcclusion");
+			}
 			// a second pass with no first this frame draws everything, as without a pyramid
 			far.frame(X, Y, Z);
 			rig.fake.draws.clear();
@@ -316,10 +326,29 @@ class FarDrawingTest {
 				rig.fake.draws.clear();
 				far.draw(rig.target, view(30), rig.indices, rig.uniforms);
 				for (FakeDevice.Draw draw : rig.fake.draws)
-					assertEquals("far/terrain", draw.program(), "every patch drawn with the shader that may leave fragments out");
+					assertEquals("far/terrain, lean", draw.program(), "every patch drawn with the shader that may leave fragments out");
 				System.clearProperty("aetheris.farNeverWhole");
 
-				System.setProperty("aetheris.farNoOcclusion", "true");
+				System.setProperty("aetheris.farFullVertices", "true");
+				far.frame(X, Y, Z);
+				rig.fake.draws.clear();
+				assertEquals(trimmed, far.draw(rig.target, view(30), rig.indices, rig.uniforms), "the same triangles");
+				for (FakeDevice.Draw draw : rig.fake.draws)
+					assertTrue(draw.program().equals("far/terrain") || draw.program().equals("far/terrain, whole"), "the full hand-over: " + draw.program());
+				System.clearProperty("aetheris.farFullVertices");
+
+				far.frame(X, Y, Z);
+				rig.fake.draws.clear();
+				far.draw(rig.target, view(30), rig.indices, rig.uniforms);
+				int calls = rig.fake.draws.size();
+				System.setProperty("aetheris.farOldOrder", "true");
+				far.frame(X, Y, Z);
+				rig.fake.draws.clear();
+				assertEquals(trimmed, far.draw(rig.target, view(30), rig.indices, rig.uniforms), "the same triangles");
+				assertTrue(rig.fake.draws.size() > calls, "a call for each buffer in each 192 blocks: " + rig.fake.draws.size() + " against " + calls);
+				System.clearProperty("aetheris.farOldOrder");
+
+				// the occlusion test is off by default: no first pass, and the second draws everything in view
 				far.frame(X, Y, Z);
 				rig.fake.draws.clear();
 				rig.fake.dispatches.clear();
@@ -328,10 +357,18 @@ class FarDrawingTest {
 				assertEquals(trimmed, far.drawSecond(rig.target, view(30), rig.indices, rig.uniforms, pyramid), "the second draws everything in view");
 				assertTrue(rig.fake.dispatches.isEmpty(), "and tests nothing");
 				assertTrue(far.describe().contains("no occlusion test"));
+				System.setProperty("aetheris.farOcclusion", "true");
+				far.frame(X, Y, Z);
+				rig.fake.dispatches.clear();
+				far.drawFirst(rig.target, view(30), rig.indices, rig.uniforms);
+				far.drawSecond(rig.target, view(30), rig.indices, rig.uniforms, pyramid);
+				assertEquals(2, rig.fake.dispatches.size(), "asked for, the test's two passes");
 			} finally {
 				System.clearProperty("aetheris.farAllFaces");
 				System.clearProperty("aetheris.farNeverWhole");
-				System.clearProperty("aetheris.farNoOcclusion");
+				System.clearProperty("aetheris.farFullVertices");
+				System.clearProperty("aetheris.farOldOrder");
+				System.clearProperty("aetheris.farOcclusion");
 			}
 		}
 	}
@@ -363,13 +400,15 @@ class FarDrawingTest {
 				System.clearProperty("aetheris.farNoCurtains");
 
 				System.setProperty("aetheris.farOneCommand", "true");
-				far.frame(X, Y, Z);
-				rig.fake.draws.clear();
-				far.draw(rig.target, view(30), rig.indices, rig.uniforms);
-				int commands = 0;
-				for (FakeDevice.Draw draw : rig.fake.draws)
-					commands += draw.commands().length;
-				assertEquals(far.patchesDrawnLastFrame(), commands, "a command a patch");
+				FarCullMeasurements.Scene one = drawn(rig, far);
+				// each patch's own faces one command, its curtains as without the switch
+				java.util.Map<Integer, Set<Integer>> ownCommands = new java.util.HashMap<>();
+				for (FarCullMeasurements.Quad quad : one.quads)
+					if (!quad.curtain())
+						ownCommands.computeIfAbsent(quad.patch(), patch -> new HashSet<>()).add(quad.command());
+				for (Set<Integer> each : ownCommands.values())
+					assertEquals(1, each.size(), "a patch's own faces are one command");
+				assertEquals(curtains, one.quads.stream().filter(FarCullMeasurements.Quad::curtain).count(), "its curtains as before");
 				System.clearProperty("aetheris.farOneCommand");
 
 				System.setProperty("aetheris.farEmptyCommands", "true");
@@ -417,7 +456,7 @@ class FarDrawingTest {
 				rig.fake.draws.clear();
 				far.draw(rig.target, view(30), rig.indices, rig.uniforms);
 				for (FakeDevice.Draw draw : rig.fake.draws)
-					assertEquals("far/terrain, whole", draw.program(), "every patch with the shader that cannot discard");
+					assertEquals("far/terrain, lean, whole", draw.program(), "every patch with the shader that cannot discard");
 				for (int[] patch : patchNumbers(rig, far))
 					assertEquals(FarTerrainRenderer.SHADER_PLAIN, patch[0]);
 			} finally {
@@ -486,7 +525,7 @@ class FarDrawingTest {
 		return FarCullMeasurements.Scene.read(rig.fake, far, X, Y, Z, rig.covered);
 	}
 
-	/** Each drawn patch's switches and curtains' foot (FarPatch.more.xy), from the last draw. */
+	/** Each drawn patch's switches and curtains' foot (FarPatch.origin.w from bit 8, fade.w), from the last draw. */
 	private static List<int[]> patchNumbers(Rig rig, FarTerrainRenderer far) {
 		GpuBuffer patches = null;
 		for (BufferBinding binding : rig.fake.draws.get(0).storage())
@@ -495,7 +534,7 @@ class FarDrawingTest {
 		ByteBuffer bytes = read(rig.fake, patches);
 		List<int[]> numbers = new java.util.ArrayList<>();
 		for (int i = 0; i < far.patchesDrawnLastFrame(); i++)
-			numbers.add(new int[] {bytes.getInt(i * 64 + 48), bytes.getInt(i * 64 + 52)});
+			numbers.add(new int[] {bytes.getInt(i * 48 + 12) >>> 8, (int) bytes.getFloat(i * 48 + 28)});
 		return numbers;
 	}
 

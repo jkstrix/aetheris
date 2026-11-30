@@ -73,17 +73,16 @@ import com.comedymonkey.aetheris.terrain.UploadRing;
  */
 public final class FarTerrainRenderer implements AutoCloseable {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
-	private static final int COMMAND_BYTES = 20, PATCH_BYTES = 64;
+	private static final int COMMAND_BYTES = 20, PATCH_BYTES = 48;
 	/**
 	 * Switches for finding on the card where far terrain's time goes, as far/terrain.vert and far/terrain.frag read them
 	 * (FarPatch.more.x): every vertex put outside the view, water's quads put outside it, curtains ended at the world's
-	 * floor, a plain colour written at once. None is set unless asked for (see {@link #switches()}).
+	 * floor, a plain colour written at once. None is set unless asked for (see {@link #switches()}). They ride in the
+	 * patch's level's word (FarPatch.origin.w, from bit 8).
 	 */
 	static final int SHADER_VERTICES_ONLY = 1, SHADER_NO_WATER = 2, SHADER_SHORT_CURTAINS = 4, SHADER_PLAIN = 8;
 	/** A patch's numbers for the occlusion test (far/cull.comp, FarCull): its commands, its box and its curtains' box. */
 	private static final int CULL_BYTES = 48;
-	/** How many of the arena's buffers are bound to one draw call (far/quad.glsl, farQuad). */
-	static final int GROUP = 4;
 	/** The occlusion test's figures (far/cull.comp, Counts). */
 	private static final int CULL_COUNTS = 8;
 	/** A patch fades in over this long when there is coarser ground under it to fade in over. */
@@ -230,8 +229,11 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	}
 
 	private final GfxDevice device;
-	/** The patches' shaders: the one that may leave fragments out, the one that cannot (FAR_WHOLE), the shadow map's. */
-	private final GpuProgram program, wholeProgram, shadowProgram;
+	/**
+	 * The patches' shaders: the one that may leave fragments out, the one that cannot (FAR_WHOLE), each with the full
+	 * hand-over from the vertex shader and with the lean one (FAR_LEAN); the shadow map's.
+	 */
+	private final GpuProgram program, wholeProgram, leanProgram, leanWholeProgram, shadowProgram;
 	/** The occlusion test's two passes (far/cull.comp). */
 	private final GpuProgram cullFirst, cullSecond;
 	private final GpuVertexLayout layout;
@@ -239,8 +241,6 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	// made when far terrain is first wanted: an engine that never draws far terrain holds none of this
 	private UploadRing uploads;
 	private GpuBuffer coverBuffer;
-	/** Bound in the place of a buffer of quads there is none of: nothing reads it. */
-	private GpuBuffer emptyQuads;
 	// the occlusion test: what was seen last frame, a place for each patch that has been drawn; the places free; its figures
 	// for the overlay, and their way back
 	private GpuBuffer seenBuffer, cullCounts, cullReadback;
@@ -337,6 +337,11 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("far/terrain.frag", shaders, Map.of()).source()));
 		this.wholeProgram = device.createProgram(ProgramDesc.graphics("far/terrain, whole", GlslPreprocessor.process("far/terrain.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("far/terrain.frag", shaders, Map.of("FAR_WHOLE", "")).source()));
+		this.leanProgram = device.createProgram(ProgramDesc.graphics("far/terrain, lean", GlslPreprocessor.process("far/terrain.vert", shaders, Map.of("FAR_LEAN", "")).source(),
+			GlslPreprocessor.process("far/terrain.frag", shaders, Map.of("FAR_LEAN", "")).source()));
+		this.leanWholeProgram = device.createProgram(ProgramDesc.graphics("far/terrain, lean, whole",
+			GlslPreprocessor.process("far/terrain.vert", shaders, Map.of("FAR_LEAN", "")).source(),
+			GlslPreprocessor.process("far/terrain.frag", shaders, Map.of("FAR_LEAN", "", "FAR_WHOLE", "")).source()));
 		this.shadowProgram = device.createProgram(ProgramDesc.graphics("far/shadow", GlslPreprocessor.process("far/shadow.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("far/shadow.frag", shaders, Map.of()).source()));
 		this.cullFirst = device.createProgram(ProgramDesc.compute("far/cull, first", GlslPreprocessor.process("far/cull.comp", shaders, Map.of()).source()));
@@ -378,7 +383,6 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		if (wants && workers == null) {
 			uploads = new UploadRing(device, 12L << 20);
 			coverBuffer = device.createBuffer(new BufferDesc("far terrain/cover", coverBytes.capacity(), BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-			emptyQuads = device.createBuffer(new BufferDesc("far terrain/no quads", FarMesher.QUAD_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 			cullCounts = device.createBuffer(new BufferDesc("far terrain/occlusion figures", CULL_COUNTS * Integer.BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 			cullReadback = device.createBuffer(new BufferDesc("far terrain/occlusion figures read-back", CULL_COUNTS * Integer.BYTES, BufferUsage.CPU_READ_PERSISTENT,
 				MemoryCategory.FRAME));
@@ -1015,12 +1019,10 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	private void describe(ByteBuffer into, int at, Patch patch, int switches) {
 		int blocks = patch.blocks();
 		into.putInt(at, (int) ((long) patch.x * blocks - (long) Math.floor(cameraX))).putInt(at + 4, -(int) Math.floor(cameraY))
-			.putInt(at + 8, (int) ((long) patch.z * blocks - (long) Math.floor(cameraZ))).putInt(at + 12, patch.level);
-		into.putFloat(at + 16, patch.finerFrom).putFloat(at + 20, patch.coarserFrom).putFloat(at + 24, patch.arrived).putFloat(at + 28, 0);
-		// (and which of the buffers bound to the draw holds its quads)
-		into.putInt(at + 32, (int) patch.cells).putInt(at + 36, (int) (patch.cells >>> 32)).putInt(at + 40, patch.cellsArrived).putInt(at + 44, patch.range.block() % GROUP);
-		// the switches the shaders read, and where curtains end
-		into.putInt(at + 48, switches).putInt(at + 52, curtainFoot).putInt(at + 56, 0).putInt(at + 60, 0);
+			.putInt(at + 8, (int) ((long) patch.z * blocks - (long) Math.floor(cameraZ))).putInt(at + 12, patch.level | switches << 8);
+		// (the fourth number of fade: where curtains end, for the switch that ends them at the world's floor)
+		into.putFloat(at + 16, patch.finerFrom).putFloat(at + 20, patch.coarserFrom).putFloat(at + 24, patch.arrived).putFloat(at + 28, curtainFoot);
+		into.putInt(at + 32, (int) patch.cells).putInt(at + 36, (int) (patch.cells >>> 32)).putInt(at + 40, patch.cellsArrived).putInt(at + 44, 0);
 	}
 
 	/**
@@ -1050,16 +1052,23 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	}
 
 	/**
-	 * The order patches are drawn into the G-buffer: those that may leave fragments out first, then those that cannot,
-	 * each nearest first, so that what is in front is drawn first and what it hides is thrown out before it is shaded.
-	 * Up to GROUP of the arena's buffers are bound to one call, so this costs a call only where more buffers than that are
-	 * in use (then a group of them at a time).
+	 * The order patches are drawn into the G-buffer: those that may leave fragments out first, then those that cannot; a
+	 * call for each of the arena's buffers, each with that one buffer of quads bound (the card showed a vertex shader that
+	 * chose among four buffers costing more than the calls it saved); nearest first within each, so that what is in front
+	 * is drawn first and what it hides is thrown out before it is shaded.
 	 */
 	private static final Comparator<Patch> NEAREST_FIRST = Comparator.<Patch>comparingInt(patch -> patch.whole ? 1 : 0)
-		.thenComparingInt(patch -> patch.range.block() / GROUP).thenComparingDouble(patch -> patch.nearestNow);
+		.thenComparingInt(patch -> patch.range.block()).thenComparingDouble(patch -> patch.nearestNow);
 
-	/** For a shadow map: a group of buffers at a time, nearest first within it. */
-	private static final Comparator<Patch> BY_GROUP = Comparator.<Patch>comparingInt(patch -> patch.range.block() / GROUP).thenComparingDouble(patch -> patch.distance);
+	/**
+	 * The order of before (aetheris.farOldOrder, to compare): within each 192 blocks of distance a buffer at a time, nearest
+	 * first within that; a call for each buffer in each 192 blocks.
+	 */
+	private static final Comparator<Patch> OLD_ORDER = Comparator.<Patch>comparingInt(patch -> patch.whole ? 1 : 0)
+		.thenComparingInt(patch -> (int) (patch.nearestNow / 192)).thenComparingInt(patch -> patch.range.block()).thenComparingDouble(patch -> patch.nearestNow);
+
+	/** For a shadow map: a buffer at a time, nearest first within it. */
+	private static final Comparator<Patch> BY_BUFFER = Comparator.<Patch>comparingInt(patch -> patch.range.block()).thenComparingDouble(patch -> patch.distance);
 
 	/**
 	 * Which of a patch's faces can be seen from a point: the six bits of FarMesher.FACE_*. A face that points away from
@@ -1084,14 +1093,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 */
 	private int commands(DrawList list, int command, Patch patch, int index, int seen, boolean trimmed, long[] counts) {
 		int first = (int) (patch.range.offset() / FarMesher.QUAD_BYTES), written = 0, own = 0;
-		if (list == viewList && switched(SWITCH_ONE_COMMAND)) {
-			put(list, command, first, patch.quads, index, 1);
-			counts[0] = 1;
-			counts[1] = 0;
-			counts[2] = (long) patch.quads * 2;
-			counts[3] = 0;
-			return 1;
-		}
+		// (one command over all its own faces when asked, its curtains as usual)
+		boolean oneCommand = list == viewList && switched(SWITCH_ONE_COMMAND);
 		// (every command to be drawn no times, when asked: what is left is the commands themselves)
 		int instances = list == viewList && switched(SWITCH_EMPTY_COMMANDS) ? 0 : 1;
 		long triangles = 0, turned = 0;
@@ -1100,7 +1103,9 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		for (int face = 0; face <= FarMesher.CURTAINS; face++) {
 			int faceFrom = patch.faceStarts[face], count = patch.faceStarts[face + 1] - faceFrom;
 			int from = faceFrom, to = faceFrom + count;
-			if ((seen >> face & 1) == 0 || count == 0) {
+			if (oneCommand && face < FarMesher.CURTAINS) {
+				// (every face, so that the six are one run)
+			} else if ((seen >> face & 1) == 0 || count == 0) {
 				from = to = -1;
 			} else if (trimmed && face < FarMesher.CURTAINS) {
 				long run = FarFaces.front(patch.faceLines, face, count, originX, originZ, 1 << patch.level, cameraX, cameraY, cameraZ);
@@ -1196,8 +1201,10 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 * The switches for finding on the card where far terrain's time goes, each one cause, each changing nothing unless set
 	 * (JVM properties, or the dev remote's "prop" while the game runs). Some change the picture: they are for measuring.
 	 * <ul>
-	 * <li>{@code aetheris.farNoOcclusion}, {@code farAllFaces}, {@code farNeverWhole}: put back each of the savings of
-	 * docs/phases/15 (no occlusion test; every face sent; every patch with the shader that may discard). Picture unchanged.</li>
+	 * <li>{@code aetheris.farOcclusion}: the occlusion test in two passes (off by default). Picture unchanged.</li>
+	 * <li>{@code farAllFaces}, {@code farNeverWhole}, {@code farFullVertices}, {@code farOldOrder}: put back each of the
+	 * changes of docs/phases/15 (every face sent; every patch with the shader that may discard; the full hand-over from the
+	 * vertex shader to the fragment shader; the order and calls of before). Picture unchanged.</li>
 	 * <li>{@code farNoCurtains}: curtains are not sent. Picture: the cut along the game's chunks may open.</li>
 	 * <li>{@code farShortCurtains}: curtains end at the world's floor rather than the bottom of all far terrain can hold
 	 * (4,095 blocks down), and the boxes of patches with curtains with them. Picture unchanged from above the floor.</li>
@@ -1210,17 +1217,17 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 * <li>{@code farSkipNear}: patches with any of the game's chunks in them are not drawn. Picture: holes near.</li>
 	 * <li>{@code farNoWater}: water's quads are put outside the view. Picture: no far water.</li>
 	 * <li>{@code farHalf}: every other patch, as a chessboard. Picture: holes.</li>
-	 * <li>{@code farOneCommand}: each patch one command over all its quads, faces and curtains, none left out (the GPU
-	 * drops those turned away). Picture unchanged.</li>
+	 * <li>{@code farOneCommand}: each patch's own faces one command over all of them, none left out (the GPU drops those
+	 * turned away); its curtains as usual. Picture unchanged.</li>
 	 * <li>{@code farAllCurtains}: every line of curtains sent, as before, and not only those along which a chunk is cut.
 	 * Picture unchanged.</li>
 	 * </ul>
 	 */
-	private static final String[] SWITCHES = {"farNoOcclusion", "farAllFaces", "farNeverWhole", "farNoCurtains", "farShortCurtains", "farVerticesOnly",
-		"farEmptyCommands", "farPlainFragments", "farSkipNear", "farNoWater", "farHalf", "farOneCommand", "farAllCurtains"};
-	static final int SWITCH_NO_OCCLUSION = 1, SWITCH_ALL_FACES = 2, SWITCH_NEVER_WHOLE = 4, SWITCH_NO_CURTAINS = 8, SWITCH_SHORT_CURTAINS = 16,
+	private static final String[] SWITCHES = {"farOcclusion", "farAllFaces", "farNeverWhole", "farNoCurtains", "farShortCurtains", "farVerticesOnly",
+		"farEmptyCommands", "farPlainFragments", "farSkipNear", "farNoWater", "farHalf", "farOneCommand", "farAllCurtains", "farFullVertices", "farOldOrder"};
+	static final int SWITCH_OCCLUSION = 1, SWITCH_ALL_FACES = 2, SWITCH_NEVER_WHOLE = 4, SWITCH_NO_CURTAINS = 8, SWITCH_SHORT_CURTAINS = 16,
 		SWITCH_VERTICES_ONLY = 32, SWITCH_EMPTY_COMMANDS = 64, SWITCH_PLAIN_FRAGMENTS = 128, SWITCH_SKIP_NEAR = 256, SWITCH_NO_WATER = 512, SWITCH_HALF = 1024,
-		SWITCH_ONE_COMMAND = 2048, SWITCH_ALL_CURTAINS = 4096;
+		SWITCH_ONE_COMMAND = 2048, SWITCH_ALL_CURTAINS = 4096, SWITCH_FULL_VERTICES = 8192, SWITCH_OLD_ORDER = 16384;
 
 	/** Reads the switches ({@link #SWITCHES}) for this frame. */
 	private int switches() {
@@ -1256,7 +1263,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		long now = System.nanoTime();
 		float covers = coverBlocks(), dissolve = dissolveBlocks();
 		switchesSet = switches();
-		boolean allFaces = switched(SWITCH_ALL_FACES | SWITCH_ONE_COMMAND), neverWhole = switched(SWITCH_NEVER_WHOLE);
+		boolean allFaces = switched(SWITCH_ALL_FACES), neverWhole = switched(SWITCH_NEVER_WHOLE);
 		// (curtains end at the world's floor only while the camera is above it: from below the floor they can be seen there)
 		boolean shortCurtains = switched(SWITCH_SHORT_CURTAINS) && worldFloor != Integer.MIN_VALUE && cameraY >= worldFloor;
 		curtainFoot = shortCurtains ? Math.max(worldFloor, -FarTile.Y_BIAS) : -FarTile.Y_BIAS;
@@ -1282,7 +1289,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 				patch.cells != 0, FarRings.BAND, dissolve);
 			list.chosen.add(patch);
 		}
-		list.chosen.sort(NEAREST_FIRST);
+		list.chosen.sort(switched(SWITCH_OLD_ORDER) ? OLD_ORDER : NEAREST_FIRST);
 		int count = list.chosen.size();
 		// (a patch's faces in view are at most six runs of its quads, and its curtains a run for each line at most)
 		int commandsAtMost = 0;
@@ -1292,7 +1299,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		list.calls.clear();
 		int command = 0, kept = 0, callFrom = 0;
 		boolean callWhole = false;
-		int callGroup = -1;
+		int callGroup = -1, callBand = -1;
+		boolean oldOrder = switched(SWITCH_OLD_ORDER);
 		long triangles = 0;
 		long[] counts = new long[4];
 		for (Patch patch : list.chosen) {
@@ -1300,12 +1308,13 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			trianglesTurned += counts[3];
 			if (written == 0)
 				continue;
-			int group = patch.range.block() / GROUP;
-			if (kept > 0 && (group != callGroup || patch.whole != callWhole)) {
+			int group = patch.range.block(), band = oldOrder ? (int) (patch.nearestNow / 192) : 0;
+			if (kept > 0 && (group != callGroup || patch.whole != callWhole || band != callBand)) {
 				list.calls.add(new int[] {callFrom, command - callFrom, callGroup, callWhole ? 1 : 0});
 				callFrom = command;
 			}
 			callGroup = group;
+			callBand = band;
 			callWhole = patch.whole;
 			describe(list.patchBytes, kept * PATCH_BYTES, patch, shaderSwitches);
 			if (patch.slot < 0)
@@ -1314,9 +1323,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			int at = 16 + kept * CULL_BYTES, blocks = patch.blocks();
 			float x = (float) ((double) patch.x * blocks - cameraX), z = (float) ((double) patch.z * blocks - cameraZ);
 			list.cullBytes.putInt(at, command).putInt(at + 4, (int) counts[0]).putInt(at + 8, (int) counts[1]).putInt(at + 12, patch.slot);
-			// (with every quad in one command, its own box reaches down as its curtains do)
-			int ownLowest = switched(SWITCH_ONE_COMMAND) && patch.faceStarts[FarMesher.CURTAINS + 1] > patch.faceStarts[FarMesher.CURTAINS] ? Math.min(curtainFoot, patch.minY) : patch.minY;
-			list.cullBytes.putFloat(at + 16, x).putFloat(at + 20, (float) (ownLowest - cameraY)).putFloat(at + 24, z).putFloat(at + 28, (float) (curtainFoot - cameraY));
+			list.cullBytes.putFloat(at + 16, x).putFloat(at + 20, (float) (patch.minY - cameraY)).putFloat(at + 24, z).putFloat(at + 28, (float) (curtainFoot - cameraY));
 			list.cullBytes.putFloat(at + 32, x + blocks).putFloat(at + 36, (float) (patch.maxY - cameraY)).putFloat(at + 40, z + blocks)
 				.putFloat(at + 44, (float) (patch.curtainTop - cameraY));
 			list.chosen.set(kept++, patch);
@@ -1352,30 +1359,17 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		patch.slot = -1;
 	}
 
-	/** Draws a list's calls (made by choose or for a shadow map) from a buffer of commands. */
+	/** Draws a list's calls (made by choose or for a shadow map) from a buffer of commands: each call one buffer of quads. */
 	private void drawList(DrawList list, GpuBuffer commands, GpuFramebuffer target, GpuProgram discarding, GpuProgram whole, GpuBuffer indices, GpuBuffer uniforms,
 		boolean counted) {
 		for (int[] call : list.calls) {
-			// the call's group of the arena's buffers, a buffer that holds nothing in the place of one there is none of
-			List<BufferBinding> storage = new ArrayList<>(GROUP + 2);
-			GpuBuffer firstOfGroup = null;
-			for (int slot = 0; slot < GROUP; slot++) {
-				GpuBuffer quads = arena.bufferOrNull(call[2] * GROUP + slot);
-				if (firstOfGroup == null && quads != null)
-					firstOfGroup = quads;
-				storage.add(new BufferBinding(QUAD_BINDINGS[slot], quads != null ? quads : emptyQuads));
-			}
-			storage.add(new BufferBinding(4, list.patches));
-			storage.add(new BufferBinding(5, coverBuffer));
-			device.drawIndexedIndirect(target, call[3] != 0 ? whole : discarding, layout, firstOfGroup != null ? firstOfGroup : emptyQuads, indices, commands,
-				(long) call[0] * COMMAND_BYTES, call[1], List.of(), storage, uniforms, DrawState.OPAQUE);
+			GpuBuffer quads = arena.buffer(new GeometryArena.Range(call[2], 0, 0));
+			device.drawIndexedIndirect(target, call[3] != 0 ? whole : discarding, layout, quads, indices, commands, (long) call[0] * COMMAND_BYTES, call[1], List.of(),
+				List.of(new BufferBinding(3, quads), new BufferBinding(4, list.patches), new BufferBinding(5, coverBuffer)), uniforms, DrawState.OPAQUE);
 			if (counted)
 				drawCalls++;
 		}
 	}
-
-	/** The storage blocks the GROUP buffers of quads bound to one call are at (far/quad.glsl). */
-	private static final int[] QUAD_BINDINGS = {3, 6, 7, 8};
 
 	/**
 	 * Draws the patches in view into the G-buffer, every one of them, with no occlusion test: for a frame with no depth
@@ -1392,7 +1386,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		}
 		choose(viewProjection);
 		occlusionTested = false;
-		drawList(viewList, viewList.commands, target, program, wholeProgram, indices, uniforms, true);
+		drawList(viewList, viewList.commands, target, discardingNow(), wholeNow(), indices, uniforms, true);
 		return (int) trianglesDrawn;
 	}
 
@@ -1417,9 +1411,9 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			clearDrawn();
 			return 0;
 		}
-		// (-Daetheris.farNoOcclusion=true, or the dev remote's "prop": no test, to compare; the second pass then draws
-		// everything in view)
-		if (Boolean.getBoolean("aetheris.farNoOcclusion") || Boolean.getBoolean("aetheris.farEmptyCommands"))
+		// The test is off unless asked for (-Daetheris.farOcclusion=true, or the dev remote's "prop"): on the card it hid
+		// nothing over the lake and its passes cost more than it saved. Off, the second pass draws everything in view.
+		if (!Boolean.getBoolean("aetheris.farOcclusion") || Boolean.getBoolean("aetheris.farEmptyCommands"))
 			return 0;
 		readCullCounts();
 		choose(viewProjection);
@@ -1429,7 +1423,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		ensureSeen();
 		device.writeBuffer(cullCounts, 0, cullZero.slice(0, cullZero.capacity()));
 		device.dispatchCompute(cullFirst, cullStorage(viewList.firstCommands), List.of(), List.of(), uniforms, (patchesDrawn + 63) / 64, 1, 1);
-		drawList(viewList, viewList.firstCommands, target, program, wholeProgram, indices, uniforms, true);
+		drawList(viewList, viewList.firstCommands, target, discardingNow(), wholeNow(), indices, uniforms, true);
 		return (int) trianglesDrawn;
 	}
 
@@ -1455,9 +1449,21 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			return 0;
 		device.dispatchCompute(cullSecond, cullStorage(viewList.secondCommands), List.of(pyramid), List.of(), uniforms, (patchesDrawn + 63) / 64, 1, 1);
 		occlusionTested = true;
-		drawList(viewList, viewList.secondCommands, target, program, wholeProgram, indices, uniforms, true);
+		drawList(viewList, viewList.secondCommands, target, discardingNow(), wholeNow(), indices, uniforms, true);
 		requestCullCounts();
 		return 0;
+	}
+
+	/**
+	 * The patch shaders this frame: with the lean hand-over from the vertex shader to the fragment shader (FAR_LEAN), unless
+	 * aetheris.farFullVertices asks for the full one of before.
+	 */
+	private GpuProgram discardingNow() {
+		return switched(SWITCH_FULL_VERTICES) ? program : leanProgram;
+	}
+
+	private GpuProgram wholeNow() {
+		return switched(SWITCH_FULL_VERTICES) ? wholeProgram : leanWholeProgram;
 	}
 
 	/** What far/cull.comp is bound to, writing the commands it chooses into {@code chosen}. */
@@ -1578,7 +1584,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 				sum += patch.quads * 2;
 				shadowNext++;
 			}
-			shadowList.chosen.subList(from, shadowNext).sort(BY_GROUP);
+			shadowList.chosen.subList(from, shadowNext).sort(BY_BUFFER);
 			// only the faces turned to the light: a solid's other faces are behind them
 			int lit = 1 << FarMesher.FACE_UP | (building.lightX > 0 ? 1 << FarMesher.FACE_EAST : 1 << FarMesher.FACE_WEST)
 				| (building.lightZ > 0 ? 1 << FarMesher.FACE_SOUTH : 1 << FarMesher.FACE_NORTH);
@@ -1616,7 +1622,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		long[] counts = new long[4];
 		for (int i = 0; i < count; i++) {
 			Patch patch = list.chosen.get(from + i);
-			int group = patch.range.block() / GROUP;
+			int group = patch.range.block();
 			if (command > callFrom && group != callGroup) {
 				list.calls.add(new int[] {callFrom, command - callFrom, callGroup, 0});
 				callFrom = command;
@@ -1825,7 +1831,6 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		shadowList.close();
 		if (uploads != null) {
 			coverBuffer.close();
-			emptyQuads.close();
 			cullCounts.close();
 			cullReadback.close();
 			uploads.close();
@@ -1838,6 +1843,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		layout.close();
 		program.close();
 		wholeProgram.close();
+		leanProgram.close();
+		leanWholeProgram.close();
 		shadowProgram.close();
 		cullFirst.close();
 		cullSecond.close();

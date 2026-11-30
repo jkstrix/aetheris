@@ -131,17 +131,6 @@ public final class GeometryArena implements AutoCloseable {
 		return blocks.get(range.block()).buffer;
 	}
 
-	/** The buffer of a number, or null when there is none of that number (never made, or let go of). */
-	public GpuBuffer bufferOrNull(int block) {
-		Block held = block >= 0 && block < blocks.size() ? blocks.get(block) : null;
-		return held == null ? null : held.buffer;
-	}
-
-	/** One more than the highest number a buffer has had: the numbers of all those held are below it. */
-	public int numberLimit() {
-		return blocks.size();
-	}
-
 	/** Bytes of mesh stored. */
 	public long usedBytes() {
 		return usedBytes;

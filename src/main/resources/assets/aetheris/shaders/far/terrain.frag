@@ -13,6 +13,8 @@ layout(early_fragment_tests) in;
 #endif
 
 #include "lib/terrain_frame.glsl"
+#define FAR_FRAGMENT
+#include "far/quad.glsl"
 
 // Which chunks the game's own terrain is drawn for, a bit a chunk, 128 chunks by 128, each chunk at its own
 // coordinates' lowest seven bits (far/render/FarTerrainRenderer).
@@ -23,6 +25,33 @@ layout(std430, binding = 5) readonly buffer FarCover {
 in vec3 vPosition;
 in vec2 vCorner;
 in vec2 vWithin;
+#ifdef FAR_LEAN
+flat in uvec4 vQuad;
+flat in uint vPatch;
+// What far/terrain.vert hands over as it stands, worked out here from the quad's words and the patch's numbers with the
+// very same sums (see takeApart).
+vec3 vNormal, vColour, vBed;
+uvec4 vKind;
+vec4 vLight, vFade;
+uvec4 vCells;
+
+// far/terrain.vert's taking apart of the quad and the patch, done here (FAR_LEAN).
+void takeApart() {
+	FarPatch drawn = farPatches[vPatch];
+	uvec4 quad = vQuad;
+	uint face = quad.x >> 25 & 7u;
+	vNormal = FAR_NORMALS[min(face, 5u)];
+	vColour = vec3(quad.z >> 16 & 255u, quad.z >> 8 & 255u, quad.z & 255u) / 255.0;
+	uint bed = quad.w >> 12 & 65535u;
+	vBed = vec3(bed >> 11 & 31u, bed >> 5 & 63u, bed & 31u) / vec3(31.0, 63.0, 31.0);
+	vKind = uvec4(quad.z >> 24 | (quad.y >> 27 & 7u) << 8, quad.y >> 19 & 255u, face, uint(drawn.origin.w));
+	float across = float(quad.y >> 6 & 8191u);
+	vLight = vec4(float(quad.w & 15u) / 15.0, float(quad.w >> 4 & 15u) / 15.0, float(quad.w >> 8 & 15u) / 15.0,
+		face >= FAR_EAST ? across : across * float(1 << (drawn.origin.w & 255)));
+	vFade = drawn.fade;
+	vCells = drawn.cells;
+}
+#else
 flat in vec3 vNormal;
 flat in vec3 vColour;
 flat in vec3 vBed;
@@ -30,7 +59,7 @@ flat in uvec4 vKind;
 flat in vec4 vLight;
 flat in vec4 vFade;
 flat in uvec4 vCells;
-flat in uint vSwitches;
+#endif
 
 layout(location = 0) out vec4 oAlbedo;
 layout(location = 1) out vec4 oNormal;
@@ -62,7 +91,10 @@ float acrossCorners(uint corners) {
 
 void main() {
 	// (for measuring, far/render/FarTerrainRenderer.SHADER_PLAIN: one plain colour at once, nothing else worked out)
-	if ((vSwitches & 8u) != 0u) {
+#ifdef FAR_LEAN
+	takeApart();
+#endif
+	if ((vKind.w >> 8 & 8u) != 0u) {
 		oAlbedo = vec4(0.5, 0.5, 0.5, 1.0);
 		oNormal = vec4(0.5, 1.0, 0.0, 0.0);
 		oMaterial = vec4(0.9, 0.04, 1.0, 0.0);
@@ -71,7 +103,7 @@ void main() {
 		return;
 	}
 	float away = length(vPosition.xz);
-	uint level = vKind.w;
+	uint level = vKind.w & 255u;
 	float scale = float(1u << level);
 	// a point just inside the box this face belongs to: which block, which column, which chunk it is, with no doubt at
 	// the face's own edges

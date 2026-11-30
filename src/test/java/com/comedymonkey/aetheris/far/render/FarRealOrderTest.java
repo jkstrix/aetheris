@@ -118,7 +118,8 @@ class FarRealOrderTest {
 	void farTerrainDrawnInTheGamesOrderNeverFails() throws InterruptedException {
 		FakeDevice fake = new FakeDevice(new MemoryBudget(1L << 31));
 		Trickle source = new Trickle();
-		String[] switches = {"farNoOcclusion", "farAllCurtains", "farEmptyCommands", "farOneCommand", "farNoCurtains", "farShortCurtains", "farSkipNear", "farHalf"};
+		String[] switches = {"farAllCurtains", "farEmptyCommands", "farOneCommand", "farNoCurtains", "farShortCurtains", "farSkipNear", "farHalf", "farFullVertices",
+			"farOldOrder"};
 		try (FarTerrainRenderer far = new FarTerrainRenderer(fake, SHADERS)) {
 			GpuFramebuffer target = fake.createFramebuffer(new FramebufferDesc("g-buffer", List.of(),
 				fake.createTexture(TextureDesc.of("depth", 320, 180, TextureFormat.DEPTH32F, MemoryCategory.FRAME))));
@@ -143,6 +144,11 @@ class FarRealOrderTest {
 				if (frame == 550)
 					stripes(far, 2, 1);
 				int flipped = frame / 60 % (switches.length + 1);
+				// (the occlusion test asked for, but for a while in the middle)
+				if (frame / 50 % 4 == 3)
+					System.clearProperty("aetheris.farOcclusion");
+				else
+					System.setProperty("aetheris.farOcclusion", "true");
 				for (int i = 0; i < switches.length; i++)
 					if (i + 1 == flipped)
 						System.setProperty("aetheris." + switches[i], "true");
@@ -179,6 +185,7 @@ class FarRealOrderTest {
 		} finally {
 			for (String name : switches)
 				System.clearProperty("aetheris." + name);
+			System.clearProperty("aetheris.farOcclusion");
 		}
 	}
 }

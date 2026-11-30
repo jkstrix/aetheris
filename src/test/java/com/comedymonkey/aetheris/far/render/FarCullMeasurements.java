@@ -52,7 +52,8 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
 class FarCullMeasurements {
 	private static final GlslPreprocessor.SourceLoader SHADERS = path -> Optional.of("#version 460 core\nvoid main() {}\n");
 	static final int WIDTH = 2560, HEIGHT = 1440;
-	private static final int NEAR = 12, REACH = 96, DETAIL = 384;
+	/** (AETHERIS_DETAIL sets the detail distance, to count what a coarser one would draw.) */
+	private static final int NEAR = 12, REACH = 96, DETAIL = Integer.parseInt(System.getenv().getOrDefault("AETHERIS_DETAIL", "384"));
 
 	@Test
 	void whereTheFarStagesWorkGoes() throws InterruptedException {
@@ -69,6 +70,9 @@ class FarCullMeasurements {
 			}
 		System.out.printf(Locale.ROOT, "over a lake (the bed %d blocks down):%n", DevFarSource.SEA + 6 - deepest);
 		measureFrom(lakeX + 0.5, DevFarSource.SEA + 6.6, lakeZ + 0.5, new int[][] {{20, 4}, {110, 4}, {200, 4}, {290, 4}});
+		// (AETHERIS_LAKE_ONLY: only the views over the lake)
+		if (System.getenv("AETHERIS_LAKE_ONLY") != null)
+			return;
 		System.out.printf(Locale.ROOT, "%n125 blocks over the lake, straight down and at 45 degrees:%n");
 		measureFrom(lakeX + 0.5, DevFarSource.SEA + 125.6, lakeZ + 0.5, new int[][] {{20, 90}, {20, 45}});
 		System.out.printf(Locale.ROOT, "%n300 blocks over the lake, at 45 degrees:%n");
@@ -153,7 +157,7 @@ class FarCullMeasurements {
 	}
 
 	/** One quad as drawn: its corners relative to the camera, its face, flags and the numbers of its patch. */
-	record Quad(double[] corners, int face, boolean curtain, int patch, int command, boolean whole, boolean water) {}
+	record Quad(double[] corners, int face, boolean curtain, int patch, int command, boolean whole, boolean water, int call) {}
 
 	/** One patch as drawn: its place and level relative to the camera, and its numbers for the shader. */
 	record DrawnPatch(int index, double originX, double originY, double originZ, int level, float[] fade, int[] cells) {}
@@ -169,14 +173,12 @@ class FarCullMeasurements {
 			double fractionX = cameraX - Math.floor(cameraX), fractionY = cameraY - Math.floor(cameraY), fractionZ = cameraZ - Math.floor(cameraZ);
 			int[] corners = new int[12];
 			boolean patchesRead = false;
-			for (FakeDevice.Draw draw : fake.draws) {
-				GpuBuffer patchBuffer = null;
-				GpuBuffer[] quadBuffers = new GpuBuffer[4];
-				int[] quadBindings = {3, 6, 7, 8};
+			for (int call = 0; call < fake.draws.size(); call++) {
+				FakeDevice.Draw draw = fake.draws.get(call);
+				GpuBuffer patchBuffer = null, quadBuffer = null;
 				for (BufferBinding binding : draw.storage()) {
-					for (int slot = 0; slot < 4; slot++)
-						if (binding.index() == quadBindings[slot])
-							quadBuffers[slot] = binding.buffer();
+					if (binding.index() == 3)
+						quadBuffer = binding.buffer();
 					if (binding.index() == 4)
 						patchBuffer = binding.buffer();
 				}
@@ -185,25 +187,20 @@ class FarCullMeasurements {
 					ByteBuffer bytes = ByteBuffer.allocateDirect((int) patchBuffer.sizeBytes()).order(ByteOrder.nativeOrder());
 					fake.readBuffer(patchBuffer, 0, bytes);
 					for (int i = 0; i < far.patchesDrawnLastFrame(); i++) {
-						int at = i * 64;
-						int level = bytes.getInt(at + 12);
+						int at = i * 48;
+						int level = bytes.getInt(at + 12) & 255;
 						scene.patches.add(new DrawnPatch(i, bytes.getInt(at) - fractionX, bytes.getInt(at + 4) - fractionY, bytes.getInt(at + 8) - fractionZ, level,
 							new float[] {bytes.getFloat(at + 16), bytes.getFloat(at + 20), bytes.getFloat(at + 24)},
 							new int[] {bytes.getInt(at + 32), bytes.getInt(at + 36), bytes.getInt(at + 40), bytes.getInt(at + 44)}));
 					}
 					patchesRead = true;
 				}
-				ByteBuffer[] quadBytesOf = new ByteBuffer[4];
+				ByteBuffer quadBytes = ByteBuffer.allocateDirect((int) quadBuffer.sizeBytes()).order(ByteOrder.nativeOrder());
+				fake.readBuffer(quadBuffer, 0, quadBytes);
 				for (int[] command : draw.commands()) {
 					int commandIndex = scene.commands.size();
 					scene.commands.add(command);
 					DrawnPatch patch = scene.patches.get(command[4]);
-					int slot = patch.cells[3];
-					if (quadBytesOf[slot] == null) {
-						quadBytesOf[slot] = ByteBuffer.allocateDirect((int) quadBuffers[slot].sizeBytes()).order(ByteOrder.nativeOrder());
-						fake.readBuffer(quadBuffers[slot], 0, quadBytesOf[slot]);
-					}
-					ByteBuffer quadBytes = quadBytesOf[slot];
 					int first = command[3] / 4, count = command[0] / 6;
 					for (int q = first; q < first + count; q++) {
 						int word0 = quadBytes.getInt(q * 16), word1 = quadBytes.getInt(q * 16 + 4), word2 = quadBytes.getInt(q * 16 + 8);
@@ -217,7 +214,7 @@ class FarCullMeasurements {
 							world[c * 3 + 2] = patch.originZ + ((long) corners[c * 3 + 2] << patch.level);
 						}
 						scene.quads.add(new Quad(world, FarQuads.face(word0), FarQuads.curtain(word1), command[4], commandIndex, whole,
-							(FarQuads.materialFlags(word2) & FarTile.MATERIAL_WATER) != 0));
+							(FarQuads.materialFlags(word2) & FarTile.MATERIAL_WATER) != 0, call));
 					}
 				}
 			}

@@ -86,44 +86,87 @@ class FarShadersTest {
 	@Test
 	void everyFarShaderCompilesInEveryForm() {
 		compiles("far/terrain.vert", Map.of());
+		compiles("far/terrain.vert", Map.of("FAR_LEAN", ""));
 		compiles("far/terrain.frag", Map.of());
 		compiles("far/terrain.frag", Map.of("FAR_WHOLE", ""));
+		compiles("far/terrain.frag", Map.of("FAR_LEAN", ""));
+		compiles("far/terrain.frag", Map.of("FAR_LEAN", "", "FAR_WHOLE", ""));
 		compiles("far/shadow.vert", Map.of());
 		compiles("far/shadow.frag", Map.of());
 		compiles("far/cull.comp", Map.of());
 		compiles("far/cull.comp", Map.of("FAR_CULL_SECOND", ""));
 	}
 
-	@Test
-	void theWholeFormLeavesNothingOutAndIsTestedBeforeItRuns() {
-		String whole = source("far/terrain.frag", Map.of("FAR_WHOLE", "")), discarding = source("far/terrain.frag", Map.of());
-		// (the preprocessor leaves the conditionals for the compiler; what the compiler keeps is worked out here as it would)
-		String kept = keptByCompiler(whole, true), keptOther = keptByCompiler(discarding, false);
-		assertFalse(kept.contains("discard"), "no discard is left in the form that leaves nothing out");
-		assertTrue(kept.contains("layout(early_fragment_tests) in;"), "its depth test is made before it runs");
-		assertFalse(keptOther.contains("early_fragment_tests"), "the other form's is not");
-		assertEquals(6, keptOther.split("\\bdiscard;", -1).length - 1, "the other form keeps every one of its six");
+	/** What a stage of a form passes on or takes in ("out" or "in" declarations), by kind and name. */
+	private static java.util.TreeSet<String> declared(String path, Map<String, String> defines, String way) {
+		java.util.TreeSet<String> found = new java.util.TreeSet<>();
+		java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(?m)^(flat )?" + way + " (\\w+) (\\w+);").matcher(keptBy(source(path, defines), defines));
+		while (matcher.find())
+			found.add((matcher.group(1) == null ? "" : "flat ") + matcher.group(2) + " " + matcher.group(3));
+		return found;
 	}
 
-	/** The lines of a source the compiler keeps with FAR_WHOLE defined or not (only that one name is looked at). */
-	private static String keptByCompiler(String source, boolean whole) {
+	@Test
+	void eachFormOfTheVertexShaderGivesItsFragmentShaderWhatItTakes() {
+		for (boolean lean : new boolean[] {false, true}) {
+			Map<String, String> defines = lean ? Map.of("FAR_LEAN", "") : Map.of();
+			assertEquals(declared("far/terrain.vert", defines, "out"), declared("far/terrain.frag", defines, "in"), lean ? "the lean form" : "the full form");
+		}
+		// (the place, where on the quad, where in the patch, the quad's words and the patch's number: twelve numbers in all)
+		assertEquals(5, declared("far/terrain.vert", Map.of("FAR_LEAN", ""), "out").size(), "the lean form hands over five things");
+	}
+
+	@Test
+	void theLeanFormTakesTheQuadApartWithTheVerySameSums() throws IOException {
+		// every line of the vertex shader's taking apart of the quad and patch is in the fragment shader's takeApart
+		String vertex = Files.readString(ROOT.resolve("far/terrain.vert")), fragment = Files.readString(ROOT.resolve("far/terrain.frag"));
+		String full = vertex.substring(vertex.indexOf("#else", vertex.indexOf("vPatch = uint(gl_BaseInstance);")), vertex.lastIndexOf("#endif"));
+		String takeApart = fragment.substring(fragment.indexOf("void takeApart() {"), fragment.indexOf("#else", fragment.indexOf("void takeApart() {")));
+		int lines = 0;
+		for (String line : full.split("\n")) {
+			String bare = line.strip();
+			if (bare.isEmpty() || bare.startsWith("#"))
+				continue;
+			assertTrue(takeApart.contains(bare), "the fragment shader works out, the same way: " + bare);
+			lines++;
+		}
+		assertTrue(lines >= 10, "the lines were found: " + lines);
+		assertTrue(takeApart.contains("FarPatch drawn = farPatches[vPatch];") && takeApart.contains("uvec4 quad = vQuad;") && takeApart.contains("uint face = quad.x >> 25 & 7u;"));
+	}
+
+	/** The lines of a source the compiler keeps with these names defined (only FAR_WHOLE and FAR_LEAN are looked at). */
+	private static String keptBy(String source, Map<String, String> defines) {
 		StringBuilder kept = new StringBuilder();
 		java.util.ArrayDeque<Boolean> keeping = new java.util.ArrayDeque<>();
 		keeping.push(true);
 		for (String line : source.split("\n")) {
 			String bare = line.strip();
-			if (bare.equals("#ifdef FAR_WHOLE"))
-				keeping.push(keeping.peek() && whole);
-			else if (bare.equals("#ifndef FAR_WHOLE"))
-				keeping.push(keeping.peek() && !whole);
+			if (bare.startsWith("#ifdef FAR_WHOLE") || bare.startsWith("#ifdef FAR_LEAN"))
+				keeping.push(keeping.peek() && defines.containsKey(bare.substring(7)));
+			else if (bare.startsWith("#ifndef FAR_WHOLE") || bare.startsWith("#ifndef FAR_LEAN"))
+				keeping.push(keeping.peek() && !defines.containsKey(bare.substring(8)));
 			else if (bare.startsWith("#if"))
 				keeping.push(keeping.peek());
-			else if (bare.startsWith("#endif"))
+			else if (bare.startsWith("#else")) {
+				boolean was = keeping.pop();
+				keeping.push(keeping.peek() && !was);
+			} else if (bare.startsWith("#endif"))
 				keeping.pop();
 			else if (keeping.peek())
 				kept.append(line).append('\n');
 		}
 		return kept.toString();
+	}
+
+	@Test
+	void theWholeFormLeavesNothingOutAndIsTestedBeforeItRuns() {
+		String whole = source("far/terrain.frag", Map.of("FAR_WHOLE", "")), discarding = source("far/terrain.frag", Map.of());
+		// (the preprocessor leaves the conditionals for the compiler; what the compiler keeps is worked out here as it would)
+		String kept = keptBy(whole, Map.of("FAR_WHOLE", "")), keptOther = keptBy(discarding, Map.of());
+		assertFalse(kept.contains("discard"), "no discard is left in the form that leaves nothing out");
+		assertTrue(kept.contains("layout(early_fragment_tests) in;"), "its depth test is made before it runs");
+		assertFalse(keptOther.contains("early_fragment_tests"), "the other form's is not");
+		assertEquals(6, keptOther.split("\\bdiscard;", -1).length - 1, "the other form keeps every one of its six");
 	}
 
 	@Test
@@ -138,22 +181,19 @@ class FarShadersTest {
 		assertEquals(48, field("CULL_BYTES"));
 		assertEquals(20, field("COMMAND_BYTES"));
 		assertEquals(8, field("CULL_COUNTS"));
-		// the four buffers of quads one call is given, at the places the renderer binds them
+		// one buffer of quads a call, where the renderer binds it
 		String quad = Files.readString(ROOT.resolve("far/quad.glsl"));
-		int[] bindings = (int[]) declared("QUAD_BINDINGS");
-		assertEquals(FarTerrainRenderer.GROUP, bindings.length);
-		for (int binding : bindings)
-			assertTrue(quad.contains("layout(std430, binding = " + binding + ") readonly buffer FarQuads"), "a buffer of quads at " + binding);
-		assertTrue(quad.contains("uint holder = drawn.cells.w;"), "a patch says which holds its quads");
-		// FarPatch: four four-part members, as the renderer writes it
+		assertTrue(quad.contains("layout(std430, binding = 3) readonly buffer FarQuads {"));
+		assertFalse(quad.contains("binding = 6"), "no second buffer of quads");
+		// FarPatch: three four-part members, as the renderer writes it
 		int start = quad.indexOf("struct FarPatch {"), end = quad.indexOf("};", start);
-		assertEquals(4, java.util.regex.Pattern.compile("(?m)^[ \t]*(ivec4|vec4|uvec4) [A-Za-z0-9_]+;").matcher(quad.substring(start, end)).results().count());
-		assertEquals(64, field("PATCH_BYTES"));
+		assertEquals(3, java.util.regex.Pattern.compile("(?m)^[ \t]*(ivec4|vec4|uvec4) [A-Za-z0-9_]+;").matcher(quad.substring(start, end)).results().count());
+		assertEquals(48, field("PATCH_BYTES"));
 		// the switches the shaders read
 		String vertex = Files.readString(ROOT.resolve("far/terrain.vert")), fragment = Files.readString(ROOT.resolve("far/terrain.frag"));
 		assertTrue(vertex.contains("SHADER_VERTICES_ONLY = " + FarTerrainRenderer.SHADER_VERTICES_ONLY + "u, SHADER_NO_WATER = " + FarTerrainRenderer.SHADER_NO_WATER
 			+ "u, SHADER_SHORT_CURTAINS = " + FarTerrainRenderer.SHADER_SHORT_CURTAINS + "u;"));
-		assertTrue(fragment.contains("if ((vSwitches & " + FarTerrainRenderer.SHADER_PLAIN + "u) != 0u) {"));
+		assertTrue(fragment.contains("if ((vKind.w >> 8 & " + FarTerrainRenderer.SHADER_PLAIN + "u) != 0u) {"));
 	}
 
 	private static int field(String name) throws Exception {
