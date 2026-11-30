@@ -559,12 +559,14 @@ public final class AetherisClient {
 				WholeFrame.leave(WholeFrame.VEIL_LIGHTS);
 				// Sable's sub-levels and Create's contraptions as they are this frame, and the frame's matrices for what
 				// Flywheel draws into the G-buffer (docs/phases/13-create-and-sub-levels.md)
+				long preparing = System.nanoTime();
 				WholeFrame.enter(WholeFrame.MOVING_STRUCTURES);
 				MovingStructureFeed.update(mc, renderer, partial, cameraX, cameraY, cameraZ);
 				WholeFrame.leave(WholeFrame.MOVING_STRUCTURES);
 				WholeFrame.enter(WholeFrame.FLYWHEEL);
 				FlywheelFeed.frame(mc, renderer, modelView, projection, partial, controller.engine().frames());
 				WholeFrame.leave(WholeFrame.FLYWHEEL);
+				MovingStructureFeed.prepared(System.nanoTime() - preparing);
 			}
 		} catch (RuntimeException | Error e) {
 			controller.fail("preparing the terrain pass", e);

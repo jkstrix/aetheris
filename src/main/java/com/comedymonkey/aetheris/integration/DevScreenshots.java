@@ -472,6 +472,9 @@ final class DevScreenshots {
 				String.format(java.util.Locale.ROOT, "%.3f", engine.frameTimes().percentileMillis(0.5)),
 				String.format(java.util.Locale.ROOT, "%.3f", engine.levelCpuMillis()), String.format(java.util.Locale.ROOT, "%.3f", engine.levelGpuMillis()));
 			engine.terrainRenderer().timings().lines().forEach(line -> LOGGER.info("  {}", line));
+			// Sable's sub-levels, Create's contraptions and Flywheel's drawing through the engine: what there is of each, and
+			// what telling the renderer of them costs (docs/phases/15-idle-cost-of-moving-structures.md)
+			LOGGER.info("  {}", MovingStructureFeed.describe(engine.terrainRenderer()));
 			LOGGER.info("  far terrain: {}", engine.terrainRenderer().describeFarTerrain());
 			LOGGER.info("  upscaling: {}", AetherisClient.upscalingState());
 			if (AetherisConfig.AUTO_EXPOSURE.get())

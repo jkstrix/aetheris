@@ -63,6 +63,11 @@ public final class FlywheelGuest implements GbufferGuest {
 		engine.drawGbuffer(context, frame, parts ? capture : null);
 	}
 
+	/** What the tracer is given of Flywheel's drawing, in words, for the report. */
+	String describeParts() {
+		return capture == null ? "no parts written down for the tracer (Flywheel Shadows off, or no tracer)" : "parts for the tracer: " + capture.describe();
+	}
+
 	private void closeCapture() {
 		if (capture != null)
 			capture.close();
