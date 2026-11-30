@@ -24,6 +24,20 @@ public record SectionMesh(ByteBuffer opaque, ByteBuffer translucent, long nanos,
 		return opaque == null ? 0 : opaque.capacity() / TerrainVertex.BYTES;
 	}
 
+	/**
+	 * How many of the opaque mesh's vertices, from its start, belong to quads with no holes in them, before the first
+	 * quad that has holes ({@link TerrainVertex#FLAG_CUTOUT}). The mesher puts all such quads first
+	 * ({@link QuadWriter#takeCutoutLast}); a mesh made otherwise is still told truly, everything from its first quad with
+	 * holes on counting as having them.
+	 */
+	public int opaqueSolidVertices() {
+		int count = opaqueVertices() & ~3;
+		for (int vertex = 0; vertex < count; vertex += 4)
+			if ((opaque.get(vertex * TerrainVertex.BYTES + 19) & TerrainVertex.FLAG_CUTOUT) != 0)
+				return vertex;
+		return count;
+	}
+
 	public int translucentVertices() {
 		return translucent == null ? 0 : translucent.capacity() / TerrainVertex.BYTES;
 	}

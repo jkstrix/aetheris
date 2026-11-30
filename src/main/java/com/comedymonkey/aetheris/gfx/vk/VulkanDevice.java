@@ -33,6 +33,7 @@ import org.lwjgl.system.JNI;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.windows.WinBase;
+import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VK12;
 import org.lwjgl.vulkan.VkAccelerationStructureCreateInfoKHR;
 import org.lwjgl.vulkan.VkAccelerationStructureDeviceAddressInfoKHR;
@@ -61,6 +62,7 @@ import org.lwjgl.vulkan.VkDeviceQueueCreateInfo;
 import org.lwjgl.vulkan.VkExportMemoryAllocateInfo;
 import org.lwjgl.vulkan.VkExportSemaphoreCreateInfo;
 import org.lwjgl.vulkan.VkExtensionProperties;
+import org.lwjgl.vulkan.VkExternalBufferProperties;
 import org.lwjgl.vulkan.VkExternalMemoryBufferCreateInfo;
 import org.lwjgl.vulkan.VkExternalMemoryImageCreateInfo;
 import org.lwjgl.vulkan.VkFenceCreateInfo;
@@ -77,6 +79,7 @@ import org.lwjgl.vulkan.VkMemoryGetWin32HandleInfoKHR;
 import org.lwjgl.vulkan.VkMemoryRequirements;
 import org.lwjgl.vulkan.VkPhysicalDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructureFeaturesKHR;
+import org.lwjgl.vulkan.VkPhysicalDeviceExternalBufferInfo;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
@@ -218,12 +221,16 @@ public final class VulkanDevice implements AutoCloseable {
 		}
 	}
 
-	/** A buffer shared with OpenGL. Closing it waits until the GPU is idle. */
+	/**
+	 * A buffer shared with OpenGL. Closing one made by {@link #createSharedBuffer(BufferDesc)} waits until the GPU is idle;
+	 * one made for uses of its caller's choosing ({@link #createSharedBuffer(BufferDesc, int)}) does not, its user waiting
+	 * as for any other object, and lets go of its Windows handle at once.
+	 */
 	public final class SharedBuffer extends Buffer {
 		private final long memoryHandle, memoryBytes;
 
-		SharedBuffer(VulkanResources.Entry entry, BufferDesc desc, long handle, long memoryHandle, long memoryBytes) {
-			super(entry, desc, handle, 0, 0);
+		SharedBuffer(VulkanResources.Entry entry, BufferDesc desc, long handle, long deviceAddress, long memoryHandle, long memoryBytes) {
+			super(entry, desc, handle, deviceAddress, 0);
 			this.memoryHandle = memoryHandle;
 			this.memoryBytes = memoryBytes;
 		}
@@ -763,7 +770,42 @@ public final class VulkanDevice implements AutoCloseable {
 	 * @param desc of a {@link BufferUsage#GPU_ONLY} buffer: both APIs see it in the card's own memory
 	 */
 	public SharedBuffer createSharedBuffer(BufferDesc desc) {
+		return sharedBuffer(desc, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+	}
+
+	/**
+	 * A buffer whose memory OpenGL can import, made for the uses given: with VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT it
+	 * has a {@link Buffer#deviceAddress} (its memory is allocated so that it can), for building acceleration structures
+	 * from and reading by address, which needs ray tracing to be on. Its user closes it once no work of the GPU's still
+	 * uses it; closing does not wait for the GPU, and lets go of the memory's Windows handle there and then, since a
+	 * handle keeps the memory alive: it is for what is made and let go of while the device runs (the geometry arena's
+	 * buffers, say). Ask {@link #canShareBuffers} first.
+	 *
+	 * @param desc of a {@link BufferUsage#GPU_ONLY} buffer
+	 */
+	public SharedBuffer createSharedBuffer(BufferDesc desc, int usage) {
+		return sharedBuffer(desc, usage, false);
+	}
+
+	/** Whether the card can make buffers for these uses whose memory OpenGL can import ({@link #createSharedBuffer(BufferDesc, int)}). */
+	public boolean canShareBuffers(int usage) {
 		requireOpen();
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			VkExternalBufferProperties properties = VkExternalBufferProperties.calloc(stack).sType$Default();
+			VK11.vkGetPhysicalDeviceExternalBufferProperties(physical, VkPhysicalDeviceExternalBufferInfo.calloc(stack)
+				.sType$Default()
+				.usage(usage)
+				.handleType(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT), properties);
+			return (properties.externalMemoryProperties().externalMemoryFeatures() & VK11.VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) != 0;
+		}
+	}
+
+	/** @param waitOnClose whether closing it waits for the GPU to be idle and keeps its Windows handle until the device closes */
+	private SharedBuffer sharedBuffer(BufferDesc desc, int usage, boolean waitOnClose) {
+		requireOpen();
+		boolean addressed = (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0;
+		if (addressed && !rayTracing)
+			throw new IllegalStateException(desc.label() + ": buffers are addressed by the GPU only on a device with ray tracing");
 		if (desc.usage() != BufferUsage.GPU_ONLY)
 			throw new IllegalArgumentException(desc.label() + ": a shared buffer is in the card's own memory (GPU_ONLY)");
 		try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -774,21 +816,28 @@ public final class VulkanDevice implements AutoCloseable {
 					.sType$Default()
 					.handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT))
 				.size(desc.sizeBytes())
-				.usage(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+				.usage(usage)
 				.sharingMode(VK_SHARING_MODE_EXCLUSIVE), null, handle), "creating a shared buffer, " + desc.label());
 			long buffer = handle.get(0), memory = VK_NULL_HANDLE;
 			try {
 				VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
 				vkGetBufferMemoryRequirements(device, buffer, requirements);
-				memory = allocateExported(requirements, VkMemoryDedicatedAllocateInfo.calloc(stack).sType$Default().buffer(buffer), stack);
+				VkMemoryDedicatedAllocateInfo dedicated = VkMemoryDedicatedAllocateInfo.calloc(stack).sType$Default().buffer(buffer);
+				if (addressed)
+					dedicated.pNext(VkMemoryAllocateFlagsInfo.calloc(stack).sType$Default().flags(VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT).address());
+				memory = allocateExported(requirements, dedicated, stack);
 				check(vkBindBufferMemory(device, buffer, memory, 0), "binding a shared buffer's memory");
 				long exported = exportMemory(memory, stack), own = memory;
+				long address = addressed ? vkGetBufferDeviceAddress(device, VkBufferDeviceAddressInfo.calloc(stack).sType$Default().buffer(buffer)) : 0;
 				VulkanResources.Entry entry = resources.add("shared buffer", desc.label(), desc.sizeBytes(), desc.category(), VulkanResources.Owner.CALLER, () -> {
-					waitIdleUnlessClosing();
+					if (waitOnClose)
+						waitIdleUnlessClosing();
 					vkDestroyBuffer(device, buffer, null);
 					vkFreeMemory(device, own, null);
+					if (!waitOnClose && windowsHandles.remove(Long.valueOf(exported)))
+						closeWindowsHandle(exported);
 				});
-				return new SharedBuffer(entry, desc, buffer, exported, requirements.size());
+				return new SharedBuffer(entry, desc, buffer, address, exported, requirements.size());
 			} catch (RuntimeException | Error e) {
 				vkDestroyBuffer(device, buffer, null);
 				if (memory != VK_NULL_HANDLE)

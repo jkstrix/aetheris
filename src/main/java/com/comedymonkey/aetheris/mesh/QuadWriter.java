@@ -131,4 +131,30 @@ public final class QuadWriter {
 		mesh.put(0, buffer, 0, whole * TerrainVertex.BYTES);
 		return mesh;
 	}
+
+	/**
+	 * As {@link #take}, with the quads that have no holes ({@link TerrainVertex#FLAG_CUTOUT} not set) first and those
+	 * with holes after them, each in the order they were written. The ray tracer builds its structures from the mesh
+	 * where it lies on the GPU, and needs the two kinds in two runs: a ray passes the first kind without asking, and must
+	 * read the texture of the second (gfx.vk.TracedSun). Drawing does not depend on the order, the depth test deciding
+	 * what is seen; only two quads in exactly the same plane, one with holes and one without, could show the other one
+	 * where they meet.
+	 */
+	public ByteBuffer takeCutoutLast() {
+		int whole = vertices & ~3;
+		vertices = 0;
+		if (whole == 0)
+			return null;
+		ByteBuffer mesh = ByteBuffer.allocateDirect(whole * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
+		int quadBytes = 4 * TerrainVertex.BYTES, quads = whole / 4, at = 0;
+		for (int pass = 0; pass < 2; pass++)
+			for (int quad = 0; quad < quads; quad++) {
+				boolean holes = (buffer.get(quad * quadBytes + 19) & TerrainVertex.FLAG_CUTOUT) != 0;
+				if (holes == (pass == 1)) {
+					mesh.put(at, buffer, quad * quadBytes, quadBytes);
+					at += quadBytes;
+				}
+			}
+		return mesh;
+	}
 }

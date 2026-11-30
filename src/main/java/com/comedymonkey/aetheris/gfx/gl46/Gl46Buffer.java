@@ -15,12 +15,19 @@ final class Gl46Buffer implements GpuBuffer {
 	private final BufferDesc desc;
 	private final ByteBuffer mapped;
 	private final MemoryBudget budget;
+	/** Run once the buffer is deleted, for a buffer on memory that belongs to someone else (Gl46Sharing); or null. */
+	private final Runnable afterClose;
 
 	Gl46Buffer(int id, BufferDesc desc, ByteBuffer mapped, MemoryBudget budget) {
+		this(id, desc, mapped, budget, null);
+	}
+
+	Gl46Buffer(int id, BufferDesc desc, ByteBuffer mapped, MemoryBudget budget, Runnable afterClose) {
 		this.id = id;
 		this.desc = desc;
 		this.mapped = mapped;
 		this.budget = budget;
+		this.afterClose = afterClose;
 	}
 
 	int id() {
@@ -61,5 +68,7 @@ final class Gl46Buffer implements GpuBuffer {
 		GL15.glDeleteBuffers(id);
 		id = 0;
 		budget.onFree(desc.category(), desc.sizeBytes());
+		if (afterClose != null)
+			afterClose.run();
 	}
 }

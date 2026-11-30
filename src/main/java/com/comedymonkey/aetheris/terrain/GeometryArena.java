@@ -21,8 +21,18 @@ public final class GeometryArena implements AutoCloseable {
 	/** Where one mesh is: which buffer, and the range in it. */
 	public record Range(int block, long offset, long bytes) {}
 
+	/**
+	 * Where the arena's buffers come from, when not from the device in the ordinary way: memory another graphics API can
+	 * read as well (a ray tracer's, which builds its structures from the meshes where they lie: SunTracer.meshBuffers).
+	 * What it gives must be usable as any buffer of the device's own: drawn from, and copied into and out of.
+	 */
+	@FunctionalInterface
+	public interface BufferSource {
+		GpuBuffer create(String label, long bytes);
+	}
+
 	private static final class Block {
-		final GpuBuffer buffer;
+		GpuBuffer buffer;
 		final FreeListAllocator space;
 
 		Block(GpuBuffer buffer) {
@@ -37,6 +47,8 @@ public final class GeometryArena implements AutoCloseable {
 	/** Indexed by {@link Range#block}; an entry is null once its buffer has been released. */
 	private final List<Block> blocks = new ArrayList<>();
 	private long usedBytes;
+	/** Null for the device's own buffers. */
+	private BufferSource source;
 
 	/**
 	 * @param blockBytes the size of each buffer; a mesh larger than this gets a buffer of its own
@@ -59,8 +71,7 @@ public final class GeometryArena implements AutoCloseable {
 				return new Range(i, offset, bytes);
 			}
 		}
-		Block block = new Block(device.createBuffer(new BufferDesc("terrain/arena " + blocks.size(), Math.max(blockBytes, bytes),
-			BufferUsage.GPU_ONLY, MemoryCategory.MESH)));
+		Block block = new Block(make("terrain/arena " + blocks.size(), Math.max(blockBytes, bytes)));
 		int index = blocks.indexOf(null);
 		if (index < 0) {
 			index = blocks.size();
@@ -70,6 +81,31 @@ public final class GeometryArena implements AutoCloseable {
 		}
 		usedBytes += bytes;
 		return new Range(index, block.space.allocate(bytes, alignment), bytes);
+	}
+
+	private GpuBuffer make(String label, long bytes) {
+		return source != null ? source.create(label, bytes) : device.createBuffer(new BufferDesc(label, bytes, BufferUsage.GPU_ONLY, MemoryCategory.MESH));
+	}
+
+	/**
+	 * Sets where buffers come from from now on, null for the device's own, and moves every buffer held to one from there:
+	 * each is copied on the GPU into a new one of the same size, which takes its place, and is then closed. Every range
+	 * stays where it was, in the buffer of the same number. Whoever made the old buffers must keep their memory until
+	 * the GPU has done the copies.
+	 */
+	public void setSource(BufferSource source) {
+		if (source == this.source)
+			return;
+		this.source = source;
+		for (int i = 0; i < blocks.size(); i++) {
+			Block block = blocks.get(i);
+			if (block == null)
+				continue;
+			GpuBuffer moved = make("terrain/arena " + i, block.buffer.sizeBytes());
+			device.copyBuffer(block.buffer, 0, moved, 0, block.buffer.sizeBytes());
+			block.buffer.close();
+			block.buffer = moved;
+		}
 	}
 
 	public void free(Range range) {
