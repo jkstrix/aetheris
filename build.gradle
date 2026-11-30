@@ -212,6 +212,12 @@ tasks.named('test', Test) {
     // ServerJarTest reads the list of what goes into the server's jar
     systemProperty 'aetheris.serverJarList', file('gradle/server-jar.txt').absolutePath
     inputs.file('gradle/server-jar.txt')
+    // FlywheelShaderTest reads Flywheel's and Create's GLSL out of their jars (as files: none of their classes is loaded)
+    dependsOn extractCompat
+    doFirst {
+        systemProperty 'aetheris.compatJars', layout.buildDirectory.dir('compat-jars').get().asFile.absolutePath
+        systemProperty 'aetheris.createJar', configurations.createJar.singleFile.absolutePath
+    }
     testLogging { events 'failed'; exceptionFormat 'full' }
 }
 

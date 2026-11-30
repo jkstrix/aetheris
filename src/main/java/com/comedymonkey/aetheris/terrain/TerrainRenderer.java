@@ -515,6 +515,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final MovingStructures structures;
 	/** What another renderer draws into the G-buffer before it is lit (Flywheel, through the engine's backend); null for nothing. */
 	private GbufferGuest gbufferGuest;
+	/**
+	 * Which of the guest's instanced parts are drawn: their entries sent, and those in view tested against this frame's
+	 * depth pyramid (docs/phases/15-flywheel-parts-out-of-sight.md). Holds nothing on the GPU until the guest gives it some.
+	 */
+	private final PartOcclusion partOcclusion;
 
 	private DebugLayer debugLayer = DebugLayer.NONE;
 	/** Whether solid terrain is lit by the engine (sun, materials, parallax) or shaded exactly as the game shades it. */
@@ -698,6 +703,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			new Attribute(8, 1, ComponentType.U8, Conversion.NORMALIZED, 22),
 			new Attribute(9, 2, ComponentType.U16, Conversion.NORMALIZED, 24))));
 		this.structures = new MovingStructures(device, layout, shaders);
+		this.partOcclusion = new PartOcclusion(device, shaders);
 		this.atlasSampler = device.createSampler(new SamplerDesc("terrain atlas", false, SamplerDesc.Mips.NEAREST_BLENDED));
 		this.lightmapSampler = device.createSampler(new SamplerDesc("lightmap", true, SamplerDesc.Mips.NONE));
 		this.layerSampler = device.createSampler(new SamplerDesc("g-buffer layer", false, SamplerDesc.Mips.NONE));
@@ -1718,7 +1724,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		// (each timed as a part of the whole frame while it is being told: diag.WholeFrame)
 		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.STRUCTURES_AND_GUEST);
-		drawStructuresAndGuest(view);
+		drawStructuresAndGuest(view, sections);
 		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.STRUCTURES_AND_GUEST);
 		findBending(view);
 		// (the frame's numbers are written first: the tracer takes the view's matrix and the camera's place from them, and
@@ -1780,8 +1786,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * draws there itself (Flywheel's geometry, through the engine's backend: GbufferGuest), after the terrain and before
 	 * the frame is lit, so that the sun's rays are sent from them and the lighting pass lights them as it lights the
 	 * terrain. The frame's numbers are sent whole first: the shadow pictures drawn since the terrain was have left their own.
+	 *
+	 * @param pyramidBuilt whether the depth pyramid was built this frame (from what the terrain's first pass drew), which the
+	 *                     guest's parts in view are then tested against
 	 */
-	private void drawStructuresAndGuest(View view) {
+	private void drawStructuresAndGuest(View view, boolean pyramidBuilt) {
 		if (structures.structureCount() == 0 && gbufferGuest == null)
 			return;
 		timings.begin(STRUCTURES);
@@ -1800,7 +1809,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		if (gbufferGuest != null) {
 			device.pushDebugGroup("foreign geometry into the g-buffer");
-			gbufferGuest.drawIntoGbuffer(new GbufferGuest.Frame(device, gbuffer, normalAtlas, specularAtlas, atlasSampler, view, engineLighting, sunTracer));
+			partOcclusion.frame(pyramidBuilt ? pyramid : null, layerSampler);
+			gbufferGuest.drawIntoGbuffer(new GbufferGuest.Frame(device, gbuffer, normalAtlas, specularAtlas, atlasSampler, view, engineLighting, sunTracer, partOcclusion));
 			device.popDebugGroup();
 		}
 		timings.end(STRUCTURES);
@@ -3308,6 +3318,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		gbufferProgram.close();
 		resolveProgram.close();
 		structures.close();
+		partOcclusion.close();
 		layout.close();
 		atlasSampler.close();
 		lightmapSampler.close();
