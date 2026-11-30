@@ -644,6 +644,58 @@ class TraceShaderTest {
 		assertEquals(2, starts.split("startStored\\(whole\\);", -1).length - 1, "both kinds of start, the see-through and what others drew");
 	}
 
+	// ---- far terrain in the rays' world (docs/phases/14-far-terrain-in-the-ray-scene.md)
+
+	@Test
+	void farTerrainsRaysReadWhatTracedSunWritesAndMeetFarTerrainAlone() throws ReflectiveOperationException {
+		Spirv spirv = tracer(false);
+		// what writeFarFrame writes, where it writes it, a region a frame
+		assertEquals(Map.of("camera", 0, "within", 16, "reach", 32, "cover", 48), spirv.memberOffsets(spirv.struct("FarFrame")));
+		assertEquals(constant("FAR_FRAME_BYTES"), spirv.arrayStride(spirv.struct("FarFrames"), 0));
+		// (the frame's region found from where its structures begin in the table)
+		assertEquals(constant("MOST_INSTANCES"), Integer.parseInt(find(shader, "const int MOST_INSTANCES = (\\d+);", "the shader's instances a frame")));
+		assertTrue(shader.contains("return frame.bases.x / MOST_INSTANCES;"));
+		// far terrain's bit: its own, and in none of the masks the other rays ask with, so that none of them meets it
+		int far = constant("MASK_FAR");
+		assertEquals(far, Integer.decode(find(shader, "MASK_FAR = (0x[0-9a-fA-F]+)u", "MASK_FAR")));
+		assertEquals(1, Integer.bitCount(far));
+		assertTrue(far < 0x100, "within an instance's mask");
+		for (String mask : new String[] {"MASK_ALL", "MASK_NOT_ENTITIES", "MASK_DRAWN_OVER", "MASK_TERRAIN"})
+			assertEquals(0, Integer.decode(find(shader, mask + " = (0x[0-9a-fA-F]+)u", mask)) & far, mask + " leaves far terrain out");
+		assertEquals(0, (constant("MASK_TERRAIN") | constant("MASK_ENTITIES") | constant("MASK_BLOCK_ENTITIES") | constant("MASK_PARTS")) & far);
+		// its kind of geometry, and its vertices' words: far.render.FarRayMesh's eight bytes
+		assertEquals(constant("KIND_FAR"), Integer.parseInt(find(shader, "KIND_FAR = (\\d+)u", "KIND_FAR")));
+		assertEquals(com.comedymonkey.aetheris.far.render.FarRayMesh.VERTEX_BYTES, 4 * Integer.parseInt(find(shader, "const uint FAR_WORDS = (\\d+)u;", "FAR_WORDS")));
+		// what a quad says of itself is the high half of its corners' second words (FarRayMesh: the fourth number of each);
+		// the face is in corner 2's, from its twelfth bit: the word's twenty-eighth
+		assertTrue(shader.contains("vertices.word[(first + 2u) * FAR_WORDS + 1u] >> 28 & 7u"), "farPassedBy's face");
+		assertTrue(shader.contains("said = vertices.word[(first + 2u) * FAR_WORDS + 1u] >> 16") && shader.contains("said >> 12 & 7u"), "farMeet's face");
+		// the faces' outward directions, in FarMesher.FACE_*'s order
+		Matcher normals = Pattern.compile("vec3\\((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\\)").matcher(find(shader, "(?s)FAR_NORMALS\\[6\\] = vec3\\[6\\]\\((.*?)\\);", "FAR_NORMALS"));
+		int[][] outward = new int[6][];
+		outward[com.comedymonkey.aetheris.far.render.FarMesher.FACE_UP] = new int[] {0, 1, 0};
+		outward[com.comedymonkey.aetheris.far.render.FarMesher.FACE_DOWN] = new int[] {0, -1, 0};
+		outward[com.comedymonkey.aetheris.far.render.FarMesher.FACE_EAST] = new int[] {1, 0, 0};
+		outward[com.comedymonkey.aetheris.far.render.FarMesher.FACE_WEST] = new int[] {-1, 0, 0};
+		outward[com.comedymonkey.aetheris.far.render.FarMesher.FACE_SOUTH] = new int[] {0, 0, 1};
+		outward[com.comedymonkey.aetheris.far.render.FarMesher.FACE_NORTH] = new int[] {0, 0, -1};
+		for (int face = 0; face < 6; face++) {
+			assertTrue(normals.find(), "six faces");
+			for (int axis = 0; axis < 3; axis++)
+				assertEquals(outward[face][axis], (int) Float.parseFloat(normals.group(axis + 1)), "face " + face + ", axis " + axis);
+		}
+		// which faces each of its rays counts: towards the sun and mirrored, only those met from the front (a ray from inside
+		// a coarser level's box leaves it); a sun's map's ray, going away from the sun, only those it leaves by
+		assertTrue(shader.contains("gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullBackFacingTrianglesEXT, MASK_FAR, from, 0.0, towards, reach"), "farBlocked");
+		assertTrue(shader.contains("gl_RayFlagsCullBackFacingTrianglesEXT, MASK_FAR, from, 0.0, way, reach"), "farMeet");
+		assertTrue(shader.contains("gl_RayFlagsCullFrontFacingTrianglesEXT, MASK_FAR, from, 0.0, way, reach"), "farExit");
+		// and the rays that ask it: every sun's ray, the sun on what a mirrored ray met, the mirrored ray, the sun's maps
+		assertTrue(shader.contains("return arrives > 0.0 && farBlocked(place, towards) ? 0.0 : arrives;"), "sunRay");
+		assertTrue(shader.contains("|| farBlocked(there, sun))"), "sunOn");
+		assertTrue(shader.contains("farMeet(start.xyz, way, found ? far : farFrames[farSlot()].reach.z"), "mirrored");
+		assertTrue(shader.contains("farExit(start, -frame.towardsSun.xyz, found * depth)"), "sunMaps");
+	}
+
 	private static List<DescriptorBinding> sorted(List<DescriptorBinding> bindings) {
 		List<DescriptorBinding> sorted = new ArrayList<>(bindings);
 		sorted.sort(Comparator.comparingInt(DescriptorBinding::binding));

@@ -428,4 +428,45 @@ class TracedSunTest {
 		long dx = SectionKey.x(key) - x, dy = SectionKey.y(key) - y, dz = SectionKey.z(key) - z;
 		return dx * dx + dy * dy + dz * dz;
 	}
+
+	// ---- far terrain (docs/phases/14-far-terrain-in-the-ray-scene.md)
+
+	@Test
+	void aPatchOfFarTerrainsVertexLandsWhereItIsInTheWorldRelativeToTheCamera() {
+		long matrix = allocate(48);
+		double cameraX = -12_345.25, cameraY = 71.5, cameraZ = 30_002.75;
+		for (int level = 0; level <= 3; level++) {
+			int blocks = com.comedymonkey.aetheris.far.render.FarMesher.COLUMNS << level;
+			long originX = Math.floorDiv((long) cameraX, blocks) * blocks + 3L * blocks, originZ = Math.floorDiv((long) cameraZ, blocks) * blocks - 2L * blocks;
+			TracedSun.placeScaled(matrix, TracedSun.farPlacement(level, originX, originZ), cameraX, cameraY, cameraZ);
+			for (int column : new int[] {0, 13, 64})
+				for (int y : new int[] {-64, 70, 319, 4095, -4096}) {
+					// packed as far.render.FarRayMesh packs them
+					short x = (short) (column * com.comedymonkey.aetheris.far.render.FarRayMesh.COLUMN_STEP),
+						up = (short) ((y + com.comedymonkey.aetheris.far.FarTile.Y_BIAS) * com.comedymonkey.aetheris.far.render.FarRayMesh.Y_STEP),
+						z = (short) ((64 - column) * com.comedymonkey.aetheris.far.render.FarRayMesh.COLUMN_STEP);
+					double[] at = placed(matrix, x, up, z);
+					String which = "level " + level + ", column " + column + ", height " + y;
+					assertEquals(originX + ((long) column << level) - cameraX, at[0], 5e-3, which + ": east");
+					assertEquals(y - cameraY, at[1], 5e-3, which + ": up");
+					assertEquals(originZ + ((long) (64 - column) << level) - cameraZ, at[2], 5e-3, which + ": south");
+				}
+		}
+	}
+
+	@Test
+	void theShaderFindsAFarPatchsQuadsAsOneGeometryOfItsOwnKind() throws ReflectiveOperationException {
+		long entry = allocate(constant("TABLE_ENTRY_BYTES"));
+		long mesh = 0x0000_7F55_0000_1200L;
+		TracedSun.tableEntry(entry, mesh, 0, constant("KIND_FAR"), 0);
+		for (int quad = 0; quad < 5; quad++)
+			for (int triangle = 0; triangle < 2; triangle++) {
+				long[] found = quadAt(entry, 0, quad * 2 + triangle);
+				assertEquals(constant("KIND_FAR"), found[2], "far terrain's kind");
+				assertEquals(mesh, found[0], "its quads where the copy is");
+				assertEquals(quad * 4L, found[1], "quad " + quad + "'s first vertex");
+			}
+		assertTrue(constant("KIND_FAR") != constant("KIND_HOLED") && constant("KIND_FAR") != constant("KIND_TINTS") && constant("KIND_FAR") < 4,
+			"a kind of its own, in the two bits a geometry has");
+	}
 }

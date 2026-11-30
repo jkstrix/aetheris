@@ -130,6 +130,8 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 				new OptionInstance.IntRange(0, 300), AetherisConfig.TRACED_BOUNCE.get(), AetherisConfig.TRACED_BOUNCE::set));
 		// light bent by glass (docs/phases/14-light-through-glass.md)
 		list.addSmall(toggle("tracedRefraction", AetherisConfig.TRACED_REFRACTION.get(), AetherisConfig.TRACED_REFRACTION::set));
+		// far terrain in the rays' world (docs/phases/14-far-terrain-in-the-ray-scene.md)
+		list.addSmall(toggle("tracedFarTerrain", AetherisConfig.TRACED_FAR_TERRAIN.get(), AetherisConfig.TRACED_FAR_TERRAIN::set));
 		// the engine's own upscaling (docs/architecture/13-upscaling-and-frame-generation.md, stages U1 to U4)
 		list.addSmall(renderScale(), toggle("temporalUpscaler", AetherisConfig.TEMPORAL_UPSCALER.get(), AetherisConfig.TEMPORAL_UPSCALER::set));
 		// NVIDIA's DLSS (stage N2) and frame generation (stage F1, docs/phases/12-frame-generation.md)

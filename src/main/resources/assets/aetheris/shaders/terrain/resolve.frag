@@ -242,9 +242,10 @@ void main() {
 		fragColor = vec4(shown, 1.0);
 	} else if (uDebug.y > 0.5) {
 		// The sun's shadow as rays found it, where there is such an answer: for the game's own terrain, which is what the
-		// rays were sent through, and not for far terrain, which keeps its own shadow map. One ray a pixel gives an edge
-		// one pixel hard, so the pixel's answer is taken with its four neighbours'.
-		if (uEntityShadow.y > 0.5 && (uFar.y <= 0.0 || length(position.xz) < uFar.x)) {
+		// rays were sent through, and for far terrain when it was in the rays' world this frame too (uEntityShadow.x);
+		// otherwise far terrain keeps its own shadow map. One ray a pixel gives an edge one pixel hard, so the pixel's answer
+		// is taken with its four neighbours'.
+		if (uEntityShadow.y > 0.5 && (uEntityShadow.x > 0.5 || uFar.y <= 0.0 || length(position.xz) < uFar.x)) {
 			ivec2 last = textureSize(uDepth, 0) - 1;
 			vec4 here = texelFetch(uTracedSun, pixel, 0);
 			tracedSun = texelFetch(uTracedSunSteady, pixel, 0).r;

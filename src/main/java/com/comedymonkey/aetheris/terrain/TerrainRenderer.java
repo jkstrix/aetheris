@@ -355,6 +355,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private float tracedBounce = 1;
 	private boolean bounceTraced;
 	private boolean tracedReflections = true, tracedRefraction = true;
+	/** Whether far terrain is given to the tracer (setTracedFarTerrain). */
+	private boolean tracedFarTerrain = true;
 	private final float[] mirrorLight = new float[11];
 	private int tracerAtlasWidth, tracerAtlasHeight;
 	private boolean tracerFailed;
@@ -382,8 +384,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final float[] skyTerms = new float[20];
 	private float skyTermsSunX = Float.NaN, skyTermsSunY, skyTermsSunZ, skyTermsCover;
 	private final FarTerrainRenderer far;
-	/** Whether the far shadow map may be read this frame. */
-	private boolean farShadowActive;
+	/** Whether the far shadow map may be read this frame; and whether far terrain was answered by rays last frame (farTraced). */
+	private boolean farShadowActive, farTracedLast;
 	private final Matrix4f farShadowBuilding = new Matrix4f();
 	/** Given to far terrain to call before it draws into the far shadow map: puts that picture's matrix in the frame's numbers. */
 	private final java.util.function.Consumer<Matrix4fc> farShadowStep = building -> {
@@ -1453,12 +1455,35 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * reads the drawn maps, as it always did. With one, the light in the air, the hand, entities and the water and glass
 	 * read the sun's maps traced by rays (sunMap), and the game's terrain reads its rays; what still reads the drawn maps is
 	 * the lighting pass at a pixel beyond where far terrain begins (terrain/resolve.frag takes the traced answer only
-	 * nearer than uFar.x while far terrain is drawn), and only where such a pixel can be inside the map's box.
+	 * nearer than uFar.x while far terrain is drawn), and only where such a pixel can be inside the map's box. With far
+	 * terrain in the rays' world (farTraced) the lighting pass takes the traced answer everywhere, and nothing reads them.
 	 */
 	private boolean drawnMapRead(int i) {
-		if (tracedLight == null || !tracedMapsMade)
+		return drawnMapRead(tracedLight != null && tracedMapsMade, far.drawing(), farTraced(),
+			() -> reachesBeyond(shadowMaps[i].matrix, far.coverBlocks() - DRAWN_MAP_MARGIN));
+	}
+
+	/**
+	 * drawnMapRead's rule, apart from the renderer, to be tested.
+	 *
+	 * @param answered  whether this frame has traced answers (and the sun's maps traced by rays)
+	 * @param farDrawn  whether far terrain is drawn
+	 * @param farTraced whether far terrain was in this frame's rays
+	 * @param reaches   whether the map holds a point beyond where far terrain begins
+	 */
+	static boolean drawnMapRead(boolean answered, boolean farDrawn, boolean farTraced, java.util.function.BooleanSupplier reaches) {
+		if (!answered)
 			return true;
-		return far.drawing() && reachesBeyond(shadowMaps[i].matrix, far.coverBlocks() - DRAWN_MAP_MARGIN);
+		return farDrawn && !farTraced && reaches.getAsBoolean();
+	}
+
+	/**
+	 * Whether far terrain was in this frame's rays (docs/phases/14-far-terrain-in-the-ray-scene.md): there are traced
+	 * answers, far terrain is given to the tracer and is drawn. terrain/resolve.frag then takes the traced answer for far
+	 * terrain's pixels too (uEntityShadow.x), and reads neither the drawn sun's maps nor far terrain's own.
+	 */
+	private boolean farTraced() {
+		return tracedLight != null && far.inRays() && far.drawing();
 	}
 
 	/**
@@ -1643,6 +1668,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (sunTracer != null)
 			writeUniforms(view, 0);
 		traceSun(view);
+		farTracedLast = farTraced();
 		if (sections && shadowActive && mapsAfterRays)
 			drawShadowMaps(view, cullBuffers, pyramidList, atlasList, (table.slotCount() + 63) / 64, true);
 		writeUniforms(view, 0);
@@ -1665,8 +1691,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		layers.add(bound(FOR_RESOLVE, 9, history, layerSampler));
 		if (lightCells != null)
 			layers.add(bound(FOR_RESOLVE, 11, lightCells, layerSampler));
-		// (solid terrain reads the drawn maps where it has no traced answer, as before: far terrain, which is not in the rays'
-		// world, among it)
+		// (solid terrain reads the drawn maps where it has no traced answer, as before: far terrain among it, when far terrain
+		// is not in the rays' world; when it is, nothing reads the far map in a frame with traced answers)
 		if (farShadowActive)
 			layers.add(bound(FOR_RESOLVE, 13, far.shadowTexture(), shadowSampler));
 		if (tracedLight != null) {
@@ -1785,9 +1811,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		timings.end(FAR);
 		timings.begin(FAR_SHADOW);
 		device.pushDebugGroup("far shadow map");
-		far.updateShadow(shadowActive, view.lightX(), view.lightY(), view.lightZ(), indices, uniforms, farShadowStep);
+		// (not while far terrain is answered by rays, as it was last frame: nothing reads the far map then (farTraced). It is
+		// begun again the first frame without, and the wide map and the sky light stand in for it while it is drawn.)
+		far.updateShadow(shadowActive && !farTracedLast, view.lightX(), view.lightY(), view.lightZ(), indices, uniforms, farShadowStep);
 		device.popDebugGroup();
-		farShadowActive = shadowActive && far.shadowReady();
+		farShadowActive = shadowActive && !farTracedLast && far.shadowReady();
 		timings.end(FAR_SHADOW);
 	}
 
@@ -1908,11 +1936,15 @@ public final class TerrainRenderer implements AutoCloseable {
 		// The solid meshes move into memory the new tracer can read where they lie, or back into the device's own, before
 		// the old tracer is closed: the meshes may be in its memory.
 		terrain.setMeshBufferSource(tracer == null ? null : tracer.meshBuffers());
+		// (far terrain lets go of what it gave the old tracer while that is still open)
+		far.setTracer(null);
 		if (sunTracer != null)
 			sunTracer.close();
 		sunTracer = tracer;
 		// (moving structures are given to a new tracer whole; a closed one has let go of them itself)
 		structures.setTracer(tracer);
+		// (far terrain is given to it patch by patch, from far terrain's workers)
+		far.setTracer(tracedFarTerrain ? tracer : null);
 		tracedLight = null;
 		tracerAtlas = null;
 		tracerFailed = false;
@@ -1943,6 +1975,23 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** Whether light through glass is bent, while there is a tracer (SunTracer.setBentLight). */
 	public void setTracedRefraction(boolean on) {
 		tracedRefraction = on;
+	}
+
+	/**
+	 * Whether far terrain is in the rays' world while there is a tracer (docs/phases/14-far-terrain-in-the-ray-scene.md): it
+	 * then casts the sun's and moon's traced shadows on everything, its own pixels take the traced answer, and traced
+	 * reflections mirror it. Off, far terrain keeps its own shadow map exactly as without it.
+	 */
+	/** Whether far terrain is given to a tracer now (setTracedFarTerrain, with a tracer set). */
+	public boolean farTerrainInRays() {
+		return far.inRays();
+	}
+
+	public void setTracedFarTerrain(boolean on) {
+		if (on == tracedFarTerrain)
+			return;
+		tracedFarTerrain = on;
+		far.setTracer(on ? sunTracer : null);
 	}
 
 	/** How strong light that has bounced once is, while there is a tracer: 1 for as the rays find it, 0 for none. */
@@ -2674,6 +2723,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		uniformBytes.putFloat(2848, (float) (gridX - view.cameraX())).putFloat(2852, (float) (gridY - view.cameraY())).putFloat(2856, (float) (gridZ - view.cameraZ()))
 			.putFloat(2860, lightCells != null && lightCount > 0 ? 1 : 0);
 		uniformBytes.putFloat(2832, view.depthScale()).putFloat(2836, view.depthOffset()).putFloat(2840, volumetric).putFloat(2844, lateRays != null ? 1 : 0);
+		// (uEntityShadow.x: far terrain was in this frame's rays, so its pixels too read the traced answer)
+		uniformBytes.putFloat(2816, farTraced() ? 1 : 0);
 		uniformBytes.putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, tracedMirror != null ? 1 : 0).putFloat(2828, bounceTraced ? tracedBounce : 0);
 		previousViewProjection.get(2672, uniformBytes);
 		for (int i = 0; i < 4; i++)

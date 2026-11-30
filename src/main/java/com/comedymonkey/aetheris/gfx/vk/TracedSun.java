@@ -88,7 +88,12 @@ import com.comedymonkey.aetheris.terrain.SunTracer;
  * A section's bottom-level structure is compacted three frames after it is built, without anything waiting for it
  * (compact); blocks of the structures' memory that empty out go back to the card.
  * <p>
- * Missing still: far terrain keeps its own shadow map. Windows only.
+ * Far terrain's patches, when given (farStored; docs/phases/14-far-terrain-in-the-ray-scene.md), are structures of their own,
+ * built from a copy of their undersides and sides (far.render.FarRayMesh) and compacted as sections' are, placed by a
+ * transform that scales the packed places back into blocks, last in the top-level structure (at the limit they go before
+ * any section), in a bit of the mask of their own. Only the sun's and moon's rays and the mirrored rays meet them, with
+ * back faces passed by, and where the game's own terrain is drawn they are passed by, as far terrain is not drawn there.
+ * Windows only.
  */
 public final class TracedSun implements SunTracer {
 	/** A vertex, here as in the arena: mesh.TerrainVertex's 28 bytes. */
@@ -98,8 +103,26 @@ public final class TracedSun implements SunTracer {
 	 * material) is not used, 28 bytes apart. The card must say it can build from this; see the constructor.
 	 */
 	private static final int VERTEX_FORMAT = VK_FORMAT_R16G16B16A16_UNORM;
-	/** What a structure's geometry is, in two bits for each geometry in a table entry (the shader has the same numbers). */
-	private static final int KIND_SOLID = 0, KIND_HOLED = 1, KIND_TINTS = 2;
+	/**
+	 * What a structure's geometry is, in two bits for each geometry in a table entry (the shader has the same numbers): a
+	 * patch of far terrain is one geometry of its own kind, its vertices far.render.FarRayMesh's.
+	 */
+	private static final int KIND_SOLID = 0, KIND_HOLED = 1, KIND_TINTS = 2, KIND_FAR = 3;
+	/**
+	 * The most triangles of far terrain built in one frame (after the first patch, which is always built): about a tenth of
+	 * a millisecond on the card. A patch is a few thousand quads; at the start some 500 come in a few dozen frames.
+	 */
+	private static final int FAR_TRIANGLES_A_FRAME = 131_072;
+	/**
+	 * What far terrain's rays are told each frame, in a region of their own for each frame in flight (the shader's FarFrame):
+	 * three vec4s, the camera and the far numbers, then the cover's 512 words.
+	 */
+	static final int FAR_FRAME_BYTES = 48 + 2048;
+	/**
+	 * How far a ray into far terrain goes, in blocks: past the end of the farthest far terrain there is (128 chunks). A ray
+	 * that meets nothing costs little the farther it goes, there being nothing out there to look at.
+	 */
+	private static final float FAR_REACH = 4096;
 	private static final long SLAB_BYTES = 128L << 20, STAGING_BYTES = 96L << 20, SCRATCH_BYTES = 48L << 20;
 	/**
 	 * The blocks of the slabs that hold sections' structures (see builtStructures): small, so that what compaction saves is
@@ -145,10 +168,13 @@ public final class TracedSun implements SunTracer {
 	 * block entities, and what other renderers move on the GPU (setParts: Flywheel's parts as they turn).
 	 */
 	private static final int MASK_TERRAIN = 0x01, MASK_ENTITIES = 0x02, MASK_BLOCK_ENTITIES = 0x04, MASK_PARTS = 0x08;
+	/** Far terrain's bit, in none of the masks above's rays: only the rays that ask for it by itself meet it. */
+	private static final int MASK_FAR = 0x10;
 	/**
 	 * What the ray shader binds, and what the descriptor set is written with: the top-level structure, the rays' image,
 	 * the block atlas, the table of structures, the lights, the mirrored rays' image, the late rays' image, the buffer
-	 * the sun's maps are traced into, their views, and the lamps' colours' image.
+	 * the sun's maps are traced into, their views, the lamps' colours' image, and what far terrain's rays are told each
+	 * frame.
 	 */
 	static final List<DescriptorBinding> BINDINGS = List.of(
 		new DescriptorBinding(0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR),
@@ -160,7 +186,8 @@ public final class TracedSun implements SunTracer {
 		new DescriptorBinding(6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
 		new DescriptorBinding(7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
 		new DescriptorBinding(8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-		new DescriptorBinding(9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE));
+		new DescriptorBinding(9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
+		new DescriptorBinding(10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER));
 	/**
 	 * The lamps' colours' image (lampColourImage): two 32-bit whole numbers a pixel, as both APIs name the format. Eight
 	 * bytes a pixel, where the rays' images are sixteen.
@@ -309,14 +336,19 @@ public final class TracedSun implements SunTracer {
 		long meshAddress, tintAddress;
 		/** The first vertex of its quads with holes at meshAddress, and the kind of each of its geometries, two bits each. */
 		int holedFirst, kinds, quads;
+		/** A patch of far terrain's: its copy is in the far slab, its vertices far.render.FarRayMesh's. */
+		boolean far;
+		/** The book it is kept in (sections, or far terrain's), by which compact asks whether it is still the one shown. */
+		StructureBook<Source, Held> book;
 	}
 
 	/**
 	 * What a structure is built from: quads already on the GPU where the geometry arena has them (none if
 	 * {@code meshAddress} is 0), and quads to be copied there from ordinary memory; in the order solid, with holes,
-	 * stained glass. When the solid quads and those with holes are not in the arena they are the first of the copy.
+	 * stained glass. When the solid quads and those with holes are not in the arena they are the first of the copy. A patch
+	 * of far terrain's ({@code far}) is solid quads only, in far.render.FarRayMesh's vertices.
 	 */
-	private record Source(long meshAddress, int solidQuads, int holedQuads, int tintedQuads, long bytesAt, int bytes) {}
+	private record Source(long meshAddress, int solidQuads, int holedQuads, int tintedQuads, long bytesAt, int bytes, boolean far) {}
 
 	/** One of the geometry arena's buffers, on memory allocated here and shared with OpenGL. */
 	private static final class ArenaBlock {
@@ -352,6 +384,24 @@ public final class TracedSun implements SunTracer {
 	private final Slab largeStructures = new Slab(SLAB_BYTES, () -> structureBlock("traced light: large and moving structures", SLAB_BYTES), this::giveBack);
 	private final StructureBook<Source, Held> sections = StructureBook.inPlace(FRAMES, TracedSun::free, this::destroy);
 	private final StructureBook<Source, Held> moving = StructureBook.moving(FRAMES, TracedSun::free, this::destroy);
+	/**
+	 * Far terrain's patches (farStored): placed once, where they lie, and shown as farShown says. A new mesh does not make a
+	 * patch blink out: the old structure is shown until the new one is built.
+	 */
+	private final StructureBook<Source, Held> far = StructureBook.moving(FRAMES, TracedSun::free, this::destroy);
+	/** How each patch of far terrain is shown (SunTracer.FAR_*), and how many blocks each is across, by its number. */
+	private final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap farHow = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap(),
+		farSize = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+	/** The copies of far terrain's quads, apart from the others' so that what far terrain holds can be told. */
+	private final Slab farVertices = new Slab(COPY_SLAB_BYTES,
+		() -> buffer("traced light: far terrain slab", COPY_SLAB_BYTES, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false));
+	/** The cover far terrain was last given (farCover), and the numbers given with it; whether far terrain is given now. */
+	private final long farCover = MemoryUtil.nmemCalloc(1, 2048);
+	private float farCoverBlocks, farClearBlocks, farTopY;
+	private boolean farCovered;
+	/** The far patches shown this frame, put in order of distance, and how many of them were placed. */
+	private final List<FarShown> farShownNow = new ArrayList<>();
+	private int farPlaced;
 	/** The geometry arena's buffers made here, by the engine's buffer each is; and those closed, waiting for the GPU to finish with them. */
 	private final IdentityHashMap<GpuBuffer, ArenaBlock> arenaBlocks = new IdentityHashMap<>();
 	private final ArrayDeque<ArenaBlock> retiredBlocks = new ArrayDeque<>();
@@ -365,8 +415,8 @@ public final class TracedSun implements SunTracer {
 	private final VulkanDevice.QueryPool compactedSizes;
 	private final List<List<Held>> toCompact = new ArrayList<>();
 	private long compactedTotal;
-	private final VulkanDevice.Buffer staging, scratch, instances, indices, table, lights;
-	private final long stagingAt, instancesAt, tableAt, lightsAt, scratchAddress, instancesAddress, indicesAddress;
+	private final VulkanDevice.Buffer staging, scratch, instances, indices, table, lights, farFrames;
+	private final long stagingAt, instancesAt, tableAt, lightsAt, farFramesAt, scratchAddress, instancesAddress, indicesAddress;
 	private final long instancesScratch = MemoryUtil.nmemAlloc((long) MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF);
 	private final long tableScratch = MemoryUtil.nmemAlloc((long) MOST_INSTANCES * TABLE_ENTRY_BYTES);
 	private final int indexedQuads;
@@ -435,7 +485,7 @@ public final class TracedSun implements SunTracer {
 	private long spentLate;
 	private int lateFrames;
 	private long builtTotal;
-	private boolean closed, tooManyLogged;
+	private boolean closed, tooManyLogged, tooManyFarLogged;
 
 	/**
 	 * @param pipelineCache where to keep the driver's compiled pipeline between runs, or null for nowhere
@@ -487,6 +537,9 @@ public final class TracedSun implements SunTracer {
 		long lightBytes = (long) (MOST_LIGHTS + 1) * 16 * FRAMES;
 		lights = buffer("traced light: lights", lightBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
 		lightsAt = lights.mappedAddress();
+		farFrames = buffer("traced light: far terrain's frame", (long) FAR_FRAME_BYTES * FRAMES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+		farFramesAt = farFrames.mappedAddress();
+		MemoryUtil.memSet(farFramesAt, 0, (long) FAR_FRAME_BYTES * FRAMES);
 
 		// Every section's quads are indexed the same way (0 1 2, 0 2 3, then the next four), so one list of indices serves all.
 		indexedQuads = 1 << 18;
@@ -559,6 +612,7 @@ public final class TracedSun implements SunTracer {
 			mapViewsAt = mapViews.mappedAddress();
 			set.writeBuffer(7, mapsMemory);
 			set.writeBuffer(8, mapViews);
+			set.writeBuffer(10, farFrames);
 		}
 		// The late rays' groups: memory OpenGL writes and the late rays' dispatch reads its size from (traceLate), put to
 		// nothing to begin with. If the card cannot share such memory, the late rays go over the whole image every time.
@@ -927,7 +981,7 @@ public final class TracedSun implements SunTracer {
 		int bytes = tinted * 4 * VERTEX_BYTES;
 		long bytesAt = bytes == 0 ? 0 : MemoryUtil.nmemAlloc(bytes);
 		copyTinted(blendedFrom, blendedQuads, bytesAt);
-		sections.store(section, new Source(meshAddress, solid, holed, tinted, bytesAt, bytes));
+		sections.store(section, new Source(meshAddress, solid, holed, tinted, bytesAt, bytes, false));
 	}
 
 	@Override
@@ -953,7 +1007,60 @@ public final class TracedSun implements SunTracer {
 		int bytes = quads * 4 * VERTEX_BYTES;
 		long bytesAt = MemoryUtil.nmemAlloc(bytes);
 		copyTinted(blendedFrom, blendedQuads, copyHoledLast(from, given, bytesAt));
-		moving.store(structure, new Source(0, given - holed, holed, tinted, bytesAt, bytes));
+		moving.store(structure, new Source(0, given - holed, holed, tinted, bytesAt, bytes, false));
+	}
+
+	@Override
+	public void farStored(long patch, ByteBuffer mesh, int quadCount, int level, long originX, long originZ) {
+		if (closed)
+			return;
+		if (mesh == null || quadCount <= 0 || quadCount > indexedQuads) {
+			farReleased(patch);
+			return;
+		}
+		int bytes = quadCount * com.comedymonkey.aetheris.far.render.FarRayMesh.QUAD_BYTES;
+		long bytesAt = MemoryUtil.nmemAlloc(bytes);
+		MemoryUtil.memCopy(MemoryUtil.memAddress0(mesh), bytesAt, bytes);
+		far.store(patch, new Source(0, quadCount, 0, 0, bytesAt, bytes, true));
+		far.place(patch, farPlacement(level, originX, originZ));
+		farSize.put(patch, com.comedymonkey.aetheris.far.render.FarMesher.COLUMNS << level);
+	}
+
+	/**
+	 * Where a patch of far terrain lies: its packed places (far.render.FarRayMesh, read as 0 to 1) scaled back into blocks
+	 * of the world. As a placement whose turn is only a scale along each axis.
+	 */
+	static StructureBook.Placement farPlacement(int level, long originX, long originZ) {
+		float across = 65535f / com.comedymonkey.aetheris.far.render.FarRayMesh.COLUMN_STEP * (1 << level);
+		float up = 65535f / com.comedymonkey.aetheris.far.render.FarRayMesh.Y_STEP;
+		return new StructureBook.Placement(new float[] {across, 0, 0, 0, up, 0, 0, 0, across}, originX, -com.comedymonkey.aetheris.far.FarTile.Y_BIAS, originZ);
+	}
+
+	@Override
+	public void farShown(long patch, int how) {
+		if (!closed)
+			farHow.put(patch, how);
+	}
+
+	@Override
+	public void farReleased(long patch) {
+		if (closed)
+			return;
+		far.release(patch);
+		farHow.remove(patch);
+		farSize.remove(patch);
+	}
+
+	@Override
+	public void farCover(ByteBuffer cover, float coverBlocks, float clearBlocks, float topY) {
+		if (closed)
+			return;
+		if (cover != null)
+			MemoryUtil.memCopy(MemoryUtil.memAddress0(cover), farCover, Math.min(cover.capacity(), 2048));
+		farCovered = cover != null;
+		farCoverBlocks = coverBlocks;
+		farClearBlocks = clearBlocks;
+		farTopY = topY;
 	}
 
 	/** How many of these quads have holes (mesh.TerrainVertex.FLAG_CUTOUT on their first vertex). */
@@ -1002,7 +1109,7 @@ public final class TracedSun implements SunTracer {
 			old.structureSlab.free(old.structureBlock, old.structureOffset, old.structureBytes);
 		}
 		if (old.copyBytes > 0)
-			vertices.free(old.copyBlock, old.copyOffset, old.copyBytes);
+			(old.far ? farVertices : vertices).free(old.copyBlock, old.copyOffset, old.copyBytes);
 	}
 
 	@Override
@@ -1127,6 +1234,7 @@ public final class TracedSun implements SunTracer {
 			// what was let go three frames ago is in no frame the GPU still has
 			sections.frame(frame);
 			moving.frame(frame);
+			far.frame(frame);
 			while (!retiredBlocks.isEmpty() && frame - retiredBlocks.peekFirst().freedAtFrame >= FRAMES)
 				destroyBlock(retiredBlocks.pollFirst());
 			// (blocks of structures that have emptied, as compacted copies take the first builds' places, go back to the card)
@@ -1190,6 +1298,10 @@ public final class TracedSun implements SunTracer {
 				count++;
 			if (parts.place(placed, count, cameraX, cameraY, cameraZ))
 				count++;
+			// and far terrain's patches, last, nearest first, in whatever room the sections have left: at the limit they are
+			// farther than any section, and go first
+			count = placeFar(placed, count, cameraX, cameraY, cameraZ);
+			writeFarFrame(slot, cameraY, cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ);
 			MemoryUtil.memCopy(instancesScratch, instancesAt + (long) slot * MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF,
 				(long) count * VkAccelerationStructureInstanceKHR.SIZEOF);
 			MemoryUtil.memCopy(tableScratch, tableAt + (long) slot * MOST_INSTANCES * TABLE_ENTRY_BYTES, (long) count * TABLE_ENTRY_BYTES);
@@ -1432,6 +1544,92 @@ public final class TracedSun implements SunTracer {
 		return out;
 	}
 
+	/** A patch of far terrain shown this frame, with how far it is from the camera over the ground (squared). */
+	private record FarShown(Held one, StructureBook.Placement where, int how, double distance) {}
+
+	/**
+	 * Puts far terrain's patches into this frame's top-level structure from instance {@code count} on, nearest first, those
+	 * hidden left out, as many as there is room for; each in far terrain's bit of the mask, opaque when the game draws none
+	 * of it and otherwise not, so that a ray that meets it where the game's terrain is drawn is asked about and passes (the
+	 * shader's farPassedBy).
+	 *
+	 * @return how many instances there are now
+	 */
+	private int placeFar(VkAccelerationStructureInstanceKHR.Buffer placed, int count, double cameraX, double cameraY, double cameraZ) {
+		farPlaced = 0;
+		farShownNow.clear();
+		if (!farCovered)
+			return count;
+		far.forEachShown((patch, one, where) -> {
+			int how = farHow.get(patch);
+			if (how == FAR_HIDDEN)
+				return;
+			double size = farSize.get(patch), dx = Math.max(Math.max(where.x() - cameraX, cameraX - where.x() - size), 0),
+				dz = Math.max(Math.max(where.z() - cameraZ, cameraZ - where.z() - size), 0);
+			farShownNow.add(new FarShown(one, where, how, dx * dx + dz * dz));
+		});
+		farShownNow.sort(java.util.Comparator.comparingDouble(FarShown::distance));
+		for (FarShown shown : farShownNow) {
+			if (count >= MOST_INSTANCES) {
+				if (!tooManyFarLogged) {
+					tooManyFarLogged = true;
+					LOGGER.warn("Traced shadows: no room for all of far terrain's {} patches among {} instances; the farthest cast no traced shadow. Logged once.",
+						farShownNow.size(), MOST_INSTANCES);
+				}
+				break;
+			}
+			tableEntry(tableScratch + (long) count * TABLE_ENTRY_BYTES, shown.one().meshAddress, 0, shown.one().kinds, 0);
+			VkAccelerationStructureInstanceKHR instance = placed.get(count);
+			MemoryUtil.memSet(instance.address(), 0, VkAccelerationStructureInstanceKHR.SIZEOF);
+			placeScaled(instance.transform().address(), shown.where(), cameraX, cameraY, cameraZ);
+			instance.instanceCustomIndex(count).mask(MASK_FAR)
+				.flags(shown.how() == FAR_PARTLY_COVERED ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR)
+				.accelerationStructureReference(shown.one().structure.address());
+			count++;
+			farPlaced++;
+		}
+		return count;
+	}
+
+	/**
+	 * Writes what far terrain's rays are told this frame (the shader's FarFrame) into this frame's region: the block the
+	 * camera is in and whether far terrain is in the rays' world, where in that block the camera is and how near the cover
+	 * reaches, how near the camera there is no far terrain to meet, the highest far terrain relative to the camera and how
+	 * far its rays go, and the cover.
+	 */
+	private void writeFarFrame(int slot, double cameraY, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX, float cameraFractionY,
+		float cameraFractionZ) {
+		long at = farFramesAt + (long) slot * FAR_FRAME_BYTES;
+		MemoryUtil.memPutInt(at, cameraBlockX);
+		MemoryUtil.memPutInt(at + 4, cameraBlockY);
+		MemoryUtil.memPutInt(at + 8, cameraBlockZ);
+		MemoryUtil.memPutInt(at + 12, farPlaced > 0 ? 1 : 0);
+		MemoryUtil.memPutFloat(at + 16, cameraFractionX);
+		MemoryUtil.memPutFloat(at + 20, cameraFractionY);
+		MemoryUtil.memPutFloat(at + 24, cameraFractionZ);
+		MemoryUtil.memPutFloat(at + 28, farCoverBlocks);
+		MemoryUtil.memPutFloat(at + 32, farClearBlocks);
+		MemoryUtil.memPutFloat(at + 36, (float) (farTopY - cameraY));
+		MemoryUtil.memPutFloat(at + 40, FAR_REACH);
+		MemoryUtil.memPutFloat(at + 44, 0);
+		MemoryUtil.memCopy(farCover, at + 48, 2048);
+	}
+
+	/**
+	 * Where a structure placed by a scale (or a turn) and a place of its own is this frame, as an instance's transform
+	 * (VkTransformMatrixKHR: three rows of four floats, at {@code matrix}): its vertex as the structure reads it goes to
+	 * the placement's rows times it, plus where it was placed, relative to the camera.
+	 */
+	static void placeScaled(long matrix, StructureBook.Placement where, double cameraX, double cameraY, double cameraZ) {
+		float[] rows = where.rotation();
+		double[] origin = {where.x() - cameraX, where.y() - cameraY, where.z() - cameraZ};
+		for (int row = 0; row < 3; row++) {
+			for (int column = 0; column < 3; column++)
+				MemoryUtil.memPutFloat(matrix + (row * 4 + column) * 4L, rows[row * 3 + column]);
+			MemoryUtil.memPutFloat(matrix + (row * 4 + 3) * 4L, (float) origin[row]);
+		}
+	}
+
 	/**
 	 * A structure's entry in the table the ray shader reads (its Table, two uvec4 a structure): where its solid quads and
 	 * those with holes are, the first vertex of those with holes there, the kind of each of its geometries, and where its
@@ -1528,6 +1726,9 @@ public final class TracedSun implements SunTracer {
 	 * <p>
 	 * A section whose structure was let go of or replaced since is passed over (it is no longer the one built for its key),
 	 * as is one whose compacted size would save nothing.
+	 * <p>
+	 * Far terrain's patches are compacted as sections are: each is built once for each mesh it is given and then stands
+	 * still, and they are most of a ray-traced far view's structures (docs/phases/14-far-terrain-in-the-ray-scene.md).
 	 */
 	private void compact(VkCommandBuffer commandBuffer, MemoryStack stack, int slot) {
 		List<Held> waiting = toCompact.get(slot);
@@ -1549,7 +1750,7 @@ public final class TracedSun implements SunTracer {
 			for (int i = 0; i < waiting.size(); i++) {
 				Held one = waiting.get(i);
 				long compactedBytes = sizes.get(i);
-				if (sections.builtFor(one.key) != one || !worthCompacting(one.structureBytes, compactedBytes) || compactedBytes > STRUCTURE_BLOCK_BYTES)
+				if (one.book.builtFor(one.key) != one || !worthCompacting(one.structureBytes, compactedBytes) || compactedBytes > STRUCTURE_BLOCK_BYTES)
 					continue;
 				long[] at = compactedStructures.allocate(compactedBytes);
 				VulkanDevice.AccelerationStructure smaller = vulkan.createAccelerationStructure("traced light: a structure, compacted",
@@ -1562,7 +1763,7 @@ public final class TracedSun implements SunTracer {
 				first.structureBlock = one.structureBlock;
 				first.structureOffset = one.structureOffset;
 				first.structureBytes = one.structureBytes;
-				sections.replaced(first);
+				one.book.replaced(first);
 				one.structure = smaller;
 				one.structureSlab = compactedStructures;
 				one.structureBlock = (int) at[0];
@@ -1612,7 +1813,7 @@ public final class TracedSun implements SunTracer {
 	 * @return whether any was built from the geometry arena's memory
 	 */
 	private boolean build(VkCommandBuffer commandBuffer, int slot) {
-		if (sections.nextPending() == null && moving.nextPending() == null)
+		if (sections.nextPending() == null && moving.nextPending() == null && far.nextPending() == null)
 			return false;
 		long stagingSlot = STAGING_BYTES / FRAMES, stagingFrom = slot * stagingSlot;
 		int most = MOST_BUILDS_A_FRAME;
@@ -1627,13 +1828,16 @@ public final class TracedSun implements SunTracer {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
 			long staged = 0, scratched = 0;
-			int count = 0;
+			int count = 0, farTriangles = 0;
 			building:
-			for (StructureBook<Source, Held> book : List.of(sections, moving)) {
+			// (far terrain's patches last, and no more of them a frame than FAR_TRIANGLES_A_FRAME, but always one)
+			for (StructureBook<Source, Held> book : List.of(sections, moving, far)) {
 				StructureBook.Pending<Source> next;
 				while (count < most && (next = book.nextPending()) != null) {
 					Source source = next.payload();
 					if (staged + source.bytes() > stagingSlot)
+						break building;
+					if (source.far() && farTriangles > 0 && farTriangles + source.solidQuads() * 2 > FAR_TRIANGLES_A_FRAME)
 						break building;
 					try (MemoryStack each = stack.push()) {
 						// The solid quads and those with holes share their vertices (the arena's, or the start of the copy),
@@ -1651,7 +1855,7 @@ public final class TracedSun implements SunTracer {
 								.flags(kind == KIND_SOLID ? VK_GEOMETRY_OPAQUE_BIT_KHR : VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR);
 							geometry.geometry().triangles().sType$Default()
 								.vertexFormat(VERTEX_FORMAT)
-								.vertexStride(VERTEX_BYTES)
+								.vertexStride(source.far() ? com.comedymonkey.aetheris.far.render.FarRayMesh.VERTEX_BYTES : VERTEX_BYTES)
 								.maxVertex((kind == KIND_TINTS ? quads : meshQuads) * 4 - 1)
 								.indexType(VK_INDEX_TYPE_UINT32);
 							geometry.geometry().triangles().indexData().deviceAddress(indicesAddress);
@@ -1661,8 +1865,9 @@ public final class TracedSun implements SunTracer {
 							ofTints[parts] = kind == KIND_TINTS;
 							parts++;
 						}
-						// (a section's structure is built to be compacted later: see compact, and why moving ones are not)
-						boolean compactable = book == sections;
+						// (a section's structure, and a patch of far terrain's, is built to be compacted later: see compact, and why
+						// moving ones are not)
+						boolean compactable = book == sections || book == far;
 						VkAccelerationStructureBuildGeometryInfoKHR build = builds.get(count).sType$Default()
 							.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
 							.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | (compactable ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR : 0))
@@ -1677,24 +1882,29 @@ public final class TracedSun implements SunTracer {
 
 						Held made = new Held();
 						made.key = next.key();
+						made.book = book;
+						made.far = source.far();
 						made.quads = meshQuads + source.tintedQuads();
 						made.copyBytes = source.bytes();
+						Slab copies = made.far ? farVertices : vertices;
 						long copyAddress = 0;
 						if (source.bytes() > 0) {
-							long[] copyAt = vertices.allocate(source.bytes());
+							long[] copyAt = copies.allocate(source.bytes());
 							made.copyBlock = (int) copyAt[0];
 							made.copyOffset = copyAt[1];
-							copyAddress = vertices.addressOf(made.copyBlock) + made.copyOffset;
+							copyAddress = copies.addressOf(made.copyBlock) + made.copyOffset;
 							MemoryUtil.memCopy(source.bytesAt(), stagingAt + stagingFrom + staged, source.bytes());
-							vkCmdCopyBuffer(commandBuffer, staging.handle(), vertices.bufferOf(made.copyBlock),
+							vkCmdCopyBuffer(commandBuffer, staging.handle(), copies.bufferOf(made.copyBlock),
 								VkBufferCopy.calloc(1, each).srcOffset(stagingFrom + staged).dstOffset(made.copyOffset).size(source.bytes()));
 						}
 						boolean inArena = source.meshAddress() != 0;
 						made.meshAddress = inArena ? source.meshAddress() : meshQuads > 0 ? copyAddress : 0;
 						made.tintAddress = source.tintedQuads() == 0 ? 0 : inArena ? copyAddress : copyAddress + (long) meshQuads * 4 * VERTEX_BYTES;
 						made.holedFirst = source.solidQuads() * 4;
-						made.kinds = kinds(source.solidQuads(), source.holedQuads(), source.tintedQuads());
+						made.kinds = made.far ? KIND_FAR : kinds(source.solidQuads(), source.holedQuads(), source.tintedQuads());
 						made.structureBytes = made.builtBytes = sizes.accelerationStructureSize();
+						if (made.far)
+							farTriangles += source.solidQuads() * 2;
 						made.structureSlab = inLargeSlab(!compactable, made.structureBytes) ? largeStructures : builtStructures;
 						long[] structureAt = made.structureSlab.allocate(made.structureBytes);
 						made.structureBlock = (int) structureAt[0];
@@ -1715,7 +1925,8 @@ public final class TracedSun implements SunTracer {
 						// (in the top-level structure from this very frame: the build is in the same commands, before it)
 						book.built(next, made);
 						if (compactable) {
-							sectionsVersion++;
+							if (book == sections)
+								sectionsVersion++;
 							compacting.add(made);
 						}
 						free(source);
@@ -1791,6 +2002,20 @@ public final class TracedSun implements SunTracer {
 			builtStructures.used + compactedStructures.used + largeStructures.used >> 20, builtStructures.held() + compactedStructures.held() + largeStructures.held() >> 20,
 			spent[0] / frames, spent[1] / frames, spent[2] / frames, spent[3] / frames, spent[4] / frames, lateFrames, spentFrames,
 			spentLate / (Math.max(lateFrames, 1) * 1.0e6));
+		if (far.builtCount() > 0 || far.waitingCount() > 0) {
+			// (the structures' memory above is the sections' and moving structures'; far terrain's is its own)
+			long farQuads = 0, farBuilt = 0, farNow = 0;
+			int farCompacted = 0;
+			for (Held one : far.allBuilt()) {
+				farQuads += one.quads;
+				farBuilt += one.builtBytes;
+				farNow += one.structureBytes;
+				farCompacted += one.compacted ? 1 : 0;
+			}
+			said += String.format(Locale.ROOT,
+				"; far terrain: %,d patches (%,d triangles) held, %d placed last frame, %,d waiting; %d MB of their vertices, structures %d MB as built, %d MB now (%,d compacted)",
+				far.builtCount(), farQuads * 2, farPlaced, far.waitingCount(), farVertices.used >> 20, farBuilt >> 20, farNow >> 20, farCompacted);
+		}
 		java.util.Arrays.fill(spent, 0);
 		spentFrames = 0;
 		spentLate = 0;
@@ -1810,6 +2035,8 @@ public final class TracedSun implements SunTracer {
 		releaseImages();
 		sections.clear();
 		moving.clear();
+		far.clear();
+		MemoryUtil.nmemFree(farCover);
 		for (ArenaBlock block : retiredBlocks)
 			destroyBlock(block);
 		retiredBlocks.clear();
@@ -1926,6 +2153,16 @@ public final class TracedSun implements SunTracer {
 		// the pixel the start was read from, as every answer is, and only where a lamp is listed: how many are is in the
 		// bits of red above its lamps' in the rays' image (LAMPS_LISTED_SHIFT).
 		layout(set = 0, binding = 9, rg32ui) uniform writeonly uimage2D lamps;
+		// What far terrain's rays are told, for each frame in flight (TracedSun.writeFarFrame).
+		struct FarFrame {
+			ivec4 camera;   // xyz: the block the camera is in; w: 1 when far terrain is in the rays' world this frame
+			vec4 within;    // xyz: where in that block the camera is; w: nearer than this many blocks over the ground, far terrain in a chunk the game draws is passed by
+			vec4 reach;     // x: nearer than this over the ground there is no far terrain to meet; y: the highest far terrain, relative to the camera; z: how far its rays go
+			uint cover[512];  // which chunks the game's own terrain is drawn for, a bit a chunk, 128 by 128 (far/terrain.frag's farCover)
+		};
+		layout(set = 0, binding = 10, std430) readonly buffer FarFrames {
+			FarFrame farFrames[];
+		};
 		layout(push_constant) uniform Frame {
 			vec4 towardsSun;   // w: the frame's number, for the grain
 			ivec4 bases;       // x: this frame's first structure in the table, y: its first light (for the maps: their first view), z: how many lights (for the maps: their size), w: what to do (MODE_)
@@ -1954,6 +2191,11 @@ public final class TracedSun implements SunTracer {
 		// sun's maps leave out the entities for the same reason, being read for the hand and for entities a late ray did not
 		// reach.
 		const uint MASK_ALL = 0x0Fu, MASK_NOT_ENTITIES = 0x0Du, MASK_DRAWN_OVER = 0x09u, MASK_TERRAIN = 0x01u;
+		// Far terrain's bit, in none of those: only far terrain's own rays (farBlocked, farMeet, farExit) meet it, and they
+		// pass back faces by (see far.render.FarRayMesh for why that is what is wanted).
+		const uint MASK_FAR = 0x10u;
+		// (the frame in flight is told by where its structures begin in the table: so many to a frame)
+		const int MOST_INSTANCES = 65536;
 
 		// A quad's marks, worked out from its first vertex (marksOf): the vertex's flags in the low byte; then
 		//   MARK_OWN_LIGHT  it belongs to a thing that gives light, where that light is more than the sky's
@@ -1963,9 +2205,14 @@ public final class TracedSun implements SunTracer {
 		const uint MARK_OWN_LIGHT = 0x100u;
 		const uint MARK_TINTS = 0x200u;
 		const uint MARK_EVEN = 0x400u;
-		// the kinds of geometry (TracedSun's KIND_ numbers), and the words in a vertex
-		const uint KIND_HOLED = 1u, KIND_TINTS = 2u;
+		// the kinds of geometry (TracedSun's KIND_ numbers), and the words in a vertex: the terrain's, and far terrain's
+		// (far.render.FarRayMesh: x and y; z and what the quad says of itself)
+		const uint KIND_HOLED = 1u, KIND_TINTS = 2u, KIND_FAR = 3u;
 		const uint WORDS = 7u;
+		const uint FAR_WORDS = 2u;
+		// which way each face of far terrain's boxes faces, outwards (far.render.FarMesher.FACE_*)
+		const vec3 FAR_NORMALS[6] = vec3[6](vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0),
+			vec3(0.0, 0.0, -1.0));
 		// The lamps whose light came through stained glass, each listed with its own colour in the lamps' image (open item
 		// RT18; lib/lighting.glsl has the same numbers): at most LAMPS_LISTED a pixel, each LAMP_ENTRY_BITS long (the lamp's
 		// number in the low six bits, then how much of red, green and blue glass took out, 0 to LAMP_STEPS, five bits
@@ -2104,6 +2351,81 @@ public final class TracedSun implements SunTracer {
 				}
 			}
 			return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+		}
+
+		// ---- far terrain (TracedSun.farStored; docs/phases/14-far-terrain-in-the-ray-scene.md)
+
+		// This frame's region of what far terrain's rays are told.
+		int farSlot() {
+			return frame.bases.x / MOST_INSTANCES;
+		}
+
+		// Whether far terrain at a place (relative to the camera, just inside the box it belongs to) is in a chunk the game's
+		// own terrain is drawn for, near enough for that to be asked: there far terrain is not drawn (far/terrain.frag's
+		// covered, step for step), and rays pass it by, so that the game's ground is not shaded by far terrain's coarser copy
+		// of itself.
+		bool farCovered(vec3 place) {
+			int slot = farSlot();
+			if (length(place.xz) >= farFrames[slot].within.w)
+				return false;
+			ivec2 chunk = (ivec2(floor(place.xz + farFrames[slot].within.xz)) + farFrames[slot].camera.xz) >> 4 & 127;
+			int bit = chunk.y * 128 + chunk.x;
+			return (farFrames[slot].cover[bit >> 5] >> (bit & 31) & 1u) != 0u;
+		}
+
+		// Whether the far quad a ray has met (a candidate: only patches with the game's terrain drawn in part of them are
+		// asked about) is passed by, being in a chunk the game draws.
+		bool farPassedBy(rayQueryEXT query) {
+			uint first, kind;
+			Vertices vertices = Vertices(quadAt(rayQueryGetIntersectionInstanceCustomIndexEXT(query, false), rayQueryGetIntersectionGeometryIndexEXT(query, false),
+				rayQueryGetIntersectionPrimitiveIndexEXT(query, false), first, kind));
+			uint face = vertices.word[(first + 2u) * FAR_WORDS + 1u] >> 28 & 7u;
+			vec3 met = rayQueryGetWorldRayOriginEXT(query) + rayQueryGetWorldRayDirectionEXT(query) * rayQueryGetIntersectionTEXT(query, false);
+			return farCovered(met - FAR_NORMALS[min(face, 5u)] * 0.03);
+		}
+
+		// Whether far terrain stands in a ray's way: one going towards the sun or the moon. Back faces are passed by, so a ray
+		// from inside a box (finer ground under a coarser level's copy of it) leaves it freely. Not asked at all where it
+		// cannot meet any: from within the ground the game draws all round, on a line that has risen above the highest far
+		// terrain before it leaves it.
+		bool farBlocked(vec3 from, vec3 towards) {
+			int slot = farSlot();
+			if (farFrames[slot].camera.w == 0)
+				return false;
+			float clear = farFrames[slot].reach.x, top = farFrames[slot].reach.y, reach = farFrames[slot].reach.z;
+			if (towards.y > 0.0) {
+				if (from.y >= top)
+					return false;
+				vec2 end = from.xz + towards.xz * min((top - from.y) / towards.y, reach);
+				if (dot(from.xz, from.xz) < clear * clear && dot(end, end) < clear * clear)
+					return false;
+			}
+			rayQueryEXT query;
+			rayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullBackFacingTrianglesEXT, MASK_FAR, from, 0.0, towards, reach);
+			while (rayQueryProceedEXT(query))
+				if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT && !farPassedBy(query))
+					rayQueryConfirmIntersectionEXT(query);
+			return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+		}
+
+		// How far along a ray going away from the sun (from a sun's map's sunward side) it first leaves far terrain, or less
+		// than nothing where it does not: where a box is left is where the shadow behind it begins. Front faces are passed
+		// by, the faces such a ray leaves by being those far terrain holds (undersides and sides turned from the sun).
+		float farExit(vec3 from, vec3 way, float reach) {
+			int slot = farSlot();
+			if (farFrames[slot].camera.w == 0)
+				return -1.0;
+			// (a stretch wholly above the highest far terrain, or wholly within the ground the game draws all round, meets none)
+			vec3 end = from + way * reach;
+			float clear = farFrames[slot].reach.x;
+			if (min(from.y, end.y) >= farFrames[slot].reach.y || dot(from.xz, from.xz) < clear * clear && dot(end.xz, end.xz) < clear * clear)
+				return -1.0;
+			rayQueryEXT query;
+			rayQueryInitializeEXT(query, world, gl_RayFlagsCullFrontFacingTrianglesEXT, MASK_FAR, from, 0.0, way, reach);
+			while (rayQueryProceedEXT(query))
+				if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT && !farPassedBy(query))
+					rayQueryConfirmIntersectionEXT(query);
+			return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT ? rayQueryGetIntersectionTEXT(query, true) : -1.0;
 		}
 
 		// What a ray meets first, faces of glass counting: 0 nothing within reach, 1 something solid, 2 a face of glass;
@@ -2256,6 +2578,33 @@ public final class TracedSun implements SunTracer {
 			return true;
 		}
 
+		// What a mirrored ray meets first of far terrain, nearer than reach, as meet says it: the colour of the face it
+		// meets (far.render.FarRayMesh spreads what the quad says of itself over its corners), which way it faces, a place
+		// just off it, its light levels as marks, and how far off it is. Back faces are passed by.
+		bool farMeet(vec3 from, vec3 way, float reach, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far) {
+			if (farFrames[farSlot()].camera.w == 0 || reach <= 0.0)
+				return false;
+			rayQueryEXT query;
+			rayQueryInitializeEXT(query, world, gl_RayFlagsCullBackFacingTrianglesEXT, MASK_FAR, from, 0.0, way, reach);
+			while (rayQueryProceedEXT(query))
+				if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT && !farPassedBy(query))
+					rayQueryConfirmIntersectionEXT(query);
+			if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT)
+				return false;
+			uint first, kind;
+			Vertices vertices = Vertices(quadAt(rayQueryGetIntersectionInstanceCustomIndexEXT(query, true), rayQueryGetIntersectionGeometryIndexEXT(query, true),
+				rayQueryGetIntersectionPrimitiveIndexEXT(query, true), first, kind));
+			uint low = vertices.word[first * FAR_WORDS + 1u] >> 16, high = vertices.word[(first + 1u) * FAR_WORDS + 1u] >> 16,
+				said = vertices.word[(first + 2u) * FAR_WORDS + 1u] >> 16;
+			colour = pow(vec3(high & 255u, low >> 8, low & 255u) / 255.0, vec3(2.2));
+			// (its sky and block light, four bits each, as the three bits each a terrain quad's marks carry)
+			marks = ((said >> 4 & 15u) >> 1) << 10 | ((said & 15u) >> 1) << 13;
+			normal = FAR_NORMALS[min(said >> 12 & 7u, 5u)];
+			far = rayQueryGetIntersectionTEXT(query, true);
+			there = from + way * far + normal * 0.03;
+			return true;
+		}
+
 		// What a mirrored or bounced ray sees, as meet has it, through the glass on its way (open item RT3). Where the ray
 		// met glass and light is to be bent (MODE_BENT), its way is traced again face by face, bent at each as the sun's is
 		// (bendAt), to what it meets beyond: so what is seen through a block of glass is moved over as it is seen through
@@ -2295,7 +2644,8 @@ public final class TracedSun implements SunTracer {
 		vec3 sunOn(vec3 there, vec3 normal) {
 			vec3 sun = frame.towardsSun.xyz;
 			float facing = max(dot(normal, sun), 0.0);
-			if (facing <= 0.0 || max(frame.sunLight.r, max(frame.sunLight.g, frame.sunLight.b)) <= 0.0 || blocked(there, sun, 1024.0, false, true, MASK_ALL))
+			if (facing <= 0.0 || max(frame.sunLight.r, max(frame.sunLight.g, frame.sunLight.b)) <= 0.0 || blocked(there, sun, 1024.0, false, true, MASK_ALL)
+				|| farBlocked(there, sun))
 				return vec3(0.0);
 			return frame.sunLight.rgb * facing;
 		}
@@ -2311,7 +2661,22 @@ public final class TracedSun implements SunTracer {
 			vec3 colour, normal, there, tint;
 			uint marks;
 			float far;
-			if (!meetThroughGlass(start.xyz, way, 256.0, colour, normal, there, marks, far, tint)) {
+			bool found = meetThroughGlass(start.xyz, way, 256.0, colour, normal, there, marks, far, tint);
+			// and far terrain, where it is nearer than what was met (it is mostly farther than the terrain's 256 blocks: the
+			// mountains across a lake). (Not through glass: far terrain is seen from water, which is not glass.)
+			vec3 farColour, farNormal, farThere;
+			uint farMarks;
+			float farAway;
+			if (farMeet(start.xyz, way, found ? far : farFrames[farSlot()].reach.z, farColour, farNormal, farThere, farMarks, farAway)) {
+				colour = farColour;
+				normal = farNormal;
+				there = farThere;
+				marks = farMarks;
+				far = farAway;
+				tint = vec3(1.0);
+				found = true;
+			}
+			if (!found) {
 				imageStore(mirror, pixel, vec4(0.0));
 				return true;
 			}
@@ -2357,7 +2722,7 @@ public final class TracedSun implements SunTracer {
 			if (bent && viaGlass) {
 				float arrives = bentToSun(place, towards, mask, tint);
 				if (arrives >= 0.0)
-					return arrives;
+					return arrives > 0.0 && farBlocked(place, towards) ? 0.0 : arrives;
 			}
 			tintSeen = vec3(1.0);
 			glassMet = false;
@@ -2372,7 +2737,9 @@ public final class TracedSun implements SunTracer {
 					tint = bentTint;
 				}
 			}
-			return arrives;
+			// and far terrain, beyond what the terrain's rays reach and the game draws: a light that got past the terrain may
+			// yet be stopped by a mountain farther off (TracedSun.farStored)
+			return arrives > 0.0 && farBlocked(place, towards) ? 0.0 : arrives;
 		}
 
 		// How much of the sun's light arrives at a place, 0 to 1 in quarters, and what stained glass made of it on the way
@@ -2444,7 +2811,19 @@ public final class TracedSun implements SunTracer {
 				}
 			}
 			bool met = rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
-			mapDepth[texel.y * size + texel.x] = met ? min(rayQueryGetIntersectionTEXT(query, true) / depth, 1.0) : 1.0;
+			float found = met ? min(rayQueryGetIntersectionTEXT(query, true) / depth, 1.0) : 1.0;
+			// Far terrain: what stands sunward of the map's side shades the whole texel; what is within the map's depth, from
+			// where the ray first leaves it (see farExit). Asked only where the texel is not in shade from the start, and only
+			// where far terrain could be met at all.
+			vec3 start = from.xyz / from.w;
+			if (found > 0.0 && farBlocked(start, frame.towardsSun.xyz))
+				found = 0.0;
+			else if (found > 0.0) {
+				float left = farExit(start, -frame.towardsSun.xyz, found * depth);
+				if (left >= 0.0)
+					found = min(found, left / depth);
+			}
+			mapDepth[texel.y * size + texel.x] = found;
 		}
 
 		void main() {

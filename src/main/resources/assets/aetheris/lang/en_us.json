@@ -102,6 +102,8 @@
   "aetheris.options.tracedRefraction.tooltip": "Light that passes through glass is bent, as real light is: a window's coloured patch lies where the bent light falls, shifted by the glass's thickness, and traced reflections see through glass the same way. Off, light passes glass straight. Needs Ray Tracing.",
   "aetheris.options.tracedReflections": "Traced Reflections",
   "aetheris.options.tracedReflections.tooltip": "Still water and smooth blocks mirror what rays find, what is off the screen included. Needs Ray Tracing and Reflections.",
+  "aetheris.options.tracedFarTerrain": "Traced Far Terrain",
+  "aetheris.options.tracedFarTerrain.tooltip": "Far terrain is in the ray tracer's world: distant mountains cast traced shadows on the ground, water and creatures near by and on far terrain itself, and traced reflections mirror them. Costs video memory, some 150 to 200 MB at 96 chunks. Off, far terrain keeps its own shadow map. Needs Ray Tracing and Far Terrain.",
   "aetheris.options.rayTracing": "Ray Tracing",
   "aetheris.options.rayTracing.tooltip": "Ray-traced lighting, shadows and reflections, through Vulkan.",
   "aetheris.options.frameGeneration": "Frame Generation",
