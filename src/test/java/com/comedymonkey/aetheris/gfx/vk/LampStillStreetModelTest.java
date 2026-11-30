@@ -491,7 +491,7 @@ class LampStillStreetModelTest {
 	void theKeepingShaderHashesAndComparesAsTheJavaSideHasIt() {
 		String keeping = LampKeeping.KEEPING_SOURCE.replaceAll("\\s+", " ");
 		// the sphere, not the box round it, for the shapes near each light; from the light's place as its picture is known by
-		assertTrue(keeping.contains("if (lamp.w > 0.0 && nearPoint(lowAll, highAll, lamp.xyz, lamp.w)) atomicAdd(hashes.word[i], quadHash(c0, c1, c2, c3, lamp.xyz));"));
+		assertTrue(keeping.contains("if (lamp.w > 0.0 && (byBox ? all(lessThanEqual(lowAll, lamp.xyz + lamp.w + 0.03)) && all(greaterThanEqual(highAll, lamp.xyz - lamp.w - 0.03)) : nearPoint(lowAll, highAll, lamp.xyz, lamp.w))) atomicAdd(hashes.word[i], quadHash(c0, c1, c2, c3, lamp.xyz));"));
 		assertTrue(keeping.contains("vec3 off = max(max(low - point, point - high), vec3(0.0)); return dot(off, off) < reach * reach;"));
 		// the terrain's: from the words, its kind by where its quads with holes begin, into the picture's word
 		assertTrue(keeping.contains("uint quadKind = one.where.w != 0u ? 2u : q >= one.where.z ? 1u : 0u; "

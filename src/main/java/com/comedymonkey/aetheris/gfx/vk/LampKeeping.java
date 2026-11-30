@@ -158,8 +158,13 @@ final class LampKeeping {
 	static final String WALK_EVERY_LAMP = "aetheris.lampsWalkAll";
 	/** And the switch by which a kept lamp's ray not proven clear is asked from its sphere's edge, as RT27 asked it. */
 	static final String QUERY_FROM_SPHERE = "aetheris.lampQueryFromSphere";
+	/**
+	 * And the switches by which the walk works out its section and reads its words again at every block, as RT27's did;
+	 * and the shapes near a lamp are hashed in the box round its sphere, as RT27 hashed them.
+	 */
+	static final String WALK_UNKEPT = "aetheris.lampWalkUnkept", SHAPES_BY_BOX = "aetheris.lampShapesByBox";
 	/** The bits of a frame's flags (KeptFrame.feedback.z): the switches to compare. */
-	static final int FLAG_WALK_ALL = 1, FLAG_FROM_SPHERE = 2;
+	static final int FLAG_WALK_ALL = 1, FLAG_FROM_SPHERE = 2, FLAG_WALK_UNKEPT = 4, FLAG_SHAPES_BY_BOX = 8;
 	/**
 	 * The faint lamps' share given by the setting at "Not for Faint Lamps" (tracedFaintLamps): a lamp giving a pixel less
 	 * than this of the light its lamps would give it if nothing stood in the way is not asked where its way is not proven
@@ -213,7 +218,7 @@ final class LampKeeping {
 		// (the words of what lies near each lamp: LampKeeping's SHAPES_NOW and the rest)
 		const int SHAPES_MADE = %SHAPES_MADE%, TERRAIN_NOW = %TERRAIN_NOW%, TERRAIN_MADE = %TERRAIN_MADE%, TRUST = %TRUST%;
 		const int SEEN = %SEEN%;
-		const uint FLAG_WALK_ALL = %FLAG_WALK_ALL%u, FLAG_FROM_SPHERE = %FLAG_FROM_SPHERE%u;
+		const uint FLAG_WALK_ALL = %FLAG_WALK_ALL%u, FLAG_FROM_SPHERE = %FLAG_FROM_SPHERE%u, FLAG_WALK_UNKEPT = %FLAG_WALK_UNKEPT%u;
 
 		layout(buffer_reference, std430, buffer_reference_align = 4) buffer KeptWords {
 			uint word[];
@@ -293,12 +298,12 @@ final class LampKeeping {
 		// section's place in the window (three divisions), whether it is known and the two grids' words were worked out and
 		// read again at every block (open item RT28: some eighty blocks a pixel in the street). The same answers.
 		ivec3 walkSection;
-		bool walkKnown;
+		bool walkKnown, walkUnkept;
 		uint walkBase, walkWordAt, walkWord;
 
 		bool blockEmpty(ivec3 cell, int at, ivec3 centre, KeptWords terrain, KeptWords shapes) {
 			ivec3 inWindow = cell >> 4;
-			if (inWindow != walkSection) {
+			if (inWindow != walkSection || walkUnkept) {
 				walkSection = inWindow;
 				walkWordAt = 0xFFFFFFFFu;
 				walkKnown = all(greaterThanEqual(inWindow, ivec3(1))) && all(lessThanEqual(inWindow, ivec3(WINDOW - 2)));
@@ -313,7 +318,7 @@ final class LampKeeping {
 				return false;
 			ivec3 local = cell & 15;
 			uint bit = uint((local.y * 16 + local.z) * 16 + local.x), word = walkBase + (bit >> 5);
-			if (word != walkWordAt) {
+			if (word != walkWordAt || walkUnkept) {
 				walkWordAt = word;
 				walkWord = terrain.word[word] | shapes.word[word];
 			}
@@ -334,8 +339,9 @@ final class LampKeeping {
 			KeptWords terrain = KeptWords(kept[at].maps.zw), shapes = KeptWords(kept[at].grids.xy);
 			vec3 span = end - begin;
 			float stretch = length(span);
-			// (nothing kept of an earlier stretch's walk: blockEmpty)
+			// (nothing kept of an earlier stretch's walk, blockEmpty; nor anything at all by the switch to compare)
 			walkSection = ivec3(-0x40000000);
+			walkUnkept = (kept[at].feedback.z & FLAG_WALK_UNKEPT) != 0u;
 			ivec3 cell = ivec3(floor(begin)), last = ivec3(floor(end));
 			ivec3 step = ivec3(sign(span));
 			vec3 next, delta;
@@ -528,6 +534,7 @@ final class LampKeeping {
 		const float EDGE = %EDGE%, PACKING = %PACKING%;
 		const int SHAPES_MADE = %SHAPES_MADE%, TERRAIN_NOW = %TERRAIN_NOW%, TERRAIN_MADE = %TERRAIN_MADE%, TRUST = %TRUST%;
 		const int TOLD_DISTRUST = %TOLD_DISTRUST%;
+		const uint FLAG_SHAPES_BY_BOX = %FLAG_SHAPES_BY_BOX%u;
 		const uint STALE_SHAPES = %STALE_SHAPES%u, STALE_TERRAIN = %STALE_TERRAIN%u;
 
 		layout(buffer_reference, std430, buffer_reference_align = 4) buffer KeptWords {
@@ -692,9 +699,12 @@ final class LampKeeping {
 				return;
 			// (the lights whose sphere it comes into: its hash for each added to that light's; each light's place is where its
 			// picture is known by, to a sixteenth of a block, and the sphere taken so much wider)
+			// (by the switch to compare, in the box round the sphere and its margin, 1.05 each way, as RT27 hashed them)
+			bool byBox = (kept[at].feedback.z & FLAG_SHAPES_BY_BOX) != 0u;
 			for (int i = 0; i < lamps; i++) {
 				vec4 lamp = kept[at].lampAt[i];
-				if (lamp.w > 0.0 && nearPoint(lowAll, highAll, lamp.xyz, lamp.w))
+				if (lamp.w > 0.0 && (byBox ? all(lessThanEqual(lowAll, lamp.xyz + lamp.w + 0.03)) && all(greaterThanEqual(highAll, lamp.xyz - lamp.w - 0.03))
+					: nearPoint(lowAll, highAll, lamp.xyz, lamp.w)))
 					atomicAdd(hashes.word[i], quadHash(c0, c1, c2, c3, lamp.xyz));
 			}
 		}
@@ -724,8 +734,10 @@ final class LampKeeping {
 					uint stale = (hashes.word[i] != hashes.word[uint(SHAPES_MADE) + slot] ? STALE_SHAPES : 0u)
 						| (hashes.word[uint(TERRAIN_NOW) + slot] != hashes.word[uint(TERRAIN_MADE) + slot] ? STALE_TERRAIN : 0u);
 					KeptWords told = KeptWords(one.where.xy);
+					// (written, not added with an atomic: what the CPU is told may lie in memory over the bus, where atomics are not
+					// to be relied on; two lights with one picture are at one place, and find the same)
 					if (stale != 0u)
-						atomicOr(told.word[slot], stale);
+						told.word[slot] = stale;
 					if (kept[at].lamp[i].ready != 0u)
 						told.word[uint(TOLD_DISTRUST) + i] = stale;
 					trusted = kept[at].lamp[i].ready != 0u && stale == 0u ? 1u : 0u;
@@ -770,7 +782,8 @@ final class LampKeeping {
 			.replace("%TERRAIN_NOW%", Integer.toString(TERRAIN_NOW)).replace("%TERRAIN_MADE%", Integer.toString(TERRAIN_MADE)).replace("%TRUST%", Integer.toString(TRUST))
 			.replace("%SEEN%", Integer.toString(SEEN)).replace("%TOLD_DISTRUST%", Integer.toString(TOLD_DISTRUST))
 			.replace("%STALE_SHAPES%", Integer.toString(STALE_SHAPES)).replace("%STALE_TERRAIN%", Integer.toString(STALE_TERRAIN))
-			.replace("%FLAG_WALK_ALL%", Integer.toString(FLAG_WALK_ALL)).replace("%FLAG_FROM_SPHERE%", Integer.toString(FLAG_FROM_SPHERE));
+			.replace("%FLAG_WALK_ALL%", Integer.toString(FLAG_WALK_ALL)).replace("%FLAG_FROM_SPHERE%", Integer.toString(FLAG_FROM_SPHERE))
+			.replace("%FLAG_WALK_UNKEPT%", Integer.toString(FLAG_WALK_UNKEPT)).replace("%FLAG_SHAPES_BY_BOX%", Integer.toString(FLAG_SHAPES_BY_BOX));
 	}
 
 	// ---- the arithmetic, as the shaders have it (for the tests, which play it against rays)
@@ -1625,7 +1638,8 @@ final class LampKeeping {
 		// (where the rays tell what they found, which the groups of pixels' lists of lamps count into whether the lamps are
 		// kept or not; and whether every pixel is to walk every lamp, the switch to compare)
 		MemoryUtil.memPutLong(region + 64, 0);
-		MemoryUtil.memPutInt(region + 72, (walkEveryLamp() ? FLAG_WALK_ALL : 0) | (Boolean.getBoolean(QUERY_FROM_SPHERE) ? FLAG_FROM_SPHERE : 0));
+		MemoryUtil.memPutInt(region + 72, (walkEveryLamp() ? FLAG_WALK_ALL : 0) | (Boolean.getBoolean(QUERY_FROM_SPHERE) ? FLAG_FROM_SPHERE : 0)
+			| (Boolean.getBoolean(WALK_UNKEPT) ? FLAG_WALK_UNKEPT : 0) | (Boolean.getBoolean(SHAPES_BY_BOX) ? FLAG_SHAPES_BY_BOX : 0));
 		MemoryUtil.memPutFloat(region + 76, faintShare(faintSetting));
 		toldLights[frame.slot()] = 0;
 		toldReady[frame.slot()] = 0;
