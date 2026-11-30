@@ -319,6 +319,8 @@ public final class FakeDevice implements GfxDevice {
 	public final List<Draw> draws = new ArrayList<>();
 
 	public int fullscreenDraws, clears, computeDispatches, scopes, textureWrites;
+	/** Of the full-screen draws, those that write a target's depth. */
+	public int depthDraws;
 
 	@Override
 	public void writeTexture(GpuTexture texture, int level, ByteBuffer pixels) {
@@ -385,6 +387,14 @@ public final class FakeDevice implements GfxDevice {
 		GpuBuffer uniforms) {
 		use(program, target, textures, uniforms);
 		fullscreenDraws++;
+	}
+
+	@Override
+	public void drawFullscreenDepth(GpuProgram program, GpuFramebuffer target, List<com.comedymonkey.aetheris.gfx.api.TextureBinding> textures,
+		List<BufferBinding> buffers, GpuBuffer uniforms) {
+		use(program, target, textures, buffers, uniforms);
+		fullscreenDraws++;
+		depthDraws++;
 	}
 
 	@Override

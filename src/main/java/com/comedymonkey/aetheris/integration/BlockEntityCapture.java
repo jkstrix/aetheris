@@ -1,0 +1,127 @@
+package com.comedymonkey.aetheris.integration;
+
+import java.util.IdentityHashMap;
+import java.util.Map;
+
+import com.comedymonkey.aetheris.mixin.RenderStateShardAccessor;
+import com.comedymonkey.aetheris.terrain.TerrainRenderer;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexFormat;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+
+/**
+ * The block entities' shapes, for the ray tracer (terrain.SunTracer.setBlockEntities): chests, signs, beds, banners,
+ * bells, skulls, lecterns, everything the game draws with a block entity renderer and not in the terrain's meshes. With
+ * rays they cast shadows by being in what the rays are sent through, from the sun, the moon and every lamp, as the
+ * terrain does.
+ * <p>
+ * As with entities (EntityCapture), nothing is drawn: each block entity in reach is put through the game's own
+ * renderer for it, with a buffer source that only writes down where the corners of its quads are, so the shape is the
+ * one the game draws, whatever mod the block is from. What is not a solid shape is left out (ShapeKinds.castsShadow):
+ * a beacon's beam, the End portal's surface, the writing on a sign.
+ * <p>
+ * Which block entities: those in the loaded chunks within the entity ray reach (AetherisClient.ENTITY_RAY_REACH) of
+ * the camera, whether on the screen or not, since one behind the camera casts its shadow in front of it; and of those,
+ * only what the game itself would draw from where the camera is (the renderer's own view distance, 64 blocks for the
+ * game's, by way of BlockEntityRenderDispatcher.render), so nothing casts a shadow that is not itself drawn.
+ * <p>
+ * The shapes are kept relative to a fixed point near the camera, which moves only when the camera crosses into another
+ * 64-block cell, so that standing shapes taken twice are the same bytes and are not built again. When they are taken
+ * is CaptureSchedule's: once a game tick, and every frame while they change.
+ */
+final class BlockEntityCapture {
+	/** No more quads than this are kept: some three thousand chests' worth. */
+	private static final int MOST_QUADS = 60_000;
+	/** The cell the shapes are kept relative to, in blocks (as the shadow maps' own fixed point). */
+	private static final double ANCHOR = 64;
+
+	private static final CornerWriter WRITER = new CornerWriter(MOST_QUADS);
+	/** Takes what is not kept, and keeps none of it. */
+	private static final CornerWriter NOTHING = new CornerWriter(0);
+	/** Which render types draw solid shapes: decided once for each, by its name. */
+	private static final Map<RenderType, Boolean> SHAPED = new IdentityHashMap<>();
+	private static final MultiBufferSource SOURCE = type -> shaped(type) ? WRITER : NOTHING;
+	private static final CaptureSchedule SCHEDULE = new CaptureSchedule(MOST_QUADS * CornerWriter.QUAD_BYTES);
+	private static final PoseStack POSE = new PoseStack();
+	private static boolean failed, fullLogged;
+
+	private BlockEntityCapture() {}
+
+	private static boolean shaped(RenderType type) {
+		Boolean known = SHAPED.get(type);
+		if (known == null) {
+			known = type.mode() == VertexFormat.Mode.QUADS && ShapeKinds.castsShadow(((RenderStateShardAccessor) type).aetheris$name());
+			SHAPED.put(type, known);
+		}
+		return known;
+	}
+
+	/** Forgets what was taken, so that the next call takes everything afresh (a new tracer has nothing). */
+	static void forget() {
+		SCHEDULE.forget();
+	}
+
+	/**
+	 * Gives the tracer the shapes of the block entities within {@code reach} blocks of the camera, when it is time to
+	 * take them and they have changed since they were last given.
+	 */
+	static void update(Minecraft mc, TerrainRenderer renderer, float reach, float partialTick, double cameraX, double cameraY, double cameraZ) {
+		if (failed || mc.level == null || renderer.sunTracer() == null)
+			return;
+		long tick = mc.level.getGameTime();
+		if (!SCHEDULE.due(tick))
+			return;
+		double anchorX = Math.floor(cameraX / ANCHOR) * ANCHOR, anchorY = Math.floor(cameraY / ANCHOR) * ANCHOR, anchorZ = Math.floor(cameraZ / ANCHOR) * ANCHOR;
+		WRITER.clear();
+		BlockEntityRenderDispatcher dispatcher = mc.getBlockEntityRenderDispatcher();
+		double limit = (double) reach * reach;
+		int chunks = (int) Math.ceil(reach / 16.0);
+		int middleX = (int) Math.floor(cameraX) >> 4, middleZ = (int) Math.floor(cameraZ) >> 4;
+		try {
+			for (int chunkX = middleX - chunks; chunkX <= middleX + chunks; chunkX++)
+				for (int chunkZ = middleZ - chunks; chunkZ <= middleZ + chunks; chunkZ++) {
+					LevelChunk chunk = mc.level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false);
+					if (chunk == null)
+						continue;
+					for (BlockEntity entity : chunk.getBlockEntities().values()) {
+						if (entity.isRemoved())
+							continue;
+						BlockPos at = entity.getBlockPos();
+						double dx = at.getX() + 0.5 - cameraX, dy = at.getY() + 0.5 - cameraY, dz = at.getZ() + 0.5 - cameraZ;
+						if (dx * dx + dy * dy + dz * dz > limit || dispatcher.getRenderer(entity) == null)
+							continue;
+						POSE.pushPose();
+						POSE.translate(at.getX() - anchorX, at.getY() - anchorY, at.getZ() - anchorZ);
+						try {
+							// (the game's own call, which asks the renderer whether it would draw this from where the camera is)
+							dispatcher.render(entity, partialTick, POSE, SOURCE);
+						} finally {
+							POSE.popPose();
+						}
+					}
+				}
+		} catch (RuntimeException e) {
+			// some mod's block entity cannot be put through this way: block entities cast no traced shadow for the session
+			failed = true;
+			renderer.sunTracer().setBlockEntities(null, 0, 0, 0, 0);
+			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("A block entity could not be given to the ray tracer; block entities cast no traced shadows this session", e);
+			return;
+		}
+		if (WRITER.full() && !fullLogged) {
+			fullLogged = true;
+			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("More than {} quads of block entities are in reach; the rest cast no traced shadow. Logged once.", MOST_QUADS);
+		}
+		// (whole quads only: a shape cut off at the limit loses its last corners)
+		int quads = WRITER.quads();
+		if (SCHEDULE.taken(tick, WRITER.corners(), quads * CornerWriter.QUAD_BYTES))
+			renderer.sunTracer().setBlockEntities(WRITER.corners(), quads, anchorX, anchorY, anchorZ);
+	}
+}

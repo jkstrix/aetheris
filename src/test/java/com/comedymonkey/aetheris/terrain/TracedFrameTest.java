@@ -1,0 +1,412 @@
+package com.comedymonkey.aetheris.terrain;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.joml.Matrix4f;
+import org.junit.jupiter.api.Test;
+
+import com.comedymonkey.aetheris.gfx.api.BufferDesc;
+import com.comedymonkey.aetheris.gfx.api.BufferUsage;
+import com.comedymonkey.aetheris.gfx.api.GfxDevice;
+import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuProgram;
+import com.comedymonkey.aetheris.gfx.api.GpuTexture;
+import com.comedymonkey.aetheris.gfx.api.ImageBinding;
+import com.comedymonkey.aetheris.gfx.api.TextureBinding;
+import com.comedymonkey.aetheris.gfx.api.TextureDesc;
+import com.comedymonkey.aetheris.gfx.api.TextureFormat;
+import com.comedymonkey.aetheris.memory.MemoryBudget;
+import com.comedymonkey.aetheris.memory.MemoryCategory;
+import com.comedymonkey.aetheris.mesh.QuadWriter;
+import com.comedymonkey.aetheris.mesh.SectionMesh;
+import com.comedymonkey.aetheris.scene.SectionKey;
+import com.comedymonkey.aetheris.shader.GlslPreprocessor;
+import com.comedymonkey.aetheris.testing.FakeDevice;
+
+/**
+ * What the renderer does with a ray tracer beyond the solid terrain's own rays (docs/phases/13): the late rays for what
+ * is drawn after those are sent (entities, water and glass), and the sun's maps traced by rays for what reads the world
+ * from the sun's side (the light in the air, the hand, and what has no late ray). Seen from outside, through a tracer
+ * that only records what it is asked, and the passes' bindings as the device is given them.
+ */
+class TracedFrameTest {
+	/** Where lib/terrain_frame.glsl has the two shadow maps' views and the late rays' flag (uDepthScale.w). */
+	private static final int SHADOW_VIEWS = 368, LATE_FLAG = 2844;
+	private static final double CAMERA_X = 100.5, CAMERA_Y = 64, CAMERA_Z = -200.5;
+	/** The section the camera is in, and the one in front of it, which is in view. */
+	private static final long HERE = SectionKey.pack(6, 4, -13), AHEAD = SectionKey.pack(6, 4, -14);
+
+	/** A tracer that answers with textures of the fake device and writes down what it was asked. */
+	private static final class Tracer implements SunTracer {
+		final FakeDevice fake;
+		final GpuTexture rays, mirror, late;
+		final GpuBuffer maps;
+		boolean picture = true, lateAnswers = true;
+		int traces, lateTraces, mapRequests;
+		float[] views;
+		float depthRange;
+		/** Whether the late rays were asked for after this frame's rays, as they must be. */
+		boolean lateAfterTrace = true, tracedThisFrame;
+
+		Tracer(FakeDevice fake) {
+			this.fake = fake;
+			rays = fake.createTexture(TextureDesc.of("tracer rays", 512, 512, TextureFormat.RGBA32F, MemoryCategory.FRAME));
+			mirror = fake.createTexture(TextureDesc.of("tracer mirror", 512, 512, TextureFormat.RGBA32F, MemoryCategory.FRAME));
+			late = fake.createTexture(TextureDesc.of("tracer late rays", 512, 512, TextureFormat.RGBA32F, MemoryCategory.FRAME));
+			maps = fake.createBuffer(new BufferDesc("tracer maps", (long) SUN_MAP_SIZE * SUN_MAP_SIZE * 8, BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
+		}
+
+		@Override
+		public GeometryArena.BufferSource meshBuffers() {
+			return (label, bytes) -> fake.createBuffer(new BufferDesc(label, bytes, BufferUsage.GPU_ONLY, MemoryCategory.MESH));
+		}
+
+		@Override
+		public void sectionStored(long section, GpuBuffer meshBuffer, long meshOffset, int solidVertices, int holedVertices, ByteBuffer blended, int blendedCount) {}
+
+		@Override
+		public void sectionReleased(long section) {}
+
+		@Override
+		public void structureStored(long structure, ByteBuffer vertices, int vertexCount, ByteBuffer blended, int blendedCount) {}
+
+		@Override
+		public void structurePlaced(long structure, float[] rotation, double x, double y, double z) {}
+
+		@Override
+		public void structureReleased(long structure) {}
+
+		@Override
+		public GpuTexture depthImage(int width, int height) {
+			return rays;
+		}
+
+		@Override
+		public GpuTexture mirrorImage() {
+			return mirror;
+		}
+
+		@Override
+		public void setEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {}
+
+		@Override
+		public void setAtlas(ByteBuffer pixels, int width, int height) {}
+
+		@Override
+		public GpuTexture trace(double cameraX, double cameraY, double cameraZ, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX,
+			float cameraFractionY, float cameraFractionZ, float towardsLightX, float towardsLightY, float towardsLightZ, float[] lightPlaces, int lightCount,
+			float[] mirrorLight) {
+			traces++;
+			tracedThisFrame = picture;
+			return picture ? rays : null;
+		}
+
+		@Override
+		public GpuBuffer sunMaps(float[] fromMaps, float range) {
+			mapRequests++;
+			views = fromMaps.clone();
+			depthRange = range;
+			return maps;
+		}
+
+		@Override
+		public GpuTexture lateImage() {
+			return late;
+		}
+
+		@Override
+		public GpuTexture traceLate() {
+			lateTraces++;
+			lateAfterTrace &= tracedThisFrame;
+			tracedThisFrame = false;
+			return lateAnswers ? late : null;
+		}
+
+		@Override
+		public String stats() {
+			return "";
+		}
+
+		@Override
+		public void close() {}
+	}
+
+	/** One call to the device that draws or dispatches: which program, and what it was given at each texture unit. */
+	private record Call(String method, String program, Map<Integer, String> textures, List<String> images) {}
+
+	private static final class Rig implements AutoCloseable {
+		final Map<Long, SectionMesh> meshes = new HashMap<>();
+		final FakeDevice fake = new FakeDevice(new MemoryBudget(1L << 31));
+		final TerrainStreamer streamer;
+		final TerrainRenderer renderer;
+		final List<Call> calls = new ArrayList<>();
+		ByteBuffer uniforms;
+
+		Rig() {
+			GfxDevice device = (GfxDevice) Proxy.newProxyInstance(GfxDevice.class.getClassLoader(), new Class<?>[] {GfxDevice.class},
+				(proxy, method, arguments) -> {
+					String name = method.getName();
+					if (name.equals("writeBuffer") && "terrain/frame uniforms".equals(((GpuBuffer) arguments[0]).label())) {
+						ByteBuffer data = (ByteBuffer) arguments[2];
+						int offset = (int) (long) arguments[1];
+						if (uniforms == null)
+							uniforms = ByteBuffer.allocateDirect(4096).order(ByteOrder.nativeOrder());
+						uniforms.put(offset, data, data.position(), data.remaining());
+					}
+					if (name.startsWith("draw") || name.equals("dispatchCompute") && arguments.length > 5)
+						calls.add(call(name, arguments));
+					try {
+						return method.invoke(fake, arguments);
+					} catch (InvocationTargetException e) {
+						throw e.getCause();
+					}
+				});
+			TerrainStreamer.Source source = section -> {
+				SectionMesh mesh = meshes.get(section);
+				return mesh == null ? TerrainStreamer.Source.Snapshot.EMPTY
+					: new TerrainStreamer.Source.Snapshot(TerrainStreamer.Source.State.READY, () -> mesh);
+			};
+			GlslPreprocessor.SourceLoader shaders = path -> Optional.of("#version 460 core\nvoid main() {}\n");
+			streamer = new TerrainStreamer(device, source);
+			renderer = new TerrainRenderer(device, streamer, shaders);
+		}
+
+		private static Call call(String name, Object[] arguments) {
+			String program = null;
+			Map<Integer, String> textures = new HashMap<>();
+			List<String> images = new ArrayList<>();
+			for (Object argument : arguments) {
+				if (argument instanceof GpuProgram one)
+					program = one.label();
+				if (argument instanceof List<?> list)
+					for (Object item : list) {
+						if (item instanceof TextureBinding binding)
+							textures.put(binding.unit(), binding.texture().label());
+						if (item instanceof ImageBinding binding)
+							images.add(binding.texture().label());
+					}
+			}
+			return new Call(name, program, textures, images);
+		}
+
+		private static ByteBuffer quad() {
+			QuadWriter writer = new QuadWriter(4);
+			for (float[] corner : new float[][] {{0, 0}, {0, 1}, {1, 1}, {1, 0}})
+				writer.vertex(corner[0], 1, corner[1], 0, corner[0], corner[1], 255, 255, 255, 255, 240, 240, 1, 0, 0, 1, 0);
+			return writer.take();
+		}
+
+		void section(long section, boolean blended) throws InterruptedException {
+			meshes.put(section, new SectionMesh(quad(), blended ? quad() : null, 0, null));
+			streamer.markDirty(section);
+			for (int i = 0; i < 2000; i++) {
+				streamer.frame();
+				TerrainStreamer.Stats stats = streamer.stats();
+				if (stats.building() == 0 && stats.waiting() == 0 && i > 2)
+					return;
+				Thread.sleep(1);
+			}
+			throw new AssertionError("the streamer never went idle: " + streamer.stats());
+		}
+
+		/** A view by day, the sun up. */
+		TerrainRenderer.View view() {
+			Matrix4f projection = new Matrix4f().setPerspective((float) Math.toRadians(70), 320f / 240f, 0.05f, 512);
+			return new TerrainRenderer.View(projection, CAMERA_X, CAMERA_Y, CAMERA_Z, 320, 240, 1, 2, 3, 4, 0.5f, 0.6f, 0.7f, 1, 100, 200, false, false, 0.6f, 0.8f, 0,
+				1, 1, 1, 0, 0.4f, 0.6f, 1, 0, 1, 0, 0.6f, 0.8f, 0, 0, 0, 0, Float.NaN, 0, 0.4f, 0);
+		}
+
+		/** One frame: its solid pass and its blended pass; what was drawn and dispatched is in {@link #calls}. */
+		void frame() {
+			calls.clear();
+			renderer.beginFrame();
+			renderer.draw(TerrainRenderer.Pass.OPAQUE, view());
+			renderer.draw(TerrainRenderer.Pass.TRANSLUCENT, view());
+		}
+
+		List<Call> of(String program) {
+			return calls.stream().filter(call -> program.equals(call.program())).toList();
+		}
+
+		Call only(String program) {
+			List<Call> found = of(program);
+			assertEquals(1, found.size(), "one call of " + program + " in " + calls);
+			return found.get(0);
+		}
+
+		float lateFlag() {
+			return uniforms.getFloat(LATE_FLAG);
+		}
+
+		@Override
+		public void close() {
+			renderer.close();
+			streamer.close();
+		}
+	}
+
+	/** Water and glass in view, entities relit: the late rays are sent after the frame's own, and every reader is given them. */
+	@Test
+	void theLateRaysAreSentAfterTheFramesRaysAndReadWhereTheyAnswer() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+
+			assertEquals(1, tracer.traces);
+			assertEquals(1, tracer.lateTraces);
+			assertTrue(tracer.lateAfterTrace, "the late rays go through what this frame's rays put together");
+			// the water and glass are drawn to say where they are, and the starts stored where the tracer reads them
+			assertEquals(1, rig.of("trace/see-through").size());
+			assertEquals(List.of("tracer late rays"), rig.only("trace/late").images());
+			assertEquals(1, rig.lateFlag(), "the shaders are told there are late answers");
+			// what the game drew is relit with them, and the water and glass are drawn with them and the see-through depth
+			assertEquals("tracer late rays", rig.only("foreign/light").textures().get(12));
+			Call blended = rig.only("terrain/forward");
+			assertEquals("tracer late rays", blended.textures().get(13));
+			assertEquals("g-buffer/water's surface", blended.textures().get(14));
+		}
+	}
+
+	/** The sun's maps are traced from the drawn maps' own views, made into depth textures, and read in their place. */
+	@Test
+	void theSunsMapsAreTracedFromTheDrawnMapsViewsAndReadInTheirPlace() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			rig.renderer.setVolumetric(1);
+			rig.frame();
+
+			assertEquals(1, tracer.mapRequests);
+			assertNotNull(tracer.views);
+			assertEquals(512, tracer.depthRange, "the drawn maps' depth: twice SHADOW_DEPTH");
+			// each view turned about undoes the drawn map's own view, as the shaders were given it
+			for (int map = 0; map < 2; map++) {
+				Matrix4f drawn = new Matrix4f().set(rig.uniforms.slice(SHADOW_VIEWS + map * 64, 64).order(ByteOrder.nativeOrder()));
+				Matrix4f back = new Matrix4f().set(tracer.views, map * 16);
+				Matrix4f both = drawn.mul(back, new Matrix4f());
+				assertTrue(both.equals(new Matrix4f(), 1.0e-3f), "map " + map + ": " + both);
+			}
+			assertEquals(2, rig.fake.depthDraws, "both maps made into depth textures");
+			assertEquals(2, rig.of("trace/sun map").size());
+			// the light in the air, what the game drew and the water and glass read the traced maps in the drawn ones' place
+			for (String reader : new String[] {"sky/volumetric", "foreign/light", "terrain/forward"}) {
+				Call call = rig.only(reader);
+				assertEquals("traced sun map 0", call.textures().get(6), reader);
+				assertEquals("traced sun map 1", call.textures().get(7), reader);
+			}
+			// the solid terrain still reads the drawn maps where it has no traced answer (far terrain)
+			assertEquals("shadow map 0", rig.only("terrain/resolve").textures().get(6));
+
+			// and the hand, drawn after the world, is lit from them too
+			rig.renderer.beforeHand();
+			rig.calls.clear();
+			rig.renderer.relightHand(0, 15);
+			Call hand = rig.only("foreign/light");
+			assertEquals("traced sun map 0", hand.textures().get(6));
+		}
+	}
+
+	/** A frame whose own rays found nothing to answer sends no late rays and traces no maps: the drawn maps are read. */
+	@Test
+	void withoutAPictureFromTheTracerTheDrawnMapsAreRead() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			tracer.picture = false;
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+
+			assertEquals(0, tracer.lateTraces);
+			assertEquals(0, rig.fake.depthDraws);
+			assertTrue(rig.of("trace/late").isEmpty());
+			assertEquals(0, rig.lateFlag());
+			Call blended = rig.only("terrain/forward");
+			assertEquals("shadow map 0", blended.textures().get(6));
+			assertNull(blended.textures().get(13));
+
+			// the tracer answers again: the next frame reads it
+			tracer.picture = true;
+			rig.frame();
+			assertEquals(1, tracer.lateTraces);
+			assertEquals(1, rig.lateFlag());
+		}
+	}
+
+	/** When the late rays bring nothing back, the shaders are told so and nothing reads them. */
+	@Test
+	void lateRaysThatBringNothingBackAreNotRead() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			tracer.lateAnswers = false;
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+
+			assertEquals(1, tracer.lateTraces);
+			assertEquals(0, rig.lateFlag());
+			assertNull(rig.only("foreign/light").textures().get(12));
+			assertNull(rig.only("terrain/forward").textures().get(13));
+		}
+	}
+
+	/** With nothing relit and no water or glass in view, there is nothing to send late rays from. */
+	@Test
+	void noLateRaysWithNothingToSendThemFrom() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.renderer.setRelightForeign(false);
+			rig.frame();
+			assertEquals(1, tracer.traces);
+			assertEquals(0, tracer.lateTraces);
+			assertTrue(rig.of("trace/late").isEmpty());
+			assertTrue(rig.of("trace/see-through").isEmpty());
+
+			// entities relit again: their late rays are sent, the water and glass not drawn for there are none in view
+			rig.renderer.setRelightForeign(true);
+			rig.frame();
+			assertEquals(1, tracer.lateTraces);
+			assertTrue(rig.of("trace/see-through").isEmpty());
+			assertFalse(rig.of("trace/late").isEmpty());
+		}
+	}
+
+	/** Without a tracer nothing of this is done: the picture is made as it was before rays. */
+	@Test
+	void withoutATracerNothingOfItIsDone() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setVolumetric(1);
+			rig.frame();
+			for (String program : new String[] {"trace/late", "trace/see-through", "trace/sun map"})
+				assertTrue(rig.of(program).isEmpty(), program);
+			assertEquals(0, rig.fake.depthDraws);
+			assertEquals(0, rig.lateFlag());
+			for (String reader : new String[] {"sky/volumetric", "foreign/light", "terrain/forward"})
+				assertEquals("shadow map 0", rig.only(reader).textures().get(6), reader);
+		}
+	}
+}

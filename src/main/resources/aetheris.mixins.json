@@ -9,6 +9,7 @@
     "GameRendererMixin",
     "LevelRendererMixin",
     "LightTextureMixin",
+    "RenderStateShardAccessor",
     "RenderSystemMixin",
     "RenderTargetMixin",
     "SectionCompilerMixin",
