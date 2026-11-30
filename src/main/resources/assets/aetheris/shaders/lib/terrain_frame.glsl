@@ -110,6 +110,18 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// water, z: how far below the water's surface the camera then is, in blocks, w: 1 when that surface has something
 	// lying on it (ice)
 	vec4 uLook;
+	// xy: the sub-pixel shift this frame's projection carries (docs/architecture/13-upscaling-and-frame-generation.md,
+	// stage U1), across and up, in clip space for each unit of w; uViewProjection includes it, and taking uJitter.xy * w
+	// off a point's clip position takes it out again. z: which phase of the shift's sequence this frame is, w: how many
+	// phases it has. All 0 while the world is not shifted.
+	vec4 uJitter;
+	// from last frame's camera-relative world position to last frame's clip space, without last frame's jitter: the main
+	// view of the frame before, for motion vectors (stage U2; upscale/motion.frag)
+	mat4 uMotionPrevious;
+	// xyz: how far the camera has moved since that frame (added to a position relative to this frame's camera, it gives
+	// the position relative to that frame's), w: 1 when there was such a frame, 0 when the chain was broken (the first
+	// frame, or a frame in which the world was not drawn)
+	vec4 uMotionFrame;
 };
 
 // How far in front of the camera what was drawn at a place on the screen is (0 to 1 across and up), from its depth as

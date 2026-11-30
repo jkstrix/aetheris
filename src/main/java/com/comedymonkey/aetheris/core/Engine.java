@@ -31,6 +31,8 @@ public final class Engine implements AutoCloseable {
 	private final java.util.List<String> tracingDevice;
 	private final TerrainStreamer terrain;
 	private final TerrainRenderer terrainRenderer;
+	/** Brings the world up to the window's size when it is drawn smaller, and the temporal upscaler (stages U3 and U4). */
+	private final com.comedymonkey.aetheris.upscale.Upscaler upscaler;
 	private final int terrainDrawScope = profiler.scope("terrain drawing");
 	private final int terrainScope = profiler.scope("terrain streaming");
 
@@ -51,10 +53,14 @@ public final class Engine implements AutoCloseable {
 		// closes only the device, and without this every failed start left the streamer's threads and buffers behind.
 		TerrainStreamer streamer = new TerrainStreamer(device, terrainSource);
 		TerrainRenderer renderer = null;
+		com.comedymonkey.aetheris.upscale.Upscaler upscaling = null;
 		try {
 			renderer = new TerrainRenderer(device, streamer, shaders);
+			upscaling = new com.comedymonkey.aetheris.upscale.Upscaler(device, shaders);
 			this.levelTimer = device.createTimer("level (game)");
 		} catch (RuntimeException | Error e) {
+			if (upscaling != null)
+				upscaling.close();
 			if (renderer != null)
 				renderer.close();
 			streamer.close();
@@ -62,6 +68,7 @@ public final class Engine implements AutoCloseable {
 		}
 		this.terrain = streamer;
 		this.terrainRenderer = renderer;
+		this.upscaler = upscaling;
 	}
 
 	/** A frame starts. */
@@ -70,6 +77,8 @@ public final class Engine implements AutoCloseable {
 			frameTimes.record(nowNanos - lastFrameStart);
 		lastFrameStart = nowNanos;
 		frames++;
+		terrainRenderer.frameStarted();
+		upscaler.timings().endFrame();
 		OptionalLong gpu;
 		while ((gpu = levelTimer.poll()).isPresent())
 			levelGpuMillis += (gpu.getAsLong() / 1.0e6 - levelGpuMillis) * 0.1;
@@ -119,6 +128,8 @@ public final class Engine implements AutoCloseable {
 		if (!inLevel)
 			return;
 		inLevel = false;
+		// the frame's world is complete and the hand not yet drawn: the motion vectors are made from its depth
+		terrainRenderer.levelDrawn();
 		levelTimer.end();
 		profiler.end(levelScope);
 	}
@@ -185,6 +196,11 @@ public final class Engine implements AutoCloseable {
 		return profiler.smoothedMillis(terrainScope);
 	}
 
+	/** What brings the world up to the window's size (stages U3 and U4). */
+	public com.comedymonkey.aetheris.upscale.Upscaler upscaler() {
+		return upscaler;
+	}
+
 	/** Frames since the engine switched on. */
 	public long frames() {
 		return frames;
@@ -197,6 +213,7 @@ public final class Engine implements AutoCloseable {
 			levelTimer.end();
 		}
 		levelTimer.close();
+		upscaler.close();
 		terrainRenderer.close();
 		terrain.close();
 		device.close();

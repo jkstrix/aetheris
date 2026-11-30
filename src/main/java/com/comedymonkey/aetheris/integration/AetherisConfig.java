@@ -38,6 +38,10 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.IntValue SHADOW_DISTANCE;
 	public static final ModConfigSpec.IntValue LIGHT_SHADOWS;
 	public static final ModConfigSpec.IntValue SHADOW_RESOLUTION;
+	public static final ModConfigSpec.BooleanValue JITTER;
+	public static final ModConfigSpec.BooleanValue MOTION_VECTORS;
+	public static final ModConfigSpec.IntValue RENDER_SCALE;
+	public static final ModConfigSpec.BooleanValue TEMPORAL_UPSCALER;
 
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -161,6 +165,22 @@ public final class AetherisConfig {
 			.comment("The shadow map's width and height in texels: 2048, 4096 or 8192. Other values are rounded to the nearest of these.")
 			.translation("aetheris.options.shadowResolution")
 			.defineInRange("shadowResolution", 4096, 2048, 8192);
+		JITTER = builder
+			.comment("Shift the world by a different fraction of a pixel every frame, as a temporal upscaler needs; the game, Aetheris and every other mod draw the world with the same shift, and the hand and the interface are not shifted. With nothing yet to put the frames together, the world shimmers by under a pixel: for checking only.")
+			.translation("aetheris.options.jitter")
+			.define("jitter", false);
+		MOTION_VECTORS = builder
+			.comment("Work out, for every pixel, where its surface was on the screen last frame, as a temporal upscaler needs. Costs one pass over the frame. The last debug layer (F8) shows them, and makes them while it is shown.")
+			.translation("aetheris.options.motionVectors")
+			.define("motionVectors", false);
+		RENDER_SCALE = builder
+			.comment("Draw the world at this percentage of the window's width and height and bring it up to the window's size afterwards; the hand and the interface are drawn at the window's size. 100 draws at the window's size, exactly as without this. The named steps are DLSS's: 67 quality, 58 balanced, 50 performance. Without the Temporal Upscaler the picture is stretched smoothly; with it, it is rebuilt from several frames.")
+			.translation("aetheris.options.renderScale")
+			.defineInRange("renderScale", 100, 50, 100);
+		TEMPORAL_UPSCALER = builder
+			.comment("Aetheris's own temporal upscaler: builds each frame from several jittered frames, with the motion vectors. At a render scale of 100 it is temporal anti-aliasing. Switches Jitter and Motion Vectors on while it is on.")
+			.translation("aetheris.options.temporalUpscaler")
+			.define("temporalUpscaler", false);
 		SPEC = builder.build();
 	}
 

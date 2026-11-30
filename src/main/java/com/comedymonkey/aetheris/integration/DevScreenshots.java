@@ -469,6 +469,7 @@ final class DevScreenshots {
 				String.format(java.util.Locale.ROOT, "%.3f", engine.levelCpuMillis()), String.format(java.util.Locale.ROOT, "%.3f", engine.levelGpuMillis()));
 			engine.terrainRenderer().timings().lines().forEach(line -> LOGGER.info("  {}", line));
 			LOGGER.info("  far terrain: {}", engine.terrainRenderer().describeFarTerrain());
+			LOGGER.info("  upscaling: {}", AetherisClient.upscalingState());
 			LOGGER.info("  shadow maps drawn that frame: {}; light sources in use: {}; light shadow pictures drawn: {}", engine.terrainRenderer().shadowRedraws(), engine.terrainRenderer().lightsInUse(),
 					engine.terrainRenderer().lightShadowRedraws());
 		}
