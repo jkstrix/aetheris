@@ -85,7 +85,7 @@ public abstract class GameRendererMixin {
 	@Inject(method = "renderItemInHand", at = @At(value = "INVOKE",
 		target = "Lnet/minecraft/client/renderer/ScreenEffectRenderer;renderScreenEffect(Lnet/minecraft/client/Minecraft;Lcom/mojang/blaze3d/vertex/PoseStack;)V"))
 	private void aetheris$handsDrawn(Camera camera, float partialTick, Matrix4f projection, CallbackInfo ci) {
-		AetherisClient.handsDrawn();
+		AetherisClient.handsDrawn(camera);
 	}
 
 	@Inject(method = "renderItemInHand", at = @At("RETURN"))

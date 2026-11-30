@@ -474,6 +474,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	private static final Comparator<double[]> NEAREST_FIRST = Comparator.comparingDouble(candidate -> candidate[0]);
 	private final TerrainStreamer.LightVisitor candidateVisitor = (x, y, z, reach, red, green, blue) -> candidate(x, y, z, reach, red, green, blue, -1);
 	private double[] extraLights = new double[0];
+	private double[] creatureLights = new double[0];
 	/** Lights from outside that the game's light levels know nothing of (AddedLights), and which of them were chosen. */
 	private double[] addedLights = new double[0];
 	private boolean[] addedInUse = new boolean[0];
@@ -1103,6 +1104,16 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * the world (x, y, z), how far it reaches in blocks, and its colour relative to plain torchlight (red, green, blue).
 	 * They are chosen among with the terrain's own. Null or empty for none.
 	 */
+	/**
+	 * Creatures that give light (a glow squid), as light sources: {@link AddedLights#NUMBERS} numbers each, as
+	 * {@link AddedLights} writes them, chosen among with all the other lights. Null for none. Told only when they are to
+	 * change: the lights are chosen again each time.
+	 */
+	public void setCreatureLights(double[] lights) {
+		creatureLights = lights == null ? new double[0] : lights;
+		gatheredVersion = -1;
+	}
+
 	public void setExtraLights(double[] lights) {
 		extraLights = lights == null ? new double[0] : lights;
 		gatheredVersion = -1;
@@ -1165,6 +1176,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		terrain.forEachLightNear(gatheredX, gatheredY, gatheredZ, LIGHT_RANGE, candidateVisitor);
 		for (int i = 0; i + 7 <= extraLights.length; i += 7)
 			candidate(extraLights[i], extraLights[i + 1], extraLights[i + 2], extraLights[i + 3], extraLights[i + 4], extraLights[i + 5], extraLights[i + 6], -1);
+		for (int i = 0; i + AddedLights.NUMBERS <= creatureLights.length; i += AddedLights.NUMBERS)
+			candidate(creatureLights[i], creatureLights[i + 1], creatureLights[i + 2], creatureLights[i + 3], creatureLights[i + 4], creatureLights[i + 5],
+				creatureLights[i + 6], -1);
 		for (int i = 0; i + AddedLights.NUMBERS <= addedLights.length; i += AddedLights.NUMBERS)
 			candidate(addedLights[i], addedLights[i + 1], addedLights[i + 2], addedLights[i + 3], addedLights[i + 4], addedLights[i + 5], addedLights[i + 6],
 				i / AddedLights.NUMBERS);

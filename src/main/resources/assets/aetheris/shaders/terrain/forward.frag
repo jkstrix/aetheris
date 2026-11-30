@@ -280,7 +280,7 @@ void main() {
 			// "no hole, just a faint glimmer of the moon". So as the light goes the window closes, and in the dark the
 			// surface is the dark water's colour all over, but for the moon: where the line of sight, bent as it leaves the
 			// water, points at the moon, a soft light on the skin, broken up by the waves, and the fuller the moon the more.
-			float dark = 1.0 - smoothstep(0.04, 0.30, lookWaterLight());
+			float dark = 1.0 - smoothstep(LOOK_WATER_NIGHT, 0.30, lookWaterLight());
 			vec3 skin = mix(below, vec3(0.50, 0.80, 0.80) * lookWaterLight(), window);
 			if (dark > 0.0) {
 				vec3 out_ = refract(sight, normal, 1.33);

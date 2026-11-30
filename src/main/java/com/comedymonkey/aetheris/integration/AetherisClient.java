@@ -82,6 +82,7 @@ public final class AetherisClient {
 			event.register(TOGGLE_LIGHTING);
 		});
 		modBus.addListener(McPbrAtlases::onStitched);
+		modBus.addListener(DrownedGlow::onAddLayers);
 		// Far terrain, the client's end. The link is the renderer's one source of tiles whatever kind of world this is:
 		// in singleplayer it reads the store of the client's own server; on a server with the mod it asks that server and
 		// keeps what arrives; on a server without it, it keeps what this client captures from the chunks it is sent.
@@ -470,6 +471,8 @@ public final class AetherisClient {
 				// Block entities (chests, signs, beds) are part of the world, as the terrain is: with rays they cast shadows
 				// whatever the entity shadows setting, and within the same reach as entities, for the same reason.
 				BlockEntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ);
+				// creatures that give light (glow squids), where they are this frame
+				CreatureLights.update(mc, renderer, partial, cameraX, cameraY, cameraZ);
 				// Lights other mods make through Veil, as they are this frame (their flicker and warm-up with them). The
 				// engine chooses among them with its own lights in the solid pass that follows.
 				withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.push(renderer, AetherisConfig.VEIL_LIGHTS.get(),
@@ -953,10 +956,16 @@ public final class AetherisClient {
 	 * From the mixin: the game has drawn the hands, and is about to draw the screen's overlays (the inside of water, of a
 	 * block, fire). Motion blur marks the hand here, while the depth the hands were drawn into holds them alone.
 	 */
-	public static void handsDrawn() {
+	public static void handsDrawn(net.minecraft.client.Camera camera) {
 		Engine engine = controller == null ? null : controller.engine();
 		if (engine == null || Minecraft.getInstance().level == null || !controller.drawsTerrain())
 			return;
+		// The hand is relit here, with only the hands drawn since the picture was kept, and not once the overlays are on
+		// it too. The hand is found as whatever has changed since then, and under water the overlay changes every pixel
+		// of the screen: the whole picture was then taken for the hand, and with a torch held its flame was drawn over
+		// everything bright on that side of the screen (the owner, of a torch held under water: "they should cast light
+		// but not look like everything is burning").
+		handDrawn(camera);
 		try {
 			MotionBlurring.handsDrawn(engine);
 		} catch (RuntimeException | Error e) {

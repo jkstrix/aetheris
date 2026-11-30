@@ -246,8 +246,13 @@ bool lookSubmerged() {
 }
 
 // How much daylight there is to light the water, 0 to 1: the sky's own brightness, less under ice.
+// the least light there is in water, at night
+const float LOOK_WATER_NIGHT = 0.07;
+
 float lookWaterLight() {
-	return clamp(dot(uSkyColor.rgb, LOOK_LUMA) * 1.7, 0.04, 1.0) * mix(1.0, 0.7, uLook.w);
+	// (never quite none: by night there is the moon's and the stars' in it, a little. At 0.04, as it first was, deep
+	// water at night was black; the owner asked for "a tiny bit of ambient light (not much though)")
+	return clamp(dot(uSkyColor.rgb, LOOK_LUMA) * 1.7, LOOK_WATER_NIGHT, 1.0) * mix(1.0, 0.7, uLook.w);
 }
 
 // The light water scatters back at a depth, in blocks below the surface.
