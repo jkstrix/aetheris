@@ -17,10 +17,11 @@ const float SKY_HAZE = 0.025;
 // How bright the sun and the moon are, in the scale the lighting uses, and the glow of the night sky itself.
 const float SKY_SUN = 4.6, SKY_MOON = 0.02;
 const vec3 SKY_NIGHT = vec3(0.0030, 0.0045, 0.0090);
-// How big the sun's disc and the moon look, as angles in radians from their middles to their edges. The moon is the
-// game's own size. The sun's disc is small (about two and a half degrees: five times the real one, a sixth of the game's
-// square): what is seen of the sun is not a disc but its glare, and the glare reaches about as far as the game's sun did.
-const float SKY_SUN_SIZE = 0.045, SKY_MOON_SIZE = 0.197;
+// How big the sun and the moon look, as angles in radians from their middles to their edges. The sun is small (about
+// two and a half degrees: five times the real one, a sixth of the game square): what is seen of the sun is not a disc
+// but its glare, and the glare reaches about as far as the game sun did. The moon is the same size as the sun, as the
+// real one is and as the owner asked on 2026-11-30 (it was the size of the game moon, 0.197, over four times as wide).
+const float SKY_SUN_SIZE = 0.045, SKY_MOON_SIZE = SKY_SUN_SIZE;
 
 // How many times the depth of air overhead a line of sight passes through, by how high it points (1 straight up, about
 // 38 along the horizon; Kasten and Young's formula).

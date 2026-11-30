@@ -95,6 +95,7 @@ public final class AetherisClient {
 			event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(MOD_ID, "overlay"), new DebugOverlay(controller)));
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre event) -> {
 			SEGMENTS.mark(FrameSegments.FRAME_START, System.nanoTime());
+			com.comedymonkey.aetheris.gfx.gl46.Gl46Trace.frameStart();
 			TerrainStreamer terrain = terrain();
 			if (terrain != null) {
 				Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
