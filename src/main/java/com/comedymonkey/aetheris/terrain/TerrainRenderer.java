@@ -443,7 +443,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private long atlasHandle = -1, lightmapHandle = -1;
 
 	private static final int CLEAR = 0, CULL_FIRST = 1, DRAW_FIRST = 2, PYRAMID = 3, CULL_SECOND = 4, DRAW_SECOND = 5, RESOLVE = 6, BLENDED = 7,
-		SHADOW = 8, FOREIGN = 9, SKY = 10, CLOUDS = 11, SHAFTS = 12, FAR = 13, FAR_SHADOW = 14, FAR_UPLOAD = 15, HISTORY = 16, MOTION = 17, LAMP_SHADOWS = 18;
+		SHADOW = 8, FOREIGN = 9, SKY = 10, CLOUDS = 11, SHAFTS = 12, FAR = 13, FAR_SHADOW = 14, FAR_UPLOAD = 15, HISTORY = 16, MOTION = 17, LAMP_SHADOWS = 18,
+		STRUCTURES = 19;
 
 	/**
 	 * One shadow map: the terrain's depth as the sun sees it, over a square of ground around the camera. There are two,
@@ -691,7 +692,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.shadowSampler = device.createSampler(new SamplerDesc("shadow map", true, SamplerDesc.Mips.NONE, true));
 		this.uniforms = device.createBuffer(new BufferDesc("terrain/frame uniforms", UNIFORM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload", "history", "motion",
-			"lamp shadows");
+			"lamp shadows", "structures");
 		this.far = new FarTerrainRenderer(device, shaders);
 		reserve(4096);
 		reserveIndices(16384);
@@ -1766,19 +1767,26 @@ public final class TerrainRenderer implements AutoCloseable {
 	private void drawStructuresAndGuest(View view) {
 		if (structures.structureCount() == 0 && gbufferGuest == null)
 			return;
-		writeUniforms(view, 0);
-		List<TextureBinding> atlases = textures();
-		atlases.add(bound(FOR_GBUFFER, 0, texture(view.atlasHandle(), true), atlasSampler));
-		atlases.add(bound(FOR_GBUFFER, 1, normalAtlas, atlasSampler));
-		atlases.add(bound(FOR_GBUFFER, 2, specularAtlas, atlasSampler));
-		device.pushDebugGroup("moving structures");
-		structures.drawGbuffer(gbuffer, atlases, uniforms, steady(view), view.cameraX(), view.cameraY(), view.cameraZ());
-		device.popDebugGroup();
+		timings.begin(STRUCTURES);
+		// The frame's numbers and the atlases are for the structures' own programs: a guest draws with its own, and with no
+		// structure in the world (a guest there all the same, Flywheel in the G-buffer) none of it is sent or bound, as when
+		// there is no guest either (docs/phases/15-idle-cost-of-moving-structures.md).
+		if (structures.structureCount() > 0) {
+			writeUniforms(view, 0);
+			List<TextureBinding> atlases = textures();
+			atlases.add(bound(FOR_GBUFFER, 0, texture(view.atlasHandle(), true), atlasSampler));
+			atlases.add(bound(FOR_GBUFFER, 1, normalAtlas, atlasSampler));
+			atlases.add(bound(FOR_GBUFFER, 2, specularAtlas, atlasSampler));
+			device.pushDebugGroup("moving structures");
+			structures.drawGbuffer(gbuffer, atlases, uniforms, steady(view), view.cameraX(), view.cameraY(), view.cameraZ());
+			device.popDebugGroup();
+		}
 		if (gbufferGuest != null) {
 			device.pushDebugGroup("foreign geometry into the g-buffer");
 			gbufferGuest.drawIntoGbuffer(new GbufferGuest.Frame(device, gbuffer, normalAtlas, specularAtlas, atlasSampler, view, engineLighting, sunTracer));
 			device.popDebugGroup();
 		}
+		timings.end(STRUCTURES);
 	}
 
 	/**
