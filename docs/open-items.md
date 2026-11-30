@@ -32,7 +32,7 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 - [ ] **RT17. Portal bending costs eight G-buffer reads a terrain pixel** whenever the look is on, portal in view or not (`terrain/resolve.frag:116-127`). For the optimisation pass.
 - [ ] **RT18. Lamp light through stained glass is one tint for all lamps at a pixel**, three bits a colour, the mean over the lamps that reach it (`gfx/vk/TracedSun.java`, `terrain/resolve.frag:225`). A red and a blue window lit by different lamps average.
 - [ ] **RT19. Bottom-level structures are not compacted**: 237 MB in the owner's world (`docs/phases/07-traced-sun-shadows-step1.md`). Compaction (a size query after the build, a copy into a structure of that size) usually halves it.
-- [ ] **RT16. Upscaling** (stage 7, Vulkan V4). Only a greyed-out button (`integration/AetherisVideoScreen.java:121`). Needs R-V.3 and R-11.2.
+- [ ] **RT16. Upscaling and frame generation** (stage 7, Vulkan V4). Planned on 2026-11-30 in `docs/architecture/13-upscaling-and-frame-generation.md`, with R-V.3 resolved there: jitter (U1), motion vectors (U2), render size apart from output size (U3), the engine's own temporal upscaler (U4), the bridge to NVIDIA's NGX (N1) and DLSS in the frame (N2), presenting through Vulkan (F0) and frame generation (F1). Today only a greyed-out button (`integration/AetherisVideoScreen.java:121`). NVIDIA's files are not shipped with the mod; N1 waits for the owner to put the DLSS SDK on the machine.
 
 ## Owner's decisions
 
@@ -48,6 +48,7 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 - [ ] **O4. Styling the Nether.** Not started, and not to be started until the engine is finished (the owner, 2026-11-30: "Nether isn't done, just the lava, we are going to style that later"). Only its lava has had art direction.
 
 - [x] **O5. End portal.** Passed by the owner on 2026-11-30 ("looks good") after the ringed worlds were made rare, scattered and drifting. `lib/endvoid.glsl`, `integration/VoidParticles.java`. Not to be changed without being asked.
+- [ ] **O6. Styling the End.** Asked for by the owner on 2026-11-30 as a task of its own: the End as a place (its sky, its light, its ground and islands, the void below), as the Nether is to be styled (O4). Not started. The End portal (O5) is done and is not part of this.
 
 ## Not yet seen by the owner
 
@@ -104,7 +105,7 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 - [x] **E3. Region-level culling.** Built, measured, and not merged: nothing to gain. Branch `e3-region-culling` (`d28b3d9`) tests sections a region of 4 by 4 by 4 at a time, and on the card it works, but at 32 chunks with 28,000 sections loaded (RTX 5090, 2026-11-30) the two culling passes cost 0.012 ms of GPU time a frame without it and 0.015 ms with it, for 2 to 9 MB more memory. Testing every section is already as good as free. The branch is kept in case a slower card shows otherwise.
 - [x] **E4. Veil lights in the engine's lighting** (phase 9). Merged 2026-11-30 (`docs/phases/10-veil-lights.md`): Veil's point and area lights are read each frame and lit by the engine, and the ones the engine lit are left out of Veil's own drawing. Unit tested; the game starts with it and logs no fault; not yet seen lighting a lamp (S7).
 - [ ] **E5. Engine Flywheel backend and meshing of contraptions and sub-levels** (phase 10).
-- [ ] **E6. Temporal anti-aliasing and jitter** (R-11.2).
+- [ ] **E6. Temporal anti-aliasing and jitter** (R-11.2). Stages U1 and U4 of `docs/architecture/13-upscaling-and-frame-generation.md` (RT16).
 - [ ] **E7. Dailies section counts** (R-D.1). No mixin on `hasRenderedAllSections` or `countRenderedSections`.
 
 ## Research not settled in code
