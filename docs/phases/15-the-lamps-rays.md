@@ -304,6 +304,10 @@ only when asked). Added and changed:
 - **Pixel and lamp correlation**: within the sphere the answer is drawn apart from the ray's place on the ball (see "What
   differs"). And the picture is read by the way from the lamp's middle to the pixel: for a pixel close to the sphere the
   ball's rays to it diverge a little more than the picture's do across a texel.
+- **The shapes' hashes and floats.** A model turned to an odd angle (a sign at 22.5 degrees) has corners that are not whole
+  64ths from the lamp; when its capture is anchored afresh (the block entities' and entities' anchors are on a grid of 64
+  blocks) a corner's last float place may round the other way, and the lamp's picture is made again for nothing: three
+  frames of its rays sent whole. Correct, and rare.
 - **Making pictures** costs while lamps are new or things change near them. A lamp whose block entity is animated (its
   head turning) would be made again and again with doubling waits, its rays sent whole meanwhile: correct, and no cheaper
   than today.
