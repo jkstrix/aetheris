@@ -610,7 +610,7 @@ public final class AetherisClient {
 
 	/** Gives the renderer the player's settings; see where it is called. */
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("Aetheris");
-	private static boolean tracedShadowsFailed;
+	private static final TracerSwitch tracerSwitch = new TracerSwitch();
 	private static int tracedShadowsFrames;
 
 	private static void settings(Minecraft mc, TerrainRenderer renderer, float[] sun, boolean fresh) {
@@ -659,21 +659,20 @@ public final class AetherisClient {
 		renderer.setTracedReflections(AetherisConfig.TRACED_REFLECTIONS.get());
 		renderer.setTracedBounce(AetherisConfig.TRACED_BOUNCE.get() / 100f);
 		boolean traced = (AetherisConfig.TRACED_SHADOWS.get() || Boolean.getBoolean("aetheris.devTraced")) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
-		if (!traced) {
-			renderer.setSunTracer(null);
-			tracedShadowsFailed = false;
-		} else if (renderer.sunTracer() == null && !tracedShadowsFailed) {
-			try {
-				// (the driver's compiled pipeline is kept in the game's folder, so a restart does not compile it again)
-				renderer.setSunTracer(com.comedymonkey.aetheris.gfx.vk.TracedSun.create(controller.engine().device(),
-					mc.gameDirectory.toPath().resolve(MOD_ID).resolve("vulkan-pipeline-cache.bin")));
-				EntityCapture.forget();
-				LOGGER.info("Traced shadows are on");
-			} catch (RuntimeException | LinkageError e) {
-				tracedShadowsFailed = true;
-				LOGGER.warn("Traced shadows could not start; the shadow maps are used. {}", e.toString());
-			}
-		} else if (fresh && Boolean.getBoolean("aetheris.devScreenshots") && renderer.sunTracer() != null && ++tracedShadowsFrames % 600 == 0) {
+		com.comedymonkey.aetheris.terrain.SunTracer tracerBefore = renderer.sunTracer();
+		// (the driver's compiled pipeline is kept in the game's folder, so a restart does not compile it again; and the new
+		// tracer is given to the renderer as it is made, so that a failure there counts as its failing to start)
+		com.comedymonkey.aetheris.terrain.SunTracer tracer = tracerSwitch.next(traced, tracerBefore, () -> {
+			com.comedymonkey.aetheris.terrain.SunTracer made = com.comedymonkey.aetheris.gfx.vk.TracedSun.create(controller.engine().device(),
+				mc.gameDirectory.toPath().resolve(MOD_ID).resolve("vulkan-pipeline-cache.bin"));
+			renderer.setSunTracer(made);
+			return made;
+		});
+		renderer.setSunTracer(tracer);
+		if (tracer != null && tracer != tracerBefore) {
+			EntityCapture.forget();
+			LOGGER.info("Traced shadows are on");
+		} else if (fresh && Boolean.getBoolean("aetheris.devScreenshots") && tracer != null && ++tracedShadowsFrames % 600 == 0) {
 			LOGGER.info("{}", renderer.sunTracer().stats());
 		}
 		// under water: how deep the camera is, found by going up through the water from it, and what lies on the water
