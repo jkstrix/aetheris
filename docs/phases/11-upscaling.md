@@ -1,8 +1,10 @@
 # Upscaling groundwork: jitter, motion vectors, render size
 
 Date: 2026-11-30. Stages U1 to U4 of `docs/architecture/13-upscaling-and-frame-generation.md` (items RT16 and E6 in
-`docs/open-items.md`). Built and unit-tested on branch `u-upscaling`; **nothing here has been run in the game**. Every
-setting is off by default, and with all of them off the frame is the frame of `main`.
+`docs/open-items.md`). **U1 (jitter) and U2 (motion vectors) are built** and unit-tested on branch `u-upscaling`.
+**U3 stopped at its research (R-U.1)**: neither of the plan's two ways is sound without changing Veil, so no code of U3
+was written, and **U4 was not started**. Nothing here has been run in the game. Every setting is off by default, and
+with them off the frame is the frame of `main`.
 
 ## U1. Jitter
 
@@ -127,6 +129,153 @@ into the shifted world (it would sit half a pixel off). None was found in the so
 - True motion of anything that moves by itself. The engine draws no moving structures yet (E5); the mask and the free
   room in the format are where they would go.
 
+## U3. Render size apart from output size: research R-U.1, and why this work stops here
+
+U3 began, as the plan asks, with research written down before any code: how the game sizes its main target, what each
+installed mod does with that size, and which of the plan's two ways is sound. Read from the decompiled sources of
+Minecraft 1.21.1 with NeoForge, Veil 4.3.2 (as shipped in Sable 2.0.6), Flywheel, Sable, Aeronautics, Simulated and
+Create. The evidence says **neither way is sound without changing another mod**, so no code of U3 was written and,
+as instructed, U4 was not started either.
+
+### How the game sizes and uses its main target
+
+- `Minecraft.mainRenderTarget` is a `private final` field (`Minecraft.java:309`). It is resized only in
+  `resizeDisplay` (`:1331`), to the window's size, followed by `gameRenderer.resize` (`:1333`), which resizes the post
+  chains and `LevelRenderer`'s targets. It is presented with `mainRenderTarget.blitToScreen(window width, height)`
+  (`:1210`), through the field, not the getter.
+- `RenderTarget.bindWrite(true)` sets the viewport to `viewWidth` by `viewHeight` (`RenderTarget.java:198`);
+  `clear()` calls `bindWrite(true)` (`:250-252`); `RenderStateShard`'s output targets bind with `bindWrite(false)`,
+  which leaves the viewport as it was. `LevelRenderer.renderLevel` clears the outline, item-entity and weather targets
+  (each `bindWrite(true)` at its own size) and then binds main with `bindWrite(false)`.
+- Vanilla's `PostChain`s (entity outlines, the transparency chain, `GameRenderer`'s post effect) keep the main target
+  object they were made with and size their own targets from its `viewWidth` when made; `PostPass` sets the viewport
+  from its output target and clears it.
+- `GameRenderer.renderLevel` sets the viewport to the window's size before the world, and the world's projection has
+  the window's aspect.
+
+### What each mod does with it
+
+**Veil** (the one that decides it):
+
+- Its *dynamic buffers* (albedo, normal and the rest that its lights read) are textures sized from the window when
+  Veil starts (`VeilRenderer.java:62`) and resized only in `GameRenderer.resize` (its `PipelineGameRendererMixin`,
+  TAIL). While any is active, every render type that draws into the main target carries `DynamicBufferShard`, which
+  binds a framebuffer `DynamicBufferManager.setupRenderState` made **once per name, wrapping the main target's colour
+  and depth texture identifiers as they were when it was made**, sized `renderTarget.width` by `height`, and binds it
+  with `bind(true)`, which sets the viewport to that size (`DynamicBufferManager.java:221-253`, `DynamicBufferShard`,
+  `AdvancedFboImpl.java:85-90`). The cache is dropped only on a resize or when the set of active buffers changes.
+  They are active whenever Veil has a light to draw (`LightRenderer`), and in the owner's pack they are held on by
+  Flight Goggles Compat while any of its lamps is lit, and by Aetheris itself (`aetheris:veil_lights`, phase 10).
+- Its light pass draws light volumes into its own `veil:light` framebuffer (screen-sized from the window) and finds each
+  pixel's place on the screen as `gl_FragCoord.xy / ScreenSize` (`light/point.fsh:21`, `area.fsh:49`), where
+  `ScreenSize` is the window's size (vanilla `ShaderInstance.setDefaultUniforms`).
+- Its own way of drawing the world at another size, `VeilLevelPerspectiveRenderer`, is exactly the plan's "smaller
+  targets": it overwrites the main target's framebuffer, size and view size with a framebuffer of its own
+  (`veil$setWrapper`), sets the window's width and height to that size (`:104-105`), draws the level, and puts both
+  back. It works for Veil because `DynamicBufferShard` does nothing while a perspective is being drawn
+  (`!VeilLevelPerspectiveRenderer.isRenderingPerspective()`): Veil switches its own buffers off for it.
+
+**Flywheel**: the depth pyramid for its culling is sized from the main target's width and height every frame
+(`DepthPyramid.java:25-28`) and reads the main depth across the whole texture (`downsample_first.glsl:11`,
+`uv = (texel + 0.5) / size`); its order-independent transparency is sized from the main target each frame and reads
+pixels by `gl_FragCoord`. No mixin into any resize or into `RenderTarget`.
+
+**Sable**: its water occlusion buffers are sized from the main target every frame, drawn with `bind(true)` (their whole
+size as the viewport) (`WaterOcclusionRenderer.java:68-75, 86, 101`), and read in the translucent shader at
+`gl_FragCoord.xy / ScreenSize` with `ScreenSize` the window's size (`:125-128`).
+
+**Aeronautics**: the balloon overlay is a framebuffer sized from the window, compared every frame
+(`ClientBalloonEffectRenderer.java:48-50`), drawn with `bind(false)` (the viewport as it was), then put over the frame
+by a Veil post pipeline that samples it, the main colour and the main depth at the same 0-to-1 place; levitite reads
+main depth at `gl_FragCoord.xy / ScreenSize`.
+
+**Simulated**: fixed-size framebuffers (1024 square) and sub-level drawing through Veil's dynamic framebuffer with
+`bind(true)`. **Create**: reads the window's size only in screens; nothing that touches the frame.
+
+### The two ways, measured against that
+
+**Smaller targets** (the main target is render size during the world, output size for the hand and interface). Done as
+Veil does it, by overwriting the main target's fields for the world and putting them back after: every mod that asks
+the main target for its size each frame (Flywheel, Sable's buffers, Veil's wrapper of `minecraft:main`) would see a
+smaller, consistent frame, and faking the window's size as Veil does would mend `ScreenSize`. What it cannot mend
+is Veil's dynamic-buffer framebuffer: made once and kept, wrapping the main target's textures as they were when made,
+sized at output size, and bound with its own viewport for every entity, block entity and particle drawn while Veil's
+buffers are on (which in the owner's pack is whenever a lamp is lit). Either the world's creatures would be drawn into
+the output-size textures at output size while the terrain is in the render-size ones, or, if the cache were made during
+the world pass, the hand and the interface's items would be drawn into the render-size textures afterwards. Keeping the
+main target at render size for good instead puts the hand, the interface, screenshots and presenting the frame at the
+wrong size, and presenting is the other work's to change, not this one's. Veil gets away with this only by switching its
+buffers off for its own perspectives, which for the main view would switch off Veil's lights and Flight Goggles
+Compat's lamps.
+
+**Smaller viewport** (targets stay output size; the world is drawn into a corner). Every `bind(true)` resets the
+viewport to a whole framebuffer: Veil's dynamic-buffer framebuffer for every entity draw while its buffers are on,
+Sable's water occlusion, vanilla's `clear()` of the outline and weather targets followed by `bindWrite(false)` on main.
+Flywheel's culling reads the whole depth texture as the picture, so it would cull against a quarter-filled depth
+(Create's contraptions vanishing or flickering). Veil's lights would reconstruct places with `gl_FragCoord / ScreenSize`
+over the whole window while the picture is in a corner. Each of these is another mod's shader or code.
+
+### Decision
+
+Neither way can be made sound with what this work may change (additive mixins; nothing of another mod's redirected,
+overwritten or patched). The deciding fact is Veil's cached dynamic-buffer framebuffer, which is in play in the owner's
+pack whenever a lamp is lit; Flywheel's whole-texture depth pyramid and Sable's window-sized `ScreenSize` close off the
+viewport way independently. So, as the brief says, this work stops at the end of U2: no half of U3 was built, and U4,
+which the plan builds on U3, was not started.
+
+What would open U3, for the owner to choose between (none is done here):
+
+1. **Smaller targets, with Veil's cooperation**: Veil dropping or rebuilding its per-name dynamic-buffer framebuffers when
+   the main target's textures change (a change in Veil, or an API of Veil's to ask for it). With that, the Veil-style
+   swap of the main target's fields plus the window's size during the world pass looks sound against everything else
+   read here. To be raised with Veil's authors.
+2. **Render scale inside the engine only**: the game's frame stays output size; the engine's own costly passes (the
+   lighting resolve, rays, light in the air) run at a lower internal size and are brought up in the engine's own
+   passes. It needs no other mod to change, but it does not lower the cost of what the game and other mods draw, and it
+   is not the input DLSS wants (the whole frame at render size). It would change the plan.
+3. **Temporal anti-aliasing at the native size** (U4 at scale 1.0, item E6) needs no render size apart from the output
+   size and builds only on U1 and U2. It was not built, the brief saying to stop at the end of U2 when U3 cannot be
+   built; it is the natural next step if the owner wants it.
+
+A finding for U4 and N2 whichever way is chosen: the engine has no colour before tone mapping to hand an upscaler.
+Each of its passes fits its light to the screen (`toScreen`, `lib/lighting.glsl`) and grades it (`lookGrade`) as it
+writes into the game's main colour, which is RGBA8 (constraint C6), and the game and other mods draw into the same
+texture in screen colour. "Tone mapping and the look's grading moved after the upscaler" (plan, section 2) needs an
+HDR main target, which changes what Flywheel, Veil and Aeronautics read: the same kind of change as U3, and to be
+researched with it. Bloom alone could move (it is composited over the frame in one pass). Whether DLSS's path for
+screen-colour input is good enough is for N2 to find out.
+
+## Design decisions
+
+- **The jitter goes in front of the projection, in the one place the game makes it**, so the game and every mod share
+  it and nothing has to be told; the engine reads it back by equality, not by being called in order.
+- **Ray starts and every position found from depth use the shifted inverse**, contrary to the plan's list; see the table
+  in U1. Culling, the kept view and motion use the unshifted.
+- **The jitter mixin is in `GameRendererMixin`, which the engine requires** (`AetherisMixinPlugin.TARGETS`), as the
+  project's rule for mixins has it; if a later game version moved the call, the engine would refuse to start (and say
+  which mixin is missing) rather than run without it.
+- **Motion vectors are measured from the frame's first solid pass**, and made once a frame, so other mods' extra views
+  of the world neither take their place nor make them twice.
+- **Motion vectors are in shares of the screen**, last frame's place less this frame's; DLSS takes them with a scale
+  factor, and the engine's upscaler would read them the same way.
+
+## Risks
+
+- **R-11.2, jitter in every mod's drawing**, as in U1: a mod that compares projections between frames, or draws a
+  screen-aligned overlay from a projection of its own, can misbehave with jitter on. Off by default.
+- **The motion mask counts the engine's water and glass with other mods' drawing**, so an upscaler trusts them less than
+  the terrain. Deliberate (water moves), but glass will be softer under an upscaler than terrain.
+- **Motion of things that move by themselves** (creatures, Create's contraptions, Sable's ships) is the camera's only, as
+  the plan says; they will smear under any temporal upscaler until the engine draws them (E5).
+- **A world drawn again inside the frame before the main view** (no mod read does this; Veil's perspectives come after)
+  would be taken as the main view for motion.
+
+## Debt
+
+- U3 and U4 are not built (above). The greyed-out "Upscaling (DLSS)" button stays greyed out.
+- `uJitter.zw` (phase, number of phases) is read by no shader yet; it is there for a frame capture to show and for U4.
+- The motion image is not read by anything but its debug view until U4 or N2 exists.
+
 ## Not verified, plainly
 
 Nothing in this note has been seen running. In particular for U1: that the world shimmers by under a pixel and nothing
@@ -135,5 +284,29 @@ same shift as the terrain; that the hand and the interface are steady; that `@Lo
 as it does in the dev build's compile.
 
 For U2: that the debug view shows grey standing still, the same colour along a row when turning, more near than far
-when walking; that the mask is dark on creatures and Create's parts; that the two new shaders compile on the card (they
-were put through the preprocessor by `ShaderFilesTest`, not through a GLSL compiler); and the pass's GPU time.
+when walking; that the mask is dark on creatures and Create's parts; and the pass's GPU time. The two new shaders, and
+the programs that include the grown uniform block (`terrain/resolve.frag` with `FAR_SHADOWS`, `terrain/gbuffer.vert`,
+`cull/sections.comp`, `terrain/forward.frag`, `foreign/light.frag`, `sky/sky.frag`, `far/terrain.vert`,
+`trace/denoise.frag`), were compiled outside the game with the shaderc the mod ships, for OpenGL 4.5, by a throwaway
+program that is not committed: all compile. Compiling is not running.
+
+## To be looked at in game
+
+With the full mod set (Create, Sable, Aeronautics, Veil, Flight Goggles Compat), engine on, settings on the Aetheris
+video screen under "Ray tracing and upscaling". The overlay's report, or `-Daetheris.devScreenshots=true`, writes the
+line `upscaling: render WxH, output WxH; jitter ...; motion vectors ...` to the log.
+
+1. **Everything off** (as installed): the frame is as on `main`; the log line says `jitter off; motion vectors not made`.
+2. **Jitter on**, standing still: the world shimmers by under a pixel (edges crawl, fine detail flickers); the hand,
+   the crosshair and the interface are steady; no culling pops at the screen's edges; shadows do not crawl more than
+   without it; the log says `jitter phase p of 8`. Then, still with jitter on, look at what other mods draw against the
+   terrain: Create's contraptions and belts, a Sable ship, an Aeronautics balloon (its overlay), Flight Goggles Compat's
+   lamps and their light, block outlines, entity shadows. None should sit or flicker half a pixel apart from the terrain
+   behind it. F10 to vanilla and back works with jitter on.
+3. **Motion vectors**: F8 to the last layer, "motion vectors". Standing still: all grey (darker grey on creatures and
+   other mods' parts). Turning on the spot: one colour across the whole picture along a row, near and far alike, and
+   magenta along the edge that has just come into view. Walking forward: colours grow from the middle outwards, strong
+   near and faint far. Creatures and Create's moving parts show the camera's motion only and are darker. With Motion
+   Vectors switched on (and the debug layer back to the picture) the log gives their GPU time.
+4. **Upscaling (U3, U4)**: nothing to see; the button stays greyed out. The choice to make is in "U3 ... Decision".
+
