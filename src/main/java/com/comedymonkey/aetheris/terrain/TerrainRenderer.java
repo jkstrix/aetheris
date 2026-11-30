@@ -397,6 +397,15 @@ public final class TerrainRenderer implements AutoCloseable {
 	private boolean tracedReflections = true, tracedRefraction = true;
 	/** Whether far terrain is given to the tracer (setTracedFarTerrain). */
 	private boolean tracedFarTerrain = true;
+	/**
+	 * How many of the frame's rays are sent (setTracedRayShares; docs/phases/15-cost-of-the-frames-rays.md): 1 for every
+	 * lamp at every pixel, 2 for half of them at each pixel in turn; one pixel in how many is sent a bounced ray. And this
+	 * frame's half of the lamps, 0 or 1, or -1 where every lamp was asked about (or nothing was traced); and the frames
+	 * counted for the turn.
+	 */
+	private int tracedLampRays = 1, tracedBounceRays = 1, lampsHalf = -1, rayTurns;
+	/** Where the frame's numbers for those (uRayShares, lib/terrain_frame.glsl) are in the uniform block. */
+	static final int RAY_SHARES_AT = 2800;
 	private final float[] mirrorLight = new float[11];
 	private int tracerAtlasWidth, tracerAtlasHeight;
 	private boolean tracerFailed;
@@ -2078,6 +2087,21 @@ public final class TerrainRenderer implements AutoCloseable {
 		tracedBounce = Math.max(0, strength);
 	}
 
+	/**
+	 * How many of the frame's rays are sent while there is a tracer, where they are traded for the picture
+	 * (docs/phases/15-cost-of-the-frames-rays.md). Both 1 by default, the picture as it was approved.
+	 *
+	 * @param lampRays   1: every lamp in reach is asked about at every pixel, every frame; 2: each pixel asks about half
+	 *                   of them, the half changing every frame, and the other half's answers are taken from the pixels
+	 *                   beside it (half the lamps' rays)
+	 * @param bounceRays one pixel in this many, 1 to 4, is sent a bounced ray each frame, chosen afresh each frame, and
+	 *                   the bounced light is gathered from those (a share of the bounced rays)
+	 */
+	public void setTracedRayShares(int lampRays, int bounceRays) {
+		tracedLampRays = Math.max(1, Math.min(2, lampRays));
+		tracedBounceRays = Math.max(1, Math.min(4, bounceRays));
+	}
+
 	public SunTracer sunTracer() {
 		return sunTracer;
 	}
@@ -2088,6 +2112,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		tracedMirror = null;
 		bounceTraced = false;
 		tracedMapsMade = false;
+		lampsHalf = -1;
 		// (what the lamps' steadying made last frame is there to build on only if it was made last frame)
 		boolean lampsLastFrame = lampsSteadied;
 		lampsSteadied = false;
@@ -2157,11 +2182,16 @@ public final class TerrainRenderer implements AutoCloseable {
 				shadowMaps[i].matrix.invert(mapView).get(mapViews, i * 16);
 			GpuBuffer maps = sunTracer.sunMaps(mapViews, 2 * SHADOW_DEPTH);
 			sunTracer.setBentLight(tracedRefraction);
+			// (half the lamps at each pixel where so set, the half changing every frame: the lighting pass and the lamps'
+			// steadying are told which, uRayShares and the lamps' region)
+			int half = tracedLampRays >= 2 ? rayTurns++ & 1 : -1;
+			sunTracer.setRayShares(half < 0 ? 0 : 1 + half, tracedBounceRays);
 			tracedLight = sunTracer.trace(view.cameraX(), view.cameraY(), view.cameraZ(), uniformBytes.getInt(176), uniformBytes.getInt(180), uniformBytes.getInt(184), uniformBytes.getFloat(192),
 				uniformBytes.getFloat(196), uniformBytes.getFloat(200), uniformBytes.getFloat(336), uniformBytes.getFloat(340), uniformBytes.getFloat(344), tracerLights, lit,
 				mirror != null ? mirrorLight : null);
 			if (tracedLight != null && maps != null)
 				makeTracedMaps(maps);
+			lampsHalf = tracedLight != null ? half : -1;
 			tracedMirror = tracedLight != null && mirroring ? mirror : null;
 			bounceTraced = tracedLight != null && mirror != null && bouncing;
 			if (tracedLight != null) {
@@ -2246,7 +2276,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			lampsRegion = device.createBuffer(new BufferDesc("lamp shadows' region", lampsRegionBytes.capacity(), BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 		int[] area = LampReach.join(region, steadyLampsHeld[steadyTurn]);
 		lampsRegionBytes.putInt(0, region[0]).putInt(4, region[1]).putInt(8, region[2]).putInt(12, region[3]);
-		lampsRegionBytes.putInt(16, area[0]).putInt(20, area[1]).putInt(24, air ? 1 : 0).putInt(28, 0);
+		// (and which half of the lamps each pixel's rays asked about, 0 for all of them: trace/lamps.comp's uArea.w)
+		lampsRegionBytes.putInt(16, area[0]).putInt(20, area[1]).putInt(24, air ? 1 : 0).putInt(28, lampsHalf < 0 ? 0 : 1 + lampsHalf);
 		device.writeBuffer(lampsRegion, 0, lampsRegionBytes);
 		device.pushDebugGroup("lamp shadows, steadied");
 		lampsKept = lastFrame;
@@ -2945,6 +2976,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		// (uEntityShadow.x: far terrain was in this frame's rays, so its pixels too read the traced answer)
 		uniformBytes.putFloat(2816, farTraced() ? 1 : 0);
 		uniformBytes.putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, tracedMirror != null ? 1 : 0).putFloat(2828, bounceTraced ? tracedBounce : 0);
+		uniformBytes.putFloat(RAY_SHARES_AT, tracedLight != null && lampsHalf >= 0 ? 2 : 1).putFloat(RAY_SHARES_AT + 4, Math.max(lampsHalf, 0)).putFloat(RAY_SHARES_AT + 8, 0)
+			.putFloat(RAY_SHARES_AT + 12, 0);
 		previousViewProjection.get(2672, uniformBytes);
 		for (int i = 0; i < 4; i++)
 			uniformBytes.putFloat(BEND_AT + i * 4, bendHeat[i]).putFloat(BEND_AT + 16 + i * 4, bendPortal[i]);

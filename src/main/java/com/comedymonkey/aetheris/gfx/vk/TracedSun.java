@@ -489,6 +489,12 @@ public final class TracedSun implements SunTracer {
 	private boolean lateAllowed;
 	/** Whether light through glass is bent (setBentLight). */
 	private boolean bentLight;
+	/**
+	 * How many of the frame's rays are sent (setRayShares): 0 for every lamp at every pixel, or 1 and 2 for half of them in
+	 * turn; and one pixel in how many is sent a bounced ray. Given to the shader in the push constants' two spare numbers,
+	 * the sky's colours' fourth (frame.overhead.w and frame.horizon.w).
+	 */
+	private int lampTurn, bounceShare = 1;
 	private float lateTowardsX, lateTowardsY, lateTowardsZ;
 
 	// the sun's maps (sunMaps): where they are traced to, shared with OpenGL, and where each frame's two views go
@@ -1286,6 +1292,12 @@ public final class TracedSun implements SunTracer {
 		bentLight = on;
 	}
 
+	@Override
+	public void setRayShares(int lampTurn, int bounceShare) {
+		this.lampTurn = Math.max(0, Math.min(2, lampTurn));
+		this.bounceShare = Math.max(1, Math.min(4, bounceShare));
+	}
+
 	private void releaseImages() {
 		if (raysImage == null)
 			return;
@@ -1478,7 +1490,9 @@ public final class TracedSun implements SunTracer {
 					.putInt(28, (mirrorLight != null ? (int) mirrorLight[10] : 0) | (bentLight ? MODE_BENT : 0));
 				for (int i = 0; i < 9; i++)
 					push.putFloat(32 + (i / 3) * 16 + (i % 3) * 4, mirrorLight != null ? mirrorLight[i] : 0);
-				push.putFloat(44, mirrorLight != null ? mirrorLight[9] : 0).putFloat(60, 0).putFloat(76, 0);
+				push.putFloat(44, mirrorLight != null ? mirrorLight[9] : 0);
+				// (the two spare numbers: how many lamps' and bounced rays are sent, setRayShares)
+				push.putFloat(60, lampTurn).putFloat(76, bounceShare);
 				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle());
 				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, stack.longs(set.handle()), null);
 				vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
@@ -3245,7 +3259,8 @@ public final class TracedSun implements SunTracer {
 			if (pixel.x >= size.x || pixel.y >= size.y)
 				return;
 			bool mirrors = (frame.bases.w & 1) != 0 && mirrored(pixel);
-			// (which pixel of the picture this is, is not known here and must not be used: shaders/trace/depth.comp)
+			// (which pixel of the picture this is, is not known here and must not be used for a place: shaders/trace/depth.comp;
+			// the lamps' halves, below, go only by whether its column is even or odd)
 			vec4 start = imageLoad(rays, pixel);
 			if (start.w < 0.5) {
 				imageStore(rays, pixel, vec4(0.0, 0.0, 0.0, 0.5));
@@ -3287,7 +3302,17 @@ public final class TracedSun implements SunTracer {
 			uint listedCount = 0u;
 			vec3 lampTint = vec3(0.0);
 			float lampsCounted = 0.0;
+			// Half the lamps at each pixel, where that is asked for (TracedSun.setRayShares; a setting, off by default): those
+			// whose number added to the pixel's column and to the turn is even, the turn changing every frame, so that the
+			// pixels beside, in the next column, ask the other half. The passes that read the answers know the rule and take
+			// each lamp's answer from the pixels that asked (trace/lamps.comp, lib/lighting.glsl). This is the one place the
+			// tracer goes by which pixel it is at: it rests on the two APIs agreeing which pixel of a shared image is where,
+			// as they have since docs/phases/09-vulkan-device-compute.md (and even the fault found there kept a pixel's
+			// column even or odd: it moved whole blocks four pixels wide).
+			int lampTurn = int(frame.overhead.w + 0.5);
 			for (int i = 0; i < frame.bases.z; i++) {
+				if (lampTurn != 0 && ((pixel.x + i + lampTurn - 1) & 1) != 0)
+					continue;
 				vec4 one = light[frame.bases.y + i];
 				vec3 to = place - one.xyz;
 				float away = length(to);
@@ -3403,8 +3428,15 @@ public final class TracedSun implements SunTracer {
 				}
 				imageStore(lamps, pixel, uvec4(words, 0u, 0u));
 			}
-			if ((frame.bases.w & 2) != 0 && !mirrors)
-				bounced(pixel, place, normal, grain);
+			if ((frame.bases.w & 2) != 0 && !mirrors) {
+				// (one pixel in frame.horizon.w is sent its bounced ray each frame, chosen afresh each frame: 1, every pixel, by
+				// default; the others say they were not asked, 3 in alpha, and trace/bounce.frag gathers the answers there are)
+				float share = frame.horizon.w;
+				if (share <= 1.0 || hash(place * 211.0 + frame.towardsSun.w * 3.7 + 5.0) * share < 1.0)
+					bounced(pixel, place, normal, grain);
+				else
+					imageStore(mirror, pixel, vec4(0.0, 0.0, 0.0, 3.0));
+			}
 		}
 		""";
 }

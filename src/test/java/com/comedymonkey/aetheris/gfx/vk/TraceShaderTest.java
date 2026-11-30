@@ -899,6 +899,24 @@ class TraceShaderTest {
 		assertTrue(shader.contains("bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);"));
 	}
 
+	@Test
+	void howManyLampsAndBouncedRaysAreSentRidesInThePushConstantsSpareNumbersAndAPixelNotAskedSaysSo() throws IOException {
+		// (docs/phases/15-cost-of-the-frames-rays.md) the two numbers of the push constants no one read: the sky's colours' fourth
+		String java = readJava("gfx/vk/TracedSun.java");
+		assertTrue(java.contains("push.putFloat(60, lampTurn).putFloat(76, bounceShare);"));
+		assertTrue(shader.contains("int lampTurn = int(frame.overhead.w + 0.5);") && shader.contains("float share = frame.horizon.w;"));
+		assertFalse(shader.contains("frame.overhead.rgb") || shader.contains("frame.overhead.xyz"), "nothing else reads the first of them");
+		// a pixel not sent its bounced ray this frame says so, 3 in alpha, which the gathering passes by and every other
+		// reader of the mirror's image takes for no mirrored answer (theirs are those in alpha 1)
+		assertTrue(spaced(shader).contains("if (share <= 1.0 || hash(place * 211.0 + frame.towardsSun.w * 3.7 + 5.0) * share < 1.0) bounced(pixel, place, normal, grain); "
+			+ "else imageStore(mirror, pixel, vec4(0.0, 0.0, 0.0, 3.0));"));
+		String bounce = spaced(Files.readString(ROOT.resolve("trace/bounce.frag")));
+		assertTrue(bounce.contains("if (one.a < 1.5 || one.a > 2.5 || there >= 1.0) continue;"));
+		assertTrue(bounce.contains("else if (count == 0.0 && unasked > 0.0) now = kept.rgb;"), "where none round about was asked, what was kept stands");
+		assertTrue(Files.readString(ROOT.resolve("terrain/resolve.frag")).contains("traced.a > 0.5 && traced.a < 1.5"));
+		assertTrue(Files.readString(ROOT.resolve("terrain/forward.frag")).contains("traced.a > 0.5 && traced.a < 1.5"));
+	}
+
 	/** A source with every run of spaces, tabs and line ends made one space, for finding lines in it however they are laid out. */
 	private static String spaced(String source) {
 		return source.replaceAll("\\s+", " ");

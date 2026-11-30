@@ -130,6 +130,14 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 				new OptionInstance.IntRange(0, 300), AetherisConfig.TRACED_BOUNCE.get(), AetherisConfig.TRACED_BOUNCE::set));
 		// light bent by glass (docs/phases/14-light-through-glass.md)
 		list.addSmall(toggle("tracedRefraction", AetherisConfig.TRACED_REFRACTION.get(), AetherisConfig.TRACED_REFRACTION::set));
+		// how many of the frame's rays are sent, traded for the picture (docs/phases/15-cost-of-the-frames-rays.md)
+		list.addSmall(new OptionInstance<>("aetheris.options.tracedLampRays", tip("tracedLampRays"),
+			(caption, value) -> Options.genericValueLabel(caption, Component.translatable(value == 1 ? "aetheris.options.tracedLampRays.all" : "aetheris.options.tracedLampRays.half")),
+			new OptionInstance.IntRange(1, 2), AetherisConfig.TRACED_LAMP_RAYS.get(), AetherisConfig.TRACED_LAMP_RAYS::set),
+			new OptionInstance<>("aetheris.options.tracedBounceRays", tip("tracedBounceRays"),
+				(caption, value) -> Options.genericValueLabel(caption, value == 1 ? Component.translatable("aetheris.options.tracedBounceRays.all")
+					: Component.translatable("aetheris.options.tracedBounceRays.oneIn", value)),
+				new OptionInstance.IntRange(1, 4), AetherisConfig.TRACED_BOUNCE_RAYS.get(), AetherisConfig.TRACED_BOUNCE_RAYS::set));
 		// far terrain in the rays' world (docs/phases/14-far-terrain-in-the-ray-scene.md)
 		list.addSmall(toggle("tracedFarTerrain", AetherisConfig.TRACED_FAR_TERRAIN.get(), AetherisConfig.TRACED_FAR_TERRAIN::set));
 		// the engine's own upscaling (docs/architecture/13-upscaling-and-frame-generation.md, stages U1 to U4)
