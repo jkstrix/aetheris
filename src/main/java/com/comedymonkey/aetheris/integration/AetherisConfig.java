@@ -37,6 +37,8 @@ public final class AetherisConfig {
 	// how many of the frame's rays are sent, traded for the picture (docs/phases/15-cost-of-the-frames-rays.md)
 	public static final ModConfigSpec.IntValue TRACED_LAMP_RAYS;
 	public static final ModConfigSpec.IntValue TRACED_BOUNCE_RAYS;
+	// lamps too faint at a pixel to matter (docs/phases/15-culling-the-lights.md)
+	public static final ModConfigSpec.IntValue TRACED_FAINT_LAMPS;
 	public static final ModConfigSpec.IntValue BLOOM;
 	public static final ModConfigSpec.IntValue FAR_TERRAIN;
 	public static final ModConfigSpec.BooleanValue ENTITY_SHADOWS;
@@ -165,6 +167,10 @@ public final class AetherisConfig {
 			.comment("Bounced light's rays: one pixel in this many is sent a bounced ray each frame, chosen afresh each frame, and the bounced light is gathered from those. 1: every pixel, every frame, as the picture was approved. 2 to 4: a half to a quarter of the bounced rays, at the cost of bounced light that settles more slowly and shimmers a little more in motion. Needs tracedBounce.")
 			.translation("aetheris.options.tracedBounceRays")
 			.defineInRange("tracedBounceRays", 1, 1, 4);
+		TRACED_FAINT_LAMPS = builder
+			.comment("Lamps too faint at a place to matter, for the lamps' traced shadows. 1: every lamp in reach is asked about, as the picture was approved. 2: a lamp giving a rough surface less than a fiftieth of the light its lamps would give it is not asked about where its way cannot be proven clear, and is taken as stopped there: fewer of the lamps' rays, at the cost of a faint lamp's light lost where something stands near its way without standing in it, and of the glow of such a lamp in the haze there. Needs tracedShadows.")
+			.translation("aetheris.options.tracedFaintLamps")
+			.defineInRange("tracedFaintLamps", 1, 1, 2);
 		BLOOM = builder
 			.comment("Bloom: lamps' bulbs, flames and whatever else gives off light glow beyond their own outlines. As a percentage of the standard strength; 0 switches it off. Needs engineLighting.")
 			.translation("aetheris.options.bloom")

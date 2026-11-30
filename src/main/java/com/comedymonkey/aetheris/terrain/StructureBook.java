@@ -176,6 +176,14 @@ public final class StructureBook<P, B> {
 		retire(old);
 	}
 
+	/**
+	 * Whether a mesh given for a key is waiting to be built (for a structure built in place, nothing of it is shown
+	 * meanwhile).
+	 */
+	public boolean waiting(long key) {
+		return tickets.containsKey(key);
+	}
+
 	/** The structure built and shown for a key, or null if there is none (not yet built, or let go of, or replaced). */
 	public B builtFor(long key) {
 		return built.get(key);

@@ -48,6 +48,13 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 	 * what such a mixin gives when it is not there. So they are not in {@link #TARGETS}.
 	 */
 	private static final Map<String, String> OPTIONAL = Map.of("VeilLightRendererMixin", "veil");
+	/**
+	 * Mixins into the game that the engine does not depend on, and the class each changes: always applied, but not in
+	 * {@link #TARGETS}, so the engine switches on without them. What uses one asks {@link #applied} first and, without
+	 * it, leaves the game to do as it does (integration.SignTexts: the signs' text is then drawn by the game).
+	 */
+	public static final Map<String, String> NOT_DEPENDED_ON = Map.of("BlockEntityPassMixin", "net.minecraft.client.renderer.LevelRenderer",
+		"SignRendererMixin", "net.minecraft.client.renderer.blockentity.SignRenderer");
 	private static final Set<String> APPLIED = ConcurrentHashMap.newKeySet();
 
 	/**

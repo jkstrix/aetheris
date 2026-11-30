@@ -60,7 +60,9 @@ class LampHalvesTest {
 		// the rules' text, as the three have them
 		String tracer = spaced(tracer()), lamps = spaced(Files.readString(SHADERS.resolve("trace/lamps.comp"))),
 			lighting = spaced(Files.readString(SHADERS.resolve("lib/lighting.glsl"))), resolve = spaced(Files.readString(SHADERS.resolve("terrain/resolve.frag")));
-		assertTrue(tracer.contains("int lampTurn = int(frame.overhead.w + 0.5); for (int i = 0; i < frame.bases.z; i++) { if (lampTurn != 0 && ((pixel.x + i + lampTurn - 1) & 1) != 0) continue;"));
+		assertTrue(tracer.contains("int lampTurn = int(frame.overhead.w + 0.5); uvec2 left = groupList; while ((left.x | left.y) != 0u) { "
+			+ "int i = left.x != 0u ? findLSB(left.x) : 32 + findLSB(left.y); if (i < 32) left.x &= left.x - 1u; else left.y &= left.y - 1u; "
+			+ "if (lampTurn != 0 && ((pixel.x + i + lampTurn - 1) & 1) != 0) continue;"));
 		assertTrue(lamps.contains("int turn = uArea.w - 1;") && lamps.contains("asked[word] = ((column + word + turn) & 1) == 0 ? 0x155555u : 0x0AAAAAu;"));
 		assertTrue(lighting.contains("return i >= 63 || !tracedLampsHalved || ((i + tracedLampsParity) & 1) == 0;"));
 		assertTrue(resolve.contains("tracedLampsParity = (pixel.x + int(uRayShares.y + 0.5)) & 1;"));

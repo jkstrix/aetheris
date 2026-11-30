@@ -122,7 +122,9 @@ class TraceShaderTest {
 		}
 		// what each part sends: the second the mirrored and bounced rays alone; the first everything else; the whole all
 		String rays = spaced(shader);
-		assertTrue(rays.contains("if (PART == 2) { mirroredAndBounced(pixel); return; }"));
+		assertTrue(rays.contains("if (PART == 2) { if (pixel.x < size.x && pixel.y < size.y) mirroredAndBounced(pixel); return; }"));
+		// (the first and the whole work out each group's lamps with every thread of the group before any leaves: RT28)
+		assertTrue(rays.contains("uvec2 groupList = lampsOfGroup(pixel, size); if (pixel.x >= size.x || pixel.y >= size.y) return;"));
 		assertTrue(rays.contains("bool mirrors = PART == 0 && (frame.bases.w & 1) != 0 && mirrored(pixel);"));
 		assertTrue(rays.contains("if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors) bouncedOrNot(pixel, place, normal, grain);"));
 		assertTrue(rays.contains("if (PART != 2 && (frame.bases.w & MODE_MAPS) != 0)") && rays.contains("if (PART != 2 && (frame.bases.w & MODE_LATE) != 0)"));
@@ -251,6 +253,20 @@ class TraceShaderTest {
 		int mask = Integer.parseInt(find(shader, "vec2\\(squeezed & (" + scale + ")u, squeezed >> \\d+ & \\d+u\\) / " + scale + "\\.0", "the tracer's mask for a surface's direction"));
 		int shift = Integer.parseInt(find(shader, "vec2\\(squeezed & " + mask + "u, squeezed >> (\\d+) & " + mask + "u\\)", "the tracer's shift"));
 		roundTrip(scale, step, mask, shift);
+		// and the bit for a rough surface (open item RT28: the tracer's faint lamps, a setting) above the two numbers, under
+		// 2 to the 24th: the direction comes back the same with it, and it comes back by itself
+		assertTrue(depth.contains("way + (rough ? 1048576.0 : 0.0)"));
+		assertTrue(depth.contains("bool rough = material.x >= 0.75 && material.y <= 0.1;"));
+		assertTrue(shader.contains("bool rough = (uint(start.w - 1.0 + 0.5) >> 20 & 1u) != 0u;"));
+		for (int y = 0; y <= scale; y += 31)
+			for (int x = 0; x <= scale; x += 17)
+				for (int rough = 0; rough < 2; rough++) {
+					float squeezed = 1.0f + x + y * (float) step + rough * 1048576.0f;
+					int back = (int) (squeezed - 1.0f + 0.5f);
+					assertEquals(x, back & mask);
+					assertEquals(y, back >> shift & mask);
+					assertEquals(rough, back >> 20 & 1);
+				}
 	}
 
 	@Test
@@ -600,7 +616,7 @@ class TraceShaderTest {
 	void theRaysStartsAndTheMirroredRaysAreStoredByComputeShadersThatCompileWithTheBindingsTheRendererGives() {
 		// as TerrainRenderer.traceSun dispatches them: the frame's numbers, the depth and normals (and for mirrored rays the
 		// material and still water's depth) as textures from 0, and the tracer's image as image 0
-		assertEquals(List.of(texture(0), texture(1), image(0), uniform(0)), sorted(engineCompute("trace/depth.comp")));
+		assertEquals(List.of(texture(0), texture(1), texture(2), image(0), uniform(0)), sorted(engineCompute("trace/depth.comp")));
 		assertEquals(List.of(texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/mirror.comp")));
 	}
 
@@ -929,7 +945,8 @@ class TraceShaderTest {
 		String rays = spaced(shader);
 		// (where the lamp is kept, docs/phases/15-the-lamps-rays.md, its picture and the grids answer first; -1 where the ray
 		// is to be sent whole, as before)
-		assertTrue(rays.contains("bool stopped = false; if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn); "
+		assertTrue(rays.contains("bool stopped = false; if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, "
+			+ "lampWeight(one, place, normal) < faintBelow); "
 			+ "if (kept >= 0) { stopped = kept == 1; } else if (down) { stopped = blockedThrownDown(from, along, reach, clear); "), "a ray thrown down");
 		// any other: everything, all the way, in one query from the lamp, quads with holes counting from the own block's end;
 		// and back to 0 for every ray after
@@ -945,7 +962,10 @@ class TraceShaderTest {
 		assertTrue(rays.contains("bool down = -along.y >= 0.15 + 0.35 * hash("), "the same rule as the lamps' loop");
 		// a query begins where it is told: 0 but for a kept lamp's ray asked from where it leaves the lamp's sphere
 		assertTrue(rays.contains("float queryFrom = 0.0;") && rays.contains("mask, from, queryFrom, towards, reach);"));
-		assertTrue(rays.contains("queryFrom = near; bool stopped = blocked(from, along, reach, true, false, MASK_ALL); queryFrom = 0.0;"));
+		// (from where the walk came into the first block it could not say was empty, a hundredth before; by the switch to
+		// compare, from the sphere's edge: RT28)
+		assertTrue(rays.contains("queryFrom = (kept[at].feedback.z & FLAG_FROM_SPHERE) != 0u ? near : near + max(until * (reach - near) - 0.01, 0.0); "
+			+ "bool stopped = blocked(from, along, reach, true, false, MASK_ALL); queryFrom = 0.0;"));
 		assertEquals(3, shader.split("queryFrom = ", -1).length - 1, "declared 0, set for the stretch beyond a lamp's sphere, and back");
 		// the own block's extent, and the grain that says which rays count as thrown down, as the owner's lamps have them
 		assertTrue(shader.contains("float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));"));
@@ -959,7 +979,7 @@ class TraceShaderTest {
 	 * lamp's picture is a bit of its own; and a picture's texel is read as it is written.
 	 */
 	@Test
-	void theLampsKeptAreReadAsLampKeepingWritesThem() throws ReflectiveOperationException {
+	void theLampsKeptAreReadAsLampKeepingWritesThem() throws ReflectiveOperationException, IOException {
 		ByteBuffer module = VulkanShaderCompiler.compileCompute("traced light: lamps kept", LampKeeping.KEEPING_SOURCE);
 		Spirv keeping;
 		try {
@@ -975,15 +995,18 @@ class TraceShaderTest {
 		frameLayout.put("grids", 16);
 		frameLayout.put("window", 32);
 		frameLayout.put("offset", 48);
-		frameLayout.put("lamp", 64);
-		frameLayout.put("lampAt", 64 + LampKeeping.LAMPS * 16);
-		frameLayout.put("state", 64 + LampKeeping.LAMPS * 32);
+		// (where the rays tell the CPU what they found, written at 64 by record, and whether to walk every lamp, at 72)
+		frameLayout.put("feedback", 64);
+		frameLayout.put("lamp", LampKeeping.LAMP_ENTRIES);
+		frameLayout.put("lampAt", LampKeeping.LAMP_PLACES);
+		frameLayout.put("state", LampKeeping.STATE_WORDS);
 		for (Spirv one : List.of(rays, keeping)) {
 			assertEquals(frameLayout, one.memberOffsets(one.struct("KeptFrame")));
 			assertEquals(LampKeeping.FRAME_BYTES, one.arrayStride(one.struct("KeptFrames"), 0), "a frame's region as long as LampKeeping steps over");
-			assertEquals(Map.of("slot", 0, "ready", 4, "unused0", 8, "unused1", 12), one.memberOffsets(one.struct("KeptLamp")));
+			assertEquals(Map.of("slot", 0, "ready", 4, "why", 8, "unused1", 12), one.memberOffsets(one.struct("KeptLamp")));
 		}
-		assertEquals(LampKeeping.FRAME_BYTES, 64 + LampKeeping.LAMPS * 32 + LampKeeping.STATES * 4);
+		assertEquals(LampKeeping.LAMP_ENTRIES, 80);
+		assertEquals(LampKeeping.FRAME_BYTES, 80 + LampKeeping.LAMPS * 32 + LampKeeping.STATES * 4);
 		assertTrue(LampKeeping.STATES >= LampKeeping.PLACES);
 		assertEquals(constant("MOST_LIGHTS") + 1, LampKeeping.LAMPS, "a light of every frame's region told of");
 		assertEquals(Map.of("head", 0, "where", 16, "low", 32, "high", 48, "rows", 64), keeping.memberOffsets(keeping.struct("Job")));
@@ -1015,10 +1038,22 @@ class TraceShaderTest {
 		assertTrue(text.contains("int face = int(frame.towardsSun.x + 0.5), axis = face / 2;"), "a face at a time, its number where LampKeeping puts it");
 		assertTrue(text.contains("uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);"));
 		// the lamps' loop asks first what is kept, and the switch reads every frame
-		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn);"));
+		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, lampWeight(one, place, normal) < faintBelow);"));
+		// (a faint lamp, by the setting, whose way the walk could not prove clear: taken as stopped, not asked; only on a rough
+		// surface, and weighed as the lighting pass weighs a lamp's light)
+		assertTrue(text.contains("if (faint) return 1;"));
+		assertTrue(text.contains("if (faintShare > 0.0 && rough) {"));
+		assertTrue(text.contains("return left * left * left / (1.0 + 0.08 * away * away) * one.w * max(dot(normal, normalize(-to + normal * 0.6)), 0.0);"));
+		String lighting = spaced(Files.readString(ROOT.resolve("lib/lighting.glsl")));
+		assertTrue(lighting.contains("float strength = left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0) * wavers;"), "the lighting pass's weight");
+		assertTrue(lighting.contains("float towards = max(dot(normal, normalize(to + normal * (tracedLightsKnown ? 0.6 : 0.35))), 0.0);"), "and its facing");
+		assertEquals(LampKeeping.FAINT_SHARE, constantFloat("FAINT_LAMPS_SHARE"), "the renderer gives the share LampKeeping counts with");
 		String java = spaced(readJava("gfx/vk/TracedSun.java"));
 		assertTrue(java.contains("new LampKeeping.Frame(slot, frame, LampKeeping.on(),"));
 		assertTrue(java.contains("set.writeBuffer(11, keeping.frames());"));
+		// (what the rays count of each lamp's reach is copied out to what the CPU reads after the frame's rays, RT28)
+		assertTrue(java.contains("vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1); // (what the rays counted of each lamp's reach, for the CPU: LampKeeping) "
+			+ "keeping.afterRays(commandBuffer, stack, slot);"));
 	}
 
 	@Test
@@ -1040,6 +1075,17 @@ class TraceShaderTest {
 	}
 
 	/** A source with every run of spaces, tabs and line ends made one space, for finding lines in it however they are laid out. */
+	/** A float constant of the renderer's. */
+	private static float constantFloat(String name) {
+		try {
+			Field field = com.comedymonkey.aetheris.terrain.TerrainRenderer.class.getDeclaredField(name);
+			field.setAccessible(true);
+			return field.getFloat(null);
+		} catch (ReflectiveOperationException e) {
+			throw new AssertionError(e);
+		}
+	}
+
 	private static String spaced(String source) {
 		return source.replaceAll("\\s+", " ");
 	}
