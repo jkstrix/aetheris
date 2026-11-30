@@ -1,0 +1,152 @@
+package com.comedymonkey.aetheris.integration;
+
+import java.util.Locale;
+
+import org.lwjgl.glfw.GLFW;
+import org.lwjgl.glfw.GLFWNativeWin32;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.comedymonkey.aetheris.gfx.vk.PresentLifecycle;
+import com.comedymonkey.aetheris.gfx.vk.VulkanPresenter;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.Window;
+
+import net.minecraft.client.Minecraft;
+
+/**
+ * Where the game's buffer swap reaches the Vulkan presenter (docs/phases/11-presenting-through-vulkan.md). While the
+ * setting {@link AetherisConfig#PRESENT_THROUGH_VULKAN} is on and the engine is on, the finished picture is presented
+ * through a Vulkan swapchain of the mod's own and OpenGL's swap is left out; otherwise, and the moment anything about
+ * it fails, OpenGL swaps as it always does. A failure is logged in one line, and kept (shown by {@link #describe}) until
+ * the setting or the engine is switched off and on again, which tries again.
+ * <p>
+ * Presenting through Vulkan stops when the engine is switched off (F10), so that switching off still gives the game
+ * exactly as vanilla has it. Windows only: elsewhere the setting does nothing. Everything here runs on the render
+ * thread, which is the thread that made the game's window and pumps its messages.
+ */
+public final class VulkanPresenting {
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
+	private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+	private static final PresentLifecycle LIFECYCLE = new PresentLifecycle();
+	private static VulkanPresenter presenter;
+	/** Set once the game's window is closing: nothing is made after that. */
+	private static boolean windowClosing;
+
+	private VulkanPresenting() {}
+
+	/**
+	 * From the mixin, at the game's buffer swap (RenderSystem.flipFrame), after the game has drawn its finished picture
+	 * into the window's back buffer and before it swaps.
+	 *
+	 * @return true when OpenGL is to swap as it always does; false when the picture was presented through Vulkan (or,
+	 *         with the window minimised, not presented at all) and the swap is to be left out
+	 */
+	public static boolean openGlSwaps() {
+		if (windowClosing)
+			return true;
+		boolean wanted = WINDOWS && AetherisConfig.SPEC.isLoaded() && AetherisConfig.PRESENT_THROUGH_VULKAN.get() && AetherisClient.controller() != null
+			&& AetherisClient.controller().isActive();
+		PresentLifecycle.Action action = LIFECYCLE.frame(wanted);
+		// (with the setting off this is all that runs: nothing of the game's is touched)
+		if (action == PresentLifecycle.Action.NONE && presenter == null)
+			return true;
+		if (action == PresentLifecycle.Action.STOP) {
+			stop("Presenting through Vulkan has stopped; OpenGL presents");
+			return true;
+		}
+		Minecraft mc = Minecraft.getInstance();
+		Window window = mc.getWindow();
+		if (action == PresentLifecycle.Action.START)
+			start(window);
+		if (presenter == null)
+			return true;
+		try {
+			// minimised: nothing to present to, and nothing for OpenGL to show either
+			if (GLFW.glfwGetWindowAttrib(window.getWindow(), GLFW.GLFW_ICONIFIED) != 0)
+				return false;
+			RenderTarget main = mc.getMainRenderTarget();
+			presenter.present(main.getColorTextureId(), main.width, main.height, window.getWidth(), window.getHeight(), mc.options.enableVsync().get());
+			return false;
+		} catch (RuntimeException | LinkageError e) {
+			fail("while presenting", e);
+			// this frame's picture is in OpenGL's back buffer (the game drew it there), so the swap shows it at once
+			return true;
+		}
+	}
+
+	private static void start(Window window) {
+		try {
+			long hwnd = GLFWNativeWin32.glfwGetWin32Window(window.getWindow());
+			if (hwnd == 0)
+				throw new IllegalStateException("GLFW gave no Windows handle for the game's window");
+			presenter = VulkanPresenter.create(hwnd, window.getWidth(), window.getHeight());
+			LIFECYCLE.started();
+			LOGGER.info("Presenting through Vulkan, on a window over the game's; the surface offers {}", presenter.offered());
+		} catch (RuntimeException | LinkageError e) {
+			presenter = null;
+			LIFECYCLE.failed(reason("could not start", e));
+			LOGGER.warn("Presenting through Vulkan is not in effect: {}; OpenGL presents", LIFECYCLE.failure());
+		}
+	}
+
+	/** Closes the presenter after a failure and keeps the reason: one line in the log says why. */
+	private static void fail(String doing, Throwable error) {
+		LIFECYCLE.failed(reason("failed " + doing, error));
+		LOGGER.warn("Presenting through Vulkan is not in effect: {}; OpenGL presents again", LIFECYCLE.failure());
+		closePresenter();
+	}
+
+	private static void stop(String message) {
+		closePresenter();
+		LOGGER.info(message);
+	}
+
+	private static void closePresenter() {
+		VulkanPresenter closing = presenter;
+		presenter = null;
+		if (closing == null)
+			return;
+		try {
+			closing.close();
+		} catch (RuntimeException | LinkageError e) {
+			// (the window over the game's is gone whatever failed, so OpenGL's picture shows)
+			LOGGER.warn("Letting go of the Vulkan presenter did not go cleanly: {}", e.toString());
+		}
+	}
+
+	/** From the mixin: the game's window is about to be destroyed. The presenter's surface and window must go first. */
+	public static void windowClosing() {
+		windowClosing = true;
+		if (presenter != null) {
+			closePresenter();
+			LIFECYCLE.stopped();
+		}
+	}
+
+	private static String reason(String what, Throwable error) {
+		String message = error.getMessage();
+		return what + ": " + (message == null || message.isBlank() ? error.getClass().getSimpleName() : message.lines().findFirst().orElse(""));
+	}
+
+	/** Whether Vulkan is presenting the game's picture now. */
+	public static boolean presenting() {
+		return presenter != null;
+	}
+
+	/**
+	 * How presenting stands, as one line for the overlay and the dev report: who presents, the present mode and what the
+	 * hand-over and presenting cost, or why Vulkan is not presenting although asked to.
+	 */
+	public static String describe() {
+		if (presenter != null)
+			return "Presenting: Vulkan, " + presenter.describe();
+		if (!WINDOWS)
+			return "Presenting: OpenGL (presenting through Vulkan is written for Windows only)";
+		if (!AetherisConfig.SPEC.isLoaded() || !AetherisConfig.PRESENT_THROUGH_VULKAN.get())
+			return "Presenting: OpenGL";
+		if (LIFECYCLE.failure() != null)
+			return "Presenting: OpenGL; through Vulkan is switched on but not in effect, as it " + LIFECYCLE.failure();
+		return "Presenting: OpenGL (through Vulkan is switched on, and starts while Aetheris is on)";
+	}
+}

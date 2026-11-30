@@ -12,6 +12,7 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue SHOW_OVERLAY;
 	public static final ModConfigSpec.IntValue VRAM_BUDGET_MB;
 	public static final ModConfigSpec.BooleanValue GPU_DEBUG;
+	public static final ModConfigSpec.BooleanValue PRESENT_THROUGH_VULKAN;
 	public static final ModConfigSpec.BooleanValue ENGINE_LIGHTING;
 	public static final ModConfigSpec.BooleanValue PARALLAX;
 	public static final ModConfigSpec.BooleanValue PARALLAX_SHADOWS;
@@ -56,6 +57,10 @@ public final class AetherisConfig {
 			.comment("Name Aetheris's passes and objects for graphics debuggers. Costs a little time. Applies the next time Aetheris is switched on.")
 			.translation("aetheris.configuration.gpuDebug")
 			.define("gpuDebug", false);
+		PRESENT_THROUGH_VULKAN = builder
+			.comment("Experimental, Windows only. Show the finished picture through Vulkan, on a window laid over the game's, in place of OpenGL. It is what frame generation needs: NVIDIA's Smooth Motion works only for Direct3D and Vulkan programs. Only while Aetheris is on. If anything about it fails, OpenGL shows the picture again at once, and the reason is in the log and the overlay; switch this off and on to try again.")
+			.translation("aetheris.configuration.presentThroughVulkan")
+			.define("presentThroughVulkan", false);
 		ENGINE_LIGHTING = builder
 			.comment("Light solid terrain with Aetheris's sun, materials and relief. Off shades it exactly as vanilla does.")
 			.translation("aetheris.options.engineLighting")

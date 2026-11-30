@@ -1,0 +1,131 @@
+package com.comedymonkey.aetheris.gfx.vk;
+
+import static org.lwjgl.system.windows.User32.CreateWindowEx;
+import static org.lwjgl.system.windows.User32.DefWindowProc;
+import static org.lwjgl.system.windows.User32.DestroyWindow;
+import static org.lwjgl.system.windows.User32.HTTRANSPARENT;
+import static org.lwjgl.system.windows.User32.RegisterClassEx;
+import static org.lwjgl.system.windows.User32.SWP_NOACTIVATE;
+import static org.lwjgl.system.windows.User32.SWP_NOMOVE;
+import static org.lwjgl.system.windows.User32.SWP_NOZORDER;
+import static org.lwjgl.system.windows.User32.SetWindowPos;
+import static org.lwjgl.system.windows.User32.UnregisterClass;
+import static org.lwjgl.system.windows.User32.WM_ERASEBKGND;
+import static org.lwjgl.system.windows.User32.WM_NCHITTEST;
+import static org.lwjgl.system.windows.User32.WS_CHILD;
+import static org.lwjgl.system.windows.User32.WS_EX_NOPARENTNOTIFY;
+import static org.lwjgl.system.windows.User32.WS_VISIBLE;
+
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.windows.WNDCLASSEX;
+import org.lwjgl.system.windows.WinBase;
+import org.lwjgl.system.windows.WindowProc;
+
+/**
+ * A child window laid exactly over the game window's client area, for a Vulkan swapchain to present to. Windows only.
+ * <p>
+ * Why a window of its own: the game's window has the game's OpenGL context on it, and Vulkan refuses a swapchain on a
+ * window "already associated with a non-Vulkan graphics API surface" (the specification of vkCreateSwapchainKHR, which
+ * says VK_ERROR_NATIVE_WINDOW_IN_USE_KHR must then be returned); GLFW's own documentation of glfwCreateWindowSurface
+ * says the same of any window made with a client API. A child window has no pixel format and no other API on it.
+ * <p>
+ * It takes no input and never has the focus. To every hit test it answers "transparent", which Windows documents as
+ * meaning the mouse message goes on "to underlying windows in the same thread until one of them returns a code that is
+ * not HTTRANSPARENT" (WM_NCHITTEST): the game's window, made on the same thread, so the game gets every click, every
+ * move and the cursor shape as if this window were not there. Nothing ever gives it the keyboard's focus: GLFW gives it
+ * to its own window. It does not erase its background, so Windows paints nothing over what Vulkan presents.
+ * <p>
+ * Its messages are dispatched by the game's own message loop (GLFW polls on the render thread, which made this window),
+ * which is also where the Vulkan specification asks calls on its swapchain to be made, since they may send it messages.
+ * Its parent, made by GLFW with WS_CLIPCHILDREN (GLFW's win32_window.c), never draws over it.
+ */
+final class PresentWindow implements AutoCloseable {
+	/** Each window has a class of its own name, so that a class can never be registered twice in one run of the game. */
+	private static final AtomicInteger MADE = new AtomicInteger();
+
+	private final long hwnd, module;
+	private final String className;
+	private final WindowProc procedure;
+	private int width, height;
+	private boolean closed;
+
+	private PresentWindow(long hwnd, long module, String className, WindowProc procedure, int width, int height) {
+		this.hwnd = hwnd;
+		this.module = module;
+		this.className = className;
+		this.procedure = procedure;
+		this.width = width;
+		this.height = height;
+	}
+
+	/**
+	 * Makes the window, shown, at the top left of the parent's client area and of the size given. Call on the thread that
+	 * made the parent.
+	 *
+	 * @param parent the game window's handle
+	 * @throws IllegalStateException when Windows refuses, with its error number
+	 */
+	static PresentWindow create(long parent, int width, int height) {
+		long module = WinBase.GetModuleHandle((CharSequence) null);
+		String className = "AetherisVulkanPresent" + MADE.incrementAndGet();
+		WindowProc procedure = WindowProc.create((window, message, wParam, lParam) -> {
+			if (message == WM_NCHITTEST)
+				return HTTRANSPARENT;
+			// (nothing is painted; Vulkan's picture covers the whole window)
+			if (message == WM_ERASEBKGND)
+				return 1;
+			return DefWindowProc(window, message, wParam, lParam);
+		});
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			WNDCLASSEX described = WNDCLASSEX.calloc(stack)
+				.cbSize(WNDCLASSEX.SIZEOF)
+				.lpfnWndProc(procedure)
+				.hInstance(module)
+				.lpszClassName(stack.UTF16(className));
+			if (RegisterClassEx(described) == 0) {
+				int error = WinBase.getLastError();
+				procedure.free();
+				throw new IllegalStateException("Windows would not register the presenting window's class (error " + error + ")");
+			}
+		}
+		long hwnd = CreateWindowEx(WS_EX_NOPARENTNOTIFY, className, "Aetheris", WS_CHILD | WS_VISIBLE, 0, 0, Math.max(1, width), Math.max(1, height), parent, 0, module, 0);
+		if (hwnd == 0) {
+			int error = WinBase.getLastError();
+			UnregisterClass(className, module);
+			procedure.free();
+			throw new IllegalStateException("Windows would not make the presenting window (error " + error + ")");
+		}
+		return new PresentWindow(hwnd, module, className, procedure, width, height);
+	}
+
+	long hwnd() {
+		return hwnd;
+	}
+
+	/**
+	 * Gives the window the parent's client size, when that has changed.
+	 *
+	 * @throws IllegalStateException when Windows refuses
+	 */
+	void fit(int newWidth, int newHeight) {
+		if (newWidth == width && newHeight == height)
+			return;
+		if (!SetWindowPos(hwnd, 0, 0, 0, Math.max(1, newWidth), Math.max(1, newHeight), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE))
+			throw new IllegalStateException("Windows would not resize the presenting window (error " + WinBase.getLastError() + ")");
+		width = newWidth;
+		height = newHeight;
+	}
+
+	/** Destroys the window: the game's own window shows again where it was. */
+	@Override
+	public void close() {
+		if (closed)
+			return;
+		closed = true;
+		DestroyWindow(hwnd);
+		UnregisterClass(className, module);
+		procedure.free();
+	}
+}

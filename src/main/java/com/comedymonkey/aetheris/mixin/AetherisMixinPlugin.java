@@ -28,10 +28,12 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 		TARGETS.put("GameRendererMixin", "net.minecraft.client.renderer.GameRenderer");
 		TARGETS.put("LevelRendererMixin", "net.minecraft.client.renderer.LevelRenderer");
 		TARGETS.put("LightTextureMixin", "net.minecraft.client.renderer.LightTexture");
+		TARGETS.put("RenderSystemMixin", "com.mojang.blaze3d.systems.RenderSystem");
 		TARGETS.put("RenderTargetMixin", "com.mojang.blaze3d.pipeline.RenderTarget");
 		TARGETS.put("SectionCompilerMixin", "net.minecraft.client.renderer.chunk.SectionCompiler");
 		TARGETS.put("TextureAtlasAccessor", "net.minecraft.client.renderer.texture.TextureAtlas");
 		TARGETS.put("ViewAreaMixin", "net.minecraft.client.renderer.ViewArea");
+		TARGETS.put("WindowMixin", "com.mojang.blaze3d.platform.Window");
 	}
 	/**
 	 * Mixins into other mods, by name, and the mod each needs. They are applied only when that mod is installed (their

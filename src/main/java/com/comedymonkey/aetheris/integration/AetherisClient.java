@@ -681,9 +681,10 @@ public final class AetherisClient {
 	private static void keys(ClientTickEvent.Post event) {
 		// (and what comes off Nether portals, while the engine draws: the look's part of them that is not a shader)
 		TerrainStreamer lit = terrain();
-		if (lit != null && controller.drawsTerrain())
+		if (lit != null && controller.drawsTerrain()) {
 			RiftParticles.tick(Minecraft.getInstance(), lit);
 			VoidParticles.tick(Minecraft.getInstance(), lit);
+		}
 		while (TOGGLE_LIGHTING.consumeClick()) {
 			boolean on = !AetherisConfig.ENGINE_LIGHTING.get();
 			AetherisConfig.ENGINE_LIGHTING.set(on);

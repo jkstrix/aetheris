@@ -34,8 +34,12 @@ public final class McHost implements HostEnvironment {
 		com.comedymonkey.aetheris.gfx.vk.VulkanProbe.Report report = com.comedymonkey.aetheris.gfx.vk.VulkanProbe.run();
 		java.util.List<String> lines = new java.util.ArrayList<>(report.lines());
 		// what the driver says it offers is then tried for real
-		if (report.available() && report.memorySharing())
+		if (report.available() && report.memorySharing()) {
 			lines.addAll(CrossApiCheck.run(device));
+			// presenting the finished picture through Vulkan, tried only when it is switched on (it shows on the window)
+			if (PresentCheck.wanted())
+				lines.addAll(PresentCheck.run());
+		}
 		return lines;
 	}
 

@@ -461,6 +461,8 @@ final class DevScreenshots {
 			engine == null ? 0 : engine.terrainRenderer().sectionsDrawn());
 		LOGGER.info("At the {} picture: {} frames a second by the game's own count", name, mc.getFps());
 		LOGGER.info("At the {} picture: {}", name, AetherisClient.segments().line());
+		// who shows the picture: OpenGL's swap, or Vulkan's swapchain with its present mode and what the hand-over costs
+		LOGGER.info("At the {} picture: {}", name, VulkanPresenting.describe());
 		if (engine != null) {
 			LOGGER.info("At the {} picture: frame {} ms median; world pass {} ms CPU, {} ms GPU", name,
 				String.format(java.util.Locale.ROOT, "%.3f", engine.frameTimes().percentileMillis(0.5)),

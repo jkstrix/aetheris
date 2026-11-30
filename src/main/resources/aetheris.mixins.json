@@ -9,11 +9,13 @@
     "GameRendererMixin",
     "LevelRendererMixin",
     "LightTextureMixin",
+    "RenderSystemMixin",
     "RenderTargetMixin",
     "SectionCompilerMixin",
     "TextureAtlasAccessor",
     "VeilLightRendererMixin",
-    "ViewAreaMixin"
+    "ViewAreaMixin",
+    "WindowMixin"
   ],
   "injectors": {
     "defaultRequire": 1
