@@ -9,19 +9,15 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 Sorted on 2026-11-30 at the owner's asking: the 62 open items by what they stand in the way of. The sorting is a
 judgement, made by the assistant and not yet gone over by the owner; the items themselves are in their sections below.
 
-**Needed before the engine is called finished (15 when sorted; RT9, B6 and frame generation done since, 12 left):** features asked for and not built, faults, and what the
-project's own rules ask for.
-- ~~Frame generation: RT16 with its part F1.~~ Done 2026-11-30, running in the owner's game.
-- ~~Create, Sable and Flywheel~~ done 2026-11-30: RT6 (their moving structures in the ray scene) and E5 (the engine drawing contraptions
-  and sub-levels itself). The largest piece of work left.
-- Ray tracing gaps that show (RT5 and RT2 done 2026-11-30): RT9 (beyond 16,384 sections nothing casts a traced shadow, which a 32-chunk view
-  passes), RT5 (chests and other block entities cast none), RT2 (water, glass, entities and the hand still read the
-  shadow maps).
-- Faults: B5 (no shadow under a canopy at noon: found not to be a fault), B6 (held bloom and lighting when the render size is not native),
-  B4 (an OpenGL error from Veil's light pass: cured), B3 (entity shadows with rays off: seen, done).
-- Asked for by the owner, all done: O1 (motion blur), O3 (automatic exposure), O8 (the moon resized to match the sun, added after the sorting and done).
-- Housekeeping the rules ask for: RT15 (unit tests for the tracer: done), B2 (dead shadow-map code), S1 (steps the owner
-  has not yet said they have seen).
+**Needed before the engine is called finished: all built by the end of 2026-11-30, one left that is the owner's.**
+- Done: frame generation (RT16, F1); Create, Sable and Flywheel (E5, RT6); the ray tracing gaps (RT9, RT5, RT2); the
+  faults (B3 seen, B4 cured, B6 cured, B5 found not to be a fault); what the owner asked for (O1 motion blur, O3
+  automatic exposure, O8 the moon); housekeeping (RT15 the tracer's tests, B2 dead shadow-map code).
+- Left: S1, the steps the owner has not yet said they have seen. Each done item says in its own text what was seen
+  running and what was not.
+- Found on the way and not cured, at the bottom of the list: B8 (frame generation and the hand with Veil), B9 (an
+  entity at the edge of the reach), RT20 (the instance limit), RT21 (what the late rays cost), E11 (what moving
+  structures cost where there are none).
 
 **The optimisation pass, which the owner has put at the end (6):** RT1 (shadow maps drawn though rays are traced),
 RT17 (portal bending's cost on every pixel), RT19 (ray tracing structures not compacted, 237 MB), FR1 and FR5 (far
