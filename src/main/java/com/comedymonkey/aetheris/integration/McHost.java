@@ -39,6 +39,10 @@ public final class McHost implements HostEnvironment {
 			// presenting the finished picture through Vulkan, tried only when it is switched on (it shows on the window)
 			if (PresentCheck.wanted())
 				lines.addAll(PresentCheck.run());
+			// DLSS is tried only when NVIDIA's library is in the game's folder already; nothing is downloaded here
+			if (com.comedymonkey.aetheris.gfx.vk.DlssFiles.platformSupported())
+				lines.addAll(DlssCheck.run(device, Minecraft.getInstance().gameDirectory.toPath(), ModList.get().getModContainerById(AetherisClient.MOD_ID)
+					.map(mod -> mod.getModInfo().getVersion().toString()).orElse("unknown")));
 		}
 		return lines;
 	}

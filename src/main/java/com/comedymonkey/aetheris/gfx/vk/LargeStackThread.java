@@ -62,6 +62,8 @@ final class LargeStackThread {
 	@SuppressWarnings({"unchecked", "deprecation"})
 	private static void enlargeScratchStack() {
 		try {
+			// (MemoryStack's static fields hold nothing until the class is initialised, which using it once does)
+			MemoryStack.stackGet();
 			Field unsafeField = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
 			unsafeField.setAccessible(true);
 			sun.misc.Unsafe unsafe = (sun.misc.Unsafe) unsafeField.get(null);

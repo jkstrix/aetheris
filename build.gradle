@@ -205,6 +205,117 @@ var generateModMetadata = tasks.register('generateModMetadata', ProcessResources
 sourceSets.main.resources.srcDir generateModMetadata
 neoForge.ideSyncTask generateModMetadata
 
+// ---- The mod's own bridge to NVIDIA's NGX (native/aetheris_dlss.cpp; docs/phases/11-dlss-bridge.md)
+// Built with the Visual Studio Build Tools against NVIDIA's DLSS SDK, and packed into the client's jar as a resource
+// (aetheris-native/aetheris_dlss.dll). No file of NVIDIA's is committed or packed as it is: the SDK stays where it is on
+// the build machine, its static library is linked into the bridge, and NVIDIA's own nvngx_dlss.dll is fetched by the
+// player, with consent, at run time.
+//
+// Where the SDK is: the environment variable DLSS_SDK, or else -PdlssSdk=folder, or else gradle.properties (this machine's path).
+// Where the Vulkan headers come from: -PvulkanHeaders=folder (one holding vulkan/vulkan_core.h), or the Vulkan SDK's
+// Include folder when VULKAN_SDK is set; otherwise two files of Khronos's Vulkan-Headers at a pinned tag are fetched
+// into build/ and checked against their SHA-256 (they are not committed either).
+// When the SDK, the Build Tools or Windows is missing the task is skipped, saying why, and the mod builds without DLSS.
+def dlssSdkPath = (System.getenv('DLSS_SDK') ?: findProperty('dlssSdk'))?.toString()
+def dlssSdk = dlssSdkPath ? file(dlssSdkPath) : null
+def nativeResources = layout.buildDirectory.dir('generated/native-resources')
+def khronosHeadersTag = 'v1.3.236'
+def khronosHeaders = [
+        'vulkan_core.h': '2bbf8f9b4a2804423ac1d7d44b428441aade43d3ee5702d3fb559ea0eebf4753',
+        'vk_platform.h': '6103e0dd164567caaf887a18ea0f8c267e227ad4afaf94437bd9919b8d50d050',
+]
+def fetchedHeaders = layout.buildDirectory.dir('vulkan-headers')
+def vswhere = new File(System.getenv('ProgramFiles(x86)') ?: 'C:/Program Files (x86)', 'Microsoft Visual Studio/Installer/vswhere.exe')
+
+// why the bridge cannot be built here, or null when it can
+def dlssBridgeProblem = {
+    if (!System.getProperty('os.name').toLowerCase().contains('windows'))
+        return 'it is built on Windows only'
+    if (dlssSdk == null)
+        return 'no DLSS SDK was given (-PdlssSdk=folder, or the DLSS_SDK environment variable)'
+    if (!new File(dlssSdk, 'include/nvsdk_ngx_vk.h').isFile() || !new File(dlssSdk, 'lib/Windows_x86_64/x64/nvsdk_ngx_s.lib').isFile())
+        return "the DLSS SDK is not at ${dlssSdk}"
+    if (!vswhere.isFile())
+        return 'the Visual Studio Build Tools are not installed (there is no vswhere.exe)'
+    return null
+}.call()
+
+def givenVulkanHeaders = {
+    def given = findProperty('vulkanHeaders')?.toString()
+    if (given) return file(given)
+    def sdk = System.getenv('VULKAN_SDK')
+    return sdk ? new File(sdk, 'Include') : null
+}.call()
+
+var fetchVulkanHeaders = tasks.register('fetchVulkanHeaders') {
+    description = "Fetches Khronos's Vulkan core header (pinned tag and SHA-256) for building the DLSS bridge."
+    outputs.dir fetchedHeaders
+    onlyIf('the Vulkan headers were not given') { givenVulkanHeaders == null }
+    doLast {
+        def folder = fetchedHeaders.get().dir('vulkan').asFile
+        folder.mkdirs()
+        khronosHeaders.each { name, sha ->
+            def target = new File(folder, name)
+            def found = target.isFile() ? target.bytes.digest('SHA-256') : null
+            if (found != sha) {
+                def bytes = new URL("https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/${khronosHeadersTag}/include/vulkan/${name}").bytes
+                found = bytes.digest('SHA-256')
+                if (found != sha)
+                    throw new GradleException("Vulkan-Headers ${khronosHeadersTag} ${name} has SHA-256 ${found}, not the pinned ${sha}")
+                target.bytes = bytes
+            }
+        }
+    }
+}
+
+var buildDlssBridge = tasks.register('buildDlssBridge', Exec) {
+    group = 'build'
+    description = "Builds the mod's native bridge to NVIDIA's NGX (aetheris_dlss.dll) with the Visual Studio Build Tools."
+    onlyIf("the DLSS bridge can be built here (${dlssBridgeProblem ?: 'it can'})") { dlssBridgeProblem == null }
+    def output = nativeResources.get().dir('aetheris-native').file('aetheris_dlss.dll').asFile
+    outputs.file output
+    if (dlssBridgeProblem != null)
+        return
+    dependsOn fetchVulkanHeaders
+    def source = file('native/aetheris_dlss.cpp')
+    def objects = layout.buildDirectory.dir('native/obj').get().asFile
+    def headers = givenVulkanHeaders ?: fetchedHeaders.get().asFile
+    def jdk = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }.get().metadata.installationPath.asFile
+    def ngxLibrary = new File(dlssSdk, 'lib/Windows_x86_64/x64/nvsdk_ngx_s.lib')
+    inputs.file source
+    inputs.dir new File(dlssSdk, 'include')
+    inputs.file ngxLibrary
+    // The static C runtime (/MT), which nvsdk_ngx_s.lib is built for (DLSS programming guide, section 5.1.1): the bridge
+    // then needs no Visual C++ runtime on the player's machine, only Windows's own libraries.
+    def compile = "cl /nologo /LD /MT /O2 /EHsc /W4 /WX /std:c++17 /DNDEBUG" +
+            " /I\"${jdk}\\include\" /I\"${jdk}\\include\\win32\" /I\"${headers}\" /I\"${dlssSdk}\\include\"" +
+            " \"${source}\" /Fo\"${objects}\\aetheris_dlss.obj\" /Fe\"${output}\"" +
+            " /link /NOLOGO /NOIMPLIB /NOEXP \"${ngxLibrary}\" version.lib advapi32.lib user32.lib"
+    // (the script finds the Build Tools with vswhere and sets up their environment for the compiler)
+    def script = layout.buildDirectory.file('native/build-dlss-bridge.cmd').get().asFile
+    def scriptText = "@echo off\r\n" +
+            "for /f \"usebackq tokens=*\" %%i in (`\"${vswhere}\" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSPATH=%%i\r\n" +
+            "if not exist \"%VSPATH%\\VC\\Auxiliary\\Build\\vcvars64.bat\" (echo The Visual Studio Build Tools have no C++ tools for x64. & exit /b 1)\r\n" +
+            "call \"%VSPATH%\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul 2>nul || exit /b 1\r\n" +
+            "${compile}\r\n"
+    inputs.property 'script', scriptText
+    commandLine 'cmd', '/c', script.absolutePath
+    doFirst {
+        objects.mkdirs()
+        output.parentFile.mkdirs()
+        script.parentFile.mkdirs()
+        script.text = scriptText
+    }
+}
+// (said whenever the mod's resources are put together, which is when the bridge would have gone in with them)
+gradle.taskGraph.whenReady { graph ->
+    if (dlssBridgeProblem != null && (graph.hasTask(buildDlssBridge.get()) || graph.hasTask(tasks.named('processResources').get())))
+        logger.lifecycle("Aetheris: the DLSS bridge is not built, so this build has no DLSS, because ${dlssBridgeProblem}.")
+}
+// (only when it is built: a bridge left in build/ from an earlier build with the SDK is not packed by one without)
+if (dlssBridgeProblem == null)
+    sourceSets.main.resources.srcDir(files(nativeResources).builtBy(buildDlssBridge))
+
 // ---- Two jars
 // The client's jar is the whole mod, with the Vulkan binding inside it. The server's jar is the part a dedicated server
 // needs (gradle/server-jar.txt says which classes): it has no mixins, no graphics code and no Vulkan binding, whose

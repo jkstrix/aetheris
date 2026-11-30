@@ -9,6 +9,8 @@ public enum TextureFormat {
 	RGBA16F(8, Kind.COLOR),
 	RGBA32F(16, Kind.COLOR),
 	R32F(4, Kind.COLOR),
+	/** Two 16-bit floats: motion vectors, which DLSS takes in this format (or two 32-bit floats). */
+	RG16F(4, Kind.COLOR),
 	R8UI(1, Kind.COLOR),
 	DEPTH24(4, Kind.DEPTH),
 	DEPTH32F(4, Kind.DEPTH),

@@ -848,6 +848,18 @@ public final class VulkanDevice implements ComputeDevice {
 	}
 
 	/**
+	 * A device made with extensions beyond its own, given by name, for a library that runs on it and says what it needs
+	 * (NVIDIA's NGX does: {@link Dlss}). Given none, it is the device {@link #create(Path)} makes. With
+	 * VK_KHR_buffer_device_address among the device's, the device's buffer device address feature is switched on too, as
+	 * ray tracing switches it on, since the extension is there for it.
+	 *
+	 * @throws IllegalStateException saying which Vulkan call failed, or which asked-for extension the card does not offer
+	 */
+	public static VulkanDevice create(Path pipelineCacheFile, List<String> instanceExtensions, List<String> deviceExtensions) {
+		return create(pipelineCacheFile, new Extensions(instanceExtensions, deviceExtensions));
+	}
+
+	/**
 	 * A device with extensions beyond those it always has. With {@link Extensions#NONE} this is {@link #create(Path)}.
 	 * With {@link Extensions#PRESENTATION} its queue must also be able to present to windows of Windows, and surfaces
 	 * and swapchains can be made on it.
@@ -909,7 +921,9 @@ public final class VulkanDevice implements ComputeDevice {
 			List<String> names = new ArrayList<>(VulkanProbe.SHARING_WINDOWS);
 			if (rayTracing)
 				names.addAll(VulkanProbe.RAY_TRACING);
-			names.addAll(extra);
+			for (String extension : extra)
+				if (!names.contains(extension))
+					names.add(extension);
 			PointerBuffer extensions = stack.mallocPointer(names.size());
 			for (String extension : names)
 				extensions.put(stack.UTF8(extension));
@@ -922,6 +936,12 @@ public final class VulkanDevice implements ComputeDevice {
 					.queueFamilyIndex(family)
 					.pQueuePriorities(stack.floats(1.0f)))
 				.ppEnabledExtensionNames(extensions);
+			if (!rayTracing && extra.contains("VK_KHR_buffer_device_address")) {
+				// (asked for by a library that addresses buffers itself: the feature the extension exists for)
+				info.pNext(VkPhysicalDeviceFeatures2.calloc(stack)
+					.sType$Default()
+					.pNext(VkPhysicalDeviceVulkan12Features.calloc(stack).sType$Default().bufferDeviceAddress(true).address()));
+			}
 			if (rayTracing) {
 				// acceleration structures are addressed by buffer device address, a Vulkan 1.2 feature
 				VkPhysicalDeviceRayQueryFeaturesKHR rayQuery = VkPhysicalDeviceRayQueryFeaturesKHR.calloc(stack)
@@ -2082,6 +2102,34 @@ public final class VulkanDevice implements ComputeDevice {
 		return physical;
 	}
 
+	VkInstance instance() {
+		return instance;
+	}
+
+	/**
+	 * Records commands of this package's own: into the batch being gathered, to run with it, or outside a batch in a
+	 * submission of their own that is waited for. For work handed to a library that records into a command buffer (NGX).
+	 */
+	void record(Consumer<VkCommandBuffer> record) {
+		requireOpen();
+		if (batch != null)
+			record.accept(batch);
+		else
+			submit(record, null, null);
+	}
+
+	/**
+	 * Takes into the device's account an object this package made through a library rather than through the device
+	 * (an NGX instance, a DLSS feature): its user closes it, and one left open when the device closes is let go of then
+	 * and named as forgotten, like any other.
+	 *
+	 * @param release what letting it go means; run once, before the device itself is destroyed
+	 */
+	VulkanResources.Entry track(String kind, String label, Runnable release) {
+		requireOpen();
+		return resources.add(kind, label, 0, null, VulkanResources.Owner.CALLER, release);
+	}
+
 	VkQueue queue() {
 		return queue;
 	}
@@ -2102,8 +2150,8 @@ public final class VulkanDevice implements ComputeDevice {
 			stagingAt = 0;
 	}
 
-	/** Before letting go of something OpenGL may still be using; while the device closes it is idle already. */
-	private void waitIdleUnlessClosing() {
+	/** Before letting go of something the GPU may still be using; while the device closes it is idle already. */
+	void waitIdleUnlessClosing() {
 		if (!closed)
 			waitIdle();
 	}
@@ -2245,7 +2293,7 @@ public final class VulkanDevice implements ComputeDevice {
 	}
 
 	/** The discrete card if there is one (it is the one the game draws on), with its properties filled in. */
-	private static VkPhysicalDevice discreteDevice(VkInstance instance, VkPhysicalDeviceProperties properties, MemoryStack stack) {
+	static VkPhysicalDevice discreteDevice(VkInstance instance, VkPhysicalDeviceProperties properties, MemoryStack stack) {
 		IntBuffer count = stack.mallocInt(1);
 		check(vkEnumeratePhysicalDevices(instance, count, null), "listing devices");
 		if (count.get(0) == 0)
