@@ -53,9 +53,13 @@ public final class FlywheelGuest implements GbufferGuest {
 				partsGiven = null;
 				closeCapture();
 			}
-			// what came back of an earlier frame's shapes goes to the tracer (a tracer made since has none yet)
-			if (capture != null && (capture.poll(tracer) || partsGiven != tracer))
+			// what came back of an earlier frame's shapes goes to the tracer, once its fence has passed (never waited for); a
+			// tracer made since is given what is held, there being no new result while nothing changes
+			if (capture != null) {
+				capture.poll(tracer);
+				capture.offer(tracer);
 				partsGiven = tracer;
+			}
 		} else {
 			if (tracer != null && partsGiven == tracer)
 				tracer.setParts(null, 0, 0, 0, 0);

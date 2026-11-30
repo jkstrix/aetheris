@@ -149,7 +149,7 @@ class ShapeCaptureTest {
 
 	/**
 	 * A frame with nothing written down asks nothing of the GPU, neither a copy nor a fence, and its empty result is there
-	 * at the next poll: the tracer loses the parts it had, once.
+	 * at the next poll: the tracer loses the parts it had, once; after that, the same empty plan does nothing at all.
 	 */
 	@Test
 	void aFrameWithNothingWrittenDownAsksNothingOfTheGpu() {
@@ -173,10 +173,13 @@ class ShapeCaptureTest {
 			assertEquals(1, copies[0]);
 			counted.poll(tracer);
 			assertEquals(1, tracer.quads);
+			assertTrue(counted.beginFrame(0, 0, 0));
+			counted.endFrame();
+			assertTrue(counted.poll(tracer), "the empty result is there at once");
 			for (int frame = 0; frame < 3; frame++) {
 				assertTrue(counted.beginFrame(0, 0, 0));
 				counted.endFrame();
-				assertTrue(counted.poll(tracer), "the empty result is there at once");
+				assertFalse(counted.poll(tracer), "and an empty plan again is nothing at all: no result");
 			}
 			assertEquals(1, fences[0], "no fence for a frame with nothing written down");
 			assertEquals(1, copies[0], "nor a copy");
@@ -230,6 +233,121 @@ class ShapeCaptureTest {
 			assertEquals(1, copies[0]);
 			assertEquals(2, tracer.given);
 		}
+	}
+
+	/** A frame with a draw written down under a key: {@code count} vertices at (n, n, n) from {@code first}, from (0, 0, 0). */
+	private void written(Object key, int at, int first, int count) {
+		int base = capture.reserve(key, count, 1, null);
+		assertEquals(at, base);
+		GpuBuffer buffer = capture.buffer().get(0).buffer();
+		ByteBuffer vertices = ByteBuffer.allocateDirect(count * CapturedShapes.VERTEX_BYTES).order(ByteOrder.nativeOrder());
+		for (int i = 0; i < count; i++)
+			vertices.putFloat(i * 16, first + i).putFloat(i * 16 + 4, first + i).putFloat(i * 16 + 8, first + i).putFloat(i * 16 + 12, 1);
+		device.writeBuffer(buffer, (long) base * CapturedShapes.VERTEX_BYTES, vertices);
+	}
+
+	/**
+	 * Only what changed is written down: a draw kept from before is given to the tracer as it was last written down, beside
+	 * one written down again; a frame that only keeps what it kept before asks nothing of the GPU and gives no result; a
+	 * draw let go of is taken out without anything written down; and what is held is held only for the place it was drawn
+	 * from.
+	 */
+	@Test
+	void whatIsKeptIsGivenAsItWasAndAFrameThatOnlyKeepsWhatItKeptDoesNothing() {
+		int[] fences = new int[1], copies = new int[1];
+		GfxDevice counting = (GfxDevice) Proxy.newProxyInstance(GfxDevice.class.getClassLoader(), new Class<?>[] {GfxDevice.class}, (proxy, method, arguments) -> {
+			if (method.getName().equals("createFence"))
+				fences[0]++;
+			if (method.getName().equals("copyBuffer"))
+				copies[0]++;
+			try {
+				return method.invoke(device, arguments);
+			} catch (InvocationTargetException e) {
+				throw e.getCause();
+			}
+		});
+		Object lamp = new Object(), cog = new Object();
+		try (ShapeCapture counted = new ShapeCapture(counting, 7)) {
+			counted.beginFrame(0, 0, 0);
+			int lampAt = counted.reserve(lamp, 4, 1, null), cogAt = counted.reserve(cog, 4, 1, null);
+			writeInto(counted, lampAt, 100, 4);
+			writeInto(counted, cogAt, 200, 4);
+			counted.endFrame();
+			assertTrue(counted.poll(tracer));
+			assertEquals(2, tracer.quads);
+			assertTrue(counted.holds(lamp, 0, 0, 0) && counted.holds(cog, 0, 0, 0));
+			assertFalse(counted.holds(lamp, 64, 0, 0), "held only for where it was drawn from");
+			// the cog turns: written down again; the lamp kept
+			assertTrue(counted.beginFrame(0, 0, 0));
+			assertTrue(counted.keep(lamp));
+			cogAt = counted.reserve(cog, 4, 1, null);
+			assertEquals(0, cogAt, "only the cog takes room");
+			writeInto(counted, cogAt, 300, 4);
+			counted.endFrame();
+			assertTrue(counted.poll(tracer));
+			assertEquals(2, tracer.quads);
+			assertEquals(100, tracer.corners.getFloat(0), 0, "the lamp as it was first written down");
+			assertEquals(300, tracer.corners.getFloat(4 * CapturedShapes.CORNER_BYTES), 0, "the cog as it is now");
+			assertEquals(2, tracer.given);
+			assertEquals(2, fences[0]);
+			// both still: kept, kept; nothing at all happens, frame after frame
+			for (int frame = 0; frame < 3; frame++) {
+				assertTrue(counted.beginFrame(0, 0, 0));
+				counted.keep(lamp);
+				counted.keep(cog);
+				counted.endFrame();
+				assertFalse(counted.poll(tracer), "no result");
+			}
+			assertEquals(2, fences[0], "no fence");
+			assertEquals(2, copies[0], "no copy");
+			assertEquals(2, tracer.given, "the tracer is told nothing");
+			// a tracer made since is given what is held, with no result to give it
+			PartsTracer another = new PartsTracer();
+			counted.offer(another);
+			assertEquals(2, another.quads);
+			assertEquals(1, another.given);
+			counted.offer(another);
+			assertEquals(1, another.given, "once");
+			// the cog goes out of reach: let go of, with nothing written down
+			assertTrue(counted.beginFrame(0, 0, 0));
+			counted.keep(lamp);
+			counted.endFrame();
+			assertTrue(counted.poll(another));
+			assertEquals(1, another.quads);
+			assertEquals(100, another.corners.getFloat(0), 0);
+			assertEquals(2, fences[0], "still no fence");
+			assertFalse(counted.holds(cog, 0, 0, 0), "what is let go of is no longer held");
+			// written down again from the same bytes: not made into quads again, the plan is the same as before
+			assertTrue(counted.beginFrame(0, 0, 0));
+			lampAt = counted.reserve(lamp, 4, 1, null);
+			writeInto(counted, lampAt, 100, 4);
+			counted.endFrame();
+			assertTrue(counted.poll(another));
+			assertEquals(2, another.given, "the same as the tracer has: not given again");
+			assertTrue(counted.describe().contains("written down in 3 frames"), counted.describe());
+		}
+	}
+
+	private void writeInto(ShapeCapture into, int base, int first, int count) {
+		GpuBuffer buffer = into.buffer().get(0).buffer();
+		ByteBuffer vertices = ByteBuffer.allocateDirect(count * CapturedShapes.VERTEX_BYTES).order(ByteOrder.nativeOrder());
+		for (int i = 0; i < count; i++)
+			vertices.putFloat(i * 16, first + i).putFloat(i * 16 + 4, first + i).putFloat(i * 16 + 8, first + i).putFloat(i * 16 + 12, 1);
+		device.writeBuffer(buffer, (long) base * CapturedShapes.VERTEX_BYTES, vertices);
+	}
+
+	@Test
+	void aFrameCannotWriteDownWhileAResultIsOnItsWayBack() {
+		capture.beginFrame(0, 0, 0);
+		written("one", 0, 0, 4);
+		capture.endFrame();
+		assertFalse(capture.canRecord(), "the result is on its way");
+		assertFalse(capture.beginFrame(0, 0, 0));
+		assertEquals(-1, capture.reserve("one", 4, 1, null));
+		assertFalse(capture.keep("one"));
+		capture.endFrame();
+		assertTrue(capture.poll(tracer));
+		assertTrue(capture.canRecord());
 	}
 
 	/** A tracer that keeps only what it is told of parts. */

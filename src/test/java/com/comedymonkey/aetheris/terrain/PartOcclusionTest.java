@@ -157,13 +157,21 @@ class PartOcclusionTest {
 			// what the shader hid is what the vertex shader reads
 			assertEquals(0, entriesSent()[0] & PartCulling.IN_VIEW, "the first, hidden, is left out of the drawing");
 			assertEquals(1, entriesSent()[1], "the one for the tracer alone untouched");
-			// the count, a frame later
+			// the count, a few frames later (its fence is not asked about before: asking can make a threaded driver catch up)
 			assertEquals(-1, occlusion.lastHidden(), "not yet back");
 			hides = 1;
 			occlusion.send(view, lists());
+			occlusion.send(view, lists());
+			assertEquals(-1, occlusion.lastHidden(), "not asked about yet");
+			occlusion.send(view, lists());
 			assertEquals(2, occlusion.lastHidden());
 			assertEquals(2, occlusion.lastTested());
-			occlusion.send(view, lists());
+			// and the next count only once in 32 tests run
+			for (int i = 0; i < 31; i++)
+				occlusion.send(view, lists());
+			assertEquals(2, occlusion.lastHidden(), "not counted again yet");
+			for (int i = 0; i < 3; i++)
+				occlusion.send(view, lists());
 			assertEquals(1, occlusion.lastHidden(), "the next count");
 		} finally {
 			pyramid.close();

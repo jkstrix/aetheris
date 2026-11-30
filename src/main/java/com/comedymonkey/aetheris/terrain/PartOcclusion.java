@@ -34,6 +34,8 @@ import com.comedymonkey.aetheris.shader.GlslPreprocessor;
  */
 public final class PartOcclusion implements AutoCloseable {
 	private static final int UNIFORM_BYTES = 96;
+	/** How often how many parts were hidden is read back for the report: once in this many tests run. */
+	private static final int COUNT_EVERY = 32;
 
 	private final GfxDevice device;
 	private final GlslPreprocessor.SourceLoader shaders;
@@ -45,6 +47,8 @@ public final class PartOcclusion implements AutoCloseable {
 	private final ByteBuffer zero = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder());
 	private GpuFence hiddenFence;
 	private int testsInFlight;
+	/** Tests run so far, and at which the count on its way back was fenced. */
+	private long sends, fencedAt;
 	private GpuTexture pyramid;
 	private GpuSampler pyramidSampler;
 	/** Of the last count to come back: how many parts were hidden, of how many tested. */
@@ -106,12 +110,17 @@ public final class PartOcclusion implements AutoCloseable {
 		device.writeBuffer(hidden, 0, zero);
 		device.dispatchCompute(program, List.of(new BufferBinding(0, tests), new BufferBinding(1, entries), new BufferBinding(2, hidden)),
 			List.of(new TextureBinding(0, pyramid, pyramidSampler)), List.of(), uniforms, (count + 63) / 64, 1, 1);
-		// how many it hid, on its way back for the report (one count in flight at a time; nothing waits for it)
-		if (hiddenFence == null) {
+		// How many it hid, on its way back for the report: one count in flight at a time, started once in COUNT_EVERY sends
+		// and asked after only from a few sends later. Nothing waits for it; but asking a fence is a call some drivers make
+		// the CPU wait on until their own thread has caught up with what was sent before (a threaded driver), so it is asked
+		// seldom, not every frame.
+		if (hiddenFence == null && sends % COUNT_EVERY == 0) {
 			device.copyBuffer(hidden, 0, hiddenBack, 0, 4);
 			hiddenFence = device.createFence();
+			fencedAt = sends;
 			testsInFlight = count;
 		}
+		sends++;
 	}
 
 	private boolean programReady() {
@@ -132,7 +141,7 @@ public final class PartOcclusion implements AutoCloseable {
 	}
 
 	private void takeHiddenCount() {
-		if (hiddenFence == null || !hiddenFence.isSignaled())
+		if (hiddenFence == null || sends - fencedAt < 3 || !hiddenFence.isSignaled())
 			return;
 		hiddenFence.close();
 		hiddenFence = null;
