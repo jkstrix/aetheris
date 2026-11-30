@@ -139,6 +139,13 @@ public interface GfxDevice extends ComputeDevice {
 	void drawFullscreenBlended(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms);
 
 	/**
+	 * As {@link #drawFullscreen}, but the target's depth is written: with whatever depth the program gives each pixel,
+	 * whatever was there before (a depth texture filled from numbers a shader reads, which no other call can write). The
+	 * program may read storage buffers.
+	 */
+	void drawFullscreenDepth(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, List<BufferBinding> buffers, GpuBuffer uniforms);
+
+	/**
 	 * Draws indexed triangles, one draw per command in {@code commands}, and leaves every piece of graphics state it
 	 * touched as it found it.
 	 * <p>

@@ -31,13 +31,13 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
 /**
  * What the terrain renderer does in a frame that it need not do in every frame: which shadow pictures it draws again
  * when terrain changes, how often it sends the frame's numbers to the shaders, when it makes the light grid and the
- * full-frame copies, and when the entity shadow map is read.
+ * full-frame copies.
  * <p>
  * Seen from outside: the draws, clears and uploads the fake device counts, and the block of numbers the renderer sends
  * the shaders, read at the places lib/terrain_frame.glsl declares.
  */
 class RendererFrameTest {
-	private static final int UNIFORM_BYTES = 3264, PASS = 316, RELIEF = 168, LIGHT_INFO = 544, LIGHT_KIND = 1584 + 12, ENTITY_MAP = 2816;
+	private static final int UNIFORM_BYTES = 3264, PASS = 316, RELIEF = 168, LIGHT_INFO = 544, LIGHT_KIND = 1584 + 12;
 	/**
 	 * Where lib/terrain_frame.glsl has the view, the view's bounds, last frame's view for reflections, the jitter, last
 	 * frame's view for motion vectors and the camera's movement since.
@@ -389,50 +389,6 @@ class RendererFrameTest {
 			rig.renderer.draw(TerrainRenderer.Pass.TRANSLUCENT, rig.view(CAMERA_X, CAMERA_Y, CAMERA_Z - 200));
 			assertEquals(1, rig.fake.draws.size());
 			assertEquals(2, rig.fake.fullscreenDraws - before);
-		}
-	}
-
-	/** The entity shadow map is read only while it has something in it, and an empty one is not emptied again. */
-	@Test
-	void theEntityMapIsReadOnlyWhenSomethingWasDrawnIntoIt() throws InterruptedException {
-		try (Rig rig = new Rig()) {
-			rig.sun = true;
-			rig.section(HERE, false);
-			TerrainRenderer.View view = rig.view(CAMERA_X, CAMERA_Y, CAMERA_Z);
-
-			assertNotNull(rig.renderer.beginEntityShadows(view));
-			int clears = rig.fake.clears;
-			rig.renderer.noEntityShadows();
-			assertEquals(clears, rig.fake.clears, "a new map has nothing in it to empty");
-			rig.draw();
-			assertEquals(0, rig.uniforms.getFloat(ENTITY_MAP), "nothing was drawn into the map: it is not read");
-
-			rig.renderer.beginEntityShadows(view);
-			rig.renderer.clearEntityShadows();
-			rig.renderer.entityShadowsDrawn(3);
-			rig.draw();
-			assertEquals(1, rig.uniforms.getFloat(ENTITY_MAP));
-
-			// the next frame's picture is unchanged and nothing is drawn: the map still holds the last
-			rig.renderer.beginEntityShadows(view);
-			rig.draw();
-			assertEquals(1, rig.uniforms.getFloat(ENTITY_MAP));
-
-			// the entities leave: the map is emptied once, and not read
-			rig.renderer.beginEntityShadows(view);
-			clears = rig.fake.clears;
-			rig.renderer.noEntityShadows();
-			assertEquals(clears + 1, rig.fake.clears);
-			rig.renderer.noEntityShadows();
-			assertEquals(clears + 1, rig.fake.clears, "already empty");
-			rig.draw();
-			assertEquals(0, rig.uniforms.getFloat(ENTITY_MAP));
-
-			// a draw that fails part-way never says what it drew: the map, emptied for it, is not read
-			rig.renderer.beginEntityShadows(view);
-			rig.renderer.clearEntityShadows();
-			rig.draw();
-			assertEquals(0, rig.uniforms.getFloat(ENTITY_MAP));
 		}
 	}
 

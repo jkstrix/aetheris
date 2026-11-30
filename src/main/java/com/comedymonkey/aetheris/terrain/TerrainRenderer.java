@@ -165,8 +165,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * camera, each holding the lights that matter most in it (lib/lighting.glsl reads it and must agree).
 	 */
 	private static final int CELL = 4, CELLS_X = 32, CELLS_Y = 16, CELLS_Z = 32, CELL_LIGHTS = 8;
-	/** How far from the camera, in blocks, entities cast shadows (less when the shadow distance is shorter). */
-	private static final float ENTITY_SHADOW_REACH = 32;
 	/** The most light sources that can have shadows, and the width and height in texels of each of a light's six pictures. */
 	private static final int MAX_SHADOWED_LIGHTS = 8, LIGHT_FACE = 512;
 	/** How near a light's shadow pictures begin, in blocks. */
@@ -210,6 +208,9 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final TerrainStreamer terrain;
 	private final GpuProgram forwardProgram, gbufferProgram, resolveProgram, cullProgram, pyramidProgram, traceDepthProgram, traceMirrorProgram, traceWaterProgram, traceDenoiseProgram, traceBounceProgram, shadowProgram, foreignCopyProgram,
 		foreignLightProgram, copyProgram, skyProgram, cloudsProgram, volumetricProgram, blitProgram;
+	// with rays: the late rays' starts (trace/late.comp), where the water and glass are (trace/seethrough.frag), and the
+	// sun's traced maps made into depth textures (trace/sunmap.frag)
+	private final GpuProgram traceLateProgram, seeThroughProgram, sunMapProgram;
 	// the light in the air, drawn at half the frame's size
 	private GpuTexture shafts;
 	private GpuFramebuffer shaftsTarget;
@@ -349,6 +350,25 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final float[] mirrorLight = new float[11];
 	private int tracerAtlasWidth, tracerAtlasHeight;
 	private boolean tracerFailed;
+	/**
+	 * The late rays' answers, when they were sent this frame (SunTracer.traceLate): the sun as rays found it for what the
+	 * game and other mods drew over the terrain, and for the nearest water or glass at each pixel, read by the passes that
+	 * light those. Null when none were sent this frame.
+	 */
+	private GpuTexture lateRays;
+	/** Whether the late rays' sending this frame gathered the blended sections in view already, for the blended pass to use. */
+	private boolean lateGathered;
+	/**
+	 * The sun's maps as the tracer traced them this frame (SunTracer.sunMaps), made into depth textures the shadow-map code
+	 * reads as it reads the drawn maps, and read in their place by what reads the world from the sun's side: the light in
+	 * the air, the hand, and whatever has no traced answer of its own on the screen. Read only while tracedMapsMade says
+	 * this frame's are in them.
+	 */
+	private final GpuTexture[] tracedMaps = new GpuTexture[2];
+	private final GpuFramebuffer[] tracedMapTargets = new GpuFramebuffer[2];
+	private boolean tracedMapsMade;
+	private final float[] mapViews = new float[32];
+	private final Matrix4f mapView = new Matrix4f();
 	private final float[] skyTerms = new float[20];
 	private float skyTermsSunX = Float.NaN, skyTermsSunY, skyTermsSunZ, skyTermsCover;
 	private final FarTerrainRenderer far;
@@ -417,34 +437,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	private final ShadowMap[] shadowMaps = {new ShadowMap(), new ShadowMap()};
-	/**
-	 * A third map of the same kind for what moves: the entities round the camera, drawn into it every frame by the game's
-	 * own renderers (integration.EntityShadows). The terrain's maps are drawn only when the terrain changes, which is why
-	 * entities are not in them.
-	 */
-	private final ShadowMap entityMap = new ShadowMap();
-	private final ShadowMap[] everyMap = {shadowMaps[0], shadowMaps[1], entityMap};
 	private static final String[] SHADOW_MAP_NAMES = {"shadow map 0", "shadow map 1"};
-	private boolean entityShadows = true, entityMapReady;
-	/**
-	 * Whether the entity map has anything in it. With no entity in reach it is empty, and reading it then cost every
-	 * sunlit pixel near the camera four readings that all said "nothing here".
-	 */
-	private boolean entityMapHolds;
 
-	/** Where the game is to draw entities for their shadows this frame. */
-	/**
-	 * @param picture a number that is the same from frame to frame for as long as the map would show the same picture of
-	 *                the same entities: it changes when the sun moves, when the map's square steps with the camera, and
-	 *                when the map is made anew
-	 */
-	public record EntityShadowTarget(long framebuffer, int size, Matrix4fc matrix, float reach, long picture) {}
-
-	/** The entity shadow map's width and height in texels: 64 texels a block over its 32 blocks, a quarter of the work of 4096. */
-	private static final int ENTITY_SHADOW_SIZE = 2048;
-	// starts somewhere different in every renderer, so that a new renderer's first map is never taken for the map an
-	// earlier renderer left drawn (EntityShadows keeps the number of the picture it last drew)
-	private int entityMapMade = (int) System.nanoTime();
 	private boolean shadowsWanted = true;
 	private int shadowSize = 4096;
 	private float shadowDistance = 96;
@@ -585,6 +579,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("terrain/shadow.frag", shaders, Map.of()).source()));
 		this.motionProgram = program(shaders, "upscale/motion", "lib/fullscreen.vert", "upscale/motion.frag");
 		this.motionViewProgram = program(shaders, "upscale/motion view", "lib/fullscreen.vert", "upscale/motion_view.frag");
+		this.traceLateProgram = device.createProgram(ProgramDesc.compute("trace/late", GlslPreprocessor.process("trace/late.comp", shaders, Map.of()).source()));
+		this.seeThroughProgram = program(shaders, "trace/see-through", "terrain/forward.vert", "trace/seethrough.frag");
+		this.sunMapProgram = device.createProgram(ProgramDesc.graphics("trace/sun map", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("trace/sunmap.frag", shaders, Map.of("MAP_SIZE", Integer.toString(SunTracer.SUN_MAP_SIZE), "MAP_DEPTH", Float.toString(2 * SHADOW_DEPTH)))
+				.source()));
 		terrain.setOpaqueListener(new TerrainStreamer.OpaqueListener() {
 			@Override
 			public void stored(long section, GeometryArena.Range range, int vertices) {
@@ -1302,79 +1301,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private void closeShadowMaps() {
 		for (ShadowMap map : shadowMaps)
 			map.close();
-		entityMap.close();
-		entityMapReady = false;
-		entityMapHolds = false;
-	}
-
-	/** Whether entities cast shadows (only while terrain does). */
-	public void setEntityShadows(boolean on) {
-		entityShadows = on;
-	}
-
-	/**
-	 * Gets the entity shadow map ready for this frame: works out the sun's view, and says where and how the game is to
-	 * draw its entities into it. The map is not emptied here: it keeps the last picture drawn into it, and whoever draws
-	 * the next empties it first ({@link #clearEntityShadows}). Called before the frame's solid pass, outside it, because
-	 * the drawing is the game's and uses the game's own graphics state.
-	 *
-	 * @return null when entities cast no shadows this frame
-	 */
-	public EntityShadowTarget beginEntityShadows(View view) {
-		entityMapReady = false;
-		if (!entityShadows)
-			return null;
-		updateShadow(view);
-		if (!shadowActive)
-			return null;
-		if (entityMap.depth == null) {
-			entityMap.depth = device.createTexture(TextureDesc.of("entity shadow map", ENTITY_SHADOW_SIZE, ENTITY_SHADOW_SIZE, TextureFormat.DEPTH32F,
-				MemoryCategory.FRAME));
-			entityMapMade++;
-			// (a new map has nothing in it that may be read)
-			entityMapHolds = false;
-			entityMap.target = device.createFramebuffer(new FramebufferDesc("entity shadow map", List.of(), entityMap.depth));
-			if (!entityMap.target.isComplete())
-				throw new IllegalStateException("the entity shadow map could not be built: " + entityMap.target.status());
-		}
-		// Not cleared here: the map keeps last frame's picture, and whoever draws into it clears it first only when the
-		// picture has to change (clearEntityShadows). Most frames nothing in it has moved.
-		entityMapReady = true;
-		long picture = entityMapMade * 31L + entityMap.across * 1_000_003L + entityMap.up * 998_244_353L + entityMap.away * 7_919L
-			+ Float.floatToIntBits(view.lightX()) * 131L + Float.floatToIntBits(view.lightY()) * 137L + Float.floatToIntBits(view.lightZ()) * 139L
-			+ Double.hashCode(Math.floor(view.cameraX() / SHADOW_ANCHOR)) * 149L + Double.hashCode(Math.floor(view.cameraZ() / SHADOW_ANCHOR)) * 151L
-			+ Double.hashCode(Math.floor(view.cameraY() / SHADOW_ANCHOR)) * 157L;
-		// (the map's own matrix, not a copy: it is read before this renderer's next pass, which is the next thing to change it)
-		return new EntityShadowTarget(device.nativeHandle(entityMap.target), ENTITY_SHADOW_SIZE, entityMap.matrix, entityMap.radius, picture);
-	}
-
-	/**
-	 * Empties the entity shadow map, before it is drawn into afresh. Until {@link #entityShadowsDrawn} says something
-	 * was drawn, the map counts as empty and is not read.
-	 */
-	public void clearEntityShadows() {
-		if (entityMap.depth != null)
-			device.clearDepth(entityMap.target, 1);
-		entityMapHolds = false;
-	}
-
-	/** Told after the map has been drawn into: how many entities were drawn. With none, the map is empty and is not read. */
-	public void entityShadowsDrawn(int entities) {
-		entityMapHolds = entities > 0 && entityMap.depth != null;
-	}
-
-	/**
-	 * No entity is in reach to be drawn. The map is emptied if it holds an earlier picture, and left alone if it is
-	 * empty already: with no entity about, that is every frame.
-	 */
-	public void noEntityShadows() {
-		if (entityMapHolds)
-			clearEntityShadows();
-	}
-
-	/** Whether the entity shadow map is read this frame: there is one, with something in it. */
-	private boolean entityMapRead() {
-		return entityMapReady && entityMapHolds && shadowActive;
 	}
 
 	/** How many times a shadow map was drawn in the last finished frame: 0 when neither had changed, 2 at most. */
@@ -1416,11 +1342,10 @@ public final class TerrainRenderer implements AutoCloseable {
 
 		shadowMaps[0].radius = Math.min(SHADOW_NEAR, shadowDistance / 2);
 		shadowMaps[1].radius = shadowDistance;
-		entityMap.radius = Math.min(ENTITY_SHADOW_REACH, shadowDistance);
-		for (ShadowMap map : everyMap) {
+		for (ShadowMap map : shadowMaps) {
 			// The square's middle sits on the grid, a whole number of steps from the fixed point; the camera is somewhere
 			// within a step of it. The matrix carries that remainder, so it changes every frame while the picture does not.
-			double step = 2.0 * map.radius / (map == entityMap ? ENTITY_SHADOW_SIZE : shadowSize) * SHADOW_STEP_TEXELS;
+			double step = 2.0 * map.radius / shadowSize * SHADOW_STEP_TEXELS;
 			map.across = (long) Math.floor(across / step);
 			map.up = (long) Math.floor(up / step);
 			map.away = (long) Math.floor(away / SHADOW_STEP_AWAY);
@@ -1534,6 +1459,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			if (pass == Pass.OPAQUE) {
 				lastView = view;
 				foreignRelit = false;
+				lateRays = null;
 				takeMotionView(view);
 				gatherLights(view);
 			}
@@ -1659,8 +1585,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		layers.add(bound(FOR_RESOLVE, 9, history, layerSampler));
 		if (lightCells != null)
 			layers.add(bound(FOR_RESOLVE, 11, lightCells, layerSampler));
-		if (entityMapRead())
-			layers.add(bound(FOR_RESOLVE, 10, entityMap.depth, shadowSampler));
+		// (solid terrain reads the drawn maps where it has no traced answer, as before: far terrain, which is not in the rays'
+		// world, among it)
 		if (farShadowActive)
 			layers.add(bound(FOR_RESOLVE, 13, far.shadowTexture(), shadowSampler));
 		if (tracedLight != null) {
@@ -1864,6 +1790,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		tracedLight = null;
 		tracerAtlas = null;
 		tracerFailed = false;
+		lateRays = null;
+		tracedMapsMade = false;
 		// the meshes already stored are told of at once: the tracer reads them where they now lie, with nothing read back
 		if (tracer != null) {
 			terrain.forEachOpaque((section, range, vertices) -> tellTracer(tracer, section, range, vertices));
@@ -1900,6 +1828,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		tracedLight = null;
 		tracedMirror = null;
 		bounceTraced = false;
+		tracedMapsMade = false;
 		if (sunTracer == null || tracerFailed || !shadowActive || !engineLighting || layerShown() || gbuffer == null)
 			return;
 		try {
@@ -1956,9 +1885,15 @@ public final class TerrainRenderer implements AutoCloseable {
 				mirrorLight[9] = view.daylight();
 				mirrorLight[10] = (mirroring ? 1 : 0) + (bouncing ? 2 : 0);
 			}
+			// the sun's maps, traced with this frame's rays from the drawn maps' own views, for what reads them
+			for (int i = 0; i < 2; i++)
+				shadowMaps[i].matrix.invert(mapView).get(mapViews, i * 16);
+			GpuBuffer maps = sunTracer.sunMaps(mapViews, 2 * SHADOW_DEPTH);
 			tracedLight = sunTracer.trace(view.cameraX(), view.cameraY(), view.cameraZ(), uniformBytes.getInt(176), uniformBytes.getInt(180), uniformBytes.getInt(184), uniformBytes.getFloat(192),
 				uniformBytes.getFloat(196), uniformBytes.getFloat(200), uniformBytes.getFloat(336), uniformBytes.getFloat(340), uniformBytes.getFloat(344), tracerLights, lit,
 				mirror != null ? mirrorLight : null);
+			if (tracedLight != null && maps != null)
+				makeTracedMaps(maps);
 			tracedMirror = tracedLight != null && mirroring ? mirror : null;
 			bounceTraced = tracedLight != null && mirror != null && bouncing;
 			if (tracedLight != null) {
@@ -1980,6 +1915,89 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 	}
 
+	/**
+	 * Fills the depth textures of the sun's traced maps from what the tracer traced (shaders/trace/sunmap.frag), recorded
+	 * a little farther from the sun as the drawn maps are.
+	 */
+	private void makeTracedMaps(GpuBuffer traced) {
+		for (int i = 0; i < 2; i++) {
+			if (tracedMaps[i] == null) {
+				tracedMaps[i] = device.createTexture(TextureDesc.of("traced sun map " + i, SunTracer.SUN_MAP_SIZE, SunTracer.SUN_MAP_SIZE, TextureFormat.DEPTH32F,
+					MemoryCategory.FRAME));
+				tracedMapTargets[i] = device.createFramebuffer(new FramebufferDesc("traced sun map " + i, List.of(), tracedMaps[i]));
+				if (!tracedMapTargets[i].isComplete())
+					throw new IllegalStateException("a traced sun map could not be built: " + tracedMapTargets[i].status());
+			}
+			// (which map rides in the culling pass's number)
+			writePass(i);
+			device.drawFullscreenDepth(sunMapProgram, tracedMapTargets[i], List.of(), List.of(new BufferBinding(0, traced)), uniforms);
+		}
+		tracedMapsMade = true;
+	}
+
+	/**
+	 * The sun's map to read in place of drawn map {@code i}: with rays, the one traced this frame (for the passes that
+	 * read the world from the sun's side, and what has no traced answer of its own); otherwise the drawn one.
+	 */
+	private GpuTexture sunMap(int i) {
+		return tracedMapsMade ? tracedMaps[i] : shadowMaps[i].depth;
+	}
+
+	/**
+	 * The late rays (SunTracer.traceLate), sent where the game draws its blended terrain, by when it has drawn the
+	 * entities, block entities and whatever other mods draw over the terrain: from each of those pixels, and from each
+	 * pixel whose nearest thing is water or glass, a ray towards the sun, its start stored by shaders/trace/late.comp. The
+	 * water and glass are drawn first, depth only, to say where they are (shaders/trace/seethrough.frag), into the
+	 * picture the mirrored rays' water was drawn into earlier in the frame, which has been read by now.
+	 *
+	 * @return whether rays were sent, and their answers are to be read
+	 */
+	private boolean traceLate(View view) {
+		lateRays = null;
+		if (sunTracer == null || tracedLight == null || tracerFailed || layerShown() || gbuffer == null || view.targetWidth() != gbufferWidth
+			|| view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
+			return false;
+		gatherTranslucent(view);
+		lateGathered = true;
+		boolean foreign = relightForeign && engineLighting;
+		boolean structuresSeeThrough = structures.anyBlended();
+		if (!foreign && items.isEmpty() && !structuresSeeThrough)
+			return false;
+		GpuTexture image = sunTracer.lateImage();
+		if (image == null)
+			return false;
+		device.pushDebugGroup("late rays");
+		try {
+			device.clearColor(waterDepthTarget, 0, 1, 0, 0, 0);
+			if (!items.isEmpty() || structuresSeeThrough) {
+				device.clearDepth(waterDepthTarget, 1);
+				int sections = sectionsThisFrame, calls = callsThisFrame;
+				submit(waterDepthTarget, seeThroughProgram, List.of(new TextureBinding(0, texture(view.atlasHandle(), true), atlasSampler)), DrawState.OPAQUE);
+				// (not counted among the sections drawn: they are drawn for the picture next)
+				sectionsThisFrame = sections;
+				callsThisFrame = calls;
+				// and the glass and water of moving structures, which are drawn with the terrain's (MovingStructures)
+				structures.drawSeeThrough(waterDepthTarget, List.of(new TextureBinding(0, texture(view.atlasHandle(), true), atlasSampler)), uniforms, steady(view),
+					view.cameraX(), view.cameraY(), view.cameraZ());
+			}
+			// (the pass's number tells the shader whether what others drew is to be given rays: only while it is relit)
+			writePass(foreign ? 1 : 0);
+			device.dispatchCompute(traceLateProgram, List.of(),
+				List.of(new TextureBinding(0, sharedDepth, layerSampler), new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, albedo, layerSampler),
+					new TextureBinding(3, waterDepth, layerSampler)),
+				List.of(new ImageBinding(0, image, 0)), uniforms, (image.width() + 7) / 8, (image.height() + 7) / 8, 1);
+			lateRays = sunTracer.traceLate();
+		} catch (RuntimeException e) {
+			// the shadow maps are still there: traced shadows stop, and the picture goes on with the maps
+			tracerFailed = true;
+			lateRays = null;
+			org.slf4j.LoggerFactory.getLogger("Aetheris").error("Traced shadows failed and are off until switched on again; the shadow maps are used", e);
+		} finally {
+			device.popDebugGroup();
+		}
+		return lateRays != null;
+	}
+
 	/** @param amount how much of the look there is (shaders/lib/look.glsl): 0 for the neutral picture to 1 */
 	public void setLook(float amount) {
 		look = Math.max(0, Math.min(1, amount));
@@ -1987,8 +2005,9 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/**
 	 * Draws the light in the air over the solid world, the clouds, and the water and glass: shafts where the sun's light
-	 * gets past terrain and clouds, and dark air where it does not. (Entities do not block it: it asks the terrain's
-	 * shadow maps, which they are not in.) Only while there are shadow maps to ask.
+	 * gets past terrain and clouds, and dark air where it does not. It asks the sun's shadow maps: with rays, the sun's
+	 * maps traced by rays (sunMap), in which block entities and moving structures stand as the terrain does; entities are
+	 * in neither and do not block it. Only while there are shadow maps to ask.
 	 */
 	private void drawVolumetric(View view) {
 		if (volumetric <= 0 || !shadowActive || !engineLighting || layerShown() || gbuffer == null
@@ -1998,8 +2017,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		device.pushDebugGroup("light in the air");
 		List<TextureBinding> asked = textures();
 		asked.add(bound(FOR_SHAFTS, 0, sharedDepth, layerSampler));
-		asked.add(bound(FOR_SHAFTS, 6, shadowMaps[0].depth, shadowSampler));
-		asked.add(bound(FOR_SHAFTS, 7, shadowMaps[1].depth, shadowSampler));
+		// (with rays, the sun's maps traced by rays: the air is lit as the rays find the sun reaches it)
+		asked.add(bound(FOR_SHAFTS, 6, sunMap(0), shadowSampler));
+		asked.add(bound(FOR_SHAFTS, 7, sunMap(1), shadowSampler));
 		device.drawFullscreen(volumetricProgram, shaftsTarget, asked, uniforms);
 		// laid over the frame, smoothed between its pixels (the lightmap's sampler is the one that blends neighbours)
 		List<TextureBinding> laid = textures();
@@ -2277,13 +2297,16 @@ public final class TerrainRenderer implements AutoCloseable {
 			textures.add(bound(FOR_FOREIGN, 5, texture(view.lightmapHandle(), false), lightmapSampler));
 		}
 		if (shadowActive) {
-			textures.add(bound(FOR_FOREIGN, 6, shadowMaps[0].depth, shadowSampler));
-			textures.add(bound(FOR_FOREIGN, 7, shadowMaps[1].depth, shadowSampler));
+			// (with rays, the sun's maps traced by rays, for the hand and what has no late ray of its own)
+			textures.add(bound(FOR_FOREIGN, 6, sunMap(0), shadowSampler));
+			textures.add(bound(FOR_FOREIGN, 7, sunMap(1), shadowSampler));
 		}
 		if (lightShadows != null)
 			textures.add(bound(FOR_FOREIGN, 8, lightShadows, shadowSampler));
 		if (lightCells != null)
 			textures.add(bound(FOR_FOREIGN, 11, lightCells, layerSampler));
+		if (lateRays != null)
+			textures.add(bound(FOR_FOREIGN, 12, lateRays, layerSampler));
 		device.drawFullscreen(foreignLightProgram, null, textures, uniforms);
 		device.popDebugGroup();
 		if (timed) {
@@ -2293,6 +2316,12 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	private void drawTranslucent(View view) {
+		// With rays, what was drawn after the frame's own rays were sent is given rays of its own, before anything that
+		// reads their answers; the frame's numbers say so.
+		if (sunTracer != null) {
+			traceLate(view);
+			writeUniforms(view, 0);
+		}
 		relightForeign(view);
 		drawClouds(view);
 		timings.begin(BLENDED);
@@ -2300,7 +2329,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			// Which blended sections are in view is found out first: with none (no water or glass to be seen), the copy
 			// below has no reader, and it is a copy of the whole frame. It used to be made every frame, and before this
 			// stage's timing began, so that its cost was in no stage's figure.
-			gatherTranslucent(view);
+			// (the late rays have gathered them already, when they were sent)
+			if (!lateGathered)
+				gatherTranslucent(view);
+			lateGathered = false;
 			if (!items.isEmpty() || structures.anyBlended()) {
 				// water bends the view of what is behind it, so it needs that picture to read while it is itself being drawn
 				if (gbuffer != null && view.targetWidth() == gbufferWidth && view.targetHeight() == gbufferHeight && view.depthHandle() == gbufferDepthHandle) {
@@ -2331,8 +2363,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		textures.add(bound(FOR_FORWARD, 2, normalAtlas, atlasSampler));
 		textures.add(bound(FOR_FORWARD, 3, specularAtlas, atlasSampler));
 		if (shadowActive) {
-			textures.add(bound(FOR_FORWARD, 6, shadowMaps[0].depth, shadowSampler));
-			textures.add(bound(FOR_FORWARD, 7, shadowMaps[1].depth, shadowSampler));
+			// (with rays, the sun's maps traced by rays, for a surface behind the nearest one at a pixel)
+			textures.add(bound(FOR_FORWARD, 6, sunMap(0), shadowSampler));
+			textures.add(bound(FOR_FORWARD, 7, sunMap(1), shadowSampler));
+		}
+		if (lateRays != null) {
+			textures.add(bound(FOR_FORWARD, 13, lateRays, layerSampler));
+			textures.add(bound(FOR_FORWARD, 14, waterDepth, layerSampler));
 		}
 		if (lightShadows != null)
 			textures.add(bound(FOR_FORWARD, 8, lightShadows, shadowSampler));
@@ -2344,8 +2381,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		if (lightCells != null)
 			textures.add(bound(FOR_FORWARD, 11, lightCells, layerSampler));
-		if (entityMapRead())
-			textures.add(bound(FOR_FORWARD, 10, entityMap.depth, shadowSampler));
 		if (tracedMirror != null)
 			textures.add(new TextureBinding(5, tracedMirror, layerSampler));
 		// drawn into the frame's own colour with the glow beside it (lighting off, or no G-buffer: into the frame alone)
@@ -2498,9 +2533,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		lightFace.get(2608, uniformBytes);
 		uniformBytes.putFloat(2848, (float) (gridX - view.cameraX())).putFloat(2852, (float) (gridY - view.cameraY())).putFloat(2856, (float) (gridZ - view.cameraZ()))
 			.putFloat(2860, lightCells != null && lightCount > 0 ? 1 : 0);
-		uniformBytes.putFloat(2832, view.depthScale()).putFloat(2836, view.depthOffset()).putFloat(2840, volumetric).putFloat(2844, 0);
-		entityMap.matrix.get(2752, uniformBytes);
-		uniformBytes.putFloat(2816, entityMapRead() ? 1 : 0).putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, tracedMirror != null ? 1 : 0).putFloat(2828, bounceTraced ? tracedBounce : 0);
+		uniformBytes.putFloat(2832, view.depthScale()).putFloat(2836, view.depthOffset()).putFloat(2840, volumetric).putFloat(2844, lateRays != null ? 1 : 0);
+		uniformBytes.putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, tracedMirror != null ? 1 : 0).putFloat(2828, bounceTraced ? tracedBounce : 0);
 		previousViewProjection.get(2672, uniformBytes);
 		uniformBytes.putFloat(2736, (float) (view.cameraX() - previousX)).putFloat(2740, (float) (view.cameraY() - previousY))
 			.putFloat(2744, (float) (view.cameraZ() - previousZ)).putFloat(2748, historyValid && reflections && engineLighting ? 1 : 0);
@@ -2842,6 +2876,14 @@ public final class TerrainRenderer implements AutoCloseable {
 		traceDenoiseProgram.close();
 		traceBounceProgram.close();
 		traceWaterProgram.close();
+		traceLateProgram.close();
+		seeThroughProgram.close();
+		sunMapProgram.close();
+		for (int i = 0; i < 2; i++)
+			if (tracedMaps[i] != null) {
+				tracedMapTargets[i].close();
+				tracedMaps[i].close();
+			}
 		forwardProgram.close();
 		gbufferProgram.close();
 		resolveProgram.close();

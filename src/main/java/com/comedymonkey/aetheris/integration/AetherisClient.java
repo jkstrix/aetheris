@@ -450,7 +450,7 @@ public final class AetherisClient {
 		try {
 			view = view(mc, renderer, cameraX, cameraY, cameraZ, modelView, projection);
 			float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
-			// entities' shadows: the game draws them into the engine's map before the engine's own passes begin
+			// what the rays are sent through besides the terrain, before the engine's own passes begin
 			if (pass == TerrainRenderer.Pass.OPAQUE) {
 				// With rays, entities cast their shadows by being in what the rays are sent through. Without rays they have
 				// the round patch the game draws under them, as in the game itself, and the engine draws no shadow map of
@@ -459,7 +459,6 @@ public final class AetherisClient {
 				// should simply have the game's shadows when ray tracing is off: "yeah that works for the shadows").
 				boolean byRays = renderer.sunTracer() != null && AetherisConfig.ENTITY_SHADOWS.get();
 				entitiesByRays = byRays;
-				renderer.setEntityShadows(false);
 				if (byRays) {
 					EntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ);
 				} else {
@@ -467,6 +466,9 @@ public final class AetherisClient {
 						renderer.sunTracer().setEntities(null, 0, 0, 0, 0);
 					EntityCapture.forget();
 				}
+				// Block entities (chests, signs, beds) are part of the world, as the terrain is: with rays they cast shadows
+				// whatever the entity shadows setting, and within the same reach as entities, for the same reason.
+				BlockEntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ);
 				// Lights other mods make through Veil, as they are this frame (their flicker and warm-up with them). The
 				// engine chooses among them with its own lights in the solid pass that follows.
 				withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.push(renderer, AetherisConfig.VEIL_LIGHTS.get(),
@@ -757,6 +759,7 @@ public final class AetherisClient {
 		renderer.setSunTracer(tracer);
 		if (tracer != null && tracer != tracerBefore) {
 			EntityCapture.forget();
+			BlockEntityCapture.forget();
 			LOGGER.info("Traced shadows are on");
 		} else if (fresh && Boolean.getBoolean("aetheris.devScreenshots") && tracer != null && ++tracedShadowsFrames % 600 == 0) {
 			LOGGER.info("{}", renderer.sunTracer().stats());

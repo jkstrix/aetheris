@@ -1,8 +1,8 @@
 // The engine's lighting, shared by the pass that lights solid terrain from the G-buffer (terrain/resolve.frag) and the
 // pass that draws blended terrain (terrain/forward.frag). Needs lib/terrain_frame.glsl first, and these samplers
 // declared by the shader that includes it: uLightmap (the game's lightmap), uShadowNear and uShadowWide (the sun's
-// shadow maps) and uLightShadows (the light sources' shadow pictures) and uEntityShadows (the entities' shadow map), those four as
-// sampler2DShadow; and uLightCells (the grid the light sources are sorted into).
+// shadow maps) and uLightShadows (the light sources' shadow pictures), those three as sampler2DShadow; and uLightCells
+// (the grid the light sources are sorted into).
 
 #include "lib/sky.glsl"
 #include "lib/clouds.glsl"
@@ -102,7 +102,9 @@ vec2 castShadow(sampler2DShadow map, mat4 toShadow, vec3 position, vec3 faceNorm
 	if (edge >= 1.0)
 		return vec2(1.0, 1.0);
 	vec3 place = clip.xyz * 0.5 + 0.5;
-	float texel = 1.0 / uShadow.x;
+	// (the map's own size: with rays, the sun's maps traced by rays are read here in the drawn maps' place, and are
+	// smaller)
+	float texel = 1.0 / float(textureSize(map, 0).x);
 
 	// Each of the sixteen places is somewhere else on the face, and the face is at a different depth there: the lower
 	// the sun, the more different. Comparing them all with the depth at the middle makes a face shade itself in
@@ -140,26 +142,6 @@ vec2 castShadow(sampler2DShadow map, mat4 toShadow, vec3 position, vec3 faceNorm
 	}
 	return vec2(lit / 16.0, edge);
 }
-
-// The same for the entities' shadow map, with four readings where the terrain's maps take sixteen. Every lit pixel
-// asks this, and nearly every one is nowhere near an entity's shadow; an entity's shadow is small and moves, and its
-// edge is not looked at as a wall's is.
-float entityShadow(vec3 position, vec3 faceNormal) {
-	vec4 clip = uEntityShadowMatrix * vec4(position + faceNormal * 0.03, 1.0);
-	if (max(max(abs(clip.x), abs(clip.y)), abs(clip.z)) >= 0.98)
-		return 1.0;
-	vec3 place = clip.xyz * 0.5 + 0.5;
-	// (the entity map has a size of its own)
-	float texel = 1.0 / float(textureSize(uEntityShadows, 0).x);
-	float lit = 0.0;
-	for (int i = 0; i < 4; i++)
-		lit += texture(uEntityShadows, vec3(place.xy + (vec2(i & 1, i >> 1) * 2.0 - 1.0) * texel, place.z - 2.0e-4));
-	return lit * 0.25;
-}
-
-// Whether entities' shadows fall on what is being lit. A pass lighting the entities themselves turns this off: an
-// entity read against its own depth in the map would shade itself in patches.
-bool entityShadowsFall = true;
 
 // Whether lights from outside the engine that something else also draws on what the game and other mods draw (a Veil
 // light whose drawing Veil keeps: terrain.AddedLights.SHARED) are added here. The pass that relights those pixels turns
@@ -237,9 +219,6 @@ float sunArrives(vec3 position, vec3 faceNormal, vec4 lightData) {
 			}
 			arrives = shadow.x;
 		}
-		// and what moves: the entities' own map
-		if (entityShadowsFall && uEntityShadow.x > 0.5)
-			arrives *= entityShadow(position, faceNormal);
 	}
 	// and the clouds' shadows, which lie over everything alike
 	return arrives * lightData.w * cloudShadow(position);

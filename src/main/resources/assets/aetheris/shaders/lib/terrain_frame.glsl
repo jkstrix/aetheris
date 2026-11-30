@@ -59,15 +59,17 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// xyz: how far the camera has moved since last frame (added to a position relative to this frame's camera, it gives
 	// the position relative to last frame's), w: 1 when reflections of the screen are on and there is a last frame
 	vec4 uReflection;
-	// from camera-relative world position to the entity shadow map: the entities as the sun sees them
-	mat4 uEntityShadowMatrix;
-	// x: 1 when this frame has an entity shadow map, y: 1 when the sun's shadows on solid terrain have been traced this
-	// frame (terrain/resolve.frag reads them), z: 1 when mirrored rays have been traced this frame (uTracedMirror),
-	// w: 1 when bounced light has been traced and gathered this frame (uTracedBounce)
+	// Not used. It held the view of the entity shadow map, which went with that map (docs/phases/13); it is kept so that
+	// the members after it keep their places, at which TerrainRenderer writes them.
+	mat4 uUnused;
+	// x: not used (it said whether there was an entity shadow map), y: 1 when the sun's shadows on solid terrain have been
+	// traced this frame (terrain/resolve.frag reads them), z: 1 when mirrored rays have been traced this frame
+	// (uTracedMirror), w: 1 when bounced light has been traced and gathered this frame (uTracedBounce)
 	vec4 uEntityShadow;
 	// for turning a depth as stored (0 to 1) into a distance in front of the camera: y / (depth * 2 - 1 + x), which is
 	// the game's own projection undone (its third column's third and fourth numbers)
-	// z: how strong the light in the air is (sky/volumetric.frag), 0 for none
+	// z: how strong the light in the air is (sky/volumetric.frag), 0 for none, w: 1 when the tracer's late rays have
+	// answers this frame for what was drawn over the terrain and the nearest water and glass (lib/late_rays.glsl)
 	vec4 uDepthScale;
 	// xyz: where the corner of the grid the light sources are sorted into is, relative to the camera, w: 1 when there is
 	// such a grid this frame (lib/lighting.glsl, directBlockLight)

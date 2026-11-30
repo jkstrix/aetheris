@@ -162,6 +162,56 @@ public final class SableStructures {
 		settled.keySet().removeIf(id -> !seen.contains(id));
 	}
 
+	/**
+	 * Visits the block entities of every sub-level whose place is within {@code reach} blocks of the camera, each with its
+	 * sub-level's placement (scene.StructurePlacement), for the ray tracer's block entity shapes
+	 * (integration.BlockEntityCapture): they are in plot chunks twenty million blocks out, where nothing near the camera
+	 * looks. While a sub-level's are visited the game's block entity renderers are told the camera is where it is in that
+	 * sub-level's plot, as Sable tells them while it draws them (its BlockEntityRenderDispatcherExtension), so that a
+	 * renderer that draws only near the camera draws there as it does on the screen; afterwards they are told nothing again.
+	 */
+	public static void forEachBlockEntity(ClientLevel level, double cameraX, double cameraY, double cameraZ, float reach,
+		com.comedymonkey.aetheris.integration.MovingStructureFeed.BlockEntityVisitor visitor) {
+		ClientSubLevelContainer container = SubLevelContainer.getContainer(level);
+		if (container == null)
+			return;
+		net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher dispatcher = net.minecraft.client.Minecraft.getInstance().getBlockEntityRenderDispatcher();
+		double[] here = new double[3], camera = new double[3];
+		double limit = (double) reach * reach;
+		try {
+			for (ClientSubLevel subLevel : container.getAllSubLevels()) {
+				BoundingBox3ic bounds = subLevel.getPlot().getBoundingBox();
+				if (subLevel.isRemoved() || bounds == null || bounds.equals(BoundingBox3i.EMPTY))
+					continue;
+				Pose3dc pose = subLevel.renderPose();
+				Vector3dc position = pose.position(), pivot = pose.rotationPoint(), scale = pose.scale();
+				Quaterniondc turn = pose.orientation();
+				double[] placed = StructurePlacement.ofPose(position.x(), position.y(), position.z(), turn.x(), turn.y(), turn.z(), turn.w(), pivot.x(), pivot.y(),
+					pivot.z(), scale.x(), scale.y(), scale.z(), new double[12]);
+				StructurePlacement.unapply(placed, cameraX, cameraY, cameraZ, camera);
+				((dev.ryanhcode.sable.mixinterface.BlockEntityRenderDispatcherExtension) dispatcher)
+					.sable$setCameraPosition(new net.minecraft.world.phys.Vec3(camera[0], camera[1], camera[2]));
+				for (int chunkX = bounds.minX() >> 4; chunkX <= bounds.maxX() >> 4; chunkX++)
+					for (int chunkZ = bounds.minZ() >> 4; chunkZ <= bounds.maxZ() >> 4; chunkZ++) {
+						net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunkSource().getChunk(chunkX, chunkZ, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false);
+						if (chunk == null)
+							continue;
+						for (net.minecraft.world.level.block.entity.BlockEntity entity : chunk.getBlockEntities().values()) {
+							if (entity.isRemoved())
+								continue;
+							net.minecraft.core.BlockPos at = entity.getBlockPos();
+							StructurePlacement.apply(placed, at.getX() + 0.5, at.getY() + 0.5, at.getZ() + 0.5, here);
+							double dx = here[0] - cameraX, dy = here[1] - cameraY, dz = here[2] - cameraZ;
+							if (dx * dx + dy * dy + dz * dz <= limit)
+								visitor.accept(entity, placed);
+						}
+					}
+			}
+		} finally {
+			((dev.ryanhcode.sable.mixinterface.BlockEntityRenderDispatcherExtension) dispatcher).sable$setCameraPosition(null);
+		}
+	}
+
 	/** The number a sub-level is known by from frame to frame: from its own unique id, which Sable keeps for it. */
 	private static long idOf(ClientSubLevel subLevel) {
 		UUID unique = subLevel.getUniqueId();

@@ -1,11 +1,12 @@
 #version 460 core
 // Light in the air: the sun's or moon's light scattered towards the eye by the haze it passes through, so that where
 // the light is blocked (by terrain, by clouds) the air is dark and where it gets through the air glows. (Not by
-// entities: the entities' shadow map is not asked here.)
+// entities, which are in no map asked here.)
 // Shafts through trees and under clouds, and a glow of the air towards the sun, are what that looks like.
 //
 // For each pixel the line of sight is walked from the eye to whatever it meets, and at each step it is asked whether
-// the light reaches that point of the air: the same shadow maps and cloud shadows that light the ground. Drawn over the
+// the light reaches that point of the air: the same shadow maps and cloud shadows that light the ground (with rays, the
+// sun's maps traced by rays, which the renderer binds in the drawn maps' place: TerrainRenderer.sunMap). Drawn over the
 // solid world, the clouds, and the water and glass. Haze and shafts are soft things, so they are drawn at half the
 // frame's size and stretched over it, for a quarter of the work.
 

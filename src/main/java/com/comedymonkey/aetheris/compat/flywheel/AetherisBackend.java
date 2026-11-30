@@ -48,6 +48,15 @@ public final class AetherisBackend {
 			&& InstancingPrograms.allLoaded() && !ShadersModHelper.isShaderPackInUse() && GbufferPrograms.available();
 	}
 
+	/**
+	 * Whether Flywheel, drawing with this backend, draws a block entity in place of its block entity renderer (its
+	 * visualiser says the game's own drawing is to be skipped): its shape then reaches the ray tracer from what this
+	 * backend reads back of its drawing.
+	 */
+	public static boolean drawsInPlaceOf(net.minecraft.world.level.block.entity.BlockEntity entity) {
+		return active() && dev.engine_room.flywheel.lib.visualization.VisualizationHelper.skipVanillaRender(entity);
+	}
+
 	/** Whether it is the backend Flywheel is drawing with now. */
 	public static boolean active() {
 		return backend != null && BackendManager.currentBackend() == backend && GbufferEngine.current() != null;

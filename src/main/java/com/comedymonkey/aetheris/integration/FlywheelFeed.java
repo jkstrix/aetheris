@@ -36,6 +36,22 @@ final class FlywheelFeed {
 	}
 
 	/**
+	 * Whether a block entity's shape reaches the ray tracer from Flywheel's own drawing (the engine's backend reads back
+	 * what it draws, Flywheel Shadows being on), so that it is not taken from its block entity renderer as well: Flywheel
+	 * draws it in place of that renderer (its visualiser says the game's own drawing is to be skipped).
+	 */
+	static boolean shapeFromFlywheel(net.minecraft.world.level.block.entity.BlockEntity entity) {
+		if (!registered || broken || !AetherisConfig.FLYWHEEL_SHADOWS.get())
+			return false;
+		try {
+			return com.comedymonkey.aetheris.compat.flywheel.AetherisBackend.drawsInPlaceOf(entity);
+		} catch (LinkageError e) {
+			broken = true;
+			return false;
+		}
+	}
+
+	/**
 	 * The solid pass of a frame is about to be drawn: while Flywheel draws with the engine's backend, the renderer is given
 	 * Flywheel as its guest, with this frame's matrices; otherwise it has none.
 	 */

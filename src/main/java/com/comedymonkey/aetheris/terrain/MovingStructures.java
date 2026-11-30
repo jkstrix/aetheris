@@ -134,7 +134,7 @@ public final class MovingStructures implements AutoCloseable {
 
 	private final GfxDevice device;
 	private final GpuVertexLayout layout;
-	private final GpuProgram gbufferProgram, shadowProgram, forwardProgram;
+	private final GpuProgram gbufferProgram, shadowProgram, forwardProgram, seeThroughProgram;
 	private final GeometryArena opaqueArena, blendedArena;
 	/** Made when there is first something to upload: with no moving structure in the world the engine holds none of this. */
 	private UploadRing uploads;
@@ -168,6 +168,9 @@ public final class MovingStructures implements AutoCloseable {
 		this.gbufferProgram = program(shaders, "structure/gbuffer", "structure/gbuffer.vert", "terrain/gbuffer.frag");
 		this.shadowProgram = program(shaders, "structure/shadow", "structure/shadow.vert", "terrain/shadow.frag");
 		this.forwardProgram = program(shaders, "structure/forward", "structure/forward.vert", "terrain/forward.frag");
+		// (where the glass and water are, for the tracer's late rays: drawn with the same vertex shader, so they lie exactly
+		// where they are drawn for the picture)
+		this.seeThroughProgram = program(shaders, "structure/see-through", "structure/forward.vert", "trace/seethrough.frag");
 		this.opaqueArena = new GeometryArena(device, ARENA_BLOCK_BYTES, TerrainVertex.BYTES, "structures/arena ");
 		this.blendedArena = new GeometryArena(device, BLENDED_ARENA_BLOCK_BYTES, TerrainVertex.BYTES, "structures/blended arena ");
 		AtomicInteger number = new AtomicInteger();
@@ -620,6 +623,18 @@ public final class MovingStructures implements AutoCloseable {
 		submit(target, forwardProgram, true, textures, uniforms, DrawState.TRANSLUCENT, cameraX, cameraY, cameraZ);
 	}
 
+	/**
+	 * Draws the depth of the blended quads of every structure that is to be seen, and is in view, where the terrain's
+	 * nearest see-through surfaces are drawn for the tracer's late rays (shaders/trace/seethrough.frag), so that a ship's
+	 * glass and water have rays of their own as the terrain's have.
+	 */
+	public void drawSeeThrough(GpuFramebuffer target, List<TextureBinding> atlas, GpuBuffer uniforms, Matrix4fc viewProjection, double cameraX, double cameraY,
+		double cameraZ) {
+		frustum.set(viewProjection);
+		gather(true, true, true, cameraX, cameraY, cameraZ);
+		submit(target, seeThroughProgram, true, atlas, uniforms, DrawState.OPAQUE, cameraX, cameraY, cameraZ);
+	}
+
 	/** Finds this pass's parts: those of the structures it is for that are within the frustum set, in drawing order. */
 	private void gather(boolean visibleOnly, boolean blended, boolean cull, double cameraX, double cameraY, double cameraZ) {
 		passParts.clear();
@@ -841,5 +856,6 @@ public final class MovingStructures implements AutoCloseable {
 		gbufferProgram.close();
 		shadowProgram.close();
 		forwardProgram.close();
+		seeThroughProgram.close();
 	}
 }

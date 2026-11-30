@@ -311,6 +311,52 @@ class TraceShaderTest {
 		assertEquals(List.of(), samplers(fragment("trace/water.frag")), "drawn with no textures");
 	}
 
+	@Test
+	void theLateRaysStartsAndTheSeeThroughDepthCompileWithTheBindingsTheRendererGives() {
+		// as TerrainRenderer.traceLate dispatches it: the frame's depth, the terrain's depth and colour, the see-through
+		// depth as textures from 0, and the tracer's late image as image 0
+		assertEquals(List.of(texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/late.comp")));
+		assertEquals(List.of(0), samplers(fragment("trace/seethrough.frag")), "the block atlas, for what forward.frag cuts out");
+	}
+
+	@Test
+	void theSunsMapsAreMadeIntoDepthFromOneStorageBufferOfTheMapsSize() {
+		List<DescriptorBinding> bindings = fragment("trace/sunmap.frag",
+			Map.of("MAP_SIZE", Integer.toString(com.comedymonkey.aetheris.terrain.SunTracer.SUN_MAP_SIZE), "MAP_DEPTH", "512.0"));
+		assertEquals(List.of(), samplers(bindings));
+		assertEquals(1, bindings.stream().filter(binding -> binding.type() == org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && binding.binding() == 0).count(),
+			"the traced maps, as storage buffer 0");
+	}
+
+	@Test
+	void theLateRaysAndTheMapsAreAskedForAndReadAsTheJavaSideHasThem() throws ReflectiveOperationException, IOException {
+		// what each dispatch is to do, and what each kind of thing is in, numbered alike on both sides
+		assertEquals(constant("MODE_LATE"), Integer.parseInt(find(shader, "MODE_LATE = (\\d+)", "MODE_LATE")));
+		assertEquals(constant("MODE_MAPS"), Integer.parseInt(find(shader, "MODE_MAPS = (\\d+)", "MODE_MAPS")));
+		int terrain = constant("MASK_TERRAIN"), entities = constant("MASK_ENTITIES"), blockEntities = constant("MASK_BLOCK_ENTITIES"), parts = constant("MASK_PARTS");
+		// each kind of thing a bit of its own, all within the eight an instance's mask has
+		assertEquals(4, Integer.bitCount(terrain | entities | blockEntities | parts), "four kinds, four bits");
+		assertTrue((terrain | entities | blockEntities | parts) < 0x100, "within an instance's mask");
+		assertEquals(terrain | entities | blockEntities | parts, Integer.decode(find(shader, "MASK_ALL = (0x[0-9a-fA-F]+)u", "MASK_ALL")));
+		assertEquals(terrain | blockEntities | parts, Integer.decode(find(shader, "MASK_NOT_ENTITIES = (0x[0-9a-fA-F]+)u", "MASK_NOT_ENTITIES")));
+		// what the game drew over the terrain is shaded by the terrain (moving structures among it) and Flywheel's parts
+		assertEquals(terrain | parts, Integer.decode(find(shader, "MASK_DRAWN_OVER = (0x[0-9a-fA-F]+)u", "MASK_DRAWN_OVER")));
+		find(shader, "kind == 1u \\? (MASK_DRAWN_OVER) : MASK_ALL", "the late rays from what the game drew");
+		assertEquals(terrain, Integer.decode(find(shader, "MASK_TERRAIN = (0x[0-9a-fA-F]+)u", "MASK_TERRAIN")));
+		// Flywheel's shapes as the engine reads them back are as many as the tracer's set of them holds
+		assertEquals(constant("MOST_SHAPE_QUADS"), com.comedymonkey.aetheris.terrain.ShapeCapture.MOST_QUADS);
+		// the maps' views are one mat4 each, two a frame in flight, as trace() writes them; the maps one float a texel
+		Spirv spirv = tracer(false);
+		assertEquals(64, spirv.arrayStride(spirv.struct("MapViews"), 0));
+		assertEquals(4, spirv.arrayStride(spirv.struct("Maps"), 0));
+		// the late answer's colours: packed by the tracer as the frame's are, taken apart by lib/late_rays.glsl
+		Matcher shifts = Pattern.compile("vec4\\(arrives \\* 0\\.5 \\+ float\\(taken\\.r \\| taken\\.g << (\\d+) \\| taken\\.b << (\\d+)\\)").matcher(shader);
+		assertTrue(shifts.find(), "the late rays' packing of the colours was not found");
+		String reader = Files.readString(ROOT.resolve("lib/late_rays.glsl"));
+		assertTrue(reader.contains("mod(floor(taken / " + (1 << Integer.parseInt(shifts.group(1))) + ".0), 16.0)"), "green read where it was written");
+		assertTrue(reader.contains("mod(floor(taken / " + (1 << Integer.parseInt(shifts.group(2))) + ".0), 16.0)"), "blue read where it was written");
+	}
+
 	private static List<DescriptorBinding> sorted(List<DescriptorBinding> bindings) {
 		List<DescriptorBinding> sorted = new ArrayList<>(bindings);
 		sorted.sort(Comparator.comparingInt(DescriptorBinding::binding));
@@ -346,12 +392,17 @@ class TraceShaderTest {
 
 	/** A fragment shader of the engine's, compiled for OpenGL by shaderc as the engine's GLSL is written. */
 	private static List<DescriptorBinding> fragment(String path) {
+		return fragment(path, Map.of());
+	}
+
+	/** The same, with these defined, as the renderer gives them. */
+	private static List<DescriptorBinding> fragment(String path, Map<String, String> defines) {
 		long compiler = shaderc_compiler_initialize(), options = shaderc_compile_options_initialize(), result = 0;
 		try {
 			shaderc_compile_options_set_target_env(options, shaderc_target_env_opengl, shaderc_env_version_opengl_4_5);
 			// (the stages' inputs and outputs are matched by name in OpenGL; SPIR-V wants them numbered)
 			shaderc_compile_options_set_auto_map_locations(options, true);
-			result = shaderc_compile_into_spv(compiler, file(path), shaderc_glsl_fragment_shader, path, "main", options);
+			result = shaderc_compile_into_spv(compiler, GlslPreprocessor.process(path, FILES, defines).source(), shaderc_glsl_fragment_shader, path, "main", options);
 			assertTrue(result != 0, path + ": the compiler returned nothing");
 			assertEquals(shaderc_compilation_status_success, shaderc_result_get_compilation_status(result), path + " did not compile:\n" + shaderc_result_get_error_message(result));
 			return new Spirv(shaderc_result_get_bytes(result)).bindings;

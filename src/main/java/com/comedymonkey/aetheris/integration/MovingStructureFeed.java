@@ -131,6 +131,23 @@ public final class MovingStructureFeed {
 		}
 	}
 
+	/** Told of a block entity of a moving structure, with that structure's placement (scene.StructurePlacement). */
+	@FunctionalInterface
+	public interface BlockEntityVisitor {
+		void accept(net.minecraft.world.level.block.entity.BlockEntity entity, double[] placement);
+	}
+
+	/**
+	 * Visits the block entities of Sable's sub-levels within {@code reach} of the camera, while the engine draws
+	 * sub-levels, for the ray tracer (BlockEntityCapture). Create's contraptions' block entities are drawn by Create's
+	 * entity renderer, and come to the tracer with the entities (EntityCapture); nothing is visited for them here.
+	 */
+	static void forEachSubLevelBlockEntity(ClientLevel level, double cameraX, double cameraY, double cameraZ, float reach, BlockEntityVisitor visitor) {
+		if (!SABLE || sableBroken || !subLevelsByEngine || level == null)
+			return;
+		sableCall(() -> com.comedymonkey.aetheris.compat.sable.SableStructures.forEachBlockEntity(level, cameraX, cameraY, cameraZ, reach, visitor));
+	}
+
 	private static void giveUpSable(Throwable e) {
 		if (sableBroken)
 			return;
