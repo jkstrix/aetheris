@@ -695,10 +695,21 @@ public final class TracedSun implements SunTracer {
 		return geometry;
 	}
 
+	/**
+	 * How the top-level structure is built every frame. It was built for a fast build; it is now built for fast tracing,
+	 * which is what NVIDIA advises for a top level built anew each frame and traced by many rays: every one of the frame's
+	 * rays (at native 3840 by 2160, tens of millions of queries a frame) begins by finding its way down it, and the build
+	 * was 0.17 ms a frame where the rays were 10.5 (docs/phases/15-cost-of-the-frames-rays.md). Read once, when the tracer
+	 * is made (the structure's size is asked for with the same flag): {@code -Daetheris.tlasFastBuild=true}, or the dev
+	 * remote's {@code prop aetheris.tlasFastBuild true} and ray tracing switched off and on, builds it as it was, to compare.
+	 */
+	private final int worldBuildFlags = Boolean.getBoolean("aetheris.tlasFastBuild") ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR
+		: VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+
 	private VkAccelerationStructureBuildGeometryInfoKHR.Buffer worldBuild(MemoryStack stack, VkAccelerationStructureGeometryKHR.Buffer geometry) {
 		return VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack).sType$Default()
 			.type(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR)
-			.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
+			.flags(worldBuildFlags)
 			.mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
 			.pGeometries(geometry)
 			.geometryCount(1);
@@ -2551,9 +2562,12 @@ public final class TracedSun implements SunTracer {
 		//   mask     what may stop it (MASK_ALL: terrain, entities and block entities alike)
 		// While a lamp's ray is inside the lamp's own block (see where the lamps' rays are sent): quads with holes do not
 		// count there. They count only from this far along the ray: 0 for every other ray, the end of the lamp's own block
-		// for a lamp's ray asked about all the way in one, and past the end of the ray for one asked about its own block
-		// alone.
+		// for a lamp's ray that is not thrown down (one thrown down is asked by blockedThrownDown, which has the rule in it).
 		float holesCountFrom = 0.0;
+		// Whether a ray towards the sun that meets glass is to stop there at once, unanswered: set only while the first of
+		// a place's sun rays is asked straight with light to be bent, whose way is then traced again bent through the
+		// glass whatever the straight ray found (sunRay).
+		bool stopAtGlass = false;
 
 		bool blocked(vec3 from, vec3 towards, float reach, bool culling, bool sun, uint mask) {
 			rayQueryEXT query;
@@ -2567,6 +2581,45 @@ public final class TracedSun implements SunTracer {
 					// lake of lava lit nothing round it. The marks' low bits are the vertex's: 8 a fluid, 64 its own light.)
 					if (rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom && solidThere(query, marks) && !(sun && (marks & MARK_OWN_LIGHT) != 0u)
 						&& !(!sun && (marks & 72u) == 72u))
+						rayQueryConfirmIntersectionEXT(query);
+					else if (stopAtGlass && glassMet)
+						rayQueryTerminateEXT(query);
+				}
+			}
+			return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+		}
+
+		// Whether anything stands in the way of a lamp's ray thrown down (see where the lamps' rays are sent), asked in one
+		// query from the lamp: nearer than `clear` (the lamp's own block) only the terrain's quads without holes count, and
+		// from there on everything does, quads with holes by what the atlas says there. It was two queries, everything beyond
+		// the own block and the terrain alone within it, and a ray that got through paid for both (a query's cost is mostly
+		// in finding its way down the structure to where the ray begins, before it meets anything). What tells the two
+		// stretches apart is how far along the ray a thing is met, and what it is: things drawn apart from the terrain (the
+		// entities, block entities and Flywheel's parts) have their faces marked opaque, and an opaque face counts as soon as
+		// it is met, without the shader being asked. So this query is made with every face asked about (NoOpaque), and each
+		// is counted or not by those same rules here. The same faces count as in the two queries, with the same culling;
+		// a ray that is stopped is stopped at the first face that counts, as before.
+		// (docs/phases/15-cost-of-the-frames-rays.md)
+		bool blockedThrownDown(vec3 from, vec3 along, float reach, float clear) {
+			rayQueryEXT query;
+			rayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullBackFacingTrianglesEXT | gl_RayFlagsNoOpaqueEXT, MASK_ALL, from, 0.0,
+				along, reach);
+			while (rayQueryProceedEXT(query)) {
+				if (rayQueryGetIntersectionTypeEXT(query, false) != gl_RayQueryCandidateIntersectionTriangleEXT)
+					continue;
+				uvec4 entry = section[uint(frame.bases.x + rayQueryGetIntersectionInstanceCustomIndexEXT(query, false)) * 2u];
+				uint kind = entry.w >> (2u * uint(rayQueryGetIntersectionGeometryIndexEXT(query, false))) & 3u;
+				bool holed = (entry.w & SHAPE) == 0u && (kind == KIND_HOLED || kind == KIND_TINTS);
+				if (rayQueryGetIntersectionTEXT(query, false) < clear) {
+					// (within the lamp's own block: the terrain's and the moving structures' quads without holes, nothing else)
+					if ((entry.w & SHAPE) == 0u && !holed)
+						rayQueryConfirmIntersectionEXT(query);
+				} else if (!holed) {
+					// (beyond it, a face the structure says is solid counts as it did when it counted unasked)
+					rayQueryConfirmIntersectionEXT(query);
+				} else {
+					uint marks;
+					if (solidThere(query, marks) && (marks & 72u) != 72u)
 						rayQueryConfirmIntersectionEXT(query);
 				}
 			}
@@ -2648,6 +2701,21 @@ public final class TracedSun implements SunTracer {
 			return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT ? rayQueryGetIntersectionTEXT(query, true) : -1.0;
 		}
 
+		// Which way a face of glass points out of the glass: from its quad's first three corners, which the terrain's quads
+		// have wound outwards (counter-clockwise seen from the front, as the game draws them), turned as its structure is
+		// placed.
+		vec3 outwardOf(int structure, int geometry, int primitive, mat3 turn) {
+			uint first, kind;
+			Vertices vertices = Vertices(quadAt(structure, geometry, primitive, first, kind));
+			vec3 at[3];
+			for (int i = 0; i < 3; i++) {
+				uint v = (first + uint(i)) * WORDS;
+				uint xy = vertices.word[v], zm = vertices.word[v + 1u];
+				at[i] = vec3(xy & 0xFFFFu, xy >> 16, zm & 0xFFFFu);
+			}
+			return normalize(turn * cross(at[1] - at[0], at[2] - at[0]));
+		}
+
 		// What a ray meets first, faces of glass counting: 0 nothing within reach, 1 something solid, 2 a face of glass;
 		// how far along that is; and for glass, which way the face points out of the glass (worked out from its corners,
 		// which the terrain's quads have wound outwards, counter-clockwise seen from the front, as the game draws them) and
@@ -2677,15 +2745,7 @@ public final class TracedSun implements SunTracer {
 			uint marks;
 			if (metThere(structure, geometry, primitive, rayQueryGetIntersectionBarycentricsEXT(query, true), marks, glass) != 2u)
 				return 1u;
-			uint first, kind;
-			Vertices vertices = Vertices(quadAt(structure, geometry, primitive, first, kind));
-			vec3 at[3];
-			for (int i = 0; i < 3; i++) {
-				uint v = (first + uint(i)) * WORDS;
-				uint xy = vertices.word[v], zm = vertices.word[v + 1u];
-				at[i] = vec3(xy & 0xFFFFu, xy >> 16, zm & 0xFFFFu);
-			}
-			outward = normalize(mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true)) * cross(at[1] - at[0], at[2] - at[0]));
+			outward = outwardOf(structure, geometry, primitive, mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true)));
 			return 2u;
 		}
 
@@ -2756,6 +2816,18 @@ public final class TracedSun implements SunTracer {
 			return normalize(n);
 		}
 
+		// The nearest face of glass a ray asked by nearest passed on its way, while trackGlass is set (meetThroughGlass's
+		// first meeting): how far along it is (more than the ray's reach where it passed none), its colour there, and which
+		// structure, geometry and triangle it is, with its structure's turn, for which way it points. Every face nearer
+		// than what the ray met is passed on the way, the query being made to look at every candidate nearer than the
+		// nearest it has so far; so where this is nearer than what was met, it is the nearest glass on the ray, the face
+		// firstMet would find first.
+		bool trackGlass = false;
+		float glassAhead;
+		vec3 glassColour;
+		int glassStructure, glassGeometry, glassPrimitive;
+		mat3 glassTurn;
+
 		// The nearest thing a ray meets that it may (mask), seen through the holes in quads with holes and stained glass:
 		// which structure it is, which of its geometries and triangles, where on the triangle, and how far. False where it
 		// meets nothing.
@@ -2764,9 +2836,27 @@ public final class TracedSun implements SunTracer {
 			rayQueryInitializeEXT(query, world, 0u, mask, from, 0.0, way, reach);
 			while (rayQueryProceedEXT(query)) {
 				if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
-					uint candidate;
-					if (solidThere(query, candidate))
+					// (as solidThere, with the face of glass kept where it is to be)
+					uint marks;
+					vec3 glass;
+					int candidate = rayQueryGetIntersectionInstanceCustomIndexEXT(query, false), part = rayQueryGetIntersectionGeometryIndexEXT(query, false),
+						triangle = rayQueryGetIntersectionPrimitiveIndexEXT(query, false);
+					uint what = metThere(candidate, part, triangle, rayQueryGetIntersectionBarycentricsEXT(query, false), marks, glass);
+					if (what == 1u)
 						rayQueryConfirmIntersectionEXT(query);
+					else if (what == 2u) {
+						tintSeen *= glass;
+						glassMet = true;
+						float t = rayQueryGetIntersectionTEXT(query, false);
+						if (trackGlass && t < glassAhead) {
+							glassAhead = t;
+							glassColour = glass;
+							glassStructure = candidate;
+							glassGeometry = part;
+							glassPrimitive = triangle;
+							glassTurn = mat3(rayQueryGetIntersectionObjectToWorldEXT(query, false));
+						}
+					}
 				}
 			}
 			if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT)
@@ -2784,14 +2874,19 @@ public final class TracedSun implements SunTracer {
 		// its marks (for the light levels it is drawn in: see marksOf), and how far off it is. False where the ray meets
 		// nothing. The terrain and moving structures say what they look like in their vertices; the entities, the block
 		// entities and Flywheel's parts in the looks their capture gave (TracedSun.Shapes), a colour for each quad.
+		// (whether the last meet met a set of shapes first, and asked the terrain again: see meetThroughGlass)
+		bool shapeMet = false;
+
 		bool meet(vec3 from, vec3 way, float reach, uint mask, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far) {
 			int structure, geometry, primitive;
 			vec2 across;
 			mat3 turn;
+			shapeMet = false;
 			if (!nearest(from, way, reach, mask, structure, geometry, primitive, across, turn, far))
 				return false;
 			uvec4 entry = section[uint(frame.bases.x + structure) * 2u];
 			if ((entry.w & SHAPE) != 0u) {
+				shapeMet = true;
 				// A thing that lies on the terrain or a moving structure (a contraption's blocks, which Flywheel draws and the
 				// engine meshes, both of which are here; a creature's sole on the ground) is the terrain there: on the same
 				// place to within two centimetres, the terrain is what the ray meets, whose look is in its own texels. Asked
@@ -2883,11 +2978,25 @@ public final class TracedSun implements SunTracer {
 		// one, more the more slantwise. What the glass made of the light that comes back along the way (each face's colour,
 		// and what each lets through) is given in tint. With no glass on the way, or light not to be bent, it is meet's
 		// answer and white, as it always was. What the ray may meet is meet's mask; the glass is the terrain's.
+		// (What the first meeting passed is kept (trackGlass), and asks nothing more of the structure. It said only whether
+		// the ray had met glass at all, and every such ray was traced again from its start face by face: where the glass it
+		// passed lay beyond what it met (a window behind a wall the mirror shows) that was two queries more, which found the
+		// same thing again; and where the glass lay before it, the first of those queries found the face of glass the
+		// meeting had already passed. Now: glass only beyond what was met, and the answer is the meeting's, as it was;
+		// glass before it, and the way is followed on from that face. Where the meeting met a creature or the like first,
+		// and asked the terrain a second time (shapeMet), the faces are looked for from the start as before.)
 		bool meetThroughGlass(vec3 from, vec3 way, float reach, uint mask, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far, out vec3 tint) {
 			tint = vec3(1.0);
 			glassMet = false;
+			bool bent = (frame.bases.w & MODE_BENT) != 0;
+			trackGlass = bent;
+			glassAhead = reach + 1.0;
 			bool met = meet(from, way, reach, mask, colour, normal, there, marks, far);
-			if (!glassMet || (frame.bases.w & MODE_BENT) == 0)
+			trackGlass = false;
+			if (!glassMet || !bent)
+				return met;
+			bool known = !shapeMet;
+			if (known && !(glassAhead < (met ? far : reach)))
 				return met;
 			vec3 at = from, along = way;
 			float gone = 0.0;
@@ -2895,7 +3004,15 @@ public final class TracedSun implements SunTracer {
 			for (int face = 0; face < MOST_GLASS_FACES; face++) {
 				float ahead;
 				vec3 outward, glass;
-				uint what = firstMet(at, along, reach - gone, MASK_TERRAIN, false, ahead, outward, glass);
+				uint what;
+				if (face == 0 && known) {
+					what = 2u;
+					ahead = glassAhead;
+					glass = glassColour;
+					outward = outwardOf(glassStructure, glassGeometry, glassPrimitive, glassTurn);
+				} else {
+					what = firstMet(at, along, reach - gone, MASK_TERRAIN, false, ahead, outward, glass);
+				}
 				// (a creature or a block entity met before the first glass, which the faces are not looked for among, is
 				// what is seen, as meet found it)
 				if (face == 0 && met && far < ahead)
@@ -3003,7 +3120,13 @@ public final class TracedSun implements SunTracer {
 			}
 			tintSeen = vec3(1.0);
 			glassMet = false;
+			// (With light to be bent, a straight ray that meets glass is traced again bent, and the bent answer is the one
+			// taken: so the straight one stops at the first glass it meets (stopAtGlass), where it went on to the end of its
+			// reach for nothing, through the glass and out into the sky. Only where the bent way cannot be followed, through
+			// more faces than are followed, is the straight answer wanted after all, and then it is asked again in full.)
+			stopAtGlass = bent && !viaGlass;
 			float arrives = blocked(place, towards, 1024.0, false, true, mask) ? 0.0 : 1.0;
+			stopAtGlass = false;
 			tint = tintSeen;
 			if (bent && glassMet && !viaGlass) {
 				viaGlass = true;
@@ -3012,6 +3135,10 @@ public final class TracedSun implements SunTracer {
 				if (bentArrives >= 0.0) {
 					arrives = bentArrives;
 					tint = bentTint;
+				} else {
+					tintSeen = vec3(1.0);
+					arrives = blocked(place, towards, 1024.0, false, true, mask) ? 0.0 : 1.0;
+					tint = tintSeen;
 				}
 			}
 			// and far terrain, beyond what the terrain's rays reach and the game draws: a light that got past the terrain may
@@ -3198,19 +3325,19 @@ public final class TracedSun implements SunTracer {
 				// evenly from end to end, tried).
 				// (Asked of the acceleration structure in as few queries as give those answers: a query has a cost of its own,
 				// in finding its way down the structure to where the ray begins, before it meets anything. A ray thrown down is
-				// two questions, the terrain alone in the lamp's own block and everything beyond it, and is asked them
-				// beyond first, where a ray is most often stopped, and its own block only where it was not. Any other ray asks
-				// everything all the way, in one query from the lamp, which passes quads with holes while they are within the
-				// lamp's own block: what the two queries it was asked in answered. docs/phases/15-cost-of-the-lamps-passes.md)
+				// two questions, the terrain alone in the lamp's own block and everything beyond it, asked in one query that
+				// tells them apart by how far along the ray a face is met (blockedThrownDown; it was two queries, beyond first
+				// and the own block where that one was not stopped: docs/phases/15-cost-of-the-lamps-passes.md, and
+				// 15-cost-of-the-frames-rays.md). Any other ray asks everything all the way, in one query from the lamp, which
+				// passes quads with holes while they are within the lamp's own block: what the two queries it was asked in
+				// answered.)
 				vec3 along = way / far;
 				float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));
 				bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
 				bool stopped = false;
 				if (reach > 0.01) {
 					if (down) {
-						stopped = reach > clear && blocked(from + along * clear, along, reach - clear, true, false, MASK_ALL);
-						holesCountFrom = clear + 1.0;
-						stopped = stopped || blocked(from, along, clear, true, false, MASK_TERRAIN);
+						stopped = blockedThrownDown(from, along, reach, clear);
 					} else {
 						holesCountFrom = clear;
 						stopped = blocked(from, along, reach, true, false, MASK_ALL);

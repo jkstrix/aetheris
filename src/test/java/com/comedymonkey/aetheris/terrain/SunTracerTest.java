@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
@@ -483,6 +484,26 @@ class SunTracerTest {
 				double away = Math.hypot(tracer.lights[i * 4], tracer.lights[i * 4 + 2]);
 				assertTrue(away < 4 + 63 * 0.1 - 0.05, "light " + i + " is one of the 63 nearest: " + away);
 			}
+		}
+	}
+
+	@Test
+	void aLightTerrainDoesNotStopIsGivenNoReachAndSoIsSentNoRay() throws InterruptedException {
+		// (docs/phases/15-cost-of-the-frames-rays.md) no pass reads the answer for a light whose maker asked for no shadows:
+		// the tracer is given it with no reach, so it sends it no ray (its rule: nothing at or beyond a light's reach)
+		try (Rig rig = new Rig()) {
+			rig.solidSection(HERE);
+			Recorder tracer = rig.tracer();
+			double[] added = new double[2 * AddedLights.NUMBERS];
+			assertTrue(AddedLights.point(added, 0, CAMERA_X + 2, CAMERA_Y + 1, CAMERA_Z, 9, 1, 0.5, 0.25, true, false));
+			assertTrue(AddedLights.point(added, AddedLights.NUMBERS, CAMERA_X - 2, CAMERA_Y + 1, CAMERA_Z, 11, 1, 0.5, 0.25, false, false));
+			rig.renderer.setAddedLights(added);
+			rig.draw();
+			assertEquals(2, tracer.lightCount, "both are among the lights, and keep their places in the list");
+			// (nearest first, both two blocks off: whichever is first, the shadowed one keeps its reach and the other has none)
+			float first = tracer.lights[3], second = tracer.lights[7];
+			assertEquals(Set.of(9f, 0f), Set.of(first, second), "the shadowed light reaches as far as it was given; the shadowless one nowhere");
+			assertEquals(2, Math.abs(tracer.lights[first == 9f ? 0 : 4]), 1e-4, "and its place is as given");
 		}
 	}
 

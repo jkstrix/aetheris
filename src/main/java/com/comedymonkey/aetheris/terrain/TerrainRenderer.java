@@ -2118,7 +2118,10 @@ public final class TerrainRenderer implements AutoCloseable {
 				tracerLights[i * 4] = (float) (lightPlace[i * 3] - view.cameraX());
 				tracerLights[i * 4 + 1] = (float) (lightPlace[i * 3 + 1] - view.cameraY());
 				tracerLights[i * 4 + 2] = (float) (lightPlace[i * 3 + 2] - view.cameraZ());
-				tracerLights[i * 4 + 3] = lightLook[i * 4];
+				// A light from outside whose maker asked that terrain not stop it is given no reach, and is sent no ray: no pass
+				// reads its answer (the lighting pass, the lamps' steadying and the light in the air all take it as reaching
+				// everywhere), and its rays were the frame's for nothing. (docs/phases/15-cost-of-the-frames-rays.md)
+				tracerLights[i * 4 + 3] = AddedLights.shadowless(lightLook[i * 4 + 3]) ? 0 : lightLook[i * 4];
 			}
 			// Mirrored rays, for still water and smooth blocks. Water is not in the G-buffer, so its surface is drawn first,
 			// depth only, to say where those rays begin.

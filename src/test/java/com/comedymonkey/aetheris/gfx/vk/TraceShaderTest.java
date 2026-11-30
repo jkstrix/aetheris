@@ -439,7 +439,9 @@ class TraceShaderTest {
 		assertTrue(java.contains("putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0))"), "the late rays");
 		// the straight ray first; the bent way only where it met glass, and only with light to be bent
 		assertTrue(shader.contains("if (bent && glassMet && !viaGlass) {"));
-		assertTrue(shader.contains("if (!glassMet || (frame.bases.w & MODE_BENT) == 0)"), "meetThroughGlass is meet without glass or bending");
+		assertTrue(spaced(shader).contains("bool bent = (frame.bases.w & MODE_BENT) != 0; trackGlass = bent; glassAhead = reach + 1.0; "
+			+ "bool met = meet(from, way, reach, mask, colour, normal, there, marks, far); trackGlass = false; if (!glassMet || !bent) return met;"),
+			"meetThroughGlass is meet without glass or bending");
 		// what is mirrored and bounced is seen through glass as it is
 		assertTrue(shader.contains("meetThroughGlass(start.xyz, way, 256.0,") && shader.contains("meetThroughGlass(place, way, 48.0,"));
 		// light that leaves the glass going another way than it went in is not the sun's
@@ -883,17 +885,15 @@ class TraceShaderTest {
 		// the ray, 0 for every ray but a lamp's
 		assertTrue(shader.contains("float holesCountFrom = 0.0;"));
 		assertTrue(shader.contains("if (rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom && solidThere(query, marks)"));
-		// thrown down: beyond the own block everything, asked first; within it the terrain alone, no quad with holes counting
-		// (from past the end of that query)
+		// thrown down: one query from the lamp (docs/phases/15-cost-of-the-frames-rays.md), within the own block the terrain
+		// alone and no quad with holes counting, beyond it everything
 		String rays = spaced(shader);
-		assertTrue(rays.contains("bool stopped = false; if (reach > 0.01) { if (down) { "
-			+ "stopped = reach > clear && blocked(from + along * clear, along, reach - clear, true, false, MASK_ALL); "
-			+ "holesCountFrom = clear + 1.0; stopped = stopped || blocked(from, along, clear, true, false, MASK_TERRAIN); "), "a ray thrown down");
+		assertTrue(rays.contains("bool stopped = false; if (reach > 0.01) { if (down) { stopped = blockedThrownDown(from, along, reach, clear); "), "a ray thrown down");
 		// any other: everything, all the way, in one query from the lamp, quads with holes counting from the own block's end;
 		// and back to 0 for every ray after
 		assertTrue(rays.contains("} else { holesCountFrom = clear; stopped = blocked(from, along, reach, true, false, MASK_ALL); } holesCountFrom = 0.0; }"),
 			"any other ray");
-		assertEquals(4, shader.split("holesCountFrom = ", -1).length - 1, "set at its start, for each kind of lamp ray, and back");
+		assertEquals(3, shader.split("holesCountFrom = ", -1).length - 1, "set at its start, for a lamp ray not thrown down, and back");
 		// the own block's extent, and the grain that says which rays count as thrown down, as the owner's lamps have them
 		assertTrue(shader.contains("float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));"));
 		assertTrue(shader.contains("bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);"));
