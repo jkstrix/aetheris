@@ -124,7 +124,8 @@ class TraceShaderTest {
 		String rays = spaced(shader);
 		assertTrue(rays.contains("if (PART == 2) { if (pixel.x < size.x && pixel.y < size.y) mirroredAndBounced(pixel); return; }"));
 		// (the first and the whole work out each group's lamps with every thread of the group before any leaves: RT28)
-		assertTrue(rays.contains("uvec2 groupList = lampsOfGroup(pixel, size); if (pixel.x >= size.x || pixel.y >= size.y) return;"));
+		assertTrue(rays.contains("uvec2 groupList = lampsOfGroup(pixel, size); framePixel(pixel, size, groupList); countGroup(); }"));
+		assertTrue(rays.contains("void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) { if (pixel.x >= size.x || pixel.y >= size.y) return;"));
 		assertTrue(rays.contains("bool mirrors = PART == 0 && (frame.bases.w & 1) != 0 && mirrored(pixel);"));
 		assertTrue(rays.contains("if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors) bouncedOrNot(pixel, place, normal, grain);"));
 		assertTrue(rays.contains("if (PART != 2 && (frame.bases.w & MODE_MAPS) != 0)") && rays.contains("if (PART != 2 && (frame.bases.w & MODE_LATE) != 0)"));
@@ -945,12 +946,18 @@ class TraceShaderTest {
 		String rays = spaced(shader);
 		// (where the lamp is kept, docs/phases/15-the-lamps-rays.md, its picture and the grids answer first; -1 where the ray
 		// is to be sent whole, as before)
-		assertTrue(rays.contains("bool stopped = false; if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, "
-			+ "lampWeight(one, place, normal) < faintBelow); "
-			+ "if (kept >= 0) { stopped = kept == 1; } else if (down) { stopped = blockedThrownDown(from, along, reach, clear); "), "a ray thrown down");
+		// (the lamp's volume asked first, open item RT28's second round: 3 reaches with no ray, 1 the picture alone, 0 as before)
+		assertTrue(rays.contains("uint sure = volumeAnswer(i, place, one.xyz); bool stopped = sure == 2u; tintSeen = vec3(1.0); uint how = HOW_VOLUME; "
+			+ "float turn = frame.towardsSun.w; if (sure == 1u) { int seen = keptPicture(i, one.xyz, place, turn); stopped = seen == 1; "
+			+ "how = seen == 1 ? HOW_PICTURE : HOW_BEYOND; if (seen < 0) sure = 0u; } if (sure == 0u) {"));
+		assertTrue(rays.contains("how = HOW_WHOLE; if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, "
+			+ "lampWeight(one, place, normal) < faintBelow); how = keptHow; "
+			+ "if (kept >= 0) { stopped = kept == 1; } else { "), "kept first");
+		assertTrue(rays.contains("bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn); if (down) { "
+			+ "stopped = blockedThrownDown(from, along, reach, clear); "), "a ray thrown down");
 		// any other: everything, all the way, in one query from the lamp, quads with holes counting from the own block's end;
 		// and back to 0 for every ray after
-		assertTrue(rays.contains("} else { holesCountFrom = clear; stopped = blocked(from, along, reach, true, false, MASK_ALL); } holesCountFrom = 0.0; }"),
+		assertTrue(rays.contains("} else { holesCountFrom = clear; stopped = blocked(from, along, reach, true, false, MASK_ALL); } } holesCountFrom = 0.0; }"),
 			"any other ray");
 		// set at its start, for a lamp ray not thrown down and back, and the same in making a lamp's picture (makeNear), whose
 		// rays are the lamps' loop's by its two rules
@@ -997,16 +1004,26 @@ class TraceShaderTest {
 		frameLayout.put("offset", 48);
 		// (where the rays tell the CPU what they found, written at 64 by record, and whether to walk every lamp, at 72)
 		frameLayout.put("feedback", 64);
+		frameLayout.put("volumes", 80);
 		frameLayout.put("lamp", LampKeeping.LAMP_ENTRIES);
 		frameLayout.put("lampAt", LampKeeping.LAMP_PLACES);
 		frameLayout.put("state", LampKeeping.STATE_WORDS);
-		for (Spirv one : List.of(rays, keeping)) {
+		ByteBuffer volumeModule = VulkanShaderCompiler.compileCompute("traced light: lamps' volumes", LampKeeping.VOLUME_SOURCE);
+		Spirv volumes;
+		try {
+			volumes = new Spirv(volumeModule);
+		} finally {
+			MemoryUtil.memFree(volumeModule);
+		}
+		assertTrue(TracedSun.BINDINGS.containsAll(volumes.bindings), "the volumes shader binds " + volumes.bindings);
+		assertEquals(Map.of("jobs", 0, "first", 8, "frameAt", 12), volumes.memberOffsets(volumes.pushConstantBlock()));
+		for (Spirv one : List.of(rays, keeping, volumes)) {
 			assertEquals(frameLayout, one.memberOffsets(one.struct("KeptFrame")));
 			assertEquals(LampKeeping.FRAME_BYTES, one.arrayStride(one.struct("KeptFrames"), 0), "a frame's region as long as LampKeeping steps over");
-			assertEquals(Map.of("slot", 0, "ready", 4, "why", 8, "unused1", 12), one.memberOffsets(one.struct("KeptLamp")));
+			assertEquals(Map.of("slot", 0, "ready", 4, "why", 8, "volume", 12), one.memberOffsets(one.struct("KeptLamp")));
 		}
-		assertEquals(LampKeeping.LAMP_ENTRIES, 80);
-		assertEquals(LampKeeping.FRAME_BYTES, 80 + LampKeeping.LAMPS * 32 + LampKeeping.STATES * 4);
+		assertEquals(LampKeeping.LAMP_ENTRIES, 96);
+		assertEquals(LampKeeping.FRAME_BYTES, 96 + LampKeeping.LAMPS * 32 + LampKeeping.STATES * 4);
 		assertTrue(LampKeeping.STATES >= LampKeeping.PLACES);
 		assertEquals(constant("MOST_LIGHTS") + 1, LampKeeping.LAMPS, "a light of every frame's region told of");
 		assertEquals(Map.of("head", 0, "where", 16, "low", 32, "high", 48, "rows", 64), keeping.memberOffsets(keeping.struct("Job")));
@@ -1039,6 +1056,9 @@ class TraceShaderTest {
 		assertTrue(text.contains("uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);"));
 		// the lamps' loop asks first what is kept, and the switch reads every frame
 		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, lampWeight(one, place, normal) < faintBelow);"));
+		// (the picture alone where the volume says nothing stands beyond the sphere: the same grains as keptAnswer's)
+		assertTrue(text.contains("vec2 jitter = vec2(hash(place * 61.0 + float(i) + 2.0 + turn), hash(place * 47.0 + float(i) + 9.0 + turn)) * 2.0 - 1.0; "
+			+ "float stops = nearStops(kept[at].lamp[i].slot, toPixel / away, away, jitter); if (stops < 0.0) return -1; return hash(place * 83.0 + float(i) + 5.0 + turn) < stops ? 1 : 0;"));
 		// (a faint lamp, by the setting, whose way the walk could not prove clear: taken as stopped, not asked; only on a rough
 		// surface, and weighed as the lighting pass weighs a lamp's light)
 		assertTrue(text.contains("if (faint) return 1;"));

@@ -3570,6 +3570,12 @@ public final class TracedSun implements SunTracer {
 		// be seen, those that light most of the screen first.
 		shared int groupLow[3], groupHigh[3];
 		shared uint groupLamps[2];
+		// How the lamps' questions of the group's pixels were answered (LampKeeping's HOW_), and how many of its threads are done:
+		// the last adds the group's counts into one of LampKeeping's COUNT_SPREAD places (countGroup).
+		shared uint groupCounts[6];
+		shared uint groupDone;
+		// This thread's counts, six bits each by LampKeeping's HOW_ (a pixel asks at most 63 lamps).
+		uint pairCounts = 0u;
 
 		// A lamp's light at a place if nothing stood in the way, as the lighting pass weighs it (lib/lighting.glsl's
 		// directBlockLight: left cubed over 1 + 0.08 d squared, by its reach, and how the surface faces it as though the lamp
@@ -3605,6 +3611,9 @@ public final class TracedSun implements SunTracer {
 				}
 				groupLamps[0] = 0u;
 				groupLamps[1] = 0u;
+				for (int k = 0; k < 6; k++)
+					groupCounts[k] = 0u;
+				groupDone = 0u;
 			}
 			memoryBarrierShared();
 			barrier();
@@ -3642,6 +3651,32 @@ public final class TracedSun implements SunTracer {
 			return list;
 		}
 
+		// The group's counts of how its lamps' questions were answered, added once every thread of the group is done (each adds
+		// its own into the group's; the last to come adds the group's into one of the places the CPU reads, by the group's
+		// number: some 130,000 groups at native 3840 by 2160, into 64 places, not every pixel into one).
+		void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList);
+
+		void countGroup() {
+			if (pairCounts != 0u)
+				for (uint k = 0u; k < 6u; k++) {
+					uint n = pairCounts >> (6u * k) & 63u;
+					if (n != 0u)
+						atomicAdd(groupCounts[k], n);
+				}
+			memoryBarrierShared();
+			if (atomicAdd(groupDone, 1u) != 63u)
+				return;
+			uvec2 counts = kept[keptFrameAt()].volumes.zw;
+			if ((counts.x | counts.y) == 0u)
+				return;
+			uint at = (gl_WorkGroupID.x + gl_WorkGroupID.y * 7u) % uint(COUNT_SPREAD) * uint(COUNT_KINDS);
+			for (uint k = 0u; k < 6u; k++) {
+				uint n = atomicAdd(groupCounts[k], 0u);
+				if (n != 0u)
+					atomicAdd(KeptWords(counts).word[at + k], n);
+			}
+		}
+
 		void main() {
 			// (a lamp's picture of its own fitting: LampKeeping, made before the frame's rays that read it)
 			if (PART != 2 && (frame.bases.w & MODE_NEAR) != 0) {
@@ -3664,8 +3699,15 @@ public final class TracedSun implements SunTracer {
 					mirroredAndBounced(pixel);
 				return;
 			}
-			// (the lamps this group can reach, worked out by all its threads together before any leaves)
+			// (the lamps this group can reach, worked out by all its threads together before any leaves; and how they were
+			// answered, counted when all are done)
 			uvec2 groupList = lampsOfGroup(pixel, size);
+			framePixel(pixel, size, groupList);
+			countGroup();
+		}
+
+		// One pixel's own rays: the sun, the lamps on its group's list, and in one dispatch the mirrored or bounced ray.
+		void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) {
 			if (pixel.x >= size.x || pixel.y >= size.y)
 				return;
 			bool mirrors = PART == 0 && (frame.bases.w & 1) != 0 && mirrored(pixel);
@@ -3759,16 +3801,31 @@ public final class TracedSun implements SunTracer {
 				// lighting pass takes it, or a sea lantern in a wall lit nothing of the wall round it.)
 				if (away >= one.w || dot(normal, to - normal * 0.6) > 0.2 * away)
 					continue;
+				// (What the lamp's volume says first (LampKeeping's volumes, open item RT28): 3, nothing at all stands between this
+				// pixel's block and the lamp, its fitting included: it reaches, with no ray and no picture read; 2, the fitting stops
+				// every ray toward this block: stopped, likewise; 1, nothing beyond the lamp's sphere: only the fitting's picture is
+				// read; 0, as it was. The same answers as the picture and the rays give.)
+				uint sure = volumeAnswer(i, place, one.xyz);
+				bool stopped = sure == 2u;
+				tintSeen = vec3(1.0);
+				uint how = HOW_VOLUME;
+				float turn = frame.towardsSun.w;
+				if (sure == 1u) {
+					int seen = keptPicture(i, one.xyz, place, turn);
+					stopped = seen == 1;
+					how = seen == 1 ? HOW_PICTURE : HOW_BEYOND;
+					if (seen < 0)
+						sure = 0u;
+				}
+				if (sure == 0u) {
 				// (the light is taken to be a little ball, not a point, so its shadows' edges are not razor sharp)
 				// (and a different place in the ball each frame: the lamps' answers are steadied over time, shaders/trace/lamps.comp,
 				// which has nothing to steady while every frame asks the same question; the grain stood still, and showed
 				// wherever a lamp shines through its own louvres)
-				float turn = frame.towardsSun.w;
 				vec3 from = one.xyz + (vec3(hash(place * 91.0 + float(i) + turn), hash(place * 53.0 + float(i) + 7.0 + turn), hash(place * 71.0 + float(i) + 3.0 + turn)) - 0.5)
 					* 0.07;
 				vec3 way = place - from;
 				float far = length(way);
-				tintSeen = vec3(1.0);
 				// A lamp's own fitting, and the light it throws. A lantern's light is at its block's middle, above the lantern's
 				// body, and the body's top stopped every ray that went down steeply: a lantern on a floor stood in a dark
 				// square three blocks wide (the owner: "strange dark square around it"); a hanging lamp's shade left the floor
@@ -3799,20 +3856,26 @@ public final class TracedSun implements SunTracer {
 				// its way, else asked from the sphere on: keptAnswer, docs/phases/15-the-lamps-rays.md. -1: sent whole, as here.)
 				vec3 along = way / far;
 				float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));
-				bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
-				bool stopped = false;
+				how = HOW_WHOLE;
 				if (reach > 0.01) {
 					int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, lampWeight(one, place, normal) < faintBelow);
+					how = keptHow;
 					if (kept >= 0) {
 						stopped = kept == 1;
-					} else if (down) {
-						stopped = blockedThrownDown(from, along, reach, clear);
 					} else {
-						holesCountFrom = clear;
-						stopped = blocked(from, along, reach, true, false, MASK_ALL);
+						// (thrown down or not: the grain is drawn only for a ray sent whole, the one that asks it)
+						bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
+						if (down) {
+							stopped = blockedThrownDown(from, along, reach, clear);
+						} else {
+							holesCountFrom = clear;
+							stopped = blocked(from, along, reach, true, false, MASK_ALL);
+						}
 					}
 					holesCountFrom = 0.0;
 				}
+				}
+				pairCounts += 1u << (6u * how);
 				if (!stopped) {
 					reaches[i / 21] |= 1u << uint(i % 21);
 					uvec3 steps = uvec3(clamp((1.0 - tintSeen) * float(LAMP_STEPS) + 0.5, 0.0, float(LAMP_STEPS)));

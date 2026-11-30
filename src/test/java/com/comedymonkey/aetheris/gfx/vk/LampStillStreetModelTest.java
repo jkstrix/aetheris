@@ -508,10 +508,13 @@ class LampStillStreetModelTest {
 		// the words' places, one after another
 		assertEquals(LampKeeping.LAMPS, LampKeeping.SHAPES_MADE);
 		assertEquals(LampKeeping.TRUST + LampKeeping.LAMPS, LampKeeping.SEEN);
-		assertEquals(LampKeeping.SEEN + LampKeeping.LAMPS, LampKeeping.HASH_WORDS);
+		assertEquals(LampKeeping.SEEN + LampKeeping.LAMPS, LampKeeping.BINS);
+		assertEquals(LampKeeping.BINS + LampKeeping.SLOTS * LampKeeping.BIN_WORDS, LampKeeping.COUNTS);
+		assertEquals(LampKeeping.COUNTS + LampKeeping.COUNT_KINDS * LampKeeping.COUNT_SPREAD, LampKeeping.HASH_WORDS);
 		// (the rays count each light's groups of pixels in the card's own memory, copied out after them to what the CPU reads)
 		assertTrue(LampKeeping.RAY_SOURCE.contains("const int SEEN = " + LampKeeping.SEEN + ";"));
-		assertEquals(LampKeeping.TOLD_SEEN + LampKeeping.LAMPS, LampKeeping.TOLD_WORDS);
+		assertEquals(LampKeeping.TOLD_SEEN + LampKeeping.LAMPS, LampKeeping.TOLD_COUNTS);
+		assertEquals(LampKeeping.TOLD_COUNTS + LampKeeping.COUNT_KINDS * LampKeeping.COUNT_SPREAD, LampKeeping.TOLD_WORDS);
 		// a job that hashes terrain: its words where the shader reads them
 		java.nio.ByteBuffer job = java.nio.ByteBuffer.allocateDirect(LampKeeping.JOB_BYTES).order(java.nio.ByteOrder.nativeOrder());
 		LampKeeping.putTerrainJob(org.lwjgl.system.MemoryUtil.memAddress(job), 17, 2048, 100, 0x1234_5678_9ABCL, 40, true, new int[] {3, -4, 5},
