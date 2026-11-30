@@ -165,8 +165,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * camera, each holding the lights that matter most in it (lib/lighting.glsl reads it and must agree).
 	 */
 	private static final int CELL = 4, CELLS_X = 32, CELLS_Y = 16, CELLS_Z = 32, CELL_LIGHTS = 8;
-	/** How far from the camera, in blocks, entities cast shadows (less when the shadow distance is shorter). */
-	private static final float ENTITY_SHADOW_REACH = 32;
 	/** The most light sources that can have shadows, and the width and height in texels of each of a light's six pictures. */
 	private static final int MAX_SHADOWED_LIGHTS = 8, LIGHT_FACE = 512;
 	/** How near a light's shadow pictures begin, in blocks. */
@@ -439,34 +437,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	private final ShadowMap[] shadowMaps = {new ShadowMap(), new ShadowMap()};
-	/**
-	 * A third map of the same kind for what moves: the entities round the camera, drawn into it every frame by the game's
-	 * own renderers (integration.EntityShadows). The terrain's maps are drawn only when the terrain changes, which is why
-	 * entities are not in them.
-	 */
-	private final ShadowMap entityMap = new ShadowMap();
-	private final ShadowMap[] everyMap = {shadowMaps[0], shadowMaps[1], entityMap};
 	private static final String[] SHADOW_MAP_NAMES = {"shadow map 0", "shadow map 1"};
-	private boolean entityShadows = true, entityMapReady;
-	/**
-	 * Whether the entity map has anything in it. With no entity in reach it is empty, and reading it then cost every
-	 * sunlit pixel near the camera four readings that all said "nothing here".
-	 */
-	private boolean entityMapHolds;
 
-	/** Where the game is to draw entities for their shadows this frame. */
-	/**
-	 * @param picture a number that is the same from frame to frame for as long as the map would show the same picture of
-	 *                the same entities: it changes when the sun moves, when the map's square steps with the camera, and
-	 *                when the map is made anew
-	 */
-	public record EntityShadowTarget(long framebuffer, int size, Matrix4fc matrix, float reach, long picture) {}
-
-	/** The entity shadow map's width and height in texels: 64 texels a block over its 32 blocks, a quarter of the work of 4096. */
-	private static final int ENTITY_SHADOW_SIZE = 2048;
-	// starts somewhere different in every renderer, so that a new renderer's first map is never taken for the map an
-	// earlier renderer left drawn (EntityShadows keeps the number of the picture it last drew)
-	private int entityMapMade = (int) System.nanoTime();
 	private boolean shadowsWanted = true;
 	private int shadowSize = 4096;
 	private float shadowDistance = 96;
@@ -1285,79 +1257,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private void closeShadowMaps() {
 		for (ShadowMap map : shadowMaps)
 			map.close();
-		entityMap.close();
-		entityMapReady = false;
-		entityMapHolds = false;
-	}
-
-	/** Whether entities cast shadows (only while terrain does). */
-	public void setEntityShadows(boolean on) {
-		entityShadows = on;
-	}
-
-	/**
-	 * Gets the entity shadow map ready for this frame: works out the sun's view, and says where and how the game is to
-	 * draw its entities into it. The map is not emptied here: it keeps the last picture drawn into it, and whoever draws
-	 * the next empties it first ({@link #clearEntityShadows}). Called before the frame's solid pass, outside it, because
-	 * the drawing is the game's and uses the game's own graphics state.
-	 *
-	 * @return null when entities cast no shadows this frame
-	 */
-	public EntityShadowTarget beginEntityShadows(View view) {
-		entityMapReady = false;
-		if (!entityShadows)
-			return null;
-		updateShadow(view);
-		if (!shadowActive)
-			return null;
-		if (entityMap.depth == null) {
-			entityMap.depth = device.createTexture(TextureDesc.of("entity shadow map", ENTITY_SHADOW_SIZE, ENTITY_SHADOW_SIZE, TextureFormat.DEPTH32F,
-				MemoryCategory.FRAME));
-			entityMapMade++;
-			// (a new map has nothing in it that may be read)
-			entityMapHolds = false;
-			entityMap.target = device.createFramebuffer(new FramebufferDesc("entity shadow map", List.of(), entityMap.depth));
-			if (!entityMap.target.isComplete())
-				throw new IllegalStateException("the entity shadow map could not be built: " + entityMap.target.status());
-		}
-		// Not cleared here: the map keeps last frame's picture, and whoever draws into it clears it first only when the
-		// picture has to change (clearEntityShadows). Most frames nothing in it has moved.
-		entityMapReady = true;
-		long picture = entityMapMade * 31L + entityMap.across * 1_000_003L + entityMap.up * 998_244_353L + entityMap.away * 7_919L
-			+ Float.floatToIntBits(view.lightX()) * 131L + Float.floatToIntBits(view.lightY()) * 137L + Float.floatToIntBits(view.lightZ()) * 139L
-			+ Double.hashCode(Math.floor(view.cameraX() / SHADOW_ANCHOR)) * 149L + Double.hashCode(Math.floor(view.cameraZ() / SHADOW_ANCHOR)) * 151L
-			+ Double.hashCode(Math.floor(view.cameraY() / SHADOW_ANCHOR)) * 157L;
-		// (the map's own matrix, not a copy: it is read before this renderer's next pass, which is the next thing to change it)
-		return new EntityShadowTarget(device.nativeHandle(entityMap.target), ENTITY_SHADOW_SIZE, entityMap.matrix, entityMap.radius, picture);
-	}
-
-	/**
-	 * Empties the entity shadow map, before it is drawn into afresh. Until {@link #entityShadowsDrawn} says something
-	 * was drawn, the map counts as empty and is not read.
-	 */
-	public void clearEntityShadows() {
-		if (entityMap.depth != null)
-			device.clearDepth(entityMap.target, 1);
-		entityMapHolds = false;
-	}
-
-	/** Told after the map has been drawn into: how many entities were drawn. With none, the map is empty and is not read. */
-	public void entityShadowsDrawn(int entities) {
-		entityMapHolds = entities > 0 && entityMap.depth != null;
-	}
-
-	/**
-	 * No entity is in reach to be drawn. The map is emptied if it holds an earlier picture, and left alone if it is
-	 * empty already: with no entity about, that is every frame.
-	 */
-	public void noEntityShadows() {
-		if (entityMapHolds)
-			clearEntityShadows();
-	}
-
-	/** Whether the entity shadow map is read this frame: there is one, with something in it. */
-	private boolean entityMapRead() {
-		return entityMapReady && entityMapHolds && shadowActive;
 	}
 
 	/** How many times a shadow map was drawn in the last finished frame: 0 when neither had changed, 2 at most. */
@@ -1399,11 +1298,10 @@ public final class TerrainRenderer implements AutoCloseable {
 
 		shadowMaps[0].radius = Math.min(SHADOW_NEAR, shadowDistance / 2);
 		shadowMaps[1].radius = shadowDistance;
-		entityMap.radius = Math.min(ENTITY_SHADOW_REACH, shadowDistance);
-		for (ShadowMap map : everyMap) {
+		for (ShadowMap map : shadowMaps) {
 			// The square's middle sits on the grid, a whole number of steps from the fixed point; the camera is somewhere
 			// within a step of it. The matrix carries that remainder, so it changes every frame while the picture does not.
-			double step = 2.0 * map.radius / (map == entityMap ? ENTITY_SHADOW_SIZE : shadowSize) * SHADOW_STEP_TEXELS;
+			double step = 2.0 * map.radius / shadowSize * SHADOW_STEP_TEXELS;
 			map.across = (long) Math.floor(across / step);
 			map.up = (long) Math.floor(up / step);
 			map.away = (long) Math.floor(away / SHADOW_STEP_AWAY);
@@ -1638,8 +1536,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		layers.add(bound(FOR_RESOLVE, 9, history, layerSampler));
 		if (lightCells != null)
 			layers.add(bound(FOR_RESOLVE, 11, lightCells, layerSampler));
-		if (entityMapRead())
-			layers.add(bound(FOR_RESOLVE, 10, entityMap.depth, shadowSampler));
 		// (solid terrain reads the drawn maps where it has no traced answer, as before: far terrain, which is not in the rays'
 		// world, among it)
 		if (farShadowActive)
@@ -2392,8 +2288,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		if (lightCells != null)
 			textures.add(bound(FOR_FORWARD, 11, lightCells, layerSampler));
-		if (entityMapRead())
-			textures.add(bound(FOR_FORWARD, 10, entityMap.depth, shadowSampler));
 		if (tracedMirror != null)
 			textures.add(new TextureBinding(5, tracedMirror, layerSampler));
 		// drawn into the frame's own colour with the glow beside it (lighting off, or no G-buffer: into the frame alone)
@@ -2543,8 +2437,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		uniformBytes.putFloat(2848, (float) (gridX - view.cameraX())).putFloat(2852, (float) (gridY - view.cameraY())).putFloat(2856, (float) (gridZ - view.cameraZ()))
 			.putFloat(2860, lightCells != null && lightCount > 0 ? 1 : 0);
 		uniformBytes.putFloat(2832, view.depthScale()).putFloat(2836, view.depthOffset()).putFloat(2840, volumetric).putFloat(2844, lateRays != null ? 1 : 0);
-		entityMap.matrix.get(2752, uniformBytes);
-		uniformBytes.putFloat(2816, entityMapRead() ? 1 : 0).putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, tracedMirror != null ? 1 : 0).putFloat(2828, bounceTraced ? tracedBounce : 0);
+		uniformBytes.putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, tracedMirror != null ? 1 : 0).putFloat(2828, bounceTraced ? tracedBounce : 0);
 		previousViewProjection.get(2672, uniformBytes);
 		uniformBytes.putFloat(2736, (float) (view.cameraX() - previousX)).putFloat(2740, (float) (view.cameraY() - previousY))
 			.putFloat(2744, (float) (view.cameraZ() - previousZ)).putFloat(2748, historyValid && reflections && engineLighting ? 1 : 0);

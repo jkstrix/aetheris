@@ -18,8 +18,6 @@ layout(binding = 7) uniform sampler2DShadow uShadowWide;
 layout(binding = 8) uniform sampler2DShadow uLightShadows;
 // which light sources matter in each cell of the space round the camera; bound only when uLightGrid.w says so
 layout(binding = 11) uniform sampler2D uLightCells;
-// the entities as the sun sees them; bound only when uEntityShadow.x says there is such a map
-layout(binding = 10) uniform sampler2DShadow uEntityShadows;
 // the last frame's picture, kept after its see-through things were drawn
 layout(binding = 9) uniform sampler2D uHistory;
 // where the sun reaches, as rays found it; bound only when uEntityShadow.y says there is such a picture this frame

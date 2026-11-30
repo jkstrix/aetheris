@@ -31,8 +31,6 @@ layout(binding = 7) uniform sampler2DShadow uShadowWide;
 layout(binding = 8) uniform sampler2DShadow uLightShadows;
 // which light sources matter in each cell of the space round the camera; bound only when uLightGrid.w says so
 layout(binding = 11) uniform sampler2D uLightCells;
-// the entities as the sun sees them; bound only when uEntityShadow.x says there is such a map
-layout(binding = 10) uniform sampler2DShadow uEntityShadows;
 
 // the tracer's late rays (lib/late_rays.glsl); bound only when uDepthScale.w says there are such answers this frame
 layout(binding = 12) uniform sampler2D uLateRays;
@@ -46,7 +44,6 @@ layout(location = 0) out vec4 fragColor;
 
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
-	entityShadowsFall = false;
 	// a light from outside that Veil also draws on these pixels is left to Veil here (lib/lighting.glsl, sharedLightsFall)
 	sharedLightsFall = false;
 	// where the surface is, and which way it faces, from the depth it was drawn at

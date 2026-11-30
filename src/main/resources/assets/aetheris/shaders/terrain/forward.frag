@@ -14,8 +14,6 @@ layout(binding = 7) uniform sampler2DShadow uShadowWide;
 layout(binding = 8) uniform sampler2DShadow uLightShadows;
 // which light sources matter in each cell of the space round the camera; bound only when uLightGrid.w says so
 layout(binding = 11) uniform sampler2D uLightCells;
-// the entities as the sun sees them; bound only when uEntityShadow.x says there is such a map
-layout(binding = 10) uniform sampler2DShadow uEntityShadows;
 // the solid terrain behind and around: its depth this frame (1 where there is none); and the last frame's picture, kept
 // after its see-through things and the light in the air were drawn
 layout(binding = 4) uniform sampler2D uSceneDepth;

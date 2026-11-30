@@ -408,7 +408,7 @@ public final class AetherisClient {
 		try {
 			view = view(mc, renderer, cameraX, cameraY, cameraZ, modelView, projection);
 			float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
-			// entities' shadows: the game draws them into the engine's map before the engine's own passes begin
+			// what the rays are sent through besides the terrain, before the engine's own passes begin
 			if (pass == TerrainRenderer.Pass.OPAQUE) {
 				// With rays, entities cast their shadows by being in what the rays are sent through. Without rays they have
 				// the round patch the game draws under them, as in the game itself, and the engine draws no shadow map of
@@ -417,7 +417,6 @@ public final class AetherisClient {
 				// should simply have the game's shadows when ray tracing is off: "yeah that works for the shadows").
 				boolean byRays = renderer.sunTracer() != null && AetherisConfig.ENTITY_SHADOWS.get();
 				entitiesByRays = byRays;
-				renderer.setEntityShadows(false);
 				if (byRays) {
 					EntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ);
 				} else {
