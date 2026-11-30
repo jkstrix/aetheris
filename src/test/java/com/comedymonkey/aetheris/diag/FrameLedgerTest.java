@@ -28,6 +28,15 @@ class FrameLedgerTest {
 		inner = parts.define("inner", Kind.ENGINE), waiting = parts.define("waiting", Kind.WAIT), out = parts.define("to Vulkan", Kind.HAND_OVER, "rays"),
 		back = parts.define("back to OpenGL", Kind.HAND_OVER, "rays"), traced = parts.define("frame rays", Kind.VULKAN, "rays"),
 		built = parts.define("built", Kind.VULKAN, "rays");
+	/** OpenGL's flush, and the time its queue is held for the rays' wait: as WholeFrame declares its own. */
+	private final int flushing = parts.define("flushing", Kind.WAIT), held = parts.define("held for Vulkan", Kind.HAND_OVER, "rays"),
+		lateBack = parts.define("late back", Kind.HAND_OVER, "late rays"), lateHeld = parts.define("late held", Kind.HAND_OVER, "late rays");
+
+	{
+		parts.flush(flushing);
+		parts.semaphoreWait(back, held);
+		parts.semaphoreWait(lateBack, lateHeld);
+	}
 
 	@AfterEach
 	void stopTheGamesLedger() {
@@ -227,6 +236,23 @@ class FrameLedgerTest {
 		assertAddsUp(ledger);
 	}
 
+	/**
+	 * One hand-over of the rays as the driver on the card does it (open item RT26): OpenGL signals and flushes, and its
+	 * queue is held for Vulkan's 1.5 ms of rays (and 0.25 more) from the start of its next batch of work, which is the
+	 * stretch round the flush; the stretch round the wait itself has next to no GPU time.
+	 */
+	private void handOver(FrameLedger ledger) {
+		ledger.enter(out);
+		work(0.08, 0);
+		ledger.enter(flushing);
+		work(0.02, 1.75);
+		ledger.leave(flushing);
+		ledger.leave(out);
+		ledger.enter(back);
+		work(0.03, 0);
+		ledger.leave(back);
+	}
+
 	@Test
 	void theReportShowsTheFrameEachKindTheHandOversAndVulkansWork() {
 		FrameLedger ledger = ledger();
@@ -236,35 +262,93 @@ class FrameLedgerTest {
 			work(1, 0.5);
 			ledger.flow(game);
 			work(2, 1);
-			ledger.enter(out);
-			work(0.1, 0);
-			ledger.leave(out);
-			// OpenGL waits on the GPU for Vulkan's 1.5 ms of rays, and 0.25 ms more
-			ledger.enter(back);
-			work(0.05, 1.75);
-			ledger.leave(back);
+			handOver(ledger);
 			ledger.flow(base);
-			work(0.85, 0.75);
+			work(0.87, 0.75);
 			submitted[i] = ledger.frame();
 			if (i >= 3)
 				ledger.vulkan(submitted[i - 3], traced, 3 * MS / 2);
 		}
 		ledger.frameStart(base);
 		List<String> lines = ledger.lines();
+		String all = String.join("\n", lines);
 		assertEquals("whole frame, last 15 frames (GPU read back for 15): 4.000 ms CPU, 4.000 ms GPU, from one frame's start to the next's", lines.get(0));
-		assertEquals("  by kind, ms CPU / GPU: engine 0.000 / 0.000, hand-overs between OpenGL and Vulkan 0.150 / 1.750, waits 0.000 / 0.000, the game 2.000 / 1.000,"
-			+ " other mods 0.000 / 0.000, not accounted for 1.850 / 1.250", lines.get(1));
-		assertTrue(lines.contains("  the game, ms CPU / GPU: game work 2.000 / 1.000"), String.join("\n", lines));
-		assertTrue(lines.contains("  not accounted for, ms CPU / GPU: base 1.850 / 1.250"), String.join("\n", lines));
-		assertTrue(lines.contains("  engine, ms CPU / GPU: none"), String.join("\n", lines));
-		assertTrue(lines.contains("  hand-overs between OpenGL and Vulkan, ms CPU / GPU: total 0.150 / 1.750: to Vulkan 0.100 / 0.000, back to OpenGL 0.050 / 1.750"),
-			String.join("\n", lines));
-		assertTrue(lines.contains("  OpenGL's GPU time over each hand-over, ms: rays 1.750, of which Vulkan's own work 1.500, the rest 0.250"), String.join("\n", lines));
-		assertTrue(lines.contains("  Vulkan's own GPU work, ms a frame (its own queue, beside OpenGL's; not in the GPU total): total 1.500: rays 1.500"),
-			String.join("\n", lines));
+		// the time OpenGL was held is the hand-over's, as a wait of its own, and not the flush's
+		assertEquals("  by kind, ms CPU / GPU: engine 0.000 / 0.000, hand-overs between OpenGL and Vulkan 0.110 / 1.750, waits 0.020 / 0.000, the game 2.000 / 1.000,"
+			+ " other mods 0.000 / 0.000, not accounted for 1.870 / 1.250", lines.get(1));
+		assertTrue(lines.contains("  the game, ms CPU / GPU: game work 2.000 / 1.000"), all);
+		assertTrue(lines.contains("  not accounted for, ms CPU / GPU: base 1.870 / 1.250"), all);
+		assertTrue(lines.contains("  engine, ms CPU / GPU: none"), all);
+		assertTrue(lines.contains("  waits, ms CPU / GPU: flushing 0.020 / 0.000"), all);
+		assertTrue(all.contains("  hand-overs between OpenGL and Vulkan, ms CPU / GPU: total 0.110 / 1.750: to Vulkan 0.080 / 0.000, back to OpenGL 0.030 / 0.000"), all);
+		assertTrue(all.contains("held for Vulkan 0.000 / 1.750"), all);
+		assertTrue(all.contains("rays 1.750, Vulkan's own work 1.500, the rest about 0.250"), all);
+		assertFalse(java.util.regex.Pattern.compile("-[0-9]").matcher(all).find(), "nothing negative: " + all);
+		assertTrue(lines.contains("  Vulkan's own GPU work, ms a frame (its own queue, beside OpenGL's; not in the GPU total): total 1.500: rays 1.500"), all);
 		assertEquals("  (frames counted 15; marks out of step 0; GPU readings missing for 0; Vulkan readings too late 0)", lines.get(lines.size() - 1));
-		assertEquals("whole frame 4.000 / 4.000 ms CPU / GPU: engine 0.000 / 0.000, hand-overs between OpenGL and Vulkan 0.150 / 1.750, waits 0.000 / 0.000,"
-			+ " the game 2.000 / 1.000, other mods 0.000 / 0.000, not accounted for 1.850 / 1.250", ledger.summary());
+		assertEquals("whole frame 4.000 / 4.000 ms CPU / GPU: engine 0.000 / 0.000, hand-overs between OpenGL and Vulkan 0.110 / 1.750, waits 0.020 / 0.000,"
+			+ " the game 2.000 / 1.000, other mods 0.000 / 0.000, not accounted for 1.870 / 1.250", ledger.summary());
+		assertAddsUp(ledger);
+	}
+
+	/**
+	 * Where the time OpenGL's queue is held for Vulkan is found: the stretch round a flush goes to the first wait for
+	 * Vulkan after it, before another flush; a flush no wait follows in the frame keeps it; a second wait after the same
+	 * flush finds nothing left; and the frame still adds up, the time only moved from one part to another.
+	 */
+	@Test
+	void theTimeHeldAtAFlushGoesToTheWaitAfterItAndNowhereElse() {
+		FrameLedger ledger = ledger();
+		for (int i = 0; i < 12; i++) {
+			ledger.frameStart(base);
+			work(1, 1);
+			// the frame rays' hand-over: 3 ms held round the flush, 0.1 ms in the wait's own stretch
+			ledger.enter(flushing);
+			work(0.01, 3);
+			ledger.leave(flushing);
+			ledger.enter(back);
+			work(0.01, 0.1);
+			ledger.leave(back);
+			// a second wait after the same flush (the presented frame's, in the same batch): nothing is left for it
+			ledger.enter(lateBack);
+			work(0.01, 0.2);
+			ledger.leave(lateBack);
+			// a flush and the game's work, and then the late rays' flush and wait: the first flush's time is its own
+			ledger.enter(flushing);
+			work(0.01, 0.4);
+			ledger.leave(flushing);
+			ledger.flow(game);
+			work(1, 1);
+			ledger.enter(flushing);
+			work(0.01, 2);
+			ledger.leave(flushing);
+			ledger.enter(lateBack);
+			work(0.01, 0);
+			ledger.leave(lateBack);
+			// and a last flush whose wait would come in the next frame keeps its time too
+			ledger.flow(base);
+			ledger.enter(flushing);
+			work(0.01, 0.5);
+			ledger.leave(flushing);
+			work(1, 1);
+		}
+		ledger.frameStart(base);
+		assertEquals(3, ledger.gpuMillis(held), 1e-9, "the frame rays' wait has the time held round the flush before it");
+		assertEquals(0.1, ledger.gpuMillis(back), 1e-9, "and its own stretch stays its own");
+		assertEquals(2, ledger.gpuMillis(lateHeld), 1e-9, "the late rays' wait has only the time round the flush just before it");
+		assertEquals(0.2, ledger.gpuMillis(lateBack), 1e-9);
+		assertEquals(0.4 + 0.5, ledger.gpuMillis(flushing), 1e-9, "flushes no wait followed keep their time");
+		assertEquals(0.04, ledger.cpuMillis(flushing), 1e-9, "on the CPU nothing moves");
+		assertEquals(0, ledger.cpuMillis(held), 1e-9, "the held time is the GPU's alone");
+		assertAddsUp(ledger);
+	}
+
+	@Test
+	void whatSharingCostsBeyondVulkansOwnWorkIsAnEstimateAndNeverNegative() {
+		assertEquals("rays 10.700, Vulkan's own work 10.450, the rest about 0.250", FrameLedger.sharingCost("rays", 10.7, 10.45));
+		assertEquals("rays 0.002, Vulkan's own work 11.298, the rest not known (OpenGL was seen held for less than Vulkan worked: the clocks disagree here, "
+			+ "or the driver held OpenGL elsewhere), taken as 0", FrameLedger.sharingCost("rays", 0.002, 11.298));
+		assertEquals("DLSS 0.900 (Vulkan's own work not read back)", FrameLedger.sharingCost("DLSS", 0.9, Double.NaN));
 	}
 
 	@Test
