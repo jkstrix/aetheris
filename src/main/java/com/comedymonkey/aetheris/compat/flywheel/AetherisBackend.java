@@ -57,6 +57,14 @@ public final class AetherisBackend {
 		return active() && dev.engine_room.flywheel.lib.visualization.VisualizationHelper.skipVanillaRender(entity);
 	}
 
+	/** What Flywheel has to draw and what the tracer is given of it, in words, for the report. */
+	public static String describe() {
+		GbufferEngine engine = GbufferEngine.current();
+		if (!active() || engine == null)
+			return "Flywheel draws with a backend of its own";
+		return "Flywheel in the G-buffer: " + engine.describe() + "; " + FlywheelGuest.INSTANCE.describeParts();
+	}
+
 	/** Whether it is the backend Flywheel is drawing with now. */
 	public static boolean active() {
 		return backend != null && BackendManager.currentBackend() == backend && GbufferEngine.current() != null;

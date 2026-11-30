@@ -43,6 +43,10 @@ public final class EngineReport {
 		}
 		lines.add(String.format(Locale.ROOT, "terrain: %d of %d solid sections, %d blended; %.2f ms CPU, %.2f ms GPU",
 			renderer.solidDrawnFirstPass() + renderer.solidDrawnSecondPass(), renderer.solidSections(), renderer.sectionsDrawn(), cpu, gpu));
+		// (the whole frame's totals by kind, once there are any: WholeFrame)
+		String whole = WholeFrame.summary();
+		if (whole != null)
+			lines.add(whole);
 		return lines;
 	}
 
@@ -106,6 +110,8 @@ public final class EngineReport {
 		OptionalLong total = caps.totalVideoMemoryBytes();
 		if (free.isPresent() && total.isPresent())
 			lines.add("card video memory: " + megabytes(free.getAsLong()) + " MB free of " + megabytes(total.getAsLong()));
+		// the whole frame, part by part, on the CPU and on the GPU (docs/phases/15-the-whole-frame-accounted-for.md)
+		lines.addAll(WholeFrame.lines());
 		return lines;
 	}
 

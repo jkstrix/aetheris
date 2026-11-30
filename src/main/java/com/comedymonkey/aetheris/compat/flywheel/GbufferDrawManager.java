@@ -145,6 +145,22 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 	}
 
 	/**
+	 * Whether this frame's preparing could leave anything to draw into the G-buffer, asked before it (and after Flywheel's
+	 * work for the frame is finished, which is what makes new instancers). Draws are made only for instancers waiting to
+	 * be set up, and every draw already made that the G-buffer can hold is in {@link #gbufferDraws} from the end of the
+	 * preparing that made it (the draws are sorted there and then); preparing otherwise only takes draws away. So with
+	 * none of either, the G-buffer will have nothing of Flywheel's this frame.
+	 */
+	boolean mayDrawIntoGbuffer() {
+		return !gbufferDraws.isEmpty() || !initializationQueue.isEmpty();
+	}
+
+	/** How many instancers, G-buffer draws and other draws there are, in words, for the report. */
+	String describe() {
+		return instancers.size() + " instancers, " + gbufferDraws.size() + " draws into the G-buffer, " + (forwardDraws.size() + oitDraws.size()) + " drawn as Flywheel draws them";
+	}
+
+	/**
 	 * The G-buffer's draws, with the engine's programs, into whatever framebuffer is bound (the engine binds its G-buffer
 	 * around this: GfxDevice.drawForeign). Flywheel's uniforms must be up to date for this frame.
 	 *

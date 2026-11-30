@@ -82,7 +82,12 @@ public final class VulkanPresenting {
 			if (GLFW.glfwGetWindowAttrib(window.getWindow(), GLFW.GLFW_ICONIFIED) != 0)
 				return false;
 			RenderTarget main = mc.getMainRenderTarget();
-			presenter.present(main.getColorTextureId(), main.width, main.height, window.getWidth(), window.getHeight(), mc.options.enableVsync().get());
+			com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.PRESENTING);
+			try {
+				presenter.present(main.getColorTextureId(), main.width, main.height, window.getWidth(), window.getHeight(), mc.options.enableVsync().get());
+			} finally {
+				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.PRESENTING);
+			}
 			return false;
 		} catch (RuntimeException | LinkageError e) {
 			fail("while presenting", e);

@@ -7,6 +7,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.comedymonkey.aetheris.diag.WholeFrame;
 import com.comedymonkey.aetheris.gfx.api.DeviceLink;
 import com.comedymonkey.aetheris.gfx.api.FramebufferDesc;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
@@ -164,6 +165,34 @@ final class DlssUpscaling implements AutoCloseable {
 	 * @throws RuntimeException when DLSS or the hand-over fails, or the device cannot be taken up again after it was
 	 *                          made again; the caller stops using DLSS
 	 */
+	/**
+	 * For the whole frame's ledger (diag.WholeFrame): the frame each of the last few evaluations was made in, 0 for none to
+	 * read, with the evaluation's number and the feature that made them.
+	 */
+	private final long[] evaluatedFrame = new long[Dlss.TIMED_EVALUATIONS];
+	private final int[] evaluation = new int[Dlss.TIMED_EVALUATIONS];
+	private Object evaluatedBy;
+
+	/**
+	 * Gives the ledger the GPU time of each evaluation that has run since it was last asked, as the frame it was made in;
+	 * one whose timestamps the next evaluation will take the place of, still not run, is given up. Never waits.
+	 */
+	private void readTimes() {
+		for (int at = 0; at < evaluatedFrame.length; at++) {
+			if (evaluatedFrame[at] == 0)
+				continue;
+			if (feature != evaluatedBy) {
+				evaluatedFrame[at] = 0;
+				continue;
+			}
+			double millis = feature.gpuMillis(evaluation[at]);
+			if (!Double.isNaN(millis))
+				WholeFrame.vulkan(evaluatedFrame[at], WholeFrame.VK_DLSS, (long) (millis * 1.0e6));
+			if (!Double.isNaN(millis) || feature.lastEvaluation() + 1 - evaluation[at] >= Dlss.TIMED_EVALUATIONS)
+				evaluatedFrame[at] = 0;
+		}
+	}
+
 	void frame(Upscaler upscaler, Upscaler.Frame frame) {
 		if (vulkan == null) {
 			try {
@@ -173,15 +202,26 @@ final class DlssUpscaling implements AutoCloseable {
 			}
 		}
 		ensureSizes(frame.renderWidth(), frame.renderHeight(), frame.outputWidth(), frame.outputHeight());
+		readTimes();
 		upscaler.dlssPack(frame, packTarget);
+		WholeFrame.enter(WholeFrame.HAND_DLSS_OUT);
 		link.toSecond(all);
+		WholeFrame.leave(WholeFrame.HAND_DLSS_OUT);
 		try {
 			feature.evaluate(Dlss.View.of(colour.onSecond()), Dlss.View.of(depth.onSecond()), Dlss.View.of(motion.onSecond()), Dlss.View.of(output.onSecond()), null,
 				// (the jitter as the engine has it, both signs as they are: tried on the card with each sign turned about, this
 				// alone gave a picture that stands still, 0.1% of pixels changing from frame to frame against 12 to 26%)
 				frame.jitterPixelX(), frame.jitterPixelY(), 1, 1, frame.reset() || fresh);
+			if (WholeFrame.on()) {
+				int at = feature.lastEvaluation() % Dlss.TIMED_EVALUATIONS;
+				evaluatedFrame[at] = WholeFrame.frame();
+				evaluation[at] = feature.lastEvaluation();
+				evaluatedBy = feature;
+			}
 		} finally {
+			WholeFrame.enter(WholeFrame.HAND_DLSS_BACK);
 			link.toDrawing(all);
+			WholeFrame.leave(WholeFrame.HAND_DLSS_BACK);
 		}
 		fresh = false;
 		upscaler.dlssOutput(output.onDrawing(), frame.outputHandle());

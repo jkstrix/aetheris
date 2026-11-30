@@ -34,6 +34,7 @@ import org.lwjgl.vulkan.VkImageMemoryBarrier;
 import org.lwjgl.vulkan.VkMemoryBarrier;
 import org.lwjgl.vulkan.VkSubmitInfo;
 
+import com.comedymonkey.aetheris.diag.WholeFrame;
 import com.comedymonkey.aetheris.gfx.api.BufferDesc;
 import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
@@ -429,6 +430,21 @@ public final class TracedSun implements SunTracer {
 	 * slot comes round again, by when that frame has finished on the GPU.
 	 */
 	private final VulkanDevice.QueryPool compactedSizes;
+	/**
+	 * Readings of the GPU's clock through each frame's Vulkan work, for the whole frame's ledger (diag.WholeFrame):
+	 * {@link #RAY_STAMPS} through the frame's rays and {@link #LATE_STAMPS} round the late rays, in each frame's slot;
+	 * null where the card cannot time its compute work. Taken only while the ledger is running, and read when the slot's
+	 * fence has been waited for, so reading never waits.
+	 */
+	private final VulkanDevice.QueryPool stampPool;
+	private static final int RAY_STAMPS = 7, LATE_STAMPS = 2, SLOT_STAMPS = RAY_STAMPS + LATE_STAMPS;
+	/** Nanoseconds in one tick of the GPU's clock. */
+	private final float stampNanos;
+	/** The ledger's frame each slot's rays, and late rays, were submitted in; 0 for not timed. */
+	private final long[] stampedFrame = new long[FRAMES], lateStampedFrame = new long[FRAMES];
+	/** The parts of the frame's Vulkan work, one for each stretch between two of its readings. */
+	private static final int[] RAY_PARTS = {WholeFrame.VK_RAYS_COMPACTION, WholeFrame.VK_RAYS_BUILDS, WholeFrame.VK_RAYS_SHAPES, WholeFrame.VK_RAYS_TOP,
+		WholeFrame.VK_RAYS_TRACE, WholeFrame.VK_RAYS_MAPS};
 	private final List<List<Held>> toCompact = new ArrayList<>();
 	private long compactedTotal;
 	private final VulkanDevice.Buffer staging, scratch, instances, indices, table, lights, farFrames;
@@ -587,6 +603,12 @@ public final class TracedSun implements SunTracer {
 			world = vulkan.createAccelerationStructure("traced light: top-level structure", worldStorage, 0, sizes.accelerationStructureSize(), true);
 
 			compactedSizes = vulkan.createQueryPool("traced light: compacted sizes", VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, FRAMES * MOST_BUILDS_A_FRAME);
+			// (timestamps on every queue that computes, or none: then the ledger has no Vulkan figures for the rays)
+			org.lwjgl.vulkan.VkPhysicalDeviceProperties properties = org.lwjgl.vulkan.VkPhysicalDeviceProperties.malloc(stack);
+			vkGetPhysicalDeviceProperties(vulkan.physical(), properties);
+			boolean timestamps = properties.limits().timestampComputeAndGraphics();
+			stampNanos = properties.limits().timestampPeriod();
+			stampPool = timestamps ? vulkan.createQueryPool("traced light: timestamps", VK_QUERY_TYPE_TIMESTAMP, FRAMES * SLOT_STAMPS) : null;
 			for (int i = 0; i < FRAMES; i++)
 				toCompact.add(new ArrayList<>());
 			commands = vulkan.allocateCommandBuffers(FRAMES);
@@ -1300,16 +1322,24 @@ public final class TracedSun implements SunTracer {
 		long t0 = System.nanoTime();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			if (fenceInUse[slot]) {
+				WholeFrame.enter(WholeFrame.WAIT_TRACER_FRAME);
 				check(vkWaitForFences(device, stack.longs(fences[slot].handle()), true, 2_000_000_000L), "waiting for an earlier frame");
+				WholeFrame.leave(WholeFrame.WAIT_TRACER_FRAME);
 				check(vkResetFences(device, stack.longs(fences[slot].handle())), "resetting a fence");
 				fenceInUse[slot] = false;
+				// (that frame's work is finished: its readings of the GPU's clock are there)
+				readStamps(stack, slot * SLOT_STAMPS, RAY_STAMPS, stampedFrame[slot], RAY_PARTS);
 			}
 			// (and for that frame's late rays, which read the same structures and the same region of the table)
 			if (lateFenceInUse[slot]) {
+				WholeFrame.enter(WholeFrame.WAIT_TRACER_LATE);
 				check(vkWaitForFences(device, stack.longs(lateFences[slot].handle()), true, 2_000_000_000L), "waiting for an earlier frame's late rays");
+				WholeFrame.leave(WholeFrame.WAIT_TRACER_LATE);
 				check(vkResetFences(device, stack.longs(lateFences[slot].handle())), "resetting a fence");
 				lateFenceInUse[slot] = false;
+				readStamps(stack, slot * SLOT_STAMPS + RAY_STAMPS, LATE_STAMPS, lateStampedFrame[slot], LATE_PARTS);
 			}
+			WholeFrame.enter(WholeFrame.TRACER_FREEING);
 			lateAllowed = false;
 			// what was let go three frames ago is in no frame the GPU still has
 			sections.frame(frame);
@@ -1321,7 +1351,9 @@ public final class TracedSun implements SunTracer {
 			builtStructures.trim(1);
 			compactedStructures.trim(1);
 			largeStructures.trim(0);
+			WholeFrame.leave(WholeFrame.TRACER_FREEING);
 
+			WholeFrame.enter(WholeFrame.TRACER_BUILDING);
 			long t1 = System.nanoTime();
 			VkCommandBuffer commandBuffer = commands[slot];
 			check(vkResetCommandBuffer(commandBuffer, 0), "resetting a command buffer");
@@ -1336,8 +1368,20 @@ public final class TracedSun implements SunTracer {
 					.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_READ_BIT
 						| VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT),
 				null, null);
+			// (the GPU's clock through the frame's work, while the whole frame is being told: at its start and after each part)
+			boolean stamping = stampPool != null && WholeFrame.on();
+			stampedFrame[slot] = stamping ? WholeFrame.frame() : 0;
+			int stampAt = slot * SLOT_STAMPS;
+			if (stamping) {
+				vkCmdResetQueryPool(commandBuffer, stampPool.handle(), stampAt, RAY_STAMPS);
+				vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt);
+			}
 			compact(commandBuffer, stack, slot);
+			if (stamping)
+				vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 1);
 			boolean fromArena = build(commandBuffer, slot);
+			if (stamping)
+				vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 2);
 			entities.build(commandBuffer, stack, slot);
 			blockEntities.build(commandBuffer, stack, slot);
 			parts.build(commandBuffer, stack, slot);
@@ -1345,7 +1389,11 @@ public final class TracedSun implements SunTracer {
 			entities.shareLooks(slot);
 			blockEntities.shareLooks(slot);
 			parts.shareLooks(slot);
+			if (stamping)
+				vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 3);
+			WholeFrame.leave(WholeFrame.TRACER_BUILDING);
 
+			WholeFrame.enter(WholeFrame.TRACER_PLACING);
 			long t2 = System.nanoTime();
 			// the top-level structure: every section that has a structure, placed relative to the camera, and every moving
 			// structure that has been placed; and beside them, for each, where its vertices are, for a ray that needs to
@@ -1398,6 +1446,8 @@ public final class TracedSun implements SunTracer {
 			// that traces does, so that it finds there what OpenGL wrote, and OpenGL waits for it before writing there
 			// again. (One that builds a section has that section to place, so traces too; this says it outright.)
 			boolean handOver = tracing || fromArena;
+			WholeFrame.leave(WholeFrame.TRACER_PLACING);
+			WholeFrame.enter(WholeFrame.TRACER_RECORDING);
 			long t3 = System.nanoTime();
 			if (tracing) {
 				VkAccelerationStructureBuildGeometryInfoKHR.Buffer worldBuild = worldBuild(stack, worldGeometry(stack, slot));
@@ -1409,6 +1459,8 @@ public final class TracedSun implements SunTracer {
 					VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR)
 						.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR),
 					null, null);
+				if (stamping)
+					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 4);
 				ByteBuffer push = stack.malloc(PUSH_BYTES);
 				push.putFloat(0, towardsLightX).putFloat(4, towardsLightY).putFloat(8, towardsLightZ).putFloat(12, frame & 255);
 				push.putInt(16, slot * MOST_INSTANCES).putInt(20, slot * (MOST_LIGHTS + 1)).putInt(24, lit)
@@ -1420,6 +1472,8 @@ public final class TracedSun implements SunTracer {
 				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, stack.longs(set.handle()), null);
 				vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
 				vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
+				if (stamping)
+					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 5);
 				// The sun's maps, when they were asked for: a ray from each texel of each, from the map's sunward side away
 				// from the sun, and how far it went before it met something, as the map's depth (sunMaps).
 				if (mapsWanted != null) {
@@ -1436,23 +1490,36 @@ public final class TracedSun implements SunTracer {
 				lateTowardsZ = towardsLightZ;
 			}
 			mapsWanted = null;
+			if (stamping) {
+				// (a frame with nothing to trace has its last three readings together: no top level, no rays, no maps)
+				for (int at = tracing ? 6 : 4; at < RAY_STAMPS; at++)
+					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + at);
+			}
 			check(vkEndCommandBuffer(commandBuffer), "ending a command buffer");
+			WholeFrame.leave(WholeFrame.TRACER_RECORDING);
 
 			VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commandBuffer));
 			if (handOver) {
 				// OpenGL says it has finished storing the rays' starts, and writing the meshes the arena holds; Vulkan starts
 				// when the GPU has; and says when it is done
+				WholeFrame.enter(WholeFrame.HAND_RAYS_OUT);
 				glToVulkan.signal(handedBuffers(), glRays, glMirror, glLamps);
+				WholeFrame.leave(WholeFrame.HAND_RAYS_OUT);
 				submit.waitSemaphoreCount(1)
 					.pWaitSemaphores(stack.longs(toVulkan.semaphore()))
 					.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))
 					.pSignalSemaphores(stack.longs(toOpenGl.semaphore()));
 			}
+			WholeFrame.enter(WholeFrame.TRACER_SUBMITTING);
 			check(vkQueueSubmit(vulkan.queue(), submit, fences[slot].handle()), "submitting the frame's rays");
+			WholeFrame.leave(WholeFrame.TRACER_SUBMITTING);
 			fenceInUse[slot] = true;
 			long t4 = System.nanoTime();
-			if (handOver)
+			if (handOver) {
+				WholeFrame.enter(WholeFrame.HAND_RAYS_BACK);
 				glToOpenGl.waitFor(handedBuffers(), glRays, glMirror, glLamps);
+				WholeFrame.leave(WholeFrame.HAND_RAYS_BACK);
+			}
 			long t5 = System.nanoTime();
 			spent[0] += t1 - t0;
 			spent[1] += t2 - t1;
@@ -1461,6 +1528,28 @@ public final class TracedSun implements SunTracer {
 			spent[4] += t5 - t4;
 			spentFrames++;
 			return tracing ? raysTexture : null;
+		}
+	}
+
+	private static final int[] LATE_PARTS = {WholeFrame.VK_LATE};
+
+	/**
+	 * Gives the ledger the GPU's time for each part of work submitted in {@code frameNumber}, from {@code count} readings
+	 * starting at {@code first}: the stretch between each two belongs to the next of {@code parts}. Only once the work's
+	 * fence has been waited for, so the readings are there; should one not be (Vulkan says so, never waiting), none is given.
+	 */
+	private void readStamps(MemoryStack stack, int first, int count, long frameNumber, int[] parts) {
+		if (stampPool == null || frameNumber <= 0)
+			return;
+		try (MemoryStack inner = stack.push()) {
+			LongBuffer stamps = inner.mallocLong(count);
+			if (vkGetQueryPoolResults(device, stampPool.handle(), first, count, stamps, Long.BYTES, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
+				return;
+			for (int i = 1; i < count; i++) {
+				long ticks = stamps.get(i) - stamps.get(i - 1);
+				if (ticks >= 0)
+					WholeFrame.vulkan(frameNumber, parts[i - 1], (long) (ticks * (double) stampNanos));
+			}
 		}
 	}
 
@@ -1500,10 +1589,16 @@ public final class TracedSun implements SunTracer {
 		lateAllowed = false;
 		int slot = frame % FRAMES;
 		try (MemoryStack stack = MemoryStack.stackPush()) {
+			WholeFrame.enter(WholeFrame.TRACER_LATE_RECORDING);
 			VkCommandBuffer commandBuffer = lateCommands[slot];
 			check(vkResetCommandBuffer(commandBuffer, 0), "resetting a command buffer");
 			check(vkBeginCommandBuffer(commandBuffer, VkCommandBufferBeginInfo.calloc(stack).sType$Default().flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)),
 				"beginning a command buffer");
+			boolean stamping = stampPool != null && WholeFrame.on();
+			lateStampedFrame[slot] = stamping ? WholeFrame.frame() : 0;
+			int stampAt = slot * SLOT_STAMPS + RAY_STAMPS;
+			if (stamping)
+				vkCmdResetQueryPool(commandBuffer, stampPool.handle(), stampAt, LATE_STAMPS);
 			// (after everything of this frame's main work: the top-level structure it built is what these rays go through; and
 			// after the last frame's late groups were put back to nothing, though OpenGL has written them since)
 			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0,
@@ -1511,6 +1606,8 @@ public final class TracedSun implements SunTracer {
 					.srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT)
 					.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT),
 				null, null);
+			if (stamping)
+				vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt);
 			ByteBuffer push = stack.calloc(PUSH_BYTES);
 			push.putFloat(0, lateTowardsX).putFloat(4, lateTowardsY).putFloat(8, lateTowardsZ).putFloat(12, frame & 255);
 			push.putInt(16, slot * MOST_INSTANCES).putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0));
@@ -1527,15 +1624,24 @@ public final class TracedSun implements SunTracer {
 			} else {
 				vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
 			}
+			if (stamping)
+				vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 1);
 			check(vkEndCommandBuffer(commandBuffer), "ending a command buffer");
+			WholeFrame.leave(WholeFrame.TRACER_LATE_RECORDING);
 			// OpenGL has stored the late rays' starts and their groups; Vulkan answers in the same image and hands both back
+			WholeFrame.enter(WholeFrame.HAND_LATE_OUT);
 			glToVulkan.signal(glRays, lateHanded);
+			WholeFrame.leave(WholeFrame.HAND_LATE_OUT);
 			VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commandBuffer)).waitSemaphoreCount(1)
 				.pWaitSemaphores(stack.longs(toVulkan.semaphore())).pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))
 				.pSignalSemaphores(stack.longs(toOpenGl.semaphore()));
+			WholeFrame.enter(WholeFrame.TRACER_LATE_SUBMITTING);
 			check(vkQueueSubmit(vulkan.queue(), submit, lateFences[slot].handle()), "submitting the late rays");
+			WholeFrame.leave(WholeFrame.TRACER_LATE_SUBMITTING);
 			lateFenceInUse[slot] = true;
+			WholeFrame.enter(WholeFrame.HAND_LATE_BACK);
 			glToOpenGl.waitFor(glRays, lateHanded);
+			WholeFrame.leave(WholeFrame.HAND_LATE_BACK);
 			spentLate += System.nanoTime() - started;
 			lateFrames++;
 			return raysTexture;
@@ -2141,6 +2247,8 @@ public final class TracedSun implements SunTracer {
 		}
 		world.close();
 		compactedSizes.close();
+		if (stampPool != null)
+			stampPool.close();
 		// (OpenGL lets go of its share of the maps' memory first)
 		mapsBuffer.close();
 		mapsMemory.close();
@@ -2442,8 +2550,10 @@ public final class TracedSun implements SunTracer {
 		//   sun      quads that belong to a light brighter than its surroundings do not count
 		//   mask     what may stop it (MASK_ALL: terrain, entities and block entities alike)
 		// While a lamp's ray is inside the lamp's own block (see where the lamps' rays are sent): quads with holes do not
-		// count there.
-		bool inLampsOwnBlock = false;
+		// count there. They count only from this far along the ray: 0 for every other ray, the end of the lamp's own block
+		// for a lamp's ray asked about all the way in one, and past the end of the ray for one asked about its own block
+		// alone.
+		float holesCountFrom = 0.0;
 
 		bool blocked(vec3 from, vec3 towards, float reach, bool culling, bool sun, uint mask) {
 			rayQueryEXT query;
@@ -2455,7 +2565,8 @@ public final class TracedSun implements SunTracer {
 					// (Nor does a fluid that gives light stand in a lamp's way, lava: its surface is drawn facing down as well
 					// as up, so a ray from a light in the lava met the underside of the lava's own surface at once, and a
 					// lake of lava lit nothing round it. The marks' low bits are the vertex's: 8 a fluid, 64 its own light.)
-					if (!inLampsOwnBlock && solidThere(query, marks) && !(sun && (marks & MARK_OWN_LIGHT) != 0u) && !(!sun && (marks & 72u) == 72u))
+					if (rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom && solidThere(query, marks) && !(sun && (marks & MARK_OWN_LIGHT) != 0u)
+						&& !(!sun && (marks & 72u) == 72u))
 						rayQueryConfirmIntersectionEXT(query);
 				}
 			}
@@ -3059,7 +3170,7 @@ public final class TracedSun implements SunTracer {
 				if (away >= one.w || dot(normal, to - normal * 0.6) > 0.2 * away)
 					continue;
 				// (the light is taken to be a little ball, not a point, so its shadows' edges are not razor sharp)
-				// (and a different place in the ball each frame: the lamps' answers are steadied over time, shaders/trace/lamps.frag,
+				// (and a different place in the ball each frame: the lamps' answers are steadied over time, shaders/trace/lamps.comp,
 				// which has nothing to steady while every frame asks the same question; the grain stood still, and showed
 				// wherever a lamp shines through its own louvres)
 				float turn = frame.towardsSun.w;
@@ -3077,7 +3188,7 @@ public final class TracedSun implements SunTracer {
 				//   nothing drawn apart from the terrain there (by a block entity or Flywheel: another mod's lamp head) stops
 				//   the light it throws down, which is what a shade is for. Whether a ray counts as going down is decided
 				//   with a grain that changes each frame, between a seventh and a half of its length downwards, and the
-				//   answers are steadied over time (shaders/trace/lamps.frag): with one fixed slope there was a bright disc
+				//   answers are steadied over time (shaders/trace/lamps.comp): with one fixed slope there was a bright disc
 				//   with a hard edge under every lamp (tried).
 				// The terrain's own quads without holes always count, there as anywhere: a lamp that is not at its block's
 				// middle (another mod's light, put where its lens is) has a wall within that half block, and with nothing
@@ -3085,13 +3196,27 @@ public final class TracedSun implements SunTracer {
 				// Veil light a block and a half behind a wall). Sideways and up a fitting still shapes its lamp's light: a
 				// bollard's cap and louvres (with nothing in a lamp's own block counting, a street of bollards was lit
 				// evenly from end to end, tried).
+				// (Asked of the acceleration structure in as few queries as give those answers: a query has a cost of its own,
+				// in finding its way down the structure to where the ray begins, before it meets anything. A ray thrown down is
+				// two questions, the terrain alone in the lamp's own block and everything beyond it, and is asked them
+				// beyond first, where a ray is most often stopped, and its own block only where it was not. Any other ray asks
+				// everything all the way, in one query from the lamp, which passes quads with holes while they are within the
+				// lamp's own block: what the two queries it was asked in answered. docs/phases/15-cost-of-the-lamps-passes.md)
 				vec3 along = way / far;
 				float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));
 				bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
-				inLampsOwnBlock = true;
-				bool stopped = reach > 0.01 && blocked(from, along, clear, true, false, down ? MASK_TERRAIN : MASK_ALL);
-				inLampsOwnBlock = false;
-				stopped = stopped || reach > clear && blocked(from + along * clear, along, reach - clear, true, false, MASK_ALL);
+				bool stopped = false;
+				if (reach > 0.01) {
+					if (down) {
+						stopped = reach > clear && blocked(from + along * clear, along, reach - clear, true, false, MASK_ALL);
+						holesCountFrom = clear + 1.0;
+						stopped = stopped || blocked(from, along, clear, true, false, MASK_TERRAIN);
+					} else {
+						holesCountFrom = clear;
+						stopped = blocked(from, along, reach, true, false, MASK_ALL);
+					}
+					holesCountFrom = 0.0;
+				}
 				if (!stopped) {
 					reaches[i / 21] |= 1u << uint(i % 21);
 					uvec3 steps = uvec3(clamp((1.0 - tintSeen) * float(LAMP_STEPS) + 0.5, 0.0, float(LAMP_STEPS)));

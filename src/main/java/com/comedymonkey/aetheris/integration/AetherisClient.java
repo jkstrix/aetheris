@@ -7,6 +7,7 @@ import com.comedymonkey.aetheris.core.ActivationBlocker;
 import com.comedymonkey.aetheris.core.Engine;
 import com.comedymonkey.aetheris.core.EngineController;
 import com.comedymonkey.aetheris.diag.FrameSegments;
+import com.comedymonkey.aetheris.diag.WholeFrame;
 import com.comedymonkey.aetheris.integration.material.McPbrAtlases;
 import com.comedymonkey.aetheris.scene.SectionKey;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
@@ -103,6 +104,8 @@ public final class AetherisClient {
 			event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(MOD_ID, "overlay"), new DebugOverlay(controller)));
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre event) -> {
 			SEGMENTS.mark(FrameSegments.FRAME_START, System.nanoTime());
+			// (the whole frame's ledger, while anyone is looking: the last frame ends here and this one starts)
+			FrameMarks.frameStart(controller);
 			com.comedymonkey.aetheris.gfx.gl46.Gl46Trace.frameStart();
 			TerrainStreamer terrain = terrain();
 			if (terrain != null) {
@@ -116,15 +119,18 @@ public final class AetherisClient {
 			FrameGenerating.frameStarted();
 			fancyNotFabulous();
 			stencilForVeil();
+			WholeFrame.flow(WholeFrame.BEFORE_WORLD);
 		});
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Post event) -> {
 			SEGMENTS.mark(FrameSegments.FRAME_END, System.nanoTime());
+			WholeFrame.flow(WholeFrame.FRAME_END);
 			withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.close());
 			// (should the frame have been cut short between the world and the hand, the main target is never left lent)
 			RenderSize.end(Minecraft.getInstance());
 			controller.frameEnd();
 			DevScreenshots.afterFrame(controller);
 			DevRemote.afterFrame(controller);
+			WholeFrame.flow(WholeFrame.GAME_BLIT);
 		});
 		NeoForge.EVENT_BUS.addListener(AetherisClient::keys);
 		NeoForge.EVENT_BUS.addListener(AetherisClient::fogColour);
@@ -168,6 +174,15 @@ public final class AetherisClient {
 	 * and near planes and the view bobbing the game has folded in as they were.
 	 */
 	public static void worldProjection(Matrix4f projection) {
+		WholeFrame.enter(WholeFrame.RENDER_SIZE);
+		try {
+			sizeAndJitter(projection);
+		} finally {
+			WholeFrame.leave(WholeFrame.RENDER_SIZE);
+		}
+	}
+
+	private static void sizeAndJitter(Matrix4f projection) {
 		jitteredThisFrame = false;
 		jitterClipX = jitterClipY = 0;
 		Minecraft mc = Minecraft.getInstance();
@@ -280,6 +295,16 @@ public final class AetherisClient {
 	 * The temporal upscaler stands aside while a debug layer is shown, and in a frame without motion vectors.
 	 */
 	public static void worldFinished() {
+		WholeFrame.enter(WholeFrame.WORLD_FINISHED);
+		try {
+			bringUpToSize();
+		} finally {
+			WholeFrame.leave(WholeFrame.WORLD_FINISHED);
+			WholeFrame.flow(WholeFrame.GAME_INTERFACE);
+		}
+	}
+
+	private static void bringUpToSize() {
 		Minecraft mc = Minecraft.getInstance();
 		boolean lent = RenderSize.lent();
 		RenderTarget main = mc.getMainRenderTarget();
@@ -306,7 +331,13 @@ public final class AetherisClient {
 				com.comedymonkey.aetheris.upscale.Upscaler.Frame frame = new com.comedymonkey.aetheris.upscale.Upscaler.Frame(source, depth, RenderSize.renderWidth(),
 					RenderSize.renderHeight(), main.getColorTextureId(), main.width, main.height, renderer.motionVectors(), jitteredThisFrame ? JITTER.pixelX() : 0,
 					jitteredThisFrame ? JITTER.pixelY() : 0, engine.frames(), reset);
-				if (byDlss && dlssFrame(engine, frame)) {
+				boolean dlssRan = false;
+				if (byDlss) {
+					WholeFrame.enter(WholeFrame.DLSS);
+					dlssRan = dlssFrame(engine, frame);
+					WholeFrame.leave(WholeFrame.DLSS);
+				}
+				if (dlssRan) {
 					upscaledHow = dlss.describe();
 				} else {
 					engine.upscaler().temporal(frame);
@@ -323,17 +354,21 @@ public final class AetherisClient {
 		}
 		// motion blur, at the window's size, after the upscaler and before frame generation is given the frame (only while
 		// it is on; it puts back what it touches)
+		WholeFrame.enter(WholeFrame.MOTION_BLUR);
 		try {
 			MotionBlurring.worldFinished(engine, main.getColorTextureId(), main.width, main.height);
 		} catch (RuntimeException | Error e) {
 			controller.fail("drawing motion blur", e);
 		}
+		WholeFrame.leave(WholeFrame.MOTION_BLUR);
 		// frame generation is given the frame as it is now, before the interface, with depth, motion and the camera (only
 		// while it runs; it puts back what it touches, as the upscaler does)
-		if (FrameGenerating.active())
+		if (FrameGenerating.active()) {
+			WholeFrame.enter(WholeFrame.GENERATION_FRAME);
 			FrameGenerating.worldFinished(engine, depth, RenderSize.renderWidth(), RenderSize.renderHeight(), main.getColorTextureId(), main.width, main.height,
 				jitteredThisFrame ? jitterClipX : 0, jitteredThisFrame ? jitterClipY : 0);
-		else
+			WholeFrame.leave(WholeFrame.GENERATION_FRAME);
+		} else
 			engine.upscaler().releaseFrameGeneration();
 		// (the upscaler puts back whatever framebuffer and viewport were bound, which with the world scaled is the main
 		// target as RenderSize.end bound it; with nothing done here no state is touched, so the frame is as it always was)
@@ -371,6 +406,16 @@ public final class AetherisClient {
 	/** From the mixin: the game starts drawing the world. */
 	public static void levelStart() {
 		SEGMENTS.mark(FrameSegments.WORLD_START, System.nanoTime());
+		WholeFrame.flow(WholeFrame.GAME_BEFORE_TERRAIN);
+		WholeFrame.enter(WholeFrame.LEVEL_START);
+		try {
+			startLevel();
+		} finally {
+			WholeFrame.leave(WholeFrame.LEVEL_START);
+		}
+	}
+
+	private static void startLevel() {
 		// Sable's plot grid, read once for each world, before the game builds any chunk of it this frame
 		ClientLevel level = Minecraft.getInstance().level;
 		if (level != gridLevel) {
@@ -400,6 +445,16 @@ public final class AetherisClient {
 	/** From the mixin: the game has drawn the world. */
 	public static void levelEnd() {
 		SEGMENTS.mark(FrameSegments.WORLD_END, System.nanoTime());
+		WholeFrame.enter(WholeFrame.LEVEL_END);
+		try {
+			endLevel();
+		} finally {
+			WholeFrame.leave(WholeFrame.LEVEL_END);
+			WholeFrame.flow(WholeFrame.GAME_AFTER_LEVEL);
+		}
+	}
+
+	private static void endLevel() {
 		if (controller != null && controller.isActive()) {
 			controller.levelEnd();
 			// frame generation keeps the world's depth here, before the game clears it for the hand (only while it runs)
@@ -407,21 +462,25 @@ public final class AetherisClient {
 			if (engine != null && controller.drawsTerrain() && FrameGenerating.active()) {
 				Minecraft mc = Minecraft.getInstance();
 				long depth = RenderSize.lent() ? RenderSize.renderDepth() : mc.getMainRenderTarget().getDepthTextureId();
+				WholeFrame.enter(WholeFrame.GENERATION_DEPTH);
 				try {
 					FrameGenerating.levelDrawn(engine, depth, RenderSize.renderWidth(), RenderSize.renderHeight());
 				} catch (RuntimeException | Error e) {
 					controller.fail("keeping the world's depth for frame generation", e);
 				}
+				WholeFrame.leave(WholeFrame.GENERATION_DEPTH);
 			}
 			// motion blur makes its streaks here, from the world's depth, before the game clears it for the hand (only while
 			// it is on; off, it lets go of what it held and touches nothing)
 			if (engine != null && controller.drawsTerrain()) {
 				Minecraft mc = Minecraft.getInstance();
+				WholeFrame.enter(WholeFrame.BLUR_STREAKS);
 				try {
 					MotionBlurring.levelDrawn(engine, RenderSize.lent() ? RenderSize.renderDepth() : mc.getMainRenderTarget().getDepthTextureId());
 				} catch (RuntimeException | Error e) {
 					controller.fail("making motion blur's streaks", e);
 				}
+				WholeFrame.leave(WholeFrame.BLUR_STREAKS);
 			}
 		}
 	}
@@ -454,7 +513,9 @@ public final class AetherisClient {
 		// what is done here is the engine's work as much as the drawing is: a failure switches the engine off, with its
 		// reason, and does not go up into the game's frame
 		try {
+			WholeFrame.enter(WholeFrame.VIEW);
 			view = view(mc, renderer, cameraX, cameraY, cameraZ, modelView, projection);
+			WholeFrame.leave(WholeFrame.VIEW);
 			float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
 			// what the rays are sent through besides the terrain, before the engine's own passes begin
 			if (pass == TerrainRenderer.Pass.OPAQUE) {
@@ -466,9 +527,12 @@ public final class AetherisClient {
 				boolean byRays = renderer.sunTracer() != null && AetherisConfig.ENTITY_SHADOWS.get();
 				entitiesByRays = byRays;
 				// (the textures the captures below find their colours in, a few read back a frame)
+				WholeFrame.enter(WholeFrame.TEXTURE_LOOKS);
 				TextureLooks.frame(controller.engine().device());
+				WholeFrame.leave(WholeFrame.TEXTURE_LOOKS);
 				// With traced reflections creatures and the player are seen in water, glass and polished blocks: they are in
 				// what the rays are sent through for that even with entity shadows off, where only mirrored rays meet them.
+				WholeFrame.enter(WholeFrame.ENTITY_CAPTURE);
 				if (byRays || renderer.sunTracer() != null && renderer.mirrorsByRays()) {
 					EntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ, byRays);
 				} else {
@@ -477,29 +541,45 @@ public final class AetherisClient {
 						renderer.sunTracer().setEntities(null, 0, 0, 0, 0);
 					EntityCapture.forget();
 				}
+				WholeFrame.leave(WholeFrame.ENTITY_CAPTURE);
 				// Block entities (chests, signs, beds) are part of the world, as the terrain is: with rays they cast shadows
 				// whatever the entity shadows setting, and within the same reach as entities, for the same reason.
+				WholeFrame.enter(WholeFrame.BLOCK_ENTITY_CAPTURE);
 				BlockEntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ);
+				WholeFrame.leave(WholeFrame.BLOCK_ENTITY_CAPTURE);
 				// creatures that give light (glow squids), where they are this frame
+				WholeFrame.enter(WholeFrame.CREATURE_LIGHTS);
 				CreatureLights.update(mc, renderer, partial, cameraX, cameraY, cameraZ);
+				WholeFrame.leave(WholeFrame.CREATURE_LIGHTS);
 				// Lights other mods make through Veil, as they are this frame (their flicker and warm-up with them). The
 				// engine chooses among them with its own lights in the solid pass that follows.
+				WholeFrame.enter(WholeFrame.VEIL_LIGHTS);
 				withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.push(renderer, AetherisConfig.VEIL_LIGHTS.get(),
 					AetherisConfig.VEIL_LIGHT_STRENGTH.get() / 100.0));
+				WholeFrame.leave(WholeFrame.VEIL_LIGHTS);
 				// Sable's sub-levels and Create's contraptions as they are this frame, and the frame's matrices for what
 				// Flywheel draws into the G-buffer (docs/phases/13-create-and-sub-levels.md)
+				long preparing = System.nanoTime();
+				WholeFrame.enter(WholeFrame.MOVING_STRUCTURES);
 				MovingStructureFeed.update(mc, renderer, partial, cameraX, cameraY, cameraZ);
+				WholeFrame.leave(WholeFrame.MOVING_STRUCTURES);
+				WholeFrame.enter(WholeFrame.FLYWHEEL);
 				FlywheelFeed.frame(mc, renderer, modelView, projection, partial, controller.engine().frames());
+				WholeFrame.leave(WholeFrame.FLYWHEEL);
+				MovingStructureFeed.prepared(System.nanoTime() - preparing);
 			}
 		} catch (RuntimeException | Error e) {
 			controller.fail("preparing the terrain pass", e);
 			return;
 		}
+		int part = pass == TerrainRenderer.Pass.OPAQUE ? WholeFrame.SOLID_PASS : WholeFrame.BLENDED_PASS;
+		WholeFrame.enter(part);
 		controller.drawTerrain(pass, view);
 		// The blended pass is the engine's last before Veil draws its lights over the world (at the end of the game's
 		// drawing of it): from here until the hand, Veil leaves out the lights the engine has lit.
 		if (pass == TerrainRenderer.Pass.TRANSLUCENT && controller.isActive())
 			withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.terrainDrawn(renderer));
+		WholeFrame.leave(part);
 	}
 
 	/** Set when a call into compat.veil.VeilLights could not be linked: Veil is then left entirely to itself. */
@@ -868,11 +948,17 @@ public final class AetherisClient {
 			return false;
 		}
 		Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
+		WholeFrame.enter(WholeFrame.SKY);
 		try {
-			renderer.drawSky(view(mc, renderer, camera.x, camera.y, camera.z, modelView, projection));
+			WholeFrame.enter(WholeFrame.VIEW);
+			TerrainRenderer.View view = view(mc, renderer, camera.x, camera.y, camera.z, modelView, projection);
+			WholeFrame.leave(WholeFrame.VIEW);
+			renderer.drawSky(view);
 		} catch (RuntimeException | Error e) {
 			controller.fail("drawing the sky", e);
 			return false;
+		} finally {
+			WholeFrame.leave(WholeFrame.SKY);
 		}
 		return true;
 	}
@@ -951,6 +1037,15 @@ public final class AetherisClient {
 
 	/** From the mixin: the game is about to draw the player's hand. */
 	public static void handToBeDrawn() {
+		WholeFrame.enter(WholeFrame.BEFORE_HAND);
+		try {
+			beforeHand();
+		} finally {
+			WholeFrame.leave(WholeFrame.BEFORE_HAND);
+		}
+	}
+
+	private static void beforeHand() {
 		// Veil draws its lights again after the hand, on the hand alone; the engine does not light the hand with them
 		withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.close());
 		Engine engine = controller == null ? null : controller.engine();
@@ -973,6 +1068,15 @@ public final class AetherisClient {
 	 * block, fire). Motion blur marks the hand here, while the depth the hands were drawn into holds them alone.
 	 */
 	public static void handsDrawn(net.minecraft.client.Camera camera) {
+		WholeFrame.enter(WholeFrame.HAND);
+		try {
+			afterHands(camera);
+		} finally {
+			WholeFrame.leave(WholeFrame.HAND);
+		}
+	}
+
+	private static void afterHands(net.minecraft.client.Camera camera) {
 		Engine engine = controller == null ? null : controller.engine();
 		if (engine == null || Minecraft.getInstance().level == null || !controller.drawsTerrain())
 			return;
@@ -995,7 +1099,21 @@ public final class AetherisClient {
 		}
 	}
 
-	/** From the mixin: the game has drawn the player's hand. */
+	/**
+	 * From the mixin, as the game's drawing of the hand returns: the hand is relit if it was not already, and what the
+	 * game does next (entity outlines, post effects) is the game's.
+	 */
+	public static void handFinished(net.minecraft.client.Camera camera) {
+		WholeFrame.enter(WholeFrame.HAND);
+		try {
+			handDrawn(camera);
+		} finally {
+			WholeFrame.leave(WholeFrame.HAND);
+			WholeFrame.flow(WholeFrame.GAME_AFTER_HAND);
+		}
+	}
+
+	/** The game has drawn the player's hand. */
 	public static void handDrawn(net.minecraft.client.Camera camera) {
 		Engine engine = controller == null ? null : controller.engine();
 		Minecraft mc = Minecraft.getInstance();

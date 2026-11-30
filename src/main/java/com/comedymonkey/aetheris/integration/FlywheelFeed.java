@@ -51,6 +51,20 @@ final class FlywheelFeed {
 		}
 	}
 
+	/** What Flywheel has to draw through the engine, and what the tracer is given of it, in words, for the report. */
+	static String describe() {
+		if (!FLYWHEEL)
+			return "Flywheel absent";
+		if (!registered || broken)
+			return "Flywheel left to itself (the engine's backend could not be reached)";
+		try {
+			return com.comedymonkey.aetheris.compat.flywheel.AetherisBackend.describe();
+		} catch (LinkageError e) {
+			broken = true;
+			return "Flywheel left to itself (the engine's backend could not be reached)";
+		}
+	}
+
 	/**
 	 * The solid pass of a frame is about to be drawn: while Flywheel draws with the engine's backend, the renderer is given
 	 * Flywheel as its guest, with this frame's matrices; otherwise it has none.

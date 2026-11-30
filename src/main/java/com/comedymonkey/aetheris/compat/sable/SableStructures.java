@@ -95,7 +95,9 @@ public final class SableStructures {
 		ClientSubLevelContainer container = SubLevelContainer.getContainer(level);
 		LongOpenHashSet marks = changed.isEmpty() ? null : new LongOpenHashSet(changed);
 		changed.clear();
-		if (container == null) {
+		// (with no sub-level there is nothing to tell and nothing to keep: no set and no batch of copies is made for it, every
+		// frame, which is what this does in nearly every world)
+		if (container == null || container.getAllSubLevels().isEmpty()) {
 			settled.clear();
 			return;
 		}

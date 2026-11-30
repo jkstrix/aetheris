@@ -28,7 +28,8 @@ layout(binding = 14) uniform sampler2D uTracedMirror;
 layout(binding = 15) uniform sampler2D uTracedSunSteady;
 // bounced light, gathered (trace/bounce.frag); bound only when uEntityShadow.w says there is such a picture
 layout(binding = 16) uniform sampler2D uTracedBounce;
-// the lamps' traced reach, steadied over time (trace/lamps.frag); bound only when uLamps.z says there is such a picture
+// the lamps' traced reach, steadied over time (trace/lamps.comp); bound only when uLamps.z is 1, saying there is such a
+// picture
 layout(binding = 10) uniform sampler2D uTracedLampsSteady;
 // the colour stained glass gave the traced sun's light, steadied over time with its shadow (trace/denoise.frag); bound
 // with uTracedSun
@@ -272,9 +273,11 @@ void main() {
 				tracedBounce = texelFetch(uTracedBounce, pixel, 0).rgb * uEntityShadow.w;
 			// (the lamps' answers steadied over time, where they have been: then they are all that is read of the lamps. A
 			// pixel the steadied picture holds nothing for is lit directly by no lamp that rays are asked about, and needs
-			// no answers at all)
+			// no answers at all. uLamps.z 2: those lamps light no pixel of the screen, the pass that steadies them was not
+			// run, and every pixel holds nothing, as the whole picture would)
 			if (uLamps.z > 0.5) {
-				tracedLampsSteady = texelFetch(uTracedLampsSteady, pixel, 0);
+				if (uLamps.z < 1.5)
+					tracedLampsSteady = texelFetch(uTracedLampsSteady, pixel, 0);
 			} else {
 				// (without it, the eight neighbours' answers too: a light is a little ball to the rays, each pixel's
 				// ray going to its own place on it, so along a shadow's edge pixels disagree in a grain; each light's
