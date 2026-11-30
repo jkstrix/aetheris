@@ -669,8 +669,15 @@ public final class AetherisClient {
 	private static com.comedymonkey.aetheris.integration.far.net.FarClientLink farLink;
 	/** Counts the times the link has changed what it reads from; part of the number that tells the renderer one world from another. */
 	private static volatile int farSwitches;
-	/** How far from the camera far terrain's columns are one block wide ({@code -Daetheris.farDetail}, for trying other distances). */
-	private static final int FAR_DETAIL = Integer.getInteger("aetheris.farDetail", 384);
+	/**
+	 * How far from the camera far terrain's columns are one block wide ({@code -Daetheris.farDetail}, for trying other
+	 * distances; read every frame, so the dev remote's "prop" changes it while the game runs). Each coarser level reaches
+	 * twice as far as the one before, so a shorter distance draws coarser columns nearer: about a quarter of the quads for
+	 * half the distance, and a picture that is not the approved one.
+	 */
+	private static int farDetail() {
+		return Math.max(16, Integer.getInteger("aetheris.farDetail", 384));
+	}
 
 	private static volatile float farLimit;
 
@@ -813,7 +820,8 @@ public final class AetherisClient {
 		// in singleplayer, the ground out to there that nobody has visited is asked for (a server with players over a
 		// network does that from their requests)
 		com.comedymonkey.aetheris.integration.far.FarFrontier.reach(far ? reach : 0);
-		renderer.setFarTerrain(farSource(), far, System.identityHashCode(mc.level) * 31 + farSwitches, near, reach, FAR_DETAIL);
+		renderer.setFarTerrain(farSource(), far, System.identityHashCode(mc.level) * 31 + farSwitches, near, reach, farDetail());
+		renderer.setFarFloor(mc.level.getMinBuildHeight());
 		// The eye closes against glare: looking towards the sun the whole picture is made less bright, over about a second,
 		// and opens again looking away. Only by day, and only while the engine draws the sky.
 		org.joml.Vector3f look = mc.gameRenderer.getMainCamera().getLookVector();

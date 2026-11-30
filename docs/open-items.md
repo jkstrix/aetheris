@@ -6,8 +6,8 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 
 ## What is left, sorted
 
-Brought up to date at the end of 2026-11-30, after the last ray tracing items were built: 38 items are open and
-85 are ticked. The sorting is a judgement, made by the assistant and not yet gone over by the owner; the items
+Brought up to date at the end of 2026-11-30, after the last ray tracing items were built: 36 items are open and
+87 are ticked. The sorting is a judgement, made by the assistant and not yet gone over by the owner; the items
 themselves are in their sections below.
 
 **Needed before the engine is called finished: nothing.** Every feature asked for is built, the faults found are
@@ -21,10 +21,9 @@ highest, in a heavy scene, with only one game on the graphics card. The owner's 
 frames a second at native 3840x2160. Of the place where that was: "There was a lot of lights, transparent objects and
 reflections", which is the heavy scene to measure in: many lamps, much glass and water, and mirroring surfaces, together. Figures with DLSS are given beside those, not in their place.
 
-**The optimisation pass, which the owner has put at the end (6):** RT27 (the lamps' rays, 8.2 ms of the GPU at
+**The optimisation pass, which the owner has put at the end (4):** RT27 (the lamps' rays, 8.2 ms of the GPU at
 the worst case: the largest cost there is; RT24's first round took the frame's rays from 10.9 to 10.5), RT28 (lights not culled by place, by view or by distance: to start when RT27 is back), E13 (the game's own block entities,
-about 2 ms of CPU in the street of lights with the engine off too; first measured too high), FR1 and FR5 (far terrain's culling and a cheaper
-shader). Done on 2026-11-30: E11, RT23, R-V.2, RT26, RT25, RT22, E12, E14.
+about 2 ms of CPU in the street of lights with the engine off too; first measured too high). Done on 2026-11-30: E11, RT23, R-V.2, RT26, RT25, RT22, E12, E14, FR1, FR5.
 
 **Later by the owner's decision (4):** O4 (styling the Nether), O6 (styling the End), O7 (the new settings screen,
 with a target frame rate and options grouped into sets), and FR4 (far detail on the settings screen), which belongs
@@ -39,7 +38,7 @@ with O7.
 - Far terrain refinements: FR2, FR3, FG1, FG2, FG3, FT1, FT2, FT3, FT5, FT6.
 - Research that closes when its subject is built or tried: R-1.2, R-9.1 and R-9.2, R-10.3.
 
-(0 + 6 + 4 + 15 + 13 = 38.)
+(0 + 4 + 4 + 15 + 13 = 36.)
 
 ## Blockers and faults
 
@@ -109,11 +108,11 @@ with O7.
 
 ## Far terrain: rendering
 
-- [ ] **FR1. Hi-Z occlusion culling of patches.** There is a CPU frustum test and a test of whether loaded chunks cover a patch (`FarTerrainRenderer.java:629, 788`), but no depth-pyramid test.
+- [x] **FR1. Hi-Z occlusion culling of patches.** Built, measured and left switched off 2026-11-30 (`docs/phases/15-far-terrain-culling-and-shader.md`): the test against the depth pyramid in two passes works (no holes on fast turns or after a teleport) but hides nothing over a lake and costs more than it saves in a valley on the card (0.29 ms with it against 0.22 without at native 3840x2160), so it does not run; `prop aetheris.farOcclusion true` turns it on to try elsewhere. What did pay is under FR5. Was: There is a CPU frustum test and a test of whether loaded chunks cover a patch (`FarTerrainRenderer.java:629, 788`), but no depth-pyramid test.
 - [ ] **FR2. Far mountains shading ground within the wide map.** The far map is read only beyond it (`lib/lighting.glsl:229`).
 - [ ] **FR3. Water and entities read the far shadow map.** `FAR_SHADOWS` is defined for `terrain/resolve.frag` only (`TerrainRenderer.java:487`).
 - [ ] **FR4. Detail distance on the video screen.** Only the JVM property `aetheris.farDetail` (`AetherisClient.java:251`).
-- [ ] **FR5. A cheaper patch shader without discard.**
+- [x] **FR5. A cheaper patch shader without discard.** Done 2026-11-30 (same note), with more than was asked. Run on the card at native 3840x2160, the far stage in GPU ms, old against new: looking at the horizon over the lake 0.51 to 0.32; straight down 0.46 to 0.10; in a valley 0.34 to 0.21; at DLSS quality over the lake 0.49 to 0.26. What did it, by the switches: the vertex shader hands the fragment shader 12 numbers a vertex where it handed 32 (0.51 to 0.37 at the horizon: the cost was vertex work on 2.7 million triangles); curtains sent only along lines where a chunk is cut (the whole straight-down cost); faces turned away not sent; a shader without discard for patches that can leave nothing out (measured as no gain, harmless). CPU up 0.06 ms a frame (0.12 to 0.18) from choosing the faces. Tried and undone: four buffers bound to one call and chosen per vertex (slower); nearest first within a buffer (slower than the old order by 0.05 ms). A coarser detail distance (`prop aetheris.farDetail 256`) is there for the quality slider and changes the look. Was: 
 
 ## Far terrain: generation
 

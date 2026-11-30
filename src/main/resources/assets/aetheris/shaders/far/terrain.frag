@@ -1,7 +1,20 @@
 #version 460 core
 // See far/terrain.vert. Writes the layers terrain/gbuffer.frag writes, for terrain/resolve.frag to light.
+//
+// Built twice. As it stands, for patches some of whose fragments are left out (in the game's chunks, along curtains, in
+// the bands where one level of detail dissolves into the next, at far terrain's end). With FAR_WHOLE, for the patches
+// none of whose fragments can be (far/render/FarTerrainRenderer.mayDiscard): nothing is left out, and the depth test is
+// made before the shader runs, so that what nearer ground hides is never shaded. A shader that may leave fragments out
+// cannot have its depth written until it has run, and the graphics driver may then test depth only afterwards too. Every
+// fragment either one keeps is written exactly as the other would write it.
+
+#ifdef FAR_WHOLE
+layout(early_fragment_tests) in;
+#endif
 
 #include "lib/terrain_frame.glsl"
+#define FAR_FRAGMENT
+#include "far/quad.glsl"
 
 // Which chunks the game's own terrain is drawn for, a bit a chunk, 128 chunks by 128, each chunk at its own
 // coordinates' lowest seven bits (far/render/FarTerrainRenderer).
@@ -12,6 +25,33 @@ layout(std430, binding = 5) readonly buffer FarCover {
 in vec3 vPosition;
 in vec2 vCorner;
 in vec2 vWithin;
+#ifdef FAR_LEAN
+flat in uvec4 vQuad;
+flat in uint vPatch;
+// What far/terrain.vert hands over as it stands, worked out here from the quad's words and the patch's numbers with the
+// very same sums (see takeApart).
+vec3 vNormal, vColour, vBed;
+uvec4 vKind;
+vec4 vLight, vFade;
+uvec4 vCells;
+
+// far/terrain.vert's taking apart of the quad and the patch, done here (FAR_LEAN).
+void takeApart() {
+	FarPatch drawn = farPatches[vPatch];
+	uvec4 quad = vQuad;
+	uint face = quad.x >> 25 & 7u;
+	vNormal = FAR_NORMALS[min(face, 5u)];
+	vColour = vec3(quad.z >> 16 & 255u, quad.z >> 8 & 255u, quad.z & 255u) / 255.0;
+	uint bed = quad.w >> 12 & 65535u;
+	vBed = vec3(bed >> 11 & 31u, bed >> 5 & 63u, bed & 31u) / vec3(31.0, 63.0, 31.0);
+	vKind = uvec4(quad.z >> 24 | (quad.y >> 27 & 7u) << 8, quad.y >> 19 & 255u, face, uint(drawn.origin.w));
+	float across = float(quad.y >> 6 & 8191u);
+	vLight = vec4(float(quad.w & 15u) / 15.0, float(quad.w >> 4 & 15u) / 15.0, float(quad.w >> 8 & 15u) / 15.0,
+		face >= FAR_EAST ? across : across * float(1 << (drawn.origin.w & 255)));
+	vFade = drawn.fade;
+	vCells = drawn.cells;
+}
+#else
 flat in vec3 vNormal;
 flat in vec3 vColour;
 flat in vec3 vBed;
@@ -19,6 +59,7 @@ flat in uvec4 vKind;
 flat in vec4 vLight;
 flat in vec4 vFade;
 flat in uvec4 vCells;
+#endif
 
 layout(location = 0) out vec4 oAlbedo;
 layout(location = 1) out vec4 oNormal;
@@ -49,21 +90,35 @@ float acrossCorners(uint corners) {
 }
 
 void main() {
+	// (for measuring, far/render/FarTerrainRenderer.SHADER_PLAIN: one plain colour at once, nothing else worked out)
+#ifdef FAR_LEAN
+	takeApart();
+#endif
+	if ((vKind.w >> 8 & 8u) != 0u) {
+		oAlbedo = vec4(0.5, 0.5, 0.5, 1.0);
+		oNormal = vec4(0.5, 1.0, 0.0, 0.0);
+		oMaterial = vec4(0.9, 0.04, 1.0, 0.0);
+		oLight = vec4(0.0, 0.94, 0.0, 1.0);
+		oDepth = gl_FragCoord.z;
+		return;
+	}
 	float away = length(vPosition.xz);
-	uint level = vKind.w;
+	uint level = vKind.w & 255u;
 	float scale = float(1u << level);
 	// a point just inside the box this face belongs to: which block, which column, which chunk it is, with no doubt at
 	// the face's own edges
 	vec3 inside = vPosition + uCameraFraction.xyz - vNormal * 0.03;
 
-	// Where the game's own terrain is drawn, far terrain is not. Chunk by chunk, not by distance: a chunk the game has
-	// not yet built is still far terrain's to show, so nothing is missing while chunks load, and the two never lie over
-	// one another to fight.
+	// (a patch drawn with FAR_WHOLE has no curtains drawn)
 	bool curtain = (vKind.x & 0x400u) != 0u;
 	// Water's cut face is drawn as more of its surface, facing up. The game's water goes on from where far water
 	// stops, and rises and falls a little with its swell, so slivers of the cut show along the join: shaded as a
 	// side they were a dark line across a lake, and left out they were specks of the lake's bed.
 	bool waterCut = curtain && (vKind.x & WATER) != 0u;
+#ifndef FAR_WHOLE
+	// Where the game's own terrain is drawn, far terrain is not. Chunk by chunk, not by distance: a chunk the game has
+	// not yet built is still far terrain's to show, so nothing is missing while chunks load, and the two never lie over
+	// one another to fight.
 	if (away < uFar.x) {
 		if (covered(inside.xz))
 			discard;
@@ -99,6 +154,7 @@ void main() {
 	// and at the very end of far terrain it thins out into the sky behind it, so there is no edge against the sky
 	if (away > uFar.z && pixelNumber > 1.0 - smoothstep(uFar.z, uFar.y, away))
 		discard;
+#endif
 
 	uint flags = vKind.x;
 	bool water = (flags & WATER) != 0u, foliage = (flags & FOLIAGE) != 0u, snow = (flags & SNOW) != 0u;
