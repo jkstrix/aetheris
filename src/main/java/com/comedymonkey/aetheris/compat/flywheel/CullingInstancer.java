@@ -154,6 +154,11 @@ final class CullingInstancer<I extends Instance> extends InstancedInstancer<I> {
 		return !changedSinceCapture && count == lastCapturedCount && java.util.Arrays.equals(inReach, 0, count, lastCaptured, 0, count);
 	}
 
+	/** What was to be written down of it this frame could not be (no room): it is to be written down again. */
+	void notCaptured() {
+		changedSinceCapture = true;
+	}
+
 	/** It is written down this frame, with these instances within the reach. */
 	void captured(int[] inReach, int count) {
 		if (lastCaptured.length < count)

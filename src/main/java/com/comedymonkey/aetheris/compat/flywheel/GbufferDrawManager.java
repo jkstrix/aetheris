@@ -209,7 +209,7 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 	/** Whether what came back of every G-buffer draw of an instancer, drawn from this origin, is held by the capture. */
 	private static boolean allHeld(CullingInstancer<?> instancer, ShapeCapture capture, int originX, int originY, int originZ) {
 		for (InstancedDraw draw : instancer.draws())
-			if (intoGbuffer(draw.material()) && !capture.holds(draw, originX, originY, originZ))
+			if (intoGbuffer(draw.material()) && !draw.mesh().isInvalid() && !capture.holds(draw, originX, originY, originZ))
 				return false;
 		return true;
 	}
@@ -305,6 +305,12 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 				} else if (list.captured() > 0) {
 					forTracer = list.captured();
 					base = capture.reserve(drawCall, vertices, forTracer, info.triangles());
+					// (no room left this frame: the tracer keeps what it has of it, and it is written down when there is room)
+					if (base < 0) {
+						capture.keep(drawCall);
+						if (info.instancer() instanceof CullingInstancer<?> culling)
+							culling.notCaptured();
+					}
 				} else if (list.inReach() > 0) {
 					capture.keep(drawCall);
 				}
