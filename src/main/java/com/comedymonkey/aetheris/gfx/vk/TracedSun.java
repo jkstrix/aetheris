@@ -99,21 +99,36 @@ public final class TracedSun implements SunTracer {
 	private static final int USE_ARENA = USE_BUILD_INPUT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
 		| VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 	private static final int TABLE_ENTRY_BYTES = 32, PUSH_BYTES = 80;
+	/**
+	 * What the ray shader binds, and what the descriptor set is written with: the top-level structure, the rays' image,
+	 * the block atlas, the table of structures, the lights, and the mirrored rays' image.
+	 */
+	static final List<DescriptorBinding> BINDINGS = List.of(
+		new DescriptorBinding(0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR),
+		new DescriptorBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
+		new DescriptorBinding(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER),
+		new DescriptorBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+		new DescriptorBinding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+		new DescriptorBinding(5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE));
 	/** The entities' quads: no more than this many, twelve bytes a corner. */
 	private static final int MOST_ENTITY_QUADS = 60_000, ENTITY_VERTEX_BYTES = 12;
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("Aetheris");
 
-	/** Memory handed out in pieces from large buffers: a first-fit free list in each. Every piece is a multiple of 256 bytes. */
-	private final class Slab {
-		private final int usage;
+	/**
+	 * Memory handed out in pieces from large buffers: a first-fit free list in each. Every piece is a multiple of 256 bytes.
+	 * (Static, with its buffers made by whoever owns it, so that its accounting can be tested without a GPU.)
+	 */
+	static final class Slab {
 		private final long blockBytes;
+		private final java.util.function.Supplier<VulkanDevice.Buffer> newBlock;
 		private final List<VulkanDevice.Buffer> blocks = new ArrayList<>();
 		private final List<TreeMap<Long, Long>> free = new ArrayList<>();
 		long used;
 
-		Slab(int usage, long blockBytes) {
-			this.usage = usage;
+		/** @param newBlock makes another buffer of {@code blockBytes}, when no gap in those made so far is large enough */
+		Slab(long blockBytes, java.util.function.Supplier<VulkanDevice.Buffer> newBlock) {
 			this.blockBytes = blockBytes;
+			this.newBlock = newBlock;
 		}
 
 		/** @return {block, offset}, the bytes rounded up to a multiple of 256 */
@@ -131,7 +146,7 @@ public final class TracedSun implements SunTracer {
 						used += wanted;
 						return new long[] {block, offset};
 					}
-			blocks.add(TracedSun.this.buffer("traced light: slab", blockBytes, usage, false));
+			blocks.add(newBlock.get());
 			TreeMap<Long, Long> gaps = new TreeMap<>();
 			gaps.put(wanted, blockBytes - wanted);
 			free.add(gaps);
@@ -203,8 +218,10 @@ public final class TracedSun implements SunTracer {
 	private final VulkanDevice vulkan;
 	private final VkDevice device;
 	/** The tracer's own copies: stained glass, and moving structures' meshes. */
-	private final Slab vertices = new Slab(USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, COPY_SLAB_BYTES);
-	private final Slab structures = new Slab(VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, SLAB_BYTES);
+	private final Slab vertices = new Slab(COPY_SLAB_BYTES,
+		() -> buffer("traced light: slab", COPY_SLAB_BYTES, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false));
+	private final Slab structures = new Slab(SLAB_BYTES,
+		() -> buffer("traced light: slab", SLAB_BYTES, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false));
 	private final StructureBook<Source, Held> sections = StructureBook.inPlace(FRAMES, TracedSun::free, this::destroy);
 	private final StructureBook<Source, Held> moving = StructureBook.moving(FRAMES, TracedSun::free, this::destroy);
 	/** The geometry arena's buffers made here, by the engine's buffer each is; and those closed, waiting for the GPU to finish with them. */
@@ -311,17 +328,7 @@ public final class TracedSun implements SunTracer {
 		indexedQuads = 1 << 18;
 		long indexBytes = (long) indexedQuads * 6 * Integer.BYTES;
 		VulkanDevice.Buffer indexStage = buffer("traced light: index upload", indexBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
-		long indexAt = indexStage.mappedAddress();
-		for (int quad = 0; quad < indexedQuads; quad++) {
-			long at = indexAt + quad * 24L;
-			int first = quad * 4;
-			MemoryUtil.memPutInt(at, first);
-			MemoryUtil.memPutInt(at + 4, first + 1);
-			MemoryUtil.memPutInt(at + 8, first + 2);
-			MemoryUtil.memPutInt(at + 12, first);
-			MemoryUtil.memPutInt(at + 16, first + 2);
-			MemoryUtil.memPutInt(at + 20, first + 3);
-		}
+		quadIndices(indexStage.mappedAddress(), indexedQuads);
 		indices = buffer("traced light: indices", indexBytes, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
 		vulkan.runAndWait(commandBuffer -> {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -356,13 +363,7 @@ public final class TracedSun implements SunTracer {
 
 			sampler = vulkan.createSampler(new SamplerDesc("traced light: atlas", false, SamplerDesc.Mips.NONE));
 
-			VulkanDevice.DescriptorLayout layout = vulkan.descriptorLayout(
-				new DescriptorBinding(0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR),
-				new DescriptorBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-				new DescriptorBinding(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER),
-				new DescriptorBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-				new DescriptorBinding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-				new DescriptorBinding(5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE));
+			VulkanDevice.DescriptorLayout layout = vulkan.descriptorLayout(BINDINGS.toArray(new DescriptorBinding[0]));
 			ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", SHADER.replace("%DEBUG_MIRROR%", Boolean.getBoolean("aetheris.devMirrorDebug") ? "true" : "false"));
 			try {
 				pipeline = vulkan.computePipeline("traced light", spirv, layout, PUSH_BYTES);
@@ -559,12 +560,12 @@ public final class TracedSun implements SunTracer {
 	}
 
 	/** Whether a blended quad colours light: not water, which is dealt with by itself, nor a portal. */
-	private static boolean tints(long first) {
+	static boolean tints(long first) {
 		return (MemoryUtil.memGetByte(first + 19) & (TerrainVertex.FLAG_FLUID | TerrainVertex.FLAG_RIFT)) == 0;
 	}
 
 	/** How many of these blended quads colour light. */
-	private static int tintedQuads(long from, int quads) {
+	static int tintedQuads(long from, int quads) {
 		int tinted = 0;
 		for (int quad = 0; quad < quads; quad++)
 			if (tints(from + (long) quad * 4 * VERTEX_BYTES))
@@ -573,7 +574,7 @@ public final class TracedSun implements SunTracer {
 	}
 
 	/** Copies those of these blended quads that colour light to {@code to}, as they are. */
-	private static void copyTinted(long from, int quads, long to) {
+	static void copyTinted(long from, int quads, long to) {
 		for (int quad = 0; quad < quads; quad++) {
 			long first = from + (long) quad * 4 * VERTEX_BYTES;
 			if (tints(first)) {
@@ -627,10 +628,7 @@ public final class TracedSun implements SunTracer {
 		if (closed)
 			return;
 		long from = mesh == null ? 0 : MemoryUtil.memAddress0(mesh);
-		int given = mesh == null ? 0 : vertexCount / 4, holed = 0;
-		for (int quad = 0; quad < given; quad++)
-			if ((MemoryUtil.memGetByte(from + (long) quad * 4 * VERTEX_BYTES + 19) & TerrainVertex.FLAG_CUTOUT) != 0)
-				holed++;
+		int given = mesh == null ? 0 : vertexCount / 4, holed = holedQuads(from, given);
 		long blendedFrom = blended == null ? 0 : MemoryUtil.memAddress0(blended);
 		int blendedQuads = blended == null ? 0 : blendedCount / 4, tinted = tintedQuads(blendedFrom, blendedQuads);
 		int quads = given + tinted;
@@ -640,17 +638,36 @@ public final class TracedSun implements SunTracer {
 		}
 		// copied as they are: the quads with no holes first, then those with, then the stained glass
 		int bytes = quads * 4 * VERTEX_BYTES;
-		long bytesAt = MemoryUtil.nmemAlloc(bytes), to = bytesAt;
+		long bytesAt = MemoryUtil.nmemAlloc(bytes);
+		copyTinted(blendedFrom, blendedQuads, copyHoledLast(from, given, bytesAt));
+		moving.store(structure, new Source(0, given - holed, holed, tinted, bytesAt, bytes));
+	}
+
+	/** How many of these quads have holes (mesh.TerrainVertex.FLAG_CUTOUT on their first vertex). */
+	static int holedQuads(long from, int quads) {
+		int holed = 0;
+		for (int quad = 0; quad < quads; quad++)
+			if ((MemoryUtil.memGetByte(from + (long) quad * 4 * VERTEX_BYTES + 19) & TerrainVertex.FLAG_CUTOUT) != 0)
+				holed++;
+		return holed;
+	}
+
+	/**
+	 * Copies these quads to {@code to} as they are, those with no holes first and then those with, each run in the order
+	 * given: the order a structure's two geometries are built in.
+	 *
+	 * @return where the copy ends
+	 */
+	static long copyHoledLast(long from, int quads, long to) {
 		for (int pass = 0; pass < 2; pass++)
-			for (int quad = 0; quad < given; quad++) {
+			for (int quad = 0; quad < quads; quad++) {
 				long first = from + (long) quad * 4 * VERTEX_BYTES;
 				if (((MemoryUtil.memGetByte(first + 19) & TerrainVertex.FLAG_CUTOUT) != 0) == (pass == 1)) {
 					MemoryUtil.memCopy(first, to, 4L * VERTEX_BYTES);
 					to += 4L * VERTEX_BYTES;
 				}
 			}
-		copyTinted(blendedFrom, blendedQuads, to);
-		moving.store(structure, new Source(0, given - holed, holed, tinted, bytesAt, bytes));
+		return to;
 	}
 
 	@Override
@@ -806,30 +823,15 @@ public final class TracedSun implements SunTracer {
 			// (Written in ordinary memory and copied over in one go: written field by field into the memory the GPU reads,
 			// four thousand of these took 1.6 ms.)
 			VkAccelerationStructureInstanceKHR.Buffer placed = VkAccelerationStructureInstanceKHR.create(instancesScratch, MOST_INSTANCES);
-			// a position is 0 to 1 over -2 to 18 blocks of its section
-			float scale = TerrainVertex.POSITION_MAX - TerrainVertex.POSITION_MIN;
 			sections.forEachShown((section, one, unplaced) -> {
 				VkAccelerationStructureInstanceKHR instance = place(placed, one);
 				if (instance != null)
-					instance.transform()
-						.matrix(0, scale).matrix(3, SectionKey.x(section) * 16 - cameraBlockX + TerrainVertex.POSITION_MIN - cameraFractionX)
-						.matrix(5, scale).matrix(7, SectionKey.y(section) * 16 - cameraBlockY + TerrainVertex.POSITION_MIN - cameraFractionY)
-						.matrix(10, scale).matrix(11, SectionKey.z(section) * 16 - cameraBlockZ + TerrainVertex.POSITION_MIN - cameraFractionZ);
+					placeSection(instance.transform().address(), section, cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ);
 			});
-			// A moving structure's vertex at local place p (in blocks: scale times its packed position, plus the least a
-			// position can be) is at rotation times p plus where it was placed, which is taken relative to the camera here.
 			moving.forEachShown((structure, one, where) -> {
 				VkAccelerationStructureInstanceKHR instance = place(placed, one);
-				if (instance == null)
-					return;
-				float[] rotation = where.rotation();
-				double[] origin = {where.x() - cameraX, where.y() - cameraY, where.z() - cameraZ};
-				for (int row = 0; row < 3; row++) {
-					for (int column = 0; column < 3; column++)
-						instance.transform().matrix(row * 4 + column, rotation[row * 3 + column] * scale);
-					instance.transform().matrix(row * 4 + 3,
-						(float) (origin[row] + TerrainVertex.POSITION_MIN * (rotation[row * 3] + rotation[row * 3 + 1] + rotation[row * 3 + 2])));
-				}
+				if (instance != null)
+					placeMoving(instance.transform().address(), where, cameraX, cameraY, cameraZ);
 			});
 			int count = placedCount;
 			// The entities, placed where they were taken relative to where the camera is now. Their own bit of the mask:
@@ -922,17 +924,88 @@ public final class TracedSun implements SunTracer {
 			}
 			return null;
 		}
-		long tableEntry = tableScratch + (long) placedCount * TABLE_ENTRY_BYTES;
-		MemoryUtil.memPutLong(tableEntry, one.meshAddress);
-		MemoryUtil.memPutInt(tableEntry + 8, one.holedFirst);
-		MemoryUtil.memPutInt(tableEntry + 12, one.kinds);
-		MemoryUtil.memPutLong(tableEntry + 16, one.tintAddress);
-		MemoryUtil.memPutLong(tableEntry + 24, 0);
+		tableEntry(tableScratch + (long) placedCount * TABLE_ENTRY_BYTES, one.meshAddress, one.holedFirst, one.kinds, one.tintAddress);
 		VkAccelerationStructureInstanceKHR instance = placed.get(placedCount);
 		MemoryUtil.memSet(instance.address(), 0, VkAccelerationStructureInstanceKHR.SIZEOF);
 		instance.instanceCustomIndex(placedCount).mask(0x01).flags(0).accelerationStructureReference(one.structure.address());
 		placedCount++;
 		return instance;
+	}
+
+	/**
+	 * A structure's entry in the table the ray shader reads (its Table, two uvec4 a structure): where its solid quads and
+	 * those with holes are, the first vertex of those with holes there, the kind of each of its geometries, and where its
+	 * stained glass is.
+	 */
+	static void tableEntry(long at, long meshAddress, int holedFirst, int kinds, long tintAddress) {
+		MemoryUtil.memPutLong(at, meshAddress);
+		MemoryUtil.memPutInt(at + 8, holedFirst);
+		MemoryUtil.memPutInt(at + 12, kinds);
+		MemoryUtil.memPutLong(at + 16, tintAddress);
+		MemoryUtil.memPutLong(at + 24, 0);
+	}
+
+	/**
+	 * The kind of each geometry a structure is built with, two bits each, the first geometry's lowest: solid, with holes
+	 * and stained glass in that order, those it has none of left out (so the geometries' numbers close up).
+	 */
+	static int kinds(int solidQuads, int holedQuads, int tintedQuads) {
+		int[] quadsOf = {solidQuads, holedQuads, tintedQuads};
+		int kinds = 0, parts = 0;
+		for (int kind = KIND_SOLID; kind <= KIND_TINTS; kind++)
+			if (quadsOf[kind] > 0)
+				kinds |= kind << 2 * parts++;
+		return kinds;
+	}
+
+	/**
+	 * Where a section's structure is this frame, as an instance's transform (VkTransformMatrixKHR: three rows of four
+	 * floats, at {@code matrix}): a packed position (0 to 1 over -2 to 18 blocks of its section, as the structure reads
+	 * it) goes to where that place is relative to the camera. Writes only what is not 0; the rest must be 0 already.
+	 */
+	static void placeSection(long matrix, long section, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX, float cameraFractionY,
+		float cameraFractionZ) {
+		float scale = TerrainVertex.POSITION_MAX - TerrainVertex.POSITION_MIN;
+		MemoryUtil.memPutFloat(matrix, scale);
+		MemoryUtil.memPutFloat(matrix + 3 * 4, SectionKey.x(section) * 16 - cameraBlockX + TerrainVertex.POSITION_MIN - cameraFractionX);
+		MemoryUtil.memPutFloat(matrix + 5 * 4, scale);
+		MemoryUtil.memPutFloat(matrix + 7 * 4, SectionKey.y(section) * 16 - cameraBlockY + TerrainVertex.POSITION_MIN - cameraFractionY);
+		MemoryUtil.memPutFloat(matrix + 10 * 4, scale);
+		MemoryUtil.memPutFloat(matrix + 11 * 4, SectionKey.z(section) * 16 - cameraBlockZ + TerrainVertex.POSITION_MIN - cameraFractionZ);
+	}
+
+	/**
+	 * Where a moving structure is this frame, as an instance's transform (see {@link #placeSection}). Its vertex at local
+	 * place p (in blocks: the scale times its packed position, plus the least a position can be) is at rotation times p
+	 * plus where it was placed, which is taken relative to the camera here.
+	 */
+	static void placeMoving(long matrix, StructureBook.Placement where, double cameraX, double cameraY, double cameraZ) {
+		float scale = TerrainVertex.POSITION_MAX - TerrainVertex.POSITION_MIN;
+		float[] rotation = where.rotation();
+		double[] origin = {where.x() - cameraX, where.y() - cameraY, where.z() - cameraZ};
+		for (int row = 0; row < 3; row++) {
+			for (int column = 0; column < 3; column++)
+				MemoryUtil.memPutFloat(matrix + (row * 4 + column) * 4L, rotation[row * 3 + column] * scale);
+			MemoryUtil.memPutFloat(matrix + (row * 4 + 3) * 4L,
+				(float) (origin[row] + TerrainVertex.POSITION_MIN * (rotation[row * 3] + rotation[row * 3 + 1] + rotation[row * 3 + 2])));
+		}
+	}
+
+	/**
+	 * Indices for quads of four vertices each, as every structure here is built with them: quad q's two triangles are its
+	 * corners 0 1 2 and 0 2 3 (the ray shader works out a triangle's corners the same way).
+	 */
+	static void quadIndices(long at, int quads) {
+		for (int quad = 0; quad < quads; quad++) {
+			long to = at + quad * 24L;
+			int first = quad * 4;
+			MemoryUtil.memPutInt(to, first);
+			MemoryUtil.memPutInt(to + 4, first + 1);
+			MemoryUtil.memPutInt(to + 8, first + 2);
+			MemoryUtil.memPutInt(to + 12, first);
+			MemoryUtil.memPutInt(to + 16, first + 2);
+			MemoryUtil.memPutInt(to + 20, first + 3);
+		}
 	}
 
 	/**
@@ -966,7 +1039,7 @@ public final class TracedSun implements SunTracer {
 					try (MemoryStack each = stack.push()) {
 						// The solid quads and those with holes share their vertices (the arena's, or the start of the copy),
 						// those with holes beginning after the solid ones; the stained glass has its own, in the copy.
-						int meshQuads = source.solidQuads() + source.holedQuads(), parts = 0, kinds = 0;
+						int meshQuads = source.solidQuads() + source.holedQuads(), parts = 0;
 						int[] quadsOf = {source.solidQuads(), source.holedQuads(), source.tintedQuads()}, primitives = new int[3];
 						boolean[] ofTints = new boolean[3];
 						for (int kind = KIND_SOLID; kind <= KIND_TINTS; kind++) {
@@ -987,7 +1060,6 @@ public final class TracedSun implements SunTracer {
 								.transformOffset(0);
 							primitives[parts] = quads * 2;
 							ofTints[parts] = kind == KIND_TINTS;
-							kinds |= kind << 2 * parts;
 							parts++;
 						}
 						VkAccelerationStructureBuildGeometryInfoKHR build = builds.get(count).sType$Default()
@@ -1019,7 +1091,7 @@ public final class TracedSun implements SunTracer {
 						made.meshAddress = inArena ? source.meshAddress() : meshQuads > 0 ? copyAddress : 0;
 						made.tintAddress = source.tintedQuads() == 0 ? 0 : inArena ? copyAddress : copyAddress + (long) meshQuads * 4 * VERTEX_BYTES;
 						made.holedFirst = source.solidQuads() * 4;
-						made.kinds = kinds;
+						made.kinds = kinds(source.solidQuads(), source.holedQuads(), source.tintedQuads());
 						made.structureBytes = sizes.accelerationStructureSize();
 						long[] structureAt = structures.allocate(made.structureBytes);
 						made.structureBlock = (int) structureAt[0];
