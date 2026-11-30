@@ -2,7 +2,8 @@
 
 Date: 2026-11-30. Open items E5 ("Engine Flywheel backend and meshing of contraptions and sub-levels", phase 10 of
 `docs/architecture/10-phase-plan.md`) and RT6 ("Create, Sable and Flywheel moving structures in the ray scene"). Built on
-branch `create-ray-scene`, merged with `main` (tracer tests, motion blur, automatic exposure) before handing over.
+branch `create-ray-scene`, merged with `main` (tracer tests, motion blur, automatic exposure) and then with `ray-gaps` (traced shadows
+for water, glass, entities, block entities and the hand; see "After the merge of ray-gaps" below) before handing over.
 Compiled against Create 6.0.10, Flywheel 1.0.6 and Sable 2.0.6 and unit-tested; **nothing here has run in the game or on
 a graphics card**: see "Not verified, plainly" and "To verify on the card" at the end.
 
@@ -29,6 +30,41 @@ guarded so that a version that does not link is given up on for the session and 
 | Flywheel's shapes in the ray scene | `assets/aetheris/flywheel/gbuffer.vert`, `terrain/ShapeCapture.java`, `terrain/CapturedShapes.java`, `SunTracer.setParts`, `TracedSun.Shapes` | The vertex shader also writes where each vertex ended up into a storage buffer; it is copied back without waiting (a frame or two later), made into quads again and given to the tracer as a second set of moving shapes beside the entities' (mask `0x02`, as entities: they stop light, mirrored rays pass them). This is how shafts, cogs, belts and block entity visuals cast traced shadows as they turn, though their turning is worked out only in Create's vertex GLSL |
 | Engine hooks | `TerrainRenderer` (small), `GbufferGuest`, `GfxDevice.drawForeign`, `Gl46Device` | `TerrainRenderer` holds the moving structures and a guest that draws into the G-buffer after the terrain and before the frame is lit; calls them at four places (G-buffer, the sun's maps, the lights' pictures, the blended pass); takes the boxes moving structures moved through so only those shadow pictures are drawn again (`solidChangedBox`, the old `solidChanged` generalised). `drawForeign` binds an engine framebuffer, textures and storage buffers for code that draws with OpenGL itself, and inside a state scope puts back the state the game's record believes first and goes on from the state the foreign code leaves (see "Design decisions") |
 | Report | `diag/EngineReport.java` | A "structures:" line when there are any: how many, parts meshed, vertices, MB, parts drawn last frame |
+
+## After the merge of ray-gaps
+
+`ray-gaps` (`docs/phases/13-traced-shadows-for-the-rest.md`) gave the tracer a set of bare-corner shapes of its own
+(`Shapes`, for the entities and the block entities), late rays for what is drawn after the frame's rays (entities,
+water, glass) and the sun's maps traced by rays (read by the hand, the light shafts and what has no answer of its own).
+Reconciled into one design:
+
+| What | Bit of the mask | Frame's rays (G-buffer, lamps) | Late rays from water and glass | Late rays from what the game drew | Sun's maps | Mirrored and bounced rays |
+|---|---|---|---|---|---|---|
+| Terrain, and the moving structures (sub-levels, contraptions) | 1 | yes | yes | yes | yes | yes |
+| Entities | 2 | yes | yes | no | no | no |
+| Block entities | 4 | yes | yes | no | yes | no |
+| Flywheel's parts (setParts) | 8 | yes | yes | yes | yes | no |
+
+- Flywheel's read-back shapes are a third `Shapes` of ray-gaps' own class, mask bit 8 (`MASK_PARTS`); my second set of
+  the same kind is gone. `MASK_ALL` is `0x0F`, `MASK_NOT_ENTITIES` (the maps) `0x0D`, and a new `MASK_DRAWN_OVER`
+  (`0x09`) is what the late rays from what the game drew may meet: the terrain and the parts. Ray-gaps left block
+  entities and entities out of those rays so a thing would not shade itself in patches; Flywheel's solid parts are in the
+  G-buffer, not drawn over it, so such rays do not start on them, and a creature under a turning sail is shaded by it.
+- Moving structures are moving-structure instances, which were already in the terrain's bit: they are in every ray and in
+  the maps with no change.
+- A structure's glass and water are drawn where the late rays start from (`MovingStructures.drawSeeThrough`, with
+  `structure/forward.vert` and `trace/seethrough.frag`), so they have late rays of their own as the terrain's do.
+- Block entities: `BlockEntityCapture` looks only at the chunks round the camera, so a sub-level's block entities (in
+  plot chunks twenty million blocks out) were never captured, and a contraption's are not in the world's chunks at all.
+  Now a sub-level's block entities are visited with their sub-level's placement (`SableStructures.forEachBlockEntity`),
+  with the game's block entity renderers told the camera is where it is in the plot, as Sable tells them while it draws
+  them; a contraption's come with the contraption's entity, which Create's renderer draws (`EntityCapture`, at the place
+  Create draws them). A block entity Flywheel draws in place of its renderer is left to Flywheel's read-back while that is
+  on (`FlywheelFeed.shapeFromFlywheel`), so no shape is given twice.
+- `TraceShaderTest` checks the fourth bit, the late rays' mask and that `ShapeCapture.MOST_QUADS` is the tracer's
+  `MOST_SHAPE_QUADS`; `StructureShadersTest` (new) compiles the three structure vertex shaders for OpenGL with shaderc
+  (the terrain's own beside them, to show the check is sound) and checks each gives its fragment shader exactly what the
+  terrain's gives it. `terrain/forward.frag`'s inputs did not change in ray-gaps.
 
 ## Design decisions
 
@@ -73,8 +109,8 @@ guarded so that a version that does not link is given up on for the session and 
 
 ## Tests
 
-`./gradlew test` on the merged branch: **613 tests, 0 failures, 2 skipped** (the far store's and far serving's
-measurements, on request only). New, 30 tests:
+`./gradlew test` on the branch merged with `ray-gaps`: **627 tests, 0 failures, 2 skipped** (the far store's and far
+serving's measurements, on request only). New, 33 tests (and `TraceShaderTest` extended):
 
 - `MovingStructuresTest` (12): a part goes to the tracer and is placed where its structure is (the corner sixteen blocks
   along, in the world); a structure not told of in an update is let go of, in the tracer and on the GPU; the tracer is
@@ -87,13 +123,14 @@ measurements, on request only). New, 30 tests:
   exact), quaternion normalised, Create's matrix, the way back, a flat placement.
 - `PlotGridTest` (3): against Sable's `inBounds` sum over millions of chunks and a small odd grid.
 - `CapturedShapesTest` (4), `ShapeCaptureTest` (3), `QuadOrderTest` (2).
+- `StructureShadersTest` (3): the structure vertex shaders compile for OpenGL; their outputs are the terrain's.
 
 The existing renderer tests (`RendererFrameTest` and the rest) pass unchanged: with no structures and no guest the
 renderer sends and draws exactly what it did. `EngineControllerTest` caught the moving structures' buffers being made
 at start; they are now made when first needed, so with no moving structure in the world the engine holds none of it.
 
-Not tested without a card: the shaders (the engine's three are put through the preprocessor by `ShaderFilesTest`; they
-were not compiled), Flywheel's two (not compiled at all), and everything in `compat`.
+Not tested without a card: Flywheel's two shaders (not compiled at all: they are put together by Flywheel's own
+compiler), the programs linked, and everything in `compat`.
 
 ## Risks
 
@@ -105,14 +142,16 @@ were not compiled), Flywheel's two (not compiled at all), and everything in `com
   them, which is caught: Flywheel then chooses its own backend.
 - **A storage buffer written from a vertex shader** (GLSL 4.30, `vertexPipelineStoresAndAtomics`): fine on NVIDIA; the
   backend refuses itself below GLSL 4.30.
-- **`structure/forward.vert` must give `terrain/forward.frag` every input `terrain/forward.vert` gives it.** Whoever adds
-  an input to the blended pass (traced shadows on water and glass are being worked on in parallel) must add it to
-  `structure/forward.vert` too, or the structures' blended program fails to link when the engine starts.
+- **`structure/forward.vert` must give `terrain/forward.frag` every input `terrain/forward.vert` gives it**; now held by
+  `StructureShadersTest`, which fails when the two differ.
 - **Flywheel's backend choice** happens at resource reloads and chunk rebuilds only. While the engine is off at a reload,
   Flywheel logs "Flywheel backend fell back from 'aetheris:gbuffer' to 'flywheel:indirect'" (a warning of Flywheel's), and
   picks the engine's again when the engine switches on in a world (the switch rebuilds the chunks). Switched on in the
   main menu, it is picked when the world is joined.
 - **The game's and Flywheel's state records** after the engine's foreign draw: reasoned, not seen (decision 3).
+- **A contraption drawn by Create without Flywheel** (Flywheel's backend off) is also captured with its entity, block
+  by block (EntityCapture puts its renderer through), so its structure is in the tracer twice: as the engine's moving
+  structure and as entity corners. Both are in the same place; it costs, and changes nothing seen.
 - **Two meshes of a contraption** (Create's through Flywheel, the engine's for shadows) must coincide; both are placed
   from the same entity values and partial tick, but a contraption whose Flywheel drawing differs from its blocks (an
   actor drawn instead of its block) casts the block's shadow.
@@ -147,8 +186,11 @@ were not compiled), Flywheel's two (not compiled at all), and everything in `com
   not drawn at all. Sable compiles sub-level sections through the game's section compiler, which the engine made hollow
   for every section, and the engine meshed the plot chunks as terrain twenty million blocks away. If the owner has seen
   airships drawn with the engine on before this branch, this reading is wrong somewhere.
-- Whether the shaders compile: the engine's three structure vertex shaders, and Flywheel's two (written against Flywheel's
-  include system and internal names).
+- Whether Flywheel's two shaders compile (written against Flywheel's include system and internal names). The engine's
+  three structure vertex shaders do compile (`StructureShadersTest`); the programs were not linked.
+- Whether the sub-level block entities' shapes are where Sable draws them (the camera move through Sable's extension is
+  as Sable's own drawing does it; not seen), and whether a renderer that reads the world round the block draws right
+  for a block in a plot.
 - Whether `PipelineCompiler.create` is reachable by reflection in a real launch.
 - Whether Flywheel's draws into the engine's G-buffer leave GL state as everything after expects (decision 3).
 - Whether the G-buffer's five outputs are what Flywheel's draws write (draw buffers come with the G-buffer framebuffer).
@@ -190,6 +232,11 @@ With Create, Create Aeronautics (with Sable and Simulated) and the owner's usual
 11. **The report** (`-Daetheris.devScreenshots`, or the overlay's full report): a "structures:" line with the ship's
     parts meshed and drawn; and the tracer's statistics line counting the moving structures.
 12. **Simulated's diagram screen** of a ship: note what it shows (expected: block entities only, see debt).
+13. **With ray-gaps' traced shadows:** water and glass on a ship are shaded by the ship and the world as the terrain's
+    are (a ship's own deck shading its pool); a creature standing under a turning windmill's sails, and under a parked
+    ship, is in their shadow, which turns with the sails; the hand goes dark walking into a ship's shadow; the light
+    shafts are broken by a ship overhead. A chest or a sign on a ship casts a traced shadow that moves with it, and a
+    Flywheel-drawn block entity (Create's) casts one shadow, not two.
 
 The stray empty file `E:\Repos\WorldRender\MovingStructureFeed.java` in the main repository was written there by mistake
 by a failed command during this work; it is not part of this branch and can be deleted.
