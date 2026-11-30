@@ -338,7 +338,7 @@ public final class TracedSun implements SunTracer {
 	}
 
 	/** One structure here, a section's or a moving one's: its bottom-level structure and where its vertices are. */
-	private static final class Held {
+	static final class Held {
 		/** The section's or moving structure's key, by which compact asks whether this is still the one shown. */
 		long key;
 		int copyBlock, structureBlock;
@@ -349,6 +349,8 @@ public final class TracedSun implements SunTracer {
 		long builtBytes;
 		boolean compacted;
 		VulkanDevice.AccelerationStructure structure;
+		/** Its structure's address, as an instance refers to it: kept with {@link #structure} whenever that is set. */
+		long structureAddress;
 		/** Where its solid quads and those with holes are (the arena, or its copy), 0 for none; and its stained glass. */
 		long meshAddress, tintAddress;
 		/** The first vertex of its quads with holes at meshAddress, and the kind of each of its geometries, two bits each. */
@@ -416,9 +418,22 @@ public final class TracedSun implements SunTracer {
 	private final long farCover = MemoryUtil.nmemCalloc(1, 2048);
 	private float farCoverBlocks, farClearBlocks, farTopY;
 	private boolean farCovered;
-	/** The far patches shown this frame, put in order of distance, and how many of them were placed. */
-	private final List<FarShown> farShownNow = new ArrayList<>();
+	/** How many of far terrain's patches were placed this frame. */
 	private int farPlaced;
+	/**
+	 * The sections' instances and far terrain's, kept from frame to frame and written into a frame's region only where
+	 * they have changed since it was last written (PlacedRun; RT25, docs/phases/15-placing-the-top-level.md).
+	 */
+	private final PlacedRun sectionRun = new PlacedRun(true, MOST_INSTANCES, TABLE_ENTRY_BYTES, FRAMES),
+		farRun = new PlacedRun(false, MOST_INSTANCES, TABLE_ENTRY_BYTES, FRAMES);
+	/**
+	 * The sections and far terrain's patches stored, let go of, built, compacted or shown otherwise since their runs were
+	 * last brought up to date (bringUpToDate, bringFarUpToDate); and the sections left out at the limit that the sections'
+	 * run was last brought up to date with.
+	 */
+	private final it.unimi.dsi.fastutil.longs.LongOpenHashSet sectionsTouched = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(),
+		farTouched = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+	private it.unimi.dsi.fastutil.longs.LongOpenHashSet leftOutApplied;
 	/** The geometry arena's buffers made here, by the engine's buffer each is; and those closed, waiting for the GPU to finish with them. */
 	private final IdentityHashMap<GpuBuffer, ArenaBlock> arenaBlocks = new IdentityHashMap<>();
 	private final ArrayDeque<ArenaBlock> retiredBlocks = new ArrayDeque<>();
@@ -551,6 +566,8 @@ public final class TracedSun implements SunTracer {
 			vkGetPhysicalDeviceFormatProperties(vulkan.physical(), VERTEX_FORMAT, format);
 			if ((format.bufferFeatures() & VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR) == 0)
 				throw new IllegalStateException("the card cannot build ray tracing structures from the terrain's packed vertex positions");
+			if (!instanceLayoutAgrees(stack))
+				throw new IllegalStateException("LWJGL lays a ray tracing instance out otherwise than the tracer writes it");
 		}
 		staging = buffer("traced light: staging", STAGING_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
 		stagingAt = staging.mappedAddress();
@@ -685,6 +702,23 @@ public final class TracedSun implements SunTracer {
 		white.putInt(0, -1);
 		setAtlas(white, 1, 1);
 		MemoryUtil.memFree(white);
+	}
+
+	/**
+	 * Whether LWJGL lays an instance out as PlacedRun writes one, by its offsets: where each field is, and how the number,
+	 * mask and flags are packed into their two words (written through LWJGL and read back as PlacedRun writes them).
+	 */
+	private static boolean instanceLayoutAgrees(MemoryStack stack) {
+		if (VkAccelerationStructureInstanceKHR.SIZEOF != PlacedRun.INSTANCE_BYTES || VkAccelerationStructureInstanceKHR.TRANSFORM != 0
+			|| VkAccelerationStructureInstanceKHR.BITFIELD0 != PlacedRun.NUMBER_AND_MASK || VkAccelerationStructureInstanceKHR.BITFIELD1 != PlacedRun.FLAGS
+			|| VkAccelerationStructureInstanceKHR.ACCELERATIONSTRUCTUREREFERENCE != PlacedRun.STRUCTURE)
+			return false;
+		VkAccelerationStructureInstanceKHR instance = VkAccelerationStructureInstanceKHR.calloc(stack);
+		instance.instanceCustomIndex(0x123456).mask(0xA5).flags(VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR).accelerationStructureReference(0x1122334455667788L);
+		long at = instance.address();
+		return MemoryUtil.memGetInt(at + PlacedRun.NUMBER_AND_MASK) == (0x123456 | 0xA5 << 24)
+			&& MemoryUtil.memGetInt(at + PlacedRun.FLAGS) == VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR << 24
+			&& MemoryUtil.memGetLong(at + PlacedRun.STRUCTURE) == 0x1122334455667788L;
 	}
 
 	private VkAccelerationStructureGeometryKHR.Buffer worldGeometry(MemoryStack stack, int slot) {
@@ -1076,6 +1110,8 @@ public final class TracedSun implements SunTracer {
 		int blendedQuads = blended == null ? 0 : blendedCount / 4, tinted = tintedQuads(blendedFrom, blendedQuads);
 		int quads = solid + holed + tinted;
 		sectionsVersion++;
+		// (stored again, its structure stops being shown at once: StructureBook.inPlace)
+		sectionsTouched.add(section);
 		if (quads == 0 || quads > indexedQuads) {
 			sections.release(section);
 			return;
@@ -1089,6 +1125,7 @@ public final class TracedSun implements SunTracer {
 	@Override
 	public void sectionReleased(long section) {
 		sectionsVersion++;
+		sectionsTouched.add(section);
 		sections.release(section);
 	}
 
@@ -1126,6 +1163,7 @@ public final class TracedSun implements SunTracer {
 		far.store(patch, new Source(0, quadCount, 0, 0, bytesAt, bytes, true));
 		far.place(patch, farPlacement(level, originX, originZ));
 		farSize.put(patch, com.comedymonkey.aetheris.far.render.FarMesher.COLUMNS << level);
+		farTouched.add(patch);
 	}
 
 	/**
@@ -1140,8 +1178,8 @@ public final class TracedSun implements SunTracer {
 
 	@Override
 	public void farShown(long patch, int how) {
-		if (!closed)
-			farHow.put(patch, how);
+		if (!closed && farHow.put(patch, how) != how)
+			farTouched.add(patch);
 	}
 
 	@Override
@@ -1151,6 +1189,7 @@ public final class TracedSun implements SunTracer {
 		far.release(patch);
 		farHow.remove(patch);
 		farSize.remove(patch);
+		farTouched.add(patch);
 	}
 
 	@Override
@@ -1395,34 +1434,41 @@ public final class TracedSun implements SunTracer {
 
 			WholeFrame.enter(WholeFrame.TRACER_PLACING);
 			long t2 = System.nanoTime();
-			// the top-level structure: every section that has a structure, placed relative to the camera, and every moving
-			// structure that has been placed; and beside them, for each, where its vertices are, for a ray that needs to
-			// know what it has met
-			placedCount = 0;
-			// (Written in ordinary memory and copied over in one go: written field by field into the memory the GPU reads,
-			// four thousand of these took 1.6 ms.)
-			VkAccelerationStructureInstanceKHR.Buffer placed = VkAccelerationStructureInstanceKHR.create(instancesScratch, MOST_INSTANCES);
+			// The top-level structure: every section that has a structure, placed relative to the camera, far terrain's
+			// patches, every moving structure that has been placed, and the shapes; and beside them, for each, where its
+			// vertices are, for a ray that needs to know what it has met. The sections and far terrain's patches, which
+			// seldom change, are kept from frame to frame (PlacedRun) and only what has changed since this frame's region
+			// was last written is written there (RT25: all of them every frame took half a millisecond); the moving
+			// structures and the shapes, a handful that move, are written every frame after them.
+			long instancesRegion = instancesAt + (long) slot * MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF,
+				tableRegion = tableAt + (long) slot * MOST_INSTANCES * TABLE_ENTRY_BYTES;
 			// At the limit, what has to give is the farthest sections. The entities, the block entities and Flywheel's parts
 			// (one instance each) and the moving structures have their places first; the sections share what is left, and
-			// if there are more of them than that, those farthest from the camera are left out (sectionsLeftOut). They used
-			// to be placed in the order of a hash map, the shapes last, so the entities' one instance was the one that went.
+			// if there are more of them than that, those farthest from the camera are left out (sectionsLeftOut); far
+			// terrain's patches, nearest first, have whatever room the sections leave: at the limit they are farther than any
+			// section, and go first. They used to be placed in the order of a hash map, the shapes last, so the entities' one
+			// instance was the one that went. (Which comes first in the instance buffer has nothing to do with which has room.)
 			int shapes = (entities.placeable() ? 1 : 0) + (blockEntities.placeable() ? 1 : 0) + (parts.placeable() ? 1 : 0);
 			placeRoom = roomForSections(shapes, 0);
+			int movingPlaced = Math.min(movingShown(), placeRoom);
+			it.unimi.dsi.fastutil.longs.LongOpenHashSet out = sectionsLeftOut(roomForSections(shapes, movingPlaced), cameraBlockX >> 4, cameraBlockY >> 4,
+				cameraBlockZ >> 4);
+			sectionRun.camera(cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ, cameraX, cameraY, cameraZ);
+			leftOutApplied = bringUpToDate(sectionRun, sections, sectionsTouched, out, leftOutApplied, MASK_TERRAIN);
+			int count = sectionRun.count();
+			sectionRun.writeTo(slot, count, instancesRegion, tableRegion);
+			count = placeFar(slot, count, roomForSections(shapes, movingPlaced), cameraX, cameraY, cameraZ, instancesRegion, tableRegion);
+			// then the moving structures and the shapes, written in ordinary memory at their own instance numbers and copied
+			// over in one go (written field by field into the memory the GPU reads, four thousand instances took 1.6 ms)
+			int movingFrom = count;
+			placedCount = count;
+			VkAccelerationStructureInstanceKHR.Buffer placed = VkAccelerationStructureInstanceKHR.create(instancesScratch, MOST_INSTANCES);
 			moving.forEachShown((structure, one, where) -> {
 				VkAccelerationStructureInstanceKHR instance = place(placed, one);
 				if (instance != null)
 					placeMoving(instance.transform().address(), where, cameraX, cameraY, cameraZ);
 			});
-			it.unimi.dsi.fastutil.longs.LongOpenHashSet out = sectionsLeftOut(roomForSections(shapes, placedCount), cameraBlockX >> 4, cameraBlockY >> 4,
-				cameraBlockZ >> 4);
-			sections.forEachShown((section, one, unplaced) -> {
-				if (out != null && out.contains(section))
-					return;
-				VkAccelerationStructureInstanceKHR instance = place(placed, one);
-				if (instance != null)
-					placeSection(instance.transform().address(), section, cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ);
-			});
-			int count = placedCount;
+			count = placedCount;
 			// the entities, the block entities and Flywheel's parts, placed where they were taken relative to where the camera is now
 			if (entities.place(placed, count, cameraX, cameraY, cameraZ))
 				count++;
@@ -1430,13 +1476,11 @@ public final class TracedSun implements SunTracer {
 				count++;
 			if (parts.place(placed, count, cameraX, cameraY, cameraZ))
 				count++;
-			// and far terrain's patches, last, nearest first, in whatever room the sections have left: at the limit they are
-			// farther than any section, and go first
-			count = placeFar(placed, count, cameraX, cameraY, cameraZ);
 			writeFarFrame(slot, cameraY, cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ);
-			MemoryUtil.memCopy(instancesScratch, instancesAt + (long) slot * MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF,
-				(long) count * VkAccelerationStructureInstanceKHR.SIZEOF);
-			MemoryUtil.memCopy(tableScratch, tableAt + (long) slot * MOST_INSTANCES * TABLE_ENTRY_BYTES, (long) count * TABLE_ENTRY_BYTES);
+			MemoryUtil.memCopy(instancesScratch + (long) movingFrom * VkAccelerationStructureInstanceKHR.SIZEOF,
+				instancesRegion + (long) movingFrom * VkAccelerationStructureInstanceKHR.SIZEOF, (long) (count - movingFrom) * VkAccelerationStructureInstanceKHR.SIZEOF);
+			MemoryUtil.memCopy(tableScratch + (long) movingFrom * TABLE_ENTRY_BYTES, tableRegion + (long) movingFrom * TABLE_ENTRY_BYTES,
+				(long) (count - movingFrom) * TABLE_ENTRY_BYTES);
 			int lit = Math.min(lightCount, MOST_LIGHTS);
 			long lightsTo = lightsAt + (long) slot * (MOST_LIGHTS + 1) * 16;
 			for (int i = 0; i < lit * 4; i++)
@@ -1663,7 +1707,7 @@ public final class TracedSun implements SunTracer {
 		tableEntry(tableScratch + (long) placedCount * TABLE_ENTRY_BYTES, one.meshAddress, one.holedFirst, one.kinds, one.tintAddress);
 		VkAccelerationStructureInstanceKHR instance = placed.get(placedCount);
 		MemoryUtil.memSet(instance.address(), 0, VkAccelerationStructureInstanceKHR.SIZEOF);
-		instance.instanceCustomIndex(placedCount).mask(MASK_TERRAIN).flags(0).accelerationStructureReference(one.structure.address());
+		instance.instanceCustomIndex(placedCount).mask(MASK_TERRAIN).flags(0).accelerationStructureReference(one.structureAddress);
 		placedCount++;
 		return instance;
 	}
@@ -1734,51 +1778,140 @@ public final class TracedSun implements SunTracer {
 		return out;
 	}
 
-	/** A patch of far terrain shown this frame, with how far it is from the camera over the ground (squared). */
-	private record FarShown(Held one, StructureBook.Placement where, int how, double distance) {}
+	/** How many moving structures are to be shown this frame (built and placed). */
+	private int movingShown() {
+		int[] shown = {0};
+		moving.forEachShown((structure, one, where) -> shown[0]++);
+		return shown[0];
+	}
 
 	/**
-	 * Puts far terrain's patches into this frame's top-level structure from instance {@code count} on, nearest first, those
-	 * hidden left out, as many as there is room for; each in far terrain's bit of the mask, opaque when the game draws none
-	 * of it and otherwise not, so that a ray that meets it where the game's terrain is drawn is asked about and passes (the
-	 * shader's farPassedBy).
+	 * Brings the sections' run up to date with the book (RT25): each section stored, let go of, built or compacted since it
+	 * was last brought up to date ({@code touched}, emptied here), and each left out at the limit since then or no longer,
+	 * is put in the run as it is now or taken out of it. The run must have been told where the camera is this frame first,
+	 * so that a section put in is placed for this frame.
 	 *
+	 * @param out     the sections left out this frame (sectionsLeftOut), null for none
+	 * @param applied the set of those left out the run was last brought up to date with
+	 * @return the set it has now been brought up to date with: {@code out}
+	 */
+	static it.unimi.dsi.fastutil.longs.LongOpenHashSet bringUpToDate(PlacedRun run, StructureBook<?, Held> book, it.unimi.dsi.fastutil.longs.LongOpenHashSet touched,
+		it.unimi.dsi.fastutil.longs.LongOpenHashSet out, it.unimi.dsi.fastutil.longs.LongOpenHashSet applied, int mask) {
+		// (sectionsLeftOut gives the same set again until it is worked out anew)
+		if (out != applied) {
+			if (applied != null)
+				for (it.unimi.dsi.fastutil.longs.LongIterator keys = applied.iterator(); keys.hasNext();) {
+					long key = keys.nextLong();
+					if (out == null || !out.contains(key))
+						touched.add(key);
+				}
+			if (out != null)
+				for (it.unimi.dsi.fastutil.longs.LongIterator keys = out.iterator(); keys.hasNext();) {
+					long key = keys.nextLong();
+					if (applied == null || !applied.contains(key))
+						touched.add(key);
+				}
+		}
+		if (touched.isEmpty())
+			return out;
+		for (it.unimi.dsi.fastutil.longs.LongIterator keys = touched.iterator(); keys.hasNext();) {
+			long key = keys.nextLong();
+			Held one = book.builtFor(key);
+			if (one == null || out != null && out.contains(key))
+				run.remove(key);
+			else
+				run.putSection(key, mask, one.structureAddress, one.meshAddress, one.holedFirst, one.kinds, one.tintAddress);
+		}
+		touched.clear();
+		return out;
+	}
+
+	/**
+	 * Brings far terrain's run up to date (RT25): each patch stored, placed, shown otherwise, let go of, built or compacted
+	 * since it was last brought up to date ({@code touched}, emptied here) is put in the run as it is now, if it is built,
+	 * placed and not hidden, and otherwise taken out of it: in far terrain's bit of the mask, opaque when the game draws none
+	 * of it and otherwise not, so that a ray that meets it where the game's terrain is drawn is asked about and passes (the
+	 * shader's farPassedBy). The run must have been told where the camera is this frame first.
+	 *
+	 * @return whether every one to be in the run is; not if it is full
+	 */
+	static boolean bringFarUpToDate(PlacedRun run, StructureBook<?, Held> book, it.unimi.dsi.fastutil.longs.Long2IntMap how,
+		it.unimi.dsi.fastutil.longs.LongOpenHashSet touched) {
+		boolean all = true;
+		if (touched.isEmpty())
+			return true;
+		for (it.unimi.dsi.fastutil.longs.LongIterator keys = touched.iterator(); keys.hasNext();) {
+			long key = keys.nextLong();
+			Held one = book.builtFor(key);
+			StructureBook.Placement where = book.placementFor(key);
+			int shown = how.get(key);
+			if (one == null || where == null || shown == FAR_HIDDEN)
+				run.remove(key);
+			else
+				all &= run.putPlaced(key, where, MASK_FAR, shown == FAR_PARTLY_COVERED ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR,
+					one.structureAddress, one.meshAddress, 0, one.kinds, 0);
+		}
+		touched.clear();
+		return all;
+	}
+
+	/**
+	 * Puts far terrain's patches into this frame's top-level structure from instance {@code count} on, those hidden left
+	 * out, as many as there is room for (bringFarUpToDate says how each is put there). When there is not room for all of
+	 * them, those nearest the camera over the ground have it: the run is put in that order first.
+	 *
+	 * @param room how many instances the sections and far terrain may have between them
 	 * @return how many instances there are now
 	 */
-	private int placeFar(VkAccelerationStructureInstanceKHR.Buffer placed, int count, double cameraX, double cameraY, double cameraZ) {
-		farPlaced = 0;
-		farShownNow.clear();
-		if (!farCovered)
-			return count;
-		far.forEachShown((patch, one, where) -> {
-			int how = farHow.get(patch);
-			if (how == FAR_HIDDEN)
-				return;
-			double size = farSize.get(patch), dx = Math.max(Math.max(where.x() - cameraX, cameraX - where.x() - size), 0),
-				dz = Math.max(Math.max(where.z() - cameraZ, cameraZ - where.z() - size), 0);
-			farShownNow.add(new FarShown(one, where, how, dx * dx + dz * dz));
-		});
-		farShownNow.sort(java.util.Comparator.comparingDouble(FarShown::distance));
-		for (FarShown shown : farShownNow) {
-			if (count >= MOST_INSTANCES) {
-				if (!tooManyFarLogged) {
-					tooManyFarLogged = true;
-					LOGGER.warn("Traced shadows: no room for all of far terrain's {} patches among {} instances; the farthest cast no traced shadow. Logged once.",
-						farShownNow.size(), MOST_INSTANCES);
-				}
-				break;
-			}
-			tableEntry(tableScratch + (long) count * TABLE_ENTRY_BYTES, shown.one().meshAddress, 0, shown.one().kinds, 0);
-			VkAccelerationStructureInstanceKHR instance = placed.get(count);
-			MemoryUtil.memSet(instance.address(), 0, VkAccelerationStructureInstanceKHR.SIZEOF);
-			placeScaled(instance.transform().address(), shown.where(), cameraX, cameraY, cameraZ);
-			instance.instanceCustomIndex(count).mask(MASK_FAR)
-				.flags(shown.how() == FAR_PARTLY_COVERED ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR)
-				.accelerationStructureReference(shown.one().structure.address());
-			count++;
-			farPlaced++;
+	private int placeFar(int slot, int count, int room, double cameraX, double cameraY, double cameraZ, long instancesRegion, long tableRegion) {
+		farRun.camera(0, 0, 0, 0, 0, 0, cameraX, cameraY, cameraZ);
+		farRun.moveTo(count);
+		if (!bringFarUpToDate(farRun, far, farHow, farTouched) && !tooManyFarLogged) {
+			tooManyFarLogged = true;
+			LOGGER.warn("Traced shadows: no room for all of far terrain's patches among {} instances; the farthest cast no traced shadow. Logged once.", MOST_INSTANCES);
 		}
-		return count;
+		int fits = farCovered ? Math.max(Math.min(farRun.count(), room - count), 0) : 0;
+		if (farCovered && fits < farRun.count()) {
+			if (!tooManyFarLogged) {
+				tooManyFarLogged = true;
+				LOGGER.warn("Traced shadows: no room for all of far terrain's {} patches among {} instances; the farthest cast no traced shadow. Logged once.",
+					farRun.count(), MOST_INSTANCES);
+			}
+			int[] order = nearestFirst(farRun, far, farSize, cameraX, cameraZ);
+			if (order != null)
+				farRun.reorder(order);
+		}
+		farRun.writeTo(slot, fits, instancesRegion, tableRegion);
+		farPlaced = fits;
+		return count + fits;
+	}
+
+	/**
+	 * The order that puts a run of far terrain's patches nearest the camera first, measured over the ground from the
+	 * camera to the nearest edge of each; of two as near, the one first now stays first. Null when they are in that order
+	 * already.
+	 */
+	static int[] nearestFirst(PlacedRun run, StructureBook<?, Held> book, it.unimi.dsi.fastutil.longs.Long2IntMap size, double cameraX, double cameraZ) {
+		int count = run.count();
+		double[] distance = new double[count];
+		Integer[] order = new Integer[count];
+		for (int i = 0; i < count; i++) {
+			long key = run.key(i);
+			StructureBook.Placement where = book.placementFor(key);
+			double across = size.get(key), dx = Math.max(Math.max(where.x() - cameraX, cameraX - where.x() - across), 0),
+				dz = Math.max(Math.max(where.z() - cameraZ, cameraZ - where.z() - across), 0);
+			distance[i] = dx * dx + dz * dz;
+			order[i] = i;
+		}
+		// (a stable sort: ties keep the order they have)
+		java.util.Arrays.sort(order, (a, b) -> Double.compare(distance[a], distance[b]));
+		int[] sorted = new int[count];
+		boolean same = true;
+		for (int i = 0; i < count; i++) {
+			sorted[i] = order[i];
+			same &= sorted[i] == i;
+		}
+		return same ? null : sorted;
 	}
 
 	/**
@@ -1964,6 +2097,9 @@ public final class TracedSun implements SunTracer {
 				first.structureBytes = one.structureBytes;
 				one.book.replaced(first);
 				one.structure = smaller;
+				one.structureAddress = smaller.address();
+				// (its instance in the top-level structure refers to the copy from this frame on)
+				touched(one);
 				one.structureSlab = compactedStructures;
 				one.structureBlock = (int) at[0];
 				one.structureOffset = at[1];
@@ -2110,6 +2246,7 @@ public final class TracedSun implements SunTracer {
 						made.structureOffset = structureAt[1];
 						made.structure = vulkan.createAccelerationStructure("traced light: a structure", made.structureSlab.block(made.structureBlock), made.structureOffset,
 							made.structureBytes, false);
+						made.structureAddress = made.structure.address();
 
 						for (int part = 0; part < parts; part++)
 							geometries.get(count * 3 + part).geometry().triangles().vertexData().deviceAddress(ofTints[part] ? made.tintAddress : made.meshAddress);
@@ -2123,6 +2260,7 @@ public final class TracedSun implements SunTracer {
 						fromArena |= inArena;
 						// (in the top-level structure from this very frame: the build is in the same commands, before it)
 						book.built(next, made);
+						touched(made);
 						if (compactable) {
 							if (book == sections)
 								sectionsVersion++;
@@ -2163,6 +2301,17 @@ public final class TracedSun implements SunTracer {
 			geometries.free();
 		}
 		return fromArena;
+	}
+
+	/**
+	 * A section's or far patch's structure was built anew or compacted: its instance refers to another structure, and its
+	 * run puts it as it is now when next brought up to date. (Moving structures are placed anew every frame.)
+	 */
+	private void touched(Held one) {
+		if (one.book == sections)
+			sectionsTouched.add(one.key);
+		else if (one.book == far)
+			farTouched.add(one.key);
 	}
 
 	/** The ordinary memory a structure's waiting copy was in, when there was a copy. */
@@ -2273,6 +2422,8 @@ public final class TracedSun implements SunTracer {
 		toOpenGl.close();
 		MemoryUtil.nmemFree(instancesScratch);
 		MemoryUtil.nmemFree(tableScratch);
+		sectionRun.close();
+		farRun.close();
 		for (VulkanDevice.Buffer made : buffers)
 			made.close();
 		buffers.clear();
