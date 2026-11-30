@@ -11,8 +11,9 @@ import com.comedymonkey.aetheris.gfx.api.GpuTexture;
  * in place of reading its shadow maps when one is set ({@link TerrainRenderer#setSunTracer}); with none set, nothing
  * changes. Solid terrain reads the frame's own rays ({@link #trace}); water, glass and what the game drew over the
  * terrain read the late rays, sent once those are drawn ({@link #traceLate}); the light in the air and the hand read
- * the sun's maps traced by rays ({@link #sunMaps}). The shadow maps are still drawn: far terrain reads them, and so does
- * whatever has no traced answer in a frame.
+ * the sun's maps traced by rays ({@link #sunMaps}). The sun's drawn shadow maps are drawn, after the rays are asked for,
+ * only in a frame that has no traced answer and where far terrain can read them (TerrainRenderer.drawnMapRead); the
+ * light sources' shadow pictures and far terrain's own map as before.
  * <p>
  * The terrain's solid meshes are not copied: while a tracer is set, the geometry arena's buffers are memory the tracer
  * gave ({@link #meshBuffers}), and it builds its structures from the meshes where they lie.
