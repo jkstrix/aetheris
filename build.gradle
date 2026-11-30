@@ -83,6 +83,8 @@ neoForge {
             ['farHoldOff', 'farOverrun', 'farMost', 'farStatus', 'farLinger'].each { name ->
                 if (project.hasProperty(name)) systemProperty 'aetheris.' + name, project.property(name).toString()
             }
+            // -PdevGlTrace logs each OpenGL error with the Java stack that raised it (gfx.gl46.Gl46Trace)
+            if (project.hasProperty('devGlTrace')) systemProperty 'aetheris.devGlTrace', project.property('devGlTrace').toString() ?: 'true'
             // -PdevPrefix=name saves the pictures as name-*.png in place of dev-*.png
             if (project.hasProperty('devPrefix')) systemProperty 'aetheris.devPrefix', project.property('devPrefix').toString()
             // -PdevFar draws far terrain from a made-up world (far.render.DevFarSource); -PdevFarDetail=384 sets how far its finest level reaches
@@ -181,6 +183,8 @@ dependencies {
     implementation(lwjglShaderc) { transitive = false }
     additionalRuntimeClasspath(lwjglShaderc) { transitive = false }
     additionalRuntimeClasspath("${lwjglShaderc}:natives-windows") { transitive = false }
+    // (and where the unit tests can load it: they compile the ray tracer's shader, gfx.vk.TraceShaderTest)
+    testRuntimeOnly("${lwjglShaderc}:natives-windows") { transitive = false }
 
     sableJar("maven.modrinth:sable:${sableVersion}") { transitive = false }
     compileOnly(fileTree(layout.buildDirectory.dir('veil')) {

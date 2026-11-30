@@ -85,6 +85,12 @@ public final class DebugOverlay implements LayeredDraw.Layer {
 				// (likewise only when frame generation is switched on)
 				if (AetherisConfig.FRAME_GENERATION.get())
 					lines.add(FrameGenerating.describe());
+				// (and motion blur, only when it is switched on)
+				if (AetherisConfig.MOTION_BLUR.get())
+					lines.add(MotionBlurring.describe(controller.engine()));
+				// (and automatic exposure only when it is switched on)
+				if (AetherisConfig.AUTO_EXPOSURE.get())
+					lines.add(AutoExposure.describe());
 				lines.add("(this full report costs about a millisecond a frame to draw)");
 			} else {
 				lines = EngineReport.brief(controller, enabled);

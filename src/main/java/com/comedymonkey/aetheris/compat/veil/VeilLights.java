@@ -120,6 +120,29 @@ public final class VeilLights {
 		hold(leavingOut);
 	}
 
+	/**
+	 * A dev tool (the dev remote, "veillight"): one of the point lights of Veil, warm and ten blocks wide, left at this
+	 * place for as long as the game runs, as another mod would make one. For trying what the engine and Veil each do
+	 * with a light of Veil without a mod that makes them.
+	 */
+	/** A dev tool (the dev remote, "veilbuffers"): the framebuffers of Veil's light pass and the main target, as OpenGL has them. */
+	public static String devBuffers() {
+		VeilRenderer veil = VeilRenderSystem.renderer();
+		if (veil == null)
+			return "Veil has not started";
+		foundry.veil.api.client.render.framebuffer.AdvancedFbo light = veil.getFramebufferManager().getFramebuffer(foundry.veil.api.client.render.framebuffer.VeilFramebuffers.LIGHT);
+		int main = net.minecraft.client.Minecraft.getInstance().getMainRenderTarget().frameBufferId;
+		return "Veil's light " + (light == null ? "framebuffer is not made" : com.comedymonkey.aetheris.gfx.gl46.Gl46Trace.describeFramebuffer(light.getId())) + " | the main target's "
+			+ com.comedymonkey.aetheris.gfx.gl46.Gl46Trace.describeFramebuffer(main);
+	}
+
+	public static void devLight(double x, double y, double z) {
+		VeilRenderer veil = VeilRenderSystem.renderer();
+		if (veil == null)
+			throw new IllegalStateException("Veil has not started");
+		veil.getLightRenderer().addLight(new PointLightData().setPosition(x, y, z).setRadius(10).setColor(1.0f, 0.75f, 0.45f).setBrightness(1.5f));
+	}
+
 	/** Veil draws all its lights again (from before the hand is drawn until the engine next draws its terrain). */
 	public static void close() {
 		leavingOut = false;

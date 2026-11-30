@@ -97,15 +97,19 @@ public final class AetherisClient {
 			event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(MOD_ID, "overlay"), new DebugOverlay(controller)));
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre event) -> {
 			SEGMENTS.mark(FrameSegments.FRAME_START, System.nanoTime());
+			com.comedymonkey.aetheris.gfx.gl46.Gl46Trace.frameStart();
 			TerrainStreamer terrain = terrain();
 			if (terrain != null) {
 				Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
 				terrain.setCamera(camera.x, camera.y, camera.z);
 			}
 			controller.frameStart(System.nanoTime());
+			// (automatic exposure reads the measurement due this frame and sets its exposure; nothing while it is off)
+			AutoExposure.frameStarted(Minecraft.getInstance());
 			// (frame generation forgets what it was given for the last frame; nothing runs while it is off)
 			FrameGenerating.frameStarted();
 			fancyNotFabulous();
+			stencilForVeil();
 		});
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Post event) -> {
 			SEGMENTS.mark(FrameSegments.FRAME_END, System.nanoTime());
@@ -311,6 +315,13 @@ public final class AetherisClient {
 		} catch (RuntimeException | Error e) {
 			controller.fail("bringing the world up to the window's size", e);
 		}
+		// motion blur, at the window's size, after the upscaler and before frame generation is given the frame (only while
+		// it is on; it puts back what it touches)
+		try {
+			MotionBlurring.worldFinished(engine, main.getColorTextureId(), main.width, main.height);
+		} catch (RuntimeException | Error e) {
+			controller.fail("drawing motion blur", e);
+		}
 		// frame generation is given the frame as it is now, before the interface, with depth, motion and the camera (only
 		// while it runs; it puts back what it touches, as the upscaler does)
 		if (FrameGenerating.active())
@@ -396,6 +407,16 @@ public final class AetherisClient {
 					controller.fail("keeping the world's depth for frame generation", e);
 				}
 			}
+			// motion blur makes its streaks here, from the world's depth, before the game clears it for the hand (only while
+			// it is on; off, it lets go of what it held and touches nothing)
+			if (engine != null && controller.drawsTerrain()) {
+				Minecraft mc = Minecraft.getInstance();
+				try {
+					MotionBlurring.levelDrawn(engine, RenderSize.lent() ? RenderSize.renderDepth() : mc.getMainRenderTarget().getDepthTextureId());
+				} catch (RuntimeException | Error e) {
+					controller.fail("making motion blur's streaks", e);
+				}
+			}
 		}
 	}
 
@@ -476,6 +497,16 @@ public final class AetherisClient {
 	 * (Each call is written as a lambda, not a method reference: a reference to one of VeilLights's methods is resolved,
 	 * loading the class, where it is written, before this could ask whether Veil is there.)
 	 */
+	/** For the dev remote: a point light of Veil at this place (compat.veil.VeilLights.devLight); nothing without Veil. */
+	static void devVeilLight(double x, double y, double z) {
+		withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.devLight(x, y, z));
+	}
+
+	/** For the dev remote: Veil's light framebuffer and the main target as OpenGL has them, into the log. */
+	static void devVeilBuffers() {
+		withVeil(() -> LOGGER.info("Dev: {}", com.comedymonkey.aetheris.compat.veil.VeilLights.devBuffers()));
+	}
+
 	private static void withVeil(Runnable call) {
 		if (!VEIL || veilBroken)
 			return;
@@ -488,7 +519,7 @@ public final class AetherisClient {
 	}
 
 	/** How far the game's own light from the sky is from its night level (0) to its day level (1); 0 where there is no sky. */
-	private static float daylight(Minecraft mc, float partial) {
+	static float daylight(Minecraft mc, float partial) {
 		return mc.level.dimensionType().hasSkyLight() ? Math.min(1, Math.max(0, (mc.level.getSkyDarken(partial) - 0.2f) / 0.8f)) : 0;
 	}
 
@@ -606,6 +637,32 @@ public final class AetherisClient {
 	private static boolean tookFabulous;
 
 	/**
+	 * With Veil installed, the main target is given a stencil buffer while the engine draws, if no mod has given it one.
+	 * <p>
+	 * Veil's light pass copies the main target's depth into its own light framebuffer before it draws its lights, so that
+	 * a light is not drawn on what stands in front of it. OpenGL makes such a copy only between depth buffers of the very
+	 * same format. Veil's light framebuffer holds depth and stencil in one (DEPTH32F_STENCIL8, seen on the card), which
+	 * is exactly what NeoForge gives a target whose stencil is switched on ({@code RenderTarget.enableStencil}); the main
+	 * target without it holds plain depth, the copy is refused ("GL_INVALID_OPERATION error generated. Depth formats do
+	 * not match", once for every light pass with a light of Veil in view) and Veil's lights are drawn against whatever
+	 * depth its framebuffer last held. That is so with Aetheris switched off as well: the fault is not of the engine's
+	 * making, but the engine draws into the main target and is where the cure belongs while it does.
+	 * <p>
+	 * Switching the stencil on is what other mods do (Create's library among them) and cannot be undone for a target:
+	 * it stays on when the engine is switched off, which harms nothing. The smaller target the world is drawn into at a
+	 * render scale under 100 follows the main target's (RenderSize).
+	 */
+	private static void stencilForVeil() {
+		if (!VEIL || controller == null || !controller.drawsTerrain())
+			return;
+		com.mojang.blaze3d.pipeline.RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
+		if (main.isStencilEnabled())
+			return;
+		main.enableStencil();
+		LOGGER.info("The main target is given a stencil buffer, as Veil's light pass needs of it to copy its depth");
+	}
+
+	/**
 	 * The game's Fabulous graphics draws see-through things into targets of their own and puts the picture together
 	 * afterwards; the engine draws them itself, into the game's main target, and the two cannot both be done. So while
 	 * the engine draws, Fabulous is set down to Fancy and the player is told; when the engine stops, the player's choice
@@ -635,7 +692,7 @@ public final class AetherisClient {
 
 	/** Gives the renderer the player's settings; see where it is called. */
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("Aetheris");
-	private static boolean tracedShadowsFailed;
+	private static final TracerSwitch tracerSwitch = new TracerSwitch();
 	private static int tracedShadowsFrames;
 
 	private static void settings(Minecraft mc, TerrainRenderer renderer, float[] sun, boolean fresh) {
@@ -670,7 +727,11 @@ public final class AetherisClient {
 		float wanted = AetherisConfig.SKY.get() && sunWay[1] > -0.05f ? 1 - 0.30f * facing * facing * facing * facing * facing * facing : 1;
 		// (once a frame, and by the clock: it used to move on with every pass, three times a frame, and so faster the
 		// higher the frame rate; the rate here is what it was at about 300 frames a second)
-		if (fresh) {
+		// (with automatic exposure on, by the game's time instead, so a recording made at a fixed step of it is the same
+		// however fast it is made: integration.AutoExposure)
+		if (fresh && AutoExposure.active()) {
+			glareAdapt = AutoExposure.easeGlare(mc, glareAdapt, wanted);
+		} else if (fresh) {
 			long now = System.nanoTime();
 			float seconds = Math.min((now - glareAt) / 1.0e9f, 0.25f);
 			glareAt = now;
@@ -684,21 +745,20 @@ public final class AetherisClient {
 		renderer.setTracedReflections(AetherisConfig.TRACED_REFLECTIONS.get());
 		renderer.setTracedBounce(AetherisConfig.TRACED_BOUNCE.get() / 100f);
 		boolean traced = (AetherisConfig.TRACED_SHADOWS.get() || Boolean.getBoolean("aetheris.devTraced")) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
-		if (!traced) {
-			renderer.setSunTracer(null);
-			tracedShadowsFailed = false;
-		} else if (renderer.sunTracer() == null && !tracedShadowsFailed) {
-			try {
-				// (the driver's compiled pipeline is kept in the game's folder, so a restart does not compile it again)
-				renderer.setSunTracer(com.comedymonkey.aetheris.gfx.vk.TracedSun.create(controller.engine().device(),
-					mc.gameDirectory.toPath().resolve(MOD_ID).resolve("vulkan-pipeline-cache.bin")));
-				EntityCapture.forget();
-				LOGGER.info("Traced shadows are on");
-			} catch (RuntimeException | LinkageError e) {
-				tracedShadowsFailed = true;
-				LOGGER.warn("Traced shadows could not start; the shadow maps are used. {}", e.toString());
-			}
-		} else if (fresh && Boolean.getBoolean("aetheris.devScreenshots") && renderer.sunTracer() != null && ++tracedShadowsFrames % 600 == 0) {
+		com.comedymonkey.aetheris.terrain.SunTracer tracerBefore = renderer.sunTracer();
+		// (the driver's compiled pipeline is kept in the game's folder, so a restart does not compile it again; and the new
+		// tracer is given to the renderer as it is made, so that a failure there counts as its failing to start)
+		com.comedymonkey.aetheris.terrain.SunTracer tracer = tracerSwitch.next(traced, tracerBefore, () -> {
+			com.comedymonkey.aetheris.terrain.SunTracer made = com.comedymonkey.aetheris.gfx.vk.TracedSun.create(controller.engine().device(),
+				mc.gameDirectory.toPath().resolve(MOD_ID).resolve("vulkan-pipeline-cache.bin"));
+			renderer.setSunTracer(made);
+			return made;
+		});
+		renderer.setSunTracer(tracer);
+		if (tracer != null && tracer != tracerBefore) {
+			EntityCapture.forget();
+			LOGGER.info("Traced shadows are on");
+		} else if (fresh && Boolean.getBoolean("aetheris.devScreenshots") && tracer != null && ++tracedShadowsFrames % 600 == 0) {
 			LOGGER.info("{}", renderer.sunTracer().stats());
 		}
 		// under water: how deep the camera is, found by going up through the water from it, and what lies on the water
@@ -807,7 +867,9 @@ public final class AetherisClient {
 		float partial = (float) event.getPartialTick();
 		float[] sun = SkyLight.sun(mc.level, partial);
 		org.joml.Vector3f look = event.getCamera().getLookVector();
-		float[] colour = com.comedymonkey.aetheris.core.SkyModel.horizon(sun[0], sun[1], sun[2], look.x, look.z, TerrainRenderer.exposure(daylight(mc, partial)));
+		// (with automatic exposure's change, which is exactly 1 while it is off)
+		float[] colour = com.comedymonkey.aetheris.core.SkyModel.horizon(sun[0], sun[1], sun[2], look.x, look.z,
+			TerrainRenderer.exposure(daylight(mc, partial)) * AutoExposure.gain());
 		event.setRed(colour[0]);
 		event.setGreen(colour[1]);
 		event.setBlue(colour[2]);
@@ -858,6 +920,8 @@ public final class AetherisClient {
 		if (engine != null && target == Minecraft.getInstance().getMainRenderTarget()) {
 			engine.terrainRenderer().targetRemade();
 			engine.upscaler().targetsRemade();
+			engine.motionBlur().targetsRemade();
+			engine.exposureMeter().targetsRemade();
 		}
 	}
 
@@ -874,6 +938,24 @@ public final class AetherisClient {
 			engine.terrainRenderer().beforeHand();
 		} catch (RuntimeException | Error e) {
 			controller.fail("keeping the picture before the hand", e);
+			return;
+		}
+		// the picture as it stands now, the world without the hand or the interface, is what automatic exposure measures
+		AutoExposure.beforeHand(Minecraft.getInstance());
+	}
+
+	/**
+	 * From the mixin: the game has drawn the hands, and is about to draw the screen's overlays (the inside of water, of a
+	 * block, fire). Motion blur marks the hand here, while the depth the hands were drawn into holds them alone.
+	 */
+	public static void handsDrawn() {
+		Engine engine = controller == null ? null : controller.engine();
+		if (engine == null || Minecraft.getInstance().level == null || !controller.drawsTerrain())
+			return;
+		try {
+			MotionBlurring.handsDrawn(engine);
+		} catch (RuntimeException | Error e) {
+			controller.fail("keeping the hand out of motion blur", e);
 		}
 	}
 

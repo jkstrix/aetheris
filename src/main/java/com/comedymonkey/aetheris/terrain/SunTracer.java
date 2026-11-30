@@ -91,9 +91,10 @@ public interface SunTracer extends AutoCloseable {
 	 * The shapes of what another renderer draws and moves on the GPU (Flywheel's kinetic parts and block entity visuals,
 	 * Create's contraption actors), for rays to be stopped by, as {@link #setEntities} takes the entities': quads, four
 	 * corners each, three floats a corner, relative to the place given. A set of their own beside the entities', so that
-	 * neither has to wait for the other to be given again. They stand until given again; none for none.
+	 * neither has to wait for the other to be given again. They stand until given again; none for none. A tracer that
+	 * keeps no such set leaves them out.
 	 */
-	void setParts(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ);
+	default void setParts(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {}
 
 	/**
 	 * The block atlas, for rays that meet a quad with holes in it to read: red, green, blue and alpha bytes, row by row.
