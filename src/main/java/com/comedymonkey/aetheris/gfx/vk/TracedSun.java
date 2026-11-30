@@ -3074,21 +3074,23 @@ public final class TracedSun implements SunTracer {
 				// under it dark ("pedestal lamp should be casting light downward"). Within half a block of the lamp each way,
 				// its own block:
 				//   quads with holes (the models of lanterns, torches, fires) never stop its light;
-				//   nothing there stops the light it throws down, which is what a shade is for. Whether a ray counts as going
-				//   down is decided with a grain that changes each frame, between a seventh and a half of its length
-				//   downwards, and the answers are steadied over time (shaders/trace/lamps.frag): with one fixed slope there
-				//   was a bright disc with a hard edge under every lamp (tried).
-				// Sideways and up, a fitting that is not of holes still shapes its lamp's light: a bollard's cap and louvres
-				// (with nothing in a lamp's own block counting, a street of bollards was lit evenly from end to end, tried).
-				// A whole block's faces are at its edges and are met as before.
+				//   nothing drawn apart from the terrain there (by a block entity or Flywheel: another mod's lamp head) stops
+				//   the light it throws down, which is what a shade is for. Whether a ray counts as going down is decided
+				//   with a grain that changes each frame, between a seventh and a half of its length downwards, and the
+				//   answers are steadied over time (shaders/trace/lamps.frag): with one fixed slope there was a bright disc
+				//   with a hard edge under every lamp (tried).
+				// The terrain's own quads without holes always count, there as anywhere: a lamp that is not at its block's
+				// middle (another mod's light, put where its lens is) has a wall within that half block, and with nothing
+				// there counting its light came through the wall onto the floor on the other side, in grains (seen, with a
+				// Veil light a block and a half behind a wall). Sideways and up a fitting still shapes its lamp's light: a
+				// bollard's cap and louvres (with nothing in a lamp's own block counting, a street of bollards was lit
+				// evenly from end to end, tried).
 				vec3 along = way / far;
 				float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));
-				bool stopped = false;
-				if (-along.y < 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn)) {
-					inLampsOwnBlock = true;
-					stopped = reach > 0.01 && blocked(from, along, clear, true, false, MASK_ALL);
-					inLampsOwnBlock = false;
-				}
+				bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
+				inLampsOwnBlock = true;
+				bool stopped = reach > 0.01 && blocked(from, along, clear, true, false, down ? MASK_TERRAIN : MASK_ALL);
+				inLampsOwnBlock = false;
 				stopped = stopped || reach > clear && blocked(from + along * clear, along, reach - clear, true, false, MASK_ALL);
 				if (!stopped) {
 					reaches[i / 21] |= 1u << uint(i % 21);

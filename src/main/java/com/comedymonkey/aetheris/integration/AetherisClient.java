@@ -513,8 +513,8 @@ public final class AetherisClient {
 	 * loading the class, where it is written, before this could ask whether Veil is there.)
 	 */
 	/** For the dev remote: a point light of Veil at this place (compat.veil.VeilLights.devLight); nothing without Veil. */
-	static void devVeilLight(double x, double y, double z) {
-		withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.devLight(x, y, z));
+	static void devVeilLight(double x, double y, double z, boolean stopped) {
+		withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.devLight(x, y, z, stopped));
 	}
 
 	/** For the dev remote: Veil's light framebuffer and the main target as OpenGL has them, into the log. */

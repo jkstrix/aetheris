@@ -136,11 +136,12 @@ public final class VeilLights {
 			+ com.comedymonkey.aetheris.gfx.gl46.Gl46Trace.describeFramebuffer(main);
 	}
 
-	public static void devLight(double x, double y, double z) {
+	/** @param stopped whether terrain stops its light (Veil's occlusion): the engine then sends rays for it */
+	public static void devLight(double x, double y, double z, boolean stopped) {
 		VeilRenderer veil = VeilRenderSystem.renderer();
 		if (veil == null)
 			throw new IllegalStateException("Veil has not started");
-		veil.getLightRenderer().addLight(new PointLightData().setPosition(x, y, z).setRadius(10).setColor(1.0f, 0.75f, 0.45f).setBrightness(1.5f));
+		veil.getLightRenderer().addLight(new PointLightData().setPosition(x, y, z).setRadius(10).setColor(1.0f, 0.75f, 0.45f).setBrightness(1.5f).setOcclusionEnabled(stopped));
 	}
 
 	/** Veil draws all its lights again (from before the hand is drawn until the engine next draws its terrain). */

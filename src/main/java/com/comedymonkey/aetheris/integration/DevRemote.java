@@ -154,8 +154,9 @@ final class DevRemote {
 				String[] parts = rest.split("\s+", 2);
 				System.setProperty(parts[0], parts.length > 1 ? parts[1] : "");
 			}
-			// a point light of Veil where the player stands, as another mod would make one (nothing without Veil)
-			case "veillight" -> AetherisClient.devVeilLight(mc.player.getX(), mc.player.getY() + 1, mc.player.getZ());
+			// a point light of Veil where the player stands, as another mod would make one (nothing without Veil);
+			// "veillight stopped" for one that terrain stops, as a mod asks for with Veil's occlusion
+			case "veillight" -> AetherisClient.devVeilLight(mc.player.getX(), mc.player.getY() + 1, mc.player.getZ(), rest.equalsIgnoreCase("stopped"));
 			// "turn 90" turns the player to the right at that many degrees a second, every frame, until "turn 0"
 			case "turn" -> {
 				turnRate = Double.parseDouble(rest);
