@@ -23,12 +23,13 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * tracer as its parts, with how each looks, for mirrored rays ({@link #poll}). The shadows and reflections of what turns
  * are therefore that frame or two behind it.
  * <p>
- * Making the quads again costs about 31 ns a quad on the CPU (IdleStructuresMeasurements: a third of a millisecond for
- * ten thousand), and the tracer builds its structure of them again each time it is given them. Most of what Flywheel
- * draws does not move from one frame to the next (a chest, a machine standing still, all of it out of sight): what comes
- * back is then the same, byte for byte, as what came back last time, and is neither made into quads again nor given to
- * the tracer again, which has it already. Comparing costs about a twentieth of the making. A frame with nothing written
- * down asks nothing of the GPU at all: no copy and no fence.
+ * Making the quads again costs about 35 ns a quad on the CPU (IdleStructuresMeasurements: 0.35 ms for ten thousand), and
+ * the tracer builds its structure of them again each time it is given them. Much of what Flywheel draws does not move
+ * from one frame to the next (a chest, a machine standing still, wherever it is in the loaded world, in sight or not):
+ * what comes back is then the same, byte for byte, as what came back last time, and is neither made into quads again nor
+ * given to the tracer again, which has it already. Copying and comparing costs about a twentieth of the making
+ * (docs/phases/15-idle-cost-of-moving-structures.md). A frame with nothing written down asks nothing of the GPU at all:
+ * no copy and no fence.
  * <p>
  * One capture is in flight at a time: a frame that begins while the last one's has not come back writes nothing down.
  * Render thread only.
