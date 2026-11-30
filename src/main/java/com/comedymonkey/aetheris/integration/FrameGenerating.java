@@ -181,6 +181,25 @@ final class FrameGenerating {
 	}
 
 	/**
+	 * The game has drawn the hands and is about to draw the screen's overlays: their depth is kept for frame generation.
+	 * The main target names, as its depth now, the depth the hands were drawn into: its own, or with Veil installed, Veil's
+	 * first-person framebuffer's, while that is bound (as integration.MotionBlurring reads it for the same reason).
+	 */
+	static void handsDrawn(Engine engine) {
+		VulkanPresenter presenter = VulkanPresenting.presenter();
+		if (presenter == null || !presenter.generating())
+			return;
+		// (imported afresh each frame: Veil makes its framebuffer again when the main target's size changes, and an
+		// identifier can come back naming another texture; closing the import only forgets it)
+		GpuTexture depth = engine.device().importTexture("frame generation/the hands' depth, as drawn", Minecraft.getInstance().getMainRenderTarget().getDepthTextureId());
+		try {
+			engine.upscaler().frameGenerationHandDepth(depth, engine.frames());
+		} finally {
+			depth.close();
+		}
+	}
+
+	/**
 	 * The world has been brought up to the window's size and the interface is next: everything frame generation is given
 	 * is written, and the presenter told so.
 	 *

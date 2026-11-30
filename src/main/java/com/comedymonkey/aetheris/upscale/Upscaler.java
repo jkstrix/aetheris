@@ -73,6 +73,10 @@ public final class Upscaler implements AutoCloseable {
 	private GpuTexture worldDepth;
 	private GpuFramebuffer worldDepthTarget;
 	private long worldDepthFrame = Long.MIN_VALUE;
+	/** The hands' depth kept for frame generation, and the frame it was kept in. */
+	private GpuTexture handsDepth;
+	private GpuFramebuffer handsDepthTarget;
+	private long handsDepthFrame = Long.MIN_VALUE;
 	private GpuTexture generationDepth, generationMotion;
 	private GpuFramebuffer generationTarget;
 	private long generationTargets = Long.MIN_VALUE;
@@ -228,6 +232,34 @@ public final class Upscaler implements AutoCloseable {
 	}
 
 	/**
+	 * Keeps the depth of the hands for frame generation, taken as soon as the game has drawn them, from the depth they
+	 * were drawn into, which then holds them alone (the game clears it before it draws them). That is the main target's
+	 * own depth, or with Veil installed the depth of Veil's first-person framebuffer, which the main target's depth never
+	 * receives: read from the main target at the end of the frame, as it first was, the hand had no depth with Veil, and
+	 * frame generation was given the world's depth and the camera's motion for it.
+	 *
+	 * @param handDepth the depth the hands were just drawn into
+	 * @param frame     the engine's frame number, which the depth is then known to belong to
+	 */
+	public void frameGenerationHandDepth(GpuTexture handDepth, long frame) {
+		int width = handDepth.width(), height = handDepth.height();
+		if (handsDepth == null || handsDepth.width() != width || handsDepth.height() != height) {
+			closeHandsDepth();
+			handsDepth = device.createTexture(TextureDesc.of("frame generation/the hands' depth", width, height, TextureFormat.R32F, MemoryCategory.FRAME));
+			handsDepthTarget = device.createFramebuffer(new FramebufferDesc("frame generation/the hands' depth", List.of(handsDepth), null));
+		}
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			device.pushDebugGroup("frame generation: the hands' depth, kept");
+			device.drawFullscreen(copyProgram, handsDepthTarget, List.of(new TextureBinding(0, handDepth, exact)), null);
+			device.popDebugGroup();
+		} finally {
+			scope.close();
+		}
+		handsDepthFrame = frame;
+	}
+
+	/**
 	 * Writes what frame generation reads of the world into two pictures on memory shared with Vulkan, turned over so their
 	 * first row is the top of the screen (shaders/upscale/fg_pack.frag): the depth, and the motion in render pixels with y
 	 * down. Once the world is drawn and brought up to the window's size.
@@ -251,7 +283,9 @@ public final class Upscaler implements AutoCloseable {
 			generationTarget = device.createFramebuffer(new FramebufferDesc("frame generation/what it is given", List.of(generationDepth, generationMotion), null));
 			generationTargets = targets;
 		}
-		GpuTexture frameDepth = importDepth(frameDepthHandle);
+		// (the hands' own depth where it was kept this frame; the frame's depth as it is now where no hands were drawn)
+		boolean hands = handsDepthFrame == frame && handsDepth != null && handsDepth.width() == renderWidth && handsDepth.height() == renderHeight;
+		GpuTexture frameDepth = hands ? handsDepth : importDepth(frameDepthHandle);
 		boolean kept = worldDepthFrame == frame && worldDepth != null && worldDepth.width() == renderWidth && worldDepth.height() == renderHeight;
 		uniformBytes.putFloat(0, renderWidth).putFloat(4, renderHeight).putFloat(8, 0).putFloat(12, 0);
 		uniformBytes.putFloat(16, kept ? 1 : 0).putFloat(20, 0).putFloat(24, 0).putFloat(28, 0);
@@ -271,8 +305,19 @@ public final class Upscaler implements AutoCloseable {
 	/** Lets go of what frame generation was given, while it is not in use: the kept depth and the imported pictures. */
 	public void releaseFrameGeneration() {
 		closeWorldDepth();
+		closeHandsDepth();
 		closeGenerationTargets();
 		worldDepthFrame = Long.MIN_VALUE;
+		handsDepthFrame = Long.MIN_VALUE;
+	}
+
+	private void closeHandsDepth() {
+		if (handsDepth == null)
+			return;
+		handsDepthTarget.close();
+		handsDepth.close();
+		handsDepthTarget = null;
+		handsDepth = null;
 	}
 
 	private void closeWorldDepth() {

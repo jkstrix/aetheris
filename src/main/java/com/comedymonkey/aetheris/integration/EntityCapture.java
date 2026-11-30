@@ -127,14 +127,46 @@ final class EntityCapture {
 		taken = Long.MIN_VALUE;
 	}
 
+	/** What this frame's entities are measured by: the camera, how far through the tick it is, the reach squared. */
+	private static boolean framed;
+	private static float framePartialTick;
+	private static double frameX, frameY, frameZ, frameLimit;
+
+	/** This frame's entities are given by this measure (set as they are given, by {@link #update}). */
+	static void frame(float partialTick, double cameraX, double cameraY, double cameraZ, double limit) {
+		framed = true;
+		framePartialTick = partialTick;
+		frameX = cameraX;
+		frameY = cameraY;
+		frameZ = cameraZ;
+		frameLimit = limit;
+	}
+
+	/** No entities are given this frame (rays off, or the capture has failed). */
+	static void noFrame() {
+		framed = false;
+	}
+
+	/**
+	 * Whether this entity's shape is with the tracer this frame, by the very test that put it there. The game's round
+	 * shadow is left out for exactly these and no others: measured any other way (it was once the entity's place at the
+	 * last tick against the camera now), an entity crossing the edge of the reach could go a frame with neither shadow,
+	 * or with both.
+	 */
+	static boolean givenThisFrame(Entity entity) {
+		return framed && given(entity, framePartialTick, frameX, frameY, frameZ, frameLimit);
+	}
+
 	/**
 	 * Gives the tracer the shapes of the entities within {@code reach} blocks of the camera, if they have changed since
 	 * they were last given.
 	 */
 	static void update(Minecraft mc, TerrainRenderer renderer, float reach, float partialTick, double cameraX, double cameraY, double cameraZ) {
+		noFrame();
 		if (failed || mc.level == null || renderer.sunTracer() == null)
 			return;
 		double limit = (double) reach * reach;
+		frame(partialTick, cameraX, cameraY, cameraZ, limit);
 		long now = 17;
 		for (Entity entity : mc.level.entitiesForRendering())
 			if (given(entity, partialTick, cameraX, cameraY, cameraZ, limit))

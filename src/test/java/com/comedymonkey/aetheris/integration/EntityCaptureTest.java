@@ -112,6 +112,22 @@ class EntityCaptureTest {
 	}
 
 	@Test
+	void theRoundShadowIsLeftOutForExactlyTheEntitiesGivenThisFrame() throws ReflectiveOperationException {
+		double limit = (double) reach() * reach();
+		ArmorStand crossing = standAt(260, 0, 0);
+		crossing.xOld = CAMERA_X + 250;
+		EntityCapture.noFrame();
+		assertFalse(EntityCapture.givenThisFrame(standAt(2, 0, 0)), "with nothing given this frame every entity keeps the round shadow");
+		// (its place at the tick is beyond the reach, where it is drawn a quarter through the tick is within it: it is
+		// given, so the round shadow goes; measured at the tick it would have had both)
+		EntityCapture.frame(0.25f, CAMERA_X, CAMERA_Y, CAMERA_Z, limit);
+		assertTrue(EntityCapture.givenThisFrame(crossing));
+		EntityCapture.frame(0.75f, CAMERA_X, CAMERA_Y, CAMERA_Z, limit);
+		assertFalse(EntityCapture.givenThisFrame(crossing));
+		EntityCapture.noFrame();
+	}
+
+	@Test
 	void anInvisibleEntityIsNeverGiven() throws ReflectiveOperationException {
 		ArmorStand stand = standAt(2, 0, 0);
 		assertTrue(given(stand, 0));

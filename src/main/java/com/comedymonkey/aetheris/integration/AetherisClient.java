@@ -462,6 +462,7 @@ public final class AetherisClient {
 				if (byRays) {
 					EntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ);
 				} else {
+					EntityCapture.noFrame();
 					if (renderer.sunTracer() != null)
 						renderer.sunTracer().setEntities(null, 0, 0, 0, 0);
 					EntityCapture.forget();
@@ -816,8 +817,9 @@ public final class AetherisClient {
 		return entitiesByRays && controller != null && controller.drawsTerrain() && mc.level != null && AetherisConfig.ENTITY_SHADOWS.get()
 			&& AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get() && mc.level.dimensionType().hasSkyLight()
 			&& mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, entity.blockPosition()) >= 10
-			// (and only as far out as entities are given to the ray tracer: beyond that the game's round patch is its shadow)
-			&& entity.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition()) <= (double) ENTITY_RAY_REACH * ENTITY_RAY_REACH;
+			// (and only for the entities given to the ray tracer this frame, by the test that gave them: beyond the reach the
+			// game's round patch is the shadow)
+			&& EntityCapture.givenThisFrame(entity);
 	}
 
 	/**
@@ -959,6 +961,12 @@ public final class AetherisClient {
 			MotionBlurring.handsDrawn(engine);
 		} catch (RuntimeException | Error e) {
 			controller.fail("keeping the hand out of motion blur", e);
+			return;
+		}
+		try {
+			FrameGenerating.handsDrawn(engine);
+		} catch (RuntimeException | Error e) {
+			controller.fail("keeping the hands' depth for frame generation", e);
 		}
 	}
 
