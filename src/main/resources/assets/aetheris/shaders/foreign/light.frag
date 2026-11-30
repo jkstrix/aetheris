@@ -184,6 +184,27 @@ void main() {
 	// light. Both were tried, and the owner's lamps stayed painted, or glowed in part.)
 	float most = max(drawn.r, max(drawn.g, drawn.b));
 	float glows = !hand && marked * 255.0 > 236.5 && marked * 255.0 < 252.5 ? smoothstep(0.3, 0.65, most) : 0.0;
+	// how bright the light of the place could make anything drawn here, as the game draws it
+	vec3 placeLight = lightmapColor(uLightmap, levels).rgb;
+	float could = max(placeLight.r, max(placeLight.g, placeLight.b));
+	// How much of the pixel is left as it was drawn, where that is not how much it glows (glowing eyes, below), and what
+	// it is left as.
+	float kept = -1.0;
+	vec3 asDrawn = drawn.rgb;
+	// Glowing eyes (a spider's, an enderman's, a phantom's), a breeze's eyes, a warden's glowing parts, the drowned's
+	// eyes and mouth and a glow squid's bright parts (integration.GlowMarks, GlowLayer): they carry a mark of their own,
+	// 230 of 255, left in the frame's alpha as they were drawn (a texel partly clear leaves more, which falls in the
+	// full-brightness mark's range above and glows by it). They are left as drawn, in the light of the place or none: the
+	// game draws them at full brightness over the creature, and relit as the creature is they were put back into its light
+	// and did not glow by day. Bloom spreads them less where the place is bright: the same glow is a smaller part of a
+	// bright day than of the night, and spread as strongly as a lamp's lens it would blur the creature's face.
+	if (!hand && marked * 255.0 > 226.5 && marked * 255.0 <= 236.5) {
+		kept = 1.0;
+		glows = mix(0.8, 0.35, smoothstep(0.35, 0.6, could));
+		// (under water seen through the water as the creature is: a drowned's eyes fade into the murk with it)
+		if (lookSubmerged())
+			asDrawn = lookWater(asDrawn, position);
+	}
 	// (and, for what is drawn in a way that loses the mark: what is bright and inside a block that is a light source)
 	if (!hand && glows == 0.0 && most > 0.45) {
 		int count = int(uLightInfo.x + 0.5);
@@ -206,15 +227,12 @@ void main() {
 			}
 		}
 	}
-	// And a creature's glowing eyes, which the game draws by a way of its own that takes no light and so carries no
-	// mark: in the dark they are known by being drawn far brighter than anything the light of the place could show.
-	// (That rule tells nothing where a lamp lights its own surroundings, which is why lamps are not known by it; an
-	// enderman's eyes in the night are another matter. By day they are not told apart, nor seen to glow.)
-	if (!hand && glows == 0.0) {
-		vec3 placeLight = lightmapColor(uLightmap, levels).rgb;
-		float could = max(placeLight.r, max(placeLight.g, placeLight.b));
+	// And what glows of a creature drawn without the mark above (a mod's glowing parts drawn its own way): in the dark it
+	// is known by being drawn far brighter than anything the light of the place could show. (That rule tells nothing where
+	// a lamp lights its own surroundings, which is why lamps are not known by it; and nothing by day, where the mark is
+	// what tells.)
+	if (!hand && glows == 0.0)
 		glows = 0.8 * smoothstep(could * 1.3 + 0.25, could * 1.3 + 0.5, most) * (1.0 - smoothstep(0.35, 0.6, could));
-	}
 	if (hand) {
 		// A light carried glows too: the brightest parts of what is held on the side of the screen a light is held on
 		// (its flame, not its stick; not the arm that holds it; and not the sword in the other hand). How bright a part
@@ -235,7 +253,7 @@ void main() {
 			glows = smoothstep(0.8, 0.97, own);
 		relit *= 1.0 + 0.25 * glows;
 	} else
-		relit = mix(relit, drawn.rgb, glows);
+		relit = kept >= 0.0 ? mix(relit, asDrawn, kept) : mix(relit, drawn.rgb, glows);
 	// and whatever else may go wrong in the sums, a thing is never painted out: it keeps the colour it was drawn in
 	if (any(isnan(relit)) || any(isinf(relit)))
 		relit = drawn.rgb;

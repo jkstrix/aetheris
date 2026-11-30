@@ -69,6 +69,13 @@ public interface GfxDevice extends ComputeDevice {
 	default void readOwnPixels() {}
 
 	/**
+	 * Sets the constant colour blending may use (OpenGL's blend colour), in the state the game draws with as much as the
+	 * engine's: for another renderer's drawing that marks what it draws by a constant (integration.GlowMarks). Nothing the
+	 * engine or the game draws otherwise blends with it.
+	 */
+	default void blendConstant(float red, float green, float blue, float alpha) {}
+
+	/**
 	 * The same, for a pass that binds textures only to the first {@code unitCount} texture units (0 for a pass that binds
 	 * none): only those units' bindings are saved and put back, which is most of what saving costs. A call inside the
 	 * scope that binds to a higher unit leaves that unit changed.

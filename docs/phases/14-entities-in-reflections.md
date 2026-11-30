@@ -1,7 +1,8 @@
-# Creatures, the player, block entities and Create's parts in traced reflections (RT7)
+# Creatures, the player, block entities and Create's parts in traced reflections (RT7); glowing eyes by day (RT13)
 
-Date: 2026-11-30. Open item RT7 of `docs/open-items.md` ("the reflection ray uses mask `0x01`, terrain only"). Built on
-branch `rt-reflections`. Unit-tested, the ray shader compiled in the tests with the compiler the game uses. **Nothing here
+Date: 2026-11-30. Open items RT7 of `docs/open-items.md` ("the reflection ray uses mask `0x01`, terrain only") and RT13
+("glowing eyes by day: switched off where the place is bright"), the second half of this note. Built on branch
+`rt-reflections`. Unit-tested, the ray shader compiled in the tests with the compiler the game uses. **Nothing here
 has run on a graphics card or been seen in the game**: see "Not verified, plainly" and "To verify on the card".
 
 Everything here rides on Traced Reflections (`tracedReflections`, with `reflections`): it is reached only while a tracer
@@ -186,3 +187,83 @@ With traced shadows and Traced Reflections on, at 3840 by 2160:
 11. **Frame time** over a lake with twenty creatures, against main before this branch; the tracer's statistics line.
     Enter a world with many kinds of creature: note any hitch in the first second (textures being read).
 12. Change resource pack: creatures' reflections take the new textures' colours within a few frames.
+
+# Glowing eyes by day (RT13)
+
+## Why the relighting took them away
+
+The game draws glowing eyes (a spider's, an enderman's, a phantom's: the render type `eyes`) as the creature's head drawn
+again with a texture that is clear but for the eyes, added to the picture (blending one and one) by a shader that takes no
+light texture (`rendertype_eyes.fsh`, read in the game's jar). A breeze's eyes and a warden's glowing parts
+(`entity_translucent_emissive`) likewise take none. So they never carried the engine's mark of full brightness, which
+rides in the light texture's alpha (`mixin.LightTextureMixin`); and the additive blending added their alpha to the
+head's, which was whole already. `foreign/light.frag` could know them only by brightness: "drawn far brighter than the
+light of the place could show", which it switched off as the place's light rose (`1.0 - smoothstep(0.35, 0.6, could)`),
+because in a bright place it tells nothing. By day they were relit as any pixel of the creature (put back into its
+light) and given no bloom. The drowned's eyes and mouth (`integration/DrownedGlow`, added this morning) are drawn as eyes
+too, and fared the same; and its layer added its whole colour on top of the lit skin, so by day they were twice their
+colour, near white. Glow squids are drawn in block light 15 by the game, which is not the full-brightness corner of the
+light texture unless the sky light is 15 too: not marked, and by day not told apart.
+
+## What was built
+
+| Part | Where | What it does |
+|---|---|---|
+| The glow mark | `integration/GlowMarks.java`, `mixin/RenderStateShardMixin.java`, `GfxDevice.blendConstant` | When a render type of the game's glowing kinds has set the game's state up to draw (`eyes` blending additively, `entity_translucent_emissive` blending by alpha; checked by its transparency's name through `CompositeStateAccessor`), its blending is changed in the alpha only: the frame's alpha becomes the texel's alpha times a constant (the blend colour's alpha, 230 of 255) plus the frame's own times what is clear of the texel. The colour is blended exactly as the game blends it. The blend colour goes back to nothing when the render type is cleared. Only while the engine draws and Entity Lighting is on |
+| Reading it | `shaders/foreign/light.frag` | A mark from 227 to 236 is the glow mark: the pixel is left as it was drawn (seen through the water under water, as the creature is), and given to bloom 0.8 in the dark, 0.35 where the place is bright (the thresholds the old rule used). A texel partly clear leaves a value above the mark, which falls in the full-brightness range (237 to 252) and glows by that. The old rule by brightness stays, for what a mod draws its own way |
+| Glow layers | `integration/GlowLayer.java` (new), `DrownedGlow.java` (now one), `GlowSquidGlow.java` (new) | A layer drawn as eyes, with a texture made from the creature's own: its glowing texels opaque and everything else clear (it was opaque black, which would have taken the mark over the whole head). What it adds is the glowing texels' colour times how far the light the creature is drawn in falls short of full (the game's light texture there, read through `LightTextureAccessor`): a glowing texel is its own colour in any light, and never twice it. The glow squid's layer marks its spots and stripes (green of 150 and more) and adds nothing to them, the squid being drawn bright already; it goes dark with the squid when hurt and brightens with it over ten ticks |
+
+### Bloom by day and by night
+
+What is marked glowing is spread by bloom as `frame colour × glows` (`bloom/bright.frag`, unchanged). A lamp's lens is
+spread at up to 1. Eyes are 0.8 in the dark, as the old rule had them, and 0.35 in a bright place: the same glow is a
+smaller part of a bright scene, and spread at a lamp's strength by day it would blur into the face. A vanilla spider's
+eye by day is as the game draws it, the head's lit colour with the eye's red added: as bright as in the game, with a
+soft rim of bloom.
+
+## Tests
+
+New: `GlowMarksTest` (6): which render types are marked, and only with the game's own blending; the mark against
+light.frag's two ranges (read from the shader's text: the mark inside the glow range, the game's 239 and Flywheel's 251
+outside it, the two ranges meeting), and for every texel alpha over a head drawn in any light or at full brightness, what
+blending leaves is read as glowing by one mark or the other from a fifth covered up, and nothing there leaves the head
+unmarked; light.frag compiles for OpenGL with shaderc, with the mark read and in its copying fallback; a glow layer's
+colour (by night nearly all its colour, by day nothing added but marked, a squid brightening half of each); a glow
+texture's texels (the drowned's eye opaque, its skin clear); the glow squid's spots and stripes glow and its body does
+not, with the colours of the game's texture. `UnderwaterGlowTest` passes unchanged.
+
+## Risks
+
+- **Veil.** With Veil drawing entities into framebuffers of its own, whether the frame's alpha survives to the
+  relighting is as it is for the full-brightness mark: not looked at here.
+- **The blend colour** is OpenGL's one constant; nothing in the game, Flywheel or the engine was found using it. A mod
+  that blends with the constant colour without setting it would see 230 of 255 in its alpha while an eyes type is being
+  drawn (set and put back around each such draw only).
+- **A mod's render type named `eyes`** blending additively is marked too, as it should be; one blending otherwise is
+  left alone and glows only in the dark, as before.
+- **A pixel kept as drawn** is the game's lighting of the head under the eye as well as the eye: in a traced shadow by
+  day a spider's eye keeps the head's sunlit colour under it, a pixel or two.
+
+## Not verified, plainly (RT13)
+
+- Nothing has run in the game. The mixin into `RenderStateShard.setupRenderState`/`clearRenderState` (the render type's
+  own call, after its pieces of state are set up: `RenderType.draw` in the decompiled 1.21.1 source) and
+  `RenderSystem.blendFuncSeparate` with `CONSTANT_ALPHA` were checked against the decompiled sources and compile.
+- That the game's eye textures are clear but for the eyes was read from the game's own files (spider, enderman: a
+  palette whose black is fully transparent; phantom: clear black but for four texels).
+- The light texture's layout (block light across, sky light down) is read from `LightTexture.updateLightTexture`.
+
+## To verify on the card (RT13)
+
+With the engine on and Entity Lighting on:
+
+1. **Spiders, endermen, a phantom** at noon in open sun, in a shadow by day, at dusk and at night: the eyes read as
+   glowing in each, a soft bloom by day and a stronger one at night; never white blobs.
+2. **The drowned**, by day in shallow sunlit water and at night in deep water: eyes and mouth glow in their own blue-green
+   by day (not near white), at night as before; far off in the murk they fade with the creature.
+3. **Glow squids** by day in sunlit water: the pale spots and stripes glow, the dark body is relit as any creature; hit
+   one: it goes dark and its glow comes back over half a second.
+4. **A breeze** (trial chambers) and **a warden** if to hand: their eyes, and the warden's heart and spots, glow.
+5. **Entity Lighting off**, and the engine off (F10): the creatures as the game draws them (the drowned's and glow
+   squid's layers are not drawn; nothing is marked).
+6. **With Veil**: the same checks with Veil installed.

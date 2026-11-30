@@ -83,6 +83,7 @@ public final class AetherisClient {
 		});
 		modBus.addListener(McPbrAtlases::onStitched);
 		modBus.addListener(DrownedGlow::onAddLayers);
+		modBus.addListener(GlowSquidGlow::onAddLayers);
 		// (the textures creatures and block entities are drawn with, whose colours the ray tracer is told: another resource
 		// pack may make every one of them another)
 		modBus.addListener((net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent event) -> event
