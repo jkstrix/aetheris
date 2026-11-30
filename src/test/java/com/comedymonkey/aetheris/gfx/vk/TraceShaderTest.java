@@ -1,0 +1,458 @@
+package com.comedymonkey.aetheris.gfx.vk;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.lwjgl.util.shaderc.Shaderc.*;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.lwjgl.system.MemoryUtil;
+
+import com.comedymonkey.aetheris.mesh.TerrainVertex;
+import com.comedymonkey.aetheris.shader.GlslPreprocessor;
+import com.comedymonkey.aetheris.testing.TestNatives;
+
+/**
+ * The ray tracer's shaders, as far as they can be checked without a graphics card: each is compiled to SPIR-V by the
+ * same compiler the game uses (shaderc), and what the Java side writes and the GLSL side reads is checked to agree:
+ * bindings, the push constants' layout, the strides of the buffers, the numbers both sides spell out, and the ways
+ * numbers are squeezed into one float on one side and taken apart on the other.
+ * <p>
+ * The tracer's own compute shader is TracedSun.SHADER; the rest are the engine's OpenGL shaders under shaders/trace,
+ * which store the rays' starts (depth.comp, mirror.comp), steady and gather the answers (denoise.frag, bounce.frag) and
+ * draw still water's depth (water.frag). Whether they do the right thing on a card is for the game: see
+ * docs/phases/13-tracer-tests.md.
+ */
+class TraceShaderTest {
+	private static final Path ROOT = Path.of(System.getProperty("aetheris.mainSources")).resolveSibling("resources").resolve("assets/aetheris/shaders");
+	private static final GlslPreprocessor.SourceLoader FILES = path -> {
+		Path file = ROOT.resolve(path);
+		try {
+			return Files.isRegularFile(file) ? Optional.of(Files.readString(file)) : Optional.empty();
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	};
+
+	private static String shader;
+
+	@BeforeAll
+	static void compilerReady() throws ReflectiveOperationException {
+		// (shaderc's natives are on the tests' class path for Windows only, as the game's are)
+		org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows"), "shaderc is here for Windows only");
+		TestNatives.ready();
+		Field field = TracedSun.class.getDeclaredField("SHADER");
+		field.setAccessible(true);
+		shader = (String) field.get(null);
+	}
+
+	private static int constant(String name) throws ReflectiveOperationException {
+		Field field = TracedSun.class.getDeclaredField(name);
+		field.setAccessible(true);
+		return field.getInt(null);
+	}
+
+	/** The tracer's shader as TracedSun compiles it, with the mirror's debug picture on or off. */
+	private static Spirv tracer(boolean debugMirror) {
+		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shader.replace("%DEBUG_MIRROR%", Boolean.toString(debugMirror)));
+		try {
+			return new Spirv(spirv);
+		} finally {
+			MemoryUtil.memFree(spirv);
+		}
+	}
+
+	private static String file(String path) {
+		return GlslPreprocessor.process(path, FILES, Map.of()).source();
+	}
+
+	/** The first group of the first match of a pattern, which must be there. */
+	private static String find(String source, String regex, String what) {
+		Matcher matcher = Pattern.compile(regex).matcher(source);
+		assertTrue(matcher.find(), what + " was not found (/" + regex + "/): the shader has changed and this test must learn the new form");
+		return matcher.group(1);
+	}
+
+	// ---- the tracer's own shader
+
+	@Test
+	void theTracersShaderCompilesForVulkanWithTheMirrorsDebugPictureOnAndOff() {
+		assertFalse(tracer(false).bindings.isEmpty());
+		assertFalse(tracer(true).bindings.isEmpty());
+	}
+
+	@Test
+	void theTracersShaderBindsExactlyWhatItsDescriptorSetIsMadeWith() {
+		List<DescriptorBinding> read = new ArrayList<>(tracer(false).bindings), made = new ArrayList<>(TracedSun.BINDINGS);
+		read.sort(Comparator.comparingInt(DescriptorBinding::binding));
+		made.sort(Comparator.comparingInt(DescriptorBinding::binding));
+		assertEquals(made, read);
+	}
+
+	@Test
+	void thePushConstantsAreWhereTraceWritesThemAndAsLongAsThePipelineSays() throws ReflectiveOperationException {
+		Spirv spirv = tracer(false);
+		Map<String, Integer> offsets = spirv.memberOffsets(spirv.pushConstantBlock());
+		// trace(): the light's direction and the frame at 0, the four whole numbers at 16, then the sun's light, the sky
+		// overhead and the horizon, each four floats
+		assertEquals(Map.of("towardsSun", 0, "bases", 16, "sunLight", 32, "overhead", 48, "horizon", 64), offsets);
+		assertEquals(constant("PUSH_BYTES"), 64 + 16, "the push constants' size the pipeline is made with is the block's");
+	}
+
+	@Test
+	void theTableAndTheLightsAreReadSixteenBytesAnEntryAsTheyAreWritten() throws ReflectiveOperationException {
+		Spirv spirv = tracer(false);
+		int tableStride = spirv.arrayStride(spirv.struct("Table"), 0), lightStride = spirv.arrayStride(spirv.struct("Lights"), 0);
+		assertEquals(16, tableStride, "a uvec4 an element");
+		int perStructure = Integer.parseInt(find(shader, "uint\\(frame\\.bases\\.x \\+ structure\\) \\* (\\d+)u", "the table entries a structure has"));
+		assertEquals(constant("TABLE_ENTRY_BYTES"), perStructure * tableStride, "TracedSun's table entry is as many bytes as the shader steps over");
+		assertEquals(16, lightStride, "trace() writes each light as four floats");
+		assertEquals(4, spirv.arrayStride(spirv.struct("Vertices"), 0), "a vertex is read a word at a time");
+		int words = Integer.parseInt(find(shader, "const uint WORDS = (\\d+)u;", "the words in a vertex"));
+		assertEquals(TerrainVertex.BYTES, words * 4, "and as many words as mesh.TerrainVertex has bytes");
+	}
+
+	@Test
+	void theKindsOfGeometryAreNumberedAlikeOnBothSides() throws ReflectiveOperationException {
+		assertEquals(constant("KIND_HOLED"), Integer.parseInt(find(shader, "KIND_HOLED = (\\d+)u", "KIND_HOLED")));
+		assertEquals(constant("KIND_TINTS"), Integer.parseInt(find(shader, "KIND_TINTS = (\\d+)u", "KIND_TINTS")));
+		assertEquals(0, constant("KIND_SOLID"), "solid is what a geometry with no kind written is");
+		assertTrue(constant("KIND_TINTS") < 4, "two bits a geometry");
+	}
+
+	@Test
+	void theVertexFlagsTheShaderSpellsOutAreTheVertexsOwn() throws ReflectiveOperationException, IOException {
+		// (the ray shader has no lib/terrain_frame.glsl: it writes the flags it reads as numbers)
+		int fluid = TerrainVertex.FLAG_FLUID, cutout = TerrainVertex.FLAG_CUTOUT, lava = TerrainVertex.FLAG_FLUID | TerrainVertex.FLAG_EMITS_WHOLE;
+		assertTrue(shader.contains("(flags & " + fluid + "u) == 0u"), "joined glass is not a fluid");
+		assertTrue(shader.contains("(flags & " + cutout + "u) != 0u"), "a light's own quads are quads with holes");
+		assertTrue(shader.contains("(marks & " + cutout + "u) != 0u"), "clear glass with holes");
+		assertTrue(shader.contains("(marks & " + lava + "u) == " + lava + "u"), "a fluid that gives light (lava) stands in no lamp's way");
+		// and the engine's own shaders, which have them by name (water.frag reads FLAG_FLUID)
+		Matcher flag = Pattern.compile("const uint (FLAG_[A-Z_]+) = (\\d+)u;").matcher(Files.readString(ROOT.resolve("lib/terrain_frame.glsl")));
+		int found = 0;
+		while (flag.find()) {
+			assertEquals(TerrainVertex.class.getField(flag.group(1)).getInt(null), Integer.parseInt(flag.group(2)), flag.group(1));
+			found++;
+		}
+		assertEquals(8, found, "every flag of the vertex's byte");
+	}
+
+	@Test
+	void sixtyThreeLightsComeBackAsTwentyOneBitsInEachOfThreeNumbersAndTheLightingPassReadsThemSo() throws ReflectiveOperationException, IOException {
+		int most = constant("MOST_LIGHTS");
+		int perNumber = Integer.parseInt(find(shader, "reaches\\[i / (\\d+)\\]", "the lights a number holds"));
+		assertTrue(shader.contains("1u << uint(i % " + perNumber + ")"));
+		assertEquals(most, 3 * perNumber, "three numbers (red, green, blue) hold every light asked about");
+		assertTrue(1 << perNumber <= 1 << 24, "and each a whole number a 32-bit float holds exactly");
+		String lighting = Files.readString(ROOT.resolve("lib/lighting.glsl"));
+		assertEquals(most, Integer.parseInt(find(lighting, "if \\(i >= (\\d+)\\)\\s*return 1\\.0;", "the lighting pass's last traced light")));
+		assertEquals(perNumber, Integer.parseInt(find(lighting, "int word = i / (\\d+);", "the lighting pass's lights a number")));
+		assertEquals(perNumber, Integer.parseInt(find(lighting, "uint bit = uint\\(i % (\\d+)\\);", "the lighting pass's bit")));
+		// the bits survive the trip through the float image: every light reaching is the largest number there can be
+		float all = (float) ((1 << perNumber) - 1);
+		assertEquals((1 << perNumber) - 1, (int) (all + 0.5f), "uvec3(here.rgb + 0.5) gives back every bit");
+	}
+
+	@Test
+	void theTracerWorksOutATrianglesCornersAsTheIndicesSayThem() {
+		// (in the shader, triangle p of a geometry is of quad p / 2, and its corners are these of the quad's four)
+		String rule = "\\(primitive & 1\\) == 0 \\? uvec3\\((\\d)u, (\\d)u, (\\d)u\\) : uvec3\\((\\d)u, (\\d)u, (\\d)u\\)";
+		Matcher matcher = Pattern.compile(rule).matcher(shader);
+		int times = 0;
+		while (matcher.find()) {
+			int[][] corners = new int[2][3];
+			for (int i = 0; i < 6; i++)
+				corners[i / 3][i % 3] = Integer.parseInt(matcher.group(i + 1));
+			int quads = 3;
+			long indices = MemoryUtil.nmemAlloc(quads * 6L * Integer.BYTES);
+			try {
+				TracedSun.quadIndices(indices, quads);
+				for (int primitive = 0; primitive < quads * 2; primitive++)
+					for (int corner = 0; corner < 3; corner++)
+						assertEquals((primitive >> 1) * 4 + corners[primitive & 1][corner], MemoryUtil.memGetInt(indices + (primitive * 3L + corner) * 4),
+							"triangle " + primitive + ", corner " + corner);
+			} finally {
+				MemoryUtil.nmemFree(indices);
+			}
+			times++;
+		}
+		assertEquals(2, times, "both places the shader works out corners (a ray's candidate, and what it met) were checked");
+	}
+
+	// ---- what goes into one float and comes out again
+
+	@Test
+	void aSurfacesDirectionSqueezedByDepthCompIsTakenApartByTheTracerExactly() {
+		String depth = file("trace/depth.comp");
+		int scale = (int) Float.parseFloat(find(depth, "\\.xy \\* ([0-9.]+) \\+ 0\\.5\\)", "depth.comp's scale"));
+		int step = (int) Float.parseFloat(find(depth, "squeezed\\.x \\+ squeezed\\.y \\* ([0-9.]+)\\)", "depth.comp's step"));
+		int mask = Integer.parseInt(find(shader, "vec2\\(squeezed & (" + scale + ")u, squeezed >> \\d+ & \\d+u\\) / " + scale + "\\.0", "the tracer's mask for a surface's direction"));
+		int shift = Integer.parseInt(find(shader, "vec2\\(squeezed & " + mask + "u, squeezed >> (\\d+) & " + mask + "u\\)", "the tracer's shift"));
+		roundTrip(scale, step, mask, shift);
+	}
+
+	@Test
+	void aMirroredRaysDirectionSqueezedByMirrorCompIsTakenApartByTheTracerExactly() {
+		String mirror = file("trace/mirror.comp");
+		int scale = (int) Float.parseFloat(find(mirror, "\\* 0\\.5 \\+ 0\\.5\\) \\* ([0-9.]+) \\+ 0\\.5\\)", "mirror.comp's scale"));
+		int step = (int) Float.parseFloat(find(mirror, "squeezed\\.x \\+ squeezed\\.y \\* ([0-9.]+)\\)", "mirror.comp's step"));
+		int mask = Integer.parseInt(find(shader, "vec2\\(squeezed & (" + scale + ")u, squeezed >> \\d+ & \\d+u\\) / " + scale + "\\.0", "the tracer's mask for a mirrored ray"));
+		int shift = Integer.parseInt(find(shader, "vec2\\(squeezed & " + mask + "u, squeezed >> (\\d+) & " + mask + "u\\)", "the tracer's shift"));
+		roundTrip(scale, step, mask, shift);
+	}
+
+	/**
+	 * Every pair of numbers 0 to {@code scale}, squeezed as OpenGL does (one more than x plus y times the step, in a
+	 * float), comes back as the tracer takes it apart (the float less one, rounded, masked and shifted).
+	 */
+	private static void roundTrip(int scale, int step, int mask, int shift) {
+		assertEquals(1 << shift, step, "the step is the shift");
+		assertTrue(step > scale, "x never reaches into y");
+		for (int y = 0; y <= scale; y += y < scale - 2 ? 7 : 1)
+			for (int x = 0; x <= scale; x++) {
+				float squeezed = 1.0f + x + y * (float) step;
+				int back = (int) (squeezed - 1.0f + 0.5f);
+				assertEquals(x, back & mask, "x of " + x + ", " + y);
+				assertEquals(y, back >> shift & mask, "y of " + x + ", " + y);
+			}
+	}
+
+	@Test
+	void theSunsAnswerAndWhatGlassTookFromTheSunAndTheLampsComeBackFromOneFloat() throws IOException {
+		// the tracer: how much arrives (quarters, halved) added to the colours taken, as one whole number
+		Matcher shifts = Pattern.compile("taken\\.r \\| taken\\.g << (\\d+) \\| taken\\.b << (\\d+) \\| lampTaken\\.r << (\\d+) \\| lampTaken\\.g << (\\d+) \\| lampTaken\\.b << (\\d+)")
+			.matcher(shader);
+		assertTrue(shifts.find(), "the tracer's packing of the colours taken was not found");
+		int[] at = new int[6];
+		for (int i = 1; i <= 5; i++)
+			at[i] = Integer.parseInt(shifts.group(i));
+		int sunMost = Integer.parseInt(find(shader, "\\(1\\.0 - sunTint\\) \\* (\\d+)\\.0 \\+ 0\\.5", "the sun's colour steps"));
+		int lampMost = Integer.parseInt(find(shader, "lampTint / lampsCounted : vec3\\(1\\.0\\)\\)\\) \\* (\\d+)\\.0 \\+ 0\\.5", "the lamps' colour steps"));
+		// whoever reads the answer: the divisors it takes the number apart by
+		String reader = readerOfTheAnswer();
+		int[] divisors = new int[6];
+		Matcher divisor = Pattern.compile("floor\\(taken / (\\d+)\\.0\\)").matcher(reader);
+		for (int i = 1; i <= 5 && divisor.find(); i++)
+			divisors[i] = Integer.parseInt(divisor.group(1));
+		for (int i = 1; i <= 5; i++)
+			assertEquals(1 << at[i], divisors[i], "colour " + i + " is read where it was written");
+		assertTrue(reader.contains("mod(taken, " + (sunMost + 1) + ".0)"), "the sun's red is read as " + (sunMost + 1) + " steps");
+		assertTrue(reader.contains("mod(floor(taken / " + divisors[3] + ".0), " + (lampMost + 1) + ".0)"), "the lamps' red as " + (lampMost + 1));
+
+		// every value at its largest and its smallest, with every amount of sun there can be: nothing is lost in the float
+		int[] most = {sunMost, sunMost, sunMost, lampMost, lampMost, lampMost};
+		for (int pattern = 0; pattern < 64; pattern++)
+			for (int quarters = 0; quarters <= 4; quarters++) {
+				int whole = 0;
+				for (int i = 0; i < 6; i++)
+					whole |= ((pattern >> i & 1) == 1 ? most[i] : 0) << at[i];
+				float answer = quarters / 4.0f * 0.5f + whole;
+				// denoise.frag: fract(a) * 2; resolve.frag: floor(a), then the colours by the divisors
+				float fraction = answer - (float) Math.floor(answer);
+				assertEquals(quarters / 4.0f, fraction * 2, "how much sun arrives, with colours " + Integer.toHexString(whole));
+				double taken = Math.floor(answer);
+				for (int i = 0; i < 6; i++) {
+					double read = i == 0 ? taken % (sunMost + 1) : Math.floor(taken / (1 << at[i])) % (i < 3 ? sunMost + 1 : lampMost + 1);
+					assertEquals((pattern >> i & 1) == 1 ? most[i] : 0, read, 0, "colour " + i + " of pattern " + pattern + " with " + quarters + " quarters");
+				}
+			}
+	}
+
+	/** The shader that takes the tracer's answer apart: whichever of the engine's has the divisors (resolve.frag, as it is). */
+	private static String readerOfTheAnswer() throws IOException {
+		try (Stream<Path> all = Files.walk(ROOT)) {
+			for (Path path : all.filter(Files::isRegularFile).toList()) {
+				String source = Files.readString(path);
+				if (source.contains("floor(taken / ") && source.contains("tracedSunTint"))
+					return source;
+			}
+		}
+		throw new AssertionError("no shader takes the tracer's answer apart (floor(taken / ...) and tracedSunTint)");
+	}
+
+	// ---- the engine's own trace shaders
+
+	@Test
+	void theRaysStartsAndTheMirroredRaysAreStoredByComputeShadersThatCompileWithTheBindingsTheRendererGives() {
+		// as TerrainRenderer.traceSun dispatches them: the frame's numbers, the depth and normals (and for mirrored rays the
+		// material and still water's depth) as textures from 0, and the tracer's image as image 0
+		assertEquals(List.of(texture(0), texture(1), image(0), uniform(0)), sorted(engineCompute("trace/depth.comp")));
+		assertEquals(List.of(texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/mirror.comp")));
+	}
+
+	@Test
+	void theDenoiseBounceAndWaterShadersCompileWithTheTexturesTheRendererGives() {
+		// (the engine draws these with OpenGL, so they are compiled for OpenGL; the bindings are OpenGL's own numbers)
+		assertEquals(List.of(0, 1, 2), samplers(fragment("trace/denoise.frag")), "the answer, the depth and what was kept");
+		assertEquals(List.of(0, 1, 2, 3), samplers(fragment("trace/bounce.frag")), "the answers, the depth, what was kept and the normals");
+		assertEquals(List.of(), samplers(fragment("trace/water.frag")), "drawn with no textures");
+	}
+
+	private static List<DescriptorBinding> sorted(List<DescriptorBinding> bindings) {
+		List<DescriptorBinding> sorted = new ArrayList<>(bindings);
+		sorted.sort(Comparator.comparingInt(DescriptorBinding::binding));
+		return sorted;
+	}
+
+	private static DescriptorBinding uniform(int n) {
+		return new DescriptorBinding(VulkanShaderCompiler.UNIFORM_BASE + n, org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+	}
+
+	private static DescriptorBinding texture(int n) {
+		return new DescriptorBinding(VulkanShaderCompiler.TEXTURE_BASE + n, org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+	}
+
+	private static DescriptorBinding image(int n) {
+		return new DescriptorBinding(VulkanShaderCompiler.IMAGE_BASE + n, org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+	}
+
+	private static List<DescriptorBinding> engineCompute(String path) {
+		ByteBuffer spirv = VulkanShaderCompiler.compileEngineCompute(path, file(path));
+		try {
+			return new Spirv(spirv).bindings;
+		} finally {
+			MemoryUtil.memFree(spirv);
+		}
+	}
+
+	/** The binding numbers of the textures a shader samples, in order. */
+	private static List<Integer> samplers(List<DescriptorBinding> bindings) {
+		return bindings.stream().filter(binding -> binding.type() == org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).map(DescriptorBinding::binding).sorted()
+			.toList();
+	}
+
+	/** A fragment shader of the engine's, compiled for OpenGL by shaderc as the engine's GLSL is written. */
+	private static List<DescriptorBinding> fragment(String path) {
+		long compiler = shaderc_compiler_initialize(), options = shaderc_compile_options_initialize(), result = 0;
+		try {
+			shaderc_compile_options_set_target_env(options, shaderc_target_env_opengl, shaderc_env_version_opengl_4_5);
+			// (the stages' inputs and outputs are matched by name in OpenGL; SPIR-V wants them numbered)
+			shaderc_compile_options_set_auto_map_locations(options, true);
+			result = shaderc_compile_into_spv(compiler, file(path), shaderc_glsl_fragment_shader, path, "main", options);
+			assertTrue(result != 0, path + ": the compiler returned nothing");
+			assertEquals(shaderc_compilation_status_success, shaderc_result_get_compilation_status(result), path + " did not compile:\n" + shaderc_result_get_error_message(result));
+			return new Spirv(shaderc_result_get_bytes(result)).bindings;
+		} finally {
+			if (result != 0)
+				shaderc_result_release(result);
+			shaderc_compile_options_release(options);
+			shaderc_compiler_release(compiler);
+		}
+	}
+
+	/**
+	 * What a test needs of a SPIR-V module beyond its bindings (SpirvBindings): names, the offsets of a block's members,
+	 * the strides of arrays, and which block holds the push constants.
+	 */
+	private static final class Spirv {
+		private static final int OP_NAME = 5, OP_MEMBER_NAME = 6, OP_TYPE_RUNTIME_ARRAY = 29, OP_TYPE_STRUCT = 30, OP_TYPE_POINTER = 32, OP_VARIABLE = 59,
+			OP_DECORATE = 71, OP_MEMBER_DECORATE = 72;
+		private static final int ARRAY_STRIDE = 6, OFFSET = 35, PUSH_CONSTANT = 9;
+
+		final List<DescriptorBinding> bindings;
+		private final Map<Integer, String> names = new HashMap<>();
+		private final Map<Integer, Map<Integer, String>> memberNames = new HashMap<>();
+		private final Map<Integer, Map<Integer, Integer>> memberOffsets = new HashMap<>();
+		private final Map<Integer, Integer> strides = new HashMap<>(), pointees = new HashMap<>();
+		private final Map<Integer, int[]> structs = new HashMap<>();
+		private final List<int[]> variables = new ArrayList<>();
+
+		Spirv(ByteBuffer module) {
+			bindings = SpirvBindings.read(module);
+			IntBuffer words = module.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+			for (int at = 5; at < words.limit();) {
+				int length = words.get(at) >>> 16, op = words.get(at) & 0xFFFF;
+				switch (op) {
+					case OP_NAME -> names.put(words.get(at + 1), string(words, at + 2, at + length));
+					case OP_MEMBER_NAME -> memberNames.computeIfAbsent(words.get(at + 1), id -> new HashMap<>()).put(words.get(at + 2), string(words, at + 3, at + length));
+					case OP_MEMBER_DECORATE -> {
+						if (words.get(at + 3) == OFFSET)
+							memberOffsets.computeIfAbsent(words.get(at + 1), id -> new HashMap<>()).put(words.get(at + 2), words.get(at + 4));
+					}
+					case OP_DECORATE -> {
+						if (words.get(at + 2) == ARRAY_STRIDE)
+							strides.put(words.get(at + 1), words.get(at + 3));
+					}
+					case OP_TYPE_STRUCT -> {
+						int[] members = new int[length - 2];
+						for (int i = 0; i < members.length; i++)
+							members[i] = words.get(at + 2 + i);
+						structs.put(words.get(at + 1), members);
+					}
+					case OP_TYPE_POINTER -> pointees.put(words.get(at + 1), words.get(at + 3));
+					case OP_VARIABLE -> variables.add(new int[] {words.get(at + 1), words.get(at + 2), words.get(at + 3)});
+					case OP_TYPE_RUNTIME_ARRAY -> {
+						// (its stride is a decoration, read above)
+					}
+					default -> {
+					}
+				}
+				at += length;
+			}
+		}
+
+		private static String string(IntBuffer words, int from, int to) {
+			ByteBuffer bytes = ByteBuffer.allocate((to - from) * 4).order(ByteOrder.LITTLE_ENDIAN);
+			for (int i = from; i < to; i++)
+				bytes.putInt(words.get(i));
+			int end = 0;
+			while (end < bytes.capacity() && bytes.get(end) != 0)
+				end++;
+			return new String(bytes.array(), 0, end, StandardCharsets.UTF_8);
+		}
+
+		/** The struct type a variable in the push constant storage class points to. */
+		int pushConstantBlock() {
+			for (int[] variable : variables)
+				if (variable[2] == PUSH_CONSTANT)
+					return pointees.get(variable[0]);
+			throw new AssertionError("the shader has no push constants");
+		}
+
+		/** The struct type of this name. */
+		int struct(String name) {
+			for (Map.Entry<Integer, String> entry : names.entrySet())
+				if (entry.getValue().equals(name) && structs.containsKey(entry.getKey()))
+					return entry.getKey();
+			throw new AssertionError("no block named " + name + " (names: " + names.values() + ")");
+		}
+
+		/** Each member of a struct by name, at its offset in bytes. */
+		Map<String, Integer> memberOffsets(int struct) {
+			Map<String, Integer> offsets = new LinkedHashMap<>();
+			Map<Integer, String> named = memberNames.getOrDefault(struct, Map.of());
+			memberOffsets.getOrDefault(struct, Map.of()).forEach((member, offset) -> offsets.put(named.getOrDefault(member, "#" + member), offset));
+			return offsets;
+		}
+
+		/** The stride of the array that is a struct's member. */
+		int arrayStride(int struct, int member) {
+			Integer stride = strides.get(structs.get(struct)[member]);
+			assertNotNull(stride, "member " + member + " of " + names.get(struct) + " is not an array with a stride");
+			return stride;
+		}
+	}
+}

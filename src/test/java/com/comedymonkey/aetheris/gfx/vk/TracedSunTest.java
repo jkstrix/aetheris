@@ -1,0 +1,312 @@
+package com.comedymonkey.aetheris.gfx.vk;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.lwjgl.system.MemoryUtil;
+
+import com.comedymonkey.aetheris.mesh.TerrainVertex;
+import com.comedymonkey.aetheris.scene.SectionKey;
+import com.comedymonkey.aetheris.terrain.StructureBook;
+
+/**
+ * What the ray tracer (TracedSun) works out on the CPU before anything goes to Vulkan, checked without a graphics card:
+ * how its slabs hand out and take back memory, which blended quads colour light, the order a moving structure's quads
+ * are copied in, the table entry each structure has and how the ray shader reads it back, and where each structure is
+ * placed relative to the camera. What it then asks of the GPU (building the structures, sending the rays) needs one, and
+ * is not here: see docs/phases/13-tracer-tests.md.
+ */
+class TracedSunTest {
+	private static final int VERTEX = TerrainVertex.BYTES, QUAD = 4 * VERTEX;
+	private final List<Long> allocated = new ArrayList<>();
+
+	private long allocate(long bytes) {
+		long at = MemoryUtil.nmemCalloc(1, bytes);
+		allocated.add(at);
+		return at;
+	}
+
+	@AfterEach
+	void free() {
+		allocated.forEach(MemoryUtil::nmemFree);
+	}
+
+	private static int constant(String name) throws ReflectiveOperationException {
+		Field field = TracedSun.class.getDeclaredField(name);
+		field.setAccessible(true);
+		return field.getInt(null);
+	}
+
+	// ---- the slabs
+
+	/** A slab of {@code blockBytes} blocks that counts the blocks it makes (which here are nothing: no GPU). */
+	private static final class Slabs {
+		int made;
+		final TracedSun.Slab slab;
+
+		Slabs(long blockBytes) {
+			slab = new TracedSun.Slab(blockBytes, () -> {
+				made++;
+				return null;
+			});
+		}
+
+		long[] take(long bytes) {
+			return slab.allocate(bytes);
+		}
+	}
+
+	@Test
+	void aSlabHandsOutPiecesRoundedUpTo256BytesOneAfterAnotherAndCountsThem() {
+		Slabs slabs = new Slabs(4096);
+		assertArrayEquals(new long[] {0, 0}, slabs.take(1));
+		assertEquals(256, slabs.slab.used, "one byte takes a whole 256");
+		assertArrayEquals(new long[] {0, 256}, slabs.take(300));
+		assertArrayEquals(new long[] {0, 768}, slabs.take(256), "300 took 512");
+		assertEquals(1024, slabs.slab.used);
+		assertEquals(1, slabs.made, "all from the one block");
+	}
+
+	@Test
+	void aSlabFillsTheFirstGapLargeEnoughBeforeAnythingAfterIt() {
+		Slabs slabs = new Slabs(4096);
+		long[] a = slabs.take(256), b = slabs.take(512), c = slabs.take(256);
+		slabs.slab.free((int) b[0], b[1], 512);
+		assertArrayEquals(new long[] {0, 256}, slabs.take(200), "into b's gap, at its start");
+		assertArrayEquals(new long[] {0, 512}, slabs.take(256), "and the rest of it");
+		assertArrayEquals(new long[] {0, 1024}, slabs.take(256), "past c once the gap is used up");
+		assertEquals(0, a[1]);
+		assertEquals(768, c[1]);
+	}
+
+	@Test
+	void piecesLetGoOfJoinUpSoThatAWholeBlockFitsAgainWithoutAnotherBeingMade() {
+		Slabs slabs = new Slabs(1024);
+		long[][] pieces = new long[4][];
+		for (int i = 0; i < 4; i++)
+			pieces[i] = slabs.take(256);
+		// let go of out of order: each joins the gaps beside it, before and after
+		for (int i : new int[] {1, 3, 0, 2})
+			slabs.slab.free((int) pieces[i][0], pieces[i][1], 256);
+		assertEquals(0, slabs.slab.used);
+		assertArrayEquals(new long[] {0, 0}, slabs.take(1024), "the whole block, from the one already made");
+		assertEquals(1, slabs.made);
+	}
+
+	@Test
+	void aFullBlockMakesAnotherAndAPieceLargerThanABlockIsRefused() {
+		Slabs slabs = new Slabs(1024);
+		assertArrayEquals(new long[] {0, 0}, slabs.take(1024));
+		assertArrayEquals(new long[] {1, 0}, slabs.take(1), "a second block");
+		assertArrayEquals(new long[] {1, 256}, slabs.take(1));
+		assertEquals(2, slabs.made);
+		// a whole block let go of and taken again: no gap of nothing is left to trip over
+		slabs.slab.free(0, 0, 1024);
+		assertArrayEquals(new long[] {0, 0}, slabs.take(768));
+		assertArrayEquals(new long[] {0, 768}, slabs.take(256));
+		assertThrows(IllegalStateException.class, () -> slabs.take(1025));
+		assertEquals(2, slabs.made);
+		assertEquals(1024 + 512, slabs.slab.used);
+	}
+
+	@Test
+	void theCopySlabsBlocksHoldTheLargestStructureATracerTakes() throws ReflectiveOperationException {
+		// (a structure of more quads than one list of indices covers, 2^18, is let go of rather than built)
+		long largest = (1L << 18) * QUAD;
+		assertTrue(largest <= longConstant("COPY_SLAB_BYTES"), "the most quads a structure may have fit one block: " + largest);
+		// (else it would wait at the head of the line for room that never comes, and nothing after it would be built)
+		assertTrue(largest <= longConstant("STAGING_BYTES") / constant("FRAMES"), "and one frame's share of the staging memory");
+	}
+
+	private static long longConstant(String name) throws ReflectiveOperationException {
+		Field field = TracedSun.class.getDeclaredField(name);
+		field.setAccessible(true);
+		return field.getLong(null);
+	}
+
+	// ---- quads
+
+	/** Quads of one block's top face, each with these flags, packed as the terrain's are. */
+	private static ByteBuffer quads(int... flags) {
+		ByteBuffer quads = ByteBuffer.allocateDirect(flags.length * QUAD).order(ByteOrder.nativeOrder());
+		for (int quad = 0; quad < flags.length; quad++)
+			for (int corner = 0; corner < 4; corner++)
+				TerrainVertex.put(quads, quad * QUAD + corner * VERTEX, corner & 1, 1, corner >> 1, quad, 0, 0, 255, 255, 255, 128, 0, 240, 1, flags[quad], 0, 1, 0, 0);
+		return quads;
+	}
+
+	/** The material number of each quad from {@code at}: the tests number their quads by it. */
+	private static int[] materials(long at, int quads) {
+		int[] materials = new int[quads];
+		for (int quad = 0; quad < quads; quad++)
+			for (int corner = 0; corner < 4; corner++) {
+				int material = MemoryUtil.memGetShort(at + (long) quad * QUAD + corner * VERTEX + 6) & 0xFFFF;
+				assertEquals(corner == 0 ? material : materials[quad], material, "quad " + quad + "'s corners stay together");
+				materials[quad] = material;
+			}
+		return materials;
+	}
+
+	@Test
+	void stainedGlassColoursLightAndWaterAndPortalsDoNot() {
+		ByteBuffer blended = quads(0, TerrainVertex.FLAG_FLUID, TerrainVertex.FLAG_CUTOUT, TerrainVertex.FLAG_RIFT, TerrainVertex.FLAG_FLUID | TerrainVertex.FLAG_EMITS, 0);
+		long from = MemoryUtil.memAddress(blended);
+		assertEquals(3, TracedSun.tintedQuads(from, 6), "the glass, and the glass with holes; not water, a portal, or lava's surface");
+		long to = allocate(3 * QUAD);
+		TracedSun.copyTinted(from, 6, to);
+		assertArrayEquals(new int[] {0, 2, 5}, materials(to, 3), "in the order given");
+		for (int i = 0; i < QUAD; i++)
+			assertEquals(MemoryUtil.memGetByte(from + 2 * QUAD + i), MemoryUtil.memGetByte(to + QUAD + i), "copied as they are, byte " + i);
+		assertEquals(0, TracedSun.tintedQuads(from, 0));
+	}
+
+	@Test
+	void aMovingStructuresQuadsAreCopiedThoseWithNoHolesFirstEachRunInTheOrderGiven() {
+		ByteBuffer mesh = quads(0, TerrainVertex.FLAG_CUTOUT, 0, TerrainVertex.FLAG_CUTOUT | TerrainVertex.FLAG_EMITS, TerrainVertex.FLAG_FLUID);
+		long from = MemoryUtil.memAddress(mesh);
+		assertEquals(2, TracedSun.holedQuads(from, 5), "a quad with holes is one whose first corner says so, whatever else it says");
+		long to = allocate(5 * QUAD);
+		assertEquals(to + 5 * QUAD, TracedSun.copyHoledLast(from, 5, to), "where the copy ends: the stained glass goes on from there");
+		assertArrayEquals(new int[] {0, 2, 4, 1, 3}, materials(to, 5));
+		assertEquals(0, TracedSun.holedQuads(from, 0));
+		assertEquals(to, TracedSun.copyHoledLast(from, 0, to));
+	}
+
+	// ---- the table the ray shader reads
+
+	/**
+	 * What the ray shader's quadAt finds for a ray that met triangle {@code primitive} of geometry {@code geometry} of the
+	 * structure whose entry is at {@code entry}: the address of the vertices, the first vertex of the quad there, and the
+	 * kind of geometry. (As TracedSun.SHADER has it, reading the entry as two uvec4: TraceShaderTest checks the layout.)
+	 */
+	private static long[] quadAt(long entry, int geometry, int primitive) throws ReflectiveOperationException {
+		int[] first = new int[4], second = new int[4];
+		for (int i = 0; i < 4; i++) {
+			first[i] = MemoryUtil.memGetInt(entry + i * 4L);
+			second[i] = MemoryUtil.memGetInt(entry + 16 + i * 4L);
+		}
+		int kind = first[3] >>> 2 * geometry & 3;
+		int vertex = (kind == constant("KIND_HOLED") ? first[2] : 0) + (primitive >> 1) * 4;
+		int[] address = kind == constant("KIND_TINTS") ? second : first;
+		return new long[] {address[0] & 0xFFFFFFFFL | (long) address[1] << 32, vertex, kind};
+	}
+
+	@Test
+	void theShaderFindsEachQuadOfEachGeometryWhereTheStructureHasIt() throws ReflectiveOperationException {
+		int solid = constant("KIND_SOLID"), holed = constant("KIND_HOLED"), tints = constant("KIND_TINTS");
+		long entry = allocate(constant("TABLE_ENTRY_BYTES"));
+		long mesh = 0x0000_7F12_3456_7000L, glass = 0x0000_7FAB_CDEF_0100L;
+		// (high addresses on purpose: both halves of each must come back)
+		for (int solidQuads : new int[] {0, 5})
+			for (int holedQuads : new int[] {0, 3})
+				for (int tintedQuads : new int[] {0, 2}) {
+					if (solidQuads + holedQuads + tintedQuads == 0)
+						continue;
+					String what = solidQuads + " solid, " + holedQuads + " with holes, " + tintedQuads + " stained glass";
+					TracedSun.tableEntry(entry, solidQuads + holedQuads > 0 ? mesh : 0, solidQuads * 4, TracedSun.kinds(solidQuads, holedQuads, tintedQuads),
+						tintedQuads > 0 ? glass : 0);
+					// the geometries are built solid, with holes, stained glass, those with no quads left out
+					List<int[]> geometries = new ArrayList<>();
+					if (solidQuads > 0)
+						geometries.add(new int[] {solid, solidQuads});
+					if (holedQuads > 0)
+						geometries.add(new int[] {holed, holedQuads});
+					if (tintedQuads > 0)
+						geometries.add(new int[] {tints, tintedQuads});
+					for (int geometry = 0; geometry < geometries.size(); geometry++) {
+						int kind = geometries.get(geometry)[0];
+						for (int quad = 0; quad < geometries.get(geometry)[1]; quad++)
+							for (int triangle = 0; triangle < 2; triangle++) {
+								long[] found = quadAt(entry, geometry, quad * 2 + triangle);
+								assertEquals(kind, found[2], what + ": geometry " + geometry + "'s kind");
+								assertEquals(kind == tints ? glass : mesh, found[0], what + ": where geometry " + geometry + "'s vertices are");
+								assertEquals((kind == holed ? solidQuads * 4 : 0) + quad * 4, found[1], what + ": quad " + quad + " of geometry " + geometry);
+							}
+					}
+				}
+	}
+
+	@Test
+	void anEntitysTableEntryIsAllZero() throws ReflectiveOperationException {
+		// (entities' rays only ask whether the light is stopped: their entry is cleared, and read by nothing)
+		long entry = allocate(constant("TABLE_ENTRY_BYTES"));
+		MemoryUtil.memSet(entry, 0xFF, constant("TABLE_ENTRY_BYTES"));
+		TracedSun.tableEntry(entry, 0, 0, 0, 0);
+		for (int i = 0; i < constant("TABLE_ENTRY_BYTES"); i++)
+			assertEquals(0, MemoryUtil.memGetByte(entry + i), "a structure's entry leaves nothing of the last frame's: byte " + i);
+	}
+
+	@Test
+	void everyInstanceNumberFitsTheTwentyFourBitsVulkanGivesIt() throws ReflectiveOperationException {
+		// (instanceCustomIndex is 24 bits; the shader finds a structure's entry by it)
+		assertTrue(constant("MOST_INSTANCES") <= 1 << 24);
+	}
+
+	// ---- where structures are placed
+
+	/** Where a packed position goes under the instance transform at {@code matrix}: the structure reads it as 0 to 1. */
+	private static double[] placed(long matrix, short x, short y, short z) {
+		double[] unit = {(x & 0xFFFF) / 65535.0, (y & 0xFFFF) / 65535.0, (z & 0xFFFF) / 65535.0, 1};
+		double[] out = new double[3];
+		for (int row = 0; row < 3; row++)
+			for (int column = 0; column < 4; column++)
+				out[row] += MemoryUtil.memGetFloat(matrix + (row * 4 + column) * 4L) * unit[column];
+		return out;
+	}
+
+	@Test
+	void aSectionsVertexLandsWhereItIsInTheWorldRelativeToTheCamera() {
+		long matrix = allocate(48);
+		long section = SectionKey.pack(-7, 4, 1250);
+		// the camera at (-100.25, 70.5, 20005.75): the block it is in, and where in that block
+		TracedSun.placeSection(matrix, section, -101, 70, 20005, 0.75f, 0.5f, 0.75f);
+		for (int i : new int[] {1, 2, 4, 6, 8, 9})
+			assertEquals(0, MemoryUtil.memGetFloat(matrix + i * 4L), "a section is not turned: entry " + i + " is left as it was");
+		for (float local : new float[] {-2, 0, 7.5f, 16, 18}) {
+			double[] at = placed(matrix, TerrainVertex.packPosition(local), TerrainVertex.packPosition(local * 0.5f), TerrainVertex.packPosition(16 - local));
+			assertEquals(-7 * 16 + local - -100.25, at[0], 1e-3, "east, for a vertex " + local + " into its section");
+			assertEquals(4 * 16 + local * 0.5 - 70.5, at[1], 1e-3, "up");
+			assertEquals(1250 * 16 + (16 - local) - 20005.75, at[2], 1e-3, "south");
+		}
+	}
+
+	@Test
+	void aMovingStructuresVertexIsTurnedAboutItsOwnOriginAndCarriedToWhereItWasPlaced() {
+		long matrix = allocate(48);
+		// a quarter turn about up (x goes to -z, z to x), and placed far out, the camera near it
+		float[] turned = {0, 0, 1, 0, 1, 0, -1, 0, 0};
+		StructureBook.Placement where = new StructureBook.Placement(turned, 30_000.5, 64.25, -12_000.125);
+		double cameraX = 29_990, cameraY = 70, cameraZ = -12_010;
+		TracedSun.placeMoving(matrix, where, cameraX, cameraY, cameraZ);
+		float[][] locals = {{0, 0, 0}, {1, 0, 0}, {0, 0, 1}, {3.5f, 2, -1.5f}, {-2, 18, 17}};
+		for (float[] local : locals) {
+			double[] at = placed(matrix, TerrainVertex.packPosition(local[0]), TerrainVertex.packPosition(local[1]), TerrainVertex.packPosition(local[2]));
+			double wantX = local[2] + where.x() - cameraX, wantY = local[1] + where.y() - cameraY, wantZ = -local[0] + where.z() - cameraZ;
+			String which = local[0] + ", " + local[1] + ", " + local[2];
+			assertEquals(wantX, at[0], 2e-3, which + ": east");
+			assertEquals(wantY, at[1], 2e-3, which + ": up");
+			assertEquals(wantZ, at[2], 2e-3, which + ": south");
+		}
+	}
+
+	@Test
+	void aMovingStructureMayBeScaledAsWellAsTurned() {
+		long matrix = allocate(48);
+		float[] doubled = {2, 0, 0, 0, 2, 0, 0, 0, 2};
+		TracedSun.placeMoving(matrix, new StructureBook.Placement(doubled, 10, 20, 30), 10, 20, 30);
+		double[] at = placed(matrix, TerrainVertex.packPosition(3), TerrainVertex.packPosition(-1), TerrainVertex.packPosition(0));
+		assertEquals(6, at[0], 2e-3);
+		assertEquals(-2, at[1], 2e-3);
+		assertEquals(0, at[2], 2e-3, "its own origin stays where it was placed");
+	}
+}
