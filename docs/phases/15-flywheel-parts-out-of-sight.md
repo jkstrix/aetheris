@@ -399,7 +399,8 @@ mean over a small mip level); before, it was written down every frame. Its shado
 
 ### Tests
 
-`./gradlew test`: **799 tests, 0 failures, 9 skipped**. New or changed in this round:
+`./gradlew test` on the branch merged with main at 2d612dc: **819 tests, 0 failures, 13 skipped** (the skipped are
+measurement classes, run on request). New or changed in this round:
 
 - `ShapeCaptureTest.whatIsKeptIsGivenAsItWasAndAFrameThatOnlyKeepsWhatItKeptDoesNothing`: a lamp kept beside a cog
   written down again; the lamp as first written down, the cog as now; three frames that only keep: no result, no fence,
