@@ -64,16 +64,12 @@ public final class Gl46Sharing {
 		 * bytes with red lowest; for a depth image the bits of its floating-point depth. Waits for the GPU.
 		 */
 		public int readPixel() {
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				ByteBuffer pixel = stack.malloc(4);
-				// the game leaves pixel-pack state set after screenshots: read with the default alignment
-				int alignment = GL11.glGetInteger(GL11.GL_PACK_ALIGNMENT);
-				GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
-				GL45.glGetTextureSubImage(texture, 0, 0, 0, 0, 1, 1, 1, depth ? GL11.GL_DEPTH_COMPONENT : GL11.GL_RGBA,
-					depth ? GL11.GL_FLOAT : GL11.GL_UNSIGNED_BYTE, pixel);
-				GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, alignment);
-				return pixel.getInt(0);
-			}
+			return pixel(texture, 0, 0, depth);
+		}
+
+		/** A colour image's pixel at column x and row y as it holds it now, red lowest. Waits for the GPU. */
+		public int readPixel(int x, int y) {
+			return pixel(texture, x, y, false);
 		}
 
 		@Override
@@ -83,6 +79,26 @@ public final class Gl46Sharing {
 			if (memory != 0)
 				EXTMemoryObject.glDeleteMemoryObjectsEXT(memory);
 			texture = memory = 0;
+		}
+	}
+
+	/**
+	 * Any colour texture's pixel at column x and row y (row 0 is the first OpenGL stores, the bottom of a picture), as
+	 * bytes with red lowest. Waits for the GPU.
+	 */
+	public static int readColourPixel(int texture, int x, int y) {
+		return pixel(texture, x, y, false);
+	}
+
+	private static int pixel(int texture, int x, int y, boolean depth) {
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			ByteBuffer pixel = stack.malloc(4);
+			// the game leaves pixel-pack state set after screenshots: read with the default alignment
+			int alignment = GL11.glGetInteger(GL11.GL_PACK_ALIGNMENT);
+			GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+			GL45.glGetTextureSubImage(texture, 0, x, y, 0, 1, 1, 1, depth ? GL11.GL_DEPTH_COMPONENT : GL11.GL_RGBA, depth ? GL11.GL_FLOAT : GL11.GL_UNSIGNED_BYTE, pixel);
+			GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, alignment);
+			return pixel.getInt(0);
 		}
 	}
 

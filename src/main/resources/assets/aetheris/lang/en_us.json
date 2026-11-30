@@ -17,6 +17,8 @@
   "aetheris.configuration.vramBudgetMb.tooltip": "The amount of video memory Aetheris measures its own use against in the overlay and its reports. It is not yet a limit: nothing is held back when it is passed. 0 chooses half of the graphics card's memory.",
   "aetheris.configuration.gpuDebug": "Label GPU objects",
   "aetheris.configuration.gpuDebug.tooltip": "Names Aetheris's passes and objects for graphics debuggers. Costs a little time.",
+  "aetheris.configuration.presentThroughVulkan": "Present through Vulkan",
+  "aetheris.configuration.presentThroughVulkan.tooltip": "Experimental, Windows only. Shows the finished picture through Vulkan, on a window laid over the game's, in place of OpenGL: what frame generation such as NVIDIA's Smooth Motion needs. Only while Aetheris is on. If it fails, OpenGL shows the picture again at once and the reason is in the log and the overlay; switch this off and on to try again.",
   "aetheris.options.title": "Aetheris Video Settings",
   "aetheris.options.group.engine": "Engine",
   "aetheris.options.group.lighting": "Lighting",

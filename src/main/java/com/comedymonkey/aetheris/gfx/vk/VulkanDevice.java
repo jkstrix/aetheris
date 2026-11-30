@@ -8,6 +8,19 @@ import static org.lwjgl.vulkan.KHRAccelerationStructure.vkDestroyAccelerationStr
 import static org.lwjgl.vulkan.KHRAccelerationStructure.vkGetAccelerationStructureDeviceAddressKHR;
 import static org.lwjgl.vulkan.KHRExternalMemoryWin32.vkGetMemoryWin32HandleKHR;
 import static org.lwjgl.vulkan.KHRExternalSemaphoreWin32.vkGetSemaphoreWin32HandleKHR;
+import static org.lwjgl.vulkan.KHRSurface.VK_KHR_SURFACE_EXTENSION_NAME;
+import static org.lwjgl.vulkan.KHRSurface.vkDestroySurfaceKHR;
+import static org.lwjgl.vulkan.KHRSurface.vkGetPhysicalDeviceSurfaceCapabilitiesKHR;
+import static org.lwjgl.vulkan.KHRSurface.vkGetPhysicalDeviceSurfaceFormatsKHR;
+import static org.lwjgl.vulkan.KHRSurface.vkGetPhysicalDeviceSurfacePresentModesKHR;
+import static org.lwjgl.vulkan.KHRSurface.vkGetPhysicalDeviceSurfaceSupportKHR;
+import static org.lwjgl.vulkan.KHRSwapchain.VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+import static org.lwjgl.vulkan.KHRSwapchain.vkCreateSwapchainKHR;
+import static org.lwjgl.vulkan.KHRSwapchain.vkDestroySwapchainKHR;
+import static org.lwjgl.vulkan.KHRSwapchain.vkGetSwapchainImagesKHR;
+import static org.lwjgl.vulkan.KHRWin32Surface.VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+import static org.lwjgl.vulkan.KHRWin32Surface.vkCreateWin32SurfaceKHR;
+import static org.lwjgl.vulkan.KHRWin32Surface.vkGetPhysicalDeviceWin32PresentationSupportKHR;
 import static org.lwjgl.vulkan.VK10.*;
 import static org.lwjgl.vulkan.VK11.VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
 import static org.lwjgl.vulkan.VK11.VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
@@ -100,6 +113,10 @@ import org.lwjgl.vulkan.VkSemaphoreCreateInfo;
 import org.lwjgl.vulkan.VkSemaphoreGetWin32HandleInfoKHR;
 import org.lwjgl.vulkan.VkShaderModuleCreateInfo;
 import org.lwjgl.vulkan.VkSubmitInfo;
+import org.lwjgl.vulkan.VkSurfaceCapabilitiesKHR;
+import org.lwjgl.vulkan.VkSurfaceFormatKHR;
+import org.lwjgl.vulkan.VkSwapchainCreateInfoKHR;
+import org.lwjgl.vulkan.VkWin32SurfaceCreateInfoKHR;
 import org.lwjgl.vulkan.VkWriteDescriptorSet;
 import org.lwjgl.vulkan.VkWriteDescriptorSetAccelerationStructureKHR;
 import org.slf4j.Logger;
@@ -147,6 +164,9 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * semaphores, so neither waits for the other to finish. An image changes hands in the "general" layout.
  * <p>
  * Ray tracing is switched on when the card offers it, and the device is created without it when it doesn't.
+ * <p>
+ * A device can be asked for more extensions when it is made ({@link Extensions}); one made for presenting
+ * ({@link Extensions#PRESENTATION}) also makes surfaces on windows and swapchains on them, for {@link VulkanPresenter}.
  * <p>
  * Windows only so far. Not thread-safe: use it from one thread.
  */
@@ -521,6 +541,111 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 	}
 
+	/** A semaphore of Vulkan's alone, for ordering work within Vulkan (and with the presentation engine). */
+	public final class Semaphore extends Resource {
+		private final long handle;
+
+		Semaphore(VulkanResources.Entry entry, long handle) {
+			super(entry);
+			this.handle = handle;
+		}
+
+		public long handle() {
+			ensureOpen();
+			return handle;
+		}
+	}
+
+	/** A surface on a window of Windows, for a swapchain to present to. Close its swapchains first. */
+	public final class Surface extends Resource {
+		private final long handle;
+
+		Surface(VulkanResources.Entry entry, long handle) {
+			super(entry);
+			this.handle = handle;
+		}
+
+		public long handle() {
+			ensureOpen();
+			return handle;
+		}
+	}
+
+	/**
+	 * A swapchain and its images, which belong to it (they are not objects of their own and go with it). Its user makes
+	 * sure the GPU and the presentation engine are done with it before closing it.
+	 */
+	public final class Swapchain extends Resource {
+		private final long handle;
+		private final long[] images;
+		private final int format, width, height, presentMode;
+
+		Swapchain(VulkanResources.Entry entry, long handle, long[] images, int format, int width, int height, int presentMode) {
+			super(entry);
+			this.handle = handle;
+			this.images = images;
+			this.format = format;
+			this.width = width;
+			this.height = height;
+			this.presentMode = presentMode;
+		}
+
+		public long handle() {
+			ensureOpen();
+			return handle;
+		}
+
+		/** How many images it has. */
+		public int imageCount() {
+			return images.length;
+		}
+
+		/** Its image of this index, as acquiring one names it. */
+		public long image(int index) {
+			ensureOpen();
+			return images[index];
+		}
+
+		/** The Vulkan format of its images. */
+		public int format() {
+			return format;
+		}
+
+		public int width() {
+			return width;
+		}
+
+		public int height() {
+			return height;
+		}
+
+		public int presentMode() {
+			return presentMode;
+		}
+	}
+
+	/**
+	 * Instance and device extensions a device can be asked for beyond those it always has (sharing with OpenGL, and ray
+	 * tracing where the card offers it). A device asked for none is made exactly as it always was.
+	 */
+	public record Extensions(List<String> instance, List<String> device) {
+		/** Nothing beyond what every device has. */
+		public static final Extensions NONE = new Extensions(List.of(), List.of());
+		/** Presenting to a window of Windows: a surface on the window, and a swapchain. */
+		public static final Extensions PRESENTATION = new Extensions(List.of(VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME),
+			List.of(VK_KHR_SWAPCHAIN_EXTENSION_NAME));
+
+		public Extensions {
+			instance = List.copyOf(instance);
+			device = List.copyOf(device);
+		}
+
+		/** Whether these include everything presenting to a window of Windows needs. */
+		boolean presentation() {
+			return instance.containsAll(PRESENTATION.instance) && device.containsAll(PRESENTATION.device);
+		}
+	}
+
 	/**
 	 * A descriptor set with a pool of its own. What is written to a binding must be of the kind the layout gives that
 	 * binding; a write is checked against it.
@@ -640,8 +765,12 @@ public final class VulkanDevice implements ComputeDevice {
 	private final VkPhysicalDevice physical;
 	private final VkDevice device;
 	private final VkQueue queue;
+	/** The queue family of {@link #queue}. */
+	private final int family;
 	private final long commandPool;
 	private final boolean rayTracing;
+	/** Whether surfaces and swapchains can be made ({@link Extensions#PRESENTATION} was asked for). */
+	private final boolean presentation;
 	private final String name;
 	private final int vendorId, deviceId;
 	private final byte[] cacheUuid;
@@ -675,14 +804,16 @@ public final class VulkanDevice implements ComputeDevice {
 	private final List<Long> windowsHandles = new ArrayList<>();
 	private boolean closed;
 
-	private VulkanDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice device, VkQueue queue, long commandPool, boolean rayTracing, String name, int vendorId,
-		int deviceId, byte[] cacheUuid, Path pipelineCacheFile) {
+	private VulkanDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice device, VkQueue queue, int family, long commandPool, boolean rayTracing, boolean presentation,
+		String name, int vendorId, int deviceId, byte[] cacheUuid, Path pipelineCacheFile) {
 		this.instance = instance;
 		this.physical = physical;
 		this.device = device;
 		this.queue = queue;
+		this.family = family;
 		this.commandPool = commandPool;
 		this.rayTracing = rayTracing;
+		this.presentation = presentation;
 		this.name = name;
 		this.vendorId = vendorId;
 		this.deviceId = deviceId;
@@ -713,8 +844,21 @@ public final class VulkanDevice implements ComputeDevice {
 	 * @throws LinkageError          when the Vulkan binding or the system's Vulkan is missing
 	 */
 	public static VulkanDevice create(Path pipelineCacheFile) {
+		return create(pipelineCacheFile, Extensions.NONE);
+	}
+
+	/**
+	 * A device with extensions beyond those it always has. With {@link Extensions#NONE} this is {@link #create(Path)}.
+	 * With {@link Extensions#PRESENTATION} its queue must also be able to present to windows of Windows, and surfaces
+	 * and swapchains can be made on it.
+	 *
+	 * @param pipelineCacheFile as for {@link #create(Path)}
+	 * @throws IllegalStateException saying which Vulkan call failed, or which extension the system or card does not offer
+	 * @throws LinkageError          when the Vulkan binding or the system's Vulkan is missing
+	 */
+	public static VulkanDevice create(Path pipelineCacheFile, Extensions extra) {
 		// only constructing the instance needs the large scratch stack (see LargeStackThread)
-		VkInstance instance = LargeStackThread.call(VulkanDevice::createInstance);
+		VkInstance instance = LargeStackThread.call(() -> createInstance(extra.instance()));
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkPhysicalDeviceProperties properties = VkPhysicalDeviceProperties.malloc(stack);
 			VkPhysicalDevice physical = discreteDevice(instance, properties, stack);
@@ -724,11 +868,18 @@ public final class VulkanDevice implements ComputeDevice {
 			int family = graphicsQueueFamily(physical, stack);
 			Set<String> offered = extensions(physical, stack);
 			boolean traceable = offered.containsAll(VulkanProbe.RAY_TRACING);
+			for (String extension : extra.device())
+				if (!offered.contains(extension))
+					throw new IllegalStateException(name + " does not offer the Vulkan device extension " + extension);
+			boolean presentation = extra.presentation();
+			// (asked of the queue family without a surface: a surface is made on the device later)
+			if (presentation && !vkGetPhysicalDeviceWin32PresentationSupportKHR(physical, family))
+				throw new IllegalStateException("the graphics queue of " + name + " cannot present to windows");
 
-			VkDevice device = traceable ? createDevice(physical, family, true, stack) : null;
+			VkDevice device = traceable ? createDevice(physical, family, true, extra.device(), stack) : null;
 			boolean rayTracing = device != null;
 			if (device == null)
-				device = createDevice(physical, family, false, stack);
+				device = createDevice(physical, family, false, extra.device(), stack);
 			if (device == null)
 				throw new IllegalStateException("Vulkan would not create a device on " + name);
 
@@ -743,8 +894,8 @@ public final class VulkanDevice implements ComputeDevice {
 				.queueFamilyIndex(family), null, handle), "creating the command pool");
 			long commandPool = handle.get(0);
 
-			return new VulkanDevice(instance, physical, device, queue, commandPool, rayTracing, name, properties.vendorID(), properties.deviceID(), cacheUuid,
-				pipelineCacheFile);
+			return new VulkanDevice(instance, physical, device, queue, family, commandPool, rayTracing, presentation, name, properties.vendorID(), properties.deviceID(),
+				cacheUuid, pipelineCacheFile);
 		} catch (RuntimeException | Error e) {
 			// a failed set-up leaves what it made to the instance's destruction
 			vkDestroyInstance(instance, null);
@@ -752,12 +903,13 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 	}
 
-	/** A device with the sharing extensions, and the ray tracing ones if asked; null if Vulkan refuses. */
-	private static VkDevice createDevice(VkPhysicalDevice physical, int family, boolean rayTracing, MemoryStack outer) {
+	/** A device with the sharing extensions, the ray tracing ones if asked, and the extra ones given; null if Vulkan refuses. */
+	private static VkDevice createDevice(VkPhysicalDevice physical, int family, boolean rayTracing, List<String> extra, MemoryStack outer) {
 		try (MemoryStack stack = outer.push()) {
 			List<String> names = new ArrayList<>(VulkanProbe.SHARING_WINDOWS);
 			if (rayTracing)
 				names.addAll(VulkanProbe.RAY_TRACING);
+			names.addAll(extra);
 			PointerBuffer extensions = stack.mallocPointer(names.size());
 			for (String extension : names)
 				extensions.put(stack.UTF8(extension));
@@ -1623,13 +1775,159 @@ public final class VulkanDevice implements ComputeDevice {
 
 	/** A fence, unsignalled, for its caller to close. */
 	public Fence createFence(String label) {
+		return createFence(label, false);
+	}
+
+	/** A fence, signalled already if asked (for work that waits on it before anything has been submitted), for its caller to close. */
+	public Fence createFence(String label, boolean signalled) {
 		requireOpen();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			LongBuffer handle = stack.mallocLong(1);
-			check(vkCreateFence(device, VkFenceCreateInfo.calloc(stack).sType$Default(), null, handle), "creating the fence " + label);
+			check(vkCreateFence(device, VkFenceCreateInfo.calloc(stack).sType$Default().flags(signalled ? VK_FENCE_CREATE_SIGNALED_BIT : 0), null, handle),
+				"creating the fence " + label);
 			long fence = handle.get(0);
 			return new Fence(resources.add("fence", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyFence(device, fence, null)), fence);
 		}
+	}
+
+	/** A semaphore of Vulkan's alone, for its caller to close once no work waits on it or signals it. */
+	public Semaphore createSemaphore(String label) {
+		requireOpen();
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			LongBuffer handle = stack.mallocLong(1);
+			check(vkCreateSemaphore(device, VkSemaphoreCreateInfo.calloc(stack).sType$Default(), null, handle), "creating the semaphore " + label);
+			long semaphore = handle.get(0);
+			return new Semaphore(resources.add("semaphore", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySemaphore(device, semaphore, null)), semaphore);
+		}
+	}
+
+	/** Whether surfaces and swapchains can be made on this device. */
+	public boolean presentation() {
+		return presentation;
+	}
+
+	private void requirePresentation() {
+		requireOpen();
+		if (!presentation)
+			throw new IllegalStateException("the Vulkan device on " + name + " was not made for presenting");
+	}
+
+	/**
+	 * A surface on a window of Windows, for its caller to close after the swapchains made on it. The window must outlive
+	 * it, and must not be one another graphics API presents to: Vulkan refuses a swapchain on a window "already
+	 * associated with a non-Vulkan graphics API surface" (vkCreateSwapchainKHR).
+	 *
+	 * @param hwnd the window's handle
+	 */
+	public Surface createWin32Surface(String label, long hwnd) {
+		requirePresentation();
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			LongBuffer handle = stack.mallocLong(1);
+			check(vkCreateWin32SurfaceKHR(instance, VkWin32SurfaceCreateInfoKHR.calloc(stack)
+				.sType$Default()
+				.hinstance(WinBase.GetModuleHandle((CharSequence) null))
+				.hwnd(hwnd), null, handle), "making a surface on a window, " + label);
+			long surface = handle.get(0);
+			return new Surface(resources.add("surface", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySurfaceKHR(instance, surface, null)), surface);
+		}
+	}
+
+	/** Whether this device's queue can present to the surface. */
+	public boolean canPresentTo(Surface surface) {
+		requirePresentation();
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			IntBuffer supported = stack.mallocInt(1);
+			check(vkGetPhysicalDeviceSurfaceSupportKHR(physical, family, surface.handle(), supported), "asking whether the queue can present to the surface");
+			return supported.get(0) != 0;
+		}
+	}
+
+	/** What the surface offers now: its size, formats, present modes, numbers of images and uses. */
+	public SwapchainChoice.Offer surfaceOffer(Surface surface) {
+		requirePresentation();
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			long handle = surface.handle();
+			VkSurfaceCapabilitiesKHR capabilities = VkSurfaceCapabilitiesKHR.malloc(stack);
+			checkSurface(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, handle, capabilities), "asking what the surface can do");
+			IntBuffer count = stack.mallocInt(1);
+			checkSurface(vkGetPhysicalDeviceSurfaceFormatsKHR(physical, handle, count, null), "listing the surface's formats");
+			VkSurfaceFormatKHR.Buffer formats = VkSurfaceFormatKHR.malloc(count.get(0), stack);
+			checkSurface(vkGetPhysicalDeviceSurfaceFormatsKHR(physical, handle, count, formats), "listing the surface's formats");
+			List<SwapchainChoice.SurfaceFormat> offered = new ArrayList<>();
+			for (int i = 0; i < count.get(0); i++)
+				offered.add(new SwapchainChoice.SurfaceFormat(formats.get(i).format(), formats.get(i).colorSpace()));
+			checkSurface(vkGetPhysicalDeviceSurfacePresentModesKHR(physical, handle, count, null), "listing the surface's present modes");
+			IntBuffer modes = stack.mallocInt(count.get(0));
+			checkSurface(vkGetPhysicalDeviceSurfacePresentModesKHR(physical, handle, count, modes), "listing the surface's present modes");
+			int[] presentModes = new int[count.get(0)];
+			modes.get(0, presentModes);
+			return new SwapchainChoice.Offer(List.copyOf(offered), presentModes, capabilities.minImageCount(), capabilities.maxImageCount(),
+				capabilities.currentExtent().width(), capabilities.currentExtent().height(), capabilities.minImageExtent().width(), capabilities.minImageExtent().height(),
+				capabilities.maxImageExtent().width(), capabilities.maxImageExtent().height(), capabilities.supportedUsageFlags(), capabilities.supportedCompositeAlpha(),
+				capabilities.currentTransform());
+		}
+	}
+
+	/** Whether images of a format, laid out optimally, can be blitted to. */
+	public boolean canBlitTo(int format) {
+		requireOpen();
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			VkFormatProperties properties = VkFormatProperties.malloc(stack);
+			vkGetPhysicalDeviceFormatProperties(physical, format, properties);
+			return (properties.optimalTilingFeatures() & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0;
+		}
+	}
+
+	/**
+	 * A swapchain on a surface, for its caller to close once the GPU and the presentation engine are done with it. Its
+	 * images are made to be copied and blitted into, and to be shown whole, opaque or as the surface allows.
+	 *
+	 * @param imageCount the least number of images asked for (the swapchain may have more)
+	 * @param old        the swapchain it replaces, which is retired by this whether or not it succeeds (and is still its
+	 *                   caller's to close), or null
+	 */
+	public Swapchain createSwapchain(String label, Surface surface, SwapchainChoice.SurfaceFormat format, int width, int height, int imageCount, int presentMode,
+		int compositeAlpha, int transform, Swapchain old) {
+		requirePresentation();
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			LongBuffer handle = stack.mallocLong(1);
+			check(vkCreateSwapchainKHR(device, VkSwapchainCreateInfoKHR.calloc(stack)
+				.sType$Default()
+				.surface(surface.handle())
+				.minImageCount(imageCount)
+				.imageFormat(format.format())
+				.imageColorSpace(format.colourSpace())
+				.imageExtent(extent -> extent.set(width, height))
+				.imageArrayLayers(1)
+				.imageUsage(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+				.imageSharingMode(VK_SHARING_MODE_EXCLUSIVE)
+				.preTransform(transform)
+				.compositeAlpha(compositeAlpha)
+				.presentMode(presentMode)
+				.clipped(true)
+				.oldSwapchain(old == null ? VK_NULL_HANDLE : old.handle()), null, handle), "making the swapchain " + label);
+			long swapchain = handle.get(0);
+			try {
+				IntBuffer count = stack.mallocInt(1);
+				check(vkGetSwapchainImagesKHR(device, swapchain, count, null), "listing the swapchain's images");
+				LongBuffer listed = stack.mallocLong(count.get(0));
+				check(vkGetSwapchainImagesKHR(device, swapchain, count, listed), "listing the swapchain's images");
+				long[] images = new long[count.get(0)];
+				listed.get(0, images);
+				return new Swapchain(resources.add("swapchain", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySwapchainKHR(device, swapchain, null)), swapchain,
+					images, format.format(), width, height, presentMode);
+			} catch (RuntimeException | Error e) {
+				vkDestroySwapchainKHR(device, swapchain, null);
+				throw e;
+			}
+		}
+	}
+
+	/** As {@link #check}, saying plainly when the surface has gone. */
+	private static void checkSurface(int result, String doing) {
+		if (result == org.lwjgl.vulkan.KHRSurface.VK_ERROR_SURFACE_LOST_KHR)
+			throw new IllegalStateException("the window's surface was lost while " + doing);
+		check(result, doing);
 	}
 
 	/**
@@ -1715,11 +2013,17 @@ public final class VulkanDevice implements ComputeDevice {
 	 * @param after a semaphore OpenGL signals when it has finished writing the image, or null if it already has
 	 */
 	public int readPixel(SharedImage source, SharedSemaphore after) {
+		return readPixel(source, 0, 0, after);
+	}
+
+	/** As {@link #readPixel(SharedImage, SharedSemaphore)}, of the pixel at column x and row y (row 0 is Vulkan's first, the top of a picture). */
+	public int readPixel(SharedImage source, int x, int y, SharedSemaphore after) {
 		submit(commands -> {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				transition(commands, source, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stack);
 				VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
 				region.imageSubresource().aspectMask(aspect(source)).layerCount(1);
+				region.imageOffset().set(x, y, 0);
 				region.imageExtent().set(1, 1, 1);
 				vkCmdCopyImageToBuffer(commands, source.handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.handle(), region);
 				transition(commands, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, stack);
@@ -1911,7 +2215,8 @@ public final class VulkanDevice implements ComputeDevice {
 		windowsHandles.forEach(VulkanDevice::closeWindowsHandle);
 	}
 
-	private static VkInstance createInstance() {
+	/** @param extensions instance extensions beyond none, which is what every device but a presenting one has */
+	private static VkInstance createInstance(List<String> extensions) {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkInstanceCreateInfo info = VkInstanceCreateInfo.calloc(stack)
 				.sType$Default()
@@ -1919,8 +2224,18 @@ public final class VulkanDevice implements ComputeDevice {
 					.sType$Default()
 					.pApplicationName(stack.UTF8("Aetheris"))
 					.apiVersion(VK12.VK_API_VERSION_1_2));
+			if (!extensions.isEmpty()) {
+				PointerBuffer names = stack.mallocPointer(extensions.size());
+				for (String extension : extensions)
+					names.put(stack.UTF8(extension));
+				info.ppEnabledExtensionNames(names.flip());
+			}
 			PointerBuffer pointer = stack.mallocPointer(1);
-			check(vkCreateInstance(info, null, pointer), "creating the instance");
+			int result = vkCreateInstance(info, null, pointer);
+			if (result == VK_ERROR_EXTENSION_NOT_PRESENT)
+				throw new IllegalStateException("the system's Vulkan does not offer the instance extensions " + String.join(", ", extensions));
+			check(result, "creating the instance");
+			// (the instance's functions for its extensions are found from what the create info asked for)
 			return new VkInstance(pointer.get(0), info);
 		}
 	}
