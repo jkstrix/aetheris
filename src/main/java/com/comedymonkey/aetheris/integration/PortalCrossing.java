@@ -44,8 +44,9 @@ public final class PortalCrossing {
 	private static Crossing.Conditions conditions(Engine engine) {
 		EngineController controller = AetherisClient.controller();
 		boolean draws = engine != null && controller != null && controller.drawsTerrain();
+		// (the picture as the player sees it: not a debug layer in its place, nor a panoramic screenshot's six views)
 		return new Crossing.Conditions(AetherisConfig.SPEC.isLoaded() && AetherisConfig.PORTAL_CROSSING.get(), AetherisConfig.SPEC.isLoaded() && AetherisConfig.LOOK.get() > 0,
-			draws, draws && engine.terrainRenderer().debugLayer() == TerrainRenderer.DebugLayer.NONE);
+			draws, draws && engine.terrainRenderer().debugLayer() == TerrainRenderer.DebugLayer.NONE && !Minecraft.getInstance().gameRenderer.isPanoramicMode());
 	}
 
 	/** Whether the game's own effects of a portal give way to the crossing this frame. */
