@@ -37,8 +37,10 @@ layout(location = 0) out vec4 fragColor;
 
 // How many frames' worth of weight the history may hold for the engine's own surfaces, and for the rest.
 const float MOST_OWN = 12.0, MOST_OTHERS = 3.0;
-// How far the neighbourhood's range reaches either side of its mean, in its spread.
-const float SPREAD = 1.25;
+// How fast a sample's say falls off with its distance from a pixel's middle (the exponent of a bell curve, per window
+// pixel squared): at 5 a sample half a pixel off counts 0.29 and one a whole pixel off 0.007. (2.29, the usual figure
+// for anti-aliasing of this kind, left the picture soft at the window's own size.)
+const float SHARPNESS = 5.0;
 
 vec3 toYCoCg(vec3 c) {
 	return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25)));
@@ -87,22 +89,24 @@ void main() {
 	vec2 at = place * renderSize + uFrame.xy;
 	ivec2 centre = ivec2(floor(at));
 	ivec2 last = ivec2(renderSize) - 1;
-	float outputPerRender = outputSize.x / renderSize.x;
+	vec2 outputPerRender = outputSize / renderSize;
 
-	vec3 sum = vec3(0.0), first = vec3(0.0), second = vec3(0.0), low = vec3(1.0e9), high = vec3(-1.0e9);
+	vec3 sum = vec3(0.0), low = vec3(1.0e9), high = vec3(-1.0e9);
 	float total = 0.0, nearestDepth = 2.0, closest = 1.0e9;
 	ivec2 nearestSurface = clamp(centre, ivec2(0), last);
 	for (int y = -1; y <= 1; y++) {
 		for (int x = -1; x <= 1; x++) {
 			ivec2 texel = clamp(centre + ivec2(x, y), ivec2(0), last);
 			vec3 colour = toYCoCg(texelFetch(uColour, texel, 0).rgb);
-			// how far the sample's point is from this pixel's middle, in pixels of the render size
-			vec2 away = vec2(texel) + 0.5 - at;
-			float weight = exp(-2.29 * dot(away, away));
+			// How far the sample's point is from this pixel's middle, in pixels of the WINDOW's size: a sample speaks for the
+			// output pixels it fell on or beside, and for no others. (Measured in pixels of the render size, as it first
+			// was, every output pixel was a blend of the samples a render pixel or more away: at half size a blur a whole
+			// output pixel wide, laid on before anything was gathered over the frames, so that nothing finer than the
+			// render size could ever come of gathering. Seen on the card: no sharper than a plain stretch.)
+			vec2 away = (vec2(texel) + 0.5 - at) * outputPerRender;
+			float weight = exp(-SHARPNESS * dot(away, away));
 			sum += colour * weight;
 			total += weight;
-			first += colour;
-			second += colour * colour;
 			low = min(low, colour);
 			high = max(high, colour);
 			float depth = texelFetch(uDepth, texel, 0).r;
@@ -110,15 +114,16 @@ void main() {
 				nearestDepth = depth;
 				nearestSurface = texel;
 			}
-			closest = min(closest, length(away) * outputPerRender);
+			closest = min(closest, length(away));
 		}
 	}
 	vec3 current = sum / max(total, 1.0e-5);
-	vec3 mean = first / 9.0;
-	vec3 spread = sqrt(max(second / 9.0 - mean * mean, vec3(0.0)));
-	vec3 boxLow = max(low, mean - SPREAD * spread), boxHigh = min(high, mean + SPREAD * spread);
+	// The history is kept within the whole range of the neighbourhood. (A tighter box, the mean and a spread and a
+	// quarter either side, was tried first: on textures whose detail is a pixel wide, as this game's are, it pulled what
+	// had been gathered back towards the neighbourhood's average every frame, and the grain of grass and stone went soft.)
+	vec3 boxLow = low, boxHigh = high;
 	// how much this frame says about this very pixel: much when a sample fell near its middle (distance in window pixels)
-	float confidence = max(exp(-2.29 * closest * closest), 0.02);
+	float confidence = max(exp(-SHARPNESS * closest * closest), 0.02);
 
 	vec4 motion = texelFetch(uMotion, nearestSurface, 0);
 	bool own = texelFetch(uMotion, clamp(centre, ivec2(0), last), 0).b > 0.5;

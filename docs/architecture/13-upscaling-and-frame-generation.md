@@ -118,8 +118,9 @@ Where the two libraries come from on a player's machine (the owner's decision, 2
   accept it downloads that one file of one pinned version, checks its SHA-256 against the value built into the mod
   before it is ever loaded, and keeps it. A wrong hash, a failed download or a cancel leaves DLSS off and says why.
   A player may also put the file in that folder by hand, for a machine that is offline.
-- Before a public release: CurseForge's rules on mods that download code at run time are to be read (not yet done),
-  and the licence's terms on showing NVIDIA's marks apply to the integration however the file arrives.
+- CurseForge's rules were read on 2026-11-30 (its "Third Party Downloads" policy is worded about download links on a
+  project, and says nothing of a file fetched at run time); the owner's decision is that the download is fine there.
+  The licence's terms on showing NVIDIA's marks apply to the integration however the file arrives.
 
 - NGX's required instance and device extensions are asked for before the Vulkan device is made;
   `VulkanDevice.create` gains a way to be given extra extensions.

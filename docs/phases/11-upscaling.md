@@ -516,3 +516,31 @@ line `upscaling: render WxH, output WxH; jitter ...; motion vectors ...; upscale
    same scale and close to Native when standing still; textures somewhat softer (no detail bias). Compare the frame time
    at Native without it and at Performance with it.
 
+## Run on the card, and what it changed (2026-11-30)
+
+Run in the test world on the RTX 5090 at a 1920 by 1080 window, after the branch was merged.
+
+- **The render size as first built cost more than it saved.** Native: 339 frames a second, 3.2 ms a frame. Render
+  scale 50: 123 frames a second, 8.1 ms. Timers round each size change showed 3.3 ms of CPU time a frame inside
+  `VeilRenderSystem.resize`, called twice a frame, the same whether or not Veil's dynamic buffers were in use; the
+  game's outline chain and the render-size target cost nothing to speak of.
+- **Cured by sizing Veil once.** Veil's buffers are given the render size when the render scale comes into use or
+  changes, and the window's size when it goes out of use, and never in a steady frame. For that to be sound the part
+  of the frame drawn at the render size was lengthened: it now runs through the hand, Veil's first-person pass, the
+  entity outlines and the post-processing Veil runs after them, and ends where the game binds the main target for the
+  interface (`GameRenderer.render`), not at the hand. Veil's dynamic buffers are switched off there for a frame that
+  had no hand, as Veil's own first-person pass leaves them. After: render scale 50 at 352 frames a second, 1.9 ms a
+  frame, against native at 301 and 2.35 ms in the same run; world-pass GPU time 2.49 ms down to 1.73.
+- **So the hand is drawn at the render size** and brought up with the world, and is as soft as the world is. The
+  engine's own relight of the hand is still left out while scaled.
+- **The temporal upscaler gathered nothing.** At half size it was no sharper than a plain stretch. It weighed each
+  frame's samples by their distance in pixels of the render size, so every output pixel was a blur a render pixel
+  wide before anything was gathered; distances are now in pixels of the window. Its clamp of the history to the
+  neighbourhood's mean and spread also wore away detail a pixel wide, which this game's textures are made of; the
+  history is now kept within the neighbourhood's whole range. The curve's exponent went from 2.29 to 5.
+- **After that**, close ground at render scale 50 and 67 comes out with clean edges, much as at native with the
+  upscaler on, and far better than the stretch. Texture grain is softer than native's: part of that is what any
+  upscaler of this kind does, and part is that native's distant detail is aliasing, which gathering removes.
+
+Not looked at: anything in motion (trails behind entities, the hand while turning), the full mod set at a render
+scale below 100 (Create, Sable, Aeronautics, lamps), glowing outlines, resizing the window while scaled, 4K.
