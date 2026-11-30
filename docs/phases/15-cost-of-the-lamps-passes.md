@@ -147,7 +147,8 @@ rectangle (under 0.02 ms for the whole screen).
 
 ## Tests
 
-`./gradlew test`: 726 tests before, 0 failures (3 skipped, as before); after, 737, 0 failures (3 skipped). Changed and added:
+`./gradlew test`: 726 tests before, 0 failures (3 skipped, as before); after, 737, 0 failures (3 skipped); 744, 0 failures, after `main` was merged in at `585d5ae` (7 skipped: the
+measurements, which run only when asked). Changed and added:
 
 - `TraceShaderTest`: `trace/lamps.comp` compiles for OpenGL (as the driver compiles it) and for Vulkan with the textures,
   images, storage buffer and uniform block the renderer gives it; the frame block's `uLamps` read from it is where
