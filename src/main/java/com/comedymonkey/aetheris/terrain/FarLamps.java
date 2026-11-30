@@ -61,15 +61,24 @@ public final class FarLamps implements AutoCloseable {
 	/** How many blocks a far lamp's light fades over, at the end of the setting's distance (lib/lighting.glsl). */
 	public static final double FADE = 16;
 	/** The band over which a light being handed over goes from its rays to the far rule (lib/terrain_frame.glsl). */
-	public static final double HAND_OVER_BAND = 10, HAND_OVER_SLACK = 2.5;
+	public static final double HAND_OVER_BAND = 10, HAND_OVER_SLACK = 3.5;
+	/** How long a light that has just been given its place takes to go over from the far rule to its rays, in seconds. */
+	public static final double FADE_IN_SECONDS = 0.5;
+	/**
+	 * How far beyond LIGHT_RANGE past its reach a light may be and still take a place by the time the lights are chosen
+	 * again: the camera goes two blocks before they are, and a frame's step more.
+	 */
+	static final double JOINING = 3.5;
 	/** The fewest frames between two gatherings for anything but the setting changing: the lights change every few frames while sections load. */
 	static final int GATHER_EVERY = 8;
 	/** Numbers per lamp in what is gathered: where, its reach, its colour and marks, the light level of the block it stands at. */
 	static final int NUMBERS = 8;
 	/** A list's place among the lists is kept in a float with its count: it must stay below this, in texels. */
 	static final int MOST_LIST_TEXELS = 1 << 20;
-	/** No edge: where every light in view had a place. */
+	/** No edge: where no light could take a place from one of the 63. */
 	static final double NO_EDGE = 1.0e6;
+	/** The places the lighting pass has for lights chosen near the camera (TerrainRenderer.MAX_LIGHTS, less the carried light's). */
+	static final int PLACES = 63;
 
 	// ---- what a build is made from, and what it makes
 
@@ -119,13 +128,17 @@ public final class FarLamps implements AutoCloseable {
 		/** Where each lamp is looked up by its place, reach and marks, and the next lamp with the same (exactly the same lights twice). */
 		final Long2IntOpenHashMap keys;
 		final int[] nextSame;
+		/** The lists each lamp is in (their words), lamp i's from listsFrom[i] to listsFrom[i + 1] of listsOf. */
+		final int[] listsFrom, listsOf;
 		/** Bricks a lamp reaches, those with cells of their own, distinct lists, and how long it took. */
 		final int bricksReached, bricksCelled, lists;
 		final long buildNanos;
 
 		Built(Input input, ByteBuffer lamps, int lampRows, ByteBuffer grid, int gridRows, double cornerX, double cornerY, double cornerZ, int bricksX, int bricksY,
-			int bricksZ, int cellsStart, int listsStart, float[] reach, int[] addedIds, Long2IntOpenHashMap keys, int[] nextSame, int bricksReached, int bricksCelled,
-			int lists, long buildNanos) {
+			int bricksZ, int cellsStart, int listsStart, float[] reach, int[] addedIds, Long2IntOpenHashMap keys, int[] nextSame, int[] listsFrom, int[] listsOf,
+			int bricksReached, int bricksCelled, int lists, long buildNanos) {
+			this.listsFrom = listsFrom;
+			this.listsOf = listsOf;
 			this.input = input;
 			this.count = input.count;
 			this.lamps = lamps;
@@ -371,7 +384,7 @@ public final class FarLamps implements AutoCloseable {
 		// each brick's word: 0 none, start * 16 + count + 1 for a brick listing its lamps, -(its cells' place + 1) for one with cells
 		float[] brickWords = new float[brickCount];
 		// the cells' words (start * 16 + count, 0 for none), 64 to a brick with cells; the lists, four ids to a texel
-		IntList cellWords = new IntList(), listFloats = new IntList();
+		IntList cellWords = new IntList(), listFloats = new IntList(), listWords = new IntList();
 		// lists already written, by what they hold: one list for every cell or brick that lists the same lamps
 		Long2IntOpenHashMap written = new Long2IntOpenHashMap();
 		written.defaultReturnValue(-1);
@@ -385,7 +398,7 @@ public final class FarLamps implements AutoCloseable {
 			reachedBricks++;
 			if (many <= CELL_LAMPS) {
 				// (the lamps were listed in their own order, which is the order a list is kept in)
-				brickWords[brick] = list(list, from, many, listFloats, written) + 1;
+				brickWords[brick] = list(list, from, many, listFloats, written, listWords) + 1;
 				continue;
 			}
 			int slot = celled++;
@@ -417,7 +430,7 @@ public final class FarLamps implements AutoCloseable {
 					}
 				}
 				Arrays.sort(chosen, 0, found);
-				cellWords.add(found == 0 ? 0 : list(chosen, 0, found, listFloats, written));
+				cellWords.add(found == 0 ? 0 : list(chosen, 0, found, listFloats, written, listWords));
 			}
 		}
 		int brickTexels = (brickCount + 3) / 4, cellsStart = brickTexels, cellTexels = (cellWords.size + 3) / 4, listsStart = cellsStart + cellTexels;
@@ -432,32 +445,52 @@ public final class FarLamps implements AutoCloseable {
 			grid.putFloat((cellsStart * 4 + c) * 4, cellWords.items[c]);
 		for (int f = 0; f < listFloats.size; f++)
 			grid.putFloat((listsStart * 4 + f) * 4, listFloats.items[f]);
+		// which lists each lamp is in, for sorting them again when it changes kind: counted, then listed
+		int[] listsFrom = new int[input.count + 1];
+		for (int w = 0; w < listWords.size; w++) {
+			int start = listWords.items[w] >> 4, slots = listWords.items[w] & 15;
+			for (int k = 0; k < slots - 1; k++)
+				listsFrom[listFloats.items[start * 4 + k]]++;
+		}
+		for (int i = 0; i < input.count; i++)
+			listsFrom[i + 1] += listsFrom[i];
+		int[] listsOf = new int[listsFrom[input.count]], filled = new int[input.count];
+		for (int w = 0; w < listWords.size; w++) {
+			int start = listWords.items[w] >> 4, slots = listWords.items[w] & 15;
+			for (int k = 0; k < slots - 1; k++) {
+				int lamp = listFloats.items[start * 4 + k] - 1;
+				listsOf[listsFrom[lamp] + filled[lamp]++] = listWords.items[w];
+			}
+		}
 		return new Built(input, lamps, lampRows, grid, gridRows, cornerX, cornerY, cornerZ, bricksX, bricksY, bricksZ, cellsStart, listsStart, reach, addedIds, keys, nextSame,
-			reachedBricks, celled, written.size(), System.nanoTime() - began);
+			listsFrom, listsOf, reachedBricks, celled, written.size(), System.nanoTime() - began);
 	}
 
 	/**
 	 * Where a list of these lamps is among the lists, times 16, plus how many it holds: the list already written that holds
 	 * the same, or a new one (one more than each lamp's number, four to a texel, the last texel filled out with noughts).
 	 */
-	private static int list(int[] ids, int from, int many, IntList lists, Long2IntOpenHashMap written) {
+	private static int list(int[] ids, int from, int many, IntList lists, Long2IntOpenHashMap written, IntList words) {
 		long hash = many;
 		for (int k = 0; k < many; k++)
 			hash = mix(hash * 31 + ids[from + k]);
 		for (long probe = hash;; probe = mix(probe + 1)) {
 			int word = written.get(probe);
 			if (word < 0) {
+				// (a place more than it has lamps, for the nought that parts the far lamps from the 63 once they are marked: sortList)
 				int start = lists.size / 4;
 				for (int k = 0; k < many; k++)
 					lists.add(ids[from + k] + 1);
+				lists.add(0);
 				while (lists.size % 4 != 0)
 					lists.add(0);
-				word = start * 16 + many;
+				word = start * 16 + many + 1;
 				written.put(probe, word);
+				words.add(word);
 				return word;
 			}
 			// (another list under the same hash is the same only if it holds the same lamps, as many of them)
-			if ((word & 15) == many) {
+			if ((word & 15) == many + 1) {
 				boolean same = true;
 				for (int k = 0; k < many && same; k++)
 					same = lists.items[(word >> 4) * 4 + k] == ids[from + k] + 1;
@@ -562,6 +595,9 @@ public final class FarLamps implements AutoCloseable {
 	/** The built lamps' texture as the shaders are to have it (marks put in), and whether it has changed since it was sent. */
 	private ByteBuffer lampBytes;
 	private boolean lampsDirty;
+	/** Whether the grid's lists have been sorted again since it was sent (and whether a lamp was marked before, for finding which have changed kind). */
+	private boolean gridDirty;
+	private boolean[] wasMarked = new boolean[0];
 	private GpuTexture gridTexture, lampTexture;
 	private TextureBinding gridBinding, lampBinding;
 	/** The lamps whose reach is marked (negative: one of the 63; nought: left out for now), to be put back. */
@@ -575,6 +611,18 @@ public final class FarLamps implements AutoCloseable {
 	private boolean[] addedFar = new boolean[0];
 	/** For each of the 63, the light level of the block it stands at, for the far rule's share of an added light being handed over. */
 	private final float[] nearPairs = new float[64];
+	/**
+	 * For each of the 63, how far it is still handed over for having just been given its place (1 new, falling to nought
+	 * over FADE_IN_SECONDS), how many of them there are, and each one's by the light it is (its key, or for an added light
+	 * its place in the list) from the last choosing, to carry over to the next; and when the last frame was.
+	 */
+	private final float[] nearFade = new float[64];
+	private final long[] nearKeys = new long[64];
+	private int nearFaded;
+	/** The clock the fading goes by (the tests' own). */
+	private java.util.function.LongSupplier clock = System::nanoTime;
+	private final it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap fadeOf = new it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap();
+	private long lastFrameNanos;
 	/** The edge of the 63 where lights in view were left without a place ({@link #NO_EDGE} for none), and within how far every light has one. */
 	private double edge = NO_EDGE, allNear;
 	private double chosenX, chosenY, chosenZ;
@@ -591,6 +639,11 @@ public final class FarLamps implements AutoCloseable {
 	/** Builds on another executor (the tests' runs them at once). */
 	void setExecutor(Executor executor) {
 		this.executor = executor;
+	}
+
+	/** Fades by another clock (the tests'), in nanoseconds. */
+	void setClock(java.util.function.LongSupplier clock) {
+		this.clock = clock;
 	}
 
 	/**
@@ -638,8 +691,9 @@ public final class FarLamps implements AutoCloseable {
 			pairs = input.pairs;
 			pairsGeneration = addedGeneration;
 			// the same lights as the grid already holds (the window moved over nothing new, or a section was meshed again
-			// with the same lights): it stands
-			if (built == null || built.input.signature != input.signature) {
+			// with the same lights): it stands. (Not where the added lights' list has another count: the grid holds them by
+			// their places in it, which may all have moved up or down.)
+			if (built == null || built.input.signature != input.signature || built.input.addedCount != input.addedCount) {
 				builds++;
 				pending = CompletableFuture.supplyAsync(() -> build(input), executor != null ? executor : worker());
 				if (pending.isDone())
@@ -660,16 +714,60 @@ public final class FarLamps implements AutoCloseable {
 			coloursFrom = added;
 			lampsDirty = true;
 		}
+		// the 63 that have only just been given their places go over to their rays (marked below, after this frame's fall)
+		long now = clock.getAsLong();
+		double seconds = lastFrameNanos == 0 ? 0 : (now - lastFrameNanos) / 1.0e9;
+		lastFrameNanos = now;
+		if (seconds > 0)
+			for (int i = 0; i < nearFaded; i++)
+				nearFade[i] = (float) Math.max(0, nearFade[i] - seconds / FADE_IN_SECONDS);
 		if (taken || chosen != chosenMarked || addedGeneration != generationMarked) {
 			mark(added, addedGeneration, candidates, candidateCount, nearCount, byView, inView, chosenX, chosenY, chosenZ);
 			chosenMarked = chosen;
 			generationMarked = addedGeneration;
+		}
+		if (gridDirty && gridTexture != null) {
+			device.writeTexture(gridTexture, 0, built.grid.clear());
+			gridDirty = false;
 		}
 		if (lampsDirty && lampTexture != null) {
 			device.writeTexture(lampTexture, 0, lampBytes.clear());
 			lampsDirty = false;
 		}
 	}
+
+	/**
+	 * Sorts again every list a lamp is in: the far lamps (those unmarked) first, in their own order, then a nought, then the
+	 * marked (the 63, and any left out for now). lib/lighting.glsl's farLampsLight stops at the nought where the 63's grid
+	 * lists the 63, and goes on past it where it does not.
+	 */
+	private void sortLists(int lamp) {
+		ByteBuffer grid = built.grid;
+		int[] ids = sortScratch;
+		for (int at = built.listsFrom[lamp]; at < built.listsFrom[lamp + 1]; at++) {
+			int word = built.listsOf[at], first = (built.listsStart + (word >> 4)) * 4, slots = word & 15;
+			int far = 0, marked = slots - 1;
+			for (int k = 0; k < slots; k++) {
+				int id = (int) grid.getFloat((first + k) * 4) - 1;
+				if (id < 0)
+					continue;
+				if (lampBytes.getFloat(id * 32 + 12) > 0)
+					ids[far++] = id;
+				else
+					ids[marked--] = id;
+			}
+			// (the marked were taken from the end; their own order back)
+			for (int a = marked + 1, b = slots - 1; a < b; a++, b--) {
+				int swap = ids[a];
+				ids[a] = ids[b];
+				ids[b] = swap;
+			}
+			for (int k = 0; k < slots; k++)
+				grid.putFloat((first + k) * 4, k == far ? 0 : ids[k] + 1);
+		}
+	}
+
+	private final int[] sortScratch = new int[16];
 
 	/** Whether the built grid's added lights are the list's by their places in it: the same version, or the same count (lights moved). */
 	private boolean sameAdded(double[] added, int addedGeneration) {
@@ -699,11 +797,12 @@ public final class FarLamps implements AutoCloseable {
 			lampTexture = device.createTexture(TextureDesc.of("far lamps", TEXELS_WIDE, next.lampRows, TextureFormat.RGBA32F, MemoryCategory.FRAME));
 			lampBinding = null;
 		}
-		device.writeTexture(gridTexture, 0, next.grid.clear());
 		built = next;
 		lampBytes = next.lamps;
 		markedCount = 0;
 		coloursFrom = next.input.addedFrom;
+		// (both sent once marked, this frame)
+		gridDirty = true;
 		lampsDirty = true;
 		takenAt = System.nanoTime();
 		lastBuildMillis = next.buildNanos / 1.0e6;
@@ -720,23 +819,40 @@ public final class FarLamps implements AutoCloseable {
 		this.chosenX = chosenX;
 		this.chosenY = chosenY;
 		this.chosenZ = chosenZ;
-		// Within allNear of where they were chosen every light that can reach a place has a place itself (a light reaching
-		// a place that near came within LIGHT_RANGE beyond its reach, and the lights left without one were all farther);
-		// the edge is the nearest light in view left without a place, where there was one.
-		allNear = lightRange;
-		edge = NO_EDGE;
-		for (int i = nearCount; i < candidateCount; i++) {
-			double[] one = candidates[i];
-			allNear = Math.min(allNear, one[0] - one[4]);
-			if (!byView || inView.holds(one[1] - chosenX, one[2] - chosenY, one[3] - chosenZ, one[4]))
-				edge = Math.min(edge, one[0]);
-		}
-		allNear = Math.max(allNear, 0);
+		// Each of the 63 keeps how far it is still coming in from the last choosing, by the light it is; one new among them
+		// comes in lit as a far lamp (1) and goes over to its rays over FADE_IN_SECONDS (frame).
+		fadeOf.clear();
+		for (int i = 0; i < nearFaded; i++)
+			fadeOf.put(nearKeys[i], nearFade[i]);
+		nearFaded = Math.min(nearCount, PLACES);
 		Arrays.fill(nearPairs, 0);
-		for (int i = 0; i < Math.min(nearCount, 64); i++) {
-			int a = (int) candidates[i][8];
+		for (int i = 0; i < nearFaded; i++) {
+			double[] one = candidates[i];
+			int a = (int) one[8];
+			nearKeys[i] = a >= 0 ? mix(0x5DEECE66DL + a) : key(one[1], one[2], one[3], one[4], one[7]);
+			nearFade[i] = fadeOf.containsKey(nearKeys[i]) ? fadeOf.get(nearKeys[i]) : 1;
 			if (a >= 0 && pairsGeneration == addedGeneration && a < pairs.length)
 				nearPairs[i] = pairs[a];
+		}
+		for (int i = nearFaded; i < nearFade.length; i++)
+			nearFade[i] = 0;
+		// Within allNear of where they were chosen every light that can reach a place has a place itself: a light reaching a
+		// place that near came within LIGHT_RANGE beyond its reach, and the lights left without one were all farther.
+		allNear = lightRange;
+		for (int i = nearCount; i < candidateCount; i++)
+			allNear = Math.min(allNear, candidates[i][0] - candidates[i][4]);
+		allNear = Math.max(allNear, 0);
+		// The lights that could take a place from one of the 63 by the time they are chosen again: those in reach left
+		// without one, and those not yet in reach that will be once the camera has gone two blocks more. Where there are more
+		// of them and the 63 together than places, the edge the 63 are handed over at is the nearest of those in view (by
+		// view only where the 63 were chosen by it, as they are then taken in view first); otherwise a light leaves the 63
+		// only by going beyond LIGHT_RANGE past its reach, and there is no edge but that.
+		int threats = candidateCount - nearCount;
+		double nearest = NO_EDGE;
+		for (int i = nearCount; i < candidateCount; i++) {
+			double[] one = candidates[i];
+			if (!byView || inView.holds(one[1] - chosenX, one[2] - chosenY, one[3] - chosenZ, one[4]))
+				nearest = Math.min(nearest, one[0]);
 		}
 		int addedCount = added.length / AddedLights.NUMBERS;
 		if (addedFar.length != addedCount)
@@ -744,40 +860,74 @@ public final class FarLamps implements AutoCloseable {
 		else
 			Arrays.fill(addedFar, false);
 		farInRange = 0;
-		if (built == null)
-			return;
-		for (int k = 0; k < markedCount; k++)
-			lampBytes.putFloat(marked[k] * 32 + 12, built.reach[marked[k]]);
-		markedCount = 0;
-		boolean sameAdded = sameAdded(added, addedGeneration);
-		// (another list of added lights than the grid was built from, not the same lights moved: the grid's are left out
-		// until it is built again, so that none is lit twice)
-		if (!sameAdded)
-			for (int a = 0; a < built.addedIds.length; a++)
-				if (built.addedIds[a] >= 0)
-					mark(built.addedIds[a], 0);
-		for (int i = 0; i < nearCount; i++) {
-			double[] one = candidates[i];
-			int a = (int) one[8];
-			int id = a >= 0 ? (sameAdded && a < built.addedIds.length ? built.addedIds[a] : -1)
-				: built.find(one[1], one[2], one[3], one[4], one[7], lamp -> lampBytes.getFloat(lamp * 32 + 12) <= 0);
-			if (id >= 0 && lampBytes.getFloat(id * 32 + 12) > 0)
-				mark(id, -built.reach[id]);
+		if (built != null) {
+			// (what was marked before, to find the lamps that change kind)
+			if (wasMarked.length < built.count)
+				wasMarked = new boolean[built.count];
+			for (int k = 0; k < markedCount; k++) {
+				wasMarked[marked[k]] = true;
+				lampBytes.putFloat(marked[k] * 32 + 12, built.reach[marked[k]]);
+			}
+			int before = markedCount;
+			int[] beforeIds = before == 0 ? new int[0] : Arrays.copyOf(marked, before);
+			markedCount = 0;
+			boolean sameAdded = sameAdded(added, addedGeneration);
+			// (another list of added lights than the grid was built from, not the same lights moved: the grid's are left out
+			// until it is built again, so that none is lit twice)
+			if (!sameAdded)
+				for (int a = 0; a < built.addedIds.length; a++)
+					if (built.addedIds[a] >= 0)
+						mark(built.addedIds[a], 0);
+			for (int i = 0; i < nearCount; i++) {
+				double[] one = candidates[i];
+				int a = (int) one[8];
+				int id = a >= 0 ? (sameAdded && a < built.addedIds.length ? built.addedIds[a] : -1)
+					: built.find(one[1], one[2], one[3], one[4], one[7], lamp -> lampBytes.getFloat(lamp * 32 + 12) <= 0);
+				if (id >= 0 && lampBytes.getFloat(id * 32 + 12) > 0)
+					mark(id, -built.reach[id]);
+			}
+			// The lamps that have changed kind have the lists they are in sorted again: the far lamps first, then a nought,
+			// then the 63 (and those left out), so that where the 63's grid lists them the shaders stop at the nought and
+			// read no lamp of the 63 at all. Most choosings change no lamp's kind, and then nothing is sent.
+			boolean changed = false;
+			for (int k = 0; k < markedCount; k++)
+				if (!wasMarked[marked[k]]) {
+					sortLists(marked[k]);
+					changed = true;
+				}
+			for (int k = 0; k < before; k++) {
+				int id = beforeIds[k];
+				wasMarked[id] = false;
+				if (lampBytes.getFloat(id * 32 + 12) > 0) {
+					sortLists(id);
+					changed = true;
+				}
+			}
+			if (changed) {
+				gridDirty = true;
+				lampsDirty = true;
+			}
+			double[] l = built.input.lamps;
+			for (int id = 0; id < built.count; id++) {
+				if (lampBytes.getFloat(id * 32 + 12) <= 0)
+					continue;
+				int at = id * NUMBERS;
+				double dx = l[at] - chosenX, dy = l[at + 1] - chosenY, dz = l[at + 2] - chosenZ;
+				double away = Math.sqrt(dx * dx + dy * dy + dz * dz), beyond = away - l[at + 3];
+				if (beyond >= lightRange && beyond < lightRange + JOINING) {
+					threats++;
+					if (!byView || inView.holds(dx, dy, dz, l[at + 3]))
+						nearest = Math.min(nearest, away);
+				}
+				if (away >= distance)
+					continue;
+				farInRange++;
+				int a = built.input.added[id];
+				if (a >= 0 && a < addedCount)
+					addedFar[a] = true;
+			}
 		}
-		double[] l = built.input.lamps;
-		for (int id = 0; id < built.count; id++) {
-			if (lampBytes.getFloat(id * 32 + 12) <= 0)
-				continue;
-			int at = id * NUMBERS;
-			double dx = l[at] - chosenX, dy = l[at + 1] - chosenY, dz = l[at + 2] - chosenZ;
-			if (dx * dx + dy * dy + dz * dz >= distance * distance)
-				continue;
-			farInRange++;
-			int a = built.input.added[id];
-			if (a >= 0 && a < addedCount)
-				addedFar[a] = true;
-		}
-		lampsDirty = true;
+		edge = nearCount + threats > PLACES ? nearest : NO_EDGE;
 	}
 
 	private void mark(int id, float reach) {
@@ -800,6 +950,9 @@ public final class FarLamps implements AutoCloseable {
 		coloursFrom = null;
 		addedFar = new boolean[0];
 		farInRange = 0;
+		nearFaded = 0;
+		Arrays.fill(nearFade, 0);
+		lastFrameNanos = 0;
 		closeTextures();
 	}
 
@@ -833,11 +986,11 @@ public final class FarLamps implements AutoCloseable {
 		into.putFloat(at + 48, active ? (float) (chosenX - cameraX) : 0).putFloat(at + 52, active ? (float) (chosenY - cameraY) : 0)
 			.putFloat(at + 56, active ? (float) (chosenZ - cameraZ) : 0).putFloat(at + 60, active ? (float) allNear : 0);
 		for (int i = 0; i < 64; i++)
-			into.putFloat(at + 64 + i * 4, active ? nearPairs[i] : 0);
+			into.putFloat(at + 64 + i * 4, active ? nearPairs[i] : 0).putFloat(at + 320 + i * 4, active ? nearFade[i] : 0);
 	}
 
 	/** The bytes {@link #putUniforms} writes. */
-	static final int UNIFORM_BYTES = 64 + 64 * 4;
+	static final int UNIFORM_BYTES = 64 + 2 * 64 * 4;
 
 	/** Adds the far lamps' two textures to a pass's, at units 17 and 18 (lib/lighting.glsl), while there is a grid to read. */
 	void bind(List<TextureBinding> textures, GpuSampler sampler) {
@@ -869,6 +1022,11 @@ public final class FarLamps implements AutoCloseable {
 	/** The grid the shaders read, or null. */
 	Built built() {
 		return built;
+	}
+
+	/** The grid's lamps as last sent, with the 63 marked: two texels a lamp. */
+	ByteBuffer lampBytes() {
+		return lampBytes;
 	}
 
 	/** Whether there are far lamps this frame. */

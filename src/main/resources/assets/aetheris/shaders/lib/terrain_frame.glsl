@@ -158,20 +158,25 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// it stands at (0 for none), four to a vector: the far rule takes what stops its light from the game's light level as
 	// that block's (lib/lighting.glsl)
 	vec4 uLightPair[16];
+	// For each light above, how far it is still handed over for having only just been given its place (terrain.FarLamps):
+	// 1 when it is new among them, falling to nought over half a second, four to a vector
+	vec4 uLightFade[16];
 };
 
 // How far light i of those above is handed over from the near rule (its rays, or its shadow pictures) to the far rule, 0 to
 // 1 (lib/lighting.glsl, docs/phases/16-far-lamps.md). Nought well inside the lights chosen, and 1 a little before the edge
 // past which a light, moving off, is no longer one of them, so that when it changes kind it is already lit as a far lamp
 // is and nothing is seen to change. The edge is LIGHT_RANGE beyond its reach from where the lights were chosen, or, where
-// lights in view were left without a place, the distance of the nearest of those, whichever is nearer; the camera goes
-// up to two blocks before the lights are chosen again, which the last 2.5 blocks of the band allow for.
-const float HAND_OVER_BAND = 10.0, HAND_OVER_SLACK = 2.5;
+// there are more lights in reach than places, the distance of the nearest light that could take a place from one of them
+// by the time they are chosen again, whichever is nearer; the camera goes up to two blocks (and a frame's step) before
+// they are chosen again, which the last 3.5 blocks of the band allow for. A light that has only just been given its place
+// comes in lit as a far lamp and goes over to its rays over half a second (uLightFade).
+const float HAND_OVER_BAND = 10.0, HAND_OVER_SLACK = 3.5;
 float lampHandOver(int i) {
 	if (uFarLamps.x < 0.5)
 		return 0.0;
 	float edge = min(uFarLamps.y + uLightPlace[i].w, uFarLamps.z);
-	return smoothstep(edge - HAND_OVER_BAND, edge - HAND_OVER_SLACK, length(uLightPlace[i].xyz));
+	return max(smoothstep(edge - HAND_OVER_BAND, edge - HAND_OVER_SLACK, length(uLightPlace[i].xyz)), uLightFade[i >> 2][i & 3]);
 }
 
 // How far in front of the camera what was drawn at a place on the screen is (0 to 1 across and up), from its depth as

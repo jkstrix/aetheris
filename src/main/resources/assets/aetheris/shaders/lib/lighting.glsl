@@ -224,8 +224,9 @@ bool sharedLightsFall = true;
 // most in it. uFarGridMap holds, as whole numbers in floats four to a texel, first the bricks (0 for none; for a brick that
 // lists its lamps, one more than its list's word; for a crowded one, less than nought, minus one more than its place among
 // the crowded), then from uFarGrid.w the crowded bricks' cells (each a list's word), then from uFarShape.w the lists (one
-// more than each lamp's number). A list's word is where it begins among the lists, in texels, times 16, plus how many lamps
-// it holds. uFarLampMap holds two texels a lamp: where it is
+// more than each lamp's number: the far lamps first, then a nought, then any of the lights above, sorted again on the CPU
+// whenever one changes kind). A list's word is where it begins among the lists, in texels, times 16, plus how many places
+// it has (one more than it has lamps, for the nought). uFarLampMap holds two texels a lamp: where it is
 // from the grid's corner and its reach (written negative while the lamp is one of the lights above, nought while it is
 // left out), then its colour and marks exactly as uLightColor carries them and the light level of the block an added
 // light stands at (uLightPair's). Bound only while uFarShape says there is a grid.
@@ -464,8 +465,16 @@ void farLampsLight(float level, vec3 position, vec3 normal, vec3 toCamera, float
 		if ((k & 3) == 0)
 			ids = farTexel(uFarGridMap, start + (k >> 2));
 		int id = int(ids[k & 3] + 0.5) - 1;
+		// A list holds its far lamps first, then a nought, then any of the lights above (terrain.FarLamps sorts it again as
+		// they are chosen): where those lights are listed in their own grid they light this place themselves, and nothing
+		// past the nought is read. Elsewhere they are lit here, by the far rule.
+		if (id < 0) {
+			if (inNearGrid)
+				break;
+			continue;
+		}
 		vec4 place = farTexel(uFarLampMap, id * 2);
-		// one of the lights above, which lights this place itself; or one left out for now (reach nought)
+		// (one of the lights above has its reach written negative; one left out for now, nought)
 		if (place.w < 0.0 && inNearGrid)
 			continue;
 		float reach = abs(place.w);
@@ -587,6 +596,8 @@ float farFittingGlow(vec3 position, float most) {
 		if ((k & 3) == 0)
 			ids = farTexel(uFarGridMap, start + (k >> 2));
 		int id = int(ids[k & 3] + 0.5) - 1;
+		if (id < 0)
+			continue;
 		vec4 place = farTexel(uFarLampMap, id * 2);
 		if (place.w == 0.0)
 			continue;
