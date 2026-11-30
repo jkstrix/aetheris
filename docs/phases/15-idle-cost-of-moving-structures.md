@@ -154,7 +154,10 @@ Not testable without a card or the mods: the `compat` classes (Flywheel's engine
 
 ## To check on the card
 
-Same place and settings as E11 (over the lake, 3840x2160, DLSS quality, rays on). With the dev remote:
+First where E11 was measured (over the lake, 3840x2160, DLSS quality, rays on), so the figures compare with E11's; then
+at the optimisation pass's worst case (open-items.md: native 3840x2160, no DLSS and no frame generation, every feature
+on and at its highest, a heavy scene of lamps, glass, water and mirrors, only one game on the card), where the figures
+are to be given. With the dev remote:
 
 1. `report base`, then `set movingStructures false`, `set flywheelBackend false`, `set flywheelShadows false`,
    `wait 5` (switching the backend rebuilds the world's drawing once), `report off`, then all three `true`, `wait 5`,
