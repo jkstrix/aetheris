@@ -5,6 +5,7 @@
   "package": "com.comedymonkey.aetheris.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "BlockEntityPassMixin",
     "CompositeRenderTypeAccessor",
     "CompositeStateAccessor",
     "EntityRenderDispatcherMixin",
@@ -17,6 +18,7 @@
     "RenderSystemMixin",
     "RenderTargetMixin",
     "SectionCompilerMixin",
+    "SignRendererMixin",
     "SynchedEntityDataMixin",
     "TextureAtlasAccessor",
     "TextureStateShardAccessor",
