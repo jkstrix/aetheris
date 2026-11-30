@@ -1827,7 +1827,12 @@ public final class TracedSun implements SunTracer {
 			// ray to the middle of the disc and one to a place on it; where the two disagree the pixel is on an edge, and
 			// two more are sent.
 			vec3 sun = frame.towardsSun.xyz;
-			float arrives = 1.0;
+			// A surface turned from the sun is sent no ray, and gets none of its light: its answer is "none". (It was "all",
+			// which did no harm at the pixel itself, where the lighting gives a surface turned away nothing; but the answers
+			// are smoothed with their neighbours' (shaders/trace/denoise.frag), and a floor's last row before a wall that
+			// faces away from the sun took a share of the wall's "all": a line of sunlight one pixel wide along every such
+			// edge, in caves too, where it showed. The owner: "a white outline that gets worse when you move".)
+			float arrives = 0.0;
 			vec3 sunTint = vec3(1.0);
 			if (dot(normal, sun) > -0.05)
 				arrives = sunArrives(place, grain, MASK_ALL, sunTint);

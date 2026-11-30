@@ -155,6 +155,8 @@ final class DevRemote {
 				turnRate = Double.parseDouble(rest);
 				turnedAt = 0;
 			}
+			// "layer SUNLIGHT" shows that layer of the G-buffer (the names of TerrainRenderer.DebugLayer); "layer NONE" the picture
+			case "layer" -> controller.engine().terrainRenderer().setDebugLayer(com.comedymonkey.aetheris.terrain.TerrainRenderer.DebugLayer.valueOf(rest.toUpperCase(Locale.ROOT)));
 			case "veilbuffers" -> AetherisClient.devVeilBuffers();
 			case "quit" -> mc.stop();
 			default -> throw new IllegalArgumentException("no such instruction");
