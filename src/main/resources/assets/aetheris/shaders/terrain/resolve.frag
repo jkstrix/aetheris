@@ -31,6 +31,9 @@ layout(binding = 16) uniform sampler2D uTracedBounce;
 // the colour stained glass gave the traced sun's light, steadied over time with its shadow (trace/denoise.frag); bound
 // with uTracedSun
 layout(binding = 24) uniform sampler2D uTracedTintSteady;
+// the lamps whose light came through stained glass, each with its own colour (SunTracer.lampColourImage); bound with
+// uTracedSun where the tracer keeps them, and read only where uTracedSun's red says lamps are listed
+layout(binding = 23) uniform usampler2D uTracedLamps;
 
 in vec2 vScreen;
 
@@ -238,6 +241,14 @@ void main() {
 			tracedLampTint = 1.0 - vec3(mod(floor(taken / 4096.0), 8.0), mod(floor(taken / 32768.0), 8.0), floor(taken / 262144.0)) / 7.0;
 			tracedLights = uvec3(here.rgb + 0.5);
 			tracedLightsKnown = true;
+			// and the lamps whose light came through glass, each with its own colour: how many, in red's bits above its
+			// lights', and the lamps themselves in the lamps' image (lib/lighting.glsl, lampEntry)
+			tracedLampsListed = min(tracedLights.r >> LAMPS_LISTED_SHIFT, LAMPS_LISTED);
+			if (tracedLampsListed > 0u) {
+				uvec2 words = texelFetch(uTracedLamps, pixel, 0).xy;
+				for (uint k = 0u; k < tracedLampsListed; k++)
+					tracedLampEntries[k] = lampEntry(words, k);
+			}
 			if (uEntityShadow.w > 0.5)
 				tracedBounce = texelFetch(uTracedBounce, pixel, 0).rgb * uEntityShadow.w;
 			// (the eight neighbours' answers too: a light is a little ball to the rays, each pixel's ray going to its own

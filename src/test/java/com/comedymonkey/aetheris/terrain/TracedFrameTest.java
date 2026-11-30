@@ -53,7 +53,7 @@ class TracedFrameTest {
 	/** A tracer that answers with textures of the fake device and writes down what it was asked. */
 	private static final class Tracer implements SunTracer {
 		final FakeDevice fake;
-		final GpuTexture rays, mirror, late;
+		final GpuTexture rays, mirror, late, lamps;
 		final GpuBuffer maps;
 		boolean picture = true, lateAnswers = true;
 		int traces, lateTraces, mapRequests;
@@ -67,6 +67,8 @@ class TracedFrameTest {
 			rays = fake.createTexture(TextureDesc.of("tracer rays", 512, 512, TextureFormat.RGBA32F, MemoryCategory.FRAME));
 			mirror = fake.createTexture(TextureDesc.of("tracer mirror", 512, 512, TextureFormat.RGBA32F, MemoryCategory.FRAME));
 			late = fake.createTexture(TextureDesc.of("tracer late rays", 512, 512, TextureFormat.RGBA32F, MemoryCategory.FRAME));
+			// (two whole numbers a pixel in the tracer; the fake device's format does not matter here)
+			lamps = fake.createTexture(TextureDesc.of("tracer lamps' colours", 512, 512, TextureFormat.RGBA16F, MemoryCategory.FRAME));
 			maps = fake.createBuffer(new BufferDesc("tracer maps", (long) SUN_MAP_SIZE * SUN_MAP_SIZE * 8, BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
 		}
 
@@ -98,6 +100,11 @@ class TracedFrameTest {
 		@Override
 		public GpuTexture mirrorImage() {
 			return mirror;
+		}
+
+		@Override
+		public GpuTexture lampColourImage() {
+			return lamps;
 		}
 
 		@Override
@@ -348,6 +355,25 @@ class TracedFrameTest {
 				// (and the shadow beside it, from the same turn)
 				assertEquals(made.replace("traced sun's colour, steadied", "traced sun, steadied"), resolve.textures().get(15));
 			}
+		}
+	}
+
+	/** Each lamp's colour through glass (open item RT18) is read by the lighting pass beside the rays' answers, and only with them. */
+	@Test
+	void theLampsColoursAreReadWithTheRaysAnswers() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			Call resolve = rig.only("terrain/resolve");
+			assertEquals("tracer rays", resolve.textures().get(12));
+			assertEquals("tracer lamps' colours", resolve.textures().get(23));
+
+			// no answer this frame: nothing of it is read
+			tracer.picture = false;
+			rig.frame();
+			assertNull(rig.only("terrain/resolve").textures().get(23));
 		}
 	}
 

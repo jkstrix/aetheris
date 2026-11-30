@@ -1610,6 +1610,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			layers.add(new TextureBinding(12, tracedLight, layerSampler));
 			layers.add(new TextureBinding(15, steadySun[steadyTurn], layerSampler));
 			layers.add(new TextureBinding(24, steadyTint[steadyTurn], layerSampler));
+			// (each lamp's colour through glass, where the tracer keeps them)
+			GpuTexture lampColours = sunTracer != null ? sunTracer.lampColourImage() : null;
+			if (lampColours != null)
+				layers.add(new TextureBinding(23, lampColours, layerSampler));
 			if (bounceTraced)
 				layers.add(new TextureBinding(16, gatheredBounce[steadyTurn], layerSampler));
 		}

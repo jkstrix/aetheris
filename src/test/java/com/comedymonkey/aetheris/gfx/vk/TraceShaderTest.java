@@ -285,6 +285,85 @@ class TraceShaderTest {
 			}
 	}
 
+	/** A constant {@code const uint NAME = <n>u} (among others on the line) in a shader's source. */
+	private static int uintConstant(String source, String name) {
+		return Integer.parseInt(find(source, "\\b" + name + " = (\\d+)u", name));
+	}
+
+	/** Lamp k's bits put into the two numbers as the tracer puts them (the same steps, in Java's 32-bit ints). */
+	private static int[] packLamps(int[] entries, int entryBits) {
+		int x = 0, y = 0;
+		for (int k = 0; k < entries.length; k++) {
+			int bit = k * entryBits;
+			if (bit < 32)
+				x |= entries[k] << bit;
+			if (bit + entryBits > 32)
+				y |= bit >= 32 ? entries[k] << (bit - 32) : entries[k] >>> (32 - bit);
+		}
+		return new int[] {x, y};
+	}
+
+	/** Lamp k taken out again as lib/lighting.glsl's lampEntry takes it. */
+	private static int lampEntry(int x, int y, int k, int entryBits) {
+		int bit = k * entryBits;
+		int entry = bit < 32 ? x >>> bit : 0;
+		if (bit + entryBits > 32)
+			entry |= bit >= 32 ? y >>> (bit - 32) : y << (32 - bit);
+		return entry & ((1 << entryBits) - 1);
+	}
+
+	@Test
+	void eachLampsColourThroughGlassIsListedAndTakenApartAsItWasPacked() throws ReflectiveOperationException, IOException {
+		// (open item RT18) both sides spell out the same numbers
+		String lighting = Files.readString(ROOT.resolve("lib/lighting.glsl")), resolve = Files.readString(ROOT.resolve("terrain/resolve.frag"));
+		int listed = uintConstant(shader, "LAMPS_LISTED"), entryBits = uintConstant(shader, "LAMP_ENTRY_BITS"), steps = uintConstant(shader, "LAMP_STEPS"),
+			shift = uintConstant(shader, "LAMPS_LISTED_SHIFT");
+		for (String name : new String[] {"LAMPS_LISTED", "LAMP_ENTRY_BITS", "LAMP_STEPS", "LAMPS_LISTED_SHIFT"})
+			assertEquals(uintConstant(shader, name), uintConstant(lighting, name), name + " is the same on both sides");
+		// the lamp's number, then three colours of as many bits as their steps need, fill an entry; the entries fit the image's sixty-four bits
+		int stepBits = 32 - Integer.numberOfLeadingZeros(steps);
+		assertEquals((1 << stepBits) - 1, steps, "the steps fill their bits");
+		assertTrue(1 << 6 >= constant("MOST_LIGHTS"), "six bits name every light traced");
+		assertEquals(6 + 3 * stepBits, entryBits);
+		assertTrue(listed * entryBits <= 64, "every entry in the two 32-bit numbers");
+		Matcher at = Pattern.compile("uint entry = uint\\(i\\) \\| steps\\.r << (\\d+) \\| steps\\.g << (\\d+) \\| steps\\.b << (\\d+);").matcher(shader);
+		assertTrue(at.find(), "the tracer's entry");
+		int[] colourAt = {Integer.parseInt(at.group(1)), Integer.parseInt(at.group(2)), Integer.parseInt(at.group(3))};
+		assertEquals(List.of(6, 6 + stepBits, 6 + 2 * stepBits), List.of(colourAt[0], colourAt[1], colourAt[2]));
+		String taken = "entry >> " + colourAt[0] + " & " + steps + "u, entry >> " + colourAt[1] + " & " + steps + "u, entry >> " + colourAt[2] + " & " + steps + "u";
+		assertTrue(lighting.contains(taken), "the lighting takes the colours from where the tracer put them");
+		assertTrue(shader.contains(taken.replace("entry", "dropped")), "and so does the tracer, for a lamp it does not keep");
+		assertTrue(lighting.contains("(entry & 63u) == uint(i)"), "the lamp's number in the low six bits");
+		// how many are listed rides in red above its twenty-one lights, and still comes back exactly from the float
+		int perNumber = Integer.parseInt(find(shader, "reaches\\[i / (\\d+)\\]", "the lights a number holds"));
+		assertEquals(perNumber, shift, "just above red's lights");
+		assertTrue(shader.contains("reaches.r |= listedCount << LAMPS_LISTED_SHIFT;"));
+		assertTrue(resolve.contains("tracedLampsListed = min(tracedLights.r >> LAMPS_LISTED_SHIFT, LAMPS_LISTED);"));
+		int countBits = 32 - Integer.numberOfLeadingZeros(listed);
+		assertTrue(shift + countBits <= 24, "a whole number a 32-bit float holds exactly");
+		for (int count = 0; count <= listed; count++) {
+			int red = (1 << perNumber) - 1 | count << shift;
+			int back = (int) ((float) red + 0.5f);
+			assertEquals(count, Math.min(back >>> shift, listed), "the count of " + count);
+			assertEquals((1 << perNumber) - 1, back & (1 << perNumber) - 1, "and every light's bit beside it");
+		}
+		// the packing and the taking apart, step for step as the two shaders have them
+		assertTrue(shader.contains("words.x |= listed[k] << bit;") && shader.contains("words.y |= bit >= 32u ? listed[k] << (bit - 32u) : listed[k] >> (32u - bit);"));
+		assertTrue(lighting.contains("uint entry = bit < 32u ? words.x >> bit : 0u;") && lighting.contains("entry |= bit >= 32u ? words.y >> (bit - 32u) : words.y << (32u - bit);"));
+		int mask = (1 << entryBits) - 1;
+		int[][] patterns = {{mask, mask, mask}, {0, mask, 0}, {mask, 0, mask}, {0x15555 & mask, 0xAAAAA & mask, 1}, {62 | 31 << 6, 5 | 1 << 16, 0x1F0000 | 17}};
+		for (int[] pattern : patterns)
+			for (int count = 1; count <= listed; count++) {
+				int[] entries = java.util.Arrays.copyOf(pattern, count);
+				int[] words = packLamps(entries, entryBits);
+				for (int k = 0; k < count; k++)
+					assertEquals(entries[k], lampEntry(words[0], words[1], k, entryBits), "lamp " + k + " of " + count + " in " + java.util.Arrays.toString(entries));
+			}
+		// and the lighting colours each light's own part by its own colour, not every lamp's by one
+		assertTrue(lighting.contains("vec3 glass = tracedLightsKnown ? tracedLampColour(i) : vec3(1.0);"));
+		assertFalse(lighting.contains("tracedLampTint * tracedLampTint"), "the one colour for all lamps is gone");
+	}
+
 	@Test
 	void theSunsColourIsSteadiedWithItsShadowAndTheLightingReadsItFromThere() throws IOException {
 		// (open item RT4) the lighting pass no longer takes the sun's colour from the raw answer, one hard sample, but from
@@ -327,7 +406,7 @@ class TraceShaderTest {
 	void theLightingPassesThatReadTheTracersAnswersCompile() {
 		// (as TerrainRenderer makes them: the lighting pass with the far shadow map, the blended pass, the relight)
 		List<Integer> resolve = samplers(fragment("terrain/resolve.frag", Map.of("FAR_SHADOWS", "")));
-		assertTrue(resolve.containsAll(List.of(12, 15, 24)), "the answers, the steadied shadow and the steadied colour: " + resolve);
+		assertTrue(resolve.containsAll(List.of(12, 15, 23, 24)), "the answers, the steadied shadow, the lamps' colours and the steadied colour: " + resolve);
 		assertFalse(samplers(fragment("terrain/forward.frag")).isEmpty());
 		assertFalse(samplers(fragment("foreign/light.frag")).isEmpty());
 	}

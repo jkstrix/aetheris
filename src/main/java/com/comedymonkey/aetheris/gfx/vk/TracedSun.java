@@ -73,6 +73,10 @@ import com.comedymonkey.aetheris.terrain.SunTracer;
  * One image is shared with OpenGL and both read and write it. OpenGL stores where each pixel's rays are to start and
  * which way its surface faces; the answers come back in the same pixel. Nothing here may depend on which pixel of the
  * picture a piece of that image is: the two APIs lay the image's memory out differently (shaders/trace/depth.comp).
+ * The colours glass gave each lamp's light go into a fourth image, of eight bytes a pixel, written at the pixel the
+ * start was read from in the first: that it is the same pixel for OpenGL rests on the two APIs agreeing which pixel is
+ * where in a shared image, as they have since the cure of docs/phases/09-vulkan-device-compute.md; the lighting pass
+ * believes an entry only for a lamp the first image says reached the pixel (docs/phases/14-light-through-glass.md).
  * <p>
  * Block entities (chests, signs, beds) are given as the entities are, as bare corners, in a structure and a bit of the
  * mask of their own, built again only when they change (integration.BlockEntityCapture). What Flywheel turns and moves on
@@ -124,7 +128,7 @@ public final class TracedSun implements SunTracer {
 	/**
 	 * What the ray shader binds, and what the descriptor set is written with: the top-level structure, the rays' image,
 	 * the block atlas, the table of structures, the lights, the mirrored rays' image, the late rays' image, the buffer
-	 * the sun's maps are traced into, and their views.
+	 * the sun's maps are traced into, their views, and the lamps' colours' image.
 	 */
 	static final List<DescriptorBinding> BINDINGS = List.of(
 		new DescriptorBinding(0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR),
@@ -135,7 +139,13 @@ public final class TracedSun implements SunTracer {
 		new DescriptorBinding(5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
 		new DescriptorBinding(6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
 		new DescriptorBinding(7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-		new DescriptorBinding(8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER));
+		new DescriptorBinding(8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+		new DescriptorBinding(9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE));
+	/**
+	 * The lamps' colours' image (lampColourImage): two 32-bit whole numbers a pixel, as both APIs name the format. Eight
+	 * bytes a pixel, where the rays' images are sixteen.
+	 */
+	private static final int LAMPS_FORMAT = VK_FORMAT_R32G32_UINT, LAMPS_GL_FORMAT = 0x823C;
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("Aetheris");
 
 	/**
@@ -278,10 +288,10 @@ public final class TracedSun implements SunTracer {
 	private VulkanDevice.Image atlasImage;
 	private VulkanDevice.ImageView atlasView;
 	private int width, height, paddedWidth, paddedHeight;
-	private VulkanDevice.SharedImage raysImage, mirrorImage, lateImage;
-	private VulkanDevice.ImageView raysView, mirrorView, lateView;
-	private Gl46Sharing.Texture glRays, glMirror, glLate;
-	private GpuTexture raysTexture, mirrorTexture, lateTexture;
+	private VulkanDevice.SharedImage raysImage, mirrorImage, lateImage, lampsImage;
+	private VulkanDevice.ImageView raysView, mirrorView, lateView, lampsView;
+	private Gl46Sharing.Texture glRays, glMirror, glLate, glLamps;
+	private GpuTexture raysTexture, mirrorTexture, lateTexture, lampsTexture;
 	/** Whether this frame's top-level structure has been built and late rays may be sent through it (traceLate). */
 	private boolean lateAllowed;
 	private float lateTowardsX, lateTowardsY, lateTowardsZ;
@@ -866,9 +876,14 @@ public final class TracedSun implements SunTracer {
 			lateImage = vulkan.createSharedColourImage("traced light: late rays", paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
 			vulkan.fill(lateImage, 0, 0, 0, 0, null, null);
 			lateView = vulkan.createImageView("traced light: late rays", lateImage);
+			// and a fourth, of half the size a pixel, for the colours stained glass gave each lamp's light (lampColourImage)
+			lampsImage = vulkan.createSharedColourImage("traced light: lamps' colours", paddedWidth, paddedHeight, LAMPS_FORMAT);
+			vulkan.fill(lampsImage, 0, 0, 0, 0, null, null);
+			lampsView = vulkan.createImageView("traced light: lamps' colours", lampsImage);
 			set.writeStorageImage(1, raysView);
 			set.writeStorageImage(5, mirrorView);
 			set.writeStorageImage(6, lateView);
+			set.writeStorageImage(9, lampsView);
 			// 0x8814 is GL_RGBA32F: the same format as OpenGL names it
 			glRays = Gl46Sharing.importColourTexture(raysImage.memoryHandle(), raysImage.memoryBytes(), raysImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
 			raysTexture = gfx.importTexture("traced light: rays", glRays.id());
@@ -876,6 +891,8 @@ public final class TracedSun implements SunTracer {
 			mirrorTexture = gfx.importTexture("traced light: mirrored rays", glMirror.id());
 			glLate = Gl46Sharing.importColourTexture(lateImage.memoryHandle(), lateImage.memoryBytes(), lateImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
 			lateTexture = gfx.importTexture("traced light: late rays", glLate.id());
+			glLamps = Gl46Sharing.importColourTexture(lampsImage.memoryHandle(), lampsImage.memoryBytes(), lampsImage.dedicated(), paddedWidth, paddedHeight, LAMPS_GL_FORMAT);
+			lampsTexture = gfx.importTexture("traced light: lamps' colours", glLamps.id());
 		}
 		return raysTexture;
 	}
@@ -885,6 +902,11 @@ public final class TracedSun implements SunTracer {
 		return closed ? null : mirrorTexture;
 	}
 
+	@Override
+	public GpuTexture lampColourImage() {
+		return closed ? null : lampsTexture;
+	}
+
 	private void releaseImages() {
 		if (raysImage == null)
 			return;
@@ -892,14 +914,17 @@ public final class TracedSun implements SunTracer {
 		glRays.close();
 		glMirror.close();
 		glLate.close();
+		glLamps.close();
 		raysView.close();
 		mirrorView.close();
 		lateView.close();
+		lampsView.close();
 		raysImage.close();
 		mirrorImage.close();
 		lateImage.close();
-		raysImage = mirrorImage = lateImage = null;
-		raysTexture = mirrorTexture = lateTexture = null;
+		lampsImage.close();
+		raysImage = mirrorImage = lateImage = lampsImage = null;
+		raysTexture = mirrorTexture = lateTexture = lampsTexture = null;
 		width = height = 0;
 	}
 
@@ -1049,7 +1074,7 @@ public final class TracedSun implements SunTracer {
 			if (handOver) {
 				// OpenGL says it has finished storing the rays' starts, and writing the meshes the arena holds; Vulkan starts
 				// when the GPU has; and says when it is done
-				glToVulkan.signal(glRays, glMirror, handedBuffers());
+				glToVulkan.signal(handedBuffers(), glRays, glMirror, glLamps);
 				submit.waitSemaphoreCount(1)
 					.pWaitSemaphores(stack.longs(toVulkan.semaphore()))
 					.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))
@@ -1059,7 +1084,7 @@ public final class TracedSun implements SunTracer {
 			fenceInUse[slot] = true;
 			long t4 = System.nanoTime();
 			if (handOver)
-				glToOpenGl.waitFor(glRays, glMirror, handedBuffers());
+				glToOpenGl.waitFor(handedBuffers(), glRays, glMirror, glLamps);
 			long t5 = System.nanoTime();
 			spent[0] += t1 - t0;
 			spent[1] += t2 - t1;
@@ -1448,7 +1473,9 @@ public final class TracedSun implements SunTracer {
 	/**
 	 * For each pixel the image holds a start for: rays towards the sun or moon, and a ray from each light source in
 	 * reach. The answers go back into the same pixel: in red, green and blue a bit for each light that reaches the place
-	 * (twenty-one lights a channel, as whole numbers), and in alpha how much of the sun's light arrives.
+	 * (twenty-one lights a channel, as whole numbers), and above red's how many lamps are listed in the lamps' colours'
+	 * image, which is written in the same pixel (lampColourImage); and in alpha how much of the sun's light arrives, with
+	 * the colours glass gave it and the rest of the lamps' light.
 	 */
 	private static final String SHADER = """
 		#version 460
@@ -1491,6 +1518,10 @@ public final class TracedSun implements SunTracer {
 		layout(set = 0, binding = 8, std430) readonly buffer MapViews {
 			mat4 mapView[];
 		};
+		// The colours stained glass gave the light of the lamps listed at each pixel (SunTracer.lampColourImage), written in
+		// the pixel the start was read from, as every answer is, and only where a lamp is listed: how many are is in the
+		// bits of red above its lamps' in the rays' image (LAMPS_LISTED_SHIFT).
+		layout(set = 0, binding = 9, rg32ui) uniform writeonly uimage2D lamps;
 		layout(push_constant) uniform Frame {
 			vec4 towardsSun;   // w: the frame's number, for the grain
 			ivec4 bases;       // x: this frame's first structure in the table, y: its first light (for the maps: their first view), z: how many lights (for the maps: their size), w: what to do (MODE_)
@@ -1524,6 +1555,12 @@ public final class TracedSun implements SunTracer {
 		// the kinds of geometry (TracedSun's KIND_ numbers), and the words in a vertex
 		const uint KIND_HOLED = 1u, KIND_TINTS = 2u;
 		const uint WORDS = 7u;
+		// The lamps whose light came through stained glass, each listed with its own colour in the lamps' image (open item
+		// RT18; lib/lighting.glsl has the same numbers): at most LAMPS_LISTED a pixel, each LAMP_ENTRY_BITS long (the lamp's
+		// number in the low six bits, then how much of red, green and blue glass took out, 0 to LAMP_STEPS, five bits
+		// each), lamp k's from bit LAMP_ENTRY_BITS * k of the sixty-four bits of the image's two numbers; how many there
+		// are in red's bits from LAMPS_LISTED_SHIFT, above the twenty-one lights' a number holds.
+		const uint LAMPS_LISTED = 3u, LAMP_ENTRY_BITS = 21u, LAMP_STEPS = 31u, LAMPS_LISTED_SHIFT = 21u;
 		const bool DEBUG_MIRROR = %DEBUG_MIRROR%;
 
 		float hash(vec3 p) {
@@ -1858,7 +1895,14 @@ public final class TracedSun implements SunTracer {
 			// own block or its own fitting, and a ray that begins there leaves by the faces' backs, which are not counted,
 			// and is stopped only by what stands between: a wall, or the shade of the lamp itself.
 			uvec3 reaches = uvec3(0u);
-			// (and what stained glass made of the lamps' light: the mean over the lamps that reach here)
+			// And what stained glass made of the lamps' light (open item RT18). A red window and a blue one lit by different
+			// lamps must not make one purple light where both reach: the lamps whose light came here through glass are each
+			// listed with their own colour, the LAMPS_LISTED of them that give this place the most light (as the lighting pass
+			// weighs a lamp by its distance and reach, lib/lighting.glsl); for the rest that reach here, glass or none, the
+			// mean of what glass made of their light, which is white where none of them came through glass.
+			uint listed[LAMPS_LISTED];
+			float listedStrength[LAMPS_LISTED];
+			uint listedCount = 0u;
 			vec3 lampTint = vec3(0.0);
 			float lampsCounted = 0.0;
 			for (int i = 0; i < frame.bases.z; i++) {
@@ -1877,19 +1921,63 @@ public final class TracedSun implements SunTracer {
 				tintSeen = vec3(1.0);
 				if (far < 0.06 || !blocked(from, way / far, far - 0.05, true, false, MASK_ALL)) {
 					reaches[i / 21] |= 1u << uint(i % 21);
-					lampTint += tintSeen;
-					lampsCounted += 1.0;
+					uvec3 steps = uvec3(clamp((1.0 - tintSeen) * float(LAMP_STEPS) + 0.5, 0.0, float(LAMP_STEPS)));
+					if (steps == uvec3(0u)) {
+						lampTint += vec3(1.0);
+						lampsCounted += 1.0;
+					} else {
+						float left = 1.0 - away / one.w;
+						float strength = left * left * left / (1.0 + 0.08 * away * away) * one.w;
+						uint entry = uint(i) | steps.r << 6 | steps.g << 11 | steps.b << 16;
+						// (kept if there is room, or in place of the weakest listed if this one is stronger; whichever is
+						// not kept goes into the mean for the rest)
+						uint weakest = 0u;
+						for (uint k = 1u; k < listedCount; k++)
+							if (listedStrength[k] < listedStrength[weakest])
+								weakest = k;
+						uint dropped = entry;
+						bool drops = true;
+						if (listedCount < LAMPS_LISTED) {
+							listed[listedCount] = entry;
+							listedStrength[listedCount] = strength;
+							listedCount++;
+							drops = false;
+						} else if (strength > listedStrength[weakest]) {
+							dropped = listed[weakest];
+							listed[weakest] = entry;
+							listedStrength[weakest] = strength;
+						}
+						if (drops) {
+							lampTint += 1.0 - vec3(dropped >> 6 & 31u, dropped >> 11 & 31u, dropped >> 16 & 31u) / float(LAMP_STEPS);
+							lampsCounted += 1.0;
+						}
+					}
 				}
 			}
 			// The sun's answer and the colour glass gave it go back in the one number: how much arrives, halved, and added
 			// to it a whole number that is how much of each of red, green and blue was taken out. (GL's
 			// side takes them apart: terrain/resolve.frag, trace/denoise.frag.)
-			// (four bits a colour for the sun's, 0 to 15; then three a colour for the lamps', 0 to 7. With how much
-			// arrives, which is a whole number of quarters, that is the whole of what the number can hold exactly.)
+			// (four bits a colour for the sun's, 0 to 15; then three a colour for the lamps' that are not listed, 0 to 7.
+			// With how much arrives, which is a whole number of quarters, that is the whole of what the number can hold
+			// exactly.)
 			uvec3 taken = uvec3(clamp((1.0 - sunTint) * 15.0 + 0.5, 0.0, 15.0));
 			uvec3 lampTaken = uvec3(clamp((1.0 - (lampsCounted > 0.0 ? lampTint / lampsCounted : vec3(1.0))) * 7.0 + 0.5, 0.0, 7.0));
+			// how many lamps are listed, above red's lights (a whole number under 2^24 still, which the float holds exactly)
+			reaches.r |= listedCount << LAMPS_LISTED_SHIFT;
 			imageStore(rays, pixel, vec4(vec3(reaches), arrives * 0.5
 				+ float(taken.r | taken.g << 4 | taken.b << 8 | lampTaken.r << 12 | lampTaken.g << 15 | lampTaken.b << 18)));
+			// and the lamps listed, lamp k's bits from bit LAMP_ENTRY_BITS * k of the sixty-four in the two numbers
+			if (listedCount > 0u) {
+				uvec2 words = uvec2(0u);
+				for (uint k = 0u; k < listedCount; k++) {
+					uint bit = k * LAMP_ENTRY_BITS;
+					if (bit < 32u)
+						words.x |= listed[k] << bit;
+					if (bit + LAMP_ENTRY_BITS > 32u)
+						words.y |= bit >= 32u ? listed[k] << (bit - 32u) : listed[k] >> (32u - bit);
+				}
+				imageStore(lamps, pixel, uvec4(words, 0u, 0u));
+			}
 			if ((frame.bases.w & 2) != 0 && !mirrors)
 				bounced(pixel, place, normal, grain);
 		}
