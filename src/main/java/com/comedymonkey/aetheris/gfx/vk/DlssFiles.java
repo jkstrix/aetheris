@@ -177,6 +177,15 @@ public final class DlssFiles {
 		return state(Nvidia.SUPER_RESOLUTION);
 	}
 
+	/** The libraries of NVIDIA that have a file where it should be, whatever is in it. */
+	public java.util.Set<Nvidia> present() {
+		java.util.EnumSet<Nvidia> there = java.util.EnumSet.noneOf(Nvidia.class);
+		for (Nvidia library : Nvidia.values())
+			if (Files.isRegularFile(file(library)))
+				there.add(library);
+		return there;
+	}
+
 	/** Looks at one of NVIDIA's libraries where it should be, reading the whole file to hash it when it is there. */
 	public NvidiaState state(Nvidia library) {
 		Path file = file(library);

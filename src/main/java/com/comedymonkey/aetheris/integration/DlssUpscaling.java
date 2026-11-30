@@ -14,6 +14,7 @@ import com.comedymonkey.aetheris.gfx.api.GpuFramebuffer;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.gfx.vk.Dlss;
+import com.comedymonkey.aetheris.gfx.vk.DlssFiles;
 import com.comedymonkey.aetheris.gfx.vk.DlssQuality;
 import com.comedymonkey.aetheris.gfx.vk.SharedDevices;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
@@ -99,8 +100,13 @@ final class DlssUpscaling implements AutoCloseable {
 				if (wanted == extensions)
 					throw e;
 				// (a device that cannot present must not keep DLSS off: DLSS works without presenting)
+				wanted = extensions;
 				device = VulkanDevices.take(VulkanDevices.UPSCALING, extensions, this::letGo);
 			}
+			// (NGX started for frame generation before the library of DLSS was downloaded cannot run DLSS: started again,
+			// on a device made anew, which this takes at once)
+			if (VulkanDevices.startNgxAgainFor(DlssFiles.Nvidia.SUPER_RESOLUTION))
+				device = VulkanDevices.take(VulkanDevices.UPSCALING, wanted, this::letGo);
 		} catch (LinkageError | RuntimeException e) {
 			throw new Dlss.Unavailable("a Vulkan device with the extensions DLSS needs could not be made: " + e.getMessage());
 		}

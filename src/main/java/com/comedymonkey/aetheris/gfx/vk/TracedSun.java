@@ -88,7 +88,9 @@ public final class TracedSun implements SunTracer {
 	 * terrain is read where it lies: large enough for the most quads one structure may have (see indexedQuads).
 	 */
 	private static final long COPY_SLAB_BYTES = 32L << 20;
-	private static final int MOST_INSTANCES = 16384, MOST_BUILDS_A_FRAME = 96, FRAMES = 3, MOST_LIGHTS = 63;
+	// (65,536 instances: a 32-chunk view holds some 28,000 sections with geometry, which at the 16,384 this first was left
+	// the farther ones casting no traced shadow; the instance and table memory for it is about 16 MB over the three frames)
+	private static final int MOST_INSTANCES = 65536, MOST_BUILDS_A_FRAME = 96, FRAMES = 3, MOST_LIGHTS = 63;
 	private static final int USE_BUILD_INPUT = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 	/**
 	 * What the geometry arena's shared buffers are for, on the Vulkan side: built from and read by address here; drawn

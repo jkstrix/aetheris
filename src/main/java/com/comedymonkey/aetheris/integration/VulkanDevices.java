@@ -71,6 +71,24 @@ final class VulkanDevices {
 		return SHARE.shared("NGX", Ngx.class, device -> Ngx.open(device, libraries));
 	}
 
+	/**
+	 * Has NGX started again when it was started before this library of NVIDIA was in its folder (downloaded since, while
+	 * the game runs): NGX finds its libraries once, as it starts, and a feature whose library came later is refused when
+	 * run ({@link Ngx#knows}). The device is closed with NGX, every user letting go and keeping its place, and each takes
+	 * up the new device, and NGX started anew on it, when next it needs them. Call it holding nothing made on the device.
+	 *
+	 * @return whether it was: the device is then gone, to be taken again
+	 */
+	static boolean startNgxAgainFor(com.comedymonkey.aetheris.gfx.vk.DlssFiles.Nvidia library) {
+		Ngx kept = SHARE.kept("NGX", Ngx.class);
+		if (kept == null || kept.knows(library))
+			return false;
+		LOGGER.info("The {} library of NVIDIA came after NVIDIA's NGX was started, which then cannot run it: NGX is started again, on a Vulkan device made anew",
+			library.feature());
+		SHARE.makeAnew();
+		return true;
+	}
+
 	/** Who uses the device, for the report: "DLSS and presenting", or "nobody". */
 	static String users() {
 		return SHARE.users().isEmpty() ? "nobody" : String.join(" and ", SHARE.users());

@@ -419,7 +419,7 @@ public final class AetherisClient {
 				entitiesByRays = byRays;
 				renderer.setEntityShadows(false);
 				if (byRays) {
-					EntityCapture.update(mc, renderer, 48, partial, cameraX, cameraY, cameraZ);
+					EntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ);
 				} else {
 					if (renderer.sunTracer() != null)
 						renderer.sunTracer().setEntities(null, 0, 0, 0, 0);
@@ -708,17 +708,28 @@ public final class AetherisClient {
 
 	/** Whether entities are in what the rays are sent through this frame, and so cast shadows of their true shape. */
 	private static volatile boolean entitiesByRays;
+	/**
+	 * How far from the camera an entity is still given to the ray tracer and casts a shadow of its true shape: sixteen
+	 * chunks. Beyond it an entity has the game's simple round shadow, so that a long view full of creatures does not cost
+	 * the frame their shapes (the owner, 2026-11-30: "we should be sticking to simple shadows for entities over 16
+	 * chunks so we don't kill frames"). It was 48 blocks, and an entity farther off than that had no shadow at all: the
+	 * round one was left out for every entity alike.
+	 */
+	private static final float ENTITY_RAY_REACH = 16 * 16;
 
 	/**
 	 * From the mixin: whether the engine gives this entity a shadow of its true shape, so the game's round patch under it
 	 * is not wanted. It does only with ray tracing on, where the sun or moon can reach the entity: under a fairly open sky,
-	 * in a dimension that has one, while the engine's entity shadows are on.
+	 * in a dimension that has one, while the engine's entity shadows are on, and within {@link #ENTITY_RAY_REACH} of the
+	 * camera.
 	 */
 	public static boolean shadowsEntity(net.minecraft.world.entity.Entity entity) {
 		Minecraft mc = Minecraft.getInstance();
 		return entitiesByRays && controller != null && controller.drawsTerrain() && mc.level != null && AetherisConfig.ENTITY_SHADOWS.get()
 			&& AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get() && mc.level.dimensionType().hasSkyLight()
-			&& mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, entity.blockPosition()) >= 10;
+			&& mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, entity.blockPosition()) >= 10
+			// (and only as far out as entities are given to the ray tracer: beyond that the game's round patch is its shadow)
+			&& entity.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition()) <= (double) ENTITY_RAY_REACH * ENTITY_RAY_REACH;
 	}
 
 	/**
@@ -817,9 +828,9 @@ public final class AetherisClient {
 		// Veil draws its lights again after the hand, on the hand alone; the engine does not light the hand with them
 		withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.close());
 		Engine engine = controller == null ? null : controller.engine();
-		// (with the world drawn smaller than the window the engine's own relight of the hand is left out for now: the hand
-		// keeps the game's own light and Veil's)
-		if (engine == null || Minecraft.getInstance().level == null || !controller.drawsTerrain() || RenderSize.scaled())
+		// (with the world drawn smaller than the window the hand is drawn at the render size with it, and the main target
+		// is the render size's throughout, so the relight works there as at the window's size)
+		if (engine == null || Minecraft.getInstance().level == null || !controller.drawsTerrain())
 			return;
 		try {
 			engine.terrainRenderer().beforeHand();
@@ -832,7 +843,7 @@ public final class AetherisClient {
 	public static void handDrawn(net.minecraft.client.Camera camera) {
 		Engine engine = controller == null ? null : controller.engine();
 		Minecraft mc = Minecraft.getInstance();
-		if (engine == null || mc.level == null || !controller.drawsTerrain() || RenderSize.scaled())
+		if (engine == null || mc.level == null || !controller.drawsTerrain())
 			return;
 		// The game draws no hand with the interface hidden, in third person, or for a spectator, but still draws its
 		// screen overlays here (the inside of water, of a block), and those can leave a depth over the whole screen: the

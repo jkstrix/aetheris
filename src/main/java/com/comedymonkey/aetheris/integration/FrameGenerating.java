@@ -124,6 +124,10 @@ final class FrameGenerating {
 			return true;
 		if (!VulkanDevices.share().made().covers(needed))
 			return false;
+		// (NGX started for DLSS before the library of frame generation was downloaded cannot run it: started again, which
+		// closes the presenter with the device; it starts again at the next swap, and frame generation with it)
+		if (VulkanDevices.startNgxAgainFor(DlssFiles.Nvidia.FRAME_GENERATION))
+			return false;
 		VulkanDevice device = VulkanDevices.share().device();
 		try {
 			long start = System.nanoTime();

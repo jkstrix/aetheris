@@ -261,6 +261,11 @@ public final class Dlss implements GpuResource {
 			}
 		}
 
+		/** The libraries of NVIDIA that are in their folder now, whatever their version: what NGX finds if it starts now. */
+		public Set<DlssFiles.Nvidia> present() {
+			return files.present();
+		}
+
 		String dataPath() {
 			return files.ngxDataFolder().toAbsolutePath().toString();
 		}

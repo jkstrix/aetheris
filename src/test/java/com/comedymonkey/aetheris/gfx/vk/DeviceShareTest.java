@@ -132,6 +132,32 @@ class DeviceShareTest {
 	}
 
 	@Test
+	void makingTheDeviceAnewTellsEveryUserToLetGoClosesWhatIsSharedAndLeavesTheirPlaces() {
+		// nothing to make anew before there is a device
+		share.makeAnew();
+		assertEquals(List.of(), events);
+		Fake first = share.take("DLSS", NGX.with(VulkanDevice.Extensions.PRESENTATION), holder("DLSS"));
+		share.take("presenting", VulkanDevice.Extensions.PRESENTATION, holder("presenting"));
+		AutoCloseable ngx = () -> events.add("NGX shut down");
+		assertNull(share.kept("NGX", AutoCloseable.class));
+		share.shared("NGX", AutoCloseable.class, device -> ngx);
+		assertSame(ngx, share.kept("NGX", AutoCloseable.class));
+		events.clear();
+		share.makeAnew();
+		assertEquals(List.of("DLSS lets go", "presenting lets go", "NGX shut down", "closed"), events);
+		assertTrue(first.closed);
+		assertNull(share.device());
+		assertNull(share.kept("NGX", AutoCloseable.class));
+		assertEquals(List.of("DLSS", "presenting"), share.users());
+		// the next to take it has one made with everything both ask for, and neither is told to let go again
+		events.clear();
+		Fake second = share.take("presenting", VulkanDevice.Extensions.PRESENTATION, holder("presenting"));
+		assertTrue(second.with.covers(NGX.with(VulkanDevice.Extensions.PRESENTATION)));
+		assertEquals(1, events.size());
+		assertSame(second, share.take("DLSS", NGX.with(VulkanDevice.Extensions.PRESENTATION), holder("DLSS")));
+	}
+
+	@Test
 	void sharingNeedsADeviceAndAUserTakingWhileLettingGoIsRefusedWithoutStoppingTheMaking() {
 		assertThrows(IllegalStateException.class, () -> share.shared("NGX", AutoCloseable.class, device -> () -> {}));
 		// (a user must take the device up again later, not from inside its letting go: that taking is refused, and the

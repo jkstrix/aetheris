@@ -129,6 +129,32 @@ public final class DeviceShare<D> {
 		return madeNow;
 	}
 
+	/** The object shared under {@code key} on the device as it is now, or null when none has been made on it. */
+	public <T extends AutoCloseable> T kept(String key, Class<T> type) {
+		return type.cast(shared.get(key));
+	}
+
+	/**
+	 * Closes the device and what is shared on it, every user told to let go first and keeping its place: the next to take
+	 * the device has one made anew, and what is shared is made anew on it at the next asking. For when a shared object
+	 * must be started again (NGX, started before a library of NVIDIA's that it now needs was in its folder). Nothing
+	 * happens when no device is made.
+	 */
+	public void makeAnew() {
+		if (remaking)
+			throw new IllegalStateException("the Vulkan device was to be made anew while it was being made again");
+		if (device == null)
+			return;
+		remaking = true;
+		try {
+			for (Map.Entry<String, Claim> each : new ArrayList<>(claims.entrySet()))
+				letGo(each.getKey(), each.getValue().holder());
+			closeDevice();
+		} finally {
+			remaking = false;
+		}
+	}
+
 	/** The device as it is now, or null when none is made. */
 	public D device() {
 		return device;

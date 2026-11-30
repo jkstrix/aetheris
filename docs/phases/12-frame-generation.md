@@ -449,3 +449,23 @@ generation's failure falling back; the GPU time at 4K; the delay felt; Smooth Mo
    failure line, and at close no "Vulkan device ... closed with things wrong".
 9. **The delay**: compare how the mouse feels with it on and off at the same drawn rate; the overlay's "held back" figure
    is what it adds before presenting.
+
+## Fault found in the owner's game: a library downloaded after NGX started
+
+Seen on 2026-11-30, the first time frame generation was switched on in a game where DLSS was already running: the
+overlay said "DLSS Frame Generation refused the evaluation (NVSDK_NGX_Result_FAIL_InvalidParameter, 0xBAD00005)", and
+the log line before it said the card "could make up to 1" frame where it makes 5.
+
+NGX looks for the libraries of its features once, as it starts. It had been started for DLSS before `nvngx_dlssg.dll`
+was downloaded, and frame generation joined that same instance (there is one for each device). NGX made the feature
+without complaint, reported less than the card can do, and refused the first evaluation. Starting the game again hid
+the fault, which is why every earlier test passed: the file was already there.
+
+The fix: `Ngx` remembers which of NVIDIA's files were in the folder when it started (`Ngx.knows`). A feature whose file
+came later has the shared device made anew (`DeviceShare.makeAnew`, `VulkanDevices.startNgxAgainFor`): every user lets
+go and keeps its place, NGX is shut down with the device, and all of it starts again within a frame or two. Both ways
+round are covered (DLSS's file arriving while frame generation runs too). `DeviceShareTest` covers the share; the
+sequence was run on the card: DLSS on, file copied in while running, frame generation switched on, 140 frames a second
+drawn and 280 shown at 3840x2160.
+
+Cost: one hitch of about two seconds (DLSS's model loads again), once, straight after the download.

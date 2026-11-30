@@ -99,7 +99,10 @@ void main() {
 	if (uLook.x > 0.0) {
 		ivec2 size = textureSize(uDepth, 0);
 		float unit = float(size.y) / 1080.0, here = texelFetch(uDepth, pixel, 0).r, hot = 0.0;
-		for (int tap = 0; tap < 3; tap++) {
+		// (the lava itself is not seen through the air over it: with its own rows moved about by the shimmer its surface
+		// showed faint strips, the owner's words, where the edges of its plates were stepped from row to row)
+		bool molten = texelFetch(uLight, pixel, 0).z > 0.998 && texelFetch(uAlbedo, pixel, 0).a > 0.0;
+		for (int tap = 0; tap < 3 && !molten; tap++) {
 			ivec2 below = ivec2(pixel.x, max(pixel.y - int((tap == 0 ? 14.0 : tap == 1 ? 40.0 : 90.0) * unit), 0));
 			if (texelFetch(uLight, below, 0).z > 0.998 && texelFetch(uAlbedo, below, 0).a > 0.0) {
 				float lavaDepth = texelFetch(uDepth, below, 0).r;
@@ -138,7 +141,8 @@ void main() {
 			float turn = 6.2831853 * uTime.x / 180.0;
 			vec2 moved = drawn * (2.0 + 1.2 * sin(turn * 40.0 + gl_FragCoord.x * 0.03 / unit + gl_FragCoord.y * 0.04 / unit));
 			if (torn > 0.0)
-				moved += min(torn, 2.0) * 1.3 * vec2(sin(gl_FragCoord.y * 0.23 / unit + turn * 300.0), sin(gl_FragCoord.x * 0.21 / unit - turn * 240.0));
+				// (waves about seventy pixels long at 1080 rows; at 27, as they first were, the owner found the wobble too tight)
+				moved += min(torn, 2.0) * 1.3 * vec2(sin(gl_FragCoord.y * 0.09 / unit + turn * 300.0), sin(gl_FragCoord.x * 0.08 / unit - turn * 240.0));
 			ivec2 by = ivec2(round(moved * unit * uLook.x));
 			if (by != ivec2(0)) {
 				ivec2 to = clamp(pixel + by, ivec2(0), size - 1);

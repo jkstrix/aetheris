@@ -3,6 +3,7 @@ package com.comedymonkey.aetheris.gfx.vk;
 import static org.lwjgl.vulkan.VK10.vkGetInstanceProcAddr;
 
 import java.util.Locale;
+import java.util.Set;
 
 import org.lwjgl.vulkan.VK;
 import org.lwjgl.vulkan.VkInstance;
@@ -23,12 +24,15 @@ import com.comedymonkey.aetheris.gfx.api.GpuResource;
 public final class Ngx implements GpuResource {
 	private final VulkanDevice device;
 	private final Dlss.Libraries libraries;
+	/** The libraries of NVIDIA that were in its folder when it started: the only ones it can run. */
+	private final Set<DlssFiles.Nvidia> found;
 	final long context;
 	private final VulkanResources.Entry entry;
 
-	private Ngx(VulkanDevice device, Dlss.Libraries libraries, long context) {
+	private Ngx(VulkanDevice device, Dlss.Libraries libraries, Set<DlssFiles.Nvidia> found, long context) {
 		this.device = device;
 		this.libraries = libraries;
+		this.found = found;
 		this.context = context;
 		this.entry = device.track("NGX instance", "NGX on " + device.name(), () -> NgxBridge.shutdown(context));
 	}
@@ -41,6 +45,8 @@ public final class Ngx implements GpuResource {
 	 */
 	public static Ngx open(VulkanDevice device, Dlss.Libraries libraries) throws Dlss.Unavailable {
 		int[] result = new int[1];
+		// (looked at before it starts: a file that arrives while it is starting is taken as not found, and it is started again)
+		Set<DlssFiles.Nvidia> found = libraries.present();
 		VkInstance instance = device.instance();
 		long getInstanceProcAddr = VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr");
 		long getDeviceProcAddr = vkGetInstanceProcAddr(instance, "vkGetDeviceProcAddr");
@@ -48,7 +54,7 @@ public final class Ngx implements GpuResource {
 			Dlss.PROJECT_ID, libraries.engineVersion(), libraries.dataPath(), libraries.featurePath(), loggingLevel(), result);
 		if (context == 0)
 			throw new Dlss.Unavailable(Dlss.startProblem(result[0], libraries.dataPath()));
-		return new Ngx(device, libraries, context);
+		return new Ngx(device, libraries, found, context);
 	}
 
 	/** -Daetheris.ngxLog=on (or verbose) has NGX write its log files into the mod's NGX folder (DLSS programming guide, section 3.19). */
@@ -63,6 +69,17 @@ public final class Ngx implements GpuResource {
 	/** The device NGX was started on. */
 	public VulkanDevice device() {
 		return device;
+	}
+
+	/**
+	 * Whether this library of NVIDIA was in its folder when NGX started. NGX looks for the libraries of its features
+	 * once, as it starts: a feature whose library arrives later (downloaded while the game runs) is made without
+	 * complaint, reports that the card can do less than it can, and is refused when run (seen on the card with frame
+	 * generation: "up to 1" frame where the card makes 5, then NVSDK_NGX_Result_FAIL_InvalidParameter at the first
+	 * evaluation). NGX must be started again for such a library.
+	 */
+	public boolean knows(DlssFiles.Nvidia library) {
+		return found.contains(library);
 	}
 
 	/** The libraries it was started with. */
