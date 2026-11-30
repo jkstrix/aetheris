@@ -309,6 +309,13 @@ public final class AetherisClient {
 		} catch (RuntimeException | Error e) {
 			controller.fail("bringing the world up to the window's size", e);
 		}
+		// motion blur, at the window's size, after the upscaler and before frame generation is given the frame (only while
+		// it is on; it puts back what it touches)
+		try {
+			MotionBlurring.worldFinished(engine, main.getColorTextureId(), main.width, main.height);
+		} catch (RuntimeException | Error e) {
+			controller.fail("drawing motion blur", e);
+		}
 		// frame generation is given the frame as it is now, before the interface, with depth, motion and the camera (only
 		// while it runs; it puts back what it touches, as the upscaler does)
 		if (FrameGenerating.active())
@@ -373,6 +380,16 @@ public final class AetherisClient {
 					FrameGenerating.levelDrawn(engine, depth, RenderSize.renderWidth(), RenderSize.renderHeight());
 				} catch (RuntimeException | Error e) {
 					controller.fail("keeping the world's depth for frame generation", e);
+				}
+			}
+			// motion blur makes its streaks here, from the world's depth, before the game clears it for the hand (only while
+			// it is on; off, it lets go of what it held and touches nothing)
+			if (engine != null && controller.drawsTerrain()) {
+				Minecraft mc = Minecraft.getInstance();
+				try {
+					MotionBlurring.levelDrawn(engine, RenderSize.lent() ? RenderSize.renderDepth() : mc.getMainRenderTarget().getDepthTextureId());
+				} catch (RuntimeException | Error e) {
+					controller.fail("making motion blur's streaks", e);
 				}
 			}
 		}
@@ -820,6 +837,7 @@ public final class AetherisClient {
 		if (engine != null && target == Minecraft.getInstance().getMainRenderTarget()) {
 			engine.terrainRenderer().targetRemade();
 			engine.upscaler().targetsRemade();
+			engine.motionBlur().targetsRemade();
 		}
 	}
 
@@ -836,6 +854,21 @@ public final class AetherisClient {
 			engine.terrainRenderer().beforeHand();
 		} catch (RuntimeException | Error e) {
 			controller.fail("keeping the picture before the hand", e);
+		}
+	}
+
+	/**
+	 * From the mixin: the game has drawn the hands, and is about to draw the screen's overlays (the inside of water, of a
+	 * block, fire). Motion blur marks the hand here, while the depth the hands were drawn into holds them alone.
+	 */
+	public static void handsDrawn() {
+		Engine engine = controller == null ? null : controller.engine();
+		if (engine == null || Minecraft.getInstance().level == null || !controller.drawsTerrain())
+			return;
+		try {
+			MotionBlurring.handsDrawn(engine);
+		} catch (RuntimeException | Error e) {
+			controller.fail("keeping the hand out of motion blur", e);
 		}
 	}
 

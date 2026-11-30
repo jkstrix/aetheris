@@ -33,6 +33,8 @@ public final class Engine implements AutoCloseable {
 	private final TerrainRenderer terrainRenderer;
 	/** Brings the world up to the window's size when it is drawn smaller, and the temporal upscaler (stages U3 and U4). */
 	private final com.comedymonkey.aetheris.upscale.Upscaler upscaler;
+	/** Motion blur (docs/phases/13-motion-blur.md); holds nothing on the device until it is first asked for. */
+	private final com.comedymonkey.aetheris.blur.MotionBlur motionBlur;
 	private final int terrainDrawScope = profiler.scope("terrain drawing");
 	private final int terrainScope = profiler.scope("terrain streaming");
 
@@ -69,6 +71,7 @@ public final class Engine implements AutoCloseable {
 		this.terrain = streamer;
 		this.terrainRenderer = renderer;
 		this.upscaler = upscaling;
+		this.motionBlur = new com.comedymonkey.aetheris.blur.MotionBlur(device, shaders);
 	}
 
 	/** A frame starts. */
@@ -79,6 +82,7 @@ public final class Engine implements AutoCloseable {
 		frames++;
 		terrainRenderer.frameStarted();
 		upscaler.timings().endFrame();
+		motionBlur.frameStarted();
 		OptionalLong gpu;
 		while ((gpu = levelTimer.poll()).isPresent())
 			levelGpuMillis += (gpu.getAsLong() / 1.0e6 - levelGpuMillis) * 0.1;
@@ -201,6 +205,11 @@ public final class Engine implements AutoCloseable {
 		return upscaler;
 	}
 
+	/** Motion blur (docs/phases/13-motion-blur.md). */
+	public com.comedymonkey.aetheris.blur.MotionBlur motionBlur() {
+		return motionBlur;
+	}
+
 	/** Frames since the engine switched on. */
 	public long frames() {
 		return frames;
@@ -213,6 +222,7 @@ public final class Engine implements AutoCloseable {
 			levelTimer.end();
 		}
 		levelTimer.close();
+		motionBlur.close();
 		upscaler.close();
 		terrainRenderer.close();
 		terrain.close();
