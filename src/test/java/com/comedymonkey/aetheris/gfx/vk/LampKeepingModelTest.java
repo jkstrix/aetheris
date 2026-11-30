@@ -62,9 +62,18 @@ class LampKeepingModelTest {
 			double dx = from[0] + way[0] * t - centre[0], dy = from[1] + way[1] * t - centre[1], dz = from[2] + way[2] * t - centre[2];
 			assertEquals(LampKeeping.NEAR_REACH, Math.sqrt(dx * dx + dy * dy + dz * dz), 1.0e-4);
 			assertTrue(t > LampKeeping.NEAR_REACH - 0.07f && t < LampKeeping.NEAR_REACH + 0.07f);
-			// and further than any lamp's own block reaches along it (clear), so the lamps' rules all lie within it
+			// and further than the lamp's own block reaches along it from the ray's place on the ball (clear), whichever
+			// way: the stretch where the lamps' own rules hold is all within the sphere, answered by the picture
 			float clear = 0.49f / Math.max(Math.abs(way[0]), Math.max(Math.abs(way[1]), Math.abs(way[2])));
-			assertTrue(t > clear + 0.3f, "the sphere holds the lamp's own block");
+			assertTrue(t > clear, "the sphere holds the lamp's own block from anywhere on the ball");
+		}
+		// (the own block's farthest corner from the lamp's middle, from the ball's farthest place: within the sphere)
+		assertTrue(Math.sqrt(3) * (0.49 + 0.035) < LampKeeping.NEAR_REACH);
+		// a picture's texel is no wider at the sphere's edge than a fifth of the ball's spread
+		assertTrue(LampKeeping.NEAR_REACH * 2.0 / LampKeeping.NEAR_SIZE < 0.07 / 4.5);
+		// and a pixel answered by the picture is beyond where the picture's second share's rays meet
+		assertTrue(LampKeeping.NEAR_MEET <= LampKeeping.NEAR_REACH + 0.05f + 1.0e-6f);
+		for (int n = 0; n < 0; n++) {
 		}
 	}
 
@@ -610,6 +619,41 @@ class LampKeepingModelTest {
 
 	// ---- which lamps have pictures
 
+	/** A slot's picture made, all six faces of it, in one frame. */
+	static void makeWhole(LampKeeping.Slots slots, int slot, int frame) {
+		for (int face = 0; face < 6; face++) {
+			assertTrue(slots.wanted(slot, frame));
+			assertEquals(face, slots.nextFace(slot, frame));
+			assertEquals(face == 5, slots.ready(slot), "read only once all six faces are made");
+		}
+		assertFalse(slots.wanted(slot, frame));
+	}
+
+	@Test
+	void aPictureIsMadeAFaceAtATimeAndBegunAgainIfItGoesOutOfDateMeanwhile() {
+		LampKeeping.Slots slots = new LampKeeping.Slots();
+		LampKeeping.LampKey lamp = LampKeeping.LampKey.of(8.5, 70.5, 8.5, 15);
+		slots.slotFor(lamp, 8.5, 70.5, 8.5, 1);
+		slots.endFrame();
+		int slot = slots.slotFor(lamp, 8.5, 70.5, 8.5, 2);
+		assertEquals(0, slots.nextFace(slot, 2));
+		assertEquals(1, slots.nextFace(slot, 2));
+		assertEquals(2, slots.nextFace(slot, 3));
+		// a section by the lamp changes while it is made: begun again, from its first face
+		slots.sectionChanged(SectionKey.pack(0, 4, 0));
+		assertTrue(slots.wanted(slot, 4));
+		assertEquals(0, slots.nextFace(slot, 4));
+		for (int face = 1; face < 6; face++)
+			assertEquals(face, slots.nextFace(slot, 5));
+		assertTrue(slots.ready(slot));
+		// the GPU tells of the shapes near it, of a frame before it was begun (4): nothing; of a frame since: made again
+		slots.shapesChanged(slot, 4);
+		assertFalse(slots.wanted(slot, 6));
+		slots.shapesChanged(slot, 6);
+		assertTrue(slots.ready(slot), "the shapes are compared on the GPU each frame: the CPU only makes it again");
+		assertTrue(slots.wanted(slot, 6 + slots.slots[slot].wait));
+	}
+
 	@Test
 	void aLampHasAPictureFromItsSecondFrameAtOnePlaceAndOneThatMovesNeverDoes() {
 		LampKeeping.Slots slots = new LampKeeping.Slots();
@@ -620,7 +664,7 @@ class LampKeepingModelTest {
 		assertTrue(slot >= 0);
 		assertTrue(slots.wanted(slot, 2));
 		assertFalse(slots.ready(slot));
-		slots.made(slot, 2);
+		makeWhole(slots, slot, 2);
 		assertTrue(slots.ready(slot));
 		assertFalse(slots.wanted(slot, 3));
 		slots.endFrame();
@@ -640,7 +684,7 @@ class LampKeepingModelTest {
 		slots.slotFor(lamp, 32.5, 70.5, 32.5, 1);
 		slots.endFrame();
 		int slot = slots.slotFor(lamp, 32.5, 70.5, 32.5, 2);
-		slots.made(slot, 2);
+		makeWhole(slots, slot, 2);
 		// a section far off: nothing
 		slots.sectionChanged(SectionKey.pack(10, 4, 10));
 		assertTrue(slots.ready(slot));
@@ -648,7 +692,7 @@ class LampKeepingModelTest {
 		slots.sectionChanged(SectionKey.pack(1, 4, 2));
 		assertFalse(slots.ready(slot));
 		assertTrue(slots.wanted(slot, 3));
-		slots.made(slot, 3);
+		makeWhole(slots, slot, 3);
 		assertTrue(slots.ready(slot));
 		// a section whose quads end more than the sphere and its margin away: two sections off, nothing
 		slots.sectionChanged(SectionKey.pack(0, 4, 2));
@@ -662,7 +706,7 @@ class LampKeepingModelTest {
 		slots.slotFor(lamp, 0.5, 0.5, 0.5, 1);
 		slots.endFrame();
 		int slot = slots.slotFor(lamp, 0.5, 0.5, 0.5, 2);
-		slots.made(slot, 2);
+		makeWhole(slots, slot, 2);
 		// told of a frame before it was made: nothing
 		slots.shapesChanged(slot, 2);
 		assertFalse(slots.wanted(slot, 10));
@@ -674,7 +718,7 @@ class LampKeepingModelTest {
 			while (!slots.wanted(slot, frame))
 				frame++;
 			waited = frame - from;
-			slots.made(slot, frame);
+			makeWhole(slots, slot, frame);
 			frame++;
 		}
 		assertTrue(waited >= 16, "waits longer each time: " + waited);
@@ -683,7 +727,7 @@ class LampKeepingModelTest {
 		frame += 100;
 		while (!slots.wanted(slot, frame))
 			frame++;
-		slots.made(slot, frame);
+		makeWhole(slots, slot, frame);
 		slots.shapesChanged(slot, frame + 1);
 		assertTrue(slots.slots[slot].wait <= 2);
 	}

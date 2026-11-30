@@ -929,7 +929,7 @@ class TraceShaderTest {
 		String rays = spaced(shader);
 		// (where the lamp is kept, docs/phases/15-the-lamps-rays.md, its picture and the grids answer first; -1 where the ray
 		// is to be sent whole, as before)
-		assertTrue(rays.contains("bool stopped = false; if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, down, place, turn); "
+		assertTrue(rays.contains("bool stopped = false; if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn); "
 			+ "if (kept >= 0) { stopped = kept == 1; } else if (down) { stopped = blockedThrownDown(from, along, reach, clear); "), "a ray thrown down");
 		// any other: everything, all the way, in one query from the lamp, quads with holes counting from the own block's end;
 		// and back to 0 for every ray after
@@ -938,8 +938,11 @@ class TraceShaderTest {
 		// set at its start, for a lamp ray not thrown down and back, and the same in making a lamp's picture (makeNear), whose
 		// rays are the lamps' loop's by its two rules
 		assertEquals(5, shader.split("holesCountFrom = ", -1).length - 1, "set at its start, for a lamp ray not thrown down, and back; and in makeNear");
-		assertTrue(rays.contains("holesCountFrom = clear; if (blocked(from, way, reach, true, false, MASK_ALL)) notDown++; holesCountFrom = 0.0;"));
-		assertTrue(rays.contains("if (blockedThrownDown(from, way, reach, clear)) down++;"));
+		assertTrue(rays.contains("holesCountFrom = clear; if (blocked(from, going, reach, true, false, MASK_ALL)) stops += 1.0 - downChance; holesCountFrom = 0.0;"));
+		assertTrue(rays.contains("if (blockedThrownDown(from, going, reach, clear)) stops += downChance;"));
+		// counted by the chance the lamps' loop gives a ray of counting as thrown down (its slope against 0.15 + 0.35 x a grain)
+		assertTrue(rays.contains("float downChance = clamp((-going.y - 0.15) / 0.35, 0.0, 1.0);"));
+		assertTrue(rays.contains("bool down = -along.y >= 0.15 + 0.35 * hash("), "the same rule as the lamps' loop");
 		// a query begins where it is told: 0 but for a kept lamp's ray asked from where it leaves the lamp's sphere
 		assertTrue(rays.contains("float queryFrom = 0.0;") && rays.contains("mask, from, queryFrom, towards, reach);"));
 		assertTrue(rays.contains("queryFrom = near; bool stopped = blocked(from, along, reach, true, false, MASK_ALL); queryFrom = 0.0;"));
@@ -994,16 +997,20 @@ class TraceShaderTest {
 			assertEquals(0, near & constant(other), other);
 		assertEquals(0, near & 3, "nor the mirrored and bounced rays' bits");
 		assertTrue(shader.contains("const int MODE_NEAR = " + near + ";"));
-		// a texel: the share not thrown down in the low byte, thrown down in the next, 255 for not to be believed
+		// a texel: of rays side by side, the share stopped in the low sixteen bits; of rays meeting NEAR_MEET out, in the high;
+		// all set for not to be believed (no share is more than NEAR_WHOLE, 65534)
 		String text = spaced(shader);
-		assertTrue(text.contains("uint(float(notDown) * 254.0 / float(NEAR_SAMPLES) + 0.5) | uint(float(down) * 254.0 / float(NEAR_SAMPLES) + 0.5) << 8;"));
-		assertTrue(text.contains("vec2 a = vec2(four.x & 255u, four.x >> 8 & 255u)"));
-		assertTrue(text.contains("return mix(mix(a, b, part.x), mix(c, d, part.x), part.y) / 254.0;"));
+		assertTrue(text.contains("const uint NEAR_UNKNOWN = 0xFFFFu; const float NEAR_WHOLE = 65534.0;"));
+		assertTrue(text.contains("uvec2 shares = uvec2(stopped * NEAR_WHOLE / float(NEAR_SAMPLES) + 0.5);"));
+		assertTrue(text.contains("uint word = glass ? 0xFFFFFFFFu : shares.x | shares.y << 16;"));
+		assertTrue(text.contains("float meet = clamp(NEAR_MEET / away, 0.0, 1.0); vec4 shares = mix(vec4(four & 0xFFFFu), vec4(four >> 16), meet);"));
+		assertTrue(text.contains("return mix(mix(shares.x, shares.y, part.x), mix(shares.z, shares.w, part.x), part.y) / NEAR_WHOLE;"));
 		// written and read at the same texel: face by face, row by row
-		assertTrue(text.contains("maps.word[uint(frame.bases.y) * uint(NEAR_TEXELS) + uint(texel.y * NEAR_SIZE + texel.x)] = word;"));
+		assertTrue(text.contains("maps.word[uint(frame.bases.y) * uint(NEAR_TEXELS) + uint((face * NEAR_SIZE + texel.y) * NEAR_SIZE + texel.x)] = word;"));
+		assertTrue(text.contains("int face = int(frame.towardsSun.x + 0.5), axis = face / 2;"), "a face at a time, its number where LampKeeping puts it");
 		assertTrue(text.contains("uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);"));
 		// the lamps' loop asks first what is kept, and the switch reads every frame
-		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, down, place, turn);"));
+		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn);"));
 		String java = spaced(readJava("gfx/vk/TracedSun.java"));
 		assertTrue(java.contains("new LampKeeping.Frame(slot, frame, LampKeeping.on(),"));
 		assertTrue(java.contains("set.writeBuffer(11, keeping.frames());"));

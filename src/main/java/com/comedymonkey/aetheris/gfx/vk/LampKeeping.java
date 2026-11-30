@@ -28,13 +28,20 @@ import com.comedymonkey.aetheris.terrain.StructureBook;
  * lamp's shade, a bollard's cap and louvres, the top of a post, and the lamps' rules for what counts so near (a lamp's own
  * fitting: the long comment in TracedSun's lamps' loop). For each lamp that is kept, a picture of six faces of
  * {@link #NEAR_SIZE} by NEAR_SIZE texels, one looking each way along the world's axes, holds for each way out of the lamp
- * the share of its little ball from which a ray that way is stopped before it leaves the sphere: once by the rule for a
- * ray thrown down, once by the rule for one not. It is made by the tracer's own rays ({@link #MODE_NEAR}), by those same
- * rules, from {@link #NEAR_SAMPLES} places on the ball for each texel, so holes in a lantern's model, a shade drawn by a
- * block entity, louvres and all are as the rays find them. A pixel whose lamp is kept draws its answer within the sphere
- * from that share with a grain of its own each frame, as its ray's place on the ball was chosen afresh each frame; the
- * steadying (trace/lamps.comp) gathers it as it did. A texel any of whose rays met glass is not believed (its colour cannot
- * be kept in a share): pixels that way send their whole ray as before.
+ * the share of its little ball from which a ray that way is stopped before it leaves the sphere, by the lamps' rules, a
+ * ray counting as thrown down with the chance the lamps' loop gives it (by its slope, against a grain). It is made by the
+ * tracer's own rays ({@link #MODE_NEAR}), by those same rules, from {@link #NEAR_SAMPLES} places on the ball for each
+ * texel, so holes in a lantern's model, a shade drawn by a block entity, louvres and all are as the rays find them. (The
+ * rule is folded into the share, not chosen apart by the pixel: whether a ray counts as thrown down goes with its slope from
+ * its place on the ball, and so may what stops it, a bollard's horizontal slats; kept apart, the two drifted a percent
+ * from what the rays give, LampFittingsModelTest.) A pixel's rays from the ball all meet at the pixel, so the nearer the
+ * pixel the narrower a fitting's soft edge on it (by 1 - s / d, for a thing s from the lamp and a pixel d): so there are
+ * two such shares a texel, one from rays that run side by side (a pixel far off) and one from rays that meet
+ * {@link #NEAR_MEET} out (the nearest a pixel beyond the sphere can be), and a pixel takes between them by NEAR_MEET / d, as
+ * the edge's width goes. A pixel whose lamp is kept draws its answer within the sphere from that share with a grain of its
+ * own each frame, as its ray's place on the ball was chosen afresh each frame; the steadying (trace/lamps.comp) gathers it
+ * as it did. A texel any of whose rays met glass is not believed (its colour cannot be kept in a share): pixels that way
+ * send their whole ray as before.
  * <p>
  * <b>Beyond the sphere: proven clear, or asked.</b> A grid of a bit for each block of a window of {@link #WINDOW} sections
  * each way round the camera's says where anything a lamp's ray could meet lies: the terrain's quads (solid, with holes
@@ -44,10 +51,10 @@ import com.comedymonkey.aetheris.terrain.StructureBook;
  * everything counting as it did there. So the answers are the rays' own wherever there is anything to meet, and a ray
  * through empty air costs a walk through a few dozen bits.
  * <p>
- * <b>What keeps them true.</b> The grids are conservative: a quad marks every block its corners' box touches (a little
- * wider, so that a ray passing within a hair of a block's edge still finds it), except that a face lying flat along the
- * boundary between two blocks is marked in the block behind it alone (a floor's top marks the floor's block, not the air
- * above, which is where rays to the floor end). A section's bits are cleared and its quads and its neighbours' marked again
+ * <b>What keeps them true.</b> The grids are conservative: a quad marks every block its corners' box touches, except that
+ * a face lying flat across an axis is marked in the block behind it alone (a floor's top marks the floor's block, not the
+ * air above, which is where rays to the floor end); and where a float cannot be trusted to say which side of a block's side
+ * a stretch is on, the walk asks the blocks on both. A section's bits are cleared and its quads and its neighbours' marked again
  * whenever it is built, let go of, or comes into the window; until then it and its neighbours are "not known", and a ray
  * through them is sent. The shapes' grid is made afresh each frame. A lamp's picture is not believed while a section
  * whose quads may reach into its sphere has changed since the picture was made (then it is made again), nor while the
@@ -58,11 +65,13 @@ import com.comedymonkey.aetheris.terrain.StructureBook;
  */
 final class LampKeeping {
 	/** The sphere round a lamp's middle within which its picture answers, in blocks. */
-	static final float NEAR_REACH = 1.25f;
+	static final float NEAR_REACH = 0.95f;
 	/** How much wider than the sphere a quad must keep away to have no part in the picture: the ball, and a margin. */
 	static final float NEAR_MARGIN = 0.1f;
 	/** A face of a lamp's picture is this many texels each way, and each texel is made from this many places on the ball. */
-	static final int NEAR_SIZE = 96, NEAR_SAMPLES = 16;
+	static final int NEAR_SIZE = 128, NEAR_SAMPLES = 48;
+	/** Where the rays of a picture's second share meet: the nearest a pixel whose ray is answered by the picture can be. */
+	static final float NEAR_MEET = 1.0f;
 	static final int NEAR_TEXELS = 6 * NEAR_SIZE * NEAR_SIZE;
 	/** How many lamps' pictures are kept at once: the lights rays are asked about (63) and one to turn about with. */
 	static final int SLOTS = 64;
@@ -97,8 +106,11 @@ final class LampKeeping {
 	 * instead are asked too.
 	 */
 	static final float TIE = 2.0e-4f;
-	/** How many lamps' pictures are made in a frame at most, and how many sections' bits are made again. */
-	static final int MAKES_A_FRAME = 2, SECTIONS_A_FRAME = 32;
+	/**
+	 * How many faces of lamps' pictures are made in a frame at most (a picture is made a face at a time, and is read only
+	 * once all six are made), and how many sections' bits are made again.
+	 */
+	static final int FACES_A_FRAME = 2, SECTIONS_A_FRAME = 32;
 	/** Marks no picture: a lamp not kept. */
 	static final int NO_SLOT = -1;
 	static final String SWITCH = "aetheris.lampRaysEveryPixel";
@@ -125,8 +137,10 @@ final class LampKeeping {
 		// frame. Beyond it, a ray that passes through no block in which anything a ray could meet lies cannot be stopped there,
 		// and is not sent; any other is sent from the sphere on, everything counting as it did there.
 		const int NEAR_SIZE = %NEAR_SIZE%, NEAR_SAMPLES = %NEAR_SAMPLES%, NEAR_TEXELS = %NEAR_TEXELS%;
-		const float NEAR_REACH = %NEAR_REACH%;
-		const uint NEAR_UNKNOWN = 255u;
+		const float NEAR_REACH = %NEAR_REACH%, NEAR_MEET = %NEAR_MEET%;
+		// (a share is kept in sixteen bits, of NEAR_WHOLE; NEAR_UNKNOWN for a texel not to be believed)
+		const uint NEAR_UNKNOWN = 0xFFFFu;
+		const float NEAR_WHOLE = 65534.0;
 		const int WINDOW = %WINDOW%, SECTION_WORDS = %SECTION_WORDS%, WRAP = %WRAP%, KEPT_LAMPS = %LAMPS%;
 		const int MODE_NEAR = %MODE_NEAR%;
 		const float TIE = %TIE%;
@@ -168,15 +182,21 @@ final class LampKeeping {
 			return -along + sqrt(max(along * along - dot(off, off) + NEAR_REACH * NEAR_REACH, 0.0));
 		}
 
-		// The share of a lamp's little ball from which a ray going `way` is stopped within its sphere, as its picture has it:
-		// x for a ray not thrown down, y for one thrown down; less than nothing where the picture does not say (glass near the
-		// lamp). Blended between the four texels round the way, within its face.
-		vec2 nearStops(uint slot, vec3 way) {
+		// The share of a lamp's little ball from which a ray to a pixel `away` from the lamp's middle the way `way` goes is
+		// stopped within its sphere, as its picture has it; less than nothing where the picture does not say (glass near the
+		// lamp). Blended between the four texels round the way, within its face; and between the share from rays side by side
+		// (the low sixteen bits) and that from rays meeting NEAR_MEET out (the high) by NEAR_MEET / away: a fitting's soft
+		// edge on a pixel is as wide as the ball's rays to it are apart where they pass the fitting, which goes with 1 / away.
+		// Read `jitter` texels off the way (each -1 to 1, a grain of the pixel's each frame): each texel's share is from so
+		// many places on the ball and a little off the truth, and read always at the same texels that would be a still pattern
+		// in a fitting's soft light; read a little off each frame, the texels' errors are gathered away over the frames as the
+		// rays' grain is, for a fitting's edge softer by about a texel.
+		float nearStops(uint slot, vec3 way, float away, vec2 jitter) {
 			vec3 size = abs(way);
 			int axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
 			int face = axis * 2 + (way[axis] >= 0.0 ? 0 : 1);
 			vec2 across = vec2(way[(axis + 1) % 3], way[(axis + 2) % 3]) / size[axis];
-			vec2 at = (across * 0.5 + 0.5) * float(NEAR_SIZE) - 0.5;
+			vec2 at = (across * 0.5 + 0.5) * float(NEAR_SIZE) - 0.5 + jitter;
 			ivec2 low = ivec2(floor(at));
 			vec2 part = clamp(at - vec2(low), 0.0, 1.0);
 			ivec2 high = clamp(low + 1, ivec2(0), ivec2(NEAR_SIZE - 1));
@@ -185,11 +205,11 @@ final class LampKeeping {
 			uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);
 			uvec4 four = uvec4(maps.word[base + uint(low.y * NEAR_SIZE + low.x)], maps.word[base + uint(low.y * NEAR_SIZE + high.x)],
 				maps.word[base + uint(high.y * NEAR_SIZE + low.x)], maps.word[base + uint(high.y * NEAR_SIZE + high.x)]);
-			if (any(equal(four & 255u, uvec4(NEAR_UNKNOWN))) || any(equal(four >> 8 & 255u, uvec4(NEAR_UNKNOWN))))
-				return vec2(-1.0);
-			vec2 a = vec2(four.x & 255u, four.x >> 8 & 255u), b = vec2(four.y & 255u, four.y >> 8 & 255u), c = vec2(four.z & 255u, four.z >> 8 & 255u),
-				d = vec2(four.w & 255u, four.w >> 8 & 255u);
-			return mix(mix(a, b, part.x), mix(c, d, part.x), part.y) / 254.0;
+			if (any(equal(four & 0xFFFFu, uvec4(NEAR_UNKNOWN))))
+				return -1.0;
+			float meet = clamp(NEAR_MEET / away, 0.0, 1.0);
+			vec4 shares = mix(vec4(four & 0xFFFFu), vec4(four >> 16), meet);
+			return mix(mix(shares.x, shares.y, part.x), mix(shares.z, shares.w, part.x), part.y) / NEAR_WHOLE;
 		}
 
 		// Whether a block (from the window's first block) can be said to hold nothing a ray could meet: in the window and not
@@ -268,10 +288,11 @@ final class LampKeeping {
 		// A lamp's ray answered from what is kept: 1 stopped, 0 reaches, and -1 where it is to be sent whole as it always was
 		// (no picture kept for the lamp, or not one to be believed: made before what is near the lamp changed, or glass near
 		// it that way; or the surface within the lamp's sphere). The arguments are the lamps' loop's own: light i's middle, the
-		// ray's place on the ball and way, how far it goes, whether it counts as thrown down, and the pixel's place and the
-		// frame, for the grain. (The grain that draws the answer within the sphere is a hash of its own, apart from those that
-		// chose the ray's place on the ball and whether it counts as thrown down.)
-		int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, bool down, vec3 place, float turn) {
+		// ray's place on the ball and way, how far it goes, and the pixel's place and the frame, for the grain. (The grain that
+		// draws the answer within the sphere is a hash of its own, apart from the one that chose the ray's place on the ball.
+		// Whether the ray counts as thrown down is not asked here: it matters only within the sphere, where the picture has it
+		// folded in, as the lamps' loop draws it.)
+		int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, vec3 place, float turn) {
 			int at = keptFrameAt();
 			if (kept[at].window.w == 0 || i >= KEPT_LAMPS || kept[at].lamp[i].ready == 0u)
 				return -1;
@@ -283,10 +304,14 @@ final class LampKeeping {
 			KeptWords hashes = KeptWords(kept[at].grids.zw);
 			if (hashes.word[uint(i)] != hashes.word[uint(KEPT_LAMPS) + slot])
 				return -1;
-			vec2 stops = nearStops(slot, along);
-			if (stops.x < 0.0)
+			// (by the way from the lamp's middle to the pixel: the picture's rays from all over the ball, to a pixel that way)
+			vec3 toPixel = place - centre;
+			float away = length(toPixel);
+			vec2 jitter = vec2(hash(place * 61.0 + float(i) + 2.0 + turn), hash(place * 47.0 + float(i) + 9.0 + turn)) * 2.0 - 1.0;
+			float stops = nearStops(slot, toPixel / away, away, jitter);
+			if (stops < 0.0)
 				return -1;
-			if (hash(place * 83.0 + float(i) + 5.0 + turn) < (down ? stops.y : stops.x))
+			if (hash(place * 83.0 + float(i) + 5.0 + turn) < stops)
 				return 1;
 			vec3 shift = vec3(kept[at].offset.xyz) + farFrames[at].within.xyz;
 			if (provenClear(from + along * near + shift, from + along * reach + shift))
@@ -309,49 +334,65 @@ final class LampKeeping {
 			return result;
 		}
 
-		// One texel of a lamp's picture (MODE_NEAR: texel x across a face, y down the six faces one after another; the lamp's
-		// middle in frame.sunLight.xyz, relative to the camera; its picture's number in frame.bases.y, the light's number in
-		// frame.bases.z). From NEAR_SAMPLES places on the little ball (spread evenly, as Hammersley's points are, shifted by a
-		// grain of the texel's own), a ray the texel's way to where it leaves the sphere, by each of the two rules of the
-		// lamps' loop; the share of them stopped, of 254, in the low byte (not thrown down) and the next (thrown down).
+		// One texel of a face of a lamp's picture (MODE_NEAR: texel x across the face, y down it; which face in
+		// frame.towardsSun.x; the lamp's middle in frame.sunLight.xyz, relative to the camera; its picture's number in
+		// frame.bases.y, the light's number in frame.bases.z). A picture is made a face a frame or so, and read once all six
+		// are made. From NEAR_SAMPLES places on the little ball (spread evenly, as Hammersley's points are, shifted by a
+		// grain of the texel's own), rays to where they leave the sphere: the texel's way from each place (side by side, as to a
+		// pixel far off), and from each place towards the point NEAR_MEET out the texel's way (meeting there, as to the nearest
+		// pixel). Each is asked by the rule for a ray thrown down and by the rule for one not, and counted by the chance the
+		// lamps' loop gives it of counting as thrown down, its slope against a grain of 0.15 to 0.5 (only the rule it surely
+		// is, where its slope says: most ways need one). The shares of them stopped, of NEAR_WHOLE: side by side in the low
+		// sixteen bits, meeting in the high.
 		void makeNear(ivec2 texel) {
-			if (texel.x >= NEAR_SIZE || texel.y >= 6 * NEAR_SIZE)
+			if (texel.x >= NEAR_SIZE || texel.y >= NEAR_SIZE)
 				return;
-			int face = texel.y / NEAR_SIZE, axis = face / 2;
-			vec2 across = (vec2(texel.x, texel.y - face * NEAR_SIZE) + 0.5) / float(NEAR_SIZE) * 2.0 - 1.0;
+			int face = int(frame.towardsSun.x + 0.5), axis = face / 2;
+			vec2 across = (vec2(texel) + 0.5) / float(NEAR_SIZE) * 2.0 - 1.0;
 			vec3 way = vec3(0.0);
 			way[axis] = (face & 1) == 0 ? 1.0 : -1.0;
 			way[(axis + 1) % 3] = across.x;
 			way[(axis + 2) % 3] = across.y;
 			way = normalize(way);
 			vec3 centre = frame.sunLight.xyz;
-			float clear = 0.49 / max(abs(way.x), max(abs(way.y), abs(way.z)));
-			vec3 shift = vec3(hash(vec3(texel, 1.0) * 1.37), hash(vec3(texel, 2.0) * 2.11), hash(vec3(texel, 3.0) * 3.07));
-			int notDown = 0, down = 0;
+			vec3 shift = vec3(hash(vec3(texel, face + 1) * 1.37), hash(vec3(texel, face + 7) * 2.11), hash(vec3(texel, face + 13) * 3.07));
+			vec2 stopped = vec2(0.0);
 			bool glass = false;
 			for (int k = 0; k < NEAR_SAMPLES; k++) {
 				vec3 spread = fract(vec3((float(k) + 0.5) / float(NEAR_SAMPLES), radicalInverse(k, 2), radicalInverse(k, 3)) + shift);
 				vec3 from = centre + (spread - 0.5) * 0.07;
-				float reach = nearEnd(from, way, centre);
-				tintSeen = vec3(1.0);
-				glassMet = false;
-				holesCountFrom = clear;
-				if (blocked(from, way, reach, true, false, MASK_ALL))
-					notDown++;
-				holesCountFrom = 0.0;
-				glass = glass || glassMet;
-				glassMet = false;
-				if (blockedThrownDown(from, way, reach, clear))
-					down++;
-				glass = glass || glassMet;
+				for (int meeting = 0; meeting < 2; meeting++) {
+					vec3 going = meeting == 0 ? way : normalize(centre + way * NEAR_MEET - from);
+					float reach = nearEnd(from, going, centre), clear = 0.49 / max(abs(going.x), max(abs(going.y), abs(going.z)));
+					// (the lamps' loop: thrown down where -going.y is at least 0.15 + 0.35 x a grain of 0 to 1)
+					float downChance = clamp((-going.y - 0.15) / 0.35, 0.0, 1.0);
+					float stops = 0.0;
+					if (downChance < 1.0) {
+						tintSeen = vec3(1.0);
+						glassMet = false;
+						holesCountFrom = clear;
+						if (blocked(from, going, reach, true, false, MASK_ALL))
+							stops += 1.0 - downChance;
+						holesCountFrom = 0.0;
+						glass = glass || glassMet;
+					}
+					if (downChance > 0.0) {
+						glassMet = false;
+						if (blockedThrownDown(from, going, reach, clear))
+							stops += downChance;
+						glass = glass || glassMet;
+					}
+					stopped[meeting] += stops;
+				}
 			}
-			uint word = glass ? 0xFFFFu
-				: uint(float(notDown) * 254.0 / float(NEAR_SAMPLES) + 0.5) | uint(float(down) * 254.0 / float(NEAR_SAMPLES) + 0.5) << 8;
+			uvec2 shares = uvec2(stopped * NEAR_WHOLE / float(NEAR_SAMPLES) + 0.5);
+			uint word = glass ? 0xFFFFFFFFu : shares.x | shares.y << 16;
 			int at = keptFrameAt();
 			KeptWords maps = KeptWords(kept[at].maps.xy);
-			maps.word[uint(frame.bases.y) * uint(NEAR_TEXELS) + uint(texel.y * NEAR_SIZE + texel.x)] = word;
-			// (and what lay near the lamp as it was made, which a pixel compares with what lies near it when it reads it)
-			if (texel.x == 0 && texel.y == 0) {
+			maps.word[uint(frame.bases.y) * uint(NEAR_TEXELS) + uint((face * NEAR_SIZE + texel.y) * NEAR_SIZE + texel.x)] = word;
+			// (and what lay near the lamp as its first face was made, which a pixel compares with what lies near it when it
+			// reads it: shapes that move while it is made leave it out of date, and it is made again)
+			if (face == 0 && texel.x == 0 && texel.y == 0) {
 				KeptWords hashes = KeptWords(kept[at].grids.zw);
 				hashes.word[uint(KEPT_LAMPS + frame.bases.y)] = hashes.word[uint(frame.bases.z)];
 			}
@@ -546,6 +587,7 @@ final class LampKeeping {
 	private static String numbered(String text) {
 		return text.replace("%NEAR_SIZE%", Integer.toString(NEAR_SIZE)).replace("%NEAR_SAMPLES%", Integer.toString(NEAR_SAMPLES))
 			.replace("%NEAR_TEXELS%", Integer.toString(NEAR_TEXELS)).replace("%NEAR_REACH%", Float.toString(NEAR_REACH))
+			.replace("%NEAR_MEET%", Float.toString(NEAR_MEET))
 			.replace("%WINDOW%", Integer.toString(WINDOW)).replace("%SECTION_WORDS%", Integer.toString(SECTION_WORDS)).replace("%WRAP%", Integer.toString(WRAP))
 			.replace("%LAMPS%", Integer.toString(LAMPS)).replace("%MODE_NEAR%", Integer.toString(MODE_NEAR)).replace("%STATES%", Integer.toString(STATES))
 			.replace("%JOB_CLEAR%", Integer.toString(JOB_CLEAR)).replace("%JOB_PACKED%", Integer.toString(JOB_PACKED))
@@ -821,14 +863,17 @@ final class LampKeeping {
 		}
 	}
 
-	/** A lamp's picture: whose it is, whether it is made and stands for the terrain near the lamp, and when it was last made. */
+	/**
+	 * A lamp's picture: whose it is; how many of its faces are made (it is read only once all six are, and nothing it was
+	 * made from has changed since it was begun); when it was begun and finished; whether it is out of date, by the terrain
+	 * near the lamp (told at once) or by the shapes (told by the GPU three frames late).
+	 */
 	static final class Slot {
 		LampKey lamp;
 		double x, y, z;
-		boolean made, staleByTerrain;
-		int madeAt = Integer.MIN_VALUE / 2, usedAt = Integer.MIN_VALUE / 2, wait = 1;
-		/** Told (by the GPU, three frames late) that the shapes near the lamp are not those it was made with. */
-		boolean staleByShapes;
+		int faces;
+		boolean made, staleByTerrain, staleByShapes;
+		int begunAt = Integer.MIN_VALUE / 2, madeAt = Integer.MIN_VALUE / 2, usedAt = Integer.MIN_VALUE / 2, wait = 1;
 	}
 
 	/**
@@ -881,9 +926,11 @@ final class LampKeeping {
 			one.y = y;
 			one.z = z;
 			one.made = false;
+			one.faces = 0;
 			one.staleByTerrain = false;
 			one.staleByShapes = false;
 			one.wait = 1;
+			one.begunAt = one.madeAt = Integer.MIN_VALUE / 2;
 			one.usedAt = frame;
 			byLamp.put(lamp, chosen);
 			return chosen;
@@ -913,34 +960,58 @@ final class LampKeeping {
 					one.staleByTerrain = true;
 		}
 
-		/** The GPU has said (of frame {@code told}) that slot {@code slot}'s picture was made with other shapes near it. */
+		/**
+		 * The GPU has said (of frame {@code told}) that slot {@code slot}'s picture was begun with other shapes near the lamp
+		 * than lie there now: it is to be made again, not sooner than its wait (which doubles if it was found out of date soon
+		 * after it was finished: a creature standing by a lamp, its quads moving every frame; and is 1 again once one lasts).
+		 */
 		void shapesChanged(int slot, int told) {
 			Slot one = slots[slot];
-			// (a picture made in that frame or after was made with the shapes as they were then, or later)
-			if (one.lamp == null || !one.made || told <= one.madeAt)
+			// (a picture begun in that frame or after was begun with the shapes as they were then, or later: the comparison
+			// that frame came before its first face)
+			if (one.lamp == null || told <= one.begunAt)
 				return;
 			one.staleByShapes = true;
-			one.wait = told - one.madeAt < 32 ? Math.min(one.wait * 2, 256) : 1;
+			if (one.made)
+				one.wait = told - one.madeAt < 32 ? Math.min(one.wait * 2, 256) : 1;
 		}
 
-		/** Whether a slot's picture is to be made this frame. */
+		/** Whether a face of a slot's picture is to be made this frame: one begun and going on, or one to be begun. */
 		boolean wanted(int slot, int frame) {
 			Slot one = slots[slot];
-			return one.lamp != null && (!one.made || one.staleByTerrain || one.staleByShapes) && frame - one.madeAt >= one.wait;
+			if (one.lamp == null)
+				return false;
+			boolean stale = one.staleByTerrain || one.staleByShapes;
+			if (one.faces > 0 && one.faces < 6 && !stale)
+				return true;
+			return (!one.made || stale) && frame - one.madeAt >= one.wait;
+		}
+
+		/**
+		 * The face of a slot's picture to make this frame (wanted must have said so): the next of one going on, or the first
+		 * of one begun now (what was out of date is forgotten: it is made from what is there now).
+		 */
+		int nextFace(int slot, int frame) {
+			Slot one = slots[slot];
+			if (one.faces >= 6 || one.faces == 0 || one.staleByTerrain || one.staleByShapes) {
+				one.faces = 0;
+				one.made = false;
+				one.staleByTerrain = false;
+				one.staleByShapes = false;
+				one.begunAt = frame;
+			}
+			int face = one.faces++;
+			if (one.faces == 6) {
+				one.made = true;
+				one.madeAt = frame;
+			}
+			return face;
 		}
 
 		/** Whether a slot's picture may be read this frame, as far as the CPU can tell (the shapes are compared on the GPU). */
 		boolean ready(int slot) {
 			Slot one = slots[slot];
 			return one.lamp != null && one.made && !one.staleByTerrain;
-		}
-
-		void made(int slot, int frame) {
-			Slot one = slots[slot];
-			one.made = true;
-			one.staleByTerrain = false;
-			one.staleByShapes = false;
-			one.madeAt = frame;
 		}
 	}
 
@@ -1063,12 +1134,13 @@ final class LampKeeping {
 			if (slotOf[i] != NO_SLOT && slots.wanted(slotOf[i], frame.number()))
 				toMake.add(new int[] {i, slotOf[i], (int) Math.min(lx * lx + ly * ly + lz * lz, Integer.MAX_VALUE)});
 		}
+		// (the nearest first, each finished before the next is begun: FACES_A_FRAME faces in all)
 		toMake.sort((a, b) -> Integer.compare(a[2], b[2]));
-		if (toMake.size() > MAKES_A_FRAME)
-			toMake = toMake.subList(0, MAKES_A_FRAME);
+		List<int[]> faces = new ArrayList<>();
 		for (int[] one : toMake)
-			slots.made(one[1], frame.number());
-		madeCount += toMake.size();
+			while (faces.size() < FACES_A_FRAME && slots.wanted(one[1], frame.number()))
+				faces.add(new int[] {one[0], one[1], slots.nextFace(one[1], frame.number())});
+		madeCount += faces.size();
 
 		// the sections whose bits are made again this frame, and their neighbours whose quads are marked again (see Window)
 		long[] chosen = window.chosen(SECTIONS_A_FRAME);
@@ -1203,18 +1275,18 @@ final class LampKeeping {
 		}
 		vkCmdPushConstants(commandBuffer, pipeline.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, work.of(firstJob, jobCount - 1, frame.slot()));
 		vkCmdDispatch(commandBuffer, 1, 1, 1);
-		if (!toMake.isEmpty()) {
+		if (!faces.isEmpty()) {
 			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, barrier, null, null);
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, rays.handle());
 			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, rays.layout(), 0, stack.longs(set.handle()), null);
 			ByteBuffer making = stack.malloc(push.remaining());
 			MemoryUtil.memCopy(MemoryUtil.memAddress(push), MemoryUtil.memAddress(making), push.remaining());
-			for (int[] one : toMake) {
+			for (int[] one : faces) {
 				int i = one[0];
-				making.putInt(20, one[1]).putInt(24, i).putInt(28, MODE_NEAR);
+				making.putFloat(0, one[2]).putInt(20, one[1]).putInt(24, i).putInt(28, MODE_NEAR);
 				making.putFloat(32, frame.lightPlaces()[i * 4]).putFloat(36, frame.lightPlaces()[i * 4 + 1]).putFloat(40, frame.lightPlaces()[i * 4 + 2]);
 				vkCmdPushConstants(commandBuffer, rays.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, making);
-				vkCmdDispatch(commandBuffer, NEAR_SIZE / 8, 6 * NEAR_SIZE / 8, 1);
+				vkCmdDispatch(commandBuffer, NEAR_SIZE / 8, NEAR_SIZE / 8, 1);
 			}
 		}
 		framesCounted++;
@@ -1307,7 +1379,7 @@ final class LampKeeping {
 		for (Slot one : slots.slots)
 			if (one.lamp != null && one.made)
 				kept++;
-		String said = String.format(java.util.Locale.ROOT, "lamps kept: %d pictures, %.2f made and %.1f sections' bits made a frame", kept,
+		String said = String.format(java.util.Locale.ROOT, "lamps kept: %d pictures, %.2f faces of them made and %.1f sections' bits made a frame", kept,
 			madeCount / (double) Math.max(framesCounted, 1), sectionsCount / (double) Math.max(framesCounted, 1));
 		madeCount = sectionsCount = framesCounted = 0;
 		return said;

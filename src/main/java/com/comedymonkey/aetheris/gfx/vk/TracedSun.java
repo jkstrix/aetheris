@@ -3675,7 +3675,7 @@ public final class TracedSun implements SunTracer {
 				bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
 				bool stopped = false;
 				if (reach > 0.01) {
-					int kept = keptAnswer(i, one.xyz, from, along, reach, down, place, turn);
+					int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn);
 					if (kept >= 0) {
 						stopped = kept == 1;
 					} else if (down) {
