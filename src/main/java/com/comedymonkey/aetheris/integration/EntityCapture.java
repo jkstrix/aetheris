@@ -61,6 +61,9 @@ final class EntityCapture {
 	private static final ArrayList<Entity> IN_REACH = new ArrayList<>();
 	private static long[] marks = new long[64];
 
+	/** Counted since the engine's report last asked (describe): frames, captures, entities in reach, drawn, tried, copied, given to the tracer. */
+	private static long countedFrames, countedCaptures, countedInReach, countedDrawn, countedTried, countedCopied, countedHanded;
+
 	/** What each render type is written into: its lane in the writer, or nothing (decided once for each, by its kind and name). */
 	private static final Map<RenderType, VertexConsumer> LANES = new IdentityHashMap<>();
 
@@ -157,9 +160,12 @@ final class EntityCapture {
 				IN_REACH.add(entity);
 				now = now * 31 + mark;
 			}
+		countedFrames++;
+		countedInReach += IN_REACH.size();
 		// (a texture not known when they were last taken, and known now, makes them come out otherwise: taken again)
 		if (now == taken && !WRITER.texturesNowKnown(TextureLooks.SOURCE))
 			return;
+		countedCaptures++;
 		taken = now;
 		// (kept relative to another place: nothing of the last capture is where it was)
 		if (anchorX != takenX || anchorY != takenY || anchorZ != takenZ)
@@ -188,6 +194,9 @@ final class EntityCapture {
 			// (whole quads only: a shape cut off at the limit loses its last corners)
 			quads = WRITER.finish();
 			REUSED.finish();
+			countedDrawn += REUSED.drawnCount();
+			countedTried += REUSED.triedCount();
+			countedCopied += REUSED.copiedCount();
 		} catch (RuntimeException e) {
 			// some mod's entity cannot be put through this way: entities cast no traced shadow for the session
 			failed = true;
@@ -202,11 +211,26 @@ final class EntityCapture {
 		if (handed && !failed && castShadows == handedCastShadows && anchorX == handedX && anchorY == handedY && anchorZ == handedZ && WRITER.sameAsLast())
 			return;
 		handed = true;
+		countedHanded++;
 		handedCastShadows = castShadows;
 		handedX = anchorX;
 		handedY = anchorY;
 		handedZ = anchorZ;
 		renderer.sunTracer().setEntities(WRITER.corners(), WRITER.looks(), quads, castShadows, anchorX, anchorY, anchorZ);
+	}
+
+	/**
+	 * For the engine's report: a frame's entities in reach, captures, and entities drawn, tried and copied, on average
+	 * over the frames since it last asked (counted only while the capture runs), and how often the tracer was given them.
+	 */
+	static String describe() {
+		long frames = Math.max(countedFrames, 1);
+		String line = String.format(java.util.Locale.ROOT,
+			"entities for the rays, a frame on average over %d frames: %.1f in reach; %.2f captures; %.2f drawn, %.2f tried, %.2f copied; given to the tracer %.2f times",
+			countedFrames, countedInReach / (double) frames, countedCaptures / (double) frames, countedDrawn / (double) frames, countedTried / (double) frames,
+			countedCopied / (double) frames, countedHanded / (double) frames);
+		countedFrames = countedCaptures = countedInReach = countedDrawn = countedTried = countedCopied = countedHanded = 0;
+		return line;
 	}
 
 	/**

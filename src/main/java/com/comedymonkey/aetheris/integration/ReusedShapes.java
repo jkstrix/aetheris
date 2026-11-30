@@ -17,8 +17,12 @@ import java.util.Map;
  * spinning item, a model turned towards the camera): such a thing comes out otherwise when drawn at another moment of the
  * same tick. So the first time in each tick that a thing would be copied it is drawn instead and compared with what it
  * was (it is "tried"): the same, and it is copied for the rest of the tick; not the same, and it is drawn afresh in every
- * capture for the rest of the tick, as every thing used to be. Its quads are therefore always what drawing it would give,
- * but for a thing that does not change between two frames of a tick and yet does between two others.
+ * capture for the rest of the tick, as every thing used to be. A thing found steady through a tick, drawn at the next
+ * because its tick is in its mark, and coming out the same, is steady through that tick too without being tried (see
+ * {@link #drawn}): a creature standing still is drawn once a tick. Its quads are therefore always what drawing it would
+ * give, but for a thing that does not change between two moments of a tick and yet does between two others, or that
+ * starts to change between ticks with nothing in its mark to say so (an animation the server starts by an entity event, a
+ * sheep putting its head down to eat): that is drawn afresh from the next tick, a twentieth of a second later.
  * <p>
  * Quads are copied only from the capture just before, while the textures' means they were written with still hold
  * (TextureLooks.generation), and when none of them was written with a texture not yet known or cut off by the writer's
@@ -37,6 +41,8 @@ final class ReusedShapes {
 		int generation;
 		/** Whether its quads may be copied: none of them unknown or cut off. */
 		boolean whole;
+		/** The tick it was last written down in. */
+		long tickTaken = Long.MIN_VALUE;
 		/** The tick it was found the same at another moment of the tick (so copied for the rest of it), and the tick it was found not to be. */
 		long steadyTick = Long.MIN_VALUE, changingTick = Long.MIN_VALUE;
 	}
@@ -48,7 +54,7 @@ final class ReusedShapes {
 	/** The thing being drawn: its entry, where its quads begin, how many unknown quads there were before it, whether it is being tried, and where it was. */
 	private Entry drawing;
 	private int drawingFrom, drawingUnknown, triedFrom, triedCount;
-	private boolean trying;
+	private boolean trying, wasSteady;
 	/** How many things the capture drew, copied and tried (the last two also drawn): for measuring and the engine's report. */
 	private int drawn, copied, tried;
 
@@ -86,17 +92,20 @@ final class ReusedShapes {
 			entry = new Entry();
 			entries.put(key, entry);
 		}
-		boolean same = entry.whole && entry.capture == capture - 1 && entry.mark == mark && entry.generation == generation;
+		boolean last = entry.whole && entry.capture == capture - 1 && entry.generation == generation, same = last && entry.mark == mark;
 		if (same && entry.steadyTick == tick && entry.changingTick != tick) {
 			int at = writer.quads();
 			entry.whole = writer.copyLast(entry.from, entry.count);
 			entry.from = at;
 			entry.capture = capture;
+			entry.tickTaken = tick;
 			copied++;
 			return true;
 		}
 		// tried: drawn and compared, the first time in a tick it would be copied
 		trying = same && entry.changingTick != tick;
+		// (steady through the tick it was last written down in, and its quads from then at hand to compare with)
+		wasSteady = last && entry.steadyTick == entry.tickTaken;
 		triedFrom = entry.from;
 		triedCount = entry.count;
 		entry.mark = mark;
@@ -120,12 +129,17 @@ final class ReusedShapes {
 				entry.changingTick = tick;
 		} else {
 			drawn++;
-			// (changed: whether it is the same at another moment of the tick is to be found again)
-			entry.steadyTick = Long.MIN_VALUE;
+			// Drawn because its mark changed. If it was steady through the tick it was last drawn in and comes out the same
+			// now, it is taken as steady through this tick too, and copied for the rest of it without being tried: a thing
+			// still from one tick to the next. Whatever moves between ticks by the game's interpolation (from where it was
+			// at the last tick to where it is at this one) comes out otherwise at any moment past the tick, and what moves
+			// with the time itself was never steady. Otherwise whether it is steady is to be found again.
+			entry.steadyTick = wasSteady && count == triedCount && writer.sameAsLast(drawingFrom, triedFrom, count) ? tick : Long.MIN_VALUE;
 		}
 		entry.from = drawingFrom;
 		entry.count = count;
 		entry.capture = capture;
+		entry.tickTaken = tick;
 		entry.generation = generation;
 		// (none of it written with a texture not yet known, nor cut off: what drawing it again would give)
 		entry.whole = !writer.full() && writer.unknownQuads() == drawingUnknown;

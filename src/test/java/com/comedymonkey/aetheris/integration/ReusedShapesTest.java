@@ -185,7 +185,7 @@ class ReusedShapesTest {
 	}
 
 	@Test
-	void anUnchangedCreatureIsTriedOnceInATickThenCopiedAndOneThatSwaysIsDrawnEachTime() {
+	void anUnchangedCreatureIsTriedOnceThenCopiedThroughTheTickAndTheNextAndOneThatSwaysIsDrawnEachTime() {
 		ShapeWriter writer = new ShapeWriter(64, true);
 		ReusedShapes reused = new ReusedShapes(writer);
 		Creature still = new Creature(), swaying = new Creature();
@@ -210,19 +210,42 @@ class ReusedShapesTest {
 		assertArrayEqualsWith(new int[] {0, 2, 0}, counts[1], "the second: both tried, being unchanged by their marks");
 		assertArrayEqualsWith(new int[] {1, 0, 1}, counts[2], "the third: the still one copied, the swaying one drawn");
 		assertArrayEqualsWith(new int[] {1, 0, 1}, counts[3], "and so for the rest of the tick");
-		// a new tick: its tick is in its mark, so both are drawn, and tried again after
+		// a new tick: its tick is in its mark, so both are drawn; the still one, the same as it was through the last tick,
+		// is steady through this one too and copied after without being tried; the swaying one is tried again
 		still.tick++;
 		swaying.tick++;
-		writer.begin(textures);
-		reused.begin(8, 0);
-		for (Creature creature : List.of(still, swaying))
-			if (!reused.reuse(creature, creature.mark(0.2f))) {
-				creature.draw(writer, 0.2f);
+		for (int frame = 0; frame < 3; frame++) {
+			writer.begin(textures);
+			reused.begin(8, 0);
+			for (Creature creature : List.of(still, swaying))
+				if (!reused.reuse(creature, creature.mark(0.2f + frame * 0.2f))) {
+					creature.draw(writer, 0.2f + frame * 0.2f);
+					reused.drawn();
+				}
+			writer.finish();
+			reused.finish();
+			counts[frame] = new int[] {reused.drawnCount(), reused.triedCount(), reused.copiedCount()};
+		}
+		assertArrayEqualsWith(new int[] {2, 0, 0}, counts[0], "the new tick: both drawn");
+		assertArrayEqualsWith(new int[] {0, 1, 1}, counts[1], "the still one copied at once, the swaying one tried");
+		assertArrayEqualsWith(new int[] {1, 0, 1}, counts[2], "and the swaying one drawn from then on");
+		// a still one that comes out otherwise at the new tick (it began to turn its head) is to be tried again
+		still.tick++;
+		still.head += 0.5f;
+		int[][] after = new int[2][];
+		for (int frame = 0; frame < 2; frame++) {
+			writer.begin(textures);
+			reused.begin(9, 0);
+			if (!reused.reuse(still, still.mark(0.3f + frame * 0.3f))) {
+				still.draw(writer, 0.3f + frame * 0.3f);
 				reused.drawn();
 			}
-		writer.finish();
-		reused.finish();
-		assertEquals(2, reused.drawnCount());
+			writer.finish();
+			reused.finish();
+			after[frame] = new int[] {reused.drawnCount(), reused.triedCount(), reused.copiedCount()};
+		}
+		assertArrayEqualsWith(new int[] {1, 0, 0}, after[0], "drawn, not the same as before");
+		assertArrayEqualsWith(new int[] {0, 1, 0}, after[1], "so tried, not copied");
 	}
 
 	private static void assertArrayEqualsWith(int[] expected, int[] actual, String message) {
