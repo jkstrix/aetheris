@@ -1369,6 +1369,11 @@ public final class TracedSun implements SunTracer {
 	}
 
 	@Override
+	public void setFaintLamps(float share) {
+		keeping.faintSetting = Math.max(0, Math.min(1, share));
+	}
+
+	@Override
 	public void setRayShares(int lampTurn, int bounceShare) {
 		this.lampTurn = Math.max(0, Math.min(2, lampTurn));
 		this.bounceShare = Math.max(1, Math.min(4, bounceShare));
@@ -1630,6 +1635,8 @@ public final class TracedSun implements SunTracer {
 				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.layout(), 0, stack.longs(set.handle()), null);
 				vkCmdPushConstants(commandBuffer, frameRays.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
 				vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
+				// (what the rays counted of each lamp's reach, for the CPU: LampKeeping)
+				keeping.afterRays(commandBuffer, stack, slot);
 				if (stamping)
 					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 5);
 				// The sun's maps, when they were asked for: a ray from each texel of each, from the map's sunward side away
@@ -3548,6 +3555,93 @@ public final class TracedSun implements SunTracer {
 			bouncedOrNot(pixel, start.xyz, normalOf(start), hash(start.xyz * 37.0 + frame.towardsSun.w));
 		}
 
+		// ---- the lamps each group of pixels walks (open item RT28; docs/phases/15-culling-the-lights.md)
+		//
+		// Every pixel went through every lamp of the frame (up to 63) to find the dozen or so within whose reach it lies: in
+		// the street of lights at native 3840 by 2160, eight million pixels walking 63 lamps each. Before a group of 8 by 8
+		// pixels walks them, it works out together which lamps can reach any of its pixels: the box round the group's ray
+		// starts, each lamp's reach against that box, one lamp to a thread. A pixel then walks those alone, in the same order
+		// as before, and asks each the same question as before (in reach, and its surface facing it), so its answers are the
+		// same, bit for bit: a lamp left off the group's list fails that question at every pixel of the group. (Which pixels
+		// make a group matters only to how short the lists are, never to the answers: shaders/trace/depth.comp says why a
+		// pixel's place on the screen must not be relied on here.) A lamp whose reach holds no surface on the screen at all,
+		// out of view or wholly behind something, is on no group's list and walked by no pixel; and how many groups list each
+		// lamp is counted for the CPU (LampKeeping's SEEN), which makes pictures only for lamps that light something to
+		// be seen, those that light most of the screen first.
+		shared int groupLow[3], groupHigh[3];
+		shared uint groupLamps[2];
+
+		// A lamp's light at a place if nothing stood in the way, as the lighting pass weighs it (lib/lighting.glsl's
+		// directBlockLight: left cubed over 1 + 0.08 d squared, by its reach, and how the surface faces it as though the lamp
+		// stood a little off it); nothing out of its reach or behind the surface (the lamps' loop's own test).
+		float lampWeight(vec4 one, vec3 place, vec3 normal) {
+			vec3 to = place - one.xyz;
+			float away = length(to);
+			if (away >= one.w || dot(normal, to - normal * 0.6) > 0.2 * away)
+				return 0.0;
+			float left = 1.0 - away / one.w;
+			return left * left * left / (1.0 + 0.08 * away * away) * one.w * max(dot(normal, normalize(-to + normal * 0.6)), 0.0);
+		}
+
+		// A float as a whole number that sorts as the float does, and back.
+		int sortable(float f) {
+			int i = floatBitsToInt(f);
+			return i >= 0 ? i : i ^ 0x7FFFFFFF;
+		}
+
+		float unsortable(int i) {
+			return intBitsToFloat(i >= 0 ? i : i ^ 0x7FFFFFFF);
+		}
+
+		// The lamps of the frame that can reach any of this group's ray starts, a bit each (lamp i in bit i % 32 of number
+		// i / 32); every lamp of the frame where the switch to compare says to walk them all. Every thread of the group comes
+		// here, whatever its pixel: it is where they wait for one another.
+		uvec2 lampsOfGroup(ivec2 pixel, ivec2 size) {
+			uint index = gl_LocalInvocationIndex;
+			if (index == 0u) {
+				for (int a = 0; a < 3; a++) {
+					groupLow[a] = 0x7FFFFFFF;
+					groupHigh[a] = -0x7FFFFFFF - 1;
+				}
+				groupLamps[0] = 0u;
+				groupLamps[1] = 0u;
+			}
+			memoryBarrierShared();
+			barrier();
+			if (pixel.x < size.x && pixel.y < size.y) {
+				vec4 start = imageLoad(rays, pixel);
+				if (start.w >= 0.5)
+					for (int a = 0; a < 3; a++) {
+						atomicMin(groupLow[a], sortable(start[a]));
+						atomicMax(groupHigh[a], sortable(start[a]));
+					}
+			}
+			memoryBarrierShared();
+			barrier();
+			int at = keptFrameAt();
+			bool every = (kept[at].feedback.z & FLAG_WALK_ALL) != 0u;
+			if (int(index) < frame.bases.z && groupLow[0] <= groupHigh[0]) {
+				vec4 one = light[frame.bases.y + int(index)];
+				vec3 low, high;
+				for (int a = 0; a < 3; a++) {
+					low[a] = unsortable(groupLow[a]);
+					high[a] = unsortable(groupHigh[a]);
+				}
+				vec3 off = max(max(low - one.xyz, one.xyz - high), vec3(0.0));
+				// (a hundredth more than its reach, for the floats: a pixel's own test is of the length of its own way to the lamp)
+				float reach = one.w + 0.01;
+				if (one.w > 0.0 && (every || dot(off, off) < reach * reach))
+					atomicOr(groupLamps[index >> 5u], 1u << (index & 31u));
+			}
+			memoryBarrierShared();
+			barrier();
+			uvec2 list = uvec2(groupLamps[0], groupLamps[1]);
+			uvec2 seen = kept[at].feedback.xy;
+			if (int(index) < frame.bases.z && (seen.x | seen.y) != 0u && ((index < 32u ? list.x >> index : list.y >> (index - 32u)) & 1u) != 0u)
+				atomicAdd(KeptWords(seen).word[index], 1u);
+			return list;
+		}
+
 		void main() {
 			// (a lamp's picture of its own fitting: LampKeeping, made before the frame's rays that read it)
 			if (PART != 2 && (frame.bases.w & MODE_NEAR) != 0) {
@@ -3565,12 +3659,15 @@ public final class TracedSun implements SunTracer {
 				return;
 			}
 			ivec2 pixel = ivec2(gl_GlobalInvocationID.xy), size = imageSize(rays);
-			if (pixel.x >= size.x || pixel.y >= size.y)
-				return;
 			if (PART == 2) {
-				mirroredAndBounced(pixel);
+				if (pixel.x < size.x && pixel.y < size.y)
+					mirroredAndBounced(pixel);
 				return;
 			}
+			// (the lamps this group can reach, worked out by all its threads together before any leaves)
+			uvec2 groupList = lampsOfGroup(pixel, size);
+			if (pixel.x >= size.x || pixel.y >= size.y)
+				return;
 			bool mirrors = PART == 0 && (frame.bases.w & 1) != 0 && mirrored(pixel);
 			// (which pixel of the picture this is, is not known here and must not be used for a place: shaders/trace/depth.comp;
 			// the lamps' halves, below, go only by whether its column is even or odd)
@@ -3584,6 +3681,8 @@ public final class TracedSun implements SunTracer {
 			vec3 normal = normalOf(start);
 			vec3 place = start.xyz;
 			float grain = hash(place * 37.0 + frame.towardsSun.w);
+			// (whether the surface's highlights cannot matter, as the pass that stores the starts found it: depth.comp's bit)
+			bool rough = (uint(start.w - 1.0 + 0.5) >> 20 & 1u) != 0u;
 
 			// The sun. Its disc has a width, so a shadow's edge is soft, and wider the farther the thing that casts it: one
 			// ray to the middle of the disc and one to a place on it; where the two disagree the pixel is on an edge, and
@@ -3620,8 +3719,36 @@ public final class TracedSun implements SunTracer {
 			// tracer goes by which pixel it is at: it rests on the two APIs agreeing which pixel of a shared image is where,
 			// as they have since docs/phases/09-vulkan-device-compute.md (and even the fault found there kept a pixel's
 			// column even or odd: it moved whole blocks four pixels wide).
+			// Lamps too faint here to matter, where the setting asks for it (tracedFaintLamps; LampKeeping.FAINT_SHARE; off by
+			// default, the picture as approved): first the light the lamps on the group's list would give this place if nothing
+			// stood in the way, as the lighting pass weighs it (directBlockLight: left cubed over 1 + 0.08 d squared, by its
+			// reach, and how the surface faces it), then each lamp giving less than the share of that is faint, and is not
+			// asked where its way is not proven clear (keptAnswer). Only on a rough surface (depth.comp's bit): a faint lamp's
+			// highlight on polished gold is many times its light. (Another mod's light falls off more slowly than a block's; it
+			// is weighed here as a block's, and may be taken as fainter than it is: one more reason this is a setting.)
+			float faintShare = uintBitsToFloat(kept[keptFrameAt()].feedback.w), faintBelow = -1.0;
+			if (faintShare > 0.0 && rough) {
+				float all = 0.0;
+				uvec2 weigh = groupList;
+				while ((weigh.x | weigh.y) != 0u) {
+					int i = weigh.x != 0u ? findLSB(weigh.x) : 32 + findLSB(weigh.y);
+					if (i < 32)
+						weigh.x &= weigh.x - 1u;
+					else
+						weigh.y &= weigh.y - 1u;
+					all += lampWeight(light[frame.bases.y + i], place, normal);
+				}
+				faintBelow = all * faintShare;
+			}
+			// (Walked: the lamps on this group's list, lampsOfGroup, in the order of their numbers, as every lamp was before.)
 			int lampTurn = int(frame.overhead.w + 0.5);
-			for (int i = 0; i < frame.bases.z; i++) {
+			uvec2 left = groupList;
+			while ((left.x | left.y) != 0u) {
+				int i = left.x != 0u ? findLSB(left.x) : 32 + findLSB(left.y);
+				if (i < 32)
+					left.x &= left.x - 1u;
+				else
+					left.y &= left.y - 1u;
 				if (lampTurn != 0 && ((pixel.x + i + lampTurn - 1) & 1) != 0)
 					continue;
 				vec4 one = light[frame.bases.y + i];
@@ -3675,7 +3802,7 @@ public final class TracedSun implements SunTracer {
 				bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
 				bool stopped = false;
 				if (reach > 0.01) {
-					int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn);
+					int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, lampWeight(one, place, normal) < faintBelow);
 					if (kept >= 0) {
 						stopped = kept == 1;
 					} else if (down) {
