@@ -292,7 +292,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 
 	// for the overlay and the logs
 	private int patchesDrawn, drawCalls, mostQuads, quadsHeld, patchesHeld, patchesWhole;
-	private long trianglesDrawn, trianglesTurned, uploadedThisFrame, uploadedLastFrame, uploadedMost;
+	private long trianglesDrawn, trianglesTurned, curtainsLeft, uploadedThisFrame, uploadedLastFrame, uploadedMost;
 	private double uploadMillis, uploadMillisMost, meshMillis;
 	private long meshed;
 	private int meshVersion;
@@ -1074,7 +1074,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 *
 	 * @param seen     which faces to draw (FarMesher.FACE_* as bits, and CURTAINS)
 	 * @param trimmed  whether to leave out, within each face, the quads turned away from the camera (FarFaces)
-	 * @param counts   given back: how many commands of its own faces, how many of curtains (0 or 1), the triangles in all,
+	 * @param counts   given back: how many commands of its own faces, how many of curtains, the triangles in all,
 	 *                 and the triangles left out as turned away
 	 * @return how many commands were written
 	 */
@@ -1119,8 +1119,34 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			runFrom = from;
 			runTo = to;
 			if (face == FarMesher.CURTAINS && from >= 0) {
-				put(list, command + written++, first + from, to - from, index, instances);
-				triangles += (long) (to - from) * 2;
+				int lines = trimmed && !switched(SWITCH_ALL_CURTAINS) ? FarFaces.curtainLines(patch.faceLines) : 0;
+				if (lines == 0) {
+					put(list, command + written++, first + from, to - from, index, instances);
+					triangles += (long) (to - from) * 2;
+				} else {
+					// only the lines along which a chunk is cut: the rest would show nothing (cutAlong); lines that meet are one run
+					int cutFrom = -1, cutTo = -1;
+					for (int line = 0; line < lines; line++) {
+						int lineFrom = from + FarFaces.curtainLineStart(patch.faceLines, line);
+						int lineTo = line + 1 < lines ? from + FarFaces.curtainLineStart(patch.faceLines, line + 1) : to;
+						if (!cutAlong(patch, FarFaces.curtainLine(patch.faceLines, line))) {
+							curtainsLeft += (long) (lineTo - lineFrom) * 2;
+							continue;
+						}
+						if (lineFrom != cutTo) {
+							if (cutFrom >= 0) {
+								put(list, command + written++, first + cutFrom, cutTo - cutFrom, index, instances);
+								triangles += (long) (cutTo - cutFrom) * 2;
+							}
+							cutFrom = lineFrom;
+						}
+						cutTo = lineTo;
+					}
+					if (cutFrom >= 0) {
+						put(list, command + written++, first + cutFrom, cutTo - cutFrom, index, instances);
+						triangles += (long) (cutTo - cutFrom) * 2;
+					}
+				}
 				runFrom = runTo = -1;
 			}
 		}
@@ -1129,6 +1155,31 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		counts[2] = triangles;
 		counts[3] = turned;
 		return written;
+	}
+
+	/**
+	 * Whether far/terrain.frag could show any fragment of a line of a patch's curtains: whether, somewhere along it, the
+	 * chunk the curtains stand in is not the game's and the chunk they face is (the shader's own test, of the same bits).
+	 * The chunks along the line are taken one more at each end, for the fraction of a pixel quads are drawn larger.
+	 *
+	 * @param line which way the curtains face in the high half, their column or row within the patch in the low
+	 *             (FarFaces.curtainLine)
+	 */
+	private boolean cutAlong(Patch patch, int line) {
+		int face = line >>> 16, at = line & 0xFFFF;
+		long blocks = patch.blocks(), originX = patch.x * blocks, originZ = patch.z * blocks;
+		boolean alongZ = face == FarMesher.FACE_EAST || face == FarMesher.FACE_WEST;
+		// the chunk the line's columns stand in, across the line, and the one they face
+		long across = Math.floorDiv((alongZ ? originX : originZ) + ((long) at << patch.level), 16);
+		long facing = across + (face == FarMesher.FACE_EAST || face == FarMesher.FACE_SOUTH ? 1 : -1);
+		long from = Math.floorDiv(alongZ ? originZ : originX, 16) - 1, to = Math.floorDiv((alongZ ? originZ : originX) + blocks - 1, 16) + 1;
+		for (long along = from; along <= to; along++) {
+			boolean mine = alongZ ? covered((int) across, (int) along) : covered((int) along, (int) across);
+			boolean theirs = alongZ ? covered((int) facing, (int) along) : covered((int) along, (int) facing);
+			if (!mine && theirs)
+				return true;
+		}
+		return false;
 	}
 
 	private static void put(DrawList list, int command, int firstQuad, int quads, int patchIndex, int instances) {
@@ -1157,13 +1208,15 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 * <li>{@code farHalf}: every other patch, as a chessboard. Picture: holes.</li>
 	 * <li>{@code farOneCommand}: each patch one command over all its quads, faces and curtains, none left out (the GPU
 	 * drops those turned away). Picture unchanged.</li>
+	 * <li>{@code farAllCurtains}: every line of curtains sent, as before, and not only those along which a chunk is cut.
+	 * Picture unchanged.</li>
 	 * </ul>
 	 */
 	private static final String[] SWITCHES = {"farNoOcclusion", "farAllFaces", "farNeverWhole", "farNoCurtains", "farShortCurtains", "farVerticesOnly",
-		"farEmptyCommands", "farPlainFragments", "farSkipNear", "farNoWater", "farHalf", "farOneCommand"};
+		"farEmptyCommands", "farPlainFragments", "farSkipNear", "farNoWater", "farHalf", "farOneCommand", "farAllCurtains"};
 	static final int SWITCH_NO_OCCLUSION = 1, SWITCH_ALL_FACES = 2, SWITCH_NEVER_WHOLE = 4, SWITCH_NO_CURTAINS = 8, SWITCH_SHORT_CURTAINS = 16,
 		SWITCH_VERTICES_ONLY = 32, SWITCH_EMPTY_COMMANDS = 64, SWITCH_PLAIN_FRAGMENTS = 128, SWITCH_SKIP_NEAR = 256, SWITCH_NO_WATER = 512, SWITCH_HALF = 1024,
-		SWITCH_ONE_COMMAND = 2048;
+		SWITCH_ONE_COMMAND = 2048, SWITCH_ALL_CURTAINS = 4096;
 
 	/** Reads the switches ({@link #SWITCHES}) for this frame. */
 	private int switches() {
@@ -1191,6 +1244,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		trianglesDrawn = 0;
 		patchesWhole = 0;
 		trianglesTurned = 0;
+		curtainsLeft = 0;
 		frustum.set(viewProjection);
 		DrawList list = viewList;
 		list.chosen.clear();
@@ -1692,8 +1746,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 				set.append(set.length() == 0 ? "; switches set: " : ", ").append(SWITCHES[i]);
 		String occlusion = occlusionTested ? String.format(Locale.ROOT, "%d patches hidden by the occlusion test (%,d triangles left out)", cullRead[0], cullRead[1])
 			: "no occlusion test";
-		return String.format(Locale.ROOT, "%d patches, %d commands in %d calls, %,d triangles sent, %,d turned away not sent, %s%s", patchesDrawn, viewList.commandCount,
-			drawCalls, trianglesDrawn, trianglesTurned, occlusion, set);
+		return String.format(Locale.ROOT, "%d patches, %d commands in %d calls, %,d triangles sent, %,d turned away not sent, %,d of curtains not cut not sent, %s%s",
+			patchesDrawn, viewList.commandCount, drawCalls, trianglesDrawn, trianglesTurned, curtainsLeft, occlusion, set);
 	}
 
 	/**

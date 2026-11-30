@@ -209,9 +209,11 @@ class FarCullMeasurements {
 						int word0 = quadBytes.getInt(q * 16), word1 = quadBytes.getInt(q * 16 + 4), word2 = quadBytes.getInt(q * 16 + 8);
 						FarQuads.corners(word0, word1, corners);
 						double[] world = new double[12];
+						// (with AETHERIS_FLOOR set, curtains end at that floor, as aetheris.farShortCurtains has them end)
+						String floor = System.getenv("AETHERIS_FLOOR");
 						for (int c = 0; c < 4; c++) {
 							world[c * 3] = patch.originX + ((long) corners[c * 3] << patch.level);
-							world[c * 3 + 1] = patch.originY + corners[c * 3 + 1];
+							world[c * 3 + 1] = patch.originY + (floor != null && FarQuads.curtain(word1) ? Math.max(corners[c * 3 + 1], Integer.parseInt(floor)) : corners[c * 3 + 1]);
 							world[c * 3 + 2] = patch.originZ + ((long) corners[c * 3 + 2] << patch.level);
 						}
 						scene.quads.add(new Quad(world, FarQuads.face(word0), FarQuads.curtain(word1), command[4], commandIndex, whole,

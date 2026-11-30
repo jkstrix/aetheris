@@ -51,7 +51,19 @@ class FarFacesTest {
 			int level = place[0], scale = 1 << level;
 			FarMesher.Mesh mesh = patch(level, place[1], place[2]);
 			int[] table = FarFaces.table(mesh);
-			assertEquals(0x3F, table[7], "every face's quads are in the order of their planes (level " + level + ")");
+			assertEquals(0x7F, table[8], "every face's quads are in the order of their planes, and the curtains in the order of their lines (level " + level + ")");
+			// each curtain quad lies on the line its part of the table says
+			int lines = FarFaces.curtainLines(table), curtainsFrom = mesh.faceStarts()[FarMesher.CURTAINS];
+			assertTrue(level > 4 || lines > 0, "a patch of level 0 to 4 has lines of curtains");
+			for (int line = 0; line < lines; line++) {
+				int from = FarFaces.curtainLineStart(table, line), to = line + 1 < lines ? FarFaces.curtainLineStart(table, line + 1) : mesh.count() - curtainsFrom;
+				int face = FarFaces.curtainLine(table, line) >>> 16, at = FarFaces.curtainLine(table, line) & 0xFFFF;
+				for (int quad = from; quad < to; quad++) {
+					int word0 = mesh.quads().getInt((curtainsFrom + quad) * FarMesher.QUAD_BYTES);
+					assertEquals(face, FarQuads.face(word0), "the line's way");
+					assertEquals(at, FarFaces.plane(face, word0), "the line's column or row");
+				}
+			}
 			double originX = (double) place[1] * FarMesher.COLUMNS * scale, originZ = (double) place[2] * FarMesher.COLUMNS * scale, size = FarMesher.COLUMNS * scale;
 			for (int trial = 0; trial < 60; trial++) {
 				// round the patch and inside it, low and high; some exactly on a block's edge, and some a block off a plane
@@ -89,8 +101,8 @@ class FarFacesTest {
 	@Test
 	void aTableOfNothingOrNoneKeepsEveryFaceWhole() {
 		assertEquals(17, FarFaces.front(null, FarMesher.FACE_UP, 17, 0, 0, 1, 0, -500, 0));
-		int[] unordered = new int[8];
-		unordered[6] = 8;
+		int[] unordered = new int[9];
+		unordered[7] = 9;
 		assertEquals(9, FarFaces.front(unordered, FarMesher.FACE_EAST, 9, 0, 0, 1, -1000, 0, 0), "a face not known to be in order is kept whole");
 	}
 

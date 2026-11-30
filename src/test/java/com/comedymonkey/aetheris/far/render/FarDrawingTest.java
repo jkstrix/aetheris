@@ -216,7 +216,7 @@ class FarDrawingTest {
 					int at = 16 + i * 48;
 					int from = cullBytes.getInt(at), own = cullBytes.getInt(at + 4), curtains = cullBytes.getInt(at + 8), slot = cullBytes.getInt(at + 12);
 					assertTrue(slots.add(slot), "a place of its own");
-					assertTrue(curtains == 0 || curtains == 1);
+					assertTrue(curtains >= 0 && own >= 0);
 					assertEquals(commandsSeen, from, "the patches' commands follow one another");
 					commandsSeen += own + curtains;
 					for (int c = from; c < from + own + curtains; c++)
@@ -424,6 +424,57 @@ class FarDrawingTest {
 				for (String name : new String[] {"farNoCurtains", "farOneCommand", "farEmptyCommands", "farHalf", "farSkipNear", "farVerticesOnly", "farNoWater",
 					"farShortCurtains", "farPlainFragments"})
 					System.clearProperty("aetheris." + name);
+			}
+		}
+	}
+
+	@Test
+	void curtainsAreSentOnlyAlongLinesWhereAChunkIsCut() throws InterruptedException {
+		try (Rig rig = rig()) {
+			FarTerrainRenderer far = rig.far;
+			Random random = new Random(5);
+			for (int yaw = 0; yaw < 360; yaw += 90) {
+				far.frame(X, Y, Z);
+				rig.fake.draws.clear();
+				far.draw(rig.target, view(yaw), rig.indices, rig.uniforms);
+				FarCullMeasurements.Scene cut = FarCullMeasurements.Scene.read(rig.fake, far, X, Y, Z, rig.covered);
+				Set<String> sent = new HashSet<>();
+				for (FarCullMeasurements.Quad quad : cut.quads)
+					if (quad.curtain())
+						sent.add(java.util.Arrays.toString(quad.corners()));
+				try {
+					System.setProperty("aetheris.farAllCurtains", "true");
+					far.frame(X, Y, Z);
+					rig.fake.draws.clear();
+					far.draw(rig.target, view(yaw), rig.indices, rig.uniforms);
+				} finally {
+					System.clearProperty("aetheris.farAllCurtains");
+				}
+				FarCullMeasurements.Scene all = FarCullMeasurements.Scene.read(rig.fake, far, X, Y, Z, rig.covered);
+				int curtains = 0, leftOut = 0;
+				for (FarCullMeasurements.Quad quad : all.quads) {
+					if (!quad.curtain())
+						continue;
+					curtains++;
+					if (sent.contains(java.util.Arrays.toString(quad.corners())))
+						continue;
+					leftOut++;
+					// every place on a curtain left out: the shader's own test would throw it away (its chunk is the game's, or
+					// the chunk it faces is not)
+					double[] c = quad.corners(), normal = FarCullMeasurements.NORMALS[quad.face()];
+					for (int sample = 0; sample < 12; sample++) {
+						double u = random.nextDouble() * 1.02 - 0.01, v = random.nextDouble();
+						double x = (c[0] * (1 - u) + c[3] * u) * (1 - v) + (c[9] * (1 - u) + c[6] * u) * v;
+						double z = (c[2] * (1 - u) + c[5] * u) * (1 - v) + (c[11] * (1 - u) + c[8] * u) * v;
+						double insideX = X + x - normal[0] * 0.03, insideZ = Z + z - normal[2] * 0.03;
+						boolean shown = !FarCullMeasurements.isCovered(rig.covered, insideX, insideZ)
+							&& FarCullMeasurements.isCovered(rig.covered, insideX + normal[0] * 0.5, insideZ + normal[2] * 0.5);
+						assertFalse(shown, "a curtain left out would have shown nothing");
+					}
+				}
+				assertEquals(curtains, all.quads.stream().filter(FarCullMeasurements.Quad::curtain).count());
+				assertTrue(curtains == 0 || leftOut > curtains / 2, "most curtains are along lines where nothing is cut: " + leftOut + " of " + curtains);
+				assertTrue(curtains == 0 || leftOut < curtains, "those along the cut are sent");
 			}
 		}
 	}
