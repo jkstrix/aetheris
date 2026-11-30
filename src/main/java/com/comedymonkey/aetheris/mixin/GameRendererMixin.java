@@ -90,6 +90,6 @@ public abstract class GameRendererMixin {
 
 	@Inject(method = "renderItemInHand", at = @At("RETURN"))
 	private void aetheris$handDrawn(Camera camera, float partialTick, Matrix4f projection, CallbackInfo ci) {
-		AetherisClient.handDrawn(camera);
+		AetherisClient.handFinished(camera);
 	}
 }

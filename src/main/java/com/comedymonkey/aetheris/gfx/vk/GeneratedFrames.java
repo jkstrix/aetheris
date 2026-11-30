@@ -82,6 +82,8 @@ final class GeneratedFrames implements AutoCloseable {
 	private int set = SETS - 1;
 	private long evaluations, copies;
 	private int lastEvaluatedSet = -1;
+	/** The whole frame ledger's frame each set's evaluation was submitted in (diag.WholeFrame), 0 for none to read. */
+	private final long[] evaluatedFrame = new long[SETS];
 
 	/**
 	 * Frame generation alone failed, before anything of the frame was submitted (NGX would not make the feature or refused
@@ -279,7 +281,17 @@ final class GeneratedFrames implements AutoCloseable {
 	 * @throws IllegalStateException when Vulkan fails
 	 */
 	boolean submit(int set, VulkanDevice.SharedSemaphore openGlDone, VulkanDevice.SharedSemaphore vulkanDone) {
+		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.WAIT_GENERATION_FENCE);
 		waitFor(set);
+		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.WAIT_GENERATION_FENCE);
+		// (the set's last evaluation has finished: its GPU time goes to the frame it was submitted in, before this one's
+		// recording sets its timestamps again)
+		if (evaluatedFrame[set] > 0 && feature != null) {
+			double millis = feature.gpuMillis(set);
+			if (!Double.isNaN(millis))
+				com.comedymonkey.aetheris.diag.WholeFrame.vulkan(evaluatedFrame[set], com.comedymonkey.aetheris.diag.WholeFrame.VK_GENERATION, (long) (millis * 1.0e6));
+		}
+		evaluatedFrame[set] = 0;
 		VkCommandBuffer recording = commands[set];
 		boolean generate = inputsReady && camera != null;
 		try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -322,6 +334,7 @@ final class GeneratedFrames implements AutoCloseable {
 			inputsReady = false;
 			evaluations++;
 			lastEvaluatedSet = set;
+			evaluatedFrame[set] = com.comedymonkey.aetheris.diag.WholeFrame.frame();
 		} else {
 			// (a gap in the frames handed to frame generation: the next evaluation starts its history afresh)
 			resetWanted = true;

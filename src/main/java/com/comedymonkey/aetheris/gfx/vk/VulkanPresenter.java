@@ -18,6 +18,7 @@ import org.lwjgl.vulkan.VkImageMemoryBarrier;
 import org.lwjgl.vulkan.VkPresentInfoKHR;
 import org.lwjgl.vulkan.VkSubmitInfo;
 
+import com.comedymonkey.aetheris.diag.WholeFrame;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46FrameCopy;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
 
@@ -99,6 +100,14 @@ public final class VulkanPresenter implements AutoCloseable {
 	private long presented, skipped, remade;
 	private double handOverMillis, waitMillis, presentMillis;
 	private boolean closed;
+	/**
+	 * Two readings of the GPU's clock round each slot's blit, for the whole frame's ledger (diag.WholeFrame), taken only
+	 * while it runs and read once the slot's fence has been waited for; null where the card cannot time its work.
+	 */
+	private final VulkanDevice.QueryPool blitStamps;
+	private final float stampNanos;
+	/** The ledger's frame each slot's blit was submitted in; 0 for not timed. */
+	private final long[] blitFrame = new long[SLOTS];
 
 	/**
 	 * The image both APIs share, the same in OpenGL, and the two semaphores that hand it from one to the other. Made
@@ -169,6 +178,21 @@ public final class VulkanPresenter implements AutoCloseable {
 			acquired[i] = device.createSemaphore("presenting: image " + i + " acquired");
 		}
 		this.commands = device.allocateCommandBuffers(SLOTS);
+		VulkanDevice.QueryPool stamps = null;
+		float period = 0;
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			org.lwjgl.vulkan.VkPhysicalDeviceProperties properties = org.lwjgl.vulkan.VkPhysicalDeviceProperties.malloc(stack);
+			vkGetPhysicalDeviceProperties(device.physical(), properties);
+			if (properties.limits().timestampComputeAndGraphics()) {
+				period = properties.limits().timestampPeriod();
+				stamps = device.createQueryPool("presenting: timestamps", VK_QUERY_TYPE_TIMESTAMP, 2 * SLOTS);
+			}
+		} catch (RuntimeException e) {
+			// (only the ledger's figure for the blit is lost)
+			stamps = null;
+		}
+		this.blitStamps = stamps;
+		this.stampNanos = period;
 	}
 
 	/**
@@ -240,22 +264,33 @@ public final class VulkanPresenter implements AutoCloseable {
 		// OpenGL: the picture into the shared image, once Vulkan has finished reading the last one out of it (with frame
 		// generation on, OpenGL may have waited already this frame, before writing what frame generation is given)
 		Gl46Sharing.Texture[] handed = openGlTextures();
-		if (vulkanOwes)
+		if (vulkanOwes) {
+			WholeFrame.enter(WholeFrame.HAND_PRESENT_BACK);
 			frame.vulkanDone.waitFor(handed);
+			WholeFrame.leave(WholeFrame.HAND_PRESENT_BACK);
+		}
 		vulkanOwes = false;
+		WholeFrame.enter(WholeFrame.HAND_PRESENT_COPY);
 		copy.copyFlipped(source, sourceWidth, sourceHeight, frame.texture.id(), frame.width, frame.height);
+		WholeFrame.leave(WholeFrame.HAND_PRESENT_COPY);
+		WholeFrame.enter(WholeFrame.HAND_PRESENT_OUT);
 		frame.openGlDone.signal(handed);
+		WholeFrame.leave(WholeFrame.HAND_PRESENT_OUT);
 		long handedOver = System.nanoTime();
 
 		if (generation != null) {
 			try {
 				int set = generation.nextSet();
+				WholeFrame.enter(WholeFrame.WAIT_GENERATION_SET);
 				pacer.awaitSet(set);
+				WholeFrame.leave(WholeFrame.WAIT_GENERATION_SET);
 				if (pacer.failure() != null)
 					throw new IllegalStateException("presenting frame generation's frames failed: " + reason(pacer.failure()), pacer.failure());
+				WholeFrame.enter(WholeFrame.GENERATION_SUBMIT);
 				boolean made = generation.submit(set, frame.toVulkan, frame.toOpenGl);
 				vulkanOwes = true;
 				pacer.hand(new FramePacer.Job(set, made, System.nanoTime()));
+				WholeFrame.leave(WholeFrame.GENERATION_SUBMIT);
 				handOverMillis = average(handOverMillis, handedOver - start);
 				presentMillis = average(presentMillis, System.nanoTime() - handedOver);
 				return Outcome.PRESENTED;
@@ -268,9 +303,13 @@ public final class VulkanPresenter implements AutoCloseable {
 
 		// Vulkan: an image to present it in
 		slot = (slot + 1) % SLOTS;
+		WholeFrame.enter(WholeFrame.WAIT_PRESENT_SLOT);
 		waitForSlot();
+		WholeFrame.leave(WholeFrame.WAIT_PRESENT_SLOT);
+		readBlitStamps();
 		int image;
 		SwapchainState.AfterAcquire step;
+		WholeFrame.enter(WholeFrame.WAIT_ACQUIRE);
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			IntBuffer index = stack.mallocInt(1);
 			int result = vkAcquireNextImageKHR(device.device(), swapchain.handle(), ACQUIRE_TIMEOUT_NANOS, acquired[slot].handle(), VK_NULL_HANDLE, index);
@@ -285,6 +324,7 @@ public final class VulkanPresenter implements AutoCloseable {
 			}
 			image = index.get(0);
 		}
+		WholeFrame.leave(WholeFrame.WAIT_ACQUIRE);
 		long waited = System.nanoTime();
 
 		Outcome outcome;
@@ -328,13 +368,38 @@ public final class VulkanPresenter implements AutoCloseable {
 		}
 	}
 
+	/**
+	 * Gives the ledger the GPU's time for the blit last submitted in this slot, whose fence has just been waited for; a
+	 * reading not there (Vulkan says so, never waiting) gives nothing.
+	 */
+	private void readBlitStamps() {
+		long frameNumber = blitFrame[slot];
+		blitFrame[slot] = 0;
+		if (blitStamps == null || frameNumber <= 0)
+			return;
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			java.nio.LongBuffer stamps = stack.mallocLong(2);
+			if (vkGetQueryPoolResults(device.device(), blitStamps.handle(), 2 * slot, 2, stamps, Long.BYTES, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS
+				&& stamps.get(1) >= stamps.get(0))
+				WholeFrame.vulkan(frameNumber, WholeFrame.VK_PRESENT_BLIT, (long) ((stamps.get(1) - stamps.get(0)) * (double) stampNanos));
+		}
+	}
+
 	/** Records and submits the blit of the shared image into swapchain image {@code image}, then presents that image. */
 	private void blitAndPresent(int image) {
 		long target = swapchain.image(image);
 		VkCommandBuffer recording = commands[slot];
+		WholeFrame.enter(WholeFrame.PRESENT_SUBMIT);
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			check(vkBeginCommandBuffer(recording, VkCommandBufferBeginInfo.calloc(stack).sType$Default().flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)),
 				"beginning the present's commands");
+			// (the GPU's clock round the blit, while the whole frame is being told)
+			boolean stamping = blitStamps != null && WholeFrame.on();
+			blitFrame[slot] = stamping ? WholeFrame.frame() : 0;
+			if (stamping) {
+				vkCmdResetQueryPool(recording, blitStamps.handle(), 2 * slot, 2);
+				vkCmdWriteTimestamp(recording, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, blitStamps.handle(), 2 * slot);
+			}
 			// (what the image held before does not matter: all of it is written)
 			barrier(recording, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
 				VK_ACCESS_TRANSFER_WRITE_BIT, stack);
@@ -350,6 +415,8 @@ public final class VulkanPresenter implements AutoCloseable {
 				same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
 			barrier(recording, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 				VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, stack);
+			if (stamping)
+				vkCmdWriteTimestamp(recording, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, blitStamps.handle(), 2 * slot + 1);
 			check(vkEndCommandBuffer(recording), "ending the present's commands");
 
 			long fence = fences[slot].handle();
@@ -361,12 +428,15 @@ public final class VulkanPresenter implements AutoCloseable {
 				.pCommandBuffers(stack.pointers(recording))
 				.pSignalSemaphores(stack.longs(presentable[image].handle(), frame.toOpenGl.semaphore()));
 			check(device.submit(info, fence), "submitting the present's commands");
+			WholeFrame.leave(WholeFrame.PRESENT_SUBMIT);
 
+			WholeFrame.enter(WholeFrame.WAIT_QUEUE_PRESENT);
 			int result = device.present(VkPresentInfoKHR.calloc(stack).sType$Default()
 				.pWaitSemaphores(stack.longs(presentable[image].handle()))
 				.swapchainCount(1)
 				.pSwapchains(stack.longs(swapchain.handle()))
 				.pImageIndices(stack.ints(image)));
+			WholeFrame.leave(WholeFrame.WAIT_QUEUE_PRESENT);
 			try {
 				synchronized (stateLock) {
 					state.presented(SwapchainState.classify(result));
@@ -862,6 +932,8 @@ public final class VulkanPresenter implements AutoCloseable {
 			}
 			// (the device lives on after the presenter, so its command buffers go back to the device's pool now)
 			failed = closeQuietly(() -> device.freeCommandBuffers(commands), failed);
+			if (blitStamps != null)
+				failed = closeQuietly(blitStamps, failed);
 			failed = closeQuietly(surface, failed);
 		} finally {
 			window.close();

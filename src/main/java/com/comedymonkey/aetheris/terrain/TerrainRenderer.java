@@ -1703,13 +1703,18 @@ public final class TerrainRenderer implements AutoCloseable {
 		} else {
 			drawFar(view);
 		}
+		// (each timed as a part of the whole frame while it is being told: diag.WholeFrame)
+		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.STRUCTURES_AND_GUEST);
 		drawStructuresAndGuest(view);
+		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.STRUCTURES_AND_GUEST);
 		findBending(view);
 		// (the frame's numbers are written first: the tracer takes the view's matrix and the camera's place from them, and
 		// what stands in them before this is whatever pass came last, a shadow map's or a light's among them)
 		if (sunTracer != null)
 			writeUniforms(view, 0);
+		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.RAYS);
 		traceSun(view);
+		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.RAYS);
 		farTracedLast = farTraced();
 		if (sections && shadowActive && mapsAfterRays)
 			drawShadowMaps(view, cullBuffers, pyramidList, atlasList, (table.slotCount() + 63) / 64, true);
@@ -2670,7 +2675,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		// With rays, what was drawn after the frame's own rays were sent is given rays of its own, before anything that
 		// reads their answers; the frame's numbers say so.
 		if (sunTracer != null) {
+			com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.LATE_RAYS);
 			traceLate(view);
+			com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.LATE_RAYS);
 			writeUniforms(view, 0);
 		}
 		relightForeign(view);
@@ -2701,7 +2708,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		// before them at first, and near water, which it never reached, did not match far water, which it did.)
 		drawVolumetric(view);
 		keepHistory(view);
+		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.BLOOM);
 		drawBloom(view);
+		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.BLOOM);
 	}
 
 	/** Draws the blended sections that {@link #gatherTranslucent} found, farthest first. */
