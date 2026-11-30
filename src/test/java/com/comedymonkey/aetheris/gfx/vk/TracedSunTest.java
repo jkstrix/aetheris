@@ -293,13 +293,40 @@ class TracedSunTest {
 	}
 
 	@Test
-	void anEntitysTableEntryIsAllZero() throws ReflectiveOperationException {
-		// (entities' rays only ask whether the light is stopped: their entry is cleared, and read by nothing)
+	void anEntryOfNothingIsAllZeroWhateverWasThereBefore() throws ReflectiveOperationException {
+		// (each frame's table is written over the one three frames before: an entry must leave nothing of that one's)
 		long entry = allocate(constant("TABLE_ENTRY_BYTES"));
 		MemoryUtil.memSet(entry, 0xFF, constant("TABLE_ENTRY_BYTES"));
 		TracedSun.tableEntry(entry, 0, 0, 0, 0);
 		for (int i = 0; i < constant("TABLE_ENTRY_BYTES"); i++)
 			assertEquals(0, MemoryUtil.memGetByte(entry + i), "a structure's entry leaves nothing of the last frame's: byte " + i);
+	}
+
+	@Test
+	void aSetOfShapesEntrySaysWhereItsLooksAreAndIsToldFromAStructuresByItsMark() throws ReflectiveOperationException {
+		int bytes = constant("TABLE_ENTRY_BYTES"), mark = constant("SHAPE_ENTRY");
+		long entry = allocate(bytes);
+		MemoryUtil.memSet(entry, 0xFF, bytes);
+		long looks = 0x0000_7F12_3456_7800L;
+		TracedSun.shapeEntry(entry, looks);
+		// read as the shader reads it: section[at] is xyzw, four words; the looks' address in x and y, the mark in w
+		int[] first = new int[4], second = new int[4];
+		for (int i = 0; i < 4; i++) {
+			first[i] = MemoryUtil.memGetInt(entry + i * 4L);
+			second[i] = MemoryUtil.memGetInt(entry + 16 + i * 4L);
+		}
+		assertEquals(looks, first[0] & 0xFFFFFFFFL | (long) first[1] << 32, "where this frame's looks are, both halves");
+		assertEquals(0, first[2]);
+		assertEquals(mark, first[3], "the mark where a structure's kinds are");
+		assertArrayEquals(new int[4], second, "and nothing of the last frame's in the rest");
+		// No structure's kinds have that bit: two bits a geometry, solid, holed and stained glass at most.
+		int most = TracedSun.kinds(5, 3, 2);
+		assertEquals(0, most & mark, "a structure with every kind of geometry");
+		assertTrue(Integer.bitCount(mark) == 1 && (mark & 0xFFFF) == 0, "one bit, far above the kinds");
+		// and none known: the address is nothing, and the shader gives a mid grey
+		TracedSun.shapeEntry(entry, 0);
+		assertEquals(0, MemoryUtil.memGetLong(entry));
+		assertEquals(mark, MemoryUtil.memGetInt(entry + 12));
 	}
 
 	@Test

@@ -45,6 +45,7 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.mesh.TerrainVertex;
 import com.comedymonkey.aetheris.scene.SectionKey;
 import com.comedymonkey.aetheris.terrain.GeometryArena;
+import com.comedymonkey.aetheris.terrain.ShapeLooks;
 import com.comedymonkey.aetheris.terrain.StructureBook;
 import com.comedymonkey.aetheris.terrain.SunTracer;
 
@@ -83,7 +84,10 @@ import com.comedymonkey.aetheris.terrain.SunTracer;
  * Block entities (chests, signs, beds) are given as the entities are, as bare corners, in a structure and a bit of the
  * mask of their own, built again only when they change (integration.BlockEntityCapture). What Flywheel turns and moves on
  * the GPU comes back from there as bare corners too (setParts, terrain.ShapeCapture) and is a third such set, in a bit of
- * its own; Create's contraptions and Sable's sub-levels are moving structures, in the terrain's bit.
+ * its own; Create's contraptions and Sable's sub-levels are moving structures, in the terrain's bit. Each of these three
+ * sets may be given with how each of its quads looks (terrain.ShapeLooks: a colour, the light it is drawn in, which way
+ * it faces), and mirrored rays meet them by it: creatures, the player, chests and turning cogs seen in water and glass
+ * (docs/phases/14-entities-in-reflections.md).
  * <p>
  * A section's bottom-level structure is compacted three frames after it is built, without anything waiting for it
  * (compact); blocks of the structures' memory that empty out go back to the card.
@@ -165,11 +169,23 @@ public final class TracedSun implements SunTracer {
 	/**
 	 * The bits of the mask each kind of thing is in, by which a ray chooses what it may meet: the terrain and the moving
 	 * structures (whose vertices say what they look like, so mirrored and bounced rays meet them), the entities, the
-	 * block entities, and what other renderers move on the GPU (setParts: Flywheel's parts as they turn).
+	 * block entities, and what other renderers move on the GPU (setParts: Flywheel's parts as they turn). Mirrored rays
+	 * meet the last three too, by the looks given with them (Shapes); bounced light does not.
 	 */
 	private static final int MASK_TERRAIN = 0x01, MASK_ENTITIES = 0x02, MASK_BLOCK_ENTITIES = 0x04, MASK_PARTS = 0x08;
-	/** Far terrain's bit, in none of the masks above's rays: only the rays that ask for it by itself meet it. */
-	private static final int MASK_FAR = 0x10;
+	/** Far terrain's bit, in no other ray's mask: only the rays that ask for it by itself meet it. */
+	private static final int MASK_FAR = 0x20;
+	/**
+	 * The bit of the mask the entities are in when they are given to be seen in mirrors and not to stop light (entity
+	 * shadows off, traced reflections on): only mirrored rays ask it.
+	 */
+	private static final int MASK_MIRRORED_ONLY = 0x10;
+	/**
+	 * Marks a table entry as that of a set of shapes (Shapes: the entities, the block entities, Flywheel's parts), whose
+	 * entry says where their looks are, not their vertices: in the top bit of its fourth number, which a structure's kinds
+	 * (two bits a geometry, three geometries at most) never reach.
+	 */
+	private static final int SHAPE_ENTRY = 0x80000000;
 	/**
 	 * What the ray shader binds, and what the descriptor set is written with: the top-level structure, the rays' image,
 	 * the block atlas, the table of structures, the lights, the mirrored rays' image, the late rays' image, the buffer
@@ -669,12 +685,22 @@ public final class TracedSun implements SunTracer {
 	/**
 	 * Shapes given as bare corners (setEntities, setBlockEntities): one bottom-level structure, built again whenever they
 	 * are given anew, from a region of GPU memory for each frame in flight; placed where they were taken relative to where
-	 * the camera is now, in a bit of the mask of their own. Rays that only ask whether the light is stopped meet them;
-	 * rays that ask what a thing looks like (mirrored, bounced) pass them by, their vertices being positions and nothing
-	 * more.
+	 * the camera is now, in a bit of the mask of their own. Rays that only ask whether the light is stopped meet them.
+	 * Their vertices are positions and nothing more; how each quad looks, when it is given (terrain.ShapeLooks), is kept
+	 * beside them and copied each frame into that frame's region of a buffer the ray shader reads by address, which their
+	 * table entry gives: mirrored rays meet them by it (meet in the shader). Bounced light passes them by.
 	 */
 	private final class Shapes {
 		final int mask;
+		/** How each quad looks, as last given, until they are built: and whether any were given with them. */
+		final long lookScratch = MemoryUtil.nmemAlloc((long) MOST_SHAPE_QUADS * ShapeLooks.BYTES);
+		final VulkanDevice.Buffer looks;
+		final long looksAt, looksAddress;
+		boolean looksGiven, looksBuilt;
+		/** Where this frame's rays find the looks (in this frame's region: shareLooks), 0 for none. */
+		long looksThisFrame;
+		/** The bit of the mask they were last given in, and the one they are built in: their own, or MASK_MIRRORED_ONLY. */
+		int maskGiven, maskBuilt;
 		/** Whether every face stops a ray whichever way it is wound, or only as the terrain's faces do (see the constructor). */
 		final boolean twoSided;
 		/** Their corners as last given, in ordinary memory, until they are built. */
@@ -699,6 +725,11 @@ public final class TracedSun implements SunTracer {
 			vertices = buffer("traced light: " + label + " corners", bytes * FRAMES, USE_BUILD_INPUT, true);
 			verticesAt = vertices.mappedAddress();
 			verticesAddress = vertices.deviceAddress();
+			looks = buffer("traced light: " + label + " looks", (long) MOST_SHAPE_QUADS * ShapeLooks.BYTES * FRAMES,
+				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, true);
+			looksAt = looks.mappedAddress();
+			looksAddress = looks.deviceAddress();
+			maskGiven = maskBuilt = mask;
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				VkAccelerationStructureBuildGeometryInfoKHR.Buffer build = buildInfo(stack, geometry(stack, 0, MOST_SHAPE_QUADS));
 				VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
@@ -737,9 +768,21 @@ public final class TracedSun implements SunTracer {
 		}
 
 		void set(ByteBuffer corners, int quadCount, double x, double y, double z) {
+			set(corners, null, quadCount, mask, x, y, z);
+		}
+
+		/**
+		 * @param given how each quad looks (terrain.ShapeLooks), null for not known
+		 * @param inMask the bit of the mask they are to be in: their own, or MASK_MIRRORED_ONLY to be seen in mirrors alone
+		 */
+		void set(ByteBuffer corners, ByteBuffer given, int quadCount, int inMask, double x, double y, double z) {
 			quads = corners == null ? 0 : Math.min(Math.max(quadCount, 0), MOST_SHAPE_QUADS);
 			if (quads > 0)
 				MemoryUtil.memCopy(MemoryUtil.memAddress(corners), scratch, (long) quads * 4 * SHAPE_VERTEX_BYTES);
+			looksGiven = given != null && quads > 0;
+			if (looksGiven)
+				MemoryUtil.memCopy(MemoryUtil.memAddress(given), lookScratch, (long) quads * ShapeLooks.BYTES);
+			maskGiven = inMask;
 			anchorX = x;
 			anchorY = y;
 			anchorZ = z;
@@ -752,6 +795,8 @@ public final class TracedSun implements SunTracer {
 				return;
 			changed = false;
 			quadsBuilt = quads;
+			looksBuilt = looksGiven;
+			maskBuilt = maskGiven;
 			if (quads == 0)
 				return;
 			MemoryUtil.memCopy(scratch, verticesAt + (long) slot * MOST_SHAPE_QUADS * 4 * SHAPE_VERTEX_BYTES, (long) quads * 4 * SHAPE_VERTEX_BYTES);
@@ -772,22 +817,38 @@ public final class TracedSun implements SunTracer {
 		}
 
 		/**
-		 * Puts them in this frame's top-level structure as instance {@code count}, with an empty entry in the table beside
-		 * them (no ray reads it: their geometry is opaque and never asked about).
+		 * Copies how the quads built look into this frame's region, where this frame's rays read it: every frame, not only
+		 * when they are given anew, because a region is written again only once the frame that last used it is done, and
+		 * looks left standing in one region would be overwritten while a later frame still read them. A few hundred
+		 * kilobytes at the very most (60,000 quads of eight bytes).
+		 */
+		void shareLooks(int slot) {
+			looksThisFrame = 0;
+			if (quadsBuilt == 0 || !looksBuilt)
+				return;
+			long region = (long) slot * MOST_SHAPE_QUADS * ShapeLooks.BYTES;
+			MemoryUtil.memCopy(lookScratch, looksAt + region, (long) quadsBuilt * ShapeLooks.BYTES);
+			looksThisFrame = looksAddress + region;
+		}
+
+		/**
+		 * Puts them in this frame's top-level structure as instance {@code count}, with their entry in the table beside
+		 * them: marked as shapes (SHAPE_ENTRY), and where this frame's rays find how they look (0 where that is not known).
+		 * Rays that ask only whether the light is stopped never read it: their geometry is opaque and never asked about.
 		 *
 		 * @return whether they were put there
 		 */
 		boolean place(VkAccelerationStructureInstanceKHR.Buffer placed, int count, double cameraX, double cameraY, double cameraZ) {
 			if (quadsBuilt == 0 || count >= MOST_INSTANCES)
 				return false;
-			MemoryUtil.memSet(tableScratch + (long) count * TABLE_ENTRY_BYTES, 0, TABLE_ENTRY_BYTES);
+			shapeEntry(tableScratch + (long) count * TABLE_ENTRY_BYTES, looksThisFrame);
 			VkAccelerationStructureInstanceKHR instance = placed.get(count);
 			MemoryUtil.memSet(instance.address(), 0, VkAccelerationStructureInstanceKHR.SIZEOF);
 			instance.transform()
 				.matrix(0, 1).matrix(3, (float) (anchorX - cameraX))
 				.matrix(5, 1).matrix(7, (float) (anchorY - cameraY))
 				.matrix(10, 1).matrix(11, (float) (anchorZ - cameraZ));
-			instance.instanceCustomIndex(count).mask(mask).flags(twoSided ? VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR : 0).accelerationStructureReference(structureAddress);
+			instance.instanceCustomIndex(count).mask(maskBuilt).flags(twoSided ? VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR : 0).accelerationStructureReference(structureAddress);
 			return true;
 		}
 
@@ -795,6 +856,7 @@ public final class TracedSun implements SunTracer {
 			// (the buffers are closed with the rest of the tracer's)
 			structure.close();
 			MemoryUtil.nmemFree(scratch);
+			MemoryUtil.nmemFree(lookScratch);
 		}
 	}
 
@@ -814,6 +876,24 @@ public final class TracedSun implements SunTracer {
 	public void setParts(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {
 		if (!closed)
 			parts.set(corners, quadCount, anchorX, anchorY, anchorZ);
+	}
+
+	@Override
+	public void setEntities(ByteBuffer corners, ByteBuffer looks, int quadCount, boolean castShadows, double anchorX, double anchorY, double anchorZ) {
+		if (!closed)
+			entities.set(corners, looks, quadCount, castShadows ? MASK_ENTITIES : MASK_MIRRORED_ONLY, anchorX, anchorY, anchorZ);
+	}
+
+	@Override
+	public void setBlockEntities(ByteBuffer corners, ByteBuffer looks, int quadCount, double anchorX, double anchorY, double anchorZ) {
+		if (!closed)
+			blockEntities.set(corners, looks, quadCount, MASK_BLOCK_ENTITIES, anchorX, anchorY, anchorZ);
+	}
+
+	@Override
+	public void setParts(ByteBuffer corners, ByteBuffer looks, int quadCount, double anchorX, double anchorY, double anchorZ) {
+		if (!closed)
+			parts.set(corners, looks, quadCount, MASK_PARTS, anchorX, anchorY, anchorZ);
 	}
 
 	@Override
@@ -1261,6 +1341,10 @@ public final class TracedSun implements SunTracer {
 			entities.build(commandBuffer, stack, slot);
 			blockEntities.build(commandBuffer, stack, slot);
 			parts.build(commandBuffer, stack, slot);
+			// (and how they look, where this frame's mirrored rays read it)
+			entities.shareLooks(slot);
+			blockEntities.shareLooks(slot);
+			parts.shareLooks(slot);
 
 			long t2 = System.nanoTime();
 			// the top-level structure: every section that has a structure, placed relative to the camera, and every moving
@@ -1641,6 +1725,15 @@ public final class TracedSun implements SunTracer {
 		MemoryUtil.memPutInt(at + 12, kinds);
 		MemoryUtil.memPutLong(at + 16, tintAddress);
 		MemoryUtil.memPutLong(at + 24, 0);
+	}
+
+	/**
+	 * A set of shapes' entry in the table (Shapes.place): where this frame's rays find how its quads look (0 for not
+	 * known), in the place a structure has its vertices' address, and SHAPE_ENTRY where a structure has its kinds; the rest
+	 * nothing.
+	 */
+	static void shapeEntry(long at, long looksAddress) {
+		tableEntry(at, looksAddress, 0, SHAPE_ENTRY, 0);
 	}
 
 	/**
@@ -2121,6 +2214,12 @@ public final class TracedSun implements SunTracer {
 		layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Vertices {
 			uint word[];
 		};
+		// How each quad of a set of shapes looks (terrain.ShapeLooks), two words a quad: its colour, red, green and blue a
+		// byte each, and in the top byte the light it is drawn in (block light in the low four bits, sky light in the high);
+		// and which way it faces, octahedral, two numbers of sixteen bits.
+		layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Looks {
+			uint look[];
+		};
 
 		layout(set = 0, binding = 0) uniform accelerationStructureEXT world;
 		layout(set = 0, binding = 1, rgba32f) uniform image2D rays;
@@ -2191,9 +2290,15 @@ public final class TracedSun implements SunTracer {
 		// sun's maps leave out the entities for the same reason, being read for the hand and for entities a late ray did not
 		// reach.
 		const uint MASK_ALL = 0x0Fu, MASK_NOT_ENTITIES = 0x0Du, MASK_DRAWN_OVER = 0x09u, MASK_TERRAIN = 0x01u;
+		// What a mirrored ray may meet: everything, the entities given to be seen in mirrors alone among it (TracedSun's
+		// MASK_MIRRORED_ONLY, 16: entity shadows off, traced reflections on).
+		const uint MASK_MIRRORED = 0x1Fu;
+		// A table entry with this in its fourth number is a set of shapes' (TracedSun.shapeEntry): in its first two, where
+		// this frame's looks of their quads are, or nothing.
+		const uint SHAPE = 0x80000000u;
 		// Far terrain's bit, in none of those: only far terrain's own rays (farBlocked, farMeet, farExit) meet it, and they
 		// pass back faces by (see far.render.FarRayMesh for why that is what is wanted).
-		const uint MASK_FAR = 0x10u;
+		const uint MASK_FAR = 0x20u;
 		// (the frame in flight is told by where its structures begin in the table: so many to a frame)
 		const int MOST_INSTANCES = 65536;
 
@@ -2536,12 +2641,12 @@ public final class TracedSun implements SunTracer {
 			return normalize(n);
 		}
 
-		// What a ray meets first: its own colour (linear), which way it faces, a place just off it, its marks, and how
-		// far off it is. False where the ray meets nothing.
-		bool meet(vec3 from, vec3 way, float reach, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far) {
+		// The nearest thing a ray meets that it may (mask), seen through the holes in quads with holes and stained glass:
+		// which structure it is, which of its geometries and triangles, where on the triangle, and how far. False where it
+		// meets nothing.
+		bool nearest(vec3 from, vec3 way, float reach, uint mask, out int structure, out int geometry, out int primitive, out vec2 across, out mat3 turn, out float far) {
 			rayQueryEXT query;
-			// (mask 1: terrain only; an entity's vertices say nothing of how it looks)
-			rayQueryInitializeEXT(query, world, 0u, 0x01u, from, 0.0, way, reach);
+			rayQueryInitializeEXT(query, world, 0u, mask, from, 0.0, way, reach);
 			while (rayQueryProceedEXT(query)) {
 				if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
 					uint candidate;
@@ -2551,29 +2656,81 @@ public final class TracedSun implements SunTracer {
 			}
 			if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT)
 				return false;
-			int primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
-			uint first, kind;
-			Vertices vertices = Vertices(quadAt(rayQueryGetIntersectionInstanceCustomIndexEXT(query, true), rayQueryGetIntersectionGeometryIndexEXT(query, true), primitive,
-				first, kind));
-			uvec3 corner = (primitive & 1) == 0 ? uvec3(0u, 1u, 2u) : uvec3(0u, 2u, 3u);
-			vec2 across = rayQueryGetIntersectionBarycentricsEXT(query, true);
-			vec3 share = vec3(1.0 - across.x - across.y, across.x, across.y);
-			vec2 place = vec2(0.0);
-			vec3 at[3];
-			for (int i = 0; i < 3; i++) {
-				uint v = (first + corner[i]) * WORDS;
-				uint xy = vertices.word[v], zm = vertices.word[v + 1u], uv = vertices.word[v + 2u];
-				at[i] = vec3(xy & 0xFFFFu, xy >> 16, zm & 0xFFFFu);
-				place += share[i] * vec2(uv & 0xFFFFu, uv >> 16);
+			structure = rayQueryGetIntersectionInstanceCustomIndexEXT(query, true);
+			geometry = rayQueryGetIntersectionGeometryIndexEXT(query, true);
+			primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
+			across = rayQueryGetIntersectionBarycentricsEXT(query, true);
+			turn = mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true));
+			far = rayQueryGetIntersectionTEXT(query, true);
+			return true;
+		}
+
+		// What a ray meets first, of what it may (mask): its own colour (linear), which way it faces, a place just off it,
+		// its marks (for the light levels it is drawn in: see marksOf), and how far off it is. False where the ray meets
+		// nothing. The terrain and moving structures say what they look like in their vertices; the entities, the block
+		// entities and Flywheel's parts in the looks their capture gave (TracedSun.Shapes), a colour for each quad.
+		bool meet(vec3 from, vec3 way, float reach, uint mask, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far) {
+			int structure, geometry, primitive;
+			vec2 across;
+			mat3 turn;
+			if (!nearest(from, way, reach, mask, structure, geometry, primitive, across, turn, far))
+				return false;
+			uvec4 entry = section[uint(frame.bases.x + structure) * 2u];
+			if ((entry.w & SHAPE) != 0u) {
+				// A thing that lies on the terrain or a moving structure (a contraption's blocks, which Flywheel draws and the
+				// engine meshes, both of which are here; a creature's sole on the ground) is the terrain there: on the same
+				// place to within two centimetres, the terrain is what the ray meets, whose look is in its own texels. Asked
+				// only when a ray has met a shape, a few pixels of a mirror.
+				int terrainStructure, terrainGeometry, terrainPrimitive;
+				vec2 terrainAcross;
+				mat3 terrainTurn;
+				float terrainFar;
+				if (nearest(from, way, far + 0.02, MASK_TERRAIN, terrainStructure, terrainGeometry, terrainPrimitive, terrainAcross, terrainTurn, terrainFar)) {
+					structure = terrainStructure;
+					geometry = terrainGeometry;
+					primitive = terrainPrimitive;
+					across = terrainAcross;
+					turn = terrainTurn;
+					far = terrainFar;
+					entry = section[uint(frame.bases.x + structure) * 2u];
+				}
 			}
-			marks = marksOf(vertices, first, kind);
-			uint tint = vertices.word[first * WORDS + 3u];
-			// (the corners are where the structure has them: turned as it is placed, for a moving one)
-			normal = normalize(mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true)) * cross(at[1] - at[0], at[2] - at[0]));
+			if ((entry.w & SHAPE) != 0u) {
+				uint quad = uint(primitive >> 1);
+				uint look = 0x99999999u, facing = 0u;
+				bool known = (entry.x | entry.y) != 0u;
+				if (known) {
+					Looks looks = Looks(entry.xy);
+					look = looks.look[quad * 2u];
+					facing = looks.look[quad * 2u + 1u];
+				}
+				colour = pow(vec3(look & 255u, look >> 8 & 255u, look >> 16 & 255u) / 255.0, vec3(2.2));
+				// (where nothing was said of its looks: a mid grey, facing back along the ray, lit by the sky alone)
+				normal = known ? unpackNormal(vec2(facing & 65535u, facing >> 16) / 65535.0 * 2.0 - 1.0) : -way;
+				// its light levels as the terrain's marks carry them, three bits each: block light from bit 10, sky light from bit 13
+				marks = known ? (look >> 24 & 15u) >> 1 << 10 | (look >> 28 & 15u) >> 1 << 13 : 7u << 13;
+			} else {
+				uint first, kind;
+				Vertices vertices = Vertices(quadAt(structure, geometry, primitive, first, kind));
+				uvec3 corner = (primitive & 1) == 0 ? uvec3(0u, 1u, 2u) : uvec3(0u, 2u, 3u);
+				vec3 share = vec3(1.0 - across.x - across.y, across.x, across.y);
+				vec2 place = vec2(0.0);
+				vec3 at[3];
+				for (int i = 0; i < 3; i++) {
+					uint v = (first + corner[i]) * WORDS;
+					uint xy = vertices.word[v], zm = vertices.word[v + 1u], uv = vertices.word[v + 2u];
+					at[i] = vec3(xy & 0xFFFFu, xy >> 16, zm & 0xFFFFu);
+					place += share[i] * vec2(uv & 0xFFFFu, uv >> 16);
+				}
+				marks = marksOf(vertices, first, kind);
+				uint tint = vertices.word[first * WORDS + 3u];
+				// (the corners are where the structure has them: turned as it is placed, for a moving one)
+				normal = normalize(turn * cross(at[1] - at[0], at[2] - at[0]));
+				colour = pow(texelFetch(atlas, ivec2(place / 65535.0 * vec2(textureSize(atlas, 0))), 0).rgb * vec3(tint & 255u, tint >> 8 & 255u, tint >> 16 & 255u) / 255.0, vec3(2.2));
+			}
+			// (a creature's faces are met from either side)
 			if (dot(normal, way) > 0.0)
 				normal = -normal;
-			colour = pow(texelFetch(atlas, ivec2(place / 65535.0 * vec2(textureSize(atlas, 0))), 0).rgb * vec3(tint & 255u, tint >> 8 & 255u, tint >> 16 & 255u) / 255.0, vec3(2.2));
-			far = rayQueryGetIntersectionTEXT(query, true);
 			there = from + way * far + normal * 0.03;
 			return true;
 		}
@@ -2610,11 +2767,11 @@ public final class TracedSun implements SunTracer {
 		// (bendAt), to what it meets beyond: so what is seen through a block of glass is moved over as it is seen through
 		// one, more the more slantwise. What the glass made of the light that comes back along the way (each face's colour,
 		// and what each lets through) is given in tint. With no glass on the way, or light not to be bent, it is meet's
-		// answer and white, as it always was.
-		bool meetThroughGlass(vec3 from, vec3 way, float reach, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far, out vec3 tint) {
+		// answer and white, as it always was. What the ray may meet is meet's mask; the glass is the terrain's.
+		bool meetThroughGlass(vec3 from, vec3 way, float reach, uint mask, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far, out vec3 tint) {
 			tint = vec3(1.0);
 			glassMet = false;
-			bool met = meet(from, way, reach, colour, normal, there, marks, far);
+			bool met = meet(from, way, reach, mask, colour, normal, there, marks, far);
 			if (!glassMet || (frame.bases.w & MODE_BENT) == 0)
 				return met;
 			vec3 at = from, along = way;
@@ -2624,6 +2781,10 @@ public final class TracedSun implements SunTracer {
 				float ahead;
 				vec3 outward, glass;
 				uint what = firstMet(at, along, reach - gone, MASK_TERRAIN, false, ahead, outward, glass);
+				// (a creature or a block entity met before the first glass, which the faces are not looked for among, is
+				// what is seen, as meet found it)
+				if (face == 0 && met && far < ahead)
+					return true;
 				if (what == 0u)
 					return false;
 				if (what == 1u)
@@ -2635,7 +2796,7 @@ public final class TracedSun implements SunTracer {
 				if (gone >= reach)
 					return false;
 			}
-			met = meet(at, along, reach - gone, colour, normal, there, marks, far);
+			met = meet(at, along, reach - gone, mask, colour, normal, there, marks, far);
 			far += gone;
 			return met;
 		}
@@ -2650,8 +2811,9 @@ public final class TracedSun implements SunTracer {
 			return frame.sunLight.rgb * facing;
 		}
 
-		// What a mirrored ray brings back: the nearest thing along it, lit by the sun where the sun reaches it and by the
-		// sky and the lamps as far as its own light levels say; nothing (alpha 0) where the ray goes off into the sky.
+		// What a mirrored ray brings back: the nearest thing along it, terrain, moving structure, creature, the player, block
+		// entity or Flywheel's part, lit by the sun where the sun reaches it and by the sky and the lamps as far as its own
+		// light levels say; nothing (alpha 0) where the ray goes off into the sky.
 		bool mirrored(ivec2 pixel) {
 			vec4 start = imageLoad(mirror, pixel);
 			if (start.w < 0.5)
@@ -2661,7 +2823,7 @@ public final class TracedSun implements SunTracer {
 			vec3 colour, normal, there, tint;
 			uint marks;
 			float far;
-			bool found = meetThroughGlass(start.xyz, way, 256.0, colour, normal, there, marks, far, tint);
+			bool found = meetThroughGlass(start.xyz, way, 256.0, MASK_MIRRORED, colour, normal, there, marks, far, tint);
 			// and far terrain, where it is nearer than what was met (it is mostly farther than the terrain's 256 blocks: the
 			// mountains across a lake). (Not through glass: far terrain is seen from water, which is not glass.)
 			vec3 farColour, farNormal, farThere;
@@ -2708,7 +2870,7 @@ public final class TracedSun implements SunTracer {
 			uint marks;
 			float far;
 			vec3 came = vec3(0.0);
-			if (meetThroughGlass(place, way, 48.0, colour, hitNormal, there, marks, far, tint))
+			if (meetThroughGlass(place, way, 48.0, MASK_TERRAIN, colour, hitNormal, there, marks, far, tint))
 				came = colour * sunOn(there, hitNormal) * tint;
 			imageStore(mirror, pixel, vec4(came, 2.0));
 		}
