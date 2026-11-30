@@ -474,6 +474,8 @@ final class DevScreenshots {
 			engine.terrainRenderer().timings().lines().forEach(line -> LOGGER.info("  {}", line));
 			LOGGER.info("  far terrain: {}", engine.terrainRenderer().describeFarTerrain());
 			LOGGER.info("  upscaling: {}", AetherisClient.upscalingState());
+			if (AetherisConfig.AUTO_EXPOSURE.get())
+				LOGGER.info("  {}", AutoExposure.describe());
 			LOGGER.info("  shadow maps drawn that frame: {}; light sources in use: {}; light shadow pictures drawn: {}", engine.terrainRenderer().shadowRedraws(), engine.terrainRenderer().lightsInUse(),
 					engine.terrainRenderer().lightShadowRedraws());
 		}

@@ -102,6 +102,8 @@ public final class AetherisClient {
 				terrain.setCamera(camera.x, camera.y, camera.z);
 			}
 			controller.frameStart(System.nanoTime());
+			// (automatic exposure reads the measurement due this frame and sets its exposure; nothing while it is off)
+			AutoExposure.frameStarted(Minecraft.getInstance());
 			// (frame generation forgets what it was given for the last frame; nothing runs while it is off)
 			FrameGenerating.frameStarted();
 			fancyNotFabulous();
@@ -492,7 +494,7 @@ public final class AetherisClient {
 	}
 
 	/** How far the game's own light from the sky is from its night level (0) to its day level (1); 0 where there is no sky. */
-	private static float daylight(Minecraft mc, float partial) {
+	static float daylight(Minecraft mc, float partial) {
 		return mc.level.dimensionType().hasSkyLight() ? Math.min(1, Math.max(0, (mc.level.getSkyDarken(partial) - 0.2f) / 0.8f)) : 0;
 	}
 
@@ -700,7 +702,11 @@ public final class AetherisClient {
 		float wanted = AetherisConfig.SKY.get() && sunWay[1] > -0.05f ? 1 - 0.30f * facing * facing * facing * facing * facing * facing : 1;
 		// (once a frame, and by the clock: it used to move on with every pass, three times a frame, and so faster the
 		// higher the frame rate; the rate here is what it was at about 300 frames a second)
-		if (fresh) {
+		// (with automatic exposure on, by the game's time instead, so a recording made at a fixed step of it is the same
+		// however fast it is made: integration.AutoExposure)
+		if (fresh && AutoExposure.active()) {
+			glareAdapt = AutoExposure.easeGlare(mc, glareAdapt, wanted);
+		} else if (fresh) {
 			long now = System.nanoTime();
 			float seconds = Math.min((now - glareAt) / 1.0e9f, 0.25f);
 			glareAt = now;
@@ -836,7 +842,9 @@ public final class AetherisClient {
 		float partial = (float) event.getPartialTick();
 		float[] sun = SkyLight.sun(mc.level, partial);
 		org.joml.Vector3f look = event.getCamera().getLookVector();
-		float[] colour = com.comedymonkey.aetheris.core.SkyModel.horizon(sun[0], sun[1], sun[2], look.x, look.z, TerrainRenderer.exposure(daylight(mc, partial)));
+		// (with automatic exposure's change, which is exactly 1 while it is off)
+		float[] colour = com.comedymonkey.aetheris.core.SkyModel.horizon(sun[0], sun[1], sun[2], look.x, look.z,
+			TerrainRenderer.exposure(daylight(mc, partial)) * AutoExposure.gain());
 		event.setRed(colour[0]);
 		event.setGreen(colour[1]);
 		event.setBlue(colour[2]);
@@ -875,6 +883,7 @@ public final class AetherisClient {
 			engine.terrainRenderer().targetRemade();
 			engine.upscaler().targetsRemade();
 			engine.motionBlur().targetsRemade();
+			engine.exposureMeter().targetsRemade();
 		}
 	}
 
@@ -891,7 +900,10 @@ public final class AetherisClient {
 			engine.terrainRenderer().beforeHand();
 		} catch (RuntimeException | Error e) {
 			controller.fail("keeping the picture before the hand", e);
+			return;
 		}
+		// the picture as it stands now, the world without the hand or the interface, is what automatic exposure measures
+		AutoExposure.beforeHand(Minecraft.getInstance());
 	}
 
 	/**

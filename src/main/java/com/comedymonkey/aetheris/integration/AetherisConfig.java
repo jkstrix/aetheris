@@ -22,6 +22,9 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue CLOUDS;
 	public static final ModConfigSpec.IntValue VOLUMETRIC;
 	public static final ModConfigSpec.IntValue LOOK;
+	// automatic exposure (docs/phases/13-automatic-exposure.md)
+	public static final ModConfigSpec.BooleanValue AUTO_EXPOSURE;
+	public static final ModConfigSpec.IntValue EXPOSURE_COMPENSATION;
 	public static final ModConfigSpec.BooleanValue TRACED_SHADOWS;
 	public static final ModConfigSpec.BooleanValue TRACED_REFLECTIONS;
 	public static final ModConfigSpec.IntValue TRACED_BOUNCE;
@@ -142,6 +145,14 @@ public final class AetherisConfig {
 			.comment("Fantasy colour, as a percentage: warm sunlight and cool shade, haze that turns blue and then lavender with distance, mist in far valleys, richer greens, warmer earth, turquoise shallows, and a glowing horizon. 0 is the neutral picture. Needs engineLighting.")
 			.translation("aetheris.options.look")
 			.defineInRange("look", 100, 0, 100);
+		AUTO_EXPOSURE = builder
+			.comment("Automatic exposure: Aetheris measures how bright the picture is and the exposure follows it over the game's time, as eyes and cameras do. A usual day and a usual night keep the exposure they have with this off; a cave by day opens up slowly, coming out into daylight dazzles for a moment, and lava or a blazing sky are turned down. Off is the exposure exactly as before. Needs engineLighting.")
+			.translation("aetheris.options.autoExposure")
+			.define("autoExposure", false);
+		EXPOSURE_COMPENSATION = builder
+			.comment("With automatic exposure on: the picture made brighter or darker than the meter chooses, in tenths of a stop (10 is twice as bright, -10 half). 0 leaves it as the meter chooses. Needs autoExposure.")
+			.translation("aetheris.options.exposureCompensation")
+			.defineInRange("exposureCompensation", 0, -20, 20);
 		VOLUMETRIC = builder
 			.comment("Light in the air: shafts of sunlight through trees and under clouds, and a glow of the air towards the sun, as a percentage of the standard strength. 0 switches it off. Needs shadows.")
 			.translation("aetheris.options.volumetric")

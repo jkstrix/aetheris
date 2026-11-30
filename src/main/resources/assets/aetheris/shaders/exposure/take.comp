@@ -1,0 +1,25 @@
+#version 460 core
+// The exposure meter, second of its two passes (exposure.ExposureMeter): copies the frame's histogram into the buffer
+// the CPU reads it from some frames later, and empties it for the next frame. One work group, a thread to a bin.
+// (Written by a shader, not copied, so that the barrier the device puts after every dispatch makes the bytes visible to
+// the CPU's view of that buffer before the fence that follows.)
+
+#ifndef BINS
+#error "the meter's numbers are given by exposure.ExposureMeter"
+#endif
+
+layout(local_size_x = BINS) in;
+
+layout(std430, binding = 0) buffer Histogram {
+	uint bins[BINS];
+};
+
+layout(std430, binding = 1) writeonly buffer Taken {
+	uint taken[BINS];
+};
+
+void main() {
+	uint bin = gl_LocalInvocationIndex;
+	taken[bin] = bins[bin];
+	bins[bin] = 0u;
+}
