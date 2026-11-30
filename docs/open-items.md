@@ -15,6 +15,11 @@ dealt with, and the owner has seen the early steps (S1, 2026-11-30). Every ray t
 is done, has run on the graphics card, and was seen and approved by the owner in their own game on 2026-11-30,
 with the lamps' fittings (the soul lantern, the pendant lamp, the bollards' pools) and light bent through glass. What follows is the optimisation pass.
 
+**How the optimisation pass is measured (the owner, 2026-11-30): at the worst case.** "We should be testing at worse
+case and optimising for it." So: native 3840x2160 with no DLSS and no frame generation, every feature on and at its
+highest, in a heavy scene, with only one game on the graphics card. The owner's own figure that day was about 60
+frames a second at native 3840x2160. Figures with DLSS are given beside those, not in their place.
+
 **The optimisation pass, which the owner has put at the end (6):** RT22 (what capturing entities' colours for
 reflections costs the CPU), RT23 (the lamp shadows' steadying pass, about 0.3 ms among lamps at night), E11 (moving
 structures and the Flywheel backend, about 0.3 ms a frame where there is nothing of theirs), FR1 and FR5 (far
