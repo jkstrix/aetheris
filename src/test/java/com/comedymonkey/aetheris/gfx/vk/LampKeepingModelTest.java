@@ -434,6 +434,47 @@ class LampKeepingModelTest {
 	}
 
 	/**
+	 * Where the walk says a stretch is clear until (clearUntil: where it comes into the first block it cannot say is empty),
+	 * nothing is met before that, less the hundredth of a block the query is begun before it (open item RT28: a lamp's ray
+	 * not proven clear is asked from there, not from the sphere's edge). Over the lamps' rays as the tracer forms them in
+	 * random scenes: the query from there meets what the query from the sphere's edge meets.
+	 */
+	@Test
+	void aStretchMeetsNothingBeforeWhereTheWalkSaysItIsClearUntilSoTheQueryFromThereMeetsWhatTheWholeMeets() {
+		Random random = new Random(2028);
+		int asked = 0, shortened = 0, met = 0;
+		double before = 0, after = 0;
+		for (int sceneNumber = 0; sceneNumber < 5; sceneNumber++) {
+			Scene scene = randomScene(random, sceneNumber / 4.0);
+			for (int n = 0; n < 15_000; n++) {
+				float[][] stretch = lampStretch(random, scene);
+				if (stretch == null)
+					continue;
+				float until = LampKeeping.clearUntil(stretch[0], stretch[1], (x, y, z) -> !scene.marked.contains(Scene.key(x, y, z)));
+				if (until >= 1)
+					continue;
+				asked++;
+				double[] p0 = {stretch[0][0], stretch[0][1], stretch[0][2]}, p1 = {stretch[1][0], stretch[1][1], stretch[1][2]};
+				double length = Math.sqrt((p1[0] - p0[0]) * (p1[0] - p0[0]) + (p1[1] - p0[1]) * (p1[1] - p0[1]) + (p1[2] - p0[2]) * (p1[2] - p0[2]));
+				double from = Math.max(until * length - 0.01, 0);
+				double[] start = new double[3];
+				for (int a = 0; a < 3; a++)
+					start[a] = p0[a] + (p1[a] - p0[a]) * from / length;
+				boolean whole = scene.meets(p0, p1), shorter = scene.meets(start, p1);
+				assertTrue(whole == shorter, "the query from where the walk says met " + shorter + ", the whole " + whole + ": " + java.util.Arrays.toString(p0) + " to "
+					+ java.util.Arrays.toString(p1) + ", from " + from);
+				met += whole ? 1 : 0;
+				shortened += from > 0 ? 1 : 0;
+				before += length;
+				after += length - from;
+			}
+		}
+		System.out.printf(java.util.Locale.ROOT, "lamps' stretches not proven clear: %d, %d of them asked from further on; the queries' stretches %.2f blocks long on average, "
+			+ "%.2f from where the walk says (%d meet something)%n", asked, shortened, before / Math.max(asked, 1), after / Math.max(asked, 1), met);
+		assertTrue(asked > 1000 && shortened > asked / 4);
+	}
+
+	/**
 	 * Stretches from anywhere to anywhere: none the grid says is clear meets a quad, but where the stretch ends within a
 	 * hair (EDGE) of the plane of a face lying flat across an axis, which is marked in the block behind it (see markQuad):
 	 * a lamp's ray never ends there, ending a twentieth of a block short of a surface its start was lifted a hundredth off.

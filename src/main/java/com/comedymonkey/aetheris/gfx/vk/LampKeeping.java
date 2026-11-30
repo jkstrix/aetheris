@@ -153,6 +153,30 @@ final class LampKeeping {
 	static final String REMAKE_ON_SECTION_CHANGE = "aetheris.lampsRemakeOnSectionChange", PICTURES_NEAREST_FIRST = "aetheris.lampPicturesNearestFirst";
 	/** And the switch by which every pixel walks every lamp of the frame, as before the lamps were listed by groups of pixels. */
 	static final String WALK_EVERY_LAMP = "aetheris.lampsWalkAll";
+	/** And the switch by which a kept lamp's ray not proven clear is asked from its sphere's edge, as RT27 asked it. */
+	static final String QUERY_FROM_SPHERE = "aetheris.lampQueryFromSphere";
+	/** The bits of a frame's flags (KeptFrame.feedback.z): the switches to compare. */
+	static final int FLAG_WALK_ALL = 1, FLAG_FROM_SPHERE = 2;
+	/**
+	 * The faint lamps' share given by the setting at "Not for Faint Lamps" (tracedFaintLamps): a lamp giving a pixel less
+	 * than this of the light its lamps would give it if nothing stood in the way is not asked where its way is not proven
+	 * clear, and taken as stopped. RT27's count: 8.9 of a pixel's 13.1 lamps in the model street give less than this.
+	 */
+	static final float FAINT_SHARE = 0.02f;
+	/** And the dev remote's way to try other shares on the card ({@code prop aetheris.faintLampShare 0.001}), over the setting. */
+	static final String FAINT_SHARE_SWITCH = "aetheris.faintLampShare";
+
+	/** The faint lamps' share this frame: the switch's where it is given, else the setting's (0 for every lamp asked). */
+	static float faintShare(float setting) {
+		String given = System.getProperty(FAINT_SHARE_SWITCH);
+		if (given != null && !given.isBlank())
+			try {
+				return Math.max(0, Math.min(1, Float.parseFloat(given.trim())));
+			} catch (NumberFormatException e) {
+				return setting;
+			}
+		return setting;
+	}
 
 	/** Whether the lamps' rays are kept: not when the switch to compare with every ray sent whole is thrown. */
 	static boolean on() {
@@ -186,6 +210,7 @@ final class LampKeeping {
 		// (the words of what lies near each lamp: LampKeeping's SHAPES_NOW and the rest)
 		const int SHAPES_MADE = %SHAPES_MADE%, TERRAIN_NOW = %TERRAIN_NOW%, TERRAIN_MADE = %TERRAIN_MADE%, TRUST = %TRUST%;
 		const int TOLD_SEEN = %TOLD_SEEN%;
+		const uint FLAG_WALK_ALL = %FLAG_WALK_ALL%u, FLAG_FROM_SPHERE = %FLAG_FROM_SPHERE%u;
 
 		layout(buffer_reference, std430, buffer_reference_align = 4) buffer KeptWords {
 			uint word[];
@@ -205,7 +230,9 @@ final class LampKeeping {
 			uvec4 grids;    // xy: the shapes' grid, zw: what lies near each lamp (LampKeeping's SHAPES_NOW and the rest)
 			ivec4 window;   // xyz: the section the window is round; w: 1 while the lamps' rays are kept
 			ivec4 offset;   // xyz: the camera's block less the window's first block; w: how many lights
-			uvec4 feedback; // xy: where this frame tells the CPU what it found (LampKeeping's TOLD_), 0 for nowhere; z: 1 to walk every lamp at every pixel
+			uvec4 feedback; // xy: where this frame tells the CPU what it found (LampKeeping's TOLD_), 0 for nowhere; z: FLAG_ bits (the switches to
+			                // compare); w: the faint lamps' share (a float: a lamp giving a pixel less of its lamps' light is not asked where its
+			                // way is not proven clear: the setting tracedFaintLamps), 0 for none
 			KeptLamp lamp[KEPT_LAMPS];
 			vec4 lampAt[KEPT_LAMPS];  // where each light is from the window's first block, and how far round it the shapes count (for the keeping shader)
 			uint state[%STATES%];     // 1 for a place of the window whose terrain's bits are known, by the place (each axis's section number modulo WINDOW)
@@ -257,32 +284,55 @@ final class LampKeeping {
 		}
 
 		// Whether a block (from the window's first block) can be said to hold nothing a ray could meet: in the window and not
-		// on its edge, in a section whose bits are known, and its bit clear in the terrain's grid and the shapes'.
+		// on its edge, in a section whose bits are known, and its bit clear in the terrain's grid and the shapes'. What it
+		// found of the last section and the last word asked is kept (walkSection and the rest, put back by clearUntil for
+		// each stretch): a walk stays in one section for most of its blocks and in one word for runs of them, and the
+		// section's place in the window (three divisions), whether it is known and the two grids' words were worked out and
+		// read again at every block (open item RT28: some eighty blocks a pixel in the street). The same answers.
+		ivec3 walkSection;
+		bool walkKnown;
+		uint walkBase, walkWordAt, walkWord;
+
 		bool blockEmpty(ivec3 cell, int at, ivec3 centre, KeptWords terrain, KeptWords shapes) {
 			ivec3 inWindow = cell >> 4;
-			if (any(lessThan(inWindow, ivec3(1))) || any(greaterThan(inWindow, ivec3(WINDOW - 2))))
-				return false;
-			uvec3 wrapped = uvec3(centre - WINDOW / 2 + inWindow + WINDOW * WRAP) % uint(WINDOW);
-			uint place = (wrapped.x * uint(WINDOW) + wrapped.y) * uint(WINDOW) + wrapped.z;
-			if (kept[at].state[place] == 0u)
+			if (inWindow != walkSection) {
+				walkSection = inWindow;
+				walkWordAt = 0xFFFFFFFFu;
+				walkKnown = all(greaterThanEqual(inWindow, ivec3(1))) && all(lessThanEqual(inWindow, ivec3(WINDOW - 2)));
+				if (walkKnown) {
+					uvec3 wrapped = uvec3(centre - WINDOW / 2 + inWindow + WINDOW * WRAP) % uint(WINDOW);
+					uint place = (wrapped.x * uint(WINDOW) + wrapped.y) * uint(WINDOW) + wrapped.z;
+					walkKnown = kept[at].state[place] != 0u;
+					walkBase = place * uint(SECTION_WORDS);
+				}
+			}
+			if (!walkKnown)
 				return false;
 			ivec3 local = cell & 15;
-			uint bit = uint((local.y * 16 + local.z) * 16 + local.x), word = place * uint(SECTION_WORDS) + (bit >> 5);
-			return ((terrain.word[word] | shapes.word[word]) >> (bit & 31u) & 1u) == 0u;
+			uint bit = uint((local.y * 16 + local.z) * 16 + local.x), word = walkBase + (bit >> 5);
+			if (word != walkWordAt) {
+				walkWordAt = word;
+				walkWord = terrain.word[word] | shapes.word[word];
+			}
+			return (walkWord >> (bit & 31u) & 1u) == 0u;
 		}
 
-		// Whether nothing a ray could meet lies along a stretch from `begin` to `end` (places from the window's first block):
-		// every block it passes through is empty (blockEmpty). False where that cannot be said. The blocks are visited in the
-		// order the stretch passes into them (Amanatides and Woo's walk); and where a float cannot be trusted to say which
-		// side of a block's side the stretch is on (within TIE of it: where it begins or ends, or where it leaves a block near
-		// two or three of its sides at once and the order it crosses them in is in doubt), the blocks it might be in instead
-		// are asked too.
-		bool provenClear(vec3 begin, vec3 end) {
+		// How far along a stretch from `begin` to `end` (places from the window's first block) nothing a ray could meet can
+		// lie, as a share of the stretch: 1 or more where every block it passes through is empty (blockEmpty: the whole
+		// stretch is clear), else where it comes into the first block that cannot be said to be empty (0 where that cannot
+		// be said of where it begins). The blocks are visited in the order the stretch passes into them (Amanatides and Woo's
+		// walk); and where a float cannot be trusted to say which side of a block's side the stretch is on (within TIE of it:
+		// where it begins or ends, or where it leaves a block near two or three of its sides at once and the order it crosses
+		// them in is in doubt), the blocks it might be in instead are asked too. (It said only whether the whole was clear;
+		// where it was not, the query was asked from the sphere's edge, through blocks already found empty: open item RT28.)
+		float clearUntil(vec3 begin, vec3 end) {
 			int at = keptFrameAt();
 			ivec3 centre = kept[at].window.xyz;
 			KeptWords terrain = KeptWords(kept[at].maps.zw), shapes = KeptWords(kept[at].grids.xy);
 			vec3 span = end - begin;
 			float stretch = length(span);
+			// (nothing kept of an earlier stretch's walk: blockEmpty)
+			walkSection = ivec3(-0x40000000);
 			ivec3 cell = ivec3(floor(begin)), last = ivec3(floor(end));
 			ivec3 step = ivec3(sign(span));
 			vec3 next, delta;
@@ -290,9 +340,10 @@ final class LampKeeping {
 				ivec3 across = ivec3(0);
 				across[k] = 1;
 				float b = begin[k] - float(cell[k]), e = end[k] - float(last[k]);
-				if (b < TIE && !blockEmpty(cell - across, at, centre, terrain, shapes) || b > 1.0 - TIE && !blockEmpty(cell + across, at, centre, terrain, shapes)
-					|| e < TIE && !blockEmpty(last - across, at, centre, terrain, shapes) || e > 1.0 - TIE && !blockEmpty(last + across, at, centre, terrain, shapes))
-					return false;
+				if (b < TIE && !blockEmpty(cell - across, at, centre, terrain, shapes) || b > 1.0 - TIE && !blockEmpty(cell + across, at, centre, terrain, shapes))
+					return 0.0;
+				if (e < TIE && !blockEmpty(last - across, at, centre, terrain, shapes) || e > 1.0 - TIE && !blockEmpty(last + across, at, centre, terrain, shapes))
+					return 0.0;
 				if (step[k] == 0) {
 					// (never crossed: the stretch runs from 0 to 1)
 					next[k] = 2.0;
@@ -303,13 +354,14 @@ final class LampKeeping {
 				}
 			}
 			if (!blockEmpty(cell, at, centre, terrain, shapes))
-				return false;
+				return 0.0;
 			for (int guard = 0; guard < 96; guard++) {
 				if (all(equal(cell, last)))
-					return true;
+					return 2.0;
 				int k = next.x <= next.y && next.x <= next.z ? 0 : next.y <= next.z ? 1 : 2;
 				if (next[k] > 1.0)
-					return true;
+					return 2.0;
+				float crossing = next[k];
 				ivec3 tied = ivec3(0);
 				for (int j = 0; j < 3; j++)
 					if (j != k && step[j] != 0 && (next[j] - next[k]) * stretch < TIE) {
@@ -317,16 +369,16 @@ final class LampKeeping {
 						ivec3 instead = cell;
 						instead[j] += step[j];
 						if (!blockEmpty(instead, at, centre, terrain, shapes))
-							return false;
+							return crossing;
 					}
 				if (tied != ivec3(0) && tied.x * tied.x + tied.y * tied.y + tied.z * tied.z == 2 && !blockEmpty(cell + tied, at, centre, terrain, shapes))
-					return false;
+					return crossing;
 				cell[k] += step[k];
 				next[k] += delta[k];
 				if (!blockEmpty(cell, at, centre, terrain, shapes))
-					return false;
+					return crossing;
 			}
-			return false;
+			return 0.0;
 		}
 
 		// A lamp's ray answered from what is kept: 1 stopped, 0 reaches, and -1 where it is to be sent whole as it always was
@@ -336,7 +388,7 @@ final class LampKeeping {
 		// draws the answer within the sphere is a hash of its own, apart from the one that chose the ray's place on the ball.
 		// Whether the ray counts as thrown down is not asked here: it matters only within the sphere, where the picture has it
 		// folded in, as the lamps' loop draws it.)
-		int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, vec3 place, float turn) {
+		int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, vec3 place, float turn, bool faint) {
 			int at = keptFrameAt();
 			if (kept[at].window.w == 0 || i >= KEPT_LAMPS)
 				return -1;
@@ -359,11 +411,19 @@ final class LampKeeping {
 			if (hash(place * 83.0 + float(i) + 5.0 + turn) < stops)
 				return 1;
 			vec3 shift = vec3(kept[at].offset.xyz) + farFrames[at].within.xyz;
-			if (provenClear(from + along * near + shift, from + along * reach + shift))
+			float until = clearUntil(from + along * near + shift, from + along * reach + shift);
+			if (until >= 1.0)
 				return 0;
-			// (beyond the sphere every face counts, a quad with holes by what its texture says there, as for any lamp's ray
-			// beyond the lamp's own block)
-			queryFrom = near;
+			// (A lamp too faint at this pixel to matter, by the setting (tracedFaintLamps; off by default), whose way the walk
+			// could not prove clear: taken as stopped, not asked. Its light is lost only where something lies near its way
+			// without standing in it, and never leaks into a shadow.)
+			if (faint)
+				return 1;
+			// (Beyond the sphere every face counts, a quad with holes by what its texture says there, as for any lamp's ray
+			// beyond the lamp's own block. Asked from where the walk came into the first block it could not say was empty, a
+			// hundredth of a block before: nothing can be met in the blocks before it. By the switch to compare, from the
+			// sphere's edge, as RT27 asked it.)
+			queryFrom = (kept[at].feedback.z & FLAG_FROM_SPHERE) != 0u ? near : near + max(until * (reach - near) - 0.01, 0.0);
 			bool stopped = blocked(from, along, reach, true, false, MASK_ALL);
 			queryFrom = 0.0;
 			return stopped ? 1 : 0;
@@ -706,7 +766,8 @@ final class LampKeeping {
 			.replace("%JOB_TERRAIN%", Integer.toString(JOB_TERRAIN)).replace("%SHAPES_MADE%", Integer.toString(SHAPES_MADE))
 			.replace("%TERRAIN_NOW%", Integer.toString(TERRAIN_NOW)).replace("%TERRAIN_MADE%", Integer.toString(TERRAIN_MADE)).replace("%TRUST%", Integer.toString(TRUST))
 			.replace("%TOLD_SEEN%", Integer.toString(TOLD_SEEN)).replace("%TOLD_DISTRUST%", Integer.toString(TOLD_DISTRUST))
-			.replace("%STALE_SHAPES%", Integer.toString(STALE_SHAPES)).replace("%STALE_TERRAIN%", Integer.toString(STALE_TERRAIN));
+			.replace("%STALE_SHAPES%", Integer.toString(STALE_SHAPES)).replace("%STALE_TERRAIN%", Integer.toString(STALE_TERRAIN))
+			.replace("%FLAG_WALK_ALL%", Integer.toString(FLAG_WALK_ALL)).replace("%FLAG_FROM_SPHERE%", Integer.toString(FLAG_FROM_SPHERE));
 	}
 
 	// ---- the arithmetic, as the shaders have it (for the tests, which play it against rays)
@@ -793,16 +854,24 @@ final class LampKeeping {
 					marks.mark(x, y, z);
 	}
 
-	/** What a stretch's walk asks of each block (provenClear): whether it can be said to hold nothing. */
+	/** What a stretch's walk asks of each block (clearUntil): whether it can be said to hold nothing. */
 	interface EmptyBlocks {
 		boolean empty(int x, int y, int z);
 	}
 
 	/**
 	 * Whether a stretch from {@code begin} to {@code end} passes through no block that does not say it is empty, by the
-	 * walk provenClear makes; the window's edge is the caller's to say (as a block not empty).
+	 * walk clearUntil makes; the window's edge is the caller's to say (as a block not empty).
 	 */
 	static boolean provenClear(float[] begin, float[] end, EmptyBlocks blocks) {
+		return clearUntil(begin, end, blocks) >= 1;
+	}
+
+	/**
+	 * How far along a stretch nothing can lie, as a share of it, by the walk the ray shader's clearUntil makes: 1 or more
+	 * where the whole is clear, else where it comes into the first block that does not say it is empty.
+	 */
+	static float clearUntil(float[] begin, float[] end, EmptyBlocks blocks) {
 		float[] span = new float[3], next = new float[3], delta = new float[3];
 		int[] cell = new int[3], last = new int[3], step = new int[3];
 		for (int k = 0; k < 3; k++) {
@@ -815,9 +884,10 @@ final class LampKeeping {
 			int[] across = new int[3];
 			across[k] = 1;
 			float b = begin[k] - cell[k], e = end[k] - last[k];
-			if (b < TIE && !emptyBeside(blocks, cell, across, -1) || b > 1 - TIE && !emptyBeside(blocks, cell, across, 1)
-				|| e < TIE && !emptyBeside(blocks, last, across, -1) || e > 1 - TIE && !emptyBeside(blocks, last, across, 1))
-				return false;
+			if (b < TIE && !emptyBeside(blocks, cell, across, -1) || b > 1 - TIE && !emptyBeside(blocks, cell, across, 1))
+				return 0;
+			if (e < TIE && !emptyBeside(blocks, last, across, -1) || e > 1 - TIE && !emptyBeside(blocks, last, across, 1))
+				return 0;
 			step[k] = (int) Math.signum(span[k]);
 			if (step[k] == 0) {
 				next[k] = 2;
@@ -828,13 +898,14 @@ final class LampKeeping {
 			}
 		}
 		if (!blocks.empty(cell[0], cell[1], cell[2]))
-			return false;
+			return 0;
 		for (int guard = 0; guard < 96; guard++) {
 			if (cell[0] == last[0] && cell[1] == last[1] && cell[2] == last[2])
-				return true;
+				return 2;
 			int k = next[0] <= next[1] && next[0] <= next[2] ? 0 : next[1] <= next[2] ? 1 : 2;
 			if (next[k] > 1)
-				return true;
+				return 2;
+			float crossing = next[k];
 			int[] tied = new int[3];
 			int ties = 0;
 			for (int j = 0; j < 3; j++)
@@ -844,16 +915,16 @@ final class LampKeeping {
 					int[] instead = cell.clone();
 					instead[j] += step[j];
 					if (!blocks.empty(instead[0], instead[1], instead[2]))
-						return false;
+						return crossing;
 				}
 			if (ties == 2 && !blocks.empty(cell[0] + tied[0], cell[1] + tied[1], cell[2] + tied[2]))
-				return false;
+				return crossing;
 			cell[k] += step[k];
 			next[k] += delta[k];
 			if (!blocks.empty(cell[0], cell[1], cell[2]))
-				return false;
+				return crossing;
 		}
-		return false;
+		return 0;
 	}
 
 	private static boolean emptyBeside(EmptyBlocks blocks, int[] cell, int[] across, int way) {
@@ -1462,6 +1533,9 @@ final class LampKeeping {
 		slots.sectionChanged(key);
 	}
 
+	/** The faint lamps' share the setting gives (tracedFaintLamps, by way of TracedSun.setFaintLamps): 0 for every lamp asked. */
+	float faintSetting;
+
 	/** Everything the frame's lamps need before its rays (see the class's notes), recorded after the top-level structure. */
 	record Frame(int slot, int number, boolean on, int cameraBlockX, int cameraBlockY, int cameraBlockZ, double cameraX, double cameraY, double cameraZ,
 		float[] lightPlaces, int lights) {}
@@ -1529,8 +1603,8 @@ final class LampKeeping {
 		// (where the rays tell what they found, which the groups of pixels' lists of lamps count into whether the lamps are
 		// kept or not; and whether every pixel is to walk every lamp, the switch to compare)
 		MemoryUtil.memPutLong(region + 64, readbackAddress + (long) frame.slot() * TOLD_WORDS * 4);
-		MemoryUtil.memPutInt(region + 72, walkEveryLamp() ? 1 : 0);
-		MemoryUtil.memPutInt(region + 76, 0);
+		MemoryUtil.memPutInt(region + 72, (walkEveryLamp() ? FLAG_WALK_ALL : 0) | (Boolean.getBoolean(QUERY_FROM_SPHERE) ? FLAG_FROM_SPHERE : 0));
+		MemoryUtil.memPutFloat(region + 76, faintShare(faintSetting));
 		toldLights[frame.slot()] = 0;
 		toldReady[frame.slot()] = 0;
 		if (!frame.on() || frame.lights() <= 0) {

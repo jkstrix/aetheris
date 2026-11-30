@@ -118,6 +118,14 @@ public interface SunTracer extends AutoCloseable {
 	default void setRayShares(int lampTurn, int bounceShare) {}
 
 	/**
+	 * Lamps too faint at a pixel to matter, traded for the picture (a setting, off by default; open item RT28,
+	 * docs/phases/15-culling-the-lights.md): a lamp giving a rough surface less than {@code share} of the light its lamps
+	 * would give it if nothing stood in the way is not asked about where its way is not proven clear, and is taken as
+	 * stopped there. 0 for every lamp asked, the picture as approved.
+	 */
+	default void setFaintLamps(float share) {}
+
+	/**
 	 * The shapes of what moves (entities), for rays to be stopped by: {@code quadCount} quads, four corners each, three
 	 * 32-bit floats a corner, relative to the place given (where the camera was when they were taken). They stand
 	 * until given again; none for no entities. Only read during the call.
