@@ -6,17 +6,18 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 
 ## What is left, sorted
 
-Brought up to date at the end of 2026-11-30: 49 items are open and 64 are ticked. The sorting is a judgement, made
-by the assistant and not yet gone over by the owner; the items themselves are in their sections below.
+Brought up to date at the end of 2026-11-30, after the last ray tracing items were built: 38 items are open and
+77 are ticked. The sorting is a judgement, made by the assistant and not yet gone over by the owner; the items
+themselves are in their sections below.
 
 **Needed before the engine is called finished: nothing.** Every feature asked for is built, the faults found are
-dealt with, and the owner has seen the early steps (S1, 2026-11-30). What follows is the optimisation pass.
+dealt with, and the owner has seen the early steps (S1, 2026-11-30). Every ray tracing item but the two costs below
+is done and has run on the graphics card. What follows is the optimisation pass.
 
-**The optimisation pass, which the owner has put at the end (8):** RT1 (shadow maps drawn though rays are traced),
-RT17 (portal bending's cost on every pixel), RT19 (ray tracing structures not compacted, 237 MB), RT21 (the late
-rays, about 0.8 ms a frame over water), E11 (moving structures and the Flywheel backend, about 0.3 ms a frame where
-there is nothing of theirs), FR1 and FR5 (far terrain's culling and a cheaper shader), R-V.2 (what sharing between
-the two graphics APIs costs at full size).
+**The optimisation pass, which the owner has put at the end (6):** RT22 (what capturing entities' colours for
+reflections costs the CPU), RT23 (the lamp shadows' steadying pass, about 0.3 ms among lamps at night), E11 (moving
+structures and the Flywheel backend, about 0.3 ms a frame where there is nothing of theirs), FR1 and FR5 (far
+terrain's culling and a cheaper shader), R-V.2 (what sharing between the two graphics APIs costs at full size).
 
 **Later by the owner's decision (4):** O4 (styling the Nether), O6 (styling the End), O7 (the new settings screen,
 with a target frame rate and options grouped into sets), and FR4 (far detail on the settings screen), which belongs
@@ -27,12 +28,11 @@ with O7.
 - Far terrain on a server with other players: FS1 to FS8, FG4, FG5.
 - FT4 (two games opening the same far-terrain folder), E7 (Dailies' section counts).
 
-**Good to have, none of it in the way (22):**
-- Ray tracing refinements: RT3, RT4, RT7, RT8, RT11, RT13, RT14, RT18, RT20.
+**Good to have, none of it in the way (13):**
 - Far terrain refinements: FR2, FR3, FG1, FG2, FG3, FT1, FT2, FT3, FT5, FT6.
 - Research that closes when its subject is built or tried: R-1.2, R-9.1 and R-9.2, R-10.3.
 
-(0 + 8 + 4 + 15 + 22 = 49.)
+(0 + 6 + 4 + 15 + 13 = 38.)
 
 ## Blockers and faults
 
@@ -180,6 +180,8 @@ with O7.
 - [x] **B9. An entity at the edge of the reach can go a frame with no shadow.** Cured 2026-11-30: the game's round shadow is left out for exactly the entities given to the tracer this frame, by the test that gave them (`EntityCapture.givenThisFrame`), where it was measured at the entity's place at the last tick. A unit test holds an entity crossing the edge to one shadow.
 - [x] **RT20. At the instance limit the entities go first.** Done 2026-11-30 (same note): the entities', block entities' and parts' instances and the moving structures take their places first, and the sections farthest from the camera are the ones left out, the same whatever the map's order. Tested by unit tests; the limit is not reached below a 32-chunk view. Was: Found by the tracer's tests on 2026-11-30: at 65,536 instances the one instance all entities share is placed last and is the one left out, and which sections are left out follows the order of a hash map, not distance. A 32-chunk view has about 28,000, so it takes a much longer view to meet.
 - [x] **RT21. What the late rays cost.** Done 2026-11-30 (same note): the late rays use the frame rays' image (one full-frame RGBA32F image fewer) and a frame with no starts sends no rays; their CPU cost reads 0.09 to 0.12 ms a frame. The rays over water are the feature's work and remain. Was: Measured 2026-11-30: with RT2 the frame over a lake at 3840x2160 with DLSS quality takes about 0.8 ms longer with rays on than it did (4.06 to 4.87 ms a frame before, 4.85 to 5.73 after, another game sharing the card for both). The agent worked out 0.3 to 0.6 ms. To measure alone on the card, and to bring down in the optimisation pass: the late rays are a second hand-over between OpenGL and Vulkan and a second submission each frame, and their answers are not smoothed over time.
+- [ ] **RT22. What entities in reflections cost the CPU.** Measured 2026-11-30 in the test game: with six creatures in view the frame's CPU time was about 0.4 ms more than before RT7 (3.9 to 4.3 ms world pass; noisy, one sample each). The agent worked out 0.13 ms for twenty creatures. To measure alone on the card, and to find whether it is the writer's per-quad colour, the texture tables or the copy to the tracer (`ShapeWriter`, `TextureLooks`, `docs/phases/14-entities-in-reflections.md`).
+- [ ] **RT23. What steadying the lamps' shadows costs.** Measured 2026-11-30 at 3840x2160 with DLSS quality: the "lamp shadows" stage is 0.27 to 0.45 ms GPU among lamps at night and 0.08 ms by day with no lamp near; worked out beforehand as 0.05 to 0.12 ms (`trace/lamps.frag`, `trace/airlamps.frag`, `docs/phases/14-lamp-haze-and-lamp-shadows.md`). Also seen in the owner's mod's street of lights: the edges of lamps' pools are grainy where a lamp shines through its own louvres; the lamp rays now change their start each frame for the steadying to smooth, and whether that is enough was not judged in motion.
 - [ ] **E11. What moving structures and the Flywheel backend cost where there are none.** Measured 2026-11-30 by switching the three settings off and on six times in one session over a lake with nothing of Create's or Sable's in view (3840x2160, DLSS quality, rays on, the owner's game sharing the card): about 148 frames a second with them on against 155 off, the world pass about 0.35 ms longer on the CPU. It should be nearly nothing. To find in the optimisation pass.
 - [x] **B10. A sub-level drawn by Sable itself reads too bright and washed.** The owner, 2026-11-30, in a build from before E5: the face of an upside-down Sable object turned to the air "is glowing even though it shouldn't be". Reproduced in the test game with a deck of planks flipped in a pool. Cured by E5 where the engine draws the sub-level, which is the default: its planks are then the colour of an upright deck's top in the same sun (about 170, 122, 60 against 180, 131, 65). What is left is a limit and not a fault to cure here: with Moving Structures switched off, and for a sub-level of one block, Sable draws it and the engine relights it as it does anything it did not draw, by a rougher light than the terrain's, and a wide flat face shows the difference (about 196, 162, 92). One cure was tried and undone: taking the light where the player stands for a thing far from any terrain behind it changed nothing that could be measured, so the estimate of the game's light was not the cause.
 - [x] **B11. A pale line along the edges of things underground, worse in motion.** The owner, 2026-11-30: "when underground in the overworld things can but not always have a white outline that gets worse when you move". Cured the same day. The tracer sends no sun ray for a surface turned from the sun and answered "all of it arrives" for such a pixel, which did no harm there (the lighting gives a surface turned away nothing) but was smoothed with its neighbours' answers (`trace/denoise.frag`): the last row of a floor before a wall that faces away from the sun took a share of the wall's answer, a line of sunlight one pixel wide along every such edge, which shows where it is dark. Such a pixel now answers "none" (`TracedSun`'s shader). Seen in the test game in a dark room dug under a lake at noon: the line along the foot of the walls and round a block on the floor is gone, still and turning; a daylight hillside is as before. Found by showing the lighting's terms apart; tried on the way and undone as making no difference: the ray's start lifted along the stored normal, the stored normal in place of the one worked out from depth in the lighting, and mirrored rays meeting the backs of faces. Kept from the hunt: the dev remote's "layer NAME".
