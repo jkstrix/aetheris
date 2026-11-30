@@ -177,6 +177,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private static final int MAX_LIGHTS = 64;
 	/** Light sources farther from the camera than this, in blocks, are left to the game's light levels. */
 	private static final double LIGHT_RANGE = 48;
+	/** The share of its lamps' light below which a lamp is faint at a pixel, at the setting "Not for Faint Lamps" (gfx.vk.LampKeeping's FAINT_SHARE). */
+	private static final float FAINT_LAMPS_SHARE = 0.02f;
 	/** Lists of draw commands the culling shader fills for each mesh buffer: the two passes of the view, and each shadow map. */
 	private static final int LISTS = 5;
 	/** The list the culling shader fills for one face of one light's shadow pictures, used again for each. */
@@ -404,6 +406,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * counted for the turn.
 	 */
 	private int tracedLampRays = 1, tracedBounceRays = 1, lampsHalf = -1, rayTurns;
+	/** Whether lamps too faint at a pixel to matter are asked about (setTracedFaintLamps): 1 every lamp, 2 not the faint ones. */
+	private int tracedFaintLamps = 1;
 	/** Where the frame's numbers for those (uRayShares, lib/terrain_frame.glsl) are in the uniform block. */
 	static final int RAY_SHARES_AT = 2800;
 	private final float[] mirrorLight = new float[11];
@@ -555,6 +559,12 @@ public final class TerrainRenderer implements AutoCloseable {
 	private double[] creatureLights = new double[0];
 	/** Lights from outside that the game's light levels know nothing of (AddedLights), and which of them were chosen. */
 	private double[] addedLights = new double[0];
+	/**
+	 * The view the lights were last chosen by, where there were more within range than places for them and a tracer to
+	 * read them (open item RT28: LampsInView); whether the last choosing went by it.
+	 */
+	private final LampsInView lampsInView = new LampsInView();
+	private boolean lightsByView;
 	private boolean[] addedInUse = new boolean[0];
 	/** Which of the chosen lights may have shadow pictures, in order (assignLightPlaces). */
 	private final int[] picturedLights = new int[MAX_SHADOWED_LIGHTS];
@@ -1279,7 +1289,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			return;
 		}
 		double dx = view.cameraX() - gatheredX, dy = view.cameraY() - gatheredY, dz = view.cameraZ() - gatheredZ;
-		if (terrain.lightsVersion() == gatheredVersion && dx * dx + dy * dy + dz * dz < 4)
+		// (and again once the view has turned by half the margin it was chosen with, where it was chosen by the view)
+		boolean turned = lightsByView && !lampsInView.stillCovers(view.viewProjection());
+		if (terrain.lightsVersion() == gatheredVersion && dx * dx + dy * dy + dz * dz < 4 && !turned)
 			return;
 		gatheredVersion = terrain.lightsVersion();
 		gatheredX = view.cameraX();
@@ -1298,6 +1310,26 @@ public final class TerrainRenderer implements AutoCloseable {
 		java.util.Arrays.sort(lightCandidates, 0, candidateCount, NEAREST_FIRST);
 		// one place is kept for a carried light
 		int count = Math.min(MAX_LIGHTS - 1, candidateCount);
+		// Where there are more lights within range than places, and a tracer to read them, those whose reach can meet the view
+		// are given places first, nearest first, and the rest after, nearest first (open item RT28: LampsInView; a light
+		// whose reach lies wholly outside the view lights no pixel). Not without a tracer, nor where every light has a place:
+		// there the lights are chosen as they always were. (-Daetheris.lampsByDistance=true, or the dev remote's "prop", the
+		// nearest always, as before, to compare.)
+		lightsByView = candidateCount > count && sunTracer != null && !tracerFailed && !Boolean.getBoolean("aetheris.lampsByDistance");
+		if (lightsByView) {
+			lampsInView.gather(view.viewProjection());
+			int seen = 0;
+			double[][] behind = new double[candidateCount][];
+			int unseen = 0;
+			for (int i = 0; i < candidateCount; i++) {
+				double[] one = lightCandidates[i];
+				if (lampsInView.holds(one[1] - gatheredX, one[2] - gatheredY, one[3] - gatheredZ, one[4]))
+					lightCandidates[seen++] = one;
+				else
+					behind[unseen++] = one;
+			}
+			System.arraycopy(behind, 0, lightCandidates, seen, unseen);
+		}
 		java.util.Arrays.fill(addedInUse, false);
 		// Whether the places and the grid made last time stand: they depend on where each light is, how far it reaches and
 		// its marks (which say whether it may have shadow pictures), not on its colour. A light from outside that flickers
@@ -2154,6 +2186,16 @@ public final class TerrainRenderer implements AutoCloseable {
 		tracedBounceRays = Math.max(1, Math.min(4, bounceRays));
 	}
 
+	/**
+	 * Whether lamps too faint at a pixel to matter are asked about while there is a tracer (open item RT28,
+	 * docs/phases/15-culling-the-lights.md): 1, every lamp in reach, as the picture was approved (the default); 2, a lamp
+	 * giving a rough surface less than a fiftieth of its lamps' light is not asked about where its way is not proven clear,
+	 * and is taken as stopped there (SunTracer.setFaintLamps).
+	 */
+	public void setTracedFaintLamps(int faintLamps) {
+		tracedFaintLamps = Math.max(1, Math.min(2, faintLamps));
+	}
+
 	public SunTracer sunTracer() {
 		return sunTracer;
 	}
@@ -2178,7 +2220,8 @@ public final class TerrainRenderer implements AutoCloseable {
 				return;
 			// (stored by a compute shader, not drawn: shaders/trace/depth.comp says why)
 			device.dispatchCompute(traceDepthProgram, List.of(),
-				List.of(new TextureBinding(0, depthCopy, layerSampler), new TextureBinding(1, normal, layerSampler)), List.of(new ImageBinding(0, image, 0)), uniforms,
+				List.of(new TextureBinding(0, depthCopy, layerSampler), new TextureBinding(1, normal, layerSampler), new TextureBinding(2, material, layerSampler)),
+				List.of(new ImageBinding(0, image, 0)), uniforms,
 				(image.width() + 7) / 8, (image.height() + 7) / 8, 1);
 			// the block atlas, for rays to read where quads have holes: sent when it is first seen and when it is made again
 			GpuTexture blocks = texture(view.atlasHandle(), true);
@@ -2238,6 +2281,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			// steadying are told which, uRayShares and the lamps' region)
 			int half = tracedLampRays >= 2 ? rayTurns++ & 1 : -1;
 			sunTracer.setRayShares(half < 0 ? 0 : 1 + half, tracedBounceRays);
+			sunTracer.setFaintLamps(tracedFaintLamps >= 2 ? FAINT_LAMPS_SHARE : 0);
 			tracedLight = sunTracer.trace(view.cameraX(), view.cameraY(), view.cameraZ(), uniformBytes.getInt(176), uniformBytes.getInt(180), uniformBytes.getInt(184), uniformBytes.getFloat(192),
 				uniformBytes.getFloat(196), uniformBytes.getFloat(200), uniformBytes.getFloat(336), uniformBytes.getFloat(340), uniformBytes.getFloat(344), tracerLights, lit,
 				mirror != null ? mirrorLight : null);

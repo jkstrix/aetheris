@@ -138,6 +138,10 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 				(caption, value) -> Options.genericValueLabel(caption, value == 1 ? Component.translatable("aetheris.options.tracedBounceRays.all")
 					: Component.translatable("aetheris.options.tracedBounceRays.oneIn", value)),
 				new OptionInstance.IntRange(1, 4), AetherisConfig.TRACED_BOUNCE_RAYS.get(), AetherisConfig.TRACED_BOUNCE_RAYS::set));
+		// lamps too faint at a pixel to matter (docs/phases/15-culling-the-lights.md)
+		list.addSmall(new OptionInstance<>("aetheris.options.tracedFaintLamps", tip("tracedFaintLamps"),
+			(caption, value) -> Options.genericValueLabel(caption, Component.translatable(value == 1 ? "aetheris.options.tracedFaintLamps.all" : "aetheris.options.tracedFaintLamps.notFaint")),
+			new OptionInstance.IntRange(1, 2), AetherisConfig.TRACED_FAINT_LAMPS.get(), AetherisConfig.TRACED_FAINT_LAMPS::set));
 		// far terrain in the rays' world (docs/phases/14-far-terrain-in-the-ray-scene.md)
 		list.addSmall(toggle("tracedFarTerrain", AetherisConfig.TRACED_FAR_TERRAIN.get(), AetherisConfig.TRACED_FAR_TERRAIN::set));
 		// the engine's own upscaling (docs/architecture/13-upscaling-and-frame-generation.md, stages U1 to U4)
