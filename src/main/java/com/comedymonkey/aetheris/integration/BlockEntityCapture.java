@@ -40,7 +40,8 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  * <p>
  * The shapes are kept relative to a fixed point near the camera, which moves only when the camera crosses into another
  * 64-block cell, so that standing shapes taken twice are the same bytes and are not built again. When they are taken
- * is CaptureSchedule's: once a game tick, and every frame while they change.
+ * is CaptureSchedule's: once a game tick, and every frame while they change; and when a texture not known when they were
+ * last taken has become known.
  */
 final class BlockEntityCapture {
 	/** No more quads than this are kept: some three thousand chests' worth. */
@@ -83,7 +84,8 @@ final class BlockEntityCapture {
 		if (failed || mc.level == null || renderer.sunTracer() == null)
 			return;
 		long tick = mc.level.getGameTime();
-		if (!SCHEDULE.due(tick))
+		// (and when a texture the last capture did not know is known now: taken again, as it would come out otherwise)
+		if (!SCHEDULE.due(tick) && !WRITER.texturesNowKnown(TextureLooks.SOURCE))
 			return;
 		double anchorX = Math.floor(cameraX / ANCHOR) * ANCHOR, anchorY = Math.floor(cameraY / ANCHOR) * ANCHOR, anchorZ = Math.floor(cameraZ / ANCHOR) * ANCHOR;
 		WRITER.begin(TextureLooks.SOURCE);
@@ -158,8 +160,8 @@ final class BlockEntityCapture {
 		}
 		if (SCHEDULE.taken(tick, WRITER.corners(), quads * ShapeWriter.QUAD_BYTES, WRITER.looks(), quads * ShapeLooks.BYTES))
 			renderer.sunTracer().setBlockEntities(WRITER.corners(), WRITER.looks(), quads, anchorX, anchorY, anchorZ);
-		// (a texture not yet read back: taken again the next frame, when it may be)
-		if (WRITER.unknown())
-			SCHEDULE.again();
+		// (A texture not yet read back has its quads kept, grey, until it is known, and then the shapes are taken again: see
+		// the top. They were taken again every frame until then, which for a texture the game had not loaded, of a creature's
+		// head on a skull nobody had looked at, was every frame for good: docs/phases/15-cost-of-entities-in-the-ray-scene.md.)
 	}
 }

@@ -1,0 +1,315 @@
+package com.comedymonkey.aetheris.integration;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+
+import com.comedymonkey.aetheris.terrain.ShapeLooks;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+
+/**
+ * Copying the quads of things that have not changed from the capture before, instead of drawing them again (ReusedShapes,
+ * as EntityCapture uses it): what is given to the tracer is, frame by frame, byte for byte what drawing every thing again
+ * whenever any of them changed gave (the way it was before), for things standing still, walking, swaying between ticks,
+ * changing what they hold between ticks, coming and going, and for textures read again; and far fewer are drawn.
+ */
+class ReusedShapesTest {
+	/** A made-up creature: a body where it is, a head turned its way, and an arm that sways with the time if it is one that does. */
+	private static final class Creature {
+		float x, z, head;
+		int tick, holding;
+		boolean walking, sways;
+		Object texture = "skin";
+
+		/** What of it says it may have changed (as EntityCapture.mark does: its place, its head, its tick, what it holds, and the moment while it walks). */
+		long mark(float partialTick) {
+			long mark = 17;
+			mark = mark * 31 + Float.floatToIntBits(x);
+			mark = mark * 31 + Float.floatToIntBits(z);
+			mark = mark * 31 + Float.floatToIntBits(head);
+			mark = mark * 31 + tick;
+			mark = mark * 31 + holding;
+			if (walking)
+				mark = mark * 31 + Float.floatToIntBits(partialTick);
+			return mark;
+		}
+
+		/** Drawn as a renderer draws: a body, a head, an arm, and what it holds in a lane of its own. */
+		void draw(ShapeWriter writer, float partialTick) {
+			VertexConsumer body = writer.lane("body", texture), held = writer.lane("held", "white");
+			box(body, x, 0, z, 0.8f, 0xFFFFFFFF);
+			box(body, x + (float) Math.sin(head) * 0.2f, 1, z + (float) Math.cos(head) * 0.2f, 0.4f, 0xFFFFFFFF);
+			float sway = sways ? (float) Math.sin((tick + partialTick) * 0.3f) * 0.1f : 0;
+			float swing = walking ? (float) Math.sin((tick + partialTick) * 1.7f) * 0.3f : 0;
+			box(body, x + 0.5f + sway, 0.6f + swing, z, 0.2f, 0xFFFFFFFF);
+			if (holding != 0)
+				box(held, x + 0.5f, 0.4f, z + 0.2f, 0.1f, 0xFF000000 | holding * 0x10305);
+		}
+	}
+
+	/** One face of a box (enough for a quad that moves with it). */
+	private static void box(VertexConsumer lane, float x, float y, float z, float size, int argb) {
+		float[][] corners = {{x, y, z}, {x, y, z + size}, {x + size, y, z + size}, {x + size, y, z}};
+		for (float[] corner : corners)
+			lane.addVertex(corner[0], corner[1], corner[2], argb, corner[0] * 0.1f % 1, corner[2] * 0.1f % 1, 0, 0xF000F0, 0, 1, 0);
+	}
+
+	private static byte[] bytes(ShapeWriter writer, int quads) {
+		byte[] out = new byte[quads * (ShapeWriter.QUAD_BYTES + ShapeLooks.BYTES)];
+		writer.corners().get(0, out, 0, quads * ShapeWriter.QUAD_BYTES);
+		writer.looks().get(0, out, quads * ShapeWriter.QUAD_BYTES, quads * ShapeLooks.BYTES);
+		return out;
+	}
+
+	/** The way it was: every creature drawn again whenever the mark of all of them changed; the last given otherwise. */
+	private static final class AsBefore {
+		final ShapeWriter writer = new ShapeWriter(4096);
+		long taken = Long.MIN_VALUE;
+		byte[] given = new byte[0];
+		int draws;
+
+		byte[] frame(List<Creature> creatures, float partialTick, ShapeWriter.Textures textures, int generation) {
+			long all = 17 * 31 + generation;
+			for (Creature creature : creatures)
+				all = all * 31 + creature.mark(partialTick);
+			if (all == taken)
+				return given;
+			taken = all;
+			writer.begin(textures);
+			for (Creature creature : creatures) {
+				writer.thing();
+				creature.draw(writer, partialTick);
+				draws++;
+			}
+			given = bytes(writer, writer.finish());
+			return given;
+		}
+	}
+
+	/** As EntityCapture does it now: taken when the mark of all of them changed, the unchanged copied. */
+	private static final class AsNow {
+		final ShapeWriter writer = new ShapeWriter(4096, true);
+		final ReusedShapes reused = new ReusedShapes(writer);
+		long taken = Long.MIN_VALUE;
+		byte[] given = new byte[0];
+		int draws;
+
+		byte[] frame(List<Creature> creatures, long tick, float partialTick, ShapeWriter.Textures textures, int generation) {
+			long all = 17 * 31 + generation;
+			for (Creature creature : creatures)
+				all = all * 31 + creature.mark(partialTick);
+			if (all == taken && !writer.texturesNowKnown(textures))
+				return given;
+			taken = all;
+			writer.begin(textures);
+			reused.begin(tick, generation);
+			for (Creature creature : creatures) {
+				if (reused.reuse(creature, creature.mark(partialTick)))
+					continue;
+				creature.draw(writer, partialTick);
+				draws++;
+				reused.drawn();
+			}
+			int quads = writer.finish();
+			reused.finish();
+			given = bytes(writer, quads);
+			return given;
+		}
+	}
+
+	@Test
+	void whatIsGivenIsWhatDrawingEveryCreatureAgainGaveFrameByFrameAndFewerAreDrawn() {
+		Map<Object, TextureMeans> known = new HashMap<>();
+		known.put("white", TextureMeans.WHITE);
+		known.put("skin", TextureMeans.NONE);
+		ShapeWriter.Textures textures = known::get;
+		List<Creature> creatures = new ArrayList<>();
+		for (int i = 0; i < 8; i++) {
+			Creature creature = new Creature();
+			creature.x = i * 2;
+			creature.z = i % 3;
+			creature.head = i * 0.3f;
+			creatures.add(creature);
+		}
+		// a cow walking about, a player whose arms sway, one holding something
+		creatures.get(1).walking = true;
+		creatures.get(2).sways = true;
+		creatures.get(5).holding = 3;
+		AsBefore before = new AsBefore();
+		AsNow now = new AsNow();
+		int generation = 0;
+		Creature visitor = new Creature();
+		visitor.x = 40;
+		// 16 frames a tick at first (a fast frame rate), then 3 (a slow one)
+		long tick = 100;
+		float partialTick = 0;
+		for (int frame = 0; frame < 400; frame++) {
+			partialTick += frame < 200 ? 1 / 16f : 1 / 3f;
+			if (partialTick >= 1) {
+				partialTick -= 1;
+				tick++;
+				for (Creature creature : creatures)
+					creature.tick++;
+				creatures.get(1).x += 0.05f;
+				// the walking one stops a while
+				creatures.get(1).walking = tick % 20 < 15;
+			}
+			if (frame % 37 == 5)
+				creatures.get(4).head += 0.1f;
+			// what one holds changes between ticks (as the game applies what the server sends whenever it comes)
+			if (frame == 90)
+				creatures.get(5).holding = 7;
+			if (frame == 130)
+				creatures.add(3, visitor);
+			if (frame == 170)
+				creatures.remove(visitor);
+			if (frame == 230) {
+				// a texture read again (a resource pack's): every quad written with it is to be written afresh
+				known.put("skin", TextureMeans.WHITE);
+				generation++;
+			}
+			byte[] expected = before.frame(creatures, partialTick, textures, generation);
+			byte[] given = now.frame(creatures, tick, partialTick, textures, generation);
+			assertTrue(java.util.Arrays.equals(expected, given), "frame " + frame + " given as drawing them all gave it");
+		}
+		// (eight creatures, two of them drawn every frame, the walker and the swayer: at sixteen frames a tick the other six
+		// are drawn twice a tick, not sixteen times; at three frames a tick twice, not three times)
+		assertTrue(now.draws * 5 < before.draws * 3, "fewer drawn: " + now.draws + " against " + before.draws);
+	}
+
+	@Test
+	void anUnchangedCreatureIsTriedOnceInATickThenCopiedAndOneThatSwaysIsDrawnEachTime() {
+		ShapeWriter writer = new ShapeWriter(64, true);
+		ReusedShapes reused = new ReusedShapes(writer);
+		Creature still = new Creature(), swaying = new Creature();
+		swaying.sways = true;
+		swaying.x = 3;
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		int[][] counts = new int[4][];
+		float[] moments = {0.1f, 0.3f, 0.5f, 0.7f};
+		for (int frame = 0; frame < 4; frame++) {
+			writer.begin(textures);
+			reused.begin(7, 0);
+			for (Creature creature : List.of(still, swaying))
+				if (!reused.reuse(creature, creature.mark(moments[frame]))) {
+					creature.draw(writer, moments[frame]);
+					reused.drawn();
+				}
+			writer.finish();
+			reused.finish();
+			counts[frame] = new int[] {reused.drawnCount(), reused.triedCount(), reused.copiedCount()};
+		}
+		assertArrayEqualsWith(new int[] {2, 0, 0}, counts[0], "the first frame: both new");
+		assertArrayEqualsWith(new int[] {0, 2, 0}, counts[1], "the second: both tried, being unchanged by their marks");
+		assertArrayEqualsWith(new int[] {1, 0, 1}, counts[2], "the third: the still one copied, the swaying one drawn");
+		assertArrayEqualsWith(new int[] {1, 0, 1}, counts[3], "and so for the rest of the tick");
+		// a new tick: its tick is in its mark, so both are drawn, and tried again after
+		still.tick++;
+		swaying.tick++;
+		writer.begin(textures);
+		reused.begin(8, 0);
+		for (Creature creature : List.of(still, swaying))
+			if (!reused.reuse(creature, creature.mark(0.2f))) {
+				creature.draw(writer, 0.2f);
+				reused.drawn();
+			}
+		writer.finish();
+		reused.finish();
+		assertEquals(2, reused.drawnCount());
+	}
+
+	private static void assertArrayEqualsWith(int[] expected, int[] actual, String message) {
+		assertEquals(java.util.Arrays.toString(expected), java.util.Arrays.toString(actual), message + " (drawn, tried, copied)");
+	}
+
+	@Test
+	void quadsWrittenWithATextureNotYetKnownAreNotCopiedButDrawnAgainOnceItIs() {
+		Map<Object, TextureMeans> known = new HashMap<>();
+		ShapeWriter.Textures textures = known::get;
+		ShapeWriter writer = new ShapeWriter(64, true);
+		ReusedShapes reused = new ReusedShapes(writer);
+		Creature creature = new Creature();
+		for (int frame = 0; frame < 3; frame++) {
+			writer.begin(textures);
+			reused.begin(1, 0);
+			if (!reused.reuse(creature, creature.mark(0))) {
+				creature.draw(writer, 0);
+				reused.drawn();
+			}
+			writer.finish();
+			reused.finish();
+			assertEquals(1, reused.drawnCount(), "frame " + frame + ": its skin not known, it is drawn each time it is taken");
+			assertTrue(writer.unknown());
+			assertEquals(List.of("skin"), writer.unknownTextures());
+			assertFalse(writer.texturesNowKnown(textures), "nothing to take it again for");
+		}
+		known.put("skin", TextureMeans.WHITE);
+		known.put("white", TextureMeans.WHITE);
+		assertTrue(writer.texturesNowKnown(textures), "its skin is known now: to be taken again");
+		writer.begin(textures);
+		reused.begin(1, 0);
+		assertFalse(reused.reuse(creature, creature.mark(0)), "drawn, not copied");
+		creature.draw(writer, 0);
+		reused.drawn();
+		writer.finish();
+		reused.finish();
+		assertFalse(writer.unknown());
+	}
+
+	@Test
+	void whatTheLimitCutOffIsNotCopiedAndWhatIsCopiedPastItIsCutOffAsDrawnQuadsAre() {
+		// room for five quads: three creatures of three quads each do not fit
+		ShapeWriter writer = new ShapeWriter(5, true);
+		ReusedShapes reused = new ReusedShapes(writer);
+		List<Creature> creatures = new ArrayList<>();
+		for (int i = 0; i < 3; i++) {
+			Creature creature = new Creature();
+			creature.x = i;
+			creatures.add(creature);
+		}
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		int[] quads = new int[4];
+		for (int frame = 0; frame < 4; frame++) {
+			writer.begin(textures);
+			reused.begin(1, 0);
+			for (Creature creature : creatures)
+				if (!reused.reuse(creature, creature.mark(0))) {
+					creature.draw(writer, 0);
+					reused.drawn();
+				}
+			quads[frame] = writer.finish();
+			reused.finish();
+			assertTrue(writer.full(), "frame " + frame);
+		}
+		assertEquals("[5, 5, 5, 5]", java.util.Arrays.toString(quads), "the first five, every time");
+		assertTrue(writer.sameAsLast());
+	}
+
+	@Test
+	void forgottenEverythingIsDrawn() {
+		ShapeWriter writer = new ShapeWriter(64, true);
+		ReusedShapes reused = new ReusedShapes(writer);
+		Creature creature = new Creature();
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		for (int frame = 0; frame < 3; frame++) {
+			if (frame == 2)
+				reused.forget();
+			writer.begin(textures);
+			reused.begin(1, 0);
+			if (!reused.reuse(creature, creature.mark(0))) {
+				creature.draw(writer, 0);
+				reused.drawn();
+			}
+			writer.finish();
+			reused.finish();
+		}
+		assertEquals(1, reused.drawnCount(), "after forgetting, drawn as new");
+	}
+}

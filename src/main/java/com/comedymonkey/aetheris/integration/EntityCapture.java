@@ -1,18 +1,23 @@
 package com.comedymonkey.aetheris.integration;
 
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 
 /**
  * The entities' shapes, for the ray tracer (terrain.SunTracer.setEntities): with rays, a creature casts its shadow by
@@ -28,20 +33,36 @@ import net.minecraft.world.entity.Entity;
  * shadow map while another mod (Veil) sends entity drawing to buffers of its own (the owner saw creatures many blocks
  * away drawn on the screen as dark shapes in mid air, and none of them casting a shadow).
  * <p>
- * The shapes are kept relative to where the camera was when they were taken, and taken again only when something in
- * reach has moved or changed its pose.
+ * The shapes are kept relative to a fixed point near the camera, which moves only when the camera crosses into another
+ * 64-block cell (as the block entities' are), and taken again only when something in reach has moved or changed (its
+ * mark, {@link #mark}), or a texture not known when they were taken has become known. Taken again, an entity whose mark
+ * has not changed is not drawn again but copied from the capture before (ReusedShapes), so that what a capture costs goes
+ * with the entities that changed, not with all of them in reach (docs/phases/15-cost-of-entities-in-the-ray-scene.md).
  */
 final class EntityCapture {
 	/** No more quads than this are kept: about four hundred creatures' worth. */
 	private static final int MOST_QUADS = 60_000;
 	private static final int QUAD_BYTES = ShapeWriter.QUAD_BYTES;
+	/** The cell the shapes are kept relative to, in blocks. */
+	private static final double ANCHOR = 64;
+	/** Every equipment slot, once (the game's values() makes a new array each time). */
+	private static final EquipmentSlot[] SLOTS = EquipmentSlot.values();
 
-	private static final ShapeWriter WRITER = new ShapeWriter(MOST_QUADS);
+	private static final ShapeWriter WRITER = new ShapeWriter(MOST_QUADS, true);
+	private static final ReusedShapes REUSED = new ReusedShapes(WRITER);
 	private static long taken = Long.MIN_VALUE;
 	private static boolean failed;
+	/** What the tracer was last given: whether anything since this was forgotten, whether they cast shadows, and where they were kept relative to. */
+	private static boolean handed, handedCastShadows;
+	private static double handedX, handedY, handedZ;
+	/** Where the last capture's shapes were kept relative to. */
+	private static double takenX = Double.NaN, takenY = Double.NaN, takenZ = Double.NaN;
+	/** This frame's entities in reach, in the order the game lists them, and each one's mark. */
+	private static final ArrayList<Entity> IN_REACH = new ArrayList<>();
+	private static long[] marks = new long[64];
 
-	/** Which render types draw what is kept: decided once for each, by its kind and name. */
-	private static final Map<RenderType, Boolean> KEPT = new IdentityHashMap<>();
+	/** What each render type is written into: its lane in the writer, or nothing (decided once for each, by its kind and name). */
+	private static final Map<RenderType, VertexConsumer> LANES = new IdentityHashMap<>();
 
 	/**
 	 * Quads are kept, except what is not a thing or lies on one and adds nothing to its shape (ShapeKinds.castsShadow):
@@ -52,18 +73,19 @@ final class EntityCapture {
 	 * an enchantment (drawn over an item's own quads, it wrote every corner twice), glowing eyes (the head drawn again) and
 	 * a charged creeper's swirl. Lines (a fishing line) and strips (a lead) are not quads, and none of them is kept.
 	 */
-	private static final MultiBufferSource SOURCE = type -> kept(type) ? WRITER.lane(type, TextureLooks.textureOf(type)) : ShapeWriter.NOTHING;
+	private static final MultiBufferSource SOURCE = EntityCapture::laneOf;
 
-	private static boolean kept(RenderType type) {
-		Boolean known = KEPT.get(type);
-		if (known == null) {
-			known = type.mode() == VertexFormat.Mode.QUADS && ShapeKinds.castsShadow(type.name);
+	private static VertexConsumer laneOf(RenderType type) {
+		VertexConsumer lane = LANES.get(type);
+		if (lane == null) {
+			boolean kept = type.mode() == VertexFormat.Mode.QUADS && ShapeKinds.castsShadow(type.name);
+			lane = kept ? WRITER.lane(type, TextureLooks.textureOf(type)) : ShapeWriter.NOTHING;
 			// (a mod that makes a render type each time it draws would fill this without end)
-			if (KEPT.size() >= 4096)
-				KEPT.clear();
-			KEPT.put(type, known);
+			if (LANES.size() >= 4096)
+				LANES.clear();
+			LANES.put(type, lane);
 		}
-		return known;
+		return lane;
 	}
 
 	private EntityCapture() {}
@@ -71,6 +93,9 @@ final class EntityCapture {
 	/** Forgets what was taken, so that the next call takes everything afresh (a new tracer has nothing). */
 	static void forget() {
 		taken = Long.MIN_VALUE;
+		handed = false;
+		REUSED.forget();
+		IN_REACH.clear();
 	}
 
 	/** What this frame's entities are measured by: the camera, how far through the tick it is, the reach squared. */
@@ -116,44 +141,72 @@ final class EntityCapture {
 			return;
 		double limit = (double) reach * reach;
 		frame(partialTick, cameraX, cameraY, cameraZ, limit);
-		// (whether they cast shadows is worked into the mark: switching it gives them anew)
+		double anchorX = Math.floor(cameraX / ANCHOR) * ANCHOR, anchorY = Math.floor(cameraY / ANCHOR) * ANCHOR, anchorZ = Math.floor(cameraZ / ANCHOR) * ANCHOR;
+		// (whether they cast shadows, where they are kept relative to and the textures' generation are worked into the
+		// mark: a change in any is a capture)
 		long now = castShadows ? 17 : 19;
+		now = now * 31 + Double.doubleToLongBits(anchorX) * 3 + Double.doubleToLongBits(anchorY) * 5 + Double.doubleToLongBits(anchorZ) * 7;
+		now = now * 31 + TextureLooks.generation();
+		IN_REACH.clear();
 		for (Entity entity : mc.level.entitiesForRendering())
-			if (given(entity, partialTick, cameraX, cameraY, cameraZ, limit))
-				now = mark(now, entity, partialTick);
-		if (now == taken)
+			if (given(entity, partialTick, cameraX, cameraY, cameraZ, limit)) {
+				if (IN_REACH.size() == marks.length)
+					marks = java.util.Arrays.copyOf(marks, marks.length * 2);
+				long mark = mark(17, entity, partialTick);
+				marks[IN_REACH.size()] = mark;
+				IN_REACH.add(entity);
+				now = now * 31 + mark;
+			}
+		// (a texture not known when they were last taken, and known now, makes them come out otherwise: taken again)
+		if (now == taken && !WRITER.texturesNowKnown(TextureLooks.SOURCE))
 			return;
 		taken = now;
+		// (kept relative to another place: nothing of the last capture is where it was)
+		if (anchorX != takenX || anchorY != takenY || anchorZ != takenZ)
+			REUSED.forget();
+		takenX = anchorX;
+		takenY = anchorY;
+		takenZ = anchorZ;
 		WRITER.begin(TextureLooks.SOURCE);
+		REUSED.begin(mc.level.getGameTime(), TextureLooks.generation());
 		EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
 		PoseStack pose = new PoseStack();
 		int quads;
 		try {
 			// the round patch the game draws under an entity is not part of its shape
 			dispatcher.setRenderShadow(false);
-			for (Entity entity : mc.level.entitiesForRendering()) {
-				if (!given(entity, partialTick, cameraX, cameraY, cameraZ, limit))
+			for (int i = 0; i < IN_REACH.size(); i++) {
+				Entity entity = IN_REACH.get(i);
+				if (REUSED.reuse(entity, marks[i]))
 					continue;
-				WRITER.thing();
-				double x = Mth.lerp(partialTick, entity.xOld, entity.getX()) - cameraX, y = Mth.lerp(partialTick, entity.yOld, entity.getY()) - cameraY,
-					z = Mth.lerp(partialTick, entity.zOld, entity.getZ()) - cameraZ;
+				double x = Mth.lerp(partialTick, entity.xOld, entity.getX()) - anchorX, y = Mth.lerp(partialTick, entity.yOld, entity.getY()) - anchorY,
+					z = Mth.lerp(partialTick, entity.zOld, entity.getZ()) - anchorZ;
 				dispatcher.render(entity, x, y, z, Mth.lerp(partialTick, entity.yRotO, entity.getYRot()), partialTick, pose, SOURCE,
 					dispatcher.getPackedLightCoords(entity, partialTick));
+				REUSED.drawn();
 			}
 			// (whole quads only: a shape cut off at the limit loses its last corners)
 			quads = WRITER.finish();
+			REUSED.finish();
 		} catch (RuntimeException e) {
 			// some mod's entity cannot be put through this way: entities cast no traced shadow for the session
 			failed = true;
 			quads = 0;
+			REUSED.forget();
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("An entity could not be given to the ray tracer; entities cast no traced shadows this session", e);
 		} finally {
 			dispatcher.setRenderShadow(true);
 		}
-		// (a texture not yet read back: taken again the next frame, when it may be)
-		if (WRITER.unknown())
-			taken = Long.MIN_VALUE;
-		renderer.sunTracer().setEntities(WRITER.corners(), WRITER.looks(), quads, castShadows, cameraX, cameraY, cameraZ);
+		// What is the same as the tracer has, in the same place and casting shadows as it was, is not given again: the
+		// tracer builds its structure again each time it is given them.
+		if (handed && !failed && castShadows == handedCastShadows && anchorX == handedX && anchorY == handedY && anchorZ == handedZ && WRITER.sameAsLast())
+			return;
+		handed = true;
+		handedCastShadows = castShadows;
+		handedX = anchorX;
+		handedY = anchorY;
+		handedZ = anchorZ;
+		renderer.sunTracer().setEntities(WRITER.corners(), WRITER.looks(), quads, castShadows, anchorX, anchorY, anchorZ);
 	}
 
 	/**
@@ -168,8 +221,16 @@ final class EntityCapture {
 	}
 
 	/**
-	 * {@code mark} with what of an entity says its shape may have changed worked into it: the entities' shapes are taken
-	 * again only when the mark of all of them is not what it was.
+	 * {@code mark} with what of an entity says its shape, or how it looks, may have changed worked into it: an entity is
+	 * drawn again only when its mark is not what it was (ReusedShapes), and the entities' shapes are taken again only when
+	 * the mark of all of them is not what it was.
+	 * <p>
+	 * Where it is drawn, which way it faces, its tick (anything may move some part of itself that cannot be seen from here
+	 * with each tick), and every frame while its limbs are in motion. Besides, what changes in a frame that is not a tick,
+	 * as the game applies what arrives from the server whenever it arrives: its synched data (EntityDataChanges: its pose,
+	 * a sheep's wool and colour, a villager's profession, a horse's markings, the item an item entity is), the way its body
+	 * faces, its being hurt or dying, what it holds and wears (each stack by identity: the game puts in a new stack when one
+	 * changes), and a player's skin.
 	 */
 	static long mark(long mark, Entity entity, float partialTick) {
 		double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()),
@@ -180,10 +241,18 @@ final class EntityCapture {
 		// (anything may be moving some part of itself that cannot be seen from here: it is taken to change every tick,
 		// and every frame while its limbs are in motion)
 		now = now * 31 + entity.tickCount;
-		if (entity instanceof net.minecraft.world.entity.LivingEntity living) {
+		if (entity.getEntityData() instanceof EntityDataChanges changes)
+			now = now * 31 + changes.aetheris$changes();
+		if (entity instanceof LivingEntity living) {
 			now = now * 31 + Float.floatToIntBits(Mth.lerp(partialTick, living.yHeadRotO, living.yHeadRot)) + Float.floatToIntBits(living.getXRot()) * 13L;
 			if (living.walkAnimation.isMoving() || living.swinging || living.isUsingItem())
 				now = now * 31 + Float.floatToIntBits(partialTick);
+			now = now * 31 + Float.floatToIntBits(Mth.rotLerp(partialTick, living.yBodyRotO, living.yBodyRot));
+			now = now * 31 + living.hurtTime * 41 + living.deathTime;
+			for (EquipmentSlot slot : SLOTS)
+				now = now * 31 + System.identityHashCode(living.getItemBySlot(slot));
+			if (living instanceof AbstractClientPlayer player)
+				now = now * 31 + player.getSkin().hashCode();
 		}
 		return now;
 	}
