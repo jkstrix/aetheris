@@ -122,7 +122,9 @@ class TraceShaderTest {
 		}
 		// what each part sends: the second the mirrored and bounced rays alone; the first everything else; the whole all
 		String rays = spaced(shader);
-		assertTrue(rays.contains("if (PART == 2) { mirroredAndBounced(pixel); return; }"));
+		assertTrue(rays.contains("if (PART == 2) { if (pixel.x < size.x && pixel.y < size.y) mirroredAndBounced(pixel); return; }"));
+		// (the first and the whole work out each group's lamps with every thread of the group before any leaves: RT28)
+		assertTrue(rays.contains("uvec2 groupList = lampsOfGroup(pixel, size); if (pixel.x >= size.x || pixel.y >= size.y) return;"));
 		assertTrue(rays.contains("bool mirrors = PART == 0 && (frame.bases.w & 1) != 0 && mirrored(pixel);"));
 		assertTrue(rays.contains("if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors) bouncedOrNot(pixel, place, normal, grain);"));
 		assertTrue(rays.contains("if (PART != 2 && (frame.bases.w & MODE_MAPS) != 0)") && rays.contains("if (PART != 2 && (frame.bases.w & MODE_LATE) != 0)"));
@@ -975,15 +977,18 @@ class TraceShaderTest {
 		frameLayout.put("grids", 16);
 		frameLayout.put("window", 32);
 		frameLayout.put("offset", 48);
-		frameLayout.put("lamp", 64);
-		frameLayout.put("lampAt", 64 + LampKeeping.LAMPS * 16);
-		frameLayout.put("state", 64 + LampKeeping.LAMPS * 32);
+		// (where the rays tell the CPU what they found, written at 64 by record, and whether to walk every lamp, at 72)
+		frameLayout.put("feedback", 64);
+		frameLayout.put("lamp", LampKeeping.LAMP_ENTRIES);
+		frameLayout.put("lampAt", LampKeeping.LAMP_PLACES);
+		frameLayout.put("state", LampKeeping.STATE_WORDS);
 		for (Spirv one : List.of(rays, keeping)) {
 			assertEquals(frameLayout, one.memberOffsets(one.struct("KeptFrame")));
 			assertEquals(LampKeeping.FRAME_BYTES, one.arrayStride(one.struct("KeptFrames"), 0), "a frame's region as long as LampKeeping steps over");
-			assertEquals(Map.of("slot", 0, "ready", 4, "unused0", 8, "unused1", 12), one.memberOffsets(one.struct("KeptLamp")));
+			assertEquals(Map.of("slot", 0, "ready", 4, "why", 8, "unused1", 12), one.memberOffsets(one.struct("KeptLamp")));
 		}
-		assertEquals(LampKeeping.FRAME_BYTES, 64 + LampKeeping.LAMPS * 32 + LampKeeping.STATES * 4);
+		assertEquals(LampKeeping.LAMP_ENTRIES, 80);
+		assertEquals(LampKeeping.FRAME_BYTES, 80 + LampKeeping.LAMPS * 32 + LampKeeping.STATES * 4);
 		assertTrue(LampKeeping.STATES >= LampKeeping.PLACES);
 		assertEquals(constant("MOST_LIGHTS") + 1, LampKeeping.LAMPS, "a light of every frame's region told of");
 		assertEquals(Map.of("head", 0, "where", 16, "low", 32, "high", 48, "rows", 64), keeping.memberOffsets(keeping.struct("Job")));

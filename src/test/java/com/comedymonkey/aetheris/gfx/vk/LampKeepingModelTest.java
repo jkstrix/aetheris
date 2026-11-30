@@ -619,8 +619,9 @@ class LampKeepingModelTest {
 
 	// ---- which lamps have pictures
 
-	/** A slot's picture made, all six faces of it, in one frame. */
+	/** A slot's picture made, all six faces of it, in one frame (what lies near its lamp looked at first, as record does). */
 	static void makeWhole(LampKeeping.Slots slots, int slot, int frame) {
+		slots.lookedAt(slot);
 		for (int face = 0; face < 6; face++) {
 			assertTrue(slots.wanted(slot, frame));
 			assertEquals(face, slots.nextFace(slot, frame));
@@ -636,21 +637,29 @@ class LampKeepingModelTest {
 		slots.slotFor(lamp, 8.5, 70.5, 8.5, 1);
 		slots.endFrame();
 		int slot = slots.slotFor(lamp, 8.5, 70.5, 8.5, 2);
+		// (what lies near a new lamp is looked at before its picture is begun)
+		assertFalse(slots.wanted(slot, 2));
+		slots.lookedAt(slot);
 		assertEquals(0, slots.nextFace(slot, 2));
 		assertEquals(1, slots.nextFace(slot, 2));
 		assertEquals(2, slots.nextFace(slot, 3));
-		// a section by the lamp changes while it is made: begun again, from its first face
+		// a section by the lamp is built again while it is made: what lies near it is looked at again before anything more;
+		// the comparison finds the terrain changed (a block placed by it, told of frame 4): begun again, from its first face
 		slots.sectionChanged(SectionKey.pack(0, 4, 0));
+		assertFalse(slots.wanted(slot, 4), "not before what lies near it has been looked at again");
+		slots.lookedAt(slot);
+		slots.terrainChanged(slot, 4);
 		assertTrue(slots.wanted(slot, 4));
 		assertEquals(0, slots.nextFace(slot, 4));
 		for (int face = 1; face < 6; face++)
 			assertEquals(face, slots.nextFace(slot, 5));
 		assertTrue(slots.ready(slot));
+		assertEquals(LampKeeping.CAUSE_TERRAIN, slots.slots[slot].cause);
 		// the GPU tells of the shapes near it, of a frame before it was begun (4): nothing; of a frame since: made again
 		slots.shapesChanged(slot, 4);
 		assertFalse(slots.wanted(slot, 6));
 		slots.shapesChanged(slot, 6);
-		assertTrue(slots.ready(slot), "the shapes are compared on the GPU each frame: the CPU only makes it again");
+		assertTrue(slots.ready(slot), "what lies near it is compared on the GPU each frame: the CPU only makes it again");
 		assertTrue(slots.wanted(slot, 6 + slots.slots[slot].wait));
 	}
 
@@ -662,6 +671,7 @@ class LampKeepingModelTest {
 		slots.endFrame();
 		int slot = slots.slotFor(still, 100.5, 64.5, -20.5, 2);
 		assertTrue(slot >= 0);
+		slots.lookedAt(slot);
 		assertTrue(slots.wanted(slot, 2));
 		assertFalse(slots.ready(slot));
 		makeWhole(slots, slot, 2);
@@ -678,7 +688,7 @@ class LampKeepingModelTest {
 	}
 
 	@Test
-	void aLampsPictureIsNotBelievedOnceASectionItsQuadsMayReachChangesAndIsMadeAgain() {
+	void aSectionBuiltAgainNearALampHasWhatLiesThereLookedAtAgainAndThePictureIsMadeAgainOnlyIfThatChanged() {
 		LampKeeping.Slots slots = new LampKeeping.Slots();
 		LampKeeping.LampKey lamp = LampKeeping.LampKey.of(32.5, 70.5, 32.5, 15);
 		slots.slotFor(lamp, 32.5, 70.5, 32.5, 1);
@@ -688,15 +698,42 @@ class LampKeepingModelTest {
 		// a section far off: nothing
 		slots.sectionChanged(SectionKey.pack(10, 4, 10));
 		assertTrue(slots.ready(slot));
-		// the section beside the lamp's (32.5 is in section 2; section 1 runs to 32, and its quads reach two blocks further)
+		assertFalse(slots.slots[slot].rehash);
+		// the section beside the lamp's (32.5 is in section 2; section 1 runs to 32, and its quads reach two blocks further):
+		// not read until what lies near it has been looked at again (the same frame, unless a section near it waits to be
+		// built); then read, and not made again while the comparison finds what was there
 		slots.sectionChanged(SectionKey.pack(1, 4, 2));
 		assertFalse(slots.ready(slot));
-		assertTrue(slots.wanted(slot, 3));
-		makeWhole(slots, slot, 3);
+		assertEquals(LampKeeping.WHY_WAITING, slots.why(slot));
+		slots.lookedAt(slot);
+		assertTrue(slots.ready(slot));
+		assertFalse(slots.wanted(slot, 3), "the same blocks built again: the same picture");
+		// the comparison finds the terrain near it changed: made again
+		slots.terrainChanged(slot, 4);
+		assertTrue(slots.wanted(slot, 4));
+		makeWhole(slots, slot, 4);
 		assertTrue(slots.ready(slot));
 		// a section whose quads end more than the sphere and its margin away: two sections off, nothing
 		slots.sectionChanged(SectionKey.pack(0, 4, 2));
 		assertTrue(slots.ready(slot));
+		// and by the switch to compare, as RT27 had it: any section built again near it, and the picture is not read until
+		// made again
+		slots.remakeOnSectionChange = true;
+		slots.sectionChanged(SectionKey.pack(1, 4, 2));
+		slots.lookedAt(slot);
+		assertFalse(slots.ready(slot));
+		assertTrue(slots.wanted(slot, 5));
+		makeWhole(slots, slot, 5);
+		assertEquals(LampKeeping.CAUSE_SECTION, slots.slots[slot].cause);
+		// the sections it looks at: those whose quads may reach its sphere, here its own and the one below x and z's
+		long[] near = slots.sectionsNear(slot);
+		java.util.Set<Long> keys = new java.util.HashSet<>();
+		for (long key : near)
+			keys.add(key);
+		assertTrue(keys.contains(SectionKey.pack(2, 4, 2)) && keys.contains(SectionKey.pack(1, 4, 2)) && keys.contains(SectionKey.pack(2, 4, 1)));
+		assertFalse(keys.contains(SectionKey.pack(0, 4, 2)) || keys.contains(SectionKey.pack(3, 4, 2)));
+		for (long key : near)
+			assertTrue(LampKeeping.Slots.near(slots.slots[slot], key));
 	}
 
 	@Test
