@@ -49,9 +49,9 @@ class PortalCrossingSettingsTest {
 		assertTrue(Files.readString(mixin.resolve("GuiMixin.java")).contains("@Inject(method = \"renderPortalOverlay\", at = @At(\"HEAD\"), cancellable = true, require = 0)"));
 		assertTrue(Files.readString(mixin.resolve("ReceivingLevelScreenMixin.java"))
 			.contains("@Inject(method = \"renderBackground\", at = @At(\"HEAD\"), cancellable = true, require = 0)"));
-		// (and the engine does not depend on them: they are not among the mixins it refuses to start without)
-		String plugin = Files.readString(mixin.resolve("AetherisMixinPlugin.java"));
-		assertTrue(!plugin.contains("\"GuiMixin\"") && !plugin.contains("\"ReceivingLevelScreenMixin\""));
+		// (and the engine does not depend on them: they are among the mixins it switches on without)
+		assertTrue(com.comedymonkey.aetheris.mixin.AetherisMixinPlugin.NOT_DEPENDED_ON.containsKey("GuiMixin"));
+		assertTrue(com.comedymonkey.aetheris.mixin.AetherisMixinPlugin.NOT_DEPENDED_ON.containsKey("ReceivingLevelScreenMixin"));
 	}
 
 	@Test

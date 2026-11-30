@@ -137,7 +137,8 @@ after the interface, either way; the crossing is in it.
 ## The hooks, and why they are safe
 
 All three are `require = 0`: if one does not apply (another mod, another NeoForge build), the game's own effect simply
-stays. None is among the mixins the engine refuses to start without (`AetherisMixinPlugin.TARGETS`).
+stays. None is among the mixins the engine refuses to start without (`AetherisMixinPlugin.TARGETS`); the two new mixin
+classes are in its `NOT_DEPENDED_ON` (the wobble's hook is a new method in `GameRendererMixin`, which was already there).
 
 - **The wobble**: `GameRendererMixin.aetheris$noWobble`, `@ModifyExpressionValue` on the one call of `Mth.lerp(FFF)F` in
   `GameRenderer.renderLevel` (verified: `float f3 = Mth.lerp(f, player.oSpinningEffectIntensity,
@@ -261,7 +262,8 @@ loading screen, exactly as before, and the pass does not exist (nothing made, no
 ## Verified, and not
 
 Verified by unit tests (`crossing/CrossingStrengthTest`, `CrossingTimelineTest`, `CrossingOverridesTest`,
-`CrossingPassTest`, `integration/PortalCrossingSettingsTest`):
+`CrossingPassTest`, `integration/PortalCrossingSettingsTest`: 40 tests; the whole suite after merging main, 932 tests,
+14 skipped as before, none failing):
 
 - the strength is the game's interpolation to the last bit; rising, held, backing out and arriving are told apart;
   across the dimension change with the fields as the game leaves them (frozen copies behind the loading screen, the
