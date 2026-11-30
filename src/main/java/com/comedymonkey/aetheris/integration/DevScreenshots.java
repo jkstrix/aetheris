@@ -482,6 +482,10 @@ final class DevScreenshots {
 			LOGGER.info("  shadow maps drawn that frame: {}; light sources in use: {}; light shadow pictures drawn: {}", engine.terrainRenderer().shadowRedraws(), engine.terrainRenderer().lightsInUse(),
 					engine.terrainRenderer().lightShadowRedraws());
 		}
+		// the whole frame, part by part, on the CPU and on the GPU, the parts adding up to the frame (diag.WholeFrame;
+		// docs/phases/15-the-whole-frame-accounted-for.md); with vanilla rendering, the CPU alone
+		for (String line : com.comedymonkey.aetheris.diag.WholeFrame.lines())
+			LOGGER.info("At the {} picture: {}", name, line);
 	}
 
 	static void grab(Minecraft mc, String name) {

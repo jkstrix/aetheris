@@ -91,7 +91,9 @@ public final class Engine implements AutoCloseable {
 		while ((gpu = levelTimer.poll()).isPresent())
 			levelGpuMillis += (gpu.getAsLong() / 1.0e6 - levelGpuMillis) * 0.1;
 		profiler.begin(terrainScope);
+		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.STREAMING);
 		terrain.frame();
+		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.STREAMING);
 		profiler.end(terrainScope);
 		reportTerrainOnceSettled(nowNanos);
 	}
@@ -236,6 +238,8 @@ public final class Engine implements AutoCloseable {
 		upscaler.close();
 		terrainRenderer.close();
 		terrain.close();
+		// (the whole frame's GPU readings were made on this device, and go before it)
+		com.comedymonkey.aetheris.diag.WholeFrame.deviceClosing(device);
 		device.close();
 	}
 }

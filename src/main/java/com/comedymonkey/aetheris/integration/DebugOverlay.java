@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.comedymonkey.aetheris.core.EngineController;
 import com.comedymonkey.aetheris.diag.EngineReport;
+import com.comedymonkey.aetheris.diag.WholeFrame;
 
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -72,6 +73,17 @@ public final class DebugOverlay implements LayeredDraw.Layer {
 		Minecraft mc = Minecraft.getInstance();
 		if (!AetherisConfig.showOverlay() || mc.options.hideGui || mc.getDebugOverlay().showDebugScreen())
 			return;
+		// (what showing it costs, as a part of the whole frame: the full report costs about a millisecond)
+		WholeFrame.enter(WholeFrame.OVERLAY);
+		try {
+			draw(graphics, mc);
+		} finally {
+			WholeFrame.leave(WholeFrame.OVERLAY);
+		}
+	}
+
+	@SuppressWarnings("deprecation")
+	private void draw(GuiGraphics graphics, Minecraft mc) {
 		long now = System.nanoTime();
 		if (now - refreshed > REFRESH_NANOS) {
 			refreshed = now;

@@ -15,6 +15,7 @@ import org.lwjgl.opengl.GL44;
 import org.lwjgl.opengl.GL45;
 import org.lwjgl.system.MemoryStack;
 
+import com.comedymonkey.aetheris.diag.WholeFrame;
 import com.comedymonkey.aetheris.gfx.api.BufferDesc;
 import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
@@ -176,7 +177,7 @@ public final class Gl46Sharing {
 				EXTSemaphore.glSignalSemaphoreEXT(semaphore, ids(buffers, stack), stack.ints(first.texture, second.texture),
 					stack.ints(EXTSemaphore.GL_LAYOUT_GENERAL_EXT, EXTSemaphore.GL_LAYOUT_GENERAL_EXT));
 			}
-			GL11.glFlush();
+			flush();
 		}
 
 		/**
@@ -201,7 +202,7 @@ public final class Gl46Sharing {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				EXTSemaphore.glSignalSemaphoreEXT(semaphore, ids(buffers, stack), rawIds(textures, stack), generalLayouts(textures.length, stack));
 			}
-			GL11.glFlush();
+			flush();
 		}
 
 		/**
@@ -224,7 +225,7 @@ public final class Gl46Sharing {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				EXTSemaphore.glSignalSemaphoreEXT(semaphore, stack.mallocInt(0), textureIds(textures, stack), generalLayouts(textures.size(), stack));
 			}
-			GL11.glFlush();
+			flush();
 		}
 
 		private static IntBuffer textureIds(Collection<GpuTexture> textures, MemoryStack stack) {
@@ -265,7 +266,7 @@ public final class Gl46Sharing {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				EXTSemaphore.glSignalSemaphoreEXT(semaphore, stack.mallocInt(0), rawIds(textures, stack), generalLayouts(textures.length, stack));
 			}
-			GL11.glFlush();
+			flush();
 		}
 
 		private static IntBuffer rawIds(Texture[] textures, MemoryStack stack) {
@@ -285,7 +286,7 @@ public final class Gl46Sharing {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				EXTSemaphore.glSignalSemaphoreEXT(semaphore, ids(buffers, stack), stack.ints(texture.texture), stack.ints(EXTSemaphore.GL_LAYOUT_GENERAL_EXT));
 			}
-			GL11.glFlush();
+			flush();
 		}
 
 		/**
@@ -303,7 +304,7 @@ public final class Gl46Sharing {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				EXTSemaphore.glSignalSemaphoreEXT(semaphore, stack.mallocInt(0), stack.ints(texture.texture), stack.ints(EXTSemaphore.GL_LAYOUT_GENERAL_EXT));
 			}
-			GL11.glFlush();
+			flush();
 		}
 
 		@Override
@@ -423,6 +424,17 @@ public final class Gl46Sharing {
 		EXTMemoryObject.glMemoryObjectParameteriEXT(memory, EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, dedicated ? GL11.GL_TRUE : GL11.GL_FALSE);
 		EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(memory, bytes, EXTMemoryObjectWin32.GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, handle);
 		return memory;
+	}
+
+	/**
+	 * Sends OpenGL's queued work to the GPU, as each hand-over to the other API must for the other's wait to end. Timed as
+	 * a wait of its own in the whole frame's ledger: the driver blocks here while its queue of work is full, which with the
+	 * picture presented through Vulkan (no buffer swap of OpenGL's to hold the CPU back) is where the CPU waits for the GPU.
+	 */
+	private static void flush() {
+		WholeFrame.enter(WholeFrame.WAIT_FLUSH);
+		GL11.glFlush();
+		WholeFrame.leave(WholeFrame.WAIT_FLUSH);
 	}
 
 	/** Waits until the GPU has finished everything OpenGL has been asked to do. */
