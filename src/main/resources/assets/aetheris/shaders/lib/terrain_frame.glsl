@@ -59,9 +59,15 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// xyz: how far the camera has moved since last frame (added to a position relative to this frame's camera, it gives
 	// the position relative to last frame's), w: 1 when reflections of the screen are on and there is a last frame
 	vec4 uReflection;
-	// Not used. It held the view of the entity shadow map, which went with that map (docs/phases/13); it is kept so that
-	// the members after it keep their places, at which TerrainRenderer writes them.
-	mat4 uUnused;
+	// Where on the screen the picture may be bent this frame (terrain.Bending, terrain/resolve.frag): x0, y0, x1, y1 in the
+	// G-buffer's pixels, inclusive, empty when x0 is past x1; the heat over lava's region, then the portals'. Outside its
+	// region a pixel's taps can find nothing that bends it, and are not taken.
+	vec4 uBendHeat;
+	vec4 uBendPortal;
+	// Not used. These two and the two above held the view of the entity shadow map, which went with that map
+	// (docs/phases/13); they are kept so that the members after them keep their places, at which TerrainRenderer writes them.
+	vec4 uUnusedA;
+	vec4 uUnusedB;
 	// x: not used (it said whether there was an entity shadow map), y: 1 when the sun's shadows on solid terrain have been
 	// traced this frame (terrain/resolve.frag reads them), z: 1 when mirrored rays have been traced this frame
 	// (uTracedMirror), w: 1 when bounced light has been traced and gathered this frame (uTracedBounce)

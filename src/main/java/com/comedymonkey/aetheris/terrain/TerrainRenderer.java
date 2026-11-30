@@ -389,6 +389,16 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuTexture normalAtlas, specularAtlas;
 	private long pbrVersion = -1;
 	private int pbrNormals, pbrSpeculars, pbrTextures;
+	/** Whether a texture's specular map gives off light anywhere (PbrAtlases.anyGlow): see Bending. */
+	private boolean specularGlows;
+	/**
+	 * Where on the screen the heat over lava and the portals may bend the picture this frame (terrain/resolve.frag's
+	 * uBendHeat and uBendPortal), found once the G-buffer is drawn: see Bending, and findBending.
+	 */
+	private final Bending bending = new Bending();
+	private int[] bendHeat = {1, 1, 0, 0}, bendPortal = {1, 1, 0, 0};
+	/** Where lib/terrain_frame.glsl has uBendHeat; uBendPortal follows it. */
+	static final int BEND_AT = 2752;
 
 	private GpuTexture atlas, lightmap;
 	private long atlasHandle = -1, lightmapHandle = -1;
@@ -1431,6 +1441,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		pbrTextures = atlases.textures();
 		pbrNormals = atlases.normals();
 		pbrSpeculars = atlases.speculars();
+		specularGlows = atlases.anyGlow();
 		closePbrAtlases();
 		normalAtlas = upload("normal atlas", atlases.normal());
 		specularAtlas = upload("specular atlas", atlases.specular());
@@ -1574,6 +1585,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			drawFar(view);
 		}
 		drawStructuresAndGuest(view);
+		findBending(view);
 		// (the frame's numbers are written first: the tracer takes the view's matrix and the camera's place from them, and
 		// what stands in them before this is whatever pass came last, a shadow map's or a light's among them)
 		if (sunTracer != null)
@@ -1638,6 +1650,47 @@ public final class TerrainRenderer implements AutoCloseable {
 			gbufferGuest.drawIntoGbuffer(new GbufferGuest.Frame(device, gbuffer, normalAtlas, specularAtlas, atlasSampler, view, engineLighting, sunTracer));
 			device.popDebugGroup();
 		}
+	}
+
+	/**
+	 * Finds where on the screen the heat over lava and the portals may bend the picture this frame (Bending), from the
+	 * quads drawn into the G-buffer that can leave the marks the lighting pass looks for: the terrain's, the moving
+	 * structures', and far terrain's that may be lava. Outside those regions the pass does not look, and the picture is
+	 * exactly what it was when it looked everywhere. {@code -Daetheris.bendEverywhere=true} (or the dev remote's "prop")
+	 * makes both regions the whole screen, as before, to compare.
+	 */
+	private void findBending(View view) {
+		bending.begin(gbufferWidth, gbufferHeight);
+		// (with no look the pass bends nothing, and reads neither region)
+		if (look > 0) {
+			if (Boolean.getBoolean("aetheris.bendEverywhere")) {
+				bending.everywhere();
+			} else {
+				if (specularGlows)
+					bending.portalEverywhere();
+				// the matrix the G-buffer was drawn with, jitter and all
+				Matrix4fc matrix = view.viewProjection();
+				double cameraX = view.cameraX(), cameraY = view.cameraY(), cameraZ = view.cameraZ();
+				terrain.forEachBending((section, marks) -> {
+					double x = SectionKey.x(section) * 16.0 - cameraX, y = SectionKey.y(section) * 16.0 - cameraY, z = SectionKey.z(section) * 16.0 - cameraZ;
+					for (int kind = 0; kind < 2; kind++)
+						if (Bending.has(marks, kind * 6))
+							bending.add(kind == 0 ? Bending.PORTAL : Bending.HEAT, matrix, (float) (x + marks[kind * 6]), (float) (y + marks[kind * 6 + 1]),
+								(float) (z + marks[kind * 6 + 2]), (float) (x + marks[kind * 6 + 3]), (float) (y + marks[kind * 6 + 4]), (float) (z + marks[kind * 6 + 5]));
+				});
+				structures.forEachBending((kinds, lowX, lowY, lowZ, highX, highY, highZ) -> bending.add(kinds, matrix, (float) (lowX - cameraX), (float) (lowY - cameraY),
+					(float) (lowZ - cameraZ), (float) (highX - cameraX), (float) (highY - cameraY), (float) (highZ - cameraZ)));
+				far.forEachHottest((lowX, lowY, lowZ, highX, highY, highZ) -> bending.add(Bending.HEAT, matrix, (float) (lowX - cameraX), (float) (lowY - cameraY),
+					(float) (lowZ - cameraZ), (float) (highX - cameraX), (float) (highY - cameraY), (float) (highZ - cameraZ)));
+			}
+		}
+		bendHeat = bending.heat();
+		bendPortal = bending.portal();
+	}
+
+	/** Where the picture may be bent this frame, in words, for the overlay. */
+	public String describeBending() {
+		return look > 0 ? bending.describe() : "off (no look)";
 	}
 
 	/** Sable's sub-levels and Create's contraptions, for the integration code that knows them to keep up to date. */
@@ -2550,6 +2603,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		uniformBytes.putFloat(2832, view.depthScale()).putFloat(2836, view.depthOffset()).putFloat(2840, volumetric).putFloat(2844, lateRays != null ? 1 : 0);
 		uniformBytes.putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, tracedMirror != null ? 1 : 0).putFloat(2828, bounceTraced ? tracedBounce : 0);
 		previousViewProjection.get(2672, uniformBytes);
+		for (int i = 0; i < 4; i++)
+			uniformBytes.putFloat(BEND_AT + i * 4, bendHeat[i]).putFloat(BEND_AT + 16 + i * 4, bendPortal[i]);
 		uniformBytes.putFloat(2736, (float) (view.cameraX() - previousX)).putFloat(2740, (float) (view.cameraY() - previousY))
 			.putFloat(2744, (float) (view.cameraZ() - previousZ)).putFloat(2748, historyValid && reflections && engineLighting ? 1 : 0);
 		shadowMaps[0].matrix.get(368, uniformBytes);

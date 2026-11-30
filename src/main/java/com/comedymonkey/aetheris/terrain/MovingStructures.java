@@ -116,6 +116,8 @@ public final class MovingStructures implements AutoCloseable {
 		/** Where the eye was, in the part's own blocks, when its blended quads were last put in order. */
 		double sortedX = Double.NaN, sortedY, sortedZ;
 		boolean inTracer;
+		/** Which marks its solid quads can leave in the G-buffer (terrain.Bending's kinds as bits), 0 for none. */
+		int bends;
 
 		Part(Structure owner, int x, int y, int z, long tracerKey) {
 			this.owner = owner;
@@ -409,6 +411,8 @@ public final class MovingStructures implements AutoCloseable {
 		part.opaqueVertices = opaque == null ? 0 : mesh.opaqueVertices() & ~3;
 		part.blendedVertices = blended == null ? 0 : mesh.translucentVertices() & ~3;
 		part.centres = centres;
+		float[] marks = opaque == null ? null : Bending.marks(mesh.opaque(), part.opaqueVertices);
+		part.bends = marks == null ? 0 : (Bending.has(marks, 0) ? Bending.PORTAL : 0) | (Bending.has(marks, 6) ? Bending.HEAT : 0);
 		reserveIndices(Math.max(part.opaqueVertices, part.blendedVertices) / 4);
 		part.owner.changed = true;
 		if (tracer != null)
@@ -462,6 +466,30 @@ public final class MovingStructures implements AutoCloseable {
 			blendedArena.free(part.blended);
 		part.opaque = part.blended = null;
 		part.opaqueVertices = part.blendedVertices = 0;
+		part.bends = 0;
+	}
+
+	/** Told of a box of the world a part that can bend the picture takes up, and which marks it can leave. */
+	@FunctionalInterface
+	public interface BendingVisitor {
+		void accept(int kinds, double lowX, double lowY, double lowZ, double highX, double highY, double highZ);
+	}
+
+	/**
+	 * Visits every part drawn into the G-buffer (of a structure that is to be seen, and placed) whose solid quads can leave
+	 * a mark that bends the picture (terrain.Bending): its whole box as it is placed now.
+	 */
+	public void forEachBending(BendingVisitor visitor) {
+		for (Structure structure : structures.values()) {
+			if (!structure.visible || !structure.placed)
+				continue;
+			for (Part part : structure.parts.values()) {
+				if (part.bends == 0 || part.opaque == null)
+					continue;
+				double[] box = partBox(part, null);
+				visitor.accept(part.bends, box[0], box[1], box[2], box[3], box[4], box[5]);
+			}
+		}
 	}
 
 	private void release(Part part) {

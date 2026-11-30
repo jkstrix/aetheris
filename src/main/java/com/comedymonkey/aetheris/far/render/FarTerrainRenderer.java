@@ -104,6 +104,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		int quads, minY, maxY, tileMask;
 		/** Where each face's quads begin in the mesh (FarMesher.Mesh.faceStarts). */
 		int[] faceStarts;
+		/** The box of its quads that may be drawn as lava (FarQuads.hottest), null for none. */
+		int[] hottest;
 		long readyNanos, unwantedNanos;
 		double distance;
 
@@ -127,7 +129,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		}
 	}
 
-	private record Result(Patch patch, int version, FarMesher.Mesh mesh, long nanos) {}
+	private record Result(Patch patch, int version, FarMesher.Mesh mesh, int[] hottest, long nanos) {}
 
 	/** The commands and per-patch numbers of one pass, and the buffers they are sent in. */
 	private final class DrawList implements AutoCloseable {
@@ -448,6 +450,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			patch.range = range;
 			patch.quads = mesh.count();
 			patch.faceStarts = mesh.faceStarts();
+			patch.hottest = result.hottest;
 			patch.minY = mesh.minY();
 			patch.maxY = mesh.maxY();
 			patch.tileMask = mesh.tileMask();
@@ -572,6 +575,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			}
 		CompletableFuture.allOf(asked).whenCompleteAsync((nothing, error) -> {
 			FarMesher.Mesh mesh = null;
+			int[] hottest = null;
 			long began = System.nanoTime();
 			try {
 				if (!patch.cancelled) {
@@ -579,11 +583,12 @@ public final class FarTerrainRenderer implements AutoCloseable {
 					for (int i = 0; i < asked.length; i++)
 						tiles[i] = asked[i].getNow(null);
 					mesh = FarMesher.mesh(tiles);
+					hottest = FarQuads.hottest(mesh);
 				}
 			} catch (RuntimeException e) {
 				LOGGER.warn("Far terrain: a patch could not be meshed (level {}, {} {})", patch.level, patch.x, patch.z, e);
 			}
-			finished.add(new Result(patch, version, mesh, System.nanoTime() - began));
+			finished.add(new Result(patch, version, mesh, hottest, System.nanoTime() - began));
 		}, workers);
 	}
 
@@ -797,6 +802,28 @@ public final class FarTerrainRenderer implements AutoCloseable {
 
 	public int drawCalls() {
 		return drawCalls;
+	}
+
+	/** Told of a box of the world, in blocks. */
+	@FunctionalInterface
+	public interface BoxVisitor {
+		void accept(double lowX, double lowY, double lowZ, double highX, double highY, double highZ);
+	}
+
+	/**
+	 * Visits, for every patch drawn into the G-buffer this frame ({@link #draw}), the box of its quads that may be drawn
+	 * as lava (the strongest light: far/terrain.frag), for the heat over lava that bends the picture (terrain.Bending).
+	 */
+	public void forEachHottest(BoxVisitor visitor) {
+		for (int i = 0; i < patchesDrawn; i++) {
+			Patch patch = viewList.chosen.get(i);
+			int[] box = patch.hottest;
+			if (box == null)
+				continue;
+			double x = (double) patch.x * patch.blocks(), z = (double) patch.z * patch.blocks();
+			visitor.accept(x + ((long) box[0] << patch.level), box[1], z + ((long) box[2] << patch.level), x + ((long) box[3] << patch.level), box[4],
+				z + ((long) box[5] << patch.level));
+		}
 	}
 
 	// ---- the far shadow map
