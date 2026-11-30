@@ -131,6 +131,24 @@ public final class MovingStructureFeed {
 		}
 	}
 
+	/** The CPU time of telling the renderer of the structures and of Flywheel each frame, smoothed, in nanoseconds. */
+	private static double preparingNanos;
+
+	/** How long telling the renderer of the structures and of Flywheel took this frame (AetherisClient times the two). */
+	static void prepared(long nanos) {
+		preparingNanos += (nanos - preparingNanos) * 0.05;
+	}
+
+	/**
+	 * What there is of moving structures and of Flywheel this frame, and what preparing them costs, as a line for the
+	 * report (docs/phases/15-idle-cost-of-moving-structures.md says what to read in it).
+	 */
+	static String describe(TerrainRenderer renderer) {
+		return String.format(java.util.Locale.ROOT, "moving structures: setting %s, Sable %s, Create %s; %s; told of in %.1f us CPU a frame; %s",
+			settingOn() ? "on" : "off", !SABLE ? "absent" : sableBroken ? "given up on" : "there", !CREATE ? "absent" : createBroken ? "given up on" : "there",
+			renderer.structures().structureCount() > 0 ? renderer.structures().describe() : "none", preparingNanos / 1000, FlywheelFeed.describe());
+	}
+
 	/** Told of a block entity of a moving structure, with that structure's placement (scene.StructurePlacement). */
 	@FunctionalInterface
 	public interface BlockEntityVisitor {

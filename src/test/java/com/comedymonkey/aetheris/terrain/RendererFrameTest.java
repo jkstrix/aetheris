@@ -318,6 +318,37 @@ class RendererFrameTest {
 		}
 	}
 
+	/**
+	 * With something drawing into the G-buffer besides the terrain (Flywheel, through the engine's backend) and no moving
+	 * structure in the world, the frame is the frame there is without either, the guest's own call aside: the frame's
+	 * numbers are sent whole twice, as ever, and nothing is drawn or bound for structures there are none of.
+	 */
+	@Test
+	void aGuestWithNoStructuresAddsNothingToTheFrameButItsOwnCall() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			rig.section(HERE, false);
+			rig.draw();
+			int draws = rig.fake.draws.size();
+			rig.wholeSendings = 0;
+			rig.draw();
+			int drawsWithout = rig.fake.draws.size() - draws;
+			assertEquals(2, rig.wholeSendings);
+
+			int[] asked = new int[1];
+			rig.renderer.setGbufferGuest(frame -> asked[0]++);
+			rig.draw();
+			rig.wholeSendings = 0;
+			rig.fake.debugGroups.clear();
+			draws = rig.fake.draws.size();
+			rig.draw();
+			assertEquals(2, asked[0], "the guest is asked once in each solid pass");
+			assertEquals(2, rig.wholeSendings, "the frame's numbers are not sent a third time for structures there are none of");
+			assertEquals(drawsWithout, rig.fake.draws.size() - draws, "nor is anything drawn for them");
+			assertTrue(rig.fake.debugGroups.contains("foreign geometry into the g-buffer"));
+			assertFalse(rig.fake.debugGroups.contains("moving structures"));
+		}
+	}
+
 	/** The light grid is made and sent only when the lights chosen, or the grid's place, have changed. */
 	@Test
 	void theLightGridIsSentOnlyWhenItChanges() throws InterruptedException {
