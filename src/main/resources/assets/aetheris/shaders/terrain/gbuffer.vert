@@ -15,6 +15,7 @@ flat out vec3 vNormal;
 flat out vec3 vTangent;
 flat out float vHandedness;
 flat out uint vFlags;
+flat out uint vMaterial;
 // the part of the atlas the quad shows: its least u and v, then its greatest
 flat out vec4 vUvBounds;
 // where the surface is, relative to the camera
@@ -33,4 +34,5 @@ void main() {
 	// light is 0 to 240; the G-buffer stores it as that over 255
 	vLight = vec2(aLight) / 255.0;
 	vFlags = aFlags;
+	vMaterial = aMaterial;
 }

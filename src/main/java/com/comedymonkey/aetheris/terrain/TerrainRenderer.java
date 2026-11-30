@@ -251,6 +251,22 @@ public final class TerrainRenderer implements AutoCloseable {
 	// frame's view
 	private GpuTexture history;
 	private GpuFramebuffer historyTarget;
+	/**
+	 * The picture as it stood just before the game drew the hand ({@link #beforeHand}): the hand is known by its pixels
+	 * being other than this. (It was taken to be whatever had a depth at all, the game clearing the frame's depth before
+	 * it draws the hand. With the mods the owner plays with, the frame's depth is neither cleared nor written by the
+	 * hand: every pixel of the world passed for the hand, and the whole picture was relit as the hand, every frame.)
+	 */
+	private GpuTexture handBefore;
+	/**
+	 * How much the blended terrain glows, pixel by pixel: the blended pass's second output, drawn beside the frame's own
+	 * colour, since blended terrain is not in the G-buffer where solid terrain says how much it glows. For bloom.
+	 */
+	private GpuTexture blendedGlow;
+	private GpuFramebuffer blendedTarget;
+	private long blendedTargetColour;
+	private GpuFramebuffer handBeforeTarget;
+	private boolean handBeforeKept;
 	// what is behind the water: the picture as it stands just before the blended terrain is drawn, for water to look through
 	private GpuTexture behindWater;
 	private GpuFramebuffer behindWaterTarget;
@@ -445,6 +461,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** A light the player carries: its reach in blocks (0 for none) and colour. The game's light levels know nothing of it. */
 	private float heldReach, heldRed = 1, heldGreen = 1, heldBlue = 1;
+	private int heldSides;
 	private float waterRipples = 1;
 	/** How far the eye has closed against glare: 1 for not at all, less looking towards the sun. */
 	private float glareAdapt = 1;
@@ -518,9 +535,21 @@ public final class TerrainRenderer implements AutoCloseable {
 			}
 
 			@Override
+			public void storedBlendedOnly(long section) {
+				if (sunTracer != null)
+					sunTracer.sectionStored(section, null, 0, terrain.blendedQuads(section), terrain.blendedVertices(section));
+			}
+
+			@Override
+			public void releasedBlendedOnly(long section) {
+				if (sunTracer != null)
+					sunTracer.sectionReleased(section);
+			}
+
+			@Override
 			public void storedMesh(long section, ByteBuffer vertices, int vertexCount) {
 				if (sunTracer != null) {
-					sunTracer.sectionStored(section, vertices, vertexCount);
+					sunTracer.sectionStored(section, vertices, vertexCount, terrain.blendedQuads(section), terrain.blendedVertices(section));
 					tracerKnows.add(section);
 				}
 			}
@@ -674,6 +703,15 @@ public final class TerrainRenderer implements AutoCloseable {
 		heldRed = red;
 		heldGreen = green;
 		heldBlue = blue;
+	}
+
+	/**
+	 * Which side of the screen a carried light is held on, for its glow: 0 for neither, 1 for the right, 2 for the left,
+	 * 3 for both. (The hand and what it holds are told apart from the other hand's only by where they are.) And, four
+	 * times as much added, which side a carried light that burns is held on (a torch), for its flame.
+	 */
+	public void setHeldSides(int sides) {
+		heldSides = Math.max(0, Math.min(15, sides));
 	}
 
 	/** @param count how many of the nearest light sources cast shadows, 0 to 8 */
@@ -1523,7 +1561,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				tracerScratch.clear().limit(bytes);
 				device.readBuffer(terrain.meshBuffer((int) next[1]), next[2], tracerScratch);
 				tracerScratch.clear().limit(bytes);
-				sunTracer.sectionStored(section, tracerScratch, vertices);
+				sunTracer.sectionStored(section, tracerScratch, vertices, terrain.blendedQuads(section), terrain.blendedVertices(section));
 			}
 			GpuTexture image = sunTracer.depthImage(gbufferWidth, gbufferHeight);
 			if (image == null)
@@ -1751,7 +1789,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			return;
 		device.pushDebugGroup("bloom");
 		device.drawFullscreen(bloomBrightProgram, bloomTarget[0], List.of(new TextureBinding(0, frameColor(view), layerSampler), new TextureBinding(1, light, layerSampler),
-			new TextureBinding(2, albedo, layerSampler), new TextureBinding(3, sharedDepth, layerSampler), new TextureBinding(4, depthCopy, layerSampler)), uniforms);
+			new TextureBinding(2, albedo, layerSampler), new TextureBinding(3, sharedDepth, layerSampler), new TextureBinding(4, depthCopy, layerSampler),
+			new TextureBinding(5, handBefore, layerSampler), new TextureBinding(6, blendedGlow, layerSampler)), uniforms);
 		// spread a little: across into the spare, down into "near"
 		device.drawFullscreen(bloomAcrossProgram, bloomTarget[2], List.of(new TextureBinding(0, bloom[0], lightmapSampler)), uniforms);
 		device.drawFullscreen(bloomDownProgram, bloomTarget[0], List.of(new TextureBinding(0, bloom[2], lightmapSampler)), uniforms);
@@ -1765,6 +1804,25 @@ public final class TerrainRenderer implements AutoCloseable {
 		device.drawFullscreenBlended(bloomCompositeProgram, null, List.of(new TextureBinding(0, bloom[0], lightmapSampler), new TextureBinding(1, bloom[1], lightmapSampler)),
 			uniforms);
 		device.popDebugGroup();
+	}
+
+	/**
+	 * Keeps the picture as it stands, to know the hand by: call just before the game draws the hand, and
+	 * {@link #relightHand} after it has.
+	 */
+	public void beforeHand() {
+		handBeforeKept = false;
+		View view = lastView;
+		if (view == null || !relightForeign || !engineLighting || debugLayer != DebugLayer.NONE || gbuffer == null || view.targetWidth() != gbufferWidth
+			|| view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
+			return;
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			device.drawFullscreen(copyProgram, handBeforeTarget, List.of(new TextureBinding(0, frameColor(view), layerSampler)), uniforms);
+			handBeforeKept = true;
+		} finally {
+			scope.close();
+		}
 	}
 
 	/** @param strength how strong bloom is: 1 for the standard amount, 0 for none */
@@ -1811,14 +1869,18 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * @param skyLight   the sky light there, 0 to 15
 	 */
 	public void relightHand(int blockLight, int skyLight) {
-		if (lastView == null)
+		if (lastView == null || !handBeforeKept)
 			return;
+		handBeforeKept = false;
 		GfxDevice.StateScope scope = device.preserveState();
 		try {
 			handBlockLight = blockLight * 16;
 			handSkyLight = skyLight * 16;
 			writeUniforms(lastView, 0);
 			relightForeign(lastView, false);
+			// a light carried glows, and its glow is spread as the glow of the world was (which is done by now)
+			if (heldReach > 0 && heldSides != 0)
+				drawBloom(lastView);
 		} finally {
 			handBlockLight = -1;
 			scope.close();
@@ -1870,6 +1932,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			textures.add(bound(FOR_FOREIGN, 2, albedo, layerSampler));
 			textures.add(bound(FOR_FOREIGN, 3, light, layerSampler));
 			textures.add(bound(FOR_FOREIGN, 4, depthCopy, layerSampler));
+			textures.add(bound(FOR_FOREIGN, 9, handBefore, layerSampler));
 			textures.add(bound(FOR_FOREIGN, 5, texture(view.lightmapHandle(), false), lightmapSampler));
 		}
 		if (shadowActive) {
@@ -1942,7 +2005,19 @@ public final class TerrainRenderer implements AutoCloseable {
 			textures.add(bound(FOR_FORWARD, 10, entityMap.depth, shadowSampler));
 		if (tracedMirror != null)
 			textures.add(new TextureBinding(5, tracedMirror, layerSampler));
-		submit(null, forwardProgram, textures, DrawState.TRANSLUCENT);
+		// drawn into the frame's own colour with the glow beside it (lighting off, or no G-buffer: into the frame alone)
+		GpuFramebuffer target = null;
+		if (gbuffer != null && engineLighting && view.targetWidth() == gbufferWidth && view.targetHeight() == gbufferHeight && view.depthHandle() == gbufferDepthHandle) {
+			if (blendedTarget == null || blendedTargetColour != view.colorHandle()) {
+				if (blendedTarget != null)
+					blendedTarget.close();
+				blendedTarget = device.createFramebuffer(new FramebufferDesc("blended terrain and its glow", List.of(frameColor(view), blendedGlow), sharedDepth));
+				blendedTargetColour = view.colorHandle();
+			}
+			device.clearColor(blendedTarget, 1, 0, 0, 0, 0);
+			target = blendedTarget;
+		}
+		submit(target, forwardProgram, textures, DrawState.TRANSLUCENT);
 		device.popDebugGroup();
 	}
 
@@ -2013,7 +2088,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		uniformBytes.putInt(304, table.slotCount()).putInt(308, blockCapacity).putInt(312, slotCapacity).putInt(316, pass);
 		uniformBytes.putFloat(320, pyramid == null ? 1 : pyramid.width()).putFloat(324, pyramid == null ? 1 : pyramid.height())
-			.putFloat(328, pyramidLevels).putFloat(332, handBlockLight >= 0 ? 1 + heldReach / 16 : 0);
+			.putFloat(328, pyramidLevels).putFloat(332, handBlockLight >= 0 ? 1 + 2 * (heldReach > 0 ? heldSides : 0) + Math.min(heldReach, 15) / 16 : 0);
 		if (handBlockLight >= 0)
 			uniformBytes.putFloat(348, handBlockLight).putFloat(364, handSkyLight);
 		// How much of a day this is, by the game's own light from the sky and not by the sun's strength: at dawn the game's
@@ -2140,6 +2215,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		behindWaterTarget = device.createFramebuffer(new FramebufferDesc("behind water", List.of(behindWater), null));
 		cloudDepth = layer("depth for the clouds", TextureFormat.R32F);
 		cloudDepthTarget = device.createFramebuffer(new FramebufferDesc("depth for the clouds", List.of(cloudDepth), null));
+		handBefore = layer("the picture before the hand", TextureFormat.RGBA8);
+		blendedGlow = layer("glow of blended terrain", TextureFormat.RGBA8);
+		if (blendedTarget != null)
+			blendedTarget.close();
+		blendedTarget = null;
+		handBeforeTarget = device.createFramebuffer(new FramebufferDesc("the picture before the hand", List.of(handBefore), null));
+		handBeforeKept = false;
 		history = layer("history", TextureFormat.RGBA8);
 		historyTarget = device.createFramebuffer(new FramebufferDesc("history", List.of(history), null));
 		historyValid = false;
@@ -2187,6 +2269,12 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		historyTarget.close();
 		history.close();
+		handBeforeTarget.close();
+		handBefore.close();
+		if (blendedTarget != null)
+			blendedTarget.close();
+		blendedTarget = null;
+		blendedGlow.close();
 		cloudDepthTarget.close();
 		cloudDepth.close();
 		behindWaterTarget.close();

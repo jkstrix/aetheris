@@ -1,0 +1,126 @@
+# Open items
+
+The one list of what is not done. Each item was checked against the code on 2026-11-30 (working tree, uncommitted changes included), not taken from the phase reports, which are behind the code in places. Tick an item when it is done and say where; add new items at the end of their section with the next number.
+
+Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `src/main/resources/assets/aetheris/shaders/`.
+
+## Blockers and faults
+
+- [ ] **B1. shaderc is not in the built jar.** `build.gradle` jar-in-jars `lwjgl-vulkan` only; `lwjgl-shaderc` and its Windows natives are dev classpath only. Outside a dev run `TracedSun` cannot compile its shader, catches the `LinkageError` and falls back to shadow maps (`integration/AetherisClient.java:394`). Blocks shipping ray tracing (R-V.6).
+- [ ] **B2. Dead entity-shadow-map code.** `EntityShadows` and `GlStateManagerMixin` are deleted (uncommitted), but left behind: the entity map, its target and `setEntityShadows`/`beginEntityShadows`/`clearEntityShadows`/`entityShadowsDrawn`/`noEntityShadows` in `terrain/TerrainRenderer.java:370-410, 1017-1085, 1361`; `uEntityShadows` in `lib/lighting.glsl`, `terrain/forward.frag`, `terrain/resolve.frag`, `foreign/light.frag`; the test at `src/test/.../terrain/RendererFrameTest.java:385-415`; stale comments at `gfx/vk/TracedSun.java:84` and `terrain/SunTracer.java:11`. `RenderTargetMixin` stays (it rebuilds the G-buffer on resize).
+- [ ] **B3. Rays-off entity shadows not seen in game.** The game's round shadow is now used there to cure the Veil fault; checked in code only.
+- [ ] **B4. "Depth formats do not match" GL error**, many times a frame. The mod makes no depth blit. Likely Veil's `LightRenderer` blitting the main depth into `veil:light` (see analysis/04), or vanilla `copyDepthFrom`.
+
+## Ray tracing
+
+- [ ] **RT1. Shadow maps drawn while tracing.** `drawShadowMaps`, `drawLightShadows` and the far shadow map run every frame before `traceSun` (`TerrainRenderer.java:1328-1340, 1396`): full cost, nothing saved.
+- [ ] **RT2. Only solid terrain reads the traced sun.** Water and glass (`terrain/forward.frag`), entities and the hand (`foreign/light.frag`) and the light shafts still read the shadow maps.
+- [ ] **RT3. Bent light through glass** (stage 6, second half). Glass tints rays but does not refract them.
+- [ ] **RT4. Stained-glass tint is one hard ray**, unfiltered; the denoiser discards it (`trace/denoise.frag:33`).
+- [ ] **RT5. Block entities in the ray scene** (chests etc.). `EntityCapture` walks entities only.
+- [ ] **RT6. Create, Sable and Flywheel moving structures in the ray scene.** A contraption entity passes through `EntityCapture`, but Flywheel's blocks are probably not captured (unchecked).
+- [ ] **RT7. Entities in reflections.** The reflection ray uses mask `0x01`, terrain only (`TracedSun.java:1211`).
+- [ ] **RT8. Far terrain casts no traced shadow**; it keeps its own map.
+- [ ] **RT9. 16,384-section limit** is a constant (`TracedSun.java:100`); beyond it sections cast nothing.
+- [ ] **RT10. Second copy of the vertices.** The tracer repacks each section into its own memory (`TracedSun.java:567-607`) instead of using the geometry arena; 237 MB, not compacted.
+- [ ] **RT11. Haze in lamp light.** `sky/volumetric.frag` is sun and moon only.
+- [x] **RT12. Lensing and heat haze at portals.** Done in `terrain/resolve.frag:107-137`: wavering beside a Nether portal's frame, a pull towards the End portal. Terrain only (not sky, entities or the hand), and eight more G-buffer reads a pixel with the look on: see RT17. Seen in stills only.
+- [ ] **RT13. Glowing eyes by day**: switched off where the place is bright (`foreign/light.frag:193`).
+- [ ] **RT14. Lamp shadows are not denoised over time**; only a 3×3 vote (`terrain/resolve.frag:230`).
+- [ ] **RT15. No unit tests** for `TracedSun`, `SunTracer`, `EntityCapture` or the trace shaders.
+- [ ] **RT17. Portal bending costs eight G-buffer reads a terrain pixel** whenever the look is on, portal in view or not (`terrain/resolve.frag:116-127`). For the optimisation pass.
+- [ ] **RT18. Lamp light through stained glass is one tint for all lamps at a pixel**, three bits a colour, the mean over the lamps that reach it (`gfx/vk/TracedSun.java`, `terrain/resolve.frag:225`). A red and a blue window lit by different lamps average.
+- [ ] **RT16. Upscaling** (stage 7, Vulkan V4). Only a greyed-out button (`integration/AetherisVideoScreen.java:121`). Needs R-V.3 and R-11.2.
+
+## Owner's decisions
+
+- [x] **D1. Nether portal tones.** Put back at the owner's word ("restore portal"): `lib/rift.glsl:63` and four more are as in the approved picture.
+- [x] **D2. The rest of the Nether portal brief.** Done round the portal without touching its surface or frame: daylight dimmed near it (`lib/lighting.glsl:423`), smoke drawn in (`integration/RiftParticles.java:62`), wavering beside the frame (RT12). Strength of the dimming not judged by the owner yet.
+
+## Asked for by the owner
+
+- [ ] **O1. Motion blur.** No velocity buffer; the previous view is used only for reprojection. Must follow game time (Dailies, D10).
+- [ ] **O2. 200 fps at 3840×2160 measured.** Not measured since bounce, bloom and entity capture. There is a timing overlay and `-PdevSize`, but no benchmark mode or export (R-11.1).
+- [ ] **O3. Automatic exposure.** Exposure is a day/night rule plus a sun-glare ease (`TerrainRenderer.java:1705`, `AetherisClient.java:364`); nothing measures the picture.
+
+- [ ] **O4. Styling the Nether.** Not started, and not to be started until the engine is finished (the owner, 2026-11-30: "Nether isn't done, just the lava, we are going to style that later"). Only its lava has had art direction.
+
+- [x] **O5. End portal.** Passed by the owner on 2026-11-30 ("looks good") after the ringed worlds were made rare, scattered and drifting. `lib/endvoid.glsl`, `integration/VoidParticles.java`. Not to be changed without being asked.
+
+## Not yet seen by the owner
+
+- [ ] **S1.** Materials step 1 (02) and lighting steps 4 to 8 (03).
+- [ ] **S2.** Section culling above ground and while moving fast (01c step 3).
+- [ ] **S3.** Lava's flicker and heat shimmer in motion. (Lava itself, flowing and in the Nether: seen by the owner, "looks great". That is the lava only: see O4.)
+- [ ] **S4.** From the night of 30 November, stills only on my side: Nether portal bending and inward smoke in motion, daylight dimming beside a Nether portal, joined glass no longer casting frame lines, lamp light through stained glass, a section that is glass only.
+
+## Far terrain: rendering
+
+- [ ] **FR1. Hi-Z occlusion culling of patches.** There is a CPU frustum test and a test of whether loaded chunks cover a patch (`FarTerrainRenderer.java:629, 788`), but no depth-pyramid test.
+- [ ] **FR2. Far mountains shading ground within the wide map.** The far map is read only beyond it (`lib/lighting.glsl:229`).
+- [ ] **FR3. Water and entities read the far shadow map.** `FAR_SHADOWS` is defined for `terrain/resolve.frag` only (`TerrainRenderer.java:487`).
+- [ ] **FR4. Detail distance on the video screen.** Only the JVM property `aetheris.farDetail` (`AetherisClient.java:251`).
+- [ ] **FR5. A cheaper patch shader without discard.**
+
+## Far terrain: generation
+
+- [ ] **FG1. Recapture stored tiles after a resource-pack change** (`ClientFarCapture.java:144`).
+- [ ] **FG2. Biome tint blending**: one 4×4×4 cell's biome (`TileBuilder.java:190`).
+- [ ] **FG3. Block entities in captured tiles**; they fall back to the particle icon.
+- [ ] **FG4. Generation settings configurable.** Serving limits are in `FarServerConfig`; `FarGenServer.java:98` still uses `FarGeneration.Settings.defaults()`.
+- [ ] **FG5. Server-side debounce of changed chunks.** The server captures on every save and load (`FarServer.java:318-323`); `DirtyChunks` is client only.
+
+## Far terrain: server
+
+- [ ] **FS1. Palette identities in the protocol**, so clients recolour map-coloured tiles. `ClientFarCapture.recolour` has no callers.
+- [ ] **FS2. Coarse-tile generation for remote players** (`FarServing.java:577`). Singleplayer is covered by `FarFrontier` and `RoughPass`.
+- [ ] **FS3. Global bandwidth cap** across players; only per player.
+- [ ] **FS4. Live config reload**; limits are read at server start.
+- [ ] **FS5. Permission node** for generation.
+- [ ] **FS6. Tell the client when a subscription is pruned** (`FarServing.java:240`).
+- [ ] **FS7. Test for `STATUS_TOO_LARGE`.**
+- [ ] **FS8. Serving counts a rough tile as held.** `FarServing` asks `has` (`:291, :588`); `FarStore.kind()` could tell them apart.
+
+## Far terrain: storage
+
+- [ ] **FT1. Region file compaction**; files never shrink.
+- [ ] **FT2. Removing tiles, regions or dimensions**, and ageing out.
+- [ ] **FT3. Listing tiles in an area.**
+- [ ] **FT4. Cross-process lock** so two games cannot open the same folder.
+- [ ] **FT5. Store cache budget as a setting.** `cacheMegabytes` sizes serving's cache, not the store's.
+- [ ] **FT6. Write throughput flattens between 4 and 8 workers**; cause not found. Tile reduction (60 to 90 µs) not profiled.
+
+## Engine and phase plan
+
+- [ ] **E1. Vulkan device behind `GfxDevice`** (V1). `VulkanDevice` implements only `AutoCloseable`; `runCompute` builds a pipeline per call; no pipeline cache.
+- [ ] **E2. Acceleration structures from the geometry arena, with moving structures** (V2). Per-section structures and block-change tracking work, from the tracer's own copy (see RT10).
+- [ ] **E3. Region-level culling.** `cull/sections.comp` tests every section.
+- [ ] **E4. Veil lights in the engine's lighting** (phase 9). Veil is only worked around.
+- [ ] **E5. Engine Flywheel backend and meshing of contraptions and sub-levels** (phase 10).
+- [ ] **E6. Temporal anti-aliasing and jitter** (R-11.2).
+- [ ] **E7. Dailies section counts** (R-D.1). No mixin on `hasRenderedAllSections` or `countRenderedSections`.
+- [ ] **E8. Carried lights raise real block light** (R-L.1). Visual only today.
+- [ ] **E9. Colorful Lighting** (R-9.3): not handled, not in the incompatible list.
+
+## Research not settled in code
+
+- [ ] **R-1.2** vanilla core shaders and post chains extracted.
+- [ ] **R-9.1, R-9.2** Veil shader rewriting order and composite alpha.
+- [ ] **R-10.1, R-10.2, R-10.3** Sable pose rate, Create structure draw suppression, balloon overlay.
+- [ ] **R-V.2** cross-API cost with real passes at full size.
+- [ ] **R-V.3** DLSS from Java and its licence.
+- [ ] **R-V.5** the `Unsafe` scratch stack on other Java versions and launchers. The fallback to OpenGL exists (`gfx/vk/LargeStackThread.java:63`, `AetherisClient.java:394`); not tested off this machine.
+- [ ] **R-V.6** natives from a built jar in a normal launcher (see B1).
+
+## Done, though a phase report says open
+
+- [x] Leaves and plants in traced shadows: cutout quads are alpha-tested from the atlas (`TracedSun.java:554, 573, 1168`).
+- [x] Lamp lenses, glowing blended terrain and held items in bloom (`bloom/bright.frag:210-215`).
+- [x] Nether portal: done, by the owner's word on 2026-11-30. `lib/rift.glsl`, `integration/RiftParticles.java`. Not to be changed without being asked.
+- [x] End portal seen from below, and End gateways (`integration/terrain/McTerrainSource.java:157`, `lib/endvoid.glsl:36`).
+- [x] Traced shadows denoised over time (`trace/denoise.frag`).
+- [x] Hand not relit under water, in third person or with the interface hidden (`AetherisClient.java:553`).
+- [x] Rough generation pass (`integration/far/gen/RoughPass.java`, used at `FarGeneration.java:479`).
+- [x] Light-source shadow maps on the OpenGL path, nearest few, count a setting (`AetherisConfig.java:137`).
+- [x] Phase 6 water: refraction, caustics, absorption, waves, underwater fog, in the blended pass (`terrain/forward.frag:191-213`, `lib/water.glsl`).
+- [x] Phase 7 sky: vanilla sky and clouds replaced, fog distance and colour set, light shafts (`mixin/LevelRendererMixin.java:61`, `sky/*.frag`).

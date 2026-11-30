@@ -75,34 +75,49 @@ public final class McPbrAtlases {
 		AtlasImage specular = new AtlasImage(size.aetheris$width(), size.aetheris$height(), levels, PbrAtlases.DEFAULT_SPECULAR);
 		ResourceManager resources = Minecraft.getInstance().getResourceManager();
 		int textures = 0;
+		java.util.Set<TextureAtlasSprite> mapped = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 		for (TextureAtlasSprite sprite : atlas.getTextures().values()) {
 			textures++;
 			place(resources, sprite, "_n", normal);
-			place(resources, sprite, "_s", specular);
+			if (place(resources, sprite, "_s", specular))
+				mapped.add(sprite);
 		}
 		normal.buildLevels();
 		specular.buildLevels();
 		latest = new PbrAtlases(normal, specular, ++versions, textures, normal.placedCount(), specular.placedCount());
+		withSpecular = mapped;
 		LOGGER.info("PBR atlases built in {} ms: {}x{}, {} levels; of {} textures {} have a normal map and {} a specular map",
 			(System.nanoTime() - start) / 1_000_000, normal.width(), normal.height(), levels, textures, normal.placedCount(), specular.placedCount());
 	}
 
-	/** Draws a texture's companion map into the atlas image, if any active pack has one. */
-	private static void place(ResourceManager resources, TextureAtlasSprite sprite, String suffix, AtlasImage into) {
+	private static volatile java.util.Set<TextureAtlasSprite> withSpecular = java.util.Set.of();
+
+	/**
+	 * Whether a texture has a specular map, whose alpha says pixel by pixel what of it gives off light. Such a texture
+	 * has had its say: nothing is guessed about what of it glows (integration.terrain.QuadSink).
+	 */
+	public static boolean saysWhatGlows(TextureAtlasSprite sprite) {
+		return withSpecular.contains(sprite);
+	}
+
+	/** Draws a texture's companion map into the atlas image, if any active pack has one; says whether one was drawn. */
+	private static boolean place(ResourceManager resources, TextureAtlasSprite sprite, String suffix, AtlasImage into) {
 		SpriteContents contents = sprite.contents();
 		ResourceLocation name = contents.name();
 		ResourceLocation file = ResourceLocation.fromNamespaceAndPath(name.getNamespace(), "textures/" + name.getPath() + suffix + ".png");
 		Optional<Resource> resource = resources.getResource(file);
 		if (resource.isEmpty())
-			return;
+			return false;
 		try (InputStream in = resource.get().open(); NativeImage image = NativeImage.read(in)) {
 			// an animated texture's file is its frames one above another: the first frame is as tall as it is wide in
 			// proportion to the texture
 			int frameHeight = Math.min(image.getHeight(), Math.max(1, image.getWidth() * contents.height() / contents.width()));
 			into.place(sprite.getX(), sprite.getY(), contents.width(), contents.height(), image::getPixelRGBA, image.getWidth(), frameHeight);
+			return true;
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("Could not read {} (from {}); the texture is treated as having no such map: {}", file, resource.get().sourcePackId(),
 				e.toString());
+			return false;
 		}
 	}
 }

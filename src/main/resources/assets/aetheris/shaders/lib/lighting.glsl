@@ -68,6 +68,12 @@ vec3 tracedBounce = vec3(0.0);
 // How much of the sun's light reaches this pixel past the terrain, as rays have found it (terrain.SunTracer), or less
 // than nothing when no ray was sent and the shadow maps are to be read. Set by the pass that has such an answer.
 float tracedSun = -1.0;
+// how near the pixel is to a Nether portal, 0 to 1: the daylight there is dimmed (set as the lights are gone through)
+float riftShade = 0.0;
+// the colour stained glass gave the sun's light on its way to the pixel; white where rays were not sent
+vec3 tracedSunTint = vec3(1.0);
+// and the lamps' light that reaches it
+vec3 tracedLampTint = vec3(1.0);
 
 // Which light sources' light reaches this pixel past the terrain, as rays have found it: a bit for each of the first 63
 // in the list (twenty-one in each number), and whether there is such an answer. Set by the pass that has one.
@@ -404,6 +410,18 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		hue.b -= aim * 8.0;
 		// (and 8 more for a light that wavers, lava's: each in its own time, never still and never out)
 		float wavers = 1.0;
+		// (16 more marks a Nether portal's light, for whoever reads the lights outside the shaders)
+		// (and 32 more a beacon's)
+		// (and 64 more an End portal's)
+		if (aim > 63.5)
+			aim -= 64.0;
+		if (aim > 31.5)
+			aim -= 32.0;
+		if (aim > 15.5) {
+			aim -= 16.0;
+			// (a Nether portal: it takes the light of day from what is round it, and leaves its own)
+			riftShade = max(riftShade, nearness);
+		}
 		if (aim > 7.5) {
 			aim -= 8.0;
 			vec3 at = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + uLightPlace[i].xyz;
@@ -467,7 +485,7 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		vec3 full = toLinear(lightmapColor(uLightmap, vec2(240.0, 0.0)).rgb);
 		vec3 hue = colour / weight;
 		hue /= max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);
-		vec3 lit = full * direct * 1.7 + fromBlocks * 0.14 * hue;
+		vec3 lit = full * direct * 1.7 * tracedLampTint * tracedLampTint + fromBlocks * 0.14 * hue;
 		shine += full * directGleam * known;
 		fromBlocks = mix(fromBlocks, lit, known);
 		return;
@@ -523,7 +541,7 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 		// what is reflected is not scattered; a metal's stand-in colour is already its reflection
 		vec3 scattered = metal ? scatters * 0.9 : scatters * (1.0 - fresnel);
 		farShadowNormal = normal;
-		vec3 arriving = uSunColor.rgb * lookSun() * sunThroughWater * facing * sunArrives(position, faceNormal, lightData);
+		vec3 arriving = uSunColor.rgb * lookSun() * sunThroughWater * facing * sunArrives(position, faceNormal, lightData) * tracedSunTint;
 		sun = scattered * arriving;
 		shine = highlight * PI * arriving;
 	}
@@ -545,7 +563,10 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	// brighter than vanilla's).
 	// (A half for sideways faces, tried first, made every step of a terraced hillside a hard stripe.)
 	float open = normal.y >= 0.0 ? mix(0.78, 1.0, normal.y) : mix(0.78, 0.55, -normal.y);
-	vec3 around = (fromBlocks + fromSky * lookFill() * SKY_FILL) * open;
+	// (under stained glass the light from all round is the glass's colour too, most of it: the sun's ray says whether
+	// glass stands over the place. Without this a coloured window made a faint stain in a shadow that was faint itself;
+	// the owner asked for it "upped by quite a bit")
+	vec3 around = (fromBlocks + fromSky * lookFill() * SKY_FILL * mix(vec3(1.0), tracedSunTint, 0.8) * (1.0 - 0.6 * riftShade * uLook.x)) * open;
 	// A part of the surface tilted away from the way its face points is in a dip or on the side of a bump, where less
 	// of the light from all round reaches. Without this the normal map shows only in the sun's light, and in shade a
 	// surface with relief looks flat.
@@ -571,12 +592,17 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	// own colour and nothing else. Lit like other ground, a lake of lava was dark with a bright patch round each of the
 	// light sources it is counted as (one block in four), and even all over only from far off (the owner: "lava
 	// inconsistent rendering").
+	// (and the End portal's surface, marked a little under that: its own colour and nothing else, as it was drawn)
+	if (lightData.z > 0.988 && lightData.z < 0.996) {
+		shine = vec3(0.0);
+		return albedo;
+	}
 	if (lightData.z > 0.998) {
 		shine = vec3(0.0);
 		return lavaSurface(albedo, position, faceNormal);
 	}
 	vec3 glow = albedo * lightData.z * 3.0;
-	return sun + fill + glow;
+	return sun * (1.0 - 0.5 * riftShade * uLook.x) + fill + glow;
 }
 
 // The same for a solid surface, ready for the screen but with no fog.

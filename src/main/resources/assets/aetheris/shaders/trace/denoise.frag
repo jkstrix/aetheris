@@ -29,7 +29,8 @@ void main() {
 	float sum = 0.0, least = 1.0, most = 0.0;
 	for (int dy = -1; dy <= 1; dy++)
 		for (int dx = -1; dx <= 1; dx++) {
-			float one = texelFetch(uTraced, clamp(pixel + ivec2(dx, dy), ivec2(0), last), 0).a;
+			// (how much arrives is the part after the point, halved: the whole number is the colour glass gave the light)
+			float one = fract(texelFetch(uTraced, clamp(pixel + ivec2(dx, dy), ivec2(0), last), 0).a) * 2.0;
 			sum += one * (dx == 0 && dy == 0 ? 4.0 : dx == 0 || dy == 0 ? 2.0 : 1.0);
 			least = min(least, one);
 			most = max(most, one);

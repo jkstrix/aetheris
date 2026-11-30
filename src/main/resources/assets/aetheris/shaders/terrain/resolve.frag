@@ -109,6 +109,36 @@ void main() {
 			pixel.x = clamp(pixel.x + shift, 0, size.x - 1);
 			screen.x += float(shift) / float(size.x);
 		}
+		// And what is seen close beside a portal is not seen straight. Beside the frame of a Nether portal (marked in the
+		// G-buffer: a quarter in the normal's spare number) it wavers as over a fire, both ways. Beside the End portal's
+		// surface (253 of 255 in the glow) it is drawn in towards the portal, a little and slowly, as light is bent by
+		// something heavy. Looked for a little way to each side on the screen, in what is not itself the portal.
+		float own = texelFetch(uLight, pixel, 0).z;
+		if (!(own > 0.988 && own < 0.996) && abs(texelFetch(uNormal, pixel, 0).b - 0.25) > 0.05) {
+			vec2 drawn = vec2(0.0);
+			float torn = 0.0;
+			for (int tap = 0; tap < 4; tap++) {
+				ivec2 way = tap == 0 ? ivec2(1, 0) : tap == 1 ? ivec2(-1, 0) : tap == 2 ? ivec2(0, 1) : ivec2(0, -1);
+				ivec2 at = clamp(pixel + way * int(26.0 * unit), ivec2(0), size - 1);
+				if (texelFetch(uAlbedo, at, 0).a <= 0.0)
+					continue;
+				float glow = texelFetch(uLight, at, 0).z;
+				if (glow > 0.988 && glow < 0.996)
+					drawn += vec2(way);
+				else if (abs(texelFetch(uNormal, at, 0).b - 0.25) < 0.05)
+					torn += 1.0;
+			}
+			float turn = 6.2831853 * uTime.x / 180.0;
+			vec2 moved = drawn * (2.0 + 1.2 * sin(turn * 40.0 + gl_FragCoord.x * 0.03 / unit + gl_FragCoord.y * 0.04 / unit));
+			if (torn > 0.0)
+				moved += min(torn, 2.0) * 1.3 * vec2(sin(gl_FragCoord.y * 0.23 / unit + turn * 300.0), sin(gl_FragCoord.x * 0.21 / unit - turn * 240.0));
+			ivec2 by = ivec2(round(moved * unit * uLook.x));
+			if (by != ivec2(0)) {
+				ivec2 to = clamp(pixel + by, ivec2(0), size - 1);
+				screen += vec2(to - pixel) / vec2(size);
+				pixel = to;
+			}
+		}
 	}
 	// where the surface is, relative to the camera
 	float depth = texelFetch(uDepth, pixel, 0).r;
@@ -187,6 +217,12 @@ void main() {
 			ivec2 last = textureSize(uDepth, 0) - 1;
 			vec4 here = texelFetch(uTracedSun, pixel, 0);
 			tracedSun = texelFetch(uTracedSunSteady, pixel, 0).r;
+			// the colour stained glass gave the sun's light on its way here: how much of red, green and blue it took
+			// out, 0 to 15 each, in the whole part of the sun's answer (gfx.vk.TracedSun)
+			float taken = floor(here.a);
+			tracedSunTint = 1.0 - vec3(mod(taken, 16.0), mod(floor(taken / 16.0), 16.0), mod(floor(taken / 256.0), 16.0)) / 15.0;
+			// (and the lamps' light likewise, 0 to 7 each, above that)
+			tracedLampTint = 1.0 - vec3(mod(floor(taken / 4096.0), 8.0), mod(floor(taken / 32768.0), 8.0), floor(taken / 262144.0)) / 7.0;
 			tracedLights = uvec3(here.rgb + 0.5);
 			tracedLightsKnown = true;
 			if (uEntityShadow.w > 0.5)

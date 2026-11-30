@@ -419,6 +419,7 @@ public final class AetherisClient {
 			renderer.setHeldLight(0, 1, 1, 1);
 		else
 			renderer.setHeldLight(held[0], held[1], held[2], held[3]);
+		renderer.setHeldSides(held == null ? 0 : (int) held[4]);
 		renderer.setRelief(AetherisConfig.PARALLAX.get() ? AetherisConfig.PARALLAX_DEPTH.get() / 100f : 0, AetherisConfig.PARALLAX_SHADOWS.get());
 	}
 
@@ -531,6 +532,18 @@ public final class AetherisClient {
 			engine.terrainRenderer().targetRemade();
 	}
 
+	/** From the mixin: the game is about to draw the player's hand. */
+	public static void handToBeDrawn() {
+		Engine engine = controller == null ? null : controller.engine();
+		if (engine == null || Minecraft.getInstance().level == null || !controller.drawsTerrain())
+			return;
+		try {
+			engine.terrainRenderer().beforeHand();
+		} catch (RuntimeException | Error e) {
+			controller.fail("keeping the picture before the hand", e);
+		}
+	}
+
 	/** From the mixin: the game has drawn the player's hand. */
 	public static void handDrawn(net.minecraft.client.Camera camera) {
 		Engine engine = controller == null ? null : controller.engine();
@@ -555,22 +568,35 @@ public final class AetherisClient {
 	 * The light the player is carrying: the brighter of what is in either hand, taken as the light the thing would give
 	 * if it were set down as a block.
 	 *
-	 * @return how far it reaches in blocks and its colour (red, green, blue), or null if neither hand holds a light
+	 * @return how far it reaches in blocks, its colour (red, green, blue), and which side of the screen a light is held
+	 *         on (1 right, 2 left, 3 both) with four times the side a torch is held on added; or null if neither hand
+	 *         holds a light
 	 */
 	private static float[] heldLight(Minecraft mc) {
 		if (mc.player == null || mc.player.isSpectator())
 			return null;
 		float[] best = null;
+		int sides = 0;
+		boolean rightHanded = mc.options.mainHand().get() == net.minecraft.world.entity.HumanoidArm.RIGHT;
 		for (net.minecraft.world.InteractionHand hand : net.minecraft.world.InteractionHand.values()) {
 			if (!(mc.player.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BlockItem item))
 				continue;
 			net.minecraft.world.level.block.state.BlockState state = item.getBlock().defaultBlockState();
 			int emission = state.getLightEmission(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO);
+			if (emission > 0) {
+				int side = (hand == net.minecraft.world.InteractionHand.MAIN_HAND) == rightHanded ? 1 : 2;
+				sides |= side;
+				// a torch burns with a flame (a redstone torch only glows)
+				if (item.getBlock() instanceof net.minecraft.world.level.block.BaseTorchBlock && !(item.getBlock() instanceof net.minecraft.world.level.block.RedstoneTorchBlock))
+					sides |= side << 2;
+			}
 			if (emission > 0 && (best == null || emission > best[0])) {
 				float[] colour = com.comedymonkey.aetheris.integration.terrain.McTerrainSource.lightColour(state);
-				best = new float[] {emission, colour[0], colour[1], colour[2]};
+				best = new float[] {emission, colour[0], colour[1], colour[2], 0};
 			}
 		}
+		if (best != null)
+			best[4] = sides;
 		return best;
 	}
 
@@ -611,6 +637,11 @@ public final class AetherisClient {
 	}
 
 	private static void keys(ClientTickEvent.Post event) {
+		// (and what comes off Nether portals, while the engine draws: the look's part of them that is not a shader)
+		TerrainStreamer lit = terrain();
+		if (lit != null && controller.drawsTerrain())
+			RiftParticles.tick(Minecraft.getInstance(), lit);
+			VoidParticles.tick(Minecraft.getInstance(), lit);
 		while (TOGGLE_LIGHTING.consumeClick()) {
 			boolean on = !AetherisConfig.ENGINE_LIGHTING.get();
 			AetherisConfig.ENGINE_LIGHTING.set(on);

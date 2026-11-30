@@ -118,6 +118,7 @@ const uint FLAG_FLUID = 8u;
 const uint FLAG_UNSHADED = 16u;
 const uint FLAG_EMITS = 32u;
 const uint FLAG_EMITS_WHOLE = 64u;
+const uint FLAG_RIFT = 128u;
 
 // The normal stored as two numbers (octahedral mapping; TerrainVertex.unpackNormal).
 vec3 unpackNormal(vec2 encoded) {

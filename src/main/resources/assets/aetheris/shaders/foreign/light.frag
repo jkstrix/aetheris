@@ -19,6 +19,8 @@ layout(binding = 1) uniform sampler2D uForeignDepth;
 #ifndef FOREIGN_COPY
 // the engine's terrain, as deep as it was drawn
 layout(binding = 4) uniform sampler2D uTerrainDepth;
+// the picture as it stood just before the hand was drawn
+layout(binding = 9) uniform sampler2D uBeforeHand;
 #endif
 layout(binding = 2) uniform sampler2D uAlbedo;
 layout(binding = 3) uniform sampler2D uLight;
@@ -60,10 +62,17 @@ void main() {
 	float marked = drawn.a;
 #else
 	// A pixel is someone else's when the frame's depth there is nearer than the terrain's. The hand is drawn after the
-	// game has cleared the frame's depth, so it is whatever has a depth at all.
-	float terrainDepth = uPyramid.w < 0.5 && texelFetch(uAlbedo, pixel, 0).a > 0.0 ? texelFetch(uTerrainDepth, pixel, 0).r : 1.0;
+	// world: it is whatever is not as the picture stood just before the hand was drawn. (The game clears the frame's
+	// depth before the hand, and the hand was once taken to be whatever had a depth at all; but the frame's depth may be
+	// neither cleared nor written by the hand, and then that was the whole picture.)
+	if (uPyramid.w > 0.5) {
+		vec3 changed = abs(texelFetch(uForeign, pixel, 0).rgb - texelFetch(uBeforeHand, pixel, 0).rgb);
+		if (max(changed.r, max(changed.g, changed.b)) < 1.5 / 255.0)
+			discard;
+	}
+	float terrainDepth = texelFetch(uAlbedo, pixel, 0).a > 0.0 ? texelFetch(uTerrainDepth, pixel, 0).r : 1.0;
 	// the two depths of a terrain pixel are the same number kept two ways, and differ by less than this
-	if (depth >= terrainDepth - 3.0e-7)
+	if (uPyramid.w < 0.5 && depth >= terrainDepth - 3.0e-7)
 		discard;
 	vec4 drawn = texelFetch(uForeign, pixel, 0);
 	float marked = drawn.a;
@@ -112,7 +121,10 @@ void main() {
 	// A light carried in the hand lights the hand, and the thing itself glows: the game draws both in the light of the
 	// place the player stands, so in the dark a torch in the hand was as dark as the hand. With a light carried
 	// (uPyramid.w says how strong, above the 1 that says this is the hand) the hand is lit by block light of that level.
-	float held = hand ? (uPyramid.w - 1.0) * 256.0 : 0.0;
+	// (and which side of the screen it is held on, twice that added: 1 right, 2 left, 3 both)
+	// (four times the side a torch is held on is added to that again, for bloom/composite.frag)
+	float heldSides = hand ? mod(floor((floor(uPyramid.w) - 1.0) * 0.5 + 0.5), 4.0) : 0.0;
+	float held = hand ? fract(uPyramid.w) * 256.0 : 0.0;
 	if (held > levels.x)
 		fromBlocks = toLinear(lightmapColor(uLightmap, vec2(held, 0.0)).rgb);
 
@@ -163,13 +175,48 @@ void main() {
 			if (uLightColor[i].w > 0.5 && uLightColor[i].w < 1.5)
 				continue;
 			vec3 from = abs(position - uLightPlace[i].xyz);
+			// (a beacon's beam: what is bright and stands in the column over a beacon, however high. A beacon's light is
+			// marked, 32 in the steps of 8 its blue carries: McTerrainSource.BEAM)
+			if (mod(floor(uLightColor[i].b / 8.0), 64.0) > 31.5 && max(from.x, from.z) < 0.45 && position.y > uLightPlace[i].y) {
+				glows = 0.8;
+				break;
+			}
 			if (max(from.x, max(from.y, from.z)) < 0.56) {
 				glows = smoothstep(0.45, 0.8, most);
 				break;
 			}
 		}
 	}
-	relit = mix(relit, drawn.rgb, glows);
+	// And a creature's glowing eyes, which the game draws by a way of its own that takes no light and so carries no
+	// mark: in the dark they are known by being drawn far brighter than anything the light of the place could show.
+	// (That rule tells nothing where a lamp lights its own surroundings, which is why lamps are not known by it; an
+	// enderman's eyes in the night are another matter. By day they are not told apart, nor seen to glow.)
+	if (!hand && glows == 0.0) {
+		vec3 placeLight = lightmapColor(uLightmap, levels).rgb;
+		float could = max(placeLight.r, max(placeLight.g, placeLight.b));
+		glows = 0.8 * smoothstep(could * 1.3 + 0.25, could * 1.3 + 0.5, most) * (1.0 - smoothstep(0.35, 0.6, could));
+	}
+	if (hand) {
+		// A light carried glows too: the brightest parts of what is held on the side of the screen a light is held on
+		// (its flame, not its stick; not the arm that holds it; and not the sword in the other hand). How bright a part
+		// is in itself is what the game drew of it over the light the game drew it in. It is lit already, by its own
+		// light; it is made a little brighter and marked for bloom.
+		bool right = gl_FragCoord.x > 0.5 * float(textureSize(uForeign, 0).x);
+		vec3 drawnIn = lightmapColor(uLightmap, levels).rgb;
+		float own = most / max(max(drawnIn.r, max(drawnIn.g, drawnIn.b)), 0.08);
+		// What is drawn brighter than the light of the place could make it, or carries the mark of full brightness, was
+		// drawn lit by whoever drew it (a mod that draws a held torch or lantern as giving light): it is left as drawn,
+		// not lit again, which made a held torch a white shape; and how bright it is in itself is how bright it is.
+		bool drawnLit = own > 1.2 || marked * 255.0 > 236.5 && marked * 255.0 < 252.5;
+		if (drawnLit) {
+			relit = drawn.rgb;
+			own = most;
+		}
+		if (held > 0.0 && (heldSides > 2.5 || (right ? heldSides > 0.5 && heldSides < 1.5 : heldSides > 1.5)))
+			glows = smoothstep(0.8, 0.97, own);
+		relit *= 1.0 + 0.25 * glows;
+	} else
+		relit = mix(relit, drawn.rgb, glows);
 	// and whatever else may go wrong in the sums, a thing is never painted out: it keeps the colour it was drawn in
 	if (any(isnan(relit)) || any(isinf(relit)))
 		relit = drawn.rgb;

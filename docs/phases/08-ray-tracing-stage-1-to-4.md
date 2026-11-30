@@ -153,3 +153,79 @@ in bloom.
 
 Not seen: the flicker and the shimmer in motion (stills only), flowing lava, the Nether, entity shadows in game with
 rays off. The owner saw the lava in game and was pleased with it.
+
+## The rest of the lights (30 November, overnight)
+
+- **The hand was being relit as the whole picture.** With the owner's mods the frame's depth is neither cleared nor
+  written when the hand is drawn, so "whatever has a depth" was every pixel. The hand is now what differs from a copy
+  of the picture kept just before the game draws it (`TerrainRenderer.beforeHand`, `GameRendererMixin`). One more
+  frame-sized texture and one copy a frame. A carried light lights the surroundings less than it seemed to before:
+  the flood was the fault.
+- **Carried lights glow**, and a carried torch has a flame (`bloom/composite.frag`), drawn up from the hand's own glow.
+  Which side of the screen the light is held on rides in `uPyramid.w` with the hand's flag.
+- **Blended terrain can glow**: the blended pass has a second output beside the frame (`blendedGlow`), which bloom
+  reads. The frame's own colour texture is attached to a framebuffer of the engine's for this.
+- **A painted `_s` map is the last word** on what of its texture glows.
+- **Nether portal** (`lib/rift.glsl`, flag `FLAG_RIFT`, with the look on): the portal's quads carry where they are on
+  the portal in place of a colour; the obsidian touching it is cracked and marked; its light is dark red and wavers;
+  `integration/RiftParticles` adds the game's own particles. The owner has approved the look as pictured in
+  `docs/reviews/2026-11-30-portal.png`. **The file was darkened once after that picture and before the approval was
+  read; see "open" below.**
+- **Glowing eyes**: known in the dark by being drawn far brighter than the place's light could show (the game draws
+  them unlit, so they carry no mark). Not told apart by day.
+- **Beacons**: the core glows, the light is marked (`BEAM`), and whatever bright stands in the column over a beacon
+  glows in its own colour, so a beam through stained glass glows in that glass's colour.
+- **Stained glass colours the sun's light.** Blended quads (not water, not portals) go into a section's quads with
+  holes, marked `MARK_TINTS`; a ray that passes them multiplies a tint and is not stopped. The tint goes back in the
+  whole part of the sun's answer (five bits a colour), how much arrives in the part after the point, halved.
+
+Open, and not done:
+
+- The portal's base tones in `lib/rift.glsl` are darker than in the approved picture (five numbers). Putting them
+  back was not done, the owner having said not to touch the portal: theirs to say.
+- Stained glass does not colour **lamp** light: each lamp's answer is one bit. Nor does a section that is glass and
+  nothing else colour anything (the tracer is told of a section only when it has solid quads).
+- The tint is not filtered: one ray, hard edges. Shadows seen in the test were faint, and the tints with them.
+- Translucent lamp lenses of other mods glow only if they are terrain marked as giving light.
+- No unit tests of any of this; seen in stills at night and by day.
+
+## Glass that joins, stronger tints, and the End portal (30 November)
+
+- **Joined glass** (`lib/glass.glsl`): the game's own glass (clear, stained, tinted; not panes, not other mods') has no
+  frame along a side where the same glass continues, and keeps its streaks in one block in five. Built into the
+  engine, not a connected-textures mod: the engine meshes blocks itself, and such a mod's models were not tried
+  against it. Which sides are joined rides in the vertex's material number (16 and four bits). The frames of joined
+  glass still cast their thin shadow lines by rays, which read the texture as it is.
+- **Tint through glass, stronger**: the glass's hue cubed; the light from all round is tinted too where the sun's ray
+  passed through glass (eight tenths of it).
+- **Lamp light through stained glass is tinted**: the mean, over the lamps that reach a pixel, of what glass made of
+  each one's light; three bits a colour, packed beside the sun's four in the sun's answer. One tint for all the lamps
+  at a pixel, so a red window and a blue one lit by different lamps average where both reach.
+- **A section that is glass and nothing else** is given to the tracer too.
+- **End portal** (`lib/endvoid.glsl`, `integration/VoidParticles`): the mesher lays a face a hair over the game's
+  portal (material number 32), drawn as a dark ocean with clouds of light, five sheets of stars, galaxies, slow rings
+  on its surface and, three times in three minutes, a ringed world far down. Its frame (33) has signs that come and
+  go. Marked 253 of 255 in the G-buffer's glow, which the lighting takes as "own colour only". With the look off the
+  face is discarded and the game's portal shows.
+- A block giving a light of less than 3 no longer counts as a lamp for glow (the End portal's frame gives 1 and shone
+  white).
+
+Not done: bending of the world round either portal (lensing, heat-haze at the frame), the End portal seen from below,
+End gateways, and the rest of the Nether portal's brief (left alone at the owner's word).
+
+## What had been left (30 November, later)
+
+- The Nether portal's base tones are as in the picture the owner approved again (`lib/rift.glsl`); its surface and
+  frame are otherwise untouched.
+- **The world bent beside the portals** (`terrain/resolve.frag`): beside a Nether portal's frame (marked a quarter in
+  the G-buffer normal's spare number) what is seen wavers; beside the End portal's surface it is drawn in a little.
+  Eight more reads of the G-buffer for a terrain pixel with the look on, to be looked at in the optimisation pass.
+  Terrain only: not the sky, entities or the hand.
+- **A Nether portal takes the daylight** round it (sun by half, sky by six tenths at the portal, fading with its
+  light's reach), and draws smoke in (`RiftParticles`).
+- **The End portal's underside, and End gateways** (all six faces), are drawn as the portal's top is.
+- **Joined glass casts no frame lines**: clear joined glass is left out of what rays are sent through; stained joined
+  glass colours evenly, from the middle of its texture.
+
+Seen in stills in the test world: both portals, a gateway, the glass wall. Not seen: the bending in motion, the
+underside of an End portal, the shade by day beside a Nether portal measured against no portal.

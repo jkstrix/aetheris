@@ -2,6 +2,9 @@
 // See gbuffer.vert. The layers written here are read by terrain/resolve.frag; the two must be changed together.
 
 #include "lib/terrain_frame.glsl"
+#include "lib/rift.glsl"
+#include "lib/glass.glsl"
+#include "lib/endvoid.glsl"
 
 layout(binding = 0) uniform sampler2D uAtlas;
 // the same layout as the atlas, holding each texture's LabPBR maps (PbrAtlases)
@@ -16,6 +19,7 @@ flat in vec3 vNormal;
 flat in vec3 vTangent;
 flat in float vHandedness;
 flat in uint vFlags;
+flat in uint vMaterial;
 flat in vec4 vUvBounds;
 in vec3 vPosition;
 
@@ -50,6 +54,19 @@ float reliefDepth(vec2 uv) {
 }
 
 void main() {
+	// The End portal's surface: a face the mesher lays just over the game's own portal (McTerrainSource), which with the
+	// look on is the cosmic ocean of lib/endvoid.glsl and with it off is not drawn, so that the game's shows.
+	if (vMaterial == 32u && (vFlags & FLAG_FLUID) == 0u) {
+		if (uLook.x <= 0.0)
+			discard;
+		oAlbedo = vec4(endOcean(vPosition, vNormal), 1.0);
+		oNormal = vec4(packNormal(vNormal) * 0.5 + 0.5, 0.0, 0.0);
+		oMaterial = vec4(1.0, 0.04, 1.0, 0.0);
+		// (253 of 255 in the glow: "its own colour and nothing else" to the lighting, lib/lighting.glsl)
+		oLight = vec4(vLight, 253.0 / 255.0, 0.0);
+		oDepth = gl_FragCoord.z;
+		return;
+	}
 	bool noMips = (vFlags & FLAG_NO_MIPS) != 0u;
 	bool engineLit = uDebug.y > 0.5;
 	// how the texture coordinates and the position change across the screen, taken before anything branches
@@ -128,6 +145,9 @@ void main() {
 
 	// The maps are read where the line of sight met the relief, but with the mip level the flat face would use: the
 	// found coordinates jump where the texture repeats, and a level chosen from them would show as seams.
+	// (glass with the same glass beside it has no frame along that side: lib/glass.glsl)
+	if ((vFlags & FLAG_FLUID) == 0u)
+		uv = joinedGlass(uv, vPosition, vNormal, vMaterial);
 	vec4 color = (noMips ? textureLod(uAtlas, uv, 0.0) : textureGrad(uAtlas, uv, uvAcross, uvDown)) * vColor;
 	if ((vFlags & FLAG_CUTOUT) != 0u && color.a < (noMips ? 0.1 : 0.5))
 		discard;
@@ -172,6 +192,23 @@ void main() {
 	// mean that nothing else lights it)
 	if ((vFlags & FLAG_EMITS_WHOLE) != 0u)
 		glows = (vFlags & FLAG_FLUID) != 0u ? 1.0 : max(glows, 0.55);
+	// The obsidian that holds a Nether portal, with the look on: cracked and marked by what it holds (lib/rift.glsl).
+	if ((vFlags & FLAG_RIFT) != 0u && uLook.x > 0.0) {
+		vec4 torn = riftFrame(vPosition, vNormal);
+		float shows = torn.a * uLook.x;
+		oAlbedo.rgb = mix(oAlbedo.rgb, clamp(sqrt(torn.rgb * 0.5), 0.0, 1.0), shows);
+		glows = max(glows, 0.6 * shows);
+		// (marked, a quarter in the normal's spare number, so that what is seen beside it can be made to waver:
+		// terrain/resolve.frag)
+		oNormal.z = 0.25;
+	}
+	// The End portal's frame, round an open portal, with the look on (lib/endvoid.glsl).
+	if (vMaterial == 33u && (vFlags & FLAG_FLUID) == 0u && uLook.x > 0.0) {
+		vec4 old = endFrame(vPosition, vNormal);
+		float shows = old.a * uLook.x;
+		oAlbedo.rgb = mix(oAlbedo.rgb, old.rgb, shows);
+		glows = max(glows, 0.6 * shows);
+	}
 	oLight = vec4(vLight, glows, sunReaches);
 	oDepth = gl_FragCoord.z;
 }

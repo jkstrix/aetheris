@@ -29,6 +29,11 @@ public abstract class GameRendererMixin {
 			cir.setReturnValue(wanted);
 	}
 
+	@Inject(method = "renderItemInHand", at = @At("HEAD"))
+	private void aetheris$handToBeDrawn(Camera camera, float partialTick, Matrix4f projection, CallbackInfo ci) {
+		AetherisClient.handToBeDrawn();
+	}
+
 	@Inject(method = "renderItemInHand", at = @At("RETURN"))
 	private void aetheris$handDrawn(Camera camera, float partialTick, Matrix4f projection, CallbackInfo ci) {
 		AetherisClient.handDrawn(camera);

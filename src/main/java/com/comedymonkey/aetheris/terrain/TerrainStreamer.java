@@ -290,6 +290,11 @@ public final class TerrainStreamer implements AutoCloseable {
 		 * @param vertices the packed vertices as they go to the GPU, only to be read during the call
 		 */
 		default void storedMesh(long section, java.nio.ByteBuffer vertices, int vertexCount) {}
+
+		/** A section has blended quads and no solid ones (a roof of stained glass); and it is gone again. */
+		default void storedBlendedOnly(long section) {}
+
+		default void releasedBlendedOnly(long section) {}
 	}
 
 	private OpaqueListener opaqueListener;
@@ -303,6 +308,17 @@ public final class TerrainStreamer implements AutoCloseable {
 	@FunctionalInterface
 	public interface MeshVisitor {
 		void accept(long section, GeometryArena.Range range, int vertices);
+	}
+
+	/** A section's blended quads as meshed, {@link #blendedVertices} vertices of them; null if it has none. Not to be changed. */
+	public ByteBuffer blendedQuads(long section) {
+		Stored entry = stored.get(section);
+		return entry == null ? null : entry.translucentQuads;
+	}
+
+	public int blendedVertices(long section) {
+		Stored entry = stored.get(section);
+		return entry == null || entry.translucentQuads == null ? 0 : entry.translucentVertices;
 	}
 
 	public void forEachOpaque(MeshVisitor visitor) {
@@ -414,6 +430,8 @@ public final class TerrainStreamer implements AutoCloseable {
 				opaqueListener.stored(result.section, opaque, mesh.opaqueVertices());
 				opaqueListener.storedMesh(result.section, mesh.opaque(), mesh.opaqueVertices());
 			}
+			if (opaque == null && opaqueListener != null)
+				opaqueListener.storedBlendedOnly(result.section);
 			storedVertices += mesh.opaqueVertices() + mesh.translucentVertices();
 		}
 		meshedTotal++;
@@ -534,6 +552,8 @@ public final class TerrainStreamer implements AutoCloseable {
 		}
 		if (old.translucent != null)
 			blendedArena.free(old.translucent);
+		if (old.opaque == null && opaqueListener != null)
+			opaqueListener.releasedBlendedOnly(section);
 		storedVertices -= old.opaqueVertices + old.translucentVertices;
 	}
 

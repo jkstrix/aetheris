@@ -5,12 +5,18 @@
 // bloom/composite.frag. What glows is known from the G-buffer (its light layer's third number), not guessed from how
 // bright a pixel is: a white wall in the sun does not bloom, a lamp's bulb does.
 
+#include "lib/terrain_frame.glsl"
+
 layout(binding = 0) uniform sampler2D uFrame;
 // the G-buffer's light and albedo (alpha: where there is terrain), the frame's depth and the terrain's
 layout(binding = 1) uniform sampler2D uLight;
 layout(binding = 2) uniform sampler2D uAlbedo;
 layout(binding = 3) uniform sampler2D uFrameDepth;
 layout(binding = 4) uniform sampler2D uTerrainDepth;
+// the picture as it stood just before the hand was drawn
+layout(binding = 5) uniform sampler2D uBeforeHand;
+// how much blended terrain glows (terrain/forward.frag's second output), which the G-buffer does not know
+layout(binding = 6) uniform sampler2D uBlendedGlow;
 
 in vec2 vScreen;
 
@@ -27,12 +33,21 @@ void main() {
 			// terrain says in the G-buffer how much it glows; what the game or another mod drew in front of it (a lamp's
 			// lens, lava in a tank) was marked in the frame's alpha when it was relit (foreign/light.frag)
 			float glows = terrain ? texelFetch(uLight, pixel, 0).z : clamp((1.0 - frame.a) / 0.9, 0.0, 1.0);
+			glows = max(glows, texelFetch(uBlendedGlow, pixel, 0).r);
+			// (for the hand, which is drawn after the world and has a bloom of its own: the hand is what is not as the
+			// picture stood before it was drawn, and the glow of the world has been spread already)
+			if (uPyramid.w > 0.5)
+				glows = distance(frame.rgb, texelFetch(uBeforeHand, pixel, 0).rgb) > 1.5 / 255.0 ? clamp((1.0 - frame.a) / 0.9, 0.0, 1.0) : 0.0;
 			// (lava, which glows all over and is marked with the most there is: a lake of it spreading at full strength
 			// went white)
+			// (and the End portal's, marked a little under that: luminous, not bright)
+			if (terrain && glows > 0.988 && glows < 0.996)
+				glows = 0.3;
 			if (terrain && glows > 0.998)
 				glows = 0.2;
 			if (glows > 0.0)
 				sum += frame.rgb * glows;
 		}
-	fragColor = vec4(sum / 16.0, 1.0);
+	// (the hand is close and large on the screen: its glow is spread less strongly than a lamp's across the street)
+	fragColor = vec4(sum / 16.0 * (uPyramid.w > 0.5 ? 0.55 : 1.0), 1.0);
 }

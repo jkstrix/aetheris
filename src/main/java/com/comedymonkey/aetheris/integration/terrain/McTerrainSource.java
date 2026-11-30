@@ -118,13 +118,17 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 					if ((at.getX() & every) != 0 || (at.getZ() & every) != 0 || !region.getFluidState(at.above()).isEmpty())
 						emission = 0;
 				}
+				// (of a portal, every other block up: a tall one is otherwise a column of lights)
+				if (emission > 0 && state.is(net.minecraft.world.level.block.Blocks.NETHER_PORTAL) && (at.getY() & 1) != 0)
+					emission = 0;
 				if (emission > 0 && lightCount < MAX_LIGHTS_PER_SECTION) {
 					if ((lightCount + 1) * SectionMesh.LIGHT_FLOATS > lights.length)
 						lights = java.util.Arrays.copyOf(lights, Math.max(8, lightCount * 2) * SectionMesh.LIGHT_FLOATS);
 					int base = lightCount++ * SectionMesh.LIGHT_FLOATS;
-					// (lava's light is deep orange, and wavers: see FLICKERS)
+					// (lava's light is deep orange, and wavers: see FLICKERS; a portal's is a dark red, and wavers too)
 					boolean molten = state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock;
-					float[] colour = molten ? MOLTEN : lightColour(state);
+					boolean torn = state.is(net.minecraft.world.level.block.Blocks.NETHER_PORTAL);
+					float[] colour = molten ? MOLTEN : torn ? TORN : lightColour(state);
 					lights[base] = SectionPos.sectionRelative(at.getX()) + 0.5f;
 					// (lava's light is from its surface, a little over it: from the middle of the block, below the rim of
 					// the bank, it reached nothing that did not stand up out of the ground)
@@ -134,7 +138,8 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 					lights[base + 4] = colour[0];
 					lights[base + 5] = colour[1];
 					// (which way the light is thrown rides in with the blue: see aim)
-					lights[base + 6] = colour[2] + AIM_STEP * (aim(state, blocks) + (molten ? FLICKERS : 0));
+					lights[base + 6] = colour[2] + AIM_STEP * (aim(state, blocks) + (molten || torn ? FLICKERS : 0) + (torn ? RIFT : 0)
+						+ (state.is(net.minecraft.world.level.block.Blocks.BEACON) ? BEAM : 0) + (state.is(net.minecraft.world.level.block.Blocks.END_PORTAL) ? VOID : 0));
 				}
 				if (!fluid.isEmpty()) {
 					// a fluid that gives light (lava) is its own light all over: it is not lit by anything, itself included
@@ -149,20 +154,48 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 					blocks.renderLiquid(at, unshaded, sink, state, fluid);
 					sink.shore(null);
 				}
+				// An End portal is not a model: the game draws it block by block with a renderer of its own. With the look
+				// on, the engine draws it (shaders/lib/endvoid.glsl) on a face laid a hair over the game's, which is then
+				// behind it and unseen. The face is laid always; the shader draws nothing on it with the look off.
+				// (The portal's top, and its underside, which the game draws lower down; and all six faces of an End gateway,
+				// which the game draws the same way.)
+				boolean gateway = state.is(net.minecraft.world.level.block.Blocks.END_GATEWAY);
+				if (gateway || state.is(net.minecraft.world.level.block.Blocks.END_PORTAL)) {
+					opaque.flags(0);
+					opaque.marked(END_OCEAN);
+					float x = SectionPos.sectionRelative(at.getX()), y = SectionPos.sectionRelative(at.getY()), z = SectionPos.sectionRelative(at.getZ());
+					float out = gateway ? 0.004f : 0, bottom = gateway ? -out : 0.37f, top = gateway ? 1 + out : 0.755f;
+					for (net.minecraft.core.Direction face : net.minecraft.core.Direction.values())
+						if (gateway || face.getAxis() == net.minecraft.core.Direction.Axis.Y)
+							endFace(opaque, face, x - out, bottom, z - out, x + 1 + out, y + top, z + 1 + out, y);
+					opaque.marked(0);
+				}
 				if (state.getRenderShape() == RenderShape.MODEL) {
 					BakedModel model = blocks.getBlockModel(state);
 					ModelData data = model.getModelData(unshaded, at, state, region.getModelData(at));
 					random.setSeed(state.getSeed(at));
 					for (RenderType layer : model.getRenderTypes(state, random, data)) {
 						java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> glowing = glows(state, blocks);
-						QuadSink sink = sinkFor(layer, opaque, translucent, glowing == NONE ? 0 : TerrainVertex.FLAG_EMITS);
+						// a Nether portal, and the obsidian that holds it, are marked for what the look makes of them
+						boolean portal = state.is(net.minecraft.world.level.block.Blocks.NETHER_PORTAL);
+						boolean rift = portal || (state.is(net.minecraft.world.level.block.Blocks.OBSIDIAN) || state.is(net.minecraft.world.level.block.Blocks.CRYING_OBSIDIAN))
+							&& touchesRift(region, at);
+						QuadSink sink = sinkFor(layer, opaque, translucent, (glowing == NONE || portal ? 0 : TerrainVertex.FLAG_EMITS) | (rift ? TerrainVertex.FLAG_RIFT : 0));
 						sink.glowing(glowing == ANY ? null : glowing);
+						sink.carried(portal ? riftPlace(state, region, at) : null);
+						sink.joined(joined(state, region, at));
+						// (the frame of an End portal that is open is marked for what the look makes of it)
+						boolean endFrame = state.is(net.minecraft.world.level.block.Blocks.END_PORTAL_FRAME) && besideEndPortal(region, at);
+						sink.marked(endFrame ? END_FRAME : 0);
 						pose.pushPose();
 						pose.translate(SectionPos.sectionRelative(at.getX()), SectionPos.sectionRelative(at.getY()), SectionPos.sectionRelative(at.getZ()));
 						blocks.renderBatched(state, at, unshaded, pose, sink, true, random, data, layer);
 						pose.popPose();
 						sink.finishPending();
 						sink.glowing(null);
+						sink.carried(null);
+						sink.joined(null);
+						sink.marked(0);
 					}
 				}
 			}
@@ -219,7 +252,9 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 		if (known != null)
 			return known;
 		java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> glows = NONE;
-		if (state.getLightEmission() > 0) {
+		// (a block that gives barely any light does not glow: an End portal's frame gives a light of 1, and with its pale
+		// stone taken for a lamp's bright part the whole frame shone white)
+		if (state.getLightEmission() >= 3) {
 			java.util.List<net.minecraft.client.renderer.block.model.BakedQuad> lit = quads(state, blocks);
 			boolean declared = false;
 			for (net.minecraft.client.renderer.block.model.BakedQuad quad : lit)
@@ -241,8 +276,9 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 							glows.add(quad.getSprite());
 					if (glows.isEmpty())
 						glows = NONE;
-				} else if (!state.hasBlockEntity())
-					// (never dark, and keeping nothing inside it; one that does is a machine whose contents glow)
+				} else if (!state.hasBlockEntity() || state.is(net.minecraft.world.level.block.Blocks.BEACON))
+					// (never dark, and keeping nothing inside it; one that does is a machine whose contents glow. A beacon
+					// keeps its state there, and is itself the light: its bright core glows)
 					glows = ANY;
 			}
 		}
@@ -258,6 +294,101 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 	/** Added to the way a light is thrown (which is 0 to 6) for a light that wavers as lava's does. */
 	private static final int FLICKERS = 8;
 	private static final float[] MOLTEN = {1.3f, 0.6f, 0.22f};
+	/** Added likewise for a Nether portal's light, so that whoever goes through the lights can tell it (RiftParticles). */
+	public static final int RIFT = 16;
+	/** Added likewise for a beacon's light: its beam stands over it (foreign/light.frag knows the beam by that). */
+	private static final int BEAM = 32;
+	private static final float[] TORN = {1.35f, 0.16f, 0.32f};
+
+	/**
+	 * Where a block of a Nether portal is on its portal, as three numbers to be carried in place of the quads' colour
+	 * (terrain/forward.frag reads them back): how far the block is from the portal's middle, across and up, in tenths of
+	 * a block with 120 added; and half the portal's width and height, in half blocks, sixteen times the one plus the
+	 * other. The portal is followed from the block outward for as far as there is portal, 21 blocks at most each way.
+	 */
+	private static int[] riftPlace(BlockState state, net.minecraft.world.level.BlockAndTintGetter region, BlockPos at) {
+		net.minecraft.core.Direction.Axis axis = state.getValue(net.minecraft.world.level.block.NetherPortalBlock.AXIS);
+		net.minecraft.core.Direction along = axis == net.minecraft.core.Direction.Axis.X ? net.minecraft.core.Direction.EAST : net.minecraft.core.Direction.SOUTH;
+		int before = run(region, at, along.getOpposite()), after = run(region, at, along), below = run(region, at, net.minecraft.core.Direction.DOWN),
+			above = run(region, at, net.minecraft.core.Direction.UP);
+		float across = (before - after) / 2f, up = (below - above) / 2f;
+		int halfWide = Math.min(15, before + after + 1), halfHigh = Math.min(15, below + above + 1);
+		return new int[] {Math.max(0, Math.min(255, Math.round(across * 10) + 120)), Math.max(0, Math.min(255, Math.round(up * 10) + 120)), halfWide * 16 + halfHigh};
+	}
+
+	/** How many blocks of portal follow a block of portal in a direction. */
+	private static int run(net.minecraft.world.level.BlockAndTintGetter region, BlockPos from, net.minecraft.core.Direction way) {
+		BlockPos.MutableBlockPos at = from.mutable();
+		int count = 0;
+		while (count < 21 && region.getBlockState(at.move(way)).is(net.minecraft.world.level.block.Blocks.NETHER_PORTAL))
+			count++;
+		return count;
+	}
+
+	/**
+	 * For a block of the game's own glass (clear, stained or tinted; not panes, and not other mods' glass, which may
+	 * join up in ways of its own), which sides of each of its six faces have the same glass beyond them: the frame the
+	 * texture has along such a side is not drawn (shaders/lib/glass.glsl, where the bits are set out). Null for any
+	 * other block.
+	 */
+	private static int[] joined(BlockState state, net.minecraft.world.level.BlockAndTintGetter region, BlockPos at) {
+		if (!(state.getBlock() instanceof net.minecraft.world.level.block.TransparentBlock)
+			|| !net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace().equals("minecraft"))
+			return null;
+		int[] joined = new int[6];
+		for (net.minecraft.core.Direction face : net.minecraft.core.Direction.values()) {
+			net.minecraft.core.Direction.Axis first = face.getAxis() == net.minecraft.core.Direction.Axis.X ? net.minecraft.core.Direction.Axis.Z : net.minecraft.core.Direction.Axis.X;
+			net.minecraft.core.Direction.Axis second = face.getAxis() == net.minecraft.core.Direction.Axis.Y ? net.minecraft.core.Direction.Axis.Z : net.minecraft.core.Direction.Axis.Y;
+			int sides = 0;
+			for (int side = 0; side < 4; side++) {
+				net.minecraft.core.Direction way = net.minecraft.core.Direction.fromAxisAndDirection(side < 2 ? first : second,
+					(side & 1) == 0 ? net.minecraft.core.Direction.AxisDirection.NEGATIVE : net.minecraft.core.Direction.AxisDirection.POSITIVE);
+				// the same glass beside it, and that glass's own face showing too (nothing standing in front of it)
+				if (region.getBlockState(at.relative(way)).getBlock() == state.getBlock()
+					&& !region.getBlockState(at.relative(way).relative(face)).isSolidRender(region, at.relative(way).relative(face)))
+					sides |= 1 << side;
+			}
+			joined[face.ordinal()] = sides;
+		}
+		return joined;
+	}
+
+	/** Material numbers (a vertex's, where it is not water's or glass's): the End portal's surface, and its frame. */
+	private static final int END_OCEAN = 32, END_FRAME = 33;
+	/** Added to a light's marks for an End portal's light (VoidParticles looks for it). */
+	public static final int VOID = 64;
+
+	private static boolean besideEndPortal(net.minecraft.world.level.BlockAndTintGetter region, BlockPos at) {
+		for (net.minecraft.core.Direction way : net.minecraft.core.Direction.Plane.HORIZONTAL)
+			if (region.getBlockState(at.relative(way)).is(net.minecraft.world.level.block.Blocks.END_PORTAL))
+				return true;
+		return false;
+	}
+
+	/** One face of a box, as four corners in the order that makes it face outward. {@code low} and the fourth number are the box's bottom: the block's height and how far up it the bottom is. */
+	private static void endFace(QuadSink sink, net.minecraft.core.Direction face, float x0, float bottom, float z0, float x1, float y1, float z1, float blockY) {
+		float y0 = blockY + bottom;
+		float[][] corners = switch (face) {
+			case UP -> new float[][] {{x0, y1, z0}, {x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}};
+			case DOWN -> new float[][] {{x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1}};
+			case NORTH -> new float[][] {{x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}};
+			case SOUTH -> new float[][] {{x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}};
+			case WEST -> new float[][] {{x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}};
+			case EAST -> new float[][] {{x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}};
+		};
+		for (float[] corner : corners)
+			sink.addVertex(corner[0], corner[1], corner[2]).setColor(255, 255, 255, 255).setUv(0, 0).setUv2(240, 240)
+				.setNormal(face.getStepX(), face.getStepY(), face.getStepZ());
+		sink.finishPending();
+	}
+
+	/** Whether a block touches a block of Nether portal. */
+	private static boolean touchesRift(net.minecraft.world.level.BlockAndTintGetter region, BlockPos at) {
+		for (net.minecraft.core.Direction way : net.minecraft.core.Direction.values())
+			if (region.getBlockState(at.relative(way)).is(net.minecraft.world.level.block.Blocks.NETHER_PORTAL))
+				return true;
+		return false;
+	}
 	private static final java.util.concurrent.ConcurrentHashMap<BlockState, Integer> AIMS = new java.util.concurrent.ConcurrentHashMap<>();
 
 	/**
@@ -364,6 +495,8 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 			return COOL;
 		if (name.contains("pearlescent"))
 			return PINK;
+		if (name.equals("end_portal") || name.equals("end_gateway"))
+			return COOL;
 		if (name.contains("amethyst") || name.contains("portal") || name.contains("crying_obsidian") || name.contains("respawn_anchor"))
 			return PURPLE;
 		if (name.contains("verdant") || name.contains("glow_lichen") || name.contains("sculk"))

@@ -29,6 +29,8 @@ layout(binding = 5) uniform sampler2D uTracedMirror;
 #define SCENE_DEPTH uSceneDepth
 #include "lib/reflection.glsl"
 #include "lib/water.glsl"
+#include "lib/rift.glsl"
+#include "lib/glass.glsl"
 
 in vec2 vUv;
 in vec4 vColor;
@@ -40,10 +42,14 @@ flat in vec3 vNormal;
 flat in vec3 vTangent;
 flat in float vHandedness;
 flat in uint vFlags;
+flat in uint vMaterial;
 in float vStill;
 in float vOpen;
 
 layout(location = 0) out vec4 fragColor;
+// How much of what is drawn is light of its own, for bloom: blended terrain is not in the G-buffer, where solid
+// terrain says so (bloom/bright.frag reads this beside it). Red: how much; alpha: how solid, as the colour's.
+layout(location = 1) out vec4 oGlow;
 
 // The haze of the air between the eye and a thing is not laid on here: the light in the air (sky/volumetric.frag) is
 // drawn after the water and glass and falls on them as on everything else. (Water first gave itself a haze of its own,
@@ -54,7 +60,27 @@ layout(location = 0) out vec4 fragColor;
 void main() {
 	// the game's "cutout" layer reads the full-size texture only; its other layers use mip levels
 	bool noMips = (vFlags & FLAG_NO_MIPS) != 0u;
-	vec4 color = (noMips ? textureLod(uAtlas, vUv, 0.0) : texture(uAtlas, vUv)) * vColor;
+	// (a Nether portal's quads carry where they are on the portal in place of a colour: see below)
+	bool rift = (vFlags & FLAG_RIFT) != 0u;
+	// (glass with the same glass beside it has no frame along that side: lib/glass.glsl)
+	vec2 colourUv = (vFlags & FLAG_FLUID) == 0u ? joinedGlass(vUv, vPosition, vNormal, vMaterial) : vUv;
+	vec4 color = (noMips ? textureLod(uAtlas, colourUv, 0.0) : textureGrad(uAtlas, colourUv, dFdx(vUv), dFdy(vUv))) * (rift ? vec4(1.0) : vColor);
+	oGlow = vec4(0.0);
+	// A Nether portal, with the look on, is not its texture at all (lib/rift.glsl). Where the pixel is on the portal:
+	// its block's place, which its quads carry, and where in the block it is.
+	if (rift && uLook.x > 0.0 && uDebug.y >= 0.5) {
+		vec3 world = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + vPosition - vNormal * 0.001;
+		float alongIt = abs(vNormal.x) > 0.5 ? world.z : world.x;
+		vec3 carried = vColor.rgb * 255.0;
+		vec2 fromCentre = (carried.rg - 120.0) / 10.0 + vec2(fract(alongIt), fract(world.y)) - 0.5;
+		vec2 reach = vec2(floor(carried.b / 16.0 + 0.01), mod(floor(carried.b + 0.5), 16.0)) * 0.5;
+		float glows;
+		vec4 torn = riftSurface(vPosition, vNormal, fromCentre, reach, glows);
+		// (outright, not by the look's amount: mixed with the game's violet sheet it was a violet sheet with marks on it)
+		fragColor = vec4(lookFog(toScreen(torn.rgb), vPosition, fogDistance(vPosition)), torn.a);
+		oGlow = vec4(glows, 0.0, 0.0, fragColor.a);
+		return;
+	}
 
 	// the game's thresholds: 0.1 for "cutout", 0.5 for "cutout mipped"
 	if ((vFlags & FLAG_CUTOUT) != 0u && color.a < (noMips ? 0.1 : 0.5))
@@ -80,6 +106,11 @@ void main() {
 		normal = normalize(vTangent * tilt.x + down * tilt.y + vNormal * sqrt(max(0.0, 1.0 - dot(tilt, tilt))));
 		material = vec4(1.0 - specularMap.r, specularMap.g, vOcclusion * normalMap.b, specularMap.b);
 		glow = specularMap.a > 0.999 ? 0.0 : specularMap.a;
+		// (and as solid terrain has it: the bright parts of a block that is a light, all of a face its model says is one)
+		if ((vFlags & FLAG_EMITS) != 0u)
+			glow = max(glow, 0.55 * smoothstep(0.55, 0.9, max(color.r, max(color.g, color.b))));
+		if ((vFlags & FLAG_EMITS_WHOLE) != 0u)
+			glow = max(glow, 0.55);
 	}
 	// Still water's top points the way the swell and the ripples tilt it (flowing water keeps its own flat faces). The ripples flatten with distance, where they would
 	// be finer than the picture's pixels; the swell, being long, is kept much farther.
@@ -231,4 +262,5 @@ void main() {
 		}
 	}
 	fragColor = vec4(lookFog(lookNight(picture, length(vPosition)), vPosition, fromCamera), alpha);
+	oGlow = vec4(glow, 0.0, 0.0, alpha);
 }

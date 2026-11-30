@@ -20,6 +20,7 @@ flat out vec3 vNormal;
 flat out vec3 vTangent;
 flat out float vHandedness;
 flat out uint vFlags;
+flat out uint vMaterial;
 // 1 at a vertex of still water's surface, 0 elsewhere: a face is still water's top when it is 1 all over
 out float vStill;
 // how open the water is at a vertex of still water's surface, 0 at the shore to 1 well out
@@ -57,4 +58,5 @@ void main() {
 	vLight = vec2(aLight) / 255.0;
 	vUv = aUv;
 	vFlags = aFlags;
+	vMaterial = aMaterial;
 }

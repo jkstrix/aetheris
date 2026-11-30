@@ -113,7 +113,8 @@ public final class FakeDevice implements GfxDevice {
 
 	@Override
 	public GpuTexture importTexture(String label, long nativeHandle) {
-		return new Texture(label, 320, 240, importedFormat, null);
+		// (the game's colour texture is a colour texture, whatever format the test asks imported textures to have)
+		return new Texture(label, 320, 240, label.contains("colour") ? TextureFormat.RGBA8 : importedFormat, null);
 	}
 
 	@Override

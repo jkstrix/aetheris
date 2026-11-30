@@ -19,8 +19,10 @@ public interface SunTracer extends AutoCloseable {
 	 *
 	 * @param vertices the mesh as it goes to the GPU: {@code vertexCount} packed vertices, four to a quad
 	 *                 (mesh.TerrainVertex). Only read during the call
+	 * @param blended  the section's blended quads (stained glass and the like), which colour the light that passes
+	 *                 through them; null for none. Only read during the call
 	 */
-	void sectionStored(long section, ByteBuffer vertices, int vertexCount);
+	void sectionStored(long section, ByteBuffer vertices, int vertexCount, ByteBuffer blended, int blendedCount);
 
 	/** A section's solid mesh is gone. */
 	void sectionReleased(long section);

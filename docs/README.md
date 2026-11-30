@@ -31,6 +31,10 @@ Sodium, Embeddium and Oculus were not analysed. Aetheris does not use them and t
 | 10 | Performance optimisation strategy | [architecture/09](architecture/09-performance-strategy.md) |
 | | Phase plan and research register | [architecture/10](architecture/10-phase-plan.md) |
 
+## Open items
+
+What is not done, checked against the code: [open-items.md](open-items.md).
+
 ## Phase reports
 
 Written at the end of each phase, in `phases/`.

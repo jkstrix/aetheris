@@ -47,6 +47,12 @@ public final class TerrainVertex {
 	 * or element): the whole of it glows, whatever its texture's brightness. Nothing is guessed for such a quad.
 	 */
 	public static final int FLAG_EMITS_WHOLE = 64;
+	/**
+	 * The quad is part of a Nether portal: the portal's own surface (blended), whose colour then says where on the portal
+	 * the quad is (integration.terrain.McTerrainSource), or the obsidian that touches it (solid). Drawn as a tear in the
+	 * world while the look is on (shaders/lib/rift.glsl).
+	 */
+	public static final int FLAG_RIFT = 128;
 
 	private TerrainVertex() {}
 

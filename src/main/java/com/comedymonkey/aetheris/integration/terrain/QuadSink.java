@@ -29,6 +29,12 @@ final class QuadSink implements VertexConsumer {
 	private int flags;
 	/** What gives each vertex written through the chained setters its material number; null for none (0). */
 	private ShoreDistance shore;
+	/** The material number of what follows, where nothing else gives one (McTerrainSource.END_OCEAN, END_FRAME); 0 for none. */
+	private int marked;
+	/** For the quads that follow, by the direction they face (Direction's order): which sides have the same glass beyond; null for none. */
+	private int[] joined;
+	/** What the quads that follow carry in place of their colour (red, green, blue, 0 to 255 each); null for their own. */
+	private int[] carried;
 	/** With FLAG_EMITS set: the only textures whose quads keep it; null for all of them. */
 	private java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> glowing;
 
@@ -55,6 +61,22 @@ final class QuadSink implements VertexConsumer {
 		this.flags = flags;
 	}
 
+	/** Sets the material number that the vertices that follow carry; 0 for none. Finishes any vertex in progress first. */
+	void marked(int marked) {
+		finishPending();
+		this.marked = marked;
+	}
+
+	/** Sets, for glass, which sides of each of its faces have the same glass beyond them (shaders/lib/glass.glsl); null for none. */
+	void joined(int[] joined) {
+		this.joined = joined;
+	}
+
+	/** Sets three numbers for the quads that follow to carry in place of their colour; null for their own colour again. */
+	void carried(int[] carried) {
+		this.carried = carried;
+	}
+
 	/** Sets which textures' quads may be marked as glowing among those that follow; null for any. */
 	void glowing(java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> glowing) {
 		this.glowing = glowing;
@@ -74,7 +96,7 @@ final class QuadSink implements VertexConsumer {
 		if (!pending)
 			return;
 		pending = false;
-		int material = shore == null ? 0 : shore.at(x, y, z);
+		int material = shore == null ? marked : shore.at(x, y, z);
 		if ((flags & TerrainVertex.FLAG_FLUID) == 0) {
 			// the chained path carries no separate ambient occlusion
 			out.vertex(x, y, z, material, u, v, red, green, blue, alpha, blockLight, skyLight, 1.0f, flags, nx, ny, nz);
@@ -196,7 +218,9 @@ final class QuadSink implements VertexConsumer {
 		Matrix4f transform = pose.pose();
 		int corners = data.length / IQuadTransformer.STRIDE;
 		int quadFlags = quad.isShade() ? flags : flags | TerrainVertex.FLAG_UNSHADED;
-		if (glowing != null && !glowing.contains(quad.getSprite()))
+		// (nor is anything guessed of a texture whose own map says what of it glows)
+		if (glowing != null && !glowing.contains(quad.getSprite())
+			|| (quadFlags & TerrainVertex.FLAG_EMITS) != 0 && com.comedymonkey.aetheris.integration.material.McPbrAtlases.saysWhatGlows(quad.getSprite()))
 			quadFlags &= ~TerrainVertex.FLAG_EMITS;
 		// A quad whose model gives it block light of its own is one its maker says gives off light: all of it glows, and
 		// the guess made for the rest of a light-giving block (the bright parts of its texture) is not made for it.
@@ -211,6 +235,11 @@ final class QuadSink implements VertexConsumer {
 			int baked = readExistingColor ? data[at + IQuadTransformer.COLOR] : 0xFFFFFFFF;
 			int r = Math.round((baked & 0xFF) * tintRed), g = Math.round((baked >> 8 & 0xFF) * tintGreen), b = Math.round((baked >> 16 & 0xFF) * tintBlue);
 			int a = Math.round((baked >>> 24) * tintAlpha);
+			if (carried != null) {
+				r = carried[0];
+				g = carried[1];
+				b = carried[2];
+			}
 
 			// the brighter of the world's light and any light baked into the quad (emissive model parts), per channel
 			int world = lightmap[corner], own = data[at + IQuadTransformer.UV2];
@@ -224,7 +253,7 @@ final class QuadSink implements VertexConsumer {
 				normal.set(face.getX(), face.getY(), face.getZ());
 			pose.transformNormal(normal.x, normal.y, normal.z, normal);
 
-			out.vertex(position.x, position.y, position.z, 0, Float.intBitsToFloat(data[at + IQuadTransformer.UV0]),
+			out.vertex(position.x, position.y, position.z, joined == null ? marked : 16 | joined[quad.getDirection().ordinal()], Float.intBitsToFloat(data[at + IQuadTransformer.UV0]),
 				Float.intBitsToFloat(data[at + IQuadTransformer.UV0 + 1]), Math.min(255, r), Math.min(255, g), Math.min(255, b), Math.min(255, a),
 				block, sky, brightness[corner], quadFlags, normal.x, normal.y, normal.z);
 		}

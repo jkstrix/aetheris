@@ -9,6 +9,55 @@ layout(binding = 1) uniform sampler2D uWide;
 
 in vec2 vScreen;
 
+float flameHash(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.x + q.y) * q.z);
+}
+
+float flameNoise(vec2 p) {
+	vec2 cell = floor(p), within = fract(p);
+	within = within * within * (3.0 - 2.0 * within);
+	return mix(mix(flameHash(cell), flameHash(cell + vec2(1.0, 0.0)), within.x),
+		mix(flameHash(cell + vec2(0.0, 1.0)), flameHash(cell + vec2(1.0, 1.0)), within.x), within.y);
+}
+
+// The flame of a torch carried in the hand. The hand's glow, gathered and spread (uNear), is where the torch's head is
+// on the screen; the flame is that glow drawn upward from there in a tongue that narrows, sways and breaks up as it
+// rises, white-hot at its root and through yellow and orange to red at its tip.
+vec4 heldFlame() {
+	float code = floor((floor(uPyramid.w) - 1.0) * 0.5 + 0.5);
+	float burning = floor(code / 4.0);
+	bool right = vScreen.x > 0.5;
+	if (burning < 0.5 || !(burning > 2.5 || (right ? burning < 1.5 : burning > 1.5)))
+		return vec4(0.0);
+	vec2 texel = 1.0 / vec2(textureSize(uNear, 0));
+	float unit = float(textureSize(uNear, 0).y) / 270.0, time = uTime.x;
+	float heat = 0.0;
+	for (int step = 1; step <= 12; step++) {
+		float rise = float(step) / 12.0;
+		// what is this far below: the tongue leans as it rises, this way and that
+		float lean = (flameNoise(vec2(vScreen.y * 9.0 - time * 2.6, time * 1.3)) - 0.5) * 14.0 * rise
+			+ (flameNoise(vec2(vScreen.x * 30.0, vScreen.y * 22.0 - time * 5.0)) - 0.5) * 5.0 * rise;
+		vec2 below = vScreen - vec2(lean, float(step) * 2.6) * unit * texel;
+		vec3 glow = textureLod(uNear, below, 0.0).rgb;
+		heat += max(glow.r, max(glow.g, glow.b)) * (1.0 - rise) * (1.0 - rise);
+	}
+	// broken into licks that climb
+	float licks = flameNoise(vec2(vScreen.x * 46.0 / unit * unit, vScreen.y * 30.0 - time * 6.5));
+	heat *= 0.55 + 0.9 * licks;
+	// never quite still
+	heat *= 0.85 + 0.15 * sin(time * 17.0) * sin(time * 7.3);
+	// (the flame stands over the torch's head, not on it: where the glow is already strong, there is the head itself)
+	vec3 here = textureLod(uNear, vScreen, 0.0).rgb;
+	heat *= 1.0 - smoothstep(0.10, 0.35, max(here.r, max(here.g, here.b)));
+	float flame = smoothstep(0.06, 0.6, heat * 3.2);
+	vec3 colour = mix(vec3(0.9, 0.16, 0.02), vec3(1.0, 0.55, 0.08), smoothstep(0.1, 0.45, flame));
+	colour = mix(colour, vec3(1.0, 0.9, 0.5), smoothstep(0.45, 0.8, flame));
+	colour = mix(colour, vec3(1.0, 1.0, 0.92), smoothstep(0.8, 1.0, flame));
+	return vec4(colour, flame);
+}
+
 layout(location = 0) out vec4 fragColor;
 
 void main() {
@@ -16,4 +65,10 @@ void main() {
 	// laid over as light is: the picture keeps what the glow does not cover
 	float most = clamp(max(glow.r, max(glow.g, glow.b)), 0.0, 0.92);
 	fragColor = most > 0.002 ? vec4(glow / most, most) : vec4(0.0);
+	// (over the hand's own glow, the flame of a torch it holds)
+	if (uPyramid.w > 0.5) {
+		vec4 flame = heldFlame();
+		if (flame.a > fragColor.a * 0.6)
+			fragColor = vec4(mix(fragColor.rgb, flame.rgb, flame.a / max(flame.a + fragColor.a, 0.001)), max(fragColor.a, flame.a * 0.95));
+	}
 }

@@ -89,6 +89,13 @@ public final class TracedSun implements SunTracer {
 	private static final int VERTEX_BYTES = 16;
 	/** In a vertex's marks: its quad belongs to a thing that gives light, where that light is more than the sky's. */
 	private static final int MARK_OWN_LIGHT = 0x100;
+	/**
+	 * The quad is of blended terrain (stained glass): it stops no light, and colours what passes through it. Such quads
+	 * are kept among a section's quads with holes, which are the ones a ray asks about one by one.
+	 */
+	private static final int MARK_TINTS = 0x200;
+	/** With MARK_TINTS: the quad's colour is taken from its middle, all over. */
+	private static final int MARK_EVEN = 0x400;
 	private static final long SLAB_BYTES = 128L << 20, STAGING_BYTES = 96L << 20, SCRATCH_BYTES = 48L << 20;
 	private static final int MOST_INSTANCES = 16384, MOST_BUILDS_A_FRAME = 96, FRAMES = 3, MOST_LIGHTS = 63;
 	private static final int USE_BUILD_INPUT = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
@@ -516,15 +523,40 @@ public final class TracedSun implements SunTracer {
 		atlasImage = 0;
 	}
 
+	/** Whether a quad is of glass with the same glass beside it (its material number says: shaders/lib/glass.glsl). */
+	private static boolean joins(long first) {
+		int material = MemoryUtil.memGetShort(first + 6) & 0xFFFF, flags = MemoryUtil.memGetByte(first + 19) & 0xFF;
+		return (flags & TerrainVertex.FLAG_FLUID) == 0 && (material & 0xFFF0) == 16 && (material & 15) != 0;
+	}
+
+	/** Whether a solid mesh's quad is of clear glass that joins up, which is left out of what rays are sent through. */
+	private static boolean joinedGlass(long first) {
+		return (MemoryUtil.memGetByte(first + 19) & TerrainVertex.FLAG_CUTOUT) != 0 && joins(first);
+	}
+
 	@Override
-	public void sectionStored(long section, ByteBuffer mesh, int vertexCount) {
+	public void sectionStored(long section, ByteBuffer mesh, int vertexCount, ByteBuffer blended, int blendedCount) {
 		int quads = vertexCount / 4;
-		long from = MemoryUtil.memAddress(mesh);
-		int holed = 0;
-		for (int quad = 0; quad < quads; quad++)
-			if ((MemoryUtil.memGetByte(from + (long) quad * 4 * TerrainVertex.BYTES + 19) & TerrainVertex.FLAG_CUTOUT) != 0)
+		long from = mesh == null ? 0 : MemoryUtil.memAddress(mesh);
+		// the blended quads that colour light: not water, which is dealt with by itself, nor a portal
+		long blendedFrom = blended == null ? 0 : MemoryUtil.memAddress0(blended);
+		int blendedQuads = blended == null ? 0 : blendedCount / 4, tinted = 0;
+		for (int quad = 0; quad < blendedQuads; quad++)
+			if ((MemoryUtil.memGetByte(blendedFrom + (long) quad * 4 * TerrainVertex.BYTES + 19) & (TerrainVertex.FLAG_FLUID | TerrainVertex.FLAG_RIFT)) == 0)
+				tinted++;
+		// (Clear glass that joins up with more of the same has no frame drawn along the join; nor does it cast the
+		// frame's thin shadow: such quads are left out, glass with no join keeping its frame and the shadow of it.)
+		int holed = 0, left = 0, given = quads;
+		for (int quad = 0; quad < given; quad++) {
+			long first = from + (long) quad * 4 * TerrainVertex.BYTES;
+			if (joinedGlass(first))
+				left++;
+			else if ((MemoryUtil.memGetByte(first + 19) & TerrainVertex.FLAG_CUTOUT) != 0)
 				holed++;
-		int solid = quads - holed;
+		}
+		int solid = quads - holed - left;
+		holed += tinted;
+		quads += tinted - left;
 		int ticket = ++nextTicket;
 		tickets.put(section, Integer.valueOf(ticket));
 		if (quads == 0 || quads > indexedQuads) {
@@ -534,8 +566,10 @@ public final class TracedSun implements SunTracer {
 		// the solid quads first, then those with holes: the two are separate geometries of the one structure
 		long bytesAt = MemoryUtil.nmemAlloc((long) quads * 4 * VERTEX_BYTES);
 		int solidAt = 0, holedAt = solid;
-		for (int quad = 0; quad < quads; quad++) {
+		for (int quad = 0; quad < given; quad++) {
 			long first = from + (long) quad * 4 * TerrainVertex.BYTES;
+			if (joinedGlass(first))
+				continue;
 			boolean hasHoles = (MemoryUtil.memGetByte(first + 19) & TerrainVertex.FLAG_CUTOUT) != 0;
 			// A thing that gives light casts no shadow of the sun's where it is as bright as what is round it or brighter
 			// (the owner: "torches wouldn't cast shadows, they are a light source", "only if they are lighter or the same
@@ -551,6 +585,22 @@ public final class TracedSun implements SunTracer {
 				MemoryUtil.memPutInt(out, MemoryUtil.memGetInt(vertex));
 				MemoryUtil.memPutShort(out + 4, MemoryUtil.memGetShort(vertex + 4));
 				MemoryUtil.memPutShort(out + 6, (short) marks);
+				MemoryUtil.memPutInt(out + 8, MemoryUtil.memGetInt(vertex + 8));
+				MemoryUtil.memPutInt(out + 12, MemoryUtil.memGetInt(vertex + 12));
+			}
+		}
+		for (int quad = 0; quad < blendedQuads; quad++) {
+			long first = blendedFrom + (long) quad * 4 * TerrainVertex.BYTES;
+			int flags = MemoryUtil.memGetByte(first + 19) & 0xFF;
+			if ((flags & (TerrainVertex.FLAG_FLUID | TerrainVertex.FLAG_RIFT)) != 0)
+				continue;
+			long to = bytesAt + (long) holedAt++ * 4 * VERTEX_BYTES;
+			for (int corner = 0; corner < 4; corner++) {
+				long vertex = first + (long) corner * TerrainVertex.BYTES, out = to + (long) corner * VERTEX_BYTES;
+				MemoryUtil.memPutInt(out, MemoryUtil.memGetInt(vertex));
+				MemoryUtil.memPutShort(out + 4, MemoryUtil.memGetShort(vertex + 4));
+				// (stained glass that joins up colours the light evenly: its frame's darker line is not in it)
+				MemoryUtil.memPutShort(out + 6, (short) (flags | MARK_TINTS | (joins(first) ? MARK_EVEN : 0)));
 				MemoryUtil.memPutInt(out + 8, MemoryUtil.memGetInt(vertex + 8));
 				MemoryUtil.memPutInt(out + 12, MemoryUtil.memGetInt(vertex + 12));
 			}
@@ -853,7 +903,8 @@ public final class TracedSun implements SunTracer {
 							continue;
 						VkAccelerationStructureGeometryKHR geometry = geometries.get(count * 2 + parts).sType$Default()
 							.geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR)
-							.flags(part == 0 ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0);
+							// (a quad that colours the light must be asked about once, not twice)
+							.flags(part == 0 ? VK_GEOMETRY_OPAQUE_BIT_KHR : org.lwjgl.vulkan.KHRAccelerationStructure.VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR);
 						geometry.geometry().triangles().sType$Default()
 							.vertexFormat(VK_FORMAT_R16G16B16A16_UNORM)
 							.vertexStride(VERTEX_BYTES)
@@ -1082,6 +1133,7 @@ public final class TracedSun implements SunTracer {
 		} frame;
 
 		const uint MARK_OWN_LIGHT = 0x100u;
+		const uint MARK_TINTS = 0x200u;
 		const bool DEBUG_MIRROR = %DEBUG_MIRROR%;
 
 		float hash(vec3 p) {
@@ -1089,6 +1141,9 @@ public final class TracedSun implements SunTracer {
 			p += dot(p, p.yzx + 33.33);
 			return fract((p.x + p.y) * p.z);
 		}
+
+		// What the stained glass a ray has passed through has made of its light, since this was last set to white.
+		vec3 tintSeen = vec3(1.0);
 
 		// Whether the quad a ray has met is solid where it met it, and the quad's marks. Only asked of quads with holes.
 		bool solidThere(rayQueryEXT query, out uint marks) {
@@ -1105,7 +1160,20 @@ public final class TracedSun implements SunTracer {
 				place += share[i] * vec2(squeezed & 0xFFFFu, squeezed >> 16);
 			}
 			marks = vertices.word[first * 4u + 1u] >> 16;
-			return texelFetch(atlas, ivec2(place / 65535.0 * vec2(textureSize(atlas, 0))), 0).a > 0.3;
+			// (stained glass that joins up: its colour from the middle of its texture, between two opposite corners)
+			if ((marks & 0x600u) == 0x600u) {
+				uint one = vertices.word[first * 4u + 2u], other = vertices.word[(first + 2u) * 4u + 2u];
+				place = (vec2(one & 0xFFFFu, one >> 16) + vec2(other & 0xFFFFu, other >> 16)) * 0.5;
+			}
+			vec4 texel = texelFetch(atlas, ivec2(place / 65535.0 * vec2(textureSize(atlas, 0))), 0);
+			// Stained glass stops nothing and colours what passes: by its own colour made strong, the more the less clear
+			// it is there. (A block of it is met twice, going in and coming out.)
+			if ((marks & MARK_TINTS) != 0u) {
+				vec3 hue = texel.rgb / max(max(texel.r, max(texel.g, texel.b)), 0.05);
+				tintSeen *= mix(vec3(1.0), hue * hue * hue * 0.95, clamp(texel.a * 2.0, 0.0, 0.97));
+				return false;
+			}
+			return texel.a > 0.3;
 		}
 
 		// Whether anything stands in a ray's way.
@@ -1243,7 +1311,7 @@ public final class TracedSun implements SunTracer {
 			// (which pixel of the picture this is, is not known here and must not be used: shaders/trace/depth.comp)
 			vec4 start = imageLoad(rays, pixel);
 			if (start.w < 0.5) {
-				imageStore(rays, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+				imageStore(rays, pixel, vec4(0.0, 0.0, 0.0, 0.5));
 				if ((frame.bases.w & 2) != 0 && !mirrors)
 					imageStore(mirror, pixel, vec4(0.0));
 				return;
@@ -1259,11 +1327,14 @@ public final class TracedSun implements SunTracer {
 			// two more are sent.
 			vec3 sun = frame.towardsSun.xyz;
 			float arrives = 1.0;
+			vec3 sunTint = vec3(1.0);
 			if (dot(normal, sun) > -0.05) {
 				vec3 side = normalize(cross(sun, abs(sun.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), up = cross(sun, side);
 				float turn = grain * 6.2831853;
 				const float WIDE = 0.018;
+				tintSeen = vec3(1.0);
 				float middle = blocked(place, sun, 1024.0, false, true) ? 0.0 : 1.0;
+				sunTint = tintSeen;
 				float edge = blocked(place, normalize(sun + (side * cos(turn) + up * sin(turn)) * WIDE), 1024.0, false, true) ? 0.0 : 1.0;
 				arrives = (middle + edge) * 0.5;
 				if (middle != edge) {
@@ -1277,6 +1348,9 @@ public final class TracedSun implements SunTracer {
 			// own block or its own fitting, and a ray that begins there leaves by the faces' backs, which are not counted,
 			// and is stopped only by what stands between: a wall, or the shade of the lamp itself.
 			uvec3 reaches = uvec3(0u);
+			// (and what stained glass made of the lamps' light: the mean over the lamps that reach here)
+			vec3 lampTint = vec3(0.0);
+			float lampsCounted = 0.0;
 			for (int i = 0; i < frame.bases.z; i++) {
 				vec4 one = light[frame.bases.y + i];
 				vec3 to = place - one.xyz;
@@ -1290,10 +1364,22 @@ public final class TracedSun implements SunTracer {
 				vec3 from = one.xyz + (vec3(hash(place * 91.0 + float(i)), hash(place * 53.0 + float(i) + 7.0), hash(place * 71.0 + float(i) + 3.0)) - 0.5) * 0.07;
 				vec3 way = place - from;
 				float far = length(way);
-				if (far < 0.06 || !blocked(from, way / far, far - 0.05, true, false))
+				tintSeen = vec3(1.0);
+				if (far < 0.06 || !blocked(from, way / far, far - 0.05, true, false)) {
 					reaches[i / 21] |= 1u << uint(i % 21);
+					lampTint += tintSeen;
+					lampsCounted += 1.0;
+				}
 			}
-			imageStore(rays, pixel, vec4(vec3(reaches), arrives));
+			// The sun's answer and the colour glass gave it go back in the one number: how much arrives, halved, and added
+			// to it a whole number that is how much of each of red, green and blue was taken out. (GL's
+			// side takes them apart: terrain/resolve.frag, trace/denoise.frag.)
+			// (four bits a colour for the sun's, 0 to 15; then three a colour for the lamps', 0 to 7. With how much
+			// arrives, which is a whole number of quarters, that is the whole of what the number can hold exactly.)
+			uvec3 taken = uvec3(clamp((1.0 - sunTint) * 15.0 + 0.5, 0.0, 15.0));
+			uvec3 lampTaken = uvec3(clamp((1.0 - (lampsCounted > 0.0 ? lampTint / lampsCounted : vec3(1.0))) * 7.0 + 0.5, 0.0, 7.0));
+			imageStore(rays, pixel, vec4(vec3(reaches), arrives * 0.5
+				+ float(taken.r | taken.g << 4 | taken.b << 8 | lampTaken.r << 12 | lampTaken.g << 15 | lampTaken.b << 18)));
 			if ((frame.bases.w & 2) != 0 && !mirrors)
 				bounced(pixel, place, normal, grain);
 		}

@@ -7,7 +7,6 @@
   "client": [
     "EntityRenderDispatcherMixin",
     "GameRendererMixin",
-    "GlStateManagerMixin",
     "LevelRendererMixin",
     "LightTextureMixin",
     "RenderTargetMixin",
