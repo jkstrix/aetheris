@@ -129,7 +129,10 @@ through stained glass is as it was. A pixel within the sphere sends its whole ra
 a lamp; until then the lamp's rays are sent whole). Not while a section whose quads may reach into the lamp's sphere has
 been built, stored again or let go of since the picture was begun (the CPU knows at once, and begins it again). Not while
 the shapes within the sphere (the entities', block entities', Flywheel's parts' and the moving structures' quads) are not
-those it was begun with: a sum of their quads' hashes, to a 256th of a block, made on the GPU every frame and compared with
+those it was begun with: a sum of their quads' hashes, their corners measured from the lamp to a 64th of a block (from the
+lamp, which does not move: measured from the window's corner, as first written, every lamp's hashes changed whenever the
+camera went into another section; a model's corners at sixteenths are whole numbers of 64ths from a lamp at a block's
+middle, as far from rounding otherwise as can be), made on the GPU every frame and compared with
 the picture's on the GPU in the same frame, so a creature walking by a lamp has that lamp's rays sent whole from that very
 frame. The GPU also tells the CPU (three frames late) to make it again, and a picture found out of date soon after it was
 made waits twice as long each time before it is made again (a creature standing by a lamp, its quads moving every frame).

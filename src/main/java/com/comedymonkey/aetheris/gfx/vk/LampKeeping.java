@@ -58,7 +58,8 @@ import com.comedymonkey.aetheris.terrain.StructureBook;
  * whenever it is built, let go of, or comes into the window; until then it and its neighbours are "not known", and a ray
  * through them is sent. The shapes' grid is made afresh each frame. A lamp's picture is not believed while a section
  * whose quads may reach into its sphere has changed since the picture was made (then it is made again), nor while the
- * shapes within its sphere are not those it was made with (a sum of their quads' hashes, compared on the GPU every frame:
+ * shapes within its sphere are not those it was made with (a sum of their quads' hashes, their corners measured from the
+ * lamp to a 64th of a block, compared on the GPU every frame:
  * a creature walking past a lamp has its ray sent whole that frame). A lamp that moves (another mod's light carried about)
  * is never kept. With the switch {@code aetheris.lampRaysEveryPixel} (the dev remote's {@code prop
  * aetheris.lampRaysEveryPixel true}, read every frame) nothing here runs and every ray is sent whole, as before, to compare.
@@ -498,12 +499,16 @@ final class LampKeeping {
 			return x;
 		}
 
-		// A quad's hash, from its corners to a 256th of a block.
-		uint quadHash(vec3 c0, vec3 c1, vec3 c2, vec3 c3) {
+		// A quad's hash for a lamp, from its corners measured from the lamp, to a 64th of a block. (From the lamp, which does
+		// not move: measured from the window's first block, every lamp's hashes changed as the camera went into another
+		// section, and every picture with a shape near it was out of date every sixteen blocks. To a 64th: a model's corners
+		// are at sixteenths, and a lamp at a block's middle, so the corners measured from it are whole numbers of 64ths, as far
+		// from where they would round otherwise as can be, whatever the floats' last places.)
+		uint quadHash(vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 lamp) {
 			uint h = 0x9e3779b9u;
 			for (int k = 0; k < 4; k++) {
-				vec3 c = k == 0 ? c0 : k == 1 ? c1 : k == 2 ? c2 : c3;
-				ivec3 q = ivec3(floor(c * 256.0 + 0.5));
+				vec3 c = (k == 0 ? c0 : k == 1 ? c1 : k == 2 ? c2 : c3) - lamp;
+				ivec3 q = ivec3(floor(c * 64.0 + 0.5));
 				h = mixed(h ^ uint(q.x));
 				h = mixed(h ^ uint(q.y) * 0x85ebca6bu);
 				h = mixed(h ^ uint(q.z) * 0xc2b2ae35u);
@@ -542,18 +547,11 @@ final class LampKeeping {
 						markBlock(grid, ivec3(x, y, z), centre);
 			if (one.head.w == 0u)
 				return;
-			// (the lights whose sphere it comes near: its hash added to theirs)
-			uint h = 0u;
-			bool hashed = false;
+			// (the lights whose sphere it comes near: its hash for each added to that light's)
 			for (int i = 0; i < lamps; i++) {
 				vec4 lamp = kept[at].lampAt[i];
-				if (lamp.w > 0.0 && all(lessThanEqual(low, lamp.xyz + lamp.w)) && all(greaterThanEqual(high, lamp.xyz - lamp.w))) {
-					if (!hashed) {
-						h = quadHash(c0, c1, c2, c3);
-						hashed = true;
-					}
-					atomicAdd(hashes.word[i], h);
-				}
+				if (lamp.w > 0.0 && all(lessThanEqual(low, lamp.xyz + lamp.w)) && all(greaterThanEqual(high, lamp.xyz - lamp.w)))
+					atomicAdd(hashes.word[i], quadHash(c0, c1, c2, c3, lamp.xyz));
 			}
 		}
 
