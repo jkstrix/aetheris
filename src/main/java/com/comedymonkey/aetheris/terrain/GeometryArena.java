@@ -42,6 +42,8 @@ public final class GeometryArena implements AutoCloseable {
 	}
 
 	private final GfxDevice device;
+	/** What its buffers are called, for graphics debuggers and the memory report: this and the buffer's number. */
+	private final String label;
 	private final long blockBytes;
 	private final int alignment;
 	/** Indexed by {@link Range#block}; an entry is null once its buffer has been released. */
@@ -55,7 +57,13 @@ public final class GeometryArena implements AutoCloseable {
 	 * @param alignment  ranges start at multiples of this (the vertex size, so a range's offset is a whole vertex index)
 	 */
 	public GeometryArena(GfxDevice device, long blockBytes, int alignment) {
+		this(device, blockBytes, alignment, "terrain/arena ");
+	}
+
+	/** @param label what its buffers are called, followed by each one's number */
+	public GeometryArena(GfxDevice device, long blockBytes, int alignment, String label) {
 		this.device = device;
+		this.label = label;
 		this.blockBytes = blockBytes;
 		this.alignment = alignment;
 	}
@@ -71,7 +79,7 @@ public final class GeometryArena implements AutoCloseable {
 				return new Range(i, offset, bytes);
 			}
 		}
-		Block block = new Block(make("terrain/arena " + blocks.size(), Math.max(blockBytes, bytes)));
+		Block block = new Block(make(label + blocks.size(), Math.max(blockBytes, bytes)));
 		int index = blocks.indexOf(null);
 		if (index < 0) {
 			index = blocks.size();
@@ -101,7 +109,7 @@ public final class GeometryArena implements AutoCloseable {
 			Block block = blocks.get(i);
 			if (block == null)
 				continue;
-			GpuBuffer moved = make("terrain/arena " + i, block.buffer.sizeBytes());
+			GpuBuffer moved = make(label + i, block.buffer.sizeBytes());
 			device.copyBuffer(block.buffer, 0, moved, 0, block.buffer.sizeBytes());
 			block.buffer.close();
 			block.buffer = moved;

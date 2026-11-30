@@ -91,6 +91,8 @@ public final class MovingStructures implements AutoCloseable {
 		boolean placed, seen;
 		/** Its place or its meshes have changed since its box was last given to the shadows. */
 		boolean changed;
+		/** Its place has changed since the ray tracer was last told where its parts are. */
+		boolean moved;
 		/** The box in the world it took up when the shadows were last told of it (six numbers), or null if never. */
 		double[] reportedBox;
 
@@ -166,8 +168,8 @@ public final class MovingStructures implements AutoCloseable {
 		this.gbufferProgram = program(shaders, "structure/gbuffer", "structure/gbuffer.vert", "terrain/gbuffer.frag");
 		this.shadowProgram = program(shaders, "structure/shadow", "structure/shadow.vert", "terrain/shadow.frag");
 		this.forwardProgram = program(shaders, "structure/forward", "structure/forward.vert", "terrain/forward.frag");
-		this.opaqueArena = new GeometryArena(device, ARENA_BLOCK_BYTES, TerrainVertex.BYTES);
-		this.blendedArena = new GeometryArena(device, BLENDED_ARENA_BLOCK_BYTES, TerrainVertex.BYTES);
+		this.opaqueArena = new GeometryArena(device, ARENA_BLOCK_BYTES, TerrainVertex.BYTES, "structures/arena ");
+		this.blendedArena = new GeometryArena(device, BLENDED_ARENA_BLOCK_BYTES, TerrainVertex.BYTES, "structures/blended arena ");
 		AtomicInteger number = new AtomicInteger();
 		// (two: a structure's parts come all at once when it is first seen, and are few beside the terrain's sections)
 		this.workers = Executors.newFixedThreadPool(2, job -> {
@@ -286,7 +288,11 @@ public final class MovingStructures implements AutoCloseable {
 		Structure structure = structures.get(id);
 		if (structure == null)
 			return;
-		if (!structure.placed || !java.util.Arrays.equals(structure.placement, placement) || structure.skyLight != skyLight)
+		if (!structure.placed || !java.util.Arrays.equals(structure.placement, placement)) {
+			structure.changed = true;
+			structure.moved = true;
+		}
+		if (structure.skyLight != skyLight)
 			structure.changed = true;
 		System.arraycopy(placement, 0, structure.placement, 0, 12);
 		structure.skyLight = skyLight;
@@ -344,12 +350,13 @@ public final class MovingStructures implements AutoCloseable {
 		placeChanged();
 	}
 
-	/** The ray tracer is told where every structure that has moved or changed now is. */
+	/** The ray tracer is told where every structure that has moved now is (a part new to it was placed as it was given). */
 	private void placeChanged() {
-		if (tracer != null)
-			for (Structure structure : structures.values())
-				if (structure.changed && structure.placed)
-					placeInTracer(structure);
+		for (Structure structure : structures.values()) {
+			if (tracer != null && structure.moved && structure.placed)
+				placeInTracer(structure);
+			structure.moved = false;
+		}
 	}
 
 	/** Boxes of structures let go of whose shadows are yet to be taken out of the pictures they were in. */
@@ -473,13 +480,12 @@ public final class MovingStructures implements AutoCloseable {
 			return;
 		this.tracer = tracer;
 		for (Structure structure : structures.values()) {
+			// (each part is placed as it is given, where its structure is)
 			for (Part part : structure.parts.values()) {
 				part.inTracer = false;
 				if (tracer != null && part.mesh != null)
 					storeInTracer(part);
 			}
-			if (tracer != null && structure.placed)
-				placeInTracer(structure);
 		}
 	}
 
@@ -776,6 +782,16 @@ public final class MovingStructures implements AutoCloseable {
 	/** Parts drawn in the last finished frame, every pass counted. */
 	public int partsDrawn() {
 		return partsDrawn;
+	}
+
+	/** The buffer the last pass's matrices were written to, for tests. */
+	GpuBuffer drawMatrices() {
+		return draws;
+	}
+
+	/** The bytes of the quad index buffer, which stays once made, for tests. */
+	long indexBytes() {
+		return indices == null ? 0 : indices.sizeBytes();
 	}
 
 	/** Whether the update between {@link #beginUpdate} and {@link #endUpdate} is under way. */
