@@ -453,6 +453,10 @@ public final class TerrainRenderer implements AutoCloseable {
 	private int shadowRedraws;
 
 	private final StageTimings timings;
+	/** Sable's sub-levels and Create's contraptions, drawn with the terrain in every pass (docs/phases/13-create-and-sub-levels.md). */
+	private final MovingStructures structures;
+	/** What another renderer draws into the G-buffer before it is lit (Flywheel, through the engine's backend); null for nothing. */
+	private GbufferGuest gbufferGuest;
 
 	private DebugLayer debugLayer = DebugLayer.NONE;
 	/** Whether solid terrain is lit by the engine (sun, materials, parallax) or shaded exactly as the game shades it. */
@@ -620,6 +624,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			new Attribute(7, 2, ComponentType.I8, Conversion.NORMALIZED, 20),
 			new Attribute(8, 1, ComponentType.U8, Conversion.NORMALIZED, 22),
 			new Attribute(9, 2, ComponentType.U16, Conversion.NORMALIZED, 24))));
+		this.structures = new MovingStructures(device, layout, shaders);
 		this.atlasSampler = device.createSampler(new SamplerDesc("terrain atlas", false, SamplerDesc.Mips.NEAREST_BLENDED));
 		this.lightmapSampler = device.createSampler(new SamplerDesc("lightmap", true, SamplerDesc.Mips.NONE));
 		this.layerSampler = device.createSampler(new SamplerDesc("g-buffer layer", false, SamplerDesc.Mips.NONE));
@@ -647,15 +652,25 @@ public final class TerrainRenderer implements AutoCloseable {
 		double lowX = SectionKey.x(section) * 16.0 + TerrainVertex.POSITION_MIN - 1, lowY = SectionKey.y(section) * 16.0 + TerrainVertex.POSITION_MIN - 1,
 			lowZ = SectionKey.z(section) * 16.0 + TerrainVertex.POSITION_MIN - 1;
 		double size = TerrainVertex.POSITION_MAX - TerrainVertex.POSITION_MIN + 2;
+		solidChangedBox(lowX, lowY, lowZ, lowX + size, lowY + size, lowZ + size);
+	}
+
+	/**
+	 * Solid geometry within a box of the world has come, gone, changed or moved (a section, or a moving structure that
+	 * was there or has come there): the shadow pictures the box can be seen in are out of date, and only those.
+	 */
+	private void solidChangedBox(double lowX, double lowY, double lowZ, double highX, double highY, double highZ) {
+		double sizeX = highX - lowX, sizeY = highY - lowY, sizeZ = highZ - lowZ;
+		float half = (float) (Math.max(sizeX, Math.max(sizeY, sizeZ)) / 2);
 		// (a map with no picture yet is drawn whatever happens)
 		for (ShadowMap map : shadowMaps)
-			if (!map.terrainChanged && map.depth != null && inPicture(map, lowX + size / 2, lowY + size / 2, lowZ + size / 2, (float) (size / 2)))
+			if (!map.terrainChanged && map.depth != null && inPicture(map, lowX + sizeX / 2, lowY + sizeY / 2, lowZ + sizeZ / 2, half))
 				map.terrainChanged = true;
 		for (int place = 0; place < CARRIED_PLACE; place++)
 			if (placeDrawn[place] && !placeStale[place]
-				&& nearBox(placeAt[place * 3], placeAt[place * 3 + 1], placeAt[place * 3 + 2], placeReach[place], lowX, lowY, lowZ, size))
+				&& nearBox(placeAt[place * 3], placeAt[place * 3 + 1], placeAt[place * 3 + 2], placeReach[place], lowX, lowY, lowZ, sizeX, sizeY, sizeZ))
 				placeStale[place] = true;
-		if (!Double.isNaN(carriedX) && nearBox(carriedX, carriedY, carriedZ, carriedReach, lowX, lowY, lowZ, size))
+		if (!Double.isNaN(carriedX) && nearBox(carriedX, carriedY, carriedZ, carriedReach, lowX, lowY, lowZ, sizeX, sizeY, sizeZ))
 			carriedStale = true;
 	}
 
@@ -674,9 +689,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			&& Math.abs(m.m02() * px + m.m12() * py + m.m22() * pz + m.m32()) <= 1 + (Math.abs(m.m02()) + Math.abs(m.m12()) + Math.abs(m.m22())) * half;
 	}
 
-	/** Whether a box in the world (its low corner and its width) comes within {@code reach} of a point, measured along each axis. */
-	private static boolean nearBox(double x, double y, double z, float reach, double lowX, double lowY, double lowZ, double size) {
-		return x + reach >= lowX && x - reach <= lowX + size && y + reach >= lowY && y - reach <= lowY + size && z + reach >= lowZ && z - reach <= lowZ + size;
+	/** Whether a box in the world (its low corner and its widths) comes within {@code reach} of a point, measured along each axis. */
+	private static boolean nearBox(double x, double y, double z, float reach, double lowX, double lowY, double lowZ, double sizeX, double sizeY, double sizeZ) {
+		return x + reach >= lowX && x - reach <= lowX + sizeX && y + reach >= lowY && y - reach <= lowY + sizeY && z + reach >= lowZ && z - reach <= lowZ + sizeZ;
 	}
 
 	/** The binding of a texture to a unit for one user of bindings (FOR_...), the same object as last time when nothing differs. */
@@ -695,6 +710,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** The game is about to draw a frame's world: the counts for the overlay start again. */
 	public void beginFrame() {
+		structures.beginFrame();
 		sectionsDrawn = sectionsThisFrame;
 		drawCalls = callsThisFrame;
 		trianglesDrawn = trianglesThisFrame;
@@ -1050,6 +1066,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.setRegion(lightShadowTarget, face * LIGHT_FACE, place * LIGHT_FACE, LIGHT_FACE, LIGHT_FACE);
 			device.clearDepth(lightShadowTarget, 1);
 			drawCulled(LIGHT_LIST, lightShadowTarget, shadowProgram, atlasTexture);
+			structures.drawShadow(lightShadowTarget, atlasTexture, uniforms, lightFace, view.cameraX(), view.cameraY(), view.cameraZ());
 			lightRedrawsThisFrame++;
 		}
 		device.popDebugGroup();
@@ -1418,6 +1435,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
 			device.clearDepth(map.target, 1);
 			drawCulled(2 + i, map.target, shadowProgram, atlasTexture);
+			structures.drawShadow(map.target, atlasTexture, uniforms, map.matrix, view.cameraX(), view.cameraY(), view.cameraZ());
 			device.popDebugGroup();
 			map.drawnAcross = map.across;
 			map.drawnUp = map.up;
@@ -1481,8 +1499,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		GfxDevice.StateScope scope = device.preserveState();
 		try {
 			// the blended pass comes after the solid one in the same frame, and reads the shadow maps that one drew
-			if (pass == Pass.OPAQUE)
+			// (a moving structure that has moved makes the pictures it was in, and those it is in now, out of date)
+			if (pass == Pass.OPAQUE) {
+				structures.takeMovedBoxes(this::solidChangedBox);
 				updateShadow(view);
+			}
 			if (pass == Pass.OPAQUE) {
 				lastView = view;
 				foreignRelit = false;
@@ -1585,6 +1606,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		} else {
 			drawFar(view);
 		}
+		drawStructuresAndGuest(view);
 		// (the frame's numbers are written first: the tracer takes the view's matrix and the camera's place from them, and
 		// what stands in them before this is whatever pass came last, a shadow map's or a light's among them)
 		if (sunTracer != null)
@@ -1625,6 +1647,44 @@ public final class TerrainRenderer implements AutoCloseable {
 		device.drawFullscreen(resolveProgram, null, layers, uniforms);
 		timings.end(RESOLVE);
 		device.popDebugGroup();
+	}
+
+	/**
+	 * Moving structures (Sable's sub-levels; MovingStructures) into the G-buffer, and then whatever another renderer
+	 * draws there itself (Flywheel's geometry, through the engine's backend: GbufferGuest), after the terrain and before
+	 * the frame is lit, so that the sun's rays are sent from them and the lighting pass lights them as it lights the
+	 * terrain. The frame's numbers are sent whole first: the shadow pictures drawn since the terrain was have left their own.
+	 */
+	private void drawStructuresAndGuest(View view) {
+		if (structures.structureCount() == 0 && gbufferGuest == null)
+			return;
+		writeUniforms(view, 0);
+		List<TextureBinding> atlases = textures();
+		atlases.add(bound(FOR_GBUFFER, 0, texture(view.atlasHandle(), true), atlasSampler));
+		atlases.add(bound(FOR_GBUFFER, 1, normalAtlas, atlasSampler));
+		atlases.add(bound(FOR_GBUFFER, 2, specularAtlas, atlasSampler));
+		device.pushDebugGroup("moving structures");
+		structures.drawGbuffer(gbuffer, atlases, uniforms, steady(view), view.cameraX(), view.cameraY(), view.cameraZ());
+		device.popDebugGroup();
+		if (gbufferGuest != null) {
+			device.pushDebugGroup("foreign geometry into the g-buffer");
+			gbufferGuest.drawIntoGbuffer(new GbufferGuest.Frame(device, gbuffer, normalAtlas, specularAtlas, atlasSampler, view, engineLighting, sunTracer));
+			device.popDebugGroup();
+		}
+	}
+
+	/** Sable's sub-levels and Create's contraptions, for the integration code that knows them to keep up to date. */
+	public MovingStructures structures() {
+		return structures;
+	}
+
+	/** Sets, or with null takes away, what draws into the G-buffer besides the terrain (see {@link GbufferGuest}). */
+	public void setGbufferGuest(GbufferGuest guest) {
+		if (guest == gbufferGuest)
+			return;
+		if (gbufferGuest != null)
+			gbufferGuest.close();
+		gbufferGuest = guest;
 	}
 
 	/**
@@ -1772,6 +1832,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (sunTracer != null)
 			sunTracer.close();
 		sunTracer = tracer;
+		// (moving structures are given to a new tracer whole; a closed one has let go of them itself)
+		structures.setTracer(tracer);
 		tracedLight = null;
 		tracerAtlas = null;
 		tracerFailed = false;
@@ -2212,7 +2274,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			// below has no reader, and it is a copy of the whole frame. It used to be made every frame, and before this
 			// stage's timing began, so that its cost was in no stage's figure.
 			gatherTranslucent(view);
-			if (!items.isEmpty()) {
+			if (!items.isEmpty() || structures.anyBlended()) {
 				// water bends the view of what is behind it, so it needs that picture to read while it is itself being drawn
 				if (gbuffer != null && view.targetWidth() == gbufferWidth && view.targetHeight() == gbufferHeight && view.depthHandle() == gbufferDepthHandle) {
 					List<TextureBinding> frame = textures();
@@ -2272,6 +2334,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			target = blendedTarget;
 		}
 		submit(target, forwardProgram, textures, DrawState.TRANSLUCENT);
+		// the blended quads of moving structures after the terrain's, ordered among themselves (the two are ordered by
+		// layer, as the terrain's and the game's are)
+		structures.drawBlended(target, textures, uniforms, steady(view), view.cameraX(), view.cameraY(), view.cameraZ());
 		device.popDebugGroup();
 	}
 
@@ -2711,6 +2776,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	@Override
 	public void close() {
+		setGbufferGuest(null);
 		setSunTracer(null);
 		terrain.setOpaqueListener(null);
 		far.close();
@@ -2751,6 +2817,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		forwardProgram.close();
 		gbufferProgram.close();
 		resolveProgram.close();
+		structures.close();
 		layout.close();
 		atlasSampler.close();
 		lightmapSampler.close();

@@ -135,6 +135,7 @@ repositories {
 
 configurations {
     sableJar
+    createJar
 }
 
 var extractVeil = tasks.register('extractVeil', Copy) {
@@ -144,6 +145,24 @@ var extractVeil = tasks.register('extractVeil', Copy) {
     }
     includeEmptyDirs = false
     into layout.buildDirectory.dir('veil')
+}
+
+// Create, Flywheel (inside Create's jar) and Sable with the small library of its maths (inside Sable's jar): only compiled
+// against, for the engine's own drawing of Create's contraptions, Sable's sub-levels and Flywheel's geometry
+// (compat.create, compat.sable, compat.flywheel; docs/phases/13-create-and-sub-levels.md). Never packed into the jar and
+// never needed to run: their classes are named only in those packages, which are reached only when the mod is installed.
+def createVersion = '6.0.10+mc1.21.1'
+var extractCompat = tasks.register('extractCompat', Copy) {
+    from({ zipTree(configurations.createJar.singleFile) }) {
+        include 'META-INF/jarjar/flywheel-neoforge-*.jar'
+        eachFile { path = name }
+    }
+    from({ zipTree(configurations.sableJar.singleFile) }) {
+        include 'META-INF/jarjar/sable-companion-common-*.jar'
+        eachFile { path = name }
+    }
+    includeEmptyDirs = false
+    into layout.buildDirectory.dir('compat-jars')
 }
 
 // The Vulkan binding that matches the LWJGL Minecraft 1.21.1 ships (3.3.3). Minecraft has no Vulkan binding of its own,
@@ -167,6 +186,13 @@ dependencies {
     compileOnly(fileTree(layout.buildDirectory.dir('veil')) {
         include '*.jar'
         builtBy extractVeil
+    })
+    createJar("maven.modrinth:create:${createVersion}") { transitive = false }
+    compileOnly(files({ configurations.createJar.singleFile }))
+    compileOnly(files({ configurations.sableJar.singleFile }))
+    compileOnly(fileTree(layout.buildDirectory.dir('compat-jars')) {
+        include '*.jar'
+        builtBy extractCompat
     })
 
     testImplementation(platform('org.junit:junit-bom:5.10.2'))
