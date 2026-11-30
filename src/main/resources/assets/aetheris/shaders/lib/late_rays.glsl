@@ -8,24 +8,30 @@
 // (1 or 2), and the colour glass gave it (tint); less than nothing where no ray was sent for it, and the shadow maps are
 // to be read. The rays go each to a place on the sun's disc, so along a soft edge neighbours disagree in a grain: the
 // answer is taken with its eight neighbours' that started on the same kind of thing, weighed as trace/denoise.frag
-// weighs them.
+// weighs them; and so is the colour, each neighbour's weighed also by how much of the sun reached it, as
+// trace/denoise.frag weighs the frame's (open item RT4: the colour's edge is soft as the shadow's is).
 float lateSun(sampler2D late, ivec2 pixel, float kind, out vec3 tint) {
 	tint = vec3(1.0);
 	vec4 here = texelFetch(late, pixel, 0);
 	if (abs(here.y - kind) > 0.5)
 		return -1.0;
-	float taken = floor(here.x);
-	tint = 1.0 - vec3(mod(taken, 16.0), mod(floor(taken / 16.0), 16.0), mod(floor(taken / 256.0), 16.0)) / 15.0;
 	ivec2 last = textureSize(late, 0) - 1;
-	float sum = 0.0, weight = 0.0;
+	float sum = 0.0, weight = 0.0, tintWeight = 0.0;
+	vec3 tintSum = vec3(0.0);
 	for (int dy = -1; dy <= 1; dy++)
 		for (int dx = -1; dx <= 1; dx++) {
 			vec4 one = texelFetch(late, clamp(pixel + ivec2(dx, dy), ivec2(0), last), 0);
 			if (abs(one.y - kind) > 0.5)
 				continue;
 			float counts = dx == 0 && dy == 0 ? 4.0 : dx == 0 || dy == 0 ? 2.0 : 1.0;
-			sum += fract(one.x) * 2.0 * counts;
+			float arrives = fract(one.x) * 2.0;
+			sum += arrives * counts;
 			weight += counts;
+			float taken = floor(one.x);
+			vec3 colour = 1.0 - vec3(mod(taken, 16.0), mod(floor(taken / 16.0), 16.0), mod(floor(taken / 256.0), 16.0)) / 15.0;
+			tintSum += colour * counts * (arrives + 0.05);
+			tintWeight += counts * (arrives + 0.05);
 		}
+	tint = tintSum / tintWeight;
 	return sum / weight;
 }

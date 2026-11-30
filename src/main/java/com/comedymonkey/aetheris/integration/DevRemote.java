@@ -137,7 +137,13 @@ final class DevRemote {
 			}
 			case "wait" -> waitUntil = System.nanoTime() + (long) (Double.parseDouble(rest) * 1.0e9);
 			case "shot" -> DevScreenshots.grab(mc, rest);
-			case "report" -> DevScreenshots.report(mc, controller, rest);
+			case "report" -> {
+				DevScreenshots.report(mc, controller, rest);
+				// (the tracer's own count of what it holds and spends, which it otherwise says only now and then)
+				var tracer = controller.engine().terrainRenderer().sunTracer();
+				if (tracer != null)
+					LOGGER.info("At the {} picture: {}", rest, tracer.stats());
+			}
 			case "engine" -> AetherisConfig.ENABLED.set(rest.equalsIgnoreCase("on"));
 			case "reload" -> {
 				// the game's resources read again, the engine's shaders among them (after "gradlew processResources")

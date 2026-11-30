@@ -72,8 +72,26 @@ float tracedSun = -1.0;
 float riftShade = 0.0;
 // the colour stained glass gave the sun's light on its way to the pixel; white where rays were not sent
 vec3 tracedSunTint = vec3(1.0);
-// and the lamps' light that reaches it
+// and the light of the lamps that reach it and are not listed below: the mean of what glass made of theirs
 vec3 tracedLampTint = vec3(1.0);
+
+// The lamps whose light came to this pixel through stained glass, each with its own colour (gfx.vk.TracedSun, the
+// lamps' colours' image; open item RT18): how many, and for each its number in the list of lights in the low six bits
+// and how much of red, green and blue glass took out of its light above them, 0 to LAMP_STEPS in five bits each. The
+// tracer has the same numbers. Set with tracedLights by the pass that has them.
+const uint LAMPS_LISTED = 3u, LAMP_ENTRY_BITS = 21u, LAMP_STEPS = 31u, LAMPS_LISTED_SHIFT = 21u;
+uint tracedLampsListed = 0u;
+uint tracedLampEntries[LAMPS_LISTED] = uint[LAMPS_LISTED](0u, 0u, 0u);
+
+// Lamp k of those listed, from the image's two numbers: its bits begin at bit LAMP_ENTRY_BITS * k of the sixty-four,
+// as the tracer put them there.
+uint lampEntry(uvec2 words, uint k) {
+	uint bit = k * LAMP_ENTRY_BITS;
+	uint entry = bit < 32u ? words.x >> bit : 0u;
+	if (bit + LAMP_ENTRY_BITS > 32u)
+		entry |= bit >= 32u ? words.y >> (bit - 32u) : words.y << (32u - bit);
+	return entry & ((1u << LAMP_ENTRY_BITS) - 1u);
+}
 
 // Which light sources' light reaches this pixel past the terrain, as rays have found it: a bit for each of the first 63
 // in the list (twenty-one in each number), and whether there is such an answer. Set by the pass that has one.
@@ -92,6 +110,19 @@ float tracedLight(int i) {
 	for (int n = 0; n < 8; n++)
 		around += float(tracedAround[n][word] >> bit & 1u);
 	return float(tracedLights[word] >> bit & 1u) * 0.2 + around * 0.1;
+}
+
+// The colour stained glass gave light i's light on its way here: its own where it is listed, else the mean for the
+// rest. (A lamp is listed only where its own ray reached this pixel; one listed whose ray the pixel's bits say did not
+// reach it is not believed, and takes the mean.)
+vec3 tracedLampColour(int i) {
+	if (i < 63 && (tracedLights[i / 21] >> uint(i % 21) & 1u) != 0u)
+		for (uint k = 0u; k < tracedLampsListed; k++) {
+			uint entry = tracedLampEntries[k];
+			if ((entry & 63u) == uint(i))
+				return 1.0 - vec3(entry >> 6 & 31u, entry >> 11 & 31u, entry >> 16 & 31u) / float(LAMP_STEPS);
+		}
+	return tracedLampTint;
 }
 
 vec2 castShadow(sampler2DShadow map, mat4 toShadow, vec3 position, vec3 faceNormal) {
@@ -421,8 +452,11 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 				continue;
 			float reaches = shadowless ? 1.0 : tracedLightsKnown ? tracedLight(i)
 				: uLightColor[i].w >= 1.5 ? lightShadow(uLightColor[i].w - 2.0, position, faceNormal, uLightPlace[i].xyz, reach) : 1.0;
-			carried += own * strength * faces * reaches;
-			shine += own * strength * reaches * highlightFrom(toLight, normal, toCamera, roughness, f0);
+			// (and coloured by stained glass on its way, as rays found it: made strong as a lamp's is, below)
+			vec3 glass = tracedLightsKnown && !shadowless ? tracedLampColour(i) : vec3(1.0);
+			glass *= glass;
+			carried += own * strength * faces * reaches * glass;
+			shine += own * strength * reaches * glass * highlightFrom(toLight, normal, toCamera, roughness, f0);
 			continue;
 		}
 		// Does the game's light here agree that this light reaches this place? The game's light falls by one level a
@@ -486,8 +520,13 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		vec3 own = hue / max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);
 		own = max(mix(vec3(dot(own, vec3(0.299, 0.587, 0.114))), own, 2.2), 0.0);
 		whole += strength * own * (0.35 + 0.65 * open);
-		direct += strength * reaches * towards * own;
-		directGleam += strength * reaches * own * highlightFrom(toLight, normal, toCamera, roughness, f0);
+		// What stained glass made of this light on its way here, as rays found it: each lamp its own colour, so a red
+		// window and a blue one lit by different lamps throw red and blue, not one purple. Squared, as the one colour for
+		// all the lamps at a pixel was before: the tint made strong (docs/phases/08, "stronger tints").
+		vec3 glass = tracedLightsKnown ? tracedLampColour(i) : vec3(1.0);
+		glass *= glass;
+		direct += strength * reaches * towards * own * glass;
+		directGleam += strength * reaches * own * glass * highlightFrom(toLight, normal, toCamera, roughness, f0);
 	}
 	if (weight <= 0.0)
 		return;
@@ -512,7 +551,8 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		vec3 full = toLinear(lightmapColor(uLightmap, vec2(240.0, 0.0)).rgb);
 		vec3 hue = colour / weight;
 		hue /= max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);
-		vec3 lit = full * direct * 1.7 * tracedLampTint * tracedLampTint + fromBlocks * 0.14 * hue;
+		// (what glass made of each light is in direct already, light by light)
+		vec3 lit = full * direct * 1.7 + fromBlocks * 0.14 * hue;
 		shine += full * directGleam * known;
 		fromBlocks = mix(fromBlocks, lit, known);
 		return;

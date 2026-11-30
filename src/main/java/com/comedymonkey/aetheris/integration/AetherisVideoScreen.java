@@ -128,6 +128,8 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 			new OptionInstance<>("aetheris.options.tracedBounce", tip("tracedBounce"),
 				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("aetheris.options.percent", value)),
 				new OptionInstance.IntRange(0, 300), AetherisConfig.TRACED_BOUNCE.get(), AetherisConfig.TRACED_BOUNCE::set));
+		// light bent by glass (docs/phases/14-light-through-glass.md)
+		list.addSmall(toggle("tracedRefraction", AetherisConfig.TRACED_REFRACTION.get(), AetherisConfig.TRACED_REFRACTION::set));
 		// the engine's own upscaling (docs/architecture/13-upscaling-and-frame-generation.md, stages U1 to U4)
 		list.addSmall(renderScale(), toggle("temporalUpscaler", AetherisConfig.TEMPORAL_UPSCALER.get(), AetherisConfig.TEMPORAL_UPSCALER::set));
 		// NVIDIA's DLSS (stage N2) and frame generation (stage F1, docs/phases/12-frame-generation.md)
