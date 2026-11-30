@@ -72,11 +72,6 @@ final class CaptureSchedule {
 		return differs;
 	}
 
-	/** What was taken is to be taken again the next frame, whatever the tick (it was not all known: a texture unread). */
-	void again() {
-		moving = true;
-	}
-
 	/** Forgets what was taken: the next frame takes the shapes, and they count as new (a new tracer has none). */
 	void forget() {
 		tick = Long.MIN_VALUE;

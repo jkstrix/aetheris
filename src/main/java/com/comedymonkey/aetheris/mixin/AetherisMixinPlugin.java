@@ -36,6 +36,7 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 		TARGETS.put("RenderSystemMixin", "com.mojang.blaze3d.systems.RenderSystem");
 		TARGETS.put("RenderTargetMixin", "com.mojang.blaze3d.pipeline.RenderTarget");
 		TARGETS.put("SectionCompilerMixin", "net.minecraft.client.renderer.chunk.SectionCompiler");
+		TARGETS.put("SynchedEntityDataMixin", "net.minecraft.network.syncher.SynchedEntityData");
 		TARGETS.put("TextureAtlasAccessor", "net.minecraft.client.renderer.texture.TextureAtlas");
 		TARGETS.put("TextureStateShardAccessor", "net.minecraft.client.renderer.RenderStateShard$EmptyTextureStateShard");
 		TARGETS.put("ViewAreaMixin", "net.minecraft.client.renderer.ViewArea");

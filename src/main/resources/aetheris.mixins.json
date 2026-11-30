@@ -17,6 +17,7 @@
     "RenderSystemMixin",
     "RenderTargetMixin",
     "SectionCompilerMixin",
+    "SynchedEntityDataMixin",
     "TextureAtlasAccessor",
     "TextureStateShardAccessor",
     "VeilLightRendererMixin",

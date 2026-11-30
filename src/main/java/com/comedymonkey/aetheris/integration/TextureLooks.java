@@ -29,7 +29,11 @@ import net.minecraft.resources.ResourceLocation;
  * <p>
  * Reading a texture back makes the CPU wait for the GPU, a millisecond or so; it is done once for each texture (again
  * only if the texture is made anew: a player's skin arriving, resources loaded again), and no more than
- * {@link #NEW_A_FRAME} textures a frame. Until a texture has been read, the quads drawn with it are given as a mid grey and
+ * {@link #NEW_A_FRAME} textures a frame. A texture already read is known again by the game's own object for it and its
+ * name on the GPU, which asks nothing of the GPU; only for a while after resources are loaded again
+ * ({@link #RECHECK_AFTER_RELOAD_NANOS}), when the game may fill a texture anew at another size under the same name, is
+ * its size asked of the GPU as well, once a second, as it always was before (each asking waits for the driver:
+ * docs/phases/15-cost-of-entities-in-the-ray-scene.md). Until a texture has been read, the quads drawn with it are given as a mid grey and
  * kept whole, and the capture is taken again the next frame. A texture larger than {@link TextureMeans#MOST_SIDE} a side
  * is read at a smaller level where it has one (the block atlas, halved four times by the game), else read whole and
  * averaged down; one with more than {@link #MOST_TEXELS} texels to read is not read at all.
@@ -43,20 +47,27 @@ final class TextureLooks {
 	static final Object UNTEXTURED = new Object();
 	/** No more textures than this are read back in one frame. */
 	private static final int NEW_A_FRAME = 2;
-	/** How often a texture already read is asked whether it has been made anew (its size, its name on the GPU). */
+	/** How often, for a while after resources are loaded again, a texture already read is asked its size on the GPU. */
 	private static final long CHECK_NANOS = 1_000_000_000L;
+	/**
+	 * How long after resources are loaded again a texture's size is asked of the GPU (its atlas stitched anew, a resource
+	 * pack's larger texture filled in under the same name: the game does this in the frames after the reload begins).
+	 */
+	static final long RECHECK_AFTER_RELOAD_NANOS = 30_000_000_000L;
 	/** The most texels read back for one texture: a level larger than this is not read (64 MB). */
 	private static final long MOST_TEXELS = 4096L * 4096;
 	/** No more render types' textures are remembered than this; past it they are forgotten and found again. */
 	private static final int MOST_TYPES = 4096;
 
-	/** A texture as it was read: its name on the GPU and its size then, its means, and when it was last checked. */
+	/** A texture as it was read: the game's object for it, its name on the GPU and its size then, its means, and when it was last checked. */
 	private static final class Known {
+		final AbstractTexture texture;
 		final int id, width, height;
 		final TextureMeans means;
 		long checked;
 
-		Known(int id, int width, int height, TextureMeans means, long checked) {
+		Known(AbstractTexture texture, int id, int width, int height, TextureMeans means, long checked) {
+			this.texture = texture;
 			this.id = id;
 			this.width = width;
 			this.height = height;
@@ -71,6 +82,11 @@ final class TextureLooks {
 	private static GfxDevice device;
 	private static int budget;
 	private static boolean accessorsMissing;
+	/** Counts the times means already given out may have changed (a texture read again, all forgotten): see {@link #generation}. */
+	private static int generation;
+	/** Whether sizes are asked of the GPU (for a while after resources were loaded again; not at first), and until when. */
+	private static boolean rechecking;
+	private static long recheckUntil;
 
 	private TextureLooks() {}
 
@@ -84,6 +100,35 @@ final class TextureLooks {
 	static void forget() {
 		KNOWN.clear();
 		TEXTURES.clear();
+		generation++;
+		rechecking = true;
+		recheckUntil = System.nanoTime() + RECHECK_AFTER_RELOAD_NANOS;
+	}
+
+	/**
+	 * A number that changes whenever the means given out for a texture may no longer be its means: it was read again (made
+	 * anew), or everything was forgotten. Quads written down with the means of a texture known at the time and kept since
+	 * (ReusedShapes) are good while it has not changed. A texture read for the first time does not change it: quads written
+	 * while it was not known were written as not known (ShapeWriter.unknown).
+	 */
+	static int generation() {
+		return generation;
+	}
+
+	/**
+	 * Whether a texture read before is, by what the game says of it (asking nothing of the GPU), as it was then: the same
+	 * object under its name, with the same name on the GPU (a texture made anew, a skin arriving, is another object, and
+	 * has another name), and for a texture the game fills from an image of its own, an image of the same size.
+	 */
+	private static boolean sameAsRead(Known known, AbstractTexture texture, int id) {
+		if (known.texture != texture || known.id != id)
+			return false;
+		if (texture instanceof net.minecraft.client.renderer.texture.DynamicTexture dynamic) {
+			com.mojang.blaze3d.platform.NativeImage pixels = dynamic.getPixels();
+			// (one that has no image now cannot be filled from one)
+			return pixels == null || pixels.getWidth() == known.width && pixels.getHeight() == known.height;
+		}
+		return true;
 	}
 
 	/**
@@ -129,7 +174,9 @@ final class TextureLooks {
 			return known != null ? known.means : null;
 		long now = System.nanoTime();
 		int id = texture.getId();
-		if (known != null && known.id == id && now - known.checked < CHECK_NANOS)
+		if (rechecking && now - recheckUntil >= 0)
+			rechecking = false;
+		if (known != null && sameAsRead(known, texture, id) && (!rechecking || now - known.checked < CHECK_NANOS))
 			return known.means;
 		GpuTexture view;
 		try {
@@ -142,7 +189,7 @@ final class TextureLooks {
 			int width = view.width(), height = view.height();
 			if (width <= 0 || height <= 0)
 				return known != null ? known.means : null;
-			if (known != null && known.id == id && known.width == width && known.height == height) {
+			if (known != null && known.texture == texture && known.id == id && known.width == width && known.height == height) {
 				known.checked = now;
 				return known.means;
 			}
@@ -150,7 +197,10 @@ final class TextureLooks {
 				return known != null ? known.means : null;
 			budget--;
 			TextureMeans means = read(texture, view, width, height);
-			KNOWN.put(location, new Known(id, width, height, means, now));
+			KNOWN.put(location, new Known(texture, id, width, height, means, now));
+			// (quads kept with what was known of it before are not to be kept: ReusedShapes)
+			if (known != null)
+				generation++;
 			return means;
 		} finally {
 			view.close();
