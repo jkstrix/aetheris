@@ -61,6 +61,8 @@ public final class WholeFrame {
 	public static final int TEXTURE_LOOKS = PARTS.define("engine: texture colours for the rays", Kind.ENGINE);
 	public static final int ENTITY_CAPTURE = PARTS.define("engine: entities into the ray scene", Kind.ENGINE);
 	public static final int BLOCK_ENTITY_CAPTURE = PARTS.define("engine: block entities into the ray scene", Kind.ENGINE);
+	/** The signs' text the engine draws in the game's place (integration.SignTexts): both its batches, each where it is drawn. */
+	public static final int SIGN_TEXT = PARTS.define("engine: signs' text", Kind.ENGINE);
 	public static final int CREATURE_LIGHTS = PARTS.define("engine: creatures' lights", Kind.ENGINE);
 	public static final int VEIL_LIGHTS = PARTS.define("engine: Veil's lights", Kind.ENGINE);
 	public static final int MOVING_STRUCTURES = PARTS.define("engine: moving structures (Sable, Create)", Kind.ENGINE);

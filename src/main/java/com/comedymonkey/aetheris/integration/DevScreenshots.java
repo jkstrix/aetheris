@@ -479,6 +479,8 @@ final class DevScreenshots {
 			LOGGER.info("  far drawn: {}", engine.terrainRenderer().describeFarDrawn());
 			LOGGER.info("  {}", EntityCapture.describe());
 			LOGGER.info("  {}", BlockEntityCapture.describe());
+			// the signs' text the engine draws in the game's place (docs/phases/15-glowing-sign-text.md)
+			LOGGER.info("  {}", SignTexts.describe());
 			LOGGER.info("  upscaling: {}", AetherisClient.upscalingState());
 			if (AetherisConfig.AUTO_EXPOSURE.get())
 				LOGGER.info("  {}", AutoExposure.describe());
