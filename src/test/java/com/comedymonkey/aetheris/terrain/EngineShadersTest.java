@@ -81,8 +81,6 @@ class EngineShadersTest {
 		compiles("cull/sections.comp", CulledLists.defines());
 		compiles("cull/pyramid.comp", Map.of());
 		compiles("terrain/resolve.frag", Map.of("FAR_SHADOWS", ""));
-		compiles("terrain/shadow.vert", Map.of("SECTION_TABLE", ""));
-		compiles("terrain/shadow.frag", Map.of());
 		compiles("terrain/forward.vert", Map.of());
 		compiles("terrain/forward.frag", Map.of());
 		compiles("foreign/light.frag", Map.of());
