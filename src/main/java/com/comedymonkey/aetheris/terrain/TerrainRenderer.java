@@ -2277,7 +2277,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.dispatchCompute(traceDepthProgram, List.of(),
 				List.of(new TextureBinding(0, depthCopy, layerSampler), new TextureBinding(1, normal, layerSampler), new TextureBinding(2, material, layerSampler)),
 				List.of(new ImageBinding(0, image, 0)), uniforms,
-				(image.width() + 7) / 8, (image.height() + 7) / 8, 1);
+				(sunTracer.imageExtent(image)[0] + 7) / 8, (sunTracer.imageExtent(image)[1] + 7) / 8, 1);
 			// the block atlas, for rays to read where quads have holes: sent when it is first seen and when it is made again
 			GpuTexture blocks = texture(view.atlasHandle(), true);
 			if (blocks != tracerAtlas || blocks.width() != tracerAtlasWidth || blocks.height() != tracerAtlasHeight) {
@@ -2318,7 +2318,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				device.dispatchCompute(traceMirrorProgram, List.of(),
 					List.of(new TextureBinding(0, depthCopy, layerSampler), new TextureBinding(1, normal, layerSampler), new TextureBinding(2, material, layerSampler),
 						new TextureBinding(3, waterDepth, layerSampler)),
-					List.of(new ImageBinding(0, mirror, 0)), uniforms, (mirror.width() + 7) / 8, (mirror.height() + 7) / 8, 1);
+					List.of(new ImageBinding(0, mirror, 0)), uniforms, (sunTracer.imageExtent(mirror)[0] + 7) / 8, (sunTracer.imageExtent(mirror)[1] + 7) / 8, 1);
 				for (int i = 0; i < 3; i++) {
 					mirrorLight[i] = uniformBytes.getFloat(352 + i * 4);
 					mirrorLight[3 + i] = uniformBytes.getFloat(528 + i * 4);
@@ -2556,7 +2556,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.dispatchCompute(traceLateProgram, List.of(new BufferBinding(0, groups)),
 				List.of(new TextureBinding(0, sharedDepth, layerSampler), new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, albedo, layerSampler),
 					new TextureBinding(3, waterDepth, layerSampler)),
-				List.of(new ImageBinding(0, image, 0)), uniforms, (image.width() + 7) / 8, (image.height() + 7) / 8, 1);
+				List.of(new ImageBinding(0, image, 0)), uniforms, (sunTracer.imageExtent(image)[0] + 7) / 8, (sunTracer.imageExtent(image)[1] + 7) / 8, 1);
 			lateRays = sunTracer.traceLate();
 		} catch (RuntimeException e) {
 			// the shadow maps are still there: traced shadows stop, and the picture goes on with the maps

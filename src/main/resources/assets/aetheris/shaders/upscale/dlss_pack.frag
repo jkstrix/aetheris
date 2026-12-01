@@ -22,6 +22,14 @@ layout(location = 2) out vec2 oMotion;
 
 void main() {
 	ivec2 at = ivec2(gl_FragCoord.xy);
+	// (the pictures may be larger than the render size, kept from a larger one: DLSS reads only the corner it is told of,
+	// and beyond it there is nothing of the world's to read)
+	if (at.x >= int(uSizes.x) || at.y >= int(uSizes.y)) {
+		oColour = vec4(0.0);
+		oDepth = 0.0;
+		oMotion = vec2(0.0);
+		return;
+	}
 	oColour = vec4(texelFetch(uColour, at, 0).rgb, 1.0);
 	oDepth = texelFetch(uDepth, at, 0).r;
 	// (upscale/motion.frag gives where the surface was last frame less where it is, as a share of the screen)

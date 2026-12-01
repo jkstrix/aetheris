@@ -54,6 +54,8 @@ final class DlssUpscaling implements AutoCloseable {
 	private DeviceLink.SharedTexture colour, depth, motion, output;
 	private List<DeviceLink.SharedTexture> all = List.of();
 	private GpuFramebuffer packTarget;
+	/** The sizes the shared pictures were made at: the largest render size asked for since, and the window's (VK8). */
+	private int madeRenderWidth, madeRenderHeight, madeOutputWidth, madeOutputHeight;
 	private Dlss.Feature feature;
 	private DlssQuality quality;
 	private int renderWidth, renderHeight, outputWidth, outputHeight;
@@ -229,13 +231,32 @@ final class DlssUpscaling implements AutoCloseable {
 	private void ensureSizes(int renderWidth, int renderHeight, int outputWidth, int outputHeight) {
 		if (feature != null && renderWidth == this.renderWidth && renderHeight == this.renderHeight && outputWidth == this.outputWidth && outputHeight == this.outputHeight)
 			return;
-		releaseSized();
-		colour = link.createSharedTexture(TextureDesc.of("DLSS: colour in", renderWidth, renderHeight, TextureFormat.RGBA8, MemoryCategory.FRAME));
-		depth = link.createSharedTexture(TextureDesc.of("DLSS: depth", renderWidth, renderHeight, TextureFormat.R32F, MemoryCategory.FRAME));
-		motion = link.createSharedTexture(TextureDesc.of("DLSS: motion", renderWidth, renderHeight, TextureFormat.RG16F, MemoryCategory.FRAME));
-		output = link.createSharedTexture(TextureDesc.of("DLSS: colour out", outputWidth, outputHeight, TextureFormat.RGBA8, MemoryCategory.FRAME));
-		all = List.of(colour, depth, motion, output);
-		packTarget = gfx.createFramebuffer(new FramebufferDesc("DLSS: what it is given", List.of(colour.onDrawing(), depth.onDrawing(), motion.onDrawing()), null));
+		// The pictures shared with Vulkan are made again only when the window's size changes or the world is drawn larger
+		// than they are; a smaller render size is written into their corner and DLSS told its size (the render subrect).
+		// NVIDIA's OpenGL keeps about the whole of each texture made on shared memory after it is deleted, so every set
+		// made again at a change of render scale was memory lost for the session (review VK8). The feature itself is
+		// Vulkan's alone and is made again at any change.
+		boolean fits = colour != null && renderWidth <= madeRenderWidth && renderHeight <= madeRenderHeight && outputWidth == madeOutputWidth
+			&& outputHeight == madeOutputHeight;
+		if (fits) {
+			Dlss.Feature closing = feature;
+			feature = null;
+			if (closing != null)
+				quietly("the DLSS feature", closing::close);
+		} else {
+			int keepWidth = madeRenderWidth, keepHeight = madeRenderHeight;
+			releaseSized();
+			madeRenderWidth = Math.max(renderWidth, keepWidth);
+			madeRenderHeight = Math.max(renderHeight, keepHeight);
+			madeOutputWidth = outputWidth;
+			madeOutputHeight = outputHeight;
+			colour = link.createSharedTexture(TextureDesc.of("DLSS: colour in", madeRenderWidth, madeRenderHeight, TextureFormat.RGBA8, MemoryCategory.FRAME));
+			depth = link.createSharedTexture(TextureDesc.of("DLSS: depth", madeRenderWidth, madeRenderHeight, TextureFormat.R32F, MemoryCategory.FRAME));
+			motion = link.createSharedTexture(TextureDesc.of("DLSS: motion", madeRenderWidth, madeRenderHeight, TextureFormat.RG16F, MemoryCategory.FRAME));
+			output = link.createSharedTexture(TextureDesc.of("DLSS: colour out", outputWidth, outputHeight, TextureFormat.RGBA8, MemoryCategory.FRAME));
+			all = List.of(colour, depth, motion, output);
+			packTarget = gfx.createFramebuffer(new FramebufferDesc("DLSS: what it is given", List.of(colour.onDrawing(), depth.onDrawing(), motion.onDrawing()), null));
+		}
 		quality = qualityFor(renderWidth, outputWidth);
 		feature = dlss.createFeature("DLSS in the frame", renderWidth, renderHeight, outputWidth, outputHeight, quality, EnumSet.of(Dlss.Flag.MOTION_LOW_RES));
 		this.renderWidth = renderWidth;

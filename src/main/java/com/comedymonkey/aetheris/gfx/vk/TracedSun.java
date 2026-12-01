@@ -504,6 +504,13 @@ public final class TracedSun implements SunTracer {
 	private VulkanDevice.Image atlasImage;
 	private VulkanDevice.ImageView atlasView;
 	private int width, height, paddedWidth, paddedHeight;
+	/**
+	 * The size the shared images were made at: the largest padded size asked for since. A smaller size is answered in
+	 * their corner (paddedWidth by paddedHeight) and nothing is made again: NVIDIA's OpenGL keeps about the whole of each
+	 * texture made on shared memory after it is deleted (driver 621.40), so every image made again at a change of render
+	 * scale or window size was memory lost for the session (review VK8).
+	 */
+	private int madeWidth, madeHeight;
 	private VulkanDevice.SharedImage raysImage, mirrorImage, lampsImage;
 	private VulkanDevice.ImageView raysView, mirrorView, lampsView;
 	private Gl46Sharing.Texture glRays, glMirror, glLamps;
@@ -1311,7 +1318,14 @@ public final class TracedSun implements SunTracer {
 	public GpuTexture depthImage(int wantedWidth, int wantedHeight) {
 		if (closed || wantedWidth <= 0 || wantedHeight <= 0)
 			return null;
-		if (wantedWidth != width || wantedHeight != height) {
+		if ((wantedWidth != width || wantedHeight != height) && raysImage != null && (wantedWidth + 255 & ~255) <= madeWidth && (wantedHeight + 255 & ~255) <= madeHeight) {
+			// fits in the images as they are: answered in their corner, nothing made again (madeWidth)
+			width = wantedWidth;
+			height = wantedHeight;
+			paddedWidth = width + 255 & ~255;
+			paddedHeight = height + 255 & ~255;
+		} else if (wantedWidth != width || wantedHeight != height) {
+			int keepWidth = madeWidth, keepHeight = madeHeight;
 			releaseImages();
 			width = wantedWidth;
 			height = wantedHeight;
@@ -1321,17 +1335,20 @@ public final class TracedSun implements SunTracer {
 			// were ones the other never visited, and the picture had a row of pale rectangles along its top.
 			paddedWidth = width + 255 & ~255;
 			paddedHeight = height + 255 & ~255;
+			// (made large enough for any size asked for so far, each way, so that going back to one makes nothing again)
+			madeWidth = Math.max(paddedWidth, keepWidth);
+			madeHeight = Math.max(paddedHeight, keepHeight);
 			// one image, read and written by both: the rays' starts go in, the answers come back in their places
-			raysImage = vulkan.createSharedColourImage("traced light: rays", paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
+			raysImage = vulkan.createSharedColourImage("traced light: rays", madeWidth, madeHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
 			// (the fill leaves the image in the layout in which it changes hands)
 			vulkan.fill(raysImage, 0, 0, 0, 0, null, null);
 			raysView = vulkan.createImageView("traced light: rays", raysImage);
 			// and a second, made exactly as the first is, for the mirrored rays
-			mirrorImage = vulkan.createSharedColourImage("traced light: mirrored rays", paddedWidth, paddedHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
+			mirrorImage = vulkan.createSharedColourImage("traced light: mirrored rays", madeWidth, madeHeight, VK_FORMAT_R32G32B32A32_SFLOAT);
 			vulkan.fill(mirrorImage, 0, 0, 0, 0, null, null);
 			mirrorView = vulkan.createImageView("traced light: mirrored rays", mirrorImage);
 			// and a third, of half the size a pixel, for the colours stained glass gave each lamp's light (lampColourImage)
-			lampsImage = vulkan.createSharedColourImage("traced light: lamps' colours", paddedWidth, paddedHeight, LAMPS_FORMAT);
+			lampsImage = vulkan.createSharedColourImage("traced light: lamps' colours", madeWidth, madeHeight, LAMPS_FORMAT);
 			vulkan.fill(lampsImage, 0, 0, 0, 0, null, null);
 			lampsView = vulkan.createImageView("traced light: lamps' colours", lampsImage);
 			set.writeStorageImage(1, raysView);
@@ -1343,14 +1360,19 @@ public final class TracedSun implements SunTracer {
 			set.writeStorageImage(6, raysView);
 			set.writeStorageImage(9, lampsView);
 			// 0x8814 is GL_RGBA32F: the same format as OpenGL names it
-			glRays = Gl46Sharing.importColourTexture(raysImage.memoryHandle(), raysImage.memoryBytes(), raysImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
+			glRays = Gl46Sharing.importColourTexture(raysImage.memoryHandle(), raysImage.memoryBytes(), raysImage.dedicated(), madeWidth, madeHeight, 0x8814);
 			raysTexture = gfx.importTexture("traced light: rays", glRays.id());
-			glMirror = Gl46Sharing.importColourTexture(mirrorImage.memoryHandle(), mirrorImage.memoryBytes(), mirrorImage.dedicated(), paddedWidth, paddedHeight, 0x8814);
+			glMirror = Gl46Sharing.importColourTexture(mirrorImage.memoryHandle(), mirrorImage.memoryBytes(), mirrorImage.dedicated(), madeWidth, madeHeight, 0x8814);
 			mirrorTexture = gfx.importTexture("traced light: mirrored rays", glMirror.id());
-			glLamps = Gl46Sharing.importColourTexture(lampsImage.memoryHandle(), lampsImage.memoryBytes(), lampsImage.dedicated(), paddedWidth, paddedHeight, LAMPS_GL_FORMAT);
+			glLamps = Gl46Sharing.importColourTexture(lampsImage.memoryHandle(), lampsImage.memoryBytes(), lampsImage.dedicated(), madeWidth, madeHeight, LAMPS_GL_FORMAT);
 			lampsTexture = gfx.importTexture("traced light: lamps' colours", glLamps.id());
 		}
 		return raysTexture;
+	}
+
+	@Override
+	public int[] imageExtent(GpuTexture image) {
+		return new int[] {paddedWidth, paddedHeight};
 	}
 
 	@Override

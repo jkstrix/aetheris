@@ -78,6 +78,16 @@ public interface SunTracer extends AutoCloseable {
 	GpuTexture depthImage(int width, int height);
 
 	/**
+	 * How much of {@link #depthImage}'s image, from its corner, the tracer reads and answers in for the size last asked
+	 * for, as {width, height}: at least that size, and at most the image's own, which may be larger (kept from a larger
+	 * size asked for before: review VK8). What fills or reads the images by dispatch covers this much and no more. By
+	 * default the image's own size.
+	 */
+	default int[] imageExtent(GpuTexture image) {
+		return new int[] {image.width(), image.height()};
+	}
+
+	/**
 	 * The image mirrored rays' starts and directions are to be stored in (shaders/trace/mirror.comp), the same size as
 	 * {@link #depthImage}'s, which must have been asked for first. The tracer answers in it: the light that came back
 	 * along each ray, and in alpha whether the ray met anything. Null if there is none.
