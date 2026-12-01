@@ -315,8 +315,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuTexture behindWater;
 	private GpuFramebuffer behindWaterTarget;
 	// the frame's depth as it stands when the clouds are drawn, for the clouds to read
-	private GpuTexture cloudDepth;
-	private GpuFramebuffer cloudDepthTarget;
 	private boolean reflections = true, historyValid;
 	/** Where the sky's shared sums are in the uniform block, and the sums as last worked out, with what they were worked out for. */
 	private static final int SKY_TERMS_AT = 3072, LOOK_AT = 3152;
@@ -1020,15 +1018,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			timings.end(MOTION);
 			motionValid = true;
 			if (debugLayer == DebugLayer.MOTION) {
-				if (frameTarget == null || frameTargetColour != view.colorHandle()) {
-					if (frameTarget != null)
-						frameTarget.close();
-					frameTarget = device.createFramebuffer(new FramebufferDesc("the frame's colour", List.of(frameColor(view)), null));
-					frameTargetColour = view.colorHandle();
-				}
 				List<TextureBinding> shown = textures();
 				shown.add(bound(FOR_MOTION, 3, motion, layerSampler));
-				device.drawFullscreen(motionViewProgram, frameTarget, shown, uniforms);
+				device.drawFullscreen(motionViewProgram, frameColourTarget(view), shown, uniforms);
 			}
 		} finally {
 			scope.close();
@@ -1042,10 +1034,6 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	private void closeMotion() {
 		motionValid = false;
-		if (frameTarget != null) {
-			frameTarget.close();
-			frameTarget = null;
-		}
 		if (motion == null)
 			return;
 		motionTarget.close();
@@ -2675,15 +2663,13 @@ public final class TerrainRenderer implements AutoCloseable {
 			return;
 		timings.begin(CLOUDS);
 		device.pushDebugGroup("clouds");
-		// The clouds are drawn into the game's frame, whose depth buffer they must also read to be hidden by what is nearer;
-		// reading the depth buffer of the frame being drawn into is undefined, so they read a copy made just now, which
-		// has in it everything drawn so far: the terrain, far terrain, entities and whatever other mods drew.
-		List<TextureBinding> copied = textures();
-		copied.add(bound(FOR_CLOUD_DEPTH, 0, sharedDepth, layerSampler));
-		device.drawFullscreen(copyProgram, cloudDepthTarget, copied, uniforms);
+		// The clouds read the frame's depth to be hidden by what is nearer: everything drawn so far, the terrain, far terrain,
+		// the blended terrain, entities and whatever other mods drew. They are drawn into a framebuffer of the frame's colour
+		// alone, so that depth is attached to nothing being drawn into and is read as it lies. (They were drawn into the
+		// game's own framebuffer, which has it attached, and so read a copy of it made each frame: review TR8.)
 		List<TextureBinding> read = textures();
-		read.add(bound(FOR_CLOUDS, 0, cloudDepth, layerSampler));
-		device.drawFullscreenBlended(cloudsProgram, null, read, uniforms);
+		read.add(bound(FOR_CLOUDS, 0, sharedDepth, layerSampler));
+		device.drawFullscreenBlended(cloudsProgram, frameColourTarget(view), read, uniforms);
 		device.popDebugGroup();
 		timings.end(CLOUDS);
 	}
@@ -2768,6 +2754,29 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/** The game's own colour texture, looked up again only when the game has replaced it. */
+	/**
+	 * A framebuffer of the frame's colour alone, with no depth attached: drawn into by what reads the frame's depth as a
+	 * texture while it draws (the clouds, the motion vectors' view), which it may, the depth being attached to nothing
+	 * being drawn into.
+	 */
+	private GpuFramebuffer frameColourTarget(View view) {
+		if (frameTarget == null || frameTargetColour != view.colorHandle()) {
+			if (frameTarget != null)
+				frameTarget.close();
+			frameTarget = device.createFramebuffer(new FramebufferDesc("the frame's colour", List.of(frameColor(view)), null));
+			frameTargetColour = view.colorHandle();
+		}
+		return frameTarget;
+	}
+
+	/** Lets go of frameColourTarget's framebuffer (it is made again when next wanted, over the game's texture then). */
+	private void closeFrameTarget() {
+		if (frameTarget != null) {
+			frameTarget.close();
+			frameTarget = null;
+		}
+	}
+
 	private GpuTexture frameColor(View view) {
 		if (frameColor == null || frameColorHandle != view.colorHandle()) {
 			frameColor = device.importTexture("game colour", view.colorHandle());
@@ -3291,8 +3300,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		waterDepthTarget = device.createFramebuffer(new FramebufferDesc("water's surface", List.of(waterDepth), waterDepthBuffer));
 		behindWater = layer("behind water", TextureFormat.RGBA8);
 		behindWaterTarget = device.createFramebuffer(new FramebufferDesc("behind water", List.of(behindWater), null));
-		cloudDepth = layer("depth for the clouds", TextureFormat.R32F);
-		cloudDepthTarget = device.createFramebuffer(new FramebufferDesc("depth for the clouds", List.of(cloudDepth), null));
 		handBefore = layer("the picture before the hand", TextureFormat.RGBA8);
 		blendedGlow = layer("glow of blended terrain", TextureFormat.RGBA8);
 		if (blendedTarget != null)
@@ -3333,6 +3340,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			return;
 		// (the motion vectors are the frame's size too, and the frame's colour framebuffer is over the game's old texture)
 		closeMotion();
+		closeFrameTarget();
 		gbuffer.close();
 		albedo.close();
 		normal.close();
@@ -3355,8 +3363,6 @@ public final class TerrainRenderer implements AutoCloseable {
 			blendedTarget.close();
 		blendedTarget = null;
 		blendedGlow.close();
-		cloudDepthTarget.close();
-		cloudDepth.close();
 		behindWaterTarget.close();
 		behindWater.close();
 		for (int i = 0; i < 2; i++) {
@@ -3521,6 +3527,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			lightCells.close();
 		closeCullBuffers();
 		closeMotion();
+		closeFrameTarget();
 		motionProgram.close();
 		motionViewProgram.close();
 		shadowProgram.close();
