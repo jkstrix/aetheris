@@ -63,6 +63,7 @@ import net.minecraft.resources.ResourceLocation;
  * nothing Flywheel draws is ever left out.
  */
 final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
+	private static boolean captureFullLogged;
 	private static final Comparator<InstancedDraw> DRAW_COMPARATOR = Comparator.comparingInt(InstancedDraw::bias)
 		.thenComparingInt(InstancedDraw::indexOfMeshInModel)
 		.thenComparing(InstancedDraw::material, MaterialRenderState.COMPARATOR);
@@ -307,6 +308,10 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 					base = capture.reserve(drawCall, vertices, forTracer, info.triangles());
 					// (no room left this frame: the tracer keeps what it has of it, and it is written down when there is room)
 					if (base < 0) {
+						if (!captureFullLogged) {
+							captureFullLogged = true;
+							org.slf4j.LoggerFactory.getLogger("Aetheris").warn("No room to capture more Flywheel parts for the ray tracer this frame; the rest wait. Logged once.");
+						}
 						capture.keep(drawCall);
 						if (info.instancer() instanceof CullingInstancer<?> culling)
 							culling.notCaptured();

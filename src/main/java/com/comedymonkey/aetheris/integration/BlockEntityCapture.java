@@ -1,5 +1,8 @@
 package com.comedymonkey.aetheris.integration;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
@@ -127,6 +130,8 @@ final class BlockEntityCapture {
 		double limit = (double) reach * reach;
 		int chunks = (int) Math.ceil(reach / 16.0);
 		int middleX = (int) Math.floor(cameraX) >> 4, middleZ = (int) Math.floor(cameraZ) >> 4;
+		ArrayList<BlockEntity> inReach = new ArrayList<>();
+		double[] distSq = new double[64];
 		try {
 			for (int chunkX = middleX - chunks; chunkX <= middleX + chunks; chunkX++)
 				for (int chunkZ = middleZ - chunks; chunkZ <= middleZ + chunks; chunkZ++) {
@@ -138,29 +143,48 @@ final class BlockEntityCapture {
 							continue;
 						BlockPos at = entity.getBlockPos();
 						double dx = at.getX() + 0.5 - cameraX, dy = at.getY() + 0.5 - cameraY, dz = at.getZ() + 0.5 - cameraZ;
-						if (dx * dx + dy * dy + dz * dz > limit || dispatcher.getRenderer(entity) == null)
+						double away = dx * dx + dy * dy + dz * dz;
+						if (away > limit || dispatcher.getRenderer(entity) == null)
 							continue;
-						// (one Flywheel draws in place of its renderer comes to the tracer from Flywheel's drawing: FlywheelFeed)
 						if (FlywheelFeed.shapeFromFlywheel(entity))
 							continue;
-						if (dx * dx + dy * dy + dz * dz <= near)
-							REUSED.drawNext(entity, changes(entity), at.getX(), at.getY(), at.getZ(), 0);
-						else {
-							far++;
-							if (REUSED.reuseMoved(entity, changes(entity), FAR_EVERY_TICKS, at.getX(), at.getY(), at.getZ(), 0))
-								continue;
-						}
-						POSE.pushPose();
-						POSE.translate(at.getX() - anchorX, at.getY() - anchorY, at.getZ() - anchorZ);
-						try {
-							// (the game's own call, which asks the renderer whether it would draw this from where the camera is)
-							dispatcher.render(entity, partialTick, POSE, SOURCE);
-						} finally {
-							POSE.popPose();
-						}
-						REUSED.drawn();
+						int i = inReach.size();
+						if (i == distSq.length)
+							distSq = java.util.Arrays.copyOf(distSq, distSq.length * 2);
+						distSq[i] = away;
+						inReach.add(entity);
 					}
 				}
+			Integer[] order = new Integer[inReach.size()];
+			for (int i = 0; i < order.length; i++)
+				order[i] = i;
+			final double[] distances = distSq;
+			Arrays.sort(order, Comparator.comparingDouble(i -> distances[i]));
+			for (int o = 0; o < order.length; o++) {
+				int i = order[o];
+				BlockEntity entity = inReach.get(i);
+				BlockPos at = entity.getBlockPos();
+				double away = distSq[i];
+				if (WRITER.full()) {
+					REUSED.omitted(entity);
+					continue;
+				}
+				if (away <= near)
+					REUSED.drawNext(entity, changes(entity), at.getX(), at.getY(), at.getZ(), 0);
+				else {
+					far++;
+					if (REUSED.reuseMoved(entity, changes(entity), FAR_EVERY_TICKS, at.getX(), at.getY(), at.getZ(), 0))
+						continue;
+				}
+				POSE.pushPose();
+				POSE.translate(at.getX() - anchorX, at.getY() - anchorY, at.getZ() - anchorZ);
+				try {
+					dispatcher.render(entity, partialTick, POSE, SOURCE);
+				} finally {
+					POSE.popPose();
+				}
+				REUSED.drawn();
+			}
 			// The block entities of Sable's sub-levels, which are in plot chunks far out from here: each placed where its
 			// sub-level is (docs/phases/13-create-and-sub-levels.md). A contraption's come with the entities (EntityCapture).
 			RuntimeException[] thrown = {null};

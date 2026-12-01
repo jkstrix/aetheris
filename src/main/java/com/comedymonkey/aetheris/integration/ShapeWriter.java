@@ -365,6 +365,10 @@ final class ShapeWriter {
 
 	/** Writes down a lane's whole quad, or leaves it out. */
 	private void write(Lane lane) {
+		if (quads >= mostQuads) {
+			full = true;
+			return;
+		}
 		if (lane.capture != capture) {
 			lane.capture = capture;
 			lane.means = lane.texture == null ? TextureMeans.NONE : textures.means(lane.texture);
@@ -385,10 +389,6 @@ final class ShapeWriter {
 			blue = (colour[2] + colour[6] + colour[10] + colour[14]) / (4 * 255f), alpha = (colour[3] + colour[7] + colour[11] + colour[15]) / (4 * 255f);
 		if (lane.means != null && mean[3] * alpha < LEAST_COVERED)
 			return;
-		if (quads >= mostQuads) {
-			full = true;
-			return;
-		}
 		// which way it faces: across its two diagonals, which is the way it is wound to face (the game's faces are wound
 		// counter-clockwise seen from in front), and well defined for a quad that is a triangle with a corner twice
 		float[] at = lane.at;

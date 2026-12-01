@@ -125,8 +125,10 @@ class EntityCaptureTest {
 		// (its place at the tick is beyond the reach, where it is drawn a quarter through the tick is within it: it is
 		// given, so the round shadow goes; measured at the tick it would have had both)
 		EntityCapture.frame(0.25f, CAMERA_X, CAMERA_Y, CAMERA_Z, limit);
+		EntityCapture.tracedForTest(crossing);
 		assertTrue(EntityCapture.givenThisFrame(crossing));
 		EntityCapture.frame(0.75f, CAMERA_X, CAMERA_Y, CAMERA_Z, limit);
+		EntityCapture.tracedForTest();
 		assertFalse(EntityCapture.givenThisFrame(crossing));
 		EntityCapture.noFrame();
 	}

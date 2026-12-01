@@ -1,8 +1,10 @@
 package com.comedymonkey.aetheris.integration;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
 
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -55,7 +57,9 @@ final class EntityCapture {
 	private static final ShapeWriter WRITER = new ShapeWriter(MOST_QUADS, true);
 	private static final ReusedShapes REUSED = new ReusedShapes(WRITER);
 	private static long taken = Long.MIN_VALUE;
-	private static boolean failed;
+	private static boolean failed, fullLogged;
+	private static final Set<Entity> LAST_TRACED = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+	private static Set<Entity> tracedThisFrame = LAST_TRACED;
 	/** What the tracer was last given: whether anything since this was forgotten, whether they cast shadows, and where they were kept relative to. */
 	private static boolean handed, handedCastShadows;
 	private static double handedX, handedY, handedZ;
@@ -149,6 +153,14 @@ final class EntityCapture {
 		framed = false;
 	}
 
+	/** Tests only: say which entities the tracer holds this frame (as after a capture). */
+	static void tracedForTest(Entity... entities) {
+		LAST_TRACED.clear();
+		for (Entity entity : entities)
+			LAST_TRACED.add(entity);
+		tracedThisFrame = LAST_TRACED;
+	}
+
 	/**
 	 * Whether this entity's shape is with the tracer this frame, by the very test that put it there. The game's round
 	 * shadow is left out for exactly these and no others: measured any other way (it was once the entity's place at the
@@ -156,7 +168,7 @@ final class EntityCapture {
 	 * or with both.
 	 */
 	static boolean givenThisFrame(Entity entity) {
-		return framed && given(entity, framePartialTick, frameX, frameY, frameZ, frameLimit);
+		return framed && tracedThisFrame.contains(entity);
 	}
 
 	/**
@@ -225,11 +237,14 @@ final class EntityCapture {
 		countedNear += near;
 		// (a texture not known when they were last taken, and known now, makes them come out otherwise: taken again)
 		boolean texturesNew = WRITER.texturesNowKnown(TextureLooks.SOURCE);
-		if (now == taken && !texturesNew)
+		if (now == taken && !texturesNew) {
+			tracedThisFrame = LAST_TRACED;
 			return;
+		}
 		countedCaptures++;
 		taken = now;
 		WRITER.begin(TextureLooks.SOURCE);
+		LAST_TRACED.clear();
 		// The far draws due in a tick, spread over its frames, with one to spare: about ten a frame with seventy-eight far
 		// creatures at 150 frames a second. One that must be drawn (new, or changed) is drawn whatever the budget.
 		int budget = (int) Math.ceil(farDraws / Math.max(framesPerTick, 1)) + 1;
@@ -240,19 +255,35 @@ final class EntityCapture {
 		try {
 			// the round patch the game draws under an entity is not part of its shape
 			dispatcher.setRenderShadow(false);
-			for (int i = 0; i < IN_REACH.size(); i++) {
+			int[] order = entityOrder(IN_REACH.size());
+			for (int o = 0; o < order.length; o++) {
+				int i = order[o];
 				Entity entity = IN_REACH.get(i);
+				if (WRITER.full()) {
+					REUSED.omitted(entity);
+					continue;
+				}
 				boolean written = everyTicks[i] == 0 ? REUSED.reuse(entity, marks[i], changes[i], xs[i], ys[i], zs[i], yaws[i])
 					: REUSED.reuseMoved(entity, changes[i], everyTicks[i], xs[i], ys[i], zs[i], yaws[i]);
-				if (written)
+				if (written) {
+					if (REUSED.hasQuads(entity))
+						LAST_TRACED.add(entity);
 					continue;
+				}
 				dispatcher.render(entity, xs[i] - anchorX, ys[i] - anchorY, zs[i] - anchorZ, Mth.lerp(partialTick, entity.yRotO, entity.getYRot()), partialTick, pose,
 					SOURCE, dispatcher.getPackedLightCoords(entity, partialTick));
 				REUSED.drawn();
+				if (REUSED.hasQuads(entity))
+					LAST_TRACED.add(entity);
 			}
 			// (whole quads only: a shape cut off at the limit loses its last corners)
 			quads = WRITER.finish();
 			REUSED.finish();
+			tracedThisFrame = LAST_TRACED;
+			if (WRITER.full() && !fullLogged) {
+				fullLogged = true;
+				org.slf4j.LoggerFactory.getLogger("Aetheris").warn("More than {} quads of entities are in reach; nearer ones are kept and the rest keep the game's round shadow. Logged once.", MOST_QUADS);
+			}
 			countedDrawn += REUSED.drawnCount();
 			countedTried += REUSED.triedCount();
 			countedCopied += REUSED.copiedCount();
@@ -277,6 +308,26 @@ final class EntityCapture {
 		handedY = anchorY;
 		handedZ = anchorZ;
 		renderer.sunTracer().setEntities(WRITER.corners(), WRITER.looks(), quads, castShadows, anchorX, anchorY, anchorZ);
+	}
+
+	/** Indices of {@link #IN_REACH}, nearest to the camera first (same places as {@code xs}/{@code ys}/{@code zs}). */
+	private static int[] entityOrder(int count) {
+		Integer[] order = new Integer[count];
+		for (int i = 0; i < count; i++)
+			order[i] = i;
+		Arrays.sort(order, (a, b) -> {
+			double da = distSq(a), db = distSq(b);
+			return da < db ? -1 : da > db ? 1 : 0;
+		});
+		int[] sorted = new int[count];
+		for (int i = 0; i < count; i++)
+			sorted[i] = order[i];
+		return sorted;
+	}
+
+	private static double distSq(int index) {
+		double dx = xs[index] - frameX, dy = ys[index] - frameY, dz = zs[index] - frameZ;
+		return dx * dx + dy * dy + dz * dz;
 	}
 
 	private static void grow() {

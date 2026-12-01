@@ -55,6 +55,8 @@ final class ReusedShapes {
 		int generation;
 		/** Whether any of its quads were written with a texture not yet known, or cut off by the writer's limit. */
 		boolean unknown, cutOff = true;
+		/** Left out because the writer was full: not drawn again until there is room. */
+		boolean omitted;
 		/** The textures not yet known in the capture it was drawn in (some of them its own), while it is so. */
 		Object[] unknownTextures;
 		/** The tick it was last written down in, and last drawn in. */
@@ -131,7 +133,19 @@ final class ReusedShapes {
 
 	/** Whether a thing's quads from the last capture are there, whole, and written with the textures' means that hold now. */
 	private boolean atHand(Entry entry) {
-		return entry.capture == capture - 1 && !entry.cutOff && entry.generation == generation;
+		return entry.capture == capture - 1 && !entry.cutOff && !entry.omitted && entry.generation == generation;
+	}
+
+	/** The writer has no room: this thing is not drawn and does not ask again until the limit moves. */
+	void omitted(Object key) {
+		Entry entry = entry(key);
+		entry.omitted = true;
+		entry.cutOff = false;
+		entry.count = 0;
+		entry.from = writer.quads();
+		entry.capture = capture;
+		entry.tickTaken = tick;
+		entry.steadyTick = Long.MIN_VALUE;
 	}
 
 	/**
@@ -152,6 +166,10 @@ final class ReusedShapes {
 	 */
 	boolean reuse(Object key, long mark, long changes, double x, double y, double z, float yaw) {
 		Entry entry = entry(key);
+		if (entry.omitted && entry.capture == capture - 1) {
+			omitted(key);
+			return true;
+		}
 		boolean last = atHand(entry) && !entry.unknown && anchorX == lastAnchorX && anchorY == lastAnchorY && anchorZ == lastAnchorZ,
 			same = last && entry.mark == mark;
 		if (same && entry.steadyTick == tick && entry.changingTick != tick) {
@@ -184,6 +202,10 @@ final class ReusedShapes {
 	 */
 	boolean reuseMoved(Object key, long changes, int everyTicks, double x, double y, double z, float yaw) {
 		Entry entry = entry(key);
+		if (entry.omitted && entry.capture == capture - 1) {
+			omitted(key);
+			return true;
+		}
 		boolean must = !atHand(entry) || Double.isNaN(entry.placedX) || Double.isNaN(lastAnchorX) || entry.changes != changes || entry.unknown && texturesNew;
 		boolean due = tick - entry.drawnTick >= everyTicks;
 		if (!must && !(due && budget > 0)) {
@@ -280,6 +302,13 @@ final class ReusedShapes {
 		entry.unknown = writer.unknownQuads() != drawingUnknown;
 		entry.unknownTextures = entry.unknown ? writer.unknownTextures().toArray() : null;
 		entry.cutOff = writer.full();
+		entry.omitted = false;
+	}
+
+	/** Whether this thing has quads in the capture just finished (or was copied or moved with some). */
+	boolean hasQuads(Object key) {
+		Entry entry = entries.get(key);
+		return entry != null && entry.capture == capture && entry.count > 0 && !entry.omitted;
 	}
 
 	/** The capture is finished: what was not in it is forgotten. */
