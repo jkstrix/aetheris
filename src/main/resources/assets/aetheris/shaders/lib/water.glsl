@@ -9,7 +9,7 @@ const float WATER_TURN = 6.28318530718;
 
 // Where a point is on the water's repeating pattern, from its position relative to the camera.
 vec2 waterPlace(vec3 position) {
-	return vec2(uCameraBlock.xz & 1023) + uCameraFraction.xz + position.xz;
+	return cameraWorldXZ(position);
 }
 
 // The swell: how far the surface is from its resting level at a place, in blocks, and in slope how steeply it rises
@@ -53,10 +53,11 @@ float waterHash(vec2 cell) {
 }
 
 float waterNoise(vec2 place) {
+	const float PERIOD = 1024.0;
 	vec2 cell = floor(place), within = fract(place);
 	within = within * within * (3.0 - 2.0 * within);
-	return mix(mix(waterHash(cell), waterHash(cell + vec2(1.0, 0.0)), within.x),
-		mix(waterHash(cell + vec2(0.0, 1.0)), waterHash(cell + vec2(1.0, 1.0)), within.x), within.y);
+	vec2 here = mod(cell, PERIOD), east = mod(cell + vec2(1.0, 0.0), PERIOD), north = mod(cell + vec2(0.0, 1.0), PERIOD), ne = mod(cell + 1.0, PERIOD);
+	return mix(mix(waterHash(here), waterHash(east), within.x), mix(waterHash(north), waterHash(ne), within.x), within.y);
 }
 
 // The wind on the water: how rough the surface is at a place, from nearly smooth (0.25) to well ruffled (1.5). Wind

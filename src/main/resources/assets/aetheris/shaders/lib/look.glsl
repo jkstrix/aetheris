@@ -14,6 +14,7 @@ const vec3 LOOK_LUMA = vec3(0.299, 0.587, 0.114);
 
 // (lib/sky.glsl's, which includes this file before it defines it)
 float skyNoise2(vec2 place);
+float skyNoise2Period(vec2 place, float period);
 // (defined further down, used before)
 float lookDark();
 float lookSky();
@@ -145,7 +146,7 @@ float lookMist(float away, float eye, float ground, vec2 place) {
 	// how thick the mist is at each end of the line, and its average along a line whose height changes evenly
 	float a = (max(eye, LEVEL - 3.0) - LEVEL) / DEEP, b = (max(ground, LEVEL - 3.0) - LEVEL) / DEEP;
 	float average = abs(a - b) < 1.0e-3 ? exp(-a) : (exp(-a) - exp(-b)) / (b - a);
-	float drifts = 0.55 + 0.9 * skyNoise2(place / 110.0 + 0.7 * vec2(sin(uTime.x * 0.0349066), cos(uTime.x * 0.0349066)));
+	float drifts = 0.55 + 0.9 * skyNoise2Period(place / 110.0 + 0.7 * vec2(sin(uTime.x * 0.0349066), cos(uTime.x * 0.0349066)), 4096.0);
 	return amount * min(1.0 - exp(-THICK * average * away * drifts), 0.72) * smoothstep(40.0, 220.0, away);
 }
 
@@ -290,7 +291,7 @@ float lookWaterRays(vec3 point) {
 	if (depth <= 0.0)
 		return 0.0;
 	vec3 sun = uSunDirection.xyz;
-	vec2 entered = vec2(uCameraBlock.xz & 1023) + uCameraFraction.xz + point.xz + sun.xz * (depth / max(sun.y, 0.25));
+	vec2 entered = cameraWorldXZ(point) + sun.xz * (depth / max(sun.y, 0.25));
 	float turn = uTime.x * 0.0349066;
 	float waves = skyNoise2(entered / 1.9 + 0.8 * vec2(sin(turn * 3.0), cos(turn * 3.0))) * skyNoise2(entered.yx / 3.3 - 0.6 * vec2(cos(turn * 2.0), sin(turn * 2.0)) + 17.0);
 	return smoothstep(0.16, 0.42, waves) * exp(-depth * 0.055) * mix(1.0, 0.2, uLook.w);

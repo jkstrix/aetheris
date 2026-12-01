@@ -84,12 +84,19 @@ float skyHash(vec3 cell) {
 
 // A smoothly varying number through space, 0 to 1.
 float skyNoise3(vec3 place) {
+	const vec3 PERIOD = vec3(1024.0);
 	vec3 cell = floor(place), within = fract(place);
 	within = within * within * (3.0 - 2.0 * within);
-	float near = mix(mix(skyHash(cell), skyHash(cell + vec3(1.0, 0.0, 0.0)), within.x),
-		mix(skyHash(cell + vec3(0.0, 1.0, 0.0)), skyHash(cell + vec3(1.0, 1.0, 0.0)), within.x), within.y);
-	float far = mix(mix(skyHash(cell + vec3(0.0, 0.0, 1.0)), skyHash(cell + vec3(1.0, 0.0, 1.0)), within.x),
-		mix(skyHash(cell + vec3(0.0, 1.0, 1.0)), skyHash(cell + vec3(1.0, 1.0, 1.0)), within.x), within.y);
+	vec3 here = mod(cell, PERIOD);
+	vec3 east = mod(cell + vec3(1.0, 0.0, 0.0), PERIOD);
+	vec3 north = mod(cell + vec3(0.0, 1.0, 0.0), PERIOD);
+	vec3 ne = mod(cell + vec3(1.0, 1.0, 0.0), PERIOD);
+	vec3 low = mod(cell + vec3(0.0, 0.0, 1.0), PERIOD);
+	vec3 eastLow = mod(cell + vec3(1.0, 0.0, 1.0), PERIOD);
+	vec3 northLow = mod(cell + vec3(0.0, 1.0, 1.0), PERIOD);
+	vec3 neLow = mod(cell + vec3(1.0, 1.0, 1.0), PERIOD);
+	float near = mix(mix(skyHash(here), skyHash(east), within.x), mix(skyHash(north), skyHash(ne), within.x), within.y);
+	float far = mix(mix(skyHash(low), skyHash(eastLow), within.x), mix(skyHash(northLow), skyHash(neLow), within.x), within.y);
 	return mix(near, far, within.z);
 }
 
@@ -207,11 +214,15 @@ vec3 skyAurora(vec3 direction, float strength) {
 }
 
 // A smoothly varying number over a surface, 0 to 1, and the same in several sizes laid over one another.
-float skyNoise2(vec2 place) {
+float skyNoise2Period(vec2 place, float period) {
 	vec2 cell = floor(place), within = fract(place);
 	within = within * within * (3.0 - 2.0 * within);
-	return mix(mix(skyHash(vec3(cell, 5.0)), skyHash(vec3(cell + vec2(1.0, 0.0), 5.0)), within.x),
-		mix(skyHash(vec3(cell + vec2(0.0, 1.0), 5.0)), skyHash(vec3(cell + vec2(1.0, 1.0), 5.0)), within.x), within.y);
+	vec2 here = mod(cell, period), east = mod(cell + vec2(1.0, 0.0), period), north = mod(cell + vec2(0.0, 1.0), period), ne = mod(cell + 1.0, period);
+	return mix(mix(skyHash(vec3(here, 5.0)), skyHash(vec3(east, 5.0)), within.x), mix(skyHash(vec3(north, 5.0)), skyHash(vec3(ne, 5.0)), within.x), within.y);
+}
+
+float skyNoise2(vec2 place) {
+	return skyNoise2Period(place, 1024.0);
 }
 
 float skyRough(vec2 place) {

@@ -50,7 +50,7 @@ float hazeAt(vec3 point, float eye) {
 	// where the point is in the world, wrapped to stay precise; the drifts move a block every two seconds, round a wide
 	// circle, so that they are back where they began when the clock starts again after 180 seconds (noise does not
 	// repeat, and a drift in a straight line made the mist jump at that moment)
-	vec3 world = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + point;
+	vec3 world = cameraWorld(point);
 	float turn = uTime.x * (6.2831853 / 180.0);
 	float drifts = skyNoise3(vec3(world.x + 14.3 * cos(turn), world.y * 2.2, world.z + 14.3 * sin(turn)) / 37.0);
 	return low * (0.45 + 1.1 * drifts * drifts * 2.0);
@@ -380,7 +380,7 @@ void main() {
 		float brightness = dot(veilColour, LOOK_LUMA);
 		float towardsSun = lookTowardsSun(direction);
 		lookHaze(away, towardsSun, veilColour, veil);
-		float mist = lookMist(away, eye, eye + position.y, vec2(uCameraBlock.xz & 4095) + uCameraFraction.xz + position.xz) * min(strength, 1.0);
+		float mist = lookMist(away, eye, eye + position.y, cameraWorldXZ(position)) * min(strength, 1.0);
 		if (mist > 0.0) {
 			float both = 1.0 - (1.0 - veil) * (1.0 - mist);
 			veilColour = (veilColour * veil + mix(LOOK_MIST, vec3(1.0, 0.80, 0.60), uLook.x * lookTwilight() * (0.35 + 0.65 * towardsSun * towardsSun)) * (brightness / 0.86) * mist * (1.0 - veil)) / both;

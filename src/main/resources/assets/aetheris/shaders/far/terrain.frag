@@ -78,6 +78,7 @@ bool covered(vec2 place) {
 }
 
 float grainHash(vec3 cell) {
+	cell = mod(cell, 1024.0);
 	cell = fract(cell * vec3(0.1031, 0.1030, 0.0973));
 	cell += dot(cell, cell.yzx + 33.33);
 	return fract((cell.x + cell.y) * cell.z);
@@ -181,7 +182,7 @@ void main() {
 	// shade several blocks wide. Each of those is shown only while it is more than a pixel or two across: finer than
 	// that it would shimmer as the camera moves. So near ground has a texture's grain, and the farthest ridge still has
 	// the drifts.
-	vec3 place = inside + vec3(uCameraBlock.xyz & 1023);
+	vec3 place = inside + vec3(uCameraBlock.xyz);
 	float pixel = max(length(fwidth(vPosition)), 1.0e-4);
 	// (and each is worked out only where it shows: most of far terrain is too far off for the finest two)
 	float specks = pixel < 0.05 ? (grainHash(floor(place * 16.0)) - 0.5) * (1.0 - smoothstep(0.02, 0.05, pixel)) : 0.0;

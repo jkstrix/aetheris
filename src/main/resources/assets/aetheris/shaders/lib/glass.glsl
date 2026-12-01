@@ -11,7 +11,7 @@
 vec2 joinedGlass(vec2 uv, vec3 position, vec3 faceNormal, uint material) {
 	if ((material & 16u) == 0u || (material & 15u) == 0u)
 		return uv;
-	vec3 world = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + position;
+	vec3 world = cameraWorld(position);
 	vec2 across = abs(faceNormal.y) > 0.5 ? world.xz : abs(faceNormal.x) > 0.5 ? world.zy : world.xy;
 	vec2 within = fract(across), inner = within;
 	const float FRAME = 1.5 / 16.0;

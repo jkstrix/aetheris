@@ -15,10 +15,11 @@ float lavaHash(vec2 p) {
 }
 
 float lavaNoise(vec2 p) {
+	const float PERIOD = 1024.0;
 	vec2 cell = floor(p), within = fract(p);
 	within = within * within * (3.0 - 2.0 * within);
-	return mix(mix(lavaHash(cell), lavaHash(cell + vec2(1.0, 0.0)), within.x),
-		mix(lavaHash(cell + vec2(0.0, 1.0)), lavaHash(cell + vec2(1.0, 1.0)), within.x), within.y);
+	vec2 here = mod(cell, PERIOD), east = mod(cell + vec2(1.0, 0.0), PERIOD), north = mod(cell + vec2(0.0, 1.0), PERIOD), ne = mod(cell + 1.0, PERIOD);
+	return mix(mix(lavaHash(here), lavaHash(east), within.x), mix(lavaHash(north), lavaHash(ne), within.x), within.y);
 }
 
 float lavaRough(vec2 p) {
@@ -37,7 +38,7 @@ vec3 lavaGlow(float heat) {
 vec3 lavaSurface(vec3 own, vec3 position, vec3 faceNormal) {
 	if (uLook.x <= 0.0)
 		return own;
-	vec3 world = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + position;
+	vec3 world = cameraWorld(position);
 	vec2 place = abs(faceNormal.y) > 0.5 ? world.xz : abs(faceNormal.x) > 0.5 ? world.zy : world.xy;
 	// in the texture's own pixels
 	place = (floor(place * 16.0) + 0.5) / 16.0;

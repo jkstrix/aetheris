@@ -15,7 +15,7 @@ a reproduction is needed before any fix.
 | TR1 | Correctness | 1 | Fixed | Done | Low | Low | Yes: stale mesh test | Bench typical/longdraw/stress 500f, flat vs prior runs (TR1 is rare-path correctness) |
 | FAR1 | Correctness | 1 | Fixed | Done | Low | Low | Yes: unsolicited/stamp tests in FarClientLinkTest | Network-only: five-scene 500f flat vs b14-after (typical 206 vs 211, longdraw 253 vs 245) |
 | INT-2 | Correctness | 1 | Fixed | Done | Low | Medium | Yes: EntityCaptureTest, full suite | Stress 500f +142% avg FPS (14.95→36.35); typical +3%; five-scene flat else vs far1-after |
-| SH1 | Correctness | 1 | Valid; re-read in code 2026-12-01 | Not started | Low | Low-Med | No | Not measured |
+| SH1 | Correctness | 1 | Fixed | Done | Low | Low-Med | Yes: shader compile + suite | Five-scene 500f flat vs int2-after (typical 205 vs 212, longdraw 249 vs 238) |
 | FAR3 | Correctness | unassigned: correctness | Valid | Not started | Low | Medium | No | Not measured |
 | FAR2 | Correctness | unassigned: correctness | Valid | Not started | Low | Low | No | Not measured |
 | VK2 | Correctness | unassigned: correctness | Valid | Not started | Low | Low | No | Not measured |

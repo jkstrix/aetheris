@@ -247,3 +247,12 @@ vec3 applyFog(vec3 color, float fromCamera) {
 	float amount = fromCamera < uFogParams.y ? smoothstep(uFogParams.x, uFogParams.y, fromCamera) : 1.0;
 	return mix(color, uFogColor.rgb, amount * uFogColor.a);
 }
+
+// World position relative to the camera (no 1024-block wrap on the camera; lattice noise wraps its own cells).
+vec3 cameraWorld(vec3 position) {
+	return vec3(uCameraBlock.xyz) + uCameraFraction.xyz + position;
+}
+
+vec2 cameraWorldXZ(vec3 position) {
+	return vec2(uCameraBlock.x, uCameraBlock.z) + uCameraFraction.xz + position.xz;
+}
