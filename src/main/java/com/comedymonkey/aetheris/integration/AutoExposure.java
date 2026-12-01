@@ -196,6 +196,14 @@ final class AutoExposure {
 		}
 	}
 
+	/**
+	 * The client's world was replaced or closed: the world metered last is forgotten, so that it is not kept reachable
+	 * (review INT-10). A new world is taken as elsewhere by being another world, which it is in any case.
+	 */
+	static void levelChanged() {
+		meteredLevel = null;
+	}
+
 	private static void restart() {
 		EYE.reset();
 		meteredLevel = null;

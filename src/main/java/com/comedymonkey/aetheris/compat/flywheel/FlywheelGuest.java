@@ -35,6 +35,15 @@ public final class FlywheelGuest implements GbufferGuest {
 		contextFrame = frameNumber;
 	}
 
+	/**
+	 * Forgets the frame last given (a record of the world, its renderer and the camera), when the world is replaced or
+	 * closed, so that it does not keep the world left reachable (review INT-10). The next frame gives another.
+	 */
+	public void forgetFrame() {
+		context = null;
+		contextFrame = drawnFrame = -1;
+	}
+
 	@Override
 	public void drawIntoGbuffer(Frame frame) {
 		if (context == null || contextFrame == drawnFrame)

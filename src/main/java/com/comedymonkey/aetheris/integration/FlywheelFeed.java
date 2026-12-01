@@ -65,6 +65,17 @@ final class FlywheelFeed {
 		}
 	}
 
+	/** The client's world was replaced or closed: Flywheel's guest forgets the frame it was given, which holds the world. */
+	static void levelChanged() {
+		if (!registered || broken)
+			return;
+		try {
+			com.comedymonkey.aetheris.compat.flywheel.FlywheelGuest.INSTANCE.forgetFrame();
+		} catch (LinkageError e) {
+			broken = true;
+		}
+	}
+
 	/**
 	 * The solid pass of a frame is about to be drawn: while Flywheel draws with the engine's backend, the renderer is given
 	 * Flywheel as its guest, with this frame's matrices; otherwise it has none.

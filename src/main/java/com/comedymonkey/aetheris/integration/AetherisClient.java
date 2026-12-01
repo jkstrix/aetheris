@@ -549,9 +549,11 @@ public final class AetherisClient {
 				// With traced reflections creatures and the player are seen in water, glass and polished blocks: they are in
 				// what the rays are sent through for that even with entity shadows off, where only mirrored rays meet them.
 				WholeFrame.enter(WholeFrame.ENTITY_CAPTURE);
+				// (the captures and their writers are made with the first tracer, not with the engine: review INT-10)
+				capturesMade |= renderer.sunTracer() != null;
 				if (byRays || renderer.sunTracer() != null && renderer.mirrorsByRays()) {
 					EntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ, byRays);
-				} else {
+				} else if (capturesMade) {
 					EntityCapture.noFrame();
 					if (renderer.sunTracer() != null)
 						renderer.sunTracer().setEntities(null, 0, 0, 0, 0);
@@ -561,7 +563,8 @@ public final class AetherisClient {
 				// Block entities (chests, signs, beds) are part of the world, as the terrain is: with rays they cast shadows
 				// whatever the entity shadows setting, and within the same reach as entities, for the same reason.
 				WholeFrame.enter(WholeFrame.BLOCK_ENTITY_CAPTURE);
-				BlockEntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ);
+				if (capturesMade)
+					BlockEntityCapture.update(mc, renderer, ENTITY_RAY_REACH, partial, cameraX, cameraY, cameraZ);
 				WholeFrame.leave(WholeFrame.BLOCK_ENTITY_CAPTURE);
 				// creatures that give light (glow squids), where they are this frame
 				WholeFrame.enter(WholeFrame.CREATURE_LIGHTS);
@@ -896,6 +899,7 @@ public final class AetherisClient {
 		});
 		renderer.setSunTracer(tracer);
 		if (tracer != null && tracer != tracerBefore) {
+			capturesMade = true;
 			EntityCapture.forget();
 			BlockEntityCapture.forget();
 			LOGGER.info("Traced shadows are on");
@@ -1251,19 +1255,45 @@ public final class AetherisClient {
 					announce(terrain, x, z, level.getMinSection(), level.getMaxSection());
 	}
 
-	/** From the mixin: the client's world was replaced or closed. */
-	public static void levelChanged() {
+	/**
+	 * From the mixin: the client's world was replaced or closed. Nothing of the mod's may keep the world left reachable
+	 * (review INT-10): through the loading of the next one that doubled the heap's peak, and at the title screen, or with
+	 * the engine switched off after use, it held the whole world for the rest of the session.
+	 *
+	 * @param closed whether there is no world after it (the game leaves a world for the title screen; a change of
+	 *               dimension goes straight to the next)
+	 */
+	public static void levelChanged(boolean closed) {
 		TerrainStreamer terrain = terrain();
 		if (terrain != null)
 			terrain.clear();
 		// moving structures belong to the world left (a contraption's number is its entity's, which a new world gives out again)
 		MovingStructureFeed.levelChanged(null);
-		// (the entities kept to be copied from the last capture belong to the world left, and are let go of)
-		EntityCapture.forget();
+		// (the entities and block entities kept to be copied from the last capture belong to the world left, and are let go
+		// of; their captures are made only once there has been a tracer, and not loaded here before that)
+		if (capturesMade) {
+			EntityCapture.forget();
+			BlockEntityCapture.forget();
+		}
 		Engine engine = controller == null ? null : controller.engine();
 		if (engine != null)
 			engine.terrainRenderer().structures().clear();
+		// The worlds remembered to know a new one by: each is compared with the game's world by identity, which a new world
+		// fails as nothing does, so forgetting them changes no answer.
+		skyLevel = null;
+		upscaledLevel = null;
+		gridLevel = null;
+		AutoExposure.levelChanged();
+		// (the frame's context Flywheel's drawing was given holds the world, its renderer and the camera)
+		FlywheelFeed.levelChanged();
+		// The portal crossing keeps the player it saw last, to know the new player a dimension change makes: kept through
+		// one, and forgotten with what the crossing held only when the world is left.
+		if (closed)
+			PortalCrossing.standAside(engine);
 	}
+
+	/** Whether the captures of entities and block entities have been made (once there was a tracer: their writers are some 17 MB). */
+	private static boolean capturesMade;
 
 	private static void keys(ClientTickEvent.Post event) {
 		// (a switched setting for moving structures or Flywheel rebuilds the game's chunks: MovingStructureFeed)

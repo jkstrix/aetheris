@@ -59,7 +59,7 @@ public abstract class LevelRendererMixin {
 	/** The world was replaced or closed: the engine's meshes of the old one go. */
 	@Inject(method = "setLevel", at = @At("HEAD"))
 	private void aetheris$setLevel(ClientLevel level, CallbackInfo ci) {
-		AetherisClient.levelChanged();
+		AetherisClient.levelChanged(level == null);
 	}
 
 	/**
