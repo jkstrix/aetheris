@@ -1,0 +1,133 @@
+# The batch check (docs/engineering-work-list.md, "Batches"): one game at native 3840x2160 in a fresh copy of the test
+# world (run/saves/RT Test, copied once to run/bench-pristine/Check World and never written to), visiting fixed places; at each it waits for far terrain to settle, then takes the whole-frame report, a still
+# and three timed runs. Run it before a batch and after, then compare the two with check-compare.py.
+#
+#   powershell -File tools/bench/check.ps1 -Label batch1-before [-Places street-night,street-noon] [-Validation]
+#   python tools/bench/check-compare.py batch1-before batch1-after
+#
+# Results: run/check-results/<label>/ holds report.txt (every report line, by place), bench.txt (the timed runs) and
+# one PNG still a place. -Validation starts the game under Khronos's validation layer (-PvkValidation) and saves the
+# layer's messages as validation.txt; its timings are not to be compared with a run without it.
+param(
+	[Parameter(Mandatory = $true)][string]$Label,
+	[string[]]$Places = @('street-night', 'street-night-west', 'street-noon', 'high-noon'),
+	[int]$Frames = 600,
+	[int]$Repeats = 3,
+	[switch]$Validation
+)
+$ErrorActionPreference = 'Stop'
+$Places = @($Places | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$Root = Resolve-Path "$PSScriptRoot\..\.."
+$Run = "$Root\run"
+$Dev = "$Run\aetheris-dev"
+$Out = "$Run\check-results\$Label"
+$Mark = 'gradle-launcher-check'
+$World = 'Check World'
+
+# every place starts from the same settings, whatever the config file says: native size, no DLSS, no frame generation,
+# every traced feature at its default (on)
+$Common = @'
+gui off
+cmd gamemode spectator
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd weather clear
+set showOverlay false
+set dlss false
+set frameGeneration false
+set renderScale 100
+set temporalUpscaler false
+set jitter true
+set motionBlur false
+set autoExposure false
+view 16
+'@
+# the street of lights (about -175..-45, 230, 520, running east; 150 lamps, 63 traced, gold, water, stained glass):
+# from its west end looking east, from its east end looking west, the same by day, and from high over it
+$Definitions = [ordered]@{
+	'street-night'      = "cmd time set 18000`ncmd tp @s -180.5 231.5 520.5 -90 10"
+	'street-night-west' = "cmd time set 18000`ncmd tp @s -40.5 231.5 520.5 90 10"
+	'street-noon'       = "cmd time set 6000`ncmd tp @s -180.5 231.5 520.5 -90 10"
+	'high-noon'         = "cmd time set 6000`ncmd tp @s -180.5 300 520.5 -90 25"
+}
+
+function Game-Process {
+	Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object { $_.CommandLine -match "wrmark=$Mark" -and $_.CommandLine -notmatch 'GradleWorkerMain|GradleDaemon' } | Select-Object -First 1
+}
+
+function Stop-Game {
+	if (-not (Game-Process)) { return }
+	Set-Content "$Dev\$([DateTime]::Now.Ticks)-quit.txt" 'quit'
+	for ($i = 0; $i -lt 60 -and (Game-Process); $i++) { Start-Sleep 1 }
+	$p = Game-Process
+	if ($p) { Stop-Process -Id $p.ProcessId -Force }
+}
+
+function Run-Script([string]$Name, [string]$Text) {
+	$file = "$Dev\$([DateTime]::Now.Ticks)-$Name.txt"
+	Set-Content "$file.tmp" $Text
+	Move-Item "$file.tmp" $file
+	for ($i = 0; $i -lt 36000 -and -not (Test-Path "$file.done"); $i++) {
+		if (-not (Game-Process)) { throw "the game closed during $Name" }
+		Start-Sleep -Milliseconds 100
+	}
+	if (-not (Test-Path "$file.done")) { throw "script $Name did not finish" }
+}
+
+$unknown = @($Places | Where-Object { -not $Definitions.Contains($_) })
+if ($unknown) { throw "no such place: $($unknown -join ', ')" }
+if (-not (Test-Path "$Run\bench-pristine\$World")) {
+	Write-Host "making $World from run/saves/RT Test (once)"
+	robocopy "$Run\saves\RT Test" "$Run\bench-pristine\$World" /MIR /XF session.lock /NFL /NDL /NJH /NJS /NP | Out-Null
+	if ($LASTEXITCODE -ge 8) { throw "could not copy RT Test" }
+}
+if (Game-Process) { throw 'a check game is already running' }
+New-Item -ItemType Directory -Force $Dev, $Out | Out-Null
+Remove-Item "$Out\*" -Force -ErrorAction SilentlyContinue
+$backup = "$Out\..\backup"
+New-Item -ItemType Directory -Force $backup | Out-Null
+Copy-Item "$Run\options.txt" $backup -Force
+Copy-Item "$Run\config\aetheris-client.toml" $backup -Force
+$log = "$Out\game.log"
+$commit = (git -C $Root rev-parse --short HEAD) + $(if (git -C $Root status --porcelain --untracked-files=no) { '+dirty' } else { '' })
+Set-Content "$Out\commit.txt" $commit
+try {
+	robocopy "$Run\bench-pristine\$World" "$Run\saves\$World" /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+	if ($LASTEXITCODE -ge 8) { throw "could not copy $World" }
+	Remove-Item "$Dev\*" -Force -ErrorAction SilentlyContinue
+	Remove-Item "$Run\screenshots\check-*.png" -Force -ErrorAction SilentlyContinue
+	$gradleArgs = @('runClientWorld', "`"-Pworld=$World`"", '-PdevRemote', '-PdevPrefix=check', "-PdevMark=$Mark", '-PdevSize=3840x2160', '--console=plain')
+	if ($Validation) { $gradleArgs += '-PvkValidation' }
+	Write-Host "starting the game ($commit)"
+	Start-Process -FilePath "$Root\gradlew.bat" -ArgumentList $gradleArgs -WorkingDirectory $Root -RedirectStandardOutput $log -RedirectStandardError "$log.err" -WindowStyle Hidden | Out-Null
+	$up = $false
+	for ($i = 0; $i -lt 120 -and -not $up; $i++) {
+		Start-Sleep 5
+		$text = Get-Content $log -Raw -ErrorAction SilentlyContinue
+		if ($text -match 'Aetheris is on') { $up = $true }
+		elseif ($text -match 'BUILD FAILED|Mod loading has failed|could not start') { throw "the game did not start: see $log" }
+	}
+	if (-not $up) { throw "the game did not come up in ten minutes: see $log" }
+	Start-Sleep 8
+	Run-Script 'common' $Common
+	foreach ($place in $Places) {
+		Write-Host "  $place"
+		$benches = (1..$Repeats | ForEach-Object { "bench $place-r$_ $Frames" }) -join "`n"
+		Run-Script $place "$($Definitions[$place])`nwaitfarsettled 180`nwait 8`nreport $place`nshot $place`n$benches"
+	}
+} finally {
+	Stop-Game
+	Copy-Item "$backup\options.txt" "$Run\options.txt" -Force
+	Copy-Item "$backup\aetheris-client.toml" "$Run\config\aetheris-client.toml" -Force
+}
+
+Get-ChildItem "$Run\screenshots\check-*.png" -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName "$Out\$($_.Name -replace '^check-', '')" }
+$lines = Get-Content $log
+$lines | Select-String -Pattern 'At the (\S+) picture: (.*)$|^\S.*Aetheris/\]:   (.*)$' | ForEach-Object { $_.Line -replace '^.*Aetheris/\]: ', '' } | Set-Content "$Out\report.txt"
+$lines | Select-String -Pattern 'Bench: (bench=.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Set-Content "$Out\bench.txt"
+if ($Validation) {
+	$lines | Select-String -Pattern 'Vulkan validation:' | ForEach-Object { $_.Line } | Set-Content "$Out\validation.txt"
+	Write-Host "validation messages: $((Get-Content "$Out\validation.txt" | Measure-Object -Line).Lines) lines in $Out\validation.txt"
+}
+Write-Host "done: $Out"
