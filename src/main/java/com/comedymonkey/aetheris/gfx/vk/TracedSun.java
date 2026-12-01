@@ -3655,6 +3655,10 @@ public final class TracedSun implements SunTracer {
 		// The lamps of the frame that can reach any of this group's ray starts, a bit each (lamp i in bit i % 32 of number
 		// i / 32). Every thread of the group comes here, whatever its pixel: it is where they wait for one another.
 		uvec2 lampsOfGroup(ivec2 pixel, ivec2 size) {
+			// (no lamp this frame, by day in open country most often: no list, and no waiting for one. The frame's number is
+			// the same for every thread, so all leave together and no barrier is left half met: review RT-A10)
+			if (frame.bases.z <= 0)
+				return uvec2(0u);
 			uint index = gl_LocalInvocationIndex;
 			if (index == 0u) {
 				for (int a = 0; a < 3; a++) {
@@ -3676,8 +3680,12 @@ public final class TracedSun implements SunTracer {
 			}
 			memoryBarrierShared();
 			barrier();
+			// (no ray starts in the group: the sky, or the rows the image is padded by. Every thread reads the same shared
+			// number after the barrier, so again all leave together)
+			if (groupLow[0] > groupHigh[0])
+				return uvec2(0u);
 			int at = keptFrameAt();
-			if (int(index) < frame.bases.z && groupLow[0] <= groupHigh[0]) {
+			if (int(index) < frame.bases.z) {
 				vec4 one = light[frame.bases.y + int(index)];
 				vec3 low, high;
 				for (int a = 0; a < 3; a++) {
