@@ -145,6 +145,31 @@ ms: bloom 0.04 to 0.10 less at every place (SH7), the clouds 0.02 to 0.06 less a
 less), the street within a few hundredths. To watch: whether the rings and groups cost more draws than they save
 looking down on open ground. Under Khronos's validation layer: no finding.
 
+### Batch 3, in progress
+
+**Item 7, the flight's worst frames, profiled first** (Java Flight Recorder over the `flight` scene; `-PdevJfr=file`
+added for it). Two findings, both cured:
+1. **Far terrain's capture read the average colour of every block texture again at every game tick, on the render
+   thread.** NeoForge's `TextureAtlas.getTextures()` returns a new `Collections.unmodifiableMap` wrapper at each call,
+   and the test for a resource reload compared it by identity, so it always said "reloaded". It was about a fifth of the
+   render thread's time in the flight, in stretches of up to 164 ms, and it ran in every scene, not only while flying. A
+   reload is now known by the atlas's missing-texture sprite, which the game makes anew only then (`9460ee8`). The
+   flight, one run each: 116.5 to 153 to 168 fps, 1% low 9.5 to 16 to 19, worst frame 363 to 82 to 126 ms.
+2. **The terrain mesher pushed a new pose (two matrices) for every block and layer**: about 3 GB of garbage in 14
+   seconds of flight. One pose is set to each block's place, the same matrix (`5780c20`).
+
+What is left in the flight: young collections of 18 to 26 ms (the game's own chunk building and generation allocate
+most: 2.75 GB a second in all), and far terrain's per-frame CPU work (FAR8 and the profile's hot methods, below).
+
+| Item | State | Commit |
+|---|---|---|
+| item 7 | Done: the two findings above | `9460ee8`, `5780c20` |
+| TR12 | Done (its third point; the rest is in other items or sound): the section table sends its changed slots in runs, not one range | `f7adffe` |
+| INT-6 | Done: the whole-frame ledger runs for the full report and in development runs, not for the summary | `055a239` |
+| TD3 | Done outside far terrain and the capture: run-constant switches read once. The live comparing switches stay for TD9 | `aa544ff` |
+| FAR8, FAR7, FAR5, FAR9, FAR15, and far terrain's hot methods | Being done in a worktree (branch `b3far`) | |
+| INT-4, INT-5 (its exact parts), INT-8, INT-9, TD3's capture part | Being done in a worktree (branch `b3int`) | |
+
 **Not in a batch:**
 - **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
 - **Research** (R-1.2, R-9.1, R-9.2, R-10.3): each closes when its subject is built or tried.
