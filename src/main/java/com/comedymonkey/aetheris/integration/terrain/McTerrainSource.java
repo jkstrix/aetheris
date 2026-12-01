@@ -198,10 +198,11 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 						// (the frame of an End portal that is open is marked for what the look makes of it)
 						boolean endFrame = state.is(net.minecraft.world.level.block.Blocks.END_PORTAL_FRAME) && besideEndPortal(region, at);
 						sink.marked(endFrame ? END_FRAME : 0);
-						pose.pushPose();
-						pose.translate(SectionPos.sectionRelative(at.getX()), SectionPos.sectionRelative(at.getY()), SectionPos.sectionRelative(at.getZ()));
+						// (the one pose set to this block's place, the same matrix pushPose and translate made from the identity;
+						// pushPose made a new pose of two matrices for every block and layer: found profiling the flight, batch 3)
+						pose.last().pose().translation(SectionPos.sectionRelative(at.getX()), SectionPos.sectionRelative(at.getY()), SectionPos.sectionRelative(at.getZ()));
+						pose.last().normal().identity();
 						blocks.renderBatched(state, at, unshaded, pose, sink, true, random, data, layer);
-						pose.popPose();
 						sink.finishPending();
 						sink.glowing(null);
 						sink.carried(null);
