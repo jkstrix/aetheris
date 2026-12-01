@@ -237,7 +237,15 @@ it passed, the same scene first. Under Khronos's validation layer, with the new 
 DLSS, frame generation, presenting, twenty window sizes, the engine off and on twice): batch 4 adds no finding. **30
 findings, the same before batch 4,** all while frame generation runs: see INT-15 in section 4.
 
-**Not in a batch:**
+### Batches 7 and 6, in progress
+
+Run together: batch 6 needs no game test and touches other code. Batch 5 waits for batch 7, since both change the ray
+tracer's files.
+
+| Batch | State |
+|---|---|
+| 7, the release build (item 4 with B1, R-V.6, VK12, TD6, TD8; TD11, LMP17, TD9, TD15, TD17, TD7) | Being done in a worktree (branch `b7`). Its test needs the owner: the built jar in their own launcher with ray tracing and DLSS on |
+| 6, far terrain on a server and its storage (FS1 to FS6, FS8, FG4, FG5, FAR6, FT1 to FT3, FT5, FT6) | Being done in a worktree (branch `b6`) |
 
 **Not in a batch:**
 - **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
