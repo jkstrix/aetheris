@@ -1395,19 +1395,22 @@ public final class TracedSun implements SunTracer {
 
 	/**
 	 * The ray shader's text for one part of the frame's rays (the shader's PART) and one variant: with the lamps' volumes
-	 * (VARIANT_VOLUMES) and with the rays' counts (VARIANT_COUNTING) or without each, nothing of either in the text without it.
+	 * (VARIANT_VOLUMES) and with the rays' counts (VARIANT_COUNTING) or without each, nothing of either in the text without it;
+	 * and without the lamps' walk (VARIANT_NO_WALK, the switch that weighs it).
 	 */
 	static String shaderSource(int part, int variant) {
 		return SHADER.replace("%DEBUG_MIRROR%", Boolean.getBoolean("aetheris.devMirrorDebug") ? "true" : "false").replace("%PART%", Integer.toString(part))
-			.replace("%VOLUMES%", (variant & VARIANT_VOLUMES) != 0 ? "1" : "0").replace("%COUNTING%", (variant & VARIANT_COUNTING) != 0 ? "1" : "0");
+			.replace("%VOLUMES%", (variant & VARIANT_VOLUMES) != 0 ? "1" : "0").replace("%COUNTING%", (variant & VARIANT_COUNTING) != 0 ? "1" : "0")
+			.replace("%WALK%", (variant & VARIANT_NO_WALK) != 0 ? "0" : "1");
 	}
 
-	/** The variants of the ray shader: with the lamps' volumes, and with the rays' counts (shaderSource). */
-	static final int VARIANT_VOLUMES = 1, VARIANT_COUNTING = 2, VARIANTS = 4;
+	/** The variants of the ray shader: with the lamps' volumes, with the rays' counts, without the walk (shaderSource). */
+	static final int VARIANT_VOLUMES = 1, VARIANT_COUNTING = 2, VARIANT_NO_WALK = 4, VARIANTS = 8;
 
 	/** The variant the frame's rays are sent by this frame: the volumes where they are made, the counts where asked for. */
 	static int variant() {
-		return (LampKeeping.volumesOn() ? VARIANT_VOLUMES : 0) | (LampKeeping.countingOn() ? VARIANT_COUNTING : 0);
+		return (LampKeeping.volumesOn() ? VARIANT_VOLUMES : 0) | (LampKeeping.countingOn() ? VARIANT_COUNTING : 0)
+			| (LampKeeping.walkOn() ? 0 : VARIANT_NO_WALK);
 	}
 
 	/** The pipeline for one part of the frame's rays without the volumes or the counts (the late rays and the first made). */
@@ -2634,8 +2637,10 @@ public final class TracedSun implements SunTracer {
 		// report's, asked for by aetheris.lampWhy). Without them nothing of either is in the shader: the frame's rays are the
 		// first round's, code, registers and all (on the card, with both in it and neither used, every frame's rays were
 		// slower, the street's by 3.7 ms and the lamps' none by 0.5).
+		// And the lamps' walk through the grids of blocks, there unless switched off to weigh it (aetheris.lampNoWalk).
 		#define LAMP_VOLUMES %VOLUMES%
 		#define LAMP_COUNTING %COUNTING%
+		#define LAMP_WALK %WALK%
 
 		// Vertices as the engine keeps them (mesh.TerrainVertex), where the geometry arena has them or in a copy: seven words
 		// each (x and y; z and the material; place in the atlas; tint; block light, sky light, occlusion and flags; normal and

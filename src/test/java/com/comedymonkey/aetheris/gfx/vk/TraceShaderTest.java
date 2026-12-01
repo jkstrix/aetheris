@@ -84,10 +84,11 @@ class TraceShaderTest {
 		return tracer(debugMirror, part, TracedSun.VARIANT_VOLUMES | TracedSun.VARIANT_COUNTING);
 	}
 
-	/** The same, for one of the shader's variants (TracedSun.shaderSource: the lamps' volumes and the rays' counts or not). */
+	/** The same, for one of the shader's variants (TracedSun.shaderSource: the lamps' volumes, the rays' counts, the walk or not). */
 	private static Spirv tracer(boolean debugMirror, int part, int variant) {
 		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shader.replace("%DEBUG_MIRROR%", Boolean.toString(debugMirror)).replace("%PART%", Integer.toString(part))
-			.replace("%VOLUMES%", (variant & TracedSun.VARIANT_VOLUMES) != 0 ? "1" : "0").replace("%COUNTING%", (variant & TracedSun.VARIANT_COUNTING) != 0 ? "1" : "0"));
+			.replace("%VOLUMES%", (variant & TracedSun.VARIANT_VOLUMES) != 0 ? "1" : "0").replace("%COUNTING%", (variant & TracedSun.VARIANT_COUNTING) != 0 ? "1" : "0")
+			.replace("%WALK%", (variant & TracedSun.VARIANT_NO_WALK) != 0 ? "0" : "1"));
 		try {
 			return new Spirv(spirv);
 		} finally {
@@ -982,6 +983,18 @@ class TraceShaderTest {
 		assertTrue(rays.contains("queryFrom = (kept[at].feedback.z & FLAG_FROM_SPHERE) != 0u ? near : near + max(until * (reach - near) - 0.01, 0.0); "
 			+ "bool stopped = blocked(from, along, reach, true, false, MASK_ALL); queryFrom = 0.0;"));
 		assertEquals(3, shader.split("queryFrom = ", -1).length - 1, "declared 0, set for the stretch beyond a lamp's sphere, and back");
+		// (the walk compiled out only by the switch that weighs it, RT28's third round: then every ray the picture did not stop
+		// is asked from the sphere, the same answers)
+		assertTrue(rays.contains("#if LAMP_WALK float until = clearUntil(from + along * near + shift, from + along * reach + shift); if (until >= 1.0) return 0; #else"));
+		assertTrue(rays.contains("float until = 0.0; #endif"));
+		assertTrue(shader.contains("#define LAMP_WALK %WALK%"));
+		assertEquals(0, TracedSun.variant() & TracedSun.VARIANT_NO_WALK, "the walk is there by default");
+		System.setProperty(LampKeeping.NO_WALK, "true");
+		try {
+			assertEquals(TracedSun.VARIANT_NO_WALK, TracedSun.variant() & TracedSun.VARIANT_NO_WALK);
+		} finally {
+			System.clearProperty(LampKeeping.NO_WALK);
+		}
 		// the own block's extent, and the grain that says which rays count as thrown down, as the owner's lamps have them
 		assertTrue(shader.contains("float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));"));
 		assertTrue(shader.contains("bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);"));

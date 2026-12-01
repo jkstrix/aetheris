@@ -270,6 +270,18 @@ final class LampKeeping {
 		return Boolean.getBoolean(VOLUMES_ON) && !Boolean.getBoolean(VOLUMES_OFF) && !Boolean.getBoolean(AS_FIRST_ROUND);
 	}
 	/**
+	 * The switch that weighs the walk (third round): a kept lamp's ray the picture did not stop is asked by a query from the
+	 * sphere's edge with no walk first, as if every walk had failed at once (TracedSun's variant without LAMP_WALK). In the
+	 * street on the card the walk proved 1% of the lamps' questions clear and 63% went on to a query: this says what the
+	 * walk's blocks cost against the longer queries without it. The same answers either way.
+	 */
+	static final String NO_WALK = "aetheris.lampNoWalk";
+
+	/** Whether the walk is made (not switched off by NO_WALK). */
+	static boolean walkOn() {
+		return !Boolean.getBoolean(NO_WALK);
+	}
+	/**
 	 * The faint lamps' share given by the setting at "Not for Faint Lamps" (tracedFaintLamps): a lamp giving a pixel less
 	 * than this of the light its lamps would give it if nothing stood in the way is not asked where its way is not proven
 	 * clear, and taken as stopped. RT27's count: 8.9 of a pixel's 13.1 lamps in the model street give less than this.
@@ -638,9 +650,14 @@ final class LampKeeping {
 				return 1;
 			KEPT_HOW(HOW_WALK);
 			vec3 shift = vec3(kept[at].offset.xyz) + farFrames[at].within.xyz;
+			#if LAMP_WALK
 			float until = clearUntil(from + along * near + shift, from + along * reach + shift);
 			if (until >= 1.0)
 				return 0;
+			#else
+			// (no walk, by the switch that weighs what it is worth: every ray the picture did not stop asked from the sphere)
+			float until = 0.0;
+			#endif
 			// (A lamp too faint at this pixel to matter, by the setting (tracedFaintLamps; off by default), whose way the walk
 			// could not prove clear: taken as stopped, not asked. Its light is lost only where something lies near its way
 			// without standing in it, and never leaks into a shadow.)
@@ -651,7 +668,7 @@ final class LampKeeping {
 			// hundredth of a block before: nothing can be met in the blocks before it. By the switch to compare, from the
 			// sphere's edge, as RT27 asked it.)
 			KEPT_HOW(HOW_QUERY);
-			#if LAMP_COUNTING
+			#if LAMP_COUNTING && LAMP_WALK
 			countWalkWhy(centre + shift, from + along * reach + shift);
 			#endif
 			queryFrom = (kept[at].feedback.z & FLAG_FROM_SPHERE) != 0u ? near : near + max(until * (reach - near) - 0.01, 0.0);
@@ -2842,10 +2859,13 @@ final class LampKeeping {
 	 */
 	private String whyStats(double told) {
 		if (!countingOn())
-			return "";
+			return "; the lamps' questions not counted (aetheris.lampWhy true counts them, and costs)";
 		double queried = Math.max(howCounted[HOW_QUERY], 1);
+		String how = String.format(java.util.Locale.ROOT, "; of %,.0f lamps' questions at the pixels a frame, answered by the volume alone %.1f%%, the fitting's "
+			+ "picture %.1f%%, the picture and the volume %.1f%%, a walk %.1f%%, a query %.1f%%, the whole ray %.1f%%", howAll() / told, howShare(HOW_VOLUME),
+			howShare(HOW_PICTURE), howShare(HOW_BEYOND), howShare(HOW_WALK), howShare(HOW_QUERY), howShare(HOW_WHOLE));
 		java.util.function.IntFunction<String> share = k -> String.format(java.util.Locale.ROOT, "%.1f%%", 100.0 * howCounted[k] / queried);
-		return String.format(java.util.Locale.ROOT,
+		return how + String.format(java.util.Locale.ROOT,
 			"; why asked by a query (of those asked so): the walk stopped at the terrain at the lamp %s, between %s, at the pixel %s; at the shapes at the lamp %s, "
 				+ "between %s, at the pixel %s; at a section not known %s; out of steps %s; the volume: none %s, the end outside or by a side %s, its block not clear "
 				+ "%s; the shapes' grid a frame: %,.0f quads marking %,.0f blocks, the largest quad's box %d blocks across",
@@ -2879,13 +2899,11 @@ final class LampKeeping {
 			"; of %.1f lights a frame: %.1f believed, %.1f being made, %.1f waiting for a section built near them, %.1f not believed by the shapes near them and "
 				+ "%.1f by the terrain, %.1f with no picture (moving or new), %.1f all for want of room; %.1f with a surface on the screen in reach; pictures begun: "
 				+ "%d new, %d shapes changed, %d terrain changed, %d a section built (the switch); terrain near pictures looked at again %.2f a frame, found "
-				+ "changed %d times; most begun again: %s; volumes %.1f held, %.2f made a frame (%,d blocks swept each); of %,.0f lamps' questions at the pixels a frame, answered by the "
-				+ "volume alone %.1f%%, the fitting's picture %.1f%%, the picture and the volume %.1f%%, a walk %.1f%%, a query %.1f%%, the whole ray %.1f%%",
+				+ "changed %d times; most begun again: %s; volumes %.1f held, %.2f made a frame (%,d blocks swept each)",
 			lightsCounted / frames, (readyCounted - distrustedAny) / told, whyCounted[WHY_MAKING] / frames, whyCounted[WHY_WAITING] / frames, distrustedShapes / told,
 			distrustedTerrain / told, whyCounted[WHY_NO_SLOT] / frames, whyCounted[WHY_FULL] / frames, lightsSeen / told, slots.begun[CAUSE_NEW],
 			slots.begun[CAUSE_SHAPES], slots.begun[CAUSE_TERRAIN], slots.begun[CAUSE_SECTION], rehashed / frames, rehashChanged, slots.mostBegun(),
-			volumesHeld / frames, volumesBuilt / frames, VOLUME_CELLS, howAll() / told, howShare(HOW_VOLUME), howShare(HOW_PICTURE), howShare(HOW_BEYOND), howShare(HOW_WALK), howShare(HOW_QUERY),
-			howShare(HOW_WHOLE)) + whyStats(told);
+			volumesHeld / frames, volumesBuilt / frames, VOLUME_CELLS) + whyStats(told);
 		madeCount = sectionsCount = framesCounted = toldFrames = 0;
 		lightsCounted = readyCounted = distrustedShapes = distrustedTerrain = distrustedAny = rehashed = rehashChanged = lightsSeen = volumesBuilt = volumesHeld = 0;
 		java.util.Arrays.fill(howCounted, 0);
