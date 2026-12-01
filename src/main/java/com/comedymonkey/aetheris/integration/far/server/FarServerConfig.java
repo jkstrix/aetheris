@@ -1,5 +1,7 @@
 package com.comedymonkey.aetheris.integration.far.server;
 
+import com.comedymonkey.aetheris.far.store.FarStore;
+
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
@@ -33,6 +35,7 @@ public final class FarServerConfig {
 	public static final ModConfigSpec.IntValue CACHE_MEGABYTES;
 	public static final ModConfigSpec.IntValue SERVE_THREADS;
 	public static final ModConfigSpec.IntValue STORE_THREADS;
+	public static final ModConfigSpec.IntValue STORE_CACHE_MEGABYTES;
 
 	static {
 		FarServerLimits defaults = FarServerLimits.DEFAULTS;
@@ -98,7 +101,8 @@ public final class FarServerConfig {
 			.translation("aetheris.configuration.far.undergroundDepth")
 			.defineInRange("undergroundDepth", defaults.undergroundDepth(), 0, 512);
 		CACHE_MEGABYTES = builder
-			.comment("How many megabytes of encoded tiles each dimension keeps ready to send again. 0 keeps none.")
+			.comment("How many megabytes of encoded tiles each dimension keeps ready to send again. 0 keeps none.",
+				"This is serving's own cache of what it sends; storeCacheMegabytes is the store's cache of whole tiles.")
 			.translation("aetheris.configuration.far.cacheMegabytes")
 			.defineInRange("cacheMegabytes", (int) (defaults.cacheBytes() >> 20), 0, 1024);
 		SERVE_THREADS = builder
@@ -109,6 +113,11 @@ public final class FarServerConfig {
 			.comment("How many threads each dimension's far terrain store may use.")
 			.translation("aetheris.configuration.far.storeThreads")
 			.defineInRange("storeThreads", 2, 1, 16);
+		STORE_CACHE_MEGABYTES = builder
+			.comment("How many megabytes of decoded tiles each dimension's far terrain store keeps in memory, so that what is asked for",
+				"again is not read from disk again. Tiles waiting to be written are kept whatever this says.")
+			.translation("aetheris.configuration.far.storeCacheMegabytes")
+			.defineInRange("storeCacheMegabytes", (int) (FarStore.DEFAULT_CACHE_BYTES >> 20), 8, 4096);
 		builder.pop();
 		SPEC = builder.build();
 	}
@@ -121,5 +130,10 @@ public final class FarServerConfig {
 			MAX_IN_FLIGHT.get(), REQUESTS_PER_SECOND.get(), GENERATION.get(), GENERATION_LEVEL.get(), GENERATION_QUEUE.get(),
 			GENERATION_IN_FLIGHT.get(), PUSH_INTERVAL_TICKS.get(), SEND_UNDERGROUND.get(), UNDERGROUND_DEPTH.get(),
 			(long) CACHE_MEGABYTES.get() << 20);
+	}
+
+	/** The budget of each dimension's store's cache, in bytes (review FT5: it was always the store's default). */
+	public static long storeCacheBytes() {
+		return (long) STORE_CACHE_MEGABYTES.get() << 20;
 	}
 }

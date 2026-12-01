@@ -68,6 +68,7 @@ public final class FarServer {
 	private final MinecraftServer server;
 	private final FarServerLimits limits;
 	private final int storeThreads;
+	private final long storeCacheBytes;
 	private final FarServing serving;
 	private final ExecutorService pump, encoders;
 	private final Map<ResourceKey<Level>, Open> dimensions = new ConcurrentHashMap<>();
@@ -140,6 +141,7 @@ public final class FarServer {
 		this.server = server;
 		this.limits = FarServerConfig.limits();
 		this.storeThreads = FarServerConfig.STORE_THREADS.get();
+		this.storeCacheBytes = FarServerConfig.storeCacheBytes();
 		Path root = server.getWorldPath(LevelResource.ROOT);
 		this.pump = Executors.newSingleThreadExecutor(runnable -> thread(runnable, "Aetheris far serve"));
 		AtomicInteger number = new AtomicInteger();
@@ -194,7 +196,7 @@ public final class FarServer {
 		return dimensions.computeIfAbsent(key, dimension -> {
 			Path folder = DimensionType.getStorageFolder(dimension, server.getWorldPath(LevelResource.ROOT)).resolve(FarProtocol.MOD_ID).resolve("far");
 			try {
-				FarStore store = FarStore.open(folder, storeThreads);
+				FarStore store = FarStore.open(folder, storeThreads, storeCacheBytes);
 				if (store == null) {
 					failed.add(dimension);
 					return null;

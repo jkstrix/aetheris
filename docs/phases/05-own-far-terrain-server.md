@@ -213,6 +213,7 @@ File: `<world>/serverconfig/aetheris-server.toml`, section `farTerrain`. Read on
 | `cacheMegabytes` | 32 | 0 to 1024 | Encoded tiles kept, each dimension |
 | `serveThreads` | 2 | 1 to 16 | Encoding threads |
 | `storeThreads` | 2 | 1 to 16 | Passed to `FarStore.open` |
+| `storeCacheMegabytes` | 64 | 8 to 4096 | Decoded tiles each dimension's store keeps in memory (FT5); `cacheMegabytes` is serving's cache of encoded tiles |
 
 Client side: `FarClientNet.wantGeneration(boolean)`, default true. There is no client config entry for it yet.
 
