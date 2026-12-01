@@ -53,11 +53,12 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 	 * {@link #TARGETS}, so the engine switches on without them. What uses one asks {@link #applied} first and, without
 	 * it, leaves the game to do as it does (integration.SignTexts: the signs' text is then drawn by the game). The portal
 	 * crossing's two (docs/phases/16-the-portal-crossing.md) need not even ask: each only leaves out something of the
-	 * game's, and without it the game's purple overlay or loading screen simply stays.
+	 * game's, and without it the game's purple overlay or loading screen simply stays. So does the blit to the window's back
+ * buffer left out while Vulkan presents (MinecraftMixin): without it the blit is made as before.
 	 */
 	public static final Map<String, String> NOT_DEPENDED_ON = Map.of("BlockEntityPassMixin", "net.minecraft.client.renderer.LevelRenderer",
 		"SignRendererMixin", "net.minecraft.client.renderer.blockentity.SignRenderer", "GuiMixin", "net.minecraft.client.gui.Gui",
-		"ReceivingLevelScreenMixin", "net.minecraft.client.gui.screens.ReceivingLevelScreen");
+		"ReceivingLevelScreenMixin", "net.minecraft.client.gui.screens.ReceivingLevelScreen", "MinecraftMixin", "net.minecraft.client.Minecraft");
 	private static final Set<String> APPLIED = ConcurrentHashMap.newKeySet();
 
 	/**

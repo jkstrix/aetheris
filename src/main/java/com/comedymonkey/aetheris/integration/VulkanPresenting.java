@@ -11,6 +11,7 @@ import com.comedymonkey.aetheris.gfx.vk.PresentLifecycle;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 import com.comedymonkey.aetheris.gfx.vk.VulkanPresenter;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.platform.Window;
 
 import net.minecraft.client.Minecraft;
@@ -38,17 +39,64 @@ public final class VulkanPresenting {
 	private static boolean restarting;
 	/** Set once the game's window is closing: nothing is made after that. */
 	private static boolean windowClosing;
+	/**
+	 * The main target whose blit into the window's back buffer was left out this frame, with the size it was to be blitted
+	 * at; null when the game blitted as it always does.
+	 */
+	private static RenderTarget blitLeftOut;
+	private static int blitWidth, blitHeight;
+	/** -Daetheris.backBufferAlways=true has the game blit into the back buffer while Vulkan presents, as it did before. */
+	private static final boolean BACK_BUFFER_ALWAYS = Boolean.getBoolean("aetheris.backBufferAlways");
 
 	private VulkanPresenting() {}
 
 	/**
+	 * From the mixin, at the game's blit of its finished picture into the window's OpenGL back buffer, just before the
+	 * swap. While Vulkan presents, that back buffer is never swapped, and the blit was a copy of the whole window for
+	 * nothing every frame (review VK6): it is left out, and made at the swap only in a frame that OpenGL swaps after all
+	 * (a present that fails, presenting stopping, the presenter let go of for the shared device to be made again). The
+	 * presenter reads the main target itself, as the blit does. What the blit leaves set in OpenGL's state is set here
+	 * anyway, so that the frame after starts from the state it always started from.
+	 *
+	 * @return true when the game is to blit as it always does
+	 */
+	public static boolean blitsToBackBuffer(RenderTarget target, int width, int height) {
+		blitLeftOut = null;
+		if (presenter == null || windowClosing || BACK_BUFFER_ALWAYS)
+			return true;
+		blitLeftOut = target;
+		blitWidth = width;
+		blitHeight = height;
+		// (as RenderTarget._blitToScreen leaves them: no depth test, no blending, the window's viewport, all writable)
+		GlStateManager._disableDepthTest();
+		GlStateManager._disableBlend();
+		GlStateManager._viewport(0, 0, width, height);
+		GlStateManager._depthMask(true);
+		GlStateManager._colorMask(true, true, true, true);
+		return false;
+	}
+
+	/**
 	 * From the mixin, at the game's buffer swap (RenderSystem.flipFrame), after the game has drawn its finished picture
-	 * into the window's back buffer and before it swaps.
+	 * (into the window's back buffer, unless Vulkan is presenting it) and before it swaps.
 	 *
 	 * @return true when OpenGL is to swap as it always does; false when the picture was presented through Vulkan (or,
 	 *         with the window minimised, not presented at all) and the swap is to be left out
 	 */
 	public static boolean openGlSwaps() {
+		boolean swaps = decideSwap();
+		RenderTarget leftOut = blitLeftOut;
+		blitLeftOut = null;
+		if (swaps && leftOut != null) {
+			// OpenGL swaps this frame after all: its back buffer is given the picture the game's blit was to give it, as the
+			// game gives it (the window's framebuffer bound, then the blit)
+			leftOut.unbindWrite();
+			leftOut.blitToScreen(blitWidth, blitHeight);
+		}
+		return swaps;
+	}
+
+	private static boolean decideSwap() {
 		if (windowClosing)
 			return true;
 		boolean wanted = wanted();
@@ -91,7 +139,7 @@ public final class VulkanPresenting {
 			return false;
 		} catch (RuntimeException | LinkageError e) {
 			fail("while presenting", e);
-			// this frame's picture is in OpenGL's back buffer (the game drew it there), so the swap shows it at once
+			// the swap shows this frame's picture at once (blitted into the back buffer now, if the game's blit was left out)
 			return true;
 		}
 	}
