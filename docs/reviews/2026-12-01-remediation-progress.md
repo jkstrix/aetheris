@@ -30,11 +30,11 @@ a reproduction is needed before any fix.
 | RT-A1 | Correctness | unassigned: correctness | Valid in code; effect unproven (re-evaluate) | Not started | Low | Low | No | Not measured |
 | TD1 | Correctness | unassigned: correctness | Valid in code; effect unproven (re-evaluate) | Not started | Low | Low | No | Not measured |
 | TD2 | Correctness | unassigned: correctness | Valid | Not started | Low | Low | No | Not measured |
-| TR3 | CPU | 2 | Valid | Not started | Low | Low | No | Not measured |
+| TR3 | CPU | 2 | Fixed | Done | Low | Low | Yes: WaitingSectionsTest; sections waiting for a neighbour kept by column, nine look-ups an arrival | new bench scene `flight` (east at 100 blocks/s, view 32, 2000 frames, one pass each, before at `6c9b262`): run 1 (new ground) 1% low 8.4 to 9.7 fps, p99 65.9 to 51.3 ms, worst 313 to 265 ms; run 2 22.8 to 25.3 fps, p99 31.6 to 30.3, worst 72 to 59; run 3 25.8 to 27.4, p99 31.6 to 28.9, worst 54 to 55. Together with TR3, TR5, FAR13, FAR14; smaller than the review's estimate, and the worst frames are something else (to profile) |
 | INT-5 | CPU | 3 | Valid | Not started | Low-Med | Medium | No | Not measured |
 | INT-4 | CPU | 3 | Valid | Not started | Medium | Medium | No | Not measured |
 | TR4 | CPU | 2 | Valid | Not started | Low | Low | No | Not measured |
-| TR5 | CPU | 3 | Valid | Not started | Low | Low-Med | No | Not measured |
+| TR5 | CPU | 3 | Fixed | Done | Low | Low-Med | Yes: suite; the three scans of a mesh done by its worker, storing and snapshots under one 1.5 ms budget (storing first, snapshots at least 0.25 ms) | See TR3 (measured together) |
 | INT-8 | CPU | 2 | Valid | Not started | Low | Low | No | Not measured |
 | LMP2 | CPU | 3 | Valid | Not started | Low | Low-Med | No | Not measured |
 | FAR8 | CPU | 2 | Valid | Not started | Low | Low | No | Not measured |
@@ -74,8 +74,8 @@ a reproduction is needed before any fix.
 | LMP9 | Memory | unassigned: changes picture | Valid | Not started | Low | Low | No | Not measured |
 | INT-10 | Memory | 2 | Valid | Not started | Low | Low | No | Not measured |
 | FAR12 | Memory | 2 | Valid | Not started | Low | Low | No | Not measured |
-| FAR13 | View distance | 2 | Valid | Not started | Low | Low | No | Not measured |
-| FAR14 | View distance | 2 | Valid | Not started | Low | Low | No | Not measured |
+| FAR13 | View distance | 2 | Fixed (cached tiles) | Done | Low | Low | Yes: two FarStoreTest cases; a tile with the held tile's content refreshes its stamp only (no write beyond what was owed, no reduction, no announcement). A tile held only on disk is still compared by stamp (needs a content hash in the slot) | See TR3 (measured together) |
+| FAR14 | View distance | 2 | Fixed | Done | Low | Low | Partly: suite; a drawn patch is meshed again 0.3 s after its tiles go quiet (2 s at most), a patch with nothing drawn at once. Not yet watched for late far terrain while flying | See TR3 (measured together) |
 | FAR16 | View distance | 4 (plan only) | Valid | Not started | Medium | Low | No | Not measured |
 | TR12 | View distance | 2 | Valid | Not started | Low | Low | No | Not measured |
 | RT-A9 | View distance | 4 (plan only) | Valid in code; effect unproven (re-evaluate) | Not started | Medium | High | No | Not measured |

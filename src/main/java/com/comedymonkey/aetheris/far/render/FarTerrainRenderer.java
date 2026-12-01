@@ -89,6 +89,15 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	private static final long FADE_NANOS = 400_000_000L;
 	/** A patch no longer wanted is kept this long, in case the camera turns back. */
 	private static final long KEEP_NANOS = 2_000_000_000L;
+	/**
+	 * A patch that has something drawn already waits this long after the last of its tiles changed before it is meshed
+	 * again, so that tiles arriving one after another (36 make a patch; rough, then generated, then seen; the coarser
+	 * levels rebuilt as their children come) make one new mesh, one upload and one ray structure and not one each (review
+	 * FAR14). A patch with nothing drawn is meshed at once.
+	 */
+	private static final long SETTLE_NANOS = 300_000_000L;
+	/** However often its tiles keep changing, a drawn patch waits no longer than this. */
+	private static final long MOST_SETTLE_NANOS = 2_000_000_000L;
 	/** The most bytes of mesh sent to the GPU in one frame, and the longest the sending may take. */
 	private static final int UPLOAD_BYTES = 3 << 19;
 	private static final long UPLOAD_NANOS = 400_000L;
@@ -112,6 +121,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		boolean ring, wanted;
 		boolean dirty = true, inFlight, meshed;
 		int version;
+		/** When it was first marked dirty since it was last handed out, and when a tile of it last changed (FAR14). */
+		long dirtySince, lastChange;
 		GeometryArena.Range range;
 		int quads, minY, maxY, tileMask;
 		/** The highest block its curtains reach (FarFaces.curtainTop). */
@@ -560,8 +571,13 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		for (int z = fromZ; z <= toZ; z++)
 			for (int x = fromX; x <= toX; x++) {
 				Patch patch = patches.get(key(tile.level(), x, z));
-				if (patch != null && !patch.dirty) {
+				if (patch == null)
+					continue;
+				long now = System.nanoTime();
+				patch.lastChange = now;
+				if (!patch.dirty) {
 					patch.dirty = true;
+					patch.dirtySince = now;
 					patch.version++;
 				}
 			}
@@ -713,8 +729,9 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		if (room <= 0)
 			return;
 		candidates.clear();
+		long now = System.nanoTime();
 		for (Patch patch : patches.values())
-			if (patch.wanted && patch.dirty && !patch.inFlight)
+			if (patch.wanted && patch.dirty && !patch.inFlight && settled(patch, now))
 				candidates.add(patch);
 		if (candidates.isEmpty())
 			return;
@@ -726,6 +743,11 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			inFlight++;
 			ask(patch, patch.version, source, false);
 		}
+	}
+
+	/** Whether a dirty patch is to be meshed now: at once with nothing drawn, else once its tiles are quiet (FAR14). */
+	private static boolean settled(Patch patch, long now) {
+		return !patch.meshed || patch.dirtySince == 0 || now - patch.lastChange >= SETTLE_NANOS || now - patch.dirtySince >= MOST_SETTLE_NANOS;
 	}
 
 	/**
