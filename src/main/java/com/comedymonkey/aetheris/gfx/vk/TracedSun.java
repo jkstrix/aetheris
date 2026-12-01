@@ -919,7 +919,7 @@ public final class TracedSun implements SunTracer {
 		 */
 		LampKeeping.ShapeSet forLamps() {
 			return new LampKeeping.ShapeSet(verticesAddress + (long) builtSlot * MOST_SHAPE_QUADS * 4 * SHAPE_VERTEX_BYTES, quadsBuilt, anchorX, anchorY, anchorZ,
-				maskBuilt != MASK_MIRRORED_ONLY);
+				maskBuilt != MASK_MIRRORED_ONLY, maskBuilt == MASK_ENTITIES);
 		}
 
 		/**
@@ -2723,7 +2723,7 @@ public final class TracedSun implements SunTracer {
 		// they are not the surfaces such rays start from; a creature under a turning sail is shaded by it as by a block.) The
 		// sun's maps leave out the entities for the same reason, being read for the hand and for entities a late ray did not
 		// reach.
-		const uint MASK_ALL = 0x0Fu, MASK_NOT_ENTITIES = 0x0Du, MASK_DRAWN_OVER = 0x09u, MASK_TERRAIN = 0x01u;
+		const uint MASK_ALL = 0x0Fu, MASK_NOT_ENTITIES = 0x0Du, MASK_DRAWN_OVER = 0x09u, MASK_TERRAIN = 0x01u, MASK_ENTITIES = 0x02u;
 		// What a mirrored ray may meet: everything, the entities given to be seen in mirrors alone among it (TracedSun's
 		// MASK_MIRRORED_ONLY, 16: entity shadows off, traced reflections on).
 		const uint MASK_MIRRORED = 0x1Fu;
@@ -2918,9 +2918,9 @@ public final class TracedSun implements SunTracer {
 		// is counted or not by those same rules here. The same faces count as in the two queries, with the same culling;
 		// a ray that is stopped is stopped at the first face that counts, as before.
 		// (docs/phases/15-cost-of-the-frames-rays.md)
-		bool blockedThrownDown(vec3 from, vec3 along, float reach, float clear) {
+		bool blockedThrownDown(vec3 from, vec3 along, float reach, float clear, uint mask) {
 			rayQueryEXT query;
-			rayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullBackFacingTrianglesEXT | gl_RayFlagsNoOpaqueEXT, MASK_ALL, from, 0.0,
+			rayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullBackFacingTrianglesEXT | gl_RayFlagsNoOpaqueEXT, mask, from, 0.0,
 				along, reach);
 			while (rayQueryProceedEXT(query)) {
 				if (rayQueryGetIntersectionTypeEXT(query, false) != gl_RayQueryCandidateIntersectionTriangleEXT)
@@ -3912,7 +3912,7 @@ public final class TracedSun implements SunTracer {
 						// (thrown down or not: the grain is drawn only for a ray sent whole, the one that asks it)
 						bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
 						if (down) {
-							stopped = blockedThrownDown(from, along, reach, clear);
+							stopped = blockedThrownDown(from, along, reach, clear, MASK_ALL);
 						} else {
 							holesCountFrom = clear;
 							stopped = blocked(from, along, reach, true, false, MASK_ALL);

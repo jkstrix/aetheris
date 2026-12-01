@@ -117,7 +117,13 @@ final class LampKeeping {
 	 * the volume was made (REACH_MADE): a volume is read only while they agree (the comparison's TRUST, its second bit).
 	 */
 	static final int REACH_NOW = 3 * LAMPS + 3 * SLOTS, REACH_MADE = REACH_NOW + LAMPS;
-	static final int BINS = REACH_MADE + SLOTS, COUNTS = BINS + SLOTS * BIN_WORDS, HASH_WORDS = COUNTS + COUNT_KINDS * COUNT_SPREAD;
+	/**
+	 * And for each light, whether a creature (a thing that moves: the entities' set, the player among them) comes within its
+	 * sphere this frame (MOVERS, put back to nothing each frame): its picture is made without them, and they are asked of
+	 * by a ray of their own (the comparison's TRUST_MOVERS).
+	 */
+	static final int MOVERS = REACH_MADE + SLOTS;
+	static final int BINS = MOVERS + LAMPS, COUNTS = BINS + SLOTS * BIN_WORDS, HASH_WORDS = COUNTS + COUNT_KINDS * COUNT_SPREAD;
 	/**
 	 * How a lamp's question at a pixel was answered, as the rays count them: by the lamp's volume alone (its bit "nothing in
 	 * the way and nothing of the fitting toward here"), by the fitting's picture (stopped there), by the picture and the
@@ -192,6 +198,8 @@ final class LampKeeping {
 	static final int STALE_SHAPES = 1, STALE_TERRAIN = 2, STALE_REACH = 4;
 	/** The comparison's word a light (TRUST): its picture is to be believed (1), and its volume too (2). */
 	static final int TRUST_PICTURE = 1, TRUST_VOLUME = 2;
+	/** And (open item RT28, fourth round) a creature within the light's sphere this frame, to be asked of by a ray of its own. */
+	static final int TRUST_MOVERS = 4;
 	/**
 	 * How many lamps' volumes are made in a frame at most. A volume is kept, and made again only once something it was made
 	 * from has changed: a section in its reach, the picture of its lamp's fitting, or the shapes in its reach (the card:
@@ -252,7 +260,7 @@ final class LampKeeping {
 	static final String WALK_UNKEPT = "aetheris.lampWalkUnkept", SHAPES_BY_BOX = "aetheris.lampShapesByBox";
 	/** The bits of a frame's flags (KeptFrame.feedback.z): the switches to compare. */
 	static final int FLAG_WALK_ALL = 1, FLAG_FROM_SPHERE = 2, FLAG_WALK_UNKEPT = 4, FLAG_SHAPES_BY_BOX = 8, FLAG_NO_FITTING_BIT = 16, FLAG_WHY = 32,
-		FLAG_VOLUMES = 64;
+		FLAG_VOLUMES = 64, FLAG_MOVERS_IN = 128;
 	/**
 	 * And this round's (the lamps' volumes): no volumes at all, every lamp's rays walked or asked as the first round had
 	 * them; the volumes' low bit alone, the fitting's picture always read; and one switch that puts the first round back
@@ -260,6 +268,23 @@ final class LampKeeping {
 	 */
 	static final String VOLUMES_ON = "aetheris.lampVolumes", VOLUMES_OFF = "aetheris.lampVolumesOff", NO_FITTING_BIT = "aetheris.lampVolumesNoFittingBit",
 		AS_FIRST_ROUND = "aetheris.lampsAsFirstRound";
+	/**
+	 * The fourth round's switch (on the card): the creatures in the lamps' pictures and their hashes again, as before. Without
+	 * it a creature near a lamp (the player walking past, a cat sitting under it) is left out of the lamp's picture and of
+	 * what the picture is held to, and each ray within its sphere asks the creatures alone, by a short query of their own:
+	 * in the street, the player standing between two lamps had them made again some ten times a second, each time three
+	 * frames of whole rays and a picture's 11 million short rays (frame rays 10.0 to 11.2 ms, against 8.2 with no player).
+	 * And without it a lamp whose shapes keep changing while its picture is made, or soon after (its own fitting turns: the
+	 * street's warning beacon, made again fifteen times in four seconds, never finished, its rays whole all the while), has
+	 * every shape near it so left out and asked apart (a slot's {@code apart}, after APART_AFTER such changes).
+	 */
+	static final String MOVERS_IN_PICTURE = "aetheris.lampMoversInPicture";
+	/** How many times running a lamp's shapes must be found changed while its picture is made or soon after, to be put apart. */
+	static final int APART_AFTER = 3;
+	/** A light's entry's second word (KeptLamp.ready): its picture may be read (1), and its shapes are apart (2). */
+	static final int ENTRY_READY = 1, ENTRY_APART = 2;
+	/** What may stop a lamp's ray that its picture is made without, for a lamp apart: every shape (entities, block entities, Flywheel's parts). */
+	static final int MASK_SHAPES = 0x0E;
 
 	/**
 	 * Whether the lamps' volumes are made and read this frame: only where asked for (VOLUMES_ON), since on the card they
@@ -334,8 +359,9 @@ final class LampKeeping {
 		// (the words of what lies near each lamp: LampKeeping's SHAPES_NOW and the rest)
 		const int SHAPES_MADE = %SHAPES_MADE%, TERRAIN_NOW = %TERRAIN_NOW%, TERRAIN_MADE = %TERRAIN_MADE%, TRUST = %TRUST%;
 		const int SEEN = %SEEN%;
-		const uint TRUST_PICTURE = %TRUST_PICTURE%u, TRUST_VOLUME = %TRUST_VOLUME%u;
+		const uint TRUST_PICTURE = %TRUST_PICTURE%u, TRUST_VOLUME = %TRUST_VOLUME%u, TRUST_MOVERS = %TRUST_MOVERS%u;
 		const uint FLAG_WALK_ALL = %FLAG_WALK_ALL%u, FLAG_FROM_SPHERE = %FLAG_FROM_SPHERE%u, FLAG_WALK_UNKEPT = %FLAG_WALK_UNKEPT%u;
+		const uint FLAG_MOVERS_IN = %FLAG_MOVERS_IN%u, ENTRY_APART = %ENTRY_APART%u, MASK_SHAPES = %MASK_SHAPES%u;
 		const int VOLUME_HALF = %VOLUME_HALF%, VOLUME_SIDE = %VOLUME_SIDE%, VOLUME_WORDS = %VOLUME_WORDS%, BINS = %BINS%, BIN_WORDS = %BIN_WORDS%;
 		const float END_MARGIN = %END_MARGIN%;
 		const int COUNT_KINDS = %COUNT_KINDS%, COUNT_SPREAD = %COUNT_SPREAD%;
@@ -605,7 +631,7 @@ final class LampKeeping {
 		// blocks far enough off (FULL_FROM) that the ray always has a stretch beyond the sphere.
 		int keptPicture(int i, vec3 centre, vec3 place, float turn) {
 			int at = keptFrameAt();
-			if ((KeptWords(kept[at].grids.zw).word[uint(TRUST + i)] & TRUST_PICTURE) == 0u)
+			if ((KeptWords(kept[at].grids.zw).word[uint(TRUST + i)] & (TRUST_PICTURE | TRUST_MOVERS)) != TRUST_PICTURE)
 				return -1;
 			vec3 toPixel = place - centre;
 			float away = length(toPixel);
@@ -632,7 +658,8 @@ final class LampKeeping {
 			// (whether the picture is to be believed this frame: the CPU said it may be read, and what lies near the lamp, the
 			// shapes and the terrain, is what lay there when it was begun; the comparison put that in one word, open item RT28)
 			KeptWords hashes = KeptWords(kept[at].grids.zw);
-			if ((hashes.word[uint(TRUST + i)] & TRUST_PICTURE) == 0u)
+			uint trust = hashes.word[uint(TRUST + i)];
+			if ((trust & TRUST_PICTURE) == 0u)
 				return -1;
 			uint slot = kept[at].lamp[i].slot;
 			float near = nearEnd(from, along, centre);
@@ -648,6 +675,17 @@ final class LampKeeping {
 			KEPT_HOW(HOW_PICTURE);
 			if (hash(place * 83.0 + float(i) + 5.0 + turn) < stops)
 				return 1;
+			// (A creature within the sphere this frame, which the picture was made without, or for a lamp apart any shape: the ray
+			// within the sphere asks them alone, by the lamps' loop's rules. Thrown down, nothing but the terrain counts in the lamp's own block,
+			// so only from where the ray leaves it; any other ray, all the way from the lamp. The same grain says which.)
+			if ((trust & TRUST_MOVERS) != 0u) {
+				bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
+				queryFrom = down ? min(0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))), near) : 0.0;
+				bool met = blocked(from, along, near, true, false, (kept[at].lamp[i].ready & ENTRY_APART) != 0u ? MASK_SHAPES : MASK_ENTITIES);
+				queryFrom = 0.0;
+				if (met)
+					return 1;
+			}
 			KEPT_HOW(HOW_WALK);
 			vec3 shift = vec3(kept[at].offset.xyz) + farFrames[at].within.xyz;
 			#if LAMP_WALK
@@ -708,6 +746,10 @@ final class LampKeeping {
 			way[(axis + 2) % 3] = across.y;
 			way = normalize(way);
 			vec3 centre = frame.sunLight.xyz;
+			// (without the creatures, which are asked of apart where one comes near the lamp, keptAnswer; for a lamp apart, without
+			// any shape; with them all by the switch)
+			uint mask = (kept[keptFrameAt()].feedback.z & FLAG_MOVERS_IN) != 0u ? MASK_ALL
+				: (kept[keptFrameAt()].lamp[frame.bases.z].ready & ENTRY_APART) != 0u ? MASK_TERRAIN : MASK_NOT_ENTITIES;
 			vec3 shift = vec3(hash(vec3(texel, face + 1) * 1.37), hash(vec3(texel, face + 7) * 2.11), hash(vec3(texel, face + 13) * 3.07));
 			vec2 stopped = vec2(0.0);
 			bool glass = false;
@@ -724,14 +766,14 @@ final class LampKeeping {
 						tintSeen = vec3(1.0);
 						glassMet = false;
 						holesCountFrom = clear;
-						if (blocked(from, going, reach, true, false, MASK_ALL))
+						if (blocked(from, going, reach, true, false, mask))
 							stops += 1.0 - downChance;
 						holesCountFrom = 0.0;
 						glass = glass || glassMet;
 					}
 					if (downChance > 0.0) {
 						glassMet = false;
-						if (blockedThrownDown(from, going, reach, clear))
+						if (blockedThrownDown(from, going, reach, clear, mask))
 							stops += downChance;
 						glass = glass || glassMet;
 					}
@@ -788,6 +830,8 @@ final class LampKeeping {
 		const uint FLAG_WHY = %FLAG_WHY%u, SHAPE_BLOCKS = %SHAPE_BLOCKS%u, SHAPE_LARGEST = %SHAPE_LARGEST%u, SHAPE_QUADS = %SHAPE_QUADS%u;
 		const uint FLAG_VOLUMES = %FLAG_VOLUMES%u, STALE_REACH = %STALE_REACH%u, TRUST_PICTURE = %TRUST_PICTURE%u, TRUST_VOLUME = %TRUST_VOLUME%u;
 		const int REACH_NOW = %REACH_NOW%, REACH_MADE = %REACH_MADE%, VOLUME_HALF = %VOLUME_HALF%;
+		const int MOVERS = %MOVERS%;
+		const uint FLAG_MOVERS_IN = %FLAG_MOVERS_IN%u, TRUST_MOVERS = %TRUST_MOVERS%u, ENTRY_READY = %ENTRY_READY%u, ENTRY_APART = %ENTRY_APART%u;
 		// While volumes are kept (FLAG_VOLUMES): this group's sum of its shapes' quads' hashes within each light's volume, added
 		// into REACH_NOW once its quads are done (one addition a light a group, not one a quad).
 		shared uint groupReach[KEPT_LAMPS];
@@ -801,7 +845,8 @@ final class LampKeeping {
 		layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer KeptFloats {
 			float value[];
 		};
-		// One job: head (what it is, its first quad, how many, whether its quads are hashed into the lights near them);
+		// One job: head (what it is, its first quad, how many, whether its quads are hashed into the lights near them: 1, or 2
+		// for the creatures', which are told apart, MOVERS);
 		// where (its vertices' address, the grid's); the least and most block it may mark, from the window's first block
 		// (and in low.w the place a clear is of); and three rows taking a vertex as it is kept to blocks from there.
 		struct Job {
@@ -967,10 +1012,15 @@ final class LampKeeping {
 			// (by the switch to compare, in the box round the sphere and its margin, 1.05 each way, as RT27 hashed them)
 			bool byBox = (kept[at].feedback.z & FLAG_SHAPES_BY_BOX) != 0u;
 			bool volumes = (kept[at].feedback.z & FLAG_VOLUMES) != 0u;
+			// (a creature's quad is not hashed: it says only that a creature is near, and the light's rays ask of it apart; nor,
+			// for a lamp apart, any shape's)
+			bool creature = one.head.w == 2u && (kept[at].feedback.z & FLAG_MOVERS_IN) == 0u;
+			bool shape = one.head.x == JOB_CORNERS;
 			for (int i = 0; i < lamps; i++) {
 				vec4 lamp = kept[at].lampAt[i];
 				if (lamp.w <= 0.0)
 					continue;
+				bool mover = creature || shape && (kept[at].lamp[i].ready & ENTRY_APART) != 0u;
 				bool near = byBox ? all(lessThanEqual(lowAll, lamp.xyz + lamp.w + 0.03)) && all(greaterThanEqual(highAll, lamp.xyz - lamp.w - 0.03))
 					: nearPoint(lowAll, highAll, lamp.xyz, lamp.w);
 				// (within the light's volume, its cube of blocks: the hash the volume is held to)
@@ -978,7 +1028,9 @@ final class LampKeeping {
 				bool inCube = volumes && all(lessThanEqual(lowAll, cube + float(2 * VOLUME_HALF + 1))) && all(greaterThanEqual(highAll, cube));
 				if (near || inCube) {
 					uint h = quadHash(c0, c1, c2, c3, lamp.xyz);
-					if (near)
+					if (near && mover)
+						atomicOr(hashes.word[uint(MOVERS) + i], 1u);
+					else if (near)
 						atomicAdd(hashes.word[i], h);
 					if (inCube)
 						atomicAdd(groupReach[i], h);
@@ -1015,9 +1067,12 @@ final class LampKeeping {
 					// to be relied on; two lights with one picture are at one place, and find the same)
 					if (stale != 0u)
 						told.word[slot] = stale;
-					if (kept[at].lamp[i].ready != 0u)
+					if ((kept[at].lamp[i].ready & ENTRY_READY) != 0u)
 						told.word[uint(TOLD_DISTRUST) + i] = stale;
-					trusted = kept[at].lamp[i].ready != 0u && stale == 0u ? TRUST_PICTURE : 0u;
+					trusted = (kept[at].lamp[i].ready & ENTRY_READY) != 0u && stale == 0u ? TRUST_PICTURE : 0u;
+					// (and a creature near it, which its rays ask of apart)
+					if (trusted != 0u && hashes.word[uint(MOVERS) + i] != 0u)
+						trusted |= TRUST_MOVERS;
 					// (and its volume, where one is held for it and was made with the shapes in its reach that lie there now)
 					if (kept[at].lamp[i].volume != 0u) {
 						if (hashes.word[uint(REACH_NOW) + i] != hashes.word[uint(REACH_MADE) + slot])
@@ -1332,7 +1387,10 @@ final class LampKeeping {
 			.replace("%SHAPE_QUADS%", Integer.toString(SHAPE_QUADS)).replace("%FLAG_WHY%", Integer.toString(FLAG_WHY))
 			.replace("%FLAG_VOLUMES%", Integer.toString(FLAG_VOLUMES)).replace("%STALE_REACH%", Integer.toString(STALE_REACH))
 			.replace("%TRUST_PICTURE%", Integer.toString(TRUST_PICTURE)).replace("%TRUST_VOLUME%", Integer.toString(TRUST_VOLUME))
-			.replace("%REACH_NOW%", Integer.toString(REACH_NOW)).replace("%REACH_MADE%", Integer.toString(REACH_MADE));
+			.replace("%REACH_NOW%", Integer.toString(REACH_NOW)).replace("%REACH_MADE%", Integer.toString(REACH_MADE))
+			.replace("%MOVERS%", Integer.toString(MOVERS)).replace("%TRUST_MOVERS%", Integer.toString(TRUST_MOVERS))
+			.replace("%FLAG_MOVERS_IN%", Integer.toString(FLAG_MOVERS_IN)).replace("%ENTRY_READY%", Integer.toString(ENTRY_READY))
+			.replace("%ENTRY_APART%", Integer.toString(ENTRY_APART)).replace("%MASK_SHAPES%", Integer.toString(MASK_SHAPES));
 	}
 
 	// ---- the arithmetic, as the shaders have it (for the tests, which play it against rays)
@@ -1838,6 +1896,12 @@ final class LampKeeping {
 		 */
 		boolean volumeMade, volumeStale;
 		int volumeBuiltAt = Integer.MIN_VALUE / 2, volumeWait = 1;
+		/**
+		 * How many times running its shapes were found changed while its picture was made or soon after it was; and whether
+		 * its shapes are put apart (MOVERS_IN_PICTURE): left out of its picture and asked of by a ray of their own.
+		 */
+		int strikes;
+		boolean apart;
 	}
 
 	/**
@@ -1913,6 +1977,8 @@ final class LampKeeping {
 			one.volumeStale = false;
 			one.volumeBuiltAt = Integer.MIN_VALUE / 2;
 			one.volumeWait = 1;
+			one.strikes = 0;
+			one.apart = false;
 			one.usedAt = frame;
 			byLamp.put(lamp, chosen);
 			return chosen;
@@ -2056,6 +2122,51 @@ final class LampKeeping {
 			one.staleByShapes = true;
 			if (one.made)
 				one.wait = told - one.madeAt < 32 ? Math.min(one.wait * 2, 256) : 1;
+			// (found changed before it was finished, or soon after: its shapes keep moving, and after APART_AFTER times running
+			// they are put apart, where the switch allows; a picture that lasted puts the count back)
+			// (not counting what the GPU found of frames before the switch last turned: those were hashed the other way)
+			if (told >= countApartFrom)
+				one.strikes = !one.made || told - one.madeAt < 32 ? one.strikes + 1 : 0;
+			if (one.strikes >= APART_AFTER)
+				one.apart = true;
+		}
+
+		/** Whether a slot's lamp has its shapes apart this frame (and the switch does not put them back in its picture). */
+		boolean apart(int slot, boolean switchedBack) {
+			return slots[slot].lamp != null && slots[slot].apart && !switchedBack;
+		}
+
+		/** The first frame whose changes found count towards putting a lamp's shapes apart (the switch turned before it). */
+		int countApartFrom = Integer.MIN_VALUE;
+
+		/**
+		 * Every lamp's shapes back in its picture, and the count of changes found soon after making put back: the switch
+		 * turned in this frame.
+		 */
+		void forgetApart(int frame) {
+			countApartFrom = frame;
+			for (Slot one : slots) {
+				one.apart = false;
+				one.strikes = 0;
+			}
+		}
+
+		/** How many lamps have their shapes apart. */
+		int apartCount() {
+			int count = 0;
+			for (Slot one : slots)
+				count += one.lamp != null && one.apart ? 1 : 0;
+			return count;
+		}
+
+		/** Where the first few lamps with their shapes apart are, for the report. */
+		String apartPlaces() {
+			StringBuilder places = new StringBuilder();
+			int listed = 0;
+			for (Slot one : slots)
+				if (one.lamp != null && one.apart && listed++ < 4)
+					places.append(listed == 1 ? " (" : ", ").append(String.format(java.util.Locale.ROOT, "%.2f %.2f %.2f", one.x, one.y, one.z));
+			return listed == 0 ? "" : places.append(listed > 4 ? ", ...)" : ")").toString();
 		}
 
 		/**
@@ -2243,7 +2354,7 @@ final class LampKeeping {
 	// ---- the GPU's side
 
 	/** A set of shapes as the tracer holds them: their corners' address and count, their anchor, whether they stop lamps' light. */
-	record ShapeSet(long corners, int quads, double anchorX, double anchorY, double anchorZ, boolean stopsLamps) {}
+	record ShapeSet(long corners, int quads, double anchorX, double anchorY, double anchorZ, boolean stopsLamps, boolean moves) {}
 
 	/** Makes a buffer with memory of its own, closed with the tracer (TracedSun.buffer). */
 	interface BufferMaker {
@@ -2270,6 +2381,8 @@ final class LampKeeping {
 	 * so many pictures, and found changed; frames counted, and frames whose readback was read.
 	 */
 	private int madeCount, sectionsCount, framesCounted, toldFrames;
+	/** The switch MOVERS_IN_PICTURE as it was last frame. */
+	private boolean moversWere;
 	private long lightsCounted, readyCounted, distrustedShapes, distrustedTerrain, distrustedAny, rehashed, rehashChanged, lightsSeen, volumesBuilt, volumesHeld;
 	/** How the lamps' questions at the pixels were answered (HOW_), as the rays counted them, since the report last asked. */
 	private final long[] howCounted = new long[COUNT_KINDS];
@@ -2457,7 +2570,8 @@ final class LampKeeping {
 		MemoryUtil.memPutLong(region + 88, 0);
 		MemoryUtil.memPutInt(region + 72, (walkEveryLamp() ? FLAG_WALK_ALL : 0) | (Boolean.getBoolean(QUERY_FROM_SPHERE) ? FLAG_FROM_SPHERE : 0)
 			| (Boolean.getBoolean(WALK_UNKEPT) ? FLAG_WALK_UNKEPT : 0) | (Boolean.getBoolean(SHAPES_BY_BOX) ? FLAG_SHAPES_BY_BOX : 0)
-			| (Boolean.getBoolean(NO_FITTING_BIT) ? FLAG_NO_FITTING_BIT : 0) | (countingOn() ? FLAG_WHY : 0) | (volumesOn() ? FLAG_VOLUMES : 0));
+			| (Boolean.getBoolean(NO_FITTING_BIT) ? FLAG_NO_FITTING_BIT : 0) | (countingOn() ? FLAG_WHY : 0) | (volumesOn() ? FLAG_VOLUMES : 0)
+			| (Boolean.getBoolean(MOVERS_IN_PICTURE) ? FLAG_MOVERS_IN : 0));
 		MemoryUtil.memPutFloat(region + 76, faintShare(faintSetting));
 		toldLights[frame.slot()] = 0;
 		toldReady[frame.slot()] = 0;
@@ -2568,8 +2682,12 @@ final class LampKeeping {
 					full[0] = true;
 					break;
 				}
-				putJob(jobsRegion + (long) jobCount++ * JOB_BYTES, JOB_CORNERS, first, Math.min(QUADS_A_JOB, set1.quads() - first), true, set1.corners(),
+				putJob(jobsRegion + (long) jobCount * JOB_BYTES, JOB_CORNERS, first, Math.min(QUADS_A_JOB, set1.quads() - first), true, set1.corners(),
 					shapes.deviceAddress(), least, most, 0, rows);
+				// (the creatures' quads told apart: MOVERS)
+				if (set1.moves())
+					MemoryUtil.memPutInt(jobsRegion + (long) jobCount * JOB_BYTES + 12, 2);
+				jobCount++;
 			}
 		}
 		int[] count = {jobCount};
@@ -2621,13 +2739,19 @@ final class LampKeeping {
 		// (the volumes to make this frame: kept, and made again only once something they were made from has changed)
 		List<int[]> builds = volumesWanted ? slots.chooseVolumes(slotOf, lights, frame.number(), s -> sectionsPendingNear(slots.slots[s])) : List.of();
 		volumesBuilt += builds.size();
+		boolean movers = Boolean.getBoolean(MOVERS_IN_PICTURE);
+		// (the switch turned: every lamp's hash changes and its picture is made again, which is no sign of shapes moving)
+		if (movers != moversWere) {
+			slots.forgetApart(frame.number());
+			moversWere = movers;
+		}
 		for (int i = 0; i < LAMPS; i++) {
 			long lamp = region + LAMP_ENTRIES + i * 16L, at = region + LAMP_PLACES + i * 16L;
 			int slot = i < lights ? slotOf[i] : NO_SLOT;
 			boolean readable = slot != NO_SLOT && slots.ready(slot) && !full[0];
 			int why = slot == NO_SLOT ? WHY_NO_SLOT : full[0] ? WHY_FULL : slots.why(slot);
 			MemoryUtil.memPutInt(lamp, slot);
-			MemoryUtil.memPutInt(lamp + 4, readable ? 1 : 0);
+			MemoryUtil.memPutInt(lamp + 4, (readable ? ENTRY_READY : 0) | (slot != NO_SLOT && slots.apart(slot, movers) ? ENTRY_APART : 0));
 			MemoryUtil.memPutInt(lamp + 8, why);
 			// (its volume, where one is held for it and not out of date as far as the CPU can tell: the shapes in its reach are
 			// compared on the GPU, the comparison's TRUST_VOLUME)
@@ -2665,6 +2789,7 @@ final class LampKeeping {
 		vkCmdFillBuffer(commandBuffer, shapes.handle(), 0, VK_WHOLE_SIZE, 0);
 		vkCmdFillBuffer(commandBuffer, hashes.handle(), 0, (long) LAMPS * 4, 0);
 		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) REACH_NOW * 4, (long) LAMPS * 4, 0);
+		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) MOVERS * 4, (long) LAMPS * 4, 0);
 		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) SEEN * 4, (long) LAMPS * 4, 0);
 		// (where the rays count the groups of pixels each light's reach holds a surface of, copied out after them: afterRays)
 		MemoryUtil.memPutLong(region + 64, hashes.deviceAddress() + (long) SEEN * 4);
@@ -2899,10 +3024,10 @@ final class LampKeeping {
 			"; of %.1f lights a frame: %.1f believed, %.1f being made, %.1f waiting for a section built near them, %.1f not believed by the shapes near them and "
 				+ "%.1f by the terrain, %.1f with no picture (moving or new), %.1f all for want of room; %.1f with a surface on the screen in reach; pictures begun: "
 				+ "%d new, %d shapes changed, %d terrain changed, %d a section built (the switch); terrain near pictures looked at again %.2f a frame, found "
-				+ "changed %d times; most begun again: %s; volumes %.1f held, %.2f made a frame (%,d blocks swept each)",
+				+ "changed %d times; most begun again: %s; %d lamps with their shapes apart%s; volumes %.1f held, %.2f made a frame (%,d blocks swept each)",
 			lightsCounted / frames, (readyCounted - distrustedAny) / told, whyCounted[WHY_MAKING] / frames, whyCounted[WHY_WAITING] / frames, distrustedShapes / told,
 			distrustedTerrain / told, whyCounted[WHY_NO_SLOT] / frames, whyCounted[WHY_FULL] / frames, lightsSeen / told, slots.begun[CAUSE_NEW],
-			slots.begun[CAUSE_SHAPES], slots.begun[CAUSE_TERRAIN], slots.begun[CAUSE_SECTION], rehashed / frames, rehashChanged, slots.mostBegun(),
+			slots.begun[CAUSE_SHAPES], slots.begun[CAUSE_TERRAIN], slots.begun[CAUSE_SECTION], rehashed / frames, rehashChanged, slots.mostBegun(), slots.apartCount(), slots.apartPlaces(),
 			volumesHeld / frames, volumesBuilt / frames, VOLUME_CELLS) + whyStats(told);
 		madeCount = sectionsCount = framesCounted = toldFrames = 0;
 		lightsCounted = readyCounted = distrustedShapes = distrustedTerrain = distrustedAny = rehashed = rehashChanged = lightsSeen = volumesBuilt = volumesHeld = 0;

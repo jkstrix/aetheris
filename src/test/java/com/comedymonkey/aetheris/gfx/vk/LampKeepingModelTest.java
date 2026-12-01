@@ -729,6 +729,51 @@ class LampKeepingModelTest {
 	}
 
 	@Test
+	void aLampWhoseShapesKeepChangingHasThemPutApartAndOneWhoseShapesChangeNowAndThenDoesNot() {
+		// (RT28's fourth round: the street's warning beacon, its own fitting turning, was made again fifteen times in four
+		// seconds and never finished)
+		LampKeeping.Slots slots = new LampKeeping.Slots();
+		LampKeeping.LampKey lamp = LampKeeping.LampKey.of(32.5, 70.5, 32.5, 15);
+		slots.slotFor(lamp, 32.5, 70.5, 32.5, 1);
+		slots.endFrame();
+		int slot = slots.slotFor(lamp, 32.5, 70.5, 32.5, 2);
+		makeWhole(slots, slot, 2);
+		// found changed long after each was made, three times: a door opened now and then; not apart
+		int frame = 2;
+		for (int k = 0; k < 3; k++) {
+			frame += 100;
+			slots.shapesChanged(slot, frame);
+			makeWhole(slots, slot, frame + slots.slots[slot].wait);
+			frame += slots.slots[slot].wait;
+		}
+		assertFalse(slots.apart(slot, false));
+		// found changed soon after it was made, then twice while being made again: apart, unless the switch puts them back
+		frame += 300;
+		slots.shapesChanged(slot, frame);
+		makeWhole(slots, slot, frame + slots.slots[slot].wait);
+		frame += slots.slots[slot].wait;
+		slots.shapesChanged(slot, frame + 1);
+		for (int k = 1; k < LampKeeping.APART_AFTER; k++) {
+			assertFalse(slots.apart(slot, false));
+			frame += 2;
+			for (int guard = 0; guard < 1000 && !slots.wanted(slot, frame); guard++)
+				frame++;
+			assertTrue(slots.wanted(slot, frame));
+			slots.nextFace(slot, frame);
+			slots.shapesChanged(slot, frame + 1);
+		}
+		assertTrue(slots.apart(slot, false));
+		assertFalse(slots.apart(slot, true), "the switch puts every shape back in the picture");
+		assertEquals(1, slots.apartCount());
+		// the switch turned: forgotten, to be found again
+		slots.forgetApart(frame + 2);
+		slots.shapesChanged(slot, frame + 1);
+		assertEquals(0, slots.slots[slot].strikes, "what was found of frames before the switch turned is not counted");
+		assertFalse(slots.apart(slot, false));
+		assertEquals(0, slots.apartCount());
+	}
+
+	@Test
 	void aSectionBuiltAgainNearALampHasWhatLiesThereLookedAtAgainAndThePictureIsMadeAgainOnlyIfThatChanged() {
 		LampKeeping.Slots slots = new LampKeeping.Slots();
 		LampKeeping.LampKey lamp = LampKeeping.LampKey.of(32.5, 70.5, 32.5, 15);
