@@ -107,6 +107,23 @@ Every still within 2 of 255 (two runs of one build differ by 0.8 to 2.0). Betwee
 move by 3 to 4%, so the gains are small and within that, but none is a loss. Under Khronos's validation layer
 (`-Validation`, the street at night and high at noon): the layer on every Vulkan instance, no finding.
 
+### Batch 2, in progress
+
+Each item committed on its own with the unit tests passing; ticked when the batch's test passes. The check gained two
+places for this batch (`f3351d8`): the lake beside the street from above, and the hills west of it.
+
+| Item | State | Commit |
+|---|---|---|
+| SH8 | Done: the shadow shaders declare `depth_greater` (the signs' text `depth_less`), so depth can be tested before them | `121f0f3` |
+| SH5 | Done: the clouds' walk stops where the line meets terrain | `1d8406b` |
+| SH7 | Done: terrain depth in place of the albedo's alpha in bloom, the relight, the motion vectors and the heat taps; bloom reads nothing it throws away while the hand is relit. The second run of the whole bloom chain for a held light is left | `afb21ec` |
+| TR8 | Done: the clouds drawn into a colour-only framebuffer, reading the frame's depth directly; one full-screen copy and 31.6 MB fewer at native 4K | `51dce10` |
+| TR4 | In part: the blended sections gathered once a frame for a view, and counted once. The three uploads of the same list and the "level fluid tops only" mark are left | `4fa4ac0` |
+| FAR17 | The first part: far quads' distance from the matrix's fourth row. The far shadow map's bias by polygon offset is left (it matters only while the far map is drawn with rays off) | `c707ae5` |
+| item 18 | OpenGL's part: a dispatch's barrier names what it can have written, not every bit. The Vulkan device's generic path is left (it serves only the start-up check, VK11) | `5db87c0` |
+| SH6 | In part: the light shafts transform the line of sight once a pixel, not once a step; the relight reads its lightmap texel once. The rest is left: the driver likely hoists most of it already | `b45134c` |
+| item 5 (TR6, TR7, early-Z) | Being done in a worktree (branch `item5`): solid terrain drawn with a shader without `discard`, nearest rings first, and quads grouped by facing so groups turned away are not sent | |
+
 **Not in a batch:**
 - **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
 - **Research** (R-1.2, R-9.1, R-9.2, R-10.3): each closes when its subject is built or tried.
