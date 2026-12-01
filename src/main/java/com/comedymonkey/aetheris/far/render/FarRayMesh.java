@@ -2,6 +2,7 @@ package com.comedymonkey.aetheris.far.render;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 
 import com.comedymonkey.aetheris.far.FarTile;
 
@@ -60,92 +61,202 @@ public final class FarRayMesh {
 	 * the same heights. A merged piece says of itself what the largest of its pieces said (what a mirrored ray shows).
 	 */
 	public static Mesh of(FarMesher.Mesh mesh) {
+		// Allocates nothing but its result, as FarMesher does (review FAR7): the pieces of side are packed in a scratch of the
+		// thread's, sorted as numbers and joined in place. They were an array each, sorted four times through chains of boxed
+		// comparators and copied at every join: some gigabytes of garbage in a few seconds of fast flight.
+		Scratch s = SCRATCH.get();
 		ByteBuffer from = mesh.quads();
-		// each kept quad as five words: the four of the quad and its area, sides merged, the rest as they are
-		java.util.List<long[]> sides = new java.util.ArrayList<>();
-		java.util.List<int[]> others = new java.util.ArrayList<>();
+		int pieces = 0, others = 0;
 		for (int quad = 0; quad < mesh.count(); quad++) {
 			int at = quad * FarMesher.QUAD_BYTES;
-			int word0 = from.getInt(at), word1 = from.getInt(at + 4), word2 = from.getInt(at + 8), word3 = from.getInt(at + 12);
+			int word0 = from.getInt(at), word1 = from.getInt(at + 4), word2 = from.getInt(at + 8);
 			if (!kept(word0, word1, word2))
 				continue;
 			if (FarQuads.face(word0) >= FarMesher.FACE_EAST)
-				sides.add(piece(word0, word1, word2, word3));
+				piece(s, pieces++, word0, word1, word2, from.getInt(at + 12));
 			else
-				others.add(new int[] {word0, word1, word2, word3});
+				others++;
 		}
-		merge(sides);
-		int count = sides.size() + others.size();
+		pieces = merge(s, pieces);
+		int count = pieces + others;
 		if (count == 0)
 			return null;
 		ByteBuffer out = ByteBuffer.allocateDirect(count * QUAD_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-		int[] corners = new int[12];
+		int[] corners = s.corners;
 		int written = 0;
-		for (int[] quad : others)
-			write(out, written++, quad[0], quad[1], quad[2], quad[3], corners);
-		for (long[] side : sides) {
-			boolean alongZ = side[5] == FarMesher.FACE_EAST || side[5] == FarMesher.FACE_WEST;
-			long x = alongZ ? side[0] : side[1], z = alongZ ? side[1] : side[0];
-			write(out, written++, (int) (x | z << 6 | side[2] + FarTile.Y_BIAS << 12 | side[5] << 25), (int) (side[4] - side[2] << 6 | side[3] - 1), (int) side[6],
-				(int) side[7], corners);
+		// the quads that are not sides as they are, in the mesh's order; then the sides, merged
+		for (int quad = 0; quad < mesh.count() && written < others; quad++) {
+			int at = quad * FarMesher.QUAD_BYTES;
+			int word0 = from.getInt(at), word1 = from.getInt(at + 4), word2 = from.getInt(at + 8);
+			if (kept(word0, word1, word2) && FarQuads.face(word0) < FarMesher.FACE_EAST)
+				write(out, written++, word0, word1, word2, from.getInt(at + 12), corners);
+		}
+		int[] p = s.pieces;
+		for (int i = 0; i < pieces; i++) {
+			int at = i * PIECE;
+			int face = p[at + FACE], line = p[at + LINE], start = p[at + START], bottom = p[at + BOTTOM];
+			boolean alongZ = face == FarMesher.FACE_EAST || face == FarMesher.FACE_WEST;
+			int x = alongZ ? line : start, z = alongZ ? start : line;
+			write(out, written++, x | z << 6 | bottom + FarTile.Y_BIAS << 12 | face << 25, p[at + TOP] - bottom << 6 | p[at + LENGTH] - 1, p[at + WORD2], p[at + WORD3],
+				corners);
 		}
 		return new Mesh(out, count);
 	}
 
 	/**
-	 * A piece of side as numbers merging works on: its line (columns, across the face), where it starts along the line and
-	 * how far it goes (columns), its bottom and top (blocks), its face, and words 2 and 3 of the quad it came from, and its
-	 * area. For a side facing east or west the line is x and it runs along z; facing south or north, the line is z and it
-	 * runs along x.
+	 * A piece of side as numbers merging works on, {@link #PIECE} ints in the scratch: its line (columns, across the face),
+	 * where it starts along the line, its bottom (blocks), how far it goes along the line (columns), its top (blocks), its
+	 * face, words 2 and 3 of the quad it came from, and the area of the largest piece it was made from. For a side facing
+	 * east or west the line is x and it runs along z; facing south or north, the line is z and it runs along x.
 	 */
-	private static long[] piece(int word0, int word1, int word2, int word3) {
+	private static final int LINE = 0, START = 1, BOTTOM = 2, LENGTH = 3, TOP = 4, FACE = 5, WORD2 = 6, WORD3 = 7, AREA = 8, PIECE = 9;
+
+	/** A thread's working arrays, kept from one patch to the next. */
+	private static final class Scratch {
+		int[] pieces = new int[PIECE << 12], sorted = new int[PIECE << 12];
+		long[] keys = new long[1 << 12], keysSorted = new long[1 << 12];
+		int[] order = new int[1 << 12], orderSorted = new int[1 << 12];
+		final int[] counts = new int[1 << RADIX];
+		final int[] corners = new int[12];
+
+		void room(int pieces) {
+			if (pieces * PIECE < this.pieces.length)
+				return;
+			int size = Math.max(pieces + 1, this.pieces.length / PIECE * 2);
+			this.pieces = Arrays.copyOf(this.pieces, size * PIECE);
+			sorted = new int[size * PIECE];
+			keys = new long[size];
+			keysSorted = new long[size];
+			order = new int[size];
+			orderSorted = new int[size];
+		}
+	}
+
+	private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
+
+	private static void piece(Scratch s, int i, int word0, int word1, int word2, int word3) {
+		s.room(i + 1);
 		int face = FarQuads.face(word0), x = word0 & 63, z = word0 >>> 6 & 63, y = (word0 >>> 12 & 8191) - FarTile.Y_BIAS;
 		int along = (word1 & 63) + 1, across = word1 >>> 6 & 8191;
 		boolean alongZ = face == FarMesher.FACE_EAST || face == FarMesher.FACE_WEST;
-		return new long[] {alongZ ? x : z, alongZ ? z : x, y, along, y + across, face, word2 & 0xFFFFFFFFL, word3 & 0xFFFFFFFFL, (long) along * across};
+		int[] p = s.pieces;
+		int at = i * PIECE;
+		p[at + LINE] = alongZ ? x : z;
+		p[at + START] = alongZ ? z : x;
+		p[at + BOTTOM] = y;
+		p[at + LENGTH] = along;
+		p[at + TOP] = y + across;
+		p[at + FACE] = face;
+		p[at + WORD2] = word2;
+		p[at + WORD3] = word3;
+		p[at + AREA] = along * across;
 	}
 
-	/** Merges pieces of side: those stacked with the same extent along their line, then those side by side with the same heights. */
-	private static void merge(java.util.List<long[]> pieces) {
-		// [0] line, [1] start along it, [2] bottom, [3] length along it, [4] top, [5] face; [8] the largest piece's area
+	/**
+	 * Merges pieces of side: those stacked with the same extent along their line, then those side by side with the same
+	 * heights; twice. Gives how many pieces are left, at the start of the scratch.
+	 */
+	private static int merge(Scratch s, int pieces) {
 		for (int pass = 0; pass < 2; pass++) {
-			pieces.sort(java.util.Comparator.<long[]>comparingLong(p -> p[5]).thenComparingLong(p -> p[0]).thenComparingLong(p -> p[1]).thenComparingLong(p -> p[3])
-				.thenComparingLong(p -> p[2]));
-			join(pieces, true);
-			pieces.sort(java.util.Comparator.<long[]>comparingLong(p -> p[5]).thenComparingLong(p -> p[0]).thenComparingLong(p -> p[2]).thenComparingLong(p -> p[4])
-				.thenComparingLong(p -> p[1]));
-			join(pieces, false);
+			pieces = join(s, sort(s, pieces, true), true);
+			pieces = join(s, sort(s, pieces, false), false);
+		}
+		return pieces;
+	}
+
+	/**
+	 * Sorts the pieces for a join: by face, line, start, length and bottom for joining upwards; by face, line, bottom, top
+	 * and start for joining along the line. Each is a whole number within its own bits (a piece's line and start are 0 to
+	 * 63, its length 1 to 64, its bottom and top at most 8,191 and 16,382 above the lowest block a tile holds), so one
+	 * number of 42 bits at most sorts as the five did one after another. Pieces with the same numbers keep their order, as
+	 * they did in the list's sort.
+	 */
+	private static int sort(Scratch s, int pieces, boolean upwards) {
+		int[] p = s.pieces;
+		long[] keys = s.keys;
+		int[] order = s.order;
+		for (int i = 0; i < pieces; i++) {
+			int at = i * PIECE;
+			long face = p[at + FACE], line = p[at + LINE], start = p[at + START], bottom = p[at + BOTTOM] + FarTile.Y_BIAS;
+			keys[i] = upwards ? (((face << 6 | line) << 6 | start) << 7 | p[at + LENGTH]) << 13 | bottom
+				: (((face << 6 | line) << 13 | bottom) << 14 | p[at + TOP] + FarTile.Y_BIAS) << 6 | start;
+			order[i] = i;
+		}
+		radixSort(s, pieces);
+		// the pieces in their new order
+		int[] sorted = s.sorted;
+		order = s.order;
+		for (int i = 0; i < pieces; i++)
+			System.arraycopy(p, order[i] * PIECE, sorted, i * PIECE, PIECE);
+		s.sorted = p;
+		s.pieces = sorted;
+		return pieces;
+	}
+
+	/** Digits of a sort key, and how many: four of eleven bits hold the 42 of the keys. */
+	private static final int RADIX = 11, DIGITS = 4;
+
+	/** Sorts the first {@code n} keys, and the order beside them, least digit first; each pass keeps equal digits in order, so the whole sort does. */
+	private static void radixSort(Scratch s, int n) {
+		int[] counts = s.counts;
+		for (int digit = 0; digit < DIGITS; digit++) {
+			long[] keys = s.keys, keysTo = s.keysSorted;
+			int[] order = s.order, orderTo = s.orderSorted;
+			int shift = digit * RADIX;
+			Arrays.fill(counts, 0);
+			for (int i = 0; i < n; i++)
+				counts[(int) (keys[i] >>> shift) & (1 << RADIX) - 1]++;
+			for (int value = 0, sum = 0; value < counts.length; value++) {
+				int count = counts[value];
+				counts[value] = sum;
+				sum += count;
+			}
+			for (int i = 0; i < n; i++) {
+				int to = counts[(int) (keys[i] >>> shift) & (1 << RADIX) - 1]++;
+				keysTo[to] = keys[i];
+				orderTo[to] = order[i];
+			}
+			s.keys = keysTo;
+			s.keysSorted = keys;
+			s.order = orderTo;
+			s.orderSorted = order;
 		}
 	}
 
-	/** Joins neighbours in the list's order: one on top of the other ({@code upwards}), or one after the other along the line. */
-	private static void join(java.util.List<long[]> pieces, boolean upwards) {
-		java.util.List<long[]> joined = new java.util.ArrayList<>(pieces.size());
-		long[] open = null;
-		for (long[] next : pieces) {
-			boolean same = open != null && open[5] == next[5] && open[0] == next[0];
-			boolean fits = same && (upwards ? open[1] == next[1] && open[3] == next[3] && open[4] == next[2]
-				: open[2] == next[2] && open[4] == next[4] && open[1] + open[3] == next[1] && open[3] + next[3] <= FarMesher.COLUMNS);
-			if (fits && (upwards ? next[4] - open[2] <= 8191 : true)) {
-				if (next[8] > open[8]) {
-					open[6] = next[6];
-					open[7] = next[7];
-					open[8] = next[8];
+	/**
+	 * Joins neighbours in their order, in place: one on top of the other ({@code upwards}), or one after the other along the
+	 * line. A joined piece says what the largest of its pieces said. Gives how many pieces are left.
+	 */
+	private static int join(Scratch s, int pieces, boolean upwards) {
+		int[] p = s.pieces;
+		int open = -1;
+		for (int i = 0; i < pieces; i++) {
+			int next = i * PIECE;
+			if (open >= 0) {
+				int o = open * PIECE;
+				boolean same = p[o + FACE] == p[next + FACE] && p[o + LINE] == p[next + LINE];
+				boolean fits = same && (upwards ? p[o + START] == p[next + START] && p[o + LENGTH] == p[next + LENGTH] && p[o + TOP] == p[next + BOTTOM]
+					&& p[next + TOP] - p[o + BOTTOM] <= 8191
+					: p[o + BOTTOM] == p[next + BOTTOM] && p[o + TOP] == p[next + TOP] && p[o + START] + p[o + LENGTH] == p[next + START]
+						&& p[o + LENGTH] + p[next + LENGTH] <= FarMesher.COLUMNS);
+				if (fits) {
+					if (p[next + AREA] > p[o + AREA]) {
+						p[o + WORD2] = p[next + WORD2];
+						p[o + WORD3] = p[next + WORD3];
+						p[o + AREA] = p[next + AREA];
+					}
+					if (upwards)
+						p[o + TOP] = p[next + TOP];
+					else
+						p[o + LENGTH] += p[next + LENGTH];
+					continue;
 				}
-				if (upwards)
-					open[4] = next[4];
-				else
-					open[3] += next[3];
-				continue;
 			}
-			if (open != null)
-				joined.add(open);
-			open = next.clone();
+			// (a piece is never written over before it has been read: the pieces kept are never more than those read)
+			if (++open != i)
+				System.arraycopy(p, next, p, open * PIECE, PIECE);
 		}
-		if (open != null)
-			joined.add(open);
-		pieces.clear();
-		pieces.addAll(joined);
+		return open + 1;
 	}
 
 	/** Writes one quad's four corners, wound outwards, with what it says of itself spread over them. */
@@ -160,14 +271,19 @@ public final class FarRayMesh {
 				corners[9 + axis] = kept;
 			}
 		int colour = word2 & 0xFFFFFF;
-		int[] data = {colour & 0xFFFF, colour >>> 16 | FarQuads.materialFlags(word2) << 8, (word3 & 15) | (word3 >>> 4 & 15) << 4 | FarQuads.emission(word3) << 8 | face << 12,
-			0};
+		int said = (word3 & 15) | (word3 >>> 4 & 15) << 4 | FarQuads.emission(word3) << 8 | face << 12;
 		for (int corner = 0; corner < 4; corner++) {
 			int to = written * QUAD_BYTES + corner * VERTEX_BYTES;
 			out.putShort(to, (short) (corners[corner * 3] * COLUMN_STEP));
 			out.putShort(to + 2, (short) ((Math.min(Math.max(corners[corner * 3 + 1], -FarTile.Y_BIAS), FarTile.Y_BIAS - 1) + FarTile.Y_BIAS) * Y_STEP));
 			out.putShort(to + 4, (short) (corners[corner * 3 + 2] * COLUMN_STEP));
-			out.putShort(to + 6, (short) data[corner]);
+			int data = switch (corner) {
+				case 0 -> colour & 0xFFFF;
+				case 1 -> colour >>> 16 | FarQuads.materialFlags(word2) << 8;
+				case 2 -> said;
+				default -> 0;
+			};
+			out.putShort(to + 6, (short) data);
 		}
 	}
 
