@@ -34,6 +34,7 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -846,8 +847,14 @@ public final class VulkanDevice implements ComputeDevice {
 	private SharedSemaphore batchAfter;
 	/** Whether the batch holds commands not yet submitted that read {@link #staging}. */
 	private boolean stagingPinned;
-	/** Command buffers submitted without waiting, freed when the device is next idle. */
-	private final List<VkCommandBuffer> submitted = new ArrayList<>();
+	/**
+	 * Command buffers submitted, in the order they were, each with the fence that signals when the GPU has done it (none
+	 * for one that was waited for): freed as their fences signal, or when the device is next idle. A batch handed over
+	 * every frame (DLSS) is never waited for, and the device is not otherwise idle while the window keeps its size.
+	 */
+	private final ArrayDeque<Submitted> submitted = new ArrayDeque<>();
+	/** Fences of submissions already freed, unsignalled again, for later submissions. */
+	private final ArrayDeque<Long> spareFences = new ArrayDeque<>();
 	private final List<Long> windowsHandles = new ArrayList<>();
 	/** Held round every use of the queue ({@link #submit}). */
 	private final Object queueLock = new Object();
@@ -2275,9 +2282,7 @@ public final class VulkanDevice implements ComputeDevice {
 		synchronized (queueLock) {
 			check(vkQueueWaitIdle(queue), "waiting for the GPU");
 		}
-		for (VkCommandBuffer commands : submitted)
-			vkFreeCommandBuffers(device, commandPool, commands);
-		submitted.clear();
+		freeSubmitted(true);
 		// (nothing sent still reads the staging memory; commands gathered and not yet sent may)
 		if (!stagingPinned)
 			stagingAt = 0;
@@ -2325,6 +2330,7 @@ public final class VulkanDevice implements ComputeDevice {
 	 * @param wait   whether to wait here until the GPU has done them
 	 */
 	private void submitCommands(VkCommandBuffer commands, SharedSemaphore after, SharedSemaphore signal, boolean wait) {
+		freeSubmitted(false);
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			check(vkEndCommandBuffer(commands), "ending a command buffer");
 			VkSubmitInfo info = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(commands));
@@ -2334,12 +2340,43 @@ public final class VulkanDevice implements ComputeDevice {
 					.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT));
 			if (signal != null)
 				info.pSignalSemaphores(stack.longs(signal.semaphore()));
-			// (freed when the device is next idle)
-			submitted.add(commands);
-			check(submit(info, VK_NULL_HANDLE), "submitting");
+			long fence = wait ? VK_NULL_HANDLE : spareFence(stack);
+			// (freed when its fence signals, or when the device is next idle)
+			submitted.add(new Submitted(commands, fence));
+			check(submit(info, fence), "submitting");
 		}
 		if (wait)
 			waitIdle();
+	}
+
+	private record Submitted(VkCommandBuffer commands, long fence) {}
+
+	private long spareFence(MemoryStack stack) {
+		Long spare = spareFences.pollFirst();
+		if (spare != null)
+			return spare;
+		LongBuffer handle = stack.mallocLong(1);
+		check(vkCreateFence(device, VkFenceCreateInfo.calloc(stack).sType$Default(), null, handle), "creating a submission's fence");
+		return handle.get(0);
+	}
+
+	/**
+	 * Frees the command buffers the GPU has done with, oldest first, and keeps their fences for later submissions.
+	 *
+	 * @param idle whether the queue is known to be idle, so that every one is done with
+	 */
+	private void freeSubmitted(boolean idle) {
+		Submitted first;
+		while ((first = submitted.peekFirst()) != null) {
+			if (!idle && (first.fence() == VK_NULL_HANDLE || vkGetFenceStatus(device, first.fence()) != VK_SUCCESS))
+				return;
+			submitted.pollFirst();
+			vkFreeCommandBuffers(device, commandPool, first.commands());
+			if (first.fence() != VK_NULL_HANDLE) {
+				vkResetFences(device, first.fence());
+				spareFences.add(first.fence());
+			}
+		}
 	}
 
 	private void transition(VkCommandBuffer commands, Image target, int from, int to, MemoryStack stack) {
@@ -2388,9 +2425,10 @@ public final class VulkanDevice implements ComputeDevice {
 		synchronized (queueLock) {
 			vkDeviceWaitIdle(device);
 		}
-		for (VkCommandBuffer commands : submitted)
-			vkFreeCommandBuffers(device, commandPool, commands);
-		submitted.clear();
+		freeSubmitted(true);
+		for (long fence : spareFences)
+			vkDestroyFence(device, fence, null);
+		spareFences.clear();
 		savePipelineCache();
 		List<String> wrong = resources.closeAll();
 		if (reportLeaks && !wrong.isEmpty())
