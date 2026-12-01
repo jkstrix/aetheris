@@ -311,6 +311,20 @@ public final class FakeDevice implements GfxDevice {
 		use(texture);
 	}
 
+	/** Texels given to a fake texture, by texture, for {@link #copyTextureToBuffer} to copy (a fake texture has none of its own). */
+	public final java.util.Map<GpuTexture, ByteBuffer> texels = new java.util.IdentityHashMap<>();
+	/** How many textures have been copied into buffers. */
+	public int textureCopies;
+
+	@Override
+	public void copyTextureToBuffer(GpuTexture texture, int level, GpuBuffer to, long offset) {
+		use(texture, to);
+		textureCopies++;
+		ByteBuffer given = texels.get(texture);
+		if (given != null)
+			((Buffer) to).memory.put((int) offset, given, 0, given.capacity());
+	}
+
 	@Override
 	public void readBuffer(GpuBuffer buffer, long offset, ByteBuffer into) {
 		use(buffer);

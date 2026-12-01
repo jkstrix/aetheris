@@ -254,6 +254,23 @@ public final class Gl46Device implements GfxDevice {
 		int width = Math.max(1, texture.width() >> level), height = Math.max(1, texture.height() >> level);
 		if (into.remaining() < width * height * 4)
 			throw new IllegalArgumentException(texture.label() + " level " + level + " needs " + width * height * 4 + " bytes, given " + into.remaining());
+		getTextureImage(0, () -> GL45.glGetTextureImage(id(texture), level, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, into));
+	}
+
+	@Override
+	public void copyTextureToBuffer(GpuTexture texture, int level, GpuBuffer to, long offset) {
+		int width = Math.max(1, texture.width() >> level), height = Math.max(1, texture.height() >> level);
+		long bytes = (long) width * height * 4;
+		checkRange(to, offset, bytes);
+		// (with a pixel-pack buffer bound the driver writes there in its own time, and the call does not wait for the GPU)
+		getTextureImage(id(to), () -> GL45.glGetTextureImage(id(texture), level, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (int) bytes, offset));
+		// as copyBuffer: what the GPU writes into a buffer mapped without MAP_COHERENT_BIT is seen there only after this
+		if (to.usage() == BufferUsage.CPU_READ_PERSISTENT)
+			GL42.glMemoryBarrier(GL44.GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT);
+	}
+
+	/** Runs a read of a texture with the default pixel-pack state and {@code packBuffer} bound to pack into (0 for none). */
+	private static void getTextureImage(int packBuffer, Runnable read) {
 		// the game leaves pixel-pack state set after screenshots: read with the defaults, and put its own back
 		int[] names = {GL12.GL_PACK_ROW_LENGTH, GL12.GL_PACK_SKIP_PIXELS, GL12.GL_PACK_SKIP_ROWS, GL11.GL_PACK_ALIGNMENT};
 		int[] defaults = {0, 0, 0, 1}, previous = new int[names.length];
@@ -262,8 +279,8 @@ public final class Gl46Device implements GfxDevice {
 			previous[i] = GL11.glGetInteger(names[i]);
 			GL11.glPixelStorei(names[i], defaults[i]);
 		}
-		GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
-		GL45.glGetTextureImage(id(texture), level, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, into);
+		GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, packBuffer);
+		read.run();
 		GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, previousBuffer);
 		for (int i = 0; i < names.length; i++)
 			GL11.glPixelStorei(names[i], previous[i]);

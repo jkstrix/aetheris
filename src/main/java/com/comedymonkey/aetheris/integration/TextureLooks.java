@@ -1,12 +1,9 @@
 package com.comedymonkey.aetheris.integration;
 
-import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Optional;
-
-import org.lwjgl.system.MemoryUtil;
 
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
@@ -24,19 +21,24 @@ import net.minecraft.resources.ResourceLocation;
 
 /**
  * The colours of the textures creatures and block entities are drawn with, for the ray tracer to know how their quads
- * look (ShapeWriter, TextureMeans): which texture a render type binds, and that texture's texels, read back from the GPU
- * once and kept as a table of means.
+ * look (ShapeWriter, TextureMeans): which texture a render type binds, and that texture's texels, read once and kept as a
+ * table of means.
  * <p>
- * Reading a texture back makes the CPU wait for the GPU, a millisecond or so; it is done once for each texture (again
- * only if the texture is made anew: a player's skin arriving, resources loaded again), and no more than
- * {@link #NEW_A_FRAME} textures a frame. A texture already read is known again by the game's own object for it and its
- * name on the GPU, which asks nothing of the GPU; only for a while after resources are loaded again
- * ({@link #RECHECK_AFTER_RELOAD_NANOS}), when the game may fill a texture anew at another size under the same name, is
- * its size asked of the GPU as well, once a second, as it always was before (each asking waits for the driver:
- * docs/phases/15-cost-of-entities-in-the-ray-scene.md). Until a texture has been read, the quads drawn with it are given as a mid grey and
- * kept whole, and the capture is taken again the next frame. A texture larger than {@link TextureMeans#MOST_SIDE} a side
- * is read at a smaller level where it has one (the block atlas, halved four times by the game), else read whole and
- * averaged down; one with more than {@link #MOST_TEXELS} texels to read is not read at all.
+ * A texture is read once (again only if it is made anew: a player's skin arriving, resources loaded again), and no more
+ * than {@link #NEW_A_FRAME} begin to be read a frame. Nothing waits for a read (TextureReads): a texture the game fills
+ * from an image of its own (a DynamicTexture) is summed from a copy of that image on a worker; any other is copied by the
+ * GPU into a buffer the CPU reads once a fence has passed, a frame or so later, and summed on the worker. The read was
+ * made there and then, the CPU waiting for the GPU a millisecond or so a texture, and tens of milliseconds for a large
+ * one, with the sums on the render thread. Reads come back at the start of a frame ({@link #frame}).
+ * <p>
+ * A texture already read is known again by the game's own object for it and its name on the GPU, which asks nothing of
+ * the GPU; only for a while after resources are loaded again ({@link #RECHECK_AFTER_RELOAD_NANOS}), when the game may
+ * fill a texture anew at another size under the same name, is its size asked of the GPU as well, once a second, as it
+ * always was before (each asking waits for the driver: docs/phases/15-cost-of-entities-in-the-ray-scene.md). Until a
+ * texture has been read, the quads drawn with it are given as a mid grey and kept whole, and the capture is taken again
+ * once it has (one read again is given as it was known before until then). A texture larger than
+ * {@link TextureMeans#MOST_SIDE} a side is read at a smaller level where it has one (the block atlas, halved four times by
+ * the game), else read whole and averaged down; one with more than {@link #MOST_TEXELS} texels to read is not read at all.
  * <p>
  * Render thread only.
  */
@@ -45,7 +47,7 @@ final class TextureLooks {
 	static final ShapeWriter.Textures SOURCE = TextureLooks::means;
 	/** What a render type that binds no texture at all is known by: its quads are their vertices' colour. */
 	static final Object UNTEXTURED = new Object();
-	/** No more textures than this are read back in one frame. */
+	/** No more textures than this begin to be read in one frame. */
 	private static final int NEW_A_FRAME = 2;
 	/** How often, for a while after resources are loaded again, a texture already read is asked its size on the GPU. */
 	private static final long CHECK_NANOS = 1_000_000_000L;
@@ -77,6 +79,8 @@ final class TextureLooks {
 	}
 
 	private static final Map<ResourceLocation, Known> KNOWN = new HashMap<>();
+	/** Reads under way, by the texture's name; each tagged with the texture as it was when its read began (a {@link Known} without its means). */
+	private static final TextureReads READS = new TextureReads();
 	private static final Map<RenderType, Object> TEXTURES = new IdentityHashMap<>();
 	private static final Object UNKNOWN = new Object();
 	private static GfxDevice device;
@@ -90,14 +94,39 @@ final class TextureLooks {
 
 	private TextureLooks() {}
 
-	/** A frame begins: textures may be read back with this device, so many of them. */
+	/** A frame begins: textures may be read back with this device, so many of them; reads whose copies are done are summed. */
 	static void frame(GfxDevice gfx) {
+		// (a new engine's device: reads begun with the last one are given up, and begun again when asked for)
+		if (gfx != device)
+			READS.forget();
 		device = gfx;
 		budget = NEW_A_FRAME;
+		READS.poll();
+		READS.takeDone((key, done) -> settle((ResourceLocation) key, (Begun) done.tag(), done.means()));
+	}
+
+	/** What a texture was when its read began: the game's object for it, its name on the GPU and its size. */
+	private record Begun(AbstractTexture texture, int id, int width, int height) {}
+
+	/**
+	 * A read has come back: its means are the texture's, if the game's texture under that name is still the one read (one
+	 * made anew meanwhile is read again when next asked for). Settled at the start of a frame, before the captures, so a
+	 * capture that changed nothing itself still takes it in: a texture read for the first time makes what was written
+	 * grey known (ShapeWriter.texturesNowKnown), and one read again changes the generation.
+	 */
+	private static void settle(ResourceLocation location, Begun begun, TextureMeans means) {
+		AbstractTexture texture = Minecraft.getInstance().getTextureManager().getTexture(location, null);
+		if (texture != begun.texture() || texture.getId() != begun.id())
+			return;
+		Known before = KNOWN.put(location, new Known(texture, begun.id(), begun.width(), begun.height(), means, System.nanoTime()));
+		// (quads kept with what was known of it before are not to be kept: ReusedShapes)
+		if (before != null)
+			generation++;
 	}
 
 	/** Resources were loaded again: every texture may be another now, and is read again when next asked for. */
 	static void forget() {
+		READS.forget();
 		KNOWN.clear();
 		TEXTURES.clear();
 		generation++;
@@ -172,12 +201,39 @@ final class TextureLooks {
 		// (not loaded yet: the game loads a texture the first time it draws with it)
 		if (texture == null || device == null)
 			return known != null ? known.means : null;
+		// (being read: what was known of it before, if anything, until the read comes back at the start of a frame)
+		if (READS.reading(location))
+			return known != null ? known.means : null;
 		long now = System.nanoTime();
 		int id = texture.getId();
 		if (rechecking && now - recheckUntil >= 0)
 			rechecking = false;
 		if (known != null && sameAsRead(known, texture, id) && (!rechecking || now - known.checked < CHECK_NANOS))
 			return known.means;
+		boolean sameObject = known != null && known.texture == texture && known.id == id;
+		// A texture never read, or made anew since, is to be read whatever its size: with this frame's reads spent it waits
+		// for a later frame before anything is asked of the GPU. (Each waiting texture was imported and asked its size every
+		// frame before the budget was looked at.)
+		if (!sameObject && budget <= 0)
+			return known != null ? known.means : null;
+		// A texture the game fills from an image of its own has its texels on the CPU: summed from a copy of them on a
+		// worker, with nothing asked of the GPU.
+		if (texture instanceof net.minecraft.client.renderer.texture.DynamicTexture dynamic && dynamic.getPixels() != null
+			&& dynamic.getPixels().format() == com.mojang.blaze3d.platform.NativeImage.Format.RGBA) {
+			com.mojang.blaze3d.platform.NativeImage pixels = dynamic.getPixels();
+			int width = pixels.getWidth(), height = pixels.getHeight();
+			if (sameObject && known.width == width && known.height == height) {
+				known.checked = now;
+				return known.means;
+			}
+			if (budget <= 0)
+				return known != null ? known.means : null;
+			budget--;
+			if ((long) width * height > MOST_TEXELS)
+				return readAsNone(location, known, texture, id, width, height, now);
+			READS.readCpu(location, new Begun(texture, id, width, height), pixels.getPixelsRGBA(), width, height);
+			return known != null ? known.means : null;
+		}
 		GpuTexture view;
 		try {
 			view = device.importTexture("aetheris: a texture read for the ray tracer", id);
@@ -189,47 +245,38 @@ final class TextureLooks {
 			int width = view.width(), height = view.height();
 			if (width <= 0 || height <= 0)
 				return known != null ? known.means : null;
-			if (known != null && known.texture == texture && known.id == id && known.width == width && known.height == height) {
+			if (sameObject && known.width == width && known.height == height) {
 				known.checked = now;
 				return known.means;
 			}
 			if (budget <= 0)
 				return known != null ? known.means : null;
 			budget--;
-			TextureMeans means = read(texture, view, width, height);
-			KNOWN.put(location, new Known(texture, id, width, height, means, now));
-			// (quads kept with what was known of it before are not to be kept: ReusedShapes)
-			if (known != null)
-				generation++;
-			return means;
+			// at the smallest level of it that is not smaller than the table wants
+			int level = 0;
+			if (texture instanceof TextureAtlas atlas) {
+				int halvings = 0;
+				while (Math.max(width, height) >> halvings > TextureMeans.MOST_SIDE)
+					halvings++;
+				level = Math.max(0, Math.min(((TextureAtlasAccessor) atlas).aetheris$mipLevel(), halvings));
+			}
+			int levelWidth = Math.max(1, width >> level), levelHeight = Math.max(1, height >> level);
+			if ((long) levelWidth * levelHeight > MOST_TEXELS)
+				return readAsNone(location, known, texture, id, width, height, now);
+			// copied by the GPU into a buffer the CPU reads a frame or so later, never waited for (TextureReads)
+			READS.readGpu(location, new Begun(texture, id, width, height), device, view, level, levelWidth, levelHeight);
+			return known != null ? known.means : null;
 		} finally {
 			view.close();
 		}
 	}
 
-	/** Reads a texture back, at the smallest level of it that is not smaller than the table wants, and makes its means. */
-	private static TextureMeans read(AbstractTexture texture, GpuTexture view, int width, int height) {
-		int level = 0;
-		if (texture instanceof TextureAtlas atlas) {
-			int halvings = 0;
-			while (Math.max(width, height) >> halvings > TextureMeans.MOST_SIDE)
-				halvings++;
-			level = Math.max(0, Math.min(((TextureAtlasAccessor) atlas).aetheris$mipLevel(), halvings));
-		}
-		int levelWidth = Math.max(1, width >> level), levelHeight = Math.max(1, height >> level);
-		if ((long) levelWidth * levelHeight > MOST_TEXELS)
-			return TextureMeans.NONE;
-		ByteBuffer pixels = MemoryUtil.memCalloc(levelWidth * levelHeight * 4);
-		try {
-			device.readTexture(view, level, pixels);
-			// A texture with nothing in it at all was not read as it is (a level that is not there reads as nothing): it is
-			// taken as one that cannot be read, so that its quads are kept, grey, rather than all left out as holes.
-			boolean anything = false;
-			for (int at = 3; at < levelWidth * levelHeight * 4 && !anything; at += 4)
-				anything = pixels.get(at) != 0;
-			return anything ? TextureMeans.of(pixels, levelWidth, levelHeight) : TextureMeans.NONE;
-		} finally {
-			MemoryUtil.memFree(pixels);
-		}
+	/** A texture too large to read: known at once as one that cannot be read (a mid grey), as it always was. */
+	private static TextureMeans readAsNone(ResourceLocation location, Known known, AbstractTexture texture, int id, int width, int height, long now) {
+		KNOWN.put(location, new Known(texture, id, width, height, TextureMeans.NONE, now));
+		// (quads kept with what was known of it before are not to be kept: ReusedShapes)
+		if (known != null)
+			generation++;
+		return TextureMeans.NONE;
 	}
 }

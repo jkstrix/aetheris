@@ -38,6 +38,13 @@ public interface GfxDevice extends ComputeDevice {
 	 */
 	void readTexture(GpuTexture texture, int level, ByteBuffer into);
 
+	/**
+	 * Copies one level of a texture, as {@link #readTexture} gives it (red, green, blue and alpha bytes, row by row from
+	 * the texture's first row), into a {@link BufferUsage#CPU_READ_PERSISTENT} buffer at {@code offset}, without waiting
+	 * for the GPU: the bytes may be read through the buffer's mapping once a fence made after this has signalled.
+	 */
+	void copyTextureToBuffer(GpuTexture texture, int level, GpuBuffer to, long offset);
+
 	/** Fills {@code into}'s remaining bytes from a buffer at {@code offset}. Waits for the GPU; not for use in a frame. */
 	void readBuffer(GpuBuffer buffer, long offset, ByteBuffer into);
 
