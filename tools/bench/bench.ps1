@@ -53,6 +53,8 @@ $Definitions = [ordered]@{
 	typical  = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nwait 30" }
 	lights64 = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 18000`n$Street`n$Lamps`nwait 20" }
 	longdraw = @{ World = 'Bench World'; Setup = "view 32`ncmd time set 6000`ncmd tp @s -165.5 300 520.5 -90 5`nwait 90" }
+	# not one of the five: the typical scene with DLSS on, run long, for memory that grows while DLSS runs (VK1)
+	dlss     = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset dlss true`nset renderScale 67`nwait 30"; After = "set dlss false`nset renderScale 100" }
 	stress   = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 18000`n$Street`n$Lamps`n$Cows`nset dlss true`nset renderScale 67`nwait 25"; After = "cmd kill @e[type=minecraft:cow]`nset dlss false`nset renderScale 100" }
 }
 
