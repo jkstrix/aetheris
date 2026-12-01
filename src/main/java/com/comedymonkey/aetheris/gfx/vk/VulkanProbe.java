@@ -58,12 +58,13 @@ public final class VulkanProbe {
 	 * @param memorySharing memory and semaphores can be exported to another graphics API
 	 * @param meshShaders   mesh shaders are offered
 	 * @param extensions    how many device extensions the driver lists
+	 * @param checkKey      the card and driver build, as the start-up check's pass is remembered by (CheckPass)
 	 */
 	public record Report(boolean available, String problem, String device, String apiVersion, boolean rayTracing, boolean rayPipelines,
-		boolean memorySharing, boolean meshShaders, int extensions) {
+		boolean memorySharing, boolean meshShaders, int extensions, String checkKey) {
 
 		static Report unavailable(String problem) {
-			return new Report(false, problem, "", "", false, false, false, false, 0);
+			return new Report(false, problem, "", "", false, false, false, false, 0, "");
 		}
 
 		/** The findings as lines of text, for the log and the overlay. */
@@ -128,13 +129,16 @@ public final class VulkanProbe {
 		Set<String> extensions = extensions(chosen, stack);
 		int version = chosenProperties.apiVersion();
 		boolean windows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+		byte[] cacheUuid = new byte[16];
+		chosenProperties.pipelineCacheUUID().get(0, cacheUuid);
 		return new Report(true, "", chosenProperties.deviceNameString(),
 			VK_VERSION_MAJOR(version) + "." + VK_VERSION_MINOR(version) + "." + VK_VERSION_PATCH(version),
 			extensions.containsAll(RAY_TRACING),
 			extensions.contains("VK_KHR_ray_tracing_pipeline"),
 			extensions.containsAll(windows ? SHARING_WINDOWS : SHARING_LINUX),
 			extensions.contains("VK_EXT_mesh_shader"),
-			extensions.size());
+			extensions.size(),
+			CheckPass.key(chosenProperties.vendorID(), chosenProperties.deviceID(), chosenProperties.driverVersion(), cacheUuid));
 	}
 
 	private static Set<String> extensions(VkPhysicalDevice device, MemoryStack stack) {

@@ -35,7 +35,22 @@ public final class McHost implements HostEnvironment {
 		java.util.List<String> lines = new java.util.ArrayList<>(report.lines());
 		// what the driver says it offers is then tried for real
 		if (report.available() && report.memorySharing()) {
-			lines.addAll(CrossApiCheck.run(device));
+			// (once a card and driver build: see CheckPass; the trace spike runs inside the check, so it forces it)
+			java.nio.file.Path passFile = Minecraft.getInstance().gameDirectory.toPath().resolve(AetherisClient.MOD_ID).resolve("cross-api-check.txt");
+			boolean forced = com.comedymonkey.aetheris.gfx.vk.CheckPass.forced() || Boolean.getBoolean("aetheris.devTraceSpike");
+			if (!forced && com.comedymonkey.aetheris.gfx.vk.CheckPass.passedBefore(passFile, report.checkKey()))
+				lines.add("sharing with Vulkan: passed before on this card and driver, not run again (-Daetheris.crossApiCheck=always runs it)");
+			else {
+				java.util.List<String> check = CrossApiCheck.run(device);
+				lines.addAll(check);
+				if (com.comedymonkey.aetheris.gfx.vk.CheckPass.passed(check)) {
+					try {
+						com.comedymonkey.aetheris.gfx.vk.CheckPass.record(passFile, report.checkKey());
+					} catch (java.io.IOException e) {
+						lines.add("sharing with Vulkan: the pass could not be recorded (" + e.getMessage() + "), so the check runs again next time");
+					}
+				}
+			}
 			// presenting the finished picture through Vulkan, tried only when it is switched on (it shows on the window)
 			if (PresentCheck.wanted())
 				lines.addAll(PresentCheck.run());
