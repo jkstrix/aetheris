@@ -120,7 +120,9 @@ void main() {
 		levels = sum / 25.0 * 255.0;
 	}
 	vec3 fromBlocks = toLinear(lightmapColor(uLightmap, vec2(levels.x, 0.0)).rgb);
-	vec3 gameLight = toLinear(lightmapColor(uLightmap, levels).rgb);
+	// (the place's own lightmap texel, read once for the three uses below: review SH6)
+	vec3 placeTexel = lightmapColor(uLightmap, levels).rgb;
+	vec3 gameLight = toLinear(placeTexel);
 	// (the sky's share is worked out without the block light, as lib/lighting.glsl's surfaceLight does and for its reason)
 	vec3 fromSky = max(toLinear(lightmapColor(uLightmap, vec2(0.0, levels.y)).rgb) - toLinear(lightmapColor(uLightmap, vec2(0.0)).rgb), 0.0);
 	// A light carried in the hand lights the hand, and the thing itself glows: the game draws both in the light of the
@@ -187,7 +189,7 @@ void main() {
 	float most = max(drawn.r, max(drawn.g, drawn.b));
 	float glows = !hand && marked * 255.0 > 236.5 && marked * 255.0 < 252.5 ? smoothstep(0.3, 0.65, most) : 0.0;
 	// how bright the light of the place could make anything drawn here, as the game draws it
-	vec3 placeLight = lightmapColor(uLightmap, levels).rgb;
+	vec3 placeLight = placeTexel;
 	float could = max(placeLight.r, max(placeLight.g, placeLight.b));
 	// How much of the pixel is left as it was drawn, where that is not how much it glows (glowing eyes, below), and what
 	// it is left as.
@@ -244,7 +246,7 @@ void main() {
 		// is in itself is what the game drew of it over the light the game drew it in. It is lit already, by its own
 		// light; it is made a little brighter and marked for bloom.
 		bool right = gl_FragCoord.x > 0.5 * float(textureSize(uForeign, 0).x);
-		vec3 drawnIn = lightmapColor(uLightmap, levels).rgb;
+		vec3 drawnIn = placeTexel;
 		float own = most / max(max(drawnIn.r, max(drawnIn.g, drawnIn.b)), 0.08);
 		// What is drawn brighter than the light of the place could make it, or carries the mark of full brightness, was
 		// drawn lit by whoever drew it (a mod that draws a held torch or lantern as giving light): it is left as drawn,

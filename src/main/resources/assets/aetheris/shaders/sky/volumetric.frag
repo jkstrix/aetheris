@@ -59,13 +59,16 @@ float hazeAt(vec3 point, float eye) {
 // Whether the light reaches a point of the air, 0 or 1 (softened by the shadow maps' own blending), past terrain and
 // clouds. One reading of a shadow map, not sixteen: the walk's steps, each begun at a different place, average out what one
 // reading lacks.
-float reaches(vec3 point) {
-	vec4 near = uShadowViewProjection[0] * vec4(point, 1.0);
+//   nearWay, wideWay  the line of sight's direction in each map's space (the matrix times the direction, with no
+//                     place): a point `along` the line is along times it and the matrix's last column, worked out
+//                     once a line and not once a step (review SH6)
+float reaches(vec3 point, float along, vec4 nearWay, vec4 wideWay) {
+	vec4 near = nearWay * along + uShadowViewProjection[0][3];
 	float lit = 1.0;
 	if (max(max(abs(near.x), abs(near.y)), abs(near.z)) < 0.98) {
 		lit = texture(uShadowNear, near.xyz * 0.5 + 0.5);
 	} else {
-		vec4 wide = uShadowViewProjection[1] * vec4(point, 1.0);
+		vec4 wide = wideWay * along + uShadowViewProjection[1][3];
 		if (max(max(abs(wide.x), abs(wide.y)), abs(wide.z)) < 0.98)
 			lit = texture(uShadowWide, wide.xyz * 0.5 + 0.5);
 	}
@@ -422,13 +425,14 @@ void main() {
 	// As many steps as the line's length needs: the steps fall where they would on the longest line, and a line that
 	// ends at a floor two blocks off stops there, where it used to crowd all its steps into those two blocks.
 	int steps = clamp(int(ceil(float(STEPS) * pow(far / REACH, 1.0 / 3.0))), 4, STEPS);
+	vec4 nearWay = uShadowViewProjection[0] * vec4(direction, 0.0), wideWay = uShadowViewProjection[1] * vec4(direction, 0.0);
 	for (int i = 0; i < steps; i++) {
 		float share = (float(i) + grain) / float(steps), next = (float(i) + 1.0) / float(steps);
 		// (cubed: a third of the steps fall within the first eight blocks, where the gaps between leaves are)
 		float along = far * share * share * share, until = far * next * next * next;
 		vec3 point = direction * along;
 		// under water what is lit is the water, in the columns the waves gather the sun into
-		lit += reaches(point) * (submerged ? 4.0 * lookWaterRays(point) : hazeAt(point, eye)) * exp(-along / NEAR) * (until - before);
+		lit += reaches(point, along, nearWay, wideWay) * (submerged ? 4.0 * lookWaterRays(point) : hazeAt(point, eye)) * exp(-along / NEAR) * (until - before);
 		before = until;
 	}
 	// how much lit haze the walk passed through, as a share of what a clear view has
