@@ -48,6 +48,7 @@ import org.lwjgl.system.JNI;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.windows.WinBase;
+import org.lwjgl.vulkan.EXTMemoryBudget;
 import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VK12;
 import org.lwjgl.vulkan.VkAccelerationStructureCreateInfoKHR;
@@ -60,6 +61,8 @@ import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkClearColorValue;
 import org.lwjgl.vulkan.VkClearDepthStencilValue;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkPhysicalDeviceMemoryBudgetPropertiesEXT;
+import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties2;
 import org.lwjgl.vulkan.VkCommandBufferAllocateInfo;
 import org.lwjgl.vulkan.VkCommandBufferBeginInfo;
 import org.lwjgl.vulkan.VkCommandPoolCreateInfo;
@@ -145,6 +148,7 @@ import com.comedymonkey.aetheris.gfx.api.TextureBinding;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46DeviceIdentity;
+import com.comedymonkey.aetheris.memory.DeviceHeaps;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 
 /**
@@ -828,6 +832,8 @@ public final class VulkanDevice implements ComputeDevice {
 	private final Path pipelineCacheFile;
 	private final long pipelineCache;
 	private final VulkanResources resources = new VulkanResources();
+	/** This device's heaps in the report while it is open (DeviceHeaps), when the card offers their budgets; null if not. */
+	private AutoCloseable heapsReported;
 	/** Every device made and not yet closed, for the dev remote's "vkmem". */
 	private static final java.util.Set<VulkanDevice> LIVE = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -920,6 +926,27 @@ public final class VulkanDevice implements ComputeDevice {
 			VulkanResources.Owner.DEVICE, false);
 	}
 
+	/**
+	 * Each memory heap's budget and this process's usage of it, as the driver says now (VK_EXT_memory_budget, enabled when
+	 * offered): for the report beside the engine's own counts. Empty once closed.
+	 */
+	private List<DeviceHeaps.Heap> heaps() {
+		if (closed)
+			return List.of();
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = VkPhysicalDeviceMemoryBudgetPropertiesEXT.calloc(stack).sType$Default();
+			// (the budget's struct given by address: see createDevice on LWJGL's pNext taking a struct)
+			VkPhysicalDeviceMemoryProperties2 properties = VkPhysicalDeviceMemoryProperties2.calloc(stack).sType$Default().pNext(budget.address());
+			VK11.vkGetPhysicalDeviceMemoryProperties2(physical, properties);
+			int count = properties.memoryProperties().memoryHeapCount();
+			List<DeviceHeaps.Heap> heaps = new ArrayList<>(count);
+			for (int i = 0; i < count; i++)
+				heaps.add(new DeviceHeaps.Heap(budget.heapBudget(i), budget.heapUsage(i),
+					(properties.memoryProperties().memoryHeaps(i).flags() & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0));
+			return heaps;
+		}
+	}
+
 	/** Whether acceleration structures and ray queries are switched on. */
 	public boolean rayTracing() {
 		return rayTracing;
@@ -982,10 +1009,15 @@ public final class VulkanDevice implements ComputeDevice {
 			if (presentation && !vkGetPhysicalDeviceWin32PresentationSupportKHR(physical, family))
 				throw new IllegalStateException("the graphics queue of " + name + " cannot present to windows");
 
-			VkDevice device = traceable ? createDevice(physical, family, true, extra.device(), stack) : null;
+			// (and the driver's heap budgets, where offered, for the report: DeviceHeaps)
+			boolean budget = offered.contains(EXTMemoryBudget.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+			List<String> wanted = new ArrayList<>(extra.device());
+			if (budget && !wanted.contains(EXTMemoryBudget.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME))
+				wanted.add(EXTMemoryBudget.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+			VkDevice device = traceable ? createDevice(physical, family, true, wanted, stack) : null;
 			boolean rayTracing = device != null;
 			if (device == null)
-				device = createDevice(physical, family, false, extra.device(), stack);
+				device = createDevice(physical, family, false, wanted, stack);
 			if (device == null)
 				throw new IllegalStateException("Vulkan would not create a device on " + name);
 
@@ -1000,8 +1032,11 @@ public final class VulkanDevice implements ComputeDevice {
 				.queueFamilyIndex(family), null, handle), "creating the command pool");
 			long commandPool = handle.get(0);
 
-			return new VulkanDevice(instance, physical, device, queue, family, commandPool, rayTracing, presentation, name, properties.vendorID(), properties.deviceID(),
-				cacheUuid, pipelineCacheFile);
+			VulkanDevice made = new VulkanDevice(instance, physical, device, queue, family, commandPool, rayTracing, presentation, name, properties.vendorID(),
+				properties.deviceID(), cacheUuid, pipelineCacheFile);
+			if (budget)
+				made.heapsReported = DeviceHeaps.register(name, made::heaps);
+			return made;
 		} catch (RuntimeException | Error e) {
 			// a failed set-up leaves what it made to the instance's destruction
 			VulkanValidation.detach(instance);
@@ -2527,6 +2562,12 @@ public final class VulkanDevice implements ComputeDevice {
 			return;
 		closed = true;
 		LIVE.remove(this);
+		if (heapsReported != null)
+			try {
+				heapsReported.close();
+			} catch (Exception e) {
+				// (taking it off a list cannot fail)
+			}
 		synchronized (queueLock) {
 			vkDeviceWaitIdle(device);
 		}

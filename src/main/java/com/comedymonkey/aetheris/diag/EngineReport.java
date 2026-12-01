@@ -110,6 +110,8 @@ public final class EngineReport {
 		OptionalLong total = caps.totalVideoMemoryBytes();
 		if (free.isPresent() && total.isPresent())
 			lines.add("card video memory: " + megabytes(free.getAsLong()) + " MB free of " + megabytes(total.getAsLong()));
+		// and what the driver says of each heap's budget and this process's usage, beside the engine's own counts above
+		lines.addAll(com.comedymonkey.aetheris.memory.DeviceHeaps.lines());
 		// the whole frame, part by part, on the CPU and on the GPU (docs/phases/15-the-whole-frame-accounted-for.md)
 		lines.addAll(WholeFrame.lines());
 		return lines;
