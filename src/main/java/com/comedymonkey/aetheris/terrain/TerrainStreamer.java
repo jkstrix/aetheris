@@ -22,8 +22,6 @@ import com.comedymonkey.aetheris.scene.SectionKey;
 
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongIterator;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 
 /**
  * Keeps the GPU's copy of the terrain in step with the world: it learns which sections exist and which have changed,
@@ -93,12 +91,30 @@ public final class TerrainStreamer implements AutoCloseable {
 	}
 
 	/** @param ticket the number given to the copy of the section's blocks this mesh was built from ({@link #scheduled}) */
-	private record Finished(long section, int ticket, SectionMesh mesh) {}
+	/**
+	 * A mesh back from a worker, with what the render thread needs from scanning its quads worked out there too (review
+	 * TR5): how many solid vertices come before the first with holes, the portal and lava marks, the blended quads' centres.
+	 */
+	private record Finished(long section, int ticket, SectionMesh mesh, int solidVertices, float[] marks, float[] centres) {
+		static Finished of(long section, int ticket, SectionMesh mesh) {
+			return new Finished(section, ticket, mesh, mesh.opaque() == null ? 0 : mesh.opaqueSolidVertices(),
+				mesh.opaque() == null ? null : Bending.marks(mesh.opaque(), mesh.opaqueVertices()),
+				mesh.translucent() == null ? null : quadCentres(mesh.translucent()));
+		}
+	}
 
 	/** Meshes that may be on their way to or waiting for upload at once, per worker. */
 	private static final int IN_FLIGHT_PER_WORKER = 3;
-	/** How long one frame may spend taking snapshots. */
-	private static final long SNAPSHOT_BUDGET_NANOS = 1_500_000;
+	/**
+	 * How long one frame may spend on streaming on the render thread: storing finished meshes first, then taking snapshots
+	 * for new ones with what is left. (Storing had no limit, and a frame in which many meshes finished paid for all of them
+	 * on top of a fixed 1.5 ms of snapshots: review TR5.)
+	 */
+	private static final long STREAMING_BUDGET_NANOS = 1_500_000;
+	/** Snapshots get at least this much of a frame, however long storing took, so that new meshes are always started. */
+	private static final long SNAPSHOT_FLOOR_NANOS = 250_000;
+	/** When this frame's streaming began, for its budget. */
+	private long streamingStart;
 	/** How many of the nearest dirty sections are considered each frame. */
 	private static final int CANDIDATES = 64;
 	static final long ARENA_BLOCK_BYTES = 64L << 20, BLENDED_ARENA_BLOCK_BYTES = 32L << 20, UPLOAD_RING_BYTES = 64L << 20;
@@ -139,7 +155,7 @@ public final class TerrainStreamer implements AutoCloseable {
 	 * ready sections out of each frame's candidates, and go back into it when a new section is announced, since only a
 	 * chunk arriving can make them ready.
 	 */
-	private final LongOpenHashSet blocked = new LongOpenHashSet();
+	private final WaitingSections blocked = new WaitingSections();
 	private final Long2ObjectOpenHashMap<Stored> stored = new Long2ObjectOpenHashMap<>();
 	/** Those of {@link #stored} that have blended geometry: far fewer, and gone through every frame to be drawn in order. */
 	private final Long2ObjectOpenHashMap<Stored> blended = new Long2ObjectOpenHashMap<>();
@@ -192,16 +208,8 @@ public final class TerrainStreamer implements AutoCloseable {
 		// A new section may be the neighbour some waiting section was waiting for: but only one beside it. (All of them
 		// used to be sent round again at every arrival; the sections at the edge of the loaded world wait for good, in
 		// their thousands, and each arrival had them copied and turned away once more.)
-		if (version == 0 && !blocked.isEmpty()) {
-			int x = SectionKey.x(section), z = SectionKey.z(section);
-			for (LongIterator waiting = blocked.iterator(); waiting.hasNext();) {
-				long other = waiting.nextLong();
-				if (Math.abs(SectionKey.x(other) - x) <= 1 && Math.abs(SectionKey.z(other) - z) <= 1) {
-					waiting.remove();
-					dirty.add(other);
-				}
-			}
-		}
+		if (version == 0)
+			blocked.takeAround(SectionKey.x(section), SectionKey.z(section), dirty::add);
 		blocked.remove(section);
 		dirty.add(section);
 	}
@@ -381,6 +389,7 @@ public final class TerrainStreamer implements AutoCloseable {
 	/** One frame's work: take in finished meshes, then start new ones. */
 	public void frame() {
 		uploads.beginFrame();
+		streamingStart = System.nanoTime();
 		upload();
 		resortTranslucent();
 		schedule();
@@ -405,6 +414,9 @@ public final class TerrainStreamer implements AutoCloseable {
 				break;
 			awaitingUpload.pollFirst();
 			inFlight.decrementAndGet();
+			// at least one a frame, then within the budget; the rest wait for the next frame
+			if (System.nanoTime() - streamingStart > STREAMING_BUDGET_NANOS)
+				break;
 		}
 	}
 
@@ -434,7 +446,7 @@ public final class TerrainStreamer implements AutoCloseable {
 		if (mesh.translucent() != null) {
 			translucent = blendedArena.allocate(mesh.translucent().capacity());
 			// blended quads must be drawn farthest first, so they go up already in order for where the camera is now
-			centres = quadCentres(mesh.translucent());
+			centres = result.centres;
 			ByteBuffer sorted = sortedFarthestFirst(result.section, mesh.translucent(), centres);
 			if (!uploads.upload(sorted, mesh.translucent().capacity(), blendedArena.buffer(translucent), translucent.offset())) {
 				// the opaque half's copy is already issued into a range that is now given back: harmless, nothing reads it
@@ -449,12 +461,12 @@ public final class TerrainStreamer implements AutoCloseable {
 			lights.put(result.section, mesh.lights());
 			lightsVersion++;
 		}
-		float[] marks = opaque == null ? null : Bending.marks(mesh.opaque(), mesh.opaqueVertices());
+		float[] marks = opaque == null ? null : result.marks;
 		if (marks != null)
 			bending.put(result.section, marks);
 		if (opaque != null || translucent != null) {
 			Stored entry = new Stored(opaque, mesh.opaqueVertices(), translucent, mesh.translucentVertices(), mesh.translucent(), centres);
-			entry.opaqueSolidVertices = mesh.opaqueSolidVertices();
+			entry.opaqueSolidVertices = result.solidVertices;
 			entry.sortedX = cameraBlockX;
 			entry.sortedY = cameraBlockY;
 			entry.sortedZ = cameraBlockZ;
@@ -596,7 +608,8 @@ public final class TerrainStreamer implements AutoCloseable {
 		if (room <= 0 || dirty.isEmpty())
 			return;
 		long[] nearest = dirty.nearest(Math.min(CANDIDATES, Math.max(room, 8)), cameraX, cameraY, cameraZ);
-		long deadline = System.nanoTime() + SNAPSHOT_BUDGET_NANOS;
+		long now = System.nanoTime();
+		long deadline = Math.max(streamingStart + STREAMING_BUDGET_NANOS, now + SNAPSHOT_FLOOR_NANOS);
 		source.beginBatch();
 		try {
 			scheduleEach(nearest, room, deadline);
@@ -628,14 +641,14 @@ public final class TerrainStreamer implements AutoCloseable {
 			inFlight.incrementAndGet();
 			room--;
 			workers.execute(() -> {
-				SectionMesh mesh;
+				Finished done;
 				try {
-					mesh = job.get();
+					done = Finished.of(section, ticket, job.get());
 				} catch (RuntimeException | Error e) {
 					LOGGER.error("Meshing a section failed; it is left empty", e);
-					mesh = new SectionMesh(null, null, 0);
+					done = Finished.of(section, ticket, new SectionMesh(null, null, 0));
 				}
-				finished.add(new Finished(section, ticket, mesh));
+				finished.add(done);
 			});
 		}
 	}
