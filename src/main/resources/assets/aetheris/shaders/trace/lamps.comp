@@ -14,7 +14,7 @@
 //
 // The steadying. The tracer answers each pixel with a yes or a no for each lamp, from one ray to a place on the lamp's
 // little ball chosen afresh every frame, so along a shadow's edge the answers are a grain that changes from frame to
-// frame and crawls (docs/open-items.md, RT14). They cannot be gathered over time one by one: that is 63 numbers a pixel.
+// frame and crawls (RT14 of the old open-items list, now in git history). They cannot be gathered over time one by one: that is 63 numbers a pixel.
 // What is gathered is how much of the lamps' light gets through: for each of red, green and blue, the light the lamps
 // would give this place directly if nothing stood in the way, and the share of it that the rays say arrives. The lighting
 // pass (lib/lighting.glsl, directBlockLight) works each lamp's light out afresh every frame as if it arrived, and takes

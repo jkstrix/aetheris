@@ -3,9 +3,11 @@
 The one list of engineering work that came out of the review of 2026-12-01: every finding of the
 [engineering review](reviews/2026-12-01-engineering-review.md) and every item of the optimisation roadmap (the generic
 Vulkan and RTX recommendations in [engine-optimisation-reccomendations.md](engine-optimisation-reccomendations.md),
-checked against the engine), in the order they are to be done. It replaces the remediation tracker and the
-optimisation roadmap, which were two lists of the same work. Product items (features, settings, the Nether and the End)
-stay in [open-items.md](open-items.md); ids from there (B1, O7, RT30, ...) are named where an item touches one.
+checked against the engine), and every item still open from the old open-items list (sections 9 to 11), in the order
+they are to be done. It replaces the remediation tracker, the optimisation roadmap and `docs/open-items.md`. The old
+open items that were ticked or obsolete were not carried over; their records are in the phase notes under
+`docs/phases/` and in git history (`docs/open-items.md` as of commit `c0e4561`). Ids from there (B1, O7, RT30, ...) are
+kept where an item carries one.
 
 Tick an item when it is done and its tests pass, and say where and what it measured. Java paths are under
 `src/main/java/com/comedymonkey/aetheris/`, shaders under `src/main/resources/assets/aetheris/shaders/`. In the
@@ -25,9 +27,13 @@ the roadmap's item N, which is shown in brackets after each title (its item 0, t
 5. **Changes to the picture**: built as settings for the quality slider (O7), never a default until the owner has
    passed them on stills and in motion.
 6. **Larger structural work** worth doing when the baseline justifies it.
-7. **Low value now**, then **technical debt**.
+7. **Low value now**.
+8. **Technical debt**.
+9. **Before a public release or the server**: not needed for the engine to work (old open items).
+10. **Good to have**: far-terrain refinements and research left open (old open items).
+11. **Later, by the owner's decision**: the new settings screen, which comes last, then the Nether and the End.
 
-**The basis is the owner's worst case** (open-items, 2026-11-30): native 3840x2160, no DLSS, no frame generation,
+**The basis is the owner's worst case** (the owner, 2026-11-30): native 3840x2160, no DLSS, no frame generation,
 every feature at its highest, in a heavy scene: the street of lights at night (63 traced lamps, gold floor, water and
 stained glass). The 200 fps target is a 5 ms frame. Figures measured on the RTX 5090:
 
@@ -155,10 +161,20 @@ are compared on stills against the exact path and then given to the owner to wat
   - [ ] **LMP11** The picture is read at four texels and blended; one texel chosen by the same weights gives the same answer (Shader; risk Low, difficulty Low)
   - [ ] **LMP14** Each lamp's own numbers are taken apart again at every pixel (Shader; risk Low, difficulty Low)
   - [ ] **SH4** Fast win: water walks the screen for a reflection and then discards it, and three more results are thrown away (Shader; risk Low, difficulty Low)
-  - [ ] **RT30 with LMP16**: the dead walk, volume and comparison code (about 1,480 lines of `LampKeeping.java`), taken out once the owner has seen S9 (open-items). It makes items 8 and 11 easier to build.
+  - [ ] **RT30 with LMP16**: the dead walk, volume and comparison code (about 1,480 lines of `LampKeeping.java`), It waited on the owner seeing S9; the owner removed S9 as obsolete on 2026-12-01, so it waits on nothing. It makes items 8 and 11 easier to build.
+    RT30 as it stood: the setting Faint Lamp Rays (`tracedFaintLamps` 2) took a faint lamp's ray as stopped where the
+    walk could not prove it clear. The walk is gone from the default, so the setting costs more than it saves (6.64 ms
+    against 6.49 in the street at native). Either a new rule that sends fewer rays (a picture change, item 8 in
+    section 5), or the setting taken out. With it go the lamps' volumes (`prop aetheris.lampVolumes`) and the
+    properties that put old behaviour back for comparing (`lampWalk`, `lampMoversInPicture`, `lampsAsFirstRound`,
+    `lampMeasure` and the rest, and far terrain's and the signs').
   - [ ] **LMP16** RT30's dead code, confirmed: what is dead, where, and how much (Debt; risk Low, difficulty Low)
 - [ ] **4. SPIR-V at build time, and pipelines built before they are needed** (roadmap item 2)
-  Closes B1 and R-V.6 (open-items) without shipping shaderc.
+  Closes B1 and R-V.6 without shipping shaderc.
+  - [ ] **B1** shaderc is not in the built jar: `build.gradle` jar-in-jars `lwjgl-vulkan` only, and `lwjgl-shaderc` and
+    its Windows natives are on the dev classpath only. Outside a dev run the tracer cannot compile its shader, catches
+    the `LinkageError` and falls back to shadow maps (`TracerSwitch.java:35`).
+  - [ ] **R-V.6** Natives from a built jar in a normal launcher: untried (see B1, TD6).
   - **Now.**
     - The ray shaders are GLSL text in `TS` and `gfx/vk/LampKeeping.java`, compiled at run time by shaderc, which is not
       in the built jar (B1). So ray tracing cannot start outside a dev run.
@@ -504,13 +520,81 @@ a default without the owner.
 - [ ] **VK11** The Vulkan device's general compute path serves only the start-up check (Debt; risk Low, difficulty Low)
 - [ ] **VK14** Two Vulkan devices live side by side, and a third lifetime rule remakes one of them (Debt; risk Medium, difficulty Medium)
 - [ ] **FAR19** The measuring switches and the unused occlusion path are a third of the patch renderer (Debt; risk Low, difficulty Low)
-- [ ] **FAR18** `STATUS_TOO_LARGE` cannot happen, so FS7's test has nothing to test (Debt; risk Low, difficulty Low)
+- [ ] **FAR18** `STATUS_TOO_LARGE` cannot happen, so FS7's test has nothing to test (Debt; risk Low, difficulty Low). This replaces the old FS7 ("a test for `STATUS_TOO_LARGE`").
 - [ ] **TR14** For E7: what the streamer can already answer, and two answers that look right and are not (Debt; risk Low, difficulty Low)
 - [ ] **SH22** The same rules are written out two and three times, and one copy has already drifted into a constant (Debt; risk Low-Med, difficulty Medium)
 - [ ] **TD17** Shader edits need a full game restart, while comments and the architecture say a reload picks them up (Debt; risk Low, difficulty Low)
 - [ ] **TD21** Architecture documents and the index describe an engine that was not built (Debt; risk Low, difficulty Low)
 - [ ] **TD9** Dev tooling and about ninety behaviour switches ship in the release jar (Debt; risk Low, difficulty Medium)
 - [ ] **TD10** What RT30 leaves behind, measured: the dead code of the lamp rounds is larger than the item suggests (Debt; risk Medium, difficulty Medium)
+- [ ] **H1** What is left of the housekeeping: the assistant's test world (`run/saves/RT Test`) is on this disk only and
+  not in the repository. It holds the street of lights with its gold, water and glass, the glass site, the pool, a
+  Nether portal, a line of Create's cogs and 16 torches near -190 200 448, where this list's measurements were taken.
+  For the owner to decide where it is kept. (The remote and the old worktrees are done, under TD5; the branch
+  `e3-region-culling`, `d28b3d9`, is kept on purpose, see E3 in the phase notes.)
+
+## 9. Before a public release or the server
+
+Not needed for the engine to work. From the old open items.
+
+**Shipping ray tracing and DLSS outside the dev game** (with item 4's B1 and R-V.6):
+- [ ] **R-V.5** The `Unsafe` scratch stack on other Java versions and launchers: the fallback to OpenGL exists
+  (`gfx/vk/LargeStackThread.java:63`, `TracerSwitch.java:35`) but is untested off this machine. See VK13, which removes
+  the need for `Unsafe`.
+
+**Far terrain on a server with other players:**
+- [ ] **FS1** Palette identities in the protocol, so clients recolour map-coloured tiles. `ClientFarCapture.recolour` has no callers.
+- [ ] **FS2** Coarse-tile generation for remote players (`FarServing.java:577`). Singleplayer is covered by `FarFrontier` and `RoughPass`.
+- [ ] **FS3** A bandwidth cap across all players; today it is per player only.
+- [ ] **FS4** Live config reload; limits are read at server start.
+- [ ] **FS5** A permission node for generation.
+- [ ] **FS6** Tell the client when a subscription is pruned (`FarServing.prune`, `:240`).
+- [ ] **FS8** Serving counts a rough tile as held: `FarServing` asks `has` (`:291, :588`); `FarStore.kind()` could tell them apart.
+- [ ] **FG4** Generation settings configurable. Serving limits are in `FarServerConfig`; `FarGenServer.java:100` still uses `FarGeneration.Settings.defaults()`.
+- [ ] **FG5** Server-side debounce of changed chunks. The server captures on every save and load; `ServerCapturePending` retries with no quiet period (`QUIET_TICKS = 0`), where the client's `DirtyChunks` waits.
+
+**Other:**
+- [ ] **E7** Dailies' section counts (R-D.1): no mixin on `hasRenderedAllSections` or `countRenderedSections`. See TR14 for what the streamer can already answer.
+
+## 10. Good to have
+
+None of it is in the way. From the old open items.
+
+**Far terrain refinements:**
+- [ ] **FR2** Far mountains shading ground within the wide map: the far map is read only beyond it (`lib/lighting.glsl`).
+- [ ] **FR3** Water and entities read the far shadow map: `FAR_SHADOWS` is defined for `terrain/resolve.frag` only.
+- [ ] **FG1** Recapture stored tiles after a resource-pack change (`ClientFarCapture.java`).
+- [ ] **FG2** Biome tint blending: one 4×4×4 cell's biome (`TileBuilder.java`).
+- [ ] **FG3** Block entities in captured tiles; they fall back to the particle icon.
+- [ ] **FT1** Region file compaction; files never shrink. FAR12 is a cheap part of it.
+- [ ] **FT2** Removing tiles, regions or dimensions, and ageing them out.
+- [ ] **FT3** Listing the tiles in an area.
+- [ ] **FT5** The store's cache budget as a setting: `cacheMegabytes` sizes serving's cache, not the store's.
+- [ ] **FT6** Write throughput flattens between 4 and 8 workers; cause not found. Tile reduction (60 to 90 µs) not profiled.
+
+**Research that closes when its subject is built or tried:**
+- [ ] **R-1.2** Vanilla core shaders and post chains extracted.
+- [ ] **R-9.1, R-9.2** Veil's shader rewriting order and composite alpha.
+- [ ] **R-10.3** Aeronautics' balloon overlay, and its levitite look, which is lost on sub-levels the engine draws (E5).
+
+## 11. Later, by the owner's decision
+
+- [ ] **O7** A new settings screen. The owner, 2026-11-30: the screen "is getting busy"; once all the features are
+  dialled in it is to be redone, and that work comes last. `integration/AetherisVideoScreen.java` gains a control with
+  each feature and has no grouping to speak of. Not to be started until the features are settled. Wanted in it:
+  - **a target frame rate** the player sets, with the engine choosing what to give up or generate to hold it (frame
+    generation has its own, `DLSSG.TargetFrameRate`; the render scale and the number of generated frames could follow it);
+  - **options grouped into sets** that switch on and off together;
+  - **a quality slider** that switches features on and off and turns them up and down. What each position sets is
+    chosen with the owner from a table of every feature's cost at each of its settings (item 1 measures it): "when we
+    have finished everything and gone through the optimisation pass we can measure everything and decide what the
+    slider does". Settings that belong on it: Light Through Glass, Traced Far Terrain, Lamp Rays, Bounced Light Rays,
+    Faint Lamp Rays, Lamp Distance, Portal Crossing, far terrain's detail distance, and the picture changes of section 5.
+- [ ] **FR4** Far terrain's detail distance on the video screen: today only `-Daetheris.farDetail` (`AetherisClient.java:691`). Belongs with O7.
+- [ ] **O4** Styling the Nether. Not to be started until the engine is finished (the owner, 2026-11-30: "Nether isn't
+  done, just the lava, we are going to style that later"). Only its lava has had art direction.
+- [ ] **O6** Styling the End, as a place: its sky, its light, its ground and islands, the void below (the owner,
+  2026-11-30). The End portal (O5) is done, approved, and not part of this.
 
 ---
 

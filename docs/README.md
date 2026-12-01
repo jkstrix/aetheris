@@ -33,11 +33,7 @@ Sodium, Embeddium and Oculus were not analysed. Aetheris does not use them and t
 
 ## Engineering work list
 
-Every finding of the engineering review of 2026-12-01 and every item of the optimisation roadmap (the generic Vulkan and RTX recommendations in [engine-optimisation-reccomendations.md](engine-optimisation-reccomendations.md), checked against the engine), in one list in the order they are to be done, ticked as they are done: [engineering-work-list.md](engineering-work-list.md).
-
-## Open items
-
-What is not done, checked against the code: [open-items.md](open-items.md).
+The one list of what is not done: every finding of the engineering review of 2026-12-01, every item of the optimisation roadmap (the generic Vulkan and RTX recommendations in [engine-optimisation-reccomendations.md](engine-optimisation-reccomendations.md), checked against the engine) and every item still open from the old open-items list, in the order they are to be done, ticked as they are done: [engineering-work-list.md](engineering-work-list.md).
 
 ## Phase reports
 
