@@ -32,9 +32,10 @@ import com.comedymonkey.aetheris.upscale.Upscaler;
  * writes the first three in one pass ({@link Upscaler#dlssPack}), the frame's work is handed to Vulkan, DLSS is run, the
  * work is handed back, and OpenGL copies the fourth into the window's colour.
  * <p>
- * When the shared device is to be made again for another of its users (frame generation switched on, needing more
- * extensions), this lets go of everything it made on it at once and takes the new device up again at its next frame:
- * NGX is started again there and DLSS's feature made again, which is a reset of its history.
+ * When the shared device is to be made again for another of its users (frame generation switched on needing extensions
+ * the device was not made with, which asking them ahead avoids when NVIDIA's library of it was already in its folder),
+ * this lets go of everything it made on it at once and takes the new device up again at its next frame: NGX is started
+ * again there and DLSS's feature made again, which is a reset of its history.
  * <p>
  * The colour is the frame's as it is after tone mapping, 0 to 1, so DLSS is made without its high-dynamic-range flag
  * (docs/phases/11-upscaling.md says why and what it costs).
@@ -79,8 +80,7 @@ final class DlssUpscaling implements AutoCloseable {
 	static DlssUpscaling open(GfxDevice gfx, Path gameDirectory, String modVersion) throws Dlss.Unavailable {
 		long start = System.nanoTime();
 		Dlss.Libraries libraries = Dlss.Libraries.load(gameDirectory, modVersion);
-		Dlss.Extensions asked = libraries.extensions();
-		DlssUpscaling made = new DlssUpscaling(gfx, libraries, new VulkanDevice.Extensions(asked.instance(), asked.device()));
+		DlssUpscaling made = new DlssUpscaling(gfx, libraries, VulkanDevices.ngxExtensions(libraries, DlssFiles.Nvidia.SUPER_RESOLUTION));
 		made.takeUp();
 		LOGGER.info("DLSS {} on {} is in use, started in {} ms", made.dlss.version(), made.vulkan.name(), (System.nanoTime() - start) / 1_000_000);
 		return made;

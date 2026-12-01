@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,6 +20,12 @@ import org.slf4j.LoggerFactory;
  * it made on the device; then the old device is closed, and the new one made. The users told to let go keep their place,
  * and take the device up again when they next need it, finding the new one. A user that takes the device holds nothing
  * made on it at that moment: it is taking it up.
+ * <p>
+ * To keep that from happening at all, whenever a device is made it is made, if it can be, with what is asked ahead
+ * ({@link #DeviceShare(Factory, Closer, Supplier)}) as well: the extensions every user could come to ask for that are
+ * known already (presenting's, and NGX's for each library of NVIDIA's already in its folder). A user that comes later
+ * then finds them there, and nothing is made again nor NGX started again (review VK7). Extensions enabled and not used
+ * cost nothing. A device that cannot be made with them is made with what the users ask for alone, as before.
  * <p>
  * Objects that several users share on one device (NGX's instance, which NVIDIA's library allows once per device) are
  * kept here too ({@link #shared}): made on the first asking, and closed before the device, newest first.
@@ -54,6 +61,7 @@ public final class DeviceShare<D> {
 
 	private final Factory<D> factory;
 	private final Closer<D> closer;
+	private final Supplier<VulkanDevice.Extensions> ahead;
 	private final Map<String, Claim> claims = new LinkedHashMap<>();
 	private final Map<String, AutoCloseable> shared = new LinkedHashMap<>();
 	private D device;
@@ -62,8 +70,17 @@ public final class DeviceShare<D> {
 	private int devicesMade;
 
 	public DeviceShare(Factory<D> factory, Closer<D> closer) {
+		this(factory, closer, () -> VulkanDevice.Extensions.NONE);
+	}
+
+	/**
+	 * @param ahead what to make each device with besides what its users ask for, if it can be: asked each time a device
+	 *              is to be made, so that it may say more as libraries arrive; a throw from it is taken as nothing
+	 */
+	public DeviceShare(Factory<D> factory, Closer<D> closer, Supplier<VulkanDevice.Extensions> ahead) {
 		this.factory = factory;
 		this.closer = closer;
+		this.ahead = ahead;
 	}
 
 	/**
@@ -91,13 +108,27 @@ public final class DeviceShare<D> {
 						letGo(other.getKey(), other.getValue().holder());
 				closeDevice();
 			}
-			try {
-				device = factory.make(all);
-			} catch (RuntimeException | Error e) {
-				claims.remove(user);
-				throw e;
+			VulkanDevice.Extensions withAhead = all.with(askAhead());
+			D madeNow = null;
+			if (!all.covers(withAhead)) {
+				try {
+					madeNow = factory.make(withAhead);
+					made = withAhead;
+				} catch (RuntimeException e) {
+					// (what is asked ahead must not keep away what the users ask for: made without it, and asked again next time)
+					LOGGER.info("The Vulkan device could not be made with the extensions asked ahead ({}); made with what its users ask for alone", e.getMessage());
+				}
 			}
-			made = all;
+			if (madeNow == null) {
+				try {
+					madeNow = factory.make(all);
+				} catch (RuntimeException | Error e) {
+					claims.remove(user);
+					throw e;
+				}
+				made = all;
+			}
+			device = madeNow;
 			devicesMade++;
 		} finally {
 			remaking = false;
@@ -173,6 +204,17 @@ public final class DeviceShare<D> {
 	/** How many devices have been made over the life of this share: one for each making again too. */
 	public int devicesMade() {
 		return devicesMade;
+	}
+
+	/** What to make a device with ahead of anyone asking for it; nothing when that cannot be found. */
+	private VulkanDevice.Extensions askAhead() {
+		try {
+			VulkanDevice.Extensions asked = ahead.get();
+			return asked == null ? VulkanDevice.Extensions.NONE : asked;
+		} catch (RuntimeException | LinkageError e) {
+			LOGGER.info("What to make the Vulkan device with ahead could not be found ({}); it is made with what its users ask for", e.toString());
+			return VulkanDevice.Extensions.NONE;
+		}
 	}
 
 	/** Every extension every user asks for, each once. */

@@ -91,8 +91,8 @@ final class FrameGenerating {
 			try {
 				Minecraft mc = Minecraft.getInstance();
 				libraries = Dlss.Libraries.load(mc.gameDirectory.toPath(), modVersion(), Set.of(DlssFiles.Nvidia.FRAME_GENERATION));
-				Dlss.Extensions asked = libraries.extensions(DlssFiles.Nvidia.FRAME_GENERATION);
-				extensions = new VulkanDevice.Extensions(asked.instance(), asked.device());
+				// (asked once a session: when the shared device was made with them ahead, this is the same answer again)
+				extensions = VulkanDevices.ngxExtensions(libraries, DlssFiles.Nvidia.FRAME_GENERATION);
 			} catch (Dlss.Unavailable | LinkageError | RuntimeException e) {
 				refuse(e.getMessage());
 				return VulkanDevice.Extensions.NONE;

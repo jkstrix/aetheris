@@ -168,6 +168,63 @@ class DeviceShareTest {
 		assertEquals(2, share.devicesMade());
 	}
 
+	/** A share whose devices are made with frame generation's extensions and the presenting ones asked ahead. */
+	private DeviceShare<Fake> sharedAhead(VulkanDevice.Extensions refused, List<VulkanDevice.Extensions> ahead) {
+		return new DeviceShare<>(wanted -> {
+			if (!refused.equals(VulkanDevice.Extensions.NONE) && wanted.covers(refused)) {
+				events.add("refused " + wanted.device().size());
+				throw new IllegalStateException("the card does not offer " + refused.device());
+			}
+			Fake device = new Fake(wanted);
+			made.add(device);
+			events.add("made " + wanted.device().size());
+			return device;
+		}, device -> {
+			device.closed = true;
+			events.add("closed");
+		}, () -> ahead.get(0));
+	}
+
+	@Test
+	void whatIsAskedAheadMakesALaterUserFindTheDeviceReady() {
+		VulkanDevice.Extensions generation = NGX.with(MORE).with(VulkanDevice.Extensions.PRESENTATION);
+		DeviceShare<Fake> ahead = sharedAhead(VulkanDevice.Extensions.NONE, List.of(generation));
+		// DLSS first, then frame generation switched on: presenting asks for NGX's extensions, the presenting ones and more
+		Fake first = ahead.take("DLSS", NGX, holder("DLSS"));
+		assertTrue(first.with.covers(generation), "made with what is asked ahead as well");
+		assertEquals(generation, ahead.made());
+		Fake second = ahead.take("presenting", generation, holder("presenting"));
+		assertSame(first, second);
+		assertEquals(List.of("made 4"), events, "nobody let go, and no device was made again");
+		assertEquals(1, ahead.devicesMade());
+	}
+
+	@Test
+	void aDeviceThatCannotHaveWhatIsAskedAheadIsMadeWithWhatItsUsersAskFor() {
+		DeviceShare<Fake> ahead = sharedAhead(MORE, List.of(NGX.with(MORE)));
+		Fake device = ahead.take("DLSS", NGX, holder("DLSS"));
+		assertTrue(device.with.covers(NGX) && !device.with.covers(MORE));
+		assertEquals(List.of("refused 3", "made 2"), events);
+		assertEquals(NGX, ahead.made());
+	}
+
+	@Test
+	void whatIsAskedAheadIsAskedAgainEachTimeADeviceIsMadeAndAFailureToSayIsNothing() {
+		List<VulkanDevice.Extensions> said = new ArrayList<>(List.of(VulkanDevice.Extensions.NONE));
+		DeviceShare<Fake> ahead = sharedAhead(VulkanDevice.Extensions.NONE, said);
+		Fake first = ahead.take("presenting", VulkanDevice.Extensions.PRESENTATION, holder("presenting"));
+		assertEquals(VulkanDevice.Extensions.PRESENTATION, first.with);
+		// a library of NVIDIA's arrives: the next device made, for whatever reason, has its extensions too
+		said.set(0, MORE);
+		ahead.makeAnew();
+		Fake second = ahead.take("presenting", VulkanDevice.Extensions.PRESENTATION, holder("presenting"));
+		assertTrue(second.with.covers(MORE));
+		DeviceShare<Fake> failing = new DeviceShare<>(Fake::new, device -> {}, () -> {
+			throw new IllegalStateException("no game folder");
+		});
+		assertEquals(NGX, failing.take("DLSS", NGX, holder("DLSS")).with);
+	}
+
 	@Test
 	void extensionsTogetherNameEachOnceAndCoverBoth() {
 		VulkanDevice.Extensions both = NGX.with(NGX).with(VulkanDevice.Extensions.PRESENTATION);
