@@ -183,6 +183,7 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	private static final Map<Path, FarStore> OPEN = new HashMap<>();
 
 	private final Path directory;
+	private final StoreDirectoryLock directoryLock;
 	/** How many times this store has been opened and not closed. Guarded by {@link #OPEN}'s lock. */
 	private int holders = 1;
 	private final long cacheBudget;
@@ -218,8 +219,9 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 
 	private final LongAdder written = new LongAdder(), read = new LongAdder(), built = new LongAdder();
 
-	private FarStore(Path directory, int threads, long cacheBudget) {
+	private FarStore(Path directory, int threads, long cacheBudget, StoreDirectoryLock directoryLock) {
 		this.directory = directory;
+		this.directoryLock = directoryLock;
 		this.cacheBudget = cacheBudget;
 		regions = new Regions(directory);
 		for (int level = 0; level <= FarTileKey.MAX_LEVEL; level++)
@@ -253,6 +255,9 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	 * @throws UncheckedIOException when the directory cannot be made or listed. What is in it never stops the store
 	 *                              opening: files that are damaged or not ours are set aside
 	 */
+	/**
+	 * @return the store, or null if another process already has this directory open for writing
+	 */
 	public static FarStore open(Path directory, int threads, long cacheBytes) {
 		Path place = directory.toAbsolutePath().normalize();
 		synchronized (OPEN) {
@@ -261,14 +266,25 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 				open.holders++;
 				return open;
 			}
-			FarStore store = start(place, threads, cacheBytes);
+			StoreDirectoryLock lock = StoreDirectoryLock.tryAcquire(place);
+			if (lock == null) {
+				LOGGER.warn("Far terrain: another game is using {}; this one will not write its cache here", place);
+				return null;
+			}
+			FarStore store;
+			try {
+				store = start(place, threads, cacheBytes, lock);
+			} catch (RuntimeException e) {
+				lock.close();
+				throw e;
+			}
 			OPEN.put(place, store);
 			return store;
 		}
 	}
 
-	private static FarStore start(Path directory, int threads, long cacheBytes) {
-		FarStore store = new FarStore(directory, Math.max(1, threads), cacheBytes);
+	private static FarStore start(Path directory, int threads, long cacheBytes, StoreDirectoryLock lock) {
+		FarStore store = new FarStore(directory, Math.max(1, threads), cacheBytes, lock);
 		List<RegionFile> found = new ArrayList<>();
 		try {
 			Files.createDirectories(directory);
@@ -443,6 +459,7 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 
 	private void shutDown() {
 		closed.set(true);
+		directoryLock.close();
 		scheduleFlush();
 		stopping = true;
 		wake.release(workers.length);

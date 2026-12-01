@@ -258,7 +258,7 @@ class FarStoreTest {
 
 	private static List<Path> files(Path directory) throws IOException {
 		try (Stream<Path> files = Files.list(directory)) {
-			return files.sorted().toList();
+			return files.filter(path -> path.getFileName().toString().endsWith(".wrfar")).sorted().toList();
 		}
 	}
 

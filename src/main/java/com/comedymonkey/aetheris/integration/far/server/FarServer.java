@@ -191,6 +191,10 @@ public final class FarServer {
 			Path folder = DimensionType.getStorageFolder(dimension, server.getWorldPath(LevelResource.ROOT)).resolve(FarProtocol.MOD_ID).resolve("far");
 			try {
 				FarStore store = FarStore.open(folder, storeThreads);
+				if (store == null) {
+					failed.add(dimension);
+					return null;
+				}
 				// with no sky there is no "open to the sky" to keep, and the filter would leave only a roof
 				boolean strip = !limits.sendUnderground() && level.dimensionType().hasSkyLight();
 				FarServing.Dimension served = new FarServing.Dimension(dimension.location().toString(), new FarServing.Tiles() {
