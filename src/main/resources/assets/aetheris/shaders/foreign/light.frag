@@ -73,7 +73,9 @@ void main() {
 		if (max(changed.r, max(changed.g, changed.b)) < 1.5 / 255.0)
 			discard;
 	}
-	float terrainDepth = texelFetch(uAlbedo, pixel, 0).a > 0.0 ? texelFetch(uTerrainDepth, pixel, 0).r : 1.0;
+	// (the terrain's depth is cleared to 1 and written wherever the G-buffer is, so it says by itself where there is
+	// terrain; the albedo's alpha was read only to ask the same: review SH7)
+	float terrainDepth = texelFetch(uTerrainDepth, pixel, 0).r;
 	// the two depths of a terrain pixel are the same number kept two ways, and differ by less than this
 	if (uPyramid.w < 0.5 && depth >= terrainDepth - 3.0e-7)
 		discard;

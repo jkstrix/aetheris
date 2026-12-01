@@ -38,7 +38,9 @@ void main() {
 	// The engine's own when the frame's depth is the terrain's (the two are one number kept two ways, and differ by less
 	// than this), or when nothing was drawn at all. The engine's water and glass are not in the G-buffer and count with
 	// the rest: water's surface moves of itself, so it is as well trusted less.
-	float terrainDepth = texelFetch(uAlbedo, pixel, 0).a > 0.0 ? texelFetch(uTerrainDepth, pixel, 0).r : 1.0;
+	// (the terrain's depth is cleared to 1 and written wherever the G-buffer is, so it says by itself where there is
+	// terrain; the albedo's alpha was read only to ask the same: review SH7)
+	float terrainDepth = texelFetch(uTerrainDepth, pixel, 0).r;
 	bool own = depth >= terrainDepth - 3.0e-7;
 	fragColor = vec4(known ? then - now : vec2(0.0), own ? 1.0 : 0.0, known ? 1.0 : 0.0);
 }

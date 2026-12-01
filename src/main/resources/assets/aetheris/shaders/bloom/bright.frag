@@ -8,7 +8,7 @@
 #include "lib/terrain_frame.glsl"
 
 layout(binding = 0) uniform sampler2D uFrame;
-// the G-buffer's light and albedo (alpha: where there is terrain), the frame's depth and the terrain's
+// the G-buffer's light and albedo, the frame's depth and the terrain's (1 where there is no terrain)
 layout(binding = 1) uniform sampler2D uLight;
 layout(binding = 2) uniform sampler2D uAlbedo;
 layout(binding = 3) uniform sampler2D uFrameDepth;
@@ -29,15 +29,21 @@ void main() {
 		for (int x = 0; x < 4; x++) {
 			ivec2 pixel = min(base + ivec2(x, y), size - 1);
 			vec4 frame = texelFetch(uFrame, pixel, 0);
-			bool terrain = texelFetch(uAlbedo, pixel, 0).a > 0.0 && texelFetch(uFrameDepth, pixel, 0).r >= texelFetch(uTerrainDepth, pixel, 0).r - 3.0e-7;
-			// terrain says in the G-buffer how much it glows; what the game or another mod drew in front of it (a lamp's
-			// lens, lava in a tank) was marked in the frame's alpha when it was relit (foreign/light.frag)
-			float glows = terrain ? texelFetch(uLight, pixel, 0).z : clamp((1.0 - frame.a) / 0.9, 0.0, 1.0);
-			glows = max(glows, texelFetch(uBlendedGlow, pixel, 0).r);
-			// (for the hand, which is drawn after the world and has a bloom of its own: the hand is what is not as the
-			// picture stood before it was drawn, and the glow of the world has been spread already)
-			if (uPyramid.w > 0.5)
+			// (where there is terrain its depth is under 1; the albedo's alpha was read only to ask that: review SH7)
+			float terrainDepth = texelFetch(uTerrainDepth, pixel, 0).r;
+			bool terrain = terrainDepth < 1.0 && texelFetch(uFrameDepth, pixel, 0).r >= terrainDepth - 3.0e-7;
+			float glows;
+			if (uPyramid.w > 0.5) {
+				// (for the hand, which is drawn after the world and has a bloom of its own: the hand is what is not as the
+				// picture stood before it was drawn, and the glow of the world has been spread already; the light layer and
+				// the blended glow, which this takes the place of, are not read)
 				glows = distance(frame.rgb, texelFetch(uBeforeHand, pixel, 0).rgb) > 1.5 / 255.0 ? clamp((1.0 - frame.a) / 0.9, 0.0, 1.0) : 0.0;
+			} else {
+				// terrain says in the G-buffer how much it glows; what the game or another mod drew in front of it (a lamp's
+				// lens, lava in a tank) was marked in the frame's alpha when it was relit (foreign/light.frag)
+				glows = terrain ? texelFetch(uLight, pixel, 0).z : clamp((1.0 - frame.a) / 0.9, 0.0, 1.0);
+				glows = max(glows, texelFetch(uBlendedGlow, pixel, 0).r);
+			}
 			// (lava, which glows all over and is marked with the most there is: a lake of it spreading at full strength
 			// went white)
 			// (and the End portal's, marked a little under that: luminous, not bright)

@@ -123,11 +123,12 @@ void main() {
 			float here = texelFetch(uDepth, pixel, 0).r, hot = 0.0;
 			// (the lava itself is not seen through the air over it: with its own rows moved about by the shimmer its surface
 			// showed faint strips, the owner's words, where the edges of its plates were stepped from row to row)
-			bool molten = texelFetch(uLight, pixel, 0).z > 0.998 && texelFetch(uAlbedo, pixel, 0).a > 0.0;
+			// (where there is terrain: its depth is under 1, which the albedo's alpha was read to ask: review SH7)
+			bool molten = texelFetch(uLight, pixel, 0).z > 0.998 && here < 1.0;
 			for (int tap = 0; tap < 3 && !molten; tap++) {
 				ivec2 below = ivec2(pixel.x, max(pixel.y - int((tap == 0 ? 14.0 : tap == 1 ? 40.0 : 90.0) * unit), 0));
-				if (texelFetch(uLight, below, 0).z > 0.998 && texelFetch(uAlbedo, below, 0).a > 0.0) {
-					float lavaDepth = texelFetch(uDepth, below, 0).r;
+				float lavaDepth = texelFetch(uDepth, below, 0).r;
+				if (texelFetch(uLight, below, 0).z > 0.998 && lavaDepth < 1.0) {
 					if (lavaDepth < here) {
 						vec4 there = uInverseViewProjection * vec4(vec3((vec2(below) + 0.5) / vec2(size), lavaDepth) * 2.0 - 1.0, 1.0);
 						hot = max(hot, (1.0 - 0.3 * float(tap)) * (1.0 - smoothstep(20.0, 56.0, length(there.xyz / there.w))));
@@ -154,7 +155,7 @@ void main() {
 				for (int tap = 0; tap < 4; tap++) {
 					ivec2 way = tap == 0 ? ivec2(1, 0) : tap == 1 ? ivec2(-1, 0) : tap == 2 ? ivec2(0, 1) : ivec2(0, -1);
 					ivec2 at = clamp(pixel + way * int(26.0 * unit), ivec2(0), size - 1);
-					if (texelFetch(uAlbedo, at, 0).a <= 0.0)
+					if (texelFetch(uDepth, at, 0).r >= 1.0)
 						continue;
 					float glow = texelFetch(uLight, at, 0).z;
 					if (glow > 0.988 && glow < 0.996)
