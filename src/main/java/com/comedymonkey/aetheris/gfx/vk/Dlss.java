@@ -459,7 +459,10 @@ public final class Dlss implements GpuResource {
 			this.featureEntry = device.track("DLSS feature", label + " (" + renderWidth + "x" + renderHeight + " to " + outputWidth + "x" + outputHeight + ")", () -> {
 				// (a feature is released only when no evaluation of it is still on the GPU: section 5.5)
 				device.waitIdleUnlessClosing();
-				NgxBridge.releaseFeature(context, handle);
+				// (not once NGX is shut down: shutting down releases its features, and a call after it is into a library
+				// that has let go of everything; the device's own sweep at close can come after NGX's)
+				if (ngx.isOpen())
+					NgxBridge.releaseFeature(context, handle);
 				if (own != 0)
 					vkDestroyQueryPool(device.device(), own, null);
 			});

@@ -137,9 +137,7 @@ final class DlssUpscaling implements AutoCloseable {
 		if (vulkan == null)
 			return;
 		try {
-			releaseSized();
-			link.close();
-			dlss.close();
+			letGoOfEverything();
 		} finally {
 			link = null;
 			dlss = null;
@@ -250,19 +248,38 @@ final class DlssUpscaling implements AutoCloseable {
 
 	private void releaseSized() {
 		if (feature != null) {
-			// (the GPU may still be at the last frame's upscale)
-			vulkan.waitIdle();
-			feature.close();
+			// (the GPU may still be at the last frame's upscale; the feature's own release waits too, and does not throw)
+			Dlss.Feature closing = feature;
 			feature = null;
+			quietly("the DLSS feature", closing::close);
 		}
 		if (packTarget != null) {
-			packTarget.close();
+			GpuFramebuffer closing = packTarget;
 			packTarget = null;
+			quietly("the packed input", closing::close);
 		}
 		for (DeviceLink.SharedTexture each : all)
-			each.close();
+			quietly("a shared picture", each::close);
 		all = List.of();
 		colour = depth = motion = output = null;
+	}
+
+	/**
+	 * Everything DLSS holds on the device, each step tried whatever the one before did: once something has gone wrong on
+	 * the device, a throw from one step must not leave the OpenGL textures, the link or NGX's feature behind.
+	 */
+	private void letGoOfEverything() {
+		releaseSized();
+		quietly("the link between the devices", link::close);
+		quietly("DLSS", dlss::close);
+	}
+
+	private static void quietly(String what, Runnable letGo) {
+		try {
+			letGo.run();
+		} catch (RuntimeException e) {
+			LOGGER.warn("Letting go of {} for DLSS failed: {}", what, e.toString());
+		}
 	}
 
 	/** What it is doing, for the report: the sizes, the mode and how long the last upscale took on the GPU. */
@@ -280,11 +297,8 @@ final class DlssUpscaling implements AutoCloseable {
 			return;
 		closed = true;
 		try {
-			if (vulkan != null) {
-				releaseSized();
-				link.close();
-				dlss.close();
-			}
+			if (vulkan != null)
+				letGoOfEverything();
 		} finally {
 			vulkan = null;
 			link = null;

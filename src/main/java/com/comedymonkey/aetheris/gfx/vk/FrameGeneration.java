@@ -148,7 +148,9 @@ public final class FrameGeneration {
 			this.entry = device.track("frame generation feature", label + " (" + width + "x" + height + ", depth and motion " + renderWidth + "x" + renderHeight + ")", () -> {
 				// (released only when no evaluation of it is still on the GPU: guide 5, "Destroying the Feature")
 				device.waitIdleUnlessClosing();
-				NgxBridge.generationRelease(ngx.context, handle);
+				// (not once NGX is shut down, as for DLSS's feature: Dlss.Feature)
+				if (ngx.isOpen())
+					NgxBridge.generationRelease(ngx.context, handle);
 				if (own != 0)
 					vkDestroyQueryPool(device.device(), own, null);
 			});

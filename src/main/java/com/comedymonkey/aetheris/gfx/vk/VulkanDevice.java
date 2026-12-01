@@ -2309,11 +2309,31 @@ public final class VulkanDevice implements ComputeDevice {
 			stagingAt = 0;
 	}
 
-	/** Before letting go of something the GPU may still be using; while the device closes it is idle already. */
+	/**
+	 * Before letting go of something the GPU may still be using; while the device closes it is idle already. Never throws:
+	 * it is called from inside letting go, and a throw there would leave the object and its memory undestroyed. When the
+	 * wait fails (the device lost, or out of memory) that is logged and the caller lets go anyway, which a lost device
+	 * allows; what was submitted is not freed, since the GPU may not have finished with it.
+	 */
 	void waitIdleUnlessClosing() {
-		if (!closed)
-			waitIdle();
+		if (closed)
+			return;
+		int result;
+		synchronized (queueLock) {
+			result = vkQueueWaitIdle(queue);
+		}
+		if (result == VK_SUCCESS) {
+			freeSubmitted(true);
+			if (!stagingPinned)
+				stagingAt = 0;
+		} else if (!waitFailureLogged) {
+			waitFailureLogged = true;
+			LOGGER.warn("Vulkan error {} waiting for the GPU before letting something go on {}; letting go regardless", result, name);
+		}
 	}
+
+	/** Whether a failed wait before letting go has been logged for this device (once). */
+	private volatile boolean waitFailureLogged;
 
 	/**
 	 * Records and submits one lot of commands.
