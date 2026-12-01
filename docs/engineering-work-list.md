@@ -22,15 +22,22 @@ session covers the whole batch. The owner accepts the risk that comes with that:
 costs more to trace than one found item by item.
 
 **The rules:**
-- **One commit per item** inside a batch. If the batch's test fails, find the commit with `git bisect` over the batch's
-  commits rather than going back to testing item by item.
+- **One commit per item** inside a batch, each one undoable on its own: it builds and passes the unit tests by itself,
+  and `git revert` of it leaves the rest of the batch working. If the batch's test fails, find the commit with
+  `git bisect` over the batch's commits (or revert the likeliest ones), then revert just that item and keep the rest.
+  Don't go back to testing item by item.
+- **Where two items in a batch touch the same code** (for example RT30's dead-code removal and LMP5 in batch 1), do
+  the shared ground first, and say in the second commit's message which commit it builds on. Then a revert is done in
+  the right order and doesn't conflict.
+- **Nothing else goes into an item's commit**: no tidy-ups or fixes to other items mixed in, or a revert takes them out
+  too.
 - **Unit tests** run after each item, as before. They are cheap.
 - **One test session at the end of the batch:** the batch's test below, in one sitting, in one game.
 - **The owner looks only at picture batches** (11 to 14), once each, at the end. Neutral batches pass on stills and
   figures: stills at fixed places must match the stills taken before the batch to within 2 of 255, and the figures
   must be no worse than before.
-- **A failed batch stops at the item that broke it.** The items before it stay in; that item is fixed or set aside, and
-  the batch goes on.
+- **A failed batch loses only the item that broke it.** That commit is reverted, the batch's test is run again to
+  confirm, and the item is fixed and committed again later or set aside.
 - Each item's own section below still holds its detail. Tick it when its batch passes.
 
 | Batch | What | Items | The one test |
