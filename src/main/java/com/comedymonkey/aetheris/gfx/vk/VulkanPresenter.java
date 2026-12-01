@@ -85,6 +85,8 @@ public final class VulkanPresenter implements AutoCloseable {
 	/** One for each swapchain image: signalled when the image's blit is done, waited on by its presenting. */
 	private VulkanDevice.Semaphore[] presentable = new VulkanDevice.Semaphore[0];
 	private SharedFrame frame;
+	/** What the frame is written into; kept from window size to window size while it holds the frame (SharedPicture). */
+	private SharedPicture picture;
 	private int slot;
 	/** Around {@link #state}, which the presenting thread of frame generation also uses. */
 	private final Object stateLock = new Object();
@@ -110,27 +112,21 @@ public final class VulkanPresenter implements AutoCloseable {
 	private final long[] blitFrame = new long[SLOTS];
 
 	/**
-	 * The image both APIs share, the same in OpenGL, and the two semaphores that hand it from one to the other. Made
-	 * again, all of it, whenever the window changes size, so the semaphores always start unsignalled.
+	 * The image both APIs share, the same in OpenGL. Kept at the largest window size since it was made, the frame written
+	 * into its corner, while frame generation is off (which sizes its own pictures by it): NVIDIA's OpenGL keeps about the
+	 * whole of each texture made on shared memory after it is deleted, so one made again at every change of window size
+	 * was memory lost for the session (review VK8).
 	 */
-	private final class SharedFrame implements AutoCloseable {
+	private final class SharedPicture implements AutoCloseable {
 		final int width, height;
 		final VulkanDevice.SharedImage image;
-		final VulkanDevice.SharedSemaphore toVulkan, toOpenGl;
 		final Gl46Sharing.Texture texture;
-		final Gl46Sharing.Semaphore openGlDone, vulkanDone;
 
-		SharedFrame(int width, int height) {
+		SharedPicture(int width, int height) {
 			this.width = width;
 			this.height = height;
-			List<AutoCloseable> made = new ArrayList<>();
+			image = device.createSharedImage("presenting: the finished frame", width, height, false);
 			try {
-				image = device.createSharedImage("presenting: the finished frame", width, height, false);
-				made.add(image);
-				toVulkan = device.createSharedSemaphore("presenting: to Vulkan");
-				made.add(toVulkan);
-				toOpenGl = device.createSharedSemaphore("presenting: to OpenGL");
-				made.add(toOpenGl);
 				// (Vulkan puts it in the layout both use before OpenGL ever writes it)
 				device.runAndWait(commands -> {
 					try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -139,7 +135,47 @@ public final class VulkanPresenter implements AutoCloseable {
 					}
 				});
 				texture = Gl46Sharing.importTexture(image.memoryHandle(), image.memoryBytes(), image.dedicated(), width, height, false);
-				made.add(texture);
+			} catch (RuntimeException | Error e) {
+				image.close();
+				throw e;
+			}
+		}
+
+		boolean holds(int frameWidth, int frameHeight) {
+			return frameWidth <= width && frameHeight <= height;
+		}
+
+		@Override
+		public void close() {
+			// OpenGL finishes with the image and lets go of its side before Vulkan frees the memory
+			Gl46Sharing.finish();
+			texture.close();
+			image.close();
+		}
+	}
+
+	/**
+	 * The frame's place in the shared picture and the two semaphores that hand it from one API to the other. Made again
+	 * whenever the window changes size, so the semaphores always start unsignalled; the picture is kept if it holds it.
+	 */
+	private final class SharedFrame implements AutoCloseable {
+		final int width, height;
+		final VulkanDevice.SharedImage image;
+		final VulkanDevice.SharedSemaphore toVulkan, toOpenGl;
+		final Gl46Sharing.Texture texture;
+		final Gl46Sharing.Semaphore openGlDone, vulkanDone;
+
+		SharedFrame(int width, int height, SharedPicture picture) {
+			this.width = width;
+			this.height = height;
+			image = picture.image;
+			texture = picture.texture;
+			List<AutoCloseable> made = new ArrayList<>();
+			try {
+				toVulkan = device.createSharedSemaphore("presenting: to Vulkan");
+				made.add(toVulkan);
+				toOpenGl = device.createSharedSemaphore("presenting: to OpenGL");
+				made.add(toOpenGl);
 				openGlDone = Gl46Sharing.importSemaphore(toVulkan.windowsHandle());
 				made.add(openGlDone);
 				vulkanDone = Gl46Sharing.importSemaphore(toOpenGl.windowsHandle());
@@ -154,14 +190,12 @@ public final class VulkanPresenter implements AutoCloseable {
 
 		@Override
 		public void close() {
-			// OpenGL finishes with the image and lets go of its side before Vulkan frees the memory
+			// (OpenGL finishes with the semaphores before Vulkan lets go of them; the picture is not this frame's to close)
 			Gl46Sharing.finish();
-			texture.close();
 			openGlDone.close();
 			vulkanDone.close();
 			toVulkan.close();
 			toOpenGl.close();
-			image.close();
 		}
 	}
 
@@ -472,6 +506,31 @@ public final class VulkanPresenter implements AutoCloseable {
 	 * @return false when no swapchain can be made now (the surface has no size), and nothing is to be presented
 	 * @throws IllegalStateException when the surface offers nothing the picture can be presented in, or Vulkan refuses
 	 */
+	/**
+	 * A picture that holds a frame of this size: the one there is if it does and frame generation is off; else one made
+	 * again, as large as any window size since while frame generation is off and the window's size exactly while on.
+	 */
+	private void ensurePicture(int windowWidth, int windowHeight) {
+		boolean exact = generation != null;
+		if (picture != null && (exact ? picture.width == windowWidth && picture.height == windowHeight : picture.holds(windowWidth, windowHeight)))
+			return;
+		int width = windowWidth, height = windowHeight;
+		if (!exact && picture != null) {
+			width = Math.max(width, picture.width);
+			height = Math.max(height, picture.height);
+		}
+		closePicture();
+		picture = new SharedPicture(width, height);
+	}
+
+	private void closePicture() {
+		if (picture != null) {
+			SharedPicture old = picture;
+			picture = null;
+			old.close();
+		}
+	}
+
 	private boolean remake(int windowWidth, int windowHeight, boolean vsync, boolean withFrame) {
 		device.waitIdle();
 		if (withFrame && (frame == null || frame.width != windowWidth || frame.height != windowHeight)) {
@@ -481,7 +540,8 @@ public final class VulkanPresenter implements AutoCloseable {
 				frame = null;
 				old.close();
 			}
-			frame = new SharedFrame(windowWidth, windowHeight);
+			ensurePicture(windowWidth, windowHeight);
+			frame = new SharedFrame(windowWidth, windowHeight, picture);
 			vulkanOwes = false;
 			if (generation != null) {
 				try {
@@ -553,6 +613,18 @@ public final class VulkanPresenter implements AutoCloseable {
 	public void startGeneration(FrameGeneration made) {
 		if (generation != null)
 			return;
+		// (frame generation sizes its pictures by the shared image: it must be the window's size exactly)
+		if (frame != null && (picture.width != frame.width || picture.height != frame.height)) {
+			device.waitIdle();
+			int width = frame.width, height = frame.height;
+			SharedFrame old = frame;
+			frame = null;
+			old.close();
+			closePicture();
+			picture = new SharedPicture(width, height);
+			frame = new SharedFrame(width, height, picture);
+			vulkanOwes = false;
+		}
 		GeneratedFrames frames = new GeneratedFrames(device, made, copy);
 		Paced screen = null;
 		try {
@@ -921,6 +993,8 @@ public final class VulkanPresenter implements AutoCloseable {
 			}
 			if (frame != null)
 				failed = closeQuietly(frame, failed);
+			if (picture != null)
+				failed = closeQuietly(picture, failed);
 			failed = closeQuietly(copy, failed);
 			for (VulkanDevice.Semaphore each : presentable)
 				failed = closeQuietly(each, failed);

@@ -2143,11 +2143,16 @@ public final class VulkanDevice implements ComputeDevice {
 				vkDestroySemaphore(device, semaphore, null);
 				check(exported, "exporting a shared semaphore");
 			}
-			windowsHandles.add(pointer.get(0));
+			long exportedHandle = pointer.get(0);
+			windowsHandles.add(exportedHandle);
 			return new SharedSemaphore(resources.add("shared semaphore", label, 0, null, VulkanResources.Owner.CALLER, () -> {
 				waitIdleUnlessClosing();
 				vkDestroySemaphore(device, semaphore, null);
-			}), semaphore, pointer.get(0));
+				// (as a shared image's: the handle is closed with it, where it was kept until the device closed; the
+				// presenter makes two again at every change of window size: review VK8)
+				if (windowsHandles.remove(Long.valueOf(exportedHandle)))
+					closeWindowsHandle(exportedHandle);
+			}), semaphore, exportedHandle);
 		}
 	}
 
