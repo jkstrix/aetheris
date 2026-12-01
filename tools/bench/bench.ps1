@@ -48,6 +48,7 @@ $Lamps = (0..7 | ForEach-Object { $x = -160 + 4 * $_; 0..7 | ForEach-Object { "c
 $Cows = (@('cmd summon minecraft:cow -150 235 505 {NoAI:1b}') +
 	(@('~2 ~ ~', '~4 ~ ~', '~8 ~ ~', '~16 ~ ~', '~ ~ ~2', '~ ~ ~4', '~ ~ ~8', '~ ~ ~16', '~ ~3 ~') |
 		ForEach-Object { "cmd execute as @e[type=minecraft:cow] at @s run summon minecraft:cow $_ {NoAI:1b}" })) -join "`n"
+$RescaleEach = ((1..5 | ForEach-Object { "set renderScale 50`nwait 2`nset renderScale 67`nwait 2`nwaitfarsettled 180" }) -join "`n")
 $Definitions = [ordered]@{
 	empty    = @{ World = 'Bench Empty'; Setup = "view 12`ncmd time set 6000`ncmd tp @s 0.5 100 0.5 0 0`nwaitfarsettled 120" }
 	typical  = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nwaitfarsettled 180" }
@@ -57,7 +58,6 @@ $Definitions = [ordered]@{
 	dlss     = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; After = "set dlss false`nset renderScale 100" }
 	# not one of the five: DLSS on, the render scale changed back and forth five times before each run, for video memory
 	# kept by what is made again at each change (VK8)
-	$RescaleEach = ((1..5 | ForEach-Object { "set renderScale 50`nwait 2`nset renderScale 67`nwait 2`nwaitfarsettled 180" }) -join "`n")
 	rescale  = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; Each = $RescaleEach; After = "set dlss false`nset renderScale 100" }
 	# the same with the engine's own upscaler in DLSS's place, and with DLSS but no ray tracing: which of them keeps it (VK8)
 	'rescale-taa' = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset temporalUpscaler true`nset renderScale 67`nwaitfarsettled 180"; Each = $RescaleEach; After = "set temporalUpscaler false`nset renderScale 100" }
