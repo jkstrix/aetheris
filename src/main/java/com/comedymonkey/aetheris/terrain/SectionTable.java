@@ -48,6 +48,18 @@ final class SectionTable {
 	private int slotCount;
 	/** The slots changed since the last upload: first, and one past the last. Empty when first is not below last. */
 	private int dirtyFrom = Integer.MAX_VALUE, dirtyTo;
+	/**
+	 * The slots changed since the last upload, each once, unless more than MOST_TOUCHED were or everything is to be
+	 * sent (then empty, and the range above is sent whole). Freed slots are reused from anywhere, so a frame that stores
+	 * a few sections while flying changed slots far apart, and the one range from the lowest to the highest sent up to
+	 * the whole table (about 2.7 MB at 28,000 sections) for a handful of 96-byte slots (review TR12).
+	 */
+	private final IntArrayList touched = new IntArrayList();
+	private final java.util.BitSet touchedBits = new java.util.BitSet();
+	private boolean touchedAll;
+	private static final int MOST_TOUCHED = 4096;
+	/** Changed slots this close are sent as one run, the slots between with them: fewer, larger writes. */
+	static final int RUN_GAP = 16;
 
 	SectionTable(int initialCapacity) {
 		capacity = initialCapacity;
@@ -108,6 +120,14 @@ final class SectionTable {
 	private void touch(int slot) {
 		dirtyFrom = Math.min(dirtyFrom, slot);
 		dirtyTo = Math.max(dirtyTo, slot + 1);
+		if (!touchedAll && !touchedBits.get(slot)) {
+			if (touched.size() >= MOST_TOUCHED) {
+				touchedAll = true;
+			} else {
+				touchedBits.set(slot);
+				touched.add(slot);
+			}
+		}
 	}
 
 	private void grow() {
@@ -166,10 +186,46 @@ final class SectionTable {
 		return slots.slice(dirtyFrom * SLOT_BYTES, (dirtyTo - dirtyFrom) * SLOT_BYTES);
 	}
 
+	/**
+	 * The changed slots as runs to send, each a first slot and one past its last, in order: the changed slots sorted, with
+	 * those within RUN_GAP of each other joined; or the one range of {@link #dirtyOffset} when too many changed to keep.
+	 */
+	int[] dirtyRuns() {
+		if (!isDirty())
+			return new int[0];
+		if (touchedAll || touched.isEmpty())
+			return new int[] {dirtyFrom, dirtyTo};
+		int[] sorted = touched.toIntArray();
+		java.util.Arrays.sort(sorted);
+		IntArrayList runs = new IntArrayList();
+		int from = sorted[0], to = sorted[0] + 1;
+		for (int i = 1; i < sorted.length; i++) {
+			if (sorted[i] - to <= RUN_GAP) {
+				to = sorted[i] + 1;
+			} else {
+				runs.add(from);
+				runs.add(to);
+				from = sorted[i];
+				to = sorted[i] + 1;
+			}
+		}
+		runs.add(from);
+		runs.add(to);
+		return runs.toIntArray();
+	}
+
+	/** The bytes of slots {@code from} to one before {@code to}, to send to the GPU at from times SLOT_BYTES. */
+	ByteBuffer bytes(int from, int to) {
+		return slots.slice(from * SLOT_BYTES, (to - from) * SLOT_BYTES);
+	}
+
 	/** The changes have been sent. */
 	void clearDirty() {
 		dirtyFrom = Integer.MAX_VALUE;
 		dirtyTo = 0;
+		touched.clear();
+		touchedBits.clear();
+		touchedAll = false;
 	}
 
 	/** Everything must be sent again (the GPU's copy was remade). */
@@ -177,6 +233,7 @@ final class SectionTable {
 		if (slotCount > 0) {
 			dirtyFrom = 0;
 			dirtyTo = slotCount;
+			touchedAll = true;
 		}
 	}
 

@@ -2136,7 +2136,10 @@ public final class TerrainRenderer implements AutoCloseable {
 				new BufferBinding(5, culledCommands));
 		}
 		if (table.isDirty()) {
-			device.writeBuffer(tableBuffer, table.dirtyOffset(), table.dirtyBytes());
+			// (the changed slots in runs, not one range from the lowest changed to the highest: review TR12)
+			int[] runs = table.dirtyRuns();
+			for (int r = 0; r < runs.length; r += 2)
+				device.writeBuffer(tableBuffer, (long) runs[r] * SectionTable.SLOT_BYTES, table.bytes(runs[r], runs[r + 1]));
 			table.clearDirty();
 		}
 	}

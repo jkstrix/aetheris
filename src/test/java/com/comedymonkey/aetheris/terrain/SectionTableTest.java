@@ -1,5 +1,6 @@
 package com.comedymonkey.aetheris.terrain;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -12,6 +13,31 @@ import org.junit.jupiter.api.Test;
 import com.comedymonkey.aetheris.scene.SectionKey;
 
 class SectionTableTest {
+	@Test
+	void changedSlotsAreSentInRunsNotOneRangeFromTheLowestToTheHighest() {
+		SectionTable table = new SectionTable(16);
+		for (int i = 0; i < 2000; i++)
+			table.put(SectionKey.pack(i, 0, 0), 0, 0, 6, 1, null);
+		table.clearDirty();
+		assertFalse(table.isDirty());
+		// two slots far apart: two runs of one slot each, not the 1,496 slots between
+		table.put(SectionKey.pack(5, 0, 0), 0, 0, 12, 2, null);
+		table.put(SectionKey.pack(1500, 0, 0), 0, 0, 12, 2, null);
+		assertArrayEquals(new int[] {5, 6, 1500, 1501}, table.dirtyRuns());
+		table.clearDirty();
+		// slots within the gap of each other join one run, in order whatever order they changed in
+		table.put(SectionKey.pack(5 + SectionTable.RUN_GAP + 1, 0, 0), 0, 0, 12, 2, null);
+		table.put(SectionKey.pack(5, 0, 0), 0, 0, 12, 2, null);
+		table.remove(SectionKey.pack(5, 0, 0));
+		assertArrayEquals(new int[] {5, 5 + SectionTable.RUN_GAP + 2}, table.dirtyRuns());
+		table.clearDirty();
+		// everything to be sent again: the one range
+		table.markAllDirty();
+		assertArrayEquals(new int[] {0, 2000}, table.dirtyRuns());
+		table.clearDirty();
+		assertArrayEquals(new int[0], table.dirtyRuns());
+	}
+
 	@Test
 	void sectionKeysRoundTripIncludingNegativeCoordinates() {
 		for (int[] c : new int[][] {{0, 0, 0}, {1, 2, 3}, {-1, -4, -7}, {1_875_000, 19, -1_875_000}, {-2_000_000, -64, 2_000_000}}) {
