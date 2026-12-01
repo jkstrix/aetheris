@@ -490,7 +490,7 @@ public final class TracedSun implements SunTracer {
 	 * The ray shader's pipelines, one for each part of the frame's rays it may be compiled to send (PART_WHOLE,
 	 * PART_FIRST, PART_SECOND: the shader's PART), each made when first wanted; and the layout they are made with.
 	 */
-	private final VulkanDevice.ComputePipeline[][] pipelines = new VulkanDevice.ComputePipeline[3][VARIANTS];
+	private final VulkanDevice.ComputePipeline[][] pipelines = new VulkanDevice.ComputePipeline[3][VARIANTS * MEASURES];
 	private final VulkanDevice.DescriptorLayout layout;
 	private final VulkanDevice.DescriptorSet set;
 	/** The lamps' rays kept where they can be: their pictures, the grids, and what the ray shader is told of them. */
@@ -1396,21 +1396,23 @@ public final class TracedSun implements SunTracer {
 	/**
 	 * The ray shader's text for one part of the frame's rays (the shader's PART) and one variant: with the lamps' volumes
 	 * (VARIANT_VOLUMES) and with the rays' counts (VARIANT_COUNTING) or without each, nothing of either in the text without it;
-	 * and without the lamps' walk (VARIANT_NO_WALK, the switch that weighs it).
+	 * and without the lamps' walk for every ray (VARIANT_NO_WALK, as by default: LampKeeping.WALK).
 	 */
 	static String shaderSource(int part, int variant) {
 		return SHADER.replace("%DEBUG_MIRROR%", Boolean.getBoolean("aetheris.devMirrorDebug") ? "true" : "false").replace("%PART%", Integer.toString(part))
 			.replace("%VOLUMES%", (variant & VARIANT_VOLUMES) != 0 ? "1" : "0").replace("%COUNTING%", (variant & VARIANT_COUNTING) != 0 ? "1" : "0")
-			.replace("%WALK%", (variant & VARIANT_NO_WALK) != 0 ? "0" : "1");
+			.replace("%WALK%", (variant & VARIANT_NO_WALK) != 0 ? "0" : "1").replace("%MEASURE%", Integer.toString(variant / VARIANTS));
 	}
 
 	/** The variants of the ray shader: with the lamps' volumes, with the rays' counts, without the walk (shaderSource). */
 	static final int VARIANT_VOLUMES = 1, VARIANT_COUNTING = 2, VARIANT_NO_WALK = 4, VARIANTS = 8;
+	/** And the measuring switch's pieces taken out (LampKeeping.MEASURE), above those: a variant is VARIANTS times them more. */
+	static final int MEASURES = 8;
 
 	/** The variant the frame's rays are sent by this frame: the volumes where they are made, the counts where asked for. */
 	static int variant() {
 		return (LampKeeping.volumesOn() ? VARIANT_VOLUMES : 0) | (LampKeeping.countingOn() ? VARIANT_COUNTING : 0)
-			| (LampKeeping.walkOn() ? 0 : VARIANT_NO_WALK);
+			| (LampKeeping.walkOn() ? 0 : VARIANT_NO_WALK) | LampKeeping.measure() * VARIANTS;
 	}
 
 	/** The pipeline for one part of the frame's rays without the volumes or the counts (the late rays and the first made). */
@@ -2641,6 +2643,8 @@ public final class TracedSun implements SunTracer {
 		#define LAMP_VOLUMES %VOLUMES%
 		#define LAMP_COUNTING %COUNTING%
 		#define LAMP_WALK %WALK%
+		// And the pieces of the lamps' work taken out to weigh them (LampKeeping.MEASURE; 0 but when measuring).
+		#define LAMP_MEASURE %MEASURE%
 
 		// Vertices as the engine keeps them (mesh.TerrainVertex), where the geometry arena has them or in a copy: seven words
 		// each (x and y; z and the material; place in the atlas; tint; block light, sky light, occlusion and flags; normal and
@@ -3836,6 +3840,12 @@ public final class TracedSun implements SunTracer {
 				// lighting pass takes it, or a sea lantern in a wall lit nothing of the wall round it.)
 				if (away >= one.w || dot(normal, to - normal * 0.6) > 0.2 * away)
 					continue;
+				#if (LAMP_MEASURE & 4) != 0
+				reaches[i / 21] |= 1u << uint(i % 21);
+				lampTint += vec3(1.0);
+				lampsCounted += 1.0;
+				continue;
+				#endif
 				// (What the lamp's volume says first (LampKeeping's volumes, open item RT28): 3, nothing at all stands between this
 				// pixel's block and the lamp, its fitting included: it reaches, with no ray and no picture read; 2, the fitting stops
 				// every ray toward this block: stopped, likewise; 1, nothing beyond the lamp's sphere: only the fitting's picture is

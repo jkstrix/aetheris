@@ -295,16 +295,34 @@ final class LampKeeping {
 		return Boolean.getBoolean(VOLUMES_ON) && !Boolean.getBoolean(VOLUMES_OFF) && !Boolean.getBoolean(AS_FIRST_ROUND);
 	}
 	/**
-	 * The switch that weighs the walk (third round): a kept lamp's ray the picture did not stop is asked by a query from the
-	 * sphere's edge with no walk first, as if every walk had failed at once (TracedSun's variant without LAMP_WALK). In the
-	 * street on the card the walk proved 1% of the lamps' questions clear and 63% went on to a query: this says what the
-	 * walk's blocks cost against the longer queries without it. The same answers either way.
+	 * The walk through the grids of blocks, before a kept lamp's ray the picture did not stop is asked by a query: gone by
+	 * default since the fourth round, on the card; this switch puts it back (TracedSun's variant with LAMP_WALK). Without it
+	 * the ray is asked from the sphere's edge at once, with the same answer. On the card the walk cost far more than the
+	 * queries it saved: frame rays in the street 8.04 ms with it, 6.34 without (it proved 2% of the questions clear there);
+	 * and on open ground with sixteen torches set out, where it was meant to pay, 5.65 with it and 2.26 without. The card's
+	 * own ray queries, which find nothing near quickly, beat a walk block by block. (Kept only for a faint lamp, by the setting
+	 * tracedFaintLamps: a faint lamp's ray is never asked, and is taken as stopped where the walk cannot prove it clear.)
 	 */
-	static final String NO_WALK = "aetheris.lampNoWalk";
+	static final String WALK = "aetheris.lampWalk";
 
-	/** Whether the walk is made (not switched off by NO_WALK). */
+	/**
+	 * The fourth round's measuring switch (on the card), {@code prop aetheris.lampMeasure N}: each bit takes a piece of the
+	 * lamps' work out of the frame's rays, to weigh it. It changes the picture, and is for measuring only. 1: no fitting's
+	 * picture read (every kept lamp's ray goes on to the walk); 2: no query (a ray not proven clear is taken to reach); 4:
+	 * every lamp in reach of a pixel and facing it taken to reach it, with nothing asked (what is left is walking the
+	 * group's list and the tests of reach). Each is its own variant of the ray shader (TracedSun's MEASURES).
+	 */
+	static final String MEASURE = "aetheris.lampMeasure";
+	static final int MEASURE_NO_PICTURE = 1, MEASURE_NO_QUERY = 2, MEASURE_NOTHING_ASKED = 4;
+
+	/** The measuring switch's bits this frame (MEASURE), 0 by default. */
+	static int measure() {
+		return Integer.getInteger(MEASURE, 0) & 7;
+	}
+
+	/** Whether the walk is made for every kept lamp's ray (the switch WALK), not for a faint lamp's alone. */
 	static boolean walkOn() {
-		return !Boolean.getBoolean(NO_WALK);
+		return Boolean.getBoolean(WALK);
 	}
 	/**
 	 * The faint lamps' share given by the setting at "Not for Faint Lamps" (tracedFaintLamps): a lamp giving a pixel less
@@ -669,12 +687,14 @@ final class LampKeeping {
 			vec3 toPixel = place - centre;
 			float away = length(toPixel);
 			vec2 jitter = vec2(hash(place * 61.0 + float(i) + 2.0 + turn), hash(place * 47.0 + float(i) + 9.0 + turn)) * 2.0 - 1.0;
+			#if (LAMP_MEASURE & 1) == 0
 			float stops = nearStops(slot, toPixel / away, away, jitter);
 			if (stops < 0.0)
 				return -1;
 			KEPT_HOW(HOW_PICTURE);
 			if (hash(place * 83.0 + float(i) + 5.0 + turn) < stops)
 				return 1;
+			#endif
 			// (A creature within the sphere this frame, which the picture was made without, or for a lamp apart any shape: the ray
 			// within the sphere asks them alone, by the lamps' loop's rules. Thrown down, nothing but the terrain counts in the lamp's own block,
 			// so only from where the ray leaves it; any other ray, all the way from the lamp. The same grain says which.)
@@ -693,8 +713,14 @@ final class LampKeeping {
 			if (until >= 1.0)
 				return 0;
 			#else
-			// (no walk, by the switch that weighs what it is worth: every ray the picture did not stop asked from the sphere)
+			// (no walk, as by default since the fourth round: every ray the picture did not stop asked from the sphere; but for a
+			// faint lamp, which is not asked and is taken as stopped where the walk cannot prove it clear, by the setting)
 			float until = 0.0;
+			if (faint) {
+				until = clearUntil(from + along * near + shift, from + along * reach + shift);
+				if (until >= 1.0)
+					return 0;
+			}
 			#endif
 			// (A lamp too faint at this pixel to matter, by the setting (tracedFaintLamps; off by default), whose way the walk
 			// could not prove clear: taken as stopped, not asked. Its light is lost only where something lies near its way
@@ -706,6 +732,9 @@ final class LampKeeping {
 			// hundredth of a block before: nothing can be met in the blocks before it. By the switch to compare, from the
 			// sphere's edge, as RT27 asked it.)
 			KEPT_HOW(HOW_QUERY);
+			#if (LAMP_MEASURE & 2) != 0
+			return 0;
+			#endif
 			#if LAMP_COUNTING && LAMP_WALK
 			countWalkWhy(centre + shift, from + along * reach + shift);
 			#endif

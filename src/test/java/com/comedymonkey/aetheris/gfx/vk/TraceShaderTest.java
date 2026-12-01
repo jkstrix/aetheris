@@ -88,7 +88,7 @@ class TraceShaderTest {
 	private static Spirv tracer(boolean debugMirror, int part, int variant) {
 		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shader.replace("%DEBUG_MIRROR%", Boolean.toString(debugMirror)).replace("%PART%", Integer.toString(part))
 			.replace("%VOLUMES%", (variant & TracedSun.VARIANT_VOLUMES) != 0 ? "1" : "0").replace("%COUNTING%", (variant & TracedSun.VARIANT_COUNTING) != 0 ? "1" : "0")
-			.replace("%WALK%", (variant & TracedSun.VARIANT_NO_WALK) != 0 ? "0" : "1"));
+			.replace("%WALK%", (variant & TracedSun.VARIANT_NO_WALK) != 0 ? "0" : "1").replace("%MEASURE%", Integer.toString(variant / TracedSun.VARIANTS)));
 		try {
 			return new Spirv(spirv);
 		} finally {
@@ -128,6 +128,9 @@ class TraceShaderTest {
 				assertFalse(read.isEmpty());
 				assertTrue(TracedSun.BINDINGS.containsAll(read), "part " + part + ", variant " + variant + " binds " + read);
 			}
+		// (and each piece the measuring switch takes out, RT28's fourth round: LampKeeping.MEASURE)
+		for (int measure = 1; measure < TracedSun.MEASURES; measure++)
+			assertTrue(TracedSun.BINDINGS.containsAll(tracer(false, 1, measure * TracedSun.VARIANTS).bindings), "measuring " + measure);
 		// what each part sends: the second the mirrored and bounced rays alone; the first everything else; the whole all
 		String rays = spaced(shader);
 		assertTrue(rays.contains("if (PART == 2) { if (pixel.x < size.x && pixel.y < size.y) mirroredAndBounced(pixel); return; }"));
@@ -1015,14 +1018,15 @@ class TraceShaderTest {
 		// (the walk compiled out only by the switch that weighs it, RT28's third round: then every ray the picture did not stop
 		// is asked from the sphere, the same answers)
 		assertTrue(rays.contains("#if LAMP_WALK float until = clearUntil(from + along * near + shift, from + along * reach + shift); if (until >= 1.0) return 0; #else"));
-		assertTrue(rays.contains("float until = 0.0; #endif"));
+		assertTrue(rays.contains("float until = 0.0; if (faint) { until = clearUntil(from + along * near + shift, from + along * reach + shift); "
+			+ "if (until >= 1.0) return 0; } #endif"));
 		assertTrue(shader.contains("#define LAMP_WALK %WALK%"));
-		assertEquals(0, TracedSun.variant() & TracedSun.VARIANT_NO_WALK, "the walk is there by default");
-		System.setProperty(LampKeeping.NO_WALK, "true");
+		assertEquals(TracedSun.VARIANT_NO_WALK, TracedSun.variant() & TracedSun.VARIANT_NO_WALK, "no walk by default, since the fourth round");
+		System.setProperty(LampKeeping.WALK, "true");
 		try {
-			assertEquals(TracedSun.VARIANT_NO_WALK, TracedSun.variant() & TracedSun.VARIANT_NO_WALK);
+			assertEquals(0, TracedSun.variant() & TracedSun.VARIANT_NO_WALK, "the switch puts it back");
 		} finally {
-			System.clearProperty(LampKeeping.NO_WALK);
+			System.clearProperty(LampKeeping.WALK);
 		}
 		// the own block's extent, and the grain that says which rays count as thrown down, as the owner's lamps have them
 		assertTrue(shader.contains("float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));"));
