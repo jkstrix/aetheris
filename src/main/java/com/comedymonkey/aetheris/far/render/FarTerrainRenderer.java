@@ -151,6 +151,14 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		long rayUnwantedNanos;
 		long readyNanos, unwantedNanos;
 		double distance;
+		/**
+		 * The patch one level coarser that lies under this one, and the four one level finer that lie over it (by
+		 * {@link #quarter}), each while it is held, null while it is not. Kept as patches are made and let go of (patch,
+		 * select), so that the frame's work asks a patch's neighbours in levels without a look-up in the map, each of which
+		 * boxed a key (review FAR8).
+		 */
+		Patch parent;
+		final Patch[] children = new Patch[4];
 
 		Patch(int level, int x, int z) {
 			this.level = level;
@@ -169,6 +177,11 @@ public final class FarTerrainRenderer implements AutoCloseable {
 
 		int blocks() {
 			return FarMesher.COLUMNS << level;
+		}
+
+		/** Which of its parent's four children it is: 1 for the east half, 2 for the south. */
+		int quarter() {
+			return (x & 1) | (z & 1) << 1;
 		}
 	}
 
@@ -201,19 +214,20 @@ public final class FarTerrainRenderer implements AutoCloseable {
 
 		/**
 		 * Makes the buffers hold this many patches and commands. The first call always makes them, whatever it asks for (a
-		 * frame with nothing in view writes the list's header all the same).
+		 * frame with nothing in view writes the list's header all the same). The occlusion test's buffers are made only when
+		 * it is asked for ({@code tested}), and made again with the others when those grow.
 		 */
-		void reserve(int count, int commandsWanted) {
-			if (commands != null && count <= capacity && commandsWanted <= commandCapacity)
-				return;
-			close();
-			capacity = Math.max(count + 64, capacity * 2);
-			commandCapacity = Math.max(commandsWanted + 256, commandCapacity * 2);
-			commands = device.createBuffer(new BufferDesc("far terrain/" + name + " commands", (long) commandCapacity * COMMAND_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-			patches = device.createBuffer(new BufferDesc("far terrain/" + name + " patches", (long) capacity * PATCH_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-			commandBytes = ByteBuffer.allocateDirect(commandCapacity * COMMAND_BYTES).order(ByteOrder.nativeOrder());
-			patchBytes = ByteBuffer.allocateDirect(capacity * PATCH_BYTES).order(ByteOrder.nativeOrder());
-			if (culled) {
+		void reserve(int count, int commandsWanted, boolean tested) {
+			if (commands == null || count > capacity || commandsWanted > commandCapacity) {
+				close();
+				capacity = Math.max(count + 64, capacity * 2);
+				commandCapacity = Math.max(commandsWanted + 256, commandCapacity * 2);
+				commands = device.createBuffer(new BufferDesc("far terrain/" + name + " commands", (long) commandCapacity * COMMAND_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+				patches = device.createBuffer(new BufferDesc("far terrain/" + name + " patches", (long) capacity * PATCH_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+				commandBytes = ByteBuffer.allocateDirect(commandCapacity * COMMAND_BYTES).order(ByteOrder.nativeOrder());
+				patchBytes = ByteBuffer.allocateDirect(capacity * PATCH_BYTES).order(ByteOrder.nativeOrder());
+			}
+			if (culled && tested && culls == null) {
 				culls = device.createBuffer(new BufferDesc("far terrain/" + name + " boxes", 16L + (long) capacity * CULL_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 				firstCommands = device.createBuffer(new BufferDesc("far terrain/" + name + " commands, first pass", (long) commandCapacity * COMMAND_BYTES, BufferUsage.GPU_ONLY,
 					MemoryCategory.FRAME));
@@ -535,6 +549,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		this.cameraY = cameraY;
 		this.cameraZ = cameraZ;
 		frame++;
+		switchesSet = switches();
 		if (uploads == null)
 			return;
 		uploads.beginFrame();
@@ -711,13 +726,57 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			}
 			releaseRays(patch);
 			freeSlot(patch);
+			unlink(patch);
 			each.remove();
 		}
 		selectVersion++;
 	}
 
 	private Patch patch(int level, int x, int z) {
-		return patches.computeIfAbsent(key(level, x, z), key -> new Patch(level, x, z));
+		long key = key(level, x, z);
+		Patch patch = patches.get(key);
+		if (patch != null)
+			return patch;
+		patch = new Patch(level, x, z);
+		patches.put(key, patch);
+		// its neighbours in levels, those of them held, and it theirs
+		Patch parent = patches.get(key(level + 1, x >> 1, z >> 1));
+		if (parent != null) {
+			patch.parent = parent;
+			parent.children[patch.quarter()] = patch;
+		}
+		if (level > 0)
+			for (int quarter = 0; quarter < 4; quarter++) {
+				Patch child = patches.get(key(level - 1, x * 2 + (quarter & 1), z * 2 + (quarter >> 1)));
+				if (child != null) {
+					patch.children[quarter] = child;
+					child.parent = patch;
+				}
+			}
+		return patch;
+	}
+
+	/** For the tests: whether every patch's parent and children are exactly the patches held at their places. */
+	boolean levelsLinked() {
+		for (Patch patch : patches.values()) {
+			if (patch.parent != patches.get(key(patch.level + 1, patch.x >> 1, patch.z >> 1)))
+				return false;
+			for (int quarter = 0; quarter < 4; quarter++) {
+				Patch child = patch.level == 0 ? null : patches.get(key(patch.level - 1, patch.x * 2 + (quarter & 1), patch.z * 2 + (quarter >> 1)));
+				if (patch.children[quarter] != child)
+					return false;
+			}
+		}
+		return true;
+	}
+
+	/** A patch is let go of: its neighbours in levels no longer have it. */
+	private static void unlink(Patch patch) {
+		if (patch.parent != null)
+			patch.parent.children[patch.quarter()] = null;
+		for (Patch child : patch.children)
+			if (child != null)
+				child.parent = null;
 	}
 
 	/** Coarser first, so that there is something to see everywhere before anything is refined; then nearest first. */
@@ -752,6 +811,10 @@ public final class FarTerrainRenderer implements AutoCloseable {
 
 	/**
 	 * Asks for a patch's tiles and, when they have all been answered, meshes it on a worker. Never waits.
+	 * <p>
+	 * The 36 requests are made on a worker as well, not here: a frame may hand out {@code workerCount * 3} patches, and after
+	 * a teleport or in fast flight that was as many as 864 requests on the render thread, each a few allocations and a
+	 * look-up in the store (review FAR8). A source may be asked from any thread (FarTileSource).
 	 *
 	 * @param rayOnly for its quads in the rays' world alone (it is drawn already, and the tracer has not got them)
 	 */
@@ -759,6 +822,11 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		// (made into what the tracer holds on the worker too, while there is a tracer to give it to)
 		boolean forRays = rays != null;
 		int link = rayLink;
+		workers.execute(() -> request(patch, version, from, rayOnly, forRays, link));
+	}
+
+	/** On a worker: asks for a patch's tiles, and meshes it on a worker once they have all been answered (ask). */
+	private void request(Patch patch, int version, FarTileSource from, boolean rayOnly, boolean forRays, int link) {
 		@SuppressWarnings({"unchecked", "rawtypes"})
 		CompletableFuture<FarTile>[] asked = new CompletableFuture[FarMesher.INPUT_TILES * FarMesher.INPUT_TILES];
 		for (int z = 0; z < FarMesher.INPUT_TILES; z++)
@@ -1027,7 +1095,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 
 	/** Whether the patch one level coarser has ground under the whole of this one, and so can take over from it. */
 	private boolean parentCovers(Patch patch) {
-		Patch parent = patches.get(key(patch.level + 1, patch.x >> 1, patch.z >> 1));
+		Patch parent = patch.parent;
 		if (parent == null || !parent.drawable())
 			return false;
 		int tileX = (patch.x & 1) * 2, tileZ = (patch.z & 1) * 2;
@@ -1052,7 +1120,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		boolean parentCovers = fades && parentCovers(patch);
 		if (fades && patch.level > 0)
 			for (int quarter = 0; quarter < 4; quarter++) {
-				Patch child = patches.get(key(patch.level - 1, patch.x * 2 + (quarter & 1), patch.z * 2 + (quarter >> 1)));
+				Patch child = patch.children[quarter];
 				if (child == null || !child.drawable() || child.quads == 0)
 					continue;
 				for (int tile = 0; tile < 16; tile++)
@@ -1278,21 +1346,26 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 */
 	private static final String[] SWITCHES = {"farOcclusion", "farAllFaces", "farNeverWhole", "farNoCurtains", "farShortCurtains", "farVerticesOnly",
 		"farEmptyCommands", "farPlainFragments", "farSkipNear", "farNoWater", "farHalf", "farOneCommand", "farAllCurtains", "farFullVertices", "farOldOrder"};
+	/** The switches' property names, made once: they were joined anew for each switch every frame (review FAR8). */
+	private static final String[] SWITCH_KEYS = java.util.Arrays.stream(SWITCHES).map(name -> "aetheris." + name).toArray(String[]::new);
 	static final int SWITCH_OCCLUSION = 1, SWITCH_ALL_FACES = 2, SWITCH_NEVER_WHOLE = 4, SWITCH_NO_CURTAINS = 8, SWITCH_SHORT_CURTAINS = 16,
 		SWITCH_VERTICES_ONLY = 32, SWITCH_EMPTY_COMMANDS = 64, SWITCH_PLAIN_FRAGMENTS = 128, SWITCH_SKIP_NEAR = 256, SWITCH_NO_WATER = 512, SWITCH_HALF = 1024,
 		SWITCH_ONE_COMMAND = 2048, SWITCH_ALL_CURTAINS = 4096, SWITCH_FULL_VERTICES = 8192, SWITCH_OLD_ORDER = 16384;
 
 	/**
-	 * Reads the switches ({@link #SWITCHES}) for this frame. One is on unless set to false: the order and calls of before
+	 * Reads the switches ({@link #SWITCHES}), once a frame at its start ({@link #frame}), so that the dev remote's "prop" still
+	 * flips them in a running game. One is on unless set to false: the order and calls of before
 	 * (farOldOrder). Measured on the card on 2026-11-30 at native 3840x2160 over the lake, with the lean hand-over: the
 	 * far stage 0.316 ms of the GPU in the old order against 0.363 to 0.369 nearest first within each buffer, the CPU the
 	 * same. So the old order is how far terrain is drawn, and "prop aetheris.farOldOrder false" gives the other to compare.
 	 */
-	private int switches() {
+	private static int switches() {
 		int set = 0;
-		for (int i = 0; i < SWITCHES.length; i++)
-			if (1 << i == SWITCH_OLD_ORDER ? !"false".equalsIgnoreCase(System.getProperty("aetheris." + SWITCHES[i])) : Boolean.getBoolean("aetheris." + SWITCHES[i]))
+		for (int i = 0; i < SWITCH_KEYS.length; i++) {
+			String value = System.getProperty(SWITCH_KEYS[i]);
+			if (1 << i == SWITCH_OLD_ORDER ? !"false".equalsIgnoreCase(value) : "true".equalsIgnoreCase(value))
 				set |= 1 << i;
+		}
 		return set;
 	}
 
@@ -1303,11 +1376,14 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	/**
 	 * Chooses the patches to draw into the G-buffer this frame (those in view, less those wholly under the game's own
 	 * terrain), the order they are drawn in and with which shader, and writes their commands, their numbers for the shaders
-	 * and the boxes the occlusion test tests.
+	 * and, for the occlusion test, the boxes it tests.
 	 *
+	 * @param tested whether for the occlusion test (drawFirst): only then does a patch take a place in what was seen last
+	 *               frame, and are the boxes written and sent; with the test off, as it is unless asked for, none of that is
+	 *               read (review FAR8)
 	 * @return how many triangles the commands hold
 	 */
-	private long choose(Matrix4fc viewProjection) {
+	private long choose(Matrix4fc viewProjection, boolean tested) {
 		drawCalls = 0;
 		patchesDrawn = 0;
 		trianglesDrawn = 0;
@@ -1320,7 +1396,6 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		double reach = rings.reach();
 		long now = System.nanoTime();
 		float covers = coverBlocks(), dissolve = dissolveBlocks();
-		switchesSet = switches();
 		boolean allFaces = switched(SWITCH_ALL_FACES), neverWhole = switched(SWITCH_NEVER_WHOLE);
 		// (curtains end at the world's floor only while the camera is above it: from below the floor they can be seen there)
 		boolean shortCurtains = switched(SWITCH_SHORT_CURTAINS) && worldFloor != Integer.MIN_VALUE && cameraY >= worldFloor;
@@ -1353,7 +1428,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		int commandsAtMost = 0;
 		for (Patch patch : list.chosen)
 			commandsAtMost += 6 + Math.max(1, FarFaces.curtainLines(patch.faceLines));
-		list.reserve(count, commandsAtMost);
+		list.reserve(count, commandsAtMost, tested);
 		list.calls.clear();
 		int command = 0, kept = 0, callFrom = 0;
 		boolean callWhole = false;
@@ -1375,15 +1450,17 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			callBand = band;
 			callWhole = patch.whole;
 			describe(list.patchBytes, kept * PATCH_BYTES, patch, shaderSwitches);
-			if (patch.slot < 0)
-				patch.slot = takeSlot();
-			// for the occlusion test (far/cull.comp, FarCull): its commands, and its box and its curtains' box, relative to the camera
-			int at = 16 + kept * CULL_BYTES, blocks = patch.blocks();
-			float x = (float) ((double) patch.x * blocks - cameraX), z = (float) ((double) patch.z * blocks - cameraZ);
-			list.cullBytes.putInt(at, command).putInt(at + 4, (int) counts[0]).putInt(at + 8, (int) counts[1]).putInt(at + 12, patch.slot);
-			list.cullBytes.putFloat(at + 16, x).putFloat(at + 20, (float) (patch.minY - cameraY)).putFloat(at + 24, z).putFloat(at + 28, (float) (curtainFoot - cameraY));
-			list.cullBytes.putFloat(at + 32, x + blocks).putFloat(at + 36, (float) (patch.maxY - cameraY)).putFloat(at + 40, z + blocks)
-				.putFloat(at + 44, (float) (patch.curtainTop - cameraY));
+			if (tested) {
+				if (patch.slot < 0)
+					patch.slot = takeSlot();
+				// for the occlusion test (far/cull.comp, FarCull): its commands, and its box and its curtains' box, relative to the camera
+				int at = 16 + kept * CULL_BYTES, blocks = patch.blocks();
+				float x = (float) ((double) patch.x * blocks - cameraX), z = (float) ((double) patch.z * blocks - cameraZ);
+				list.cullBytes.putInt(at, command).putInt(at + 4, (int) counts[0]).putInt(at + 8, (int) counts[1]).putInt(at + 12, patch.slot);
+				list.cullBytes.putFloat(at + 16, x).putFloat(at + 20, (float) (patch.minY - cameraY)).putFloat(at + 24, z).putFloat(at + 28, (float) (curtainFoot - cameraY));
+				list.cullBytes.putFloat(at + 32, x + blocks).putFloat(at + 36, (float) (patch.maxY - cameraY)).putFloat(at + 40, z + blocks)
+					.putFloat(at + 44, (float) (patch.curtainTop - cameraY));
+			}
 			list.chosen.set(kept++, patch);
 			patchesWhole += patch.whole ? 1 : 0;
 			command += written;
@@ -1392,11 +1469,13 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		list.chosen.subList(kept, count).clear();
 		if (command > callFrom)
 			list.calls.add(new int[] {callFrom, command - callFrom, callGroup, callWhole ? 1 : 0});
-		list.cullBytes.putInt(0, kept).putInt(4, 0).putInt(8, 0).putInt(12, 0);
+		if (tested)
+			list.cullBytes.putInt(0, kept).putInt(4, 0).putInt(8, 0).putInt(12, 0);
 		if (command > 0) {
 			device.writeBuffer(list.commands, 0, list.commandBytes.slice(0, command * COMMAND_BYTES));
 			device.writeBuffer(list.patches, 0, list.patchBytes.slice(0, kept * PATCH_BYTES));
-			device.writeBuffer(list.culls, 0, list.cullBytes.slice(0, 16 + kept * CULL_BYTES));
+			if (tested)
+				device.writeBuffer(list.culls, 0, list.cullBytes.slice(0, 16 + kept * CULL_BYTES));
 		}
 		list.commandCount = command;
 		patchesDrawn = kept;
@@ -1442,7 +1521,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			clearDrawn();
 			return 0;
 		}
-		choose(viewProjection);
+		choose(viewProjection, false);
 		occlusionTested = false;
 		drawList(viewList, viewList.commands, target, discardingNow(), wholeNow(), indices, uniforms, true);
 		return (int) trianglesDrawn;
@@ -1471,10 +1550,10 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		}
 		// The test is off unless asked for (-Daetheris.farOcclusion=true, or the dev remote's "prop"): on the card it hid
 		// nothing over the lake and its passes cost more than it saved. Off, the second pass draws everything in view.
-		if (!Boolean.getBoolean("aetheris.farOcclusion") || Boolean.getBoolean("aetheris.farEmptyCommands"))
+		if (!switched(SWITCH_OCCLUSION) || switched(SWITCH_EMPTY_COMMANDS))
 			return 0;
 		readCullCounts();
-		choose(viewProjection);
+		choose(viewProjection, true);
 		firstPassFrame = frame;
 		if (viewList.commandCount == 0)
 			return 0;
@@ -1672,7 +1751,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		int count = to - from;
 		if (count <= 0)
 			return 0;
-		list.reserve(count, count * 7);
+		list.reserve(count, count * 7, false);
 		list.calls.clear();
 		long now = System.nanoTime();
 		int command = 0, callFrom = 0, callGroup = -1;
@@ -1751,7 +1830,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 
 	private boolean replaced(Patch patch) {
 		for (int quarter = 0; quarter < 4; quarter++) {
-			Patch child = patches.get(key(patch.level - 1, patch.x * 2 + (quarter & 1), patch.z * 2 + (quarter >> 1)));
+			Patch child = patch.children[quarter];
 			if (child == null || !child.drawable() || !child.whole())
 				return false;
 		}
