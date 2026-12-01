@@ -63,7 +63,7 @@ a reproduction is needed before any fix.
 | RT-A2 | Ray tracing | 4 (plan only) | Valid | Not started | Medium | Medium | No | Not measured |
 | RT-A6 | Ray tracing | 4 (plan only) | Valid in code; effect unproven (re-evaluate) | Not started | Medium | High | No | Not measured |
 | TR9 | Memory | 2 | Valid | Not started | Low | Low | No | Not measured |
-| VK8 | Memory | 1 | Valid; re-read in code 2026-12-01 | Investigated, no commit | Low | Low | No | Rescale (DLSS, 6×): dedicated VRAM 6.5→14.9 GB with far-settle gate; closing Win32 handles after GL import unchanged; suspect NGX/DLSS or counter—not far terrain load |
+| VK8 | Memory | 1 | Valid; re-read in code 2026-12-01 | Blocked (no commit) | Low | Low | No | Isolation (4× rescale, settled): DLSS+trace ~1690 MB/round; TAA+trace ~1080; DLSS−trace ~610. Review handle-close after GL import retried—dedicated VRAM slope unchanged (~5873→10934 vs ~6447→11512). Next: NGX feature teardown, tracer resize without shared import, non-counter verify |
 | FAR10 | Memory | unassigned: changes picture | Valid | Not started | Low | Low | No | Not measured |
 | RT-A8 | Memory | 2 | Valid | Not started | Low | Low | No | Not measured |
 | RT-A7 | Memory | 3 | Valid | Not started | Low | Medium | No | Not measured |
@@ -147,3 +147,17 @@ a reproduction is needed before any fix.
 Typical settle times (Bench World street, view 12): initial setup ~4–5 s; after each rescale round ~3–8 s before bench. Empty void: immediate (far off).
 
 **Earlier numbers vs settle gate:** `vk8-before-rescale` VRAM slope (~1.69 GB/run, 6.7→15.1 GB) matches `vk8-before-settled` (6.5→14.9 GB)—rescales were **not** mostly far-terrain inflation. Pre-settle five-scene `baseline` FPS may be biased low while far loaded; VK1 DLSS soak less affected. Re-take full baseline when comparing future fixes.
+
+### VK8 isolation (`7710adc`, four rescale rounds × 120 frames, fresh game per scene)
+
+| Scene | DLSS | Ray trace | VRAM at settle (r1) | VRAM end (r4) | MB/round | FPS (avg / 1% low) |
+|---|---|---|---|---|---|---|
+| `rescale` | on | on | 6447 MB | 11512 MB | ~1688 | ~221 / ~51 |
+| `rescale-taa` | off (TAA) | on | 4937 MB | 8168 MB | ~1080 | ~266 / ~54 |
+| `rescale-notrace` | on | off | 4219 MB | 6059 MB | ~610 | ~322 / ~48 |
+
+Both **DLSS** (`ensureSizes` / NGX feature + four shared textures) and **traced resize** (`TracedSun.depthImage` three shared RGBA images) contribute; growth is not far terrain.
+
+**Handle fix attempt (reverted, not committed):** `releaseImportedHandle` after every OpenGL import plus close on shared image/semaphore destroy. `vk8-after-fix` rescale: 5873→10934 MB (~1687 MB/round), frame times within prior spread—**no verified win** on Windows dedicated process VRAM.
+
+**Next investigation:** Whether NGX retains memory outside exported handles (`Dlss.Feature.close` / `NgxBridge.memoryBytes`); pure OpenGL resize path with TAA (no Vulkan shared textures on rescale but still ~1 GB/round); DXGI or tooling beyond `\GPU Process Memory\...\Dedicated Usage`.

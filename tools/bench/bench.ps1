@@ -81,6 +81,7 @@ function Poll-FarSettleVram([string]$LogPath, [ref]$Offset, [string]$Scene, [str
 		$lineM = [regex]::Match($chunk.Substring([math]::Max(0, $m.Index - 0), [math]::Min(400, $chunk.Length - $m.Index)), 'Far settle:[^\r\n]+')
 		$ok = $m.Groups[1].Value.StartsWith('ok')
 		$sec = if ($ok) { $m.Groups[2].Value } else { $m.Groups[3].Value }
+		Start-Sleep -Milliseconds 80
 		[void]$Events.Add([pscustomobject]@{
 			label = $Label; scene = $Scene; script = $Script; settled = $(if ($ok) { 1 } else { 0 }); farSettleSec = $sec
 			vramMb = (Sample-VramMb $GamePid); note = $(if ($lineM.Success) { $lineM.Value.Trim() } else { '' })
