@@ -416,3 +416,11 @@ if (project.hasProperty('devMark')) {
         jvmArgs "-Dwrmark=${project.property('devMark')}"
     }
 }
+
+// -PdevJfr=path records the game with Java Flight Recorder into that file (the "profile" settings: stacks every 10 ms,
+// collector pauses, locks), for finding where the worst frames go (batch 3, item 7)
+if (project.hasProperty('devJfr')) {
+    tasks.matching { it.name == 'runClientWorld' }.configureEach {
+        jvmArgs "-XX:StartFlightRecording=filename=${project.property('devJfr')},settings=profile,dumponexit=true"
+    }
+}

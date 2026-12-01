@@ -10,7 +10,9 @@ param(
 	[Parameter(Mandatory = $true)][string]$Label,
 	[string[]]$Scenes = @('empty', 'typical', 'lights64', 'longdraw', 'stress'),
 	[int]$Frames = 600,
-	[int]$Repeats = 3
+	[int]$Repeats = 3,
+	# more Gradle arguments for the game, e.g. -GradleArgs '-PdevJfr=E:/flight.jfr'
+	[string[]]$GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'
 # (through -File a list arrives as one string)
@@ -110,7 +112,7 @@ function Stop-Game {
 
 function Start-Game([string]$World, [string]$Log) {
 	Remove-Item "$Dev\*" -Force -ErrorAction SilentlyContinue
-	$gradleArgs = @('runClientWorld', "`"-Pworld=$World`"", '-PdevRemote', '-PdevPrefix=bench', "-PdevMark=$Mark", '--console=plain')
+	$gradleArgs = @('runClientWorld', "`"-Pworld=$World`"", '-PdevRemote', '-PdevPrefix=bench', "-PdevMark=$Mark", '--console=plain') + $GradleArgs
 	Start-Process -FilePath "$Root\gradlew.bat" -ArgumentList $gradleArgs -WorkingDirectory $Root -RedirectStandardOutput $Log -RedirectStandardError "$Log.err" -WindowStyle Hidden | Out-Null
 	for ($i = 0; $i -lt 120; $i++) {
 		Start-Sleep 5

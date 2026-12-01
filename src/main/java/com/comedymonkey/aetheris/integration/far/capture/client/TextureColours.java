@@ -12,6 +12,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
@@ -60,15 +61,24 @@ public final class TextureColours implements FarMaterials.Colours {
 
 	/** Per texture: its average red, green and blue in linear light, and how much of it is not see-through (0 to 1). */
 	private final Map<TextureAtlasSprite, float[]> averages;
-	/** The atlas's own table of textures at the time; a different one means resources were reloaded. */
+	/** The atlas's own table of textures at the time, for looking textures up by name. */
 	private final Map<ResourceLocation, TextureAtlasSprite> source;
+	/**
+	 * The atlas's missing-texture sprite at the time: the game makes a new one each time it reloads the atlas, so another
+	 * one there means resources were reloaded. (The table itself cannot say: NeoForge's getTextures hands out a new
+	 * wrapper round it at every call, so a table compared by identity was "reloaded" at every tick, and every block
+	 * texture's average was read again twenty times a second on the render thread: found by profiling the flight, batch 3.)
+	 */
+	@Nullable
+	private final TextureAtlasSprite missing;
 	private final BlockRenderDispatcher blocks;
 	private final BlockColors blockColors;
 
-	private TextureColours(Map<TextureAtlasSprite, float[]> averages, Map<ResourceLocation, TextureAtlasSprite> source, BlockRenderDispatcher blocks,
-		BlockColors blockColors) {
+	private TextureColours(Map<TextureAtlasSprite, float[]> averages, Map<ResourceLocation, TextureAtlasSprite> source, @Nullable TextureAtlasSprite missing,
+		BlockRenderDispatcher blocks, BlockColors blockColors) {
 		this.averages = averages;
 		this.source = source;
+		this.missing = missing;
 		this.blocks = blocks;
 		this.blockColors = blockColors;
 	}
@@ -80,12 +90,27 @@ public final class TextureColours implements FarMaterials.Colours {
 		Map<TextureAtlasSprite, float[]> averages = new IdentityHashMap<>(textures.size() * 2);
 		for (TextureAtlasSprite sprite : textures.values())
 			averages.put(sprite, average(sprite));
-		return new TextureColours(averages, textures, mc.getBlockRenderer(), mc.getBlockColors());
+		return new TextureColours(averages, textures, missingSprite(atlas), mc.getBlockRenderer(), mc.getBlockColors());
 	}
 
-	/** Whether the game's textures are no longer the ones this was read from. Render thread only. */
+	/**
+	 * Whether the game's textures are no longer the ones this was read from: the atlas has another missing-texture
+	 * sprite. Not while the atlas is being reloaded (it has none then): the next tick after, when it is ready. Render
+	 * thread only.
+	 */
 	public boolean stale(Minecraft mc) {
-		return mc.getModelManager().getAtlas(InventoryMenu.BLOCK_ATLAS).getTextures() != source;
+		TextureAtlasSprite now = missingSprite(mc.getModelManager().getAtlas(InventoryMenu.BLOCK_ATLAS));
+		return now != null && now != missing;
+	}
+
+	/** The atlas's missing-texture sprite, or null while it has none (between clearing and filling it on a reload). */
+	@Nullable
+	private static TextureAtlasSprite missingSprite(TextureAtlas atlas) {
+		try {
+			return atlas.getSprite(MissingTextureAtlasSprite.getLocation());
+		} catch (IllegalStateException e) {
+			return null;
+		}
 	}
 
 	private static float[] average(TextureAtlasSprite sprite) {
