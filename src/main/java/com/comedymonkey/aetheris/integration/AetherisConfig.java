@@ -45,6 +45,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue REFLECTIONS;
 	public static final ModConfigSpec.BooleanValue LIGHT_SOURCES;
 	public static final ModConfigSpec.BooleanValue HELD_LIGHTS;
+	// how far lamps light what is round them in their own colour (docs/phases/16-far-lamps.md)
+	public static final ModConfigSpec.IntValue LAMP_DISTANCE;
 	public static final ModConfigSpec.BooleanValue WATER_RIPPLES;
 	public static final ModConfigSpec.BooleanValue RELIGHT_ENTITIES;
 	public static final ModConfigSpec.BooleanValue VEIL_LIGHTS;
@@ -119,6 +121,10 @@ public final class AetherisConfig {
 			.comment("A torch or other light in the hand lights what is round you. Seen only: it does not change the game's light levels. Needs lightSources.")
 			.translation("aetheris.options.heldLights")
 			.define("heldLights", true);
+		LAMP_DISTANCE = builder
+			.comment("How far away, in blocks, lamps still light what is round them in their own colour, with their pool of light, their highlights and the way they are thrown, out to the game's render distance at most. The 63 nearest are lit with ray-traced shadows (or shadow pictures without ray tracing); every other lamp within this distance is lit by the same rule without rays, what stops its light taken from the game's light level, as lamps were before ray tracing. 48, 64, 96, 128, 192 or 256; other values are rounded to the nearest of these. At 48 only the 63 near lamps are lit so, as before this setting, and lamps beyond them are left to the game's light levels, without colour. Needs lightSources.")
+			.translation("aetheris.options.lampDistance")
+			.defineInRange("lampDistance", 256, 48, 256);
 		VEIL_LIGHTS = builder
 			.comment("Lights other mods make through Veil (Flight Goggles Compat's coloured lamps among them) light the terrain, entities and everything else in Aetheris's lighting, with their colour, flicker and warm-up, and terrain stops their light; Veil then does not draw those lights over the picture itself. Off leaves them to Veil as before, which lights entities and not Aetheris's terrain. Does nothing without Veil. Needs lightSources.")
 			.translation("aetheris.options.veilLights")
@@ -279,6 +285,18 @@ public final class AetherisConfig {
 	public static int shadowResolution() {
 		int asked = SHADOW_RESOLUTION.get();
 		return asked < 3072 ? 2048 : asked < 6144 ? 4096 : 8192;
+	}
+
+	/** The steps of Lamp Distance, in blocks (docs/phases/16-far-lamps.md): 48 is no far lamps at all. */
+	public static final java.util.List<Integer> LAMP_DISTANCES = java.util.List.of(48, 64, 96, 128, 192, 256);
+
+	/** Lamp Distance as set, rounded to the nearest of its steps. */
+	public static int lampDistance() {
+		int asked = LAMP_DISTANCE.get(), nearest = LAMP_DISTANCES.get(0);
+		for (int step : LAMP_DISTANCES)
+			if (Math.abs(step - asked) < Math.abs(nearest - asked))
+				nearest = step;
+		return nearest;
 	}
 
 	public static boolean showOverlay() {

@@ -84,7 +84,12 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 			toggle("heldLights", AetherisConfig.HELD_LIGHTS.get(), AetherisConfig.HELD_LIGHTS::set),
 			new OptionInstance<>("aetheris.options.lightShadows", tip("lightShadows"),
 				(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.literal(Integer.toString(value))),
-				new OptionInstance.IntRange(0, 8), AetherisConfig.LIGHT_SHADOWS.get(), AetherisConfig.LIGHT_SHADOWS::set));
+				new OptionInstance.IntRange(0, 8), AetherisConfig.LIGHT_SHADOWS.get(), AetherisConfig.LIGHT_SHADOWS::set),
+			// how far lamps are lit in their own colour (docs/phases/16-far-lamps.md)
+			new OptionInstance<>("aetheris.options.lampDistance", tip("lampDistance"),
+				(caption, value) -> Options.genericValueLabel(caption, value <= 48 ? Component.translatable("aetheris.options.lampDistance.near")
+					: Component.translatable("aetheris.options.blocks", value)),
+				new OptionInstance.Enum<>(AetherisConfig.LAMP_DISTANCES, Codec.INT), AetherisConfig.lampDistance(), AetherisConfig.LAMP_DISTANCE::set));
 		list.addSmall(toggle("relightEntities", AetherisConfig.RELIGHT_ENTITIES.get(), AetherisConfig.RELIGHT_ENTITIES::set));
 		// Create, Sable and Flywheel (docs/phases/13-create-and-sub-levels.md)
 		list.addSmall(toggle("movingStructures", AetherisConfig.MOVING_STRUCTURES.get(), AetherisConfig.MOVING_STRUCTURES::set),

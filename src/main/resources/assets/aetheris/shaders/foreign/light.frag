@@ -226,6 +226,9 @@ void main() {
 				break;
 			}
 		}
+		// (and the far lamps' blocks likewise, in the cell of their grid this is in: docs/phases/16-far-lamps.md)
+		if (glows == 0.0)
+			glows = farFittingGlow(position, most);
 	}
 	// And what glows of a creature drawn without the mark above (a mod's glowing parts drawn its own way): in the dark it
 	// is known by being drawn far brighter than anything the light of the place could show. (That rule tells nothing where

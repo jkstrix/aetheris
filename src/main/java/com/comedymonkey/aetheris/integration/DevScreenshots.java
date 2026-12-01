@@ -486,6 +486,8 @@ final class DevScreenshots {
 				LOGGER.info("  {}", AutoExposure.describe());
 			LOGGER.info("  shadow maps drawn that frame: {}; light sources in use: {}; light shadow pictures drawn: {}", engine.terrainRenderer().shadowRedraws(), engine.terrainRenderer().lightsInUse(),
 					engine.terrainRenderer().lightShadowRedraws());
+			// the far lamps: how many, and their grid, and when it was last built (docs/phases/16-far-lamps.md)
+			LOGGER.info("  light sources {}", engine.terrainRenderer().describeFarLamps());
 		}
 		// the whole frame, part by part, on the CPU and on the GPU, the parts adding up to the frame (diag.WholeFrame;
 		// docs/phases/15-the-whole-frame-accounted-for.md); with vanilla rendering, the CPU alone
