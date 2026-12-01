@@ -58,9 +58,10 @@ costs more to trace than one found item by item.
 | **14** | Picture: one denoiser, and resampled lamps and bounce | item 10, item 11 (LMP8), item 12 (RT-A11) | XL; the owner watches the street and the lake in motion. Likely more than one sitting |
 | **15** | Data formats | item 19 (TR11, SH14, RT-A9), SH15 | Five bench scenes, video memory, the stills match (SH15 changes the picture: the owner looks) |
 
-### Batch 1, in progress
+### Batch 1: passed 2026-12-01
 
-Each item below is committed on its own and its unit tests pass; none is ticked until the batch's test passes. The
+Each item below is committed on its own with its unit tests passing, and the batch's test passed; the done ones are ticked
+in their sections. The
 check is `tools/bench/check.ps1` (native 3840x2160, a pristine copy of the test world, four places in the street of
 lights, a report, a still and three timed runs at each) and `tools/bench/check-compare.py` (added for this; commit
 `4a79672`). `EngineShadersTest` (`d515976`) now compiles every OpenGL program the terrain renderer builds, so a shader
@@ -84,11 +85,27 @@ mistake fails the unit tests.
 | LMP11 | Done: one texel drawn by the blend's weights | `88332d6`, test `a4422b9` |
 | LMP10 | Done: the air's answers in two 32-bit whole numbers (16.6 MB less at native) | `b1b9e2b` |
 | LMP3 | Done: a section stored again with the same shape no longer redraws shadow pictures | `02029fb` |
-| RT30, LMP16, TD10, LMP5 | Being done in a worktree (branch `rt30`): the volumes, counting, measuring and comparing switches out; the walk kept for Faint Lamp Rays 2, its grids fed only when read | |
+| RT30, LMP16, TD10, LMP5 | Done: the lamps' volumes, the counting, `lampMeasure` and the comparing switches out (1,728 lines out, 230 in; the pipelines' table 3 by 2, not 3 by 128); `lampRaysEveryPixel` and the walk kept, the walk's grids fed only in a frame that reads them (Faint Lamp Rays 2 or `lampWalk`) and made afresh when fed again. The default ray shader does what it did: its SPIR-V differed only by four unused constants with the compiled-out families gone, and optimises to the same module with the never-set switch bits read as nought | `58d94f5` |
 | LMP2 | Done: the terrain's lights kept from the last walk (2 blocks wider) and chosen among again from there; the same choice | `e4ea5c2` |
 | LMP14 | The steadying pass's half done (each lamp taken apart once a group, in shared memory). The lighting pass's half, with SH9's record decoded on the CPU, is left: it widens the frame's uniform block, which the tracer copies too, for 0.03 to 0.1 ms | `38d4269` |
-| RT-A10 | To do after RT30, which changes the same function | |
+| RT-A10 | Done: no lamp list gathered by a group in a frame with no lamps, nor where none of its pixels has a ray start | `2eb530a` |
 | RT-A3 | **Set aside.** Its exact part (no maps when nothing reads them) almost never applies: entities, water, glass and the hand fall back to them. Its real part (traced again only when the scene changes) needs a whole-scene change signal, and gains nothing in the street, where the turning beacon changes the scene every frame. To be taken up with item 17 (refitting), which needs the same signal | |
+
+**The batch's test.** The first comparison of stills could not decide: two runs of the same build differed by clouds,
+water and flicker, which move with the game's clock. The check now holds that clock still (`prop aetheris.devClock`,
+`3c8a186`), and the before build was `afe39c6` with only that change. Medians of three runs of 600 frames at native
+3840x2160, before against after:
+
+| Place | Still, mean difference of 255 | fps | GPU ms | CPU ms | Worst frame ms |
+|---|---|---|---|---|---|
+| Street at night, looking east | 0.74 | 89.6 to 90.6 (+1.1%) | 11.16 to 11.06 | 7.06 to 6.98 | 32.9 to 33.2 |
+| Street at night, looking west | 0.82 | 74.9 to 76.7 (+2.5%) | 13.36 to 13.10 | 7.81 to 7.06 | 54.8 to 41.3 |
+| Street at noon | 0.82 | 90.4 to 92.6 (+2.4%) | 11.06 to 10.85 | 7.37 to 6.90 | 44.3 to 30.4 |
+| High over the street at noon | 1.81 | 138.6 to 139.6 (+0.8%) | 7.26 to 7.16 | 5.05 to 4.95 | 25.3 to 24.6 |
+
+Every still within 2 of 255 (two runs of one build differ by 0.8 to 2.0). Between sessions the same build's figures
+move by 3 to 4%, so the gains are small and within that, but none is a loss. Under Khronos's validation layer
+(`-Validation`, the street at night and high at noon): the layer on every Vulkan instance, no finding.
 
 **Not in a batch:**
 - **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
@@ -216,7 +233,8 @@ are compared on stills against the exact path and then given to the owner to wat
     - switch each traced feature off and on again, with `report` after each, three alternations in one session;
     - record the result as a table in `docs/phases/` for this plan and for O7.
   - **Why first.** Every gain below is quoted against figures this table replaces. Item 1 in particular may move them.
-- [ ] **2. Put host-written ray data in video memory** (roadmap item 1)
+- [x] **2. Put host-written ray data in video memory** (roadmap item 1)
+  Done `fc3205e`: the section table, lights, far terrain's frame, the sun maps' views and the lamps' frame block were in system memory (type 2, the 48 GB heap) and are in the card's own (type 4, Resizable BAR, 32 GB). The frame's rays did not move measurably (2.92 to 2.98 ms in the street at night, 0.74 to 0.73 high over it): the card's caches hid the bus.
   - **Now.** `VD.createBuffer` asks a buffer the CPU writes for `HOST_VISIBLE | HOST_COHERENT` and takes the first memory
     type that has both (`VD:1146`, `VD:2612-2618`). On NVIDIA under Windows the first such type is usually system memory.
     The DEVICE_LOCAL type the CPU can also write (Resizable BAR) is listed after it. The tracer makes these buffers that
@@ -238,23 +256,23 @@ are compared on stills against the exact path and then given to the owner to wat
     reads across PCIe, and the gain could be a sizeable part of the 2.5 ms of "everything but lamps". If it is already in
     video memory, the gain is nothing and the check costs an hour.
   - **Risk.** Low. ReBAR memory is limited on some systems, which the fallback covers.
-  - [ ] **LMP13** What every pixel reads about the lamps lives in system memory, not on the card (Shader; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
+  - [x] **LMP13** What every pixel reads about the lamps lives in system memory, not on the card (Shader; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 - [ ] **3. Picture-neutral ray and shader quick wins** (roadmap item 3)
   Each is small, cheap and changes nothing in the picture; measure each against item 1's table. Reasoned at 0.2 to
   0.6 ms together in the street.
-  - [ ] **LMP5** The grids of blocks are still made every frame, though the walk that read them is off (Ray tracing; risk Low, difficulty Low)
+  - [x] **LMP5** The grids of blocks are still made every frame, though the walk that read them is off (Ray tracing; risk Low, difficulty Low)
   - [ ] **RT-A3** The sun's maps are traced every frame, 2.1 million texels, whether or not anything changed or reads them (Ray tracing; risk Low, difficulty Medium)
-  - [ ] **LMP11** The picture is read at four texels and blended; one texel chosen by the same weights gives the same answer (Shader; risk Low, difficulty Low)
+  - [x] **LMP11** The picture is read at four texels and blended; one texel chosen by the same weights gives the same answer (Shader; risk Low, difficulty Low)
   - [ ] **LMP14** Each lamp's own numbers are taken apart again at every pixel (Shader; risk Low, difficulty Low)
-  - [ ] **SH4** Fast win: water walks the screen for a reflection and then discards it, and three more results are thrown away (Shader; risk Low, difficulty Low)
-  - [ ] **RT30 with LMP16**: the dead walk, volume and comparison code (about 1,480 lines of `LampKeeping.java`), It waited on the owner seeing S9; the owner removed S9 as obsolete on 2026-12-01, so it waits on nothing. It makes items 8 and 11 easier to build.
+  - [x] **SH4** Fast win: water walks the screen for a reflection and then discards it, and three more results are thrown away (Shader; risk Low, difficulty Low)
+  - [x] **RT30 with LMP16**: the dead walk, volume and comparison code (about 1,480 lines of `LampKeeping.java`), It waited on the owner seeing S9; the owner removed S9 as obsolete on 2026-12-01, so it waits on nothing. It makes items 8 and 11 easier to build.
     RT30 as it stood: the setting Faint Lamp Rays (`tracedFaintLamps` 2) took a faint lamp's ray as stopped where the
     walk could not prove it clear. The walk is gone from the default, so the setting costs more than it saves (6.64 ms
     against 6.49 in the street at native). Either a new rule that sends fewer rays (a picture change, item 8 in
     section 5), or the setting taken out. With it go the lamps' volumes (`prop aetheris.lampVolumes`) and the
     properties that put old behaviour back for comparing (`lampWalk`, `lampMoversInPicture`, `lampsAsFirstRound`,
     `lampMeasure` and the rest, and far terrain's and the signs').
-  - [ ] **LMP16** RT30's dead code, confirmed: what is dead, where, and how much (Debt; risk Low, difficulty Low)
+  - [x] **LMP16** RT30's dead code, confirmed: what is dead, where, and how much (Debt; risk Low, difficulty Low)
 - [ ] **4. SPIR-V at build time, and pipelines built before they are needed** (roadmap item 2)
   Closes B1 and R-V.6 without shipping shaderc.
   - [ ] **B1** shaderc is not in the built jar: `build.gradle` jar-in-jars `lwjgl-vulkan` only, and `lwjgl-shaderc` and
@@ -340,7 +358,7 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 - [ ] **FAR9** Dimensions with no sky are captured, stored and reduced, and never drawn (CPU; risk Low, difficulty Low)
 - [ ] **TD3** About fifty system properties are read on the render thread every frame (CPU; risk Low, difficulty Low)
 - [ ] **TR8** A whole-frame depth copy is made each frame only so the clouds may read depth (GPU; risk Low, difficulty Low)
-- [ ] **LMP10** The lamps' answers for the air are kept as four 32-bit floats a pixel (Memory; risk Low, difficulty Low)
+- [x] **LMP10** The lamps' answers for the air are kept as four 32-bit floats a pixel (Memory; risk Low, difficulty Low)
 - [ ] **INT-10** Static fields keep the last world alive after it is left, and some of the capture's memory is taken with the engine never on (Memory; risk Low, difficulty Low)
 - [ ] **FAR12** Region files: a cheap part of FT1 is to give back the free end of a file when it is closed (Memory; risk Low, difficulty Low)
 - [ ] **TR12** What still grows with loaded sections, not visible ones, at 32 chunks and more (View distance; risk Low, difficulty Low)
@@ -350,17 +368,17 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 - [ ] **SH7** Fast win: bloom's first pass reads up to seven textures at each of sixteen places, most of them for nothing (Shader; risk Low, difficulty Low)
 - [ ] **SH8** Fast win: the shadow shaders write depth without saying which way, which turns the early depth test off (Shader; risk Low, difficulty Low)
 - [ ] **SH9** Medium win: each lamp is taken apart again at every pixel it might light, and the far lamps do their dearest sums before their cheapest tests (Shader; risk Low, difficulty Low)
-- [ ] **RT-A10** Every group of pixels gathers its lamps even when the frame has none, and sky and padding groups do it too (Shader; risk Low, difficulty Low)
+- [x] **RT-A10** Every group of pixels gathers its lamps even when the frame has none, and sky and padding groups do it too (Shader; risk Low, difficulty Low)
 - [ ] **FAR17** Two small things in far terrain's shaders (Shader; risk Low, difficulty Low)
 
 ### Phase 3
 
 - [ ] **INT-5** Nothing bounds what the entities' capture costs near the camera (CPU; risk Low-Med, difficulty Medium)
 - [ ] **INT-4** One block entity that never stops moving makes the whole block entity capture run every frame, and all of it is handed to the tracer again (CPU; risk Medium, difficulty Medium)
-- [ ] **LMP2** One glow squid or one flickering Veil light makes the lights be chosen again every frame (CPU; risk Low, difficulty Low-Med)
+- [x] **LMP2** One glow squid or one flickering Veil light makes the lights be chosen again every frame (CPU; risk Low, difficulty Low-Med)
 - [ ] **FAR7** Making a patch's quads for the tracer allocates an array for every side and sorts them four times (CPU; risk Low, difficulty Medium)
 - [ ] **FAR6** Why writing stops scaling at four workers: every tile is two writes to one file, behind three locks (CPU; risk Medium, difficulty Medium). Effect unproven: reproduce before fixing.
-- [ ] **LMP3** The OpenGL shadow pictures of lights are drawn again whenever a section near them is stored, changed or not (GPU; risk Low, difficulty Medium)
+- [x] **LMP3** The OpenGL shadow pictures of lights are drawn again whenever a section near them is stored, changed or not (GPU; risk Low, difficulty Medium)
 - [ ] **INT-9** Textures' colours for the rays are read back from the GPU on the render thread, up to two a frame and up to 64 MB each (GPU; risk Low, difficulty Medium)
 - [ ] **VK6** Presenting through Vulkan copies the whole frame more often than it needs to (GPU; risk Low, difficulty Low-Med)
 - [ ] **VK7** Starting DLSS freezes the render thread for seconds, and switching frame generation on afterwards does it again (Vulkan; risk Medium, difficulty Medium)
@@ -612,7 +630,7 @@ a default without the owner.
 - [ ] **TD17** Shader edits need a full game restart, while comments and the architecture say a reload picks them up (Debt; risk Low, difficulty Low)
 - [ ] **TD21** Architecture documents and the index describe an engine that was not built (Debt; risk Low, difficulty Low)
 - [ ] **TD9** Dev tooling and about ninety behaviour switches ship in the release jar (Debt; risk Low, difficulty Medium)
-- [ ] **TD10** What RT30 leaves behind, measured: the dead code of the lamp rounds is larger than the item suggests (Debt; risk Medium, difficulty Medium)
+- [x] **TD10** What RT30 leaves behind, measured: the dead code of the lamp rounds is larger than the item suggests (Debt; risk Medium, difficulty Medium)
 - [ ] **H1** What is left of the housekeeping: the assistant's test world (`run/saves/RT Test`) is on this disk only and
   not in the repository. It holds the street of lights with its gold, water and glass, the glass site, the pool, a
   Nether portal, a line of Create's cogs and 16 torches near -190 200 448, where this list's measurements were taken.

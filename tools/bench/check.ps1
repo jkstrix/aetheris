@@ -130,7 +130,9 @@ $lines = Get-Content $log
 $lines | Select-String -Pattern 'At the (\S+) picture: (.*)$|^\S.*Aetheris/\]:   (.*)$' | ForEach-Object { $_.Line -replace '^.*Aetheris/\]: ', '' } | Set-Content "$Out\report.txt"
 $lines | Select-String -Pattern 'Bench: (bench=.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Set-Content "$Out\bench.txt"
 if ($Validation) {
-	$lines | Select-String -Pattern 'Vulkan validation:' | ForEach-Object { $_.Line } | Set-Content "$Out\validation.txt"
-	Write-Host "validation messages: $((Get-Content "$Out\validation.txt" | Measure-Object -Line).Lines) lines in $Out\validation.txt"
+	# (written even when there is nothing, so that an empty file says the layer found nothing)
+	$found = @($lines | Select-String -Pattern 'Vulkan validation:' | ForEach-Object { $_.Line })
+	Set-Content "$Out\validation.txt" ($found -join "`n")
+	Write-Host "validation messages: $($found.Count) in $Out\validation.txt"
 }
 Write-Host "done: $Out"
