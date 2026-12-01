@@ -60,8 +60,12 @@ public final class FarLamps implements AutoCloseable {
 	public static final int TEXELS_WIDE = 4096;
 	/** How many blocks a far lamp's light fades over, at the end of the setting's distance (lib/lighting.glsl). */
 	public static final double FADE = 16;
-	/** The band over which a light being handed over goes from its rays to the far rule (lib/terrain_frame.glsl). */
-	public static final double HAND_OVER_BAND = 10, HAND_OVER_SLACK = 3.5;
+	/**
+	 * The band over which a light being handed over goes from its rays to the far rule (lib/terrain_frame.glsl): this wide,
+	 * or four tenths of the edge's distance where that is less, but no less than the least; the last of it, the slack, all
+	 * far rule.
+	 */
+	public static final double HAND_OVER_BAND = 10, HAND_OVER_LEAST_BAND = 6, HAND_OVER_SLACK = 3.5;
 	/** How long a light that has just been given its place takes to go over from the far rule to its rays, in seconds. */
 	public static final double FADE_IN_SECONDS = 0.5;
 	/**

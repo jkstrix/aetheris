@@ -331,11 +331,12 @@ class FarLampsTest {
 	// ---- the hand-over
 
 	/** lib/terrain_frame.glsl's lampHandOver, for light i of the frame's numbers. */
-	private static double handOver(ByteBuffer u, int i, double band, double slack) {
+	private static double handOver(ByteBuffer u, int i, double widest, double least, double slack) {
 		if (u.getFloat(FAR) < 0.5)
 			return 0;
 		int place = LIGHT_PLACE + i * 16;
 		double edge = Math.min(u.getFloat(FAR + 4) + u.getFloat(place + 12), u.getFloat(FAR + 8));
+		double band = Math.max(least, Math.min(widest, edge * 0.4));
 		double away = Math.sqrt(sq(u.getFloat(place)) + sq(u.getFloat(place + 4)) + sq(u.getFloat(place + 8)));
 		return Math.max(smoothstep(edge - band, edge - slack, away), u.getFloat(FADES + i * 4));
 	}
@@ -352,11 +353,14 @@ class FarLampsTest {
 	@Test
 	void aLightChangingKindIsAlreadyLitAsAFarLampOnTheNearSide() throws IOException {
 		String frame = shader("lib/terrain_frame.glsl");
-		double band = constant(frame, "HAND_OVER_BAND = ([0-9.]+)"), slack = constant(frame, "HAND_OVER_SLACK = ([0-9.]+)");
+		double band = constant(frame, "HAND_OVER_BAND = ([0-9.]+)"), least = constant(frame, "HAND_OVER_LEAST_BAND = ([0-9.]+)"),
+			slack = constant(frame, "HAND_OVER_SLACK = ([0-9.]+)");
 		assertEquals(FarLamps.HAND_OVER_BAND, band);
+		assertEquals(FarLamps.HAND_OVER_LEAST_BAND, least);
 		assertEquals(FarLamps.HAND_OVER_SLACK, slack);
 		assertTrue(frame.contains("float edge = min(uFarLamps.y + uLightPlace[i].w, uFarLamps.z);"));
-		assertTrue(frame.contains("return max(smoothstep(edge - HAND_OVER_BAND, edge - HAND_OVER_SLACK, length(uLightPlace[i].xyz)), uLightFade[i >> 2][i & 3]);"));
+		assertTrue(frame.contains("float band = clamp(edge * 0.4, HAND_OVER_LEAST_BAND, HAND_OVER_BAND);"));
+		assertTrue(frame.contains("return max(smoothstep(edge - band, edge - HAND_OVER_SLACK, length(uLightPlace[i].xyz)), uLightFade[i >> 2][i & 3]);"));
 		// a street with room for all its lamps among the 63 (60), the owner's street (150, more than there are places), and
 		// the same with each lamp's Veil light beside it (300)
 		for (int lampsInStreet : new int[] {60, 150, 300})
@@ -370,7 +374,7 @@ class FarLampsTest {
 					every.add(new double[] {lamps[i * 7], lamps[i * 7 + 1], lamps[i * 7 + 2], lamps[i * 7 + 3]});
 				for (int a = 0; a < added.length / AddedLights.NUMBERS; a++)
 					every.add(new double[] {added[a * 7], added[a * 7 + 1], added[a * 7 + 2], added[a * 7 + 3]});
-				double[] least = {1, 1};
+				double[] lowest = {1, 1};
 				int[] changes = {0, 0};
 				List<Map<Integer, Double>> before = new ArrayList<>();
 				walk(rig, lamps, added, (camera, step) -> {
@@ -382,28 +386,28 @@ class FarLampsTest {
 							if (same(every.get(k), light))
 								which = k;
 						assertTrue(which >= 0, "a light given a place is one of the street's");
-						now.put(which, handOver(rig.uniforms, (int) light[4], band, slack));
+						now.put(which, handOver(rig.uniforms, (int) light[4], band, least, slack));
 					}
 					if (!before.isEmpty()) {
 						// a light that has just left the 63 was lit as a far lamp in its last frame among them
 						for (Map.Entry<Integer, Double> left : before.get(0).entrySet())
 							if (!now.containsKey(left.getKey())) {
 								changes[0]++;
-								least[0] = Math.min(least[0], left.getValue());
+								lowest[0] = Math.min(lowest[0], left.getValue());
 							}
 						// and one that has just been given a place is lit as one in its first
 						for (Map.Entry<Integer, Double> joined : now.entrySet())
 							if (!before.get(0).containsKey(joined.getKey())) {
 								changes[1]++;
-								least[1] = Math.min(least[1], joined.getValue());
+								lowest[1] = Math.min(lowest[1], joined.getValue());
 							}
 					}
 					before.clear();
 					before.add(now);
 				});
 				assertTrue(changes[0] > 0 && changes[1] > 0, lampsInStreet + " lamps: lights changed kind on the walk (" + changes[0] + " left, " + changes[1] + " joined)");
-				assertEquals(1.0, least[0], 1.0e-4, lampsInStreet + " lamps: every light leaving the 63 was wholly handed over (" + changes[0] + " left)");
-				assertEquals(1.0, least[1], 1.0e-4, lampsInStreet + " lamps: every light joining the 63 came in wholly handed over (" + changes[1] + " joined)");
+				assertEquals(1.0, lowest[0], 1.0e-4, lampsInStreet + " lamps: every light leaving the 63 was wholly handed over (" + changes[0] + " left)");
+				assertEquals(1.0, lowest[1], 1.0e-4, lampsInStreet + " lamps: every light joining the 63 came in wholly handed over (" + changes[1] + " joined)");
 			}
 	}
 

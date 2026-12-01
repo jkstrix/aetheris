@@ -787,6 +787,27 @@ class TraceShaderTest {
 		assertEquals(2816, offsets.get("uEntityShadow"));
 		assertEquals(2832, offsets.get("uDepthScale"));
 		assertEquals(3248, offsets.get("uMotionFrame"));
+		// the far lamps' numbers after all of those, where FarLamps.putUniforms writes them (docs/phases/16-far-lamps.md)
+		int far = field(com.comedymonkey.aetheris.terrain.TerrainRenderer.class, "FAR_LAMPS_AT").getInt(null);
+		assertEquals(3264, far);
+		assertEquals(far, offsets.get("uFarLamps"));
+		assertEquals(far + 16, offsets.get("uFarGrid"));
+		assertEquals(far + 32, offsets.get("uFarShape"));
+		assertEquals(far + 48, offsets.get("uFarGather"));
+		assertEquals(far + 64, offsets.get("uLightPair"));
+		assertEquals(far + 320, offsets.get("uLightFade"));
+	}
+
+	@Test
+	void theLightingPassesReadTheFarLampsAtUnitsNoneOfThemUsesForAnythingElse() {
+		// (lib/lighting.glsl declares them itself; the renderer binds them through FarLamps.bind at 17 and 18 for each)
+		for (String path : new String[] {"terrain/resolve.frag", "terrain/forward.frag", "foreign/light.frag"}) {
+			List<Integer> units = samplers(path.equals("terrain/resolve.frag") ? fragment(path, Map.of("FAR_SHADOWS", "")) : fragment(path));
+			assertTrue(units.contains(17) && units.contains(18), path + " reads the far lamps' grid at 17 and their lamps at 18: " + units);
+			assertEquals(units.stream().distinct().count(), units.size(), path + ": no unit twice");
+		}
+		// (the light in the air and the steadying of the lamps' rays do not read them)
+		assertFalse(samplers(fragment("sky/volumetric.frag")).contains(17));
 	}
 
 	@Test

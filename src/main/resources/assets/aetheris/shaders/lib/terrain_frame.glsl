@@ -169,14 +169,17 @@ layout(std140, binding = 0) uniform TerrainFrame {
 // is and nothing is seen to change. The edge is LIGHT_RANGE beyond its reach from where the lights were chosen, or, where
 // there are more lights in reach than places, the distance of the nearest light that could take a place from one of them
 // by the time they are chosen again, whichever is nearer; the camera goes up to two blocks (and a frame's step) before
-// they are chosen again, which the last 3.5 blocks of the band allow for. A light that has only just been given its place
-// comes in lit as a far lamp and goes over to its rays over half a second (uLightFade).
-const float HAND_OVER_BAND = 10.0, HAND_OVER_SLACK = 3.5;
+// they are chosen again, which the last 3.5 blocks of the band allow for. The band is 10 blocks wide, or where the edge is
+// near (a street of more lamps than places) four tenths of the edge's distance and no less than 6, so that as few of the
+// lights near the camera as can be lose their rays to it. A light that has only just been given its place comes in lit as
+// a far lamp and goes over to its rays over half a second (uLightFade).
+const float HAND_OVER_BAND = 10.0, HAND_OVER_LEAST_BAND = 6.0, HAND_OVER_SLACK = 3.5;
 float lampHandOver(int i) {
 	if (uFarLamps.x < 0.5)
 		return 0.0;
 	float edge = min(uFarLamps.y + uLightPlace[i].w, uFarLamps.z);
-	return max(smoothstep(edge - HAND_OVER_BAND, edge - HAND_OVER_SLACK, length(uLightPlace[i].xyz)), uLightFade[i >> 2][i & 3]);
+	float band = clamp(edge * 0.4, HAND_OVER_LEAST_BAND, HAND_OVER_BAND);
+	return max(smoothstep(edge - band, edge - HAND_OVER_SLACK, length(uLightPlace[i].xyz)), uLightFade[i >> 2][i & 3]);
 }
 
 // How far in front of the camera what was drawn at a place on the screen is (0 to 1 across and up), from its depth as
