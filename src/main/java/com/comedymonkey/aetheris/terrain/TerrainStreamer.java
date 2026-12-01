@@ -72,6 +72,11 @@ public final class TerrainStreamer implements AutoCloseable {
 		final int opaqueVertices, translucentVertices;
 		/** How many of the opaque vertices, from the first, are of quads with no holes (SectionMesh.opaqueSolidVertices). */
 		int opaqueSolidVertices;
+		/**
+		 * How many of them, from the first, are of quads no fragment of which the G-buffer's shader may throw away
+		 * (SectionMesh.opaquePlainVertices).
+		 */
+		int opaquePlainVertices;
 		/** The translucent quads as meshed, kept so they can be put in a new order as the camera moves. */
 		final ByteBuffer translucentQuads;
 		/** Each translucent quad's centre in the section, three numbers a quad. */
@@ -93,12 +98,14 @@ public final class TerrainStreamer implements AutoCloseable {
 	/** @param ticket the number given to the copy of the section's blocks this mesh was built from ({@link #scheduled}) */
 	/**
 	 * A mesh back from a worker, with what the render thread needs from scanning its quads worked out there too (review
-	 * TR5): how many solid vertices come before the first with holes, the portal and lava marks, the blended quads' centres,
-	 * and the solid mesh's shape (shapeOf).
+	 * TR5): how many solid vertices come before the first with holes, and before the first the G-buffer's shader may throw
+	 * a fragment of away, the portal and lava marks, the blended quads' centres, and the solid mesh's shape (shapeOf).
 	 */
-	private record Finished(long section, int ticket, SectionMesh mesh, int solidVertices, float[] marks, float[] centres, long shape) {
+	private record Finished(long section, int ticket, SectionMesh mesh, int solidVertices, int plainVertices, float[] marks, float[] centres,
+		long shape) {
 		static Finished of(long section, int ticket, SectionMesh mesh) {
 			return new Finished(section, ticket, mesh, mesh.opaque() == null ? 0 : mesh.opaqueSolidVertices(),
+				mesh.opaque() == null ? 0 : mesh.opaquePlainVertices(),
 				mesh.opaque() == null ? null : Bending.marks(mesh.opaque(), mesh.opaqueVertices()),
 				mesh.translucent() == null ? null : quadCentres(mesh.translucent()), mesh.opaque() == null ? 0 : shapeOf(mesh.opaque(), mesh.opaqueVertices()));
 		}
@@ -379,6 +386,16 @@ public final class TerrainStreamer implements AutoCloseable {
 	}
 
 	/**
+	 * How many of a section's solid mesh's vertices, from its first, are of quads no fragment of which the G-buffer's
+	 * shader may throw away (mesh.SectionMesh.opaquePlainVertices); the rest, to the end of the mesh, are drawn with the
+	 * shader that may. 0 for a section with no solid mesh.
+	 */
+	public int opaquePlainVertices(long section) {
+		Stored entry = stored.get(section);
+		return entry == null || entry.opaque == null ? 0 : entry.opaquePlainVertices;
+	}
+
+	/**
 	 * Sets where the buffers that hold solid meshes come from, null for the device's own, and moves the meshes already
 	 * held into buffers from there (GeometryArena.setSource). Blended meshes stay in the device's own buffers: they are
 	 * put in a new order as the camera moves, and are not read where they lie by anything else.
@@ -494,6 +511,7 @@ public final class TerrainStreamer implements AutoCloseable {
 		if (opaque != null || translucent != null) {
 			Stored entry = new Stored(opaque, mesh.opaqueVertices(), translucent, mesh.translucentVertices(), mesh.translucent(), centres);
 			entry.opaqueSolidVertices = result.solidVertices;
+			entry.opaquePlainVertices = result.plainVertices;
 			entry.sortedX = cameraBlockX;
 			entry.sortedY = cameraBlockY;
 			entry.sortedZ = cameraBlockZ;

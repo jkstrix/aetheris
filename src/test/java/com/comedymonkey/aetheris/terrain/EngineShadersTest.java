@@ -74,6 +74,12 @@ class EngineShadersTest {
 		compiles("lib/fullscreen.vert", Map.of());
 		compiles("terrain/gbuffer.vert", Map.of("SECTION_TABLE", ""));
 		compiles("terrain/gbuffer.frag", Map.of());
+		// (the variant for quads no fragment of which is thrown away)
+		compiles("terrain/gbuffer.frag", Map.of("NO_DISCARD", ""));
+		compiles("terrain/shadow.vert", Map.of("SECTION_TABLE", ""));
+		compiles("terrain/shadow.frag", Map.of());
+		compiles("cull/sections.comp", CulledLists.defines());
+		compiles("cull/pyramid.comp", Map.of());
 		compiles("terrain/resolve.frag", Map.of("FAR_SHADOWS", ""));
 		compiles("terrain/shadow.vert", Map.of("SECTION_TABLE", ""));
 		compiles("terrain/shadow.frag", Map.of());

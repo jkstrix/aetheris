@@ -54,7 +54,32 @@ public final class TerrainVertex {
 	 */
 	public static final int FLAG_RIFT = 128;
 
+	/**
+	 * The material row of the End portal's surface (integration.terrain.McTerrainSource's END_OCEAN, terrain.Bending's):
+	 * terrain/gbuffer.frag draws nothing of it while the look is off, so that the game's own portal shows.
+	 */
+	public static final int MATERIAL_END_OCEAN = 32;
+
 	private TerrainVertex() {}
+
+	/**
+	 * Whether terrain/gbuffer.frag may throw away a fragment of a vertex with this material and these flags: one of a quad
+	 * with holes, or of the End portal's surface. Quads none of whose vertices may be thrown away are drawn with that
+	 * shader built without {@code discard}, which lets the depth test run before it; the two tests must agree.
+	 */
+	public static boolean mayDiscard(int material, int flags) {
+		return (flags & FLAG_CUTOUT) != 0 || material == MATERIAL_END_OCEAN && (flags & FLAG_FLUID) == 0;
+	}
+
+	/** Whether a fragment of the quad whose first vertex is at {@code at} may be thrown away ({@link #mayDiscard}, for any corner). */
+	public static boolean quadMayDiscard(ByteBuffer quads, int at) {
+		for (int corner = 0; corner < 4; corner++) {
+			int vertex = at + corner * BYTES;
+			if (mayDiscard(quads.getShort(vertex + 6) & 0xFFFF, quads.get(vertex + 19) & 0xFF))
+				return true;
+		}
+		return false;
+	}
 
 	/** Writes one vertex at {@code at}. Colours and light are 0 to 255; {@code occlusion} and {@code normal} are 0 to 1 and unit length. */
 	public static void put(ByteBuffer out, int at, float x, float y, float z, int material, float u, float v, int red, int green, int blue,

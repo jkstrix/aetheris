@@ -186,9 +186,10 @@ public final class TerrainRenderer implements AutoCloseable {
 	static final int FAR_LAMPS_AT = 3264;
 	/** The share of its lamps' light below which a lamp is faint at a pixel, at the setting "Not for Faint Lamps" (gfx.vk.LampKeeping's FAINT_SHARE). */
 	private static final float FAINT_LAMPS_SHARE = 0.02f;
-	/** Lists of draw commands the culling shader fills for each mesh buffer: the two passes of the view, and each shadow map. */
-	private static final int LISTS = 5;
-	/** The list the culling shader fills for one face of one light's shadow pictures, used again for each. */
+	/**
+	 * The culling pass for one face of one light's shadow pictures, whose lists are filled again for each (the passes before
+	 * it are the view's two and the sun's two maps: CulledLists).
+	 */
 	private static final int LIGHT_LIST = 4;
 	/** The near shadow map's reach in blocks (less when the shadow distance is short). */
 	private static final float SHADOW_NEAR = 24;
@@ -220,7 +221,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	private final GfxDevice device;
 	private final TerrainStreamer terrain;
-	private final GpuProgram forwardProgram, gbufferProgram, resolveProgram, cullProgram, pyramidProgram, traceDepthProgram, traceMirrorProgram, traceWaterProgram, traceDenoiseProgram, traceBounceProgram, shadowProgram, foreignCopyProgram,
+	private final GpuProgram forwardProgram, gbufferProgram, gbufferPlainProgram, resolveProgram, cullProgram, pyramidProgram, traceDepthProgram, traceMirrorProgram, traceWaterProgram, traceDenoiseProgram, traceBounceProgram, shadowProgram, foreignCopyProgram,
 		foreignLightProgram, copyProgram, skyProgram, cloudsProgram, volumetricProgram, blitProgram;
 	// with rays: the late rays' starts (trace/late.comp), where the water and glass are (trace/seethrough.frag), and the
 	// sun's traced maps made into depth textures (trace/sunmap.frag)
@@ -259,9 +260,9 @@ public final class TerrainRenderer implements AutoCloseable {
 	// GPU culling: the list of sections, what the culling shader writes, and the depth pyramid it tests against
 	private final SectionTable table = new SectionTable(4096);
 	private GpuBuffer tableBuffer, visibility, counts, culledCommands, countsReadback;
-	/** How many slots and how many mesh buffers the culling buffers were made for. */
-	private int slotCapacity, blockCapacity;
-	/** Noughts, never written to: as many as every list's count takes, and as many as one list's, to empty them with. */
+	/** How many slots and how many mesh buffers the culling buffers were made for, and how many commands each list has room for. */
+	private int slotCapacity, blockCapacity, listCapacity;
+	/** Noughts, never written to: as many as all the counts take, and as many as one pass's lists' counts, to empty them with. */
 	private ByteBuffer countsZero, listZero;
 	// What the culling passes are given, kept from frame to frame: the same buffers and textures until one is remade.
 	private List<BufferBinding> cullBuffers, tableStorage;
@@ -278,7 +279,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuTexture pyramid;
 	private int pyramidLevels;
 	private com.comedymonkey.aetheris.gfx.api.GpuFence readbackFence;
-	private int readbackLists;
 	private int culledFirstPass, culledSecondPass;
 	/** The most mesh buffers culling allows for; 64 of them is 4 GB of mesh. */
 	private static final int MAX_BLOCKS = 64;
@@ -694,6 +694,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.gbufferProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer",
 			GlslPreprocessor.process("terrain/gbuffer.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
 			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, Map.of()).source()));
+		// the same, built without discard, for the quads no fragment of which is to be thrown away: the depth test can then
+		// be made before the fragment shader runs (CulledLists)
+		this.gbufferPlainProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer, plain",
+			GlslPreprocessor.process("terrain/gbuffer.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
+			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, Map.of("NO_DISCARD", "")).source()));
 		// (the pass that lights the G-buffer is the one that reads the far shadow map: lib/lighting.glsl)
 		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, Map.of("FAR_SHADOWS", "")).source()));
@@ -712,7 +717,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("bloom/blur.frag", shaders, Map.of("HORIZONTAL", "")).source()));
 		this.bloomDownProgram = program(shaders, "bloom/blur down", "lib/fullscreen.vert", "bloom/blur.frag");
 		this.cullProgram = device.createProgram(ProgramDesc.compute("cull/sections",
-			GlslPreprocessor.process("cull/sections.comp", shaders, Map.of()).source()));
+			GlslPreprocessor.process("cull/sections.comp", shaders, CulledLists.defines()).source()));
 		this.traceBounceProgram = program(shaders, "trace/bounce", "lib/fullscreen.vert", "trace/bounce.frag");
 		this.traceDenoiseProgram = program(shaders, "trace/denoise", "lib/fullscreen.vert", "trace/denoise.frag");
 		this.traceLampsProgram = device.createProgram(ProgramDesc.compute("trace/lamps", GlslPreprocessor.process("trace/lamps.comp", shaders, Map.of()).source()));
@@ -740,7 +745,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				// (a section stored again without having been released is one chunk section still, not two)
 				if (table.slotOf(section) < 0)
 					far.nearChunk(SectionKey.x(section), SectionKey.z(section), 1);
-				table.put(section, range.block(), (int) (range.offset() / TerrainVertex.BYTES), vertices / 4 * 6);
+				table.put(section, range.block(), (int) (range.offset() / TerrainVertex.BYTES), vertices / 4 * 6, terrain.opaquePlainVertices(section) / 4);
 				// (stored again with the same shape, only its light changed: the shadow pictures it is in are still right)
 				boolean known = shapes.containsKey(section);
 				if (shapes.put(section, shape) != shape || !known)
@@ -1271,11 +1276,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			cullByMatrix = true;
 			writeUniforms(view, LIGHT_LIST, -1);
 			cullByMatrix = false;
-			device.writeBuffer(counts, (long) LIGHT_LIST * blockCapacity * Integer.BYTES, listZero);
+			device.writeBuffer(counts, (long) CulledLists.countAt(LIGHT_LIST, 0, 0, blockCapacity) * Integer.BYTES, listZero);
 			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
 			device.setRegion(lightShadowTarget, face * LIGHT_FACE, place * LIGHT_FACE, LIGHT_FACE, LIGHT_FACE);
 			device.clearDepth(lightShadowTarget, 1);
-			drawCulled(LIGHT_LIST, lightShadowTarget, shadowProgram, atlasTexture);
+			drawCulled(LIGHT_LIST, lightShadowTarget, shadowProgram, shadowProgram, atlasTexture);
 			structures.drawShadow(lightShadowTarget, atlasTexture, uniforms, lightFace, view.cameraX(), view.cameraY(), view.cameraZ());
 			lightRedrawsThisFrame++;
 		}
@@ -1629,7 +1634,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			writeUniforms(view, 2 + i, i);
 			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
 			device.clearDepth(map.target, 1);
-			drawCulled(2 + i, map.target, shadowProgram, atlasTexture);
+			drawCulled(2 + i, map.target, shadowProgram, shadowProgram, atlasTexture);
 			structures.drawShadow(map.target, atlasTexture, uniforms, map.matrix, view.cameraX(), view.cameraY(), view.cameraZ());
 			device.popDebugGroup();
 			map.drawnAcross = map.across;
@@ -1832,7 +1837,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
 			timings.end(CULL_FIRST);
 			timings.begin(DRAW_FIRST);
-			drawCulled(0, gbuffer, gbufferProgram, atlasTexture);
+			drawCulled(0, gbuffer, gbufferPlainProgram, gbufferProgram, atlasTexture);
 			timings.end(DRAW_FIRST);
 			device.popDebugGroup();
 			drawFarFirst(view);
@@ -1858,7 +1863,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
 			timings.end(CULL_SECOND);
 			timings.begin(DRAW_SECOND);
-			drawCulled(1, gbuffer, gbufferProgram, atlasTexture);
+			drawCulled(1, gbuffer, gbufferPlainProgram, gbufferProgram, atlasTexture);
 			timings.end(DRAW_SECOND);
 			device.popDebugGroup();
 			requestCounts();
@@ -2069,19 +2074,26 @@ public final class TerrainRenderer implements AutoCloseable {
 		timings.end(FAR_SHADOW);
 	}
 
-	/** Draws what one culling pass chose: one call per mesh buffer, each reading how many commands it has from the GPU. */
-	private void drawCulled(int pass, GpuFramebuffer target, GpuProgram program, List<TextureBinding> textures) {
+	/**
+	 * Draws what one culling pass chose: one call per kind of quad per mesh buffer, each reading how many commands it has
+	 * from the GPU. The quads no fragment of which may be thrown away are drawn first, with {@code plainProgram}; the rest
+	 * after them with {@code program} (CulledLists). Each section's quads are split between the two kinds' commands, so
+	 * every quad is drawn once.
+	 */
+	private void drawCulled(int pass, GpuFramebuffer target, GpuProgram plainProgram, GpuProgram program, List<TextureBinding> textures) {
 		List<BufferBinding> storage = tableStorage;
-		for (int block = 0; block < table.blockCount(); block++) {
-			int sections = table.sectionsInBlock(block);
-			if (sections == 0)
-				continue;
-			long list = (long) pass * blockCapacity + block;
-			device.drawIndexedIndirectCount(target, program, layout, terrain.meshBuffer(block), indices, culledCommands,
-				list * slotCapacity * COMMAND_BYTES, counts, list * Integer.BYTES, Math.min(sections, slotCapacity), textures, storage, uniforms,
-				DrawState.OPAQUE);
-			callsThisFrame++;
-		}
+		for (int kind = 0; kind < CulledLists.KINDS; kind++)
+			for (int block = 0; block < table.blockCount(); block++) {
+				int sections = table.sectionsInBlock(block);
+				if (sections == 0)
+					continue;
+				long first = CulledLists.commandAt(kind, block, blockCapacity, listCapacity);
+				long count = CulledLists.countAt(pass, kind, block, blockCapacity);
+				device.drawIndexedIndirectCount(target, kind == 0 ? plainProgram : program, layout, terrain.meshBuffer(block), indices, culledCommands,
+					first * COMMAND_BYTES, counts, count * Integer.BYTES, (int) Math.min((long) sections * CulledLists.PER_SECTION, listCapacity), textures,
+					storage, uniforms, DrawState.OPAQUE);
+				callsThisFrame++;
+			}
 	}
 
 	/**
@@ -2100,18 +2112,26 @@ public final class TerrainRenderer implements AutoCloseable {
 			visibility = device.createBuffer(new BufferDesc("terrain/section visibility", (long) slotCapacity * Integer.BYTES, BufferUsage.DYNAMIC,
 				MemoryCategory.MESH));
 			device.writeBuffer(visibility, 0, direct(slotCapacity * Integer.BYTES));
-			counts = device.createBuffer(new BufferDesc("terrain/command counts", (long) LISTS * blockCapacity * Integer.BYTES, BufferUsage.DYNAMIC,
-				MemoryCategory.FRAME));
-			culledCommands = device.createBuffer(new BufferDesc("terrain/culled commands", (long) LISTS * blockCapacity * slotCapacity * COMMAND_BYTES,
-				BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
-			countsReadback = device.createBuffer(new BufferDesc("terrain/command counts read-back", 2L * blockCapacity * Integer.BYTES,
+			counts = device.createBuffer(new BufferDesc("terrain/command counts", (long) CulledLists.countsLength(blockCapacity) * Integer.BYTES,
+				BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+			countsReadback = device.createBuffer(new BufferDesc("terrain/command counts read-back", 2L * Integer.BYTES,
 				BufferUsage.CPU_READ_PERSISTENT, MemoryCategory.FRAME));
+			tableStorage = List.of(new BufferBinding(2, tableBuffer));
+			countsZero = direct(CulledLists.countsLength(blockCapacity) * Integer.BYTES);
+			listZero = direct(CulledLists.countsOfPass(blockCapacity) * Integer.BYTES);
+			table.markAllDirty();
+		}
+		// The lists have room for the sections of the mesh buffer that holds most, and are made again larger when one holds
+		// more (only these: the lists are filled afresh by every culling pass, so nothing in them is lost).
+		int lists = CulledLists.listCapacity(table.mostSectionsInBlock());
+		if (culledCommands == null || lists > listCapacity) {
+			if (culledCommands != null)
+				culledCommands.close();
+			listCapacity = lists;
+			culledCommands = device.createBuffer(new BufferDesc("terrain/culled commands", CulledLists.commandsLength(blockCapacity, listCapacity) * COMMAND_BYTES,
+				BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
 			cullBuffers = List.of(new BufferBinding(2, tableBuffer), new BufferBinding(3, visibility), new BufferBinding(4, counts),
 				new BufferBinding(5, culledCommands));
-			tableStorage = List.of(new BufferBinding(2, tableBuffer));
-			countsZero = direct(LISTS * blockCapacity * Integer.BYTES);
-			listZero = direct(blockCapacity * Integer.BYTES);
-			table.markAllDirty();
 		}
 		if (table.isDirty()) {
 			device.writeBuffer(tableBuffer, table.dirtyOffset(), table.dirtyBytes());
@@ -2123,9 +2143,9 @@ public final class TerrainRenderer implements AutoCloseable {
 	private void requestCounts() {
 		if (readbackFence != null)
 			return;
-		device.copyBuffer(counts, 0, countsReadback, 0, 2L * blockCapacity * Integer.BYTES);
+		// (the numbers of sections the view's two passes drew, which lie side by side)
+		device.copyBuffer(counts, (long) CulledLists.sectionsDrawnAt(0, blockCapacity) * Integer.BYTES, countsReadback, 0, 2L * Integer.BYTES);
 		readbackFence = device.createFence();
-		readbackLists = blockCapacity;
 	}
 
 	private void readCounts() {
@@ -2134,13 +2154,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		readbackFence.close();
 		readbackFence = null;
 		ByteBuffer read = countsReadback.mapped();
-		int first = 0, second = 0;
-		for (int block = 0; block < readbackLists; block++) {
-			first += read.getInt(block * Integer.BYTES);
-			second += read.getInt((readbackLists + block) * Integer.BYTES);
-		}
-		culledFirstPass = first;
-		culledSecondPass = second;
+		culledFirstPass = read.getInt(0);
+		culledSecondPass = read.getInt(Integer.BYTES);
 	}
 
 	private void closeCullBuffers() {
@@ -2153,9 +2168,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		tableBuffer.close();
 		visibility.close();
 		counts.close();
-		culledCommands.close();
+		if (culledCommands != null)
+			culledCommands.close();
 		countsReadback.close();
 		tableBuffer = null;
+		culledCommands = null;
 	}
 
 	/** @param strength how strong the light in the air is, 1 for the standard amount and 0 for none */
@@ -3156,7 +3173,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			uniformBytes.putFloat(208 + plane * 16, planeScratch.x).putFloat(212 + plane * 16, planeScratch.y)
 				.putFloat(216 + plane * 16, planeScratch.z).putFloat(220 + plane * 16, planeScratch.w);
 		}
-		uniformBytes.putInt(304, table.slotCount()).putInt(308, blockCapacity).putInt(312, slotCapacity).putInt(316, pass);
+		uniformBytes.putInt(304, table.slotCount()).putInt(308, blockCapacity).putInt(312, listCapacity).putInt(316, pass);
 		uniformBytes.putFloat(320, pyramid == null ? 1 : pyramid.width()).putFloat(324, pyramid == null ? 1 : pyramid.height())
 			.putFloat(328, pyramidLevels).putFloat(332, handBlockLight >= 0 ? 1 + 2 * (heldReach > 0 ? heldSides : 0) + Math.min(heldReach, 15) / 16 : 0);
 		if (handBlockLight >= 0)
@@ -3582,6 +3599,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			}
 		forwardProgram.close();
 		gbufferProgram.close();
+		gbufferPlainProgram.close();
 		resolveProgram.close();
 		structures.close();
 		partOcclusion.close();

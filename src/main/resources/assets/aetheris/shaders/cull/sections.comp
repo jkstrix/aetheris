@@ -7,6 +7,12 @@
 //   pass 1  tests every section in view against that pyramid, draws those that are visible but were not drawn in
 //           pass 0, and records each section's visibility for the next frame.
 // A section that has just come into view is therefore drawn in the same frame, by pass 1.
+//
+// Each section is drawn by two commands, in two lists: one for its quads no fragment of which can be thrown away, which
+// are drawn with terrain/gbuffer.frag built without discard (so that the depth test can be made before that dear shader
+// runs), and one for the rest (holes, and the End portal's surface), drawn with it as it is. The mesher puts the first
+// kind first (mesh.QuadWriter.takeCutoutLast), and the slot says how many of them there are.
+// PASSES and KINDS are given by terrain.CulledLists, which lays the lists out for the CPU and must agree.
 
 layout(local_size_x = 64) in;
 
@@ -17,7 +23,8 @@ layout(local_size_x = 64) in;
 layout(std430, binding = 3) buffer Visibility {
 	uint visibleBefore[];
 };
-// how many commands each list holds so far; one list per pass per mesh buffer
+// how many commands each list holds so far, one list for each pass, kind of quad and mesh buffer; and after them, for
+// each pass, how many sections it drew (for the overlay)
 layout(std430, binding = 4) buffer Counts {
 	uint counts[];
 };
@@ -35,11 +42,24 @@ layout(std430, binding = 5) writeonly buffer Commands {
 // the farthest depth in each region of the screen, at every scale (cull/pyramid.comp)
 layout(binding = 0) uniform sampler2D uPyramidDepth;
 
-void draw(uint slot, Section section, uint pass) {
-	uint list = pass * uint(uCull.y) + section.mesh.x;
-	uint place = atomicAdd(counts[list], 1u);
+// Writes a command drawing quads of a section, from its quad first on, into the list of its mesh buffer for a pass and a
+// kind of quad. The commands of every pass are kept in the same place, each pass's being drawn before the next is chosen;
+// each pass has counts of its own.
+void command(uint slot, Section section, uint pass, uint kind, uint first, uint quads) {
+	if (quads == 0u)
+		return;
+	uint blocks = uint(uCull.y);
+	uint list = kind * blocks + section.mesh.x;
+	uint place = atomicAdd(counts[pass * KINDS * blocks + list], 1u);
 	// the slot rides along as the base instance, which is how the vertex shader finds the section's position
-	commands[list * uint(uCull.z) + place] = Command(section.mesh.z, 1u, 0u, int(section.mesh.y), slot);
+	commands[list * uint(uCull.z) + place] = Command(quads * 6u, 1u, 0u, int(section.mesh.y + first * 4u), slot);
+}
+
+void draw(uint slot, Section section, uint pass) {
+	uint quads = section.mesh.z / 6u, plain = min(section.mesh.w, quads);
+	command(slot, section, pass, 0u, 0u, plain);
+	command(slot, section, pass, 1u, plain, quads - plain);
+	atomicAdd(counts[PASSES * KINDS * uint(uCull.y) + pass], 1u);
 }
 
 // Whether the box is wholly outside the view.

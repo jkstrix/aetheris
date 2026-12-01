@@ -1,5 +1,10 @@
 #version 460 core
 // See gbuffer.vert. The layers written here are read by terrain/resolve.frag; the two must be changed together.
+//
+// Built twice. With NO_DISCARD it throws no fragment away, and draws the quads that need none thrown away (no holes, not
+// the End portal's surface: mesh.TerrainVertex.mayDiscard, which must agree with the two tests below). A shader that can
+// discard keeps most cards from testing depth before it runs, and this one is dear; built without, every fragment
+// hidden behind what is already drawn is dropped before it is shaded. Without NO_DISCARD it draws the rest.
 
 #include "lib/terrain_frame.glsl"
 #include "lib/rift.glsl"
@@ -57,8 +62,10 @@ void main() {
 	// The End portal's surface: a face the mesher lays just over the game's own portal (McTerrainSource), which with the
 	// look on is the cosmic ocean of lib/endvoid.glsl and with it off is not drawn, so that the game's shows.
 	if (vMaterial == 32u && (vFlags & FLAG_FLUID) == 0u) {
+#ifndef NO_DISCARD
 		if (uLook.x <= 0.0)
 			discard;
+#endif
 		oAlbedo = vec4(endOcean(vPosition, vNormal), 1.0);
 		oNormal = vec4(packNormal(vNormal) * 0.5 + 0.5, 0.0, 0.0);
 		oMaterial = vec4(1.0, 0.04, 1.0, 0.0);
@@ -149,8 +156,10 @@ void main() {
 	if ((vFlags & FLAG_FLUID) == 0u)
 		uv = joinedGlass(uv, vPosition, vNormal, vMaterial);
 	vec4 color = (noMips ? textureLod(uAtlas, uv, 0.0) : textureGrad(uAtlas, uv, uvAcross, uvDown)) * vColor;
+#ifndef NO_DISCARD
 	if ((vFlags & FLAG_CUTOUT) != 0u && color.a < (noMips ? 0.1 : 0.5))
 		discard;
+#endif
 	vec4 normalMap = noMips ? textureLod(uNormalAtlas, uv, 0.0) : textureGrad(uNormalAtlas, uv, uvAcross, uvDown);
 	vec4 specularMap = noMips ? textureLod(uSpecularAtlas, uv, 0.0) : textureGrad(uSpecularAtlas, uv, uvAcross, uvDown);
 

@@ -62,6 +62,50 @@ class CutoutOrderTest {
 		assertEquals(before.slice(0, quadBytes), after.slice(quadBytes, quadBytes), "the quad with holes, byte for byte");
 	}
 
+	/** A floor quad as {@link #quad}, with a material of its own. */
+	private static void quad(QuadWriter writer, int number, int material, int flags) {
+		float[][] corners = {{0, 1, 0}, {0, 1, 1}, {1, 1, 1}, {1, 1, 0}};
+		for (float[] corner : corners)
+			writer.vertex(corner[0] + number, corner[1], corner[2], material, corner[0], corner[2], 255, 255, 255, 255, 240, 240, 1, flags, 0, 1, 0);
+	}
+
+	/**
+	 * The End portal's surface has no holes, but the G-buffer's shader throws all of it away with the look off: it goes
+	 * after the other quads with no holes and before those with holes, so that the quads before it can be drawn with the
+	 * shader built without discard (SectionMesh.opaquePlainVertices) and the tracer still finds the quads with no holes in
+	 * one run (opaqueSolidVertices). A fluid of that material is not the portal's surface.
+	 */
+	@Test
+	void theEndPortalsSurfaceGoesBetweenThePlainQuadsAndThoseWithHoles() {
+		QuadWriter writer = new QuadWriter(4);
+		int ocean = TerrainVertex.MATERIAL_END_OCEAN;
+		quad(writer, 0, ocean, 0);
+		quad(writer, 1, 5, TerrainVertex.FLAG_CUTOUT);
+		quad(writer, 2, 5, 0);
+		quad(writer, 3, ocean, TerrainVertex.FLAG_FLUID);
+		quad(writer, 4, ocean, TerrainVertex.FLAG_CUTOUT);
+		quad(writer, 5, 6, 0);
+		ByteBuffer mesh = writer.takeCutoutLast();
+		// (each quad's place across the floor says which it was)
+		int[] expected = {2, 3, 5, 0, 1, 4};
+		for (int quad = 0; quad < expected.length; quad++)
+			assertEquals(expected[quad], Math.round(TerrainVertex.unpackPosition(mesh.getShort(quad * 4 * TerrainVertex.BYTES))), "quad " + quad);
+		SectionMesh section = new SectionMesh(mesh, null, 0);
+		assertEquals(3 * 4, section.opaquePlainVertices(), "three quads no fragment of which can be thrown away");
+		assertEquals(4 * 4, section.opaqueSolidVertices(), "and the portal's surface with them, with no holes");
+	}
+
+	@Test
+	void aMeshNotInThatOrderCountsItsPlainQuadsFromItsFirstThatMayLoseAFragment() {
+		QuadWriter writer = new QuadWriter(4);
+		quad(writer, 0, 0);
+		quad(writer, 1, TerrainVertex.MATERIAL_END_OCEAN, 0);
+		quad(writer, 2, 0);
+		SectionMesh mesh = new SectionMesh(writer.take(), null, 0);
+		assertEquals(4, mesh.opaquePlainVertices(), "a plain quad after one that may lose a fragment is drawn with it, never the other way about");
+		assertEquals(0, new SectionMesh(null, null, 0).opaquePlainVertices());
+	}
+
 	@Test
 	void anEmptyWriterGivesNothing() {
 		assertNull(new QuadWriter(4).takeCutoutLast());

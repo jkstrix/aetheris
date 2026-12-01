@@ -79,7 +79,7 @@ class FarShadersTest {
 
 	@Test
 	void theGamesTerrainsCullingShadersCompileHereSoTheCheckIsSound() {
-		compiles("cull/sections.comp", Map.of("SECTION_TABLE", ""));
+		compiles("cull/sections.comp", com.comedymonkey.aetheris.terrain.CulledLists.defines());
 		compiles("cull/pyramid.comp", Map.of());
 	}
 

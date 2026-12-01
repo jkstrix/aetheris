@@ -46,7 +46,11 @@ class PartCullShaderTest {
 
 	/** Compiles a compute shader of the engine's for OpenGL; fails with the compiler's message; gives the array strides its module declares. */
 	private static TreeSet<Integer> compiles(String path) {
-		String source = GlslPreprocessor.process(path, FILES, Map.of()).source();
+		return compiles(path, Map.of());
+	}
+
+	private static TreeSet<Integer> compiles(String path, Map<String, String> defines) {
+		String source = GlslPreprocessor.process(path, FILES, defines).source();
 		long compiler = shaderc_compiler_initialize(), options = shaderc_compile_options_initialize(), result = 0;
 		ByteBuffer bytes = MemoryUtil.memUTF8(source, false), name = MemoryUtil.memUTF8(path), entry = MemoryUtil.memUTF8("main");
 		try {
@@ -79,7 +83,7 @@ class PartCullShaderTest {
 
 	@Test
 	void theTerrainsOwnCullingShaderCompilesHereSoTheCheckIsSound() {
-		compiles("cull/sections.comp");
+		compiles("cull/sections.comp", com.comedymonkey.aetheris.terrain.CulledLists.defines());
 	}
 
 	@Test

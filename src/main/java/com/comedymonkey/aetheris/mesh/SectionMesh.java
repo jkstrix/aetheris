@@ -38,6 +38,21 @@ public record SectionMesh(ByteBuffer opaque, ByteBuffer translucent, long nanos,
 		return count;
 	}
 
+	/**
+	 * How many of the opaque mesh's vertices, from its start, belong to quads no fragment of which the G-buffer's shader
+	 * may throw away ({@link TerrainVertex#mayDiscard}), before the first quad of which it may. Those are drawn with the
+	 * shader built without {@code discard}, and everything from there on with the shader as it is. The mesher puts all
+	 * such quads first ({@link QuadWriter#takeCutoutLast}); a mesh made otherwise is still told truly, everything from its
+	 * first quad that may lose a fragment on counting as one that may.
+	 */
+	public int opaquePlainVertices() {
+		int count = opaqueVertices() & ~3;
+		for (int vertex = 0; vertex < count; vertex += 4)
+			if (TerrainVertex.quadMayDiscard(opaque, vertex * TerrainVertex.BYTES))
+				return vertex;
+		return count;
+	}
+
 	public int translucentVertices() {
 		return translucent == null ? 0 : translucent.capacity() / TerrainVertex.BYTES;
 	}

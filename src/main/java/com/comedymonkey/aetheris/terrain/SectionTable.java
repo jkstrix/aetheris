@@ -23,7 +23,9 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
  * 16  u32 block     which mesh buffer the section's mesh is in
  * 20  u32 base      its first vertex in that buffer
  * 24  u32 indices   how many indices it draws
- * 28  u32 unused
+ * 28  u32 plain     how many of its quads, from the first, no fragment of which the G-buffer's shader may throw away
+ *                   (mesh.SectionMesh.opaquePlainVertices): drawn by a command of their own, with that shader built
+ *                   without discard, and the rest by another with the shader as it is
  * </pre>
  */
 final class SectionTable {
@@ -46,8 +48,8 @@ final class SectionTable {
 		slotOf.defaultReturnValue(-1);
 	}
 
-	/** A section has a mesh, new or replaced. */
-	void put(long section, int block, int baseVertex, int indexCount) {
+	/** A section has a mesh, new or replaced; {@code plainQuads} as the slot's word of that name. */
+	void put(long section, int block, int baseVertex, int indexCount, int plainQuads) {
 		int slot = slotOf.get(section);
 		if (slot < 0) {
 			slot = freeSlots.isEmpty() ? slotCount++ : freeSlots.popInt();
@@ -62,7 +64,7 @@ final class SectionTable {
 		sectionsInBlock[block]++;
 		int at = slot * SLOT_BYTES;
 		slots.putInt(at, SectionKey.x(section)).putInt(at + 4, SectionKey.y(section)).putInt(at + 8, SectionKey.z(section)).putInt(at + 12, 1);
-		slots.putInt(at + 16, block).putInt(at + 20, baseVertex).putInt(at + 24, indexCount).putInt(at + 28, 0);
+		slots.putInt(at + 16, block).putInt(at + 20, baseVertex).putInt(at + 24, indexCount).putInt(at + 28, plainQuads);
 		touch(slot);
 	}
 
@@ -114,6 +116,14 @@ final class SectionTable {
 
 	int sectionsInBlock(int block) {
 		return block < sectionsInBlock.length ? sectionsInBlock[block] : 0;
+	}
+
+	/** The most sections any one mesh buffer holds: what one of the culling shader's lists must have room for. */
+	int mostSectionsInBlock() {
+		int most = 0;
+		for (int count : sectionsInBlock)
+			most = Math.max(most, count);
+		return most;
 	}
 
 	boolean isDirty() {

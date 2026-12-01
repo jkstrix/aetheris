@@ -18,7 +18,7 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	vec4 uCameraFraction;
 	// the six planes of the view; a point is inside when dot(plane.xyz, point) + plane.w is not negative
 	vec4 uFrustum[6];
-	// x: section slots in use, y: mesh buffers allowed for, z: most sections one mesh buffer's command list holds,
+	// x: section slots in use, y: mesh buffers allowed for, z: most commands one of the culling shader's lists holds,
 	// w: which pass of culling is running (2 and 3 choose for the two shadow maps), or which mip level the depth pyramid is being
 	// built from
 	ivec4 uCull;
