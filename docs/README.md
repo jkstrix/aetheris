@@ -31,6 +31,10 @@ Sodium, Embeddium and Oculus were not analysed. Aetheris does not use them and t
 | 10 | Performance optimisation strategy | [architecture/09](architecture/09-performance-strategy.md) |
 | | Phase plan and research register | [architecture/10](architecture/10-phase-plan.md) |
 
+## Optimisation roadmap
+
+The generic Vulkan and RTX recommendations ([engine-optimisation-reccomendations.md](engine-optimisation-reccomendations.md)) checked against the engine and ranked by priority and gain: [engine-optimisation-roadmap.md](engine-optimisation-roadmap.md).
+
 ## Open items
 
 What is not done, checked against the code: [open-items.md](open-items.md).

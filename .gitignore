@@ -12,6 +12,7 @@ classes/
 .classpath
 .project
 .settings/
+.eclipse/
 bin/
 .vscode/
 
