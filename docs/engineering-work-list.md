@@ -85,7 +85,9 @@ mistake fails the unit tests.
 | LMP10 | Done: the air's answers in two 32-bit whole numbers (16.6 MB less at native) | `b1b9e2b` |
 | LMP3 | Done: a section stored again with the same shape no longer redraws shadow pictures | `02029fb` |
 | RT30, LMP16, TD10, LMP5 | Being done in a worktree (branch `rt30`): the volumes, counting, measuring and comparing switches out; the walk kept for Faint Lamp Rays 2, its grids fed only when read | |
-| RT-A10, LMP14, LMP2 | To do (RT-A10 after RT30, which changes the same function) | |
+| LMP2 | Done: the terrain's lights kept from the last walk (2 blocks wider) and chosen among again from there; the same choice | `e4ea5c2` |
+| LMP14 | The steadying pass's half done (each lamp taken apart once a group, in shared memory). The lighting pass's half, with SH9's record decoded on the CPU, is left: it widens the frame's uniform block, which the tracer copies too, for 0.03 to 0.1 ms | `38d4269` |
+| RT-A10 | To do after RT30, which changes the same function | |
 | RT-A3 | **Set aside.** Its exact part (no maps when nothing reads them) almost never applies: entities, water, glass and the hand fall back to them. Its real part (traced again only when the scene changes) needs a whole-scene change signal, and gains nothing in the street, where the turning beacon changes the scene every frame. To be taken up with item 17 (refitting), which needs the same signal | |
 
 **Not in a batch:**
