@@ -100,6 +100,7 @@ import org.lwjgl.vulkan.VkMemoryRequirements2;
 import org.lwjgl.vulkan.VkPhysicalDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructureFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceExternalBufferInfo;
+import org.lwjgl.vulkan.VkPhysicalDeviceFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
@@ -936,7 +937,8 @@ public final class VulkanDevice implements ComputeDevice {
 			properties.pipelineCacheUUID().get(0, cacheUuid);
 			int family = graphicsQueueFamily(physical, stack);
 			Set<String> offered = extensions(physical, stack);
-			boolean traceable = offered.containsAll(VulkanProbe.RAY_TRACING);
+			// (the frame's ray shader writes an rg32ui storage image, which needs shaderStorageImageExtendedFormats)
+			boolean traceable = offered.containsAll(VulkanProbe.RAY_TRACING) && extendedStorageFormats(physical, stack);
 			for (String extension : extra.device())
 				if (!offered.contains(extension))
 					throw new IllegalStateException(name + " does not offer the Vulkan device extension " + extension);
@@ -967,8 +969,18 @@ public final class VulkanDevice implements ComputeDevice {
 				cacheUuid, pipelineCacheFile);
 		} catch (RuntimeException | Error e) {
 			// a failed set-up leaves what it made to the instance's destruction
+			VulkanValidation.detach(instance);
 			vkDestroyInstance(instance, null);
 			throw e;
+		}
+	}
+
+	/** Whether the card can write storage images of the formats Vulkan calls extended (rg32ui among them). */
+	private static boolean extendedStorageFormats(VkPhysicalDevice physical, MemoryStack outer) {
+		try (MemoryStack stack = outer.push()) {
+			VkPhysicalDeviceFeatures features = VkPhysicalDeviceFeatures.calloc(stack);
+			vkGetPhysicalDeviceFeatures(physical, features);
+			return features.shaderStorageImageExtendedFormats();
 		}
 	}
 
@@ -993,14 +1005,19 @@ public final class VulkanDevice implements ComputeDevice {
 					.queueFamilyIndex(family)
 					.pQueuePriorities(stack.floats(1.0f)))
 				.ppEnabledExtensionNames(extensions);
-			if (!rayTracing && extra.contains("VK_KHR_buffer_device_address")) {
-				// (asked for by a library that addresses buffers itself: the feature the extension exists for)
-				info.pNext(VkPhysicalDeviceFeatures2.calloc(stack)
-					.sType$Default()
-					.pNext(VkPhysicalDeviceVulkan12Features.calloc(stack).sType$Default().bufferDeviceAddress(true).address()));
-			}
+			// The features, in one chain given by address. (LWJGL's pNext taking a struct prepends it, setting the struct's own
+			// pNext to what the create info had: given the head of a chain, that cuts the chain off. Every feature below was
+			// left off that way until the validation layer showed it; NVIDIA's driver does not enforce them.)
+			VkPhysicalDeviceFeatures2 features = VkPhysicalDeviceFeatures2.calloc(stack).sType$Default();
+			// core features the engine's shaders use where the card has them: storage images of the extended formats (the
+			// frame's rays write rg32ui) and written without a format (the compute programs the start-up check runs)
+			VkPhysicalDeviceFeatures offered = VkPhysicalDeviceFeatures.calloc(stack);
+			vkGetPhysicalDeviceFeatures(physical, offered);
+			features.features()
+				.shaderStorageImageExtendedFormats(offered.shaderStorageImageExtendedFormats())
+				.shaderStorageImageWriteWithoutFormat(offered.shaderStorageImageWriteWithoutFormat());
+			long chain = 0;
 			if (rayTracing) {
-				// acceleration structures are addressed by buffer device address, a Vulkan 1.2 feature
 				VkPhysicalDeviceRayQueryFeaturesKHR rayQuery = VkPhysicalDeviceRayQueryFeaturesKHR.calloc(stack)
 					.sType$Default()
 					.rayQuery(true);
@@ -1008,14 +1025,14 @@ public final class VulkanDevice implements ComputeDevice {
 					.sType$Default()
 					.pNext(rayQuery.address())
 					.accelerationStructure(true);
-				VkPhysicalDeviceVulkan12Features vulkan12 = VkPhysicalDeviceVulkan12Features.calloc(stack)
-					.sType$Default()
-					.pNext(structures.address())
-					.bufferDeviceAddress(true);
-				info.pNext(VkPhysicalDeviceFeatures2.calloc(stack)
-					.sType$Default()
-					.pNext(vulkan12.address()));
+				chain = structures.address();
 			}
+			// acceleration structures are addressed by buffer device address, a Vulkan 1.2 feature; a library that addresses
+			// buffers itself (DLSS) asks for its extension, and the feature is what that extension exists for
+			if (rayTracing || extra.contains("VK_KHR_buffer_device_address"))
+				chain = VkPhysicalDeviceVulkan12Features.calloc(stack).sType$Default().pNext(chain).bufferDeviceAddress(true).address();
+			features.pNext(chain);
+			info.pNext(features.address());
 			PointerBuffer pointer = stack.mallocPointer(1);
 			if (vkCreateDevice(physical, info, null, pointer) != VK_SUCCESS)
 				return null;
@@ -1318,10 +1335,13 @@ public final class VulkanDevice implements ComputeDevice {
 		LongBuffer handle = stack.mallocLong(1);
 		check(vkAllocateMemory(device, VkMemoryAllocateInfo.calloc(stack)
 			.sType$Default()
+			// (by address: the struct form of pNext would set the export info's own pNext to null, dropping the dedicated
+			// allocation, and OpenGL would be told dedicated memory that Vulkan had not made so)
 			.pNext(VkExportMemoryAllocateInfo.calloc(stack)
 				.sType$Default()
 				.pNext(dedicated == null ? 0 : dedicated.address())
-				.handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT))
+				.handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT)
+				.address())
 			.allocationSize(requirements.size())
 			.memoryTypeIndex(memoryType(physical, requirements.memoryTypeBits(), VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, stack)), null, handle),
 			"allocating shared memory");
@@ -2437,12 +2457,16 @@ public final class VulkanDevice implements ComputeDevice {
 		vkDestroyPipelineCache(device, pipelineCache, null);
 		vkDestroyCommandPool(device, commandPool, null);
 		vkDestroyDevice(device, null);
+		VulkanValidation.detach(instance);
 		vkDestroyInstance(instance, null);
 		windowsHandles.forEach(VulkanDevice::closeWindowsHandle);
 	}
 
 	/** @param extensions instance extensions beyond none, which is what every device but a presenting one has */
-	private static VkInstance createInstance(List<String> extensions) {
+	private static VkInstance createInstance(List<String> wantedExtensions) {
+		// the validation layer, when asked for in a dev run (VulkanValidation)
+		List<String> layers = VulkanValidation.layers();
+		List<String> extensions = VulkanValidation.instanceExtensions(wantedExtensions, layers);
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkInstanceCreateInfo info = VkInstanceCreateInfo.calloc(stack)
 				.sType$Default()
@@ -2456,13 +2480,21 @@ public final class VulkanDevice implements ComputeDevice {
 					names.put(stack.UTF8(extension));
 				info.ppEnabledExtensionNames(names.flip());
 			}
+			if (!layers.isEmpty()) {
+				PointerBuffer names = stack.mallocPointer(layers.size());
+				for (String layer : layers)
+					names.put(stack.UTF8(layer));
+				info.ppEnabledLayerNames(names.flip());
+			}
 			PointerBuffer pointer = stack.mallocPointer(1);
 			int result = vkCreateInstance(info, null, pointer);
 			if (result == VK_ERROR_EXTENSION_NOT_PRESENT)
 				throw new IllegalStateException("the system's Vulkan does not offer the instance extensions " + String.join(", ", extensions));
 			check(result, "creating the instance");
 			// (the instance's functions for its extensions are found from what the create info asked for)
-			return new VkInstance(pointer.get(0), info);
+			VkInstance instance = new VkInstance(pointer.get(0), info);
+			VulkanValidation.attach(instance, layers);
+			return instance;
 		}
 	}
 
