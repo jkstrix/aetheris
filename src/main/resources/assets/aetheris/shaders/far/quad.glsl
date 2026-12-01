@@ -83,7 +83,9 @@ vec3 farVertex(uvec4 quad, FarPatch drawn, float grow, out vec2 corner, out vec2
 			corner0.x += 1;
 		if (face == FAR_SOUTH)
 			corner0.z += 1;
-		position += vec3(sign(place * 2 - corner0 - far_)) * grow * (uViewProjection * vec4(position, 1.0)).w;
+		// (the distance in front of the camera is the matrix's fourth row alone, not the whole product: review FAR17)
+		vec4 ahead = vec4(uViewProjection[0][3], uViewProjection[1][3], uViewProjection[2][3], uViewProjection[3][3]);
+		position += vec3(sign(place * 2 - corner0 - far_)) * grow * dot(ahead, vec4(position, 1.0));
 	}
 	return position;
 }
