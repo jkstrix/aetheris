@@ -107,9 +107,10 @@ Every still within 2 of 255 (two runs of one build differ by 0.8 to 2.0). Betwee
 move by 3 to 4%, so the gains are small and within that, but none is a loss. Under Khronos's validation layer
 (`-Validation`, the street at night and high at noon): the layer on every Vulkan instance, no finding.
 
-### Batch 2, in progress
+### Batch 2: passed 2026-12-01
 
-Each item committed on its own with the unit tests passing; ticked when the batch's test passes. The check gained two
+Each item committed on its own with the unit tests passing, and the batch's test passed; the done ones are ticked in
+their sections (TR4, FAR17 and SH6 stay open for what is left of them). The check gained two
 places for this batch (`f3351d8`): the lake beside the street from above, and the hills west of it.
 
 | Item | State | Commit |
@@ -122,7 +123,27 @@ places for this batch (`f3351d8`): the lake beside the street from above, and th
 | FAR17 | The first part: far quads' distance from the matrix's fourth row. The far shadow map's bias by polygon offset is left (it matters only while the far map is drawn with rays off) | `c707ae5` |
 | item 18 | OpenGL's part: a dispatch's barrier names what it can have written, not every bit. The Vulkan device's generic path is left (it serves only the start-up check, VK11) | `5db87c0` |
 | SH6 | In part: the light shafts transform the line of sight once a pixel, not once a step; the relight reads its lightmap texel once. The rest is left: the driver likely hoists most of it already | `b45134c` |
-| item 5 (TR6, TR7, early-Z) | Being done in a worktree (branch `item5`): solid terrain drawn with a shader without `discard`, nearest rings first, and quads grouped by facing so groups turned away are not sent | |
+| item 5 (TR6, TR7, early-Z) | Done in three commits: quads that never discard drawn with the G-buffer shader built without `discard` (the End portal's surface counts with those that may); three rings of distance drawn nearest first; quads grouped by facing (six directions and the rest, by the rasteriser's own winding rule), the groups that cannot face the camera not sent, by a conservative test against the section's box. Shadow passes draw every group. New tests: `CulledListsTest`, `QuadGroupsTest`, `FacingCullTest` (1,500 random sections: every quad facing an eye near the camera drawn exactly once). For the owner, when they will: leaves, panes, plants, vines, grass block sides, End portals and gateways, faces seen edge-on with view bobbing, caves, 32 chunks along an axis | `1a432fb`, `da8a9d0`, `57bc28b` |
+
+**The batch's test.** Before: `dfa1c3d` (batch 1's end); after: `e6a37e5`. Medians of three runs of 600 frames at
+native 3840x2160:
+
+| Place | Still, mean difference of 255 | fps | GPU ms | CPU ms |
+|---|---|---|---|---|
+| Street at night, looking east | 0.51 | 94.6 to 94.6 | 10.57 to 10.63 | 6.88 to 6.59 |
+| Street at night, looking west | 0.62 | 79.5 to 79.6 | 12.58 to 12.56 | 7.06 to 6.88 |
+| Street at noon | 0.79 | 96.7 to 97.1 | 10.39 to 10.32 | 6.30 to 6.56 |
+| High over the street at noon | 1.51 | 143.9 to 146.4 (+1.8%) | 6.96 to 6.83 | 4.95 to 4.71 |
+| The lake from above | 3.09; 0.80 allowing one pixel | 123.8 to 124.6 | 8.13 to 8.05 | 4.74 to 4.97 |
+| The hills | 1.54 | 136.1 to 137.9 (+1.3%) | 7.36 to 7.29 | 4.58 to 4.56 |
+
+The lake's still differs by a line along every block edge, which is the jitter's phase at the moment of the shot: with
+each pixel allowed to match one a pixel off, every place is 0.37 to 0.80, and no 16-pixel square anywhere has more than
+26 pixels off by more than 48 but one in the street, a torch's flame particle (particles come and go). By stage, GPU
+ms: bloom 0.04 to 0.10 less at every place (SH7), the clouds 0.02 to 0.06 less at five of six (SH5, TR8). "draw 1"
+(item 5): the hills 0.60 to 0.52, the lake **0.34 to 0.53** (one reading each; the lake's whole frame was still 1%
+less), the street within a few hundredths. To watch: whether the rings and groups cost more draws than they save
+looking down on open ground. Under Khronos's validation layer: no finding.
 
 **Not in a batch:**
 - **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
@@ -318,7 +339,7 @@ are compared on stills against the exact path and then given to the owner to wat
   - [ ] **VK12** The ray shaders are compiled from text at run time, which is the whole of B1 (Debt; risk Low, difficulty Medium)
   - [ ] **TD6** The release path is unproven: the last jar built is two days and most of the engine old, and ray tracing cannot work from it (Debt; risk Low, difficulty Medium)
   - [ ] **TD8** The build depends on this machine and on the network, and what is in the jar changes silently with it (Debt; risk Low, difficulty Low)
-- [ ] **5. Early-Z for solid terrain, draw order, back faces** (roadmap item 9)
+- [x] **5. Early-Z for solid terrain, draw order, back faces** (roadmap item 9)
   - **Now.**
     - Solid and cutout terrain share one G-buffer program that can `discard` (`terrain/gbuffer.frag:61, 153`). A shader
       that can discard loses early depth testing on most hardware, at 8.3 million pixels plus overdraw.
@@ -331,8 +352,8 @@ are compared on stills against the exact path and then given to the owner to wat
     - Sort coarsely front to back: by distance band in the cull shader, or nearest regions first.
     - Cull faces turned away per section by grouping quads by facing, as far terrain does in FR5.
   - **Gain.** 0.1–0.4 ms GPU at 4K by estimate, more at 32 chunks. Neutral, and S to M effort.
-  - [ ] **TR6** Every quad of every visible section is vertex-shaded, facing the camera or not (GPU; risk Medium, difficulty Medium)
-  - [ ] **TR7** Solid sections are drawn in no order of distance (GPU; risk Low, difficulty Low-Med)
+  - [x] **TR6** Every quad of every visible section is vertex-shaded, facing the camera or not (GPU; risk Medium, difficulty Medium)
+  - [x] **TR7** Solid sections are drawn in no order of distance (GPU; risk Low, difficulty Low-Med)
 - [ ] **6. Memory budget, and the targets nothing reads** (roadmap item 15)
   VK8 is now cured for changes of render scale and, for presenting, of window size (section 1). Left of it: DLSS's output and NGX's allocations at a change of window size (about 21 MB a change; the output's cure needs DLSS's output subrect and a rebuild of the native bridge), and frame generation's pictures at a change of window size. FAR10 (the far shadow map kept while rays answer) is listed under the picture changes, as the tracker had it.
   - **Now.**
@@ -374,16 +395,16 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 - [ ] **INT-6** The two-line overlay keeps the whole frame ledger and every stage timer running (CPU; risk Low, difficulty Low)
 - [ ] **FAR9** Dimensions with no sky are captured, stored and reduced, and never drawn (CPU; risk Low, difficulty Low)
 - [ ] **TD3** About fifty system properties are read on the render thread every frame (CPU; risk Low, difficulty Low)
-- [ ] **TR8** A whole-frame depth copy is made each frame only so the clouds may read depth (GPU; risk Low, difficulty Low)
+- [x] **TR8** A whole-frame depth copy is made each frame only so the clouds may read depth (GPU; risk Low, difficulty Low)
 - [x] **LMP10** The lamps' answers for the air are kept as four 32-bit floats a pixel (Memory; risk Low, difficulty Low)
 - [ ] **INT-10** Static fields keep the last world alive after it is left, and some of the capture's memory is taken with the engine never on (Memory; risk Low, difficulty Low)
 - [ ] **FAR12** Region files: a cheap part of FT1 is to give back the free end of a file when it is closed (Memory; risk Low, difficulty Low)
 - [ ] **TR12** What still grows with loaded sections, not visible ones, at 32 chunks and more (View distance; risk Low, difficulty Low)
 - [ ] **FAR15** The server's default ceiling on subscriptions is about what one client wants at the default reach (View distance; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
-- [ ] **SH5** Fast win: the clouds' walk goes on through empty cells behind terrain (Shader; risk Low, difficulty Low)
+- [x] **SH5** Fast win: the clouds' walk goes on through empty cells behind terrain (Shader; risk Low, difficulty Low)
 - [ ] **SH6** Fast win: numbers that are the same for the whole frame are worked out at every pixel (Shader; risk Low, difficulty Low)
-- [ ] **SH7** Fast win: bloom's first pass reads up to seven textures at each of sixteen places, most of them for nothing (Shader; risk Low, difficulty Low)
-- [ ] **SH8** Fast win: the shadow shaders write depth without saying which way, which turns the early depth test off (Shader; risk Low, difficulty Low)
+- [x] **SH7** Fast win: bloom's first pass reads up to seven textures at each of sixteen places, most of them for nothing (Shader; risk Low, difficulty Low)
+- [x] **SH8** Fast win: the shadow shaders write depth without saying which way, which turns the early depth test off (Shader; risk Low, difficulty Low)
 - [ ] **SH9** Medium win: each lamp is taken apart again at every pixel it might light, and the far lamps do their dearest sums before their cheapest tests (Shader; risk Low, difficulty Low)
 - [x] **RT-A10** Every group of pixels gathers its lamps even when the frame has none, and sky and padding groups do it too (Shader; risk Low, difficulty Low)
 - [ ] **FAR17** Two small things in far terrain's shaders (Shader; risk Low, difficulty Low)
@@ -585,7 +606,7 @@ a default without the owner.
     could be an update.
   - **Gain.** 0.1–0.15 ms at usual view distances, more at 32 chunks. It does not improve the worst frame while streaming.
   - [ ] **RT-A2** The top level is built in full every frame: the refit left over from RT25, assessed (Ray tracing; risk Medium, difficulty Medium)
-- [ ] **18. Precise barriers** (roadmap item 16)
+- [x] **18. Precise barriers** (roadmap item 16)
   - **Change.**
     - Every GL compute dispatch issues `glMemoryBarrier(GL_ALL_BARRIER_BITS)` (`Gl46Device.java:305, 323`): about 11
       pyramid levels and 2–10 culling dispatches a frame. Pass the bits the next consumer needs (shader storage, command,
