@@ -88,6 +88,15 @@ public final class MovingStructures implements AutoCloseable {
 		/** How much of its sky light it keeps, 0 to 1. */
 		float skyLight = 1;
 		final double[] placement = new double[12];
+		/** Goes up whenever its placement changes, so that boxes worked out for the placement before are known to be stale. */
+		int placementVersion;
+		/**
+		 * The box in the world all its parts take up as it is placed now (six numbers), tested before any part's own box so
+		 * that a structure wholly out of a pass's view costs one test; valid while {@link #boundsValid}.
+		 */
+		final double[] bounds = new double[6];
+		/** Cleared when it is placed somewhere else or gains or loses a part. */
+		boolean boundsValid;
 		boolean placed, seen;
 		/** Its place or its meshes have changed since its box was last given to the shadows. */
 		boolean changed;
@@ -118,6 +127,12 @@ public final class MovingStructures implements AutoCloseable {
 		boolean inTracer;
 		/** Which marks its solid quads can leave in the G-buffer (terrain.Bending's kinds as bits), 0 for none. */
 		int bends;
+		/**
+		 * The box in the world it takes up (its cube, with the reach its geometry may have) for its structure's placement
+		 * numbered {@link #boxVersion}: kept from pass to pass and frame to frame while the structure stays where it is.
+		 */
+		final double[] box = new double[6];
+		int boxVersion = -1;
 
 		Part(Structure owner, int x, int y, int z, long tracerKey) {
 			this.owner = owner;
@@ -156,8 +171,11 @@ public final class MovingStructures implements AutoCloseable {
 	private int drawCapacity, indexedQuads;
 	/** The parts of this pass, in drawing order, reused from pass to pass. */
 	private final ArrayList<Part> passParts = new ArrayList<>();
-	private final ArrayList<double[]> passBoxes = new ArrayList<>();
-	private final double[] corner = new double[3], local = new double[3];
+	/** For putting a blended pass's parts farthest first without allocating: their distances, their order, and room to sort in. */
+	private double[] passDistance = new double[0];
+	private int[] passOrder = new int[0], passScratch = new int[0];
+	private final ArrayList<Part> orderedParts = new ArrayList<>();
+	private final double[] corner = new double[3], eye = new double[3];
 	private int drawnLastPass, partsDrawn, partsDrawnThisFrame;
 
 	/**
@@ -261,8 +279,10 @@ public final class MovingStructures implements AutoCloseable {
 			throw new IllegalStateException("a part was given for a structure that has not been told of: " + id);
 		long key = SectionKey.pack(x, y, z);
 		Part part = structure.parts.get(key);
-		if (part == null)
+		if (part == null) {
 			structure.parts.put(key, part = new Part(structure, x, y, z, nextTracerKey++));
+			structure.boundsValid = false;
+		}
 		return part;
 	}
 
@@ -275,6 +295,7 @@ public final class MovingStructures implements AutoCloseable {
 		if (part != null) {
 			release(part);
 			structure.changed = true;
+			structure.boundsValid = false;
 		}
 	}
 
@@ -296,6 +317,8 @@ public final class MovingStructures implements AutoCloseable {
 		if (!structure.placed || !java.util.Arrays.equals(structure.placement, placement)) {
 			structure.changed = true;
 			structure.moved = true;
+			structure.placementVersion++;
+			structure.boundsValid = false;
 		}
 		if (structure.skyLight != skyLight)
 			structure.changed = true;
@@ -420,9 +443,11 @@ public final class MovingStructures implements AutoCloseable {
 		return true;
 	}
 
-	/** Where the eye is in a part's own blocks, given where it is in the world. */
+	/**
+	 * Where the eye is in a part's own blocks, given where it is in the world: written into one array kept for the purpose
+	 * (it is asked for every part with glass or water, every frame), so its numbers last only until the next call.
+	 */
 	private double[] eyeIn(Part part, double cameraX, double cameraY, double cameraZ) {
-		double[] eye = new double[3];
 		StructurePlacement.unapply(part.owner.placement, cameraX, cameraY, cameraZ, eye);
 		eye[0] -= part.x * 16.0;
 		eye[1] -= part.y * 16.0;
@@ -486,7 +511,7 @@ public final class MovingStructures implements AutoCloseable {
 			for (Part part : structure.parts.values()) {
 				if (part.bends == 0 || part.opaque == null)
 					continue;
-				double[] box = partBox(part, null);
+				double[] box = partBox(part);
 				visitor.accept(part.bends, box[0], box[1], box[2], box[3], box[4], box[5]);
 			}
 		}
@@ -574,31 +599,76 @@ public final class MovingStructures implements AutoCloseable {
 		}
 	}
 
-	/** The box in the world a structure's meshed parts take up as it is placed now; null if it has none. */
+	/**
+	 * The box in the world a structure's meshed parts take up as it is placed now; null if it has none. A new array, since
+	 * the caller keeps it.
+	 */
 	private double[] box(Structure structure) {
 		double[] box = null;
 		for (Part part : structure.parts.values()) {
 			if (part.opaqueVertices == 0 && part.blendedVertices == 0)
 				continue;
-			box = partBox(part, box);
+			if (box == null)
+				box = emptyBox(new double[6]);
+			join(box, partBox(part));
 		}
 		return box;
 	}
 
-	/** The box in the world one part takes up (its cube, with the reach its geometry may have), joined to {@code box}. */
-	private double[] partBox(Part part, double[] box) {
-		if (box == null)
-			box = new double[] {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY,
-				Double.NEGATIVE_INFINITY};
-		for (int c = 0; c < 8; c++) {
-			StructurePlacement.apply(part.owner.placement, part.x * 16.0 + ((c & 1) == 0 ? REACH_LOW : REACH_HIGH),
-				part.y * 16.0 + ((c & 2) == 0 ? REACH_LOW : REACH_HIGH), part.z * 16.0 + ((c & 4) == 0 ? REACH_LOW : REACH_HIGH), corner);
-			for (int axis = 0; axis < 3; axis++) {
-				box[axis] = Math.min(box[axis], corner[axis]);
-				box[axis + 3] = Math.max(box[axis + 3], corner[axis]);
+	/**
+	 * The box in the world one part takes up (its cube, with the reach its geometry may have), as its structure is placed
+	 * now. It is the part's own array, worked out again only when the structure has been placed somewhere else since it
+	 * was last worked out; the caller must not change it.
+	 */
+	private double[] partBox(Part part) {
+		Structure owner = part.owner;
+		if (part.boxVersion != owner.placementVersion) {
+			double[] box = emptyBox(part.box);
+			for (int c = 0; c < 8; c++) {
+				StructurePlacement.apply(owner.placement, part.x * 16.0 + ((c & 1) == 0 ? REACH_LOW : REACH_HIGH),
+					part.y * 16.0 + ((c & 2) == 0 ? REACH_LOW : REACH_HIGH), part.z * 16.0 + ((c & 4) == 0 ? REACH_LOW : REACH_HIGH), corner);
+				for (int axis = 0; axis < 3; axis++) {
+					box[axis] = Math.min(box[axis], corner[axis]);
+					box[axis + 3] = Math.max(box[axis + 3], corner[axis]);
+				}
 			}
+			part.boxVersion = owner.placementVersion;
 		}
+		return part.box;
+	}
+
+	/**
+	 * The box in the world every part of a structure takes up, meshed or not, as it is placed now: worked out again only
+	 * when it has moved or gained or lost a part. Every part's box lies inside it, so a pass that cannot see it cannot see
+	 * any of its parts.
+	 */
+	private double[] bounds(Structure structure) {
+		if (!structure.boundsValid) {
+			emptyBox(structure.bounds);
+			for (Part part : structure.parts.values())
+				join(structure.bounds, partBox(part));
+			structure.boundsValid = true;
+		}
+		return structure.bounds;
+	}
+
+	private static double[] emptyBox(double[] box) {
+		box[0] = box[1] = box[2] = Double.POSITIVE_INFINITY;
+		box[3] = box[4] = box[5] = Double.NEGATIVE_INFINITY;
 		return box;
+	}
+
+	private static void join(double[] box, double[] other) {
+		for (int axis = 0; axis < 3; axis++) {
+			box[axis] = Math.min(box[axis], other[axis]);
+			box[axis + 3] = Math.max(box[axis + 3], other[axis + 3]);
+		}
+	}
+
+	/** Whether a box of the world is within the frustum set, tested as every pass has always tested a part's box. */
+	private boolean inView(double[] box, double cameraX, double cameraY, double cameraZ) {
+		return frustum.testAab((float) (box[0] - cameraX), (float) (box[1] - cameraY), (float) (box[2] - cameraZ), (float) (box[3] - cameraX),
+			(float) (box[4] - cameraY), (float) (box[5] - cameraZ));
 	}
 
 	/**
@@ -666,38 +736,72 @@ public final class MovingStructures implements AutoCloseable {
 	/** Finds this pass's parts: those of the structures it is for that are within the frustum set, in drawing order. */
 	private void gather(boolean visibleOnly, boolean blended, boolean cull, double cameraX, double cameraY, double cameraZ) {
 		passParts.clear();
-		passBoxes.clear();
 		for (Structure structure : structures.values()) {
 			if (!structure.placed || visibleOnly && !structure.visible)
+				continue;
+			// (the whole structure first: one out of this view costs one test, not one for each of its parts)
+			if (cull && !inView(bounds(structure), cameraX, cameraY, cameraZ))
 				continue;
 			for (Part part : structure.parts.values()) {
 				if ((blended ? part.blended : part.opaque) == null)
 					continue;
-				double[] box = partBox(part, null);
-				if (cull && !frustum.testAab((float) (box[0] - cameraX), (float) (box[1] - cameraY), (float) (box[2] - cameraZ), (float) (box[3] - cameraX),
-					(float) (box[4] - cameraY), (float) (box[5] - cameraZ)))
+				if (cull && !inView(partBox(part), cameraX, cameraY, cameraZ))
 					continue;
 				passParts.add(part);
-				passBoxes.add(box);
 			}
 		}
-		if (blended && passParts.size() > 1) {
+		int count = passParts.size();
+		if (blended && count > 1) {
 			// farthest first, by the middle of each part's box
-			Integer[] byDistance = new Integer[passParts.size()];
-			double[] distance = new double[byDistance.length];
-			for (int i = 0; i < byDistance.length; i++) {
-				double[] box = passBoxes.get(i);
-				double dx = (box[0] + box[3]) / 2 - cameraX, dy = (box[1] + box[4]) / 2 - cameraY, dz = (box[2] + box[5]) / 2 - cameraZ;
-				distance[i] = dx * dx + dy * dy + dz * dz;
-				byDistance[i] = i;
+			if (passOrder.length < count) {
+				int room = Math.max(count, passOrder.length * 2);
+				passDistance = new double[room];
+				passOrder = new int[room];
+				passScratch = new int[room];
 			}
-			java.util.Arrays.sort(byDistance, (a, b) -> Double.compare(distance[b], distance[a]));
-			ArrayList<Part> ordered = new ArrayList<>(byDistance.length);
-			for (Integer i : byDistance)
-				ordered.add(passParts.get(i));
+			for (int i = 0; i < count; i++) {
+				double[] box = partBox(passParts.get(i));
+				double dx = (box[0] + box[3]) / 2 - cameraX, dy = (box[1] + box[4]) / 2 - cameraY, dz = (box[2] + box[5]) / 2 - cameraZ;
+				passDistance[i] = dx * dx + dy * dy + dz * dz;
+			}
+			farthestFirst(passDistance, count, passOrder, passScratch);
+			orderedParts.clear();
+			for (int i = 0; i < count; i++)
+				orderedParts.add(passParts.get(passOrder[i]));
 			passParts.clear();
-			passParts.addAll(ordered);
+			passParts.addAll(orderedParts);
 		}
+	}
+
+	/**
+	 * Puts the numbers 0 to {@code count - 1} into {@code order} by {@code distance}, the greatest first. Those at the same
+	 * distance keep the order they came in (a stable merge sort, as the library's sort of boxed numbers it replaces was,
+	 * so the order drawn is the same), and nothing is allocated.
+	 *
+	 * @param scratch room for {@code count} numbers to sort in
+	 */
+	static void farthestFirst(double[] distance, int count, int[] order, int[] scratch) {
+		for (int i = 0; i < count; i++)
+			order[i] = i;
+		int[] from = order, to = scratch;
+		for (int width = 1; width < count; width *= 2) {
+			for (int low = 0; low < count; low += 2 * width) {
+				int middle = Math.min(low + width, count), high = Math.min(low + 2 * width, count);
+				int left = low, right = middle, at = low;
+				while (left < middle && right < high)
+					// (the left one goes first unless the right one is strictly farther: that keeps equals in order)
+					to[at++] = distance[from[right]] > distance[from[left]] ? from[right++] : from[left++];
+				while (left < middle)
+					to[at++] = from[left++];
+				while (right < high)
+					to[at++] = from[right++];
+			}
+			int[] swap = from;
+			from = to;
+			to = swap;
+		}
+		if (from != order)
+			System.arraycopy(from, 0, order, 0, count);
 	}
 
 	/** Issues this pass's parts as indirect draws, one draw each: consecutive parts in one mesh buffer share a call. */
@@ -744,11 +848,12 @@ public final class MovingStructures implements AutoCloseable {
 	private void writeDraw(int at, Part part, double cameraX, double cameraY, double cameraZ) {
 		double[] placement = part.owner.placement;
 		StructurePlacement.apply(placement, part.x * 16.0, part.y * 16.0, part.z * 16.0, corner);
-		double[] shift = {corner[0] - cameraX, corner[1] - cameraY, corner[2] - cameraZ};
 		for (int column = 0; column < 3; column++)
 			for (int row = 0; row < 4; row++)
 				drawBytes.putFloat(at + (column * 4 + row) * 4, row < 3 ? (float) placement[row * 4 + column] : 0);
-		drawBytes.putFloat(at + 48, (float) shift[0]).putFloat(at + 52, (float) shift[1]).putFloat(at + 56, (float) shift[2]).putFloat(at + 60, 1);
+		// (the shift to the camera straight into the bytes, with no array of its own for each part)
+		drawBytes.putFloat(at + 48, (float) (corner[0] - cameraX)).putFloat(at + 52, (float) (corner[1] - cameraY)).putFloat(at + 56, (float) (corner[2] - cameraZ))
+			.putFloat(at + 60, 1);
 		drawBytes.putFloat(at + 64, part.owner.skyLight).putFloat(at + 68, 0).putFloat(at + 72, 0).putFloat(at + 76, 0);
 	}
 

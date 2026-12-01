@@ -249,6 +249,93 @@ class MovingStructuresTest {
 	}
 
 	@Test
+	void blendedPartsGoFarthestFirstWhateverOrderTheyAreFoundIn() {
+		update(() -> {
+			// three structures at -20, -80 and -50 along the view: drawn from -80, then -50, then -20
+			for (int id = 1; id <= 3; id++) {
+				structures.structure(id, true);
+				structures.setPart(id, 0, 0, 0, new SectionMesh(null, quads(1, 1, 0), 0));
+			}
+			structures.place(1, at(-8, -8, -20), 1);
+			structures.place(2, at(-8, -8, -80), 1);
+			structures.place(3, at(-8, -8, -50), 1);
+		});
+		structures.drawBlended(target, List.of(), null, view, 0, 0, 0);
+		assertEquals(3, structures.drawnLastPass());
+		ByteBuffer read = ByteBuffer.allocateDirect(3 * MovingStructures.DRAW_BYTES).order(ByteOrder.nativeOrder());
+		device.readBuffer(structures.drawMatrices(), 0, read);
+		float[] shifts = new float[3];
+		for (int i = 0; i < 3; i++)
+			shifts[i] = read.getFloat(i * MovingStructures.DRAW_BYTES + 56);
+		assertArrayEquals(new float[] {-80, -50, -20}, shifts, 1e-4f);
+	}
+
+	@Test
+	void farthestFirstIsStableAndNeedsNoRoomOfItsOwn() {
+		double[] distance = {4, 9, 4, 1, 9, 0, 4};
+		int[] order = new int[7], scratch = new int[7];
+		MovingStructures.farthestFirst(distance, 7, order, scratch);
+		assertArrayEquals(new int[] {1, 4, 0, 2, 6, 3, 5}, order, "the greatest first, equals in the order they came");
+		// against the library's stable sort of boxed numbers, which it replaces, for many counts and many ties
+		java.util.Random random = new java.util.Random(7);
+		for (int count = 0; count < 70; count++) {
+			double[] many = new double[count];
+			for (int i = 0; i < count; i++)
+				many[i] = random.nextInt(6);
+			Integer[] expected = new Integer[count];
+			for (int i = 0; i < count; i++)
+				expected[i] = i;
+			java.util.Arrays.sort(expected, (a, b) -> Double.compare(many[b], many[a]));
+			int[] got = new int[count], room = new int[count];
+			MovingStructures.farthestFirst(many, count, got, room);
+			for (int i = 0; i < count; i++)
+				assertEquals(expected[i], got[i], "count " + count + ", place " + i);
+		}
+	}
+
+	@Test
+	void aStructureMovedIntoViewIsDrawnThere() {
+		update(() -> {
+			structures.structure(1, true);
+			structures.setPart(1, 0, 0, 0, solid(1));
+			structures.place(1, at(-8, -8, 200), 1);
+		});
+		structures.drawGbuffer(target, List.of(), null, view, 0, 0, 0);
+		assertEquals(0, structures.drawnLastPass(), "behind the camera");
+		update(() -> {
+			structures.structure(1, true);
+			structures.place(1, at(-8, -8, -40), 1);
+		});
+		structures.drawGbuffer(target, List.of(), null, view, 0, 0, 0);
+		assertEquals(1, structures.drawnLastPass(), "the boxes kept for where it was are not used where it is now");
+		update(() -> {
+			structures.structure(1, true);
+			structures.place(1, at(-8, -8, 200), 1);
+		});
+		structures.drawGbuffer(target, List.of(), null, view, 0, 0, 0);
+		assertEquals(0, structures.drawnLastPass(), "and back out of view");
+	}
+
+	@Test
+	void aPartGivenLaterToAStructureAlreadyInViewIsTestedWithIt() {
+		update(() -> {
+			structures.structure(1, true);
+			// its first part well to the side, out of view
+			structures.setPart(1, 10, 0, 0, solid(1));
+			structures.place(1, at(-8, -8, -40), 1);
+		});
+		structures.drawGbuffer(target, List.of(), null, view, 0, 0, 0);
+		assertEquals(0, structures.drawnLastPass());
+		update(() -> {
+			structures.structure(1, true);
+			// a second part, in view: the structure's box must take it in though the structure has not moved
+			structures.setPart(1, 0, 0, 0, solid(1));
+		});
+		structures.drawGbuffer(target, List.of(), null, view, 0, 0, 0);
+		assertEquals(1, structures.drawnLastPass());
+	}
+
+	@Test
 	void aPartMeshedOnAWorkerIsUsedOnceItHasCome() throws InterruptedException {
 		update(() -> {
 			structures.structure(1, true);
