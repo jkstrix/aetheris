@@ -57,6 +57,8 @@ final class ReusedShapes {
 		boolean unknown, cutOff = true;
 		/** Left out because the writer was full: not drawn again until there is room. */
 		boolean omitted;
+		/** Drawn by {@link #reuseStill} and come out the same as at the capture before: copied until it is due to be drawn again. */
+		boolean still;
 		/** The textures not yet known in the capture it was drawn in (some of them its own), while it is so. */
 		Object[] unknownTextures;
 		/** The tick it was last written down in, and last drawn in. */
@@ -79,6 +81,8 @@ final class ReusedShapes {
 	private Entry drawing;
 	private int drawingFrom, drawingUnknown, triedFrom, triedCount;
 	private boolean trying, wasSteady;
+	/** Whether the thing being drawn came by {@link #reuseStill}, and whether its last quads are at hand to compare it with. */
+	private boolean drawingStill, stillComparable;
 	private double drawingX, drawingY, drawingZ;
 	private float drawingYaw;
 	private long drawingChanges;
@@ -146,6 +150,7 @@ final class ReusedShapes {
 		entry.capture = capture;
 		entry.tickTaken = tick;
 		entry.steadyTick = Long.MIN_VALUE;
+		entry.still = false;
 	}
 
 	/**
@@ -228,6 +233,7 @@ final class ReusedShapes {
 			entry.placedYaw = yaw;
 			entry.mark = MOVED;
 			entry.steadyTick = Long.MIN_VALUE;
+			entry.still = false;
 			// (moved grey: this capture is to be taken again, and it drawn, once its texture is known)
 			if (entry.unknown)
 				writer.stillUnknown(entry.unknownTextures, entry.count);
@@ -253,7 +259,50 @@ final class ReusedShapes {
 		toDraw(entry, MOVED, changes, x, y, z, yaw);
 	}
 
+	/**
+	 * A thing that stands where it is and is drawn there (a near block entity), in the order the capture takes them. It is
+	 * to be drawn into the writer now, and {@link #drawn} called after, when the caller says it must be ({@code drawAnyway}:
+	 * the first capture of a tick, at which such things are always drawn), and whenever its quads from the capture just
+	 * before are not at hand, its changes mark is not what it was, or its last drawing did not come out the same as the
+	 * one before it. Otherwise (its last two drawings were the same) its quads are copied from the capture just before,
+	 * and this says so.
+	 * <p>
+	 * So between the drawings at each tick, only what was seen to change is drawn again. A thing that stood still at its
+	 * last two drawings and starts to change between two ticks is drawn again from the next tick's first capture, as it
+	 * was when nothing near it changed (the captures were then taken once a tick); whatever the game changes in its tick
+	 * (a chest's lid, a block entity's own animation) is seen at that first capture.
+	 *
+	 * @param changes what of it says it looks otherwise (its block state)
+	 * @param x       where it is, in the world (it does not move: a thing given at another place is drawn)
+	 * @return whether its quads were copied (and it is not to be drawn)
+	 */
+	boolean reuseStill(Object key, long changes, boolean drawAnyway, double x, double y, double z) {
+		Entry entry = entry(key);
+		if (!drawAnyway && entry.omitted && entry.capture == capture - 1) {
+			omitted(key);
+			return true;
+		}
+		boolean last = atHand(entry) && !entry.unknown && entry.changes == changes && entry.placedX == x && entry.placedY == y && entry.placedZ == z
+			&& anchorX == lastAnchorX && anchorY == lastAnchorY && anchorZ == lastAnchorZ;
+		if (!drawAnyway && last && entry.still) {
+			int at = writer.quads();
+			entry.cutOff = !writer.copyLast(entry.from, entry.count);
+			entry.from = at;
+			entry.capture = capture;
+			entry.tickTaken = tick;
+			copied++;
+			return true;
+		}
+		trying = false;
+		wasSteady = false;
+		toDraw(entry, MOVED, changes, x, y, z, 0);
+		drawingStill = true;
+		stillComparable = last;
+		return false;
+	}
+
 	private void toDraw(Entry entry, long mark, long changes, double x, double y, double z, float yaw) {
+		drawingStill = false;
 		triedFrom = entry.from;
 		triedCount = entry.count;
 		entry.mark = mark;
@@ -273,7 +322,13 @@ final class ReusedShapes {
 		Entry entry = drawing;
 		drawing = null;
 		int count = writer.quads() - drawingFrom;
-		if (trying) {
+		entry.still = false;
+		if (drawingStill) {
+			drawn++;
+			// (still, and so copied until it must be drawn, when it came out byte for byte as at the capture just before)
+			entry.still = stillComparable && count == triedCount && writer.sameAsLast(drawingFrom, triedFrom, count);
+			entry.steadyTick = Long.MIN_VALUE;
+		} else if (trying) {
 			tried++;
 			if (count == triedCount && writer.sameAsLast(drawingFrom, triedFrom, count))
 				entry.steadyTick = tick;

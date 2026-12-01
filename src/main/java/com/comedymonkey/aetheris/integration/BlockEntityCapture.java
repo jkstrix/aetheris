@@ -44,7 +44,10 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  * The shapes are kept relative to a fixed point near the camera, which moves only when the camera crosses into another
  * 64-block cell, so that standing shapes taken twice are the same bytes and are not built again. When they are taken
  * is CaptureSchedule's: once a game tick, and every frame while they change; and when a texture not known when they were
- * last taken has become known.
+ * last taken has become known. Only the first capture of a tick walks the chunks and draws every near block entity; those
+ * between draw only the block entities that were seen to change, and copy the rest (see update). They are still given to
+ * the tracer whole, as one set, whenever any of them has changed: the tracer then builds the one structure of them again,
+ * which costs the GPU a build of a few thousand quads but no longer costs the CPU the whole capture.
  */
 final class BlockEntityCapture {
 	/** No more quads than this are kept: some three thousand chests' worth. */
@@ -59,7 +62,8 @@ final class BlockEntityCapture {
 	 * only when the anchor moves): a sign or a lamp across the street never changes, and what does change over there (a
 	 * banner's sway, a chest's lid, the light when a lamp is switched) is a speck of shadow or a few pixels of reflection,
 	 * and keeps up to a fifth of a second behind. A change of block state (a lamp switched by its state, a door's block, a
-	 * chest turned) has it drawn that capture. The near are drawn every capture, as they always were.
+	 * chest turned) has it drawn that capture. The near are drawn at the first capture of every tick, as they always were,
+	 * and at the captures between only while they come out otherwise each time (see update).
 	 */
 	private static final int FAR_EVERY_TICKS = 4;
 	private static final ReusedShapes REUSED = new ReusedShapes(WRITER);
@@ -73,6 +77,17 @@ final class BlockEntityCapture {
 	private static boolean failed, fullLogged;
 	/** How many block entities were far in the last capture. */
 	private static int lastFar;
+	/**
+	 * The block entities in reach found by the last walk of the chunks, nearest first, and how far each was from the camera
+	 * (squared). The chunks are walked at the first capture of each tick; the captures between, taken while some block
+	 * entity changes, go through these again instead (see update).
+	 */
+	private static final ArrayList<BlockEntity> IN_REACH = new ArrayList<>();
+	private static double[] inReachDistance = new double[64];
+	/** The tick the chunks were last walked in, and the anchor then: NaN for not walked since forgotten. */
+	private static long walkedTick = Long.MIN_VALUE;
+	private static double walkedAnchorX = Double.NaN, walkedAnchorY, walkedAnchorZ;
+	private static float walkedReach = Float.NaN;
 
 	private BlockEntityCapture() {}
 
@@ -92,6 +107,9 @@ final class BlockEntityCapture {
 	static void forget() {
 		SCHEDULE.forget();
 		REUSED.forget();
+		IN_REACH.clear();
+		walkedTick = Long.MIN_VALUE;
+		walkedAnchorX = Double.NaN;
 	}
 
 	/** For the engine's report: block entities drawn and copied a capture, on average over the captures since it last asked. */
@@ -106,6 +124,52 @@ final class BlockEntityCapture {
 	/** Which of a block entity's changes are drawn at once even when far: its block state (each is one object in the game). */
 	private static long changes(BlockEntity entity) {
 		return System.identityHashCode(entity.getBlockState());
+	}
+
+	/**
+	 * Finds the block entities in the loaded chunks within {@code reach} blocks of the camera that the game draws with a
+	 * renderer and Flywheel does not draw in its place, and keeps them nearest first ({@link #IN_REACH}).
+	 */
+	private static void walk(Minecraft mc, BlockEntityRenderDispatcher dispatcher, float reach, double cameraX, double cameraY, double cameraZ) {
+		IN_REACH.clear();
+		double limit = (double) reach * reach;
+		int chunks = (int) Math.ceil(reach / 16.0);
+		int middleX = (int) Math.floor(cameraX) >> 4, middleZ = (int) Math.floor(cameraZ) >> 4;
+		ArrayList<BlockEntity> found = new ArrayList<>();
+		double[] distSq = new double[64];
+		for (int chunkX = middleX - chunks; chunkX <= middleX + chunks; chunkX++)
+			for (int chunkZ = middleZ - chunks; chunkZ <= middleZ + chunks; chunkZ++) {
+				LevelChunk chunk = mc.level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false);
+				if (chunk == null)
+					continue;
+				for (BlockEntity entity : chunk.getBlockEntities().values()) {
+					if (entity.isRemoved())
+						continue;
+					BlockPos at = entity.getBlockPos();
+					double dx = at.getX() + 0.5 - cameraX, dy = at.getY() + 0.5 - cameraY, dz = at.getZ() + 0.5 - cameraZ;
+					double away = dx * dx + dy * dy + dz * dz;
+					if (away > limit || dispatcher.getRenderer(entity) == null)
+						continue;
+					if (FlywheelFeed.shapeFromFlywheel(entity))
+						continue;
+					int i = found.size();
+					if (i == distSq.length)
+						distSq = Arrays.copyOf(distSq, distSq.length * 2);
+					distSq[i] = away;
+					found.add(entity);
+				}
+			}
+		Integer[] order = new Integer[found.size()];
+		for (int i = 0; i < order.length; i++)
+			order[i] = i;
+		final double[] distances = distSq;
+		Arrays.sort(order, Comparator.comparingDouble(i -> distances[i]));
+		if (inReachDistance.length < order.length)
+			inReachDistance = new double[Math.max(order.length, inReachDistance.length * 2)];
+		for (int o = 0; o < order.length; o++) {
+			IN_REACH.add(found.get(order[o]));
+			inReachDistance[o] = distSq[order[o]];
+		}
 	}
 
 	/**
@@ -127,51 +191,39 @@ final class BlockEntityCapture {
 		int far = 0;
 		double near = EntityCapture.NEAR * EntityCapture.NEAR;
 		BlockEntityRenderDispatcher dispatcher = mc.getBlockEntityRenderDispatcher();
-		double limit = (double) reach * reach;
-		int chunks = (int) Math.ceil(reach / 16.0);
-		int middleX = (int) Math.floor(cameraX) >> 4, middleZ = (int) Math.floor(cameraZ) >> 4;
-		ArrayList<BlockEntity> inReach = new ArrayList<>();
-		double[] distSq = new double[64];
+		// The chunks are walked, and every near block entity drawn, at the first capture of a tick, as they always were. The
+		// captures between, taken every frame while something changes (a banner swaying, a lid lifting), do not walk the
+		// chunks again nor draw every block entity: they go through those the walk found, in the same order, and draw only
+		// those whose last drawing came out otherwise than the one before (ReusedShapes.reuseStill), copying the rest. One
+		// block entity that never stops moving used to make the whole capture run every frame. What is found, near or far,
+		// and in reach, is then the walk's, as it was in every frame of a tick when nothing changed. (The anchor moving, a
+		// texture becoming known, or another reach has the walk done again at once.)
+		boolean walk = tick != walkedTick || texturesNew || anchorX != walkedAnchorX || anchorY != walkedAnchorY || anchorZ != walkedAnchorZ
+			|| reach != walkedReach;
 		try {
-			for (int chunkX = middleX - chunks; chunkX <= middleX + chunks; chunkX++)
-				for (int chunkZ = middleZ - chunks; chunkZ <= middleZ + chunks; chunkZ++) {
-					LevelChunk chunk = mc.level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false);
-					if (chunk == null)
-						continue;
-					for (BlockEntity entity : chunk.getBlockEntities().values()) {
-						if (entity.isRemoved())
-							continue;
-						BlockPos at = entity.getBlockPos();
-						double dx = at.getX() + 0.5 - cameraX, dy = at.getY() + 0.5 - cameraY, dz = at.getZ() + 0.5 - cameraZ;
-						double away = dx * dx + dy * dy + dz * dz;
-						if (away > limit || dispatcher.getRenderer(entity) == null)
-							continue;
-						if (FlywheelFeed.shapeFromFlywheel(entity))
-							continue;
-						int i = inReach.size();
-						if (i == distSq.length)
-							distSq = java.util.Arrays.copyOf(distSq, distSq.length * 2);
-						distSq[i] = away;
-						inReach.add(entity);
-					}
-				}
-			Integer[] order = new Integer[inReach.size()];
-			for (int i = 0; i < order.length; i++)
-				order[i] = i;
-			final double[] distances = distSq;
-			Arrays.sort(order, Comparator.comparingDouble(i -> distances[i]));
-			for (int o = 0; o < order.length; o++) {
-				int i = order[o];
-				BlockEntity entity = inReach.get(i);
+			if (walk) {
+				walk(mc, dispatcher, reach, cameraX, cameraY, cameraZ);
+				walkedTick = tick;
+				walkedAnchorX = anchorX;
+				walkedAnchorY = anchorY;
+				walkedAnchorZ = anchorZ;
+				walkedReach = reach;
+			}
+			for (int i = 0; i < IN_REACH.size(); i++) {
+				BlockEntity entity = IN_REACH.get(i);
+				// (gone since the walk: a block broken, a chunk let go of; the walk would not have found it)
+				if (!walk && entity.isRemoved())
+					continue;
 				BlockPos at = entity.getBlockPos();
-				double away = distSq[i];
+				double away = inReachDistance[i];
 				if (WRITER.full()) {
 					REUSED.omitted(entity);
 					continue;
 				}
-				if (away <= near)
-					REUSED.drawNext(entity, changes(entity), at.getX(), at.getY(), at.getZ(), 0);
-				else {
+				if (away <= near) {
+					if (REUSED.reuseStill(entity, changes(entity), walk, at.getX(), at.getY(), at.getZ()))
+						continue;
+				} else {
 					far++;
 					if (REUSED.reuseMoved(entity, changes(entity), FAR_EVERY_TICKS, at.getX(), at.getY(), at.getZ(), 0))
 						continue;

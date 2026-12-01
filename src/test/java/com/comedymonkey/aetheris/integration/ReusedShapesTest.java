@@ -315,6 +315,107 @@ class ReusedShapesTest {
 		assertTrue(writer.sameAsLast());
 	}
 
+	/**
+	 * Block entities as BlockEntityCapture takes them: once a tick, and every frame while what was taken differs from what
+	 * was taken before. The way it was, every one was drawn at every such frame; now only the first frame of a tick draws
+	 * them all, and the frames between draw only those whose last two drawings differed (ReusedShapes.reuseStill). What the
+	 * game changes in its tick (a lid that starts to lift, an animation that starts or stops) comes out the same either way,
+	 * frame by frame, and one that sways every frame no longer has the others drawn with it.
+	 */
+	@Test
+	void stillBlockEntitiesAreCopiedBetweenTicksWhileOneSwaysAndWhatIsGivenIsAsBefore() {
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		List<Creature> blocks = new ArrayList<>();
+		for (int i = 0; i < 6; i++) {
+			Creature block = new Creature();
+			block.x = i * 2;
+			blocks.add(block);
+		}
+		// a banner that sways with the time; a chest whose lid lifts for a while from a tick on (it moves by the moment,
+		// as a lid does between the tick it was at and the next)
+		blocks.get(1).sways = true;
+		Creature chest = blocks.get(4);
+		ShapeWriter beforeWriter = new ShapeWriter(4096, true), nowWriter = new ShapeWriter(4096, true);
+		ReusedShapes reused = new ReusedShapes(nowWriter);
+		byte[] givenBefore = new byte[0], givenNow = new byte[0];
+		boolean movingBefore = false, movingNow = false;
+		long takenBefore = Long.MIN_VALUE, takenNow = Long.MIN_VALUE;
+		int drawsBefore = 0, drawsNow = 0;
+		long tick = 50;
+		float partialTick = 0;
+		for (int frame = 0; frame < 300; frame++) {
+			partialTick += 1 / 10f;
+			if (partialTick >= 1) {
+				partialTick -= 1;
+				tick++;
+				for (Creature block : blocks)
+					block.tick++;
+				chest.walking = tick % 12 < 4;
+				// a block entity's look changed in the tick (a banner dyed anew)
+				if (tick == 70)
+					blocks.get(5).holding = 2;
+			}
+			if (movingBefore || tick != takenBefore) {
+				beforeWriter.begin(textures);
+				for (Creature block : blocks) {
+					beforeWriter.thing();
+					block.draw(beforeWriter, partialTick);
+					drawsBefore++;
+				}
+				byte[] taken = bytes(beforeWriter, beforeWriter.finish());
+				movingBefore = !java.util.Arrays.equals(taken, givenBefore);
+				givenBefore = taken;
+				takenBefore = tick;
+			}
+			if (movingNow || tick != takenNow) {
+				boolean firstOfTick = tick != takenNow;
+				nowWriter.begin(textures);
+				reused.begin(tick, 0);
+				for (int i = 0; i < blocks.size(); i++) {
+					Creature block = blocks.get(i);
+					if (reused.reuseStill(block, 0, firstOfTick, i, 0, 0))
+						continue;
+					block.draw(nowWriter, partialTick);
+					drawsNow++;
+					reused.drawn();
+				}
+				int quads = nowWriter.finish();
+				reused.finish();
+				byte[] taken = bytes(nowWriter, quads);
+				movingNow = !java.util.Arrays.equals(taken, givenNow);
+				givenNow = taken;
+				takenNow = tick;
+			}
+			assertTrue(java.util.Arrays.equals(givenBefore, givenNow), "frame " + frame + " given as drawing them all gave it");
+		}
+		// (six, one of them always moving: before, all six at all ten frames of a tick; now six at the first and one or two after)
+		assertTrue(drawsNow * 3 < drawsBefore, "fewer drawn: " + drawsNow + " against " + drawsBefore);
+	}
+
+	@Test
+	void aStillBlockEntityWhoseBlockStateChangesIsDrawnAtOnce() {
+		ShapeWriter writer = new ShapeWriter(64, true);
+		ReusedShapes reused = new ReusedShapes(writer);
+		Creature block = new Creature();
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		int[] drawn = new int[4];
+		long[] states = {1, 1, 1, 2};
+		for (int frame = 0; frame < 4; frame++) {
+			writer.begin(textures);
+			reused.begin(1, 0);
+			if (!reused.reuseStill(block, states[frame], frame == 0, 0, 0, 0)) {
+				block.draw(writer, 0);
+				reused.drawn();
+			}
+			writer.finish();
+			reused.finish();
+			drawn[frame] = reused.drawnCount();
+		}
+		// drawn at the first capture of the tick; drawn again to be compared (nothing to compare with the first time);
+		// copied; drawn when its block state is another
+		assertEquals("[1, 1, 0, 1]", java.util.Arrays.toString(drawn));
+	}
+
 	@Test
 	void forgottenEverythingIsDrawn() {
 		ShapeWriter writer = new ShapeWriter(64, true);
