@@ -244,7 +244,7 @@ public final class Dlss implements GpuResource {
 					return new Object[] {"Vulkan would not make an instance with the extensions DLSS needs (error " + made + ")", null};
 				VkInstance instance = new VkInstance(pointer.get(0), info);
 				try {
-					VkPhysicalDevice physical = VulkanDevice.discreteDevice(instance, VkPhysicalDeviceProperties.malloc(stack), stack);
+					VkPhysicalDevice physical = VulkanDevice.openGlPhysicalDevice(instance, VkPhysicalDeviceProperties.malloc(stack), stack);
 					int[] result = new int[3];
 					NgxBridge.featureRequirements(feature.ngxFeature(), instance.address(), physical.address(), PROJECT_ID, engineVersion, dataPath(), featurePath(),
 						result);

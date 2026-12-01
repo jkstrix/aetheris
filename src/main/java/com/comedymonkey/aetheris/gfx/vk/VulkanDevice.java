@@ -143,6 +143,7 @@ import com.comedymonkey.aetheris.gfx.api.ShaderStage;
 import com.comedymonkey.aetheris.gfx.api.TextureBinding;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
+import com.comedymonkey.aetheris.gfx.gl46.Gl46DeviceIdentity;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 
 /**
@@ -929,7 +930,7 @@ public final class VulkanDevice implements ComputeDevice {
 		VkInstance instance = LargeStackThread.call(() -> createInstance(extra.instance()));
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkPhysicalDeviceProperties properties = VkPhysicalDeviceProperties.malloc(stack);
-			VkPhysicalDevice physical = discreteDevice(instance, properties, stack);
+			VkPhysicalDevice physical = openGlPhysicalDevice(instance, properties, stack);
 			String name = properties.deviceNameString();
 			byte[] cacheUuid = new byte[16];
 			properties.pipelineCacheUUID().get(0, cacheUuid);
@@ -2465,14 +2466,57 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 	}
 
-	/** The discrete card if there is one (it is the one the game draws on), with its properties filled in. */
-	static VkPhysicalDevice discreteDevice(VkInstance instance, VkPhysicalDeviceProperties properties, MemoryStack stack) {
+	/**
+	 * The card OpenGL draws on, as Vulkan sees it, with its properties filled in: the one whose device and driver UUIDs
+	 * (and LUID, where both sides give one) are OpenGL's. Every Vulkan device of the engine shares memory with OpenGL, and
+	 * memory made on another card or driver cannot be imported: the picture would be black or garbage, with no error.
+	 * When OpenGL's adapter is not known (no {@code GL_EXT_memory_object}, so nothing can be shared in any case) the
+	 * discrete card is taken, or the first listed.
+	 *
+	 * @throws IllegalStateException when OpenGL's adapter is known and no Vulkan device is it (a laptop drawing on its
+	 *                               integrated card, two cards, or a Vulkan driver other than OpenGL's), naming both sides
+	 */
+	static VkPhysicalDevice openGlPhysicalDevice(VkInstance instance, VkPhysicalDeviceProperties properties, MemoryStack stack) {
+		PointerBuffer devices = physicalDevices(instance, stack);
+		Gl46DeviceIdentity openGl = Gl46DeviceIdentity.forVulkanMatching();
+		if (openGl == null) {
+			VkPhysicalDevice chosen = firstDiscreteDevice(instance, properties, devices);
+			if (!unmatchedLogged) {
+				unmatchedLogged = true;
+				LOGGER.warn("OpenGL does not say which graphics card it is on; Vulkan takes {}", properties.deviceNameString());
+			}
+			return chosen;
+		}
+		List<String> seen = new ArrayList<>();
+		for (int i = 0; i < devices.capacity(); i++) {
+			VkPhysicalDevice candidate = new VkPhysicalDevice(devices.get(i), instance);
+			vkGetPhysicalDeviceProperties(candidate, properties);
+			if (VulkanOpenGlDeviceMatch.matches(openGl, candidate, stack)) {
+				if (!matchLogged) {
+					matchLogged = true;
+					LOGGER.info("Vulkan is on the graphics card OpenGL draws on: {} ({})", properties.deviceNameString(), openGl);
+				}
+				return candidate;
+			}
+			seen.add(properties.deviceNameString() + " (" + VulkanOpenGlDeviceMatch.describe(candidate, stack) + ")");
+		}
+		throw new IllegalStateException("no Vulkan device is the graphics card OpenGL draws on (" + openGl + "); Vulkan offers " + String.join(", ", seen));
+	}
+
+	/** Whether the card Vulkan matched to OpenGL's, or the warning that OpenGL's is not known, has been logged (once a session). */
+	private static volatile boolean matchLogged, unmatchedLogged;
+
+	private static PointerBuffer physicalDevices(VkInstance instance, MemoryStack stack) {
 		IntBuffer count = stack.mallocInt(1);
 		check(vkEnumeratePhysicalDevices(instance, count, null), "listing devices");
 		if (count.get(0) == 0)
 			throw new IllegalStateException("no Vulkan device");
 		PointerBuffer devices = stack.mallocPointer(count.get(0));
 		check(vkEnumeratePhysicalDevices(instance, count, devices), "listing devices");
+		return devices;
+	}
+
+	private static VkPhysicalDevice firstDiscreteDevice(VkInstance instance, VkPhysicalDeviceProperties properties, PointerBuffer devices) {
 		VkPhysicalDevice chosen = null;
 		for (int i = 0; i < devices.capacity(); i++) {
 			VkPhysicalDevice candidate = new VkPhysicalDevice(devices.get(i), instance);

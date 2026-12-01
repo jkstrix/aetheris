@@ -18,7 +18,7 @@ a reproduction is needed before any fix.
 | SH1 | Correctness | 1 | Fixed | Done | Low | Low-Med | Yes: shader compile + suite | Five-scene 500f flat vs int2-after (typical 205 vs 212, longdraw 249 vs 238) |
 | FAR3 | Correctness | unassigned: correctness | Fixed | Done | Low | Medium | Yes: ServerCapturePendingTest | Server-only capture retry; client longdraw/typical 500f flat vs sh1-after |
 | FAR2 | Correctness | unassigned: correctness | Fixed | Done | Low | Low | Yes: FarStoreTest | Client longdraw/typical 500f flat vs far3-after (lock is cross-process) |
-| VK2 | Correctness | unassigned: correctness | Valid | Not started | Low | Low | No | Not measured |
+| VK2 | Correctness | unassigned: correctness | Fixed | Done | Low | Low | Yes: VulkanOpenGlDeviceMatchTest (device, driver, LUID cases); dev game on the RTX 5090 logs the match by device UUID, driver UUID and LUID, cross-API check passed, traced shadows on, DLSS 310.9.16 in use, presenting on, no OpenGL error. Not tried: a two-card or laptop machine (the refusal path was seen in game while the match was broken: tracing, DLSS and presenting each fell back with the named reason) | Start-up only (one property query per device made); no frame cost |
 | VK3 | Correctness | unassigned: correctness | Valid | Not started | Low | Low | No | Not measured |
 | VK4 | Correctness | unassigned: correctness | Valid | Not started | Low | Low | No | Not measured |
 | INT-3 | Correctness | unassigned: correctness | Valid | Not started | Low | Low-Med | No | Not measured |

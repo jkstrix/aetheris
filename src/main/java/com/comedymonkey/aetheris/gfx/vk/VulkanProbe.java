@@ -8,7 +8,6 @@ import static org.lwjgl.vulkan.VK10.VK_VERSION_PATCH;
 import static org.lwjgl.vulkan.VK10.vkCreateInstance;
 import static org.lwjgl.vulkan.VK10.vkDestroyInstance;
 import static org.lwjgl.vulkan.VK10.vkEnumerateDeviceExtensionProperties;
-import static org.lwjgl.vulkan.VK10.vkEnumeratePhysicalDevices;
 import static org.lwjgl.vulkan.VK10.vkGetPhysicalDeviceProperties;
 
 import java.nio.ByteBuffer;
@@ -121,27 +120,10 @@ public final class VulkanProbe {
 	}
 
 	private static Report describe(VkInstance instance, MemoryStack stack) {
-		IntBuffer count = stack.mallocInt(1);
-		vkEnumeratePhysicalDevices(instance, count, null);
-		if (count.get(0) == 0)
-			return Report.unavailable("no Vulkan device");
-		PointerBuffer devices = stack.mallocPointer(count.get(0));
-		vkEnumeratePhysicalDevices(instance, count, devices);
-
-		// the discrete card if there is one: it is the one the game is drawing on
-		VkPhysicalDevice chosen = null;
-		VkPhysicalDeviceProperties chosenProperties = null;
-		for (int i = 0; i < devices.capacity(); i++) {
-			VkPhysicalDevice device = new VkPhysicalDevice(devices.get(i), instance);
-			VkPhysicalDeviceProperties properties = VkPhysicalDeviceProperties.malloc(stack);
-			vkGetPhysicalDeviceProperties(device, properties);
-			if (chosen == null || properties.deviceType() == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
-				chosen = device;
-				chosenProperties = properties;
-				if (properties.deviceType() == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
-					break;
-			}
-		}
+		// the card the engine's Vulkan devices will be made on: the one OpenGL draws on (a refusal is reported as the
+		// problem, by the caller's catch)
+		VkPhysicalDeviceProperties chosenProperties = VkPhysicalDeviceProperties.malloc(stack);
+		VkPhysicalDevice chosen = VulkanDevice.openGlPhysicalDevice(instance, chosenProperties, stack);
 
 		Set<String> extensions = extensions(chosen, stack);
 		int version = chosenProperties.apiVersion();

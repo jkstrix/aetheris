@@ -74,6 +74,7 @@ public final class Gl46Device implements GfxDevice {
 	public Gl46Device(MemoryBudget budget, boolean debugLabels) {
 		this.budget = budget;
 		this.debugLabels = debugLabels;
+		Gl46DeviceIdentity.rememberCurrent();
 		GLCapabilities gl = GL.getCapabilities();
 		this.memoryInfo = gl.GL_NVX_gpu_memory_info;
 		this.capabilities = detect(gl);
