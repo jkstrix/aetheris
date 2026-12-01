@@ -93,14 +93,37 @@ public final class TerrainStreamer implements AutoCloseable {
 	/** @param ticket the number given to the copy of the section's blocks this mesh was built from ({@link #scheduled}) */
 	/**
 	 * A mesh back from a worker, with what the render thread needs from scanning its quads worked out there too (review
-	 * TR5): how many solid vertices come before the first with holes, the portal and lava marks, the blended quads' centres.
+	 * TR5): how many solid vertices come before the first with holes, the portal and lava marks, the blended quads' centres,
+	 * and the solid mesh's shape (shapeOf).
 	 */
-	private record Finished(long section, int ticket, SectionMesh mesh, int solidVertices, float[] marks, float[] centres) {
+	private record Finished(long section, int ticket, SectionMesh mesh, int solidVertices, float[] marks, float[] centres, long shape) {
 		static Finished of(long section, int ticket, SectionMesh mesh) {
 			return new Finished(section, ticket, mesh, mesh.opaque() == null ? 0 : mesh.opaqueSolidVertices(),
 				mesh.opaque() == null ? null : Bending.marks(mesh.opaque(), mesh.opaqueVertices()),
-				mesh.translucent() == null ? null : quadCentres(mesh.translucent()));
+				mesh.translucent() == null ? null : quadCentres(mesh.translucent()), mesh.opaque() == null ? 0 : shapeOf(mesh.opaque(), mesh.opaqueVertices()));
 		}
+	}
+
+	/**
+	 * A hash of what a solid mesh's shadow depends on: every vertex's place, material, atlas coordinates, flags, normal,
+	 * tangent and texture bounds, and not its tint, light or ambient occlusion. A section is stored again with the same
+	 * blocks whenever the light changes in or beside it (a lamp's light update marks 27 sections), and only its light has
+	 * changed: with the same shape, the shadow pictures it is in are still right (review LMP3).
+	 */
+	static long shapeOf(ByteBuffer quads, int vertices) {
+		long h = 0x9E3779B97F4A7C15L ^ vertices;
+		for (int v = 0; v < vertices; v++) {
+			int at = v * TerrainVertex.BYTES;
+			h = mixShape(h, quads.getLong(at));
+			h = mixShape(h, quads.getInt(at + 8) & 0xFFFFFFFFL | (long) (quads.get(at + 19) & 0xFF) << 32);
+			h = mixShape(h, quads.getLong(at + 20));
+		}
+		return h;
+	}
+
+	private static long mixShape(long h, long value) {
+		h = (h ^ value) * 0xBF58476D1CE4E5B9L;
+		return h ^ h >>> 31;
 	}
 
 	/** Meshes that may be on their way to or waiting for upload at once, per worker. */
@@ -306,8 +329,12 @@ public final class TerrainStreamer implements AutoCloseable {
 
 	/** Told as sections' solid meshes come and go, so a list of them can be kept without going through them all. */
 	public interface OpaqueListener {
-		/** A section has a solid mesh, new or replacing its old one. */
-		void stored(long section, GeometryArena.Range range, int vertices);
+		/**
+		 * A section has a solid mesh, new or replacing its old one.
+		 *
+		 * @param shape a hash of what its shadow depends on (shapeOf): the same as the mesh it replaces when only its light changed
+		 */
+		void stored(long section, GeometryArena.Range range, int vertices, long shape);
 
 		/** A section's solid mesh is gone. */
 		void released(long section);
@@ -474,7 +501,7 @@ public final class TerrainStreamer implements AutoCloseable {
 			if (translucent != null)
 				blended.put(result.section, entry);
 			if (opaque != null && opaqueListener != null)
-				opaqueListener.stored(result.section, opaque, mesh.opaqueVertices());
+				opaqueListener.stored(result.section, opaque, mesh.opaqueVertices(), result.shape);
 			if (opaque == null && opaqueListener != null)
 				opaqueListener.storedBlendedOnly(result.section);
 			storedVertices += mesh.opaqueVertices() + mesh.translucentVertices();

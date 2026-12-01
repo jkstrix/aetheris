@@ -116,7 +116,7 @@ class ArenaSourceTest {
 		try (TerrainStreamer streamer = new TerrainStreamer(device, source)) {
 			streamer.setOpaqueListener(new TerrainStreamer.OpaqueListener() {
 				@Override
-				public void stored(long section, GeometryArena.Range range, int vertices) {
+				public void stored(long section, GeometryArena.Range range, int vertices, long shape) {
 					stored.add(range);
 				}
 

@@ -440,6 +440,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final GpuFramebuffer[] tracedMapTargets = new GpuFramebuffer[2];
 	private boolean tracedMapsMade;
 	private final float[] mapViews = new float[32];
+	/**
+	 * Each stored section's shape (TerrainStreamer.shapeOf): a section stored again with the same shape changes no shadow
+	 * picture, which sections stored again for a change of light alone did, again and again (review LMP3).
+	 */
+	private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap shapes = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
 	private final Matrix4f mapView = new Matrix4f();
 	private final float[] skyTerms = new float[20];
 	private float skyTermsSunX = Float.NaN, skyTermsSunY, skyTermsSunZ, skyTermsCover;
@@ -711,12 +716,15 @@ public final class TerrainRenderer implements AutoCloseable {
 				.source()));
 		terrain.setOpaqueListener(new TerrainStreamer.OpaqueListener() {
 			@Override
-			public void stored(long section, GeometryArena.Range range, int vertices) {
+			public void stored(long section, GeometryArena.Range range, int vertices, long shape) {
 				// (a section stored again without having been released is one chunk section still, not two)
 				if (table.slotOf(section) < 0)
 					far.nearChunk(SectionKey.x(section), SectionKey.z(section), 1);
 				table.put(section, range.block(), (int) (range.offset() / TerrainVertex.BYTES), vertices / 4 * 6);
-				solidChanged(section);
+				// (stored again with the same shape, only its light changed: the shadow pictures it is in are still right)
+				boolean known = shapes.containsKey(section);
+				if (shapes.put(section, shape) != shape || !known)
+					solidChanged(section);
 				reserveIndices(vertices / 4);
 				if (sunTracer != null)
 					tellTracer(sunTracer, section, range, vertices);
@@ -727,6 +735,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				if (table.slotOf(section) >= 0)
 					far.nearChunk(SectionKey.x(section), SectionKey.z(section), -1);
 				table.remove(section);
+				shapes.remove(section);
 				solidChanged(section);
 				if (sunTracer != null)
 					sunTracer.sectionReleased(section);
