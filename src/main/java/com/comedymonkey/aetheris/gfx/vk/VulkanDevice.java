@@ -446,19 +446,21 @@ public final class VulkanDevice implements ComputeDevice {
 
 	/** What one dispatch bound: a descriptor set written for this is good for every later dispatch that binds the same. */
 	private record Bound(Program program, List<BufferBinding> buffers, List<TextureBinding> textures, List<ImageBinding> images, GpuBuffer uniforms) {
-		boolean mentions(Object resource) {
-			if (program == resource || uniforms == resource)
-				return true;
+		/** Every object the set names, any of which being closed makes the set useless. */
+		List<Object> named() {
+			List<Object> named = new ArrayList<>(2 + buffers.size() + 2 * textures.size() + images.size());
+			named.add(program);
+			if (uniforms != null)
+				named.add(uniforms);
 			for (BufferBinding binding : buffers)
-				if (binding.buffer() == resource)
-					return true;
-			for (TextureBinding binding : textures)
-				if (binding.texture() == resource || binding.sampler() == resource)
-					return true;
+				named.add(binding.buffer());
+			for (TextureBinding binding : textures) {
+				named.add(binding.texture());
+				named.add(binding.sampler());
+			}
 			for (ImageBinding binding : images)
-				if (binding.texture() == resource)
-					return true;
-			return false;
+				named.add(binding.texture());
+			return named;
 		}
 	}
 
@@ -875,20 +877,17 @@ public final class VulkanDevice implements ComputeDevice {
 	/** For {@link #runCompute}: one set for each layout it has used, written again on each run. */
 	private final Map<DescriptorLayout, DescriptorSet> runSets = new HashMap<>();
 	/** For {@link #dispatchCompute}: the set written for each distinct list of things bound, until one of them is closed. */
-	private final Map<Bound, DescriptorSet> dispatchSets = new HashMap<>();
+	private final DispatchSets<Bound, DescriptorSet> dispatchSets = new DispatchSets<>(Bound::named);
 	private final Buffer readback;
 	/**
-	 * Where bytes for {@link #writeBuffer} wait for the GPU to copy them: filled from the start, and begun again each
-	 * time the GPU is idle.
+	 * Where bytes for {@link #writeBuffer} wait for the GPU to copy them: each buffer filled from the start, begun again
+	 * when the GPU is idle, and another taken when it is full and still read by work not yet done.
 	 */
-	private final Buffer staging;
-	private long stagingAt;
+	private final StagingPool<Buffer> staging;
 	/** The commands being gathered between {@link #beginBatch} and {@link #endBatch}; null outside one. */
 	private VkCommandBuffer batch;
-	/** What the batch's first submission must wait for; null once it has been submitted, or for nothing. */
+	/** What the batch's submission must wait for; null for nothing. */
 	private SharedSemaphore batchAfter;
-	/** Whether the batch holds commands not yet submitted that read {@link #staging}. */
-	private boolean stagingPinned;
 	/**
 	 * Command buffers submitted, in the order they were, each with the fence that signals when the GPU has done it (none
 	 * for one that was waited for): freed as their fences signal, or when the device is next idle. A batch handed over
@@ -922,8 +921,8 @@ public final class VulkanDevice implements ComputeDevice {
 		// a buffer the CPU can read, to copy results into
 		this.readback = createBuffer(new BufferDesc("read-back", READBACK_BYTES, BufferUsage.CPU_READ_PERSISTENT, MemoryCategory.STAGING), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
 			VulkanResources.Owner.DEVICE, false);
-		this.staging = createBuffer(new BufferDesc("staging", STAGING_BYTES, BufferUsage.CPU_WRITE_PERSISTENT, MemoryCategory.STAGING), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-			VulkanResources.Owner.DEVICE, false);
+		this.staging = new StagingPool<>(STAGING_BYTES, () -> createBuffer(new BufferDesc("staging", STAGING_BYTES, BufferUsage.CPU_WRITE_PERSISTENT, MemoryCategory.STAGING),
+			VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VulkanResources.Owner.DEVICE, false));
 	}
 
 	/**
@@ -1654,24 +1653,19 @@ public final class VulkanDevice implements ComputeDevice {
 			throw new IllegalArgumentException(buffer.label() + ": " + bytes + " bytes are more than can be written in one go (" + STAGING_BYTES + ")");
 		if (bytes == 0)
 			return;
-		if (stagingAt + bytes > STAGING_BYTES) {
-			// the staging memory is full: everything that still reads it is sent off and waited for, and it begins again
-			if (batch != null)
-				submitBatchSoFar();
-			waitIdle();
-		}
-		long from = stagingAt, to = offset;
-		stagingAt += bytes + 3 & ~3L;
-		MemoryUtil.memCopy(MemoryUtil.memAddress(data), staging.mappedAddress() + from, bytes);
+		// (when the staging buffer is full and still read, the bytes go into another rather than waiting for the GPU)
+		long from = staging.take(bytes, this::stagingInFlight), to = offset;
+		Buffer source = staging.buffer();
+		MemoryUtil.memCopy(MemoryUtil.memAddress(data), source.mappedAddress() + from, bytes);
 		Consumer<VkCommandBuffer> record = commands -> {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
-				vkCmdCopyBuffer(commands, staging.handle(), target.handle(), VkBufferCopy.calloc(1, stack).srcOffset(from).dstOffset(to).size(bytes));
+				vkCmdCopyBuffer(commands, source.handle(), target.handle(), VkBufferCopy.calloc(1, stack).srcOffset(from).dstOffset(to).size(bytes));
 				seenByWhatFollows(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, stack);
 			}
 		};
 		if (batch != null) {
 			record.accept(batch);
-			stagingPinned = true;
+			staging.readByBatch();
 		} else {
 			submit(record, null, null);
 		}
@@ -1768,20 +1762,23 @@ public final class VulkanDevice implements ComputeDevice {
 		return own;
 	}
 
-	/** Lets go of the descriptor sets kept for dispatches that bound something now being closed. */
+	/** Lets go of the descriptor sets kept for dispatches that bound something now being closed (one look-up when none did). */
 	private void forgetBound(Object resource) {
-		if (dispatchSets.isEmpty())
-			return;
-		List<Bound> stale = new ArrayList<>();
-		for (Bound bound : dispatchSets.keySet())
-			if (bound.mentions(resource))
-				stale.add(bound);
-		if (stale.isEmpty())
+		if (!dispatchSets.names(resource))
 			return;
 		// (a dispatch already sent to the GPU may still be using them)
 		waitIdleUnlessClosing();
-		for (Bound bound : stale)
-			dispatchSets.remove(bound).close();
+		for (DescriptorSet set : dispatchSets.forget(resource))
+			set.close();
+	}
+
+	/** Whether work sent to the GPU and not yet known to be done copies from a staging buffer. */
+	private boolean stagingInFlight(Buffer buffer) {
+		freeSubmitted(false);
+		for (Submitted each : submitted)
+			if (each.staging().contains(buffer))
+				return true;
+		return false;
 	}
 
 	/** What the commands so far wrote is seen by every command after them, of any kind. */
@@ -1819,18 +1816,7 @@ public final class VulkanDevice implements ComputeDevice {
 		SharedSemaphore after = batchAfter;
 		batch = null;
 		batchAfter = null;
-		stagingPinned = false;
-		submitCommands(commands, after, signal, signal == null);
-	}
-
-	/** Sends what the batch has gathered so far, without waiting for it, and carries on gathering. */
-	private void submitBatchSoFar() {
-		VkCommandBuffer commands = batch;
-		SharedSemaphore after = batchAfter;
-		batchAfter = null;
-		stagingPinned = false;
-		submitCommands(commands, after, null, false);
-		batch = beginCommands();
+		submitCommands(commands, after, signal, signal == null, staging.batchSent());
 	}
 
 	/** The layout of a compute shader's descriptor set: made the first time these bindings are asked for, then found again. */
@@ -2403,8 +2389,7 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 		freeSubmitted(true);
 		// (nothing sent still reads the staging memory; commands gathered and not yet sent may)
-		if (!stagingPinned)
-			stagingAt = 0;
+		staging.idle();
 	}
 
 	/**
@@ -2422,8 +2407,7 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 		if (result == VK_SUCCESS) {
 			freeSubmitted(true);
-			if (!stagingPinned)
-				stagingAt = 0;
+			staging.idle();
 		} else if (!waitFailureLogged) {
 			waitFailureLogged = true;
 			LOGGER.warn("Vulkan error {} waiting for the GPU before letting something go on {}; letting go regardless", result, name);
@@ -2443,7 +2427,7 @@ public final class VulkanDevice implements ComputeDevice {
 		requireOpen();
 		VkCommandBuffer commands = beginCommands();
 		record.accept(commands);
-		submitCommands(commands, after, signal, signal == null);
+		submitCommands(commands, after, signal, signal == null, List.of());
 	}
 
 	/** A command buffer from the device's pool, begun, to be recorded into and given to {@link #submitCommands}. */
@@ -2466,9 +2450,10 @@ public final class VulkanDevice implements ComputeDevice {
 	/**
 	 * @param after  a semaphore that must be signalled before the GPU starts on the commands, or null
 	 * @param signal a semaphore to signal when they are done, or null
-	 * @param wait   whether to wait here until the GPU has done them
+	 * @param wait    whether to wait here until the GPU has done them
+	 * @param staging the staging buffers they copy from, not to be begun again until the GPU has done them
 	 */
-	private void submitCommands(VkCommandBuffer commands, SharedSemaphore after, SharedSemaphore signal, boolean wait) {
+	private void submitCommands(VkCommandBuffer commands, SharedSemaphore after, SharedSemaphore signal, boolean wait, List<Buffer> staging) {
 		freeSubmitted(false);
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			check(vkEndCommandBuffer(commands), "ending a command buffer");
@@ -2481,14 +2466,14 @@ public final class VulkanDevice implements ComputeDevice {
 				info.pSignalSemaphores(stack.longs(signal.semaphore()));
 			long fence = wait ? VK_NULL_HANDLE : spareFence(stack);
 			// (freed when its fence signals, or when the device is next idle)
-			submitted.add(new Submitted(commands, fence));
+			submitted.add(new Submitted(commands, fence, staging));
 			check(submit(info, fence), "submitting");
 		}
 		if (wait)
 			waitIdle();
 	}
 
-	private record Submitted(VkCommandBuffer commands, long fence) {}
+	private record Submitted(VkCommandBuffer commands, long fence, List<Buffer> staging) {}
 
 	private long spareFence(MemoryStack stack) {
 		Long spare = spareFences.pollFirst();
