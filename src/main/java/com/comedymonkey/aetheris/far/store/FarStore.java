@@ -74,7 +74,9 @@ import com.comedymonkey.aetheris.far.store.RegionFile.Meta;
  * are read without locking, and a region's lock is held only to look a slot up. Each worker reuses its own buffers.
  * {@link #open} and {@link #close} are the exceptions to not waiting: opening reads the slots of every region file, on
  * the workers, before it returns, so that {@link #has} is right from the first call (a tenth of a second for a
- * thousand files), and closing waits for what has not been written.
+ * thousand files), and closing waits for what has not been written and forces every open file to the disk.
+ * {@link #closeInBackground} does that closing on a thread of its own, for a caller that must not wait (the client's
+ * thread at a change of dimension); whoever opens the directory next waits for it.
  */
 public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
@@ -181,6 +183,13 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 
 	/** The stores that are open, by directory, so that one directory is never open twice in one game. Guarded by its own lock. */
 	private static final Map<Path, FarStore> OPEN = new HashMap<>();
+	/**
+	 * The stores being closed on a thread of their own ({@link #closeInBackground}), by directory, and those threads.
+	 * Guarded by {@link #OPEN}'s lock, which is waited on, and told when one is done.
+	 */
+	private static final Map<Path, Thread> CLOSING = new HashMap<>();
+	/** Whether the game is told to wait, as it ends, for stores still being closed. Guarded by {@link #OPEN}'s lock. */
+	private static boolean closingHooked;
 
 	private final Path directory;
 	private final StoreDirectoryLock directoryLock;
@@ -263,6 +272,16 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	public static FarStore open(Path directory, int threads, long cacheBytes) {
 		Path place = directory.toAbsolutePath().normalize();
 		synchronized (OPEN) {
+			// a store of this directory still being closed on its own thread is let finish first: its files are not let go yet
+			boolean interrupted = false;
+			while (CLOSING.containsKey(place))
+				try {
+					OPEN.wait();
+				} catch (InterruptedException e) {
+					interrupted = true;
+				}
+			if (interrupted)
+				Thread.currentThread().interrupt();
 			FarStore open = OPEN.get(place);
 			if (open != null) {
 				open.holders++;
@@ -432,16 +451,16 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 
 	/**
 	 * What kind of tile is held for this key (FarTile.KIND_ROUGH and so on), or -1 for none, without loading the tile:
-	 * for telling ground that is only roughly known, and still to be made real, from ground that is done. The first
-	 * question about a region whose tiles are only on disk reads that file's table of slots, once; after that it is a
-	 * look-up.
+	 * for telling ground that is only roughly known, and still to be made real, from ground that is done. Never reads:
+	 * each region keeps its tiles' kinds in memory beside which tiles it has, also once its file has been let go
+	 * (review FAR5; the server's frontier asks this of thousands of chunks a tick, on the server's thread).
 	 */
 	public int kind(FarTileKey key) {
 		Held held = cache.get(key);
 		if (held != null)
 			return held.tile.kind();
-		Meta stored = diskMeta(key);
-		return stored == null ? -1 : stored.kind();
+		RegionFile region = regions.of(key);
+		return region == null ? -1 : region.kind(RegionFile.index(key));
 	}
 
 	/**
@@ -456,6 +475,58 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 			// closed inside the lock, so that whoever opens the directory next waits for the files to be let go
 			shutDown();
 			OPEN.remove(directory);
+		}
+	}
+
+	/**
+	 * As {@link #close}, but the writing out, the forcing of every open file to the disk and the stopping of the threads
+	 * are done on a thread of this store's own, and this returns at once (review FAR5: on a client joined to a server the
+	 * store was closed on the client's thread at every change of dimension, in the middle of the portal crossing, up to
+	 * 128 files forced one by one). Opening the same directory again waits until that is done, and so does the game as it
+	 * ends.
+	 */
+	public void closeInBackground() {
+		synchronized (OPEN) {
+			if (closed.get() || --holders > 0)
+				return;
+			closed.set(true);
+			OPEN.remove(directory);
+			Thread closing = new Thread(() -> {
+				try {
+					shutDown();
+				} finally {
+					synchronized (OPEN) {
+						CLOSING.remove(directory);
+						OPEN.notifyAll();
+					}
+				}
+			}, "Aetheris far store closing");
+			// (not a daemon: the game does not end with tiles half written)
+			closing.setDaemon(false);
+			CLOSING.put(directory, closing);
+			if (!closingHooked) {
+				closingHooked = true;
+				Runtime.getRuntime().addShutdownHook(new Thread(FarStore::awaitClosing, "Aetheris far store closing at exit"));
+			}
+			closing.start();
+		}
+	}
+
+	/** Waits for every store being closed on its own thread. */
+	static void awaitClosing() {
+		for (;;) {
+			Thread closing;
+			synchronized (OPEN) {
+				if (CLOSING.isEmpty())
+					return;
+				closing = CLOSING.values().iterator().next();
+			}
+			try {
+				closing.join();
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return;
+			}
 		}
 	}
 
@@ -933,6 +1004,20 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	}
 
 	// ---- for tests and measurements
+
+	/** Lets go of every region file that is open, as the housekeeping does with those idle when there are many. */
+	void letRegionsGo() {
+		for (RegionFile region : regions.all())
+			region.close(false);
+	}
+
+	/** How many region files are open. */
+	int regionsLoaded() {
+		int loaded = 0;
+		for (RegionFile region : regions.all())
+			loaded += region.loaded() ? 1 : 0;
+		return loaded;
+	}
 
 	/** Waits until every coarser tile owed has been built and everything has been written, and brings the cache within its budget. */
 	void settle() {

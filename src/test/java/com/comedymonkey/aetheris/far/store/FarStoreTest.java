@@ -575,6 +575,76 @@ class FarStoreTest {
 		}
 	}
 
+	/**
+	 * A tile's kind is known without reading its file (review FAR5): from the cache, and otherwise from what each region
+	 * keeps in memory, also once its file has been let go; a tile replaced by one of another kind says the new kind.
+	 */
+	@Test
+	void aTilesKindIsKnownWithoutReadingItsFile() throws Exception {
+		byte[] kinds = {FarTile.KIND_ROUGH, FarTile.KIND_GENERATED, FarTile.KIND_SEEN};
+		try (FarStore store = FarStore.open(directory, 2)) {
+			for (int z = 0; z < 6; z++)
+				for (int x = 0; x < 6; x++) {
+					int height = 64 + x;
+					store.accept(Terrains.tile(chunk(x - 3, z - 3), 1, kinds[Math.floorMod(x * 5 + z, 3)], (cx, cz) -> Terrains.ground(height, Terrains.GRASS)));
+				}
+			store.settle();
+		}
+		try (FarStore store = FarStore.open(directory, 2)) {
+			store.letRegionsGo();
+			assertEquals(0, store.regionsLoaded());
+			for (int z = 0; z < 6; z++)
+				for (int x = 0; x < 6; x++)
+					assertEquals(kinds[Math.floorMod(x * 5 + z, 3)], store.kind(chunk(x - 3, z - 3)), "chunk " + (x - 3) + " " + (z - 3));
+			assertEquals(-1, store.kind(chunk(3, 0)), "none there");
+			assertEquals(-1, store.kind(chunk(500, 500)), "nor in a region with no file");
+			assertEquals(0, store.regionsLoaded(), "no file was opened to say so");
+			// replaced by a tile of another kind, written, and let go again
+			store.accept(Terrains.tile(chunk(-3, -3), 2, FarTile.KIND_SEEN, (cx, cz) -> Terrains.ground(70, Terrains.GRASS)));
+			store.settle();
+			store.letRegionsGo();
+			assertEquals(FarTile.KIND_SEEN, store.kind(chunk(-3, -3)));
+		}
+		try (FarStore store = FarStore.open(directory, 2)) {
+			store.letRegionsGo();
+			assertEquals(FarTile.KIND_SEEN, store.kind(chunk(-3, -3)), "and after opening again");
+			assertEquals(0, store.regionsLoaded());
+		}
+	}
+
+	/**
+	 * A store closed on a thread of its own (review FAR5) gives the caller back at once and stops taking tiles at once; it
+	 * writes out everything it held, and whoever opens the directory again waits for that and finds it all.
+	 */
+	@Test
+	void aStoreClosedInTheBackgroundWritesEverythingBeforeItsDirectoryOpensAgain() throws Exception {
+		List<FarTile> tiles = new ArrayList<>();
+		FarStore store = FarStore.open(directory, 2);
+		for (int z = 0; z < 20; z++)
+			for (int x = 0; x < 20; x++) {
+				tiles.add(Terrains.chunk(x - 10, z - 10));
+				store.accept(tiles.get(tiles.size() - 1));
+			}
+		store.closeInBackground();
+		store.accept(Terrains.chunk(100, 100));
+		assertNull(ask(store, chunk(-10, -10)), "closed at once");
+		try (FarStore again = FarStore.open(directory, 2)) {
+			assertTrue(again != store, "a store of its own, opened once the other had finished");
+			for (FarTile tile : tiles)
+				assertSameTile(tile, ask(again, tile.key()));
+			assertFalse(again.has(chunk(100, 100)));
+		}
+		// a store opened twice is closed in the background only by its last holder
+		FarStore first = FarStore.open(directory, 2), second = FarStore.open(directory, 2);
+		first.closeInBackground();
+		assertSameTile(tiles.get(0), ask(second, tiles.get(0).key()));
+		second.closeInBackground();
+		FarStore.awaitClosing();
+		try (FarStore again = FarStore.open(directory, 2)) {
+			assertTrue(again != first);
+		}
+	}
+
 	@Test
 	void aClosedStoreTakesAndGivesNothing() throws Exception {
 		FarStore store = FarStore.open(directory, 1);

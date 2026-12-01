@@ -54,7 +54,7 @@ import com.comedymonkey.aetheris.far.FarTileKey;
  * with a tile being replaced finds a record that fails its checks and looks the slot up again.
  * <p>
  * The file is opened and its slots read when first needed, and can be let go again ({@link #unloadIfIdle}); which
- * tiles the file has ({@link #has}) stays in memory throughout and takes no lock.
+ * tiles the file has ({@link #has}) and of what kind ({@link #kind}) stays in memory throughout and takes no lock.
  */
 final class RegionFile {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
@@ -73,6 +73,12 @@ final class RegionFile {
 	private final Path path;
 	/** One bit a tile: whether the file has it. Set from the slots when they are read, and kept after they are let go. */
 	private final AtomicLongArray present = new AtomicLongArray(TILES / 64);
+	/**
+	 * Two bits a tile: its kind (FarTile.KIND_*), kept beside {@link #present} and like it after the slots are let go, so
+	 * that a tile's kind is known without reading the file (review FAR5): 256 bytes a region. Set before the tile's bit in
+	 * present, so that whoever sees the tile there sees its kind.
+	 */
+	private final AtomicLongArray kinds2 = new AtomicLongArray(TILES * 2 / 64);
 
 	// everything below is guarded by this object's lock
 	private FileChannel channel;
@@ -122,6 +128,26 @@ final class RegionFile {
 	/** Whether the file has a tile at this index. Takes no lock and reads nothing; right once the slots have been read once. */
 	boolean has(int index) {
 		return (present.get(index >> 6) & 1L << index) != 0;
+	}
+
+	/**
+	 * The kind of the tile at this index, or -1 when the file has none. Takes no lock and reads nothing; right once the
+	 * slots have been read once.
+	 */
+	int kind(int index) {
+		if (!has(index))
+			return -1;
+		return (int) (kinds2.get(index >> 5) >>> ((index & 31) << 1) & 3);
+	}
+
+	private void setKind(int index, byte kind) {
+		int shift = (index & 31) << 1;
+		long mask = 3L << shift, bits = (long) (kind & 3) << shift;
+		for (;;) {
+			long now = kinds2.get(index >> 5), next = now & ~mask | bits;
+			if (now == next || kinds2.compareAndSet(index >> 5, now, next))
+				return;
+		}
 	}
 
 	private void setPresent(int index, boolean there) {
@@ -268,6 +294,7 @@ final class RegionFile {
 						// free the old record even if the slot could not be written: in memory the slot has moved on
 						if (old != 0)
 							taken.clear(old, old + oldSectors);
+						setKind(index, kind);
 						setPresent(index, true);
 					}
 				}
@@ -379,6 +406,7 @@ final class RegionFile {
 						newStamps[i] = head.getLong(at + 16);
 						newKinds[i] = head.get(at + 24);
 						newTaken.set(offset, offset + sectors);
+						setKind(i, newKinds[i]);
 					} else {
 						// cleared on disk too, so that sectors it claims can never be confused with another tile's later
 						if (empty == null)

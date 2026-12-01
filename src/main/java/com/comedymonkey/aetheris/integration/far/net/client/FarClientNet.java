@@ -169,7 +169,8 @@ public final class FarClientNet {
 		if (cache == null)
 			return;
 		ClientPacketListener connection = boundConnection;
-		link.attachRemote(cache, cache, cache, welcome, connection::send);
+		// (closed on a thread of its own when let go of, not in the middle of a change of dimension: review FAR5)
+		link.attachRemote(cache, cache, cache::closeInBackground, welcome, connection::send);
 		LOGGER.info("Far terrain from the server: reach {} blocks, {} KiB/s, generation {}, underground {}", welcome.maxDistance(),
 			welcome.bytesPerSecond() / 1024, welcome.has(FarProtocol.FLAG_GENERATES) ? "on" : "off",
 			welcome.has(FarProtocol.FLAG_STRIPS_UNDERGROUND) ? "not sent" : "sent");
@@ -188,7 +189,7 @@ public final class FarClientNet {
 	private void attachLocal(Path folder) {
 		FarStore cache = open(folder);
 		if (cache != null)
-			link.attachLocal(cache, cache, cache);
+			link.attachLocal(cache, cache, cache::closeInBackground);
 	}
 
 	private FarStore open(Path folder) {
