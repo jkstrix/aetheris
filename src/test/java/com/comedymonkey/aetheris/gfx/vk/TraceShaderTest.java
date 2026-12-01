@@ -1106,8 +1106,11 @@ class TraceShaderTest {
 		assertTrue(text.contains("const uint NEAR_UNKNOWN = 0xFFFFu; const float NEAR_WHOLE = 65534.0;"));
 		assertTrue(text.contains("uvec2 shares = uvec2(stopped * NEAR_WHOLE / float(NEAR_SAMPLES) + 0.5);"));
 		assertTrue(text.contains("uint word = glass ? 0xFFFFFFFFu : shares.x | shares.y << 16;"));
-		assertTrue(text.contains("float meet = clamp(NEAR_MEET / away, 0.0, 1.0); vec4 shares = mix(vec4(four & 0xFFFFu), vec4(four >> 16), meet);"));
-		assertTrue(text.contains("return mix(mix(shares.x, shares.y, part.x), mix(shares.z, shares.w, part.x), part.y) / NEAR_WHOLE;"));
+		// (one of the four texels round the way, drawn by the weights a blend would give them: review LMP11)
+		assertTrue(text.contains("vec2 pick = vec2(hash(vec3(jitter, away) * 173.0), hash(vec3(jitter.yx, away) * 191.0)); "
+			+ "ivec2 texel = clamp(ivec2(floor(at + pick)), ivec2(0), ivec2(NEAR_SIZE - 1));"));
+		assertTrue(text.contains("uint word = maps.word[base + uint(texel.y * NEAR_SIZE + texel.x)]; if ((word & 0xFFFFu) == NEAR_UNKNOWN) return -1.0; "
+			+ "float meet = clamp(NEAR_MEET / away, 0.0, 1.0); return mix(float(word & 0xFFFFu), float(word >> 16), meet) / NEAR_WHOLE;"));
 		// written and read at the same texel: face by face, row by row
 		assertTrue(text.contains("maps.word[uint(frame.bases.y) * uint(NEAR_TEXELS) + uint((face * NEAR_SIZE + texel.y) * NEAR_SIZE + texel.x)] = word;"));
 		assertTrue(text.contains("int face = int(frame.towardsSun.x + 0.5), axis = face / 2;"), "a face at a time, its number where LampKeeping puts it");
