@@ -70,6 +70,55 @@ class FarStoreTest {
 	}
 
 	@Test
+	void aTileCapturedAgainUnchangedIsNotAnnouncedButKeepsItsNewerStamp() throws Exception {
+		FarTileKey key = chunk(7, -3);
+		FarTile first = Terrains.tile(key, 100, FarTile.KIND_SEEN, (x, z) -> Terrains.ground(70, Terrains.GRASS));
+		FarTile again = Terrains.tile(key, 200, FarTile.KIND_SEEN, (x, z) -> Terrains.ground(70, Terrains.GRASS));
+		FarTile staleButDifferent = Terrains.tile(key, 150, FarTile.KIND_SEEN, (x, z) -> Terrains.ground(90, Terrains.SAND));
+		FarTile changed = Terrains.tile(key, 300, FarTile.KIND_SEEN, (x, z) -> Terrains.ground(71, Terrains.GRASS));
+		List<FarTileKey> told = new ArrayList<>();
+		try (FarStore store = FarStore.open(directory, 2)) {
+			store.accept(first);
+			AutoCloseable listening = store.onChanged(told::add);
+			store.accept(again);
+			// nothing changed: nobody told (so nothing meshed again or reduced), and counted as such
+			assertEquals(List.of(), told);
+			assertEquals(1, store.unchangedTiles());
+			// the newer stamp is held, so a tile older than it that says something else cannot win
+			assertEquals(200, ask(store, key).stamp());
+			store.accept(staleButDifferent);
+			assertSameTile(again, ask(store, key));
+			assertEquals(List.of(), told);
+			// a real change is taken and told as before
+			store.accept(changed);
+			assertEquals(List.of(key), told);
+			assertSameTile(changed, ask(store, key));
+			listening.close();
+		}
+		// and what is written is the latest
+		try (FarStore store = FarStore.open(directory, 2)) {
+			assertSameTile(changed, ask(store, key));
+		}
+	}
+
+	@Test
+	void anUnchangedTileReplacingOneNotYetWrittenIsStillWritten() throws Exception {
+		FarTileKey key = chunk(-4, 9);
+		FarTile first = Terrains.tile(key, 10, FarTile.KIND_SEEN, (x, z) -> Terrains.ground(64, Terrains.GRASS));
+		FarTile again = Terrains.tile(key, 20, FarTile.KIND_SEEN, (x, z) -> Terrains.ground(64, Terrains.GRASS));
+		try (FarStore store = FarStore.open(directory, 2)) {
+			// straight after the first, before anything can have been written
+			store.accept(first);
+			store.accept(again);
+		}
+		try (FarStore store = FarStore.open(directory, 2)) {
+			FarTile held = ask(store, key);
+			assertSameTile(again, held);
+			assertEquals(20, held.stamp());
+		}
+	}
+
+	@Test
 	void aMalformedTileIsRefusedOnTheSpot() {
 		int[] starts = new int[FarTile.COLUMNS + 1];
 		java.util.Arrays.fill(starts, 1, starts.length, 2);

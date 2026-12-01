@@ -131,6 +131,15 @@ public final class FarTile {
 		return palette;
 	}
 
+	/**
+	 * Whether this tile says exactly what another says: same kind, same columns, runs and palette (the stamp may differ).
+	 * A chunk captured again with nothing seen from far changed comes out so (review FAR13).
+	 */
+	public boolean sameContentAs(FarTile other) {
+		return other != null && kind == other.kind && java.util.Arrays.equals(runs, other.runs) && java.util.Arrays.equals(palette, other.palette)
+			&& java.util.Arrays.equals(columnStarts, other.columnStarts);
+	}
+
 	/** Whether this tile should take the place of another for the same key. */
 	public boolean replaces(FarTile other) {
 		return other == null || kind > other.kind || kind == other.kind && stamp >= other.stamp;

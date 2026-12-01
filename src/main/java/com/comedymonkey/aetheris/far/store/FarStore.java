@@ -218,6 +218,8 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	private volatile boolean stopping;
 
 	private final LongAdder written = new LongAdder(), read = new LongAdder(), built = new LongAdder();
+	/** Tiles taken in that said exactly what the held tile said, so changed nothing but its stamp (review FAR13). */
+	private final LongAdder unchanged = new LongAdder();
 
 	private FarStore(Path directory, int threads, long cacheBudget, StoreDirectoryLock directoryLock) {
 		this.directory = directory;
@@ -494,6 +496,11 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 		final boolean readDisk;
 		/** The tile as it went into the cache, or null when it was not taken. */
 		Held offered;
+		/**
+		 * The tile as it went into the cache in place of one that said the same: only its stamp is newer. Nothing is to be
+		 * written for it (beyond what was already owed), reduced or announced.
+		 */
+		Held refreshed;
 		boolean needsDisk;
 
 		Offer(FarTile tile, boolean readDisk) {
@@ -506,6 +513,15 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 			if (held != null) {
 				if (!tile.replaces(held.tile))
 					return held;
+				if (tile.sameContentAs(held.tile)) {
+					// Captured again with nothing changed (review FAR13): the newer stamp is kept, so that an older tile
+					// arriving late cannot win, and nothing else happens. Its number stays the old one, so the coarser tiles
+					// made from it are not taken to be out of date; it is written only if the tile it replaces was not yet.
+					refreshed = new Held(tile, held.seq, held.unwritten);
+					refreshed.used = held.used;
+					cacheBytes.addAndGet(refreshed.bytes - held.bytes);
+					return refreshed;
+				}
 				cacheBytes.addAndGet(-held.bytes);
 			} else if (onDisk(key)) {
 				if (!readDisk) {
@@ -531,7 +547,24 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 			return false;
 		if (offer.offered != null)
 			took(offer.offered);
+		else if (offer.refreshed != null)
+			refreshed(offer.refreshed);
 		return true;
+	}
+
+	/**
+	 * A tile has just gone into the cache in place of one with the same content. It joins the cache's ages in place of
+	 * that one, and the queue to be written if that one was in it (the queued entry is passed over, being replaced).
+	 */
+	private void refreshed(Held held) {
+		unchanged.increment();
+		ages.add(held);
+		agesCount.incrementAndGet();
+		if (held.unwritten) {
+			unwrittenBytes.addAndGet(held.bytes);
+			unwritten.add(held);
+			unwrittenCount.incrementAndGet();
+		}
 	}
 
 	/** A tile has just gone into the cache, taken in or made. */
@@ -550,6 +583,11 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 			} catch (RuntimeException e) {
 				LOGGER.error("A far terrain listener failed", e);
 			}
+	}
+
+	/** How many tiles taken in since the store opened said exactly what the held tile said, and so changed nothing. */
+	public long unchangedTiles() {
+		return unchanged.sum();
 	}
 
 	private long nextSeq() {
