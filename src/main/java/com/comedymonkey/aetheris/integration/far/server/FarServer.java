@@ -181,11 +181,15 @@ public final class FarServer {
 		return id;
 	}
 
-	/** The store of a level, opened the first time it is wanted; null when far terrain is off or it cannot be opened. */
+	/**
+	 * The store of a level, opened the first time it is wanted; null when far terrain is off, is not kept for the level (a
+	 * dimension with no sky: FarServerLimits.keeps), or it cannot be opened. With none, nothing of the level is captured,
+	 * stored or served.
+	 */
 	private Open open(ServerLevel level) {
 		ResourceKey<Level> key = level.dimension();
 		Open open = dimensions.get(key);
-		if (open != null || !limits.enabled() || failed.contains(key))
+		if (open != null || !limits.enabled() || failed.contains(key) || !FarServerLimits.keeps(level.dimensionType().hasSkyLight()))
 			return open;
 		return dimensions.computeIfAbsent(key, dimension -> {
 			Path folder = DimensionType.getStorageFolder(dimension, server.getWorldPath(LevelResource.ROOT)).resolve(FarProtocol.MOD_ID).resolve("far");
@@ -372,6 +376,9 @@ public final class FarServer {
 		FarServer running = current;
 		FarChunkCapture capture = chunkCapture;
 		if (running == null || !(level instanceof ServerLevel serverLevel) || !chunk.getPersistedStatus().isOrAfter(ChunkStatus.FULL))
+			return;
+		// (not even marked to be captured later, in a dimension whose far terrain is not kept: it would be tried again for ever)
+		if (!FarServerLimits.keeps(serverLevel.dimensionType().hasSkyLight()))
 			return;
 		if (capture == null) {
 			running.pending.mark(serverLevel.dimension(), chunk.getPos().toLong());

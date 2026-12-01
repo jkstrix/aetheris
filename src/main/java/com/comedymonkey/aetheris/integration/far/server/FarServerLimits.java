@@ -27,4 +27,20 @@ public record FarServerLimits(boolean enabled, int maxDistance, int bytesPerSeco
 	/** The settings a server has until its owner changes them. */
 	public static final FarServerLimits DEFAULTS = new FarServerLimits(true, 8192, 512_000, 1024, 8192, 8, 20, true, 2, 256, 32, 40, false,
 		16, 32L << 20);
+
+	/**
+	 * Whether far terrain is kept for dimensions with no sky (the Nether, the End). Off: the client draws far terrain only
+	 * under a sky, so there it was captured, written and reduced through every level, with a store of its own threads and
+	 * cache, for a record nothing read (review FAR9). Kept as a switch for when the Nether and the End are given far
+	 * terrain of their own look (open items O4 and O6): turned on, everything there works as it did.
+	 */
+	public static final boolean KEEP_WITHOUT_SKY = false;
+
+	/**
+	 * Whether a dimension's far terrain is captured, stored and served, by the test the client makes before drawing it
+	 * (whether the dimension has light from a sky).
+	 */
+	public static boolean keeps(boolean hasSky) {
+		return hasSky || KEEP_WITHOUT_SKY;
+	}
 }
