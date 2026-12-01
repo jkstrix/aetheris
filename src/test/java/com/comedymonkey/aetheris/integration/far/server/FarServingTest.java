@@ -763,8 +763,8 @@ class FarServingTest {
 		FarTileKey key = new FarTileKey(0, 1, 1), missing = new FarTileKey(0, 2, 2);
 		assertNull(link.request(key).get());
 		assertNull(link.request(missing).get());
-		link.tick(0, 0);
-		link.tick(0, 0);
+		link.tick(0, 0, 0);
+		link.tick(0, 0, 0);
 		assertEquals(5, cache.tiles.get(key).stamp());
 		assertEquals(5, link.request(key).get().stamp());
 
@@ -780,7 +780,7 @@ class FarServingTest {
 		// the client lets one go; its changes stop coming
 		link.release(key);
 		for (int i = 0; i < 20; i++)
-			link.tick(0, 0);
+			link.tick(0, 0, 0);
 		store.accept(FarTesting.tile(0, 1, 1, 7));
 		serving.changed(overworld, key);
 		ticks(serving, 10);

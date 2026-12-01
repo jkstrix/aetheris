@@ -63,6 +63,8 @@ public final class FarClientLink implements FarTileSource {
 	private static final int REACH_MARGIN = 32;
 	/** Ticks after which an unanswered request is taken to be lost and made again. */
 	private static final int ANSWER_TIMEOUT = 600;
+	/** A network tile's stamp is held to at most the client's world time plus this. */
+	static final int STAMP_MARGIN = 1200;
 	private static final int RETRY_BUSY = 40, RETRY_REFUSED = 200;
 
 	private final Executor decoder;
@@ -91,6 +93,7 @@ public final class FarClientLink implements FarTileSource {
 	private final LongArrayList cancels = new LongArrayList();
 	private final TileAssembler assembler = new TileAssembler();
 	private long ticks;
+	private long worldTime;
 	private int blockX, blockZ;
 
 	private final AtomicLong bytesReceived = new AtomicLong(), tilesReceived = new AtomicLong(), badTiles = new AtomicLong(),
@@ -301,7 +304,7 @@ public final class FarClientLink implements FarTileSource {
 	 * Once a client tick, with where the player is: sends what is due. Requests go nearest first, as many as the
 	 * server has said it will hold, at half the rate it has said it will read (cancels need the rest).
 	 */
-	public void tick(int blockX, int blockZ) {
+	public void tick(int blockX, int blockZ, long worldTime) {
 		CustomPacketPayload request = null, cancel = null;
 		Consumer<CustomPacketPayload> out;
 		long[] again = null;
@@ -312,6 +315,7 @@ public final class FarClientLink implements FarTileSource {
 			ticks++;
 			this.blockX = blockX;
 			this.blockZ = blockZ;
+			this.worldTime = worldTime;
 			out = this.out;
 			if (ticks % 20 == 0) {
 				tidy();
@@ -484,9 +488,18 @@ public final class FarClientLink implements FarTileSource {
 		FarTileSink sink = this.sink;
 		if (received != epoch || sink == null || !FarProtocol.packs(tile.key()))
 			return;
+		long packed = FarProtocol.pack(tile.key());
+		long stampCap;
 		synchronized (lock) {
-			unanswered.remove(FarProtocol.pack(tile.key()));
+			if (!subscribed.contains(packed) && !unanswered.containsKey(packed)) {
+				badTiles.incrementAndGet();
+				return;
+			}
+			unanswered.remove(packed);
+			stampCap = worldTime + STAMP_MARGIN;
 		}
+		if (tile.stamp() > stampCap)
+			tile = new FarTile(tile.key(), tile.columnStarts(), tile.runs(), tile.palette(), stampCap, tile.kind());
 		try {
 			sink.accept(tile);
 			tilesReceived.incrementAndGet();

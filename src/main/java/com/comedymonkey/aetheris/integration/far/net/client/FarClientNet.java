@@ -117,7 +117,7 @@ public final class FarClientNet {
 		else if (link.mode() == FarClientLink.Mode.NONE && !awaitingWelcome && !gaveUp)
 			// the integrated server had not opened this dimension's store yet
 			begin();
-		link.tick(minecraft.player.getBlockX(), minecraft.player.getBlockZ());
+		link.tick(minecraft.player.getBlockX(), minecraft.player.getBlockZ(), minecraft.level.getGameTime());
 	}
 
 	private void unbind() {

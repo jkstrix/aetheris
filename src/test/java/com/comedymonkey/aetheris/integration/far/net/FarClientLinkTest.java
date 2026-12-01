@@ -36,9 +36,11 @@ class FarClientLinkTest {
 		link.attachRemote(cache, cache, null, welcome(maxQueue, maxSubscriptions), toServer);
 	}
 
+	private static final long TICK_TIME = 1000;
+
 	private void ticks(int count) {
 		for (int i = 0; i < count; i++)
-			link.tick(0, 0);
+			link.tick(0, 0, TICK_TIME);
 	}
 
 	private static FarPayloads.Tiles tiles(int session, FarTile... tiles) {
@@ -53,7 +55,7 @@ class FarClientLinkTest {
 		assertEquals(FarClientLink.Mode.NONE, link.mode());
 		assertNull(link.request(new FarTileKey(0, 0, 0)).get());
 		link.sink().accept(FarTesting.tile(0, 0, 0, 1));
-		link.tick(0, 0);
+		link.tick(0, 0, TICK_TIME);
 		assertTrue(toServer.messages.isEmpty());
 	}
 
@@ -118,6 +120,8 @@ class FarClientLinkTest {
 	void aSlicedTileIsPutTogether() {
 		remote(16, 100);
 		FarTile big = FarTesting.tile(new FarTileKey(0, 2, 2), 3, FarTile.KIND_SEEN, 40, 99);
+		link.request(big.key());
+		ticks(2);
 		byte[] bytes = FarTileCodec.encode(big);
 		// sliced by hand, so that this holds however small the codec makes the tile
 		int half = bytes.length / 2;
@@ -135,7 +139,9 @@ class FarClientLinkTest {
 		link.receive(new FarPayloads.Tiles(SESSION, new byte[][] { { 1, 2, 3 }, new byte[0], new byte[500] }, 3));
 		assertTrue(cache.tiles.isEmpty());
 		assertTrue(link.stats().contains("3 bad"), link.stats());
-		// and a good one after them is still taken
+		// and a good one after them is still taken once it has been asked for
+		link.request(new FarTileKey(0, 1, 1));
+		ticks(2);
 		link.receive(tiles(SESSION, FarTesting.tile(0, 1, 1, 10)));
 		assertEquals(1, cache.tiles.size());
 	}
@@ -204,7 +210,7 @@ class FarClientLinkTest {
 
 		// the player walks five thousand blocks away
 		for (int i = 0; i < 20; i++)
-			link.tick(5000, 0);
+			link.tick(5000, 0, TICK_TIME);
 		FarPayloads.Cancel cancel = toServer.last(FarPayloads.Cancel.class);
 		assertNotNull(cancel);
 		assertArrayEquals(new long[] { FarProtocol.pack(0, 10, 0) }, cancel.keys());
@@ -289,6 +295,25 @@ class FarClientLinkTest {
 		assertEquals(1, cache.tiles.size());
 		ticks(40);
 		assertTrue(toServer.messages.isEmpty());
+	}
+
+	@Test
+	void unsolicitedTilesAreNotStored() {
+		remote(16, 100);
+		link.receive(tiles(SESSION, FarTesting.tile(0, 99, 99, 5)));
+		assertTrue(cache.tiles.isEmpty());
+		assertTrue(link.stats().contains("1 bad"), link.stats());
+	}
+
+	@Test
+	void stampsFarInTheFutureAreHeldDown() throws Exception {
+		remote(16, 100);
+		FarTileKey key = new FarTileKey(0, 1, 1);
+		link.request(key);
+		ticks(2);
+		long pinned = TICK_TIME + FarClientLink.STAMP_MARGIN + 99_999;
+		link.receive(tiles(SESSION, FarTesting.tile(0, 1, 1, pinned)));
+		assertEquals(TICK_TIME + FarClientLink.STAMP_MARGIN, link.request(key).get().stamp());
 	}
 
 	@Test
