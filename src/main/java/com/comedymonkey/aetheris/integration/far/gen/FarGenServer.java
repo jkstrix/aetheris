@@ -10,6 +10,7 @@ import com.comedymonkey.aetheris.far.store.FarStore;
 import com.comedymonkey.aetheris.integration.far.capture.ChunkCapture;
 import com.comedymonkey.aetheris.integration.far.capture.FarMaterials;
 import com.comedymonkey.aetheris.integration.far.capture.SablePlots;
+import com.comedymonkey.aetheris.integration.far.server.FarServer;
 
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
@@ -64,6 +65,7 @@ public final class FarGenServer {
 		});
 		NeoForge.EVENT_BUS.addListener(FarGenServer::ticked);
 		NeoForge.EVENT_BUS.addListener((ServerStoppingEvent event) -> {
+			FarServer.flushPendingCaptures();
 			FarGeneration running = generation;
 			ChunkCapture workers = capture;
 			generation = null;
@@ -144,6 +146,12 @@ public final class FarGenServer {
 	public static ChunkCapture.Stats captureStats() {
 		ChunkCapture workers = capture;
 		return workers == null ? null : workers.stats();
+	}
+
+	/** Whether capture would refuse another chunk right now. Server thread. */
+	public static boolean captureSaturated() {
+		ChunkCapture workers = capture;
+		return workers != null && workers.saturated();
 	}
 
 	/** Stops generation starting new work, or lets it again. Any thread. */
