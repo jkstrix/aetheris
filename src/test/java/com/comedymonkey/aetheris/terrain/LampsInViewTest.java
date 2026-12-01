@@ -125,7 +125,7 @@ class LampsInViewTest {
 	@Test
 	void theLightsAreChosenByTheViewOnlyWithATracerAndMoreLightsThanPlaces() throws IOException {
 		String renderer = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java")).replaceAll("\\s+", " ");
-		assertTrue(renderer.contains("lightsByView = candidateCount > count && sunTracer != null && !tracerFailed && !Boolean.getBoolean(\"aetheris.lampsByDistance\");"));
+		assertTrue(renderer.contains("lightsByView = candidateCount > count && sunTracer != null && !tracerFailed;"));
 		assertTrue(renderer.contains("boolean turned = lightsByView && !lampsInView.stillCovers(view.viewProjection());"));
 		// (those that hold first, each half kept nearest first as the sort left it)
 		assertTrue(renderer.contains("if (lampsInView.holds(one[1] - gatheredX, one[2] - gatheredY, one[3] - gatheredZ, one[4])) lightCandidates[seen++] = one; else behind[unseen++] = one;"));

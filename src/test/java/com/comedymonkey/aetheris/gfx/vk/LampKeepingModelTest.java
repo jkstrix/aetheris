@@ -638,6 +638,39 @@ class LampKeepingModelTest {
 	}
 
 	@Test
+	void theGridsAreFedOnlyInAFrameThatReadsThemAndAreMadeAfreshWhenFedAgain() throws java.io.IOException {
+		// (review LMP5) read by the walk for every kept lamp's ray, by the switch, or by a faint lamp's, by the setting; else
+		// not fed
+		assertFalse(LampKeeping.gridsRead(0), "by default nothing reads them");
+		assertTrue(LampKeeping.gridsRead(LampKeeping.FAINT_SHARE), "a faint lamp's walk, by the setting");
+		System.setProperty(LampKeeping.WALK, "true");
+		try {
+			assertTrue(LampKeeping.gridsRead(0), "the walk for every kept lamp's ray");
+		} finally {
+			System.clearProperty(LampKeeping.WALK);
+		}
+		// fed again: every section's bits made afresh, none believed until then
+		LampKeeping.Window window = new LampKeeping.Window();
+		window.moveTo(10, 4, -3);
+		for (long key : window.chosen(Integer.MAX_VALUE))
+			window.made(key);
+		assertEquals(0, window.chosen(Integer.MAX_VALUE).length);
+		window.redoAll();
+		assertEquals(LampKeeping.PLACES, window.chosen(Integer.MAX_VALUE).length);
+		for (boolean one : window.known())
+			assertFalse(one);
+		// and record feeds them only so: no section's bits made again, the shapes' grid neither filled nor marked (their quads
+		// still hashed), the states not worked out
+		String source = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("aetheris.mainSources"), "com/comedymonkey/aetheris/gfx/vk/LampKeeping.java"))
+			.replaceAll("\\s+", " ");
+		assertTrue(source.contains("boolean feeding = gridsRead(faint); if (feeding && !gridsFed) window.redoAll(); gridsFed = feeding;"));
+		assertTrue(source.contains("long[] chosen = feeding ? window.chosen(SECTIONS_A_FRAME) : new long[0];"));
+		assertTrue(source.contains("int[] shapesLeast = feeding ? least : new int[] {0, 0, 0}, shapesMost = feeding ? most : new int[] {-1, -1, -1};"));
+		assertTrue(source.contains("if (feeding) vkCmdFillBuffer(commandBuffer, shapes.handle(), 0, VK_WHOLE_SIZE, 0);"));
+		assertTrue(source.contains("if (feeding && !full[0]) { boolean[] known = window.known();"));
+	}
+
+	@Test
 	void theShadersTakeASectionsPlaceAsTheJavaSideDoesAndNeverANumberBelowNothing() {
 		// (GLSL's % is not defined for numbers below 0: the shaders add WINDOW * WRAP first, which the world's sections never undo)
 		int most = 30_000_000 / 16 + 1;
@@ -746,15 +779,15 @@ class LampKeepingModelTest {
 			makeWhole(slots, slot, frame + slots.slots[slot].wait);
 			frame += slots.slots[slot].wait;
 		}
-		assertFalse(slots.apart(slot, false));
-		// found changed soon after it was made, then twice while being made again: apart, unless the switch puts them back
+		assertFalse(slots.apart(slot));
+		// found changed soon after it was made, then twice while being made again: apart
 		frame += 300;
 		slots.shapesChanged(slot, frame);
 		makeWhole(slots, slot, frame + slots.slots[slot].wait);
 		frame += slots.slots[slot].wait;
 		slots.shapesChanged(slot, frame + 1);
 		for (int k = 1; k < LampKeeping.APART_AFTER; k++) {
-			assertFalse(slots.apart(slot, false));
+			assertFalse(slots.apart(slot));
 			frame += 2;
 			for (int guard = 0; guard < 1000 && !slots.wanted(slot, frame); guard++)
 				frame++;
@@ -762,15 +795,8 @@ class LampKeepingModelTest {
 			slots.nextFace(slot, frame);
 			slots.shapesChanged(slot, frame + 1);
 		}
-		assertTrue(slots.apart(slot, false));
-		assertFalse(slots.apart(slot, true), "the switch puts every shape back in the picture");
+		assertTrue(slots.apart(slot));
 		assertEquals(1, slots.apartCount());
-		// the switch turned: forgotten, to be found again
-		slots.forgetApart(frame + 2);
-		slots.shapesChanged(slot, frame + 1);
-		assertEquals(0, slots.slots[slot].strikes, "what was found of frames before the switch turned is not counted");
-		assertFalse(slots.apart(slot, false));
-		assertEquals(0, slots.apartCount());
 	}
 
 	@Test
@@ -802,15 +828,6 @@ class LampKeepingModelTest {
 		// a section whose quads end more than the sphere and its margin away: two sections off, nothing
 		slots.sectionChanged(SectionKey.pack(0, 4, 2));
 		assertTrue(slots.ready(slot));
-		// and by the switch to compare, as RT27 had it: any section built again near it, and the picture is not read until
-		// made again
-		slots.remakeOnSectionChange = true;
-		slots.sectionChanged(SectionKey.pack(1, 4, 2));
-		slots.lookedAt(slot);
-		assertFalse(slots.ready(slot));
-		assertTrue(slots.wanted(slot, 5));
-		makeWhole(slots, slot, 5);
-		assertEquals(LampKeeping.CAUSE_SECTION, slots.slots[slot].cause);
 		// the sections it looks at: those whose quads may reach its sphere, here its own and the one below x and z's
 		long[] near = slots.sectionsNear(slot);
 		java.util.Set<Long> keys = new java.util.HashSet<>();
@@ -853,64 +870,6 @@ class LampKeepingModelTest {
 		makeWhole(slots, slot, frame);
 		slots.shapesChanged(slot, frame + 1);
 		assertTrue(slots.slots[slot].wait <= 2);
-	}
-
-	@Test
-	void aLampsVolumeIsKeptAndMadeAgainOnlyWhenWhatItWasMadeFromChanges() {
-		LampKeeping.Slots slots = new LampKeeping.Slots();
-		int lamps = LampKeeping.VOLUMES_A_FRAME + 3;
-		int[] slotOf = new int[lamps];
-		for (int frame = 1; frame <= 2; frame++) {
-			for (int i = 0; i < lamps; i++)
-				slotOf[i] = slots.slotFor(LampKeeping.LampKey.of(8.5 + i * 40, 70.5, 8.5, 15), 8.5 + i * 40, 70.5, 8.5, frame);
-			slots.endFrame();
-		}
-		for (int i = 0; i < lamps; i++) {
-			makeWhole(slots, slotOf[i], 2);
-			slots.seen(slotOf[i], 2, 10 + i);
-		}
-		// no more than VOLUMES_A_FRAME a frame, those lighting most of the screen first; none where a section near is waiting
-		java.util.List<int[]> first = slots.chooseVolumes(slotOf, lamps, 3, s -> s == slotOf[lamps - 1]);
-		assertEquals(LampKeeping.VOLUMES_A_FRAME, first.size());
-		assertEquals(slotOf[lamps - 2], first.get(0)[1], "the lamp lighting most of the screen, the one waiting passed over");
-		java.util.List<int[]> second = slots.chooseVolumes(slotOf, lamps, 4, s -> false);
-		assertEquals(3, second.size(), "the rest the next frame, the one that was waiting among them");
-		assertEquals(0, slots.chooseVolumes(slotOf, lamps, 5, s -> false).size(), "kept: nothing made again while nothing changes");
-		int slot = slotOf[0];
-		assertTrue(slots.volumeReadable(slot));
-		// a section beyond its reach: nothing; one within its reach (twenty blocks over is beyond, ten within)
-		slots.sectionChanged(SectionKey.pack(3, 4, 0));
-		assertTrue(slots.volumeReadable(slot));
-		slots.sectionChanged(SectionKey.pack(1, 4, 0));
-		assertFalse(slots.volumeReadable(slot));
-		assertEquals(1, slots.chooseVolumes(slotOf, lamps, 6, s -> false).size());
-		assertTrue(slots.volumeReadable(slot));
-		// its picture begun again: made again once the picture is (its high bits are the picture's)
-		slots.terrainChanged(slot, 7);
-		slots.nextFace(slot, 7);
-		assertFalse(slots.volumeReadable(slot));
-		assertEquals(0, slots.chooseVolumes(slotOf, lamps, 7, s -> false).size(), "not while the picture is being made");
-		for (int face = 1; face < 6; face++)
-			slots.nextFace(slot, 8);
-		assertEquals(1, slots.chooseVolumes(slotOf, lamps, 8, s -> false).size());
-		// the shapes in its reach changed (told by the GPU, three frames late): of a frame before it was made, nothing; after,
-		// made again, waiting longer each time while they keep changing
-		slots.reachChanged(slot, 8);
-		assertTrue(slots.volumeReadable(slot));
-		int frame = 9;
-		for (int round = 0; round < 5; round++) {
-			slots.reachChanged(slot, frame);
-			assertFalse(slots.volumeReadable(slot));
-			int from = frame;
-			while (slots.chooseVolumes(slotOf, lamps, frame, s -> false).isEmpty())
-				frame++;
-			if (round == 4)
-				assertTrue(frame - from >= 8, "waits longer each time: " + (frame - from));
-			frame++;
-		}
-		// and the window moving: every volume made again (what lay at its edge was not known)
-		slots.allVolumesStale();
-		assertFalse(slots.volumeReadable(slotOf[1]));
 	}
 
 	@Test

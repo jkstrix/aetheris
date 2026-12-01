@@ -1405,9 +1405,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		// Where there are more lights within range than places, and a tracer to read them, those whose reach can meet the view
 		// are given places first, nearest first, and the rest after, nearest first (open item RT28: LampsInView; a light
 		// whose reach lies wholly outside the view lights no pixel). Not without a tracer, nor where every light has a place:
-		// there the lights are chosen as they always were. (-Daetheris.lampsByDistance=true, or the dev remote's "prop", the
-		// nearest always, as before, to compare.)
-		lightsByView = candidateCount > count && sunTracer != null && !tracerFailed && !Boolean.getBoolean("aetheris.lampsByDistance");
+		// there the lights are chosen as they always were.
+		lightsByView = candidateCount > count && sunTracer != null && !tracerFailed;
 		if (lightsByView) {
 			lampsInView.gather(view.viewProjection());
 			int seen = 0;
@@ -2446,9 +2445,6 @@ public final class TerrainRenderer implements AutoCloseable {
 				lampReach.add(matrix, (float) (lightPlace[i * 3] - view.cameraX()), (float) (lightPlace[i * 3 + 1] - view.cameraY()),
 					(float) (lightPlace[i * 3 + 2] - view.cameraZ()), lightLook[i * 4]);
 		int[] region = lampReach.region();
-		// (-Daetheris.lampsEverywhere=true, or the dev remote's "prop": the whole screen, as before there were rectangles, to compare)
-		if (Boolean.getBoolean("aetheris.lampsEverywhere"))
-			region = new int[] {0, 0, gbufferWidth - 1, gbufferHeight - 1};
 		if (LampReach.isEmpty(region)) {
 			lampsNowhere = true;
 			return;
