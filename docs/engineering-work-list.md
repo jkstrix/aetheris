@@ -46,7 +46,7 @@ costs more to trace than one found item by item.
 | **2** | Terrain drawing on the GPU (OpenGL side) | item 5 (TR6, TR7, early-Z), item 18 (precise barriers), SH5, SH6, SH7, SH8, TR8, TR4, FAR17 | Five bench scenes; stills of the lake, the street, a forest, water, glass, and clouds seen from high up (B14 must stay cured); fast turns, looking for holes |
 | **3** | Render-thread CPU and streaming | item 7 (profile the flight first, in the same session), INT-8, FAR8, FAR5, FAR9, TD3, INT-6, TR12, INT-5, INT-4, FAR7, INT-9, FAR15 | The `flight` scene (1% low and worst frame) and the five bench scenes |
 | **4** | Vulkan, video memory, DLSS and presenting | item 6 (TR9, RT-A8, RT-A7, and what is left of VK8), INT-10, TR10, FAR11, FAR12, VK6, VK7, VK10, VK11, VK13 with R-V.5, VK14 | `vkmem` across toggling each feature; the rescale scenes; twenty window resizes; DLSS, frame generation and presenting off and on; leaving and rejoining a world; engine off and on; quitting; all under the validation layer |
-| **5** | Correctness and guards | INT-3, INT-1, TD19, FAR4, TR2, LMP1, RT-A1, TD1, TD2, FAR18, TR14, E7, FAR19 | Unit tests, then one start of the game into the test world with no error in the log |
+| **5** | Correctness and guards | INT-3, INT-1, TD19, FAR4, TR2, LMP1, RT-A1, TD1, TD2, FAR18, TR14, E7, FAR19, INT-15 | Unit tests, then the check's `toggles` place under the validation layer (frame generation on and off) with no finding and no error in the log |
 | **6** | Far terrain on a server, and its storage | FS1, FS2, FS3, FS4, FS5, FS6, FS8, FG4, FG5, FAR6, FT1, FT2, FT3, FT5, FT6 | Unit tests, then one dedicated-server start with one client joining. No game test of its own, so it can run beside any other batch |
 | **7** | The release build | item 4 (B1, R-V.6, VK12, TD6, TD8), TD11 and LMP17 (the same move of shader text out of Java into files), TD9, TD15, TD17, TD7 (the LICENSE file) | The built jar started in a normal launcher, with ray tracing and DLSS on; dev-run stills match batch 1's |
 | **8** | Code structure, no change in behaviour | TD12, TR13, TD16, TD18, INT-14, SH22, TD13, TD14, TD21 | Unit tests; the stills match; the five bench scenes are no worse |
@@ -197,12 +197,47 @@ which run on the game's ticks. Video memory is 16 to 270 MB higher after; not ye
 it now arrives faster, or INT-9's read buffers): for batch 4, the memory batch, to look at. Under Khronos's validation
 layer: no finding.
 
-### Batch 4, in progress
+### Batch 4: passed 2026-12-01
 
 | Item | State | Commit |
 |---|---|---|
-| VK6, VK7, VK10, VK11, VK13 with R-V.5, VK14, VK8's leftovers | Being done in a worktree (branch `b4vk`) | |
-| item 6 (TR9, RT-A8, RT-A7, the memory budget), TR10, FAR11, FAR12, INT-10, and batch 3's higher video memory | Being done in a worktree (branch `b4mem`) | |
+| TR9 | Done: the tracer's frame-sized targets made when rays are first sent, the bounce pair when bounce is gathered, the relight copy only with `-Daetheris.relightCopy` (about 380 MB with rays off at native 4K) | `fc33553` |
+| RT-A8 | Done: staging 32 MB and build scratch 16 MB (from 96 and 48), one scratch for the shapes, the mirror and lamps' colours images made when first wanted; a structure larger than its share is built alone with a buffer of its own (`TracedSun.room`) | `82cd1ce` |
+| RT-A7 | Done: far patches keep an 8-byte record a quad and let go of their vertices after the build; the rays read the same numbers from the records (about 84 MB) | `65142d9` |
+| FAR12 | Done: a region file gives back its free end when closed or let go idle | `ee58e60` |
+| INT-10 | Done: the world left is no longer kept by the mod's static fields; the captures' writers made only once there has been a tracer | `3ec3e28` |
+| TR10 | What batch 2 left: the lists shrink again once a quarter is used; the 64-buffer limit is said in the log | `a8d4235` |
+| item 6, the budget | Done: `VK_EXT_memory_budget` enabled where offered, each heap's budget and use in the full report and the dev report. Eviction by `MemoryBudget.isOver` left: its limits are not the driver's budget, and letting go of terrain changes what is drawn | `77b9a7a` |
+| FAR11 | Done: level-0 patches deep under loaded terrain are not asked for, meshed or held; the coarser patch is held in their place, not drawn. **For the owner to judge**: when loaded terrain goes all at once (render distance turned down sharply) the coarse level shows until the fine patches are meshed again. `-Daetheris.farKeepCovered=true` puts the old behaviour back | `a3d24ba` |
+| VK13, R-V.5 | Done: `MemoryStack.TLS` by plain reflection, `Unsafe` only as a second try, a warning naming the cause if both fail | `3aee697` |
+| VK10 | Done: the start-up sharing check runs once a card and driver build (`aetheris/cross-api-check.txt`); `-Daetheris.crossApiCheck=always` forces it | `d1cf8af` |
+| VK11 | Done: its faults cured (a full staging buffer no longer waits for the GPU mid-frame, StagingPool; closing an object is one look-up, DispatchSets) | `fe93e4a` |
+| VK7 | Parts (a) and (b) done: frame generation switched on after DLSS no longer remakes the device and restarts NGX; the settings screen no longer hashes the 59 MB file at every click. Part (c), DLSS started on a worker, left: the device and the OpenGL imports must stay on the render thread, and NGX would need one lock round every call; time the start first to see whether NGX's start or the first feature is the seconds | `814bfbd`, `de86f64` |
+| VK14 | Done for the shared device: made once with the union of what DLSS, presenting and frame generation can ask for; the remaking kept as a fall-back. The tracer keeps a device of its own (not low risk) | `5aa89ca` |
+| VK6 | Done for the back buffer: while Vulkan presents, the game's blit into the never-swapped back buffer is left out (made at the swap in a frame OpenGL swaps after all; `-Daetheris.backBufferAlways=true` as before). Merging frame generation's two kept depth textures left (not simple) | `0743cf7` |
+| VK8's leftovers | Not done: frame generation's pictures and DLSS's output at a change of window size need their subrects passed by the native bridge (`generationEvaluate` in `native/aetheris_dlss.cpp` leaves FG's subrect fields at nought; the SDK has them), so a rebuild of the bridge | |
+| batch 3's higher video memory | Looked into: no leak and no buffer held for nothing; most likely more far terrain held (FAR15, FAR8), which TR9, RT-A7 and FAR11 more than give back | |
+
+**The batch's test.** Before `b8d7050` (batch 3's end), after `0743cf7`. Bench scenes at 2560x1440, three runs of 600
+frames, medians:
+
+| Scene | Avg fps | 1% low fps | GPU ms | Video memory MB |
+|---|---|---|---|---|
+| typical | 250 to 256 | 102 to 145 | 3.99 to 3.91 | 4,370 to 4,174 (-4.5%) |
+| longdraw | 292 to 293 | 108 to 155 | 3.43 to 3.41 | 4,370 to 4,107 (-6.0%) |
+| dlss | 254 to 257 | 143 to 142 | 3.93 to 3.90 | 4,588 to 4,383 (-4.5%) |
+| rescale (DLSS) | 256 to 257 | 138 to 150 | 3.90 to 3.90 | 4,690 to 4,461 (-4.9%) |
+| rescale-taa | 320 to 315 | 176 to 154 | 3.13 to 3.18 | 4,690 to 3,933 (-16.1%) |
+
+Stills: all within the noise allowing the jitter's pixel, but for the hills in the before run, which was taken from
+another place (it differs by 36 from both batch 3's and batch 4's hills, which agree to 0.6 to 0.9). The street at
+native 4K read 1.7 to 2.5% slower on the GPU, within the 3 to 4% the same build moves between sessions. The first after
+run's game ended at once in rescale-taa (exit -1, no crash report, no Java error, no event in Windows' logs); run again
+it passed, the same scene first. Under Khronos's validation layer, with the new `toggles` place (traced shadows,
+DLSS, frame generation, presenting, twenty window sizes, the engine off and on twice): batch 4 adds no finding. **30
+findings, the same before batch 4,** all while frame generation runs: see INT-15 in section 4.
+
+**Not in a batch:**
 
 **Not in a batch:**
 - **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
@@ -413,7 +448,7 @@ are compared on stills against the exact path and then given to the owner to wat
   - **Gain.** 0.1–0.4 ms GPU at 4K by estimate, more at 32 chunks. Neutral, and S to M effort.
   - [x] **TR6** Every quad of every visible section is vertex-shaded, facing the camera or not (GPU; risk Medium, difficulty Medium)
   - [x] **TR7** Solid sections are drawn in no order of distance (GPU; risk Low, difficulty Low-Med)
-- [ ] **6. Memory budget, and the targets nothing reads** (roadmap item 15)
+- [x] **6. Memory budget, and the targets nothing reads** (roadmap item 15)
   VK8 is now cured for changes of render scale and, for presenting, of window size (section 1). Left of it: DLSS's output and NGX's allocations at a change of window size (about 21 MB a change; the output's cure needs DLSS's output subrect and a rebuild of the native bridge), and frame generation's pictures at a change of window size. FAR10 (the far shadow map kept while rays answer) is listed under the picture changes, as the tracker had it.
   - **Now.**
     - `VK_EXT_memory_budget` is not used, and the engine's own `MemoryBudget.isOver` has no caller, so nothing is
@@ -431,9 +466,9 @@ are compared on stills against the exact path and then given to the owner to wat
     - Free the four groups above when their feature does not read them.
   - **Gain.** No steady ms. It prevents the sudden drop when video memory is oversubscribed, at 32 chunks with far
     terrain, DLSS and frame generation all on. The figure to watch is 1% low, not the median.
-  - [ ] **TR9** About 380 MB of frame-sized targets are made at 3840x2160 whether or not their feature is on (Memory; risk Low, difficulty Low)
-  - [ ] **RT-A8** Some 150 MB of build memory is held for good, and three frame-sized images are made whatever is switched on (Memory; risk Low, difficulty Low)
-  - [ ] **RT-A7** Far terrain's vertices are kept whole in video memory, and the rays read six bytes a quad of them (Memory; risk Low, difficulty Medium)
+  - [x] **TR9** About 380 MB of frame-sized targets are made at 3840x2160 whether or not their feature is on (Memory; risk Low, difficulty Low)
+  - [x] **RT-A8** Some 150 MB of build memory is held for good, and three frame-sized images are made whatever is switched on (Memory; risk Low, difficulty Low)
+  - [x] **RT-A7** Far terrain's vertices are kept whole in video memory, and the rays read six bytes a quad of them (Memory; risk Low, difficulty Medium)
 - [x] **7. The worst frames while flying**: after TR3, TR5, FAR13 and FAR14 the flight's worst frames are still 55 to
   265 ms (one pass each, `flight` scene). Profile them (render thread stack samples over a scripted flight) before
   changing anything: the integrated server generating chunks, garbage collection, the game's own chunk work and
@@ -456,8 +491,8 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 - [x] **TD3** About fifty system properties are read on the render thread every frame (CPU; risk Low, difficulty Low)
 - [x] **TR8** A whole-frame depth copy is made each frame only so the clouds may read depth (GPU; risk Low, difficulty Low)
 - [x] **LMP10** The lamps' answers for the air are kept as four 32-bit floats a pixel (Memory; risk Low, difficulty Low)
-- [ ] **INT-10** Static fields keep the last world alive after it is left, and some of the capture's memory is taken with the engine never on (Memory; risk Low, difficulty Low)
-- [ ] **FAR12** Region files: a cheap part of FT1 is to give back the free end of a file when it is closed (Memory; risk Low, difficulty Low)
+- [x] **INT-10** Static fields keep the last world alive after it is left, and some of the capture's memory is taken with the engine never on (Memory; risk Low, difficulty Low)
+- [x] **FAR12** Region files: a cheap part of FT1 is to give back the free end of a file when it is closed (Memory; risk Low, difficulty Low)
 - [x] **TR12** What still grows with loaded sections, not visible ones, at 32 chunks and more (View distance; risk Low, difficulty Low)
 - [x] **FAR15** The server's default ceiling on subscriptions is about what one client wants at the default reach (View distance; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 - [x] **SH5** Fast win: the clouds' walk goes on through empty cells behind terrain (Shader; risk Low, difficulty Low)
@@ -477,15 +512,23 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 - [ ] **FAR6** Why writing stops scaling at four workers: every tile is two writes to one file, behind three locks (CPU; risk Medium, difficulty Medium). Effect unproven: reproduce before fixing.
 - [x] **LMP3** The OpenGL shadow pictures of lights are drawn again whenever a section near them is stored, changed or not (GPU; risk Low, difficulty Medium)
 - [x] **INT-9** Textures' colours for the rays are read back from the GPU on the render thread, up to two a frame and up to 64 MB each (GPU; risk Low, difficulty Medium)
-- [ ] **VK6** Presenting through Vulkan copies the whole frame more often than it needs to (GPU; risk Low, difficulty Low-Med)
+- [x] **VK6** Presenting through Vulkan copies the whole frame more often than it needs to (GPU; risk Low, difficulty Low-Med)
 - [ ] **VK7** Starting DLSS freezes the render thread for seconds, and switching frame generation on afterwards does it again (Vulkan; risk Medium, difficulty Medium)
-- [ ] **TR10** The culled-command buffer is sized lists x mesh buffers x slots, and nothing about culling ever shrinks (Memory; risk Medium, difficulty Medium)
-- [ ] **FAR11** Patches wholly under the game's own terrain are meshed, held and meshed again (Memory; risk Medium, difficulty Medium)
+- [x] **TR10** The culled-command buffer is sized lists x mesh buffers x slots, and nothing about culling ever shrinks (Memory; risk Medium, difficulty Medium)
+- [x] **FAR11** Patches wholly under the game's own terrain are meshed, held and meshed again (Memory; risk Medium, difficulty Medium)
 - [ ] **SH3** Positions rebuilt from depth are a block coarse at 1000 blocks and worse beyond (View distance; risk Medium, difficulty Medium)
 
 ---
 
 ## 4. Correctness findings left
+
+- [ ] **INT-15** Found 2026-12-01 by batch 4's `toggles` run under Khronos's validation layer, and the same in the build
+  before batch 4: while frame generation runs, (1) `vkGetBufferDeviceAddress` on a buffer made without
+  `SHADER_DEVICE_ADDRESS` usage (made `TRANSFER_DST | STORAGE_BUFFER`), (2) a barrier on a colour image from
+  `SHADER_READ_ONLY_OPTIMAL` where the layer knows it as `GENERAL`, (3) in `nv.ngx.dlssg.Evaluate` an NGX resource
+  expected in `GENERAL` found `UNDEFINED`. Each reported ten times and then muted. No earlier validation run switched
+  frame generation on during a session. To find which of the mod's objects each is (name the buffers and images) and
+  correct the usages and layouts (gfx/vk/GeneratedFrames.java, FrameGeneration, the presenter). For batch 5.
 
 - [ ] **INT-3** One renderer that throws switches the capture off for every entity (or block entity) for the session, and other mods' renderers are run outside the pass they were written for (Correctness; risk Low, difficulty Low-Med)
 - [ ] **INT-1** The Flywheel backend extends Flywheel's internal classes, with no version pin and no guard where Flywheel calls it (Correctness; risk Low, difficulty Low)
@@ -706,7 +749,7 @@ a default without the owner.
   Checked: The owner had NVIDIA's licence checked on 2026-12-01: the review's reading (from phase 11) was incorrect, and the project is clear to proceed. Left of TD7: the repository has no LICENSE text though `mod_license=MIT`
   Frame time: n/a
 - [ ] **TD15** Assumptions about Java, LWJGL and the game that a version change will break (Debt; risk Low, difficulty Low)
-- [ ] **VK13** The scratch-stack work-around does not need `Unsafe` (Debt; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
+- [x] **VK13** The scratch-stack work-around does not need `Unsafe` (Debt; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 - [ ] **TD19** Reaching into other mods' internals: guarded at run time, but version drift is found only when something throws (Debt; risk Low, difficulty Low)
 - [ ] **TD13** Test suite: strong on arithmetic, absent on anything that touches a GPU or the game, and fragile in three specific ways (Debt; risk Low, difficulty Low)
 - [ ] **TD14** The layering tests hold, with four holes worth knowing (Debt; risk Low, difficulty Low)
@@ -717,9 +760,9 @@ a default without the owner.
 - [ ] **TD16** Package dependencies: one clean outside boundary, several cycles inside, and features living in the device package (Debt; risk Low, difficulty Medium)
 - [ ] **TD18** The integration layer is 28 static-only classes with 115 mutable static field declarations (Debt; risk Medium, difficulty Med-High)
 - [ ] **INT-14** Each setting is written down in four places, and `AetherisClient` holds the frame's whole order in static fields (Debt; risk Low-Med, difficulty Medium)
-- [ ] **VK10** The start-up checks build a whole second Vulkan device every time the engine switches on (Debt; risk Low, difficulty Low)
-- [ ] **VK11** The Vulkan device's general compute path serves only the start-up check (Debt; risk Low, difficulty Low)
-- [ ] **VK14** Two Vulkan devices live side by side, and a third lifetime rule remakes one of them (Debt; risk Medium, difficulty Medium)
+- [x] **VK10** The start-up checks build a whole second Vulkan device every time the engine switches on (Debt; risk Low, difficulty Low)
+- [x] **VK11** The Vulkan device's general compute path serves only the start-up check (Debt; risk Low, difficulty Low)
+- [x] **VK14** Two Vulkan devices live side by side, and a third lifetime rule remakes one of them (Debt; risk Medium, difficulty Medium)
 - [ ] **FAR19** The measuring switches and the unused occlusion path are a third of the patch renderer (Debt; risk Low, difficulty Low)
 - [ ] **FAR18** `STATUS_TOO_LARGE` cannot happen, so FS7's test has nothing to test (Debt; risk Low, difficulty Low). This replaces the old FS7 ("a test for `STATUS_TOO_LARGE`").
 - [ ] **TR14** For E7: what the streamer can already answer, and two answers that look right and are not (Debt; risk Low, difficulty Low)
@@ -739,7 +782,7 @@ a default without the owner.
 Not needed for the engine to work. From the old open items.
 
 **Shipping ray tracing and DLSS outside the dev game** (with item 4's B1 and R-V.6):
-- [ ] **R-V.5** The `Unsafe` scratch stack on other Java versions and launchers: the fallback to OpenGL exists
+- [x] **R-V.5** The `Unsafe` scratch stack on other Java versions and launchers: the fallback to OpenGL exists
   (`gfx/vk/LargeStackThread.java:63`, `TracerSwitch.java:35`) but is untested off this machine. See VK13, which removes
   the need for `Unsafe`.
 
