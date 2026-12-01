@@ -662,3 +662,209 @@ All in the street at night, native, standing still where the second round was me
 5. The lake by day, DLSS quality: default against `lampVolumes true`. No volume should be made ("0.00 made a frame").
 
 Send the lines from steps 2 and 4. They say which fix comes next (the table in section 2).
+
+# Fourth round, on the card
+
+Date: 2026-12-01. Measured on the RTX 5090 in the test world, in one game at a time, at native 3840 × 2160 (DLSS off,
+render scale 100, jitter off). Everything below is a measurement, not an estimate, unless it says so.
+
+## How it was measured
+
+Each reading is the report's "frame rays" figure, the mean of the last 200 frames. Readings were taken 4 seconds apart,
+so that each covers different frames. The median and the range are given. To compare A against B, the two were taken in
+turns in one session, two or three rounds of three readings each, after 8 seconds to settle. Each round's median is
+given too.
+
+Standing still, the figure is steady once nothing is being made again. At the street's west end there were 30 readings
+over two minutes: **median 8.20, range 8.15 to 8.25**. Before this round, the same place read 11.08 to 11.34.
+
+**Why it swung by 2 ms and more:**
+
+1. **Lamps made again.** The tracer made pictures again all the time, 1.4 to 1.7 faces a frame. The cause was the
+   street's turning warning beacon (the lamp at -128.56 230.50 519.19), and the player. The beacon was made again 15
+   times in 4 seconds and never finished, because its fitting moves each frame. While a picture is being made, its
+   lamp's rays are sent whole.
+2. **Where the camera stands.** In survival the player stands on the floor. In spectator the camera floats at the
+   height the teleport gives. That is a different view, with lamps' heads nearer and more lit pixels (171 million lamp
+   questions a frame against 141 million). Spectator against survival at the same teleport: 6.46 against 8.28. This is
+   the view, not the player's body: with lamps taken out (`lampMeasure 4`) the two read 3.01 and 3.08.
+
+Nothing else used the card: `nvidia-smi` showed only the desktop's processes.
+
+## 1. Lamps beside things that move
+
+**Built:**
+
+- **Creatures are left out of every lamp's picture**, and out of the hash the picture is held to. That means the entities'
+  set, the player among them. A creature that comes within a lamp's sphere sets a flag for that light. Each ray of the
+  light within the sphere then asks the creatures alone, by a short query (`MASK_ENTITIES`) under the lamps' loop's own
+  rules: thrown down, only from the lamp's own block out.
+- **The query is asked only where the ray comes near the box round those creatures**, a hundredth of a block wider each
+  way. The box is gathered on the GPU each frame (`MOVER_BOX`).
+- **A lamp whose shapes keep changing while its picture is made, or soon after, has its shapes put apart.** The rule is
+  3 times running (`APART_AFTER`). Its picture is then made from the terrain alone (`MASK_TERRAIN`), and every shape near
+  it is asked by that short query. This catches the beacon: in a still scene, 1 to 3 lamps are apart.
+- The switch **`aetheris.lampMoversInPicture true`** puts it all back as it was. Turning the switch forgets which lamps
+  were apart. What the GPU found of frames before the turn is not counted, since those frames were hashed the other way.
+
+**On the card:**
+
+| Scene | Before | After |
+|---|---|---|
+| West end, spectator, nothing moving but the beacon (2 rounds) | 8.11, 8.12 | 7.71, 7.77 |
+| Two chickens, a cat and a villager walking the street (2 rounds) | 8.59, 8.63 (50 pictures begun in 4 s) | 7.75, 7.75 (none begun) |
+| West end, survival, standing | 11.47, 11.43 | 9.88, 9.81 |
+
+Lamps were made again 32 to 83 times in 4 seconds before. In every run after, none were.
+
+## 2. The walk through the grid of blocks: gone
+
+**What the why-counts said.** In the street, the walk proved 1.4% to 2.5% of the lamps' questions clear. The queries it
+led to stopped mostly at terrain: between the lamp and the pixel 51%, at the lamp 32% to 36%, at the pixel 6% to 8%. The
+shapes stopped 4% to 10%.
+
+**What it cost, from `lampMeasure` and `lampNoWalk`:**
+
+| Scene | Walk | No walk |
+|---|---|---|
+| The street (2 rounds) | 8.03, 8.06 | 6.35, 6.34 |
+| Open ground, 16 torches set out on the stone floor at -190 200 448 by the lantern and torch there | 5.65, 5.63 | 2.25, 2.26 |
+
+The walk was meant for open ground, and on open ground it cost the most. Proving a stretch clear block by block costs
+far more than the card's own ray query, which finds nothing near quickly. A finer grid would prove more, but each step
+would cost the same or more. So nothing cheap could pay.
+
+**Built:**
+
+- **No walk by default.** A kept lamp's ray that the picture did not stop is asked from the sphere's edge at once, with
+  the same answer.
+- **`aetheris.lampWalk true`** puts the walk back for every ray.
+- The walk is kept only for a faint lamp under the setting `tracedFaintLamps 2`. That rule takes a faint lamp as stopped
+  where the walk cannot prove its way clear, and needs the walk to say so.
+
+**Before and after, both pieces together.** "Before" is `lampMoversInPicture true` plus `lampWalk true`, which is the
+whole of what was there before this round. Survival, standing:
+
+| Place | Before | Now |
+|---|---|---|
+| West end (3 rounds) | 11.73, 11.37, 11.46 (median 11.46) | 8.44, 8.42, 8.48 (median 8.44) |
+| Mid-street, -110 231 520.5 (2 rounds) | 6.91, 6.93 | 5.72, 5.96 |
+| The torches on open ground (2 rounds) | 6.90, 6.89 | 2.51, 2.50 |
+
+## 3. What the rest costs
+
+**`aetheris.lampMeasure N`** compiles a variant with pieces of the lamps' work taken out, to weigh them. It is for
+measuring only, because it changes the picture. The bits:
+
+- 1: no fitting's picture read;
+- 2: no query (a ray not proven clear is taken to reach);
+- 4: every lamp in reach taken to reach, with nothing asked;
+- 8: every face taken as solid in the queries.
+
+West end, spectator, no walk (2 rounds each):
+
+| Run | Frame rays | The piece it weighs |
+|---|---|---|
+| Light Sources off | 2.54 | everything but the lamps |
+| `lampMeasure 4` | 2.90 | walking the group's list and the tests of reach: 0.36 |
+| `lampMeasure 3` | 3.70 | the place on the ball, the ray, the entry and the comparison's word: 0.80 |
+| `lampMeasure 2` | 4.43 | the fitting's picture read: 0.73 |
+| default | 6.71 (6.49 in a later session) | the queries: 2.0 to 2.3 |
+| `lampMeasure 1` | 8.29 | without the picture, 1.6 more queries' worth |
+| `lampMeasure 8` | 6.29 against 6.49 | quads with holes asked of the shader: 0.2 |
+
+**The queries are the largest piece**, and they run at the card's speed. There are some 77 million a frame in about
+2.2 ms, a query each 30 picoseconds. Asking quads with holes is only 0.2 of it. Fewer queries is the only way to take
+much off, and the picture as approved asks every one.
+
+One small saving was taken: a lamp's light at a pixel was worked out for every lamp and pixel, for the faint rule, even
+with that setting off. It is now worked out only when the setting asks for it, with the same answers. It was within the
+sessions' spread: 6.71 and 6.49 in two sessions.
+
+**The quality settings, in the street at native:**
+
+| Setting | Frame rays |
+|---|---|
+| default | 6.49 |
+| `tracedLampRays 2` | 5.56 |
+| `tracedLampRays 2` and `tracedFaintLamps 2` | 6.40 |
+| `tracedFaintLamps 2` | 6.64 |
+
+With the walk gone, **`tracedFaintLamps 2` now costs more than it saves**. Its rule needs the walk, which costs more than
+the queries it spares. Making that setting cheap means changing what it does to the picture: a faint lamp taken as
+stopped beyond its picture without proof. That is the owner's call, and it is left as it is.
+
+## Is 4.5 ms reachable?
+
+**Not at native with the picture as approved, by this design.**
+
+- Everything but the lamps is 2.5 ms.
+- The lamps with nothing asked beyond the list is 0.4.
+- Even with no query at all, frame rays read 4.3 to 4.4.
+- The queries the approved picture asks for are some 2 ms more, and they already run at the card's rate.
+
+At default settings, the street reads 5.7 to 8.4 ms by where one stands. It is 6.5 from the spectator's view at the west
+end.
+
+What would reach 4.5:
+
+- `tracedLampRays 2`, half the lamps' rays a frame: 5.56 in the street;
+- with DLSS at its default (render scale 67), the rays are a little under half the pixels;
+- below that, the lamps' rays at a lower resolution than the frame, or fewer lamps asked for each pixel. Both are
+  changes to the picture, for the owner's quality slider.
+
+## Picture checks
+
+Stills were compared against `prop aetheris.lampRaysEveryPixel true` in the same session. Each still was taken twice
+with the default, to give the noise, then once with every-pixel rays. The figures are the mean difference of 255, and
+the share of pixels more than 8 apart after a 4 × 4 blur:
+
+| Place | Spectator: noise / against every-pixel | Survival: noise / against every-pixel |
+|---|---|---|
+| The street, west end | 1.26 (1.7%) / 1.43 (2.7%) | 0.89 (2.9%) / 1.12 (3.2%) |
+| The pendant lamp | 1.52 (2.5%) / 1.59 (2.8%) | 1.10 (2.9%) / 0.93 (2.3%) |
+| The bollards | 2.11 (2.6%) / 2.12 (3.0%) | 2.74 (4.3%) / 2.17 (3.9%) |
+| The lantern and the torch by the fence post | 0.62 (1.6%) / 0.97 (2.7%) | 0.67 (1.8%) / 0.67 (1.7%) |
+
+The differences lie where things move between shots, not in the lamps' light:
+
+- the water's surface in the channels;
+- the aurora, the torches' flames, the turning gears and the portal;
+- the player's own shadow as it sways.
+
+Looked at by eye, there is no grain and no straight line along block edges in the lamps' pools. The player's shadow from
+the floor lamps beside it is there with the creatures apart.
+
+**A torch broken** (`setblock air` at -184 201 444) took its pool of light with it in the very next still, taken 0.3
+seconds later.
+
+## Switches (this round)
+
+| Switch | Does |
+|---|---|
+| `aetheris.lampMoversInPicture true` | creatures and turning fittings back in the lamps' pictures, as before |
+| `aetheris.lampWalk true` | the walk through the grid of blocks back for every kept lamp's ray |
+| `aetheris.lampMeasure N` | measuring only: 1 no picture, 2 no query, 4 nothing asked, 8 every face solid |
+
+`aetheris.lampNoWalk` is gone: no walk is the default.
+
+## What is left
+
+- The queries, about 2 ms in the street. Fewer of them is a picture decision.
+- The 0.8 ms of forming each lamp's ray, and the 0.7 ms of reading its picture, could perhaps be trimmed by a few tenths
+  (fewer grains, the picture in 8-bit shares). Neither was tried.
+- `tracedFaintLamps 2` needs a new rule now that the walk is gone (above).
+- The beacon and the two lamps at the street's west end (-175.5 230.5 520.5 and 522.5) are apart. Something near those
+  two keeps changing too.
+
+## Tests (this round)
+
+`./gradlew test`: **957, 0 failures (16 skipped)**.
+
+- **Added:** `LampKeepingModelTest.aLampWhoseShapesKeepChangingHasThemPutApartAndOneWhoseShapesChangeNowAndThenDoesNot`.
+- **Changed:** `TraceShaderTest`, `LampStillStreetModelTest`:
+  - the creatures' flag and box;
+  - the pictures' mask;
+  - the trust bits;
+  - the walk's default and switch;
+  - the measuring variants compile.
