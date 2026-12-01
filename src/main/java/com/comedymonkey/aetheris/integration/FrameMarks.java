@@ -28,15 +28,21 @@ public final class FrameMarks {
 	private FrameMarks() {}
 
 	/**
-	 * Whether anyone is looking: the overlay is shown, or this is a development run that may write a report. The property
-	 * {@code aetheris.wholeFrame} set to {@code off} (the dev remote's "prop aetheris.wholeFrame off") stops the ledger
-	 * even so, for measuring what the ledger itself costs: the frame's time with it and without it.
+	 * Whether anyone is looking: the overlay's full report is shown, or this is a development run that may write a
+	 * report. Not for the overlay's summary alone, which is what a player leaves up to watch the frame rate: the ledger's
+	 * timestamp queries (up to 384 a frame, each read back by its own calls) were in the number it showed, for one line of
+	 * totals the summary now leaves out while it is not kept (review INT-6). The property {@code aetheris.wholeFrame} set
+	 * to {@code off} (the dev remote's "prop aetheris.wholeFrame off") stops the ledger even so, for measuring what the
+	 * ledger itself costs: the frame's time with it and without it.
 	 */
 	static boolean wanted() {
 		if ("off".equals(System.getProperty("aetheris.wholeFrame")))
 			return false;
-		return AetherisConfig.showOverlay() || Boolean.getBoolean("aetheris.devScreenshots") || DevRemote.ENABLED;
+		return DebugOverlay.mode() == 2 || DEV_REPORTS;
 	}
+
+	/** Whether this is a development run that may write a report (read once: neither changes while the game runs). */
+	private static final boolean DEV_REPORTS = Boolean.getBoolean("aetheris.devScreenshots") || DevRemote.ENABLED;
 
 	/** A frame starts (first thing in the frame's start event). */
 	static void frameStart(EngineController controller) {
