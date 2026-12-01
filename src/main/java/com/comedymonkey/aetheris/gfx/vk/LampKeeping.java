@@ -456,7 +456,7 @@ final class LampKeeping {
 
 		// The share of a lamp's little ball from which a ray to a pixel `away` from the lamp's middle the way `way` goes is
 		// stopped within its sphere, as its picture has it; less than nothing where the picture does not say (glass near the
-		// lamp). Blended between the four texels round the way, within its face; and between the share from rays side by side
+		// lamp). Read at one of the four texels round the way, within its face, drawn by the weights a blend would give them; and between the share from rays side by side
 		// (the low sixteen bits) and that from rays meeting NEAR_MEET out (the high) by NEAR_MEET / away: a fitting's soft
 		// edge on a pixel is as wide as the ball's rays to it are apart where they pass the fitting, which goes with 1 / away.
 		// Read `jitter` texels off the way (each -1 to 1, a grain of the pixel's each frame): each texel's share is from so
@@ -469,19 +469,19 @@ final class LampKeeping {
 			int face = axis * 2 + (way[axis] >= 0.0 ? 0 : 1);
 			vec2 across = vec2(way[(axis + 1) % 3], way[(axis + 2) % 3]) / size[axis];
 			vec2 at = (across * 0.5 + 0.5) * float(NEAR_SIZE) - 0.5 + jitter;
-			ivec2 low = ivec2(floor(at));
-			vec2 part = clamp(at - vec2(low), 0.0, 1.0);
-			ivec2 high = clamp(low + 1, ivec2(0), ivec2(NEAR_SIZE - 1));
-			low = clamp(low, ivec2(0), ivec2(NEAR_SIZE - 1));
+			// One of the four texels round `at`, drawn with the weights blending would give them (rounded up each way with the
+			// chance of that way's fraction), and its share alone: the caller draws a yes or no from the share, so this is the
+			// same chance as the blend of all four, read in one word in place of four (review LMP11). The grain is from the
+			// jitter, which is the pixel's own each frame.
+			vec2 pick = vec2(hash(vec3(jitter, away) * 173.0), hash(vec3(jitter.yx, away) * 191.0));
+			ivec2 texel = clamp(ivec2(floor(at + pick)), ivec2(0), ivec2(NEAR_SIZE - 1));
 			KeptWords maps = KeptWords(kept[keptFrameAt()].maps.xy);
 			uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);
-			uvec4 four = uvec4(maps.word[base + uint(low.y * NEAR_SIZE + low.x)], maps.word[base + uint(low.y * NEAR_SIZE + high.x)],
-				maps.word[base + uint(high.y * NEAR_SIZE + low.x)], maps.word[base + uint(high.y * NEAR_SIZE + high.x)]);
-			if (any(equal(four & 0xFFFFu, uvec4(NEAR_UNKNOWN))))
+			uint word = maps.word[base + uint(texel.y * NEAR_SIZE + texel.x)];
+			if ((word & 0xFFFFu) == NEAR_UNKNOWN)
 				return -1.0;
 			float meet = clamp(NEAR_MEET / away, 0.0, 1.0);
-			vec4 shares = mix(vec4(four & 0xFFFFu), vec4(four >> 16), meet);
-			return mix(mix(shares.x, shares.y, part.x), mix(shares.z, shares.w, part.x), part.y) / NEAR_WHOLE;
+			return mix(float(word & 0xFFFFu), float(word >> 16), meet) / NEAR_WHOLE;
 		}
 
 		// Whether a block (from the window's first block) can be said to hold nothing a ray could meet: in the window and not
