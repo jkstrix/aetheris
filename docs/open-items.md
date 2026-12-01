@@ -21,6 +21,9 @@ highest, in a heavy scene, with only one game on the graphics card. The owner's 
 frames a second at native 3840x2160. Of the place where that was: "There was a lot of lights, transparent objects and
 reflections", which is the heavy scene to measure in: many lamps, much glass and water, and mirroring surfaces, together. Figures with DLSS are given beside those, not in their place.
 
+**Where it stands by the owner's own eye (2026-12-01, build 9c15635):** "Everything looks good... I can get 120fps locked
+with dlss quality and framegen", at 3840x2160 in their own game.
+
 **The optimisation pass, which the owner has put at the end (1):** RT28 (the lamps' rays: 5.3 ms of the frame's 7.7 at the worst case, now nearly all in walking a grid of blocks
 for every pixel and lamp; the rays themselves are 0.45 ms). Done on 2026-11-30: E11, RT23, R-V.2, RT26, RT25, RT22, E12, E14, FR1, FR5, RT24, RT27, E13.
 
