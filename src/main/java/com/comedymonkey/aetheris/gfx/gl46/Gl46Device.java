@@ -295,6 +295,29 @@ public final class Gl46Device implements GfxDevice {
 		GL45.glFlushMappedNamedBufferRange(id(buffer), offset, sizeBytes);
 	}
 
+	/**
+	 * What a compute dispatch's writes must be made visible to: it can have written only the storage buffers and images it
+	 * was given. For buffers every way a buffer is read later (as vertices, indices, uniforms, draw commands, storage, by a
+	 * copy or a pixel transfer, as a buffer texture), and for a mapped one the CPU's reads too; for images every way an
+	 * image is read later (as an image, a texture, a framebuffer, by a copy). Was every bit there is after every dispatch,
+	 * images and framebuffers after one that wrote a buffer alone (review, item 18).
+	 */
+	static int barrierBits(List<BufferBinding> buffers, List<ImageBinding> images) {
+		int bits = 0;
+		if (!buffers.isEmpty()) {
+			bits |= GL42.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL42.GL_ELEMENT_ARRAY_BARRIER_BIT | GL42.GL_UNIFORM_BARRIER_BIT | GL42.GL_COMMAND_BARRIER_BIT
+				| GL42.GL_PIXEL_BUFFER_BARRIER_BIT | GL42.GL_BUFFER_UPDATE_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_ATOMIC_COUNTER_BARRIER_BIT
+				| GL42.GL_TEXTURE_FETCH_BARRIER_BIT | org.lwjgl.opengl.GL44.GL_QUERY_BUFFER_BARRIER_BIT;
+			for (BufferBinding binding : buffers)
+				if (binding.buffer().usage() != BufferUsage.GPU_ONLY && binding.buffer().usage() != BufferUsage.DYNAMIC)
+					bits |= org.lwjgl.opengl.GL44.GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT;
+		}
+		if (!images.isEmpty())
+			bits |= GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT | GL42.GL_FRAMEBUFFER_BARRIER_BIT
+				| GL42.GL_PIXEL_BUFFER_BARRIER_BIT;
+		return bits == 0 ? GL42.GL_ALL_BARRIER_BITS : bits;
+	}
+
 	@Override
 	public void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, int groupsX, int groupsY, int groupsZ) {
 		int previous = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
@@ -302,7 +325,7 @@ public final class Gl46Device implements GfxDevice {
 		for (BufferBinding binding : buffers)
 			GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding.index(), id(binding.buffer()));
 		GL43.glDispatchCompute(groupsX, groupsY, groupsZ);
-		GL42.glMemoryBarrier(GL42.GL_ALL_BARRIER_BITS);
+		GL42.glMemoryBarrier(barrierBits(buffers, List.of()));
 		for (BufferBinding binding : buffers)
 			GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding.index(), 0);
 		GL20.glUseProgram(previous);
@@ -320,7 +343,7 @@ public final class Gl46Device implements GfxDevice {
 			GL42.glBindImageTexture(image.unit(), id(image.texture()), image.level(), false, 0, GL15.GL_WRITE_ONLY,
 				Gl46Formats.internalFormat(image.texture().format()));
 		GL43.glDispatchCompute(groupsX, groupsY, groupsZ);
-		GL42.glMemoryBarrier(GL42.GL_ALL_BARRIER_BITS);
+		GL42.glMemoryBarrier(barrierBits(buffers, images));
 		for (ImageBinding image : images)
 			GL42.glBindImageTexture(image.unit(), 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
 		for (BufferBinding binding : buffers)
