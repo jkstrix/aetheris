@@ -667,14 +667,18 @@ public final class AetherisClient {
 			settings(mc, renderer, sun, true);
 		// the shift this projection carries: this frame's, when it is the projection the shift was put into
 		boolean shifted = jitteredThisFrame && projection.equals(jitteredProjection);
+		// the clock moving effects are timed by (water, clouds, flicker): the game's, or held still at -Daetheris.devClock ticks
+		// for stills that can be compared from one run to another (tools/bench/check.ps1)
+		long heldClock = Long.getLong("aetheris.devClock", -1L);
+		double clock = heldClock >= 0 ? heldClock : mc.level.getGameTime() + (double) partial;
 		return new TerrainRenderer.View(new Matrix4f(projection).mul(modelView), cameraX, cameraY, cameraZ,
 			main.width, main.height, main.getDepthTextureId(), main.getColorTextureId(), mc.getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId(), RenderSystem.getShaderTexture(2),
 			fog[0], fog[1], fog[2], fog[3], RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd(),
 			RenderSystem.getShaderFogShape() == FogShape.CYLINDER, mc.level.effects().constantAmbientLight(), light[0], light[1], light[2],
-			light[3], light[4], light[5], (mc.level.getGameTime() % 3600 + partial) / 20f, (float) sky.x, (float) sky.y, (float) sky.z,
+			light[3], light[4], light[5], (float) (clock % 3600) / 20f, (float) sky.x, (float) sky.y, (float) sky.z,
 			daylight, projection.m22(), projection.m32(), sun[0], sun[1], sun[2], mc.level.getStarBrightness(partial), mc.level.getMoonPhase(),
 			SkyLight.aurora(mc.level, partial, daylight), cloudsWanted(mc) ? mc.level.effects().getCloudHeight() - (float) cameraY : Float.NaN,
-			(float) ((mc.level.getGameTime() + (double) partial) * 0.03 % 4096), 0.49f + 0.36f * mc.level.getRainLevel(partial), eclipse,
+			(float) (clock * 0.03 % 4096), 0.49f + 0.36f * mc.level.getRainLevel(partial), eclipse,
 			shifted ? jitterClipX : 0, shifted ? jitterClipY : 0, shifted ? JITTER.phase() : 0, shifted ? JITTER.phases() : 0);
 	}
 

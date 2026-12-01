@@ -42,7 +42,10 @@ set jitter true
 set motionBlur false
 set autoExposure false
 view 16
+prop aetheris.devClock 6000
 '@
+# (prop aetheris.devClock holds the clock water, clouds and flicker are timed by, so the stills of two runs can be compared;
+# a build from before it leaves the clock running, and its stills differ by the clouds' drift)
 # the street of lights (about -175..-45, 230, 520, running east; 150 lamps, 63 traced, gold, water, stained glass):
 # from its west end looking east, from its east end looking west, the same by day, and from high over it
 $Definitions = [ordered]@{
