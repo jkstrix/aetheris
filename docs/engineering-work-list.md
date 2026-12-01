@@ -14,6 +14,53 @@ Tick an item when it is done and its tests pass, and say where and what it measu
 roadmap's text `TS` is `gfx/vk/TracedSun.java`, `VD` is `gfx/vk/VulkanDevice.java`, `TR` is
 `terrain/TerrainRenderer.java`.
 
+## Batches: how the work is done and tested
+
+Testing each item on its own was costing more time than the work itself. So from 2026-12-01 the open work is done in
+batches. A batch holds changes that touch the same part of the engine and are checked by the same test, so one test
+session covers the whole batch. The owner accepts the risk that comes with that: a fault found at the end of a batch
+costs more to trace than one found item by item.
+
+**The rules:**
+- **One commit per item** inside a batch. If the batch's test fails, find the commit with `git bisect` over the batch's
+  commits rather than going back to testing item by item.
+- **Unit tests** run after each item, as before. They are cheap.
+- **One test session at the end of the batch:** the batch's test below, in one sitting, in one game.
+- **The owner looks only at picture batches** (11 to 14), once each, at the end. Neutral batches pass on stills and
+  figures: stills at fixed places must match the stills taken before the batch to within 2 of 255, and the figures
+  must be no worse than before.
+- **A failed batch stops at the item that broke it.** The items before it stay in; that item is fixed or set aside, and
+  the batch goes on.
+- Each item's own section below still holds its detail. Tick it when its batch passes.
+
+| Batch | What | Items | The one test |
+|---|---|---|---|
+| **1** | Baseline, then the neutral lamp and ray wins | item 1 (baseline, taken first on the current build), item 2 with LMP13, item 3 (LMP5, RT-A3, LMP11, LMP14, SH4), RT30 with LMP16 and TD10 (the dead lamp code; LMP5 is part of it), SH9, RT-A10, LMP10, LMP2, LMP3 | The street of lights at native: `report` and stills before and after, three alternations; the five bench scenes; one run under the validation layer |
+| **2** | Terrain drawing on the GPU (OpenGL side) | item 5 (TR6, TR7, early-Z), item 18 (precise barriers), SH5, SH6, SH7, SH8, TR8, TR4, FAR17 | Five bench scenes; stills of the lake, the street, a forest, water, glass, and clouds seen from high up (B14 must stay cured); fast turns, looking for holes |
+| **3** | Render-thread CPU and streaming | item 7 (profile the flight first, in the same session), INT-8, FAR8, FAR5, FAR9, TD3, INT-6, TR12, INT-5, INT-4, FAR7, INT-9, FAR15 | The `flight` scene (1% low and worst frame) and the five bench scenes |
+| **4** | Vulkan, video memory, DLSS and presenting | item 6 (TR9, RT-A8, RT-A7, and what is left of VK8), INT-10, TR10, FAR11, FAR12, VK6, VK7, VK10, VK11, VK13 with R-V.5, VK14 | `vkmem` across toggling each feature; the rescale scenes; twenty window resizes; DLSS, frame generation and presenting off and on; leaving and rejoining a world; engine off and on; quitting; all under the validation layer |
+| **5** | Correctness and guards | INT-3, INT-1, TD19, FAR4, TR2, LMP1, RT-A1, TD1, TD2, FAR18, TR14, E7, FAR19 | Unit tests, then one start of the game into the test world with no error in the log |
+| **6** | Far terrain on a server, and its storage | FS1, FS2, FS3, FS4, FS5, FS6, FS8, FG4, FG5, FAR6, FT1, FT2, FT3, FT5, FT6 | Unit tests, then one dedicated-server start with one client joining. No game test of its own, so it can run beside any other batch |
+| **7** | The release build | item 4 (B1, R-V.6, VK12, TD6, TD8), TD11 and LMP17 (the same move of shader text out of Java into files), TD9, TD15, TD17, TD7 (the LICENSE file) | The built jar started in a normal launcher, with ray tracing and DLSS on; dev-run stills match batch 1's |
+| **8** | Code structure, no change in behaviour | TD12, TR13, TD16, TD18, INT-14, SH22, TD13, TD14, TD21 | Unit tests; the stills match; the five bench scenes are no worse |
+| **9** | Ray structures (answers the same to the bit) | item 15 (RT-A4), item 16 (LMP7, RT-A6), item 17 (RT-A2) | The street, the lake and a forest at native: `report` before and after; stills identical |
+| **10** | Vulkan overlapping OpenGL | item 14 (VK5) | The street at native, `report` before and after; one run under the validation layer |
+| **11** | Picture: cheaper lamps | item 8 (LMP6, LMP4, SH13), LMP12, LMP9, LMP15 | Stills against exact rays in the street; the owner watches the street in motion |
+| **12** | Picture: sun, grain and anti-aliasing | item 9 (RT-A5, RT-A12), SH16, SH17, SH18, SH20, SH21, VK9 | Stills by day and while moving; the owner watches by day, with DLSS off and on |
+| **13** | Picture: shading and the far look | SH2, SH3, SH10, SH11, SH12, SH19, INT-11, FAR10, FAR16, FR2, FR3, FG1, FG2, FG3 | Stills of near and far terrain, the sky, and creatures; the owner flies over hills at dusk and at noon |
+| **14** | Picture: one denoiser, and resampled lamps and bounce | item 10, item 11 (LMP8), item 12 (RT-A11) | XL; the owner watches the street and the lake in motion. Likely more than one sitting |
+| **15** | Data formats | item 19 (TR11, SH14, RT-A9), SH15 | Five bench scenes, video memory, the stills match (SH15 changes the picture: the owner looks) |
+
+**Not in a batch:**
+- **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
+- **Research** (R-1.2, R-9.1, R-9.2, R-10.3): each closes when its subject is built or tried.
+- **H1:** the owner's decision.
+- **Section 11 (O7 and FR4, then O4 and O6):** last, by the owner's decision. O7's quality slider is chosen from the
+  costs measured in batches 1 and 11 to 14.
+
+**The order:** 1, 2, 3, 4, 7, 8, 9, 10, then the picture batches 11 to 15 with the owner, then section 11. Batches 5 and
+6 need no game test and are done between the others, whenever a test session is running.
+
 ## How it is ordered
 
 The numbers 1 to 19 below are this list's own. Inside the text carried over from the roadmap, "item N" still means
