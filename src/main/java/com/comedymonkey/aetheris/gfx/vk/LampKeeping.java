@@ -2455,8 +2455,8 @@ final class LampKeeping {
 	private final long[] howCounted = new long[COUNT_KINDS];
 	private final long[] whyCounted = new long[5];
 
-	LampKeeping(VulkanDevice vulkan, BufferMaker buffers, VulkanDevice.DescriptorLayout layout) {
-		frames = buffers.make("traced light: lamps kept, each frame", (long) FRAME_BYTES * FRAMES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+	LampKeeping(VulkanDevice vulkan, BufferMaker buffers, BufferMaker near, VulkanDevice.DescriptorLayout layout) {
+		frames = near.make("traced light: lamps kept, each frame", (long) FRAME_BYTES * FRAMES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
 		framesAt = frames.mappedAddress();
 		MemoryUtil.memSet(framesAt, 0, (long) FRAME_BYTES * FRAMES);
 		maps = buffers.make("traced light: lamps' pictures", (long) SLOTS * NEAR_TEXELS * 4, USAGE, false);

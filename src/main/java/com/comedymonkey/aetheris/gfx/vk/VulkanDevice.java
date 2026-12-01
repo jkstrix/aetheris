@@ -915,9 +915,9 @@ public final class VulkanDevice implements ComputeDevice {
 		this.pipelineCache = createPipelineCache();
 		// a buffer the CPU can read, to copy results into
 		this.readback = createBuffer(new BufferDesc("read-back", READBACK_BYTES, BufferUsage.CPU_READ_PERSISTENT, MemoryCategory.STAGING), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-			VulkanResources.Owner.DEVICE);
+			VulkanResources.Owner.DEVICE, false);
 		this.staging = createBuffer(new BufferDesc("staging", STAGING_BYTES, BufferUsage.CPU_WRITE_PERSISTENT, MemoryCategory.STAGING), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-			VulkanResources.Owner.DEVICE);
+			VulkanResources.Owner.DEVICE, false);
 	}
 
 	/** Whether acceleration structures and ray queries are switched on. */
@@ -1143,8 +1143,22 @@ public final class VulkanDevice implements ComputeDevice {
 	 *              must have VK_BUFFER_USAGE_TRANSFER_DST_BIT, since {@link #writeBuffer} fills it by a copy
 	 */
 	public Buffer createBuffer(BufferDesc desc, int usage) {
-		return createBuffer(desc, usage, VulkanResources.Owner.CALLER);
+		return createBuffer(desc, usage, VulkanResources.Owner.CALLER, false);
 	}
+
+	/**
+	 * As {@link #createBuffer(BufferDesc, int)}, for a {@link BufferUsage#CPU_WRITE_PERSISTENT} buffer the CPU only ever
+	 * writes and the GPU reads often (the ray shader at every hit or every lamp): put in the card's own memory where the
+	 * CPU can write that too (Resizable BAR, a heap of at least {@value #NEAR_HEAP_BYTES} bytes), else where any such
+	 * buffer goes. Memory the card holds is very slow for the CPU to read, so not for a buffer the CPU reads back.
+	 */
+	public Buffer createNearBuffer(BufferDesc desc, int usage) {
+		return createBuffer(desc, usage, VulkanResources.Owner.CALLER, true);
+	}
+
+	/** The smallest heap that is the card's own and the CPU can write that is taken for near buffers (review LMP13). */
+	private static final long NEAR_HEAP_BYTES = 1L << 30;
+	private boolean nearTold;
 
 	/**
 	 * A buffer for compute shaders to read and write as a storage block or a uniform block, and to copy into and out of.
@@ -1156,7 +1170,7 @@ public final class VulkanDevice implements ComputeDevice {
 			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 	}
 
-	private Buffer createBuffer(BufferDesc desc, int usage, VulkanResources.Owner owner) {
+	private Buffer createBuffer(BufferDesc desc, int usage, VulkanResources.Owner owner, boolean near) {
 		requireOpen();
 		boolean cpu = switch (desc.usage()) {
 			case GPU_ONLY, DYNAMIC -> false;
@@ -1175,10 +1189,13 @@ public final class VulkanDevice implements ComputeDevice {
 			try {
 				VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
 				vkGetBufferMemoryRequirements(device, buffer, requirements);
+				int type = cpu && near ? nearMemoryType(requirements.memoryTypeBits(), stack) : -1;
+				if (type < 0)
+					type = memoryType(physical, requirements.memoryTypeBits(),
+						cpu ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, stack);
 				VkMemoryAllocateInfo info = VkMemoryAllocateInfo.calloc(stack).sType$Default()
 					.allocationSize(requirements.size())
-					.memoryTypeIndex(memoryType(physical, requirements.memoryTypeBits(),
-						cpu ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, stack));
+					.memoryTypeIndex(type);
 				if (addressed)
 					info.pNext(VkMemoryAllocateFlagsInfo.calloc(stack).sType$Default().flags(VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT).address());
 				check(vkAllocateMemory(device, info, null, handle), "allocating " + requirements.size() + " bytes for " + desc.label());
@@ -2654,6 +2671,32 @@ public final class VulkanDevice implements ComputeDevice {
 			if ((families.get(i).queueFlags() & VK_QUEUE_GRAPHICS_BIT) != 0)
 				return i;
 		throw new IllegalStateException("the device has no graphics queue");
+	}
+
+	/**
+	 * The memory type for a near buffer (createNearBuffer): the card's own, written by the CPU, in a heap of at least
+	 * NEAR_HEAP_BYTES; -1 when there is none. Says once in the log which it is, and which memory a buffer the CPU writes
+	 * would have had.
+	 */
+	private int nearMemoryType(int allowedTypes, MemoryStack stack) {
+		int wanted = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+		VkPhysicalDeviceMemoryProperties memory = VkPhysicalDeviceMemoryProperties.malloc(stack);
+		vkGetPhysicalDeviceMemoryProperties(physical, memory);
+		int found = -1;
+		for (int i = 0; i < memory.memoryTypeCount() && found < 0; i++)
+			if ((allowedTypes & (1 << i)) != 0 && (memory.memoryTypes(i).propertyFlags() & wanted) == wanted
+				&& memory.memoryHeaps(memory.memoryTypes(i).heapIndex()).size() >= NEAR_HEAP_BYTES)
+				found = i;
+		if (!nearTold) {
+			nearTold = true;
+			int usual = memoryType(physical, allowedTypes, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stack);
+			LOGGER.info("Vulkan: buffers the CPU writes go to memory type {} (flags {}, heap of {} MB); the ray shader's often-read ones {}", usual,
+				memory.memoryTypes(usual).propertyFlags(), memory.memoryHeaps(memory.memoryTypes(usual).heapIndex()).size() >> 20,
+				found < 0 ? "too: the card offers no large heap of its own memory the CPU can write (Resizable BAR off?)"
+					: "to type " + found + " (flags " + memory.memoryTypes(found).propertyFlags() + ", heap of " + (memory.memoryHeaps(memory.memoryTypes(found).heapIndex()).size() >> 20)
+						+ " MB), the card's own");
+		}
+		return found;
 	}
 
 	private static int memoryType(VkPhysicalDevice device, int allowedTypes, int properties, MemoryStack stack) {

@@ -611,12 +611,12 @@ public final class TracedSun implements SunTracer {
 		instancesAt = instances.mappedAddress();
 		instancesAddress = instances.deviceAddress();
 		long tableBytes = (long) MOST_INSTANCES * TABLE_ENTRY_BYTES * FRAMES;
-		table = buffer("traced light: section table", tableBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+		table = nearBuffer("traced light: section table", tableBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
 		tableAt = table.mappedAddress();
 		long lightBytes = (long) (MOST_LIGHTS + 1) * 16 * FRAMES;
-		lights = buffer("traced light: lights", lightBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+		lights = nearBuffer("traced light: lights", lightBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
 		lightsAt = lights.mappedAddress();
-		farFrames = buffer("traced light: far terrain's frame", (long) FAR_FRAME_BYTES * FRAMES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+		farFrames = nearBuffer("traced light: far terrain's frame", (long) FAR_FRAME_BYTES * FRAMES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
 		farFramesAt = farFrames.mappedAddress();
 		MemoryUtil.memSet(farFramesAt, 0, (long) FAR_FRAME_BYTES * FRAMES);
 
@@ -694,12 +694,12 @@ public final class TracedSun implements SunTracer {
 				mapsMemory.close();
 				throw e;
 			}
-			mapViews = buffer("traced light: the sun's maps' views", 2L * 64 * FRAMES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+			mapViews = nearBuffer("traced light: the sun's maps' views", 2L * 64 * FRAMES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
 			mapViewsAt = mapViews.mappedAddress();
 			set.writeBuffer(7, mapsMemory);
 			set.writeBuffer(8, mapViews);
 			set.writeBuffer(10, farFrames);
-			keeping = new LampKeeping(vulkan, this::buffer, layout);
+			keeping = new LampKeeping(vulkan, this::buffer, this::nearBuffer, layout);
 			set.writeBuffer(11, keeping.frames());
 		}
 		// The late rays' groups: memory OpenGL writes and the late rays' dispatch reads its size from (traceLate), put to
@@ -2621,6 +2621,16 @@ public final class TracedSun implements SunTracer {
 	private VulkanDevice.Buffer buffer(String label, long bytes, int usage, boolean hostVisible) {
 		VulkanDevice.Buffer made = vulkan.createBuffer(new BufferDesc(label, bytes, hostVisible ? BufferUsage.CPU_WRITE_PERSISTENT : BufferUsage.GPU_ONLY,
 			hostVisible ? MemoryCategory.STAGING : MemoryCategory.MESH), usage);
+		buffers.add(made);
+		return made;
+	}
+
+	/**
+	 * A buffer the CPU writes and the ray shader reads often, never read back: in the card's own memory where the CPU can
+	 * write that (VulkanDevice.createNearBuffer; review LMP13). The hostVisible argument is there to fit BufferMaker.
+	 */
+	private VulkanDevice.Buffer nearBuffer(String label, long bytes, int usage, boolean hostVisible) {
+		VulkanDevice.Buffer made = vulkan.createNearBuffer(new BufferDesc(label, bytes, BufferUsage.CPU_WRITE_PERSISTENT, MemoryCategory.STAGING), usage);
 		buffers.add(made);
 		return made;
 	}
