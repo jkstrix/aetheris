@@ -145,7 +145,7 @@ ms: bloom 0.04 to 0.10 less at every place (SH7), the clouds 0.02 to 0.06 less a
 less), the street within a few hundredths. To watch: whether the rings and groups cost more draws than they save
 looking down on open ground. Under Khronos's validation layer: no finding.
 
-### Batch 3, in progress
+### Batch 3: passed 2026-12-01
 
 **Item 7, the flight's worst frames, profiled first** (Java Flight Recorder over the `flight` scene; `-PdevJfr=file`
 added for it). Two findings, both cured:
@@ -167,8 +167,35 @@ most: 2.75 GB a second in all), and far terrain's per-frame CPU work (FAR8 and t
 | TR12 | Done (its third point; the rest is in other items or sound): the section table sends its changed slots in runs, not one range | `f7adffe` |
 | INT-6 | Done: the whole-frame ledger runs for the full report and in development runs, not for the summary | `055a239` |
 | TD3 | Done outside far terrain and the capture: run-constant switches read once. The live comparing switches stay for TD9 | `aa544ff` |
-| FAR8, FAR7, FAR5, FAR9, FAR15, and far terrain's hot methods | Being done in a worktree (branch `b3far`) | |
-| INT-4, INT-5 (its exact parts), INT-8, INT-9, TD3's capture part | Being done in a worktree (branch `b3int`) | |
+| FAR8 | Done in two commits: patches hold their parent and children; switches read once a frame; no occlusion buffers or uploads while that test is off; tile requests made on a worker; the cover kept in plain int arrays (FarCover), tested 32 chunks at a time and worked out only for what changed | `fd22134`, `77031bf` |
+| FAR7 | Done: a patch's ray mesh allocates nothing but its result (packed pieces, a stable radix sort); byte for byte the old output (FarRayMeshMergeTest keeps the old code as the reference) | `dbd744d` |
+| FAR5 | Done for the close and the kinds: a tile's kind kept beside its present bits, so `kind` never reads; a store closed on a thread of its own at a dimension change. The opening (Medium) is left: new tiles' numbers must follow the last on disk | `7b1cc9f` |
+| FAR9 | Done: no far terrain kept for a dimension with no sky (`FarServerLimits.KEEP_WITHOUT_SKY` turns it back on for O4/O6) | `642ae53` |
+| FAR15 | Done: the default subscription ceiling 16,384; an existing config keeps its value | `f49689c` |
+| INT-8 | Done: parts keep their world box while the structure stays put, the structure's box tested first, no small allocations a part | `5bc2d75` |
+| INT-4 | Done on the CPU: block entities walked and all drawn at the first capture of a tick, only the changing ones between. Still one set in the tracer, so its structure is still rebuilt while anything moves (a second set left: buffers and the quad limit split two ways) | `4ef1f4e` |
+| INT-5 | Its exact parts done (changes and place worked out once; the entity list walked once a frame for all three users). The near-entity time budget is a picture change, for batch 11 | `d3fa1cb` |
+| TD3, the capture's | Done: two switches read once a frame into fields | `5ae9668` |
+| INT-9 | Done: textures' colours read on a worker (a DynamicTexture's image) or by a GPU copy into a mapped buffer collected after a fence; nothing read back on the render thread | `84ac5df` |
+
+**The batch's test.** Before `5077117` (batch 2's end), after `f49689c`. The five bench scenes and the flight, three
+runs of 1,000 frames each (2560x1440), medians:
+
+| Scene | Avg fps | 1% low fps | 99th ms | CPU ms | GPU ms | Video memory |
+|---|---|---|---|---|---|---|
+| empty | 805 to 1,051 (+31%) | 69 to 395 | 13.4 to 2.3 | 1.17 to 0.89 | 1.25 to 0.96 | +1% |
+| typical | 211 to 249 (+18%) | 45 to 126 | 19.5 to 6.5 | 3.86 to 2.47 | 4.75 to 4.01 | +3% |
+| lights64 | 176 to 193 (+9%) | 42 to 106 | 21.1 to 7.5 | 4.05 to 2.47 | 5.68 to 5.19 | +4% |
+| longdraw | 245 to 295 (+21%) | 48 to 151 | 18.8 to 6.0 | 3.14 to 2.16 | 4.09 to 3.39 | +5% |
+| stress | 36.7 to 60.8 (+66%) | 18 to 25 | 51.8 to 36.5 | 27.0 to 16.3 | 27.3 to 16.4 | +6% |
+| flight | 130 to 169 (+30%) | 26 to 42 | 31.8 to 20.2 | 7.39 to 5.31 | 7.72 to 5.95 | +5% |
+
+Most of it is item 7's first finding, the textures read again every tick. The street of lights at native 3840x2160
+(the stills check) is GPU-bound and moved within the noise (-0.3% to +3.2%). Stills: all within 2 of 255, 0.39 to
+0.69 allowing the jitter's pixel; the street's one patch is a torch's flame particle and a block's animated fire,
+which run on the game's ticks. Video memory is 16 to 270 MB higher after; not yet explained (more far terrain held as
+it now arrives faster, or INT-9's read buffers): for batch 4, the memory batch, to look at. Under Khronos's validation
+layer: no finding.
 
 **Not in a batch:**
 - **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
@@ -400,7 +427,7 @@ are compared on stills against the exact path and then given to the owner to wat
   - [ ] **TR9** About 380 MB of frame-sized targets are made at 3840x2160 whether or not their feature is on (Memory; risk Low, difficulty Low)
   - [ ] **RT-A8** Some 150 MB of build memory is held for good, and three frame-sized images are made whatever is switched on (Memory; risk Low, difficulty Low)
   - [ ] **RT-A7** Far terrain's vertices are kept whole in video memory, and the rays read six bytes a quad of them (Memory; risk Low, difficulty Medium)
-- [ ] **7. The worst frames while flying**: after TR3, TR5, FAR13 and FAR14 the flight's worst frames are still 55 to
+- [x] **7. The worst frames while flying**: after TR3, TR5, FAR13 and FAR14 the flight's worst frames are still 55 to
   265 ms (one pass each, `flight` scene). Profile them (render thread stack samples over a scripted flight) before
   changing anything: the integrated server generating chunks, garbage collection, the game's own chunk work and
   shader or pipeline creation are the candidates.
@@ -414,18 +441,18 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 ### Phase 2
 
 - [ ] **TR4** Blended sections are walked on the CPU two or three times a frame, drawn three times with rays, and flat water is still re-sorted (CPU; risk Low, difficulty Low)
-- [ ] **INT-8** Moving structures work out every part's box again in every pass (CPU; risk Low, difficulty Low)
-- [ ] **FAR8** What the render thread does for far terrain every frame that it need not (CPU; risk Low, difficulty Low)
-- [ ] **FAR5** Opening a store, closing one and asking a tile's kind all do file work on the thread that calls (CPU; risk Low, difficulty Low)
-- [ ] **INT-6** The two-line overlay keeps the whole frame ledger and every stage timer running (CPU; risk Low, difficulty Low)
-- [ ] **FAR9** Dimensions with no sky are captured, stored and reduced, and never drawn (CPU; risk Low, difficulty Low)
-- [ ] **TD3** About fifty system properties are read on the render thread every frame (CPU; risk Low, difficulty Low)
+- [x] **INT-8** Moving structures work out every part's box again in every pass (CPU; risk Low, difficulty Low)
+- [x] **FAR8** What the render thread does for far terrain every frame that it need not (CPU; risk Low, difficulty Low)
+- [x] **FAR5** Opening a store, closing one and asking a tile's kind all do file work on the thread that calls (CPU; risk Low, difficulty Low)
+- [x] **INT-6** The two-line overlay keeps the whole frame ledger and every stage timer running (CPU; risk Low, difficulty Low)
+- [x] **FAR9** Dimensions with no sky are captured, stored and reduced, and never drawn (CPU; risk Low, difficulty Low)
+- [x] **TD3** About fifty system properties are read on the render thread every frame (CPU; risk Low, difficulty Low)
 - [x] **TR8** A whole-frame depth copy is made each frame only so the clouds may read depth (GPU; risk Low, difficulty Low)
 - [x] **LMP10** The lamps' answers for the air are kept as four 32-bit floats a pixel (Memory; risk Low, difficulty Low)
 - [ ] **INT-10** Static fields keep the last world alive after it is left, and some of the capture's memory is taken with the engine never on (Memory; risk Low, difficulty Low)
 - [ ] **FAR12** Region files: a cheap part of FT1 is to give back the free end of a file when it is closed (Memory; risk Low, difficulty Low)
-- [ ] **TR12** What still grows with loaded sections, not visible ones, at 32 chunks and more (View distance; risk Low, difficulty Low)
-- [ ] **FAR15** The server's default ceiling on subscriptions is about what one client wants at the default reach (View distance; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
+- [x] **TR12** What still grows with loaded sections, not visible ones, at 32 chunks and more (View distance; risk Low, difficulty Low)
+- [x] **FAR15** The server's default ceiling on subscriptions is about what one client wants at the default reach (View distance; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 - [x] **SH5** Fast win: the clouds' walk goes on through empty cells behind terrain (Shader; risk Low, difficulty Low)
 - [ ] **SH6** Fast win: numbers that are the same for the whole frame are worked out at every pixel (Shader; risk Low, difficulty Low)
 - [x] **SH7** Fast win: bloom's first pass reads up to seven textures at each of sixteen places, most of them for nothing (Shader; risk Low, difficulty Low)
@@ -437,12 +464,12 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 ### Phase 3
 
 - [ ] **INT-5** Nothing bounds what the entities' capture costs near the camera (CPU; risk Low-Med, difficulty Medium)
-- [ ] **INT-4** One block entity that never stops moving makes the whole block entity capture run every frame, and all of it is handed to the tracer again (CPU; risk Medium, difficulty Medium)
+- [x] **INT-4** One block entity that never stops moving makes the whole block entity capture run every frame, and all of it is handed to the tracer again (CPU; risk Medium, difficulty Medium)
 - [x] **LMP2** One glow squid or one flickering Veil light makes the lights be chosen again every frame (CPU; risk Low, difficulty Low-Med)
-- [ ] **FAR7** Making a patch's quads for the tracer allocates an array for every side and sorts them four times (CPU; risk Low, difficulty Medium)
+- [x] **FAR7** Making a patch's quads for the tracer allocates an array for every side and sorts them four times (CPU; risk Low, difficulty Medium)
 - [ ] **FAR6** Why writing stops scaling at four workers: every tile is two writes to one file, behind three locks (CPU; risk Medium, difficulty Medium). Effect unproven: reproduce before fixing.
 - [x] **LMP3** The OpenGL shadow pictures of lights are drawn again whenever a section near them is stored, changed or not (GPU; risk Low, difficulty Medium)
-- [ ] **INT-9** Textures' colours for the rays are read back from the GPU on the render thread, up to two a frame and up to 64 MB each (GPU; risk Low, difficulty Medium)
+- [x] **INT-9** Textures' colours for the rays are read back from the GPU on the render thread, up to two a frame and up to 64 MB each (GPU; risk Low, difficulty Medium)
 - [ ] **VK6** Presenting through Vulkan copies the whole frame more often than it needs to (GPU; risk Low, difficulty Low-Med)
 - [ ] **VK7** Starting DLSS freezes the render thread for seconds, and switching frame generation on afterwards does it again (Vulkan; risk Medium, difficulty Medium)
 - [ ] **TR10** The culled-command buffer is sized lists x mesh buffers x slots, and nothing about culling ever shrinks (Memory; risk Medium, difficulty Medium)
