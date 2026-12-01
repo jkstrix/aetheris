@@ -1201,13 +1201,16 @@ class TraceShaderTest {
 			assertEquals(0, Integer.decode(find(shader, mask + " = (0x[0-9a-fA-F]+)u", mask)) & far, mask + " leaves far terrain out");
 		assertEquals(0, (constant("MASK_TERRAIN") | constant("MASK_ENTITIES") | constant("MASK_BLOCK_ENTITIES") | constant("MASK_PARTS") | constant("MASK_MIRRORED_ONLY")) & far,
 			"a bit no other kind of thing is in");
-		// its kind of geometry, and its vertices' words: far.render.FarRayMesh's eight bytes
+		// its kind of geometry, and its records' words: far.render.FarRayMesh's eight bytes a quad (review RT-A7)
 		assertEquals(constant("KIND_FAR"), Integer.parseInt(find(shader, "KIND_FAR = (\\d+)u", "KIND_FAR")));
-		assertEquals(com.comedymonkey.aetheris.far.render.FarRayMesh.VERTEX_BYTES, 4 * Integer.parseInt(find(shader, "const uint FAR_WORDS = (\\d+)u;", "FAR_WORDS")));
-		// what a quad says of itself is the high half of its corners' second words (FarRayMesh: the fourth number of each);
-		// the face is in corner 2's, from its twelfth bit: the word's twenty-eighth
-		assertTrue(shader.contains("vertices.word[(first + 2u) * FAR_WORDS + 1u] >> 28 & 7u"), "farPassedBy's face");
-		assertTrue(shader.contains("said = vertices.word[(first + 2u) * FAR_WORDS + 1u] >> 16") && shader.contains("said >> 12 & 7u"), "farMeet's face");
+		assertEquals(com.comedymonkey.aetheris.far.render.FarRayMesh.RECORD_BYTES, 4 * Integer.parseInt(find(shader, "const uint FAR_RECORD_WORDS = (\\d+)u;", "FAR_RECORD_WORDS")));
+		// what a quad says of itself is its corners' fourth numbers, sixteen bits each in its record (corners 0 and 1 in the
+		// first word, 2 and 3 in the second); the quad is its first corner's number over four. The face is in corner 2's,
+		// from its twelfth bit
+		assertTrue(shader.contains("vertices.word[(first >> 2u) * FAR_RECORD_WORDS + 1u] >> 12 & 7u"), "farPassedBy's face");
+		assertTrue(shader.contains("uint quad = first >> 2u, low = vertices.word[quad * FAR_RECORD_WORDS] & 0xFFFFu, high = vertices.word[quad * FAR_RECORD_WORDS] >> 16"),
+			"farMeet's colour, corners 0 and 1");
+		assertTrue(shader.contains("said = vertices.word[quad * FAR_RECORD_WORDS + 1u] & 0xFFFFu") && shader.contains("said >> 12 & 7u"), "farMeet's face");
 		// the faces' outward directions, in FarMesher.FACE_*'s order
 		Matcher normals = Pattern.compile("vec3\\((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\\)").matcher(find(shader, "(?s)FAR_NORMALS\\[6\\] = vec3\\[6\\]\\((.*?)\\);", "FAR_NORMALS"));
 		int[][] outward = new int[6][];

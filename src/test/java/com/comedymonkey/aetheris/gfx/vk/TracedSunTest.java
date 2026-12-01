@@ -180,6 +180,9 @@ class TracedSunTest {
 		// (a structure of more quads than one list of indices covers, 2^18, is let go of rather than built)
 		long largest = (1L << 18) * QUAD;
 		assertTrue(largest <= longConstant("COPY_SLAB_BYTES"), "the most quads a structure may have fit one block: " + largest);
+		// (and a patch of far terrain's vertices, and its records, a block of far terrain's slabs)
+		assertTrue((1L << 18) * com.comedymonkey.aetheris.far.render.FarRayMesh.QUAD_BYTES <= TracedSun.FAR_SLAB_BYTES, "far terrain's vertices");
+		assertTrue((1L << 18) * com.comedymonkey.aetheris.far.render.FarRayMesh.RECORD_BYTES <= TracedSun.FAR_SLAB_BYTES, "far terrain's records");
 		// (one larger than a frame's share of the staging memory would wait at the head of the line for room that never
 		// comes, and nothing after it would be built: it is built alone, first in its frame, with staging of its own)
 		long share = longConstant("STAGING_BYTES") / constant("FRAMES");

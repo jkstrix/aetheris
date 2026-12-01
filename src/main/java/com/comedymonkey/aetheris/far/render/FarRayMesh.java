@@ -30,10 +30,16 @@ import com.comedymonkey.aetheris.far.FarTile;
  *            corner 2: sky light (4 bits), block light (4), light given off (4), the face (3); corner 3: nothing
  * </pre>
  * The tracer reads x, y and z as R16G16B16A16_UNORM, and places a patch with a transform that scales them back into
- * blocks; the fourth number is not used by the build, and its own shader reads the quad's words from there.
+ * blocks; the fourth number is not used by the build.
+ * <p>
+ * <b>Records.</b> Once a patch's structure is built nothing reads its corners' places: the tracer keeps only a record of
+ * {@link #RECORD_BYTES} a quad beside the structure, the fourth numbers of its four corners in order, sixteen bits each
+ * (corner 0's lowest), which its shader reads (farMeet, farPassedBy), and lets the vertices go (review RT-A7).
  */
 public final class FarRayMesh {
 	public static final int VERTEX_BYTES = 8, QUAD_BYTES = 4 * VERTEX_BYTES;
+	/** A quad's record: what the quad says of itself, the fourth number of each of its corners (records). */
+	public static final int RECORD_BYTES = 8;
 	/** A column's step in the packed x and z, and a block's in the packed y: whole numbers both, so nothing is rounded. */
 	public static final int COLUMN_STEP = 1023, Y_STEP = 8;
 
@@ -44,6 +50,22 @@ public final class FarRayMesh {
 	public record Mesh(ByteBuffer vertices, int quads) {}
 
 	private FarRayMesh() {}
+
+	/**
+	 * Writes the records of the first {@code quads} quads of {@code vertices} (as {@link #of} makes them) into {@code into}
+	 * from its start, {@link #RECORD_BYTES} a quad: the fourth number of corner 0, 1, 2 and 3, little-endian as the GPU
+	 * reads them, so that a record's first word is corners 0 and 1 and its second corners 2 and 3.
+	 */
+	public static void records(ByteBuffer vertices, int quads, ByteBuffer into) {
+		ByteBuffer from = vertices.duplicate().order(ByteOrder.LITTLE_ENDIAN), to = into.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+		for (int quad = 0; quad < quads; quad++) {
+			int at = quad * QUAD_BYTES + 6;
+			to.putShort(quad * RECORD_BYTES, from.getShort(at));
+			to.putShort(quad * RECORD_BYTES + 2, from.getShort(at + VERTEX_BYTES));
+			to.putShort(quad * RECORD_BYTES + 4, from.getShort(at + 2 * VERTEX_BYTES));
+			to.putShort(quad * RECORD_BYTES + 6, from.getShort(at + 3 * VERTEX_BYTES));
+		}
+	}
 
 	/** Whether a quad of far terrain is one the tracer holds. */
 	static boolean kept(int word0, int word1, int word2) {

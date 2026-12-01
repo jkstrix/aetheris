@@ -194,6 +194,34 @@ class FarRayMeshTest {
 	}
 
 	@Test
+	void aQuadsRecordHoldsWhatItsCornersSayAsTheShaderReadsItThere() {
+		// (review RT-A7: the tracer keeps the records and lets the vertices go once a patch is built; the shader reads the
+		// colour from the record's first word, corners 0 and 1, and the light and face from its second, corner 2)
+		for (int level : new int[] {0, 2}) {
+			FarRayMesh.Mesh rays = FarRayMesh.of(mesh(level, SCENE));
+			assertNotNull(rays);
+			ByteBuffer records = ByteBuffer.allocateDirect(rays.quads() * FarRayMesh.RECORD_BYTES).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+			FarRayMesh.records(rays.vertices(), rays.quads(), records);
+			List<RayQuad> quads = quads(rays);
+			for (int quad = 0; quad < rays.quads(); quad++) {
+				int first = records.getInt(quad * FarRayMesh.RECORD_BYTES), second = records.getInt(quad * FarRayMesh.RECORD_BYTES + 4);
+				int low = first & 0xFFFF, high = first >>> 16, said = second & 0xFFFF;
+				RayQuad was = quads.get(quad);
+				assertEquals(was.colour, (high & 255) << 16 | low, "the colour, quad " + quad);
+				assertEquals(was.flags, high >>> 8, "the material's flags");
+				assertEquals(was.sky, said & 15, "sky light");
+				assertEquals(was.block, said >> 4 & 15, "block light");
+				assertEquals(was.emission, said >> 8 & 15, "light given off");
+				assertEquals(was.face, said >> 12 & 7, "the face");
+				// every corner's number as it was, corner 3's (which says nothing) among them
+				for (int corner = 0; corner < 4; corner++)
+					assertEquals(rays.vertices().getShort(quad * FarRayMesh.QUAD_BYTES + corner * FarRayMesh.VERTEX_BYTES + 6),
+						records.getShort(quad * FarRayMesh.RECORD_BYTES + corner * 2), "corner " + corner + "'s number");
+			}
+		}
+	}
+
+	@Test
 	void mergingTheSidesAgainCoversExactlyWhatTheyCoveredBefore() {
 		for (int level = 0; level <= 3; level++)
 			for (int patch = 0; patch < 3; patch++) {
