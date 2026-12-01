@@ -197,6 +197,13 @@ which run on the game's ticks. Video memory is 16 to 270 MB higher after; not ye
 it now arrives faster, or INT-9's read buffers): for batch 4, the memory batch, to look at. Under Khronos's validation
 layer: no finding.
 
+### Batch 4, in progress
+
+| Item | State | Commit |
+|---|---|---|
+| VK6, VK7, VK10, VK11, VK13 with R-V.5, VK14, VK8's leftovers | Being done in a worktree (branch `b4vk`) | |
+| item 6 (TR9, RT-A8, RT-A7, the memory budget), TR10, FAR11, FAR12, INT-10, and batch 3's higher video memory | Being done in a worktree (branch `b4mem`) | |
+
 **Not in a batch:**
 - **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
 - **Research** (R-1.2, R-9.1, R-9.2, R-10.3): each closes when its subject is built or tried.
