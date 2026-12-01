@@ -3,6 +3,7 @@ package com.comedymonkey.aetheris.terrain;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
+import com.comedymonkey.aetheris.mesh.QuadGroups;
 import com.comedymonkey.aetheris.scene.SectionKey;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -17,7 +18,7 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
  * its slot for as long as it has a mesh; a freed slot is reused.
  *
  * <pre>
- * slot (32 bytes; lib/section_table.glsl):
+ * slot (96 bytes; lib/section_table.glsl):
  *  0  i32 x, y, z   section coordinates
  * 12  i32 valid     1 if the slot holds a section, 0 if it is free
  * 16  u32 block     which mesh buffer the section's mesh is in
@@ -26,10 +27,16 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
  * 28  u32 plain     how many of its quads, from the first, no fragment of which the G-buffer's shader may throw away
  *                   (mesh.SectionMesh.opaquePlainVertices): drawn by a command of their own, with that shader built
  *                   without discard, and the rest by another with the shader as it is
+ * 32  u32 ends[6]   where the first six groups of those quads by the way they face end, in quads from the first (the
+ *                   seventh ends where they do): mesh.QuadGroups
+ * 56  u32 grouped   where the rest begin to be grouped, after the End portal's surface (which is drawn always)
+ * 60  u32 ends[6]   where the first six groups of the rest end (the seventh ends at the mesh's end)
+ * 84  u32 unused[3]
  * </pre>
+ * A section given no groups has all its quads in the group drawn always.
  */
 final class SectionTable {
-	static final int SLOT_BYTES = 32;
+	static final int SLOT_BYTES = 96;
 
 	private final Long2IntOpenHashMap slotOf = new Long2IntOpenHashMap();
 	private final IntArrayList freeSlots = new IntArrayList();
@@ -48,8 +55,11 @@ final class SectionTable {
 		slotOf.defaultReturnValue(-1);
 	}
 
-	/** A section has a mesh, new or replaced; {@code plainQuads} as the slot's word of that name. */
-	void put(long section, int block, int baseVertex, int indexCount, int plainQuads) {
+	/**
+	 * A section has a mesh, new or replaced; {@code plainQuads} and {@code groupEnds} ({@link QuadGroups#ends}, or null
+	 * for none) as the slot's words of those names.
+	 */
+	void put(long section, int block, int baseVertex, int indexCount, int plainQuads, int[] groupEnds) {
 		int slot = slotOf.get(section);
 		if (slot < 0) {
 			slot = freeSlots.isEmpty() ? slotCount++ : freeSlots.popInt();
@@ -65,7 +75,23 @@ final class SectionTable {
 		int at = slot * SLOT_BYTES;
 		slots.putInt(at, SectionKey.x(section)).putInt(at + 4, SectionKey.y(section)).putInt(at + 8, SectionKey.z(section)).putInt(at + 12, 1);
 		slots.putInt(at + 16, block).putInt(at + 20, baseVertex).putInt(at + 24, indexCount).putInt(at + 28, plainQuads);
+		for (int i = 0; i < QuadGroups.ENDS; i++)
+			slots.putInt(at + 32 + i * 4, groupEnds != null ? groupEnds[i] : noGroups(i, plainQuads, indexCount / 6));
+		for (int i = QuadGroups.ENDS; i < 16; i++)
+			slots.putInt(at + 32 + i * 4, 0);
 		touch(slot);
+	}
+
+	/**
+	 * The ends of a section given no groups: every quad of each run in the group drawn always ({@link QuadGroups#OTHER}),
+	 * and nothing before the rest's groups.
+	 */
+	private static int noGroups(int i, int plainQuads, int quads) {
+		if (i == QuadGroups.COUNT - 1)
+			return plainQuads;
+		boolean rest = i >= QuadGroups.COUNT;
+		int group = rest ? i - QuadGroups.COUNT : i;
+		return group < QuadGroups.OTHER ? (rest ? plainQuads : 0) : (rest ? quads : plainQuads);
 	}
 
 	/** A section no longer has a mesh. */

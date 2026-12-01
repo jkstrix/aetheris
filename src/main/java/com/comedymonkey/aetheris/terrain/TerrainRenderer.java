@@ -745,7 +745,8 @@ public final class TerrainRenderer implements AutoCloseable {
 				// (a section stored again without having been released is one chunk section still, not two)
 				if (table.slotOf(section) < 0)
 					far.nearChunk(SectionKey.x(section), SectionKey.z(section), 1);
-				table.put(section, range.block(), (int) (range.offset() / TerrainVertex.BYTES), vertices / 4 * 6, terrain.opaquePlainVertices(section) / 4);
+				table.put(section, range.block(), (int) (range.offset() / TerrainVertex.BYTES), vertices / 4 * 6, terrain.opaquePlainVertices(section) / 4,
+					terrain.opaqueGroupEnds(section));
 				// (stored again with the same shape, only its light changed: the shadow pictures it is in are still right)
 				boolean known = shapes.containsKey(section);
 				if (shapes.put(section, shape) != shape || !known)

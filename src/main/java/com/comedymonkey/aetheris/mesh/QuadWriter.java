@@ -18,6 +18,8 @@ public final class QuadWriter {
 	private final float[] px = new float[4], py = new float[4], pz = new float[4], pu = new float[4], pv = new float[4];
 	private float nx, ny, nz;
 	private int flags;
+	/** Each quad's place in {@link #takeCutoutLast}'s order, kept from section to section. */
+	private byte[] places = new byte[1024];
 
 	public QuadWriter(int initialVertices) {
 		buffer = ByteBuffer.allocateDirect(initialVertices * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
@@ -143,8 +145,14 @@ public final class QuadWriter {
 	 * be drawn by one command with the shader built without {@code discard}, which keeps the depth test ahead of the
 	 * fragment shader, and every quad from them on by one with the shader as it is (terrain.TerrainRenderer).
 	 * <p>
-	 * Drawing does not depend on the order, the depth test deciding what is seen; only two quads in exactly the same
-	 * plane, of two different kinds, could show the other one where they meet.
+	 * Within the quads drawn without discard, and within those with holes, the quads are grouped by the way they face
+	 * ({@link QuadGroups}), in the groups' order, so that the culling shader can leave out the groups turned from the
+	 * camera; the End portal's surface is not grouped. Within a group the quads keep the order they were written in.
+	 * <p>
+	 * Drawing does not depend on the order, the depth test deciding what is seen, except between two quads in exactly the
+	 * same plane, where the one drawn later shows (a grass block's side and the overlay on it). Two such quads facing the
+	 * same way are in the same group and of the same kind, and keep their order; only two of different kinds could show
+	 * the other one where they meet, as before there were groups.
 	 */
 	public ByteBuffer takeCutoutLast() {
 		int whole = vertices & ~3;
@@ -152,14 +160,22 @@ public final class QuadWriter {
 		if (whole == 0)
 			return null;
 		ByteBuffer mesh = ByteBuffer.allocateDirect(whole * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
-		int quadBytes = 4 * TerrainVertex.BYTES, quads = whole / 4, at = 0;
-		for (int kind = 0; kind < 3; kind++)
-			for (int quad = 0; quad < quads; quad++) {
-				if (kind(buffer, quad * quadBytes) == kind) {
-					mesh.put(at, buffer, quad * quadBytes, quadBytes);
-					at += quadBytes;
-				}
-			}
+		int quadBytes = 4 * TerrainVertex.BYTES, quads = whole / 4;
+		// each quad's place in the order, and how many quads come before each place: a counting sort, which keeps the
+		// order quads were written in among those of the same place
+		if (places.length < quads)
+			places = new byte[Math.max(quads, places.length * 2)];
+		int[] starts = new int[3 * QuadGroups.COUNT + 1];
+		for (int quad = 0; quad < quads; quad++) {
+			int at = quad * quadBytes, kind = kind(buffer, at);
+			int place = kind * QuadGroups.COUNT + (kind == 1 ? 0 : QuadGroups.of(buffer, at));
+			places[quad] = (byte) place;
+			starts[place + 1]++;
+		}
+		for (int place = 1; place < starts.length; place++)
+			starts[place] += starts[place - 1];
+		for (int quad = 0; quad < quads; quad++)
+			mesh.put(starts[places[quad]]++ * quadBytes, buffer, quad * quadBytes, quadBytes);
 		return mesh;
 	}
 

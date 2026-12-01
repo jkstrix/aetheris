@@ -8,6 +8,8 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
+import com.comedymonkey.aetheris.mesh.QuadGroups;
+
 /**
  * The culling shader's lists as the CPU lays them out (CulledLists): every list has a count of its own and room of its
  * own, and room enough for every section of its mesh buffer; and the ring a section is put in for drawing nearest first.
@@ -64,6 +66,57 @@ class CulledListsTest {
 		assertEquals(2, ringOf(98, -8, -8), "96 blocks off");
 		assertEquals(1, ringOf(30, 30, -8), "by the distance to its corner, not along an axis: 28 blocks each way is 39.6 off");
 		assertEquals(2, ringOf(1000, 0, 0));
+	}
+
+	@Test
+	void aBoxSeesTheFacesTurnedTowardsTheCamera() {
+		int all = (1 << QuadGroups.COUNT) - 1;
+		assertEquals(all, CulledLists.seen(-10, -10, -10, 10, 10, 10), "the camera's own section: every way");
+		// a section wholly east of the camera, level with it: its faces turned west and the others, and those up, down,
+		// north and south, which it straddles
+		int east = CulledLists.seen(30, -10, -10, 50, 10, 10);
+		assertEquals(all & ~(1 << QuadGroups.PLUS_X), east, "not the faces turned east, away from the camera");
+		// one below and to the south-west: faces turned up, east and north, and the others
+		int below = CulledLists.seen(-50, -50, -50, -30, -30, -30);
+		assertEquals(1 << QuadGroups.OTHER | 1 << QuadGroups.PLUS_X | 1 << QuadGroups.PLUS_Y | 1 << QuadGroups.PLUS_Z, below);
+		// within the margin of a plane, both ways
+		assertEquals(all, CulledLists.seen(0.5f, -10, -10, 20.5f, 10, 10), "half a block off a plane: faces turned east still drawn");
+		assertTrue((CulledLists.seen(300, -10, -10, 320, 10, 10) & 1 << QuadGroups.PLUS_X) == 0, "far off, turned away");
+		assertTrue((CulledLists.seen(6, -10, 300, 26, 10, 320) & 1 << QuadGroups.PLUS_X) != 0, "far off along z, the margin grows: six blocks east is within it");
+	}
+
+	@Test
+	void theCommandsDrawTheWantedGroupsAndNothingElseInFourAtMost() {
+		java.util.Random random = new java.util.Random(5);
+		for (int trial = 0; trial < 400; trial++) {
+			int[] ends = new int[QuadGroups.ENDS];
+			int first = random.nextInt(5), lead = first + (random.nextBoolean() ? 0 : random.nextInt(3));
+			int[] starts = new int[QuadGroups.COUNT + 1];
+			starts[0] = lead;
+			for (int g = 0; g < QuadGroups.COUNT; g++)
+				starts[g + 1] = starts[g] + (random.nextInt(3) == 0 ? 0 : random.nextInt(4));
+			for (int g = 0; g < QuadGroups.COUNT - 1; g++)
+				ends[QuadGroups.COUNT + g] = starts[g + 1];
+			int last = starts[QuadGroups.COUNT];
+			for (int wanted = 0; wanted < 1 << QuadGroups.COUNT; wanted++) {
+				java.util.List<int[]> commands = CulledLists.commands(ends, QuadGroups.COUNT, first, lead, last, wanted);
+				assertTrue(commands.size() <= CulledLists.PER_SECTION, commands.size() + " commands");
+				int[] drawn = new int[last];
+				for (int[] command : commands) {
+					assertTrue(command[1] > 0, "no empty command");
+					for (int quad = command[0]; quad < command[0] + command[1]; quad++)
+						drawn[quad]++;
+				}
+				for (int quad = first; quad < last; quad++) {
+					int group = -1;
+					for (int g = 0; g < QuadGroups.COUNT; g++)
+						if (quad >= starts[g] && quad < starts[g + 1])
+							group = g;
+					boolean want = group < 0 || (wanted >> group & 1) != 0;
+					assertEquals(want ? 1 : 0, drawn[quad], "trial " + trial + ", wanted " + wanted + ", quad " + quad + " of group " + group);
+				}
+			}
+		}
 	}
 
 	@Test

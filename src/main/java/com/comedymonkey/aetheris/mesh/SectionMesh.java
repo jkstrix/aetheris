@@ -53,6 +53,14 @@ public record SectionMesh(ByteBuffer opaque, ByteBuffer translucent, long nanos,
 		return count;
 	}
 
+	/**
+	 * Where the groups of the opaque mesh's quads by the way they face end, for the section table ({@link QuadGroups#ends});
+	 * null if there is no opaque mesh.
+	 */
+	public int[] opaqueGroupEnds() {
+		return opaque == null ? null : QuadGroups.ends(opaque, opaqueVertices() / 4);
+	}
+
 	public int translucentVertices() {
 		return translucent == null ? 0 : translucent.capacity() / TerrainVertex.BYTES;
 	}

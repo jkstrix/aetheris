@@ -13,12 +13,17 @@
 // runs), and one for the rest (holes, and the End portal's surface), drawn with it as it is. The mesher puts the first
 // kind first (mesh.QuadWriter.takeCutoutLast), and the slot says how many of them there are.
 //
+// Within each kind the mesher groups the quads by the way they face (mesh.QuadGroups), and the view's two passes leave out
+// the groups that cannot face the camera (seen): the rasteriser would drop them, but only after shading their vertices.
+// What is left is drawn by a command for each run of groups side by side, four at most. The shadow pictures draw every
+// group.
+//
 // For the view's two passes each kind has a list for each ring of distance from the camera (ring), drawn nearest ring
 // first: the depth test then drops more of what lies behind before it is shaded. Order cannot change the picture, depth
 // deciding what is seen. Shadow pictures, whose shader writes its own depth and so tests it only afterwards, put every
 // section in the first ring.
-// PASSES, RINGS, KINDS and the rings' edges are given by terrain.CulledLists, which lays the lists out for the CPU and
-// keeps a copy of ring.
+// PASSES, RINGS, KINDS, the rings' edges, the groups' numbers and the margins of the test of facing are given by
+// terrain.CulledLists, which lays the lists out for the CPU and keeps a copy of ring and of seen.
 
 layout(local_size_x = 64) in;
 
@@ -67,11 +72,59 @@ uint ring(vec3 low, vec3 high) {
 	return away < RING_NEAR ? 0u : away < RING_FAR ? 1u : 2u;
 }
 
+// Which groups of quads can face the camera, a bit for each group (bit g for group g), for a section whose quads all lie in
+// the box. A quad in the group facing +x faces the camera only while the camera is on the +x side of its plane, and its
+// plane is not below the box's least x: so if the camera, at the origin, is not on the +x side of that, no quad of the
+// group faces it. The margin, a block and more with distance, is for the eye's being a little off the camera's place
+// (the view bobbing as the player walks shifts the projection) and for the rasteriser's rounding of a face seen edge-on.
+uint seen(vec3 low, vec3 high) {
+	float margin = FACING_MARGIN + FACING_SLOPE * length(clamp(vec3(0.0), low, high));
+	uint groups = 1u << GROUP_OTHER;
+	if (low.x < margin)
+		groups |= 1u << GROUP_PLUS_X;
+	if (high.x > -margin)
+		groups |= 1u << GROUP_MINUS_X;
+	if (low.y < margin)
+		groups |= 1u << GROUP_PLUS_Y;
+	if (high.y > -margin)
+		groups |= 1u << GROUP_MINUS_Y;
+	if (low.z < margin)
+		groups |= 1u << GROUP_PLUS_Z;
+	if (high.z > -margin)
+		groups |= 1u << GROUP_MINUS_Z;
+	return groups;
+}
+
+// Draws one kind's quads of a section, from its quad first to its quad last (not included): those before lead always, and
+// from there seven groups, of which group g ends at ends[at + g] (the last at last). Groups wanted and side by side are
+// drawn by one command; a group with no quads is taken as wanted, so that it does not part two that are. (The ends are read
+// from the table where they lie, not from a copy, which would be an array indexed as it goes.)
+void drawKind(uint slot, Section section, uint pass, uint ring, uint kind, uint first, uint lead, uint at, uint last, uint wanted) {
+	bool open = lead > first;
+	uint from = first, start = lead;
+	for (uint g = 0u; g < GROUPS; g++) {
+		uint end = g + 1u < GROUPS ? clamp(sections[slot].ends[at + g], start, last) : last;
+		if ((wanted >> g & 1u) != 0u || end == start) {
+			if (!open)
+				from = start;
+			open = true;
+		} else if (open) {
+			command(slot, section, pass, ring, kind, from, start - from);
+			open = false;
+		}
+		start = end;
+	}
+	if (open)
+		command(slot, section, pass, ring, kind, from, last - from);
+}
+
 void draw(uint slot, Section section, uint pass, vec3 low, vec3 high) {
 	uint quads = section.mesh.z / 6u, plain = min(section.mesh.w, quads);
 	uint near = pass < 2u ? ring(low, high) : 0u;
-	command(slot, section, pass, near, 0u, 0u, plain);
-	command(slot, section, pass, near, 1u, plain, quads - plain);
+	// (a shadow picture is drawn from elsewhere than the camera, and takes every group)
+	uint wanted = pass < 2u ? seen(low, high) : (1u << GROUPS) - 1u;
+	drawKind(slot, section, pass, near, 0u, 0u, 0u, 0u, plain, wanted);
+	drawKind(slot, section, pass, near, 1u, plain, clamp(sections[slot].ends[GROUPS - 1u], plain, quads), GROUPS, quads, wanted);
 	atomicAdd(counts[PASSES * RINGS * KINDS * uint(uCull.y) + pass], 1u);
 }
 
