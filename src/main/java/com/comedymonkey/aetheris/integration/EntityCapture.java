@@ -82,6 +82,11 @@ final class EntityCapture {
 	 * comparing the two on the card (the dev remote's "prop aetheris.entitiesEveryFrame true").
 	 */
 	static final String EVERY_FRAME_PROPERTY = "aetheris.entitiesEveryFrame";
+	/**
+	 * {@link #EVERY_FRAME_PROPERTY} as it was read at the start of this frame's capture: read once a frame (so that the dev
+	 * remote can still switch it in a running game) and tested as a field wherever it is wanted after.
+	 */
+	private static boolean everyFrame;
 	/** This frame's entities in reach, in the order the game lists them, and for each: its mark, its changes, where it is, which way it faces, how often it is drawn (0: every frame). */
 	private static final ArrayList<Entity> IN_REACH = new ArrayList<>();
 	private static long[] marks = new long[64], changes = new long[64];
@@ -194,7 +199,7 @@ final class EntityCapture {
 			framesThisTick = 0;
 		}
 		framesThisTick++;
-		boolean everyFrame = Boolean.getBoolean(EVERY_FRAME_PROPERTY);
+		everyFrame = Boolean.getBoolean(EVERY_FRAME_PROPERTY);
 		Entity player = mc.player, camera = mc.getCameraEntity();
 		Entity riding = player == null ? null : player.getRootVehicle();
 		Entity hook = mc.player == null ? null : mc.player.fishing;
@@ -362,7 +367,7 @@ final class EntityCapture {
 			"entities for the rays, a frame on average over %d frames: %.1f in reach, %.1f of them near%s; %.2f captures; %.2f drawn, %.2f tried, %.2f copied, "
 				+ "%.2f moved without drawing; given to the tracer %.2f times",
 			countedFrames, countedInReach / (double) frames, countedNear / (double) frames,
-			Boolean.getBoolean(EVERY_FRAME_PROPERTY) ? " (all drawn as near: " + EVERY_FRAME_PROPERTY + ")" : "", countedCaptures / (double) frames,
+			everyFrame ? " (all drawn as near: " + EVERY_FRAME_PROPERTY + ")" : "", countedCaptures / (double) frames,
 			countedDrawn / (double) frames, countedTried / (double) frames, countedCopied / (double) frames, countedMoved / (double) frames,
 			countedHanded / (double) frames);
 		countedFrames = countedCaptures = countedInReach = countedNear = countedDrawn = countedTried = countedCopied = countedMoved = countedHanded = 0;

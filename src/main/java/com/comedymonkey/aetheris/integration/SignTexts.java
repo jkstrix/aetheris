@@ -82,6 +82,11 @@ public final class SignTexts {
 	private static PreparedText.FrameState glowingState;
 	private static long frame;
 	private static boolean failed;
+	/**
+	 * {@link #SWITCH} as it was read at the start of the frame's outer block entity pass: read once a frame (the dev remote
+	 * can still switch it in a running game) and tested as a field after.
+	 */
+	private static boolean asTheGameDrawsIt;
 	/** Counted for the report: faces taken, faces left to the game, faces laid out, passes. */
 	private static long taken, left, laidOut, passes;
 
@@ -104,6 +109,7 @@ public final class SignTexts {
 			return;
 		}
 		frame++;
+		asTheGameDrawsIt = Boolean.getBoolean(SWITCH);
 		PreparedText now = renderer();
 		if (now != prepared) {
 			// a new engine (switched off and on): what was laid out was in the old one's buffers, which are gone with it
@@ -111,7 +117,7 @@ public final class SignTexts {
 			faces = null;
 			glowingPending = false;
 		}
-		if (prepared == null || failed || Boolean.getBoolean(SWITCH) || !AetherisMixinPlugin.applied("SignRendererMixin")
+		if (prepared == null || failed || asTheGameDrawsIt || !AetherisMixinPlugin.applied("SignRendererMixin")
 			|| !AetherisMixinPlugin.applied("BlockEntityPassMixin"))
 			return;
 		try {
@@ -307,7 +313,7 @@ public final class SignTexts {
 		if (failed)
 			line = "signs' text: drawn by the game (something failed: see the log)";
 		else if (passes == 0)
-			line = "signs' text: drawn by the game (" + (Boolean.getBoolean(SWITCH) ? SWITCH + " is true" : "the engine took none") + ")";
+			line = "signs' text: drawn by the game (" + (asTheGameDrawsIt ? SWITCH + " is true" : "the engine took none") + ")";
 		else {
 			long[] counts = faces == null ? new long[2] : faces.takeCounts();
 			laidOut += counts[0];
