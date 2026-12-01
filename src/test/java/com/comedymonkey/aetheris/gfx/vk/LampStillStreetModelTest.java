@@ -491,7 +491,8 @@ class LampStillStreetModelTest {
 	void theKeepingShaderHashesAndComparesAsTheJavaSideHasIt() {
 		String keeping = LampKeeping.KEEPING_SOURCE.replaceAll("\\s+", " ");
 		// the sphere, not the box round it, for the shapes near each light; from the light's place as its picture is known by
-		assertTrue(keeping.contains("if (lamp.w > 0.0 && (byBox ? all(lessThanEqual(lowAll, lamp.xyz + lamp.w + 0.03)) && all(greaterThanEqual(highAll, lamp.xyz - lamp.w - 0.03)) : nearPoint(lowAll, highAll, lamp.xyz, lamp.w))) atomicAdd(hashes.word[i], quadHash(c0, c1, c2, c3, lamp.xyz));"));
+		assertTrue(keeping.contains("bool near = byBox ? all(lessThanEqual(lowAll, lamp.xyz + lamp.w + 0.03)) && all(greaterThanEqual(highAll, lamp.xyz - lamp.w - 0.03)) : nearPoint(lowAll, highAll, lamp.xyz, lamp.w);"));
+		assertTrue(keeping.contains("if (near) atomicAdd(hashes.word[i], h);"));
 		assertTrue(keeping.contains("vec3 off = max(max(low - point, point - high), vec3(0.0)); return dot(off, off) < reach * reach;"));
 		// the terrain's: from the words, its kind by where its quads with holes begin, into the picture's word
 		assertTrue(keeping.contains("uint quadKind = one.where.w != 0u ? 2u : q >= one.where.z ? 1u : 0u; "
@@ -499,16 +500,20 @@ class LampStillStreetModelTest {
 		assertTrue(keeping.contains("h = mixed(h ^ (vertices.word[at + 1u] & (kind == 1u ? 0xFFFFFFFFu : 0xFFFFu)) * 0x85ebca6bu);"));
 		assertTrue(keeping.contains("if (kind == 1u) h = mixed(h ^ (vertices.word[q * 28u + 4u] >> 24));"));
 		// the comparison: both, into one word a light the rays read, and told to the CPU by the picture and by the light
-		assertTrue(keeping.contains("trusted = kept[at].lamp[i].ready != 0u && stale == 0u ? 1u : 0u;"));
+		assertTrue(keeping.contains("trusted = kept[at].lamp[i].ready != 0u && stale == 0u ? TRUST_PICTURE : 0u;"));
+		// (and the volume, where one is held, only while the shapes in its reach are those it was made with)
+		assertTrue(keeping.contains("if (hashes.word[uint(REACH_NOW) + i] != hashes.word[uint(REACH_MADE) + slot]) told.word[slot] = stale | STALE_REACH; else if (trusted != 0u) trusted |= TRUST_VOLUME;"));
 		assertTrue(keeping.contains("hashes.word[uint(TRUST) + i] = trusted;"));
 		String rays = LampKeeping.RAY_SOURCE.replaceAll("\\s+", " ");
-		assertTrue(rays.contains("if (hashes.word[uint(TRUST + i)] == 0u) return -1;"));
+		assertTrue(rays.contains("if ((hashes.word[uint(TRUST + i)] & TRUST_PICTURE) == 0u) return -1;"));
 		assertTrue(rays.contains("hashes.word[uint(SHAPES_MADE + frame.bases.y)] = hashes.word[uint(frame.bases.z)]; "
 			+ "hashes.word[uint(TERRAIN_MADE + frame.bases.y)] = hashes.word[uint(TERRAIN_NOW + frame.bases.y)];"));
 		// the words' places, one after another
 		assertEquals(LampKeeping.LAMPS, LampKeeping.SHAPES_MADE);
 		assertEquals(LampKeeping.TRUST + LampKeeping.LAMPS, LampKeeping.SEEN);
-		assertEquals(LampKeeping.SEEN + LampKeeping.LAMPS, LampKeeping.BINS);
+		assertEquals(LampKeeping.SEEN + LampKeeping.LAMPS, LampKeeping.REACH_NOW);
+		assertEquals(LampKeeping.REACH_NOW + LampKeeping.LAMPS, LampKeeping.REACH_MADE);
+		assertEquals(LampKeeping.REACH_MADE + LampKeeping.SLOTS, LampKeeping.BINS);
 		assertEquals(LampKeeping.BINS + LampKeeping.SLOTS * LampKeeping.BIN_WORDS, LampKeeping.COUNTS);
 		assertEquals(LampKeeping.COUNTS + LampKeeping.COUNT_KINDS * LampKeeping.COUNT_SPREAD, LampKeeping.HASH_WORDS);
 		// (the rays count each light's groups of pixels in the card's own memory, copied out after them to what the CPU reads)

@@ -490,7 +490,7 @@ public final class TracedSun implements SunTracer {
 	 * The ray shader's pipelines, one for each part of the frame's rays it may be compiled to send (PART_WHOLE,
 	 * PART_FIRST, PART_SECOND: the shader's PART), each made when first wanted; and the layout they are made with.
 	 */
-	private final VulkanDevice.ComputePipeline[] pipelines = new VulkanDevice.ComputePipeline[3];
+	private final VulkanDevice.ComputePipeline[][] pipelines = new VulkanDevice.ComputePipeline[3][VARIANTS];
 	private final VulkanDevice.DescriptorLayout layout;
 	private final VulkanDevice.DescriptorSet set;
 	/** The lamps' rays kept where they can be: their pictures, the grids, and what the ray shader is told of them. */
@@ -1393,22 +1393,39 @@ public final class TracedSun implements SunTracer {
 		return !Boolean.getBoolean("aetheris.raysOnePass");
 	}
 
-	/** The ray shader's text for one part of the frame's rays (the shader's PART). */
-	static String shaderSource(int part) {
-		return SHADER.replace("%DEBUG_MIRROR%", Boolean.getBoolean("aetheris.devMirrorDebug") ? "true" : "false").replace("%PART%", Integer.toString(part));
+	/**
+	 * The ray shader's text for one part of the frame's rays (the shader's PART) and one variant: with the lamps' volumes
+	 * (VARIANT_VOLUMES) and with the rays' counts (VARIANT_COUNTING) or without each, nothing of either in the text without it.
+	 */
+	static String shaderSource(int part, int variant) {
+		return SHADER.replace("%DEBUG_MIRROR%", Boolean.getBoolean("aetheris.devMirrorDebug") ? "true" : "false").replace("%PART%", Integer.toString(part))
+			.replace("%VOLUMES%", (variant & VARIANT_VOLUMES) != 0 ? "1" : "0").replace("%COUNTING%", (variant & VARIANT_COUNTING) != 0 ? "1" : "0");
 	}
 
-	/** The pipeline for one part of the frame's rays, made when first wanted. */
+	/** The variants of the ray shader: with the lamps' volumes, and with the rays' counts (shaderSource). */
+	static final int VARIANT_VOLUMES = 1, VARIANT_COUNTING = 2, VARIANTS = 4;
+
+	/** The variant the frame's rays are sent by this frame: the volumes where they are made, the counts where asked for. */
+	static int variant() {
+		return (LampKeeping.volumesOn() ? VARIANT_VOLUMES : 0) | (LampKeeping.countingOn() ? VARIANT_COUNTING : 0);
+	}
+
+	/** The pipeline for one part of the frame's rays without the volumes or the counts (the late rays and the first made). */
 	private VulkanDevice.ComputePipeline pipeline(int part) {
-		if (pipelines[part] == null) {
-			ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shaderSource(part));
+		return pipeline(part, 0);
+	}
+
+	/** The pipeline for one part of the frame's rays and one variant, made when first wanted. */
+	private VulkanDevice.ComputePipeline pipeline(int part, int variant) {
+		if (pipelines[part][variant] == null) {
+			ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shaderSource(part, variant));
 			try {
-				pipelines[part] = vulkan.computePipeline(PART_NAMES[part], spirv, layout, PUSH_BYTES);
+				pipelines[part][variant] = vulkan.computePipeline(PART_NAMES[part], spirv, layout, PUSH_BYTES);
 			} finally {
 				MemoryUtil.memFree(spirv);
 			}
 		}
-		return pipelines[part];
+		return pipelines[part][variant];
 	}
 
 	private void releaseImages() {
@@ -1614,7 +1631,8 @@ public final class TracedSun implements SunTracer {
 				// (in two parts, inSeveralParts: the mirrored and bounced rays first, where there are any to send, and the rest
 				// once they have read the starts the rest write their answers over; or all in one, as before)
 				boolean several = inSeveralParts();
-				VulkanDevice.ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE);
+				int variant = variant();
+				VulkanDevice.ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE, variant);
 				// The lamps' rays kept (LampKeeping; docs/phases/15-the-lamps-rays.md): the sections' bits made again, the
 				// shapes' grid, the lamps' pictures to make; all of it before the frame's rays that read it, and within the
 				// stretch the report gives as the frame's rays, so that it is counted with them.
@@ -1624,7 +1642,7 @@ public final class TracedSun implements SunTracer {
 					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
 						VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT), null, null);
 				if (several && mirrorLight != null && ((int) mirrorLight[10] & 3) != 0) {
-					VulkanDevice.ComputePipeline second = pipeline(PART_SECOND);
+					VulkanDevice.ComputePipeline second = pipeline(PART_SECOND, variant);
 					vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, second.handle());
 					vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, second.layout(), 0, stack.longs(set.handle()), null);
 					vkCmdPushConstants(commandBuffer, second.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
@@ -2611,6 +2629,13 @@ public final class TracedSun implements SunTracer {
 		#extension GL_EXT_buffer_reference : require
 		#extension GL_EXT_buffer_reference_uvec2 : require
 		layout(local_size_x = 8, local_size_y = 8) in;
+		// Which of the lamps' later parts this pipeline is compiled with (TracedSun.pipeline's variants; open item RT28):
+		// the lamps' volumes (LampKeeping's VOLUME_SOURCE), and the rays' counts of how each lamp was answered and why (the
+		// report's, asked for by aetheris.lampWhy). Without them nothing of either is in the shader: the frame's rays are the
+		// first round's, code, registers and all (on the card, with both in it and neither used, every frame's rays were
+		// slower, the street's by 3.7 ms and the lamps' none by 0.5).
+		#define LAMP_VOLUMES %VOLUMES%
+		#define LAMP_COUNTING %COUNTING%
 
 		// Vertices as the engine keeps them (mesh.TerrainVertex), where the geometry arena has them or in a copy: seven words
 		// each (x and y; z and the material; place in the atlas; tint; block light, sky light, occlusion and flags; normal and
@@ -3570,12 +3595,12 @@ public final class TracedSun implements SunTracer {
 		// be seen, those that light most of the screen first.
 		shared int groupLow[3], groupHigh[3];
 		shared uint groupLamps[2];
-		// How the lamps' questions of the group's pixels were answered (LampKeeping's HOW_), and how many of its threads are done:
-		// the last adds the group's counts into one of LampKeeping's COUNT_SPREAD places (countGroup).
-		shared uint groupCounts[6];
+		#if LAMP_COUNTING
+		// How the lamps' questions of the group's pixels were answered and why (LampKeeping's COUNT_ kinds), and how many of its
+		// threads are done: the last adds the group's counts into one of LampKeeping's COUNT_SPREAD places (countGroup).
+		shared uint groupCounts[COUNT_KINDS];
 		shared uint groupDone;
-		// This thread's counts, six bits each by LampKeeping's HOW_ (a pixel asks at most 63 lamps).
-		uint pairCounts = 0u;
+		#endif
 
 		// A lamp's light at a place if nothing stood in the way, as the lighting pass weighs it (lib/lighting.glsl's
 		// directBlockLight: left cubed over 1 + 0.08 d squared, by its reach, and how the surface faces it as though the lamp
@@ -3611,9 +3636,11 @@ public final class TracedSun implements SunTracer {
 				}
 				groupLamps[0] = 0u;
 				groupLamps[1] = 0u;
-				for (int k = 0; k < 6; k++)
+				#if LAMP_COUNTING
+				for (int k = 0; k < COUNT_KINDS; k++)
 					groupCounts[k] = 0u;
 				groupDone = 0u;
+				#endif
 			}
 			memoryBarrierShared();
 			barrier();
@@ -3656,13 +3683,13 @@ public final class TracedSun implements SunTracer {
 		// number: some 130,000 groups at native 3840 by 2160, into 64 places, not every pixel into one).
 		void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList);
 
+		#if LAMP_COUNTING
 		void countGroup() {
-			if (pairCounts != 0u)
-				for (uint k = 0u; k < 6u; k++) {
-					uint n = pairCounts >> (6u * k) & 63u;
-					if (n != 0u)
-						atomicAdd(groupCounts[k], n);
-				}
+			for (uint k = 0u; k < uint(COUNT_KINDS); k++) {
+				uint n = counted[k >> 2] >> ((k & 3u) * 8u) & 255u;
+				if (n != 0u)
+					atomicAdd(groupCounts[k], n);
+			}
 			memoryBarrierShared();
 			if (atomicAdd(groupDone, 1u) != 63u)
 				return;
@@ -3670,12 +3697,13 @@ public final class TracedSun implements SunTracer {
 			if ((counts.x | counts.y) == 0u)
 				return;
 			uint at = (gl_WorkGroupID.x + gl_WorkGroupID.y * 7u) % uint(COUNT_SPREAD) * uint(COUNT_KINDS);
-			for (uint k = 0u; k < 6u; k++) {
+			for (uint k = 0u; k < uint(COUNT_KINDS); k++) {
 				uint n = atomicAdd(groupCounts[k], 0u);
 				if (n != 0u)
 					atomicAdd(KeptWords(counts).word[at + k], n);
 			}
 		}
+		#endif
 
 		void main() {
 			// (a lamp's picture of its own fitting: LampKeeping, made before the frame's rays that read it)
@@ -3703,7 +3731,9 @@ public final class TracedSun implements SunTracer {
 			// answered, counted when all are done)
 			uvec2 groupList = lampsOfGroup(pixel, size);
 			framePixel(pixel, size, groupList);
+			#if LAMP_COUNTING
 			countGroup();
+			#endif
 		}
 
 		// One pixel's own rays: the sun, the lamps on its group's list, and in one dispatch the mirrored or bounced ray.
@@ -3805,19 +3835,26 @@ public final class TracedSun implements SunTracer {
 				// pixel's block and the lamp, its fitting included: it reaches, with no ray and no picture read; 2, the fitting stops
 				// every ray toward this block: stopped, likewise; 1, nothing beyond the lamp's sphere: only the fitting's picture is
 				// read; 0, as it was. The same answers as the picture and the rays give.)
-				uint sure = volumeAnswer(i, place, one.xyz);
-				bool stopped = sure == 2u;
+				bool stopped = false;
 				tintSeen = vec3(1.0);
-				uint how = HOW_VOLUME;
 				float turn = frame.towardsSun.w;
+				#if LAMP_COUNTING
+				uint how = HOW_VOLUME;
+				#endif
+				#if LAMP_VOLUMES
+				uint sure = volumeAnswer(i, place, one.xyz);
+				stopped = sure == 2u;
 				if (sure == 1u) {
 					int seen = keptPicture(i, one.xyz, place, turn);
 					stopped = seen == 1;
+					#if LAMP_COUNTING
 					how = seen == 1 ? HOW_PICTURE : HOW_BEYOND;
+					#endif
 					if (seen < 0)
 						sure = 0u;
 				}
 				if (sure == 0u) {
+				#endif
 				// (the light is taken to be a little ball, not a point, so its shadows' edges are not razor sharp)
 				// (and a different place in the ball each frame: the lamps' answers are steadied over time, shaders/trace/lamps.comp,
 				// which has nothing to steady while every frame asks the same question; the grain stood still, and showed
@@ -3856,10 +3893,14 @@ public final class TracedSun implements SunTracer {
 				// its way, else asked from the sphere on: keptAnswer, docs/phases/15-the-lamps-rays.md. -1: sent whole, as here.)
 				vec3 along = way / far;
 				float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));
+				#if LAMP_COUNTING
 				how = HOW_WHOLE;
+				#endif
 				if (reach > 0.01) {
 					int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, lampWeight(one, place, normal) < faintBelow);
+					#if LAMP_COUNTING
 					how = keptHow;
+					#endif
 					if (kept >= 0) {
 						stopped = kept == 1;
 					} else {
@@ -3874,8 +3915,17 @@ public final class TracedSun implements SunTracer {
 					}
 					holesCountFrom = 0.0;
 				}
+				#if LAMP_VOLUMES
 				}
-				pairCounts += 1u << (6u * how);
+				#endif
+				#if LAMP_COUNTING
+				count(how);
+				// (for a lamp asked by a query: why the volume could not say, where there is one)
+				#if LAMP_VOLUMES
+				if (how == HOW_QUERY && sure == 0u)
+					count(volumeWhy);
+				#endif
+				#endif
 				if (!stopped) {
 					reaches[i / 21] |= 1u << uint(i % 21);
 					uvec3 steps = uvec3(clamp((1.0 - tintSeen) * float(LAMP_STEPS) + 0.5, 0.0, float(LAMP_STEPS)));

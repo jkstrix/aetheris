@@ -81,7 +81,13 @@ class TraceShaderTest {
 
 	/** The tracer's shader as TracedSun compiles it for one part of the frame's rays (TracedSun.PART_*). */
 	private static Spirv tracer(boolean debugMirror, int part) {
-		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shader.replace("%DEBUG_MIRROR%", Boolean.toString(debugMirror)).replace("%PART%", Integer.toString(part)));
+		return tracer(debugMirror, part, TracedSun.VARIANT_VOLUMES | TracedSun.VARIANT_COUNTING);
+	}
+
+	/** The same, for one of the shader's variants (TracedSun.shaderSource: the lamps' volumes and the rays' counts or not). */
+	private static Spirv tracer(boolean debugMirror, int part, int variant) {
+		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shader.replace("%DEBUG_MIRROR%", Boolean.toString(debugMirror)).replace("%PART%", Integer.toString(part))
+			.replace("%VOLUMES%", (variant & TracedSun.VARIANT_VOLUMES) != 0 ? "1" : "0").replace("%COUNTING%", (variant & TracedSun.VARIANT_COUNTING) != 0 ? "1" : "0"));
 		try {
 			return new Spirv(spirv);
 		} finally {
@@ -115,16 +121,17 @@ class TraceShaderTest {
 		assertEquals(1, constant("PART_FIRST"));
 		assertEquals(2, constant("PART_SECOND"));
 		assertTrue(shader.contains("const int PART = %PART%;"));
-		for (int part = 0; part < 3; part++) {
-			List<DescriptorBinding> read = tracer(false, part).bindings;
-			assertFalse(read.isEmpty());
-			assertTrue(TracedSun.BINDINGS.containsAll(read), "part " + part + " binds " + read);
-		}
+		for (int part = 0; part < 3; part++)
+			for (int variant = 0; variant < TracedSun.VARIANTS; variant++) {
+				List<DescriptorBinding> read = tracer(false, part, variant).bindings;
+				assertFalse(read.isEmpty());
+				assertTrue(TracedSun.BINDINGS.containsAll(read), "part " + part + ", variant " + variant + " binds " + read);
+			}
 		// what each part sends: the second the mirrored and bounced rays alone; the first everything else; the whole all
 		String rays = spaced(shader);
 		assertTrue(rays.contains("if (PART == 2) { if (pixel.x < size.x && pixel.y < size.y) mirroredAndBounced(pixel); return; }"));
 		// (the first and the whole work out each group's lamps with every thread of the group before any leaves: RT28)
-		assertTrue(rays.contains("uvec2 groupList = lampsOfGroup(pixel, size); framePixel(pixel, size, groupList); countGroup(); }"));
+		assertTrue(rays.contains("uvec2 groupList = lampsOfGroup(pixel, size); framePixel(pixel, size, groupList); #if LAMP_COUNTING countGroup(); #endif }"));
 		assertTrue(rays.contains("void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) { if (pixel.x >= size.x || pixel.y >= size.y) return;"));
 		assertTrue(rays.contains("bool mirrors = PART == 0 && (frame.bases.w & 1) != 0 && mirrored(pixel);"));
 		assertTrue(rays.contains("if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors) bouncedOrNot(pixel, place, normal, grain);"));
@@ -136,12 +143,12 @@ class TraceShaderTest {
 		// The second reads the starts the first writes its answers over: it is sent first, and the first waits for it. Only
 		// where there are mirrored or bounced rays to send. The sun's maps and the late rays go with the first.
 		String java = spaced(readJava("gfx/vk/TracedSun.java"));
-		int second = java.indexOf("VulkanDevice.ComputePipeline second = pipeline(PART_SECOND);"), waits = java.indexOf(
+		int second = java.indexOf("VulkanDevice.ComputePipeline second = pipeline(PART_SECOND, variant);"), waits = java.indexOf(
 			"vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, null, null);"),
 			first = java.indexOf("vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.handle());");
 		assertTrue(second > 0 && second < waits && waits < first, "the second part, then a wait, then the first");
 		assertTrue(java.contains("if (several && mirrorLight != null && ((int) mirrorLight[10] & 3) != 0) {"));
-		assertTrue(java.contains("VulkanDevice.ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE);"));
+		assertTrue(java.contains("VulkanDevice.ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE, variant);"));
 		assertTrue(java.contains("VulkanDevice.ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);"));
 	}
 
@@ -947,11 +954,12 @@ class TraceShaderTest {
 		// (where the lamp is kept, docs/phases/15-the-lamps-rays.md, its picture and the grids answer first; -1 where the ray
 		// is to be sent whole, as before)
 		// (the lamp's volume asked first, open item RT28's second round: 3 reaches with no ray, 1 the picture alone, 0 as before)
-		assertTrue(rays.contains("uint sure = volumeAnswer(i, place, one.xyz); bool stopped = sure == 2u; tintSeen = vec3(1.0); uint how = HOW_VOLUME; "
-			+ "float turn = frame.towardsSun.w; if (sure == 1u) { int seen = keptPicture(i, one.xyz, place, turn); stopped = seen == 1; "
-			+ "how = seen == 1 ? HOW_PICTURE : HOW_BEYOND; if (seen < 0) sure = 0u; } if (sure == 0u) {"));
-		assertTrue(rays.contains("how = HOW_WHOLE; if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, "
-			+ "lampWeight(one, place, normal) < faintBelow); how = keptHow; "
+		// (the volume only in the variant with it, and the counts only in theirs: TracedSun.shaderSource)
+		assertTrue(rays.contains("bool stopped = false; tintSeen = vec3(1.0); float turn = frame.towardsSun.w; #if LAMP_COUNTING uint how = HOW_VOLUME; #endif "
+			+ "#if LAMP_VOLUMES uint sure = volumeAnswer(i, place, one.xyz); stopped = sure == 2u; if (sure == 1u) { int seen = keptPicture(i, one.xyz, place, turn); "
+			+ "stopped = seen == 1; #if LAMP_COUNTING how = seen == 1 ? HOW_PICTURE : HOW_BEYOND; #endif if (seen < 0) sure = 0u; } if (sure == 0u) { #endif"));
+		assertTrue(rays.contains("if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, "
+			+ "lampWeight(one, place, normal) < faintBelow); #if LAMP_COUNTING how = keptHow; #endif "
 			+ "if (kept >= 0) { stopped = kept == 1; } else { "), "kept first");
 		assertTrue(rays.contains("bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn); if (down) { "
 			+ "stopped = blockedThrownDown(from, along, reach, clear); "), "a ray thrown down");
@@ -1035,7 +1043,7 @@ class TraceShaderTest {
 		// first block, which moves as the camera goes from section to section)
 		String keepingText = spaced(LampKeeping.KEEPING_SOURCE);
 		assertTrue(keepingText.contains("vec3 c = (k == 0 ? c0 : k == 1 ? c1 : k == 2 ? c2 : c3) - lamp; ivec3 q = ivec3(floor(c * 64.0 + 0.5));"));
-		assertTrue(keepingText.contains("atomicAdd(hashes.word[i], quadHash(c0, c1, c2, c3, lamp.xyz));"));
+		assertTrue(keepingText.contains("uint h = quadHash(c0, c1, c2, c3, lamp.xyz); if (near) atomicAdd(hashes.word[i], h);"));
 		// the mode: a bit no other dispatch of the ray shader has
 		int near = LampKeeping.MODE_NEAR;
 		for (String other : List.of("MODE_LATE", "MODE_MAPS", "MODE_BENT"))

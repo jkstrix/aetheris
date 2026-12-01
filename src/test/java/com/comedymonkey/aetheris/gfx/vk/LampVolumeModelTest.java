@@ -226,8 +226,8 @@ class LampVolumeModelTest {
 		// the rays read the bits where it writes them: two a block, x fastest, from the lamp's known block less VOLUME_HALF
 		String rays = LampKeeping.RAY_SOURCE.replaceAll("\\s+", " ");
 		assertTrue(rays.contains("ivec3 cell = ivec3(floor(end)) - (ivec3(floor(kept[at].lampAt[i].xyz)) - VOLUME_HALF);"));
-		assertTrue(rays.contains("return KeptWords(kept[at].volumes.xy).word[uint(i * VOLUME_WORDS) + (n >> 4)] >> ((n & 15u) * 2u) & 3u;"));
-		assertTrue(volume.contains("written.word[i * uint(VOLUME_WORDS) + w] = word;") && volume.contains("uint n = w * 16u + k;"));
+		assertTrue(rays.contains("return KeptWords(kept[at].volumes.xy).word[kept[at].lamp[i].slot * uint(VOLUME_WORDS) + (n >> 4)] >> ((n & 15u) * 2u) & 3u;"));
+		assertTrue(volume.contains("written.word[slot * uint(VOLUME_WORDS) + w] = word;") && volume.contains("uint n = w * 16u + k;"));
 		assertEquals(LampKeeping.VOLUME_CELLS * 2, LampKeeping.VOLUME_WORDS * 32 - (LampKeeping.VOLUME_WORDS * 32 - LampKeeping.VOLUME_CELLS * 2));
 		assertTrue(LampKeeping.VOLUME_WORDS * 16 >= LampKeeping.VOLUME_CELLS);
 		// the bins the pictures mark are the bins the volumes read
