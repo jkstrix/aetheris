@@ -1407,7 +1407,7 @@ public final class TracedSun implements SunTracer {
 	/** The variants of the ray shader: with the lamps' volumes, with the rays' counts, without the walk (shaderSource). */
 	static final int VARIANT_VOLUMES = 1, VARIANT_COUNTING = 2, VARIANT_NO_WALK = 4, VARIANTS = 8;
 	/** And the measuring switch's pieces taken out (LampKeeping.MEASURE), above those: a variant is VARIANTS times them more. */
-	static final int MEASURES = 8;
+	static final int MEASURES = 16;
 
 	/** The variant the frame's rays are sent by this frame: the volumes where they are made, the counts where asked for. */
 	static int variant() {
@@ -3911,8 +3911,9 @@ public final class TracedSun implements SunTracer {
 				#if LAMP_COUNTING
 				how = HOW_WHOLE;
 				#endif
+				// (how much light the lamp gives here is weighed only where faint lamps are asked for: faintBelow is -1 otherwise)
 				if (reach > 0.01) {
-					int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, lampWeight(one, place, normal) < faintBelow);
+					int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, faintBelow > 0.0 && lampWeight(one, place, normal) < faintBelow);
 					#if LAMP_COUNTING
 					how = keptHow;
 					#endif

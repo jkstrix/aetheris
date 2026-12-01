@@ -984,7 +984,7 @@ class TraceShaderTest {
 			+ "#if LAMP_VOLUMES uint sure = volumeAnswer(i, place, one.xyz); stopped = sure == 2u; if (sure == 1u) { int seen = keptPicture(i, one.xyz, place, turn); "
 			+ "stopped = seen == 1; #if LAMP_COUNTING how = seen == 1 ? HOW_PICTURE : HOW_BEYOND; #endif if (seen < 0) sure = 0u; } if (sure == 0u) { #endif"));
 		assertTrue(rays.contains("if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, "
-			+ "lampWeight(one, place, normal) < faintBelow); #if LAMP_COUNTING how = keptHow; #endif "
+			+ "faintBelow > 0.0 && lampWeight(one, place, normal) < faintBelow); #if LAMP_COUNTING how = keptHow; #endif "
 			+ "if (kept >= 0) { stopped = kept == 1; } else { "), "kept first");
 		assertTrue(rays.contains("bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn); if (down) { "
 			+ "stopped = blockedThrownDown(from, along, reach, clear, MASK_ALL); "), "a ray thrown down");
@@ -1002,9 +1002,12 @@ class TraceShaderTest {
 			+ ": (kept[keptFrameAt()].lamp[frame.bases.z].ready & ENTRY_APART) != 0u ? MASK_TERRAIN : MASK_NOT_ENTITIES;"));
 		// and a creature within the sphere asked of by a ray of its own, by the lamps' loop's rules for the own block
 		assertTrue(rays.contains("if ((trust & TRUST_MOVERS) != 0u) { bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn); "
-			+ "queryFrom = down ? min(0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))), near) : 0.0; "
+			+ "float begin = down ? min(0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))), near) : 0.0;"));
+		// (only where the ray comes near the box round the creatures there: MOVER_BOX)
+		assertTrue(rays.contains("float enters = max(max(nearer.x, nearer.y), max(nearer.z, begin)), leaves = min(min(further.x, further.y), min(further.z, near)); "
+			+ "if (enters <= leaves) { queryFrom = begin; "
 			+ "bool met = blocked(from, along, near, true, false, (kept[at].lamp[i].ready & ENTRY_APART) != 0u ? MASK_SHAPES : MASK_ENTITIES); "
-			+ "queryFrom = 0.0; if (met) return 1; }"));
+			+ "queryFrom = 0.0; if (met) return 1; } }"));
 		// counted by the chance the lamps' loop gives a ray of counting as thrown down (its slope against 0.15 + 0.35 x a grain)
 		assertTrue(rays.contains("float downChance = clamp((-going.y - 0.15) / 0.35, 0.0, 1.0);"));
 		assertTrue(rays.contains("bool down = -along.y >= 0.15 + 0.35 * hash("), "the same rule as the lamps' loop");
@@ -1013,7 +1016,8 @@ class TraceShaderTest {
 		// (from where the walk came into the first block it could not say was empty, a hundredth before; by the switch to
 		// compare, from the sphere's edge: RT28)
 		assertTrue(rays.contains("queryFrom = (kept[at].feedback.z & FLAG_FROM_SPHERE) != 0u ? near : near + max(until * (reach - near) - 0.01, 0.0); "
-			+ "bool stopped = blocked(from, along, reach, true, false, MASK_ALL); queryFrom = 0.0;"));
+			+ "#if (LAMP_MEASURE & 8) != 0"));
+		assertTrue(rays.contains("#else bool stopped = blocked(from, along, reach, true, false, MASK_ALL); #endif queryFrom = 0.0;"));
 		assertEquals(5, shader.split("queryFrom = ", -1).length - 1, "declared 0, set for the stretch beyond a lamp's sphere, and back; and for a creature's ray");
 		// (the walk compiled out only by the switch that weighs it, RT28's third round: then every ray the picture did not stop
 		// is asked from the sphere, the same answers)
@@ -1089,8 +1093,7 @@ class TraceShaderTest {
 		// first block, which moves as the camera goes from section to section)
 		String keepingText = spaced(LampKeeping.KEEPING_SOURCE);
 		assertTrue(keepingText.contains("vec3 c = (k == 0 ? c0 : k == 1 ? c1 : k == 2 ? c2 : c3) - lamp; ivec3 q = ivec3(floor(c * 64.0 + 0.5));"));
-		assertTrue(keepingText.contains("uint h = quadHash(c0, c1, c2, c3, lamp.xyz); if (near && mover) atomicOr(hashes.word[uint(MOVERS) + i], 1u); "
-			+ "else if (near) atomicAdd(hashes.word[i], h);"));
+		assertTrue(keepingText.contains("uint h = quadHash(c0, c1, c2, c3, lamp.xyz); if (near && mover) { atomicOr(hashes.word[uint(MOVERS) + i], 1u);"));
 		// the mode: a bit no other dispatch of the ray shader has
 		int near = LampKeeping.MODE_NEAR;
 		for (String other : List.of("MODE_LATE", "MODE_MAPS", "MODE_BENT"))
@@ -1110,7 +1113,7 @@ class TraceShaderTest {
 		assertTrue(text.contains("int face = int(frame.towardsSun.x + 0.5), axis = face / 2;"), "a face at a time, its number where LampKeeping puts it");
 		assertTrue(text.contains("uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);"));
 		// the lamps' loop asks first what is kept, and the switch reads every frame
-		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, lampWeight(one, place, normal) < faintBelow);"));
+		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, faintBelow > 0.0 && lampWeight(one, place, normal) < faintBelow);"));
 		// (the picture alone where the volume says nothing stands beyond the sphere: the same grains as keptAnswer's)
 		assertTrue(text.contains("vec2 jitter = vec2(hash(place * 61.0 + float(i) + 2.0 + turn), hash(place * 47.0 + float(i) + 9.0 + turn)) * 2.0 - 1.0; "
 			+ "float stops = nearStops(kept[at].lamp[i].slot, toPixel / away, away, jitter); if (stops < 0.0) return -1; return hash(place * 83.0 + float(i) + 5.0 + turn) < stops ? 1 : 0;"));

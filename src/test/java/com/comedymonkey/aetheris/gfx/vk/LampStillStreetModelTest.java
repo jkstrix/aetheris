@@ -510,7 +510,9 @@ class LampStillStreetModelTest {
 		assertTrue(keeping.contains("if (trusted != 0u && hashes.word[uint(MOVERS) + i] != 0u) trusted |= TRUST_MOVERS;"));
 		assertTrue(keeping.contains("bool creature = one.head.w == 2u && (kept[at].feedback.z & FLAG_MOVERS_IN) == 0u;"));
 		assertTrue(keeping.contains("bool mover = creature || shape && (kept[at].lamp[i].ready & ENTRY_APART) != 0u;"));
-		assertTrue(keeping.contains("if (near && mover) atomicOr(hashes.word[uint(MOVERS) + i], 1u); else if (near) atomicAdd(hashes.word[i], h);"));
+		assertTrue(keeping.contains("if (near && mover) { atomicOr(hashes.word[uint(MOVERS) + i], 1u);"));
+		assertTrue(keeping.contains("atomicMin(hashes.word[box + uint(a)], floatBitsToUint(max(lowAll[a], 0.0))); "
+			+ "atomicMax(hashes.word[box + uint(3 * KEPT_LAMPS + a)], floatBitsToUint(max(highAll[a], 0.0))); } } else if (near) atomicAdd(hashes.word[i], h);"));
 		assertTrue(rays.contains("hashes.word[uint(SHAPES_MADE + frame.bases.y)] = hashes.word[uint(frame.bases.z)]; "
 			+ "hashes.word[uint(TERRAIN_MADE + frame.bases.y)] = hashes.word[uint(TERRAIN_NOW + frame.bases.y)];"));
 		// the words' places, one after another
@@ -519,7 +521,8 @@ class LampStillStreetModelTest {
 		assertEquals(LampKeeping.SEEN + LampKeeping.LAMPS, LampKeeping.REACH_NOW);
 		assertEquals(LampKeeping.REACH_NOW + LampKeeping.LAMPS, LampKeeping.REACH_MADE);
 		assertEquals(LampKeeping.REACH_MADE + LampKeeping.SLOTS, LampKeeping.MOVERS);
-		assertEquals(LampKeeping.MOVERS + LampKeeping.LAMPS, LampKeeping.BINS);
+		assertEquals(LampKeeping.MOVERS + LampKeeping.LAMPS, LampKeeping.MOVER_BOX);
+		assertEquals(LampKeeping.MOVER_BOX + 6 * LampKeeping.LAMPS, LampKeeping.BINS);
 		assertEquals(LampKeeping.BINS + LampKeeping.SLOTS * LampKeeping.BIN_WORDS, LampKeeping.COUNTS);
 		assertEquals(LampKeeping.COUNTS + LampKeeping.COUNT_KINDS * LampKeeping.COUNT_SPREAD, LampKeeping.HASH_WORDS);
 		// (the rays count each light's groups of pixels in the card's own memory, copied out after them to what the CPU reads)

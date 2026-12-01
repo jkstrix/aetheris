@@ -123,7 +123,14 @@ final class LampKeeping {
 	 * by a ray of their own (the comparison's TRUST_MOVERS).
 	 */
 	static final int MOVERS = REACH_MADE + SLOTS;
-	static final int BINS = MOVERS + LAMPS, COUNTS = BINS + SLOTS * BIN_WORDS, HASH_WORDS = COUNTS + COUNT_KINDS * COUNT_SPREAD;
+	/**
+	 * And the box round those creatures' quads near each light (MOVER_BOX: three numbers a light for the least corner, then
+	 * three a light for the most, from 3 x LAMPS on, in blocks from the window's first block, as a float's bits; put back
+	 * each frame, the least corners to the most a float can be and the most to nothing): a ray that does not come near the box is not asked of them. On the card the player
+	 * standing within two lamps' spheres cost every pixel those lamps lit a query of its own, 1.0 ms.
+	 */
+	static final int MOVER_BOX = MOVERS + LAMPS;
+	static final int BINS = MOVER_BOX + 6 * LAMPS, COUNTS = BINS + SLOTS * BIN_WORDS, HASH_WORDS = COUNTS + COUNT_KINDS * COUNT_SPREAD;
 	/**
 	 * How a lamp's question at a pixel was answered, as the rays count them: by the lamp's volume alone (its bit "nothing in
 	 * the way and nothing of the fitting toward here"), by the fitting's picture (stopped there), by the picture and the
@@ -310,14 +317,15 @@ final class LampKeeping {
 	 * lamps' work out of the frame's rays, to weigh it. It changes the picture, and is for measuring only. 1: no fitting's
 	 * picture read (every kept lamp's ray goes on to the walk); 2: no query (a ray not proven clear is taken to reach); 4:
 	 * every lamp in reach of a pixel and facing it taken to reach it, with nothing asked (what is left is walking the
-	 * group's list and the tests of reach). Each is its own variant of the ray shader (TracedSun's MEASURES).
+	 * group's list and the tests of reach); 8: the query takes every face as solid, asking the shader of none (what quads
+	 * with holes cost it). Each is its own variant of the ray shader (TracedSun's MEASURES).
 	 */
 	static final String MEASURE = "aetheris.lampMeasure";
-	static final int MEASURE_NO_PICTURE = 1, MEASURE_NO_QUERY = 2, MEASURE_NOTHING_ASKED = 4;
+	static final int MEASURE_NO_PICTURE = 1, MEASURE_NO_QUERY = 2, MEASURE_NOTHING_ASKED = 4, MEASURE_ALL_SOLID = 8;
 
 	/** The measuring switch's bits this frame (MEASURE), 0 by default. */
 	static int measure() {
-		return Integer.getInteger(MEASURE, 0) & 7;
+		return Integer.getInteger(MEASURE, 0) & 15;
 	}
 
 	/** Whether the walk is made for every kept lamp's ray (the switch WALK), not for a faint lamp's alone. */
@@ -380,6 +388,7 @@ final class LampKeeping {
 		const uint TRUST_PICTURE = %TRUST_PICTURE%u, TRUST_VOLUME = %TRUST_VOLUME%u, TRUST_MOVERS = %TRUST_MOVERS%u;
 		const uint FLAG_WALK_ALL = %FLAG_WALK_ALL%u, FLAG_FROM_SPHERE = %FLAG_FROM_SPHERE%u, FLAG_WALK_UNKEPT = %FLAG_WALK_UNKEPT%u;
 		const uint FLAG_MOVERS_IN = %FLAG_MOVERS_IN%u, ENTRY_APART = %ENTRY_APART%u, MASK_SHAPES = %MASK_SHAPES%u;
+		const int MOVER_BOX = %MOVER_BOX%;
 		const int VOLUME_HALF = %VOLUME_HALF%, VOLUME_SIDE = %VOLUME_SIDE%, VOLUME_WORDS = %VOLUME_WORDS%, BINS = %BINS%, BIN_WORDS = %BIN_WORDS%;
 		const float END_MARGIN = %END_MARGIN%;
 		const int COUNT_KINDS = %COUNT_KINDS%, COUNT_SPREAD = %COUNT_SPREAD%;
@@ -698,16 +707,28 @@ final class LampKeeping {
 			// (A creature within the sphere this frame, which the picture was made without, or for a lamp apart any shape: the ray
 			// within the sphere asks them alone, by the lamps' loop's rules. Thrown down, nothing but the terrain counts in the lamp's own block,
 			// so only from where the ray leaves it; any other ray, all the way from the lamp. The same grain says which.)
+			vec3 shift = vec3(kept[at].offset.xyz) + farFrames[at].within.xyz;
 			if ((trust & TRUST_MOVERS) != 0u) {
 				bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
-				queryFrom = down ? min(0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))), near) : 0.0;
-				bool met = blocked(from, along, near, true, false, (kept[at].lamp[i].ready & ENTRY_APART) != 0u ? MASK_SHAPES : MASK_ENTITIES);
-				queryFrom = 0.0;
-				if (met)
-					return 1;
+				float begin = down ? min(0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))), near) : 0.0;
+				// (only a ray that comes near the box round them, MOVER_BOX, a hundredth wider each way, the stretch within the
+				// sphere as a slab test)
+				uint box = uint(MOVER_BOX + i * 3), most = box + uint(3 * KEPT_LAMPS);
+				vec3 low = uintBitsToFloat(uvec3(hashes.word[box], hashes.word[box + 1u], hashes.word[box + 2u])) - 0.01 - from - shift;
+				vec3 high = uintBitsToFloat(uvec3(hashes.word[most], hashes.word[most + 1u], hashes.word[most + 2u])) + 0.01 - from - shift;
+				vec3 inverse = 1.0 / along;
+				vec3 one = low * inverse, other = high * inverse;
+				vec3 nearer = min(one, other), further = max(one, other);
+				float enters = max(max(nearer.x, nearer.y), max(nearer.z, begin)), leaves = min(min(further.x, further.y), min(further.z, near));
+				if (enters <= leaves) {
+					queryFrom = begin;
+					bool met = blocked(from, along, near, true, false, (kept[at].lamp[i].ready & ENTRY_APART) != 0u ? MASK_SHAPES : MASK_ENTITIES);
+					queryFrom = 0.0;
+					if (met)
+						return 1;
+				}
 			}
 			KEPT_HOW(HOW_WALK);
-			vec3 shift = vec3(kept[at].offset.xyz) + farFrames[at].within.xyz;
 			#if LAMP_WALK
 			float until = clearUntil(from + along * near + shift, from + along * reach + shift);
 			if (until >= 1.0)
@@ -739,7 +760,16 @@ final class LampKeeping {
 			countWalkWhy(centre + shift, from + along * reach + shift);
 			#endif
 			queryFrom = (kept[at].feedback.z & FLAG_FROM_SPHERE) != 0u ? near : near + max(until * (reach - near) - 0.01, 0.0);
+			#if (LAMP_MEASURE & 8) != 0
+			// (measuring: every face taken as solid, none asked of the shader, to weigh what asking quads with holes costs)
+			rayQueryEXT measured;
+			rayQueryInitializeEXT(measured, world, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT, MASK_ALL,
+				from, queryFrom, along, reach);
+			rayQueryProceedEXT(measured);
+			bool stopped = rayQueryGetIntersectionTypeEXT(measured, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+			#else
 			bool stopped = blocked(from, along, reach, true, false, MASK_ALL);
+			#endif
 			queryFrom = 0.0;
 			return stopped ? 1 : 0;
 		}
@@ -859,7 +889,7 @@ final class LampKeeping {
 		const uint FLAG_WHY = %FLAG_WHY%u, SHAPE_BLOCKS = %SHAPE_BLOCKS%u, SHAPE_LARGEST = %SHAPE_LARGEST%u, SHAPE_QUADS = %SHAPE_QUADS%u;
 		const uint FLAG_VOLUMES = %FLAG_VOLUMES%u, STALE_REACH = %STALE_REACH%u, TRUST_PICTURE = %TRUST_PICTURE%u, TRUST_VOLUME = %TRUST_VOLUME%u;
 		const int REACH_NOW = %REACH_NOW%, REACH_MADE = %REACH_MADE%, VOLUME_HALF = %VOLUME_HALF%;
-		const int MOVERS = %MOVERS%;
+		const int MOVERS = %MOVERS%, MOVER_BOX = %MOVER_BOX%;
 		const uint FLAG_MOVERS_IN = %FLAG_MOVERS_IN%u, TRUST_MOVERS = %TRUST_MOVERS%u, ENTRY_READY = %ENTRY_READY%u, ENTRY_APART = %ENTRY_APART%u;
 		// While volumes are kept (FLAG_VOLUMES): this group's sum of its shapes' quads' hashes within each light's volume, added
 		// into REACH_NOW once its quads are done (one addition a light a group, not one a quad).
@@ -1057,8 +1087,16 @@ final class LampKeeping {
 				bool inCube = volumes && all(lessThanEqual(lowAll, cube + float(2 * VOLUME_HALF + 1))) && all(greaterThanEqual(highAll, cube));
 				if (near || inCube) {
 					uint h = quadHash(c0, c1, c2, c3, lamp.xyz);
-					if (near && mover)
+					if (near && mover) {
 						atomicOr(hashes.word[uint(MOVERS) + i], 1u);
+						// (and its box into theirs: places in the window are never less than nothing, and a float's bits that are not
+						// less than nothing go up as it does)
+						uint box = uint(MOVER_BOX + i * 3);
+						for (int a = 0; a < 3; a++) {
+							atomicMin(hashes.word[box + uint(a)], floatBitsToUint(max(lowAll[a], 0.0)));
+							atomicMax(hashes.word[box + uint(3 * KEPT_LAMPS + a)], floatBitsToUint(max(highAll[a], 0.0)));
+						}
+					}
 					else if (near)
 						atomicAdd(hashes.word[i], h);
 					if (inCube)
@@ -1417,7 +1455,7 @@ final class LampKeeping {
 			.replace("%FLAG_VOLUMES%", Integer.toString(FLAG_VOLUMES)).replace("%STALE_REACH%", Integer.toString(STALE_REACH))
 			.replace("%TRUST_PICTURE%", Integer.toString(TRUST_PICTURE)).replace("%TRUST_VOLUME%", Integer.toString(TRUST_VOLUME))
 			.replace("%REACH_NOW%", Integer.toString(REACH_NOW)).replace("%REACH_MADE%", Integer.toString(REACH_MADE))
-			.replace("%MOVERS%", Integer.toString(MOVERS)).replace("%TRUST_MOVERS%", Integer.toString(TRUST_MOVERS))
+			.replace("%MOVERS%", Integer.toString(MOVERS)).replace("%MOVER_BOX%", Integer.toString(MOVER_BOX)).replace("%TRUST_MOVERS%", Integer.toString(TRUST_MOVERS))
 			.replace("%FLAG_MOVERS_IN%", Integer.toString(FLAG_MOVERS_IN)).replace("%ENTRY_READY%", Integer.toString(ENTRY_READY))
 			.replace("%ENTRY_APART%", Integer.toString(ENTRY_APART)).replace("%MASK_SHAPES%", Integer.toString(MASK_SHAPES));
 	}
@@ -2819,6 +2857,9 @@ final class LampKeeping {
 		vkCmdFillBuffer(commandBuffer, hashes.handle(), 0, (long) LAMPS * 4, 0);
 		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) REACH_NOW * 4, (long) LAMPS * 4, 0);
 		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) MOVERS * 4, (long) LAMPS * 4, 0);
+		// (the creatures' boxes: each light's least corner the most a float can be, its most corner nothing)
+		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) MOVER_BOX * 4, (long) LAMPS * 12, 0x7F7FFFFF);
+		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) (MOVER_BOX + 3 * LAMPS) * 4, (long) LAMPS * 12, 0);
 		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) SEEN * 4, (long) LAMPS * 4, 0);
 		// (where the rays count the groups of pixels each light's reach holds a surface of, copied out after them: afterRays)
 		MemoryUtil.memPutLong(region + 64, hashes.deviceAddress() + (long) SEEN * 4);
