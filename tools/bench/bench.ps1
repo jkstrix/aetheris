@@ -64,6 +64,9 @@ $Definitions = [ordered]@{
 	rescale  = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; Each = $RescaleEach; After = "set dlss false`nset renderScale 100" }
 	# the same with the engine's own upscaler in DLSS's place, and with DLSS but no ray tracing: which of them keeps it (VK8)
 	'rescale-taa' = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset temporalUpscaler true`nset renderScale 67`nwaitfarsettled 180"; Each = $RescaleEach; After = "set temporalUpscaler false`nset renderScale 100" }
+	# with no Vulkan at all (no rays, no DLSS, presenting by OpenGL): whether OpenGL's own resizing keeps memory (VK8)
+	'rescale-gl' = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset tracedShadows false`nset presentThroughVulkan false`nset temporalUpscaler true`nset renderScale 67`nwaitfarsettled 180"; Each = $RescaleEach; After = "set temporalUpscaler false`nset renderScale 100`nset tracedShadows true" }
+	'rescale-plain' = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset tracedShadows false`nset presentThroughVulkan false`nset renderScale 67`nwaitfarsettled 180"; Each = $RescaleEach; After = "set renderScale 100`nset tracedShadows true" }
 	'rescale-notrace' = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset tracedShadows false`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; Each = $RescaleEach; After = "set dlss false`nset renderScale 100`nset tracedShadows true" }
 	stress   = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 18000`n$Street`n$Lamps`n$Cows`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; After = "cmd kill @e[type=minecraft:cow]`nset dlss false`nset renderScale 100" }
 }

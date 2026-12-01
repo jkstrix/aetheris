@@ -828,6 +828,40 @@ public final class VulkanDevice implements ComputeDevice {
 	private final Path pipelineCacheFile;
 	private final long pipelineCache;
 	private final VulkanResources resources = new VulkanResources();
+	/** Every device made and not yet closed, for the dev remote's "vkmem". */
+	private static final java.util.Set<VulkanDevice> LIVE = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+	/**
+	 * For development: each live device's count of objects open and the memory they hold of their own, a line each, and
+	 * the open objects themselves grouped by kind and name with how many of each. What a leak of objects would show; a
+	 * device whose objects stay level while the process's video memory climbs is not where the memory is held.
+	 */
+	/** For development (SharingLeakCheck): shared images also take dedicated memory where the card merely prefers it. */
+	static volatile boolean devDedicated;
+
+	/** How many objects this device holds open (development: SharingLeakCheck). */
+	int openObjects() {
+		return resources.openCount();
+	}
+
+	/** Closes a shared image's Windows handle now, ahead of the image (development: SharingLeakCheck's "early"). */
+	void closeExportedHandle(SharedImage image) {
+		if (windowsHandles.remove(Long.valueOf(image.memoryHandle())))
+			closeWindowsHandle(image.memoryHandle());
+	}
+
+	public static List<String> describeLive() {
+		List<String> lines = new ArrayList<>();
+		for (VulkanDevice device : LIVE) {
+			lines.add(String.format(java.util.Locale.ROOT, "Vulkan device %s: %d objects open holding %,d bytes; %d Windows handles open", device.name,
+				device.resources.openCount(), device.resources.openBytes(), device.windowsHandles.size()));
+			Map<String, Integer> counts = new java.util.TreeMap<>();
+			for (String each : device.resources.describeOpen())
+				counts.merge(each.replaceAll(" \\([0-9,]+ bytes of [a-z]+\\)", ""), 1, Integer::sum);
+			counts.forEach((what, many) -> lines.add("  " + many + " x " + what));
+		}
+		return lines;
+	}
 	private final Map<List<DescriptorBinding>, DescriptorLayout> layouts = new HashMap<>();
 	private final Map<ShaderKey.Layout, Long> pipelineLayouts = new HashMap<>();
 	private final Map<ShaderKey, Long> modules = new HashMap<>();
@@ -873,6 +907,7 @@ public final class VulkanDevice implements ComputeDevice {
 		this.rayTracing = rayTracing;
 		this.presentation = presentation;
 		this.name = name;
+		LIVE.add(this);
 		this.vendorId = vendorId;
 		this.deviceId = deviceId;
 		this.cacheUuid = cacheUuid;
@@ -1307,7 +1342,7 @@ public final class VulkanDevice implements ComputeDevice {
 				// prefers dedicated memory, and an image given it, with OpenGL told so, is the very case the two APIs lay
 				// out differently. Seen at 1920 by 1080 with the frame presented through Vulkan: the picture in blocks,
 				// shuffled.)
-				boolean dedicated = wants.requiresDedicatedAllocation();
+				boolean dedicated = wants.requiresDedicatedAllocation() || devDedicated && wants.prefersDedicatedAllocation();
 				memory = allocateExported(requirements, dedicated ? VkMemoryDedicatedAllocateInfo.calloc(stack).sType$Default().image(image) : null, stack);
 				check(vkBindImageMemory(device, image, memory, 0), "binding a shared image's memory");
 				long exported = exportMemory(memory, stack), own = memory;
@@ -1315,6 +1350,12 @@ public final class VulkanDevice implements ComputeDevice {
 					waitIdleUnlessClosing();
 					vkDestroyImage(device, image, null);
 					vkFreeMemory(device, own, null);
+					// The exported handle holds the memory too, until it is closed (as a shared buffer's does, above). Kept
+					// open until the device closed, every resize or change of render scale left the old images' memory held:
+					// about five handles and 110 MB a change at 1920x1080 with DLSS and rays (review VK8). OpenGL has let go
+					// of its import by now: its users close their OpenGL texture before the image.
+					if (windowsHandles.remove(Long.valueOf(exported)))
+						closeWindowsHandle(exported);
 				});
 				return new SharedImage(entry, image, width, height, format, depth, exported, requirements.size(), dedicated);
 			} catch (RuntimeException | Error e) {
@@ -2463,6 +2504,7 @@ public final class VulkanDevice implements ComputeDevice {
 		if (closed)
 			return;
 		closed = true;
+		LIVE.remove(this);
 		synchronized (queueLock) {
 			vkDeviceWaitIdle(device);
 		}

@@ -296,6 +296,18 @@ final class DevRemote {
 			// a point light of Veil where the player stands, as another mod would make one (nothing without Veil);
 			// "veillight stopped" for one that terrain stops, as a mod asks for with Veil's occlusion
 			case "veillight" -> AetherisClient.devVeilLight(mc.player.getX(), mc.player.getY() + 1, mc.player.getZ(), rest.equalsIgnoreCase("stopped"));
+			// "sharecheck VARIANT TIMES [WIDTH HEIGHT]" makes and lets go of shared images on a device of its own (VK8;
+			// gfx.vk.SharingLeakCheck); "sharecheck close" closes that device
+			case "sharecheck" -> {
+				String[] parts = rest.split("\\s+");
+				if (parts[0].equals("close"))
+					com.comedymonkey.aetheris.gfx.vk.SharingLeakCheck.close();
+				else
+					com.comedymonkey.aetheris.gfx.vk.SharingLeakCheck.run(parts[0], Integer.parseInt(parts[1]), parts.length > 3 ? Integer.parseInt(parts[2]) : 3840,
+						parts.length > 3 ? Integer.parseInt(parts[3]) : 2160);
+			}
+			// "vkmem": what each live Vulkan device holds open, logged (VK8)
+			case "vkmem" -> com.comedymonkey.aetheris.gfx.vk.VulkanDevice.describeLive().forEach(each -> LOGGER.info("vkmem: {}", each));
 			// "fly 100" moves the player level, the way they face, at that many blocks a second, every frame, until "fly 0"
 			case "fly" -> {
 				flyRate = Double.parseDouble(rest);

@@ -346,6 +346,31 @@ public final class Gl46Sharing {
 		return importColourTexture(memoryHandle, memoryBytes, dedicated, width, height, Gl46Formats.internalFormat(format));
 	}
 
+	/**
+	 * For development (VK8: gfx.vk.SharingLeakCheck): a texture on imported memory made and deleted one of a few ways.
+	 * "memfirst": the memory object deleted before the texture; "tiling": the texture told it is optimally tiled before its
+	 * storage is given; otherwise as importColourTexture and Texture.close do it.
+	 */
+	public static void importAndDeleteTexture(long memoryHandle, long memoryBytes, boolean dedicated, int width, int height, int internalFormat, String variant) {
+		int memory = importMemory(memoryHandle, memoryBytes, dedicated);
+		int texture = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+		if (variant.equals("tiling"))
+			GL45.glTextureParameteri(texture, EXTMemoryObject.GL_TEXTURE_TILING_EXT, EXTMemoryObject.GL_OPTIMAL_TILING_EXT);
+		EXTMemoryObject.glTextureStorageMem2DEXT(texture, 1, internalFormat, width, height, memory, 0);
+		if (variant.equals("memfirst")) {
+			EXTMemoryObject.glDeleteMemoryObjectsEXT(memory);
+			GL11.glDeleteTextures(texture);
+		} else {
+			GL11.glDeleteTextures(texture);
+			EXTMemoryObject.glDeleteMemoryObjectsEXT(memory);
+		}
+	}
+
+	/** For development (VK8: gfx.vk.SharingLeakCheck): imports memory as a memory object and deletes it, with nothing on it. */
+	public static void importAndDeleteMemory(long memoryHandle, long memoryBytes, boolean dedicated) {
+		EXTMemoryObject.glDeleteMemoryObjectsEXT(importMemory(memoryHandle, memoryBytes, dedicated));
+	}
+
 	/** @param memoryHandle the Windows handle of memory exported by the other API, holding one buffer */
 	public static Buffer importBuffer(long memoryHandle, long memoryBytes, long sizeBytes) {
 		// (the exporter gives each shared buffer an allocation of its own)
