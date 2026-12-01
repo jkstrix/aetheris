@@ -491,8 +491,8 @@ void farLampsLight(float level, vec3 position, vec3 normal, vec3 toCamera, float
 		vec3 toLight = to / max(away, 1.0e-3);
 		float nearness = 1.0 - away / reach;
 		nearness *= nearness;
-		float towards = max(dot(normal, normalize(to + normal * (tracedLightsKnown ? 0.6 : 0.35))), 0.0);
-		vec3 lift = highlightFrom(toLight, normal, toCamera, roughness, f0);
+		// (how the surface faces it and its highlight are worked out below, once a lamp has passed the tests that send most
+		// far lamps away: review SH9)
 		vec3 hue = look.rgb;
 		float addedMarks = floor(hue.b / 8.0);
 		if (addedMarks > 127.5) {
@@ -532,6 +532,7 @@ void farLampsLight(float level, vec3 position, vec3 normal, vec3 toCamera, float
 			float reaches = shadowless || pair < 0.5 ? 1.0 : clamp((level - (pair - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
 			if (shown)
 				own = FAR_SHOWN * dot(own, vec3(0.299, 0.587, 0.114));
+			vec3 lift = highlightFrom(toLight, normal, toCamera, roughness, f0);
 			carried += own * strength * faces * reaches;
 			shine += own * strength * reaches * lift;
 			continue;
@@ -568,6 +569,8 @@ void farLampsLight(float level, vec3 position, vec3 normal, vec3 toCamera, float
 		float share = nearness * agrees * kept;
 		if (share <= 0.0)
 			continue;
+		float towards = max(dot(normal, normalize(to + normal * (tracedLightsKnown ? 0.6 : 0.35))), 0.0);
+		vec3 lift = highlightFrom(toLight, normal, toCamera, roughness, f0);
 		float reaches = open * (tracedLightsKnown ? agrees : 1.0);
 		if (shown)
 			hue = FAR_SHOWN;
