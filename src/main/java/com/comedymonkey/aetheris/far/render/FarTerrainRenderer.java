@@ -91,6 +91,16 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	/** A patch no longer wanted is kept this long, in case the camera turns back. */
 	private static final long KEEP_NANOS = 2_000_000_000L;
 	/**
+	 * How many chunks of the game's own terrain must lie round a level-0 patch on every side, beyond its own, for it not to
+	 * be wanted (review FAR11): two patches' worth. Such a patch is wholly hidden, so it is not drawn and not in the rays'
+	 * world, but it was asked for, meshed, held, and meshed again whenever a chunk under it changed. The patch one level
+	 * coarser under it is held in its place, not drawn (Patch.standby), to be drawn the frame the game's terrain over it
+	 * goes; the margin keeps the finer patches near the edge of the game's terrain, where its chunks come and go.
+	 */
+	private static final int DEEP_CHUNKS = 2 * (FarMesher.COLUMNS >> 4);
+	/** {@code -Daetheris.farKeepCovered=true} keeps every level-0 patch under the game's terrain, as before FAR11, to compare. */
+	private static final boolean KEEP_COVERED = Boolean.getBoolean("aetheris.farKeepCovered");
+	/**
 	 * A patch that has something drawn already waits this long after the last of its tiles changed before it is meshed
 	 * again, so that tiles arriving one after another (36 make a patch; rough, then generated, then seen; the coarser
 	 * levels rebuilt as their children come) make one new mesh, one upload and one ray structure and not one each (review
@@ -120,6 +130,11 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		volatile boolean cancelled;
 		/** Wanted for its own ring; wanted at all (for its ring, or to lie under a finer patch that is not whole yet). */
 		boolean ring, wanted;
+		/**
+		 * Wanted only to stand in for finer patches let go of under the game's own terrain (DEEP_CHUNKS): meshed and held,
+		 * but not drawn and not in the rays' world (drawable) until the game's terrain over it goes and it is wanted otherwise.
+		 */
+		boolean standby;
 		boolean dirty = true, inFlight, meshed;
 		int version;
 		/** When it was first marked dirty since it was last handed out, and when a tile of it last changed (FAR14). */
@@ -173,7 +188,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		}
 
 		boolean drawable() {
-			return wanted && range != null;
+			return wanted && !standby && range != null;
 		}
 
 		int blocks() {
@@ -323,6 +338,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	private static final int COVER_LISTED = 8192;
 	/** The cover's bits, and a copy of them for telling whether working them out afresh changed any. */
 	private final FarCover coverBits = new FarCover(), coverBefore = new FarCover();
+	/** The coarser patches standing in for level-0 patches let go of under the game's terrain, as select finds them. */
+	private final List<Patch> standing = new ArrayList<>();
 	private int coverChunkX = Integer.MIN_VALUE, coverChunkZ;
 	/** When the cover was last looked at, for the tests. */
 	private long coverCheckedNanos;
@@ -714,7 +731,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		selectedX = cameraX;
 		selectedZ = cameraZ;
 		for (Patch patch : patches.values())
-			patch.ring = patch.wanted = false;
+			patch.ring = patch.wanted = patch.standby = false;
+		standing.clear();
 		for (int level = 0; level <= rings.top(); level++) {
 			int blocks = FarMesher.COLUMNS << level;
 			double outer = rings.loadOuter(level);
@@ -724,6 +742,11 @@ public final class FarTerrainRenderer implements AutoCloseable {
 				for (int x = fromX; x <= toX; x++) {
 					if (!rings.wants(level, cameraX, cameraZ, (double) x * blocks, (double) z * blocks))
 						continue;
+					// (deep under the game's own terrain: not wanted, the coarser patch under it standing in: DEEP_CHUNKS)
+					if (level == 0 && !KEEP_COVERED && deepUnder(x, z)) {
+						standing.add(patch(1, x >> 1, z >> 1));
+						continue;
+					}
 					Patch patch = patch(level, x, z);
 					patch.ring = patch.wanted = true;
 				}
@@ -741,6 +764,10 @@ public final class FarTerrainRenderer implements AutoCloseable {
 					break;
 				under.wanted = true;
 			}
+		// (one wanted for its own ring, or under a finer patch not yet whole, is drawn as it would be: it stands in for nothing)
+		for (Patch under : standing)
+			if (!under.wanted)
+				under.wanted = under.standby = true;
 		long now = System.nanoTime();
 		patchesHeld = 0;
 		for (Iterator<Patch> each = patches.values().iterator(); each.hasNext();) {
@@ -919,7 +946,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			return;
 		coverChunkX = chunkX;
 		coverChunkZ = chunkZ;
-		boolean changed, send = coverAll;
+		boolean changed, send = coverAll, cleared = false;
 		if (coverAll || moved) {
 			coverAll = false;
 			coverTouchedCount = 0;
@@ -944,7 +971,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			}
 			coverWaiting.sort(Comparator.comparingLong(drawn -> drawn[1]));
 			coverPending.addAll(coverWaiting);
-			changed = !coverBits.same(coverBefore);
+			changed = cleared = !coverBits.same(coverBefore);
 		} else {
 			changed = false;
 			for (int i = 0; i < coverTouchedCount; i++) {
@@ -956,8 +983,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 				int x = (int) (key >> 32), z = (int) key;
 				if (drawn[0] <= 0) {
 					nearChunksDrawn.remove(key);
-					if (inCover(x, z))
-						changed |= coverBits.set(x, z, false);
+					if (inCover(x, z) && coverBits.set(x, z, false))
+						changed = cleared = true;
 				} else if (now - drawn[1] >= COVER_NANOS && inCover(x, z)) {
 					changed |= coverBits.set(x, z, true);
 				}
@@ -978,6 +1005,10 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		// (what is asked of the bits is asked relative to the camera's chunk, so a move changes the answers too)
 		if (changed || moved)
 			coverVersion++;
+		// The game's terrain gone from a chunk: the patches chosen at once, this frame, so that a coarser patch standing in
+		// under it is drawn the frame the chunk goes (as the finer one held under it was) and the finer ones are asked for.
+		if (cleared && on && !KEEP_COVERED)
+			select();
 	}
 
 	/** Whether a chunk is near enough the camera's to be told apart by the cover's bits (which wrap round every 128 chunks). */
@@ -1195,6 +1226,35 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			if (!coverBits.allInRow(z, fromX, fromX + chunks - 1))
 				return false;
 		return true;
+	}
+
+	/**
+	 * Whether the level-0 patch at a place lies under chunks the game draws, with DEEP_CHUNKS more of them round it on every
+	 * side, near enough for the cover to tell (as hidden asks it of the patch itself), so that it is not wanted (FAR11).
+	 */
+	private boolean deepUnder(int patchX, int patchZ) {
+		int chunks = FarMesher.COLUMNS >> 4, across = chunks + 2 * DEEP_CHUNKS;
+		int fromX = patchX * chunks - DEEP_CHUNKS, fromZ = patchZ * chunks - DEEP_CHUNKS;
+		int half = COVER_CHUNKS / 2 - 1;
+		if (Math.abs(fromX - coverChunkX) > half - across || Math.abs(fromZ - coverChunkZ) > half - across)
+			return false;
+		if (FarRings.nearest(cameraX, cameraZ, (double) patchX * FarMesher.COLUMNS, (double) patchZ * FarMesher.COLUMNS, FarMesher.COLUMNS) > coverBlocks()
+			- FarMesher.COLUMNS * 1.5)
+			return false;
+		for (int z = fromZ; z < fromZ + across; z++)
+			if (!coverBits.allInRow(z, fromX, fromX + across - 1))
+				return false;
+		return true;
+	}
+
+	/** For the tests: whether a patch is held, and whether it is held only to stand in (Patch.standby). */
+	boolean holds(int level, int x, int z) {
+		return patches.containsKey(key(level, x, z));
+	}
+
+	boolean standingIn(int level, int x, int z) {
+		Patch patch = patches.get(key(level, x, z));
+		return patch != null && patch.standby;
 	}
 
 	/** Whether the patch one level coarser has ground under the whole of this one, and so can take over from it. */
