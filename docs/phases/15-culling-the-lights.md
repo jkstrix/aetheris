@@ -473,3 +473,192 @@ counts both reaching and shut; "the fitting's picture" is a picture that stopped
    rays with and without `lampVolumesOff` standing over the lake by day (no lamp lighting anything).
 3. Stills should match every-pixel rays, since the volume gives the rays' answers. Look at the lamps' pools near posts and
    bollards, the shadows behind benches, a block placed beside a lamp (its shadow at once), and a creature walking by.
+
+# Third round: the first round back whole, the facts counted, the volumes kept
+
+Date: 2026-12-01. **Built and unit-tested; nothing of this round has run on a GPU.** Every millisecond below is an
+estimate, reasoned from the card's numbers as given.
+
+## What the card said of the second round
+
+In the street at night, native 3840 × 2160, frame rays in GPU ms:
+
+| Run | Second round | First round, on `main` |
+|---|---|---|
+| Default | 12.52 / 12.68 (volumes on) | 7.6 to 7.8 |
+| `lampsAsFirstRound true` | 11.37 | (the same code) |
+| `lampVolumesNoFittingBit true` | 12.77 | |
+| `lampRaysEveryPixel true` | 12.00 | 10.1 |
+| Light Sources off | 2.95 | 2.45 |
+| The lake by day, DLSS quality | 2.34, against 1.23 with `lampVolumesOff` | |
+
+The report line: volumes for 62.5 lights a frame; of 142,772,653 lamps' questions, the volume alone 13.1%, the fitting's
+picture 20.8%, the picture and the volume 0.0%, a walk 1.0%, a query 63.2%, the whole ray 1.9%.
+
+## 1. Why `lampsAsFirstRound` was not the first round
+
+The switch took the volumes out at run time. It did not take them out of the shader. Every line the second round added
+to the frame's rays was compiled into the one pipeline, whether it ran or not:
+
+- the volume's read and the picture-alone path in the lamps' loop;
+- the counting: five words a thread (`counted[5]`) held through the whole loop, the way each lamp was answered kept as it
+  went, the shared counts, a barrier at the end of every group, and the last thread's global additions.
+
+Two of the card's numbers place the cost there:
+
+- **Light Sources off rose by 0.5 ms (2.45 to 2.95).** With no lamps no lamp line runs. A pipeline is given registers for
+  its heaviest path, so fewer groups fit on the card at once, every pixel's sun and sky rays included. And every group
+  still ran the counting's barrier and additions at its end.
+- **`lampsAsFirstRound` cost 3.7 ms more than the first round (11.37 against 7.7).** This is the same effect in the lamps'
+  loop, whose ray queries wait on memory most of all and suffer most when fewer groups are running.
+
+**Put right: the volumes and the counting are now shader variants** (`TracedSun.shaderSource(part, variant)`, with
+`#if LAMP_VOLUMES` and `#if LAMP_COUNTING`). Without them, nothing of either is in the text. Each variant's pipeline is
+made the first time it is wanted. The late rays always use the plain one.
+
+**The volumes are off by default** (on with `aetheris.lampVolumes true`). On the card they cost more than they saved:
+12.52 with them against 11.37 without, in the same compiled shader. The 1.1 ms of making them every frame was most of
+that.
+
+**Proof that the default is the first round, in its code:** the round-one ray shader (b08e80c) was compared token by
+token with this round's variant 0, after the preprocessor. What differs:
+
+- constants declared and not used;
+- a lamp entry's unused word, now named `volume`;
+- `bool empty = …; return empty;` in place of `return …;`;
+- `& TRUST_PICTURE` on the comparison's word (one AND);
+- the grain for "thrown down" now drawn only for a ray sent whole (less work, the same answers);
+- the group's pixel work moved into `framePixel` (inlined);
+- the fitting's bins marked while a picture is made. That runs in the picture-making mode, not in the frame's rays.
+
+Outside the shader, the frame's other work is the same but for two small fills (256 bytes and 5 KB), a copy of 5 KB, and
+a word of shared memory a thread in the keeping shader, set to nothing and read once.
+
+**Expected on the card:** default 7.6 to 7.8 again, and Light Sources off 2.45 again. This reasons from the first round's
+own numbers, since the code is the first round's. `lampsAsFirstRound` is now the same as the default and is kept as a
+name.
+
+## 2. Why 63% queries and 1% walks: counted now, not guessed
+
+**`aetheris.lampWhy true`** compiles the counting variant. The report line then gives the lamps' questions (as above)
+and goes on:
+
+- **why each lamp asked by a query could not be answered more cheaply**, as a share of those queried. The walk stopped at:
+  - a block of the terrain's grid within 1.5 blocks of the lamp's middle, between, or within 1.5 of the pixel's end;
+  - the same three for the shapes' grid;
+  - a section not known;
+  - or it ran out of steps.
+- **where a volume was asked** (with `lampVolumes`): none held for the lamp, the end outside the cube or by a block's side,
+  or its block not clear;
+- **the shapes' grid a frame:** how many quads marked it, how many blocks they marked, and the largest box one quad marked.
+  A degenerate or huge shape would flood the grid, and this shows it.
+
+Without the switch none of it is in the shader and the line says the questions were not counted. **Do not time anything
+with `lampWhy` on.** It is the second round's counting cost, about what `lampsAsFirstRound` measured there.
+
+What the reading says before the counts:
+
+- **"The picture and the volume 0.0%" is the telling number.** It means the volume's low bit, "nothing in the way beyond
+  the sphere", was set almost nowhere. The walk proved 1%. So nearly every stretch from a lit block to its lamp met a block
+  that is not empty, or a section not known.
+- **The model street, with full-block floors and walls, has the walk proving about 30% of the pairs clear.** The real
+  street must differ in what is at the pixels' own blocks or round the lamps: slabs, paths, carpet, plants, snow, trims,
+  the lamps' posts and heads. Only the counts can say which.
+- **The coordinator's guess, the lamps' own static heads in the shapes' grid.** The walk and the volume read the two grids
+  together (`terrain | shapes`). Putting static heads into the terrain's grid would change **no** walk or volume answer.
+  If heads stop the walks, the counts will show "shapes at the lamp". The cure is then finer than a block near the lamp,
+  not a different grid. Where static heads did matter, the pictures' trust, the first round's card showed it cured: 2.2
+  of 63 lights distrusted, all beside things that truly move.
+- **Queries are not the big cost.** On the card, the first round with `faintLampShare 1.0`, which drops nearly every query,
+  was 7.34 against 7.62. Every remaining query together is some 0.3 to 0.45 ms. So most of the lamps' 5.3 ms is the work
+  done for every pixel and lamp: the place on the ball, the picture's texels, and a walk that in this street almost never
+  proves anything. **`aetheris.lampNoWalk true`** (a variant of its own) leaves the walk out: every ray the picture did
+  not stop is asked from the sphere's edge, with the same answers. Against the default, it says what the walk is worth
+  here. Its milliseconds are not estimated: the walk's blocks fall away and the queries lengthen (3.4 blocks to about 8 in
+  the model), and only the card can weigh the two.
+
+**What follows from each count:**
+
+| Count | Fix |
+|---|---|
+| "At the pixel" leads (the pixel's own block holds its surface: slabs, paths, plants) | A finer answer for the end block, such as each block's filled box or its filled height |
+| "At the lamp" leads (posts, arms, heads past the sphere) | A sphere sized to the fitting, or the fitting's blocks given a finer answer |
+| "Section not known" leads | A fault in the window's bookkeeping: a bug to find, not a design |
+| A huge largest quad | A shape to keep out of the grid |
+| `lampNoWalk` is not slower | The walk goes; it is the cheapest win |
+
+None of these is built yet. Each waits on its count.
+
+## 3. The volumes kept, not made every frame
+
+A volume is now held for a picture's slot (one region of 33³ two-bit blocks a slot). It is made again only when something
+it was made from has changed:
+
+- **a section in its reach**, built again or come in (`sectionChanged`), or the window moved (every volume, since sections
+  at its edge were not known);
+- **its lamp's picture made again** (the fitting's bins);
+- **the shapes in its cube.** The keeping shader adds a hash of every shape quad inside each light's cube (`REACH_NOW`),
+  one sum a light a group. The volume keeps the hash it was made with (`REACH_MADE`). The comparison gives the volume's
+  trust bit (`TRUST_VOLUME`) only while the two agree. So a volume whose shapes have changed is never read, in the very
+  frame they changed, whatever the CPU has heard yet. The GPU tells the CPU three frames late (`STALE_REACH`). The CPU
+  then makes it again, waiting longer each time while it keeps changing (doubling to 256 frames): a creature walking about
+  a lamp does not cost a volume every frame.
+
+At most `VOLUMES_A_FRAME` (4) are made in a frame. A volume is made only for lamps whose picture may be read, lit on the
+screen lately, and with no section in reach waiting to be built, those lighting most of the screen first. The report
+says "volumes H held, M made a frame (35,937 blocks swept each)".
+
+**The work, estimated from the card:** 62.5 volumes a frame cost about 1.1 ms (the lake), so about 18 µs each. Four in a
+frame is about 0.07 ms, and in a still scene, once all are made, nothing. Over the lake no lamp is lit on the screen, so
+none is made.
+
+**Volumes on (`aetheris.lampVolumes true`), estimated from the card.** In the second round the volumes' reads and makes
+together cost 1.15 ms over the same compiled shader (12.52 against 11.37), and the makes were about 1.1 of it. So the
+reads saved about what they cost. The 3.7 ms of compiled-in code was the volume code and the counting together, and the
+card's numbers do not split them. So `lampVolumes true` should land between about 7.7 (if the counting was all of it) and
+11.4 (if the volume code was). There is **no reason from these numbers to expect the volumes to beat the default.** They
+stay off until the counts show a street where they answer.
+
+## Switches (this round)
+
+| Switch | `true` does |
+|---|---|
+| `aetheris.lampVolumes` | the volumes made (kept) and read: their own shader variant |
+| `aetheris.lampWhy` | the counts of how each lamp was answered and why: their own variant, **costs, for counting only** |
+| `aetheris.lampNoWalk` | no walk: rays the picture did not stop are asked from the sphere (a variant; to weigh the walk) |
+| `aetheris.lampVolumesOff`, `aetheris.lampsAsFirstRound` | no volumes even with `lampVolumes` (the default now) |
+| `aetheris.lampVolumesNoFittingBit` | with volumes, their low bit alone |
+
+The first round's switches are unchanged.
+
+## Risks (this round)
+
+- A kept volume is read only under the GPU's own trust bit, so it is never read against shapes or a picture that have
+  changed. A section's change reaches it through the CPU (`sectionChanged`) the frame it is told. The volume is made
+  only with no section in reach waiting to be built.
+- The variants are compiled when first wanted. Switching one on costs a pause the first time, and a new pipeline's
+  compile is not counted in frame rays.
+- With `lampNoWalk` and `lampWhy` together, the walk's reasons are not counted (there is no walk).
+
+## Tests (this round)
+
+`./gradlew test`: **938, 0 failures (14 skipped)**, with `main` merged in at 779d794.
+
+- **Added:** `LampKeepingModelTest.aLampsVolumeIsKeptAndMadeAgainOnlyWhenWhatItWasMadeFromChanges`.
+- **Changed:** `TraceShaderTest` (all 24 parts and variants compile and bind what the set has; the lamps' loop with its
+  `#if` blocks; the walk's variant and its switch), `LampStillStreetModelTest` (the words' places, `REACH_NOW` and
+  `REACH_MADE`, the comparison's two trust bits), and `LampVolumeModelTest` (volumes by slot).
+
+## On the card (this round)
+
+All in the street at night, native, standing still where the second round was measured, and in one session:
+
+1. **Default:** frame rays. Expected 7.6 to 7.8 (the first round). Light Sources off: expected 2.45.
+2. **`prop aetheris.lampWhy true`:** read the report line, not the milliseconds. The shares of the questions, then why
+   the queried ones were queried, and the shapes' grid. Then `prop aetheris.lampWhy false`.
+3. **`prop aetheris.lampNoWalk true`:** frame rays against step 1, then false.
+4. **`prop aetheris.lampVolumes true`:** frame rays after a few seconds still. The report's "volumes H held, M made a
+   frame": M should fall to 0. Then with `lampWhy` as well, for the volume's reasons. Then both false.
+5. The lake by day, DLSS quality: default against `lampVolumes true`. No volume should be made ("0.00 made a frame").
+
+Send the lines from steps 2 and 4. They say which fix comes next (the table in section 2).
