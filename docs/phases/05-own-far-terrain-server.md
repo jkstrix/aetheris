@@ -200,7 +200,7 @@ File: `<world>/serverconfig/aetheris-server.toml`, section `farTerrain`. Read on
 | `maxDistance` | 8192 | 256 to 65536 | Reach in blocks |
 | `bytesPerSecond` | 512000 | 16000 to 16000000 | For each player |
 | `maxQueue` | 1024 | 64 to 8192 | Keys waiting, each player |
-| `maxSubscriptions` | 8192 | 256 to 65536 | Each player |
+| `maxSubscriptions` | 16384 | 256 to 65536 | Each player |
 | `maxInFlight` | 8 | 1 to 64 | Reads and encodings at once, each player |
 | `requestsPerSecond` | 20 | 1 to 100 | Messages read, each player |
 | `generation` | true | | Generate unvisited terrain on request |

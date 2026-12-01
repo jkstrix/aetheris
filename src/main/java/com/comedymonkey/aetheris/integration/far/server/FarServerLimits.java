@@ -24,8 +24,14 @@ public record FarServerLimits(boolean enabled, int maxDistance, int bytesPerSeco
 	int requestsPerSecond, boolean generation, int generationLevel, int generationQueue, int generationInFlight, int pushIntervalTicks,
 	boolean sendUnderground, int undergroundDepth, long cacheBytes) {
 
-	/** The settings a server has until its owner changes them. */
-	public static final FarServerLimits DEFAULTS = new FarServerLimits(true, 8192, 512_000, 1024, 8192, 8, 20, true, 2, 256, 32, 40, false,
+	/**
+	 * The settings a server has until its owner changes them. The ceiling on subscriptions, 16,384, holds what one client
+	 * wants at a reach of 128 chunks (some 9,000 to 10,000 tiles) below the seven eighths of it at which the client begins
+	 * to let the farthest go (review FAR15: at 8,192 a client sat at that point at the default reach of 96 chunks, and the
+	 * farthest quarter of far terrain went stale and was asked for again). It costs the server a set of that many numbers
+	 * a player.
+	 */
+	public static final FarServerLimits DEFAULTS = new FarServerLimits(true, 8192, 512_000, 1024, 16384, 8, 20, true, 2, 256, 32, 40, false,
 		16, 32L << 20);
 
 	/**
