@@ -114,6 +114,16 @@ public final class CulledLists {
 	}
 
 	/**
+	 * The room to keep for something that holds {@code wanted} now, with {@code room} made: more when it outgrows it, and
+	 * less only once it has fallen to a quarter of it or below (review TR10: the lists and the mesh buffers' share of them
+	 * only ever grew, holding the largest world visited for the session), so that a world shrinking and growing a little
+	 * does not have them made again and again. Both are powers of two in use.
+	 */
+	static int roomFor(int room, int wanted) {
+		return wanted > room || wanted * 4 <= room ? wanted : room;
+	}
+
+	/**
 	 * Which groups of quads (mesh.QuadGroups) can face the camera, at the origin, a bit for each group, when all of a
 	 * section's quads lie in the box: the group facing +x only if the camera is on the +x side of the box's least x, give
 	 * or take the margin, and so on; the group of others always. The same as cull/sections.comp's seen, for the tests.

@@ -51,6 +51,25 @@ class CulledListsTest {
 		}
 	}
 
+	@Test
+	void roomGrowsAtOnceAndShrinksOnlyOnceAQuarterIsUsed() {
+		// (review TR10: the lists and the buffers' share of them held the largest world visited for the session)
+		assertEquals(4, CulledLists.roomFor(0, 4), "none made yet");
+		assertEquals(32, CulledLists.roomFor(16, 32), "grown as soon as it is outgrown");
+		assertEquals(16, CulledLists.roomFor(16, 16));
+		assertEquals(16, CulledLists.roomFor(16, 8), "half used: kept, so that a little coming and going makes nothing again");
+		assertEquals(4, CulledLists.roomFor(16, 4), "a quarter: made smaller, as after leaving a large world");
+		assertEquals(1024 * CulledLists.PER_SECTION,
+			CulledLists.roomFor(CulledLists.listCapacity(8192), CulledLists.listCapacity(1000)), "the lists, by the most sections any buffer holds");
+		// growing again from what it shrank to, and settling: no size it keeps is one it would at once change
+		for (int room : new int[] {4, 8, 16, 64})
+			for (int wanted : new int[] {4, 8, 16, 32, 64}) {
+				int kept = CulledLists.roomFor(room, wanted);
+				assertTrue(kept >= wanted, "room for what is wanted");
+				assertEquals(kept, CulledLists.roomFor(kept, wanted), "settled");
+			}
+	}
+
 	/** A section's box as the culling shader makes it: two blocks round the section, the camera at the origin. */
 	private static int ringOf(float x, float y, float z) {
 		return CulledLists.ring(x - 2, y - 2, z - 2, x + 18, y + 18, z + 18);

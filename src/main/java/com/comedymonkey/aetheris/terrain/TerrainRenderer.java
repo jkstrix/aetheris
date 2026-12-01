@@ -282,6 +282,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private int culledFirstPass, culledSecondPass;
 	/** The most mesh buffers culling allows for; 64 of them is 4 GB of mesh. */
 	private static final int MAX_BLOCKS = 64;
+	/** Whether the meshes are in more buffers than that, as last said in the log. */
+	private boolean tooManyBlocks;
 
 	// the G-buffer: remade when the game's frame changes size or its depth texture is replaced
 	private GpuTexture albedo, normal, material, light, depthCopy, sharedDepth;
@@ -1806,6 +1808,15 @@ public final class TerrainRenderer implements AutoCloseable {
 		timings.end(FAR_UPLOAD);
 
 		boolean sections = table.slotCount() > 0 && table.blockCount() <= MAX_BLOCKS;
+		if (table.blockCount() > MAX_BLOCKS != tooManyBlocks) {
+			// (no solid terrain is drawn beyond the limit: said once each way, where it was said nowhere)
+			tooManyBlocks = !tooManyBlocks;
+			if (tooManyBlocks)
+				org.slf4j.LoggerFactory.getLogger("Aetheris").warn("The terrain's meshes fill {} buffers, more than culling allows for ({}, {} GB): solid terrain is not drawn until they fit",
+					table.blockCount(), MAX_BLOCKS, MAX_BLOCKS / 16);
+			else
+				org.slf4j.LoggerFactory.getLogger("Aetheris").info("The terrain's meshes fit culling's buffers again ({} of {}): solid terrain is drawn", table.blockCount(), MAX_BLOCKS);
+		}
 		// With a tracer the sun's drawn maps wait until the frame's rays have been asked for, and are drawn then only where
 		// something will still read them (drawnMapRead); without one they are drawn where and when they always were.
 		boolean mapsAfterRays = sunTracer != null && !tracerFailed;
@@ -2104,11 +2115,12 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * second pass draws them all once.
 	 */
 	private void ensureCullBuffers() {
-		int blocks = Math.max(4, Integer.highestOneBit(Math.max(1, table.blockCount() - 1)) * 2);
-		if (tableBuffer == null || table.capacity() != slotCapacity || blocks > blockCapacity) {
+		int blocks = Math.min(MAX_BLOCKS, Math.max(4, Integer.highestOneBit(Math.max(1, table.blockCount() - 1)) * 2));
+		// (made smaller too once far fewer mesh buffers are in use, as after leaving a large world: CulledLists.roomFor)
+		if (tableBuffer == null || table.capacity() != slotCapacity || CulledLists.roomFor(blockCapacity, blocks) != blockCapacity) {
 			closeCullBuffers();
 			slotCapacity = table.capacity();
-			blockCapacity = Math.min(MAX_BLOCKS, blocks);
+			blockCapacity = blocks;
 			tableBuffer = device.createBuffer(new BufferDesc("terrain/section table", (long) slotCapacity * SectionTable.SLOT_BYTES,
 				BufferUsage.DYNAMIC, MemoryCategory.MESH));
 			visibility = device.createBuffer(new BufferDesc("terrain/section visibility", (long) slotCapacity * Integer.BYTES, BufferUsage.DYNAMIC,
@@ -2125,8 +2137,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		// The lists have room for the sections of the mesh buffer that holds most, and are made again larger when one holds
 		// more (only these: the lists are filled afresh by every culling pass, so nothing in them is lost).
+		// (and smaller once the most any buffer holds has fallen to a quarter of what they have room for)
 		int lists = CulledLists.listCapacity(table.mostSectionsInBlock());
-		if (culledCommands == null || lists > listCapacity) {
+		if (culledCommands == null || CulledLists.roomFor(listCapacity, lists) != listCapacity) {
 			if (culledCommands != null)
 				culledCommands.close();
 			listCapacity = lists;
