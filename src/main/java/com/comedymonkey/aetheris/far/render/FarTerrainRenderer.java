@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -305,10 +306,30 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	private boolean selectAgain;
 	private int frame;
 
-	// the game's own terrain: how many sections of each chunk it has drawn, and since when
+	// the game's own terrain: how many sections of each chunk it has drawn, since when, and the chunk (as the map's key)
 	private final Map<Long, long[]> nearChunksDrawn = new HashMap<>();
-	private boolean coverDirty = true;
+	/**
+	 * The cover is brought up to date by what has changed since it last was (review FAR8): the chunks told of since
+	 * (coverTouched, as the map's keys), and those newly arrived, oldest first, as each waits out COVER_NANOS
+	 * (coverPending). It is worked out afresh from every chunk when the camera enters another chunk, when far terrain is
+	 * first wanted, and when either list has grown past {@link #COVER_LISTED} (far terrain off: no frame brings it up to
+	 * date), which coverAll asks for.
+	 */
+	private boolean coverAll = true;
+	private long[] coverTouched = new long[256];
+	private int coverTouchedCount;
+	private final ArrayDeque<long[]> coverPending = new ArrayDeque<>();
+	private final List<long[]> coverWaiting = new ArrayList<>();
+	private static final int COVER_LISTED = 8192;
+	/** The cover's bits, and a copy of them for telling whether working them out afresh changed any. */
+	private final FarCover coverBits = new FarCover(), coverBefore = new FarCover();
 	private int coverChunkX = Integer.MIN_VALUE, coverChunkZ;
+	/** When the cover was last looked at, for the tests. */
+	private long coverCheckedNanos;
+	/** clearBlocks as it was last worked out, and from what. */
+	private float clearKnown;
+	private int clearCoverVersion = -1;
+	private float clearCovers = Float.NaN;
 
 	// far terrain in the rays' world (setTracer): the tracer it is given to, null for none; a number that goes up each time
 	// that changes, so that quads made for one tracer are not given to the next; what the patches' place there was last
@@ -411,7 +432,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			cullCounts = device.createBuffer(new BufferDesc("far terrain/occlusion figures", CULL_COUNTS * Integer.BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 			cullReadback = device.createBuffer(new BufferDesc("far terrain/occlusion figures read-back", CULL_COUNTS * Integer.BYTES, BufferUsage.CPU_READ_PERSISTENT,
 				MemoryCategory.FRAME));
-			coverDirty = true;
+			coverAll = true;
 			// the game, its own chunk meshing and the store all want processors too
 			workerCount = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors() / 3));
 			AtomicInteger named = new AtomicInteger();
@@ -468,8 +489,25 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	public void nearChunk(int chunkX, int chunkZ, int change) {
 		// (a chunk left with no sections is forgotten only at the end of the frame: a section being replaced is released
 		// and stored again within one, and the chunk must not count as newly arrived for that)
-		nearChunksDrawn.computeIfAbsent((long) chunkX << 32 | chunkZ & 0xFFFFFFFFL, key -> new long[] {0, System.nanoTime()})[0] += change;
-		coverDirty = true;
+		long key = (long) chunkX << 32 | chunkZ & 0xFFFFFFFFL;
+		long[] drawn = nearChunksDrawn.get(key);
+		if (drawn == null) {
+			drawn = new long[] {0, System.nanoTime(), key};
+			nearChunksDrawn.put(key, drawn);
+			if (!coverAll)
+				coverPending.add(drawn);
+		}
+		drawn[0] += change;
+		if (coverAll)
+			return;
+		if (coverTouchedCount == coverTouched.length)
+			coverTouched = Arrays.copyOf(coverTouched, coverTouched.length * 2);
+		coverTouched[coverTouchedCount++] = key;
+		if (coverTouchedCount > COVER_LISTED || coverPending.size() > COVER_LISTED) {
+			coverAll = true;
+			coverTouchedCount = 0;
+			coverPending.clear();
+		}
 	}
 
 	/**
@@ -866,38 +904,100 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		}, workers);
 	}
 
-	/** Brings the cover's bits up to date: which chunks the game's own terrain is drawn for. */
+	/**
+	 * Brings the cover's bits up to date: which chunks the game's own terrain is drawn for. A chunk is covered once it has
+	 * had a section drawn for COVER_NANOS, while it has any, and while it is near enough the camera's chunk not to be told
+	 * from another by the bits (they wrap round every 128 chunks). Only what has changed since it was last brought up to date
+	 * is looked at, but where the camera's chunk changes (see coverAll); the bits are sent only when they change.
+	 */
 	private void cover() {
 		int chunkX = (int) Math.floor(cameraX / 16), chunkZ = (int) Math.floor(cameraZ / 16);
-		if (!coverDirty && chunkX == coverChunkX && chunkZ == coverChunkZ)
+		boolean moved = chunkX != coverChunkX || chunkZ != coverChunkZ;
+		long now = System.nanoTime();
+		coverCheckedNanos = now;
+		if (!coverAll && !moved && coverTouchedCount == 0 && (coverPending.isEmpty() || now - coverPending.peekFirst()[1] < COVER_NANOS))
 			return;
 		coverChunkX = chunkX;
 		coverChunkZ = chunkZ;
-		coverDirty = false;
-		for (int i = 0; i < coverBytes.capacity(); i += Long.BYTES)
-			coverBytes.putLong(i, 0);
-		long now = System.nanoTime();
-		int half = COVER_CHUNKS / 2 - 1;
-		for (Iterator<Map.Entry<Long, long[]>> each = nearChunksDrawn.entrySet().iterator(); each.hasNext();) {
-			Map.Entry<Long, long[]> entry = each.next();
-			if (entry.getValue()[0] <= 0) {
-				each.remove();
-				continue;
+		boolean changed, send = coverAll;
+		if (coverAll || moved) {
+			coverAll = false;
+			coverTouchedCount = 0;
+			coverPending.clear();
+			coverWaiting.clear();
+			coverBefore.copyFrom(coverBits);
+			coverBits.clear();
+			for (Iterator<long[]> each = nearChunksDrawn.values().iterator(); each.hasNext();) {
+				long[] drawn = each.next();
+				if (drawn[0] <= 0) {
+					each.remove();
+					continue;
+				}
+				if (now - drawn[1] < COVER_NANOS) {
+					// not yet: looked at again when its while is over
+					coverWaiting.add(drawn);
+					continue;
+				}
+				int x = (int) (drawn[2] >> 32), z = (int) drawn[2];
+				if (inCover(x, z))
+					coverBits.set(x, z, true);
 			}
-			int x = (int) (entry.getKey() >> 32), z = (int) (long) entry.getKey();
-			// (the bits wrap round every 128 chunks; a chunk too far off to be told from a nearer one is left out)
-			if (Math.abs(x - chunkX) > half || Math.abs(z - chunkZ) > half)
-				continue;
-			if (now - entry.getValue()[1] < COVER_NANOS) {
-				// not yet: looked at again next frame
-				coverDirty = true;
-				continue;
+			coverWaiting.sort(Comparator.comparingLong(drawn -> drawn[1]));
+			coverPending.addAll(coverWaiting);
+			changed = !coverBits.same(coverBefore);
+		} else {
+			changed = false;
+			for (int i = 0; i < coverTouchedCount; i++) {
+				long key = coverTouched[i];
+				long[] drawn = nearChunksDrawn.get(key);
+				// (told of more than once, and let go of already)
+				if (drawn == null)
+					continue;
+				int x = (int) (key >> 32), z = (int) key;
+				if (drawn[0] <= 0) {
+					nearChunksDrawn.remove(key);
+					if (inCover(x, z))
+						changed |= coverBits.set(x, z, false);
+				} else if (now - drawn[1] >= COVER_NANOS && inCover(x, z)) {
+					changed |= coverBits.set(x, z, true);
+				}
 			}
-			int bit = (z & COVER_CHUNKS - 1) * COVER_CHUNKS + (x & COVER_CHUNKS - 1);
-			coverBytes.putInt(bit >> 5 << 2, coverBytes.getInt(bit >> 5 << 2) | 1 << (bit & 31));
+			coverTouchedCount = 0;
+			while (!coverPending.isEmpty() && now - coverPending.peekFirst()[1] >= COVER_NANOS) {
+				long[] drawn = coverPending.pollFirst();
+				// (one let go of has a count of 0 or less and is never counted again: a chunk drawn again is a new one)
+				int x = (int) (drawn[2] >> 32), z = (int) drawn[2];
+				if (drawn[0] > 0 && inCover(x, z))
+					changed |= coverBits.set(x, z, true);
+			}
 		}
-		device.writeBuffer(coverBuffer, 0, coverBytes.slice(0, coverBytes.capacity()));
-		coverVersion++;
+		if (changed || send) {
+			coverBits.write(coverBytes);
+			device.writeBuffer(coverBuffer, 0, coverBytes.slice(0, coverBytes.capacity()));
+		}
+		// (what is asked of the bits is asked relative to the camera's chunk, so a move changes the answers too)
+		if (changed || moved)
+			coverVersion++;
+	}
+
+	/** Whether a chunk is near enough the camera's to be told apart by the cover's bits (which wrap round every 128 chunks). */
+	private boolean inCover(int chunkX, int chunkZ) {
+		int half = COVER_CHUNKS / 2 - 1;
+		return Math.abs(chunkX - coverChunkX) <= half && Math.abs(chunkZ - coverChunkZ) <= half;
+	}
+
+	/**
+	 * For the tests: whether the cover's bits are those that working them out afresh from every chunk gives, as it was done
+	 * before they were brought up to date by what changed, at the moment they were last looked at.
+	 */
+	boolean coverAsWorkedOutAfresh() {
+		FarCover afresh = new FarCover();
+		for (long[] drawn : nearChunksDrawn.values()) {
+			int x = (int) (drawn[2] >> 32), z = (int) drawn[2];
+			if (drawn[0] > 0 && inCover(x, z) && coverCheckedNanos - drawn[1] >= COVER_NANOS)
+				afresh.set(x, z, true);
+		}
+		return afresh.same(coverBits);
 	}
 
 	// ---- far terrain in the rays' world (docs/phases/14-far-terrain-in-the-ray-scene.md)
@@ -1044,9 +1144,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		long x0 = Math.max(fromX, coverChunkX - half), x1 = Math.min(fromX + chunks - 1, coverChunkX + half);
 		long z0 = Math.max(fromZ, coverChunkZ - half), z1 = Math.min(fromZ + chunks - 1, coverChunkZ + half);
 		for (long z = z0; z <= z1; z++)
-			for (long x = x0; x <= x1; x++)
-				if (covered((int) x, (int) z))
-					return true;
+			if (coverBits.anyInRow(z, x0, x1))
+				return true;
 		return false;
 	}
 
@@ -1057,6 +1156,12 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 */
 	private float clearBlocks() {
 		float covers = coverBlocks();
+		// (it is asked whenever the patches are looked over for the rays, which is most frames while far terrain arrives; it
+		// changes only with the cover)
+		if (clearCoverVersion == coverVersion && Float.compare(clearCovers, covers) == 0)
+			return clearKnown;
+		clearCoverVersion = coverVersion;
+		clearCovers = covers;
 		double nearest = covers;
 		int half = COVER_CHUNKS / 2 - 1, most = (int) Math.ceil(covers / 16) + 1;
 		for (int dz = -most; dz <= most; dz++)
@@ -1067,12 +1172,12 @@ public final class FarTerrainRenderer implements AutoCloseable {
 				if (Math.abs(dx) > half || Math.abs(dz) > half || !covered(coverChunkX + dx, coverChunkZ + dz))
 					nearest = gap;
 			}
-		return (float) nearest;
+		clearKnown = (float) nearest;
+		return clearKnown;
 	}
 
 	private boolean covered(int chunkX, int chunkZ) {
-		int bit = (chunkZ & COVER_CHUNKS - 1) * COVER_CHUNKS + (chunkX & COVER_CHUNKS - 1);
-		return (coverBytes.getInt(bit >> 5 << 2) >> (bit & 31) & 1) != 0;
+		return coverBits.covered(chunkX, chunkZ);
 	}
 
 	/** Whether the game's own terrain is drawn over the whole of a patch, so that none of the patch would show. */
@@ -1087,9 +1192,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		if (patch.distance > reach)
 			return false;
 		for (int z = fromZ; z < fromZ + chunks; z++)
-			for (int x = fromX; x < fromX + chunks; x++)
-				if (!covered(x, z))
-					return false;
+			if (!coverBits.allInRow(z, fromX, fromX + chunks - 1))
+				return false;
 		return true;
 	}
 
@@ -1303,13 +1407,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		long across = Math.floorDiv((alongZ ? originX : originZ) + ((long) at << patch.level), 16);
 		long facing = across + (face == FarMesher.FACE_EAST || face == FarMesher.FACE_SOUTH ? 1 : -1);
 		long from = Math.floorDiv(alongZ ? originZ : originX, 16) - 1, to = Math.floorDiv((alongZ ? originZ : originX) + blocks - 1, 16) + 1;
-		for (long along = from; along <= to; along++) {
-			boolean mine = alongZ ? covered((int) across, (int) along) : covered((int) along, (int) across);
-			boolean theirs = alongZ ? covered((int) facing, (int) along) : covered((int) along, (int) facing);
-			if (!mine && theirs)
-				return true;
-		}
-		return false;
+		// (a word of chunks at a time: along z in the columns of the two, along x in their rows)
+		return coverBits.cut(alongZ, across, facing, from, to);
 	}
 
 	private static void put(DrawList list, int command, int firstQuad, int quads, int patchIndex, int instances) {
