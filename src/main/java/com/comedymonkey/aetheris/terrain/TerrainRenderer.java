@@ -2222,8 +2222,10 @@ public final class TerrainRenderer implements AutoCloseable {
 		tracerFailed = false;
 		lateRays = null;
 		tracedMapsMade = false;
-		// (no rays, nothing to steady: the lamps' pictures go; with a new tracer they are made again when first wanted)
+		// (no rays, nothing to steady: the lamps' pictures go, and the rays' other pictures; with a new tracer they are made
+		// again when first wanted)
 		closeSteadyLamps();
+		closeTracedTargets();
 		// the meshes already stored are told of at once: the tracer reads them where they now lie, with nothing read back
 		if (tracer != null) {
 			terrain.forEachOpaque((section, range, vertices) -> tellTracer(tracer, section, range, vertices));
@@ -2322,12 +2324,18 @@ public final class TerrainRenderer implements AutoCloseable {
 		lampsSteadied = false;
 		lampsNowhere = false;
 		airLampsMade = false;
-		if (sunTracer == null || tracerFailed || !shadowActive || !engineLighting || layerShown() || gbuffer == null)
+		if (sunTracer == null || tracerFailed) {
+			// (no rays will be sent until a tracer is set again, which makes them afresh: nothing is to be steadied)
+			closeTracedTargets();
+			return;
+		}
+		if (!shadowActive || !engineLighting || layerShown() || gbuffer == null)
 			return;
 		try {
 			GpuTexture image = sunTracer.depthImage(gbufferWidth, gbufferHeight);
 			if (image == null)
 				return;
+			ensureTracedTargets();
 			// (stored by a compute shader, not drawn: shaders/trace/depth.comp says why)
 			device.dispatchCompute(traceDepthProgram, List.of(),
 				List.of(new TextureBinding(0, depthCopy, layerSampler), new TextureBinding(1, normal, layerSampler), new TextureBinding(2, material, layerSampler)),
@@ -2406,10 +2414,16 @@ public final class TerrainRenderer implements AutoCloseable {
 				device.drawFullscreen(traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(0, tracedLight, layerSampler),
 					new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, steadySun[steadyTurn ^ 1], lightmapSampler),
 					new TextureBinding(3, steadyTint[steadyTurn ^ 1], lightmapSampler)), uniforms);
-				if (bounceTraced)
+				// (the bounced light's pictures are held only while it is gathered; switched on again, it starts from none, as
+				// after a change of the frame's size)
+				if (!bouncing)
+					closeBounce();
+				if (bounceTraced) {
+					ensureBounce();
 					device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], List.of(new TextureBinding(0, mirror, layerSampler),
 						new TextureBinding(1, depthCopy, layerSampler), new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler),
 						new TextureBinding(3, normal, layerSampler)), uniforms);
+				}
 				// the lamps' answers, while they are still in the tracer's image: steadied for the lighting pass, and kept aside
 				// for the light in the air, which is drawn after the late rays have taken the image over
 				if (lightCount > 0) {
@@ -2496,6 +2510,74 @@ public final class TerrainRenderer implements AutoCloseable {
 		steadyLampsHeld[steadyTurn] = region;
 		lampsSteadied = true;
 		airLampsMade = air;
+	}
+
+	/**
+	 * Makes the pictures only the rays' passes use, the first frame rays are sent at the G-buffer's size: the sun's answer
+	 * and its colour steadied over time, and water's surface for the mirrored and late rays. With rays off, or failed, they
+	 * are never made, which at 3840x2160 is about 190 MB not taken. The bounced light's are made apart (ensureBounce).
+	 */
+	private void ensureTracedTargets() {
+		if (steadySun[0] != null)
+			return;
+		for (int i = 0; i < 2; i++) {
+			steadySun[i] = layer("traced sun, steadied " + i, TextureFormat.R32F);
+			// (ten bits a colour: steadied a little at a time, eight bits would stop short of the colour by a few steps)
+			steadyTint[i] = layer("traced sun's colour, steadied " + i, TextureFormat.RGB10_A2);
+			steadySunTarget[i] = device.createFramebuffer(new FramebufferDesc("traced sun, steadied " + i, List.of(steadySun[i], steadyTint[i]), null));
+			device.clearColor(steadySunTarget[i], 0, 1, 0, 0, 0);
+			device.clearColor(steadySunTarget[i], 1, 1, 1, 1, 1);
+		}
+		waterDepth = layer("water's surface", TextureFormat.R32F);
+		waterDepthBuffer = layer("water's surface, depth", TextureFormat.DEPTH32F);
+		waterDepthTarget = device.createFramebuffer(new FramebufferDesc("water's surface", List.of(waterDepth), waterDepthBuffer));
+	}
+
+	/**
+	 * Makes the bounced light's two pictures the first frame it is gathered (about 127 MB at 3840x2160), cleared to no
+	 * light as they were when they were made with the G-buffer.
+	 */
+	private void ensureBounce() {
+		if (gatheredBounce[0] != null)
+			return;
+		for (int i = 0; i < 2; i++) {
+			gatheredBounce[i] = layer("bounced light " + i, TextureFormat.RGBA16F);
+			gatheredBounceTarget[i] = device.createFramebuffer(new FramebufferDesc("bounced light " + i, List.of(gatheredBounce[i]), null));
+			device.clearColor(gatheredBounceTarget[i], 0, 0, 0, 0, 0);
+		}
+	}
+
+	/** Lets go of the bounced light's pictures (when it is not gathered, with the rays' other pictures, and with the G-buffer). */
+	private void closeBounce() {
+		if (gatheredBounce[0] == null)
+			return;
+		for (int i = 0; i < 2; i++) {
+			gatheredBounceTarget[i].close();
+			gatheredBounce[i].close();
+			gatheredBounceTarget[i] = null;
+			gatheredBounce[i] = null;
+		}
+	}
+
+	/** Lets go of every picture only the rays' passes use (with the G-buffer, and when there are no rays to send). */
+	private void closeTracedTargets() {
+		closeBounce();
+		if (steadySun[0] == null)
+			return;
+		for (int i = 0; i < 2; i++) {
+			steadySunTarget[i].close();
+			steadySun[i].close();
+			steadyTint[i].close();
+			steadySunTarget[i] = null;
+			steadySun[i] = null;
+			steadyTint[i] = null;
+		}
+		waterDepthTarget.close();
+		waterDepth.close();
+		waterDepthBuffer.close();
+		waterDepthTarget = null;
+		waterDepth = null;
+		waterDepthBuffer = null;
 	}
 
 	/** Lets go of the lamps' steadied pictures (with the G-buffer, and when there are no rays to steady). */
@@ -2934,6 +3016,9 @@ public final class TerrainRenderer implements AutoCloseable {
 	private void ensureForeignCopy() {
 		if (foreignTarget != null)
 			return;
+		foreignColor = layer("foreign colour", TextureFormat.RGBA8);
+		foreignDepth = layer("foreign depth", TextureFormat.R32F);
+		foreignTarget = device.createFramebuffer(new FramebufferDesc("foreign copy", List.of(foreignColor, foreignDepth), null));
 	}
 
 	private void relightForeign(View view, boolean timed) {
@@ -3295,9 +3380,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		depthCopy = layer("depth", TextureFormat.R32F);
 		sharedDepth = device.importTexture("game depth", view.depthHandle());
 		gbuffer = device.createFramebuffer(new FramebufferDesc("g-buffer", List.of(albedo, normal, material, light, depthCopy), sharedDepth));
-		foreignColor = layer("foreign colour", TextureFormat.RGBA8);
-		foreignDepth = layer("foreign depth", TextureFormat.R32F);
-		foreignTarget = device.createFramebuffer(new FramebufferDesc("foreign copy", List.of(foreignColor, foreignDepth), null));
 		shafts = device.createTexture(TextureDesc.of("g-buffer/light in the air", Math.max(1, gbufferWidth / 2), Math.max(1, gbufferHeight / 2), TextureFormat.RGBA8,
 			MemoryCategory.FRAME));
 		shaftsTarget = device.createFramebuffer(new FramebufferDesc("light in the air", List.of(shafts), null));
@@ -3306,22 +3388,6 @@ public final class TerrainRenderer implements AutoCloseable {
 				MemoryCategory.FRAME));
 			bloomTarget[i] = device.createFramebuffer(new FramebufferDesc("bloom " + i, List.of(bloom[i]), null));
 		}
-		for (int i = 0; i < 2; i++) {
-			steadySun[i] = layer("traced sun, steadied " + i, TextureFormat.R32F);
-			// (ten bits a colour: steadied a little at a time, eight bits would stop short of the colour by a few steps)
-			steadyTint[i] = layer("traced sun's colour, steadied " + i, TextureFormat.RGB10_A2);
-			steadySunTarget[i] = device.createFramebuffer(new FramebufferDesc("traced sun, steadied " + i, List.of(steadySun[i], steadyTint[i]), null));
-			device.clearColor(steadySunTarget[i], 0, 1, 0, 0, 0);
-			device.clearColor(steadySunTarget[i], 1, 1, 1, 1, 1);
-		}
-		for (int i = 0; i < 2; i++) {
-			gatheredBounce[i] = layer("bounced light " + i, TextureFormat.RGBA16F);
-			gatheredBounceTarget[i] = device.createFramebuffer(new FramebufferDesc("bounced light " + i, List.of(gatheredBounce[i]), null));
-			device.clearColor(gatheredBounceTarget[i], 0, 0, 0, 0, 0);
-		}
-		waterDepth = layer("water's surface", TextureFormat.R32F);
-		waterDepthBuffer = layer("water's surface, depth", TextureFormat.DEPTH32F);
-		waterDepthTarget = device.createFramebuffer(new FramebufferDesc("water's surface", List.of(waterDepth), waterDepthBuffer));
 		behindWater = layer("behind water", TextureFormat.RGBA8);
 		behindWaterTarget = device.createFramebuffer(new FramebufferDesc("behind water", List.of(behindWater), null));
 		handBefore = layer("the picture before the hand", TextureFormat.RGBA8);
@@ -3389,19 +3455,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		blendedGlow.close();
 		behindWaterTarget.close();
 		behindWater.close();
-		for (int i = 0; i < 2; i++) {
-			steadySunTarget[i].close();
-			steadySun[i].close();
-			steadyTint[i].close();
-		}
-		for (int i = 0; i < 2; i++) {
-			gatheredBounceTarget[i].close();
-			gatheredBounce[i].close();
-		}
+		closeTracedTargets();
 		closeSteadyLamps();
-		waterDepthTarget.close();
-		waterDepth.close();
-		waterDepthBuffer.close();
 		shaftsTarget.close();
 		for (int i = 0; i < 3; i++) {
 			bloomTarget[i].close();
