@@ -574,7 +574,29 @@ public final class TerrainRenderer implements AutoCloseable {
 	private double[][] lightCandidates = new double[128][];
 	private int candidateCount;
 	private static final Comparator<double[]> NEAREST_FIRST = Comparator.comparingDouble(candidate -> candidate[0]);
-	private final TerrainStreamer.LightVisitor candidateVisitor = (x, y, z, reach, red, green, blue) -> candidate(x, y, z, reach, red, green, blue, -1);
+	/**
+	 * The terrain's lights as last walked (TerrainStreamer.forEachLightNear), seven numbers each, from within LIGHT_RANGE
+	 * and TERRAIN_SLACK more of where they were walked from, with the lights' version then. While the version stands and
+	 * the camera is within TERRAIN_SLACK of that place, the lights are chosen again from these (each still tested from
+	 * where the camera is now, as before) and the loaded world is not walked: a glow squid in range, or a Veil light that
+	 * flickers or warms up, has them chosen again every frame (review LMP2).
+	 */
+	private double[] terrainLights = new double[7 * 64];
+	private int terrainLightCount, terrainLightsVersion = -1;
+	private double terrainLightsX, terrainLightsY, terrainLightsZ;
+	private static final double TERRAIN_SLACK = 2;
+	private final TerrainStreamer.LightVisitor terrainLightKeeper = (x, y, z, reach, red, green, blue) -> {
+		if ((terrainLightCount + 1) * 7 > terrainLights.length)
+			terrainLights = java.util.Arrays.copyOf(terrainLights, terrainLights.length * 2);
+		int at = terrainLightCount++ * 7;
+		terrainLights[at] = x;
+		terrainLights[at + 1] = y;
+		terrainLights[at + 2] = z;
+		terrainLights[at + 3] = reach;
+		terrainLights[at + 4] = red;
+		terrainLights[at + 5] = green;
+		terrainLights[at + 6] = blue;
+	};
 	private double[] extraLights = new double[0];
 	private double[] creatureLights = new double[0];
 	/** Lights from outside that the game's light levels know nothing of (AddedLights), and which of them were chosen. */
@@ -1355,7 +1377,20 @@ public final class TerrainRenderer implements AutoCloseable {
 		gatheredY = view.cameraY();
 		gatheredZ = view.cameraZ();
 		candidateCount = 0;
-		terrain.forEachLightNear(gatheredX, gatheredY, gatheredZ, LIGHT_RANGE, candidateVisitor);
+		double kx = gatheredX - terrainLightsX, ky = gatheredY - terrainLightsY, kz = gatheredZ - terrainLightsZ;
+		if (terrain.lightsVersion() != terrainLightsVersion || kx * kx + ky * ky + kz * kz > TERRAIN_SLACK * TERRAIN_SLACK) {
+			terrainLightCount = 0;
+			terrainLightsVersion = terrain.lightsVersion();
+			terrainLightsX = gatheredX;
+			terrainLightsY = gatheredY;
+			terrainLightsZ = gatheredZ;
+			terrain.forEachLightNear(gatheredX, gatheredY, gatheredZ, LIGHT_RANGE + TERRAIN_SLACK, terrainLightKeeper);
+		}
+		for (int i = 0; i < terrainLightCount; i++) {
+			int at = i * 7;
+			candidate(terrainLights[at], terrainLights[at + 1], terrainLights[at + 2], terrainLights[at + 3], terrainLights[at + 4], terrainLights[at + 5],
+				terrainLights[at + 6], -1);
+		}
 		for (int i = 0; i + 7 <= extraLights.length; i += 7)
 			candidate(extraLights[i], extraLights[i + 1], extraLights[i + 2], extraLights[i + 3], extraLights[i + 4], extraLights[i + 5], extraLights[i + 6], -1);
 		for (int i = 0; i + AddedLights.NUMBERS <= creatureLights.length; i += AddedLights.NUMBERS)
