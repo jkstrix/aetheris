@@ -117,6 +117,27 @@ class CrossingStrengthTest {
 		assertFalse(strength.frame(arrived, 0, 0, 0.5f, false, ticks + 1).shown());
 	}
 
+	/**
+	 * The game sets the loading screen and draws one frame before it makes the new player: that frame, with the old player
+	 * still the game's, is already between the worlds (all tear, not the old player's strength), for a survival player at
+	 * the top and for a creative one sent after a tick alike; and the new player after it is taken as crossed.
+	 */
+	@Test
+	void theFrameBeforeTheNewPlayerIsBetweenTheWorlds() {
+		for (float top : new float[] {1, UP}) {
+			CrossingStrength strength = new CrossingStrength();
+			Object old = new Object(), arrived = new Object();
+			strength.frame(old, Math.max(0, top - UP), top, 0.5f, false, 9);
+			Moment forced = strength.frame(old, Math.max(0, top - UP), top, 0.5f, true, 9);
+			assertEquals(Phase.BETWEEN, forced.phase());
+			assertEquals(1, forced.strength());
+			assertEquals(Phase.BETWEEN, strength.frame(arrived, Math.max(0, top - UP), top, 0.5f, true, 0).phase());
+			assertEquals(Phase.ARRIVING, strength.frame(arrived, Math.max(0, top - UP), top, 0.5f, false, 3).phase());
+		}
+		// a loading screen with no strength (another way between the worlds) is nothing
+		assertFalse(new CrossingStrength().frame(new Object(), 0, 0, 0.5f, true, 0).shown());
+	}
+
 	/** A creative player is sent after a single tick: the arrival still takes its second, by the player's own ticks. */
 	@Test
 	void aCreativePlayersArrivalStillTakesItsSecond() {

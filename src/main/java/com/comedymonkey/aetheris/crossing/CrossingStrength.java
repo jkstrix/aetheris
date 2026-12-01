@@ -15,7 +15,8 @@ package com.comedymonkey.aetheris.crossing;
  * <ul>
  * <li>While the loading screen is shown, the crossing is held at its height, the screen all tear ({@link Phase#BETWEEN}).
  * The copied numbers are not interpolated there: they stand still while the partial tick goes on round, and the
- * interpolated strength would run up and back twenty times a second.</li>
+ * interpolated strength would run up and back twenty times a second. So is the one frame the game draws with the
+ * loading screen before the new player is made, the old player's strength above nothing.</li>
  * <li>Afterwards the tear burns away ({@link Phase#ARRIVING}): at the game's own falling strength, but never faster than
  * {@link #ARRIVAL_SECONDS} of game time from the first frame without the loading screen, so that a creative player,
  * sent through after a single tick, still sees the arrival. The first frames in the new world can show the copied
@@ -105,8 +106,12 @@ public final class CrossingStrength {
 	}
 
 	private Moment ordinary(float before, float now, float partial, boolean loadingScreen) {
-		// (a loading screen without a crossing: held, not interpolated, for the reason given above)
-		float strength = clamp(loadingScreen ? Math.max(before, now) : interpolated(before, now, partial));
+		if (loadingScreen)
+			// the loading screen with a strength, before the new player is made: the frame the game draws as it switches
+			// worlds (Minecraft.setLevel sets the screen and forces a tick while the old player is still the game's). The
+			// worlds are being switched, so it is between them already: all tear, as the frames after it
+			return Math.max(before, now) > 0 ? new Moment(1, Phase.BETWEEN) : Moment.NONE;
+		float strength = clamp(interpolated(before, now, partial));
 		if (strength <= 0)
 			return Moment.NONE;
 		return new Moment(strength, now < before ? Phase.BACKING_OUT : Phase.GOING_IN);

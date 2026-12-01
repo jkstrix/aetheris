@@ -155,6 +155,16 @@ classes are in its `NOT_DEPENDED_ON` (the wobble's hook is a new method in `Game
   engine's frame number is checked). In any other frame the screen is the game's own. Verified: the world is drawn while
   the loading screen is shown (`GameRenderer.render` draws the level whenever there is one), and `Screen.render` draws the
   background first.
+  **Except one frame** (seen by the owner on 2026-12-01 as a purple flash as the world loads): `Minecraft.setLevel` sets
+  the screen and then forces a tick, `runTick(false)`, which renders a frame with the world left out, so the crossing was
+  not drawn under it and the purple showed. Now, in a loading screen frame in which the crossing was not drawn, if a
+  crossing was shown at the last frame and the conditions hold, `PortalCrossing.coverLoadingScreen` draws it there and
+  then, from the screen's `renderBackground` (the interface queued so far flushed first), into the main target, and the
+  background is left out. The old player and the old world are still the game's at that moment, so `CrossingStrength`
+  takes the loading screen with the old player's strength above nothing as between the worlds already (all tear; before,
+  it was "going in" at the old strength, and the screen's guard let the purple through). The copy it reads is the cleared
+  target, which an all-tear screen never shows. Seen in the test game's log: the forced frame now drawn as between the
+  worlds; seen by the owner, 2026-12-01: "Perfect".
 
 The conditions (`Crossing.replacesGame`): the setting on, the look above 0, the engine drawing the world (so F10 gives the
 game's own effects back at once), the picture shown (not a debug layer, not a panoramic screenshot), a player, and not

@@ -10,6 +10,8 @@ import com.comedymonkey.aetheris.crossing.CrossingPass;
 import com.comedymonkey.aetheris.crossing.CrossingStrength;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ReceivingLevelScreen;
 import net.minecraft.client.player.LocalPlayer;
@@ -82,6 +84,34 @@ public final class PortalCrossing {
 		EngineController controller = AetherisClient.controller();
 		Engine engine = controller == null ? null : controller.engine();
 		return engine != null && allTearFrame == engine.frames() && engine.crossing().drawnIn(engine.frames()) && replacesGame();
+	}
+
+	/**
+	 * From the mixin, as the Nether portal's loading screen is about to draw its background: {@link #coversLoadingScreen},
+	 * and besides, in a frame in which the world was not drawn, the crossing drawn now beneath the screen. The game draws
+	 * one such frame as it switches worlds (Minecraft.setLevel's forced tick renders with the world left out), so the
+	 * crossing had not been drawn beneath the screen and the purple flashed through. While the conditions hold, the
+	 * crossing is worked out and drawn now into the main target; the player having a portal's strength, it is held all tear
+	 * (CrossingStrength: the old player is still the game's then, and the loading screen with a strength is between the
+	 * worlds) and the background is left out. Otherwise (no strength, another kind of crossing) nothing is drawn and the
+	 * screen is the game's own.
+	 */
+	public static boolean coverLoadingScreen() {
+		if (coversLoadingScreen())
+			return true;
+		EngineController controller = AetherisClient.controller();
+		Engine engine = controller == null ? null : controller.engine();
+		Minecraft mc = Minecraft.getInstance();
+		if (engine == null || mc.level == null || !controller.drawsTerrain() || engine.crossing().drawnIn(engine.frames()) || !replacesGame())
+			return false;
+		RenderTarget main = mc.getMainRenderTarget();
+		try {
+			worldFinished(engine, main.getColorTextureId(), main.width, main.height);
+		} catch (RuntimeException | Error e) {
+			controller.fail("drawing the portal crossing beneath the loading screen", e);
+			return false;
+		}
+		return coversLoadingScreen();
 	}
 
 	/**
