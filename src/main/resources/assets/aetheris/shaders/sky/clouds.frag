@@ -1,7 +1,7 @@
 #version 460 core
-// The engine's clouds, drawn over the finished solid world and under the water and glass: for each pixel, where its
-// line of sight passes through the cloud layer's underside and its top, how much cloud is there, and whether the
-// anything already drawn is in front of it.
+// The engine's clouds, drawn over the finished solid world and loaded water and glass: for each pixel, where its line
+// of sight passes through the cloud layer, how much cloud is there, and whether anything already drawn (including water
+// this frame) is nearer.
 
 #include "lib/terrain_frame.glsl"
 #include "lib/sky.glsl"

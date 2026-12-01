@@ -81,27 +81,3 @@ float cloudShadow(vec3 position) {
 	float end = max(1000.0, uFar.y);
 	return 1.0 - min(cloud * 1.15, 0.92) * (1.0 - smoothstep(end * 0.6, end, length(under.xz)));
 }
-
-// Whether a cloud the engine drew lies on the line of sight to a surface nearer than that surface. Clouds are colour on
-// the frame only (no depth), so blended water drawn after would otherwise cover them when the camera is above the layer
-// and looks down at loaded water.
-bool cloudOccludesSurface(vec3 position, float surfaceAhead) {
-	if (uClouds.z < 0.5)
-		return false;
-	vec3 direction = normalize(position);
-	float aheadPer = (uViewProjection * vec4(direction, 0.0)).w;
-	if (aheadPer <= 0.0)
-		return false;
-	float under = uClouds.x, top = uClouds.x + CLOUD_THICK;
-	float from = 0.0, leaves = 1.0e9;
-	if (abs(direction.y) > 1.0e-5) {
-		float a = under / direction.y, b = top / direction.y;
-		from = max(min(a, b), 0.0);
-		leaves = min(max(a, b), leaves);
-	} else if (under > 0.0 || top < 0.0)
-		return false;
-	float surfaceAlong = surfaceAhead / aheadPer;
-	if (leaves <= from || from >= surfaceAlong)
-		return false;
-	return cloudAt(cloudPlace(direction * from)) > 0.002;
-}

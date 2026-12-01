@@ -2625,8 +2625,9 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/**
-	 * Draws the clouds over the finished solid world, before the water and glass, which are then drawn over them. Whatever
-	 * has been drawn nearer than a cloud hides it: terrain, entities, other mods' geometry alike (the game's own depth).
+	 * Draws the clouds over the finished solid world and over loaded water and glass, blended on top. The depth copy is the
+	 * game's frame after blended terrain, so a cloud is kept only where it is nearer than whatever has been drawn at the
+	 * pixel, and nearer water still wins where it is in front (B14).
 	 */
 	private void drawClouds(View view) {
 		if (!cloudsActive(view) || layerShown() || gbuffer == null || view.targetWidth() != gbufferWidth
@@ -2931,7 +2932,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		// it, and before the water and glass, through which it is seen
 		if (afterRelight != null)
 			afterRelight.run();
-		drawClouds(view);
 		timings.begin(BLENDED);
 		try {
 			// Which blended sections are in view is found out first: with none (no water or glass to be seen), the copy
@@ -2954,6 +2954,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		} finally {
 			timings.end(BLENDED);
 		}
+		drawClouds(view);
 		// The light in the air is laid over everything, the water and glass included, so it comes after them. (It came
 		// before them at first, and near water, which it never reached, did not match far water, which it did.)
 		drawVolumetric(view);

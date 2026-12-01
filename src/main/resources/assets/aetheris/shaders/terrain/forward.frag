@@ -204,9 +204,6 @@ void main() {
 	if (fluid && dot(vNormal, toCamera) > 0.0) {
 		vec2 screen = gl_FragCoord.xy / vec2(textureSize(uBehind, 0));
 		float surfaceAhead = (uViewProjection * vec4(vPosition, 1.0)).w;
-		// Loaded water is drawn after the clouds, but clouds do not write depth; hide water the clouds already cover.
-		if (vNormal.y > 0.9 && cloudOccludesSurface(vPosition, surfaceAhead))
-			discard;
 		// how much water the line of sight goes through before it meets the bottom
 		float water = clamp(terrainDistance(screen) - surfaceAhead, 0.0, 10.0);
 		vec3 sight = -toCamera;
