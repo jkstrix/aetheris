@@ -58,6 +58,10 @@ $Definitions = [ordered]@{
 	'lake'              = "cmd time set 6000`ncmd tp @s -100.5 120 640.5 180 30"
 	# hills behind hills west of the street at noon: terrain layered in depth, for overdraw and draw order
 	'hills'             = "cmd time set 6000`ncmd tp @s -260.5 110 520.5 -90 15"
+	# not in the default set: the lifetimes batch 4 changed, worked through in the street, for a run under -Validation
+	# (traced shadows off and on, DLSS with frame generation on and off, presenting off and on, twenty window sizes, the
+	# engine off and on twice), then the devices' objects and memory (vkmem) before its report
+	'toggles'           = "cmd time set 18000`ncmd tp @s -180.5 231.5 520.5 -90 10`nwait 5`nset tracedShadows false`nwait 3`nset tracedShadows true`nwait 5`nset dlss true`nset renderScale 67`nwait 8`nset frameGeneration true`nwait 8`nset frameGeneration false`nwait 3`nset dlss false`nset renderScale 100`nwait 3`nset presentThroughVulkan false`nwait 3`nset presentThroughVulkan true`nwait 3`n" + ((1..10 | ForEach-Object { "window 1600 900`nwait 1`nwindow 1920 1080`nwait 1" }) -join "`n") + "`nwindow 3840 2160`nwait 3`nengine off`nwait 3`nengine on`nwait 10`nengine off`nwait 3`nengine on`nwait 10`nvkmem"
 }
 
 function Game-Process {
