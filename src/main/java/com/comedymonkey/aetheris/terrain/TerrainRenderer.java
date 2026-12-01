@@ -1760,6 +1760,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			}
 			if (pass == Pass.OPAQUE) {
 				lastView = view;
+				// (a new frame: the blended sections are gathered afresh for it)
+				blendedGathered = false;
 				foreignRelit = false;
 				lateRays = null;
 				takeMotionView(view);
@@ -3387,16 +3389,30 @@ public final class TerrainRenderer implements AutoCloseable {
 		gbuffer = null;
 	}
 
-	/** Finds the sections with blended geometry that are in view. */
+	/**
+	 * Finds the sections with blended geometry that are in view; or keeps those found already this frame for the same view
+	 * (with rays they were gathered for the mirrored rays' water and again for the late rays, and the overlay counted their
+	 * triangles twice: review TR4). Blended meshes are stored and sorted again only in the streamer's frame, before any
+	 * pass, so what was found stands for the frame.
+	 */
 	private void gatherTranslucent(View view) {
+		Matrix4fc seen = steady(view);
+		if (blendedGathered && gatheredMatrix.equals(seen) && gatherX == view.cameraX() && gatherY == view.cameraY() && gatherZ == view.cameraZ())
+			return;
 		pool.addAll(items);
 		items.clear();
-		frustum.set(steady(view));
+		frustum.set(seen);
 		gatherX = view.cameraX();
 		gatherY = view.cameraY();
 		gatherZ = view.cameraZ();
 		terrain.forEachTranslucent(gatherVisitor);
+		gatheredMatrix.set(seen);
+		blendedGathered = true;
 	}
+
+	/** The view the blended sections in items were gathered for this frame (gatherTranslucent); not set until they are. */
+	private final Matrix4f gatheredMatrix = new Matrix4f();
+	private boolean blendedGathered;
 
 	/** Takes one section with blended geometry for drawing, if it is in the view being gathered for. */
 	private void gather(long section, GeometryArena.Range range, int vertices) {
