@@ -130,7 +130,7 @@ public final class PortalCrossing {
 		// the game's time, and the time the portal's own look is drawn at (AetherisClient.view: wrapping at 180 seconds)
 		float lookPartial = mc.getTimer().getGameTimeDeltaPartialTick(false);
 		long gameTime = mc.level == null ? 0 : mc.level.getGameTime();
-		pass.setTimed(AetherisConfig.showOverlay() || Boolean.getBoolean("aetheris.devScreenshots") || DevRemote.ENABLED);
+		pass.setTimed(AetherisConfig.showOverlay() || FrameMarks.DEV_REPORTS);
 		Crossing.Frame frame = new Crossing.Frame(conditions, who, partial, mc.screen instanceof ReceivingLevelScreen, (gameTime + (double) partial) / 20.0,
 			(gameTime % 3600 + lookPartial) / 20f, mc.options.screenEffectScale().get().floatValue(), mc.options.hideLightningFlash().get(),
 			CrossingOverrides.read(System::getProperty), colourHandle, width, height, engine.frames());

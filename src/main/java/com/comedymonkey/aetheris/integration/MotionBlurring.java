@@ -80,7 +80,7 @@ final class MotionBlurring {
 		halvedForGeneration = FrameGenerating.active() && mc.screen == null;
 		halfShutter = MotionBlur.halfShutter(AetherisConfig.MOTION_BLUR_SHUTTER.get(), halvedForGeneration);
 		boolean known = why != ShutterClock.Reference.NONE;
-		blur.setTimed(AetherisConfig.showOverlay() || Boolean.getBoolean("aetheris.devScreenshots") || DevRemote.ENABLED);
+		blur.setTimed(AetherisConfig.showOverlay() || FrameMarks.DEV_REPORTS);
 		blur.velocity(new MotionBlur.Frame(depthHandle, RenderSize.renderWidth(), RenderSize.renderHeight(), RenderSize.outputWidth(), RenderSize.outputHeight(),
 			view.viewProjection(), view.jitterX(), view.jitterY(), known ? CLOCK.referenceView() : null,
 			known ? (float) (view.cameraX() - CLOCK.referenceX()) : 0, known ? (float) (view.cameraY() - CLOCK.referenceY()) : 0,

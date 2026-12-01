@@ -84,7 +84,7 @@ final class AutoExposure {
 		}
 		active = true;
 		ExposureMeter meter = engine.exposureMeter();
-		meter.setTimed(AetherisConfig.showOverlay() || Boolean.getBoolean("aetheris.devScreenshots") || DevRemote.ENABLED);
+		meter.setTimed(AetherisConfig.showOverlay() || FrameMarks.DEV_REPORTS);
 		float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
 		now = (mc.level.getGameTime() + (double) partial) / 20.0;
 		instant = Double.isNaN(instant) ? now : Math.max(instant, now);

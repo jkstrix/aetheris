@@ -43,6 +43,9 @@ import net.neoforged.neoforge.common.NeoForge;
  * nothing beyond asking the {@link EngineController}, which does nothing while the engine is off.
  */
 public final class AetherisClient {
+	/** -Daetheris.devScreenshots and -Daetheris.devTraced, read once: neither changes while the game runs (review TD3). */
+	private static final boolean DEV_SCREENSHOTS = Boolean.getBoolean("aetheris.devScreenshots"), DEV_TRACED = Boolean.getBoolean("aetheris.devTraced");
+
 	public static final String MOD_ID = "aetheris";
 
 	private static final KeyMapping TOGGLE_ENGINE = new KeyMapping("key.aetheris.toggle_engine", KeyConflictContext.IN_GAME,
@@ -826,7 +829,7 @@ public final class AetherisClient {
 
 	private static void settings(Minecraft mc, TerrainRenderer renderer, float[] sun, boolean fresh) {
 		// the stages are timed only while their figures are shown or being written down
-		boolean timed = AetherisConfig.showOverlay() || Boolean.getBoolean("aetheris.devScreenshots") || DevRemote.ENABLED;
+		boolean timed = AetherisConfig.showOverlay() || FrameMarks.DEV_REPORTS;
 		renderer.timings().setWanted(timed);
 		controller.engine().upscaler().timings().setWanted(timed);
 		renderer.setPbrAtlases(McPbrAtlases.latest());
@@ -878,7 +881,7 @@ public final class AetherisClient {
 		renderer.setTracedRefraction(AetherisConfig.TRACED_REFRACTION.get());
 		renderer.setTracedRayShares(AetherisConfig.TRACED_LAMP_RAYS.get(), AetherisConfig.TRACED_BOUNCE_RAYS.get());
 		renderer.setTracedFaintLamps(AetherisConfig.TRACED_FAINT_LAMPS.get());
-		boolean traced = (AetherisConfig.TRACED_SHADOWS.get() || Boolean.getBoolean("aetheris.devTraced")) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
+		boolean traced = (AetherisConfig.TRACED_SHADOWS.get() || DEV_TRACED) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
 		com.comedymonkey.aetheris.terrain.SunTracer tracerBefore = renderer.sunTracer();
 		// (the driver's compiled pipeline is kept in the game's folder, so a restart does not compile it again; and the new
 		// tracer is given to the renderer as it is made, so that a failure there counts as its failing to start)
@@ -893,7 +896,7 @@ public final class AetherisClient {
 			EntityCapture.forget();
 			BlockEntityCapture.forget();
 			LOGGER.info("Traced shadows are on");
-		} else if (fresh && Boolean.getBoolean("aetheris.devScreenshots") && tracer != null && ++tracedShadowsFrames % 600 == 0) {
+		} else if (fresh && DEV_SCREENSHOTS && tracer != null && ++tracedShadowsFrames % 600 == 0) {
 			LOGGER.info("{}", renderer.sunTracer().stats());
 		}
 		// under water: how deep the camera is, found by going up through the water from it, and what lies on the water
