@@ -36,7 +36,10 @@ final class CreatureLights {
 	static void update(Minecraft mc, TerrainRenderer renderer, float partialTick, double cameraX, double cameraY, double cameraZ) {
 		int count = 0;
 		if (mc.level != null && AetherisConfig.LIGHT_SOURCES.get()) {
-			for (Entity entity : mc.level.entitiesForRendering()) {
+			// (the frame's list, which the entities' capture has usually made already)
+			java.util.ArrayList<Entity> all = FrameEntities.of(mc.level);
+			for (int e = 0; e < all.size(); e++) {
+				Entity entity = all.get(e);
 				if (count == MOST)
 					break;
 				if (!(entity instanceof GlowSquid squid) || squid.isInvisible())

@@ -143,6 +143,23 @@ class EntityCaptureTest {
 	}
 
 	@Test
+	void theMarkAndTheReachWithThePlaceAndChangesWorkedOutOnceAreAsWorkedOutEachTime() throws ReflectiveOperationException {
+		ArmorStand stand = standAt(3, 0, 4);
+		// (between ticks: a tick ago it was elsewhere, so where it is drawn depends on the moment)
+		stand.xOld -= 0.7;
+		stand.zOld += 0.4;
+		stand.hurtTime = 3;
+		double limit = (double) reach() * reach();
+		for (float partialTick : new float[] {0, 0.3f, 0.95f}) {
+			double x = net.minecraft.util.Mth.lerp(partialTick, stand.xOld, stand.getX()), y = net.minecraft.util.Mth.lerp(partialTick, stand.yOld, stand.getY()),
+				z = net.minecraft.util.Mth.lerp(partialTick, stand.zOld, stand.getZ());
+			assertEquals(EntityCapture.mark(17, stand, partialTick), EntityCapture.mark(17, stand, partialTick, x, y, z, EntityCapture.changes(stand)));
+			assertEquals(EntityCapture.given(stand, partialTick, CAMERA_X, CAMERA_Y, CAMERA_Z, limit),
+				EntityCapture.given(stand, x, y, z, CAMERA_X, CAMERA_Y, CAMERA_Z, limit));
+		}
+	}
+
+	@Test
 	void theShapesAreTakenAgainWhenAnEntityMovesTurnsOrTicksAndNotForANewFrameAlone() {
 		ArmorStand stand = standAt(3, 0, 4);
 		long still = EntityCapture.mark(17, stand, 0.5f);

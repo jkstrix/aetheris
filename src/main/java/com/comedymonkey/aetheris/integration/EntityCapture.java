@@ -206,19 +206,23 @@ final class EntityCapture {
 		IN_REACH.clear();
 		double farDraws = 0;
 		int near = 0;
-		for (Entity entity : mc.level.entitiesForRendering())
-			if (given(entity, partialTick, cameraX, cameraY, cameraZ, limit)) {
+		ArrayList<Entity> all = FrameEntities.of(mc.level);
+		for (int e = 0; e < all.size(); e++) {
+			Entity entity = all.get(e);
+			// (where it is drawn this frame, worked out once and used for the reach, the mark and the drawing)
+			double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()),
+				z = Mth.lerp(partialTick, entity.zOld, entity.getZ());
+			if (given(entity, x, y, z, cameraX, cameraY, cameraZ, limit)) {
 				int i = IN_REACH.size();
 				if (i == marks.length)
 					grow();
-				double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()),
-					z = Mth.lerp(partialTick, entity.zOld, entity.getZ());
 				xs[i] = x;
 				ys[i] = y;
 				zs[i] = z;
 				yaws[i] = yaw(entity, partialTick);
-				changes[i] = changes(entity);
-				long mark = mark(17, entity, partialTick);
+				long changed = changes(entity);
+				changes[i] = changed;
+				long mark = mark(17, entity, partialTick, x, y, z, changed);
 				marks[i] = mark;
 				double dx = x - cameraX, dy = y - cameraY, dz = z - cameraZ, away = dx * dx + dy * dy + dz * dz;
 				// near: within NEAR, or the player, what it looks out of, what it rides and rides with, its fishing hook
@@ -232,6 +236,7 @@ final class EntityCapture {
 				IN_REACH.add(entity);
 				now = now * 31 + mark;
 			}
+		}
 		countedFrames++;
 		countedInReach += IN_REACH.size();
 		countedNear += near;
@@ -369,8 +374,13 @@ final class EntityCapture {
 	 * {@code limit} (the reach, squared) of the camera, every way alike.
 	 */
 	static boolean given(Entity entity, float partialTick, double cameraX, double cameraY, double cameraZ, double limit) {
-		double dx = Mth.lerp(partialTick, entity.xOld, entity.getX()) - cameraX, dy = Mth.lerp(partialTick, entity.yOld, entity.getY()) - cameraY,
-			dz = Mth.lerp(partialTick, entity.zOld, entity.getZ()) - cameraZ;
+		return given(entity, Mth.lerp(partialTick, entity.xOld, entity.getX()), Mth.lerp(partialTick, entity.yOld, entity.getY()),
+			Mth.lerp(partialTick, entity.zOld, entity.getZ()), cameraX, cameraY, cameraZ, limit);
+	}
+
+	/** As {@link #given(Entity, float, double, double, double, double)}, with where it is drawn this frame already worked out. */
+	static boolean given(Entity entity, double x, double y, double z, double cameraX, double cameraY, double cameraZ, double limit) {
+		double dx = x - cameraX, dy = y - cameraY, dz = z - cameraZ;
 		// (nor a player watching as a spectator, whom the game draws to other spectators as a floating head)
 		return !(dx * dx + dy * dy + dz * dz > limit) && !entity.isInvisible() && !entity.isSpectator();
 	}
@@ -384,8 +394,15 @@ final class EntityCapture {
 	 * with each tick), and every frame while its limbs are in motion; its head and its body's turn; and its {@link #changes}.
 	 */
 	static long mark(long mark, Entity entity, float partialTick) {
-		double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()),
-			z = Mth.lerp(partialTick, entity.zOld, entity.getZ());
+		return mark(mark, entity, partialTick, Mth.lerp(partialTick, entity.xOld, entity.getX()), Mth.lerp(partialTick, entity.yOld, entity.getY()),
+			Mth.lerp(partialTick, entity.zOld, entity.getZ()), changes(entity));
+	}
+
+	/**
+	 * As {@link #mark(long, Entity, float)}, with where it is drawn this frame and its {@link #changes} already worked out
+	 * (the capture has both for every entity in reach, and each was worked out twice an entity a frame).
+	 */
+	static long mark(long mark, Entity entity, float partialTick, double x, double y, double z, long changes) {
 		long now = mark * 31 + entity.getId();
 		now = now * 31 + Double.doubleToLongBits(x) * 3 + Double.doubleToLongBits(y) * 5 + Double.doubleToLongBits(z) * 7;
 		now = now * 31 + Float.floatToIntBits(Mth.lerp(partialTick, entity.yRotO, entity.getYRot()));
@@ -398,7 +415,7 @@ final class EntityCapture {
 				now = now * 31 + Float.floatToIntBits(partialTick);
 			now = now * 31 + Float.floatToIntBits(Mth.rotLerp(partialTick, living.yBodyRotO, living.yBodyRot));
 		}
-		return now * 31 + changes(entity);
+		return now * 31 + changes;
 	}
 
 	/**

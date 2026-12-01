@@ -16,7 +16,6 @@ import com.simibubi.create.content.contraptions.render.ClientContraption;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -74,14 +73,17 @@ public final class CreateStructures {
 	/**
 	 * Tells the structures of every contraption there is this frame, with their parts to mesh and where they are. Between
 	 * MovingStructures.beginUpdate and endUpdate, on the render thread.
+	 *
+	 * @param entities every entity the game draws this frame (ClientLevel.entitiesForRendering), as the integration code
+	 *                 lists them once a frame for all that look through them, in the game's order
 	 */
-	public static void update(ClientLevel level, MovingStructures structures, float partialTick) {
+	public static void update(Iterable<? extends Entity> entities, MovingStructures structures, float partialTick) {
 		// (one set kept from frame to frame, and nothing to take out when nothing was kept: in a world with no contraption
 		// this makes nothing at all each frame)
 		seen.clear();
 		long deadline = System.nanoTime() + MESH_BUDGET_NANOS;
 		boolean meshedOne = false;
-		for (Entity entity : level.entitiesForRendering()) {
+		for (Entity entity : entities) {
 			if (!(entity instanceof AbstractContraptionEntity contraptionEntity) || !contraptionEntity.isAliveOrStale())
 				continue;
 			Contraption contraption = contraptionEntity.getContraption();

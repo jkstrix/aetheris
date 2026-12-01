@@ -587,6 +587,9 @@ public final class AetherisClient {
 		} catch (RuntimeException | Error e) {
 			controller.fail("preparing the terrain pass", e);
 			return;
+		} finally {
+			// (the frame's list of entities, shared by the captures above, is not held past them)
+			FrameEntities.clear();
 		}
 		int part = pass == TerrainRenderer.Pass.OPAQUE ? WholeFrame.SOLID_PASS : WholeFrame.BLENDED_PASS;
 		WholeFrame.enter(part);

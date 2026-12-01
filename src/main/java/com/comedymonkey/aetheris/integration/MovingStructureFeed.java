@@ -120,7 +120,7 @@ public final class MovingStructureFeed {
 			}
 			if (CREATE && !createBroken) {
 				try {
-					com.comedymonkey.aetheris.compat.create.CreateStructures.update(level, structures, partialTick);
+					com.comedymonkey.aetheris.compat.create.CreateStructures.update(FrameEntities.of(level), structures, partialTick);
 				} catch (LinkageError | RuntimeException e) {
 					createBroken = true;
 					LOGGER.warn("Create's contraptions could not be read ({}); they cast no shadows of their own this session, and Create draws them as before", e.toString(), e);
