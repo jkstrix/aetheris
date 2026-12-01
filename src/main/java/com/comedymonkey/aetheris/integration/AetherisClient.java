@@ -702,6 +702,16 @@ public final class AetherisClient {
 		return controller != null && controller.drawsTerrain() && Minecraft.getInstance().level != null ? farLimit : 0;
 	}
 
+	/** For development: tiles the client still means to ask the server for. */
+	static int farTilesWaiting() {
+		return farLink == null ? 0 : farLink.tilesWaiting();
+	}
+
+	/** For development: tiles asked for that have not arrived yet. */
+	static int farTilesUnanswered() {
+		return farLink == null ? 0 : farLink.tilesUnanswered();
+	}
+
 	/** Where far terrain's data comes from: the client's link to the world's far terrain (see where it is installed). */
 	private static com.comedymonkey.aetheris.far.FarTileSource farSource() {
 		// a made-up world to develop far terrain against, only when asked for (-Daetheris.devFar=true)

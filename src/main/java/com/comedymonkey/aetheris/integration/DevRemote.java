@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.core.EngineController;
 import com.comedymonkey.aetheris.diag.BenchRun;
+import com.comedymonkey.aetheris.far.render.FarTerrainRenderer;
 import com.comedymonkey.aetheris.diag.FrameLedger;
 import com.comedymonkey.aetheris.diag.WholeFrame;
 
@@ -43,6 +44,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * report &lt;name&gt;                            writes the frame's timings to the log, as the dev pictures do
  * bench &lt;name&gt; &lt;frames&gt;                   times that many frames and logs one line of figures (diag.BenchRun);
  *                                          the next line waits for it, and aetheris-dev/bench-active exists meanwhile
+ * waitfarsettled &lt;timeoutSeconds&gt;          waits until far terrain has no work pending and its resident mesh has been still for a few seconds
  * view &lt;chunks&gt;                             sets the game's render distance
  * window &lt;width&gt; &lt;height&gt;                   sets the window's size, so that runs compare at one size
  * engine on|off                            switches between the engine and vanilla rendering
@@ -65,6 +67,13 @@ final class DevRemote {
 	private static BenchRun bench;
 	private static long benchFrameAt, benchCpuAt;
 	private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
+	/** Waiting for far terrain to finish loading ({@code waitfarsettled}). */
+	private static boolean farSettling;
+	private static long farSettleStarted, farSettleDeadline, farSettleStableSince;
+	private static FarSettle.Snapshot farSettleSnapshot;
+	/** Whether the last {@code waitfarsettled} finished in time; passed into the next {@code bench}. */
+	private static boolean farSettled = true;
+	private static double farSettleSeconds;
 
 	private DevRemote() {}
 
@@ -83,6 +92,10 @@ final class DevRemote {
 		}
 		if (bench != null) {
 			benchFrame(mc, now);
+			return;
+		}
+		if (farSettling) {
+			tickFarSettle(controller, now);
 			return;
 		}
 		if (now < waitUntil)
@@ -127,6 +140,46 @@ final class DevRemote {
 		} catch (RuntimeException e) {
 			LOGGER.warn("Dev remote: \"{}\" failed: {}", line, e.toString());
 		}
+	}
+
+	private static void tickFarSettle(EngineController controller, long now) {
+		FarSettle.Snapshot snapshot = FarSettle.read(controller);
+		if (!snapshot.workClear()) {
+			farSettleStableSince = 0;
+			farSettleSnapshot = snapshot;
+			if (now >= farSettleDeadline)
+				endFarSettle(snapshot, now, false);
+			return;
+		}
+		if (farSettleSnapshot == null || !snapshot.sameResident(farSettleSnapshot)) {
+			farSettleSnapshot = snapshot;
+			farSettleStableSince = now;
+		} else if (farSettleStableSince == 0)
+			farSettleStableSince = now;
+		boolean stable = now - farSettleStableSince >= (long) (FarSettle.STABLE_SECONDS * 1.0e9);
+		if (stable)
+			endFarSettle(snapshot, now, true);
+		else if (now >= farSettleDeadline)
+			endFarSettle(snapshot, now, false);
+	}
+
+	private static void endFarSettle(FarSettle.Snapshot snapshot, long now, boolean ok) {
+		farSettling = false;
+		farSettled = ok;
+		farSettleSeconds = (now - farSettleStarted) / 1.0e9;
+		FarTerrainRenderer.Settlement mesh = snapshot.mesh();
+		if (ok)
+			LOGGER.info(
+				"Far settle: ok in {} s (mesh in flight {}, patches waiting {}, ray meshes {}, gen {}, tiles waiting {}, unanswered {}; {} patches, {} quads, {} MB)",
+				String.format(Locale.ROOT, "%.2f", farSettleSeconds), mesh.meshInFlight(), mesh.patchesWaiting(), mesh.rayMeshes(),
+				snapshot.genPending(), snapshot.tilesWaiting(), snapshot.tilesUnanswered(), mesh.patchesHeld(), mesh.quadsHeld(),
+				String.format(Locale.ROOT, "%.1f", mesh.arenaBytes() / 1048576.0));
+		else
+			LOGGER.warn(
+				"Far settle: TIMEOUT after {} s (mesh in flight {}, patches waiting {}, ray meshes {}, gen {}, tiles waiting {}, unanswered {}; {} patches, {} quads, {} MB)",
+				String.format(Locale.ROOT, "%.2f", farSettleSeconds), mesh.meshInFlight(), mesh.patchesWaiting(), mesh.rayMeshes(),
+				snapshot.genPending(), snapshot.tilesWaiting(), snapshot.tilesUnanswered(), mesh.patchesHeld(), mesh.quadsHeld(),
+				String.format(Locale.ROOT, "%.1f", mesh.arenaBytes() / 1048576.0));
 	}
 
 	private static void benchFrame(Minecraft mc, long now) {
@@ -190,9 +243,22 @@ final class DevRemote {
 				if (tracer != null)
 					LOGGER.info("At the {} picture: {}", rest, tracer.stats());
 			}
+			case "waitfarsettled" -> {
+				double seconds = Double.parseDouble(rest);
+				if (seconds <= 0)
+					throw new IllegalArgumentException("timeout must be positive: " + rest);
+				long start = System.nanoTime();
+				farSettling = true;
+				farSettled = false;
+				farSettleSeconds = 0;
+				farSettleStarted = start;
+				farSettleDeadline = start + (long) (seconds * 1.0e9);
+				farSettleStableSince = 0;
+				farSettleSnapshot = null;
+			}
 			case "bench" -> {
 				String[] parts = rest.split("\\s+", 2);
-				bench = new BenchRun(parts[0], parts.length > 1 ? Integer.parseInt(parts[1]) : 600);
+				bench = new BenchRun(parts[0], parts.length > 1 ? Integer.parseInt(parts[1]) : 600, farSettled, farSettleSeconds);
 				benchFrameAt = 0;
 				try {
 					Files.writeString(benchMarker(mc), parts[0] + "\n");

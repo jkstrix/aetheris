@@ -534,6 +534,20 @@ public final class FarClientLink implements FarTileSource {
 		}
 	}
 
+	/** Tiles this client still means to ask the server for. */
+	public int tilesWaiting() {
+		synchronized (lock) {
+			return waiting.size();
+		}
+	}
+
+	/** Tiles asked for that have not arrived yet. */
+	public int tilesUnanswered() {
+		synchronized (lock) {
+			return unanswered.size();
+		}
+	}
+
 	/** For tests: how many keys are waiting, unanswered, subscribed and due to be retried. */
 	int[] counts() {
 		synchronized (lock) {

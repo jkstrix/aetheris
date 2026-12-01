@@ -49,13 +49,22 @@ $Cows = (@('cmd summon minecraft:cow -150 235 505 {NoAI:1b}') +
 	(@('~2 ~ ~', '~4 ~ ~', '~8 ~ ~', '~16 ~ ~', '~ ~ ~2', '~ ~ ~4', '~ ~ ~8', '~ ~ ~16', '~ ~3 ~') |
 		ForEach-Object { "cmd execute as @e[type=minecraft:cow] at @s run summon minecraft:cow $_ {NoAI:1b}" })) -join "`n"
 $Definitions = [ordered]@{
-	empty    = @{ World = 'Bench Empty'; Setup = "view 12`ncmd time set 6000`ncmd tp @s 0.5 100 0.5 0 0`nwait 15" }
-	typical  = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nwait 30" }
-	lights64 = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 18000`n$Street`n$Lamps`nwait 20" }
-	longdraw = @{ World = 'Bench World'; Setup = "view 32`ncmd time set 6000`ncmd tp @s -165.5 300 520.5 -90 5`nwait 90" }
+	empty    = @{ World = 'Bench Empty'; Setup = "view 12`ncmd time set 6000`ncmd tp @s 0.5 100 0.5 0 0`nwaitfarsettled 120" }
+	typical  = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nwaitfarsettled 180" }
+	lights64 = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 18000`n$Street`n$Lamps`nwaitfarsettled 180" }
+	longdraw = @{ World = 'Bench World'; Setup = "view 32`ncmd time set 6000`ncmd tp @s -165.5 300 520.5 -90 5`nwaitfarsettled 300" }
 	# not one of the five: the typical scene with DLSS on, run long, for memory that grows while DLSS runs (VK1)
-	dlss     = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset dlss true`nset renderScale 67`nwait 30"; After = "set dlss false`nset renderScale 100" }
-	stress   = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 18000`n$Street`n$Lamps`n$Cows`nset dlss true`nset renderScale 67`nwait 25"; After = "cmd kill @e[type=minecraft:cow]`nset dlss false`nset renderScale 100" }
+	dlss     = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; After = "set dlss false`nset renderScale 100" }
+	# not one of the five: DLSS on, the render scale changed back and forth five times before each run, for video memory
+	# kept by what is made again at each change (VK8)
+	rescale  = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset dlss true`nset renderScale 67`nwaitfarsettled 180"
+		Each = ((1..5 | ForEach-Object { "set renderScale 50`nwait 2`nset renderScale 67`nwait 2" }) -join "`n"); After = "set dlss false`nset renderScale 100" }
+	# the same with the engine's own upscaler in DLSS's place, and with DLSS but no ray tracing: which of them keeps it
+	'rescale-taa' = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset temporalUpscaler true`nset renderScale 67`nwaitfarsettled 180"
+		Each = ((1..5 | ForEach-Object { "set renderScale 50`nwait 2`nset renderScale 67`nwait 2" }) -join "`n"); After = "set temporalUpscaler false`nset renderScale 100" }
+	'rescale-notrace' = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset tracedShadows false`nset dlss true`nset renderScale 67`nwaitfarsettled 180"
+		Each = ((1..5 | ForEach-Object { "set renderScale 50`nwait 2`nset renderScale 67`nwait 2" }) -join "`n"); After = "set dlss false`nset renderScale 100`nset tracedShadows true" }
+	stress   = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 18000`n$Street`n$Lamps`n$Cows`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; After = "cmd kill @e[type=minecraft:cow]`nset dlss false`nset renderScale 100" }
 }
 
 function Game-Process {
@@ -144,7 +153,12 @@ try {
 			$d = $Definitions[$scene]
 			Write-Host "  $scene"
 			Run-Script "$scene-setup" $d.Setup $game.ProcessId | Out-Null
-			$benches = (1..$Repeats | ForEach-Object { "bench $scene-r$_ $Frames"; 'wait 3' }) -join "`n"
+			$benches = (1..$Repeats | ForEach-Object {
+				if ($d.Each) { "$($d.Each)`nwaitfarsettled 180" }
+				'waitfarsettled 180'
+				"bench $scene-r$_ $Frames"
+				'wait 3'
+			}) -join "`n"
 			$samples = Run-Script "$scene-bench" $benches $game.ProcessId
 			if ($d.After) { Run-Script "$scene-after" $d.After $game.ProcessId | Out-Null }
 			$lines = Select-String -Path $log -Pattern "Bench: (bench=$scene-r\d+ .*)$" | ForEach-Object { $_.Matches[0].Groups[1].Value }

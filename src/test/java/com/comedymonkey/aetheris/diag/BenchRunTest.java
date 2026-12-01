@@ -56,4 +56,14 @@ class BenchRunTest {
 		assertEquals(100, run.onePercentLowFps(), 1e-9);
 		assertTrue(run.line(0).startsWith("bench=t frames=10 avgFps="));
 	}
+
+	@Test
+	void lineRecordsFarSettleOutcome() {
+		BenchRun settled = new BenchRun("t", 1, true, 12.5);
+		settled.frame(1_000_000L, 0);
+		assertTrue(settled.line(0).contains("settled=1 farSettleSec=12.50"));
+		BenchRun unsettled = new BenchRun("t", 1, false, 180);
+		unsettled.frame(1_000_000L, 0);
+		assertTrue(unsettled.line(0).contains("settled=0 farSettleSec=180.00"));
+	}
 }

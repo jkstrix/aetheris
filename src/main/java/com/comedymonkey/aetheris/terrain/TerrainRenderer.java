@@ -2717,6 +2717,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		return far.describe();
 	}
 
+	/** Far terrain work and resident mesh, for development benchmarks. */
+	public FarTerrainRenderer.Settlement farTerrainSettlement() {
+		return far.settlement();
+	}
+
 	public void setReflections(boolean on) {
 		reflections = on;
 	}

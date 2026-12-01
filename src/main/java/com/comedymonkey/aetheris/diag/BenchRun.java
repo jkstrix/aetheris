@@ -13,14 +13,22 @@ import java.util.Locale;
 public final class BenchRun {
 	private final String name;
 	private final long[] frameNanos, cpuNanos;
+	private final boolean farSettled;
+	private final double farSettleSeconds;
 	private int count;
 	private double gpuSum;
 	private int gpuSamples;
 
 	public BenchRun(String name, int frames) {
+		this(name, frames, true, 0);
+	}
+
+	public BenchRun(String name, int frames, boolean farSettled, double farSettleSeconds) {
 		if (frames <= 0)
 			throw new IllegalArgumentException("frames must be positive: " + frames);
 		this.name = name;
+		this.farSettled = farSettled;
+		this.farSettleSeconds = farSettleSeconds;
 		frameNanos = new long[frames];
 		cpuNanos = new long[frames];
 	}
@@ -105,7 +113,8 @@ public final class BenchRun {
 
 	/** The results in one line of name=value pairs, for a script to read out of the log. */
 	public String line(long heapBytes) {
-		return String.format(Locale.ROOT, "bench=%s frames=%d avgFps=%.2f low1Fps=%.2f p99Ms=%.3f medianMs=%.3f cpuMs=%.3f gpuMs=%.3f heapMb=%d", name, count,
-			averageFps(), onePercentLowFps(), percentileMillis(0.99), percentileMillis(0.5), cpuMillis(), gpuMillis(), heapBytes >> 20);
+		return String.format(Locale.ROOT, "bench=%s frames=%d avgFps=%.2f low1Fps=%.2f p99Ms=%.3f medianMs=%.3f cpuMs=%.3f gpuMs=%.3f heapMb=%d settled=%s farSettleSec=%.2f", name,
+			count, averageFps(), onePercentLowFps(), percentileMillis(0.99), percentileMillis(0.5), cpuMillis(), gpuMillis(), heapBytes >> 20,
+			farSettled ? 1 : 0, farSettleSeconds);
 	}
 }

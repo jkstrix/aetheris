@@ -455,6 +455,37 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		worldFloor = y;
 	}
 
+	/**
+	 * A snapshot of work still in progress and resident mesh, for benchmarks ({@code waitfarsettled} in integration.DevRemote).
+	 *
+	 * @param meshInFlight   patch mesh jobs on worker threads
+	 * @param patchesWaiting patches wanted but not meshed yet
+	 * @param rayMeshes      patches waiting to be meshed only for the ray scene
+	 * @param patchesHeld    patches kept for drawing
+	 * @param quadsHeld      quads in the arenas
+	 * @param arenaBytes     bytes used in the geometry arenas
+	 */
+	public record Settlement(boolean enabled, int meshInFlight, int patchesWaiting, int rayMeshes, int patchesHeld, long quadsHeld, long arenaBytes) {
+		public int workPending() {
+			return enabled ? meshInFlight + patchesWaiting + rayMeshes : 0;
+		}
+
+		public boolean sameResident(Settlement other) {
+			return patchesHeld == other.patchesHeld && quadsHeld == other.quadsHeld && arenaBytes == other.arenaBytes;
+		}
+	}
+
+	public Settlement settlement() {
+		if (!on)
+			return new Settlement(false, 0, 0, 0, 0, 0, 0);
+		int waiting = 0;
+		for (Patch patch : patches.values()) {
+			if (patch.wanted && (patch.dirty || patch.inFlight))
+				waiting++;
+		}
+		return new Settlement(true, inFlight, waiting, rayCandidates.size(), patchesHeld, quadsHeld, arena.usedBytes());
+	}
+
 	/** Whether there is far terrain to draw. */
 	public boolean drawing() {
 		return on && quadsHeld > 0;
