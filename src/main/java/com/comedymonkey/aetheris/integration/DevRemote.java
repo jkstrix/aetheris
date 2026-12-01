@@ -63,6 +63,9 @@ final class DevRemote {
 	/** Degrees a second the player is being turned to the right ("turn"), 0 for not; and when they were last turned. */
 	private static double turnRate;
 	private static long turnedAt;
+	/** "fly": blocks a second the player is moved, level, the way they face; 0 for none. */
+	private static double flyRate;
+	private static long flownAt;
 	/** The run being timed ("bench"), null for none; when its last frame ended, and the render thread's CPU time then. */
 	private static BenchRun bench;
 	private static long benchFrameAt, benchCpuAt;
@@ -89,6 +92,15 @@ final class DevRemote {
 			if (turnedAt != 0)
 				mc.player.turn(turnRate * (now - turnedAt) * 1.0e-9 / 0.15, 0);
 			turnedAt = now;
+		}
+		// "fly": the player is moved a little every frame, level and the way they face, so that a bench can time frames
+		// while chunks stream in (a teleport moves them once a tick, and not through the chunks between)
+		if (flyRate != 0) {
+			if (flownAt != 0) {
+				double step = flyRate * (now - flownAt) * 1.0e-9, yaw = Math.toRadians(mc.player.getYRot());
+				mc.player.setPos(mc.player.getX() - Math.sin(yaw) * step, mc.player.getY(), mc.player.getZ() + Math.cos(yaw) * step);
+			}
+			flownAt = now;
 		}
 		if (bench != null) {
 			benchFrame(mc, now);
@@ -284,6 +296,11 @@ final class DevRemote {
 			// a point light of Veil where the player stands, as another mod would make one (nothing without Veil);
 			// "veillight stopped" for one that terrain stops, as a mod asks for with Veil's occlusion
 			case "veillight" -> AetherisClient.devVeilLight(mc.player.getX(), mc.player.getY() + 1, mc.player.getZ(), rest.equalsIgnoreCase("stopped"));
+			// "fly 100" moves the player level, the way they face, at that many blocks a second, every frame, until "fly 0"
+			case "fly" -> {
+				flyRate = Double.parseDouble(rest);
+				flownAt = 0;
+			}
 			// "turn 90" turns the player to the right at that many degrees a second, every frame, until "turn 0"
 			case "turn" -> {
 				turnRate = Double.parseDouble(rest);

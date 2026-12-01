@@ -113,8 +113,8 @@ public final class BenchRun {
 
 	/** The results in one line of name=value pairs, for a script to read out of the log. */
 	public String line(long heapBytes) {
-		return String.format(Locale.ROOT, "bench=%s frames=%d avgFps=%.2f low1Fps=%.2f p99Ms=%.3f medianMs=%.3f cpuMs=%.3f gpuMs=%.3f heapMb=%d settled=%s farSettleSec=%.2f", name,
+		return String.format(Locale.ROOT, "bench=%s frames=%d avgFps=%.2f low1Fps=%.2f p99Ms=%.3f medianMs=%.3f cpuMs=%.3f gpuMs=%.3f heapMb=%d settled=%s farSettleSec=%.2f worstMs=%.3f", name,
 			count, averageFps(), onePercentLowFps(), percentileMillis(0.99), percentileMillis(0.5), cpuMillis(), gpuMillis(), heapBytes >> 20,
-			farSettled ? 1 : 0, farSettleSeconds);
+			farSettled ? 1 : 0, farSettleSeconds, percentileMillis(1.0));
 	}
 }

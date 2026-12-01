@@ -56,6 +56,9 @@ $Definitions = [ordered]@{
 	longdraw = @{ World = 'Bench World'; Setup = "view 32`ncmd time set 6000`ncmd tp @s -165.5 300 520.5 -90 5`nwaitfarsettled 300" }
 	# not one of the five: the typical scene with DLSS on, run long, for memory that grows while DLSS runs (VK1)
 	dlss     = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; After = "set dlss false`nset renderScale 100" }
+	# not one of the five: flying east at 100 blocks a second at a 32-chunk view, from a settled start each run, for the
+	# frames that pay for chunks and far terrain streaming in (TR3, TR5, FAR13, FAR14): read 1% low and worst, not the mean
+	flight   = @{ World = 'Bench World'; Setup = "view 32`ncmd time set 6000"; Each = "fly 0`ncmd tp @s -165.5 260 520.5 -90 10`nwaitfarsettled 300"; Start = "fly 100"; After = "fly 0" }
 	# not one of the five: DLSS on, the render scale changed back and forth five times before each run, for video memory
 	# kept by what is made again at each change (VK8)
 	rescale  = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; Each = $RescaleEach; After = "set dlss false`nset renderScale 100" }
@@ -181,6 +184,8 @@ try {
 			$benches = (1..$Repeats | ForEach-Object {
 				if ($d.Each) { "$($d.Each)`nwaitfarsettled 180" }
 				'waitfarsettled 180'
+				# (Start: what is to be going on while the run is timed, begun only once everything has settled)
+				if ($d.Start) { $d.Start }
 				"bench $scene-r$_ $Frames"
 				'wait 3'
 			}) -join "`n"
@@ -221,7 +226,7 @@ $rows | Group-Object scene | ForEach-Object {
 	$g = $_.Group
 	[pscustomobject]@{
 		scene = $_.Name; runs = $g.Count
-		avgFps = Median $g.avgFps; low1Fps = Median $g.low1Fps; p99Ms = Median $g.p99Ms
+		avgFps = Median $g.avgFps; low1Fps = Median $g.low1Fps; p99Ms = Median $g.p99Ms; worstMs = Median $g.worstMs
 		cpuMs = Median $g.cpuMs; gpuMs = Median $g.gpuMs; vramMb = Median $g.vramMb; ramMb = Median $g.ramMb
 	}
 } | Format-Table -AutoSize
