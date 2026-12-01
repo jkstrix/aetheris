@@ -840,11 +840,18 @@ public final class FarLamps implements AutoCloseable {
 		}
 		for (int i = nearFaded; i < nearFade.length; i++)
 			nearFade[i] = 0;
-		// Within allNear of where they were chosen every light that can reach a place has a place itself: a light reaching a
-		// place that near came within LIGHT_RANGE beyond its reach, and the lights left without one were all farther.
+		// Within allNear of where they were chosen every light that can reach a place on the screen has a place itself: a
+		// light reaching a place that near came within LIGHT_RANGE beyond its reach, and the lights left without one were all
+		// farther. (Where the 63 were chosen by the view, a light left without one for lying out of it reaches no place on the
+		// screen at all, the view being within the one they were chosen by until they are chosen again: it is not counted.
+		// In a street of more lamps than places those are the lamps behind the camera, which would otherwise bring this to
+		// nought.)
 		allNear = lightRange;
-		for (int i = nearCount; i < candidateCount; i++)
-			allNear = Math.min(allNear, candidates[i][0] - candidates[i][4]);
+		for (int i = nearCount; i < candidateCount; i++) {
+			double[] one = candidates[i];
+			if (!byView || inView.holds(one[1] - chosenX, one[2] - chosenY, one[3] - chosenZ, one[4]))
+				allNear = Math.min(allNear, one[0] - one[4]);
+		}
 		allNear = Math.max(allNear, 0);
 		// The lights that could take a place from one of the 63 by the time they are chosen again: those in reach left
 		// without one, and those not yet in reach that will be once the camera has gone two blocks more. Where there are more
@@ -1050,14 +1057,15 @@ public final class FarLamps implements AutoCloseable {
 	/** For the dev remote's report. */
 	String describe() {
 		if (!active)
-			return "far lamps off";
+			return "far: none (far lamps off: Lamp Distance 48, Light Sources off, or prop aetheris.farLampsOff)";
 		Built grid = built;
 		if (grid == null)
-			return "far lamps: none yet (a grid is being built)";
+			return "far: none yet (their grid is being built)";
 		double ago = (System.nanoTime() - takenAt) / 1.0e9;
 		return String.format(java.util.Locale.ROOT,
-			"of them far: %d (of %d lights in the far grid, within %.0f blocks); far grid: %d bricks with lamps, %d with cells of their own, %d lists; built %.1f s ago in %.1f ms, %d grids begun",
-			farInRange, grid.count, distance, grid.bricksReached, grid.bricksCelled, grid.lists, ago, lastBuildMillis, builds);
+			"far: %d (of %d lights in the far grid, within %.0f blocks; the 63 handed over at %s, none far within %.1f); far grid: %d bricks with lamps, %d with cells of their own, %d lists; last built %.1f s ago in %.1f ms, %d grids begun",
+			farInRange, grid.count, distance, edge >= NO_EDGE ? String.format(java.util.Locale.ROOT, "%.0f blocks past their reach", lightRange)
+				: String.format(java.util.Locale.ROOT, "%.1f blocks", edge), allNear, grid.bricksReached, grid.bricksCelled, grid.lists, ago, lastBuildMillis, builds);
 	}
 
 	@Override

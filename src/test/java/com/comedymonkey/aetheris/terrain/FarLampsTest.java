@@ -838,7 +838,7 @@ class FarLampsTest {
 			assertNotNull(built);
 			assertEquals(FarLamps.TEXELS_WIDE * built.gridRows * 16, built.grid.capacity(), "four floats a texel, every texel of the texture");
 			assertEquals(FarLamps.TEXELS_WIDE * built.lampRows * 16, built.lamps.capacity());
-			assertTrue(rig.renderer.describeFarLamps().startsWith("of them far: "), rig.renderer.describeFarLamps());
+			assertTrue(rig.renderer.describeFarLamps().startsWith("far: "), rig.renderer.describeFarLamps());
 		}
 	}
 }
