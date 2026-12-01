@@ -6,12 +6,12 @@ Java paths are under `src/main/java/com/comedymonkey/aetheris/`, shaders under `
 
 ## What is left, sorted
 
-Brought up to date on 2026-12-01, after the optimisation pass: 35 items are open and 93 are ticked. The sorting is
+Brought up to date on 2026-12-01, after the optimisation pass: 36 items are open and 93 are ticked. The sorting is
 a judgement, made by the assistant and not yet gone over by the owner; the items themselves are in their sections
 below.
 
-**Needed before the engine is called finished: nothing.** Every feature asked for is built and the faults found are
-dealt with. The owner has seen the early steps (S1), the ray tracing (2026-11-30: "That all looks amazing"), the
+**Needed before the engine is called finished (1):** B14 (near water drawn in front of the clouds from high up,
+reported by the owner on 2026-12-01). Every feature asked for is built and the other faults found are dealt with. The owner has seen the early steps (S1), the ray tracing (2026-11-30: "That all looks amazing"), the
 portal crossing ("epic, 10 out of 10") and the whole in their own game on 2026-12-01 ("Everything looks good").
 
 **For the owner to look at when they will (1):** S9, a list of things built in the last two days that were checked
@@ -54,7 +54,7 @@ Crossing, far terrain's detail distance), and FR4 (far detail on the settings sc
 
 **Housekeeping (1):** H1 (the repository has no remote; the test world is not in the repository. The old worktrees and branches were cleared on 2026-12-01).
 
-(0 + 1 + 1 + 4 + 15 + 13 + 1 = 35.)
+(1 + 1 + 1 + 4 + 15 + 13 + 1 = 36.)
 
 ## Blockers and faults
 
@@ -223,4 +223,5 @@ Crossing, far terrain's detail distance), and FR4 (far detail on the settings sc
 - [x] **B13. A torch held under water set everything alight.** The owner, 2026-11-30: "held torches do this underwater, they should cast light but not look like everything is burning". The hand was relit once the game had drawn its screen overlays too, and found as whatever had changed since the picture was kept; under water the overlay changes every pixel, so the whole picture was taken for the hand and a held torch's flame was drawn over everything bright. The hand is now relit as soon as the hands are drawn, before the overlays (`AetherisClient.handsDrawn`). Seen in the test game at night in a tank: the torch lights the sea bed warmly and only the torch has a flame.
 - [x] **O9. Glow squids cast light.** The owner, 2026-11-30: "squid glows just doesn't cast light". Each glow squid near the camera is a light source of the engine's (`integration/CreatureLights`): blue-green, seven blocks, stopped by terrain, dark while the squid is dark after being hurt. Part of Light Sources. Seen in the test game: the bed under and round a squid is lit, and a drowned beside it throws a shadow from it. Sea pickles, which the owner asked to have tried too, already cast light, with shadows.
 - [x] **O10. The drowned's eyes and mouth glow.** The owner, 2026-11-30. A layer on the game's drowned renderer, of the kind a spider's eyes have (`integration/DrownedGlow`): the bright blue-green pixels of the head, taken from the drowned's own texture whichever pack gives it, drawn at full brightness. Only while the engine draws and Entity Lighting is on. Seen in the test game in dark water. Another mod's renderer in the drowned's place is left alone.
+- [ ] **B14. Near water drawn in front of the clouds from high up.** The owner, 2026-12-01: fully rendered water (the game's own loaded water, not far terrain's) appears in front of the clouds when the camera is up high. Not yet reproduced or looked into.
 - [x] **O11. A little light in water at night.** The owner, 2026-11-30: "the water at night needs a tiny bit of ambient light (not much though)". The least light in water is 0.07 where it was 0.04 (`LOOK_WATER_NIGHT` in `lib/look.glsl`). Seen in the test game: the bed and walls of a tank can just be made out at midnight. To be judged by the owner.
