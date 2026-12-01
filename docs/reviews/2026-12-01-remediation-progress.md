@@ -16,7 +16,7 @@ a reproduction is needed before any fix.
 | FAR1 | Correctness | 1 | Fixed | Done | Low | Low | Yes: unsolicited/stamp tests in FarClientLinkTest | Network-only: five-scene 500f flat vs b14-after (typical 206 vs 211, longdraw 253 vs 245) |
 | INT-2 | Correctness | 1 | Fixed | Done | Low | Medium | Yes: EntityCaptureTest, full suite | Stress 500f +142% avg FPS (14.95→36.35); typical +3%; five-scene flat else vs far1-after |
 | SH1 | Correctness | 1 | Fixed | Done | Low | Low-Med | Yes: shader compile + suite | Five-scene 500f flat vs int2-after (typical 205 vs 212, longdraw 249 vs 238) |
-| FAR3 | Correctness | unassigned: correctness | Valid | Not started | Low | Medium | No | Not measured |
+| FAR3 | Correctness | unassigned: correctness | Fixed | Done | Low | Medium | Yes: ServerCapturePendingTest | Server-only capture retry; client longdraw/typical 500f flat vs sh1-after |
 | FAR2 | Correctness | unassigned: correctness | Valid | Not started | Low | Low | No | Not measured |
 | VK2 | Correctness | unassigned: correctness | Valid | Not started | Low | Low | No | Not measured |
 | VK3 | Correctness | unassigned: correctness | Valid | Not started | Low | Low | No | Not measured |

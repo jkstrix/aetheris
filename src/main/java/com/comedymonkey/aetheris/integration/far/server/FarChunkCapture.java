@@ -14,6 +14,10 @@ import net.minecraft.world.level.chunk.ChunkAccess;
  * the place to turn away chunks that are not terrain (another mod's storage chunks far out in the world).
  */
 public interface FarChunkCapture {
-	/** Makes the chunk's level-0 tile and hands it to the sink, now or shortly. */
-	void capture(ServerLevel level, ChunkAccess chunk, FarTileSink sink);
+	/**
+	 * Makes the chunk's level-0 tile and hands it to the sink, now or shortly.
+	 *
+	 * @return false if nothing was queued (workers full, light not ready, or capture not running)
+	 */
+	boolean capture(ServerLevel level, ChunkAccess chunk, FarTileSink sink);
 }

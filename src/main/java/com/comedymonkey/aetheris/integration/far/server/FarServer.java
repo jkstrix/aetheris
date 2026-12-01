@@ -19,7 +19,9 @@ import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.far.FarTile;
 import com.comedymonkey.aetheris.far.FarTileKey;
+import com.comedymonkey.aetheris.far.FarTileSink;
 import com.comedymonkey.aetheris.far.store.FarStore;
+import com.comedymonkey.aetheris.integration.far.gen.FarGenServer;
 import com.comedymonkey.aetheris.integration.far.net.FarPayloads;
 import com.comedymonkey.aetheris.integration.far.net.FarProtocol;
 
@@ -71,6 +73,7 @@ public final class FarServer {
 	private final Map<ResourceKey<Level>, Open> dimensions = new ConcurrentHashMap<>();
 	private final Map<FarServing.Dimension, ResourceKey<Level>> keys = new ConcurrentHashMap<>();
 	private final Set<ResourceKey<Level>> failed = ConcurrentHashMap.newKeySet();
+	private final ServerCapturePending pending = new ServerCapturePending();
 	private int captureFailures;
 
 	/** One dimension's store, with what serving knows it as and the listening that ties the two. */
@@ -112,6 +115,15 @@ public final class FarServer {
 	 * the player owns the world. The store is the server's: never close it, and stop using it when the world closes.
 	 * It is also where generation hands its tiles in.
 	 */
+	/** Server thread, before capture workers stop: retry every chunk that was refused. */
+	public static void flushPendingCaptures() {
+		FarServer running = current;
+		FarChunkCapture capture = chunkCapture;
+		if (running == null || capture == null)
+			return;
+		running.pending.flush(capture, running.captures);
+	}
+
 	public static FarStore store(ResourceKey<Level> dimension) {
 		FarServer running = current;
 		Open open = running != null ? running.dimensions.get(dimension) : null;
@@ -215,7 +227,32 @@ public final class FarServer {
 		}
 	}
 
+	private final ServerCapturePending.Captures captures = new ServerCapturePending.Captures() {
+		@Override
+		public ServerLevel level(ResourceKey<Level> dimension) {
+			return server.getLevel(dimension);
+		}
+
+		@Override
+		public FarTileSink sink(ServerLevel level) {
+			Open open = open(level);
+			return open == null ? null : open.store;
+		}
+
+		@Override
+		public byte kind(ServerLevel level, int chunkX, int chunkZ) {
+			Open open = open(level);
+			return open == null ? FarTile.KIND_ROUGH : (byte) open.store.kind(new FarTileKey(0, chunkX, chunkZ));
+		}
+
+		@Override
+		public boolean saturated() {
+			return FarGenServer.captureSaturated();
+		}
+	};
+
 	private void stop() {
+		pending.clear();
 		FarPayloads.serverReceiver = null;
 		serving.close();
 		pump.shutdown();
@@ -287,6 +324,9 @@ public final class FarServer {
 			running.serving.position(player.getUUID(), open != null ? open.dimension : null, player.getBlockX(), player.getBlockZ());
 		}
 		running.serving.tick();
+		FarChunkCapture capture = chunkCapture;
+		if (capture != null)
+			running.pending.tick(capture, running.captures);
 	}
 
 	private static void onLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
@@ -327,18 +367,21 @@ public final class FarServer {
 	private static void capture(LevelAccessor level, ChunkAccess chunk, boolean onlyIfMissing) {
 		FarServer running = current;
 		FarChunkCapture capture = chunkCapture;
-		if (running == null || capture == null || !(level instanceof ServerLevel serverLevel)
-			|| !chunk.getPersistedStatus().isOrAfter(ChunkStatus.FULL))
+		if (running == null || !(level instanceof ServerLevel serverLevel) || !chunk.getPersistedStatus().isOrAfter(ChunkStatus.FULL))
 			return;
-		Open open = running.open(serverLevel);
-		if (open == null || onlyIfMissing && open.store.kind(new FarTileKey(0, chunk.getPos().x, chunk.getPos().z)) >= FarTile.KIND_GENERATED)
+		if (capture == null) {
+			running.pending.mark(serverLevel.dimension(), chunk.getPos().toLong());
+			return;
+		}
+		if (running.open(serverLevel) == null)
 			return;
 		try {
-			capture.capture(serverLevel, chunk, open.store);
+			running.pending.offer(capture, running.captures, serverLevel, chunk, onlyIfMissing);
 		} catch (RuntimeException e) {
 			// never let far terrain break the saving of a chunk; and never fill the log with one fault
 			if (running.captureFailures++ % 1000 == 0)
 				LOGGER.error("Far terrain: capturing chunk {} failed ({} failures so far)", chunk.getPos(), running.captureFailures, e);
+			running.pending.mark(serverLevel.dimension(), chunk.getPos().toLong());
 		}
 	}
 
