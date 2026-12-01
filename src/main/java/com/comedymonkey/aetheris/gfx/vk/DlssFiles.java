@@ -6,10 +6,14 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Where DLSS's libraries live on a player's machine, and the checks made on them before anything loads them
@@ -186,16 +190,64 @@ public final class DlssFiles {
 		return there;
 	}
 
-	/** Looks at one of NVIDIA's libraries where it should be, reading the whole file to hash it when it is there. */
+	/**
+	 * Looks at one of NVIDIA's libraries where it should be, reading the whole file to hash it when it is there. This is
+	 * the check made before the library is loaded, so it always reads the file.
+	 */
 	public NvidiaState state(Nvidia library) {
 		Path file = file(library);
 		if (!Files.isRegularFile(file))
 			return NvidiaState.MISSING;
 		try {
-			return library.accepts(sha256(file)) ? NvidiaState.READY : NvidiaState.WRONG;
+			return library.accepts(hashAndRemember(file)) ? NvidiaState.READY : NvidiaState.WRONG;
 		} catch (IOException e) {
 			return NvidiaState.UNREADABLE;
 		}
+	}
+
+	/**
+	 * As {@link #state}, except that a file hashed before and not changed since (the same size and the same time of its
+	 * last change) is not read again. For the settings screen, which asks at every click of the switch and again when the
+	 * download box closes: reading NVIDIA's 59 MB file each time was a tenth of a second or more of the render thread.
+	 * Nothing loads a library on this answer alone: loading checks with {@link #state}.
+	 */
+	public NvidiaState knownState(Nvidia library) {
+		Path file = file(library);
+		if (!Files.isRegularFile(file))
+			return NvidiaState.MISSING;
+		try {
+			return library.accepts(knownSha256(file)) ? NvidiaState.READY : NvidiaState.WRONG;
+		} catch (IOException e) {
+			return NvidiaState.UNREADABLE;
+		}
+	}
+
+	/** The hashes of files read before, by where they are, with their size and time of last change when they were read. */
+	private static final Map<Path, Hashed> HASHED = new ConcurrentHashMap<>();
+
+	private record Hashed(long bytes, FileTime changed, String sha256) {}
+
+	/**
+	 * A file's SHA-256, read again only when its size or time of last change is not what it was when it was last read.
+	 * (Its attributes are taken before it is read, so a file changed while being read is read again next time.)
+	 */
+	static String knownSha256(Path file) throws IOException {
+		BasicFileAttributes seen = Files.readAttributes(file, BasicFileAttributes.class);
+		Hashed known = HASHED.get(file.toAbsolutePath().normalize());
+		if (known != null && known.bytes() == seen.size() && known.changed().equals(seen.lastModifiedTime()))
+			return known.sha256();
+		return hashAndRemember(file, seen);
+	}
+
+	/** A file's SHA-256, always read, and remembered for {@link #knownSha256}. */
+	private static String hashAndRemember(Path file) throws IOException {
+		return hashAndRemember(file, Files.readAttributes(file, BasicFileAttributes.class));
+	}
+
+	private static String hashAndRemember(Path file, BasicFileAttributes seen) throws IOException {
+		String hash = sha256(file);
+		HASHED.put(file.toAbsolutePath().normalize(), new Hashed(seen.size(), seen.lastModifiedTime(), hash));
+		return hash;
 	}
 
 	/** Why DLSS cannot be used, for a state other than {@link NvidiaState#READY}, in words a player can read; null for ready. */

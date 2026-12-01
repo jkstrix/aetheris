@@ -58,6 +58,46 @@ class DlssFilesTest {
 	}
 
 	@Test
+	void theSettingsScreensCheckReadsAFileOnlyWhenItsSizeOrTimeHasChanged() throws IOException {
+		Path file = game.resolve("library.dll");
+		Files.write(file, "first".getBytes(StandardCharsets.US_ASCII));
+		FileTime written = FileTime.fromMillis(1_700_000_000_000L);
+		Files.setLastModifiedTime(file, written);
+		String first = DlssFiles.sha256(file);
+		assertEquals(first, DlssFiles.knownSha256(file));
+		// the same size and the same time of last change: taken as unchanged, so not read again
+		Files.write(file, "other".getBytes(StandardCharsets.US_ASCII));
+		Files.setLastModifiedTime(file, written);
+		assertEquals(first, DlssFiles.knownSha256(file), "not read again");
+		// changed since: read again
+		Files.setLastModifiedTime(file, FileTime.fromMillis(written.toMillis() + 2000));
+		String other = DlssFiles.knownSha256(file);
+		assertEquals(DlssFiles.sha256(file), other);
+		assertFalse(first.equals(other));
+		Files.write(file, "longer contents".getBytes(StandardCharsets.US_ASCII));
+		Files.setLastModifiedTime(file, FileTime.fromMillis(written.toMillis() + 2000));
+		assertEquals(DlssFiles.sha256(file), DlssFiles.knownSha256(file), "another size is read again whatever its time");
+	}
+
+	@Test
+	void theCheckBeforeLoadingAlwaysReadsTheFile() throws IOException {
+		DlssFiles files = new DlssFiles(game);
+		Files.createDirectories(files.nvidiaFolder());
+		Files.write(files.nvidiaFile(), new byte[1000]);
+		FileTime written = FileTime.fromMillis(1_700_000_000_000L);
+		Files.setLastModifiedTime(files.nvidiaFile(), written);
+		assertEquals(DlssFiles.NvidiaState.WRONG, files.knownState(DlssFiles.Nvidia.SUPER_RESOLUTION));
+		byte[] changed = new byte[1000];
+		changed[0] = 1;
+		Files.write(files.nvidiaFile(), changed);
+		Files.setLastModifiedTime(files.nvidiaFile(), written);
+		String expected = DlssFiles.sha256(files.nvidiaFile());
+		assertEquals(DlssFiles.NvidiaState.WRONG, files.state(DlssFiles.Nvidia.SUPER_RESOLUTION));
+		assertEquals(expected, DlssFiles.knownSha256(files.nvidiaFile()), "what the strict check read is what the screen's check then knows");
+		assertEquals(DlssFiles.NvidiaState.MISSING, new DlssFiles(game.resolve("elsewhere")).knownState(DlssFiles.Nvidia.FRAME_GENERATION));
+	}
+
+	@Test
 	void sha256IsTheStandardOne() throws IOException {
 		// the published value for "abc"
 		String abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";

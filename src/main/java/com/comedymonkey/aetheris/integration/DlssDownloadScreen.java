@@ -88,7 +88,8 @@ public final class DlssDownloadScreen extends Screen {
 		DlssFiles files = new DlssFiles(gameDirectory);
 		List<DlssFiles.Nvidia> missing = new ArrayList<>(), replacing = new ArrayList<>();
 		for (DlssFiles.Nvidia library : needed) {
-			DlssFiles.NvidiaState state = files.state(library);
+			// (a file checked before and not changed since is not read again: this runs at every click of the switch)
+			DlssFiles.NvidiaState state = files.knownState(library);
 			if (state == DlssFiles.NvidiaState.READY)
 				continue;
 			missing.add(library);
@@ -197,7 +198,7 @@ public final class DlssDownloadScreen extends Screen {
 
 	private void start() {
 		// (only what is still missing: a file that came whole on an earlier try is kept and not fetched again)
-		List<DlssFiles.Nvidia> still = missing.stream().filter(library -> files.state(library) != DlssFiles.NvidiaState.READY).toList();
+		List<DlssFiles.Nvidia> still = missing.stream().filter(library -> files.knownState(library) != DlssFiles.NvidiaState.READY).toList();
 		coming = still.isEmpty() ? missing : still;
 		download = DlssDownloads.of(files, coming);
 		download.start();
@@ -277,7 +278,7 @@ public final class DlssDownloadScreen extends Screen {
 			download.cancel();
 		if (!finished) {
 			finished = true;
-			whenDone.accept(missing.stream().allMatch(library -> files.state(library) == DlssFiles.NvidiaState.READY));
+			whenDone.accept(missing.stream().allMatch(library -> files.knownState(library) == DlssFiles.NvidiaState.READY));
 		}
 	}
 
