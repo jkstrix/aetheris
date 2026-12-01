@@ -112,7 +112,7 @@ a reproduction is needed before any fix.
 | INT-11 | Quality | unassigned: changes picture | Valid | Not started | Low | Low | No | Not measured |
 | TD5 | Debt | unassigned: debt/process | Fixed (the remote) | Done | Low | Low | Yes: pushed to the private GitHub repository `jkstrix/aetheris` on 2026-12-01, `main` (308 commits) and `e3-region-culling`; the test worlds and the DLSS SDK are still on this disk only | n/a |
 | TD6 | Debt | unassigned: debt/process | Valid | Not started | Low | Medium | No | Not measured |
-| TD7 | Debt | unassigned: debt/process | Valid | Not started | Low | Low | No | Not measured |
+| TD7 | Debt | unassigned: debt/process | NVIDIA part closed by the owner; LICENSE file still absent | Partly done | Low | Low | The owner had NVIDIA's licence checked on 2026-12-01: the review's reading (from phase 11) was incorrect, and the project is clear to proceed. Left of TD7: the repository has no LICENSE text though `mod_license=MIT` | n/a |
 | TD8 | Debt | unassigned: debt/process | Valid | Not started | Low | Low | No | Not measured |
 | LMP16 | Debt | unassigned: debt/process | Valid | Not started | Low | Low | No | Not measured |
 | TD10 | Debt | unassigned: debt/process | Valid | Not started | Medium | Medium | No | Not measured |
