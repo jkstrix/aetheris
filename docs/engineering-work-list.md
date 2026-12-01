@@ -58,6 +58,36 @@ costs more to trace than one found item by item.
 | **14** | Picture: one denoiser, and resampled lamps and bounce | item 10, item 11 (LMP8), item 12 (RT-A11) | XL; the owner watches the street and the lake in motion. Likely more than one sitting |
 | **15** | Data formats | item 19 (TR11, SH14, RT-A9), SH15 | Five bench scenes, video memory, the stills match (SH15 changes the picture: the owner looks) |
 
+### Batch 1, in progress
+
+Each item below is committed on its own and its unit tests pass; none is ticked until the batch's test passes. The
+check is `tools/bench/check.ps1` (native 3840x2160, a pristine copy of the test world, four places in the street of
+lights, a report, a still and three timed runs at each) and `tools/bench/check-compare.py` (added for this; commit
+`4a79672`). `EngineShadersTest` (`d515976`) now compiles every OpenGL program the terrain renderer builds, so a shader
+mistake fails the unit tests.
+
+**Before** (`batch1-before`, at `afe39c6`, 2026-12-01), medians of three runs of 600 frames:
+
+| Place | fps | 1% low | GPU ms | Vulkan's frame rays ms | Sun maps ms |
+|---|---|---|---|---|---|
+| Street at night, west end looking east (63 lamps) | 92.9 | 33.2 | 10.79 | 2.90 | 0.16 |
+| Street at night, east end looking west | 78.1 | 27.7 | 12.88 | 4.53 | 0.18 |
+| Street at noon, west end | 94.5 | 32.4 | 10.67 | 2.94 | 0.15 |
+| High over the street at noon | 140.5 | 33.8 | 7.12 | 0.73 | 0.15 |
+
+| Item | State | Commit |
+|---|---|---|
+| item 1 (baseline) | Partly: the whole-frame baseline above. The table of each traced feature switched off and on is still to take | `4a79672` |
+| item 2, LMP13 | Done: the section table, lights, far terrain's frame, the sun maps' views and the lamps' frame block in the card's own memory where Resizable BAR offers it; the log says which memory they got | `fc3205e` |
+| SH4 | Done for (a) to (c); (d), the lamp reads, left: the flag they set also lights far lamps, so it is not a pure reorder | `f35aa6a` |
+| SH9 | The exact half done (far lamps' costliest sums after their cheap tests); the lamp record decoded once is left for LMP14 | `ab69ba3` |
+| LMP11 | Done: one texel drawn by the blend's weights | `88332d6`, test `a4422b9` |
+| LMP10 | Done: the air's answers in two 32-bit whole numbers (16.6 MB less at native) | `b1b9e2b` |
+| LMP3 | Done: a section stored again with the same shape no longer redraws shadow pictures | `02029fb` |
+| RT30, LMP16, TD10, LMP5 | Being done in a worktree (branch `rt30`): the volumes, counting, measuring and comparing switches out; the walk kept for Faint Lamp Rays 2, its grids fed only when read | |
+| RT-A10, LMP14, LMP2 | To do (RT-A10 after RT30, which changes the same function) | |
+| RT-A3 | **Set aside.** Its exact part (no maps when nothing reads them) almost never applies: entities, water, glass and the hand fall back to them. Its real part (traced again only when the scene changes) needs a whole-scene change signal, and gains nothing in the street, where the turning beacon changes the scene every frame. To be taken up with item 17 (refitting), which needs the same signal | |
+
 **Not in a batch:**
 - **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
 - **Research** (R-1.2, R-9.1, R-9.2, R-10.3): each closes when its subject is built or tried.
