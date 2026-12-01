@@ -180,8 +180,24 @@ class TracedSunTest {
 		// (a structure of more quads than one list of indices covers, 2^18, is let go of rather than built)
 		long largest = (1L << 18) * QUAD;
 		assertTrue(largest <= longConstant("COPY_SLAB_BYTES"), "the most quads a structure may have fit one block: " + largest);
-		// (else it would wait at the head of the line for room that never comes, and nothing after it would be built)
-		assertTrue(largest <= longConstant("STAGING_BYTES") / constant("FRAMES"), "and one frame's share of the staging memory");
+		// (one larger than a frame's share of the staging memory would wait at the head of the line for room that never
+		// comes, and nothing after it would be built: it is built alone, first in its frame, with staging of its own)
+		long share = longConstant("STAGING_BYTES") / constant("FRAMES");
+		assertTrue(largest > share, "the share is smaller than the largest structure since RT-A8, so the way round it is needed");
+		assertEquals(TracedSun.ROOM_OWN, TracedSun.room(0, largest, share, true), "first in its frame: built with memory of its own");
+		assertEquals(TracedSun.ROOM_LATER, TracedSun.room(1000, largest, share, false), "after others: in a frame of its own, first");
+	}
+
+	@Test
+	void aBuildTakesTheFramesShareWhileItFitsAndWaitsOtherwise() {
+		long share = 1000;
+		assertEquals(TracedSun.ROOM_SHARED, TracedSun.room(0, 400, share, true));
+		assertEquals(TracedSun.ROOM_SHARED, TracedSun.room(600, 400, share, false), "to the last byte");
+		assertEquals(TracedSun.ROOM_LATER, TracedSun.room(601, 400, share, false), "the next frame");
+		assertEquals(TracedSun.ROOM_SHARED, TracedSun.room(1000, 0, share, false), "nothing to copy takes no room");
+		assertEquals(TracedSun.ROOM_SHARED, TracedSun.room(0, share, share, true), "the whole share is still the share");
+		assertEquals(TracedSun.ROOM_OWN, TracedSun.room(0, share + 1, share, true), "larger than all of it, first: its own");
+		assertEquals(TracedSun.ROOM_LATER, TracedSun.room(0, share + 1, share, false), "larger, after another that took nothing");
 	}
 
 	private static long longConstant(String name) throws ReflectiveOperationException {
