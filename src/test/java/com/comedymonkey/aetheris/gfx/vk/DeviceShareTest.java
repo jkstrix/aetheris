@@ -200,6 +200,17 @@ class DeviceShareTest {
 	}
 
 	@Test
+	void withEveryLibraryAskedAheadTheDeviceIsMadeOnceInWhateverOrderItsUsersCome() {
+		VulkanDevice.Extensions generation = NGX.with(MORE).with(VulkanDevice.Extensions.PRESENTATION);
+		DeviceShare<Fake> ahead = sharedAhead(VulkanDevice.Extensions.NONE, List.of(generation));
+		// presenting alone first, then DLSS switched on, then frame generation
+		Fake first = ahead.take("presenting", VulkanDevice.Extensions.PRESENTATION, holder("presenting"));
+		assertSame(first, ahead.take("DLSS", NGX.with(VulkanDevice.Extensions.PRESENTATION), holder("DLSS")));
+		assertSame(first, ahead.take("presenting", generation, holder("presenting")));
+		assertEquals(List.of("made 4"), events, "nobody let go, and no device was made again");
+	}
+
+	@Test
 	void aDeviceThatCannotHaveWhatIsAskedAheadIsMadeWithWhatItsUsersAskFor() {
 		DeviceShare<Fake> ahead = sharedAhead(MORE, List.of(NGX.with(MORE)));
 		Fake device = ahead.take("DLSS", NGX, holder("DLSS"));

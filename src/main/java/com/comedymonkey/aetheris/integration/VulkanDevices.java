@@ -23,10 +23,11 @@ import net.minecraft.client.Minecraft;
  * let go first and taking it up again on their next frame. It is closed when the last lets go.
  * <p>
  * Whichever user makes the device first, it is made with what is asked ahead as well ({@link #ahead}): the presenting
- * extensions, and NGX's for frame generation when NVIDIA's library of it is already in its folder. So switching frame
- * generation on after DLSS, the commonest order, finds the device ready and NGX knowing the library, and neither is
- * started a second time (review VK7). A device that cannot be made so is made with what its users ask for, and each user
- * still works alone. The ray tracer's device (gfx.vk.TracedSun) is not this one: it lives and dies with traced shadows.
+ * extensions, and NGX's for DLSS and for frame generation when NVIDIA's library of each is already in its folder. So
+ * the device is made once with the union of what its users can ask for, in whatever order DLSS, presenting and frame
+ * generation are switched on, and neither it nor NGX is started a second time (reviews VK7 and VK14). Making it again,
+ * with every user letting go, is left for what cannot be known up front: a library of NVIDIA's downloaded while the game
+ * runs, or a card that cannot have the union. Each user still works alone. The ray tracer's device (gfx.vk.TracedSun) is not this one: it lives and dies with traced shadows.
  * <p>
  * Render thread only.
  */
@@ -36,7 +37,7 @@ final class VulkanDevices {
 	static final String UPSCALING = "DLSS", PRESENTING = "presenting";
 	private static final DeviceShare<VulkanDevice> SHARE = new DeviceShare<>(wanted -> VulkanDevice.create(null, wanted), VulkanDevice::close, VulkanDevices::ahead);
 	/** The libraries of NVIDIA whose extensions are asked ahead, when their file is in its folder and is the pinned one. */
-	static final Set<DlssFiles.Nvidia> AHEAD = EnumSet.of(DlssFiles.Nvidia.FRAME_GENERATION);
+	static final Set<DlssFiles.Nvidia> AHEAD = EnumSet.allOf(DlssFiles.Nvidia.class);
 	/**
 	 * NGX's extensions for each of NVIDIA's libraries, asked once a session: each asking makes a Vulkan instance to ask
 	 * on, and the answer does not change while the game runs.
