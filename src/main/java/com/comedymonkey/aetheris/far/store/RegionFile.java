@@ -447,8 +447,30 @@ final class RegionFile {
 		return true;
 	}
 
-	/** @param force whether to wait until the disk has what was written */
+	/**
+	 * How long a file need be for what it holds: to the end of its last taken sector, and never shorter than its header and
+	 * slots. The free sectors after that are what a closing gives back (review FAR12).
+	 */
+	static long keptLength(BitSet taken) {
+		return Math.max(DATA_START, (long) taken.length() * SECTOR);
+	}
+
+	/**
+	 * Closes the file, first giving back its free end: the free sectors after the last record, with one truncate. The lock
+	 * is held and no record is moved, so no tile can be lost by it; with a read or write still under way (not the case when
+	 * the file is let go idle) the file is left its length. Holes inside the file stay (the compaction of open item FT1).
+	 *
+	 * @param force whether to wait until the disk has what was written
+	 */
 	synchronized void close(boolean force) {
+		if (channel != null && taken != null && users == 0)
+			try {
+				long kept = keptLength(taken);
+				if (channel.size() > kept)
+					channel.truncate(kept);
+			} catch (IOException e) {
+				LOGGER.warn("Could not give back the free end of far terrain file {}", path.getFileName(), e);
+			}
 		if (channel != null)
 			try {
 				if (force)
