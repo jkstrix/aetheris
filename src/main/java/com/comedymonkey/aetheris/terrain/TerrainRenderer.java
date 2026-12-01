@@ -1276,7 +1276,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			cullByMatrix = true;
 			writeUniforms(view, LIGHT_LIST, -1);
 			cullByMatrix = false;
-			device.writeBuffer(counts, (long) CulledLists.countAt(LIGHT_LIST, 0, 0, blockCapacity) * Integer.BYTES, listZero);
+			device.writeBuffer(counts, (long) CulledLists.countAt(LIGHT_LIST, 0, 0, 0, blockCapacity) * Integer.BYTES, listZero);
 			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
 			device.setRegion(lightShadowTarget, face * LIGHT_FACE, place * LIGHT_FACE, LIGHT_FACE, LIGHT_FACE);
 			device.clearDepth(lightShadowTarget, 1);
@@ -2075,25 +2075,26 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/**
-	 * Draws what one culling pass chose: one call per kind of quad per mesh buffer, each reading how many commands it has
-	 * from the GPU. The quads no fragment of which may be thrown away are drawn first, with {@code plainProgram}; the rest
-	 * after them with {@code program} (CulledLists). Each section's quads are split between the two kinds' commands, so
-	 * every quad is drawn once.
+	 * Draws what one culling pass chose: one call per ring, kind of quad and mesh buffer, each reading how many commands it
+	 * has from the GPU. The rings are drawn nearest first; within each, the quads no fragment of which may be thrown away
+	 * first, with {@code plainProgram}, and the rest after them with {@code program} (CulledLists). Each section is in one
+	 * ring, and its quads are split between the two kinds' commands, so every quad is drawn once.
 	 */
 	private void drawCulled(int pass, GpuFramebuffer target, GpuProgram plainProgram, GpuProgram program, List<TextureBinding> textures) {
 		List<BufferBinding> storage = tableStorage;
-		for (int kind = 0; kind < CulledLists.KINDS; kind++)
-			for (int block = 0; block < table.blockCount(); block++) {
-				int sections = table.sectionsInBlock(block);
-				if (sections == 0)
-					continue;
-				long first = CulledLists.commandAt(kind, block, blockCapacity, listCapacity);
-				long count = CulledLists.countAt(pass, kind, block, blockCapacity);
-				device.drawIndexedIndirectCount(target, kind == 0 ? plainProgram : program, layout, terrain.meshBuffer(block), indices, culledCommands,
-					first * COMMAND_BYTES, counts, count * Integer.BYTES, (int) Math.min((long) sections * CulledLists.PER_SECTION, listCapacity), textures,
-					storage, uniforms, DrawState.OPAQUE);
-				callsThisFrame++;
-			}
+		for (int ring = 0; ring < CulledLists.ringsOf(pass); ring++)
+			for (int kind = 0; kind < CulledLists.KINDS; kind++)
+				for (int block = 0; block < table.blockCount(); block++) {
+					int sections = table.sectionsInBlock(block);
+					if (sections == 0)
+						continue;
+					long first = CulledLists.commandAt(ring, kind, block, blockCapacity, listCapacity);
+					long count = CulledLists.countAt(pass, ring, kind, block, blockCapacity);
+					device.drawIndexedIndirectCount(target, kind == 0 ? plainProgram : program, layout, terrain.meshBuffer(block), indices, culledCommands,
+						first * COMMAND_BYTES, counts, count * Integer.BYTES, (int) Math.min((long) sections * CulledLists.PER_SECTION, listCapacity),
+						textures, storage, uniforms, DrawState.OPAQUE);
+					callsThisFrame++;
+				}
 	}
 
 	/**

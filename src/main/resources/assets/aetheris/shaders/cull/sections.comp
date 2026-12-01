@@ -12,7 +12,13 @@
 // are drawn with terrain/gbuffer.frag built without discard (so that the depth test can be made before that dear shader
 // runs), and one for the rest (holes, and the End portal's surface), drawn with it as it is. The mesher puts the first
 // kind first (mesh.QuadWriter.takeCutoutLast), and the slot says how many of them there are.
-// PASSES and KINDS are given by terrain.CulledLists, which lays the lists out for the CPU and must agree.
+//
+// For the view's two passes each kind has a list for each ring of distance from the camera (ring), drawn nearest ring
+// first: the depth test then drops more of what lies behind before it is shaded. Order cannot change the picture, depth
+// deciding what is seen. Shadow pictures, whose shader writes its own depth and so tests it only afterwards, put every
+// section in the first ring.
+// PASSES, RINGS, KINDS and the rings' edges are given by terrain.CulledLists, which lays the lists out for the CPU and
+// keeps a copy of ring.
 
 layout(local_size_x = 64) in;
 
@@ -23,8 +29,8 @@ layout(local_size_x = 64) in;
 layout(std430, binding = 3) buffer Visibility {
 	uint visibleBefore[];
 };
-// how many commands each list holds so far, one list for each pass, kind of quad and mesh buffer; and after them, for
-// each pass, how many sections it drew (for the overlay)
+// how many commands each list holds so far, one list for each pass, ring, kind of quad and mesh buffer; and after them,
+// for each pass, how many sections it drew (for the overlay)
 layout(std430, binding = 4) buffer Counts {
 	uint counts[];
 };
@@ -42,24 +48,31 @@ layout(std430, binding = 5) writeonly buffer Commands {
 // the farthest depth in each region of the screen, at every scale (cull/pyramid.comp)
 layout(binding = 0) uniform sampler2D uPyramidDepth;
 
-// Writes a command drawing quads of a section, from its quad first on, into the list of its mesh buffer for a pass and a
-// kind of quad. The commands of every pass are kept in the same place, each pass's being drawn before the next is chosen;
-// each pass has counts of its own.
-void command(uint slot, Section section, uint pass, uint kind, uint first, uint quads) {
+// Writes a command drawing quads of a section, from its quad first on, into the list of its mesh buffer for a pass, a ring
+// and a kind of quad. The commands of every pass are kept in the same place, each pass's being drawn before the next is
+// chosen; each pass has counts of its own.
+void command(uint slot, Section section, uint pass, uint ring, uint kind, uint first, uint quads) {
 	if (quads == 0u)
 		return;
 	uint blocks = uint(uCull.y);
-	uint list = kind * blocks + section.mesh.x;
-	uint place = atomicAdd(counts[pass * KINDS * blocks + list], 1u);
+	uint list = (ring * KINDS + kind) * blocks + section.mesh.x;
+	uint place = atomicAdd(counts[pass * RINGS * KINDS * blocks + list], 1u);
 	// the slot rides along as the base instance, which is how the vertex shader finds the section's position
 	commands[list * uint(uCull.z) + place] = Command(quads * 6u, 1u, 0u, int(section.mesh.y + first * 4u), slot);
 }
 
-void draw(uint slot, Section section, uint pass) {
+// Which ring of distance from the camera a box is in, by its nearest point (terrain.CulledLists.ring is the same).
+uint ring(vec3 low, vec3 high) {
+	float away = length(clamp(vec3(0.0), low, high));
+	return away < RING_NEAR ? 0u : away < RING_FAR ? 1u : 2u;
+}
+
+void draw(uint slot, Section section, uint pass, vec3 low, vec3 high) {
 	uint quads = section.mesh.z / 6u, plain = min(section.mesh.w, quads);
-	command(slot, section, pass, 0u, 0u, plain);
-	command(slot, section, pass, 1u, plain, quads - plain);
-	atomicAdd(counts[PASSES * KINDS * uint(uCull.y) + pass], 1u);
+	uint near = pass < 2u ? ring(low, high) : 0u;
+	command(slot, section, pass, near, 0u, 0u, plain);
+	command(slot, section, pass, near, 1u, plain, quads - plain);
+	atomicAdd(counts[PASSES * RINGS * KINDS * uint(uCull.y) + pass], 1u);
 }
 
 // Whether the box is wholly outside the view.
@@ -123,16 +136,16 @@ void main() {
 
 	// a shadow map takes everything within its bounds: uFrustum then holds those bounds, not the view's
 	if (pass >= 2u) {
-		draw(slot, section, pass);
+		draw(slot, section, pass, low, high);
 		return;
 	}
 	if (pass == 0u) {
 		if (visibleBefore[slot] != 0u)
-			draw(slot, section, 0u);
+			draw(slot, section, 0u, low, high);
 		return;
 	}
 	bool visible = !hidden(low, high);
 	if (visible && visibleBefore[slot] == 0u)
-		draw(slot, section, 1u);
+		draw(slot, section, 1u, low, high);
 	visibleBefore[slot] = visible ? 1u : 0u;
 }
