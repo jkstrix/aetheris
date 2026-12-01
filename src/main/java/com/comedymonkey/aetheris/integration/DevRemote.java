@@ -1,6 +1,8 @@
 package com.comedymonkey.aetheris.integration;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.nio.file.Files;
@@ -14,6 +16,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.core.EngineController;
+import com.comedymonkey.aetheris.diag.BenchRun;
+import com.comedymonkey.aetheris.diag.FrameLedger;
+import com.comedymonkey.aetheris.diag.WholeFrame;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.server.MinecraftServer;
@@ -36,6 +41,10 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * gui off|on                               hides the interface for the shots that follow (as F1 does), or shows it again
  * prop &lt;name&gt; &lt;value&gt;                      sets a system property (aetheris.crossing 0.5 holds the portal crossing)
  * report &lt;name&gt;                            writes the frame's timings to the log, as the dev pictures do
+ * bench &lt;name&gt; &lt;frames&gt;                   times that many frames and logs one line of figures (diag.BenchRun);
+ *                                          the next line waits for it, and aetheris-dev/bench-active exists meanwhile
+ * view &lt;chunks&gt;                             sets the game's render distance
+ * window &lt;width&gt; &lt;height&gt;                   sets the window's size, so that runs compare at one size
  * engine on|off                            switches between the engine and vanilla rendering
  * reload                                   reads the game's resources again, shaders among them
  * quit                                     closes the game
@@ -52,6 +61,10 @@ final class DevRemote {
 	/** Degrees a second the player is being turned to the right ("turn"), 0 for not; and when they were last turned. */
 	private static double turnRate;
 	private static long turnedAt;
+	/** The run being timed ("bench"), null for none; when its last frame ended, and the render thread's CPU time then. */
+	private static BenchRun bench;
+	private static long benchFrameAt, benchCpuAt;
+	private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
 
 	private DevRemote() {}
 
@@ -67,6 +80,10 @@ final class DevRemote {
 			if (turnedAt != 0)
 				mc.player.turn(turnRate * (now - turnedAt) * 1.0e-9 / 0.15, 0);
 			turnedAt = now;
+		}
+		if (bench != null) {
+			benchFrame(mc, now);
+			return;
 		}
 		if (now < waitUntil)
 			return;
@@ -112,6 +129,31 @@ final class DevRemote {
 		}
 	}
 
+	private static void benchFrame(Minecraft mc, long now) {
+		long cpu = THREADS.isCurrentThreadCpuTimeSupported() ? THREADS.getCurrentThreadCpuTime() : -1;
+		if (benchFrameAt != 0)
+			bench.frame(now - benchFrameAt, cpu < 0 || benchCpuAt < 0 ? -1 : cpu - benchCpuAt);
+		benchFrameAt = now;
+		benchCpuAt = cpu;
+		// (the ledger's figures are of its last WINDOW frames: one reading for each WINDOW frames of the run)
+		if (bench.frames() > 0 && bench.frames() % FrameLedger.WINDOW == 0)
+			bench.gpuMillis(WholeFrame.gpuTotalMillis());
+		if (!bench.done())
+			return;
+		Runtime runtime = Runtime.getRuntime();
+		LOGGER.info("Bench: {}", bench.line(runtime.totalMemory() - runtime.freeMemory()));
+		bench = null;
+		try {
+			Files.deleteIfExists(benchMarker(mc));
+		} catch (IOException e) {
+			LOGGER.warn("Dev remote: could not remove the bench marker", e);
+		}
+	}
+
+	private static Path benchMarker(Minecraft mc) {
+		return mc.gameDirectory.toPath().resolve("aetheris-dev").resolve("bench-active");
+	}
+
 	private static Path done(Path script) {
 		return script.resolveSibling(script.getFileName() + ".done");
 	}
@@ -147,6 +189,21 @@ final class DevRemote {
 				var tracer = controller.engine().terrainRenderer().sunTracer();
 				if (tracer != null)
 					LOGGER.info("At the {} picture: {}", rest, tracer.stats());
+			}
+			case "bench" -> {
+				String[] parts = rest.split("\\s+", 2);
+				bench = new BenchRun(parts[0], parts.length > 1 ? Integer.parseInt(parts[1]) : 600);
+				benchFrameAt = 0;
+				try {
+					Files.writeString(benchMarker(mc), parts[0] + "\n");
+				} catch (IOException e) {
+					LOGGER.warn("Dev remote: could not write the bench marker", e);
+				}
+			}
+			case "view" -> mc.options.renderDistance().set(Integer.parseInt(rest));
+			case "window" -> {
+				String[] parts = rest.split("\\s+", 2);
+				org.lwjgl.glfw.GLFW.glfwSetWindowSize(mc.getWindow().getWindow(), Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
 			}
 			case "engine" -> AetherisConfig.ENABLED.set(rest.equalsIgnoreCase("on"));
 			case "reload" -> {

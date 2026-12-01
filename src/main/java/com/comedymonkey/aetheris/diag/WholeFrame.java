@@ -258,6 +258,12 @@ public final class WholeFrame {
 		return told == null || told.frames() == 0 ? null : told.summary();
 	}
 
+	/** The frame's GPU time over the ledger's last {@link FrameLedger#WINDOW} frames, in milliseconds; NaN when none is known. */
+	public static double gpuTotalMillis() {
+		FrameLedger told = ledger;
+		return told == null || told.gpuFrames() == 0 ? Double.NaN : told.gpuTotalMillis();
+	}
+
 	/** The ledger's report; one line saying it is not running when nobody is looking. */
 	public static List<String> lines() {
 		FrameLedger told = ledger;

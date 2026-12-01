@@ -1,0 +1,170 @@
+# The benchmark: five scenes, each timed three times over 600 frames by the game itself (integration.DevRemote's
+# "bench"), with the game's RAM and video memory sampled from outside while each run is timed.
+#
+#   powershell -File tools/bench/bench.ps1 -Label baseline [-Scenes empty,typical] [-Frames 600] [-Repeats 3]
+#
+# Results: run/bench-results/<label>.csv, one row a run, and a table of each scene's median printed at the end.
+# The worlds come from run/bench-pristine (python tools/bench/make-worlds.py) and are copied afresh before each pass,
+# so every pass starts from the same world; run/options.txt and the client config are put back afterwards.
+param(
+	[Parameter(Mandatory = $true)][string]$Label,
+	[string[]]$Scenes = @('empty', 'typical', 'lights64', 'longdraw', 'stress'),
+	[int]$Frames = 600,
+	[int]$Repeats = 3
+)
+$ErrorActionPreference = 'Stop'
+$Root = Resolve-Path "$PSScriptRoot\..\.."
+$Run = "$Root\run"
+$Dev = "$Run\aetheris-dev"
+$Results = "$Run\bench-results"
+$Mark = 'gradle-launcher-bench'
+New-Item -ItemType Directory -Force $Dev, $Results | Out-Null
+
+# every scene starts from the same settings, whatever the config file says
+$Common = @'
+window 2560 1440
+gui off
+cmd gamemode spectator
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd weather clear
+set showOverlay false
+set dlss false
+set frameGeneration false
+set renderScale 100
+set temporalUpscaler false
+set jitter true
+set motionBlur false
+set autoExposure false
+'@
+$Street = 'cmd tp @s -165.5 231 520.5 -90 15'
+# 64 lamps in an eight by eight grid in front of the camera at the street, four blocks apart
+$Lamps = (0..7 | ForEach-Object { $x = -160 + 4 * $_; 0..7 | ForEach-Object { "cmd setblock $x 233 $(506 + 4 * $_) minecraft:glowstone" } }) -join "`n"
+$Cows = (@('cmd summon minecraft:cow -150 240 520 {NoAI:1b}') + (1..9 | ForEach-Object { 'cmd execute as @e[type=minecraft:cow] at @s run summon minecraft:cow ~ ~ ~ {NoAI:1b}' }) +
+	@('cmd spreadplayers -150 520 1 30 false @e[type=minecraft:cow]')) -join "`n"
+$Definitions = [ordered]@{
+	empty    = @{ World = 'Bench Empty'; Setup = "view 12`ncmd time set 6000`ncmd tp @s 0.5 100 0.5 0 0`nwait 15" }
+	typical  = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nwait 30" }
+	lights64 = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 18000`n$Street`n$Lamps`nwait 20" }
+	longdraw = @{ World = 'Bench World'; Setup = "view 32`ncmd time set 6000`ncmd tp @s -165.5 300 520.5 -90 5`nwait 90" }
+	stress   = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 18000`n$Street`n$Lamps`n$Cows`nset dlss true`nset renderScale 67`nwait 25"; After = "cmd kill @e[type=minecraft:cow]`nset dlss false`nset renderScale 100" }
+}
+
+function Game-Process {
+	Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object { $_.CommandLine -match "wrmark=$Mark" -and $_.CommandLine -notmatch 'GradleWorkerMain|GradleDaemon' } | Select-Object -First 1
+}
+
+function Stop-Game {
+	$p = Game-Process
+	if (-not $p) { return }
+	Set-Content "$Dev\$([DateTime]::Now.Ticks)-quit.txt" 'quit'
+	for ($i = 0; $i -lt 60 -and (Game-Process); $i++) { Start-Sleep 1 }
+	$p = Game-Process
+	if ($p) { Stop-Process -Id $p.ProcessId -Force }
+}
+
+function Start-Game([string]$World, [string]$Log) {
+	Remove-Item "$Dev\*" -Force -ErrorAction SilentlyContinue
+	$gradleArgs = @('runClientWorld', "`"-Pworld=$World`"", '-PdevRemote', '-PdevPrefix=bench', "-PdevMark=$Mark", '--console=plain')
+	Start-Process -FilePath "$Root\gradlew.bat" -ArgumentList $gradleArgs -WorkingDirectory $Root -RedirectStandardOutput $Log -RedirectStandardError "$Log.err" -WindowStyle Hidden | Out-Null
+	for ($i = 0; $i -lt 120; $i++) {
+		Start-Sleep 5
+		$text = Get-Content $Log -Raw -ErrorAction SilentlyContinue
+		if ($text -match 'Aetheris is on') { Start-Sleep 8; return }
+		if ($text -match 'BUILD FAILED|Mod loading has failed|could not start') { throw "the game did not start: see $Log" }
+	}
+	throw "the game did not come up in ten minutes: see $Log"
+}
+
+# one script run by the game; RAM and video memory sampled while a bench is being timed
+function Run-Script([string]$Name, [string]$Text, [int]$GamePid) {
+	$file = "$Dev\$([DateTime]::Now.Ticks)-$Name.txt"
+	Set-Content "$file.tmp" $Text
+	Move-Item "$file.tmp" $file
+	$samples = @()
+	for ($i = 0; $i -lt 3600 -and -not (Test-Path "$file.done"); $i++) {
+		if (Test-Path "$Dev\bench-active") {
+			$bench = (Get-Content "$Dev\bench-active" -ErrorAction SilentlyContinue | Select-Object -First 1)
+			$proc = Get-Process -Id $GamePid -ErrorAction SilentlyContinue
+			$vram = 0
+			try {
+				$vram = ((Get-Counter "\GPU Process Memory(pid_$($GamePid)_*)\Dedicated Usage" -ErrorAction Stop).CounterSamples | Measure-Object CookedValue -Sum).Sum
+			} catch {}
+			if ($proc -and $bench) { $samples += [pscustomobject]@{ bench = $bench; ram = $proc.PrivateMemorySize64; vram = $vram } }
+		} else {
+			Start-Sleep -Milliseconds 250
+		}
+	}
+	if (-not (Test-Path "$file.done")) { throw "script $Name did not finish" }
+	return $samples
+}
+
+function Restore {
+	foreach ($w in 'Bench World', 'Bench Empty') {
+		robocopy "$Run\bench-pristine\$w" "$Run\saves\$w" /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+		if ($LASTEXITCODE -ge 8) { throw "could not copy $w" }
+	}
+}
+
+if (-not (Test-Path "$Run\bench-pristine\Bench World")) { throw 'run python tools/bench/make-worlds.py first' }
+if (Game-Process) { throw 'a benchmark game is already running' }
+$backup = "$Results\backup"
+New-Item -ItemType Directory -Force $backup | Out-Null
+Copy-Item "$Run\options.txt" $backup -Force
+Copy-Item "$Run\config\aetheris-client.toml" $backup -Force
+
+$rows = @()
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$commit = (git -C $Root rev-parse --short HEAD) + $(if (git -C $Root status --porcelain --untracked-files=no) { '+dirty' } else { '' })
+try {
+	Restore
+	$worlds = $Scenes | ForEach-Object { $Definitions[$_].World } | Select-Object -Unique
+	foreach ($world in $worlds) {
+		$log = "$Results\$Label-$stamp-$($world -replace ' ', '_').log"
+		Write-Host "starting the game in $world"
+		Start-Game $world $log
+		$game = Game-Process
+		if (-not $game) { throw 'the game process was not found' }
+		Run-Script 'common' $Common $game.ProcessId | Out-Null
+		foreach ($scene in ($Scenes | Where-Object { $Definitions[$_].World -eq $world })) {
+			$d = $Definitions[$scene]
+			Write-Host "  $scene"
+			Run-Script "$scene-setup" $d.Setup $game.ProcessId | Out-Null
+			$benches = (1..$Repeats | ForEach-Object { "bench $scene-r$_ $Frames"; 'wait 3' }) -join "`n"
+			$samples = Run-Script "$scene-bench" $benches $game.ProcessId
+			if ($d.After) { Run-Script "$scene-after" $d.After $game.ProcessId | Out-Null }
+			$lines = Select-String -Path $log -Pattern "Bench: (bench=$scene-r\d+ .*)$" | ForEach-Object { $_.Matches[0].Groups[1].Value }
+			foreach ($line in $lines) {
+				$row = [ordered]@{ label = $Label; commit = $commit; scene = $scene }
+				foreach ($pair in $line -split ' ') { $k, $v = $pair -split '=', 2; $row[$k] = $v }
+				$own = $samples | Where-Object bench -eq $row.bench
+				$row.ramMb = if ($own) { [math]::Round((($own | Measure-Object ram -Average).Average) / 1MB) } else { '' }
+				$row.vramMb = if ($own) { [math]::Round((($own | Measure-Object vram -Average).Average) / 1MB) } else { '' }
+				$rows += [pscustomobject]$row
+			}
+		}
+		Stop-Game
+	}
+} finally {
+	Stop-Game
+	Copy-Item "$backup\options.txt" "$Run\options.txt" -Force
+	Copy-Item "$backup\aetheris-client.toml" "$Run\config\aetheris-client.toml" -Force
+}
+
+$csv = "$Results\$Label.csv"
+$rows | Export-Csv -NoTypeInformation -Path $csv
+Write-Host "wrote $csv"
+function Median($values) {
+	$s = @($values | Where-Object { $_ -ne '' -and $_ -ne 'NaN' } | ForEach-Object { [double]$_ } | Sort-Object)
+	if ($s.Count -eq 0) { return '' }
+	$s[[int][math]::Floor(($s.Count - 1) / 2)]
+}
+$rows | Group-Object scene | ForEach-Object {
+	$g = $_.Group
+	[pscustomobject]@{
+		scene = $_.Name; runs = $g.Count
+		avgFps = Median $g.avgFps; low1Fps = Median $g.low1Fps; p99Ms = Median $g.p99Ms
+		cpuMs = Median $g.cpuMs; gpuMs = Median $g.gpuMs; vramMb = Median $g.vramMb; ramMb = Median $g.ramMb
+	}
+} | Format-Table -AutoSize
