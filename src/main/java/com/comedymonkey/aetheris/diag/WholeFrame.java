@@ -92,6 +92,7 @@ public final class WholeFrame {
 	public static final int WORLD_FINISHED = PARTS.define("engine: bringing the world up to size", Kind.ENGINE);
 	public static final int DLSS = PARTS.define("engine: DLSS, outside its hand-overs", Kind.ENGINE);
 	public static final int MOTION_BLUR = PARTS.define("engine: motion blur", Kind.ENGINE);
+	public static final int PORTAL_CROSSING = PARTS.define("engine: the portal crossing", Kind.ENGINE);
 	public static final int GENERATION_FRAME = PARTS.define("engine: frame generation, the frame", Kind.ENGINE);
 	public static final int OVERLAY = PARTS.define("engine: Aetheris's overlay text", Kind.ENGINE);
 	public static final int FRAME_END = PARTS.define("engine: frame end (development scripts)", Kind.ENGINE);

@@ -22,6 +22,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue CLOUDS;
 	public static final ModConfigSpec.IntValue VOLUMETRIC;
 	public static final ModConfigSpec.IntValue LOOK;
+	// the Nether portal's crossing drawn as the tear (docs/phases/16-the-portal-crossing.md)
+	public static final ModConfigSpec.BooleanValue PORTAL_CROSSING;
 	// automatic exposure (docs/phases/13-automatic-exposure.md)
 	public static final ModConfigSpec.BooleanValue AUTO_EXPOSURE;
 	public static final ModConfigSpec.IntValue EXPOSURE_COMPENSATION;
@@ -183,6 +185,10 @@ public final class AetherisConfig {
 			.comment("Fantasy colour, as a percentage: warm sunlight and cool shade, haze that turns blue and then lavender with distance, mist in far valleys, richer greens, warmer earth, turquoise shallows, and a glowing horizon. 0 is the neutral picture. Needs engineLighting.")
 			.translation("aetheris.options.look")
 			.defineInRange("look", 100, 0, 100);
+		PORTAL_CROSSING = builder
+			.comment("Going through a Nether portal is drawn as the portal's own tear closing in from the edges of the screen: its skin of liquid shadow swirling round the middle with small whirlpools in it, the world still seen falling inward and turning, coloured lightning across it and flashes of light with each bolt and heartbeat; arriving, the tear burns away from the middle. In place of the game's wobble, its purple overlay and its purple loading screen between the worlds. The game's Hide Lightning Flashes takes away the lightning and the flashes, and its Distortion Effects scales the turning and the falling inward. The Confusion effect keeps the game's own wobble. Off, the game's own effects exactly as before. Needs look.")
+			.translation("aetheris.options.portalCrossing")
+			.define("portalCrossing", true);
 		AUTO_EXPOSURE = builder
 			.comment("Automatic exposure: Aetheris measures how bright the picture is and the exposure follows it over the game's time, as eyes and cameras do. A usual day and a usual night keep the exposure they have with this off; a cave by day opens up slowly, coming out into daylight dazzles for a moment, and lava or a blazing sky are turned down. Off is the exposure exactly as before. Needs engineLighting.")
 			.translation("aetheris.options.autoExposure")

@@ -313,8 +313,11 @@ public final class AetherisClient {
 		RenderSize.end(mc);
 		upscaledHow = "none";
 		Engine engine = controller == null ? null : controller.engine();
-		if (engine == null || mc.level == null || !controller.drawsTerrain())
+		if (engine == null || mc.level == null || !controller.drawsTerrain()) {
+			// (the portal crossing forgets its player and lets go of what it held)
+			PortalCrossing.standAside(engine);
 			return;
+		}
 		TerrainRenderer renderer = engine.terrainRenderer();
 		boolean steady = renderer.debugLayer() == TerrainRenderer.DebugLayer.NONE && renderer.motionVectors() != null;
 		boolean byDlss = steady && dlssWanted(engine);
@@ -361,6 +364,16 @@ public final class AetherisClient {
 			controller.fail("drawing motion blur", e);
 		}
 		WholeFrame.leave(WholeFrame.MOTION_BLUR);
+		// the portal crossing, over the world and the hand, after motion blur (the tear is not smeared by the camera's
+		// motion) and before frame generation is given the frame (docs/phases/16-the-portal-crossing.md); with no crossing it
+		// touches nothing
+		WholeFrame.enter(WholeFrame.PORTAL_CROSSING);
+		try {
+			PortalCrossing.worldFinished(engine, main.getColorTextureId(), main.width, main.height);
+		} catch (RuntimeException | Error e) {
+			controller.fail("drawing the portal crossing", e);
+		}
+		WholeFrame.leave(WholeFrame.PORTAL_CROSSING);
 		// frame generation is given the frame as it is now, before the interface, with depth, motion and the camera (only
 		// while it runs; it puts back what it touches, as the upscaler does)
 		if (FrameGenerating.active()) {
@@ -1044,6 +1057,7 @@ public final class AetherisClient {
 			engine.terrainRenderer().targetRemade();
 			engine.upscaler().targetsRemade();
 			engine.motionBlur().targetsRemade();
+			engine.crossing().targetsRemade();
 			engine.exposureMeter().targetsRemade();
 		}
 	}

@@ -100,6 +100,9 @@ public final class DebugOverlay implements LayeredDraw.Layer {
 				// (and motion blur, only when it is switched on)
 				if (AetherisConfig.MOTION_BLUR.get())
 					lines.add(MotionBlurring.describe(controller.engine()));
+				// (and the portal crossing, only while one is drawn: it is on by default and otherwise has nothing to say)
+				if (PortalCrossing.underWay())
+					lines.add(PortalCrossing.describe(controller.engine()));
 				// (and automatic exposure only when it is switched on)
 				if (AetherisConfig.AUTO_EXPOSURE.get())
 					lines.add(AutoExposure.describe());

@@ -108,7 +108,9 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 			new OptionInstance.IntRange(0, 200), AetherisConfig.BLOOM.get(), AetherisConfig.BLOOM::set));
 		list.addSmall(new OptionInstance<>("aetheris.options.look", tip("look"),
 			(caption, value) -> Options.genericValueLabel(caption, value == 0 ? Component.translatable("options.off") : Component.translatable("aetheris.options.percent", value)),
-			new OptionInstance.IntRange(0, 100), AetherisConfig.LOOK.get(), AetherisConfig.LOOK::set));
+			new OptionInstance.IntRange(0, 100), AetherisConfig.LOOK.get(), AetherisConfig.LOOK::set),
+			// the Nether portal's crossing (docs/phases/16-the-portal-crossing.md), which is drawn with the look
+			toggle("portalCrossing", AetherisConfig.PORTAL_CROSSING.get(), AetherisConfig.PORTAL_CROSSING::set));
 		// automatic exposure (docs/phases/13-automatic-exposure.md): on or off, and the player's compensation in tenths of a stop
 		list.addSmall(toggle("autoExposure", AetherisConfig.AUTO_EXPOSURE.get(), AetherisConfig.AUTO_EXPOSURE::set),
 			new OptionInstance<>("aetheris.options.exposureCompensation", tip("exposureCompensation"),

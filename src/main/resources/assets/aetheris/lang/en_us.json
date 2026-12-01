@@ -76,6 +76,8 @@
   "aetheris.options.bloom.tooltip": "Lamps' bulbs, flames and whatever else gives off light glow beyond their own outlines. Needs Terrain Lighting.",
   "aetheris.options.look": "Fantasy Colour",
   "aetheris.options.look.tooltip": "Warm sunlight and cool shade, haze that turns blue and then lavender with distance, mist in far valleys, richer greens, warmer earth, turquoise shallows and a glowing horizon. Off is the neutral picture. Needs Terrain Lighting.",
+  "aetheris.options.portalCrossing": "Portal Crossing",
+  "aetheris.options.portalCrossing.tooltip": "Going through a Nether portal: the portal's tear closes in from the edges of the screen, swirling, with coloured lightning and flashes, and burns away again as you arrive. In place of the game's wobble, purple overlay and purple loading screen. Hide Lightning Flashes takes away the lightning and the flashes; Distortion Effects scales the turning and the pull. Off, the game's own effects as before. Needs Fantasy Colour.",
   "aetheris.options.autoExposure": "Auto Exposure",
   "aetheris.options.autoExposure.tooltip": "Aetheris measures how bright the picture is, and the exposure follows it as your eyes would: a cave by day opens up slowly, coming out into daylight dazzles for a moment, and lava or a blazing sky are turned down. A usual day and a usual night look as they do with this off. Off is the exposure exactly as before. Needs Terrain Lighting.",
   "aetheris.options.exposureCompensation": "Exposure",
