@@ -63,13 +63,13 @@ void main() {
 	float along = from, cover = 0.0, lit = 0.0, seen = 0.0;
 	bool inside = false;
 	float entered = 1.0;
-	for (int i = 0; i < 64 && along < to && cover < 0.98; i++) {
+	// (stopped where the line meets terrain: beyond it a cloud cell would only end the walk, and an empty one adds nothing,
+	// so walking on through the empty cells behind a hill was work for nothing: review SH5)
+	for (int i = 0; i < 64 && along < to && cover < 0.98 && along * aheadPer <= terrain; i++) {
 		// whether this cell is cloud is decided for the cell; how thick its cloud is, at the very place the line is
 		float isCloud = cloudAt((cell + 0.5) * CLOUD_CELL);
 		float out_ = min(min(next.x, next.y), to);
 		if (isCloud > 0.0) {
-			if (along * aheadPer > terrain)
-				break;
 			float thickness = cloudAt(cloudPlace(direction * (along + out_) * 0.5));
 			thickness = thickness > 0.0 ? thickness : isCloud;
 			float fade = 1.0 - smoothstep(CLOUD_BLEND_FROM, CLOUD_BLEND_TO, along);
