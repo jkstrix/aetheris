@@ -342,8 +342,8 @@ float sunArrives(vec3 position, vec3 faceNormal, vec4 lightData) {
 			arrives = shadow.x;
 		}
 	}
-	// and the clouds' shadows, which lie over everything alike
-	return arrives * lightData.w * cloudShadow(position);
+	// and the clouds' shadows, which lie over everything alike (not worked out where nothing arrives: review SH4)
+	return arrives > 0.0 ? arrives * lightData.w * cloudShadow(position) : 0.0;
 }
 
 // What the surface mirrors of the world as the screen shows it, as light, and in alpha how far to trust it; set by a
@@ -962,7 +962,9 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 		// a lit pixel, multiplied by nought. Below this much it could not change the picture by a step of the screen.
 		if (max(mirrored.r, max(mirrored.g, mirrored.b)) > 0.0005) {
 			float skySeen = smoothstep(0.3, 1.0, levels.y / 240.0);
-			shine += mix(surroundings(reflect(-toCamera, normal), material.x, skySeen), reflectedScene.rgb, reflectedScene.a) * mirrored;
+			// (the stand-in only where what the scene showed does not cover it wholly: with alpha 1 it is multiplied by nought)
+			vec3 around = reflectedScene.a < 1.0 ? surroundings(reflect(-toCamera, normal), material.x, skySeen) : vec3(0.0);
+			shine += mix(around, reflectedScene.rgb, reflectedScene.a) * mirrored;
 		}
 	}
 

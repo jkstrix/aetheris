@@ -177,19 +177,27 @@ void main() {
 	float skySeen = smoothstep(0.3, 1.0, vLight.y * 255.0 / 240.0);
 	// what the screen shows of the world where the mirrored line of sight meets it, and the stand-in where it shows nothing
 	// (not looked for where the surface mirrors too little for it to show: water seen from above, mostly)
-	vec4 seen = max(max(mirrored.r, mirrored.g), mirrored.b) > 0.05 ? sceneReflection(vPosition, normal, toCamera, material.x) : vec4(0.0);
 	// Still water mirrors what a ray found, where rays were sent (trace/mirror.comp sends one from every pixel of its
-	// surface, as if the water lay flat): the ripples move the picture about, more the nearer the water.
+	// surface, as if the water lay flat): the ripples move the picture about, more the nearer the water. Asked first, so
+	// the screen is searched only where the ray has no answer (review SH4: the search was made and then thrown away).
+	vec4 seen = vec4(0.0);
+	bool rayFound = false;
 	if (uEntityShadow.z > 0.5 && fluid && vNormal.y > 0.9) {
 		ivec2 size = textureSize(uSceneDepth, 0);
 		vec2 moved = gl_FragCoord.xy + normal.xz * (float(size.y) * 0.35 / max(length(vPosition), 2.0));
 		vec4 traced = texelFetch(uTracedMirror, clamp(ivec2(moved), ivec2(0), size - 1), 0);
-		if (traced.a > 0.5 && traced.a < 1.5)
+		if (traced.a > 0.5 && traced.a < 1.5) {
 			seen = vec4(traced.rgb, 1.0);
+			rayFound = true;
+		}
 	}
+	if (!rayFound && max(max(mirrored.r, mirrored.g), mirrored.b) > 0.05)
+		seen = sceneReflection(vPosition, normal, toCamera, material.x);
 	if (fluid)
 		shine *= lookMoonGlint();
-	vec3 reflected = shine + mix(surroundings(reflect(-toCamera, normal), material.x, skySeen), seen.rgb, seen.a) * mirrored;
+	// (the stand-in only where what was seen does not cover it wholly: with seen.a 1 it is multiplied by nought)
+	vec3 around = seen.a < 1.0 ? surroundings(reflect(-toCamera, normal), material.x, skySeen) : vec3(0.0);
+	vec3 reflected = shine + mix(around, seen.rgb, seen.a) * mirrored;
 
 	// What is mirrored covers what is behind the surface, however clear the surface is: so the surface is made as
 	// opaque as its own colour and its mirroring together make it, and its colour is set so the mix comes out right.

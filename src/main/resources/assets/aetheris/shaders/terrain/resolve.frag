@@ -73,7 +73,9 @@ vec3 farWater(vec3 colourScreen, vec3 normal, vec3 faceNormal, vec4 material, ve
 	float skySeen = smoothstep(0.3, 1.0, lightData.y * 255.0 / 240.0);
 	vec4 seen = max(max(mirrored.r, mirrored.g), mirrored.b) > 0.05 ? sceneReflection(position, normal, toCamera, material.x) : vec4(0.0);
 	shine *= lookMoonGlint();
-	vec3 reflected = shine + mix(surroundings(reflect(-toCamera, normal), material.x, skySeen), seen.rgb, seen.a) * mirrored;
+	// (the stand-in only where what was seen does not cover it wholly: with seen.a 1 it is multiplied by nought)
+	vec3 around = seen.a < 1.0 ? surroundings(reflect(-toCamera, normal), material.x, skySeen) : vec3(0.0);
+	vec3 reflected = shine + mix(around, seen.rgb, seen.a) * mirrored;
 	float strength = clamp(max(max(mirrored.r, mirrored.g), mirrored.b) * skySeen + dot(shine, vec3(0.3)), 0.0, 1.0);
 	float alpha = 1.0 - (1.0 - WATER_SOLID) * (1.0 - strength);
 	vec3 picture = toScreen((scattered * WATER_SOLID + reflected) / max(alpha, 1.0e-3));
