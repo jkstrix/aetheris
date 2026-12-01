@@ -811,6 +811,64 @@ class LampKeepingModelTest {
 	}
 
 	@Test
+	void aLampsVolumeIsKeptAndMadeAgainOnlyWhenWhatItWasMadeFromChanges() {
+		LampKeeping.Slots slots = new LampKeeping.Slots();
+		int lamps = LampKeeping.VOLUMES_A_FRAME + 3;
+		int[] slotOf = new int[lamps];
+		for (int frame = 1; frame <= 2; frame++) {
+			for (int i = 0; i < lamps; i++)
+				slotOf[i] = slots.slotFor(LampKeeping.LampKey.of(8.5 + i * 40, 70.5, 8.5, 15), 8.5 + i * 40, 70.5, 8.5, frame);
+			slots.endFrame();
+		}
+		for (int i = 0; i < lamps; i++) {
+			makeWhole(slots, slotOf[i], 2);
+			slots.seen(slotOf[i], 2, 10 + i);
+		}
+		// no more than VOLUMES_A_FRAME a frame, those lighting most of the screen first; none where a section near is waiting
+		java.util.List<int[]> first = slots.chooseVolumes(slotOf, lamps, 3, s -> s == slotOf[lamps - 1]);
+		assertEquals(LampKeeping.VOLUMES_A_FRAME, first.size());
+		assertEquals(slotOf[lamps - 2], first.get(0)[1], "the lamp lighting most of the screen, the one waiting passed over");
+		java.util.List<int[]> second = slots.chooseVolumes(slotOf, lamps, 4, s -> false);
+		assertEquals(3, second.size(), "the rest the next frame, the one that was waiting among them");
+		assertEquals(0, slots.chooseVolumes(slotOf, lamps, 5, s -> false).size(), "kept: nothing made again while nothing changes");
+		int slot = slotOf[0];
+		assertTrue(slots.volumeReadable(slot));
+		// a section beyond its reach: nothing; one within its reach (twenty blocks over is beyond, ten within)
+		slots.sectionChanged(SectionKey.pack(3, 4, 0));
+		assertTrue(slots.volumeReadable(slot));
+		slots.sectionChanged(SectionKey.pack(1, 4, 0));
+		assertFalse(slots.volumeReadable(slot));
+		assertEquals(1, slots.chooseVolumes(slotOf, lamps, 6, s -> false).size());
+		assertTrue(slots.volumeReadable(slot));
+		// its picture begun again: made again once the picture is (its high bits are the picture's)
+		slots.terrainChanged(slot, 7);
+		slots.nextFace(slot, 7);
+		assertFalse(slots.volumeReadable(slot));
+		assertEquals(0, slots.chooseVolumes(slotOf, lamps, 7, s -> false).size(), "not while the picture is being made");
+		for (int face = 1; face < 6; face++)
+			slots.nextFace(slot, 8);
+		assertEquals(1, slots.chooseVolumes(slotOf, lamps, 8, s -> false).size());
+		// the shapes in its reach changed (told by the GPU, three frames late): of a frame before it was made, nothing; after,
+		// made again, waiting longer each time while they keep changing
+		slots.reachChanged(slot, 8);
+		assertTrue(slots.volumeReadable(slot));
+		int frame = 9;
+		for (int round = 0; round < 5; round++) {
+			slots.reachChanged(slot, frame);
+			assertFalse(slots.volumeReadable(slot));
+			int from = frame;
+			while (slots.chooseVolumes(slotOf, lamps, frame, s -> false).isEmpty())
+				frame++;
+			if (round == 4)
+				assertTrue(frame - from >= 8, "waits longer each time: " + (frame - from));
+			frame++;
+		}
+		// and the window moving: every volume made again (what lay at its edge was not known)
+		slots.allVolumesStale();
+		assertFalse(slots.volumeReadable(slotOf[1]));
+	}
+
+	@Test
 	void theSlotLeastLatelyUsedGoesToANewLampWhenAllAreTaken() {
 		LampKeeping.Slots slots = new LampKeeping.Slots();
 		for (int frame = 1; frame <= 2; frame++) {

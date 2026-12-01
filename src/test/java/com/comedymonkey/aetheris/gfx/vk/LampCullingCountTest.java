@@ -399,6 +399,163 @@ class LampCullingCountTest {
 		new Camera("at the floor near by", 90, LampRaysCountTest.FLOOR + EYE, 44, 0.4, Math.toRadians(-55)),
 		new Camera("up the street from its end", 142, LampRaysCountTest.FLOOR + EYE, 45, Math.PI, Math.toRadians(-4))};
 
+	/**
+	 * A street lamp's picture's bins (makeNear's marks), as a count may have them: a bin is marked where a ray from the ball
+	 * toward one of four ways in it (two by two of its texels' middles), from four places on the ball, by either rule, is
+	 * stopped within the sphere. (The picture marks a bin where any of its 64 texels' 48 places' rays is stopped: a few more
+	 * bins than this; the counts below are a little better than the card's for it.)
+	 */
+	static java.util.Set<Integer> closedBins(LampRaysCountTest.Lamp lamp, Random random, java.util.Set<Integer> notShut) {
+		java.util.Set<Integer> closed = new java.util.HashSet<>();
+		for (int face = 0; face < 6; face++)
+			for (int by = 0; by < 16; by++)
+				for (int bx = 0; bx < 16; bx++) {
+					boolean stops = false, open = false;
+					for (int k = 0; k < 4; k++) {
+						float[] way = LampKeeping.wayOf(face, bx * 8 + ((k & 1) != 0 ? 5 : 2), by * 8 + ((k & 2) != 0 ? 5 : 2));
+						double[] w = {way[0], way[1], way[2]};
+						double downChance = Math.max(0, Math.min(1, (-w[1] - 0.15) / 0.35));
+						for (int b = 0; b < 4; b++) {
+							double[] from = new double[3];
+							for (int a = 0; a < 3; a++)
+								from[a] = lamp.centre()[a] + (random.nextDouble() - 0.5) * 0.07;
+							double near = LampFittingsModelTest.nearEnd(from, w, lamp.centre());
+							double clear = 0.49 / Math.max(Math.abs(w[0]), Math.max(Math.abs(w[1]), Math.abs(w[2])));
+							boolean notDown = LampFittingsModelTest.stopped(lamp.near(), from, w, 0, near, clear, false),
+								down = LampFittingsModelTest.stopped(lamp.near(), from, w, 0, near, clear, true);
+							stops |= notDown || down;
+							// (every ray that way stopped, by each rule it may be asked by)
+							open |= !((downChance >= 1 || notDown) && (downChance <= 0 || down));
+						}
+					}
+					if (stops)
+						closed.add(face * 256 + by * 16 + bx);
+					if (open)
+						notShut.add(face * 256 + by * 16 + bx);
+				}
+		return closed;
+	}
+
+	/**
+	 * The lamps' volumes in the model street (open item RT28, second round): for the pixels and lamps of each camera's
+	 * view, how each lamp's question is answered: by the volume's bit alone, by the picture and the volume's low bit, or as
+	 * the first round answered it (the picture, then a walk, then a query); and what a pixel reads for its lamps, before and
+	 * after, in numbers read beside the queries (the walk's sections and words, the picture's texels, the lamp's entries).
+	 */
+	@Test
+	void theLampsVolumesAnswerMostOfThePixelsLampsInTheStreetWithOneNumberRead() {
+		LampRaysCountTest.Street street = LampRaysCountTest.street();
+		Random random = new Random(282);
+		java.util.List<boolean[]> volumes = new java.util.ArrayList<>();
+		java.util.List<java.util.Set<Integer>> bins = new java.util.ArrayList<>(), unshut = new java.util.ArrayList<>();
+		int clearCells = 0;
+		for (LampRaysCountTest.Lamp lamp : street.lamps) {
+			float[] key = {(float) lamp.centre()[0], (float) lamp.centre()[1], (float) lamp.centre()[2]};
+			boolean[] volume = LampKeeping.volume(key, street::empty);
+			volumes.add(volume);
+			for (boolean one : volume)
+				clearCells += one ? 1 : 0;
+			java.util.Set<Integer> notShut = new java.util.HashSet<>();
+			bins.add(closedBins(lamp, random, notShut));
+			unshut.add(notShut);
+		}
+		StringBuilder table = new StringBuilder(String.format(Locale.ROOT, "the lamps' volumes in the model street (%.0f%% of their blocks clear):%n",
+			100.0 * clearCells / (street.lamps.size() * (double) LampKeeping.VOLUME_CELLS)));
+		for (Camera camera : CAMERAS) {
+			double[] eye = {camera.x(), camera.y(), camera.z()};
+			double pairs = 0, byVolume = 0, byShut = 0, byBeyond = 0, beyondStopped = 0, old = 0, oldQueries = 0, oldBlocks = 0, oldSections = 0, oldWords = 0;
+			double roundOneReads = 0, roundOneQueries = 0;
+			int sampled = 0;
+			for (int gy = 0; gy < HEIGHT / GROUP; gy += EVERY)
+				for (int gx = 0; gx < WIDTH / GROUP; gx += EVERY) {
+					Hit hit = cast(street.boxes, eye, way(camera, gx * GROUP + GROUP / 2 + 0.5, gy * GROUP + GROUP / 2 + 0.5));
+					if (hit == null)
+						continue;
+					sampled++;
+					for (int i = 0; i < street.lamps.size(); i++) {
+						LampRaysCountTest.Lamp lamp = street.lamps.get(i);
+						if (!asks(lamp.centre(), hit.start(), hit.normal()))
+							continue;
+						pairs++;
+						double[] cost = keptQueries(street, lamp, hit.start(), 8, random);
+						// (the first round: every pair the lamp's entry, the comparison's word and its picture's four texels, then
+						// the walk's sections' states and two grids' words, a number each)
+						roundOneReads += 6 + 4 + cost[2] + 2 * cost[3];
+						roundOneQueries += cost[0];
+						float[] key = {(float) lamp.centre()[0], (float) lamp.centre()[1], (float) lamp.centre()[2]};
+						int cell = LampVolumeModelTest.cellOf(LampVolumeModelTest.endOf(hit.start(), lamp.centre()), key);
+						boolean beyond = cell >= 0 && volumes.get(i)[cell];
+						boolean full = false, shut = false;
+						if (cell >= 0) {
+							float[] end = LampVolumeModelTest.endOf(hit.start(), lamp.centre());
+							double[] low = new double[3], high = new double[3], wideLow = new double[3], wideHigh = new double[3];
+							double nearest = 0;
+							for (int a = 0; a < 3; a++) {
+								low[a] = Math.floor(end[a]);
+								high[a] = low[a] + 1;
+								double off = Math.max(Math.max(low[a] - lamp.centre()[a], lamp.centre()[a] - high[a]), 0);
+								nearest += off * off;
+								wideLow[a] = low[a] - LampKeeping.FITTING_SPREAD;
+								wideHigh[a] = high[a] + LampKeeping.FITTING_SPREAD;
+							}
+							java.util.Set<Integer> closed = bins.get(i), notShut = unshut.get(i);
+							boolean far = Math.sqrt(nearest) >= LampKeeping.FULL_FROM;
+							full = beyond && far && LampKeeping.fittingOpen(wideLow, wideHigh, lamp.centre(), closed::contains);
+							shut = !full && far && LampKeeping.fittingOpen(wideLow, wideHigh, lamp.centre(), notShut::contains);
+						}
+						if (full) {
+							byVolume++;
+						} else if (shut) {
+							byShut++;
+						} else if (beyond) {
+							byBeyond++;
+							// (stopped by the fitting, as the picture says, a share of the frames)
+							int stops = 0;
+							for (int f = 0; f < 8; f++) {
+								double[] from = new double[3], w = new double[3];
+								double far = 0;
+								for (int a = 0; a < 3; a++) {
+									from[a] = lamp.centre()[a] + (random.nextDouble() - 0.5) * 0.07;
+									w[a] = hit.start()[a] - from[a];
+									far += w[a] * w[a];
+								}
+								far = Math.sqrt(far);
+								for (int a = 0; a < 3; a++)
+									w[a] /= far;
+								double near = LampFittingsModelTest.nearEnd(from, w, lamp.centre());
+								double clear = 0.49 / Math.max(Math.abs(w[0]), Math.max(Math.abs(w[1]), Math.abs(w[2])));
+								stops += LampFittingsModelTest.stopped(lamp.near(), from, w, 0, near, clear, -w[1] >= 0.15 + 0.35 * random.nextDouble()) ? 1 : 0;
+							}
+							beyondStopped += stops / 8.0;
+						} else {
+							old++;
+							oldQueries += cost[0];
+							oldBlocks += cost[1];
+							oldSections += cost[2];
+							oldWords += cost[3];
+						}
+					}
+				}
+			double n = Math.max(sampled, 1), p = Math.max(pairs, 1);
+			// (now: every pair the lamp's entry and place and its volume's number; those not answered by the volume alone the
+			// comparison's word and the picture's four texels; those it says nothing of the walk as before)
+			double nowReads = (pairs * 3 + (pairs - byVolume - byShut) * 5 + oldSections + 2 * oldWords) / p;
+			table.append(String.format(Locale.ROOT,
+				"%-27s %4.1f lamps asked a pixel: by the volume alone %4.1f%% (reaching) and %4.1f%% (the fitting shut), by the picture and the volume %4.1f%% (of them stopped by the fitting %4.1f%%), "
+					+ "as the first round %4.1f%%; queries a pixel %4.2f -> %4.2f; blocks walked a pixel %5.1f -> %4.1f; numbers read a lamp beside the queries "
+					+ "%5.1f -> %4.1f%n",
+				camera.name(), pairs / n, 100 * byVolume / p, 100 * byShut / p, 100 * byBeyond / p, 100 * beyondStopped / Math.max(byBeyond, 1), 100 * old / p, roundOneQueries / n,
+				oldQueries / n, roundOneBlocks(street, camera) , oldBlocks / n, roundOneReads / p, nowReads));
+			assertTrue(oldQueries <= roundOneQueries + 1e-9, "the volumes never ask more");
+		}
+		System.out.print(table);
+	}
+
+	/** The first round's blocks walked a pixel, for a view (what view() counts). */
+	static double roundOneBlocks(LampRaysCountTest.Street street, Camera camera) {
+		return view(street, camera).blocks();
+	}
+
 	@Test
 	void theLampsAPixelWalksAndAsksInTheStreetSeenFromCamerasInIt() {
 		LampRaysCountTest.Street street = LampRaysCountTest.street();
