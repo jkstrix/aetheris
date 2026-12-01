@@ -10,7 +10,7 @@
 # layer's messages as validation.txt; its timings are not to be compared with a run without it.
 param(
 	[Parameter(Mandatory = $true)][string]$Label,
-	[string[]]$Places = @('street-night', 'street-night-west', 'street-noon', 'high-noon'),
+	[string[]]$Places = @('street-night', 'street-night-west', 'street-noon', 'high-noon', 'lake', 'hills'),
 	[int]$Frames = 600,
 	[int]$Repeats = 3,
 	[switch]$Validation
@@ -47,12 +47,17 @@ prop aetheris.devClock 6000
 # (prop aetheris.devClock holds the clock water, clouds and flicker are timed by, so the stills of two runs can be compared;
 # a build from before it leaves the clock running, and its stills differ by the clouds' drift)
 # the street of lights (about -175..-45, 230, 520, running east; 150 lamps, 63 traced, gold, water, stained glass):
-# from its west end looking east, from its east end looking west, the same by day, and from high over it
+# from its west end looking east, from its east end looking west, the same by day, and from high over it; then the lake
+# beside it and the hills west of it
 $Definitions = [ordered]@{
 	'street-night'      = "cmd time set 18000`ncmd tp @s -180.5 231.5 520.5 -90 10"
 	'street-night-west' = "cmd time set 18000`ncmd tp @s -40.5 231.5 520.5 90 10"
 	'street-noon'       = "cmd time set 6000`ncmd tp @s -180.5 231.5 520.5 -90 10"
 	'high-noon'         = "cmd time set 6000`ncmd tp @s -180.5 300 520.5 -90 25"
+	# the lake beside the street, from above it at noon: water, its far side's hills, clouds
+	'lake'              = "cmd time set 6000`ncmd tp @s -100.5 120 640.5 180 30"
+	# hills behind hills west of the street at noon: terrain layered in depth, for overdraw and draw order
+	'hills'             = "cmd time set 6000`ncmd tp @s -260.5 110 520.5 -90 15"
 }
 
 function Game-Process {
