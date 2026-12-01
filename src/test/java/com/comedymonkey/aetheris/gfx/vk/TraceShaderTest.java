@@ -830,8 +830,15 @@ class TraceShaderTest {
 			String source = file(path);
 			assertEquals(perNumber, Integer.parseInt(find(source, "int word = i / (\\d+);", path + ": lights a number")));
 			assertEquals(perNumber, Integer.parseInt(find(source, "uint bit = uint\\(i % (\\d+)\\);", path + ": the bit")));
-			assertTrue(source.contains(".rgb + 0.5)"), path + " rounds the answer back to whole numbers");
+			if (path.equals("trace/lamps.comp"))
+				assertTrue(source.contains(".rgb + 0.5)"), path + " rounds the answer back to whole numbers");
 		}
+		// the air's picture holds the bits as two whole numbers, a number's worth of bits run on after the last (review LMP10)
+		assertEquals(0x1FFFFF, (1 << perNumber) - 1, "the air's picture packs this many bits a number");
+		assertTrue(file("trace/lamps.comp").contains("return uvec4(bits.x | bits.y << 21u, bits.y >> 11u | bits.z << 10u | (reach.a > 0.5 ? 1u << 31u : 0u), 0u, 0u);"));
+		assertTrue(file("sky/volumetric.frag").contains(
+			"end.answers = uvec3(kept.x & 0x1FFFFFu, (kept.x >> 21u | kept.y << 11u) & 0x1FFFFFu, kept.y >> 10u & 0x1FFFFFu);"));
+		assertTrue(file("sky/volumetric.frag").contains("end.answered = (kept.y >> 31u) != 0u;"));
 		assertEquals(most, Integer.parseInt(find(file("trace/lamps.comp"), "if \\(i >= (\\d+) \\|\\|", "the steadying's last traced light")));
 		assertEquals(most, Integer.parseInt(find(file("sky/volumetric.frag"), "else if \\(i < (\\d+) &&", "the air's last traced light")));
 		// The air takes a surface's answer for a lamp only where the tracer asked: from a surface that faces the lamp, by
@@ -916,7 +923,7 @@ class TraceShaderTest {
 		assertTrue(kept.contains("uvec3 reach = answered == 0 ? uvec3(LAMP_BITS) : answered <= 2 ? ones | twos | fours : twos | fours;"));
 		// at its own pixel of the half-size picture, from the first of the four pixels of the frame it covers and the three
 		// beyond it, right and up, as the light in the air reads the surface there (readLineEnd's base)
-		assertTrue(kept.contains("imageStore(uAir, pixel >> 1, airReach(centre));"));
+		assertTrue(kept.contains("imageStore(uAir, pixel >> 1, airPacked(airReach(centre)));"));
 		assertTrue(kept.contains("(pixel.x & 1) == 0 && (pixel.y & 1) == 0 && all(lessThan(pixel >> 1, imageSize(uAir)))"));
 		assertTrue(kept.contains("int one = centre + (k >> 1) * SPAN + (k & 1);"));
 		assertTrue(file("sky/volumetric.frag").contains("ivec2 base = clamp(ivec2(gl_FragCoord.xy) * 2, ivec2(0), max(size - 2, ivec2(0)));"));

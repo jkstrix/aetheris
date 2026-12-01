@@ -2422,7 +2422,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		boolean air = volumetric > 0;
 		if (air && airLamps == null)
 			airLamps = device.createTexture(TextureDesc.of("g-buffer/lamps' reach for the air", Math.max(1, gbufferWidth / 2), Math.max(1, gbufferHeight / 2),
-				TextureFormat.RGBA32F, MemoryCategory.FRAME));
+				TextureFormat.RG32UI, MemoryCategory.FRAME));
 		if (lampsRegion == null)
 			lampsRegion = device.createBuffer(new BufferDesc("lamp shadows' region", lampsRegionBytes.capacity(), BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 		int[] area = LampReach.join(region, steadyLampsHeld[steadyTurn]);

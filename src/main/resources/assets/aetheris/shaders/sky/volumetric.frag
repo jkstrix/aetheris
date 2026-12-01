@@ -29,7 +29,7 @@ layout(binding = 7) uniform sampler2DShadow uShadowWide;
 layout(binding = 1) uniform sampler2D uTerrainDepth;
 layout(binding = 2) uniform sampler2D uTerrainNormal;
 layout(binding = 3) uniform sampler2D uTerrainLight;
-layout(binding = 4) uniform sampler2D uLampsForAir;
+layout(binding = 4) uniform usampler2D uLampsForAir;
 layout(binding = 8) uniform sampler2DShadow uLightShadows;
 
 in vec2 vScreen;
@@ -196,9 +196,11 @@ void readLineEnd(inout LineEnd end, bool traced) {
 	end.sky = smoothstep(0.3, 1.0, lightData.y * 255.0 / 240.0);
 	if (!traced)
 		return;
-	vec4 kept = texelFetch(uLampsForAir, ivec2(gl_FragCoord.xy), 0);
-	end.answers = uvec3(kept.rgb + 0.5);
-	end.answered = kept.a > 0.5;
+	// (the lamps' bits, 21 to a number, run together over two whole numbers, and whether any pixel answered in the last
+	// bit: trace/lamps.comp, airPacked)
+	uvec2 kept = texelFetch(uLampsForAir, ivec2(gl_FragCoord.xy), 0).xy;
+	end.answers = uvec3(kept.x & 0x1FFFFFu, (kept.x >> 21u | kept.y << 11u) & 0x1FFFFFu, kept.y >> 10u & 0x1FFFFFu);
+	end.answered = (kept.y >> 31u) != 0u;
 }
 
 // Whether lamp i's light reaches the air this line of sight passes through near it, 0 to 1, where it is not asked step

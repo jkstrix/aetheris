@@ -58,7 +58,9 @@ layout(binding = 4) uniform sampler2D uLightCells;
 layout(binding = 5) uniform sampler2D uLightmap;
 // this turn's steadied picture, at the frame's size; the air's answers, at half of it
 layout(rgb10_a2, binding = 0) uniform writeonly image2D uSteady;
-layout(rgba32f, binding = 1) uniform writeonly image2D uAir;
+// (the air's answers as two whole numbers: the 63 lamps' bits, three numbers of 21 run together, and in the top bit
+// whether any of the four pixels answered: airPacked. Four floats a pixel held the same, at twice the size: review LMP10)
+layout(rg32ui, binding = 1) uniform writeonly uimage2D uAir;
 // Where the groups are sent (terrain.LampReach): uRegion, x0, y0, x1, y1 in the frame's pixels, inclusive and in whole
 // groups from the corner, the rectangle the lamps' reach can cover; uArea.xy the first pixel of the first group sent
 // (groups outside uRegion only put this turn's picture back to nothing), uArea.z 1 when the air's answers are kept,
@@ -455,6 +457,13 @@ vec4 airReachInTurn(int centre, ivec2 pixel) {
 	return vec4(vec3(reach), float(sameAnswered + otherAnswered));
 }
 
+// The air's answers (airReach, airReachInTurn) as the air's picture holds them: the lamps' bits of the three numbers run
+// together, 21 each, low first; the last bit whether any of the four pixels answered (sky/volumetric.frag takes them apart).
+uvec4 airPacked(vec4 reach) {
+	uvec3 bits = uvec3(reach.rgb + 0.5);
+	return uvec4(bits.x | bits.y << 21u, bits.y >> 11u | bits.z << 10u | (reach.a > 0.5 ? 1u << 31u : 0u), 0u, 0u);
+}
+
 void main() {
 	ivec2 size = textureSize(uDepth, 0), last = size - 1;
 	ivec2 local = ivec2(gl_LocalInvocationID.xy), corner = uArea.xy + ivec2(gl_WorkGroupID.xy) * TILE, pixel = corner + local;
@@ -521,8 +530,8 @@ void main() {
 	// (the air's picture is half the frame's size, rounded down: its pixel at half this one's, from the first of its four)
 	if (uArea.z == 1 && (pixel.x & 1) == 0 && (pixel.y & 1) == 0 && all(lessThan(pixel >> 1, imageSize(uAir)))) {
 		if (halved)
-			imageStore(uAir, pixel >> 1, airReachInTurn(centre, pixel));
+			imageStore(uAir, pixel >> 1, airPacked(airReachInTurn(centre, pixel)));
 		else
-			imageStore(uAir, pixel >> 1, airReach(centre));
+			imageStore(uAir, pixel >> 1, airPacked(airReach(centre)));
 	}
 }

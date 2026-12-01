@@ -12,6 +12,8 @@ public enum TextureFormat {
 	/** Two 16-bit floats: motion vectors, which DLSS takes in this format (or two 32-bit floats). */
 	RG16F(4, Kind.COLOR),
 	R8UI(1, Kind.COLOR),
+	/** Two 32-bit whole numbers: bits packed by a shader, such as the lamps' answers for the air. */
+	RG32UI(8, Kind.COLOR),
 	DEPTH24(4, Kind.DEPTH),
 	DEPTH32F(4, Kind.DEPTH),
 	DEPTH24_STENCIL8(4, Kind.DEPTH_STENCIL),
