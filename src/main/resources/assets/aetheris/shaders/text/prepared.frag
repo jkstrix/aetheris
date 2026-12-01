@@ -14,6 +14,8 @@ in vec2 vPlace;
 flat in uint vOver;
 
 layout(location = 0) out vec4 fragColor;
+// (the depth written is never farther than the fragment's own: said, so the card need not assume anything: review SH8)
+layout(depth_less) out float gl_FragDepth;
 
 // The smallest difference of depth the depth buffer keeps, the unit of polygon offset: 2^-24 for 24-bit depth, and for a
 // 32-bit float depth anywhere from half way to the far plane, which is where everything but the nearest few centimetres

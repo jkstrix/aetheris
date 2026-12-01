@@ -7,6 +7,9 @@ layout(binding = 0) uniform sampler2D uAtlas;
 
 in vec2 vUv;
 flat in uint vFlags;
+// (the depth written is never nearer than the fragment's own, which lets the card test depth before running this and
+// drop what is already hidden in the map: review SH8)
+layout(depth_greater) out float gl_FragDepth;
 
 void main() {
 	// leaves and the like cast the shadow of their texture, not of their whole face
