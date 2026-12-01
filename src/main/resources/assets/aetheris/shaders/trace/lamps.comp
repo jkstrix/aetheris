@@ -203,7 +203,11 @@ vec4 steadied(int centre, vec3 position, int listedCount, uvec2 listed) {
 			float nearness = 1.0 - away / lamp.reach;
 			weight += nearness * nearness;
 		}
-		vec3 unshadowed = lampDirect(lamp, position, normal);
+		// (Only the part of its light that its rays answer for: a lamp near the edge of those chosen is handed over to the
+		// far rule, which takes no shadow from the rays (lampHandOver, lib/terrain_frame.glsl; lib/lighting.glsl leaves the
+		// handed part out of what this share scales). Steadied whole, a lamp in that band beside one that is stopped left
+		// the lit part up to a quarter too dark.)
+		vec3 unshadowed = lampDirect(lamp, position, normal) * (1.0 - lampHandOver(i));
 		if (max(unshadowed.r, max(unshadowed.g, unshadowed.b)) <= 0.0)
 			continue;
 		int word = i / 21;
@@ -356,7 +360,8 @@ vec4 steadiedInTurn(int centre, ivec2 pixel, vec3 position, int listedCount, uve
 			float nearness = 1.0 - away / lamp.reach;
 			weight += nearness * nearness;
 		}
-		vec3 unshadowed = lampDirect(lamp, position, normal);
+		// (the part its rays answer for, as above)
+		vec3 unshadowed = lampDirect(lamp, position, normal) * (1.0 - lampHandOver(i));
 		if (max(unshadowed.r, max(unshadowed.g, unshadowed.b)) <= 0.0)
 			continue;
 		int word = i / 21;
