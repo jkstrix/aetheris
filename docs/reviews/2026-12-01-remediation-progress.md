@@ -11,7 +11,7 @@ a reproduction is needed before any fix.
 
 | Finding | Category | Phase | Status | Progress | Risk | Difficulty | Verified fixed | Benchmark impact |
 |---|---|---|---|---|---|---|---|---|
-| VK1 | Correctness | 1 | Fixed | Done | Low | Low | Yes: with DLSS on for four minutes RAM grew 4.4 GB and video memory 1.45 GB before, nothing after | None outside noise (stress -3.3%, spread 3-7%; DLSS soak 219 fps before and after) |
+| VK1 | Correctness | 1 | Fixed | Done | Low | Low | Yes: with DLSS on for four minutes RAM grew 4.4 GB and video memory 1.45 GB before, nothing after | None outside noise (stress -3.3%, spread 3-7%; DLSS soak 219 fps before and after). Five-scene FPS baselines taken before `waitfarsettled` may be slightly low on typical/longdraw; cheap to redo, not re-run here |
 | TR1 | Correctness | 1 | Valid; re-read in code 2026-12-01 | Not started | Low | Low | No | Not measured |
 | FAR1 | Correctness | 1 | Valid; re-read in code 2026-12-01 | Not started | Low | Low | No | Not measured |
 | INT-2 | Correctness | 1 | Valid; re-read in code 2026-12-01 | Not started | Low | Medium | No | Not measured |
@@ -63,7 +63,7 @@ a reproduction is needed before any fix.
 | RT-A2 | Ray tracing | 4 (plan only) | Valid | Not started | Medium | Medium | No | Not measured |
 | RT-A6 | Ray tracing | 4 (plan only) | Valid in code; effect unproven (re-evaluate) | Not started | Medium | High | No | Not measured |
 | TR9 | Memory | 2 | Valid | Not started | Low | Low | No | Not measured |
-| VK8 | Memory | 1 | Valid; re-read in code 2026-12-01 | Not started | Low | Low | No | Not measured |
+| VK8 | Memory | 1 | Valid; re-read in code 2026-12-01 | Investigated, no commit | Low | Low | No | Rescale (DLSS, 6×): dedicated VRAM 6.5→14.9 GB with far-settle gate; closing Win32 handles after GL import unchanged; suspect NGX/DLSS or counter—not far terrain load |
 | FAR10 | Memory | unassigned: changes picture | Valid | Not started | Low | Low | No | Not measured |
 | RT-A8 | Memory | 2 | Valid | Not started | Low | Low | No | Not measured |
 | RT-A7 | Memory | 3 | Valid | Not started | Low | Medium | No | Not measured |
@@ -139,3 +139,11 @@ a reproduction is needed before any fix.
 | SH22 | Debt | unassigned: debt/process | Valid | Not started | Low-Med | Medium | No | Not measured |
 | TD17 | Debt | unassigned: debt/process | Valid | Not started | Low | Low | No | Not measured |
 | TD21 | Debt | unassigned: debt/process | Valid | Not started | Low | Low | No | Not measured |
+
+## Benchmark harness (`e333631`)
+
+`waitfarsettled` (DevRemote) polls until **all** of: patch mesh `inFlight` and patches waiting/ray meshes = 0, `FarGenServer.pending()` = 0, far tile `waiting`/`unanswered` = 0, and resident patch/quads/arena bytes unchanged for **3 s**. Bench CSV rows include `settled` and `farSettleSec`.
+
+Typical settle times (Bench World street, view 12): initial setup ~4–5 s; after each rescale round ~3–8 s before bench. Empty void: immediate (far off).
+
+**Earlier numbers vs settle gate:** `vk8-before-rescale` VRAM slope (~1.69 GB/run, 6.7→15.1 GB) matches `vk8-before-settled` (6.5→14.9 GB)—rescales were **not** mostly far-terrain inflation. Pre-settle five-scene `baseline` FPS may be biased low while far loaded; VK1 DLSS soak less affected. Re-take full baseline when comparing future fixes.
