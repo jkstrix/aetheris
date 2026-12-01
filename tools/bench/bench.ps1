@@ -13,6 +13,8 @@ param(
 	[int]$Repeats = 3
 )
 $ErrorActionPreference = 'Stop'
+# (through -File a list arrives as one string)
+$Scenes = @($Scenes | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $Root = Resolve-Path "$PSScriptRoot\..\.."
 $Run = "$Root\run"
 $Dev = "$Run\aetheris-dev"
@@ -41,8 +43,11 @@ set autoExposure false
 $Street = 'cmd tp @s -165.5 231 520.5 -90 15'
 # 64 lamps in an eight by eight grid in front of the camera at the street, four blocks apart
 $Lamps = (0..7 | ForEach-Object { $x = -160 + 4 * $_; 0..7 | ForEach-Object { "cmd setblock $x 233 $(506 + 4 * $_) minecraft:glowstone" } }) -join "`n"
-$Cows = (@('cmd summon minecraft:cow -150 240 520 {NoAI:1b}') + (1..9 | ForEach-Object { 'cmd execute as @e[type=minecraft:cow] at @s run summon minecraft:cow ~ ~ ~ {NoAI:1b}' }) +
-	@('cmd spreadplayers -150 520 1 30 false @e[type=minecraft:cow]')) -join "`n"
+# 512 cows that do not move, on a fixed grid in front of the camera (16 by 16, two blocks apart, in two layers): each
+# command summons one beside every cow there is, doubling them
+$Cows = (@('cmd summon minecraft:cow -150 235 505 {NoAI:1b}') +
+	(@('~2 ~ ~', '~4 ~ ~', '~8 ~ ~', '~16 ~ ~', '~ ~ ~2', '~ ~ ~4', '~ ~ ~8', '~ ~ ~16', '~ ~3 ~') |
+		ForEach-Object { "cmd execute as @e[type=minecraft:cow] at @s run summon minecraft:cow $_ {NoAI:1b}" })) -join "`n"
 $Definitions = [ordered]@{
 	empty    = @{ World = 'Bench Empty'; Setup = "view 12`ncmd time set 6000`ncmd tp @s 0.5 100 0.5 0 0`nwait 15" }
 	typical  = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nwait 30" }
@@ -77,24 +82,28 @@ function Start-Game([string]$World, [string]$Log) {
 	throw "the game did not come up in ten minutes: see $Log"
 }
 
-# one script run by the game; RAM and video memory sampled while a bench is being timed
+# one script run by the game; RAM and video memory sampled once as each bench ends, not while it is timed (asking
+# Windows for a process's video memory makes frames stutter)
 function Run-Script([string]$Name, [string]$Text, [int]$GamePid) {
 	$file = "$Dev\$([DateTime]::Now.Ticks)-$Name.txt"
 	Set-Content "$file.tmp" $Text
 	Move-Item "$file.tmp" $file
 	$samples = @()
-	for ($i = 0; $i -lt 3600 -and -not (Test-Path "$file.done"); $i++) {
-		if (Test-Path "$Dev\bench-active") {
-			$bench = (Get-Content "$Dev\bench-active" -ErrorAction SilentlyContinue | Select-Object -First 1)
+	$timing = $null
+	for ($i = 0; $i -lt 18000 -and -not (Test-Path "$file.done"); $i++) {
+		$active = Get-Content "$Dev\bench-active" -ErrorAction SilentlyContinue | Select-Object -First 1
+		if ($active) {
+			$timing = $active
+		} elseif ($timing) {
 			$proc = Get-Process -Id $GamePid -ErrorAction SilentlyContinue
 			$vram = 0
 			try {
 				$vram = ((Get-Counter "\GPU Process Memory(pid_$($GamePid)_*)\Dedicated Usage" -ErrorAction Stop).CounterSamples | Measure-Object CookedValue -Sum).Sum
 			} catch {}
-			if ($proc -and $bench) { $samples += [pscustomobject]@{ bench = $bench; ram = $proc.PrivateMemorySize64; vram = $vram } }
-		} else {
-			Start-Sleep -Milliseconds 250
+			if ($proc) { $samples += [pscustomobject]@{ bench = $timing; ram = $proc.PrivateMemorySize64; vram = $vram } }
+			$timing = $null
 		}
+		Start-Sleep -Milliseconds 50
 	}
 	if (-not (Test-Path "$file.done")) { throw "script $Name did not finish" }
 	return $samples
@@ -107,6 +116,8 @@ function Restore {
 	}
 }
 
+$unknown = @($Scenes | Where-Object { -not $Definitions.Contains($_) })
+if ($unknown) { throw "no such scene: $($unknown -join ', ')" }
 if (-not (Test-Path "$Run\bench-pristine\Bench World")) { throw 'run python tools/bench/make-worlds.py first' }
 if (Game-Process) { throw 'a benchmark game is already running' }
 $backup = "$Results\backup"
