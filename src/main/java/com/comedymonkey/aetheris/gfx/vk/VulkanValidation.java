@@ -35,8 +35,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>In a dev run: {@code gradlew runClientWorld -PvkValidation}. The game must run on a JDK whose own
  * {@code msvcp140.dll} is 14.40 or newer: Java loads the copy in its {@code bin} before Windows's, and the SDK's layer
- * (1.4.363) crashes inside an older one when the instance is made (Temurin 21.0.4 carries 14.36; 21.0.13 carries 14.40).
- * The dev run takes the JDK Gradle itself runs on, so start Gradle with {@code JAVA_HOME} set to such a JDK.
+ * (1.4.363) crashes inside an older one when the instance is made (Temurin 21.0.4 carries 14.36; 21.0.13 carries 14.40,
+ * and is this machine's JDK since 2026-12-01). The dev run takes the JDK Gradle itself runs on, which is
+ * {@code JAVA_HOME}'s.
  */
 final class VulkanValidation {
 	static final String LAYER = "VK_LAYER_KHRONOS_validation";
