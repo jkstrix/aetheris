@@ -12,7 +12,7 @@ a reproduction is needed before any fix.
 | Finding | Category | Phase | Status | Progress | Risk | Difficulty | Verified fixed | Benchmark impact |
 |---|---|---|---|---|---|---|---|---|
 | VK1 | Correctness | 1 | Fixed | Done | Low | Low | Yes: with DLSS on for four minutes RAM grew 4.4 GB and video memory 1.45 GB before, nothing after | None outside noise (stress -3.3%, spread 3-7%; DLSS soak 219 fps before and after). Five-scene FPS baselines taken before `waitfarsettled` may be slightly low on typical/longdraw; cheap to redo, not re-run here |
-| TR1 | Correctness | 1 | Valid; re-read in code 2026-12-01 | Not started | Low | Low | No | Not measured |
+| TR1 | Correctness | 1 | Fixed | Done | Low | Low | Yes: stale mesh test | Bench typical/longdraw/stress 500f, flat vs prior runs (TR1 is rare-path correctness) |
 | FAR1 | Correctness | 1 | Valid; re-read in code 2026-12-01 | Not started | Low | Low | No | Not measured |
 | INT-2 | Correctness | 1 | Valid; re-read in code 2026-12-01 | Not started | Low | Medium | No | Not measured |
 | SH1 | Correctness | 1 | Valid; re-read in code 2026-12-01 | Not started | Low | Low-Med | No | Not measured |

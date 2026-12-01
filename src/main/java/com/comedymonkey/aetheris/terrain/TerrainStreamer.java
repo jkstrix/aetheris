@@ -617,6 +617,9 @@ public final class TerrainStreamer implements AutoCloseable {
 			}
 			if (snapshot.state() == Source.State.EMPTY) {
 				release(section);
+				// A job already running for this section still has the old ticket; without a new one it could store after
+				// the section became all air (TR1).
+				scheduled.put(section, ++tickets);
 				continue;
 			}
 			int ticket = ++tickets;

@@ -291,6 +291,39 @@ class TerrainTest {
 		}
 	}
 
+	/** A mesh still being built when its section goes all air must not be stored (TR1). */
+	@Test
+	void aMeshStartedBeforeASectionEmptiedNeverLands() throws InterruptedException {
+		FakeDevice device = new FakeDevice(new MemoryBudget(1 << 30));
+		java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+		int[] snapshots = new int[1];
+		TerrainStreamer.Source source = section -> {
+			if (snapshots[0]++ == 0)
+				return new TerrainStreamer.Source.Snapshot(TerrainStreamer.Source.State.READY, () -> {
+					try {
+						release.await();
+					} catch (InterruptedException e) {
+						throw new IllegalStateException(e);
+					}
+					return new SectionMesh(ByteBuffer.allocateDirect(4 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder()), null, 0);
+				});
+			return TerrainStreamer.Source.Snapshot.EMPTY;
+		};
+		try (TerrainStreamer streamer = new TerrainStreamer(device, source)) {
+			streamer.markDirty(5);
+			for (int i = 0; i < 200 && streamer.stats().building() == 0; i++) {
+				streamer.frame();
+				Thread.sleep(1);
+			}
+			assertEquals(1, streamer.stats().building(), "the first mesh job is in flight");
+			streamer.markDirty(5);
+			release.countDown();
+			runUntilIdle(streamer);
+			assertEquals(Optional.of(false), streamer.hasMesh(5));
+			assertEquals(0, streamer.stats().vertices());
+		}
+	}
+
 	/** Two translucent quads, one above the other: whichever is farther from the camera is stored, and so drawn, first. */
 	@Test
 	void translucentQuadsAreKeptFarthestFirstAsTheCameraMoves() throws InterruptedException {
