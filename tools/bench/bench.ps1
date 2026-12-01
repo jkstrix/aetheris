@@ -57,14 +57,35 @@ $Definitions = [ordered]@{
 	dlss     = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; After = "set dlss false`nset renderScale 100" }
 	# not one of the five: DLSS on, the render scale changed back and forth five times before each run, for video memory
 	# kept by what is made again at each change (VK8)
-	rescale  = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset dlss true`nset renderScale 67`nwaitfarsettled 180"
-		Each = ((1..5 | ForEach-Object { "set renderScale 50`nwait 2`nset renderScale 67`nwait 2" }) -join "`n"); After = "set dlss false`nset renderScale 100" }
-	# the same with the engine's own upscaler in DLSS's place, and with DLSS but no ray tracing: which of them keeps it
-	'rescale-taa' = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset temporalUpscaler true`nset renderScale 67`nwaitfarsettled 180"
-		Each = ((1..5 | ForEach-Object { "set renderScale 50`nwait 2`nset renderScale 67`nwait 2" }) -join "`n"); After = "set temporalUpscaler false`nset renderScale 100" }
-	'rescale-notrace' = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset tracedShadows false`nset dlss true`nset renderScale 67`nwaitfarsettled 180"
-		Each = ((1..5 | ForEach-Object { "set renderScale 50`nwait 2`nset renderScale 67`nwait 2" }) -join "`n"); After = "set dlss false`nset renderScale 100`nset tracedShadows true" }
+	$RescaleEach = ((1..5 | ForEach-Object { "set renderScale 50`nwait 2`nset renderScale 67`nwait 2`nwaitfarsettled 180" }) -join "`n")
+	rescale  = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; Each = $RescaleEach; After = "set dlss false`nset renderScale 100" }
+	# the same with the engine's own upscaler in DLSS's place, and with DLSS but no ray tracing: which of them keeps it (VK8)
+	'rescale-taa' = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset temporalUpscaler true`nset renderScale 67`nwaitfarsettled 180"; Each = $RescaleEach; After = "set temporalUpscaler false`nset renderScale 100" }
+	'rescale-notrace' = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 6000`n$Street`nset tracedShadows false`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; Each = $RescaleEach; After = "set dlss false`nset renderScale 100`nset tracedShadows true" }
 	stress   = @{ World = 'Bench World'; Setup = "view 12`ncmd time set 18000`n$Street`n$Lamps`n$Cows`nset dlss true`nset renderScale 67`nwaitfarsettled 180"; After = "cmd kill @e[type=minecraft:cow]`nset dlss false`nset renderScale 100" }
+}
+
+function Sample-VramMb([int]$GamePid) {
+	try {
+		return [math]::Round(((Get-Counter "\GPU Process Memory(pid_$GamePid)_*)\Dedicated Usage" -ErrorAction Stop).CounterSamples | Measure-Object CookedValue -Sum).Sum / 1MB)
+	} catch { return '' }
+}
+
+function Poll-FarSettleVram([string]$LogPath, [ref]$Offset, [string]$Scene, [string]$Script, [int]$GamePid, $Events) {
+	if (-not $LogPath -or -not (Test-Path $LogPath)) { return }
+	$raw = Get-Content $LogPath -Raw -ErrorAction SilentlyContinue
+	if (-not $raw -or $raw.Length -le $Offset.Value) { return }
+	$chunk = $raw.Substring($Offset.Value)
+	$Offset.Value = $raw.Length
+	foreach ($m in [regex]::Matches($chunk, 'Far settle: (ok in ([0-9.]+) s|TIMEOUT after ([0-9.]+) s)')) {
+		$lineM = [regex]::Match($chunk.Substring([math]::Max(0, $m.Index - 0), [math]::Min(400, $chunk.Length - $m.Index)), 'Far settle:[^\r\n]+')
+		$ok = $m.Groups[1].Value.StartsWith('ok')
+		$sec = if ($ok) { $m.Groups[2].Value } else { $m.Groups[3].Value }
+		[void]$Events.Add([pscustomobject]@{
+			label = $Label; scene = $Scene; script = $Script; settled = $(if ($ok) { 1 } else { 0 }); farSettleSec = $sec
+			vramMb = (Sample-VramMb $GamePid); note = $(if ($lineM.Success) { $lineM.Value.Trim() } else { '' })
+		})
+	}
 }
 
 function Game-Process {
@@ -95,13 +116,15 @@ function Start-Game([string]$World, [string]$Log) {
 
 # one script run by the game; RAM and video memory sampled once as each bench ends, not while it is timed (asking
 # Windows for a process's video memory makes frames stutter)
-function Run-Script([string]$Name, [string]$Text, [int]$GamePid) {
+function Run-Script([string]$Name, [string]$Text, [int]$GamePid, [string]$LogPath, [string]$Scene, $VramEvents) {
 	$file = "$Dev\$([DateTime]::Now.Ticks)-$Name.txt"
 	Set-Content "$file.tmp" $Text
 	Move-Item "$file.tmp" $file
 	$samples = @()
 	$timing = $null
+	$logOffset = 0
 	for ($i = 0; $i -lt 18000 -and -not (Test-Path "$file.done"); $i++) {
+		Poll-FarSettleVram $LogPath ([ref]$logOffset) $Scene $Name $GamePid $VramEvents
 		$active = Get-Content "$Dev\bench-active" -ErrorAction SilentlyContinue | Select-Object -First 1
 		if ($active) {
 			$timing = $active
@@ -137,6 +160,7 @@ Copy-Item "$Run\options.txt" $backup -Force
 Copy-Item "$Run\config\aetheris-client.toml" $backup -Force
 
 $rows = @()
+$vramSettles = [System.Collections.Generic.List[object]]::new()
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $commit = (git -C $Root rev-parse --short HEAD) + $(if (git -C $Root status --porcelain --untracked-files=no) { '+dirty' } else { '' })
 try {
@@ -148,19 +172,19 @@ try {
 		Start-Game $world $log
 		$game = Game-Process
 		if (-not $game) { throw 'the game process was not found' }
-		Run-Script 'common' $Common $game.ProcessId | Out-Null
+		Run-Script 'common' $Common $game.ProcessId $log '' $vramSettles | Out-Null
 		foreach ($scene in ($Scenes | Where-Object { $Definitions[$_].World -eq $world })) {
 			$d = $Definitions[$scene]
 			Write-Host "  $scene"
-			Run-Script "$scene-setup" $d.Setup $game.ProcessId | Out-Null
+			Run-Script "$scene-setup" $d.Setup $game.ProcessId $log $scene $vramSettles | Out-Null
 			$benches = (1..$Repeats | ForEach-Object {
 				if ($d.Each) { "$($d.Each)`nwaitfarsettled 180" }
 				'waitfarsettled 180'
 				"bench $scene-r$_ $Frames"
 				'wait 3'
 			}) -join "`n"
-			$samples = Run-Script "$scene-bench" $benches $game.ProcessId
-			if ($d.After) { Run-Script "$scene-after" $d.After $game.ProcessId | Out-Null }
+			$samples = Run-Script "$scene-bench" $benches $game.ProcessId $log $scene $vramSettles
+			if ($d.After) { Run-Script "$scene-after" $d.After $game.ProcessId $log $scene $vramSettles | Out-Null }
 			$lines = Select-String -Path $log -Pattern "Bench: (bench=$scene-r\d+ .*)$" | ForEach-Object { $_.Matches[0].Groups[1].Value }
 			foreach ($line in $lines) {
 				$row = [ordered]@{ label = $Label; commit = $commit; scene = $scene }
@@ -182,6 +206,11 @@ try {
 $csv = "$Results\$Label.csv"
 $rows | Export-Csv -NoTypeInformation -Path $csv
 Write-Host "wrote $csv"
+$vramCsv = "$Results\$Label-vram-settle.csv"
+if ($vramSettles.Count -gt 0) {
+	$vramSettles | Export-Csv -NoTypeInformation -Path $vramCsv
+	Write-Host "wrote $vramCsv ($($vramSettles.Count) settle samples)"
+}
 function Median($values) {
 	$s = @($values | Where-Object { $_ -ne '' -and $_ -ne 'NaN' } | ForEach-Object { [double]$_ } | Sort-Object)
 	if ($s.Count -eq 0) { return '' }
