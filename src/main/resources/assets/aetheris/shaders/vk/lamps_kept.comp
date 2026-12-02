@@ -1,0 +1,265 @@
+#version 460
+// The lamps' keeping shader (gfx.vk.LampKeeping; docs/phases/15-the-lamps-rays.md), compiled with LampKeeping's numbers
+// where their names stand marked (LampKeeping.numbered). Read from the mod's own jar, as the ray shader is.
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x = 64) in;
+
+const int WINDOW = %WINDOW%, SECTION_WORDS = %SECTION_WORDS%, WRAP = %WRAP%, KEPT_LAMPS = %LAMPS%;
+const uint JOB_CLEAR = %JOB_CLEAR%u, JOB_PACKED = %JOB_PACKED%u, JOB_CORNERS = %JOB_CORNERS%u, JOB_COMPARE = %JOB_COMPARE%u, JOB_TERRAIN = %JOB_TERRAIN%u;
+const float EDGE = %EDGE%, PACKING = %PACKING%;
+const int SHAPES_MADE = %SHAPES_MADE%, TERRAIN_NOW = %TERRAIN_NOW%, TERRAIN_MADE = %TERRAIN_MADE%, TRUST = %TRUST%;
+const int TOLD_DISTRUST = %TOLD_DISTRUST%;
+const uint STALE_SHAPES = %STALE_SHAPES%u, STALE_TERRAIN = %STALE_TERRAIN%u, TRUST_PICTURE = %TRUST_PICTURE%u;
+const int MOVERS = %MOVERS%, MOVER_BOX = %MOVER_BOX%;
+const uint TRUST_MOVERS = %TRUST_MOVERS%u, ENTRY_READY = %ENTRY_READY%u, ENTRY_APART = %ENTRY_APART%u;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer KeptWords {
+	uint word[];
+};
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer KeptFloats {
+	float value[];
+};
+// One job: head (what it is, its first quad, how many, whether its quads are hashed into the lights near them: 1, or 2
+// for the creatures', which are told apart, MOVERS);
+// where (its vertices' address, the grid's); the least and most block it may mark, from the window's first block
+// (and in low.w the place a clear is of); and three rows taking a vertex as it is kept to blocks from there.
+struct Job {
+	uvec4 head;
+	uvec4 where;
+	ivec4 low;
+	ivec4 high;
+	vec4 rows[3];
+};
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer KeptJobs {
+	Job job[];
+};
+struct KeptLamp {
+	uint slot;
+	uint ready;
+	uint why;
+	uint volume;
+};
+struct KeptFrame {
+	uvec4 maps;
+	uvec4 grids;
+	ivec4 window;
+	ivec4 offset;
+	uvec4 feedback;
+	uvec4 volumes;
+	KeptLamp lamp[KEPT_LAMPS];
+	vec4 lampAt[KEPT_LAMPS];
+	uint state[%STATES%];
+};
+layout(set = 0, binding = 11, std430) readonly buffer KeptFrames {
+	KeptFrame kept[];
+};
+layout(push_constant) uniform Work {
+	uvec2 jobs;
+	uint first;
+	uint frameAt;
+} work;
+
+// Sets a block's bit in a grid, where the block is in the window.
+void markBlock(KeptWords grid, ivec3 cell, ivec3 centre) {
+	ivec3 inWindow = cell >> 4;
+	if (any(lessThan(inWindow, ivec3(0))) || any(greaterThanEqual(inWindow, ivec3(WINDOW))))
+		return;
+	uvec3 wrapped = uvec3(centre - WINDOW / 2 + inWindow + WINDOW * WRAP) % uint(WINDOW);
+	uint place = (wrapped.x * uint(WINDOW) + wrapped.y) * uint(WINDOW) + wrapped.z;
+	ivec3 local = cell & 15;
+	uint bit = uint((local.y * 16 + local.z) * 16 + local.x);
+	atomicOr(grid.word[place * uint(SECTION_WORDS) + (bit >> 5)], 1u << (bit & 31u));
+}
+
+// Corner k of quad q, in blocks from the window's first block.
+vec3 cornerOf(Job one, uint q, uint k) {
+	vec4 kept;
+	if (one.head.x == JOB_PACKED || one.head.x == JOB_TERRAIN) {
+		// (mesh.TerrainVertex: seven words; x and y, then z and the material, sixteen bits each)
+		KeptWords vertices = KeptWords(one.where.xy);
+		uint at = (q * 4u + k) * 7u;
+		uint xy = vertices.word[at], zm = vertices.word[at + 1u];
+		kept = vec4(float(xy & 0xFFFFu) / 65535.0, float(xy >> 16) / 65535.0, float(zm & 0xFFFFu) / 65535.0, 1.0);
+	} else {
+		KeptFloats corners = KeptFloats(one.where.xy);
+		uint at = (q * 4u + k) * 3u;
+		kept = vec4(corners.value[at], corners.value[at + 1u], corners.value[at + 2u], 1.0);
+	}
+	return vec3(dot(one.rows[0], kept), dot(one.rows[1], kept), dot(one.rows[2], kept));
+}
+
+uint mixed(uint x) {
+	x ^= x >> 16;
+	x *= 0x7feb352du;
+	x ^= x >> 15;
+	x *= 0x846ca68bu;
+	x ^= x >> 16;
+	return x;
+}
+
+// A quad's hash for a lamp, from its corners measured from the lamp, to a 64th of a block. (From the lamp, which does
+// not move: measured from the window's first block, every lamp's hashes changed as the camera went into another
+// section, and every picture with a shape near it was out of date every sixteen blocks. To a 64th: a model's corners
+// are at sixteenths, and a lamp at a block's middle, so the corners measured from it are whole numbers of 64ths, as far
+// from where they would round otherwise as can be, whatever the floats' last places.)
+uint quadHash(vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 lamp) {
+	uint h = 0x9e3779b9u;
+	for (int k = 0; k < 4; k++) {
+		vec3 c = (k == 0 ? c0 : k == 1 ? c1 : k == 2 ? c2 : c3) - lamp;
+		ivec3 q = ivec3(floor(c * 64.0 + 0.5));
+		h = mixed(h ^ uint(q.x));
+		h = mixed(h ^ uint(q.y) * 0x85ebca6bu);
+		h = mixed(h ^ uint(q.z) * 0xc2b2ae35u);
+	}
+	return h;
+}
+
+// Whether a box comes within `reach` of a point: the sphere a lamp's picture is made in, and what can lie in it. (A box
+// test, as it first was, counted quads up to 1.05 x the square root of three away in a corner, and a block entity whose
+// far part moved there, outside the sphere, had the lamp's picture made again for nothing.)
+bool nearPoint(vec3 low, vec3 high, vec3 point, float reach) {
+	vec3 off = max(max(low - point, point - high), vec3(0.0));
+	return dot(off, off) < reach * reach;
+}
+
+// A quad of the terrain's hash, for what lies near a lamp (JOB_TERRAIN): from the very words its corners are kept in
+// and the section they are kept relative to, not from places worked out with floats. A section built again with the
+// same blocks is the same words, and its hash is the same however far the camera has gone; a section built again
+// with only its light levels changed (a lamp lit or put out near by, which builds every section round it again) is
+// too, the light being in words of the vertex not taken. What a lamp's ray asks of a quad is where it is and, for a
+// quad with holes, where in the atlas it is read, what it is made of (the game's glass) and its flags (a fluid, a
+// thing's own light): those are taken, and its kind.
+uint terrainHash(KeptWords vertices, uint q, uint kind, ivec3 section) {
+	uint h = mixed(0x9e3779b9u ^ uint(section.x) * 0x85ebca6bu ^ uint(section.y) * 0xc2b2ae35u ^ uint(section.z) * 0x27d4eb2fu ^ kind);
+	for (uint k = 0u; k < 4u; k++) {
+		uint at = (q * 4u + k) * 7u;
+		h = mixed(h ^ vertices.word[at]);
+		h = mixed(h ^ (vertices.word[at + 1u] & (kind == 1u ? 0xFFFFFFFFu : 0xFFFFu)) * 0x85ebca6bu);
+		if (kind == 1u)
+			h = mixed(h ^ vertices.word[at + 2u] * 0xc2b2ae35u);
+	}
+	if (kind == 1u)
+		h = mixed(h ^ (vertices.word[q * 28u + 4u] >> 24));
+	return h;
+}
+
+void markQuad(Job one, uint q, ivec3 centre, int lamps, uint at, KeptWords hashes) {
+	vec3 c0 = cornerOf(one, q, 0u), c1 = cornerOf(one, q, 1u), c2 = cornerOf(one, q, 2u), c3 = cornerOf(one, q, 3u);
+	// Every block its corners' box touches, the box a hair narrower each way than the corners (PACKING: a face meant to
+	// end on a block's side, moved a hair over it by the terrain's packing, does not spill into the block beside it).
+	// A face lying flat across one of the world's axes is marked in the block behind it alone, a hair off its plane the
+	// way it does not face: a floor's top marks the floor's block, not the air over it, where rays to the floor end.
+	// (The terrain's quads are wound outwards, as the game draws them: the cross of the first two edges points the way
+	// the face faces.)
+	vec3 low = min(min(c0, c1), min(c2, c3)), high = max(max(c0, c1), max(c2, c3)), middle = (low + high) * 0.5;
+	vec3 lowAll = low, highAll = high;
+	vec3 thick = high - low;
+	low = min(low + PACKING, middle);
+	high = max(high - PACKING, middle);
+	vec3 normal = cross(c1 - c0, c2 - c0);
+	float size = length(normal);
+	if (size > 1.0e-10) {
+		normal /= size;
+		for (int a = 0; a < 3; a++)
+			if (abs(normal[a]) > 0.9999 && thick[a] < 0.001) {
+				float behind = middle[a] - sign(normal[a]) * EDGE;
+				low[a] = behind;
+				high[a] = behind;
+			}
+	}
+	// (none where the job's least block is beyond its most: a shapes' job in a frame whose grids nothing reads, which
+	// hashes its quads alone, LampKeeping.gridsRead)
+	ivec3 from = max(ivec3(floor(low)), one.low.xyz), to = min(ivec3(floor(high)), one.high.xyz);
+	KeptWords grid = KeptWords(one.where.zw);
+	for (int z = from.z; z <= to.z; z++)
+		for (int y = from.y; y <= to.y; y++)
+			for (int x = from.x; x <= to.x; x++)
+				markBlock(grid, ivec3(x, y, z), centre);
+	if (one.head.w == 0u)
+		return;
+	// (the lights whose sphere it comes into: its hash for each added to that light's; each light's place is where its
+	// picture is known by, to a sixteenth of a block, and the sphere taken so much wider)
+	// (a creature's quad is not hashed: it says only that a creature is near, and the light's rays ask of it apart; nor,
+	// for a lamp apart, any shape's)
+	bool creature = one.head.w == 2u;
+	bool shape = one.head.x == JOB_CORNERS;
+	for (int i = 0; i < lamps; i++) {
+		vec4 lamp = kept[at].lampAt[i];
+		if (lamp.w <= 0.0 || !nearPoint(lowAll, highAll, lamp.xyz, lamp.w))
+			continue;
+		if (creature || shape && (kept[at].lamp[i].ready & ENTRY_APART) != 0u) {
+			atomicOr(hashes.word[uint(MOVERS) + i], 1u);
+			// (and its box into theirs: places in the window are never less than nothing, and a float's bits that are not
+			// less than nothing go up as it does)
+			uint box = uint(MOVER_BOX + i * 3);
+			for (int a = 0; a < 3; a++) {
+				atomicMin(hashes.word[box + uint(a)], floatBitsToUint(max(lowAll[a], 0.0)));
+				atomicMax(hashes.word[box + uint(3 * KEPT_LAMPS + a)], floatBitsToUint(max(highAll[a], 0.0)));
+			}
+		} else {
+			atomicAdd(hashes.word[i], quadHash(c0, c1, c2, c3, lamp.xyz));
+		}
+	}
+}
+
+void main() {
+	Job one = KeptJobs(work.jobs).job[work.first + gl_WorkGroupID.x];
+	uint at = work.frameAt;
+	uint kind = one.head.x;
+	KeptWords hashes = KeptWords(kept[at].grids.zw);
+	int lamps = kept[at].offset.w;
+	if (kind == JOB_CLEAR) {
+		KeptWords grid = KeptWords(one.where.zw);
+		uint base = uint(one.low.w) * uint(SECTION_WORDS);
+		for (uint k = gl_LocalInvocationID.x; k < uint(SECTION_WORDS); k += 64u)
+			grid.word[base + k] = 0u;
+		return;
+	}
+	if (kind == JOB_COMPARE) {
+		// For each light: whether its picture is to be believed this frame (the CPU says it may be read, and what lies near
+		// its lamp, the shapes and the terrain, is what lay there when it was begun), for the rays; and where it is out of
+		// date, why, told to the CPU to make it again (by the picture) and to count (by the light).
+		uint i = gl_LocalInvocationID.x;
+		if (int(i) >= KEPT_LAMPS)
+			return;
+		uint slot = kept[at].lamp[i].slot, trusted = 0u;
+		if (int(i) < lamps && slot != 0xFFFFFFFFu) {
+			uint stale = (hashes.word[i] != hashes.word[uint(SHAPES_MADE) + slot] ? STALE_SHAPES : 0u)
+				| (hashes.word[uint(TERRAIN_NOW) + slot] != hashes.word[uint(TERRAIN_MADE) + slot] ? STALE_TERRAIN : 0u);
+			KeptWords told = KeptWords(one.where.xy);
+			// (written, not added with an atomic: what the CPU is told may lie in memory over the bus, where atomics are not
+			// to be relied on; two lights with one picture are at one place, and find the same)
+			if (stale != 0u)
+				told.word[slot] = stale;
+			if ((kept[at].lamp[i].ready & ENTRY_READY) != 0u)
+				told.word[uint(TOLD_DISTRUST) + i] = stale;
+			trusted = (kept[at].lamp[i].ready & ENTRY_READY) != 0u && stale == 0u ? TRUST_PICTURE : 0u;
+			// (and a creature near it, which its rays ask of apart)
+			if (trusted != 0u && hashes.word[uint(MOVERS) + i] != 0u)
+				trusted |= TRUST_MOVERS;
+		}
+		hashes.word[uint(TRUST) + i] = trusted;
+		return;
+	}
+	if (kind == JOB_TERRAIN) {
+		// The terrain's quads near one lamp's picture, hashed into its word (TERRAIN_NOW: put back to nothing before these
+		// jobs): one.head.w the picture, one.where.xy the section's vertices, one.where.z the first of its quads with holes
+		// there, one.where.w 1 for its stained glass; one.low the section; one.high the lamp's place from the window's
+		// first block and how far round it a quad counts, as floats.
+		KeptWords vertices = KeptWords(one.where.xy);
+		vec3 lamp = intBitsToFloat(one.high.xyz);
+		float reach = intBitsToFloat(one.high.w);
+		for (uint q = one.head.y + gl_LocalInvocationID.x; q < one.head.y + one.head.z; q += 64u) {
+			vec3 c0 = cornerOf(one, q, 0u), c1 = cornerOf(one, q, 1u), c2 = cornerOf(one, q, 2u), c3 = cornerOf(one, q, 3u);
+			if (!nearPoint(min(min(c0, c1), min(c2, c3)), max(max(c0, c1), max(c2, c3)), lamp, reach))
+				continue;
+			uint quadKind = one.where.w != 0u ? 2u : q >= one.where.z ? 1u : 0u;
+			atomicAdd(hashes.word[uint(TERRAIN_NOW) + one.head.w], terrainHash(vertices, q, quadKind, one.low.xyz));
+		}
+		return;
+	}
+	ivec3 centre = kept[at].window.xyz;
+	for (uint q = one.head.y + gl_LocalInvocationID.x; q < one.head.y + one.head.z; q += 64u)
+		markQuad(one, q, centre, lamps, at, hashes);
+}
