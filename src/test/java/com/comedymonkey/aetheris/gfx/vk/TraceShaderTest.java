@@ -508,8 +508,8 @@ class TraceShaderTest {
 		assertEquals(0, bent & (1 | 2 | constant("MODE_LATE") | constant("MODE_MAPS")), "a bit of its own beside mirrored, bounced, late and maps");
 		// both the frame's and the late rays' dispatches carry it; the maps', which stained glass does not stop, do not
 		String java = readJava("gfx/vk/TracedSun.java");
-		assertTrue(java.contains("(int) mirrorLight[10] : 0) | (bentLight ? MODE_BENT : 0));"), "the frame's rays");
-		assertTrue(java.contains("putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0))"), "the late rays");
+		assertTrue(java.contains("(int) mirrorLight[10] : 0) | (bentLight ? MODE_BENT : 0) | SUN_MODES);"), "the frame's rays");
+		assertTrue(java.contains("putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0) | SUN_MODES)"), "the late rays");
 		// the straight ray first; the bent way only where it met glass, and only with light to be bent
 		assertTrue(shader.contains("if (bent && glassMet && !viaGlass) {"));
 		assertTrue(spaced(shader).contains("bool bent = (frame.bases.w & MODE_BENT) != 0; trackGlass = bent; glassAhead = reach + 1.0; "
@@ -519,6 +519,38 @@ class TraceShaderTest {
 		assertTrue(shader.contains("meetThroughGlass(start.xyz, way, 256.0,") && shader.contains("meetThroughGlass(place, way, 48.0,"));
 		// light that leaves the glass going another way than it went in is not the sun's
 		assertTrue(shader.contains("return dot(way, towards) > 0.9999 ? 1.0 : 0.0;"));
+	}
+
+	@Test
+	void theSunsDiscIsSampledInASequenceByAModeOfItsOwnAndNotOtherwise() throws ReflectiveOperationException {
+		// (review RT-A12) a bit of its own beside the frame's other modes and LampKeeping's MODE_NEAR
+		int sequence = constant("MODE_SUN_SEQUENCE");
+		assertEquals(sequence, Integer.parseInt(find(shader, "MODE_SUN_SEQUENCE = (\\d+)", "MODE_SUN_SEQUENCE")));
+		assertEquals(1, Integer.bitCount(sequence));
+		assertEquals(0, sequence & (1 | 2 | constant("MODE_LATE") | constant("MODE_MAPS") | constant("MODE_BENT") | LampKeeping.MODE_NEAR));
+		// carried by the frame's and the late rays' dispatches while the switch is on (its default)
+		String java = readJava("gfx/vk/TracedSun.java");
+		assertTrue(java.contains("private static final int SUN_MODES = SUN_DISC_SEQUENCE ? MODE_SUN_SEQUENCE : 0;"));
+		assertTrue(java.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.sunDiscSequence\", \"true\"))"));
+		// the place's own chance turned by the golden ratio's share of a turn each frame; the fresh chance otherwise
+		String arrives = spaced(shader.substring(shader.indexOf("float sunArrives(vec3 place, float grain, uint mask, out vec3 tint) {")));
+		assertTrue(arrives.contains("if ((frame.bases.w & MODE_SUN_SEQUENCE) != 0) grain = fract(hash(place * 37.0) + frame.towardsSun.w * 0.618034); float turn = grain * 6.2831853;"));
+		// (a pixel's angles over any sixteen frames in a row, standing still, fall in at least twelve different sixteenths of
+		// the turn, where sixteen fresh chances fall in ten on average; the frame's number is sent below 256, and the sixteen
+		// frames over its return to nought are left out)
+		for (int start = 0; start + 16 <= 256; start++) {
+			boolean[] seen = new boolean[16];
+			int distinct = 0;
+			for (int f = start; f < start + 16; f++) {
+				double turn = (0.37 + (f & 255) * 0.618034) % 1.0;
+				int sixteenth = (int) (turn * 16);
+				if (!seen[sixteenth]) {
+					seen[sixteenth] = true;
+					distinct++;
+				}
+			}
+			assertTrue(distinct >= 12, "frames " + start + " on cover " + distinct + " sixteenths");
+		}
 	}
 
 	private static String readJava(String path) {

@@ -82,8 +82,10 @@ layout(push_constant) uniform Frame {
 
 // What this dispatch is to do (TracedSun's MODE_ numbers): the frame's own rays, with 1 for mirrored rays and 2 for
 // bounced light added; the late rays; the sun's maps. With MODE_BENT added to the frame's or the late rays, light
-// that passes through glass is bent (TracedSun.setBentLight).
-const int MODE_LATE = 4, MODE_MAPS = 8, MODE_BENT = 16;
+// that passes through glass is bent (TracedSun.setBentLight). With MODE_SUN_SEQUENCE added to them, the places on the
+// sun's disc a pixel's rays go to follow a sequence from frame to frame, not a fresh chance each frame (sunArrives;
+// review RT-A12). (MODE_NEAR, LampKeeping's, is 32.)
+const int MODE_LATE = 4, MODE_MAPS = 8, MODE_BENT = 16, MODE_SUN_SEQUENCE = 64;
 // How much denser to light glass is than air (and so every see-through block: the tracer does not tell ice from
 // glass). Above the square root of two, light that goes into a block by one face cannot leave by a face beside it,
 // only by the opposite one, parallel to the first: so it leaves going the way it went in.
@@ -850,6 +852,15 @@ float sunRay(vec3 place, vec3 towards, uint mask, inout bool viaGlass, out vec3 
 float sunArrives(vec3 place, float grain, uint mask, out vec3 tint) {
 	vec3 sun = frame.towardsSun.xyz;
 	vec3 side = normalize(cross(sun, abs(sun.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), up = cross(sun, side);
+	// (review RT-A12) Where the rays go round the disc. The grain given is a fresh chance each frame, and fresh chances
+	// average slowly: the steadying (shaders/trace/denoise.frag) keeps 88% of what it had each frame, and along a soft edge
+	// what it kept wandered by a visible grain. With the sequence, the place's own chance, the same every frame, is turned
+	// on by the golden ratio's share of a turn each frame, so that a pixel's successive rays go evenly round the disc and
+	// any eight or sixteen frames cover it well: the same rays, the same edge on average, less crawl in it. (The place is
+	// relative to the camera, so where the camera moves, or the world is shifted for an upscaler, the chance is a fresh one
+	// each frame as before.)
+	if ((frame.bases.w & MODE_SUN_SEQUENCE) != 0)
+		grain = fract(hash(place * 37.0) + frame.towardsSun.w * 0.618034);
 	float turn = grain * 6.2831853;
 	const float WIDE = 0.018;
 	vec3 middleTint, edgeTint, thirdTint, fourthTint;

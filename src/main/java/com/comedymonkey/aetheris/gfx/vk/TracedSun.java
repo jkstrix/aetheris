@@ -75,6 +75,16 @@ public final class TracedSun implements SunTracer {
 	 */
 	private static final int MODE_LATE = 4, MODE_MAPS = 8, MODE_BENT = 16;
 	/**
+	 * Added to the frame's and the late rays' mode: the places on the sun's disc each pixel's rays go to follow a sequence
+	 * from frame to frame (the place's own chance turned by the golden ratio's share of a turn each frame), not a fresh
+	 * chance each frame (review RT-A12). The same rays; along a soft edge the steadied shadow settles sooner and crawls less,
+	 * most where the camera stands still and the world is not shifted for an upscaler. On by default;
+	 * {@code -Daetheris.sunDiscSequence=false} draws a fresh chance each frame as before. Read once.
+	 */
+	private static final int MODE_SUN_SEQUENCE = 64;
+	static final boolean SUN_DISC_SEQUENCE = Boolean.parseBoolean(System.getProperty("aetheris.sunDiscSequence", "true"));
+	private static final int SUN_MODES = SUN_DISC_SEQUENCE ? MODE_SUN_SEQUENCE : 0;
+	/**
 	 * Which part of the frame's rays a pipeline of the ray shader sends (the shader's PART; inSeveralParts): all of them
 	 * in one dispatch; all but the mirrored and bounced rays, with the late rays and the sun's maps; the mirrored and
 	 * bounced rays alone.
@@ -873,7 +883,7 @@ public final class TracedSun implements SunTracer {
 				ByteBuffer push = stack.malloc(PUSH_BYTES);
 				push.putFloat(0, towardsLightX).putFloat(4, towardsLightY).putFloat(8, towardsLightZ).putFloat(12, frame & 255);
 				push.putInt(16, slot * MOST_INSTANCES).putInt(20, slot * (MOST_LIGHTS + 1)).putInt(24, lit)
-					.putInt(28, (mirrorLight != null ? (int) mirrorLight[10] : 0) | (bentLight ? MODE_BENT : 0));
+					.putInt(28, (mirrorLight != null ? (int) mirrorLight[10] : 0) | (bentLight ? MODE_BENT : 0) | SUN_MODES);
 				for (int i = 0; i < 9; i++)
 					push.putFloat(32 + (i / 3) * 16 + (i % 3) * 4, mirrorLight != null ? mirrorLight[i] : 0);
 				push.putFloat(44, mirrorLight != null ? mirrorLight[9] : 0);
@@ -1080,7 +1090,7 @@ public final class TracedSun implements SunTracer {
 				vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt);
 			ByteBuffer push = stack.calloc(PUSH_BYTES);
 			push.putFloat(0, lateTowardsX).putFloat(4, lateTowardsY).putFloat(8, lateTowardsZ).putFloat(12, frame & 255);
-			push.putInt(16, slot * MOST_INSTANCES).putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0));
+			push.putInt(16, slot * MOST_INSTANCES).putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0) | SUN_MODES);
 			// (sent by the pipeline that sends the frame's sun and lamps' rays, which has the late rays in it)
 			ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, lateRays.handle());
