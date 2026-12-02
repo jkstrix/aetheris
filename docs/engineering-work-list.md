@@ -718,10 +718,16 @@ a default without the owner.
   Done 2026-12-02 (`b8cb5b4`): the history's bounds from the 5 by 5 round a pixel, not the 3 by 3 (all nine agreeing by
   chance snapped a pixel's history to fully lit, a bright speckle every frame). The owner looked: the lamps are stable;
   the flicker left is a machine's own lights beside its spinning parts (LMP19).
-- [ ] **LMP19** The owner's report of 2026-12-02: a Create-style machine's own lights (a lamp on its side, the fire in its
+- [x] **LMP19** The owner's report of 2026-12-02: a Create-style machine's own lights (a lamp on its side, the fire in its
   window) flicker, because its spinning parts' shadows sweep faster than the steadying can follow. The owner's choice,
   option 1: Flywheel's moving parts cast no shadow from a light within 2 blocks of it (creatures, block entities,
-  terrain and parts farther off still cast); `-Daetheris.ownMoversCast=true` as before. Being built.
+  terrain and parts farther off still cast); `-Daetheris.ownMoversCast=true` as before. Done 2026-12-02 (`68d1768`);
+  the owner looked: works.
+- [x] **Built-in PBR pack** (the owner's request of 2026-12-02): the LabPBR specular maps the owner generated in a
+  separate repo (206 blocks: metals, ores, gems, polished blocks) are a resource pack inside the mod
+  (`resourcepacks/aetheris_pbr`, `integration.material.BuiltInPbr`), always active at the bottom of the packs so a
+  player's own PBR pack wins where it has maps. The setting Built-in PBR (on) leaves its maps unread and the specular
+  atlas is built again when it is switched. Done (`b921c08`); the owner had looked at the pack loaded as a zip.
 - [ ] **LMP20** Option 3 of the same report, for later (with item 10): fast-spinning parts cast a blurred, part shadow,
   as the eye sees one (the tracer knowing each part's speed and averaging its shadow over a turn), in place of LMP19's
   rule.
