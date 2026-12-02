@@ -262,7 +262,7 @@ final class SunShadowMaps {
 	 * Whether anything will read a drawn shadow map this frame, once the frame's rays have been asked for (RT1). Without
 	 * a traced answer this frame (no tracer, one that failed or found nothing, or a debug layer shown) everything reads the
 	 * drawn maps, as it always did. With one, the light in the air, the hand, entities and the water and glass read the
-	 * sun's maps traced by rays (TerrainRenderer.sunMap), and the game's terrain reads its rays; what still reads the drawn
+	 * sun's maps traced by rays (FrameRays.sunMap), and the game's terrain reads its rays; what still reads the drawn
 	 * maps is the lighting pass at a pixel beyond where far terrain begins (terrain/resolve.frag takes the traced answer only
 	 * nearer than uFar.x while far terrain is drawn), and only where such a pixel can be inside the map's box. With far
 	 * terrain in the rays' world (farTraced) the lighting pass takes the traced answer everywhere, and nothing reads them.

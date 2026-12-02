@@ -36,7 +36,7 @@ public final class AetherisClient {
 	public static final String MOD_ID = "aetheris";
 
 	private static EngineController controller;
-	/** How far the eye has closed against glare, eased from frame to frame (TerrainRenderer.setGlareAdapt). */
+	/** How far the eye has closed against glare, eased from frame to frame (RendererSettings.glareAdapt). */
 	private static float glareAdapt = 1;
 	/** Where each frame's time goes, measured whoever is rendering. */
 	private static final FrameSegments SEGMENTS = new FrameSegments();

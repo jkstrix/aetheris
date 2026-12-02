@@ -245,7 +245,7 @@ final class FarShadowMap {
 		float lx = view.lightX, ly = view.lightY, lz = view.lightZ;
 		// across the picture: level, and square to the light; up it: square to both. Turned about the light by the same
 		// 37 degrees as the near maps, so that the edges of blocks' shadows cross the texels at a slant
-		// (TerrainRenderer.updateShadow says why).
+		// (terrain.SunShadowMaps.update says why).
 		float length = (float) Math.sqrt(lx * lx + lz * lz);
 		float ax = length < 1.0e-4f ? 1 : -lz / length, ay = 0, az = length < 1.0e-4f ? 0 : lx / length;
 		float bx = ly * az - lz * ay, by = lz * ax - lx * az, bz = lx * ay - ly * ax;

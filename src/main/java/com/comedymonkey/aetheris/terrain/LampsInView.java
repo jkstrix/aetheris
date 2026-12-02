@@ -18,7 +18,7 @@ import org.joml.Vector4f;
  * <p>
  * And it is chosen before it can be seen. The view the lights are chosen by is wider than the screen by
  * {@link #MARGIN} each way, and their spheres taken {@link #SLACK} blocks wider for the camera's going up to two blocks
- * before they are chosen again (TerrainRenderer.gatherLights); and they are chosen again as soon as the view has turned,
+ * before they are chosen again (ChosenLights.choose); and they are chosen again as soon as the view has turned,
  * or widened, by half the margin ({@link #stillCovers}): at 200 degrees a second and 60 frames a second a frame turns 3.3
  * degrees, so a light whose sphere comes onto the screen has been chosen several frames before. A sphere across the
  * screen's edge is in the view.

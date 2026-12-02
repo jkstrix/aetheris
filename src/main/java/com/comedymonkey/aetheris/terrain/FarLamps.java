@@ -24,7 +24,7 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 
 /**
  * The far lamps (open item RT29, docs/phases/16-far-lamps.md). The lighting pass is given at most 63 light sources near
- * the camera, each with rays (or shadow pictures), chosen in TerrainRenderer.gatherLights; a lamp beyond those was left to
+ * the camera, each with rays (or shadow pictures), chosen in ChosenLights.choose; a lamp beyond those was left to
  * the game's light level, which has no colour and no pool of light, and on the owner's street of coloured lamps it looked
  * switched off a few chunks away. Every other light within the setting Lamp Distance is now a far lamp: lit without rays,
  * by the same arithmetic as those 63 (lib/lighting.glsl, farLampsLight), with what stops its light taken from the game's
@@ -33,7 +33,7 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
  * This keeps them for the shaders. What it holds is every light within the distance and a margin of where it was last
  * gathered, near or far, in a grid of their own: bricks of {@link #BRICK} blocks, a brick that no more than
  * {@link #CELL_LAMPS} lamps reach listing them all, and a brick that more reach holding 64 cells of {@link #CELL} blocks,
- * each listing the {@link #CELL_LAMPS} that matter most in it (as TerrainRenderer.sortLightsIntoCells does for the 63).
+ * each listing the {@link #CELL_LAMPS} that matter most in it (as ChosenLights.sortLightsIntoCells does for the 63).
  * Which of its lamps are among the 63 at this moment is marked in the lamps' texture (the reach written negative), not by
  * building the grid again: the 63 are chosen again every couple of blocks, and the grid of a town is several milliseconds'
  * work. So the grid is built only when the lights in reach change or the camera has gone {@link #MARGIN} blocks from where
@@ -81,7 +81,7 @@ public final class FarLamps implements AutoCloseable {
 	static final int MOST_LIST_TEXELS = 1 << 20;
 	/** No edge: where no light could take a place from one of the 63. */
 	static final double NO_EDGE = 1.0e6;
-	/** The places the lighting pass has for lights chosen near the camera (TerrainRenderer.MAX_LIGHTS, less the carried light's). */
+	/** The places the lighting pass has for lights chosen near the camera (ChosenLights.MAX_LIGHTS, less the carried light's). */
 	static final int PLACES = 63;
 
 	// ---- what a build is made from, and what it makes
@@ -651,7 +651,7 @@ public final class FarLamps implements AutoCloseable {
 	}
 
 	/**
-	 * Keeps the far lamps up to date for a frame, after the 63 have been chosen (TerrainRenderer.gatherLights). Does nothing
+	 * Keeps the far lamps up to date for a frame, after the 63 have been chosen (ChosenLights.choose). Does nothing
 	 * while nothing has changed.
 	 *
 	 * @param wanted     whether there are far lamps at all (Light Sources and the engine's lighting on, the setting above

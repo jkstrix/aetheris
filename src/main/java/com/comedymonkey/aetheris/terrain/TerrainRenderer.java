@@ -60,6 +60,14 @@ import com.comedymonkey.aetheris.shader.GlslPreprocessor;
  * around the building of a depth pyramid, so a section coming into view is drawn in that same frame
  * (docs/architecture/09-performance-strategy.md, section 3). Blended sections, which are few and must be drawn in
  * order, are still chosen and sorted on the CPU.
+ * <p>
+ * The renderer is the frame's coordinator: it runs the passes in their order, at the hooks the game gives it, and its
+ * parts keep their own state (review TD12, TR13): the G-buffer and the other targets of the frame's size
+ * ({@link GbufferTargets}), the frame's numbers every pass reads ({@link FrameUniforms}), the sun's shadow maps
+ * ({@link SunShadowMaps}), the light sources chosen and their shadow pictures ({@link ChosenLights}), the tracer and the
+ * frame's rays ({@link FrameRays}), the relight of what others drew, the picture kept for reflections and bloom
+ * ({@link PostChain}), and the texture bindings kept from frame to frame ({@link PassBindings}). The player's settings
+ * come whole, once a frame ({@link RendererSettings}, {@link #apply}).
  */
 public final class TerrainRenderer implements AutoCloseable {
 	public enum Pass {
