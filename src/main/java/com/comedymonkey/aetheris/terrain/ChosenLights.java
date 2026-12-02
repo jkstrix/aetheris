@@ -41,10 +41,11 @@ final class ChosenLights {
 	/**
 	 * Whether a light that reaches a cell and did not find one of its eight places is lit there by the far rule (review LMP15):
 	 * it gave the cell no light at all, and in a street where each lamp is two lights (the block and its Veil light) a cell
-	 * between lamps lost a fifth lamp's pool and colour at its border. {@code -Daetheris.crowdedLampsFarRule=false} leaves it
-	 * out, as before. Read once.
+	 * between lamps lost a fifth lamp's pool and colour at its border. Off by default (the owner's decision of 2026-12-02,
+	 * until they have seen the light it adds): it cost the lighting pass 0.25 to 0.65 ms in the street at night; {@code
+	 * -Daetheris.crowdedLampsFarRule=true} turns it on. Read once.
 	 */
-	static final boolean CROWDED_BY_FAR_RULE = Boolean.parseBoolean(System.getProperty("aetheris.crowdedLampsFarRule", "true"));
+	static final boolean CROWDED_BY_FAR_RULE = Boolean.parseBoolean(System.getProperty("aetheris.crowdedLampsFarRule", "false"));
 	/** The most light sources that can have shadows, and the width and height in texels of each of a light's six pictures. */
 	static final int MAX_SHADOWED_LIGHTS = 8;
 	private static final int LIGHT_FACE = 512;

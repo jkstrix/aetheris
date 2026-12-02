@@ -1362,7 +1362,7 @@ class TraceShaderTest {
 		assertTrue(chosen.contains("int cell = (cz * CELLS_Y + cy) * CELLS_X + cx, weakest = 0; cellReached[cell] |= 1L << light;"), "every light that reaches, placed or not");
 		assertTrue(chosen.contains("long crowded = CROWDED_BY_FAR_RULE ? cellReached[cell] & ~mask : 0; for (int b = 0; b < 8; b++) cellBytes.put(at + CELL_LIGHTS + b, (byte) (crowded >>> (b * 8)));"));
 		assertTrue(chosen.contains("TextureDesc.of(\"light cells\", CELLS_X * CELLS_Y * CELL_TEXELS, CELLS_Z, TextureFormat.RGBA8, MemoryCategory.FRAME)"));
-		assertTrue(chosen.contains("static final boolean CROWDED_BY_FAR_RULE = Boolean.parseBoolean(System.getProperty(\"aetheris.crowdedLampsFarRule\", \"true\"));"));
+		assertTrue(chosen.contains("static final boolean CROWDED_BY_FAR_RULE = Boolean.parseBoolean(System.getProperty(\"aetheris.crowdedLampsFarRule\", \"false\"));"));
 		// the readers: four texels a cell, the eight in the first two, the crowded in the last two, low byte first
 		assertTrue(lighting.contains("ivec2 at = ivec2((cell.y * 32 + cell.x) * 4, cell.z);") && lamps.contains("ivec2 at = ivec2((cell.y * 32 + cell.x) * 4, cell.z);"));
 		assertTrue(lighting.contains("if (listedCount == 8) { uvec4 low = uvec4(texelFetch(uLightCells, at + ivec2(2, 0), 0) * 255.0 + 0.5), "
