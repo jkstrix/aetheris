@@ -229,6 +229,32 @@ final class LampArithmetic {
 		return h;
 	}
 
+	/**
+	 * The lights a Flywheel part's quad marks as having their own moving parts near them (the keeping shader's markQuad for
+	 * a job of OWN_MOVER_JOB, LMP19): the bits of the two words OWN_MOVERS, light i's bit i of the 64, for each light given a
+	 * reach (lampAt's w above nothing) whose place the quad's corners' box comes within OWN_MOVERS_NEAR of.
+	 *
+	 * @param lamps each light's place as its picture is known by and its w, four numbers (the shaders' lampAt)
+	 */
+	static long ownMovers(float[][] corners, float[][] lamps) {
+		float[] low = {Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE}, high = {-Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
+		for (float[] corner : corners)
+			for (int a = 0; a < 3; a++) {
+				low[a] = Math.min(low[a], corner[a]);
+				high[a] = Math.max(high[a], corner[a]);
+			}
+		long marked = 0;
+		for (int i = 0; i < Math.min(lamps.length, LampKeeping.LAMPS); i++)
+			if (lamps[i][3] > 0 && nearPoint(low, high, lamps[i], LampKeeping.OWN_MOVERS_NEAR))
+				marked |= 1L << i;
+		return marked;
+	}
+
+	/** Whether light i is marked in the two words OWN_MOVERS (the ray shader's ownMoversOf). */
+	static boolean ownMoversOf(int lowWord, int highWord, int i) {
+		return ((i < 32 ? lowWord >>> i : highWord >>> (i - 32)) & 1) != 0;
+	}
+
 	/** Where a lamp is known to be, to a sixteenth of a block, from the window's first block: where its shapes are hashed from. */
 	static float keyPlace(long sixteenths, int origin) {
 		return (float) (sixteenths - origin * 16L) / 16;

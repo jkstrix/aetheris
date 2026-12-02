@@ -13,6 +13,9 @@ const int TOLD_DISTRUST = %TOLD_DISTRUST%;
 const uint STALE_SHAPES = %STALE_SHAPES%u, STALE_TERRAIN = %STALE_TERRAIN%u, TRUST_PICTURE = %TRUST_PICTURE%u;
 const int MOVERS = %MOVERS%, MOVER_BOX = %MOVER_BOX%;
 const uint TRUST_MOVERS = %TRUST_MOVERS%u, ENTRY_READY = %ENTRY_READY%u, ENTRY_APART = %ENTRY_APART%u;
+// (the lights with Flywheel's parts near them, LMP19: LampKeeping's OWN_MOVERS and the rest)
+const int OWN_MOVERS = %OWN_MOVERS%, OWN_MOVER_JOB = %OWN_MOVER_JOB%;
+const float OWN_MOVERS_NEAR = %OWN_MOVERS_NEAR%;
 
 layout(buffer_reference, std430, buffer_reference_align = 4) buffer KeptWords {
 	uint word[];
@@ -23,7 +26,8 @@ layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Kep
 // One job: head (what it is, its first quad, how many, whether its quads are hashed into the lights near them: 1, or 2
 // for the creatures', which are told apart, MOVERS);
 // where (its vertices' address, the grid's); the least and most block it may mark, from the window's first block
-// (and in low.w the place a clear is of); and three rows taking a vertex as it is kept to blocks from there.
+// (and in low.w the place a clear is of; in high.w, for a shapes' job, OWN_MOVER_JOB for Flywheel's parts left out near
+// a light, LMP19); and three rows taking a vertex as it is kept to blocks from there.
 struct Job {
 	uvec4 head;
 	uvec4 where;
@@ -184,9 +188,26 @@ void markQuad(Job one, uint q, ivec3 centre, int lamps, uint at, KeptWords hashe
 	// for a lamp apart, any shape's)
 	bool creature = one.head.w == 2u;
 	bool shape = one.head.x == JOB_CORNERS;
+	// (LMP19, the owner's decision: Flywheel's parts do not cast a light's shadow within LampKeeping.OWN_MOVERS_REACH of
+	// it, so that a machine's own lights shine past its own spinning parts, whose shadow swept about faster than the lamps'
+	// steadying could follow. Each light such a part comes within OWN_MOVERS_NEAR of is marked, a bit a light, and its
+	// rays leave the parts out of that stretch. The part is not hashed into the light, nor counted as a creature near it:
+	// a part near enough to be within its sphere is within OWN_MOVERS_NEAR too, so the light is marked, and its picture and
+	// its rays within the sphere leave every part out; a fan turning beside a lamp no longer has its picture made again
+	// each frame. Not where the switch puts back their casting, LampKeeping.OWN_MOVERS_CAST: then no job says so.)
+	bool ownMover = shape && one.high.w == OWN_MOVER_JOB;
 	for (int i = 0; i < lamps; i++) {
 		vec4 lamp = kept[at].lampAt[i];
-		if (lamp.w <= 0.0 || !nearPoint(lowAll, highAll, lamp.xyz, lamp.w))
+		if (lamp.w <= 0.0)
+			continue;
+		if (ownMover) {
+			uint word = uint(OWN_MOVERS + (i >> 5)), bit = 1u << uint(i & 31);
+			// (read first: the quads of a whole machine near one light would all have added to the one word at once)
+			if (nearPoint(lowAll, highAll, lamp.xyz, OWN_MOVERS_NEAR) && (hashes.word[word] & bit) == 0u)
+				atomicOr(hashes.word[word], bit);
+			continue;
+		}
+		if (!nearPoint(lowAll, highAll, lamp.xyz, lamp.w))
 			continue;
 		if (creature || shape && (kept[at].lamp[i].ready & ENTRY_APART) != 0u) {
 			atomicOr(hashes.word[uint(MOVERS) + i], 1u);

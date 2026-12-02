@@ -864,11 +864,12 @@ final class RayScene {
 
 		/**
 		 * As the lamps' keeping reads them (LampKeeping.ShapeSet): where the corners they were last built from are, how many
-		 * quads, where they are anchored, and whether they stop lamps' light (not when given to be seen in mirrors alone).
+		 * quads, where they are anchored, whether they stop lamps' light (not when given to be seen in mirrors alone), and
+		 * whether they are the creatures or Flywheel's parts (LMP19: these do not cast a light's shadow near it).
 		 */
 		LampKeeping.ShapeSet forLamps() {
 			return new LampKeeping.ShapeSet(verticesAddress + (long) builtSlot * MOST_SHAPE_QUADS * 4 * SHAPE_VERTEX_BYTES, quadsBuilt, anchorX, anchorY, anchorZ,
-				maskBuilt != MASK_MIRRORED_ONLY, maskBuilt == MASK_ENTITIES);
+				maskBuilt != MASK_MIRRORED_ONLY, maskBuilt == MASK_ENTITIES, maskBuilt == MASK_PARTS);
 		}
 
 		/**

@@ -482,7 +482,8 @@ class LampStillStreetModelTest {
 	void theKeepingShaderHashesAndComparesAsTheJavaSideHasIt() {
 		String keeping = LampKeeping.KEEPING_SOURCE.replaceAll("\\s+", " ");
 		// the sphere, not the box round it, for the shapes near each light; from the light's place as its picture is known by
-		assertTrue(keeping.contains("if (lamp.w <= 0.0 || !nearPoint(lowAll, highAll, lamp.xyz, lamp.w)) continue;"));
+		assertTrue(keeping.contains("if (lamp.w <= 0.0) continue;"));
+		assertTrue(keeping.contains("if (!nearPoint(lowAll, highAll, lamp.xyz, lamp.w)) continue;"));
 		assertTrue(keeping.contains("} else { atomicAdd(hashes.word[i], quadHash(c0, c1, c2, c3, lamp.xyz)); }"));
 		assertTrue(keeping.contains("vec3 off = max(max(low - point, point - high), vec3(0.0)); return dot(off, off) < reach * reach;"));
 		// the terrain's: from the words, its kind by where its quads with holes begin, into the picture's word
@@ -511,7 +512,9 @@ class LampStillStreetModelTest {
 		assertEquals(LampKeeping.SEEN + 2 * LampKeeping.LAMPS + LampKeeping.SLOTS, LampKeeping.MOVERS);
 		assertEquals(4 * LampKeeping.LAMPS + 4 * LampKeeping.SLOTS, LampKeeping.MOVERS);
 		assertEquals(LampKeeping.MOVERS + LampKeeping.LAMPS, LampKeeping.MOVER_BOX);
-		assertEquals(LampKeeping.MOVER_BOX + 6 * LampKeeping.LAMPS, LampKeeping.HASH_WORDS);
+		// (and the two words of the lights with their own moving parts near them, LMP19)
+		assertEquals(LampKeeping.MOVER_BOX + 6 * LampKeeping.LAMPS, LampKeeping.OWN_MOVERS);
+		assertEquals(LampKeeping.OWN_MOVERS + 2, LampKeeping.HASH_WORDS);
 		// (the rays count each light's groups of pixels in the card's own memory, copied out after them to what the CPU reads)
 		assertTrue(LampKeeping.RAY_SOURCE.contains("const int SEEN = " + LampKeeping.SEEN + ";"));
 		assertEquals(LampKeeping.TOLD_SEEN + LampKeeping.LAMPS, LampKeeping.TOLD_WORDS);

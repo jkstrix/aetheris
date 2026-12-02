@@ -121,7 +121,13 @@ final class LampKeeping {
 	 * standing within two lamps' spheres cost every pixel those lamps lit a query of its own, 1.0 ms.
 	 */
 	static final int MOVER_BOX = MOVERS + LAMPS;
-	static final int HASH_WORDS = MOVER_BOX + 6 * LAMPS;
+	/**
+	 * And (LMP19) which lights have Flywheel's parts within OWN_MOVERS_NEAR of them this frame: two words, a bit a light
+	 * (light i's bit i % 32 of word i / 32), put back to nothing each frame and set by the keeping shader as it goes through
+	 * the parts' quads, which it does for the hashes anyway. See OWN_MOVERS_REACH for what the rays do with it.
+	 */
+	static final int OWN_MOVERS = MOVER_BOX + 6 * LAMPS;
+	static final int HASH_WORDS = OWN_MOVERS + 2;
 	/**
 	 * What the GPU tells the CPU of each frame, a region a frame in flight: for each picture, why it is out of date (1 the
 	 * shapes near its lamp, 2 the terrain); for each light, why its picture was not believed though the CPU said it could be
@@ -149,6 +155,42 @@ final class LampKeeping {
 	 * (at most 0.054 off) and for the floats.
 	 */
 	static final float HASH_REACH = NEAR_REACH + 0.07f;
+	/**
+	 * How far along a lamp's ray, in blocks from where it starts on the lamp's little ball, Flywheel's parts do not stop it,
+	 * for a lamp with any of them near it (LMP19, the owner's decision, option 1). A Create machine with lights of its own (a
+	 * lamp on its side, fire glowing in a window) has its spinning parts right beside them: each frame the lamp's rays met
+	 * the fan's blades somewhere else, and the shadow they threw swept over the floor and the walls faster than the lamps'
+	 * steadying (trace/lamps.comp) could follow, so the light flickered. So a machine's own lights shine past its own moving
+	 * parts. Everything else still casts as it did: creatures, block entities, the terrain, and Flywheel's parts farther along
+	 * the ray than this (a contraption going past a street lamp still throws its moving shadow). The switch
+	 * {@link #OWN_MOVERS_CAST} puts back what was done before.
+	 */
+	static final float OWN_MOVERS_REACH = 2.0f;
+	/**
+	 * How near a light a part's quad must come for the light to be marked as having its own moving parts (OWN_MOVERS):
+	 * OWN_MOVERS_REACH, and a margin for the ray's start being anywhere on the little ball (0.035 each way from the middle,
+	 * so at most 0.061 from it) and, as HASH_REACH has over the sphere, for the light's place being taken to a sixteenth of a
+	 * block and for the floats. So any part a ray of an unmarked light could meet within OWN_MOVERS_REACH of its start is near
+	 * enough to have marked the light: for a light not marked, nothing is left out of its rays. And it is more than
+	 * HASH_REACH, so a part near enough to be in a lamp's picture always marks the lamp (the keeping shader's markQuad).
+	 */
+	static final float OWN_MOVERS_NEAR = OWN_MOVERS_REACH + 0.07f + (HASH_REACH - NEAR_REACH);
+	/** The bit of the rays' mask Flywheel's parts are in (RayScene's MASK_PARTS; the ray shader's comment on the masks). */
+	static final int MASK_PARTS = 0x08;
+	/**
+	 * The switch that puts back what was done before LMP19, a light's own moving parts casting its shadow as anything else
+	 * does: {@code -Daetheris.ownMoversCast=true}, or the dev remote's {@code prop aetheris.ownMoversCast true}, read every
+	 * frame. With it no light is marked (OWN_MOVERS stays nothing) and the parts' quads are hashed into the lamps near them as
+	 * before, so every ray and every picture is what it was.
+	 */
+	static final String OWN_MOVERS_CAST = "aetheris.ownMoversCast";
+	/** A shapes' job's last word of its high row (the keeping shader's one.high.w), for Flywheel's parts left out near a light. */
+	static final int OWN_MOVER_JOB = 1;
+
+	/** Whether a light's own moving parts cast its shadow, as before LMP19 (the switch OWN_MOVERS_CAST), read every frame. */
+	static boolean ownMoversCast() {
+		return Boolean.getBoolean(OWN_MOVERS_CAST);
+	}
 	/** The ray shader's mode for making a lamp's picture (TracedSun's MODE_ numbers: 4, 8 and 16 are taken). */
 	static final int MODE_NEAR = 32;
 	/** How far off its plane a face lying flat across an axis is put, into the block behind it. */
@@ -276,14 +318,21 @@ final class LampKeeping {
 			.replace("%STALE_SHAPES%", Integer.toString(STALE_SHAPES)).replace("%STALE_TERRAIN%", Integer.toString(STALE_TERRAIN))
 			.replace("%TRUST_PICTURE%", Integer.toString(TRUST_PICTURE)).replace("%MOVERS%", Integer.toString(MOVERS)).replace("%MOVER_BOX%", Integer.toString(MOVER_BOX))
 			.replace("%TRUST_MOVERS%", Integer.toString(TRUST_MOVERS)).replace("%ENTRY_READY%", Integer.toString(ENTRY_READY))
-			.replace("%ENTRY_APART%", Integer.toString(ENTRY_APART)).replace("%MASK_SHAPES%", Integer.toString(MASK_SHAPES));
+			.replace("%ENTRY_APART%", Integer.toString(ENTRY_APART)).replace("%MASK_SHAPES%", Integer.toString(MASK_SHAPES))
+			.replace("%OWN_MOVERS%", Integer.toString(OWN_MOVERS)).replace("%OWN_MOVERS_REACH%", Float.toString(OWN_MOVERS_REACH))
+			.replace("%OWN_MOVERS_NEAR%", Float.toString(OWN_MOVERS_NEAR)).replace("%MASK_PARTS%", Integer.toString(MASK_PARTS))
+			.replace("%OWN_MOVER_JOB%", Integer.toString(OWN_MOVER_JOB));
 	}
 
 	// ---- the GPU's side (the shaders' arithmetic restated for the tests is LampArithmetic's; what is kept account of on the
 	// CPU, the window and the slots, LampBook's)
 
-	/** A set of shapes as the tracer holds them: their corners' address and count, their anchor, whether they stop lamps' light. */
-	record ShapeSet(long corners, int quads, double anchorX, double anchorY, double anchorZ, boolean stopsLamps, boolean moves) {}
+	/**
+	 * A set of shapes as the tracer holds them: their corners' address and count, their anchor, whether they stop lamps' light,
+	 * whether they are the creatures (told apart: MOVERS), and whether they are Flywheel's parts (which do not cast a light's
+	 * shadow near it: OWN_MOVERS, LMP19).
+	 */
+	record ShapeSet(long corners, int quads, double anchorX, double anchorY, double anchorZ, boolean stopsLamps, boolean moves, boolean parts) {}
 
 	/** Makes a buffer with memory of its own, closed with the tracer (TracedSun.buffer). */
 	interface BufferMaker {
@@ -551,6 +600,9 @@ final class LampKeeping {
 		// into the lamps near them
 		int shapesFrom = jobCount;
 		boolean[] full = {false};
+		// (Flywheel's parts' jobs told apart, LMP19, unless the switch puts back their casting a light's shadow near it: each
+		// light they come near is marked in OWN_MOVERS, and they are not hashed into it, its rays and picture leaving them out)
+		boolean ownMoversLeftOut = !ownMoversCast();
 		for (ShapeSet set1 : shapeSets) {
 			if (!set1.stopsLamps() || set1.quads() <= 0)
 				continue;
@@ -565,6 +617,8 @@ final class LampKeeping {
 				// (the creatures' quads told apart: MOVERS)
 				if (set1.moves())
 					MemoryUtil.memPutInt(jobsRegion + (long) jobCount * JOB_BYTES + 12, 2);
+				if (set1.parts() && ownMoversLeftOut)
+					MemoryUtil.memPutInt(jobsRegion + (long) jobCount * JOB_BYTES + 60, OWN_MOVER_JOB);
 				jobCount++;
 			}
 		}
@@ -662,6 +716,8 @@ final class LampKeeping {
 		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) MOVER_BOX * 4, (long) LAMPS * 12, 0x7F7FFFFF);
 		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) (MOVER_BOX + 3 * LAMPS) * 4, (long) LAMPS * 12, 0);
 		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) SEEN * 4, (long) LAMPS * 4, 0);
+		// (no light with its own moving parts near it until the parts' quads say so: LMP19)
+		vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) OWN_MOVERS * 4, 8, 0);
 		// (where the rays count the groups of pixels each light's reach holds a surface of, copied out after them: afterRays)
 		MemoryUtil.memPutLong(region + 64, hashes.deviceAddress() + (long) SEEN * 4);
 		countedSeen = true;

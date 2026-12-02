@@ -21,6 +21,9 @@ const int SEEN = %SEEN%;
 const uint TRUST_PICTURE = %TRUST_PICTURE%u, TRUST_MOVERS = %TRUST_MOVERS%u;
 const uint ENTRY_APART = %ENTRY_APART%u, MASK_SHAPES = %MASK_SHAPES%u;
 const int MOVER_BOX = %MOVER_BOX%;
+const int OWN_MOVERS = %OWN_MOVERS%;
+const float OWN_MOVERS_REACH = %OWN_MOVERS_REACH%;
+const uint MASK_PARTS = %MASK_PARTS%u;
 
 layout(buffer_reference, std430, buffer_reference_align = 4) buffer KeptWords {
 	uint word[];
@@ -54,6 +57,56 @@ layout(set = 0, binding = 11, std430) readonly buffer KeptFrames {
 
 int keptFrameAt() {
 	return frame.bases.x / MOST_INSTANCES;
+}
+
+// ---- a light's own moving parts (LMP19, the owner's decision, option 1)
+//
+// A Create machine with lights of its own (a lamp on its side, fire glowing in a window) has its spinning parts, drawn by
+// Flywheel, right beside them. Each frame the lamp's rays met the fan's blades somewhere else, and the shadow they threw
+// swept over the floor and the walls faster than the lamps' steadying (trace/lamps.comp) could follow: the light
+// flickered. So Flywheel's parts do not stop a light's ray within OWN_MOVERS_REACH of where it starts, for a light with
+// any of them near it (marked by the keeping shader, LampKeeping.OWN_MOVERS); farther along they stop it as before (a
+// contraption going past a street lamp still throws its moving shadow), and the creatures, the block entities and the
+// terrain stop it everywhere. Flywheel's parts' faces are opaque, so a query counts them without asking the shader: they
+// are left out of a stretch by the query's mask. A marked light's ray is asked with every bit but theirs all the way, and
+// where it goes on beyond OWN_MOVERS_REACH and nothing else stopped it, with theirs alone from there: two queries, the
+// second only through Flywheel's parts' structure. A light that is not marked is asked as it always was, the same query
+// with the same mask. (The switch LampKeeping.OWN_MOVERS_CAST marks none. Nor is any marked in a frame the lamps are not
+// kept, aetheris.lampRaysEveryPixel: the keeping shader, which marks them, does not run then.)
+
+// The lights marked this frame, a bit each (light i's bit i % 32 of word i / 32); none where the lamps are not kept.
+uvec2 ownMoversNear() {
+	int at = keptFrameAt();
+	if (kept[at].window.w == 0)
+		return uvec2(0u);
+	KeptWords hashes = KeptWords(kept[at].grids.zw);
+	return uvec2(hashes.word[uint(OWN_MOVERS)], hashes.word[uint(OWN_MOVERS + 1)]);
+}
+
+bool ownMoversOf(uvec2 marked, int i) {
+	return ((i < 32 ? marked.x >> uint(i) : marked.y >> uint(i - 32)) & 1u) != 0u;
+}
+
+// Whether Flywheel's parts stop a marked light's ray beyond OWN_MOVERS_REACH along it (or beyond where its query is told
+// to begin, if that is farther): the second of its two queries.
+bool ownMoversBeyond(vec3 from, vec3 along, float reach) {
+	if (reach <= OWN_MOVERS_REACH)
+		return false;
+	float before = queryFrom;
+	queryFrom = max(before, OWN_MOVERS_REACH);
+	bool met = blocked(from, along, reach, true, false, MASK_PARTS);
+	queryFrom = before;
+	return met;
+}
+
+// A lamp's ray asked as blocked(from, along, reach, true, false, mask) asks it, but for a marked light (own), whose own
+// moving parts within OWN_MOVERS_REACH do not stop it.
+bool lampBlocked(vec3 from, vec3 along, float reach, uint mask, bool own) {
+	if (!own)
+		return blocked(from, along, reach, true, false, mask);
+	if (blocked(from, along, reach, true, false, mask & ~MASK_PARTS))
+		return true;
+	return (mask & MASK_PARTS) != 0u && ownMoversBeyond(from, along, reach);
 }
 
 // How far along a ray from `from` (within the lamp's little ball) going `way` it leaves the sphere round the lamp's
@@ -196,11 +249,13 @@ float clearUntil(vec3 begin, vec3 end) {
 // A lamp's ray answered from what is kept: 1 stopped, 0 reaches, and -1 where it is to be sent whole as it always was
 // (no picture kept for the lamp, or not one to be believed: made before what is near the lamp changed, or glass near
 // it that way; or the surface within the lamp's sphere). The arguments are the lamps' loop's own: light i's middle, the
-// ray's place on the ball and way, how far it goes, and the pixel's place and the frame, for the grain. (The grain that
+// ray's place on the ball and way, how far it goes, and the pixel's place and the frame, for the grain; and whether the
+// light is marked as having its own moving parts near it (own, LMP19: then Flywheel's parts do not stop it within
+// OWN_MOVERS_REACH, which takes in the whole sphere, and they are not in its picture either, makeNear). (The grain that
 // draws the answer within the sphere is a hash of its own, apart from the one that chose the ray's place on the ball.
 // Whether the ray counts as thrown down is not asked here: it matters only within the sphere, where the picture has it
 // folded in, as the lamps' loop draws it.)
-int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, vec3 place, float turn, bool faint) {
+int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, vec3 place, float turn, bool faint, bool own) {
 	int at = keptFrameAt();
 	if (kept[at].window.w == 0 || i >= KEPT_LAMPS)
 		return -1;
@@ -241,7 +296,9 @@ int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, vec3 plac
 		float enters = max(max(nearer.x, nearer.y), max(nearer.z, begin)), leaves = min(min(further.x, further.y), min(further.z, near));
 		if (enters <= leaves) {
 			queryFrom = begin;
-			bool met = blocked(from, along, near, true, false, (kept[at].lamp[i].ready & ENTRY_APART) != 0u ? MASK_SHAPES : MASK_ENTITIES);
+			uint mask = (kept[at].lamp[i].ready & ENTRY_APART) != 0u ? MASK_SHAPES : MASK_ENTITIES;
+			// (a marked light's own moving parts are not asked of within its sphere, which is all within OWN_MOVERS_REACH)
+			bool met = blocked(from, along, near, true, false, own ? mask & ~MASK_PARTS : mask);
 			queryFrom = 0.0;
 			if (met)
 				return 1;
@@ -268,9 +325,10 @@ int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, vec3 plac
 		return 1;
 	// (Beyond the sphere every face counts, a quad with holes by what its texture says there, as for any lamp's ray
 	// beyond the lamp's own block. Asked from where the walk came into the first block it could not say was empty, a
-	// hundredth of a block before: nothing can be met in the blocks before it.)
+	// hundredth of a block before: nothing can be met in the blocks before it. For a marked light, Flywheel's parts only
+	// beyond OWN_MOVERS_REACH: lampBlocked.)
 	queryFrom = near + max(until * (reach - near) - 0.01, 0.0);
-	bool stopped = blocked(from, along, reach, true, false, MASK_ALL);
+	bool stopped = lampBlocked(from, along, reach, MASK_ALL, own);
 	queryFrom = 0.0;
 	return stopped ? 1 : 0;
 }
@@ -307,8 +365,12 @@ void makeNear(ivec2 texel) {
 	way = normalize(way);
 	vec3 centre = frame.sunLight.xyz;
 	// (without the creatures, which are asked of apart where one comes near the lamp, keptAnswer; for a lamp apart, without
-	// any shape)
+	// any shape; and for a light marked as having its own moving parts near it, without Flywheel's parts, which do not stop
+	// its rays within OWN_MOVERS_REACH, more than the sphere: LMP19. A part that comes into the sphere marks the light,
+	// LampKeeping.OWN_MOVERS_NEAR, so a picture made for a light not marked has no part in it to leave out.)
 	uint mask = (kept[keptFrameAt()].lamp[frame.bases.z].ready & ENTRY_APART) != 0u ? MASK_TERRAIN : MASK_NOT_ENTITIES;
+	if (ownMoversOf(ownMoversNear(), frame.bases.z))
+		mask &= ~MASK_PARTS;
 	vec3 shift = vec3(hash(vec3(texel, face + 1) * 1.37), hash(vec3(texel, face + 7) * 2.11), hash(vec3(texel, face + 13) * 3.07));
 	vec2 stopped = vec2(0.0);
 	bool glass = false;

@@ -1005,14 +1005,17 @@ class TraceShaderTest {
 		// is to be sent whole, as before)
 		assertTrue(rays.contains("bool stopped = false; tintSeen = vec3(1.0); float turn = frame.towardsSun.w; // (the light is taken to be a little ball"));
 		assertTrue(rays.contains("if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, "
-			+ "faintBelow > 0.0 && lampWeight(one, place, normal) < faintBelow); "
+			+ "faintBelow > 0.0 && lampWeight(one, place, normal) < faintBelow, own); "
 			+ "if (kept >= 0) { stopped = kept == 1; } else { "), "kept first");
 		assertTrue(rays.contains("bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn); if (down) { "
-			+ "stopped = blockedThrownDown(from, along, reach, clear, MASK_ALL); "), "a ray thrown down");
+			+ "stopped = blockedThrownDown(from, along, reach, clear, own ? MASK_ALL & ~MASK_PARTS : MASK_ALL) || own && ownMoversBeyond(from, along, reach); "),
+			"a ray thrown down (for a light with its own moving parts near it, LMP19, Flywheel's parts only beyond OWN_MOVERS_REACH)");
 		// any other: everything, all the way, in one query from the lamp, quads with holes counting from the own block's end;
 		// and back to 0 for every ray after
-		assertTrue(rays.contains("} else { holesCountFrom = clear; stopped = blocked(from, along, reach, true, false, MASK_ALL); } } holesCountFrom = 0.0; }"),
+		assertTrue(rays.contains("} else { holesCountFrom = clear; stopped = lampBlocked(from, along, reach, MASK_ALL, own); } } holesCountFrom = 0.0; }"),
 			"any other ray");
+		// (lampBlocked: for a light not marked, LMP19, the one query it always was)
+		assertTrue(rays.contains("bool lampBlocked(vec3 from, vec3 along, float reach, uint mask, bool own) { if (!own) return blocked(from, along, reach, true, false, mask);"));
 		// set at its start, for a lamp ray not thrown down and back, and the same in making a lamp's picture (makeNear), whose
 		// rays are the lamps' loop's by its two rules
 		assertEquals(5, shader.split("holesCountFrom = ", -1).length - 1, "set at its start, for a lamp ray not thrown down, and back; and in makeNear");
@@ -1026,7 +1029,9 @@ class TraceShaderTest {
 		// (only where the ray comes near the box round the creatures there: MOVER_BOX)
 		assertTrue(rays.contains("float enters = max(max(nearer.x, nearer.y), max(nearer.z, begin)), leaves = min(min(further.x, further.y), min(further.z, near)); "
 			+ "if (enters <= leaves) { queryFrom = begin; "
-			+ "bool met = blocked(from, along, near, true, false, (kept[at].lamp[i].ready & ENTRY_APART) != 0u ? MASK_SHAPES : MASK_ENTITIES); "
+			+ "uint mask = (kept[at].lamp[i].ready & ENTRY_APART) != 0u ? MASK_SHAPES : MASK_ENTITIES; "
+			+ "// (a marked light's own moving parts are not asked of within its sphere, which is all within OWN_MOVERS_REACH) "
+			+ "bool met = blocked(from, along, near, true, false, own ? mask & ~MASK_PARTS : mask); "
 			+ "queryFrom = 0.0; if (met) return 1; } }"));
 		// counted by the chance the lamps' loop gives a ray of counting as thrown down (its slope against 0.15 + 0.35 x a grain)
 		assertTrue(rays.contains("float downChance = clamp((-going.y - 0.15) / 0.35, 0.0, 1.0);"));
@@ -1034,9 +1039,10 @@ class TraceShaderTest {
 		// a query begins where it is told: 0 but for a kept lamp's ray asked from where it leaves the lamp's sphere
 		assertTrue(rays.contains("float queryFrom = 0.0;") && rays.contains("mask, from, queryFrom, towards, reach);"));
 		// (from where the walk came into the first block it could not say was empty, a hundredth before: RT28)
-		assertTrue(rays.contains("queryFrom = near + max(until * (reach - near) - 0.01, 0.0); bool stopped = blocked(from, along, reach, true, false, MASK_ALL); "
+		assertTrue(rays.contains("queryFrom = near + max(until * (reach - near) - 0.01, 0.0); bool stopped = lampBlocked(from, along, reach, MASK_ALL, own); "
 			+ "queryFrom = 0.0;"));
-		assertEquals(5, shader.split("queryFrom = ", -1).length - 1, "declared 0, set for the stretch beyond a lamp's sphere, and back; and for a creature's ray");
+		assertEquals(7, shader.split("queryFrom = ", -1).length - 1,
+			"declared 0, set for the stretch beyond a lamp's sphere, and back; for a creature's ray; and for a marked light's own moving parts beyond OWN_MOVERS_REACH, and back");
 		// (the walk compiled out only by the switch that weighs it, RT28's third round: then every ray the picture did not stop
 		// is asked from the sphere, the same answers)
 		assertTrue(rays.contains("#if LAMP_WALK float until = clearUntil(from + along * near + shift, from + along * reach + shift); if (until >= 1.0) return 0; #else"));
@@ -1126,7 +1132,7 @@ class TraceShaderTest {
 		assertTrue(text.contains("int face = int(frame.towardsSun.x + 0.5), axis = face / 2;"), "a face at a time, its number where LampKeeping puts it");
 		assertTrue(text.contains("uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);"));
 		// the lamps' loop asks first what is kept, and the switch reads every frame
-		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, faintBelow > 0.0 && lampWeight(one, place, normal) < faintBelow);"));
+		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, faintBelow > 0.0 && lampWeight(one, place, normal) < faintBelow, own);"));
 		// (a faint lamp, by the setting, whose way the walk could not prove clear: taken as stopped, not asked; only on a rough
 		// surface, and weighed as the lighting pass weighs a lamp's light)
 		assertTrue(text.contains("if (faint) return 1;"));
