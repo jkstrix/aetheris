@@ -59,9 +59,7 @@ public final class SignTexts {
 	/** The first page of the game's default font: made anew whenever the fonts are, so a new object here is new fonts. */
 	private static final ResourceLocation FIRST_PAGE = ResourceLocation.withDefaultNamespace("default/0");
 
-	/** The renderer the faces are laid out into (the running engine's), the faces, and the fonts' first page they were laid out with. */
-	private static PreparedText prepared;
-	private static SignFaces faces;
+	/** The fonts' first page the faces were laid out with. */
 	private static AbstractTexture fontPage;
 
 	/** Whether the engine is taking the signs' text in the pass now running. */
@@ -77,9 +75,6 @@ public final class SignTexts {
 	private static Object mainBuffers;
 	private static final Matrix4f PASS_MODEL_VIEW = new Matrix4f(), PASS_PROJECTION = new Matrix4f();
 	private static final float[] MATRIX = new float[16];
-	/** Whether the glowing text given this frame is still to be drawn, and what the game would have drawn it with. */
-	private static boolean glowingPending;
-	private static PreparedText.FrameState glowingState;
 	private static long frame;
 	private static boolean failed;
 	/**
@@ -89,6 +84,26 @@ public final class SignTexts {
 	private static boolean asTheGameDrawsIt;
 	/** Counted for the report: faces taken, faces left to the game, faces laid out, passes. */
 	private static long taken, left, laidOut, passes;
+
+	/**
+	 * What is laid out into one engine's renderer of prepared text: the renderer, the faces laid out into it, and whether
+	 * the glowing text given to it this frame is still to be drawn, with what the game would have drawn it with. Replaced
+	 * whole when the engine is (switched off and on): what was laid out was in the old one's buffers, which are gone with
+	 * it. One object in place of fields forgotten one by one when a new renderer is noticed (review TD18).
+	 */
+	private static final class Laid {
+		/** The running engine's renderer of prepared text; null while the engine is off. */
+		final PreparedText prepared;
+		SignFaces faces;
+		boolean glowingPending;
+		PreparedText.FrameState glowingState;
+
+		Laid(PreparedText prepared) {
+			this.prepared = prepared;
+		}
+	}
+
+	private static Laid laid = new Laid(null);
 
 	private SignTexts() {}
 
@@ -111,25 +126,23 @@ public final class SignTexts {
 		frame++;
 		asTheGameDrawsIt = Boolean.getBoolean(SWITCH);
 		PreparedText now = renderer();
-		if (now != prepared) {
+		if (now != laid.prepared) {
 			// a new engine (switched off and on): what was laid out was in the old one's buffers, which are gone with it
-			prepared = now;
-			faces = null;
-			glowingPending = false;
+			laid = new Laid(now);
 		}
-		if (prepared == null || failed || asTheGameDrawsIt || !AetherisMixinPlugin.applied("SignRendererMixin")
+		if (laid.prepared == null || failed || asTheGameDrawsIt || !AetherisMixinPlugin.applied("SignRendererMixin")
 			|| !AetherisMixinPlugin.applied("BlockEntityPassMixin"))
 			return;
 		try {
-			if (faces == null)
-				faces = new SignFaces(prepared, TextKinds.fromAccessors(), SignTexts::texture);
+			if (laid.faces == null)
+				laid.faces = new SignFaces(laid.prepared, TextKinds.fromAccessors(), SignTexts::texture);
 			// the fonts made anew (resources loaded again, or the font options changed): pages may hold other glyphs now
 			AbstractTexture page = Minecraft.getInstance().getTextureManager().getTexture(FIRST_PAGE, null);
 			if (page != fontPage) {
 				fontPage = page;
-				faces.forgetAll();
+				laid.faces.forgetAll();
 			}
-			prepared.beginFrame();
+			laid.prepared.beginFrame();
 			mainBuffers = buffers;
 			PASS_MODEL_VIEW.set(RenderSystem.getModelViewMatrix());
 			PASS_PROJECTION.set(RenderSystem.getProjectionMatrix());
@@ -184,7 +197,7 @@ public final class SignTexts {
 			// (renderSignText's colours: glowing text in its dye's text colour over the dark one, other text in the dark one)
 			boolean glows = text.hasGlowingText();
 			SignLayout.Kind kind = glows ? outlined ? SignLayout.Kind.OUTLINED : SignLayout.Kind.GLOWING : SignLayout.Kind.LIT;
-			PreparedText.Piece piece = faces.piece(font, lines, lineHeight, kind, text.getColor().getTextColor(), SignRenderer.getDarkColor(text), frame);
+			PreparedText.Piece piece = laid.faces.piece(font, lines, lineHeight, kind, text.getColor().getTextColor(), SignRenderer.getDarkColor(text), frame);
 			if (piece == null) {
 				left++;
 				return false;
@@ -194,7 +207,7 @@ public final class SignTexts {
 			if (piece.quads() == 0)
 				return true;
 			matrix.get(MATRIX);
-			prepared.add(glows ? PreparedText.Batch.GLOWING : PreparedText.Batch.LIT, piece, MATRIX, glows ? FULL_BRIGHT : light);
+			laid.prepared.add(glows ? PreparedText.Batch.GLOWING : PreparedText.Batch.LIT, piece, MATRIX, glows ? FULL_BRIGHT : light);
 			return true;
 		} catch (RuntimeException e) {
 			fail("laying a sign's text out", e);
@@ -219,15 +232,15 @@ public final class SignTexts {
 			return;
 		taking = false;
 		mainBuffers = null;
-		if (prepared.frameCount() == 0)
+		if (laid.prepared.frameCount() == 0)
 			return;
 		WholeFrame.enter(WholeFrame.SIGN_TEXT);
 		try {
 			PreparedText.FrameState state = frameState();
-			prepared.draw(PreparedText.Batch.LIT, state, false);
-			glowingPending = prepared.pending(PreparedText.Batch.GLOWING);
-			glowingState = state;
-			if (glowingPending && !AetherisClient.controller().drawsTerrain())
+			laid.prepared.draw(PreparedText.Batch.LIT, state, false);
+			laid.glowingPending = laid.prepared.pending(PreparedText.Batch.GLOWING);
+			laid.glowingState = state;
+			if (laid.glowingPending && !AetherisClient.controller().drawsTerrain())
 				drawGlowing(false);
 		} catch (RuntimeException e) {
 			fail("drawing the signs' text", e);
@@ -238,7 +251,7 @@ public final class SignTexts {
 
 	/** From the engine, once it has relit what the game draws and before its water and glass: the glowing text. */
 	private static void afterRelight() {
-		if (!glowingPending)
+		if (!laid.glowingPending)
 			return;
 		WholeFrame.enter(WholeFrame.SIGN_TEXT);
 		try {
@@ -251,8 +264,8 @@ public final class SignTexts {
 	}
 
 	private static void drawGlowing(boolean inScope) {
-		glowingPending = false;
-		prepared.draw(PreparedText.Batch.GLOWING, glowingState, inScope);
+		laid.glowingPending = false;
+		laid.prepared.draw(PreparedText.Batch.GLOWING, laid.glowingState, inScope);
 	}
 
 	/**
@@ -268,22 +281,22 @@ public final class SignTexts {
 			passDepth = 0;
 			taking = false;
 			mainBuffers = null;
-			if (prepared != null)
-				prepared.beginFrame();
-			glowingPending = false;
+			if (laid.prepared != null)
+				laid.prepared.beginFrame();
+			laid.glowingPending = false;
 			failed = true;
 			LOGGER.warn("The end of the game's block entity pass was not reached; the signs' text is drawn by the game from now on");
 			return;
 		}
-		if (glowingPending) {
+		if (laid.glowingPending) {
 			try {
 				drawGlowing(false);
 			} catch (RuntimeException e) {
 				fail("drawing the signs' glowing text", e);
 			}
 		}
-		if (faces != null && (frame & 255) == 0)
-			faces.forgetUnseen(frame);
+		if (laid.faces != null && (frame & 255) == 0)
+			laid.faces.forgetUnseen(frame);
 	}
 
 	/** What the game would have drawn the text with now: its matrices, shader colour, fog, light texture and filtering. */
@@ -304,7 +317,7 @@ public final class SignTexts {
 			LOGGER.warn("Aetheris failed while {} and leaves the signs' text to the game from now on", doing, e);
 		failed = true;
 		taking = false;
-		glowingPending = false;
+		laid.glowingPending = false;
 	}
 
 	/** For the engine's report: faces taken and laid out, on average over the passes since it last asked. */
@@ -315,11 +328,11 @@ public final class SignTexts {
 		else if (passes == 0)
 			line = "signs' text: drawn by the game (" + (asTheGameDrawsIt ? SWITCH + " is true" : "the engine took none") + ")";
 		else {
-			long[] counts = faces == null ? new long[2] : faces.takeCounts();
+			long[] counts = laid.faces == null ? new long[2] : laid.faces.takeCounts();
 			laidOut += counts[0];
 			line = String.format(java.util.Locale.ROOT,
 				"signs' text: a pass on average %.1f faces drawn by the engine, %.1f left to the game; %d laid out, %d refused since; %d faces kept; %s",
-				taken / (double) passes, left / (double) passes, laidOut, counts[1], faces == null ? 0 : faces.size(), prepared == null ? "" : prepared.describe());
+				taken / (double) passes, left / (double) passes, laidOut, counts[1], laid.faces == null ? 0 : laid.faces.size(), laid.prepared == null ? "" : laid.prepared.describe());
 		}
 		taken = left = laidOut = passes = 0;
 		return line;
