@@ -707,6 +707,14 @@ a default without the owner.
     let the temporal filter converge faster for the same rays.
   - [ ] **RT-A5** Every sunlit pixel sends two sun rays (and two far rays) every frame, settled or not (Ray tracing; risk Medium, difficulty Medium)
   - [ ] **RT-A12** The sun's disc is sampled with white noise in time; a sequence would steady the edges sooner for nothing (Quality; risk Low, difficulty Low)
+- [ ] **LMP18** Reported by the owner on 2026-12-02, and there "for a very long time, way before today" (not from the
+  batches): in the street of lights, a lamp's soft shadow and pool flicker a lot in motion. Seen on a pillar's face beside
+  a red lamp: the band from lit to shaded is a coarse speckle that changes from frame to frame, and the red pool on the
+  floor beside it changes shape between frames. The lamps' steadying (`trace/lamps.comp`, the share of a lamp's light
+  that arrives, steadied with its neighbours) is not holding the few rays a pixel get in motion. To look at with item 10,
+  the shared denoiser (history kept per pixel, reprojection by motion vectors, a neighbourhood clamp fitted to the
+  grain), or sooner on its own if the owner wants: first find whether it is the rays' grain, the steadying letting go on
+  camera motion, or lamps changing between the traced ones and the far ones (the hand-over band).
 - [ ] **10. One denoising framework; DLSS Ray Reconstruction as an option** (roadmap item 11)
   - **Now.**
     - Four separate filters with different rules: the sun (3×3 and a 0.12 blend), lamps (3×3 per lamp vote, 0.15),
