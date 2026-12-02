@@ -584,6 +584,10 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 - [ ] **TR2** The tracer's copy of the block atlas is not taken again when the game re-stitches the atlas (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 - [ ] **LMP1** A lamp is known to the keeping by a place rebuilt from single-precision numbers (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 - [ ] **RT-A1** A structure too large for the build scratch would stall every build behind it, silently (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
+  Checked in batch 5: covered by RT-A8 (559e796). `TracedSun.room` meets a build's scratch need as it meets its staging:
+  one larger than the frame's whole share waits only until it is first in a frame, and is then built alone with scratch
+  of its own (`outsized`), so the head of a line can no longer wait for ever. `TracedSunTest` holds `room` to that.
+  Nothing left to do.
 - [ ] **TD1** Distant Horizons is not treated as incompatible, though far terrain is now the engine's own (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 
 ---
