@@ -1282,7 +1282,7 @@ class TraceShaderTest {
 		// (record leaves those words alone: it writes the long at 64 and the float at 76 of them)
 		assertFalse(keeping.contains("region + 72, 0") || keeping.contains("region + 80, 0"));
 		// the switch, read once, puts back every lamp at every pixel
-		assertTrue(traced.contains("static final boolean UNLISTED_IN_TURN = Boolean.parseBoolean(System.getProperty(\"aetheris.unlistedLampsInTurn\", \"true\"));"));
+		assertTrue(traced.contains("static final boolean UNLISTED_IN_TURN = Boolean.parseBoolean(System.getProperty(\"aetheris.unlistedLampsInTurn\", \"false\"));"));
 		assertTrue(traced.contains("boolean cellsOn = UNLISTED_IN_TURN && cellMasks != null;"));
 	}
 

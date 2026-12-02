@@ -134,10 +134,11 @@ public final class TracedSun implements SunTracer {
 	/**
 	 * Whether a lamp the light grid's cell under a pixel does not list is asked in turn there, as a faint lamp is (review
 	 * LMP4; setLightCells): its answer is read at that pixel only by the light in the air and by the steadying of a
-	 * neighbour in another cell, never by the lighting. {@code -Daetheris.unlistedLampsInTurn=false} asks it at every pixel,
-	 * as before. Read once.
+	 * neighbour in another cell, never by the lighting. Off by default (the owner's decision of 2026-12-02): measured in the
+	 * street at night it saved no measurable ray time and adds grain to the light in the air; {@code
+	 * -Daetheris.unlistedLampsInTurn=true} turns it on. Read once.
 	 */
-	static final boolean UNLISTED_IN_TURN = Boolean.parseBoolean(System.getProperty("aetheris.unlistedLampsInTurn", "true"));
+	static final boolean UNLISTED_IN_TURN = Boolean.parseBoolean(System.getProperty("aetheris.unlistedLampsInTurn", "false"));
 	/** The light grid's cells (ChosenLights: 32 by 16 by 32 of four blocks), and a frame's region of them: its corner, then a cell's lists in two words each. */
 	static final int LIGHT_CELLS = 32 * 16 * 32, CELLS_BYTES = 16 + LIGHT_CELLS * 8;
 	/** The lists, a region a frame in flight (the shader's LightCells), and the lists last given and how many times they had been made then (setLightCells). */
