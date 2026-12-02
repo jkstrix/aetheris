@@ -9,6 +9,7 @@
 #include "lib/clouds.glsl"
 #include "lib/lava.glsl"
 #include "lib/light_pictures.glsl"
+#include "lib/lamp_marks.glsl"
 
 const float PI = 3.14159265359;
 // How bright the finished picture is made before it is fitted to the screen's range, and how much of the sky's share of
@@ -488,12 +489,8 @@ void farLampsLight(float level, vec3 position, vec3 normal, vec3 toCamera, float
 			float strength = left * left * left * kept;
 			float faces;
 			if (cone > 0.5) {
-				vec2 f = folded / 255.0 * 2.0 - 1.0;
-				vec3 way = vec3(f, 1.0 - abs(f.x) - abs(f.y));
-				float under = max(-way.z, 0.0);
-				way.xy += vec2(way.x >= 0.0 ? -under : under, way.y >= 0.0 ? -under : under);
-				way = normalize(way);
-				float spread = cone / 255.0 * 6.2831853;
+				vec3 way = lampAddedWay(folded);
+				float spread = lampAddedSpread(cone);
 				float off = acos(clamp(dot(-toLight, way), -1.0, 1.0));
 				strength *= 1.0 - smoothstep(0.0, 1.0, min(off, spread) / spread);
 				faces = (dot(normal, toLight) * 0.5 + 0.5 + 0.4) / 1.4;
@@ -529,16 +526,12 @@ void farLampsLight(float level, vec3 position, vec3 normal, vec3 toCamera, float
 		}
 		if (aim > 7.5) {
 			aim -= 8.0;
-			vec3 at = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + lamp;
-			float own = at.x * 1.7 + at.z * 2.3 + at.y * 0.9, turn = 6.2831853 * uTime.x / 180.0;
-			wavers = 0.8 + 0.2 * (0.6 * sin(turn * 67.0 + own) + 0.4 * sin(turn * 151.0 + own * 1.9));
+			wavers = lampWavers(lamp);
 			hue *= wavers;
 		}
 		float open = 1.0;
 		if (aim > 0.5) {
-			vec3 way = aim < 1.5 ? vec3(1.0, 0.0, 0.0) : aim < 2.5 ? vec3(-1.0, 0.0, 0.0) : aim < 3.5 ? vec3(0.0, 1.0, 0.0)
-				: aim < 4.5 ? vec3(0.0, -1.0, 0.0) : aim < 5.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
-			open = smoothstep(-0.3, 0.15, dot(-toLight, way));
+			open = smoothstep(-0.3, 0.15, dot(-toLight, lampAimWay(aim)));
 		}
 		// The far rule: the game's light level's guess at what stops it. With rays it stands where the rays' answer would,
 		// so it takes the direct part and is in how much of the place the lamps account for; without, as for any of the
@@ -588,7 +581,7 @@ float farFittingGlow(vec3 position, float most) {
 			continue;
 		vec3 lamp = place.xyz + uFarGrid.xyz;
 		vec3 from = abs(position - lamp);
-		if (mod(floor(blue / 8.0), 64.0) > 31.5 && max(from.x, from.z) < 0.45 && position.y > lamp.y)
+		if (lampIsBeacon(blue) && max(from.x, from.z) < 0.45 && position.y > lamp.y)
 			return 0.8;
 		if (max(from.x, max(from.y, from.z)) < 0.56)
 			return smoothstep(0.45, 0.8, most);
@@ -689,12 +682,8 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 			if (cone > 0.5) {
 				// one that shines one way (a Veil area light): the way unfolded from the octahedron it was folded onto, and
 				// its light fading as Veil's does, to nothing at its spread from that way; a face is lit as Veil lights one
-				vec2 f = folded / 255.0 * 2.0 - 1.0;
-				vec3 way = vec3(f, 1.0 - abs(f.x) - abs(f.y));
-				float under = max(-way.z, 0.0);
-				way.xy += vec2(way.x >= 0.0 ? -under : under, way.y >= 0.0 ? -under : under);
-				way = normalize(way);
-				float spread = cone / 255.0 * 6.2831853;
+				vec3 way = lampAddedWay(folded);
+				float spread = lampAddedSpread(cone);
 				float off = acos(clamp(dot(-toLight, way), -1.0, 1.0));
 				strength *= 1.0 - smoothstep(0.0, 1.0, min(off, spread) / spread);
 				faces = (dot(normal, toLight) * 0.5 + 0.5 + 0.4) / 1.4;
@@ -756,16 +745,12 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		}
 		if (aim > 7.5) {
 			aim -= 8.0;
-			vec3 at = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + uLightPlace[i].xyz;
-			float own = at.x * 1.7 + at.z * 2.3 + at.y * 0.9, turn = 6.2831853 * uTime.x / 180.0;
-			wavers = 0.8 + 0.2 * (0.6 * sin(turn * 67.0 + own) + 0.4 * sin(turn * 151.0 + own * 1.9));
+			wavers = lampWavers(uLightPlace[i].xyz);
 			hue *= wavers;
 		}
 		float open = 1.0;
 		if (aim > 0.5) {
-			vec3 way = aim < 1.5 ? vec3(1.0, 0.0, 0.0) : aim < 2.5 ? vec3(-1.0, 0.0, 0.0) : aim < 3.5 ? vec3(0.0, 1.0, 0.0)
-				: aim < 4.5 ? vec3(0.0, -1.0, 0.0) : aim < 5.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
-			open = smoothstep(-0.3, 0.15, dot(-toLight, way));
+			open = smoothstep(-0.3, 0.15, dot(-toLight, lampAimWay(aim)));
 		}
 		float guess = clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
 		// Near the edge of the lights chosen, a light is handed over to the far rule (lampHandOver), which farLampsLight lights

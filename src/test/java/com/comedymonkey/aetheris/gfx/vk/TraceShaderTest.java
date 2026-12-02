@@ -862,17 +862,9 @@ class TraceShaderTest {
 			// the marks: a carried light, shadow pictures, the steps, an added light's, a block's
 			"uLightColor[i].w > 0.5 && uLightColor[i].w < 1.5", "uLightColor[i].w >= 1.5", "floor(hue.b / 8.0)", "rg / 8.0);",
 			"> 127.5", "> 63.5", "> 31.5", "> 15.5", "> 7.5",
-			// an added light's way, unfolded, and its spread
-			"vec2 f = folded / 255.0 * 2.0 - 1.0;", "float under = max(-way.z, 0.0);",
-			"way.xy += vec2(way.x >= 0.0 ? -under : under, way.y >= 0.0 ? -under : under);", "cone / 255.0 * 6.2831853",
-			"1.0 - smoothstep(0.0, 1.0, min(off, spread) / spread)",
-			// lava's wavering
-			"vec3 at = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + uLightPlace[i].xyz;",
-			"float own = at.x * 1.7 + at.z * 2.3 + at.y * 0.9, turn = 6.2831853 * uTime.x / 180.0;",
-			"0.8 + 0.2 * (0.6 * sin(turn * 67.0 + own) + 0.4 * sin(turn * 151.0 + own * 1.9))",
-			// a block's lens on one side
-			"aim < 1.5 ? vec3(1.0, 0.0, 0.0) : aim < 2.5 ? vec3(-1.0, 0.0, 0.0) : aim < 3.5 ? vec3(0.0, 1.0, 0.0)",
-			": aim < 4.5 ? vec3(0.0, -1.0, 0.0) : aim < 5.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);", "smoothstep(-0.3, 0.15, dot(",
+			// an added light's way and spread, lava's wavering and a block's lens on one side, from lib/lamp_marks.glsl
+			"lampAddedWay(folded);", "lampAddedSpread(cone);", "1.0 - smoothstep(0.0, 1.0, min(off, spread) / spread)", "lampWavers(uLightPlace[i].xyz);",
+			"lampAimWay(aim)", "smoothstep(-0.3, 0.15, dot(",
 			// how strong, the colour, the facing
 			"left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0)",
 			"vec3 own = hue / max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);",
@@ -882,6 +874,20 @@ class TraceShaderTest {
 			assertTrue(lighting.contains(rule), "lib/lighting.glsl no longer has: " + rule + " (lib/lamps.glsl copies it; change both)");
 			assertTrue(lamps.contains(rule), "lib/lamps.glsl does not have: " + rule);
 		}
+		// what the marks say is written once, in lib/lamp_marks.glsl, which both include (review SH22)
+		String marks = Files.readString(ROOT.resolve("lib/lamp_marks.glsl"));
+		for (String rule : List.of("vec2 f = folded / 255.0 * 2.0 - 1.0;", "float under = max(-way.z, 0.0);",
+			"way.xy += vec2(way.x >= 0.0 ? -under : under, way.y >= 0.0 ? -under : under);", "return cone / 255.0 * 6.2831853;",
+			"vec3 at = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + place;",
+			"float own = at.x * 1.7 + at.z * 2.3 + at.y * 0.9, turn = 6.2831853 * uTime.x / 180.0;",
+			"return 0.8 + 0.2 * (0.6 * sin(turn * 67.0 + own) + 0.4 * sin(turn * 151.0 + own * 1.9));",
+			"return aim < 1.5 ? vec3(1.0, 0.0, 0.0) : aim < 2.5 ? vec3(-1.0, 0.0, 0.0) : aim < 3.5 ? vec3(0.0, 1.0, 0.0)",
+			": aim < 4.5 ? vec3(0.0, -1.0, 0.0) : aim < 5.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);", "return mod(floor(blue / 8.0), 64.0) > 31.5;"))
+		{
+			assertTrue(marks.contains(rule), "lib/lamp_marks.glsl no longer has: " + rule);
+			assertFalse(lighting.contains(rule) || lamps.contains(rule), "written out again: " + rule);
+		}
+		assertTrue(lighting.contains("#include \"lib/lamp_marks.glsl\"") && lamps.contains("#include \"lib/lamp_marks.glsl\""));
 		// with rays, a surface close to a light is lit as if the light stood this far off it, in both
 		assertTrue(lighting.contains("normalize(to + normal * (tracedLightsKnown ? 0.6 : 0.35))"));
 		assertTrue(lamps.contains("normalize(to + normal * 0.6)"));

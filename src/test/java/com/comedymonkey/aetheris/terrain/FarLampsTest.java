@@ -631,10 +631,8 @@ class FarLampsTest {
 		for (String rule : List.of(
 			// a block's light: its marks, its wavering, its lens, its share and strength and colour, its facing
 			"float aim = floor(hue.b / 8.0);", "hue.b -= aim * 8.0;", "if (aim > 63.5)", "if (aim > 31.5)", "if (aim > 15.5) {", "if (aim > 7.5) {",
-			"float own = at.x * 1.7 + at.z * 2.3 + at.y * 0.9, turn = 6.2831853 * uTime.x / 180.0;",
-			"0.8 + 0.2 * (0.6 * sin(turn * 67.0 + own) + 0.4 * sin(turn * 151.0 + own * 1.9))",
-			"vec3 way = aim < 1.5 ? vec3(1.0, 0.0, 0.0) : aim < 2.5 ? vec3(-1.0, 0.0, 0.0) : aim < 3.5 ? vec3(0.0, 1.0, 0.0)",
-			": aim < 4.5 ? vec3(0.0, -1.0, 0.0) : aim < 5.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);", "open = smoothstep(-0.3, 0.15, dot(-toLight, way));",
+			// (the wavering, the lens's way and an added light's way and spread are lib/lamp_marks.glsl's, written once)
+			"wavers = lampWavers(", "open = smoothstep(-0.3, 0.15, dot(-toLight, lampAimWay(aim)));",
 			"clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0)", "float nearness = 1.0 - away / reach;",
 			"float towards = max(dot(normal, normalize(to + normal * (tracedLightsKnown ? 0.6 : 0.35))), 0.0);",
 			"float strength = left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0) * wavers",
@@ -643,7 +641,7 @@ class FarLampsTest {
 			// an added light: taken apart, its falloff and cone and facing as Veil's
 			"vec2 folded = floor(own.rg / 8.0);", "own.b -= addedMarks * 8.0;", "addedMarks -= 128.0;",
 			"bool shadowless = mod(addedMarks, 2.0) > 0.5, alsoDrawn = mod(floor(addedMarks / 2.0), 2.0) > 0.5;", "if (alsoDrawn && !sharedLightsFall)",
-			"vec2 f = folded / 255.0 * 2.0 - 1.0;", "way.xy += vec2(way.x >= 0.0 ? -under : under, way.y >= 0.0 ? -under : under);", "float spread = cone / 255.0 * 6.2831853;",
+			"vec3 way = lampAddedWay(folded);", "float spread = lampAddedSpread(cone);",
 			"strength *= 1.0 - smoothstep(0.0, 1.0, min(off, spread) / spread);", "faces = (dot(normal, toLight) * 0.5 + 0.5 + 0.4) / 1.4;",
 			"faces = (max(dot(normal, toLight), 0.0) + 0.4) / 1.4;", "float left = 1.0 - away / reach;"))
 		{

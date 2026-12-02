@@ -221,7 +221,7 @@ void main() {
 			vec3 from = abs(position - uLightPlace[i].xyz);
 			// (a beacon's beam: what is bright and stands in the column over a beacon, however high. A beacon's light is
 			// marked, 32 in the steps of 8 its blue carries: McTerrainSource.BEAM)
-			if (mod(floor(uLightColor[i].b / 8.0), 64.0) > 31.5 && max(from.x, from.z) < 0.45 && position.y > uLightPlace[i].y) {
+			if (lampIsBeacon(uLightColor[i].b) && max(from.x, from.z) < 0.45 && position.y > uLightPlace[i].y) {
 				glows = 0.8;
 				break;
 			}

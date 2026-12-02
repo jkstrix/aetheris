@@ -2,7 +2,10 @@
 // passes that use them beside lib/lighting.glsl's directBlockLight: the light lamps give the air (sky/volumetric.frag)
 // and the steadying of the lamps' traced shadows over time (trace/lamps.comp). The marks are read here as
 // directBlockLight reads them, and the light a lamp gives a surface directly is worked out as it works it out: the two
-// must be changed together (TraceShaderTest holds them to the same rules). Needs lib/terrain_frame.glsl first.
+// must be changed together (TraceShaderTest holds them to the same rules); what the marks say, they both take from
+// lib/lamp_marks.glsl. Needs lib/terrain_frame.glsl first.
+
+#include "lib/lamp_marks.glsl"
 
 // What kind of light it is: a light-giving block (the game's light levels know of it, and the light only gives them a
 // direction), a light the player carries (last in the list), or a light from outside the engine that the game's light
@@ -68,12 +71,8 @@ Lamp lampAt(int i) {
 		lamp.shadowless = mod(marks, 2.0) > 0.5;
 		float cone = floor(marks / 4.0);
 		if (cone > 0.5) {
-			vec2 f = folded / 255.0 * 2.0 - 1.0;
-			vec3 way = vec3(f, 1.0 - abs(f.x) - abs(f.y));
-			float under = max(-way.z, 0.0);
-			way.xy += vec2(way.x >= 0.0 ? -under : under, way.y >= 0.0 ? -under : under);
-			lamp.way = normalize(way);
-			lamp.spread = cone / 255.0 * 6.2831853;
+			lamp.way = lampAddedWay(folded);
+			lamp.spread = lampAddedSpread(cone);
 		}
 		return lamp;
 	}
@@ -93,15 +92,12 @@ Lamp lampAt(int i) {
 	}
 	if (aim > 7.5) {
 		aim -= 8.0;
-		vec3 at = vec3(uCameraBlock.xyz & 1023) + uCameraFraction.xyz + uLightPlace[i].xyz;
-		float own = at.x * 1.7 + at.z * 2.3 + at.y * 0.9, turn = 6.2831853 * uTime.x / 180.0;
-		lamp.wavers = 0.8 + 0.2 * (0.6 * sin(turn * 67.0 + own) + 0.4 * sin(turn * 151.0 + own * 1.9));
+		lamp.wavers = lampWavers(uLightPlace[i].xyz);
 		hue *= lamp.wavers;
 		lamp.molten = !lamp.portal;
 	}
 	if (aim > 0.5)
-		lamp.aim = aim < 1.5 ? vec3(1.0, 0.0, 0.0) : aim < 2.5 ? vec3(-1.0, 0.0, 0.0) : aim < 3.5 ? vec3(0.0, 1.0, 0.0)
-			: aim < 4.5 ? vec3(0.0, -1.0, 0.0) : aim < 5.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
+		lamp.aim = lampAimWay(aim);
 	lamp.hue = hue;
 	return lamp;
 }
