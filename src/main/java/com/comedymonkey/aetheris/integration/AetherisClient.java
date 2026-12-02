@@ -875,7 +875,6 @@ public final class AetherisClient {
 		// network does that from their requests)
 		com.comedymonkey.aetheris.integration.far.FarFrontier.reach(far ? reach : 0);
 		renderer.setFarTerrain(farSource(), far, System.identityHashCode(mc.level) * 31 + farSwitches, near, reach, farDetail());
-		renderer.setFarFloor(mc.level.getMinBuildHeight());
 		// The eye closes against glare: looking towards the sun the whole picture is made less bright, over about a second,
 		// and opens again looking away. Only by day, and only while the engine draws the sky.
 		org.joml.Vector3f look = mc.gameRenderer.getMainCamera().getLookVector();

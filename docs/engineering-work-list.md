@@ -814,6 +814,11 @@ a default without the owner.
 - [x] **VK11** The Vulkan device's general compute path serves only the start-up check (Debt; risk Low, difficulty Low)
 - [x] **VK14** Two Vulkan devices live side by side, and a third lifetime rule remakes one of them (Debt; risk Medium, difficulty Medium)
 - [ ] **FAR19** The measuring switches and the unused occlusion path are a third of the patch renderer (Debt; risk Low, difficulty Low)
+  Batch 5: taken out. The fourteen measuring switches, the full hand-over programs and the `FAR_LEAN` halves of
+  far/terrain.vert and .frag, the order nearest first (the order in use, "old", is the one kept), the shaders' switch
+  bits and `setWorldFloor` behind them; and the occlusion test (far/cull.comp, its buffers, slots, read-back and fence,
+  `drawFirst`/`drawSecond`, and the renderer's "far first" stage), which nothing else used. `farKeepCovered` (FAR11's)
+  stays. PyramidMirror and FarCullMeasurements, among the tests, keep the arithmetic FR1 measured.
 - [ ] **FAR18** `STATUS_TOO_LARGE` cannot happen, so FS7's test has nothing to test (Debt; risk Low, difficulty Low). This replaces the old FS7 ("a test for `STATUS_TOO_LARGE`").
   Batch 5: made possible. `FarProtocol.MAX_TILE_BYTES` is 256 KiB, under the codec's most (about 1.05 MB), so a stored
   tile can be too large to send; `FarServingTest` serves one and is answered `STATUS_TOO_LARGE`.

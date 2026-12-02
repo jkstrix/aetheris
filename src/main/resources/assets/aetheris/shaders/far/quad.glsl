@@ -11,13 +11,12 @@ layout(std430, binding = 3) readonly buffer FarQuads {
 // One of these for each patch drawn; a draw's base instance says which.
 struct FarPatch {
 	// xyz: the block the patch's quads are measured from, relative to the block the camera is in, w: the patch's level
-	// of detail (a column is two to that power blocks wide) in its low eight bits, and from bit 8 the switches for finding
-	// on the card where far terrain's time goes (FarTerrainRenderer.SHADER_*; 0 unless asked for)
+	// of detail (a column is two to that power blocks wide) in its low eight bits (the rest 0)
 	ivec4 origin;
 	// x: nearer the camera than this many blocks a finer patch takes over where it has ground (and through a band beyond
 	// it the two dissolve into one another), y: farther than this a coarser patch takes over likewise, z: how far this
-	// patch has faded in since it arrived, 0 to 1, w: the lowest block curtains reach this frame (with the switch for
-	// short curtains, the world's floor)
+	// patch has faded in since it arrived, 0 to 1, w: the lowest block curtains reach (the bottom of all far terrain can
+	// hold; not read by the shaders)
 	vec4 fade;
 	// xy: which eighths of the patch, 8 by 8, a finer patch has ground for (bit z * 8 + x, x in the low word first),
 	// z: how far each of the four finer patches has faded in, eight bits each
@@ -31,7 +30,7 @@ const uint FAR_UP = 0u, FAR_DOWN = 1u, FAR_EAST = 2u, FAR_WEST = 3u, FAR_SOUTH =
 const vec3 FAR_NORMALS[6] = vec3[6](vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0),
 	vec3(0.0, 0.0, -1.0));
 
-// (a fragment shader that reads the quads and patches, far/terrain.frag with FAR_LEAN, has no vertex's number: it defines
+// (a fragment shader that reads the quads and patches, far/terrain.frag, has no vertex's number: it defines
 // FAR_FRAGMENT before this)
 #ifndef FAR_FRAGMENT
 // Where this vertex is, relative to the camera, and where it is on its quad (0 or 1 each way).

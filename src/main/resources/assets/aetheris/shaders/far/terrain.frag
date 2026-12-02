@@ -25,17 +25,16 @@ layout(std430, binding = 5) readonly buffer FarCover {
 in vec3 vPosition;
 in vec2 vCorner;
 in vec2 vWithin;
-#ifdef FAR_LEAN
 flat in uvec4 vQuad;
 flat in uint vPatch;
-// What far/terrain.vert hands over as it stands, worked out here from the quad's words and the patch's numbers with the
-// very same sums (see takeApart).
+// What the quad's words and the patch's numbers say, taken apart here (takeApart): far/terrain.vert hands over only the
+// words and the patch's number.
 vec3 vNormal, vColour, vBed;
 uvec4 vKind;
 vec4 vLight, vFade;
 uvec4 vCells;
 
-// far/terrain.vert's taking apart of the quad and the patch, done here (FAR_LEAN).
+// The quad and the patch taken apart, once a fragment.
 void takeApart() {
 	FarPatch drawn = farPatches[vPatch];
 	uvec4 quad = vQuad;
@@ -51,15 +50,6 @@ void takeApart() {
 	vFade = drawn.fade;
 	vCells = drawn.cells;
 }
-#else
-flat in vec3 vNormal;
-flat in vec3 vColour;
-flat in vec3 vBed;
-flat in uvec4 vKind;
-flat in vec4 vLight;
-flat in vec4 vFade;
-flat in uvec4 vCells;
-#endif
 
 layout(location = 0) out vec4 oAlbedo;
 layout(location = 1) out vec4 oNormal;
@@ -91,18 +81,7 @@ float acrossCorners(uint corners) {
 }
 
 void main() {
-	// (for measuring, far/render/FarTerrainRenderer.SHADER_PLAIN: one plain colour at once, nothing else worked out)
-#ifdef FAR_LEAN
 	takeApart();
-#endif
-	if ((vKind.w >> 8 & 8u) != 0u) {
-		oAlbedo = vec4(0.5, 0.5, 0.5, 1.0);
-		oNormal = vec4(0.5, 1.0, 0.0, 0.0);
-		oMaterial = vec4(0.9, 0.04, 1.0, 0.0);
-		oLight = vec4(0.0, 0.94, 0.0, 1.0);
-		oDepth = gl_FragCoord.z;
-		return;
-	}
 	float away = length(vPosition.xz);
 	uint level = vKind.w & 255u;
 	float scale = float(1u << level);

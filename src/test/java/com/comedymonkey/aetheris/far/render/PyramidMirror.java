@@ -4,8 +4,10 @@ import org.joml.Matrix4f;
 
 /**
  * The depth pyramid (cull/pyramid.comp) and far terrain's test of a box against it (far/cull.comp, hidden), written out
- * again in Java, in floats as the GPU works, for tests and measurements. The two must be changed together; FarCullTest
- * checks the shader's numbers against these.
+ * again in Java, in floats as the GPU works, for tests and measurements. The pyramid is the one the game's terrain is
+ * culled against, and must be changed with that shader. Far terrain's occlusion test was taken out by review FAR19 (FR1
+ * measured it as a loss, and it was off from then on): its arithmetic is kept here as what FarCullMeasurements measured,
+ * and as the record of a test to try elsewhere.
  */
 final class PyramidMirror {
 	/** far/cull.comp: a box is made this much larger all round, in blocks, and by this share of its farthest distance. */

@@ -19,8 +19,6 @@ import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.FramebufferDesc;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuFramebuffer;
-import com.comedymonkey.aetheris.gfx.api.SamplerDesc;
-import com.comedymonkey.aetheris.gfx.api.TextureBinding;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.memory.MemoryBudget;
@@ -32,9 +30,8 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
  * Far terrain drawn in the order the game draws it (docs/phases/15-far-terrain-culling-and-shader.md), over the fake device:
  * frames with no patches at all, then the made-up world's tiles arriving a few a frame over many frames, as a real store
  * answers; frames with nothing in view (straight up) once there is far terrain, frames straight down and at the horizon;
- * the first and second passes with a depth pyramid, and frames without one; the game's chunks arriving, going and coming
- * back, in stripes, so that curtains are cut along every other line; the far shadow map drawn between; and the switches
- * flipped in the middle of it. Nothing may fail. (The card found that the first frame with far terrain to draw and nothing of
+ * the game's chunks arriving, going and coming back, in stripes, so that curtains are cut along every other line; and the
+ * far shadow map drawn between. Nothing may fail. (The card found that the first frame with far terrain to draw and nothing of
  * it in view had a list with no buffers: a list asked for nothing was never made.)
  */
 class FarRealOrderTest {
@@ -118,22 +115,17 @@ class FarRealOrderTest {
 	void farTerrainDrawnInTheGamesOrderNeverFails() throws InterruptedException {
 		FakeDevice fake = new FakeDevice(new MemoryBudget(1L << 31));
 		Trickle source = new Trickle();
-		String[] switches = {"farAllCurtains", "farEmptyCommands", "farOneCommand", "farNoCurtains", "farShortCurtains", "farSkipNear", "farHalf", "farFullVertices",
-			"farOldOrder"};
 		try (FarTerrainRenderer far = new FarTerrainRenderer(fake, SHADERS)) {
 			GpuFramebuffer target = fake.createFramebuffer(new FramebufferDesc("g-buffer", List.of(),
 				fake.createTexture(TextureDesc.of("depth", 320, 180, TextureFormat.DEPTH32F, MemoryCategory.FRAME))));
 			GpuBuffer indices = fake.createBuffer(new BufferDesc("indices", 4, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 			GpuBuffer uniforms = fake.createBuffer(new BufferDesc("uniforms", 4, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-			TextureBinding pyramid = new TextureBinding(0, fake.createTexture(TextureDesc.of("depth pyramid", 160, 90, TextureFormat.R32F, MemoryCategory.FRAME)),
-				fake.createSampler(new SamplerDesc("layer", false, SamplerDesc.Mips.NONE)));
-			far.setWorldFloor(-64);
 			// columns a block wide only to 64 blocks, so that patches of levels 1 and 2 lie near the game's chunks and carry
 			// curtains along many lines
 			far.want(source, true, 1, 3, 40, 64);
 			// the game's chunks are there before any far terrain is
 			stripes(far, 1, 1);
-			int drawnFrames = 0, emptyWithFarTerrain = 0, culledFrames = 0, framesWithFarTerrain = 0;
+			int drawnFrames = 0, emptyWithFarTerrain = 0, framesWithFarTerrain = 0;
 			for (int frame = 0; frame < 900; frame++) {
 				// nothing arrives for the first frames, then a few tiles a frame
 				source.release(frame < 30 ? 0 : 25);
@@ -143,17 +135,6 @@ class FarRealOrderTest {
 					stripes(far, 3, -1);
 				if (frame == 550)
 					stripes(far, 2, 1);
-				int flipped = frame / 60 % (switches.length + 1);
-				// (the occlusion test asked for, but for a while in the middle)
-				if (frame / 50 % 4 == 3)
-					System.clearProperty("aetheris.farOcclusion");
-				else
-					System.setProperty("aetheris.farOcclusion", "true");
-				for (int i = 0; i < switches.length; i++)
-					if (i + 1 == flipped)
-						System.setProperty("aetheris." + switches[i], "true");
-					else
-						System.clearProperty("aetheris." + switches[i]);
 				// moving a little, and looking round, up (nothing in view), down and at the horizon
 				double x = X + frame * 0.3, z = Z - frame * 0.1;
 				far.frame(x, Y, z);
@@ -163,13 +144,7 @@ class FarRealOrderTest {
 				// under the game's chunks: the first time the list is chosen, it is chosen empty)
 				double down = framesWithFarTerrain < 12 || frame % 37 == 0 ? -90 : frame % 29 == 0 ? 90 : 4;
 				Matrix4f matrix = view(frame * 7.0, down);
-				if (frame % 3 != 0 || framesWithFarTerrain < 12) {
-					far.drawFirst(target, matrix, indices, uniforms);
-					far.drawSecond(target, matrix, indices, uniforms, pyramid);
-					culledFrames++;
-				} else {
-					far.draw(target, matrix, indices, uniforms);
-				}
+				far.draw(target, matrix, indices, uniforms);
 				if (drawing && far.patchesDrawnLastFrame() == 0)
 					emptyWithFarTerrain++;
 				if (far.patchesDrawnLastFrame() > 0)
@@ -181,11 +156,6 @@ class FarRealOrderTest {
 			}
 			assertTrue(drawnFrames > 300, "far terrain was drawn in most frames once it had arrived: " + drawnFrames);
 			assertTrue(emptyWithFarTerrain > 5, "frames with far terrain and none of it in view were played: " + emptyWithFarTerrain);
-			assertTrue(culledFrames > 500);
-		} finally {
-			for (String name : switches)
-				System.clearProperty("aetheris." + name);
-			System.clearProperty("aetheris.farOcclusion");
 		}
 	}
 }

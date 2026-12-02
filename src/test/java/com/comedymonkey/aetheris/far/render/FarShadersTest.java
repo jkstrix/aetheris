@@ -10,6 +10,7 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -86,15 +87,10 @@ class FarShadersTest {
 	@Test
 	void everyFarShaderCompilesInEveryForm() {
 		compiles("far/terrain.vert", Map.of());
-		compiles("far/terrain.vert", Map.of("FAR_LEAN", ""));
 		compiles("far/terrain.frag", Map.of());
 		compiles("far/terrain.frag", Map.of("FAR_WHOLE", ""));
-		compiles("far/terrain.frag", Map.of("FAR_LEAN", ""));
-		compiles("far/terrain.frag", Map.of("FAR_LEAN", "", "FAR_WHOLE", ""));
 		compiles("far/shadow.vert", Map.of());
 		compiles("far/shadow.frag", Map.of());
-		compiles("far/cull.comp", Map.of());
-		compiles("far/cull.comp", Map.of("FAR_CULL_SECOND", ""));
 	}
 
 	/** What a stage of a form passes on or takes in ("out" or "in" declarations), by kind and name. */
@@ -107,31 +103,11 @@ class FarShadersTest {
 	}
 
 	@Test
-	void eachFormOfTheVertexShaderGivesItsFragmentShaderWhatItTakes() {
-		for (boolean lean : new boolean[] {false, true}) {
-			Map<String, String> defines = lean ? Map.of("FAR_LEAN", "") : Map.of();
-			assertEquals(declared("far/terrain.vert", defines, "out"), declared("far/terrain.frag", defines, "in"), lean ? "the lean form" : "the full form");
-		}
+	void theVertexShaderGivesItsFragmentShaderWhatItTakes() {
+		for (Map<String, String> defines : List.of(Map.<String, String>of(), Map.of("FAR_WHOLE", "")))
+			assertEquals(declared("far/terrain.vert", Map.of(), "out"), declared("far/terrain.frag", defines, "in"), defines.toString());
 		// (the place, where on the quad, where in the patch, the quad's words and the patch's number: twelve numbers in all)
-		assertEquals(5, declared("far/terrain.vert", Map.of("FAR_LEAN", ""), "out").size(), "the lean form hands over five things");
-	}
-
-	@Test
-	void theLeanFormTakesTheQuadApartWithTheVerySameSums() throws IOException {
-		// every line of the vertex shader's taking apart of the quad and patch is in the fragment shader's takeApart
-		String vertex = Files.readString(ROOT.resolve("far/terrain.vert")), fragment = Files.readString(ROOT.resolve("far/terrain.frag"));
-		String full = vertex.substring(vertex.indexOf("#else", vertex.indexOf("vPatch = uint(gl_BaseInstance);")), vertex.lastIndexOf("#endif"));
-		String takeApart = fragment.substring(fragment.indexOf("void takeApart() {"), fragment.indexOf("#else", fragment.indexOf("void takeApart() {")));
-		int lines = 0;
-		for (String line : full.split("\n")) {
-			String bare = line.strip();
-			if (bare.isEmpty() || bare.startsWith("#"))
-				continue;
-			assertTrue(takeApart.contains(bare), "the fragment shader works out, the same way: " + bare);
-			lines++;
-		}
-		assertTrue(lines >= 10, "the lines were found: " + lines);
-		assertTrue(takeApart.contains("FarPatch drawn = farPatches[vPatch];") && takeApart.contains("uvec4 quad = vQuad;") && takeApart.contains("uint face = quad.x >> 25 & 7u;"));
+		assertEquals(5, declared("far/terrain.vert", Map.of(), "out").size(), "the vertex shader hands over five things");
 	}
 
 	/** The lines of a source the compiler keeps with these names defined (only FAR_WHOLE and FAR_LEAN are looked at). */
@@ -170,30 +146,21 @@ class FarShadersTest {
 	}
 
 	@Test
-	void theOcclusionTestsNumbersAndLayoutsAreTheJavaSides() throws Exception {
-		String cull = Files.readString(ROOT.resolve("far/cull.comp"));
-		assertTrue(cull.contains("const float GROW_BLOCKS = " + PyramidMirror.GROW_BLOCKS + ", GROW_SHARE = " + PyramidMirror.GROW_SHARE + ";"), "the box is grown as PyramidMirror grows it");
-		assertTrue(cull.contains("if (clip.w <= " + PyramidMirror.NEAREST_W + ")"), "a corner near the camera's plane");
-		assertTrue(cull.contains("from = clamp(from - 1.0 / uPyramid.xy, 0.0, 1.0);") && cull.contains("to = clamp(to + 1.0 / uPyramid.xy, 0.0, 1.0);"),
-			"a texel of the largest level more all round");
-		// FarCull: an ivec4 and two vec4s, 48 bytes, after a header of 16; a command is five numbers
-		assertTrue(cull.contains("ivec4 commands;") && cull.contains("vec4 low;") && cull.contains("vec4 high;") && cull.contains("ivec4 header;"));
-		assertEquals(48, field("CULL_BYTES"));
+	void theQuadsAndPatchesLayoutsAreTheJavaSides() throws Exception {
+		// a command is five numbers
 		assertEquals(20, field("COMMAND_BYTES"));
-		assertEquals(8, field("CULL_COUNTS"));
 		// one buffer of quads a call, where the renderer binds it
 		String quad = Files.readString(ROOT.resolve("far/quad.glsl"));
 		assertTrue(quad.contains("layout(std430, binding = 3) readonly buffer FarQuads {"));
 		assertFalse(quad.contains("binding = 6"), "no second buffer of quads");
 		// FarPatch: three four-part members, as the renderer writes it
 		int start = quad.indexOf("struct FarPatch {"), end = quad.indexOf("};", start);
-		assertEquals(3, java.util.regex.Pattern.compile("(?m)^[ \t]*(ivec4|vec4|uvec4) [A-Za-z0-9_]+;").matcher(quad.substring(start, end)).results().count());
+		assertEquals(3, java.util.regex.Pattern.compile("(?m)^[ 	]*(ivec4|vec4|uvec4) [A-Za-z0-9_]+;").matcher(quad.substring(start, end)).results().count());
 		assertEquals(48, field("PATCH_BYTES"));
-		// the switches the shaders read
-		String vertex = Files.readString(ROOT.resolve("far/terrain.vert")), fragment = Files.readString(ROOT.resolve("far/terrain.frag"));
-		assertTrue(vertex.contains("SHADER_VERTICES_ONLY = " + FarTerrainRenderer.SHADER_VERTICES_ONLY + "u, SHADER_NO_WATER = " + FarTerrainRenderer.SHADER_NO_WATER
-			+ "u, SHADER_SHORT_CURTAINS = " + FarTerrainRenderer.SHADER_SHORT_CURTAINS + "u;"));
-		assertTrue(fragment.contains("if ((vKind.w >> 8 & " + FarTerrainRenderer.SHADER_PLAIN + "u) != 0u) {"));
+		// (the occlusion test and the switches for measuring are gone: review FAR19)
+		assertFalse(Files.exists(ROOT.resolve("far/cull.comp")));
+		for (String shader : List.of("far/terrain.vert", "far/terrain.frag"))
+			assertFalse(Files.readString(ROOT.resolve(shader)).contains("FAR_LEAN"), shader + " has one form of the hand-over");
 	}
 
 	private static int field(String name) throws Exception {

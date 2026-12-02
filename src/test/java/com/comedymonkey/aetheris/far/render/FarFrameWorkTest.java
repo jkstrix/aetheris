@@ -31,9 +31,8 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
 
 /**
  * What the render thread does for far terrain every frame, and what it no longer does (review FAR8): each patch's
- * neighbours in levels are kept beside it, and are always the patches held at their places, as patches come and go; the
- * occlusion test's buffers are made only once the test is asked for; and the tiles of a patch are asked for on the
- * workers, never on the thread that runs the frame.
+ * neighbours in levels are kept beside it, and are always the patches held at their places, as patches come and go; and
+ * the tiles of a patch are asked for on the workers, never on the thread that runs the frame.
  */
 class FarFrameWorkTest {
 	private static final GlslPreprocessor.SourceLoader SHADERS = path -> Optional.of("#version 460 core\nvoid main() {}\n");
@@ -82,18 +81,7 @@ class FarFrameWorkTest {
 			GpuBuffer uniforms = fake.createBuffer(new BufferDesc("uniforms", 4, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 			Matrix4f view = new Matrix4f().perspective((float) Math.toRadians(70), 16 / 9f, 0.05f, REACH * 16 + 64);
 			far.frame(X, Y, Z);
-			assertEquals(0, far.drawFirst(target, view, indices, uniforms), "the occlusion test is off unless asked for");
 			assertTrue(far.draw(target, view, indices, uniforms) > 0);
-			for (String made : fake.leaked())
-				assertFalse(made.contains("boxes") || made.contains("pass"), "nothing made for the occlusion test while it is off: " + made);
-			try {
-				System.setProperty("aetheris.farOcclusion", "true");
-				far.frame(X, Y, Z);
-				assertTrue(far.drawFirst(target, view, indices, uniforms) > 0);
-				assertTrue(fake.leaked().contains("buffer far terrain/view boxes"), "asked for, the test's buffers are made: " + fake.leaked());
-			} finally {
-				System.clearProperty("aetheris.farOcclusion");
-			}
 
 			// far off, so that every patch is new; and once those left behind have been let go of, back again
 			double farX = X + 1500;
