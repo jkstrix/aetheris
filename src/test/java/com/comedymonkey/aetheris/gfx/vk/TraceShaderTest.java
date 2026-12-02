@@ -1399,7 +1399,7 @@ class TraceShaderTest {
 		// (the frame's number is the frame modulo 256, a multiple of four: the turn runs on across it)
 		assertTrue(readJava("gfx/vk/TracedSun.java").contains("putFloat(12, frame & 255);"));
 		// the answer taken only from a pixel that asked and lies on the same surface; else asked here
-		assertTrue(rays.contains("if ((turnAsked[asker][word] & bit) != 0u && abs(there.w - ahead) <= 0.05 * ahead + 0.3 && dot(turnFacing[asker].xyz, normal) > 0.9) { "
+		assertTrue(rays.contains("if ((turnAsked[asker][word] & bit) != 0u && abs(there.w - ahead) <= 0.05 * ahead + 0.3 && dot(turnSurface[asker].facing.xyz, normal) > 0.9) { "
 			+ "// (reaching, it is not listed for glass, nor counted in the mean colour of the rest) "
 			+ "if ((turnReached[asker][word] & bit) != 0u) pixelReaches[i / 21] |= 1u << uint(i % 21); continue; } "
 			+ "vec4 one = light[frame.bases.y + i]; askLamp(i, one, length(place - one.xyz));"));

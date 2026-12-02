@@ -1177,7 +1177,10 @@ void main() {
 // each (lamp i's bit i % 32 of number i / 32); its surface, and how far off it is (less than nothing for no surface); and
 // which way the surface faces.
 shared uvec2 turnAsked[64], turnReached[64];
-shared vec4 turnPlace[64], turnFacing[64];
+// (each held in a structure of its own: an array of vec4 is a type the lamps' buffers also use, with an array stride, and
+// workgroup memory may not carry one, which the validation layer reports as invalid SPIR-V)
+struct TurnSurface { vec4 place; vec4 facing; };
+shared TurnSurface turnSurface[64];
 
 // Whether any lamp is asked in turn this frame: the same for every thread of the group (the frame's number and the group's
 // list), so that all of them wait for one another or none does.
@@ -1230,8 +1233,8 @@ void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) {
 		uint index = gl_LocalInvocationIndex;
 		turnAsked[index] = live ? pixelAsked : uvec2(0u);
 		turnReached[index] = live ? pixelReached : uvec2(0u);
-		turnPlace[index] = vec4(pixelPlace, live ? length(pixelPlace) : -1.0);
-		turnFacing[index] = vec4(pixelNormal, 0.0);
+		turnSurface[index].place = vec4(pixelPlace, live ? length(pixelPlace) : -1.0);
+		turnSurface[index].facing = vec4(pixelNormal, 0.0);
 		memoryBarrierShared();
 		barrier();
 		if (live)
@@ -1383,8 +1386,8 @@ void lampsInTurn() {
 		else
 			left.y &= left.y - 1u;
 		uint asker = turnAsker(i), word = uint(i >> 5), bit = 1u << uint(i & 31);
-		vec4 there = turnPlace[asker];
-		if ((turnAsked[asker][word] & bit) != 0u && abs(there.w - ahead) <= 0.05 * ahead + 0.3 && dot(turnFacing[asker].xyz, normal) > 0.9) {
+		vec4 there = turnSurface[asker].place;
+		if ((turnAsked[asker][word] & bit) != 0u && abs(there.w - ahead) <= 0.05 * ahead + 0.3 && dot(turnSurface[asker].facing.xyz, normal) > 0.9) {
 			// (reaching, it is not listed for glass, nor counted in the mean colour of the rest)
 			if ((turnReached[asker][word] & bit) != 0u)
 				pixelReaches[i / 21] |= 1u << uint(i % 21);
