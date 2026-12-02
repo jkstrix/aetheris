@@ -540,24 +540,6 @@ public final class AetherisClient {
 		renderer.timings().setWanted(timed);
 		controller.engine().upscaler().timings().setWanted(timed);
 		renderer.setPbrAtlases(McPbrAtlases.latest());
-		renderer.setEngineLighting(AetherisConfig.ENGINE_LIGHTING.get());
-		renderer.setShadows(AetherisConfig.SHADOWS.get(), AetherisConfig.SHADOW_DISTANCE.get(), AetherisConfig.shadowResolution());
-		renderer.setRelightForeign(AetherisConfig.RELIGHT_ENTITIES.get());
-		renderer.setWaterRipples(AetherisConfig.WATER_RIPPLES.get() ? 1 : 0);
-		renderer.setReflections(AetherisConfig.REFLECTIONS.get());
-		// (the temporal upscaler is built on the motion vectors, so they are made while it is on)
-		// (and frame generation is given them, so they are made while it is wanted too)
-		renderer.setMotionVectors(AetherisConfig.MOTION_VECTORS.get() || AetherisConfig.TEMPORAL_UPSCALER.get() || AetherisConfig.DLSS.get() || FrameGenerating.wanted());
-		renderer.setClouds(AetherisConfig.CLOUDS.get());
-		// far terrain: out to what the player asks for, and only under a sky
-		int near = mc.options.getEffectiveRenderDistance();
-		int reach = AetherisConfig.FAR_TERRAIN.get();
-		boolean far = reach > near && mc.level.dimensionType().hasSkyLight() && farSource() != null;
-		farLimit = far ? reach * 16 + 64 : 0;
-		// in singleplayer, the ground out to there that nobody has visited is asked for (a server with players over a
-		// network does that from their requests)
-		com.comedymonkey.aetheris.integration.far.FarFrontier.reach(far ? reach : 0);
-		renderer.setFarTerrain(farSource(), far, System.identityHashCode(mc.level) * 31 + farSwitches, near, reach, farDetail());
 		// The eye closes against glare: looking towards the sun the whole picture is made less bright, over about a second,
 		// and opens again looking away. Only by day, and only while the engine draws the sky.
 		org.joml.Vector3f look = mc.gameRenderer.getMainCamera().getLookVector();
@@ -576,17 +558,35 @@ public final class AetherisClient {
 			glareAt = now;
 			glareAdapt += (wanted - glareAdapt) * (1 - (float) Math.exp(-seconds * 36.0));
 		}
-		renderer.setGlareAdapt(glareAdapt);
-		renderer.setVolumetric(AetherisConfig.VOLUMETRIC.get() / 100f);
-		renderer.setLook(AetherisConfig.LOOK.get() / 100f);
-		renderer.setBloom(AetherisConfig.BLOOM.get() / 100f);
+		// under water: how deep the camera is, found by going up through the water from it, and what lies on the water
+		net.minecraft.client.Camera eye = mc.gameRenderer.getMainCamera();
+		boolean submerged = eye.getFluidInCamera() == net.minecraft.world.level.material.FogType.WATER;
+		float depth = 0;
+		boolean covered = false;
+		if (submerged) {
+			net.minecraft.core.BlockPos.MutableBlockPos at = eye.getBlockPosition().mutable();
+			int top = at.getY();
+			while (top - eye.getBlockPosition().getY() < 64 && mc.level.getFluidState(at.setY(top + 1)).is(net.minecraft.tags.FluidTags.WATER))
+				top++;
+			covered = !mc.level.getBlockState(at.setY(top + 1)).isAir();
+			depth = top + 8f / 9f - (float) eye.getPosition().y;
+		}
+		// the game's light where the eye is, for the light lamps give the air (of a lamp out of view, whether it could be
+		// lighting the air round the eye at all)
+		net.minecraft.core.BlockPos eyeAt = eye.getBlockPosition();
+		// The settings, with what the game says about the moment, go to the renderer as one record (AetherisConfig reads
+		// each setting it takes from the config; review INT-14).
+		com.comedymonkey.aetheris.terrain.RendererSettings settings = AetherisConfig.rendererSettings(AetherisConfig.LOADED,
+			new AetherisConfig.Moment(FrameGenerating.wanted(), farSource(), mc.level.dimensionType().hasSkyLight(),
+				System.identityHashCode(mc.level) * 31 + farSwitches, mc.options.getEffectiveRenderDistance(), farDetail(), glareAdapt, submerged, depth, covered,
+				mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, eyeAt), mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, eyeAt),
+				() -> heldLight(mc)));
+		farLimit = settings.farOn() ? settings.farReach() * 16 + 64 : 0;
+		// in singleplayer, the ground out to there that nobody has visited is asked for (a server with players over a
+		// network does that from their requests)
+		com.comedymonkey.aetheris.integration.far.FarFrontier.reach(settings.farOn() ? settings.farReach() : 0);
+		renderer.apply(settings);
 		// traced shadows: made when switched on, closed when switched off (the renderer closes what it is given)
-		renderer.setTracedReflections(AetherisConfig.TRACED_REFLECTIONS.get());
-		renderer.setTracedFarTerrain(AetherisConfig.TRACED_FAR_TERRAIN.get());
-		renderer.setTracedBounce(AetherisConfig.TRACED_BOUNCE.get() / 100f);
-		renderer.setTracedRefraction(AetherisConfig.TRACED_REFRACTION.get());
-		renderer.setTracedRayShares(AetherisConfig.TRACED_LAMP_RAYS.get(), AetherisConfig.TRACED_BOUNCE_RAYS.get());
-		renderer.setTracedFaintLamps(AetherisConfig.TRACED_FAINT_LAMPS.get());
 		boolean traced = (AetherisConfig.TRACED_SHADOWS.get() || DEV_TRACED) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
 		com.comedymonkey.aetheris.terrain.SunTracer tracerBefore = renderer.sunTracer();
 		// (the driver's compiled pipeline is kept in the game's folder, so a restart does not compile it again; and the new
@@ -606,36 +606,6 @@ public final class AetherisClient {
 		} else if (fresh && DEV_SCREENSHOTS && tracer != null && ++tracedShadowsFrames % 600 == 0) {
 			LOGGER.info("{}", renderer.sunTracer().stats());
 		}
-		// under water: how deep the camera is, found by going up through the water from it, and what lies on the water
-		net.minecraft.client.Camera eye = mc.gameRenderer.getMainCamera();
-		boolean submerged = eye.getFluidInCamera() == net.minecraft.world.level.material.FogType.WATER;
-		float depth = 0;
-		boolean covered = false;
-		if (submerged) {
-			net.minecraft.core.BlockPos.MutableBlockPos at = eye.getBlockPosition().mutable();
-			int top = at.getY();
-			while (top - eye.getBlockPosition().getY() < 64 && mc.level.getFluidState(at.setY(top + 1)).is(net.minecraft.tags.FluidTags.WATER))
-				top++;
-			covered = !mc.level.getBlockState(at.setY(top + 1)).isAir();
-			depth = top + 8f / 9f - (float) eye.getPosition().y;
-		}
-		renderer.setUnderwater(submerged, depth, covered);
-		// the game's light where the eye is, for the light lamps give the air (of a lamp out of view, whether it could be
-		// lighting the air round the eye at all)
-		net.minecraft.core.BlockPos eyeAt = eye.getBlockPosition();
-		renderer.setEyeLight(mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, eyeAt),
-			mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, eyeAt));
-		renderer.setLightSources(AetherisConfig.LIGHT_SOURCES.get());
-		// (no farther than the game's render distance: beyond it there are no sections, and so no lamps, to light with)
-		renderer.setLampDistance(Math.min(AetherisConfig.lampDistance(), mc.options.getEffectiveRenderDistance() * 16));
-		renderer.setShadowedLights(AetherisConfig.LIGHT_SHADOWS.get());
-		float[] held = AetherisConfig.HELD_LIGHTS.get() ? heldLight(mc) : null;
-		if (held == null)
-			renderer.setHeldLight(0, 1, 1, 1);
-		else
-			renderer.setHeldLight(held[0], held[1], held[2], held[3]);
-		renderer.setHeldSides(held == null ? 0 : (int) held[4]);
-		renderer.setRelief(AetherisConfig.PARALLAX.get() ? AetherisConfig.PARALLAX_DEPTH.get() / 100f : 0, AetherisConfig.PARALLAX_SHADOWS.get());
 	}
 
 	/** Whether clouds are wanted at all here: the dimension has them, and the player has not switched clouds off in the game. */

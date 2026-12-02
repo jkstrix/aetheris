@@ -179,22 +179,22 @@ class RendererFrameTest {
 		try (Rig rig = new Rig()) {
 			rig.section(HERE, false);
 			rig.renderer.setExtraLights(twoLights());
-			rig.renderer.setShadowedLights(1);
+			TestSettings.set(rig.renderer, "shadowedLights", 1);
 			rig.draw();
 			assertEquals(2, rig.kind(0), "the nearest light has shadow pictures, in the first place");
 			assertEquals(0, rig.kind(1), "the second has none");
 
-			rig.renderer.setShadowedLights(2);
+			TestSettings.set(rig.renderer, "shadowedLights", 2);
 			assertEquals(6, rig.lightPicturesDrawn(), "the second light's six pictures are drawn in the next frame");
 			assertEquals(2, rig.kind(0), "the first keeps its place and its pictures");
 			assertEquals(3, rig.kind(1), "the second has the next place");
 
-			rig.renderer.setShadowedLights(0);
+			TestSettings.set(rig.renderer, "shadowedLights", 0);
 			assertEquals(0, rig.lightPicturesDrawn());
 			assertEquals(0, rig.kind(0), "no light reads shadow pictures it is no longer to have");
 			assertEquals(0, rig.kind(1));
 
-			rig.renderer.setShadowedLights(2);
+			TestSettings.set(rig.renderer, "shadowedLights", 2);
 			rig.draw();
 			rig.draw();
 			assertEquals(2, rig.kind(0));
@@ -272,7 +272,7 @@ class RendererFrameTest {
 	void aCarriedLightsPicturesAreDrawnAgainOnlyForTerrainWithinItsReach() throws InterruptedException {
 		try (Rig rig = new Rig()) {
 			rig.section(HERE, false);
-			rig.renderer.setHeldLight(14, 1, 1, 1);
+			TestSettings.set(rig.renderer, "heldReach", 14, "heldRed", 1, "heldGreen", 1, "heldBlue", 1);
 			assertEquals(6, rig.lightPicturesDrawn());
 			assertEquals(0, rig.lightPicturesDrawn(), "standing still, they are kept");
 			rig.section(SectionKey.pack(46, 4, -13), false);
@@ -385,9 +385,9 @@ class RendererFrameTest {
 			assertEquals(sent + 2, rig.fake.textureWrites);
 
 			// lights off and on again: the grid is made again, whatever was there before
-			rig.renderer.setLightSources(false);
+			TestSettings.set(rig.renderer, "lightSources", false);
 			rig.draw(CAMERA_X + 5, CAMERA_Y, CAMERA_Z);
-			rig.renderer.setLightSources(true);
+			TestSettings.set(rig.renderer, "lightSources", true);
 			rig.draw(CAMERA_X + 5, CAMERA_Y, CAMERA_Z);
 			assertEquals(sent + 3, rig.fake.textureWrites);
 		}
@@ -398,7 +398,7 @@ class RendererFrameTest {
 	void theCopyBehindWaterIsMadeOnlyWithBlendedTerrainInView() throws InterruptedException {
 		try (Rig rig = new Rig()) {
 			// (bloom's own passes are not what is counted here)
-			rig.renderer.setBloom(0);
+			TestSettings.set(rig.renderer, "bloom", 0);
 			rig.section(HERE, false);
 			rig.draw();
 			int before = rig.fake.fullscreenDraws;
@@ -427,7 +427,7 @@ class RendererFrameTest {
 	@Test
 	void reliefIsOffWhileNoTextureHasANormalMap() {
 		try (Rig rig = new Rig()) {
-			rig.renderer.setRelief(0.75f, true);
+			TestSettings.set(rig.renderer, "reliefDepth", 0.75f, "reliefShadows", true);
 			rig.draw();
 			assertEquals(0, rig.uniforms.getFloat(RELIEF), "no pack: no relief, whatever the setting");
 
@@ -436,7 +436,7 @@ class RendererFrameTest {
 			rig.draw();
 			assertEquals(0.75f, rig.uniforms.getFloat(RELIEF), "a pack with normal maps: relief as set");
 
-			rig.renderer.setRelief(0, true);
+			TestSettings.set(rig.renderer, "reliefDepth", 0, "reliefShadows", true);
 			rig.draw();
 			assertEquals(0, rig.uniforms.getFloat(RELIEF));
 		}
@@ -456,7 +456,7 @@ class RendererFrameTest {
 		try (Rig rig = new Rig()) {
 			rig.section(HERE, false);
 			rig.renderer.setAddedLights(twoAddedLights(false, 0.5));
-			rig.renderer.setShadowedLights(1);
+			TestSettings.set(rig.renderer, "shadowedLights", 1);
 			rig.draw();
 			assertEquals(0, rig.kind(0), "the nearest has no shadow pictures");
 			assertEquals(2, rig.kind(1), "the place goes to the next, which terrain does stop");
@@ -478,7 +478,7 @@ class RendererFrameTest {
 	void anAddedLightsColourAloneChangingDoesNotRemakeTheGrid() throws InterruptedException {
 		try (Rig rig = new Rig()) {
 			rig.section(HERE, false);
-			rig.renderer.setShadowedLights(2);
+			TestSettings.set(rig.renderer, "shadowedLights", 2);
 			rig.renderer.setAddedLights(twoAddedLights(true, 0.5));
 			rig.draw();
 			rig.draw();
@@ -574,7 +574,7 @@ class RendererFrameTest {
 			assertEquals(null, rig.renderer.motionVectors(), "off: none");
 			assertFalse(rig.fake.leaked().contains("texture g-buffer/motion vectors"));
 
-			rig.renderer.setMotionVectors(true);
+			TestSettings.set(rig.renderer, "motionVectors", true);
 			before = rig.fake.fullscreenDraws;
 			frame(rig, view);
 			assertEquals(plain + 1, rig.fake.fullscreenDraws - before, "one pass makes them");
@@ -591,7 +591,7 @@ class RendererFrameTest {
 			assertEquals(plain + 2, rig.fake.fullscreenDraws - before, "and one more shows them; the finished picture is drawn as usual under them");
 			assertEquals(0, rig.uniforms.getFloat(160), "to the shaders no G-buffer layer is shown");
 
-			rig.renderer.setMotionVectors(false);
+			TestSettings.set(rig.renderer, "motionVectors", false);
 			before = rig.fake.fullscreenDraws;
 			frame(rig, view);
 			assertEquals(plain + 2, rig.fake.fullscreenDraws - before, "the debug layer makes them whatever the setting says");
@@ -613,7 +613,7 @@ class RendererFrameTest {
 	void theMotionPassIsGivenLastFramesUnshiftedView() throws InterruptedException {
 		try (Rig rig = new Rig()) {
 			rig.section(HERE, false);
-			rig.renderer.setMotionVectors(true);
+			TestSettings.set(rig.renderer, "motionVectors", true);
 			float jitterX = 2 * 0.25f / 320, jitterY = 2 * 0.125f / 240;
 			frame(rig, rig.jitteredView(CAMERA_X, CAMERA_Y, CAMERA_Z, jitterX, jitterY));
 			assertEquals(0, rig.uniforms.getFloat(MOTION_FRAME + 12), "the first frame has no last frame");
@@ -648,7 +648,7 @@ class RendererFrameTest {
 			rig.renderer.beginFrame();
 			assertFalse(rig.renderer.foreignRelit(), "a new frame has relit nothing yet");
 
-			rig.renderer.setRelightForeign(false);
+			TestSettings.set(rig.renderer, "relightForeign", false);
 			rig.draw();
 			rig.renderer.draw(TerrainRenderer.Pass.TRANSLUCENT, rig.view(CAMERA_X, CAMERA_Y, CAMERA_Z));
 			assertFalse(rig.renderer.foreignRelit(), "with the relight off");

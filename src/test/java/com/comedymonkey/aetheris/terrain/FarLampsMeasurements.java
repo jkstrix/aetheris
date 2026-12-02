@@ -122,7 +122,7 @@ class FarLampsMeasurements {
 							AddedLights.point(added, i * AddedLights.NUMBERS, extra[i * 7], extra[i * 7 + 1] - 0.3, extra[i * 7 + 2], 9.25, 0.4, 0.5, 0.9, true, false);
 						renderer.setAddedLights(added);
 					}
-					renderer.setLampDistance(256);
+					TestSettings.set(renderer, "lampDistance", 256);
 					double y = STREET_Y + 1.6, z = STREET_Z;
 					Matrix4f viewProjection = new Matrix4f().setPerspective((float) Math.toRadians(70), 16f / 9f, 0.05f, 512).lookAlong(1, -0.05f, 0, 0, 1, 0);
 					TerrainRenderer.View view = new TerrainRenderer.View(viewProjection, x, y, z, 320, 180, 1, 2, 3, 4, 0.5f, 0.6f, 0.7f, 1, 100, 200, false, false, 0, 1, 0, 0,

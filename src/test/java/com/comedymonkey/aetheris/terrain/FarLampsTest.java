@@ -196,7 +196,7 @@ class FarLampsTest {
 	void theGridIsBuiltOnceAndNotAgainWhileNothingChanges() {
 		try (Rig rig = new Rig()) {
 			rig.renderer.setExtraLights(street(150));
-			rig.renderer.setLampDistance(256);
+			TestSettings.set(rig.renderer, "lampDistance", 256);
 			// (in the middle of the street, where going on changes which lamps are nearest)
 			double x = -112, y = STREET_Y + 1.6, z = STREET_Z;
 			rig.draw(x, y, z);
@@ -289,7 +289,7 @@ class FarLampsTest {
 					double[] lamps = street(150), added = withVeil ? veilAt(lamps) : new double[0];
 					rig.renderer.setExtraLights(lamps);
 					rig.renderer.setAddedLights(added);
-					rig.renderer.setLampDistance(distance);
+					TestSettings.set(rig.renderer, "lampDistance", distance);
 					List<double[]> every = new ArrayList<>();
 					for (int i = 0; i < lamps.length / 7; i++)
 						every.add(new double[] {lamps[i * 7], lamps[i * 7 + 1], lamps[i * 7 + 2], lamps[i * 7 + 3]});
@@ -368,7 +368,7 @@ class FarLampsTest {
 				double[] lamps = street(Math.min(lampsInStreet, 150)), added = lampsInStreet > 150 ? veilAt(lamps) : new double[0];
 				rig.renderer.setExtraLights(lamps);
 				rig.renderer.setAddedLights(added);
-				rig.renderer.setLampDistance(256);
+				TestSettings.set(rig.renderer, "lampDistance", 256);
 				List<double[]> every = new ArrayList<>();
 				for (int i = 0; i < lamps.length / 7; i++)
 					every.add(new double[] {lamps[i * 7], lamps[i * 7 + 1], lamps[i * 7 + 2], lamps[i * 7 + 3]});
@@ -415,7 +415,7 @@ class FarLampsTest {
 	void aLightJustGivenItsPlaceGoesOverToItsRaysOverHalfASecond() {
 		try (Rig rig = new Rig()) {
 			rig.renderer.setExtraLights(street(60));
-			rig.renderer.setLampDistance(256);
+			TestSettings.set(rig.renderer, "lampDistance", 256);
 			double x = -110, y = STREET_Y + 1.6, z = STREET_Z;
 			rig.draw(x, y, z);
 			assertEquals(1, rig.uniforms.getFloat(FADES), 0, "new among the 63: lit as a far lamp");
@@ -500,7 +500,7 @@ class FarLampsTest {
 				rig.renderer.setExtraLights(lamps);
 				rig.renderer.setAddedLights(added);
 				// 48: none; 256: far lamps; 256 with the dev remote's switch: none
-				rig.renderer.setLampDistance(run == 1 || run == 2 ? 256 : 48);
+				TestSettings.set(rig.renderer, "lampDistance", run == 1 || run == 2 ? 256 : 48);
 				if (run == 2)
 					System.setProperty("aetheris.farLampsOff", "true");
 				try {
@@ -535,7 +535,7 @@ class FarLampsTest {
 			double[] added = veilAt(lamps);
 			rig.renderer.setExtraLights(lamps);
 			rig.renderer.setAddedLights(added);
-			rig.renderer.setLampDistance(64);
+			TestSettings.set(rig.renderer, "lampDistance", 64);
 			double x = STREET_WEST - 10, y = STREET_Y + 1.6, z = STREET_Z;
 			for (int frame = 0; frame < 10; frame++)
 				rig.draw(x, y, z);
@@ -830,7 +830,7 @@ class FarLampsTest {
 	void theFarLampsTexturesAreSentAsFloats() {
 		try (Rig rig = new Rig()) {
 			rig.renderer.setExtraLights(street(150));
-			rig.renderer.setLampDistance(256);
+			TestSettings.set(rig.renderer, "lampDistance", 256);
 			rig.draw(-110, STREET_Y + 1.6, STREET_Z);
 			FarLamps.Built built = rig.renderer.farLamps().built();
 			assertNotNull(built);

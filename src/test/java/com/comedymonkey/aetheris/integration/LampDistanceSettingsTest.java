@@ -10,6 +10,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.comedymonkey.aetheris.terrain.RendererSettings;
+import com.comedymonkey.aetheris.terrain.TestSettings;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -39,11 +41,14 @@ class LampDistanceSettingsTest {
 		String screen = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/integration/AetherisVideoScreen.java"));
 		assertTrue(screen.contains("\"aetheris.options.lampDistance\"") && screen.contains("AetherisConfig.LAMP_DISTANCE::set"), "on the screen");
 		assertTrue(screen.contains("new OptionInstance.Enum<>(AetherisConfig.LAMP_DISTANCES, Codec.INT), AetherisConfig.lampDistance()"), "by its steps");
-		String client = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/integration/AetherisClient.java"));
-		assertTrue(client.contains("renderer.setLampDistance(Math.min(AetherisConfig.lampDistance(), mc.options.getEffectiveRenderDistance() * 16));"),
-			"handed to the renderer, no farther than the render distance");
+		// handed to the renderer, rounded to its steps, and no farther than the render distance (twelve chunks for SettingsGiven)
+		assertEquals(128, SettingsGiven.of(AetherisConfig.LAMP_DISTANCE, 120).lampDistance());
+		assertEquals(192, SettingsGiven.of(AetherisConfig.LAMP_DISTANCE, 256).lampDistance(), "no farther than the render distance");
+		assertEquals(48, SettingsGiven.of(AetherisConfig.LAMP_DISTANCE, 48).lampDistance());
+		// and held to 48 to 256 by the renderer's settings themselves
+		assertEquals(256, TestSettings.with(RendererSettings.DEFAULTS, "lampDistance", 1000).lampDistance(), "held to 256");
+		assertEquals(48, TestSettings.with(RendererSettings.DEFAULTS, "lampDistance", 0).lampDistance(), "held to 48");
 		String renderer = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java"));
-		assertTrue(renderer.contains("lampDistance = Math.max(LIGHT_RANGE, Math.min(blocks, MOST_LAMP_DISTANCE));"), "held to 48 to 256 by the renderer");
-		assertTrue(renderer.contains("lampDistance > LIGHT_RANGE && !Boolean.getBoolean(\"aetheris.farLampsOff\")"), "at 48, or with the dev remote's switch, none");
+		assertTrue(renderer.contains("settings.lampDistance() > LIGHT_RANGE && !Boolean.getBoolean(\"aetheris.farLampsOff\")"), "at 48, or with the dev remote's switch, none");
 	}
 }

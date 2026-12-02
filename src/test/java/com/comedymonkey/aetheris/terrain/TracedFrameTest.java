@@ -379,7 +379,7 @@ class TracedFrameTest {
 			rig.section(HERE, false);
 			rig.section(AHEAD, true);
 			rig.renderer.setSunTracer(tracer);
-			rig.renderer.setVolumetric(1);
+			TestSettings.set(rig.renderer, "volumetric", 1);
 			rig.frame();
 
 			assertEquals(1, tracer.mapRequests);
@@ -466,10 +466,10 @@ class TracedFrameTest {
 			rig.renderer.setSunTracer(tracer);
 			rig.frame();
 			assertEquals(Boolean.TRUE, tracer.bent, "bent unless switched off");
-			rig.renderer.setTracedRefraction(false);
+			TestSettings.set(rig.renderer, "tracedRefraction", false);
 			rig.frame();
 			assertEquals(Boolean.FALSE, tracer.bent);
-			rig.renderer.setTracedRefraction(true);
+			TestSettings.set(rig.renderer, "tracedRefraction", true);
 			rig.frame();
 			assertEquals(Boolean.TRUE, tracer.bent);
 		}
@@ -527,7 +527,7 @@ class TracedFrameTest {
 			Tracer tracer = new Tracer(rig.fake);
 			rig.section(HERE, false);
 			rig.renderer.setSunTracer(tracer);
-			rig.renderer.setRelightForeign(false);
+			TestSettings.set(rig.renderer, "relightForeign", false);
 			rig.frame();
 			assertEquals(1, tracer.traces);
 			assertEquals(0, tracer.lateTraces);
@@ -535,7 +535,7 @@ class TracedFrameTest {
 			assertTrue(rig.of("trace/see-through").isEmpty());
 
 			// entities relit again: their late rays are sent, the water and glass not drawn for there are none in view
-			rig.renderer.setRelightForeign(true);
+			TestSettings.set(rig.renderer, "relightForeign", true);
 			rig.frame();
 			assertEquals(1, tracer.lateTraces);
 			assertTrue(rig.of("trace/see-through").isEmpty());
@@ -549,7 +549,7 @@ class TracedFrameTest {
 		try (Rig rig = new Rig()) {
 			rig.section(HERE, false);
 			rig.section(AHEAD, true);
-			rig.renderer.setVolumetric(1);
+			TestSettings.set(rig.renderer, "volumetric", 1);
 			rig.frame();
 			for (String program : new String[] {"trace/late", "trace/see-through", "trace/sun map"})
 				assertTrue(rig.of(program).isEmpty(), program);
@@ -619,19 +619,19 @@ class TracedFrameTest {
 			assertEquals(0, rig.uniforms.getFloat(LAMPS + 8));
 
 			rig.renderer.setExtraLights(TORCH);
-			rig.renderer.setLightSources(false);
+			TestSettings.set(rig.renderer, "lightSources", false);
 			rig.frame();
 			assertTrue(rig.of("trace/lamps").isEmpty(), "light sources off");
 			assertNull(rig.only("terrain/resolve").textures().get(10));
 			assertEquals(0, rig.uniforms.getFloat(LAMPS + 8));
 
-			rig.renderer.setLightSources(true);
+			TestSettings.set(rig.renderer, "lightSources", true);
 			rig.frame();
 			assertEquals(1, rig.of("trace/lamps").size(), "on again");
 			// a frame without the steadying in between: what is in the other picture is not last frame's
-			rig.renderer.setLightSources(false);
+			TestSettings.set(rig.renderer, "lightSources", false);
 			rig.frame();
-			rig.renderer.setLightSources(true);
+			TestSettings.set(rig.renderer, "lightSources", true);
 			rig.frame();
 			assertEquals(0, rig.uniforms.getFloat(LAMPS + 12), "what was made two frames ago is not built on");
 
@@ -670,7 +670,7 @@ class TracedFrameTest {
 		try (Rig rig = new Rig()) {
 			Tracer tracer = new Tracer(rig.fake);
 			rig.section(HERE, false);
-			rig.renderer.setVolumetric(1);
+			TestSettings.set(rig.renderer, "volumetric", 1);
 			rig.frame();
 			Call air = rig.only("sky/volumetric");
 			for (int unit : new int[] {1, 2, 3, 4, 8})
@@ -701,7 +701,7 @@ class TracedFrameTest {
 			assertEquals(1, rig.lampsRegion[6], "told to keep them");
 
 			// the light in the air off: nothing kept aside for it
-			rig.renderer.setVolumetric(0);
+			TestSettings.set(rig.renderer, "volumetric", 0);
 			rig.frame();
 			assertEquals(List.of(1), rig.of("trace/lamps").stream().map(call -> call.images().size()).toList(), "the steadied picture alone");
 			assertEquals(0, rig.lampsRegion[6], "told not to keep them");
@@ -731,7 +731,7 @@ class TracedFrameTest {
 			rig.section(HERE, false);
 			rig.section(AHEAD, true);
 			rig.renderer.setSunTracer(tracer);
-			rig.renderer.setVolumetric(1);
+			TestSettings.set(rig.renderer, "volumetric", 1);
 			rig.renderer.setExtraLights(TORCH);
 			rig.frame();
 			int late = indexOf(rig.calls, "trace/late"), steadied = indexOf(rig.calls, "trace/lamps"), air = indexOf(rig.calls, "sky/volumetric");
@@ -772,7 +772,7 @@ class TracedFrameTest {
 			Tracer tracer = new Tracer(rig.fake);
 			rig.section(HERE, false);
 			rig.renderer.setSunTracer(tracer);
-			rig.renderer.setVolumetric(1);
+			TestSettings.set(rig.renderer, "volumetric", 1);
 			rig.renderer.setExtraLights(TORCH);
 			rig.frame();
 			assertEquals(1, rig.of("trace/lamps").size());
@@ -848,11 +848,11 @@ class TracedFrameTest {
 			rig.frame();
 			assertEquals(-1, rig.uniforms.getFloat(LAMPS));
 			assertEquals(-1, rig.uniforms.getFloat(LAMPS + 4));
-			rig.renderer.setEyeLight(11, 4);
+			TestSettings.set(rig.renderer, "eyeBlockLight", 11, "eyeSkyLight", 4);
 			rig.frame();
 			assertEquals(11, rig.uniforms.getFloat(LAMPS));
 			assertEquals(4, rig.uniforms.getFloat(LAMPS + 4));
-			rig.renderer.setEyeLight(40, -3);
+			TestSettings.set(rig.renderer, "eyeBlockLight", 40, "eyeSkyLight", -3);
 			rig.frame();
 			assertEquals(15, rig.uniforms.getFloat(LAMPS), "held to the game's levels");
 			assertEquals(-1, rig.uniforms.getFloat(LAMPS + 4));
@@ -869,7 +869,7 @@ class TracedFrameTest {
 			rig.section(HERE, false);
 			rig.section(AHEAD, true);
 			rig.renderer.setSunTracer(tracer);
-			rig.renderer.setVolumetric(1);
+			TestSettings.set(rig.renderer, "volumetric", 1);
 			rig.frame();
 			assertEquals(1, tracer.traces);
 			assertEquals(0, rig.sunMapsDrawn(), "the rays and the traced maps answer for everything that read them");
@@ -945,8 +945,8 @@ class TracedFrameTest {
 			Tracer tracer = new Tracer(rig.fake);
 			rig.section(HERE, false);
 			rig.renderer.setSunTracer(tracer);
-			rig.renderer.setShadowedLights(2);
-			rig.renderer.setHeldLight(14, 1, 1, 1);
+			TestSettings.set(rig.renderer, "shadowedLights", 2);
+			TestSettings.set(rig.renderer, "heldReach", 14, "heldRed", 1, "heldGreen", 1, "heldBlue", 1);
 			rig.frame();
 			assertEquals(1, tracer.traces);
 			assertEquals(6, rig.lightPicturesDrawn(), "the carried light's six");

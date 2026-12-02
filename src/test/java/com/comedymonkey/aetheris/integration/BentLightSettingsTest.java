@@ -1,5 +1,6 @@
 package com.comedymonkey.aetheris.integration;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -32,7 +33,7 @@ class BentLightSettingsTest {
 		assertTrue(words.has(key + ".tooltip"), key + ".tooltip");
 		String screen = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/integration/AetherisVideoScreen.java"));
 		assertTrue(screen.contains("toggle(\"tracedRefraction\""), "on the video settings screen");
-		String client = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/integration/AetherisClient.java"));
-		assertTrue(client.contains("renderer.setTracedRefraction(AetherisConfig.TRACED_REFRACTION.get());"), "handed to the renderer");
+		assertTrue(SettingsGiven.of(AetherisConfig.TRACED_REFRACTION, true).tracedRefraction(), "handed to the renderer");
+		assertFalse(SettingsGiven.of(AetherisConfig.TRACED_REFRACTION, false).tracedRefraction());
 	}
 }

@@ -12,7 +12,6 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 
 import com.comedymonkey.aetheris.diag.StageTimings;
-import com.comedymonkey.aetheris.far.FarTileSource;
 import com.comedymonkey.aetheris.far.render.FarTerrainRenderer;
 import com.comedymonkey.aetheris.gfx.api.BufferBinding;
 import com.comedymonkey.aetheris.gfx.api.BufferDesc;
@@ -166,7 +165,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	private static final int CELL = 4, CELLS_X = 32, CELLS_Y = 16, CELLS_Z = 32, CELL_LIGHTS = 8;
 	/** The most light sources that can have shadows, and the width and height in texels of each of a light's six pictures. */
-	private static final int MAX_SHADOWED_LIGHTS = 8, LIGHT_FACE = 512;
+	static final int MAX_SHADOWED_LIGHTS = 8;
+	private static final int LIGHT_FACE = 512;
 	/** How near a light's shadow pictures begin, in blocks. */
 	private static final float LIGHT_NEAR = 0.25f;
 	/** The place in the shadow texture kept for a light the player carries. */
@@ -179,9 +179,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * Light sources farther from the camera than this, in blocks, beyond their reach, are not among the 63 the lighting pass
 	 * lights with rays: they are far lamps (FarLamps) out to lampDistance, and left to the game's light levels beyond that.
 	 */
-	private static final double LIGHT_RANGE = 48;
-	/** The farthest the setting Lamp Distance goes, in blocks (docs/phases/16-far-lamps.md). */
-	private static final double MOST_LAMP_DISTANCE = 256;
+	static final double LIGHT_RANGE = 48;
 	/** Where the far lamps' numbers begin in the uniform block (lib/terrain_frame.glsl's uFarLamps), and how many bytes they take. */
 	static final int FAR_LAMPS_AT = 3264;
 	/** The share of its lamps' light below which a lamp is faint at a pixel, at the setting "Not for Faint Lamps" (gfx.vk.LampKeeping's FAINT_SHARE). */
@@ -236,10 +234,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuProgram bloomBrightProgram, bloomCompositeProgram, bloomAcrossProgram, bloomDownProgram;
 	private final GpuTexture[] bloom = new GpuTexture[3];
 	private final GpuFramebuffer[] bloomTarget = new GpuFramebuffer[3];
-	private float bloomStrength = 1;
-	/** How strong the light in the air is, 1 for the standard amount and 0 for none. */
-	private float volumetric = 1;
-	private boolean clouds = true;
 	/** Whether the engine draws the sky this frame (it does not in a dimension with a sky of its own, or under a blocked sky). */
 	private boolean skyDrawn;
 	private final GpuVertexLayout layout;
@@ -292,7 +286,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuTexture foreignColor, foreignDepth, frameColor;
 	private GpuFramebuffer foreignTarget;
 	private long frameColorHandle = -1;
-	private boolean relightForeign = true;
 	// reflections: the last frame's picture, kept after its blended terrain and the light in the air were drawn, and that
 	// frame's view
 	private GpuTexture history;
@@ -317,7 +310,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuTexture behindWater;
 	private GpuFramebuffer behindWaterTarget;
 	// the frame's depth as it stands when the clouds are drawn, for the clouds to read
-	private boolean reflections = true, historyValid;
+	private boolean historyValid;
 	/** Where the sky's shared sums are in the uniform block, and the sums as last worked out, with what they were worked out for. */
 	private static final int SKY_TERMS_AT = 3072, LOOK_AT = 3152;
 	/**
@@ -330,7 +323,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * surface was on the screen last frame (upscale/motion.frag). Made at the frame's size once the world is drawn, while
 	 * they are wanted; the texture is made when first wanted and let go of when no longer.
 	 */
-	private boolean motionVectors;
 	private GpuTexture motion;
 	private GpuFramebuffer motionTarget;
 	private final GpuProgram motionProgram, motionViewProgram;
@@ -347,7 +339,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private double motionPreviousX, motionPreviousY, motionPreviousZ, motionLastX, motionLastY, motionLastZ;
 	private boolean motionKnown, motionLastKnown, motionTaken, motionMade, motionValid;
 	private View motionView;
-	private float look = 1, underwater, underwaterDepth, underwaterCovered;
 	// the sun's shadows by ray tracing, when one is set: see setSunTracer
 	private SunTracer sunTracer;
 	private GpuTexture tracedLight;
@@ -364,7 +355,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** Bounced light gathered over time, likewise two pictures turn about; and how strong it is (0 for none). */
 	private final GpuTexture[] gatheredBounce = new GpuTexture[2];
 	private final GpuFramebuffer[] gatheredBounceTarget = new GpuFramebuffer[2];
-	private float tracedBounce = 1;
 	private boolean bounceTraced;
 	/**
 	 * The lamps' traced shadows steadied over time (shaders/trace/lamps.comp): for each pixel lit by lamps that rays are
@@ -398,23 +388,14 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	private GpuTexture airLamps;
 	private boolean airLampsMade;
-	/** The game's block and sky light where the eye is, 0 to 15, for the light lamps give the air; -1 when not known. */
-	private float eyeBlockLight = -1, eyeSkyLight = -1;
 	/** Where the lamps' four numbers (uLamps) are in the uniform block, and those numbers alone, for sending by themselves. */
 	private static final int LAMPS_AT = 2752;
 	private final ByteBuffer lampBytes = direct(4 * Float.BYTES);
-	private boolean tracedReflections = true, tracedRefraction = true;
-	/** Whether far terrain is given to the tracer (setTracedFarTerrain). */
-	private boolean tracedFarTerrain = true;
 	/**
-	 * How many of the frame's rays are sent (setTracedRayShares; docs/phases/15-cost-of-the-frames-rays.md): 1 for every
-	 * lamp at every pixel, 2 for half of them at each pixel in turn; one pixel in how many is sent a bounced ray. And this
-	 * frame's half of the lamps, 0 or 1, or -1 where every lamp was asked about (or nothing was traced); and the frames
-	 * counted for the turn.
+	 * This frame's half of the lamps (RendererSettings.tracedLampRays; docs/phases/15-cost-of-the-frames-rays.md), 0 or 1,
+	 * or -1 where every lamp was asked about (or nothing was traced); and the frames counted for the turn.
 	 */
-	private int tracedLampRays = 1, tracedBounceRays = 1, lampsHalf = -1, rayTurns;
-	/** Whether lamps too faint at a pixel to matter are asked about (setTracedFaintLamps): 1 every lamp, 2 not the faint ones. */
-	private int tracedFaintLamps = 1;
+	private int lampsHalf = -1, rayTurns;
 	/** Where the frame's numbers for those (uRayShares, lib/terrain_frame.glsl) are in the uniform block. */
 	static final int RAY_SHARES_AT = 2800;
 	private final float[] mirrorLight = new float[11];
@@ -528,9 +509,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final ShadowMap[] shadowMaps = {new ShadowMap(), new ShadowMap()};
 	private static final String[] SHADOW_MAP_NAMES = {"shadow map 0", "shadow map 1"};
 
-	private boolean shadowsWanted = true;
-	private int shadowSize = 4096;
-	private float shadowDistance = 96;
 	/** Whether this frame has shadow maps at all. */
 	private boolean shadowActive;
 	private int shadowRedraws;
@@ -547,21 +525,15 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final PartOcclusion partOcclusion;
 
 	private DebugLayer debugLayer = DebugLayer.NONE;
-	/** Whether solid terrain is lit by the engine (sun, materials, parallax) or shaded exactly as the game shades it. */
-	private boolean engineLighting = true;
-	/** How deep textures' relief is drawn, 1 for the standard quarter of a block and 0 for none; and whether it shades itself. */
-	private float reliefDepth = 1;
-	private boolean reliefShadows = true;
 
-	// light sources: the nearest to the camera, where they are in the world, how far each reaches, and its colour
-	private boolean lightSources = true;
+	// light sources (while RendererSettings.lightSources): the nearest to the camera, where they are in the world, how far
+	// each reaches, and its colour
 	/**
 	 * The far lamps (docs/phases/16-far-lamps.md): every light within lampDistance that is not among those chosen here;
 	 * how many times the lights have been chosen (FarLamps marks the chosen in its grid each time); and which version of
 	 * the added lights' places this is (a list whose lights only changed colour is the same version).
 	 */
 	private final FarLamps farLamps;
-	private double lampDistance = LIGHT_RANGE;
 	private int lightsChosen, addedGeneration;
 	private int lightCount, gatheredVersion = -1;
 	private double gatheredX = Double.NaN, gatheredY, gatheredZ;
@@ -619,7 +591,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final float[] cellScores = new float[CELLS_X * CELLS_Y * CELLS_Z * CELL_LIGHTS];
 	private double gridX, gridY, gridZ;
 	// shadows of light sources: the nearest few each have a place in one texture, six pictures to a place
-	private int shadowedLights = 4;
 	private GpuTexture lightShadows;
 	private GpuFramebuffer lightShadowTarget;
 	/** Which light source has each place (a number made from where it is; 0 for none). */
@@ -646,12 +617,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private float carriedReach;
 	private boolean carriedStale;
 
-	/** A light the player carries: its reach in blocks (0 for none) and colour. The game's light levels know nothing of it. */
-	private float heldReach, heldRed = 1, heldGreen = 1, heldBlue = 1;
-	private int heldSides;
-	private float waterRipples = 1;
-	/** How far the eye has closed against glare: 1 for not at all, less looking towards the sun. */
-	private float glareAdapt = 1;
 	/**
 	 * Automatic exposure's change to the exposure, as a multiple (integration.AutoExposure, docs/phases/13-automatic-exposure.md).
 	 * 1 while it is off; a product with 1 is exactly the number it was, so the exposure is then exactly what the rule and
@@ -674,6 +639,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final PreparedText preparedText;
 	/** Run once the engine has relit what the game drew over the terrain, in the blended pass; null for nothing. */
 	private Runnable afterRelight;
+	/** The player's settings, as last given (apply). */
+	private RendererSettings settings = RendererSettings.DEFAULTS;
 
 	/** The signs' text, laid out once and drawn from the engine's buffers (integration.SignTexts). */
 	public PreparedText preparedText() {
@@ -687,6 +654,35 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	public void setAfterRelight(Runnable run) {
 		afterRelight = run;
+	}
+
+	/**
+	 * Takes the settings for this frame, before its first pass. A record equal to the last changes nothing; otherwise the
+	 * renderer reads the new one from now on, and does at once what a change of some of them asks for: a shadow map of
+	 * another size is made again, far terrain is told what is wanted of it and whether it is in the rays' world, and the
+	 * light sources' places in the shadow texture are given out again for another number of them.
+	 */
+	public void apply(RendererSettings next) {
+		RendererSettings last = settings;
+		if (next.equals(last))
+			return;
+		settings = next;
+		if (next.shadowSize() != last.shadowSize())
+			closeShadowMaps();
+		// (the defaults ask of far terrain what it has from the start, so it need not be told them)
+		if (!next.sameFar(last))
+			far.want(next.farSource(), next.farOn(), next.farWorld(), next.farNearChunks(), next.farReach(), next.farDetail());
+		if (next.tracedFarTerrain() != last.tracedFarTerrain())
+			far.setTracer(next.tracedFarTerrain() ? sunTracer : null);
+		// Places are otherwise given out only when the lights are chosen again, which waits for a light to change or the
+		// camera to move: until then lights went on reading pictures they were no longer to have, or had none.
+		if (next.shadowedLights() != last.shadowedLights())
+			assignLightPlaces();
+	}
+
+	/** The settings the renderer is drawing with: the last given to {@link #apply}, or the defaults. */
+	public RendererSettings settings() {
+		return settings;
 	}
 
 	public TerrainRenderer(GfxDevice device, TerrainStreamer terrain, GlslPreprocessor.SourceLoader shaders) {
@@ -928,11 +924,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		frameExposure = Float.NaN;
 	}
 
-	/** Whether motion vectors are made each frame (stage U2); the motion debug layer makes them whatever this says. */
-	public void setMotionVectors(boolean on) {
-		motionVectors = on;
-	}
-
 	/**
 	 * This frame's motion vectors, or null when none were made this frame: RGBA16F at the frame's size; red and green
 	 * how far the pixel's surface was from where it is now, as a share of the frame's width and height (last frame's
@@ -998,7 +989,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * for the frame's main view.
 	 */
 	public void levelDrawn() {
-		boolean wanted = motionVectors || debugLayer == DebugLayer.MOTION;
+		boolean wanted = settings.motionVectors() || debugLayer == DebugLayer.MOTION;
 		if (!wanted) {
 			closeMotion();
 			return;
@@ -1054,21 +1045,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	public boolean engineLighting() {
-		return engineLighting;
-	}
-
-	public void setEngineLighting(boolean on) {
-		engineLighting = on;
-	}
-
-	/**
-	 * How far the eye has closed against glare: the whole picture is made this much less bright, as the eye does when the
-	 * sun is in view.
-	 *
-	 * @param adapt 1 for not at all, down to about 0.7 looking straight at a high sun
-	 */
-	public void setGlareAdapt(float adapt) {
-		glareAdapt = adapt;
+		return settings.engineLighting();
 	}
 
 	/** @param gain automatic exposure's change to the exposure, as a multiple; 1 for none */
@@ -1079,26 +1056,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** The exposure this frame's passes were drawn with; NaN when none of the engine's passes has run this frame. */
 	public float frameExposure() {
 		return frameExposure;
-	}
-
-	/** @param strength how strongly water ripples, 1 for the standard amount and 0 for still water */
-	public void setWaterRipples(float strength) {
-		waterRipples = strength;
-	}
-
-	/** Whether light-giving blocks are lit as lights with a place and a direction, or only by the game's light levels. */
-	public void setLightSources(boolean on) {
-		lightSources = on;
-	}
-
-	/**
-	 * How far from the camera lights are lit, in blocks (the setting Lamp Distance; docs/phases/16-far-lamps.md). The 63
-	 * chosen near the camera are lit as they always were; every other light within this distance is a far lamp, lit without
-	 * rays (terrain.FarLamps). At LIGHT_RANGE (48) and below there are none, exactly as before there were far lamps, as there
-	 * are until this is told.
-	 */
-	public void setLampDistance(int blocks) {
-		lampDistance = Math.max(LIGHT_RANGE, Math.min(blocks, MOST_LAMP_DISTANCE));
 	}
 
 	/** For the tests: the far lamps' grid built at once on the render thread, not on a thread of its own. */
@@ -1114,50 +1071,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** For the dev remote's report: how many of the light sources are far lamps, and the far lamps' grid. */
 	public String describeFarLamps() {
 		return farLamps.describe();
-	}
-
-	/**
-	 * A light the player is carrying, which lights what is round the camera.
-	 *
-	 * @param reach how far it reaches, in blocks (the light level the carried thing would give as a block); 0 for none
-	 */
-	public void setHeldLight(float reach, float red, float green, float blue) {
-		heldReach = reach;
-		heldRed = red;
-		heldGreen = green;
-		heldBlue = blue;
-	}
-
-	/**
-	 * The game's light where the eye is, for the light lamps give the air (shaders/sky/volumetric.frag): of a lamp out of
-	 * view, whether the game's light here agrees that it could be lighting the air round the eye. Told each frame.
-	 *
-	 * @param blockLight the block light there, 0 to 15, or -1 when it is not known
-	 * @param skyLight   the sky light there, 0 to 15, or -1 when it is not known
-	 */
-	public void setEyeLight(int blockLight, int skyLight) {
-		eyeBlockLight = blockLight < 0 ? -1 : Math.min(blockLight, 15);
-		eyeSkyLight = skyLight < 0 ? -1 : Math.min(skyLight, 15);
-	}
-
-	/**
-	 * Which side of the screen a carried light is held on, for its glow: 0 for neither, 1 for the right, 2 for the left,
-	 * 3 for both. (The hand and what it holds are told apart from the other hand's only by where they are.) And, four
-	 * times as much added, which side a carried light that burns is held on (a torch), for its flame.
-	 */
-	public void setHeldSides(int sides) {
-		heldSides = Math.max(0, Math.min(15, sides));
-	}
-
-	/** @param count how many of the nearest light sources cast shadows, 0 to 8 */
-	public void setShadowedLights(int count) {
-		int wanted = Math.max(0, Math.min(MAX_SHADOWED_LIGHTS, count));
-		if (wanted == shadowedLights)
-			return;
-		shadowedLights = wanted;
-		// Places are otherwise given out only when the lights are chosen again, which waits for a light to change or the
-		// camera to move: until then lights went on reading pictures they were no longer to have, or had none.
-		assignLightPlaces();
 	}
 
 	/** How many of a light's six shadow pictures were drawn in the last finished frame. */
@@ -1177,7 +1090,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			lightPlaceOf[i] = -1;
 		// The nearest lights whose light terrain stops, as many as are to have pictures; the last place in the texture is
 		// kept for a carried light. (A light from outside whose maker asked for no shadows has none to draw.)
-		int wanted = Math.min(shadowedLights, CARRIED_PLACE), pictured = 0;
+		int wanted = Math.min(settings.shadowedLights(), CARRIED_PLACE), pictured = 0;
 		for (int i = 0; i < lightCount && pictured < wanted; i++)
 			if (!AddedLights.shadowless(lightLook[i * 4 + 3]))
 				picturedLights[pictured++] = i;
@@ -1216,7 +1129,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	private void drawLightShadows(View view, List<BufferBinding> cullBuffers, List<TextureBinding> pyramidTexture, List<TextureBinding> atlasTexture,
 		int groups) {
-		if (shadowedLights == 0 || lightCount == 0 && !carriedShadowWanted())
+		if (settings.shadowedLights() == 0 || lightCount == 0 && !carriedShadowWanted())
 			return;
 		if (lightShadows == null) {
 			lightShadows = device.createTexture(TextureDesc.of("light shadows", LIGHT_FACE * 6, LIGHT_FACE * MAX_SHADOWED_LIGHTS, TextureFormat.DEPTH32F,
@@ -1232,11 +1145,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			double x = view.cameraX(), y = view.cameraY() - 0.35, z = view.cameraZ();
 			double dx = x - carriedX, dy = y - carriedY, dz = z - carriedZ;
 			if (Double.isNaN(carriedX) || dx * dx + dy * dy + dz * dz > 0.04 || carriedStale) {
-				drawLightFaces(view, CARRIED_PLACE, x, y, z, heldReach + 1, cullBuffers, pyramidTexture, atlasTexture, groups);
+				drawLightFaces(view, CARRIED_PLACE, x, y, z, settings.heldReach() + 1, cullBuffers, pyramidTexture, atlasTexture, groups);
 				carriedX = x;
 				carriedY = y;
 				carriedZ = z;
-				carriedReach = heldReach + 1;
+				carriedReach = settings.heldReach() + 1;
 				carriedStale = false;
 				return;
 			}
@@ -1262,7 +1175,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** Whether a carried light is to cast shadows: there is one, and light sources' shadows are on. */
 	private boolean carriedShadowWanted() {
-		return heldReach > 0 && lightSources && engineLighting && shadowedLights > 0;
+		return settings.heldReach() > 0 && settings.lightSources() && settings.engineLighting() && settings.shadowedLights() > 0;
 	}
 
 	/** Draws the six shadow pictures of a light at a place in the world into a place in the shadow texture. */
@@ -1356,7 +1269,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * the camera has moved a couple of blocks, not every frame.
 	 */
 	private void gatherLights(View view) {
-		if (!lightSources || !engineLighting) {
+		if (!settings.lightSources() || !settings.engineLighting()) {
 			lightCount = 0;
 			lightsChosen++;
 			gatheredVersion = -1;
@@ -1527,25 +1440,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		device.writeTexture(lightCells, 0, cellBytes);
 	}
 
-	public void setRelief(float depth, boolean shadows) {
-		reliefDepth = depth;
-		reliefShadows = shadows;
-	}
-
-	/**
-	 * @param on       whether blocks cast shadows (they do only while the engine's lighting is on and there is a sun or moon)
-	 * @param distance how far from the camera shadows reach, in blocks
-	 * @param size     each shadow map's width and height in texels
-	 */
-	public void setShadows(boolean on, float distance, int size) {
-		shadowsWanted = on;
-		shadowDistance = distance;
-		if (size != shadowSize) {
-			shadowSize = size;
-			closeShadowMaps();
-		}
-	}
-
 	private void closeShadowMaps() {
 		for (ShadowMap map : shadowMaps)
 			map.close();
@@ -1564,7 +1458,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		float lx = view.lightX(), ly = view.lightY(), lz = view.lightZ();
 		// across the map: square to the light and to the world's north-south line, which the sun never lies along
 		float length = (float) Math.sqrt(lx * lx + ly * ly);
-		shadowActive = shadowsWanted && engineLighting && length > 1.0e-4f && view.lightRed() + view.lightGreen() + view.lightBlue() > 0;
+		shadowActive = settings.shadows() && settings.engineLighting() && length > 1.0e-4f && view.lightRed() + view.lightGreen() + view.lightBlue() > 0;
 		if (!shadowActive)
 			return;
 		float ax = -ly / length, ay = lx / length, az = 0;
@@ -1588,12 +1482,12 @@ public final class TerrainRenderer implements AutoCloseable {
 		double up = fromX * ux + fromY * uy + fromZ * uz;
 		double away = -(fromX * lx + fromY * ly + fromZ * lz);
 
-		shadowMaps[0].radius = Math.min(SHADOW_NEAR, shadowDistance / 2);
-		shadowMaps[1].radius = shadowDistance;
+		shadowMaps[0].radius = Math.min(SHADOW_NEAR, settings.shadowDistance() / 2);
+		shadowMaps[1].radius = settings.shadowDistance();
 		for (ShadowMap map : shadowMaps) {
 			// The square's middle sits on the grid, a whole number of steps from the fixed point; the camera is somewhere
 			// within a step of it. The matrix carries that remainder, so it changes every frame while the picture does not.
-			double step = 2.0 * map.radius / shadowSize * SHADOW_STEP_TEXELS;
+			double step = 2.0 * map.radius / settings.shadowSize() * SHADOW_STEP_TEXELS;
 			map.across = (long) Math.floor(across / step);
 			map.up = (long) Math.floor(up / step);
 			map.away = (long) Math.floor(away / SHADOW_STEP_AWAY);
@@ -1626,7 +1520,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		for (int i = 0; i < shadowMaps.length; i++) {
 			ShadowMap map = shadowMaps[i];
 			if (map.depth == null) {
-				map.depth = device.createTexture(TextureDesc.of("shadow map " + i, shadowSize, shadowSize, TextureFormat.DEPTH32F, MemoryCategory.FRAME));
+				map.depth = device.createTexture(TextureDesc.of("shadow map " + i, settings.shadowSize(), settings.shadowSize(), TextureFormat.DEPTH32F, MemoryCategory.FRAME));
 				map.target = device.createFramebuffer(new FramebufferDesc("shadow map " + i, List.of(), map.depth));
 				if (!map.target.isComplete())
 					throw new IllegalStateException("a shadow map could not be built: " + map.target.status());
@@ -1781,7 +1675,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				takeMotionView(view);
 				gatherLights(view);
 				// every other light within the setting's distance, as a far lamp (docs/phases/16-far-lamps.md)
-				farLamps.frame(lightSources && engineLighting && lampDistance > LIGHT_RANGE && !Boolean.getBoolean("aetheris.farLampsOff"), lampDistance, LIGHT_RANGE,
+				farLamps.frame(settings.lightSources() && settings.engineLighting() && settings.lampDistance() > LIGHT_RANGE && !Boolean.getBoolean("aetheris.farLampsOff"), settings.lampDistance(), LIGHT_RANGE,
 					terrain, extraLights, addedLights, addedGeneration, lightsChosen, lightCandidates, candidateCount, lightCount, lightsByView, lampsInView, gatheredX,
 					gatheredY, gatheredZ, view.cameraX(), view.cameraY(), view.cameraZ());
 			}
@@ -1982,7 +1876,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (gbufferGuest != null) {
 			device.pushDebugGroup("foreign geometry into the g-buffer");
 			partOcclusion.frame(pyramidBuilt ? pyramid : null, layerSampler);
-			gbufferGuest.drawIntoGbuffer(new GbufferGuest.Frame(device, gbuffer, normalAtlas, specularAtlas, atlasSampler, view, engineLighting, sunTracer, partOcclusion));
+			gbufferGuest.drawIntoGbuffer(new GbufferGuest.Frame(device, gbuffer, normalAtlas, specularAtlas, atlasSampler, view, settings.engineLighting(), sunTracer, partOcclusion));
 			device.popDebugGroup();
 		}
 		timings.end(STRUCTURES);
@@ -1998,7 +1892,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	private void findBending(View view) {
 		bending.begin(gbufferWidth, gbufferHeight);
 		// (with no look the pass bends nothing, and reads neither region)
-		if (look > 0) {
+		if (settings.look() > 0) {
 			if (Boolean.getBoolean("aetheris.bendEverywhere")) {
 				bending.everywhere();
 			} else {
@@ -2026,7 +1920,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** Where the picture may be bent this frame, in words, for the overlay. */
 	public String describeBending() {
-		return look > 0 ? bending.describe() : "off (no look)";
+		return settings.look() > 0 ? bending.describe() : "off (no look)";
 	}
 
 	/** Sable's sub-levels and Create's contraptions, for the integration code that knows them to keep up to date. */
@@ -2178,23 +2072,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		culledCommands = null;
 	}
 
-	/** @param strength how strong the light in the air is, 1 for the standard amount and 0 for none */
-	public void setVolumetric(float strength) {
-		volumetric = strength;
-	}
-
-	/**
-	 * Whether the camera is under water, for the water's own colouring of what is seen through it (shaders/lib/look.glsl).
-	 *
-	 * @param depth   how far below the water's surface the camera is, in blocks
-	 * @param covered whether that surface has something lying on it (ice)
-	 */
-	public void setUnderwater(boolean submerged, float depth, boolean covered) {
-		underwater = submerged ? 1 : 0;
-		underwaterDepth = submerged ? Math.max(0, depth) : 0;
-		underwaterCovered = submerged && covered ? 1 : 0;
-	}
-
 	/**
 	 * Sets, or with null takes away, the tracer that says where the sun reaches solid terrain. With one set, the
 	 * lighting pass reads its answer in place of the shadow maps for solid terrain; with none, everything is as it was
@@ -2214,7 +2091,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		// (moving structures are given to a new tracer whole; a closed one has let go of them itself)
 		structures.setTracer(tracer);
 		// (far terrain is given to it patch by patch, from far terrain's workers)
-		far.setTracer(tracedFarTerrain ? tracer : null);
+		far.setTracer(settings.tracedFarTerrain() ? tracer : null);
 		tracedLight = null;
 		tracerAtlas = null;
 		tracerFailed = false;
@@ -2241,69 +2118,17 @@ public final class TerrainRenderer implements AutoCloseable {
 			terrain.blendedVertices(section));
 	}
 
-	/** Whether still water and smooth blocks mirror what rays find, while there is a tracer (and reflections are on). */
-	public void setTracedReflections(boolean on) {
-		tracedReflections = on;
-	}
-
 	/**
 	 * Whether mirrored rays are sent while there is a tracer: traced reflections and reflections both on. What is to be
 	 * seen in them (creatures, the player) is then given to the tracer even where it casts no traced shadow.
 	 */
 	public boolean mirrorsByRays() {
-		return tracedReflections && reflections;
+		return settings.tracedReflections() && settings.reflections();
 	}
 
-	/** Whether light through glass is bent, while there is a tracer (SunTracer.setBentLight). */
-	public void setTracedRefraction(boolean on) {
-		tracedRefraction = on;
-	}
-
-	/**
-	 * Whether far terrain is in the rays' world while there is a tracer (docs/phases/14-far-terrain-in-the-ray-scene.md): it
-	 * then casts the sun's and moon's traced shadows on everything, its own pixels take the traced answer, and traced
-	 * reflections mirror it. Off, far terrain keeps its own shadow map exactly as without it.
-	 */
-	/** Whether far terrain is given to a tracer now (setTracedFarTerrain, with a tracer set). */
+	/** Whether far terrain is given to a tracer now (RendererSettings.tracedFarTerrain, with a tracer set). */
 	public boolean farTerrainInRays() {
 		return far.inRays();
-	}
-
-	public void setTracedFarTerrain(boolean on) {
-		if (on == tracedFarTerrain)
-			return;
-		tracedFarTerrain = on;
-		far.setTracer(on ? sunTracer : null);
-	}
-
-	/** How strong light that has bounced once is, while there is a tracer: 1 for as the rays find it, 0 for none. */
-	public void setTracedBounce(float strength) {
-		tracedBounce = Math.max(0, strength);
-	}
-
-	/**
-	 * How many of the frame's rays are sent while there is a tracer, where they are traded for the picture
-	 * (docs/phases/15-cost-of-the-frames-rays.md). Both 1 by default, the picture as it was approved.
-	 *
-	 * @param lampRays   1: every lamp in reach is asked about at every pixel, every frame; 2: each pixel asks about half
-	 *                   of them, the half changing every frame, and the other half's answers are taken from the pixels
-	 *                   beside it (half the lamps' rays)
-	 * @param bounceRays one pixel in this many, 1 to 4, is sent a bounced ray each frame, chosen afresh each frame, and
-	 *                   the bounced light is gathered from those (a share of the bounced rays)
-	 */
-	public void setTracedRayShares(int lampRays, int bounceRays) {
-		tracedLampRays = Math.max(1, Math.min(2, lampRays));
-		tracedBounceRays = Math.max(1, Math.min(4, bounceRays));
-	}
-
-	/**
-	 * Whether lamps too faint at a pixel to matter are asked about while there is a tracer (open item RT28,
-	 * docs/phases/15-culling-the-lights.md): 1, every lamp in reach, as the picture was approved (the default); 2, a lamp
-	 * giving a rough surface less than a fiftieth of its lamps' light is not asked about where its way is not proven clear,
-	 * and is taken as stopped there (SunTracer.setFaintLamps).
-	 */
-	public void setTracedFaintLamps(int faintLamps) {
-		tracedFaintLamps = Math.max(1, Math.min(2, faintLamps));
 	}
 
 	public SunTracer sunTracer() {
@@ -2327,7 +2152,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			closeTracedTargets();
 			return;
 		}
-		if (!shadowActive || !engineLighting || layerShown() || gbuffer == null)
+		if (!shadowActive || !settings.engineLighting() || layerShown() || gbuffer == null)
 			return;
 		try {
 			GpuTexture image = sunTracer.depthImage(gbufferWidth, gbufferHeight);
@@ -2361,7 +2186,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			}
 			// Mirrored rays, for still water and smooth blocks. Water is not in the G-buffer, so its surface is drawn first,
 			// depth only, to say where those rays begin.
-			boolean mirroring = tracedReflections && reflections, bouncing = tracedBounce > 0;
+			boolean mirroring = settings.tracedReflections() && settings.reflections(), bouncing = settings.tracedBounce() > 0;
 			GpuTexture mirror = mirroring || bouncing ? sunTracer.mirrorImage() : null;
 			if (mirror != null) {
 				device.clearColor(waterDepthTarget, 0, 1, 0, 0, 0);
@@ -2392,12 +2217,12 @@ public final class TerrainRenderer implements AutoCloseable {
 			for (int i = 0; i < 2; i++)
 				shadowMaps[i].matrix.invert(mapView).get(mapViews, i * 16);
 			GpuBuffer maps = sunTracer.sunMaps(mapViews, 2 * SHADOW_DEPTH);
-			sunTracer.setBentLight(tracedRefraction);
+			sunTracer.setBentLight(settings.tracedRefraction());
 			// (half the lamps at each pixel where so set, the half changing every frame: the lighting pass and the lamps'
 			// steadying are told which, uRayShares and the lamps' region)
-			int half = tracedLampRays >= 2 ? rayTurns++ & 1 : -1;
-			sunTracer.setRayShares(half < 0 ? 0 : 1 + half, tracedBounceRays);
-			sunTracer.setFaintLamps(tracedFaintLamps >= 2 ? FAINT_LAMPS_SHARE : 0);
+			int half = settings.tracedLampRays() >= 2 ? rayTurns++ & 1 : -1;
+			sunTracer.setRayShares(half < 0 ? 0 : 1 + half, settings.tracedBounceRays());
+			sunTracer.setFaintLamps(settings.tracedFaintLamps() >= 2 ? FAINT_LAMPS_SHARE : 0);
 			tracedLight = sunTracer.trace(view.cameraX(), view.cameraY(), view.cameraZ(), uniformBytes.getInt(176), uniformBytes.getInt(180), uniformBytes.getInt(184), uniformBytes.getFloat(192),
 				uniformBytes.getFloat(196), uniformBytes.getFloat(200), uniformBytes.getFloat(336), uniformBytes.getFloat(340), uniformBytes.getFloat(344), tracerLights, lit,
 				mirror != null ? mirrorLight : null);
@@ -2483,7 +2308,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			}
 			lastFrame = false;
 		}
-		boolean air = volumetric > 0;
+		boolean air = settings.volumetric() > 0;
 		if (air && airLamps == null)
 			airLamps = device.createTexture(TextureDesc.of("g-buffer/lamps' reach for the air", Math.max(1, gbufferWidth / 2), Math.max(1, gbufferHeight / 2),
 				TextureFormat.RG32UI, MemoryCategory.FRAME));
@@ -2607,7 +2432,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	private void putLamps(ByteBuffer into, int at) {
 		// (z: 1 with this frame's steadied picture bound, 2 when no pixel has a steadied share and nothing is to be read)
-		into.putFloat(at, eyeBlockLight).putFloat(at + 4, eyeSkyLight).putFloat(at + 8, lampsSteadied ? 1 : lampsNowhere ? 2 : 0)
+		into.putFloat(at, settings.eyeBlockLight()).putFloat(at + 4, settings.eyeSkyLight()).putFloat(at + 8, lampsSteadied ? 1 : lampsNowhere ? 2 : 0)
 			.putFloat(at + 12, lampsKept ? 1 : 0);
 	}
 
@@ -2655,7 +2480,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			return false;
 		gatherTranslucent(view);
 		lateGathered = true;
-		boolean foreign = relightForeign && engineLighting;
+		boolean foreign = settings.relightForeign() && settings.engineLighting();
 		boolean structuresSeeThrough = structures.anyBlended();
 		if (!foreign && items.isEmpty() && !structuresSeeThrough)
 			return false;
@@ -2701,11 +2526,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		return lateRays != null;
 	}
 
-	/** @param amount how much of the look there is (shaders/lib/look.glsl): 0 for the neutral picture to 1 */
-	public void setLook(float amount) {
-		look = Math.max(0, Math.min(1, amount));
-	}
-
 	/**
 	 * Draws the light in the air over the solid world, the clouds, and the water and glass: shafts where the sun's light
 	 * gets past terrain and clouds, and dark air where it does not. It asks the sun's shadow maps: with rays, the sun's
@@ -2718,7 +2538,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * rays), and the lamps' shadow pictures (without rays; with them the pictures may not be drawn at all).
 	 */
 	private void drawVolumetric(View view) {
-		if (volumetric <= 0 || !shadowActive || !engineLighting || layerShown() || gbuffer == null
+		if (settings.volumetric() <= 0 || !shadowActive || !settings.engineLighting() || layerShown() || gbuffer == null
 			|| view.targetWidth() != gbufferWidth || view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
 			return;
 		timings.begin(SHAFTS);
@@ -2747,13 +2567,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		timings.end(SHAFTS);
 	}
 
-	/** Whether the engine draws clouds and their shadows (only while its lighting is on, and where the dimension has clouds). */
-	public void setClouds(boolean on) {
-		clouds = on;
-	}
-
 	private boolean cloudsActive(View view) {
-		return clouds && engineLighting && !Float.isNaN(view.cloudHeight());
+		return settings.clouds() && settings.engineLighting() && !Float.isNaN(view.cloudHeight());
 	}
 
 	/**
@@ -2808,21 +2623,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		skyDrawn = false;
 	}
 
-	/** Whether smooth surfaces and water mirror what the screen shows of the world (only while the engine's lighting is on). */
-	/**
-	 * The world beyond the game's loaded chunks (far.render.FarTerrainRenderer).
-	 *
-	 * @param source       where its tiles come from, or null for none
-	 * @param world        a number that is different for a different world or dimension
-	 * @param nearChunks   how far the game's own terrain reaches
-	 * @param reach        how far out to draw, in chunks
-	 * @param detailBlocks how far from the camera far terrain's columns are one block wide; each coarser level of detail
-	 *                     reaches twice as far as the one before
-	 */
-	public void setFarTerrain(FarTileSource source, boolean on, int world, int nearChunks, int reach, int detailBlocks) {
-		far.want(source, on, world, nearChunks, reach, detailBlocks);
-	}
-
 	/** What far terrain drew last frame, on one short line (FarTerrainRenderer.describeDrawn). */
 	public String describeFarDrawn() {
 		return far.describeDrawn();
@@ -2846,10 +2646,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** Far terrain work and resident mesh, for development benchmarks. */
 	public FarTerrainRenderer.Settlement farTerrainSettlement() {
 		return far.settlement();
-	}
-
-	public void setReflections(boolean on) {
-		reflections = on;
 	}
 
 	/** The game's own colour texture, looked up again only when the game has replaced it. */
@@ -2894,7 +2690,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * been kept for the next frame's reflections (which would otherwise bloom a second time).
 	 */
 	private void drawBloom(View view) {
-		if (bloomStrength <= 0 || !engineLighting || layerShown() || gbuffer == null || view.targetWidth() != gbufferWidth
+		if (settings.bloom() <= 0 || !settings.engineLighting() || layerShown() || gbuffer == null || view.targetWidth() != gbufferWidth
 			|| view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
 			return;
 		device.pushDebugGroup("bloom");
@@ -2923,7 +2719,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	public void beforeHand() {
 		handBeforeKept = false;
 		View view = lastView;
-		if (view == null || !relightForeign || !engineLighting || layerShown() || gbuffer == null || view.targetWidth() != gbufferWidth
+		if (view == null || !settings.relightForeign() || !settings.engineLighting() || layerShown() || gbuffer == null || view.targetWidth() != gbufferWidth
 			|| view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
 			return;
 		GfxDevice.StateScope scope = device.preserveState();
@@ -2935,14 +2731,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 	}
 
-	/** @param strength how strong bloom is: 1 for the standard amount, 0 for none */
-	public void setBloom(float strength) {
-		bloomStrength = Math.max(0, strength);
-	}
-
 	private void keepHistory(View view) {
 		historyValid = false;
-		if (!reflections || !engineLighting || layerShown() && debugLayer != DebugLayer.REFLECTIONS || gbuffer == null || view.targetWidth() != gbufferWidth || view.targetHeight() != gbufferHeight
+		if (!settings.reflections() || !settings.engineLighting() || layerShown() && debugLayer != DebugLayer.REFLECTIONS || gbuffer == null || view.targetWidth() != gbufferWidth || view.targetHeight() != gbufferHeight
 			|| view.depthHandle() != gbufferDepthHandle)
 			return;
 		timings.begin(HISTORY);
@@ -2956,11 +2747,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		previousY = view.cameraY();
 		previousZ = view.cameraZ();
 		historyValid = true;
-	}
-
-	/** Whether entities and whatever else is drawn over the terrain are relit to match it (only while the engine's lighting is on). */
-	public void setRelightForeign(boolean on) {
-		relightForeign = on;
 	}
 
 	/**
@@ -2990,7 +2776,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			writeUniforms(lastView, 0);
 			relightForeign(lastView, false);
 			// a light carried glows, and its glow is spread as the glow of the world was (which is done by now)
-			if (heldReach > 0 && heldSides != 0)
+			if (settings.heldReach() > 0 && settings.heldSides() != 0)
 				drawBloom(lastView);
 		} finally {
 			handBlockLight = -1;
@@ -3015,7 +2801,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	private void relightForeign(View view, boolean timed) {
-		if (!relightForeign || !engineLighting || layerShown() || gbuffer == null || view.targetWidth() != gbufferWidth
+		if (!settings.relightForeign() || !settings.engineLighting() || layerShown() || gbuffer == null || view.targetWidth() != gbufferWidth
 			|| view.targetHeight() != gbufferHeight || view.depthHandle() != gbufferDepthHandle)
 			return;
 		frameColor(view);
@@ -3148,7 +2934,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			textures.add(new TextureBinding(5, tracedMirror, layerSampler));
 		// drawn into the frame's own colour with the glow beside it (lighting off, or no G-buffer: into the frame alone)
 		GpuFramebuffer target = null;
-		if (gbuffer != null && engineLighting && view.targetWidth() == gbufferWidth && view.targetHeight() == gbufferHeight && view.depthHandle() == gbufferDepthHandle) {
+		if (gbuffer != null && settings.engineLighting() && view.targetWidth() == gbufferWidth && view.targetHeight() == gbufferHeight && view.depthHandle() == gbufferDepthHandle) {
 			if (blendedTarget == null || blendedTargetColour != view.colorHandle()) {
 				if (blendedTarget != null)
 					blendedTarget.close();
@@ -3241,8 +3027,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		// (with no normal map in the whole atlas, as with no resource pack that has them, no texture has relief: none is
 		// asked for, and the shader does not go looking in every texel for a height that is not there)
 		// (the motion vectors' view is drawn over the finished picture: to the shaders the picture is shown as it is)
-		uniformBytes.putFloat(160, layerShown() ? debugLayer.ordinal() : 0).putFloat(164, engineLighting ? 1 : 0).putFloat(168, pbrNormals == 0 ? 0 : reliefDepth)
-			.putFloat(172, reliefShadows ? 1 : 0);
+		uniformBytes.putFloat(160, layerShown() ? debugLayer.ordinal() : 0).putFloat(164, settings.engineLighting() ? 1 : 0).putFloat(168, pbrNormals == 0 ? 0 : settings.reliefDepth())
+			.putFloat(172, settings.reliefShadows() ? 1 : 0);
 		uniformBytes.putFloat(336, view.lightX()).putFloat(340, view.lightY()).putFloat(344, view.lightZ()).putFloat(348, 0);
 		uniformBytes.putFloat(352, view.lightRed()).putFloat(356, view.lightGreen()).putFloat(360, view.lightBlue()).putFloat(364, 0);
 		double blockX = Math.floor(view.cameraX()), blockY = Math.floor(view.cameraY()), blockZ = Math.floor(view.cameraZ());
@@ -3258,7 +3044,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		uniformBytes.putInt(304, table.slotCount()).putInt(308, blockCapacity).putInt(312, listCapacity).putInt(316, pass);
 		uniformBytes.putFloat(320, pyramid == null ? 1 : pyramid.width()).putFloat(324, pyramid == null ? 1 : pyramid.height())
-			.putFloat(328, pyramidLevels).putFloat(332, handBlockLight >= 0 ? 1 + 2 * (heldReach > 0 ? heldSides : 0) + Math.min(heldReach, 15) / 16 : 0);
+			.putFloat(328, pyramidLevels).putFloat(332, handBlockLight >= 0 ? 1 + 2 * (settings.heldReach() > 0 ? settings.heldSides() : 0) + Math.min(settings.heldReach(), 15) / 16 : 0);
 		if (handBlockLight >= 0)
 			uniformBytes.putFloat(348, handBlockLight).putFloat(364, handSkyLight);
 		// How much of a day this is, by the game's own light from the sky and not by the sun's strength: at dawn the game's
@@ -3269,8 +3055,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		uniformBytes.putFloat(2896, cloudy ? view.cloudHeight() : 0).putFloat(2900, view.cloudDrift()).putFloat(2904, cloudy ? 1 : 0).putFloat(2908, view.cloudCover());
 		uniformBytes.putFloat(2864, view.sunX()).putFloat(2868, view.sunY()).putFloat(2872, view.sunZ()).putFloat(2876, view.stars());
 		uniformBytes.putFloat(2880, view.moonPhase()).putFloat(2884, skyDrawn ? 1 : 0).putFloat(2888, view.aurora()).putFloat(2892, view.eclipse());
-		frameExposure = exposure(day) * glareAdapt * exposureGain;
-		uniformBytes.putFloat(512, view.seconds()).putFloat(516, waterRipples).putFloat(520, frameExposure)
+		frameExposure = exposure(day) * settings.glareAdapt() * exposureGain;
+		uniformBytes.putFloat(512, view.seconds()).putFloat(516, settings.waterRipples()).putFloat(520, frameExposure)
 			.putFloat(524, 1 - (1 - SKY_FILL_DAY) * day);
 		uniformBytes.putFloat(528, view.skyRed()).putFloat(532, view.skyGreen()).putFloat(536, view.skyBlue()).putFloat(540, 0);
 		// the light sources, each relative to the camera; a carried light goes last, just below the eye
@@ -3281,14 +3067,14 @@ public final class TerrainRenderer implements AutoCloseable {
 			uniformBytes.putFloat(1584 + i * 16, lightLook[i * 4 + 1]).putFloat(1588 + i * 16, lightLook[i * 4 + 2]).putFloat(1592 + i * 16, lightLook[i * 4 + 3])
 				.putFloat(1596 + i * 16, lightShadows != null && lightPlaceOf[i] >= 0 && placeDrawn[lightPlaceOf[i]] ? 2 + lightPlaceOf[i] : 0);
 		}
-		if (heldReach > 0 && lightSources && engineLighting) {
+		if (settings.heldReach() > 0 && settings.lightSources() && settings.engineLighting()) {
 			// With shadow pictures, the light is where it was when they were drawn (within a fifth of a block of the player), so
 			// that light and shadow agree; without, just below the eye. 1.25 tells the shader it has pictures, in the last place.
 			boolean pictured = carriedShadowWanted() && lightShadows != null && !Double.isNaN(carriedX);
 			uniformBytes.putFloat(560 + count * 16, pictured ? (float) (carriedX - view.cameraX()) : 0)
 				.putFloat(564 + count * 16, pictured ? (float) (carriedY - view.cameraY()) : -0.35f)
-				.putFloat(568 + count * 16, pictured ? (float) (carriedZ - view.cameraZ()) : 0).putFloat(572 + count * 16, heldReach);
-			uniformBytes.putFloat(1584 + count * 16, heldRed).putFloat(1588 + count * 16, heldGreen).putFloat(1592 + count * 16, heldBlue)
+				.putFloat(568 + count * 16, pictured ? (float) (carriedZ - view.cameraZ()) : 0).putFloat(572 + count * 16, settings.heldReach());
+			uniformBytes.putFloat(1584 + count * 16, settings.heldRed()).putFloat(1588 + count * 16, settings.heldGreen()).putFloat(1592 + count * 16, settings.heldBlue())
 				.putFloat(1596 + count * 16, pictured ? 1.25f : 1);
 			count++;
 		}
@@ -3296,22 +3082,22 @@ public final class TerrainRenderer implements AutoCloseable {
 		lightFace.get(2608, uniformBytes);
 		uniformBytes.putFloat(2848, (float) (gridX - view.cameraX())).putFloat(2852, (float) (gridY - view.cameraY())).putFloat(2856, (float) (gridZ - view.cameraZ()))
 			.putFloat(2860, lightCells != null && lightCount > 0 ? 1 : 0);
-		uniformBytes.putFloat(2832, view.depthScale()).putFloat(2836, view.depthOffset()).putFloat(2840, volumetric).putFloat(2844, lateRays != null ? 1 : 0);
+		uniformBytes.putFloat(2832, view.depthScale()).putFloat(2836, view.depthOffset()).putFloat(2840, settings.volumetric()).putFloat(2844, lateRays != null ? 1 : 0);
 		// (uEntityShadow.x: far terrain was in this frame's rays, so its pixels too read the traced answer)
 		uniformBytes.putFloat(2816, farTraced() ? 1 : 0);
-		uniformBytes.putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, tracedMirror != null ? 1 : 0).putFloat(2828, bounceTraced ? tracedBounce : 0);
+		uniformBytes.putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, tracedMirror != null ? 1 : 0).putFloat(2828, bounceTraced ? settings.tracedBounce() : 0);
 		uniformBytes.putFloat(RAY_SHARES_AT, tracedLight != null && lampsHalf >= 0 ? 2 : 1).putFloat(RAY_SHARES_AT + 4, Math.max(lampsHalf, 0)).putFloat(RAY_SHARES_AT + 8, 0)
 			.putFloat(RAY_SHARES_AT + 12, 0);
 		previousViewProjection.get(2672, uniformBytes);
 		for (int i = 0; i < 4; i++)
 			uniformBytes.putFloat(BEND_AT + i * 4, bendHeat[i]).putFloat(BEND_AT + 16 + i * 4, bendPortal[i]);
 		uniformBytes.putFloat(2736, (float) (view.cameraX() - previousX)).putFloat(2740, (float) (view.cameraY() - previousY))
-			.putFloat(2744, (float) (view.cameraZ() - previousZ)).putFloat(2748, historyValid && reflections && engineLighting ? 1 : 0);
+			.putFloat(2744, (float) (view.cameraZ() - previousZ)).putFloat(2748, historyValid && settings.reflections() && settings.engineLighting() ? 1 : 0);
 		putLamps(uniformBytes, LAMPS_AT);
 		shadowMaps[0].matrix.get(368, uniformBytes);
 		shadowMaps[1].matrix.get(432, uniformBytes);
-		uniformBytes.putFloat(496, shadowSize).putFloat(500, shadowMaps[1].radius).putFloat(504, shadowActive ? 1 : 0).putFloat(508, shadowMaps[0].radius);
-		uniformBytes.putFloat(2912, farShadowActive ? 1 : 0).putFloat(2916, 1f / far.shadowSize()).putFloat(2920, far.shadowTexelBlocks()).putFloat(2924, bloomStrength);
+		uniformBytes.putFloat(496, settings.shadowSize()).putFloat(500, shadowMaps[1].radius).putFloat(504, shadowActive ? 1 : 0).putFloat(508, shadowMaps[0].radius);
+		uniformBytes.putFloat(2912, farShadowActive ? 1 : 0).putFloat(2916, 1f / far.shadowSize()).putFloat(2920, far.shadowTexelBlocks()).putFloat(2924, settings.bloom());
 		boolean farDrawn = far.drawing();
 		uniformBytes.putFloat(2928, far.coverBlocks()).putFloat(2932, farDrawn ? far.reachBlocks() : 0).putFloat(2936, far.dissolveBlocks()).putFloat(2940, far.bandShare());
 		(farShadowActive ? far.shadowMatrix() : farShadowBuilding).get(2944, uniformBytes);
@@ -3326,7 +3112,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		for (int i = 0; i < skyTerms.length; i++)
 			uniformBytes.putFloat(SKY_TERMS_AT + i * 4, skyTerms[i]);
-		uniformBytes.putFloat(LOOK_AT, look).putFloat(LOOK_AT + 4, underwater).putFloat(LOOK_AT + 8, underwaterDepth).putFloat(LOOK_AT + 12, underwaterCovered);
+		uniformBytes.putFloat(LOOK_AT, settings.look()).putFloat(LOOK_AT + 4, settings.underwater() ? 1 : 0).putFloat(LOOK_AT + 8, settings.underwaterDepth())
+			.putFloat(LOOK_AT + 12, settings.underwaterCovered() ? 1 : 0);
 		uniformBytes.putFloat(JITTER_AT, view.jitterX()).putFloat(JITTER_AT + 4, view.jitterY()).putFloat(JITTER_AT + 8, view.jitterPhase())
 			.putFloat(JITTER_AT + 12, view.jitterPhases());
 		// last frame's main view without its jitter, and how far the camera has moved since (worked out in doubles, so a

@@ -1,6 +1,10 @@
 package com.comedymonkey.aetheris.integration;
 
+import java.util.function.Supplier;
+
 import com.comedymonkey.aetheris.core.EngineSettings;
+import com.comedymonkey.aetheris.far.FarTileSource;
+import com.comedymonkey.aetheris.terrain.RendererSettings;
 
 import net.neoforged.neoforge.common.ModConfigSpec;
 
@@ -283,7 +287,11 @@ public final class AetherisConfig {
 
 	/** The shadow map's size: the setting, held to one of the three sizes offered. */
 	public static int shadowResolution() {
-		int asked = SHADOW_RESOLUTION.get();
+		return shadowResolution(LOADED);
+	}
+
+	private static int shadowResolution(Reading read) {
+		int asked = read.get(SHADOW_RESOLUTION);
 		return asked < 3072 ? 2048 : asked < 6144 ? 4096 : 8192;
 	}
 
@@ -292,7 +300,11 @@ public final class AetherisConfig {
 
 	/** Lamp Distance as set, rounded to the nearest of its steps. */
 	public static int lampDistance() {
-		int asked = LAMP_DISTANCE.get(), nearest = LAMP_DISTANCES.get(0);
+		return lampDistance(LOADED);
+	}
+
+	private static int lampDistance(Reading read) {
+		int asked = read.get(LAMP_DISTANCE), nearest = LAMP_DISTANCES.get(0);
 		for (int step : LAMP_DISTANCES)
 			if (Math.abs(step - asked) < Math.abs(nearest - asked))
 				nearest = step;
@@ -301,5 +313,64 @@ public final class AetherisConfig {
 
 	public static boolean showOverlay() {
 		return SPEC.isLoaded() && SHOW_OVERLAY.get();
+	}
+
+	/** How the settings' values are read: from the config as it is loaded in the game ({@link #LOADED}), from a table in the tests. */
+	public interface Reading {
+		<T> T get(ModConfigSpec.ConfigValue<T> value);
+	}
+
+	/** The config as it is loaded. */
+	public static final Reading LOADED = new Reading() {
+		@Override
+		public <T> T get(ModConfigSpec.ConfigValue<T> value) {
+			return value.get();
+		}
+	};
+
+	/**
+	 * What the terrain renderer is told each frame besides the settings, worked out from the game where the frame is drawn
+	 * (AetherisClient.settings).
+	 *
+	 * @param frameGenerationWanted whether frame generation is wanted, which is given the motion vectors
+	 * @param farSource             where far terrain's tiles come from, or null for none
+	 * @param skyLight              whether this dimension has a sky (far terrain is drawn only under one)
+	 * @param farWorld              a number that is different for a different world or dimension
+	 * @param renderDistance        the game's render distance, in chunks
+	 * @param farDetail             how far from the camera far terrain's columns are one block wide
+	 * @param glareAdapt            how far the eye has closed against glare, 1 for not at all
+	 * @param underwater            whether the camera is under water; how deep, and whether the water has something lying on it
+	 * @param eyeBlockLight         the game's block and sky light where the eye is, 0 to 15
+	 * @param heldLight             the light carried in the hand: its reach, red, green and blue, and the sides it is held on
+	 *                              (RendererSettings.heldSides), or null for none; asked only while held lights are on
+	 */
+	public record Moment(boolean frameGenerationWanted, FarTileSource farSource, boolean skyLight, int farWorld, int renderDistance, int farDetail,
+		float glareAdapt, boolean underwater, float underwaterDepth, boolean underwaterCovered, int eyeBlockLight, int eyeSkyLight, Supplier<float[]> heldLight) {}
+
+	/**
+	 * The terrain renderer's settings for this frame: the one place where each setting the renderer takes is read from the
+	 * config, and put together with what the game says about the moment. (Each used to be a setter of the renderer's,
+	 * called every frame from AetherisClient.settings: review INT-14.) SettingsReachTest holds every value of this config
+	 * either to reaching the record from here or to a reason why it does not.
+	 */
+	public static RendererSettings rendererSettings(Reading read, Moment moment) {
+		// far terrain: out to what the player asks for, and only under a sky
+		int near = moment.renderDistance();
+		int reach = read.get(FAR_TERRAIN);
+		boolean far = reach > near && moment.skyLight() && moment.farSource() != null;
+		float[] held = read.get(HELD_LIGHTS) ? moment.heldLight().get() : null;
+		return new RendererSettings(read.get(ENGINE_LIGHTING), read.get(SHADOWS), read.get(SHADOW_DISTANCE), shadowResolution(read), read.get(RELIGHT_ENTITIES),
+			read.get(WATER_RIPPLES) ? 1 : 0, read.get(REFLECTIONS),
+			// (the temporal upscaler is built on the motion vectors, so they are made while it is on; and frame generation is
+			// given them, so they are made while it is wanted too)
+			read.get(MOTION_VECTORS) || read.get(TEMPORAL_UPSCALER) || read.get(DLSS) || moment.frameGenerationWanted(), read.get(CLOUDS),
+			moment.farSource(), far, moment.farWorld(), near, reach, moment.farDetail(), moment.glareAdapt(), read.get(VOLUMETRIC) / 100f, read.get(LOOK) / 100f,
+			read.get(BLOOM) / 100f, read.get(TRACED_REFLECTIONS), read.get(TRACED_FAR_TERRAIN), read.get(TRACED_BOUNCE) / 100f, read.get(TRACED_REFRACTION),
+			read.get(TRACED_LAMP_RAYS), read.get(TRACED_BOUNCE_RAYS), read.get(TRACED_FAINT_LAMPS), moment.underwater(), moment.underwaterDepth(),
+			moment.underwaterCovered(), moment.eyeBlockLight(), moment.eyeSkyLight(), read.get(LIGHT_SOURCES),
+			// (no farther than the game's render distance: beyond it there are no sections, and so no lamps, to light with)
+			Math.min(lampDistance(read), near * 16), read.get(LIGHT_SHADOWS), held == null ? 0 : held[0], held == null ? 1 : held[1],
+			held == null ? 1 : held[2], held == null ? 1 : held[3], held == null ? 0 : (int) held[4],
+			read.get(PARALLAX) ? read.get(PARALLAX_DEPTH) / 100f : 0, read.get(PARALLAX_SHADOWS));
 	}
 }

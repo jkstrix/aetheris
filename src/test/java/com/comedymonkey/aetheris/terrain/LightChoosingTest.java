@@ -202,7 +202,7 @@ class LightChoosingTest {
 			distances[i] = 1 + i * 0.25;
 		try (Rig rig = new Rig()) {
 			rig.renderer.setExtraLights(row(distances, 6));
-			rig.renderer.setHeldLight(14, 1, 0.75f, 0.5f);
+			TestSettings.set(rig.renderer, "heldReach", 14, "heldRed", 1, "heldGreen", 0.75f, "heldBlue", 0.5f);
 			rig.draw();
 			assertEquals(LIMIT, rig.renderer.lightsInUse());
 			List<Sent> sent = rig.sent();
@@ -246,16 +246,16 @@ class LightChoosingTest {
 	void turningLightSourcesOffGivesNoneAndOnAgainBringsThemBack() {
 		try (Rig rig = new Rig()) {
 			rig.renderer.setExtraLights(row(new double[] {4, 8, 12}, 10));
-			rig.renderer.setHeldLight(14, 1, 1, 1);
+			TestSettings.set(rig.renderer, "heldReach", 14, "heldRed", 1, "heldGreen", 1, "heldBlue", 1);
 			rig.draw();
 			assertEquals(3, rig.renderer.lightsInUse());
 
-			rig.renderer.setLightSources(false);
+			TestSettings.set(rig.renderer, "lightSources", false);
 			rig.draw();
 			assertEquals(0, rig.renderer.lightsInUse());
 			assertEquals(List.of(), rig.sent(), "not even the carried light");
 
-			rig.renderer.setLightSources(true);
+			TestSettings.set(rig.renderer, "lightSources", true);
 			rig.draw();
 			assertEquals(3, rig.renderer.lightsInUse());
 			assertEquals(4, rig.sent().size());
@@ -269,7 +269,7 @@ class LightChoosingTest {
 			rig.renderer.setExtraLights(row(new double[] {4, 8}, 10));
 			rig.draw();
 			assertEquals(2, rig.renderer.lightsInUse());
-			rig.renderer.setEngineLighting(false);
+			TestSettings.set(rig.renderer, "engineLighting", false);
 			rig.draw();
 			assertEquals(0, rig.renderer.lightsInUse());
 			assertEquals(List.of(), rig.sent());
@@ -391,11 +391,11 @@ class LightChoosingTest {
 			assertFalse(AddedLights.isAdded(sent.get(0).blue()), "the other light from outside is of a block's kind");
 
 			// light sources off: none was chosen
-			rig.renderer.setLightSources(false);
+			TestSettings.set(rig.renderer, "lightSources", false);
 			rig.draw();
 			assertFalse(rig.renderer.addedLightInUse(0));
 			assertFalse(rig.renderer.addedLightInUse(2));
-			rig.renderer.setLightSources(true);
+			TestSettings.set(rig.renderer, "lightSources", true);
 			rig.draw();
 			assertTrue(rig.renderer.addedLightInUse(0));
 

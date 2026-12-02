@@ -395,17 +395,17 @@ class SunTracerTest {
 			assertFalse(rig.tracedRead());
 
 			rig.sun = true;
-			rig.renderer.setShadows(false, 64, 1024);
+			TestSettings.set(rig.renderer, "shadows", false, "shadowDistance", 64, "shadowSize", 1024);
 			rig.draw();
 			assertEquals(0, tracer.traces, "shadows switched off");
 			assertFalse(rig.tracedRead());
 
-			rig.renderer.setShadows(true, 64, 1024);
-			rig.renderer.setEngineLighting(false);
+			TestSettings.set(rig.renderer, "shadows", true, "shadowDistance", 64, "shadowSize", 1024);
+			TestSettings.set(rig.renderer, "engineLighting", false);
 			rig.draw();
 			assertEquals(0, tracer.traces, "the engine's lighting switched off");
 
-			rig.renderer.setEngineLighting(true);
+			TestSettings.set(rig.renderer, "engineLighting", true);
 			rig.draw();
 			assertEquals(1, tracer.traces, "and asked again once all is back on");
 			assertTrue(rig.tracedRead());
@@ -525,7 +525,7 @@ class SunTracerTest {
 			assertEquals(1, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT), "the lighting pass: every lamp was asked about");
 			// half the lamps in turn, and one pixel in three's bounced ray: the half changes every frame, and the lighting
 			// pass is told which it was
-			rig.renderer.setTracedRayShares(2, 3);
+			TestSettings.set(rig.renderer, "tracedLampRays", 2, "tracedBounceRays", 3);
 			rig.draw();
 			rig.draw();
 			assertEquals(List.of("0 1", "1 3", "2 3"), tracer.shares);
@@ -534,15 +534,15 @@ class SunTracerTest {
 			rig.draw();
 			assertEquals(0, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT + 4), "and the first again");
 			// out of range is held to what there is; and back to all
-			rig.renderer.setTracedRayShares(7, 9);
+			TestSettings.set(rig.renderer, "tracedLampRays", 7, "tracedBounceRays", 9);
 			rig.draw();
 			assertTrue(tracer.shares.get(tracer.shares.size() - 1).endsWith(" 4"));
-			rig.renderer.setTracedRayShares(1, 1);
+			TestSettings.set(rig.renderer, "tracedLampRays", 1, "tracedBounceRays", 1);
 			rig.draw();
 			assertEquals("0 1", tracer.shares.get(tracer.shares.size() - 1));
 			assertEquals(1, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT));
 			// a frame whose rays gave no answer tells the lighting pass nothing of halves
-			rig.renderer.setTracedRayShares(2, 1);
+			TestSettings.set(rig.renderer, "tracedLampRays", 2, "tracedBounceRays", 1);
 			tracer.answerNothing = true;
 			rig.draw();
 			assertEquals(1, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT));
@@ -554,23 +554,23 @@ class SunTracerTest {
 		try (Rig rig = new Rig()) {
 			rig.solidSection(HERE);
 			Recorder tracer = rig.tracer();
-			rig.renderer.setTracedReflections(false);
-			rig.renderer.setTracedBounce(0);
+			TestSettings.set(rig.renderer, "tracedReflections", false);
+			TestSettings.set(rig.renderer, "tracedBounce", 0);
 			rig.draw();
 			assertNull(tracer.mirrorLight, "neither: no numbers for lighting what such rays meet");
 			assertFalse(tracer.events.contains("mirror image"));
 
-			rig.renderer.setTracedReflections(true);
+			TestSettings.set(rig.renderer, "tracedReflections", true);
 			rig.draw();
 			assertNotNull(tracer.mirrorLight);
 			assertEquals(1, tracer.mirrorLight[10], "mirrored rays only");
 			assertEquals(DAYLIGHT, tracer.mirrorLight[9], 1e-6, "how far it is day");
 
-			rig.renderer.setTracedBounce(0.5f);
+			TestSettings.set(rig.renderer, "tracedBounce", 0.5f);
 			rig.draw();
 			assertEquals(3, tracer.mirrorLight[10], "both");
 
-			rig.renderer.setReflections(false);
+			TestSettings.set(rig.renderer, "reflections", false);
 			rig.draw();
 			assertEquals(2, tracer.mirrorLight[10], "with the game's reflections off, bounced light only");
 		}
@@ -585,9 +585,9 @@ class SunTracerTest {
 			assertFalse(rig.renderer.farTerrainInRays(), "no tracer, nothing to give it to");
 			Recorder tracer = rig.tracer();
 			assertTrue(rig.renderer.farTerrainInRays(), "given while the setting is on (its default)");
-			rig.renderer.setTracedFarTerrain(false);
+			TestSettings.set(rig.renderer, "tracedFarTerrain", false);
 			assertFalse(rig.renderer.farTerrainInRays());
-			rig.renderer.setTracedFarTerrain(true);
+			TestSettings.set(rig.renderer, "tracedFarTerrain", true);
 			assertTrue(rig.renderer.farTerrainInRays());
 			rig.solidSection(HERE);
 			rig.draw();
