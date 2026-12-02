@@ -42,7 +42,7 @@ class EngineShadersTest {
 			.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java"));
 		int camera = renderer.indexOf(".putFloat(FrameUniforms.CAMERA_FRACTION + 12, 0);"), on = renderer.indexOf("u.putFloat(FrameUniforms.CAMERA_FRACTION + 12, MOVING_GRAINS ? 1 : 0);");
 		org.junit.jupiter.api.Assertions.assertTrue(camera > 0 && on > camera);
-		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.movingGrains\", \"false\"))"));
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.movingGrains\", \"true\"))"));
 	}
 
 	@Test

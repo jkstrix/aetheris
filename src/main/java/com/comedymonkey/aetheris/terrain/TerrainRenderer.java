@@ -274,11 +274,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * relief's walk begins, where the light in the air's steps begin, the relight's turned spread) move from frame to frame
 	 * with the jitter's phase while the world is shifted for a temporal filter, DLSS or the engine's own (review SH18;
 	 * lib/pixel_number.glsl): the filter then makes of each its average, the dissolves cross-fades, the shafts and the relief
-	 * without their grain. Nothing changes with no temporal filter on. Free. Off by default until the owner has seen how DLSS
-	 * takes a moving dither (a flicker on the dissolve is what to look for); {@code -Daetheris.movingGrains=true} turns it
-	 * on. Read once.
+	 * without their grain. Nothing changes with no temporal filter on. Free. On by default (the owner's decision of
+	 * 2026-12-02, to report anything strange: a flicker on far terrain's dissolve under DLSS is what to look for);
+	 * {@code -Daetheris.movingGrains=false} keeps the grains still as before. Read once.
 	 */
-	static final boolean MOVING_GRAINS = Boolean.parseBoolean(System.getProperty("aetheris.movingGrains", "false"));
+	static final boolean MOVING_GRAINS = Boolean.parseBoolean(System.getProperty("aetheris.movingGrains", "true"));
 	/**
 	 * Motion vectors (stage U2 of docs/architecture/13-upscaling-and-frame-generation.md): for every pixel, where its
 	 * surface was on the screen last frame (upscale/motion.frag). Made at the frame's size once the world is drawn, while
