@@ -1,9 +1,7 @@
 package com.comedymonkey.aetheris.integration;
 
 import org.joml.Matrix4f;
-import org.lwjgl.glfw.GLFW;
 
-import com.comedymonkey.aetheris.core.ActivationBlocker;
 import com.comedymonkey.aetheris.core.Engine;
 import com.comedymonkey.aetheris.core.EngineController;
 import com.comedymonkey.aetheris.diag.FrameSegments;
@@ -14,23 +12,17 @@ import com.comedymonkey.aetheris.terrain.TerrainStreamer;
 import com.mojang.blaze3d.shaders.FogShape;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.platform.InputConstants;
 
-import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.core.SectionPos;
-import net.minecraft.client.gui.components.toasts.SystemToast;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
-import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
-import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.neoforged.neoforge.common.NeoForge;
 
 /**
@@ -42,15 +34,6 @@ public final class AetherisClient {
 	private static final boolean DEV_SCREENSHOTS = Boolean.getBoolean("aetheris.devScreenshots"), DEV_TRACED = Boolean.getBoolean("aetheris.devTraced");
 
 	public static final String MOD_ID = "aetheris";
-
-	private static final KeyMapping TOGGLE_ENGINE = new KeyMapping("key.aetheris.toggle_engine", KeyConflictContext.IN_GAME,
-		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F10, "key.categories.aetheris");
-	private static final KeyMapping NEXT_LAYER = new KeyMapping("key.aetheris.next_layer", KeyConflictContext.IN_GAME,
-		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F8, "key.categories.aetheris");
-	private static final KeyMapping TOGGLE_LIGHTING = new KeyMapping("key.aetheris.toggle_lighting", KeyConflictContext.IN_GAME,
-		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F7, "key.categories.aetheris");
-	private static final KeyMapping TOGGLE_OVERLAY = new KeyMapping("key.aetheris.toggle_overlay", KeyConflictContext.IN_GAME,
-		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F9, "key.categories.aetheris");
 
 	private static EngineController controller;
 	/** How far the eye has closed against glare, eased from frame to frame (TerrainRenderer.setGlareAdapt). */
@@ -71,12 +54,7 @@ public final class AetherisClient {
 		TestedVersions.logInstalled();
 		// the engine's own Flywheel backend, registered with Flywheel's own as mods are constructed (only with Flywheel there)
 		FlywheelFeed.register();
-		modBus.addListener((RegisterKeyMappingsEvent event) -> {
-			event.register(TOGGLE_ENGINE);
-			event.register(TOGGLE_OVERLAY);
-			event.register(NEXT_LAYER);
-			event.register(TOGGLE_LIGHTING);
-		});
+		modBus.addListener(KeyPresses::register);
 		modBus.addListener(McPbrAtlases::onStitched);
 		modBus.addListener(DrownedGlow::onAddLayers);
 		modBus.addListener(GlowSquidGlow::onAddLayers);
@@ -127,7 +105,7 @@ public final class AetherisClient {
 			DevHooks.HOOKS.afterFrame(controller);
 			WholeFrame.flow(WholeFrame.GAME_BLIT);
 		});
-		NeoForge.EVENT_BUS.addListener(AetherisClient::keys);
+		NeoForge.EVENT_BUS.addListener(AetherisClient::tick);
 		NeoForge.EVENT_BUS.addListener(GameFog::colour);
 		NeoForge.EVENT_BUS.addListener(GameFog::distance);
 		NeoForge.EVENT_BUS.addListener(AetherisVideoScreen::onOpening);
@@ -843,7 +821,7 @@ public final class AetherisClient {
 	/** Whether the captures of entities and block entities have been made (once there was a tracer: their writers are some 17 MB). */
 	private static boolean capturesMade;
 
-	private static void keys(ClientTickEvent.Post event) {
+	private static void tick(ClientTickEvent.Post event) {
 		// (a switched setting for moving structures or Flywheel rebuilds the game's chunks: MovingStructureFeed)
 		MovingStructureFeed.tick(Minecraft.getInstance());
 		// (and what comes off Nether portals, while the engine draws: the look's part of them that is not a shader)
@@ -852,36 +830,6 @@ public final class AetherisClient {
 			RiftParticles.tick(Minecraft.getInstance(), lit);
 			VoidParticles.tick(Minecraft.getInstance(), lit);
 		}
-		while (TOGGLE_LIGHTING.consumeClick()) {
-			boolean on = !AetherisConfig.ENGINE_LIGHTING.get();
-			AetherisConfig.ENGINE_LIGHTING.set(on);
-			AetherisConfig.SPEC.save();
-			Minecraft.getInstance().gui.setOverlayMessage(Component.translatable(on ? "aetheris.lighting.engine" : "aetheris.lighting.vanilla"), false);
-		}
-		while (NEXT_LAYER.consumeClick()) {
-			Engine engine = controller.engine();
-			if (engine == null)
-				continue;
-			TerrainRenderer.DebugLayer layer = engine.terrainRenderer().debugLayer().next();
-			engine.terrainRenderer().setDebugLayer(layer);
-			Minecraft.getInstance().gui.setOverlayMessage(Component.translatable("aetheris.layer", layer.description()), false);
-		}
-		while (TOGGLE_OVERLAY.consumeClick()) {
-			String state = DebugOverlay.cycle();
-			AetherisConfig.SPEC.save();
-			Minecraft.getInstance().gui.setOverlayMessage(Component.translatable("aetheris.overlay", state), false);
-		}
-		while (TOGGLE_ENGINE.consumeClick()) {
-			boolean on = !AetherisConfig.ENABLED.get();
-			AetherisConfig.ENABLED.set(on);
-			AetherisConfig.SPEC.save();
-			// switching on with something in the way changes nothing the player can see, so say why
-			if (on && !controller.blockers().isEmpty()) {
-				ActivationBlocker blocker = controller.blockers().get(0);
-				Minecraft mc = Minecraft.getInstance();
-				SystemToast.addOrUpdate(mc.getToasts(), SystemToast.SystemToastId.PERIODIC_NOTIFICATION,
-					Component.translatable("aetheris.toast.title"), Component.translatable("aetheris.toast.blocked", blocker.message()));
-			}
-		}
+		KeyPresses.consume(controller);
 	}
 }
