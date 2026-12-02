@@ -283,9 +283,25 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
-### Batch 9: merged 2026-12-02, its test waiting for the owner's go
+### Batch 9: passed 2026-12-02
 
-The owner asked on 2026-12-02 that no test that launches the game is started until they say so.
+The test (the owner's go, 2026-12-02; all six runs on `b3a6b9b`, the switches set by the check script's new `-Props`,
+which remakes the tracer after setting them): street at night, lake, hills, average frames a second.
+
+| Run | Street | Lake | Hills | Vulkan's rays on the street, ms (top level; entities' and parts' structures) |
+|---|---|---|---|---|
+| after (all on) | 89.3 | 134.5 | 148.1 | 2.95 (0.106; 0.028) |
+| before (all three off) | 87.2 (-2.4%) | 128.4 (-4.6%) | 140.5 (-5.2%) | 3.22 (0.199; 0.104) |
+| far top level off | 89.9 (+0.6%) | 133.1 (-1.1%) | 145.6 (-1.7%) | |
+| top level refit off | 88.0 (-1.4%) | 130.2 (-3.2%) | 144.5 (-2.5%) | 3.07 (0.159) |
+| shapes refit off | 87.6 (-1.9%) | 130.0 (-3.3%) | 143.3 (-3.2%) | 3.12 (; 0.107) |
+
+The frame rays are faster with the refits, not slower (2.66 ms against 2.76 on the street): ALLOW_UPDATE costs
+tracing nothing measurable, so RT-A2 stays. RT-A4 gains most where far terrain fills the view (hills, lake) and nothing
+measurable on the street. Stills: the street within 0.36 to 0.79 of 255 in every pair; the lake and hills differ along
+every edge by 2.3 to 4.1 of 255 (6 to 11% of pixels) between any two runs, those with the same switches as much as any,
+which is where the jitter falls when the still is taken in daylight: batch 8 (a rearrangement that draws the same)
+showed 7.6 and 7.7% there. Under Khronos's validation layer (the street and the toggles place): **no finding**.
 
 | Item | State | Commit |
 |---|---|---|
@@ -839,13 +855,13 @@ a default without the owner.
     OpenGL work, which item 0's table will show. This is the engine's form of the generic doc's "async compute". A
     Vulkan compute-only queue would not help on its own, because the OpenGL side is the one waiting.
   - [ ] **VK5** Where the hand-over's time goes, and how little of it can be cut from this layer (GPU; risk Medium, difficulty High)
-- [ ] **15. A top level of its own for far terrain** (roadmap item 12)
+- [x] **15. A top level of its own for far terrain** (roadmap item 12)
   - **Change (RT-A4).** Far patches are instances in the main TLAS under mask `0x20`, which no other ray asks for. Build
     a second, small TLAS for them and bind it to the three far queries.
   - **Gain.** Some part of the 1.0 ms far terrain costs in the rays over the lake, and a smaller main TLAS. The answers
     are the same to the bit.
   - **Effort.** M: one more binding and a second build. A cheap experiment with a clear yes or no.
-  - [ ] **RT-A4** Far terrain shares the top level with everything else, though no ray ever asks for both (Ray tracing; risk Low, difficulty Medium). Effect unproven: reproduce before fixing.
+  - [x] **RT-A4** Far terrain shares the top level with everything else, though no ray ever asks for both (Ray tracing; risk Low, difficulty Medium). Effect unproven: reproduce before fixing.
 - [ ] **16. Opacity micromaps for quads with holes** (roadmap item 13)
   - **Change (LMP7, RT-A6).**
     - Leaves, plants, bars and lanterns are a non-opaque geometry alpha-tested in the shader (`TS:2894-2912`).
@@ -857,7 +873,7 @@ a default without the owner.
   - **Also free.** `NO_DUPLICATE_ANY_HIT` is needed for stained glass but not for quads with holes.
   - [ ] **LMP7** Quads with holes could be answered by the acceleration structure itself (opacity micromaps) (Ray tracing; risk Medium, difficulty High)
   - [ ] **RT-A6** Leaves and plants are alpha-tested in the ray loop, seven buffer reads and an atlas read a candidate (Ray tracing; risk Medium, difficulty High). Effect unproven: reproduce before fixing.
-- [ ] **17. Refit the TLAS and the entity sets** (roadmap item 14)
+- [x] **17. Refit the TLAS and the entity sets** (roadmap item 14)
   - **TLAS (RT-A2).**
     - It is built in full every frame with `PREFER_FAST_TRACE`: 0.17–0.20 ms at about 4,400 instances, probably near
       1 ms at 28,000.
@@ -869,7 +885,7 @@ a default without the owner.
     60,000 quads, often every frame. With `ALLOW_UPDATE`, a frame where only positions changed and the quad count did not
     could be an update.
   - **Gain.** 0.1–0.15 ms at usual view distances, more at 32 chunks. It does not improve the worst frame while streaming.
-  - [ ] **RT-A2** The top level is built in full every frame: the refit left over from RT25, assessed (Ray tracing; risk Medium, difficulty Medium)
+  - [x] **RT-A2** The top level is built in full every frame: the refit left over from RT25, assessed (Ray tracing; risk Medium, difficulty Medium)
 - [x] **18. Precise barriers** (roadmap item 16)
   - **Change.**
     - Every GL compute dispatch issues `glMemoryBarrier(GL_ALL_BARRIER_BITS)` (`Gl46Device.java:305, 323`): about 11
