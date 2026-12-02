@@ -4,7 +4,9 @@
 // Built twice. With NO_DISCARD it throws no fragment away, and draws the quads that need none thrown away (no holes, not
 // the End portal's surface: mesh.TerrainVertex.mayDiscard, which must agree with the two tests below). A shader that can
 // discard keeps most cards from testing depth before it runs, and this one is dear; built without, every fragment
-// hidden behind what is already drawn is dropped before it is shaded. Without NO_DISCARD it draws the rest.
+// hidden behind what is already drawn is dropped before it is shaded. Without NO_DISCARD it draws the rest. With
+// ROUGHNESS_AS_GIVEN the roughness is written as the specular map gives it, not widened where the normal map turns within
+// a pixel (review SH20, below).
 
 #include "lib/terrain_frame.glsl"
 #include "lib/rift.glsl"
@@ -187,8 +189,27 @@ void main() {
 
 	oAlbedo = vec4(color.rgb, 1.0);
 	oNormal = vec4(packNormal(normal) * 0.5 + 0.5, 0.0, (vFlags & FLAG_UNSHADED) != 0u ? 1.0 : 0.0);
+	float roughness = 1.0 - specularMap.r;
+#if defined(NO_DISCARD) && !defined(ROUGHNESS_AS_GIVEN)
+	// Seen from far off, several texels of a normal map that tilt differently fall in one pixel. The mip level averages them
+	// into a flatter normal and the roughness does not rise to make up for it, so a polished block with a normal map glitters
+	// as the camera moves: its highlight is drawn as narrow as one texel's, at whichever tilt the pixel happens on (review
+	// SH20). The usual cure (Tokuyoshi and Kaplanyan's, as Filament has it): widen the highlight by how fast the mapped normal
+	// turns across the screen, the change from this pixel to the next standing for the spread of normals within it, its
+	// variance added to the square of GGX's roughness (the square of this perceptual roughness: lib/lighting.glsl) and held
+	// to a fifth. Only where a pixel covers a texel or more of the map: magnified, the map's texels are drawn whole, and the
+	// change at a texel's edge is no spread within a pixel. Where the normal does not turn (a texture with no normal map, as
+	// every vanilla one) nothing changes, to the bit. Only in the variant that throws no fragment away, so that the change
+	// is taken with all four pixels of a square alive: the solid blocks, where polished stone and metal are.
+	vec3 normalAcross = dFdxFine(normal), normalDown = dFdyFine(normal);
+	vec2 texels = vec2(textureSize(uNormalAtlas, 0));
+	float covered = smoothstep(0.5, 1.0, max(length(uvAcross * texels), length(uvDown * texels)));
+	float spread = min(2.0 * 0.15 * (dot(normalAcross, normalAcross) + dot(normalDown, normalDown)), 0.2) * covered;
+	if (engineLit && (vFlags & FLAG_UNSHADED) == 0u && spread > 0.0)
+		roughness = sqrt(sqrt(clamp(roughness * roughness * roughness * roughness + spread, 0.0, 1.0)));
+#endif
 	// (the normal map's own occlusion belongs to the engine's lighting only, for the same reason)
-	oMaterial = vec4(1.0 - specularMap.r, specularMap.g, vOcclusion * (engineLit ? normalMap.b : 1.0), specularMap.b);
+	oMaterial = vec4(roughness, specularMap.g, vOcclusion * (engineLit ? normalMap.b : 1.0), specularMap.b);
 	// LabPBR: alpha 255 means the surface gives off no light; below that it is the strength
 	// What gives off light of its own: what the pack's map says, and the bright parts of a block that is a light (its
 	// bulb, lens or flame, not its dark fitting). Without the second a lit lamp was a painted shape, lit like the wall

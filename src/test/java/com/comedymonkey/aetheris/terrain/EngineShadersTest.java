@@ -52,6 +52,8 @@ class EngineShadersTest {
 		compiles("terrain/gbuffer.frag", Map.of());
 		// (the variant for quads no fragment of which is thrown away)
 		compiles("terrain/gbuffer.frag", Map.of("NO_DISCARD", ""));
+		// (and that variant with the roughness as the specular map gives it: -Daetheris.normalRoughness=false, review SH20)
+		compiles("terrain/gbuffer.frag", Map.of("NO_DISCARD", "", "ROUGHNESS_AS_GIVEN", ""));
 		compiles("terrain/shadow.vert", Map.of("SECTION_TABLE", ""));
 		compiles("terrain/shadow.frag", Map.of());
 		compiles("cull/sections.comp", CulledLists.defines());
@@ -61,6 +63,37 @@ class EngineShadersTest {
 		compiles("terrain/forward.frag", Map.of());
 		compiles("foreign/light.frag", Map.of());
 		compiles("foreign/light.frag", Map.of("FOREIGN_COPY", ""));
+	}
+
+	@Test
+	void aSolidBlocksRoughnessIsWidenedByHowFastItsMappedNormalTurnsAcrossTheScreenAndOtherwiseLeftToTheBit() throws java.io.IOException {
+		// (review SH20) Filament's normal filtering: the variance (0.15 of the squared changes, doubled, held to a fifth) added
+		// to the square of GGX's roughness, which is the square of the perceptual roughness written here (lib/lighting.glsl)
+		String gbuffer = java.nio.file.Files.readString(GlslCompiling.ROOT.resolve("terrain/gbuffer.frag")).replaceAll("\\s+", " ");
+		String lighting = java.nio.file.Files.readString(GlslCompiling.ROOT.resolve("lib/lighting.glsl"));
+		org.junit.jupiter.api.Assertions.assertTrue(lighting.contains("float roughness = max(material.x * material.x, 0.02);"));
+		org.junit.jupiter.api.Assertions.assertTrue(gbuffer.contains("#if defined(NO_DISCARD) && !defined(ROUGHNESS_AS_GIVEN)"));
+		org.junit.jupiter.api.Assertions.assertTrue(gbuffer.contains("float spread = min(2.0 * 0.15 * (dot(normalAcross, normalAcross) + dot(normalDown, normalDown)), 0.2) * covered;"));
+		org.junit.jupiter.api.Assertions.assertTrue(gbuffer.contains("if (engineLit && (vFlags & FLAG_UNSHADED) == 0u && spread > 0.0) roughness = sqrt(sqrt(clamp(roughness * roughness * roughness * roughness + spread, 0.0, 1.0)));"));
+		org.junit.jupiter.api.Assertions.assertTrue(gbuffer.contains("oMaterial = vec4(roughness, specularMap.g,"));
+		// a perceptual roughness written back exactly where nothing is added, and never made smoother where something is
+		for (int step = 0; step <= 255; step++) {
+			float given = step / 255.0f;
+			org.junit.jupiter.api.Assertions.assertTrue(widened(given, 0.0f) == given || Math.abs(widened(given, 0.0f) - given) < 1.0e-6f);
+			org.junit.jupiter.api.Assertions.assertTrue(widened(given, 0.05f) >= given - 1.0e-6f && widened(given, 0.2f) <= 1.0f);
+		}
+		// the most it widens a mirror-smooth surface: to the fourth root of a fifth, two thirds rough
+		org.junit.jupiter.api.Assertions.assertEquals(0.669, widened(0.0f, 0.2f), 0.001);
+		// the switch: on by default, and off builds the variant with the roughness as given
+		String renderer = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("aetheris.mainSources"))
+			.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java"));
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("NORMAL_ROUGHNESS ? Map.of(\"NO_DISCARD\", \"\") : Map.of(\"NO_DISCARD\", \"\", \"ROUGHNESS_AS_GIVEN\", \"\")"));
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.normalRoughness\", \"true\"))"));
+	}
+
+	/** terrain/gbuffer.frag's widening, in floats, where it is applied. */
+	private static float widened(float roughness, float spread) {
+		return (float) Math.sqrt(Math.sqrt(Math.min(Math.max(roughness * roughness * roughness * roughness + spread, 0.0f), 1.0f)));
 	}
 
 	@Test

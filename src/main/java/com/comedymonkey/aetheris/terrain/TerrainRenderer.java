@@ -166,6 +166,14 @@ public final class TerrainRenderer implements AutoCloseable {
 		float x, y, z, distanceSquared;
 	}
 
+	/**
+	 * Whether a solid block's roughness is widened where its normal map turns within a pixel (review SH20; terrain/gbuffer.frag,
+	 * the variant that throws no fragment away), so that the highlights of polished blocks with a resource pack's normal maps
+	 * do not glitter at a distance. Nothing changes without a normal map (vanilla's textures, the built-in pack). A few
+	 * operations a fragment. On by default; {@code -Daetheris.normalRoughness=false} writes the roughness as the specular map
+	 * gives it, as before. Read once.
+	 */
+	static final boolean NORMAL_ROUGHNESS = Boolean.parseBoolean(System.getProperty("aetheris.normalRoughness", "true"));
 	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16;
 	/**
 	 * The culling pass for one face of one light's shadow pictures, whose lists are filled again for each (the passes before
@@ -449,7 +457,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		// be made before the fragment shader runs (CulledLists)
 		this.gbufferPlainProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer, plain",
 			GlslPreprocessor.process("terrain/gbuffer.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
-			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, Map.of("NO_DISCARD", "")).source()));
+			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, NORMAL_ROUGHNESS ? Map.of("NO_DISCARD", "") : Map.of("NO_DISCARD", "", "ROUGHNESS_AS_GIVEN", "")).source()));
 		// (the pass that lights the G-buffer is the one that reads the far shadow map: lib/lighting.glsl)
 		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, Map.of("FAR_SHADOWS", "")).source()));
