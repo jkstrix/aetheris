@@ -283,6 +283,20 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
+### Batch 10: merged 2026-12-02, its test waiting for the owner's go
+
+| Change | State | Commit |
+|---|---|---|
+| 1. OpenGL waits for the rays later | Done: the hand-over split in two (the signal and submission, then a flush and OpenGL's wait just before the first pass that reads the rays); the lamps' shadow pictures and the sun's drawn maps now drawn while Vulkan traces. Left out: far terrain's shadow map (drawn with the solid pass's numbers; not drawn while far terrain is traced), the see-through depth draw (moving structures' placements may change in the entity pass), sorting and gathering (CPU only), clouds (need the blended depth). `-Daetheris.raysWaitLate=false` | `96dc293` |
+| 2. Late rays folded into the frame rays' hand-over | Not done: their starts come from the game's depth after entities, block entities and other mods have drawn, after the frame rays; their answers are read at once by the foreign relight and the blended pass, before DLSS; a queue slot of their own still needs a hand-over | |
+| 3. Two top levels, a precise barrier | Not done: the start-of-frame barrier never waits (each submission waits on OpenGL's signal, given only after OpenGL waited for the previous submission), and it also guards the bottom levels' scratch, the refitted shapes, compaction, LampKeeping's buffers and the late groups. It would pay only with the builds in a submission of their own ahead of the G-buffer, which needs one more hand-over | |
+
+Expected gain is small in a still street (only frames that redraw a lamp's picture or draw sun maps have anything in the
+window): perhaps 0.1 to 0.3 ms with a light carried and moving. Its test: the street at night against
+`-Props aetheris.raysWaitLate=false`, with a light carried and moving and with Traced Far Terrain off (so drawn sun maps
+fall in the window); one run under the validation layer; lamps' shadow edges and the light in the air near lamps
+should not change.
+
 ### Batch 9: passed 2026-12-02
 
 The test (the owner's go, 2026-12-02; all six runs on `b3a6b9b`, the switches set by the check script's new `-Props`,
