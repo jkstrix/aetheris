@@ -152,7 +152,7 @@ class DlssTest {
 		assertTrue(java.nio.file.Files.readString(shaders.resolve("upscale/temporal.frag")).contains("bool own = texelFetch(uMotion, clamp(centre, ivec2(0), last), 0).b > 0.5;"));
 		// off by default: no fourth picture, and DLSS is given none
 		String upscaling = java.nio.file.Files.readString(main.resolve("com/comedymonkey/aetheris/integration/DlssUpscaling.java")).replaceAll("\\s+", " ");
-		assertTrue(upscaling.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.dlssBiasMask\", \"false\"))"));
+		assertTrue(upscaling.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.dlssBiasMask\", \"true\"))"));
 		assertTrue(upscaling.contains("bias = BIAS_MASK ? link.createSharedTexture("));
 		assertTrue(upscaling.contains("bias != null ? Dlss.View.of(bias.onSecond()) : null,"));
 	}

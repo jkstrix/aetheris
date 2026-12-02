@@ -51,10 +51,11 @@ final class DlssUpscaling implements AutoCloseable {
 	 * mask for leaning on this frame's colour (pInBiasCurrentColorMask), which the bridge left empty. Less trailing behind
 	 * walking creatures and turning machinery; but at those pixels DLSS keeps less history, so they may shimmer more where
 	 * they stand still (signs, chests, item frames) and so may water. One more output of the packing pass and one more
-	 * shared picture at the render size, 4 bytes a pixel (8 MB at 2560x1440 drawn whole). Off by default until the owner
-	 * has seen it; {@code -Daetheris.dlssBiasMask=true} turns it on. Read once.
+	 * shared picture at the render size, 4 bytes a pixel (8 MB at 2560x1440 drawn whole). On by default: the owner looked
+	 * with DLSS on and approved it (2026-12-02); {@code -Daetheris.dlssBiasMask=false} gives DLSS no mask, as before. Read
+	 * once.
 	 */
-	static final boolean BIAS_MASK = Boolean.parseBoolean(System.getProperty("aetheris.dlssBiasMask", "false"));
+	static final boolean BIAS_MASK = Boolean.parseBoolean(System.getProperty("aetheris.dlssBiasMask", "true"));
 
 	private final GfxDevice gfx;
 	private final Dlss.Libraries libraries;
