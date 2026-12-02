@@ -615,15 +615,21 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 	bool shown = uFarLamps.x > 1.5;
 	int count = int(uLightInfo.x);
 	// Which lights to look at. The space round the camera is divided into cells of four blocks, 32 by 16 by 32 of them,
-	// and each cell lists the eight lights that matter most in it (TerrainRenderer.sortLightsIntoCells), in a texture two
-	// texels to a cell, each number one more than the light's place in the list. Outside the grid there are none, and
-	// the game's undirected light stands.
+	// and each cell lists the eight lights that matter most in it (ChosenLights.sortLightsIntoCells), in a texture four
+	// texels to a cell, in the first two each number one more than the light's place in the list. Outside the grid there
+	// are none, and the game's undirected light stands.
 	int listed[9];
 	int listedCount = 0;
 	ivec3 cell = ivec3(floor((position - uLightGrid.xyz) * 0.25));
 	bool inNearGrid = uLightGrid.w > 0.5 && all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, ivec3(32, 16, 32)));
+	// The lights that reach the cell and found no place in it, more than eight reaching it (review LMP15): a bit each, in the
+	// cell's last two texels, each number's bytes low first. They gave it no light at all, and in a crowded street a cell
+	// between lamps lost a lamp's pool and colour at its border. They are lit after the eight, by the far rule, as a light
+	// being handed over to the far lamps wholly is (lampHandOver at 1): what stops them the game's light level's guess, no
+	// rays asked of them (the tracer asks them in turn, being read here by nothing else). Read only where the cell is full.
+	uvec2 crowded = uvec2(0u);
 	if (inNearGrid) {
-		ivec2 at = ivec2((cell.y * 32 + cell.x) * 2, cell.z);
+		ivec2 at = ivec2((cell.y * 32 + cell.x) * 4, cell.z);
 		vec4 first = texelFetch(uLightCells, at, 0) * 255.0, second = texelFetch(uLightCells, at + ivec2(1, 0), 0) * 255.0;
 		for (int slot = 0; slot < 4; slot++) {
 			int one = int(first[slot] + 0.5), other = int(second[slot] + 0.5);
@@ -632,12 +638,29 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 			if (other > 0 && other <= count)
 				listed[listedCount++] = other - 1;
 		}
+		if (listedCount == 8) {
+			uvec4 low = uvec4(texelFetch(uLightCells, at + ivec2(2, 0), 0) * 255.0 + 0.5), high = uvec4(texelFetch(uLightCells, at + ivec2(3, 0), 0) * 255.0 + 0.5);
+			crowded = uvec2(low.r | low.g << 8u | low.b << 16u | low.a << 24u, high.r | high.g << 8u | high.b << 16u | high.a << 24u);
+		}
 	}
 	// a carried light is last in the list and in no cell
 	if (count > 0 && uLightColor[count - 1].w > 0.5 && uLightColor[count - 1].w < 1.5)
 		listed[listedCount++] = count - 1;
-	for (int entry = 0; entry < listedCount; entry++) {
-		int i = listed[entry];
+	for (int entry = 0; entry < listedCount || (crowded.x | crowded.y) != 0u; entry++) {
+		// (the cell's own lights, then those crowded out of it, by the far rule)
+		bool farRule = entry >= listedCount;
+		int i;
+		if (!farRule) {
+			i = listed[entry];
+		} else {
+			i = crowded.x != 0u ? findLSB(crowded.x) : 32 + findLSB(crowded.y);
+			if (i < 32)
+				crowded.x &= crowded.x - 1u;
+			else
+				crowded.y &= crowded.y - 1u;
+			if (i >= count)
+				continue;
+		}
 		vec3 to = uLightPlace[i].xyz - position;
 		float reach = uLightPlace[i].w;
 		float away = length(to);
@@ -699,7 +722,7 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 			// Near the edge of the lights chosen it is handed over to the far rule (lampHandOver; farLampsLight lights a far
 			// added light so): that share of its light is stopped as the game's light level of the block it stands at says,
 			// and is not coloured by glass. (One that nothing stops is lit alike by both rules.)
-			float handed = shadowless ? 0.0 : lampHandOver(i);
+			float handed = shadowless ? 0.0 : farRule ? 1.0 : lampHandOver(i);
 			if (handed > 0.0) {
 				float pair = uLightPair[i >> 2][i & 3];
 				float given = pair < 0.5 ? 1.0 : clamp((level - (pair - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
@@ -755,7 +778,7 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		float guess = clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
 		// Near the edge of the lights chosen, a light is handed over to the far rule (lampHandOver), which farLampsLight lights
 		// the far lamps by: in that share, the guess above stands where the rays' answer (or the shadow pictures') would.
-		float handed = lampHandOver(i);
+		float handed = farRule ? 1.0 : lampHandOver(i);
 		float agrees = tracedLightsKnown ? mix(1.0, guess, handed) : guess;
 		float share = nearness * agrees;
 		// a light that gives this place nothing has no shadow worth reading

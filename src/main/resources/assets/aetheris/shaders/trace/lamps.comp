@@ -105,7 +105,8 @@ int lampsListed(vec3 position, out uvec2 listed, out bool inGrid) {
 	ivec3 cell = ivec3(floor((position - uLightGrid.xyz) * 0.25));
 	inGrid = uLightGrid.w > 0.5 && all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, ivec3(32, 16, 32)));
 	if (inGrid) {
-		ivec2 at = ivec2((cell.y * 32 + cell.x) * 2, cell.z);
+		// (four texels a cell, the first two its eight lights: terrain.ChosenLights's CELL_TEXELS)
+		ivec2 at = ivec2((cell.y * 32 + cell.x) * 4, cell.z);
 		vec4 first = texelFetch(uLightCells, at, 0) * 255.0, second = texelFetch(uLightCells, at + ivec2(1, 0), 0) * 255.0;
 		for (int slot = 0; slot < 4; slot++) {
 			int one = int(first[slot] + 0.5), other = int(second[slot] + 0.5);

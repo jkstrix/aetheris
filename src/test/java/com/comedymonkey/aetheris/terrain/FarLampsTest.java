@@ -485,7 +485,8 @@ class FarLampsTest {
 		}
 		// and the steadied share of the rays' answers does not count what is handed over: it takes down only the near part
 		// (with no lamp's share handed, exactly as before)
-		assertTrue(lighting.contains("float handed = shadowless ? 0.0 : lampHandOver(i);"), "a light nothing stops is lit alike by both rules");
+		// (and one crowded out of its cell, lit there wholly by the far rule, review LMP15)
+		assertTrue(lighting.contains("float handed = shadowless ? 0.0 : farRule ? 1.0 : lampHandOver(i);"), "a light nothing stops is lit alike by both rules");
 	}
 
 	// ---- at 48 blocks, as before

@@ -32,6 +32,19 @@ final class ChosenLights {
 	 * camera, each holding the lights that matter most in it (lib/lighting.glsl reads it and must agree).
 	 */
 	private static final int CELL = 4, CELLS_X = 32, CELLS_Y = 16, CELLS_Z = 32, CELL_LIGHTS = 8;
+	/**
+	 * The texels of four bytes a cell takes in the grid's texture: two for the numbers of its eight lights, and two for the
+	 * lights that reach it and did not find a place in it, a bit each (crowded, review LMP15), which lib/lighting.glsl lights
+	 * there by the far rule.
+	 */
+	private static final int CELL_TEXELS = 4;
+	/**
+	 * Whether a light that reaches a cell and did not find one of its eight places is lit there by the far rule (review LMP15):
+	 * it gave the cell no light at all, and in a street where each lamp is two lights (the block and its Veil light) a cell
+	 * between lamps lost a fifth lamp's pool and colour at its border. {@code -Daetheris.crowdedLampsFarRule=false} leaves it
+	 * out, as before. Read once.
+	 */
+	static final boolean CROWDED_BY_FAR_RULE = Boolean.parseBoolean(System.getProperty("aetheris.crowdedLampsFarRule", "true"));
 	/** The most light sources that can have shadows, and the width and height in texels of each of a light's six pictures. */
 	static final int MAX_SHADOWED_LIGHTS = 8;
 	private static final int LIGHT_FACE = 512;
@@ -111,11 +124,14 @@ final class ChosenLights {
 	private boolean[] addedInUse = new boolean[0];
 	/** Which of the chosen lights may have shadow pictures, in order (assignPlaces). */
 	private final int[] picturedLights = new int[MAX_SHADOWED_LIGHTS];
-	// the grid: for each cell the numbers of its lights (one more than the light's place in the list, 0 for none), kept in a
-	// texture two texels to a cell; and where the grid's corner is in the world
+	// the grid: for each cell the numbers of its lights (one more than the light's place in the list, 0 for none), and the
+	// lights that reach it without a place in it, a bit each (review LMP15), kept in a texture four texels to a cell
+	// (CELL_TEXELS); and where the grid's corner is in the world
 	GpuTexture lightCells;
-	private final ByteBuffer cellBytes = ByteBuffer.allocateDirect(CELLS_X * CELLS_Y * 2 * CELLS_Z * 4).order(ByteOrder.nativeOrder());
+	private final ByteBuffer cellBytes = ByteBuffer.allocateDirect(CELLS_X * CELLS_Y * CELL_TEXELS * CELLS_Z * 4).order(ByteOrder.nativeOrder());
 	private final float[] cellScores = new float[CELLS_X * CELLS_Y * CELLS_Z * CELL_LIGHTS];
+	/** For each cell, every light that reaches it, a bit each, whether it found a place in it or not (crowded). */
+	private final long[] cellReached = new long[CELLS_X * CELLS_Y * CELLS_Z];
 	private double gridX, gridY, gridZ;
 	/**
 	 * For each cell of the grid, the lights it lists, a bit each (light i's bit i), cell by cell in the order ((z * CELLS_Y
@@ -355,7 +371,8 @@ final class ChosenLights {
 		for (int i = 0; i < cellBytes.capacity(); i += Long.BYTES)
 			cellBytes.putLong(i, 0L);
 		java.util.Arrays.fill(cellScores, 0);
-		int rowBytes = CELLS_X * CELLS_Y * 2 * 4;
+		java.util.Arrays.fill(cellReached, 0);
+		int rowBytes = CELLS_X * CELLS_Y * CELL_TEXELS * 4;
 		for (int light = 0; light < lightCount; light++) {
 			double x = lightPlace[light * 3] - gridX, y = lightPlace[light * 3 + 1] - gridY, z = lightPlace[light * 3 + 2] - gridZ;
 			float reach = lightLook[light * 4];
@@ -374,33 +391,39 @@ final class ChosenLights {
 						float score = (float) (1 - away / reach);
 						// the cell's weakest place, or an empty one, is given up to a stronger light
 						int cell = (cz * CELLS_Y + cy) * CELLS_X + cx, weakest = 0;
+						cellReached[cell] |= 1L << light;
 						for (int slot = 1; slot < CELL_LIGHTS; slot++)
 							if (cellScores[cell * CELL_LIGHTS + slot] < cellScores[cell * CELL_LIGHTS + weakest])
 								weakest = slot;
 						if (score <= cellScores[cell * CELL_LIGHTS + weakest])
 							continue;
 						cellScores[cell * CELL_LIGHTS + weakest] = score;
-						cellBytes.put(cz * rowBytes + ((cy * CELLS_X + cx) * 2) * 4 + weakest, (byte) (light + 1));
+						cellBytes.put(cz * rowBytes + ((cy * CELLS_X + cx) * CELL_TEXELS) * 4 + weakest, (byte) (light + 1));
 					}
 		}
-		if (lightCells == null)
-			lightCells = device.createTexture(TextureDesc.of("light cells", CELLS_X * CELLS_Y * 2, CELLS_Z, TextureFormat.RGBA8, MemoryCategory.FRAME));
-		// (the buffer is only ever written to by position, so it stands at its start with all of itself remaining)
-		device.writeTexture(lightCells, 0, cellBytes);
-		// the same lists as a bit a light, for the ray tracer (review LMP4)
+		// the same lists as a bit a light, for the ray tracer (review LMP4); and the lights that reach a cell without a place in
+		// it, in its last two texels, low byte first, for the lighting pass to light by the far rule (review LMP15)
 		for (int cz = 0; cz < CELLS_Z; cz++)
 			for (int cy = 0; cy < CELLS_Y; cy++)
 				for (int cx = 0; cx < CELLS_X; cx++) {
-					int at = cz * rowBytes + ((cy * CELLS_X + cx) * 2) * 4;
+					int at = cz * rowBytes + ((cy * CELLS_X + cx) * CELL_TEXELS) * 4;
 					long mask = 0;
 					for (int slot = 0; slot < CELL_LIGHTS; slot++) {
 						int one = cellBytes.get(at + slot) & 0xFF;
 						if (one > 0 && one <= lightCount)
 							mask |= 1L << (one - 1);
 					}
-					cellMasks[(cz * CELLS_Y + cy) * CELLS_X + cx] = mask;
+					int cell = (cz * CELLS_Y + cy) * CELLS_X + cx;
+					cellMasks[cell] = mask;
+					long crowded = CROWDED_BY_FAR_RULE ? cellReached[cell] & ~mask : 0;
+					for (int b = 0; b < 8; b++)
+						cellBytes.put(at + CELL_LIGHTS + b, (byte) (crowded >>> (b * 8)));
 				}
 		cellsMade++;
+		if (lightCells == null)
+			lightCells = device.createTexture(TextureDesc.of("light cells", CELLS_X * CELLS_Y * CELL_TEXELS, CELLS_Z, TextureFormat.RGBA8, MemoryCategory.FRAME));
+		// (the buffer is only ever written to by position, so it stands at its start with all of itself remaining)
+		device.writeTexture(lightCells, 0, cellBytes);
 	}
 
 	/**

@@ -1269,10 +1269,10 @@ class TraceShaderTest {
 		// ChosenLights: the lists from the grid's bytes, a bit a light, cell by cell in the shader's order; given each frame
 		String chosen = spaced(Files.readString(Path.of(System.getProperty("aetheris.mainSources"), "com/comedymonkey/aetheris/terrain/ChosenLights.java")));
 		assertTrue(chosen.contains("private static final int CELL = 4, CELLS_X = 32, CELLS_Y = 16, CELLS_Z = 32, CELL_LIGHTS = 8;"));
-		assertTrue(chosen.contains("int at = cz * rowBytes + ((cy * CELLS_X + cx) * 2) * 4; long mask = 0; for (int slot = 0; slot < CELL_LIGHTS; slot++) { "
+		assertTrue(chosen.contains("int at = cz * rowBytes + ((cy * CELLS_X + cx) * CELL_TEXELS) * 4; long mask = 0; for (int slot = 0; slot < CELL_LIGHTS; slot++) { "
 			+ "int one = cellBytes.get(at + slot) & 0xFF; if (one > 0 && one <= lightCount) mask |= 1L << (one - 1); } "
-			+ "cellMasks[(cz * CELLS_Y + cy) * CELLS_X + cx] = mask;"));
-		assertTrue(chosen.contains("cellBytes.put(cz * rowBytes + ((cy * CELLS_X + cx) * 2) * 4 + weakest, (byte) (light + 1));"), "the bytes the texture is made of");
+			+ "int cell = (cz * CELLS_Y + cy) * CELLS_X + cx; cellMasks[cell] = mask;"));
+		assertTrue(chosen.contains("cellBytes.put(cz * rowBytes + ((cy * CELLS_X + cx) * CELL_TEXELS) * 4 + weakest, (byte) (light + 1));"), "the bytes the texture is made of");
 		assertTrue(chosen.contains("tracer.setLightCells(grid ? cellMasks : null, cellsMade, (float) (gridX - view.cameraX()), (float) (gridY - view.cameraY()), (float) (gridZ - view.cameraZ()));"));
 		assertTrue(chosen.contains("u.putFloat(FrameUniforms.LIGHT_GRID, (float) (gridX - view.cameraX()))"), "the same corner as the lighting pass's");
 		assertTrue(readJava("terrain/FrameRays.java").contains("lights.tellTracer(sunTracer, view);"));
@@ -1348,6 +1348,50 @@ class TraceShaderTest {
 		String keeping = readJava("gfx/vk/LampKeeping.java");
 		assertTrue(keeping.contains("static final boolean PICTURE_FIRST = Boolean.parseBoolean(System.getProperty(\"aetheris.lampPictureFirst\", \"true\"));"));
 		assertTrue(spaced(keeping).contains("MemoryUtil.memPutFloat(region + 76, faint); MemoryUtil.memPutInt(region + 88, PICTURE_FIRST ? 1 : 0);"));
+	}
+
+	/**
+	 * A light crowded out of a cell, reaching it without one of its eight places (review LMP15): the CPU writes the lights
+	 * that reach a cell and are not listed in its last two texels, where the lighting pass reads them back, and lights them
+	 * after the eight by the far rule (handed over wholly), so they give the cell light where they gave none; the lamps'
+	 * steadying reads only the first two texels of the wider cell. The switch writes none.
+	 */
+	@Test
+	void aLightCrowdedOutOfACellIsLitThereByTheFarRule() throws IOException {
+		String chosen = spaced(Files.readString(Path.of(System.getProperty("aetheris.mainSources"), "com/comedymonkey/aetheris/terrain/ChosenLights.java")));
+		String lighting = spaced(Files.readString(ROOT.resolve("lib/lighting.glsl"))), lamps = spaced(Files.readString(ROOT.resolve("trace/lamps.comp")));
+		assertTrue(chosen.contains("private static final int CELL_TEXELS = 4;"));
+		assertTrue(chosen.contains("int cell = (cz * CELLS_Y + cy) * CELLS_X + cx, weakest = 0; cellReached[cell] |= 1L << light;"), "every light that reaches, placed or not");
+		assertTrue(chosen.contains("long crowded = CROWDED_BY_FAR_RULE ? cellReached[cell] & ~mask : 0; for (int b = 0; b < 8; b++) cellBytes.put(at + CELL_LIGHTS + b, (byte) (crowded >>> (b * 8)));"));
+		assertTrue(chosen.contains("TextureDesc.of(\"light cells\", CELLS_X * CELLS_Y * CELL_TEXELS, CELLS_Z, TextureFormat.RGBA8, MemoryCategory.FRAME)"));
+		assertTrue(chosen.contains("static final boolean CROWDED_BY_FAR_RULE = Boolean.parseBoolean(System.getProperty(\"aetheris.crowdedLampsFarRule\", \"true\"));"));
+		// the readers: four texels a cell, the eight in the first two, the crowded in the last two, low byte first
+		assertTrue(lighting.contains("ivec2 at = ivec2((cell.y * 32 + cell.x) * 4, cell.z);") && lamps.contains("ivec2 at = ivec2((cell.y * 32 + cell.x) * 4, cell.z);"));
+		assertTrue(lighting.contains("if (listedCount == 8) { uvec4 low = uvec4(texelFetch(uLightCells, at + ivec2(2, 0), 0) * 255.0 + 0.5), "
+			+ "high = uvec4(texelFetch(uLightCells, at + ivec2(3, 0), 0) * 255.0 + 0.5); "
+			+ "crowded = uvec2(low.r | low.g << 8u | low.b << 16u | low.a << 24u, high.r | high.g << 8u | high.b << 16u | high.a << 24u); }"));
+		// (read only where the cell is full: a light is crowded out only by eight stronger, and before the carried light is added)
+		assertTrue(lighting.indexOf("if (listedCount == 8) {") < lighting.indexOf("// a carried light is last in the list and in no cell"));
+		// lit after the eight, wholly by the far rule
+		assertTrue(lighting.contains("for (int entry = 0; entry < listedCount || (crowded.x | crowded.y) != 0u; entry++) {"));
+		assertTrue(lighting.contains("float handed = shadowless ? 0.0 : farRule ? 1.0 : lampHandOver(i);"));
+		assertTrue(lighting.contains("float handed = farRule ? 1.0 : lampHandOver(i); float agrees = tracedLightsKnown ? mix(1.0, guess, handed) : guess;"));
+		// (handed wholly, none of its light is the rays' or scaled by the steadied share: it goes to the far rule's part)
+		assertTrue(lighting.contains("float given = open * (tracedLightsKnown ? guess : 1.0) * handed;"));
+		assertTrue(lighting.contains("direct += strength * reaches * towards * own * glass * (1.0 - handed);"));
+		assertTrue(lighting.contains("farDirect += strength * given * towards * handedOwn;"));
+		// the packing and the taking apart, step for step
+		for (long crowded : new long[] {0L, 1L, 1L << 62, 0x5555_5555_5555_5555L, 0x7FFF_FFFF_FFFF_FFFFL, 0x0123_4567_89AB_CDEFL}) {
+			byte[] bytes = new byte[8];
+			for (int b = 0; b < 8; b++)
+				bytes[b] = (byte) (crowded >>> (b * 8));
+			// (each byte through a normalised texel: b / 255 * 255 + 0.5, truncated)
+			int[] back = new int[8];
+			for (int b = 0; b < 8; b++)
+				back[b] = (int) ((bytes[b] & 0xFF) / 255.0f * 255.0f + 0.5f);
+			long low = back[0] | back[1] << 8 | back[2] << 16 | (long) back[3] << 24, high = back[4] | back[5] << 8 | back[6] << 16 | (long) back[7] << 24;
+			assertEquals(crowded, low | high << 32);
+		}
 	}
 
 	/** turnAsker, as the shader has it: the place in the group of the pixel that asks a lamp this frame. */
