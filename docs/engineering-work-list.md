@@ -283,7 +283,25 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
-### Batch 10: merged 2026-12-02, its test waiting for the owner's go
+### Batch 10: passed 2026-12-02
+
+The test (all five runs on `6ca4b45`; the check script's new `-Sets` for Traced Far Terrain off): average frames a
+second, the old order (`-Props aetheris.raysWaitLate=false`) to the new, and what OpenGL is held for the frame rays.
+
+| Place | Frames a second | OpenGL held for the frame rays, ms GPU |
+|---|---|---|
+| street at night | 88.4 to 90.8 (+2.8%) | 3.465 to 3.246 |
+| street at noon | 91.5 to 93.7 (+2.4%) | 3.493 to 3.276 |
+| hills | 147.1 to 150.3 (+2.1%) | 1.901 to 1.791 |
+| street at noon, far terrain drawn | 93.0 to 93.4 (+0.4%, within the spread) | 3.208 to 3.135 |
+| hills, far terrain drawn | 151.1 to 153.0 (+1.3%) | 1.786 to 1.659 |
+
+More than the agent's estimate: the wait taken after a flush of its own is held for less, even with little moved into
+the window. Stills: the streets within 0.58 to 1.31 of 255; the hills differ along every edge by 3.3 to 4.3 of 255
+(10 to 13% of pixels), as any two runs there do (batch 9's run without the far top level against batch 10's old order,
+none of batch 10 in either, 13.4%). Under Khronos's validation layer (the street, the hills and the toggles place,
+Traced Far Terrain off): **no finding**. No error of Aetheris's in any run's log. Not covered: a light carried and
+moving (the check cannot move the camera), where the lamps' pictures redraw in the window every frame.
 
 | Change | State | Commit |
 |---|---|---|
@@ -849,7 +867,7 @@ a default without the owner.
 
 ## 6. Larger structural work, when the baseline justifies it
 
-- [ ] **14. Overlap Vulkan with OpenGL, and fewer hand-overs** (roadmap item 10)
+- [x] **14. Overlap Vulkan with OpenGL, and fewer hand-overs** (roadmap item 10)
   - **Now.**
     - OpenGL's queue is held for the whole of Vulkan's ray work: 14.4 ms held against 13.8 ms of Vulkan work in the
       street (RT26). In effect the two run one after the other.
@@ -868,7 +886,7 @@ a default without the owner.
   - **Gain.** 0.1–0.2 ms per hand-over removed (VK5). The overlap is unknown: it is only as large as the independent
     OpenGL work, which item 0's table will show. This is the engine's form of the generic doc's "async compute". A
     Vulkan compute-only queue would not help on its own, because the OpenGL side is the one waiting.
-  - [ ] **VK5** Where the hand-over's time goes, and how little of it can be cut from this layer (GPU; risk Medium, difficulty High)
+  - [x] **VK5** Where the hand-over's time goes, and how little of it can be cut from this layer (GPU; risk Medium, difficulty High)
 - [x] **15. A top level of its own for far terrain** (roadmap item 12)
   - **Change (RT-A4).** Far patches are instances in the main TLAS under mask `0x20`, which no other ray asks for. Build
     a second, small TLAS for them and bind it to the three far queries.
