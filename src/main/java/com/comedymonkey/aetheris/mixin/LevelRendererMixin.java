@@ -6,6 +6,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+
 import com.comedymonkey.aetheris.integration.AetherisClient;
 
 import net.minecraft.client.Camera;
@@ -17,12 +19,36 @@ import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
 
 /**
- * Tells the engine when the game starts and finishes drawing the world. Additive injections only, but for the sky: other mods (Veil,
- * Sable, Flywheel) inject into the same method and must keep finding it as it is
+ * Tells the engine when the game starts and finishes drawing the world, and answers for its terrain where other mods ask the
+ * game about its sections. Additive injections only, but for the sky: other mods (Veil, Sable, Flywheel) inject into the
+ * same method and must keep finding it as it is
  * (docs/architecture/05-compatibility-layer.md, section 1).
  */
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererMixin {
+	/**
+	 * Whether the game's terrain is all drawn, which a mod asks before it takes a picture (Dailies, which waits on it for
+	 * its exports; open item R-D.1). While the engine draws the terrain the game still builds its sections, without their
+	 * geometry, so its own answer (its queue of sections to build is empty) says yes long before the engine's terrain is
+	 * meshed. The game's answer is kept, and the engine's streamer's joined to it (TerrainStreamer.allDrawn, review TR14;
+	 * E7): all is drawn when both have nothing left to build.
+	 */
+	@ModifyReturnValue(method = "hasRenderedAllSections", at = @At("RETURN"))
+	private boolean aetheris$allSectionsDrawn(boolean gameDrawn) {
+		return gameDrawn && AetherisClient.allSectionsDrawn();
+	}
+
+	/**
+	 * How many sections are drawn, which the same mods read (and the debug screen shows): while the engine draws the
+	 * terrain the game's sections have no geometry and its own count is near nothing, so the engine's count of sections
+	 * with something drawn is added to it (TerrainStreamer.drawnSections; E7). What the game still draws itself (Sable's
+	 * sub-levels, where the engine does not draw them) stays in the game's count.
+	 */
+	@ModifyReturnValue(method = "countRenderedSections", at = @At("RETURN"))
+	private int aetheris$sectionsDrawn(int gameDrawn) {
+		return gameDrawn + AetherisClient.drawnSections();
+	}
+
 	@Inject(method = "renderLevel", at = @At("HEAD"))
 	private void aetheris$levelStart(DeltaTracker delta, boolean renderBlockOutline, Camera camera, GameRenderer gameRenderer,
 		LightTexture lightTexture, Matrix4f frustumMatrix, Matrix4f projectionMatrix, CallbackInfo ci) {

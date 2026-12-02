@@ -509,6 +509,22 @@ public final class AetherisClient {
 	}
 
 	/**
+	 * From the mixin, on the render thread: whether every terrain section the engine can draw is drawn, for another mod
+	 * that asks the game before it takes a picture (E7); true when the engine does not draw the terrain, leaving the
+	 * game's own answer to stand.
+	 */
+	public static boolean allSectionsDrawn() {
+		Engine engine = drawsTerrain() ? controller.engine() : null;
+		return engine == null || engine.terrain().allDrawn();
+	}
+
+	/** From the mixin: how many sections the engine draws something of, to add to the game's count (E7); 0 when it does not draw the terrain. */
+	public static int drawnSections() {
+		Engine engine = drawsTerrain() ? controller.engine() : null;
+		return engine == null ? 0 : engine.terrain().drawnSections();
+	}
+
+	/**
 	 * From the mixin: the game is about to draw one of its terrain layers. The engine draws its own terrain at the two
 	 * points that matter: everything opaque where the game draws its solid layer, and everything blended where the game
 	 * draws its translucent layer.
