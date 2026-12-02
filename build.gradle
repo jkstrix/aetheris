@@ -234,6 +234,10 @@ tasks.named('test', Test) {
     // and DevOnlyTest the list of what the jars leave out
     systemProperty 'aetheris.devOnlyList', file('gradle/dev-only.txt').absolutePath
     inputs.file('gradle/dev-only.txt')
+    // ClientJarTest reads the client's jar as the build makes it, the one test of what a player's launcher loads
+    def clientJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    inputs.file(clientJar)
+    doFirst { systemProperty 'aetheris.clientJar', clientJar.get().asFile.absolutePath }
     // FlywheelShaderTest reads Flywheel's and Create's GLSL out of their jars (as files: none of their classes is loaded)
     dependsOn extractCompat
     doFirst {
