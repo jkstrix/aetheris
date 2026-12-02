@@ -59,7 +59,7 @@ public final class AetherisClient {
 		FlywheelFeed.register();
 		modBus.addListener(KeyPresses::register);
 		modBus.addListener(McPbrAtlases::onStitched);
-		// the engine's own specular maps, a resource pack inside the mod (integration.material.BuiltInPbr)
+		// the engine's own normal and specular maps, a resource pack inside the mod (integration.material.BuiltInPbr)
 		modBus.addListener(com.comedymonkey.aetheris.integration.material.BuiltInPbr::register);
 		modBus.addListener(DrownedGlow::onAddLayers);
 		modBus.addListener(GlowSquidGlow::onAddLayers);

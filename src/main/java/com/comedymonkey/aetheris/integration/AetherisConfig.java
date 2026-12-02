@@ -109,7 +109,7 @@ public final class AetherisConfig {
 			.translation("aetheris.options.parallaxDepth")
 			.defineInRange("parallaxDepth", 100, 10, 200);
 		BUILT_IN_PBR = builder
-			.comment("Use Aetheris's own specular maps, which make metals, ores, gems and polished blocks shine. A resource pack with its own maps wins where it has them. Off: only resource packs' maps are used.")
+			.comment("Use Aetheris's own PBR maps for the game's blocks: their surface relief, and the shine of metals, ores, gems and polished blocks. A resource pack with its own maps wins where it has them. Off: only resource packs' maps are used.")
 			.translation("aetheris.options.builtInPbr")
 			.define("builtInPbr", true);
 		RELIGHT_ENTITIES = builder
@@ -306,7 +306,7 @@ public final class AetherisConfig {
 		return nearest;
 	}
 
-	/** Whether the engine's own specular maps are read (integration.material.BuiltInPbr); true before the config loads. */
+	/** Whether the engine's own normal and specular maps are read (integration.material.BuiltInPbr); true before the config loads. */
 	public static boolean builtInPbr() {
 		return !SPEC.isLoaded() || BUILT_IN_PBR.get();
 	}
