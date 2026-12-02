@@ -24,6 +24,8 @@ neoForge {
     runs {
         client {
             client()
+            // -PdevProps=name=value,name=value: system properties given at the start (switches read only once)
+            if (project.hasProperty('devProps')) project.property('devProps').toString().split(',').each { def kv = it.trim().split('=', 2); if (kv.length == 2) systemProperty kv[0], kv[1] }
         }
         // a dev client that opens a world straight away: gradlew runClientWorld -Pworld="New World"
         clientWorld {
