@@ -8,10 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VK12;
 
 /** Frame generation's reasons for not running, in a player's words, and its file checked apart from DLSS's. */
 class FrameGenerationTest {
@@ -58,5 +62,31 @@ class FrameGenerationTest {
 			assertTrue(refused.getMessage().contains("nvngx_dlssg.dll") && refused.getMessage().contains("delete it"), refused.getMessage());
 		}
 		assertTrue(!Files.exists(files.nativeFolder()), "nothing is unpacked before NVIDIA's files are right");
+	}
+
+	@Test
+	void afterAnEvaluationTheBackbufferIsLeftInTheGeneralLayoutAndTheOtherInputsMovedBack() {
+		// (review INT-15: NGX moves the backbuffer to the general layout itself; a barrier from the layout for reading was a
+		// finding every frame)
+		List<String> inputs = List.of("backbuffer", "depth", "motion", "hudless");
+		List<String> outputs = List.of("generated", "real");
+		assertEquals(List.of("depth", "motion", "hudless"), FrameGeneration.movedBack(inputs));
+		assertEquals(List.of("backbuffer", "generated", "real"), FrameGeneration.leftGeneral(inputs, outputs));
+		// every image is in one list or the other, once: each ends in the general layout, as the next frame expects
+		Set<String> all = new HashSet<>(FrameGeneration.movedBack(inputs));
+		all.addAll(FrameGeneration.leftGeneral(inputs, outputs));
+		assertEquals(inputs.size() + outputs.size(), all.size());
+		// without the frame before the interface, and without the real frame's copy
+		assertEquals(List.of("depth", "motion"), FrameGeneration.movedBack(List.of("backbuffer", "depth", "motion")));
+		assertEquals(List.of("backbuffer", "generated"), FrameGeneration.leftGeneral(List.of("backbuffer", "depth", "motion"), List.of("generated")));
+	}
+
+	@Test
+	void theBufferNgxWritesIntoIsMadeToBeAddressedWhereTheDeviceCan() {
+		// (review INT-15: NGX asks its address at every evaluation)
+		int addressed = GeneratedFrames.leftOutUsage(true);
+		assertEquals(VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, addressed & VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
+		assertEquals(VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT, addressed & ~VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
+		assertEquals(VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT, GeneratedFrames.leftOutUsage(false));
 	}
 }

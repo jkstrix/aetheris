@@ -127,7 +127,7 @@ final class GeneratedFrames implements AutoCloseable {
 				evaluated[i] = device.createFence("frame generation: set " + i + " evaluated", true);
 				made.add(evaluated[i]);
 				leftOut[i] = device.createBuffer(new BufferDesc("frame generation: set " + i + " interpolation left out", 16, BufferUsage.CPU_READ_PERSISTENT,
-					MemoryCategory.STAGING), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+					MemoryCategory.STAGING), leftOutUsage(device.addressesBuffers()));
 				made.add(leftOut[i]);
 			}
 			this.commands = device.allocateCommandBuffers(SETS);
@@ -136,6 +136,18 @@ final class GeneratedFrames implements AutoCloseable {
 				closeQuietly(made.get(i));
 			throw e;
 		}
+	}
+
+	/**
+	 * The uses of the buffer NGX writes "interpolation left out" into. NGX asks for its address on the GPU at every
+	 * evaluation, which Vulkan allows only of a buffer made to be addressed: without it Khronos's validation layer
+	 * reported each frame that the buffer lacked VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT (review INT-15). A device
+	 * without the buffer device address feature cannot make such a buffer; NGX asks for the feature's extension, so the
+	 * device frame generation runs on has it.
+	 */
+	static int leftOutUsage(boolean deviceAddressesBuffers) {
+		return VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+			| (deviceAddressesBuffers ? org.lwjgl.vulkan.VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0);
 	}
 
 	/**

@@ -3,6 +3,7 @@ package com.comedymonkey.aetheris.gfx.vk;
 import static org.lwjgl.vulkan.VK10.*;
 
 import java.nio.LongBuffer;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.lwjgl.system.MemoryStack;
@@ -181,8 +182,9 @@ public final class FrameGeneration {
 		 * Records one evaluation into a command buffer of the caller's, which the caller submits (guide 6). The inputs are
 		 * in the general layout, as the shared images are when they change hands, and are moved to the layout for being
 		 * read and back round it; the outputs stay in the general layout, which a storage image needs (guide 6: inputs "in
-		 * a state suitable for reading", outputs "in a state suitable for writing"). The barriers cover all stages, since
-		 * what NGX records inside is its own.
+		 * a state suitable for reading", outputs "in a state suitable for writing"). NGX itself moves the backbuffer to the
+		 * general layout inside the evaluation, so that one is not moved back ({@link #movedBack}). The barriers cover all
+		 * stages, since what NGX records inside is its own.
 		 *
 		 * @param slot      which of the timed evaluations this is, 0 to timedFrames - 1
 		 * @param leftOut   a buffer of at least 4 bytes the CPU can read, into whose first byte NGX writes whether it left
@@ -226,7 +228,7 @@ public final class FrameGeneration {
 				result = NgxBridge.generationEvaluate(ngx.context, handle, commands.address(), handles, ints, floats);
 				if (queries != 0)
 					vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, 2 * slot + 1);
-				Dlss.layouts(commands, inputs, outputs, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, stack);
+				Dlss.layouts(commands, movedBack(inputs), leftGeneral(inputs, outputs), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, stack);
 			}
 			timed[slot] = queries != 0 && !NgxBridge.failed(result);
 			if (NgxBridge.failed(result))
@@ -259,6 +261,24 @@ public final class FrameGeneration {
 				throw new IllegalArgumentException(label() + ": the " + what + " image is " + view.image().width() + "x" + view.image().height() + ", not " + wanted + "x"
 					+ wantedHeight);
 		}
+	}
+
+	/**
+	 * Of an evaluation's inputs (the backbuffer first), those to move back from the layout for reading to the general
+	 * layout once it is recorded: all but the backbuffer. NGX's frame generation leaves the backbuffer in the general
+	 * layout itself: Khronos's validation layer saw it there after every evaluation, and a barrier from the layout for
+	 * reading was a finding each frame (review INT-15). The other inputs it leaves as it found them.
+	 */
+	static <T> List<T> movedBack(List<T> inputs) {
+		return inputs.subList(1, inputs.size());
+	}
+
+	/** What is in the general layout once an evaluation is recorded, and is only made visible, not moved: the backbuffer and the outputs. */
+	static <T> List<T> leftGeneral(List<T> inputs, List<T> outputs) {
+		List<T> left = new ArrayList<>(1 + outputs.size());
+		left.add(inputs.get(0));
+		left.addAll(outputs);
+		return left;
 	}
 
 	private static int viewFormat(Dlss.View view) {

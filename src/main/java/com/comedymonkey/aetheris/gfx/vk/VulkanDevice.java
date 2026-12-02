@@ -117,6 +117,8 @@ import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
 import org.lwjgl.vulkan.VkQueue;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
 import org.lwjgl.vulkan.VkSamplerCreateInfo;
+import org.lwjgl.vulkan.EXTDebugUtils;
+import org.lwjgl.vulkan.VkDebugUtilsObjectNameInfoEXT;
 import org.lwjgl.vulkan.VkSemaphoreCreateInfo;
 import org.lwjgl.vulkan.VkSemaphoreGetWin32HandleInfoKHR;
 import org.lwjgl.vulkan.VkShaderModuleCreateInfo;
@@ -825,6 +827,16 @@ public final class VulkanDevice implements ComputeDevice {
 	private final int family;
 	private final long commandPool;
 	private final boolean rayTracing;
+	/**
+	 * Whether buffers can be made to be addressed by the GPU (the buffer device address feature is on): with ray tracing,
+	 * or for a library that asks for the extension (NGX's frame generation asks the address of the buffer it is given).
+	 */
+	private final boolean addressesBuffers;
+	/**
+	 * Whether objects are given their labels as names for the validation layer and for tools (VK_EXT_debug_utils, which
+	 * the instance has only when the layer is wanted), so that a finding names the object and not only its handle.
+	 */
+	private final boolean namesObjects;
 	/** Whether surfaces and swapchains can be made ({@link Extensions#PRESENTATION} was asked for). */
 	private final boolean presentation;
 	private final String name;
@@ -901,8 +913,8 @@ public final class VulkanDevice implements ComputeDevice {
 	private final Object queueLock = new Object();
 	private boolean closed;
 
-	private VulkanDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice device, VkQueue queue, int family, long commandPool, boolean rayTracing, boolean presentation,
-		String name, int vendorId, int deviceId, byte[] cacheUuid, Path pipelineCacheFile) {
+	private VulkanDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice device, VkQueue queue, int family, long commandPool, boolean rayTracing,
+		boolean addressesBuffers, boolean presentation, String name, int vendorId, int deviceId, byte[] cacheUuid, Path pipelineCacheFile) {
 		this.instance = instance;
 		this.physical = physical;
 		this.device = device;
@@ -910,6 +922,8 @@ public final class VulkanDevice implements ComputeDevice {
 		this.family = family;
 		this.commandPool = commandPool;
 		this.rayTracing = rayTracing;
+		this.addressesBuffers = addressesBuffers;
+		this.namesObjects = instance.getCapabilities().VK_EXT_debug_utils;
 		this.presentation = presentation;
 		this.name = name;
 		LIVE.add(this);
@@ -950,6 +964,48 @@ public final class VulkanDevice implements ComputeDevice {
 	public boolean rayTracing() {
 		return rayTracing;
 	}
+
+	/** Whether a buffer can be made with VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, so that it has an address on the GPU. */
+	public boolean addressesBuffers() {
+		return addressesBuffers;
+	}
+
+	/**
+	 * Whether a device made with these is made with the buffer device address feature on: acceleration structures are
+	 * addressed by it, and a library that addresses buffers itself (DLSS) asks for its extension, which is what the
+	 * feature exists for.
+	 */
+	static boolean addressesBuffers(boolean rayTracing, List<String> deviceExtensions) {
+		return rayTracing || deviceExtensions.contains("VK_KHR_buffer_device_address");
+	}
+
+	/**
+	 * Gives an object its label as its name, for the validation layer's findings and for tools such as Nsight; nothing
+	 * when the instance has no VK_EXT_debug_utils (it has it only when the validation layer is wanted).
+	 *
+	 * @param type the object's VkObjectType
+	 */
+	private void name(int type, long handle, String label) {
+		if (!namesObjects || handle == VK_NULL_HANDLE)
+			return;
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			// (a name is only an aid: what the driver answers is not looked at)
+			EXTDebugUtils.vkSetDebugUtilsObjectNameEXT(device, VkDebugUtilsObjectNameInfoEXT.calloc(stack)
+				.sType$Default()
+				.objectType(type)
+				.objectHandle(handle)
+				.pObjectName(stack.UTF8Safe(objectName(label))));
+		}
+	}
+
+	/** The name an object is given: its label, marked as the mod's, and short enough for a finding to stay readable. */
+	static String objectName(String label) {
+		String named = label == null || label.isBlank() ? "aetheris" : "aetheris: " + label;
+		return named.length() <= OBJECT_NAME_LENGTH ? named : named.substring(0, OBJECT_NAME_LENGTH - 3) + "...";
+	}
+
+	/** The longest name {@link #objectName} gives. */
+	static final int OBJECT_NAME_LENGTH = 120;
 
 	/** The card's name. */
 	public String name() {
@@ -1017,6 +1073,7 @@ public final class VulkanDevice implements ComputeDevice {
 			boolean rayTracing = device != null;
 			if (device == null)
 				device = createDevice(physical, family, false, wanted, stack);
+			boolean addressesBuffers = addressesBuffers(rayTracing, wanted);
 			if (device == null)
 				throw new IllegalStateException("Vulkan would not create a device on " + name);
 
@@ -1031,7 +1088,7 @@ public final class VulkanDevice implements ComputeDevice {
 				.queueFamilyIndex(family), null, handle), "creating the command pool");
 			long commandPool = handle.get(0);
 
-			VulkanDevice made = new VulkanDevice(instance, physical, device, queue, family, commandPool, rayTracing, presentation, name, properties.vendorID(),
+			VulkanDevice made = new VulkanDevice(instance, physical, device, queue, family, commandPool, rayTracing, addressesBuffers, presentation, name, properties.vendorID(),
 				properties.deviceID(), cacheUuid, pipelineCacheFile);
 			if (budget)
 				made.heapsReported = DeviceHeaps.register(name, made::heaps);
@@ -1098,7 +1155,7 @@ public final class VulkanDevice implements ComputeDevice {
 			}
 			// acceleration structures are addressed by buffer device address, a Vulkan 1.2 feature; a library that addresses
 			// buffers itself (DLSS) asks for its extension, and the feature is what that extension exists for
-			if (rayTracing || extra.contains("VK_KHR_buffer_device_address"))
+			if (addressesBuffers(rayTracing, extra))
 				chain = VkPhysicalDeviceVulkan12Features.calloc(stack).sType$Default().pNext(chain).bufferDeviceAddress(true).address();
 			features.pNext(chain);
 			info.pNext(features.address());
@@ -1223,8 +1280,8 @@ public final class VulkanDevice implements ComputeDevice {
 		if (desc.usage() == BufferUsage.DYNAMIC && (usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0)
 			throw new IllegalArgumentException(desc.label() + ": a dynamic buffer is filled by copies, and was not made to be copied into");
 		boolean addressed = (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0;
-		if (addressed && !rayTracing)
-			throw new IllegalStateException(desc.label() + ": buffers are addressed by the GPU only on a device with ray tracing");
+		if (addressed && !addressesBuffers)
+			throw new IllegalStateException(desc.label() + ": buffers are addressed by the GPU only on a device with ray tracing or buffer device address");
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			LongBuffer handle = stack.mallocLong(1);
 			check(vkCreateBuffer(device, VkBufferCreateInfo.calloc(stack).sType$Default().size(desc.sizeBytes()).usage(usage).sharingMode(VK_SHARING_MODE_EXCLUSIVE), null,
@@ -1252,6 +1309,7 @@ public final class VulkanDevice implements ComputeDevice {
 					mapped = pointer.get(0);
 				}
 				long address = addressed ? vkGetBufferDeviceAddress(device, VkBufferDeviceAddressInfo.calloc(stack).sType$Default().buffer(buffer)) : 0;
+				name(VK_OBJECT_TYPE_BUFFER, buffer, desc.label());
 				long own = memory;
 				// (freeing mapped memory unmaps it)
 				VulkanResources.Entry entry = resources.add("buffer", desc.label(), desc.sizeBytes(), desc.category(), owner, () -> {
@@ -1308,8 +1366,8 @@ public final class VulkanDevice implements ComputeDevice {
 	private SharedBuffer sharedBuffer(BufferDesc desc, int usage, boolean waitOnClose) {
 		requireOpen();
 		boolean addressed = (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0;
-		if (addressed && !rayTracing)
-			throw new IllegalStateException(desc.label() + ": buffers are addressed by the GPU only on a device with ray tracing");
+		if (addressed && !addressesBuffers)
+			throw new IllegalStateException(desc.label() + ": buffers are addressed by the GPU only on a device with ray tracing or buffer device address");
 		if (desc.usage() != BufferUsage.GPU_ONLY)
 			throw new IllegalArgumentException(desc.label() + ": a shared buffer is in the card's own memory (GPU_ONLY)");
 		try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -1333,6 +1391,7 @@ public final class VulkanDevice implements ComputeDevice {
 				check(vkBindBufferMemory(device, buffer, memory, 0), "binding a shared buffer's memory");
 				long exported = exportMemory(memory, stack), own = memory;
 				long address = addressed ? vkGetBufferDeviceAddress(device, VkBufferDeviceAddressInfo.calloc(stack).sType$Default().buffer(buffer)) : 0;
+				name(VK_OBJECT_TYPE_BUFFER, buffer, desc.label());
 				VulkanResources.Entry entry = resources.add("shared buffer", desc.label(), desc.sizeBytes(), desc.category(), VulkanResources.Owner.CALLER, () -> {
 					if (waitOnClose)
 						waitIdleUnlessClosing();
@@ -1407,6 +1466,7 @@ public final class VulkanDevice implements ComputeDevice {
 				memory = allocateExported(requirements, dedicated ? VkMemoryDedicatedAllocateInfo.calloc(stack).sType$Default().image(image) : null, stack);
 				check(vkBindImageMemory(device, image, memory, 0), "binding a shared image's memory");
 				long exported = exportMemory(memory, stack), own = memory;
+				name(VK_OBJECT_TYPE_IMAGE, image, label);
 				VulkanResources.Entry entry = resources.add("shared image", label, requirements.size(), MemoryCategory.FRAME, VulkanResources.Owner.CALLER, () -> {
 					waitIdleUnlessClosing();
 					vkDestroyImage(device, image, null);
@@ -1491,6 +1551,7 @@ public final class VulkanDevice implements ComputeDevice {
 					"allocating " + label);
 				memory = handle.get(0);
 				check(vkBindImageMemory(device, image, memory, 0), "binding " + label);
+				name(VK_OBJECT_TYPE_IMAGE, image, label);
 				long own = memory;
 				VulkanResources.Entry entry = resources.add("image", label, requirements.size(), category, VulkanResources.Owner.CALLER, () -> {
 					vkDestroyImage(device, image, null);
@@ -1515,6 +1576,7 @@ public final class VulkanDevice implements ComputeDevice {
 			LongBuffer handle = stack.mallocLong(1);
 			check(vkCreateImageView(device, info, null, handle), "creating a view of " + label);
 			long view = handle.get(0);
+			name(VK_OBJECT_TYPE_IMAGE_VIEW, view, label);
 			return new ImageView(resources.add("image view", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyImageView(device, view, null)), view);
 		}
 	}

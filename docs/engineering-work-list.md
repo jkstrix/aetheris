@@ -568,6 +568,13 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
   expected in `GENERAL` found `UNDEFINED`. Each reported ten times and then muted. No earlier validation run switched
   frame generation on during a session. To find which of the mod's objects each is (name the buffers and images) and
   correct the usages and layouts (gfx/vk/GeneratedFrames.java, FrameGeneration, the presenter). For batch 5.
+  Found from batch 4's log: (1) is each set's "interpolation left out" buffer, whose address NGX asks at every
+  evaluation: now made with `SHADER_DEVICE_ADDRESS` where the device has the feature (NGX asks for its extension). (2) is
+  the backbuffer (the presenter's frame), which NGX itself moves to `GENERAL` inside the evaluation: the barrier after it
+  no longer names `SHADER_READ_ONLY_OPTIMAL` for that image. (3) is about NGX's own images, which NGX names
+  `nv.ngx.dlssg.resource` and first uses in `GENERAL` without moving them out of `UNDEFINED`, once each at a feature's
+  first evaluation; the mod has no handle on them, so it cannot move them, and the finding is now logged as information
+  about NGX, not as an error. With the layer on, the device names its buffers, images and views by their labels.
 
 - [ ] **INT-3** One renderer that throws switches the capture off for every entity (or block entity) for the session, and other mods' renderers are run outside the pass they were written for (Correctness; risk Low, difficulty Low-Med)
 - [ ] **INT-1** The Flywheel backend extends Flywheel's internal classes, with no version pin and no guard where Flywheel calls it (Correctness; risk Low, difficulty Low)
