@@ -283,6 +283,13 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
+### Batch 8, in progress
+
+Three agents in worktrees, by the files each owns, so their work does not collide: the Vulkan classes (TD12's
+TracedSun, LampKeeping and VulkanDevice; SH22) on branch `b8vk`; the terrain renderer (TR13; TD12's TerrainRenderer and
+FarTerrainRenderer; INT-14 with `AetherisClient.settings`) on `b8ter`; the integration layer (TD12's AetherisClient
+apart from `settings`; TD18, TD16, TD13, TD14, TD21) on `b8int`.
+
 ### Batch 7: merged 2026-12-02, waiting for the owner's launcher test
 
 | Item | State | Commit |
