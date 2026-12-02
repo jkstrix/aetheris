@@ -8,6 +8,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.comedymonkey.aetheris.integration.AetherisClient;
+import com.comedymonkey.aetheris.integration.HandRelight;
 import com.comedymonkey.aetheris.integration.PortalCrossing;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
@@ -91,7 +92,7 @@ public abstract class GameRendererMixin {
 
 	@Inject(method = "renderItemInHand", at = @At("HEAD"))
 	private void aetheris$handToBeDrawn(Camera camera, float partialTick, Matrix4f projection, CallbackInfo ci) {
-		AetherisClient.handToBeDrawn();
+		HandRelight.toBeDrawn();
 	}
 
 	/**
@@ -103,11 +104,11 @@ public abstract class GameRendererMixin {
 	@Inject(method = "renderItemInHand", at = @At(value = "INVOKE",
 		target = "Lnet/minecraft/client/renderer/ScreenEffectRenderer;renderScreenEffect(Lnet/minecraft/client/Minecraft;Lcom/mojang/blaze3d/vertex/PoseStack;)V"))
 	private void aetheris$handsDrawn(Camera camera, float partialTick, Matrix4f projection, CallbackInfo ci) {
-		AetherisClient.handsDrawn(camera);
+		HandRelight.handsDrawn(camera);
 	}
 
 	@Inject(method = "renderItemInHand", at = @At("RETURN"))
 	private void aetheris$handDrawn(Camera camera, float partialTick, Matrix4f projection, CallbackInfo ci) {
-		AetherisClient.handFinished(camera);
+		HandRelight.finished(camera);
 	}
 }
