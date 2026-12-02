@@ -36,7 +36,7 @@ public record FarServerLimits(boolean enabled, int maxDistance, int bytesPerSeco
 	 * a player.
 	 */
 	public static final FarServerLimits DEFAULTS = new FarServerLimits(true, 8192, 512_000, 1024, 16384, 8, 20, true, 2, 256, 32, 40, false,
-		16, 32L << 20, 0, 64);
+		16, 32L << 20, 0, 0);
 
 	/**
 	 * The limits to serve by after the config has been reloaded while the server runs (review FS4): the new figures,

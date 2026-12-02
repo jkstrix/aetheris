@@ -327,12 +327,27 @@ public final class FarServing implements AutoCloseable {
 		}
 	}
 
-	/** Hands waiting chunks to the generator, one player at a time in turn, up to what it may hold at once. */
+	/**
+	 * Hands chunks to the generator, up to what it may hold at once: first what players asked for tile by tile, one
+	 * player at a time in turn; then what an operator asked for (generate); then, where the server is set to, the
+	 * ground round players (walk). Players' own requests and the walk only with generation switched on; an operator's
+	 * whatever it says.
+	 */
 	private void feedGeneration(Session[] all) {
 		Generator generator = this.generator;
-		if (generator == null || !limits.generation() || all.length == 0)
+		if (generator == null)
 			return;
 		int room = limits.generationInFlight() - generator.pending();
+		boolean players = limits.generation() && all.length > 0;
+		if (players)
+			room = feedPlayers(all, generator, room);
+		room = feedJobs(generator, room);
+		if (players)
+			walk(all, generator, room);
+	}
+
+	/** Players' requests, as feedGeneration says. @return the room left; nought when the generator is full */
+	private int feedPlayers(Session[] all, Generator generator, int room) {
 		boolean any = true;
 		while (room > 0 && any) {
 			any = false;
@@ -362,12 +377,12 @@ public final class FarServing implements AutoCloseable {
 							session.generation.addAndMoveToFirst(chunk);
 					}
 					generationStart++;
-					return;
+					return 0;
 				}
 			}
 		}
 		generationStart++;
-		walk(all, generator, room);
+		return room;
 	}
 
 	/**
@@ -452,6 +467,97 @@ public final class FarServing implements AutoCloseable {
 			}
 		}
 		walkStart++;
+	}
+
+	// ---- an operator's requests to generate (FarCommands' "generate"; the owner's decision of 2026-12-02, FS9)
+
+	/** The most an operator may ask for at once, in chunks from the centre: a square of 1,025 chunks a side. */
+	public static final int MOST_GENERATION_RADIUS = 512;
+
+	/** One request to generate: the chunks round a centre out to a radius, nearest first, and how far it has got. */
+	private static final class GenerationJob {
+		final Dimension dimension;
+		final int centreX, centreZ, radius;
+		final long[] ring;
+		final Consumer<String> told;
+		int at, asked;
+
+		GenerationJob(Dimension dimension, int centreX, int centreZ, int radius, Consumer<String> told) {
+			this.dimension = dimension;
+			this.centreX = centreX;
+			this.centreZ = centreZ;
+			this.radius = radius;
+			this.ring = FarFrontier.ring(radius);
+			this.told = told;
+		}
+
+		String describe() {
+			return String.format(java.util.Locale.ROOT, "%s round chunk %d, %d out to %d chunks: %d of %d chunks looked at, %d sent to be generated", dimension.id(),
+				centreX, centreZ, radius, at, ring.length, asked);
+		}
+	}
+
+	/** The operator's requests, oldest first; done one after another. Server thread. */
+	private final List<GenerationJob> jobs = new ArrayList<>();
+
+	/**
+	 * Has every chunk round a centre out to a radius generated that the store holds no generated or seen tile for,
+	 * nearest first, beside what players ask for and within the same limits, whether or not generation for players is
+	 * switched on. Server thread.
+	 *
+	 * @param told what is said when it is done
+	 * @return how many chunks it will look at
+	 */
+	public int generate(Dimension dimension, int centreX, int centreZ, int radius, Consumer<String> told) {
+		GenerationJob job = new GenerationJob(dimension, centreX, centreZ, Math.max(0, Math.min(radius, MOST_GENERATION_RADIUS)), told);
+		jobs.add(job);
+		return job.ring.length;
+	}
+
+	/** One line about each operator's request still under way, the one being done first. Server thread. */
+	public List<String> generationJobs() {
+		List<String> lines = new ArrayList<>();
+		for (GenerationJob job : jobs)
+			lines.add(job.describe());
+		return lines;
+	}
+
+	/** Gives up every operator's request; what was sent already is still generated. Server thread. @return how many */
+	public int stopGeneration() {
+		int stopped = jobs.size();
+		jobs.clear();
+		return stopped;
+	}
+
+	/** The operator's requests, as feedGeneration says. @return the room left; nought when the generator is full */
+	private int feedJobs(Generator generator, int room) {
+		int looks = WALK_LOOKS_A_TICK;
+		while (room > 0 && looks > 0 && !jobs.isEmpty()) {
+			GenerationJob job = jobs.get(0);
+			boolean found = false;
+			int chunkX = 0, chunkZ = 0;
+			for (; job.at < job.ring.length && looks > 0; job.at++) {
+				looks--;
+				chunkX = job.centreX + (int) (job.ring[job.at] >> 32);
+				chunkZ = job.centreZ + (int) job.ring[job.at];
+				if (job.dimension.tiles.kind(new FarTileKey(0, chunkX, chunkZ)) < FarTile.KIND_GENERATED) {
+					found = true;
+					break;
+				}
+			}
+			if (found) {
+				if (!generator.request(job.dimension, chunkX, chunkZ))
+					return 0;
+				generationAsked.increment();
+				job.asked++;
+				job.at++;
+				room--;
+			} else if (job.at >= job.ring.length) {
+				jobs.remove(0);
+				job.told.accept("Far terrain generation done: " + job.describe());
+			}
+		}
+		return room;
 	}
 
 	// ---- network threads

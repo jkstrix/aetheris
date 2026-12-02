@@ -1078,6 +1078,48 @@ class FarServingTest {
 		assertTrue(generator.asked.isEmpty(), "no radius");
 	}
 
+	/**
+	 * FS9, the owner's decision of 2026-12-02: the server makes no ground round players unless its owner sets a radius
+	 * (the default is none), and an operator generates an area instead: every chunk round a centre out to a radius not
+	 * generated or seen already, nearest first, within the generator's limits, with generation for players switched off,
+	 * and says so when it is done.
+	 */
+	@Test
+	void anOperatorGeneratesAnAreaNearestFirstWithGenerationForPlayersOffAndTheDefaultWalksNobody() {
+		assertEquals(0, FarServerLimits.DEFAULTS.generationRadius(), "no ground made round players unless the owner says");
+		FarServing serving = serving(new FarServerLimits(true, 1000, 10_000_000, 8, 16, 4, 20, false, 1, 8, 4, 10, false, 16, 1 << 20, 0, 0));
+		FakeGenerator generator = new FakeGenerator();
+		serving.generator(generator);
+		store.accept(FarTesting.tile(new FarTileKey(0, 10, 10), 1, FarTile.KIND_SEEN, 0, 1));
+		List<String> told = new ArrayList<>();
+		assertEquals(13, serving.generate(overworld, 10, 10, 2, told::add), "the chunks within two of the centre");
+		assertEquals(1, serving.generationJobs().size());
+		serving.tick();
+		assertEquals(4, generator.asked.size(), "four at a time over the server");
+		assertFalse(generator.asked.contains(new FarTileKey(0, 10, 10)), "seen: passed over");
+		for (FarTileKey chunk : generator.asked)
+			assertEquals(1, Math.abs(chunk.x() - 10) + Math.abs(chunk.z() - 10), "nearest first: " + chunk);
+		for (int i = 0; i < 4; i++) {
+			generator.done = generator.asked.size();
+			serving.tick();
+		}
+		assertEquals(12, generator.asked.size(), "every chunk but the seen one, once");
+		assertEquals(12, generator.asked.stream().distinct().count());
+		assertTrue(serving.generationJobs().isEmpty(), "done");
+		assertEquals(1, told.size());
+		assertTrue(told.get(0).startsWith("Far terrain generation done"), told.get(0));
+
+		// given up part way: nothing more is sent
+		serving.generate(overworld, 100, 100, 3, told::add);
+		generator.done = generator.asked.size();
+		serving.tick();
+		int sent = generator.asked.size();
+		assertEquals(1, serving.stopGeneration());
+		generator.done = generator.asked.size();
+		serving.tick();
+		assertEquals(sent, generator.asked.size());
+	}
+
 	@Test
 	void theGeneratorIsSharedBetweenPlayersInTurnAndAFullOneIsOfferedTheChunkAgain() {
 		FarServing serving = serving();

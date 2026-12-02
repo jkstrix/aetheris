@@ -161,6 +161,28 @@ public final class FarServer {
 		return open != null ? open.store : null;
 	}
 
+	/**
+	 * Asks for the chunks round a centre to be generated (FarServing.generate), for the commands; -1 when no server is
+	 * running, far terrain is off or not kept for the level. Server thread.
+	 */
+	static int generate(ServerLevel level, int chunkX, int chunkZ, int radius, java.util.function.Consumer<String> told) {
+		FarServer running = current;
+		Open open = running != null && running.limits.enabled() ? running.open(level) : null;
+		return open != null ? running.serving.generate(open.dimension, chunkX, chunkZ, radius, told) : -1;
+	}
+
+	/** The operator's requests to generate still under way, one line each; none when no server is running. Server thread. */
+	static java.util.List<String> generationJobs() {
+		FarServer running = current;
+		return running != null ? running.serving.generationJobs() : java.util.List.of();
+	}
+
+	/** Gives up the operator's requests to generate. Server thread. @return how many */
+	static int stopGeneration() {
+		FarServer running = current;
+		return running != null ? running.serving.stopGeneration() : 0;
+	}
+
 	/** One line about serving for a log or a debug screen, or null when no server is running here. */
 	public static String stats() {
 		FarServer running = current;

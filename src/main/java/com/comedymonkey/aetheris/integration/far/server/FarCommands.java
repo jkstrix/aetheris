@@ -24,7 +24,14 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
  * /aetheris far remove &lt;dimension&gt; &lt;from&gt; &lt;to&gt;   removes them; the coarser tiles reaching outside it are made again
  * /aetheris far remove &lt;dimension&gt; all            removes every tile of the dimension
  * /aetheris far age &lt;dimension&gt; &lt;days&gt;          removes the chunks not seen for that many days of game time
+ * /aetheris far generate &lt;dimension&gt; &lt;centre&gt; &lt;radius&gt;   generates the chunks round a column out to a radius in chunks
+ * /aetheris far generate status                    what is being generated, and how far it has got
+ * /aetheris far generate stop                      gives up what is being generated
  * </pre>
+ * Generating makes real chunks in the world's save, as visiting them would, nearest the centre first, and their far
+ * terrain with them: so far terrain can reach out beyond where anyone has been without the server doing so round every
+ * player (generationRadius, which is 0 unless the owner sets it: the owner's decision of 2026-12-02, FS9). It shares
+ * the generator with players' requests and goes on whether or not generation for players is switched on.
  * Removing is done on the store's own threads and says how many tiles went when it is done. What is removed is made
  * again as the game captures and generates it, so removing is for terrain that should not be shown, or that a change
  * of generation has made wrong, and ageing is for keeping a long-running world's far terrain to what is still seen.
@@ -43,7 +50,12 @@ final class FarCommands {
 				.then(Commands.literal("all").executes(FarCommands::removeAll))
 				.then(Commands.argument("from", ColumnPosArgument.columnPos()).then(Commands.argument("to", ColumnPosArgument.columnPos()).executes(FarCommands::remove)))))
 			.then(Commands.literal("age").then(Commands.argument("dimension", DimensionArgument.dimension())
-				.then(Commands.argument("days", IntegerArgumentType.integer(1)).executes(FarCommands::age))))));
+				.then(Commands.argument("days", IntegerArgumentType.integer(1)).executes(FarCommands::age))))
+			.then(Commands.literal("generate")
+				.then(Commands.literal("status").executes(FarCommands::generationStatus))
+				.then(Commands.literal("stop").executes(FarCommands::stopGeneration))
+				.then(Commands.argument("dimension", DimensionArgument.dimension()).then(Commands.argument("centre", ColumnPosArgument.columnPos())
+					.then(Commands.argument("radius", IntegerArgumentType.integer(1, FarServing.MOST_GENERATION_RADIUS)).executes(FarCommands::generate)))))));
 	}
 
 	/** The dimension's store, opened if nothing has opened it yet; null, said to the source, when it has none. */
@@ -103,6 +115,37 @@ final class FarCommands {
 			return 0;
 		int days = IntegerArgumentType.getInteger(context, "days");
 		return report(context, level, store.removeOlderThan(level.getGameTime() - days * DAY), "removed, not seen for " + days + " days");
+	}
+
+	private static int generate(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+		ServerLevel level = DimensionArgument.getDimension(context, "dimension");
+		ColumnPos centre = ColumnPosArgument.getColumnPos(context, "centre");
+		int radius = IntegerArgumentType.getInteger(context, "radius");
+		CommandSourceStack source = context.getSource();
+		int chunks = FarServer.generate(level, centre.x() >> 4, centre.z() >> 4, radius, done -> source.sendSuccess(() -> Component.literal(done), true));
+		if (chunks < 0) {
+			source.sendFailure(Component.literal("There is no far terrain kept for " + level.dimension().location()));
+			return 0;
+		}
+		source.sendSuccess(() -> Component.literal("Generating the chunks round " + centre.x() + ", " + centre.z() + " in " + level.dimension().location() + " out to "
+			+ radius + " chunks (" + chunks + " to look at); /aetheris far generate status says how far it has got"), true);
+		return chunks;
+	}
+
+	private static int generationStatus(CommandContext<CommandSourceStack> context) {
+		java.util.List<String> jobs = FarServer.generationJobs();
+		CommandSourceStack source = context.getSource();
+		if (jobs.isEmpty())
+			source.sendSuccess(() -> Component.literal("Nothing is being generated for far terrain"), false);
+		for (String job : jobs)
+			source.sendSuccess(() -> Component.literal(job), false);
+		return jobs.size();
+	}
+
+	private static int stopGeneration(CommandContext<CommandSourceStack> context) {
+		int stopped = FarServer.stopGeneration();
+		context.getSource().sendSuccess(() -> Component.literal("Gave up " + stopped + " far terrain generation request(s); what was already sent is still generated"), true);
+		return stopped;
 	}
 
 	/** Says what a removal did when it is done, on the server's thread. */

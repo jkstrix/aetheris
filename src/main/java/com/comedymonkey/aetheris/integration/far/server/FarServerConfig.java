@@ -100,8 +100,9 @@ public final class FarServerConfig {
 			.defineInRange("generationPermissionLevel", 0, 0, 4);
 		GENERATION_RADIUS = builder
 			.comment("How far round each player, in chunks, the server makes the ground nobody has visited, nearest first, for players whose",
-				"game asks for generation: what lets far terrain reach out beyond where anyone has been, as in singleplayer. Coarse tiles are",
-				"made from what this makes. 0: only what players ask for tile by tile, up to generationLevel.")
+				"game asks for generation: what lets far terrain reach out beyond where anyone has been, as in singleplayer. It makes real",
+				"chunks in the world's save round every such player, so it is off (0) unless set; an operator can generate an area instead",
+				"with /aetheris far generate. 0: only what players ask for tile by tile, up to generationLevel.")
 			.translation("aetheris.configuration.far.generationRadius")
 			.defineInRange("generationRadius", defaults.generationRadius(), 0, 256);
 		GENERATION_LEVEL = builder

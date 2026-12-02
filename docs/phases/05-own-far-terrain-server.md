@@ -232,7 +232,7 @@ the `generation...` settings of `FarGeneration` take effect at the next start.
 | `generationLevel` | 2 | 0 to 4 | Coarsest tile that triggers it (2 is 16 chunks a request) |
 | `generationPermissionLevel` | 0 | 0 to 4 | Operator level a player needs for requests to generate; a permissions mod can decide instead through the node `aetheris.far.generate` (FS5) |
 | `generationQueue` | 256 | 16 to 4096 | Chunks waiting, each player |
-| `generationRadius` | 64 | 0 to 256 | Chunks round each player who asked for generation that the server makes, nearest first, as singleplayer's frontier does (FS2); 0 for none |
+| `generationRadius` | 0 | 0 to 256 | Chunks round each player who asked for generation that the server makes, nearest first, as singleplayer's frontier does (FS2); 0 for none. Off unless set (the owner's decision of 2026-12-02, FS9): it makes real chunks in the save round every such player. `/aetheris far generate` makes an area instead |
 | `generationInFlight` | 32 | 1 to 1024 | Chunks handed to the generator at once, whole server |
 | `generationWaiting` | 4096 | 64 to 65536 | Chunks waiting to be made, whole server (FG4: `FarGeneration.Settings`) |
 | `generationReads` | 512 | 1 to 4096 | Saved chunks read at once |
@@ -256,7 +256,7 @@ Client side: `FarClientNet.wantGeneration(boolean)`, default true. There is no c
 
 For operators of level 3 and over: `/aetheris far count <dimension> <from> <to>` (how many tiles cover an area of
 columns, by level), `/aetheris far remove <dimension> <from> <to>`, `/aetheris far remove <dimension> all`, and
-`/aetheris far age <dimension> <days>` (removes the chunks not seen for that many days of game time). Removing runs on
+`/aetheris far age <dimension> <days>` (removes the chunks not seen for that many days of game time). And `/aetheris far generate <dimension> <centre> <radius>` generates every chunk round a column out to a radius in chunks (up to 512) that is not generated or seen already, nearest first, sharing the generator with players' requests and whether or not generation for players is on; `/aetheris far generate status` says how far each request has got, `/aetheris far generate stop` gives them up (FS9). Removing runs on
 the store's threads and reports when done. Players subscribed to a removed tile are sent its change; the server has no
 tile, so they keep what they have until it is made again.
 
