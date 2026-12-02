@@ -297,6 +297,7 @@ built on it); LMP15 off by default until the owner has seen its light (`d0dfa9b`
 All, its default); LMP12 (the same picture) and LMP9 (12.6 MB less video memory) kept.
 Confirmed on `4f2f624`: the new defaults against the old behaviour, 90.5 against 89.6 and 82.0 against 82.0 frames a
 second, lighting pass 1.48 (1.48), shafts 0.63 (0.64), frame rays 3.90 (3.90); stills within 0.4 to 0.7 of 255.
+LMP15: the owner's decision of 2026-12-02, left off for now, unseen.
 
 
 | Item | State | Switch back | Commit |
