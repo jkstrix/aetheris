@@ -58,6 +58,8 @@ final class PostChain {
 	private float handBlockLight = -1, handSkyLight;
 	/** Whether what the game and other mods drew over the terrain has been relit this frame (not counting the hand). */
 	private boolean foreignRelit;
+	/** The far shadow map for the relight to read this frame, or null (TerrainRenderer.FAR_SHADOWS_WATER_ENTITIES). */
+	private GpuTexture farShadowMap;
 
 	PostChain(GfxDevice device, GlslPreprocessor.SourceLoader shaders, GbufferTargets targets, PassBindings bindings, FrameUniforms block, ChosenLights lights,
 		FrameRays rays, SunShadowMaps shadows, FarLamps farLamps, StageTimings timings, GpuSampler layerSampler, GpuSampler lightmapSampler,
@@ -78,7 +80,8 @@ final class PostChain {
 		this.foreignCopyProgram = FOREIGN_COPY ? program(shaders, "foreign/copy", "lib/fullscreen.vert", "foreign/copy.frag") : null;
 		this.foreignLightProgram = device.createProgram(ProgramDesc.graphics("foreign/light",
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
-			GlslPreprocessor.process("foreign/light.frag", shaders, FOREIGN_COPY ? Map.of("FOREIGN_COPY", "") : Map.of()).source()));
+			GlslPreprocessor.process("foreign/light.frag", shaders,
+				TerrainRenderer.withFarShadows(FOREIGN_COPY ? Map.of("FOREIGN_COPY", "") : Map.of(), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
 		this.copyProgram = program(shaders, "util/copy", "lib/fullscreen.vert", "util/copy.frag");
 		this.bloomBrightProgram = program(shaders, "bloom/bright", "lib/fullscreen.vert", "bloom/bright.frag");
 		this.bloomCompositeProgram = program(shaders, "bloom/composite", "lib/fullscreen.vert", "bloom/composite.frag");
@@ -219,6 +222,11 @@ final class PostChain {
 	 *
 	 * @param timed whether this is the frame's relighting, timed and counted (not the hand's)
 	 */
+	/** Sets the far shadow map the relight reads this frame, or null for none (only with TerrainRenderer.FAR_SHADOWS_WATER_ENTITIES). */
+	void farShadowMap(GpuTexture map) {
+		farShadowMap = map;
+	}
+
 	void relightForeign(TerrainRenderer.View view, RendererSettings settings, boolean layerShown, boolean timed) {
 		if (!settings.relightForeign() || !settings.engineLighting() || layerShown || !targets.fits(view))
 			return;
@@ -265,6 +273,8 @@ final class PostChain {
 		farLamps.bind(textures, layerSampler);
 		if (rays.lateRays() != null)
 			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 12, rays.lateRays(), layerSampler));
+		if (farShadowMap != null)
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT, farShadowMap, shadowSampler));
 		device.drawFullscreen(foreignLightProgram, null, textures, uniforms);
 		device.popDebugGroup();
 		if (timed) {

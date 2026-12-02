@@ -187,7 +187,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** The defines terrain/forward.frag is built with, for the terrain's blended pass and the moving structures' alike. */
 	static Map<String, String> forwardDefines() {
-		return TIGHT_REFLECTIONS ? Map.of() : Map.of("SEARCH_AS_BEFORE", "");
+		return withFarShadows(TIGHT_REFLECTIONS ? Map.of() : Map.of("SEARCH_AS_BEFORE", ""), FORWARD_FAR_SHADOW_UNIT);
 	}
 
 	/**
@@ -325,6 +325,36 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap shapes = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
 	private final float[] skyTerms = new float[20];
 	private float skyTermsSunX = Float.NaN, skyTermsSunY, skyTermsSunZ, skyTermsCover;
+	/**
+	 * Whether the blended pass (the game's water, glass, ice; terrain/forward.frag) and the relight of what the game and
+	 * other mods draw over the terrain (creatures, block entities; foreign/light.frag) read the far shadow map as the
+	 * lighting pass does (open item FR3): beyond the wide map, far mountains then shade near water and creatures as they
+	 * shade the ground and far water beside them, where those took the sky light's stand-in. It matters only where the
+	 * sun's light comes from shadow maps (with traced answers those passes take rays). A change of picture; at most four
+	 * readings of the far map at such a pixel beyond the wide map, and one texture bound more to each pass. Off by default:
+	 * {@code -Daetheris.farShadowsWaterEntities=true} turns it on. Read once.
+	 */
+	static final boolean FAR_SHADOWS_WATER_ENTITIES = Boolean.parseBoolean(System.getProperty("aetheris.farShadowsWaterEntities", "false"));
+	/** The units the blended pass and the relight read the far shadow map at: ones neither uses for anything else. */
+	static final int FORWARD_FAR_SHADOW_UNIT = 15, FOREIGN_FAR_SHADOW_UNIT = 13;
+
+	/**
+	 * A pass's defines, with those that make lib/lighting.glsl read the far shadow map at {@code unit} added when
+	 * {@link #FAR_SHADOWS_WATER_ENTITIES} is on; as they are otherwise.
+	 */
+	static Map<String, String> withFarShadows(Map<String, String> defines, int unit) {
+		if (!FAR_SHADOWS_WATER_ENTITIES)
+			return defines;
+		Map<String, String> more = new java.util.HashMap<>(defines);
+		more.put("FAR_SHADOWS", "");
+		more.put("FAR_SHADOW_UNIT", Integer.toString(unit));
+		// and within the drawn maps too, as the lighting pass is built, when -Daetheris.farShadowsNear is on (open item FR2;
+		// its switch is read again here, so that each change can be taken back without the other)
+		if (Boolean.parseBoolean(System.getProperty("aetheris.farShadowsNear", "false")))
+			more.put("FAR_SHADOWS_NEAR", Integer.toString(Math.max(1, Integer.getInteger("aetheris.farShadowsNearLift", 32))));
+		return more;
+	}
+
 	private final FarTerrainRenderer far;
 	/** Whether the far shadow map may be read this frame; and whether far terrain was answered by rays last frame (farTraced). */
 	private boolean farShadowActive, farTracedLast;
@@ -1321,6 +1351,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		far.updateShadow(shadows.active() && !farTracedLast, view.lightX(), view.lightY(), view.lightZ(), indices, uniforms, farShadowStep);
 		device.popDebugGroup();
 		farShadowActive = shadows.active() && !farTracedLast && far.shadowReady();
+		post.farShadowMap(FAR_SHADOWS_WATER_ENTITIES && farShadowActive ? far.shadowTexture() : null);
 		timings.end(FAR_SHADOW);
 	}
 
@@ -1742,6 +1773,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (lights.lightCells != null)
 			textures.add(bound(PassBindings.FOR_FORWARD, 11, lights.lightCells, layerSampler));
 		farLamps.bind(textures, layerSampler);
+		if (FAR_SHADOWS_WATER_ENTITIES && farShadowActive)
+			textures.add(bound(PassBindings.FOR_FORWARD, FORWARD_FAR_SHADOW_UNIT, far.shadowTexture(), shadowSampler));
 		if (rays.tracedMirror() != null)
 			textures.add(new TextureBinding(5, rays.tracedMirror(), layerSampler));
 		// drawn into the frame's own colour with the glow beside it (lighting off, or no G-buffer: into the frame alone)

@@ -275,8 +275,13 @@ int farCellList(vec3 position, out int start) {
 #ifdef FAR_SHADOWS
 // The far shadow map: everything far terrain holds, as the sun sees it, out to far terrain's whole reach
 // (far/render/FarTerrainRenderer.updateShadow). Its texels are most of a block across: it is for a tree's shadow on the
-// ground beside it and a mountain's across a valley, seen from far off. Only the pass that lights the G-buffer has it.
-layout(binding = 13) uniform sampler2DShadow uShadowFarMap;
+// ground beside it and a mountain's across a valley, seen from far off. The pass that lights the G-buffer has it, and
+// with -Daetheris.farShadowsWaterEntities the blended pass and the relight of creatures (TerrainRenderer.withFarShadows),
+// each at a unit it does not use for anything else (FAR_SHADOW_UNIT; 13 unless it says).
+#ifndef FAR_SHADOW_UNIT
+#define FAR_SHADOW_UNIT 13
+#endif
+layout(binding = FAR_SHADOW_UNIT) uniform sampler2DShadow uShadowFarMap;
 #endif
 // The way the surface being lit points, for the far shadow map; set by surfaceLight.
 vec3 farShadowNormal = vec3(0.0, 1.0, 0.0);

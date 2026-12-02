@@ -999,6 +999,29 @@ class TraceShaderTest {
 	}
 
 	@Test
+	void theBlendedPassAndTheRelightReadTheFarShadowMapOnlyWithTheSwitchAndAtAUnitOfTheirOwn() throws IOException {
+		// (open item FR3) built as TerrainRenderer.withFarShadows builds them with -Daetheris.farShadowsWaterEntities=true:
+		// the blended pass at 15, the relight at 13, each a unit it reads nothing else at; and without, no far map at all
+		Map<String, int[]> passes = Map.of("terrain/forward.frag", new int[] {15}, "foreign/light.frag", new int[] {13});
+		for (Map.Entry<String, int[]> pass : passes.entrySet()) {
+			String path = pass.getKey();
+			int unit = pass.getValue()[0];
+			List<Integer> without = samplers(fragment(path));
+			assertFalse(without.contains(unit), path + " reads nothing at " + unit + " without the switch: " + without);
+			for (Map<String, String> defines : List.of(Map.of("FAR_SHADOWS", "", "FAR_SHADOW_UNIT", Integer.toString(unit)),
+				Map.of("FAR_SHADOWS", "", "FAR_SHADOW_UNIT", Integer.toString(unit), "FAR_SHADOWS_NEAR", "32"))) {
+				List<Integer> with = samplers(fragment(path, defines));
+				assertTrue(with.contains(unit), path + " reads the far map at " + unit + ": " + with);
+				assertEquals(with.stream().distinct().count(), with.size(), path + ": no unit twice");
+				assertEquals(without.size() + 1, with.size(), path + ": the far map is the one texture more");
+			}
+		}
+		String renderer = readJava("terrain/TerrainRenderer.java");
+		assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.farShadowsWaterEntities\", \"false\"))"), "off by default");
+		assertTrue(renderer.contains("FORWARD_FAR_SHADOW_UNIT = 15, FOREIGN_FAR_SHADOW_UNIT = 13;"));
+	}
+
+	@Test
 	void theLampsBitsAreReadWhereTheTracerWritesThemBySteadyingAndByTheAir() throws ReflectiveOperationException {
 		int most = constant("MOST_LIGHTS");
 		int perNumber = Integer.parseInt(find(shader, "pixelReaches\\[i / (\\d+)\\]", "the lights a number holds"));

@@ -159,6 +159,8 @@ void main() {
 			tracedSunTint = tint;
 		}
 	}
+	// (the far shadow map, where this pass reads it, is looked up off the face the creature's surface most nearly is)
+	farShadowNormal = faceNormal;
 	vec3 sun = uSunColor.rgb * facing * sunArrives(position, faceNormal, vec4(levels / 255.0, 0.0, 1.0)) * tracedSunTint;
 	// Light sources light a creature from where they are, as they do the terrain, and a light the player carries lights
 	// it too. Not the hand: where the hand is and how it faces are not known well enough (see above).
