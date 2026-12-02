@@ -301,6 +301,7 @@ The owner's decisions: SH17 on by default; SH18 on by default (they will report 
 wanted (the temporal upscaler stays a choice). VK9 merged (`9b6a6c1`, the bridge rebuilt by the build), validated
 with DLSS and VK9 on (no finding), looked at by the owner and approved: on by default (`-Daetheris.dlssBiasMask=false`
 gives DLSS no mask). Batch 12 done.
+The glass fix looked at by the owner on their glass ceiling: "it's perfect".
 
 
 | Item | State | Switch (default) | Commit |
