@@ -462,6 +462,64 @@ class FarServingTest {
 			assertTrue(elapsed >= 20, "took " + elapsed + " ticks for " + 2 * total + " bytes at " + rate + " a second");
 	}
 
+	/**
+	 * Review FS4: limits reloaded while the server runs. What a client was told in its welcome has changed, so each player
+	 * in a session is welcomed again, with a new session that tells the new figures; the old session's messages are then
+	 * those of a session that is over.
+	 */
+	@Test
+	void reloadedLimitsThatClientsWereToldWelcomeEachPlayerAgain() {
+		FarServing serving = serving();
+		int session = enter(serving, ANN, ann, FarProtocol.HELLO_WANTS_GENERATION);
+		serving.join(BOB, bob, overworld, 0, 0);
+		request(serving, ANN, session, FarProtocol.pack(0, 1, 1));
+		assertEquals(1, serving.counts(ANN)[1]);
+		FarServerLimits smaller = new FarServerLimits(true, 500, 200_000, 8, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, 0);
+		serving.limits(smaller);
+		FarPayloads.Welcome again = ann.last(FarPayloads.Welcome.class);
+		assertEquals(2, ann.all(FarPayloads.Welcome.class).size());
+		assertNotEquals(session, again.session());
+		assertEquals(500, again.maxDistance());
+		assertEquals(200_000, again.bytesPerSecond());
+		assertTrue(again.has(FarProtocol.FLAG_SERVING));
+		assertEquals(0, serving.counts(ANN)[1], "the old session's subscriptions went with it");
+		assertTrue(bob.all(FarPayloads.Welcome.class).isEmpty(), "a player who never said hello is not welcomed");
+		// the new reach holds at once
+		long between = FarProtocol.pack(0, 40, 0);
+		request(serving, ANN, again.session(), between);
+		assertEquals(List.of(FarProtocol.STATUS_REFUSED), ann.statuses(between));
+		// and the old session's requests are ignored
+		request(serving, ANN, session, FarProtocol.pack(0, 2, 2));
+		assertEquals(0, serving.counts(ANN)[1]);
+	}
+
+	@Test
+	void reloadedLimitsThatClientsWereNotToldKeepTheSession() {
+		FarServing serving = serving();
+		int session = enter(serving, ANN, ann, 0);
+		request(serving, ANN, session, FarProtocol.pack(0, 1, 1));
+		FarServerLimits before = limits(10_000_000, 8);
+		FarServerLimits slowerPushes = new FarServerLimits(true, 1000, 10_000_000, 8, 16, 2, 20, true, 1, 8, 4, 80, false, 16, 1 << 20, 0);
+		assertTrue(FarServing.sameAsTold(before, slowerPushes));
+		serving.limits(slowerPushes);
+		assertEquals(1, ann.all(FarPayloads.Welcome.class).size());
+		assertEquals(1, serving.counts(ANN)[1], "still subscribed");
+	}
+
+	/** What cannot change under a running server keeps what it started with: on or off, the underground, the cache. */
+	@Test
+	void reloadingKeepsWhatWasSetUpAtTheStart() {
+		FarServerLimits started = FarServerLimits.DEFAULTS;
+		FarServerLimits read = new FarServerLimits(false, 4000, 100_000, 64, 512, 2, 10, false, 0, 32, 8, 100, true, 64, 1 << 10, 5_000_000);
+		FarServerLimits live = started.reloaded(read);
+		assertEquals(started.enabled(), live.enabled());
+		assertEquals(started.sendUnderground(), live.sendUnderground());
+		assertEquals(started.undergroundDepth(), live.undergroundDepth());
+		assertEquals(started.cacheBytes(), live.cacheBytes());
+		assertEquals(new FarServerLimits(started.enabled(), 4000, 100_000, 64, 512, 2, 10, false, 0, 32, 8, 100, started.sendUnderground(),
+			started.undergroundDepth(), started.cacheBytes(), 5_000_000), live);
+	}
+
 	@Test
 	void answersThatSendNoTileAreChargedSoTheyCannotBeUsedToWorkTheServerForNothing() {
 		FarServing serving = serving(limits(4000, 8));

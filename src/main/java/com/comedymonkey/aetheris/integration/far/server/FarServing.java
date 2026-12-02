@@ -132,7 +132,8 @@ public final class FarServing implements AutoCloseable {
 	private static final int TICKS_PER_SECOND = 20;
 	private static final Session[] NOBODY = {};
 
-	private final FarServerLimits limits;
+	/** Replaced whole when the server's config is reloaded ({@link #limits(FarServerLimits)}); read afresh by each step. */
+	private volatile FarServerLimits limits;
 	private final UUID world;
 	private final Executor pumpExecutor, encodeExecutor;
 	private final Map<UUID, Session> byPlayer = new ConcurrentHashMap<>();
@@ -342,26 +343,68 @@ public final class FarServing implements AutoCloseable {
 				floodDropped.increment();
 				return;
 			}
-			session.reset();
-			int version = Math.min(hello.newestVersion(), FarProtocol.VERSION);
-			if (version < Math.max(hello.oldestVersion(), FarProtocol.OLDEST_VERSION))
-				version = 0;
-			Dimension dimension = session.dimension;
-			boolean serving = version != 0 && limits.enabled() && dimension != null;
-			if (serving) {
-				// never 0, which means "no session", even after four thousand million hellos
-				session.session = ++session.sessionCounter != 0 ? session.sessionCounter : ++session.sessionCounter;
-				session.wantsGeneration = (hello.flags() & FarProtocol.HELLO_WANTS_GENERATION) != 0;
-				session.knowsPruned = (hello.flags() & FarProtocol.HELLO_KNOWS_PRUNED) != 0;
-			}
-			boolean generates = serving && limits.generation() && generator != null;
-			int flags = (serving ? FarProtocol.FLAG_SERVING : 0) | (generates ? FarProtocol.FLAG_GENERATES : 0)
-				| (serving && dimension.strip ? FarProtocol.FLAG_STRIPS_UNDERGROUND : 0);
-			welcome = new FarPayloads.Welcome(version, session.session, world, dimension != null ? dimension.id : "", limits.maxDistance(),
-				limits.maxQueue(), limits.maxSubscriptions(), limits.requestsPerSecond(), limits.bytesPerSecond(),
-				generates ? limits.generationLevel() : -1, flags);
+			welcome = welcome(session, hello);
 		}
 		session.out.accept(welcome);
+	}
+
+	/** Starts a new session for a hello, under the session's lock, and says what it is: the hello's answer. */
+	private FarPayloads.Welcome welcome(Session session, FarPayloads.Hello hello) {
+		FarServerLimits limits = this.limits;
+		session.reset();
+		session.hello = hello;
+		int version = Math.min(hello.newestVersion(), FarProtocol.VERSION);
+		if (version < Math.max(hello.oldestVersion(), FarProtocol.OLDEST_VERSION))
+			version = 0;
+		Dimension dimension = session.dimension;
+		boolean serving = version != 0 && limits.enabled() && dimension != null;
+		if (serving) {
+			// never 0, which means "no session", even after four thousand million hellos
+			session.session = ++session.sessionCounter != 0 ? session.sessionCounter : ++session.sessionCounter;
+			session.wantsGeneration = (hello.flags() & FarProtocol.HELLO_WANTS_GENERATION) != 0;
+			session.knowsPruned = (hello.flags() & FarProtocol.HELLO_KNOWS_PRUNED) != 0;
+		}
+		boolean generates = serving && limits.generation() && generator != null;
+		int flags = (serving ? FarProtocol.FLAG_SERVING : 0) | (generates ? FarProtocol.FLAG_GENERATES : 0)
+			| (serving && dimension.strip ? FarProtocol.FLAG_STRIPS_UNDERGROUND : 0);
+		return new FarPayloads.Welcome(version, session.session, world, dimension != null ? dimension.id : "", limits.maxDistance(),
+			limits.maxQueue(), limits.maxSubscriptions(), limits.requestsPerSecond(), limits.bytesPerSecond(),
+			generates ? limits.generationLevel() : -1, flags);
+	}
+
+	/**
+	 * New limits, from a reload of the server's config while it runs (review FS4). Everything serving does from here on
+	 * keeps to them: allowances are topped up to the new figures on the next tick, and every check reads them afresh. A
+	 * client was told some of them in its welcome and keeps to what it was told, so if any of those changed, each player
+	 * in a session is welcomed again as if their client had said hello again: a new session with what they were told
+	 * put right, which this mod's client takes like the answer to a second hello, asking again for everything it had
+	 * asked for. What was queued for the old session is dropped with it, so no ceiling is left over its new figure.
+	 * Server thread.
+	 */
+	public void limits(FarServerLimits next) {
+		FarServerLimits before = limits;
+		limits = next;
+		int total = next.totalBytesPerSecond();
+		if (total > 0)
+			totalBudget.getAndUpdate(left -> Math.min(total, left));
+		if (sameAsTold(before, next))
+			return;
+		for (Session session : sessions) {
+			FarPayloads.Welcome welcome = null;
+			synchronized (session) {
+				if (session.session != 0 && session.hello != null)
+					welcome = welcome(session, session.hello);
+			}
+			if (welcome != null)
+				session.out.accept(welcome);
+		}
+	}
+
+	/** Whether two sets of limits tell a client the same in its welcome. */
+	static boolean sameAsTold(FarServerLimits a, FarServerLimits b) {
+		return a.enabled() == b.enabled() && a.maxDistance() == b.maxDistance() && a.maxQueue() == b.maxQueue()
+			&& a.maxSubscriptions() == b.maxSubscriptions() && a.requestsPerSecond() == b.requestsPerSecond()
+			&& a.bytesPerSecond() == b.bytesPerSecond() && a.generation() == b.generation() && a.generationLevel() == b.generationLevel();
 	}
 
 	/**
@@ -776,6 +819,8 @@ public final class FarServing implements AutoCloseable {
 		int session;
 		int sessionCounter;
 		boolean wantsGeneration;
+		/** The hello that began this session, for welcoming the player again when the limits change. */
+		FarPayloads.Hello hello;
 		/** Whether the client said it understands STATUS_PRUNED. */
 		boolean knowsPruned;
 		/** Keys waiting to be read, in the order asked, each with what the client said it holds. */

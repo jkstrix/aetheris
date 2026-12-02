@@ -39,6 +39,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.ChunkDataEvent;
@@ -65,6 +66,8 @@ public final class FarServer {
 	private static volatile FarServer current;
 	private static volatile FarGenerationDriver generationDriver;
 	private static volatile FarChunkCapture chunkCapture;
+	/** Set when the config has been reloaded, and cleared by the server's thread when it has passed the new limits on. */
+	private static volatile boolean configReloaded;
 
 	private final MinecraftServer server;
 	private final FarServerLimits limits;
@@ -84,6 +87,7 @@ public final class FarServer {
 	/** To be called once, from the mod's common entry class. */
 	public static void install(IEventBus modBus) {
 		modBus.addListener(FarPayloads::register);
+		modBus.addListener(FarServer::onConfigReloaded);
 		NeoForge.EVENT_BUS.addListener(FarServer::onAboutToStart);
 		NeoForge.EVENT_BUS.addListener(FarServer::onStopped);
 		NeoForge.EVENT_BUS.addListener(FarServer::onTick);
@@ -326,6 +330,15 @@ public final class FarServer {
 			started.limits.maxDistance(), started.limits.bytesPerSecond() / 1024, started.limits.sendUnderground() ? "sent" : "not sent");
 	}
 
+	/**
+	 * NeoForge has reloaded a config file that was changed while the game runs, on a thread of its own: if it is ours,
+	 * serving takes the new limits on the server's next tick (review FS4).
+	 */
+	private static void onConfigReloaded(ModConfigEvent.Reloading event) {
+		if (event.getConfig().getSpec() == FarServerConfig.SPEC)
+			configReloaded = true;
+	}
+
 	private static void onStopped(ServerStoppedEvent event) {
 		FarServer running = current;
 		if (running == null)
@@ -338,6 +351,12 @@ public final class FarServer {
 		FarServer running = current;
 		if (running == null || !running.limits.enabled())
 			return;
+		if (configReloaded) {
+			configReloaded = false;
+			FarServerLimits live = running.limits.reloaded(FarServerConfig.limits());
+			running.serving.limits(live);
+			LOGGER.info("Far terrain: the server's settings were reloaded (reach {} blocks, {} KiB/s a player)", live.maxDistance(), live.bytesPerSecond() / 1024);
+		}
 		for (ServerPlayer player : running.server.getPlayerList().getPlayers()) {
 			Open open = running.open(player.serverLevel());
 			running.serving.position(player.getUUID(), open != null ? open.dimension : null, player.getBlockX(), player.getBlockZ());

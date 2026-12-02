@@ -196,7 +196,10 @@ Not defended:
 
 ## 4. Settings
 
-File: `<world>/serverconfig/aetheris-server.toml`, section `farTerrain`. Read once when the server starts.
+File: `<world>/serverconfig/aetheris-server.toml`, section `farTerrain`. Read when the server starts; serving's limits
+are read again when the file is saved while the server runs (FS4), and players whose welcome told figures that changed
+are welcomed again with a new session. `enabled`, `sendUnderground`, `undergroundDepth`, the caches, the threads and
+the `generation...` settings of `FarGeneration` take effect at the next start.
 
 | Setting | Default | Range | Meaning |
 |---|---|---|---|
@@ -380,7 +383,6 @@ Not found or not confirmed:
 - **Generation for coarse tiles.** Only tiles of level 0 to `generationLevel` trigger generation. A level-8 tile
   covers 65,536 chunks; nothing here makes far, unvisited terrain appear quickly. That needs a rough pass from
   generation, or a client that walks outward asking for fine tiles.
-- **Live config reload.** Limits are read at server start.
 - **A permission node** for generation.
 - **Paper or Spigot.** Out of scope; the protocol uses plain bytes and no registry ids, so a plugin could speak it.
 - **`STATUS_TOO_LARGE` has no test.** A tile over 2 MiB encoded cannot be made cheaply with the real codec.

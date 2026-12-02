@@ -9,9 +9,10 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * The server owner's settings for far terrain: a config of NeoForge's SERVER type, so it is kept with the world (in
  * its serverconfig folder), and exists on a dedicated server and in a singleplayer world alike.
  * <p>
- * The values are read once, when a server starts ({@link #limits}); changing the file takes effect at the next start.
- * Serving holds counts and allowances worked out from them, and swapping the limits under players mid-session is not
- * worth what it would take to make safe.
+ * The values are read when a server starts ({@link #limits}), and serving's limits again whenever NeoForge reloads the
+ * file because it was changed while the server runs (review FS4; FarServerLimits.reloaded says which). Whether far
+ * terrain is on, what is sent of the underground, the caches, the threads and generation's own settings take effect at
+ * the next start.
  * <p>
  * Every setting names its own translation key. NeoForge's settings screen would otherwise look each up by its bare
  * name, and "enabled" here would be shown with the words of the client config's "enabled".
@@ -51,7 +52,8 @@ public final class FarServerConfig {
 		FarServerLimits defaults = FarServerLimits.DEFAULTS;
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
 		builder.comment("Far terrain: what this server keeps of its world beyond view distance, and sends to players who have Aetheris.",
-			"Changes take effect the next time the server starts.").translation("aetheris.configuration.far").push("farTerrain");
+			"Serving's limits take effect when this file is saved, also while the server runs; enabled, sendUnderground, undergroundDepth,",
+			"the caches, the threads and generation's own settings take effect the next time the server starts.").translation("aetheris.configuration.far").push("farTerrain");
 		ENABLED = builder
 			.comment("Keep and serve far terrain. Off: nothing is stored, and players see only what their own game has seen.")
 			.translation("aetheris.configuration.far.enabled")

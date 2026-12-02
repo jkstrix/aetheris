@@ -1,8 +1,9 @@
 package com.comedymonkey.aetheris.integration.far.server;
 
 /**
- * What a server allows each player of far terrain, as plain numbers: read from the server's config once when the
- * server starts ({@link FarServerConfig#limits}), and made by hand in tests.
+ * What a server allows each player of far terrain, as plain numbers: read from the server's config when the server
+ * starts ({@link FarServerConfig#limits}) and again whenever the config is reloaded (see {@link #reloaded}), and made by
+ * hand in tests.
  *
  * @param enabled                whether far terrain is served at all
  * @param maxDistance            the furthest a tile's nearest edge may be from the player who asks for it, in blocks
@@ -34,6 +35,21 @@ public record FarServerLimits(boolean enabled, int maxDistance, int bytesPerSeco
 	 */
 	public static final FarServerLimits DEFAULTS = new FarServerLimits(true, 8192, 512_000, 1024, 16384, 8, 20, true, 2, 256, 32, 40, false,
 		16, 32L << 20, 0);
+
+	/**
+	 * The limits to serve by after the config has been reloaded while the server runs (review FS4): the new figures,
+	 * except for those that were acted on once at the start and cannot change under a running server, which keep the
+	 * figures it started with. Those are whether far terrain is on at all (the stores are opened or not), whether
+	 * underground runs are sent and how deep (each dimension was set up stripping or not, and the tiles encoded since are
+	 * cached), and the size of the cache of encoded tiles.
+	 *
+	 * @param read the config as it now stands
+	 */
+	public FarServerLimits reloaded(FarServerLimits read) {
+		return new FarServerLimits(enabled, read.maxDistance, read.bytesPerSecond, read.maxQueue, read.maxSubscriptions, read.maxInFlight,
+			read.requestsPerSecond, read.generation, read.generationLevel, read.generationQueue, read.generationInFlight, read.pushIntervalTicks,
+			sendUnderground, undergroundDepth, cacheBytes, read.totalBytesPerSecond);
+	}
 
 	/**
 	 * Whether far terrain is kept for dimensions with no sky (the Nether, the End). Off: the client draws far terrain only
