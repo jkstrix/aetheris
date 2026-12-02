@@ -19,8 +19,8 @@ import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.far.FarTile;
 import com.comedymonkey.aetheris.far.FarTileKey;
-import com.comedymonkey.aetheris.far.FarTileSink;
 import com.comedymonkey.aetheris.far.store.FarStore;
+import com.comedymonkey.aetheris.integration.far.capture.SablePlots;
 import com.comedymonkey.aetheris.integration.far.gen.FarGenServer;
 import com.comedymonkey.aetheris.integration.far.net.FarPayloads;
 import com.comedymonkey.aetheris.integration.far.net.FarProtocol;
@@ -31,6 +31,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -74,7 +75,7 @@ public final class FarServer {
 	private final Map<ResourceKey<Level>, Open> dimensions = new ConcurrentHashMap<>();
 	private final Map<FarServing.Dimension, ResourceKey<Level>> keys = new ConcurrentHashMap<>();
 	private final Set<ResourceKey<Level>> failed = ConcurrentHashMap.newKeySet();
-	private final ServerCapturePending pending = new ServerCapturePending();
+	private final ServerCapturePending<ChunkAccess> pending = new ServerCapturePending<>();
 	private int captureFailures;
 
 	/** One dimension's store, with what serving knows it as and the listening that ties the two. */
@@ -90,6 +91,7 @@ public final class FarServer {
 		NeoForge.EVENT_BUS.addListener(FarServer::onLoggedOut);
 		NeoForge.EVENT_BUS.addListener(FarServer::onChunkSaved);
 		NeoForge.EVENT_BUS.addListener(FarServer::onChunkLoaded);
+		NeoForge.EVENT_BUS.addListener(FarServer::onChunkUnloaded);
 		NeoForge.EVENT_BUS.addListener(FarServer::onLevelUnloaded);
 	}
 
@@ -122,7 +124,7 @@ public final class FarServer {
 		FarChunkCapture capture = chunkCapture;
 		if (running == null || capture == null)
 			return;
-		running.pending.flush(capture, running.captures);
+		running.pending.flush(running.captures);
 	}
 
 	public static FarStore store(ResourceKey<Level> dimension) {
@@ -237,22 +239,29 @@ public final class FarServer {
 		}
 	}
 
-	private final ServerCapturePending.Captures captures = new ServerCapturePending.Captures() {
+	private final ServerCapturePending.Captures<ChunkAccess> captures = new ServerCapturePending.Captures<>() {
 		@Override
-		public ServerLevel level(ResourceKey<Level> dimension) {
-			return server.getLevel(dimension);
+		public ChunkAccess loaded(ResourceKey<Level> dimension, long chunk) {
+			ServerLevel level = server.getLevel(dimension);
+			return level == null ? null : level.getChunkSource().getChunk(ChunkPos.getX(chunk), ChunkPos.getZ(chunk), ChunkStatus.FULL, false);
 		}
 
 		@Override
-		public FarTileSink sink(ServerLevel level) {
+		public boolean capture(ResourceKey<Level> dimension, long chunk, ChunkAccess loaded, boolean onlyIfMissing) {
+			FarChunkCapture capture = chunkCapture;
+			ServerLevel level = server.getLevel(dimension);
+			// a dimension that has gone: nothing to capture it into
+			if (level == null)
+				return true;
+			int chunkX = ChunkPos.getX(chunk), chunkZ = ChunkPos.getZ(chunk);
+			if (SablePlots.isPlot(level, chunkX, chunkZ))
+				return true;
 			Open open = open(level);
-			return open == null ? null : open.store;
-		}
-
-		@Override
-		public byte kind(ServerLevel level, int chunkX, int chunkZ) {
-			Open open = open(level);
-			return open == null ? FarTile.KIND_ROUGH : (byte) open.store.kind(new FarTileKey(0, chunkX, chunkZ));
+			if (capture == null || open == null)
+				return false;
+			if (onlyIfMissing && open.store.kind(new FarTileKey(0, chunkX, chunkZ)) >= FarTile.KIND_GENERATED)
+				return true;
+			return capture.capture(level, loaded, open.store);
 		}
 
 		@Override
@@ -334,9 +343,8 @@ public final class FarServer {
 			running.serving.position(player.getUUID(), open != null ? open.dimension : null, player.getBlockX(), player.getBlockZ());
 		}
 		running.serving.tick();
-		FarChunkCapture capture = chunkCapture;
-		if (capture != null)
-			running.pending.tick(capture, running.captures);
+		if (chunkCapture != null)
+			running.pending.tick(running.captures);
 	}
 
 	private static void onLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
@@ -365,8 +373,23 @@ public final class FarServer {
 			running.serving.leave(event.getEntity().getUUID());
 	}
 
+	/** A chunk the game has saved: it has changed since it was last saved, and is captured once it has been left alone a while (FG5). */
 	private static void onChunkSaved(ChunkDataEvent.Save event) {
 		capture(event.getLevel(), event.getChunk(), false);
+	}
+
+	/** A chunk the game is letting go of: if it is waiting for its quiet period, it is captured now, before it is gone. */
+	private static void onChunkUnloaded(ChunkEvent.Unload event) {
+		FarServer running = current;
+		if (running == null || chunkCapture == null || !(event.getLevel() instanceof ServerLevel level))
+			return;
+		try {
+			running.pending.unloaded(running.captures, level.dimension(), event.getChunk().getPos().toLong(), event.getChunk());
+		} catch (RuntimeException e) {
+			// never let far terrain break the unloading of a chunk
+			if (running.captureFailures++ % 1000 == 0)
+				LOGGER.error("Far terrain: capturing chunk {} as it unloaded failed ({} failures so far)", event.getChunk().getPos(), running.captureFailures, e);
+		}
 	}
 
 	/** A chunk loaded from disk that the store has never seen, or knows only roughly: worlds that existed before the mod fill in as they are visited. */
@@ -374,7 +397,11 @@ public final class FarServer {
 		capture(event.getLevel(), event.getChunk(), true);
 	}
 
-	private static void capture(LevelAccessor level, ChunkAccess chunk, boolean onlyIfMissing) {
+	/**
+	 * @param loading whether the chunk is being loaded (captured now, if the store lacks it) rather than saved (captured
+	 *                once it has gone quiet)
+	 */
+	private static void capture(LevelAccessor level, ChunkAccess chunk, boolean loading) {
 		FarServer running = current;
 		FarChunkCapture capture = chunkCapture;
 		if (running == null || !(level instanceof ServerLevel serverLevel) || !chunk.getPersistedStatus().isOrAfter(ChunkStatus.FULL))
@@ -388,8 +415,13 @@ public final class FarServer {
 		}
 		if (running.open(serverLevel) == null)
 			return;
+		long pos = chunk.getPos().toLong();
+		if (!loading) {
+			running.pending.saved(serverLevel.dimension(), pos);
+			return;
+		}
 		try {
-			running.pending.offer(capture, running.captures, serverLevel, chunk, onlyIfMissing);
+			running.pending.offer(running.captures, serverLevel.dimension(), pos, chunk, true);
 		} catch (RuntimeException e) {
 			// never let far terrain break the saving of a chunk; and never fill the log with one fault
 			if (running.captureFailures++ % 1000 == 0)

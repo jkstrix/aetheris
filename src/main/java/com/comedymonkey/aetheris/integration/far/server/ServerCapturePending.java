@@ -1,139 +1,172 @@
 package com.comedymonkey.aetheris.integration.far.server;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
 
-import com.comedymonkey.aetheris.far.FarTile;
-import com.comedymonkey.aetheris.far.FarTileSink;
-import com.comedymonkey.aetheris.far.FarTileKey;
 import com.comedymonkey.aetheris.integration.far.capture.DirtyChunks;
-import com.comedymonkey.aetheris.integration.far.capture.SablePlots;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 /**
- * Chunks the server wanted to capture but could not (workers full, light not ready, capture not running yet): offered
- * again on later ticks and flushed before workers stop.
+ * The chunks the server is to capture later, on its own thread: those saved since they were last captured, which wait
+ * for a quiet moment, and those it wanted to capture but could not (workers full, light not ready, capture not running
+ * yet), which are offered again on the next ticks. All of them are flushed before the workers stop.
+ *
+ * <h2>The quiet period (review FG5)</h2>
+ * The game saves a chunk that has changed about every ten seconds while it goes on changing, and a chunk someone is
+ * building in, or with crops or water in it, can change for minutes; capturing it at every save made and stored a tile
+ * that the next save replaced. So a saved chunk is captured once it has gone {@link #QUIET_TICKS} without being saved
+ * again (longer than the game's own interval, so that a chunk still changing keeps being put off), and at the latest
+ * {@link #LONGEST_TICKS} after the first save, as the client's capture does with its {@link DirtyChunks}. A chunk
+ * unloaded while it waits is captured there and then, from the chunk the game is letting go of (the game saves it
+ * just before), so a change is never lost to the wait.
+ * <p>
+ * The game is reached through {@link Captures}, so that this runs in tests without one; the chunk the game hands over
+ * is only passed along, so its type is a parameter ({@code ChunkAccess} in the game).
  */
-final class ServerCapturePending {
-	/** Saved chunks are retried soon; no debounce like the client's building noise. */
-	private static final int QUIET_TICKS = 0, LONGEST_TICKS = 200;
+final class ServerCapturePending<C> {
+	/** A saved chunk waits this long without being saved again before it is captured; the game saves a changing chunk every 10 s. */
+	static final int QUIET_TICKS = 600;
+	/** The longest a saved chunk that keeps being saved waits. */
+	static final int LONGEST_TICKS = 6000;
+	/** Captures refused for the moment are offered again at once on the next tick, and given this long at most. */
+	private static final int RETRY_LONGEST_TICKS = 200;
 	private static final int CHUNKS_A_TICK = 6;
+	/** Unloaded chunks whose capture was refused, kept to be offered again; beyond this the oldest is given up. */
+	private static final int UNLOADED_KEPT = 256;
 
-	private final Map<ResourceKey<Level>, DirtyChunks> dirty = new HashMap<>();
+	/** What {@link FarServer} gives this helper: the game. */
+	interface Captures<C> {
+		/** The chunk as it is now if it is loaded and full, or null. */
+		C loaded(ResourceKey<Level> dimension, long chunk);
+
+		/**
+		 * Captures a full chunk.
+		 *
+		 * @param onlyIfMissing only if the store has no tile for it, or only a rough one
+		 * @return false if it was refused for the moment (workers full, light not ready, nothing running) and should be
+		 *         offered again; true if it was taken or is not to be captured at all
+		 */
+		boolean capture(ResourceKey<Level> dimension, long chunk, C loaded, boolean onlyIfMissing);
+
+		/** Whether capture would refuse another chunk right now. */
+		boolean saturated();
+	}
+
+	private record Unloaded<C>(ResourceKey<Level> dimension, long chunk, C loaded) {}
+
+	/** Saved chunks waiting for their quiet period, by dimension. */
+	private final Map<ResourceKey<Level>, DirtyChunks> saved = new HashMap<>();
+	/** Chunks whose capture was refused, by dimension. */
+	private final Map<ResourceKey<Level>, DirtyChunks> refused = new HashMap<>();
+	private final ArrayDeque<Unloaded<C>> unloaded = new ArrayDeque<>();
 	private final LongArrayList again = new LongArrayList();
 	private long tick;
 
 	void clear() {
-		dirty.clear();
+		saved.clear();
+		refused.clear();
+		unloaded.clear();
 		again.clear();
 	}
 
+	/** A chunk whose capture was refused: offered again on the next ticks. */
 	void mark(ResourceKey<Level> dimension, long chunk) {
-		dirty.computeIfAbsent(dimension, k -> new DirtyChunks(QUIET_TICKS, LONGEST_TICKS)).mark(chunk, tick);
+		refused.computeIfAbsent(dimension, k -> new DirtyChunks(0, RETRY_LONGEST_TICKS)).mark(chunk, tick);
 	}
 
-	/** Server thread: retry some pending captures. */
-	void tick(FarChunkCapture capture, Captures captures) {
-		tick++;
-		if (capture == null || dirty.isEmpty())
-			return;
-		for (var entry : dirty.entrySet()) {
-			ResourceKey<Level> dimension = entry.getKey();
-			DirtyChunks pending = entry.getValue();
-			if (pending.size() == 0)
-				continue;
-			again.clear();
-			pending.drain(tick, CHUNKS_A_TICK, packed -> {
-				if (captures.saturated())
-					return false;
-				ServerLevel level = captures.level(dimension);
-				if (level == null)
-					return true;
-				ChunkAccess chunk = level.getChunkSource().getChunk(ChunkPos.getX(packed), ChunkPos.getZ(packed), ChunkStatus.FULL, false);
-				if (chunk == null)
-					return true;
-				if (!tryCapture(capture, captures, level, chunk, false) && !captures.saturated())
-					again.add(packed);
-				return true;
-			});
-			for (int i = 0; i < again.size(); i++)
-				pending.mark(again.getLong(i), tick);
+	/** The game has saved a chunk: it is captured once it has been left alone for a while. */
+	void saved(ResourceKey<Level> dimension, long chunk) {
+		saved.computeIfAbsent(dimension, k -> new DirtyChunks(QUIET_TICKS, LONGEST_TICKS)).mark(chunk, tick);
+	}
+
+	/** A chunk is being unloaded: if it is waiting here, it is captured now, from the chunk being let go of. */
+	void unloaded(Captures<C> captures, ResourceKey<Level> dimension, long chunk, C loaded) {
+		DirtyChunks waiting = saved.get(dimension), retry = refused.get(dimension);
+		boolean wanted = waiting != null && waiting.remove(chunk);
+		wanted |= retry != null && retry.remove(chunk);
+		if (wanted && !captures.capture(dimension, chunk, loaded, false)) {
+			if (unloaded.size() >= UNLOADED_KEPT)
+				unloaded.poll();
+			unloaded.add(new Unloaded<>(dimension, chunk, loaded));
 		}
-		dirty.entrySet().removeIf(e -> e.getValue().size() == 0);
 	}
 
-	/** Before capture workers close: offer every pending chunk until nothing more can be queued. */
-	void flush(FarChunkCapture capture, Captures captures) {
-		if (capture == null)
-			return;
-		for (int round = 0; round < 10_000 && !dirty.isEmpty(); round++) {
+	/** Server thread, once a tick: captures what is due. */
+	void tick(Captures<C> captures) {
+		tick++;
+		retryUnloaded(captures);
+		drain(captures, refused, tick, CHUNKS_A_TICK);
+		drain(captures, saved, tick, CHUNKS_A_TICK);
+	}
+
+	/** Before capture workers close: offers every waiting chunk, quiet or not, until nothing more can be queued. */
+	void flush(Captures<C> captures) {
+		for (int round = 0; round < 10_000 && size() > 0; round++) {
 			int before = size();
-			for (var entry : dirty.entrySet()) {
-				ResourceKey<Level> dimension = entry.getKey();
-				DirtyChunks pending = entry.getValue();
-				pending.drain(tick, Integer.MAX_VALUE, packed -> {
-					if (captures.saturated())
-						return false;
-					ServerLevel level = captures.level(dimension);
-					if (level == null)
-						return true;
-					ChunkAccess chunk = level.getChunkSource().getChunk(ChunkPos.getX(packed), ChunkPos.getZ(packed), ChunkStatus.FULL, false);
-					if (chunk == null)
-						return true;
-					if (!tryCapture(capture, captures, level, chunk, false) && !captures.saturated())
-						mark(dimension, packed);
-					return true;
-				});
-			}
-			dirty.entrySet().removeIf(e -> e.getValue().size() == 0);
+			retryUnloaded(captures);
+			// far enough ahead that every chunk is due, however recently it was saved
+			drain(captures, refused, tick + LONGEST_TICKS, Integer.MAX_VALUE);
+			drain(captures, saved, tick + LONGEST_TICKS, Integer.MAX_VALUE);
 			if (size() >= before)
 				break;
 			tick++;
 		}
 	}
 
-	int size() {
-		int total = 0;
-		for (DirtyChunks pending : dirty.values())
-			total += pending.size();
-		return total;
+	private void retryUnloaded(Captures<C> captures) {
+		for (int n = unloaded.size(); n > 0 && !captures.saturated(); n--) {
+			Unloaded<C> chunk = unloaded.poll();
+			if (!captures.capture(chunk.dimension, chunk.chunk, chunk.loaded, false))
+				unloaded.add(chunk);
+		}
 	}
 
-	private static boolean tryCapture(FarChunkCapture capture, Captures captures, ServerLevel level, ChunkAccess chunk, boolean onlyIfMissing) {
-		if (SablePlots.isPlot(level, chunk.getPos().x, chunk.getPos().z))
-			return true;
-		FarTileSink sink = captures.sink(level);
-		if (sink == null)
-			return false;
-		if (onlyIfMissing && captures.kind(level, chunk.getPos().x, chunk.getPos().z) >= FarTile.KIND_GENERATED)
-			return true;
-		return capture.capture(level, chunk, sink);
+	private void drain(Captures<C> captures, Map<ResourceKey<Level>, DirtyChunks> waiting, long at, int most) {
+		if (waiting.isEmpty())
+			return;
+		for (var entry : waiting.entrySet()) {
+			ResourceKey<Level> dimension = entry.getKey();
+			DirtyChunks chunks = entry.getValue();
+			if (chunks.size() == 0)
+				continue;
+			again.clear();
+			chunks.drain(at, most, packed -> {
+				if (captures.saturated())
+					return false;
+				C loaded = captures.loaded(dimension, packed);
+				// unloaded meanwhile without this hearing of it, or the dimension is gone: nothing to capture
+				if (loaded == null)
+					return true;
+				if (!captures.capture(dimension, packed, loaded, false) && !captures.saturated())
+					again.add(packed);
+				return true;
+			});
+			for (int i = 0; i < again.size(); i++)
+				mark(dimension, again.getLong(i));
+		}
+		saved.entrySet().removeIf(e -> e.getValue().size() == 0);
+		refused.entrySet().removeIf(e -> e.getValue().size() == 0);
 	}
 
-	boolean offer(FarChunkCapture capture, Captures captures, ServerLevel level, ChunkAccess chunk, boolean onlyIfMissing) {
-		if (!tryCapture(capture, captures, level, chunk, onlyIfMissing)) {
-			mark(level.dimension(), chunk.getPos().toLong());
+	/** Captures a chunk now; if that is refused, it is offered again on the next ticks. */
+	boolean offer(Captures<C> captures, ResourceKey<Level> dimension, long chunk, C loaded, boolean onlyIfMissing) {
+		if (!captures.capture(dimension, chunk, loaded, onlyIfMissing)) {
+			mark(dimension, chunk);
 			return false;
 		}
 		return true;
 	}
 
-	/** What {@link FarServer} gives this helper. */
-	interface Captures {
-		ServerLevel level(ResourceKey<Level> dimension);
-
-		FarTileSink sink(ServerLevel level);
-
-		byte kind(ServerLevel level, int chunkX, int chunkZ);
-
-		boolean saturated();
+	int size() {
+		int total = unloaded.size();
+		for (DirtyChunks chunks : saved.values())
+			total += chunks.size();
+		for (DirtyChunks chunks : refused.values())
+			total += chunks.size();
+		return total;
 	}
-
 }

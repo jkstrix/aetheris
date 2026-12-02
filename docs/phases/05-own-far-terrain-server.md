@@ -229,7 +229,7 @@ Client side: `FarClientNet.wantGeneration(boolean)`, default true. There is no c
 
 | Thread | Does | Does not |
 |---|---|---|
-| Server thread | Once a tick: writes each player's position, tops up allowances, hands at most `generationInFlight` chunks to the generator. On chunk save and load: one call to capture | Read, encode or send a tile |
+| Server thread | Once a tick: writes each player's position, tops up allowances, hands at most `generationInFlight` chunks to the generator. On chunk load: one call to capture; on chunk save: the chunk is noted, and captured once it has gone 30 s without being saved again (at most 5 minutes after the first save), or as it unloads (FG5) | Read, encode or send a tile |
 | Network threads | Decode a message, validate its keys, file them in the player's queue | Read the store |
 | `Aetheris far serve` (1) | The pump: starts reads in turn, sends what is ready | Encode |
 | `Aetheris far encode N` | Strip underground, encode, fill the cache | |
@@ -428,7 +428,7 @@ FarServer.chunkCapture((level, chunk, sink) -> {
 });
 ```
 
-It is called on the server thread for full chunks: on every chunk save, and on a chunk load when the store has no
+It is called on the server thread for full chunks: for a saved chunk once it has gone quiet or as it unloads (FG5), and on a chunk load when the store has no
 tile for that chunk.
 
 ### c. Generation on the server
