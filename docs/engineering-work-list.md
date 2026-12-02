@@ -728,7 +728,8 @@ a default without the owner.
   (`resourcepacks/aetheris_pbr`, `integration.material.BuiltInPbr`), always active at the bottom of the packs so a
   player's own PBR pack wins where it has maps. The setting Built-in PBR (on) leaves its maps unread and the specular
   atlas is built again when it is switched. Done (`b921c08`); the owner had looked at the pack loaded as a zip.
-- [ ] **LMP21** The owner's report of 2026-12-02: with Veil Lights on, Flight Goggles Compat's lamps (Veil point lights)
+- [x] **LMP21** Set aside for good (the owner's decision of 2026-12-02: Veil's lights stay Veil's; not to be fixed).
+  The owner's report of 2026-12-02: with Veil Lights on, Flight Goggles Compat's lamps (Veil point lights)
   in the engine's lighting stop short at a block's edge a few blocks away, where Veil drawing them itself fades them
   smoothly; with it off they all look right and steady. The owner's decision: off, and no longer a setting (the
   setting and its strength taken out of the config and the screen); `-Daetheris.veilLights=true` brings them in again
