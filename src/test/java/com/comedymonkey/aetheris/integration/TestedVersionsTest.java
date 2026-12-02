@@ -52,6 +52,42 @@ class TestedVersionsTest {
 		assertTrue(declared.containsVersion(new DefaultArtifactVersion("1.0.7")));
 	}
 
+	@Test
+	void everyModWhoseInsidesAreReadIsDeclaredOptionalWithARangeHoldingWhatItWasCompiledAgainst() throws Exception {
+		// (review TD19)
+		String metadata = metadata();
+		for (TestedVersions.Tested mod : TestedVersions.ALL) {
+			VersionRange declared = VersionRange.createFromVersionSpec(optionalRange(metadata, mod.modId()));
+			assertTrue(declared.containsVersion(new DefaultArtifactVersion(mod.compiledAgainst())), mod.name() + ": " + declared);
+			assertTrue(mod.tested(mod.compiledAgainst()), mod.name() + " was tested with what it was compiled against");
+		}
+	}
+
+	@Test
+	void theVersionsCompiledAgainstAreTheBuildsOwn() throws Exception {
+		// what build.gradle compiles against, and what TestedVersions says was read, held in step
+		String build = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).getParent().getParent().getParent().resolve("build.gradle"));
+		assertTrue(build.contains("def createVersion = '" + TestedVersions.CREATE.compiledAgainst() + "+mc1.21.1'"), "Create");
+		assertTrue(build.contains("def sableVersion = '" + TestedVersions.SABLE.compiledAgainst() + "+mc1.21.1'"), "Sable");
+		// (Flywheel comes out of Create's jar, Veil out of Sable's)
+		String compatJars = System.getProperty("aetheris.compatJars");
+		assertNotNull(compatJars);
+		assertTrue(Files.exists(Path.of(compatJars).resolve("flywheel-neoforge-1.21.1-" + TestedVersions.FLYWHEEL.compiledAgainst() + ".jar")), "Flywheel");
+		Path veil = Path.of(compatJars).resolveSibling("veil").resolve("veil-neoforge-1.21.1-" + TestedVersions.VEIL.compiledAgainst() + ".jar");
+		if (Files.isDirectory(veil.getParent()))
+			assertTrue(Files.exists(veil), "Veil");
+	}
+
+	@Test
+	void theLineAtStartNamesWhatIsInstalledAndWhatWasNotTested() {
+		java.util.Map<TestedVersions.Tested, String> installed = new java.util.LinkedHashMap<>();
+		assertEquals(null, TestedVersions.describeInstalled(installed));
+		installed.put(TestedVersions.CREATE, "6.0.10");
+		installed.put(TestedVersions.FLYWHEEL, "1.0.6");
+		installed.put(TestedVersions.SABLE, "2.0.7");
+		assertEquals("Mods whose insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.7 (not tested)", TestedVersions.describeInstalled(installed));
+	}
+
 	/** The mod metadata's template, beside the main sources. */
 	static String metadata() throws IOException {
 		String sources = System.getProperty("aetheris.mainSources");

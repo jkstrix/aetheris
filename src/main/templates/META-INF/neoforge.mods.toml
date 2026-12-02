@@ -36,3 +36,27 @@ type = "optional"
 versionRange = "[1.0.0,2.0)"
 ordering = "NONE"
 side = "CLIENT"
+
+# Create, Sable and Veil (inside Sable), whose classes the engine reads for contraptions, sub-levels and lights (compat;
+# review TD19). Optional, each with the major version it was written against, so that no update keeps the game from
+# starting; the versions tested are said at start, with a warning for any other (integration.TestedVersions).
+[[dependencies.${mod_id}]]
+modId = "create"
+type = "optional"
+versionRange = "[6.0.0,7.0)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.${mod_id}]]
+modId = "sable"
+type = "optional"
+versionRange = "[2.0.0,3.0)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.${mod_id}]]
+modId = "veil"
+type = "optional"
+versionRange = "[4.0.0,5.0)"
+ordering = "NONE"
+side = "CLIENT"

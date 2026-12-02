@@ -77,6 +77,8 @@ public final class AetherisClient {
 	/** Called once, as the mod is constructed. */
 	public static void install(IEventBus modBus) {
 		controller = new EngineController(new McHost(), AetherisConfig::settings);
+		// the versions of the mods whose insides the engine reads, said once, with a warning for any not tested (review TD19)
+		TestedVersions.logInstalled();
 		// the engine's own Flywheel backend, registered with Flywheel's own as mods are constructed (only with Flywheel there)
 		FlywheelFeed.register();
 		modBus.addListener((RegisterKeyMappingsEvent event) -> {
