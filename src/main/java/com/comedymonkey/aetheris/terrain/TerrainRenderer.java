@@ -225,9 +225,10 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * as the depth it was worked out from is near the pixel's own, so the haze of far hills no longer leaks a pixel or two
 	 * onto the outline of a near tree or roof (nor the near thing's lack of it onto the hills). The same picture away from
 	 * such outlines. Nine texel reads a full-size pixel in place of one blended read: about 0.03 to 0.08 ms at 3840x2160.
-	 * Off by default until measured and seen; {@code -Daetheris.airByDepth=true} turns it on. Read once.
+	 * Measured in batch 12 at no cost to be seen; on by default (the owner's decision of 2026-12-02);
+	 * {@code -Daetheris.airByDepth=false} stretches it as before. Read once.
 	 */
-	static final boolean AIR_BY_DEPTH = Boolean.parseBoolean(System.getProperty("aetheris.airByDepth", "false"));
+	static final boolean AIR_BY_DEPTH = Boolean.parseBoolean(System.getProperty("aetheris.airByDepth", "true"));
 	private final GpuProgram airOverProgram;
 	/** Whether the engine draws the sky this frame (it does not in a dimension with a sky of its own, or under a blocked sky). */
 	private boolean skyDrawn;
