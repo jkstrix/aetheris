@@ -244,7 +244,11 @@ public final class FarServing implements AutoCloseable {
 		flush();
 	}
 
-	/** Drops what the player has moved out of range of, so that walking away ends a subscription as surely as cancelling. */
+	/**
+	 * Drops what the player has moved out of range of, so that walking away ends a subscription as surely as cancelling.
+	 * A client that asked to be told is sent {@link FarProtocol#STATUS_PRUNED} for each, with the statuses of the next
+	 * flush, so that it knows to ask again when it comes back (review FS6).
+	 */
 	private void prune(Session session) {
 		long reach = (long) limits.maxDistance() + PRUNE_SLACK;
 		for (LongIterator keys = session.subscribed.iterator(); keys.hasNext();) {
@@ -253,6 +257,10 @@ public final class FarServing implements AutoCloseable {
 				keys.remove();
 				session.queue.remove(key);
 				session.dirty.remove(key);
+				if (session.knowsPruned) {
+					session.statusKeys.add(key);
+					session.statusCodes.add(FarProtocol.STATUS_PRUNED);
+				}
 			}
 		}
 		long generationReach = reach + ((long) FarTile.SIZE << Math.max(0, limits.generationLevel()));
@@ -337,6 +345,7 @@ public final class FarServing implements AutoCloseable {
 				// never 0, which means "no session", even after four thousand million hellos
 				session.session = ++session.sessionCounter != 0 ? session.sessionCounter : ++session.sessionCounter;
 				session.wantsGeneration = (hello.flags() & FarProtocol.HELLO_WANTS_GENERATION) != 0;
+				session.knowsPruned = (hello.flags() & FarProtocol.HELLO_KNOWS_PRUNED) != 0;
 			}
 			boolean generates = serving && limits.generation() && generator != null;
 			int flags = (serving ? FarProtocol.FLAG_SERVING : 0) | (generates ? FarProtocol.FLAG_GENERATES : 0)
@@ -735,6 +744,8 @@ public final class FarServing implements AutoCloseable {
 		int session;
 		int sessionCounter;
 		boolean wantsGeneration;
+		/** Whether the client said it understands STATUS_PRUNED. */
+		boolean knowsPruned;
 		/** Keys waiting to be read, in the order asked, each with what the client said it holds. */
 		final Long2LongLinkedOpenHashMap queue = new Long2LongLinkedOpenHashMap();
 		final LongOpenHashSet subscribed = new LongOpenHashSet();
@@ -767,6 +778,7 @@ public final class FarServing implements AutoCloseable {
 		void reset() {
 			session = 0;
 			wantsGeneration = false;
+			knowsPruned = false;
 			queue.clear();
 			subscribed.clear();
 			dirty.clear();

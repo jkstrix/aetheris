@@ -144,7 +144,7 @@ public final class FarClientNet {
 
 	private void sayHello() {
 		boundConnection.send(new FarPayloads.Hello(FarProtocol.OLDEST_VERSION, FarProtocol.VERSION,
-			wantGeneration ? FarProtocol.HELLO_WANTS_GENERATION : 0));
+			(wantGeneration ? FarProtocol.HELLO_WANTS_GENERATION : 0) | FarProtocol.HELLO_KNOWS_PRUNED));
 	}
 
 	private void onWelcome(FarPayloads.Welcome welcome) {

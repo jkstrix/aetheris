@@ -548,6 +548,34 @@ class FarServingTest {
 		assertTrue(ann.tiles().isEmpty());
 	}
 
+	/**
+	 * Review FS6: a client that asked to be told hears of each subscription dropped because the player went out of reach,
+	 * so that it can ask again when it comes back; one that did not ask is sent nothing it would not understand.
+	 */
+	@Test
+	void aPrunedSubscriptionIsToldToAClientThatAskedToBeTold() {
+		FarServing serving = serving();
+		int annSession = enter(serving, ANN, ann, FarProtocol.HELLO_KNOWS_PRUNED);
+		int bobSession = enter(serving, BOB, bob, 0);
+		long near = FarProtocol.pack(0, 1, 1), far = FarProtocol.pack(0, 60, 0);
+		request(serving, ANN, annSession, near, far);
+		request(serving, BOB, bobSession, near, far);
+		ann.clear();
+		bob.clear();
+		// a little over a thousand blocks plus the slack away from the near tile; the far one, at 960 to 975, is still in reach
+		serving.position(ANN, overworld, 1100, 0);
+		serving.position(BOB, overworld, 1100, 0);
+		ticks(serving, 20);
+		assertEquals(List.of(FarProtocol.STATUS_PRUNED), ann.statuses(near));
+		assertEquals(List.of(), ann.statuses(far));
+		assertEquals(1, serving.counts(ANN)[1]);
+		assertEquals(0, bob.statusCount(FarProtocol.STATUS_PRUNED));
+		assertEquals(1, serving.counts(BOB)[1], "dropped all the same");
+		// told once: it is no longer subscribed, so there is nothing to drop again
+		ticks(serving, 40);
+		assertEquals(1, ann.statusCount(FarProtocol.STATUS_PRUNED));
+	}
+
 	@Test
 	void cancellingDropsWhatIsQueuedAndSubscribed() {
 		FarServing serving = serving();

@@ -165,6 +165,30 @@ class FarClientLinkTest {
 		assertArrayEquals(new long[] { refused }, toServer.last(FarPayloads.Request.class).keys());
 	}
 
+	/**
+	 * Review FS6: a subscription the server says it has dropped, because the player went out of its reach, is no longer
+	 * counted as one, and is asked for again later, once the player is within reach of it.
+	 */
+	@Test
+	void aPrunedSubscriptionIsAskedForAgainWhenBackInReach() {
+		remote(16, 100);
+		long key = FarProtocol.pack(0, 10, 0);
+		link.request(FarProtocol.unpack(key));
+		ticks(2);
+		assertArrayEquals(new int[] { 0, 1, 1, 0 }, link.counts());
+		link.receive(FarTesting.wire(new FarPayloads.Status(SESSION, new long[] { key }, new byte[] { FarProtocol.STATUS_PRUNED }, 1)));
+		assertArrayEquals(new int[] { 0, 0, 0, 1 }, link.counts(), "not subscribed, and to be asked again");
+		// the player is out of reach (1500 blocks from it): it waits to be asked, and is not asked
+		for (int i = 0; i < 300; i++)
+			link.tick(1660, 0, TICK_TIME);
+		assertEquals(1, toServer.all(FarPayloads.Request.class).size());
+		assertArrayEquals(new int[] { 1, 0, 0, 0 }, link.counts());
+		// back in reach: asked again
+		ticks(2);
+		assertEquals(2, toServer.all(FarPayloads.Request.class).size());
+		assertArrayEquals(new long[] { key }, toServer.last(FarPayloads.Request.class).keys());
+	}
+
 	@Test
 	void aNewSessionFromTheServerAsksForEverythingAgain() {
 		remote(16, 100);

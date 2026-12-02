@@ -524,8 +524,9 @@ public final class FarClientLink implements FarTileSource {
 						if (subscribed.remove(key))
 							retryLater(key, RETRY_BUSY);
 					}
-					case FarProtocol.STATUS_REFUSED -> {
-						// usually the player moved between asking and the server looking; try again while it is anywhere near
+					case FarProtocol.STATUS_REFUSED, FarProtocol.STATUS_PRUNED -> {
+						// Usually the player moved between asking and the server looking, or has gone out of the server's reach
+						// of a tile it still shows: try again while it is anywhere near. Asking waits until it is within reach.
 						if (subscribed.remove(key) && FarProtocol.distance(key, blockX, blockZ) <= 2L * welcome.maxDistance())
 							retryLater(key, RETRY_REFUSED);
 					}

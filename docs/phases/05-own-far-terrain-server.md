@@ -89,7 +89,9 @@ Version 1. Written so that another implementation can speak it. All numbers are 
 ### Messages
 
 **Hello**: `varint oldestVersion, varint newestVersion, varint flags`. Flag bit 0: the client would like unvisited
-terrain generated.
+terrain generated. Bit 1: the client understands status 6 (pruned) and would like to be told (FS6). Optional features
+are asked for by such bits rather than by a new version: a server ignores bits it does not know, and a client is never
+sent what it did not ask for, so either end can be older.
 
 **Welcome**:
 
@@ -127,6 +129,7 @@ too large for a message. `total` is at most 2,097,152.
 | 3 busy | Queue, subscriptions or generation queue full. Ask again later | no |
 | 4 refused | Too far away, or not a key | no |
 | 5 too large | The tile exceeds 2 MiB encoded | no |
+| 6 pruned | The player went out of reach and the server dropped the subscription; ask again when near. Only to a client whose hello set bit 1 | no |
 
 ### Sequence
 
@@ -138,8 +141,9 @@ too large for a message. `total` is at most 2,097,152.
 5. When the server's store announces a change to a subscribed tile, the server sends it again without being asked.
    Changes are gathered and released every `pushIntervalTicks`, so a tile that changes every tick is sent once an
    interval.
-6. The client sends Cancel for tiles it no longer wants. The server also drops, without saying so, subscriptions
-   further than `maxDistance + 64` blocks from the player, checked once a second.
+6. The client sends Cancel for tiles it no longer wants. The server also drops subscriptions further than
+   `maxDistance + 64` blocks from the player, checked once a second, and says so with status 6 to a client that asked
+   (FS6); this client asks for such a tile again once the player is back within reach.
 7. When the player changes dimension the server ends the session. The client notices its own dimension change and
    says Hello again. Messages carrying an old session number are ignored by both ends.
 
@@ -379,8 +383,6 @@ Not found or not confirmed:
 - **Live config reload.** Limits are read at server start.
 - **A permission node** for generation.
 - **Paper or Spigot.** Out of scope; the protocol uses plain bytes and no registry ids, so a plugin could speak it.
-- **Telling the client when a subscription is pruned.** It finds out by its own distance rule, or by a request
-  timing out after 30 seconds.
 - **`STATUS_TOO_LARGE` has no test.** A tile over 2 MiB encoded cannot be made cheaply with the real codec.
 
 ## 11. Technical debt

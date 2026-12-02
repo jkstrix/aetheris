@@ -53,6 +53,12 @@ public final class FarProtocol {
 	public static final byte STATUS_REFUSED = 4;
 	/** The tile is larger than {@link #MAX_TILE_BYTES} and is not sent. Nothing was recorded. */
 	public static final byte STATUS_TOO_LARGE = 5;
+	/**
+	 * The player has gone out of reach of a tile they were subscribed to, and the server has dropped the subscription
+	 * (review FS6). Nothing is recorded; ask again when near. Sent only to a client whose hello said
+	 * {@link #HELLO_KNOWS_PRUNED}; any other finds out by its own distance rule, or by its request timing out.
+	 */
+	public static final byte STATUS_PRUNED = 6;
 
 	// Bits of the welcome's flags
 	/** The server will generate terrain nobody has visited when asked. */
@@ -65,6 +71,13 @@ public final class FarProtocol {
 	// Bits of the hello's flags
 	/** The client would like terrain nobody has visited to be generated for it. */
 	public static final int HELLO_WANTS_GENERATION = 1;
+	/**
+	 * The client would like to be told, with {@link #STATUS_PRUNED}, of subscriptions the server drops because the player
+	 * went out of reach. Optional features are asked for by such flags rather than by a new version: a server that does
+	 * not know a flag ignores it, and a client that did not set it is never sent what it would not understand, so either
+	 * end can be older and nothing else changes.
+	 */
+	public static final int HELLO_KNOWS_PRUNED = 2;
 
 	private static final int COORDINATE_BITS = 30;
 	private static final long COORDINATE_MASK = (1L << COORDINATE_BITS) - 1;
