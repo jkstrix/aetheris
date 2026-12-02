@@ -298,7 +298,9 @@ Fixed: traced reflections for glass (`50ca994`, `-Daetheris.glassMirrors=false`)
 tightened (`4ee056c`, `-Daetheris.tightReflections=false`). Plain glass is a solid block and was never affected.
 
 The owner's decisions: SH17 on by default; SH18 on by default (they will report anything strange under DLSS); SH21 not
-wanted (the temporal upscaler stays a choice); VK9 asked about.
+wanted (the temporal upscaler stays a choice). VK9 merged (`9b6a6c1`, the bridge rebuilt by the build), validated
+with DLSS and VK9 on (no finding), looked at by the owner and approved: on by default (`-Daetheris.dlssBiasMask=false`
+gives DLSS no mask). Batch 12 done.
 
 
 | Item | State | Switch (default) | Commit |
