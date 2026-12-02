@@ -517,6 +517,16 @@ public final class Dlss implements GpuResource {
 		 */
 		public void evaluate(View colour, View depth, View motion, View output, View exposure, float jitterX, float jitterY, float motionScaleX, float motionScaleY,
 			boolean reset) {
+			evaluate(colour, depth, motion, output, exposure, null, jitterX, jitterY, motionScaleX, motionScaleY, reset);
+		}
+
+		/**
+		 * The same, with a mask of the pixels at which DLSS is to lean on this frame's colour rather than its history
+		 * (pInBiasCurrentColorMask; review VK9): a single channel at render size, 1 for the pixels whose motion vectors may be
+		 * wrong, 0 elsewhere; null for none, as the evaluation above.
+		 */
+		public void evaluate(View colour, View depth, View motion, View output, View exposure, View biasMask, float jitterX, float jitterY, float motionScaleX,
+			float motionScaleY, boolean reset) {
 			ensureOpen();
 			if (!featureEntry.isOpen())
 				throw new IllegalStateException(label() + " was closed");
@@ -528,15 +538,21 @@ public final class Dlss implements GpuResource {
 			requireSize(depth, renderWidth, renderHeight, "depth");
 			requireSize(motion, renderWidth, renderHeight, "motion vectors");
 			requireSize(output, outputWidth, outputHeight, "output");
+			if (biasMask != null)
+				requireSize(biasMask, renderWidth, renderHeight, "mask of pixels to lean on this frame");
 			long[] handles = {colour.image().handle(), colour.view().handle(), depth.image().handle(), depth.view().handle(), motion.image().handle(), motion.view().handle(),
-				output.image().handle(), output.view().handle(), exposure == null ? 0 : exposure.image().handle(), exposure == null ? 0 : exposure.view().handle()};
+				output.image().handle(), output.view().handle(), exposure == null ? 0 : exposure.image().handle(), exposure == null ? 0 : exposure.view().handle(),
+				biasMask == null ? 0 : biasMask.image().handle(), biasMask == null ? 0 : biasMask.view().handle()};
 			int[] ints = {colour.image().format(), colour.image().width(), colour.image().height(), depth.image().format(), depth.image().width(), depth.image().height(),
 				VK_IMAGE_ASPECT_DEPTH_BIT, motion.image().format(), motion.image().width(), motion.image().height(), output.image().format(), output.image().width(),
-				output.image().height(), exposure == null ? 0 : exposure.image().format(), renderWidth, renderHeight, reset ? 1 : 0};
+				output.image().height(), exposure == null ? 0 : exposure.image().format(), renderWidth, renderHeight, reset ? 1 : 0,
+				biasMask == null ? 0 : biasMask.image().format(), biasMask == null ? 0 : biasMask.image().width(), biasMask == null ? 0 : biasMask.image().height()};
 			float[] floats = {jitterX, jitterY, motionScaleX, motionScaleY};
 			List<Image> inputs = new ArrayList<>(List.of(colour.image(), depth.image(), motion.image()));
 			if (exposure != null)
 				inputs.add(exposure.image());
+			if (biasMask != null)
+				inputs.add(biasMask.image());
 			int[] result = new int[1];
 			int pair = evaluations % TIMED_EVALUATIONS;
 			device.record(commands -> {

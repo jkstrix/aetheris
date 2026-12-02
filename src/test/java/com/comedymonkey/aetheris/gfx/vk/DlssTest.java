@@ -131,4 +131,50 @@ class DlssTest {
 		// frame 0 is not the pixel's corner (index 0 of the sequence is skipped)
 		assertFalse(first[0] == -0.5f && first[1] == -0.5f);
 	}
+
+	@Test
+	void theMaskOfPixelsToLeanOnThisFrameIsHandedOverAsTheBridgeReadsItAndMarksWhatTheMotionPassDoesNotTrust() throws java.io.IOException {
+		// (review VK9) the bridge's version moved with its arrays, and Java builds them as long as the bridge reads them
+		Path main = Path.of(System.getProperty("aetheris.mainSources"));
+		String bridge = java.nio.file.Files.readString(main.getParent().getParent().getParent().resolve("native/aetheris_dlss.cpp"));
+		String dlss = java.nio.file.Files.readString(main.resolve("com/comedymonkey/aetheris/gfx/vk/Dlss.java")).replaceAll("\\s+", " ");
+		assertTrue(bridge.contains("constexpr jint ABI_VERSION = " + NgxBridge.ABI_VERSION + ";"));
+		assertTrue(bridge.contains("env->GetLongArrayRegion(handles, 0, 12, h);") && bridge.contains("env->GetIntArrayRegion(ints, 0, 20, i);"));
+		assertEquals(12, elements(dlss, "long[] handles = {"));
+		assertEquals(20, elements(dlss, "int[] ints = {"));
+		assertTrue(bridge.contains("eval.pInBiasCurrentColorMask = h[10] != 0 ? &bias : nullptr;"));
+		assertTrue(dlss.contains("evaluate(colour, depth, motion, output, exposure, null, jitterX, jitterY, motionScaleX, motionScaleY, reset);"), "without a mask, as before");
+		// the mask is the motion pass's mark of pixels whose vector is the camera's only, which the engine's upscaler trusts less
+		Path shaders = main.resolveSibling("resources").resolve("assets/aetheris/shaders");
+		String pack = java.nio.file.Files.readString(shaders.resolve("upscale/dlss_pack.frag"));
+		assertTrue(pack.contains("layout(location = 3) out float oBias;") && pack.contains("oBias = motion.b > 0.5 ? 0.0 : 1.0;"));
+		assertTrue(java.nio.file.Files.readString(shaders.resolve("upscale/motion.frag")).contains("fragColor = vec4(known ? then - now : vec2(0.0), own ? 1.0 : 0.0, known ? 1.0 : 0.0);"));
+		assertTrue(java.nio.file.Files.readString(shaders.resolve("upscale/temporal.frag")).contains("bool own = texelFetch(uMotion, clamp(centre, ivec2(0), last), 0).b > 0.5;"));
+		// off by default: no fourth picture, and DLSS is given none
+		String upscaling = java.nio.file.Files.readString(main.resolve("com/comedymonkey/aetheris/integration/DlssUpscaling.java")).replaceAll("\\s+", " ");
+		assertTrue(upscaling.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.dlssBiasMask\", \"false\"))"));
+		assertTrue(upscaling.contains("bias = BIAS_MASK ? link.createSharedTexture("));
+		assertTrue(upscaling.contains("bias != null ? Dlss.View.of(bias.onSecond()) : null,"));
+	}
+
+	/** How many elements the array whose text starts with {@code opening} has: its commas outside brackets, and one. */
+	private static int elements(String source, String opening) {
+		int at = source.indexOf(opening);
+		assertTrue(at >= 0, opening);
+		int depth = 0, count = 1;
+		for (int i = at + opening.length(); i < source.length(); i++) {
+			char c = source.charAt(i);
+			if (c == '(' || c == '[' || c == '{')
+				depth++;
+			else if (c == ')' || c == ']')
+				depth--;
+			else if (c == '}') {
+				if (depth == 0)
+					return count;
+				depth--;
+			} else if (c == ',' && depth == 0)
+				count++;
+		}
+		throw new AssertionError("the array " + opening + " does not end");
+	}
 }

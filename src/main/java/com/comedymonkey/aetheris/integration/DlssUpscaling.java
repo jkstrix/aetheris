@@ -44,6 +44,17 @@ import com.comedymonkey.aetheris.upscale.Upscaler;
  */
 final class DlssUpscaling implements AutoCloseable {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
+	/**
+	 * Whether DLSS is told which pixels have only the camera's motion (review VK9): the motion pass marks every pixel the
+	 * engine did not draw itself (creatures, block entities, particles, other mods' moving parts, and the engine's water and
+	 * glass), whose vector is the camera's and is wrong where the thing itself moved, and DLSS is given that mark as its
+	 * mask for leaning on this frame's colour (pInBiasCurrentColorMask), which the bridge left empty. Less trailing behind
+	 * walking creatures and turning machinery; but at those pixels DLSS keeps less history, so they may shimmer more where
+	 * they stand still (signs, chests, item frames) and so may water. One more output of the packing pass and one more
+	 * shared picture at the render size, 4 bytes a pixel (8 MB at 2560x1440 drawn whole). Off by default until the owner
+	 * has seen it; {@code -Daetheris.dlssBiasMask=true} turns it on. Read once.
+	 */
+	static final boolean BIAS_MASK = Boolean.parseBoolean(System.getProperty("aetheris.dlssBiasMask", "false"));
 
 	private final GfxDevice gfx;
 	private final Dlss.Libraries libraries;
@@ -53,6 +64,8 @@ final class DlssUpscaling implements AutoCloseable {
 	private Dlss dlss;
 	private SharedDevices link;
 	private DeviceLink.SharedTexture colour, depth, motion, output;
+	/** Where the packing pass marks the pixels DLSS is to lean on this frame's colour at (BIAS_MASK); null while that is off. */
+	private DeviceLink.SharedTexture bias;
 	private List<DeviceLink.SharedTexture> all = List.of();
 	private GpuFramebuffer packTarget;
 	/** The sizes the shared pictures were made at: the largest render size asked for since, and the window's (VK8). */
@@ -209,6 +222,7 @@ final class DlssUpscaling implements AutoCloseable {
 		WholeFrame.leave(WholeFrame.HAND_DLSS_OUT);
 		try {
 			feature.evaluate(Dlss.View.of(colour.onSecond()), Dlss.View.of(depth.onSecond()), Dlss.View.of(motion.onSecond()), Dlss.View.of(output.onSecond()), null,
+				bias != null ? Dlss.View.of(bias.onSecond()) : null,
 				// (the jitter as the engine has it, both signs as they are: tried on the card with each sign turned about, this
 				// alone gave a picture that stands still, 0.1% of pixels changing from frame to frame against 12 to 26%)
 				frame.jitterPixelX(), frame.jitterPixelY(), 1, 1, frame.reset() || fresh);
@@ -253,7 +267,11 @@ final class DlssUpscaling implements AutoCloseable {
 			colour = link.createSharedTexture(TextureDesc.of("DLSS: colour in", madeRenderWidth, madeRenderHeight, TextureFormat.RGBA8, MemoryCategory.FRAME));
 			depth = link.createSharedTexture(TextureDesc.of("DLSS: depth", madeRenderWidth, madeRenderHeight, TextureFormat.R32F, MemoryCategory.FRAME));
 			motion = link.createSharedTexture(TextureDesc.of("DLSS: motion", madeRenderWidth, madeRenderHeight, TextureFormat.RG16F, MemoryCategory.FRAME));
-			packTarget = gfx.createFramebuffer(new FramebufferDesc("DLSS: what it is given", List.of(colour.onDrawing(), depth.onDrawing(), motion.onDrawing()), null));
+			// (and the mask of pixels to lean on this frame's colour at, review VK9: the packing pass's fourth output)
+			bias = BIAS_MASK ? link.createSharedTexture(TextureDesc.of("DLSS: lean on this frame", madeRenderWidth, madeRenderHeight, TextureFormat.R32F, MemoryCategory.FRAME))
+				: null;
+			packTarget = gfx.createFramebuffer(new FramebufferDesc("DLSS: what it is given", bias != null
+				? List.of(colour.onDrawing(), depth.onDrawing(), motion.onDrawing(), bias.onDrawing()) : List.of(colour.onDrawing(), depth.onDrawing(), motion.onDrawing()), null));
 		}
 		if (!outputFits) {
 			if (output != null) {
@@ -265,7 +283,7 @@ final class DlssUpscaling implements AutoCloseable {
 			madeOutputHeight = outputHeight;
 			output = link.createSharedTexture(TextureDesc.of("DLSS: colour out", outputWidth, outputHeight, TextureFormat.RGBA8, MemoryCategory.FRAME));
 		}
-		all = List.of(colour, depth, motion, output);
+		all = bias != null ? List.of(colour, depth, motion, bias, output) : List.of(colour, depth, motion, output);
 		quality = qualityFor(renderWidth, outputWidth);
 		feature = dlss.createFeature("DLSS in the frame", renderWidth, renderHeight, outputWidth, outputHeight, quality, EnumSet.of(Dlss.Flag.MOTION_LOW_RES));
 		this.renderWidth = renderWidth;
@@ -299,10 +317,10 @@ final class DlssUpscaling implements AutoCloseable {
 			packTarget = null;
 			quietly("the packed input", closing::close);
 		}
-		for (DeviceLink.SharedTexture each : new DeviceLink.SharedTexture[] {colour, depth, motion})
+		for (DeviceLink.SharedTexture each : new DeviceLink.SharedTexture[] {colour, depth, motion, bias})
 			if (each != null)
 				quietly("a shared picture", each::close);
-		colour = depth = motion = null;
+		colour = depth = motion = bias = null;
 	}
 
 	/**

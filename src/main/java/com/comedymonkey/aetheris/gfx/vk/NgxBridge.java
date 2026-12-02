@@ -10,7 +10,7 @@ package com.comedymonkey.aetheris.gfx.vk;
  */
 final class NgxBridge {
 	/** The version of the methods below that this class was written for; the library says its own ({@link #abiVersion}). */
-	static final int ABI_VERSION = 2;
+	static final int ABI_VERSION = 3;
 	/** NVSDK_NGX_Result_Success. */
 	static final int SUCCESS = 1;
 	/** NVSDK_NGX_Result_FAIL_OutOfDate: NGX in the driver is too old for the call. */

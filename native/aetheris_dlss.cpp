@@ -34,7 +34,7 @@ namespace {
 
 // Bumped whenever a native method's signature or meaning changes, so that a Java side and a native library that do
 // not belong together are told apart before anything is called.
-constexpr jint ABI_VERSION = 2;
+constexpr jint ABI_VERSION = 3;
 
 // What the Java side keeps for one frame generation feature: its handle, and the parameter map given only to it, as the
 // FG guide asks of a program that runs more than one feature (FG guide 3, "Allocation").
@@ -273,19 +273,19 @@ JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_createFe
 
 // Records one DLSS evaluation into a command buffer (guide 5.4, 5.4.1).
 //
-// handles: colour image, view, depth image, view, motion image, view, output image, view, exposure image, view (the
-//          last two 0 for none)
+// handles: colour image, view, depth image, view, motion image, view, output image, view, exposure image, view, mask of
+//          pixels to lean on the current colour at, image, view (exposure and mask 0 for none)
 // ints:    colour format, width, height; depth format, width, height, aspect; motion format, width, height; output
-//          format, width, height; exposure format; render width, render height; reset
+//          format, width, height; exposure format; render width, render height; reset; mask format, width, height
 // floats:  jitter x, jitter y (in render pixels), motion-vector scale x, y
 JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_evaluate(JNIEnv *env, jclass, jlong handle, jlong feature, jlong commandBuffer,
 	jlongArray handles, jintArray ints, jfloatArray floats) {
 	Context *context = reinterpret_cast<Context *>(handle);
-	jlong h[10];
-	jint i[17];
+	jlong h[12];
+	jint i[20];
 	jfloat f[4];
-	env->GetLongArrayRegion(handles, 0, 10, h);
-	env->GetIntArrayRegion(ints, 0, 17, i);
+	env->GetLongArrayRegion(handles, 0, 12, h);
+	env->GetIntArrayRegion(ints, 0, 20, i);
 	env->GetFloatArrayRegion(floats, 0, 4, f);
 
 	// inputs are read, the output is written as a storage image (guide 3.4)
@@ -299,6 +299,8 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_evaluate(
 		VK_IMAGE_ASPECT_COLOR_BIT, true);
 	NVSDK_NGX_Resource_VK exposure = imageResource(reinterpret_cast<VkImage>(h[8]), reinterpret_cast<VkImageView>(h[9]), static_cast<VkFormat>(i[13]), 1, 1,
 		VK_IMAGE_ASPECT_COLOR_BIT, false);
+	NVSDK_NGX_Resource_VK bias = imageResource(reinterpret_cast<VkImage>(h[10]), reinterpret_cast<VkImageView>(h[11]), static_cast<VkFormat>(i[17]), i[18], i[19],
+		VK_IMAGE_ASPECT_COLOR_BIT, false);
 
 	NVSDK_NGX_VK_DLSS_Eval_Params eval = {};
 	eval.Feature.pInColor = &colour;
@@ -306,6 +308,9 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_evaluate(
 	eval.pInDepth = &depth;
 	eval.pInMotionVectors = &motion;
 	eval.pInExposureTexture = h[8] != 0 ? &exposure : nullptr;
+	// where to lean on this frame's colour rather than the history (guide 3.12, review VK9): the pixels whose motion is the
+	// camera's only; none when not given
+	eval.pInBiasCurrentColorMask = h[10] != 0 ? &bias : nullptr;
 	// jitter in render pixels, in the same directions as motion vectors (guide 3.7.3)
 	eval.InJitterOffsetX = f[0];
 	eval.InJitterOffsetY = f[1];
