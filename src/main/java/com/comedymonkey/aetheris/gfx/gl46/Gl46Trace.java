@@ -5,9 +5,6 @@ import java.util.Map;
 
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL14;
-import org.lwjgl.opengl.GL30;
-import org.lwjgl.opengl.GL45;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GLDebugMessageCallback;
 import org.slf4j.Logger;
@@ -19,7 +16,8 @@ import org.slf4j.LoggerFactory;
  * This asks the driver to report on the thread that made the call, at the call, and takes the game's place as the
  * listener for as long as the game runs: each different error is logged with the Java stack that raised it, the first
  * three times it comes. It slows OpenGL down, which is why it is a switch and nothing a player
- * meets.
+ * meets. Like the other dev tools it is left out of the release jar (gradle/dev-only.txt), and the frame reaches it
+ * through integration.DevHooks.
  */
 public final class Gl46Trace {
 	private static final String MODE = System.getProperty("aetheris.devGlTrace", "");
@@ -33,38 +31,6 @@ public final class Gl46Trace {
 	private static GLDebugMessageCallback callback;
 
 	private Gl46Trace() {}
-
-	/**
-	 * What a framebuffer has attached for depth, stencil and its first colour, as OpenGL has it: the kind of object, its
-	 * number, its format as the driver names it, its size and samples. For finding out why two framebuffers will not
-	 * copy to one another.
-	 */
-	public static String describeFramebuffer(int framebuffer) {
-		StringBuilder all = new StringBuilder("framebuffer " + framebuffer + ", status 0x" + Integer.toHexString(GL45.glCheckNamedFramebufferStatus(framebuffer, GL30.GL_FRAMEBUFFER)));
-		int[] points = {GL30.GL_DEPTH_ATTACHMENT, GL30.GL_STENCIL_ATTACHMENT, GL30.GL_COLOR_ATTACHMENT0};
-		String[] names = {"depth", "stencil", "colour 0"};
-		for (int i = 0; i < points.length; i++) {
-			int kind = GL45.glGetNamedFramebufferAttachmentParameteri(framebuffer, points[i], GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
-			all.append("; ").append(names[i]).append(": ");
-			if (kind == GL11.GL_NONE) {
-				all.append("nothing");
-				continue;
-			}
-			int name = GL45.glGetNamedFramebufferAttachmentParameteri(framebuffer, points[i], GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
-			if (kind == GL30.GL_RENDERBUFFER)
-				all.append("renderbuffer ").append(name).append(", 0x").append(Integer.toHexString(GL45.glGetNamedRenderbufferParameteri(name, GL30.GL_RENDERBUFFER_INTERNAL_FORMAT)))
-					.append(", ").append(GL45.glGetNamedRenderbufferParameteri(name, GL30.GL_RENDERBUFFER_WIDTH)).append("x")
-					.append(GL45.glGetNamedRenderbufferParameteri(name, GL30.GL_RENDERBUFFER_HEIGHT)).append(", samples ")
-					.append(GL45.glGetNamedRenderbufferParameteri(name, GL30.GL_RENDERBUFFER_SAMPLES));
-			else
-				all.append("texture ").append(name).append(", 0x").append(Integer.toHexString(GL45.glGetTextureLevelParameteri(name, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT)))
-					.append(", ").append(GL45.glGetTextureLevelParameteri(name, 0, GL11.GL_TEXTURE_WIDTH)).append("x")
-					.append(GL45.glGetTextureLevelParameteri(name, 0, GL11.GL_TEXTURE_HEIGHT)).append(", depth bits ")
-					.append(GL45.glGetTextureLevelParameteri(name, 0, GL14.GL_TEXTURE_DEPTH_SIZE)).append(", stencil bits ")
-					.append(GL45.glGetTextureLevelParameteri(name, 0, GL30.GL_TEXTURE_STENCIL_SIZE));
-		}
-		return all.toString();
-	}
 
 	/** At the start of each frame, on the render thread: sets the listener up the first time. */
 	public static void frameStart() {

@@ -1,0 +1,27 @@
+# What the release jars leave out: the dev tools, as paths of compiled classes (Ant patterns, as in server-jar.txt). The
+# dev run and the unit tests run from the compiled classes and have them all; a game started from a built jar has none
+# of them. The frame reaches them through integration.DevHooks, which does nothing where they are not (review TD9).
+# build.gradle leaves these out of the client's jar and the server's, and DevOnlyTest holds the list to its promise:
+# nothing a jar keeps uses anything it leaves out.
+
+# The dev side of DevHooks
+com/comedymonkey/aetheris/integration/DevTools.class
+com/comedymonkey/aetheris/integration/DevTools$*.class
+# Instructions from text files in the game's folder, run as operator commands: never in a published jar
+com/comedymonkey/aetheris/integration/DevRemote.class
+com/comedymonkey/aetheris/integration/DevRemote$*.class
+# Screenshots, comparisons and reports for the dev runs
+com/comedymonkey/aetheris/integration/DevScreenshots.class
+com/comedymonkey/aetheris/integration/DevScreenshots$*.class
+# A made-up world to draw far terrain from (the unit tests use it too, from the compiled classes)
+com/comedymonkey/aetheris/far/render/DevFarSource.class
+com/comedymonkey/aetheris/far/render/DevFarSource$*.class
+# What ray tracing terrain would cost on a machine, measured
+com/comedymonkey/aetheris/gfx/vk/TraceSpike.class
+com/comedymonkey/aetheris/gfx/vk/TraceSpike$*.class
+# Far terrain generation's measuring run
+com/comedymonkey/aetheris/integration/far/gen/FarGenDev.class
+com/comedymonkey/aetheris/integration/far/gen/FarGenDev$*.class
+# Each OpenGL error logged with the Java stack that raised it
+com/comedymonkey/aetheris/gfx/gl46/Gl46Trace.class
+com/comedymonkey/aetheris/gfx/gl46/Gl46Trace$*.class

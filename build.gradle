@@ -231,6 +231,9 @@ tasks.named('test', Test) {
     // ServerJarTest reads the list of what goes into the server's jar
     systemProperty 'aetheris.serverJarList', file('gradle/server-jar.txt').absolutePath
     inputs.file('gradle/server-jar.txt')
+    // and DevOnlyTest the list of what the jars leave out
+    systemProperty 'aetheris.devOnlyList', file('gradle/dev-only.txt').absolutePath
+    inputs.file('gradle/dev-only.txt')
     // FlywheelShaderTest reads Flywheel's and Create's GLSL out of their jars (as files: none of their classes is loaded)
     dependsOn extractCompat
     doFirst {
@@ -402,6 +405,10 @@ gradle.taskGraph.whenReady { graph ->
 if (dlssBridgeProblem == null)
     sourceSets.main.resources.srcDir(files(nativeResources).builtBy(buildDlssBridge))
 
+// ---- What the jars leave out: the dev tools (gradle/dev-only.txt; review TD9). The dev runs and the unit tests run
+// from the compiled classes and keep them all; the frame reaches them through integration.DevHooks.
+var devOnlyList = file('gradle/dev-only.txt').readLines().collect { it.trim() }.findAll { it && !it.startsWith('#') }
+
 // ---- Two jars
 // The client's jar is the whole mod, with the Vulkan binding inside it. The server's jar is the part a dedicated server
 // needs (gradle/server-jar.txt says which classes): it has no mixins, no graphics code and no Vulkan binding, whose
@@ -410,6 +417,8 @@ if (dlssBridgeProblem == null)
 // client's own integrated server.
 tasks.named('jar', Jar) {
     archiveClassifier = 'client'
+    exclude devOnlyList
+    inputs.file('gradle/dev-only.txt')
 }
 
 var serverJarList = file('gradle/server-jar.txt').readLines().collect { it.trim() }.findAll { it && !it.startsWith('#') }
@@ -438,6 +447,7 @@ var serverJar = tasks.register('serverJar', Jar) {
     from(sourceSets.main.output.classesDirs) {
         include serverJarList.findAll { it.startsWith('+') }.collect { it.substring(1).trim() }
         exclude serverJarList.findAll { it.startsWith('-') }.collect { it.substring(1).trim() }
+        exclude devOnlyList
     }
     // the settings' names, for the server's own configuration screen and for clients that show it
     from(sourceSets.main.resources.srcDirs) {

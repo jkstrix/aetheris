@@ -45,7 +45,7 @@ public final class FrameMarks {
 	 * Whether this is a development run that may write a report: read once, as neither changes while the game runs (they
 	 * were read in four places every frame: review TD3).
 	 */
-	static final boolean DEV_REPORTS = Boolean.getBoolean("aetheris.devScreenshots") || DevRemote.ENABLED;
+	static final boolean DEV_REPORTS = DevHooks.HOOKS.reportsWanted();
 
 	/** A frame starts (first thing in the frame's start event). */
 	static void frameStart(EngineController controller) {

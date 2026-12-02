@@ -109,7 +109,8 @@ public final class AetherisClient {
 			SEGMENTS.mark(FrameSegments.FRAME_START, System.nanoTime());
 			// (the whole frame's ledger, while anyone is looking: the last frame ends here and this one starts)
 			FrameMarks.frameStart(controller);
-			com.comedymonkey.aetheris.gfx.gl46.Gl46Trace.frameStart();
+			// (the dev tools, in a dev run: DevHooks)
+			DevHooks.HOOKS.frameStart();
 			TerrainStreamer terrain = terrain();
 			if (terrain != null) {
 				Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
@@ -131,8 +132,7 @@ public final class AetherisClient {
 			// (should the frame have been cut short between the world and the hand, the main target is never left lent)
 			RenderSize.end(Minecraft.getInstance());
 			controller.frameEnd();
-			DevScreenshots.afterFrame(controller);
-			DevRemote.afterFrame(controller);
+			DevHooks.HOOKS.afterFrame(controller);
 			WholeFrame.flow(WholeFrame.GAME_BLIT);
 		});
 		NeoForge.EVENT_BUS.addListener(AetherisClient::keys);
@@ -727,9 +727,9 @@ public final class AetherisClient {
 
 	/** Where far terrain's data comes from: the client's link to the world's far terrain (see where it is installed). */
 	private static com.comedymonkey.aetheris.far.FarTileSource farSource() {
-		// a made-up world to develop far terrain against, only when asked for (-Daetheris.devFar=true)
-		if (farSource == null && com.comedymonkey.aetheris.far.render.DevFarSource.ENABLED)
-			farSource = new com.comedymonkey.aetheris.far.render.DevFarSource();
+		// a made-up world to develop far terrain against, only when asked for, in a dev run (-Daetheris.devFar=true)
+		if (farSource == null)
+			farSource = DevHooks.HOOKS.farSource();
 		return farSource != null ? farSource : farLink;
 	}
 

@@ -132,8 +132,8 @@ public final class VeilLights {
 			return "Veil has not started";
 		foundry.veil.api.client.render.framebuffer.AdvancedFbo light = veil.getFramebufferManager().getFramebuffer(foundry.veil.api.client.render.framebuffer.VeilFramebuffers.LIGHT);
 		int main = net.minecraft.client.Minecraft.getInstance().getMainRenderTarget().frameBufferId;
-		return "Veil's light " + (light == null ? "framebuffer is not made" : com.comedymonkey.aetheris.gfx.gl46.Gl46Trace.describeFramebuffer(light.getId())) + " | the main target's "
-			+ com.comedymonkey.aetheris.gfx.gl46.Gl46Trace.describeFramebuffer(main);
+		return "Veil's light " + (light == null ? "framebuffer is not made" : com.comedymonkey.aetheris.gfx.gl46.Gl46Framebuffers.describe(light.getId())) + " | the main target's "
+			+ com.comedymonkey.aetheris.gfx.gl46.Gl46Framebuffers.describe(main);
 	}
 
 	/** @param stopped whether terrain stops its light (Veil's occlusion): the engine then sends rays for it */

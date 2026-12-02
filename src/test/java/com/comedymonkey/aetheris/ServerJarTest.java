@@ -38,7 +38,7 @@ class ServerJarTest {
 	}
 
 	/** An Ant pattern as a regular expression: two stars for any folders, one for anything within a name. */
-	private static Pattern pattern(String ant) {
+	static Pattern pattern(String ant) {
 		StringBuilder regex = new StringBuilder();
 		for (int i = 0; i < ant.length(); i++) {
 			char c = ant.charAt(i);
