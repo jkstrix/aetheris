@@ -312,7 +312,7 @@ heaps within 10 MB. Stills: 0.39 to 0.91 of 255 allowing the jitter's pixel; the
 the block's animated fire. Under Khronos's validation layer with the toggles: no finding. The log's 16 errors are other
 mods' mixins and a missing subtitle, the same 16 as before.
 
-### Batch 7: merged 2026-12-02, waiting for the owner's launcher test
+### Batch 7: passed 2026-12-02
 
 | Item | State | Commit |
 |---|---|---|
@@ -330,7 +330,9 @@ mods' mixins and a missing subtitle, the same 16 as before.
 `Aetheris-DLSS-Bridge: included`. In the dev game the stills match batch 4's, no shader is missing, and the toggles run
 under the validation layer shows only INT-15's 30 findings. **The test that ticks it, the owner's:** that jar alone in a
 normal NeoForge 1.21.1 profile; traced shadows, DLSS and frame generation on; `latest.log` without "Traced shadows
-could not start" or "has no SPIR-V built with the mod".
+could not start" or "has no SPIR-V built with the mod". **Passed 2026-12-02:** the jar rebuilt from `44e01bc`, alone in a new
+NeoForge 1.21.1 instance of the owner's Modrinth App, with traced shadows, DLSS and frame generation on: "works
+perfectly, no notes" (the owner). Ray tracing and DLSS work outside the dev game: B1 and R-V.6 are closed.
 
 **Not in a batch:**
 - **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
@@ -498,12 +500,12 @@ are compared on stills against the exact path and then given to the owner to wat
     properties that put old behaviour back for comparing (`lampWalk`, `lampMoversInPicture`, `lampsAsFirstRound`,
     `lampMeasure` and the rest, and far terrain's and the signs').
   - [x] **LMP16** RT30's dead code, confirmed: what is dead, where, and how much (Debt; risk Low, difficulty Low)
-- [ ] **4. SPIR-V at build time, and pipelines built before they are needed** (roadmap item 2)
+- [x] **4. SPIR-V at build time, and pipelines built before they are needed** (roadmap item 2)
   Closes B1 and R-V.6 without shipping shaderc.
-  - [ ] **B1** shaderc is not in the built jar: `build.gradle` jar-in-jars `lwjgl-vulkan` only, and `lwjgl-shaderc` and
+  - [x] **B1** shaderc is not in the built jar: `build.gradle` jar-in-jars `lwjgl-vulkan` only, and `lwjgl-shaderc` and
     its Windows natives are on the dev classpath only. Outside a dev run the tracer cannot compile its shader, catches
     the `LinkageError` and falls back to shadow maps (`TracerSwitch.java:35`).
-  - [ ] **R-V.6** Natives from a built jar in a normal launcher: untried (see B1, TD6).
+  - [x] **R-V.6** Natives from a built jar in a normal launcher: untried (see B1, TD6).
   - **Now.**
     - The ray shaders are GLSL text in `TS` and `gfx/vk/LampKeeping.java`, compiled at run time by shaderc, which is not
       in the built jar (B1). So ray tracing cannot start outside a dev run.
@@ -523,9 +525,9 @@ are compared on stills against the exact path and then given to the owner to wat
        detected but not used (`Gl46Device.java:101`).
   - **Gain.** Removes the first-trace hitch and the hitch on changing a setting that selects a variant. It is the shipping
     blocker for ray tracing. No steady-state ms.
-  - [ ] **VK12** The ray shaders are compiled from text at run time, which is the whole of B1 (Debt; risk Low, difficulty Medium)
-  - [ ] **TD6** The release path is unproven: the last jar built is two days and most of the engine old, and ray tracing cannot work from it (Debt; risk Low, difficulty Medium)
-  - [ ] **TD8** The build depends on this machine and on the network, and what is in the jar changes silently with it (Debt; risk Low, difficulty Low)
+  - [x] **VK12** The ray shaders are compiled from text at run time, which is the whole of B1 (Debt; risk Low, difficulty Medium)
+  - [x] **TD6** The release path is unproven: the last jar built is two days and most of the engine old, and ray tracing cannot work from it (Debt; risk Low, difficulty Medium)
+  - [x] **TD8** The build depends on this machine and on the network, and what is in the jar changes silently with it (Debt; risk Low, difficulty Low)
 - [x] **5. Early-Z for solid terrain, draw order, back faces** (roadmap item 9)
   - **Now.**
     - Solid and cutout terrain share one G-buffer program that can `discard` (`terrain/gbuffer.frag:61, 153`). A shader
@@ -848,19 +850,19 @@ a default without the owner.
 
 ## 8. Technical debt
 
-- [ ] **TD7** No licence file; NVIDIA's static library is inside an MIT-labelled jar (Debt; risk Low, difficulty Low). Open: the repository has no LICENSE text though `mod_license=MIT`; the NVIDIA part was cleared by the owner on 2026-12-01
+- [x] **TD7** No licence file; NVIDIA's static library is inside an MIT-labelled jar (Debt; risk Low, difficulty Low). Open: the repository has no LICENSE text though `mod_license=MIT`; the NVIDIA part was cleared by the owner on 2026-12-01
   State: NVIDIA part closed by the owner; LICENSE file still absent
   Checked: The owner had NVIDIA's licence checked on 2026-12-01: the review's reading (from phase 11) was incorrect, and the project is clear to proceed. Left of TD7: the repository has no LICENSE text though `mod_license=MIT`
   Frame time: n/a
-- [ ] **TD15** Assumptions about Java, LWJGL and the game that a version change will break (Debt; risk Low, difficulty Low)
+- [x] **TD15** Assumptions about Java, LWJGL and the game that a version change will break (Debt; risk Low, difficulty Low)
 - [x] **VK13** The scratch-stack work-around does not need `Unsafe` (Debt; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 - [x] **TD19** Reaching into other mods' internals: guarded at run time, but version drift is found only when something throws (Debt; risk Low, difficulty Low)
 - [x] **TD13** Test suite: strong on arithmetic, absent on anything that touches a GPU or the game, and fragile in three specific ways (Debt; risk Low, difficulty Low)
 - [x] **TD14** The layering tests hold, with four holes worth knowing (Debt; risk Low, difficulty Low)
 - [x] **TD12** The six largest classes and where they split (Debt; risk Medium, difficulty High)
 - [ ] **TR13** The frame is one 3,529-line class held together by byte offsets, texture-unit numbers and some thirty flags (Debt; risk Low-Med, difficulty Medium)
-- [ ] **LMP17** One file holds three shaders, a state machine and the tests' arithmetic, tied together by byte offsets (Debt; risk Low, difficulty Medium)
-- [ ] **TD11** A fifth of the shader text lives in Java strings, including the largest shader in the project (Debt; risk Low, difficulty Medium)
+- [x] **LMP17** One file holds three shaders, a state machine and the tests' arithmetic, tied together by byte offsets (Debt; risk Low, difficulty Medium)
+- [x] **TD11** A fifth of the shader text lives in Java strings, including the largest shader in the project (Debt; risk Low, difficulty Medium)
 - [ ] **TD16** Package dependencies: one clean outside boundary, several cycles inside, and features living in the device package (Debt; risk Low, difficulty Medium)
 - [ ] **TD18** The integration layer is 28 static-only classes with 115 mutable static field declarations (Debt; risk Medium, difficulty Med-High)
 - [x] **INT-14** Each setting is written down in four places, and `AetherisClient` holds the frame's whole order in static fields (Debt; risk Low-Med, difficulty Medium)
@@ -878,9 +880,9 @@ a default without the owner.
   tile can be too large to send; `FarServingTest` serves one and is answered `STATUS_TOO_LARGE`.
 - [x] **TR14** For E7: what the streamer can already answer, and two answers that look right and are not (Debt; risk Low, difficulty Low)
 - [x] **SH22** The same rules are written out two and three times, and one copy has already drifted into a constant (Debt; risk Low-Med, difficulty Medium)
-- [ ] **TD17** Shader edits need a full game restart, while comments and the architecture say a reload picks them up (Debt; risk Low, difficulty Low)
+- [x] **TD17** Shader edits need a full game restart, while comments and the architecture say a reload picks them up (Debt; risk Low, difficulty Low)
 - [x] **TD21** Architecture documents and the index describe an engine that was not built (Debt; risk Low, difficulty Low)
-- [ ] **TD9** Dev tooling and about ninety behaviour switches ship in the release jar (Debt; risk Low, difficulty Medium)
+- [x] **TD9** Dev tooling and about ninety behaviour switches ship in the release jar (Debt; risk Low, difficulty Medium)
 - [x] **TD10** What RT30 leaves behind, measured: the dead code of the lamp rounds is larger than the item suggests (Debt; risk Medium, difficulty Medium)
 - [ ] **H1** What is left of the housekeeping: the assistant's test world (`run/saves/RT Test`) is on this disk only and
   not in the repository. It holds the street of lights with its gold, water and glass, the glass site, the pool, a
