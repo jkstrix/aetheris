@@ -619,7 +619,22 @@ final class LampKeeping {
 	/** A lamp, known by where it is (to a sixteenth of a block) and how far its light reaches. */
 	record LampKey(long x, long y, long z, int reach) {
 		static LampKey of(double x, double y, double z, float reach) {
-			return new LampKey(Math.round(x * 16), Math.round(y * 16), Math.round(z * 16), Float.floatToIntBits(reach));
+			return new LampKey(sixteenths(x), sixteenths(y), sixteenths(z), Float.floatToIntBits(reach));
+		}
+
+		/**
+		 * A place, given as the camera's plus the light's single-precision offset from it, in sixteenths of a block,
+		 * rounded half up. The place is first taken to the nearest 4096th of a block: the offset's rounding (a few
+		 * millionths of a block, and another few every frame the camera moves) is far less than half of that, so a light
+		 * on a 4096th, every place a block's model or a lens offset of so many sixteenths gives, comes out the same every
+		 * frame. Rounded straight to sixteenths, a light on an odd number of 32nds (6.5 sixteenths, say) sat on the
+		 * rounding's edge, and its key flipped from frame to frame while the camera moved: a new slot and a new picture,
+		 * and its rays sent whole as for a moving light (review LMP1). Elsewhere the key is the place rounded to sixteenths,
+		 * as before.
+		 */
+		static long sixteenths(double place) {
+			long fine = Math.round(place * 4096);
+			return Math.floorDiv(fine + 128, 256);
 		}
 	}
 

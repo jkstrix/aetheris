@@ -892,4 +892,33 @@ class LampKeepingModelTest {
 		assertEquals(LampKeeping.LampKey.of(500, 0, 0, 15), slots.slots[given].lamp);
 		assertFalse(slots.byLamp.containsKey(LampKeeping.LampKey.of(5, 0, 0, 15)), "lamp 5's slot, least lately used, was given");
 	}
+
+	@Test
+	void aLampOnAnOddNumberOf32ndsKeepsItsKeyWhileTheCameraMoves() {
+		// (review LMP1: the keeping is given the light's place as the camera's plus a single-precision offset, and a light
+		// 6.5 sixteenths into its block sat on the rounding's edge)
+		double[] places = {100 + 13 / 32.0, -37 + 17 / 32.0, 1000 + 6.5 / 16, 8.5, -2000 + 1 / 4096.0 * 7};
+		Random random = new Random(5);
+		for (double place : places) {
+			Set<Long> keys = new HashSet<>(), before = new HashSet<>();
+			for (int frame = 0; frame < 2000; frame++) {
+				double camera = place + (random.nextDouble() - 0.5) * 120;
+				double rebuilt = camera + (float) (place - camera);
+				keys.add(LampKeeping.LampKey.sixteenths(rebuilt));
+				before.add(Math.round(rebuilt * 16));
+			}
+			assertEquals(1, keys.size(), place + ": one key whatever the camera");
+			assertEquals(Math.floorDiv(Math.round(place * 4096) + 128, 256), (long) keys.iterator().next());
+			if (place == places[0])
+				assertTrue(before.size() > 1, "rounded straight to sixteenths, it flipped (the fault this cures)");
+		}
+		// elsewhere, the place rounded to sixteenths as before (half up)
+		for (int i = 0; i < 10_000; i++) {
+			double place = (random.nextDouble() - 0.5) * 60_000;
+			double fraction = place * 16 - Math.floor(place * 16);
+			if (Math.abs(fraction - 0.5) > 0.01)
+				assertEquals(Math.round(place * 16), LampKeeping.LampKey.sixteenths(place), "at " + place);
+		}
+		assertEquals(LampKeeping.LampKey.of(8.5, 70.5, 8.5, 15), LampKeeping.LampKey.of(8.5 + 1e-6, 70.5 - 1e-6, 8.5, 15));
+	}
 }
