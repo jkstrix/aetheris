@@ -62,7 +62,8 @@ import com.comedymonkey.aetheris.terrain.StructureBook;
  * in its structure: a ray that meets one reads the atlas there and goes on through a hole. Only a section's stained
  * glass is copied, being in the blended meshes, which are put in a new order as the camera moves: a third geometry.
  * Every frame a top-level structure is built over all sections, placed relative to the camera, with the entities and
- * the moving structures (placeAll, buildWorld).
+ * the moving structures (placeAll, buildWorld), or refitted where nothing has been given another place in it (review
+ * RT-A2: worldRefits).
  * <p>
  * Moving structures (Create's contraptions, Sable's sub-levels) are meshes in the terrain's vertex form, copied here,
  * built once and placed each frame by a transform of their own (terrain.StructureBook keeps account of them and of the
@@ -556,15 +557,17 @@ final class RayScene {
 		indicesAddress = indices.deviceAddress();
 
 		try (MemoryStack stack = MemoryStack.stackPush()) {
-			// the top-level structure: made once, large enough for the most sections there may be, and built again every frame
+			// the top-level structure: made once, large enough for the most sections there may be, and built again (or
+			// refitted) every frame
 			VkAccelerationStructureGeometryKHR.Buffer geometry = worldGeometry(stack, 0);
-			VkAccelerationStructureBuildGeometryInfoKHR.Buffer build = worldBuild(stack, geometry);
+			VkAccelerationStructureBuildGeometryInfoKHR.Buffer build = worldBuild(stack, geometry, worldFlags);
 			VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
 			vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, build.get(0), stack.ints(MOST_INSTANCES), sizes);
 			worldStorage = buffer("traced light: top-level structure", sizes.accelerationStructureSize(),
 				VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
-			worldScratch = buffer("traced light: top-level build scratch", sizes.buildScratchSize() + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-				false);
+			// (a refit needs scratch of its own size, as a full build does: the larger of the two serves both)
+			worldScratch = buffer("traced light: top-level build scratch", Math.max(sizes.buildScratchSize(), sizes.updateScratchSize()) + 256,
+				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
 			worldScratchAddress = worldScratch.deviceAddress() + 255 & ~255L;
 			world = vulkan.createAccelerationStructure("traced light: top-level structure", worldStorage, 0, sizes.accelerationStructureSize(), true);
 			if (farTopLevel) {
@@ -572,7 +575,7 @@ final class RayScene {
 					true);
 				farInstancesAt = farInstances.mappedAddress();
 				farInstancesAddress = farInstances.deviceAddress();
-				VkAccelerationStructureBuildGeometryInfoKHR.Buffer farBuild = worldBuild(stack, topGeometry(stack, farInstancesAddress));
+				VkAccelerationStructureBuildGeometryInfoKHR.Buffer farBuild = worldBuild(stack, topGeometry(stack, farInstancesAddress), worldBuildFlags);
 				vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, farBuild.get(0), stack.ints(MOST_FAR_INSTANCES), sizes);
 				farWorldStorage = buffer("traced light: far terrain's top-level structure", sizes.accelerationStructureSize(),
 					VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
@@ -639,10 +642,36 @@ final class RayScene {
 	private final int worldBuildFlags = Boolean.getBoolean("aetheris.tlasFastBuild") ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR
 		: VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
 
-	private VkAccelerationStructureBuildGeometryInfoKHR.Buffer worldBuild(MemoryStack stack, VkAccelerationStructureGeometryKHR.Buffer geometry) {
+	/**
+	 * Whether the main top-level structure may be refitted (review RT-A2): built in update mode from itself, on a frame
+	 * where every instance holds what it held at the last full build (placeAll says what is where: worldLayout), and in
+	 * full otherwise, at least every {@link #FULL_BUILD_EVERY} frames. Every instance's place is relative to the camera,
+	 * so a moving camera moves them all alike, which a refit follows exactly. It is then built allowing updates, which
+	 * may make it somewhat larger and slower to trace: judge it by the frame's rays, not the top level's line (2% of the
+	 * rays' 4 to 9 ms is more than a refit saves). Read once, when the tracer is made: {@code -Daetheris.tlasRefit=false},
+	 * or the dev remote's {@code prop aetheris.tlasRefit false} and ray tracing switched off and on, builds it in full
+	 * every frame and without allowing updates, as before, to compare. Far terrain's own top level (farTopLevel), a few
+	 * hundred instances, is always built in full.
+	 */
+	private final Refits worldRefits = new Refits(Boolean.parseBoolean(System.getProperty("aetheris.tlasRefit", "true")), FULL_BUILD_EVERY);
+	/** At the most, how many frames in a row a structure is refitted before it is built in full again. */
+	static final int FULL_BUILD_EVERY = 60;
+	/** The flags the main top-level structure is built with: worldBuildFlags, allowing updates when it may be refitted. */
+	private final int worldFlags = worldBuildFlags | (worldRefits.on() ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : 0);
+	/**
+	 * What is where in this frame's main top-level structure, as worldRefits is told it (placeAll): how many instances,
+	 * the sections' run's layout, far terrain's run's and how many of its patches are placed when they are in it, which
+	 * of the three sets of shapes are placed, and the key of each moving structure placed, in order. The sections and far
+	 * terrain's patches stay in their slots until one is made or let go of (PlacedRun.layout); the moving structures and
+	 * the shapes are placed anew every frame, in the order the book has them, which these record.
+	 */
+	private long[] worldLayout = new long[64];
+	private int worldLayoutLength;
+
+	private VkAccelerationStructureBuildGeometryInfoKHR.Buffer worldBuild(MemoryStack stack, VkAccelerationStructureGeometryKHR.Buffer geometry, int flags) {
 		return VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack).sType$Default()
 			.type(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR)
-			.flags(worldBuildFlags)
+			.flags(flags)
 			.mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
 			.pGeometries(geometry)
 			.geometryCount(1);
@@ -1255,24 +1284,40 @@ final class RayScene {
 		// far terrain's are in a structure of their own (farTopLevel), and far terrain's otherwise.
 		int movingFrom = count, movingTo = farTopLevel ? count - farPlaced : count;
 		placedCount = count;
+		// (what is where, for worldRefits: the moving structures' keys from the fifth number on, the rest filled in below)
+		worldLayoutLength = 5;
 		VkAccelerationStructureInstanceKHR.Buffer placed = VkAccelerationStructureInstanceKHR.create(instancesScratch, MOST_INSTANCES);
 		moving.forEachShown((structure, one, where) -> {
 			VkAccelerationStructureInstanceKHR instance = place(placed, one);
-			if (instance != null)
+			if (instance != null) {
 				placeMoving(instance.transform().address(), where, cameraX, cameraY, cameraZ);
+				layoutPut(structure);
+			}
 		});
 		count = placedCount;
 		// the entities, the block entities and Flywheel's parts, placed where they were taken relative to where the camera is now
-		if (entities.place(placed, count, cameraX, cameraY, cameraZ))
+		int shapesPlaced = 0;
+		if (entities.place(placed, count, cameraX, cameraY, cameraZ)) {
 			count++;
-		if (blockEntities.place(placed, count, cameraX, cameraY, cameraZ))
+			shapesPlaced |= 1;
+		}
+		if (blockEntities.place(placed, count, cameraX, cameraY, cameraZ)) {
 			count++;
-		if (parts.place(placed, count, cameraX, cameraY, cameraZ))
+			shapesPlaced |= 2;
+		}
+		if (parts.place(placed, count, cameraX, cameraY, cameraZ)) {
 			count++;
+			shapesPlaced |= 4;
+		}
 		writeFarFrame(slot, cameraY, cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ);
 		MemoryUtil.memCopy(instancesScratch + (long) movingFrom * VkAccelerationStructureInstanceKHR.SIZEOF,
 			instancesRegion + (long) movingTo * VkAccelerationStructureInstanceKHR.SIZEOF, (long) (count - movingFrom) * VkAccelerationStructureInstanceKHR.SIZEOF);
 		worldCount = movingTo + count - movingFrom;
+		worldLayout[0] = worldCount;
+		worldLayout[1] = sectionRun.layout();
+		worldLayout[2] = farTopLevel ? 0 : farRun.layout();
+		worldLayout[3] = farTopLevel ? 0 : farPlaced;
+		worldLayout[4] = shapesPlaced;
 		MemoryUtil.memCopy(tableScratch + (long) movingFrom * TABLE_ENTRY_BYTES, tableRegion + (long) movingFrom * TABLE_ENTRY_BYTES,
 			(long) (count - movingFrom) * TABLE_ENTRY_BYTES);
 		return count;
@@ -1282,10 +1327,18 @@ final class RayScene {
 	 * Builds this frame's top-level structure over the instances placeAll put in this frame's region, and far terrain's
 	 * own over those it put in its region when it has one (farTopLevel): a few hundred instances, built in full every
 	 * frame. The two builds write different structures with different scratch, so nothing need order one after the
-	 * other; the one barrier after them has both done before the rays read either.
+	 * other; the one barrier after them has both done before the rays read either. The main one is refitted where it may
+	 * be (worldRefits).
 	 */
 	void buildWorld(VkCommandBuffer commandBuffer, MemoryStack stack, int slot) {
-		VkAccelerationStructureBuildGeometryInfoKHR.Buffer worldBuild = worldBuild(stack, worldGeometry(stack, slot));
+		VkAccelerationStructureBuildGeometryInfoKHR.Buffer worldBuild = worldBuild(stack, worldGeometry(stack, slot), worldFlags);
+		// (a refit is from the structure as the last frame left it, in place: that frame has finished with it, TracedSun's
+		// barrier at the start of each frame waiting for all of the last frame's work. One with no instances is built in
+		// full, and so is the next after it.)
+		if (worldCount == 0)
+			worldRefits.forget();
+		else if (worldRefits.mayRefit(worldLayout, worldLayoutLength))
+			worldBuild.get(0).mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR).srcAccelerationStructure(world.handle());
 		worldBuild.get(0).dstAccelerationStructure(world.handle());
 		worldBuild.get(0).scratchData().deviceAddress(worldScratchAddress);
 		VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(worldCount);
@@ -1293,7 +1346,7 @@ final class RayScene {
 		if (farTopLevel) {
 			// (built even with nothing in it, so that the structure the far queries are bound to is always one that was built)
 			VkAccelerationStructureBuildGeometryInfoKHR.Buffer farBuild = worldBuild(stack,
-				topGeometry(stack, farInstancesAddress + (long) slot * MOST_FAR_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF));
+				topGeometry(stack, farInstancesAddress + (long) slot * MOST_FAR_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF), worldBuildFlags);
 			farBuild.get(0).dstAccelerationStructure(farWorld.handle());
 			farBuild.get(0).scratchData().deviceAddress(farWorldScratchAddress);
 			VkAccelerationStructureBuildRangeInfoKHR.Buffer farRange = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(farPlaced);
@@ -1303,6 +1356,13 @@ final class RayScene {
 			VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR)
 				.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR),
 			null, null);
+	}
+
+	/** Adds a number to this frame's worldLayout. */
+	private void layoutPut(long number) {
+		if (worldLayoutLength == worldLayout.length)
+			worldLayout = java.util.Arrays.copyOf(worldLayout, worldLayout.length * 2);
+		worldLayout[worldLayoutLength++] = number;
 	}
 
 	/**
@@ -2044,6 +2104,16 @@ final class RayScene {
 			sections.builtCount(), moving.builtCount(), quads * 2, sections.waitingCount() + moving.waitingCount(), builtTotal, shared >> 20, arenaBlocks.size(),
 			vertices.used >> 20, built >> 20, now >> 20, compacted, sections.builtCount(), compactedTotal,
 			builtStructures.used + compactedStructures.used + largeStructures.used >> 20, builtStructures.held() + compactedStructures.held() + largeStructures.held() >> 20);
+	}
+
+	/**
+	 * How the main top-level structure was built since this was last asked, for TracedSun's stats: in full, or refitted
+	 * (worldRefits).
+	 */
+	String refitStats() {
+		int[] world = worldRefits.takeCounts();
+		return String.format(Locale.ROOT, "; top level built in full %d times and refitted %d times%s", world[0], world[1],
+			worldRefits.on() ? "" : " (refitting off)");
 	}
 
 	/** What far terrain holds, for TracedSun's stats: nothing when it has none. */

@@ -58,6 +58,13 @@ final class PlacedRun {
 	/** A structure placed by a placement's: where it was placed, in the world. */
 	private double[] worldX, worldY, worldZ;
 	private int count, base;
+	/**
+	 * A number that goes up whenever an entry's place in the run is given to another key, or the run moves to another
+	 * first instance number: an entry made, let go of (the last moved into its place), the run emptied or put in another
+	 * order. Not when an entry is put again for the key it holds (a section built anew or compacted): its slot is the same
+	 * thing's still. The top-level structure is refitted only while it is the same as at its last full build (Refits).
+	 */
+	private int layout;
 	/** The camera the places were last worked out for, and a number that goes up each time they are. */
 	private int cameraBlockX, cameraBlockY, cameraBlockZ;
 	private float fractionX, fractionY, fractionZ;
@@ -111,6 +118,11 @@ final class PlacedRun {
 		return count;
 	}
 
+	/** The run's layout number (see {@link #layout}). */
+	int layout() {
+		return layout;
+	}
+
 	boolean contains(long key) {
 		return at.containsKey(key);
 	}
@@ -139,6 +151,7 @@ final class PlacedRun {
 		if (first == base)
 			return;
 		base = first;
+		layout++;
 		for (int i = 0; i < count; i++)
 			number(instance(i), base + i);
 		Arrays.fill(whole, true);
@@ -208,6 +221,7 @@ final class PlacedRun {
 		index = count++;
 		keys[index] = key;
 		at.put(key, index);
+		layout++;
 		return index;
 	}
 
@@ -225,6 +239,7 @@ final class PlacedRun {
 		int index = at.remove(key);
 		if (index < 0)
 			return;
+		layout++;
 		int last = --count;
 		if (index == last)
 			return;
@@ -249,6 +264,7 @@ final class PlacedRun {
 	void clear() {
 		count = 0;
 		at.clear();
+		layout++;
 		Arrays.fill(whole, true);
 	}
 
@@ -258,6 +274,7 @@ final class PlacedRun {
 	 * whole next time.
 	 */
 	void reorder(int[] order) {
+		layout++;
 		long newInstances = MemoryUtil.nmemAlloc((long) capacity * INSTANCE_BYTES), newTable = MemoryUtil.nmemAlloc((long) capacity * tableBytes);
 		long[] newKeys = new long[capacity];
 		int[] bx = sections ? new int[capacity] : null, by = sections ? new int[capacity] : null, bz = sections ? new int[capacity] : null;

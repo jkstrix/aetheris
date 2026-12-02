@@ -1034,6 +1034,7 @@ public final class TracedSun implements SunTracer {
 			spent[0] / frames, spent[1] / frames, spent[2] / frames, spent[3] / frames, spent[4] / frames, lateFrames, spentFrames,
 			spentLate / (Math.max(lateFrames, 1) * 1.0e6));
 		said += scene.farStats();
+		said += scene.refitStats();
 		said += "; " + keeping.stats();
 		java.util.Arrays.fill(spent, 0);
 		spentFrames = 0;
