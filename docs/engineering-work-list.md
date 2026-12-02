@@ -297,6 +297,9 @@ The owner's report while looking: rectangles of the wrong scene in stained glass
 Fixed: traced reflections for glass (`50ca994`, `-Daetheris.glassMirrors=false`), the blended pass's screen search
 tightened (`4ee056c`, `-Daetheris.tightReflections=false`). Plain glass is a solid block and was never affected.
 
+The owner's decisions: SH17 on by default; SH18 on by default (they will report anything strange under DLSS); SH21 not
+wanted (the temporal upscaler stays a choice); VK9 asked about.
+
 
 | Item | State | Switch (default) | Commit |
 |---|---|---|---|
