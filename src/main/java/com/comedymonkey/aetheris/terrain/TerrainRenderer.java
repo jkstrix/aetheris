@@ -174,6 +174,21 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * gives it, as before. Read once.
 	 */
 	static final boolean NORMAL_ROUGHNESS = Boolean.parseBoolean(System.getProperty("aetheris.normalRoughness", "true"));
+	/**
+	 * Whether the blended pass's search of the screen for what a surface mirrors (lib/reflection.glsl; water where no ray
+	 * answered, glass, ice and the like where none was sent) takes the mirrored line to meet the terrain only within a thin
+	 * slab behind what the screen shows, a fixed half a block and a little more far off, and only where the terrain faces
+	 * it, trusting what it met less the farther the line went. The slab grew with the search's steps, to some thirteen
+	 * blocks far out, and the line was taken to meet whatever nearer thing stood in front of it: rectangles of the wrong
+	 * parts of the scene in smooth glass. The lighting pass's search (smooth solid blocks, far water) is as it was. On by
+	 * default; {@code -Daetheris.tightReflections=false} builds the blended pass with the search as it was. Read once.
+	 */
+	static final boolean TIGHT_REFLECTIONS = Boolean.parseBoolean(System.getProperty("aetheris.tightReflections", "true"));
+
+	/** The defines terrain/forward.frag is built with, for the terrain's blended pass and the moving structures' alike. */
+	static Map<String, String> forwardDefines() {
+		return TIGHT_REFLECTIONS ? Map.of() : Map.of("SEARCH_AS_BEFORE", "");
+	}
 	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16;
 	/**
 	 * The culling pass for one face of one light's shadow pictures, whose lists are filled again for each (the passes before
@@ -459,7 +474,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.targets = new GbufferTargets(device);
 		this.shadows = new SunShadowMaps(device);
 		this.lights = new ChosenLights(device, terrain);
-		this.forwardProgram = program(shaders, "terrain/forward", "terrain/forward.vert", "terrain/forward.frag");
+		this.forwardProgram = device.createProgram(ProgramDesc.graphics("terrain/forward", GlslPreprocessor.process("terrain/forward.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("terrain/forward.frag", shaders, forwardDefines()).source()));
 		this.gbufferProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer",
 			GlslPreprocessor.process("terrain/gbuffer.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
 			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, Map.of()).source()));
@@ -1701,6 +1717,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			textures.add(bound(PassBindings.FOR_FORWARD, 4, targets.depthCopy, layerSampler));
 			textures.add(bound(PassBindings.FOR_FORWARD, 9, targets.history, layerSampler));
 			textures.add(bound(PassBindings.FOR_FORWARD, 12, targets.behindWater, lightmapSampler));
+			// (and its normals, for the screen's search: lib/reflection.glsl)
+			textures.add(bound(PassBindings.FOR_FORWARD, 10, targets.normal, layerSampler));
 		}
 		if (lights.lightCells != null)
 			textures.add(bound(PassBindings.FOR_FORWARD, 11, lights.lightCells, layerSampler));

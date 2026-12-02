@@ -30,7 +30,10 @@ layout(binding = 14) uniform sampler2D uSeeThrough;
 
 #include "lib/lighting.glsl"
 #include "lib/late_rays.glsl"
+// the solid terrain's normals, for the screen's search to tell what it met faces it (lib/reflection.glsl, searchMet)
+layout(binding = 10) uniform sampler2D uSceneNormals;
 #define SCENE_DEPTH uSceneDepth
+#define SCENE_NORMALS uSceneNormals
 #include "lib/reflection.glsl"
 #include "lib/water.glsl"
 #include "lib/water_bed.glsl"

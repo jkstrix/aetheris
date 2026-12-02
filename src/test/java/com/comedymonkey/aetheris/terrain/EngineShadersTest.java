@@ -61,6 +61,8 @@ class EngineShadersTest {
 		compiles("terrain/resolve.frag", Map.of("FAR_SHADOWS", ""));
 		compiles("terrain/forward.vert", Map.of());
 		compiles("terrain/forward.frag", Map.of());
+		// (and with the screen's search as it was: -Daetheris.tightReflections=false)
+		compiles("terrain/forward.frag", Map.of("SEARCH_AS_BEFORE", ""));
 		compiles("foreign/light.frag", Map.of());
 		compiles("foreign/light.frag", Map.of("FOREIGN_COPY", ""));
 	}
@@ -131,6 +133,89 @@ class EngineShadersTest {
 		int camera = java.indexOf(".putInt(FrameUniforms.CAMERA_BLOCK + 12, 0);"), on = java.indexOf("u.putInt(FrameUniforms.CAMERA_BLOCK + 12, SCREEN_GRAIN ? 1 : 0);");
 		assertTrue(camera > 0 && on > camera);
 		assertTrue(java.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.screenGrain\", \"true\"))"));
+	}
+
+	@Test
+	void theBlendedPassesScreenSearchMeetsOnlyAThinSlabBehindWhatTheScreenShowsWhileTheSwitchIsOn() throws IOException {
+		// (lib/reflection.glsl) the tight search where the shader gives the solid terrain's normals and the switch is on:
+		// the blended pass only; the lighting pass's (smooth solid blocks, far water) is the search as it was
+		String reflection = spaced(shader("lib/reflection.glsl")), forward = spaced(shader("terrain/forward.frag"));
+		assertTrue(reflection.contains("#if defined(SCENE_NORMALS) && !defined(SEARCH_AS_BEFORE)"));
+		assertTrue(forward.contains("#define SCENE_NORMALS uSceneNormals #include \"lib/reflection.glsl\""));
+		assertTrue(!shader("terrain/resolve.frag").contains("SCENE_NORMALS"), "the lighting pass keeps the search as it was");
+		// a fixed slab, a little more far off, not one that grows with the step; met from the side the line came from
+		assertTrue(reflection.contains("return behindBy >= 0.0 && behindBy < 0.5 + 0.005 * point.z && dot(facing, way) < 0.1;"));
+		assertTrue(reflection.contains("if (found) trust *= 1.0 - smoothstep(20.0, 40.0, reached);"));
+		// (the search as it was, kept whole for the switch and the lighting pass)
+		assertTrue(reflection.contains("if (at.z > terrain && at.z - terrain < 0.5 + stride * 1.5) { found = true; break; }"));
+		// The two, worked through on lines along which the screen shows the terrain at given distances: a wall straight
+		// ahead is met by both, near where the line reaches it; a pillar standing well in front of the line far out is met
+		// by the old search (its slab is wide there) and passed by the new, which then meets the wall beyond it.
+		double[] wall = search(t -> 2.0 + 0.9 * t, t -> 2.0 + 0.9 * 12.0, false), wallTight = search(t -> 2.0 + 0.9 * t, t -> 2.0 + 0.9 * 12.0, true);
+		assertTrue(wall[0] > 0 && Math.abs(wall[1] - 12.0) < 0.3, "the old search meets the wall: " + wall[1]);
+		assertTrue(wallTight[0] > 0 && Math.abs(wallTight[1] - 12.0) < 0.3, "the new search meets the wall: " + wallTight[1]);
+		java.util.function.DoubleUnaryOperator pillar = t -> t > 19.0 && t < 24.0 ? 2.0 + 0.9 * t - 6.0 : 2.0 + 0.9 * 34.0;
+		double[] old = search(t -> 2.0 + 0.9 * t, pillar, false), tight = search(t -> 2.0 + 0.9 * t, pillar, true);
+		assertTrue(old[0] > 0 && old[1] < 25.0, "the old search takes the pillar six blocks in front of the line: " + old[1]);
+		assertTrue(tight[0] > 0 && Math.abs(tight[1] - 34.0) < 0.6, "the new search passes behind the pillar and meets the wall: " + tight[1]);
+		// and trusts what it met at 34 blocks less than what it met at 12
+		assertTrue(tight[2] < 0.5 && wallTight[2] == 1.0);
+		// the switch: on by default; off builds the blended pass with the search as it was
+		String renderer = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java"));
+		assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.tightReflections\", \"true\"))"));
+		assertTrue(renderer.contains("TIGHT_REFLECTIONS ? Map.of() : Map.of(\"SEARCH_AS_BEFORE\", \"\")"));
+		assertTrue(renderer.contains("textures.add(bound(PassBindings.FOR_FORWARD, 10, targets.normal, layerSampler));"));
+		String structures = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/terrain/MovingStructures.java"));
+		assertTrue(structures.contains("TerrainRenderer.forwardDefines()"), "the moving structures' blended pass alike");
+	}
+
+	/**
+	 * lib/reflection.glsl's march, on a line along which the line's own distance ahead is {@code line(t)} and the terrain's
+	 * as the screen shows it there {@code terrain(t)}, t blocks along it (the screen's edges never reached, every surface
+	 * facing the line): whether it met something (1 or 0), how far along, and the trust left by how far it went.
+	 */
+	private static double[] search(java.util.function.DoubleUnaryOperator line, java.util.function.DoubleUnaryOperator terrain, boolean tight) {
+		double reached = 0, stride = 0.15, before = 0;
+		boolean inFront = true;
+		for (int i = 0; i < 18; i++) {
+			before = reached;
+			reached += stride;
+			stride *= 1.27;
+			double z = line.applyAsDouble(reached), there = terrain.applyAsDouble(reached);
+			boolean behind = z > there;
+			if (!tight) {
+				if (behind && z - there < 0.5 + stride * 1.5)
+					return new double[] {1, halved(line, terrain, before, reached), 1};
+				continue;
+			}
+			if (behind) {
+				double metAt = inFront ? halved(line, terrain, before, reached) : reached;
+				if (!slab(line, terrain, metAt))
+					metAt = reached;
+				if (slab(line, terrain, metAt)) {
+					double edge = Math.min(Math.max((metAt - 20.0) / 20.0, 0.0), 1.0);
+					return new double[] {1, metAt, 1.0 - edge * edge * (3.0 - 2.0 * edge)};
+				}
+			}
+			inFront = !behind;
+		}
+		return new double[] {0, reached, 0};
+	}
+
+	private static double halved(java.util.function.DoubleUnaryOperator line, java.util.function.DoubleUnaryOperator terrain, double near, double far) {
+		for (int j = 0; j < 5; j++) {
+			double middle = (near + far) * 0.5;
+			if (line.applyAsDouble(middle) > terrain.applyAsDouble(middle))
+				far = middle;
+			else
+				near = middle;
+		}
+		return far;
+	}
+
+	private static boolean slab(java.util.function.DoubleUnaryOperator line, java.util.function.DoubleUnaryOperator terrain, double at) {
+		double behindBy = line.applyAsDouble(at) - terrain.applyAsDouble(at);
+		return behindBy >= 0.0 && behindBy < 0.5 + 0.005 * line.applyAsDouble(at);
 	}
 
 	private static String shader(String path) throws IOException {
