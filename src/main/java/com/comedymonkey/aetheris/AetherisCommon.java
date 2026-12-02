@@ -24,5 +24,27 @@ public final class AetherisCommon {
 		FarServer.install(modBus);
 		com.comedymonkey.aetheris.integration.far.FarWiring.install();
 		com.comedymonkey.aetheris.integration.far.FarFrontier.install();
+		farGenerationTest();
+	}
+
+	/** The class of far terrain generation's measuring run: a dev run's only (gradle/dev-only.txt), so found by its name. */
+	static final String FAR_GEN_TEST = "com.comedymonkey.aetheris.integration.far.gen.FarGenDev";
+
+	/**
+	 * Far terrain generation's measuring run, when {@code -Daetheris.farGenTest=<radius>} asks for it (integration.far.gen,
+	 * its class's comment; the dev run's {@code -PfarGenTest=<radius>}). It was documented as working and was wired to
+	 * nothing, so the switch did nothing and said nothing (review TD2). The release jars leave the class out: there the
+	 * switch says so in the log.
+	 */
+	private static void farGenerationTest() {
+		if (System.getProperty("aetheris.farGenTest") == null)
+			return;
+		try {
+			Class.forName(FAR_GEN_TEST).getMethod("install").invoke(null);
+		} catch (ClassNotFoundException e) {
+			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("aetheris.farGenTest is set, but far generation's measuring run is a dev run's tool and is not in this build");
+		} catch (ReflectiveOperationException e) {
+			throw new IllegalStateException("far generation's measuring run would not start", e);
+		}
 	}
 }

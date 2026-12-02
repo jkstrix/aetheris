@@ -43,7 +43,7 @@ public final class FarGenDev {
 
 	private FarGenDev() {}
 
-	/** Called once as the mod is constructed, on either side. Does nothing without the property. */
+	/** Called once as the mod is constructed, on either side, by AetherisCommon when the property is set (by name: this class is a dev run's only). */
 	public static void install() {
 		if (RADIUS == null)
 			return;

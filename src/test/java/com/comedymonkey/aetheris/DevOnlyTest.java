@@ -112,4 +112,13 @@ class DevOnlyTest {
 				return;
 		throw new AssertionError(devTools + " is not in the list of what the jars leave out");
 	}
+
+	@Test
+	void farGenerationsMeasuringRunIsStartedByTheNameItHasAndLeftOutOfTheJars() throws Exception {
+		// (review TD2: it was wired to nothing; AetherisCommon finds it by name, since the jars leave it out)
+		Class<?> run = Class.forName(AetherisCommon.FAR_GEN_TEST);
+		assertTrue(java.lang.reflect.Modifier.isStatic(run.getMethod("install").getModifiers()), "a static install()");
+		assertTrue(Files.readAllLines(Path.of(System.getProperty("aetheris.devOnlyList"))).contains(AetherisCommon.FAR_GEN_TEST.replace('.', '/') + ".class"),
+			"left out of the jars");
+	}
 }

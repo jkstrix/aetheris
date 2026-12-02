@@ -267,14 +267,13 @@ sections, which needs a world.
   the owner thread and on the worker, runs a chunk before and after reducing, refused, failed);
   `ClientFarCapture.stats()`; `-Daetheris.farCaptureLog=true` logs it every 512 chunks.
 - **Chunks a second generated at a budget that holds 20 ticks a second: not measured. I have no number and will not
-  guess one.** To get it: call `FarGenDev.install()` once from the mod's constructor (wiring below), then run a
-  throwaway world with `-Daetheris.farGenTest=32 -Daetheris.farGenLog=true`. Every ten seconds the log has a
+  guess one.** To get it: run a throwaway world with `-Daetheris.farGenTest=32 -Daetheris.farGenLog=true` (the dev
+  run's `-PfarGenTest=32`; `AetherisCommon` starts `FarGenDev` when the property is set, review TD2, and a release jar,
+  which leaves the class out, says so in the log). Every ten seconds the log has a
   line `far generation: ... made N loaded + N saved + N generated, ... X a second, tick Y ms` and a capture cost
   line. Read: the rate while "generated" is climbing in a new world (route b), the rate on a second run of the same
   world (route a, everything is saved), the tick average during both, and the size of the world folder before and
-  after (the generated chunks are saved). With moddev: add
-  `if (project.hasProperty('farGenTest')) { systemProperty 'aetheris.farGenTest', project.property('farGenTest').toString(); systemProperty 'aetheris.farGenLog', 'true' }`
-  to the `clientWorld` run in `build.gradle` (not mine to edit).
+  after (the generated chunks are saved).
 - Sprite-average read time on the render thread (once per resource load).
 - Bytes or runs per tile on real terrain.
 
@@ -371,7 +370,7 @@ FarServer.generationDriver(new FarGenerationDriver() {
 	public boolean request(ResourceKey<Level> dimension, int chunkX, int chunkZ) { return FarGenServer.request(dimension, chunkX, chunkZ); }
 	public int pending() { return FarGenServer.pending(); }
 });
-FarGenDev.install();   // optional: does nothing without -Daetheris.farGenTest
+// FarGenDev: started by AetherisCommon, by name, only with -Daetheris.farGenTest (it is a dev run's class)
 ```
 
 - `FarGenServer.install` registers `ServerStartedEvent`, `ServerTickEvent.Pre/Post`, `ServerStoppingEvent` itself.

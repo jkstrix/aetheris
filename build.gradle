@@ -79,6 +79,9 @@ neoForge {
             if (project.hasProperty('devGameDir')) gameDirectory = project.file(project.property('devGameDir').toString())
             // -PfarGenLog writes far terrain generation's rates and the server's tick time to the log every ten seconds
             if (project.hasProperty('farGenLog')) systemProperty 'aetheris.farGenLog', 'true'
+            // -PfarGenTest=radius runs far generation's measuring run on every chunk within that many of each player, in a
+            // throwaway world: the chunks it has the game generate are saved (integration.far.gen.FarGenDev; review TD2)
+            if (project.hasProperty('farGenTest')) { systemProperty 'aetheris.farGenTest', project.property('farGenTest').toString(); systemProperty 'aetheris.farGenLog', 'true' }
             // for trying generation's throttle: -PfarHoldOff=ticks, -PfarOverrun=milliseconds, -PfarMost=chunks at once
             ['farHoldOff', 'farOverrun', 'farMost', 'farStatus', 'farLinger'].each { name ->
                 if (project.hasProperty(name)) systemProperty 'aetheris.' + name, project.property(name).toString()
