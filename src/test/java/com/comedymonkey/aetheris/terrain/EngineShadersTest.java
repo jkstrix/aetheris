@@ -48,6 +48,8 @@ class EngineShadersTest {
 		compiles("sky/sky.frag", Map.of());
 		compiles("sky/clouds.frag", Map.of());
 		compiles("sky/volumetric.frag", Map.of());
+		// (the light in the air laid over the frame with regard to depth: review SH17)
+		compiles("sky/air_over.frag", Map.of());
 		compiles("bloom/bright.frag", Map.of());
 		compiles("bloom/composite.frag", Map.of());
 		compiles("bloom/blur.frag", Map.of());
@@ -94,5 +96,27 @@ class EngineShadersTest {
 		compiles("trace/bounce.frag", Map.of());
 		compiles("trace/denoise.frag", Map.of());
 		compiles("trace/water.frag", Map.of());
+	}
+
+	@Test
+	void theLightInTheAirIsLaidOverWithRegardToDepthOnlyWhileTheSwitchIsOn() throws java.io.IOException {
+		// (review SH17) the four half-size pixels as the stretch counts them, each only as far as its depth is near the pixel's
+		String over = spacedFile("sky/air_over.frag");
+		org.junit.jupiter.api.Assertions.assertTrue(over.contains("vec2 share = mix(1.0 - within, within, vec2(offset)); float weight = share.x * share.y * (1.0 - smoothstep(0.05, 0.15, apart));"));
+		org.junit.jupiter.api.Assertions.assertTrue(over.contains("fragColor = total > 1.0e-4 ? sum / total : nearestAir;"));
+		// each half-size pixel's depth read where the half-size pass read it
+		org.junit.jupiter.api.Assertions.assertTrue(spacedFile("sky/volumetric.frag").contains("float depth = texelFetch(uDepth, ivec2(vScreen * vec2(textureSize(uDepth, 0))), 0).r;"));
+		org.junit.jupiter.api.Assertions.assertTrue(over.contains("vec2 itsPlace = (vec2(one) + 0.5) / vec2(half_); float there = ahead(itsPlace, texelFetch(uDepth, ivec2(itsPlace * vec2(whole)), 0).r);"));
+		// and given the depth the half-size pass is given; the plain stretch while the switch is off, its default
+		String renderer = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("aetheris.mainSources"))
+			.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java")).replaceAll("\\s+", " ");
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("asked.add(bound(PassBindings.FOR_SHAFTS, 0, targets.sharedDepth, layerSampler));"));
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("laid.add(bound(PassBindings.FOR_BLIT, 1, targets.sharedDepth, layerSampler)); device.drawFullscreenBlended(airOverProgram, null, laid, uniforms);"));
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.airByDepth\", \"false\"))"));
+	}
+
+	/** A shader file with each run of white space made one space. */
+	private static String spacedFile(String path) throws java.io.IOException {
+		return java.nio.file.Files.readString(GlslCompiling.ROOT.resolve(path)).replaceAll("\\s+", " ");
 	}
 }

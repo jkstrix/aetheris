@@ -196,6 +196,16 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final TerrainStreamer terrain;
 	private final GpuProgram forwardProgram, gbufferProgram, gbufferPlainProgram, resolveProgram, cullProgram, pyramidProgram, shadowProgram, skyProgram,
 		cloudsProgram, volumetricProgram, blitProgram;
+	/**
+	 * The half-size light in the air laid over the frame with regard to depth (review SH17; sky/air_over.frag), in place of
+	 * the plain stretch: each of the four half-size pixels round a full-size one counts as the stretch counts it, only as far
+	 * as the depth it was worked out from is near the pixel's own, so the haze of far hills no longer leaks a pixel or two
+	 * onto the outline of a near tree or roof (nor the near thing's lack of it onto the hills). The same picture away from
+	 * such outlines. Nine texel reads a full-size pixel in place of one blended read: about 0.03 to 0.08 ms at 3840x2160.
+	 * Off by default until measured and seen; {@code -Daetheris.airByDepth=true} turns it on. Read once.
+	 */
+	static final boolean AIR_BY_DEPTH = Boolean.parseBoolean(System.getProperty("aetheris.airByDepth", "false"));
+	private final GpuProgram airOverProgram;
 	/** Whether the engine draws the sky this frame (it does not in a dimension with a sky of its own, or under a blocked sky). */
 	private boolean skyDrawn;
 	private final GpuVertexLayout layout;
@@ -437,6 +447,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
 		this.volumetricProgram = program(shaders, "sky/volumetric", "lib/fullscreen.vert", "sky/volumetric.frag");
 		this.blitProgram = program(shaders, "util/blit", "lib/fullscreen.vert", "util/blit.frag");
+		this.airOverProgram = program(shaders, "sky/air over", "lib/fullscreen.vert", "sky/air_over.frag");
 		this.cullProgram = device.createProgram(ProgramDesc.compute("cull/sections",
 			GlslPreprocessor.process("cull/sections.comp", shaders, CulledLists.defines()).source()));
 		this.pyramidProgram = device.createProgram(ProgramDesc.compute("cull/pyramid",
@@ -1441,10 +1452,17 @@ public final class TerrainRenderer implements AutoCloseable {
 				asked.add(bound(PassBindings.FOR_SHAFTS, 8, lights.lightShadows, shadowSampler));
 		}
 		device.drawFullscreen(volumetricProgram, targets.shaftsTarget, asked, uniforms);
-		// laid over the frame, smoothed between its pixels (the lightmap's sampler is the one that blends neighbours)
+		// laid over the frame, smoothed between its pixels (the lightmap's sampler is the one that blends neighbours); or with
+		// regard to depth (AIR_BY_DEPTH), each pixel read whole, with the depth the pass read
 		List<TextureBinding> laid = textures();
-		laid.add(bound(PassBindings.FOR_BLIT, 0, targets.shafts, lightmapSampler));
-		device.drawFullscreenBlended(blitProgram, null, laid, uniforms);
+		if (AIR_BY_DEPTH) {
+			laid.add(bound(PassBindings.FOR_BLIT, 0, targets.shafts, layerSampler));
+			laid.add(bound(PassBindings.FOR_BLIT, 1, targets.sharedDepth, layerSampler));
+			device.drawFullscreenBlended(airOverProgram, null, laid, uniforms);
+		} else {
+			laid.add(bound(PassBindings.FOR_BLIT, 0, targets.shafts, lightmapSampler));
+			device.drawFullscreenBlended(blitProgram, null, laid, uniforms);
+		}
 		device.popDebugGroup();
 		timings.end(SHAFTS);
 	}
@@ -2030,6 +2048,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		cloudsProgram.close();
 		volumetricProgram.close();
 		blitProgram.close();
+		airOverProgram.close();
 		cullProgram.close();
 		pyramidProgram.close();
 		rays.close();
