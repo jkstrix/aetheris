@@ -207,6 +207,14 @@ File: `<world>/serverconfig/aetheris-server.toml`, section `farTerrain`. Read on
 | `generationLevel` | 2 | 0 to 4 | Coarsest tile that triggers it (2 is 16 chunks a request) |
 | `generationQueue` | 256 | 16 to 4096 | Chunks waiting, each player |
 | `generationInFlight` | 32 | 1 to 1024 | Chunks handed to the generator at once, whole server |
+| `generationWaiting` | 4096 | 64 to 65536 | Chunks waiting to be made, whole server (FG4: `FarGeneration.Settings`) |
+| `generationReads` | 512 | 1 to 4096 | Saved chunks read at once |
+| `generationChunksAtOnce` | 0 | 0 to 256 | Most chunks the game generates for far terrain at once; 0 is half the processors, at least 2 |
+| `generationTickMicros` | 1500 | 100 to 50000 | Server-thread time generation may take a tick |
+| `generationNewChunks` | true | | Let the game generate chunks that do not exist (the save grows) |
+| `generationFurthestChunks` | 1024 | 16 to 65536 | Waiting chunks further than this from every player are dropped |
+| `generationTimeoutTicks` | 1200 | 100 to 72000 | Given up on after this |
+| `generationRoughFirst` | true | | A rough tile from the terrain noise first (`RoughPass`) |
 | `pushIntervalTicks` | 40 | 1 to 1200 | Debounce of change pushes |
 | `sendUnderground` | false | | Send everything, caves included |
 | `undergroundDepth` | 16 | 0 to 512 | Blocks below the surface still sent |

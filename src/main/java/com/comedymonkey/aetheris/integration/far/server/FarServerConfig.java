@@ -1,6 +1,7 @@
 package com.comedymonkey.aetheris.integration.far.server;
 
 import com.comedymonkey.aetheris.far.store.FarStore;
+import com.comedymonkey.aetheris.integration.far.gen.FarGeneration;
 
 import net.neoforged.neoforge.common.ModConfigSpec;
 
@@ -29,6 +30,14 @@ public final class FarServerConfig {
 	public static final ModConfigSpec.IntValue GENERATION_LEVEL;
 	public static final ModConfigSpec.IntValue GENERATION_QUEUE;
 	public static final ModConfigSpec.IntValue GENERATION_IN_FLIGHT;
+	public static final ModConfigSpec.IntValue GENERATION_WAITING;
+	public static final ModConfigSpec.IntValue GENERATION_READS;
+	public static final ModConfigSpec.IntValue GENERATION_CHUNKS_AT_ONCE;
+	public static final ModConfigSpec.IntValue GENERATION_TICK_MICROS;
+	public static final ModConfigSpec.BooleanValue GENERATION_NEW_CHUNKS;
+	public static final ModConfigSpec.IntValue GENERATION_FURTHEST_CHUNKS;
+	public static final ModConfigSpec.IntValue GENERATION_TIMEOUT_TICKS;
+	public static final ModConfigSpec.BooleanValue GENERATION_ROUGH_FIRST;
 	public static final ModConfigSpec.IntValue PUSH_INTERVAL_TICKS;
 	public static final ModConfigSpec.BooleanValue SEND_UNDERGROUND;
 	public static final ModConfigSpec.IntValue UNDERGROUND_DEPTH;
@@ -87,6 +96,43 @@ public final class FarServerConfig {
 			.comment("The most chunks being generated for far terrain at once, over all players.")
 			.translation("aetheris.configuration.far.generationInFlight")
 			.defineInRange("generationInFlight", defaults.generationInFlight(), 1, 1024);
+		// How generation itself works (review FG4): FarGeneration.Settings, which were always its defaults.
+		FarGeneration.Settings generation = FarGeneration.Settings.defaults();
+		GENERATION_WAITING = builder
+			.comment("The most chunks asked for far terrain that may wait to be made, over all players. More are turned away and asked for again later.")
+			.translation("aetheris.configuration.far.generationWaiting")
+			.defineInRange("generationWaiting", generation.queueCapacity(), 64, 65536);
+		GENERATION_READS = builder
+			.comment("The most saved chunks read from the world's files at once to be made into far terrain. Reading costs the server's thread nothing.")
+			.translation("aetheris.configuration.far.generationReads")
+			.defineInRange("generationReads", generation.reads(), 1, 4096);
+		GENERATION_CHUNKS_AT_ONCE = builder
+			.comment("The most chunks the game may be generating for far terrain at once, while the server's ticks are short;",
+				"fewer, down to none, while they are long. 0 is half the machine's processors, and at least 2.")
+			.translation("aetheris.configuration.far.generationChunksAtOnce")
+			.defineInRange("generationChunksAtOnce", 0, 0, 256);
+		GENERATION_TICK_MICROS = builder
+			.comment("The most time far terrain generation may take of each server tick on the server's own thread, in microseconds.")
+			.translation("aetheris.configuration.far.generationTickMicros")
+			.defineInRange("generationTickMicros", (int) (generation.tickNanos() / 1000), 100, 50_000);
+		GENERATION_NEW_CHUNKS = builder
+			.comment("Let the game generate chunks that do not exist yet, for far terrain. They are real chunks, and the world's save grows.",
+				"Off: only chunks that are loaded or saved already are made into far terrain (and, with generationRoughFirst, a rough guess at the rest).")
+			.translation("aetheris.configuration.far.generationNewChunks")
+			.define("generationNewChunks", generation.generate());
+		GENERATION_FURTHEST_CHUNKS = builder
+			.comment("Chunks waiting to be made that are further than this from every player, in chunks, are dropped.")
+			.translation("aetheris.configuration.far.generationFurthestChunks")
+			.defineInRange("generationFurthestChunks", generation.furthestChunks(), 16, 65536);
+		GENERATION_TIMEOUT_TICKS = builder
+			.comment("How long the game is given to generate a chunk for far terrain before it is given up on, in ticks.")
+			.translation("aetheris.configuration.far.generationTimeoutTicks")
+			.defineInRange("generationTimeoutTicks", generation.timeoutTicks(), 100, 72_000);
+		GENERATION_ROUGH_FIRST = builder
+			.comment("Give a chunk that does not exist a rough guess from the world's terrain noise at once, on far terrain's own threads,",
+				"before the real chunk is made (if generationNewChunks lets it be).")
+			.translation("aetheris.configuration.far.generationRoughFirst")
+			.define("generationRoughFirst", generation.rough());
 		PUSH_INTERVAL_TICKS = builder
 			.comment("How often, in ticks, changes to the terrain players are watching are gathered up and sent to them.")
 			.translation("aetheris.configuration.far.pushIntervalTicks")
@@ -130,6 +176,19 @@ public final class FarServerConfig {
 			MAX_IN_FLIGHT.get(), REQUESTS_PER_SECOND.get(), GENERATION.get(), GENERATION_LEVEL.get(), GENERATION_QUEUE.get(),
 			GENERATION_IN_FLIGHT.get(), PUSH_INTERVAL_TICKS.get(), SEND_UNDERGROUND.get(), UNDERGROUND_DEPTH.get(),
 			(long) CACHE_MEGABYTES.get() << 20);
+	}
+
+	/** How generation works, as the settings stand. From the server's start on, as for {@link #limits}. */
+	public static FarGeneration.Settings generationSettings() {
+		return generationSettings(GENERATION_WAITING.get(), GENERATION_READS.get(), GENERATION_CHUNKS_AT_ONCE.get(), GENERATION_TICK_MICROS.get(),
+			GENERATION_NEW_CHUNKS.get(), GENERATION_FURTHEST_CHUNKS.get(), GENERATION_TIMEOUT_TICKS.get(), GENERATION_ROUGH_FIRST.get());
+	}
+
+	/** The settings' values as FarGeneration takes them: 0 chunks at once is the machine's own default, as before there was a setting. */
+	static FarGeneration.Settings generationSettings(int waiting, int reads, int chunksAtOnce, int tickMicros, boolean newChunks, int furthestChunks,
+		int timeoutTicks, boolean roughFirst) {
+		int atOnce = chunksAtOnce > 0 ? chunksAtOnce : FarGeneration.Settings.defaults().generating();
+		return new FarGeneration.Settings(waiting, reads, atOnce, tickMicros * 1000L, newChunks, furthestChunks, timeoutTicks, roughFirst);
 	}
 
 	/** The budget of each dimension's store's cache, in bytes (review FT5: it was always the store's default). */

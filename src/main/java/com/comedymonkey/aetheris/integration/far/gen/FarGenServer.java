@@ -11,6 +11,7 @@ import com.comedymonkey.aetheris.integration.far.capture.ChunkCapture;
 import com.comedymonkey.aetheris.integration.far.capture.FarMaterials;
 import com.comedymonkey.aetheris.integration.far.capture.SablePlots;
 import com.comedymonkey.aetheris.integration.far.server.FarServer;
+import com.comedymonkey.aetheris.integration.far.server.FarServerConfig;
 
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
@@ -97,7 +98,7 @@ public final class FarGenServer {
 						if (store != null)
 							store.accept(tile);
 					}
-				}, FarGeneration.Settings.defaults());
+				}, FarServerConfig.generationSettings());
 			} else if (now != null && capture.materials() != now) {
 				capture.setMaterials(now);
 			}
