@@ -204,6 +204,23 @@ public final class TracedSun implements SunTracer {
 	private float[] mapsWanted;
 	private float mapsDepthRange;
 
+	/**
+	 * Whether OpenGL's wait for the frame's rays is left to {@link #awaitRays} (review VK5), so that the renderer can give
+	 * OpenGL work that does not read the rays' answers between handing the rays over and taking them back, for the GPU to
+	 * do while Vulkan traces; or asked for at once in {@link #trace}, as before, OpenGL then doing nothing until Vulkan
+	 * has finished. Read once, when the tracer is made: {@code -Daetheris.raysWaitLate=false}, or the check script's
+	 * {@code -Props} and the tracer made again, waits at once as before, and the renderer keeps its old order.
+	 */
+	private final boolean raysWaitLate = Boolean.parseBoolean(System.getProperty("aetheris.raysWaitLate", "true"));
+	/**
+	 * Whether OpenGL is still to be told to wait for the frame's rays ({@link #trace} handed them over and
+	 * {@link #awaitRays} has not been called since), and the buffers and images it handed over, which it takes back with
+	 * the wait: the same as it handed over, whatever has been made since.
+	 */
+	private boolean raysOwed;
+	private final List<GpuBuffer> owedBuffers = new ArrayList<>();
+	private Gl46Sharing.Texture[] owedImages = {};
+
 	private int frame;
 	/** Time spent on the CPU in each part of a frame's work, in nanoseconds, since stats() was last asked. */
 	private final long[] spent = new long[5];
@@ -672,6 +689,8 @@ public final class TracedSun implements SunTracer {
 	private void releaseImages() {
 		if (raysImage == null)
 			return;
+		// (OpenGL takes the images back before they go, should the last frame's rays not have been taken back yet)
+		awaitRays();
 		waitForAll();
 		glRays.close();
 		raysView.close();
@@ -716,6 +735,8 @@ public final class TracedSun implements SunTracer {
 	@Override
 	public GpuTexture trace(double cameraX, double cameraY, double cameraZ, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX, float cameraFractionY, float cameraFractionZ,
 		float towardsLightX, float towardsLightY, float towardsLightZ, float[] lightPlaces, int lightCount, float[] mirrorLight) {
+		// (the last frame's rays are taken back first, should they not have been: Vulkan signals the same semaphore again)
+		awaitRays();
 		if (closed || raysImage == null)
 			return null;
 		// (before anything of this frame's is recorded: the descriptor set is written)
@@ -889,20 +910,48 @@ public final class TracedSun implements SunTracer {
 				vulkan.savePipelineCacheNow();
 			}
 			long t4 = System.nanoTime();
-			if (handOver) {
-				WholeFrame.enter(WholeFrame.HAND_RAYS_BACK);
-				glToOpenGl.waitFor(handedBuffers(), handedImages);
-				WholeFrame.leave(WholeFrame.HAND_RAYS_BACK);
-			}
-			long t5 = System.nanoTime();
 			spent[0] += t1 - t0;
 			spent[1] += t2 - t1;
 			spent[2] += t3 - t2;
 			spent[3] += t4 - t3;
-			spent[4] += t5 - t4;
 			spentFrames++;
+			if (handOver) {
+				// OpenGL is to wait for Vulkan before it reads the answers or writes the meshes again: at once, as before, or
+				// when the renderer asks (awaitRays), once it has given OpenGL what does not read them (raysWaitLate)
+				raysOwed = true;
+				owedBuffers.clear();
+				owedBuffers.addAll(handedBuffers());
+				owedImages = handedImages;
+				if (!raysWaitLate)
+					awaitRays();
+			}
 			return tracing ? raysTexture : null;
 		}
+	}
+
+	@Override
+	public boolean answersLater() {
+		return raysWaitLate;
+	}
+
+	/**
+	 * OpenGL waits for the frame's rays, taking back the images and buffers it handed over with them, if it has not yet
+	 * (trace). Left to the renderer (raysWaitLate), what OpenGL was given since the hand-over is sent to the GPU first, by
+	 * a flush: the driver holds OpenGL's queue for a wait from the start of the batch of work the wait is in (open item
+	 * RT26, diag.FrameLedger.attribute), so without it the work given between would wait for Vulkan as well.
+	 */
+	@Override
+	public void awaitRays() {
+		if (!raysOwed)
+			return;
+		raysOwed = false;
+		long started = System.nanoTime();
+		if (raysWaitLate)
+			Gl46Sharing.flushQueued();
+		WholeFrame.enter(WholeFrame.HAND_RAYS_BACK);
+		glToOpenGl.waitFor(owedBuffers, owedImages);
+		WholeFrame.leave(WholeFrame.HAND_RAYS_BACK);
+		spent[4] += System.nanoTime() - started;
 	}
 
 	private static final int[] LATE_PARTS = {WholeFrame.VK_LATE};
@@ -957,6 +1006,8 @@ public final class TracedSun implements SunTracer {
 
 	@Override
 	public GpuTexture traceLate() {
+		// (the frame's rays are taken back first, should they not have been: Vulkan signals the same semaphore again)
+		awaitRays();
 		if (closed || !lateAllowed || raysImage == null)
 			return null;
 		long started = System.nanoTime();
@@ -1047,6 +1098,8 @@ public final class TracedSun implements SunTracer {
 	public void close() {
 		if (closed)
 			return;
+		// (OpenGL takes back what it handed over with the last frame's rays, should it not have yet)
+		awaitRays();
 		closed = true;
 		// OpenGL may still be copying the terrain's meshes out of the shared buffers (the renderer moves them back into the
 		// device's own before closing this): it finishes first, and then so does Vulkan.

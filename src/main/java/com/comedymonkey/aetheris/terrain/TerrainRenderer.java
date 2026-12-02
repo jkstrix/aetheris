@@ -827,6 +827,29 @@ public final class TerrainRenderer implements AutoCloseable {
 		timings.end(SHADOW);
 	}
 
+	/**
+	 * Draws the light sources' shadow pictures that are out of date (ChosenLights.drawShadows): for each face, the culling
+	 * shader chooses the sections by the face's own bounds, and the terrain and the moving structures are drawn depth only.
+	 * After the terrain's culling passes, which leave the depth pyramid and the atlases in pyramidList and atlasList.
+	 */
+	private void drawLampShadows(View view, int groups) {
+		List<TextureBinding> pyramidTexture = pyramidList, atlasTexture = atlasList;
+		timings.begin(SHADOW);
+		lights.drawShadows(view, settings, (target, x, y, size, face) -> {
+			cullMatrix.set(face);
+			cullByMatrix = true;
+			writeUniforms(view, LIGHT_LIST, -1);
+			cullByMatrix = false;
+			device.writeBuffer(counts, (long) CulledLists.countAt(LIGHT_LIST, 0, 0, 0, blockCapacity) * Integer.BYTES, listZero);
+			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
+			device.setRegion(target, x, y, size, size);
+			device.clearDepth(target, 1);
+			drawCulled(LIGHT_LIST, target, shadowProgram, shadowProgram, atlasTexture);
+			structures.drawShadow(target, atlasTexture, uniforms, face, view.cameraX(), view.cameraY(), view.cameraZ());
+		});
+		timings.end(SHADOW);
+	}
+
 	/** Whether anything will read drawn shadow map {@code i} this frame, once the frame's rays have been asked for (SunShadowMaps.drawnMapRead). */
 	private boolean drawnMapRead(int i) {
 		return SunShadowMaps.drawnMapRead(rays.answered(), far.drawing(), farTraced(),
@@ -952,6 +975,10 @@ public final class TerrainRenderer implements AutoCloseable {
 		// With a tracer the sun's drawn maps wait until the frame's rays have been asked for, and are drawn then only where
 		// something will still read them (drawnMapRead); without one they are drawn where and when they always were.
 		boolean mapsAfterRays = rays.usable();
+		// With a tracer that lets OpenGL take the rays back some way after handing them over (review VK5), the lamps'
+		// shadow pictures and the sun's drawn maps are drawn between the two, while Vulkan traces; otherwise in their old
+		// places (see below, where the rays are handed over).
+		boolean whileTracing = rays.answersLater();
 		if (sections) {
 			ensureCullBuffers();
 			readCounts();
@@ -1013,20 +1040,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			drawFar(view);
 			if (shadows.active() && !mapsAfterRays)
 				drawShadowMaps(view, cullBuffers, pyramidTexture, atlasTexture, groups, false);
-			timings.begin(SHADOW);
-			lights.drawShadows(view, settings, (target, x, y, size, face) -> {
-				cullMatrix.set(face);
-				cullByMatrix = true;
-				writeUniforms(view, LIGHT_LIST, -1);
-				cullByMatrix = false;
-				device.writeBuffer(counts, (long) CulledLists.countAt(LIGHT_LIST, 0, 0, 0, blockCapacity) * Integer.BYTES, listZero);
-				device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
-				device.setRegion(target, x, y, size, size);
-				device.clearDepth(target, 1);
-				drawCulled(LIGHT_LIST, target, shadowProgram, shadowProgram, atlasTexture);
-				structures.drawShadow(target, atlasTexture, uniforms, face, view.cameraX(), view.cameraY(), view.cameraZ());
-			});
-			timings.end(SHADOW);
+			if (!whileTracing)
+				drawLampShadows(view, groups);
 		} else {
 			drawFar(view);
 		}
@@ -1042,8 +1057,41 @@ public final class TerrainRenderer implements AutoCloseable {
 		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.RAYS);
 		rays.trace(view, settings, layerShown());
 		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.RAYS);
+		// Between handing the rays over and taking them back (review VK5), what OpenGL has to do that neither reads what the
+		// rays answer (the rays' image, the mirror image, the lamps' colours, the sun's traced maps) nor writes what they
+		// read (the rays' starts, the mirror's starts, the terrain's meshes in the arena), for the GPU to do while Vulkan
+		// traces:
+		// - the lamps' shadow pictures: the terrain and the moving structures drawn depth only into the lamps' shadow
+		//   texture, which only the lighting pass, the blended pass and the light in the air read, all after the rays are
+		//   taken back. They read the arena's meshes as the rays do; neither writes them. Nothing they draw depends on the
+		//   G-buffer's moving structures or Flywheel's parts, which they now come after; the frame's numbers they draw with
+		//   are worked out afresh for each picture (writeUniforms) from what neither the structures, the bending nor the
+		//   rays change.
+		// - the sun's drawn maps where something will still read them: they read the arena's meshes and write the maps'
+		//   own depth textures, which the rays never read. Which are drawn (drawnMapRead) rests on whether the rays answered
+		//   and the sun's maps are to be made from them, both known once the rays are handed over (FrameRays.answered).
+		// Left where they were: far terrain's shadow map (drawn with the frame's numbers as the solid pass left them, and not
+		// drawn at all while far terrain is in the rays), and everything of the blended pass (the late rays' see-through
+		// surfaces are drawn with the moving structures where the game has placed them by then).
+		// The rays' own passes then read the frame's numbers as they were written for the rays; those they read (the view,
+		// the lights, the far lamps) are written again the same, now that the lamps' pictures are drawn, as they were when
+		// the pictures were drawn before the rays.
+		try {
+			if (whileTracing) {
+				if (sections)
+					drawLampShadows(view, (table.slotCount() + 63) / 64);
+				if (sections && shadows.active() && mapsAfterRays)
+					drawShadowMaps(view, cullBuffers, pyramidList, atlasList, (table.slotCount() + 63) / 64, true);
+				writeUniforms(view, 0);
+			}
+		} finally {
+			// (always, once handed over: OpenGL must wait for the rays before anything reads them, or writes the meshes)
+			com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.RAYS);
+			rays.finish(view, settings);
+			com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.RAYS);
+		}
 		farTracedLast = farTraced();
-		if (sections && shadows.active() && mapsAfterRays)
+		if (!whileTracing && sections && shadows.active() && mapsAfterRays)
 			drawShadowMaps(view, cullBuffers, pyramidList, atlasList, (table.slotCount() + 63) / 64, true);
 		writeUniforms(view, 0);
 

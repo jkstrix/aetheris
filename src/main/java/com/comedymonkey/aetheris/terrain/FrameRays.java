@@ -29,9 +29,10 @@ import com.comedymonkey.aetheris.shader.GlslPreprocessor;
 
 /**
  * The frame's rays, while there is a tracer (SunTracer): the tracer itself, and what the terrain renderer sends it and
- * takes from it in a frame. The frame's own rays ({@link #trace}): the frame's depth drawn where the tracer reads it,
- * the mirrored rays' starts, the sun's maps traced from the drawn maps' views, the answers steadied over time (the sun's,
- * the bounced light's, and the lamps', by {@link #steadyLampShadows}); and the late rays ({@link #traceLate}), sent where
+ * takes from it in a frame. The frame's own rays, handed over ({@link #trace}): the frame's depth drawn where the tracer
+ * reads it, the mirrored rays' starts, the sun's maps traced from the drawn maps' views; and taken back ({@link #finish}):
+ * the answers steadied over time (the sun's, the bounced light's, and the lamps', by {@link #steadyLampShadows}), with
+ * whatever the renderer has between the two that does not read them; and the late rays ({@link #traceLate}), sent where
  * the game draws its blended terrain, for what was drawn over the terrain and for the nearest water and glass.
  * <p>
  * What a frame's rays made is read through this class by the passes that come after them: whether there are answers at
@@ -152,6 +153,16 @@ final class FrameRays {
 	private final GpuTexture[] tracedMaps = new GpuTexture[2];
 	private final GpuFramebuffer[] tracedMapTargets = new GpuFramebuffer[2];
 	private boolean tracedMapsMade;
+	/**
+	 * What {@link #trace} leaves {@link #finish} to do once OpenGL has waited for the rays (review VK5): whether there is
+	 * anything to do at all (the rays answered), the buffer the sun's maps were traced into (null for none), the mirror
+	 * image when bounced light was traced from it, whether bounced light is wanted at all, and whether the lamps' steadied
+	 * picture was made the frame before.
+	 */
+	private boolean finishOwed;
+	private GpuBuffer mapsToMake;
+	private GpuTexture bounceSource;
+	private boolean bounceWanted, lampsLastFrame;
 	private final float[] mapViews = new float[32];
 	private final Matrix4f mapView = new Matrix4f();
 
@@ -200,6 +211,14 @@ final class FrameRays {
 	}
 
 	/**
+	 * Whether this frame's rays may be taken back some way after they are handed over (SunTracer.answersLater): the
+	 * renderer then gives OpenGL, between {@link #trace} and {@link #finish}, work that does not depend on them.
+	 */
+	boolean answersLater() {
+		return usable() && sunTracer.answersLater();
+	}
+
+	/**
 	 * Sets, or with null takes away, the tracer, closing the one there was: nothing of the old tracer's is read again, and
 	 * the pictures only the rays use go (with a new tracer they are made again when first wanted).
 	 */
@@ -212,6 +231,9 @@ final class FrameRays {
 		tracerFailed = false;
 		lateRays = null;
 		tracedMapsMade = false;
+		finishOwed = false;
+		mapsToMake = null;
+		bounceSource = null;
 		// (no rays, nothing to steady: the lamps' pictures go, and the rays' other pictures; with a new tracer they are made
 		// again when first wanted)
 		closeSteadyLamps();
@@ -246,9 +268,12 @@ final class FrameRays {
 		return bounceTraced;
 	}
 
-	/** Whether this frame has traced answers and the sun's maps traced by rays. */
+	/**
+	 * Whether this frame has traced answers and the sun's maps traced by rays: known as soon as the rays are handed over
+	 * ({@link #trace}), the maps being made from what they traced once OpenGL has waited for them ({@link #finish}).
+	 */
 	boolean answered() {
-		return tracedLight != null && tracedMapsMade;
+		return tracedLight != null && (tracedMapsMade || mapsToMake != null);
 	}
 
 	/** The late rays' answers this frame, or null when none were sent. */
@@ -280,15 +305,23 @@ final class FrameRays {
 		return gathered;
 	}
 
-	/** This frame's rays: the frame's depth is drawn where the tracer reads it, and the tracer is asked. */
+	/**
+	 * This frame's rays, handed over: the frame's depth is drawn where the tracer reads it, the mirrored rays' starts
+	 * where it reads them, and the tracer is asked. What they answer is not read here: {@link #finish} waits for it and
+	 * makes from it what the lighting pass reads. Whether there are answers, and which (tracedLight, tracedMirror,
+	 * bounceTraced, answered), is known from here on; the textures are read only after {@link #finish}.
+	 */
 	void trace(TerrainRenderer.View view, RendererSettings settings, boolean layerShown) {
 		tracedLight = null;
 		tracedMirror = null;
 		bounceTraced = false;
 		tracedMapsMade = false;
+		finishOwed = false;
+		mapsToMake = null;
+		bounceSource = null;
 		lampsHalf = -1;
 		// (what the lamps' steadying made last frame is there to build on only if it was made last frame)
-		boolean lampsLastFrame = lampsSteadied;
+		lampsLastFrame = lampsSteadied;
 		lampsSteadied = false;
 		lampsNowhere = false;
 		airLampsMade = false;
@@ -367,42 +400,78 @@ final class FrameRays {
 			tracedLight = sunTracer.trace(view.cameraX(), view.cameraY(), view.cameraZ(), block.bytes.getInt(FrameUniforms.CAMERA_BLOCK), block.bytes.getInt(FrameUniforms.CAMERA_BLOCK + 4), block.bytes.getInt(FrameUniforms.CAMERA_BLOCK + 8), block.bytes.getFloat(FrameUniforms.CAMERA_FRACTION),
 				block.bytes.getFloat(FrameUniforms.CAMERA_FRACTION + 4), block.bytes.getFloat(FrameUniforms.CAMERA_FRACTION + 8), block.bytes.getFloat(FrameUniforms.SUN_DIRECTION), block.bytes.getFloat(FrameUniforms.SUN_DIRECTION + 4), block.bytes.getFloat(FrameUniforms.SUN_DIRECTION + 8), tracerLights, lit,
 				mirror != null ? mirrorLight : null);
-			if (tracedLight != null && maps != null)
-				makeTracedMaps(maps);
 			lampsHalf = tracedLight != null ? half : -1;
 			tracedMirror = tracedLight != null && mirroring ? mirror : null;
 			bounceTraced = tracedLight != null && mirror != null && bouncing;
-			if (tracedLight != null) {
-				// the sun's answer and the colour glass gave it, steadied over time (shaders/trace/denoise.frag)
-				steadyTurn ^= 1;
-				device.drawFullscreen(traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(0, tracedLight, layerSampler),
-					new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, steadySun[steadyTurn ^ 1], lightmapSampler),
-					new TextureBinding(3, steadyTint[steadyTurn ^ 1], lightmapSampler)), uniforms);
-				// (the bounced light's pictures are held only while it is gathered; switched on again, it starts from none, as
-				// after a change of the frame's size)
-				if (!bouncing)
-					closeBounce();
-				if (bounceTraced) {
-					ensureBounce();
-					device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], List.of(new TextureBinding(0, mirror, layerSampler),
-						new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler),
-						new TextureBinding(3, targets.normal, layerSampler)), uniforms);
-				}
-				// the lamps' answers, while they are still in the tracer's image: steadied for the lighting pass, and kept aside
-				// for the light in the air, which is drawn after the late rays have taken the image over
-				if (lights.lightCount > 0) {
-					timings.begin(TerrainRenderer.LAMP_SHADOWS);
-					steadyLampShadows(view, settings, lampsLastFrame);
-					timings.end(TerrainRenderer.LAMP_SHADOWS);
-				}
+			// (the rest once OpenGL has waited for the rays: finish)
+			finishOwed = tracedLight != null;
+			mapsToMake = tracedLight != null ? maps : null;
+			bounceSource = bounceTraced ? mirror : null;
+			bounceWanted = bouncing;
+		} catch (RuntimeException e) {
+			failed(e);
+		}
+	}
+
+	/**
+	 * This frame's rays, taken back: OpenGL waits for them (SunTracer.awaitRays), and what the passes after read is made
+	 * from what they answered: the sun's traced maps, the sun's answer and the colour glass gave it steadied over time,
+	 * the bounced light gathered, and the lamps' shadows steadied. To be called after every {@link #trace}, in the same
+	 * frame, before anything reads what the rays made; what OpenGL was given between the two neither reads what they
+	 * answer nor writes what they read (TerrainRenderer.drawOpaque). With nothing handed over, it does nothing.
+	 */
+	void finish(TerrainRenderer.View view, RendererSettings settings) {
+		boolean owed = finishOwed;
+		GpuBuffer maps = mapsToMake;
+		GpuTexture bounced = bounceSource;
+		finishOwed = false;
+		mapsToMake = null;
+		bounceSource = null;
+		if (sunTracer == null)
+			return;
+		try {
+			// (always: a tracer that failed after handing the rays over is still owed the wait)
+			sunTracer.awaitRays();
+			if (!owed || tracedLight == null || tracerFailed)
+				return;
+			if (maps != null)
+				makeTracedMaps(maps);
+			// the sun's answer and the colour glass gave it, steadied over time (shaders/trace/denoise.frag)
+			steadyTurn ^= 1;
+			device.drawFullscreen(traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(0, tracedLight, layerSampler),
+				new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, steadySun[steadyTurn ^ 1], lightmapSampler),
+				new TextureBinding(3, steadyTint[steadyTurn ^ 1], lightmapSampler)), uniforms);
+			// (the bounced light's pictures are held only while it is gathered; switched on again, it starts from none, as
+			// after a change of the frame's size)
+			if (!bounceWanted)
+				closeBounce();
+			if (bounced != null) {
+				ensureBounce();
+				device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], List.of(new TextureBinding(0, bounced, layerSampler),
+					new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler),
+					new TextureBinding(3, targets.normal, layerSampler)), uniforms);
+			}
+			// the lamps' answers, while they are still in the tracer's image: steadied for the lighting pass, and kept aside
+			// for the light in the air, which is drawn after the late rays have taken the image over
+			if (lights.lightCount > 0) {
+				timings.begin(TerrainRenderer.LAMP_SHADOWS);
+				steadyLampShadows(view, settings, lampsLastFrame);
+				timings.end(TerrainRenderer.LAMP_SHADOWS);
 			}
 		} catch (RuntimeException e) {
-			// the shadow maps are still there: traced shadows stop, and the picture goes on with the maps
-			tracerFailed = true;
-			tracedLight = null;
-			tracedMirror = null;
-			org.slf4j.LoggerFactory.getLogger("Aetheris").error("Traced shadows failed and are off until switched on again; the shadow maps are used", e);
+			failed(e);
 		}
+	}
+
+	/** The rays failed: traced shadows stop until a tracer is set again, and the picture goes on with the shadow maps, which are still there. */
+	private void failed(RuntimeException e) {
+		tracerFailed = true;
+		tracedLight = null;
+		tracedMirror = null;
+		finishOwed = false;
+		mapsToMake = null;
+		bounceSource = null;
+		org.slf4j.LoggerFactory.getLogger("Aetheris").error("Traced shadows failed and are off until switched on again; the shadow maps are used", e);
 	}
 
 	/**

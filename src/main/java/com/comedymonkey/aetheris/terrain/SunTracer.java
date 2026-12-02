@@ -231,7 +231,9 @@ public interface SunTracer extends AutoCloseable {
 	void setAtlas(ByteBuffer pixels, int width, int height);
 
 	/**
-	 * Sends this frame's rays. To be called after the rays' starts have been stored in {@link #depthImage}.
+	 * Sends this frame's rays. To be called after the rays' starts have been stored in {@link #depthImage}. What it
+	 * answers, in the picture, the mirror image, the lamps' colours and the sun's maps, is read only after
+	 * {@link #awaitRays}.
 	 *
 	 * @param cameraX         where the camera is in the world
 	 * @param cameraBlockX    the block the camera is in
@@ -250,6 +252,23 @@ public interface SunTracer extends AutoCloseable {
 	 */
 	GpuTexture trace(double cameraX, double cameraY, double cameraZ, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX, float cameraFractionY, float cameraFractionZ,
 		float towardsLightX, float towardsLightY, float towardsLightZ, float[] lightPlaces, int lightCount, float[] mirrorLight);
+
+	/**
+	 * Holds OpenGL's later work until this frame's rays ({@link #trace}) are done: to be called after {@link #trace} and
+	 * before anything reads its answers, the sun's maps or the mirror image, or writes the terrain's meshes again. A
+	 * tracer that holds OpenGL within {@link #trace} itself ({@link #answersLater} false) does nothing here; so does one
+	 * called again with nothing more to wait for.
+	 */
+	default void awaitRays() {}
+
+	/**
+	 * Whether {@link #trace} leaves OpenGL's wait for the rays to {@link #awaitRays}, so that work which neither reads
+	 * what the rays answer nor writes what they read may be given between the two, for the GPU to do while the rays are
+	 * traced (review VK5). False: {@link #trace} holds OpenGL until they are done, as it always did.
+	 */
+	default boolean answersLater() {
+		return false;
+	}
 
 	/** The width and height in texels of each of the sun's traced maps ({@link #sunMaps}). */
 	int SUN_MAP_SIZE = 1024;

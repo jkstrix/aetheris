@@ -188,6 +188,8 @@ class TracedFrameTest {
 		final TerrainStreamer streamer;
 		final TerrainRenderer renderer;
 		final List<Call> calls = new ArrayList<>();
+		/** The frame's numbers as each of calls was given them (a copy of uniforms then), null for a mark; cleared with calls by frame. */
+		final List<ByteBuffer> uniformsAt = new ArrayList<>();
 		ByteBuffer uniforms;
 		/** What was last sent of where the lamps' pass runs (trace/lamps.comp's LampsRegion: the region, then the area's corner and the air's flag). */
 		final int[] lampsRegion = new int[8];
@@ -208,8 +210,10 @@ class TracedFrameTest {
 						for (int i = 0; i < 8; i++)
 							lampsRegion[i] = data.getInt(data.position() + i * 4);
 					}
-					if (name.startsWith("draw") || name.equals("dispatchCompute") && arguments.length > 5)
+					if (name.startsWith("draw") || name.equals("dispatchCompute") && arguments.length > 5) {
 						calls.add(call(name, arguments));
+						uniformsAt.add(uniforms == null ? null : copy(uniforms));
+					}
 					try {
 						return method.invoke(fake, arguments);
 					} catch (InvocationTargetException e) {
@@ -280,9 +284,30 @@ class TracedFrameTest {
 				1, 1, 1, 0, 0.4f, 0.6f, 1, 0, 1, 0, 0.6f, 0.8f, 0, 0, 0, 0, Float.NaN, 0, 0.4f, 0);
 		}
 
+		private static ByteBuffer copy(ByteBuffer from) {
+			ByteBuffer to = ByteBuffer.allocateDirect(from.capacity()).order(ByteOrder.nativeOrder());
+			to.put(0, from, 0, from.capacity());
+			return to;
+		}
+
+		/** Writes down, among the calls, something a tracer was asked to do (with no frame's numbers beside it). */
+		void mark(String what) {
+			calls.add(new Call(what, null, Map.of(), List.of(), Map.of(), Map.of(), List.of()));
+			uniformsAt.add(null);
+		}
+
+		/** Where the first call of {@code method} (a mark's name, or a device method's) is among the calls, -1 for none. */
+		int indexOfMethod(String method) {
+			for (int i = 0; i < calls.size(); i++)
+				if (calls.get(i).method().equals(method))
+					return i;
+			return -1;
+		}
+
 		/** One frame: its solid pass and its blended pass; what was drawn and dispatched is in {@link #calls}. */
 		void frame() {
 			calls.clear();
+			uniformsAt.clear();
 			renderer.beginFrame();
 			renderer.draw(TerrainRenderer.Pass.OPAQUE, view());
 			renderer.draw(TerrainRenderer.Pass.TRANSLUCENT, view());
@@ -1041,5 +1066,172 @@ class TracedFrameTest {
 			assertEquals("tracer rays", rig.only("terrain/forward").textures().get(13));
 			assertEquals(1, rig.lateFlag());
 		}
+	}
+
+	/**
+	 * A tracer that leaves OpenGL's wait for its rays to awaitRays (SunTracer.answersLater), or not, and marks among the
+	 * rig's calls where it was handed the rays ("trace") and where OpenGL was told to wait for them ("awaitRays").
+	 */
+	private static final class LateTracer extends Tracer {
+		final Rig rig;
+		final boolean later;
+		int owed;
+
+		LateTracer(Rig rig, boolean later) {
+			super(rig.fake);
+			this.rig = rig;
+			this.later = later;
+		}
+
+		@Override
+		public GpuTexture trace(double cameraX, double cameraY, double cameraZ, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX,
+			float cameraFractionY, float cameraFractionZ, float towardsLightX, float towardsLightY, float towardsLightZ, float[] lightPlaces, int lightCount,
+			float[] mirrorLight) {
+			assertEquals(0, owed, "the last frame's rays were taken back before these are handed over");
+			GpuTexture answer = super.trace(cameraX, cameraY, cameraZ, cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ,
+				towardsLightX, towardsLightY, towardsLightZ, lightPlaces, lightCount, mirrorLight);
+			rig.mark("trace");
+			owed++;
+			return answer;
+		}
+
+		@Override
+		public void awaitRays() {
+			if (owed == 0)
+				return;
+			owed--;
+			rig.mark("awaitRays");
+		}
+
+		@Override
+		public boolean answersLater() {
+			return later;
+		}
+
+		@Override
+		public GpuTexture traceLate() {
+			assertEquals(0, owed, "the frame's rays were taken back before the late rays are handed over");
+			return super.traceLate();
+		}
+	}
+
+	/** The tracer's images, which it reads starts from and answers in. */
+	private static final List<String> TRACER_IMAGES = List.of("tracer rays", "tracer mirror", "tracer lamps' colours");
+
+	/** Whether a call reads or writes anything the tracer answers in or reads from: its images, the lamps' colours, the sun's maps. */
+	private static boolean touchesRays(Call call) {
+		return call.textures().values().stream().anyMatch(TRACER_IMAGES::contains) || call.images().stream().anyMatch(TRACER_IMAGES::contains)
+			|| call.buffers().containsValue("tracer maps");
+	}
+
+	/**
+	 * The parts of the frame's numbers the rays' own passes read (the shaders in trace/, and terrain/forward.vert for the
+	 * water): the view, fog, the debug view and the camera, the culling pass's number, the time, the steadying's last view
+	 * and the reflections' number, and the motion; each {from, bytes}. And those the lamps' steadying reads besides: the
+	 * lights, the lamps' four numbers (which it sends itself), the grid and the far lamps. And those the shadow pictures
+	 * are drawn with: the view and the culling planes, the culling pass's number, the pyramid, the sun's maps' views and the
+	 * light's face.
+	 */
+	private static final int[][] RAYS_READ = {{FrameUniforms.VIEW_PROJECTION, FrameUniforms.FRUSTUM}, {FrameUniforms.CULL, 16}, {FrameUniforms.TIME, 16},
+		{FrameUniforms.PREVIOUS_VIEW_PROJECTION, 64 + 16}, {FrameUniforms.MOTION_PREVIOUS, 64 + 16}};
+	private static final int[][] LAMPS_READ = {{FrameUniforms.LIGHT_INFO, FrameUniforms.LIGHT_FACE - FrameUniforms.LIGHT_INFO}, {FrameUniforms.LAMPS, 16},
+		{FrameUniforms.LIGHT_GRID, 16}, {FrameUniforms.FAR_LAMPS, FrameUniforms.BYTES - FrameUniforms.FAR_LAMPS}};
+	private static final int[][] PICTURES_READ = {{FrameUniforms.VIEW_PROJECTION, FrameUniforms.CULL + 16}, {FrameUniforms.PYRAMID, 16},
+		{FrameUniforms.SHADOW_VIEW_PROJECTION, 128}, {FrameUniforms.LIGHT_FACE, 64}};
+
+	private static void assertSameNumbers(ByteBuffer expected, ByteBuffer actual, int[][] read, String what) {
+		for (int[] range : read)
+			for (int at = range[0]; at < range[0] + range[1]; at += 4)
+				assertEquals(expected.getInt(at), actual.getInt(at), what + ": the frame's numbers at " + at);
+	}
+
+	/**
+	 * Two frames with a lamp, water and glass, and the light in the air, through a tracer that answers later or at once,
+	 * each checked for the order of the hand-over and the wait: what was drawn in each, in order, with the frame's numbers
+	 * each call was given put in {@code numbers}.
+	 */
+	private static List<List<Call>> twoFrames(boolean later, List<List<ByteBuffer>> numbers) throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			LateTracer tracer = new LateTracer(rig, later);
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			rig.renderer.setExtraLights(TORCH);
+			TestSettings.set(rig.renderer, "volumetric", 1);
+			List<List<Call>> frames = new ArrayList<>();
+			for (int frame = 0; frame < 2; frame++) {
+				rig.frame();
+				int handed = rig.indexOfMethod("trace"), taken = rig.indexOfMethod("awaitRays");
+				assertTrue(handed >= 0 && taken > handed, "the rays handed over, then taken back: " + rig.calls);
+				assertEquals(1, rig.calls.stream().filter(call -> call.method().equals("awaitRays")).count(), "taken back once");
+				assertEquals(0, tracer.owed);
+				List<Call> between = rig.calls.subList(handed + 1, taken);
+				for (Call call : between)
+					assertFalse(touchesRays(call), "nothing between the hand-over and the wait reads what the rays answer or writes what they read: " + call);
+				for (int i = 0; i < handed; i++)
+					assertFalse(rig.calls.get(i).textures().values().stream().anyMatch(TRACER_IMAGES::contains), "nothing before the hand-over reads the tracer's images: "
+						+ rig.calls.get(i));
+				for (String reader : new String[] {"trace/denoise", "trace/lamps", "trace/sun map", "terrain/resolve", "trace/late", "terrain/forward", "sky/volumetric"})
+					assertTrue(indexOf(rig.calls, reader) > taken, reader + " reads what the rays made, after the wait");
+				if (!later)
+					assertEquals(handed + 1, taken, "at once, as before: nothing between");
+				else if (frame == 0)
+					assertTrue(between.stream().anyMatch(call -> "terrain/shadow".equals(call.program())), "the lamp's pictures drawn while the rays are traced");
+				frames.add(new ArrayList<>(rig.calls));
+				numbers.add(new ArrayList<>(rig.uniformsAt));
+			}
+			return frames;
+		}
+	}
+
+	/**
+	 * With a tracer that answers later (review VK5), the lamps' shadow pictures are drawn between the rays' hand-over and
+	 * OpenGL's wait for them, and nothing there reads what the rays answer or writes what they read; every pass that reads
+	 * them comes after the wait. The same passes are drawn as with a tracer that answers at once, given the same, and the
+	 * rays' own passes and the lighting pass read the same frame's numbers.
+	 */
+	@Test
+	void whileTheRaysAreTracedOpenGlDrawsTheLampsPicturesAndNothingThatReadsTheRays() throws InterruptedException {
+		List<List<ByteBuffer>> laterNumbers = new ArrayList<>(), onceNumbers = new ArrayList<>();
+		List<List<Call>> later = twoFrames(true, laterNumbers), once = twoFrames(false, onceNumbers);
+		for (int frame = 0; frame < 2; frame++) {
+			List<String> a = later.get(frame).stream().map(Call::toString).sorted().toList(), b = once.get(frame).stream().map(Call::toString).sorted().toList();
+			assertEquals(b, a, "frame " + frame + ": the same calls, given the same");
+			for (String pass : new String[] {"trace/depth", "trace/mirror", "trace/water", "trace/denoise", "trace/lamps", "trace/sun map"}) {
+				ByteBuffer x = numbersAt(later.get(frame), laterNumbers.get(frame), pass), y = numbersAt(once.get(frame), onceNumbers.get(frame), pass);
+				assertNotNull(x, pass + " drawn");
+				assertSameNumbers(y, x, RAYS_READ, "frame " + frame + ", " + pass);
+				if (pass.equals("trace/lamps"))
+					assertSameNumbers(y, x, LAMPS_READ, "frame " + frame + ", " + pass);
+			}
+			// the shadow pictures, each drawn with the same numbers wherever it is drawn
+			for (String pictures : new String[] {"terrain/shadow", "structure/shadow", "cull/sections"}) {
+				List<Integer> a1 = indicesOf(later.get(frame), pictures), b1 = indicesOf(once.get(frame), pictures);
+				assertEquals(b1.size(), a1.size(), pictures);
+				for (int k = 0; k < a1.size(); k++)
+					assertSameNumbers(onceNumbers.get(frame).get(b1.get(k)), laterNumbers.get(frame).get(a1.get(k)), PICTURES_READ, "frame " + frame + ", " + pictures + " " + k);
+			}
+			// the lighting pass reads the whole block, as before
+			ByteBuffer x = numbersAt(later.get(frame), laterNumbers.get(frame), "terrain/resolve"), y = numbersAt(once.get(frame), onceNumbers.get(frame), "terrain/resolve");
+			for (int at = 0; at < FrameUniforms.BYTES; at += 4)
+				assertEquals(y.getInt(at), x.getInt(at), "frame " + frame + ", the lighting pass's numbers at " + at);
+		}
+	}
+
+	/** Where each call of {@code program} is among the calls, in order. */
+	private static List<Integer> indicesOf(List<Call> calls, String program) {
+		List<Integer> found = new ArrayList<>();
+		for (int i = 0; i < calls.size(); i++)
+			if (program.equals(calls.get(i).program()))
+				found.add(i);
+		return found;
+	}
+
+	/** The frame's numbers the last call of {@code program} was given, among calls and the numbers beside them; null for none. */
+	private static ByteBuffer numbersAt(List<Call> calls, List<ByteBuffer> numbers, String program) {
+		for (int i = calls.size() - 1; i >= 0; i--)
+			if (program.equals(calls.get(i).program()))
+				return numbers.get(i);
+		return null;
 	}
 }

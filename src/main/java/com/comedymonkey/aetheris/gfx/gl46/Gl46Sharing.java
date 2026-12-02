@@ -462,6 +462,15 @@ public final class Gl46Sharing {
 		WholeFrame.leave(WholeFrame.WAIT_FLUSH);
 	}
 
+	/**
+	 * Sends the GPU what OpenGL has been given so far, as a hand-over's signal does, and timed as its flush is: before a
+	 * wait for the other API asked for some way after the signal, so that the work given in between is a batch of its
+	 * own and is not held with the wait (gfx.vk.TracedSun.awaitRays).
+	 */
+	public static void flushQueued() {
+		flush();
+	}
+
 	/** Waits until the GPU has finished everything OpenGL has been asked to do. */
 	public static void finish() {
 		GL11.glFinish();
