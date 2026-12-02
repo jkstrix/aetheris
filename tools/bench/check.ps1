@@ -17,8 +17,11 @@ param(
 	[switch]$Validation,
 	# system properties read when the tracer is made (name=value, e.g. aetheris.tlasRefit=false): set after the start,
 	# then ray tracing switched off and on so the tracer is made again with them
-	[string[]]$Props = @()
+	[string[]]$Props = @(),
+	# settings for the whole run (name=value, as in the config file, e.g. tracedFarTerrain=false), set after the common ones
+	[string[]]$Sets = @()
 )
+$Sets = @($Sets | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $Props = @($Props | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $ErrorActionPreference = 'Stop'
 $Places = @($Places | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -128,6 +131,10 @@ try {
 	if (-not $up) { throw "the game did not come up in ten minutes: see $log" }
 	Start-Sleep 8
 	Run-Script 'common' $Common
+	if ($Sets.Count -gt 0) {
+		Run-Script 'sets' (($Sets | ForEach-Object { $kv = $_ -split '=', 2; "set $($kv[0]) $($kv[1])" }) -join "`n")
+		Set-Content "$Out\sets.txt" ($Sets -join "`n")
+	}
 	if ($Props.Count -gt 0) {
 		$set = ($Props | ForEach-Object { $kv = $_ -split '=', 2; "prop $($kv[0]) $($kv[1])" }) -join "`n"
 		Run-Script 'props' "$set`nset tracedShadows false`nwait 3`nset tracedShadows true`nwait 5"
