@@ -52,8 +52,8 @@ class FarServingTest {
 			}
 
 			@Override
-			public boolean has(FarTileKey key) {
-				return store.has(key);
+			public int kind(FarTileKey key) {
+				return store.kind(key);
 			}
 		}, strip, 1 << 20);
 	}
@@ -681,6 +681,47 @@ class FarServingTest {
 		ticks(serving, 10);
 		assertEquals(1, ann.tiles().size());
 		assertEquals(new FarTileKey(1, 0, 0), ann.tiles().get(0).key());
+	}
+
+	/**
+	 * Review FS8: a rough tile (the rough pass's guess) counted as held, so a player who asked for its ground had it sent
+	 * and never made real. Now it is sent as it is, and the chunks known only roughly are queued to be made real, while a
+	 * chunk that is generated or seen is not made again.
+	 */
+	@Test
+	void aRoughTileIsSentAndItsGroundQueuedToBeMadeReal() {
+		FarServing serving = serving();
+		FakeGenerator generator = new FakeGenerator();
+		serving.generator(generator);
+		int session = enter(serving, ANN, ann, FarProtocol.HELLO_WANTS_GENERATION);
+		store.accept(FarTesting.tile(new FarTileKey(1, 0, 0), 1, FarTile.KIND_ROUGH, 0, 1));
+		store.accept(FarTesting.tile(new FarTileKey(0, 0, 0), 1, FarTile.KIND_ROUGH, 0, 2));
+		store.accept(FarTesting.tile(new FarTileKey(0, 1, 0), 1, FarTile.KIND_GENERATED, 0, 3));
+		store.accept(FarTesting.tile(new FarTileKey(0, 0, 1), 1, FarTile.KIND_SEEN, 0, 4));
+		long key = FarProtocol.pack(1, 0, 0);
+		request(serving, ANN, session, key);
+		assertEquals(1, ann.tiles().size(), "the rough tile is sent: it is better than nothing");
+		assertEquals(List.of(), ann.statuses(key));
+		assertEquals(2, serving.counts(ANN)[2], "the rough chunk and the missing one; not the generated or the seen one");
+		serving.tick();
+		assertEquals(List.of(new FarTileKey(0, 0, 0), new FarTileKey(0, 1, 1)), generator.asked);
+
+		// what is fed to the generator is looked at again then: a chunk made real meanwhile is not asked for
+		long other = FarProtocol.pack(0, 5, 5);
+		store.accept(FarTesting.tile(new FarTileKey(0, 5, 5), 1, FarTile.KIND_ROUGH, 0, 5));
+		generator.full = true;
+		request(serving, ANN, session, other);
+		serving.tick();
+		store.accept(FarTesting.tile(new FarTileKey(0, 5, 5), 2, FarTile.KIND_GENERATED, 0, 6));
+		generator.full = false;
+		serving.tick();
+		assertEquals(2, generator.asked.size());
+
+		// a client that did not ask for generation is sent the rough tile and nothing is made for it
+		int bobSession = enter(serving, BOB, bob, 0);
+		request(serving, BOB, bobSession, key);
+		assertEquals(1, bob.tiles().size());
+		assertEquals(0, serving.counts(BOB)[2]);
 	}
 
 	@Test

@@ -66,8 +66,16 @@ public final class FarServing implements AutoCloseable {
 		/** As FarTileSource.request: answers later, with null when there is no such tile. */
 		CompletableFuture<FarTile> request(FarTileKey key);
 
-		/** As FarStore.has: whether a tile is held, without loading it. */
-		boolean has(FarTileKey key);
+		/**
+		 * As FarStore.kind: the kind of tile held (FarTile.KIND_*), or -1 for none, without loading it. A rough tile is held
+		 * but still to be made real, so generation does not count it as there (review FS8).
+		 */
+		int kind(FarTileKey key);
+
+		/** Whether a tile of any kind is held, without loading it. */
+		default boolean has(FarTileKey key) {
+			return kind(key) >= 0;
+		}
 	}
 
 	/** What makes terrain nobody has visited; its tiles arrive through the store like any others. */
@@ -287,8 +295,8 @@ public final class FarServing implements AutoCloseable {
 				}
 				any = true;
 				int chunkX = FarProtocol.x(chunk), chunkZ = FarProtocol.z(chunk);
-				// somebody else's request, or the player walking there, may have made it meanwhile
-				if (dimension.tiles.has(new FarTileKey(0, chunkX, chunkZ)))
+				// somebody else's request, or the player walking there, may have made it meanwhile; a rough tile is still to be made real
+				if (dimension.tiles.kind(new FarTileKey(0, chunkX, chunkZ)) >= FarTile.KIND_GENERATED)
 					continue;
 				if (generator.request(dimension, chunkX, chunkZ)) {
 					generationAsked.increment();
@@ -568,11 +576,14 @@ public final class FarServing implements AutoCloseable {
 	}
 
 	/**
-	 * There is no such tile. If its terrain may be generated, queues the chunks under it that the store lacks.
-	 * Generation is by chunk, so only fine tiles can ask for it: a tile of the coarsest level covers sixty-five
-	 * thousand chunks.
+	 * There is no such tile, or only a rough one. If its terrain may be generated, queues the chunks under it that the
+	 * store lacks or knows only roughly (review FS8: a rough tile counted as held, so ground the rough pass had guessed
+	 * at was never made real for a player who asked for it). Generation is by chunk, so only fine tiles can ask for it:
+	 * a tile of the coarsest level covers sixty-five thousand chunks.
+	 *
+	 * @return the status for a key no tile is sent for: whether its terrain will be generated
 	 */
-	private byte missing(Session session, int sessionId, Dimension dimension, long key) {
+	private byte generate(Session session, int sessionId, Dimension dimension, long key) {
 		int level = FarProtocol.level(key);
 		if (!limits.generation() || generator == null || level > limits.generationLevel())
 			return FarProtocol.STATUS_NOT_AVAILABLE;
@@ -585,7 +596,7 @@ public final class FarServing implements AutoCloseable {
 		for (int dz = 0; dz < span; dz++)
 			for (int dx = 0; dx < span; dx++) {
 				FarTileKey chunk = new FarTileKey(0, firstX + dx, firstZ + dz);
-				if (!FarProtocol.packs(chunk) || dimension.tiles.has(chunk))
+				if (!FarProtocol.packs(chunk) || dimension.tiles.kind(chunk) >= FarTile.KIND_GENERATED)
 					continue;
 				anyMissing = true;
 				long packed = FarProtocol.pack(chunk);
@@ -608,11 +619,17 @@ public final class FarServing implements AutoCloseable {
 	private void finish(Session session, int sessionId, Dimension dimension, long key, long have, EncodedTileCache.Entry entry) {
 		byte status = -1;
 		if (entry == null)
-			status = missing(session, sessionId, dimension, key);
-		else if (!FarProtocol.newer(entry.kind(), entry.stamp(), have))
-			status = FarProtocol.STATUS_UNCHANGED;
-		else if (entry.bytes().length > FarProtocol.MAX_TILE_BYTES)
-			status = FarProtocol.STATUS_TOO_LARGE;
+			status = generate(session, sessionId, dimension, key);
+		else {
+			if (entry.kind() == FarTile.KIND_ROUGH)
+				// sent (or said to be unchanged) as it is, and what it only guesses at is made real if the player asked for
+				// that: being subscribed, they are sent the real tile when it is made
+				generate(session, sessionId, dimension, key);
+			if (!FarProtocol.newer(entry.kind(), entry.stamp(), have))
+				status = FarProtocol.STATUS_UNCHANGED;
+			else if (entry.bytes().length > FarProtocol.MAX_TILE_BYTES)
+				status = FarProtocol.STATUS_TOO_LARGE;
+		}
 		synchronized (session) {
 			session.inFlight--;
 			if (session.session != sessionId)

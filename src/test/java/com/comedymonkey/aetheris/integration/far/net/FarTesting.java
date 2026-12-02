@@ -190,5 +190,11 @@ public final class FarTesting {
 		public boolean has(FarTileKey key) {
 			return tiles.containsKey(key);
 		}
+
+		/** As FarStore.kind: the kind of tile held, or -1 for none. */
+		public int kind(FarTileKey key) {
+			FarTile tile = tiles.get(key);
+			return tile == null ? -1 : tile.kind();
+		}
 	}
 }

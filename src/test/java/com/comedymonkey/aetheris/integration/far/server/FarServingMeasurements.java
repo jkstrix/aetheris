@@ -46,8 +46,9 @@ class FarServingMeasurements {
 			}
 
 			@Override
-			public boolean has(FarTileKey key) {
-				return held.containsKey(key);
+			public int kind(FarTileKey key) {
+				FarTile tile = held.get(key);
+				return tile == null ? -1 : tile.kind();
 			}
 		}, true, cacheBytes);
 	}

@@ -212,8 +212,8 @@ public final class FarServer {
 					}
 
 					@Override
-					public boolean has(FarTileKey tile) {
-						return store.has(tile);
+					public int kind(FarTileKey tile) {
+						return store.kind(tile);
 					}
 				}, strip, limits.cacheBytes());
 				keys.put(served, dimension);
