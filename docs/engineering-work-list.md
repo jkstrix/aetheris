@@ -295,6 +295,8 @@ LMP4, LMP6 and LMP12 save no measurable ray time (3.8 to 4.2 ms against 3.9), no
 owner's decision: SH13 reverted (`bda0089`); LMP4 off by default (`9598589`; its revert conflicts with LMP12 and LMP9,
 built on it); LMP15 off by default until the owner has seen its light (`d0dfa9b`); LMP6 stays off (Faint Lamp Rays at
 All, its default); LMP12 (the same picture) and LMP9 (12.6 MB less video memory) kept.
+Confirmed on `4f2f624`: the new defaults against the old behaviour, 90.5 against 89.6 and 82.0 against 82.0 frames a
+second, lighting pass 1.48 (1.48), shafts 0.63 (0.64), frame rays 3.90 (3.90); stills within 0.4 to 0.7 of 255.
 
 
 | Item | State | Switch back | Commit |
