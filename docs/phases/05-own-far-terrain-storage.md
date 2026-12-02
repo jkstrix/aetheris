@@ -159,6 +159,24 @@ built). "Read" is from the first `request` to the last answer, from a store just
 operating system's cache; reads from a cold disk were not measured. The last column is 4,096 chunks plus the 1,367
 coarser tiles (levels 1 to 8).
 
+Writing alone, by number of workers, after FAR6 grouped a flush's tiles by region (review FT6;
+`FarStoreMeasurements.writes`, 2026-12-02, 32 processors, Windows, best of five, two runs each). 4,096 tiles under
+level-8 keys, so that nothing is built: "together" is 4 region files (tiles arriving in one place), "spread" is 256
+files of 16. Before is the same harness on the commit before FAR6:
+
+| Workers | Together, before | Together, after | Spread, before | Spread, after |
+|---|---|---|---|---|
+| 1 | 15,200-15,300 | 17,500-18,200 | 11,300-12,400 | 13,000-13,500 |
+| 2 | 28,000-30,100 | 33,200-34,400 | 19,100 | 24,500-25,200 |
+| 4 | 47,600-50,600 | 63,400-64,600 | 26,600-27,500 | 38,800-40,100 |
+| 8 | 46,600-52,200 | 105,800-111,700 | 37,700-42,800 | 52,400-57,900 |
+| 16 | 52,800-58,500 | 127,600-127,900 | 53,700-56,700 | 77,500-82,000 |
+
+Before, writing into a few files stopped scaling at four workers: each tile was a claim, a record write and a slot
+write under the file's lock, with the table of regions locked for every tile as well. A region's tiles are now one claim,
+one write of records and one of slots, and eight workers write about twice as fast. Spread over many files the cost is
+mostly in opening them. The machine was running other builds at the same time, so the figures are a range.
+
 Other figures:
 
 - `accept` on the calling thread: 1.5 to 1.9 µs a tile.
@@ -203,9 +221,8 @@ threads handing in and asking at once.
 - `open` and `close` wait: see the figures above for opening; closing writes what is waiting and forces each open
   file to disk, which was not measured on a slow disk.
 - The cache budget is a parameter of a second `open`, not yet a setting.
-- Write throughput flattens between 4 and 8 workers. The cause was not found. Two guesses, neither tested: the
-  measurement puts all 4,096 tiles in four files and the slot write is done under the file's lock; and the JDK may
-  serialise positional reads and writes per file handle on Windows.
+- Write throughput flattened between 4 and 8 workers; FAR6 and FT6 found and measured the cause (see above): every
+  tile was two writes to one file behind three locks. Writing now scales to 16 workers.
 - The reduction takes about 60 to 90 µs a tile, which is more than I expected; it was not profiled.
 - Light is copied with the runs, not averaged.
 

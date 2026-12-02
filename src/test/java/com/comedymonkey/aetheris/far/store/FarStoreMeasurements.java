@@ -75,6 +75,55 @@ class FarStoreMeasurements {
 		return Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
 	}
 
+	/**
+	 * Write throughput by number of workers (review FT6, after FAR6): tiles handed in under level-8 keys, so that nothing
+	 * is built and what is timed is taking in, encoding and writing alone, from the first {@code accept} to the last tile
+	 * on disk, best of five. "Together" puts 4,096 tiles in 4 region files, as tiles arriving in one place do; "spread"
+	 * puts them in 256 files of 16 each. Run alone with
+	 * {@code AETHERIS_MEASURE=1 ./gradlew test --tests "com.comedymonkey.aetheris.far.store.FarStoreMeasurements.writes"}.
+	 */
+	@Test
+	void writes() throws Exception {
+		List<FarTile> together = new ArrayList<>(), spread = new ArrayList<>();
+		for (int z = 0; z < SIDE; z++)
+			for (int x = 0; x < SIDE; x++) {
+				FarTile tile = Terrains.chunk(x, z);
+				together.add(new FarTile(new FarTileKey(FarTileKey.MAX_LEVEL, x, z), tile.columnStarts(), tile.runs(), tile.palette(), tile.stamp(), tile.kind()));
+				spread.add(new FarTile(new FarTileKey(FarTileKey.MAX_LEVEL, x * 8, z * 8), tile.columnStarts(), tile.runs(), tile.palette(), tile.stamp(),
+					tile.kind()));
+			}
+		say("Writing %d tiles, by number of workers (%d processors), best of five:", together.size(), Runtime.getRuntime().availableProcessors());
+		int round = 0;
+		for (int threads : new int[] {1, 2, 4, 8, 16}) {
+			double[] rates = new double[2];
+			for (int layout = 0; layout < 2; layout++) {
+				List<FarTile> tiles = layout == 0 ? together : spread;
+				long best = Long.MAX_VALUE;
+				for (int run = 0; run < 6; run++) {
+					Path writes = directory.resolve("writes-" + round++);
+					try (FarStore store = FarStore.open(writes, threads, 1L << 30)) {
+						long from = System.nanoTime();
+						for (FarTile tile : tiles)
+							store.accept(tile);
+						store.settle();
+						long took = System.nanoTime() - from;
+						// the first run of each warms the JIT up
+						if (run > 0)
+							best = Math.min(best, took);
+						if (store.tilesWritten() != tiles.size())
+							throw new AssertionError(store.tilesWritten() + " written of " + tiles.size());
+					}
+				}
+				rates[layout] = tiles.size() * 1e9 / best;
+			}
+			say("  %2d workers: together (4 files) %7.0f tiles/s, spread (256 files) %7.0f tiles/s", threads, rates[0], rates[1]);
+		}
+		String sources = System.getProperty("aetheris.mainSources");
+		Path out = (sources == null ? Path.of("build") : Path.of(sources).resolve("../../../build").normalize()).resolve("reports").resolve("far-store-writes.txt");
+		Files.createDirectories(out.getParent());
+		Files.writeString(out, report);
+	}
+
 	@Test
 	void measure() throws Exception {
 		List<FarTile> tiles = new ArrayList<>();
