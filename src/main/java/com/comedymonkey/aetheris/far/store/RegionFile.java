@@ -272,10 +272,17 @@ final class RegionFile {
 		int[] lengths = new int[32], starts = new int[32];
 		long[] seqs = new long[32], stamps = new long[32];
 		byte[] kinds = new byte[32];
+		/**
+		 * Whether the tile at a place in the batch is still the one to keep, asked under the file's lock as its slot is about
+		 * to be pointed at it; null for all of them. The store's answer is whether the tile is still the one it holds, so
+		 * that a tile removed (review FT2) or replaced while its record was being written is not pointed at after it.
+		 */
+		java.util.function.IntPredicate current;
 
 		void clear() {
 			sectors = 0;
 			count = 0;
+			current = null;
 			java.util.Arrays.fill(keys, null);
 		}
 
@@ -375,8 +382,8 @@ final class RegionFile {
 		for (int i = 0; i < batch.count; i++) {
 			int index = index(batch.keys[i]), recordStart = start + batch.starts[i];
 			int recordSectors = (RECORD_HEADER + batch.lengths[i] + SECTOR - 1) / SECTOR;
-			if (offsets[index] != 0 && seqs[index] > batch.seqs[i]) {
-				// the file had, or has since been given, a later tile for this key
+			if (offsets[index] != 0 && seqs[index] > batch.seqs[i] || batch.current != null && !batch.current.test(i)) {
+				// the file had, or has since been given, a later tile for this key; or the store has let this one go meanwhile
 				taken.clear(recordStart, recordStart + recordSectors);
 				continue;
 			}
@@ -427,6 +434,43 @@ final class RegionFile {
 			slots.putInt(at + SLOT - 4, slotChecksum(bytes, at, scratch.crc));
 		}
 		writeFully(channel, slots, FILE_HEADER + (long) first * SLOT);
+	}
+
+	/**
+	 * Removes tiles (review FT2): each at these indexes that the file has, unless it has a later one than {@code seq}.
+	 * Their sectors are free, and the slots between the first and the last are written in one write.
+	 *
+	 * @return how many of them the file had
+	 */
+	synchronized int remove(int[] indexes, int count, long seq) throws IOException {
+		load();
+		int first = TILES, last = -1, gone = 0;
+		for (int i = 0; i < count; i++) {
+			int index = indexes[i];
+			if (offsets[index] == 0 || seqs[index] > seq)
+				continue;
+			taken.clear(offsets[index], offsets[index] + (RECORD_HEADER + lengths[index] + SECTOR - 1) / SECTOR);
+			offsets[index] = 0;
+			lengths[index] = 0;
+			seqs[index] = 0;
+			setPresent(index, false);
+			first = Math.min(first, index);
+			last = Math.max(last, index);
+			gone++;
+		}
+		if (last >= first)
+			writeSlots(first, last);
+		lastUsedNanos = System.nanoTime();
+		return gone;
+	}
+
+	/** Each tile's stamp, and Long.MIN_VALUE where there is none: for finding the tiles to age out. */
+	synchronized long[] stamps() throws IOException {
+		load();
+		long[] copy = new long[TILES];
+		for (int i = 0; i < TILES; i++)
+			copy[i] = offsets[i] != 0 ? stamps[i] : Long.MIN_VALUE;
+		return copy;
 	}
 
 	/** Forgets a tile whose slot or record is damaged. Called with the lock held and the slots read. */

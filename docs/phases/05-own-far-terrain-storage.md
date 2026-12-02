@@ -213,7 +213,14 @@ threads handing in and asking at once.
   length in holes is written again whole, its live records one after another, into a file beside it, forced to the
   disk and moved over it in one step; until the move the old file is untouched. The free end is given back whenever a
   file is closed (FAR12). Freed sectors are reused meanwhile, first hole large enough.
-- Nothing can be removed: no way to drop a tile, a region or a dimension, and no ageing out of old tiles.
+- Tiles can be removed (FT2): `remove(minBlockX, minBlockZ, maxBlockX, maxBlockZ)` takes every tile covering an area at
+  every level, and makes the coarser tiles that reach outside it again from what is left below; `removeAll()` empties
+  the dimension; `removeOlderThan(stamp)` ages out the chunks not seen since a game time and remakes the tiles above
+  them. Each runs on the store's workers while no pass is building, answers how many tiles went, and tells the
+  listeners of each key as of a change. A write already under way for a removed tile does not bring it back: the
+  store says, as the slot is about to be pointed at the record, whether the tile is still the one it holds. A coarser
+  tile handed in from outside (a server's, in a client's cache) that reaches outside a removed area is lost with it,
+  having no children to be made again from. On a server: `/aetheris far count|remove|age` (operators of level 3).
 - `list(level, minX, minZ, maxX, maxZ)` gives the tiles held in an area (FT3), from the cache and the bits each region
   keeps, without reading a tile.
 - Nothing stops two games opening the same directory. Within one game it is handled: opening a directory that is

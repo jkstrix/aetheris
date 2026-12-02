@@ -497,6 +497,194 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 		return keys;
 	}
 
+	// ---- removing tiles (review FT2)
+
+	/**
+	 * Removes, at every level, the tiles that cover any of an area of blocks (both ends included). A coarser tile that
+	 * reaches outside the area is removed too and made again from the tiles below it that are left, so that nothing of
+	 * the area is kept in it; one wholly inside is gone. Whoever holds tiles from the store is told of each key removed,
+	 * as of a change, and asks again (and is answered null). Done on the store's workers; the answer is how many tiles
+	 * were removed, over all levels.
+	 */
+	public CompletableFuture<Integer> remove(int minBlockX, int minBlockZ, int maxBlockX, int maxBlockZ) {
+		return removing(seq -> {
+			int count = 0;
+			for (int level = 0; level <= FarTileKey.MAX_LEVEL; level++) {
+				int shift = 4 + level;
+				List<FarTileKey> keys = list(level, minBlockX >> shift, minBlockZ >> shift, maxBlockX >> shift, maxBlockZ >> shift);
+				count += removeKeys(keys, seq);
+				if (level > 0)
+					for (FarTileKey key : keys)
+						if (key.blockX() < minBlockX || key.blockZ() < minBlockZ || key.blockX() + (FarTile.SIZE << level) - 1 > maxBlockX
+							|| key.blockZ() + (FarTile.SIZE << level) - 1 > maxBlockZ)
+							owed.get(level).add(key);
+			}
+			return count;
+		});
+	}
+
+	/** Removes every tile: the dimension's far terrain starts again from nothing. As {@link #remove(int, int, int, int)}. */
+	public CompletableFuture<Integer> removeAll() {
+		return removing(seq -> {
+			int count = 0;
+			for (int level = 0; level <= FarTileKey.MAX_LEVEL; level++) {
+				count += removeKeys(list(level, Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE), seq);
+				owed.get(level).clear();
+			}
+			return count;
+		});
+	}
+
+	/**
+	 * Ages out the ground not seen since a time: removes each chunk's tile (level 0) whose stamp is earlier than this, in
+	 * the world's game time, and makes the coarser tiles above them again from what is left. Reads every region file's
+	 * slots of level 0, but no tile. As {@link #remove(int, int, int, int)}.
+	 */
+	public CompletableFuture<Integer> removeOlderThan(long stamp) {
+		return removing(seq -> {
+			List<FarTileKey> old = new ArrayList<>();
+			for (RegionFile region : regions.all()) {
+				if (region.level != 0)
+					continue;
+				long[] stamps;
+				try {
+					stamps = region.stamps();
+				} catch (IOException e) {
+					LOGGER.warn("Could not read far terrain file for region {}, {}", region.x, region.z, e);
+					continue;
+				}
+				for (int i = 0; i < RegionFile.TILES; i++)
+					if (stamps[i] != Long.MIN_VALUE && stamps[i] < stamp) {
+						FarTileKey key = new FarTileKey(0, (region.x << RegionFile.SHIFT) + (i & RegionFile.SIDE - 1), (region.z << RegionFile.SHIFT) + (i >> RegionFile.SHIFT));
+						// a newer tile for it, not yet written, is not old
+						Held held = cache.get(key);
+						if (held == null || held.tile.stamp() < stamp)
+							old.add(key);
+					}
+			}
+			for (Map.Entry<FarTileKey, Held> entry : cache.entrySet())
+				if (entry.getKey().level() == 0 && entry.getValue().tile.stamp() < stamp && !onDisk(entry.getKey()))
+					old.add(entry.getKey());
+			int count = removeKeys(old, seq);
+			// the tiles above what was removed are made again from what is left below them
+			Set<FarTileKey> above = new java.util.HashSet<>();
+			for (FarTileKey key : old)
+				above.add(key.parent());
+			for (int level = 1; level <= FarTileKey.MAX_LEVEL && !above.isEmpty(); level++) {
+				count += removeKeys(new ArrayList<>(above), seq);
+				owed.get(level).addAll(above);
+				Set<FarTileKey> next = new java.util.HashSet<>();
+				if (level < FarTileKey.MAX_LEVEL)
+					for (FarTileKey key : above)
+						next.add(key.parent());
+				above = next;
+			}
+			return count;
+		});
+	}
+
+	/** What a removal does, given the sequence number it is made at; answers how many tiles it removed. */
+	private interface Removal {
+		int remove(long seq);
+	}
+
+	/**
+	 * Runs a removal on a worker, when no pass is building coarser tiles, and keeps passes from starting until it is done:
+	 * a pass under way could otherwise make a tile again from children it read before they were removed. It is offered
+	 * again behind the pass's own work rather than waited for, so that a store of one worker cannot stop.
+	 */
+	private CompletableFuture<Integer> removing(Removal removal) {
+		CompletableFuture<Integer> done = new CompletableFuture<>();
+		if (closed.get()) {
+			done.complete(0);
+			return done;
+		}
+		submit(background, new Runnable() {
+			@Override
+			public void run() {
+				if (closed.get()) {
+					done.complete(0);
+					return;
+				}
+				if (!passRunning.compareAndSet(false, true)) {
+					submit(background, this);
+					return;
+				}
+				try {
+					done.complete(removal.remove(nextSeq()));
+				} catch (RuntimeException e) {
+					done.completeExceptionally(e);
+					throw e;
+				} finally {
+					passRunning.set(false);
+				}
+				// what is owed now is built at once
+				if (anythingOwed())
+					hurry(FarTileKey.MAX_LEVEL);
+			}
+		});
+		return done;
+	}
+
+	/**
+	 * Removes these tiles from the cache and from their region files, unless one has been replaced since by a tile taken
+	 * after {@code seq}, and tells the listeners. On a worker, with no pass running.
+	 *
+	 * @return how many were held
+	 */
+	private int removeKeys(List<FarTileKey> keys, long seq) {
+		if (keys.isEmpty())
+			return 0;
+		Set<FarTileKey> gone = new java.util.HashSet<>();
+		for (FarTileKey key : keys) {
+			Held[] dropped = new Held[1];
+			cache.computeIfPresent(key, (k, held) -> {
+				if (held.seq > seq)
+					return held;
+				dropped[0] = held;
+				return null;
+			});
+			if (dropped[0] != null) {
+				cacheBytes.addAndGet(-dropped[0].bytes);
+				gone.add(key);
+			}
+		}
+		// on disk, a region at a time
+		List<FarTileKey> sorted = new ArrayList<>(keys);
+		sorted.sort(java.util.Comparator.comparingLong(RegionFile::id));
+		int[] indexes = new int[RegionFile.TILES];
+		for (int i = 0; i < sorted.size();) {
+			FarTileKey first = sorted.get(i);
+			long id = RegionFile.id(first);
+			int count = 0, from = i;
+			for (; i < sorted.size() && RegionFile.id(sorted.get(i)) == id; i++)
+				if (count < indexes.length)
+					indexes[count++] = RegionFile.index(sorted.get(i));
+			RegionFile region = regions.of(first);
+			if (region == null)
+				continue;
+			boolean[] had = new boolean[i - from];
+			for (int k = from; k < i; k++)
+				had[k - from] = region.has(RegionFile.index(sorted.get(k)));
+			try {
+				if (region.remove(indexes, count, seq) > 0)
+					for (int k = from; k < i; k++)
+						if (had[k - from] && !region.has(RegionFile.index(sorted.get(k))))
+							gone.add(sorted.get(k));
+			} catch (IOException e) {
+				LOGGER.warn("Could not remove far terrain tiles from level {} region {}, {}", region.level, region.x, region.z, e);
+			}
+		}
+		for (FarTileKey key : gone)
+			for (Consumer<FarTileKey> listener : listeners)
+				try {
+					listener.accept(key);
+				} catch (RuntimeException e) {
+					LOGGER.error("A far terrain listener failed", e);
+				}
+		return gone.size();
+	}
+
 	/**
 	 * Writes out everything not yet written and stops the store's threads. Coarser tiles still owed are not built first:
 	 * they are found again when the store is next opened.
@@ -800,6 +988,9 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 				// looked up without the table's lock first: it is there for every tile but a region's first
 				if (file == null)
 					file = regions.create(first.level(), first.x() >> RegionFile.SHIFT, first.z() >> RegionFile.SHIFT);
+				// a tile removed or replaced while its record was written is not pointed at after it (review FT2)
+				List<Held> heldNow = group;
+				batch.current = at -> cache.get(heldNow.get(at).tile.key()) == heldNow.get(at);
 				file.write(batch);
 				written.add(group.size());
 			} catch (IOException | RuntimeException e) {

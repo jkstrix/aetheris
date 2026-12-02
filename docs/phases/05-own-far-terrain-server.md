@@ -252,6 +252,14 @@ the `generation...` settings of `FarGeneration` take effect at the next start.
 
 Client side: `FarClientNet.wantGeneration(boolean)`, default true. There is no client config entry for it yet.
 
+### Commands (FT2, FT3)
+
+For operators of level 3 and over: `/aetheris far count <dimension> <from> <to>` (how many tiles cover an area of
+columns, by level), `/aetheris far remove <dimension> <from> <to>`, `/aetheris far remove <dimension> all`, and
+`/aetheris far age <dimension> <days>` (removes the chunks not seen for that many days of game time). Removing runs on
+the store's threads and reports when done. Players subscribed to a removed tile are sent its change; the server has no
+tile, so they keep what they have until it is made again.
+
 ## 5. Threads
 
 | Thread | Does | Does not |

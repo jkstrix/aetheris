@@ -102,6 +102,7 @@ public final class FarServer {
 		modBus.addListener(FarServer::onConfigReloaded);
 		NeoForge.EVENT_BUS.addListener((PermissionGatherEvent.Nodes event) -> event.addNodes(GENERATE));
 		NeoForge.EVENT_BUS.addListener(FarServer::onAboutToStart);
+		NeoForge.EVENT_BUS.addListener(FarCommands::register);
 		NeoForge.EVENT_BUS.addListener(FarServer::onStopped);
 		NeoForge.EVENT_BUS.addListener(FarServer::onTick);
 		NeoForge.EVENT_BUS.addListener(FarServer::onLoggedIn);
@@ -147,6 +148,16 @@ public final class FarServer {
 	public static FarStore store(ResourceKey<Level> dimension) {
 		FarServer running = current;
 		Open open = running != null ? running.dimensions.get(dimension) : null;
+		return open != null ? open.store : null;
+	}
+
+	/**
+	 * The store of a level of the server running here, opened if nothing has opened it yet; null when no server is
+	 * running, far terrain is off or not kept for the level, or it cannot be opened. Server thread: for the commands.
+	 */
+	static FarStore storeOf(ServerLevel level) {
+		FarServer running = current;
+		Open open = running != null && running.limits.enabled() ? running.open(level) : null;
 		return open != null ? open.store : null;
 	}
 
