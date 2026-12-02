@@ -728,6 +728,12 @@ a default without the owner.
   (`resourcepacks/aetheris_pbr`, `integration.material.BuiltInPbr`), always active at the bottom of the packs so a
   player's own PBR pack wins where it has maps. The setting Built-in PBR (on) leaves its maps unread and the specular
   atlas is built again when it is switched. Done (`b921c08`); the owner had looked at the pack loaded as a zip.
+- [ ] **LMP21** The owner's report of 2026-12-02: with Veil Lights on, Flight Goggles Compat's lamps (Veil point lights)
+  in the engine's lighting stop short at a block's edge a few blocks away, where Veil drawing them itself fades them
+  smoothly; with it off they all look right and steady. The owner's decision: off, and no longer a setting (the
+  setting and its strength taken out of the config and the screen); `-Daetheris.veilLights=true` brings them in again
+  to work on this. To find: whatever cuts the light short of its reach (where the lights are sorted to the parts of the
+  screen they light, or a limit on an added light's reach), then whether it is steady (the lamps' steadying, LMP18).
 - [ ] **LMP20** Option 3 of the same report, for later (with item 10): fast-spinning parts cast a blurred, part shadow,
   as the eye sees one (the tracer knowing each part's speed and averaging its shadow over a turn), in place of LMP19's
   rule.
