@@ -8,6 +8,7 @@
 #include "lib/sky.glsl"
 #include "lib/clouds.glsl"
 #include "lib/lava.glsl"
+#include "lib/light_pictures.glsl"
 
 const float PI = 3.14159265359;
 // How bright the finished picture is made before it is fitted to the screen's range, and how much of the sky's share of
@@ -399,40 +400,17 @@ vec3 highlightFrom(vec3 toLight, vec3 normal, vec3 toCamera, float roughness, ve
 	return a2 / (PI * spread * spread) * shadowing * (f0 + (1.0 - f0) * pow(1.0 - vh, 5.0)) / (4.0 * nv) * PI;
 }
 
-// How much of a light source's light reaches a place past the terrain, 0 to 1, from the light's shadow pictures. A
-// light has six, one looking each way along the world's axes, each a square view a right angle wide, kept side by side
-// in one texture with the lights one above another (TerrainRenderer.drawLightShadows; the two must agree on which way
-// each picture looks and which way is up in it).
+// How much of a light source's light reaches a place past the terrain, 0 to 1, from the light's shadow pictures (where
+// the place is in them: lib/light_pictures.glsl).
 //   place    which light's pictures
 //   lightAt  where the light is, relative to the camera, and reach how far its light goes
 float lightShadow(float place, vec3 position, vec3 faceNormal, vec3 lightAt, float reach) {
 	// looked up from a little off the surface, as the sun's shadows are
-	vec3 from = position + faceNormal * 0.06 - lightAt;
-	vec3 size = abs(from);
-	vec3 way;
-	float face;
-	if (size.x >= size.y && size.x >= size.z) {
-		way = vec3(sign(from.x), 0.0, 0.0);
-		face = from.x > 0.0 ? 0.0 : 1.0;
-	} else if (size.y >= size.z) {
-		way = vec3(0.0, sign(from.y), 0.0);
-		face = from.y > 0.0 ? 2.0 : 3.0;
-	} else {
-		way = vec3(0.0, 0.0, sign(from.z));
-		face = from.z > 0.0 ? 4.0 : 5.0;
-	}
-	vec3 up = way.y != 0.0 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
-	vec3 right = cross(up, -way);
-	float along = dot(from, way);
-	// (a point exactly where the light is has no direction from it)
-	along = max(along, 1.0e-4);
-	vec2 across = vec2(dot(from, right), dot(from, up)) / along;
-	// compared a little nearer the light than it is, and more so farther off, where the pictures are coarser
-	float compared = max(along - 0.04 - 0.025 * along, uLightInfo.y);
-	float near = uLightInfo.y, far = reach + 1.0;
-	float depth = ((far + near) / (far - near) - 2.0 * far * near / ((far - near) * compared)) * 0.5 + 0.5;
+	float face, depth;
+	vec2 across;
+	lightPicturePlace(position + faceNormal * 0.06 - lightAt, reach, face, across, depth);
 	// four readings round the point, each already blended over four texels; kept inside this picture's own square
-	vec2 squares = uLightInfo.zw / vec2(6.0, 8.0);
+	vec2 squares = lightPictureSquare();
 	float lit = 0.0;
 	for (int i = 0; i < 4; i++) {
 		vec2 nudge = vec2(i & 1, i >> 1) * 1.5 - 0.75;

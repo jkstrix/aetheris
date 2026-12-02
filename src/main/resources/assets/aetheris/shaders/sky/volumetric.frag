@@ -17,6 +17,7 @@
 #include "lib/sky.glsl"
 #include "lib/clouds.glsl"
 #include "lib/lamps.glsl"
+#include "lib/light_pictures.glsl"
 
 // the depth of everything drawn so far (the game's own depth buffer)
 layout(binding = 0) uniform sampler2D uDepth;
@@ -130,30 +131,12 @@ float lampInSight(vec3 at, float reach) {
 
 // One reading of a lamp's shadow pictures at a point of the air, 0 or 1 (softened by the reading's own blending): as
 // lib/lighting.glsl's lightShadow reads them for a surface, which takes four; the walk's steps, each begun at a different
-// place, stand in for the rest. The two must agree with TerrainRenderer.drawLightShadows on how the pictures are laid out.
+// place, stand in for the rest. Where the point is in them is lib/light_pictures.glsl's, the one rule for both.
 float lampPicture(float place, vec3 point, vec3 lightAt, float reach) {
-	vec3 from = point - lightAt;
-	vec3 size = abs(from);
-	vec3 way;
-	float face;
-	if (size.x >= size.y && size.x >= size.z) {
-		way = vec3(sign(from.x), 0.0, 0.0);
-		face = from.x > 0.0 ? 0.0 : 1.0;
-	} else if (size.y >= size.z) {
-		way = vec3(0.0, sign(from.y), 0.0);
-		face = from.y > 0.0 ? 2.0 : 3.0;
-	} else {
-		way = vec3(0.0, 0.0, sign(from.z));
-		face = from.z > 0.0 ? 4.0 : 5.0;
-	}
-	vec3 up = way.y != 0.0 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
-	vec3 right = cross(up, -way);
-	float along = max(dot(from, way), 1.0e-4);
-	vec2 across = vec2(dot(from, right), dot(from, up)) / along;
-	float compared = max(along - 0.04 - 0.025 * along, uLightInfo.y);
-	float near = uLightInfo.y, far = reach + 1.0;
-	float depth = ((far + near) / (far - near) - 2.0 * far * near / ((far - near) * compared)) * 0.5 + 0.5;
-	vec2 squares = uLightInfo.zw / vec2(6.0, 8.0);
+	float face, depth;
+	vec2 across;
+	lightPicturePlace(point - lightAt, reach, face, across, depth);
+	vec2 squares = lightPictureSquare();
 	vec2 within = clamp((across * 0.5 + 0.5) * squares, vec2(1.0), squares - 1.0);
 	return texture(uLightShadows, vec3((vec2(face, place) * squares + within) / uLightInfo.zw, depth));
 }

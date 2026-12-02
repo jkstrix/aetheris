@@ -902,14 +902,21 @@ class TraceShaderTest {
 	@Test
 	void theAirReadsTheLampsShadowPicturesAsTheLightingPassDoes() throws IOException {
 		String lighting = Files.readString(ROOT.resolve("lib/lighting.glsl")), air = Files.readString(ROOT.resolve("sky/volumetric.frag"));
+		String pictures = Files.readString(ROOT.resolve("lib/light_pictures.glsl"));
+		// where a point is in the pictures is written once, and both take it from there (review SH22)
 		for (String rule : List.of("face = from.x > 0.0 ? 0.0 : 1.0;", "face = from.y > 0.0 ? 2.0 : 3.0;", "face = from.z > 0.0 ? 4.0 : 5.0;",
 			"vec3 up = way.y != 0.0 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);", "vec3 right = cross(up, -way);",
 			"float compared = max(along - 0.04 - 0.025 * along, uLightInfo.y);", "float near = uLightInfo.y, far = reach + 1.0;",
-			"float depth = ((far + near) / (far - near) - 2.0 * far * near / ((far - near) * compared)) * 0.5 + 0.5;",
-			"vec2 squares = uLightInfo.zw / vec2(6.0, 8.0);", "(vec2(face, place) * squares + within) / uLightInfo.zw"))
+			"depth = ((far + near) / (far - near) - 2.0 * far * near / ((far - near) * compared)) * 0.5 + 0.5;",
+			"return uLightInfo.zw / vec2(6.0, 8.0);"))
 		{
-			assertTrue(lighting.contains(rule), "lightShadow no longer has: " + rule + " (sky/volumetric.frag's lampPicture copies it; change both)");
-			assertTrue(air.contains(rule), "lampPicture does not have: " + rule);
+			assertTrue(pictures.contains(rule), "lib/light_pictures.glsl no longer has: " + rule);
+			assertFalse(lighting.contains(rule) || air.contains(rule), "written out again: " + rule);
+		}
+		for (String reader : List.of(lighting, air)) {
+			assertTrue(reader.contains("#include \"lib/light_pictures.glsl\""));
+			assertTrue(reader.contains(", reach, face, across, depth);") && reader.contains("vec2 squares = lightPictureSquare();"));
+			assertTrue(reader.contains("(vec2(face, place) * squares + within) / uLightInfo.zw"), "and the picture's square found the same way");
 		}
 	}
 
