@@ -81,4 +81,4 @@ Engine code asks `gfx` for a pipeline by logical name; only `gfx.gl46` knows tha
 
 - Every program and every pass is labelled with `glObjectLabel` and wrapped in a debug group, so captures in RenderDoc or NVIDIA tools read as a list of named passes.
 - Debug views show any G-buffer channel, cascades, cluster occupancy, voxel volumes, Hi-Z levels, lane classification, overdraw and motion vectors. They are graph passes that replace the final output.
-- With the debug option on, shaders are reloaded from disk on change and the graph is rebuilt.
+- Shaders are not reloaded while the game runs: the programs are compiled when the renderers are made, as the engine switches on, and nothing compiles them again on a resource reload (F3+T, a resource pack change, or the dev remote's `reload`). A changed shader is seen after a restart of the game (review TD17). The Vulkan side's own shaders (`shaders/vk`) are read from the mod's jar, not through the game's resources, and the game uses the SPIR-V the build compiled from them (`gfx.vk.ShippedSpirv`): starting the dev game builds that again, so a changed one is seen after a restart too.

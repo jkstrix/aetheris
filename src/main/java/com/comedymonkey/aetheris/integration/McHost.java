@@ -68,7 +68,12 @@ public final class McHost implements HostEnvironment {
 		return new com.comedymonkey.aetheris.integration.terrain.McTerrainSource();
 	}
 
-	/** Shader files are ordinary resources, so a resource reload picks up changes to them. */
+	/**
+	 * Shader files are ordinary resources, read through the game's resource manager. They are read when the renderers are
+	 * made, as the engine switches on, and nothing makes the programs again on a resource reload: a changed shader is
+	 * seen after a restart of the game (review TD17). The Vulkan side's own shaders (shaders/vk) are not read through here
+	 * at all but from the mod's jar, and the game uses the SPIR-V built from them (gfx.vk.ShippedSpirv).
+	 */
 	@Override
 	public com.comedymonkey.aetheris.shader.GlslPreprocessor.SourceLoader shaderSource() {
 		return path -> Minecraft.getInstance().getResourceManager()

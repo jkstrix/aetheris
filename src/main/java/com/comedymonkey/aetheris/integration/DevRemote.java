@@ -48,7 +48,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * view &lt;chunks&gt;                             sets the game's render distance
  * window &lt;width&gt; &lt;height&gt;                   sets the window's size, so that runs compare at one size
  * engine on|off                            switches between the engine and vanilla rendering
- * reload                                   reads the game's resources again, shaders among them
+ * reload                                   reads the game's resources again (not the engine's shaders: they need a restart)
  * quit                                     closes the game
  * </pre>
  * Only in a singleplayer world: game commands are run on the game's own server.
@@ -285,7 +285,8 @@ final class DevRemote {
 			}
 			case "engine" -> AetherisConfig.ENABLED.set(rest.equalsIgnoreCase("on"));
 			case "reload" -> {
-				// the game's resources read again, the engine's shaders among them (after "gradlew processResources")
+				// the game's resources read again: textures, models, languages. Not the engine's shaders, whose programs are
+				// made once, as the engine switches on: a changed shader is seen after a restart of the game (review TD17)
 				mc.reloadResourcePacks();
 				waitUntil = System.nanoTime() + 6_000_000_000L;
 			}
