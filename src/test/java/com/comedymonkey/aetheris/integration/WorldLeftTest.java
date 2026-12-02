@@ -39,7 +39,7 @@ class WorldLeftTest {
 	@Test
 	void theWorldsRememberedAreForgottenWhenTheWorldChanges() throws IOException {
 		String changed = body(read("integration/AetherisClient.java"), "public static void levelChanged(boolean closed)");
-		for (String forgotten : new String[] {"skyLevel = null;", "UPSCALING.levelChanged();", "TerrainChanges.levelChanged();", "AutoExposure.levelChanged();",
+		for (String forgotten : new String[] {"skyFrame = null;", "UPSCALING.levelChanged();", "TerrainChanges.levelChanged();", "AutoExposure.levelChanged();",
 			"FlywheelFeed.levelChanged();", "BlockEntityCapture.forget();", "EntityCapture.forget();"})
 			assertTrue(changed.contains(forgotten), forgotten);
 		// the portal crossing keeps its player through a change of dimension, which it needs to know the new player by

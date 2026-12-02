@@ -425,24 +425,12 @@ public final class AetherisClient {
 		// The sky's light and colours are the same for every pass of a frame (the sky, the solid pass, the blended pass),
 		// and the game's own sky colour alone reads the biomes at a couple of hundred points: worked out once a frame.
 		long frame = controller.engine().frames();
-		boolean fresh = frame != skyFrame || mc.level != skyLevel;
-		if (fresh) {
-			skyFrame = frame;
-			skyLevel = mc.level;
-			skyLightNow = SkyLight.of(mc.level, partial);
-			// in an eclipse of the sun the sunlight goes as the sun is covered
-			skyEclipse = SkyLight.eclipse(mc.level);
-			float left = 1 - 0.95f * SkyLight.sunCovered(skyEclipse);
-			skyLightNow[3] *= left;
-			skyLightNow[4] *= left;
-			skyLightNow[5] *= left;
-			skyColour = mc.level.getSkyColor(mc.gameRenderer.getMainCamera().getPosition(), partial);
-			skySun = SkyLight.sun(mc.level, partial);
-			skyDaylight = daylight(mc, partial);
-		}
-		float[] light = skyLightNow, sun = skySun;
-		float eclipse = skyEclipse, daylight = skyDaylight;
-		Vec3 sky = skyColour;
+		boolean fresh = skyFrame == null || !skyFrame.isOf(frame, mc.level);
+		if (fresh)
+			skyFrame = SkyFrame.read(mc, frame, partial);
+		float[] light = skyFrame.light(), sun = skyFrame.sun();
+		float eclipse = skyFrame.eclipse(), daylight = skyFrame.daylight();
+		Vec3 sky = skyFrame.colour();
 		// The player's settings are given to the renderer once a frame, before its first pass. Given again before each
 		// pass, a setting that changed between two passes of one frame (the config file is reloaded on another thread)
 		// could close a shadow map that the later pass still meant to read.
@@ -507,11 +495,9 @@ public final class AetherisClient {
 		return farSource != null ? farSource : farLink;
 	}
 
-	private static long skyFrame = -1, glareAt;
-	private static net.minecraft.client.multiplayer.ClientLevel skyLevel;
-	private static float[] skyLightNow, skySun;
-	private static float skyEclipse, skyDaylight;
-	private static Vec3 skyColour;
+	/** The sky as it was read for the last frame drawn, and in which world (SkyFrame); null before the first and after a change of world. */
+	private static SkyFrame skyFrame;
+	private static long glareAt;
 
 	private static boolean tookFabulous;
 
@@ -806,7 +792,7 @@ public final class AetherisClient {
 			engine.terrainRenderer().structures().clear();
 		// The worlds remembered to know a new one by: each is compared with the game's world by identity, which a new world
 		// fails as nothing does, so forgetting them changes no answer.
-		skyLevel = null;
+		skyFrame = null;
 		UPSCALING.levelChanged();
 		TerrainChanges.levelChanged();
 		AutoExposure.levelChanged();
