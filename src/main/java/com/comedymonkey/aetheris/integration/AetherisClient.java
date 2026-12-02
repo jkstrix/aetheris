@@ -56,6 +56,8 @@ public final class AetherisClient {
 		FlywheelFeed.register();
 		modBus.addListener(KeyPresses::register);
 		modBus.addListener(McPbrAtlases::onStitched);
+		// the engine's own specular maps, a resource pack inside the mod (integration.material.BuiltInPbr)
+		modBus.addListener(com.comedymonkey.aetheris.integration.material.BuiltInPbr::register);
 		modBus.addListener(DrownedGlow::onAddLayers);
 		modBus.addListener(GlowSquidGlow::onAddLayers);
 		// (the textures creatures and block entities are drawn with, whose colours the ray tracer is told: another resource

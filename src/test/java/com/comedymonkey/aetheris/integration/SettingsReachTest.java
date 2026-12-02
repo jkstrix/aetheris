@@ -43,7 +43,8 @@ class SettingsReachTest {
 		Map.entry("FRAME_GENERATION", "frame generation (integration.FrameGenerating), which asks for the motion vectors through Moment.frameGenerationWanted"),
 		Map.entry("MOVING_STRUCTURES", "what is given to MovingStructures (integration.MovingStructureFeed)"),
 		Map.entry("FLYWHEEL_BACKEND", "Flywheel's backend (compat.flywheel)"), Map.entry("FLYWHEEL_SHADOWS", "Flywheel's parts in the rays (compat.flywheel)"),
-		Map.entry("MOTION_BLUR", "motion blur (integration.MotionBlurring)"), Map.entry("MOTION_BLUR_SHUTTER", "motion blur (integration.MotionBlurring)"));
+		Map.entry("MOTION_BLUR", "motion blur (integration.MotionBlurring)"), Map.entry("MOTION_BLUR_SHUTTER", "motion blur (integration.MotionBlurring)"),
+		Map.entry("BUILT_IN_PBR", "the specular atlas, which leaves the engine's own maps unread while it is off (integration.material.BuiltInPbr)"));
 
 	/** Reads every value at its default but those set here. */
 	private static final class Table implements AetherisConfig.Reading {

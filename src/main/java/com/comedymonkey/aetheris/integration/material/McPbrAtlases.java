@@ -38,6 +38,8 @@ public final class McPbrAtlases {
 	private McPbrAtlases() {}
 
 	private static volatile boolean stale;
+	/** Whether Built-in PBR was on when the atlases were last built. */
+	private static boolean builtWithBuiltIn = true;
 
 	/**
 	 * The atlases for the game's current block atlas, built now if the game has stitched its atlas since they were last
@@ -46,6 +48,12 @@ public final class McPbrAtlases {
 	 * for a large one).
 	 */
 	public static PbrAtlases latest() {
+		// (Built-in PBR switched since the atlases were built: built again, with or without the engine's own maps)
+		boolean builtIn = com.comedymonkey.aetheris.integration.AetherisConfig.builtInPbr();
+		if (builtIn != builtWithBuiltIn) {
+			builtWithBuiltIn = builtIn;
+			stale = true;
+		}
 		if (stale) {
 			stale = false;
 			try {
@@ -106,7 +114,8 @@ public final class McPbrAtlases {
 		ResourceLocation name = contents.name();
 		ResourceLocation file = ResourceLocation.fromNamespaceAndPath(name.getNamespace(), "textures/" + name.getPath() + suffix + ".png");
 		Optional<Resource> resource = resources.getResource(file);
-		if (resource.isEmpty())
+		// (the engine's own maps, at the bottom of the packs, left unread while Built-in PBR is off: BuiltInPbr)
+		if (resource.isEmpty() || BuiltInPbr.leftOut(resource.get()))
 			return false;
 		try (InputStream in = resource.get().open(); NativeImage image = NativeImage.read(in)) {
 			// an animated texture's file is its frames one above another: the first frame is as tall as it is wide in

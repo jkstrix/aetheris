@@ -19,6 +19,7 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue PRESENT_THROUGH_VULKAN;
 	public static final ModConfigSpec.BooleanValue ENGINE_LIGHTING;
 	public static final ModConfigSpec.BooleanValue PARALLAX;
+	public static final ModConfigSpec.BooleanValue BUILT_IN_PBR;
 	public static final ModConfigSpec.BooleanValue PARALLAX_SHADOWS;
 	public static final ModConfigSpec.IntValue PARALLAX_DEPTH;
 	public static final ModConfigSpec.BooleanValue SHADOWS;
@@ -109,6 +110,10 @@ public final class AetherisConfig {
 			.comment("How deep relief looks, as a percentage of the standard quarter of a block.")
 			.translation("aetheris.options.parallaxDepth")
 			.defineInRange("parallaxDepth", 100, 10, 200);
+		BUILT_IN_PBR = builder
+			.comment("Use Aetheris's own specular maps, which make metals, ores, gems and polished blocks shine. A resource pack with its own maps wins where it has them. Off: only resource packs' maps are used.")
+			.translation("aetheris.options.builtInPbr")
+			.define("builtInPbr", true);
 		RELIGHT_ENTITIES = builder
 			.comment("Relight entities, block entities and whatever other mods draw so they match the terrain: sun, shadows, the same exposure. Needs engineLighting.")
 			.translation("aetheris.options.relightEntities")
@@ -309,6 +314,11 @@ public final class AetherisConfig {
 			if (Math.abs(step - asked) < Math.abs(nearest - asked))
 				nearest = step;
 		return nearest;
+	}
+
+	/** Whether the engine's own specular maps are read (integration.material.BuiltInPbr); true before the config loads. */
+	public static boolean builtInPbr() {
+		return !SPEC.isLoaded() || BUILT_IN_PBR.get();
 	}
 
 	public static boolean showOverlay() {

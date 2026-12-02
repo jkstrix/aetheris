@@ -121,7 +121,8 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 			new OptionInstance.IntRange(0, 128), AetherisConfig.FAR_TERRAIN.get(), AetherisConfig.FAR_TERRAIN::set));
 
 		header("materials");
-		list.addSmall(toggle("waterRipples", AetherisConfig.WATER_RIPPLES.get(), AetherisConfig.WATER_RIPPLES::set));
+		list.addSmall(toggle("waterRipples", AetherisConfig.WATER_RIPPLES.get(), AetherisConfig.WATER_RIPPLES::set),
+			toggle("builtInPbr", AetherisConfig.BUILT_IN_PBR.get(), AetherisConfig.BUILT_IN_PBR::set));
 		list.addSmall(toggle("parallax", AetherisConfig.PARALLAX.get(), AetherisConfig.PARALLAX::set),
 			toggle("parallaxShadows", AetherisConfig.PARALLAX_SHADOWS.get(), AetherisConfig.PARALLAX_SHADOWS::set),
 			new OptionInstance<>("aetheris.options.parallaxDepth", tip("parallaxDepth"),
