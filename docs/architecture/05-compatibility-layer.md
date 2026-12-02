@@ -88,3 +88,22 @@ A failed check keeps the engine in `VANILLA` and names the check.
 ## 8. Compatibility report template
 
 Each phase ends with a report in `docs/phases/` listing: mods and versions tested together, what was verified by running the game and what only by reading source, known visual differences, and new mixin targets with the mods known to share them.
+
+## 9. Version assumptions
+
+What the mod assumes of the Java, LWJGL and game it runs on, written down in one place (review TD15). Each has a
+fallback in the game, so a version change that breaks one shows as a feature quietly missing; each is therefore also
+checked, so that the change fails a build or a test first.
+
+| Assumption | Where it is relied on | What happens if it breaks | Checked by |
+|---|---|---|---|
+| Minecraft 1.21.1 exactly | the mixins and their targets in Blaze3D, `LevelRenderer`, `GameRenderer` and the rest; `McStateRecord` | the mods.toml range is `[1.21.1]`, so another version does not load the mod at all | `gradle.properties` (`minecraft_version_range`); `MixinListTest` |
+| NeoForge 21.1.228 or later (open upward) | the mixins and events | a missing mixin target keeps the engine off with a message (`AetherisMixinPlugin.missing()`, section 7) | the start's self-checks |
+| Java 21, Minecraft's own | `gfx.vk.LargeStackThread` reads LWJGL's private `MemoryStack.TLS` by reflection, falling back to `sun.misc.Unsafe`, to give Vulkan's set-up thread a larger scratch stack | both refused: one warning, and Vulkan's features (ray tracing, DLSS, frame generation, Vulkan presenting) are off. `Unsafe`'s memory access is deprecated for removal from Java 23 (JEP 471) and warns from Java 24 (JEP 498) | `VersionAssumptionsTest`, `LargeStackThreadTest` |
+| LWJGL 3.3.3, the game's | the Vulkan binding packed in the jar (`lwjgl-vulkan`), which must be the game's LWJGL version exactly | a binding that does not fit the game's LWJGL core | `checkLwjglVersion` in `build.gradle` fails the build; `VersionAssumptionsTest` against the game's LWJGL |
+| Blaze3D's private graphics state (`GlStateManager`'s fields by name) | `integration.McStateRecord`, the engine's view of the state the game has set | the engine asks the driver instead: slower, the same picture | `VersionAssumptionsTest` |
+| Shaderc 3.3.3 at build time | the shipped SPIR-V (`gfx.vk.ShippedSpirv`), compiled by the build with the same LWJGL shaderc as the dev run | a dev run and a built jar would compile the same text differently | `ShippedSpirvTest` holds the shipped SPIR-V to the run-time compiler, byte for byte |
+| Windows, for everything Vulkan | `VulkanProbe`, `CrossApiCheck`, `VulkanPresenting` test `os.name` | elsewhere the engine is the OpenGL renderer with shadow maps | (by design) |
+
+A move to a newer Minecraft is therefore not a change of mappings: its renderer was rewritten after 1.21.1 and it ships a
+newer LWJGL, so every mixin, the state record, the LWJGL pin and the scratch stack's reach would be redone together.

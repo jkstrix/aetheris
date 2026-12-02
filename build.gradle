@@ -171,6 +171,7 @@ var extractCompat = tasks.register('extractCompat', Copy) {
 
 // The Vulkan binding that matches the LWJGL Minecraft 1.21.1 ships (3.3.3). Minecraft has no Vulkan binding of its own,
 // so it travels inside the mod's jar. It needs no native library on Windows or Linux: it calls the system's Vulkan loader.
+// It must be the game's LWJGL version exactly, which checkLwjglVersion below holds it to (review TD15).
 def lwjglVersion = '3.3.3'
 def lwjglVulkan = "org.lwjgl:lwjgl-vulkan:${lwjglVersion}"
 def lwjglShaderc = "org.lwjgl:lwjgl-shaderc:${lwjglVersion}"
@@ -185,6 +186,21 @@ def buildMachineNatives = {
 configurations {
     spirvTool
 }
+// The game's LWJGL, as the game's libraries resolve, against the binding packed: a different game version, with another
+// LWJGL, must fail the build here, not leave a jar whose Vulkan binding does not fit the game it is loaded into.
+var checkLwjglVersion = tasks.register('checkLwjglVersion') {
+    description = "Checks that the Vulkan binding packed into the jar is the game's own LWJGL version."
+    def libraries = configurations.runtimeClasspath
+    inputs.property 'binding', lwjglVersion
+    doLast {
+        def game = libraries.resolvedConfiguration.resolvedArtifacts.collect { it.moduleVersion.id }.find { it.group == 'org.lwjgl' && it.name == 'lwjgl' }
+        if (game == null)
+            throw new GradleException('Aetheris: the game has no LWJGL among its libraries, so the Vulkan binding cannot be matched to it')
+        if (game.version != lwjglVersion)
+            throw new GradleException("Aetheris: the game's LWJGL is ${game.version} and the Vulkan binding packed is ${lwjglVersion}; set lwjglVersion in build.gradle to the game's")
+    }
+}
+tasks.named('compileJava') { dependsOn checkLwjglVersion }
 
 dependencies {
     implementation(lwjglVulkan) { transitive = false }
@@ -231,6 +247,8 @@ tasks.named('test', Test) {
     // ServerJarTest reads the list of what goes into the server's jar
     systemProperty 'aetheris.serverJarList', file('gradle/server-jar.txt').absolutePath
     inputs.file('gradle/server-jar.txt')
+    // VersionAssumptionsTest holds the Vulkan binding packed to the game's LWJGL
+    systemProperty 'aetheris.lwjglBinding', lwjglVersion
     // and DevOnlyTest the list of what the jars leave out
     systemProperty 'aetheris.devOnlyList', file('gradle/dev-only.txt').absolutePath
     inputs.file('gradle/dev-only.txt')
