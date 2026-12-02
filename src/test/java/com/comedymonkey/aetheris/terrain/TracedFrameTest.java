@@ -126,8 +126,13 @@ class TracedFrameTest {
 		@Override
 		public void setEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {}
 
+		/** How many times the block atlas was given. */
+		int atlases;
+
 		@Override
-		public void setAtlas(ByteBuffer pixels, int width, int height) {}
+		public void setAtlas(ByteBuffer pixels, int width, int height) {
+			atlases++;
+		}
 
 		@Override
 		public GpuTexture trace(double cameraX, double cameraY, double cameraZ, int cameraBlockX, int cameraBlockY, int cameraBlockZ, float cameraFractionX,
@@ -313,6 +318,31 @@ class TracedFrameTest {
 		public void close() {
 			renderer.close();
 			streamer.close();
+		}
+	}
+
+	/**
+	 * The block atlas is given to the tracer when first seen, not again each frame, and again once the game has stitched it
+	 * again: the game keeps the texture's name across a resource reload, so only the stitching says so (review TR2).
+	 */
+	@Test
+	void theBlockAtlasIsGivenAgainWhenTheGameStitchesItAgain() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.frame();
+			assertEquals(1, tracer.atlases);
+			rig.frame();
+			rig.renderer.setPbrAtlases(com.comedymonkey.aetheris.material.PbrAtlases.none());
+			rig.frame();
+			assertEquals(1, tracer.atlases, "the same atlas: not given again");
+			com.comedymonkey.aetheris.material.PbrAtlases none = com.comedymonkey.aetheris.material.PbrAtlases.none();
+			rig.renderer.setPbrAtlases(new com.comedymonkey.aetheris.material.PbrAtlases(none.normal(), none.specular(), 7, 0, 0, 0));
+			rig.frame();
+			assertEquals(2, tracer.atlases, "stitched again: given again");
+			rig.frame();
+			assertEquals(2, tracer.atlases);
 		}
 	}
 

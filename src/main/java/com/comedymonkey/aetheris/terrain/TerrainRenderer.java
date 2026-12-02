@@ -1730,6 +1730,12 @@ public final class TerrainRenderer implements AutoCloseable {
 		closePbrAtlases();
 		normalAtlas = upload("normal atlas", atlases.normal());
 		specularAtlas = upload("specular atlas", atlases.specular());
+		// The block atlas was stitched again (a resource reload, a change of packs). The game keeps its texture's name and
+		// gives it new storage, so neither the handle nor the size read when it was imported says so: it is imported again,
+		// and the tracer's copy of it taken again at the next trace, or rays would test cutout quads against the old layout
+		// at the new meshes' places (review TR2).
+		atlasHandle = -1;
+		tracerAtlas = null;
 	}
 
 	private GpuTexture upload(String name, AtlasImage image) {
