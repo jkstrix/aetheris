@@ -158,7 +158,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		float x, y, z, distanceSquared;
 	}
 
-	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16, UNIFORM_BYTES = 3264 + FarLamps.UNIFORM_BYTES;
+	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16;
 	/**
 	 * The grid the light sources are sorted into: cells of this many blocks, this many of them each way, centred on the
 	 * camera, each holding the lights that matter most in it (lib/lighting.glsl reads it and must agree).
@@ -180,8 +180,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * lights with rays: they are far lamps (FarLamps) out to lampDistance, and left to the game's light levels beyond that.
 	 */
 	static final double LIGHT_RANGE = 48;
-	/** Where the far lamps' numbers begin in the uniform block (lib/terrain_frame.glsl's uFarLamps), and how many bytes they take. */
-	static final int FAR_LAMPS_AT = 3264;
 	/** The share of its lamps' light below which a lamp is faint at a pixel, at the setting "Not for Faint Lamps" (gfx.vk.LampKeeping's FAINT_SHARE). */
 	private static final float FAINT_LAMPS_SHARE = 0.02f;
 	/**
@@ -233,16 +231,13 @@ public final class TerrainRenderer implements AutoCloseable {
 	private boolean skyDrawn;
 	private final GpuVertexLayout layout;
 	private final GpuSampler atlasSampler, lightmapSampler, layerSampler, shadowSampler;
+	/** The frame's numbers (lib/terrain_frame.glsl's TerrainFrame), and the buffer they are sent in, bound to every pass. */
+	private final FrameUniforms block;
 	private final GpuBuffer uniforms;
 	private GpuBuffer commands, draws, indices;
 	private List<BufferBinding> drawStorage;
 	private int capacity, indexedQuads;
 	private ByteBuffer commandBytes, drawBytes;
-	private final ByteBuffer uniformBytes = direct(UNIFORM_BYTES);
-	/** Where the culling pass's number is in the uniform block (uCull.w), and that number alone, for sending by itself. */
-	private static final int PASS_AT = 316;
-	private final ByteBuffer passBytes = direct(Integer.BYTES);
-	private int passSent;
 	private final Matrix4f inverse = new Matrix4f();
 	private final org.joml.Vector4f planeScratch = new org.joml.Vector4f();
 
@@ -284,13 +279,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	private boolean handBeforeKept;
 	/** Whether the picture kept for reflections (GbufferTargets.history) holds last frame's, seen from previousViewProjection. */
 	private boolean historyValid;
-	/** Where the sky's shared sums are in the uniform block, and the sums as last worked out, with what they were worked out for. */
-	private static final int SKY_TERMS_AT = 3072, LOOK_AT = 3152;
-	/**
-	 * Where the jitter (uJitter, stage U1), last frame's view without its jitter (uMotionPrevious) and the camera's
-	 * movement since then (uMotionFrame, both stage U2) are in the uniform block.
-	 */
-	private static final int JITTER_AT = 3168, MOTION_PREVIOUS_AT = 3184, MOTION_FRAME_AT = 3248;
 	/**
 	 * Motion vectors (stage U2 of docs/architecture/13-upscaling-and-frame-generation.md): for every pixel, where its
 	 * surface was on the screen last frame (upscale/motion.frag). Made at the frame's size once the world is drawn, while
@@ -361,16 +349,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	private GpuTexture airLamps;
 	private boolean airLampsMade;
-	/** Where the lamps' four numbers (uLamps) are in the uniform block, and those numbers alone, for sending by themselves. */
-	private static final int LAMPS_AT = 2752;
-	private final ByteBuffer lampBytes = direct(4 * Float.BYTES);
 	/**
 	 * This frame's half of the lamps (RendererSettings.tracedLampRays; docs/phases/15-cost-of-the-frames-rays.md), 0 or 1,
 	 * or -1 where every lamp was asked about (or nothing was traced); and the frames counted for the turn.
 	 */
 	private int lampsHalf = -1, rayTurns;
-	/** Where the frame's numbers for those (uRayShares, lib/terrain_frame.glsl) are in the uniform block. */
-	static final int RAY_SHARES_AT = 2800;
 	private final float[] mirrorLight = new float[11];
 	private int tracerAtlasWidth, tracerAtlasHeight;
 	private boolean tracerFailed;
@@ -426,8 +409,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	private final Bending bending = new Bending();
 	private int[] bendHeat = {1, 1, 0, 0}, bendPortal = {1, 1, 0, 0};
-	/** Where lib/terrain_frame.glsl has uBendHeat; uBendPortal follows it. */
-	static final int BEND_AT = 2768;
 
 	private GpuTexture atlas, lightmap;
 	private long atlasHandle = -1, lightmapHandle = -1;
@@ -767,7 +748,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.lightmapSampler = device.createSampler(new SamplerDesc("lightmap", true, SamplerDesc.Mips.NONE));
 		this.layerSampler = device.createSampler(new SamplerDesc("g-buffer layer", false, SamplerDesc.Mips.NONE));
 		this.shadowSampler = device.createSampler(new SamplerDesc("shadow map", true, SamplerDesc.Mips.NONE, true));
-		this.uniforms = device.createBuffer(new BufferDesc("terrain/frame uniforms", UNIFORM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+		this.block = new FrameUniforms(device);
+		this.uniforms = block.buffer;
 		this.farLamps = new FarLamps(device);
 		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload", "history", "motion",
 			"lamp shadows", "structures");
@@ -2177,9 +2159,9 @@ public final class TerrainRenderer implements AutoCloseable {
 						new TextureBinding(3, waterDepth, layerSampler)),
 					List.of(new ImageBinding(0, mirror, 0)), uniforms, (sunTracer.imageExtent(mirror)[0] + 7) / 8, (sunTracer.imageExtent(mirror)[1] + 7) / 8, 1);
 				for (int i = 0; i < 3; i++) {
-					mirrorLight[i] = uniformBytes.getFloat(352 + i * 4);
-					mirrorLight[3 + i] = uniformBytes.getFloat(528 + i * 4);
-					mirrorLight[6 + i] = uniformBytes.getFloat(128 + i * 4);
+					mirrorLight[i] = block.bytes.getFloat(FrameUniforms.SUN_COLOR + i * 4);
+					mirrorLight[3 + i] = block.bytes.getFloat(FrameUniforms.SKY_COLOR + i * 4);
+					mirrorLight[6 + i] = block.bytes.getFloat(FrameUniforms.FOG_COLOR + i * 4);
 				}
 				mirrorLight[9] = view.daylight();
 				mirrorLight[10] = (mirroring ? 1 : 0) + (bouncing ? 2 : 0);
@@ -2194,8 +2176,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			int half = settings.tracedLampRays() >= 2 ? rayTurns++ & 1 : -1;
 			sunTracer.setRayShares(half < 0 ? 0 : 1 + half, settings.tracedBounceRays());
 			sunTracer.setFaintLamps(settings.tracedFaintLamps() >= 2 ? FAINT_LAMPS_SHARE : 0);
-			tracedLight = sunTracer.trace(view.cameraX(), view.cameraY(), view.cameraZ(), uniformBytes.getInt(176), uniformBytes.getInt(180), uniformBytes.getInt(184), uniformBytes.getFloat(192),
-				uniformBytes.getFloat(196), uniformBytes.getFloat(200), uniformBytes.getFloat(336), uniformBytes.getFloat(340), uniformBytes.getFloat(344), tracerLights, lit,
+			tracedLight = sunTracer.trace(view.cameraX(), view.cameraY(), view.cameraZ(), block.bytes.getInt(FrameUniforms.CAMERA_BLOCK), block.bytes.getInt(FrameUniforms.CAMERA_BLOCK + 4), block.bytes.getInt(FrameUniforms.CAMERA_BLOCK + 8), block.bytes.getFloat(FrameUniforms.CAMERA_FRACTION),
+				block.bytes.getFloat(FrameUniforms.CAMERA_FRACTION + 4), block.bytes.getFloat(FrameUniforms.CAMERA_FRACTION + 8), block.bytes.getFloat(FrameUniforms.SUN_DIRECTION), block.bytes.getFloat(FrameUniforms.SUN_DIRECTION + 4), block.bytes.getFloat(FrameUniforms.SUN_DIRECTION + 8), tracerLights, lit,
 				mirror != null ? mirrorLight : null);
 			if (tracedLight != null && maps != null)
 				makeTracedMaps(maps);
@@ -2396,9 +2378,8 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** Sends the lamps' four numbers alone (uLamps); everything else in the block stays as {@link #writeUniforms} last sent it. */
 	private void writeLamps() {
-		putLamps(uniformBytes, LAMPS_AT);
-		putLamps(lampBytes, 0);
-		device.writeBuffer(uniforms, LAMPS_AT, lampBytes);
+		putLamps(block.bytes, FrameUniforms.LAMPS);
+		block.sendMember(FrameUniforms.LAMPS);
 	}
 
 	private void putLamps(ByteBuffer into, int at) {
@@ -2983,89 +2964,90 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** @param shadowPass which shadow map is about to be culled for and drawn, or -1 for the view itself */
 	private void writeUniforms(View view, int pass, int shadowPass) {
-		view.viewProjection().get(0, uniformBytes);
-		view.viewProjection().invert(inverse).get(64, uniformBytes);
-		uniformBytes.putFloat(128, view.fogRed()).putFloat(132, view.fogGreen()).putFloat(136, view.fogBlue()).putFloat(140, view.fogAlpha());
-		uniformBytes.putFloat(144, view.fogStart()).putFloat(148, view.fogEnd()).putFloat(152, view.fogCylinder() ? 1 : 0)
-			.putFloat(156, view.sameShadeEverywhere() ? 1 : 0);
+		ByteBuffer u = block.bytes;
+		view.viewProjection().get(FrameUniforms.VIEW_PROJECTION, u);
+		view.viewProjection().invert(inverse).get(FrameUniforms.INVERSE_VIEW_PROJECTION, u);
+		u.putFloat(FrameUniforms.FOG_COLOR, view.fogRed()).putFloat(FrameUniforms.FOG_COLOR + 4, view.fogGreen()).putFloat(FrameUniforms.FOG_COLOR + 8, view.fogBlue()).putFloat(FrameUniforms.FOG_COLOR + 12, view.fogAlpha());
+		u.putFloat(FrameUniforms.FOG_PARAMS, view.fogStart()).putFloat(FrameUniforms.FOG_PARAMS + 4, view.fogEnd()).putFloat(FrameUniforms.FOG_PARAMS + 8, view.fogCylinder() ? 1 : 0)
+			.putFloat(FrameUniforms.FOG_PARAMS + 12, view.sameShadeEverywhere() ? 1 : 0);
 		// (with no normal map in the whole atlas, as with no resource pack that has them, no texture has relief: none is
 		// asked for, and the shader does not go looking in every texel for a height that is not there)
 		// (the motion vectors' view is drawn over the finished picture: to the shaders the picture is shown as it is)
-		uniformBytes.putFloat(160, layerShown() ? debugLayer.ordinal() : 0).putFloat(164, settings.engineLighting() ? 1 : 0).putFloat(168, pbrNormals == 0 ? 0 : settings.reliefDepth())
-			.putFloat(172, settings.reliefShadows() ? 1 : 0);
-		uniformBytes.putFloat(336, view.lightX()).putFloat(340, view.lightY()).putFloat(344, view.lightZ()).putFloat(348, 0);
-		uniformBytes.putFloat(352, view.lightRed()).putFloat(356, view.lightGreen()).putFloat(360, view.lightBlue()).putFloat(364, 0);
+		u.putFloat(FrameUniforms.DEBUG, layerShown() ? debugLayer.ordinal() : 0).putFloat(FrameUniforms.DEBUG + 4, settings.engineLighting() ? 1 : 0).putFloat(FrameUniforms.DEBUG + 8, pbrNormals == 0 ? 0 : settings.reliefDepth())
+			.putFloat(FrameUniforms.DEBUG + 12, settings.reliefShadows() ? 1 : 0);
+		u.putFloat(FrameUniforms.SUN_DIRECTION, view.lightX()).putFloat(FrameUniforms.SUN_DIRECTION + 4, view.lightY()).putFloat(FrameUniforms.SUN_DIRECTION + 8, view.lightZ()).putFloat(FrameUniforms.SUN_DIRECTION + 12, 0);
+		u.putFloat(FrameUniforms.SUN_COLOR, view.lightRed()).putFloat(FrameUniforms.SUN_COLOR + 4, view.lightGreen()).putFloat(FrameUniforms.SUN_COLOR + 8, view.lightBlue()).putFloat(FrameUniforms.SUN_COLOR + 12, 0);
 		double blockX = Math.floor(view.cameraX()), blockY = Math.floor(view.cameraY()), blockZ = Math.floor(view.cameraZ());
-		uniformBytes.putInt(176, (int) blockX).putInt(180, (int) blockY).putInt(184, (int) blockZ).putInt(188, 0);
-		uniformBytes.putFloat(192, (float) (view.cameraX() - blockX)).putFloat(196, (float) (view.cameraY() - blockY))
-			.putFloat(200, (float) (view.cameraZ() - blockZ)).putFloat(204, 0);
+		u.putInt(FrameUniforms.CAMERA_BLOCK, (int) blockX).putInt(FrameUniforms.CAMERA_BLOCK + 4, (int) blockY).putInt(FrameUniforms.CAMERA_BLOCK + 8, (int) blockZ).putInt(FrameUniforms.CAMERA_BLOCK + 12, 0);
+		u.putFloat(FrameUniforms.CAMERA_FRACTION, (float) (view.cameraX() - blockX)).putFloat(FrameUniforms.CAMERA_FRACTION + 4, (float) (view.cameraY() - blockY))
+			.putFloat(FrameUniforms.CAMERA_FRACTION + 8, (float) (view.cameraZ() - blockZ)).putFloat(FrameUniforms.CAMERA_FRACTION + 12, 0);
 		for (int plane = 0; plane < 6; plane++) {
 			// a shadow map's culling pass keeps what is inside the map's own bounds; the view's, what is inside the view
 			// without its jitter, as the game's own culling does
 			(cullByMatrix ? cullMatrix : shadowPass >= 0 ? shadowMaps[shadowPass].matrix : steady(view)).frustumPlane(plane, planeScratch);
-			uniformBytes.putFloat(208 + plane * 16, planeScratch.x).putFloat(212 + plane * 16, planeScratch.y)
-				.putFloat(216 + plane * 16, planeScratch.z).putFloat(220 + plane * 16, planeScratch.w);
+			u.putFloat(FrameUniforms.FRUSTUM + plane * 16, planeScratch.x).putFloat(FrameUniforms.FRUSTUM + 4 + plane * 16, planeScratch.y)
+				.putFloat(FrameUniforms.FRUSTUM + 8 + plane * 16, planeScratch.z).putFloat(FrameUniforms.FRUSTUM + 12 + plane * 16, planeScratch.w);
 		}
-		uniformBytes.putInt(304, table.slotCount()).putInt(308, blockCapacity).putInt(312, listCapacity).putInt(316, pass);
-		uniformBytes.putFloat(320, targets.pyramid == null ? 1 : targets.pyramid.width()).putFloat(324, targets.pyramid == null ? 1 : targets.pyramid.height())
-			.putFloat(328, targets.pyramidLevels).putFloat(332, handBlockLight >= 0 ? 1 + 2 * (settings.heldReach() > 0 ? settings.heldSides() : 0) + Math.min(settings.heldReach(), 15) / 16 : 0);
+		u.putInt(FrameUniforms.CULL, table.slotCount()).putInt(FrameUniforms.CULL + 4, blockCapacity).putInt(FrameUniforms.CULL + 8, listCapacity).putInt(FrameUniforms.CULL + 12, pass);
+		u.putFloat(FrameUniforms.PYRAMID, targets.pyramid == null ? 1 : targets.pyramid.width()).putFloat(FrameUniforms.PYRAMID + 4, targets.pyramid == null ? 1 : targets.pyramid.height())
+			.putFloat(FrameUniforms.PYRAMID + 8, targets.pyramidLevels).putFloat(FrameUniforms.PYRAMID + 12, handBlockLight >= 0 ? 1 + 2 * (settings.heldReach() > 0 ? settings.heldSides() : 0) + Math.min(settings.heldReach(), 15) / 16 : 0);
 		if (handBlockLight >= 0)
-			uniformBytes.putFloat(348, handBlockLight).putFloat(364, handSkyLight);
+			u.putFloat(FrameUniforms.SUN_DIRECTION + 12, handBlockLight).putFloat(FrameUniforms.SUN_COLOR + 12, handSkyLight);
 		// How much of a day this is, by the game's own light from the sky and not by the sun's strength: at dawn the game's
 		// light is at its day level well before the sun is up to strength, and exposure that waited for the sun left the
 		// morning a quarter brighter than vanilla.
 		float day = view.daylight();
 		boolean cloudy = cloudsActive(view);
-		uniformBytes.putFloat(2896, cloudy ? view.cloudHeight() : 0).putFloat(2900, view.cloudDrift()).putFloat(2904, cloudy ? 1 : 0).putFloat(2908, view.cloudCover());
-		uniformBytes.putFloat(2864, view.sunX()).putFloat(2868, view.sunY()).putFloat(2872, view.sunZ()).putFloat(2876, view.stars());
-		uniformBytes.putFloat(2880, view.moonPhase()).putFloat(2884, skyDrawn ? 1 : 0).putFloat(2888, view.aurora()).putFloat(2892, view.eclipse());
+		u.putFloat(FrameUniforms.CLOUDS, cloudy ? view.cloudHeight() : 0).putFloat(FrameUniforms.CLOUDS + 4, view.cloudDrift()).putFloat(FrameUniforms.CLOUDS + 8, cloudy ? 1 : 0).putFloat(FrameUniforms.CLOUDS + 12, view.cloudCover());
+		u.putFloat(FrameUniforms.SKY, view.sunX()).putFloat(FrameUniforms.SKY + 4, view.sunY()).putFloat(FrameUniforms.SKY + 8, view.sunZ()).putFloat(FrameUniforms.SKY + 12, view.stars());
+		u.putFloat(FrameUniforms.SKY_MORE, view.moonPhase()).putFloat(FrameUniforms.SKY_MORE + 4, skyDrawn ? 1 : 0).putFloat(FrameUniforms.SKY_MORE + 8, view.aurora()).putFloat(FrameUniforms.SKY_MORE + 12, view.eclipse());
 		frameExposure = exposure(day) * settings.glareAdapt() * exposureGain;
-		uniformBytes.putFloat(512, view.seconds()).putFloat(516, settings.waterRipples()).putFloat(520, frameExposure)
-			.putFloat(524, 1 - (1 - SKY_FILL_DAY) * day);
-		uniformBytes.putFloat(528, view.skyRed()).putFloat(532, view.skyGreen()).putFloat(536, view.skyBlue()).putFloat(540, 0);
+		u.putFloat(FrameUniforms.TIME, view.seconds()).putFloat(FrameUniforms.TIME + 4, settings.waterRipples()).putFloat(FrameUniforms.TIME + 8, frameExposure)
+			.putFloat(FrameUniforms.TIME + 12, 1 - (1 - SKY_FILL_DAY) * day);
+		u.putFloat(FrameUniforms.SKY_COLOR, view.skyRed()).putFloat(FrameUniforms.SKY_COLOR + 4, view.skyGreen()).putFloat(FrameUniforms.SKY_COLOR + 8, view.skyBlue()).putFloat(FrameUniforms.SKY_COLOR + 12, 0);
 		// the light sources, each relative to the camera; a carried light goes last, just below the eye
 		int count = lightCount;
 		for (int i = 0; i < count; i++) {
-			uniformBytes.putFloat(560 + i * 16, (float) (lightPlace[i * 3] - view.cameraX())).putFloat(564 + i * 16, (float) (lightPlace[i * 3 + 1] - view.cameraY()))
-				.putFloat(568 + i * 16, (float) (lightPlace[i * 3 + 2] - view.cameraZ())).putFloat(572 + i * 16, lightLook[i * 4]);
-			uniformBytes.putFloat(1584 + i * 16, lightLook[i * 4 + 1]).putFloat(1588 + i * 16, lightLook[i * 4 + 2]).putFloat(1592 + i * 16, lightLook[i * 4 + 3])
-				.putFloat(1596 + i * 16, lightShadows != null && lightPlaceOf[i] >= 0 && placeDrawn[lightPlaceOf[i]] ? 2 + lightPlaceOf[i] : 0);
+			u.putFloat(FrameUniforms.LIGHT_PLACE + i * 16, (float) (lightPlace[i * 3] - view.cameraX())).putFloat(FrameUniforms.LIGHT_PLACE + 4 + i * 16, (float) (lightPlace[i * 3 + 1] - view.cameraY()))
+				.putFloat(FrameUniforms.LIGHT_PLACE + 8 + i * 16, (float) (lightPlace[i * 3 + 2] - view.cameraZ())).putFloat(FrameUniforms.LIGHT_PLACE + 12 + i * 16, lightLook[i * 4]);
+			u.putFloat(FrameUniforms.LIGHT_COLOR + i * 16, lightLook[i * 4 + 1]).putFloat(FrameUniforms.LIGHT_COLOR + 4 + i * 16, lightLook[i * 4 + 2]).putFloat(FrameUniforms.LIGHT_COLOR + 8 + i * 16, lightLook[i * 4 + 3])
+				.putFloat(FrameUniforms.LIGHT_COLOR + 12 + i * 16, lightShadows != null && lightPlaceOf[i] >= 0 && placeDrawn[lightPlaceOf[i]] ? 2 + lightPlaceOf[i] : 0);
 		}
 		if (settings.heldReach() > 0 && settings.lightSources() && settings.engineLighting()) {
 			// With shadow pictures, the light is where it was when they were drawn (within a fifth of a block of the player), so
 			// that light and shadow agree; without, just below the eye. 1.25 tells the shader it has pictures, in the last place.
 			boolean pictured = carriedShadowWanted() && lightShadows != null && !Double.isNaN(carriedX);
-			uniformBytes.putFloat(560 + count * 16, pictured ? (float) (carriedX - view.cameraX()) : 0)
-				.putFloat(564 + count * 16, pictured ? (float) (carriedY - view.cameraY()) : -0.35f)
-				.putFloat(568 + count * 16, pictured ? (float) (carriedZ - view.cameraZ()) : 0).putFloat(572 + count * 16, settings.heldReach());
-			uniformBytes.putFloat(1584 + count * 16, settings.heldRed()).putFloat(1588 + count * 16, settings.heldGreen()).putFloat(1592 + count * 16, settings.heldBlue())
-				.putFloat(1596 + count * 16, pictured ? 1.25f : 1);
+			u.putFloat(FrameUniforms.LIGHT_PLACE + count * 16, pictured ? (float) (carriedX - view.cameraX()) : 0)
+				.putFloat(FrameUniforms.LIGHT_PLACE + 4 + count * 16, pictured ? (float) (carriedY - view.cameraY()) : -0.35f)
+				.putFloat(FrameUniforms.LIGHT_PLACE + 8 + count * 16, pictured ? (float) (carriedZ - view.cameraZ()) : 0).putFloat(FrameUniforms.LIGHT_PLACE + 12 + count * 16, settings.heldReach());
+			u.putFloat(FrameUniforms.LIGHT_COLOR + count * 16, settings.heldRed()).putFloat(FrameUniforms.LIGHT_COLOR + 4 + count * 16, settings.heldGreen()).putFloat(FrameUniforms.LIGHT_COLOR + 8 + count * 16, settings.heldBlue())
+				.putFloat(FrameUniforms.LIGHT_COLOR + 12 + count * 16, pictured ? 1.25f : 1);
 			count++;
 		}
-		uniformBytes.putFloat(544, count).putFloat(548, LIGHT_NEAR).putFloat(552, LIGHT_FACE * 6).putFloat(556, LIGHT_FACE * MAX_SHADOWED_LIGHTS);
-		lightFace.get(2608, uniformBytes);
-		uniformBytes.putFloat(2848, (float) (gridX - view.cameraX())).putFloat(2852, (float) (gridY - view.cameraY())).putFloat(2856, (float) (gridZ - view.cameraZ()))
-			.putFloat(2860, lightCells != null && lightCount > 0 ? 1 : 0);
-		uniformBytes.putFloat(2832, view.depthScale()).putFloat(2836, view.depthOffset()).putFloat(2840, settings.volumetric()).putFloat(2844, lateRays != null ? 1 : 0);
+		u.putFloat(FrameUniforms.LIGHT_INFO, count).putFloat(FrameUniforms.LIGHT_INFO + 4, LIGHT_NEAR).putFloat(FrameUniforms.LIGHT_INFO + 8, LIGHT_FACE * 6).putFloat(FrameUniforms.LIGHT_INFO + 12, LIGHT_FACE * MAX_SHADOWED_LIGHTS);
+		lightFace.get(FrameUniforms.LIGHT_FACE, u);
+		u.putFloat(FrameUniforms.LIGHT_GRID, (float) (gridX - view.cameraX())).putFloat(FrameUniforms.LIGHT_GRID + 4, (float) (gridY - view.cameraY())).putFloat(FrameUniforms.LIGHT_GRID + 8, (float) (gridZ - view.cameraZ()))
+			.putFloat(FrameUniforms.LIGHT_GRID + 12, lightCells != null && lightCount > 0 ? 1 : 0);
+		u.putFloat(FrameUniforms.DEPTH_SCALE, view.depthScale()).putFloat(FrameUniforms.DEPTH_SCALE + 4, view.depthOffset()).putFloat(FrameUniforms.DEPTH_SCALE + 8, settings.volumetric()).putFloat(FrameUniforms.DEPTH_SCALE + 12, lateRays != null ? 1 : 0);
 		// (uEntityShadow.x: far terrain was in this frame's rays, so its pixels too read the traced answer)
-		uniformBytes.putFloat(2816, farTraced() ? 1 : 0);
-		uniformBytes.putFloat(2820, tracedLight != null ? 1 : 0).putFloat(2824, tracedMirror != null ? 1 : 0).putFloat(2828, bounceTraced ? settings.tracedBounce() : 0);
-		uniformBytes.putFloat(RAY_SHARES_AT, tracedLight != null && lampsHalf >= 0 ? 2 : 1).putFloat(RAY_SHARES_AT + 4, Math.max(lampsHalf, 0)).putFloat(RAY_SHARES_AT + 8, 0)
-			.putFloat(RAY_SHARES_AT + 12, 0);
-		previousViewProjection.get(2672, uniformBytes);
+		u.putFloat(FrameUniforms.ENTITY_SHADOW, farTraced() ? 1 : 0);
+		u.putFloat(FrameUniforms.ENTITY_SHADOW + 4, tracedLight != null ? 1 : 0).putFloat(FrameUniforms.ENTITY_SHADOW + 8, tracedMirror != null ? 1 : 0).putFloat(FrameUniforms.ENTITY_SHADOW + 12, bounceTraced ? settings.tracedBounce() : 0);
+		u.putFloat(FrameUniforms.RAY_SHARES, tracedLight != null && lampsHalf >= 0 ? 2 : 1).putFloat(FrameUniforms.RAY_SHARES + 4, Math.max(lampsHalf, 0)).putFloat(FrameUniforms.RAY_SHARES + 8, 0)
+			.putFloat(FrameUniforms.RAY_SHARES + 12, 0);
+		previousViewProjection.get(FrameUniforms.PREVIOUS_VIEW_PROJECTION, u);
 		for (int i = 0; i < 4; i++)
-			uniformBytes.putFloat(BEND_AT + i * 4, bendHeat[i]).putFloat(BEND_AT + 16 + i * 4, bendPortal[i]);
-		uniformBytes.putFloat(2736, (float) (view.cameraX() - previousX)).putFloat(2740, (float) (view.cameraY() - previousY))
-			.putFloat(2744, (float) (view.cameraZ() - previousZ)).putFloat(2748, historyValid && settings.reflections() && settings.engineLighting() ? 1 : 0);
-		putLamps(uniformBytes, LAMPS_AT);
-		shadowMaps[0].matrix.get(368, uniformBytes);
-		shadowMaps[1].matrix.get(432, uniformBytes);
-		uniformBytes.putFloat(496, settings.shadowSize()).putFloat(500, shadowMaps[1].radius).putFloat(504, shadowActive ? 1 : 0).putFloat(508, shadowMaps[0].radius);
-		uniformBytes.putFloat(2912, farShadowActive ? 1 : 0).putFloat(2916, 1f / far.shadowSize()).putFloat(2920, far.shadowTexelBlocks()).putFloat(2924, settings.bloom());
+			u.putFloat(FrameUniforms.BEND_HEAT + i * 4, bendHeat[i]).putFloat(FrameUniforms.BEND_PORTAL + i * 4, bendPortal[i]);
+		u.putFloat(FrameUniforms.REFLECTION, (float) (view.cameraX() - previousX)).putFloat(FrameUniforms.REFLECTION + 4, (float) (view.cameraY() - previousY))
+			.putFloat(FrameUniforms.REFLECTION + 8, (float) (view.cameraZ() - previousZ)).putFloat(FrameUniforms.REFLECTION + 12, historyValid && settings.reflections() && settings.engineLighting() ? 1 : 0);
+		putLamps(u, FrameUniforms.LAMPS);
+		shadowMaps[0].matrix.get(FrameUniforms.SHADOW_VIEW_PROJECTION, u);
+		shadowMaps[1].matrix.get(FrameUniforms.SHADOW_VIEW_PROJECTION + 64, u);
+		u.putFloat(FrameUniforms.SHADOW, settings.shadowSize()).putFloat(FrameUniforms.SHADOW + 4, shadowMaps[1].radius).putFloat(FrameUniforms.SHADOW + 8, shadowActive ? 1 : 0).putFloat(FrameUniforms.SHADOW + 12, shadowMaps[0].radius);
+		u.putFloat(FrameUniforms.SHADOW_FAR, farShadowActive ? 1 : 0).putFloat(FrameUniforms.SHADOW_FAR + 4, 1f / far.shadowSize()).putFloat(FrameUniforms.SHADOW_FAR + 8, far.shadowTexelBlocks()).putFloat(FrameUniforms.SHADOW_FAR + 12, settings.bloom());
 		boolean farDrawn = far.drawing();
-		uniformBytes.putFloat(2928, far.coverBlocks()).putFloat(2932, farDrawn ? far.reachBlocks() : 0).putFloat(2936, far.dissolveBlocks()).putFloat(2940, far.bandShare());
-		(farShadowActive ? far.shadowMatrix() : farShadowBuilding).get(2944, uniformBytes);
-		farShadowBuilding.get(3008, uniformBytes);
+		u.putFloat(FrameUniforms.FAR, far.coverBlocks()).putFloat(FrameUniforms.FAR + 4, farDrawn ? far.reachBlocks() : 0).putFloat(FrameUniforms.FAR + 8, far.dissolveBlocks()).putFloat(FrameUniforms.FAR + 12, far.bandShare());
+		(farShadowActive ? far.shadowMatrix() : farShadowBuilding).get(FrameUniforms.SHADOW_FAR_MATRIX, u);
+		farShadowBuilding.get(FrameUniforms.SHADOW_FAR_BUILDING, u);
 		// the sky's sums that every pixel shares (five four-part numbers at the block's end)
 		if (view.sunX() != skyTermsSunX || view.sunY() != skyTermsSunY || view.sunZ() != skyTermsSunZ || view.cloudCover() != skyTermsCover) {
 			skyTermsSunX = view.sunX();
@@ -3075,21 +3057,19 @@ public final class TerrainRenderer implements AutoCloseable {
 			SkyModel.frameTerms(skyTermsSunX, skyTermsSunY, skyTermsSunZ, skyTermsCover, skyTerms);
 		}
 		for (int i = 0; i < skyTerms.length; i++)
-			uniformBytes.putFloat(SKY_TERMS_AT + i * 4, skyTerms[i]);
-		uniformBytes.putFloat(LOOK_AT, settings.look()).putFloat(LOOK_AT + 4, settings.underwater() ? 1 : 0).putFloat(LOOK_AT + 8, settings.underwaterDepth())
-			.putFloat(LOOK_AT + 12, settings.underwaterCovered() ? 1 : 0);
-		uniformBytes.putFloat(JITTER_AT, view.jitterX()).putFloat(JITTER_AT + 4, view.jitterY()).putFloat(JITTER_AT + 8, view.jitterPhase())
-			.putFloat(JITTER_AT + 12, view.jitterPhases());
+			u.putFloat(FrameUniforms.SKY_SUN_IN + i * 4, skyTerms[i]);
+		u.putFloat(FrameUniforms.LOOK, settings.look()).putFloat(FrameUniforms.LOOK + 4, settings.underwater() ? 1 : 0).putFloat(FrameUniforms.LOOK + 8, settings.underwaterDepth())
+			.putFloat(FrameUniforms.LOOK + 12, settings.underwaterCovered() ? 1 : 0);
+		u.putFloat(FrameUniforms.JITTER, view.jitterX()).putFloat(FrameUniforms.JITTER + 4, view.jitterY()).putFloat(FrameUniforms.JITTER + 8, view.jitterPhase())
+			.putFloat(FrameUniforms.JITTER + 12, view.jitterPhases());
 		// last frame's main view without its jitter, and how far the camera has moved since (worked out in doubles, so a
 		// camera far from the world's origin loses nothing)
-		motionPrevious.get(MOTION_PREVIOUS_AT, uniformBytes);
-		uniformBytes.putFloat(MOTION_FRAME_AT, (float) (view.cameraX() - motionPreviousX)).putFloat(MOTION_FRAME_AT + 4, (float) (view.cameraY() - motionPreviousY))
-			.putFloat(MOTION_FRAME_AT + 8, (float) (view.cameraZ() - motionPreviousZ)).putFloat(MOTION_FRAME_AT + 12, motionKnown ? 1 : 0);
+		motionPrevious.get(FrameUniforms.MOTION_PREVIOUS, u);
+		u.putFloat(FrameUniforms.MOTION_FRAME, (float) (view.cameraX() - motionPreviousX)).putFloat(FrameUniforms.MOTION_FRAME + 4, (float) (view.cameraY() - motionPreviousY))
+			.putFloat(FrameUniforms.MOTION_FRAME + 8, (float) (view.cameraZ() - motionPreviousZ)).putFloat(FrameUniforms.MOTION_FRAME + 12, motionKnown ? 1 : 0);
 		// the far lamps (all noughts while there are none, and the shaders then do exactly as before there were any)
-		farLamps.putUniforms(uniformBytes, FAR_LAMPS_AT, view.cameraX(), view.cameraY(), view.cameraZ());
-		// (the buffer is only ever written to by position, so it stands at its start with all of itself remaining)
-		device.writeBuffer(uniforms, 0, uniformBytes);
-		passSent = pass;
+		farLamps.putUniforms(u, FrameUniforms.FAR_LAMPS, view.cameraX(), view.cameraY(), view.cameraZ());
+		block.send(pass);
 	}
 
 	/**
@@ -3097,12 +3077,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * pyramid is about to be built from. Everything else in the block stays as {@link #writeUniforms} last sent it.
 	 */
 	private void writePass(int pass) {
-		if (pass == passSent)
-			return;
-		passSent = pass;
-		uniformBytes.putInt(PASS_AT, pass);
-		passBytes.putInt(0, pass);
-		device.writeBuffer(uniforms, PASS_AT, passBytes);
+		block.sendPass(pass);
 	}
 
 	/**
@@ -3351,7 +3326,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		lightmapSampler.close();
 		layerSampler.close();
 		shadowSampler.close();
-		uniforms.close();
+		block.close();
 		commands.close();
 		draws.close();
 		indices.close();

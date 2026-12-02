@@ -795,14 +795,14 @@ class TraceShaderTest {
 	void theFramesLampNumbersAreWhereTheRendererWritesThem() throws ReflectiveOperationException {
 		Spirv spirv = computeModule("trace/lamps.comp");
 		Map<String, Integer> offsets = spirv.memberOffsets(spirv.struct("TerrainFrame"));
-		assertEquals(field(com.comedymonkey.aetheris.terrain.TerrainRenderer.class, "LAMPS_AT").getInt(null), offsets.get("uLamps"), "uLamps");
+		assertEquals(field(Class.forName("com.comedymonkey.aetheris.terrain.FrameUniforms"), "LAMPS").getInt(null), offsets.get("uLamps"), "uLamps");
 		// (the room it took was the unused view's: what comes after it has not moved)
 		assertEquals(2736, offsets.get("uReflection"));
 		assertEquals(2816, offsets.get("uEntityShadow"));
 		assertEquals(2832, offsets.get("uDepthScale"));
 		assertEquals(3248, offsets.get("uMotionFrame"));
 		// the far lamps' numbers after all of those, where FarLamps.putUniforms writes them (docs/phases/16-far-lamps.md)
-		int far = field(com.comedymonkey.aetheris.terrain.TerrainRenderer.class, "FAR_LAMPS_AT").getInt(null);
+		int far = field(Class.forName("com.comedymonkey.aetheris.terrain.FrameUniforms"), "FAR_LAMPS").getInt(null);
 		assertEquals(3264, far);
 		assertEquals(far, offsets.get("uFarLamps"));
 		assertEquals(far + 16, offsets.get("uFarGrid"));

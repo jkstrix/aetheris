@@ -480,8 +480,8 @@ class BendingTest {
 	@Test
 	void theRegionsAreWhereTheRendererWritesThemInTheFramesBlock() throws IOException {
 		String source = Files.readString(ROOT.resolve("lib/terrain_frame.glsl"));
-		assertEquals(TerrainRenderer.BEND_AT, offsetOf(source, "uBendHeat"));
-		assertEquals(TerrainRenderer.BEND_AT + 16, offsetOf(source, "uBendPortal"));
+		assertEquals(FrameUniforms.BEND_HEAT, offsetOf(source, "uBendHeat"));
+		assertEquals(FrameUniforms.BEND_PORTAL, offsetOf(source, "uBendPortal"));
 		assertEquals(2816, offsetOf(source, "uEntityShadow"), "and what follows them has not moved");
 	}
 

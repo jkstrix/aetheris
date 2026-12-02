@@ -92,7 +92,7 @@ class FarLampsMeasurements {
 	void theLightingPassesReadsDownTheStreet() {
 		FakeDevice fake = new FakeDevice(new MemoryBudget(1L << 31));
 		ByteBuffer[] uniforms = {null};
-		int block = TerrainRenderer.FAR_LAMPS_AT + FarLamps.UNIFORM_BYTES;
+		int block = FrameUniforms.FAR_LAMPS + FarLamps.UNIFORM_BYTES;
 		GfxDevice device = (GfxDevice) Proxy.newProxyInstance(GfxDevice.class.getClassLoader(), new Class<?>[] {GfxDevice.class}, (proxy, method, arguments) -> {
 			if (method.getName().equals("writeBuffer") && "terrain/frame uniforms".equals(((GpuBuffer) arguments[0]).label()) && (long) arguments[1] == 0) {
 				ByteBuffer data = (ByteBuffer) arguments[2];
@@ -139,7 +139,7 @@ class FarLampsMeasurements {
 	private static void count(TerrainRenderer renderer, ByteBuffer u, Matrix4f viewProjection, double cameraX, double cameraY, double cameraZ, String what) {
 		FarLamps.Built built = renderer.farLamps().built();
 		ByteBuffer lamps = renderer.farLamps().lampBytes();
-		int far = TerrainRenderer.FAR_LAMPS_AT;
+		int far = FrameUniforms.FAR_LAMPS;
 		double allNear = u.getFloat(far + 60);
 		double gx = u.getFloat(far + 48), gy = u.getFloat(far + 52), gz = u.getFloat(far + 56);
 		double cornerX = u.getFloat(2848), cornerY = u.getFloat(2852), cornerZ = u.getFloat(2856);

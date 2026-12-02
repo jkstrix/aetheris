@@ -44,7 +44,7 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
 class FarLampsTest {
 	private static final Path SHADERS = Path.of(System.getProperty("aetheris.mainSources")).resolveSibling("resources").resolve("assets/aetheris/shaders");
 	/** Where lib/terrain_frame.glsl has the lights and the far lamps' numbers. */
-	private static final int LIGHT_INFO = 544, LIGHT_PLACE = 560, LIGHT_COLOUR = 1584, FAR = TerrainRenderer.FAR_LAMPS_AT, PAIRS = FAR + 64, FADES = FAR + 320,
+	private static final int LIGHT_INFO = 544, LIGHT_PLACE = 560, LIGHT_COLOUR = 1584, FAR = FrameUniforms.FAR_LAMPS, PAIRS = FAR + 64, FADES = FAR + 320,
 		BLOCK = FAR + FarLamps.UNIFORM_BYTES;
 	/** The street of lamps at night in the test world: about -175 to -45 east, at 230 up and 520 south (the owner's). */
 	private static final double STREET_WEST = -175, STREET_EAST = -45, STREET_Y = 230.5, STREET_Z = 520;

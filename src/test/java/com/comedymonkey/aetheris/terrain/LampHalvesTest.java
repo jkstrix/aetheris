@@ -70,7 +70,7 @@ class LampHalvesTest {
 		String renderer = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java"));
 		assertTrue(renderer.contains("sunTracer.setRayShares(half < 0 ? 0 : 1 + half, settings.tracedBounceRays());"));
 		assertTrue(renderer.contains(".putInt(28, lampsHalf < 0 ? 0 : 1 + lampsHalf);"));
-		assertTrue(renderer.contains("uniformBytes.putFloat(RAY_SHARES_AT, tracedLight != null && lampsHalf >= 0 ? 2 : 1).putFloat(RAY_SHARES_AT + 4, Math.max(lampsHalf, 0))"));
+		assertTrue(renderer.contains("u.putFloat(FrameUniforms.RAY_SHARES, tracedLight != null && lampsHalf >= 0 ? 2 : 1).putFloat(FrameUniforms.RAY_SHARES + 4, Math.max(lampsHalf, 0))"));
 		// (lamp i's bit is i % 21 of number i / 21: 0x155555 is the even bits of 21, 0x0AAAAA the odd)
 		assertEquals((1 << 21) - 1, 0x155555 | 0x0AAAAA);
 		assertEquals(0, 0x155555 & 0x0AAAAA);

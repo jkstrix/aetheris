@@ -67,8 +67,8 @@ class ShaderFilesTest {
 		// every member must be one of the kinds counted, or the sum is not the block's size
 		long declared = source.substring(start, end).lines().filter(line -> line.strip().endsWith(";") && !line.strip().startsWith("//")).count();
 		assertEquals(declared, members, "the block has a member that is not a mat4 or a four-part vector; this test must learn its size");
-		Field written = Class.forName("com.comedymonkey.aetheris.terrain.TerrainRenderer").getDeclaredField("UNIFORM_BYTES");
+		Field written = Class.forName("com.comedymonkey.aetheris.terrain.FrameUniforms").getDeclaredField("BYTES");
 		written.setAccessible(true);
-		assertEquals(written.getInt(null), bytes, "lib/terrain_frame.glsl and TerrainRenderer.UNIFORM_BYTES disagree");
+		assertEquals(written.getInt(null), bytes, "lib/terrain_frame.glsl and FrameUniforms.BYTES disagree");
 	}
 }

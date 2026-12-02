@@ -522,17 +522,17 @@ class SunTracerTest {
 			Recorder tracer = rig.tracer();
 			rig.draw();
 			assertEquals(List.of("0 1"), tracer.shares, "every lamp, every pixel: as the picture was approved");
-			assertEquals(1, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT), "the lighting pass: every lamp was asked about");
+			assertEquals(1, rig.uniforms.getFloat(FrameUniforms.RAY_SHARES), "the lighting pass: every lamp was asked about");
 			// half the lamps in turn, and one pixel in three's bounced ray: the half changes every frame, and the lighting
 			// pass is told which it was
 			TestSettings.set(rig.renderer, "tracedLampRays", 2, "tracedBounceRays", 3);
 			rig.draw();
 			rig.draw();
 			assertEquals(List.of("0 1", "1 3", "2 3"), tracer.shares);
-			assertEquals(2, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT), "half the lamps");
-			assertEquals(1, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT + 4), "the second half, as the tracer was told (2 - 1)");
+			assertEquals(2, rig.uniforms.getFloat(FrameUniforms.RAY_SHARES), "half the lamps");
+			assertEquals(1, rig.uniforms.getFloat(FrameUniforms.RAY_SHARES + 4), "the second half, as the tracer was told (2 - 1)");
 			rig.draw();
-			assertEquals(0, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT + 4), "and the first again");
+			assertEquals(0, rig.uniforms.getFloat(FrameUniforms.RAY_SHARES + 4), "and the first again");
 			// out of range is held to what there is; and back to all
 			TestSettings.set(rig.renderer, "tracedLampRays", 7, "tracedBounceRays", 9);
 			rig.draw();
@@ -540,12 +540,12 @@ class SunTracerTest {
 			TestSettings.set(rig.renderer, "tracedLampRays", 1, "tracedBounceRays", 1);
 			rig.draw();
 			assertEquals("0 1", tracer.shares.get(tracer.shares.size() - 1));
-			assertEquals(1, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT));
+			assertEquals(1, rig.uniforms.getFloat(FrameUniforms.RAY_SHARES));
 			// a frame whose rays gave no answer tells the lighting pass nothing of halves
 			TestSettings.set(rig.renderer, "tracedLampRays", 2, "tracedBounceRays", 1);
 			tracer.answerNothing = true;
 			rig.draw();
-			assertEquals(1, rig.uniforms.getFloat(TerrainRenderer.RAY_SHARES_AT));
+			assertEquals(1, rig.uniforms.getFloat(FrameUniforms.RAY_SHARES));
 		}
 	}
 
