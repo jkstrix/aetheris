@@ -8,7 +8,10 @@
 // xyz: the start, relative to the camera, a little off the surface; w: 2 where the nearest thing is a see-through
 // surface of the terrain (water, stained glass, ice: shaders/trace/seethrough.frag drew where those are), 1 where it is
 // something someone else drew (the frame's depth is nearer there than the terrain's, as foreign/light.frag knows such a
-// pixel), 0 for nothing (the terrain itself, which the frame's own rays have answered, or the sky).
+// pixel), 0 for nothing (the terrain itself, which the frame's own rays have answered, or the sky). A see-through surface
+// to be given a mirrored ray as well (stained glass, ice: trace/seethrough.frag says which way it mirrors) carries it in
+// w above the 2, as three times one more than the way squeezed: under 2 to the 24th, a whole number a float holds
+// exactly, which the tracer takes apart (lateRays).
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -19,8 +22,10 @@ layout(binding = 0) uniform sampler2D uFrameDepth;
 // the engine's terrain, as deep as it was drawn, and its colour (alpha 0 where there is none)
 layout(binding = 1) uniform sampler2D uTerrainDepth;
 layout(binding = 2) uniform sampler2D uAlbedo;
-// the nearest see-through surface's depth (1 where there is none)
+// the nearest see-through surface's depth (1 where there is none), and which way it mirrors (0 for no mirrored ray), read
+// only while mirrored late rays are wanted
 layout(binding = 3) uniform sampler2D uSeeThrough;
+layout(binding = 4) uniform sampler2D uMirrorWays;
 layout(rgba32f, binding = 0) uniform writeonly image2D uTarget;
 // How many groups of 8 by 8 the tracer is to send the late rays in (gfx.vk.TracedSun.traceLate): the image's size in
 // groups once a start is stored here, and nothing in a frame that stores none, which then costs the tracer no pass over
@@ -78,16 +83,21 @@ void main() {
 		return;
 	}
 	float frame = texelFetch(uFrameDepth, texel, 0).r, seeThrough = texelFetch(uSeeThrough, texel, 0).r;
+	// (the culling pass's number, uCull.w, is borrowed while this runs: 1 added when what others drew is to be given rays,
+	// not when it is not relit and only the water and glass are; 2 added when see-through surfaces are given mirrored rays)
 	if (seeThrough < frame) {
-		imageStore(uTarget, texel, vec4(startOn(uSeeThrough, texel, size, seeThrough), 2.0));
+		vec3 start = startOn(uSeeThrough, texel, size, seeThrough);
+		// (nothing from far off, where a mirrored thing is a pixel or two: as trace/mirror.comp)
+		float carried = 2.0;
+		if ((uCull.w & 2) != 0 && length(start) <= 220.0)
+			carried += 3.0 * texelFetch(uMirrorWays, texel, 0).r;
+		imageStore(uTarget, texel, vec4(start, carried));
 		startStored(whole);
 		return;
 	}
-	// (the culling pass's number, uCull.w, is borrowed while this runs: 1 when what others drew is to be given rays, 0 when
-	// it is not relit and only the water and glass are)
 	float terrain = texelFetch(uAlbedo, texel, 0).a > 0.0 ? texelFetch(uTerrainDepth, texel, 0).r : 1.0;
 	// (the two depths of a terrain pixel are the same number kept two ways, and differ by less than this)
-	if (uCull.w == 1 && frame < 1.0 && frame < terrain - 3.0e-7) {
+	if ((uCull.w & 1) != 0 && frame < 1.0 && frame < terrain - 3.0e-7) {
 		imageStore(uTarget, texel, vec4(startOn(uFrameDepth, texel, size, frame), 1.0));
 		startStored(whole);
 		return;

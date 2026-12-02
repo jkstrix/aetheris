@@ -509,7 +509,7 @@ class TraceShaderTest {
 		// both the frame's and the late rays' dispatches carry it; the maps', which stained glass does not stop, do not
 		String java = readJava("gfx/vk/TracedSun.java");
 		assertTrue(java.contains("(int) mirrorLight[10] : 0) | (bentLight ? MODE_BENT : 0) | SUN_MODES);"), "the frame's rays");
-		assertTrue(java.contains("putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0) | SUN_MODES)"), "the late rays");
+		assertTrue(java.contains("int lateMode = MODE_LATE | (bentLight ? MODE_BENT : 0) | SUN_MODES;") && java.contains("putInt(28, lateMode"), "the late rays");
 		// the straight ray first; the bent way only where it met glass, and only with light to be bent
 		assertTrue(shader.contains("if (bent && glassMet && !viaGlass) {"));
 		assertTrue(spaced(shader).contains("bool bent = (frame.bases.w & MODE_BENT) != 0; trackGlass = bent; glassAhead = reach + 1.0; "
@@ -735,10 +735,10 @@ class TraceShaderTest {
 	@Test
 	void theLateRaysStartsAndTheSeeThroughDepthCompileWithTheBindingsTheRendererGives() {
 		// as TerrainRenderer.traceLate dispatches it: the frame's depth, the terrain's depth and colour, the see-through
-		// depth as textures from 0, the tracer's late image as image 0, and where it says it stored starts as storage
-		// buffer 0
-		assertEquals(List.of(storage(0), texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/late.comp")));
-		assertEquals(List.of(0), samplers(fragment("trace/seethrough.frag")), "the block atlas, for what forward.frag cuts out");
+		// depth and the ways its surfaces mirror as textures from 0, the tracer's late image as image 0, and where it says
+		// it stored starts as storage buffer 0
+		assertEquals(List.of(storage(0), texture(0), texture(1), texture(2), texture(3), texture(4), image(0), uniform(0)), sorted(engineCompute("trace/late.comp")));
+		assertEquals(List.of(0, 2, 3), samplers(fragment("trace/seethrough.frag")), "the block atlas, for what forward.frag cuts out, and the normal and specular maps");
 	}
 
 	@Test
@@ -777,6 +777,99 @@ class TraceShaderTest {
 		String reader = Files.readString(ROOT.resolve("lib/late_rays.glsl"));
 		assertTrue(reader.contains("mod(floor(taken / " + (1 << Integer.parseInt(shifts.group(1))) + ".0), 16.0)"), "green read where it was written");
 		assertTrue(reader.contains("mod(floor(taken / " + (1 << Integer.parseInt(shifts.group(2))) + ".0), 16.0)"), "blue read where it was written");
+	}
+
+	@Test
+	void aSmoothSeeThroughSurfacesMirroredLateRayIsCarriedSentAndReadAsBothSidesHaveIt() throws ReflectiveOperationException, IOException {
+		// its modes: bits of their own beside the frame's others and LampKeeping's, numbered alike on both sides
+		int mirrors = constant("MODE_LATE_MIRRORS"), split = constant("MODE_LATE_SPLIT");
+		assertEquals(mirrors, Integer.parseInt(find(shader, "MODE_LATE_MIRRORS = (\\d+)", "MODE_LATE_MIRRORS")));
+		assertEquals(split, Integer.parseInt(find(shader, "MODE_LATE_SPLIT = (\\d+)", "MODE_LATE_SPLIT")));
+		int others = 1 | 2 | constant("MODE_LATE") | constant("MODE_MAPS") | constant("MODE_BENT") | constant("MODE_SUN_SEQUENCE") | LampKeeping.MODE_NEAR;
+		assertEquals(1, Integer.bitCount(mirrors));
+		assertEquals(1, Integer.bitCount(split));
+		assertEquals(0, (mirrors | split) & others);
+		assertEquals(0, mirrors & split);
+		// The way is squeezed by trace/seethrough.frag as trace/mirror.comp squeezes it, carried by trace/late.comp above the
+		// kind as three times that, and taken apart by the tracer: every way comes back, with its kind, under 2 to the 24th.
+		String seeThrough = spaced(Files.readString(ROOT.resolve("trace/seethrough.frag"))), late = spaced(Files.readString(ROOT.resolve("trace/late.comp")));
+		assertTrue(seeThrough.contains("vec2 squeezed = floor((packNormal(way) * 0.5 + 0.5) * 2047.0 + 0.5); oMirror = 1.0 + squeezed.x + squeezed.y * 2048.0;"));
+		assertTrue(spaced(file("trace/mirror.comp")).contains("vec2 squeezed = floor((packNormal(way) * 0.5 + 0.5) * 2047.0 + 0.5);"));
+		assertTrue(late.contains("float carried = 2.0; if ((uCull.w & 2) != 0 && length(start) <= 220.0) carried += 3.0 * texelFetch(uMirrorWays, texel, 0).r; "
+			+ "imageStore(uTarget, texel, vec4(start, carried));"));
+		assertTrue(late.contains("if ((uCull.w & 1) != 0 && frame < 1.0 && frame < terrain - 3.0e-7) {"), "what others drew, by its own bit");
+		String rays = spaced(shader);
+		assertTrue(rays.contains("uint code = uint(start.w), kind = code % 3u, mirroredWay = code / 3u;"));
+		for (int y = 0; y <= 2047; y += y < 2040 ? 13 : 1)
+			for (int x = 0; x <= 2047; x += x < 2040 ? 11 : 1) {
+				float way = 1.0f + x + y * 2048.0f;
+				float carried = 2.0f + 3.0f * way;
+				assertTrue(carried < (1 << 24), "a whole number a float holds exactly");
+				int code = (int) carried;
+				assertEquals(2, code % 3);
+				assertEquals(x + y * 2048, code / 3 - 1);
+			}
+		// the kinds alone come back as they were
+		for (int kind = 0; kind <= 2; kind++) {
+			assertEquals(kind, (int) (float) kind % 3);
+			assertEquals(0, (int) (float) kind / 3);
+		}
+		// Sent only by a dispatch with the mode, never by the part that sends the sun's and the lamps' rays; split between two
+		// dispatches that each take their own pixels, or by the whole in one where the frame's rays go in one.
+		assertTrue(rays.contains("if ((frame.bases.w & MODE_LATE_SPLIT) != 0 && (mirroredWay != 0u) != mirrors) return;"));
+		assertTrue(rays.contains("if (PART != 1 && mirrors && mirroredWay != 0u) seen = lateMirrored(start.xyz, mirroredWay - 1u);"));
+		String java = spaced(readJava("gfx/vk/TracedSun.java"));
+		assertTrue(java.contains("putInt(28, lateMode | (mirrors ? (several ? MODE_LATE_SPLIT : MODE_LATE_MIRRORS) : 0));"));
+		int first = java.indexOf("ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);"), second = java.indexOf("ComputePipeline lateMirrored = pipeline(PART_WHOLE);");
+		int fill = java.indexOf("vkCmdFillBuffer(commandBuffer, lateGroupsMemory.handle(), 0, LATE_GROUPS_BYTES, 0);");
+		assertTrue(first > 0 && second > first && fill > second, "both read the count of groups before it is put back to nothing");
+		assertTrue(java.contains("push.putInt(28, lateMode | MODE_LATE_MIRRORS | MODE_LATE_SPLIT);"));
+		// lit as the frame's mirrored rays are, by the light trace() was given for them
+		assertTrue(java.contains("push.putFloat(32 + (i / 3) * 16 + (i % 3) * 4, lateLight[i]);") && java.contains("push.putFloat(44, lateLight[9]);"));
+		assertTrue(java.contains("lateLightKnown = mirrorLight != null && ((int) mirrorLight[10] & 1) != 0;"));
+		// started off the surface on the side it was seen from, as trace/mirror.comp lifts its starts
+		assertTrue(spaced(file("trace/mirror.comp")).contains("place + normal * (0.02 + away * 0.002)"));
+		assertTrue(rays.contains("mirroredLight(vec4(start + facing * (0.02 + away * 0.002), 1.0), way, back)"));
+		// The answer: packed by the tracer, taken apart by lib/late_rays.glsl, near enough at every brightness.
+		assertTrue(rays.contains("uvec2 redGreen = uvec2(sqrt(clamp(back.rg / (1.0 + back.rg), 0.0, 1.0)) * 4095.0 + 0.5); "
+			+ "return vec2(float(redGreen.x | redGreen.y << 12), 2.0 + back.b);"));
+		assertTrue(rays.contains("return vec2(0.0, 1.0);"), "1 where the ray went off into the sky");
+		String reader = spaced(Files.readString(ROOT.resolve("lib/late_rays.glsl")));
+		assertTrue(reader.contains("if (here.w < 1.5) return false; uint redGreen = uint(here.z); "
+			+ "vec2 kept = min(vec2(redGreen & 4095u, redGreen >> 12 & 4095u) / 4095.0, vec2(4094.0 / 4095.0)); "
+			+ "kept *= kept; light = vec3(kept / (1.0 - kept), max(here.w - 2.0, 0.0)); return true;"));
+		for (double light = 0.0; light < 40.0; light = light < 0.01 ? light + 0.0005 : light * 1.07) {
+			float[] packed = lateAnswer((float) light, (float) (light * 0.5), 0.3f);
+			assertTrue(packed[0] < (1 << 24));
+			float[] back = lateLight(packed);
+			assertEquals(light, back[0], Math.max(0.02 * light, 2.0e-4), "red of " + light);
+			assertEquals(light * 0.5, back[1], Math.max(0.02 * light * 0.5, 2.0e-4), "green of " + light * 0.5);
+			assertEquals(0.3, back[2], 1.0e-6, "blue as it was");
+		}
+		// the blended pass reads it only at the nearest see-through surface, at its own pixel, and not for water
+		String forward = spaced(Files.readString(ROOT.resolve("terrain/forward.frag")));
+		assertTrue(forward.contains("nearestSeeThrough = abs(distanceAhead(place, texelFetch(uSeeThrough, pixel, 0).r) - ahead) < 0.002 + 0.0005 * ahead; if (nearestSeeThrough) {"));
+		assertTrue(forward.contains("} else if (!fluid && nearestSeeThrough) {"));
+		assertTrue(forward.contains("if (lateMirror(uLateRays, ivec2(gl_FragCoord.xy), traced)) { seen = vec4(traced, 1.0); rayFound = true; }"));
+		// and the switch: on by default
+		assertTrue(readJava("terrain/SunTracer.java").contains("boolean GLASS_MIRRORS = Boolean.parseBoolean(System.getProperty(\"aetheris.glassMirrors\", \"true\"));"));
+		assertTrue(spaced(readJava("terrain/FrameRays.java")).contains("boolean mirrors = SunTracer.GLASS_MIRRORS && tracedMirror != null && (blended || structuresSeeThrough);"));
+	}
+
+	/** The late answer's z and w for a light that was found, in floats, as the tracer's lateMirrored packs them. */
+	private static float[] lateAnswer(float red, float green, float blue) {
+		int r = (int) ((float) Math.sqrt(Math.min(Math.max(red / (1.0f + red), 0.0f), 1.0f)) * 4095.0f + 0.5f);
+		int g = (int) ((float) Math.sqrt(Math.min(Math.max(green / (1.0f + green), 0.0f), 1.0f)) * 4095.0f + 0.5f);
+		return new float[] {(float) (r | g << 12), 2.0f + blue};
+	}
+
+	/** The light taken out of the late answer's z and w as lib/late_rays.glsl's lateMirror takes it. */
+	private static float[] lateLight(float[] packed) {
+		int redGreen = (int) packed[0];
+		float r = Math.min((redGreen & 4095) / 4095.0f, 4094.0f / 4095.0f), g = Math.min((redGreen >> 12 & 4095) / 4095.0f, 4094.0f / 4095.0f);
+		r *= r;
+		g *= g;
+		return new float[] {r / (1.0f - r), g / (1.0f - g), Math.max(packed[1] - 2.0f, 0.0f)};
 	}
 
 	@Test

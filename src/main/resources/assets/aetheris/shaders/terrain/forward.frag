@@ -149,11 +149,13 @@ void main() {
 	// rays), read here in place of the shadow maps, with the colour any stained glass on its way gave the light. A
 	// surface behind that one (water seen through glass) reads the maps, which with rays are the sun's maps traced by
 	// rays (the renderer binds them in the drawn maps' place).
+	bool nearestSeeThrough = false;
 	if (uDepthScale.w > 0.5) {
 		ivec2 pixel = ivec2(gl_FragCoord.xy);
 		vec2 place = gl_FragCoord.xy / vec2(textureSize(uSeeThrough, 0));
 		float ahead = distanceAhead(place, gl_FragCoord.z);
-		if (abs(distanceAhead(place, texelFetch(uSeeThrough, pixel, 0).r) - ahead) < 0.002 + 0.0005 * ahead) {
+		nearestSeeThrough = abs(distanceAhead(place, texelFetch(uSeeThrough, pixel, 0).r) - ahead) < 0.002 + 0.0005 * ahead;
+		if (nearestSeeThrough) {
 			vec3 tint;
 			float arrives = lateSun(uLateRays, pixel, 2.0, tint);
 			if (arrives >= 0.0) {
@@ -190,6 +192,15 @@ void main() {
 		vec4 traced = texelFetch(uTracedMirror, clamp(ivec2(moved), ivec2(0), size - 1), 0);
 		if (traced.a > 0.5 && traced.a < 1.5) {
 			seen = vec4(traced.rgb, 1.0);
+			rayFound = true;
+		}
+	} else if (!fluid && nearestSeeThrough) {
+		// A smooth see-through surface other than water (stained glass, ice) mirrors what its own ray found, where it was
+		// given one: the nearest such surface at each pixel, with the late rays (trace/seethrough.frag, lib/late_rays.glsl),
+		// read at its own pixel. A surface behind it (glass seen through glass) was given none, and searches the screen.
+		vec3 traced;
+		if (lateMirror(uLateRays, ivec2(gl_FragCoord.xy), traced)) {
+			seen = vec4(traced, 1.0);
 			rayFound = true;
 		}
 	}

@@ -35,3 +35,20 @@ float lateSun(sampler2D late, ivec2 pixel, float kind, out vec3 tint) {
 	tint = tintSum / tintWeight;
 	return sum / weight;
 }
+
+// What the mirrored late ray of the nearest see-through surface at this pixel brought back, where it was given one
+// (stained glass, ice: trace/seethrough.frag, and the tracer's lateMirrored, which packed it): true and the light where
+// the ray met something; false where it went off into the sky, or none was sent (z and w nothing). Red and green come
+// back from twelve bits each, kept as the square root of x / (1 + x); blue as it was, in w above 2. (z is a whole number,
+// read as it is: above 2 to the 23rd a half added would round an odd one up.)
+bool lateMirror(sampler2D late, ivec2 pixel, out vec3 light) {
+	vec4 here = texelFetch(late, pixel, 0);
+	light = vec3(0.0);
+	if (here.w < 1.5)
+		return false;
+	uint redGreen = uint(here.z);
+	vec2 kept = min(vec2(redGreen & 4095u, redGreen >> 12 & 4095u) / 4095.0, vec2(4094.0 / 4095.0));
+	kept *= kept;
+	light = vec3(kept / (1.0 - kept), max(here.w - 2.0, 0.0));
+	return true;
+}

@@ -744,13 +744,9 @@ vec3 sunOn(vec3 there, vec3 normal) {
 
 // What a mirrored ray brings back: the nearest thing along it, terrain, moving structure, creature, the player, block
 // entity or Flywheel's part, lit by the sun where the sun reaches it and by the sky and the lamps as far as its own
-// light levels say; nothing (alpha 0) where the ray goes off into the sky.
-bool mirrored(ivec2 pixel) {
-	vec4 start = imageLoad(mirror, pixel);
-	if (start.w < 0.5)
-		return false;
-	uint squeezed = uint(start.w - 1.0 + 0.5);
-	vec3 way = unpackNormal(vec2(squeezed & 2047u, squeezed >> 11 & 2047u) / 2047.0 * 2.0 - 1.0);
+// light levels say (back); false where the ray goes off into the sky. From start.xyz along way.
+bool mirroredLight(vec4 start, vec3 way, out vec3 back) {
+	back = vec3(0.0);
 	vec3 colour, normal, there, tint;
 	uint marks;
 	float far;
@@ -769,10 +765,8 @@ bool mirrored(ivec2 pixel) {
 		tint = vec3(1.0);
 		found = true;
 	}
-	if (!found) {
-		imageStore(mirror, pixel, vec4(0.0));
-		return true;
-	}
+	if (!found)
+		return false;
 	float brightness = 0.25 + max(frame.sunLight.r, max(frame.sunLight.g, frame.sunLight.b)) * 0.3;
 	vec3 lit = sunOn(there, normal);
 	// its own light levels, three bits each: from the sky, and from lamps
@@ -783,8 +777,21 @@ bool mirrored(ivec2 pixel) {
 	lit += vec3(1.0, 0.82, 0.6) * 0.8 * fromLamps * fromLamps;
 	// far things go over into the horizon's colour, as they do seen straight
 	// (seen through glass, in what the glass made of it: white where there was none, or light is not bent)
-	vec3 back = mix(colour * lit * tint, pow(frame.horizon.rgb, vec3(2.2)) * brightness, 1.0 - exp(-far / 900.0));
-	imageStore(mirror, pixel, vec4(back, 1.0));
+	back = mix(colour * lit * tint, pow(frame.horizon.rgb, vec3(2.2)) * brightness, 1.0 - exp(-far / 900.0));
+	return true;
+}
+
+// A pixel's mirrored ray, from the start and the way stored in the mirror's image (shaders/trace/mirror.comp), and its
+// answer written back in the same pixel: the light, and in alpha 1 where it met something, all nothing where it went off
+// into the sky. False for a pixel that mirrors nothing.
+bool mirrored(ivec2 pixel) {
+	vec4 start = imageLoad(mirror, pixel);
+	if (start.w < 0.5)
+		return false;
+	uint squeezed = uint(start.w - 1.0 + 0.5);
+	vec3 way = unpackNormal(vec2(squeezed & 2047u, squeezed >> 11 & 2047u) / 2047.0 * 2.0 - 1.0);
+	vec3 back;
+	imageStore(mirror, pixel, mirroredLight(start, way, back) ? vec4(back, 1.0) : vec4(0.0));
 	return true;
 }
 
@@ -889,21 +896,61 @@ float sunArrives(vec3 place, float grain, uint mask, out vec3 tint) {
 	return (middle + edge + third + fourth) * 0.25;
 }
 
+// Which part of the frame's rays this pipeline sends (TracedSun's PART_ numbers; the shader is compiled once for each
+// part used, and what a part does not send is not in it): 0 all of them in one dispatch, as they always were; 1 all
+// but the mirrored and bounced rays (and the late rays and the sun's maps); 2 the mirrored and bounced rays alone,
+// dispatched before part 1, which writes its answers over the starts the bounced rays begin from.
+const int PART = %PART%;
+
 // The late rays (TracedSun.traceLate), for what was not in the frame's depth when its own rays were sent: a pixel's
 // start, stored by OpenGL with 1 in w for a thing the game or another mod drew over the terrain (an entity, a block
 // entity) and 2 for the nearest see-through surface of the terrain (water, stained glass); 0 for none. The answer
 // goes back in the same pixel: x as the frame's own answer has the sun's (how much arrives, halved, and the colour
 // glass gave it as a whole number of 0 to 15 for each of red, green and blue), y what the start was on.
+//
+// A smooth see-through surface other than water (stained glass, ice) has its mirrored ray sent here too, where OpenGL
+// asked for it (trace/seethrough.frag, trace/late.comp): w is then the 2 plus three times one more than the ray's way,
+// squeezed as trace/mirror.comp squeezes it (a whole number under 2 to the 24th, which a float holds exactly). What it
+// found comes back in z and w (lateMirrored), which are nothing otherwise. Only in a dispatch with MODE_LATE_MIRRORS,
+// and never in the part that sends the sun's and the lamps' rays (PART 1), which stays sized for those
+// (docs/phases/15-cost-of-the-frames-rays.md). With MODE_LATE_SPLIT the late rays are sent in two dispatches that take
+// a pixel each, never both: the one with MODE_LATE_MIRRORS the pixels whose start carries a mirrored ray, the other the rest.
+const int MODE_LATE_MIRRORS = 128, MODE_LATE_SPLIT = 256;
+
+// What a see-through surface's mirrored late ray found, as z and w of the late answer: in z red and green, each as the
+// square root of x / (1 + x) in twelve bits (finer in the dark, and any brightness held), red in the low twelve; in w
+// 2 plus blue as it is where the ray met something, and 1 where it went off into the sky (lib/late_rays.glsl,
+// lateMirror). The ray starts off the surface on the side it was seen from, as trace/mirror.comp lifts its starts: which
+// way the surface faces is had from the line of sight (from the camera, at the origin, to the start) turned to the way.
+vec2 lateMirrored(vec3 start, uint squeezed) {
+	vec3 way = unpackNormal(vec2(squeezed & 2047u, squeezed >> 11 & 2047u) / 2047.0 * 2.0 - 1.0);
+	vec3 turned = way - normalize(start);
+	vec3 facing = dot(turned, turned) > 1.0e-8 ? normalize(turned) : vec3(0.0);
+	float away = length(start);
+	vec3 back;
+	if (!mirroredLight(vec4(start + facing * (0.02 + away * 0.002), 1.0), way, back))
+		return vec2(0.0, 1.0);
+	uvec2 redGreen = uvec2(sqrt(clamp(back.rg / (1.0 + back.rg), 0.0, 1.0)) * 4095.0 + 0.5);
+	return vec2(float(redGreen.x | redGreen.y << 12), 2.0 + back.b);
+}
+
 void lateRays(ivec2 pixel) {
 	vec4 start = imageLoad(late, pixel);
-	uint kind = uint(start.w + 0.5);
+	// (w is a whole number, read as it is: above 2 to the 23rd a half added would round up an odd one)
+	uint code = uint(start.w), kind = code % 3u, mirroredWay = code / 3u;
 	// (a pixel with no start was stored as all nothing, which is also the answer for it)
-	if (kind == 0u || kind > 2u)
+	if (kind == 0u)
+		return;
+	bool mirrors = (frame.bases.w & MODE_LATE_MIRRORS) != 0;
+	if ((frame.bases.w & MODE_LATE_SPLIT) != 0 && (mirroredWay != 0u) != mirrors)
 		return;
 	vec3 tint;
 	float arrives = sunArrives(start.xyz, hash(start.xyz * 37.0 + frame.towardsSun.w), kind == 1u ? MASK_DRAWN_OVER : MASK_ALL, tint);
 	uvec3 taken = uvec3(clamp((1.0 - tint) * 15.0 + 0.5, 0.0, 15.0));
-	imageStore(late, pixel, vec4(arrives * 0.5 + float(taken.r | taken.g << 4 | taken.b << 8), float(kind), 0.0, 0.0));
+	vec2 seen = vec2(0.0);
+	if (PART != 1 && mirrors && mirroredWay != 0u)
+		seen = lateMirrored(start.xyz, mirroredWay - 1u);
+	imageStore(late, pixel, vec4(arrives * 0.5 + float(taken.r | taken.g << 4 | taken.b << 8), float(kind), seen));
 }
 
 // The sun's maps (TracedSun.sunMaps): for each texel of each, a ray from the map's sunward side away from the sun,
@@ -960,12 +1007,6 @@ vec3 normalOf(vec4 start) {
 	uint squeezed = uint(start.w - 1.0 + 0.5);
 	return unpackNormal(vec2(squeezed & 1023u, squeezed >> 10 & 1023u) / 1023.0 * 2.0 - 1.0);
 }
-
-// Which part of the frame's rays this pipeline sends (TracedSun's PART_ numbers; the shader is compiled once for each
-// part used, and what a part does not send is not in it): 0 all of them in one dispatch, as they always were; 1 all
-// but the mirrored and bounced rays (and the late rays and the sun's maps); 2 the mirrored and bounced rays alone,
-// dispatched before part 1, which writes its answers over the starts the bounced rays begin from.
-const int PART = %PART%;
 
 // Part 2: the mirrored rays and the bounced light, as the whole does them.
 void mirroredAndBounced(ivec2 pixel) {

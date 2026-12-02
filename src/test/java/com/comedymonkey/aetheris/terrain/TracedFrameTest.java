@@ -158,6 +158,14 @@ class TracedFrameTest {
 			return late;
 		}
 
+		/** What it was last told of the see-through surfaces' mirrored late rays. */
+		Boolean lateMirrors;
+
+		@Override
+		public void setLateMirrors(boolean on) {
+			lateMirrors = on;
+		}
+
 		@Override
 		public GpuTexture traceLate() {
 			lateTraces++;
@@ -393,6 +401,32 @@ class TracedFrameTest {
 			Call blended = rig.only("terrain/forward");
 			assertEquals("tracer late rays", blended.textures().get(13));
 			assertEquals("g-buffer/water's surface", blended.textures().get(14));
+		}
+	}
+
+	/**
+	 * With traced reflections, the see-through surfaces are drawn with the pack's maps, the ways they mirror beside their
+	 * depth, and the late rays told to send their mirrored rays; without, as before.
+	 */
+	@Test
+	void theSeeThroughSurfacesAreGivenMirroredLateRaysOnlyWithTracedReflections() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.section(AHEAD, true);
+			rig.renderer.setSunTracer(tracer);
+			TestSettings.set(rig.renderer, "tracedReflections", true, "reflections", true);
+			rig.frame();
+			Call seeThrough = rig.only("trace/see-through");
+			assertTrue(seeThrough.textures().keySet().containsAll(List.of(0, 2, 3)), "the atlas and the normal and specular maps: " + seeThrough.textures());
+			assertEquals("g-buffer/water's surface", rig.only("trace/late").textures().get(3));
+			assertEquals("g-buffer/see-through surface's mirrored way", rig.only("trace/late").textures().get(4));
+			assertEquals(Boolean.TRUE, tracer.lateMirrors);
+
+			TestSettings.set(rig.renderer, "tracedReflections", false);
+			rig.frame();
+			assertEquals("g-buffer/water's surface", rig.only("trace/late").textures().get(4), "the ways are not read");
+			assertEquals(Boolean.FALSE, tracer.lateMirrors);
 		}
 	}
 

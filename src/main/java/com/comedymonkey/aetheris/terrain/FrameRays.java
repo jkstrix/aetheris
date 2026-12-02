@@ -55,6 +55,11 @@ final class FrameRays {
 		/** The game's texture behind a handle: the block atlas, or the lightmap. */
 		GpuTexture texture(long handle, boolean isAtlas);
 
+		/** The pack's normal and specular maps, laid out as the block atlas is. */
+		GpuTexture normalAtlas();
+
+		GpuTexture specularAtlas();
+
 		/** The view-projection without this frame's jitter. */
 		Matrix4fc steady(TerrainRenderer.View view);
 	}
@@ -84,6 +89,14 @@ final class FrameRays {
 	private final float[] tracerLights = new float[63 * 4];
 	private GpuTexture tracerAtlas, tracedMirror, waterDepth, waterDepthBuffer;
 	private GpuFramebuffer waterDepthTarget;
+	/**
+	 * Which way the nearest see-through surface at each pixel mirrors, where it is given a mirrored late ray
+	 * (SunTracer.GLASS_MIRRORS; shaders/trace/seethrough.frag's second picture), drawn beside the see-through depth in a
+	 * target of its own that shares that depth's pictures. Made the first frame it is wanted (about 33 MB at 3840x2160),
+	 * and let go of with the rays' other pictures.
+	 */
+	private GpuTexture mirrorWays;
+	private GpuFramebuffer mirrorWaysTarget;
 	/**
 	 * The traced sun's shadow steadied over time: two pictures, this frame's made from the last's, turn about; and beside
 	 * each, in the same target, the colour stained glass gave the sun's light, steadied with it (trace/denoise.frag).
@@ -611,10 +624,27 @@ final class FrameRays {
 		}
 	}
 
+	/**
+	 * Makes the picture of which way the nearest see-through surface mirrors, and the target it is drawn into beside the
+	 * see-through depth, the first frame mirrored late rays are wanted; after the rays' other pictures (ensureTracedTargets).
+	 */
+	private void ensureMirrorWays() {
+		if (mirrorWays != null)
+			return;
+		mirrorWays = targets.layer("see-through surface's mirrored way", TextureFormat.R32F);
+		mirrorWaysTarget = device.createFramebuffer(new FramebufferDesc("see-through surface and its mirrored way", List.of(waterDepth, mirrorWays), waterDepthBuffer));
+	}
+
 	/** Lets go of every picture only the rays' passes use (with the G-buffer, and when there are no rays to send). */
 	private void closeTracedTargets() {
 		closeBounce();
 		sunSteadied = false;
+		if (mirrorWays != null) {
+			mirrorWaysTarget.close();
+			mirrorWays.close();
+			mirrorWaysTarget = null;
+			mirrorWays = null;
+		}
 		if (steadySun[0] == null)
 			return;
 		for (int i = 0; i < 2; i++) {
@@ -698,7 +728,10 @@ final class FrameRays {
 	 * entities, block entities and whatever other mods draw over the terrain: from each of those pixels, and from each
 	 * pixel whose nearest thing is water or glass, a ray towards the sun, its start stored by shaders/trace/late.comp. The
 	 * water and glass are drawn first, depth only, to say where they are (shaders/trace/seethrough.frag), into the
-	 * picture the mirrored rays' water was drawn into earlier in the frame, which has been read by now.
+	 * picture the mirrored rays' water was drawn into earlier in the frame, which has been read by now. While this frame's
+	 * rays mirrored (traced reflections), the nearest smooth see-through surface other than water at each pixel (stained
+	 * glass, ice) is given a mirrored ray of its own with them (SunTracer.GLASS_MIRRORS): the way it mirrors is drawn
+	 * beside the depth, and carried with the start.
 	 *
 	 * @return whether rays were sent, and their answers are to be read
 	 */
@@ -717,18 +750,28 @@ final class FrameRays {
 			return false;
 		device.pushDebugGroup("late rays");
 		try {
-			device.clearColor(waterDepthTarget, 0, 1, 0, 0, 0);
+			// (with mirrored late rays, the target that has the picture of the ways beside the depth: nothing until drawn)
+			boolean mirrors = SunTracer.GLASS_MIRRORS && tracedMirror != null && (blended || structuresSeeThrough);
+			if (mirrors)
+				ensureMirrorWays();
+			GpuFramebuffer seeThrough = mirrors ? mirrorWaysTarget : waterDepthTarget;
+			device.clearColor(seeThrough, 0, 1, 0, 0, 0);
+			if (mirrors)
+				device.clearColor(seeThrough, 1, 0, 0, 0, 0);
 			if (blended || structuresSeeThrough) {
-				device.clearDepth(waterDepthTarget, 1);
+				device.clearDepth(seeThrough, 1);
+				// (the block atlas, for what forward.frag cuts out; and the pack's normal and specular maps, for the ways)
+				List<TextureBinding> atlases = List.of(new TextureBinding(0, frame.texture(view.atlasHandle(), true), atlasSampler),
+					new TextureBinding(2, frame.normalAtlas(), atlasSampler), new TextureBinding(3, frame.specularAtlas(), atlasSampler));
 				// (not counted among the sections drawn: they are drawn for the picture next)
-				frame.drawBlendedUncounted(waterDepthTarget, seeThroughProgram, List.of(new TextureBinding(0, frame.texture(view.atlasHandle(), true), atlasSampler)));
+				frame.drawBlendedUncounted(seeThrough, seeThroughProgram, atlases);
 				// and the glass and water of moving structures, which are drawn with the terrain's (MovingStructures)
-				structures.drawSeeThrough(waterDepthTarget, List.of(new TextureBinding(0, frame.texture(view.atlasHandle(), true), atlasSampler)), uniforms, frame.steady(view),
-					view.cameraX(), view.cameraY(), view.cameraZ());
+				structures.drawSeeThrough(seeThrough, atlases, uniforms, frame.steady(view), view.cameraX(), view.cameraY(), view.cameraZ());
 			}
-			// (the pass's number tells the shader whether what others drew is to be given rays: only while it is relit; and it
-			// says in the tracer's buffer whether it stored any start, or in one of the renderer's own for a tracer with none)
-			block.sendPass(foreign ? 1 : 0);
+			// (the pass's number tells the shader whether what others drew is to be given rays: only while it is relit; and
+			// whether the see-through surfaces are given mirrored rays. It says in the tracer's buffer whether it stored any
+			// start, or in one of the renderer's own for a tracer with none)
+			block.sendPass((foreign ? 1 : 0) | (mirrors ? 2 : 0));
 			GpuBuffer groups = sunTracer.lateGroups();
 			if (groups == null) {
 				if (lateGroupsUnused == null)
@@ -737,8 +780,9 @@ final class FrameRays {
 			}
 			device.dispatchCompute(traceLateProgram, List.of(new BufferBinding(0, groups)),
 				List.of(new TextureBinding(0, targets.sharedDepth, layerSampler), new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, targets.albedo, layerSampler),
-					new TextureBinding(3, waterDepth, layerSampler)),
+					new TextureBinding(3, waterDepth, layerSampler), new TextureBinding(4, mirrors ? mirrorWays : waterDepth, layerSampler)),
 				List.of(new ImageBinding(0, image, 0)), uniforms, (sunTracer.imageExtent(image)[0] + 7) / 8, (sunTracer.imageExtent(image)[1] + 7) / 8, 1);
+			sunTracer.setLateMirrors(mirrors);
 			lateRays = sunTracer.traceLate();
 		} catch (RuntimeException e) {
 			// the shadow maps are still there: traced shadows stop, and the picture goes on with the maps

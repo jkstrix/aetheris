@@ -23,6 +23,15 @@ import com.comedymonkey.aetheris.gfx.api.GpuTexture;
  */
 public interface SunTracer extends AutoCloseable {
 	/**
+	 * Whether smooth see-through surfaces other than water (stained glass, ice) are given mirrored rays of their own with
+	 * the late rays ({@link #setLateMirrors}), while traced reflections are on: the nearest such surface at each pixel
+	 * mirrors what its ray found (shaders/trace/seethrough.frag, trace/late.comp, terrain/forward.frag), where it searched
+	 * the screen before, and found pieces of the wrong things there once the pack made glass smooth. On by default;
+	 * {@code -Daetheris.glassMirrors=false} leaves them to the screen as before. Read once.
+	 */
+	boolean GLASS_MIRRORS = Boolean.parseBoolean(System.getProperty("aetheris.glassMirrors", "true"));
+
+	/**
 	 * Where the buffers that hold the terrain's solid meshes are to come from while this tracer is set: memory it can
 	 * read where the meshes lie. The renderer moves the meshes into such buffers when the tracer is set, and back into
 	 * the device's own before it is closed; the tracer must keep the memory of a buffer it gave until the GPU has done
@@ -310,7 +319,9 @@ public interface SunTracer extends AutoCloseable {
 	 * rays' starts are stored (the lighting pass, in the solid pass) and are not read after. It is to be written by a
 	 * compute shader's image store, for the reason {@link #depthImage}'s is: each pixel a start, xyz relative to the
 	 * camera, and in w 1 for something the game or another mod drew over the terrain, 2 for the nearest see-through surface
-	 * of the terrain, 0 for nothing (shaders/trace/late.comp).
+	 * of the terrain, 0 for nothing (shaders/trace/late.comp); for a see-through surface given a mirrored ray
+	 * ({@link #setLateMirrors}), 2 plus three times one more than the ray's way, squeezed as shaders/trace/mirror.comp
+	 * squeezes it.
 	 */
 	default GpuTexture lateImage() {
 		return null;
@@ -340,6 +351,14 @@ public interface SunTracer extends AutoCloseable {
 	default GpuTexture traceLate() {
 		return null;
 	}
+
+	/**
+	 * Whether the next {@link #traceLate} is to send, from each start that carries one, a see-through surface's mirrored
+	 * ray as well ({@link #GLASS_MIRRORS}), answered in z and w of its pixel (shaders/lib/late_rays.glsl, lateMirror), which
+	 * are nothing otherwise. Lit as this frame's mirrored rays are, so only in a frame whose {@link #trace} was given their
+	 * light. A tracer without them leaves z and w nothing, and the surfaces search the screen.
+	 */
+	default void setLateMirrors(boolean on) {}
 
 	/** What it holds and has done, as a line of text for the log. */
 	String stats();

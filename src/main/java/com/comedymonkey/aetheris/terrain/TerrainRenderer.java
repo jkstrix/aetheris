@@ -350,6 +350,16 @@ public final class TerrainRenderer implements AutoCloseable {
 		public Matrix4fc steady(View view) {
 			return TerrainRenderer.this.steady(view);
 		}
+
+		@Override
+		public GpuTexture normalAtlas() {
+			return normalAtlas;
+		}
+
+		@Override
+		public GpuTexture specularAtlas() {
+			return specularAtlas;
+		}
 	};
 
 	private final StageTimings timings;

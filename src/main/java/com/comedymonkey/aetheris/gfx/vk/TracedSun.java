@@ -85,6 +85,15 @@ public final class TracedSun implements SunTracer {
 	static final boolean SUN_DISC_SEQUENCE = Boolean.parseBoolean(System.getProperty("aetheris.sunDiscSequence", "true"));
 	private static final int SUN_MODES = SUN_DISC_SEQUENCE ? MODE_SUN_SEQUENCE : 0;
 	/**
+	 * Added to the late rays' mode (traceLate, with setLateMirrors): MODE_LATE_MIRRORS sends, from each start that carries
+	 * one, a smooth see-through surface's mirrored ray beside its ray to the sun (shaders/trace/seethrough.frag stored the
+	 * way, shaders/trace/late.comp carried it); MODE_LATE_SPLIT has the late rays sent in two dispatches that take a pixel
+	 * each, the one with MODE_LATE_MIRRORS the pixels with a mirrored ray and the other the rest. So the part that sends
+	 * the sun's and the lamps' rays (PART_FIRST) keeps out the mirrored ray's deep path, as it does for the frame's rays
+	 * (inSeveralParts), and the mirrored late rays go by the pipeline that has it (PART_WHOLE).
+	 */
+	private static final int MODE_LATE_MIRRORS = 128, MODE_LATE_SPLIT = 256;
+	/**
 	 * Which part of the frame's rays a pipeline of the ray shader sends (the shader's PART; inSeveralParts): all of them
 	 * in one dispatch; all but the mirrored and bounced rays, with the late rays and the sun's maps; the mirrored and
 	 * bounced rays alone.
@@ -222,6 +231,13 @@ public final class TracedSun implements SunTracer {
 	 */
 	private int lampTurn, bounceShare = 1;
 	private float lateTowardsX, lateTowardsY, lateTowardsZ;
+	/**
+	 * Whether the late rays are to send the mirrored rays of the smooth see-through surfaces whose starts carry one
+	 * (setLateMirrors); and the light they are lit by, the frame's mirrored rays' (trace's mirrorLight: the sun's light,
+	 * the sky overhead and the horizon, and the daylight), with whether this frame's rays had it (they mirrored).
+	 */
+	private boolean lateMirrors, lateLightKnown;
+	private final float[] lateLight = new float[10];
 
 	// the sun's maps (sunMaps): where they are traced to, shared with OpenGL, and where each frame's two views go
 	private final VulkanDevice.SharedBuffer mapsMemory;
@@ -324,6 +340,9 @@ public final class TracedSun implements SunTracer {
 				pipeline(PART_FIRST, variant);
 				pipeline(PART_SECOND, variant);
 				pipeline(PART_FIRST);
+				// (and the late rays' mirrored rays' pipeline, where see-through surfaces are given them: traceLate)
+				if (GLASS_MIRRORS)
+					pipeline(PART_WHOLE);
 			} else {
 				pipeline(PART_WHOLE, variant);
 				pipeline(PART_WHOLE);
@@ -785,6 +804,10 @@ public final class TracedSun implements SunTracer {
 		frame++;
 		int slot = frame % FRAMES;
 		long t0 = System.nanoTime();
+		// (the light the mirrored rays are lit by, kept for the late rays' mirrored rays: traceLate)
+		lateLightKnown = mirrorLight != null && ((int) mirrorLight[10] & 1) != 0;
+		if (lateLightKnown)
+			System.arraycopy(mirrorLight, 0, lateLight, 0, lateLight.length);
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			if (fenceInUse[slot]) {
 				WholeFrame.enter(WholeFrame.WAIT_TRACER_FRAME);
@@ -1090,21 +1113,36 @@ public final class TracedSun implements SunTracer {
 				vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt);
 			ByteBuffer push = stack.calloc(PUSH_BYTES);
 			push.putFloat(0, lateTowardsX).putFloat(4, lateTowardsY).putFloat(8, lateTowardsZ).putFloat(12, frame & 255);
-			push.putInt(16, slot * MOST_INSTANCES).putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0) | SUN_MODES);
+			// With the smooth see-through surfaces' mirrored rays (setLateMirrors), lit as the frame's mirrored rays are: in
+			// one dispatch by the pipeline that has the frame's rays whole, where they are sent in one; else in two, the sun's
+			// rays from the pixels with no mirrored ray as before and those with one by that pipeline (MODE_LATE_SPLIT).
+			boolean mirrors = lateMirrors && lateLightKnown, several = inSeveralParts();
+			int lateMode = MODE_LATE | (bentLight ? MODE_BENT : 0) | SUN_MODES;
+			push.putInt(16, slot * MOST_INSTANCES).putInt(28, lateMode | (mirrors ? (several ? MODE_LATE_SPLIT : MODE_LATE_MIRRORS) : 0));
+			if (mirrors) {
+				for (int i = 0; i < 9; i++)
+					push.putFloat(32 + (i / 3) * 16 + (i % 3) * 4, lateLight[i]);
+				push.putFloat(44, lateLight[9]);
+			}
 			// (sent by the pipeline that sends the frame's sun and lamps' rays, which has the late rays in it)
 			ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, lateRays.handle());
 			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, lateRays.layout(), 0, stack.longs(set.handle()), null);
 			vkCmdPushConstants(commandBuffer, lateRays.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+			dispatchLate(commandBuffer);
+			if (mirrors && several) {
+				// (the other pixels: those whose starts carry a mirrored ray. The two write pixels apart, and wait for nothing.)
+				ComputePipeline lateMirrored = pipeline(PART_WHOLE);
+				push.putInt(28, lateMode | MODE_LATE_MIRRORS | MODE_LATE_SPLIT);
+				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, lateMirrored.handle());
+				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, lateMirrored.layout(), 0, stack.longs(set.handle()), null);
+				vkCmdPushConstants(commandBuffer, lateMirrored.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+				dispatchLate(commandBuffer);
+			}
 			if (lateGroupsMemory != null) {
-				// As many groups as OpenGL said: the whole image once it stored a start, none in a frame with nothing to send
-				// a late ray from (no water or glass in sight, nothing drawn over the terrain), which then costs no pass over
-				// the image. The count is put back to nothing for the next frame once it has been read.
-				vkCmdDispatchIndirect(commandBuffer, lateGroupsMemory.handle(), 0);
+				// (the count is put back to nothing for the next frame once it has been read)
 				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, null, null);
 				vkCmdFillBuffer(commandBuffer, lateGroupsMemory.handle(), 0, LATE_GROUPS_BYTES, 0);
-			} else {
-				vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
 			}
 			if (stamping)
 				vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 1);
@@ -1128,6 +1166,23 @@ public final class TracedSun implements SunTracer {
 			lateFrames++;
 			return raysTexture;
 		}
+	}
+
+	/**
+	 * One dispatch of the late rays, by the pipeline bound: as many groups as OpenGL said, the whole image once it stored a
+	 * start, none in a frame with nothing to send a late ray from (no water or glass in sight, nothing drawn over the
+	 * terrain), which then costs no pass over the image; over the whole image where there is no count to read.
+	 */
+	private void dispatchLate(VkCommandBuffer commandBuffer) {
+		if (lateGroupsMemory != null)
+			vkCmdDispatchIndirect(commandBuffer, lateGroupsMemory.handle(), 0);
+		else
+			vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
+	}
+
+	@Override
+	public void setLateMirrors(boolean on) {
+		lateMirrors = on;
 	}
 
 	@Override
