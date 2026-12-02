@@ -125,7 +125,7 @@ class LampsInViewTest {
 	@Test
 	void theLightsAreChosenByTheViewOnlyWithATracerAndMoreLightsThanPlaces() throws IOException {
 		String renderer = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java")).replaceAll("\\s+", " ");
-		assertTrue(renderer.contains("lights.choose(view, settings, sunTracer != null && !tracerFailed);"), "a tracer, one that has not failed");
+		assertTrue(renderer.contains("lights.choose(view, settings, rays.usable());"), "a tracer, one that has not failed");
 		String lights = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/terrain/ChosenLights.java")).replaceAll("\\s+", " ");
 		assertTrue(lights.contains("lightsByView = candidateCount > count && tracer;"));
 		assertTrue(lights.contains("boolean turned = lightsByView && !lampsInView.stillCovers(view.viewProjection());"));

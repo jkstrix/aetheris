@@ -943,7 +943,7 @@ class TraceShaderTest {
 		assertTrue(kept.contains("int one = centre + (k >> 1) * SPAN + (k & 1);"));
 		assertTrue(file("sky/volumetric.frag").contains("ivec2 base = clamp(ivec2(gl_FragCoord.xy) * 2, ivec2(0), max(size - 2, ivec2(0)));"));
 		// and at half the frame's size, as the light in the air is drawn
-		String renderer = readJava("terrain/TerrainRenderer.java");
+		String renderer = readJava("terrain/FrameRays.java");
 		assertTrue(renderer.contains("\"g-buffer/lamps' reach for the air\", Math.max(1, targets.width / 2), Math.max(1, targets.height / 2)"));
 		String lighting = Files.readString(ROOT.resolve("lib/lighting.glsl"));
 		assertEquals(perNumber, Integer.parseInt(find(lighting, "LAMPS_LISTED_SHIFT = (\\d+)u", "where the count of lamps glass coloured begins")),
@@ -982,7 +982,7 @@ class TraceShaderTest {
 		String resolve = Files.readString(ROOT.resolve("terrain/resolve.frag"));
 		assertTrue(spaced(resolve).contains("if (uLamps.z > 0.5) { if (uLamps.z < 1.5) tracedLampsSteady = texelFetch(uTracedLampsSteady, pixel, 0); } else {"),
 			"the picture read only when it is bound; with 2 neither it nor the neighbours' answers");
-		String renderer = readJava("terrain/TerrainRenderer.java");
+		String renderer = readJava("terrain/FrameRays.java");
 		assertTrue(renderer.contains("lampsSteadied ? 1 : lampsNowhere ? 2 : 0"));
 		// (and no other pass reads it)
 		for (String path : new String[] {"terrain/forward.frag", "foreign/light.frag", "sky/volumetric.frag", "trace/lamps.comp"})
@@ -1163,7 +1163,7 @@ class TraceShaderTest {
 	/** A float constant of the renderer's. */
 	private static float constantFloat(String name) {
 		try {
-			Field field = com.comedymonkey.aetheris.terrain.TerrainRenderer.class.getDeclaredField(name);
+			Field field = Class.forName("com.comedymonkey.aetheris.terrain.FrameRays").getDeclaredField(name);
 			field.setAccessible(true);
 			return field.getFloat(null);
 		} catch (ReflectiveOperationException e) {

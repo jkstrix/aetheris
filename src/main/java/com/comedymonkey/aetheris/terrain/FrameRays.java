@@ -1,0 +1,731 @@
+package com.comedymonkey.aetheris.terrain;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.List;
+import java.util.Map;
+
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
+
+import com.comedymonkey.aetheris.diag.StageTimings;
+import com.comedymonkey.aetheris.gfx.api.BufferBinding;
+import com.comedymonkey.aetheris.gfx.api.BufferDesc;
+import com.comedymonkey.aetheris.gfx.api.BufferUsage;
+import com.comedymonkey.aetheris.gfx.api.FramebufferDesc;
+import com.comedymonkey.aetheris.gfx.api.GfxDevice;
+import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuFramebuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuProgram;
+import com.comedymonkey.aetheris.gfx.api.GpuSampler;
+import com.comedymonkey.aetheris.gfx.api.GpuTexture;
+import com.comedymonkey.aetheris.gfx.api.ImageBinding;
+import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
+import com.comedymonkey.aetheris.gfx.api.TextureBinding;
+import com.comedymonkey.aetheris.gfx.api.TextureDesc;
+import com.comedymonkey.aetheris.gfx.api.TextureFormat;
+import com.comedymonkey.aetheris.memory.MemoryCategory;
+import com.comedymonkey.aetheris.shader.GlslPreprocessor;
+
+/**
+ * The frame's rays, while there is a tracer (SunTracer): the tracer itself, and what the terrain renderer sends it and
+ * takes from it in a frame. The frame's own rays ({@link #trace}): the frame's depth drawn where the tracer reads it,
+ * the mirrored rays' starts, the sun's maps traced from the drawn maps' views, the answers steadied over time (the sun's,
+ * the bounced light's, and the lamps', by {@link #steadyLampShadows}); and the late rays ({@link #traceLate}), sent where
+ * the game draws its blended terrain, for what was drawn over the terrain and for the nearest water and glass.
+ * <p>
+ * What a frame's rays made is read through this class by the passes that come after them: whether there are answers at
+ * all ({@link #tracedLight}), the textures to bind ({@link #bindForLighting}, {@link #sunMap}, {@link #lateRays}), and
+ * their numbers in the frame's block ({@link #putUniforms}). The pictures only the rays use are made the first frame they
+ * are wanted, at the G-buffer's size, and let go of with the G-buffer and when there is no tracer ({@link #closeTargets}).
+ */
+final class FrameRays {
+	/** The share of its lamps' light below which a lamp is faint at a pixel, at the setting "Not for Faint Lamps" (gfx.vk.LampKeeping's FAINT_SHARE). */
+	static final float FAINT_LAMPS_SHARE = 0.02f;
+
+	/** What the rays ask of the renderer. */
+	interface Frame {
+		/** Finds the blended sections in view (or keeps those found already this frame for the view); whether there are any. */
+		boolean gatherBlended(TerrainRenderer.View view);
+
+		/** Draws the blended sections found, into a target, not counted among the sections the frame drew. */
+		void drawBlendedUncounted(GpuFramebuffer target, GpuProgram program, List<TextureBinding> textures);
+
+		/** The game's texture behind a handle: the block atlas, or the lightmap. */
+		GpuTexture texture(long handle, boolean isAtlas);
+
+		/** The view-projection without this frame's jitter. */
+		Matrix4fc steady(TerrainRenderer.View view);
+	}
+
+	private final GfxDevice device;
+	private final GbufferTargets targets;
+	private final FrameUniforms block;
+	private final GpuBuffer uniforms;
+	private final ChosenLights lights;
+	private final SunShadowMaps shadows;
+	private final MovingStructures structures;
+	private final StageTimings timings;
+	private final GpuSampler atlasSampler, layerSampler, lightmapSampler;
+	private final Frame frame;
+	// The rays' passes: the frame's depth where the tracer reads it (trace/depth.comp), the mirrored rays' starts
+	// (trace/mirror.comp) and water's surface for them (trace/water.frag), the sun's answer and the bounced light steadied
+	// over time (trace/denoise.frag, trace/bounce.frag); with light sources, the lamps' traced shadows steadied over time
+	// and their reach kept aside for the light in the air, in one pass (trace/lamps.comp); the late rays' starts
+	// (trace/late.comp) and where the water and glass are for them (trace/seethrough.frag); and the sun's traced maps made
+	// into depth textures (trace/sunmap.frag).
+	private final GpuProgram traceBounceProgram, traceDenoiseProgram, traceLampsProgram, traceMirrorProgram, traceWaterProgram, traceDepthProgram,
+		traceLateProgram, seeThroughProgram, sunMapProgram;
+	/** The tracer, when one is set (setTracer), and whether it has failed (traced shadows are then off until one is set again). */
+	private SunTracer sunTracer;
+	private boolean tracerFailed;
+	private GpuTexture tracedLight;
+	private final float[] tracerLights = new float[63 * 4];
+	private GpuTexture tracerAtlas, tracedMirror, waterDepth, waterDepthBuffer;
+	private GpuFramebuffer waterDepthTarget;
+	/**
+	 * The traced sun's shadow steadied over time: two pictures, this frame's made from the last's, turn about; and beside
+	 * each, in the same target, the colour stained glass gave the sun's light, steadied with it (trace/denoise.frag).
+	 */
+	private final GpuTexture[] steadySun = new GpuTexture[2], steadyTint = new GpuTexture[2];
+	private final GpuFramebuffer[] steadySunTarget = new GpuFramebuffer[2];
+	private int steadyTurn;
+	/** Bounced light gathered over time, likewise two pictures turn about; and how strong it is (0 for none). */
+	private final GpuTexture[] gatheredBounce = new GpuTexture[2];
+	private final GpuFramebuffer[] gatheredBounceTarget = new GpuFramebuffer[2];
+	private boolean bounceTraced;
+	/**
+	 * The lamps' traced shadows steadied over time (shaders/trace/lamps.comp): for each pixel lit by lamps that rays are
+	 * asked about, the share of their direct light that arrives, in red, green and blue. Two pictures that turn about with
+	 * the sun's (steadyTurn), made when first wanted (rays on, light sources in use) and let go of with the G-buffer.
+	 * Whether this frame's has been made, for the lighting pass to read; and whether the one made in the frame before is
+	 * in the other picture, for this frame's to build on.
+	 */
+	private final GpuTexture[] steadyLamps = new GpuTexture[2];
+	private final GpuFramebuffer[] steadyLampsTarget = new GpuFramebuffer[2];
+	private boolean lampsSteadied, lampsKept;
+	/**
+	 * Whether this frame's lamps (those rays are asked about) can light no pixel of the screen at all (LampReach): the
+	 * pass is not run, and the lighting pass is told that no pixel has a steadied share, without reading any.
+	 */
+	private boolean lampsNowhere;
+	/** Where the lamps can light anything this frame, worked out on the CPU (the pass runs only there). */
+	private final LampReach lampReach = new LampReach();
+	/**
+	 * For each of the two steadied pictures, the rectangle outside which it holds nothing (LampReach's form): the pass puts
+	 * back to nothing what it held outside this frame's rectangle before writing anything else.
+	 */
+	private final int[][] steadyLampsHeld = {LampReach.none(), LampReach.none()};
+	/** The pass's rectangles (trace/lamps.comp's LampsRegion), and those numbers as they are sent. */
+	private GpuBuffer lampsRegion;
+	private final ByteBuffer lampsRegionBytes = ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
+	/**
+	 * The lamps' reach as the light in the air reads it (shaders/trace/lamps.comp), at the light in the air's size: kept
+	 * aside after the frame's rays, since by the time the light in the air is drawn the late rays have taken the tracer's
+	 * image over. Made when first wanted (rays, light sources and the light in the air in use); whether made this frame.
+	 */
+	private GpuTexture airLamps;
+	private boolean airLampsMade;
+	/**
+	 * This frame's half of the lamps (RendererSettings.tracedLampRays; docs/phases/15-cost-of-the-frames-rays.md), 0 or 1,
+	 * or -1 where every lamp was asked about (or nothing was traced); and the frames counted for the turn.
+	 */
+	private int lampsHalf = -1, rayTurns;
+	private final float[] mirrorLight = new float[11];
+	private int tracerAtlasWidth, tracerAtlasHeight;
+	/**
+	 * The late rays' answers, when they were sent this frame (SunTracer.traceLate): the sun as rays found it for what the
+	 * game and other mods drew over the terrain, and for the nearest water or glass at each pixel, read by the passes that
+	 * light those. Null when none were sent this frame.
+	 */
+	private GpuTexture lateRays;
+	/** Whether the late rays' sending this frame gathered the blended sections in view already, for the blended pass to use. */
+	private boolean lateGathered;
+	/** Where trace/late.comp says it stored starts, for a tracer that keeps no such buffer (SunTracer.lateGroups); made when first needed. */
+	private GpuBuffer lateGroupsUnused;
+	/**
+	 * The sun's maps as the tracer traced them this frame (SunTracer.sunMaps), made into depth textures the shadow-map code
+	 * reads as it reads the drawn maps, and read in their place by what reads the world from the sun's side: the light in
+	 * the air, the hand, and whatever has no traced answer of its own on the screen. Read only while tracedMapsMade says
+	 * this frame's are in them.
+	 */
+	private final GpuTexture[] tracedMaps = new GpuTexture[2];
+	private final GpuFramebuffer[] tracedMapTargets = new GpuFramebuffer[2];
+	private boolean tracedMapsMade;
+	private final float[] mapViews = new float[32];
+	private final Matrix4f mapView = new Matrix4f();
+
+	FrameRays(GfxDevice device, GlslPreprocessor.SourceLoader shaders, GbufferTargets targets, FrameUniforms block, ChosenLights lights, SunShadowMaps shadows,
+		MovingStructures structures, StageTimings timings, GpuSampler atlasSampler, GpuSampler layerSampler, GpuSampler lightmapSampler, Frame frame) {
+		this.device = device;
+		this.targets = targets;
+		this.block = block;
+		this.uniforms = block.buffer;
+		this.lights = lights;
+		this.shadows = shadows;
+		this.structures = structures;
+		this.timings = timings;
+		this.atlasSampler = atlasSampler;
+		this.layerSampler = layerSampler;
+		this.lightmapSampler = lightmapSampler;
+		this.frame = frame;
+		traceBounceProgram = program(shaders, "trace/bounce", "lib/fullscreen.vert", "trace/bounce.frag");
+		traceDenoiseProgram = program(shaders, "trace/denoise", "lib/fullscreen.vert", "trace/denoise.frag");
+		traceLampsProgram = device.createProgram(ProgramDesc.compute("trace/lamps", GlslPreprocessor.process("trace/lamps.comp", shaders, Map.of()).source()));
+		traceMirrorProgram = device.createProgram(ProgramDesc.compute("trace/mirror",
+			GlslPreprocessor.process("trace/mirror.comp", shaders, Map.of()).source()));
+		traceWaterProgram = program(shaders, "trace/water", "terrain/forward.vert", "trace/water.frag");
+		traceDepthProgram = device.createProgram(ProgramDesc.compute("trace/depth",
+			GlslPreprocessor.process("trace/depth.comp", shaders, Map.of()).source()));
+		traceLateProgram = device.createProgram(ProgramDesc.compute("trace/late", GlslPreprocessor.process("trace/late.comp", shaders, Map.of()).source()));
+		seeThroughProgram = program(shaders, "trace/see-through", "terrain/forward.vert", "trace/seethrough.frag");
+		sunMapProgram = device.createProgram(ProgramDesc.graphics("trace/sun map", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("trace/sunmap.frag", shaders, Map.of("MAP_SIZE", Integer.toString(SunTracer.SUN_MAP_SIZE), "MAP_DEPTH", Float.toString(2 * SunShadowMaps.SHADOW_DEPTH)))
+				.source()));
+	}
+
+	private GpuProgram program(GlslPreprocessor.SourceLoader shaders, String name, String vertex, String fragment) {
+		return device.createProgram(ProgramDesc.graphics(name, GlslPreprocessor.process(vertex, shaders, Map.of()).source(),
+			GlslPreprocessor.process(fragment, shaders, Map.of()).source()));
+	}
+
+	/** The tracer, or null for none. */
+	SunTracer tracer() {
+		return sunTracer;
+	}
+
+	/** Whether there is a tracer that has not failed: rays will be asked for this frame. */
+	boolean usable() {
+		return sunTracer != null && !tracerFailed;
+	}
+
+	/**
+	 * Sets, or with null takes away, the tracer, closing the one there was: nothing of the old tracer's is read again, and
+	 * the pictures only the rays use go (with a new tracer they are made again when first wanted).
+	 */
+	void setTracer(SunTracer tracer) {
+		if (sunTracer != null)
+			sunTracer.close();
+		sunTracer = tracer;
+		tracedLight = null;
+		tracerAtlas = null;
+		tracerFailed = false;
+		lateRays = null;
+		tracedMapsMade = false;
+		// (no rays, nothing to steady: the lamps' pictures go, and the rays' other pictures; with a new tracer they are made
+		// again when first wanted)
+		closeSteadyLamps();
+		closeTracedTargets();
+	}
+
+	/**
+	 * The block atlas was stitched again: the tracer's copy of it is taken again at the next trace, or rays would test
+	 * cutout quads against the old layout at the new meshes' places (review TR2).
+	 */
+	void atlasRemade() {
+		tracerAtlas = null;
+	}
+
+	/** A new frame: no late rays have been sent in it. */
+	void frameBegun() {
+		lateRays = null;
+	}
+
+	/** This frame's answer for the sun's light on solid terrain, or null when no rays were sent this frame (or they failed). */
+	GpuTexture tracedLight() {
+		return tracedLight;
+	}
+
+	/** This frame's mirrored rays' answers, or null when none were sent. */
+	GpuTexture tracedMirror() {
+		return tracedMirror;
+	}
+
+	/** Whether bounced light was traced and gathered this frame. */
+	boolean bounceTraced() {
+		return bounceTraced;
+	}
+
+	/** Whether this frame has traced answers and the sun's maps traced by rays. */
+	boolean answered() {
+		return tracedLight != null && tracedMapsMade;
+	}
+
+	/** The late rays' answers this frame, or null when none were sent. */
+	GpuTexture lateRays() {
+		return lateRays;
+	}
+
+	/** Water's surface as the mirrored and late rays drew it (made with the rays' other pictures). */
+	GpuTexture waterDepth() {
+		return waterDepth;
+	}
+
+	/** Whether the lamps' reach was kept aside for the light in the air this frame, and where. */
+	boolean airLampsMade() {
+		return airLampsMade;
+	}
+
+	GpuTexture airLamps() {
+		return airLamps;
+	}
+
+	/**
+	 * Whether the late rays' sending this frame gathered the blended sections in view already, for the blended pass to use;
+	 * asked once, by the blended pass, and not again until the late rays are next sent.
+	 */
+	boolean takeLateGathered() {
+		boolean gathered = lateGathered;
+		lateGathered = false;
+		return gathered;
+	}
+
+	/** This frame's rays: the frame's depth is drawn where the tracer reads it, and the tracer is asked. */
+	void trace(TerrainRenderer.View view, RendererSettings settings, boolean layerShown) {
+		tracedLight = null;
+		tracedMirror = null;
+		bounceTraced = false;
+		tracedMapsMade = false;
+		lampsHalf = -1;
+		// (what the lamps' steadying made last frame is there to build on only if it was made last frame)
+		boolean lampsLastFrame = lampsSteadied;
+		lampsSteadied = false;
+		lampsNowhere = false;
+		airLampsMade = false;
+		if (sunTracer == null || tracerFailed) {
+			// (no rays will be sent until a tracer is set again, which makes them afresh: nothing is to be steadied)
+			closeTracedTargets();
+			return;
+		}
+		if (!shadows.active() || !settings.engineLighting() || layerShown || targets.gbuffer == null)
+			return;
+		try {
+			GpuTexture image = sunTracer.depthImage(targets.width, targets.height);
+			if (image == null)
+				return;
+			ensureTracedTargets();
+			// (stored by a compute shader, not drawn: shaders/trace/depth.comp says why)
+			device.dispatchCompute(traceDepthProgram, List.of(),
+				List.of(new TextureBinding(0, targets.depthCopy, layerSampler), new TextureBinding(1, targets.normal, layerSampler), new TextureBinding(2, targets.material, layerSampler)),
+				List.of(new ImageBinding(0, image, 0)), uniforms,
+				(sunTracer.imageExtent(image)[0] + 7) / 8, (sunTracer.imageExtent(image)[1] + 7) / 8, 1);
+			// the block atlas, for rays to read where quads have holes: sent when it is first seen and when it is made again
+			GpuTexture blocks = frame.texture(view.atlasHandle(), true);
+			if (blocks != tracerAtlas || blocks.width() != tracerAtlasWidth || blocks.height() != tracerAtlasHeight) {
+				tracerAtlas = blocks;
+				tracerAtlasWidth = blocks.width();
+				tracerAtlasHeight = blocks.height();
+				ByteBuffer pixels = ByteBuffer.allocateDirect(blocks.width() * blocks.height() * 4).order(ByteOrder.nativeOrder());
+				device.readTexture(blocks, 0, pixels);
+				sunTracer.setAtlas(pixels, blocks.width(), blocks.height());
+			}
+			int lit = Math.min(lights.lightCount, 63);
+			for (int i = 0; i < lit; i++) {
+				tracerLights[i * 4] = (float) (lights.lightPlace[i * 3] - view.cameraX());
+				tracerLights[i * 4 + 1] = (float) (lights.lightPlace[i * 3 + 1] - view.cameraY());
+				tracerLights[i * 4 + 2] = (float) (lights.lightPlace[i * 3 + 2] - view.cameraZ());
+				// A light from outside whose maker asked that terrain not stop it is given no reach, and is sent no ray: no pass
+				// reads its answer (the lighting pass, the lamps' steadying and the light in the air all take it as reaching
+				// everywhere), and its rays were the frame's for nothing. (docs/phases/15-cost-of-the-frames-rays.md)
+				tracerLights[i * 4 + 3] = AddedLights.shadowless(lights.lightLook[i * 4 + 3]) ? 0 : lights.lightLook[i * 4];
+			}
+			// Mirrored rays, for still water and smooth blocks. Water is not in the G-buffer, so its surface is drawn first,
+			// depth only, to say where those rays begin.
+			boolean mirroring = settings.tracedReflections() && settings.reflections(), bouncing = settings.tracedBounce() > 0;
+			GpuTexture mirror = mirroring || bouncing ? sunTracer.mirrorImage() : null;
+			if (mirror != null) {
+				device.clearColor(waterDepthTarget, 0, 1, 0, 0, 0);
+				device.clearDepth(waterDepthTarget, 1);
+				boolean blended = frame.gatherBlended(view);
+				// (not counted among the sections drawn: they are drawn for the picture later)
+				if (mirroring && blended)
+					frame.drawBlendedUncounted(waterDepthTarget, traceWaterProgram, List.of());
+				// (the pass's number tells the shader whether mirrored rays are wanted, or the image only cleared for bounced light)
+				block.sendPass(mirroring ? 1 : 0);
+				device.dispatchCompute(traceMirrorProgram, List.of(),
+					List.of(new TextureBinding(0, targets.depthCopy, layerSampler), new TextureBinding(1, targets.normal, layerSampler), new TextureBinding(2, targets.material, layerSampler),
+						new TextureBinding(3, waterDepth, layerSampler)),
+					List.of(new ImageBinding(0, mirror, 0)), uniforms, (sunTracer.imageExtent(mirror)[0] + 7) / 8, (sunTracer.imageExtent(mirror)[1] + 7) / 8, 1);
+				for (int i = 0; i < 3; i++) {
+					mirrorLight[i] = block.bytes.getFloat(FrameUniforms.SUN_COLOR + i * 4);
+					mirrorLight[3 + i] = block.bytes.getFloat(FrameUniforms.SKY_COLOR + i * 4);
+					mirrorLight[6 + i] = block.bytes.getFloat(FrameUniforms.FOG_COLOR + i * 4);
+				}
+				mirrorLight[9] = view.daylight();
+				mirrorLight[10] = (mirroring ? 1 : 0) + (bouncing ? 2 : 0);
+			}
+			// the sun's maps, traced with this frame's rays from the drawn maps' own views, for what reads them
+			for (int i = 0; i < 2; i++)
+				shadows.matrix(i).invert(mapView).get(mapViews, i * 16);
+			GpuBuffer maps = sunTracer.sunMaps(mapViews, 2 * SunShadowMaps.SHADOW_DEPTH);
+			sunTracer.setBentLight(settings.tracedRefraction());
+			// (half the lamps at each pixel where so set, the half changing every frame: the lighting pass and the lamps'
+			// steadying are told which, uRayShares and the lamps' region)
+			int half = settings.tracedLampRays() >= 2 ? rayTurns++ & 1 : -1;
+			sunTracer.setRayShares(half < 0 ? 0 : 1 + half, settings.tracedBounceRays());
+			sunTracer.setFaintLamps(settings.tracedFaintLamps() >= 2 ? FAINT_LAMPS_SHARE : 0);
+			tracedLight = sunTracer.trace(view.cameraX(), view.cameraY(), view.cameraZ(), block.bytes.getInt(FrameUniforms.CAMERA_BLOCK), block.bytes.getInt(FrameUniforms.CAMERA_BLOCK + 4), block.bytes.getInt(FrameUniforms.CAMERA_BLOCK + 8), block.bytes.getFloat(FrameUniforms.CAMERA_FRACTION),
+				block.bytes.getFloat(FrameUniforms.CAMERA_FRACTION + 4), block.bytes.getFloat(FrameUniforms.CAMERA_FRACTION + 8), block.bytes.getFloat(FrameUniforms.SUN_DIRECTION), block.bytes.getFloat(FrameUniforms.SUN_DIRECTION + 4), block.bytes.getFloat(FrameUniforms.SUN_DIRECTION + 8), tracerLights, lit,
+				mirror != null ? mirrorLight : null);
+			if (tracedLight != null && maps != null)
+				makeTracedMaps(maps);
+			lampsHalf = tracedLight != null ? half : -1;
+			tracedMirror = tracedLight != null && mirroring ? mirror : null;
+			bounceTraced = tracedLight != null && mirror != null && bouncing;
+			if (tracedLight != null) {
+				// the sun's answer and the colour glass gave it, steadied over time (shaders/trace/denoise.frag)
+				steadyTurn ^= 1;
+				device.drawFullscreen(traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(0, tracedLight, layerSampler),
+					new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, steadySun[steadyTurn ^ 1], lightmapSampler),
+					new TextureBinding(3, steadyTint[steadyTurn ^ 1], lightmapSampler)), uniforms);
+				// (the bounced light's pictures are held only while it is gathered; switched on again, it starts from none, as
+				// after a change of the frame's size)
+				if (!bouncing)
+					closeBounce();
+				if (bounceTraced) {
+					ensureBounce();
+					device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], List.of(new TextureBinding(0, mirror, layerSampler),
+						new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler),
+						new TextureBinding(3, targets.normal, layerSampler)), uniforms);
+				}
+				// the lamps' answers, while they are still in the tracer's image: steadied for the lighting pass, and kept aside
+				// for the light in the air, which is drawn after the late rays have taken the image over
+				if (lights.lightCount > 0) {
+					timings.begin(TerrainRenderer.LAMP_SHADOWS);
+					steadyLampShadows(view, settings, lampsLastFrame);
+					timings.end(TerrainRenderer.LAMP_SHADOWS);
+				}
+			}
+		} catch (RuntimeException e) {
+			// the shadow maps are still there: traced shadows stop, and the picture goes on with the maps
+			tracerFailed = true;
+			tracedLight = null;
+			tracedMirror = null;
+			org.slf4j.LoggerFactory.getLogger("Aetheris").error("Traced shadows failed and are off until switched on again; the shadow maps are used", e);
+		}
+	}
+
+	/**
+	 * The lamps' traced shadows steadied over time, made from this frame's rays into the picture of this turn, building on
+	 * the other turn's when that was made last frame; and the lamps' answers kept aside for the light in the air, at its
+	 * size, while they are still in the tracer's image (the late rays store their starts and answers in that same image,
+	 * trace/late.comp, before the light in the air is drawn). One pass for both, shaders/trace/lamps.comp. Only while light
+	 * sources are in use and sorted into the grid (the lamps rays are asked about are among them; the carried light is not
+	 * asked about), and the air's only while the light in the air is drawn.
+	 * <p>
+	 * Only where the lamps rays are asked about can light anything: the rectangle of the screen their spheres of reach
+	 * cover (LampReach). Where they cover none of it the pass is not run, and the lighting pass is told that no pixel has
+	 * a steadied share (which is what the whole picture would have held). Otherwise the pass's groups are sent over that
+	 * rectangle, and over what this turn's picture held outside it from the last time it was made, put back to nothing:
+	 * the picture then holds outside the rectangle the nothing the pass would have written there, and the lighting pass
+	 * and the next frame's pass read it as before.
+	 *
+	 * @param lastFrame whether the other turn's picture was made last frame
+	 */
+	private void steadyLampShadows(TerrainRenderer.View view, RendererSettings settings, boolean lastFrame) {
+		// (there is always a grid while there are lamps: it is made with the first of them)
+		if (lights.lightCells == null)
+			return;
+		lampReach.begin(targets.width, targets.height);
+		// the matrix the G-buffer was drawn with, jitter and all, which the pass works its places out with (uInverseViewProjection)
+		Matrix4fc matrix = view.viewProjection();
+		int traced = Math.min(lights.lightCount, 63);
+		for (int i = 0; i < traced; i++)
+			if (!AddedLights.shadowless(lights.lightLook[i * 4 + 3]))
+				lampReach.add(matrix, (float) (lights.lightPlace[i * 3] - view.cameraX()), (float) (lights.lightPlace[i * 3 + 1] - view.cameraY()),
+					(float) (lights.lightPlace[i * 3 + 2] - view.cameraZ()), lights.lightLook[i * 4]);
+		int[] region = lampReach.region();
+		if (LampReach.isEmpty(region)) {
+			lampsNowhere = true;
+			return;
+		}
+		if (steadyLamps[0] == null) {
+			for (int i = 0; i < 2; i++) {
+				// (the share in red, green and blue, ten bits each, and whether it holds in alpha: lib/lighting.glsl)
+				steadyLamps[i] = targets.layer("lamp shadows, steadied " + i, TextureFormat.RGB10_A2);
+				steadyLampsTarget[i] = device.createFramebuffer(new FramebufferDesc("lamp shadows, steadied " + i, List.of(steadyLamps[i]), null));
+				device.clearColor(steadyLampsTarget[i], 0, 0, 0, 0, 0);
+				steadyLampsHeld[i] = LampReach.none();
+			}
+			lastFrame = false;
+		}
+		boolean air = settings.volumetric() > 0;
+		if (air && airLamps == null)
+			airLamps = device.createTexture(TextureDesc.of("g-buffer/lamps' reach for the air", Math.max(1, targets.width / 2), Math.max(1, targets.height / 2),
+				TextureFormat.RG32UI, MemoryCategory.FRAME));
+		if (lampsRegion == null)
+			lampsRegion = device.createBuffer(new BufferDesc("lamp shadows' region", lampsRegionBytes.capacity(), BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+		int[] area = LampReach.join(region, steadyLampsHeld[steadyTurn]);
+		lampsRegionBytes.putInt(0, region[0]).putInt(4, region[1]).putInt(8, region[2]).putInt(12, region[3]);
+		// (and which half of the lamps each pixel's rays asked about, 0 for all of them: trace/lamps.comp's uArea.w)
+		lampsRegionBytes.putInt(16, area[0]).putInt(20, area[1]).putInt(24, air ? 1 : 0).putInt(28, lampsHalf < 0 ? 0 : 1 + lampsHalf);
+		device.writeBuffer(lampsRegion, 0, lampsRegionBytes);
+		device.pushDebugGroup("lamp shadows, steadied");
+		lampsKept = lastFrame;
+		writeLamps(settings);
+		List<ImageBinding> images = air ? List.of(new ImageBinding(0, steadyLamps[steadyTurn], 0), new ImageBinding(1, airLamps, 0))
+			: List.of(new ImageBinding(0, steadyLamps[steadyTurn], 0));
+		device.dispatchCompute(traceLampsProgram, List.of(new BufferBinding(0, lampsRegion)), List.of(new TextureBinding(0, tracedLight, layerSampler),
+			new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, steadyLamps[steadyTurn ^ 1], lightmapSampler),
+			new TextureBinding(3, targets.normal, layerSampler), new TextureBinding(4, lights.lightCells, layerSampler),
+			new TextureBinding(5, frame.texture(view.lightmapHandle(), false), lightmapSampler)), images, uniforms,
+			LampReach.groups(area[0], area[2]), LampReach.groups(area[1], area[3]), 1);
+		device.popDebugGroup();
+		steadyLampsHeld[steadyTurn] = region;
+		lampsSteadied = true;
+		airLampsMade = air;
+	}
+
+	/**
+	 * Makes the pictures only the rays' passes use, the first frame rays are sent at the G-buffer's size: the sun's answer
+	 * and its colour steadied over time, and water's surface for the mirrored and late rays. With rays off, or failed, they
+	 * are never made, which at 3840x2160 is about 190 MB not taken. The bounced light's are made apart (ensureBounce).
+	 */
+	private void ensureTracedTargets() {
+		if (steadySun[0] != null)
+			return;
+		for (int i = 0; i < 2; i++) {
+			steadySun[i] = targets.layer("traced sun, steadied " + i, TextureFormat.R32F);
+			// (ten bits a colour: steadied a little at a time, eight bits would stop short of the colour by a few steps)
+			steadyTint[i] = targets.layer("traced sun's colour, steadied " + i, TextureFormat.RGB10_A2);
+			steadySunTarget[i] = device.createFramebuffer(new FramebufferDesc("traced sun, steadied " + i, List.of(steadySun[i], steadyTint[i]), null));
+			device.clearColor(steadySunTarget[i], 0, 1, 0, 0, 0);
+			device.clearColor(steadySunTarget[i], 1, 1, 1, 1, 1);
+		}
+		waterDepth = targets.layer("water's surface", TextureFormat.R32F);
+		waterDepthBuffer = targets.layer("water's surface, depth", TextureFormat.DEPTH32F);
+		waterDepthTarget = device.createFramebuffer(new FramebufferDesc("water's surface", List.of(waterDepth), waterDepthBuffer));
+	}
+
+	/**
+	 * Makes the bounced light's two pictures the first frame it is gathered (about 127 MB at 3840x2160), cleared to no
+	 * light as they were when they were made with the G-buffer.
+	 */
+	private void ensureBounce() {
+		if (gatheredBounce[0] != null)
+			return;
+		for (int i = 0; i < 2; i++) {
+			gatheredBounce[i] = targets.layer("bounced light " + i, TextureFormat.RGBA16F);
+			gatheredBounceTarget[i] = device.createFramebuffer(new FramebufferDesc("bounced light " + i, List.of(gatheredBounce[i]), null));
+			device.clearColor(gatheredBounceTarget[i], 0, 0, 0, 0, 0);
+		}
+	}
+
+	/** Lets go of the bounced light's pictures (when it is not gathered, with the rays' other pictures, and with the G-buffer). */
+	private void closeBounce() {
+		if (gatheredBounce[0] == null)
+			return;
+		for (int i = 0; i < 2; i++) {
+			gatheredBounceTarget[i].close();
+			gatheredBounce[i].close();
+			gatheredBounceTarget[i] = null;
+			gatheredBounce[i] = null;
+		}
+	}
+
+	/** Lets go of every picture only the rays' passes use (with the G-buffer, and when there are no rays to send). */
+	private void closeTracedTargets() {
+		closeBounce();
+		if (steadySun[0] == null)
+			return;
+		for (int i = 0; i < 2; i++) {
+			steadySunTarget[i].close();
+			steadySun[i].close();
+			steadyTint[i].close();
+			steadySunTarget[i] = null;
+			steadySun[i] = null;
+			steadyTint[i] = null;
+		}
+		waterDepthTarget.close();
+		waterDepth.close();
+		waterDepthBuffer.close();
+		waterDepthTarget = null;
+		waterDepth = null;
+		waterDepthBuffer = null;
+	}
+
+	/** Lets go of the lamps' steadied pictures (with the G-buffer, and when there are no rays to steady). */
+	private void closeSteadyLamps() {
+		lampsSteadied = false;
+		lampsNowhere = false;
+		airLampsMade = false;
+		if (airLamps != null) {
+			airLamps.close();
+			airLamps = null;
+		}
+		if (steadyLamps[0] == null)
+			return;
+		for (int i = 0; i < 2; i++) {
+			steadyLampsTarget[i].close();
+			steadyLamps[i].close();
+			steadyLampsTarget[i] = null;
+			steadyLamps[i] = null;
+			steadyLampsHeld[i] = LampReach.none();
+		}
+	}
+
+	/** Sends the lamps' four numbers alone (uLamps); everything else in the block stays as {@link #writeUniforms} last sent it. */
+	private void writeLamps(RendererSettings settings) {
+		putLamps(block.bytes, FrameUniforms.LAMPS, settings);
+		block.sendMember(FrameUniforms.LAMPS);
+	}
+
+	private void putLamps(ByteBuffer into, int at, RendererSettings settings) {
+		// (z: 1 with this frame's steadied picture bound, 2 when no pixel has a steadied share and nothing is to be read)
+		into.putFloat(at, settings.eyeBlockLight()).putFloat(at + 4, settings.eyeSkyLight()).putFloat(at + 8, lampsSteadied ? 1 : lampsNowhere ? 2 : 0)
+			.putFloat(at + 12, lampsKept ? 1 : 0);
+	}
+
+	/**
+	 * Fills the depth textures of the sun's traced maps from what the tracer traced (shaders/trace/sunmap.frag), recorded
+	 * a little farther from the sun as the drawn maps are.
+	 */
+	private void makeTracedMaps(GpuBuffer traced) {
+		for (int i = 0; i < 2; i++) {
+			if (tracedMaps[i] == null) {
+				tracedMaps[i] = device.createTexture(TextureDesc.of("traced sun map " + i, SunTracer.SUN_MAP_SIZE, SunTracer.SUN_MAP_SIZE, TextureFormat.DEPTH32F,
+					MemoryCategory.FRAME));
+				tracedMapTargets[i] = device.createFramebuffer(new FramebufferDesc("traced sun map " + i, List.of(), tracedMaps[i]));
+				if (!tracedMapTargets[i].isComplete())
+					throw new IllegalStateException("a traced sun map could not be built: " + tracedMapTargets[i].status());
+			}
+			// (which map rides in the culling pass's number)
+			block.sendPass(i);
+			device.drawFullscreenDepth(sunMapProgram, tracedMapTargets[i], List.of(), List.of(new BufferBinding(0, traced)), uniforms);
+		}
+		tracedMapsMade = true;
+	}
+
+	/**
+	 * The sun's map to read in place of drawn map {@code i}: with rays, the one traced this frame (for the passes that
+	 * read the world from the sun's side, and what has no traced answer of its own); otherwise the drawn one.
+	 */
+	GpuTexture sunMap(int i) {
+		return tracedMapsMade ? tracedMaps[i] : shadows.depth(i);
+	}
+
+	/**
+	 * The late rays (SunTracer.traceLate), sent where the game draws its blended terrain, by when it has drawn the
+	 * entities, block entities and whatever other mods draw over the terrain: from each of those pixels, and from each
+	 * pixel whose nearest thing is water or glass, a ray towards the sun, its start stored by shaders/trace/late.comp. The
+	 * water and glass are drawn first, depth only, to say where they are (shaders/trace/seethrough.frag), into the
+	 * picture the mirrored rays' water was drawn into earlier in the frame, which has been read by now.
+	 *
+	 * @return whether rays were sent, and their answers are to be read
+	 */
+	boolean traceLate(TerrainRenderer.View view, RendererSettings settings, boolean layerShown) {
+		lateRays = null;
+		if (sunTracer == null || tracedLight == null || tracerFailed || layerShown || !targets.fits(view))
+			return false;
+		boolean blended = frame.gatherBlended(view);
+		lateGathered = true;
+		boolean foreign = settings.relightForeign() && settings.engineLighting();
+		boolean structuresSeeThrough = structures.anyBlended();
+		if (!foreign && !blended && !structuresSeeThrough)
+			return false;
+		GpuTexture image = sunTracer.lateImage();
+		if (image == null)
+			return false;
+		device.pushDebugGroup("late rays");
+		try {
+			device.clearColor(waterDepthTarget, 0, 1, 0, 0, 0);
+			if (blended || structuresSeeThrough) {
+				device.clearDepth(waterDepthTarget, 1);
+				// (not counted among the sections drawn: they are drawn for the picture next)
+				frame.drawBlendedUncounted(waterDepthTarget, seeThroughProgram, List.of(new TextureBinding(0, frame.texture(view.atlasHandle(), true), atlasSampler)));
+				// and the glass and water of moving structures, which are drawn with the terrain's (MovingStructures)
+				structures.drawSeeThrough(waterDepthTarget, List.of(new TextureBinding(0, frame.texture(view.atlasHandle(), true), atlasSampler)), uniforms, frame.steady(view),
+					view.cameraX(), view.cameraY(), view.cameraZ());
+			}
+			// (the pass's number tells the shader whether what others drew is to be given rays: only while it is relit; and it
+			// says in the tracer's buffer whether it stored any start, or in one of the renderer's own for a tracer with none)
+			block.sendPass(foreign ? 1 : 0);
+			GpuBuffer groups = sunTracer.lateGroups();
+			if (groups == null) {
+				if (lateGroupsUnused == null)
+					lateGroupsUnused = device.createBuffer(new BufferDesc("late rays' groups, for a tracer that keeps none", 256, BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
+				groups = lateGroupsUnused;
+			}
+			device.dispatchCompute(traceLateProgram, List.of(new BufferBinding(0, groups)),
+				List.of(new TextureBinding(0, targets.sharedDepth, layerSampler), new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, targets.albedo, layerSampler),
+					new TextureBinding(3, waterDepth, layerSampler)),
+				List.of(new ImageBinding(0, image, 0)), uniforms, (sunTracer.imageExtent(image)[0] + 7) / 8, (sunTracer.imageExtent(image)[1] + 7) / 8, 1);
+			lateRays = sunTracer.traceLate();
+		} catch (RuntimeException e) {
+			// the shadow maps are still there: traced shadows stop, and the picture goes on with the maps
+			tracerFailed = true;
+			lateRays = null;
+			org.slf4j.LoggerFactory.getLogger("Aetheris").error("Traced shadows failed and are off until switched on again; the shadow maps are used", e);
+		} finally {
+			device.popDebugGroup();
+		}
+		return lateRays != null;
+	}
+
+
+	/**
+	 * Binds what the lighting pass reads of this frame's rays: the sun's answer and its colour steadied, each lamp's colour
+	 * through glass, the bounced light gathered, the lamps' shares steadied, and the mirrored rays' answers, each where it
+	 * was made this frame.
+	 */
+	void bindForLighting(List<TextureBinding> layers) {
+		if (tracedLight != null) {
+			layers.add(new TextureBinding(12, tracedLight, layerSampler));
+			layers.add(new TextureBinding(15, steadySun[steadyTurn], layerSampler));
+			layers.add(new TextureBinding(24, steadyTint[steadyTurn], layerSampler));
+			// (each lamp's colour through glass, where the tracer keeps them)
+			GpuTexture lampColours = sunTracer != null ? sunTracer.lampColourImage() : null;
+			if (lampColours != null)
+				layers.add(new TextureBinding(23, lampColours, layerSampler));
+			if (bounceTraced)
+				layers.add(new TextureBinding(16, gatheredBounce[steadyTurn], layerSampler));
+			if (lampsSteadied)
+				layers.add(new TextureBinding(10, steadyLamps[steadyTurn], layerSampler));
+		}
+		if (tracedMirror != null)
+			layers.add(new TextureBinding(14, tracedMirror, layerSampler));
+	}
+
+	/**
+	 * Puts what this frame's rays made in the frame's block: uEntityShadow (whether far terrain was in the rays, whether the
+	 * sun, the mirrors and the bounced light were traced), uRayShares and uLamps.
+	 *
+	 * @param farTraced whether far terrain was in this frame's rays, so that its pixels too read the traced answer
+	 */
+	void putUniforms(ByteBuffer u, RendererSettings settings, boolean farTraced) {
+		u.putFloat(FrameUniforms.ENTITY_SHADOW, farTraced ? 1 : 0);
+		u.putFloat(FrameUniforms.ENTITY_SHADOW + 4, tracedLight != null ? 1 : 0).putFloat(FrameUniforms.ENTITY_SHADOW + 8, tracedMirror != null ? 1 : 0)
+			.putFloat(FrameUniforms.ENTITY_SHADOW + 12, bounceTraced ? settings.tracedBounce() : 0);
+		u.putFloat(FrameUniforms.RAY_SHARES, tracedLight != null && lampsHalf >= 0 ? 2 : 1).putFloat(FrameUniforms.RAY_SHARES + 4, Math.max(lampsHalf, 0))
+			.putFloat(FrameUniforms.RAY_SHARES + 8, 0).putFloat(FrameUniforms.RAY_SHARES + 12, 0);
+		putLamps(u, FrameUniforms.LAMPS, settings);
+	}
+
+	/** Lets go of every picture only the rays use, the lamps' among them (with the G-buffer). */
+	void closeTargets() {
+		closeTracedTargets();
+		closeSteadyLamps();
+	}
+
+	/** Closes the tracer, the rays' passes and what they made (with the renderer, after the tracer has been taken away). */
+	void close() {
+		traceDepthProgram.close();
+		traceMirrorProgram.close();
+		traceDenoiseProgram.close();
+		traceLampsProgram.close();
+		if (lampsRegion != null)
+			lampsRegion.close();
+		traceBounceProgram.close();
+		traceWaterProgram.close();
+		traceLateProgram.close();
+		if (lateGroupsUnused != null)
+			lateGroupsUnused.close();
+		seeThroughProgram.close();
+		sunMapProgram.close();
+		for (int i = 0; i < 2; i++)
+			if (tracedMaps[i] != null) {
+				tracedMapTargets[i].close();
+				tracedMaps[i].close();
+			}
+	}
+}
