@@ -26,6 +26,26 @@ class EngineShadersTest {
 	}
 
 	@Test
+	void theStillGrainsMoveWithTheJittersPhaseOnlyWhileTheWorldIsShiftedAndTheSwitchIsOn() throws java.io.IOException {
+		// (review SH18) the same interleaved gradient noise as each had, moved by Jimenez's step for each phase
+		String number = java.nio.file.Files.readString(GlslCompiling.ROOT.resolve("lib/pixel_number.glsl")).replaceAll("\\s+", " ");
+		org.junit.jupiter.api.Assertions.assertTrue(number.contains("vec2 pixel = gl_FragCoord.xy; if (uCameraFraction.w > 0.5 && uJitter.w > 0.0) pixel += 5.588238 * uJitter.z; "
+			+ "return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));"));
+		// used by the four still patterns, and none of them keeps its own still number
+		for (String path : new String[] {"far/terrain.frag", "terrain/gbuffer.frag", "sky/volumetric.frag", "foreign/light.frag"}) {
+			String source = java.nio.file.Files.readString(GlslCompiling.ROOT.resolve(path));
+			org.junit.jupiter.api.Assertions.assertTrue(source.contains("#include \"lib/pixel_number.glsl\"") && source.contains("pixelNumberNow()"), path);
+			org.junit.jupiter.api.Assertions.assertFalse(source.contains("52.9829189"), path);
+		}
+		// the renderer says whether it is on in the camera's fraction's fourth, after the camera's own line has put nought there
+		String renderer = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("aetheris.mainSources"))
+			.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java"));
+		int camera = renderer.indexOf(".putFloat(FrameUniforms.CAMERA_FRACTION + 12, 0);"), on = renderer.indexOf("u.putFloat(FrameUniforms.CAMERA_FRACTION + 12, MOVING_GRAINS ? 1 : 0);");
+		org.junit.jupiter.api.Assertions.assertTrue(camera > 0 && on > camera);
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.movingGrains\", \"false\"))"));
+	}
+
+	@Test
 	void theTerrainsOwnPassesCompile() {
 		compiles("lib/fullscreen.vert", Map.of());
 		compiles("terrain/gbuffer.vert", Map.of("SECTION_TABLE", ""));

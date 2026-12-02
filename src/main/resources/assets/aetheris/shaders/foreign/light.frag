@@ -37,6 +37,7 @@ layout(binding = 12) uniform sampler2D uLateRays;
 
 #include "lib/lighting.glsl"
 #include "lib/late_rays.glsl"
+#include "lib/pixel_number.glsl"
 
 in vec2 vScreen;
 
@@ -105,7 +106,8 @@ void main() {
 		// Each pixel looks at places a little differently spread (turned by an amount that differs from pixel to pixel),
 		// so that where one of the places crosses the edge of something, the change falls on scattered pixels and not
 		// along a line.
-		float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.28318530718;
+		// (still, or moving while a temporal filter is on: lib/pixel_number.glsl)
+		float turn = pixelNumberNow() * 6.28318530718;
 		mat2 spread = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * reach;
 		vec2 sum = vec2(0.0);
 		for (int dy = -2; dy <= 2; dy++)

@@ -15,6 +15,7 @@ layout(early_fragment_tests) in;
 #include "lib/terrain_frame.glsl"
 #define FAR_FRAGMENT
 #include "far/quad.glsl"
+#include "lib/pixel_number.glsl"
 
 // Which chunks the game's own terrain is drawn for, a bit a chunk, 128 chunks by 128, each chunk at its own
 // coordinates' lowest seven bits (far/render/FarTerrainRenderer).
@@ -114,7 +115,8 @@ void main() {
 	// coarser one shows in exactly the pixels the finer has left: one number a pixel, the same for both, decides which
 	// of them has it. Each level is whole under the other throughout the band, so there is no edge between them to
 	// crack, and nothing changes at once.
-	float pixelNumber = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+	// (still, or moving while a temporal filter is on: lib/pixel_number.glsl)
+	float pixelNumber = pixelNumberNow();
 	float mine = vFade.z * (1.0 - smoothstep(vFade.y, vFade.y * (1.0 + uFar.w), away));
 	if (pixelNumber >= mine)
 		discard;

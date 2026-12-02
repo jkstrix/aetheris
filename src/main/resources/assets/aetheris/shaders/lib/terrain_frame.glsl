@@ -16,6 +16,8 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// from the world's origin lose no precision. (uCameraBlock.w: 1 when the passes that write the picture add the
 	// screen's grain, lib/screen_grain.glsl)
 	ivec4 uCameraBlock;
+	// (uCameraFraction.w: 1 when the engine's still patterns of grain move from frame to frame while a temporal filter is
+	// on, lib/pixel_number.glsl)
 	vec4 uCameraFraction;
 	// the six planes of the view; a point is inside when dot(plane.xyz, point) + plane.w is not negative
 	vec4 uFrustum[6];

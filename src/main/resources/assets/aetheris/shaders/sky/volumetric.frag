@@ -19,6 +19,7 @@
 #include "lib/clouds.glsl"
 #include "lib/lamps.glsl"
 #include "lib/light_pictures.glsl"
+#include "lib/pixel_number.glsl"
 
 // the depth of everything drawn so far (the game's own depth buffer)
 layout(binding = 0) uniform sampler2D uDepth;
@@ -403,7 +404,8 @@ void main() {
 	// fourteen blocks, with all the air out to 112 blocks counting alike, as it first was, the gaps between leaves were
 	// stepped over and the open air beyond the tree drowned what little was caught: no shafts at all.)
 	// (a grain that is even over every small patch of pixels, so it reads as smoothness and not as speckle)
-	float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+	// (still, or moving while a temporal filter is on: lib/pixel_number.glsl)
+	float grain = pixelNumberNow();
 	const float NEAR = 44.0;
 	float lit = 0.0, before = 0.0;
 	// As many steps as the line's length needs: the steps fall where they would on the longest line, and a line that

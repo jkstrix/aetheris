@@ -10,6 +10,7 @@
 #include "lib/rift.glsl"
 #include "lib/glass.glsl"
 #include "lib/endvoid.glsl"
+#include "lib/pixel_number.glsl"
 
 layout(binding = 0) uniform sampler2D uAtlas;
 // the same layout as the atlas, holding each texture's LabPBR maps (PbrAtlases)
@@ -111,7 +112,8 @@ void main() {
 			float stride = 1.0 / float(RELIEF_STEPS);
 			// Each pixel begins its steps a different fraction of a step down. Begun alike, every pixel's steps fall at the
 			// same depths, and the depths show as bands (the project owner saw them as horizontal lines on a floor).
-			float depth = -stride * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+			// (still, or moving while a temporal filter is on: lib/pixel_number.glsl)
+			float depth = -stride * pixelNumberNow();
 			float surface = reliefDepth(vUv);
 			// A point at the very top of the relief cannot be passed by the line of sight, nor shaded by relief: and that
 			// is every point of a texture that has no height map at all, which used to cost eight readings here, and

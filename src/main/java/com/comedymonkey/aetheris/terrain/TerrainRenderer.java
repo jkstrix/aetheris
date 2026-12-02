@@ -246,6 +246,16 @@ public final class TerrainRenderer implements AutoCloseable {
 	private GpuFramebuffer blendedTarget;
 	private long blendedTargetColour;
 	/**
+	 * Whether the engine's still patterns of grain (far terrain's dissolve between levels of detail and at its end, where the
+	 * relief's walk begins, where the light in the air's steps begin, the relight's turned spread) move from frame to frame
+	 * with the jitter's phase while the world is shifted for a temporal filter, DLSS or the engine's own (review SH18;
+	 * lib/pixel_number.glsl): the filter then makes of each its average, the dissolves cross-fades, the shafts and the relief
+	 * without their grain. Nothing changes with no temporal filter on. Free. Off by default until the owner has seen how DLSS
+	 * takes a moving dither (a flicker on the dissolve is what to look for); {@code -Daetheris.movingGrains=true} turns it
+	 * on. Read once.
+	 */
+	static final boolean MOVING_GRAINS = Boolean.parseBoolean(System.getProperty("aetheris.movingGrains", "false"));
+	/**
 	 * Motion vectors (stage U2 of docs/architecture/13-upscaling-and-frame-generation.md): for every pixel, where its
 	 * surface was on the screen last frame (upscale/motion.frag). Made at the frame's size once the world is drawn, while
 	 * they are wanted; the texture is made when first wanted and let go of when no longer.
@@ -1835,6 +1845,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		u.putInt(FrameUniforms.CAMERA_BLOCK + 12, SCREEN_GRAIN ? 1 : 0);
 		u.putFloat(FrameUniforms.JITTER, view.jitterX()).putFloat(FrameUniforms.JITTER + 4, view.jitterY()).putFloat(FrameUniforms.JITTER + 8, view.jitterPhase())
 			.putFloat(FrameUniforms.JITTER + 12, view.jitterPhases());
+		// whether the still patterns of grain move with the jitter's phase while the world is shifted (review SH18), in the
+		// camera's fraction's spare fourth
+		u.putFloat(FrameUniforms.CAMERA_FRACTION + 12, MOVING_GRAINS ? 1 : 0);
 		// last frame's main view without its jitter, and how far the camera has moved since (worked out in doubles, so a
 		// camera far from the world's origin loses nothing)
 		motionPrevious.get(FrameUniforms.MOTION_PREVIOUS, u);
