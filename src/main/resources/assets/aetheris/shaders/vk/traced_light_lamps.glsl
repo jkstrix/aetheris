@@ -47,7 +47,8 @@ struct KeptFrame {
 	                // the light grid's lists (review LMP4; it held the switches to compare, gone: open item RT30); w: the faint
 	                // lamps' share (a float: a lamp giving a rough pixel less of its lamps' light is asked in turn, review LMP6:
 	                // the setting tracedFaintLamps), 0 for none
-	uvec4 cells;    // xy: where the light grid's lists are (LightCells, LampKeeping.tellCells); zw: unused (the lamps' volumes and
+	uvec4 cells;    // xy: where the light grid's lists are (LightCells, LampKeeping.tellCells); z: 1 where a lamp's picture is
+	                // asked before its ray is formed (keptPicture, LampKeeping.PICTURE_FIRST); w: unused (the lamps' volumes and
 	                // the rays' counts of how each lamp was answered were here, gone: open item RT30)
 	KeptLamp lamp[KEPT_LAMPS];
 	vec4 lampAt[KEPT_LAMPS];  // where each light is from the window's first block, and how far round it the shapes count (for the keeping shader)
@@ -59,6 +60,24 @@ layout(set = 0, binding = 11, std430) readonly buffer KeptFrames {
 
 int keptFrameAt() {
 	return frame.bases.x / MOST_INSTANCES;
+}
+
+// What every lamp's ray at a pixel reads of the frame's words, read once a pixel (keptForPixel, review LMP12): whether the
+// lamps are kept this frame, where their pictures and the words of what lies near each lamp are, how far the window's first
+// block is from the camera, and whether a lamp's picture is asked before its ray is formed (LampKeeping.PICTURE_FIRST, in
+// cells.z). They were read again for every lamp: the compiler cannot carry them past the ray queries and the writes
+// through addresses. The same numbers.
+int keptOn, keptFirst;
+uvec2 keptMaps, keptHashes;
+vec3 keptShift;
+
+void keptForPixel() {
+	int at = keptFrameAt();
+	keptOn = kept[at].window.w;
+	keptMaps = kept[at].maps.xy;
+	keptHashes = kept[at].grids.zw;
+	keptShift = vec3(kept[at].offset.xyz) + farFrames[at].within.xyz;
+	keptFirst = int(kept[at].cells.z);
 }
 
 // The lights each cell of the renderer's light grid lists (terrain.ChosenLights; four-block cells, 32 by 16 by 32 of them),
@@ -162,7 +181,7 @@ float nearStops(uint slot, vec3 way, float away, vec2 jitter) {
 	// jitter, which is the pixel's own each frame.
 	vec2 pick = vec2(hash(vec3(jitter, away) * 173.0), hash(vec3(jitter.yx, away) * 191.0));
 	ivec2 texel = clamp(ivec2(floor(at + pick)), ivec2(0), ivec2(NEAR_SIZE - 1));
-	KeptWords maps = KeptWords(kept[keptFrameAt()].maps.xy);
+	KeptWords maps = KeptWords(keptMaps);
 	uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);
 	uint word = maps.word[base + uint(texel.y * NEAR_SIZE + texel.x)];
 	if ((word & 0xFFFFu) == NEAR_UNKNOWN)
@@ -279,33 +298,62 @@ float clearUntil(vec3 begin, vec3 end) {
 // draws the answer within the sphere is a hash of its own, apart from the one that chose the ray's place on the ball.
 // Whether the ray counts as thrown down is not asked here: it matters only within the sphere, where the picture has it
 // folded in, as the lamps' loop draws it.)
-int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, vec3 place, float turn, bool own) {
-	int at = keptFrameAt();
-	if (kept[at].window.w == 0 || i >= KEPT_LAMPS)
-		return -1;
-	// (whether the picture is to be believed this frame: the CPU said it may be read, and what lies near the lamp, the
-	// shapes and the terrain, is what lay there when it was begun; the comparison put that in one word, open item RT28)
-	KeptWords hashes = KeptWords(kept[at].grids.zw);
-	uint trust = hashes.word[uint(TRUST + i)];
-	if ((trust & TRUST_PICTURE) == 0u)
-		return -1;
-	uint slot = kept[at].lamp[i].slot;
-	float near = nearEnd(from, along, centre);
-	if (reach <= near + 0.05)
-		return -1;
-	// (by the way from the lamp's middle to the pixel: the picture's rays from all over the ball, to a pixel that way)
+// What light i's picture says of its ray to a pixel, by the way from the lamp's middle to the pixel (the picture's rays from
+// all over the ball, to a pixel that way): 1 stopped within the sphere, 0 not, -1 where the picture does not say (glass
+// near the lamp that way). Drawn with the grain of the pixel's own each frame.
+int pictureSays(int i, vec3 centre, vec3 place, float turn) {
+	uint slot = kept[keptFrameAt()].lamp[i].slot;
 	vec3 toPixel = place - centre;
 	float away = length(toPixel);
 	vec2 jitter = vec2(hash(place * 61.0 + float(i) + 2.0 + turn), hash(place * 47.0 + float(i) + 9.0 + turn)) * 2.0 - 1.0;
 	float stops = nearStops(slot, toPixel / away, away, jitter);
 	if (stops < 0.0)
 		return -1;
-	if (hash(place * 83.0 + float(i) + 5.0 + turn) < stops)
-		return 1;
+	return hash(place * 83.0 + float(i) + 5.0 + turn) < stops ? 1 : 0;
+}
+
+// A pixel this far from a lamp's middle is beyond its sphere wherever the ray starts on the little ball: the ray is at least
+// away - 0.061 long and leaves the sphere at most 1.011 from where it starts, so keptAnswer's test that it goes on 0.05
+// past where it leaves (a ray stops 0.05 short of the pixel) always passes beyond 1.172; a little more, for the floats.
+const float PICTURE_SURE = 1.18;
+
+// What light i's picture says of its ray to a pixel at least PICTURE_SURE from its middle, asked before the ray is formed
+// (review LMP12): the picture is read by the way from the lamp's middle, and needs nothing of the ray's place on the ball,
+// its way or where it leaves the sphere, so where the picture stops it (a third of all the lamps' questions in the
+// project's count) none of that is worked out. -1 where keptAnswer would send the ray whole, for what the picture says or
+// for its not being read; 1 stopped; 0 not stopped within the sphere, and keptAnswer goes on from there (pictureRead). The
+// same answers as keptAnswer's, bit for bit.
+int keptPicture(int i, vec3 centre, vec3 place, float turn) {
+	if (keptOn == 0 || i >= KEPT_LAMPS)
+		return -1;
+	if ((KeptWords(keptHashes).word[uint(TRUST + i)] & TRUST_PICTURE) == 0u)
+		return -1;
+	return pictureSays(i, centre, place, turn);
+}
+
+int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, vec3 place, float turn, bool own, bool pictureRead) {
+	int at = keptFrameAt();
+	if (keptOn == 0 || i >= KEPT_LAMPS)
+		return -1;
+	// (whether the picture is to be believed this frame: the CPU said it may be read, and what lies near the lamp, the
+	// shapes and the terrain, is what lay there when it was begun; the comparison put that in one word, open item RT28)
+	KeptWords hashes = KeptWords(keptHashes);
+	uint trust = hashes.word[uint(TRUST + i)];
+	if ((trust & TRUST_PICTURE) == 0u)
+		return -1;
+	float near = nearEnd(from, along, centre);
+	// (the picture, unless keptPicture has read it already and found the ray not stopped within the sphere)
+	if (!pictureRead) {
+		if (reach <= near + 0.05)
+			return -1;
+		int said = pictureSays(i, centre, place, turn);
+		if (said != 0)
+			return said;
+	}
 	// (A creature within the sphere this frame, which the picture was made without, or for a lamp apart any shape: the ray
 	// within the sphere asks them alone, by the lamps' loop's rules. Thrown down, nothing but the terrain counts in the lamp's own block,
 	// so only from where the ray leaves it; any other ray, all the way from the lamp. The same grain says which.)
-	vec3 shift = vec3(kept[at].offset.xyz) + farFrames[at].within.xyz;
+	vec3 shift = keptShift;
 	if ((trust & TRUST_MOVERS) != 0u) {
 		bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
 		float begin = down ? min(0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))), near) : 0.0;

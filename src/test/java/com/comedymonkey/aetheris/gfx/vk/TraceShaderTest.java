@@ -1007,8 +1007,9 @@ class TraceShaderTest {
 		String rays = spaced(shader);
 		// (where the lamp is kept, docs/phases/15-the-lamps-rays.md, its picture and the grids answer first; -1 where the ray
 		// is to be sent whole, as before)
-		assertTrue(rays.contains("bool stopped = false; tintSeen = vec3(1.0); float turn = frame.towardsSun.w; // (the light is taken to be a little ball"));
-		assertTrue(rays.contains("if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, own); "
+		assertTrue(rays.contains("bool stopped = false; tintSeen = vec3(1.0); float turn = frame.towardsSun.w; // (A pixel certainly beyond the lamp's sphere"));
+		assertTrue(rays.contains("if (picture == 1) return; // (the light is taken to be a little ball"));
+		assertTrue(rays.contains("if (reach > 0.01) { int kept = picture == -1 ? -1 : keptAnswer(i, one.xyz, from, along, reach, place, turn, own, picture == 0); "
 			+ "if (kept >= 0) { stopped = kept == 1; } else { "), "kept first");
 		assertTrue(rays.contains("bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn); if (down) { "
 			+ "stopped = blockedThrownDown(from, along, reach, clear, own ? MASK_ALL & ~MASK_PARTS : MASK_ALL) || own && ownMoversBeyond(from, along, reach); "),
@@ -1135,7 +1136,7 @@ class TraceShaderTest {
 		assertTrue(text.contains("int face = int(frame.towardsSun.x + 0.5), axis = face / 2;"), "a face at a time, its number where LampKeeping puts it");
 		assertTrue(text.contains("uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);"));
 		// the lamps' loop asks first what is kept, and the switch reads every frame
-		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, own);"));
+		assertTrue(text.contains("int kept = picture == -1 ? -1 : keptAnswer(i, one.xyz, from, along, reach, place, turn, own, picture == 0);"));
 		// (a faint lamp, by the setting, asked in turn: only on a rough surface, and weighed as the lighting pass weighs a
 		// lamp's light; review LMP6)
 		assertTrue(text.contains("if (inTurn && faintShare > 0.0 && rough) {"));
@@ -1260,6 +1261,68 @@ class TraceShaderTest {
 		// the switch, read once, puts back every lamp at every pixel
 		assertTrue(traced.contains("static final boolean UNLISTED_IN_TURN = Boolean.parseBoolean(System.getProperty(\"aetheris.unlistedLampsInTurn\", \"true\"));"));
 		assertTrue(traced.contains("boolean cellsOn = UNLISTED_IN_TURN && cellMasks != null;"));
+	}
+
+	/**
+	 * A kept lamp's picture asked before its ray is formed (review LMP12): only where the pixel is certainly beyond the
+	 * sphere, so that keptAnswer's test of the ray's length always passes there; where it stops the ray nothing more is
+	 * done, where it does not keptAnswer goes on without reading it again, and where it does not say the ray is sent whole,
+	 * as keptAnswer would. What every ray read of the frame's words is read once a pixel.
+	 */
+	@Test
+	void aKeptLampsPictureIsAskedBeforeItsRayIsFormedWhereThatGivesTheSameAnswer() throws IOException {
+		String rays = spaced(shader);
+		float sure = Float.parseFloat(find(shader, "const float PICTURE_SURE = ([0-9.]+);", "the distance beyond which the pixel is surely beyond the sphere"));
+		// the ray: from a place on the ball (each axis within 0.035 of the middle), stopping 0.05 short of the pixel; it must go
+		// on past where it leaves the sphere by 0.05 (keptAnswer: if (reach <= near + 0.05) return -1)
+		assertTrue(rays.contains("vec3 from = one.xyz + (vec3(hash(place * 91.0 + float(i) + turn), hash(place * 53.0 + float(i) + 7.0 + turn), "
+			+ "hash(place * 71.0 + float(i) + 3.0 + turn)) - 0.5) * 0.07;"));
+		assertTrue(rays.contains("float reach = far - 0.05,"));
+		double ball = Math.sqrt(3) * 0.035, reachOfSphere = LampKeeping.NEAR_REACH;
+		// the worst case: the shortest ray, leaving the sphere the farthest from where it starts
+		assertTrue(sure - ball - 0.05 > ball + reachOfSphere + 0.05, "beyond " + sure + " every ray goes on past the sphere by more than 0.05");
+		java.util.Random random = new java.util.Random(12);
+		for (int n = 0; n < 200_000; n++) {
+			double[] centre = {random.nextDouble() * 8, random.nextDouble() * 8, random.nextDouble() * 8};
+			double[] from = new double[3], place = new double[3];
+			double[] way = {random.nextGaussian(), random.nextGaussian(), random.nextGaussian()};
+			double length = Math.sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]), away = sure + random.nextDouble() * 0.3;
+			for (int a = 0; a < 3; a++) {
+				from[a] = centre[a] + (random.nextDouble() - 0.5) * 0.07;
+				place[a] = centre[a] + way[a] / length * away;
+			}
+			double[] along = new double[3];
+			double far = 0;
+			for (int a = 0; a < 3; a++)
+				far += (place[a] - from[a]) * (place[a] - from[a]);
+			far = Math.sqrt(far);
+			double alongOff = 0, offOff = 0;
+			for (int a = 0; a < 3; a++) {
+				along[a] = (place[a] - from[a]) / far;
+				alongOff += along[a] * (from[a] - centre[a]);
+				offOff += (from[a] - centre[a]) * (from[a] - centre[a]);
+			}
+			// nearEnd, as the shader has it
+			double near = -alongOff + Math.sqrt(Math.max(alongOff * alongOff - offOff + reachOfSphere * reachOfSphere, 0));
+			assertTrue(far - 0.05 > near + 0.05 + 0.01, "a ray beyond PICTURE_SURE passes keptAnswer's test, with room for the floats");
+		}
+		assertTrue(rays.contains("int picture = keptFirst != 0 && away > PICTURE_SURE ? keptPicture(i, one.xyz, place, turn) : -2; if (picture == 1) return;"));
+		// keptPicture's reasons for -1 are keptAnswer's, in its order, and both read the picture by pictureSays
+		assertTrue(rays.contains("int keptPicture(int i, vec3 centre, vec3 place, float turn) { if (keptOn == 0 || i >= KEPT_LAMPS) return -1; "
+			+ "if ((KeptWords(keptHashes).word[uint(TRUST + i)] & TRUST_PICTURE) == 0u) return -1; return pictureSays(i, centre, place, turn); }"));
+		assertTrue(rays.contains("if (keptOn == 0 || i >= KEPT_LAMPS) return -1; // (whether the picture is to be believed this frame"));
+		assertTrue(rays.contains("if (!pictureRead) { if (reach <= near + 0.05) return -1; int said = pictureSays(i, centre, place, turn); if (said != 0) return said; }"));
+		assertTrue(rays.contains("if (stops < 0.0) return -1; return hash(place * 83.0 + float(i) + 5.0 + turn) < stops ? 1 : 0;"));
+		// read once a pixel, before the lamps
+		assertTrue(rays.contains("keptOn = kept[at].window.w; keptMaps = kept[at].maps.xy; keptHashes = kept[at].grids.zw; "
+			+ "keptShift = vec3(kept[at].offset.xyz) + farFrames[at].within.xyz; keptFirst = int(kept[at].cells.z);"));
+		assertTrue(rays.contains("keptForPixel(); uint index = gl_LocalInvocationIndex;"));
+		// the start read once, where lampsOfGroup read it
+		assertTrue(rays.contains("vec4 start = pixelStartRead ? pixelStart : imageLoad(rays, pixel);"));
+		// the switch, read once, told at 88 every frame
+		String keeping = readJava("gfx/vk/LampKeeping.java");
+		assertTrue(keeping.contains("static final boolean PICTURE_FIRST = Boolean.parseBoolean(System.getProperty(\"aetheris.lampPictureFirst\", \"true\"));"));
+		assertTrue(spaced(keeping).contains("MemoryUtil.memPutFloat(region + 76, faint); MemoryUtil.memPutInt(region + 88, PICTURE_FIRST ? 1 : 0);"));
 	}
 
 	/** turnAsker, as the shader has it: the place in the group of the pixel that asks a lamp this frame. */

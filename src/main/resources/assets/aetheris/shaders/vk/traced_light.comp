@@ -974,6 +974,9 @@ void mirroredAndBounced(ivec2 pixel) {
 // be seen, those that light most of the screen first.
 shared int groupLow[3], groupHigh[3];
 shared uint groupLamps[2];
+// The pixel's start, as lampsOfGroup read it (where it did), for pixelBegins not to read it again: review LMP12.
+vec4 pixelStart;
+bool pixelStartRead = false;
 
 // A lamp's light at a place if nothing stood in the way, as the lighting pass weighs it (lib/lighting.glsl's
 // directBlockLight: left cubed over 1 + 0.08 d squared, by its reach, and how the surface faces it as though the lamp
@@ -1017,6 +1020,8 @@ uvec2 lampsOfGroup(ivec2 pixel, ivec2 size) {
 	barrier();
 	if (pixel.x < size.x && pixel.y < size.y) {
 		vec4 start = imageLoad(rays, pixel);
+		pixelStart = start;
+		pixelStartRead = true;
 		if (start.w >= 0.5)
 			for (int a = 0; a < 3; a++) {
 				atomicMin(groupLow[a], sortable(start[a]));
@@ -1182,7 +1187,7 @@ bool pixelBegins(ivec2 pixel, ivec2 size) {
 	pixelMirrors = mirrors;
 	// (which pixel of the picture this is, is not known here and must not be used for a place: shaders/trace/depth.comp;
 	// the lamps' halves, below, go only by whether its column is even or odd)
-	vec4 start = imageLoad(rays, pixel);
+	vec4 start = pixelStartRead ? pixelStart : imageLoad(rays, pixel);
 	if (start.w < 0.5) {
 		imageStore(rays, pixel, vec4(0.0, 0.0, 0.0, 0.5));
 		if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors)
@@ -1267,6 +1272,8 @@ void pixelLamps(ivec2 pixel, uvec2 groupList, bool inTurn) {
 	// the owner's decision; see ownMoversNear)
 	uvec2 ownMovers = ownMoversNear();
 	pixelOwnMovers = ownMovers;
+	// (what every lamp's ray reads of the frame's words, read once: review LMP12)
+	keptForPixel();
 	uint index = gl_LocalInvocationIndex;
 	// (the lights this pixel's cell of the light grid lists, which alone the lighting reads here: review LMP4)
 	uvec2 listedHere = inTurn ? lampsListedAt(place) : uvec2(0xFFFFFFFFu);
@@ -1331,6 +1338,12 @@ void askLamp(int i, vec4 one, float away) {
 	bool stopped = false;
 	tintSeen = vec3(1.0);
 	float turn = frame.towardsSun.w;
+	// (A pixel certainly beyond the lamp's sphere: its picture asked first, which needs nothing of the ray, review LMP12.
+	// Where it stops the ray nothing more is worked out; where it does not, keptAnswer goes on from it; where it does not
+	// say or is not read, the ray is sent whole. -2: not asked first, and keptAnswer reads it as before.)
+	int picture = keptFirst != 0 && away > PICTURE_SURE ? keptPicture(i, one.xyz, place, turn) : -2;
+	if (picture == 1)
+		return;
 	// (the light is taken to be a little ball, not a point, so its shadows' edges are not razor sharp)
 	// (and a different place in the ball each frame: the lamps' answers are steadied over time, shaders/trace/lamps.comp,
 	// which has nothing to steady while every frame asks the same question; the grain stood still, and showed
@@ -1374,7 +1387,7 @@ void askLamp(int i, vec4 one, float away) {
 	bool own = ownMoversOf(pixelOwnMovers, i);
 	float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));
 	if (reach > 0.01) {
-		int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, own);
+		int kept = picture == -1 ? -1 : keptAnswer(i, one.xyz, from, along, reach, place, turn, own, picture == 0);
 		if (kept >= 0) {
 			stopped = kept == 1;
 		} else {

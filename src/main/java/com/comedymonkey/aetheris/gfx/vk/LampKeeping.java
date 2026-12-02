@@ -423,6 +423,14 @@ final class LampKeeping {
 		MemoryUtil.memPutLong(region + 80, address);
 	}
 
+	/**
+	 * Whether a kept lamp's picture is asked before its ray is formed, at a pixel certainly beyond its sphere (review LMP12;
+	 * the ray shader's keptPicture): the same answers, bit for bit, with no ray's place on the ball, way or end worked out
+	 * where the picture stops it. {@code -Daetheris.lampPictureFirst=false} forms every ray first, as before. Read once;
+	 * told to the ray shader in the frame's word at 88 (its cells.z), unused since open item RT30.
+	 */
+	static final boolean PICTURE_FIRST = Boolean.parseBoolean(System.getProperty("aetheris.lampPictureFirst", "true"));
+
 	/** The faint lamps' share the setting gives (tracedFaintLamps, by way of TracedSun.setFaintLamps): 0 for every lamp asked. */
 	float faintSetting;
 	/** Whether this frame's rays count the groups of pixels each light reaches (record said where), to be copied out after them. */
@@ -505,10 +513,11 @@ final class LampKeeping {
 		takeTold(frame.slot());
 		// (where the rays tell what they found, which the groups of pixels' lists of lamps count into whether the lamps are
 		// kept or not: nowhere until this frame's keeping says; the words at 72 and 80 are the light grid's lists', tellCells,
-		// and that at 88 is unused since open item RT30)
+		// and that at 88 whether a lamp's picture is asked first, PICTURE_FIRST)
 		MemoryUtil.memPutLong(region + 64, 0);
 		float faint = faintShare(faintSetting);
 		MemoryUtil.memPutFloat(region + 76, faint);
+		MemoryUtil.memPutInt(region + 88, PICTURE_FIRST ? 1 : 0);
 		toldLights[frame.slot()] = 0;
 		toldReady[frame.slot()] = 0;
 		countedSeen = false;
