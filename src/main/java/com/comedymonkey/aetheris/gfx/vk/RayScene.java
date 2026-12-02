@@ -667,6 +667,14 @@ final class RayScene {
 	 */
 	private long[] worldLayout = new long[64];
 	private int worldLayoutLength;
+	/**
+	 * Whether the entities', block entities' and Flywheel parts' structures may be refitted (review RT-A2): built in
+	 * update mode from themselves when given anew with as many quads as at their last full build, which is most frames
+	 * (the player and the creatures in view move, and are given again every frame), and in full otherwise, at least every
+	 * {@link #FULL_BUILD_EVERY} times. They are then built allowing updates. Read once, when the tracer is made:
+	 * {@code -Daetheris.shapesRefit=false} builds them in full every time and without allowing updates, as before.
+	 */
+	private final boolean shapesRefit = Boolean.parseBoolean(System.getProperty("aetheris.shapesRefit", "true"));
 
 	private VkAccelerationStructureBuildGeometryInfoKHR.Buffer worldBuild(MemoryStack stack, VkAccelerationStructureGeometryKHR.Buffer geometry, int flags) {
 		return VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack).sType$Default()
@@ -708,9 +716,15 @@ final class RayScene {
 	 * Their vertices are positions and nothing more; how each quad looks, when it is given (terrain.ShapeLooks), is kept
 	 * beside them and copied each frame into that frame's region of a buffer the ray shader reads by address, which their
 	 * table entry gives: mirrored rays meet them by it (meet in the shader). Bounced light passes them by.
+	 * <p>
+	 * Given anew with as many quads as when last built, they are refitted rather than built in full (review RT-A2:
+	 * shapesRefit), but every {@link #FULL_BUILD_EVERY}th time.
 	 */
 	private final class Shapes {
 		final int mask;
+		/** Whether this build may be a refit of the last (Refits: what is where is told by how many quads there are). */
+		final Refits refits = new Refits(shapesRefit, FULL_BUILD_EVERY);
+		final long[] layout = new long[1];
 		/** How each quad looks, as last given, until they are built: and whether any were given with them. */
 		final long lookScratch = MemoryUtil.nmemAlloc((long) MOST_SHAPE_QUADS * ShapeLooks.BYTES);
 		final Buffer looks;
@@ -758,7 +772,8 @@ final class RayScene {
 				vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, build.get(0), stack.ints(MOST_SHAPE_QUADS * 2), sizes);
 				storage = buffer("traced light: " + label + " structure", sizes.accelerationStructureSize(),
 					VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
-				shapesScratchFor(sizes.buildScratchSize());
+				// (a refit's scratch as well as a full build's)
+				shapesScratchFor(Math.max(sizes.buildScratchSize(), sizes.updateScratchSize()));
 				structure = vulkan.createAccelerationStructure("traced light: " + label + " structure", storage, 0, sizes.accelerationStructureSize(), false);
 				structureAddress = structure.address();
 			}
@@ -781,7 +796,7 @@ final class RayScene {
 		private VkAccelerationStructureBuildGeometryInfoKHR.Buffer buildInfo(MemoryStack stack, VkAccelerationStructureGeometryKHR.Buffer geometry) {
 			return VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack).sType$Default()
 				.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
-				.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
+				.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | (refits.on() ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : 0))
 				.mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
 				.pGeometries(geometry)
 				.geometryCount(1);
@@ -817,11 +832,20 @@ final class RayScene {
 			quadsBuilt = quads;
 			looksBuilt = looksGiven;
 			maskBuilt = maskGiven;
-			if (quads == 0)
+			if (quads == 0) {
+				// (not built, and not placed: whatever comes next is built in full)
+				refits.forget();
 				return;
+			}
 			MemoryUtil.memCopy(scratch, verticesAt + (long) slot * MOST_SHAPE_QUADS * 4 * SHAPE_VERTEX_BYTES, (long) quads * 4 * SHAPE_VERTEX_BYTES);
 			builtSlot = slot;
 			VkAccelerationStructureBuildGeometryInfoKHR.Buffer build = buildInfo(stack, geometry(stack, slot, quads));
+			// As many quads as at the last full build: a refit, from the structure as the last frame left it (in place, that
+			// frame having finished with it) to the corners in this frame's region. The quads are given in the same order
+			// each time (a creature's, then the next's), so each triangle is mostly the same thing's as before.
+			layout[0] = quads;
+			if (refits.mayRefit(layout, 1))
+				build.get(0).mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR).srcAccelerationStructure(structure.handle());
 			build.get(0).dstAccelerationStructure(structure.handle());
 			build.get(0).scratchData().deviceAddress(shapesScratchAddress);
 			VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(quads * 2);
@@ -2107,13 +2131,18 @@ final class RayScene {
 	}
 
 	/**
-	 * How the main top-level structure was built since this was last asked, for TracedSun's stats: in full, or refitted
-	 * (worldRefits).
+	 * How the main top-level structure and the shapes' structures were built since this was last asked, for TracedSun's
+	 * stats: in full, or refitted (worldRefits, Shapes.refits).
 	 */
 	String refitStats() {
-		int[] world = worldRefits.takeCounts();
-		return String.format(Locale.ROOT, "; top level built in full %d times and refitted %d times%s", world[0], world[1],
-			worldRefits.on() ? "" : " (refitting off)");
+		int[] world = worldRefits.takeCounts(), shapes = {0, 0};
+		for (Shapes set : List.of(entities, blockEntities, parts)) {
+			int[] counts = set.refits.takeCounts();
+			shapes[0] += counts[0];
+			shapes[1] += counts[1];
+		}
+		return String.format(Locale.ROOT, "; top level built in full %d times and refitted %d times%s; shapes' structures built in full %d times and refitted %d times%s",
+			world[0], world[1], worldRefits.on() ? "" : " (refitting off)", shapes[0], shapes[1], shapesRefit ? "" : " (refitting off)");
 	}
 
 	/** What far terrain holds, for TracedSun's stats: nothing when it has none. */
