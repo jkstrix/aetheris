@@ -75,6 +75,8 @@ public final class ChunkCapture implements AutoCloseable {
 	private final ArrayBlockingQueue<ChunkSnapshot> spare;
 	private final ThreadLocal<ChunkTiles.Scratch> scratch = ThreadLocal.withInitial(ChunkTiles.Scratch::new);
 	private volatile FarMaterials materials;
+	/** Where what each palette entry was made from is gathered, for clients to colour tiles again; null for nowhere. */
+	private volatile PaletteIdentities identities;
 	private final LongAdder chunks = new LongAdder(), copyNanos = new LongAdder(), buildNanos = new LongAdder(), runs = new LongAdder(),
 		rawRuns = new LongAdder(), refused = new LongAdder(), failed = new LongAdder();
 
@@ -105,6 +107,11 @@ public final class ChunkCapture implements AutoCloseable {
 	}
 
 	/** Changes what blocks are to far terrain, for chunks captured from now on: the textures were reloaded. */
+	/** Gathers, from every tile built from now on, what its palette entries were made from (review FS1). */
+	public void setIdentities(PaletteIdentities identities) {
+		this.identities = identities;
+	}
+
 	public void setMaterials(FarMaterials materials) {
 		this.materials = materials;
 	}
@@ -213,7 +220,10 @@ public final class ChunkCapture implements AutoCloseable {
 			FarMaterials materials = this.materials;
 			ChunkTiles.Scratch scratch = this.scratch.get();
 			FarTile tile = ChunkTiles.build(snapshot, materials, scratch);
-			long[] identities = taker == null ? null : ChunkTiles.identities(scratch, materials, snapshot.biomeRegistry);
+			PaletteIdentities gathered = this.identities;
+			long[] identities = taker == null && gathered == null ? null : ChunkTiles.identities(scratch, materials, snapshot.biomeRegistry);
+			if (gathered != null)
+				gathered.record(tile, identities);
 			buildNanos.add(System.nanoTime() - start);
 			runs.add(scratch.builder.lastRunCount());
 			rawRuns.add(scratch.builder.lastRawRunCount());

@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
+import java.util.function.LongUnaryOperator;
 
 import com.comedymonkey.aetheris.far.FarTile;
 import com.comedymonkey.aetheris.far.FarTileKey;
@@ -132,6 +133,8 @@ public final class FarServing implements AutoCloseable {
 	private static final int PRUNE_SLACK = 64;
 	private static final int TICKS_PER_SECOND = 20;
 	private static final Session[] NOBODY = {};
+	/** The most palette entries one player is told of in a session; a server's materials make a few thousand at most. */
+	private static final int MOST_TOLD = 1 << 16;
 	/** How many chunks the walks round players look at a tick over all players, and at most in one player's go. */
 	private static final int WALK_LOOKS_A_TICK = 4096, WALK_LOOKS_A_GO = 512;
 	/** After a walk reaches its end, how many ticks pass before it starts again. */
@@ -145,6 +148,8 @@ public final class FarServing implements AutoCloseable {
 	/** The same sessions as an array, replaced whole when a player comes or goes, so walking it allocates nothing. */
 	private volatile Session[] sessions = NOBODY;
 	private volatile Generator generator;
+	/** What a palette entry stands for (TileRecolour.identity), or 0 when it is not known; null for nothing to tell. */
+	private volatile LongUnaryOperator identities;
 	private final AtomicInteger pumpWanted = new AtomicInteger();
 	private volatile boolean flushWanted;
 	private final AtomicInteger failures = new AtomicInteger();
@@ -176,6 +181,14 @@ public final class FarServing implements AutoCloseable {
 
 	public void generator(Generator generator) {
 		this.generator = generator;
+	}
+
+	/**
+	 * Where what the palette entries of tiles stand for is looked up, for clients that colour tiles again from their own
+	 * textures (review FS1); null to tell them nothing. Looked up under a player's lock, so it must not wait.
+	 */
+	public void identities(LongUnaryOperator identities) {
+		this.identities = identities;
 	}
 
 	// ---- the server's thread
@@ -474,6 +487,7 @@ public final class FarServing implements AutoCloseable {
 			session.session = ++session.sessionCounter != 0 ? session.sessionCounter : ++session.sessionCounter;
 			session.wantsGeneration = (hello.flags() & FarProtocol.HELLO_WANTS_GENERATION) != 0 && session.mayGenerate;
 			session.knowsPruned = (hello.flags() & FarProtocol.HELLO_KNOWS_PRUNED) != 0;
+			session.takesMaterials = (hello.flags() & FarProtocol.HELLO_TAKES_MATERIALS) != 0;
 		}
 		boolean generates = serving && limits.generation() && generator != null && session.mayGenerate;
 		int flags = (serving ? FarProtocol.FLAG_SERVING : 0) | (generates ? FarProtocol.FLAG_GENERATES : 0)
@@ -751,7 +765,10 @@ public final class FarServing implements AutoCloseable {
 			if (tile == null)
 				return null;
 			FarTile sent = dimension.strip ? UndergroundFilter.strip(tile, limits.undergroundDepth()) : tile;
-			EncodedTileCache.Entry entry = new EncodedTileCache.Entry(FarTileCodec.encode(sent), tile.kind(), tile.stamp());
+			long[] palette = new long[sent.materialCount()];
+			for (int i = 0; i < palette.length; i++)
+				palette[i] = sent.material(i);
+			EncodedTileCache.Entry entry = new EncodedTileCache.Entry(FarTileCodec.encode(sent), tile.kind(), tile.stamp(), palette);
 			dimension.cache.put(key, entry, seenChanges);
 			return entry;
 		} catch (RuntimeException e) {
@@ -821,6 +838,8 @@ public final class FarServing implements AutoCloseable {
 			if (session.session != sessionId)
 				return;
 			if (status < 0) {
+				if (session.takesMaterials)
+					tell(session, entry.palette());
 				session.packer.add(entry.bytes());
 				tilesSent.increment();
 			} else {
@@ -832,6 +851,42 @@ public final class FarServing implements AutoCloseable {
 			}
 		}
 		requestPump();
+	}
+
+	/**
+	 * Notes, under the player's lock, what the entries of a tile about to go to them stand for, those they have not been
+	 * told this session and the server knows: they go out ahead of the next message of tiles.
+	 */
+	private void tell(Session session, long[] palette) {
+		LongUnaryOperator identities = this.identities;
+		if (identities == null || palette == null)
+			return;
+		for (long entry : palette) {
+			if (session.told.contains(entry) || session.told.size() >= MOST_TOLD)
+				continue;
+			long identity = identities.applyAsLong(entry);
+			// not known yet: asked again with the next tile that has it
+			if (identity == 0)
+				continue;
+			session.told.add(entry);
+			session.toTellEntries.add(entry);
+			session.toTellIdentities.add(identity);
+		}
+	}
+
+	/** Under the player's lock: what they are to be told of entries, as messages ahead of the tiles that have them. */
+	private void tellMaterials(Session session) {
+		for (int from = 0; from < session.toTellEntries.size(); from += FarProtocol.MAX_KEYS) {
+			int count = Math.min(FarProtocol.MAX_KEYS, session.toTellEntries.size() - from);
+			long[] entries = new long[count], identities = new long[count];
+			session.toTellEntries.getElements(from, entries, 0, count);
+			session.toTellIdentities.getElements(from, identities, 0, count);
+			FarPayloads.Materials message = new FarPayloads.Materials(session.session, entries, identities, count);
+			session.budget -= message.bytes();
+			outgoing.add(message);
+		}
+		session.toTellEntries.clear();
+		session.toTellIdentities.clear();
 	}
 
 	/**
@@ -868,6 +923,9 @@ public final class FarServing implements AutoCloseable {
 				CustomPacketPayload message = session.packer.next(session.session);
 				if (message == null)
 					break;
+				// what the entries of the tiles stand for goes ahead of them, so a client has it when they arrive
+				if (!session.toTellEntries.isEmpty())
+					tellMaterials(session);
 				int bytes = TilePacker.bytes(message);
 				session.budget -= bytes;
 				if (capped)
@@ -938,6 +996,11 @@ public final class FarServing implements AutoCloseable {
 		boolean mayGenerate = true;
 		/** The hello that began this session, for welcoming the player again when the limits change. */
 		FarPayloads.Hello hello;
+		/** Whether the client asked to be told what palette entries stand for, and the entries it has been told this session. */
+		boolean takesMaterials;
+		final LongOpenHashSet told = new LongOpenHashSet();
+		/** Entries to tell it of, with what they stand for, ahead of the next message of tiles. */
+		final LongArrayList toTellEntries = new LongArrayList(), toTellIdentities = new LongArrayList();
 		/** Whether the client said it understands STATUS_PRUNED. */
 		boolean knowsPruned;
 		/** Keys waiting to be read, in the order asked, each with what the client said it holds. */
@@ -972,6 +1035,10 @@ public final class FarServing implements AutoCloseable {
 		void reset() {
 			session = 0;
 			wantsGeneration = false;
+			takesMaterials = false;
+			told.clear();
+			toTellEntries.clear();
+			toTellIdentities.clear();
 			walkRing = null;
 			knowsPruned = false;
 			queue.clear();

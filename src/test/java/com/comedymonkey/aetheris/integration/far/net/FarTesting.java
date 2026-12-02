@@ -71,6 +71,7 @@ public final class FarTesting {
 			case FarPayloads.Tiles tiles -> FarPayloads.Tiles.CODEC;
 			case FarPayloads.Part part -> FarPayloads.Part.CODEC;
 			case FarPayloads.Status status -> FarPayloads.Status.CODEC;
+			case FarPayloads.Materials materials -> FarPayloads.Materials.CODEC;
 			default -> throw new IllegalArgumentException(message.getClass().getName());
 		};
 		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());

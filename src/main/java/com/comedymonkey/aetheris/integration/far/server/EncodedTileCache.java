@@ -14,8 +14,11 @@ import java.util.Map;
  * that saw the counter where it still is.
  */
 public final class EncodedTileCache {
-	/** One tile's bytes with the kind and stamp they were made from, for answering "unchanged" without decoding. */
-	public record Entry(byte[] bytes, byte kind, long stamp) {}
+	/**
+	 * One tile's bytes with the kind and stamp they were made from, for answering "unchanged" without decoding, and its
+	 * palette, for telling a client what the entries stand for (review FS1).
+	 */
+	public record Entry(byte[] bytes, byte kind, long stamp, long[] palette) {}
 
 	private final long capacity;
 	private final LinkedHashMap<Long, Entry> entries = new LinkedHashMap<>(256, 0.75f, true);

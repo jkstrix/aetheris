@@ -520,6 +520,48 @@ class FarServingTest {
 			started.undergroundDepth(), started.cacheBytes(), 5_000_000, 32), live);
 	}
 
+	/**
+	 * Review FS1: a client that asked is told what the palette entries of its tiles stand for, ahead of the first tile
+	 * that has each, once a session, and only for entries the server knows; one that did not ask is told nothing.
+	 */
+	@Test
+	void aClientThatAskedIsToldWhatPaletteEntriesStandForAheadOfTheTiles() {
+		FarServing serving = serving();
+		FarTile sample = FarTesting.tile(0, 0, 0, 1);
+		// the server knows three of the four entries the made-up tiles have
+		java.util.Map<Long, Long> known = java.util.Map.of(sample.material(0), 11L, sample.material(1), 12L, sample.material(2), 13L);
+		serving.identities(entry -> known.getOrDefault(entry, 0L));
+		for (int i = 0; i < 3; i++)
+			store.accept(FarTesting.tile(new FarTileKey(0, i, 0), 1, FarTile.KIND_SEEN, 2, i));
+		int session = enter(serving, ANN, ann, FarProtocol.HELLO_TAKES_MATERIALS);
+		int bobSession = enter(serving, BOB, bob, 0);
+		request(serving, ANN, session, FarProtocol.pack(0, 0, 0), FarProtocol.pack(0, 1, 0));
+		request(serving, BOB, bobSession, FarProtocol.pack(0, 0, 0));
+
+		List<FarPayloads.Materials> told = ann.all(FarPayloads.Materials.class);
+		assertEquals(1, told.size(), "one message for both tiles");
+		assertEquals(session, told.get(0).session());
+		java.util.Map<Long, Long> pairs = new java.util.HashMap<>();
+		for (int i = 0; i < told.get(0).count(); i++)
+			pairs.put(told.get(0).entries()[i], told.get(0).identities()[i]);
+		assertEquals(known, pairs, "each known entry once; the unknown one left out");
+		int materialsAt = ann.messages.indexOf(told.get(0)), tilesAt = ann.messages.indexOf(ann.all(FarPayloads.Tiles.class).get(0));
+		assertTrue(materialsAt < tilesAt, "ahead of the tiles");
+		assertTrue(bob.all(FarPayloads.Materials.class).isEmpty(), "not asked for");
+		assertEquals(1, bob.tiles().size());
+
+		// told once a session: a third tile with the same entries brings nothing more
+		request(serving, ANN, session, FarProtocol.pack(0, 2, 0));
+		assertEquals(1, ann.all(FarPayloads.Materials.class).size());
+		assertEquals(3, ann.tiles().size());
+		// a new session starts again
+		serving.hello(ANN, new FarPayloads.Hello(1, 1, FarProtocol.HELLO_TAKES_MATERIALS));
+		int again = ann.last(FarPayloads.Welcome.class).session();
+		request(serving, ANN, again, FarProtocol.pack(0, 2, 0));
+		assertEquals(2, ann.all(FarPayloads.Materials.class).size());
+		assertEquals(again, ann.last(FarPayloads.Materials.class).session());
+	}
+
 	@Test
 	void answersThatSendNoTileAreChargedSoTheyCannotBeUsedToWorkTheServerForNothing() {
 		FarServing serving = serving(limits(4000, 8));

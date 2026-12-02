@@ -169,6 +169,7 @@ public final class FarServer {
 		this.serving = new FarServing(limits, worldId(root), pump, encoders);
 		if (generationDriver != null)
 			serving.generator(new Generation());
+		serving.identities(FarGenServer.identities()::identity);
 	}
 
 	private static Thread thread(Runnable runnable, String name) {

@@ -68,6 +68,7 @@ Version 1. Written so that another implementation can speak it. All numbers are 
 | `aetheris:far/tiles` | server to client | Tiles |
 | `aetheris:far/part` | server to client | Part |
 | `aetheris:far/status` | server to client | Status |
+| `aetheris:far/materials` | server to client | Materials (FS1) |
 
 - All are play-phase, registered `optional()`, NeoForge channel version `"1"`.
 - The channel version never changes. NeoForge refuses the whole connection when both sides have a channel at
@@ -89,7 +90,8 @@ Version 1. Written so that another implementation can speak it. All numbers are 
 ### Messages
 
 **Hello**: `varint oldestVersion, varint newestVersion, varint flags`. Flag bit 0: the client would like unvisited
-terrain generated. Bit 1: the client understands status 6 (pruned) and would like to be told (FS6). Optional features
+terrain generated. Bit 1: the client understands status 6 (pruned) and would like to be told (FS6). Bit 2: the client would like
+Materials messages, to colour tiles again from its own textures (FS1). Optional features
 are asked for by such bits rather than by a new version: a server ignores bits it does not know, and a client is never
 sent what it did not ask for, so either end can be older.
 
@@ -118,6 +120,19 @@ output; the bytes name their own key.
 
 **Part**: `varint session, varint transfer, varint total, varint offset, varint length, bytes`. A slice of one tile
 too large for a message. `total` is at most 2,097,152.
+
+**Materials** (FS1): `varint session, varint count, count × (long entry, long identity)`. Count at most 1024. Sent
+only to a client whose hello set bit 2. Each `entry` is a palette entry (`FarTile.material`) that tiles of this session
+have; `identity` is what it stands for, `(biomeId + 1) << 32 | blockStateId` in the game's registry numbers, which a
+server and its clients share (`TileRecolour.identity`; biome -1 for a material no biome colours). Each entry is told once
+a session, in a message sent ahead of the first message of tiles that has it; entries the server does not know are left
+out and keep its colours. The server answers by entry, not by tile, because the store keeps no identities: an entry is
+made from a block and a biome by the server's materials, and a coarser tile's entries are its children's. Where several
+blocks make one entry (map colours give stone and andesite one grey), the server names the one seen in the most runs of
+what it has captured; before anything is captured, every entry its materials can make is known from the blocks
+themselves, the commonest natural blocks first (`PaletteIdentities`). The client colours each tile again
+(`ClientFarCapture.recolour`) before it goes into its cache. A tile cached before the server could name its entries
+keeps the server's colours until it is sent again.
 
 **Status**: `varint session, varint count, count × (long key, byte status)`.
 
@@ -380,15 +395,14 @@ Not found or not confirmed:
 
 ## 10. Not done
 
-- **Colours from the client's textures.** Capture can hand out "identities" for a tile's palette so that a client
-  recolours a dedicated server's map-coloured tiles. The protocol does not carry them, because the store does not
-  keep them: a tile served from disk has none. This needs the contract to change first. The protocol's version
-  field leaves room.
+- **Colours from the client's textures** (FS1, done): see the Materials message. What is not done: an entry several
+  blocks share is coloured as the commonest of them, and a client keeps the colours a tile arrived with.
 - **Generation for coarse tiles** (FS2, done): a request still sets generation going only for tiles of level 0 to
   `generationLevel`, but the server also walks outward from each player whose client asked for generation, nearest
   chunks first, out to `generationRadius` chunks, and has every chunk it lacks or knows only roughly made, the rough
   pass first; coarse tiles are made from those. Beyond the radius, far terrain is what players have visited.
-- **Paper or Spigot.** Out of scope; the protocol uses plain bytes and no registry ids, so a plugin could speak it.
+- **Paper or Spigot.** Out of scope; the protocol uses plain bytes and, but for the optional Materials message, no
+  registry ids, so a plugin could speak it.
 - **`STATUS_TOO_LARGE` has no test.** A tile over 2 MiB encoded cannot be made cheaply with the real codec.
 
 ## 11. Technical debt

@@ -9,13 +9,22 @@ import com.comedymonkey.aetheris.far.FarTileSink;
 import com.comedymonkey.aetheris.far.store.FarStore;
 import com.comedymonkey.aetheris.integration.far.capture.ChunkCapture;
 import com.comedymonkey.aetheris.integration.far.capture.FarMaterials;
+import com.comedymonkey.aetheris.integration.far.capture.PaletteIdentities;
 import com.comedymonkey.aetheris.integration.far.capture.SablePlots;
 import com.comedymonkey.aetheris.integration.far.server.FarServer;
 import com.comedymonkey.aetheris.integration.far.server.FarServerConfig;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
@@ -35,6 +44,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  * would keep a server's plain map colours for good.
  */
 public final class FarGenServer {
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	/** Chunks that may wait for a worker: loaded chunks being captured and generated ones together. */
 	private static final int WAITING_LIMIT = 64;
 
@@ -42,6 +52,8 @@ public final class FarGenServer {
 	private static Supplier<FarMaterials> materials;
 	private static volatile ChunkCapture capture;
 	private static volatile FarGeneration generation;
+	/** What this server's palette entries stand for, gathered from what it captures and generates (review FS1). */
+	private static final PaletteIdentities IDENTITIES = new PaletteIdentities();
 	private static int ticks;
 
 	private FarGenServer() {}
@@ -83,6 +95,8 @@ public final class FarGenServer {
 			FarMaterials now = materials.get();
 			if (now != null && capture == null) {
 				ChunkCapture workers = new ChunkCapture("server", workerThreads(), WAITING_LIMIT, now);
+				workers.setIdentities(IDENTITIES);
+				prime(now, event.getServer());
 				capture = workers;
 				generation = new FarGeneration(event.getServer(), workers, new FarGeneration.Output() {
 					@Override
@@ -101,11 +115,37 @@ public final class FarGenServer {
 				}, FarServerConfig.generationSettings());
 			} else if (now != null && capture.materials() != now) {
 				capture.setMaterials(now);
+				// other colours make other entries; those of the colours before stay known, for the tiles made with them
+				prime(now, event.getServer());
 			}
 		}
 		FarGeneration running = generation;
 		if (running != null)
 			running.afterTick();
+	}
+
+	/**
+	 * What this server's palette entries stand for (review FS1): what serving tells clients that colour tiles again from
+	 * their own textures. Any thread.
+	 */
+	public static PaletteIdentities identities() {
+		return IDENTITIES;
+	}
+
+	/** Makes every entry these materials can make known, on a thread of its own: every block state is looked at once. */
+	private static void prime(FarMaterials materials, MinecraftServer server) {
+		Registry<Biome> biomes = server.registryAccess().registryOrThrow(Registries.BIOME);
+		Thread thread = new Thread(() -> {
+			try {
+				IDENTITIES.prime(Block.BLOCK_STATE_REGISTRY, materials, biomes);
+			} catch (RuntimeException e) {
+				// what is captured is still gathered; only tiles from disk go uncoloured until then
+				LOGGER.warn("Far terrain: could not list what palette entries stand for", e);
+			}
+		}, "Aetheris far palette");
+		thread.setDaemon(true);
+		thread.setPriority(Thread.NORM_PRIORITY - 1);
+		thread.start();
 	}
 
 	/**

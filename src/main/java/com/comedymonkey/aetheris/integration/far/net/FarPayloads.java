@@ -13,7 +13,7 @@ import net.neoforged.neoforge.network.registration.HandlerThread;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /**
- * The far terrain protocol's seven messages, how each is written and read, and their registration with NeoForge.
+ * The far terrain protocol's eight messages, how each is written and read, and their registration with NeoForge.
  * <p>
  * Every channel is registered optional, so a client with the mod joins a server without it and the reverse; whether
  * the other end has the mod is then a question of whether it has the hello's channel. Every message is handled on the
@@ -55,6 +55,7 @@ public final class FarPayloads {
 		registrar.playToClient(Tiles.TYPE, Tiles.CODEC, (message, context) -> toClient(message));
 		registrar.playToClient(Part.TYPE, Part.CODEC, (message, context) -> toClient(message));
 		registrar.playToClient(Status.TYPE, Status.CODEC, (message, context) -> toClient(message));
+		registrar.playToClient(Materials.TYPE, Materials.CODEC, (message, context) -> toClient(message));
 	}
 
 	private static void toServer(CustomPacketPayload message, Object player) {
@@ -285,6 +286,43 @@ public final class FarPayloads {
 
 		@Override
 		public Type<Part> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * What palette entries stand for (review FS1): for each, a block state and a biome as the game's registry numbers,
+	 * which a server and the clients joined to it share (TileRecolour.identity). Sent only to a client whose hello said
+	 * FarProtocol.HELLO_TAKES_MATERIALS, each entry once a session, before the first tile that has it, so that the
+	 * client can colour a tile again from its own textures as it arrives. Entries the server cannot answer for are left
+	 * out, and keep the server's colours.
+	 */
+	public record Materials(int session, long[] entries, long[] identities, int count) implements CustomPacketPayload {
+		public static final Type<Materials> TYPE = channel("far/materials");
+		public static final StreamCodec<FriendlyByteBuf, Materials> CODEC = StreamCodec.of(Materials::write, Materials::read);
+
+		private static void write(FriendlyByteBuf out, Materials message) {
+			out.writeVarInt(message.session).writeVarInt(message.count);
+			for (int i = 0; i < message.count; i++)
+				out.writeLong(message.entries[i]).writeLong(message.identities[i]);
+		}
+
+		private static Materials read(FriendlyByteBuf in) {
+			int session = in.readVarInt(), count = readCount(in, FarProtocol.MAX_KEYS, 16);
+			long[] entries = new long[count], identities = new long[count];
+			for (int i = 0; i < count; i++) {
+				entries[i] = in.readLong();
+				identities[i] = in.readLong();
+			}
+			return new Materials(session, entries, identities, count);
+		}
+
+		public int bytes() {
+			return varIntBytes(session) + varIntBytes(count) + count * 16;
+		}
+
+		@Override
+		public Type<Materials> type() {
 			return TYPE;
 		}
 	}

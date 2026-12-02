@@ -7,6 +7,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 import com.comedymonkey.aetheris.far.FarTile;
@@ -57,6 +58,8 @@ public final class FarClientLink implements FarTileSource {
 		NONE, SHARED, REMOTE, LOCAL
 	}
 
+	/** The most palette entries remembered from the server in a session; more are not taken. */
+	static final int MOST_MATERIALS = 1 << 16;
 	/** The most keys waiting to be asked of the server; more are dropped and must be requested again. */
 	static final int MAX_WAITING = 4096;
 	/** A request is not sent for a tile this close to the edge of what the server allows: the player may step back. */
@@ -92,12 +95,16 @@ public final class FarClientLink implements FarTileSource {
 	private final Long2LongOpenHashMap retry = new Long2LongOpenHashMap();
 	private final LongArrayList cancels = new LongArrayList();
 	private final TileAssembler assembler = new TileAssembler();
+	/** What the server has said palette entries stand for this session (review FS1). */
+	private final Long2LongOpenHashMap materials = new Long2LongOpenHashMap();
+	/** Colours a tile from the server again from this client's textures, given what its entries stand for; null for not at all. */
+	private volatile BiFunction<FarTile, long[], FarTile> recolour;
 	private long ticks;
 	private long worldTime;
 	private int blockX, blockZ;
 
 	private final AtomicLong bytesReceived = new AtomicLong(), tilesReceived = new AtomicLong(), badTiles = new AtomicLong(),
-		droppedMessages = new AtomicLong(), droppedWants = new AtomicLong(), requestsSent = new AtomicLong();
+		droppedMessages = new AtomicLong(), droppedWants = new AtomicLong(), requestsSent = new AtomicLong(), recoloured = new AtomicLong();
 
 	/**
 	 * @param decoder runs decoding and the hand-off to the cache; may refuse work when it is behind
@@ -172,6 +179,15 @@ public final class FarClientLink implements FarTileSource {
 		return mode;
 	}
 
+	/**
+	 * How tiles from a server are coloured again from this client's own textures, given what their palette entries stand
+	 * for (review FS1): ClientFarCapture.recolour on the client. A server that says nothing of its entries leaves its
+	 * tiles as they come.
+	 */
+	public void recolourWith(BiFunction<FarTile, long[], FarTile> recolour) {
+		this.recolour = recolour;
+	}
+
 	/** The server's welcome while in {@link Mode#REMOTE}, for showing its limits; otherwise null. */
 	public FarPayloads.Welcome welcome() {
 		synchronized (lock) {
@@ -211,6 +227,7 @@ public final class FarClientLink implements FarTileSource {
 			this.out = out;
 			this.session = welcome != null ? welcome.session() : 0;
 			this.owned = owned;
+			materials.clear();
 			this.listening = source.onChanged(this::announce);
 			this.source = source;
 			this.sink = sink;
@@ -237,6 +254,7 @@ public final class FarClientLink implements FarTileSource {
 			subscribed.clear();
 			cancels.clear();
 			assembler.reset();
+			materials.clear();
 			this.welcome = welcome;
 			this.session = welcome.session();
 		}
@@ -261,6 +279,7 @@ public final class FarClientLink implements FarTileSource {
 			retry.clear();
 			cancels.clear();
 			assembler.reset();
+			materials.clear();
 			listening = this.listening;
 			owned = this.owned;
 			this.listening = this.owned = null;
@@ -440,6 +459,19 @@ public final class FarClientLink implements FarTileSource {
 			onStatus(status);
 		else if (message instanceof FarPayloads.Part part)
 			onPart(part);
+		else if (message instanceof FarPayloads.Materials told)
+			onMaterials(told);
+	}
+
+	/** What palette entries stand for. On the network thread, ahead of the tiles that have them, so they are here when those are decoded. */
+	private void onMaterials(FarPayloads.Materials told) {
+		synchronized (lock) {
+			if (told.session() != session || mode != Mode.REMOTE)
+				return;
+			for (int i = 0; i < told.count(); i++)
+				if (materials.size() < MOST_MATERIALS || materials.containsKey(told.entries()[i]))
+					materials.put(told.entries()[i], told.identities()[i]);
+		}
 	}
 
 	private void onTiles(FarPayloads.Tiles tiles) {
@@ -490,6 +522,8 @@ public final class FarClientLink implements FarTileSource {
 			return;
 		long packed = FarProtocol.pack(tile.key());
 		long stampCap;
+		BiFunction<FarTile, long[], FarTile> recolour = this.recolour;
+		long[] identities = null;
 		synchronized (lock) {
 			if (!subscribed.contains(packed) && !unanswered.containsKey(packed)) {
 				badTiles.incrementAndGet();
@@ -497,7 +531,22 @@ public final class FarClientLink implements FarTileSource {
 			}
 			unanswered.remove(packed);
 			stampCap = worldTime + STAMP_MARGIN;
+			if (recolour != null && !materials.isEmpty()) {
+				boolean any = false;
+				identities = new long[tile.materialCount()];
+				for (int i = 0; i < identities.length; i++)
+					any |= (identities[i] = materials.get(tile.material(i))) != 0;
+				if (!any)
+					identities = null;
+			}
 		}
+		if (identities != null)
+			try {
+				tile = recolour.apply(tile, identities);
+				recoloured.incrementAndGet();
+			} catch (RuntimeException e) {
+				// kept with the server's colours: a block or biome this game does not know
+			}
 		if (tile.stamp() > stampCap)
 			tile = new FarTile(tile.key(), tile.columnStarts(), tile.runs(), tile.palette(), stampCap, tile.kind());
 		try {
@@ -544,7 +593,7 @@ public final class FarClientLink implements FarTileSource {
 			return mode + ", " + waiting.size() + " to ask, " + unanswered.size() + " unanswered, " + subscribed.size() + " subscribed, "
 				+ retry.size() + " to retry, " + tilesReceived.get() + " tiles and " + bytesReceived.get() / 1024 + " KiB received, "
 				+ requestsSent.get() + " requests, " + badTiles.get() + " bad, " + (droppedMessages.get() + assembler.discarded())
-				+ " dropped, " + droppedWants.get() + " not asked";
+				+ " dropped, " + droppedWants.get() + " not asked, " + recoloured.get() + " recoloured";
 		}
 	}
 

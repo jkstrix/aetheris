@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 class EncodedTileCacheTest {
 	private static EncodedTileCache.Entry entry(int bytes) {
-		return new EncodedTileCache.Entry(new byte[bytes], (byte) 2, 5);
+		return new EncodedTileCache.Entry(new byte[bytes], (byte) 2, 5, new long[0]);
 	}
 
 	@Test

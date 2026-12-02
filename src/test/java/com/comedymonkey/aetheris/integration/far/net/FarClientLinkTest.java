@@ -189,6 +189,50 @@ class FarClientLinkTest {
 		assertArrayEquals(new long[] { key }, toServer.last(FarPayloads.Request.class).keys());
 	}
 
+	/**
+	 * Review FS1: what the server says its palette entries stand for is used to colour its tiles again as they arrive,
+	 * before they go into the cache; entries it said nothing of are 0, and a tile with none known is left as it came.
+	 */
+	@Test
+	void tilesAreColouredAgainFromWhatTheServerSaysTheirEntriesStandFor() throws Exception {
+		remote(16, 100);
+		List<long[]> asked = new ArrayList<>();
+		long brighter = FarTile.material(0xFFFFFF, 0xFFFFFF, 0, 0);
+		link.recolourWith((tile, identities) -> {
+			asked.add(identities);
+			long[] palette = new long[tile.materialCount()];
+			for (int i = 0; i < palette.length; i++)
+				palette[i] = identities[i] != 0 ? brighter : tile.material(i);
+			return new FarTile(tile.key(), tile.columnStarts(), tile.runs(), palette, tile.stamp(), tile.kind());
+		});
+		FarTileKey plain = new FarTileKey(0, 1, 1), coloured = new FarTileKey(0, 2, 2);
+		link.request(plain);
+		link.request(coloured);
+		ticks(2);
+		FarTile first = FarTesting.tile(0, 1, 1, 10);
+		link.receive(FarTesting.wire(tiles(SESSION, first)));
+		assertTrue(asked.isEmpty(), "nothing said of the entries yet: left as it came");
+		assertEquals(first.material(0), link.request(plain).get().material(0));
+
+		FarTile second = FarTesting.tile(0, 2, 2, 10);
+		link.receive(FarTesting.wire(new FarPayloads.Materials(SESSION, new long[] { second.material(1) }, new long[] { 77 }, 1)));
+		// another session's word is not taken
+		link.receive(FarTesting.wire(new FarPayloads.Materials(SESSION + 1, new long[] { second.material(0) }, new long[] { 78 }, 1)));
+		link.receive(FarTesting.wire(tiles(SESSION, second)));
+		assertEquals(1, asked.size());
+		assertArrayEquals(new long[] { 0, 77, 0, 0 }, asked.get(0));
+		FarTile stored = link.request(coloured).get();
+		assertEquals(second.material(0), stored.material(0));
+		assertEquals(brighter, stored.material(1));
+
+		// a new session forgets what the old one said
+		link.rewelcome(new FarPayloads.Welcome(1, SESSION + 2, UUID.randomUUID(), "minecraft:overworld", 1000, 16, 100, 20, 512_000, 2,
+			FarProtocol.FLAG_SERVING));
+		ticks(20);
+		link.receive(FarTesting.wire(tiles(SESSION + 2, FarTesting.tile(0, 2, 2, 20))));
+		assertEquals(1, asked.size());
+	}
+
 	@Test
 	void aNewSessionFromTheServerAsksForEverythingAgain() {
 		remote(16, 100);

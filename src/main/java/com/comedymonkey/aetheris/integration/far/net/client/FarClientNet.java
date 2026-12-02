@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.far.store.FarStore;
+import com.comedymonkey.aetheris.integration.far.capture.client.ClientFarCapture;
 import com.comedymonkey.aetheris.integration.far.net.FarClientLink;
 import com.comedymonkey.aetheris.integration.far.net.FarPayloads;
 import com.comedymonkey.aetheris.integration.far.net.FarProtocol;
@@ -65,6 +66,8 @@ public final class FarClientNet {
 			return thread;
 		});
 		this.link = new FarClientLink(decoder);
+		// a dedicated server's tiles have map colours: put this game's own texture colours in, where the server says what they are
+		link.recolourWith(ClientFarCapture::recolour);
 	}
 
 	/**
@@ -144,7 +147,7 @@ public final class FarClientNet {
 
 	private void sayHello() {
 		boundConnection.send(new FarPayloads.Hello(FarProtocol.OLDEST_VERSION, FarProtocol.VERSION,
-			(wantGeneration ? FarProtocol.HELLO_WANTS_GENERATION : 0) | FarProtocol.HELLO_KNOWS_PRUNED));
+			(wantGeneration ? FarProtocol.HELLO_WANTS_GENERATION : 0) | FarProtocol.HELLO_KNOWS_PRUNED | FarProtocol.HELLO_TAKES_MATERIALS));
 	}
 
 	private void onWelcome(FarPayloads.Welcome welcome) {

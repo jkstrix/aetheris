@@ -78,6 +78,11 @@ public final class FarProtocol {
 	 * end can be older and nothing else changes.
 	 */
 	public static final int HELLO_KNOWS_PRUNED = 2;
+	/**
+	 * The client would like to be told what the palette entries of the tiles it is sent stand for
+	 * ({@link FarPayloads.Materials}), to colour them again from its own textures (review FS1).
+	 */
+	public static final int HELLO_TAKES_MATERIALS = 4;
 
 	private static final int COORDINATE_BITS = 30;
 	private static final long COORDINATE_MASK = (1L << COORDINATE_BITS) - 1;
