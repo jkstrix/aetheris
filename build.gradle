@@ -52,6 +52,9 @@ neoForge {
             if (project.hasProperty('devTorches')) systemProperty 'aetheris.devTorches', 'true'
             // -PdevRemote: the game takes instructions from text files put in <game directory>/aetheris-dev (integration.DevRemote)
             if (project.hasProperty('devRemote')) systemProperty 'aetheris.devRemote', 'true'
+            // -PdevProps=name=value,name=value: system properties given at the start, for switches read only once (the
+            // batch check's -LaunchProps)
+            if (project.hasProperty('devProps')) project.property('devProps').toString().split(',').each { def kv = it.trim().split('=', 2); if (kv.length == 2) systemProperty kv[0], kv[1] }
             // -PdevTracedShow draws what the traced shadows' rays did in place of the lit picture
             if (project.hasProperty('devTracedShow')) systemProperty 'aetheris.devTracedShow', 'true'
             if (project.hasProperty('devTracedSync')) systemProperty 'aetheris.devTracedSync', 'true'

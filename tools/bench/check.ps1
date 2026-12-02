@@ -19,8 +19,11 @@ param(
 	# then ray tracing switched off and on so the tracer is made again with them
 	[string[]]$Props = @(),
 	# settings for the whole run (name=value, as in the config file, e.g. tracedFarTerrain=false), set after the common ones
-	[string[]]$Sets = @()
+	[string[]]$Sets = @(),
+	# system properties given when the game starts (name=value), for switches read only once
+	[string[]]$LaunchProps = @()
 )
+$LaunchProps = @($LaunchProps | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $Sets = @($Sets | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $Props = @($Props | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $ErrorActionPreference = 'Stop'
@@ -119,6 +122,10 @@ try {
 	Remove-Item "$Run\screenshots\check-*.png" -Force -ErrorAction SilentlyContinue
 	$gradleArgs = @('runClientWorld', "`"-Pworld=$World`"", '-PdevRemote', '-PdevPrefix=check', "-PdevMark=$Mark", '-PdevSize=3840x2160', '--console=plain')
 	if ($Validation) { $gradleArgs += '-PvkValidation' }
+	if ($LaunchProps.Count -gt 0) {
+		$gradleArgs += "`"-PdevProps=$($LaunchProps -join ',')`""
+		Set-Content "$Out\launch-props.txt" ($LaunchProps -join "`n")
+	}
 	Write-Host "starting the game ($commit)"
 	Start-Process -FilePath "$Root\gradlew.bat" -ArgumentList $gradleArgs -WorkingDirectory $Root -RedirectStandardOutput $log -RedirectStandardError "$log.err" -WindowStyle Hidden | Out-Null
 	$up = $false
