@@ -283,6 +283,23 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
+### Batch 12: six merged 2026-12-02, measurement waiting for the owner's go
+
+| Item | State | Switch (default) | Commit |
+|---|---|---|---|
+| RT-A12 | Done: the sun's disc sampled in a sequence over frames, not white noise; same rays | `-Daetheris.sunDiscSequence=false` (on) | `e95d721` |
+| RT-A5 | Done: the edge ray left out where last frame's steadied sun, reprojected, was settled over a 4×4; the same still picture but the outermost fringe of a wide soft edge up to 0.5% brighter; a moving shadow's soft edge found 1 to 2 frames late | `-Daetheris.settledSunRays=false` (on) | `728cf1b` |
+| SH16 | Done: the sky's still grain (half a step) added where lit terrain, water, glass, the light in the air and bloom are written to eight bits | `-Daetheris.screenGrain=false` (on) | `eccce49` |
+| SH17 | Done: the half-size light in the air laid over by depth; 9 reads a pixel in place of 1 | `-Daetheris.airByDepth=true` (off) | `86663e5` |
+| SH18 | Done: the still grains move with the jitter's phase under DLSS or the temporal upscaler; risk of DLSS flicker on far terrain's dissolve | `-Daetheris.movingGrains=true` (off) | `7afca6c` |
+| SH20 | Done: a solid block's roughness widened where its normal map turns within a pixel; no change without a normal-mapped pack | `-Daetheris.normalRoughness=false` (on) | `fc33ec6` |
+| VK9 | Built on the agent's branch, **not merged**: it changes the native DLSS bridge (version 2 to 3, rebuilt with the build); waiting for the owner. Off by default (`-Daetheris.dlssBiasMask=true`) | | |
+| SH21 | Not done: making the temporal upscaler the default anti-aliasing adds motion vectors and a temporal pass; one line (`temporalUpscaler`) if the owner wants it | | |
+
+All costs are the agent's estimates. To measure: by day (street at noon, lake, hills) the defaults against all four
+default-on switches back (RT-A5's Vulkan frame rays the main figure), the street at night, SH17 on for its cost; stills
+standing still within 2 of 255.
+
 ### Batch 11: measured 2026-12-02; LMP12 and LMP9 kept, the rest off or out
 
 The owner saw the frame rate drop with the batch's defaults. Measured in the street at night (from the east end;
