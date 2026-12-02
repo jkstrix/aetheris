@@ -283,6 +283,12 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
+### Batch 9, in progress
+
+Being done in a worktree (branch `b9`): RT-A4 (far terrain's own top level), RT-A2 (refitting), LMP7 and RT-A6 (opacity
+micromaps), each behind a property that switches it off for the comparison. Its test waits for the owner's go: the
+owner asked on 2026-12-02 that no test that launches the game is started until they say so.
+
 ### Batch 8: passed 2026-12-02
 
 Three agents in worktrees, by the files each owns; merged with one conflict (a comment beside a constant one of them
