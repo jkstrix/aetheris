@@ -1139,6 +1139,16 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 	}
 
+	/**
+	 * Writes the pipeline cache to its file now, if it has one, as closing the device does: for a user to call once the
+	 * pipelines it needs are built, so that a game that ends without closing the device (a crash, the process killed)
+	 * still finds them next time. A failure is logged and otherwise ignored.
+	 */
+	public void savePipelineCacheNow() {
+		requireOpen();
+		savePipelineCache();
+	}
+
 	/** Writes the pipeline cache to its file, if it has one. A failure is logged and otherwise ignored. */
 	private void savePipelineCache() {
 		if (pipelineCacheFile == null)

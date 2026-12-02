@@ -603,6 +603,8 @@ public final class TracedSun implements SunTracer {
 	private int lateFrames;
 	private long builtTotal;
 	private boolean closed, tooManyLogged, tooManyFarLogged;
+	/** Whether the pipeline cache has been written since the tracer started: after its first frame's rays. */
+	private boolean pipelineCacheSaved;
 
 	/**
 	 * @param pipelineCache where to keep the driver's compiled pipeline between runs, or null for nowhere
@@ -712,11 +714,18 @@ public final class TracedSun implements SunTracer {
 			sampler = vulkan.createSampler(new SamplerDesc("traced light: atlas", false, SamplerDesc.Mips.NONE));
 
 			layout = vulkan.descriptorLayout(BINDINGS.toArray(new DescriptorBinding[0]));
-			// (the parts wanted now; the others, should the switch be thrown, when first wanted: inSeveralParts)
+			// The pipelines the first traced frame sends its rays with, built now and not in the middle of that frame: the
+			// frame's rays in the variant they are sent in (variant) and the late rays' (variant 0), for the parts wanted
+			// now (inSeveralParts). Their SPIR-V is built with the mod (ShippedSpirv) and the driver's half is kept in the
+			// pipeline cache, so this is quick after the first run on a card. Others, should a switch be thrown, are built
+			// when first wanted.
+			int variant = variant();
 			if (inSeveralParts()) {
+				pipeline(PART_FIRST, variant);
+				pipeline(PART_SECOND, variant);
 				pipeline(PART_FIRST);
-				pipeline(PART_SECOND);
 			} else {
+				pipeline(PART_WHOLE, variant);
 				pipeline(PART_WHOLE);
 			}
 			set = vulkan.createDescriptorSet("traced light", layout);
@@ -1561,8 +1570,8 @@ public final class TracedSun implements SunTracer {
 	}
 
 	/**
-	 * The pipeline for one part of the frame's rays in variant 0, with the walk compiled in: the first made, and the late
-	 * rays' (which ask nothing of the lamps kept, so that the walk in it is never run).
+	 * The pipeline for one part of the frame's rays in variant 0, with the walk compiled in: the late rays' (which ask
+	 * nothing of the lamps kept, so that the walk in it is never run).
 	 */
 	private VulkanDevice.ComputePipeline pipeline(int part) {
 		return pipeline(part, 0);
@@ -1865,6 +1874,12 @@ public final class TracedSun implements SunTracer {
 			check(vkQueueSubmit(vulkan.queue(), submit, fences[slot].handle()), "submitting the frame's rays");
 			WholeFrame.leave(WholeFrame.TRACER_SUBMITTING);
 			fenceInUse[slot] = true;
+			// (the pipelines built for it are written to the cache's file now, and not only when the device closes, which a
+			// game that crashes or is killed never reaches)
+			if (!pipelineCacheSaved) {
+				pipelineCacheSaved = true;
+				vulkan.savePipelineCacheNow();
+			}
 			long t4 = System.nanoTime();
 			if (handOver) {
 				WholeFrame.enter(WholeFrame.HAND_RAYS_BACK);
