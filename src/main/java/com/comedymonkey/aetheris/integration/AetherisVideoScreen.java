@@ -94,10 +94,6 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 		// Create, Sable and Flywheel (docs/phases/13-create-and-sub-levels.md)
 		list.addSmall(toggle("movingStructures", AetherisConfig.MOVING_STRUCTURES.get(), AetherisConfig.MOVING_STRUCTURES::set),
 			toggle("flywheelBackend", AetherisConfig.FLYWHEEL_BACKEND.get(), AetherisConfig.FLYWHEEL_BACKEND::set));
-		list.addSmall(toggle("veilLights", AetherisConfig.VEIL_LIGHTS.get(), AetherisConfig.VEIL_LIGHTS::set),
-			new OptionInstance<>("aetheris.options.veilLightStrength", tip("veilLightStrength"),
-				(caption, value) -> Options.genericValueLabel(caption, Component.translatable("aetheris.options.percent", value)),
-				new OptionInstance.IntRange(10, 300), AetherisConfig.VEIL_LIGHT_STRENGTH.get(), AetherisConfig.VEIL_LIGHT_STRENGTH::set));
 		list.addSmall(toggle("reflections", AetherisConfig.REFLECTIONS.get(), AetherisConfig.REFLECTIONS::set));
 		list.addSmall(toggle("sky", AetherisConfig.SKY.get(), AetherisConfig.SKY::set), clouds(),
 			new OptionInstance<>("aetheris.options.volumetric", tip("volumetric"),

@@ -48,6 +48,9 @@ public final class AetherisClient {
 	private AetherisClient() {}
 
 	/** Called once, as the mod is constructed. */
+	/** Whether Veil's lights are lit by the engine (off: Veil draws them; see the frame, Veil's lights). */
+	private static final boolean VEIL_LIGHTS_IN = Boolean.getBoolean("aetheris.veilLights");
+
 	public static void install(IEventBus modBus) {
 		controller = new EngineController(new McHost(), AetherisConfig::settings);
 		// the versions of the mods whose insides the engine reads, said once, with a warning for any not tested (review TD19)
@@ -378,10 +381,12 @@ public final class AetherisClient {
 				CreatureLights.update(mc, renderer, partial, cameraX, cameraY, cameraZ);
 				WholeFrame.leave(WholeFrame.CREATURE_LIGHTS);
 				// Lights other mods make through Veil, as they are this frame (their flicker and warm-up with them). The
-				// engine chooses among them with its own lights in the solid pass that follows.
+				// engine chooses among them with its own lights in the solid pass that follows. Off, and no longer a setting
+				// (the owner's decision of 2026-12-02): in the engine's lighting Flight Goggles Compat's lamps stopped short at
+				// a block's edge a few blocks away, where Veil drawing them itself fades them smoothly (work list LMP21);
+				// -Daetheris.veilLights=true brings them in again, to work on that.
 				WholeFrame.enter(WholeFrame.VEIL_LIGHTS);
-				VeilCalls.run(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.push(renderer, AetherisConfig.VEIL_LIGHTS.get(),
-					AetherisConfig.VEIL_LIGHT_STRENGTH.get() / 100.0));
+				VeilCalls.run(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.push(renderer, VEIL_LIGHTS_IN, 1.0));
 				WholeFrame.leave(WholeFrame.VEIL_LIGHTS);
 				// Sable's sub-levels and Create's contraptions as they are this frame, and the frame's matrices for what
 				// Flywheel draws into the G-buffer (docs/phases/13-create-and-sub-levels.md)

@@ -38,7 +38,6 @@ class SettingsReachTest {
 		Map.entry("EXPOSURE_COMPENSATION", "automatic exposure (integration.AutoExposure)"),
 		Map.entry("TRACED_SHADOWS", "whether the client makes the tracer it gives the renderer (TracerSwitch, TerrainRenderer.setSunTracer)"),
 		Map.entry("ENTITY_SHADOWS", "which entities are given to the tracer (integration.EntityCapture)"),
-		Map.entry("VEIL_LIGHTS", "Veil's lights among the added lights (compat.veil)"), Map.entry("VEIL_LIGHT_STRENGTH", "Veil's lights (compat.veil)"),
 		Map.entry("JITTER", "the projection's jitter (AetherisClient)"), Map.entry("RENDER_SCALE", "the size the world is drawn at (integration.RenderSize)"),
 		Map.entry("FRAME_GENERATION", "frame generation (integration.FrameGenerating), which asks for the motion vectors through Moment.frameGenerationWanted"),
 		Map.entry("MOVING_STRUCTURES", "what is given to MovingStructures (integration.MovingStructureFeed)"),
