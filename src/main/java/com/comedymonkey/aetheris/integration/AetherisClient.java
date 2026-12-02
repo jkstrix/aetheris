@@ -58,11 +58,6 @@ public final class AetherisClient {
 		InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F9, "key.categories.aetheris");
 
 	private static EngineController controller;
-	/**
-	 * Whether Veil is installed. Its lights are then given to the engine each frame, and kept from being drawn twice
-	 * (compat.veil.VeilLights, a class that names Veil's and so is reached only behind this).
-	 */
-	private static final boolean VEIL = net.neoforged.fml.ModList.get() != null && net.neoforged.fml.ModList.get().isLoaded("veil");
 	/** How far the eye has closed against glare, eased from frame to frame (TerrainRenderer.setGlareAdapt). */
 	private static float glareAdapt = 1;
 	/** Where each frame's time goes, measured whoever is rendering. */
@@ -124,13 +119,13 @@ public final class AetherisClient {
 			// (frame generation forgets what it was given for the last frame; nothing runs while it is off)
 			FrameGenerating.frameStarted();
 			fancyNotFabulous();
-			stencilForVeil();
+			VeilCalls.stencil(controller);
 			WholeFrame.flow(WholeFrame.BEFORE_WORLD);
 		});
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Post event) -> {
 			SEGMENTS.mark(FrameSegments.FRAME_END, System.nanoTime());
 			WholeFrame.flow(WholeFrame.FRAME_END);
-			withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.close());
+			VeilCalls.run(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.close());
 			// (should the frame have been cut short between the world and the hand, the main target is never left lent)
 			RenderSize.end(Minecraft.getInstance());
 			controller.frameEnd();
@@ -280,7 +275,7 @@ public final class AetherisClient {
 			controller.levelStart();
 		// with the engine off, Veil draws all its lights as it always does
 		else
-			withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.stop());
+			VeilCalls.run(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.stop());
 	}
 
 	/** The world Sable's plot grid was last read for (MovingStructureFeed.readGrid). */
@@ -427,7 +422,7 @@ public final class AetherisClient {
 				// Lights other mods make through Veil, as they are this frame (their flicker and warm-up with them). The
 				// engine chooses among them with its own lights in the solid pass that follows.
 				WholeFrame.enter(WholeFrame.VEIL_LIGHTS);
-				withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.push(renderer, AetherisConfig.VEIL_LIGHTS.get(),
+				VeilCalls.run(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.push(renderer, AetherisConfig.VEIL_LIGHTS.get(),
 					AetherisConfig.VEIL_LIGHT_STRENGTH.get() / 100.0));
 				WholeFrame.leave(WholeFrame.VEIL_LIGHTS);
 				// Sable's sub-levels and Create's contraptions as they are this frame, and the frame's matrices for what
@@ -454,39 +449,8 @@ public final class AetherisClient {
 		// The blended pass is the engine's last before Veil draws its lights over the world (at the end of the game's
 		// drawing of it): from here until the hand, Veil leaves out the lights the engine has lit.
 		if (pass == TerrainRenderer.Pass.TRANSLUCENT && controller.isActive())
-			withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.terrainDrawn(renderer));
+			VeilCalls.run(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.terrainDrawn(renderer));
 		WholeFrame.leave(part);
-	}
-
-	/** Set when a call into compat.veil.VeilLights could not be linked: Veil is then left entirely to itself. */
-	private static boolean veilBroken;
-
-	/**
-	 * Makes a call into compat.veil.VeilLights, only if Veil is installed. That class names Veil's, and is first loaded by
-	 * the first such call; should the Veil installed lack one of them, that call fails to link, which is reported once and
-	 * leaves Veil to itself, never switching the engine off.
-	 * (Each call is written as a lambda, not a method reference: a reference to one of VeilLights's methods is resolved,
-	 * loading the class, where it is written, before this could ask whether Veil is there.)
-	 */
-	/** For the dev remote: a point light of Veil at this place (compat.veil.VeilLights.devLight); nothing without Veil. */
-	static void devVeilLight(double x, double y, double z, boolean stopped) {
-		withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.devLight(x, y, z, stopped));
-	}
-
-	/** For the dev remote: Veil's light framebuffer and the main target as OpenGL has them, into the log. */
-	static void devVeilBuffers() {
-		withVeil(() -> LOGGER.info("Dev: {}", com.comedymonkey.aetheris.compat.veil.VeilLights.devBuffers()));
-	}
-
-	private static void withVeil(Runnable call) {
-		if (!VEIL || veilBroken)
-			return;
-		try {
-			call.run();
-		} catch (LinkageError e) {
-			veilBroken = true;
-			LOGGER.warn("Veil is installed but its lights could not be reached ({}); Veil goes on drawing them itself", e.toString());
-		}
 	}
 
 	/** How far the game's own light from the sky is from its night level (0) to its day level (1); 0 where there is no sky. */
@@ -627,32 +591,6 @@ public final class AetherisClient {
 	private static Vec3 skyColour;
 
 	private static boolean tookFabulous;
-
-	/**
-	 * With Veil installed, the main target is given a stencil buffer while the engine draws, if no mod has given it one.
-	 * <p>
-	 * Veil's light pass copies the main target's depth into its own light framebuffer before it draws its lights, so that
-	 * a light is not drawn on what stands in front of it. OpenGL makes such a copy only between depth buffers of the very
-	 * same format. Veil's light framebuffer holds depth and stencil in one (DEPTH32F_STENCIL8, seen on the card), which
-	 * is exactly what NeoForge gives a target whose stencil is switched on ({@code RenderTarget.enableStencil}); the main
-	 * target without it holds plain depth, the copy is refused ("GL_INVALID_OPERATION error generated. Depth formats do
-	 * not match", once for every light pass with a light of Veil in view) and Veil's lights are drawn against whatever
-	 * depth its framebuffer last held. That is so with Aetheris switched off as well: the fault is not of the engine's
-	 * making, but the engine draws into the main target and is where the cure belongs while it does.
-	 * <p>
-	 * Switching the stencil on is what other mods do (Create's library among them) and cannot be undone for a target:
-	 * it stays on when the engine is switched off, which harms nothing. The smaller target the world is drawn into at a
-	 * render scale under 100 follows the main target's (RenderSize).
-	 */
-	private static void stencilForVeil() {
-		if (!VEIL || controller == null || !controller.drawsTerrain())
-			return;
-		com.mojang.blaze3d.pipeline.RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
-		if (main.isStencilEnabled())
-			return;
-		main.enableStencil();
-		LOGGER.info("The main target is given a stencil buffer, as Veil's light pass needs of it to copy its depth");
-	}
 
 	/**
 	 * The game's Fabulous graphics draws see-through things into targets of their own and puts the picture together
@@ -951,7 +889,7 @@ public final class AetherisClient {
 
 	private static void beforeHand() {
 		// Veil draws its lights again after the hand, on the hand alone; the engine does not light the hand with them
-		withVeil(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.close());
+		VeilCalls.run(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.close());
 		Engine engine = controller == null ? null : controller.engine();
 		// (with the world drawn smaller than the window the hand is drawn at the render size with it, and the main target
 		// is the render size's throughout, so the relight works there as at the window's size)

@@ -296,7 +296,7 @@ final class DevRemote {
 			}
 			// a point light of Veil where the player stands, as another mod would make one (nothing without Veil);
 			// "veillight stopped" for one that terrain stops, as a mod asks for with Veil's occlusion
-			case "veillight" -> AetherisClient.devVeilLight(mc.player.getX(), mc.player.getY() + 1, mc.player.getZ(), rest.equalsIgnoreCase("stopped"));
+			case "veillight" -> VeilCalls.devLight(mc.player.getX(), mc.player.getY() + 1, mc.player.getZ(), rest.equalsIgnoreCase("stopped"));
 			// "sharecheck VARIANT TIMES [WIDTH HEIGHT]" makes and lets go of shared images on a device of its own (VK8;
 			// gfx.vk.SharingLeakCheck); "sharecheck close" closes that device
 			case "sharecheck" -> {
@@ -321,7 +321,7 @@ final class DevRemote {
 			}
 			// "layer SUNLIGHT" shows that layer of the G-buffer (the names of TerrainRenderer.DebugLayer); "layer NONE" the picture
 			case "layer" -> controller.engine().terrainRenderer().setDebugLayer(com.comedymonkey.aetheris.terrain.TerrainRenderer.DebugLayer.valueOf(rest.toUpperCase(Locale.ROOT)));
-			case "veilbuffers" -> AetherisClient.devVeilBuffers();
+			case "veilbuffers" -> VeilCalls.devBuffers();
 			case "quit" -> mc.stop();
 			default -> throw new IllegalArgumentException("no such instruction");
 		}
