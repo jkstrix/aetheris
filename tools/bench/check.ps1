@@ -3,6 +3,7 @@
 # and three timed runs. Run it before a batch and after, then compare the two with check-compare.py.
 #
 #   powershell -File tools/bench/check.ps1 -Label batch1-before [-Places street-night,street-noon] [-Validation]
+#     [-Props aetheris.tlasRefit=false,aetheris.farTopLevel=false]
 #   python tools/bench/check-compare.py batch1-before batch1-after
 #
 # Results: run/check-results/<label>/ holds report.txt (every report line, by place), bench.txt (the timed runs) and
@@ -13,8 +14,12 @@ param(
 	[string[]]$Places = @('street-night', 'street-night-west', 'street-noon', 'high-noon', 'lake', 'hills'),
 	[int]$Frames = 600,
 	[int]$Repeats = 3,
-	[switch]$Validation
+	[switch]$Validation,
+	# system properties read when the tracer is made (name=value, e.g. aetheris.tlasRefit=false): set after the start,
+	# then ray tracing switched off and on so the tracer is made again with them
+	[string[]]$Props = @()
 )
+$Props = @($Props | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $ErrorActionPreference = 'Stop'
 $Places = @($Places | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $Root = Resolve-Path "$PSScriptRoot\..\.."
@@ -123,6 +128,11 @@ try {
 	if (-not $up) { throw "the game did not come up in ten minutes: see $log" }
 	Start-Sleep 8
 	Run-Script 'common' $Common
+	if ($Props.Count -gt 0) {
+		$set = ($Props | ForEach-Object { $kv = $_ -split '=', 2; "prop $($kv[0]) $($kv[1])" }) -join "`n"
+		Run-Script 'props' "$set`nset tracedShadows false`nwait 3`nset tracedShadows true`nwait 5"
+		Set-Content "$Out\props.txt" ($Props -join "`n")
+	}
 	foreach ($place in $Places) {
 		Write-Host "  $place"
 		$benches = (1..$Repeats | ForEach-Object { "bench $place-r$_ $Frames" }) -join "`n"
