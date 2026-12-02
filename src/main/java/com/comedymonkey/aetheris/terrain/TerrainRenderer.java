@@ -190,22 +190,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		cloudsProgram, volumetricProgram, blitProgram;
 	/** Whether the engine draws the sky this frame (it does not in a dimension with a sky of its own, or under a blocked sky). */
 	private boolean skyDrawn;
-	/**
-	 * Whether the light in the air goes through only the lights whose reach can be seen in each tile of its picture (review
-	 * SH13; LampTiles): exactly the same lights glow. {@code -Daetheris.airLampTiles=false} goes through every light at every
-	 * pixel, as before. Read once, with the pass's program.
-	 */
-	static final boolean AIR_LAMP_TILES = Boolean.parseBoolean(System.getProperty("aetheris.airLampTiles", "true"));
-	/**
-	 * Whether the light in the air reads the haze's drifts at the ends of the first stretches of eight blocks of a line of
-	 * sight and blends between, in place of at every step there (review SH13): a change under the grain laid over the light,
-	 * not bit for bit. {@code -Daetheris.hazeDriftAnchors=false} reads them at every step, as before. Read once, with the
-	 * pass's program.
-	 */
-	static final boolean HAZE_DRIFT_ANCHORS = Boolean.parseBoolean(System.getProperty("aetheris.hazeDriftAnchors", "true"));
-	/** The lights the light in the air can find in each tile of its picture, made each frame there are lights; their texture, made again when its size changes. */
-	private final LampTiles lampTiles = new LampTiles();
-	private GpuTexture lampTilesTexture;
 	private final GpuVertexLayout layout;
 	private final GpuSampler atlasSampler, lightmapSampler, layerSampler, shadowSampler;
 	/** The frame's numbers (lib/terrain_frame.glsl's TerrainFrame), and the buffer they are sent in, bound to every pass. */
@@ -443,8 +427,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, Map.of("FAR_SHADOWS", "")).source()));
 		this.skyProgram = program(shaders, "sky/sky", "lib/fullscreen.vert", "sky/sky.frag");
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
-		this.volumetricProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
-			GlslPreprocessor.process("sky/volumetric.frag", shaders, volumetricDefines()).source()));
+		this.volumetricProgram = program(shaders, "sky/volumetric", "lib/fullscreen.vert", "sky/volumetric.frag");
 		this.blitProgram = program(shaders, "util/blit", "lib/fullscreen.vert", "util/blit.frag");
 		this.cullProgram = device.createProgram(ProgramDesc.compute("cull/sections",
 			GlslPreprocessor.process("cull/sections.comp", shaders, CulledLists.defines()).source()));
@@ -525,39 +508,6 @@ public final class TerrainRenderer implements AutoCloseable {
 			raysFrame);
 		reserve(4096);
 		reserveIndices(16384);
-	}
-
-	/** What the light in the air's program is compiled with: its two switches of review SH13, each defined while it is on. */
-	static Map<String, String> volumetricDefines() {
-		Map<String, String> defines = new java.util.HashMap<>();
-		if (AIR_LAMP_TILES)
-			defines.put("AIR_LAMP_TILES", "");
-		if (HAZE_DRIFT_ANCHORS)
-			defines.put("HAZE_DRIFT_ANCHORS", "");
-		return defines;
-	}
-
-	/**
-	 * The lights whose reach a line of sight of each tile of the light in the air's picture can pass through, as LampTiles
-	 * works them out with the matrix the frame was drawn with, sent to their texture (made again when the picture's size
-	 * changes).
-	 */
-	private GpuTexture lampTiles(View view) {
-		int width = Math.max(1, targets.width / 2), height = Math.max(1, targets.height / 2);
-		lampTiles.begin(targets.width, targets.height, width, height);
-		Matrix4fc matrix = view.viewProjection();
-		for (int i = 0; i < Math.min(lights.lightCount, 64); i++)
-			lampTiles.add(i, matrix, (float) (lights.lightPlace[i * 3] - view.cameraX()), (float) (lights.lightPlace[i * 3 + 1] - view.cameraY()),
-				(float) (lights.lightPlace[i * 3 + 2] - view.cameraZ()), lights.lightLook[i * 4]);
-		if (lampTilesTexture != null && (lampTilesTexture.width() != lampTiles.columns() * 2 || lampTilesTexture.height() != lampTiles.rows())) {
-			lampTilesTexture.close();
-			lampTilesTexture = null;
-		}
-		if (lampTilesTexture == null)
-			lampTilesTexture = device.createTexture(TextureDesc.of("light in the air: lights by tile", lampTiles.columns() * 2, lampTiles.rows(), TextureFormat.RGBA8,
-				MemoryCategory.FRAME));
-		device.writeTexture(lampTilesTexture, 0, lampTiles.bytes());
-		return lampTilesTexture;
 	}
 
 	private GpuProgram program(GlslPreprocessor.SourceLoader shaders, String name, String vertex, String fragment) {
@@ -1476,9 +1426,6 @@ public final class TerrainRenderer implements AutoCloseable {
 			asked.add(bound(PassBindings.FOR_SHAFTS, 1, targets.depthCopy, layerSampler));
 			asked.add(bound(PassBindings.FOR_SHAFTS, 2, targets.normal, layerSampler));
 			asked.add(bound(PassBindings.FOR_SHAFTS, 3, targets.light, layerSampler));
-			// (the lights whose reach can be seen in each tile of the picture: review SH13)
-			if (AIR_LAMP_TILES)
-				asked.add(bound(PassBindings.FOR_SHAFTS, 5, lampTiles(view), layerSampler));
 			// (the rays' answers as kept aside for the air: the tracer's image holds the late rays' by now)
 			if (rays.tracedLight() != null && rays.airLampsMade())
 				asked.add(bound(PassBindings.FOR_SHAFTS, 4, rays.airLamps(), layerSampler));
@@ -2072,9 +2019,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		skyProgram.close();
 		cloudsProgram.close();
 		volumetricProgram.close();
-		if (lampTilesTexture != null)
-			lampTilesTexture.close();
-		lampTilesTexture = null;
 		blitProgram.close();
 		cullProgram.close();
 		pyramidProgram.close();

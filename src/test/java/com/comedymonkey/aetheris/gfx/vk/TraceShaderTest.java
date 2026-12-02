@@ -789,8 +789,6 @@ class TraceShaderTest {
 		// as drawVolumetric: the frame's depth; the terrain's depth, normals and light levels and the rays' answers; the
 		// sun's two maps; the lamps' shadow pictures
 		assertEquals(List.of(0, 1, 2, 3, 4, 6, 7, 8), samplers(fragment("sky/volumetric.frag")));
-		// (and with its switches of review SH13 on, as the renderer compiles it by default: the lights by tile at 5)
-		assertEquals(List.of(0, 1, 2, 3, 4, 5, 6, 7, 8), samplers(fragment("sky/volumetric.frag", Map.of("AIR_LAMP_TILES", "", "HAZE_DRIFT_ANCHORS", ""))));
 		// and the lighting pass, which reads what was steadied at 10 (a unit it did not use)
 		List<Integer> resolve = samplers(fragment("terrain/resolve.frag", Map.of("FAR_SHADOWS", "")));
 		assertTrue(resolve.contains(10), "the lighting pass reads the steadied lamps at 10: " + resolve);
