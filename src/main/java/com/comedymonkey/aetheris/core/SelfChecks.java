@@ -41,6 +41,38 @@ public final class SelfChecks {
 		}
 		""";
 
+	/**
+	 * The two passes of the render graph part of the start-up check of Vulkan and OpenGL working together
+	 * (integration.CrossApiCheck), written as the engine's compute shaders are: storage blocks, textures, images and the
+	 * uniform block each numbered from 0, so that on a device with one numbering for them all they would collide if it
+	 * did not move them apart. The first paints each pixel with where it is, from a storage block of steps; the second
+	 * reads that and writes it turned about. They are here, beside the compute check's, so that the build can compile
+	 * them all for the mod's jar (gfx.vk.ShippedSpirv).
+	 */
+	public static final String CROSS_API_PAINT_SOURCE = """
+		#version 460 core
+		layout(local_size_x = 8, local_size_y = 8) in;
+		layout(std140, binding = 0) uniform Settings { vec4 tint; };
+		layout(std430, binding = 0) readonly buffer Steps { float steps[]; };
+		layout(rgba8, binding = 0) uniform writeonly image2D target;
+		void main() {
+			ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+			imageStore(target, at, vec4(steps[at.x], steps[at.y], tint.b, 1.0));
+		}
+		""";
+	public static final String CROSS_API_TURN_SOURCE = """
+		#version 460 core
+		layout(local_size_x = 8, local_size_y = 8) in;
+		layout(std140, binding = 0) uniform Settings { vec4 tint; };
+		layout(binding = 0) uniform sampler2D source;
+		layout(rgba8, binding = 0) uniform writeonly image2D target;
+		void main() {
+			ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+			vec4 seen = texelFetch(source, at, 0);
+			imageStore(target, at, vec4(seen.g, seen.r, tint.a - seen.b, 1.0));
+		}
+		""";
+
 	private SelfChecks() {}
 
 	/** @throws EngineException naming the first check that failed */

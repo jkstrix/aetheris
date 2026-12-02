@@ -7,8 +7,12 @@ import java.nio.ByteBuffer;
 import org.lwjgl.system.MemoryUtil;
 
 /**
- * Turns the engine's GLSL into SPIR-V, the form Vulkan takes shaders in, at run time (the shaderc library). The same
- * shader sources then serve both graphics APIs (docs/architecture/03-shader-architecture.md, section 8).
+ * Turns the engine's GLSL into SPIR-V, the form Vulkan takes shaders in (the shaderc library). The same shader sources
+ * then serve both graphics APIs (docs/architecture/03-shader-architecture.md, section 8).
+ * <p>
+ * Shaderc is not in the mod's jar. The build compiles the shaders a game needs with this class (ShippedSpirv, which
+ * the engine asks instead of this), so in a built jar it is never reached for them; in a dev run it compiles the dev
+ * variants that are not shipped. Called where shaderc is missing, it throws a {@link LinkageError}.
  */
 public final class VulkanShaderCompiler {
 	/**

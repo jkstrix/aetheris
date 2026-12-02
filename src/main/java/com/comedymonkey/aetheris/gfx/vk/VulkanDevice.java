@@ -1598,8 +1598,9 @@ public final class VulkanDevice implements ComputeDevice {
 	}
 
 	/**
-	 * A compute program from the engine's GLSL, compiled here for Vulkan with each kind of binding moved to its own range
-	 * ({@link VulkanShaderCompiler#compileEngineCompute}). What it binds is read from the compiled shader.
+	 * A compute program from the engine's GLSL, for Vulkan with each kind of binding moved to its own range: the SPIR-V
+	 * built with the mod when there is some for this text, or else compiled here, which a dev run alone can do
+	 * ({@link ShippedSpirv#engineCompute}). What it binds is read from the compiled shader.
 	 *
 	 * @throws IllegalArgumentException for a program with stages other than compute, or one that binds something a
 	 *                                  dispatch cannot supply (an array of textures, an acceleration structure)
@@ -1613,7 +1614,7 @@ public final class VulkanDevice implements ComputeDevice {
 			throw new IllegalArgumentException(desc.label() + ": the Vulkan device runs compute programs only");
 		ByteBuffer spirv;
 		try {
-			spirv = VulkanShaderCompiler.compileEngineCompute(desc.label(), source);
+			spirv = ShippedSpirv.engineCompute(desc.label(), source);
 		} catch (IllegalStateException e) {
 			throw new ShaderCompileException(desc.label(), "COMPUTE stage did not compile for Vulkan", e.getMessage());
 		}

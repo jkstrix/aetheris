@@ -1060,7 +1060,8 @@ final class LampKeeping {
 			vkCmdFillBuffer(commandBuffer, shapes.handle(), 0, VK_WHOLE_SIZE, 0);
 			vkCmdFillBuffer(commandBuffer, hashes.handle(), 0, VK_WHOLE_SIZE, 0);
 		});
-		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light: lamps kept", KEEPING_SOURCE);
+		// (built with the mod: ShippedSpirv)
+		ByteBuffer spirv = ShippedSpirv.compute("traced light: lamps kept", KEEPING_SOURCE);
 		try {
 			pipeline = vulkan.computePipeline("traced light: lamps kept", spirv, layout, 16);
 		} finally {

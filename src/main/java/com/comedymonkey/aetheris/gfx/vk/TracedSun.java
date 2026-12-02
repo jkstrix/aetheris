@@ -179,7 +179,7 @@ public final class TracedSun implements SunTracer {
 	 * in one dispatch; all but the mirrored and bounced rays, with the late rays and the sun's maps; the mirrored and
 	 * bounced rays alone.
 	 */
-	static final int PART_WHOLE = 0, PART_FIRST = 1, PART_SECOND = 2;
+	static final int PART_WHOLE = 0, PART_FIRST = 1, PART_SECOND = 2, PARTS = 3;
 	private static final String[] PART_NAMES = {"traced light", "traced light: sun, lamps, late rays and maps", "traced light: mirrored and bounced rays"};
 	/** The entities' quads, and the block entities': no more than this many of each, twelve bytes a corner. */
 	private static final int MOST_SHAPE_QUADS = 60_000, SHAPE_VERTEX_BYTES = 12;
@@ -520,7 +520,7 @@ public final class TracedSun implements SunTracer {
 	 * The ray shader's pipelines, one for each part of the frame's rays it may be compiled to send (PART_WHOLE,
 	 * PART_FIRST, PART_SECOND: the shader's PART), each made when first wanted; and the layout they are made with.
 	 */
-	private final VulkanDevice.ComputePipeline[][] pipelines = new VulkanDevice.ComputePipeline[3][VARIANTS];
+	private final VulkanDevice.ComputePipeline[][] pipelines = new VulkanDevice.ComputePipeline[PARTS][VARIANTS];
 	private final VulkanDevice.DescriptorLayout layout;
 	private final VulkanDevice.DescriptorSet set;
 	/** The lamps' rays kept where they can be: their pictures, the grids, and what the ray shader is told of them. */
@@ -1543,7 +1543,12 @@ public final class TracedSun implements SunTracer {
 	 * every kept lamp's ray, or without it (VARIANT_NO_WALK, as by default: LampKeeping.WALK).
 	 */
 	static String shaderSource(int part, int variant) {
-		return SHADER.replace("%DEBUG_MIRROR%", Boolean.getBoolean("aetheris.devMirrorDebug") ? "true" : "false").replace("%PART%", Integer.toString(part))
+		return shaderSource(part, variant, Boolean.getBoolean("aetheris.devMirrorDebug"));
+	}
+
+	/** The same, with the mirror's debug picture on or off (-Daetheris.devMirrorDebug, a dev run's: it is not shipped). */
+	static String shaderSource(int part, int variant, boolean debugMirror) {
+		return SHADER.replace("%DEBUG_MIRROR%", debugMirror ? "true" : "false").replace("%PART%", Integer.toString(part))
 			.replace("%WALK%", (variant & VARIANT_NO_WALK) != 0 ? "0" : "1");
 	}
 
@@ -1566,7 +1571,8 @@ public final class TracedSun implements SunTracer {
 	/** The pipeline for one part of the frame's rays and one variant, made when first wanted. */
 	private VulkanDevice.ComputePipeline pipeline(int part, int variant) {
 		if (pipelines[part][variant] == null) {
-			ByteBuffer spirv = VulkanShaderCompiler.compileCompute("traced light", shaderSource(part, variant));
+			// (built with the mod: ShippedSpirv; compiled here only for a dev variant, in a dev run)
+			ByteBuffer spirv = ShippedSpirv.compute("traced light", shaderSource(part, variant));
 			try {
 				pipelines[part][variant] = vulkan.computePipeline(PART_NAMES[part], spirv, layout, PUSH_BYTES);
 			} finally {
@@ -2859,7 +2865,8 @@ public final class TracedSun implements SunTracer {
 	 * <p>
 	 * The text is the file shaders/vk/traced_light.comp, with LampKeeping's part of it (LampKeeping.RAY_SOURCE) put in
 	 * the place marked %LAMP_RAYS%: held as a file it can be read and edited as GLSL, which a Java string could not be.
-	 * Before it is compiled, shaderSource fills in the part of the frame's rays and the variant.
+	 * Before it is compiled, shaderSource fills in the part of the frame's rays and the variant; the variants a game
+	 * without dev switches uses are compiled when the mod is built (ShippedSpirv).
 	 */
 	private static final String SHADER =VulkanShaderFiles.read("traced_light.comp").replace("%LAMP_RAYS%\n", LampKeeping.RAY_SOURCE);
 }

@@ -24,8 +24,8 @@ import com.comedymonkey.aetheris.gfx.api.TextureBinding;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
 import com.comedymonkey.aetheris.gfx.vk.SharedDevices;
+import com.comedymonkey.aetheris.gfx.vk.ShippedSpirv;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
-import com.comedymonkey.aetheris.gfx.vk.VulkanShaderCompiler;
 import com.comedymonkey.aetheris.graph.CompiledGraph;
 import com.comedymonkey.aetheris.graph.RenderGraph;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
@@ -36,8 +36,8 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * <ol>
  * <li>a colour image, handed back and forth through semaphores, each API reading what the other wrote;</li>
  * <li>a depth image, the same, since the frame's depth is what the two sides most need to share;</li>
- * <li>a buffer, written by a Vulkan compute shader compiled from GLSL at run time and read by OpenGL, then the other
- * way round;</li>
+ * <li>a buffer, written by a Vulkan compute shader (compiled from GLSL when the mod was built, gfx.vk.ShippedSpirv)
+ * and read by OpenGL, then the other way round;</li>
  * <li>many hand-overs in a row, timed, to learn what sharing costs each frame;</li>
  * <li>a render graph of two compute passes, run with each pass on each of the two devices in turn: the same shader
  * sources, the same picture whichever device ran which (the phase plan's test of the Vulkan device, V1).</li>
@@ -50,36 +50,6 @@ final class CrossApiCheck {
 	private static final int FROM_VULKAN = 0xFF4080C0, FROM_OPENGL = 0xFF20E060;
 	private static final float DEPTH_FROM_VULKAN = 0.25f, DEPTH_FROM_OPENGL = 0.75f;
 	private static final int HANDOVERS = 200;
-
-	/**
-	 * The two passes of the render graph part, written as the engine's compute shaders are: storage blocks, textures,
-	 * images and the uniform block each numbered from 0, so that on a device with one numbering for them all they would
-	 * collide if it did not move them apart. The first paints each pixel with where it is, from a storage block of
-	 * steps; the second reads that and writes it turned about.
-	 */
-	private static final String PAINT_SOURCE = """
-		#version 460 core
-		layout(local_size_x = 8, local_size_y = 8) in;
-		layout(std140, binding = 0) uniform Settings { vec4 tint; };
-		layout(std430, binding = 0) readonly buffer Steps { float steps[]; };
-		layout(rgba8, binding = 0) uniform writeonly image2D target;
-		void main() {
-			ivec2 at = ivec2(gl_GlobalInvocationID.xy);
-			imageStore(target, at, vec4(steps[at.x], steps[at.y], tint.b, 1.0));
-		}
-		""";
-	private static final String TURN_SOURCE = """
-		#version 460 core
-		layout(local_size_x = 8, local_size_y = 8) in;
-		layout(std140, binding = 0) uniform Settings { vec4 tint; };
-		layout(binding = 0) uniform sampler2D source;
-		layout(rgba8, binding = 0) uniform writeonly image2D target;
-		void main() {
-			ivec2 at = ivec2(gl_GlobalInvocationID.xy);
-			vec4 seen = texelFetch(source, at, 0);
-			imageStore(target, at, vec4(seen.g, seen.r, tint.a - seen.b, 1.0));
-		}
-		""";
 
 	private CrossApiCheck() {}
 
@@ -105,7 +75,7 @@ final class CrossApiCheck {
 			Gl46Sharing.clearErrors();
 			lines.add(part("colour image through semaphores", () -> colour(vulkan)));
 			lines.add(part("depth image", () -> depth(vulkan)));
-			lines.add(part("buffer and run-time shader compile", () -> buffer(vulkan)));
+			lines.add(part("buffer and compute shader", () -> buffer(vulkan)));
 			lines.add(part("hand-over cost", () -> timing(vulkan)));
 			lines.add(part("render graph passes on either device", () -> graph(gfx, vulkan)));
 			// -Daetheris.devTraceSpike=true measures what ray tracing terrain would cost here (gfx.vk.TraceSpike)
@@ -174,8 +144,8 @@ final class CrossApiCheck {
 		int count = SelfChecks.COMPUTE_VALUES;
 		VulkanDevice.SharedBuffer shared = vulkan.createSharedBuffer(
 			new BufferDesc("cross-API check: buffer", (long) count * Integer.BYTES, BufferUsage.GPU_ONLY, MemoryCategory.STAGING));
-		// the same shader source the OpenGL self-check runs, compiled here for Vulkan
-		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("selfcheck/compute", SelfChecks.COMPUTE_SOURCE);
+		// the same shader source the OpenGL self-check runs, compiled for Vulkan when the mod was built
+		ByteBuffer spirv = ShippedSpirv.compute("selfcheck/compute", SelfChecks.COMPUTE_SOURCE);
 		try (Gl46Sharing.Buffer buffer = Gl46Sharing.importBuffer(shared.memoryHandle(), shared.memoryBytes(), shared.sizeBytes())) {
 			vulkan.runCompute(spirv, shared, 1);
 			int[] seenByOpenGl = buffer.readInts(count);
@@ -235,8 +205,8 @@ final class CrossApiCheck {
 		Passes(ComputeDevice device, String name) {
 			List<AutoCloseable> made = new ArrayList<>();
 			try {
-				made.add(paint = device.createProgram(ProgramDesc.compute("cross-API check: paint on " + name, PAINT_SOURCE)));
-				made.add(turn = device.createProgram(ProgramDesc.compute("cross-API check: turn on " + name, TURN_SOURCE)));
+				made.add(paint = device.createProgram(ProgramDesc.compute("cross-API check: paint on " + name, SelfChecks.CROSS_API_PAINT_SOURCE)));
+				made.add(turn = device.createProgram(ProgramDesc.compute("cross-API check: turn on " + name, SelfChecks.CROSS_API_TURN_SOURCE)));
 				made.add(settings = device.createBuffer(new BufferDesc("cross-API check: settings on " + name, 16, BufferUsage.DYNAMIC, MemoryCategory.STAGING)));
 				made.add(steps = device.createBuffer(new BufferDesc("cross-API check: steps on " + name, (long) SIZE * Float.BYTES, BufferUsage.DYNAMIC, MemoryCategory.STAGING)));
 				made.add(nearest = device.createSampler(new SamplerDesc("cross-API check: nearest on " + name, false, SamplerDesc.Mips.NONE)));

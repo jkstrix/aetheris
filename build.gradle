@@ -171,8 +171,20 @@ var extractCompat = tasks.register('extractCompat', Copy) {
 
 // The Vulkan binding that matches the LWJGL Minecraft 1.21.1 ships (3.3.3). Minecraft has no Vulkan binding of its own,
 // so it travels inside the mod's jar. It needs no native library on Windows or Linux: it calls the system's Vulkan loader.
-def lwjglVulkan = 'org.lwjgl:lwjgl-vulkan:3.3.3'
-def lwjglShaderc = 'org.lwjgl:lwjgl-shaderc:3.3.3'
+def lwjglVersion = '3.3.3'
+def lwjglVulkan = "org.lwjgl:lwjgl-vulkan:${lwjglVersion}"
+def lwjglShaderc = "org.lwjgl:lwjgl-shaderc:${lwjglVersion}"
+// The machine this build runs on, as LWJGL names its native libraries: shaderc runs here, at build time (compileSpirv).
+def buildMachineNatives = {
+    def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+    def arm = System.getProperty('os.arch').toLowerCase(Locale.ROOT) in ['aarch64', 'arm64']
+    if (os.contains('windows')) return arm ? 'natives-windows-arm64' : 'natives-windows'
+    if (os.contains('mac')) return arm ? 'natives-macos-arm64' : 'natives-macos'
+    return arm ? 'natives-linux-arm64' : 'natives-linux'
+}.call()
+configurations {
+    spirvTool
+}
 
 dependencies {
     implementation(lwjglVulkan) { transitive = false }
@@ -180,13 +192,18 @@ dependencies {
     // a plain library, not a mod: this puts it where the game can load it in dev runs and unit tests
     additionalRuntimeClasspath(lwjglVulkan) { transitive = false }
 
-    // Shaderc turns the engine's GLSL into the SPIR-V that Vulkan takes, at run time. Unlike the Vulkan binding it has a
-    // native library of its own, which LWJGL unpacks from the natives jar.
+    // Shaderc turns the engine's GLSL into the SPIR-V that Vulkan takes. Unlike the Vulkan binding it has a native library
+    // of its own, which LWJGL unpacks from the natives jar, and it is not packed into the mod's jar: the shaders a game
+    // needs are compiled by the build (compileSpirv, below) and shipped as SPIR-V (gfx.vk.ShippedSpirv). The dev run has it
+    // on its class path for the dev variants that are not shipped, and so do the unit tests, which compile the ray
+    // tracer's shader (gfx.vk.TraceShaderTest) and hold the shipped SPIR-V to what it makes (gfx.vk.ShippedSpirvTest).
     implementation(lwjglShaderc) { transitive = false }
     additionalRuntimeClasspath(lwjglShaderc) { transitive = false }
     additionalRuntimeClasspath("${lwjglShaderc}:natives-windows") { transitive = false }
-    // (and where the unit tests can load it: they compile the ray tracer's shader, gfx.vk.TraceShaderTest)
     testRuntimeOnly("${lwjglShaderc}:natives-windows") { transitive = false }
+    // (and for the build itself, on whatever machine it runs on)
+    spirvTool("org.lwjgl:lwjgl:${lwjglVersion}:${buildMachineNatives}") { transitive = false }
+    spirvTool("${lwjglShaderc}:${buildMachineNatives}") { transitive = false }
 
     sableJar("maven.modrinth:sable:${sableVersion}") { transitive = false }
     compileOnly(fileTree(layout.buildDirectory.dir('veil')) {
@@ -222,6 +239,35 @@ tasks.named('test', Test) {
     }
     testLogging { events 'failed'; exceptionFormat 'full' }
 }
+
+// ---- The Vulkan shaders, compiled to SPIR-V here (gfx.vk.ShippedSpirv; docs/engineering-work-list.md, item 4)
+// The game cannot compile them: shaderc is not in the jar. So the build compiles every shader a game without dev
+// switches makes, with the same compiler, version and options the dev run uses at run time (gfx.vk.VulkanShaderCompiler,
+// called by the tool in src/spirv), and packs the SPIR-V with the mod's resources. The tool runs on the mod's compiled
+// classes and its raw resources (the shader files), not on the processed resources, which this task is part of.
+sourceSets {
+    spirv {
+        compileClasspath += files(sourceSets.main.java.classesDirectory) + configurations.compileClasspath
+    }
+}
+def generatedSpirv = layout.buildDirectory.dir('generated/spirv')
+var compileSpirv = tasks.register('compileSpirv', JavaExec) {
+    group = 'build'
+    description = "Compiles the Vulkan shaders the mod ships to SPIR-V, with shaderc, for the mod's resources."
+    mainClass = 'com.comedymonkey.aetheris.gfx.vk.SpirvBuild'
+    classpath = sourceSets.spirv.output + files(sourceSets.main.java.classesDirectory) + files('src/main/resources') +
+            configurations.runtimeClasspath + configurations.spirvTool
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    // (LWJGL unpacks shaderc's native library into a folder of the build's own, not the user's temporary folder)
+    systemProperty 'org.lwjgl.system.SharedLibraryExtractPath', layout.buildDirectory.dir('spirv-natives').get().asFile.absolutePath
+    args generatedSpirv.get().asFile.absolutePath
+    outputs.dir generatedSpirv
+    // (the game's logging library is on the class path and writes a logs folder where it runs: in build/, not the project)
+    def work = layout.buildDirectory.dir('spirv-work').get().asFile
+    workingDir = work
+    doFirst { work.mkdirs() }
+}
+sourceSets.main.resources.srcDir(files(generatedSpirv).builtBy(compileSpirv))
 
 var generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
     var replaceProperties = [
