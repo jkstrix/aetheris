@@ -283,11 +283,20 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
-### Batch 9, in progress
+### Batch 9: merged 2026-12-02, its test waiting for the owner's go
 
-Being done in a worktree (branch `b9`): RT-A4 (far terrain's own top level), RT-A2 (refitting), LMP7 and RT-A6 (opacity
-micromaps), each behind a property that switches it off for the comparison. Its test waits for the owner's go: the
-owner asked on 2026-12-02 that no test that launches the game is started until they say so.
+The owner asked on 2026-12-02 that no test that launches the game is started until they say so.
+
+| Item | State | Commit |
+|---|---|---|
+| RT-A4 | Done: far patches in a top level of their own (up to 16,384 instances, built each frame beside the main one, binding 12 `farWorld`, read by the three far queries only); the table and instance numbers as before. `-Daetheris.farTopLevel=false` puts them back | `008a68c` |
+| RT-A2 | Done: the main top level refitted in place while no slot changed what it holds (`Refits`; built in full every 60th frame, on any change, built with ALLOW_UPDATE), and the entities', block entities' and Flywheel parts' structures refitted while their quad count holds. `-Daetheris.tlasRefit=false`, `-Daetheris.shapesRefit=false` | `078364e`, `1d9824d` |
+| LMP7, RT-A6 | **Set aside.** Done as briefed (a micromap per sprite) it changes what rays hit: the shader passes light sources' own quads for the sun, a lamp's own cut-out fitting for its rays, holed glass as glass (tint, bent light) and lava by a rule; a micromap saying "solid" or "clear" would overrule each. Done right it needs a micromap per distinct texture mapping of a triangle, the "unknown" index for every such case, indices from the mesher (the tracer never sees holed quads on the CPU), conservative classing of micro-triangles, and a rebuild on every atlas change. The gain is unproven (0.2 ms bound for lamps); take a forest reading first. The owner was told 2026-12-02 | |
+
+Its test, when the owner says go: the street, the lake and the hills, before (`-Daetheris.farTopLevel=false
+-Daetheris.tlasRefit=false -Daetheris.shapesRefit=false`) against after, plus one run with each switched off; the
+frame rays line decides RT-A2 (ALLOW_UPDATE may slow tracing more than refitting saves); stills identical; one run
+under the validation layer (the in-place updates and the second top level's build and barrier are new).
 
 ### Batch 8: passed 2026-12-02
 
