@@ -237,15 +237,46 @@ it passed, the same scene first. Under Khronos's validation layer, with the new 
 DLSS, frame generation, presenting, twenty window sizes, the engine off and on twice): batch 4 adds no finding. **30
 findings, the same before batch 4,** all while frame generation runs: see INT-15 in section 4.
 
-### Batches 7 and 6, in progress
+### Batch 6: passed 2026-12-02
 
-Run together: batch 6 needs no game test and touches other code. Batch 5 waits for batch 7, since both change the ray
-tracer's files.
+All fifteen items, one commit each, merged (`56c3144` to `945c06b` on the agent's branch; on main from FT5 to FT2):
+FT5 the store's cache a setting; FG4 generation's settings in the server config; FG5 a 600-tick quiet period for saved
+chunks (captured at once when one unloads); FS8 a rough tile known as rough; FS6 a pruned status the client re-asks
+after; FS3 a cap over all players; FS4 limits reloaded while the server runs; FS5 the permission `aetheris.far.generate`;
+FS2 coarse generation for remote players out to `generationRadius`; FS1 palette identities sent so clients recolour
+with their own textures (`PaletteIdentities`; blocks sharing one map colour all take the commonest); FAR6 a flush
+written one batch a region (records before slots kept); FT6 measured; FT1 region files compacted when idle with a
+quarter or more of holes; FT3 tiles listed by area; FT2 removing by area, all, or by age, with `/aetheris far count |
+remove | remove all | age`. The protocol stays version 1: the new status and message go only to a client that asks
+by a hello flag. FT6, tiles a second at 4 files: 1 worker 15k to 18k, 4 workers 49k to 64k, 8 workers 49k to 109k,
+16 workers 56k to 128k (writing into a few files no longer stops scaling at four workers). Test: 1,086 unit tests
+pass; the dev game's stills match batch 4's. Not yet run: a dedicated server with a client (the agent's list of what
+to look at is in its report: texture colours on far terrain, generation out to 64 chunks, a live config change, the
+permission, a prune and re-ask, the commands, compaction leaving no `.compacting` files). **For the owner to decide:**
+`generationRadius` defaults to 64 chunks, which on a server with new-chunk generation on adds real chunks to the save
+round every player whose client asks (the client asks by default). Left: config labels in `en_us.json` (far
+terrain's settings have none, old or new); a coarse tile a client was sent and cannot rebuild is lost if an area
+removed reaches into it.
 
-| Batch | State |
-|---|---|
-| 7, the release build (item 4 with B1, R-V.6, VK12, TD6, TD8; TD11, LMP17, TD9, TD15, TD17, TD7) | Being done in a worktree (branch `b7`). Its test needs the owner: the built jar in their own launcher with ray tracing and DLSS on |
-| 6, far terrain on a server and its storage (FS1 to FS6, FS8, FG4, FG5, FAR6, FT1 to FT3, FT5, FT6) | Being done in a worktree (branch `b6`) |
+### Batch 7: merged 2026-12-02, waiting for the owner's launcher test
+
+| Item | State | Commit |
+|---|---|---|
+| TD11, LMP17 | Done: the ray shader and the lamps' shaders in `assets/aetheris/shaders/vk/`, filled by name from Java; their SPIR-V byte-identical to before | `a06a5a6` |
+| VK12, B1 | Done: the build compiles the Vulkan shaders to SPIR-V (`compileSpirv`, the `src/spirv` source set, shaderc fetched for the build machine) and ships them; `ShippedSpirv` loads them by the hash of their text; shaderc is not in the jar | `1fc942f` |
+| VK12 | Done: the first frame's pipelines built when the tracer starts; the pipeline cache saved after the first traced frame and on close | `fa3ebf4` |
+| TD9 | Done: the dev tools left out of both jars (`gradle/dev-only.txt`), the frame reaching them through `DevHooks` | `6cf5392` |
+| TD7 | Done: `LICENSE`, MIT, in both jars | `ddf1e1c` |
+| TD8 | Done: the DLSS SDK's path out of the project (now `dlssSdk` in `~/.gradle/gradle.properties`); a jar's manifest says whether the DLSS bridge is in it; `-Prelease` stops a build without it | `8c34507` |
+| TD6, R-V.6 | The build half done: `ClientJarTest` inspects the jar the build made. The other half is the owner's test below | `93bc60e` |
+| TD15 | Done: the version assumptions written down (`docs/architecture/05-compatibility-layer.md`, section 9) and checked; the build fails if the game's LWJGL differs from the bundled Vulkan binding | `876e82a` |
+| TD17 | Done for the words: comments and documents say a shader edit needs a restart; making reload recompile is left | `35f0a51` |
+
+`./gradlew build -Prelease` passes and makes `build/libs/aetheris-1.21.1-0.1.0-client.jar` (7.8 MB) with
+`Aetheris-DLSS-Bridge: included`. In the dev game the stills match batch 4's, no shader is missing, and the toggles run
+under the validation layer shows only INT-15's 30 findings. **The test that ticks it, the owner's:** that jar alone in a
+normal NeoForge 1.21.1 profile; traced shadows, DLSS and frame generation on; `latest.log` without "Traced shadows
+could not start" or "has no SPIR-V built with the mod".
 
 **Not in a batch:**
 - **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
@@ -517,7 +548,7 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 - [x] **INT-4** One block entity that never stops moving makes the whole block entity capture run every frame, and all of it is handed to the tracer again (CPU; risk Medium, difficulty Medium)
 - [x] **LMP2** One glow squid or one flickering Veil light makes the lights be chosen again every frame (CPU; risk Low, difficulty Low-Med)
 - [x] **FAR7** Making a patch's quads for the tracer allocates an array for every side and sorts them four times (CPU; risk Low, difficulty Medium)
-- [ ] **FAR6** Why writing stops scaling at four workers: every tile is two writes to one file, behind three locks (CPU; risk Medium, difficulty Medium). Effect unproven: reproduce before fixing.
+- [x] **FAR6** Why writing stops scaling at four workers: every tile is two writes to one file, behind three locks (CPU; risk Medium, difficulty Medium). Effect unproven: reproduce before fixing.
 - [x] **LMP3** The OpenGL shadow pictures of lights are drawn again whenever a section near them is stored, changed or not (GPU; risk Low, difficulty Medium)
 - [x] **INT-9** Textures' colours for the rays are read back from the GPU on the render thread, up to two a frame and up to 64 MB each (GPU; risk Low, difficulty Medium)
 - [x] **VK6** Presenting through Vulkan copies the whole frame more often than it needs to (GPU; risk Low, difficulty Low-Med)
@@ -795,15 +826,15 @@ Not needed for the engine to work. From the old open items.
   the need for `Unsafe`.
 
 **Far terrain on a server with other players:**
-- [ ] **FS1** Palette identities in the protocol, so clients recolour map-coloured tiles. `ClientFarCapture.recolour` has no callers.
-- [ ] **FS2** Coarse-tile generation for remote players (`FarServing.java:577`). Singleplayer is covered by `FarFrontier` and `RoughPass`.
-- [ ] **FS3** A bandwidth cap across all players; today it is per player only.
-- [ ] **FS4** Live config reload; limits are read at server start.
-- [ ] **FS5** A permission node for generation.
-- [ ] **FS6** Tell the client when a subscription is pruned (`FarServing.prune`, `:240`).
-- [ ] **FS8** Serving counts a rough tile as held: `FarServing` asks `has` (`:291, :588`); `FarStore.kind()` could tell them apart.
-- [ ] **FG4** Generation settings configurable. Serving limits are in `FarServerConfig`; `FarGenServer.java:100` still uses `FarGeneration.Settings.defaults()`.
-- [ ] **FG5** Server-side debounce of changed chunks. The server captures on every save and load; `ServerCapturePending` retries with no quiet period (`QUIET_TICKS = 0`), where the client's `DirtyChunks` waits.
+- [x] **FS1** Palette identities in the protocol, so clients recolour map-coloured tiles. `ClientFarCapture.recolour` has no callers.
+- [x] **FS2** Coarse-tile generation for remote players (`FarServing.java:577`). Singleplayer is covered by `FarFrontier` and `RoughPass`.
+- [x] **FS3** A bandwidth cap across all players; today it is per player only.
+- [x] **FS4** Live config reload; limits are read at server start.
+- [x] **FS5** A permission node for generation.
+- [x] **FS6** Tell the client when a subscription is pruned (`FarServing.prune`, `:240`).
+- [x] **FS8** Serving counts a rough tile as held: `FarServing` asks `has` (`:291, :588`); `FarStore.kind()` could tell them apart.
+- [x] **FG4** Generation settings configurable. Serving limits are in `FarServerConfig`; `FarGenServer.java:100` still uses `FarGeneration.Settings.defaults()`.
+- [x] **FG5** Server-side debounce of changed chunks. The server captures on every save and load; `ServerCapturePending` retries with no quiet period (`QUIET_TICKS = 0`), where the client's `DirtyChunks` waits.
 
 **Other:**
 - [ ] **E7** Dailies' section counts (R-D.1): no mixin on `hasRenderedAllSections` or `countRenderedSections`. See TR14 for what the streamer can already answer.
@@ -818,11 +849,11 @@ None of it is in the way. From the old open items.
 - [ ] **FG1** Recapture stored tiles after a resource-pack change (`ClientFarCapture.java`).
 - [ ] **FG2** Biome tint blending: one 4×4×4 cell's biome (`TileBuilder.java`).
 - [ ] **FG3** Block entities in captured tiles; they fall back to the particle icon.
-- [ ] **FT1** Region file compaction; files never shrink. FAR12 is a cheap part of it.
-- [ ] **FT2** Removing tiles, regions or dimensions, and ageing them out.
-- [ ] **FT3** Listing the tiles in an area.
-- [ ] **FT5** The store's cache budget as a setting: `cacheMegabytes` sizes serving's cache, not the store's.
-- [ ] **FT6** Write throughput flattens between 4 and 8 workers; cause not found. Tile reduction (60 to 90 µs) not profiled.
+- [x] **FT1** Region file compaction; files never shrink. FAR12 is a cheap part of it.
+- [x] **FT2** Removing tiles, regions or dimensions, and ageing them out.
+- [x] **FT3** Listing the tiles in an area.
+- [x] **FT5** The store's cache budget as a setting: `cacheMegabytes` sizes serving's cache, not the store's.
+- [x] **FT6** Write throughput flattens between 4 and 8 workers; cause not found. Tile reduction (60 to 90 µs) not profiled.
 
 **Research that closes when its subject is built or tried:**
 - [ ] **R-1.2** Vanilla core shaders and post chains extracted.
