@@ -159,27 +159,6 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16;
-	/**
-	 * The grid the light sources are sorted into: cells of this many blocks, this many of them each way, centred on the
-	 * camera, each holding the lights that matter most in it (lib/lighting.glsl reads it and must agree).
-	 */
-	private static final int CELL = 4, CELLS_X = 32, CELLS_Y = 16, CELLS_Z = 32, CELL_LIGHTS = 8;
-	/** The most light sources that can have shadows, and the width and height in texels of each of a light's six pictures. */
-	static final int MAX_SHADOWED_LIGHTS = 8;
-	private static final int LIGHT_FACE = 512;
-	/** How near a light's shadow pictures begin, in blocks. */
-	private static final float LIGHT_NEAR = 0.25f;
-	/** The place in the shadow texture kept for a light the player carries. */
-	private static final int CARRIED_PLACE = MAX_SHADOWED_LIGHTS - 1;
-	/** The six ways a light looks for its shadow pictures, in the order lib/lighting.glsl counts them. */
-	private static final float[][] LIGHT_FACES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-	/** The most light sources the lighting pass takes; the nearest to the camera are chosen. */
-	private static final int MAX_LIGHTS = 64;
-	/**
-	 * Light sources farther from the camera than this, in blocks, beyond their reach, are not among the 63 the lighting pass
-	 * lights with rays: they are far lamps (FarLamps) out to lampDistance, and left to the game's light levels beyond that.
-	 */
-	static final double LIGHT_RANGE = 48;
 	/** The share of its lamps' light below which a lamp is faint at a pixel, at the setting "Not for Faint Lamps" (gfx.vk.LampKeeping's FAINT_SHARE). */
 	private static final float FAINT_LAMPS_SHARE = 0.02f;
 	/**
@@ -417,96 +396,15 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	private DebugLayer debugLayer = DebugLayer.NONE;
 
-	// light sources (while RendererSettings.lightSources): the nearest to the camera, where they are in the world, how far
-	// each reaches, and its colour
-	/**
-	 * The far lamps (docs/phases/16-far-lamps.md): every light within lampDistance that is not among those chosen here;
-	 * how many times the lights have been chosen (FarLamps marks the chosen in its grid each time); and which version of
-	 * the added lights' places this is (a list whose lights only changed colour is the same version).
-	 */
+	/** The light sources the lighting pass is given, and their shadow pictures. */
+	private final ChosenLights lights;
+	/** The far lamps (docs/phases/16-far-lamps.md): every light within lampDistance that is not among those chosen. */
 	private final FarLamps farLamps;
-	private int lightsChosen, addedGeneration;
-	private int lightCount, gatheredVersion = -1;
-	private double gatheredX = Double.NaN, gatheredY, gatheredZ;
-	private final double[] lightPlace = new double[MAX_LIGHTS * 3];
-	private final float[] lightLook = new float[MAX_LIGHTS * 4];
-	/**
-	 * The lights in range, nine numbers each (distance first, and last which of the added lights it is, or -1 for one that
-	 * is not), in arrays used again at each choosing; and how many.
-	 */
-	private double[][] lightCandidates = new double[128][];
-	private int candidateCount;
-	private static final Comparator<double[]> NEAREST_FIRST = Comparator.comparingDouble(candidate -> candidate[0]);
-	/**
-	 * The terrain's lights as last walked (TerrainStreamer.forEachLightNear), seven numbers each, from within LIGHT_RANGE
-	 * and TERRAIN_SLACK more of where they were walked from, with the lights' version then. While the version stands and
-	 * the camera is within TERRAIN_SLACK of that place, the lights are chosen again from these (each still tested from
-	 * where the camera is now, as before) and the loaded world is not walked: a glow squid in range, or a Veil light that
-	 * flickers or warms up, has them chosen again every frame (review LMP2).
-	 */
-	private double[] terrainLights = new double[7 * 64];
-	private int terrainLightCount, terrainLightsVersion = -1;
-	private double terrainLightsX, terrainLightsY, terrainLightsZ;
-	private static final double TERRAIN_SLACK = 2;
-	private final TerrainStreamer.LightVisitor terrainLightKeeper = (x, y, z, reach, red, green, blue) -> {
-		if ((terrainLightCount + 1) * 7 > terrainLights.length)
-			terrainLights = java.util.Arrays.copyOf(terrainLights, terrainLights.length * 2);
-		int at = terrainLightCount++ * 7;
-		terrainLights[at] = x;
-		terrainLights[at + 1] = y;
-		terrainLights[at + 2] = z;
-		terrainLights[at + 3] = reach;
-		terrainLights[at + 4] = red;
-		terrainLights[at + 5] = green;
-		terrainLights[at + 6] = blue;
-	};
-	private double[] extraLights = new double[0];
-	private double[] creatureLights = new double[0];
-	/** Lights from outside that the game's light levels know nothing of (AddedLights), and which of them were chosen. */
-	private double[] addedLights = new double[0];
-	/**
-	 * The view the lights were last chosen by, where there were more within range than places for them and a tracer to
-	 * read them (open item RT28: LampsInView); whether the last choosing went by it.
-	 */
-	private final LampsInView lampsInView = new LampsInView();
-	private boolean lightsByView;
-	private boolean[] addedInUse = new boolean[0];
-	/** Which of the chosen lights may have shadow pictures, in order (assignLightPlaces). */
-	private final int[] picturedLights = new int[MAX_SHADOWED_LIGHTS];
 	/** Whether what the game and other mods drew over the terrain has been relit this frame (not counting the hand). */
 	private boolean foreignRelit;
-	// the grid: for each cell the numbers of its lights (one more than the light's place in the list, 0 for none), kept in a
-	// texture two texels to a cell; and where the grid's corner is in the world
-	private GpuTexture lightCells;
-	private final ByteBuffer cellBytes = direct(CELLS_X * CELLS_Y * 2 * CELLS_Z * 4);
-	private final float[] cellScores = new float[CELLS_X * CELLS_Y * CELLS_Z * CELL_LIGHTS];
-	private double gridX, gridY, gridZ;
-	// shadows of light sources: the nearest few each have a place in one texture, six pictures to a place
-	private GpuTexture lightShadows;
-	private GpuFramebuffer lightShadowTarget;
-	/** Which light source has each place (a number made from where it is; 0 for none). */
-	private final long[] placeLight = new long[MAX_SHADOWED_LIGHTS];
-	/**
-	 * Whether each place has pictures at all, and whether solid terrain within their reach has changed since they were
-	 * drawn; and where the light was and how far the pictures reach, for telling that.
-	 */
-	private final boolean[] placeDrawn = new boolean[MAX_SHADOWED_LIGHTS], placeStale = new boolean[MAX_SHADOWED_LIGHTS];
-	private final double[] placeAt = new double[MAX_SHADOWED_LIGHTS * 3];
-	private final float[] placeReach = new float[MAX_SHADOWED_LIGHTS];
-	private final boolean[] placeTaken = new boolean[MAX_SHADOWED_LIGHTS];
-	private final long[] placeKeys = new long[MAX_SHADOWED_LIGHTS];
-	/** Each chosen light's place in that texture, or -1. */
-	private final int[] lightPlaceOf = new int[MAX_LIGHTS];
-	private final Matrix4f lightFace = new Matrix4f(), cullMatrix = new Matrix4f();
+	/** While a light's shadow picture is culled for: the culling pass keeps what is inside this matrix's bounds. */
+	private final Matrix4f cullMatrix = new Matrix4f();
 	private boolean cullByMatrix;
-	private int lightRedraws, lightRedrawsThisFrame;
-	/**
-	 * Where a carried light was when its shadow pictures were last drawn (NaN: never), how far they reach, and whether
-	 * solid terrain within that reach has changed since.
-	 */
-	private double carriedX = Double.NaN, carriedY, carriedZ;
-	private float carriedReach;
-	private boolean carriedStale;
 
 	/**
 	 * Automatic exposure's change to the exposure, as a multiple (integration.AutoExposure, docs/phases/13-automatic-exposure.md).
@@ -568,7 +466,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		// Places are otherwise given out only when the lights are chosen again, which waits for a light to change or the
 		// camera to move: until then lights went on reading pictures they were no longer to have, or had none.
 		if (next.shadowedLights() != last.shadowedLights())
-			assignLightPlaces();
+			lights.assignPlaces(next);
 	}
 
 	/** The settings the renderer is drawing with: the last given to {@link #apply}, or the defaults. */
@@ -581,6 +479,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.terrain = terrain;
 		this.targets = new GbufferTargets(device);
 		this.shadows = new SunShadowMaps(device);
+		this.lights = new ChosenLights(device, terrain);
 		this.forwardProgram = program(shaders, "terrain/forward", "terrain/forward.vert", "terrain/forward.frag");
 		this.gbufferProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer",
 			GlslPreprocessor.process("terrain/gbuffer.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
@@ -725,17 +624,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		double sizeX = highX - lowX, sizeY = highY - lowY, sizeZ = highZ - lowZ;
 		float half = (float) (Math.max(sizeX, Math.max(sizeY, sizeZ)) / 2);
 		shadows.solidChanged(lowX + sizeX / 2, lowY + sizeY / 2, lowZ + sizeZ / 2, half);
-		for (int place = 0; place < CARRIED_PLACE; place++)
-			if (placeDrawn[place] && !placeStale[place]
-				&& nearBox(placeAt[place * 3], placeAt[place * 3 + 1], placeAt[place * 3 + 2], placeReach[place], lowX, lowY, lowZ, sizeX, sizeY, sizeZ))
-				placeStale[place] = true;
-		if (!Double.isNaN(carriedX) && nearBox(carriedX, carriedY, carriedZ, carriedReach, lowX, lowY, lowZ, sizeX, sizeY, sizeZ))
-			carriedStale = true;
-	}
-
-	/** Whether a box in the world (its low corner and its widths) comes within {@code reach} of a point, measured along each axis. */
-	private static boolean nearBox(double x, double y, double z, float reach, double lowX, double lowY, double lowZ, double sizeX, double sizeY, double sizeZ) {
-		return x + reach >= lowX && x - reach <= lowX + sizeX && y + reach >= lowY && y - reach <= lowY + sizeY && z + reach >= lowZ && z - reach <= lowZ + sizeZ;
+		lights.solidChanged(lowX, lowY, lowZ, sizeX, sizeY, sizeZ);
 	}
 
 	/** The binding of a texture to a unit for one user of bindings (FOR_...), the same object as last time when nothing differs. */
@@ -759,8 +648,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		drawCalls = callsThisFrame;
 		trianglesDrawn = trianglesThisFrame;
 		shadows.frameEnded();
-		lightRedraws = lightRedrawsThisFrame;
-		lightRedrawsThisFrame = 0;
+		lights.frameEnded();
 		foreignRelit = false;
 		sectionsThisFrame = callsThisFrame = 0;
 		trianglesThisFrame = 0;
@@ -950,132 +838,16 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** How many of a light's six shadow pictures were drawn in the last finished frame. */
 	public int lightShadowRedraws() {
-		return lightRedraws;
+		return lights.redraws();
 	}
 
 	/**
-	 * Gives the nearest light sources places in the shadow texture. A light that already has a place keeps it, so its
-	 * pictures are not drawn again just because another light came nearer.
+	 * Creatures that give light (a glow squid), as light sources: {@link AddedLights#NUMBERS} numbers each, as
+	 * {@link AddedLights} writes them, chosen among with all the other lights. Null for none. Told only when they are to
+	 * change: the lights are chosen again each time.
 	 */
-	private void assignLightPlaces() {
-		boolean[] taken = placeTaken;
-		java.util.Arrays.fill(taken, false);
-		long[] keys = placeKeys;
-		for (int i = 0; i < lightCount; i++)
-			lightPlaceOf[i] = -1;
-		// The nearest lights whose light terrain stops, as many as are to have pictures; the last place in the texture is
-		// kept for a carried light. (A light from outside whose maker asked for no shadows has none to draw.)
-		int wanted = Math.min(settings.shadowedLights(), CARRIED_PLACE), pictured = 0;
-		for (int i = 0; i < lightCount && pictured < wanted; i++)
-			if (!AddedLights.shadowless(lightLook[i * 4 + 3]))
-				picturedLights[pictured++] = i;
-		for (int n = 0; n < pictured; n++) {
-			int i = picturedLights[n];
-			keys[n] = (long) Math.floor(lightPlace[i * 3] * 2) * 73856093L ^ (long) Math.floor(lightPlace[i * 3 + 1] * 2) * 19349663L
-				^ (long) Math.floor(lightPlace[i * 3 + 2] * 2) * 83492791L | 1L;
-			for (int place = 0; place < CARRIED_PLACE; place++)
-				if (placeLight[place] == keys[n] && !taken[place]) {
-					lightPlaceOf[i] = place;
-					taken[place] = true;
-					break;
-				}
-		}
-		for (int n = 0; n < pictured; n++) {
-			int i = picturedLights[n];
-			if (lightPlaceOf[i] >= 0)
-				continue;
-			for (int place = 0; place < CARRIED_PLACE; place++)
-				if (!taken[place]) {
-					lightPlaceOf[i] = place;
-					taken[place] = true;
-					placeLight[place] = keys[n];
-					placeDrawn[place] = false;
-					break;
-				}
-		}
-		for (int place = 0; place < CARRIED_PLACE; place++)
-			if (!taken[place])
-				placeLight[place] = 0;
-	}
-
-	/**
-	 * Draws the six shadow pictures of one light source whose pictures are out of date, if there is one. One light a
-	 * frame at most: every change to the terrain makes them all out of date, and drawing them all at once would be felt.
-	 */
-	private void drawLightShadows(View view, List<BufferBinding> cullBuffers, List<TextureBinding> pyramidTexture, List<TextureBinding> atlasTexture,
-		int groups) {
-		if (settings.shadowedLights() == 0 || lightCount == 0 && !carriedShadowWanted())
-			return;
-		if (lightShadows == null) {
-			lightShadows = device.createTexture(TextureDesc.of("light shadows", LIGHT_FACE * 6, LIGHT_FACE * MAX_SHADOWED_LIGHTS, TextureFormat.DEPTH32F,
-				MemoryCategory.FRAME));
-			lightShadowTarget = device.createFramebuffer(new FramebufferDesc("light shadows", List.of(), lightShadows));
-			if (!lightShadowTarget.isComplete())
-				throw new IllegalStateException("the light shadow texture could not be built: " + lightShadowTarget.status());
-			java.util.Arrays.fill(placeDrawn, false);
-		}
-		// A carried light first: it moves with the player, so its pictures go out of date whenever the player has moved a
-		// little, and a light in the hand is the one most looked at.
-		if (carriedShadowWanted()) {
-			double x = view.cameraX(), y = view.cameraY() - 0.35, z = view.cameraZ();
-			double dx = x - carriedX, dy = y - carriedY, dz = z - carriedZ;
-			if (Double.isNaN(carriedX) || dx * dx + dy * dy + dz * dz > 0.04 || carriedStale) {
-				drawLightFaces(view, CARRIED_PLACE, x, y, z, settings.heldReach() + 1, cullBuffers, pyramidTexture, atlasTexture, groups);
-				carriedX = x;
-				carriedY = y;
-				carriedZ = z;
-				carriedReach = settings.heldReach() + 1;
-				carriedStale = false;
-				return;
-			}
-		} else {
-			carriedX = Double.NaN;
-		}
-		int light = -1;
-		for (int i = 0; i < lightCount && light < 0; i++)
-			if (lightPlaceOf[i] >= 0 && (!placeDrawn[lightPlaceOf[i]] || placeStale[lightPlaceOf[i]]))
-				light = i;
-		if (light < 0)
-			return;
-		int place = lightPlaceOf[light];
-		drawLightFaces(view, place, lightPlace[light * 3], lightPlace[light * 3 + 1], lightPlace[light * 3 + 2], lightLook[light * 4] + 1,
-			cullBuffers, pyramidTexture, atlasTexture, groups);
-		placeDrawn[place] = true;
-		placeStale[place] = false;
-		placeAt[place * 3] = lightPlace[light * 3];
-		placeAt[place * 3 + 1] = lightPlace[light * 3 + 1];
-		placeAt[place * 3 + 2] = lightPlace[light * 3 + 2];
-		placeReach[place] = lightLook[light * 4] + 1;
-	}
-
-	/** Whether a carried light is to cast shadows: there is one, and light sources' shadows are on. */
-	private boolean carriedShadowWanted() {
-		return settings.heldReach() > 0 && settings.lightSources() && settings.engineLighting() && settings.shadowedLights() > 0;
-	}
-
-	/** Draws the six shadow pictures of a light at a place in the world into a place in the shadow texture. */
-	private void drawLightFaces(View view, int place, double worldX, double worldY, double worldZ, float far, List<BufferBinding> cullBuffers,
-		List<TextureBinding> pyramidTexture, List<TextureBinding> atlasTexture, int groups) {
-		float x = (float) (worldX - view.cameraX()), y = (float) (worldY - view.cameraY()), z = (float) (worldZ - view.cameraZ());
-		device.pushDebugGroup("light shadows");
-		for (int face = 0; face < 6; face++) {
-			float[] way = LIGHT_FACES[face];
-			// up is the world's up, except looking straight up or down, where it is south (lib/lighting.glsl does the same)
-			float upY = way[1] != 0 ? 0 : 1, upZ = way[1] != 0 ? 1 : 0;
-			lightFace.setPerspective((float) (Math.PI / 2), 1, LIGHT_NEAR, far).lookAlong(way[0], way[1], way[2], 0, upY, upZ).translate(-x, -y, -z);
-			cullMatrix.set(lightFace);
-			cullByMatrix = true;
-			writeUniforms(view, LIGHT_LIST, -1);
-			cullByMatrix = false;
-			device.writeBuffer(counts, (long) CulledLists.countAt(LIGHT_LIST, 0, 0, 0, blockCapacity) * Integer.BYTES, listZero);
-			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
-			device.setRegion(lightShadowTarget, face * LIGHT_FACE, place * LIGHT_FACE, LIGHT_FACE, LIGHT_FACE);
-			device.clearDepth(lightShadowTarget, 1);
-			drawCulled(LIGHT_LIST, lightShadowTarget, shadowProgram, shadowProgram, atlasTexture);
-			structures.drawShadow(lightShadowTarget, atlasTexture, uniforms, lightFace, view.cameraX(), view.cameraY(), view.cameraZ());
-			lightRedrawsThisFrame++;
-		}
-		device.popDebugGroup();
+	public void setCreatureLights(double[] lights) {
+		this.lights.setCreatureLights(lights);
 	}
 
 	/**
@@ -1083,19 +855,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * the world (x, y, z), how far it reaches in blocks, and its colour relative to plain torchlight (red, green, blue).
 	 * They are chosen among with the terrain's own. Null or empty for none.
 	 */
-	/**
-	 * Creatures that give light (a glow squid), as light sources: {@link AddedLights#NUMBERS} numbers each, as
-	 * {@link AddedLights} writes them, chosen among with all the other lights. Null for none. Told only when they are to
-	 * change: the lights are chosen again each time.
-	 */
-	public void setCreatureLights(double[] lights) {
-		creatureLights = lights == null ? new double[0] : lights;
-		gatheredVersion = -1;
-	}
-
 	public void setExtraLights(double[] lights) {
-		extraLights = lights == null ? new double[0] : lights;
-		gatheredVersion = -1;
+		this.lights.setExtraLights(lights);
 	}
 
 	/**
@@ -1106,14 +867,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * empty for none.
 	 */
 	public void setAddedLights(double[] lights) {
-		double[] next = lights == null ? new double[0] : lights;
-		// (the far lamps' grid holds the added lights by their places in the list; one whose lights have only changed colour
-		// is the same list to it)
-		if (!FarLamps.samePlaces(addedLights, next))
-			addedGeneration++;
-		addedLights = next;
-		addedInUse = new boolean[addedLights.length / AddedLights.NUMBERS];
-		gatheredVersion = -1;
+		this.lights.setAddedLights(lights);
 	}
 
 	/**
@@ -1123,7 +877,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	public boolean addedLightInUse(int index) {
 		// (among the 63, or lit as a far lamp: docs/phases/16-far-lamps.md)
-		return index >= 0 && index < addedInUse.length && addedInUse[index] || farLamps.addedInUse(index);
+		return lights.addedInUse(index) || farLamps.addedInUse(index);
 	}
 
 	/**
@@ -1136,183 +890,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** How many light sources the lighting pass was given in the last frame. */
 	public int lightsInUse() {
-		return lightCount;
-	}
-
-	/**
-	 * Chooses the light sources nearest the camera. Done again only when some section's light sources have changed or
-	 * the camera has moved a couple of blocks, not every frame.
-	 */
-	private void gatherLights(View view) {
-		if (!settings.lightSources() || !settings.engineLighting()) {
-			lightCount = 0;
-			lightsChosen++;
-			gatheredVersion = -1;
-			java.util.Arrays.fill(addedInUse, false);
-			return;
-		}
-		double dx = view.cameraX() - gatheredX, dy = view.cameraY() - gatheredY, dz = view.cameraZ() - gatheredZ;
-		// (and again once the view has turned by half the margin it was chosen with, where it was chosen by the view)
-		boolean turned = lightsByView && !lampsInView.stillCovers(view.viewProjection());
-		if (terrain.lightsVersion() == gatheredVersion && dx * dx + dy * dy + dz * dz < 4 && !turned)
-			return;
-		gatheredVersion = terrain.lightsVersion();
-		gatheredX = view.cameraX();
-		gatheredY = view.cameraY();
-		gatheredZ = view.cameraZ();
-		candidateCount = 0;
-		double kx = gatheredX - terrainLightsX, ky = gatheredY - terrainLightsY, kz = gatheredZ - terrainLightsZ;
-		if (terrain.lightsVersion() != terrainLightsVersion || kx * kx + ky * ky + kz * kz > TERRAIN_SLACK * TERRAIN_SLACK) {
-			terrainLightCount = 0;
-			terrainLightsVersion = terrain.lightsVersion();
-			terrainLightsX = gatheredX;
-			terrainLightsY = gatheredY;
-			terrainLightsZ = gatheredZ;
-			terrain.forEachLightNear(gatheredX, gatheredY, gatheredZ, LIGHT_RANGE + TERRAIN_SLACK, terrainLightKeeper);
-		}
-		for (int i = 0; i < terrainLightCount; i++) {
-			int at = i * 7;
-			candidate(terrainLights[at], terrainLights[at + 1], terrainLights[at + 2], terrainLights[at + 3], terrainLights[at + 4], terrainLights[at + 5],
-				terrainLights[at + 6], -1);
-		}
-		for (int i = 0; i + 7 <= extraLights.length; i += 7)
-			candidate(extraLights[i], extraLights[i + 1], extraLights[i + 2], extraLights[i + 3], extraLights[i + 4], extraLights[i + 5], extraLights[i + 6], -1);
-		for (int i = 0; i + AddedLights.NUMBERS <= creatureLights.length; i += AddedLights.NUMBERS)
-			candidate(creatureLights[i], creatureLights[i + 1], creatureLights[i + 2], creatureLights[i + 3], creatureLights[i + 4], creatureLights[i + 5],
-				creatureLights[i + 6], -1);
-		for (int i = 0; i + AddedLights.NUMBERS <= addedLights.length; i += AddedLights.NUMBERS)
-			candidate(addedLights[i], addedLights[i + 1], addedLights[i + 2], addedLights[i + 3], addedLights[i + 4], addedLights[i + 5], addedLights[i + 6],
-				i / AddedLights.NUMBERS);
-		java.util.Arrays.sort(lightCandidates, 0, candidateCount, NEAREST_FIRST);
-		// one place is kept for a carried light
-		int count = Math.min(MAX_LIGHTS - 1, candidateCount);
-		// Where there are more lights within range than places, and a tracer to read them, those whose reach can meet the view
-		// are given places first, nearest first, and the rest after, nearest first (open item RT28: LampsInView; a light
-		// whose reach lies wholly outside the view lights no pixel). Not without a tracer, nor where every light has a place:
-		// there the lights are chosen as they always were.
-		lightsByView = candidateCount > count && sunTracer != null && !tracerFailed;
-		if (lightsByView) {
-			lampsInView.gather(view.viewProjection());
-			int seen = 0;
-			double[][] behind = new double[candidateCount][];
-			int unseen = 0;
-			for (int i = 0; i < candidateCount; i++) {
-				double[] one = lightCandidates[i];
-				if (lampsInView.holds(one[1] - gatheredX, one[2] - gatheredY, one[3] - gatheredZ, one[4]))
-					lightCandidates[seen++] = one;
-				else
-					behind[unseen++] = one;
-			}
-			System.arraycopy(behind, 0, lightCandidates, seen, unseen);
-		}
-		java.util.Arrays.fill(addedInUse, false);
-		// Whether the places and the grid made last time stand: they depend on where each light is, how far it reaches and
-		// its marks (which say whether it may have shadow pictures), not on its colour. A light from outside that flickers
-		// or warms up changes its colour every frame, and is then chosen again every frame; only its colour is new.
-		boolean same = count == lightCount;
-		for (int i = 0; i < count; i++) {
-			double[] candidate = lightCandidates[i];
-			same &= lightPlace[i * 3] == candidate[1] && lightPlace[i * 3 + 1] == candidate[2] && lightPlace[i * 3 + 2] == candidate[3]
-				&& lightLook[i * 4] == (float) candidate[4] && AddedLights.marks(lightLook[i * 4 + 3]) == AddedLights.marks((float) candidate[7]);
-			int added = (int) candidate[8];
-			if (added >= 0 && added < addedInUse.length)
-				addedInUse[added] = true;
-			lightPlace[i * 3] = candidate[1];
-			lightPlace[i * 3 + 1] = candidate[2];
-			lightPlace[i * 3 + 2] = candidate[3];
-			lightLook[i * 4] = (float) candidate[4];
-			lightLook[i * 4 + 1] = (float) candidate[5];
-			lightLook[i * 4 + 2] = (float) candidate[6];
-			lightLook[i * 4 + 3] = (float) candidate[7];
-		}
-		lightCount = count;
-		// (the far lamps are whatever this choice did not take: FarLamps marks it, after)
-		lightsChosen++;
-		double cornerX = Math.floor(gatheredX / CELL) * CELL - CELLS_X * CELL / 2, cornerY = Math.floor(gatheredY / CELL) * CELL - CELLS_Y * CELL / 2,
-			cornerZ = Math.floor(gatheredZ / CELL) * CELL - CELLS_Z * CELL / 2;
-		// The same lights in the same order, and the grid's corner where it was: the places and the grid made last time are
-		// this time's too. Lights are chosen again whenever any section with a light is stored or released, anywhere, and
-		// every couple of blocks of travel; most times the choice comes out as it was, and making the grid and sending it
-		// again was most of what choosing cost. (With no light there is no grid to be the same or different.)
-		if (same && (count == 0 || lightCells != null && cornerX == gridX && cornerY == gridY && cornerZ == gridZ))
-			return;
-		gridX = cornerX;
-		gridY = cornerY;
-		gridZ = cornerZ;
-		assignLightPlaces();
-		sortLightsIntoCells();
-	}
-
-	/**
-	 * Takes a light as one to choose among, if its light can reach within range of where the lights are being chosen for.
-	 * (The terrain's lights come as single-precision numbers and those from outside as double; both are kept as double.)
-	 *
-	 * @param added which of the added lights it is ({@link #setAddedLights}), or -1 for any other light
-	 */
-	private void candidate(double x, double y, double z, double reach, double red, double green, double blue, int added) {
-		double ax = x - gatheredX, ay = y - gatheredY, az = z - gatheredZ;
-		double distance = Math.sqrt(ax * ax + ay * ay + az * az);
-		if (distance - reach >= LIGHT_RANGE)
-			return;
-		if (candidateCount == lightCandidates.length)
-			lightCandidates = java.util.Arrays.copyOf(lightCandidates, candidateCount * 2);
-		double[] candidate = lightCandidates[candidateCount];
-		if (candidate == null)
-			candidate = lightCandidates[candidateCount] = new double[9];
-		candidateCount++;
-		candidate[0] = distance;
-		candidate[1] = x;
-		candidate[2] = y;
-		candidate[3] = z;
-		candidate[4] = reach;
-		candidate[5] = red;
-		candidate[6] = green;
-		candidate[7] = blue;
-		candidate[8] = added;
-	}
-
-	/**
-	 * Sorts the chosen light sources into the grid. A light goes into every cell its light can reach; a cell that more
-	 * than eight reach keeps the eight that are strongest in it. Without this every lit pixel went through every light:
-	 * measured at 3840×2160 with 63 lights, that took the frame rate from 564 to 269.
-	 */
-	private void sortLightsIntoCells() {
-		// (eight bytes at a time; the grid's size is a multiple of eight)
-		for (int i = 0; i < cellBytes.capacity(); i += Long.BYTES)
-			cellBytes.putLong(i, 0L);
-		java.util.Arrays.fill(cellScores, 0);
-		int rowBytes = CELLS_X * CELLS_Y * 2 * 4;
-		for (int light = 0; light < lightCount; light++) {
-			double x = lightPlace[light * 3] - gridX, y = lightPlace[light * 3 + 1] - gridY, z = lightPlace[light * 3 + 2] - gridZ;
-			float reach = lightLook[light * 4];
-			int fromX = Math.max(0, (int) Math.floor((x - reach) / CELL)), toX = Math.min(CELLS_X - 1, (int) Math.floor((x + reach) / CELL));
-			int fromY = Math.max(0, (int) Math.floor((y - reach) / CELL)), toY = Math.min(CELLS_Y - 1, (int) Math.floor((y + reach) / CELL));
-			int fromZ = Math.max(0, (int) Math.floor((z - reach) / CELL)), toZ = Math.min(CELLS_Z - 1, (int) Math.floor((z + reach) / CELL));
-			for (int cz = fromZ; cz <= toZ; cz++)
-				for (int cy = fromY; cy <= toY; cy++)
-					for (int cx = fromX; cx <= toX; cx++) {
-						// how near the light comes to the cell: the distance to the nearest point of the cell's box
-						double dx = Math.max(Math.max(cx * CELL - x, x - (cx + 1) * CELL), 0), dy = Math.max(Math.max(cy * CELL - y, y - (cy + 1) * CELL), 0),
-							dz = Math.max(Math.max(cz * CELL - z, z - (cz + 1) * CELL), 0);
-						double away = Math.sqrt(dx * dx + dy * dy + dz * dz);
-						if (away >= reach)
-							continue;
-						float score = (float) (1 - away / reach);
-						// the cell's weakest place, or an empty one, is given up to a stronger light
-						int cell = (cz * CELLS_Y + cy) * CELLS_X + cx, weakest = 0;
-						for (int slot = 1; slot < CELL_LIGHTS; slot++)
-							if (cellScores[cell * CELL_LIGHTS + slot] < cellScores[cell * CELL_LIGHTS + weakest])
-								weakest = slot;
-						if (score <= cellScores[cell * CELL_LIGHTS + weakest])
-							continue;
-						cellScores[cell * CELL_LIGHTS + weakest] = score;
-						cellBytes.put(cz * rowBytes + ((cy * CELLS_X + cx) * 2) * 4 + weakest, (byte) (light + 1));
-					}
-		}
-		if (lightCells == null)
-			lightCells = device.createTexture(TextureDesc.of("light cells", CELLS_X * CELLS_Y * 2, CELLS_Z, TextureFormat.RGBA8, MemoryCategory.FRAME));
-		// (the buffer is only ever written to by position, so it stands at its start with all of itself remaining)
-		device.writeTexture(lightCells, 0, cellBytes);
+		return lights.lightCount;
 	}
 
 	/** How many times a shadow map was drawn in the last finished frame: 0 when neither had changed, 2 at most. */
@@ -1419,11 +997,10 @@ public final class TerrainRenderer implements AutoCloseable {
 				foreignRelit = false;
 				lateRays = null;
 				takeMotionView(view);
-				gatherLights(view);
+				lights.choose(view, settings, sunTracer != null && !tracerFailed);
 				// every other light within the setting's distance, as a far lamp (docs/phases/16-far-lamps.md)
-				farLamps.frame(settings.lightSources() && settings.engineLighting() && settings.lampDistance() > LIGHT_RANGE && !Boolean.getBoolean("aetheris.farLampsOff"), settings.lampDistance(), LIGHT_RANGE,
-					terrain, extraLights, addedLights, addedGeneration, lightsChosen, lightCandidates, candidateCount, lightCount, lightsByView, lampsInView, gatheredX,
-					gatheredY, gatheredZ, view.cameraX(), view.cameraY(), view.cameraZ());
+				boolean farLampsWanted = settings.lightSources() && settings.engineLighting() && settings.lampDistance() > ChosenLights.LIGHT_RANGE && !Boolean.getBoolean("aetheris.farLampsOff");
+				lights.tellFarLamps(farLamps, farLampsWanted, settings.lampDistance(), view);
 			}
 			// (the solid pass sends the frame's numbers itself, once it knows how many sections and buffers there are)
 			if (pass == Pass.OPAQUE) {
@@ -1528,7 +1105,18 @@ public final class TerrainRenderer implements AutoCloseable {
 			if (shadows.active() && !mapsAfterRays)
 				drawShadowMaps(view, cullBuffers, pyramidTexture, atlasTexture, groups, false);
 			timings.begin(SHADOW);
-			drawLightShadows(view, cullBuffers, pyramidTexture, atlasTexture, groups);
+			lights.drawShadows(view, settings, (target, x, y, size, face) -> {
+				cullMatrix.set(face);
+				cullByMatrix = true;
+				writeUniforms(view, LIGHT_LIST, -1);
+				cullByMatrix = false;
+				device.writeBuffer(counts, (long) CulledLists.countAt(LIGHT_LIST, 0, 0, 0, blockCapacity) * Integer.BYTES, listZero);
+				device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
+				device.setRegion(target, x, y, size, size);
+				device.clearDepth(target, 1);
+				drawCulled(LIGHT_LIST, target, shadowProgram, shadowProgram, atlasTexture);
+				structures.drawShadow(target, atlasTexture, uniforms, face, view.cameraX(), view.cameraY(), view.cameraZ());
+			});
 			timings.end(SHADOW);
 		} else {
 			drawFar(view);
@@ -1563,11 +1151,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			layers.add(bound(FOR_RESOLVE, 6, shadows.depth(0), shadowSampler));
 			layers.add(bound(FOR_RESOLVE, 7, shadows.depth(1), shadowSampler));
 		}
-		if (lightShadows != null)
-			layers.add(bound(FOR_RESOLVE, 8, lightShadows, shadowSampler));
+		if (lights.lightShadows != null)
+			layers.add(bound(FOR_RESOLVE, 8, lights.lightShadows, shadowSampler));
 		layers.add(bound(FOR_RESOLVE, 9, targets.history, layerSampler));
-		if (lightCells != null)
-			layers.add(bound(FOR_RESOLVE, 11, lightCells, layerSampler));
+		if (lights.lightCells != null)
+			layers.add(bound(FOR_RESOLVE, 11, lights.lightCells, layerSampler));
 		farLamps.bind(layers, layerSampler);
 		// (solid terrain reads the drawn maps where it has no traced answer, as before: far terrain among it, when far terrain
 		// is not in the rays' world; when it is, nothing reads the far map in a frame with traced answers)
@@ -1920,15 +1508,15 @@ public final class TerrainRenderer implements AutoCloseable {
 				device.readTexture(blocks, 0, pixels);
 				sunTracer.setAtlas(pixels, blocks.width(), blocks.height());
 			}
-			int lit = Math.min(lightCount, 63);
+			int lit = Math.min(lights.lightCount, 63);
 			for (int i = 0; i < lit; i++) {
-				tracerLights[i * 4] = (float) (lightPlace[i * 3] - view.cameraX());
-				tracerLights[i * 4 + 1] = (float) (lightPlace[i * 3 + 1] - view.cameraY());
-				tracerLights[i * 4 + 2] = (float) (lightPlace[i * 3 + 2] - view.cameraZ());
+				tracerLights[i * 4] = (float) (lights.lightPlace[i * 3] - view.cameraX());
+				tracerLights[i * 4 + 1] = (float) (lights.lightPlace[i * 3 + 1] - view.cameraY());
+				tracerLights[i * 4 + 2] = (float) (lights.lightPlace[i * 3 + 2] - view.cameraZ());
 				// A light from outside whose maker asked that terrain not stop it is given no reach, and is sent no ray: no pass
 				// reads its answer (the lighting pass, the lamps' steadying and the light in the air all take it as reaching
 				// everywhere), and its rays were the frame's for nothing. (docs/phases/15-cost-of-the-frames-rays.md)
-				tracerLights[i * 4 + 3] = AddedLights.shadowless(lightLook[i * 4 + 3]) ? 0 : lightLook[i * 4];
+				tracerLights[i * 4 + 3] = AddedLights.shadowless(lights.lightLook[i * 4 + 3]) ? 0 : lights.lightLook[i * 4];
 			}
 			// Mirrored rays, for still water and smooth blocks. Water is not in the G-buffer, so its surface is drawn first,
 			// depth only, to say where those rays begin.
@@ -1995,7 +1583,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				}
 				// the lamps' answers, while they are still in the tracer's image: steadied for the lighting pass, and kept aside
 				// for the light in the air, which is drawn after the late rays have taken the image over
-				if (lightCount > 0) {
+				if (lights.lightCount > 0) {
 					timings.begin(LAMP_SHADOWS);
 					steadyLampShadows(view, lampsLastFrame);
 					timings.end(LAMP_SHADOWS);
@@ -2029,16 +1617,16 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	private void steadyLampShadows(View view, boolean lastFrame) {
 		// (there is always a grid while there are lamps: it is made with the first of them)
-		if (lightCells == null)
+		if (lights.lightCells == null)
 			return;
 		lampReach.begin(targets.width, targets.height);
 		// the matrix the G-buffer was drawn with, jitter and all, which the pass works its places out with (uInverseViewProjection)
 		Matrix4fc matrix = view.viewProjection();
-		int traced = Math.min(lightCount, 63);
+		int traced = Math.min(lights.lightCount, 63);
 		for (int i = 0; i < traced; i++)
-			if (!AddedLights.shadowless(lightLook[i * 4 + 3]))
-				lampReach.add(matrix, (float) (lightPlace[i * 3] - view.cameraX()), (float) (lightPlace[i * 3 + 1] - view.cameraY()),
-					(float) (lightPlace[i * 3 + 2] - view.cameraZ()), lightLook[i * 4]);
+			if (!AddedLights.shadowless(lights.lightLook[i * 4 + 3]))
+				lampReach.add(matrix, (float) (lights.lightPlace[i * 3] - view.cameraX()), (float) (lights.lightPlace[i * 3 + 1] - view.cameraY()),
+					(float) (lights.lightPlace[i * 3 + 2] - view.cameraZ()), lights.lightLook[i * 4]);
 		int[] region = lampReach.region();
 		if (LampReach.isEmpty(region)) {
 			lampsNowhere = true;
@@ -2072,7 +1660,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			: List.of(new ImageBinding(0, steadyLamps[steadyTurn], 0));
 		device.dispatchCompute(traceLampsProgram, List.of(new BufferBinding(0, lampsRegion)), List.of(new TextureBinding(0, tracedLight, layerSampler),
 			new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, steadyLamps[steadyTurn ^ 1], lightmapSampler),
-			new TextureBinding(3, targets.normal, layerSampler), new TextureBinding(4, lightCells, layerSampler),
+			new TextureBinding(3, targets.normal, layerSampler), new TextureBinding(4, lights.lightCells, layerSampler),
 			new TextureBinding(5, texture(view.lightmapHandle(), false), lightmapSampler)), images, uniforms,
 			LampReach.groups(area[0], area[2]), LampReach.groups(area[1], area[3]), 1);
 		device.popDebugGroup();
@@ -2291,15 +1879,15 @@ public final class TerrainRenderer implements AutoCloseable {
 		// (with rays, the sun's maps traced by rays: the air is lit as the rays find the sun reaches it)
 		asked.add(bound(FOR_SHAFTS, 6, sunMap(0), shadowSampler));
 		asked.add(bound(FOR_SHAFTS, 7, sunMap(1), shadowSampler));
-		if (lightCount > 0) {
+		if (lights.lightCount > 0) {
 			asked.add(bound(FOR_SHAFTS, 1, targets.depthCopy, layerSampler));
 			asked.add(bound(FOR_SHAFTS, 2, targets.normal, layerSampler));
 			asked.add(bound(FOR_SHAFTS, 3, targets.light, layerSampler));
 			// (the rays' answers as kept aside for the air: the tracer's image holds the late rays' by now)
 			if (tracedLight != null && airLampsMade)
 				asked.add(bound(FOR_SHAFTS, 4, airLamps, layerSampler));
-			else if (lightShadows != null)
-				asked.add(bound(FOR_SHAFTS, 8, lightShadows, shadowSampler));
+			else if (lights.lightShadows != null)
+				asked.add(bound(FOR_SHAFTS, 8, lights.lightShadows, shadowSampler));
 		}
 		device.drawFullscreen(volumetricProgram, targets.shaftsTarget, asked, uniforms);
 		// laid over the frame, smoothed between its pixels (the lightmap's sampler is the one that blends neighbours)
@@ -2578,10 +2166,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			textures.add(bound(FOR_FOREIGN, 6, sunMap(0), shadowSampler));
 			textures.add(bound(FOR_FOREIGN, 7, sunMap(1), shadowSampler));
 		}
-		if (lightShadows != null)
-			textures.add(bound(FOR_FOREIGN, 8, lightShadows, shadowSampler));
-		if (lightCells != null)
-			textures.add(bound(FOR_FOREIGN, 11, lightCells, layerSampler));
+		if (lights.lightShadows != null)
+			textures.add(bound(FOR_FOREIGN, 8, lights.lightShadows, shadowSampler));
+		if (lights.lightCells != null)
+			textures.add(bound(FOR_FOREIGN, 11, lights.lightCells, layerSampler));
 		farLamps.bind(textures, layerSampler);
 		if (lateRays != null)
 			textures.add(bound(FOR_FOREIGN, 12, lateRays, layerSampler));
@@ -2657,16 +2245,16 @@ public final class TerrainRenderer implements AutoCloseable {
 			textures.add(bound(FOR_FORWARD, 13, lateRays, layerSampler));
 			textures.add(bound(FOR_FORWARD, 14, waterDepth, layerSampler));
 		}
-		if (lightShadows != null)
-			textures.add(bound(FOR_FORWARD, 8, lightShadows, shadowSampler));
+		if (lights.lightShadows != null)
+			textures.add(bound(FOR_FORWARD, 8, lights.lightShadows, shadowSampler));
 		if (targets.gbuffer != null) {
 			// (the solid terrain's depth says by itself where there is solid terrain: the layer is cleared to "none")
 			textures.add(bound(FOR_FORWARD, 4, targets.depthCopy, layerSampler));
 			textures.add(bound(FOR_FORWARD, 9, targets.history, layerSampler));
 			textures.add(bound(FOR_FORWARD, 12, targets.behindWater, lightmapSampler));
 		}
-		if (lightCells != null)
-			textures.add(bound(FOR_FORWARD, 11, lightCells, layerSampler));
+		if (lights.lightCells != null)
+			textures.add(bound(FOR_FORWARD, 11, lights.lightCells, layerSampler));
 		farLamps.bind(textures, layerSampler);
 		if (tracedMirror != null)
 			textures.add(new TextureBinding(5, tracedMirror, layerSampler));
@@ -2799,28 +2387,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			.putFloat(FrameUniforms.TIME + 12, 1 - (1 - SKY_FILL_DAY) * day);
 		u.putFloat(FrameUniforms.SKY_COLOR, view.skyRed()).putFloat(FrameUniforms.SKY_COLOR + 4, view.skyGreen()).putFloat(FrameUniforms.SKY_COLOR + 8, view.skyBlue()).putFloat(FrameUniforms.SKY_COLOR + 12, 0);
 		// the light sources, each relative to the camera; a carried light goes last, just below the eye
-		int count = lightCount;
-		for (int i = 0; i < count; i++) {
-			u.putFloat(FrameUniforms.LIGHT_PLACE + i * 16, (float) (lightPlace[i * 3] - view.cameraX())).putFloat(FrameUniforms.LIGHT_PLACE + 4 + i * 16, (float) (lightPlace[i * 3 + 1] - view.cameraY()))
-				.putFloat(FrameUniforms.LIGHT_PLACE + 8 + i * 16, (float) (lightPlace[i * 3 + 2] - view.cameraZ())).putFloat(FrameUniforms.LIGHT_PLACE + 12 + i * 16, lightLook[i * 4]);
-			u.putFloat(FrameUniforms.LIGHT_COLOR + i * 16, lightLook[i * 4 + 1]).putFloat(FrameUniforms.LIGHT_COLOR + 4 + i * 16, lightLook[i * 4 + 2]).putFloat(FrameUniforms.LIGHT_COLOR + 8 + i * 16, lightLook[i * 4 + 3])
-				.putFloat(FrameUniforms.LIGHT_COLOR + 12 + i * 16, lightShadows != null && lightPlaceOf[i] >= 0 && placeDrawn[lightPlaceOf[i]] ? 2 + lightPlaceOf[i] : 0);
-		}
-		if (settings.heldReach() > 0 && settings.lightSources() && settings.engineLighting()) {
-			// With shadow pictures, the light is where it was when they were drawn (within a fifth of a block of the player), so
-			// that light and shadow agree; without, just below the eye. 1.25 tells the shader it has pictures, in the last place.
-			boolean pictured = carriedShadowWanted() && lightShadows != null && !Double.isNaN(carriedX);
-			u.putFloat(FrameUniforms.LIGHT_PLACE + count * 16, pictured ? (float) (carriedX - view.cameraX()) : 0)
-				.putFloat(FrameUniforms.LIGHT_PLACE + 4 + count * 16, pictured ? (float) (carriedY - view.cameraY()) : -0.35f)
-				.putFloat(FrameUniforms.LIGHT_PLACE + 8 + count * 16, pictured ? (float) (carriedZ - view.cameraZ()) : 0).putFloat(FrameUniforms.LIGHT_PLACE + 12 + count * 16, settings.heldReach());
-			u.putFloat(FrameUniforms.LIGHT_COLOR + count * 16, settings.heldRed()).putFloat(FrameUniforms.LIGHT_COLOR + 4 + count * 16, settings.heldGreen()).putFloat(FrameUniforms.LIGHT_COLOR + 8 + count * 16, settings.heldBlue())
-				.putFloat(FrameUniforms.LIGHT_COLOR + 12 + count * 16, pictured ? 1.25f : 1);
-			count++;
-		}
-		u.putFloat(FrameUniforms.LIGHT_INFO, count).putFloat(FrameUniforms.LIGHT_INFO + 4, LIGHT_NEAR).putFloat(FrameUniforms.LIGHT_INFO + 8, LIGHT_FACE * 6).putFloat(FrameUniforms.LIGHT_INFO + 12, LIGHT_FACE * MAX_SHADOWED_LIGHTS);
-		lightFace.get(FrameUniforms.LIGHT_FACE, u);
-		u.putFloat(FrameUniforms.LIGHT_GRID, (float) (gridX - view.cameraX())).putFloat(FrameUniforms.LIGHT_GRID + 4, (float) (gridY - view.cameraY())).putFloat(FrameUniforms.LIGHT_GRID + 8, (float) (gridZ - view.cameraZ()))
-			.putFloat(FrameUniforms.LIGHT_GRID + 12, lightCells != null && lightCount > 0 ? 1 : 0);
+		lights.putUniforms(u, view, settings);
 		u.putFloat(FrameUniforms.DEPTH_SCALE, view.depthScale()).putFloat(FrameUniforms.DEPTH_SCALE + 4, view.depthOffset()).putFloat(FrameUniforms.DEPTH_SCALE + 8, settings.volumetric()).putFloat(FrameUniforms.DEPTH_SCALE + 12, lateRays != null ? 1 : 0);
 		// (uEntityShadow.x: far terrain was in this frame's rays, so its pixels too read the traced answer)
 		u.putFloat(FrameUniforms.ENTITY_SHADOW, farTraced() ? 1 : 0);
@@ -3061,12 +2628,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		closePbrAtlases();
 		closeGbuffer();
 		shadows.close();
-		if (lightShadows != null) {
-			lightShadowTarget.close();
-			lightShadows.close();
-		}
-		if (lightCells != null)
-			lightCells.close();
+		lights.close();
 		closeCullBuffers();
 		closeMotion();
 		closeFrameTarget();

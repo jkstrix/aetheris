@@ -102,7 +102,7 @@ public record RendererSettings(boolean engineLighting, boolean shadows, float sh
 	 * it would change nothing.
 	 */
 	public static final RendererSettings DEFAULTS = new RendererSettings(true, true, 96, 4096, true, 1, true, false, true, null, false, 0, 0, 96, 384, 1, 1, 1, 1,
-		true, true, 1, true, 1, 1, 1, false, 0, false, -1, -1, true, TerrainRenderer.LIGHT_RANGE, 4, 0, 1, 1, 1, 0, 1, true);
+		true, true, 1, true, 1, 1, 1, false, 0, false, -1, -1, true, ChosenLights.LIGHT_RANGE, 4, 0, 1, 1, 1, 0, 1, true);
 
 	/** Holds each number to the range the renderer allows, as its setters did. */
 	public RendererSettings {
@@ -116,8 +116,8 @@ public record RendererSettings(boolean engineLighting, boolean shadows, float sh
 		underwaterCovered = underwater && underwaterCovered;
 		eyeBlockLight = eyeBlockLight < 0 ? -1 : Math.min(eyeBlockLight, 15);
 		eyeSkyLight = eyeSkyLight < 0 ? -1 : Math.min(eyeSkyLight, 15);
-		lampDistance = Math.max(TerrainRenderer.LIGHT_RANGE, Math.min(lampDistance, MOST_LAMP_DISTANCE));
-		shadowedLights = Math.max(0, Math.min(TerrainRenderer.MAX_SHADOWED_LIGHTS, shadowedLights));
+		lampDistance = Math.max(ChosenLights.LIGHT_RANGE, Math.min(lampDistance, MOST_LAMP_DISTANCE));
+		shadowedLights = Math.max(0, Math.min(ChosenLights.MAX_SHADOWED_LIGHTS, shadowedLights));
 		heldSides = Math.max(0, Math.min(15, heldSides));
 	}
 

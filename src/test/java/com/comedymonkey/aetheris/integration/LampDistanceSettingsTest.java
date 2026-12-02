@@ -49,6 +49,6 @@ class LampDistanceSettingsTest {
 		assertEquals(256, TestSettings.with(RendererSettings.DEFAULTS, "lampDistance", 1000).lampDistance(), "held to 256");
 		assertEquals(48, TestSettings.with(RendererSettings.DEFAULTS, "lampDistance", 0).lampDistance(), "held to 48");
 		String renderer = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java"));
-		assertTrue(renderer.contains("settings.lampDistance() > LIGHT_RANGE && !Boolean.getBoolean(\"aetheris.farLampsOff\")"), "at 48, or with the dev remote's switch, none");
+		assertTrue(renderer.contains("settings.lampDistance() > ChosenLights.LIGHT_RANGE && !Boolean.getBoolean(\"aetheris.farLampsOff\")"), "at 48, or with the dev remote's switch, none");
 	}
 }

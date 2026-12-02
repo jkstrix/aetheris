@@ -125,9 +125,11 @@ class LampsInViewTest {
 	@Test
 	void theLightsAreChosenByTheViewOnlyWithATracerAndMoreLightsThanPlaces() throws IOException {
 		String renderer = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java")).replaceAll("\\s+", " ");
-		assertTrue(renderer.contains("lightsByView = candidateCount > count && sunTracer != null && !tracerFailed;"));
-		assertTrue(renderer.contains("boolean turned = lightsByView && !lampsInView.stillCovers(view.viewProjection());"));
+		assertTrue(renderer.contains("lights.choose(view, settings, sunTracer != null && !tracerFailed);"), "a tracer, one that has not failed");
+		String lights = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/terrain/ChosenLights.java")).replaceAll("\\s+", " ");
+		assertTrue(lights.contains("lightsByView = candidateCount > count && tracer;"));
+		assertTrue(lights.contains("boolean turned = lightsByView && !lampsInView.stillCovers(view.viewProjection());"));
 		// (those that hold first, each half kept nearest first as the sort left it)
-		assertTrue(renderer.contains("if (lampsInView.holds(one[1] - gatheredX, one[2] - gatheredY, one[3] - gatheredZ, one[4])) lightCandidates[seen++] = one; else behind[unseen++] = one;"));
+		assertTrue(lights.contains("if (lampsInView.holds(one[1] - gatheredX, one[2] - gatheredY, one[3] - gatheredZ, one[4])) lightCandidates[seen++] = one; else behind[unseen++] = one;"));
 	}
 }
