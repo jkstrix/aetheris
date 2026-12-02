@@ -9,7 +9,6 @@ import com.comedymonkey.aetheris.core.EngineController;
 import com.comedymonkey.aetheris.diag.FrameSegments;
 import com.comedymonkey.aetheris.diag.WholeFrame;
 import com.comedymonkey.aetheris.integration.material.McPbrAtlases;
-import com.comedymonkey.aetheris.scene.SectionKey;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.comedymonkey.aetheris.terrain.TerrainStreamer;
 import com.mojang.blaze3d.shaders.FogShape;
@@ -22,11 +21,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.SectionPos;
-import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
-import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -136,8 +131,8 @@ public final class AetherisClient {
 		NeoForge.EVENT_BUS.addListener(GameFog::colour);
 		NeoForge.EVENT_BUS.addListener(GameFog::distance);
 		NeoForge.EVENT_BUS.addListener(AetherisVideoScreen::onOpening);
-		NeoForge.EVENT_BUS.addListener(AetherisClient::chunkLoaded);
-		NeoForge.EVENT_BUS.addListener(AetherisClient::chunkUnloaded);
+		NeoForge.EVENT_BUS.addListener(TerrainChanges::chunkLoaded);
+		NeoForge.EVENT_BUS.addListener(TerrainChanges::chunkUnloaded);
 	}
 
 	/**
@@ -266,29 +261,12 @@ public final class AetherisClient {
 
 	private static void startLevel() {
 		// Sable's plot grid, read once for each world, before the game builds any chunk of it this frame
-		ClientLevel level = Minecraft.getInstance().level;
-		if (level != gridLevel) {
-			gridLevel = level;
-			MovingStructureFeed.readGrid(level);
-		}
+		TerrainChanges.readGridFor(Minecraft.getInstance().level);
 		if (controller != null && controller.isActive())
 			controller.levelStart();
 		// with the engine off, Veil draws all its lights as it always does
 		else
 			VeilCalls.run(() -> com.comedymonkey.aetheris.compat.veil.VeilLights.stop());
-	}
-
-	/** The world Sable's plot grid was last read for (MovingStructureFeed.readGrid). */
-	private static ClientLevel gridLevel;
-
-	/**
-	 * From the mixin: the game marks a section to be built again, before its own record of sections hears of it (Sable
-	 * takes those of its plots there and tells no one else). Only plot sections are taken here; the rest come through
-	 * {@link #sectionChanged}.
-	 */
-	public static void sectionDirtied(int sectionX, int sectionY, int sectionZ) {
-		if (MovingStructureFeed.isPlot(sectionX, sectionZ))
-			MovingStructureFeed.plotSectionChanged(sectionX, sectionY, sectionZ);
 	}
 
 	/** From the mixin: the game has drawn the world. */
@@ -777,39 +755,6 @@ public final class AetherisClient {
 		return engine == null ? null : engine.terrain();
 	}
 
-	private static void chunkLoaded(ChunkEvent.Load event) {
-		TerrainStreamer terrain = terrain();
-		if (terrain == null || !event.getLevel().isClientSide())
-			return;
-		ChunkPos pos = event.getChunk().getPos();
-		// (chunks come while the world is still loading, before it is first drawn: the grid is read for it here too)
-		if (event.getLevel() != gridLevel && event.getLevel() instanceof ClientLevel arrived) {
-			gridLevel = arrived;
-			MovingStructureFeed.readGrid(arrived);
-		}
-		// one of Sable's plot chunks is not terrain: it is a moving structure's (MovingStructureFeed)
-		if (MovingStructureFeed.isPlot(pos.x, pos.z))
-			MovingStructureFeed.plotChunkLoaded(pos.x, pos.z, event.getChunk().getMinSection(), event.getChunk().getMaxSection());
-		else
-			announce(terrain, pos.x, pos.z, event.getChunk().getMinSection(), event.getChunk().getMaxSection());
-	}
-
-	private static void chunkUnloaded(ChunkEvent.Unload event) {
-		TerrainStreamer terrain = terrain();
-		if (terrain == null || !event.getLevel().isClientSide())
-			return;
-		ChunkPos pos = event.getChunk().getPos();
-		if (MovingStructureFeed.isPlot(pos.x, pos.z))
-			return;
-		for (int y = event.getChunk().getMinSection(); y < event.getChunk().getMaxSection(); y++)
-			terrain.remove(SectionKey.pack(pos.x, y, pos.z));
-	}
-
-	private static void announce(TerrainStreamer terrain, int chunkX, int chunkZ, int minSection, int maxSection) {
-		for (int y = minSection; y < maxSection; y++)
-			terrain.markDirty(SectionKey.pack(chunkX, y, chunkZ));
-	}
-
 	/** From the mixin: the game has remade a render target's textures. Only the game's main one matters to the engine. */
 	public static void targetRemade(RenderTarget target) {
 		Engine engine = controller == null ? null : controller.engine();
@@ -858,41 +803,6 @@ public final class AetherisClient {
 		return best;
 	}
 
-	/** From the mixin: a section's blocks or light changed. */
-	public static void sectionChanged(int sectionX, int sectionY, int sectionZ) {
-		com.comedymonkey.aetheris.integration.far.capture.client.ClientFarCapture.sectionChanged(sectionX, sectionY, sectionZ);
-		if (MovingStructureFeed.isPlot(sectionX, sectionZ)) {
-			MovingStructureFeed.plotSectionChanged(sectionX, sectionY, sectionZ);
-			return;
-		}
-		TerrainStreamer terrain = terrain();
-		if (terrain != null)
-			terrain.markDirtyIfKnown(SectionKey.pack(sectionX, sectionY, sectionZ));
-	}
-
-	/**
-	 * From the mixin: the game is rebuilding all its chunks (settings or resources changed, or the engine has just
-	 * switched on). Every chunk loaded around the camera is announced again, which also catches chunks that loaded
-	 * before the engine was on.
-	 */
-	public static void allChanged() {
-		TerrainStreamer terrain = terrain();
-		Minecraft mc = Minecraft.getInstance();
-		ClientLevel level = mc.level;
-		// (before the game builds its chunks again: which of them are Sable's plots is known by then)
-		MovingStructureFeed.allChanged(level);
-		if (terrain == null || level == null)
-			return;
-		terrain.markAllDirty();
-		ChunkPos centre = new ChunkPos(mc.gameRenderer.getMainCamera().getBlockPosition());
-		// the server may keep a couple of chunks more than the client's own render distance
-		int radius = mc.options.getEffectiveRenderDistance() + 3;
-		for (int z = centre.z - radius; z <= centre.z + radius; z++)
-			for (int x = centre.x - radius; x <= centre.x + radius; x++)
-				if (level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false) != null)
-					announce(terrain, x, z, level.getMinSection(), level.getMaxSection());
-	}
-
 	/**
 	 * From the mixin: the client's world was replaced or closed. Nothing of the mod's may keep the world left reachable
 	 * (review INT-10): through the loading of the next one that doubled the heap's peak, and at the title screen, or with
@@ -920,7 +830,7 @@ public final class AetherisClient {
 		// fails as nothing does, so forgetting them changes no answer.
 		skyLevel = null;
 		UPSCALING.levelChanged();
-		gridLevel = null;
+		TerrainChanges.levelChanged();
 		AutoExposure.levelChanged();
 		// (the frame's context Flywheel's drawing was given holds the world, its renderer and the camera)
 		FlywheelFeed.levelChanged();

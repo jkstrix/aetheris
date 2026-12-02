@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 
 import com.comedymonkey.aetheris.integration.AetherisClient;
+import com.comedymonkey.aetheris.integration.TerrainChanges;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
@@ -73,13 +74,13 @@ public abstract class LevelRendererMixin {
 	 */
 	@Inject(method = "setSectionDirty(IIIZ)V", at = @At("HEAD"))
 	private void aetheris$sectionDirty(int sectionX, int sectionY, int sectionZ, boolean reRenderOnMainThread, CallbackInfo ci) {
-		AetherisClient.sectionDirtied(sectionX, sectionY, sectionZ);
+		TerrainChanges.sectionDirtied(sectionX, sectionY, sectionZ);
 	}
 
 	/** The game is rebuilding all its chunks: the engine's meshes are rebuilt too. */
 	@Inject(method = "allChanged", at = @At("TAIL"))
 	private void aetheris$allChanged(CallbackInfo ci) {
-		AetherisClient.allChanged();
+		TerrainChanges.allChanged();
 	}
 
 	/** The world was replaced or closed: the engine's meshes of the old one go. */

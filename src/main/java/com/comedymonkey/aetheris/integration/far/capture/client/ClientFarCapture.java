@@ -87,7 +87,7 @@ public final class ClientFarCapture {
 
 	/**
 	 * A section's blocks or light changed. Main thread. The mod's mixin on the game's ViewArea already hears every such
-	 * change and tells AetherisClient.sectionChanged, which is to pass it on to here.
+	 * change and tells integration.TerrainChanges.sectionChanged, which is to pass it on to here.
 	 */
 	public static void sectionChanged(int sectionX, int sectionY, int sectionZ) {
 		ClientLevel level = Minecraft.getInstance().level;

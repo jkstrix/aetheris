@@ -5,7 +5,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import com.comedymonkey.aetheris.integration.AetherisClient;
+import com.comedymonkey.aetheris.integration.TerrainChanges;
 
 import net.minecraft.client.renderer.ViewArea;
 
@@ -18,6 +18,6 @@ import net.minecraft.client.renderer.ViewArea;
 public abstract class ViewAreaMixin {
 	@Inject(method = "setDirty", at = @At("HEAD"))
 	private void aetheris$sectionChanged(int sectionX, int sectionY, int sectionZ, boolean reRenderOnMainThread, CallbackInfo ci) {
-		AetherisClient.sectionChanged(sectionX, sectionY, sectionZ);
+		TerrainChanges.sectionChanged(sectionX, sectionY, sectionZ);
 	}
 }
