@@ -283,7 +283,20 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
-### Batch 12: six merged 2026-12-02, measurement waiting for the owner's go
+### Batch 12: six merged and measured 2026-12-02; the owner looked ("everything else looked amazing")
+
+Measured (with the glass fix below, `50ca994`, `4ee056c`): all default-on switches back against the defaults, frames a
+second and Vulkan's frame rays: street at noon 89.2 to 90.0 (rays 2.88 to 2.65 ms), lake 132.8 to 132.8 (1.31 to
+1.20), hills 145.5 to 146.1 (1.17 to 1.10), street at night 87.8 to 87.6 (2.77 to 2.63); the lighting pass 0.01 to
+0.07 ms more (the grain). RT-A5 saves 0.06 to 0.23 ms of rays; the batch costs nothing. Stills within the usual run to
+run differences. SH17 on (`airByDepth`): no measurable cost (94.4 and 152.4 against 90.0 and 146.1, a run apart).
+Validation: the first run found 16 errors, all invalid SPIR-V from LMP6's shared arrays (batch 11, which had no
+validation run), fixed (`df9fa05`, spirv-val passes on all ten shaders); run again on `df9fa05`: **no finding**.
+
+The owner's report while looking: rectangles of the wrong scene in stained glass, since their maps made glass smooth.
+Fixed: traced reflections for glass (`50ca994`, `-Daetheris.glassMirrors=false`), the blended pass's screen search
+tightened (`4ee056c`, `-Daetheris.tightReflections=false`). Plain glass is a solid block and was never affected.
+
 
 | Item | State | Switch (default) | Commit |
 |---|---|---|---|
