@@ -99,7 +99,7 @@ class JitterTest {
 	}
 
 	/**
-	 * The shift is put in front of the projection (Matrix4f.translateLocal, as AetherisClient.jitterProjection does): every
+	 * The shift is put in front of the projection (Matrix4f.translateLocal, as integration.Upscaling.sizeAndJitter does): every
 	 * point, near or far, lands exactly that far over on the screen, its depth unchanged, and the same translation the
 	 * other way (TerrainRenderer.steady) gives back the projection as it was. A projection with view bobbing folded in, as
 	 * the game's is, behaves the same.

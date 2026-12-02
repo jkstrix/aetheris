@@ -39,13 +39,14 @@ class WorldLeftTest {
 	@Test
 	void theWorldsRememberedAreForgottenWhenTheWorldChanges() throws IOException {
 		String changed = body(read("integration/AetherisClient.java"), "public static void levelChanged(boolean closed)");
-		for (String forgotten : new String[] {"skyLevel = null;", "upscaledLevel = null;", "gridLevel = null;", "AutoExposure.levelChanged();",
+		for (String forgotten : new String[] {"skyLevel = null;", "UPSCALING.levelChanged();", "gridLevel = null;", "AutoExposure.levelChanged();",
 			"FlywheelFeed.levelChanged();", "BlockEntityCapture.forget();", "EntityCapture.forget();"})
 			assertTrue(changed.contains(forgotten), forgotten);
 		// the portal crossing keeps its player through a change of dimension, which it needs to know the new player by
 		assertTrue(changed.contains("if (closed) PortalCrossing.standAside(engine);"), "the crossing forgets only when the world is left");
 		assertTrue(read("mixin/LevelRendererMixin.java").contains("AetherisClient.levelChanged(level == null);"), "closed when there is no world after");
 		assertTrue(body(read("integration/AutoExposure.java"), "static void levelChanged()").contains("meteredLevel = null;"));
+		assertTrue(body(read("integration/Upscaling.java"), "void levelChanged()").contains("upscaledLevel = null;"));
 		String guest = body(read("compat/flywheel/FlywheelGuest.java"), "public void forgetFrame()");
 		assertTrue(guest.contains("context = null;"), "Flywheel's frame, with the world in it");
 	}

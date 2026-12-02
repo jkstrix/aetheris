@@ -158,146 +158,32 @@ public final class AetherisClient {
 		return controller;
 	}
 
-	/** The sub-pixel jitter's sequence (stage U1 of docs/architecture/13-upscaling-and-frame-generation.md). */
-	private static final com.comedymonkey.aetheris.upscale.Jitter JITTER = new com.comedymonkey.aetheris.upscale.Jitter();
-	/**
-	 * The world's projection as it was left after this frame's shift, and the shift, in clip space for each unit of w;
-	 * the shift is 0 in a frame that was not shifted. A projection handed to the engine is known to carry the shift by
-	 * being equal to this one: another mod that draws the world again from a view of its own (Veil's perspective
-	 * renderer) hands the engine a projection that was never shifted.
-	 */
-	private static final Matrix4f jitteredProjection = new Matrix4f();
-	private static boolean jitteredThisFrame;
-	private static float jitterClipX, jitterClipY;
+	/** Upscaling's memory for the session: the frame's jitter, DLSS, and where the temporal upscaler last saw the camera. */
+	private static final Upscaling UPSCALING = new Upscaling();
 
 	/**
-	 * From the mixin, just before the game makes the world's projection the frame's. First, while the engine draws, the
-	 * world is set to be drawn at its render size this frame (stage U3, {@link RenderSize}: at a render scale of 100 that
-	 * does nothing). Then the projection is shifted by this frame's jitter while jitter is wanted, and otherwise left
-	 * exactly as it is. The shift is a translation in clip space put in front of the whole projection, so it moves every
-	 * point on the screen by the same fraction of a pixel of the render size whatever its depth, and leaves depth, the far
-	 * and near planes and the view bobbing the game has folded in as they were.
+	 * From the mixin, just before the game makes the world's projection the frame's: the world's render size and this
+	 * frame's jitter are set (Upscaling.sizeAndJitter).
 	 */
 	public static void worldProjection(Matrix4f projection) {
 		WholeFrame.enter(WholeFrame.RENDER_SIZE);
 		try {
-			sizeAndJitter(projection);
+			UPSCALING.sizeAndJitter(controller, projection);
 		} finally {
 			WholeFrame.leave(WholeFrame.RENDER_SIZE);
 		}
 	}
 
-	private static void sizeAndJitter(Matrix4f projection) {
-		jitteredThisFrame = false;
-		jitterClipX = jitterClipY = 0;
-		Minecraft mc = Minecraft.getInstance();
-		boolean drawing = controller != null && controller.drawsTerrain() && mc.level != null;
-		if (drawing) {
-			try {
-				RenderSize.begin(mc, AetherisConfig.RENDER_SCALE.get());
-			} catch (RuntimeException | Error e) {
-				RenderSize.stop(mc);
-				controller.fail("setting the world's render size", e);
-				drawing = false;
-			}
-		} else if (RenderSize.scaled()) {
-			RenderSize.stop(mc);
-		}
-		if (!drawing || !jitterWanted()) {
-			JITTER.reset();
-			return;
-		}
-		JITTER.advance(RenderSize.outputWidth(), RenderSize.renderWidth());
-		jitterClipX = JITTER.clipX(RenderSize.renderWidth());
-		jitterClipY = JITTER.clipY(RenderSize.renderHeight());
-		projection.translateLocal(jitterClipX, jitterClipY, 0);
-		jitteredProjection.set(projection);
-		jitteredThisFrame = true;
-	}
-
-	/** Whether the world is to be drawn with jitter: asked for, or wanted by the temporal upscaler, which is built on it. */
-	private static boolean jitterWanted() {
-		return AetherisConfig.JITTER.get() || AetherisConfig.TEMPORAL_UPSCALER.get() || AetherisConfig.DLSS.get();
-	}
-
-	/** DLSS while it is in use (stage N2); null before it is first wanted, after it is switched off, and when it cannot be used. */
-	private static DlssUpscaling dlss;
-	/** Why DLSS is not in use though asked for, in a player's words; null when it is in use or not asked for. Kept until the setting is switched off. */
-	private static String dlssRefused;
-	/** The engine DLSS was started for: a new engine has a new device, and what was made on the old one went with it. */
-	private static Engine dlssEngine;
-
-	/**
-	 * Whether this frame is to be brought up by DLSS: it is asked for and is, or can be, started. Starting it happens here
-	 * the first time, and takes seconds while NVIDIA's library loads; a failure is remembered, logged once, and the engine's
-	 * own temporal upscaler does the work instead until the setting is switched off and on.
-	 */
-	private static boolean dlssWanted(Engine engine) {
-		if (!AetherisConfig.DLSS.get()) {
-			if (dlss != null && dlssEngine == engine)
-				engine.upscaler().attach(null);
-			dlss = null;
-			dlssRefused = null;
-			return false;
-		}
-		if (dlss != null && dlssEngine == engine)
-			return true;
-		if (dlssRefused != null && dlssEngine == engine)
-			return false;
-		dlss = null;
-		dlssEngine = engine;
-		Minecraft mc = Minecraft.getInstance();
-		try {
-			String version = net.neoforged.fml.ModList.get().getModContainerById(MOD_ID).map(mod -> mod.getModInfo().getVersion().toString()).orElse("unknown");
-			DlssUpscaling started = DlssUpscaling.open(controller.engine().device(), mc.gameDirectory.toPath(), version);
-			engine.upscaler().attach(started);
-			dlss = started;
-			dlssRefused = null;
-			return true;
-		} catch (com.comedymonkey.aetheris.gfx.vk.Dlss.Unavailable | LinkageError | RuntimeException e) {
-			dlssRefused = e.getMessage();
-			LOGGER.warn("DLSS is not in use: {}. Aetheris's own upscaler is used instead", dlssRefused);
-			return false;
-		}
-	}
-
-	/** One frame by DLSS; false, with DLSS given up for this engine, when it fails. */
-	private static boolean dlssFrame(Engine engine, com.comedymonkey.aetheris.upscale.Upscaler.Frame frame) {
-		try {
-			dlss.frame(engine.upscaler(), frame);
-			return true;
-		} catch (RuntimeException | Error e) {
-			dlssRefused = "it failed while running: " + e;
-			LOGGER.warn("DLSS is not in use: {}. Aetheris's own upscaler is used instead", dlssRefused, e);
-			try {
-				engine.upscaler().attach(null);
-			} catch (RuntimeException closing) {
-				LOGGER.warn("DLSS could not be closed cleanly", closing);
-			}
-			dlss = null;
-			return false;
-		}
-	}
-
 	/** Why DLSS is not in use though asked for, for the settings screen and the report; null when there is nothing to say. */
 	public static String dlssRefused() {
-		return AetherisConfig.DLSS.get() ? dlssRefused : null;
+		return UPSCALING.dlssRefused();
 	}
-
-	/** Where the camera was, and in which world, at the last frame the temporal upscaler ran: to know a teleport by. */
-	private static double upscaledX = Double.NaN, upscaledY, upscaledZ;
-	private static ClientLevel upscaledLevel;
-	/** How far the camera may move in one frame before the temporal upscaler's history is taken to show another place. */
-	private static final double TELEPORT_BLOCKS = 8;
-	/** How this frame's world was brought up to the window's size, for the dev report. */
-	private static String upscaledHow = "none";
 
 	/**
 	 * From the mixin: the world is drawn, the hand and the entity outlines too, and the interface is next. The main target is
 	 * given back its own textures if it had lent itself the render-size ones, and the world is brought up to the
-	 * window's size into the main target's own colour: by the temporal upscaler while it is on (stage U4; at a render
-	 * scale of 100 that is temporal anti-aliasing), otherwise, when the world was drawn smaller, by a smooth stretch.
-	 * The temporal upscaler stands aside while a debug layer is shown, and in a frame without motion vectors.
+	 * window's size into the main target's own colour (Upscaling.bringUp); then motion blur, the portal crossing and frame
+	 * generation are given the frame, in that order.
 	 */
 	public static void worldFinished() {
 		WholeFrame.enter(WholeFrame.WORLD_FINISHED);
@@ -316,50 +202,14 @@ public final class AetherisClient {
 		long source = lent ? RenderSize.renderColour() : main.getColorTextureId();
 		long depth = lent ? RenderSize.renderDepth() : main.getDepthTextureId();
 		RenderSize.end(mc);
-		upscaledHow = "none";
+		UPSCALING.notBroughtUp();
 		Engine engine = controller == null ? null : controller.engine();
 		if (engine == null || mc.level == null || !controller.drawsTerrain()) {
 			// (the portal crossing forgets its player and lets go of what it held)
 			PortalCrossing.standAside(engine);
 			return;
 		}
-		TerrainRenderer renderer = engine.terrainRenderer();
-		boolean steady = renderer.debugLayer() == TerrainRenderer.DebugLayer.NONE && renderer.motionVectors() != null;
-		boolean byDlss = steady && dlssWanted(engine);
-		boolean temporal = steady && (byDlss || AetherisConfig.TEMPORAL_UPSCALER.get());
-		try {
-			if (temporal) {
-				Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
-				boolean reset = mc.level != upscaledLevel || Double.isNaN(upscaledX)
-					|| Math.abs(camera.x - upscaledX) + Math.abs(camera.y - upscaledY) + Math.abs(camera.z - upscaledZ) > TELEPORT_BLOCKS;
-				upscaledX = camera.x;
-				upscaledY = camera.y;
-				upscaledZ = camera.z;
-				upscaledLevel = mc.level;
-				com.comedymonkey.aetheris.upscale.Upscaler.Frame frame = new com.comedymonkey.aetheris.upscale.Upscaler.Frame(source, depth, RenderSize.renderWidth(),
-					RenderSize.renderHeight(), main.getColorTextureId(), main.width, main.height, renderer.motionVectors(), jitteredThisFrame ? JITTER.pixelX() : 0,
-					jitteredThisFrame ? JITTER.pixelY() : 0, engine.frames(), reset);
-				boolean dlssRan = false;
-				if (byDlss) {
-					WholeFrame.enter(WholeFrame.DLSS);
-					dlssRan = dlssFrame(engine, frame);
-					WholeFrame.leave(WholeFrame.DLSS);
-				}
-				if (dlssRan) {
-					upscaledHow = dlss.describe();
-				} else {
-					engine.upscaler().temporal(frame);
-					upscaledHow = engine.upscaler().historyRead() ? "temporal" : "temporal (history started again)";
-				}
-			} else {
-				if (!AetherisConfig.TEMPORAL_UPSCALER.get() && !AetherisConfig.DLSS.get())
-					engine.upscaler().releaseHistory();
-				if (lent && engine.upscaler().stretch(source, RenderSize.renderWidth(), RenderSize.renderHeight(), main.getColorTextureId(), main.width, main.height))
-					upscaledHow = "stretched";
-			}
-		} catch (RuntimeException | Error e) {
-			controller.fail("bringing the world up to the window's size", e);
-		}
+		UPSCALING.bringUp(controller, engine, mc, main, lent, source, depth);
 		// motion blur, at the window's size, after the upscaler and before frame generation is given the frame (only while
 		// it is on; it puts back what it touches)
 		WholeFrame.enter(WholeFrame.MOTION_BLUR);
@@ -384,7 +234,7 @@ public final class AetherisClient {
 		if (FrameGenerating.active()) {
 			WholeFrame.enter(WholeFrame.GENERATION_FRAME);
 			FrameGenerating.worldFinished(engine, depth, RenderSize.renderWidth(), RenderSize.renderHeight(), main.getColorTextureId(), main.width, main.height,
-				jitteredThisFrame ? jitterClipX : 0, jitteredThisFrame ? jitterClipY : 0);
+				UPSCALING.clipX(), UPSCALING.clipY());
 			WholeFrame.leave(WholeFrame.GENERATION_FRAME);
 		} else
 			engine.upscaler().releaseFrameGeneration();
@@ -402,23 +252,9 @@ public final class AetherisClient {
 		RenderSize.targetToBeDestroyed(Minecraft.getInstance(), target);
 	}
 
-	/**
-	 * The state of upscaling in words, for the dev report: the size the world is drawn at and the size it is shown at,
-	 * whether this frame's world is shifted, by which phase of how many, whether motion vectors were made, with the GPU
-	 * time their pass takes, and how the world was brought up to the window's size, with the GPU time of the stretch and
-	 * of the temporal upscaler (each smoothed over recent frames in which it ran).
-	 */
+	/** The state of upscaling in words, for the dev report (Upscaling.state). */
 	public static String upscalingState() {
-		String jitter = jitteredThisFrame
-			? String.format(java.util.Locale.ROOT, "phase %d of %d (%+.3f, %+.3f px)", JITTER.phase(), JITTER.phases(), JITTER.pixelX(), JITTER.pixelY())
-			: "off";
-		Engine engine = controller == null ? null : controller.engine();
-		String motion = engine == null || engine.terrainRenderer().motionVectors() == null ? "not made"
-			: String.format(java.util.Locale.ROOT, "made, %.3f ms GPU", engine.terrainRenderer().motionGpuMillis());
-		String upscale = engine == null ? "none" : String.format(java.util.Locale.ROOT, "%s (stretch %.3f ms GPU, temporal %.3f ms GPU)", upscaledHow,
-			engine.upscaler().stretchGpuMillis(), engine.upscaler().temporalGpuMillis());
-		return "render " + RenderSize.renderWidth() + "x" + RenderSize.renderHeight() + ", output " + RenderSize.outputWidth() + "x" + RenderSize.outputHeight()
-			+ "; jitter " + jitter + "; motion vectors " + motion + "; upscaler " + upscale;
+		return UPSCALING.state(controller == null ? null : controller.engine());
 	}
 
 	/** From the mixin: the game starts drawing the world. */
@@ -693,7 +529,7 @@ public final class AetherisClient {
 		if (fresh)
 			settings(mc, renderer, sun, true);
 		// the shift this projection carries: this frame's, when it is the projection the shift was put into
-		boolean shifted = jitteredThisFrame && projection.equals(jitteredProjection);
+		boolean shifted = UPSCALING.shifted(projection);
 		// the clock moving effects are timed by (water, clouds, flicker): the game's, or held still at -Daetheris.devClock ticks
 		// for stills that can be compared from one run to another (tools/bench/check.ps1)
 		long heldClock = Long.getLong("aetheris.devClock", -1L);
@@ -706,7 +542,7 @@ public final class AetherisClient {
 			daylight, projection.m22(), projection.m32(), sun[0], sun[1], sun[2], mc.level.getStarBrightness(partial), mc.level.getMoonPhase(),
 			SkyLight.aurora(mc.level, partial, daylight), cloudsWanted(mc) ? mc.level.effects().getCloudHeight() - (float) cameraY : Float.NaN,
 			(float) (clock * 0.03 % 4096), 0.49f + 0.36f * mc.level.getRainLevel(partial), eclipse,
-			shifted ? jitterClipX : 0, shifted ? jitterClipY : 0, shifted ? JITTER.phase() : 0, shifted ? JITTER.phases() : 0);
+			shifted ? UPSCALING.clipX() : 0, shifted ? UPSCALING.clipY() : 0, shifted ? UPSCALING.phase() : 0, shifted ? UPSCALING.phases() : 0);
 	}
 
 	private static com.comedymonkey.aetheris.far.FarTileSource farSource;
@@ -1298,7 +1134,7 @@ public final class AetherisClient {
 		// The worlds remembered to know a new one by: each is compared with the game's world by identity, which a new world
 		// fails as nothing does, so forgetting them changes no answer.
 		skyLevel = null;
-		upscaledLevel = null;
+		UPSCALING.levelChanged();
 		gridLevel = null;
 		AutoExposure.levelChanged();
 		// (the frame's context Flywheel's drawing was given holds the world, its renderer and the camera)
