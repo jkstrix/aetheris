@@ -47,7 +47,7 @@ class LampRaysCountTest {
 				for (int k = 0; k < 4; k++)
 					for (int a = 0; a < 3; a++)
 						corners[k][a] = (float) face[k][a];
-				LampKeeping.markQuad(corners, new int[] {0, 0, 0}, new int[] {most, most, most}, (x, y, z) -> marked.add(SectionKey.pack(x, y, z)));
+				LampArithmetic.markQuad(corners, new int[] {0, 0, 0}, new int[] {most, most, most}, (x, y, z) -> marked.add(SectionKey.pack(x, y, z)));
 			}
 		}
 
@@ -191,7 +191,7 @@ class LampRaysCountTest {
 					end[a] = (float) (from[a] + way[a] * reach);
 				}
 				int[] visited = {0};
-				boolean clearBeyond = LampKeeping.provenClear(begin, end, (x, y, z) -> {
+				boolean clearBeyond = LampArithmetic.provenClear(begin, end, (x, y, z) -> {
 					visited[0]++;
 					return street.empty(x, y, z);
 				});

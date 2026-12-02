@@ -257,7 +257,7 @@ class LampCullingCountTest {
 			}
 			long[] last = {Long.MIN_VALUE, Long.MIN_VALUE};
 			double[] counted = new double[3];
-			float until = LampKeeping.clearUntil(begin, end, (x, y, z) -> {
+			float until = LampArithmetic.clearUntil(begin, end, (x, y, z) -> {
 				counted[0]++;
 				long section = com.comedymonkey.aetheris.scene.SectionKey.pack(x >> 4, y >> 4, z >> 4);
 				int bit = ((y & 15) * 16 + (z & 15)) * 16 + (x & 15);

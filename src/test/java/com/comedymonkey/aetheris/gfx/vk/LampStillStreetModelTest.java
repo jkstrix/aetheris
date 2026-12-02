@@ -23,7 +23,7 @@ import com.comedymonkey.aetheris.scene.SectionKey;
 /**
  * What kept the lamps' pictures being made again in a still street (open item RT28, docs/phases/15-culling-the-lights.md),
  * and that nothing does now: frames of a still street of 63 lamps are played through the keeping's own CPU side
- * (LampKeeping.Slots: lookAt, chooseFaces, what the GPU tells three frames late) and a model of its GPU side made of the
+ * (LampBook.Slots: lookAt, chooseFaces, what the GPU tells three frames late) and a model of its GPU side made of the
  * keeping shader's own arithmetic as LampKeeping spells it out in Java (nearPoint, terrainHash, quadHash, the comparison).
  * <p>
  * In the street, sections near the lamps are built again several times a frame with the same blocks (the light levels in
@@ -175,9 +175,9 @@ class LampStillStreetModelTest {
 		return high;
 	}
 
-	/** A lamp's place to a sixteenth of a block, as the keeping shader is told it (LampKeeping.keyPlace, from the world's 0). */
-	static float[] keyed(LampKeeping.LampKey key) {
-		return new float[] {LampKeeping.keyPlace(key.x(), 0), LampKeeping.keyPlace(key.y(), 0), LampKeeping.keyPlace(key.z(), 0)};
+	/** A lamp's place to a sixteenth of a block, as the keeping shader is told it (LampArithmetic.keyPlace, from the world's 0). */
+	static float[] keyed(LampBook.LampKey key) {
+		return new float[] {LampArithmetic.keyPlace(key.x(), 0), LampArithmetic.keyPlace(key.y(), 0), LampArithmetic.keyPlace(key.z(), 0)};
 	}
 
 	/**
@@ -190,17 +190,17 @@ class LampStillStreetModelTest {
 			terrainMade = new int[LampKeeping.SLOTS];
 		final boolean[] trust = new boolean[LampKeeping.LAMPS];
 
-		void shapes(List<float[][]> shapes, LampKeeping.LampKey[] keys) {
+		void shapes(List<float[][]> shapes, LampBook.LampKey[] keys) {
 			java.util.Arrays.fill(shapesNow, 0);
 			for (int i = 0; i < keys.length; i++) {
 				float[] lamp = keyed(keys[i]);
 				for (float[][] quad : shapes)
-					if (LampKeeping.nearPoint(low(quad), high(quad), lamp, LampKeeping.HASH_REACH))
-						shapesNow[i] += LampKeeping.quadHash(quad, lamp);
+					if (LampArithmetic.nearPoint(low(quad), high(quad), lamp, LampKeeping.HASH_REACH))
+						shapesNow[i] += LampArithmetic.quadHash(quad, lamp);
 			}
 		}
 
-		void terrain(LampKeeping.Slots slots, int slot, Street street) {
+		void terrain(LampBook.Slots slots, int slot, Street street) {
 			terrainNow[slot] = 0;
 			float[] lamp = keyed(slots.slots[slot].lamp);
 			for (long key : slots.sectionsNear(slot)) {
@@ -209,8 +209,8 @@ class LampStillStreetModelTest {
 					continue;
 				for (Quad quad : quads) {
 					float[][] corners = quad.corners(key);
-					if (LampKeeping.nearPoint(low(corners), high(corners), lamp, LampKeeping.HASH_REACH))
-						terrainNow[slot] += LampKeeping.terrainHash(quad.words(), quad.kind(), SectionKey.x(key), SectionKey.y(key), SectionKey.z(key));
+					if (LampArithmetic.nearPoint(low(corners), high(corners), lamp, LampKeeping.HASH_REACH))
+						terrainNow[slot] += LampArithmetic.terrainHash(quad.words(), quad.kind(), SectionKey.x(key), SectionKey.y(key), SectionKey.z(key));
 				}
 			}
 		}
@@ -245,7 +245,7 @@ class LampStillStreetModelTest {
 	 * make; and three frames later what the comparison said. {@code change} is called before each frame to change the
 	 * world, with the frame's number.
 	 */
-	static Played play(LampKeeping.Slots slots, Gpu gpu, Street street, int first, int frames, java.util.function.IntConsumer change,
+	static Played play(LampBook.Slots slots, Gpu gpu, Street street, int first, int frames, java.util.function.IntConsumer change,
 		ArrayDeque<Object[]> told) {
 		int faces = 0, distrusted = 0, lightFrames = 0, notReady = 0;
 		for (int frame = first; frame < first + frames; frame++) {
@@ -267,11 +267,11 @@ class LampStillStreetModelTest {
 			}
 			int lights = street.lamps.size();
 			int[] slotOf = new int[lights];
-			LampKeeping.LampKey[] keys = new LampKeeping.LampKey[lights];
+			LampBook.LampKey[] keys = new LampBook.LampKey[lights];
 			float[] places = new float[lights * 4];
 			for (int i = 0; i < lights; i++) {
 				double[] at = street.lamps.get(i);
-				keys[i] = LampKeeping.LampKey.of(at[0], at[1], at[2], 15);
+				keys[i] = LampBook.LampKey.of(at[0], at[1], at[2], 15);
 				slotOf[i] = slots.slotFor(keys[i], at[0], at[1], at[2], frame);
 				for (int a = 0; a < 3; a++)
 					places[i * 4 + a] = (float) (at[a] - 64);
@@ -303,7 +303,7 @@ class LampStillStreetModelTest {
 	}
 
 	/** Sections near lamps built again this frame with the same blocks: told to the slots, as TracedSun tells LampKeeping. */
-	static void rebuildNearLamps(LampKeeping.Slots slots, Street street, Random random, int count) {
+	static void rebuildNearLamps(LampBook.Slots slots, Street street, Random random, int count) {
 		List<Long> keys = new ArrayList<>(street.terrain.keySet());
 		for (int n = 0; n < count; n++)
 			slots.sectionChanged(keys.get(random.nextInt(keys.size())));
@@ -314,7 +314,7 @@ class LampStillStreetModelTest {
 		Street street = street();
 		assertEquals(63, street.lamps.size());
 		Random random = new Random(28);
-		LampKeeping.Slots slots = new LampKeeping.Slots();
+		LampBook.Slots slots = new LampBook.Slots();
 		Gpu gpu = new Gpu();
 		ArrayDeque<Object[]> told = new ArrayDeque<>();
 		// arriving: every picture made (63 lamps, six faces each, two a frame), with sections built again and shapes taken
@@ -336,7 +336,7 @@ class LampStillStreetModelTest {
 		assertEquals(0, standing.faces(), "faces made standing still");
 		assertEquals(0, standing.distrusted(), "lights' pictures not believed standing still");
 		assertEquals(0, standing.notReady());
-		assertEquals(0, slots.begun[LampKeeping.CAUSE_SHAPES] + slots.begun[LampKeeping.CAUSE_TERRAIN]);
+		assertEquals(0, slots.begun[LampBook.CAUSE_SHAPES] + slots.begun[LampBook.CAUSE_TERRAIN]);
 		// The causes, as they stood. (1) The rotor is outside the sphere its lamp's picture is made in, and inside the box
 		// round it in which RT27 hashed the shapes: its hash for the lamp changed every frame.
 		double[] five = street.lamps.get(5);
@@ -348,7 +348,7 @@ class LampStillStreetModelTest {
 			for (int a = 0; a < 3; a++)
 				inBox &= lo[a] <= lamp[a] + LampKeeping.NEAR_REACH + LampKeeping.NEAR_MARGIN && hi[a] >= lamp[a] - LampKeeping.NEAR_REACH - LampKeeping.NEAR_MARGIN;
 			before += inBox ? 1 : 0;
-			after += LampKeeping.nearPoint(lo, hi, keyed(LampKeeping.LampKey.of(five[0], five[1], five[2], 15)), LampKeeping.HASH_REACH) ? 1 : 0;
+			after += LampArithmetic.nearPoint(lo, hi, keyed(LampBook.LampKey.of(five[0], five[1], five[2], 15)), LampKeeping.HASH_REACH) ? 1 : 0;
 		}
 		assertEquals(2, before, "RT27's box held the rotor");
 		assertEquals(0, after, "the sphere does not");
@@ -358,12 +358,12 @@ class LampStillStreetModelTest {
 	void aBlockPlacedByALampAndACreatureByOneAreNotBelievedFromThatVeryFrameAndTheirPicturesAreMadeAgain() {
 		Street street = street();
 		Random random = new Random(5);
-		LampKeeping.Slots slots = new LampKeeping.Slots();
+		LampBook.Slots slots = new LampBook.Slots();
 		Gpu gpu = new Gpu();
 		ArrayDeque<Object[]> told = new ArrayDeque<>();
 		play(slots, gpu, street, 1, 260, frame -> {}, told);
 		double[] lamp = street.lamps.get(10);
-		LampKeeping.LampKey key = LampKeeping.LampKey.of(lamp[0], lamp[1], lamp[2], 15);
+		LampBook.LampKey key = LampBook.LampKey.of(lamp[0], lamp[1], lamp[2], 15);
 		int slot = slots.byLamp.get(key);
 		assertTrue(slots.ready(slot));
 		// a block placed against the lamp: its section built again with a new quad in the sphere; that very frame the
@@ -376,7 +376,7 @@ class LampStillStreetModelTest {
 			}
 		}, told);
 		assertTrue(placing.faces() >= 6 && placing.faces() <= 12, "the one picture made again: " + placing.faces());
-		assertEquals(1, slots.begun[LampKeeping.CAUSE_TERRAIN]);
+		assertEquals(1, slots.begun[LampBook.CAUSE_TERRAIN]);
 		assertTrue(slots.ready(slot));
 		// the frame it was placed in: not believed at once (the comparison, the same frame)
 		Played oneFrame = play(slots, gpu, street, 321, 1, frame -> {
@@ -410,12 +410,12 @@ class LampStillStreetModelTest {
 	@Test
 	void aPictureIsNotReadWhileASectionNearItWaitsToBeBuiltAndIsBelievedOnceItIsIfItHoldsTheSame() {
 		Street street = street();
-		LampKeeping.Slots slots = new LampKeeping.Slots();
+		LampBook.Slots slots = new LampBook.Slots();
 		Gpu gpu = new Gpu();
 		ArrayDeque<Object[]> told = new ArrayDeque<>();
 		play(slots, gpu, street, 1, 260, frame -> {}, told);
 		double[] lamp = street.lamps.get(20);
-		int slot = slots.byLamp.get(LampKeeping.LampKey.of(lamp[0], lamp[1], lamp[2], 15));
+		int slot = slots.byLamp.get(LampBook.LampKey.of(lamp[0], lamp[1], lamp[2], 15));
 		long key = keyOf(lamp[0], lamp[1] - 2, lamp[2]);
 		// stored again: waiting to be built for three frames, then built with the same blocks
 		Played waiting = play(slots, gpu, street, 261, 3, frame -> {
@@ -440,42 +440,42 @@ class LampStillStreetModelTest {
 	void aTerrainQuadsHashTakesWhatALampsRayAsksOfItAndNotItsLight() {
 		long key = SectionKey.pack(3, 4, -2);
 		Quad holed = boxQuads(50, 70, -30, 51, 71, -29, key, 1, 0x00F0F0).get(0), solid = boxQuads(50, 70, -30, 51, 71, -29, key, 0, 0x00F0F0).get(0);
-		int base = LampKeeping.terrainHash(holed.words(), 1, 3, 4, -2);
+		int base = LampArithmetic.terrainHash(holed.words(), 1, 3, 4, -2);
 		int[] words = holed.words().clone();
 		// its light levels and occlusion: the same
 		for (int k = 0; k < 4; k++)
 			words[k * 7 + 4] = words[k * 7 + 4] & 0xFF000000 | 0x000102;
-		assertEquals(base, LampKeeping.terrainHash(words, 1, 3, 4, -2));
+		assertEquals(base, LampArithmetic.terrainHash(words, 1, 3, 4, -2));
 		// its tint, its normal and the atlas's opposite corner: not read by a lamp's ray
 		words[3] = 0x11223344;
 		words[5] = 0x55667788;
 		words[6] = 0x7FFF7FFF;
-		assertEquals(base, LampKeeping.terrainHash(words, 1, 3, 4, -2));
+		assertEquals(base, LampArithmetic.terrainHash(words, 1, 3, 4, -2));
 		// where it is, where in the atlas it is read (it has holes), what it is made of, its flags, its kind, its section: not
 		int[] moved = holed.words().clone();
 		moved[0] += 1;
-		assertNotEquals(base, LampKeeping.terrainHash(moved, 1, 3, 4, -2));
+		assertNotEquals(base, LampArithmetic.terrainHash(moved, 1, 3, 4, -2));
 		int[] read = holed.words().clone();
 		read[2] += 1;
-		assertNotEquals(base, LampKeeping.terrainHash(read, 1, 3, 4, -2));
+		assertNotEquals(base, LampArithmetic.terrainHash(read, 1, 3, 4, -2));
 		int[] made = holed.words().clone();
 		made[1] += 1 << 16;
-		assertNotEquals(base, LampKeeping.terrainHash(made, 1, 3, 4, -2));
+		assertNotEquals(base, LampArithmetic.terrainHash(made, 1, 3, 4, -2));
 		int[] flags = holed.words().clone();
 		flags[4] |= 8 << 24;
-		assertNotEquals(base, LampKeeping.terrainHash(flags, 1, 3, 4, -2));
-		assertNotEquals(base, LampKeeping.terrainHash(holed.words(), 2, 3, 4, -2));
-		assertNotEquals(base, LampKeeping.terrainHash(holed.words(), 1, 3, 4, -1));
+		assertNotEquals(base, LampArithmetic.terrainHash(flags, 1, 3, 4, -2));
+		assertNotEquals(base, LampArithmetic.terrainHash(holed.words(), 2, 3, 4, -2));
+		assertNotEquals(base, LampArithmetic.terrainHash(holed.words(), 1, 3, 4, -1));
 		// a solid quad's atlas place and material are not read by a ray (it stops it wherever it is met)
-		int solidBase = LampKeeping.terrainHash(solid.words(), 0, 3, 4, -2);
+		int solidBase = LampArithmetic.terrainHash(solid.words(), 0, 3, 4, -2);
 		int[] retextured = solid.words().clone();
 		retextured[2] += 99;
 		retextured[1] += 5 << 16;
-		assertEquals(solidBase, LampKeeping.terrainHash(retextured, 0, 3, 4, -2));
+		assertEquals(solidBase, LampArithmetic.terrainHash(retextured, 0, 3, 4, -2));
 		// and a shape's hash for a lamp is of its corners from the lamp to a 64th: the same from a lamp's place given a little
 		// off by the floats, and the same however its quads come in order (it is a sum)
 		float[][] quad = {{1.0625f, 2, 3}, {1.0625f, 2.5f, 3}, {1.5f, 2.5f, 3}, {1.5f, 2, 3}};
-		assertEquals(LampKeeping.quadHash(quad, new float[] {0.5f, 2.5f, 3.5f}), LampKeeping.quadHash(quad, new float[] {0.500004f, 2.499996f, 3.500003f}));
+		assertEquals(LampArithmetic.quadHash(quad, new float[] {0.5f, 2.5f, 3.5f}), LampArithmetic.quadHash(quad, new float[] {0.500004f, 2.499996f, 3.500003f}));
 	}
 
 	@Test

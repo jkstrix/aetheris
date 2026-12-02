@@ -163,7 +163,7 @@ class LampFittingsModelTest {
 		for (int face = 0; face < 6; face++)
 			for (int j = 0; j < size; j++)
 				for (int i = 0; i < size; i++) {
-					float[] w = LampKeeping.wayOf(face, i, j);
+					float[] w = LampArithmetic.wayOf(face, i, j);
 					double[] way = {w[0], w[1], w[2]};
 					double[] shift = {shifts.nextDouble(), shifts.nextDouble(), shifts.nextDouble()};
 					double[] counted = new double[2];
@@ -202,7 +202,7 @@ class LampFittingsModelTest {
 	static double nearEnd(double[] from, double[] way, double[] centre) {
 		float[] f = {(float) from[0], (float) from[1], (float) from[2]}, w = {(float) way[0], (float) way[1], (float) way[2]},
 			c = {(float) centre[0], (float) centre[1], (float) centre[2]};
-		return LampKeeping.nearEnd(f, w, c);
+		return LampArithmetic.nearEnd(f, w, c);
 	}
 
 	/**
@@ -217,8 +217,8 @@ class LampFittingsModelTest {
 
 	static double share(int[] texels, double[] way, double jitterX, double jitterY) {
 		int size = LampKeeping.NEAR_SIZE;
-		int face = LampKeeping.faceOf((float) way[0], (float) way[1], (float) way[2]);
-		float[] across = LampKeeping.acrossOf((float) way[0], (float) way[1], (float) way[2]);
+		int face = LampArithmetic.faceOf((float) way[0], (float) way[1], (float) way[2]);
+		float[] across = LampArithmetic.acrossOf((float) way[0], (float) way[1], (float) way[2]);
 		double atX = (across[0] * 0.5 + 0.5) * size - 0.5 + jitterX, atY = (across[1] * 0.5 + 0.5) * size - 0.5 + jitterY;
 		int lowX = (int) Math.floor(atX), lowY = (int) Math.floor(atY);
 		double partX = Math.max(0, Math.min(1, atX - lowX)), partY = Math.max(0, Math.min(1, atY - lowY));
@@ -295,8 +295,8 @@ class LampFittingsModelTest {
 			}
 			for (int a = 0; a < 3; a++)
 				way[a] /= Math.sqrt(l);
-			int face = LampKeeping.faceOf((float) way[0], (float) way[1], (float) way[2]);
-			float[] across = LampKeeping.acrossOf((float) way[0], (float) way[1], (float) way[2]);
+			int face = LampArithmetic.faceOf((float) way[0], (float) way[1], (float) way[2]);
+			float[] across = LampArithmetic.acrossOf((float) way[0], (float) way[1], (float) way[2]);
 			int x = (int) Math.floor((across[0] * 0.5 + 0.5) * size - 0.5), y = (int) Math.floor((across[1] * 0.5 + 0.5) * size - 0.5);
 			for (int[] texels : picture) {
 				int first = -1;

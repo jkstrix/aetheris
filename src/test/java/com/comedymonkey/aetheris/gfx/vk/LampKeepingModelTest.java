@@ -32,18 +32,18 @@ class LampKeepingModelTest {
 			float x = (float) random.nextGaussian(), y = (float) random.nextGaussian(), z = (float) random.nextGaussian();
 			if (x * x + y * y + z * z < 1.0e-6f)
 				continue;
-			int face = LampKeeping.faceOf(x, y, z);
-			float[] across = LampKeeping.acrossOf(x, y, z);
+			int face = LampArithmetic.faceOf(x, y, z);
+			float[] across = LampArithmetic.acrossOf(x, y, z);
 			assertTrue(face >= 0 && face < 6);
 			assertTrue(Math.abs(across[0]) <= 1.0001f && Math.abs(across[1]) <= 1.0001f, "on its face");
 		}
 		for (int face = 0; face < 6; face++)
 			for (int j = 0; j < LampKeeping.NEAR_SIZE; j++)
 				for (int i = 0; i < LampKeeping.NEAR_SIZE; i++) {
-					float[] way = LampKeeping.wayOf(face, i, j);
+					float[] way = LampArithmetic.wayOf(face, i, j);
 					assertEquals(1, way[0] * way[0] + way[1] * way[1] + way[2] * way[2], 1.0e-5);
-					assertEquals(face, LampKeeping.faceOf(way[0], way[1], way[2]));
-					float[] across = LampKeeping.acrossOf(way[0], way[1], way[2]);
+					assertEquals(face, LampArithmetic.faceOf(way[0], way[1], way[2]));
+					float[] across = LampArithmetic.acrossOf(way[0], way[1], way[2]);
 					// (the shader's lookup: at = (across / 2 + 1/2) * size - 1/2, the texel's middle at a whole number)
 					assertEquals(i, (across[0] * 0.5f + 0.5f) * LampKeeping.NEAR_SIZE - 0.5f, 1.0e-3);
 					assertEquals(j, (across[1] * 0.5f + 0.5f) * LampKeeping.NEAR_SIZE - 0.5f, 1.0e-3);
@@ -58,7 +58,7 @@ class LampKeepingModelTest {
 			float[] from = new float[3], way = randomWay(random);
 			for (int k = 0; k < 3; k++)
 				from[k] = centre[k] + (random.nextFloat() - 0.5f) * 0.07f;
-			float t = LampKeeping.nearEnd(from, way, centre);
+			float t = LampArithmetic.nearEnd(from, way, centre);
 			double dx = from[0] + way[0] * t - centre[0], dy = from[1] + way[1] * t - centre[1], dz = from[2] + way[2] * t - centre[2];
 			assertEquals(LampKeeping.NEAR_REACH, Math.sqrt(dx * dx + dy * dy + dz * dz), 1.0e-4);
 			assertTrue(t > LampKeeping.NEAR_REACH - 0.07f && t < LampKeeping.NEAR_REACH + 0.07f);
@@ -96,7 +96,7 @@ class LampKeepingModelTest {
 				for (int a = 0; a < 3; a++)
 					kept[k][a] = (float) corners[k][a];
 			int most = LampKeeping.WINDOW * 16 - 1;
-			LampKeeping.markQuad(kept, new int[] {0, 0, 0}, new int[] {most, most, most}, (x, y, z) -> marked.add(key(x, y, z)));
+			LampArithmetic.markQuad(kept, new int[] {0, 0, 0}, new int[] {most, most, most}, (x, y, z) -> marked.add(key(x, y, z)));
 			// (for finding a stretch's quads quickly: every block the quad's box touches, a block wider)
 			double[] low = {1e9, 1e9, 1e9}, high = {-1e9, -1e9, -1e9};
 			for (double[] c : corners)
@@ -115,7 +115,7 @@ class LampKeepingModelTest {
 		}
 
 		boolean proven(float[] begin, float[] end) {
-			return LampKeeping.provenClear(begin, end, (x, y, z) -> !marked.contains(key(x, y, z)));
+			return LampArithmetic.provenClear(begin, end, (x, y, z) -> !marked.contains(key(x, y, z)));
 		}
 
 		/**
@@ -396,7 +396,7 @@ class LampKeepingModelTest {
 		far = (float) Math.sqrt(far);
 		for (int a = 0; a < 3; a++)
 			way[a] /= far;
-		float near = LampKeeping.nearEnd(from, way, centre), reach = far - 0.05f;
+		float near = LampArithmetic.nearEnd(from, way, centre), reach = far - 0.05f;
 		if (reach <= near + 0.05f)
 			return null;
 		float[] begin = new float[3], end = new float[3];
@@ -450,7 +450,7 @@ class LampKeepingModelTest {
 				float[][] stretch = lampStretch(random, scene);
 				if (stretch == null)
 					continue;
-				float until = LampKeeping.clearUntil(stretch[0], stretch[1], (x, y, z) -> !scene.marked.contains(Scene.key(x, y, z)));
+				float until = LampArithmetic.clearUntil(stretch[0], stretch[1], (x, y, z) -> !scene.marked.contains(Scene.key(x, y, z)));
 				if (until >= 1)
 					continue;
 				asked++;
@@ -551,7 +551,7 @@ class LampKeepingModelTest {
 			far = (float) Math.sqrt(far);
 			for (int a = 0; a < 3; a++)
 				way[a] /= far;
-			float near = LampKeeping.nearEnd(from, way, centre), reach = far - 0.05f;
+			float near = LampArithmetic.nearEnd(from, way, centre), reach = far - 0.05f;
 			if (reach <= near + 0.05f)
 				continue;
 			float[] begin = {from[0] + way[0] * near, from[1] + way[1] * near, from[2] + way[2] * near};
@@ -569,7 +569,7 @@ class LampKeepingModelTest {
 		float[] at = {27.5f - 29.5f, 22f - 24.5f, 0};
 		float l = (float) Math.sqrt(at[0] * at[0] + at[1] * at[1]);
 		float[] down = {at[0] / l, at[1] / l, 0};
-		float near = LampKeeping.nearEnd(centre, down, centre);
+		float near = LampArithmetic.nearEnd(centre, down, centre);
 		float reach = (24.5f - 21.01f) / -down[1];
 		assertFalse(scene.proven(new float[] {centre[0] + down[0] * near, centre[1] + down[1] * near, centre[2]},
 			new float[] {centre[0] + down[0] * reach, centre[1] + down[1] * reach, centre[2]}), "through the post");
@@ -579,13 +579,13 @@ class LampKeepingModelTest {
 
 	@Test
 	void eachSectionOfTheWindowHasAPlaceOfItsOwnAndIsKnownOnlyOnceItAndThoseBesideItAreMade() {
-		LampKeeping.Window window = new LampKeeping.Window();
+		LampBook.Window window = new LampBook.Window();
 		window.moveTo(10, 4, -3);
 		Set<Integer> places = new HashSet<>();
 		for (int dx = -6; dx <= 6; dx++)
 			for (int dy = -6; dy <= 6; dy++)
 				for (int dz = -6; dz <= 6; dz++)
-					assertTrue(places.add(LampKeeping.placeOf(10 + dx, 4 + dy, -3 + dz)));
+					assertTrue(places.add(LampArithmetic.placeOf(10 + dx, 4 + dy, -3 + dz)));
 		assertEquals(LampKeeping.PLACES, places.size());
 		// nothing known until made
 		boolean[] known = window.known();
@@ -602,8 +602,8 @@ class LampKeepingModelTest {
 			for (int dy = -6; dy <= 6; dy++)
 				for (int dz = -6; dz <= 6; dz++) {
 					boolean edge = Math.abs(dx) == 6 || Math.abs(dy) == 6 || Math.abs(dz) == 6;
-					assertEquals(!edge, known[LampKeeping.placeOf(10 + dx, 4 + dy, -3 + dz)], "the edge is never known");
-					count += known[LampKeeping.placeOf(10 + dx, 4 + dy, -3 + dz)] ? 1 : 0;
+					assertEquals(!edge, known[LampArithmetic.placeOf(10 + dx, 4 + dy, -3 + dz)], "the edge is never known");
+					count += known[LampArithmetic.placeOf(10 + dx, 4 + dy, -3 + dz)] ? 1 : 0;
 				}
 		assertEquals(11 * 11 * 11, count);
 		// a section built anew: it and those beside it are not known until it is made again
@@ -612,11 +612,11 @@ class LampKeepingModelTest {
 		for (int dx = -1; dx <= 1; dx++)
 			for (int dy = -1; dy <= 1; dy++)
 				for (int dz = -1; dz <= 1; dz++)
-					assertFalse(known[LampKeeping.placeOf(12 + dx, 4 + dy, -3 + dz)]);
-		assertTrue(known[LampKeeping.placeOf(14, 4, -3)]);
+					assertFalse(known[LampArithmetic.placeOf(12 + dx, 4 + dy, -3 + dz)]);
+		assertTrue(known[LampArithmetic.placeOf(14, 4, -3)]);
 		assertEquals(1, window.chosen(10).length);
 		window.made(SectionKey.pack(12, 4, -3));
-		assertTrue(window.known()[LampKeeping.placeOf(12, 4, -3)]);
+		assertTrue(window.known()[LampArithmetic.placeOf(12, 4, -3)]);
 		// a section outside the window is nobody's business
 		window.changed(SectionKey.pack(40, 4, -3));
 		assertEquals(0, window.chosen(10).length);
@@ -625,16 +625,16 @@ class LampKeepingModelTest {
 		window.moveTo(11, 4, -3);
 		assertEquals(13 * 13, window.chosen(Integer.MAX_VALUE).length, "a new face of the window");
 		known = window.known();
-		assertTrue(known[LampKeeping.placeOf(11, 4, -3)]);
-		assertFalse(known[LampKeeping.placeOf(17, 4, -3)], "the new face itself (and the window's edge)");
-		assertFalse(known[LampKeeping.placeOf(16, 4, -3)], "beside the new face, whose quads may reach into it");
-		assertTrue(known[LampKeeping.placeOf(15, 4, -3)]);
-		assertFalse(known[LampKeeping.placeOf(5, 4, -3)], "the window's new edge behind");
-		assertTrue(known[LampKeeping.placeOf(6, 4, -3)]);
+		assertTrue(known[LampArithmetic.placeOf(11, 4, -3)]);
+		assertFalse(known[LampArithmetic.placeOf(17, 4, -3)], "the new face itself (and the window's edge)");
+		assertFalse(known[LampArithmetic.placeOf(16, 4, -3)], "beside the new face, whose quads may reach into it");
+		assertTrue(known[LampArithmetic.placeOf(15, 4, -3)]);
+		assertFalse(known[LampArithmetic.placeOf(5, 4, -3)], "the window's new edge behind");
+		assertTrue(known[LampArithmetic.placeOf(6, 4, -3)]);
 		// made, the section beside the new face is known again: the new face's quads have been marked into it
 		for (long key : window.chosen(Integer.MAX_VALUE))
 			window.made(key);
-		assertTrue(window.known()[LampKeeping.placeOf(16, 4, -3)]);
+		assertTrue(window.known()[LampArithmetic.placeOf(16, 4, -3)]);
 	}
 
 	@Test
@@ -650,7 +650,7 @@ class LampKeepingModelTest {
 			System.clearProperty(LampKeeping.WALK);
 		}
 		// fed again: every section's bits made afresh, none believed until then
-		LampKeeping.Window window = new LampKeeping.Window();
+		LampBook.Window window = new LampBook.Window();
 		window.moveTo(10, 4, -3);
 		for (long key : window.chosen(Integer.MAX_VALUE))
 			window.made(key);
@@ -686,7 +686,7 @@ class LampKeepingModelTest {
 			assertTrue(source.contains("uint((local.y * 16 + local.z) * 16 + local.x)"));
 			assertTrue(source.contains("(wrapped.x * uint(WINDOW) + wrapped.y) * uint(WINDOW) + wrapped.z"));
 		}
-		assertEquals((5 * 16 + 9) * 16 + 3, LampKeeping.bitOf(3, 5, 9));
+		assertEquals((5 * 16 + 9) * 16 + 3, LampArithmetic.bitOf(3, 5, 9));
 		// the window's first block is its first section's: the camera's section less WINDOW_REACH
 		assertEquals(LampKeeping.WINDOW / 2, LampKeeping.WINDOW_REACH);
 	}
@@ -694,7 +694,7 @@ class LampKeepingModelTest {
 	// ---- which lamps have pictures
 
 	/** A slot's picture made, all six faces of it, in one frame (what lies near its lamp looked at first, as record does). */
-	static void makeWhole(LampKeeping.Slots slots, int slot, int frame) {
+	static void makeWhole(LampBook.Slots slots, int slot, int frame) {
 		slots.lookedAt(slot);
 		for (int face = 0; face < 6; face++) {
 			assertTrue(slots.wanted(slot, frame));
@@ -706,8 +706,8 @@ class LampKeepingModelTest {
 
 	@Test
 	void aPictureIsMadeAFaceAtATimeAndBegunAgainIfItGoesOutOfDateMeanwhile() {
-		LampKeeping.Slots slots = new LampKeeping.Slots();
-		LampKeeping.LampKey lamp = LampKeeping.LampKey.of(8.5, 70.5, 8.5, 15);
+		LampBook.Slots slots = new LampBook.Slots();
+		LampBook.LampKey lamp = LampBook.LampKey.of(8.5, 70.5, 8.5, 15);
 		slots.slotFor(lamp, 8.5, 70.5, 8.5, 1);
 		slots.endFrame();
 		int slot = slots.slotFor(lamp, 8.5, 70.5, 8.5, 2);
@@ -728,7 +728,7 @@ class LampKeepingModelTest {
 		for (int face = 1; face < 6; face++)
 			assertEquals(face, slots.nextFace(slot, 5));
 		assertTrue(slots.ready(slot));
-		assertEquals(LampKeeping.CAUSE_TERRAIN, slots.slots[slot].cause);
+		assertEquals(LampBook.CAUSE_TERRAIN, slots.slots[slot].cause);
 		// the GPU tells of the shapes near it, of a frame before it was begun (4): nothing; of a frame since: made again
 		slots.shapesChanged(slot, 4);
 		assertFalse(slots.wanted(slot, 6));
@@ -739,8 +739,8 @@ class LampKeepingModelTest {
 
 	@Test
 	void aLampHasAPictureFromItsSecondFrameAtOnePlaceAndOneThatMovesNeverDoes() {
-		LampKeeping.Slots slots = new LampKeeping.Slots();
-		LampKeeping.LampKey still = LampKeeping.LampKey.of(100.5, 64.5, -20.5, 15);
+		LampBook.Slots slots = new LampBook.Slots();
+		LampBook.LampKey still = LampBook.LampKey.of(100.5, 64.5, -20.5, 15);
 		assertEquals(LampKeeping.NO_SLOT, slots.slotFor(still, 100.5, 64.5, -20.5, 1), "not the first frame it is seen");
 		slots.endFrame();
 		int slot = slots.slotFor(still, 100.5, 64.5, -20.5, 2);
@@ -756,7 +756,7 @@ class LampKeepingModelTest {
 		slots.endFrame();
 		// a light carried about: a new place each frame
 		for (int frame = 4; frame < 20; frame++) {
-			assertEquals(LampKeeping.NO_SLOT, slots.slotFor(LampKeeping.LampKey.of(frame * 0.3, 70, 0, 12), frame * 0.3, 70, 0, frame));
+			assertEquals(LampKeeping.NO_SLOT, slots.slotFor(LampBook.LampKey.of(frame * 0.3, 70, 0, 12), frame * 0.3, 70, 0, frame));
 			slots.endFrame();
 		}
 	}
@@ -765,8 +765,8 @@ class LampKeepingModelTest {
 	void aLampWhoseShapesKeepChangingHasThemPutApartAndOneWhoseShapesChangeNowAndThenDoesNot() {
 		// (RT28's fourth round: the street's warning beacon, its own fitting turning, was made again fifteen times in four
 		// seconds and never finished)
-		LampKeeping.Slots slots = new LampKeeping.Slots();
-		LampKeeping.LampKey lamp = LampKeeping.LampKey.of(32.5, 70.5, 32.5, 15);
+		LampBook.Slots slots = new LampBook.Slots();
+		LampBook.LampKey lamp = LampBook.LampKey.of(32.5, 70.5, 32.5, 15);
 		slots.slotFor(lamp, 32.5, 70.5, 32.5, 1);
 		slots.endFrame();
 		int slot = slots.slotFor(lamp, 32.5, 70.5, 32.5, 2);
@@ -801,8 +801,8 @@ class LampKeepingModelTest {
 
 	@Test
 	void aSectionBuiltAgainNearALampHasWhatLiesThereLookedAtAgainAndThePictureIsMadeAgainOnlyIfThatChanged() {
-		LampKeeping.Slots slots = new LampKeeping.Slots();
-		LampKeeping.LampKey lamp = LampKeeping.LampKey.of(32.5, 70.5, 32.5, 15);
+		LampBook.Slots slots = new LampBook.Slots();
+		LampBook.LampKey lamp = LampBook.LampKey.of(32.5, 70.5, 32.5, 15);
 		slots.slotFor(lamp, 32.5, 70.5, 32.5, 1);
 		slots.endFrame();
 		int slot = slots.slotFor(lamp, 32.5, 70.5, 32.5, 2);
@@ -836,13 +836,13 @@ class LampKeepingModelTest {
 		assertTrue(keys.contains(SectionKey.pack(2, 4, 2)) && keys.contains(SectionKey.pack(1, 4, 2)) && keys.contains(SectionKey.pack(2, 4, 1)));
 		assertFalse(keys.contains(SectionKey.pack(0, 4, 2)) || keys.contains(SectionKey.pack(3, 4, 2)));
 		for (long key : near)
-			assertTrue(LampKeeping.Slots.near(slots.slots[slot], key));
+			assertTrue(LampBook.Slots.near(slots.slots[slot], key));
 	}
 
 	@Test
 	void aPictureFoundOutOfDateSoonAfterItWasMadeWaitsLongerEachTimeAndTheGpusWordIsTakenOnce() {
-		LampKeeping.Slots slots = new LampKeeping.Slots();
-		LampKeeping.LampKey lamp = LampKeeping.LampKey.of(0.5, 0.5, 0.5, 14);
+		LampBook.Slots slots = new LampBook.Slots();
+		LampBook.LampKey lamp = LampBook.LampKey.of(0.5, 0.5, 0.5, 14);
 		slots.slotFor(lamp, 0.5, 0.5, 0.5, 1);
 		slots.endFrame();
 		int slot = slots.slotFor(lamp, 0.5, 0.5, 0.5, 2);
@@ -874,23 +874,23 @@ class LampKeepingModelTest {
 
 	@Test
 	void theSlotLeastLatelyUsedGoesToANewLampWhenAllAreTaken() {
-		LampKeeping.Slots slots = new LampKeeping.Slots();
+		LampBook.Slots slots = new LampBook.Slots();
 		for (int frame = 1; frame <= 2; frame++) {
 			for (int i = 0; i < LampKeeping.SLOTS; i++)
-				slots.slotFor(LampKeeping.LampKey.of(i, 0, 0, 15), i, 0, 0, frame);
+				slots.slotFor(LampBook.LampKey.of(i, 0, 0, 15), i, 0, 0, frame);
 			slots.endFrame();
 		}
 		// frame 3: all but lamp 5 seen again
 		for (int i = 0; i < LampKeeping.SLOTS; i++)
 			if (i != 5)
-				slots.slotFor(LampKeeping.LampKey.of(i, 0, 0, 15), i, 0, 0, 3);
-		LampKeeping.LampKey fresh = LampKeeping.LampKey.of(500, 0, 0, 15);
+				slots.slotFor(LampBook.LampKey.of(i, 0, 0, 15), i, 0, 0, 3);
+		LampBook.LampKey fresh = LampBook.LampKey.of(500, 0, 0, 15);
 		slots.slotFor(fresh, 500, 0, 0, 3);
 		slots.endFrame();
 		int given = slots.slotFor(fresh, 500, 0, 0, 4);
 		assertTrue(given >= 0);
-		assertEquals(LampKeeping.LampKey.of(500, 0, 0, 15), slots.slots[given].lamp);
-		assertFalse(slots.byLamp.containsKey(LampKeeping.LampKey.of(5, 0, 0, 15)), "lamp 5's slot, least lately used, was given");
+		assertEquals(LampBook.LampKey.of(500, 0, 0, 15), slots.slots[given].lamp);
+		assertFalse(slots.byLamp.containsKey(LampBook.LampKey.of(5, 0, 0, 15)), "lamp 5's slot, least lately used, was given");
 	}
 
 	@Test
@@ -904,7 +904,7 @@ class LampKeepingModelTest {
 			for (int frame = 0; frame < 2000; frame++) {
 				double camera = place + (random.nextDouble() - 0.5) * 120;
 				double rebuilt = camera + (float) (place - camera);
-				keys.add(LampKeeping.LampKey.sixteenths(rebuilt));
+				keys.add(LampBook.LampKey.sixteenths(rebuilt));
 				before.add(Math.round(rebuilt * 16));
 			}
 			assertEquals(1, keys.size(), place + ": one key whatever the camera");
@@ -917,8 +917,8 @@ class LampKeepingModelTest {
 			double place = (random.nextDouble() - 0.5) * 60_000;
 			double fraction = place * 16 - Math.floor(place * 16);
 			if (Math.abs(fraction - 0.5) > 0.01)
-				assertEquals(Math.round(place * 16), LampKeeping.LampKey.sixteenths(place), "at " + place);
+				assertEquals(Math.round(place * 16), LampBook.LampKey.sixteenths(place), "at " + place);
 		}
-		assertEquals(LampKeeping.LampKey.of(8.5, 70.5, 8.5, 15), LampKeeping.LampKey.of(8.5 + 1e-6, 70.5 - 1e-6, 8.5, 15));
+		assertEquals(LampBook.LampKey.of(8.5, 70.5, 8.5, 15), LampBook.LampKey.of(8.5 + 1e-6, 70.5 - 1e-6, 8.5, 15));
 	}
 }
