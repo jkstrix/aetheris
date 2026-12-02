@@ -1,5 +1,6 @@
 // The shape of open water: a swell that moves the surface up and down, and finer ripples that only tilt the way it
-// points. Needs lib/terrain_frame.glsl first.
+// points; and the numbers near water (terrain/forward.frag) and far water (terrain/resolve.frag, farWater) share, so that
+// the two are the same water where they meet (and lib/water_bed.glsl, their bed). Needs lib/terrain_frame.glsl first.
 //
 // Every train of waves here has a length that divides 1024 blocks and a beat that divides 180 seconds, so the pattern
 // repeats exactly where the place and the time are wrapped (they are wrapped to stay precise far from the world's origin
@@ -38,6 +39,13 @@ float waterSwell(vec2 place, float time, out vec2 slope) {
 // given is shown in its full daytime colour (terrain/resolve.frag, farWater; terrain/forward.frag, where near water goes
 // over into far water).
 const float FAR_BED_DAYLIGHT = 0.2;
+
+// How water takes light out of what is seen through it, for each block of water: red first, then green, and blue last.
+const vec3 WATER_ABSORPTION = vec3(0.23, 0.065, 0.040);
+// The bed of a usual colour far water lets through where it is shallow, and near water goes over into towards far water.
+const vec3 WATER_BED = vec3(0.10, 0.17, 0.38);
+// How quickly the light the water scatters back of its own covers what is under it, for each block of water.
+const float WATER_DEEPENING = 0.13;
 
 // How big the swell is at a place, from how open the water is there (0 at the shore to 1 seven blocks out and beyond):
 // a third of its unit size at the shore, where it must stay under the block's top, to two and a half times in open
@@ -84,6 +92,13 @@ float waterLanes(vec2 place, float time) {
 	float first = waterNoise(lane) * 0.6 + waterNoise(lane * vec2(2.3, 2.9) + 31.0) * 0.4;
 	float second = waterNoise(lane + 71.0) * 0.6 + waterNoise(lane * vec2(2.1, 3.1) + 113.0) * 0.4;
 	return smoothstep(0.3, 0.7, mix(first, second, turn));
+}
+
+// How rough still water is as a mirror at a place {away} blocks off: smooth in the slicks and rough in the wind's lanes
+// (waterLanes), and rougher with distance, where the ripples can no longer be seen one by one and what they did to the
+// surface's lean becomes what they do to its sheen.
+float waterRoughness(vec2 place, float time, float away) {
+	return mix(0.05, 0.36, waterLanes(place, time)) + 0.10 * smoothstep(40.0, 200.0, away);
 }
 
 // The ripples: seven trains from five and a half blocks down to under one, too small to move the surface, which tilt

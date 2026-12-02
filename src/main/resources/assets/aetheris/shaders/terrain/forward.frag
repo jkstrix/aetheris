@@ -32,6 +32,7 @@ layout(binding = 14) uniform sampler2D uSeeThrough;
 #define SCENE_DEPTH uSceneDepth
 #include "lib/reflection.glsl"
 #include "lib/water.glsl"
+#include "lib/water_bed.glsl"
 #include "lib/rift.glsl"
 #include "lib/glass.glsl"
 
@@ -130,7 +131,7 @@ void main() {
 		// How rough the water is, as a mirror: smooth in the slicks and rough in the wind's lanes, and rougher with
 		// distance, where the ripples can no longer be seen one by one and what they did to the surface's lean becomes
 		// what they do to its sheen. So near water has ripples, middling water has structure, and far water has lanes.
-		material.x = mix(0.05, 0.36, waterLanes(place, uTime.x)) + 0.10 * smoothstep(40.0, 200.0, away);
+		material.x = waterRoughness(place, uTime.x, away);
 	}
 	// Flowing and falling water is broken and full of air: it is rough, and shows its own texture, where a still pool is
 	// a mirror. (Treated as a mirror too, a waterfall's steep faces showed nothing but pale sky.)
@@ -200,10 +201,10 @@ void main() {
 	vec3 reflected = shine + mix(around, seen.rgb, seen.a) * mirrored;
 
 	// What is mirrored covers what is behind the surface, however clear the surface is: so the surface is made as
-	// opaque as its own colour and its mirroring together make it, and its colour is set so the mix comes out right.
-	float strength = clamp(max(max(mirrored.r, mirrored.g), mirrored.b) * skySeen + dot(shine, vec3(0.3)), 0.0, 1.0);
-	float alpha = 1.0 - (1.0 - color.a) * (1.0 - strength);
-	vec3 picture = toScreen((scattered * color.a + reflected) / max(alpha, 1.0e-3));
+	// opaque as its own colour and its mirroring together make it, and its colour is set so the mix comes out right
+	// (lib/reflection.glsl, overMirrored).
+	float strength = mirrorStrength(mirrored, skySeen, shine), alpha;
+	vec3 picture = overMirrored(scattered, color.a, reflected, strength, alpha);
 	// Water is looked through, and bends what is seen through it. The line of sight is bent on entering the water by the
 	// way the surface leans at that very point (Snell's law, water being a third denser to light than air), and goes on
 	// through the water to whatever is below. So each wave is a lens: what lies under it is seen a little out of place,
@@ -243,7 +244,7 @@ void main() {
 		// Water takes light out of what is seen through it, red first, then green, and blue last: so the bottom keeps
 		// its colours in a hand's depth of water, turns blue-green in a few blocks, and is gone in a dozen. That is what
 		// lets depth be judged by eye.
-		through *= exp(-column * vec3(0.23, 0.065, 0.040));
+		through *= exp(-column * WATER_ABSORPTION);
 		// Towards where the game's chunks end and far terrain's water takes over, near water goes over into what far
 		// water is (terrain/resolve.frag, farWater): water that is not looked through, with a bed of a usual colour and
 		// a depth known only roughly. So the two are the same water where they meet, and what differs between them
@@ -254,12 +255,11 @@ void main() {
 			float rough = mix(column, clamp(column, 1.0, 8.0), handover);
 			// (the usual bed is lit by what light there is and graded by night, exactly as terrain/resolve.frag has it)
 			float lit = dot(scattered, LOOK_LUMA) / max(dot(toLinear(color.rgb), LOOK_LUMA), 1.0e-3);
-			vec3 usual = toScreen(toLinear(vec3(0.10, 0.17, 0.38) * exp(-rough * vec3(0.23, 0.065, 0.040))) * min(lit / FAR_BED_DAYLIGHT, 1.0));
-			through = mix(through, lookNight(lookNightWater(usual), length(vPosition)), handover);
+			through = mix(through, waterUsualBed(rough, lit, length(vPosition)), handover);
 			column = rough;
 		}
 		// and it scatters a little light of its own back, which is the colour of deep water
-		float deep = 1.0 - (1.0 - alpha) * exp(-column * 0.13);
+		float deep = 1.0 - (1.0 - alpha) * exp(-column * WATER_DEEPENING);
 		// The water's own colour goes with its depth: over the shallows it is pale and green-blue, over deep water dark
 		// and heavy. (Its mirroring is left as it is: that is the sky's colour, not the water's.)
 		float heavy = mix(smoothstep(1.5, 22.0, column), 1.0, handover);

@@ -46,6 +46,7 @@ layout(location = 0) out vec4 fragColor;
 #define SCENE_DEPTH uDepth
 #include "lib/reflection.glsl"
 #include "lib/water.glsl"
+#include "lib/water_bed.glsl"
 
 // How see-through the game's water texture is: what terrain/forward.frag reads from the texture for near water.
 const float WATER_SOLID = 0.7;
@@ -61,7 +62,7 @@ vec3 farWater(vec3 colourScreen, vec3 normal, vec3 faceNormal, vec4 material, ve
 	vec3 toCamera = normalize(-position);
 	material.x = 0.12;
 	if (uTime.y > 0.0)
-		material.x = mix(0.05, 0.36, waterLanes(waterPlace(position), uTime.x)) + 0.10 * smoothstep(40.0, 200.0, away);
+		material.x = waterRoughness(waterPlace(position), uTime.x, away);
 	vec3 colour = toLinear(colourScreen);
 	vec3 shine;
 	reflectSurroundings = false;
@@ -76,9 +77,8 @@ vec3 farWater(vec3 colourScreen, vec3 normal, vec3 faceNormal, vec4 material, ve
 	// (the stand-in only where what was seen does not cover it wholly: with seen.a 1 it is multiplied by nought)
 	vec3 around = seen.a < 1.0 ? surroundings(reflect(-toCamera, normal), material.x, skySeen) : vec3(0.0);
 	vec3 reflected = shine + mix(around, seen.rgb, seen.a) * mirrored;
-	float strength = clamp(max(max(mirrored.r, mirrored.g), mirrored.b) * skySeen + dot(shine, vec3(0.3)), 0.0, 1.0);
-	float alpha = 1.0 - (1.0 - WATER_SOLID) * (1.0 - strength);
-	vec3 picture = toScreen((scattered * WATER_SOLID + reflected) / max(alpha, 1.0e-3));
+	float strength = mirrorStrength(mirrored, skySeen, shine), alpha;
+	vec3 picture = overMirrored(scattered, WATER_SOLID, reflected, strength, alpha);
 	vec3 water = lookFog(lookNight(lookNightWater(mix(picture * lookWaterDeep(), picture, strength)), away), position, fromCamera);
 	// Near water lets a little of what is under it through, the less the deeper. Far water knows only how shallow it is
 	// (the material's fourth number: 1 at the shore, 0 where it is more than four blocks deep), so it lets through that
@@ -86,15 +86,14 @@ vec3 farWater(vec3 colourScreen, vec3 normal, vec3 faceNormal, vec4 material, ve
 	// water was a seventh darker in red than far water across the join, and a twentieth in blue.
 	float shallow = material.w;
 	float column = 1.0 + 7.0 * (1.0 - shallow) * (1.0 - shallow);
-	vec3 through = vec3(0.10, 0.17, 0.38) * exp(-column * vec3(0.23, 0.065, 0.040));
 	// The bed is lit by what light there is, as the water over it is: by day it is the colour above, and as the light
 	// goes it goes with it, and takes the night's grading as the water does. (It was the day's colour at any hour, so by
 	// night far water's shallows stood out pale against dark water, and far water was paler than the near water it
 	// joins: a line across a lake along the chunks' edges.) How much light there is, is read off the water's own lit
-	// colour. terrain/forward.frag does the same where near water goes over into this.
+	// colour. terrain/forward.frag does the same where near water goes over into this (lib/water.glsl, waterUsualBed).
 	float lit = dot(scattered, LOOK_LUMA) / max(dot(colour, LOOK_LUMA), 1.0e-3);
-	through = lookNight(lookNightWater(toScreen(toLinear(through) * min(lit / FAR_BED_DAYLIGHT, 1.0))), away);
-	water = mix(through, water, 1.0 - (1.0 - alpha) * exp(-column * 0.13));
+	vec3 through = waterUsualBed(column, lit, away);
+	water = mix(through, water, 1.0 - (1.0 - alpha) * exp(-column * WATER_DEEPENING));
 	// (the haze of the air is laid over near and far water alike afterwards: sky/volumetric.frag)
 	return water;
 }

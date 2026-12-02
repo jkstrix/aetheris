@@ -94,3 +94,18 @@ vec4 sceneReflection(vec3 position, vec3 normal, vec3 toCamera, float roughness)
 		return vec4(0.0);
 	return vec4(fromScreen(textureLod(uHistory, place, 0.0).rgb), trust);
 }
+
+// How strongly a see-through surface mirrors, 0 to 1: the most it mirrors of any colour where the sky can be seen from
+// it ({skySeen}), and its glints ({shine}). Near water and the rest (terrain/forward.frag) and far water
+// (terrain/resolve.frag, farWater) alike.
+float mirrorStrength(vec3 mirrored, float skySeen, vec3 shine) {
+	return clamp(max(max(mirrored.r, mirrored.g), mirrored.b) * skySeen + dot(shine, vec3(0.3)), 0.0, 1.0);
+}
+
+// What is mirrored covers what is behind the surface, however clear the surface is: so the surface is made as opaque as
+// its own colour ({solid}, how opaque it is of itself) and its mirroring ({strength}) together make it, the opacity
+// given in {alpha}, and its colour, returned, is set so the mix comes out right.
+vec3 overMirrored(vec3 scattered, float solid, vec3 reflected, float strength, out float alpha) {
+	alpha = 1.0 - (1.0 - solid) * (1.0 - strength);
+	return toScreen((scattered * solid + reflected) / max(alpha, 1.0e-3));
+}
