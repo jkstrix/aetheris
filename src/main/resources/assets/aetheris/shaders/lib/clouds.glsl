@@ -23,6 +23,18 @@ float cloudNoise(vec2 place, float period) {
 		mix(cloudHash(vec2(here.x, next.y)), cloudHash(next), within.x), within.y);
 }
 
+// The same number with how fast it changes each way (x: the number, y and z: its change per whole step across and
+// along), from the same four hashes: the change is that of the blend between them, worked out with it.
+vec3 cloudNoiseSloped(vec2 place, float period) {
+	vec2 cell = floor(place), raw = fract(place);
+	vec2 within = raw * raw * (3.0 - 2.0 * raw), turns = 6.0 * raw * (1.0 - raw);
+	vec2 here = mod(cell, period), next = mod(cell + 1.0, period);
+	float a = cloudHash(here), b = cloudHash(vec2(next.x, here.y)), c = cloudHash(vec2(here.x, next.y)), d = cloudHash(next);
+	float value = mix(mix(a, b, within.x), mix(c, d, within.x), within.y);
+	float twist = a - b - c + d;
+	return vec3(value, turns.x * (b - a + twist * within.y), turns.y * (c - a + twist * within.x));
+}
+
 // Where a point is on the clouds' pattern, from its position relative to the camera: in blocks, drifting with the
 // clouds. The camera's place and the drift are each wrapped every 4096 blocks to stay precise, and the pattern itself
 // repeats every 4096 blocks (256 cells), so nothing is seen at either wrap. (It did not repeat at first, and the whole
@@ -36,6 +48,12 @@ vec2 cloudPlace(vec3 position) {
 // of the two noises are 8 and 2.56 cells, which go into 256 cells a whole number of times (32 and 100).
 float cloudDrifts(vec2 cells) {
 	return cloudNoise(cells * 0.125, 32.0) * 0.65 + cloudNoise(cells * 0.390625 + 40.0, 100.0) * 0.35;
+}
+
+// The same with how fast it changes each way, per cell (x: the pattern, y and z: its change per cell across and along).
+vec3 cloudDriftsSloped(vec2 cells) {
+	vec3 large = cloudNoiseSloped(cells * 0.125, 32.0), small = cloudNoiseSloped(cells * 0.390625 + 40.0, 100.0);
+	return vec3(large.x * 0.65 + small.x * 0.35, large.yz * (0.125 * 0.65) + small.yz * (0.390625 * 0.35));
 }
 
 // How thick a drift's cloud is, 0.5 to nearly 1: the same over a wide area, different from the next drift's. It varies
@@ -62,6 +80,12 @@ float cloudSmooth(vec2 cells, float soft) {
 	return smoothstep(0.0, soft, cloudDrifts(cells) - (1.0 - uClouds.w)) * cloudThickness(cells);
 }
 
+// The share of the pattern's range over which a cloud's shadow comes in at its edge (as it always was), and, with its
+// edge softened, how wide that edge is at the least, in blocks, and how much wider for each block the light goes from
+// the cloud to the ground: some ten blocks under a high sun, fifteen or more under a low one. (The old share is two
+// blocks where the pattern changes fastest and six or seven where it changes as it mostly does.)
+const float CLOUD_EDGE_SHARE = 0.035, CLOUD_PENUMBRA = 8.0, CLOUD_PENUMBRA_SLANT = 0.015;
+
 // How much of the sun's light the clouds let through to a point, 0 to 1. The point's place under the clouds is found
 // along the sun's light, so a cloud's shadow lies where the sun throws it, not straight below.
 float cloudShadow(vec3 position) {
@@ -69,11 +93,27 @@ float cloudShadow(vec3 position) {
 	float rise = uClouds.x - position.y;
 	if (uClouds.z < 0.5 || sun.y < 0.06 || rise <= 0.0)
 		return 1.0;
-	vec3 under = position + sun * (rise / sun.y);
+	float slant = rise / sun.y;
+	vec3 under = position + sun * slant;
 	// The clouds' pattern read smoothly, not cell by cell: two readings give a shadow with a soft edge, where reading
 	// the cells themselves took four places of five readings each to soften it. A cloud is high up, and its shadow is
 	// never sharp. (Measured at 3840×2160 over a lake, this lookup was a large part of the lighting pass's time.)
-	float cloud = cloudSmooth(cloudPlace(under) / CLOUD_CELL, 0.035);
+	vec2 cells = cloudPlace(under) / CLOUD_CELL;
+	float cloud;
+	if (uClouds.z > 1.5) {
+		// The edge softened over a width in blocks (TerrainRenderer.SOFT_CLOUD_SHADOWS): the pattern's edge was softened
+		// over a fixed share of its range, which is a block or two where the pattern changes fast, and the owner found the
+		// shadows' edges hard. How fast the pattern changes there, from the same readings, turns the width into a share of
+		// its range. The width is that of a real cloud's shadow: a few blocks, more the farther the light goes from the
+		// cloud to the ground (a low sun's). The middle of the edge stays where it was, and nowhere is the edge made
+		// sharper than it was: where the pattern changes slowly the share is the old one.
+		vec3 drifts = cloudDriftsSloped(cells);
+		float slope = length(drifts.yz) / CLOUD_CELL;
+		float spread = max(CLOUD_EDGE_SHARE * 0.5, 0.5 * (CLOUD_PENUMBRA + CLOUD_PENUMBRA_SLANT * slant) * slope);
+		cloud = smoothstep(-spread, spread, drifts.x - (1.0 - uClouds.w) - CLOUD_EDGE_SHARE * 0.5) * cloudThickness(cells);
+	} else {
+		cloud = cloudSmooth(cells, CLOUD_EDGE_SHARE);
+	}
 	// A thick cloud keeps off nearly all the sun's direct light; what is left on the ground under it is the light from
 	// all round. (At under half, as it first was, the shadows were there and nobody could see them.) They fade out far
 	// away: by a thousand blocks without far terrain, and at far terrain's end with it, where the shadows of clouds

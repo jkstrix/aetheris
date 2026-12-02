@@ -231,6 +231,16 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * none, as before. Read once.
 	 */
 	static final boolean SCREEN_GRAIN = Boolean.parseBoolean(System.getProperty("aetheris.screenGrain", "true"));
+	/**
+	 * Whether the edges of the clouds' shadows on the ground (and in the light in the air, and on water) are softened over a
+	 * width in blocks, some ten under a high sun and more under a low one, in place of a fixed share of the clouds' pattern,
+	 * which is a block or two where the pattern changes fast (lib/clouds.glsl, cloudShadow; the owner's request of
+	 * 2026-12-02). The middle of each shadow and where it lies are as they were. No more readings of the pattern: how fast
+	 * it changes comes from the same hashes, for a few more operations wherever a cloud's shadow is asked for. On by default;
+	 * {@code -Daetheris.softCloudShadows=false} gives the edges as before. Read once; told to the shaders by a 2 in place
+	 * of the 1 that says there are clouds.
+	 */
+	static final boolean SOFT_CLOUD_SHADOWS = Boolean.parseBoolean(System.getProperty("aetheris.softCloudShadows", "true"));
 	private static final Comparator<Item> FARTHEST_FIRST = (a, b) -> Float.compare(b.distanceSquared, a.distanceSquared);
 
 	private final GfxDevice device;
@@ -1913,7 +1923,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		// morning a quarter brighter than vanilla.
 		float day = view.daylight();
 		boolean cloudy = cloudsActive(view);
-		u.putFloat(FrameUniforms.CLOUDS, cloudy ? view.cloudHeight() : 0).putFloat(FrameUniforms.CLOUDS + 4, view.cloudDrift()).putFloat(FrameUniforms.CLOUDS + 8, cloudy ? 1 : 0).putFloat(FrameUniforms.CLOUDS + 12, view.cloudCover());
+		u.putFloat(FrameUniforms.CLOUDS, cloudy ? view.cloudHeight() : 0).putFloat(FrameUniforms.CLOUDS + 4, view.cloudDrift()).putFloat(FrameUniforms.CLOUDS + 8, cloudy ? (SOFT_CLOUD_SHADOWS ? 2 : 1) : 0).putFloat(FrameUniforms.CLOUDS + 12, view.cloudCover());
 		u.putFloat(FrameUniforms.SKY, view.sunX()).putFloat(FrameUniforms.SKY + 4, view.sunY()).putFloat(FrameUniforms.SKY + 8, view.sunZ()).putFloat(FrameUniforms.SKY + 12, view.stars());
 		u.putFloat(FrameUniforms.SKY_MORE, view.moonPhase()).putFloat(FrameUniforms.SKY_MORE + 4, skyDrawn ? 1 : 0).putFloat(FrameUniforms.SKY_MORE + 8, view.aurora()).putFloat(FrameUniforms.SKY_MORE + 12, view.eclipse());
 		frameExposure = exposure(day) * settings.glareAdapt() * exposureGain;

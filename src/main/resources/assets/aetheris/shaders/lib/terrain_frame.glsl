@@ -101,8 +101,9 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// 1.5 with the sun covered, 2 as the moon leaves), 3 to 4 likewise for one of the moon
 	vec4 uSkyMore;
 	// x: how far above the camera the underside of the clouds is, in blocks (below zero when the camera is above it),
-	// y: how far the clouds have drifted east, in blocks, z: 1 when the engine draws clouds, w: how much of the sky is
-	// cloud, 0 to 1 (lib/clouds.glsl)
+	// y: how far the clouds have drifted east, in blocks, z: 1 when the engine draws clouds (2 when their shadows' edges
+	// are softened over a width in blocks: TerrainRenderer.SOFT_CLOUD_SHADOWS), w: how much of the sky is cloud, 0 to 1
+	// (lib/clouds.glsl)
 	vec4 uClouds;
 	// the far shadow map (far/render/FarTerrainRenderer.updateShadow): x: 1 when there is one to read this frame, y: one
 	// texel of it as a share of its width, z: how many blocks of ground one texel covers, w: how strong bloom is (0 for
