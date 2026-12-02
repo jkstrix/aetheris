@@ -258,6 +258,31 @@ round every player whose client asks (the client asks by default). Left: config 
 terrain's settings have none, old or new); a coarse tile a client was sent and cannot rebuild is lost if an area
 removed reaches into it.
 
+### Batch 5: passed 2026-12-02
+
+| Item | State | Commit |
+|---|---|---|
+| INT-15 | Done: the buffer NGX asks the address of (each set's "interpolation left out") made with that usage, and addressed buffers allowed wherever the feature is on; the barrier after the evaluate no longer names the back buffer as shader-read (NGX leaves it general); the third, NGX's own images, which the mod cannot reach, logged at INFO as NGX's. With the layer on, buffers, images and views are named `aetheris: <label>` | `1c81eb9` |
+| INT-3 | Done: each draw caught on its own, its partial quads taken back, and only the renderer that threw left out (logged once) | `7b6372b` |
+| INT-1 | Done: the Flywheel backend registered only with the Flywheel tested (1.0.6), a LinkageError anywhere Flywheel calls it standing it down to Flywheel's own | `4d4840c`, `27f9c5d` |
+| TD19 | Done: the versions read (Create 6.0.10, Sable 2.0.6, Veil 4.3.2, Flywheel 1.0.6) said at start, with a warning for any other; the optional dependencies accept any version, so an update never keeps the game from starting | `44e04fd`, `27f9c5d` |
+| FAR4 | Done: ray quads from tiles older than the drawn mesh not given to the tracer | `86db0ff` |
+| TR2 | Done: the block atlas imported again and the tracer's copy dropped when the atlas is stitched again | `4d37796` |
+| LMP1 | Done: a lamp's key snapped to a 4096th of a block before rounding, so it keeps one key while the camera moves | `0a573bc` |
+| RT-A1 | Covered by batch 4's RT-A8 (`TracedSun.room`); a note only | `921ef8d` |
+| TD1 | Done: Distant Horizons keeps the engine off | `3c10e18` |
+| TD2 | Done: `-Daetheris.farGenTest` starts FarGenDev in a dev run | `2c7b303` |
+| FAR18 | Done: a tile's largest size below the codec's, so `STATUS_TOO_LARGE` can happen, and is tested | `c16469f` |
+| TR14, E7 | Done: the streamer answers "all drawn" and "how many drawn"; the game's two answers (and so Dailies' and F3's) take the engine's in | `e0f4325`, `c66757a` |
+| FAR19 | Done: far terrain's measuring switches, the second form of the hand-over and the whole occlusion test (FR1 measured it a loss) taken out | `81b9c2f` |
+
+The test: 1,120 unit tests pass. The toggles place under Khronos's validation layer (traced shadows, DLSS, frame
+generation on and off, presenting, twenty window sizes, the engine off and on twice): **no finding**; NGX's own images
+reported ten times at INFO. Stills against batches 6 and 7: 0.32 to 0.95 of 255 allowing the jitter's pixel, far
+terrain the same; the street's patches the torch's flame and a block's animated fire. The start says "Mods whose
+insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
+(a renderer drawing by itself during the capture) were not shown and are not touched.
+
 ### Batch 7: merged 2026-12-02, waiting for the owner's launcher test
 
 | Item | State | Commit |
@@ -561,7 +586,7 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 
 ## 4. Correctness findings left
 
-- [ ] **INT-15** Found 2026-12-01 by batch 4's `toggles` run under Khronos's validation layer, and the same in the build
+- [x] **INT-15** Found 2026-12-01 by batch 4's `toggles` run under Khronos's validation layer, and the same in the build
   before batch 4: while frame generation runs, (1) `vkGetBufferDeviceAddress` on a buffer made without
   `SHADER_DEVICE_ADDRESS` usage (made `TRANSFER_DST | STORAGE_BUFFER`), (2) a barrier on a colour image from
   `SHADER_READ_ONLY_OPTIMAL` where the layer knows it as `GENERAL`, (3) in `nv.ngx.dlssg.Evaluate` an NGX resource
@@ -576,19 +601,19 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
   first evaluation; the mod has no handle on them, so it cannot move them, and the finding is now logged as information
   about NGX, not as an error. With the layer on, the device names its buffers, images and views by their labels.
 
-- [ ] **INT-3** One renderer that throws switches the capture off for every entity (or block entity) for the session, and other mods' renderers are run outside the pass they were written for (Correctness; risk Low, difficulty Low-Med)
-- [ ] **INT-1** The Flywheel backend extends Flywheel's internal classes, with no version pin and no guard where Flywheel calls it (Correctness; risk Low, difficulty Low)
-- [ ] **FAR4** A patch's quads for the ray scene can be replaced by older ones (Correctness; risk Low, difficulty Low)
+- [x] **INT-3** One renderer that throws switches the capture off for every entity (or block entity) for the session, and other mods' renderers are run outside the pass they were written for (Correctness; risk Low, difficulty Low-Med)
+- [x] **INT-1** The Flywheel backend extends Flywheel's internal classes, with no version pin and no guard where Flywheel calls it (Correctness; risk Low, difficulty Low)
+- [x] **FAR4** A patch's quads for the ray scene can be replaced by older ones (Correctness; risk Low, difficulty Low)
 - [ ] **SH2** The lighting pass darkens ambient light by a face direction taken from depth differences, which is wrong along every outline (Correctness; risk Low, difficulty Low)
-- [ ] **TD2** `FarGenDev` is documented as a working measuring switch and is wired to nothing (Correctness; risk Low, difficulty Low)
-- [ ] **TR2** The tracer's copy of the block atlas is not taken again when the game re-stitches the atlas (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
-- [ ] **LMP1** A lamp is known to the keeping by a place rebuilt from single-precision numbers (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
-- [ ] **RT-A1** A structure too large for the build scratch would stall every build behind it, silently (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
+- [x] **TD2** `FarGenDev` is documented as a working measuring switch and is wired to nothing (Correctness; risk Low, difficulty Low)
+- [x] **TR2** The tracer's copy of the block atlas is not taken again when the game re-stitches the atlas (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
+- [x] **LMP1** A lamp is known to the keeping by a place rebuilt from single-precision numbers (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
+- [x] **RT-A1** A structure too large for the build scratch would stall every build behind it, silently (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
   Checked in batch 5: covered by RT-A8 (559e796). `TracedSun.room` meets a build's scratch need as it meets its staging:
   one larger than the frame's whole share waits only until it is first in a frame, and is then built alone with scratch
   of its own (`outsized`), so the head of a line can no longer wait for ever. `TracedSunTest` holds `room` to that.
   Nothing left to do.
-- [ ] **TD1** Distant Horizons is not treated as incompatible, though far terrain is now the engine's own (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
+- [x] **TD1** Distant Horizons is not treated as incompatible, though far terrain is now the engine's own (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 
 ---
 
@@ -800,7 +825,7 @@ a default without the owner.
   Frame time: n/a
 - [ ] **TD15** Assumptions about Java, LWJGL and the game that a version change will break (Debt; risk Low, difficulty Low)
 - [x] **VK13** The scratch-stack work-around does not need `Unsafe` (Debt; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
-- [ ] **TD19** Reaching into other mods' internals: guarded at run time, but version drift is found only when something throws (Debt; risk Low, difficulty Low)
+- [x] **TD19** Reaching into other mods' internals: guarded at run time, but version drift is found only when something throws (Debt; risk Low, difficulty Low)
 - [ ] **TD13** Test suite: strong on arithmetic, absent on anything that touches a GPU or the game, and fragile in three specific ways (Debt; risk Low, difficulty Low)
 - [ ] **TD14** The layering tests hold, with four holes worth knowing (Debt; risk Low, difficulty Low)
 - [ ] **TD12** The six largest classes and where they split (Debt; risk Medium, difficulty High)
@@ -813,16 +838,16 @@ a default without the owner.
 - [x] **VK10** The start-up checks build a whole second Vulkan device every time the engine switches on (Debt; risk Low, difficulty Low)
 - [x] **VK11** The Vulkan device's general compute path serves only the start-up check (Debt; risk Low, difficulty Low)
 - [x] **VK14** Two Vulkan devices live side by side, and a third lifetime rule remakes one of them (Debt; risk Medium, difficulty Medium)
-- [ ] **FAR19** The measuring switches and the unused occlusion path are a third of the patch renderer (Debt; risk Low, difficulty Low)
+- [x] **FAR19** The measuring switches and the unused occlusion path are a third of the patch renderer (Debt; risk Low, difficulty Low)
   Batch 5: taken out. The fourteen measuring switches, the full hand-over programs and the `FAR_LEAN` halves of
   far/terrain.vert and .frag, the order nearest first (the order in use, "old", is the one kept), the shaders' switch
   bits and `setWorldFloor` behind them; and the occlusion test (far/cull.comp, its buffers, slots, read-back and fence,
   `drawFirst`/`drawSecond`, and the renderer's "far first" stage), which nothing else used. `farKeepCovered` (FAR11's)
   stays. PyramidMirror and FarCullMeasurements, among the tests, keep the arithmetic FR1 measured.
-- [ ] **FAR18** `STATUS_TOO_LARGE` cannot happen, so FS7's test has nothing to test (Debt; risk Low, difficulty Low). This replaces the old FS7 ("a test for `STATUS_TOO_LARGE`").
+- [x] **FAR18** `STATUS_TOO_LARGE` cannot happen, so FS7's test has nothing to test (Debt; risk Low, difficulty Low). This replaces the old FS7 ("a test for `STATUS_TOO_LARGE`").
   Batch 5: made possible. `FarProtocol.MAX_TILE_BYTES` is 256 KiB, under the codec's most (about 1.05 MB), so a stored
   tile can be too large to send; `FarServingTest` serves one and is answered `STATUS_TOO_LARGE`.
-- [ ] **TR14** For E7: what the streamer can already answer, and two answers that look right and are not (Debt; risk Low, difficulty Low)
+- [x] **TR14** For E7: what the streamer can already answer, and two answers that look right and are not (Debt; risk Low, difficulty Low)
 - [ ] **SH22** The same rules are written out two and three times, and one copy has already drifted into a constant (Debt; risk Low-Med, difficulty Medium)
 - [ ] **TD17** Shader edits need a full game restart, while comments and the architecture say a reload picks them up (Debt; risk Low, difficulty Low)
 - [ ] **TD21** Architecture documents and the index describe an engine that was not built (Debt; risk Low, difficulty Low)
@@ -855,7 +880,7 @@ Not needed for the engine to work. From the old open items.
 - [x] **FG5** Server-side debounce of changed chunks. The server captures on every save and load; `ServerCapturePending` retries with no quiet period (`QUIET_TICKS = 0`), where the client's `DirtyChunks` waits.
 
 **Other:**
-- [ ] **E7** Dailies' section counts (R-D.1): no mixin on `hasRenderedAllSections` or `countRenderedSections`. See TR14 for what the streamer can already answer.
+- [x] **E7** Dailies' section counts (R-D.1): no mixin on `hasRenderedAllSections` or `countRenderedSections`. See TR14 for what the streamer can already answer.
 
 ## 10. Good to have
 
