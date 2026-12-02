@@ -1,5 +1,12 @@
 # Rendering pipeline
 
+> **Status (2026-12-02).** The design of 2026-11-28. Three things here were not built: the Distant Horizons pass and its
+> LOD G-buffer (Distant Horizons is not used; far terrain is the engine's own, [14](14-own-far-terrain.md)); the voxel
+> volume; and the render graph as what runs the frame (section 2): the frame is a fixed sequence in
+> `terrain.TerrainRenderer` at the anchors of section 1, and the graph runs only in the start-up check of the two APIs.
+> The rays are traced on Vulkan ([00](00-rendering-architecture.md), section 9.1). What is open is in the
+> [engineering work list](../engineering-work-list.md).
+
 Deliverable 2 of 10. The frame as a sequence, the render graph, and what each pass reads and writes.
 
 ## 1. Frame sequence

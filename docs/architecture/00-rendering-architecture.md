@@ -1,5 +1,21 @@
 # Aetheris rendering architecture
 
+> **Read this first (2026-12-02).** This is the design as it was set out on 2026-11-28, and the engine as built differs
+> from it in four ways that matter to a reader:
+>
+> - Distant Horizons is not used. Far terrain is the engine's own ([14](14-own-far-terrain.md)), and the Distant
+>   Horizons passes, buffers and research items here and in the other documents will not be built.
+> - The render graph (`graph`) does not carry the frame. The frame runs at the game's own hooks (section 5.5), driven
+>   by `terrain.TerrainRenderer`; the graph is used only by the start-up check of the two APIs
+>   (`integration.CrossApiCheck`). Section 4 gives the layering as built.
+> - Ray tracing, DLSS and frame generation are built, on Vulkan beside OpenGL (section 9.1). The tracing providers of
+>   section 8 were not built as such: the rays are traced in hardware (`gfx.vk.TracedSun`, `gfx.vk.LampKeeping`).
+> - Aetheris is not client-only any more: a dedicated server can run far terrain's server side from a jar of its own
+>   (`AetherisCommon`, `gradle/server-jar.txt`).
+>
+> Section 11 lists the packages as they are. What is still to be done is in the
+> [engineering work list](../engineering-work-list.md); the phase reports in `docs/phases/` say how each part was built.
+
 Deliverable 1 of 10. This is the top-level design. The other nine documents in this folder expand one subject each.
 
 Every integration point named here was read in source. The evidence is in `docs/analysis/01` to `05`; this document cites those reports as `[A1]` to `[A5]`. Where a point depends on something not yet confirmed, it is listed in the research register in [10-phase-plan.md](10-phase-plan.md) and is not designed around.
@@ -52,33 +68,50 @@ Fabulous graphics uses a second set of targets (`transparencyChain != null`, [A1
 
 ## 4. Layering
 
+As built (the design of 2026-11-28 had a render graph as the layer every feature sat on, and features that met only
+through it; that is not how the engine was built, see the note at the top). Highest first:
+
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ integration   mixins, NeoForge events, compat modules (DH, Veil,     │
-│               Flywheel, Create, Sable). The only layer that sees     │
-│               Minecraft or other mods.                               │
+│ integration   the mod's entry classes, integration, mixin, compat    │
+│               (Veil, Flywheel, Create, Sable). The only layer that   │
+│               sees Minecraft or other mods.                          │
 ├──────────────────────────────────────────────────────────────────────┤
-│ features      terrain, materials, lighting, shadows, reflections,    │
-│               water, atmosphere, post. Each is a set of graph passes.│
+│ core          the engine: EngineController starts and stops it,      │
+│               Engine owns the device and every feature.              │
 ├──────────────────────────────────────────────────────────────────────┤
-│ scene         renderable worlds, section storage, light lists,       │
-│               camera and frame constants. Plain data, no GL.         │
+│ features      terrain (the frame, the lights, the shadows, the       │
+│               tracer's glue), far.render, blur, crossing, exposure,  │
+│               upscale                                                │
 ├──────────────────────────────────────────────────────────────────────┤
-│ render graph  passes, resources, lifetimes, culling of unused work.  │
+│ devices       gfx.gl46 (OpenGL 4.6), gfx.vk (Vulkan, and for now the │
+│               ray tracer, DLSS, frame generation and presenting);    │
+│               far.store; graph                                       │
 ├──────────────────────────────────────────────────────────────────────┤
-│ gfx           API-neutral device: buffers, textures, pipelines,      │
-│               command context, queries.   gfx.gl46 implements it.    │
+│ diag          measuring, which every part reports through            │
+├──────────────────────────────────────────────────────────────────────┤
+│ base          gfx.api (the device interfaces), shader, scene, mesh,  │
+│               material, far (far terrain's tiles); and memory below  │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-Rules:
+Rules. The first four are held by unit tests that read the sources (and, for the server, the jar the build makes):
 
-- Nothing above `gfx` imports an OpenGL class. This is enforced by a unit test that scans imports.
-- Nothing below `integration` imports a Minecraft or mod class, except `scene` adapters that are explicitly named `Mc*`.
-- Each compat module is loaded only when its mod is present and is referenced only through an interface in `compat.api`, so a missing mod cannot cause a class-loading failure.
-- Features talk to each other only through graph resources and `scene` data, never by calling each other.
+- Only `gfx.gl46` uses OpenGL, and only `gfx.vk` uses Vulkan (`LayeringTest`).
+- Only the integration layer uses Minecraft, NeoForge, Veil, Flywheel, Create or Sable (`LayeringTest`), so the engine
+  can be built and tested without them.
+- An engine package uses only packages of lower layers, and never the integration layer (`PackageLayersTest`). The
+  few exceptions are listed in the test with their reasons: the ray tracer still lives in `gfx.vk` and so uses
+  `terrain` and `far.render`, and `terrain` and `far.render` use each other. A listed exception that is no longer made
+  fails the test, so the list only shrinks.
+- What a dedicated server loads names nothing a server lacks (`ServerJarTest`, `CommonEntryTest`).
+- Each class that names another mod's classes is reached only once that mod is known to be loaded, and every call into
+  it catches `LinkageError`, so a missing or changed mod gives up the feature and never stops the game.
 
-Wiring is constructor injection from one composition root (`EngineComposition`). There is no service locator and no global mutable state outside `EngineController`.
+The engine's objects (`Engine` and what it owns) are made by `EngineController` and closed with it. The integration
+layer between them and the game is mostly static, as mixins need it to be. Where its state belongs to one world or one
+engine it is being gathered into objects let go of with them (review TD18: so far `integration.Upscaling`,
+`integration.SkyFrame` and what the signs' text lays out into one renderer).
 
 Required capabilities (all core in OpenGL 4.6): direct state access, `glMultiDrawElementsIndirectCount`, compute shaders, shader storage buffers, persistent mapped buffers (`glBufferStorage`), `gl_DrawID` and `gl_BaseInstance`, timer queries, `glClipControl` for the engine's own depth targets, texture views. Optional: `GL_NVX_gpu_memory_info` (VRAM reporting), `GL_KHR_parallel_shader_compile`, `GL_ARB_sparse_buffer`.
 
@@ -223,10 +256,10 @@ What is known and unknown today:
 | Buffers share, and a Vulkan compute shader can fill one for OpenGL to read | Yes, verified, both directions |
 | The engine's GLSL can be compiled for Vulkan at run time | Yes, verified: the shaderc library, with its native code, loads inside the game and compiled the self-check shader, which then ran in Vulkan |
 | Semaphores can hand an image between the APIs without either waiting for the GPU | Yes, verified over 200 consecutive hand-overs each way |
-| A device with acceleration structures and ray queries switched on can be created | Yes, verified. Nothing has been traced yet |
+| A device with acceleration structures and ray queries switched on can be created | Yes, verified, and the engine's ray tracing runs on it: the sun's and the lamps' shadows, reflections, bounce light and light through glass (`gfx.vk.TracedSun`, `gfx.vk.LampKeeping`; `docs/phases/07` to `16`) |
 | Cost of a hand-over | Measured once, with trivial work on each side: 0.071 ms of CPU time per round trip (Vulkan to OpenGL and back), and 200 round trips finished on the GPU 42 ms after the last was submitted, so at most about 0.2 ms each. To be re-measured with real passes |
 | Frame cost of synchronising the two APIs each frame | Not measured (R-V.2) |
-| DLSS and Frame Generation from Java | Need NVIDIA's NGX native library and a native bridge; no Java binding exists. Licensing and distribution are open questions (R-V.3) |
+| DLSS and Frame Generation from Java | Built: NVIDIA's NGX through a native bridge of the mod's own (`gfx.vk.Ngx`, `docs/phases/11-dlss-bridge.md`, `12-frame-generation.md`); the licence was checked for the owner on 2026-12-01 |
 
 ## 10. Failure policy
 
@@ -236,22 +269,36 @@ What is known and unknown today:
 
 ## 11. Package structure
 
+The tree as it is on 2026-12-02, from `src/main/java/com/comedymonkey/aetheris` (the layers are those of section 4).
+
 ```
 com.comedymonkey.aetheris
-├── AetherisMod            mod entry, composition root
-├── core                      EngineController, EngineMode, config, lifecycle
-├── gfx.api                   device interfaces (no GL)
-├── gfx.gl46                  OpenGL 4.6 implementation
-├── graph                     render graph
-├── memory                    budgets, arena and ring allocators
-├── shader                    GLSL preprocessor, program cache
-├── diag                      profiler, frame statistics, overlay, debug views
-├── scene                     renderable worlds, sections, frame constants
-├── mesh                      section mesher, vertex packing
-├── terrain                   geometry arena, culling, draw submission
-├── material                  material table, atlases, resource format
-├── lighting / shadow / reflect / water / atmosphere / post
-├── compat.api                interfaces the engine sees
-├── compat.{dh,veil,flywheel,create,sable}
-└── mixin                     all mixins, thin, delegating to integration code
+├── AetherisMod, AetherisCommon   the client's and the dedicated server's entry classes
+├── core                 Engine, EngineController, EngineMode, settings, the start-up checks, the engine's report
+├── gfx.api              device interfaces (no OpenGL, no Vulkan)
+├── gfx.gl46             OpenGL 4.6 device, and its half of the memory shared with Vulkan
+├── gfx.vk               Vulkan device and shader compiler; for now also the ray tracer (TracedSun, LampKeeping,
+│                        PlacedRun), DLSS and NGX, frame generation and pacing, and presenting through Vulkan
+├── graph                render graph (used only by the start-up check of the two APIs)
+├── memory               budgets, heaps, free-list and ring allocators
+├── shader               GLSL preprocessor
+├── diag                 stage timings, the whole frame's ledger, frame times, bench runs
+├── scene                section keys, Sable's plot grid, a moving structure's placement
+├── mesh                 section mesher, vertex packing
+├── material             PBR atlases
+├── terrain              the frame: sections and their arena, culling, the G-buffer and its resolve, lights,
+│                        shadow maps, the tracer's glue, water, sky and clouds, moving structures, signs' text
+├── far                  far terrain's tiles: keys, tiles, sources and sinks
+├── far.store            far terrain's store on disk
+├── far.render           far terrain drawn, and given to the rays
+├── blur                 motion blur
+├── crossing             the portal crossing
+├── exposure             automatic exposure
+├── upscale              render scale, jitter, the temporal upscaler
+├── integration          where the game's events and the mixins reach the engine; settings and screens; the
+│                        captures of entities and block entities for the rays; dev tools
+├── integration.far      far terrain's game side: capture of chunks, generation, the server, the network
+├── integration.material, integration.terrain   the game's blocks and atlases read for the engine
+├── compat.{veil,flywheel,create,sable}   reached only when that mod is loaded
+└── mixin                all mixins, thin, delegating to integration
 ```

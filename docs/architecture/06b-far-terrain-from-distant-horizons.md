@@ -1,5 +1,9 @@
 # Far terrain drawn by the engine, with Distant Horizons as the data source
 
+> **Superseded on 2026-11-29** by [14](14-own-far-terrain.md), the same day it was written: Distant Horizons was taken
+> out and far terrain's data is the engine's own. Kept as the record of the approach that was tried. (It was numbered 13
+> until 2026-12-02, beside the upscaling document; it is numbered after 06, the design it replaced.)
+
 Design for the decision of 2026-11-29 ([10](10-phase-plan.md), "Far terrain is drawn by the engine"). It supersedes [06](06-distant-horizons.md) for far terrain: the engine no longer drives Distant Horizons' draw loop, it reads Distant Horizons' terrain data and draws the ground itself. Nothing here has been run. Distant Horizons is not in the development environment.
 
 Sources read, and how they are cited:

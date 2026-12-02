@@ -1,5 +1,10 @@
 # Sky and atmosphere, with Distant Horizons present
 
+> **Status (2026-12-02).** The engine's sky, clouds and light in the air were built, and are drawn by
+> `terrain.TerrainRenderer` (`shaders/sky`). Distant Horizons is not used: where this speaks of its LOD terrain, the far
+> terrain is the engine's own ([14](14-own-far-terrain.md)), and the Distant Horizons parts were not built. Kept as the
+> record of the research and the design.
+
 Design for an engine-drawn sky (gradient and atmosphere, sun, moon, stars, later clouds) that leaves Distant Horizons' LOD terrain intact. Nothing here has been run. Every statement is marked by how it is known:
 
 - **Read**: read in the decompiled source at the cited line.

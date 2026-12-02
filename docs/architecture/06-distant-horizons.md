@@ -1,5 +1,8 @@
 # Distant Horizons integration
 
+> **Superseded on 2026-11-29.** Aetheris does not use Distant Horizons: far terrain is the engine's own
+> ([14](14-own-far-terrain.md)). Kept as the record of a design that was not built.
+
 Deliverable 7 of 10. Verified against Distant Horizons 3.3.3 (API 7.2.0) in `docs/analysis/03-distant-horizons-and-iris.md`, cited as [A3]. Nothing here has been run yet; items that need a runtime check are in the research register.
 
 ## 1. Goal

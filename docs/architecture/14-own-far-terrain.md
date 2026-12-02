@@ -1,6 +1,6 @@
 # 14. Aetheris's own far terrain
 
-Date: 2026-11-29. Replaces the approach of `13-far-terrain.md` (Distant Horizons as the data source).
+Date: 2026-11-29. Replaces the approach of `06b-far-terrain-from-distant-horizons.md` (Distant Horizons as the data source; numbered 13 until 2026-12-02).
 
 ## Decision
 

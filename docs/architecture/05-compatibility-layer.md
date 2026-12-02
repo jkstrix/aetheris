@@ -1,5 +1,10 @@
 # Compatibility layer
 
+> **Status (2026-12-02).** Distant Horizons is not used ([14](14-own-far-terrain.md)): its rows here, and document 06,
+> are kept as the record of a design that was not built. Each other mod is reached as section 4 of
+> [00](00-rendering-architecture.md) now says (only once it is known to be loaded, every call catching
+> `LinkageError`), not through a `compat.api` interface, which was not made. What is open is in the [engineering work list](../engineering-work-list.md).
+
 Deliverable 6 of 10. How Aetheris coexists with Minecraft, NeoForge and other mods in general. The three hard-requirement integrations have their own documents: [06](06-distant-horizons.md), [07](07-flight-goggles-compat-lighting.md), [08](08-create-and-aeronautics.md).
 
 ## 1. Rules

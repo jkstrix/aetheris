@@ -1,5 +1,11 @@
 # Performance optimisation strategy
 
+> **Status (2026-12-02).** The owner's budget since 2026-11-29 is 5 ms for the whole engine at 3840 by 2160, 200
+> frames a second ([14](14-own-far-terrain.md)), in place of the targets of section 1, which are kept as they were set.
+> The engine has been measured since: see the phase reports (`docs/phases/06-measured-at-4k.md` and the
+> `15-cost-of-...` reports). Distant Horizons is not used, so its row in the table of large ranges does not apply, far
+> terrain being the engine's own. What is open is in the [engineering work list](../engineering-work-list.md).
+
 Deliverable 10 of 10.
 
 ## 1. Targets

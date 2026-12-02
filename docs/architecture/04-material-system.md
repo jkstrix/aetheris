@@ -1,5 +1,9 @@
 # Material system and resource pack format
 
+> **Status (2026-12-02).** Distant Horizons is not used ([14](14-own-far-terrain.md)): the row for its LODs will not be
+> built; far terrain's materials come from its own capture (`integration.far.capture.FarMaterials`). What is open is in
+> the [engineering work list](../engineering-work-list.md).
+
 Deliverable 5 of 10. Covers the material model, how materials reach the GPU, and the resource format that packs use.
 
 ## 1. Material model

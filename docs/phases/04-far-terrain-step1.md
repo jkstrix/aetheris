@@ -1,6 +1,6 @@
 # Phase 4, step 1: far terrain drawn by the engine, from Distant Horizons' data
 
-Date: 2026-11-29. Design: `docs/architecture/13-far-terrain.md`. Related research on replacing Distant Horizons
+Date: 2026-11-29. Design: `docs/architecture/06b-far-terrain-from-distant-horizons.md` (numbered 13 when this was written). Related research on replacing Distant Horizons
 altogether: `docs/research/2026-11-29-replacing-distant-horizons.md`.
 
 ## What was built

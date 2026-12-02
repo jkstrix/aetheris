@@ -1,5 +1,9 @@
 # Shader architecture
 
+> **Status (2026-12-02).** Distant Horizons is not used ([14](14-own-far-terrain.md)): the paragraph on its LOD buffers in
+> section 7 will not be built. Debug views are not graph passes (the render graph does not run the frame), and the
+> Vulkan side's shaders are in `shaders/vk`, compiled to SPIR-V by the build. What is open is in the [engineering work list](../engineering-work-list.md).
+
 Deliverable 4 of 10.
 
 ## 1. Scope

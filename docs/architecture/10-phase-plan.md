@@ -1,5 +1,11 @@
 # Phase plan and research register
 
+> **Status (2026-12-02).** The phase plan as it was made, and kept as the record of it. Phase 8 (Distant Horizons) and
+> research items R-8.1 to R-8.3 will not be done: Distant Horizons was taken out on 2026-11-29 and far terrain is the
+> engine's own ([14](14-own-far-terrain.md)). The decision below of the same day, "Distant Horizons supplies data only",
+> was itself replaced by 14. The phases' own reports are in `docs/phases/`; what is open is in the [engineering work list](../engineering-work-list.md),
+> which replaced the register's open items.
+
 Supplement to the ten deliverables: what each phase builds, how it is accepted, and what is still unknown.
 
 ## 1. Phases
@@ -95,7 +101,7 @@ Supersedes, for far terrain, the brief's "work alongside Distant Horizons' rende
 - The engine draws distant terrain itself, with its own lighting, haze, shadows and water.
 - When Distant Horizons is installed it is the source of that terrain's data (its terrain data API, verified to exist: `IDhApiTerrainDataRepo`), and its own drawing is switched off while the engine is on.
 - The data source is pluggable: the engine's own record of chunks the player has seen is to follow, so far terrain does not depend on Distant Horizons being installed. Generating unexplored terrain itself is not planned.
-- Design: docs/architecture/13-far-terrain.md (being written). Distant Horizons is not in the development environment, so it must be added before anything can be seen working.
+- Design: docs/architecture/06b-far-terrain-from-distant-horizons.md (written, then replaced by 14 the same day). Distant Horizons is not in the development environment, so it must be added before anything can be seen working.
 
 ### To do, asked for by the project owner
 

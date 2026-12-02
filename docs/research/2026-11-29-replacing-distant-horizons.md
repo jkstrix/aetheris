@@ -15,7 +15,7 @@ Sources and how they are cited:
 | `MC/` | `…/scratchpad/analysis/minecraft-neoforge/net/minecraft/` (1.21.1) |
 | `NF/` | `…/scratchpad/analysis/minecraft-neoforge/net/neoforged/neoforge/` |
 | `WR/` | this repository |
-| [13] | `docs/architecture/13-far-terrain.md` |
+| [13] | `docs/architecture/06b-far-terrain-from-distant-horizons.md` (numbered 13 when this was written) |
 
 Line numbers are from the decompiled files. Every claim carries one of these marks:
 
