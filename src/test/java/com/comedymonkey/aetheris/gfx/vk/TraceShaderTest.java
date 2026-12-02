@@ -944,7 +944,7 @@ class TraceShaderTest {
 		assertTrue(file("sky/volumetric.frag").contains("ivec2 base = clamp(ivec2(gl_FragCoord.xy) * 2, ivec2(0), max(size - 2, ivec2(0)));"));
 		// and at half the frame's size, as the light in the air is drawn
 		String renderer = readJava("terrain/TerrainRenderer.java");
-		assertTrue(renderer.contains("\"g-buffer/lamps' reach for the air\", Math.max(1, gbufferWidth / 2), Math.max(1, gbufferHeight / 2)"));
+		assertTrue(renderer.contains("\"g-buffer/lamps' reach for the air\", Math.max(1, targets.width / 2), Math.max(1, targets.height / 2)"));
 		String lighting = Files.readString(ROOT.resolve("lib/lighting.glsl"));
 		assertEquals(perNumber, Integer.parseInt(find(lighting, "LAMPS_LISTED_SHIFT = (\\d+)u", "where the count of lamps glass coloured begins")),
 			"the count of lamps glass coloured begins just above the lamps' bits");
