@@ -137,6 +137,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		boolean standby;
 		boolean dirty = true, inFlight, meshed;
 		int version;
+		/** The version its drawn mesh was made from: quads for the tracer made from an older one are not given (review FAR4). */
+		int drawnVersion;
 		/** When it was first marked dirty since it was last handed out, and when a tile of it last changed (FAR14). */
 		long dirtySince, lastChange;
 		GeometryArena.Range range;
@@ -705,6 +707,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			patch.minY = mesh.minY();
 			patch.maxY = mesh.maxY();
 			patch.tileMask = mesh.tileMask();
+			patch.drawnVersion = result.version;
 			if (!patch.meshed)
 				patch.readyNanos = System.nanoTime();
 			patch.meshed = true;
@@ -1071,7 +1074,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	/** Gives the tracer a patch's quads as a worker made them, if they were made for this tracer and the patch is wanted there. */
 	private void giveRays(Result result) {
 		Patch patch = result.patch;
-		if (rays == null || result.link != rayLink || patch.cancelled)
+		if (rays == null || result.link != rayLink || patch.cancelled || !raysCurrent(result.version, patch.drawnVersion))
 			return;
 		if (result.rays() == null) {
 			// (nothing of it is what the tracer holds: tops and water only)
@@ -1088,6 +1091,19 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		patch.inRays = true;
 		// (how it is shown is said, and the highest block reckoned, when the patches are next looked over)
 		rayMeshVersion = -1;
+	}
+
+	/**
+	 * Whether quads for the tracer made from a patch at {@code version} may be given, its drawn mesh being made from
+	 * {@code drawnVersion}: not when they are older than what is drawn. A job for a patch's quads in the rays' world
+	 * alone is started for a patch that is drawn; a tile of it may then change and an ordinary job start beside it, and
+	 * whichever finished last was what the tracer kept, so a slow job for the rays alone left far terrain's traced shadow
+	 * and reflection made from the older tiles while the newer were drawn, until the patch was next meshed (review FAR4).
+	 * Newer quads than what is drawn may be given: their mesh is drawn as soon as it is sent. (Versions only ever count up;
+	 * compared by their difference, they stay right past the counter's wrapping.)
+	 */
+	static boolean raysCurrent(int version, int drawnVersion) {
+		return version - drawnVersion >= 0;
 	}
 
 	/**
