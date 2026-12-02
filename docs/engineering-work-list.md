@@ -252,8 +252,8 @@ by a hello flag. FT6, tiles a second at 4 files: 1 worker 15k to 18k, 4 workers 
 16 workers 56k to 128k (writing into a few files no longer stops scaling at four workers). Test: 1,086 unit tests
 pass; the dev game's stills match batch 4's. Not yet run: a dedicated server with a client (the agent's list of what
 to look at is in its report: texture colours on far terrain, generation out to 64 chunks, a live config change, the
-permission, a prune and re-ask, the commands, compaction leaving no `.compacting` files). **For the owner to decide:**
-`generationRadius` defaults to 64 chunks, which on a server with new-chunk generation on adds real chunks to the save
+permission, a prune and re-ask, the commands, compaction leaving no `.compacting` files). **Decided by the owner, 2026-12-02, to do:** generation round players is to be opt-in (`generationRadius` 0 by
+default), with an operator-only command to generate chunks instead. Was: `generationRadius` defaults to 64 chunks, which on a server with new-chunk generation on adds real chunks to the save
 round every player whose client asks (the client asks by default). Left: config labels in `en_us.json` (far
 terrain's settings have none, old or new); a coarse tile a client was sent and cannot rebuild is lost if an area
 removed reaches into it.
@@ -616,6 +616,10 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 ---
 
 ## 4. Correctness findings left
+
+- [ ] **FS9** The owner's decision of 2026-12-02 on batch 6's FS2: a server generates chunks round players only when
+  asked (`generationRadius` 0 by default), and an operator-only command generates chunks on demand (round a point, to
+  a radius, in a dimension), beside `/aetheris far count | remove | age`. To do next, before batch 9.
 
 - [x] **INT-15** Found 2026-12-01 by batch 4's `toggles` run under Khronos's validation layer, and the same in the build
   before batch 4: while frame generation runs, (1) `vkGetBufferDeviceAddress` on a buffer made without
