@@ -18,7 +18,7 @@ import net.minecraft.client.renderer.RenderType;
 
 /**
  * Tells the engine when the game starts and finishes drawing the world. Additive injections only, but for the sky: other mods (Veil,
- * Sable, Flywheel, Distant Horizons) inject into the same method and must keep finding it as it is
+ * Sable, Flywheel) inject into the same method and must keep finding it as it is
  * (docs/architecture/05-compatibility-layer.md, section 1).
  */
 @Mixin(LevelRenderer.class)
@@ -30,9 +30,9 @@ public abstract class LevelRendererMixin {
 	}
 
 	/**
-	 * The game is about to draw one of its terrain layers. Other mods hook the same point (Distant Horizons draws from
-	 * here; a mod that cancels the layer here, as Dailies does to hide terrain, stops the engine's terrain with it when
-	 * its hook runs first).
+	 * The game is about to draw one of its terrain layers. Other mods hook the same point (a mod that cancels the layer
+	 * here, as Dailies does to hide terrain, stops the engine's terrain with it when its hook runs first; Distant Horizons
+	 * draws from here, and keeps the engine off: core.IncompatibleMods).
 	 */
 	@Inject(method = "renderSectionLayer", at = @At("HEAD"))
 	private void aetheris$terrainLayer(RenderType layer, double cameraX, double cameraY, double cameraZ, Matrix4f modelView, Matrix4f projection,

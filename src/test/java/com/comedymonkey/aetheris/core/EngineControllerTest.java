@@ -125,7 +125,8 @@ class EngineControllerTest {
 
 	@Test
 	void staysOffBesideAModThatReplacesTheRenderer() {
-		for (String mod : List.of("sodium", "embeddium", "iris", "oculus", "optifine")) {
+		// (Distant Horizons since review TD1: far terrain is the engine's own, and the two would both be drawn)
+		for (String mod : List.of("sodium", "embeddium", "iris", "oculus", "optifine", "distanthorizons")) {
 			Host host = new Host();
 			host.mods = Set.of(mod, "create");
 			EngineController controller = controller(host);
@@ -136,7 +137,7 @@ class EngineControllerTest {
 			assertEquals(ActivationBlocker.Kind.INCOMPATIBLE_MOD, controller.blockers().get(0).kind());
 		}
 		Host host = new Host();
-		host.mods = Set.of("create", "veil", "sable", "distanthorizons", "flywheel");
+		host.mods = Set.of("create", "veil", "sable", "flywheel");
 		EngineController controller = controller(host);
 		controller.frameStart(1);
 		assertTrue(controller.isActive(), "the mods it is built to work with don't block it");
