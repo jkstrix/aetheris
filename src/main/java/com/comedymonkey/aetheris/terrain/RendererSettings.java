@@ -57,9 +57,9 @@ import com.comedymonkey.aetheris.far.FarTileSource;
  *                           and the bounced light is gathered from those
  * @param tracedFaintLamps   whether lamps too faint at a pixel to matter are asked about while there is a tracer (open
  *                           item RT28, docs/phases/15-culling-the-lights.md): 1, every lamp in reach, as the picture was
- *                           approved; 2, a lamp giving a rough surface less than a fiftieth of its lamps' light is not
- *                           asked about where its way is not proven clear, and is taken as stopped there
- *                           (SunTracer.setFaintLamps)
+ *                           approved; 2, a lamp giving a rough surface less than a fiftieth of its lamps' light is
+ *                           asked at one pixel of each two by two a frame, in turn, and the others take its answer from
+ *                           that one (review LMP6; SunTracer.setFaintLamps)
  * @param underwater         whether the camera is under water, for the water's own colouring of what is seen through it
  *                           (shaders/lib/look.glsl)
  * @param underwaterDepth    how far below the water's surface the camera is, in blocks (0 when it is not under water)

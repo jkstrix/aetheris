@@ -639,13 +639,12 @@ class LampKeepingModelTest {
 
 	@Test
 	void theGridsAreFedOnlyInAFrameThatReadsThemAndAreMadeAfreshWhenFedAgain() throws java.io.IOException {
-		// (review LMP5) read by the walk for every kept lamp's ray, by the switch, or by a faint lamp's, by the setting; else
-		// not fed
-		assertFalse(LampKeeping.gridsRead(0), "by default nothing reads them");
-		assertTrue(LampKeeping.gridsRead(LampKeeping.FAINT_SHARE), "a faint lamp's walk, by the setting");
+		// (review LMP5) read by the walk for every kept lamp's ray, by the switch, and by nothing else since a faint lamp is
+		// asked in turn and not walked (review LMP6); else not fed
+		assertFalse(LampKeeping.gridsRead(), "by default nothing reads them");
 		System.setProperty(LampKeeping.WALK, "true");
 		try {
-			assertTrue(LampKeeping.gridsRead(0), "the walk for every kept lamp's ray");
+			assertTrue(LampKeeping.gridsRead(), "the walk for every kept lamp's ray");
 		} finally {
 			System.clearProperty(LampKeeping.WALK);
 		}
@@ -663,7 +662,7 @@ class LampKeepingModelTest {
 		// still hashed), the states not worked out
 		String source = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("aetheris.mainSources"), "com/comedymonkey/aetheris/gfx/vk/LampKeeping.java"))
 			.replaceAll("\\s+", " ");
-		assertTrue(source.contains("boolean feeding = gridsRead(faint); if (feeding && !gridsFed) window.redoAll(); gridsFed = feeding;"));
+		assertTrue(source.contains("boolean feeding = gridsRead(); if (feeding && !gridsFed) window.redoAll(); gridsFed = feeding;"));
 		assertTrue(source.contains("long[] chosen = feeding ? window.chosen(SECTIONS_A_FRAME) : new long[0];"));
 		assertTrue(source.contains("int[] shapesLeast = feeding ? least : new int[] {0, 0, 0}, shapesMost = feeding ? most : new int[] {-1, -1, -1};"));
 		assertTrue(source.contains("if (feeding) vkCmdFillBuffer(commandBuffer, shapes.handle(), 0, VK_WHOLE_SIZE, 0);"));

@@ -129,9 +129,9 @@ public interface SunTracer extends AutoCloseable {
 
 	/**
 	 * Lamps too faint at a pixel to matter, traded for the picture (a setting, off by default; open item RT28,
-	 * docs/phases/15-culling-the-lights.md): a lamp giving a rough surface less than {@code share} of the light its lamps
-	 * would give it if nothing stood in the way is not asked about where its way is not proven clear, and is taken as
-	 * stopped there. 0 for every lamp asked, the picture as approved.
+	 * docs/phases/15-culling-the-lights.md, review LMP6): a lamp giving a rough surface less than {@code share} of the light
+	 * its lamps would give it if nothing stood in the way is asked about at one pixel of each two by two a frame, in turn,
+	 * and the other three take its answer from that one. 0 for every lamp asked at every pixel, the picture as approved.
 	 */
 	default void setFaintLamps(float share) {}
 

@@ -56,9 +56,9 @@ import com.comedymonkey.aetheris.terrain.StructureBook;
  * air above, which is where rays to the floor end); and where a float cannot be trusted to say which side of a block's side
  * a stretch is on, the walk asks the blocks on both. A section's bits are cleared and its quads and its neighbours' marked again
  * whenever it is built, let go of, or comes into the window; until then it and its neighbours are "not known", and a ray
- * through them is sent. The shapes' grid is made afresh each frame. (Since the fourth round the walk is made only for a
- * faint lamp, by the setting, or by the switch {@link #WALK}; in a frame where neither will read the grids they are not fed
- * at all, gridsRead.) A lamp's picture is not believed while a section
+ * through them is sent. The shapes' grid is made afresh each frame. (Since the fourth round the walk is made only by the
+ * switch {@link #WALK}; in a frame where it will not read the grids they are not fed at all, gridsRead.) A lamp's picture
+ * is not believed while a section
  * whose quads may reach into its sphere has changed since the picture was made (then it is made again), nor while the
  * shapes within its sphere are not those it was made with (a sum of their quads' hashes, their corners measured from the
  * lamp to a 64th of a block, compared on the GPU every frame:
@@ -237,19 +237,21 @@ final class LampKeeping {
 	 * the ray is asked from the sphere's edge at once, with the same answer. On the card the walk cost far more than the
 	 * queries it saved: frame rays in the street 8.04 ms with it, 6.34 without (it proved 2% of the questions clear there);
 	 * and on open ground with sixteen torches set out, where it was meant to pay, 5.65 with it and 2.26 without. The card's
-	 * own ray queries, which find nothing near quickly, beat a walk block by block. (Kept only for a faint lamp, by the setting
-	 * tracedFaintLamps: a faint lamp's ray is never asked, and is taken as stopped where the walk cannot prove it clear.)
+	 * own ray queries, which find nothing near quickly, beat a walk block by block. (It was kept for a faint lamp, by the
+	 * setting tracedFaintLamps, which took a faint lamp's ray as stopped where the walk could not prove it clear; that cost
+	 * more than the rays it spared, RT30, and a faint lamp is now asked in turn instead: review LMP6.)
 	 */
 	static final String WALK = "aetheris.lampWalk";
 
-	/** Whether the walk is made for every kept lamp's ray (the switch WALK), not for a faint lamp's alone. */
+	/** Whether the walk is made for every kept lamp's ray (the switch WALK). */
 	static boolean walkOn() {
 		return Boolean.getBoolean(WALK);
 	}
 	/**
-	 * The faint lamps' share given by the setting at "Not for Faint Lamps" (tracedFaintLamps): a lamp giving a pixel less
-	 * than this of the light its lamps would give it if nothing stood in the way is not asked where its way is not proven
-	 * clear, and taken as stopped. RT27's count: 8.9 of a pixel's 13.1 lamps in the model street give less than this.
+	 * The faint lamps' share given by the setting at "Faint in Turn" (tracedFaintLamps): a lamp giving a rough pixel less
+	 * than this of the light its lamps would give it if nothing stood in the way is asked at one pixel of each two by two a
+	 * frame, in turn, and the other three take its answer from that one (review LMP6; the ray shader's lampsInTurn). RT27's
+	 * count: 8.9 of a pixel's 13.1 lamps in the model street give less than this.
 	 */
 	static final float FAINT_SHARE = 0.02f;
 	/** And the dev remote's way to try other shares on the card ({@code prop aetheris.faintLampShare 0.001}), over the setting. */
@@ -269,12 +271,12 @@ final class LampKeeping {
 
 	/**
 	 * Whether anything reads the grids of blocks this frame (the terrain's, the shapes', the window's states): the walk for
-	 * every kept lamp's ray (walkOn), or a faint lamp's walk by the setting (a faint share above nothing). Otherwise they are
-	 * not fed (review LMP5): no section's bits are made again, the shapes' grid is not filled, and the states are not worked
-	 * out; the shapes' quads are still hashed into the lamps near them.
+	 * every kept lamp's ray (walkOn), the one reader left since a faint lamp is asked in turn and not walked (review LMP6).
+	 * Otherwise they are not fed (review LMP5): no section's bits are made again, the shapes' grid is not filled, and the
+	 * states are not worked out; the shapes' quads are still hashed into the lamps near them.
 	 */
-	static boolean gridsRead(float faintShare) {
-		return walkOn() || faintShare > 0;
+	static boolean gridsRead() {
+		return walkOn();
 	}
 
 	/** Whether the lamps' rays are kept: not when the switch to compare with every ray sent whole is thrown. */
@@ -509,7 +511,7 @@ final class LampKeeping {
 		window.moveTo(centreX, centreY, centreZ);
 		// (whether anything reads the grids this frame: if not, they are not fed; and when they are fed again, every section's
 		// bits are made afresh, nothing believed of what was there before)
-		boolean feeding = gridsRead(faint);
+		boolean feeding = gridsRead();
 		if (feeding && !gridsFed)
 			window.redoAll();
 		gridsFed = feeding;

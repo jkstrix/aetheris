@@ -138,7 +138,11 @@ class TraceShaderTest {
 		assertTrue(rays.contains("if (PART == 2) { if (pixel.x < size.x && pixel.y < size.y) mirroredAndBounced(pixel); return; }"));
 		// (the first and the whole work out each group's lamps with every thread of the group before any leaves: RT28)
 		assertTrue(rays.contains("uvec2 groupList = lampsOfGroup(pixel, size); framePixel(pixel, size, groupList); }"));
-		assertTrue(rays.contains("void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) { if (pixel.x >= size.x || pixel.y >= size.y) return;"));
+		assertTrue(rays.contains("bool pixelBegins(ivec2 pixel, ivec2 size) { if (pixel.x >= size.x || pixel.y >= size.y) return false;"));
+		// (in steps, with no thread leaving before the wait where lamps are asked in turn: review LMP6)
+		assertTrue(rays.contains("void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) { bool inTurn = lampsInTurnThisFrame(groupList); "
+			+ "bool live = pixelBegins(pixel, size); if (live) pixelLamps(pixel, groupList, inTurn); if (inTurn) {"));
+		assertTrue(rays.contains("memoryBarrierShared(); barrier(); if (live) lampsInTurn(); } if (live) pixelEnds(pixel); }"));
 		assertTrue(rays.contains("bool mirrors = PART == 0 && (frame.bases.w & 1) != 0 && mirrored(pixel);"));
 		assertTrue(rays.contains("if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors) bouncedOrNot(pixel, place, normal, grain);"));
 		assertTrue(rays.contains("if (PART != 2 && (frame.bases.w & MODE_MAPS) != 0)") && rays.contains("if (PART != 2 && (frame.bases.w & MODE_LATE) != 0)"));
@@ -218,7 +222,7 @@ class TraceShaderTest {
 	@Test
 	void sixtyThreeLightsComeBackAsTwentyOneBitsInEachOfThreeNumbersAndTheLightingPassReadsThemSo() throws ReflectiveOperationException, IOException {
 		int most = constant("MOST_LIGHTS");
-		int perNumber = Integer.parseInt(find(shader, "reaches\\[i / (\\d+)\\]", "the lights a number holds"));
+		int perNumber = Integer.parseInt(find(shader, "pixelReaches\\[i / (\\d+)\\]", "the lights a number holds"));
 		assertTrue(shader.contains("1u << uint(i % " + perNumber + ")"));
 		assertEquals(most, 3 * perNumber, "three numbers (red, green, blue) hold every light asked about");
 		assertTrue(1 << perNumber <= 1 << 24, "and each a whole number a 32-bit float holds exactly");
@@ -575,7 +579,7 @@ class TraceShaderTest {
 		assertTrue(shader.contains(taken.replace("entry", "dropped")), "and so does the tracer, for a lamp it does not keep");
 		assertTrue(lighting.contains("(entry & 63u) == uint(i)"), "the lamp's number in the low six bits");
 		// how many are listed rides in red above its twenty-one lights, and still comes back exactly from the float
-		int perNumber = Integer.parseInt(find(shader, "reaches\\[i / (\\d+)\\]", "the lights a number holds"));
+		int perNumber = Integer.parseInt(find(shader, "pixelReaches\\[i / (\\d+)\\]", "the lights a number holds"));
 		assertEquals(perNumber, shift, "just above red's lights");
 		assertTrue(shader.contains("reaches.r |= listedCount << LAMPS_LISTED_SHIFT;"));
 		assertTrue(resolve.contains("tracedLampsListed = min(tracedLights.r >> LAMPS_LISTED_SHIFT, LAMPS_LISTED);"));
@@ -827,7 +831,7 @@ class TraceShaderTest {
 	@Test
 	void theLampsBitsAreReadWhereTheTracerWritesThemBySteadyingAndByTheAir() throws ReflectiveOperationException {
 		int most = constant("MOST_LIGHTS");
-		int perNumber = Integer.parseInt(find(shader, "reaches\\[i / (\\d+)\\]", "the lights a number holds"));
+		int perNumber = Integer.parseInt(find(shader, "pixelReaches\\[i / (\\d+)\\]", "the lights a number holds"));
 		for (String path : new String[] {"trace/lamps.comp", "sky/volumetric.frag"}) {
 			String source = file(path);
 			assertEquals(perNumber, Integer.parseInt(find(source, "int word = i / (\\d+);", path + ": lights a number")));
@@ -928,7 +932,7 @@ class TraceShaderTest {
 
 	@Test
 	void theLampsReachKeptAsideForTheAirKeepsTheLampsBitsAlone() throws IOException {
-		int perNumber = Integer.parseInt(find(shader, "reaches\\[i / (\\d+)\\]", "the lights a number holds"));
+		int perNumber = Integer.parseInt(find(shader, "pixelReaches\\[i / (\\d+)\\]", "the lights a number holds"));
 		String kept = file("trace/lamps.comp");
 		// the lamps' bits and nothing above them: the tracer's red carries how many lamps glass coloured just above
 		// (lib/lighting.glsl, LAMPS_LISTED_SHIFT), which the air must not take for lamps
@@ -1004,8 +1008,7 @@ class TraceShaderTest {
 		// (where the lamp is kept, docs/phases/15-the-lamps-rays.md, its picture and the grids answer first; -1 where the ray
 		// is to be sent whole, as before)
 		assertTrue(rays.contains("bool stopped = false; tintSeen = vec3(1.0); float turn = frame.towardsSun.w; // (the light is taken to be a little ball"));
-		assertTrue(rays.contains("if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, "
-			+ "faintBelow > 0.0 && lampWeight(one, place, normal) < faintBelow, own); "
+		assertTrue(rays.contains("if (reach > 0.01) { int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, own); "
 			+ "if (kept >= 0) { stopped = kept == 1; } else { "), "kept first");
 		assertTrue(rays.contains("bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn); if (down) { "
 			+ "stopped = blockedThrownDown(from, along, reach, clear, own ? MASK_ALL & ~MASK_PARTS : MASK_ALL) || own && ownMoversBeyond(from, along, reach); "),
@@ -1046,8 +1049,8 @@ class TraceShaderTest {
 		// (the walk compiled out only by the switch that weighs it, RT28's third round: then every ray the picture did not stop
 		// is asked from the sphere, the same answers)
 		assertTrue(rays.contains("#if LAMP_WALK float until = clearUntil(from + along * near + shift, from + along * reach + shift); if (until >= 1.0) return 0; #else"));
-		assertTrue(rays.contains("float until = 0.0; if (faint) { until = clearUntil(from + along * near + shift, from + along * reach + shift); "
-			+ "if (until >= 1.0) return 0; } #endif"));
+		assertTrue(rays.contains("float until = 0.0; #endif"), "no walk for a faint lamp, which is asked in turn (review LMP6)");
+		assertFalse(rays.contains("if (faint) return 1;"), "nor is a faint lamp taken as stopped");
 		assertTrue(shader.contains("#define LAMP_WALK %WALK%"));
 		assertEquals(TracedSun.VARIANT_NO_WALK, TracedSun.variant() & TracedSun.VARIANT_NO_WALK, "no walk by default, since the fourth round");
 		System.setProperty(LampKeeping.WALK, "true");
@@ -1132,11 +1135,11 @@ class TraceShaderTest {
 		assertTrue(text.contains("int face = int(frame.towardsSun.x + 0.5), axis = face / 2;"), "a face at a time, its number where LampKeeping puts it");
 		assertTrue(text.contains("uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);"));
 		// the lamps' loop asks first what is kept, and the switch reads every frame
-		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, faintBelow > 0.0 && lampWeight(one, place, normal) < faintBelow, own);"));
-		// (a faint lamp, by the setting, whose way the walk could not prove clear: taken as stopped, not asked; only on a rough
-		// surface, and weighed as the lighting pass weighs a lamp's light)
-		assertTrue(text.contains("if (faint) return 1;"));
-		assertTrue(text.contains("if (faintShare > 0.0 && rough) {"));
+		assertTrue(text.contains("int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, own);"));
+		// (a faint lamp, by the setting, asked in turn: only on a rough surface, and weighed as the lighting pass weighs a
+		// lamp's light; review LMP6)
+		assertTrue(text.contains("if (inTurn && faintShare > 0.0 && rough) {"));
+		assertTrue(text.contains("if (faintBelow > 0.0 && turnAsker(i) != index && lampWeight(one, place, normal) < faintBelow) {"));
 		assertTrue(text.contains("return left * left * left / (1.0 + 0.08 * away * away) * one.w * max(dot(normal, normalize(-to + normal * 0.6)), 0.0);"));
 		String lighting = spaced(Files.readString(ROOT.resolve("lib/lighting.glsl")));
 		assertTrue(lighting.contains("float strength = left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0) * wavers;"), "the lighting pass's weight");
@@ -1166,6 +1169,64 @@ class TraceShaderTest {
 		assertTrue(bounce.contains("else if (count == 0.0 && unasked > 0.0) now = kept.rgb;"), "where none round about was asked, what was kept stands");
 		assertTrue(Files.readString(ROOT.resolve("terrain/resolve.frag")).contains("traced.a > 0.5 && traced.a < 1.5"));
 		assertTrue(Files.readString(ROOT.resolve("terrain/forward.frag")).contains("traced.a > 0.5 && traced.a < 1.5"));
+	}
+
+	/**
+	 * Faint lamps asked in turn (review LMP6): at one pixel of each two by two a frame, a different one each frame for four
+	 * frames, and the other three take its answer from that one where it asked and lies on the same surface, else ask
+	 * themselves. Every thread of the group reaches the wait between the two, and none of it happens while each pixel asks
+	 * half the lamps.
+	 */
+	@Test
+	void aFaintLampIsAskedAtOnePixelOfEachTwoByTwoInTurnAndTheOthersTakeItsAnswer() throws IOException {
+		String rays = spaced(shader);
+		assertTrue(shader.contains("layout(local_size_x = 8, local_size_y = 8) in;"), "a group of 8 by 8, from even columns and rows");
+		assertTrue(rays.contains("uvec2 corner = gl_LocalInvocationID.xy & ~1u, square = gl_GlobalInvocationID.xy >> 1u; "
+			+ "uint shuffled = (square.x * 0x9E3779B1u ^ square.y * 0x85EBCA77u) >> 30u; "
+			+ "uint turn = (uint(i) + uint(frame.towardsSun.w + 0.5) + shuffled) & 3u; "
+			+ "return (corner.y + (turn >> 1u)) * 8u + corner.x + (turn & 1u);"));
+		// the rule as the shader has it: over any four frames running, each pixel of each two by two asks each lamp once, and
+		// the one that asks is always of the same two by two
+		for (int y = 0; y < 16; y++)
+			for (int x = 0; x < 16; x++)
+				for (int lamp = 0; lamp < 63; lamp++)
+					for (int first = 0; first < 256; first += 61) {
+						int asked = 0;
+						for (int frame = first; frame < first + 4; frame++) {
+							int asker = asker(x, y, lamp, frame & 255);
+							int ax = (x & ~7) + (asker & 7), ay = (y & ~7) + (asker >> 3);
+							assertEquals(x >> 1, ax >> 1, "the same two by two");
+							assertEquals(y >> 1, ay >> 1, "the same two by two");
+							asked |= 1 << ((ax & 1) | (ay & 1) << 1);
+						}
+						assertEquals(15, asked, "each of the four once in four frames");
+					}
+		// (the frame's number is the frame modulo 256, a multiple of four: the turn runs on across it)
+		assertTrue(readJava("gfx/vk/TracedSun.java").contains("putFloat(12, frame & 255);"));
+		// the answer taken only from a pixel that asked and lies on the same surface; else asked here
+		assertTrue(rays.contains("if ((turnAsked[asker][word] & bit) != 0u && abs(there.w - ahead) <= 0.05 * ahead + 0.3 && dot(turnFacing[asker].xyz, normal) > 0.9) { "
+			+ "// (reaching, it is not listed for glass, nor counted in the mean colour of the rest) "
+			+ "if ((turnReached[asker][word] & bit) != 0u) pixelReaches[i / 21] |= 1u << uint(i % 21); continue; } "
+			+ "vec4 one = light[frame.bases.y + i]; askLamp(i, one, length(place - one.xyz));"));
+		// what a pixel shares is only what it asked itself, and a pixel with no surface shares nothing
+		assertTrue(rays.contains("turnAsked[index] = live ? pixelAsked : uvec2(0u); turnReached[index] = live ? pixelReached : uvec2(0u);"));
+		assertTrue(rays.contains("pixelAsked[i >> 5] |= 1u << uint(i & 31);") && rays.contains("if (!stopped) { pixelReached[i >> 5] |= 1u << uint(i & 31);"));
+		// the same for every thread of the group, and not while each pixel asks half the lamps
+		assertTrue(rays.contains("bool lampsInTurnThisFrame(uvec2 groupList) { return (groupList.x | groupList.y) != 0u && int(frame.overhead.w + 0.5) == 0 "
+			+ "&& uintBitsToFloat(kept[keptFrameAt()].feedback.w) > 0.0; }"));
+		// no thread leaves framePixel before the wait
+		String pixel = rays.substring(rays.indexOf("void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) {"), rays.indexOf("bool pixelBegins(ivec2 pixel, ivec2 size) {"));
+		assertFalse(pixel.contains("return"), "framePixel returns before nothing");
+		// the share the setting gives is the one the tracer is told, at 76 of the frame's region
+		assertTrue(readJava("gfx/vk/LampKeeping.java").contains("MemoryUtil.memPutFloat(region + 76, faint);"));
+	}
+
+	/** turnAsker, as the shader has it: the place in the group of the pixel that asks a lamp this frame. */
+	private static int asker(int x, int y, int lamp, int frame) {
+		int cornerX = x & 7 & ~1, cornerY = y & 7 & ~1;
+		int shuffled = ((x >> 1) * 0x9E3779B1 ^ (y >> 1) * 0x85EBCA77) >>> 30;
+		int turn = (lamp + frame + shuffled) & 3;
+		return (cornerY + (turn >> 1)) * 8 + cornerX + (turn & 1);
 	}
 
 	/** A source with every run of spaces, tabs and line ends made one space, for finding lines in it however they are laid out. */

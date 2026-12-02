@@ -61,7 +61,7 @@ public final class ShippedSpirv {
 	/**
 	 * Every shader the mod ships compiled: what the build compiles and the tests hold to the compiler. These are all the
 	 * Vulkan shaders a game run without dev switches makes: the ray shader for each part of the frame's rays, with and
-	 * without the lamps' walk (the walk is the late rays' and the Faint Lamp Rays setting's), the lamps' keeping shader,
+	 * without the lamps' walk (the walk is the switch aetheris.lampWalk's), the lamps' keeping shader,
 	 * and the shaders of the start-up check of Vulkan and OpenGL working together (integration.CrossApiCheck). The
 	 * measuring tool's (TraceSpike) and the mirror's debug picture are a dev run's only, and are compiled there.
 	 */

@@ -173,7 +173,7 @@ public final class AetherisConfig {
 			.translation("aetheris.options.tracedBounceRays")
 			.defineInRange("tracedBounceRays", 1, 1, 4);
 		TRACED_FAINT_LAMPS = builder
-			.comment("Lamps too faint at a place to matter, for the lamps' traced shadows. 1: every lamp in reach is asked about, as the picture was approved. 2: a lamp giving a rough surface less than a fiftieth of the light its lamps would give it is not asked about where its way cannot be proven clear, and is taken as stopped there: fewer of the lamps' rays, at the cost of a faint lamp's light lost where something stands near its way without standing in it, and of the glow of such a lamp in the haze there. Needs tracedShadows.")
+			.comment("Lamps too faint at a place to matter, for the lamps' traced shadows. 1: every lamp in reach is asked about at every pixel, every frame, as the picture was approved. 2: a lamp giving a rough surface less than a fiftieth of the light its lamps would give it is asked about at one pixel of each two by two a frame, in turn, and the other three take its answer from that one: about a quarter of the faint lamps' rays, at the cost of a faint lamp's shadow edge a little coarser and slower to settle. Strong lamps are asked about everywhere as before. Not combined with tracedLampRays 2, which thins every lamp already. Needs tracedShadows.")
 			.translation("aetheris.options.tracedFaintLamps")
 			.defineInRange("tracedFaintLamps", 1, 1, 2);
 		BLOOM = builder

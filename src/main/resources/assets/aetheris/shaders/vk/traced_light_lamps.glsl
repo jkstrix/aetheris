@@ -44,8 +44,8 @@ struct KeptFrame {
 	ivec4 window;   // xyz: the section the window is round; w: 1 while the lamps' rays are kept
 	ivec4 offset;   // xyz: the camera's block less the window's first block; w: how many lights
 	uvec4 feedback; // xy: where the rays count what they found (LampKeeping's SEEN words), 0 for nowhere; z: unused (it held the
-	                // switches to compare, gone: open item RT30); w: the faint lamps' share (a float: a lamp giving a pixel less of
-	                // its lamps' light is not asked where its way is not proven clear: the setting tracedFaintLamps), 0 for none
+	                // switches to compare, gone: open item RT30); w: the faint lamps' share (a float: a lamp giving a rough pixel
+	                // less of its lamps' light is asked in turn, review LMP6: the setting tracedFaintLamps), 0 for none
 	uvec4 volumes;  // unused (the lamps' volumes and the rays' counts of how each lamp was answered, gone: open item RT30)
 	KeptLamp lamp[KEPT_LAMPS];
 	vec4 lampAt[KEPT_LAMPS];  // where each light is from the window's first block, and how far round it the shapes count (for the keeping shader)
@@ -255,7 +255,7 @@ float clearUntil(vec3 begin, vec3 end) {
 // draws the answer within the sphere is a hash of its own, apart from the one that chose the ray's place on the ball.
 // Whether the ray counts as thrown down is not asked here: it matters only within the sphere, where the picture has it
 // folded in, as the lamps' loop draws it.)
-int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, vec3 place, float turn, bool faint, bool own) {
+int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, vec3 place, float turn, bool own) {
 	int at = keptFrameAt();
 	if (kept[at].window.w == 0 || i >= KEPT_LAMPS)
 		return -1;
@@ -309,20 +309,11 @@ int keptAnswer(int i, vec3 centre, vec3 from, vec3 along, float reach, vec3 plac
 	if (until >= 1.0)
 		return 0;
 	#else
-	// (no walk, as by default since the fourth round: every ray the picture did not stop asked from the sphere; but for a
-	// faint lamp, which is not asked and is taken as stopped where the walk cannot prove it clear, by the setting)
+	// (no walk, as by default since the fourth round: every ray the picture did not stop asked from the sphere. A faint
+	// lamp, by the setting tracedFaintLamps, is no longer walked and taken as stopped where the walk could not prove its
+	// way clear, which cost more than the rays it spared: it is asked in turn, review LMP6, traced_light.comp)
 	float until = 0.0;
-	if (faint) {
-		until = clearUntil(from + along * near + shift, from + along * reach + shift);
-		if (until >= 1.0)
-			return 0;
-	}
 	#endif
-	// (A lamp too faint at this pixel to matter, by the setting (tracedFaintLamps; off by default), whose way the walk
-	// could not prove clear: taken as stopped, not asked. Its light is lost only where something lies near its way
-	// without standing in it, and never leaks into a shadow.)
-	if (faint)
-		return 1;
 	// (Beyond the sphere every face counts, a quad with holes by what its texture says there, as for any lamp's ray
 	// beyond the lamp's own block. Asked from where the walk came into the first block it could not say was empty, a
 	// hundredth of a block before: nothing can be met in the blocks before it. For a marked light, Flywheel's parts only

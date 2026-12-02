@@ -161,7 +161,7 @@ class OwnMoversTest {
 			+ "bool met = blocked(from, along, reach, true, false, MASK_PARTS); queryFrom = before; return met;"));
 		// the lamps' loop reads the words once a pixel, and each light's bit
 		assertTrue(loop.contains("uvec2 ownMovers = ownMoversNear();"));
-		assertTrue(loop.contains("bool own = ownMoversOf(ownMovers, i);"));
+		assertTrue(loop.contains("pixelOwnMovers = ownMovers;") && loop.contains("bool own = ownMoversOf(pixelOwnMovers, i);"));
 		// a light not marked: the very queries it had, the same masks (the thrown-down one unchanged, the other blocked itself)
 		assertTrue(loop.contains("blockedThrownDown(from, along, reach, clear, own ? MASK_ALL & ~MASK_PARTS : MASK_ALL) || own && ownMoversBeyond(from, along, reach);"));
 		assertTrue(rays.contains("if (!own) return blocked(from, along, reach, true, false, mask);"));

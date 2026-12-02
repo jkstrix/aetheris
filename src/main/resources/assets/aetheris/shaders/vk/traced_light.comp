@@ -8,8 +8,8 @@
 #extension GL_EXT_buffer_reference_uvec2 : require
 layout(local_size_x = 8, local_size_y = 8) in;
 // Whether this pipeline is compiled with the lamps' walk through the grids of blocks for every kept lamp's ray
-// (TracedSun.pipeline's variants; open item RT28): not by default since the fourth round, when a faint lamp's ray alone
-// walks, by the setting (LampKeeping.WALK). Without it nothing of the walk for the other rays is in the shader: code
+// (TracedSun.pipeline's variants; open item RT28): not by default since the fourth round (LampKeeping.WALK). Without it
+// nothing of the walk is in the shader: code
 // compiled in but not run made the frame's rays slower on the card (with the lamps' volumes and the rays' counts once
 // in it and neither used, the street's by 3.7 ms).
 #define LAMP_WALK %WALK%
@@ -1081,11 +1081,96 @@ void main() {
 	framePixel(pixel, size, groupList);
 }
 
-// One pixel's own rays: the sun, the lamps on its group's list, and in one dispatch the mirrored or bounced ray.
+// ---- faint lamps asked in turn (review LMP6; the setting tracedFaintLamps at "Faint in Turn")
+//
+// A lamp that gives a pixel's rough surface less than a fiftieth of the light its lamps would give it if nothing stood in
+// the way is faint there. In the model street faint lamps held seven in ten of a rough pixel's questions, and each is a
+// fiftieth of the light or less, so its shadow's grain is a fiftieth as visible as a strong lamp's. So a faint lamp is
+// asked at one pixel of each two by two a frame, a different one each frame for four frames (and for each lamp and each
+// two by two a different one first, so that no pattern is laid over the screen), and the other three pixels take its
+// answer from that one: about a quarter of the faint lamps' rays. Strong lamps are asked at every pixel every frame, as
+// they always were. A pixel takes the answer only from a pixel of its two by two on the same surface (at about the same
+// distance, facing about the same way) that did ask the lamp (one out of its reach or facing away from it did not); where
+// there is none, on an edge, it asks the lamp itself. Every pixel still has an answer for every lamp every frame, a true
+// ray's from a pixel beside, so the passes that read them (the steadying in trace/lamps.comp, the lighting's colours
+// through glass, the light in the air) read them as they always did: a lamp not asked at a pixel this frame does not
+// count there as a change, and its history is held as it was. (Its colour through stained glass is not taken over: at a
+// pixel that took the answer, a faint lamp's light takes the mean colour of the rest, as a lamp not listed does.)
+// Not while each pixel asks half the lamps (tracedLampRays), which thins every lamp already.
+
+// For each pixel of the group (by gl_LocalInvocationIndex), the lamps it asked about and those whose rays reached it, a bit
+// each (lamp i's bit i % 32 of number i / 32); its surface, and how far off it is (less than nothing for no surface); and
+// which way the surface faces.
+shared uvec2 turnAsked[64], turnReached[64];
+shared vec4 turnPlace[64], turnFacing[64];
+
+// Whether any lamp is asked in turn this frame: the same for every thread of the group (the frame's number and the group's
+// list), so that all of them wait for one another or none does.
+bool lampsInTurnThisFrame(uvec2 groupList) {
+	return (groupList.x | groupList.y) != 0u && int(frame.overhead.w + 0.5) == 0 && uintBitsToFloat(kept[keptFrameAt()].feedback.w) > 0.0;
+}
+
+// Which pixel of this pixel's two by two asks lamp i this frame, as its place in the group (gl_LocalInvocationIndex). The
+// group is 8 by 8 from a corner at even columns and rows, so the two by two is wholly in it.
+uint turnAsker(int i) {
+	uvec2 corner = gl_LocalInvocationID.xy & ~1u, square = gl_GlobalInvocationID.xy >> 1u;
+	uint shuffled = (square.x * 0x9E3779B1u ^ square.y * 0x85EBCA77u) >> 30u;
+	uint turn = (uint(i) + uint(frame.towardsSun.w + 0.5) + shuffled) & 3u;
+	return (corner.y + (turn >> 1u)) * 8u + corner.x + (turn & 1u);
+}
+
+// The pixel's own answers, found step by step (framePixel): its surface, the sun's answer and the colour glass gave it,
+// the lamps whose rays reached it (three numbers of twenty-one bits, as the rays' image holds them) and those whose light
+// came through glass (see where they are listed), the lamps it asked about and those whose rays reached it (a bit each,
+// for lampsInTurn), and the lamps left to ask in turn.
+vec3 pixelPlace, pixelNormal;
+float pixelGrain, pixelArrives;
+bool pixelMirrors, pixelRough;
+vec3 pixelSunTint;
+uvec3 pixelReaches;
+uint pixelListed[LAMPS_LISTED];
+float pixelListedStrength[LAMPS_LISTED];
+uint pixelListedCount;
+vec3 pixelLampTint;
+float pixelLampsCounted;
+uvec2 pixelAsked, pixelReached, pixelInTurn, pixelOwnMovers;
+
+bool pixelBegins(ivec2 pixel, ivec2 size);
+void pixelLamps(ivec2 pixel, uvec2 groupList, bool inTurn);
+void lampsInTurn();
+void askLamp(int i, vec4 one, float away);
+void pixelEnds(ivec2 pixel);
+
+// One pixel's own rays: the sun, the lamps on its group's list, and in one dispatch the mirrored or bounced ray. In steps,
+// what each finds kept in the pixel's own variables above: where lamps are asked in turn, every thread of the group waits
+// for the others between the lamps it asks itself and those whose answers it may take from a pixel beside (lampsInTurn),
+// and a thread that had left early would leave the wait half met.
 void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) {
+	bool inTurn = lampsInTurnThisFrame(groupList);
+	bool live = pixelBegins(pixel, size);
+	if (live)
+		pixelLamps(pixel, groupList, inTurn);
+	if (inTurn) {
+		uint index = gl_LocalInvocationIndex;
+		turnAsked[index] = live ? pixelAsked : uvec2(0u);
+		turnReached[index] = live ? pixelReached : uvec2(0u);
+		turnPlace[index] = vec4(pixelPlace, live ? length(pixelPlace) : -1.0);
+		turnFacing[index] = vec4(pixelNormal, 0.0);
+		memoryBarrierShared();
+		barrier();
+		if (live)
+			lampsInTurn();
+	}
+	if (live)
+		pixelEnds(pixel);
+}
+
+// The pixel's surface and the sun's answer; false where there is no surface (or no pixel), whose answers are written here.
+bool pixelBegins(ivec2 pixel, ivec2 size) {
 	if (pixel.x >= size.x || pixel.y >= size.y)
-		return;
+		return false;
 	bool mirrors = PART == 0 && (frame.bases.w & 1) != 0 && mirrored(pixel);
+	pixelMirrors = mirrors;
 	// (which pixel of the picture this is, is not known here and must not be used for a place: shaders/trace/depth.comp;
 	// the lamps' halves, below, go only by whether its column is even or odd)
 	vec4 start = imageLoad(rays, pixel);
@@ -1093,13 +1178,15 @@ void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) {
 		imageStore(rays, pixel, vec4(0.0, 0.0, 0.0, 0.5));
 		if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors)
 			imageStore(mirror, pixel, vec4(0.0));
-		return;
+		return false;
 	}
-	vec3 normal = normalOf(start);
-	vec3 place = start.xyz;
-	float grain = hash(place * 37.0 + frame.towardsSun.w);
+	vec3 normal = normalOf(start); vec3 place = start.xyz; float grain = hash(place * 37.0 + frame.towardsSun.w);
+	pixelPlace = place;
+	pixelNormal = normal;
+	pixelGrain = grain;
 	// (whether the surface's highlights cannot matter, as the pass that stores the starts found it: depth.comp's bit)
 	bool rough = (uint(start.w - 1.0 + 0.5) >> 20 & 1u) != 0u;
+	pixelRough = rough;
 
 	// The sun. Its disc has a width, so a shadow's edge is soft, and wider the farther the thing that casts it: one
 	// ray to the middle of the disc and one to a place on it; where the two disagree the pixel is on an edge, and
@@ -1114,21 +1201,31 @@ void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) {
 	vec3 sunTint = vec3(1.0);
 	if (dot(normal, sun) > -0.05)
 		arrives = sunArrives(place, grain, MASK_ALL, sunTint);
+	pixelArrives = arrives;
+	pixelSunTint = sunTint;
 
 	// The light sources. A ray from each one in reach to this place: from the light, because a light is inside its
 	// own block or its own fitting, and a ray that begins there leaves by the faces' backs, which are not counted,
 	// and is stopped only by what stands between: a wall, or the shade of the lamp itself.
-	uvec3 reaches = uvec3(0u);
+	pixelReaches = uvec3(0u);
 	// And what stained glass made of the lamps' light (open item RT18). A red window and a blue one lit by different
 	// lamps must not make one purple light where both reach: the lamps whose light came here through glass are each
 	// listed with their own colour, the LAMPS_LISTED of them that give this place the most light (as the lighting pass
 	// weighs a lamp by its distance and reach, lib/lighting.glsl); for the rest that reach here, glass or none, the
 	// mean of what glass made of their light, which is white where none of them came through glass.
-	uint listed[LAMPS_LISTED];
-	float listedStrength[LAMPS_LISTED];
-	uint listedCount = 0u;
-	vec3 lampTint = vec3(0.0);
-	float lampsCounted = 0.0;
+	pixelListedCount = 0u;
+	pixelLampTint = vec3(0.0);
+	pixelLampsCounted = 0.0;
+	pixelAsked = uvec2(0u);
+	pixelReached = uvec2(0u);
+	pixelInTurn = uvec2(0u);
+	return true;
+}
+
+// The lamps on the group's list: each asked about now, or (where lamps are asked in turn, inTurn) left for lampsInTurn.
+void pixelLamps(ivec2 pixel, uvec2 groupList, bool inTurn) {
+	vec3 place = pixelPlace, normal = pixelNormal;
+	bool rough = pixelRough;
 	// Half the lamps at each pixel, where that is asked for (TracedSun.setRayShares; a setting, off by default): those
 	// whose number added to the pixel's column and to the turn is even, the turn changing every frame, so that the
 	// pixels beside, in the next column, ask the other half. The passes that read the answers know the rule and take
@@ -1139,12 +1236,12 @@ void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) {
 	// Lamps too faint here to matter, where the setting asks for it (tracedFaintLamps; LampKeeping.FAINT_SHARE; off by
 	// default, the picture as approved): first the light the lamps on the group's list would give this place if nothing
 	// stood in the way, as the lighting pass weighs it (directBlockLight: left cubed over 1 + 0.08 d squared, by its
-	// reach, and how the surface faces it), then each lamp giving less than the share of that is faint, and is not
-	// asked where its way is not proven clear (keptAnswer). Only on a rough surface (depth.comp's bit): a faint lamp's
-	// highlight on polished gold is many times its light. (Another mod's light falls off more slowly than a block's; it
-	// is weighed here as a block's, and may be taken as fainter than it is: one more reason this is a setting.)
+	// reach, and how the surface faces it), then each lamp giving less than the share of that is faint, and is asked in
+	// turn (lampsInTurn). Only on a rough surface (depth.comp's bit): a faint lamp's highlight on polished gold is many
+	// times its light. (Another mod's light falls off more slowly than a block's; it is weighed here as a block's, and may
+	// be taken as fainter than it is: one more reason this is a setting.)
 	float faintShare = uintBitsToFloat(kept[keptFrameAt()].feedback.w), faintBelow = -1.0;
-	if (faintShare > 0.0 && rough) {
+	if (inTurn && faintShare > 0.0 && rough) {
 		float all = 0.0;
 		uvec2 weigh = groupList;
 		while ((weigh.x | weigh.y) != 0u) {
@@ -1160,6 +1257,8 @@ void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) {
 	// (the lights with their own moving parts near them, whose rays Flywheel's parts do not stop near the light: LMP19,
 	// the owner's decision; see ownMoversNear)
 	uvec2 ownMovers = ownMoversNear();
+	pixelOwnMovers = ownMovers;
+	uint index = gl_LocalInvocationIndex;
 	// (Walked: the lamps on this group's list, lampsOfGroup, in the order of their numbers, as every lamp was before.)
 	int lampTurn = int(frame.overhead.w + 0.5);
 	uvec2 left = groupList;
@@ -1179,117 +1278,165 @@ void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) {
 		// lighting pass takes it, or a sea lantern in a wall lit nothing of the wall round it.)
 		if (away >= one.w || dot(normal, to - normal * 0.6) > 0.2 * away)
 			continue;
-		bool stopped = false;
-		tintSeen = vec3(1.0);
-		float turn = frame.towardsSun.w;
-		// (the light is taken to be a little ball, not a point, so its shadows' edges are not razor sharp)
-		// (and a different place in the ball each frame: the lamps' answers are steadied over time, shaders/trace/lamps.comp,
-		// which has nothing to steady while every frame asks the same question; the grain stood still, and showed
-		// wherever a lamp shines through its own louvres)
-		vec3 from = one.xyz + (vec3(hash(place * 91.0 + float(i) + turn), hash(place * 53.0 + float(i) + 7.0 + turn), hash(place * 71.0 + float(i) + 3.0 + turn)) - 0.5)
-			* 0.07;
-		vec3 way = place - from;
-		float far = length(way);
-		// A lamp's own fitting, and the light it throws. A lantern's light is at its block's middle, above the lantern's
-		// body, and the body's top stopped every ray that went down steeply: a lantern on a floor stood in a dark
-		// square three blocks wide (the owner: "strange dark square around it"); a hanging lamp's shade left the floor
-		// under it dark ("pedestal lamp should be casting light downward"). Within half a block of the lamp each way,
-		// its own block:
-		//   quads with holes (the models of lanterns, torches, fires) never stop its light;
-		//   nothing drawn apart from the terrain there (by a block entity or Flywheel: another mod's lamp head) stops
-		//   the light it throws down, which is what a shade is for. Whether a ray counts as going down is decided
-		//   with a grain that changes each frame, between a seventh and a half of its length downwards, and the
-		//   answers are steadied over time (shaders/trace/lamps.comp): with one fixed slope there was a bright disc
-		//   with a hard edge under every lamp (tried).
-		// The terrain's own quads without holes always count, there as anywhere: a lamp that is not at its block's
-		// middle (another mod's light, put where its lens is) has a wall within that half block, and with nothing
-		// there counting its light came through the wall onto the floor on the other side, in grains (seen, with a
-		// Veil light a block and a half behind a wall). Sideways and up a fitting still shapes its lamp's light: a
-		// bollard's cap and louvres (with nothing in a lamp's own block counting, a street of bollards was lit
-		// evenly from end to end, tried).
-		// (Asked of the acceleration structure in as few queries as give those answers: a query has a cost of its own,
-		// in finding its way down the structure to where the ray begins, before it meets anything. A ray thrown down is
-		// two questions, the terrain alone in the lamp's own block and everything beyond it, asked in one query that
-		// tells them apart by how far along the ray a face is met (blockedThrownDown; it was two queries, beyond first
-		// and the own block where that one was not stopped: docs/phases/15-cost-of-the-lamps-passes.md, and
-		// 15-cost-of-the-frames-rays.md). Any other ray asks everything all the way, in one query from the lamp, which
-		// passes quads with holes while they are within the lamp's own block: what the two queries it was asked in
-		// answered.)
-		// (And where the lamp is kept, LampKeeping, its ray within a sphere round it, where those rules hold, is answered
-		// by the lamp's picture made by rays by those same rules; beyond it the ray is proven clear where nothing lies in
-		// its way, else asked from the sphere on: keptAnswer, docs/phases/15-the-lamps-rays.md. -1: sent whole, as here.)
-		// (And a light with its own moving parts near it, a machine's lamp beside its spinning fan, LMP19: Flywheel's parts
-		// do not stop its ray within OWN_MOVERS_REACH of where it starts. Asked by the mask, in a second query for them alone
-		// beyond that where the first found nothing: ownMoversNear. Any other light's ray is asked as it was.)
-		vec3 along = way / far;
-		bool own = ownMoversOf(ownMovers, i);
-		float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));
-		// (how much light the lamp gives here is weighed only where faint lamps are asked for: faintBelow is -1 otherwise)
-		if (reach > 0.01) {
-			int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, faintBelow > 0.0 && lampWeight(one, place, normal) < faintBelow, own);
-			if (kept >= 0) {
-				stopped = kept == 1;
-			} else {
-				// (thrown down or not: the grain is drawn only for a ray sent whole, the one that asks it)
-				bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
-				if (down) {
-					stopped = blockedThrownDown(from, along, reach, clear, own ? MASK_ALL & ~MASK_PARTS : MASK_ALL) || own && ownMoversBeyond(from, along, reach);
-				} else {
-					holesCountFrom = clear;
-					stopped = lampBlocked(from, along, reach, MASK_ALL, own);
-				}
-			}
-			holesCountFrom = 0.0;
+		// (a faint lamp this pixel does not ask this frame: left for lampsInTurn, which takes its answer from the pixel of
+		// its two by two that asks)
+		if (faintBelow > 0.0 && turnAsker(i) != index && lampWeight(one, place, normal) < faintBelow) {
+			pixelInTurn[i >> 5] |= 1u << uint(i & 31);
+			continue;
 		}
-		if (!stopped) {
-			reaches[i / 21] |= 1u << uint(i % 21);
-			uvec3 steps = uvec3(clamp((1.0 - tintSeen) * float(LAMP_STEPS) + 0.5, 0.0, float(LAMP_STEPS)));
-			if (steps == uvec3(0u)) {
-				lampTint += vec3(1.0);
-				lampsCounted += 1.0;
+		askLamp(i, one, away);
+	}
+}
+
+// The lamps left to ask in turn (pixelLamps), once every pixel of the group has asked its own: each answered as the pixel of
+// its two by two that asked it found it, where that pixel did ask it and lies on the same surface; else asked here.
+void lampsInTurn() {
+	vec3 place = pixelPlace, normal = pixelNormal;
+	float ahead = length(place);
+	uvec2 left = pixelInTurn;
+	while ((left.x | left.y) != 0u) {
+		int i = left.x != 0u ? findLSB(left.x) : 32 + findLSB(left.y);
+		if (i < 32)
+			left.x &= left.x - 1u;
+		else
+			left.y &= left.y - 1u;
+		uint asker = turnAsker(i), word = uint(i >> 5), bit = 1u << uint(i & 31);
+		vec4 there = turnPlace[asker];
+		if ((turnAsked[asker][word] & bit) != 0u && abs(there.w - ahead) <= 0.05 * ahead + 0.3 && dot(turnFacing[asker].xyz, normal) > 0.9) {
+			// (reaching, it is not listed for glass, nor counted in the mean colour of the rest)
+			if ((turnReached[asker][word] & bit) != 0u)
+				pixelReaches[i / 21] |= 1u << uint(i % 21);
+			continue;
+		}
+		vec4 one = light[frame.bases.y + i];
+		askLamp(i, one, length(place - one.xyz));
+	}
+}
+
+// Light i's ray to this pixel (in its reach, and its surface facing it: the lamps' loop has asked), and its answer kept.
+void askLamp(int i, vec4 one, float away) {
+	vec3 place = pixelPlace, normal = pixelNormal;
+	pixelAsked[i >> 5] |= 1u << uint(i & 31);
+	bool stopped = false;
+	tintSeen = vec3(1.0);
+	float turn = frame.towardsSun.w;
+	// (the light is taken to be a little ball, not a point, so its shadows' edges are not razor sharp)
+	// (and a different place in the ball each frame: the lamps' answers are steadied over time, shaders/trace/lamps.comp,
+	// which has nothing to steady while every frame asks the same question; the grain stood still, and showed
+	// wherever a lamp shines through its own louvres)
+	vec3 from = one.xyz + (vec3(hash(place * 91.0 + float(i) + turn), hash(place * 53.0 + float(i) + 7.0 + turn), hash(place * 71.0 + float(i) + 3.0 + turn)) - 0.5)
+		* 0.07;
+	vec3 way = place - from;
+	float far = length(way);
+	// A lamp's own fitting, and the light it throws. A lantern's light is at its block's middle, above the lantern's
+	// body, and the body's top stopped every ray that went down steeply: a lantern on a floor stood in a dark
+	// square three blocks wide (the owner: "strange dark square around it"); a hanging lamp's shade left the floor
+	// under it dark ("pedestal lamp should be casting light downward"). Within half a block of the lamp each way,
+	// its own block:
+	//   quads with holes (the models of lanterns, torches, fires) never stop its light;
+	//   nothing drawn apart from the terrain there (by a block entity or Flywheel: another mod's lamp head) stops
+	//   the light it throws down, which is what a shade is for. Whether a ray counts as going down is decided
+	//   with a grain that changes each frame, between a seventh and a half of its length downwards, and the
+	//   answers are steadied over time (shaders/trace/lamps.comp): with one fixed slope there was a bright disc
+	//   with a hard edge under every lamp (tried).
+	// The terrain's own quads without holes always count, there as anywhere: a lamp that is not at its block's
+	// middle (another mod's light, put where its lens is) has a wall within that half block, and with nothing
+	// there counting its light came through the wall onto the floor on the other side, in grains (seen, with a
+	// Veil light a block and a half behind a wall). Sideways and up a fitting still shapes its lamp's light: a
+	// bollard's cap and louvres (with nothing in a lamp's own block counting, a street of bollards was lit
+	// evenly from end to end, tried).
+	// (Asked of the acceleration structure in as few queries as give those answers: a query has a cost of its own,
+	// in finding its way down the structure to where the ray begins, before it meets anything. A ray thrown down is
+	// two questions, the terrain alone in the lamp's own block and everything beyond it, asked in one query that
+	// tells them apart by how far along the ray a face is met (blockedThrownDown; it was two queries, beyond first
+	// and the own block where that one was not stopped: docs/phases/15-cost-of-the-lamps-passes.md, and
+	// 15-cost-of-the-frames-rays.md). Any other ray asks everything all the way, in one query from the lamp, which
+	// passes quads with holes while they are within the lamp's own block: what the two queries it was asked in
+	// answered.)
+	// (And where the lamp is kept, LampKeeping, its ray within a sphere round it, where those rules hold, is answered
+	// by the lamp's picture made by rays by those same rules; beyond it the ray is proven clear where nothing lies in
+	// its way, else asked from the sphere on: keptAnswer, docs/phases/15-the-lamps-rays.md. -1: sent whole, as here.)
+	// (And a light with its own moving parts near it, a machine's lamp beside its spinning fan, LMP19: Flywheel's parts
+	// do not stop its ray within OWN_MOVERS_REACH of where it starts. Asked by the mask, in a second query for them alone
+	// beyond that where the first found nothing: ownMoversNear. Any other light's ray is asked as it was.)
+	vec3 along = way / far;
+	bool own = ownMoversOf(pixelOwnMovers, i);
+	float reach = far - 0.05, clear = min(reach, 0.49 / max(abs(along.x), max(abs(along.y), abs(along.z))));
+	if (reach > 0.01) {
+		int kept = keptAnswer(i, one.xyz, from, along, reach, place, turn, own);
+		if (kept >= 0) {
+			stopped = kept == 1;
+		} else {
+			// (thrown down or not: the grain is drawn only for a ray sent whole, the one that asks it)
+			bool down = -along.y >= 0.15 + 0.35 * hash(place * 29.0 + float(i) + 11.0 + turn);
+			if (down) {
+				stopped = blockedThrownDown(from, along, reach, clear, own ? MASK_ALL & ~MASK_PARTS : MASK_ALL) || own && ownMoversBeyond(from, along, reach);
 			} else {
-				float left = 1.0 - away / one.w;
-				float strength = left * left * left / (1.0 + 0.08 * away * away) * one.w;
-				uint entry = uint(i) | steps.r << 6 | steps.g << 11 | steps.b << 16;
-				// (kept if there is room, or in place of the weakest listed if this one is stronger; whichever is
-				// not kept goes into the mean for the rest)
-				uint weakest = 0u;
-				for (uint k = 1u; k < listedCount; k++)
-					if (listedStrength[k] < listedStrength[weakest])
-						weakest = k;
-				uint dropped = entry;
-				bool drops = true;
-				if (listedCount < LAMPS_LISTED) {
-					listed[listedCount] = entry;
-					listedStrength[listedCount] = strength;
-					listedCount++;
-					drops = false;
-				} else if (strength > listedStrength[weakest]) {
-					dropped = listed[weakest];
-					listed[weakest] = entry;
-					listedStrength[weakest] = strength;
-				}
-				if (drops) {
-					lampTint += 1.0 - vec3(dropped >> 6 & 31u, dropped >> 11 & 31u, dropped >> 16 & 31u) / float(LAMP_STEPS);
-					lampsCounted += 1.0;
-				}
+				holesCountFrom = clear;
+				stopped = lampBlocked(from, along, reach, MASK_ALL, own);
+			}
+		}
+		holesCountFrom = 0.0;
+	}
+	if (!stopped) {
+		pixelReached[i >> 5] |= 1u << uint(i & 31);
+		pixelReaches[i / 21] |= 1u << uint(i % 21);
+		uvec3 steps = uvec3(clamp((1.0 - tintSeen) * float(LAMP_STEPS) + 0.5, 0.0, float(LAMP_STEPS)));
+		if (steps == uvec3(0u)) {
+			pixelLampTint += vec3(1.0);
+			pixelLampsCounted += 1.0;
+		} else {
+			float left = 1.0 - away / one.w;
+			float strength = left * left * left / (1.0 + 0.08 * away * away) * one.w;
+			uint entry = uint(i) | steps.r << 6 | steps.g << 11 | steps.b << 16;
+			// (kept if there is room, or in place of the weakest listed if this one is stronger; whichever is
+			// not kept goes into the mean for the rest)
+			uint weakest = 0u;
+			for (uint k = 1u; k < pixelListedCount; k++)
+				if (pixelListedStrength[k] < pixelListedStrength[weakest])
+					weakest = k;
+			uint dropped = entry;
+			bool drops = true;
+			if (pixelListedCount < LAMPS_LISTED) {
+				pixelListed[pixelListedCount] = entry;
+				pixelListedStrength[pixelListedCount] = strength;
+				pixelListedCount++;
+				drops = false;
+			} else if (strength > pixelListedStrength[weakest]) {
+				dropped = pixelListed[weakest];
+				pixelListed[weakest] = entry;
+				pixelListedStrength[weakest] = strength;
+			}
+			if (drops) {
+				pixelLampTint += 1.0 - vec3(dropped >> 6 & 31u, dropped >> 11 & 31u, dropped >> 16 & 31u) / float(LAMP_STEPS);
+				pixelLampsCounted += 1.0;
 			}
 		}
 	}
+}
+
+// The pixel's answers written: the sun's and the lamps' into the rays' image, the lamps listed for glass into the lamps'
+// image, and the mirrored or bounced ray sent.
+void pixelEnds(ivec2 pixel) {
+	uvec3 reaches = pixelReaches;
 	// The sun's answer and the colour glass gave it go back in the one number: how much arrives, halved, and added
 	// to it a whole number that is how much of each of red, green and blue was taken out. (GL's
 	// side takes them apart: terrain/resolve.frag, trace/denoise.frag.)
 	// (four bits a colour for the sun's, 0 to 15; then three a colour for the lamps' that are not listed, 0 to 7.
 	// With how much arrives, which is a whole number of quarters, that is the whole of what the number can hold
 	// exactly.)
+	vec3 sunTint = pixelSunTint, lampTint = pixelLampTint;
+	float lampsCounted = pixelLampsCounted;
 	uvec3 taken = uvec3(clamp((1.0 - sunTint) * 15.0 + 0.5, 0.0, 15.0));
 	uvec3 lampTaken = uvec3(clamp((1.0 - (lampsCounted > 0.0 ? lampTint / lampsCounted : vec3(1.0))) * 7.0 + 0.5, 0.0, 7.0));
 	// how many lamps are listed, above red's lights (a whole number under 2^24 still, which the float holds exactly)
+	uint listedCount = pixelListedCount;
 	reaches.r |= listedCount << LAMPS_LISTED_SHIFT;
-	imageStore(rays, pixel, vec4(vec3(reaches), arrives * 0.5
+	imageStore(rays, pixel, vec4(vec3(reaches), pixelArrives * 0.5
 		+ float(taken.r | taken.g << 4 | taken.b << 8 | lampTaken.r << 12 | lampTaken.g << 15 | lampTaken.b << 18)));
 	// and the lamps listed, lamp k's bits from bit LAMP_ENTRY_BITS * k of the sixty-four in the two numbers
 	if (listedCount > 0u) {
+		uint listed[LAMPS_LISTED] = pixelListed;
 		uvec2 words = uvec2(0u);
 		for (uint k = 0u; k < listedCount; k++) {
 			uint bit = k * LAMP_ENTRY_BITS;
@@ -1300,6 +1447,8 @@ void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) {
 		}
 		imageStore(lamps, pixel, uvec4(words, 0u, 0u));
 	}
-	if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors)
-		bouncedOrNot(pixel, place, normal, grain);
+	vec3 place = pixelPlace, normal = pixelNormal;
+	float grain = pixelGrain;
+	bool mirrors = pixelMirrors;
+	if (PART == 0 && (frame.bases.w & 2) != 0 && !mirrors) bouncedOrNot(pixel, place, normal, grain);
 }
