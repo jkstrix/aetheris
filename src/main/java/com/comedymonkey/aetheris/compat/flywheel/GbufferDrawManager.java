@@ -102,8 +102,12 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 	@Override
 	public void render(LightStorage lightStorage, EnvironmentStorage environmentStorage) {
 		// (Flywheel's engine calls this; the engine's own does not: see prepare, drawGbuffer and drawForward)
-		prepare(lightStorage);
-		drawForward(true);
+		try {
+			prepare(lightStorage);
+			drawForward(true);
+		} catch (LinkageError e) {
+			AetherisBackend.linkFailed("drawing", e);
+		}
 	}
 
 	/**
@@ -461,12 +465,26 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 	@Override
 	protected <I extends Instance> InstancedInstancer<I> create(InstancerKey<I> key) {
-		// (Flywheel's instancer, keeping the sphere of each instance beside it for the lists: CullingInstancer)
-		return new CullingInstancer<>(key, new AbstractInstancer.Recreate<>(key, this));
+		// (Flywheel's instancer, keeping the sphere of each instance beside it for the lists: CullingInstancer; Flywheel's
+		// own, until Flywheel chooses again, when that does not fit the Flywheel installed)
+		try {
+			return new CullingInstancer<>(key, new AbstractInstancer.Recreate<>(key, this));
+		} catch (LinkageError e) {
+			AetherisBackend.linkFailed("making an instancer", e);
+			return new InstancedInstancer<>(key, new AbstractInstancer.Recreate<>(key, this));
+		}
 	}
 
 	@Override
 	protected <I extends Instance> void initialize(InstancerKey<I> key, InstancedInstancer<?> instancer) {
+		try {
+			initializeDraws(key, instancer);
+		} catch (LinkageError e) {
+			AetherisBackend.linkFailed("setting up an instancer", e);
+		}
+	}
+
+	private <I extends Instance> void initializeDraws(InstancerKey<I> key, InstancedInstancer<?> instancer) {
 		instancer.init();
 		List<Model.ConfiguredMesh> meshes = key.model().meshes();
 		for (int i = 0; i < meshes.size(); i++) {
@@ -483,6 +501,14 @@ final class GbufferDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 	@Override
 	public void renderCrumbling(List<Engine.CrumblingBlock> crumblingBlocks) {
+		try {
+			drawCrumbling(crumblingBlocks);
+		} catch (LinkageError e) {
+			AetherisBackend.linkFailed("drawing the cracks of blocks being broken", e);
+		}
+	}
+
+	private void drawCrumbling(List<Engine.CrumblingBlock> crumblingBlocks) {
 		Map<GroupKey<?>, ? extends Int2ObjectMap<? extends List<? extends Pair<? extends InstancedInstancer<?>, InstanceHandleImpl<?>>>>> byType = doCrumblingSort(
 			crumblingBlocks, handle -> handle instanceof InstancedInstancer<?> instancer ? instancer : null);
 		if (byType.isEmpty())

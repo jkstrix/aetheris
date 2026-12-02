@@ -245,6 +245,11 @@ final class GbufferEngine extends EngineImpl {
 			state.restore();
 			drawManager().triggerFallback();
 			return;
+		} catch (LinkageError e) {
+			// (Flywheel calls this, outside any catch of the engine's: review INT-1)
+			state.restore();
+			AetherisBackend.linkFailed("drawing", e);
+			return;
 		}
 		state.restore();
 	}

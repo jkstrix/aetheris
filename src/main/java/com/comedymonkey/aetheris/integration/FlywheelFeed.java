@@ -19,13 +19,25 @@ final class FlywheelFeed {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	private static final boolean FLYWHEEL = ModList.get() != null && ModList.get().isLoaded("flywheel");
 	private static boolean registered, broken;
+	/** The Flywheel installed, when it is not a version the engine's backend was tested with (and so not registered); else null. */
+	private static String untested;
 
 	private FlywheelFeed() {}
 
-	/** Registers the engine's backend with Flywheel, if Flywheel is there. As the mod is constructed. */
+	/**
+	 * Registers the engine's backend with Flywheel, if Flywheel is there and is a version it was tested with (review INT-1:
+	 * it is built on Flywheel's implementation classes, which change between versions, and with priority over Flywheel's
+	 * own it would be the backend chosen). As the mod is constructed.
+	 */
 	static void register() {
 		if (!FLYWHEEL)
 			return;
+		String version = TestedVersions.installed(TestedVersions.FLYWHEEL.modId());
+		if (!TestedVersions.FLYWHEEL.tested(version)) {
+			untested = String.valueOf(version);
+			LOGGER.warn("{}; Aetheris's Flywheel backend is not registered, and Flywheel draws with its own", TestedVersions.FLYWHEEL.untested(untested));
+			return;
+		}
 		try {
 			com.comedymonkey.aetheris.compat.flywheel.AetherisBackend.register();
 			registered = true;
@@ -55,6 +67,8 @@ final class FlywheelFeed {
 	static String describe() {
 		if (!FLYWHEEL)
 			return "Flywheel absent";
+		if (untested != null)
+			return "Flywheel " + untested + " left to itself (the engine's backend was tested with " + TestedVersions.FLYWHEEL.compiledAgainst() + ")";
 		if (!registered || broken)
 			return "Flywheel left to itself (the engine's backend could not be reached)";
 		try {

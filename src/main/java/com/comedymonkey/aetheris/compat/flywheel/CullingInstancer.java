@@ -170,8 +170,13 @@ final class CullingInstancer<I extends Instance> extends InstancedInstancer<I> {
 
 	@Override
 	public void updateBuffer() {
-		// (from the same instances Flywheel is about to write, whose marks its writing clears)
-		refreshBounds(!listedThisFrame);
+		// (from the same instances Flywheel is about to write, whose marks its writing clears; Flywheel's own writing alone
+		// when reading its fields does not fit the Flywheel installed)
+		try {
+			refreshBounds(!listedThisFrame);
+		} catch (LinkageError e) {
+			AetherisBackend.linkFailed("reading an instancer's instances", e);
+		}
 		listedThisFrame = false;
 		super.updateBuffer();
 	}

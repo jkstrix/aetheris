@@ -25,3 +25,14 @@ type = "required"
 versionRange = "${minecraft_version_range}"
 ordering = "NONE"
 side = "BOTH"
+
+# Flywheel (inside Create), whose implementation classes the engine's backend is built on (compat.flywheel; review
+# INT-1). Optional, and its range is the major version Create itself asks for, so that no update keeps the game from
+# starting; the version the backend was tested with is held at run time (integration.TestedVersions), and outside it the
+# backend is not registered and Flywheel draws with its own.
+[[dependencies.${mod_id}]]
+modId = "flywheel"
+type = "optional"
+versionRange = "[1.0.0,2.0)"
+ordering = "NONE"
+side = "CLIENT"
