@@ -93,6 +93,19 @@ class FarShadersTest {
 		compiles("far/shadow.frag", Map.of());
 	}
 
+	@Test
+	void theLightingPassReadsTheFarMapWithinTheDrawnMapsOnlyWithItsSwitchAndOnlyForWhatStandsWellTowardsTheSun() throws IOException {
+		// (open item FR2) the lighting pass as it is built with -Daetheris.farShadowsNear=true, and as by default
+		compiles("terrain/resolve.frag", Map.of("FAR_SHADOWS", "", "FAR_SHADOWS_NEAR", "32"));
+		compiles("terrain/resolve.frag", Map.of("FAR_SHADOWS", ""));
+		String lighting = Files.readString(ROOT.resolve("lib/lighting.glsl")).replaceAll("\\s+", " ");
+		assertTrue(lighting.contains("place.z -= 0.5 * length(away) * lift;"), "a lift moves the point only nearer the sun in the map's depth");
+		assertTrue(lighting.contains("arrives = min(arrives, farShadow(position, 1.0, float(FAR_SHADOWS_NEAR)));"), "the darker of the drawn maps' and the far map's answers");
+		assertTrue(lighting.contains("return farShadow(position, otherwise, 0.0);"), "beyond the wide map the far map is read as it was");
+		String renderer = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java"));
+		assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.farShadowsNear\", \"false\"))"), "off by default");
+	}
+
 	/** What a stage of a form passes on or takes in ("out" or "in" declarations), by kind and name. */
 	private static java.util.TreeSet<String> declared(String path, Map<String, String> defines, String way) {
 		java.util.TreeSet<String> found = new java.util.TreeSet<>();

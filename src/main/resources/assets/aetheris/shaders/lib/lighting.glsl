@@ -282,8 +282,13 @@ layout(binding = 13) uniform sampler2DShadow uShadowFarMap;
 vec3 farShadowNormal = vec3(0.0, 1.0, 0.0);
 
 // How much of the sun's light reaches a point by the far shadow map, 0 to 1; or `otherwise` where there is no such map
-// or the point is outside it.
+// or the point is outside it. With a lift, only what stands more than that many blocks from the point towards the sun
+// shades it (see sunArrives, FAR_SHADOWS_NEAR).
+float farShadow(vec3 position, float otherwise, float lift);
 float farShadow(vec3 position, float otherwise) {
+	return farShadow(position, otherwise, 0.0);
+}
+float farShadow(vec3 position, float otherwise, float lift) {
 #ifdef FAR_SHADOWS
 	if (uShadowFar.x < 0.5)
 		return otherwise;
@@ -306,6 +311,8 @@ float farShadow(vec3 position, float otherwise) {
 	// held to a block and a half of depth over two texels
 	float steepest = 0.75 * length(away) / (2.0 * uShadowFar.y);
 	slope = clamp(slope, -steepest, steepest);
+	// (the map is square to the light, so a point moved towards the sun is only nearer in depth: length(away) a block)
+	place.z -= 0.5 * length(away) * lift;
 	// four readings, each already blended over four texels, at the corners of a square turned so that no two share a
 	// row or a column of texels: an edge some two texels soft
 	float lit = 0.0;
@@ -334,14 +341,28 @@ float sunArrives(vec3 position, vec3 faceNormal, vec4 lightData) {
 			arrives = tracedSun;
 		} else {
 			// the sharp map where it reaches, the wide one beyond it, beyond that the far map, and beyond that the stand-in
+#ifdef FAR_SHADOWS_NEAR
+			float drawnShare = 1.0;
+#endif
 			vec2 shadow = castShadow(uShadowNear, uShadowViewProjection[0], position, faceNormal);
 			if (shadow.y > 0.0) {
 				vec2 wide = castShadow(uShadowWide, uShadowViewProjection[1], position, faceNormal);
 				if (wide.y > 0.0)
 					arrives = farShadow(position, arrives);
+#ifdef FAR_SHADOWS_NEAR
+				drawnShare = 1.0 - shadow.y * wide.y;
+#endif
 				shadow = vec2(mix(shadow.x, mix(wide.x, arrives, wide.y), shadow.y), 0.0);
 			}
 			arrives = shadow.x;
+#ifdef FAR_SHADOWS_NEAR
+			// Within the drawn maps, the far map too, for far terrain beyond the game's own (a far mountain's shadow across
+			// the valley the camera is in), which the drawn maps do not hold. Far terrain also holds a coarser copy of the
+			// game's terrain, which the drawn maps already have sharply; so only what stands more than FAR_SHADOWS_NEAR
+			// blocks from the point towards the sun is asked of it, and the darker of the two answers is taken.
+			if (drawnShare > 0.0 && arrives > 0.0)
+				arrives = min(arrives, farShadow(position, 1.0, float(FAR_SHADOWS_NEAR)));
+#endif
 		}
 	}
 	// and the clouds' shadows, which lie over everything alike (not worked out where nothing arrives: review SH4)

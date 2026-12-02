@@ -189,6 +189,24 @@ public final class TerrainRenderer implements AutoCloseable {
 	static Map<String, String> forwardDefines() {
 		return TIGHT_REFLECTIONS ? Map.of() : Map.of("SEARCH_AS_BEFORE", "");
 	}
+
+	/**
+	 * Whether the lighting pass reads the far shadow map within the drawn sun's maps too, and not only beyond the wide one
+	 * (open item FR2; lib/lighting.glsl sunArrives, FAR_SHADOWS_NEAR): a far mountain then shades the ground near the
+	 * camera. Only what stands more than {@link #FAR_SHADOWS_NEAR_LIFT} blocks from a point towards the sun shades it by
+	 * the far map, so that far terrain's coarse copy of the game's terrain does not shade that terrain a second time. It
+	 * matters only where the sun's light is taken from shadow maps: with far terrain in the rays' world (Traced Far
+	 * Terrain) rays already answer for far mountains. A change of picture, and four more readings of the far map at every
+	 * lit pixel within the wide map; off by default: {@code -Daetheris.farShadowsNear=true} turns it on. Read once.
+	 */
+	static final boolean FAR_SHADOWS_NEAR = Boolean.parseBoolean(System.getProperty("aetheris.farShadowsNear", "false"));
+	/** How far towards the sun, in blocks, what shades a point within the drawn maps by the far map must stand ({@code -Daetheris.farShadowsNearLift}). */
+	static final int FAR_SHADOWS_NEAR_LIFT = Integer.getInteger("aetheris.farShadowsNearLift", 32);
+
+	/** The defines terrain/resolve.frag is built with: it reads the far shadow map (and within the drawn maps too with FAR_SHADOWS_NEAR). */
+	static Map<String, String> resolveDefines() {
+		return FAR_SHADOWS_NEAR ? Map.of("FAR_SHADOWS", "", "FAR_SHADOWS_NEAR", Integer.toString(Math.max(1, FAR_SHADOWS_NEAR_LIFT))) : Map.of("FAR_SHADOWS", "");
+	}
 	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16;
 	/**
 	 * The culling pass for one face of one light's shadow pictures, whose lists are filled again for each (the passes before
@@ -487,7 +505,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, NORMAL_ROUGHNESS ? Map.of("NO_DISCARD", "") : Map.of("NO_DISCARD", "", "ROUGHNESS_AS_GIVEN", "")).source()));
 		// (the pass that lights the G-buffer is the one that reads the far shadow map: lib/lighting.glsl)
 		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
-			GlslPreprocessor.process("terrain/resolve.frag", shaders, Map.of("FAR_SHADOWS", "")).source()));
+			GlslPreprocessor.process("terrain/resolve.frag", shaders, resolveDefines()).source()));
 		this.skyProgram = program(shaders, "sky/sky", "lib/fullscreen.vert", "sky/sky.frag");
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
 		this.volumetricProgram = program(shaders, "sky/volumetric", "lib/fullscreen.vert", "sky/volumetric.frag");
