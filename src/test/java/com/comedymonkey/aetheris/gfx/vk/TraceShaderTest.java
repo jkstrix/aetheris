@@ -648,7 +648,7 @@ class TraceShaderTest {
 		assertTrue(resolve.contains("tracedSunTint = texelFetch(uTracedTintSteady, pixel, 0).rgb;"), "the lighting reads the steadied colour");
 		assertFalse(resolve.contains("mod(taken, 16.0)"), "and not the raw answer's");
 		assertEquals("0.12", find(denoise, "oSun = mix\\(kept, now, ([0-9.]+)\\);", "the shadow's pace"));
-		assertEquals("0.12", find(denoise, "oTint = vec4\\(mix\\(keptTint, tintNow, ([0-9.]+)\\), 1\\.0\\);", "the colour's pace"), "the colour is gathered at the shadow's pace");
+		assertEquals("0.12", find(denoise, "oTint = vec4\\(mix\\(keptTint, tintNow, ([0-9.]+)\\), unsettled\\);", "the colour's pace"), "the colour is gathered at the shadow's pace");
 		assertTrue(denoise.contains("keptTint = clamp(keptTint, tintLeast, tintMost);"), "what was kept is held to this frame's neighbourhood: no ghost");
 		assertTrue(denoise.contains("layout(location = 1) out vec4 oTint;"), "written beside the shadow, as the renderer's target has it");
 		// the tracer sends the two more rays to the disc where the first two disagree on the colour as on the light, so
@@ -660,13 +660,58 @@ class TraceShaderTest {
 		assertTrue(late.contains("tint = tintSum / tintWeight;"));
 	}
 
+	@Test
+	void theSunsEdgeRayIsLeftOutOnlyWhereLastFramesAnswersAllAgreedRoundThePixel() throws IOException {
+		// (review RT-A5) the steadying marks a pixel settled only where its nine answers agree on wholly lit or wholly dark and
+		// on one colour, in the colour's alpha, which the lighting does not read
+		String denoise = spaced(Files.readString(ROOT.resolve("trace/denoise.frag")));
+		assertTrue(denoise.contains("float unsettled = least == most && (most == 0.0 || most == 1.0) && all(lessThan(tintMost - tintLeast, vec3(0.5 / 15.0))) ? 0.0 : 1.0;"));
+		assertTrue(denoise.contains("oSun = 1.0; oTint = vec4(1.0); return;"), "no surface: not settled");
+		assertTrue(denoise.contains("oTint = vec4(tintNow, unsettled);") && denoise.contains("oTint = vec4(mix(keptTint, tintNow, 0.12), unsettled);"));
+		String resolve = Files.readString(ROOT.resolve("terrain/resolve.frag"));
+		assertTrue(resolve.contains("tracedSunTint = texelFetch(uTracedTintSteady, pixel, 0).rgb;"), "the lighting reads the colour alone");
+		// the starts are marked where every one of the four by four marks round where the place was last frame says settled,
+		// only where last frame is known; with the bit above the rough surface's, under 2 to the 24th
+		String depth = spaced(file("trace/depth.comp"));
+		assertTrue(depth.contains("if (uCull.w != 1 || uMotionFrame.w < 0.5) return false;"));
+		assertTrue(depth.contains("vec4 before = uMotionPrevious * vec4(place + uMotionFrame.xyz, 1.0);"));
+		assertTrue(depth.contains("if (corner.x < 0 || corner.y < 0 || corner.x + 3 >= size.x || corner.y + 3 >= size.y) return false;"));
+		assertTrue(depth.contains("return max(max(most.x, most.y), max(most.z, most.w)) < 0.5;"));
+		assertTrue(depth.contains("way + (rough ? 1048576.0 : 0.0) + (settled ? 2097152.0 : 0.0)"));
+		for (int rough = 0; rough < 2; rough++)
+			for (int settled = 0; settled < 2; settled++) {
+				float squeezed = 1.0f + 1023 + 1023 * 1024.0f + rough * 1048576.0f + settled * 2097152.0f;
+				int back = (int) (squeezed - 1.0f + 0.5f);
+				assertEquals(1023, back & 1023);
+				assertEquals(1023, back >> 10 & 1023);
+				assertEquals(rough, back >> 20 & 1);
+				assertEquals(settled, back >> 21 & 1);
+			}
+		// the four readings of two by two cover the four by four from the corner
+		assertTrue(depth.contains("textureGather(uSettled, (vec2(corner) + 1.0) * texel, 3)") && depth.contains("textureGather(uSettled, (vec2(corner) + 3.0) * texel, 3)")
+			&& depth.contains("textureGather(uSettled, (vec2(corner) + vec2(3.0, 1.0)) * texel, 3)") && depth.contains("textureGather(uSettled, (vec2(corner) + vec2(1.0, 3.0)) * texel, 3)"));
+		// the tracer reads the bit for the frame's own rays alone, and then sends the middle ray alone
+		String rays = spaced(shader);
+		assertTrue(rays.contains("sunSettled = (uint(start.w - 1.0 + 0.5) >> 21 & 1u) != 0u;"));
+		assertEquals(1, rays.split("sunSettled = \\(", -1).length - 1, "set in one place, the frame's own pixel");
+		int middle = rays.indexOf("float middle = sunRay(place, sun, mask, viaGlass, middleTint);"), settled = rays.indexOf("if (sunSettled) { tint = middleTint; return middle; } float edge = sunRay(");
+		assertTrue(middle > 0 && settled > middle && rays.substring(middle, settled).split(";").length == 2, "the middle ray, then nothing but the test");
+		// and the renderer gives last frame's steadied colour, telling the pass whether it was made last frame
+		String java = spaced(readJava("terrain/FrameRays.java"));
+		assertTrue(java.contains("block.sendPass(sunLastFrame ? 1 : 0);"));
+		assertTrue(java.contains("new TextureBinding(3, steadyTint[steadyTurn], layerSampler)),"));
+		assertTrue(java.contains("boolean sunLastFrame = sunSteadied && SETTLED_SUN_RAYS; sunSteadied = false;"));
+		assertTrue(java.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.settledSunRays\", \"true\"))"));
+	}
+
 	// ---- the engine's own trace shaders
 
 	@Test
 	void theRaysStartsAndTheMirroredRaysAreStoredByComputeShadersThatCompileWithTheBindingsTheRendererGives() {
 		// as TerrainRenderer.traceSun dispatches them: the frame's numbers, the depth and normals (and for mirrored rays the
 		// material and still water's depth) as textures from 0, and the tracer's image as image 0
-		assertEquals(List.of(texture(0), texture(1), texture(2), image(0), uniform(0)), sorted(engineCompute("trace/depth.comp")));
+		// (and last frame's steadied colour of the sun at 3, whose alpha says where the sun was settled: review RT-A5)
+		assertEquals(List.of(texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/depth.comp")));
 		assertEquals(List.of(texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/mirror.comp")));
 	}
 

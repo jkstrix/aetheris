@@ -25,7 +25,10 @@ layout(binding = 3) uniform sampler2D uKeptTint;
 in vec2 vScreen;
 
 layout(location = 0) out float oSun;
-// the colour of the sun's light that arrives, as glass made it: white where it passed none
+// the colour of the sun's light that arrives, as glass made it: white where it passed none; and in alpha 0 where this
+// frame's nine answers round the pixel all agree, wholly lit or wholly dark and in one colour, 1 where they do not (or
+// there is no surface): read by next frame's trace/depth.comp, where the edge ray is not sent round settled pixels
+// (review RT-A5). The lighting reads the colour alone.
 layout(location = 1) out vec4 oTint;
 
 // What glass made of the sun's light, from the tracer's answer: how much of red, green and blue it took out, 0 to 15
@@ -64,6 +67,8 @@ void main() {
 		}
 	float now = sum / 16.0;
 	vec3 tintNow = tintSum / tintWeight;
+	// (the colours come in fifteen steps: closer than half of one they are one colour)
+	float unsettled = least == most && (most == 0.0 || most == 1.0) && all(lessThan(tintMost - tintLeast, vec3(0.5 / 15.0))) ? 0.0 : 1.0;
 	// where this place was on the screen last frame
 	vec4 clip = uInverseViewProjection * vec4(vec3(vScreen, depth) * 2.0 - 1.0, 1.0);
 	vec4 before = uPreviousViewProjection * vec4(clip.xyz / clip.w + uReflection.xyz, 1.0);
@@ -71,7 +76,7 @@ void main() {
 	// (uReflection.w: whether last frame's view is known at all)
 	if (uReflection.w < 0.5 || before.w <= 0.0 || place.x < 0.0 || place.x > 1.0 || place.y < 0.0 || place.y > 1.0) {
 		oSun = now;
-		oTint = vec4(tintNow, 1.0);
+		oTint = vec4(tintNow, unsettled);
 		return;
 	}
 	float kept = textureLod(uKept, place, 0.0).r;
@@ -84,5 +89,5 @@ void main() {
 	if (!(all(greaterThanEqual(keptTint, vec3(0.0))) && all(lessThanEqual(keptTint, vec3(1.0)))))
 		keptTint = tintNow;
 	keptTint = clamp(keptTint, tintLeast, tintMost);
-	oTint = vec4(mix(keptTint, tintNow, 0.12), 1.0);
+	oTint = vec4(mix(keptTint, tintNow, 0.12), unsettled);
 }

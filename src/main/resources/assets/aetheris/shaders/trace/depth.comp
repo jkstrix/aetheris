@@ -4,7 +4,9 @@
 // a pixel that is to send rays one more than the way its surface faces, squeezed as the G-buffer has it (two numbers of
 // ten bits: a whole number under a million, which a 32-bit float holds exactly), and 2 to the 20th more where the surface
 // is rough and no metal, so that its highlights cannot matter beside its light (the tracer's faint lamps, a setting:
-// open item RT28; still under 2 to the 24th, which a float holds exactly).
+// open item RT28; still under 2 to the 24th, which a float holds exactly); and 2 to the 21st more where the sun's shadow
+// is settled round the pixel, so that its ray to the middle of the sun's disc says all there is to say (review RT-A5,
+// below).
 //
 // The place is worked out here, by OpenGL, and not by the tracer from a depth. The image's memory is shared with
 // another graphics API, and the two do not agree on which pixel of the picture a given piece of that memory is: within
@@ -25,11 +27,45 @@ layout(binding = 0) uniform sampler2D uSource;
 // as LabPBR codes it, 230 of 255 and above a metal)
 layout(binding = 1) uniform sampler2D uNormals;
 layout(binding = 2) uniform sampler2D uMaterial;
+// last frame's steadied colour of the sun's light (trace/denoise.frag), whose alpha is 0 where the sun's answers round the
+// pixel all agreed, wholly lit or wholly dark, and 1 where they did not; read only where the pass's number (uCull.w,
+// borrowed while this runs) is 1, when it was made last frame at this size
+layout(binding = 3) uniform sampler2D uSettled;
 layout(rgba32f, binding = 0) uniform writeonly image2D uTarget;
 
 vec3 placeOf(ivec2 texel, ivec2 size, float deep) {
 	vec4 clip = uInverseViewProjection * vec4(vec3((vec2(texel) + 0.5) / vec2(size), deep) * 2.0 - 1.0, 1.0);
 	return clip.xyz / clip.w;
+}
+
+// Whether the sun's shadow is settled where this place was last frame (review RT-A5). The tracer sends every sunlit pixel a
+// ray to the middle of the sun's disc and one to a place on its edge, and two more where they disagree; in open sun, or
+// deep in shadow, the second only ever agrees, and in open sun it goes its whole length and asks far terrain too. Last
+// frame's steadying said, for each pixel, whether all nine answers round it agreed on wholly lit or wholly dark (and on
+// the colour glass gave the light). Where every one of the four by four such pixels round this place's spot last frame says
+// so, the edge ray is not sent: the pixel is at least two pixels from any answer that was not settled. Not where last
+// frame is not known (the first frame, a frame after none was steadied, a change of size), nor where the place was off the
+// screen or at its edge last frame (newly in view). Standing still the picture is the same: a pixel in or near a soft
+// edge still sends all its rays, and a settled one would have been answered the same. A shadow that moves onto settled
+// ground (a creature's, or the camera's turn bringing ground into view beside an edge) has the outer part of its edge,
+// where only edge rays are stopped, found a frame or two late.
+bool settledBefore(vec3 place, ivec2 size) {
+	if (uCull.w != 1 || uMotionFrame.w < 0.5)
+		return false;
+	// (the view last frame without its jitter: the steadied picture was drawn with it, a part of a pixel off, which the four
+	// by four takes in)
+	vec4 before = uMotionPrevious * vec4(place + uMotionFrame.xyz, 1.0);
+	if (before.w <= 0.0)
+		return false;
+	vec2 at = (before.xy / before.w * 0.5 + 0.5) * vec2(size) - 0.5;
+	ivec2 corner = ivec2(floor(at)) - 1;
+	if (corner.x < 0 || corner.y < 0 || corner.x + 3 >= size.x || corner.y + 3 >= size.y)
+		return false;
+	// (four readings of two by two: each reads the four texels round the point it is given)
+	vec2 texel = 1.0 / vec2(size);
+	vec4 most = max(max(textureGather(uSettled, (vec2(corner) + 1.0) * texel, 3), textureGather(uSettled, (vec2(corner) + vec2(3.0, 1.0)) * texel, 3)),
+		max(textureGather(uSettled, (vec2(corner) + vec2(1.0, 3.0)) * texel, 3), textureGather(uSettled, (vec2(corner) + 3.0) * texel, 3)));
+	return max(max(most.x, most.y), max(most.z, most.w)) < 0.5;
 }
 
 void main() {
@@ -68,5 +104,7 @@ void main() {
 	// a specular map; its highlight from a lamp is then a small part of the light the lamp gives it)
 	vec4 material = texelFetch(uMaterial, texel, 0);
 	bool rough = material.x >= 0.75 && material.y <= 0.1;
-	imageStore(uTarget, texel, vec4(place + facing * 0.01 - place / max(away, 1.0e-4) * (0.004 + away * 0.0015), way + (rough ? 1048576.0 : 0.0)));
+	bool settled = settledBefore(place, size);
+	imageStore(uTarget, texel, vec4(place + facing * 0.01 - place / max(away, 1.0e-4) * (0.004 + away * 0.0015), way + (rough ? 1048576.0 : 0.0)
+		+ (settled ? 2097152.0 : 0.0)));
 }

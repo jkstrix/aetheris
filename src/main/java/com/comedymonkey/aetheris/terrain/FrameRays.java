@@ -91,6 +91,16 @@ final class FrameRays {
 	private final GpuTexture[] steadySun = new GpuTexture[2], steadyTint = new GpuTexture[2];
 	private final GpuFramebuffer[] steadySunTarget = new GpuFramebuffer[2];
 	private int steadyTurn;
+	/**
+	 * Whether the sun's edge ray is left out where its shadow was settled last frame (review RT-A5): the start of a pixel's
+	 * rays (trace/depth.comp) is marked where last frame's steadying (trace/denoise.frag) found every answer within two
+	 * pixels of where it was agreeing on wholly lit or wholly dark, and the tracer then sends the ray to the middle of the
+	 * sun's disc alone. The same picture standing still; a shadow moving onto settled ground has its edge's outer part found a
+	 * frame or two late. On by default; {@code -Daetheris.settledSunRays=false} sends the edge ray everywhere as before. Read
+	 * once. And whether the steadied picture the starts would read was made last frame, at this size.
+	 */
+	static final boolean SETTLED_SUN_RAYS = Boolean.parseBoolean(System.getProperty("aetheris.settledSunRays", "true"));
+	private boolean sunSteadied;
 	/** Bounced light gathered over time, likewise two pictures turn about; and how strong it is (0 for none). */
 	private final GpuTexture[] gatheredBounce = new GpuTexture[2];
 	private final GpuFramebuffer[] gatheredBounceTarget = new GpuFramebuffer[2];
@@ -322,6 +332,9 @@ final class FrameRays {
 		lampsHalf = -1;
 		// (what the lamps' steadying made last frame is there to build on only if it was made last frame)
 		lampsLastFrame = lampsSteadied;
+		// (likewise the sun's: what it said is read where the starts are stored, review RT-A5)
+		boolean sunLastFrame = sunSteadied && SETTLED_SUN_RAYS;
+		sunSteadied = false;
 		lampsSteadied = false;
 		lampsNowhere = false;
 		airLampsMade = false;
@@ -337,9 +350,12 @@ final class FrameRays {
 			if (image == null)
 				return;
 			ensureTracedTargets();
-			// (stored by a compute shader, not drawn: shaders/trace/depth.comp says why)
+			// (stored by a compute shader, not drawn: shaders/trace/depth.comp says why; with last frame's steadied sun, which
+			// says where the sun's edge ray may be left out, the pass's number telling it whether that may be read)
+			block.sendPass(sunLastFrame ? 1 : 0);
 			device.dispatchCompute(traceDepthProgram, List.of(),
-				List.of(new TextureBinding(0, targets.depthCopy, layerSampler), new TextureBinding(1, targets.normal, layerSampler), new TextureBinding(2, targets.material, layerSampler)),
+				List.of(new TextureBinding(0, targets.depthCopy, layerSampler), new TextureBinding(1, targets.normal, layerSampler), new TextureBinding(2, targets.material, layerSampler),
+					new TextureBinding(3, steadyTint[steadyTurn], layerSampler)),
 				List.of(new ImageBinding(0, image, 0)), uniforms,
 				(sunTracer.imageExtent(image)[0] + 7) / 8, (sunTracer.imageExtent(image)[1] + 7) / 8, 1);
 			// the block atlas, for rays to read where quads have holes: sent when it is first seen and when it is made again
@@ -443,6 +459,7 @@ final class FrameRays {
 			device.drawFullscreen(traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(0, tracedLight, layerSampler),
 				new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, steadySun[steadyTurn ^ 1], lightmapSampler),
 				new TextureBinding(3, steadyTint[steadyTurn ^ 1], lightmapSampler)), uniforms);
+			sunSteadied = true;
 			// (the bounced light's pictures are held only while it is gathered; switched on again, it starts from none, as
 			// after a change of the frame's size)
 			if (!bounceWanted)
@@ -597,6 +614,7 @@ final class FrameRays {
 	/** Lets go of every picture only the rays' passes use (with the G-buffer, and when there are no rays to send). */
 	private void closeTracedTargets() {
 		closeBounce();
+		sunSteadied = false;
 		if (steadySun[0] == null)
 			return;
 		for (int i = 0; i < 2; i++) {

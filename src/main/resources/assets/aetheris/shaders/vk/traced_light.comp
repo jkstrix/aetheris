@@ -150,6 +150,10 @@ vec3 tintSeen = vec3(1.0);
 // Whether a ray has met a face of glass (stained, or the game's clear glass where it is clear), since this was last
 // set to false: such a ray's way is traced again, bent, where light is to be bent (bentToSun, meetThroughGlass).
 bool glassMet = false;
+// Whether the sun's shadow is settled round the pixel whose sun is being asked (review RT-A5): set by the frame's own rays
+// from the bit trace/depth.comp put in its start, never by the late rays. sunArrives then sends the ray to the middle of
+// the disc alone.
+bool sunSettled = false;
 
 // Where the quad a ray has met is, from the structure, geometry and triangle the query says it met: the address of
 // its vertices, which is returned, its first vertex there, and the kind of geometry it is in. (The query is asked
@@ -866,6 +870,12 @@ float sunArrives(vec3 place, float grain, uint mask, out vec3 tint) {
 	vec3 middleTint, edgeTint, thirdTint, fourthTint;
 	bool viaGlass = false;
 	float middle = sunRay(place, sun, mask, viaGlass, middleTint);
+	// (where every answer round the pixel last frame agreed, wholly lit or wholly dark, the edge ray would agree too: review
+	// RT-A5, trace/depth.comp)
+	if (sunSettled) {
+		tint = middleTint;
+		return middle;
+	}
 	float edge = sunRay(place, normalize(sun + (side * cos(turn) + up * sin(turn)) * WIDE), mask, viaGlass, edgeTint);
 	// (half a step of the colour as it is sent back, fifteen steps: closer than that the two are the same colour)
 	if (middle == edge && all(lessThan(abs(middleTint - edgeTint), vec3(0.5 / 15.0)))) {
@@ -1212,6 +1222,8 @@ bool pixelBegins(ivec2 pixel, ivec2 size) {
 	// (whether the surface's highlights cannot matter, as the pass that stores the starts found it: depth.comp's bit)
 	bool rough = (uint(start.w - 1.0 + 0.5) >> 20 & 1u) != 0u;
 	pixelRough = rough;
+	// (and whether its sun is settled, the bit above: review RT-A5)
+	sunSettled = (uint(start.w - 1.0 + 0.5) >> 21 & 1u) != 0u;
 
 	// The sun. Its disc has a width, so a shadow's edge is soft, and wider the farther the thing that casts it: one
 	// ray to the middle of the disc and one to a place on it; where the two disagree the pixel is on an edge, and
