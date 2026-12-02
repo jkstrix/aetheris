@@ -707,7 +707,7 @@ a default without the owner.
     let the temporal filter converge faster for the same rays.
   - [ ] **RT-A5** Every sunlit pixel sends two sun rays (and two far rays) every frame, settled or not (Ray tracing; risk Medium, difficulty Medium)
   - [ ] **RT-A12** The sun's disc is sampled with white noise in time; a sequence would steady the edges sooner for nothing (Quality; risk Low, difficulty Low)
-- [ ] **LMP18** Reported by the owner on 2026-12-02, and there "for a very long time, way before today" (not from the
+- [x] **LMP18** Reported by the owner on 2026-12-02, and there "for a very long time, way before today" (not from the
   batches): in the street of lights, a lamp's soft shadow and pool flicker a lot in motion. Seen on a pillar's face beside
   a red lamp: the band from lit to shaded is a coarse speckle that changes from frame to frame, and the red pool on the
   floor beside it changes shape between frames. The lamps' steadying (`trace/lamps.comp`, the share of a lamp's light
@@ -715,6 +715,16 @@ a default without the owner.
   the shared denoiser (history kept per pixel, reprojection by motion vectors, a neighbourhood clamp fitted to the
   grain), or sooner on its own if the owner wants: first find whether it is the rays' grain, the steadying letting go on
   camera motion, or lamps changing between the traced ones and the far ones (the hand-over band).
+  Done 2026-12-02 (`b8cb5b4`): the history's bounds from the 5 by 5 round a pixel, not the 3 by 3 (all nine agreeing by
+  chance snapped a pixel's history to fully lit, a bright speckle every frame). The owner looked: the lamps are stable;
+  the flicker left is a machine's own lights beside its spinning parts (LMP19).
+- [ ] **LMP19** The owner's report of 2026-12-02: a Create-style machine's own lights (a lamp on its side, the fire in its
+  window) flicker, because its spinning parts' shadows sweep faster than the steadying can follow. The owner's choice,
+  option 1: Flywheel's moving parts cast no shadow from a light within 2 blocks of it (creatures, block entities,
+  terrain and parts farther off still cast); `-Daetheris.ownMoversCast=true` as before. Being built.
+- [ ] **LMP20** Option 3 of the same report, for later (with item 10): fast-spinning parts cast a blurred, part shadow,
+  as the eye sees one (the tracer knowing each part's speed and averaging its shadow over a turn), in place of LMP19's
+  rule.
 - [ ] **10. One denoising framework; DLSS Ray Reconstruction as an option** (roadmap item 11)
   - **Now.**
     - Four separate filters with different rules: the sun (3×3 and a 0.12 blend), lamps (3×3 per lamp vote, 0.15),
