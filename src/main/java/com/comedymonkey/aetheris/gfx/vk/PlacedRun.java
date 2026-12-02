@@ -19,8 +19,8 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
  * What is kept here, in ordinary memory, is each instance as it is to be (its structure, its mask, its turn or scale and
  * its place relative to the camera) and its table entry, one after another with no gaps: an instance let go of has the
  * last one moved into its place. A structure's place relative to the camera is worked out again for all of them when the
- * camera has moved, in one tight pass over numbers kept for it, by the same sums as {@link TracedSun#placeSection} and
- * {@link TracedSun#placeScaled}, so to the bit the same places as those give.
+ * camera has moved, in one tight pass over numbers kept for it, by the same sums as {@link RayScene#placeSection} and
+ * {@link RayScene#placeScaled}, so to the bit the same places as those give.
  * <p>
  * Each frame in flight has its own region of the instance and table buffers, which the GPU reads while that frame is in
  * its hands; the tracer writes a frame's region only once it has waited for the frame that last used it. So a region still
@@ -145,8 +145,8 @@ final class PlacedRun {
 	}
 
 	/**
-	 * A section's structure, new or in place of the one it had: placed by its key, as TracedSun.placeSection places it, in
-	 * {@code mask}, with its table entry (TracedSun.tableEntry).
+	 * A section's structure, new or in place of the one it had: placed by its key, as RayScene.placeSection places it, in
+	 * {@code mask}, with its table entry (RayScene.tableEntry).
 	 *
 	 * @return whether it is in the run; not if the run is full
 	 */
@@ -173,7 +173,7 @@ final class PlacedRun {
 	/**
 	 * A structure placed by a placement of its own (a patch of far terrain), new or in place of the one it had: its
 	 * vertex goes to the placement's rows times it, plus where it was placed relative to the camera, as
-	 * TracedSun.placeScaled places it; in {@code mask}, with these instance flags and its table entry.
+	 * RayScene.placeScaled places it; in {@code mask}, with these instance flags and its table entry.
 	 *
 	 * @return whether it is in the run; not if the run is full
 	 */
@@ -216,7 +216,7 @@ final class PlacedRun {
 		MemoryUtil.memPutInt(instance + NUMBER_AND_MASK, base + index & 0xFFFFFF | mask << 24);
 		MemoryUtil.memPutInt(instance + FLAGS, flags << 24);
 		MemoryUtil.memPutLong(instance + STRUCTURE, structureAddress);
-		TracedSun.tableEntry(tableEntry(index), meshAddress, holedFirst, kinds, tintAddress);
+		RayScene.tableEntry(tableEntry(index), meshAddress, holedFirst, kinds, tintAddress);
 		changed(index);
 	}
 
@@ -329,7 +329,7 @@ final class PlacedRun {
 		placesVersion++;
 	}
 
-	/** A section's place relative to the camera: the sums of TracedSun.placeSection, which the tests hold this to. */
+	/** A section's place relative to the camera: the sums of RayScene.placeSection, which the tests hold this to. */
 	private void placeSection(int index) {
 		long instance = instance(index);
 		MemoryUtil.memPutFloat(instance + PLACE_X, blockX[index] - cameraBlockX + TerrainVertex.POSITION_MIN - fractionX);
@@ -337,7 +337,7 @@ final class PlacedRun {
 		MemoryUtil.memPutFloat(instance + PLACE_Z, blockZ[index] - cameraBlockZ + TerrainVertex.POSITION_MIN - fractionZ);
 	}
 
-	/** A placed structure's place relative to the camera: the sums of TracedSun.placeScaled. */
+	/** A placed structure's place relative to the camera: the sums of RayScene.placeScaled. */
 	private void placePlaced(int index) {
 		long instance = instance(index);
 		MemoryUtil.memPutFloat(instance + PLACE_X, (float) (worldX[index] - cameraX));

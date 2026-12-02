@@ -1174,8 +1174,8 @@ final class LampKeeping {
 	 * @param rays     the ray shader's pipeline (it makes the pictures, MODE_NEAR), with the set bound to it
 	 * @param push     the frame's push constants as the rays have them (changed here for each picture, and put back)
 	 */
-	boolean record(VkCommandBuffer commandBuffer, MemoryStack stack, Frame frame, VulkanDevice.DescriptorSet set, StructureBook<?, TracedSun.Held> sections,
-		StructureBook<?, TracedSun.Held> moving, List<ShapeSet> shapeSets, VulkanDevice.ComputePipeline rays, ByteBuffer push) {
+	boolean record(VkCommandBuffer commandBuffer, MemoryStack stack, Frame frame, VulkanDevice.DescriptorSet set, StructureBook<?, RayScene.Held> sections,
+		StructureBook<?, RayScene.Held> moving, List<ShapeSet> shapeSets, VulkanDevice.ComputePipeline rays, ByteBuffer push) {
 		long region = framesAt + (long) frame.slot() * FRAME_BYTES;
 		takeTold(frame.slot());
 		// (where the rays tell what they found, which the groups of pixels' lists of lamps count into whether the lamps are
@@ -1456,7 +1456,7 @@ final class LampKeeping {
 	}
 
 	/** How many jobs a section's quads take (0 for none: not built, or nothing in it). */
-	private static int jobsFor(TracedSun.Held one) {
+	private static int jobsFor(RayScene.Held one) {
 		if (one == null)
 			return 0;
 		return (one.meshQuads + QUADS_A_JOB - 1) / QUADS_A_JOB + (one.tintedQuads + QUADS_A_JOB - 1) / QUADS_A_JOB;
@@ -1464,10 +1464,10 @@ final class LampKeeping {
 
 	/**
 	 * Lists the jobs that mark a section's quads (its solid quads and those with holes, then its stained glass: every quad its
-	 * structure is built from) into the terrain's grid, its packed places taken to blocks as TracedSun.placeSection takes
+	 * structure is built from) into the terrain's grid, its packed places taken to blocks as RayScene.placeSection takes
 	 * them, from the window's first block in place of the camera.
 	 */
-	private int sectionJobs(long region, int count, long key, TracedSun.Held one, int originX, int originY, int originZ, boolean[] full) {
+	private int sectionJobs(long region, int count, long key, RayScene.Held one, int originX, int originY, int originZ, boolean[] full) {
 		if (one == null)
 			return count;
 		float[] rows = sectionRows(key, originX, originY, originZ);
@@ -1505,7 +1505,7 @@ final class LampKeeping {
 	 * Lists the jobs that hash a section's quads near one picture's lamp into the picture's word of the terrain near it
 	 * (JOB_TERRAIN): its solid quads and those with holes, then its stained glass, QUADS_A_JOB at a time.
 	 */
-	private static int terrainJobs(long region, int count, int slot, long key, TracedSun.Held one, int originX, int originY, int originZ, float[] lamp) {
+	private static int terrainJobs(long region, int count, int slot, long key, RayScene.Held one, int originX, int originY, int originZ, float[] lamp) {
 		if (one == null)
 			return count;
 		float[] rows = sectionRows(key, originX, originY, originZ);

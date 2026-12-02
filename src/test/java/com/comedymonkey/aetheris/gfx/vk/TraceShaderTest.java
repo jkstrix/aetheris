@@ -68,8 +68,14 @@ class TraceShaderTest {
 		shader = (String) field.get(null);
 	}
 
+	/** A constant of the tracer's: the frame's (TracedSun) or the ray scene's (RayScene). */
 	private static int constant(String name) throws ReflectiveOperationException {
-		Field field = TracedSun.class.getDeclaredField(name);
+		Field field;
+		try {
+			field = TracedSun.class.getDeclaredField(name);
+		} catch (NoSuchFieldException e) {
+			field = RayScene.class.getDeclaredField(name);
+		}
 		field.setAccessible(true);
 		return field.getInt(null);
 	}
@@ -238,7 +244,7 @@ class TraceShaderTest {
 			int quads = 3;
 			long indices = MemoryUtil.nmemAlloc(quads * 6L * Integer.BYTES);
 			try {
-				TracedSun.quadIndices(indices, quads);
+				RayScene.quadIndices(indices, quads);
 				for (int primitive = 0; primitive < quads * 2; primitive++)
 					for (int corner = 0; corner < 3; corner++)
 						assertEquals((primitive >> 1) * 4 + corners[primitive & 1][corner], MemoryUtil.memGetInt(indices + (primitive * 3L + corner) * 4),

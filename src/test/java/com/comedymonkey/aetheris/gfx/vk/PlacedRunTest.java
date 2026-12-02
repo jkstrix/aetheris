@@ -50,25 +50,25 @@ class PlacedRunTest {
 		runs.forEach(PlacedRun::close);
 	}
 
-	/** A section's instance and entry as the tracer wrote them before RT25, every frame (TracedSun.place, placeSection). */
+	/** A section's instance and entry as the tracer wrote them before RT25, every frame (RayScene.place, placeSection). */
 	private static void sectionAsBefore(long instance, long entry, int number, long key, long structure, long mesh, int holedFirst, int kinds, long tints,
 		int blockX, int blockY, int blockZ, float inX, float inY, float inZ) {
-		TracedSun.tableEntry(entry, mesh, holedFirst, kinds, tints);
+		RayScene.tableEntry(entry, mesh, holedFirst, kinds, tints);
 		MemoryUtil.memSet(instance, 0, INSTANCE);
 		lwjglNumber(instance, number);
 		lwjglMask(instance, MASK_TERRAIN);
 		lwjglFlags(instance, 0);
 		MemoryUtil.memPutLong(instance + 56, structure);
 		// (the transform is the instance's first field)
-		TracedSun.placeSection(instance, key, blockX, blockY, blockZ, inX, inY, inZ);
+		RayScene.placeSection(instance, key, blockX, blockY, blockZ, inX, inY, inZ);
 	}
 
-	/** A far patch's as the tracer wrote them before RT25, every frame (TracedSun.placeFar, placeScaled). */
+	/** A far patch's as the tracer wrote them before RT25, every frame (RayScene.placeFar, placeScaled). */
 	private static void farAsBefore(long instance, long entry, int number, StructureBook.Placement where, int flags, long structure, long mesh, int kinds,
 		double cameraX, double cameraY, double cameraZ) {
-		TracedSun.tableEntry(entry, mesh, 0, kinds, 0);
+		RayScene.tableEntry(entry, mesh, 0, kinds, 0);
 		MemoryUtil.memSet(instance, 0, INSTANCE);
-		TracedSun.placeScaled(instance, where, cameraX, cameraY, cameraZ);
+		RayScene.placeScaled(instance, where, cameraX, cameraY, cameraZ);
 		lwjglNumber(instance, number);
 		lwjglMask(instance, MASK_FAR);
 		lwjglFlags(instance, flags);
@@ -155,7 +155,7 @@ class PlacedRunTest {
 		for (int i = 0; i < 60; i++) {
 			int level = i % 4, blocks = com.comedymonkey.aetheris.far.render.FarMesher.COLUMNS << level;
 			long base = i % 2 == 0 ? 0 : 29_999_000;
-			places.add(TracedSun.farPlacement(level, base + (long) (random.nextInt(40) - 20) * blocks, -base + (long) (random.nextInt(40) - 20) * blocks));
+			places.add(RayScene.farPlacement(level, base + (long) (random.nextInt(40) - 20) * blocks, -base + (long) (random.nextInt(40) - 20) * blocks));
 		}
 		for (int round = 0; round < 20; round++) {
 			double x = (round % 2 == 0 ? 0 : 29_999_000) + random.nextDouble() * 500, y = 70 + random.nextDouble() * 50, z = -(round % 2 == 0 ? 0 : 29_999_000) + random.nextDouble() * 500;
@@ -242,7 +242,7 @@ class PlacedRunTest {
 			known.add(SectionKey.pack(random.nextInt(40) - 20, random.nextInt(8), random.nextInt(40) - 20));
 		List<StructureBook.Placement> patches = new ArrayList<>();
 		for (int i = 0; i < 300; i++)
-			patches.add(TracedSun.farPlacement(i % 3, (long) (random.nextInt(60) - 30) * 64, (long) (random.nextInt(60) - 30) * 64));
+			patches.add(RayScene.farPlacement(i % 3, (long) (random.nextInt(60) - 30) * 64, (long) (random.nextInt(60) - 30) * 64));
 		int blockX = 3, blockY = 70, blockZ = -9;
 		float inX = 0.5f, inY = 0.25f, inZ = 0.75f;
 		for (int frame = 1; frame <= 600; frame++) {
@@ -363,10 +363,10 @@ class PlacedRunTest {
 		throw new AssertionError("not in the run: " + key);
 	}
 
-	// ---- the tracer's books and the runs (TracedSun.bringUpToDate, bringFarUpToDate, nearestFirst)
+	// ---- the tracer's books and the runs (RayScene.bringUpToDate, bringFarUpToDate, nearestFirst)
 
-	private static TracedSun.Held held(StructureBook<Object, TracedSun.Held> book, long key, long structure) {
-		TracedSun.Held one = new TracedSun.Held();
+	private static RayScene.Held held(StructureBook<Object, RayScene.Held> book, long key, long structure) {
+		RayScene.Held one = new RayScene.Held();
 		one.key = key;
 		one.structureAddress = structure;
 		one.meshAddress = structure * 3;
@@ -375,14 +375,14 @@ class PlacedRunTest {
 		return one;
 	}
 
-	private static void build(StructureBook<Object, TracedSun.Held> book, long key, long structure) {
+	private static void build(StructureBook<Object, RayScene.Held> book, long key, long structure) {
 		book.store(key, "mesh");
 		book.built(book.nextPending(), held(book, key, structure));
 	}
 
 	@Test
 	void theSectionsRunIsTheSectionsBuiltLessThoseLeftOutEachAsItIsNow() {
-		StructureBook<Object, TracedSun.Held> book = StructureBook.inPlace(FRAMES, payload -> {}, built -> {});
+		StructureBook<Object, RayScene.Held> book = StructureBook.inPlace(FRAMES, payload -> {}, built -> {});
 		PlacedRun run = run(true, 1 << 16);
 		LongOpenHashSet touched = new LongOpenHashSet();
 		run.camera(0, 64, 0, 0, 0, 0, 0, 64, 0);
@@ -391,44 +391,44 @@ class PlacedRunTest {
 			build(book, key, key + 100);
 			touched.add(key);
 		}
-		LongOpenHashSet applied = TracedSun.bringUpToDate(run, book, touched, null, null, MASK_TERRAIN);
+		LongOpenHashSet applied = RayScene.bringUpToDate(run, book, touched, null, null, MASK_TERRAIN);
 		assertNull(applied);
 		assertEquals(4, run.count());
 		assertTrue(touched.isEmpty(), "what was touched is dealt with");
 		// stored again: shown no more until built (StructureBook.inPlace)
 		book.store(b, "mesh");
 		touched.add(b);
-		applied = TracedSun.bringUpToDate(run, book, touched, null, applied, MASK_TERRAIN);
+		applied = RayScene.bringUpToDate(run, book, touched, null, applied, MASK_TERRAIN);
 		assertTrue(!run.contains(b));
 		book.built(book.nextPending(), held(book, b, 555));
 		touched.add(b);
-		TracedSun.bringUpToDate(run, book, touched, null, applied, MASK_TERRAIN);
+		RayScene.bringUpToDate(run, book, touched, null, applied, MASK_TERRAIN);
 		assertEquals(555, MemoryUtil.memGetLong(run.instance(indexOf(run, b)) + 56), "the new build's structure");
-		// compacted: the same Held, a new structure (TracedSun.compact)
+		// compacted: the same Held, a new structure (RayScene.compact)
 		book.builtFor(c).structureAddress = 777;
 		touched.add(c);
-		TracedSun.bringUpToDate(run, book, touched, null, applied, MASK_TERRAIN);
+		RayScene.bringUpToDate(run, book, touched, null, applied, MASK_TERRAIN);
 		assertEquals(777, MemoryUtil.memGetLong(run.instance(indexOf(run, c)) + 56), "the compacted copy, from the frame it is made");
 		// at the limit d is left out, then a too; then none
 		LongOpenHashSet out = new LongOpenHashSet(new long[] {d});
-		applied = TracedSun.bringUpToDate(run, book, touched, out, applied, MASK_TERRAIN);
+		applied = RayScene.bringUpToDate(run, book, touched, out, applied, MASK_TERRAIN);
 		assertTrue(!run.contains(d) && run.contains(a) && run.count() == 3);
 		LongOpenHashSet out2 = new LongOpenHashSet(new long[] {a});
-		applied = TracedSun.bringUpToDate(run, book, touched, out2, applied, MASK_TERRAIN);
+		applied = RayScene.bringUpToDate(run, book, touched, out2, applied, MASK_TERRAIN);
 		assertTrue(run.contains(d) && !run.contains(a) && run.count() == 3, "d back, a out");
 		assertEquals(d + 100, MemoryUtil.memGetLong(run.instance(indexOf(run, d)) + 56));
-		applied = TracedSun.bringUpToDate(run, book, touched, null, applied, MASK_TERRAIN);
+		applied = RayScene.bringUpToDate(run, book, touched, null, applied, MASK_TERRAIN);
 		assertEquals(4, run.count());
 		// let go of
 		book.release(a);
 		touched.add(a);
-		TracedSun.bringUpToDate(run, book, touched, null, applied, MASK_TERRAIN);
+		RayScene.bringUpToDate(run, book, touched, null, applied, MASK_TERRAIN);
 		assertTrue(!run.contains(a) && run.count() == 3);
 	}
 
 	@Test
 	void farTerrainsRunIsThePatchesBuiltPlacedAndNotHiddenEachAsItIsShown() {
-		StructureBook<Object, TracedSun.Held> book = StructureBook.moving(FRAMES, payload -> {}, built -> {});
+		StructureBook<Object, RayScene.Held> book = StructureBook.moving(FRAMES, payload -> {}, built -> {});
 		PlacedRun run = run(false, 1 << 16);
 		LongOpenHashSet touched = new LongOpenHashSet();
 		Long2IntOpenHashMap how = new Long2IntOpenHashMap();
@@ -437,12 +437,12 @@ class PlacedRunTest {
 			build(book, patch, patch * 10);
 			touched.add(patch);
 		}
-		book.place(1, TracedSun.farPlacement(0, 0, 0));
-		book.place(2, TracedSun.farPlacement(0, 64, 0));
+		book.place(1, RayScene.farPlacement(0, 0, 0));
+		book.place(2, RayScene.farPlacement(0, 64, 0));
 		how.put(1, SunTracer.FAR_WHOLE);
 		how.put(2, SunTracer.FAR_PARTLY_COVERED);
 		how.put(3, SunTracer.FAR_WHOLE);
-		assertTrue(TracedSun.bringFarUpToDate(run, book, how, touched));
+		assertTrue(RayScene.bringFarUpToDate(run, book, how, touched));
 		assertEquals(2, run.count(), "3 is not placed");
 		int whole = flags(run.instance(indexOf(run, 1))), partly = flags(run.instance(indexOf(run, 2)));
 		assertEquals(org.lwjgl.vulkan.KHRAccelerationStructure.VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR, whole);
@@ -450,23 +450,23 @@ class PlacedRunTest {
 		assertEquals(MASK_FAR, mask(run.instance(0)));
 		how.put(1, SunTracer.FAR_HIDDEN);
 		touched.add(1);
-		TracedSun.bringFarUpToDate(run, book, how, touched);
+		RayScene.bringFarUpToDate(run, book, how, touched);
 		assertTrue(!run.contains(1) && run.contains(2));
 		// nearest first, over the ground to the nearest edge of each
 		Long2IntOpenHashMap size = new Long2IntOpenHashMap();
 		size.put(2, 64);
 		size.put(4, 64);
 		build(book, 4, 40);
-		book.place(4, TracedSun.farPlacement(0, -64, 0));
+		book.place(4, RayScene.farPlacement(0, -64, 0));
 		how.put(4, SunTracer.FAR_WHOLE);
 		touched.add(4);
-		TracedSun.bringFarUpToDate(run, book, how, touched);
+		RayScene.bringFarUpToDate(run, book, how, touched);
 		// the camera at x 10: patch 4 (-64 to 0) is 10 away, patch 2 (64 to 128) 54
-		int[] order = TracedSun.nearestFirst(run, book, size, 10, 10);
+		int[] order = RayScene.nearestFirst(run, book, size, 10, 10);
 		long first = order == null ? run.key(0) : run.key(order[0]);
 		assertEquals(4, first);
 		if (order != null)
 			run.reorder(order);
-		assertNull(TracedSun.nearestFirst(run, book, size, 10, 10), "in that order now");
+		assertNull(RayScene.nearestFirst(run, book, size, 10, 10), "in that order now");
 	}
 }

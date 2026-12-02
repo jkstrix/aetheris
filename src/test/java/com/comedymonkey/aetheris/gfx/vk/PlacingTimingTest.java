@@ -61,13 +61,13 @@ class PlacingTimingTest {
 
 	/** The world: the tracer's books of sections and far terrain, as they stand once built, and the frames' regions. */
 	private final class World {
-		final StructureBook<Object, TracedSun.Held> sections = StructureBook.inPlace(FRAMES, payload -> {}, built -> {});
-		final StructureBook<Object, TracedSun.Held> moving = StructureBook.moving(FRAMES, payload -> {}, built -> {});
-		final StructureBook<Object, TracedSun.Held> far = StructureBook.moving(FRAMES, payload -> {}, built -> {});
+		final StructureBook<Object, RayScene.Held> sections = StructureBook.inPlace(FRAMES, payload -> {}, built -> {});
+		final StructureBook<Object, RayScene.Held> moving = StructureBook.moving(FRAMES, payload -> {}, built -> {});
+		final StructureBook<Object, RayScene.Held> far = StructureBook.moving(FRAMES, payload -> {}, built -> {});
 		final Long2IntOpenHashMap farHow = new Long2IntOpenHashMap(), farSize = new Long2IntOpenHashMap();
 		final long[] sectionKeys = new long[SECTIONS];
 		final long instances = allocate((long) MOST * INSTANCE * FRAMES), table = allocate((long) MOST * ENTRY * FRAMES);
-		final long farFrames = allocate((long) TracedSun.FAR_FRAME_BYTES * FRAMES), farCover = allocate(2048);
+		final long farFrames = allocate((long) RayScene.FAR_FRAME_BYTES * FRAMES), farCover = allocate(2048);
 		/** What the tracer marks as touched as sections and patches are stored and built (for after). */
 		final LongOpenHashSet sectionsTouched = new LongOpenHashSet(), farTouched = new LongOpenHashSet();
 		final Random random = new Random(42);
@@ -87,15 +87,15 @@ class PlacingTimingTest {
 				long patch = 1_000_000L + i;
 				far.store(patch, "mesh");
 				far.built(far.nextPending(), held(patch));
-				far.place(patch, TracedSun.farPlacement(level, 1000 + (long) (random.nextInt(40) - 20) * blocks, -2000 + (long) (random.nextInt(40) - 20) * blocks));
+				far.place(patch, RayScene.farPlacement(level, 1000 + (long) (random.nextInt(40) - 20) * blocks, -2000 + (long) (random.nextInt(40) - 20) * blocks));
 				farHow.put(patch, i % 5 == 0 ? SunTracer.FAR_PARTLY_COVERED : SunTracer.FAR_WHOLE);
 				farSize.put(patch, blocks);
 				farTouched.add(patch);
 			}
 		}
 
-		TracedSun.Held held(long key) {
-			TracedSun.Held one = new TracedSun.Held();
+		RayScene.Held held(long key) {
+			RayScene.Held one = new RayScene.Held();
 			one.key = key;
 			one.structureAddress = nextStructure += 0x100;
 			one.meshAddress = one.structureAddress * 7;
@@ -167,7 +167,7 @@ class PlacingTimingTest {
 
 	/** Shapes.place as it stands, for a set of shapes taken at {@code anchor}, with this structure. */
 	private static boolean placeShapes(long instancesScratch, long tableScratch, int count, long structure, double[] anchor, Camera camera) {
-		TracedSun.shapeEntry(tableScratch + (long) count * ENTRY, structure * 3);
+		RayScene.shapeEntry(tableScratch + (long) count * ENTRY, structure * 3);
 		Wrapper instance = new Wrapper(instancesScratch + (long) count * INSTANCE);
 		MemoryUtil.memSet(instance.address, 0, INSTANCE);
 		Wrapper transform = new Wrapper(instance.address);
@@ -184,9 +184,9 @@ class PlacingTimingTest {
 		return true;
 	}
 
-	/** TracedSun.writeFarFrame as it stands. */
+	/** RayScene.writeFarFrame as it stands. */
 	private static void writeFarFrame(World world, int slot, Camera camera, int farPlaced) {
-		long at = world.farFrames + (long) slot * TracedSun.FAR_FRAME_BYTES;
+		long at = world.farFrames + (long) slot * RayScene.FAR_FRAME_BYTES;
 		MemoryUtil.memPutInt(at, camera.blockX());
 		MemoryUtil.memPutInt(at + 4, camera.blockY());
 		MemoryUtil.memPutInt(at + 8, camera.blockZ());
@@ -208,7 +208,7 @@ class PlacingTimingTest {
 
 	/** The placing as it was: every instance written anew every frame. */
 	private final class Before implements Placing {
-		private record FarShown(TracedSun.Held one, StructureBook.Placement where, int how, double distance) {}
+		private record FarShown(RayScene.Held one, StructureBook.Placement where, int how, double distance) {}
 
 		final World world;
 		final long instancesScratch = allocate((long) MOST * INSTANCE), tableScratch = allocate((long) MOST * ENTRY);
@@ -219,10 +219,10 @@ class PlacingTimingTest {
 			this.world = world;
 		}
 
-		private Wrapper place(TracedSun.Held one) {
+		private Wrapper place(RayScene.Held one) {
 			if (placedCount >= placeRoom)
 				return null;
-			TracedSun.tableEntry(tableScratch + (long) placedCount * ENTRY, one.meshAddress, one.holedFirst, one.kinds, one.tintAddress);
+			RayScene.tableEntry(tableScratch + (long) placedCount * ENTRY, one.meshAddress, one.holedFirst, one.kinds, one.tintAddress);
 			Wrapper instance = new Wrapper(instancesScratch + (long) placedCount * INSTANCE);
 			MemoryUtil.memSet(instance.address, 0, INSTANCE);
 			PlacedRunTest.lwjglNumber(instance.address, placedCount);
@@ -237,14 +237,14 @@ class PlacingTimingTest {
 		public int place(int slot, Camera camera) {
 			placedCount = 0;
 			int shapes = 2;
-			placeRoom = TracedSun.roomForSections(shapes, 0);
+			placeRoom = RayScene.roomForSections(shapes, 0);
 			world.moving.forEachShown((structure, one, where) -> {
 				Wrapper instance = place(one);
 				if (instance != null)
-					TracedSun.placeMoving(new Wrapper(instance.address).address, where, camera.x(), camera.y(), camera.z());
+					RayScene.placeMoving(new Wrapper(instance.address).address, where, camera.x(), camera.y(), camera.z());
 			});
 			// (sectionsLeftOut: all fit, as here)
-			LongOpenHashSet out = world.sections.builtCount() <= TracedSun.roomForSections(shapes, placedCount) ? null : new LongOpenHashSet();
+			LongOpenHashSet out = world.sections.builtCount() <= RayScene.roomForSections(shapes, placedCount) ? null : new LongOpenHashSet();
 			int blockX = camera.blockX(), blockY = camera.blockY(), blockZ = camera.blockZ();
 			float inX = camera.inX(), inY = camera.inY(), inZ = camera.inZ();
 			world.sections.forEachShown((section, one, unplaced) -> {
@@ -252,7 +252,7 @@ class PlacingTimingTest {
 					return;
 				Wrapper instance = place(one);
 				if (instance != null)
-					TracedSun.placeSection(new Wrapper(instance.address).address, section, blockX, blockY, blockZ, inX, inY, inZ);
+					RayScene.placeSection(new Wrapper(instance.address).address, section, blockX, blockY, blockZ, inX, inY, inZ);
 			});
 			int count = placedCount;
 			if (placeShapes(instancesScratch, tableScratch, count, 0xE0, ENTITIES, camera))
@@ -282,10 +282,10 @@ class PlacingTimingTest {
 			for (FarShown shown : farShownNow) {
 				if (count >= MOST)
 					break;
-				TracedSun.tableEntry(tableScratch + (long) count * ENTRY, shown.one().meshAddress, 0, shown.one().kinds, 0);
+				RayScene.tableEntry(tableScratch + (long) count * ENTRY, shown.one().meshAddress, 0, shown.one().kinds, 0);
 				Wrapper instance = new Wrapper(instancesScratch + (long) count * INSTANCE);
 				MemoryUtil.memSet(instance.address, 0, INSTANCE);
-				TracedSun.placeScaled(new Wrapper(instance.address).address, shown.where(), cameraX, cameraY, cameraZ);
+				RayScene.placeScaled(new Wrapper(instance.address).address, shown.where(), cameraX, cameraY, cameraZ);
 				PlacedRunTest.lwjglNumber(instance.address, count);
 				PlacedRunTest.lwjglMask(instance.address, MASK_FAR);
 				PlacedRunTest.lwjglFlags(instance.address, shown.how() == SunTracer.FAR_PARTLY_COVERED ? 0x08 : 0x04);
@@ -315,23 +315,23 @@ class PlacingTimingTest {
 		public int place(int slot, Camera camera) {
 			long instancesRegion = world.instances(slot), tableRegion = world.table(slot);
 			int shapes = 2;
-			placeRoom = TracedSun.roomForSections(shapes, 0);
+			placeRoom = RayScene.roomForSections(shapes, 0);
 			int[] shown = {0};
 			world.moving.forEachShown((structure, one, where) -> shown[0]++);
 			int movingPlaced = Math.min(shown[0], placeRoom);
-			LongOpenHashSet out = world.sections.builtCount() <= TracedSun.roomForSections(shapes, movingPlaced) ? null : new LongOpenHashSet();
+			LongOpenHashSet out = world.sections.builtCount() <= RayScene.roomForSections(shapes, movingPlaced) ? null : new LongOpenHashSet();
 			sectionRun.camera(camera.blockX(), camera.blockY(), camera.blockZ(), camera.inX(), camera.inY(), camera.inZ(), camera.x(), camera.y(), camera.z());
-			leftOutApplied = TracedSun.bringUpToDate(sectionRun, world.sections, world.sectionsTouched, out, leftOutApplied, MASK_TERRAIN);
+			leftOutApplied = RayScene.bringUpToDate(sectionRun, world.sections, world.sectionsTouched, out, leftOutApplied, MASK_TERRAIN);
 			int count = sectionRun.count();
 			sectionRun.writeTo(slot, count, instancesRegion, tableRegion);
 			// placeFar
-			int room = TracedSun.roomForSections(shapes, movingPlaced);
+			int room = RayScene.roomForSections(shapes, movingPlaced);
 			farRun.camera(0, 0, 0, 0, 0, 0, camera.x(), camera.y(), camera.z());
 			farRun.moveTo(count);
-			TracedSun.bringFarUpToDate(farRun, world.far, world.farHow, world.farTouched);
+			RayScene.bringFarUpToDate(farRun, world.far, world.farHow, world.farTouched);
 			int fits = Math.max(Math.min(farRun.count(), room - count), 0);
 			if (fits < farRun.count()) {
-				int[] order = TracedSun.nearestFirst(farRun, world.far, world.farSize, camera.x(), camera.z());
+				int[] order = RayScene.nearestFirst(farRun, world.far, world.farSize, camera.x(), camera.z());
 				if (order != null)
 					farRun.reorder(order);
 			}

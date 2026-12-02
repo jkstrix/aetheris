@@ -20,7 +20,7 @@ import com.comedymonkey.aetheris.scene.SectionKey;
 import com.comedymonkey.aetheris.terrain.StructureBook;
 
 /**
- * What the ray tracer (TracedSun) works out on the CPU before anything goes to Vulkan, checked without a graphics card:
+ * What the ray tracer (TracedSun, its ray scene RayScene) works out on the CPU before anything goes to Vulkan, checked without a graphics card:
  * how its slabs hand out and take back memory, which blended quads colour light, the order a moving structure's quads
  * are copied in, the table entry each structure has and how the ray shader reads it back, and where each structure is
  * placed relative to the camera. What it then asks of the GPU (building the structures, sending the rays) needs one, and
@@ -42,7 +42,7 @@ class TracedSunTest {
 	}
 
 	private static int constant(String name) throws ReflectiveOperationException {
-		Field field = TracedSun.class.getDeclaredField(name);
+		Field field = RayScene.class.getDeclaredField(name);
 		field.setAccessible(true);
 		return field.getInt(null);
 	}
@@ -52,10 +52,10 @@ class TracedSunTest {
 	/** A slab of {@code blockBytes} blocks that counts the blocks it makes (which here are nothing: no GPU). */
 	private static final class Slabs {
 		int made;
-		final TracedSun.Slab slab;
+		final RayScene.Slab slab;
 
 		Slabs(long blockBytes) {
-			slab = new TracedSun.Slab(blockBytes, () -> {
+			slab = new RayScene.Slab(blockBytes, () -> {
 				made++;
 				return null;
 			});
@@ -123,7 +123,7 @@ class TracedSunTest {
 	void emptyBlocksAreGivenBackAllButOneAndTheirNumbersUsedAgain() {
 		List<Integer> givenBack = new ArrayList<>();
 		int[] made = {0};
-		TracedSun.Slab slab = new TracedSun.Slab(1024, () -> {
+		RayScene.Slab slab = new RayScene.Slab(1024, () -> {
 			made[0]++;
 			return null;
 		}, block -> givenBack.add(made[0]));
@@ -155,10 +155,10 @@ class TracedSunTest {
 	void sectionsStructuresGoInSmallBlocksAndMovingOnesAndTheLargestInLargeOnes() throws ReflectiveOperationException {
 		long small = longConstant("STRUCTURE_BLOCK_BYTES"), large = longConstant("SLAB_BYTES");
 		assertTrue(small < large);
-		assertTrue(!TracedSun.inLargeSlab(false, 60_000), "a section's, about 60 kB");
-		assertTrue(!TracedSun.inLargeSlab(false, small), "one that fills a small block exactly");
-		assertTrue(TracedSun.inLargeSlab(false, small + 1), "one that would not fit one");
-		assertTrue(TracedSun.inLargeSlab(true, 1000), "a moving structure's, however small");
+		assertTrue(!RayScene.inLargeSlab(false, 60_000), "a section's, about 60 kB");
+		assertTrue(!RayScene.inLargeSlab(false, small), "one that fills a small block exactly");
+		assertTrue(RayScene.inLargeSlab(false, small + 1), "one that would not fit one");
+		assertTrue(RayScene.inLargeSlab(true, 1000), "a moving structure's, however small");
 		// (a section's mesh has at most a quad for each face of each of its 4,096 blocks, say twice that with plants and the
 		// like: at a generous 100 bytes a triangle (the owner's world has 62, 237 MB over 3.8 million) it fits a small block)
 		assertTrue(2L * 6 * 4096 * 2 * 100 < small);
@@ -166,13 +166,13 @@ class TracedSunTest {
 
 	@Test
 	void aStructureIsCompactedOnlyWhenItsCompactedSizeTakesFewerOfTheSlabsPieces() {
-		assertTrue(TracedSun.worthCompacting(100_000, 48_000), "about half, as the card usually says");
-		assertTrue(TracedSun.worthCompacting(1024, 768));
-		assertTrue(!TracedSun.worthCompacting(1024, 1000), "both round up to 1024: nothing saved");
-		assertTrue(!TracedSun.worthCompacting(1024, 1024));
-		assertTrue(!TracedSun.worthCompacting(1024, 2048), "a card that says larger is not believed");
-		assertTrue(!TracedSun.worthCompacting(1024, 0), "no answer");
-		assertTrue(!TracedSun.worthCompacting(1024, -1));
+		assertTrue(RayScene.worthCompacting(100_000, 48_000), "about half, as the card usually says");
+		assertTrue(RayScene.worthCompacting(1024, 768));
+		assertTrue(!RayScene.worthCompacting(1024, 1000), "both round up to 1024: nothing saved");
+		assertTrue(!RayScene.worthCompacting(1024, 1024));
+		assertTrue(!RayScene.worthCompacting(1024, 2048), "a card that says larger is not believed");
+		assertTrue(!RayScene.worthCompacting(1024, 0), "no answer");
+		assertTrue(!RayScene.worthCompacting(1024, -1));
 	}
 
 	@Test
@@ -181,30 +181,30 @@ class TracedSunTest {
 		long largest = (1L << 18) * QUAD;
 		assertTrue(largest <= longConstant("COPY_SLAB_BYTES"), "the most quads a structure may have fit one block: " + largest);
 		// (and a patch of far terrain's vertices, and its records, a block of far terrain's slabs)
-		assertTrue((1L << 18) * com.comedymonkey.aetheris.far.render.FarRayMesh.QUAD_BYTES <= TracedSun.FAR_SLAB_BYTES, "far terrain's vertices");
-		assertTrue((1L << 18) * com.comedymonkey.aetheris.far.render.FarRayMesh.RECORD_BYTES <= TracedSun.FAR_SLAB_BYTES, "far terrain's records");
+		assertTrue((1L << 18) * com.comedymonkey.aetheris.far.render.FarRayMesh.QUAD_BYTES <= RayScene.FAR_SLAB_BYTES, "far terrain's vertices");
+		assertTrue((1L << 18) * com.comedymonkey.aetheris.far.render.FarRayMesh.RECORD_BYTES <= RayScene.FAR_SLAB_BYTES, "far terrain's records");
 		// (one larger than a frame's share of the staging memory would wait at the head of the line for room that never
 		// comes, and nothing after it would be built: it is built alone, first in its frame, with staging of its own)
 		long share = longConstant("STAGING_BYTES") / constant("FRAMES");
 		assertTrue(largest > share, "the share is smaller than the largest structure since RT-A8, so the way round it is needed");
-		assertEquals(TracedSun.ROOM_OWN, TracedSun.room(0, largest, share, true), "first in its frame: built with memory of its own");
-		assertEquals(TracedSun.ROOM_LATER, TracedSun.room(1000, largest, share, false), "after others: in a frame of its own, first");
+		assertEquals(RayScene.ROOM_OWN, RayScene.room(0, largest, share, true), "first in its frame: built with memory of its own");
+		assertEquals(RayScene.ROOM_LATER, RayScene.room(1000, largest, share, false), "after others: in a frame of its own, first");
 	}
 
 	@Test
 	void aBuildTakesTheFramesShareWhileItFitsAndWaitsOtherwise() {
 		long share = 1000;
-		assertEquals(TracedSun.ROOM_SHARED, TracedSun.room(0, 400, share, true));
-		assertEquals(TracedSun.ROOM_SHARED, TracedSun.room(600, 400, share, false), "to the last byte");
-		assertEquals(TracedSun.ROOM_LATER, TracedSun.room(601, 400, share, false), "the next frame");
-		assertEquals(TracedSun.ROOM_SHARED, TracedSun.room(1000, 0, share, false), "nothing to copy takes no room");
-		assertEquals(TracedSun.ROOM_SHARED, TracedSun.room(0, share, share, true), "the whole share is still the share");
-		assertEquals(TracedSun.ROOM_OWN, TracedSun.room(0, share + 1, share, true), "larger than all of it, first: its own");
-		assertEquals(TracedSun.ROOM_LATER, TracedSun.room(0, share + 1, share, false), "larger, after another that took nothing");
+		assertEquals(RayScene.ROOM_SHARED, RayScene.room(0, 400, share, true));
+		assertEquals(RayScene.ROOM_SHARED, RayScene.room(600, 400, share, false), "to the last byte");
+		assertEquals(RayScene.ROOM_LATER, RayScene.room(601, 400, share, false), "the next frame");
+		assertEquals(RayScene.ROOM_SHARED, RayScene.room(1000, 0, share, false), "nothing to copy takes no room");
+		assertEquals(RayScene.ROOM_SHARED, RayScene.room(0, share, share, true), "the whole share is still the share");
+		assertEquals(RayScene.ROOM_OWN, RayScene.room(0, share + 1, share, true), "larger than all of it, first: its own");
+		assertEquals(RayScene.ROOM_LATER, RayScene.room(0, share + 1, share, false), "larger, after another that took nothing");
 	}
 
 	private static long longConstant(String name) throws ReflectiveOperationException {
-		Field field = TracedSun.class.getDeclaredField(name);
+		Field field = RayScene.class.getDeclaredField(name);
 		field.setAccessible(true);
 		return field.getLong(null);
 	}
@@ -236,25 +236,25 @@ class TracedSunTest {
 	void stainedGlassColoursLightAndWaterAndPortalsDoNot() {
 		ByteBuffer blended = quads(0, TerrainVertex.FLAG_FLUID, TerrainVertex.FLAG_CUTOUT, TerrainVertex.FLAG_RIFT, TerrainVertex.FLAG_FLUID | TerrainVertex.FLAG_EMITS, 0);
 		long from = MemoryUtil.memAddress(blended);
-		assertEquals(3, TracedSun.tintedQuads(from, 6), "the glass, and the glass with holes; not water, a portal, or lava's surface");
+		assertEquals(3, RayScene.tintedQuads(from, 6), "the glass, and the glass with holes; not water, a portal, or lava's surface");
 		long to = allocate(3 * QUAD);
-		TracedSun.copyTinted(from, 6, to);
+		RayScene.copyTinted(from, 6, to);
 		assertArrayEquals(new int[] {0, 2, 5}, materials(to, 3), "in the order given");
 		for (int i = 0; i < QUAD; i++)
 			assertEquals(MemoryUtil.memGetByte(from + 2 * QUAD + i), MemoryUtil.memGetByte(to + QUAD + i), "copied as they are, byte " + i);
-		assertEquals(0, TracedSun.tintedQuads(from, 0));
+		assertEquals(0, RayScene.tintedQuads(from, 0));
 	}
 
 	@Test
 	void aMovingStructuresQuadsAreCopiedThoseWithNoHolesFirstEachRunInTheOrderGiven() {
 		ByteBuffer mesh = quads(0, TerrainVertex.FLAG_CUTOUT, 0, TerrainVertex.FLAG_CUTOUT | TerrainVertex.FLAG_EMITS, TerrainVertex.FLAG_FLUID);
 		long from = MemoryUtil.memAddress(mesh);
-		assertEquals(2, TracedSun.holedQuads(from, 5), "a quad with holes is one whose first corner says so, whatever else it says");
+		assertEquals(2, RayScene.holedQuads(from, 5), "a quad with holes is one whose first corner says so, whatever else it says");
 		long to = allocate(5 * QUAD);
-		assertEquals(to + 5 * QUAD, TracedSun.copyHoledLast(from, 5, to), "where the copy ends: the stained glass goes on from there");
+		assertEquals(to + 5 * QUAD, RayScene.copyHoledLast(from, 5, to), "where the copy ends: the stained glass goes on from there");
 		assertArrayEquals(new int[] {0, 2, 4, 1, 3}, materials(to, 5));
-		assertEquals(0, TracedSun.holedQuads(from, 0));
-		assertEquals(to, TracedSun.copyHoledLast(from, 0, to));
+		assertEquals(0, RayScene.holedQuads(from, 0));
+		assertEquals(to, RayScene.copyHoledLast(from, 0, to));
 	}
 
 	// ---- the table the ray shader reads
@@ -288,7 +288,7 @@ class TracedSunTest {
 					if (solidQuads + holedQuads + tintedQuads == 0)
 						continue;
 					String what = solidQuads + " solid, " + holedQuads + " with holes, " + tintedQuads + " stained glass";
-					TracedSun.tableEntry(entry, solidQuads + holedQuads > 0 ? mesh : 0, solidQuads * 4, TracedSun.kinds(solidQuads, holedQuads, tintedQuads),
+					RayScene.tableEntry(entry, solidQuads + holedQuads > 0 ? mesh : 0, solidQuads * 4, RayScene.kinds(solidQuads, holedQuads, tintedQuads),
 						tintedQuads > 0 ? glass : 0);
 					// the geometries are built solid, with holes, stained glass, those with no quads left out
 					List<int[]> geometries = new ArrayList<>();
@@ -316,7 +316,7 @@ class TracedSunTest {
 		// (each frame's table is written over the one three frames before: an entry must leave nothing of that one's)
 		long entry = allocate(constant("TABLE_ENTRY_BYTES"));
 		MemoryUtil.memSet(entry, 0xFF, constant("TABLE_ENTRY_BYTES"));
-		TracedSun.tableEntry(entry, 0, 0, 0, 0);
+		RayScene.tableEntry(entry, 0, 0, 0, 0);
 		for (int i = 0; i < constant("TABLE_ENTRY_BYTES"); i++)
 			assertEquals(0, MemoryUtil.memGetByte(entry + i), "a structure's entry leaves nothing of the last frame's: byte " + i);
 	}
@@ -327,7 +327,7 @@ class TracedSunTest {
 		long entry = allocate(bytes);
 		MemoryUtil.memSet(entry, 0xFF, bytes);
 		long looks = 0x0000_7F12_3456_7800L;
-		TracedSun.shapeEntry(entry, looks);
+		RayScene.shapeEntry(entry, looks);
 		// read as the shader reads it: section[at] is xyzw, four words; the looks' address in x and y, the mark in w
 		int[] first = new int[4], second = new int[4];
 		for (int i = 0; i < 4; i++) {
@@ -339,11 +339,11 @@ class TracedSunTest {
 		assertEquals(mark, first[3], "the mark where a structure's kinds are");
 		assertArrayEquals(new int[4], second, "and nothing of the last frame's in the rest");
 		// No structure's kinds have that bit: two bits a geometry, solid, holed and stained glass at most.
-		int most = TracedSun.kinds(5, 3, 2);
+		int most = RayScene.kinds(5, 3, 2);
 		assertEquals(0, most & mark, "a structure with every kind of geometry");
 		assertTrue(Integer.bitCount(mark) == 1 && (mark & 0xFFFF) == 0, "one bit, far above the kinds");
 		// and none known: the address is nothing, and the shader gives a mid grey
-		TracedSun.shapeEntry(entry, 0);
+		RayScene.shapeEntry(entry, 0);
 		assertEquals(0, MemoryUtil.memGetLong(entry));
 		assertEquals(mark, MemoryUtil.memGetInt(entry + 12));
 	}
@@ -371,7 +371,7 @@ class TracedSunTest {
 		long matrix = allocate(48);
 		long section = SectionKey.pack(-7, 4, 1250);
 		// the camera at (-100.25, 70.5, 20005.75): the block it is in, and where in that block
-		TracedSun.placeSection(matrix, section, -101, 70, 20005, 0.75f, 0.5f, 0.75f);
+		RayScene.placeSection(matrix, section, -101, 70, 20005, 0.75f, 0.5f, 0.75f);
 		for (int i : new int[] {1, 2, 4, 6, 8, 9})
 			assertEquals(0, MemoryUtil.memGetFloat(matrix + i * 4L), "a section is not turned: entry " + i + " is left as it was");
 		for (float local : new float[] {-2, 0, 7.5f, 16, 18}) {
@@ -389,7 +389,7 @@ class TracedSunTest {
 		float[] turned = {0, 0, 1, 0, 1, 0, -1, 0, 0};
 		StructureBook.Placement where = new StructureBook.Placement(turned, 30_000.5, 64.25, -12_000.125);
 		double cameraX = 29_990, cameraY = 70, cameraZ = -12_010;
-		TracedSun.placeMoving(matrix, where, cameraX, cameraY, cameraZ);
+		RayScene.placeMoving(matrix, where, cameraX, cameraY, cameraZ);
 		float[][] locals = {{0, 0, 0}, {1, 0, 0}, {0, 0, 1}, {3.5f, 2, -1.5f}, {-2, 18, 17}};
 		for (float[] local : locals) {
 			double[] at = placed(matrix, TerrainVertex.packPosition(local[0]), TerrainVertex.packPosition(local[1]), TerrainVertex.packPosition(local[2]));
@@ -405,7 +405,7 @@ class TracedSunTest {
 	void aMovingStructureMayBeScaledAsWellAsTurned() {
 		long matrix = allocate(48);
 		float[] doubled = {2, 0, 0, 0, 2, 0, 0, 0, 2};
-		TracedSun.placeMoving(matrix, new StructureBook.Placement(doubled, 10, 20, 30), 10, 20, 30);
+		RayScene.placeMoving(matrix, new StructureBook.Placement(doubled, 10, 20, 30), 10, 20, 30);
 		double[] at = placed(matrix, TerrainVertex.packPosition(3), TerrainVertex.packPosition(-1), TerrainVertex.packPosition(0));
 		assertEquals(6, at[0], 2e-3);
 		assertEquals(-2, at[1], 2e-3);
@@ -417,10 +417,10 @@ class TracedSunTest {
 	@Test
 	void theShapesAndTheMovingStructuresHaveTheirPlacesBeforeTheSections() throws ReflectiveOperationException {
 		int most = constant("MOST_INSTANCES");
-		assertEquals(most - 3, TracedSun.roomForSections(3, 0), "the entities, the block entities and Flywheel's parts: one each");
-		assertEquals(most - 3 - 40, TracedSun.roomForSections(3, 40), "and every moving structure placed");
-		assertEquals(most, TracedSun.roomForSections(0, 0));
-		assertEquals(0, TracedSun.roomForSections(3, most), "never less than none");
+		assertEquals(most - 3, RayScene.roomForSections(3, 0), "the entities, the block entities and Flywheel's parts: one each");
+		assertEquals(most - 3 - 40, RayScene.roomForSections(3, 40), "and every moving structure placed");
+		assertEquals(most, RayScene.roomForSections(0, 0));
+		assertEquals(0, RayScene.roomForSections(3, most), "never less than none");
 	}
 
 	@Test
@@ -431,14 +431,14 @@ class TracedSunTest {
 			keys.add(SectionKey.pack(x, 4, 0));
 		keys.add(SectionKey.pack(0, -4, 0));
 		long[] given = keys.stream().mapToLong(Long::longValue).toArray();
-		long[] out = TracedSun.farthest(given, given.length, 7, 0, 4, 0);
+		long[] out = RayScene.farthest(given, given.length, 7, 0, 4, 0);
 		// distances: 0..9 along the line, 8 below; room for seven keeps 0 to 6
 		assertArrayEquals(new long[] {SectionKey.pack(7, 4, 0), SectionKey.pack(0, -4, 0), SectionKey.pack(8, 4, 0), SectionKey.pack(9, 4, 0)}, out,
 			"those beyond the seventh nearest, nearest first; the one below is as far as the eighth along and comes before it by key");
-		assertEquals(0, TracedSun.farthest(given, given.length, 11, 0, 4, 0).length, "all fit: none left out");
-		assertEquals(0, TracedSun.farthest(given, given.length, 50, 0, 4, 0).length);
-		assertEquals(11, TracedSun.farthest(given, given.length, 0, 0, 4, 0).length, "no room: every one");
-		assertEquals(2, TracedSun.farthest(given, 5, 3, 0, 4, 0).length, "only the first count of the keys are counted");
+		assertEquals(0, RayScene.farthest(given, given.length, 11, 0, 4, 0).length, "all fit: none left out");
+		assertEquals(0, RayScene.farthest(given, given.length, 50, 0, 4, 0).length);
+		assertEquals(11, RayScene.farthest(given, given.length, 0, 0, 4, 0).length, "no room: every one");
+		assertEquals(2, RayScene.farthest(given, 5, 3, 0, 4, 0).length, "only the first count of the keys are counted");
 	}
 
 	@Test
@@ -447,7 +447,7 @@ class TracedSunTest {
 		long[] keys = new long[2000];
 		for (int i = 0; i < keys.length; i++)
 			keys[i] = SectionKey.pack(random.nextInt(81) - 40, random.nextInt(24) - 4, random.nextInt(81) - 40);
-		long[] first = TracedSun.farthest(keys, keys.length, 1500, 3, 4, -2);
+		long[] first = RayScene.farthest(keys, keys.length, 1500, 3, 4, -2);
 		assertEquals(500, first.length);
 		for (int round = 0; round < 5; round++) {
 			for (int i = keys.length - 1; i > 0; i--) {
@@ -456,7 +456,7 @@ class TracedSunTest {
 				keys[i] = keys[j];
 				keys[j] = swap;
 			}
-			assertArrayEquals(first, TracedSun.farthest(keys, keys.length, 1500, 3, 4, -2), "the same answer for the same sections in another order");
+			assertArrayEquals(first, RayScene.farthest(keys, keys.length, 1500, 3, 4, -2), "the same answer for the same sections in another order");
 		}
 		// and every one kept is no farther than every one left out
 		java.util.Set<Long> left = new java.util.HashSet<>();
@@ -484,7 +484,7 @@ class TracedSunTest {
 		for (int level = 0; level <= 3; level++) {
 			int blocks = com.comedymonkey.aetheris.far.render.FarMesher.COLUMNS << level;
 			long originX = Math.floorDiv((long) cameraX, blocks) * blocks + 3L * blocks, originZ = Math.floorDiv((long) cameraZ, blocks) * blocks - 2L * blocks;
-			TracedSun.placeScaled(matrix, TracedSun.farPlacement(level, originX, originZ), cameraX, cameraY, cameraZ);
+			RayScene.placeScaled(matrix, RayScene.farPlacement(level, originX, originZ), cameraX, cameraY, cameraZ);
 			for (int column : new int[] {0, 13, 64})
 				for (int y : new int[] {-64, 70, 319, 4095, -4096}) {
 					// packed as far.render.FarRayMesh packs them
@@ -504,7 +504,7 @@ class TracedSunTest {
 	void theShaderFindsAFarPatchsQuadsAsOneGeometryOfItsOwnKind() throws ReflectiveOperationException {
 		long entry = allocate(constant("TABLE_ENTRY_BYTES"));
 		long mesh = 0x0000_7F55_0000_1200L;
-		TracedSun.tableEntry(entry, mesh, 0, constant("KIND_FAR"), 0);
+		RayScene.tableEntry(entry, mesh, 0, constant("KIND_FAR"), 0);
 		for (int quad = 0; quad < 5; quad++)
 			for (int triangle = 0; triangle < 2; triangle++) {
 				long[] found = quadAt(entry, 0, quad * 2 + triangle);

@@ -356,11 +356,11 @@ class EntityCaptureTest {
 
 	@Test
 	void whatIsWrittenDownIsWhatTheTracerTakesAndNoMoreThanItHasRoomFor() throws ReflectiveOperationException {
-		Class<?> tracer = Class.forName("com.comedymonkey.aetheris.gfx.vk.TracedSun");
+		Class<?> tracer = Class.forName("com.comedymonkey.aetheris.gfx.vk.RayScene");
 		int most = (int) read(EntityCapture.class, "MOST_QUADS"), quadBytes = (int) read(EntityCapture.class, "QUAD_BYTES");
 		assertEquals(most * com.comedymonkey.aetheris.terrain.ShapeLooks.BYTES, writer().looks().capacity(), "a look for every quad");
 		assertTrue(writer().looks().isDirect());
-		// (the entities and the block entities have room for as many quads each: TracedSun.Shapes)
+		// (the entities and the block entities have room for as many quads each: RayScene.Shapes)
 		int tracerMost = (int) read(tracer, "MOST_SHAPE_QUADS"), cornerBytes = (int) read(tracer, "SHAPE_VERTEX_BYTES");
 		assertTrue(most <= tracerMost, "the tracer has room for every quad taken: " + most + " against " + tracerMost);
 		assertEquals(4 * cornerBytes, quadBytes, "four corners a quad, each as the tracer reads one (three floats)");
