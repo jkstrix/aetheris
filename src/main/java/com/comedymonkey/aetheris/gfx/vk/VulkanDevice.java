@@ -189,95 +189,8 @@ public final class VulkanDevice implements ComputeDevice {
 	/** How much can be on its way into {@link BufferUsage#DYNAMIC} buffers at once, before the GPU is waited for. */
 	private static final long STAGING_BYTES = 256 << 10;
 
-	/**
-	 * What every object the device hands out to be closed has: a name, and a close that lets it go, once. The user
-	 * makes sure the GPU has finished with an object before closing it, except where a kind says otherwise.
-	 */
-	public abstract class Resource implements GpuResource {
-		private final VulkanResources.Entry entry;
-
-		Resource(VulkanResources.Entry entry) {
-			this.entry = entry;
-		}
-
-		@Override
-		public String label() {
-			return entry.label();
-		}
-
-		@Override
-		public void close() {
-			// (descriptor sets kept for dispatches that bound it are of no more use, and would name a thing that is gone)
-			forgetBound(this);
-			entry.release();
-		}
-
-		final VulkanDevice device() {
-			return VulkanDevice.this;
-		}
-
-		/** @throws IllegalStateException once it is closed, so a closed object's handle is never handed to Vulkan */
-		final void ensureOpen() {
-			if (!entry.isOpen())
-				throw new IllegalStateException(label() + " was closed");
-		}
-	}
-
-	/**
-	 * A buffer with memory of its own. One the CPU writes or reads ({@link BufferUsage#CPU_WRITE_PERSISTENT},
-	 * {@link BufferUsage#CPU_READ_PERSISTENT}) is in memory both see, coherent, mapped for its whole life: nothing needs
-	 * flushing. Any other is in the card's own memory.
-	 */
-	public class Buffer extends Resource implements GpuBuffer {
-		private final BufferDesc desc;
-		private final long handle, deviceAddress, mappedAddress;
-
-		Buffer(VulkanResources.Entry entry, BufferDesc desc, long handle, long deviceAddress, long mappedAddress) {
-			super(entry);
-			this.desc = desc;
-			this.handle = handle;
-			this.deviceAddress = deviceAddress;
-			this.mappedAddress = mappedAddress;
-		}
-
-		public long handle() {
-			ensureOpen();
-			return handle;
-		}
-
-		/** Where it is for shaders and acceleration structure builds; only for a buffer made with that usage. */
-		public long deviceAddress() {
-			ensureOpen();
-			if (deviceAddress == 0)
-				throw new IllegalStateException(label() + " was not made to be addressed by the GPU");
-			return deviceAddress;
-		}
-
-		/** Where the CPU writes or reads it; only for a buffer the CPU writes or reads. */
-		public long mappedAddress() {
-			ensureOpen();
-			if (mappedAddress == 0)
-				throw new IllegalStateException(label() + " is not a mapped buffer");
-			return mappedAddress;
-		}
-
-		@Override
-		public long sizeBytes() {
-			return desc.sizeBytes();
-		}
-
-		@Override
-		public BufferUsage usage() {
-			return desc.usage();
-		}
-
-		@Override
-		public ByteBuffer mapped() {
-			if (desc.sizeBytes() > Integer.MAX_VALUE)
-				throw new IllegalStateException(label() + " is too large to be seen as one ByteBuffer; use mappedAddress");
-			return MemoryUtil.memByteBuffer(mappedAddress(), (int) desc.sizeBytes());
-		}
-	}
+	// The kinds of object the device hands out are classes of their own in this package (Resource, Buffer, Image, Fence and
+	// the rest). The three shared kinds below stay here, as VulkanDevice's: the cross-API check in integration names them so.
 
 	/**
 	 * A buffer shared with OpenGL. Closing one made by {@link #createSharedBuffer(BufferDesc)} waits until the GPU is idle;
@@ -288,7 +201,7 @@ public final class VulkanDevice implements ComputeDevice {
 		private final long memoryHandle, memoryBytes;
 
 		SharedBuffer(VulkanResources.Entry entry, BufferDesc desc, long handle, long deviceAddress, long memoryHandle, long memoryBytes) {
-			super(entry, desc, handle, deviceAddress, 0);
+			super(VulkanDevice.this, entry, desc, handle, deviceAddress, 0);
 			this.memoryHandle = memoryHandle;
 			this.memoryBytes = memoryBytes;
 		}
@@ -304,52 +217,13 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 	}
 
-	/** A 2D image with memory of its own, one mip level, one layer. */
-	public class Image extends Resource {
-		private final long handle;
-		private final int width, height, format;
-		private final boolean depth;
-
-		Image(VulkanResources.Entry entry, long handle, int width, int height, int format, boolean depth) {
-			super(entry);
-			this.handle = handle;
-			this.width = width;
-			this.height = height;
-			this.format = format;
-			this.depth = depth;
-		}
-
-		public long handle() {
-			ensureOpen();
-			return handle;
-		}
-
-		public int width() {
-			return width;
-		}
-
-		public int height() {
-			return height;
-		}
-
-		/** Its Vulkan format. */
-		public int format() {
-			return format;
-		}
-
-		/** Whether it holds depth, not colour. */
-		public boolean depth() {
-			return depth;
-		}
-	}
-
 	/** An image shared with OpenGL. Closing it waits until the GPU is idle. */
 	public final class SharedImage extends Image {
 		private final long memoryHandle, memoryBytes;
 		private final boolean dedicated;
 
 		SharedImage(VulkanResources.Entry entry, long handle, int width, int height, int format, boolean depth, long memoryHandle, long memoryBytes, boolean dedicated) {
-			super(entry, handle, width, height, format, depth);
+			super(VulkanDevice.this, entry, handle, width, height, format, depth);
 			this.memoryHandle = memoryHandle;
 			this.memoryBytes = memoryBytes;
 			this.dedicated = dedicated;
@@ -373,79 +247,6 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 	}
 
-	/**
-	 * A texture as the engine describes one: an image and a view of it, kept in the general layout from the moment it is
-	 * made, in which it can be sampled, written as an image and handed to OpenGL alike.
-	 */
-	public class Texture extends Resource implements GpuTexture {
-		private final TextureDesc desc;
-		final Image image;
-		final ImageView view;
-
-		Texture(VulkanResources.Entry entry, TextureDesc desc, Image image, ImageView view) {
-			super(entry);
-			this.desc = desc;
-			this.image = image;
-			this.view = view;
-		}
-
-		@Override
-		public int width() {
-			return desc.width();
-		}
-
-		@Override
-		public int height() {
-			return desc.height();
-		}
-
-		@Override
-		public TextureFormat format() {
-			return desc.format();
-		}
-
-		@Override
-		public boolean owned() {
-			return true;
-		}
-	}
-
-	/** A texture whose memory OpenGL can import. Closing it waits until the GPU is idle. */
-	public final class ExportedTexture extends Texture {
-		ExportedTexture(VulkanResources.Entry entry, TextureDesc desc, SharedImage image, ImageView view) {
-			super(entry, desc, image, view);
-		}
-
-		/** The Windows handle OpenGL imports the memory by. */
-		public long memoryHandle() {
-			return ((SharedImage) image).memoryHandle();
-		}
-
-		public long memoryBytes() {
-			return ((SharedImage) image).memoryBytes();
-		}
-
-		/** Whether the memory is dedicated to the image, for OpenGL to be told the same ({@link SharedImage#dedicated}). */
-		public boolean dedicated() {
-			return ((SharedImage) image).dedicated();
-		}
-	}
-
-	/**
-	 * A compute program made from the engine's GLSL: its pipeline, and the layout of the one descriptor set it binds,
-	 * read from the compiled shader. Both belong to the device and are shared with any other program of the same shader.
-	 */
-	public final class Program extends Resource implements GpuProgram {
-		final DescriptorLayout layout;
-		final ComputePipeline pipeline;
-
-		Program(VulkanResources.Entry entry, DescriptorLayout layout, ComputePipeline pipeline) {
-			super(entry);
-			this.layout = layout;
-			this.pipeline = pipeline;
-		}
-	}
-
 	/** What one dispatch bound: a descriptor set written for this is good for every later dispatch that binds the same. */
 	private record Bound(Program program, List<BufferBinding> buffers, List<TextureBinding> textures, List<ImageBinding> images, GpuBuffer uniforms) {
 		/** Every object the set names, any of which being closed makes the set useless. */
@@ -466,94 +267,12 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 	}
 
-	/** A view of a whole image, for binding it to a shader. */
-	public final class ImageView extends Resource {
-		private final long handle;
-
-		ImageView(VulkanResources.Entry entry, long handle) {
-			super(entry);
-			this.handle = handle;
-		}
-
-		public long handle() {
-			ensureOpen();
-			return handle;
-		}
-	}
-
-	/** A way of sampling images. Edges clamp. */
-	public final class Sampler extends Resource implements GpuSampler {
-		private final long handle;
-
-		Sampler(VulkanResources.Entry entry, long handle) {
-			super(entry);
-			this.handle = handle;
-		}
-
-		public long handle() {
-			ensureOpen();
-			return handle;
-		}
-	}
-
-	/** An acceleration structure, inside a buffer's memory (which is the buffer's, and counted there). */
-	public final class AccelerationStructure extends Resource {
-		private final long handle, address;
-
-		AccelerationStructure(VulkanResources.Entry entry, long handle, long address) {
-			super(entry);
-			this.handle = handle;
-			this.address = address;
-		}
-
-		public long handle() {
-			ensureOpen();
-			return handle;
-		}
-
-		/** Where it is, for a top-level structure's instances to refer to it by. */
-		public long address() {
-			ensureOpen();
-			return address;
-		}
-	}
-
-	/** A pool of queries of one kind, which commands write their answers into and the CPU reads them back from. */
-	public final class QueryPool extends Resource {
-		private final long handle;
-
-		QueryPool(VulkanResources.Entry entry, long handle) {
-			super(entry);
-			this.handle = handle;
-		}
-
-		public long handle() {
-			ensureOpen();
-			return handle;
-		}
-	}
-
-	/** A fence, made unsignalled. */
-	public final class Fence extends Resource {
-		private final long handle;
-
-		Fence(VulkanResources.Entry entry, long handle) {
-			super(entry);
-			this.handle = handle;
-		}
-
-		public long handle() {
-			ensureOpen();
-			return handle;
-		}
-	}
-
 	/** A semaphore both APIs can wait on and signal. Closing it waits until the GPU is idle. */
 	public final class SharedSemaphore extends Resource {
 		private final long semaphore, windowsHandle;
 
 		SharedSemaphore(VulkanResources.Entry entry, long semaphore, long windowsHandle) {
-			super(entry);
+			super(VulkanDevice.this, entry);
 			this.semaphore = semaphore;
 			this.windowsHandle = windowsHandle;
 		}
@@ -567,105 +286,6 @@ public final class VulkanDevice implements ComputeDevice {
 		/** The Windows handle OpenGL imports it by. */
 		public long windowsHandle() {
 			return windowsHandle;
-		}
-	}
-
-	/** A semaphore of Vulkan's alone, for ordering work within Vulkan (and with the presentation engine). */
-	public final class Semaphore extends Resource {
-		private final long handle;
-
-		Semaphore(VulkanResources.Entry entry, long handle) {
-			super(entry);
-			this.handle = handle;
-		}
-
-		public long handle() {
-			ensureOpen();
-			return handle;
-		}
-	}
-
-	/** A command pool of its own and the command buffers allocated from it, which go with it. */
-	public final class CommandPool extends Resource {
-		private final VkCommandBuffer[] buffers;
-
-		CommandPool(VulkanResources.Entry entry, VkCommandBuffer[] buffers) {
-			super(entry);
-			this.buffers = buffers;
-		}
-
-		/** Its command buffer of this index. */
-		public VkCommandBuffer buffer(int index) {
-			ensureOpen();
-			return buffers[index];
-		}
-	}
-
-	/** A surface on a window of Windows, for a swapchain to present to. Close its swapchains first. */
-	public final class Surface extends Resource {
-		private final long handle;
-
-		Surface(VulkanResources.Entry entry, long handle) {
-			super(entry);
-			this.handle = handle;
-		}
-
-		public long handle() {
-			ensureOpen();
-			return handle;
-		}
-	}
-
-	/**
-	 * A swapchain and its images, which belong to it (they are not objects of their own and go with it). Its user makes
-	 * sure the GPU and the presentation engine are done with it before closing it.
-	 */
-	public final class Swapchain extends Resource {
-		private final long handle;
-		private final long[] images;
-		private final int format, width, height, presentMode;
-
-		Swapchain(VulkanResources.Entry entry, long handle, long[] images, int format, int width, int height, int presentMode) {
-			super(entry);
-			this.handle = handle;
-			this.images = images;
-			this.format = format;
-			this.width = width;
-			this.height = height;
-			this.presentMode = presentMode;
-		}
-
-		public long handle() {
-			ensureOpen();
-			return handle;
-		}
-
-		/** How many images it has. */
-		public int imageCount() {
-			return images.length;
-		}
-
-		/** Its image of this index, as acquiring one names it. */
-		public long image(int index) {
-			ensureOpen();
-			return images[index];
-		}
-
-		/** The Vulkan format of its images. */
-		public int format() {
-			return format;
-		}
-
-		public int width() {
-			return width;
-		}
-
-		public int height() {
-			return height;
-		}
-
-		public int presentMode() {
-			return presentMode;
 		}
 	}
 
@@ -701,121 +321,6 @@ public final class VulkanDevice implements ComputeDevice {
 			instances.addAll(others.instance);
 			devices.addAll(others.device);
 			return new Extensions(List.copyOf(instances), List.copyOf(devices));
-		}
-	}
-
-	/**
-	 * A descriptor set with a pool of its own. What is written to a binding must be of the kind the layout gives that
-	 * binding; a write is checked against it.
-	 */
-	public final class DescriptorSet extends Resource {
-		private final long handle;
-		private final DescriptorLayout layout;
-
-		DescriptorSet(VulkanResources.Entry entry, long handle, DescriptorLayout layout) {
-			super(entry);
-			this.handle = handle;
-			this.layout = layout;
-		}
-
-		public long handle() {
-			ensureOpen();
-			return handle;
-		}
-
-		/** A whole buffer, at a storage or uniform buffer binding. */
-		public void writeBuffer(int binding, Buffer buffer) {
-			int type = typeAt(binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				vkUpdateDescriptorSets(device, VkWriteDescriptorSet.calloc(1, stack).sType$Default().dstSet(handle()).dstBinding(binding).descriptorType(type).descriptorCount(1)
-					.pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(buffer.handle()).offset(0).range(VK_WHOLE_SIZE)), null);
-			}
-		}
-
-		/** An image a shader reads and writes, in the general layout. */
-		public void writeStorageImage(int binding, ImageView view) {
-			typeAt(binding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				vkUpdateDescriptorSets(device, VkWriteDescriptorSet.calloc(1, stack).sType$Default().dstSet(handle()).dstBinding(binding)
-					.descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(1)
-					.pImageInfo(VkDescriptorImageInfo.calloc(1, stack).imageView(view.handle()).imageLayout(VK_IMAGE_LAYOUT_GENERAL)), null);
-			}
-		}
-
-		/** An image a shader samples, in the layout for being read by shaders. */
-		public void writeSampledImage(int binding, ImageView view, Sampler sampler) {
-			writeSampledImage(binding, view, sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-		}
-
-		/**
-		 * An image a shader samples.
-		 *
-		 * @param imageLayout the Vulkan layout the image will be in when the shader runs
-		 */
-		public void writeSampledImage(int binding, ImageView view, Sampler sampler, int imageLayout) {
-			typeAt(binding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				vkUpdateDescriptorSets(device, VkWriteDescriptorSet.calloc(1, stack).sType$Default().dstSet(handle()).dstBinding(binding)
-					.descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(1)
-					.pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler.handle()).imageView(view.handle()).imageLayout(imageLayout)),
-					null);
-			}
-		}
-
-		public void writeAccelerationStructure(int binding, AccelerationStructure structure) {
-			typeAt(binding, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR);
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				vkUpdateDescriptorSets(device, VkWriteDescriptorSet.calloc(1, stack).sType$Default().dstSet(handle()).dstBinding(binding)
-					.descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(1)
-					.pNext(VkWriteDescriptorSetAccelerationStructureKHR.calloc(stack).sType$Default().pAccelerationStructures(stack.longs(structure.handle())).address()),
-					null);
-			}
-		}
-
-		private int typeAt(int binding, int... allowed) {
-			int type = DescriptorBinding.find(layout.bindings(), binding).type();
-			for (int kind : allowed)
-				if (kind == type)
-					return type;
-			throw new IllegalArgumentException(label() + ": binding " + binding + " is of descriptor type " + type + ", not the kind being written to it");
-		}
-	}
-
-	/** A descriptor set layout. Made once for each distinct list of bindings; it belongs to the device. */
-	public static final class DescriptorLayout {
-		private final long handle;
-		private final List<DescriptorBinding> bindings;
-
-		DescriptorLayout(long handle, List<DescriptorBinding> bindings) {
-			this.handle = handle;
-			this.bindings = bindings;
-		}
-
-		public long handle() {
-			return handle;
-		}
-
-		public List<DescriptorBinding> bindings() {
-			return bindings;
-		}
-	}
-
-	/** A compute pipeline and its layout. Built once for each shader and layout; it belongs to the device. */
-	public static final class ComputePipeline {
-		private final long handle, layout;
-
-		ComputePipeline(long handle, long layout) {
-			this.handle = handle;
-			this.layout = layout;
-		}
-
-		public long handle() {
-			return handle;
-		}
-
-		/** The pipeline layout, for binding descriptor sets and pushing constants. */
-		public long layout() {
-			return layout;
 		}
 	}
 
@@ -1316,7 +821,7 @@ public final class VulkanDevice implements ComputeDevice {
 					vkDestroyBuffer(device, buffer, null);
 					vkFreeMemory(device, own, null);
 				});
-				return new Buffer(entry, desc, buffer, address, mapped);
+				return new Buffer(this, entry, desc, buffer, address, mapped);
 			} catch (RuntimeException | Error e) {
 				vkDestroyBuffer(device, buffer, null);
 				if (memory != VK_NULL_HANDLE)
@@ -1557,7 +1062,7 @@ public final class VulkanDevice implements ComputeDevice {
 					vkDestroyImage(device, image, null);
 					vkFreeMemory(device, own, null);
 				});
-				return new Image(entry, image, width, height, format, depth);
+				return new Image(this, entry, image, width, height, format, depth);
 			} catch (RuntimeException | Error e) {
 				vkDestroyImage(device, image, null);
 				if (memory != VK_NULL_HANDLE)
@@ -1577,7 +1082,7 @@ public final class VulkanDevice implements ComputeDevice {
 			check(vkCreateImageView(device, info, null, handle), "creating a view of " + label);
 			long view = handle.get(0);
 			name(VK_OBJECT_TYPE_IMAGE_VIEW, view, label);
-			return new ImageView(resources.add("image view", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyImageView(device, view, null)), view);
+			return new ImageView(this, resources.add("image view", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyImageView(device, view, null)), view);
 		}
 	}
 
@@ -1600,7 +1105,7 @@ public final class VulkanDevice implements ComputeDevice {
 			LongBuffer handle = stack.mallocLong(1);
 			check(vkCreateSampler(device, info, null, handle), "creating the sampler " + desc.label());
 			long sampler = handle.get(0);
-			return new Sampler(resources.add("sampler", desc.label(), 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySampler(device, sampler, null)), sampler);
+			return new Sampler(this, resources.add("sampler", desc.label(), 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySampler(device, sampler, null)), sampler);
 		}
 	}
 
@@ -1649,7 +1154,7 @@ public final class VulkanDevice implements ComputeDevice {
 			made.close();
 			image.close();
 		});
-		return exported ? new ExportedTexture(entry, desc, (SharedImage) image, made) : new Texture(entry, desc, image, made);
+		return exported ? new ExportedTexture(this, entry, desc, (SharedImage) image, made) : new Texture(this, entry, desc, image, made);
 	}
 
 	/** Every use the card allows a texture of this format that the engine might make of it. */
@@ -1701,7 +1206,7 @@ public final class VulkanDevice implements ComputeDevice {
 			}
 			DescriptorLayout layout = descriptorLayout(bindings.toArray(new DescriptorBinding[0]));
 			ComputePipeline pipeline = computePipeline(desc.label(), spirv, layout, 0);
-			return new Program(resources.add("program", desc.label(), 0, null, VulkanResources.Owner.CALLER, () -> {}), layout, pipeline);
+			return new Program(this, resources.add("program", desc.label(), 0, null, VulkanResources.Owner.CALLER, () -> {}), layout, pipeline);
 		} finally {
 			MemoryUtil.memFree(spirv);
 		}
@@ -1836,7 +1341,7 @@ public final class VulkanDevice implements ComputeDevice {
 	}
 
 	/** Lets go of the descriptor sets kept for dispatches that bound something now being closed (one look-up when none did). */
-	private void forgetBound(Object resource) {
+	void forgetBound(Object resource) {
 		if (!dispatchSets.names(resource))
 			return;
 		// (a dispatch already sent to the GPU may still be using them)
@@ -1938,7 +1443,7 @@ public final class VulkanDevice implements ComputeDevice {
 				check(allocated, "allocating the descriptor set " + label);
 			}
 			// (the set goes with its pool)
-			return new DescriptorSet(resources.add("descriptor set", label, 0, null, owner, () -> vkDestroyDescriptorPool(device, pool, null)), handle.get(0), layout);
+			return new DescriptorSet(this, resources.add("descriptor set", label, 0, null, owner, () -> vkDestroyDescriptorPool(device, pool, null)), handle.get(0), layout);
 		}
 	}
 
@@ -2020,7 +1525,7 @@ public final class VulkanDevice implements ComputeDevice {
 			long structure = handle.get(0);
 			long address = vkGetAccelerationStructureDeviceAddressKHR(device,
 				VkAccelerationStructureDeviceAddressInfoKHR.calloc(stack).sType$Default().accelerationStructure(structure));
-			return new AccelerationStructure(
+			return new AccelerationStructure(this, 
 				resources.add("acceleration structure", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyAccelerationStructureKHR(device, structure, null)),
 				structure, address);
 		}
@@ -2037,7 +1542,7 @@ public final class VulkanDevice implements ComputeDevice {
 			check(vkCreateQueryPool(device, VkQueryPoolCreateInfo.calloc(stack).sType$Default().queryType(queryType).queryCount(count), null, handle),
 				"creating the query pool " + label);
 			long pool = handle.get(0);
-			return new QueryPool(resources.add("query pool", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyQueryPool(device, pool, null)), pool);
+			return new QueryPool(this, resources.add("query pool", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyQueryPool(device, pool, null)), pool);
 		}
 	}
 
@@ -2054,7 +1559,7 @@ public final class VulkanDevice implements ComputeDevice {
 			check(vkCreateFence(device, VkFenceCreateInfo.calloc(stack).sType$Default().flags(signalled ? VK_FENCE_CREATE_SIGNALED_BIT : 0), null, handle),
 				"creating the fence " + label);
 			long fence = handle.get(0);
-			return new Fence(resources.add("fence", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyFence(device, fence, null)), fence);
+			return new Fence(this, resources.add("fence", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyFence(device, fence, null)), fence);
 		}
 	}
 
@@ -2065,7 +1570,7 @@ public final class VulkanDevice implements ComputeDevice {
 			LongBuffer handle = stack.mallocLong(1);
 			check(vkCreateSemaphore(device, VkSemaphoreCreateInfo.calloc(stack).sType$Default(), null, handle), "creating the semaphore " + label);
 			long semaphore = handle.get(0);
-			return new Semaphore(resources.add("semaphore", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySemaphore(device, semaphore, null)), semaphore);
+			return new Semaphore(this, resources.add("semaphore", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySemaphore(device, semaphore, null)), semaphore);
 		}
 	}
 
@@ -2096,7 +1601,7 @@ public final class VulkanDevice implements ComputeDevice {
 				.hinstance(WinBase.GetModuleHandle((CharSequence) null))
 				.hwnd(hwnd), null, handle), "making a surface on a window, " + label);
 			long surface = handle.get(0);
-			return new Surface(resources.add("surface", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySurfaceKHR(instance, surface, null)), surface);
+			return new Surface(this, resources.add("surface", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySurfaceKHR(instance, surface, null)), surface);
 		}
 	}
 
@@ -2182,7 +1687,7 @@ public final class VulkanDevice implements ComputeDevice {
 				check(vkGetSwapchainImagesKHR(device, swapchain, count, listed), "listing the swapchain's images");
 				long[] images = new long[count.get(0)];
 				listed.get(0, images);
-				return new Swapchain(resources.add("swapchain", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySwapchainKHR(device, swapchain, null)), swapchain,
+				return new Swapchain(this, resources.add("swapchain", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySwapchainKHR(device, swapchain, null)), swapchain,
 					images, format.format(), width, height, presentMode);
 			} catch (RuntimeException | Error e) {
 				vkDestroySwapchainKHR(device, swapchain, null);
@@ -2446,7 +1951,7 @@ public final class VulkanDevice implements ComputeDevice {
 			VkCommandBuffer[] made = new VkCommandBuffer[buffers];
 			for (int i = 0; i < buffers; i++)
 				made[i] = new VkCommandBuffer(pointer.get(i), device);
-			return new CommandPool(resources.add("command pool", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyCommandPool(device, pool, null)), made);
+			return new CommandPool(this, resources.add("command pool", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroyCommandPool(device, pool, null)), made);
 		}
 	}
 

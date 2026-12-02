@@ -118,7 +118,7 @@ public final class TracedSun implements SunTracer {
 	 * null where the card cannot time its compute work. Taken only while the ledger is running, and read when the slot's
 	 * fence has been waited for, so reading never waits.
 	 */
-	private final VulkanDevice.QueryPool stampPool;
+	private final QueryPool stampPool;
 	private static final int RAY_STAMPS = 7, LATE_STAMPS = 2, SLOT_STAMPS = RAY_STAMPS + LATE_STAMPS;
 	/** Nanoseconds in one tick of the GPU's clock. */
 	private final float stampNanos;
@@ -127,11 +127,11 @@ public final class TracedSun implements SunTracer {
 	/** The parts of the frame's Vulkan work, one for each stretch between two of its readings. */
 	private static final int[] RAY_PARTS = {WholeFrame.VK_RAYS_COMPACTION, WholeFrame.VK_RAYS_BUILDS, WholeFrame.VK_RAYS_SHAPES, WholeFrame.VK_RAYS_TOP,
 		WholeFrame.VK_RAYS_TRACE, WholeFrame.VK_RAYS_MAPS};
-	private final VulkanDevice.Buffer lights;
+	private final Buffer lights;
 	private final long lightsAt;
 	private final VkCommandBuffer[] commands, lateCommands;
 	/** For each frame in flight: whether the GPU has done with its main work, and with its late rays (traceLate). */
-	private final VulkanDevice.Fence[] fences = new VulkanDevice.Fence[FRAMES], lateFences = new VulkanDevice.Fence[FRAMES];
+	private final Fence[] fences = new Fence[FRAMES], lateFences = new Fence[FRAMES];
 	private final boolean[] fenceInUse = new boolean[FRAMES], lateFenceInUse = new boolean[FRAMES];
 	private final VulkanDevice.SharedSemaphore toVulkan, toOpenGl;
 	private final Gl46Sharing.Semaphore glToVulkan, glToOpenGl;
@@ -139,17 +139,17 @@ public final class TracedSun implements SunTracer {
 	 * The ray shader's pipelines, one for each part of the frame's rays it may be compiled to send (PART_WHOLE,
 	 * PART_FIRST, PART_SECOND: the shader's PART), each made when first wanted; and the layout they are made with.
 	 */
-	private final VulkanDevice.ComputePipeline[][] pipelines = new VulkanDevice.ComputePipeline[PARTS][VARIANTS];
-	private final VulkanDevice.DescriptorLayout layout;
-	private final VulkanDevice.DescriptorSet set;
+	private final ComputePipeline[][] pipelines = new ComputePipeline[PARTS][VARIANTS];
+	private final DescriptorLayout layout;
+	private final DescriptorSet set;
 	/** The lamps' rays kept where they can be: their pictures, the grids, and what the ray shader is told of them. */
 	private final LampKeeping keeping;
-	private final VulkanDevice.Sampler sampler;
-	private final List<VulkanDevice.Buffer> buffers = new ArrayList<>();
+	private final Sampler sampler;
+	private final List<Buffer> buffers = new ArrayList<>();
 	private final List<GpuBuffer> handed = new ArrayList<>();
 
-	private VulkanDevice.Image atlasImage;
-	private VulkanDevice.ImageView atlasView;
+	private Image atlasImage;
+	private ImageView atlasView;
 	private int width, height, paddedWidth, paddedHeight;
 	/**
 	 * The size the shared images were made at: the largest padded size asked for since. A smaller size is answered in
@@ -159,7 +159,7 @@ public final class TracedSun implements SunTracer {
 	 */
 	private int madeWidth, madeHeight;
 	private VulkanDevice.SharedImage raysImage, mirrorImage, lampsImage;
-	private VulkanDevice.ImageView raysView, mirrorView, lampsView;
+	private ImageView raysView, mirrorView, lampsView;
 	private Gl46Sharing.Texture glRays, glMirror, glLamps;
 	private GpuTexture raysTexture, mirrorTexture, lampsTexture;
 	/**
@@ -168,8 +168,8 @@ public final class TracedSun implements SunTracer {
 	 * (review RT-A8). Until then the shader's bindings for them hold these, of a pixel each, which it never reaches: it
 	 * reads and stores the mirror image only when told to mirror or bounce, and stores the lamps' only for a lamp listed.
 	 */
-	private final VulkanDevice.Image noMirror, noLamps;
-	private final VulkanDevice.ImageView noMirrorView, noLampsView;
+	private final Image noMirror, noLamps;
+	private final ImageView noMirrorView, noLampsView;
 	/** The shared images made so far, which change hands with OpenGL each frame. */
 	private Gl46Sharing.Texture[] handedImages = {};
 	/**
@@ -196,7 +196,7 @@ public final class TracedSun implements SunTracer {
 	// the sun's maps (sunMaps): where they are traced to, shared with OpenGL, and where each frame's two views go
 	private final VulkanDevice.SharedBuffer mapsMemory;
 	private final GpuBuffer mapsBuffer;
-	private final VulkanDevice.Buffer mapViews;
+	private final Buffer mapViews;
 	private final long mapViewsAt;
 	/** The two maps' views for this frame, given by sunMaps; null for no maps this frame. */
 	private float[] mapsWanted;
@@ -371,9 +371,9 @@ public final class TracedSun implements SunTracer {
 			return;
 		long bytes = (long) atlasWidth * atlasHeight * 4;
 		waitForAll();
-		VulkanDevice.Buffer stage = buffer("traced light: atlas upload", bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+		Buffer stage = buffer("traced light: atlas upload", bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
 		MemoryUtil.memCopy(MemoryUtil.memAddress(pixels), stage.mappedAddress(), bytes);
-		VulkanDevice.Image image = vulkan.createImage("traced light: atlas", atlasWidth, atlasHeight, VK_FORMAT_R8G8B8A8_UNORM,
+		Image image = vulkan.createImage("traced light: atlas", atlasWidth, atlasHeight, VK_FORMAT_R8G8B8A8_UNORM,
 			VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, MemoryCategory.TEXTURE);
 		vulkan.runAndWait(commandBuffer -> {
 			try (MemoryStack inner = MemoryStack.stackPush()) {
@@ -391,7 +391,7 @@ public final class TracedSun implements SunTracer {
 				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, null, barrier);
 			}
 		});
-		VulkanDevice.ImageView view = vulkan.createImageView("traced light: atlas", image);
+		ImageView view = vulkan.createImageView("traced light: atlas", image);
 		set.writeSampledImage(2, view, sampler);
 		destroyAtlas();
 		atlasImage = image;
@@ -559,8 +559,8 @@ public final class TracedSun implements SunTracer {
 	}
 
 	/** An image of one pixel in the general layout, for a storage binding whose image is not made yet (noMirror). */
-	private VulkanDevice.Image placeholder(String label, int format) {
-		VulkanDevice.Image image = vulkan.createImage(label, 1, 1, format, VK_IMAGE_USAGE_STORAGE_BIT, MemoryCategory.FRAME);
+	private Image placeholder(String label, int format) {
+		Image image = vulkan.createImage(label, 1, 1, format, VK_IMAGE_USAGE_STORAGE_BIT, MemoryCategory.FRAME);
 		vulkan.runAndWait(commandBuffer -> {
 			try (MemoryStack inner = MemoryStack.stackPush()) {
 				VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, inner).sType$Default()
@@ -648,12 +648,12 @@ public final class TracedSun implements SunTracer {
 	 * The pipeline for one part of the frame's rays in variant 0, with the walk compiled in: the late rays' (which ask
 	 * nothing of the lamps kept, so that the walk in it is never run).
 	 */
-	private VulkanDevice.ComputePipeline pipeline(int part) {
+	private ComputePipeline pipeline(int part) {
 		return pipeline(part, 0);
 	}
 
 	/** The pipeline for one part of the frame's rays and one variant, made when first wanted. */
-	private VulkanDevice.ComputePipeline pipeline(int part, int variant) {
+	private ComputePipeline pipeline(int part, int variant) {
 		if (pipelines[part][variant] == null) {
 			// (built with the mod: ShippedSpirv; compiled here only for a dev variant, in a dev run)
 			ByteBuffer spirv = ShippedSpirv.compute("traced light", shaderSource(part, variant));
@@ -814,7 +814,7 @@ public final class TracedSun implements SunTracer {
 				// once they have read the starts the rest write their answers over; or all in one, as before)
 				boolean several = inSeveralParts();
 				int variant = variant();
-				VulkanDevice.ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE, variant);
+				ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE, variant);
 				// The lamps' rays kept (LampKeeping; docs/phases/15-the-lamps-rays.md): the sections' bits made again, the
 				// shapes' grid, the lamps' pictures to make; all of it before the frame's rays that read it, and within the
 				// stretch the report gives as the frame's rays, so that it is counted with them.
@@ -824,7 +824,7 @@ public final class TracedSun implements SunTracer {
 					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
 						VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT), null, null);
 				if (several && mirrorLight != null && ((int) mirrorLight[10] & 3) != 0) {
-					VulkanDevice.ComputePipeline second = pipeline(PART_SECOND, variant);
+					ComputePipeline second = pipeline(PART_SECOND, variant);
 					vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, second.handle());
 					vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, second.layout(), 0, stack.longs(set.handle()), null);
 					vkCmdPushConstants(commandBuffer, second.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
@@ -983,7 +983,7 @@ public final class TracedSun implements SunTracer {
 			push.putFloat(0, lateTowardsX).putFloat(4, lateTowardsY).putFloat(8, lateTowardsZ).putFloat(12, frame & 255);
 			push.putInt(16, slot * MOST_INSTANCES).putInt(28, MODE_LATE | (bentLight ? MODE_BENT : 0));
 			// (sent by the pipeline that sends the frame's sun and lamps' rays, which has the late rays in it)
-			VulkanDevice.ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);
+			ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, lateRays.handle());
 			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, lateRays.layout(), 0, stack.longs(set.handle()), null);
 			vkCmdPushConstants(commandBuffer, lateRays.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
@@ -1067,15 +1067,15 @@ public final class TracedSun implements SunTracer {
 		noMirror.close();
 		noLampsView.close();
 		noLamps.close();
-		for (VulkanDevice.Fence fence : fences)
+		for (Fence fence : fences)
 			fence.close();
-		for (VulkanDevice.Fence fence : lateFences)
+		for (Fence fence : lateFences)
 			fence.close();
 		glToVulkan.close();
 		glToOpenGl.close();
 		toVulkan.close();
 		toOpenGl.close();
-		for (VulkanDevice.Buffer made : buffers)
+		for (Buffer made : buffers)
 			made.close();
 		buffers.clear();
 		// anything not closed above is let go of by the device too, and named in the log as forgotten
@@ -1086,8 +1086,8 @@ public final class TracedSun implements SunTracer {
 	 * A buffer with memory of its own, closed when this is. One the CPU writes is mapped for its life and counted as
 	 * staging; one in the card's own memory is counted as mesh (vertices, structures and the scratch to build them).
 	 */
-	private VulkanDevice.Buffer buffer(String label, long bytes, int usage, boolean hostVisible) {
-		VulkanDevice.Buffer made = vulkan.createBuffer(new BufferDesc(label, bytes, hostVisible ? BufferUsage.CPU_WRITE_PERSISTENT : BufferUsage.GPU_ONLY,
+	private Buffer buffer(String label, long bytes, int usage, boolean hostVisible) {
+		Buffer made = vulkan.createBuffer(new BufferDesc(label, bytes, hostVisible ? BufferUsage.CPU_WRITE_PERSISTENT : BufferUsage.GPU_ONLY,
 			hostVisible ? MemoryCategory.STAGING : MemoryCategory.MESH), usage);
 		buffers.add(made);
 		return made;
@@ -1097,14 +1097,14 @@ public final class TracedSun implements SunTracer {
 	 * A buffer the CPU writes and the ray shader reads often, never read back: in the card's own memory where the CPU can
 	 * write that (VulkanDevice.createNearBuffer; review LMP13). The hostVisible argument is there to fit BufferMaker.
 	 */
-	private VulkanDevice.Buffer nearBuffer(String label, long bytes, int usage, boolean hostVisible) {
-		VulkanDevice.Buffer made = vulkan.createNearBuffer(new BufferDesc(label, bytes, BufferUsage.CPU_WRITE_PERSISTENT, MemoryCategory.STAGING), usage);
+	private Buffer nearBuffer(String label, long bytes, int usage, boolean hostVisible) {
+		Buffer made = vulkan.createNearBuffer(new BufferDesc(label, bytes, BufferUsage.CPU_WRITE_PERSISTENT, MemoryCategory.STAGING), usage);
 		buffers.add(made);
 		return made;
 	}
 
 	/** A block of the structures' slab that holds nothing any more, given back (Slab.trim). */
-	private void giveBack(VulkanDevice.Buffer block) {
+	private void giveBack(Buffer block) {
 		buffers.remove(block);
 		block.close();
 	}

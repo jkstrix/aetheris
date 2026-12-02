@@ -57,7 +57,7 @@ public final class TraceSpike {
 
 	private final VulkanDevice vulkan;
 	private final VkDevice device;
-	private final List<VulkanDevice.Buffer> buffers = new ArrayList<>();
+	private final List<Buffer> buffers = new ArrayList<>();
 
 	private TraceSpike(VulkanDevice vulkan) {
 		this.vulkan = vulkan;
@@ -108,8 +108,8 @@ public final class TraceSpike {
 				quads += count;
 			}
 		long vertexBytes = quads * 4 * 12, indexBytes = quads * 6 * 4;
-		VulkanDevice.Buffer vertexStage = buffer("trace spike: vertex upload", vertexBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
-		VulkanDevice.Buffer indexStage = buffer("trace spike: index upload", indexBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+		Buffer vertexStage = buffer("trace spike: vertex upload", vertexBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+		Buffer indexStage = buffer("trace spike: index upload", indexBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
 		long vertexAt = vertexStage.mappedAddress(), indexAt = indexStage.mappedAddress();
 		int[] chunkFirstIndex = new int[CHUNKS * CHUNKS];
 		long quad = 0;
@@ -130,8 +130,8 @@ public final class TraceSpike {
 							quad = quad(vertexAt, indexAt, quad, x, heights[(z + 1) * SIDE + x], z + 1, x + 1, heights[(z + 1) * SIDE + x], z + 1, x + 1, top, z + 1, x, top, z + 1);
 					}
 			}
-		VulkanDevice.Buffer vertices = buffer("trace spike: vertices", vertexBytes, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
-		VulkanDevice.Buffer indices = buffer("trace spike: indices", indexBytes, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
+		Buffer vertices = buffer("trace spike: vertices", vertexBytes, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
+		Buffer indices = buffer("trace spike: indices", indexBytes, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
 		vulkan.runAndWait(commands -> {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				vkCmdCopyBuffer(commands, vertexStage.handle(), vertices.handle(), VkBufferCopy.calloc(1, stack).size(vertexBytes));
@@ -165,7 +165,7 @@ public final class TraceSpike {
 		VkAccelerationStructureGeometryKHR.Buffer geometries = VkAccelerationStructureGeometryKHR.calloc(count);
 		VkAccelerationStructureBuildGeometryInfoKHR.Buffer builds = VkAccelerationStructureBuildGeometryInfoKHR.calloc(count);
 		VkAccelerationStructureBuildRangeInfoKHR.Buffer ranges = VkAccelerationStructureBuildRangeInfoKHR.calloc(count);
-		VulkanDevice.AccelerationStructure[] structures = new VulkanDevice.AccelerationStructure[count];
+		AccelerationStructure[] structures = new AccelerationStructure[count];
 		long[] structureAddress = new long[count];
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
@@ -198,9 +198,9 @@ public final class TraceSpike {
 				scratchMost = Math.max(scratchMost, sizes.buildScratchSize());
 			}
 			long scratchSlot = scratchMost + 255 & ~255L;
-			VulkanDevice.Buffer storage = buffer("trace spike: chunk structures", storageBytes,
+			Buffer storage = buffer("trace spike: chunk structures", storageBytes,
 				VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
-			VulkanDevice.Buffer scratch = buffer("trace spike: chunk build scratch", scratchSlot * BATCH + 256,
+			Buffer scratch = buffer("trace spike: chunk build scratch", scratchSlot * BATCH + 256,
 				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
 			long scratchAddress = scratch.deviceAddress() + 255 & ~255L;
 			for (int i = 0; i < count; i++) {
@@ -238,7 +238,7 @@ public final class TraceSpike {
 
 		// ---- the top-level structure over them
 		long instanceBytes = (long) count * VkAccelerationStructureInstanceKHR.SIZEOF;
-		VulkanDevice.Buffer instanceStage = buffer("trace spike: instance upload", instanceBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+		Buffer instanceStage = buffer("trace spike: instance upload", instanceBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
 		long instancesAt = instanceStage.mappedAddress();
 		VkAccelerationStructureInstanceKHR.Buffer instances = VkAccelerationStructureInstanceKHR.create(instancesAt, count);
 		for (int i = 0; i < count; i++) {
@@ -248,13 +248,13 @@ public final class TraceSpike {
 			instance.instanceCustomIndex(i).mask(0xFF).instanceShaderBindingTableRecordOffset(0).flags(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR)
 				.accelerationStructureReference(structureAddress[i]);
 		}
-		VulkanDevice.Buffer instanceBuffer = buffer("trace spike: instances", instanceBytes, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
+		Buffer instanceBuffer = buffer("trace spike: instances", instanceBytes, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
 		vulkan.runAndWait(commands -> {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				vkCmdCopyBuffer(commands, instanceStage.handle(), instanceBuffer.handle(), VkBufferCopy.calloc(1, stack).size(instanceBytes));
 			}
 		});
-		VulkanDevice.AccelerationStructure world;
+		AccelerationStructure world;
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkAccelerationStructureGeometryKHR.Buffer geometry = VkAccelerationStructureGeometryKHR.calloc(1, stack).sType$Default()
 				.geometryType(VK_GEOMETRY_TYPE_INSTANCES_KHR)
@@ -269,9 +269,9 @@ public final class TraceSpike {
 				.geometryCount(1);
 			VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
 			vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, build.get(0), stack.ints(count), sizes);
-			VulkanDevice.Buffer storage = buffer("trace spike: top-level structure", sizes.accelerationStructureSize(),
+			Buffer storage = buffer("trace spike: top-level structure", sizes.accelerationStructureSize(),
 				VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
-			VulkanDevice.Buffer scratch = buffer("trace spike: top-level build scratch", sizes.buildScratchSize() + 256,
+			Buffer scratch = buffer("trace spike: top-level build scratch", sizes.buildScratchSize() + 256,
 				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
 			world = vulkan.createAccelerationStructure("trace spike: top-level structure", storage, 0, sizes.accelerationStructureSize(), true);
 			build.get(0).dstAccelerationStructure(world.handle());
@@ -291,7 +291,7 @@ public final class TraceSpike {
 		// ---- rays
 		VulkanDevice.SharedImage picture = vulkan.createSharedImage("trace spike: picture", width, height, false);
 		VulkanDevice.SharedBuffer checks = vulkan.createSharedBuffer(new BufferDesc("trace spike: checks", 64, BufferUsage.GPU_ONLY, MemoryCategory.STAGING));
-		VulkanDevice.ImageView view = null;
+		ImageView view = null;
 		try {
 			// (the fill leaves the image in the layout a shader writes it in)
 			vulkan.fill(picture, 0, 0, 0, 1, null, null);
@@ -328,7 +328,7 @@ public final class TraceSpike {
 			checks.close();
 			picture.close();
 			world.close();
-			for (VulkanDevice.AccelerationStructure structure : structures)
+			for (AccelerationStructure structure : structures)
 				if (structure != null)
 					structure.close();
 		}
@@ -388,21 +388,21 @@ public final class TraceSpike {
 	 *              second goes from there towards the sun (a shadow), the rest go off in spread directions (as light
 	 *              from all round, or a reflection, would)
 	 */
-	private double[] trace(VulkanDevice.AccelerationStructure world, VulkanDevice.ImageView view, VulkanDevice.SharedBuffer checks, int width, int height, int extra,
+	private double[] trace(AccelerationStructure world, ImageView view, VulkanDevice.SharedBuffer checks, int width, int height, int extra,
 		int[][] probes, int runs, boolean counting) {
-		VulkanDevice.DescriptorLayout layout = vulkan.descriptorLayout(
+		DescriptorLayout layout = vulkan.descriptorLayout(
 			new DescriptorBinding(0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR),
 			new DescriptorBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
 			new DescriptorBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER));
 		// (each number of rays is a shader of its own; the device builds each once and keeps it)
 		ByteBuffer spirv = VulkanShaderCompiler.compileCompute("trace spike", shader(extra, probes, counting));
-		VulkanDevice.ComputePipeline pipeline;
+		ComputePipeline pipeline;
 		try {
 			pipeline = vulkan.computePipeline("trace spike, " + (1 + extra) + " rays a pixel", spirv, layout, 0);
 		} finally {
 			MemoryUtil.memFree(spirv);
 		}
-		try (VulkanDevice.DescriptorSet set = vulkan.createDescriptorSet("trace spike", layout); MemoryStack stack = MemoryStack.stackPush()) {
+		try (DescriptorSet set = vulkan.createDescriptorSet("trace spike", layout); MemoryStack stack = MemoryStack.stackPush()) {
 			set.writeAccelerationStructure(0, world);
 			set.writeStorageImage(1, view);
 			set.writeBuffer(2, checks);
@@ -493,8 +493,8 @@ public final class TraceSpike {
 	}
 
 	/** A buffer with memory of its own, mapped when the CPU fills it. Closed with everything else when the measurement ends. */
-	private VulkanDevice.Buffer buffer(String label, long bytes, int usage, boolean hostVisible) {
-		VulkanDevice.Buffer made = vulkan.createBuffer(new BufferDesc(label, bytes, hostVisible ? BufferUsage.CPU_WRITE_PERSISTENT : BufferUsage.GPU_ONLY,
+	private Buffer buffer(String label, long bytes, int usage, boolean hostVisible) {
+		Buffer made = vulkan.createBuffer(new BufferDesc(label, bytes, hostVisible ? BufferUsage.CPU_WRITE_PERSISTENT : BufferUsage.GPU_ONLY,
 			hostVisible ? MemoryCategory.STAGING : MemoryCategory.MESH), usage);
 		buffers.add(made);
 		return made;
@@ -502,7 +502,7 @@ public final class TraceSpike {
 
 	private void free() {
 		vulkan.waitIdle();
-		for (VulkanDevice.Buffer made : buffers)
+		for (Buffer made : buffers)
 			made.close();
 		buffers.clear();
 	}

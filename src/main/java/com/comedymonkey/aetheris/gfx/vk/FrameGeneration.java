@@ -195,7 +195,7 @@ public final class FrameGeneration {
 		 * @throws IllegalStateException with NGX's reason when the evaluation is refused; nothing is recorded that needs
 		 *                               undoing beyond the barriers, which leave every image as it was
 		 */
-		public void record(VkCommandBuffer commands, int slot, Images images, GenerationCamera camera, VulkanDevice.Buffer leftOut, boolean reset,
+		public void record(VkCommandBuffer commands, int slot, Images images, GenerationCamera camera, Buffer leftOut, boolean reset,
 			boolean notGameFrames) {
 			if (!entry.isOpen())
 				throw new IllegalStateException(label() + " was closed");
@@ -215,9 +215,9 @@ public final class FrameGeneration {
 				// depth 0 near and 1 far; the motion vectors carry the camera's motion as well as anything's own
 				0, 1, notGameFrames ? 1 : 0};
 			float[] floats = camera.packed();
-			List<VulkanDevice.Image> inputs = images.hudless() == null ? List.of(images.backbuffer().image(), images.depth().image(), images.motion().image())
+			List<Image> inputs = images.hudless() == null ? List.of(images.backbuffer().image(), images.depth().image(), images.motion().image())
 				: List.of(images.backbuffer().image(), images.depth().image(), images.motion().image(), images.hudless().image());
-			List<VulkanDevice.Image> outputs = images.real() == null ? List.of(images.generated().image()) : List.of(images.generated().image(), images.real().image());
+			List<Image> outputs = images.real() == null ? List.of(images.generated().image()) : List.of(images.generated().image(), images.real().image());
 			int result;
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				Dlss.layouts(commands, inputs, outputs, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, stack);

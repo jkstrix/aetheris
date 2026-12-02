@@ -149,13 +149,13 @@ class TraceShaderTest {
 		// The second reads the starts the first writes its answers over: it is sent first, and the first waits for it. Only
 		// where there are mirrored or bounced rays to send. The sun's maps and the late rays go with the first.
 		String java = spaced(readJava("gfx/vk/TracedSun.java"));
-		int second = java.indexOf("VulkanDevice.ComputePipeline second = pipeline(PART_SECOND, variant);"), waits = java.indexOf(
+		int second = java.indexOf("ComputePipeline second = pipeline(PART_SECOND, variant);"), waits = java.indexOf(
 			"vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, null, null);"),
 			first = java.indexOf("vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.handle());");
 		assertTrue(second > 0 && second < waits && waits < first, "the second part, then a wait, then the first");
 		assertTrue(java.contains("if (several && mirrorLight != null && ((int) mirrorLight[10] & 3) != 0) {"));
-		assertTrue(java.contains("VulkanDevice.ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE, variant);"));
-		assertTrue(java.contains("VulkanDevice.ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);"));
+		assertTrue(java.contains("ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE, variant);"));
+		assertTrue(java.contains("ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);"));
 	}
 
 	@Test

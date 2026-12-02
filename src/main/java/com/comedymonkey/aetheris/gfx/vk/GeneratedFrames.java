@@ -59,13 +59,13 @@ final class GeneratedFrames implements AutoCloseable {
 	private final FrameGeneration generation;
 	private final Gl46FrameCopy copy;
 	private final VkCommandBuffer[] commands;
-	private final VulkanDevice.Fence[] evaluated = new VulkanDevice.Fence[SETS];
-	private final VulkanDevice.Buffer[] leftOut = new VulkanDevice.Buffer[SETS];
+	private final Fence[] evaluated = new Fence[SETS];
+	private final Buffer[] leftOut = new Buffer[SETS];
 	/** At the window's size: the presenter's frame (a view of it only), the frame before the interface, and each set's outputs. */
-	private VulkanDevice.ImageView frameView;
+	private ImageView frameView;
 	private VulkanDevice.SharedImage frame;
 	private Shared hudless;
-	private final VulkanDevice.Texture[] generated = new VulkanDevice.Texture[SETS], real = new VulkanDevice.Texture[SETS];
+	private final Texture[] generated = new Texture[SETS], real = new Texture[SETS];
 	/** At the render size: depth and motion, written by OpenGL. */
 	private Shared depth, motion;
 	/**
@@ -98,8 +98,8 @@ final class GeneratedFrames implements AutoCloseable {
 	}
 
 	/** A picture on memory both APIs use: Vulkan's texture (an image and a view of it, for NGX), and OpenGL's texture over it. */
-	private record Shared(VulkanDevice.ExportedTexture vulkan, Gl46Sharing.Texture texture) implements AutoCloseable {
-		VulkanDevice.Image image() {
+	private record Shared(ExportedTexture vulkan, Gl46Sharing.Texture texture) implements AutoCloseable {
+		Image image() {
 			return vulkan.image;
 		}
 
@@ -205,7 +205,7 @@ final class GeneratedFrames implements AutoCloseable {
 
 	/** A texture of the device's on memory OpenGL imports (in the general layout from the first), with OpenGL's texture over it. */
 	private Shared shared(String label, int width, int height, TextureFormat format) {
-		VulkanDevice.ExportedTexture vulkan = device.createExportedTexture(TextureDesc.of(label, width, height, format, MemoryCategory.FRAME));
+		ExportedTexture vulkan = device.createExportedTexture(TextureDesc.of(label, width, height, format, MemoryCategory.FRAME));
 		try {
 			Gl46Sharing.Texture texture = Gl46Sharing.importColourTexture(vulkan.memoryHandle(), vulkan.memoryBytes(), vulkan.dedicated(), width, height, format);
 			return new Shared(vulkan, texture);
@@ -356,7 +356,7 @@ final class GeneratedFrames implements AutoCloseable {
 	}
 
 	/** The frame copied as it is into an image of the set: for a frame frame generation is not run on. */
-	private void copyFrame(VkCommandBuffer recording, VulkanDevice.Image target, MemoryStack stack) {
+	private void copyFrame(VkCommandBuffer recording, Image target, MemoryStack stack) {
 		VkImageCopy.Buffer region = VkImageCopy.calloc(1, stack);
 		region.srcSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
 		region.dstSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
@@ -402,17 +402,17 @@ final class GeneratedFrames implements AutoCloseable {
 	}
 
 	/** A set's generated frame, at the window's size, in the general layout. For the presenting thread. */
-	VulkanDevice.Image generated(int which) {
+	Image generated(int which) {
 		return generated[which].image;
 	}
 
 	/** A set's real frame. For the presenting thread. */
-	VulkanDevice.Image real(int which) {
+	Image real(int which) {
 		return real[which].image;
 	}
 
 	/** The fence a set's work signals. For the presenting thread, which waits on it to show the generated frame as soon as it is made. */
-	VulkanDevice.Fence evaluated(int which) {
+	Fence evaluated(int which) {
 		return evaluated[which];
 	}
 

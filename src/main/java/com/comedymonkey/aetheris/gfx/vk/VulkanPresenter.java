@@ -73,17 +73,17 @@ public final class VulkanPresenter implements AutoCloseable {
 
 	private final VulkanDevice device;
 	private final PresentWindow window;
-	private final VulkanDevice.Surface surface;
+	private final Surface surface;
 	private final Gl46FrameCopy copy;
-	private final VulkanDevice.Fence[] fences = new VulkanDevice.Fence[SLOTS];
-	private final VulkanDevice.Semaphore[] acquired = new VulkanDevice.Semaphore[SLOTS];
+	private final Fence[] fences = new Fence[SLOTS];
+	private final Semaphore[] acquired = new Semaphore[SLOTS];
 	private final VkCommandBuffer[] commands;
 	private final SwapchainState state = new SwapchainState();
 	private final String offered;
 	private int[] presentModes;
-	private VulkanDevice.Swapchain swapchain;
+	private Swapchain swapchain;
 	/** One for each swapchain image: signalled when the image's blit is done, waited on by its presenting. */
-	private VulkanDevice.Semaphore[] presentable = new VulkanDevice.Semaphore[0];
+	private Semaphore[] presentable = new Semaphore[0];
 	private SharedFrame frame;
 	/** What the frame is written into; kept from window size to window size while it holds the frame (SharedPicture). */
 	private SharedPicture picture;
@@ -106,7 +106,7 @@ public final class VulkanPresenter implements AutoCloseable {
 	 * Two readings of the GPU's clock round each slot's blit, for the whole frame's ledger (diag.WholeFrame), taken only
 	 * while it runs and read once the slot's fence has been waited for; null where the card cannot time its work.
 	 */
-	private final VulkanDevice.QueryPool blitStamps;
+	private final QueryPool blitStamps;
 	private final float stampNanos;
 	/** The ledger's frame each slot's blit was submitted in; 0 for not timed. */
 	private final long[] blitFrame = new long[SLOTS];
@@ -199,7 +199,7 @@ public final class VulkanPresenter implements AutoCloseable {
 		}
 	}
 
-	private VulkanPresenter(VulkanDevice device, PresentWindow window, VulkanDevice.Surface surface, Gl46FrameCopy copy, SwapchainChoice.Offer offer) {
+	private VulkanPresenter(VulkanDevice device, PresentWindow window, Surface surface, Gl46FrameCopy copy, SwapchainChoice.Offer offer) {
 		this.device = device;
 		this.window = window;
 		this.surface = surface;
@@ -212,7 +212,7 @@ public final class VulkanPresenter implements AutoCloseable {
 			acquired[i] = device.createSemaphore("presenting: image " + i + " acquired");
 		}
 		this.commands = device.allocateCommandBuffers(SLOTS);
-		VulkanDevice.QueryPool stamps = null;
+		QueryPool stamps = null;
 		float period = 0;
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			org.lwjgl.vulkan.VkPhysicalDeviceProperties properties = org.lwjgl.vulkan.VkPhysicalDeviceProperties.malloc(stack);
@@ -241,7 +241,7 @@ public final class VulkanPresenter implements AutoCloseable {
 	 */
 	public static VulkanPresenter create(VulkanDevice device, long parent, int width, int height) {
 		PresentWindow window = null;
-		VulkanDevice.Surface surface = null;
+		Surface surface = null;
 		Gl46FrameCopy copy = null;
 		try {
 			window = PresentWindow.create(parent, width, height);
@@ -569,7 +569,7 @@ public final class VulkanPresenter implements AutoCloseable {
 		if (alpha == 0)
 			throw new IllegalStateException("the window's surface offers no way of treating alpha");
 		int mode = SwapchainChoice.presentMode(offer.presentModes(), vsync);
-		VulkanDevice.Swapchain old = swapchain;
+		Swapchain old = swapchain;
 		swapchain = null;
 		try {
 			swapchain = device.createSwapchain("presenting: swapchain", surface, format, extent[0], extent[1],
@@ -578,11 +578,11 @@ public final class VulkanPresenter implements AutoCloseable {
 			// (the old one is retired by the making of the new, whether or not that worked)
 			if (old != null)
 				old.close();
-			for (VulkanDevice.Semaphore each : presentable)
+			for (Semaphore each : presentable)
 				each.close();
-			presentable = new VulkanDevice.Semaphore[0];
+			presentable = new Semaphore[0];
 		}
-		presentable = new VulkanDevice.Semaphore[swapchain.imageCount()];
+		presentable = new Semaphore[swapchain.imageCount()];
 		for (int i = 0; i < presentable.length; i++)
 			presentable[i] = device.createSemaphore("presenting: swapchain image " + i + " ready");
 		synchronized (stateLock) {
@@ -778,9 +778,9 @@ public final class VulkanPresenter implements AutoCloseable {
 	private final class Paced implements FramePacer.Screen, AutoCloseable {
 		private static final int PRESENTS = 4;
 		private final GeneratedFrames frames;
-		private final VulkanDevice.CommandPool pool;
-		private final VulkanDevice.Fence[] done = new VulkanDevice.Fence[PRESENTS];
-		private final VulkanDevice.Semaphore[] imageAcquired = new VulkanDevice.Semaphore[PRESENTS];
+		private final CommandPool pool;
+		private final Fence[] done = new Fence[PRESENTS];
+		private final Semaphore[] imageAcquired = new Semaphore[PRESENTS];
 		private int next;
 
 		Paced(GeneratedFrames frames) {
@@ -828,7 +828,7 @@ public final class VulkanPresenter implements AutoCloseable {
 					return false;
 				int image = index.get(0);
 				long target = swapchain.image(image);
-				VulkanDevice.Image from = generatedFrame ? frames.generated(set) : frames.real(set);
+				Image from = generatedFrame ? frames.generated(set) : frames.real(set);
 				VkCommandBuffer recording = pool.buffer(at);
 				check(vkBeginCommandBuffer(recording, VkCommandBufferBeginInfo.calloc(stack).sType$Default().flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)),
 					"beginning a generated frame's present");
@@ -996,7 +996,7 @@ public final class VulkanPresenter implements AutoCloseable {
 			if (picture != null)
 				failed = closeQuietly(picture, failed);
 			failed = closeQuietly(copy, failed);
-			for (VulkanDevice.Semaphore each : presentable)
+			for (Semaphore each : presentable)
 				failed = closeQuietly(each, failed);
 			if (swapchain != null)
 				failed = closeQuietly(swapchain, failed);

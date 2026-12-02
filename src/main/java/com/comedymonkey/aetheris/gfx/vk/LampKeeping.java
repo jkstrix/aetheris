@@ -287,15 +287,15 @@ final class LampKeeping {
 
 	/** Makes a buffer with memory of its own, closed with the tracer (TracedSun.buffer). */
 	interface BufferMaker {
-		VulkanDevice.Buffer make(String label, long bytes, int usage, boolean hostVisible);
+		Buffer make(String label, long bytes, int usage, boolean hostVisible);
 	}
 
 	private static final int USAGE = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | org.lwjgl.vulkan.VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 	private static final int FRAMES = 3;
 
-	private final VulkanDevice.Buffer frames, maps, terrain, shapes, hashes, readback, jobs;
+	private final Buffer frames, maps, terrain, shapes, hashes, readback, jobs;
 	private final long framesAt, readbackAt, jobsAt, jobsAddress, readbackAddress;
-	private final VulkanDevice.ComputePipeline pipeline;
+	private final ComputePipeline pipeline;
 	final LampBook.Window window = new LampBook.Window();
 	final LampBook.Slots slots = new LampBook.Slots();
 	/** The frame each slot of the readback was written in (0 for none), so that what it says is read once. */
@@ -315,7 +315,7 @@ final class LampKeeping {
 	private long lightsCounted, readyCounted, distrustedShapes, distrustedTerrain, distrustedAny, rehashed, rehashChanged, lightsSeen;
 	private final long[] whyCounted = new long[5];
 
-	LampKeeping(VulkanDevice vulkan, BufferMaker buffers, BufferMaker near, VulkanDevice.DescriptorLayout layout) {
+	LampKeeping(VulkanDevice vulkan, BufferMaker buffers, BufferMaker near, DescriptorLayout layout) {
 		frames = near.make("traced light: lamps kept, each frame", (long) FRAME_BYTES * FRAMES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
 		framesAt = frames.mappedAddress();
 		MemoryUtil.memSet(framesAt, 0, (long) FRAME_BYTES * FRAMES);
@@ -348,7 +348,7 @@ final class LampKeeping {
 	}
 
 	/** The buffer the ray shader's binding 11 is (KeptFrames). */
-	VulkanDevice.Buffer frames() {
+	Buffer frames() {
 		return frames;
 	}
 
@@ -437,8 +437,8 @@ final class LampKeeping {
 	 * @param rays     the ray shader's pipeline (it makes the pictures, MODE_NEAR), with the set bound to it
 	 * @param push     the frame's push constants as the rays have them (changed here for each picture, and put back)
 	 */
-	boolean record(VkCommandBuffer commandBuffer, MemoryStack stack, Frame frame, VulkanDevice.DescriptorSet set, StructureBook<?, RayScene.Held> sections,
-		StructureBook<?, RayScene.Held> moving, List<ShapeSet> shapeSets, VulkanDevice.ComputePipeline rays, ByteBuffer push) {
+	boolean record(VkCommandBuffer commandBuffer, MemoryStack stack, Frame frame, DescriptorSet set, StructureBook<?, RayScene.Held> sections,
+		StructureBook<?, RayScene.Held> moving, List<ShapeSet> shapeSets, ComputePipeline rays, ByteBuffer push) {
 		long region = framesAt + (long) frame.slot() * FRAME_BYTES;
 		takeTold(frame.slot());
 		// (where the rays tell what they found, which the groups of pixels' lists of lamps count into whether the lamps are

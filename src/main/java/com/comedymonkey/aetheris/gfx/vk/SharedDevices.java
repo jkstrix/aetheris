@@ -58,7 +58,7 @@ public final class SharedDevices implements DeviceLink {
 
 	@Override
 	public SharedTexture createSharedTexture(TextureDesc desc) {
-		VulkanDevice.ExportedTexture made = vulkan.createExportedTexture(desc);
+		ExportedTexture made = vulkan.createExportedTexture(desc);
 		GpuTexture imported;
 		try {
 			imported = Gl46Sharing.importEngineTexture(drawing, desc, made.memoryHandle(), made.memoryBytes(), made.dedicated(), () -> {});
@@ -103,10 +103,10 @@ public final class SharedDevices implements DeviceLink {
 
 	private static final class Both implements SharedTexture {
 		private final GpuTexture imported;
-		private final VulkanDevice.ExportedTexture made;
+		private final ExportedTexture made;
 		private boolean closed;
 
-		Both(GpuTexture imported, VulkanDevice.ExportedTexture made) {
+		Both(GpuTexture imported, ExportedTexture made) {
 			this.imported = imported;
 			this.made = made;
 		}

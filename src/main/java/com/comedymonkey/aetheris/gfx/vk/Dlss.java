@@ -105,10 +105,10 @@ public final class Dlss implements GpuResource {
 	public record RenderSize(int width, int height, int minWidth, int minHeight, int maxWidth, int maxHeight) {}
 
 	/** An image as DLSS is handed it: the image and a view of the whole of it. */
-	public record View(VulkanDevice.Image image, VulkanDevice.ImageView view) {
+	public record View(Image image, ImageView view) {
 		/** The Vulkan side of a texture of the Vulkan device: what a device link's {@code onSecond()} hands out. */
 		public static View of(GpuTexture texture) {
-			if (!(texture instanceof VulkanDevice.Texture vulkan))
+			if (!(texture instanceof Texture vulkan))
 				throw new IllegalArgumentException(texture.label() + " is not a texture of a Vulkan device");
 			return new View(vulkan.image, vulkan.view);
 		}
@@ -534,7 +534,7 @@ public final class Dlss implements GpuResource {
 				VK_IMAGE_ASPECT_DEPTH_BIT, motion.image().format(), motion.image().width(), motion.image().height(), output.image().format(), output.image().width(),
 				output.image().height(), exposure == null ? 0 : exposure.image().format(), renderWidth, renderHeight, reset ? 1 : 0};
 			float[] floats = {jitterX, jitterY, motionScaleX, motionScaleY};
-			List<VulkanDevice.Image> inputs = new ArrayList<>(List.of(colour.image(), depth.image(), motion.image()));
+			List<Image> inputs = new ArrayList<>(List.of(colour.image(), depth.image(), motion.image()));
 			if (exposure != null)
 				inputs.add(exposure.image());
 			int[] result = new int[1];
@@ -607,16 +607,16 @@ public final class Dlss implements GpuResource {
 	 * Moves the inputs from one layout to the other and makes every write before seen by everything after, the output
 	 * staying in the general layout. Done on all stages: what NGX records inside is its own.
 	 */
-	private static void layouts(VkCommandBuffer commands, List<VulkanDevice.Image> inputs, VulkanDevice.Image output, int from, int to, MemoryStack stack) {
+	private static void layouts(VkCommandBuffer commands, List<Image> inputs, Image output, int from, int to, MemoryStack stack) {
 		layouts(commands, inputs, List.of(output), from, to, stack);
 	}
 
 	/** As above, for any number of outputs, all staying in the general layout (frame generation writes two). */
-	static void layouts(VkCommandBuffer commands, List<VulkanDevice.Image> inputs, List<VulkanDevice.Image> outputs, int from, int to, MemoryStack stack) {
+	static void layouts(VkCommandBuffer commands, List<Image> inputs, List<Image> outputs, int from, int to, MemoryStack stack) {
 		VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(inputs.size() + outputs.size(), stack);
 		for (int i = 0; i < inputs.size() + outputs.size(); i++) {
 			boolean isOutput = i >= inputs.size();
-			VulkanDevice.Image image = isOutput ? outputs.get(i - inputs.size()) : inputs.get(i);
+			Image image = isOutput ? outputs.get(i - inputs.size()) : inputs.get(i);
 			barriers.get(i)
 				.sType$Default()
 				.srcAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT)

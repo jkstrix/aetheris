@@ -182,20 +182,20 @@ final class RayScene {
 	 */
 	static final class Slab {
 		private final long blockBytes;
-		private final java.util.function.Supplier<VulkanDevice.Buffer> newBlock;
-		private final java.util.function.Consumer<VulkanDevice.Buffer> giveBack;
-		private final List<VulkanDevice.Buffer> blocks = new ArrayList<>();
+		private final java.util.function.Supplier<Buffer> newBlock;
+		private final java.util.function.Consumer<Buffer> giveBack;
+		private final List<Buffer> blocks = new ArrayList<>();
 		/** Each block's gaps, offset to size; null for a number whose block has been given back. */
 		private final List<TreeMap<Long, Long>> free = new ArrayList<>();
 		long used;
 
 		/** @param newBlock makes another buffer of {@code blockBytes}, when no gap in those made so far is large enough */
-		Slab(long blockBytes, java.util.function.Supplier<VulkanDevice.Buffer> newBlock) {
+		Slab(long blockBytes, java.util.function.Supplier<Buffer> newBlock) {
 			this(blockBytes, newBlock, block -> {});
 		}
 
 		/** @param giveBack lets go of a block's buffer, when trim gives one back */
-		Slab(long blockBytes, java.util.function.Supplier<VulkanDevice.Buffer> newBlock, java.util.function.Consumer<VulkanDevice.Buffer> giveBack) {
+		Slab(long blockBytes, java.util.function.Supplier<Buffer> newBlock, java.util.function.Consumer<Buffer> giveBack) {
 			this.blockBytes = blockBytes;
 			this.newBlock = newBlock;
 			this.giveBack = giveBack;
@@ -288,7 +288,7 @@ final class RayScene {
 			return blocks.get(block).handle();
 		}
 
-		VulkanDevice.Buffer block(int block) {
+		Buffer block(int block) {
 			return blocks.get(block);
 		}
 
@@ -308,7 +308,7 @@ final class RayScene {
 		/** How large its bottom-level structure was as first built, and whether a compacted copy has taken its place (compact). */
 		long builtBytes;
 		boolean compacted;
-		VulkanDevice.AccelerationStructure structure;
+		AccelerationStructure structure;
 		/** Its structure's address, as an instance refers to it: kept with {@link #structure} whenever that is set. */
 		long structureAddress;
 		/** Where its solid quads and those with holes are (the arena, or its copy), 0 for none; and its stained glass. */
@@ -355,7 +355,7 @@ final class RayScene {
 	private final VkDevice device;
 	/** Makes the scene's buffers, which close with the tracer's (TracedSun.buffer, nearBuffer), and gives one back early. */
 	private final LampKeeping.BufferMaker buffers, near;
-	private final Consumer<VulkanDevice.Buffer> giveBack;
+	private final Consumer<Buffer> giveBack;
 	/** Whether no frame of the tracer's is still in the GPU's hands (TracedSun's fences), for an arena buffer let go of. */
 	private final BooleanSupplier noFrameInFlight;
 	/** Told of each section built anew, stored again or let go of: the lamps' keeping (LampKeeping.sectionChanged). */
@@ -425,7 +425,7 @@ final class RayScene {
 	 * Staging or scratch memory made for one structure too large for the frame's share (room), and the frame it was used
 	 * in: closed once no frame in flight can be using it.
 	 */
-	private record Outsized(VulkanDevice.Buffer buffer, long frame) {}
+	private record Outsized(Buffer buffer, long frame) {}
 	private final ArrayDeque<Outsized> outsized = new ArrayDeque<>();
 	private boolean arenaFallbackLogged, unsharedMeshLogged;
 
@@ -434,17 +434,17 @@ final class RayScene {
 	 * size in the query of the same number in that frame's share of the pool; read back and acted on when the same frame
 	 * slot comes round again, by when that frame has finished on the GPU.
 	 */
-	private final VulkanDevice.QueryPool compactedSizes;
+	private final QueryPool compactedSizes;
 	private final List<List<Held>> toCompact = new ArrayList<>();
 	private long compactedTotal;
-	private final VulkanDevice.Buffer staging, scratch, instances, indices, table, farFrames;
+	private final Buffer staging, scratch, instances, indices, table, farFrames;
 	private final long stagingAt, instancesAt, tableAt, farFramesAt, scratchAddress, instancesAddress, indicesAddress;
 	private final long instancesScratch = MemoryUtil.nmemAlloc((long) MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF);
 	private final long tableScratch = MemoryUtil.nmemAlloc((long) MOST_INSTANCES * TABLE_ENTRY_BYTES);
 	private final int indexedQuads;
-	private final VulkanDevice.AccelerationStructure world;
+	private final AccelerationStructure world;
 	private final long worldScratchAddress;
-	private final VulkanDevice.Buffer worldStorage, worldScratch;
+	private final Buffer worldStorage, worldScratch;
 
 	// the entities and the block entities, each as bare corners in a structure of its own (Shapes)
 	private final Shapes entities, blockEntities, parts;
@@ -473,7 +473,7 @@ final class RayScene {
 	 * @param sectionChanged  told of each section built anew, stored again or let go of
 	 * @throws IllegalStateException when the card cannot, saying why
 	 */
-	RayScene(GfxDevice gfx, VulkanDevice vulkan, LampKeeping.BufferMaker buffers, LampKeeping.BufferMaker near, Consumer<VulkanDevice.Buffer> giveBack,
+	RayScene(GfxDevice gfx, VulkanDevice vulkan, LampKeeping.BufferMaker buffers, LampKeeping.BufferMaker near, Consumer<Buffer> giveBack,
 		BooleanSupplier noFrameInFlight, LongConsumer sectionChanged) {
 		this.gfx = gfx;
 		this.vulkan = vulkan;
@@ -517,7 +517,7 @@ final class RayScene {
 		// Every section's quads are indexed the same way (0 1 2, 0 2 3, then the next four), so one list of indices serves all.
 		indexedQuads = 1 << 18;
 		long indexBytes = (long) indexedQuads * 6 * Integer.BYTES;
-		VulkanDevice.Buffer indexStage = buffer("traced light: index upload", indexBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+		Buffer indexStage = buffer("traced light: index upload", indexBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
 		quadIndices(indexStage.mappedAddress(), indexedQuads);
 		indices = buffer("traced light: indices", indexBytes, USE_BUILD_INPUT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
 		vulkan.runAndWait(commandBuffer -> {
@@ -604,7 +604,7 @@ final class RayScene {
 	 * each followed by a barrier, so one scratch serves them all; each set had one of its own, sized for 60,000 quads.
 	 */
 	private long shapesScratchAddress, shapesScratchBytes;
-	private VulkanDevice.Buffer shapesScratch;
+	private Buffer shapesScratch;
 
 	/** Makes sure the shapes' scratch holds a build that needs {@code needed} bytes (while the tracer is made, nothing in flight). */
 	private void shapesScratchFor(long needed) {
@@ -634,7 +634,7 @@ final class RayScene {
 		final int mask;
 		/** How each quad looks, as last given, until they are built: and whether any were given with them. */
 		final long lookScratch = MemoryUtil.nmemAlloc((long) MOST_SHAPE_QUADS * ShapeLooks.BYTES);
-		final VulkanDevice.Buffer looks;
+		final Buffer looks;
 		final long looksAt, looksAddress;
 		boolean looksGiven, looksBuilt;
 		/** Where this frame's rays find the looks (in this frame's region: shareLooks), 0 for none. */
@@ -645,8 +645,8 @@ final class RayScene {
 		final boolean twoSided;
 		/** Their corners as last given, in ordinary memory, until they are built. */
 		final long scratch = MemoryUtil.nmemAlloc((long) MOST_SHAPE_QUADS * 4 * SHAPE_VERTEX_BYTES);
-		final VulkanDevice.Buffer vertices, storage;
-		final VulkanDevice.AccelerationStructure structure;
+		final Buffer vertices, storage;
+		final AccelerationStructure structure;
 		final long verticesAt, verticesAddress, structureAddress;
 		int quads, quadsBuilt;
 		/** The frame region their corners were last built from, where they stay until they are built again. */
@@ -1130,17 +1130,17 @@ final class RayScene {
 	}
 
 	/** The top-level structure the frame's rays go through (the ray shader's binding 0). */
-	VulkanDevice.AccelerationStructure world() {
+	AccelerationStructure world() {
 		return world;
 	}
 
 	/** The table of structures the ray shader reads (its binding 3), a region for each frame in flight. */
-	VulkanDevice.Buffer table() {
+	Buffer table() {
 		return table;
 	}
 
 	/** What far terrain's rays are told each frame (the ray shader's binding 10), a region for each frame in flight. */
-	VulkanDevice.Buffer farFrames() {
+	Buffer farFrames() {
 		return farFrames;
 	}
 
@@ -1639,7 +1639,7 @@ final class RayScene {
 				if (one.book.builtFor(one.key) != one || !worthCompacting(one.structureBytes, compactedBytes) || compactedBytes > STRUCTURE_BLOCK_BYTES)
 					continue;
 				long[] at = compactedStructures.allocate(compactedBytes);
-				VulkanDevice.AccelerationStructure smaller = vulkan.createAccelerationStructure("traced light: a structure, compacted",
+				AccelerationStructure smaller = vulkan.createAccelerationStructure("traced light: a structure, compacted",
 					compactedStructures.block((int) at[0]), at[1], compactedBytes, false);
 				vkCmdCopyAccelerationStructureKHR(commandBuffer, copy.src(one.structure.handle()).dst(smaller.handle()));
 				// the first build goes when no frame can be reading it; the section is the copy from this frame on
@@ -1683,7 +1683,7 @@ final class RayScene {
 	}
 
 	/** A block of one of the structures' slabs: memory structures are made in, in the card's own memory. */
-	private VulkanDevice.Buffer structureBlock(String label, long bytes) {
+	private Buffer structureBlock(String label, long bytes) {
 		return buffer(label, bytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
 	}
 
@@ -1711,8 +1711,8 @@ final class RayScene {
 	}
 
 	/** Memory made for one build too large for the frame's share (room), closed once no frame in flight can be using it. */
-	private VulkanDevice.Buffer outsized(String label, long bytes, int usage, boolean hostVisible) {
-		VulkanDevice.Buffer made = buffer(label, bytes, usage, hostVisible);
+	private Buffer outsized(String label, long bytes, int usage, boolean hostVisible) {
+		Buffer made = buffer(label, bytes, usage, hostVisible);
 		outsized.add(new Outsized(made, frame));
 		return made;
 	}
@@ -1810,7 +1810,7 @@ final class RayScene {
 							copyAddress = copies.addressOf(made.copyBlock) + made.copyOffset;
 							long stagedIn, stagedFrom;
 							if (stagingRoom == ROOM_OWN) {
-								VulkanDevice.Buffer own = outsized("traced light: staging for one large structure", source.bytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+								Buffer own = outsized("traced light: staging for one large structure", source.bytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
 								MemoryUtil.memCopy(source.bytesAt(), own.mappedAddress(), source.bytes());
 								stagedIn = own.handle();
 								stagedFrom = 0;
@@ -1855,7 +1855,7 @@ final class RayScene {
 							geometries.get(count * 3 + part).geometry().triangles().vertexData().deviceAddress(ofTints[part] ? made.tintAddress : builtFrom);
 						build.dstAccelerationStructure(made.structure.handle());
 						if (scratchRoom == ROOM_OWN) {
-							VulkanDevice.Buffer own = outsized("traced light: build scratch for one large structure", scratchNeeded + 256,
+							Buffer own = outsized("traced light: build scratch for one large structure", scratchNeeded + 256,
 								VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
 							build.scratchData().deviceAddress(own.deviceAddress() + 255 & ~255L);
 						} else {
@@ -2016,16 +2016,16 @@ final class RayScene {
 		farRun.close();
 	}
 
-	private VulkanDevice.Buffer buffer(String label, long bytes, int usage, boolean hostVisible) {
+	private Buffer buffer(String label, long bytes, int usage, boolean hostVisible) {
 		return buffers.make(label, bytes, usage, hostVisible);
 	}
 
-	private VulkanDevice.Buffer nearBuffer(String label, long bytes, int usage, boolean hostVisible) {
+	private Buffer nearBuffer(String label, long bytes, int usage, boolean hostVisible) {
 		return near.make(label, bytes, usage, hostVisible);
 	}
 
 	/** A block of the structures' slab that holds nothing any more, given back (Slab.trim). */
-	private void giveBack(VulkanDevice.Buffer block) {
+	private void giveBack(Buffer block) {
 		giveBack.accept(block);
 	}
 
