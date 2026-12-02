@@ -283,6 +283,23 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
+### Batch 11: merged 2026-12-02, its test waiting for the owner's go
+
+| Item | State | Switch back | Commit |
+|---|---|---|---|
+| LMP6 | Done: Faint Lamp Rays' second value, now "Faint in Turn": a faint lamp (under a fiftieth of a rough surface's unshadowed lamp light) asked at one pixel of each 2×2 a frame, turning over four frames; the other three copy that ray's answer where it asked and is on the same surface, else ask themselves, so every pixel has a real answer every frame and the steadying (LMP18) is untouched. The old walk only under `aetheris.lampWalk` | the setting at 1 (All, the default) | `fed4900` |
+| LMP4 | Done: lamps the pixel's grid cell does not list (read only by the light in the air) asked the same way; cells' lists sent as masks | `-Daetheris.unlistedLampsInTurn=false` | `e2f6024` |
+| LMP12 | Done: a kept lamp's picture read before its ray is formed beyond 1.18 blocks; no ray formed where it says stopped; the same answers to the bit. Hashes not merged (would change the grain) | `-Daetheris.lampPictureFirst=false` | `a5ff996` |
+| LMP9 | Done: picture shares in 8 bits, 12.6 MB saved | `-Daetheris.lampPictures16=true` | `ac55980` |
+| SH13 | Done: (a) the light in the air goes through only the lamps a 32×32 tile can see (exact); (b) the drift noise read at five anchors along the near 32 blocks (a slight change) | `-Daetheris.airLampTiles=false`, `-Daetheris.hazeDriftAnchors=false` | `ca61ae4` |
+| LMP15 | Done: lamps past a full cell's eight lit by the far rule (no rays) in place of no light; adds light in crowded places | `-Daetheris.crowdedLampsFarRule=false` | `0f4cbd4` |
+
+The switches are read at the start (the check's new `-LaunchProps`). Its test: stills of the street at night against
+exact rays (all switches back, Faint Lamp Rays All), timings; one run under the validation layer; then the owner
+watches the street at night in motion with Faint in Turn on: faint lamps' shadow edges (blocky 2×2s, flicker), grain
+in the lamps' glow in the air, seams along the 4-block cells, the added light where cells are crowded (LMP15), no
+lamp's pool vanishing. LMP6 is off by default (Faint Lamp Rays at All) until the owner has seen it.
+
 ### Batch 10: passed 2026-12-02
 
 The test (all five runs on `6ca4b45`; the check script's new `-Sets` for Traced Far Terrain off): average frames a
