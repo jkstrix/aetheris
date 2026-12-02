@@ -1376,6 +1376,17 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		return shadowMap.update(wanted, lightX, lightY, lightZ, indices, uniforms, writeBuilding);
 	}
 
+	/** As {@link #updateShadow}, at a given time (System.nanoTime), for tests of letting the pictures go. */
+	int updateShadow(boolean wanted, float lightX, float lightY, float lightZ, GpuBuffer indices, GpuBuffer uniforms,
+		java.util.function.Consumer<Matrix4fc> writeBuilding, long now) {
+		return shadowMap.update(wanted, lightX, lightY, lightZ, indices, uniforms, writeBuilding, now);
+	}
+
+	/** Whether the far shadow map's two pictures are held now (FarShadowMap.release). */
+	boolean shadowHeld() {
+		return shadowMap.held();
+	}
+
 	/** Whether there is a far shadow map to read this frame. */
 	public boolean shadowReady() {
 		return shadowMap.ready();
@@ -1447,7 +1458,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			patchesHeld, ready, whole, dirty, levels, patchesDrawn, drawCalls, trianglesDrawn, patchesWhole, trianglesTurned, quadsHeld, arena.usedBytes() / 1048576.0,
 			arena.capacityBytes() / 1048576.0,
 			arena.blockCount(), workerCount, meshMillis, meshed, uploadedLastFrame / 1024.0, mostBytes / 1024.0, uploadMillis, mostMillis,
-			shadowMap.ready() ? "in use" : "not ready", shadowMap.builds(), rings.detail(), rings.reach(), inRays);
+			shadowMap.ready() ? "in use" : shadowMap.held() ? "not ready" : "not held", shadowMap.builds(), rings.detail(), rings.reach(), inRays);
 	}
 
 	@Override

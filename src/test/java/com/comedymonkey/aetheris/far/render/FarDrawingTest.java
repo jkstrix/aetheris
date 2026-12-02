@@ -196,6 +196,34 @@ class FarDrawingTest {
 	}
 
 	@Test
+	void theFarShadowMapsPicturesAreLetGoOfWhenUnwantedForAWhileAndMadeAgain() throws InterruptedException {
+		try (Rig rig = rig()) {
+			FarTerrainRenderer far = rig.far;
+			long now = System.nanoTime();
+			for (int frame = 0; frame < 40 && !far.shadowReady(); frame++) {
+				far.frame(X, Y, Z);
+				far.updateShadow(true, 0.4f, 0.8f, 0.2f, rig.indices, rig.uniforms, matrix -> {}, now);
+			}
+			assertTrue(far.shadowReady() && far.shadowHeld(), "the far shadow map was drawn");
+			// unwanted (as while rays answer for it): kept for a few seconds, then let go of
+			far.updateShadow(false, 0.4f, 0.8f, 0.2f, rig.indices, rig.uniforms, matrix -> {}, now + 1_000_000_000L);
+			assertTrue(far.shadowHeld() && !far.shadowReady(), "kept for a moment, not read");
+			far.updateShadow(false, 0.4f, 0.8f, 0.2f, rig.indices, rig.uniforms, matrix -> {}, now + FarShadowMap.RELEASE_AFTER_NANOS + 2_000_000_000L);
+			assertFalse(far.shadowHeld(), "let go of");
+			for (String left : rig.fake.leaked())
+				assertFalse(left.contains("far shadow map"), "left behind: " + left);
+			// wanted again: made again and drawn from nothing
+			long later = now + FarShadowMap.RELEASE_AFTER_NANOS + 3_000_000_000L;
+			int triangles = 0;
+			for (int frame = 0; frame < 40 && !far.shadowReady(); frame++) {
+				far.frame(X, Y, Z);
+				triangles += far.updateShadow(true, 0.4f, 0.8f, 0.2f, rig.indices, rig.uniforms, matrix -> {}, later);
+			}
+			assertTrue(far.shadowReady() && far.shadowHeld() && triangles > 0, "the far shadow map was made and drawn again");
+		}
+	}
+
+	@Test
 	void curtainsAreSentOnlyAlongLinesWhereAChunkIsCut() throws InterruptedException {
 		try (Rig rig = rig()) {
 			FarTerrainRenderer far = rig.far;

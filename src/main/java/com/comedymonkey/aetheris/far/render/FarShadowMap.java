@@ -30,6 +30,15 @@ final class FarShadowMap {
 	private static final int SHADOW_TRIANGLES = 700_000;
 	/** The sun must have moved this far (as the difference of unit vectors) before the far shadow map is drawn again. */
 	private static final float SHADOW_SUN_MOVED = 0.0025f;
+	/**
+	 * How long the far shadow map may go unwanted before its two pictures (128 MB at 4096 by 4096 in 32-bit depth) are
+	 * let go of: while far terrain is answered by rays nothing reads the map. When it is wanted again the pictures are
+	 * made again; they would have to be drawn again from nothing then in any case. A few seconds, so that a frame or two
+	 * without traced answers does not make and free them over and over. -Daetheris.farShadowRelease=false keeps them
+	 * from the first frame they are made until far terrain is closed, as before.
+	 */
+	static final long RELEASE_AFTER_NANOS = 5_000_000_000L;
+	private static final boolean RELEASE = Boolean.parseBoolean(System.getProperty("aetheris.farShadowRelease", "true"));
 
 	private final FarTerrainRenderer far;
 	private final GfxDevice device;
@@ -41,6 +50,8 @@ final class FarShadowMap {
 	private final ShadowView shown = new ShadowView(), building = new ShadowView();
 	private int shadowNext;
 	private long shadowBuilt, shadowBuilds;
+	/** When the map was last wanted (System.nanoTime), for letting its pictures go once it has not been for a while. */
+	private long lastWanted;
 	private final Matrix4f shadowMatrix = new Matrix4f(), buildMatrix = new Matrix4f();
 	/** The patches the picture being drawn is made of, and their commands. */
 	private final FarTerrainRenderer.DrawList shadowList;
@@ -105,10 +116,19 @@ final class FarShadowMap {
 	 */
 	int update(boolean wanted, float lightX, float lightY, float lightZ, GpuBuffer indices, GpuBuffer uniforms,
 		java.util.function.Consumer<Matrix4fc> writeBuilding) {
+		return update(wanted, lightX, lightY, lightZ, indices, uniforms, writeBuilding, System.nanoTime());
+	}
+
+	/** As {@link #update(boolean, float, float, float, GpuBuffer, GpuBuffer, java.util.function.Consumer)}, at a given time (for tests). */
+	int update(boolean wanted, float lightX, float lightY, float lightZ, GpuBuffer indices, GpuBuffer uniforms,
+		java.util.function.Consumer<Matrix4fc> writeBuilding, long now) {
 		if (!wanted || !far.drawing()) {
 			shadowValid = shadowBuilding = false;
+			if (RELEASE && shadowDepth[0] != null && now - lastWanted > RELEASE_AFTER_NANOS)
+				release();
 			return 0;
 		}
+		lastWanted = now;
 		if (shadowDepth[0] == null)
 			for (int i = 0; i < 2; i++) {
 				shadowDepth[i] = device.createTexture(TextureDesc.of("far shadow map " + i, SHADOW_SIZE, SHADOW_SIZE, TextureFormat.DEPTH32F, MemoryCategory.FRAME));
@@ -281,13 +301,31 @@ final class FarShadowMap {
 		return 2 * shown.radius / SHADOW_SIZE;
 	}
 
-	/** Lets go of both pictures, the list's buffers and the program (with far terrain). */
-	void close() {
+	/** Whether the two pictures are held now (for tests, and the overlay). */
+	boolean held() {
+		return shadowDepth[0] != null;
+	}
+
+	/**
+	 * Lets go of the two pictures, and forgets what was being drawn: the next frame the map is wanted makes them again
+	 * and begins a picture from nothing. Called when the map has not been wanted for a while, so nothing reads them.
+	 */
+	void release() {
 		for (int i = 0; i < 2; i++)
 			if (shadowDepth[i] != null) {
 				shadowTarget[i].close();
 				shadowDepth[i].close();
+				shadowTarget[i] = null;
+				shadowDepth[i] = null;
 			}
+		shadowValid = shadowBuilding = false;
+		shadowList.chosen.clear();
+		shadowNext = 0;
+	}
+
+	/** Lets go of both pictures, the list's buffers and the program (with far terrain). */
+	void close() {
+		release();
 		shadowList.close();
 		shadowProgram.close();
 	}
