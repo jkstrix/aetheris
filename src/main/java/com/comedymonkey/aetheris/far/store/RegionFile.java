@@ -55,6 +55,14 @@ import com.comedymonkey.aetheris.far.FarTileKey;
  * <p>
  * The file is opened and its slots read when first needed, and can be let go again ({@link #unloadIfIdle}); which
  * tiles the file has ({@link #has}) and of what kind ({@link #kind}) stays in memory throughout and takes no lock.
+ *
+ * <h2>Compaction (review FT1)</h2>
+ * Replacing a tile frees its old sectors, and the next record that fits goes there, but what is left is holes. Closing
+ * gives back the free end (FAR12); a file let go idle with enough of the rest in holes ({@link #wasteful}) is written
+ * again whole, its live records one after another, into a file beside it, which is forced to the disk and then moved
+ * over the old one in one step. Until that move the old file is untouched, and after it the new one is whole, so a game
+ * killed or a power cut at any moment leaves one or the other. A record that fails its checks is left out, its tile
+ * treated as one the file does not have, as a read would.
  */
 final class RegionFile {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
@@ -64,7 +72,9 @@ final class RegionFile {
 	static final int FILE_HEADER = 64, SLOT = 32, SECTOR = 64, DATA_START = FILE_HEADER + TILES * SLOT, RECORD_HEADER = 12;
 	private static final int MAGIC = 'W' | 'R' << 8 | 'F' << 16 | 'T' << 24;
 	private static final short FORMAT = 1;
-	private static final String PREFIX = "r.", SUFFIX = ".wrfar";
+	private static final String PREFIX = "r.", SUFFIX = ".wrfar", COMPACTING = ".compacting";
+	/** A file is compacted when it is let go with at least this many bytes of holes, and a quarter of its length or more. */
+	static final int COMPACT_BYTES = 64 << 10;
 
 	/** What the store knows of a tile without reading it. */
 	record Meta(long seq, long stamp, byte kind) {}
@@ -468,6 +478,8 @@ final class RegionFile {
 	private void load() throws IOException {
 		if (offsets != null)
 			return;
+		// what a compaction that never finished left beside the file; the file itself is as it was before it began
+		Files.deleteIfExists(path.resolveSibling(path.getFileName() + COMPACTING));
 		FileChannel file = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
 		try {
 			ByteBuffer head = ByteBuffer.allocate(DATA_START).order(ByteOrder.LITTLE_ENDIAN);
@@ -556,6 +568,113 @@ final class RegionFile {
 		return offsets != null;
 	}
 
+	/** Whether the holes in a file with these sectors taken are worth a compaction: enough bytes, and a quarter of it or more. */
+	static boolean wasteful(BitSet taken) {
+		long holes = (long) (taken.length() - taken.cardinality()) * SECTOR;
+		return holes >= COMPACT_BYTES && holes * 4 >= keptLength(taken);
+	}
+
+	/** Whether the file is open with enough of it in holes to be compacted when it is let go. */
+	synchronized boolean wasteful() {
+		return taken != null && wasteful(taken);
+	}
+
+	/**
+	 * Compacts the file and lets it go, if nothing has used it since the time given (System.nanoTime) and enough of it is
+	 * holes; it opens again when needed. A compaction that fails leaves the file as it was.
+	 *
+	 * @return whether it was compacted
+	 */
+	synchronized boolean compactIfIdle(long sinceNanos) {
+		if (offsets == null || users > 0 || lastUsedNanos - sinceNanos > 0 || !wasteful(taken))
+			return false;
+		boolean done = false;
+		try {
+			compact();
+			done = true;
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("Could not compact far terrain file {}; it is left as it was", path.getFileName(), e);
+		}
+		close(false);
+		return done;
+	}
+
+	/** For tests: run when the compacted copy is whole and forced, before it is moved over the file. */
+	static volatile Runnable killedBeforeSwap;
+
+	/**
+	 * Writes the file again with no holes: the header, the live records one after another in the order they lay, and
+	 * slots pointing at them, into a file beside it, forced to the disk, then moved over it. Called with the lock held,
+	 * the slots read and nothing reading or writing; the file is closed afterwards, and the slots held are then dropped.
+	 */
+	private void compact() throws IOException {
+		Path temporary = path.resolveSibling(path.getFileName() + COMPACTING);
+		FarTileCodec.Scratch scratch = FarTileCodec.Scratch.get();
+		int[] newOffsets = new int[TILES];
+		try (FileChannel out = FileChannel.open(temporary, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+			ByteBuffer head = ByteBuffer.allocate(FILE_HEADER).order(ByteOrder.LITTLE_ENDIAN);
+			head.putInt(0, MAGIC).putShort(4, FORMAT).put(6, (byte) level).putInt(8, x).putInt(12, z);
+			writeFully(out, head, 0);
+			// the records in the order they lie, so that the old file is read forwards
+			long[] order = new long[TILES];
+			int count = 0;
+			for (int index = 0; index < TILES; index++)
+				if (offsets[index] != 0)
+					order[count++] = (long) offsets[index] << 32 | index;
+			java.util.Arrays.sort(order, 0, count);
+			int next = DATA_START / SECTOR;
+			for (int i = 0; i < count; i++) {
+				int index = (int) order[i], length = RECORD_HEADER + lengths[index];
+				byte[] bytes = scratch.io(length);
+				ByteBuffer record = ByteBuffer.wrap(bytes, 0, length).order(ByteOrder.LITTLE_ENDIAN);
+				long position = (long) offsets[index] * SECTOR;
+				while (record.hasRemaining() && channel.read(record, position + record.position()) > 0) {}
+				scratch.crc.reset();
+				scratch.crc.update(bytes, RECORD_HEADER, lengths[index]);
+				int tileX = (x << SHIFT) + (index & SIDE - 1), tileZ = (z << SHIFT) + (index >> SHIFT);
+				if (record.hasRemaining() || record.getInt(0) != tileX || record.getInt(4) != tileZ || record.getInt(8) != (int) scratch.crc.getValue()) {
+					LOGGER.warn("Far terrain tile at {}, {} of level {} in {} is damaged; it is left out and will be made again", tileX, tileZ, level,
+						path.getFileName());
+					continue;
+				}
+				record.position(0);
+				writeFully(out, record, (long) next * SECTOR);
+				newOffsets[index] = next;
+				next += (length + SECTOR - 1) / SECTOR;
+			}
+			byte[] slots = new byte[TILES * SLOT];
+			ByteBuffer slot = ByteBuffer.wrap(slots).order(ByteOrder.LITTLE_ENDIAN);
+			for (int index = 0; index < TILES; index++) {
+				if (newOffsets[index] == 0)
+					continue;
+				int at = index * SLOT;
+				slot.putInt(at, newOffsets[index]).putInt(at + 4, lengths[index]).putLong(at + 8, seqs[index]).putLong(at + 16, stamps[index])
+					.put(at + 24, kinds[index]);
+				slot.putInt(at + SLOT - 4, slotChecksum(slots, at, scratch.crc));
+			}
+			writeFully(out, slot, FILE_HEADER);
+			out.force(true);
+		} catch (IOException | RuntimeException e) {
+			Files.deleteIfExists(temporary);
+			throw e;
+		}
+		Runnable killed = killedBeforeSwap;
+		if (killed != null)
+			killed.run();
+		channel.close();
+		channel = null;
+		try {
+			Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		} catch (IOException e) {
+			Files.deleteIfExists(temporary);
+			throw e;
+		}
+		// the tiles left out as damaged are tiles the file does not have
+		for (int index = 0; index < TILES; index++)
+			if (offsets[index] != 0 && newOffsets[index] == 0)
+				setPresent(index, false);
+	}
+
 	/** Closes the file and drops its slots if nothing has used it since the time given (System.nanoTime). It opens again when needed. */
 	synchronized boolean unloadIfIdle(long sinceNanos) {
 		if (offsets == null || users > 0 || lastUsedNanos - sinceNanos > 0)
@@ -575,7 +694,7 @@ final class RegionFile {
 	/**
 	 * Closes the file, first giving back its free end: the free sectors after the last record, with one truncate. The lock
 	 * is held and no record is moved, so no tile can be lost by it; with a read or write still under way (not the case when
-	 * the file is let go idle) the file is left its length. Holes inside the file stay (the compaction of open item FT1).
+	 * the file is let go idle) the file is left its length. Holes inside the file stay, until a compaction (FT1).
 	 *
 	 * @param force whether to wait until the disk has what was written
 	 */

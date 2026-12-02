@@ -228,7 +228,7 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	private final AtomicBoolean closed = new AtomicBoolean();
 	private volatile boolean stopping;
 
-	private final LongAdder written = new LongAdder(), read = new LongAdder(), built = new LongAdder();
+	private final LongAdder written = new LongAdder(), read = new LongAdder(), built = new LongAdder(), compacted = new LongAdder();
 	/** Tiles taken in that said exactly what the held tile said, so changed nothing but its stamp (review FAR13). */
 	private final LongAdder unchanged = new LongAdder();
 
@@ -1042,6 +1042,13 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 			if (open.size() > OPEN_REGIONS)
 				for (RegionFile region : open)
 					region.unloadIfIdle(now - UNLOAD_NANOS);
+			// a file idle for a while with much of it in holes is written again without them, on a worker (review FT1)
+			for (RegionFile region : open)
+				if (region.wasteful())
+					submit(background, () -> {
+						if (region.compactIfIdle(now - UNLOAD_NANOS))
+							compacted.increment();
+					});
 		}
 	}
 
@@ -1100,5 +1107,17 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 
 	long tilesBuilt() {
 		return built.sum();
+	}
+
+	/** How many times a region file has been compacted. */
+	long regionsCompacted() {
+		return compacted.sum();
+	}
+
+	/** Compacts every open region file with enough holes that nothing is using, as the housekeeping does with those idle a while. */
+	void compactRegions() {
+		for (RegionFile region : regions.all())
+			if (region.compactIfIdle(System.nanoTime()))
+				compacted.increment();
 	}
 }

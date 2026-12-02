@@ -209,8 +209,10 @@ threads handing in and asking at once.
 
 ## What is not done
 
-- Region files never shrink and are never compacted. Freed sectors are reused, so a file stops growing once its
-  tiles stop growing, but a world that was large stays large on disk.
+- Region files are compacted (FT1): one that has been idle for ten seconds with at least 64 KB and a quarter of its
+  length in holes is written again whole, its live records one after another, into a file beside it, forced to the
+  disk and moved over it in one step; until the move the old file is untouched. The free end is given back whenever a
+  file is closed (FAR12). Freed sectors are reused meanwhile, first hole large enough.
 - Nothing can be removed: no way to drop a tile, a region or a dimension, and no ageing out of old tiles.
 - No way to list what the store has (the server component may want "which tiles in this area"); only `has` per key.
 - Nothing stops two games opening the same directory. Within one game it is handled: opening a directory that is
