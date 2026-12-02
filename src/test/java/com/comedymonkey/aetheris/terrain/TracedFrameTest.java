@@ -958,16 +958,16 @@ class TracedFrameTest {
 	void aDrawnMapReachesAsFarAsTheFarthestCornerOfItsBox() {
 		// a map 96 blocks either way and 256 deep, the sun overhead: its box stands on a square 192 across
 		Matrix4f overhead = new Matrix4f().ortho(-96, 96, -96, 96, -256, 256).lookAlong(0, -1, 0, 0, 0, -1);
-		assertTrue(TerrainRenderer.reachesBeyond(overhead, 135));
-		assertFalse(TerrainRenderer.reachesBeyond(overhead, 136), "the square's corner is 96 times the root of two away");
+		assertTrue(SunShadowMaps.reachesBeyond(overhead, 135));
+		assertFalse(SunShadowMaps.reachesBeyond(overhead, 136), "the square's corner is 96 times the root of two away");
 		// the sun on the horizon in the east: the box lies along the ground, 256 east and west and 96 north and south
 		Matrix4f low = new Matrix4f().ortho(-96, 96, -96, 96, -256, 256).lookAlong(-1, 0, 0, 0, 1, 0);
-		assertTrue(TerrainRenderer.reachesBeyond(low, 273));
-		assertFalse(TerrainRenderer.reachesBeyond(low, 274), "hypot(256, 96) is 273.4");
+		assertTrue(SunShadowMaps.reachesBeyond(low, 273));
+		assertFalse(SunShadowMaps.reachesBeyond(low, 274), "hypot(256, 96) is 273.4");
 		// a map read with the camera off its middle, as between the steps its picture moves in
 		Matrix4f shifted = new Matrix4f().ortho(-96, 96, -96, 96, -256, 256).lookAlong(0, -1, 0, 0, 0, -1).translate(-40, 0, 0);
-		assertTrue(TerrainRenderer.reachesBeyond(shifted, Math.round(Math.hypot(136, 96)) - 1));
-		assertFalse(TerrainRenderer.reachesBeyond(shifted, Math.round(Math.hypot(136, 96)) + 1));
+		assertTrue(SunShadowMaps.reachesBeyond(shifted, Math.round(Math.hypot(136, 96)) - 1));
+		assertFalse(SunShadowMaps.reachesBeyond(shifted, Math.round(Math.hypot(136, 96)) + 1));
 	}
 
 	private static int indexOf(List<Call> calls, String program) {

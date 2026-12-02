@@ -604,12 +604,12 @@ class SunTracerTest {
 	@Test
 	void theDrawnSunMapsAreReadByNothingWhileFarTerrainIsInTheRays() {
 		// without a traced answer, everything reads them
-		assertTrue(TerrainRenderer.drawnMapRead(false, true, false, () -> false));
-		assertTrue(TerrainRenderer.drawnMapRead(false, false, false, () -> false));
+		assertTrue(SunShadowMaps.drawnMapRead(false, true, false, () -> false));
+		assertTrue(SunShadowMaps.drawnMapRead(false, false, false, () -> false));
 		// with one: only far terrain's pixels inside the map, while far terrain is drawn and not in the rays
-		assertTrue(TerrainRenderer.drawnMapRead(true, true, false, () -> true));
-		assertFalse(TerrainRenderer.drawnMapRead(true, true, false, () -> false));
-		assertFalse(TerrainRenderer.drawnMapRead(true, false, false, () -> true));
-		assertFalse(TerrainRenderer.drawnMapRead(true, true, true, () -> true), "far terrain in the rays takes the traced answer everywhere");
+		assertTrue(SunShadowMaps.drawnMapRead(true, true, false, () -> true));
+		assertFalse(SunShadowMaps.drawnMapRead(true, true, false, () -> false));
+		assertFalse(SunShadowMaps.drawnMapRead(true, false, false, () -> true));
+		assertFalse(SunShadowMaps.drawnMapRead(true, true, true, () -> true), "far terrain in the rays takes the traced answer everywhere");
 	}
 }
