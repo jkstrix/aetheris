@@ -22,6 +22,7 @@ public final class FarServerConfig {
 	public static final ModConfigSpec.BooleanValue ENABLED;
 	public static final ModConfigSpec.IntValue MAX_DISTANCE;
 	public static final ModConfigSpec.IntValue BYTES_PER_SECOND;
+	public static final ModConfigSpec.IntValue TOTAL_BYTES_PER_SECOND;
 	public static final ModConfigSpec.IntValue MAX_QUEUE;
 	public static final ModConfigSpec.IntValue MAX_SUBSCRIPTIONS;
 	public static final ModConfigSpec.IntValue MAX_IN_FLIGHT;
@@ -63,6 +64,11 @@ public final class FarServerConfig {
 			.comment("The most far terrain data sent to one player, in bytes a second.")
 			.translation("aetheris.configuration.far.bytesPerSecond")
 			.defineInRange("bytesPerSecond", defaults.bytesPerSecond(), 16_000, 16_000_000);
+		TOTAL_BYTES_PER_SECOND = builder
+			.comment("The most far terrain data sent to all players together, in bytes a second, shared among them in turn.",
+				"0 sets no limit beyond bytesPerSecond for each player.")
+			.translation("aetheris.configuration.far.totalBytesPerSecond")
+			.defineInRange("totalBytesPerSecond", defaults.totalBytesPerSecond(), 0, 1_000_000_000);
 		MAX_QUEUE = builder
 			.comment("The most tiles held waiting for one player. Requests beyond it are answered \"busy\".")
 			.translation("aetheris.configuration.far.maxQueue")
@@ -175,7 +181,7 @@ public final class FarServerConfig {
 		return new FarServerLimits(ENABLED.get(), MAX_DISTANCE.get(), BYTES_PER_SECOND.get(), MAX_QUEUE.get(), MAX_SUBSCRIPTIONS.get(),
 			MAX_IN_FLIGHT.get(), REQUESTS_PER_SECOND.get(), GENERATION.get(), GENERATION_LEVEL.get(), GENERATION_QUEUE.get(),
 			GENERATION_IN_FLIGHT.get(), PUSH_INTERVAL_TICKS.get(), SEND_UNDERGROUND.get(), UNDERGROUND_DEPTH.get(),
-			(long) CACHE_MEGABYTES.get() << 20);
+			(long) CACHE_MEGABYTES.get() << 20, TOTAL_BYTES_PER_SECOND.get());
 	}
 
 	/** How generation works, as the settings stand. From the server's start on, as for {@link #limits}. */

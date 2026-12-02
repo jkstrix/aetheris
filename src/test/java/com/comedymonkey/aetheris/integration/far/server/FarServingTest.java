@@ -41,7 +41,7 @@ class FarServingTest {
 
 	/** Reach 1000 blocks, queue 8, 16 subscriptions, 4 in flight, 20 messages a second, generation to level 1, pushes every 10 ticks. */
 	private static FarServerLimits limits(int bytesPerSecond, int maxQueue) {
-		return new FarServerLimits(true, 1000, bytesPerSecond, maxQueue, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20);
+		return new FarServerLimits(true, 1000, bytesPerSecond, maxQueue, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, 0);
 	}
 
 	private static FarServing.Dimension dimension(String id, MapStore store, boolean strip) {
@@ -154,7 +154,7 @@ class FarServingTest {
 
 	@Test
 	void aServerWithFarTerrainOffOrADimensionNotServedSaysSo() {
-		FarServerLimits off = new FarServerLimits(false, 1000, 100_000, 8, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20);
+		FarServerLimits off = new FarServerLimits(false, 1000, 100_000, 8, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, 0);
 		FarServing serving = serving(off);
 		assertEquals(0, enter(serving, ANN, ann, 0));
 		assertFalse(ann.last(FarPayloads.Welcome.class).has(FarProtocol.FLAG_SERVING));
@@ -424,6 +424,42 @@ class FarServingTest {
 		assertEquals(16, ann.tiles().size(), "all arrived in the end");
 		if (total > rate + 2L * FarProtocol.MAX_BODY)
 			assertTrue(elapsed >= 20, "took " + elapsed + " ticks for " + total + " bytes at " + rate + " a second");
+	}
+
+	/**
+	 * Review FS3: with a limit over all players, what all of them are sent together keeps to it, however generous each
+	 * one's own allowance, and they share it rather than the first taking it all.
+	 */
+	@Test
+	void whatAllPlayersAreSentTogetherKeepsToTheLimitOverAllAndIsShared() {
+		long total = 0;
+		for (int i = 0; i < 16; i++) {
+			FarTile tile = FarTesting.tile(new FarTileKey(0, i, 0), 1, FarTile.KIND_SEEN, 8, i);
+			store.accept(tile);
+			total += FarTileCodec.encode(tile).length;
+		}
+		// over all players, a rate at which both players' copies of the lot take about four seconds
+		int rate = (int) Math.max(1000, 2 * total / 4);
+		FarServerLimits generous = new FarServerLimits(true, 1000, 10_000_000, 32, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, rate);
+		FarServing serving = serving(generous);
+		int annSession = enter(serving, ANN, ann, 0);
+		int bobSession = enter(serving, BOB, bob, 0);
+		request(serving, ANN, annSession, row(0, 0, 16));
+		request(serving, BOB, bobSession, row(0, 0, 16));
+		int elapsed = 0;
+		while ((ann.tiles().size() < 16 || bob.tiles().size() < 16) && elapsed < 400) {
+			serving.tick();
+			elapsed++;
+			long both = ann.bytes() + bob.bytes(), allowed = rate + (long) elapsed * (rate / 20) + 2L * FarProtocol.MAX_BODY;
+			assertTrue(both <= allowed, both + " bytes after " + elapsed + " ticks, allowed " + allowed);
+			if (elapsed == 20)
+				// shared in turn: neither is more than a message or two ahead of the other
+				assertTrue(Math.abs(ann.bytes() - bob.bytes()) <= 2L * FarProtocol.MAX_BODY, ann.bytes() + " and " + bob.bytes());
+		}
+		assertEquals(16, ann.tiles().size(), "all arrived in the end");
+		assertEquals(16, bob.tiles().size());
+		if (2 * total > rate + 4L * FarProtocol.MAX_BODY)
+			assertTrue(elapsed >= 20, "took " + elapsed + " ticks for " + 2 * total + " bytes at " + rate + " a second");
 	}
 
 	@Test
@@ -768,7 +804,7 @@ class FarServingTest {
 		ticks(serving, 5);
 		assertTrue(generator.asked.isEmpty());
 
-		FarServerLimits noGeneration = new FarServerLimits(true, 1000, 100_000, 8, 16, 4, 20, false, 1, 8, 4, 10, false, 16, 1 << 20);
+		FarServerLimits noGeneration = new FarServerLimits(true, 1000, 100_000, 8, 16, 4, 20, false, 1, 8, 4, 10, false, 16, 1 << 20, 0);
 		FarServing off = serving(noGeneration);
 		off.generator(generator);
 		Inbox inbox = new Inbox();

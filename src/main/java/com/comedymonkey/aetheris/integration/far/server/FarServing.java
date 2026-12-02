@@ -8,6 +8,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
 
@@ -141,8 +142,10 @@ public final class FarServing implements AutoCloseable {
 	private final AtomicInteger pumpWanted = new AtomicInteger();
 	private volatile boolean flushWanted;
 	private final AtomicInteger failures = new AtomicInteger();
+	/** What may still be sent this second over all players, when there is a limit to that; topped up on the tick. */
+	private final AtomicLong totalBudget = new AtomicLong();
 	private final List<CustomPacketPayload> outgoing = new ArrayList<>();
-	private int pumpStart, generationStart;
+	private int pumpStart, sendStart, generationStart;
 	private long ticks;
 
 	private final LongAdder bytesSent = new LongAdder(), tilesSent = new LongAdder(), statusesSent = new LongAdder(),
@@ -159,6 +162,7 @@ public final class FarServing implements AutoCloseable {
 		this.world = world;
 		this.pumpExecutor = pumpExecutor;
 		this.encodeExecutor = encodeExecutor;
+		totalBudget.set(limits.totalBytesPerSecond());
 	}
 
 	public void generator(Generator generator) {
@@ -226,6 +230,9 @@ public final class FarServing implements AutoCloseable {
 		Session[] all = sessions;
 		int perTick = Math.max(1, limits.bytesPerSecond() / TICKS_PER_SECOND);
 		boolean push = ticks % Math.max(1, limits.pushIntervalTicks()) == 0;
+		int total = limits.totalBytesPerSecond();
+		if (total > 0)
+			totalBudget.getAndUpdate(left -> Math.min(total, left + Math.max(1, total / TICKS_PER_SECOND)));
 		for (int i = 0; i < all.length; i++) {
 			Session session = all[i];
 			synchronized (session) {
@@ -513,8 +520,24 @@ public final class FarServing implements AutoCloseable {
 				progressed |= startOne(all[(pumpStart + i) % all.length]);
 		}
 		pumpStart = (pumpStart + 1) % all.length;
-		for (Session session : all)
-			sendReady(session, flush);
+		if (limits.totalBytesPerSecond() <= 0) {
+			for (Session session : all)
+				sendReady(session, flush, Integer.MAX_VALUE);
+			return;
+		}
+		// Shared out a message at a time, so that the allowance over all players is not spent on whoever comes first. The
+		// next go begins with the player after the last one sent to, wherever the pump starts.
+		for (boolean sent = true; sent;) {
+			sent = false;
+			int start = sendStart % all.length;
+			for (int i = 0; i < all.length; i++) {
+				int at = (start + i) % all.length;
+				if (sendReady(all[at], flush, 1)) {
+					sent = true;
+					sendStart = at + 1;
+				}
+			}
+		}
 	}
 
 	/** Starts the read for a player's next request, if they have one and may have it now. */
@@ -663,12 +686,17 @@ public final class FarServing implements AutoCloseable {
 	 * Tiles are small, a few hundred bytes each, and a message for every one would spend more on packets than on
 	 * terrain. So what is ready waits for the tick ({@code flush}), which is at most a twentieth of a second away,
 	 * unless there is already enough to make a message worth sending by itself.
+	 *
+	 * @param most how many messages of tiles to send at most
+	 * @return whether a message of tiles was sent
 	 */
-	private void sendReady(Session session, boolean flush) {
+	private boolean sendReady(Session session, boolean flush, int most) {
 		outgoing.clear();
+		boolean capped = limits.totalBytesPerSecond() > 0;
+		int sent = 0;
 		synchronized (session) {
 			if (session.session == 0)
-				return;
+				return false;
 			if (flush || session.statusKeys.size() >= FarProtocol.MAX_KEYS) {
 				for (int from = 0; from < session.statusKeys.size(); from += FarProtocol.MAX_KEYS) {
 					int count = Math.min(FarProtocol.MAX_KEYS, session.statusKeys.size() - from);
@@ -682,12 +710,15 @@ public final class FarServing implements AutoCloseable {
 				session.statusKeys.clear();
 				session.statusCodes.clear();
 			}
-			while (session.budget > 0 && (flush || session.packer.bytes() >= SEND_THRESHOLD)) {
+			while (sent < most && session.budget > 0 && (!capped || totalBudget.get() > 0) && (flush || session.packer.bytes() >= SEND_THRESHOLD)) {
 				CustomPacketPayload message = session.packer.next(session.session);
 				if (message == null)
 					break;
 				int bytes = TilePacker.bytes(message);
 				session.budget -= bytes;
+				if (capped)
+					totalBudget.addAndGet(-bytes);
+				sent++;
 				bytesSent.add(bytes);
 				messagesSent.increment();
 				outgoing.add(message);
@@ -699,6 +730,7 @@ public final class FarServing implements AutoCloseable {
 		if (!outgoing.isEmpty())
 			// room has been made for more reads
 			pumpWanted.incrementAndGet();
+		return sent > 0;
 	}
 
 	// ---- looking in

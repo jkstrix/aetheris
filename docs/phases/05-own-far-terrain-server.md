@@ -203,6 +203,7 @@ File: `<world>/serverconfig/aetheris-server.toml`, section `farTerrain`. Read on
 | `enabled` | true | | Keep and serve far terrain |
 | `maxDistance` | 8192 | 256 to 65536 | Reach in blocks |
 | `bytesPerSecond` | 512000 | 16000 to 16000000 | For each player |
+| `totalBytesPerSecond` | 0 | 0 to 1000000000 | Tiles sent to all players together, shared a message at a time in turn; 0 for no limit beyond each player's (FS3) |
 | `maxQueue` | 1024 | 64 to 8192 | Keys waiting, each player |
 | `maxSubscriptions` | 16384 | 256 to 65536 | Each player |
 | `maxInFlight` | 8 | 1 to 64 | Reads and encodings at once, each player |
@@ -379,7 +380,6 @@ Not found or not confirmed:
 - **Generation for coarse tiles.** Only tiles of level 0 to `generationLevel` trigger generation. A level-8 tile
   covers 65,536 chunks; nothing here makes far, unvisited terrain appear quickly. That needs a rough pass from
   generation, or a client that walks outward asking for fine tiles.
-- **A global bandwidth cap** over all players. Only the cap for each player exists.
 - **Live config reload.** Limits are read at server start.
 - **A permission node** for generation.
 - **Paper or Spigot.** Out of scope; the protocol uses plain bytes and no registry ids, so a plugin could speak it.

@@ -19,10 +19,11 @@ package com.comedymonkey.aetheris.integration.far.server;
  * @param sendUnderground        whether runs below the surface are sent; off keeps far terrain from being an X-ray
  * @param undergroundDepth       with sendUnderground off, how far below the surface a run may begin and still be sent
  * @param cacheBytes             how many bytes of encoded tiles each dimension keeps ready to send again
+ * @param totalBytesPerSecond    what all players together are sent of tiles, at most; 0 for no limit beyond each player's
  */
 public record FarServerLimits(boolean enabled, int maxDistance, int bytesPerSecond, int maxQueue, int maxSubscriptions, int maxInFlight,
 	int requestsPerSecond, boolean generation, int generationLevel, int generationQueue, int generationInFlight, int pushIntervalTicks,
-	boolean sendUnderground, int undergroundDepth, long cacheBytes) {
+	boolean sendUnderground, int undergroundDepth, long cacheBytes, int totalBytesPerSecond) {
 
 	/**
 	 * The settings a server has until its owner changes them. The ceiling on subscriptions, 16,384, holds what one client
@@ -32,7 +33,7 @@ public record FarServerLimits(boolean enabled, int maxDistance, int bytesPerSeco
 	 * a player.
 	 */
 	public static final FarServerLimits DEFAULTS = new FarServerLimits(true, 8192, 512_000, 1024, 16384, 8, 20, true, 2, 256, 32, 40, false,
-		16, 32L << 20);
+		16, 32L << 20, 0);
 
 	/**
 	 * Whether far terrain is kept for dimensions with no sky (the Nether, the End). Off: the client draws far terrain only
