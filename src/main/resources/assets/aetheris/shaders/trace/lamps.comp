@@ -76,8 +76,9 @@ layout(std430, binding = 0) readonly buffer LampsRegion {
 const float TAKE = 0.15;
 // the bits of one of the tracer's numbers that are lamps
 const uint LAMP_BITS = (1u << 21) - 1u;
-// a group's pixels each way, and with the row and column round them that their neighbours are in
-const int TILE = 16, SPAN = TILE + 2;
+// a group's pixels each way, the rings round them that their neighbours are in (two: the history's bounds are taken from
+// the 5 by 5 round a pixel, its share from the 3 by 3), and the tile with them each way
+const int TILE = 16, RING = 2, SPAN = TILE + 2 * RING;
 
 // The group's pixels and the ring round them, row by row from the bottom left: the depth, and where it is less than 1,
 // the distance ahead, the normal as the G-buffer holds it, and the tracer's answers. (Where the ring lies off the frame,
@@ -148,6 +149,24 @@ void countIn(inout uvec3 ones, inout uvec3 twos, inout uvec3 fours, uvec3 one) {
 vec4 keptShare(vec3 position, float weight, vec3 blockAll, vec3 blockNow, vec3 blockLeast, vec3 blockMost, vec3 addedAll, vec3 addedNow, vec3 addedLeast,
 	vec3 addedMost);
 
+// Widens a pixel's bounds (all of them say the lamp reaches, any does) with the ring of the 5 by 5 round it, the
+// neighbours on the same surface by the test the 3 by 3 makes.
+void sameSurfaceBounds(int centre, float ahead, vec2 facing, inout uvec3 allReach, inout uvec3 someReach) {
+	for (int dy = -2; dy <= 2; dy++)
+		for (int dx = -2; dx <= 2; dx++) {
+			if (abs(dx) < 2 && abs(dy) < 2)
+				continue;
+			int there = centre + dy * SPAN + dx;
+			if (tileDepth[there] >= 1.0)
+				continue;
+			vec2 turned = tileFacing[there] - facing;
+			if (abs(tileAhead[there] - ahead) > 0.05 * ahead + 0.3 || dot(turned, turned) > 0.02)
+				continue;
+			allReach &= tileAnswers[there];
+			someReach |= tileAnswers[there];
+		}
+}
+
 // This pixel's steadied share (the picture's rgb) and whether it holds (alpha).
 //   centre    the pixel's place in the group's shared memory
 //   position  its surface, relative to the camera
@@ -187,6 +206,13 @@ vec4 steadied(int centre, vec3 position, int listedCount, uvec2 listed) {
 				counted += 1.0;
 			}
 		}
+	// The bounds the history is held to are taken from the 5 by 5, the share from the 3 by 3 alone. Each pixel has one ray
+	// a lamp, so in the lit part of a soft shadow all nine of the 3 by 3 often say "reaches" by chance (where four in five
+	// of the light arrives, at one pixel in eight every frame), and the bounds then held the history to fully lit: a
+	// pixel's steadied share thrown away, a bright speckle that moved every frame (LMP18, the owner's report of lamps'
+	// shadows flickering). Twenty-five agree by chance far more seldom (one in 250 there), and a real change, a lamp put
+	// out or something come between, still has them all agree at once.
+	sameSurfaceBounds(centre, ahead, facing, allReach, someReach);
 
 	// For the light-giving blocks and the added lights apart (the blocks' light is put into the picture with the
 	// lightmap's colour and how fully the lamps account for the place; the added lights' is added as it is): the light
@@ -348,6 +374,26 @@ vec4 steadiedInTurn(int centre, ivec2 pixel, vec3 position, int listedCount, uve
 				}
 			}
 		}
+	// (the bounds from the 5 by 5, each half's from the columns that asked about its lamps, as steadied does: LMP18)
+	for (int dy = -2; dy <= 2; dy++)
+		for (int dx = -2; dx <= 2; dx++) {
+			if (abs(dx) < 2 && abs(dy) < 2)
+				continue;
+			int there = centre + dy * SPAN + dx;
+			if (tileDepth[there] >= 1.0)
+				continue;
+			vec2 turned = tileFacing[there] - facing;
+			if (abs(tileAhead[there] - ahead) > 0.05 * ahead + 0.3 || dot(turned, turned) > 0.02)
+				continue;
+			uvec3 answers = tileAnswers[there];
+			if (((clamp(pixel.x + dx, 0, lastColumn) - pixel.x) & 1) == 0) {
+				sameAll &= answers;
+				sameSome |= answers;
+			} else {
+				otherAll &= answers;
+				otherSome |= answers;
+			}
+		}
 	uvec3 asked = askedIn(pixel.x);
 
 	vec3 blockAll = vec3(0.0), blockNow = vec3(0.0), blockLeast = vec3(0.0), blockMost = vec3(0.0);
@@ -487,10 +533,10 @@ void main() {
 		tileFull = pow(lightmapColor(uLightmap, vec2(240.0, 0.0)).rgb, vec3(2.2));
 	}
 	for (int k = index; k < SPAN * SPAN; k += TILE * TILE)
-		tileDepth[k] = texelFetch(uDepth, clamp(corner + ivec2(k % SPAN, k / SPAN) - 1, ivec2(0), last), 0).r;
+		tileDepth[k] = texelFetch(uDepth, clamp(corner + ivec2(k % SPAN, k / SPAN) - RING, ivec2(0), last), 0).r;
 	memoryBarrierShared();
 	barrier();
-	int centre = (local.y + 1) * SPAN + local.x + 1;
+	int centre = (local.y + RING) * SPAN + local.x + RING;
 	float depth = tileDepth[centre];
 	vec3 position = placeAt((vec2(pixel) + 0.5) / vec2(size), depth);
 	uvec2 listed = uvec2(0u);
@@ -514,7 +560,7 @@ void main() {
 	for (int k = index; k < SPAN * SPAN; k += TILE * TILE) {
 		float deep = tileDepth[k];
 		if (deep < 1.0) {
-			ivec2 at = clamp(corner + ivec2(k % SPAN, k / SPAN) - 1, ivec2(0), last);
+			ivec2 at = clamp(corner + ivec2(k % SPAN, k / SPAN) - RING, ivec2(0), last);
 			tileAhead[k] = distanceAhead((vec2(at) + 0.5) / vec2(size), deep);
 			tileFacing[k] = texelFetch(uNormals, at, 0).xy;
 			tileAnswers[k] = uvec3(texelFetch(uTraced, at, 0).rgb + 0.5);

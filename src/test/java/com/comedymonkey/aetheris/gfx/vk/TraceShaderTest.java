@@ -959,7 +959,10 @@ class TraceShaderTest {
 		String pass = file("trace/lamps.comp");
 		int tile = com.comedymonkey.aetheris.terrain.LampReach.TILE;
 		assertTrue(pass.contains("layout(local_size_x = " + tile + ", local_size_y = " + tile + ") in;"), "groups of LampReach.TILE each way");
-		assertEquals(tile, Integer.parseInt(find(pass, "const int TILE = (\\d+), SPAN = TILE \\+ 2;", "the group's size in the shader")));
+		assertEquals(tile, Integer.parseInt(find(pass, "const int TILE = (\\d+), RING = 2, SPAN = TILE \\+ 2 \\* RING;", "the group's size in the shader")));
+		// (two rings round the group: the history's bounds from the 5 by 5 round a pixel, LMP18)
+		assertTrue(pass.contains("void sameSurfaceBounds(int centre, float ahead, vec2 facing, inout uvec3 allReach, inout uvec3 someReach) {"));
+		assertTrue(pass.contains("sameSurfaceBounds(centre, ahead, facing, allReach, someReach);"));
 		// the neighbours on the same surface, by the two passes' own rules: the steadying's (distance and normal) and the
 		// air's (distance alone), each against the pixel's own distance ahead
 		assertTrue(pass.contains("if (abs(tileAhead[there] - ahead) > 0.05 * ahead + 0.3 || dot(turned, turned) > 0.02)"));
@@ -969,7 +972,7 @@ class TraceShaderTest {
 		assertTrue(pass.contains("vec3 position = placeAt((vec2(pixel) + 0.5) / vec2(size), depth);"));
 		assertTrue(file("trace/depth.comp").contains("(vec2(texel) + 0.5) / vec2(size)"));
 		// off the frame, its last row or column, as the neighbours were read before
-		assertTrue(pass.contains("clamp(corner + ivec2(k % SPAN, k / SPAN) - 1, ivec2(0), last)"));
+		assertTrue(pass.contains("clamp(corner + ivec2(k % SPAN, k / SPAN) - RING, ivec2(0), last)"));
 		// the pixel four, those beside it two, the corners one; the counts of those saying yes, in bits' places
 		assertTrue(pass.contains("float counted = 4.0;"));
 		assertTrue(spaced(pass).contains("if (dx == 0 || dy == 0) { countIn(besideOnes, besideTwos, besideFours, answers); counted += 2.0; } "
