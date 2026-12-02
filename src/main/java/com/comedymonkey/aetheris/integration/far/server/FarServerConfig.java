@@ -31,6 +31,7 @@ public final class FarServerConfig {
 	public static final ModConfigSpec.BooleanValue GENERATION;
 	public static final ModConfigSpec.IntValue GENERATION_LEVEL;
 	public static final ModConfigSpec.IntValue GENERATION_PERMISSION_LEVEL;
+	public static final ModConfigSpec.IntValue GENERATION_RADIUS;
 	public static final ModConfigSpec.IntValue GENERATION_QUEUE;
 	public static final ModConfigSpec.IntValue GENERATION_IN_FLIGHT;
 	public static final ModConfigSpec.IntValue GENERATION_WAITING;
@@ -97,6 +98,12 @@ public final class FarServerConfig {
 				"commands, 4 is the server's owners. A permissions mod can decide instead, through the node aetheris.far.generate.")
 			.translation("aetheris.configuration.far.generationPermissionLevel")
 			.defineInRange("generationPermissionLevel", 0, 0, 4);
+		GENERATION_RADIUS = builder
+			.comment("How far round each player, in chunks, the server makes the ground nobody has visited, nearest first, for players whose",
+				"game asks for generation: what lets far terrain reach out beyond where anyone has been, as in singleplayer. Coarse tiles are",
+				"made from what this makes. 0: only what players ask for tile by tile, up to generationLevel.")
+			.translation("aetheris.configuration.far.generationRadius")
+			.defineInRange("generationRadius", defaults.generationRadius(), 0, 256);
 		GENERATION_LEVEL = builder
 			.comment("The coarsest level of tile a request for which generates what is missing under it.",
 				"0 is one chunk a request, 1 four chunks, 2 sixteen, 3 sixty-four, 4 two hundred and fifty-six.")
@@ -189,7 +196,7 @@ public final class FarServerConfig {
 		return new FarServerLimits(ENABLED.get(), MAX_DISTANCE.get(), BYTES_PER_SECOND.get(), MAX_QUEUE.get(), MAX_SUBSCRIPTIONS.get(),
 			MAX_IN_FLIGHT.get(), REQUESTS_PER_SECOND.get(), GENERATION.get(), GENERATION_LEVEL.get(), GENERATION_QUEUE.get(),
 			GENERATION_IN_FLIGHT.get(), PUSH_INTERVAL_TICKS.get(), SEND_UNDERGROUND.get(), UNDERGROUND_DEPTH.get(),
-			(long) CACHE_MEGABYTES.get() << 20, TOTAL_BYTES_PER_SECOND.get());
+			(long) CACHE_MEGABYTES.get() << 20, TOTAL_BYTES_PER_SECOND.get(), GENERATION_RADIUS.get());
 	}
 
 	/** How generation works, as the settings stand. From the server's start on, as for {@link #limits}. */

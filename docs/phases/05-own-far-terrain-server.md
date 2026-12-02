@@ -217,6 +217,7 @@ the `generation...` settings of `FarGeneration` take effect at the next start.
 | `generationLevel` | 2 | 0 to 4 | Coarsest tile that triggers it (2 is 16 chunks a request) |
 | `generationPermissionLevel` | 0 | 0 to 4 | Operator level a player needs for requests to generate; a permissions mod can decide instead through the node `aetheris.far.generate` (FS5) |
 | `generationQueue` | 256 | 16 to 4096 | Chunks waiting, each player |
+| `generationRadius` | 64 | 0 to 256 | Chunks round each player who asked for generation that the server makes, nearest first, as singleplayer's frontier does (FS2); 0 for none |
 | `generationInFlight` | 32 | 1 to 1024 | Chunks handed to the generator at once, whole server |
 | `generationWaiting` | 4096 | 64 to 65536 | Chunks waiting to be made, whole server (FG4: `FarGeneration.Settings`) |
 | `generationReads` | 512 | 1 to 4096 | Saved chunks read at once |
@@ -383,9 +384,10 @@ Not found or not confirmed:
   recolours a dedicated server's map-coloured tiles. The protocol does not carry them, because the store does not
   keep them: a tile served from disk has none. This needs the contract to change first. The protocol's version
   field leaves room.
-- **Generation for coarse tiles.** Only tiles of level 0 to `generationLevel` trigger generation. A level-8 tile
-  covers 65,536 chunks; nothing here makes far, unvisited terrain appear quickly. That needs a rough pass from
-  generation, or a client that walks outward asking for fine tiles.
+- **Generation for coarse tiles** (FS2, done): a request still sets generation going only for tiles of level 0 to
+  `generationLevel`, but the server also walks outward from each player whose client asked for generation, nearest
+  chunks first, out to `generationRadius` chunks, and has every chunk it lacks or knows only roughly made, the rough
+  pass first; coarse tiles are made from those. Beyond the radius, far terrain is what players have visited.
 - **Paper or Spigot.** Out of scope; the protocol uses plain bytes and no registry ids, so a plugin could speak it.
 - **`STATUS_TOO_LARGE` has no test.** A tile over 2 MiB encoded cannot be made cheaply with the real codec.
 

@@ -100,8 +100,11 @@ public final class FarFrontier {
 		}
 	}
 
-	/** Every chunk within reach, as an offset from the centre (x in the high half, z in the low), nearest first. */
-	static long[] ring(int reach) {
+	/**
+	 * Every chunk within reach, as an offset from the centre (x in the high half, z in the low), nearest first. Serving
+	 * walks the same rings round players on a server (FarServing, review FS2).
+	 */
+	public static long[] ring(int reach) {
 		long[] offsets = new long[(2 * reach + 1) * (2 * reach + 1)];
 		int count = 0;
 		for (int z = -reach; z <= reach; z++)

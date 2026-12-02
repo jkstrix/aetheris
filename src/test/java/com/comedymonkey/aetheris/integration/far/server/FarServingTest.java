@@ -41,7 +41,7 @@ class FarServingTest {
 
 	/** Reach 1000 blocks, queue 8, 16 subscriptions, 4 in flight, 20 messages a second, generation to level 1, pushes every 10 ticks. */
 	private static FarServerLimits limits(int bytesPerSecond, int maxQueue) {
-		return new FarServerLimits(true, 1000, bytesPerSecond, maxQueue, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, 0);
+		return new FarServerLimits(true, 1000, bytesPerSecond, maxQueue, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, 0, 0);
 	}
 
 	private static FarServing.Dimension dimension(String id, MapStore store, boolean strip) {
@@ -154,7 +154,7 @@ class FarServingTest {
 
 	@Test
 	void aServerWithFarTerrainOffOrADimensionNotServedSaysSo() {
-		FarServerLimits off = new FarServerLimits(false, 1000, 100_000, 8, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, 0);
+		FarServerLimits off = new FarServerLimits(false, 1000, 100_000, 8, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, 0, 0);
 		FarServing serving = serving(off);
 		assertEquals(0, enter(serving, ANN, ann, 0));
 		assertFalse(ann.last(FarPayloads.Welcome.class).has(FarProtocol.FLAG_SERVING));
@@ -440,7 +440,7 @@ class FarServingTest {
 		}
 		// over all players, a rate at which both players' copies of the lot take about four seconds
 		int rate = (int) Math.max(1000, 2 * total / 4);
-		FarServerLimits generous = new FarServerLimits(true, 1000, 10_000_000, 32, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, rate);
+		FarServerLimits generous = new FarServerLimits(true, 1000, 10_000_000, 32, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, rate, 0);
 		FarServing serving = serving(generous);
 		int annSession = enter(serving, ANN, ann, 0);
 		int bobSession = enter(serving, BOB, bob, 0);
@@ -474,7 +474,7 @@ class FarServingTest {
 		serving.join(BOB, bob, overworld, 0, 0);
 		request(serving, ANN, session, FarProtocol.pack(0, 1, 1));
 		assertEquals(1, serving.counts(ANN)[1]);
-		FarServerLimits smaller = new FarServerLimits(true, 500, 200_000, 8, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, 0);
+		FarServerLimits smaller = new FarServerLimits(true, 500, 200_000, 8, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, 0, 0);
 		serving.limits(smaller);
 		FarPayloads.Welcome again = ann.last(FarPayloads.Welcome.class);
 		assertEquals(2, ann.all(FarPayloads.Welcome.class).size());
@@ -499,7 +499,7 @@ class FarServingTest {
 		int session = enter(serving, ANN, ann, 0);
 		request(serving, ANN, session, FarProtocol.pack(0, 1, 1));
 		FarServerLimits before = limits(10_000_000, 8);
-		FarServerLimits slowerPushes = new FarServerLimits(true, 1000, 10_000_000, 8, 16, 2, 20, true, 1, 8, 4, 80, false, 16, 1 << 20, 0);
+		FarServerLimits slowerPushes = new FarServerLimits(true, 1000, 10_000_000, 8, 16, 2, 20, true, 1, 8, 4, 80, false, 16, 1 << 20, 0, 0);
 		assertTrue(FarServing.sameAsTold(before, slowerPushes));
 		serving.limits(slowerPushes);
 		assertEquals(1, ann.all(FarPayloads.Welcome.class).size());
@@ -510,14 +510,14 @@ class FarServingTest {
 	@Test
 	void reloadingKeepsWhatWasSetUpAtTheStart() {
 		FarServerLimits started = FarServerLimits.DEFAULTS;
-		FarServerLimits read = new FarServerLimits(false, 4000, 100_000, 64, 512, 2, 10, false, 0, 32, 8, 100, true, 64, 1 << 10, 5_000_000);
+		FarServerLimits read = new FarServerLimits(false, 4000, 100_000, 64, 512, 2, 10, false, 0, 32, 8, 100, true, 64, 1 << 10, 5_000_000, 32);
 		FarServerLimits live = started.reloaded(read);
 		assertEquals(started.enabled(), live.enabled());
 		assertEquals(started.sendUnderground(), live.sendUnderground());
 		assertEquals(started.undergroundDepth(), live.undergroundDepth());
 		assertEquals(started.cacheBytes(), live.cacheBytes());
 		assertEquals(new FarServerLimits(started.enabled(), 4000, 100_000, 64, 512, 2, 10, false, 0, 32, 8, 100, started.sendUnderground(),
-			started.undergroundDepth(), started.cacheBytes(), 5_000_000), live);
+			started.undergroundDepth(), started.cacheBytes(), 5_000_000, 32), live);
 	}
 
 	@Test
@@ -862,7 +862,7 @@ class FarServingTest {
 		ticks(serving, 5);
 		assertTrue(generator.asked.isEmpty());
 
-		FarServerLimits noGeneration = new FarServerLimits(true, 1000, 100_000, 8, 16, 4, 20, false, 1, 8, 4, 10, false, 16, 1 << 20, 0);
+		FarServerLimits noGeneration = new FarServerLimits(true, 1000, 100_000, 8, 16, 4, 20, false, 1, 8, 4, 10, false, 16, 1 << 20, 0, 0);
 		FarServing off = serving(noGeneration);
 		off.generator(generator);
 		Inbox inbox = new Inbox();
@@ -908,6 +908,93 @@ class FarServingTest {
 		assertEquals(0, serving.counts(ANN)[2]);
 		serving.tick();
 		assertTrue(generator.asked.isEmpty());
+	}
+
+	/** Reach 1000 blocks, generation in flight 4 over the server, and a walk of this radius round each player. */
+	private static FarServerLimits walking(int radius) {
+		return new FarServerLimits(true, 1000, 10_000_000, 8, 16, 4, 20, true, 1, 8, 4, 10, false, 16, 1 << 20, 0, radius);
+	}
+
+	/**
+	 * Review FS2: round a player whose client asked for generation, the server walks outward, nearest chunks first, and
+	 * has the ground nobody has visited made, as singleplayer's frontier does: far terrain then reaches beyond where
+	 * anyone has been, coarse tiles included, without each fine tile being asked for. Chunks generated or seen are
+	 * passed over, rough ones made real.
+	 */
+	@Test
+	void theGroundRoundAPlayerWhoAskedIsMadeNearestFirst() {
+		FarServing serving = serving(walking(2));
+		FakeGenerator generator = new FakeGenerator();
+		serving.generator(generator);
+		store.accept(FarTesting.tile(new FarTileKey(0, 0, 0), 1, FarTile.KIND_SEEN, 0, 1));
+		store.accept(FarTesting.tile(new FarTileKey(0, 1, 0), 1, FarTile.KIND_ROUGH, 0, 2));
+		serving.join(ANN, ann, overworld, 8, 8);
+		serving.hello(ANN, new FarPayloads.Hello(1, 1, FarProtocol.HELLO_WANTS_GENERATION));
+		serving.tick();
+		// four at a time over the server: the nearest four of the twelve chunks round (0, 0) not seen already
+		assertEquals(4, generator.asked.size());
+		assertFalse(generator.asked.contains(new FarTileKey(0, 0, 0)), "seen: passed over");
+		assertTrue(generator.asked.contains(new FarTileKey(0, 1, 0)), "rough: made real");
+		for (FarTileKey chunk : generator.asked)
+			assertEquals(1, Math.abs(chunk.x()) + Math.abs(chunk.z()), "nearest first: " + chunk);
+		generator.done = generator.asked.size();
+		serving.tick();
+		generator.done = generator.asked.size();
+		serving.tick();
+		generator.done = generator.asked.size();
+		serving.tick();
+		assertEquals(12, generator.asked.size(), "every chunk within the radius but the seen one, once");
+		assertEquals(12, generator.asked.stream().distinct().count());
+		for (FarTileKey chunk : generator.asked)
+			assertTrue(chunk.x() * chunk.x() + chunk.z() * chunk.z() <= 4, "within the radius: " + chunk);
+	}
+
+	@Test
+	void theWalkTakesTurnsBetweenPlayersStartsAgainWhenTheyMoveAndWaitsForAFullGenerator() {
+		FarServing serving = serving(walking(2));
+		FakeGenerator generator = new FakeGenerator();
+		serving.generator(generator);
+		serving.join(ANN, ann, overworld, 8, 8);
+		serving.hello(ANN, new FarPayloads.Hello(1, 1, FarProtocol.HELLO_WANTS_GENERATION));
+		serving.join(BOB, bob, overworld, 16 * 100 + 8, 8);
+		serving.hello(BOB, new FarPayloads.Hello(1, 1, FarProtocol.HELLO_WANTS_GENERATION));
+		serving.tick();
+		assertEquals(2, generator.asked.stream().filter(chunk -> chunk.x() < 50).count(), "two each");
+		assertEquals(2, generator.asked.stream().filter(chunk -> chunk.x() >= 50).count());
+
+		// a full generator is offered the same chunk next time, and nothing is skipped
+		generator.done = generator.asked.size();
+		generator.full = true;
+		serving.tick();
+		generator.full = false;
+		serving.tick();
+		assertEquals(8, generator.asked.size());
+		assertEquals(8, generator.asked.stream().distinct().count());
+
+		// Ann moves far: her walk starts again round where she is now
+		generator.done = generator.asked.size();
+		serving.position(ANN, overworld, -16 * 50 + 8, 8);
+		serving.tick();
+		assertTrue(generator.asked.subList(8, generator.asked.size()).stream().anyMatch(chunk -> chunk.x() == -50 && chunk.z() == 0),
+			"the chunk she is in, first of her new walk: " + generator.asked);
+	}
+
+	@Test
+	void noWalkForPlayersWhoDidNotAskOrMayNotOrWithNoRadius() {
+		FarServing serving = serving(walking(2));
+		FakeGenerator generator = new FakeGenerator();
+		serving.generator(generator);
+		serving.join(ANN, ann, overworld, 8, 8);
+		serving.hello(ANN, new FarPayloads.Hello(1, 1, 0));
+		serving.tick();
+		assertTrue(generator.asked.isEmpty(), "did not ask");
+
+		FarServing none = serving(walking(0));
+		none.generator(generator);
+		none.join(ANN, new Inbox(), overworld, 8, 8);
+		none.hello(ANN, new FarPayloads.Hello(1, 1, FarProtocol.HELLO_WANTS_GENERATION));
+		none.tick();
+		assertTrue(generator.asked.isEmpty(), "no radius");
 	}
 
 	@Test

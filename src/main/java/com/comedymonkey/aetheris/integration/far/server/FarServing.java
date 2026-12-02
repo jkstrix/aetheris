@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 import com.comedymonkey.aetheris.far.FarTile;
 import com.comedymonkey.aetheris.far.FarTileKey;
 import com.comedymonkey.aetheris.far.store.FarTileCodec;
+import com.comedymonkey.aetheris.integration.far.FarFrontier;
 import com.comedymonkey.aetheris.integration.far.net.FarPayloads;
 import com.comedymonkey.aetheris.integration.far.net.FarProtocol;
 import com.comedymonkey.aetheris.integration.far.net.TilePacker;
@@ -131,6 +132,10 @@ public final class FarServing implements AutoCloseable {
 	private static final int PRUNE_SLACK = 64;
 	private static final int TICKS_PER_SECOND = 20;
 	private static final Session[] NOBODY = {};
+	/** How many chunks the walks round players look at a tick over all players, and at most in one player's go. */
+	private static final int WALK_LOOKS_A_TICK = 4096, WALK_LOOKS_A_GO = 512;
+	/** After a walk reaches its end, how many ticks pass before it starts again. */
+	private static final int WALK_REST_TICKS = 200;
 
 	/** Replaced whole when the server's config is reloaded ({@link #limits(FarServerLimits)}); read afresh by each step. */
 	private volatile FarServerLimits limits;
@@ -146,7 +151,10 @@ public final class FarServing implements AutoCloseable {
 	/** What may still be sent this second over all players, when there is a limit to that; topped up on the tick. */
 	private final AtomicLong totalBudget = new AtomicLong();
 	private final List<CustomPacketPayload> outgoing = new ArrayList<>();
-	private int pumpStart, sendStart, generationStart;
+	private int pumpStart, sendStart, generationStart, walkStart;
+	/** The walk round every player, for the radius it was made for. Server thread. */
+	private long[] walkRing;
+	private int walkRingRadius;
 	private long ticks;
 
 	private final LongAdder bytesSent = new LongAdder(), tilesSent = new LongAdder(), statusesSent = new LongAdder(),
@@ -346,6 +354,91 @@ public final class FarServing implements AutoCloseable {
 			}
 		}
 		generationStart++;
+		walk(all, generator, room);
+	}
+
+	/**
+	 * With room left over from what players asked for tile by tile, walks outward from each player whose client asked
+	 * for generation, nearest chunks first, out to {@link FarServerLimits#generationRadius}, and hands the generator
+	 * each chunk the store has no tile for or only a rough one (review FS2). This is what singleplayer's frontier does
+	 * round its player; on a server only fine tiles, up to generationLevel, set generation going by being asked for, so
+	 * without it far terrain stopped where players had been, coarse tiles included, since they are made from the chunks.
+	 * The players take turns, a chunk each, and the looking is bounded a tick; a walk starts again when its player has
+	 * moved four chunks from where it started, and rests for a while when it reaches the end, so that what failed or
+	 * was turned away gets another go. Server thread.
+	 */
+	private void walk(Session[] all, Generator generator, int room) {
+		int radius = limits.generationRadius();
+		if (radius <= 0 || room <= 0)
+			return;
+		if (walkRing == null || walkRingRadius != radius) {
+			walkRing = FarFrontier.ring(radius);
+			walkRingRadius = radius;
+		}
+		long[] ring = walkRing;
+		int looks = WALK_LOOKS_A_TICK;
+		boolean any = true;
+		while (room > 0 && looks > 0 && any) {
+			any = false;
+			for (int i = 0; i < all.length && room > 0 && looks > 0; i++) {
+				Session session = all[(walkStart + i) % all.length];
+				Dimension dimension;
+				int centreX, centreZ, at, sessionId;
+				synchronized (session) {
+					if (session.session == 0 || !session.wantsGeneration || session.dimension == null)
+						continue;
+					int chunkX = session.blockX >> 4, chunkZ = session.blockZ >> 4;
+					if (session.walkRing != ring || Math.abs(chunkX - session.walkX) >= 4 || Math.abs(chunkZ - session.walkZ) >= 4) {
+						session.walkRing = ring;
+						session.walkX = chunkX;
+						session.walkZ = chunkZ;
+						session.walkAt = 0;
+						session.walkRestUntil = 0;
+					}
+					if (session.walkAt >= ring.length) {
+						if (session.walkRestUntil == 0)
+							session.walkRestUntil = ticks + WALK_REST_TICKS;
+						if (ticks < session.walkRestUntil)
+							continue;
+						session.walkAt = 0;
+						session.walkRestUntil = 0;
+					}
+					dimension = session.dimension;
+					centreX = session.walkX;
+					centreZ = session.walkZ;
+					at = session.walkAt;
+					sessionId = session.session;
+				}
+				any = true;
+				// looked at outside the lock: a question to the store's memory each
+				int end = Math.min(ring.length, at + Math.min(looks, WALK_LOOKS_A_GO)), chunkX = 0, chunkZ = 0;
+				boolean found = false;
+				for (; at < end; at++) {
+					looks--;
+					chunkX = centreX + (int) (ring[at] >> 32);
+					chunkZ = centreZ + (int) ring[at];
+					if (dimension.tiles.kind(new FarTileKey(0, chunkX, chunkZ)) < FarTile.KIND_GENERATED) {
+						found = true;
+						break;
+					}
+				}
+				boolean taken = found && generator.request(dimension, chunkX, chunkZ);
+				synchronized (session) {
+					// (unless the walk was begun again meanwhile)
+					if (session.session == sessionId && session.walkRing == ring && session.walkX == centreX && session.walkZ == centreZ)
+						session.walkAt = found && !taken ? at : found ? at + 1 : at;
+				}
+				if (taken) {
+					generationAsked.increment();
+					room--;
+				} else if (found) {
+					// the generator is full: this chunk is offered first next time
+					walkStart++;
+					return;
+				}
+			}
+		}
+		walkStart++;
 	}
 
 	// ---- network threads
@@ -837,6 +930,10 @@ public final class FarServing implements AutoCloseable {
 		int session;
 		int sessionCounter;
 		boolean wantsGeneration;
+		/** The walk outward from the player ({@link #walk}): the ring walked, the chunk it began at, how far along it is, and its rest. */
+		long[] walkRing;
+		int walkX, walkZ, walkAt;
+		long walkRestUntil;
 		/** Whether the player may have terrain generated for them; kept across sessions, and set by the server. */
 		boolean mayGenerate = true;
 		/** The hello that began this session, for welcoming the player again when the limits change. */
@@ -875,6 +972,7 @@ public final class FarServing implements AutoCloseable {
 		void reset() {
 			session = 0;
 			wantsGeneration = false;
+			walkRing = null;
 			knowsPruned = false;
 			queue.clear();
 			subscribed.clear();

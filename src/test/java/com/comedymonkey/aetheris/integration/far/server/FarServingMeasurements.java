@@ -90,7 +90,7 @@ class FarServingMeasurements {
 		// ---- the whole path: fifty players each asking for all 4096 tiles, real threads, every message written to a buffer
 		for (boolean cached : new boolean[] { false, true }) {
 			FarServerLimits limits = new FarServerLimits(true, 100_000, Integer.MAX_VALUE / 2, 1024, 8192, 8, 100, false, 0, 16, 1, 40, false, 16,
-				cached ? 64L << 20 : 0, 0);
+				cached ? 64L << 20 : 0, 0, 0);
 			ExecutorService pump = Executors.newSingleThreadExecutor(), encoders = Executors.newFixedThreadPool(2);
 			FarServing serving = new FarServing(limits, UUID.randomUUID(), pump, encoders);
 			AtomicLong reads = new AtomicLong();

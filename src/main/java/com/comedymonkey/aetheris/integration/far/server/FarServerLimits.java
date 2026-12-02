@@ -21,10 +21,12 @@ package com.comedymonkey.aetheris.integration.far.server;
  * @param undergroundDepth       with sendUnderground off, how far below the surface a run may begin and still be sent
  * @param cacheBytes             how many bytes of encoded tiles each dimension keeps ready to send again
  * @param totalBytesPerSecond    what all players together are sent of tiles, at most; 0 for no limit beyond each player's
+ * @param generationRadius       how far round each player who asked for generation, in chunks, the server walks outward
+ *                               making ground nobody has visited, as singleplayer does round its player; 0 for none
  */
 public record FarServerLimits(boolean enabled, int maxDistance, int bytesPerSecond, int maxQueue, int maxSubscriptions, int maxInFlight,
 	int requestsPerSecond, boolean generation, int generationLevel, int generationQueue, int generationInFlight, int pushIntervalTicks,
-	boolean sendUnderground, int undergroundDepth, long cacheBytes, int totalBytesPerSecond) {
+	boolean sendUnderground, int undergroundDepth, long cacheBytes, int totalBytesPerSecond, int generationRadius) {
 
 	/**
 	 * The settings a server has until its owner changes them. The ceiling on subscriptions, 16,384, holds what one client
@@ -34,7 +36,7 @@ public record FarServerLimits(boolean enabled, int maxDistance, int bytesPerSeco
 	 * a player.
 	 */
 	public static final FarServerLimits DEFAULTS = new FarServerLimits(true, 8192, 512_000, 1024, 16384, 8, 20, true, 2, 256, 32, 40, false,
-		16, 32L << 20, 0);
+		16, 32L << 20, 0, 64);
 
 	/**
 	 * The limits to serve by after the config has been reloaded while the server runs (review FS4): the new figures,
@@ -48,7 +50,7 @@ public record FarServerLimits(boolean enabled, int maxDistance, int bytesPerSeco
 	public FarServerLimits reloaded(FarServerLimits read) {
 		return new FarServerLimits(enabled, read.maxDistance, read.bytesPerSecond, read.maxQueue, read.maxSubscriptions, read.maxInFlight,
 			read.requestsPerSecond, read.generation, read.generationLevel, read.generationQueue, read.generationInFlight, read.pushIntervalTicks,
-			sendUnderground, undergroundDepth, cacheBytes, read.totalBytesPerSecond);
+			sendUnderground, undergroundDepth, cacheBytes, read.totalBytesPerSecond, read.generationRadius);
 	}
 
 	/**
