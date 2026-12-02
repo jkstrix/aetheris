@@ -13,7 +13,6 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
-import com.comedymonkey.aetheris.diag.EngineReport;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.memory.MemoryBudget;

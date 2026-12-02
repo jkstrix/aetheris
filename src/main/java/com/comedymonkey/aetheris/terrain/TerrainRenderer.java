@@ -3322,7 +3322,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			skyTermsSunY = view.sunY();
 			skyTermsSunZ = view.sunZ();
 			skyTermsCover = view.cloudCover();
-			com.comedymonkey.aetheris.core.SkyModel.frameTerms(skyTermsSunX, skyTermsSunY, skyTermsSunZ, skyTermsCover, skyTerms);
+			SkyModel.frameTerms(skyTermsSunX, skyTermsSunY, skyTermsSunZ, skyTermsCover, skyTerms);
 		}
 		for (int i = 0; i < skyTerms.length; i++)
 			uniformBytes.putFloat(SKY_TERMS_AT + i * 4, skyTerms[i]);

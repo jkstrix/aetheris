@@ -6,7 +6,7 @@
 // light has by then lost its blue on the way. It is a simplification of that (one scattering, air of even thickness,
 // with a correction for light scattered twice), small enough to work out for every pixel.
 //
-// core.SkyModel is the same sums in Java, for the fog colour given to the game. The two must be changed together.
+// terrain.SkyModel is the same sums in Java, for the fog colour given to the game. The two must be changed together.
 
 // How much of each colour of light the whole depth of air overhead scatters away (red, green, blue), and how much the
 // haze in it does, which is the same for every colour.
@@ -33,7 +33,7 @@ float skyAirmass(float up) {
 // The light of a sun or moon in one direction, scattered towards the eye from another, for a light of strength 1.
 // Only what differs from pixel to pixel is worked out here. What depends on the light alone (how much of it is left
 // when it reaches the air, its share scattered twice, its fade through twilight, the weather) is the same for every
-// pixel of the frame, and is worked out once and handed in (core.SkyModel.frameTerms; the two must be changed
+// pixel of the frame, and is worked out once and handed in (terrain.SkyModel.frameTerms; the two must be changed
 // together):
 //   arriving  rgb: the light's whole loss on its way in, with the loss of its green and orange to the ozone high up
 //             (which is why a twilight sky is blue and rose and not yellow-green), times the twilight fade

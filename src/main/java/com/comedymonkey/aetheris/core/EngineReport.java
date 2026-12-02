@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.diag;
+package com.comedymonkey.aetheris.core;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -6,9 +6,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.OptionalLong;
 
-import com.comedymonkey.aetheris.core.ActivationBlocker;
-import com.comedymonkey.aetheris.core.Engine;
-import com.comedymonkey.aetheris.core.EngineController;
+import com.comedymonkey.aetheris.diag.FrameTimeHistogram;
+import com.comedymonkey.aetheris.diag.WholeFrame;
 import com.comedymonkey.aetheris.gfx.api.Capabilities;
 import com.comedymonkey.aetheris.memory.MemoryBudget;
 import com.comedymonkey.aetheris.memory.MemoryCategory;

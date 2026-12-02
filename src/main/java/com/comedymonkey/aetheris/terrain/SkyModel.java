@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.core;
+package com.comedymonkey.aetheris.terrain;
 
 /**
  * The colour of the engine's sky at the horizon, worked out on the CPU, for the one thing that needs it there: the fog

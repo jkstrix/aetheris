@@ -3,7 +3,7 @@ package com.comedymonkey.aetheris.integration;
 import java.util.List;
 
 import com.comedymonkey.aetheris.core.EngineController;
-import com.comedymonkey.aetheris.diag.EngineReport;
+import com.comedymonkey.aetheris.core.EngineReport;
 import com.comedymonkey.aetheris.diag.WholeFrame;
 
 import net.minecraft.client.DeltaTracker;

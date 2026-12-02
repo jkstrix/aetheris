@@ -2,7 +2,7 @@ package com.comedymonkey.aetheris.integration;
 
 import com.comedymonkey.aetheris.core.Engine;
 import com.comedymonkey.aetheris.core.EngineController;
-import com.comedymonkey.aetheris.core.SkyModel;
+import com.comedymonkey.aetheris.terrain.SkyModel;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 
 import net.minecraft.client.Minecraft;

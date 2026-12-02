@@ -112,7 +112,7 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// from camera-relative world position to the far shadow map being read, and to the one being drawn
 	mat4 uShadowFarMatrix;
 	mat4 uShadowFarBuilding;
-	// The sky's sums that are the same for every pixel of a frame, worked out once (core.SkyModel.frameTerms), for
+	// The sky's sums that are the same for every pixel of a frame, worked out once (terrain.SkyModel.frameTerms), for
 	// lib/sky.glsl's skyScatter. For the sun: rgb: how much of its light is left when it reaches the air overhead, times
 	// the twilight fade, w: that fade (0 when the sun gives the sky nothing)
 	vec4 uSkySunIn;
