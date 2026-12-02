@@ -3,6 +3,7 @@
 // surface is seen more edge-on), or, when the engine's lighting is switched off, shaded exactly as the game shades it.
 
 #include "lib/terrain_frame.glsl"
+#include "lib/screen_grain.glsl"
 
 layout(binding = 0) uniform sampler2D uAtlas;
 layout(binding = 1) uniform sampler2D uLightmap;
@@ -266,7 +267,8 @@ void main() {
 		picture = lookNight(lookNightWater(picture), length(vPosition));
 		vec3 body = picture * mix(lookWaterShallow(), lookWaterDeep(), heavy);
 		vec3 seen = mix(through, lookFog(mix(body, picture, strength), vPosition, fromCamera), deep);
-		fragColor = vec4(seen, 1.0);
+		// (with the screen's grain: lib/screen_grain.glsl)
+		fragColor = vec4(seen + screenGrain(), 1.0);
 		return;
 	}
 	if (lookSubmerged()) {
@@ -295,7 +297,7 @@ void main() {
 				float towards = max(dot(out_, uSunDirection.xyz), 0.0), full = 0.25 + 0.75 * abs(1.0 - uSkyMore.x / 4.0);
 				skin += vec3(0.55, 0.64, 0.80) * (0.050 * pow(towards, 400.0) + 0.012 * pow(towards, 40.0)) * full * dark * window;
 			}
-			fragColor = vec4(lookWater(skin, vPosition), 1.0 - mix(0.86, 0.0, dark) * window);
+			fragColor = vec4(lookWater(skin, vPosition) + screenGrain(), 1.0 - mix(0.86, 0.0, dark) * window);
 			return;
 		}
 		// Ice and the like seen from below, lying on the water: thick, and the light that comes through it blue-white.
@@ -304,6 +306,6 @@ void main() {
 			alpha = max(alpha, 0.82);
 		}
 	}
-	fragColor = vec4(lookFog(lookNight(picture, length(vPosition)), vPosition, fromCamera), alpha);
+	fragColor = vec4(lookFog(lookNight(picture, length(vPosition)), vPosition, fromCamera) + screenGrain(), alpha);
 	oGlow = vec4(glow, 0.0, 0.0, alpha);
 }

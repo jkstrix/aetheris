@@ -4,6 +4,7 @@
 // exactly as the game shades it (lightmap, face shade, fog).
 
 #include "lib/terrain_frame.glsl"
+#include "lib/screen_grain.glsl"
 
 layout(binding = 0) uniform sampler2D uAlbedo;
 layout(binding = 1) uniform sampler2D uNormal;
@@ -320,7 +321,7 @@ void main() {
 		if (fromCamera >= uFogParams.y && uFogColor.a >= 1.0 && !lookSubmerged())
 			fragColor = vec4(uFogColor.rgb, 1.0);
 		else if (normalData.b > 0.5)
-			fragColor = vec4(farWater(albedo.rgb, normal, faceNormal, material, lightData, position, fromCamera), 1.0);
+			fragColor = vec4(farWater(albedo.rgb, normal, faceNormal, material, lightData, position, fromCamera) + screenGrain(), 1.0);
 		else
 		{
 			// Under water, seen from under water, the sun's beam is a small part of the light: the water scatters most of
@@ -352,7 +353,8 @@ void main() {
 					surface *= 1.0 + 0.4 * (1.0 - smoothstep(0.0, 0.05, abs(lean.x - lean.y))) * showing;
 				}
 			}
-			fragColor = vec4(lookFog(surface, position, fromCamera), 1.0);
+			// (with the screen's grain: lib/screen_grain.glsl)
+			fragColor = vec4(lookFog(surface, position, fromCamera) + screenGrain(), 1.0);
 		}
 	} else {
 		float shade = faceShade(normal, normalData.a > 0.5);

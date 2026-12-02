@@ -182,6 +182,14 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * about three to one. Under cover the game's sky light falls, and this light with it.
 	 */
 	private static final float SKY_FILL_DAY = 0.9f;
+	/**
+	 * Whether the passes that write the picture (the lighting pass, water and glass, the light in the air, bloom) add a
+	 * grain of half a step of the eight-bit screen at their last line, as the sky always has (review SH16;
+	 * lib/screen_grain.glsl): bands are gone from night haze, deep water, lamps' glow and bloom's skirts, and no
+	 * pixel moves by more than half a step. A hash a pixel in each. On by default; {@code -Daetheris.screenGrain=false} adds
+	 * none, as before. Read once.
+	 */
+	static final boolean SCREEN_GRAIN = Boolean.parseBoolean(System.getProperty("aetheris.screenGrain", "true"));
 	private static final Comparator<Item> FARTHEST_FIRST = (a, b) -> Float.compare(b.distanceSquared, a.distanceSquared);
 
 	private final GfxDevice device;
@@ -1805,6 +1813,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			u.putFloat(FrameUniforms.SKY_SUN_IN + i * 4, skyTerms[i]);
 		u.putFloat(FrameUniforms.LOOK, settings.look()).putFloat(FrameUniforms.LOOK + 4, settings.underwater() ? 1 : 0).putFloat(FrameUniforms.LOOK + 8, settings.underwaterDepth())
 			.putFloat(FrameUniforms.LOOK + 12, settings.underwaterCovered() ? 1 : 0);
+		// whether the passes that write the picture add the screen's grain (review SH16), in the camera's block's spare fourth
+		u.putInt(FrameUniforms.CAMERA_BLOCK + 12, SCREEN_GRAIN ? 1 : 0);
 		u.putFloat(FrameUniforms.JITTER, view.jitterX()).putFloat(FrameUniforms.JITTER + 4, view.jitterY()).putFloat(FrameUniforms.JITTER + 8, view.jitterPhase())
 			.putFloat(FrameUniforms.JITTER + 12, view.jitterPhases());
 		// last frame's main view without its jitter, and how far the camera has moved since (worked out in doubles, so a

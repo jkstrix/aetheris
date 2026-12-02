@@ -14,6 +14,7 @@
 // in mist, and next to nothing by day in the open, where the sky lights the air far more than any lamp.
 
 #include "lib/terrain_frame.glsl"
+#include "lib/screen_grain.glsl"
 #include "lib/sky.glsl"
 #include "lib/clouds.glsl"
 #include "lib/lamps.glsl"
@@ -451,5 +452,8 @@ void main() {
 	if (submerged)
 		shaftColour *= vec3(0.62, 0.92, 1.0);
 	// (the shafts over the lamps' glow over the haze)
-	fragColor = vec4((shaftColour * shafts + lamps.rgb * lamps.a * (1.0 - shafts) + veilColour * veil * (1.0 - shafts) * (1.0 - lamps.a)) / amount, amount);
+	// (with the screen's grain, lib/screen_grain.glsl, in the colour and in the amount alike: both are kept in eight bits
+	// here, and at night the haze's amount is a gradient of a few steps over the whole frame)
+	fragColor = vec4((shaftColour * shafts + lamps.rgb * lamps.a * (1.0 - shafts) + veilColour * veil * (1.0 - shafts) * (1.0 - lamps.a)) / amount, amount)
+		+ screenGrain();
 }

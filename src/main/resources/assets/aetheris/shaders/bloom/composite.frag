@@ -2,6 +2,7 @@
 // Bloom, last step: the spread glow laid over the picture, and the bulb itself made brighter where it glows.
 
 #include "lib/terrain_frame.glsl"
+#include "lib/screen_grain.glsl"
 
 // the glow spread tightly, and widely
 layout(binding = 0) uniform sampler2D uNear;
@@ -71,4 +72,8 @@ void main() {
 		if (flame.a > fragColor.a * 0.6)
 			fragColor = vec4(mix(fragColor.rgb, flame.rgb, flame.a / max(flame.a + fragColor.a, 0.001)), max(fragColor.a, flame.a * 0.95));
 	}
+	// (with the screen's grain, lib/screen_grain.glsl, where anything is laid over the picture: a glow's skirt fades over
+	// many pixels by a step at a time)
+	if (fragColor.a > 0.0)
+		fragColor += screenGrain();
 }

@@ -13,7 +13,8 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// z: how deep textures' relief is drawn (1 for the standard depth, 0 for none), w: 1 when relief shades itself
 	vec4 uDebug;
 	// the camera's position: the block it is in, and where it is within that block. Kept apart so that positions far
-	// from the world's origin lose no precision
+	// from the world's origin lose no precision. (uCameraBlock.w: 1 when the passes that write the picture add the
+	// screen's grain, lib/screen_grain.glsl)
 	ivec4 uCameraBlock;
 	vec4 uCameraFraction;
 	// the six planes of the view; a point is inside when dot(plane.xyz, point) + plane.w is not negative
