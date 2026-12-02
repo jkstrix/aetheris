@@ -283,12 +283,34 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
-### Batch 8, in progress
+### Batch 8: passed 2026-12-02
 
-Three agents in worktrees, by the files each owns, so their work does not collide: the Vulkan classes (TD12's
-TracedSun, LampKeeping and VulkanDevice; SH22) on branch `b8vk`; the terrain renderer (TR13; TD12's TerrainRenderer and
-FarTerrainRenderer; INT-14 with `AetherisClient.settings`) on `b8ter`; the integration layer (TD12's AetherisClient
-apart from `settings`; TD18, TD16, TD13, TD14, TD21) on `b8int`.
+Three agents in worktrees, by the files each owns; merged with one conflict (a comment beside a constant one of them
+had moved). Sizes, before to after (lines): TerrainRenderer 3,669 to 1,994 (with GbufferTargets 164, FrameUniforms 89,
+SunShadowMaps 304, ChosenLights 568, FrameRays 731, PostChain 311, PassBindings 34, RendererSettings 129);
+FarTerrainRenderer 1,871 to 1,471 (FarRays 244, FarShadowMap 294); TracedSun 2,887 to 1,130 (RayScene 2,036);
+LampKeeping 1,594 to 857 (LampBook 546, LampArithmetic 246); VulkanDevice 2,822 to 2,138 (VulkanPresentation 161,
+VulkanChecks 131, 18 resource classes 551 in all); AetherisClient 1,356 to 821 (Upscaling, VeilCalls, HandRelight,
+GameFog, TerrainChanges, KeyPresses).
+
+| Item | State |
+|---|---|
+| TD12 | Done for all six classes, along the seams the review named |
+| INT-14 | Done: one `RendererSettings` record a frame in place of 26 setters, applied only when it changes; `SettingsReachTest` holds every config value to the record. The settings screen and the frame's order in static fields are not in it |
+| SH22 | Done for water, the depth-pyramid test, lamps' shadow pictures and lamps' marks, each one shared include; every changed OpenGL program compared before and after as the same computation. Left: far water's opacity is still the constant 0.7 where the texture's alpha is 0.706 (a picture change, for batch 13); the Fresnel line's two copies round differently |
+| TD13 | Done: timing tests run only when asked to measure, sleeps replaced by waiting for the state, one shaderc helper, every stage file compiled by some test (`EveryShaderCompilesTest`) |
+| TD14 | Done: other mods' packages forbidden outside the integration layer, comments ignored, the server jar read class by class |
+| TD21 | Done: the docs index and the architecture documents say what was built and what differs; superseded documents marked |
+| TR13 | In part: the uniform block's offsets named in one place (`FrameUniforms`, held to the GLSL block by `FrameUniformsTest`); texture-unit numbers not named; the rays' flags behind accessors, the motion vectors' still in the renderer |
+| TD16 | In part: core and diag, diag and terrain, core and terrain untangled; `PackageLayersTest` holds every package to a layer with its known exceptions listed. Left: the ray tracer, DLSS and presenting still in `gfx.vk`, and terrain and far.render still depend on each other |
+| TD18 | In part: the sky's per-frame statics one record, SignTexts' state one object made anew with its renderer. The captures and the exposure meter keep their own working resets |
+
+The test. Before `0592670` (batch 5's end), after `23de76a`. The five bench scenes at 2560x1440: avg fps -1.2% to -0.1%
+but stress -4.4% (its own runs spread 4 to 8%), GPU within 0% to +4%. At native 4K in the street, the lake and the
+hills: -1.3% to -0.3%, the same engine video memory to the MB (1,675 to 1,776 MB by its own count) and the driver's
+heaps within 10 MB. Stills: 0.39 to 0.91 of 255 allowing the jitter's pixel; the street's patches the torch's flame and
+the block's animated fire. Under Khronos's validation layer with the toggles: no finding. The log's 16 errors are other
+mods' mixins and a missing subtitle, the same 16 as before.
 
 ### Batch 7: merged 2026-12-02, waiting for the owner's launcher test
 
@@ -833,15 +855,15 @@ a default without the owner.
 - [ ] **TD15** Assumptions about Java, LWJGL and the game that a version change will break (Debt; risk Low, difficulty Low)
 - [x] **VK13** The scratch-stack work-around does not need `Unsafe` (Debt; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 - [x] **TD19** Reaching into other mods' internals: guarded at run time, but version drift is found only when something throws (Debt; risk Low, difficulty Low)
-- [ ] **TD13** Test suite: strong on arithmetic, absent on anything that touches a GPU or the game, and fragile in three specific ways (Debt; risk Low, difficulty Low)
-- [ ] **TD14** The layering tests hold, with four holes worth knowing (Debt; risk Low, difficulty Low)
-- [ ] **TD12** The six largest classes and where they split (Debt; risk Medium, difficulty High)
+- [x] **TD13** Test suite: strong on arithmetic, absent on anything that touches a GPU or the game, and fragile in three specific ways (Debt; risk Low, difficulty Low)
+- [x] **TD14** The layering tests hold, with four holes worth knowing (Debt; risk Low, difficulty Low)
+- [x] **TD12** The six largest classes and where they split (Debt; risk Medium, difficulty High)
 - [ ] **TR13** The frame is one 3,529-line class held together by byte offsets, texture-unit numbers and some thirty flags (Debt; risk Low-Med, difficulty Medium)
 - [ ] **LMP17** One file holds three shaders, a state machine and the tests' arithmetic, tied together by byte offsets (Debt; risk Low, difficulty Medium)
 - [ ] **TD11** A fifth of the shader text lives in Java strings, including the largest shader in the project (Debt; risk Low, difficulty Medium)
 - [ ] **TD16** Package dependencies: one clean outside boundary, several cycles inside, and features living in the device package (Debt; risk Low, difficulty Medium)
 - [ ] **TD18** The integration layer is 28 static-only classes with 115 mutable static field declarations (Debt; risk Medium, difficulty Med-High)
-- [ ] **INT-14** Each setting is written down in four places, and `AetherisClient` holds the frame's whole order in static fields (Debt; risk Low-Med, difficulty Medium)
+- [x] **INT-14** Each setting is written down in four places, and `AetherisClient` holds the frame's whole order in static fields (Debt; risk Low-Med, difficulty Medium)
 - [x] **VK10** The start-up checks build a whole second Vulkan device every time the engine switches on (Debt; risk Low, difficulty Low)
 - [x] **VK11** The Vulkan device's general compute path serves only the start-up check (Debt; risk Low, difficulty Low)
 - [x] **VK14** Two Vulkan devices live side by side, and a third lifetime rule remakes one of them (Debt; risk Medium, difficulty Medium)
@@ -855,9 +877,9 @@ a default without the owner.
   Batch 5: made possible. `FarProtocol.MAX_TILE_BYTES` is 256 KiB, under the codec's most (about 1.05 MB), so a stored
   tile can be too large to send; `FarServingTest` serves one and is answered `STATUS_TOO_LARGE`.
 - [x] **TR14** For E7: what the streamer can already answer, and two answers that look right and are not (Debt; risk Low, difficulty Low)
-- [ ] **SH22** The same rules are written out two and three times, and one copy has already drifted into a constant (Debt; risk Low-Med, difficulty Medium)
+- [x] **SH22** The same rules are written out two and three times, and one copy has already drifted into a constant (Debt; risk Low-Med, difficulty Medium)
 - [ ] **TD17** Shader edits need a full game restart, while comments and the architecture say a reload picks them up (Debt; risk Low, difficulty Low)
-- [ ] **TD21** Architecture documents and the index describe an engine that was not built (Debt; risk Low, difficulty Low)
+- [x] **TD21** Architecture documents and the index describe an engine that was not built (Debt; risk Low, difficulty Low)
 - [ ] **TD9** Dev tooling and about ninety behaviour switches ship in the release jar (Debt; risk Low, difficulty Medium)
 - [x] **TD10** What RT30 leaves behind, measured: the dead code of the lamp rounds is larger than the item suggests (Debt; risk Medium, difficulty Medium)
 - [ ] **H1** What is left of the housekeeping: the assistant's test world (`run/saves/RT Test`) is on this disk only and
