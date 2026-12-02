@@ -417,6 +417,8 @@ var devOnlyList = file('gradle/dev-only.txt').readLines().collect { it.trim() }.
 // client's own integrated server.
 tasks.named('jar', Jar) {
     archiveClassifier = 'client'
+    // (the mod's licence travels in each jar, as gradle.properties's mod_license says it is)
+    from('LICENSE')
     exclude devOnlyList
     inputs.file('gradle/dev-only.txt')
 }
@@ -454,6 +456,7 @@ var serverJar = tasks.register('serverJar', Jar) {
         include 'assets/aetheris/lang/**'
     }
     from(generateServerMetadata)
+    from('LICENSE')
     dependsOn tasks.named('classes')
 }
 tasks.named('assemble') { dependsOn serverJar }
