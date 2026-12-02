@@ -69,7 +69,7 @@ class FarDrawingTest {
 				covered.add(FarCullMeasurements.chunk(x, z));
 			}
 		FarCullMeasurements.settle(far, X, Y, Z);
-		Thread.sleep(400);
+		FarCullMeasurements.awaitIdle(far, X, Y, Z);
 		FarCullMeasurements.settle(far, X, Y, Z);
 		GpuFramebuffer target = fake.createFramebuffer(new FramebufferDesc("g-buffer", List.of(),
 			fake.createTexture(TextureDesc.of("depth", 320, 180, TextureFormat.DEPTH32F, MemoryCategory.FRAME))));

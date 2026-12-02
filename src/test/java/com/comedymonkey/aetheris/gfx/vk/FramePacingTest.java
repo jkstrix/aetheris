@@ -150,7 +150,8 @@ class FramePacingTest {
 				waited.set(true);
 			});
 			render.start();
-			Thread.sleep(50);
+			// (once the render thread is waiting for the set, not after a fixed time it may not yet have got there in: TD13)
+			waitFor(() -> render.getState() == Thread.State.WAITING || render.getState() == Thread.State.TIMED_WAITING);
 			assertTrue(!waited.get(), "set 0 is still being shown");
 			screen.released.countDown();
 			render.join(5_000);

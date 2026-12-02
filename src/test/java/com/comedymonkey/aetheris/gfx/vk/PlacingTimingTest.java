@@ -16,6 +16,7 @@ import java.util.Random;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.lwjgl.system.MemoryUtil;
 
 import com.comedymonkey.aetheris.scene.SectionKey;
@@ -37,7 +38,10 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
  * own PlacedRun, bringUpToDate and bringFarUpToDate. Both write into three frames' regions of ordinary memory: on the card
  * these are mapped memory the GPU reads, which may be slower to write (see the note). The figures are printed (in the test
  * report's output) and kept in build/minecraft-junit/build/placing-timing.txt (the tests run in build/minecraft-junit);
- * the test holds only that after is well under before, and that both put the same instances in the top level.
+ * the test holds only that after is well under before, and that both put the same instances in the top level. The
+ * timing is asserted only in a run of measuring ({@code AETHERIS_MEASURE=1}, as the other measurements are; review
+ * TD13): on a machine also running the game or other builds a median of wall-clock times can miss with nothing wrong.
+ * That both place the same instances is held in every run.
  */
 class PlacingTimingTest {
 	private static final int MOST = 65536, FRAMES = 3, INSTANCE = PlacedRun.INSTANCE_BYTES, ENTRY = 32, MASK_TERRAIN = 0x01, MASK_FAR = 0x20;
@@ -407,6 +411,7 @@ class PlacingTimingTest {
 	}
 
 	@Test
+	@EnabledIfEnvironmentVariable(named = "AETHERIS_MEASURE", matches = "1")
 	void placingCostsAFractionOfWhatItDidInEveryCase() throws IOException {
 		int warm = 4000, measured = 4000;
 		StringBuilder said = new StringBuilder(String.format(Locale.ROOT, "Placing the top level: %d sections, %d far patches, 2 shapes; microseconds a frame%n", SECTIONS,

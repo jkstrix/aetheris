@@ -350,8 +350,9 @@ class MovingStructuresTest {
 	}
 
 	@Test
-	void aPartMeshedAgainBeforeItsJobFinishedKeepsOnlyTheNewerMesh() {
+	void aPartMeshedAgainBeforeItsJobFinishedKeepsOnlyTheNewerMesh() throws InterruptedException {
 		structures.setTracer(tracer);
+		java.util.concurrent.CountDownLatch slowDone = new java.util.concurrent.CountDownLatch(1);
 		update(() -> {
 			structures.structure(1, true);
 			structures.meshPart(1, 0, 0, 0, () -> {
@@ -360,11 +361,18 @@ class MovingStructuresTest {
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 				}
+				slowDone.countDown();
 				return solid(5);
 			});
 			structures.setPart(1, 0, 0, 0, solid(1));
 			structures.place(1, at(0, 0, -10), 1);
 		});
+		// frames go on until the slow job has finished, and a while after for its mesh to be taken in (were it ever to be):
+		// counted from the job's end, not from a fixed time the job may not have finished in on a busy machine (TD13)
+		long giveUp = System.currentTimeMillis() + 30_000;
+		while (slowDone.getCount() > 0 && System.currentTimeMillis() < giveUp)
+			update(() -> structures.structure(1, true));
+		assertEquals(0, slowDone.getCount(), "the slow job ran");
 		long until = System.currentTimeMillis() + 500;
 		while (System.currentTimeMillis() < until)
 			update(() -> structures.structure(1, true));

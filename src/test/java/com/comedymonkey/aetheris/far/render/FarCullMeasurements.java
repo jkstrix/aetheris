@@ -144,6 +144,20 @@ class FarCullMeasurements {
 	}
 
 	/** Runs frames until nothing more is meshed for a while. */
+	/**
+	 * Runs frames until far terrain says it has no work in hand (FarTerrainRenderer.settlement: meshes on the workers,
+	 * patches waiting to be meshed, patches waiting only for the rays). A wait on what the renderer reports, in place of
+	 * a fixed pause that a busy machine may outlast (review TD13).
+	 */
+	static void awaitIdle(FarTerrainRenderer far, double x, double y, double z) throws InterruptedException {
+		long giveUp = System.nanoTime() + 60_000_000_000L;
+		while (far.settlement().workPending() > 0 && System.nanoTime() < giveUp) {
+			far.frame(x, y, z);
+			Thread.sleep(1);
+		}
+		org.junit.jupiter.api.Assertions.assertEquals(0, far.settlement().workPending(), "far terrain's work came to an end");
+	}
+
 	static void settle(FarTerrainRenderer far, double x, double y, double z) throws InterruptedException {
 		long meshed = -1;
 		int still = 0;

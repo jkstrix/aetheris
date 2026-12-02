@@ -185,7 +185,7 @@ class FarRaysTest {
 			for (int z = -2; z <= 2; z++)
 				for (int x = -2; x <= 2; x++)
 					far.nearChunk(x, z, 1);
-			Thread.sleep(400);
+			FarCullMeasurements.awaitIdle(far, X, Y, Z);
 			settle(far, tracer);
 			assertTrue(tracer.shown(SunTracer.FAR_PARTLY_COVERED) > 0, "patches with some of the game's chunks in them are asked about where they meet");
 			int bit = 2 * 128 + 2;
