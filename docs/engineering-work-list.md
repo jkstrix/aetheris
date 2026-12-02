@@ -283,7 +283,19 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
-### Batch 11: merged 2026-12-02, its test waiting for the owner's go
+### Batch 11: measured 2026-12-02; LMP12 and LMP9 kept, the rest off or out
+
+The owner saw the frame rate drop with the batch's defaults. Measured in the street at night (from the east end;
+frames a second; GPU ms): the old behaviour (all six switched back) 82.0, lighting pass 1.48, light shafts 0.64, Vulkan's
+frame rays 3.90; the batch's defaults 75.4 (-8%), 2.30, 0.83, 4.02; with Faint in Turn 79.9, 2.11, 0.83, 3.79; then
+with Faint in Turn and one switched off: LMP15 off 79.2, lighting **1.47**; SH13 off 75.3, shafts **0.63**; LMP4 off
+74.4. Vulkan's frame rays vary by about 0.4 ms between runs, so frames a second jump; the stages are steadier. Found:
+LMP15 costs the lighting pass 0.25 to 0.65 ms; SH13 makes the shafts 0.2 ms slower on the card and 0.1 ms on the CPU;
+LMP4, LMP6 and LMP12 save no measurable ray time (3.8 to 4.2 ms against 3.9), not the 1 to 1.8 ms estimated. The
+owner's decision: SH13 reverted (`bda0089`); LMP4 off by default (`9598589`; its revert conflicts with LMP12 and LMP9,
+built on it); LMP15 off by default until the owner has seen its light (`d0dfa9b`); LMP6 stays off (Faint Lamp Rays at
+All, its default); LMP12 (the same picture) and LMP9 (12.6 MB less video memory) kept.
+
 
 | Item | State | Switch back | Commit |
 |---|---|---|---|
