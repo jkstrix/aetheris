@@ -177,11 +177,14 @@ pressing Escape, or another screen replacing it cancels a running download.
   `build/vulkan-headers/` and checks each against a SHA-256 in `build.gradle`; that tag's `vulkan_core.h` is the last that
   includes nothing beyond `vk_platform.h`, and only core types are used. `-PvulkanHeaders=folder`, or `VULKAN_SDK`, are
   used instead when given. Nothing of Khronos's is committed.
-- **The SDK's location**: the environment variable `DLSS_SDK`, else `-PdlssSdk`, else `dlssSdk` in `gradle.properties`,
-  which is this machine's path and nothing more. Without the SDK (or the Build Tools, or Windows) the task is skipped and
-  the build says "Aetheris: the DLSS bridge is not built, so this build has no DLSS, because ...", nothing is packed (a
-  bridge left in `build/` by an earlier build is not packed either), and the Java build and tests run as before (tried
-  with `DLSS_SDK=E:/NoSuchSdk`: all tests pass, the jar has no `aetheris-native/`).
+- **The SDK's location**: the environment variable `DLSS_SDK`, else the property `dlssSdk` (`-PdlssSdk=folder`, or
+  `dlssSdk=folder` in the Gradle home's `~/.gradle/gradle.properties`, where a machine's own paths go: since batch 7,
+  review TD8, it is no longer in the project's `gradle.properties`). Without the SDK (or the Build Tools, or Windows) the
+  task is skipped and the build says "Aetheris: the DLSS bridge is not built, so this build has no DLSS, because ...",
+  nothing is packed (a bridge left in `build/` by an earlier build is not packed either), the client jar's manifest says
+  `Aetheris-DLSS-Bridge: absent, because ...`, and the Java build and tests run as before (tried with
+  `DLSS_SDK=E:/NoSuchSdk`: all tests pass, the jar has no `aetheris-native/`). A release build, `-Prelease`, stops
+  with that reason instead of building a jar without DLSS.
 - **The jar**: `aetheris-native/aetheris_dlss.dll` (260,608 bytes) in the client's jar; nothing in the server's.
 
 ## The check (`integration/DlssCheck.java`)

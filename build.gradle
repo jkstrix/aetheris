@@ -298,11 +298,14 @@ neoForge.ideSyncTask generateModMetadata
 // the build machine, its static library is linked into the bridge, and NVIDIA's own nvngx_dlss.dll and nvngx_dlssg.dll
 // are fetched by the player, with consent, at run time.
 //
-// Where the SDK is: the environment variable DLSS_SDK, or else -PdlssSdk=folder, or else gradle.properties (this machine's path).
+// Where the SDK is: the environment variable DLSS_SDK, or else the property dlssSdk, from -PdlssSdk=folder or the
+// gradle.properties of the Gradle home (~/.gradle), where a machine's own paths go: it is not in the project's.
 // Where the Vulkan headers come from: -PvulkanHeaders=folder (one holding vulkan/vulkan_core.h), or the Vulkan SDK's
 // Include folder when VULKAN_SDK is set; otherwise three files of Khronos's Vulkan-Headers at a pinned tag are fetched
 // into build/ and checked against their SHA-256 (they are not committed either).
-// When the SDK, the Build Tools or Windows is missing the task is skipped, saying why, and the mod builds without DLSS.
+// When the SDK, the Build Tools or Windows is missing the task is skipped, saying why, and the mod builds without DLSS:
+// the client jar's manifest then says so (Aetheris-DLSS-Bridge), and a release build (-Prelease) stops instead, so that
+// a jar built on a machine without the SDK is never taken for the one that was tested (review TD8).
 def dlssSdkPath = (System.getenv('DLSS_SDK') ?: findProperty('dlssSdk'))?.toString()
 def dlssSdk = dlssSdkPath ? file(dlssSdkPath) : null
 def nativeResources = layout.buildDirectory.dir('generated/native-resources')
@@ -321,7 +324,7 @@ def dlssBridgeProblem = {
     if (!System.getProperty('os.name').toLowerCase().contains('windows'))
         return 'it is built on Windows only'
     if (dlssSdk == null)
-        return 'no DLSS SDK was given (-PdlssSdk=folder, or the DLSS_SDK environment variable)'
+        return 'no DLSS SDK was given (put dlssSdk=<folder> in ~/.gradle/gradle.properties, or pass -PdlssSdk=<folder>, or set DLSS_SDK)'
     if (!new File(dlssSdk, 'include/nvsdk_ngx_vk.h').isFile() || !new File(dlssSdk, 'lib/Windows_x86_64/x64/nvsdk_ngx_s.lib').isFile())
         return "the DLSS SDK is not at ${dlssSdk}"
     if (!vswhere.isFile())
@@ -401,6 +404,9 @@ gradle.taskGraph.whenReady { graph ->
     if (dlssBridgeProblem != null && (graph.hasTask(buildDlssBridge.get()) || graph.hasTask(tasks.named('processResources').get())))
         logger.lifecycle("Aetheris: the DLSS bridge is not built, so this build has no DLSS, because ${dlssBridgeProblem}.")
 }
+// A release build has the bridge or does not build: -Prelease
+if (project.hasProperty('release') && dlssBridgeProblem != null)
+    throw new GradleException("Aetheris: a release build must have the DLSS bridge, and it cannot be built here because ${dlssBridgeProblem}.")
 // (only when it is built: a bridge left in build/ from an earlier build with the SDK is not packed by one without)
 if (dlssBridgeProblem == null)
     sourceSets.main.resources.srcDir(files(nativeResources).builtBy(buildDlssBridge))
@@ -417,6 +423,8 @@ var devOnlyList = file('gradle/dev-only.txt').readLines().collect { it.trim() }.
 // client's own integrated server.
 tasks.named('jar', Jar) {
     archiveClassifier = 'client'
+    // (what this jar is, for anyone holding one: whether it has DLSS depends on the machine it was built on)
+    manifest.attributes('Aetheris-DLSS-Bridge': dlssBridgeProblem == null ? 'included' : "absent, because ${dlssBridgeProblem}")
     // (the mod's licence travels in each jar, as gradle.properties's mod_license says it is)
     from('LICENSE')
     exclude devOnlyList
