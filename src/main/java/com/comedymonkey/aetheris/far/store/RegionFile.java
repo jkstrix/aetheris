@@ -49,7 +49,7 @@ import com.comedymonkey.aetheris.far.FarTileKey;
  *
  * <h2>Threads</h2>
  * The slots and the map of free sectors are guarded by this object's lock, which is held only to look a slot up, to
- * claim sectors or to point a slot somewhere else, never while a record is read or written; records are read and
+ * claim sectors or to point slots somewhere else (and write them), never while a record is read or written; records are read and
  * written at explicit positions, so any number of threads can be in the same file at once. A reader that loses a race
  * with a tile being replaced finds a record that fails its checks and looks the slot up again.
  * <p>
@@ -249,57 +249,174 @@ final class RegionFile {
 	}
 
 	/**
-	 * Writes a tile, unless the file already has one for the key with a later sequence number.
+	 * Tiles to be written to one region file in one go (review FAR6): their records laid out one after another, each
+	 * from the start of a sector, so that they go to the file as one write. Reused by the thread that fills it.
+	 */
+	static final class Batch {
+		byte[] records = new byte[64 << 10];
+		/** Sectors the records take, all told. */
+		int sectors;
+		int count;
+		FarTileKey[] keys = new FarTileKey[32];
+		/** For each tile: its encoded length, and its record's first sector counted from the batch's start. */
+		int[] lengths = new int[32], starts = new int[32];
+		long[] seqs = new long[32], stamps = new long[32];
+		byte[] kinds = new byte[32];
+
+		void clear() {
+			sectors = 0;
+			count = 0;
+			java.util.Arrays.fill(keys, null);
+		}
+
+		/**
+		 * Lays out one tile's record after the others.
+		 *
+		 * @param bytes the encoded tile, in its first {@code length} bytes
+		 */
+		void add(FarTileKey key, byte[] bytes, int length, long seq, long stamp, byte kind, CRC32 crc) {
+			if (count == keys.length) {
+				int more = count * 2;
+				keys = java.util.Arrays.copyOf(keys, more);
+				lengths = java.util.Arrays.copyOf(lengths, more);
+				starts = java.util.Arrays.copyOf(starts, more);
+				seqs = java.util.Arrays.copyOf(seqs, more);
+				stamps = java.util.Arrays.copyOf(stamps, more);
+				kinds = java.util.Arrays.copyOf(kinds, more);
+			}
+			int recordSectors = (RECORD_HEADER + length + SECTOR - 1) / SECTOR, at = sectors * SECTOR, end = (sectors + recordSectors) * SECTOR;
+			if (records.length < end)
+				records = java.util.Arrays.copyOf(records, Math.max(end, records.length * 2));
+			crc.reset();
+			crc.update(bytes, 0, length);
+			ByteBuffer.wrap(records, at, RECORD_HEADER).order(ByteOrder.LITTLE_ENDIAN).putInt(key.x()).putInt(key.z()).putInt((int) crc.getValue());
+			System.arraycopy(bytes, 0, records, at + RECORD_HEADER, length);
+			// the rest of the last sector is zero, not what an earlier batch left there
+			java.util.Arrays.fill(records, at + RECORD_HEADER + length, end, (byte) 0);
+			keys[count] = key;
+			lengths[count] = length;
+			starts[count] = sectors;
+			seqs[count] = seq;
+			stamps[count] = stamp;
+			kinds[count] = kind;
+			count++;
+			sectors += recordSectors;
+		}
+	}
+
+	/** For tests: run between a batch's records reaching the file and its slots, as a game killed there would be. */
+	static volatile Runnable killedAfterRecords;
+
+	/**
+	 * Writes a tile, unless the file already has one for the key with a later sequence number. A batch of one.
 	 *
 	 * @param bytes the encoded tile, in its first {@code length} bytes
 	 */
 	void write(FarTileKey key, byte[] bytes, int length, long seq, long stamp, byte kind, FarTileCodec.Scratch scratch) throws IOException {
-		int index = index(key), sectors = (RECORD_HEADER + length + SECTOR - 1) / SECTOR;
+		Batch batch = new Batch();
+		batch.add(key, bytes, length, seq, stamp, kind, scratch.crc);
+		write(batch);
+	}
+
+	/**
+	 * Writes a batch of tiles of this region (review FAR6), each unless the file already has one for its key with a later
+	 * sequence number. The sectors for all of them are claimed in one go, so their records go to the file in one write;
+	 * then the slots are pointed at them, the slots between the first and the last of them written in one write from
+	 * the slots held in memory, which are what the file has; then the old records' sectors are free. Records first and
+	 * slots after, as for one tile: a game killed at any moment leaves each slot pointing at a whole old record or a
+	 * whole new one.
+	 */
+	void write(Batch batch) throws IOException {
+		if (batch.count == 0)
+			return;
 		int start;
 		FileChannel file;
 		synchronized (this) {
 			load();
-			if (offsets[index] != 0 && seqs[index] > seq)
-				return;
-			start = claim(sectors);
+			start = claim(batch.sectors);
 			file = channel;
 			users++;
 		}
 		boolean written = false;
 		try {
-			byte[] io = scratch.io(RECORD_HEADER + length);
-			scratch.crc.reset();
-			scratch.crc.update(bytes, 0, length);
-			ByteBuffer record = ByteBuffer.wrap(io, 0, RECORD_HEADER + length).order(ByteOrder.LITTLE_ENDIAN);
-			record.putInt(0, key.x()).putInt(4, key.z()).putInt(8, (int) scratch.crc.getValue());
-			System.arraycopy(bytes, 0, io, RECORD_HEADER, length);
-			writeFully(file, record, (long) start * SECTOR);
+			// to the end of the last record, not of its last sector: the file is never longer than what it holds needs
+			int last = batch.count - 1, bytes = batch.starts[last] * SECTOR + RECORD_HEADER + batch.lengths[last];
+			writeFully(file, ByteBuffer.wrap(batch.records, 0, bytes), (long) start * SECTOR);
+			Runnable killed = killedAfterRecords;
+			if (killed != null)
+				killed.run();
 			written = true;
 		} finally {
 			synchronized (this) {
 				users--;
 				lastUsedNanos = System.nanoTime();
-				if (!written || offsets[index] != 0 && seqs[index] > seq)
-					taken.clear(start, start + sectors);
-				else {
-					int old = offsets[index], oldSectors = (RECORD_HEADER + lengths[index] + SECTOR - 1) / SECTOR;
-					offsets[index] = start;
-					lengths[index] = length;
-					seqs[index] = seq;
-					stamps[index] = stamp;
-					kinds[index] = kind;
-					try {
-						writeSlot(index);
-					} finally {
-						// free the old record even if the slot could not be written: in memory the slot has moved on
-						if (old != 0)
-							taken.clear(old, old + oldSectors);
-						setKind(index, kind);
-						setPresent(index, true);
-					}
+				if (!written)
+					taken.clear(start, start + batch.sectors);
+				else
+					point(batch, start);
+			}
+		}
+	}
+
+	/** Points the slots of a batch whose records are written from {@code start} at them. Called with the lock held. */
+	private void point(Batch batch, int start) throws IOException {
+		int first = TILES, last = -1, freed = 0;
+		int[] olds = new int[batch.count], oldSectors = new int[batch.count];
+		for (int i = 0; i < batch.count; i++) {
+			int index = index(batch.keys[i]), recordStart = start + batch.starts[i];
+			int recordSectors = (RECORD_HEADER + batch.lengths[i] + SECTOR - 1) / SECTOR;
+			if (offsets[index] != 0 && seqs[index] > batch.seqs[i]) {
+				// the file had, or has since been given, a later tile for this key
+				taken.clear(recordStart, recordStart + recordSectors);
+				continue;
+			}
+			if (offsets[index] != 0) {
+				olds[freed] = offsets[index];
+				oldSectors[freed++] = (RECORD_HEADER + lengths[index] + SECTOR - 1) / SECTOR;
+			}
+			offsets[index] = recordStart;
+			lengths[index] = batch.lengths[i];
+			seqs[index] = batch.seqs[i];
+			stamps[index] = batch.stamps[i];
+			kinds[index] = batch.kinds[i];
+			first = Math.min(first, index);
+			last = Math.max(last, index);
+		}
+		try {
+			if (last >= first)
+				writeSlots(first, last);
+		} finally {
+			// free the old records even if the slots could not be written: in memory the slots have moved on
+			for (int i = 0; i < freed; i++)
+				taken.clear(olds[i], olds[i] + oldSectors[i]);
+			for (int i = 0; i < batch.count; i++) {
+				int index = index(batch.keys[i]);
+				if (offsets[index] == start + batch.starts[i]) {
+					setKind(index, batch.kinds[i]);
+					setPresent(index, true);
 				}
 			}
 		}
+	}
+
+	/** Writes the slots from {@code first} to {@code last} as they are in memory, in one write. Called with the lock held. */
+	private void writeSlots(int first, int last) throws IOException {
+		if (first == last) {
+			writeSlot(first);
+			return;
+		}
+		FarTileCodec.Scratch scratch = FarTileCodec.Scratch.get();
+		byte[] bytes = scratch.io((last - first + 1) * SLOT);
+		java.util.Arrays.fill(bytes, 0, (last - first + 1) * SLOT, (byte) 0);
+		ByteBuffer slots = ByteBuffer.wrap(bytes, 0, (last - first + 1) * SLOT).order(ByteOrder.LITTLE_ENDIAN);
+		for (int index = first; index <= last; index++) {
+			int at = (index - first) * SLOT;
+			if (offsets[index] == 0)
+				continue;
+			slots.putInt(at, offsets[index]).putInt(at + 4, lengths[index]).putLong(at + 8, seqs[index]).putLong(at + 16, stamps[index]).put(at + 24, kinds[index]);
+			slots.putInt(at + SLOT - 4, slotChecksum(bytes, at, scratch.crc));
+		}
+		writeFully(channel, slots, FILE_HEADER + (long) first * SLOT);
 	}
 
 	/** Forgets a tile whose slot or record is damaged. Called with the lock held and the slots read. */

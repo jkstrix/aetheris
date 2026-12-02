@@ -89,6 +89,8 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	private static final long EARLY_FLUSH_BYTES = 16L << 20;
 	/** How many tiles a worker writes, or builds, before it looks whether a read is waiting. */
 	private static final int WRITE_BATCH = 32, BUILD_BATCH = 8;
+	/** Each worker's batch of records for one region file, reused from batch to batch. */
+	private static final ThreadLocal<RegionFile.Batch> BATCH = ThreadLocal.withInitial(RegionFile.Batch::new);
 	/** Above this many open region files, those not used for a while are closed. */
 	private static final int OPEN_REGIONS = 128;
 	/** What a cached tile costs beyond its arrays' contents: its objects, its place in the map and in the queue. */
@@ -546,8 +548,15 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 					interrupted = true;
 				}
 		// whatever the last tasks left
-		for (Held held; (held = unwritten.poll()) != null;)
-			write(held);
+		List<Held> left = new ArrayList<>();
+		for (Held held; (held = unwritten.poll()) != null;) {
+			left.add(held);
+			if (left.size() == WRITE_BATCH) {
+				write(left);
+				left.clear();
+			}
+		}
+		write(left);
 		for (RegionFile region : regions.all())
 			region.close(true);
 		for (CompletableFuture<FarTile> answer : loading.values())
@@ -720,24 +729,55 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 		return loaded;
 	}
 
-	private void write(Held held) {
-		FarTile tile = held.tile;
-		unwrittenBytes.addAndGet(-held.bytes);
-		// replaced since it was queued: the tile that replaced it is in the queue behind it
-		if (cache.get(tile.key()) != held)
-			return;
-		try {
-			FarTileCodec.Scratch scratch = FarTileCodec.Scratch.get();
-			int length = FarTileCodec.encode(tile, scratch, FarTileCodec.DEFLATE_LEVEL);
-			FarTileKey key = tile.key();
-			regions.create(key.level(), key.x() >> RegionFile.SHIFT, key.z() >> RegionFile.SHIFT)
-				.write(key, scratch.packed, length, held.seq, tile.stamp(), tile.kind(), scratch);
-			written.increment();
-		} catch (IOException | RuntimeException e) {
-			// kept in the cache for as long as there is room, and lost after that: there is nowhere else to put it
-			LOGGER.warn("Could not write far terrain tile {}", tile.key(), e);
+	/**
+	 * Writes tiles taken from the queue (review FAR6). Each is encoded, and they are grouped by region, so that each
+	 * region's are written in one go: one claim of sectors and one write of records under the region's lock, then one
+	 * write of slots, where a tile at a time was three hand-overs of the lock and two writes. Tiles replaced since they
+	 * were queued are passed over: what replaced them is in the queue behind them.
+	 */
+	private void write(List<Held> tiles) {
+		if (tiles.size() > 1)
+			tiles.sort(java.util.Comparator.comparingLong(held -> RegionFile.id(held.tile.key())));
+		FarTileCodec.Scratch scratch = FarTileCodec.Scratch.get();
+		RegionFile.Batch batch = BATCH.get();
+		List<Held> group = new ArrayList<>();
+		for (int i = 0; i < tiles.size();) {
+			FarTileKey first = tiles.get(i).tile.key();
+			long region = RegionFile.id(first);
+			batch.clear();
+			group.clear();
+			for (; i < tiles.size() && RegionFile.id(tiles.get(i).tile.key()) == region; i++) {
+				Held held = tiles.get(i);
+				FarTile tile = held.tile;
+				unwrittenBytes.addAndGet(-held.bytes);
+				if (cache.get(tile.key()) != held)
+					continue;
+				try {
+					int length = FarTileCodec.encode(tile, scratch, FarTileCodec.DEFLATE_LEVEL);
+					batch.add(tile.key(), scratch.packed, length, held.seq, tile.stamp(), tile.kind(), scratch.crc);
+					group.add(held);
+				} catch (RuntimeException e) {
+					LOGGER.warn("Could not write far terrain tile {}", tile.key(), e);
+					held.unwritten = false;
+				}
+			}
+			if (group.isEmpty())
+				continue;
+			try {
+				RegionFile file = regions.get(first.level(), first.x() >> RegionFile.SHIFT, first.z() >> RegionFile.SHIFT);
+				// looked up without the table's lock first: it is there for every tile but a region's first
+				if (file == null)
+					file = regions.create(first.level(), first.x() >> RegionFile.SHIFT, first.z() >> RegionFile.SHIFT);
+				file.write(batch);
+				written.add(group.size());
+			} catch (IOException | RuntimeException e) {
+				// kept in the cache for as long as there is room, and lost after that: there is nowhere else to put them
+				LOGGER.warn("Could not write {} far terrain tiles of level {} region {}, {}", group.size(), first.level(), first.x() >> RegionFile.SHIFT,
+					first.z() >> RegionFile.SHIFT, e);
+			}
+			for (Held held : group)
+				held.unwritten = false;
 		}
-		held.unwritten = false;
 	}
 
 	private void scheduleFlush() {
@@ -750,13 +790,15 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	}
 
 	private void flushSome() {
+		List<Held> tiles = new ArrayList<>(WRITE_BATCH);
 		for (int i = 0; i < WRITE_BATCH; i++) {
 			Held held = unwritten.poll();
 			if (held == null)
 				break;
 			unwrittenCount.decrementAndGet();
-			write(held);
+			tiles.add(held);
 		}
+		write(tiles);
 		// back to the end of the line rather than straight on, so that reads get in between
 		if (unwritten.isEmpty())
 			flushers.decrementAndGet();
