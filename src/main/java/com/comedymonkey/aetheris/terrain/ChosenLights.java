@@ -117,6 +117,14 @@ final class ChosenLights {
 	private final ByteBuffer cellBytes = ByteBuffer.allocateDirect(CELLS_X * CELLS_Y * 2 * CELLS_Z * 4).order(ByteOrder.nativeOrder());
 	private final float[] cellScores = new float[CELLS_X * CELLS_Y * CELLS_Z * CELL_LIGHTS];
 	private double gridX, gridY, gridZ;
+	/**
+	 * For each cell of the grid, the lights it lists, a bit each (light i's bit i), cell by cell in the order ((z * CELLS_Y
+	 * + y) * CELLS_X + x); and how many times the grid has been made, so that whoever copies them knows when to again. What
+	 * the ray tracer is told (tellTracer): a lamp the cell under a pixel does not list gives the lighting nothing there, and
+	 * its ray is asked in turn (review LMP4).
+	 */
+	private final long[] cellMasks = new long[CELLS_X * CELLS_Y * CELLS_Z];
+	private int cellsMade;
 	// shadows of light sources: the nearest few each have a place in one texture, six pictures to a place
 	GpuTexture lightShadows;
 	private GpuFramebuffer lightShadowTarget;
@@ -379,6 +387,30 @@ final class ChosenLights {
 			lightCells = device.createTexture(TextureDesc.of("light cells", CELLS_X * CELLS_Y * 2, CELLS_Z, TextureFormat.RGBA8, MemoryCategory.FRAME));
 		// (the buffer is only ever written to by position, so it stands at its start with all of itself remaining)
 		device.writeTexture(lightCells, 0, cellBytes);
+		// the same lists as a bit a light, for the ray tracer (review LMP4)
+		for (int cz = 0; cz < CELLS_Z; cz++)
+			for (int cy = 0; cy < CELLS_Y; cy++)
+				for (int cx = 0; cx < CELLS_X; cx++) {
+					int at = cz * rowBytes + ((cy * CELLS_X + cx) * 2) * 4;
+					long mask = 0;
+					for (int slot = 0; slot < CELL_LIGHTS; slot++) {
+						int one = cellBytes.get(at + slot) & 0xFF;
+						if (one > 0 && one <= lightCount)
+							mask |= 1L << (one - 1);
+					}
+					cellMasks[(cz * CELLS_Y + cy) * CELLS_X + cx] = mask;
+				}
+		cellsMade++;
+	}
+
+	/**
+	 * Tells the ray tracer the lights each cell of the grid lists, and where the grid's corner is relative to the camera
+	 * (review LMP4): a lamp the cell under a pixel does not list gives the lighting nothing at that pixel (directBlockLight
+	 * reads only the cell's), and its ray is asked in turn there. Nothing (null) while there is no grid.
+	 */
+	void tellTracer(SunTracer tracer, TerrainRenderer.View view) {
+		boolean grid = lightCells != null && lightCount > 0;
+		tracer.setLightCells(grid ? cellMasks : null, cellsMade, (float) (gridX - view.cameraX()), (float) (gridY - view.cameraY()), (float) (gridZ - view.cameraZ()));
 	}
 
 	/**

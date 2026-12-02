@@ -1088,9 +1088,9 @@ class TraceShaderTest {
 		frameLayout.put("window", 32);
 		frameLayout.put("offset", 48);
 		// (where the rays tell the CPU what they found, written at 64 by record, and the faint lamps' share at 76; the word at
-		// 72 and those of "volumes" are unused since open item RT30, and kept where they were)
+		// 72 says whether there are the light grid's lists, whose address is at 80, review LMP4; 88 is unused since RT30)
 		frameLayout.put("feedback", 64);
-		frameLayout.put("volumes", 80);
+		frameLayout.put("cells", 80);
 		frameLayout.put("lamp", LampKeeping.LAMP_ENTRIES);
 		frameLayout.put("lampAt", LampKeeping.LAMP_PLACES);
 		frameLayout.put("state", LampKeeping.STATE_WORDS);
@@ -1139,7 +1139,8 @@ class TraceShaderTest {
 		// (a faint lamp, by the setting, asked in turn: only on a rough surface, and weighed as the lighting pass weighs a
 		// lamp's light; review LMP6)
 		assertTrue(text.contains("if (inTurn && faintShare > 0.0 && rough) {"));
-		assertTrue(text.contains("if (faintBelow > 0.0 && turnAsker(i) != index && lampWeight(one, place, normal) < faintBelow) {"));
+		assertTrue(text.contains("if (inTurn && turnAsker(i) != index && ((listedHere[i >> 5] >> uint(i & 31) & 1u) == 0u "
+			+ "|| faintBelow > 0.0 && lampWeight(one, place, normal) < faintBelow)) {"));
 		assertTrue(text.contains("return left * left * left / (1.0 + 0.08 * away * away) * one.w * max(dot(normal, normalize(-to + normal * 0.6)), 0.0);"));
 		String lighting = spaced(Files.readString(ROOT.resolve("lib/lighting.glsl")));
 		assertTrue(lighting.contains("float strength = left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0) * wavers;"), "the lighting pass's weight");
@@ -1212,13 +1213,53 @@ class TraceShaderTest {
 		assertTrue(rays.contains("turnAsked[index] = live ? pixelAsked : uvec2(0u); turnReached[index] = live ? pixelReached : uvec2(0u);"));
 		assertTrue(rays.contains("pixelAsked[i >> 5] |= 1u << uint(i & 31);") && rays.contains("if (!stopped) { pixelReached[i >> 5] |= 1u << uint(i & 31);"));
 		// the same for every thread of the group, and not while each pixel asks half the lamps
-		assertTrue(rays.contains("bool lampsInTurnThisFrame(uvec2 groupList) { return (groupList.x | groupList.y) != 0u && int(frame.overhead.w + 0.5) == 0 "
-			+ "&& uintBitsToFloat(kept[keptFrameAt()].feedback.w) > 0.0; }"));
+		assertTrue(rays.contains("bool lampsInTurnThisFrame(uvec2 groupList) { int at = keptFrameAt(); return (groupList.x | groupList.y) != 0u && int(frame.overhead.w + 0.5) == 0 "
+			+ "&& (uintBitsToFloat(kept[at].feedback.w) > 0.0 || kept[at].feedback.z != 0u); }"));
 		// no thread leaves framePixel before the wait
 		String pixel = rays.substring(rays.indexOf("void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) {"), rays.indexOf("bool pixelBegins(ivec2 pixel, ivec2 size) {"));
 		assertFalse(pixel.contains("return"), "framePixel returns before nothing");
 		// the share the setting gives is the one the tracer is told, at 76 of the frame's region
 		assertTrue(readJava("gfx/vk/LampKeeping.java").contains("MemoryUtil.memPutFloat(region + 76, faint);"));
+	}
+
+	/**
+	 * Lamps the light grid's cell under a pixel does not list asked in turn (review LMP4): the tracer finds the cell as the
+	 * lighting pass does, and reads the lists ChosenLights makes from the very bytes of the grid's texture, laid out as
+	 * TracedSun copies them and LampKeeping says where; the switch puts back every lamp at every pixel.
+	 */
+	@Test
+	void aLampTheCellDoesNotListIsAskedInTurnFromTheListsTheLightingReads() throws IOException {
+		String rays = spaced(shader), lighting = spaced(Files.readString(ROOT.resolve("lib/lighting.glsl")));
+		// the cell, as the lighting pass finds it, and the grid's size
+		assertTrue(lighting.contains("ivec3 cell = ivec3(floor((position - uLightGrid.xyz) * 0.25)); "
+			+ "bool inNearGrid = uLightGrid.w > 0.5 && all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, ivec3(32, 16, 32)));"));
+		assertTrue(rays.contains("ivec3 cell = ivec3(floor((place - cells.corner.xyz) * 0.25)); "
+			+ "if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(32, 16, 32)))) return uvec2(0xFFFFFFFFu); "
+			+ "return cells.lists[(cell.z * 16 + cell.y) * 32 + cell.x];"));
+		assertTrue(rays.contains("if (kept[at].feedback.z == 0u) return uvec2(0xFFFFFFFFu); LightCells cells = LightCells(kept[at].cells.xy);"));
+		assertTrue(rays.contains("buffer LightCells { vec4 corner; uvec2 lists[]; };"));
+		assertEquals(32 * 16 * 32, TracedSun.LIGHT_CELLS);
+		assertEquals(16 + TracedSun.LIGHT_CELLS * 8, TracedSun.CELLS_BYTES, "the corner, then two words a cell");
+		// ChosenLights: the lists from the grid's bytes, a bit a light, cell by cell in the shader's order; given each frame
+		String chosen = spaced(Files.readString(Path.of(System.getProperty("aetheris.mainSources"), "com/comedymonkey/aetheris/terrain/ChosenLights.java")));
+		assertTrue(chosen.contains("private static final int CELL = 4, CELLS_X = 32, CELLS_Y = 16, CELLS_Z = 32, CELL_LIGHTS = 8;"));
+		assertTrue(chosen.contains("int at = cz * rowBytes + ((cy * CELLS_X + cx) * 2) * 4; long mask = 0; for (int slot = 0; slot < CELL_LIGHTS; slot++) { "
+			+ "int one = cellBytes.get(at + slot) & 0xFF; if (one > 0 && one <= lightCount) mask |= 1L << (one - 1); } "
+			+ "cellMasks[(cz * CELLS_Y + cy) * CELLS_X + cx] = mask;"));
+		assertTrue(chosen.contains("cellBytes.put(cz * rowBytes + ((cy * CELLS_X + cx) * 2) * 4 + weakest, (byte) (light + 1));"), "the bytes the texture is made of");
+		assertTrue(chosen.contains("tracer.setLightCells(grid ? cellMasks : null, cellsMade, (float) (gridX - view.cameraX()), (float) (gridY - view.cameraY()), (float) (gridZ - view.cameraZ()));"));
+		assertTrue(chosen.contains("u.putFloat(FrameUniforms.LIGHT_GRID, (float) (gridX - view.cameraX()))"), "the same corner as the lighting pass's");
+		assertTrue(readJava("terrain/FrameRays.java").contains("lights.tellTracer(sunTracer, view);"));
+		// TracedSun: the corner, then the lists; LampKeeping: whether there are any at 72, where at 80
+		String traced = spaced(readJava("gfx/vk/TracedSun.java")), keeping = spaced(readJava("gfx/vk/LampKeeping.java"));
+		assertTrue(traced.contains("MemoryUtil.memPutLong(cellsTo + 16 + i * 8L, cellMasks[i]);") && traced.contains("MemoryUtil.memPutFloat(cellsTo + 8, cellsCornerZ);"));
+		assertTrue(traced.contains("keeping.tellCells(slot, cellsOn ? cells.deviceAddress() + (long) slot * CELLS_BYTES : 0);"));
+		assertTrue(keeping.contains("MemoryUtil.memPutInt(region + 72, address != 0 ? 1 : 0); MemoryUtil.memPutLong(region + 80, address);"));
+		// (record leaves those words alone: it writes the long at 64 and the float at 76 of them)
+		assertFalse(keeping.contains("region + 72, 0") || keeping.contains("region + 80, 0"));
+		// the switch, read once, puts back every lamp at every pixel
+		assertTrue(traced.contains("static final boolean UNLISTED_IN_TURN = Boolean.parseBoolean(System.getProperty(\"aetheris.unlistedLampsInTurn\", \"true\"));"));
+		assertTrue(traced.contains("boolean cellsOn = UNLISTED_IN_TURN && cellMasks != null;"));
 	}
 
 	/** turnAsker, as the shader has it: the place in the group of the pixel that asks a lamp this frame. */

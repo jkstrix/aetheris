@@ -412,6 +412,17 @@ final class LampKeeping {
 		slots.sectionChanged(key);
 	}
 
+	/**
+	 * Tells the ray shader where this frame's lists of the light grid's cells are (TracedSun's LightCells region, review
+	 * LMP4), 0 for none: then no lamp is asked in turn for not being listed. The words at 72 (whether there are lists) and
+	 * 80 (where), which were unused since open item RT30; written before record, which leaves them alone.
+	 */
+	void tellCells(int frameSlot, long address) {
+		long region = framesAt + (long) frameSlot * FRAME_BYTES;
+		MemoryUtil.memPutInt(region + 72, address != 0 ? 1 : 0);
+		MemoryUtil.memPutLong(region + 80, address);
+	}
+
 	/** The faint lamps' share the setting gives (tracedFaintLamps, by way of TracedSun.setFaintLamps): 0 for every lamp asked. */
 	float faintSetting;
 	/** Whether this frame's rays count the groups of pixels each light reaches (record said where), to be copied out after them. */
@@ -493,7 +504,8 @@ final class LampKeeping {
 		long region = framesAt + (long) frame.slot() * FRAME_BYTES;
 		takeTold(frame.slot());
 		// (where the rays tell what they found, which the groups of pixels' lists of lamps count into whether the lamps are
-		// kept or not: nowhere until this frame's keeping says; the words at 72, 80 and 88 are unused since open item RT30)
+		// kept or not: nowhere until this frame's keeping says; the words at 72 and 80 are the light grid's lists', tellCells,
+		// and that at 88 is unused since open item RT30)
 		MemoryUtil.memPutLong(region + 64, 0);
 		float faint = faintShare(faintSetting);
 		MemoryUtil.memPutFloat(region + 76, faint);

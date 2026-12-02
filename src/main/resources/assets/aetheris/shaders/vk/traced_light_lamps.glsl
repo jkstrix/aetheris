@@ -43,10 +43,12 @@ struct KeptFrame {
 	uvec4 grids;    // xy: the shapes' grid, zw: what lies near each lamp (LampKeeping's SHAPES_NOW and the rest)
 	ivec4 window;   // xyz: the section the window is round; w: 1 while the lamps' rays are kept
 	ivec4 offset;   // xyz: the camera's block less the window's first block; w: how many lights
-	uvec4 feedback; // xy: where the rays count what they found (LampKeeping's SEEN words), 0 for nowhere; z: unused (it held the
-	                // switches to compare, gone: open item RT30); w: the faint lamps' share (a float: a lamp giving a rough pixel
-	                // less of its lamps' light is asked in turn, review LMP6: the setting tracedFaintLamps), 0 for none
-	uvec4 volumes;  // unused (the lamps' volumes and the rays' counts of how each lamp was answered, gone: open item RT30)
+	uvec4 feedback; // xy: where the rays count what they found (LampKeeping's SEEN words), 0 for nowhere; z: 1 where cells holds
+	                // the light grid's lists (review LMP4; it held the switches to compare, gone: open item RT30); w: the faint
+	                // lamps' share (a float: a lamp giving a rough pixel less of its lamps' light is asked in turn, review LMP6:
+	                // the setting tracedFaintLamps), 0 for none
+	uvec4 cells;    // xy: where the light grid's lists are (LightCells, LampKeeping.tellCells); zw: unused (the lamps' volumes and
+	                // the rays' counts of how each lamp was answered were here, gone: open item RT30)
 	KeptLamp lamp[KEPT_LAMPS];
 	vec4 lampAt[KEPT_LAMPS];  // where each light is from the window's first block, and how far round it the shapes count (for the keeping shader)
 	uint state[%STATES%];     // 1 for a place of the window whose terrain's bits are known, by the place (each axis's section number modulo WINDOW)
@@ -57,6 +59,28 @@ layout(set = 0, binding = 11, std430) readonly buffer KeptFrames {
 
 int keptFrameAt() {
 	return frame.bases.x / MOST_INSTANCES;
+}
+
+// The lights each cell of the renderer's light grid lists (terrain.ChosenLights; four-block cells, 32 by 16 by 32 of them),
+// a bit a light (light i's bit i % 32 of number i / 32), the only ones the lighting pass reads in the cell
+// (lib/lighting.glsl, directBlockLight); and the grid's corner relative to the camera. Told by TracedSun, review LMP4.
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer LightCells {
+	vec4 corner;
+	uvec2 lists[];
+};
+
+// The lights the cell a place is in lists, as the lighting pass finds the cell (the same arithmetic: the place relative to
+// the camera, less the corner, in fours); every bit where there are no lists, or the place is outside the grid (there the
+// lighting reads no light at all, but nothing is left to be asked in turn for it).
+uvec2 lampsListedAt(vec3 place) {
+	int at = keptFrameAt();
+	if (kept[at].feedback.z == 0u)
+		return uvec2(0xFFFFFFFFu);
+	LightCells cells = LightCells(kept[at].cells.xy);
+	ivec3 cell = ivec3(floor((place - cells.corner.xyz) * 0.25));
+	if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(32, 16, 32))))
+		return uvec2(0xFFFFFFFFu);
+	return cells.lists[(cell.z * 16 + cell.y) * 32 + cell.x];
 }
 
 // ---- a light's own moving parts (LMP19, the owner's decision, option 1)

@@ -1097,6 +1097,14 @@ void main() {
 // count there as a change, and its history is held as it was. (Its colour through stained glass is not taken over: at a
 // pixel that took the answer, a faint lamp's light takes the mean colour of the rest, as a lamp not listed does.)
 // Not while each pixel asks half the lamps (tracedLampRays), which thins every lamp already.
+//
+// And the same for a lamp the light grid's cell under a pixel does not list (review LMP4), strong or faint, rough surface or
+// not: the lighting pass lights a pixel only by the eight lamps its cell lists (lib/lighting.glsl, directBlockLight), so
+// the answer of any other is read there only by the light in the air (trace/lamps.comp's airReach, from the four pixels of
+// a two by two) and by the steadying of a neighbour in another cell, which takes it among eight others. In the model
+// street four in ten of a pixel's questions were of such lamps. (Where the tracer and the lighting pass put a pixel at a
+// cell's edge in different cells, the lamp is answered either way, only from the pixel beside: nothing is lost.) Told by
+// TracedSun (UNLISTED_IN_TURN, aetheris.unlistedLampsInTurn), with the lists, in the frame's feedback.z.
 
 // For each pixel of the group (by gl_LocalInvocationIndex), the lamps it asked about and those whose rays reached it, a bit
 // each (lamp i's bit i % 32 of number i / 32); its surface, and how far off it is (less than nothing for no surface); and
@@ -1107,7 +1115,8 @@ shared vec4 turnPlace[64], turnFacing[64];
 // Whether any lamp is asked in turn this frame: the same for every thread of the group (the frame's number and the group's
 // list), so that all of them wait for one another or none does.
 bool lampsInTurnThisFrame(uvec2 groupList) {
-	return (groupList.x | groupList.y) != 0u && int(frame.overhead.w + 0.5) == 0 && uintBitsToFloat(kept[keptFrameAt()].feedback.w) > 0.0;
+	int at = keptFrameAt();
+	return (groupList.x | groupList.y) != 0u && int(frame.overhead.w + 0.5) == 0 && (uintBitsToFloat(kept[at].feedback.w) > 0.0 || kept[at].feedback.z != 0u);
 }
 
 // Which pixel of this pixel's two by two asks lamp i this frame, as its place in the group (gl_LocalInvocationIndex). The
@@ -1259,6 +1268,8 @@ void pixelLamps(ivec2 pixel, uvec2 groupList, bool inTurn) {
 	uvec2 ownMovers = ownMoversNear();
 	pixelOwnMovers = ownMovers;
 	uint index = gl_LocalInvocationIndex;
+	// (the lights this pixel's cell of the light grid lists, which alone the lighting reads here: review LMP4)
+	uvec2 listedHere = inTurn ? lampsListedAt(place) : uvec2(0xFFFFFFFFu);
 	// (Walked: the lamps on this group's list, lampsOfGroup, in the order of their numbers, as every lamp was before.)
 	int lampTurn = int(frame.overhead.w + 0.5);
 	uvec2 left = groupList;
@@ -1278,9 +1289,9 @@ void pixelLamps(ivec2 pixel, uvec2 groupList, bool inTurn) {
 		// lighting pass takes it, or a sea lantern in a wall lit nothing of the wall round it.)
 		if (away >= one.w || dot(normal, to - normal * 0.6) > 0.2 * away)
 			continue;
-		// (a faint lamp this pixel does not ask this frame: left for lampsInTurn, which takes its answer from the pixel of
-		// its two by two that asks)
-		if (faintBelow > 0.0 && turnAsker(i) != index && lampWeight(one, place, normal) < faintBelow) {
+		// (a faint lamp, or one its cell does not list, this pixel does not ask this frame: left for lampsInTurn, which takes
+		// its answer from the pixel of its two by two that asks)
+		if (inTurn && turnAsker(i) != index && ((listedHere[i >> 5] >> uint(i & 31) & 1u) == 0u || faintBelow > 0.0 && lampWeight(one, place, normal) < faintBelow)) {
 			pixelInTurn[i >> 5] |= 1u << uint(i & 31);
 			continue;
 		}

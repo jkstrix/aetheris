@@ -131,6 +131,23 @@ public final class TracedSun implements SunTracer {
 		WholeFrame.VK_RAYS_TRACE, WholeFrame.VK_RAYS_MAPS};
 	private final Buffer lights;
 	private final long lightsAt;
+	/**
+	 * Whether a lamp the light grid's cell under a pixel does not list is asked in turn there, as a faint lamp is (review
+	 * LMP4; setLightCells): its answer is read at that pixel only by the light in the air and by the steadying of a
+	 * neighbour in another cell, never by the lighting. {@code -Daetheris.unlistedLampsInTurn=false} asks it at every pixel,
+	 * as before. Read once.
+	 */
+	static final boolean UNLISTED_IN_TURN = Boolean.parseBoolean(System.getProperty("aetheris.unlistedLampsInTurn", "true"));
+	/** The light grid's cells (ChosenLights: 32 by 16 by 32 of four blocks), and a frame's region of them: its corner, then a cell's lists in two words each. */
+	static final int LIGHT_CELLS = 32 * 16 * 32, CELLS_BYTES = 16 + LIGHT_CELLS * 8;
+	/** The lists, a region a frame in flight (the shader's LightCells), and the lists last given and how many times they had been made then (setLightCells). */
+	private final Buffer cells;
+	private final long cellsAt;
+	private long[] cellMasks;
+	private int cellsMade;
+	private float cellsCornerX, cellsCornerY, cellsCornerZ;
+	/** For each frame's region, the making of the lists last copied there (Integer.MIN_VALUE for none). */
+	private final int[] cellsCopied = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
 	private final VkCommandBuffer[] commands, lateCommands;
 	/** For each frame in flight: whether the GPU has done with its main work, and with its late rays (traceLate). */
 	private final Fence[] fences = new Fence[FRAMES], lateFences = new Fence[FRAMES];
@@ -261,6 +278,9 @@ public final class TracedSun implements SunTracer {
 		long lightBytes = (long) (MOST_LIGHTS + 1) * 16 * FRAMES;
 		lights = nearBuffer("traced light: lights", lightBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
 		lightsAt = lights.mappedAddress();
+		cells = nearBuffer("traced light: the light grid's lists", (long) CELLS_BYTES * FRAMES,
+			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | org.lwjgl.vulkan.VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, true);
+		cellsAt = cells.mappedAddress();
 
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			// (timestamps on every queue that computes, or none: then the ledger has no Vulkan figures for the rays)
@@ -623,6 +643,15 @@ public final class TracedSun implements SunTracer {
 	}
 
 	@Override
+	public void setLightCells(long[] masks, int made, float cornerX, float cornerY, float cornerZ) {
+		cellMasks = masks != null && masks.length == LIGHT_CELLS ? masks : null;
+		cellsMade = made;
+		cellsCornerX = cornerX;
+		cellsCornerY = cornerY;
+		cellsCornerZ = cornerZ;
+	}
+
+	@Override
 	public void setRayShares(int lampTurn, int bounceShare) {
 		this.lampTurn = Math.max(0, Math.min(2, lampTurn));
 		this.bounceShare = Math.max(1, Math.min(4, bounceShare));
@@ -813,6 +842,21 @@ public final class TracedSun implements SunTracer {
 			long lightsTo = lightsAt + (long) slot * (MOST_LIGHTS + 1) * 16;
 			for (int i = 0; i < lit * 4; i++)
 				MemoryUtil.memPutFloat(lightsTo + i * 4L, lightPlaces[i]);
+			// the light grid's lists, copied to this frame's region when they have been made again since it was last given
+			// them, and its corner every frame (review LMP4)
+			boolean cellsOn = UNLISTED_IN_TURN && cellMasks != null;
+			long cellsTo = cellsAt + (long) slot * CELLS_BYTES;
+			if (cellsOn) {
+				if (cellsCopied[slot] != cellsMade) {
+					for (int i = 0; i < LIGHT_CELLS; i++)
+						MemoryUtil.memPutLong(cellsTo + 16 + i * 8L, cellMasks[i]);
+					cellsCopied[slot] = cellsMade;
+				}
+				MemoryUtil.memPutFloat(cellsTo, cellsCornerX);
+				MemoryUtil.memPutFloat(cellsTo + 4, cellsCornerY);
+				MemoryUtil.memPutFloat(cellsTo + 8, cellsCornerZ);
+			}
+			keeping.tellCells(slot, cellsOn ? cells.deviceAddress() + (long) slot * CELLS_BYTES : 0);
 			boolean tracing = count > 0;
 			// A frame that builds a section's structure reads the arena, which OpenGL writes: it waits for OpenGL as a frame
 			// that traces does, so that it finds there what OpenGL wrote, and OpenGL waits for it before writing there

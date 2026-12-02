@@ -50,7 +50,7 @@ struct KeptFrame {
 	ivec4 window;
 	ivec4 offset;
 	uvec4 feedback;
-	uvec4 volumes;
+	uvec4 cells;    // (the light grid's lists, read by the ray shader alone: traced_light_lamps.glsl)
 	KeptLamp lamp[KEPT_LAMPS];
 	vec4 lampAt[KEPT_LAMPS];
 	uint state[%STATES%];

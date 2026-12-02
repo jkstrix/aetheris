@@ -136,6 +136,17 @@ public interface SunTracer extends AutoCloseable {
 	default void setFaintLamps(float share) {}
 
 	/**
+	 * The lights each cell of the renderer's light grid lists, the only ones the lighting reads in it (ChosenLights; 4-block
+	 * cells, 32 by 16 by 32 of them, cell by cell in the order ((z * 16 + y) * 32 + x), a bit a light), and where the grid's
+	 * corner is relative to the camera; null while there is no grid. Given before every {@link #trace}. A lamp the cell under
+	 * a pixel does not list is asked in turn there, as a faint lamp is (review LMP4): its answer is read there only by the
+	 * light in the air and by the steadying of a neighbour in another cell.
+	 *
+	 * @param made how many times the lists have been made: they are copied again only when it changes
+	 */
+	default void setLightCells(long[] masks, int made, float cornerX, float cornerY, float cornerZ) {}
+
+	/**
 	 * The shapes of what moves (entities), for rays to be stopped by: {@code quadCount} quads, four corners each, three
 	 * 32-bit floats a corner, relative to the place given (where the camera was when they were taken). They stand
 	 * until given again; none for no entities. Only read during the call.
