@@ -872,6 +872,44 @@ class FarServingTest {
 		assertEquals(List.of(FarProtocol.STATUS_NOT_AVAILABLE), inbox.statuses(FarProtocol.pack(0, 1, 1)));
 	}
 
+	/**
+	 * Review FS5: a player the server does not let generate (the permission node, or the operator level the config names)
+	 * is told it does not generate and queues nothing; one who loses it mid-session loses what was waiting with it, and
+	 * one who is given it has it from their next hello.
+	 */
+	@Test
+	void onlyPlayersWhoMayGenerateHaveTerrainGenerated() {
+		FarServing serving = serving();
+		FakeGenerator generator = new FakeGenerator();
+		serving.generator(generator);
+		serving.join(ANN, ann, overworld, 0, 0);
+		serving.mayGenerate(ANN, false);
+		serving.hello(ANN, new FarPayloads.Hello(1, 1, FarProtocol.HELLO_WANTS_GENERATION));
+		FarPayloads.Welcome welcome = ann.last(FarPayloads.Welcome.class);
+		assertFalse(welcome.has(FarProtocol.FLAG_GENERATES));
+		assertEquals(-1, welcome.generationLevel());
+		long key = FarProtocol.pack(0, 1, 1);
+		request(serving, ANN, welcome.session(), key);
+		assertEquals(List.of(FarProtocol.STATUS_NOT_AVAILABLE), ann.statuses(key));
+		assertEquals(0, serving.counts(ANN)[2]);
+
+		// given it: from the next hello
+		serving.mayGenerate(ANN, true);
+		serving.hello(ANN, new FarPayloads.Hello(1, 1, FarProtocol.HELLO_WANTS_GENERATION));
+		welcome = ann.last(FarPayloads.Welcome.class);
+		assertTrue(welcome.has(FarProtocol.FLAG_GENERATES));
+		request(serving, ANN, welcome.session(), FarProtocol.pack(1, 4, 4));
+		assertEquals(4, serving.counts(ANN)[2]);
+
+		// taken away mid-session: what was waiting goes, and nothing more is queued
+		serving.mayGenerate(ANN, false);
+		assertEquals(0, serving.counts(ANN)[2]);
+		request(serving, ANN, welcome.session(), FarProtocol.pack(1, 8, 8));
+		assertEquals(0, serving.counts(ANN)[2]);
+		serving.tick();
+		assertTrue(generator.asked.isEmpty());
+	}
+
 	@Test
 	void theGeneratorIsSharedBetweenPlayersInTurnAndAFullOneIsOfferedTheChunkAgain() {
 		FarServing serving = serving();

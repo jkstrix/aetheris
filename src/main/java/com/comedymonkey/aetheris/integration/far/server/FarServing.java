@@ -207,6 +207,24 @@ public final class FarServing implements AutoCloseable {
 	}
 
 	/**
+	 * Whether a player may have terrain generated for them (review FS5: the permission node, or the operator level the
+	 * config names). Server thread, when they join and about once a second after. Taken away, it takes their waiting
+	 * chunks with it at once; given, it counts from their client's next hello, whose welcome then says so.
+	 */
+	public void mayGenerate(UUID player, boolean may) {
+		Session session = byPlayer.get(player);
+		if (session == null)
+			return;
+		synchronized (session) {
+			session.mayGenerate = may;
+			if (!may) {
+				session.wantsGeneration = false;
+				session.generation.clear();
+			}
+		}
+	}
+
+	/**
 	 * Where a player is now; called every tick. A player found in another dimension loses their session at once: what
 	 * was queued belonged to the old dimension, and nothing more is sent until their client says hello again and is
 	 * told where the server takes it to be.
@@ -361,10 +379,10 @@ public final class FarServing implements AutoCloseable {
 		if (serving) {
 			// never 0, which means "no session", even after four thousand million hellos
 			session.session = ++session.sessionCounter != 0 ? session.sessionCounter : ++session.sessionCounter;
-			session.wantsGeneration = (hello.flags() & FarProtocol.HELLO_WANTS_GENERATION) != 0;
+			session.wantsGeneration = (hello.flags() & FarProtocol.HELLO_WANTS_GENERATION) != 0 && session.mayGenerate;
 			session.knowsPruned = (hello.flags() & FarProtocol.HELLO_KNOWS_PRUNED) != 0;
 		}
-		boolean generates = serving && limits.generation() && generator != null;
+		boolean generates = serving && limits.generation() && generator != null && session.mayGenerate;
 		int flags = (serving ? FarProtocol.FLAG_SERVING : 0) | (generates ? FarProtocol.FLAG_GENERATES : 0)
 			| (serving && dimension.strip ? FarProtocol.FLAG_STRIPS_UNDERGROUND : 0);
 		return new FarPayloads.Welcome(version, session.session, world, dimension != null ? dimension.id : "", limits.maxDistance(),
@@ -819,6 +837,8 @@ public final class FarServing implements AutoCloseable {
 		int session;
 		int sessionCounter;
 		boolean wantsGeneration;
+		/** Whether the player may have terrain generated for them; kept across sessions, and set by the server. */
+		boolean mayGenerate = true;
 		/** The hello that began this session, for welcoming the player again when the limits change. */
 		FarPayloads.Hello hello;
 		/** Whether the client said it understands STATUS_PRUNED. */

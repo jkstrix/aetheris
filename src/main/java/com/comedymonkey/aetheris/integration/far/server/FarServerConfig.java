@@ -30,6 +30,7 @@ public final class FarServerConfig {
 	public static final ModConfigSpec.IntValue REQUESTS_PER_SECOND;
 	public static final ModConfigSpec.BooleanValue GENERATION;
 	public static final ModConfigSpec.IntValue GENERATION_LEVEL;
+	public static final ModConfigSpec.IntValue GENERATION_PERMISSION_LEVEL;
 	public static final ModConfigSpec.IntValue GENERATION_QUEUE;
 	public static final ModConfigSpec.IntValue GENERATION_IN_FLIGHT;
 	public static final ModConfigSpec.IntValue GENERATION_WAITING;
@@ -91,6 +92,11 @@ public final class FarServerConfig {
 			.comment("Generate terrain nobody has visited when a player asks to see it. Off: only terrain that has been loaded is served.")
 			.translation("aetheris.configuration.far.generation")
 			.define("generation", defaults.generation());
+		GENERATION_PERMISSION_LEVEL = builder
+			.comment("The operator level a player needs for their requests to generate terrain: 0 is everyone, 2 is operators who may use",
+				"commands, 4 is the server's owners. A permissions mod can decide instead, through the node aetheris.far.generate.")
+			.translation("aetheris.configuration.far.generationPermissionLevel")
+			.defineInRange("generationPermissionLevel", 0, 0, 4);
 		GENERATION_LEVEL = builder
 			.comment("The coarsest level of tile a request for which generates what is missing under it.",
 				"0 is one chunk a request, 1 four chunks, 2 sixteen, 3 sixty-four, 4 two hundred and fifty-six.")

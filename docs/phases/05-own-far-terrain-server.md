@@ -192,7 +192,9 @@ Not defended:
 
 - A server can fill its own cache folder on the client with wrong terrain. That is its own world.
 - No player is ever kicked for misbehaving; excess is dropped.
-- There is no permission node for "may trigger generation". NeoForge's `PermissionAPI` was not looked up.
+- Generation is for players who may have it (FS5): the NeoForge permission node `aetheris.far.generate`, whose
+  default is the operator level `generationPermissionLevel` (0, everyone). Checked when a player joins and once a
+  second; taken away, a player's waiting chunks go at once; given, it counts from the next hello.
 
 ## 4. Settings
 
@@ -213,6 +215,7 @@ the `generation...` settings of `FarGeneration` take effect at the next start.
 | `requestsPerSecond` | 20 | 1 to 100 | Messages read, each player |
 | `generation` | true | | Generate unvisited terrain on request |
 | `generationLevel` | 2 | 0 to 4 | Coarsest tile that triggers it (2 is 16 chunks a request) |
+| `generationPermissionLevel` | 0 | 0 to 4 | Operator level a player needs for requests to generate; a permissions mod can decide instead through the node `aetheris.far.generate` (FS5) |
 | `generationQueue` | 256 | 16 to 4096 | Chunks waiting, each player |
 | `generationInFlight` | 32 | 1 to 1024 | Chunks handed to the generator at once, whole server |
 | `generationWaiting` | 4096 | 64 to 65536 | Chunks waiting to be made, whole server (FG4: `FarGeneration.Settings`) |
@@ -383,7 +386,6 @@ Not found or not confirmed:
 - **Generation for coarse tiles.** Only tiles of level 0 to `generationLevel` trigger generation. A level-8 tile
   covers 65,536 chunks; nothing here makes far, unvisited terrain appear quickly. That needs a rough pass from
   generation, or a client that walks outward asking for fine tiles.
-- **A permission node** for generation.
 - **Paper or Spigot.** Out of scope; the protocol uses plain bytes and no registry ids, so a plugin could speak it.
 - **`STATUS_TOO_LARGE` has no test.** A tile over 2 MiB encoded cannot be made cheaply with the real codec.
 

@@ -48,6 +48,10 @@ import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.server.permission.PermissionAPI;
+import net.neoforged.neoforge.server.permission.events.PermissionGatherEvent;
+import net.neoforged.neoforge.server.permission.nodes.PermissionNode;
+import net.neoforged.neoforge.server.permission.nodes.PermissionTypes;
 
 /**
  * Far terrain on a running server, dedicated or the one inside a singleplayer game: one store for each dimension in
@@ -81,6 +85,14 @@ public final class FarServer {
 	private final ServerCapturePending<ChunkAccess> pending = new ServerCapturePending<>();
 	private int captureFailures;
 
+	/**
+	 * Whether a player's requests may generate terrain (review FS5). With no permissions mod, a player may if they have
+	 * the operator level the config names (0, everyone, unless the owner changes it); a permissions mod can decide
+	 * otherwise for this node. Asked on the server's thread when a player joins and once a second after.
+	 */
+	public static final PermissionNode<Boolean> GENERATE = new PermissionNode<>(FarProtocol.MOD_ID, "far.generate", PermissionTypes.BOOLEAN,
+		(player, id, context) -> player != null && player.hasPermissions(FarServerConfig.GENERATION_PERMISSION_LEVEL.get()));
+
 	/** One dimension's store, with what serving knows it as and the listening that ties the two. */
 	private record Open(FarStore store, FarServing.Dimension dimension, AutoCloseable listening) {}
 
@@ -88,6 +100,7 @@ public final class FarServer {
 	public static void install(IEventBus modBus) {
 		modBus.addListener(FarPayloads::register);
 		modBus.addListener(FarServer::onConfigReloaded);
+		NeoForge.EVENT_BUS.addListener((PermissionGatherEvent.Nodes event) -> event.addNodes(GENERATE));
 		NeoForge.EVENT_BUS.addListener(FarServer::onAboutToStart);
 		NeoForge.EVENT_BUS.addListener(FarServer::onStopped);
 		NeoForge.EVENT_BUS.addListener(FarServer::onTick);
@@ -357,9 +370,12 @@ public final class FarServer {
 			running.serving.limits(live);
 			LOGGER.info("Far terrain: the server's settings were reloaded (reach {} blocks, {} KiB/s a player)", live.maxDistance(), live.bytesPerSecond() / 1024);
 		}
+		boolean permissions = running.server.getTickCount() % 20 == 0;
 		for (ServerPlayer player : running.server.getPlayerList().getPlayers()) {
 			Open open = running.open(player.serverLevel());
 			running.serving.position(player.getUUID(), open != null ? open.dimension : null, player.getBlockX(), player.getBlockZ());
+			if (permissions)
+				running.serving.mayGenerate(player.getUUID(), mayGenerate(player));
 		}
 		running.serving.tick();
 		if (chunkCapture != null)
@@ -375,6 +391,16 @@ public final class FarServer {
 		Open open = running.open(player.serverLevel());
 		running.serving.join(player.getUUID(), message -> send(connection, message), open != null ? open.dimension : null, player.getBlockX(),
 			player.getBlockZ());
+		running.serving.mayGenerate(player.getUUID(), mayGenerate(player));
+	}
+
+	private static boolean mayGenerate(ServerPlayer player) {
+		try {
+			return PermissionAPI.getPermission(player, GENERATE);
+		} catch (RuntimeException e) {
+			// a permissions mod that fails, or a node it never heard of: the owner's level decides, as with none
+			return player.hasPermissions(FarServerConfig.GENERATION_PERMISSION_LEVEL.get());
+		}
 	}
 
 	private static void send(ServerGamePacketListenerImpl connection, CustomPacketPayload message) {
