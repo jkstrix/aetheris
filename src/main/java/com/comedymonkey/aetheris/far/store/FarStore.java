@@ -466,6 +466,38 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	}
 
 	/**
+	 * The tiles held at one level with x and z within these bounds (tile coordinates at that level, both ends included),
+	 * in no particular order (review FT3). Reads nothing and loads nothing: the cache, and the bit for each tile that
+	 * each region file keeps in memory, as {@link #has} uses. Costs a look at each region file of the level that meets
+	 * the bounds, and at each tile in the cache, so it is for occasional questions (a command, a count), not for every
+	 * frame.
+	 */
+	public List<FarTileKey> list(int level, int minX, int minZ, int maxX, int maxZ) {
+		List<FarTileKey> keys = new ArrayList<>();
+		if (level < 0 || level > FarTileKey.MAX_LEVEL || minX > maxX || minZ > maxZ)
+			return keys;
+		Set<FarTileKey> seen = new java.util.HashSet<>();
+		for (RegionFile region : regions.all()) {
+			if (region.level != level)
+				continue;
+			int fromX = Math.max(minX, region.x << RegionFile.SHIFT), toX = Math.min(maxX, (region.x << RegionFile.SHIFT) + RegionFile.SIDE - 1);
+			int fromZ = Math.max(minZ, region.z << RegionFile.SHIFT), toZ = Math.min(maxZ, (region.z << RegionFile.SHIFT) + RegionFile.SIDE - 1);
+			for (int z = fromZ; z <= toZ; z++)
+				for (int x = fromX; x <= toX; x++)
+					if (region.has((z & RegionFile.SIDE - 1) << RegionFile.SHIFT | x & RegionFile.SIDE - 1)) {
+						FarTileKey key = new FarTileKey(level, x, z);
+						seen.add(key);
+						keys.add(key);
+					}
+		}
+		// tiles not yet written, which are in the cache alone
+		for (FarTileKey key : cache.keySet())
+			if (key.level() == level && key.x() >= minX && key.x() <= maxX && key.z() >= minZ && key.z() <= maxZ && seen.add(key))
+				keys.add(key);
+		return keys;
+	}
+
+	/**
 	 * Writes out everything not yet written and stops the store's threads. Coarser tiles still owed are not built first:
 	 * they are found again when the store is next opened.
 	 */

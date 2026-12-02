@@ -214,7 +214,8 @@ threads handing in and asking at once.
   disk and moved over it in one step; until the move the old file is untouched. The free end is given back whenever a
   file is closed (FAR12). Freed sectors are reused meanwhile, first hole large enough.
 - Nothing can be removed: no way to drop a tile, a region or a dimension, and no ageing out of old tiles.
-- No way to list what the store has (the server component may want "which tiles in this area"); only `has` per key.
+- `list(level, minX, minZ, maxX, maxZ)` gives the tiles held in an area (FT3), from the cache and the bits each region
+  keeps, without reading a tile.
 - Nothing stops two games opening the same directory. Within one game it is handled: opening a directory that is
   already open gives the same store, closed when each opener has closed it.
 - The disk is forced only on `close`. A killed game loses at most what was not yet written (about a second's tiles).
