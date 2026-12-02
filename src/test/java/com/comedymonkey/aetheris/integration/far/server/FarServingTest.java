@@ -210,6 +210,45 @@ class FarServingTest {
 	}
 
 	@Test
+	void aTileStoredButTooLargeToSendIsAnsweredSoAndNotSent() {
+		// (review FAR18, which replaced FS7: the protocol's limit is under the most the codec can produce, so this can happen)
+		FarServing serving = serving();
+		FarTile huge = incompressible(new FarTileKey(0, 3, 3));
+		store.accept(huge);
+		int session = enter(serving, ANN, ann, 0);
+		long key = FarProtocol.pack(0, 3, 3);
+		request(serving, ANN, session, key);
+		assertTrue(ann.tiles().isEmpty(), "not sent");
+		assertEquals(List.of(FarProtocol.STATUS_TOO_LARGE), ann.statuses(key));
+		// a tile of an ordinary size beside it is sent as ever
+		store.accept(FarTesting.tile(0, 1, 1, 5));
+		request(serving, ANN, session, FarProtocol.pack(0, 1, 1));
+		assertEquals(1, ann.tiles().size());
+	}
+
+	/**
+	 * A tile the codec stores and that is larger, encoded, than the protocol sends: as many materials as it takes, each of
+	 * random colours, which deflate cannot shrink.
+	 */
+	private static FarTile incompressible(FarTileKey key) {
+		java.util.Random random = new java.util.Random(18);
+		int perColumn = 250;
+		int[] starts = new int[FarTile.COLUMNS + 1];
+		long[] runs = new long[FarTile.COLUMNS * perColumn];
+		long[] palette = new long[runs.length];
+		for (int column = 0; column < FarTile.COLUMNS; column++) {
+			starts[column] = column * perColumn;
+			for (int i = 0; i < perColumn; i++) {
+				int at = column * perColumn + i, bottom = 300 - 2 * i;
+				runs[at] = FarTile.run(bottom, bottom + 1, at, 15, 0);
+				palette[at] = FarTile.material(random.nextInt(), random.nextInt(), 0, 0);
+			}
+		}
+		starts[FarTile.COLUMNS] = runs.length;
+		return new FarTile(key, starts, runs, palette, 9, FarTile.KIND_SEEN);
+	}
+
+	@Test
 	void aLargeTileArrivesWholeHoweverItIsSliced() {
 		FarServing serving = serving();
 		FarTile big = FarTesting.tile(new FarTileKey(0, 2, 2), 3, FarTile.KIND_SEEN, 30, 5);

@@ -175,7 +175,8 @@ class FarProtocolTest {
 	@Test
 	void smallTilesAreGatheredAndLargeOnesSlicedAndAllArriveWholeAndInOrder() {
 		Random random = new Random(7);
-		int[] sizes = { 100, 5_000, 31_000, 1, 90_000, 31_965, 31_966, 700_000, 12, 12, 12, 40_000 };
+		// (the largest under the protocol's limit for a tile, FarProtocol.MAX_TILE_BYTES)
+		int[] sizes = { 100, 5_000, 31_000, 1, 90_000, 31_965, 31_966, 250_000, 12, 12, 12, 40_000 };
 		TilePacker packer = new TilePacker();
 		List<byte[]> sent = new ArrayList<>();
 		for (int size : sizes) {

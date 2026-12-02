@@ -815,6 +815,8 @@ a default without the owner.
 - [x] **VK14** Two Vulkan devices live side by side, and a third lifetime rule remakes one of them (Debt; risk Medium, difficulty Medium)
 - [ ] **FAR19** The measuring switches and the unused occlusion path are a third of the patch renderer (Debt; risk Low, difficulty Low)
 - [ ] **FAR18** `STATUS_TOO_LARGE` cannot happen, so FS7's test has nothing to test (Debt; risk Low, difficulty Low). This replaces the old FS7 ("a test for `STATUS_TOO_LARGE`").
+  Batch 5: made possible. `FarProtocol.MAX_TILE_BYTES` is 256 KiB, under the codec's most (about 1.05 MB), so a stored
+  tile can be too large to send; `FarServingTest` serves one and is answered `STATUS_TOO_LARGE`.
 - [ ] **TR14** For E7: what the streamer can already answer, and two answers that look right and are not (Debt; risk Low, difficulty Low)
 - [ ] **SH22** The same rules are written out two and three times, and one copy has already drifted into a constant (Debt; risk Low-Med, difficulty Medium)
 - [ ] **TD17** Shader edits need a full game restart, while comments and the architecture say a reload picks them up (Debt; risk Low, difficulty Low)

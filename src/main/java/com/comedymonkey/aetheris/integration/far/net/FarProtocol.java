@@ -31,8 +31,14 @@ public final class FarProtocol {
 	 */
 	public static final int MAX_BODY = 32_000;
 
-	/** The largest tile, as bytes, that is sent at all; a client refuses to put a larger one together. */
-	public static final int MAX_TILE_BYTES = 2 << 20;
+	/**
+	 * The largest tile, as bytes, that is sent at all; a client refuses to put a larger one together. Under the most the
+	 * tile codec can produce (FarTileCodec.MAX_ENCODED, about 1.05 MB), so that {@link #STATUS_TOO_LARGE} can be said of
+	 * a tile that is stored and cannot be sent: at 2 MiB, as it was, nothing could reach it, and a server could have a
+	 * client set aside 2 MiB for a tile. A real tile is a few hundred bytes, and one with caves under every column some
+	 * tens of thousands (review FAR18).
+	 */
+	public static final int MAX_TILE_BYTES = 256 << 10;
 
 	/** The most keys one request, cancel or status message may carry. */
 	public static final int MAX_KEYS = 1024;
