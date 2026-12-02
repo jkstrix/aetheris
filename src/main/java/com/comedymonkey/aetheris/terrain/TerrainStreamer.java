@@ -711,6 +711,26 @@ public final class TerrainStreamer implements AutoCloseable {
 		}
 	}
 
+	/**
+	 * Whether every section that can be drawn is drawn as it is now: none out of date waiting its turn, none being built,
+	 * none built and waiting to be sent (a mesh counts as being built until it is sent or thrown away). What another mod
+	 * asks the game before it takes a picture (E7), answered for the engine's terrain (review TR14).
+	 * <p>
+	 * Two figures that look like the answer are not. {@code stats().waiting() == 0} counts the sections waiting for a
+	 * neighbouring chunk too, and at the edge of what is loaded some wait for neighbours that never come, so it would
+	 * hold an export for ever; those are left out here, as the game's own rule leaves out what it cannot build. And
+	 * Engine.terrainSettled latches after the first quiet second and never goes back, so it would say all is drawn while
+	 * a newly loaded area is still being meshed.
+	 */
+	public boolean allDrawn() {
+		return dirty.isEmpty() && inFlight.get() == 0;
+	}
+
+	/** How many sections have something drawn (a solid mesh, a blended one, or both): the count of what is drawn, in view or not. */
+	public int drawnSections() {
+		return stored.size();
+	}
+
 	/** Figures for the overlay and for tests. */
 	public Stats stats() {
 		return new Stats(versions.size(), stored.size(), dirty.size() + blocked.size(), inFlight.get(), storedVertices, arena.usedBytes() + blendedArena.usedBytes(),

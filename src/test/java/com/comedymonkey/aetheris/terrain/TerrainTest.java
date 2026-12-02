@@ -254,6 +254,35 @@ class TerrainTest {
 		assertTrue(budget.isEmpty(), "closing the streamer frees the upload ring and every mesh");
 	}
 
+	@Test
+	void allIsDrawnWhenNothingDrawableIsWaitingOrBeingBuiltWhateverWaitsForItsNeighbours() throws InterruptedException {
+		// (review TR14, for E7: what another mod asks before it takes a picture)
+		FakeDevice device = new FakeDevice(new MemoryBudget(1 << 30));
+		World world = new World();
+		try (TerrainStreamer streamer = new TerrainStreamer(device, world)) {
+			assertTrue(streamer.allDrawn(), "nothing known, nothing to draw");
+			for (long section = 0; section < 12; section++) {
+				world.states.put(section, section < 10 ? TerrainStreamer.Source.State.READY : TerrainStreamer.Source.State.WAITING);
+				streamer.markDirty(section);
+			}
+			assertFalse(streamer.allDrawn(), "sections out of date and not yet built");
+			runUntilIdle(streamer);
+			assertTrue(streamer.allDrawn(), "the two waiting for neighbours that do not come do not hold it");
+			assertEquals(2, streamer.stats().waiting(), "where the streamer's own figure would have held it for ever");
+			assertEquals(10, streamer.drawnSections());
+			assertEquals(streamer.stats().meshed(), streamer.drawnSections());
+			// a newly loaded area: not drawn again until it is meshed (where the engine's latch would have said it was)
+			for (long section = 20; section < 25; section++) {
+				world.states.put(section, TerrainStreamer.Source.State.READY);
+				streamer.markDirty(section);
+			}
+			assertFalse(streamer.allDrawn());
+			runUntilIdle(streamer);
+			assertTrue(streamer.allDrawn());
+			assertEquals(15, streamer.drawnSections());
+		}
+	}
+
 	/**
 	 * A section copied twice while its first mesh is still being built: whichever job finishes last, the mesh kept is the
 	 * one from the later copy.
