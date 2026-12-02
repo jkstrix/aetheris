@@ -47,9 +47,6 @@ import org.lwjgl.vulkan.VkApplicationInfo;
 import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkBufferCreateInfo;
 import org.lwjgl.vulkan.VkBufferDeviceAddressInfo;
-import org.lwjgl.vulkan.VkBufferImageCopy;
-import org.lwjgl.vulkan.VkClearColorValue;
-import org.lwjgl.vulkan.VkClearDepthStencilValue;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkPhysicalDeviceMemoryBudgetPropertiesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties2;
@@ -76,7 +73,6 @@ import org.lwjgl.vulkan.VkFormatProperties;
 import org.lwjgl.vulkan.VkImageCreateInfo;
 import org.lwjgl.vulkan.VkImageMemoryRequirementsInfo2;
 import org.lwjgl.vulkan.VkImageMemoryBarrier;
-import org.lwjgl.vulkan.VkImageSubresourceRange;
 import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkInstance;
 import org.lwjgl.vulkan.VkInstanceCreateInfo;
@@ -164,8 +160,6 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  */
 public final class VulkanDevice implements ComputeDevice {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
-	/** How much the CPU can read back in one go. */
-	private static final long READBACK_BYTES = 64 << 10;
 	/** How much can be on its way into {@link BufferUsage#DYNAMIC} buffers at once, before the GPU is waited for. */
 	private static final long STAGING_BYTES = 256 << 10;
 
@@ -371,11 +365,10 @@ public final class VulkanDevice implements ComputeDevice {
 	private final Map<ShaderKey.Layout, Long> pipelineLayouts = new HashMap<>();
 	private final Map<ShaderKey, Long> modules = new HashMap<>();
 	private final Map<ShaderKey.Pipeline, ComputePipeline> pipelines = new HashMap<>();
-	/** For {@link #runCompute}: one set for each layout it has used, written again on each run. */
-	private final Map<DescriptorLayout, DescriptorSet> runSets = new HashMap<>();
 	/** For {@link #dispatchCompute}: the set written for each distinct list of things bound, until one of them is closed. */
 	private final DispatchSets<Bound, DescriptorSet> dispatchSets = new DispatchSets<>(Bound::named);
-	private final Buffer readback;
+	/** The conveniences for checking and small jobs (fill, readPixel, readInts, runCompute), with their read-back buffer. */
+	private final VulkanChecks checks;
 	/**
 	 * Where bytes for {@link #writeBuffer} wait for the GPU to copy them: each buffer filled from the start, begun again
 	 * when the GPU is idle, and another taken when it is full and still read by work not yet done.
@@ -417,9 +410,8 @@ public final class VulkanDevice implements ComputeDevice {
 		this.cacheUuid = cacheUuid;
 		this.pipelineCacheFile = pipelineCacheFile;
 		this.pipelineCache = createPipelineCache();
-		// a buffer the CPU can read, to copy results into
-		this.readback = createBuffer(new BufferDesc("read-back", READBACK_BYTES, BufferUsage.CPU_READ_PERSISTENT, MemoryCategory.STAGING), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-			VulkanResources.Owner.DEVICE, false);
+		// (with a buffer the CPU can read, to copy results into)
+		this.checks = new VulkanChecks(this);
 		this.staging = new StagingPool<>(STAGING_BYTES, () -> createBuffer(new BufferDesc("staging", STAGING_BYTES, BufferUsage.CPU_WRITE_PERSISTENT, MemoryCategory.STAGING),
 			VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VulkanResources.Owner.DEVICE, false));
 	}
@@ -756,7 +748,7 @@ public final class VulkanDevice implements ComputeDevice {
 			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 	}
 
-	private Buffer createBuffer(BufferDesc desc, int usage, VulkanResources.Owner owner, boolean near) {
+	Buffer createBuffer(BufferDesc desc, int usage, VulkanResources.Owner owner, boolean near) {
 		requireOpen();
 		boolean cpu = switch (desc.usage()) {
 			case GPU_ONLY, DYNAMIC -> false;
@@ -1404,7 +1396,7 @@ public final class VulkanDevice implements ComputeDevice {
 		return createDescriptorSet(label, layout, VulkanResources.Owner.CALLER);
 	}
 
-	private DescriptorSet createDescriptorSet(String label, DescriptorLayout layout, VulkanResources.Owner owner) {
+	DescriptorSet createDescriptorSet(String label, DescriptorLayout layout, VulkanResources.Owner owner) {
 		requireOpen();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			Map<Integer, Integer> sizes = DescriptorBinding.poolSizes(layout.bindings());
@@ -1636,92 +1628,44 @@ public final class VulkanDevice implements ComputeDevice {
 
 	/**
 	 * Fills a shared image (a colour image with the colour, a depth image with {@code red} as its depth) and leaves it
-	 * ready to hand over.
+	 * ready to hand over (VulkanChecks.fill).
 	 *
 	 * @param after  a semaphore OpenGL signals when it has finished with the image, or null to start straight away
 	 * @param signal a semaphore to signal when the fill is done, for OpenGL to wait on; null to wait here instead until
 	 *               the GPU has done it
 	 */
 	public void fill(SharedImage target, float red, float green, float blue, float alpha, SharedSemaphore after, SharedSemaphore signal) {
-		submit(commands -> {
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				// the whole image is overwritten, so what was in it (and the layout it was in) doesn't matter
-				transition(commands, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, stack);
-				VkImageSubresourceRange whole = VkImageSubresourceRange.calloc(stack).aspectMask(aspect(target)).levelCount(1).layerCount(1);
-				if (target.depth()) {
-					vkCmdClearDepthStencilImage(commands, target.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-						VkClearDepthStencilValue.calloc(stack).depth(red), whole);
-				} else {
-					VkClearColorValue colour = VkClearColorValue.calloc(stack);
-					colour.float32(0, red).float32(1, green).float32(2, blue).float32(3, alpha);
-					vkCmdClearColorImage(commands, target.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, colour, whole);
-				}
-				transition(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, stack);
-			}
-		}, after, signal);
+		checks.fill(target, red, green, blue, alpha, after, signal);
 	}
 
 	/**
-	 * The top-left pixel of a shared image as it is now, whoever wrote it: for a colour image red, green, blue and alpha
-	 * as bytes with red lowest; for a depth image the bits of its floating-point depth. Waits for the GPU.
+	 * The top-left pixel of a shared image as it is now, whoever wrote it (VulkanChecks.readPixel). Waits for the GPU.
 	 *
 	 * @param after a semaphore OpenGL signals when it has finished writing the image, or null if it already has
 	 */
 	public int readPixel(SharedImage source, SharedSemaphore after) {
-		return readPixel(source, 0, 0, after);
+		return checks.readPixel(source, after);
 	}
 
 	/** As {@link #readPixel(SharedImage, SharedSemaphore)}, of the pixel at column x and row y (row 0 is Vulkan's first, the top of a picture). */
 	public int readPixel(SharedImage source, int x, int y, SharedSemaphore after) {
-		submit(commands -> {
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				transition(commands, source, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stack);
-				VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
-				region.imageSubresource().aspectMask(aspect(source)).layerCount(1);
-				region.imageOffset().set(x, y, 0);
-				region.imageExtent().set(1, 1, 1);
-				vkCmdCopyImageToBuffer(commands, source.handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.handle(), region);
-				transition(commands, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, stack);
-			}
-		}, after, null);
-		return readback.mapped().getInt(0);
+		return checks.readPixel(source, x, y, after);
 	}
 
-	/** The first {@code count} 32-bit values of a shared buffer as they are now. Waits for the GPU. */
+	/** The first {@code count} 32-bit values of a shared buffer as they are now (VulkanChecks.readInts). Waits for the GPU. */
 	public int[] readInts(SharedBuffer source, int count) {
-		long bytes = (long) count * Integer.BYTES;
-		if (bytes > READBACK_BYTES || bytes > source.sizeBytes())
-			throw new IllegalArgumentException("can't read " + count + " values back in one go");
-		submit(commands -> {
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				vkCmdCopyBuffer(commands, source.handle(), readback.handle(), VkBufferCopy.calloc(1, stack).size(bytes));
-			}
-		}, null, null);
-		int[] values = new int[count];
-		readback.mapped().asIntBuffer().get(values);
-		return values;
+		return checks.readInts(source, count);
 	}
 
 	/**
-	 * Runs a compute shader once with a buffer as its storage block at binding 0, and waits until it is done. The
-	 * pipeline is built on the first run of a shader and reused by every later run of the same one.
+	 * Runs a compute shader once with a buffer as its storage block at binding 0, and waits until it is done
+	 * (VulkanChecks.runCompute).
 	 *
 	 * @param spirv  the compiled shader ({@link VulkanShaderCompiler})
 	 * @param groups work groups along x
 	 */
 	public void runCompute(ByteBuffer spirv, Buffer storage, int groups) {
-		DescriptorLayout layout = descriptorLayout(new DescriptorBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER));
-		ComputePipeline pipeline = computePipeline("a compute shader run once", spirv, layout, 0);
-		// (a run waits for the GPU before it returns, so the one set can be written again for the next)
-		DescriptorSet set = runSets.computeIfAbsent(layout, key -> createDescriptorSet("a compute shader run once", key, VulkanResources.Owner.DEVICE));
-		set.writeBuffer(0, storage);
-		submit(commands -> {
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.handle());
-				vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, stack.longs(set.handle()), null);
-				vkCmdDispatch(commands, groups, 1, 1);
-			}
-		}, null, null);
+		checks.runCompute(spirv, storage, groups);
 	}
 
 	/** The device itself, for recording commands in the rest of this package. */
@@ -1868,7 +1812,7 @@ public final class VulkanDevice implements ComputeDevice {
 	 * @param after  a semaphore that must be signalled before the GPU starts on them, or null
 	 * @param signal a semaphore to signal when they are done; null waits here until they are
 	 */
-	private void submit(Consumer<VkCommandBuffer> record, SharedSemaphore after, SharedSemaphore signal) {
+	void submit(Consumer<VkCommandBuffer> record, SharedSemaphore after, SharedSemaphore signal) {
 		requireOpen();
 		VkCommandBuffer commands = beginCommands();
 		record.accept(commands);
@@ -1948,7 +1892,7 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 	}
 
-	private void transition(VkCommandBuffer commands, Image target, int from, int to, MemoryStack stack) {
+	void transition(VkCommandBuffer commands, Image target, int from, int to, MemoryStack stack) {
 		VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, stack)
 			.sType$Default()
 			.srcAccessMask(VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT)
@@ -1962,7 +1906,7 @@ public final class VulkanDevice implements ComputeDevice {
 		vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, null, null, barrier);
 	}
 
-	private static int aspect(Image target) {
+	static int aspect(Image target) {
 		if (!target.depth())
 			return VK_IMAGE_ASPECT_COLOR_BIT;
 		return VulkanFormats.hasStencil(target.format()) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
