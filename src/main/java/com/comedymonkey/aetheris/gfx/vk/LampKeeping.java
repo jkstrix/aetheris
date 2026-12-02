@@ -370,7 +370,7 @@ final class LampKeeping {
 		frames = near.make("traced light: lamps kept, each frame", (long) FRAME_BYTES * FRAMES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
 		framesAt = frames.mappedAddress();
 		MemoryUtil.memSet(framesAt, 0, (long) FRAME_BYTES * FRAMES);
-		maps = buffers.make("traced light: lamps' pictures", (long) SLOTS * NEAR_TEXELS * 4, USAGE, false);
+		maps = buffers.make("traced light: lamps' pictures", (long) SLOTS * NEAR_TEXELS * TEXEL_BYTES, USAGE | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
 		long gridBytes = (long) PLACES * SECTION_WORDS * 4;
 		terrain = buffers.make("traced light: the terrain's grid for lamps", gridBytes, USAGE | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
 		shapes = buffers.make("traced light: the shapes' grid for lamps", gridBytes, USAGE | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
@@ -430,6 +430,17 @@ final class LampKeeping {
 	 * told to the ray shader in the frame's word at 88 (its cells.z), unused since open item RT30.
 	 */
 	static final boolean PICTURE_FIRST = Boolean.parseBoolean(System.getProperty("aetheris.lampPictureFirst", "true"));
+
+	/**
+	 * Whether a lamp's picture keeps each share in sixteen bits, as before review LMP9, or in eight (the default): a share is
+	 * made from NEAR_SAMPLES places on the ball and used only as a chance, so 254 steps are off it by at most a fifth of a
+	 * percent, and the 64 pictures take 12.6 MB in place of 25.2, a texel's read half the bytes. {@code
+	 * -Daetheris.lampPictures16=true} keeps sixteen bits. Read once; told to the ray shader in the frame's word at 92 (its
+	 * cells.w), unused since open item RT30.
+	 */
+	static final boolean WIDE_PICTURES = Boolean.parseBoolean(System.getProperty("aetheris.lampPictures16", "false"));
+	/** The bytes a texel of a picture takes. */
+	static final int TEXEL_BYTES = WIDE_PICTURES ? 4 : 2;
 
 	/** The faint lamps' share the setting gives (tracedFaintLamps, by way of TracedSun.setFaintLamps): 0 for every lamp asked. */
 	float faintSetting;
@@ -513,11 +524,13 @@ final class LampKeeping {
 		takeTold(frame.slot());
 		// (where the rays tell what they found, which the groups of pixels' lists of lamps count into whether the lamps are
 		// kept or not: nowhere until this frame's keeping says; the words at 72 and 80 are the light grid's lists', tellCells,
-		// and that at 88 whether a lamp's picture is asked first, PICTURE_FIRST)
+		// that at 88 whether a lamp's picture is asked first, PICTURE_FIRST, and that at 92 how wide a picture's share is,
+		// WIDE_PICTURES)
 		MemoryUtil.memPutLong(region + 64, 0);
 		float faint = faintShare(faintSetting);
 		MemoryUtil.memPutFloat(region + 76, faint);
 		MemoryUtil.memPutInt(region + 88, PICTURE_FIRST ? 1 : 0);
+		MemoryUtil.memPutInt(region + 92, WIDE_PICTURES ? 1 : 0);
 		toldLights[frame.slot()] = 0;
 		toldReady[frame.slot()] = 0;
 		countedSeen = false;
@@ -767,6 +780,16 @@ final class LampKeeping {
 			VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT).dstAccessMask(VK_ACCESS_HOST_READ_BIT), null, null);
 		if (!faces.isEmpty()) {
 			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, betweenSteps, null, null);
+			// (eight bits a share, two texels to a word: each face's words put back to nothing first, for its texels to be added
+			// into, WIDE_PICTURES; review LMP9)
+			if (!WIDE_PICTURES) {
+				long faceBytes = (long) NEAR_SIZE * NEAR_SIZE * TEXEL_BYTES;
+				for (int[] one : faces)
+					vkCmdFillBuffer(commandBuffer, maps.handle(), ((long) one[1] * NEAR_TEXELS) * TEXEL_BYTES + one[2] * faceBytes, faceBytes, 0);
+				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+					VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT),
+					null, null);
+			}
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, rays.handle());
 			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, rays.layout(), 0, stack.longs(set.handle()), null);
 			ByteBuffer making = stack.malloc(push.remaining());

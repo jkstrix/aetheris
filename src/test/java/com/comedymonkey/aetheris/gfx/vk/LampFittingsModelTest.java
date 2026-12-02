@@ -148,8 +148,8 @@ class LampFittingsModelTest {
 		return result;
 	}
 
-	/** A share as the picture keeps it: sixteen bits, of NEAR_WHOLE. */
-	static final double WHOLE = 65534;
+	/** A share as the picture keeps it: eight bits, of NEAR_WHOLE_NARROW (review LMP9), or sixteen, of NEAR_WHOLE, by the switch. */
+	static final double WHOLE = LampKeeping.WIDE_PICTURES ? 65534 : 254;
 
 	/**
 	 * The picture as makeNear makes it: for each texel, of WHOLE, the share of its rays stopped within the sphere, each

@@ -1129,10 +1129,33 @@ class TraceShaderTest {
 		// (one of the four texels round the way, drawn by the weights a blend would give them: review LMP11)
 		assertTrue(text.contains("vec2 pick = vec2(hash(vec3(jitter, away) * 173.0), hash(vec3(jitter.yx, away) * 191.0)); "
 			+ "ivec2 texel = clamp(ivec2(floor(at + pick)), ivec2(0), ivec2(NEAR_SIZE - 1));"));
-		assertTrue(text.contains("uint word = maps.word[base + uint(texel.y * NEAR_SIZE + texel.x)]; if ((word & 0xFFFFu) == NEAR_UNKNOWN) return -1.0; "
-			+ "float meet = clamp(NEAR_MEET / away, 0.0, 1.0); return mix(float(word & 0xFFFFu), float(word >> 16), meet) / NEAR_WHOLE;"));
+		assertTrue(text.contains("uint index = base + uint(texel.y * NEAR_SIZE + texel.x); float meet = clamp(NEAR_MEET / away, 0.0, 1.0); if (keptWide) { "
+			+ "uint word = maps.word[index]; if ((word & 0xFFFFu) == NEAR_UNKNOWN) return -1.0; return mix(float(word & 0xFFFFu), float(word >> 16), meet) / NEAR_WHOLE; }"));
 		// written and read at the same texel: face by face, row by row
-		assertTrue(text.contains("maps.word[uint(frame.bases.y) * uint(NEAR_TEXELS) + uint((face * NEAR_SIZE + texel.y) * NEAR_SIZE + texel.x)] = word;"));
+		assertTrue(text.contains("uint index = uint(frame.bases.y) * uint(NEAR_TEXELS) + uint((face * NEAR_SIZE + texel.y) * NEAR_SIZE + texel.x); "
+			+ "if (kept[at].cells.w != 0u) {"));
+		assertTrue(text.contains("maps.word[index] = word;"));
+		// (or by default eight bits a share, two texels to a word, review LMP9: written into its half, read from it)
+		assertTrue(text.contains("const uint NEAR_UNKNOWN_NARROW = 0xFFu; const float NEAR_WHOLE_NARROW = 254.0;"));
+		assertTrue(text.contains("uvec2 shares = uvec2(stopped * NEAR_WHOLE_NARROW / float(NEAR_SAMPLES) + 0.5); uint bits = glass ? 0xFFFFu : shares.x | shares.y << 8; "
+			+ "atomicOr(maps.word[index >> 1], bits << ((index & 1u) * 16u));"));
+		assertTrue(text.contains("uint bits = maps.word[index >> 1] >> ((index & 1u) * 16u) & 0xFFFFu; if ((bits & 0xFFu) == NEAR_UNKNOWN_NARROW) return -1.0; "
+			+ "return mix(float(bits & 0xFFu), float(bits >> 8), meet) / NEAR_WHOLE_NARROW;"));
+		assertTrue(text.contains("keptWide = kept[at].cells.w != 0u;"));
+		// every share fits under the mark for not to be believed, both ways, and comes back to within half a step
+		for (int stopped = 0; stopped <= LampKeeping.NEAR_SAMPLES; stopped++) {
+			int narrow = (int) ((float) stopped * 254.0f / LampKeeping.NEAR_SAMPLES + 0.5f), wide = (int) ((float) stopped * 65534.0f / LampKeeping.NEAR_SAMPLES + 0.5f);
+			assertTrue(narrow < 0xFF && wide < 0xFFFF);
+			assertEquals((double) stopped / LampKeeping.NEAR_SAMPLES, narrow / 254.0, 0.5 / 254.0 + 1e-6);
+		}
+		// the words put back to nothing before a face is made in eight bits, for its texels to be added into; the buffer as long
+		String keepingJava = spaced(readJava("gfx/vk/LampKeeping.java"));
+		assertTrue(keepingJava.contains("vkCmdFillBuffer(commandBuffer, maps.handle(), ((long) one[1] * NEAR_TEXELS) * TEXEL_BYTES + one[2] * faceBytes, faceBytes, 0);"));
+		assertTrue(keepingJava.contains("making.putFloat(0, one[2]).putInt(20, one[1])"), "one[1] the picture (bases.y), one[2] the face (towardsSun.x)");
+		assertTrue(keepingJava.contains("(long) SLOTS * NEAR_TEXELS * TEXEL_BYTES"));
+		assertEquals(LampKeeping.WIDE_PICTURES ? 4 : 2, LampKeeping.TEXEL_BYTES);
+		assertEquals(0, LampKeeping.NEAR_SIZE % 2, "two texels of a word are of one row");
+		assertTrue(keepingJava.contains("MemoryUtil.memPutInt(region + 92, WIDE_PICTURES ? 1 : 0);"));
 		assertTrue(text.contains("int face = int(frame.towardsSun.x + 0.5), axis = face / 2;"), "a face at a time, its number where LampKeeping puts it");
 		assertTrue(text.contains("uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);"));
 		// the lamps' loop asks first what is kept, and the switch reads every frame

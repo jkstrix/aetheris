@@ -12,6 +12,14 @@ const float NEAR_REACH = %NEAR_REACH%, NEAR_MEET = %NEAR_MEET%;
 // (a share is kept in sixteen bits, of NEAR_WHOLE; NEAR_UNKNOWN for a texel not to be believed)
 const uint NEAR_UNKNOWN = 0xFFFFu;
 const float NEAR_WHOLE = 65534.0;
+// Or, by default (review LMP9), in eight bits, of NEAR_WHOLE_NARROW, NEAR_UNKNOWN_NARROW for not to be believed: a texel's
+// two shares in sixteen bits, two texels to a word (the one of even column in the low half). A share is made from 48 places
+// on the ball, so it has some 48 steps to tell apart, and is used only as the chance of a yes or a no: 254 steps are off it
+// by at most a fifth of a percent of that chance, under what the pictures already differ from whole rays by (0.3 to 0.9%).
+// Half the memory (12.6 MB of 25.2 for the 64 pictures), and a read of a texel takes half the bytes. Which, the frame's
+// word cells.w says (LampKeeping.WIDE_PICTURES): 1 for sixteen bits, as before.
+const uint NEAR_UNKNOWN_NARROW = 0xFFu;
+const float NEAR_WHOLE_NARROW = 254.0;
 const int WINDOW = %WINDOW%, SECTION_WORDS = %SECTION_WORDS%, WRAP = %WRAP%, KEPT_LAMPS = %LAMPS%;
 const int MODE_NEAR = %MODE_NEAR%;
 const float TIE = %TIE%;
@@ -48,8 +56,9 @@ struct KeptFrame {
 	                // lamps' share (a float: a lamp giving a rough pixel less of its lamps' light is asked in turn, review LMP6:
 	                // the setting tracedFaintLamps), 0 for none
 	uvec4 cells;    // xy: where the light grid's lists are (LightCells, LampKeeping.tellCells); z: 1 where a lamp's picture is
-	                // asked before its ray is formed (keptPicture, LampKeeping.PICTURE_FIRST); w: unused (the lamps' volumes and
-	                // the rays' counts of how each lamp was answered were here, gone: open item RT30)
+	                // asked before its ray is formed (keptPicture, LampKeeping.PICTURE_FIRST); w: 1 where the pictures keep a share
+	                // in sixteen bits, 0 in eight (LampKeeping.WIDE_PICTURES). (The lamps' volumes and the rays' counts of how
+	                // each lamp was answered were here, gone: open item RT30.)
 	KeptLamp lamp[KEPT_LAMPS];
 	vec4 lampAt[KEPT_LAMPS];  // where each light is from the window's first block, and how far round it the shapes count (for the keeping shader)
 	uint state[%STATES%];     // 1 for a place of the window whose terrain's bits are known, by the place (each axis's section number modulo WINDOW)
@@ -70,6 +79,8 @@ int keptFrameAt() {
 int keptOn, keptFirst;
 uvec2 keptMaps, keptHashes;
 vec3 keptShift;
+// (and whether the pictures keep a share in sixteen bits, as before, or in eight: review LMP9)
+bool keptWide;
 
 void keptForPixel() {
 	int at = keptFrameAt();
@@ -78,6 +89,7 @@ void keptForPixel() {
 	keptHashes = kept[at].grids.zw;
 	keptShift = vec3(kept[at].offset.xyz) + farFrames[at].within.xyz;
 	keptFirst = int(kept[at].cells.z);
+	keptWide = kept[at].cells.w != 0u;
 }
 
 // The lights each cell of the renderer's light grid lists (terrain.ChosenLights; four-block cells, 32 by 16 by 32 of them),
@@ -183,11 +195,19 @@ float nearStops(uint slot, vec3 way, float away, vec2 jitter) {
 	ivec2 texel = clamp(ivec2(floor(at + pick)), ivec2(0), ivec2(NEAR_SIZE - 1));
 	KeptWords maps = KeptWords(keptMaps);
 	uint base = slot * uint(NEAR_TEXELS) + uint(face * NEAR_SIZE * NEAR_SIZE);
-	uint word = maps.word[base + uint(texel.y * NEAR_SIZE + texel.x)];
-	if ((word & 0xFFFFu) == NEAR_UNKNOWN)
-		return -1.0;
+	uint index = base + uint(texel.y * NEAR_SIZE + texel.x);
 	float meet = clamp(NEAR_MEET / away, 0.0, 1.0);
-	return mix(float(word & 0xFFFFu), float(word >> 16), meet) / NEAR_WHOLE;
+	if (keptWide) {
+		uint word = maps.word[index];
+		if ((word & 0xFFFFu) == NEAR_UNKNOWN)
+			return -1.0;
+		return mix(float(word & 0xFFFFu), float(word >> 16), meet) / NEAR_WHOLE;
+	}
+	// (eight bits a share, two texels to a word: review LMP9)
+	uint bits = maps.word[index >> 1] >> ((index & 1u) * 16u) & 0xFFFFu;
+	if ((bits & 0xFFu) == NEAR_UNKNOWN_NARROW)
+		return -1.0;
+	return mix(float(bits & 0xFFu), float(bits >> 8), meet) / NEAR_WHOLE_NARROW;
 }
 
 // Whether a block (from the window's first block) can be said to hold nothing a ray could meet: in the window and not
@@ -464,11 +484,20 @@ void makeNear(ivec2 texel) {
 			stopped[meeting] += stops;
 		}
 	}
-	uvec2 shares = uvec2(stopped * NEAR_WHOLE / float(NEAR_SAMPLES) + 0.5);
-	uint word = glass ? 0xFFFFFFFFu : shares.x | shares.y << 16;
 	int at = keptFrameAt();
 	KeptWords maps = KeptWords(kept[at].maps.xy);
-	maps.word[uint(frame.bases.y) * uint(NEAR_TEXELS) + uint((face * NEAR_SIZE + texel.y) * NEAR_SIZE + texel.x)] = word;
+	uint index = uint(frame.bases.y) * uint(NEAR_TEXELS) + uint((face * NEAR_SIZE + texel.y) * NEAR_SIZE + texel.x);
+	if (kept[at].cells.w != 0u) {
+		uvec2 shares = uvec2(stopped * NEAR_WHOLE / float(NEAR_SAMPLES) + 0.5);
+		uint word = glass ? 0xFFFFFFFFu : shares.x | shares.y << 16;
+		maps.word[index] = word;
+	} else {
+		// (eight bits a share, two texels to a word, the face's words put back to nothing before it is made, LampKeeping.record:
+		// each texel's sixteen bits added into its half by the thread that makes it, the texel beside it being another's)
+		uvec2 shares = uvec2(stopped * NEAR_WHOLE_NARROW / float(NEAR_SAMPLES) + 0.5);
+		uint bits = glass ? 0xFFFFu : shares.x | shares.y << 8;
+		atomicOr(maps.word[index >> 1], bits << ((index & 1u) * 16u));
+	}
 	// (and what lay near the lamp as its first face was made, the shapes and the terrain, which the comparison holds what
 	// lies near it against each frame: shapes that move or terrain that changes while it is made leave it out of date,
 	// and it is made again)
