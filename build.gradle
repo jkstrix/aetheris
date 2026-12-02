@@ -250,6 +250,10 @@ tasks.named('test', Test) {
     // ServerJarTest reads the list of what goes into the server's jar
     systemProperty 'aetheris.serverJarList', file('gradle/server-jar.txt').absolutePath
     inputs.file('gradle/server-jar.txt')
+    // and the server's jar as the build makes it, whose compiled classes it reads too (review TD14, hole 3)
+    def serverJarFile = tasks.named('serverJar', Jar).flatMap { it.archiveFile }
+    inputs.file(serverJarFile)
+    doFirst { systemProperty 'aetheris.serverJar', serverJarFile.get().asFile.absolutePath }
     // VersionAssumptionsTest holds the Vulkan binding packed to the game's LWJGL
     systemProperty 'aetheris.lwjglBinding', lwjglVersion
     // and DevOnlyTest the list of what the jars leave out
