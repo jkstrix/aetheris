@@ -32,6 +32,13 @@ layout(binding = 2) uniform sampler2D uTerrainNormal;
 layout(binding = 3) uniform sampler2D uTerrainLight;
 layout(binding = 4) uniform usampler2D uLampsForAir;
 layout(binding = 8) uniform sampler2DShadow uLightShadows;
+#ifdef AIR_LAMP_TILES
+// For each tile of LAMP_TILE by LAMP_TILE of this picture's pixels, the lights whose reach a line of sight from it can pass
+// through (terrain.LampTiles; review SH13): a bit each, the lights 0 to 31 and then 32 to 63, in two texels of four bytes,
+// each number's bytes low first. Bound while there are lights.
+layout(binding = 5) uniform sampler2D uLampTiles;
+const int LAMP_TILE = 32;
+#endif
 
 in vec2 vScreen;
 
@@ -44,17 +51,38 @@ const int STEPS = 18;
 
 // How much haze there is at a point of the air, 1 for the ordinary amount. The air is not evenly filled: there is more
 // low down (half as much every 40 blocks above the sea, and it pools a little below it), it lies in drifts of mist
-// tens of blocks across that move slowly, and there is more of all of it when the weather is wet.
-float hazeAt(vec3 point, float eye) {
+// tens of blocks across that move slowly, and there is more of all of it when the weather is wet. (hazeAt is the two
+// parts multiplied: hazeLow, by height, and hazeDrifting of driftAt, the drifts' noise at the point.)
+float hazeLow(vec3 point, float eye) {
 	float height = eye + point.y;
-	float low = exp2(-max(height - 63.0, 0.0) / 40.0) * (1.0 + 0.5 * smoothstep(66.0, 58.0, height));
-	// where the point is in the world, wrapped to stay precise; the drifts move a block every two seconds, round a wide
-	// circle, so that they are back where they began when the clock starts again after 180 seconds (noise does not
-	// repeat, and a drift in a straight line made the mist jump at that moment)
+	return exp2(-max(height - 63.0, 0.0) / 40.0) * (1.0 + 0.5 * smoothstep(66.0, 58.0, height));
+}
+
+// The drifts' noise at a point: where the point is in the world, wrapped to stay precise; the drifts move a block every
+// two seconds, round a wide circle, so that they are back where they began when the clock starts again after 180 seconds
+// (noise does not repeat, and a drift in a straight line made the mist jump at that moment)
+float driftAt(vec3 point) {
 	vec3 world = cameraWorld(point);
 	float turn = uTime.x * (6.2831853 / 180.0);
-	float drifts = skyNoise3(vec3(world.x + 14.3 * cos(turn), world.y * 2.2, world.z + 14.3 * sin(turn)) / 37.0);
-	return low * (0.45 + 1.1 * drifts * drifts * 2.0);
+	return skyNoise3(vec3(world.x + 14.3 * cos(turn), world.y * 2.2, world.z + 14.3 * sin(turn)) / 37.0);
+}
+
+// How much haze the drifts make of the noise there.
+float hazeDrifting(float drifts) {
+	return 0.45 + 1.1 * drifts * drifts * 2.0;
+}
+
+#ifdef HAZE_DRIFT_ANCHORS
+// The drifts along the first DRIFT_ANCHORS - 1 stretches of DRIFT_STEP blocks of a line of sight read at their ends alone
+// and blended between (review SH13). The walk's steps are cubed, so a third of them fall within the first eight blocks and
+// half within the first thirty, and each read the drifts' noise (eight hashes) though the drifts are 37 blocks across:
+// between two readings eight blocks apart the noise is as good as straight, and the change is under the grain already
+// laid over the light. Beyond, where the steps are farther apart than that, each reads its own.
+const float DRIFT_STEP = 8.0;
+const int DRIFT_ANCHORS = 5;
+#endif
+float hazeAt(vec3 point, float eye) {
+	return hazeLow(point, eye) * hazeDrifting(driftAt(point));
 }
 
 // Whether the light reaches a point of the air, 0 or 1 (softened by the shadow maps' own blending), past terrain and
@@ -234,7 +262,26 @@ vec4 lampGlow(vec3 direction, float far, float eye, bool submerged, float grain)
 	end.read = false;
 
 	vec3 glow = vec3(0.0);
+#ifdef AIR_LAMP_TILES
+	// (only the lights whose reach a line of sight from this tile can pass through, in the same order: the same lights glow,
+	// and the rest are not gone through at every pixel, review SH13)
+	ivec2 tile = ivec2(gl_FragCoord.xy) / LAMP_TILE;
+	uvec4 low = uvec4(texelFetch(uLampTiles, ivec2(tile.x * 2, tile.y), 0) * 255.0 + 0.5), high = uvec4(texelFetch(uLampTiles, ivec2(tile.x * 2 + 1, tile.y), 0) * 255.0 + 0.5);
+	uvec2 seen = uvec2(low.r | low.g << 8u | low.b << 16u | low.a << 24u, high.r | high.g << 8u | high.b << 16u | high.a << 24u);
+	// (and none from the carried light's place on, which LampTiles is not given)
+	if (count < 32)
+		seen = uvec2(seen.x & ((1u << uint(count)) - 1u), 0u);
+	else if (count < 64)
+		seen.y &= (1u << uint(count - 32)) - 1u;
+	while ((seen.x | seen.y) != 0u) {
+		int i = seen.x != 0u ? findLSB(seen.x) : 32 + findLSB(seen.y);
+		if (i < 32)
+			seen.x &= seen.x - 1u;
+		else
+			seen.y &= seen.y - 1u;
+#else
 	for (int i = 0; i < count; i++) {
+#endif
 		// the stretch of the line within the lamp's reach (a lamp whose reach it misses costs only this)
 		vec3 at = uLightPlace[i].xyz;
 		float reach = uLightPlace[i].w;
@@ -409,13 +456,37 @@ void main() {
 	// ends at a floor two blocks off stops there, where it used to crowd all its steps into those two blocks.
 	int steps = clamp(int(ceil(float(STEPS) * pow(far / REACH, 1.0 / 3.0))), 4, STEPS);
 	vec4 nearWay = uShadowViewProjection[0] * vec4(direction, 0.0), wideWay = uShadowViewProjection[1] * vec4(direction, 0.0);
+#ifdef HAZE_DRIFT_ANCHORS
+	// (the drifts read at the ends of the first stretches the line covers, and blended between for the steps within them)
+	float anchors[DRIFT_ANCHORS];
+	int anchored = submerged ? 0 : min(int(ceil(far / DRIFT_STEP)) + 1, DRIFT_ANCHORS);
+	for (int k = 0; k < anchored; k++)
+		anchors[k] = driftAt(direction * (float(k) * DRIFT_STEP));
+	float anchoredTo = float(anchored - 1) * DRIFT_STEP;
+#endif
 	for (int i = 0; i < steps; i++) {
 		float share = (float(i) + grain) / float(steps), next = (float(i) + 1.0) / float(steps);
 		// (cubed: a third of the steps fall within the first eight blocks, where the gaps between leaves are)
 		float along = far * share * share * share, until = far * next * next * next;
 		vec3 point = direction * along;
 		// under water what is lit is the water, in the columns the waves gather the sun into
+#ifdef HAZE_DRIFT_ANCHORS
+		float haze = 0.0;
+		if (!submerged) {
+			float drifts;
+			if (along < anchoredTo) {
+				float at = along / DRIFT_STEP;
+				int k = min(int(at), anchored - 2);
+				drifts = mix(anchors[k], anchors[k + 1], at - float(k));
+			} else {
+				drifts = driftAt(point);
+			}
+			haze = hazeLow(point, eye) * hazeDrifting(drifts);
+		}
+		lit += reaches(point, along, nearWay, wideWay) * (submerged ? 4.0 * lookWaterRays(point) : haze) * exp(-along / NEAR) * (until - before);
+#else
 		lit += reaches(point, along, nearWay, wideWay) * (submerged ? 4.0 * lookWaterRays(point) : hazeAt(point, eye)) * exp(-along / NEAR) * (until - before);
+#endif
 		before = until;
 	}
 	// how much lit haze the walk passed through, as a share of what a clear view has
