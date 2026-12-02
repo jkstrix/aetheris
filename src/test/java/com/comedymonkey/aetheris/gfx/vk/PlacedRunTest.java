@@ -310,6 +310,56 @@ class PlacedRunTest {
 		}
 	}
 
+	/**
+	 * Far terrain in a top-level structure of its own (RT-A4): its instances go to a region of their own from its first,
+	 * each with the instance number of its table entry, which goes in the one table after the sections' as before; and
+	 * each frame's regions hold, to the bit, what writeTo would have put in the main one, whatever happened between.
+	 */
+	@Test
+	void farTerrainWrittenApartHoldsTheSameInstancesInItsOwnRegionAndItsEntriesInTheTable() {
+		Random random = new Random(5);
+		int most = 2048;
+		Regions regions = new Regions(most), apart = new Regions(most);
+		PlacedRun sections = run(true, most), far = run(false, most);
+		List<StructureBook.Placement> patches = new ArrayList<>();
+		for (int i = 0; i < 300; i++)
+			patches.add(RayScene.farPlacement(i % 3, (long) (random.nextInt(60) - 30) * 64, (long) (random.nextInt(60) - 30) * 64));
+		for (int frame = 1; frame <= 300; frame++) {
+			int slot = frame % FRAMES;
+			double cameraX = random.nextInt(4) == 0 ? random.nextDouble() * 100 : 5.5, cameraZ = -7.25;
+			sections.camera(5, 70, -8, 0.5f, 0.25f, 0.75f, cameraX, 70.25, cameraZ);
+			far.camera(0, 0, 0, 0, 0, 0, cameraX, 70.25, cameraZ);
+			int changes = frame < 3 ? 400 : random.nextInt(5) == 0 ? random.nextInt(40) : 0;
+			for (int i = 0; i < changes; i++) {
+				long key = SectionKey.pack(random.nextInt(20) - 10, random.nextInt(8), random.nextInt(20) - 10);
+				if (random.nextInt(3) == 0)
+					sections.remove(key);
+				else
+					sections.putSection(key, MASK_TERRAIN, random.nextLong(), random.nextLong(), random.nextInt(100), random.nextInt(64), random.nextLong());
+			}
+			int farChanges = frame < 3 ? 250 : random.nextInt(6) == 0 ? random.nextInt(30) : 0;
+			for (int i = 0; i < farChanges; i++) {
+				int which = random.nextInt(patches.size());
+				if (random.nextInt(4) == 0)
+					far.remove(which);
+				else
+					far.putPlaced(which, patches.get(which), MASK_FAR, random.nextBoolean() ? 0x10 : 0x20, random.nextLong(), random.nextLong(), 0, 3, 0);
+			}
+			int farRoom = random.nextInt(10) == 0 ? random.nextInt(far.count() + 1) : far.count();
+			sections.writeTo(slot, sections.count(), regions.instances(slot), regions.table(slot));
+			far.moveTo(sections.count());
+			far.writeApart(slot, farRoom, apart.instances(slot), regions.table(slot));
+			String when = "frame " + frame;
+			regions.assertHolds(slot, sections, 0, sections.count(), when);
+			for (int i = 0; i < farRoom; i++) {
+				// (what writeTo would have written where the main structure had them: the run as it is now, numbered from its first)
+				assertSameBytes(far.instance(i), apart.instances(slot) + (long) i * INSTANCE, INSTANCE, when + ": far instance " + i + " in its own region");
+				assertEquals(sections.count() + i, number(apart.instances(slot) + (long) i * INSTANCE), when + ": numbered by its table entry");
+				assertSameBytes(far.tableEntry(i), regions.table(slot) + (long) (sections.count() + i) * ENTRY, ENTRY, when + ": far entry " + i + " in the table");
+			}
+		}
+	}
+
 	@Test
 	void aStillCameraAndNothingChangedWriteNothingAfterEachFrameHasCaughtUp() {
 		int most = 8192;

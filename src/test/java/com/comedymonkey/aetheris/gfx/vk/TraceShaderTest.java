@@ -1254,6 +1254,22 @@ class TraceShaderTest {
 		assertTrue(shader.contains("|| farBlocked(there, sun))"), "sunOn");
 		assertTrue(shader.contains("farMeet(start.xyz, way, found ? far : farFrames[farSlot()].reach.z"), "mirrored");
 		assertTrue(shader.contains("farExit(start, -frame.towardsSun.xyz, found * depth)"), "sunMaps");
+		// Far terrain's three queries go through the top level of its own (RayScene.farWorld; review RT-A4), and every
+		// other query through the main one: no query asks for far terrain and anything else.
+		Matcher queries = Pattern.compile("rayQueryInitializeEXT\\(query, (\\w+), [^;]*?, (\\w+), from").matcher(spaced(shader));
+		int farQueries = 0, others = 0;
+		while (queries.find()) {
+			boolean asksFar = queries.group(2).equals("MASK_FAR");
+			assertEquals(asksFar ? "farWorld" : "world", queries.group(1), "a query for " + queries.group(2));
+			if (asksFar)
+				farQueries++;
+			else
+				others++;
+		}
+		assertEquals(3, farQueries, "farBlocked, farExit and farMeet");
+		assertTrue(others > 0);
+		assertTrue(TracedSun.BINDINGS.contains(new DescriptorBinding(12, org.lwjgl.vulkan.KHRAccelerationStructure.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)));
+		assertTrue(spaced(readJava("gfx/vk/TracedSun.java")).contains("set.writeAccelerationStructure(12, scene.farWorld());"));
 	}
 
 	private static List<DescriptorBinding> sorted(List<DescriptorBinding> bindings) {

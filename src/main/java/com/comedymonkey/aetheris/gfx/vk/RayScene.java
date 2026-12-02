@@ -81,10 +81,11 @@ import com.comedymonkey.aetheris.terrain.StructureBook;
  * <p>
  * Far terrain's patches, when given (farStored; docs/phases/14-far-terrain-in-the-ray-scene.md), are structures of their own,
  * built from a copy of their undersides and sides (far.render.FarRayMesh) and compacted as sections' are, placed by a
- * transform that scales the packed places back into blocks, last in the top-level structure (at the limit they go before
- * any section), in a bit of the mask of their own. Only the sun's and moon's rays and the mirrored rays meet them, with
- * back faces passed by, and where the game's own terrain is drawn they are passed by, as far terrain is not drawn there.
- * Windows only.
+ * transform that scales the packed places back into blocks, in a bit of the mask of their own. They are in a small
+ * top-level structure of their own (farWorld; review RT-A4), which only far terrain's three queries go through, and the
+ * main one no longer holds them; their table entries are where they were, after the sections' (at the limit they go
+ * before any section). Only the sun's and moon's rays and the mirrored rays meet them, with back faces passed by, and
+ * where the game's own terrain is drawn they are passed by, as far terrain is not drawn there. Windows only.
  */
 final class RayScene {
 	/** A vertex, here as in the arena: mesh.TerrainVertex's 28 bytes. */
@@ -159,6 +160,22 @@ final class RayScene {
 	private static final int MASK_TERRAIN = 0x01, MASK_ENTITIES = 0x02, MASK_BLOCK_ENTITIES = 0x04, MASK_PARTS = 0x08;
 	/** Far terrain's bit, in no other ray's mask: only the rays that ask for it by itself meet it. */
 	private static final int MASK_FAR = 0x20;
+	/**
+	 * The most of far terrain's patches its own top-level structure holds (farWorld): some 260 to 480 are shown in a far
+	 * view (docs/phases/14-far-terrain-in-the-ray-scene.md), so this is many times more than is ever placed, and a
+	 * structure for it is a few megabytes. Past it the farthest are left out, as they are at the limit of the main one.
+	 */
+	static final int MOST_FAR_INSTANCES = 16384;
+	/**
+	 * Whether far terrain's patches have a top-level structure of their own (review RT-A4), which the three far queries go
+	 * through, or are in the main one under their bit of the mask, as they were. No ray ever asks for far terrain and
+	 * anything else at once, so a far query need not find its way through the thousands of sections it never meets, nor a
+	 * near ray past the patches' large boxes, which overlap the near world wherever a patch is partly covered. The same
+	 * structures with the same transforms are met by the same rays, so the answers are the same. Read once, when the
+	 * tracer is made: {@code -Daetheris.farTopLevel=false}, or the dev remote's {@code prop aetheris.farTopLevel false} and
+	 * ray tracing switched off and on, puts them back in the main one, to compare.
+	 */
+	private final boolean farTopLevel = Boolean.parseBoolean(System.getProperty("aetheris.farTopLevel", "true"));
 	/**
 	 * The bit of the mask the entities are in when they are given to be seen in mirrors and not to stop light (entity
 	 * shadows off, traced reflections on): only mirrored rays ask it.
@@ -445,6 +462,15 @@ final class RayScene {
 	private final AccelerationStructure world;
 	private final long worldScratchAddress;
 	private final Buffer worldStorage, worldScratch;
+	/**
+	 * Far terrain's own top-level structure (farTopLevel), and the instances it is built from, a region for each frame in
+	 * flight; null when the patches are in the main one.
+	 */
+	private final AccelerationStructure farWorld;
+	private final Buffer farInstances, farWorldStorage, farWorldScratch;
+	private final long farInstancesAt, farInstancesAddress, farWorldScratchAddress;
+	/** How many instances this frame's main top-level structure has: all placed, less far terrain's when it has its own. */
+	private int worldCount;
 
 	// the entities and the block entities, each as bare corners in a structure of its own (Shapes)
 	private final Shapes entities, blockEntities, parts;
@@ -541,6 +567,25 @@ final class RayScene {
 				false);
 			worldScratchAddress = worldScratch.deviceAddress() + 255 & ~255L;
 			world = vulkan.createAccelerationStructure("traced light: top-level structure", worldStorage, 0, sizes.accelerationStructureSize(), true);
+			if (farTopLevel) {
+				farInstances = buffer("traced light: far terrain's instances", (long) MOST_FAR_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF * FRAMES, USE_BUILD_INPUT,
+					true);
+				farInstancesAt = farInstances.mappedAddress();
+				farInstancesAddress = farInstances.deviceAddress();
+				VkAccelerationStructureBuildGeometryInfoKHR.Buffer farBuild = worldBuild(stack, topGeometry(stack, farInstancesAddress));
+				vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, farBuild.get(0), stack.ints(MOST_FAR_INSTANCES), sizes);
+				farWorldStorage = buffer("traced light: far terrain's top-level structure", sizes.accelerationStructureSize(),
+					VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
+				farWorldScratch = buffer("traced light: far terrain's top-level build scratch", sizes.buildScratchSize() + 256,
+					VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
+				farWorldScratchAddress = farWorldScratch.deviceAddress() + 255 & ~255L;
+				farWorld = vulkan.createAccelerationStructure("traced light: far terrain's top-level structure", farWorldStorage, 0, sizes.accelerationStructureSize(),
+					true);
+			} else {
+				farInstances = farWorldStorage = farWorldScratch = null;
+				farInstancesAt = farInstancesAddress = farWorldScratchAddress = 0;
+				farWorld = null;
+			}
 
 			compactedSizes = vulkan.createQueryPool("traced light: compacted sizes", VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, FRAMES * MOST_BUILDS_A_FRAME);
 		}
@@ -571,10 +616,15 @@ final class RayScene {
 	}
 
 	private VkAccelerationStructureGeometryKHR.Buffer worldGeometry(MemoryStack stack, int slot) {
+		return topGeometry(stack, instancesAddress + (long) slot * MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF);
+	}
+
+	/** A top-level structure's one geometry: the instances from {@code instancesFrom} on. */
+	private static VkAccelerationStructureGeometryKHR.Buffer topGeometry(MemoryStack stack, long instancesFrom) {
 		VkAccelerationStructureGeometryKHR.Buffer geometry = VkAccelerationStructureGeometryKHR.calloc(1, stack).sType$Default()
 			.geometryType(VK_GEOMETRY_TYPE_INSTANCES_KHR);
 		geometry.geometry().instances().sType$Default().arrayOfPointers(false);
-		geometry.geometry().instances().data().deviceAddress(instancesAddress + (long) slot * MOST_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF);
+		geometry.geometry().instances().data().deviceAddress(instancesFrom);
 		return geometry;
 	}
 
@@ -1134,6 +1184,14 @@ final class RayScene {
 		return world;
 	}
 
+	/**
+	 * The top-level structure far terrain's three queries go through (the ray shader's binding 12): its own, or the main
+	 * one when the patches are in that (farTopLevel).
+	 */
+	AccelerationStructure farWorld() {
+		return farTopLevel ? farWorld : world;
+	}
+
 	/** The table of structures the ray shader reads (its binding 3), a region for each frame in flight. */
 	Buffer table() {
 		return table;
@@ -1192,8 +1250,10 @@ final class RayScene {
 		sectionRun.writeTo(slot, count, instancesRegion, tableRegion);
 		count = placeFar(slot, count, roomForSections(shapes, movingPlaced), cameraX, cameraY, cameraZ, instancesRegion, tableRegion);
 		// then the moving structures and the shapes, written in ordinary memory at their own instance numbers and copied
-		// over in one go (written field by field into the memory the GPU reads, four thousand instances took 1.6 ms)
-		int movingFrom = count;
+		// over in one go (written field by field into the memory the GPU reads, four thousand instances took 1.6 ms). Their
+		// numbers and table entries follow far terrain's; in the main structure their instances follow the sections' when
+		// far terrain's are in a structure of their own (farTopLevel), and far terrain's otherwise.
+		int movingFrom = count, movingTo = farTopLevel ? count - farPlaced : count;
 		placedCount = count;
 		VkAccelerationStructureInstanceKHR.Buffer placed = VkAccelerationStructureInstanceKHR.create(instancesScratch, MOST_INSTANCES);
 		moving.forEachShown((structure, one, where) -> {
@@ -1211,19 +1271,34 @@ final class RayScene {
 			count++;
 		writeFarFrame(slot, cameraY, cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ);
 		MemoryUtil.memCopy(instancesScratch + (long) movingFrom * VkAccelerationStructureInstanceKHR.SIZEOF,
-			instancesRegion + (long) movingFrom * VkAccelerationStructureInstanceKHR.SIZEOF, (long) (count - movingFrom) * VkAccelerationStructureInstanceKHR.SIZEOF);
+			instancesRegion + (long) movingTo * VkAccelerationStructureInstanceKHR.SIZEOF, (long) (count - movingFrom) * VkAccelerationStructureInstanceKHR.SIZEOF);
+		worldCount = movingTo + count - movingFrom;
 		MemoryUtil.memCopy(tableScratch + (long) movingFrom * TABLE_ENTRY_BYTES, tableRegion + (long) movingFrom * TABLE_ENTRY_BYTES,
 			(long) (count - movingFrom) * TABLE_ENTRY_BYTES);
 		return count;
 	}
 
-	/** Builds this frame's top-level structure over the {@code count} instances placeAll put in this frame's region. */
-	void buildWorld(VkCommandBuffer commandBuffer, MemoryStack stack, int slot, int count) {
+	/**
+	 * Builds this frame's top-level structure over the instances placeAll put in this frame's region, and far terrain's
+	 * own over those it put in its region when it has one (farTopLevel): a few hundred instances, built in full every
+	 * frame. The two builds write different structures with different scratch, so nothing need order one after the
+	 * other; the one barrier after them has both done before the rays read either.
+	 */
+	void buildWorld(VkCommandBuffer commandBuffer, MemoryStack stack, int slot) {
 		VkAccelerationStructureBuildGeometryInfoKHR.Buffer worldBuild = worldBuild(stack, worldGeometry(stack, slot));
 		worldBuild.get(0).dstAccelerationStructure(world.handle());
 		worldBuild.get(0).scratchData().deviceAddress(worldScratchAddress);
-		VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(count);
+		VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(worldCount);
 		vkCmdBuildAccelerationStructuresKHR(commandBuffer, worldBuild, stack.pointers(range.address()));
+		if (farTopLevel) {
+			// (built even with nothing in it, so that the structure the far queries are bound to is always one that was built)
+			VkAccelerationStructureBuildGeometryInfoKHR.Buffer farBuild = worldBuild(stack,
+				topGeometry(stack, farInstancesAddress + (long) slot * MOST_FAR_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF));
+			farBuild.get(0).dstAccelerationStructure(farWorld.handle());
+			farBuild.get(0).scratchData().deviceAddress(farWorldScratchAddress);
+			VkAccelerationStructureBuildRangeInfoKHR.Buffer farRange = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(farPlaced);
+			vkCmdBuildAccelerationStructuresKHR(commandBuffer, farBuild, stack.pointers(farRange.address()));
+		}
 		vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
 			VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR)
 				.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR),
@@ -1403,9 +1478,11 @@ final class RayScene {
 	}
 
 	/**
-	 * Puts far terrain's patches into this frame's top-level structure from instance {@code count} on, those hidden left
-	 * out, as many as there is room for (bringFarUpToDate says how each is put there). When there is not room for all of
-	 * them, those nearest the camera over the ground have it: the run is put in that order first.
+	 * Puts far terrain's patches into this frame's top-level structures from instance number {@code count} on, those
+	 * hidden left out, as many as there is room for (bringFarUpToDate says how each is put there): their table entries
+	 * after the sections', and their instances in far terrain's own structure when it has one (farTopLevel), else after
+	 * the sections' in the main one. When there is not room for all of them, those nearest the camera over the ground
+	 * have it: the run is put in that order first.
 	 *
 	 * @param room how many instances the sections and far terrain may have between them
 	 * @return how many instances there are now
@@ -1417,7 +1494,7 @@ final class RayScene {
 			tooManyFarLogged = true;
 			LOGGER.warn("Traced shadows: no room for all of far terrain's patches among {} instances; the farthest cast no traced shadow. Logged once.", MOST_INSTANCES);
 		}
-		int fits = farCovered ? Math.max(Math.min(farRun.count(), room - count), 0) : 0;
+		int fits = farCovered ? Math.max(Math.min(Math.min(farRun.count(), room - count), farTopLevel ? MOST_FAR_INSTANCES : MOST_INSTANCES), 0) : 0;
 		if (farCovered && fits < farRun.count()) {
 			if (!tooManyFarLogged) {
 				tooManyFarLogged = true;
@@ -1428,7 +1505,11 @@ final class RayScene {
 			if (order != null)
 				farRun.reorder(order);
 		}
-		farRun.writeTo(slot, fits, instancesRegion, tableRegion);
+		// (into far terrain's own region when it has a structure of its own; its table entries go in the one table either way)
+		if (farTopLevel)
+			farRun.writeApart(slot, fits, farInstancesAt + (long) slot * MOST_FAR_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF, tableRegion);
+		else
+			farRun.writeTo(slot, fits, instancesRegion, tableRegion);
 		farPlaced = fits;
 		return count + fits;
 	}
@@ -1979,8 +2060,9 @@ final class RayScene {
 				farCompacted += one.compacted ? 1 : 0;
 			}
 			said += String.format(Locale.ROOT,
-				"; far terrain: %,d patches (%,d triangles) held, %d placed last frame, %,d waiting; %d MB of their records, %d MB of vertices being built from, structures %d MB as built, %d MB now (%,d compacted)",
-				far.builtCount(), farQuads * 2, farPlaced, far.waitingCount(), farRecords.used >> 20, farVertices.used >> 20, farBuilt >> 20, farNow >> 20, farCompacted);
+				"; far terrain: %,d patches (%,d triangles) held, %d placed last frame%s, %,d waiting; %d MB of their records, %d MB of vertices being built from, structures %d MB as built, %d MB now (%,d compacted)",
+				far.builtCount(), farQuads * 2, farPlaced, farTopLevel ? " in a top level of their own" : " in the main top level", far.waitingCount(), farRecords.used >> 20,
+				farVertices.used >> 20, farBuilt >> 20, farNow >> 20, farCompacted);
 		}
 		return said;
 	}
@@ -2006,6 +2088,8 @@ final class RayScene {
 			arenaBlocks.clear();
 		}
 		world.close();
+		if (farWorld != null)
+			farWorld.close();
 		compactedSizes.close();
 		entities.close();
 		blockEntities.close();

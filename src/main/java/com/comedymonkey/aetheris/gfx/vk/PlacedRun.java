@@ -356,9 +356,23 @@ final class PlacedRun {
 	 * @param tableRegion     and its region of the table
 	 */
 	void writeTo(int slot, int placed, long instancesRegion, long tableRegion) {
+		writeApart(slot, placed, instancesRegion + (long) base * INSTANCE_BYTES, tableRegion);
+	}
+
+	/**
+	 * As {@link #writeTo}, but with the run's instances in a buffer of their own, the first at {@code firstInstanceTo},
+	 * while their table entries stay where their instance numbers say, from the run's first instance number on (far
+	 * terrain's top level of its own, RT-A4: its instances are built into a structure apart, and the shader still finds
+	 * their entries in the one table by their numbers). The region at {@code firstInstanceTo} must be this slot's alone
+	 * and written by nothing else, as the run keeps account of what it holds.
+	 *
+	 * @param firstInstanceTo where the run's first instance goes in the slot's region of its own buffer
+	 * @param tableRegion     where the slot's region of the table starts (entry 0, not the run's first)
+	 */
+	void writeApart(int slot, int placed, long firstInstanceTo, long tableRegion) {
 		int n = Math.min(Math.max(placed, 0), count);
 		boolean wholeInstances = whole[slot] || slotPlaces[slot] != placesVersion, wholeTable = whole[slot];
-		long instancesTo = instancesRegion + (long) base * INSTANCE_BYTES, tableTo = tableRegion + (long) base * tableBytes;
+		long instancesTo = firstInstanceTo, tableTo = tableRegion + (long) base * tableBytes;
 		if (wholeInstances && n > 0)
 			MemoryUtil.memCopy(instances, instancesTo, (long) n * INSTANCE_BYTES);
 		if (wholeTable && n > 0)

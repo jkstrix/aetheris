@@ -85,7 +85,8 @@ public final class TracedSun implements SunTracer {
 	 * What the ray shader binds, and what the descriptor set is written with: the top-level structure, the rays' image,
 	 * the block atlas, the table of structures, the lights, the mirrored rays' image, the late rays' image, the buffer
 	 * the sun's maps are traced into, their views, the lamps' colours' image, what far terrain's rays are told each
-	 * frame, and what they are told of the lamps kept (LampKeeping).
+	 * frame, what they are told of the lamps kept (LampKeeping), and the top-level structure far terrain's queries go
+	 * through (RayScene.farWorld: its own, or the main one).
 	 */
 	static final List<DescriptorBinding> BINDINGS = List.of(
 		new DescriptorBinding(0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR),
@@ -99,7 +100,8 @@ public final class TracedSun implements SunTracer {
 		new DescriptorBinding(8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
 		new DescriptorBinding(9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
 		new DescriptorBinding(10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-		new DescriptorBinding(11, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER));
+		new DescriptorBinding(11, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+		new DescriptorBinding(12, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR));
 	/**
 	 * The lamps' colours' image (lampColourImage): two 32-bit whole numbers a pixel, as both APIs name the format. Eight
 	 * bytes a pixel, where the rays' images are sixteen.
@@ -280,6 +282,7 @@ public final class TracedSun implements SunTracer {
 			}
 			set = vulkan.createDescriptorSet("traced light", layout);
 			set.writeAccelerationStructure(0, scene.world());
+			set.writeAccelerationStructure(12, scene.farWorld());
 			noMirror = placeholder("traced light: no mirrored rays", VK_FORMAT_R32G32B32A32_SFLOAT);
 			noMirrorView = vulkan.createImageView("traced light: no mirrored rays", noMirror);
 			noLamps = placeholder("traced light: no lamps' colours", LAMPS_FORMAT);
@@ -798,7 +801,7 @@ public final class TracedSun implements SunTracer {
 			WholeFrame.enter(WholeFrame.TRACER_RECORDING);
 			long t3 = System.nanoTime();
 			if (tracing) {
-				scene.buildWorld(commandBuffer, stack, slot, count);
+				scene.buildWorld(commandBuffer, stack, slot);
 				if (stamping)
 					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 4);
 				ByteBuffer push = stack.malloc(PUSH_BYTES);

@@ -28,6 +28,10 @@ layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Loo
 };
 
 layout(set = 0, binding = 0) uniform accelerationStructureEXT world;
+// The top-level structure far terrain's queries go through (RayScene.farWorld; review RT-A4): one of its own that holds
+// only far terrain's patches, which no other ray asks for, so that a far query does not find its way through the
+// sections it never meets; or the same as world, with the patches in it, when that is switched off.
+layout(set = 0, binding = 12) uniform accelerationStructureEXT farWorld;
 layout(set = 0, binding = 1, rgba32f) uniform image2D rays;
 layout(set = 0, binding = 2) uniform sampler2D atlas;
 // For each structure placed this frame, two entries. In the first: xy the address of its solid quads and its quads with
@@ -366,7 +370,7 @@ bool farBlocked(vec3 from, vec3 towards) {
 			return false;
 	}
 	rayQueryEXT query;
-	rayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullBackFacingTrianglesEXT, MASK_FAR, from, 0.0, towards, reach);
+	rayQueryInitializeEXT(query, farWorld, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullBackFacingTrianglesEXT, MASK_FAR, from, 0.0, towards, reach);
 	while (rayQueryProceedEXT(query))
 		if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT && !farPassedBy(query))
 			rayQueryConfirmIntersectionEXT(query);
@@ -386,7 +390,7 @@ float farExit(vec3 from, vec3 way, float reach) {
 	if (min(from.y, end.y) >= farFrames[slot].reach.y || dot(from.xz, from.xz) < clear * clear && dot(end.xz, end.xz) < clear * clear)
 		return -1.0;
 	rayQueryEXT query;
-	rayQueryInitializeEXT(query, world, gl_RayFlagsCullFrontFacingTrianglesEXT, MASK_FAR, from, 0.0, way, reach);
+	rayQueryInitializeEXT(query, farWorld, gl_RayFlagsCullFrontFacingTrianglesEXT, MASK_FAR, from, 0.0, way, reach);
 	while (rayQueryProceedEXT(query))
 		if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT && !farPassedBy(query))
 			rayQueryConfirmIntersectionEXT(query);
@@ -641,7 +645,7 @@ bool farMeet(vec3 from, vec3 way, float reach, out vec3 colour, out vec3 normal,
 	if (farFrames[farSlot()].camera.w == 0 || reach <= 0.0)
 		return false;
 	rayQueryEXT query;
-	rayQueryInitializeEXT(query, world, gl_RayFlagsCullBackFacingTrianglesEXT, MASK_FAR, from, 0.0, way, reach);
+	rayQueryInitializeEXT(query, farWorld, gl_RayFlagsCullBackFacingTrianglesEXT, MASK_FAR, from, 0.0, way, reach);
 	while (rayQueryProceedEXT(query))
 		if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT && !farPassedBy(query))
 			rayQueryConfirmIntersectionEXT(query);
