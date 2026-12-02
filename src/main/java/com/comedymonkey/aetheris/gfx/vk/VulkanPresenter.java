@@ -72,6 +72,8 @@ public final class VulkanPresenter implements AutoCloseable {
 	}
 
 	private final VulkanDevice device;
+	/** The device's surfaces and swapchains (VulkanPresentation). */
+	private final VulkanPresentation presentation;
 	private final PresentWindow window;
 	private final Surface surface;
 	private final Gl46FrameCopy copy;
@@ -201,6 +203,7 @@ public final class VulkanPresenter implements AutoCloseable {
 
 	private VulkanPresenter(VulkanDevice device, PresentWindow window, Surface surface, Gl46FrameCopy copy, SwapchainChoice.Offer offer) {
 		this.device = device;
+		this.presentation = new VulkanPresentation(device);
 		this.window = window;
 		this.surface = surface;
 		this.copy = copy;
@@ -240,15 +243,16 @@ public final class VulkanPresenter implements AutoCloseable {
 	 * @throws LinkageError          when the Vulkan binding or the system's Vulkan is missing
 	 */
 	public static VulkanPresenter create(VulkanDevice device, long parent, int width, int height) {
+		VulkanPresentation presentation = new VulkanPresentation(device);
 		PresentWindow window = null;
 		Surface surface = null;
 		Gl46FrameCopy copy = null;
 		try {
 			window = PresentWindow.create(parent, width, height);
-			surface = device.createWin32Surface("presenting: the game's window", window.hwnd());
-			if (!device.canPresentTo(surface))
+			surface = presentation.createWin32Surface("presenting: the game's window", window.hwnd());
+			if (!presentation.canPresentTo(surface))
 				throw new IllegalStateException("the Vulkan device's queue cannot present to a window over the game's");
-			SwapchainChoice.Offer offer = device.surfaceOffer(surface);
+			SwapchainChoice.Offer offer = presentation.surfaceOffer(surface);
 			copy = new Gl46FrameCopy();
 			return new VulkanPresenter(device, window, surface, copy, offer);
 		} catch (RuntimeException | Error e) {
@@ -551,7 +555,7 @@ public final class VulkanPresenter implements AutoCloseable {
 				}
 			}
 		}
-		SwapchainChoice.Offer offer = device.surfaceOffer(surface);
+		SwapchainChoice.Offer offer = presentation.surfaceOffer(surface);
 		presentModes = offer.presentModes();
 		int[] extent = SwapchainChoice.extent(offer, windowWidth, windowHeight);
 		if (extent[0] <= 0 || extent[1] <= 0) {
@@ -560,7 +564,7 @@ public final class VulkanPresenter implements AutoCloseable {
 			}
 			return false;
 		}
-		SwapchainChoice.SurfaceFormat format = SwapchainChoice.surfaceFormat(offer.formats(), device::canBlitTo);
+		SwapchainChoice.SurfaceFormat format = SwapchainChoice.surfaceFormat(offer.formats(), presentation::canBlitTo);
 		if (format == null)
 			throw new IllegalStateException("the window's surface offers no format the picture can be copied into as it is (" + offered + ")");
 		if ((offer.supportedUsage() & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0)
@@ -572,7 +576,7 @@ public final class VulkanPresenter implements AutoCloseable {
 		Swapchain old = swapchain;
 		swapchain = null;
 		try {
-			swapchain = device.createSwapchain("presenting: swapchain", surface, format, extent[0], extent[1],
+			swapchain = presentation.createSwapchain("presenting: swapchain", surface, format, extent[0], extent[1],
 				SwapchainChoice.imageCount(offer.minImages(), offer.maxImages()), mode, alpha, offer.currentTransform(), old);
 		} finally {
 			// (the old one is retired by the making of the new, whether or not that worked)

@@ -2,25 +2,15 @@ package com.comedymonkey.aetheris.gfx.vk;
 
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
-import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.vkCreateAccelerationStructureKHR;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.vkDestroyAccelerationStructureKHR;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.vkGetAccelerationStructureDeviceAddressKHR;
 import static org.lwjgl.vulkan.KHRExternalMemoryWin32.vkGetMemoryWin32HandleKHR;
 import static org.lwjgl.vulkan.KHRExternalSemaphoreWin32.vkGetSemaphoreWin32HandleKHR;
 import static org.lwjgl.vulkan.KHRSurface.VK_KHR_SURFACE_EXTENSION_NAME;
-import static org.lwjgl.vulkan.KHRSurface.vkDestroySurfaceKHR;
-import static org.lwjgl.vulkan.KHRSurface.vkGetPhysicalDeviceSurfaceCapabilitiesKHR;
-import static org.lwjgl.vulkan.KHRSurface.vkGetPhysicalDeviceSurfaceFormatsKHR;
-import static org.lwjgl.vulkan.KHRSurface.vkGetPhysicalDeviceSurfacePresentModesKHR;
-import static org.lwjgl.vulkan.KHRSurface.vkGetPhysicalDeviceSurfaceSupportKHR;
 import static org.lwjgl.vulkan.KHRSwapchain.VK_KHR_SWAPCHAIN_EXTENSION_NAME;
-import static org.lwjgl.vulkan.KHRSwapchain.vkCreateSwapchainKHR;
-import static org.lwjgl.vulkan.KHRSwapchain.vkDestroySwapchainKHR;
-import static org.lwjgl.vulkan.KHRSwapchain.vkGetSwapchainImagesKHR;
 import static org.lwjgl.vulkan.KHRSwapchain.vkQueuePresentKHR;
 import static org.lwjgl.vulkan.KHRWin32Surface.VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
-import static org.lwjgl.vulkan.KHRWin32Surface.vkCreateWin32SurfaceKHR;
 import static org.lwjgl.vulkan.KHRWin32Surface.vkGetPhysicalDeviceWin32PresentationSupportKHR;
 import static org.lwjgl.vulkan.VK10.*;
 import static org.lwjgl.vulkan.VK11.VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
@@ -67,8 +57,6 @@ import org.lwjgl.vulkan.VkCommandBufferAllocateInfo;
 import org.lwjgl.vulkan.VkCommandBufferBeginInfo;
 import org.lwjgl.vulkan.VkCommandPoolCreateInfo;
 import org.lwjgl.vulkan.VkComputePipelineCreateInfo;
-import org.lwjgl.vulkan.VkDescriptorBufferInfo;
-import org.lwjgl.vulkan.VkDescriptorImageInfo;
 import org.lwjgl.vulkan.VkDescriptorPoolCreateInfo;
 import org.lwjgl.vulkan.VkDescriptorPoolSize;
 import org.lwjgl.vulkan.VkDescriptorSetAllocateInfo;
@@ -123,12 +111,6 @@ import org.lwjgl.vulkan.VkSemaphoreCreateInfo;
 import org.lwjgl.vulkan.VkSemaphoreGetWin32HandleInfoKHR;
 import org.lwjgl.vulkan.VkShaderModuleCreateInfo;
 import org.lwjgl.vulkan.VkSubmitInfo;
-import org.lwjgl.vulkan.VkSurfaceCapabilitiesKHR;
-import org.lwjgl.vulkan.VkSurfaceFormatKHR;
-import org.lwjgl.vulkan.VkSwapchainCreateInfoKHR;
-import org.lwjgl.vulkan.VkWin32SurfaceCreateInfoKHR;
-import org.lwjgl.vulkan.VkWriteDescriptorSet;
-import org.lwjgl.vulkan.VkWriteDescriptorSetAccelerationStructureKHR;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -138,8 +120,6 @@ import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.ComputeDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuProgram;
-import com.comedymonkey.aetheris.gfx.api.GpuResource;
-import com.comedymonkey.aetheris.gfx.api.GpuSampler;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.api.ImageBinding;
 import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
@@ -736,7 +716,7 @@ public final class VulkanDevice implements ComputeDevice {
 	}
 
 	/** @throws IllegalStateException once the device is closed */
-	private void requireOpen() {
+	void requireOpen() {
 		if (closed)
 			throw new IllegalStateException("the Vulkan device on " + name + " is closed");
 	}
@@ -1579,128 +1559,10 @@ public final class VulkanDevice implements ComputeDevice {
 		return presentation;
 	}
 
-	private void requirePresentation() {
+	void requirePresentation() {
 		requireOpen();
 		if (!presentation)
 			throw new IllegalStateException("the Vulkan device on " + name + " was not made for presenting");
-	}
-
-	/**
-	 * A surface on a window of Windows, for its caller to close after the swapchains made on it. The window must outlive
-	 * it, and must not be one another graphics API presents to: Vulkan refuses a swapchain on a window "already
-	 * associated with a non-Vulkan graphics API surface" (vkCreateSwapchainKHR).
-	 *
-	 * @param hwnd the window's handle
-	 */
-	public Surface createWin32Surface(String label, long hwnd) {
-		requirePresentation();
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			LongBuffer handle = stack.mallocLong(1);
-			check(vkCreateWin32SurfaceKHR(instance, VkWin32SurfaceCreateInfoKHR.calloc(stack)
-				.sType$Default()
-				.hinstance(WinBase.GetModuleHandle((CharSequence) null))
-				.hwnd(hwnd), null, handle), "making a surface on a window, " + label);
-			long surface = handle.get(0);
-			return new Surface(this, resources.add("surface", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySurfaceKHR(instance, surface, null)), surface);
-		}
-	}
-
-	/** Whether this device's queue can present to the surface. */
-	public boolean canPresentTo(Surface surface) {
-		requirePresentation();
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			IntBuffer supported = stack.mallocInt(1);
-			check(vkGetPhysicalDeviceSurfaceSupportKHR(physical, family, surface.handle(), supported), "asking whether the queue can present to the surface");
-			return supported.get(0) != 0;
-		}
-	}
-
-	/** What the surface offers now: its size, formats, present modes, numbers of images and uses. */
-	public SwapchainChoice.Offer surfaceOffer(Surface surface) {
-		requirePresentation();
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			long handle = surface.handle();
-			VkSurfaceCapabilitiesKHR capabilities = VkSurfaceCapabilitiesKHR.malloc(stack);
-			checkSurface(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, handle, capabilities), "asking what the surface can do");
-			IntBuffer count = stack.mallocInt(1);
-			checkSurface(vkGetPhysicalDeviceSurfaceFormatsKHR(physical, handle, count, null), "listing the surface's formats");
-			VkSurfaceFormatKHR.Buffer formats = VkSurfaceFormatKHR.malloc(count.get(0), stack);
-			checkSurface(vkGetPhysicalDeviceSurfaceFormatsKHR(physical, handle, count, formats), "listing the surface's formats");
-			List<SwapchainChoice.SurfaceFormat> offered = new ArrayList<>();
-			for (int i = 0; i < count.get(0); i++)
-				offered.add(new SwapchainChoice.SurfaceFormat(formats.get(i).format(), formats.get(i).colorSpace()));
-			checkSurface(vkGetPhysicalDeviceSurfacePresentModesKHR(physical, handle, count, null), "listing the surface's present modes");
-			IntBuffer modes = stack.mallocInt(count.get(0));
-			checkSurface(vkGetPhysicalDeviceSurfacePresentModesKHR(physical, handle, count, modes), "listing the surface's present modes");
-			int[] presentModes = new int[count.get(0)];
-			modes.get(0, presentModes);
-			return new SwapchainChoice.Offer(List.copyOf(offered), presentModes, capabilities.minImageCount(), capabilities.maxImageCount(),
-				capabilities.currentExtent().width(), capabilities.currentExtent().height(), capabilities.minImageExtent().width(), capabilities.minImageExtent().height(),
-				capabilities.maxImageExtent().width(), capabilities.maxImageExtent().height(), capabilities.supportedUsageFlags(), capabilities.supportedCompositeAlpha(),
-				capabilities.currentTransform());
-		}
-	}
-
-	/** Whether images of a format, laid out optimally, can be blitted to. */
-	public boolean canBlitTo(int format) {
-		requireOpen();
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			VkFormatProperties properties = VkFormatProperties.malloc(stack);
-			vkGetPhysicalDeviceFormatProperties(physical, format, properties);
-			return (properties.optimalTilingFeatures() & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0;
-		}
-	}
-
-	/**
-	 * A swapchain on a surface, for its caller to close once the GPU and the presentation engine are done with it. Its
-	 * images are made to be copied and blitted into, and to be shown whole, opaque or as the surface allows.
-	 *
-	 * @param imageCount the least number of images asked for (the swapchain may have more)
-	 * @param old        the swapchain it replaces, which is retired by this whether or not it succeeds (and is still its
-	 *                   caller's to close), or null
-	 */
-	public Swapchain createSwapchain(String label, Surface surface, SwapchainChoice.SurfaceFormat format, int width, int height, int imageCount, int presentMode,
-		int compositeAlpha, int transform, Swapchain old) {
-		requirePresentation();
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			LongBuffer handle = stack.mallocLong(1);
-			check(vkCreateSwapchainKHR(device, VkSwapchainCreateInfoKHR.calloc(stack)
-				.sType$Default()
-				.surface(surface.handle())
-				.minImageCount(imageCount)
-				.imageFormat(format.format())
-				.imageColorSpace(format.colourSpace())
-				.imageExtent(extent -> extent.set(width, height))
-				.imageArrayLayers(1)
-				.imageUsage(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
-				.imageSharingMode(VK_SHARING_MODE_EXCLUSIVE)
-				.preTransform(transform)
-				.compositeAlpha(compositeAlpha)
-				.presentMode(presentMode)
-				.clipped(true)
-				.oldSwapchain(old == null ? VK_NULL_HANDLE : old.handle()), null, handle), "making the swapchain " + label);
-			long swapchain = handle.get(0);
-			try {
-				IntBuffer count = stack.mallocInt(1);
-				check(vkGetSwapchainImagesKHR(device, swapchain, count, null), "listing the swapchain's images");
-				LongBuffer listed = stack.mallocLong(count.get(0));
-				check(vkGetSwapchainImagesKHR(device, swapchain, count, listed), "listing the swapchain's images");
-				long[] images = new long[count.get(0)];
-				listed.get(0, images);
-				return new Swapchain(this, resources.add("swapchain", label, 0, null, VulkanResources.Owner.CALLER, () -> vkDestroySwapchainKHR(device, swapchain, null)), swapchain,
-					images, format.format(), width, height, presentMode);
-			} catch (RuntimeException | Error e) {
-				vkDestroySwapchainKHR(device, swapchain, null);
-				throw e;
-			}
-		}
-	}
-
-	/** As {@link #check}, saying plainly when the surface has gone. */
-	private static void checkSurface(int result, String doing) {
-		if (result == org.lwjgl.vulkan.KHRSurface.VK_ERROR_SURFACE_LOST_KHR)
-			throw new IllegalStateException("the window's surface was lost while " + doing);
-		check(result, doing);
 	}
 
 	/**
@@ -1873,6 +1735,11 @@ public final class VulkanDevice implements ComputeDevice {
 
 	VkInstance instance() {
 		return instance;
+	}
+
+	/** The queue family of the device's queue (VulkanPresentation). */
+	int family() {
+		return family;
 	}
 
 	/**
