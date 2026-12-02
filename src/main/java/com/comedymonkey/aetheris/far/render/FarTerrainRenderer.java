@@ -73,7 +73,7 @@ import com.comedymonkey.aetheris.terrain.UploadRing;
  */
 public final class FarTerrainRenderer implements AutoCloseable {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
-	private static final int COMMAND_BYTES = 20, PATCH_BYTES = 48;
+	static final int COMMAND_BYTES = 20, PATCH_BYTES = 48;
 	/** Where curtains end: the bottom of all that far terrain can hold, 4,095 blocks down. */
 	private static final int CURTAIN_FOOT = -FarTile.Y_BIAS;
 	/** A patch fades in over this long when there is coarser ground under it to fade in over. */
@@ -106,12 +106,6 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	private static final long COVER_NANOS = 300_000_000L;
 	/** The cover's bits: 128 chunks by 128. */
 	static final int COVER_CHUNKS = 128;
-	/** The far shadow map's width and height in texels. */
-	private static final int SHADOW_SIZE = 4096;
-	/** The most triangles drawn into the far shadow map in one frame. */
-	private static final int SHADOW_TRIANGLES = 700_000;
-	/** The sun must have moved this far (as the difference of unit vectors) before the far shadow map is drawn again. */
-	private static final float SHADOW_SUN_MOVED = 0.0025f;
 
 	static final class Patch {
 		final int level, x, z;
@@ -200,7 +194,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		long nanos) {}
 
 	/** The commands and per-patch numbers of one pass, and the buffers they are sent in. */
-	private final class DrawList implements AutoCloseable {
+	final class DrawList implements AutoCloseable {
 		final String name;
 		GpuBuffer commands, patches;
 		ByteBuffer commandBytes, patchBytes;
@@ -245,7 +239,9 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 * hand-over from the vertex shader to the fragment shader (docs/phases/15-far-terrain-culling-and-shader.md); the
 	 * shadow map's.
 	 */
-	private final GpuProgram program, wholeProgram, shadowProgram;
+	private final GpuProgram program, wholeProgram;
+	/** The far shadow map (FarShadowMap). */
+	private final FarShadowMap shadowMap;
 	private final GpuVertexLayout layout;
 	private final GeometryArena arena;
 	// made when far terrain is first wanted: an engine that never draws far terrain holds none of this
@@ -256,7 +252,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 * out can be checked against all of it.
 	 */
 	boolean everyFaceForTests;
-	private final DrawList viewList = new DrawList("view"), shadowList = new DrawList("shadow");
+	private final DrawList viewList = new DrawList("view");
 	final ByteBuffer coverBytes = ByteBuffer.allocateDirect(COVER_CHUNKS * COVER_CHUNKS / 8).order(ByteOrder.nativeOrder());
 	private final FrustumIntersection frustum = new FrustumIntersection();
 
@@ -274,7 +270,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	private boolean on;
 	private int world, nearChunks;
 	FarRings rings = new FarRings(384, 96 * 16);
-	private double cameraX, cameraY, cameraZ, selectedX = Double.NaN, selectedZ;
+	double cameraX, cameraY, cameraZ;
+	private double selectedX = Double.NaN, selectedZ;
 	private boolean selectAgain;
 	private int frame;
 
@@ -313,44 +310,13 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	private long meshed;
 	int meshVersion;
 
-	// the far shadow map: see updateShadow
-	private final GpuTexture[] shadowDepth = new GpuTexture[2];
-	private final GpuFramebuffer[] shadowTarget = new GpuFramebuffer[2];
-	/** Which of the two pictures is read; the other is the one being drawn. */
-	private int shadowShown;
-	private boolean shadowValid, shadowBuilding;
-	private final ShadowView shown = new ShadowView(), building = new ShadowView();
-	private int shadowNext;
-	private long shadowBuilt, shadowBuilds;
-	private final Matrix4f shadowMatrix = new Matrix4f(), buildMatrix = new Matrix4f();
-
-	/** How the sun saw the world for one picture of the far shadow map. */
-	private static final class ShadowView {
-		double centreX, centreY, centreZ;
-		float lightX, lightY, lightZ, radius, depth;
-		int meshVersion;
-
-		void set(ShadowView other) {
-			centreX = other.centreX;
-			centreY = other.centreY;
-			centreZ = other.centreZ;
-			lightX = other.lightX;
-			lightY = other.lightY;
-			lightZ = other.lightZ;
-			radius = other.radius;
-			depth = other.depth;
-			meshVersion = other.meshVersion;
-		}
-	}
-
 	public FarTerrainRenderer(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
 		this.program = device.createProgram(ProgramDesc.graphics("far/terrain", GlslPreprocessor.process("far/terrain.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("far/terrain.frag", shaders, Map.of()).source()));
 		this.wholeProgram = device.createProgram(ProgramDesc.graphics("far/terrain, whole", GlslPreprocessor.process("far/terrain.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("far/terrain.frag", shaders, Map.of("FAR_WHOLE", "")).source()));
-		this.shadowProgram = device.createProgram(ProgramDesc.graphics("far/shadow", GlslPreprocessor.process("far/shadow.vert", shaders, Map.of()).source(),
-			GlslPreprocessor.process("far/shadow.frag", shaders, Map.of()).source()));
+		this.shadowMap = new FarShadowMap(this, device, shaders);
 		// the shaders fetch quads by number; nothing comes to them as a vertex's own
 		this.layout = device.createVertexLayout(new VertexLayoutDesc("far terrain quads", FarMesher.QUAD_BYTES, List.of()));
 		this.arena = new GeometryArena(device, 32L << 20, FarMesher.QUAD_BYTES);
@@ -428,7 +394,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		changed.clear();
 		quadsHeld = 0;
 		meshVersion++;
-		shadowValid = shadowBuilding = false;
+		shadowMap.drop();
 		selectAgain = true;
 	}
 
@@ -1044,7 +1010,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 * @param fades whether the patch is drawn into the G-buffer, where levels dissolve into one another (for a shadow map,
 	 *              each is drawn whole)
 	 */
-	private void fading(Patch patch, long now, boolean fades) {
+	void fading(Patch patch, long now, boolean fades) {
 		long cells = 0;
 		int theirs = 0;
 		boolean parentCovers = fades && parentCovers(patch);
@@ -1067,7 +1033,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	}
 
 	/** Writes one patch's numbers for the shaders (far/quad.glsl, FarPatch), as {@link #fading} worked them out. */
-	private void describe(ByteBuffer into, int at, Patch patch) {
+	void describe(ByteBuffer into, int at, Patch patch) {
 		int blocks = patch.blocks();
 		into.putInt(at, (int) ((long) patch.x * blocks - (long) Math.floor(cameraX))).putInt(at + 4, -(int) Math.floor(cameraY))
 			.putInt(at + 8, (int) ((long) patch.z * blocks - (long) Math.floor(cameraZ))).putInt(at + 12, patch.level);
@@ -1116,7 +1082,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		.thenComparingInt(patch -> (int) (patch.nearestNow / 192)).thenComparingInt(patch -> patch.range.block()).thenComparingDouble(patch -> patch.nearestNow);
 
 	/** For a shadow map: a buffer at a time, nearest first within it. */
-	private static final Comparator<Patch> BY_BUFFER = Comparator.<Patch>comparingInt(patch -> patch.range.block()).thenComparingDouble(patch -> patch.distance);
+	static final Comparator<Patch> BY_BUFFER = Comparator.<Patch>comparingInt(patch -> patch.range.block()).thenComparingDouble(patch -> patch.distance);
 
 	/**
 	 * Which of a patch's faces can be seen from a point: the six bits of FarMesher.FACE_*. A face that points away from
@@ -1139,7 +1105,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 *                 and the triangles left out as turned away
 	 * @return how many commands were written
 	 */
-	private int commands(DrawList list, int command, Patch patch, int index, int seen, boolean trimmed, long[] counts) {
+	int commands(DrawList list, int command, Patch patch, int index, int seen, boolean trimmed, long[] counts) {
 		int first = (int) (patch.range.offset() / FarMesher.QUAD_BYTES), written = 0, own = 0;
 		long triangles = 0, turned = 0;
 		int runFrom = -1, runTo = -1;
@@ -1318,7 +1284,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	}
 
 	/** Draws a list's calls (made by choose or for a shadow map) from a buffer of commands: each call one buffer of quads. */
-	private void drawList(DrawList list, GpuBuffer commands, GpuFramebuffer target, GpuProgram discarding, GpuProgram whole, GpuBuffer indices, GpuBuffer uniforms,
+	void drawList(DrawList list, GpuBuffer commands, GpuFramebuffer target, GpuProgram discarding, GpuProgram whole, GpuBuffer indices, GpuBuffer uniforms,
 		boolean counted) {
 		for (int[] call : list.calls) {
 			GpuBuffer quads = arena.buffer(new GeometryArena.Range(call[2], 0, 0));
@@ -1389,165 +1355,6 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		}
 	}
 
-	// ---- the far shadow map
-
-	/**
-	 * The sun's shadows on far terrain, and on the game's terrain beyond its own shadow maps: one more shadow map, of
-	 * everything far terrain holds, out to its whole reach.
-	 * <p>
-	 * It is not drawn every frame, nor all in one frame. There are two pictures. One is read by the lighting; the other
-	 * is drawn a few hundred thousand triangles a frame, and when it is finished the two change places. A new one is
-	 * begun when the sun has moved a little, when the camera has gone a good way from the middle of the picture in use, or
-	 * when the far mesh has changed. So the cost in any one frame is small and bounded, however much far terrain there
-	 * is, and between changes of picture nothing about a shadow moves at all: the picture in use is read with the
-	 * matrix it was drawn with, wherever the camera has gone since.
-	 * <p>
-	 * A map over the whole reach at this size has texels about three quarters of a block across: enough for a tree's
-	 * shadow on the ground beside it and a mountain's across a valley, which is what can be seen at these distances.
-	 *
-	 * @param lightX  the direction towards the sun or moon
-	 * @param indices the index buffer every quad shares
-	 * @param writeBuilding called with the matrix of the picture being drawn before any of it is drawn, to put it in the
-	 *                      frame's uniforms
-	 * @return how many triangles were drawn into the picture being made
-	 */
-	public int updateShadow(boolean wanted, float lightX, float lightY, float lightZ, GpuBuffer indices, GpuBuffer uniforms,
-		java.util.function.Consumer<Matrix4fc> writeBuilding) {
-		if (!wanted || !drawing()) {
-			shadowValid = shadowBuilding = false;
-			return 0;
-		}
-		if (shadowDepth[0] == null)
-			for (int i = 0; i < 2; i++) {
-				shadowDepth[i] = device.createTexture(TextureDesc.of("far shadow map " + i, SHADOW_SIZE, SHADOW_SIZE, TextureFormat.DEPTH32F, MemoryCategory.FRAME));
-				shadowTarget[i] = device.createFramebuffer(new FramebufferDesc("far shadow map " + i, List.of(), shadowDepth[i]));
-				if (!shadowTarget[i].isComplete())
-					throw new IllegalStateException("a far shadow map could not be built: " + shadowTarget[i].status());
-			}
-		if (!shadowBuilding && shadowStale(lightX, lightY, lightZ))
-			beginShadow(lightX, lightY, lightZ);
-		int triangles = 0;
-		if (shadowBuilding) {
-			matrix(building, buildMatrix);
-			writeBuilding.accept(buildMatrix);
-			int from = shadowNext, sum = 0;
-			// (a patch that has been dropped or meshed again since the list was made is passed over)
-			while (shadowNext < shadowList.chosen.size() && (sum == 0 || sum < SHADOW_TRIANGLES)) {
-				Patch patch = shadowList.chosen.get(shadowNext);
-				if (patch.range == null || patch.cancelled) {
-					shadowList.chosen.remove(shadowNext);
-					continue;
-				}
-				sum += patch.quads * 2;
-				shadowNext++;
-			}
-			shadowList.chosen.subList(from, shadowNext).sort(BY_BUFFER);
-			// only the faces turned to the light: a solid's other faces are behind them
-			int lit = 1 << FarMesher.FACE_UP | (building.lightX > 0 ? 1 << FarMesher.FACE_EAST : 1 << FarMesher.FACE_WEST)
-				| (building.lightZ > 0 ? 1 << FarMesher.FACE_SOUTH : 1 << FarMesher.FACE_NORTH);
-			triangles = submitShadow(from, shadowNext, shadowTarget[1 - shadowShown], indices, uniforms, lit);
-			if (shadowNext >= shadowList.chosen.size()) {
-				shadowBuilding = false;
-				shadowShown = 1 - shadowShown;
-				shown.set(building);
-				shadowValid = true;
-				shadowBuilds++;
-				shadowBuilt = System.nanoTime();
-			}
-		}
-		if (shadowValid)
-			matrix(shown, shadowMatrix);
-		return triangles;
-	}
-
-	/**
-	 * Draws some of the shadow map's list into the picture being made: these faces of each patch, whole, with no test of
-	 * what is turned away or hidden (the light, not the camera, looks at them).
-	 *
-	 * @return how many triangles were drawn
-	 */
-	private int submitShadow(int from, int to, GpuFramebuffer target, GpuBuffer indices, GpuBuffer uniforms, int faces) {
-		DrawList list = shadowList;
-		int count = to - from;
-		if (count <= 0)
-			return 0;
-		list.reserve(count, count * 7);
-		list.calls.clear();
-		long now = System.nanoTime();
-		int command = 0, callFrom = 0, callGroup = -1;
-		long triangles = 0;
-		long[] counts = new long[4];
-		for (int i = 0; i < count; i++) {
-			Patch patch = list.chosen.get(from + i);
-			int group = patch.range.block();
-			if (command > callFrom && group != callGroup) {
-				list.calls.add(new int[] {callFrom, command - callFrom, callGroup, 0});
-				callFrom = command;
-			}
-			callGroup = group;
-			fading(patch, now, false);
-			describe(list.patchBytes, i * PATCH_BYTES, patch);
-			command += commands(list, command, patch, i, faces, false, counts);
-			triangles += counts[2];
-		}
-		if (command == 0)
-			return 0;
-		list.calls.add(new int[] {callFrom, command - callFrom, callGroup, 0});
-		device.writeBuffer(list.commands, 0, list.commandBytes.slice(0, command * COMMAND_BYTES));
-		device.writeBuffer(list.patches, 0, list.patchBytes.slice(0, count * PATCH_BYTES));
-		drawList(list, list.commands, target, shadowProgram, shadowProgram, indices, uniforms, false);
-		return (int) triangles;
-	}
-
-	private boolean shadowStale(float lightX, float lightY, float lightZ) {
-		if (!shadowValid)
-			return true;
-		float dx = lightX - shown.lightX, dy = lightY - shown.lightY, dz = lightZ - shown.lightZ;
-		if (dx * dx + dy * dy + dz * dz > SHADOW_SUN_MOVED * SHADOW_SUN_MOVED)
-			return true;
-		double movedX = cameraX - shown.centreX, movedZ = cameraZ - shown.centreZ;
-		if (movedX * movedX + movedZ * movedZ > 96 * 96 || shown.radius != shadowRadius())
-			return true;
-		// the mesh changes many times a second while far terrain is arriving; the picture follows a few times a second
-		return shown.meshVersion != meshVersion && System.nanoTime() - shadowBuilt > 400_000_000L;
-	}
-
-	private float shadowRadius() {
-		return rings.reach() + 96 + 64;
-	}
-
-	private void beginShadow(float lightX, float lightY, float lightZ) {
-		building.lightX = lightX;
-		building.lightY = lightY;
-		building.lightZ = lightZ;
-		building.radius = shadowRadius();
-		// Far enough along the light either way for anything standing in the picture: its width over the ground, and the
-		// world's height.
-		building.depth = building.radius * (float) Math.sqrt(lightX * lightX + lightZ * lightZ) + 520 * Math.abs(lightY) + 64;
-		// The middle of the picture sits on a grid of 64 blocks, so that pictures drawn from near the same place lay their
-		// texels over the ground the same way.
-		building.centreX = Math.floor(cameraX / 64) * 64 + 32;
-		building.centreY = 96;
-		building.centreZ = Math.floor(cameraZ / 64) * 64 + 32;
-		building.meshVersion = meshVersion;
-		shadowList.chosen.clear();
-		double radius = building.radius;
-		for (Patch patch : patches.values()) {
-			if (!patch.drawable() || patch.quads == 0)
-				continue;
-			// a patch with whole finer patches over all of it would only cast their shadows again, more coarsely
-			if (patch.level > 0 && replaced(patch))
-				continue;
-			double size = patch.blocks();
-			if (FarRings.nearest(building.centreX, building.centreZ, patch.x * size, patch.z * size, size) > radius)
-				continue;
-			shadowList.chosen.add(patch);
-		}
-		shadowNext = 0;
-		shadowBuilding = true;
-		device.clearDepth(shadowTarget[1 - shadowShown], 1);
-	}
-
 	boolean replaced(Patch patch) {
 		for (int quarter = 0; quarter < 4; quarter++) {
 			Patch child = patch.children[quarter];
@@ -1557,49 +1364,40 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		return true;
 	}
 
-	/** From a position relative to the camera, as it is now, to a picture's own square. */
-	private void matrix(ShadowView view, Matrix4f into) {
-		float lx = view.lightX, ly = view.lightY, lz = view.lightZ;
-		// across the picture: level, and square to the light; up it: square to both. Turned about the light by the same
-		// 37 degrees as the near maps, so that the edges of blocks' shadows cross the texels at a slant
-		// (TerrainRenderer.updateShadow says why).
-		float length = (float) Math.sqrt(lx * lx + lz * lz);
-		float ax = length < 1.0e-4f ? 1 : -lz / length, ay = 0, az = length < 1.0e-4f ? 0 : lx / length;
-		float bx = ly * az - lz * ay, by = lz * ax - lx * az, bz = lx * ay - ly * ax;
-		float cos = (float) Math.cos(Math.toRadians(37)), sin = (float) Math.sin(Math.toRadians(37));
-		float rx = ax * cos + bx * sin, ry = ay * cos + by * sin, rz = az * cos + bz * sin;
-		float ux = bx * cos - ax * sin, uy = by * cos - ay * sin, uz = bz * cos - az * sin;
-		float r = view.radius, d = view.depth;
-		// where the camera is from the picture's middle
-		double fromX = cameraX - view.centreX, fromY = cameraY - view.centreY, fromZ = cameraZ - view.centreZ;
-		float shiftX = (float) (fromX * rx + fromY * ry + fromZ * rz), shiftY = (float) (fromX * ux + fromY * uy + fromZ * uz),
-			shiftZ = (float) -(fromX * lx + fromY * ly + fromZ * lz);
-		// depth grows away from the sun
-		into.set(rx / r, ux / r, -lx / d, 0, ry / r, uy / r, -ly / d, 0, rz / r, uz / r, -lz / d, 0, shiftX / r, shiftY / r, shiftZ / d, 1);
+	// ---- the far shadow map: FarShadowMap
+
+	/**
+	 * The sun's shadows on far terrain, and on the game's terrain beyond its own shadow maps (FarShadowMap.update).
+	 *
+	 * @return how many triangles were drawn into the picture being made
+	 */
+	public int updateShadow(boolean wanted, float lightX, float lightY, float lightZ, GpuBuffer indices, GpuBuffer uniforms,
+		java.util.function.Consumer<Matrix4fc> writeBuilding) {
+		return shadowMap.update(wanted, lightX, lightY, lightZ, indices, uniforms, writeBuilding);
 	}
 
 	/** Whether there is a far shadow map to read this frame. */
 	public boolean shadowReady() {
-		return shadowValid;
+		return shadowMap.ready();
 	}
 
 	/** The far shadow map to read; only while {@link #shadowReady}. */
 	public GpuTexture shadowTexture() {
-		return shadowDepth[shadowShown];
+		return shadowMap.texture();
 	}
 
 	/** From a position relative to the camera to the far shadow map being read. */
 	public Matrix4fc shadowMatrix() {
-		return shadowMatrix;
+		return shadowMap.matrix();
 	}
 
 	public int shadowSize() {
-		return SHADOW_SIZE;
+		return FarShadowMap.SHADOW_SIZE;
 	}
 
 	/** How many blocks of ground one texel of the far shadow map covers. */
 	public float shadowTexelBlocks() {
-		return 2 * shown.radius / SHADOW_SIZE;
+		return shadowMap.texelBlocks();
 	}
 
 	/**
@@ -1649,7 +1447,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			patchesHeld, ready, whole, dirty, levels, patchesDrawn, drawCalls, trianglesDrawn, patchesWhole, trianglesTurned, quadsHeld, arena.usedBytes() / 1048576.0,
 			arena.capacityBytes() / 1048576.0,
 			arena.blockCount(), workerCount, meshMillis, meshed, uploadedLastFrame / 1024.0, mostBytes / 1024.0, uploadMillis, mostMillis,
-			shadowValid ? "in use" : "not ready", shadowBuilds, rings.detail(), rings.reach(), inRays);
+			shadowMap.ready() ? "in use" : "not ready", shadowMap.builds(), rings.detail(), rings.reach(), inRays);
 	}
 
 	@Override
@@ -1659,13 +1457,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		stopListening();
 		if (workers != null)
 			workers.shutdownNow();
-		for (int i = 0; i < 2; i++)
-			if (shadowDepth[i] != null) {
-				shadowTarget[i].close();
-				shadowDepth[i].close();
-			}
+		shadowMap.close();
 		viewList.close();
-		shadowList.close();
 		if (uploads != null) {
 			coverBuffer.close();
 			uploads.close();
@@ -1674,6 +1467,5 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		layout.close();
 		program.close();
 		wholeProgram.close();
-		shadowProgram.close();
 	}
 }
