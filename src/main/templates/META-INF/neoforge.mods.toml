@@ -27,36 +27,37 @@ ordering = "NONE"
 side = "BOTH"
 
 # Flywheel (inside Create), whose implementation classes the engine's backend is built on (compat.flywheel; review
-# INT-1). Optional, and its range is the major version Create itself asks for, so that no update keeps the game from
-# starting; the version the backend was tested with is held at run time (integration.TestedVersions), and outside it the
-# backend is not registered and Flywheel draws with its own.
+# INT-1). Optional, and any version, so that no update keeps the game from starting; the version the backend was tested
+# with is held at run time (integration.TestedVersions), and outside it the backend is not registered and Flywheel draws
+# with its own.
 [[dependencies.${mod_id}]]
 modId = "flywheel"
 type = "optional"
-versionRange = "[1.0.0,2.0)"
+versionRange = "[0,)"
 ordering = "NONE"
 side = "CLIENT"
 
 # Create, Sable and Veil (inside Sable), whose classes the engine reads for contraptions, sub-levels and lights (compat;
-# review TD19). Optional, each with the major version it was written against, so that no update keeps the game from
-# starting; the versions tested are said at start, with a warning for any other (integration.TestedVersions).
+# review TD19). Optional, and any version: a range here would keep the game from starting with a version outside it,
+# where the engine instead says at start which versions it was tested with, warns of any other, and gives up what
+# breaks (integration.TestedVersions; the Flywheel backend is registered only with the version tested).
 [[dependencies.${mod_id}]]
 modId = "create"
 type = "optional"
-versionRange = "[6.0.0,7.0)"
+versionRange = "[0,)"
 ordering = "NONE"
 side = "CLIENT"
 
 [[dependencies.${mod_id}]]
 modId = "sable"
 type = "optional"
-versionRange = "[2.0.0,3.0)"
+versionRange = "[0,)"
 ordering = "NONE"
 side = "CLIENT"
 
 [[dependencies.${mod_id}]]
 modId = "veil"
 type = "optional"
-versionRange = "[4.0.0,5.0)"
+versionRange = "[0,)"
 ordering = "NONE"
 side = "CLIENT"
