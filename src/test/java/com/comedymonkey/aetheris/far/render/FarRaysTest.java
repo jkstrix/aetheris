@@ -226,11 +226,11 @@ class FarRaysTest {
 	void quadsForTheRaysOlderThanWhatIsDrawnAreNotGiven() {
 		// (review FAR4: a job for the rays alone, started at version 3, finishing after the ordinary job for version 4 was
 		// drawn, left the tracer with the older tiles)
-		assertTrue(FarTerrainRenderer.raysCurrent(3, 3), "made from what is drawn");
-		assertTrue(FarTerrainRenderer.raysCurrent(4, 3), "newer: its mesh is drawn as soon as it is sent");
-		assertFalse(FarTerrainRenderer.raysCurrent(3, 4), "older than what is drawn");
+		assertTrue(FarRays.raysCurrent(3, 3), "made from what is drawn");
+		assertTrue(FarRays.raysCurrent(4, 3), "newer: its mesh is drawn as soon as it is sent");
+		assertFalse(FarRays.raysCurrent(3, 4), "older than what is drawn");
 		// (the counter wrapping)
-		assertTrue(FarTerrainRenderer.raysCurrent(Integer.MIN_VALUE, Integer.MAX_VALUE));
-		assertFalse(FarTerrainRenderer.raysCurrent(Integer.MAX_VALUE, Integer.MIN_VALUE));
+		assertTrue(FarRays.raysCurrent(Integer.MIN_VALUE, Integer.MAX_VALUE));
+		assertFalse(FarRays.raysCurrent(Integer.MAX_VALUE, Integer.MIN_VALUE));
 	}
 }
