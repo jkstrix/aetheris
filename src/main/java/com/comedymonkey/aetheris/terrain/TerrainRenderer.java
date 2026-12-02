@@ -178,10 +178,8 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	private final GfxDevice device;
 	private final TerrainStreamer terrain;
-	private final GpuProgram forwardProgram, gbufferProgram, gbufferPlainProgram, resolveProgram, cullProgram, pyramidProgram, shadowProgram, foreignCopyProgram,
-		foreignLightProgram, copyProgram, skyProgram, cloudsProgram, volumetricProgram, blitProgram;
-	// bloom: the glow is spread over three pictures of a quarter of the frame's size (GbufferTargets.bloom)
-	private GpuProgram bloomBrightProgram, bloomCompositeProgram, bloomAcrossProgram, bloomDownProgram;
+	private final GpuProgram forwardProgram, gbufferProgram, gbufferPlainProgram, resolveProgram, cullProgram, pyramidProgram, shadowProgram, skyProgram,
+		cloudsProgram, volumetricProgram, blitProgram;
 	/** Whether the engine draws the sky this frame (it does not in a dimension with a sky of its own, or under a blocked sky). */
 	private boolean skyDrawn;
 	private final GpuVertexLayout layout;
@@ -205,15 +203,9 @@ public final class TerrainRenderer implements AutoCloseable {
 	private ByteBuffer countsZero, listZero;
 	// What the culling passes are given, kept from frame to frame: the same buffers and textures until one is remade.
 	private List<BufferBinding> cullBuffers, tableStorage;
-	private final ArrayList<TextureBinding> pyramidList = new ArrayList<>(), atlasList = new ArrayList<>(), sourceList = new ArrayList<>(),
-		textureList = new ArrayList<>();
-	/**
-	 * Texture bindings as last made, sixteen texture units to each user of them. A pass binds the same textures frame
-	 * after frame until one is remade, so a binding is kept and made anew only when its texture or sampler differs.
-	 */
-	private static final int FOR_RESOLVE = 0, FOR_FORWARD = 1, FOR_FOREIGN = 2, FOR_GBUFFER = 3, FOR_CULL = 4, FOR_SHAFTS = 5, FOR_BLIT = 6,
-		FOR_CLOUD_DEPTH = 7, FOR_CLOUDS = 8, FOR_FRAME_COPY = 9, FOR_PYRAMID = 10, FOR_MOTION = 11;
-	private final TextureBinding[] keptBindings = new TextureBinding[12 * 16];
+	private final ArrayList<TextureBinding> pyramidList = new ArrayList<>(), atlasList = new ArrayList<>(), sourceList = new ArrayList<>();
+	/** The texture bindings the passes are given, kept from frame to frame, and the one list each pass puts its textures in. */
+	private final PassBindings bindings = new PassBindings();
 	private com.comedymonkey.aetheris.gfx.api.GpuFence readbackFence;
 	private int culledFirstPass, culledSecondPass;
 	/** The most mesh buffers culling allows for; 64 of them is 4 GB of mesh. */
@@ -224,16 +216,9 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** The G-buffer and the other textures of the frame's size: remade when the game's frame changes size or its depth texture is replaced. */
 	private final GbufferTargets targets;
 	// what the game and mods drew over the terrain, copied aside to be relit; and the game's own colour texture
-	private GpuTexture foreignColor, foreignDepth, frameColor;
-	private GpuFramebuffer foreignTarget;
-	private long frameColorHandle = -1;
 	/** The frame's own colour with the blended terrain's glow beside it, for the blended pass; and the game's colour texture it was made over. */
 	private GpuFramebuffer blendedTarget;
 	private long blendedTargetColour;
-	/** Whether the picture before the hand (GbufferTargets.handBefore) was kept this frame. */
-	private boolean handBeforeKept;
-	/** Whether the picture kept for reflections (GbufferTargets.history) holds last frame's, seen from previousViewProjection. */
-	private boolean historyValid;
 	/**
 	 * Motion vectors (stage U2 of docs/architecture/13-upscaling-and-frame-generation.md): for every pixel, where its
 	 * surface was on the screen last frame (upscale/motion.frag). Made at the frame's size once the world is drawn, while
@@ -271,8 +256,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		farShadowBuilding.set(building);
 		writeUniforms(this.lastView, 0);
 	};
-	private final Matrix4f previousViewProjection = new Matrix4f();
-	private double previousX, previousY, previousZ;
 
 	// the block atlas's normal and specular maps: remade when the game rebuilds its atlas
 	private GpuTexture normalAtlas, specularAtlas;
@@ -342,8 +325,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final ChosenLights lights;
 	/** The far lamps (docs/phases/16-far-lamps.md): every light within lampDistance that is not among those chosen. */
 	private final FarLamps farLamps;
-	/** Whether what the game and other mods drew over the terrain has been relit this frame (not counting the hand). */
-	private boolean foreignRelit;
+	/** What is done to the picture once the world is lit: the relight of what others drew, the picture kept for reflections, bloom. */
+	private final PostChain post;
 	/** While a light's shadow picture is culled for: the culling pass keeps what is inside this matrix's bounds. */
 	private final Matrix4f cullMatrix = new Matrix4f();
 	private boolean cullByMatrix;
@@ -434,20 +417,10 @@ public final class TerrainRenderer implements AutoCloseable {
 		// (the pass that lights the G-buffer is the one that reads the far shadow map: lib/lighting.glsl)
 		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, Map.of("FAR_SHADOWS", "")).source()));
-		this.foreignCopyProgram = FOREIGN_COPY ? program(shaders, "foreign/copy", "lib/fullscreen.vert", "foreign/copy.frag") : null;
-		this.foreignLightProgram = device.createProgram(ProgramDesc.graphics("foreign/light",
-			GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
-			GlslPreprocessor.process("foreign/light.frag", shaders, FOREIGN_COPY ? Map.of("FOREIGN_COPY", "") : Map.of()).source()));
-		this.copyProgram = program(shaders, "util/copy", "lib/fullscreen.vert", "util/copy.frag");
 		this.skyProgram = program(shaders, "sky/sky", "lib/fullscreen.vert", "sky/sky.frag");
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
 		this.volumetricProgram = program(shaders, "sky/volumetric", "lib/fullscreen.vert", "sky/volumetric.frag");
 		this.blitProgram = program(shaders, "util/blit", "lib/fullscreen.vert", "util/blit.frag");
-		this.bloomBrightProgram = program(shaders, "bloom/bright", "lib/fullscreen.vert", "bloom/bright.frag");
-		this.bloomCompositeProgram = program(shaders, "bloom/composite", "lib/fullscreen.vert", "bloom/composite.frag");
-		this.bloomAcrossProgram = device.createProgram(ProgramDesc.graphics("bloom/blur across", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
-			GlslPreprocessor.process("bloom/blur.frag", shaders, Map.of("HORIZONTAL", "")).source()));
-		this.bloomDownProgram = program(shaders, "bloom/blur down", "lib/fullscreen.vert", "bloom/blur.frag");
 		this.cullProgram = device.createProgram(ProgramDesc.compute("cull/sections",
 			GlslPreprocessor.process("cull/sections.comp", shaders, CulledLists.defines()).source()));
 		this.pyramidProgram = device.createProgram(ProgramDesc.compute("cull/pyramid",
@@ -523,6 +496,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			"lamp shadows", "structures");
 		this.far = new FarTerrainRenderer(device, shaders);
 		this.rays = new FrameRays(device, shaders, targets, block, lights, shadows, structures, timings, atlasSampler, layerSampler, lightmapSampler, raysFrame);
+		this.post = new PostChain(device, shaders, targets, bindings, block, lights, rays, shadows, farLamps, timings, layerSampler, lightmapSampler, shadowSampler,
+			raysFrame);
 		reserve(4096);
 		reserveIndices(16384);
 	}
@@ -559,16 +534,12 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** The binding of a texture to a unit for one user of bindings (FOR_...), the same object as last time when nothing differs. */
 	private TextureBinding bound(int user, int unit, GpuTexture texture, GpuSampler sampler) {
-		TextureBinding kept = keptBindings[user * 16 + unit];
-		if (kept == null || kept.texture() != texture || kept.sampler() != sampler)
-			kept = keptBindings[user * 16 + unit] = new TextureBinding(unit, texture, sampler);
-		return kept;
+		return bindings.bound(user, unit, texture, sampler);
 	}
 
 	/** The list a pass's textures are put in: one list, emptied here, so a pass must have drawn with it before the next asks. */
 	private ArrayList<TextureBinding> textures() {
-		textureList.clear();
-		return textureList;
+		return bindings.textures();
 	}
 
 	/** The game is about to draw a frame's world: the counts for the overlay start again. */
@@ -579,7 +550,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		trianglesDrawn = trianglesThisFrame;
 		shadows.frameEnded();
 		lights.frameEnded();
-		foreignRelit = false;
+		post.frameBegun();
 		sectionsThisFrame = callsThisFrame = 0;
 		trianglesThisFrame = 0;
 		timings.endFrame();
@@ -702,16 +673,16 @@ public final class TerrainRenderer implements AutoCloseable {
 			timings.begin(MOTION);
 			device.pushDebugGroup("motion vectors");
 			List<TextureBinding> read = textures();
-			read.add(bound(FOR_MOTION, 0, targets.sharedDepth, layerSampler));
-			read.add(bound(FOR_MOTION, 1, targets.depthCopy, layerSampler));
-			read.add(bound(FOR_MOTION, 2, targets.albedo, layerSampler));
+			read.add(bound(PassBindings.FOR_MOTION, 0, targets.sharedDepth, layerSampler));
+			read.add(bound(PassBindings.FOR_MOTION, 1, targets.depthCopy, layerSampler));
+			read.add(bound(PassBindings.FOR_MOTION, 2, targets.albedo, layerSampler));
 			device.drawFullscreen(motionProgram, motionTarget, read, uniforms);
 			device.popDebugGroup();
 			timings.end(MOTION);
 			motionValid = true;
 			if (debugLayer == DebugLayer.MOTION) {
 				List<TextureBinding> shown = textures();
-				shown.add(bound(FOR_MOTION, 3, motion, layerSampler));
+				shown.add(bound(PassBindings.FOR_MOTION, 3, motion, layerSampler));
 				device.drawFullscreen(motionViewProgram, frameColourTarget(view), shown, uniforms);
 			}
 		} finally {
@@ -815,7 +786,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * the hand) has been relit by the engine, with the light sources it was given among the light.
 	 */
 	public boolean foreignRelit() {
-		return foreignRelit;
+		return post.foreignRelit();
 	}
 
 	/** How many light sources the lighting pass was given in the last frame. */
@@ -924,7 +895,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				lastView = view;
 				// (a new frame: the blended sections are gathered afresh for it)
 				blendedGathered = false;
-				foreignRelit = false;
+				post.frameBegun();
 				rays.frameBegun();
 				takeMotionView(view);
 				lights.choose(view, settings, rays.usable());
@@ -988,11 +959,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		writeUniforms(view, 0);
 		if (sections) {
 			pyramidList.clear();
-			pyramidList.add(bound(FOR_CULL, 0, targets.pyramid, layerSampler));
+			pyramidList.add(bound(PassBindings.FOR_CULL, 0, targets.pyramid, layerSampler));
 			atlasList.clear();
-			atlasList.add(bound(FOR_GBUFFER, 0, texture(view.atlasHandle(), true), atlasSampler));
-			atlasList.add(bound(FOR_GBUFFER, 1, normalAtlas, atlasSampler));
-			atlasList.add(bound(FOR_GBUFFER, 2, specularAtlas, atlasSampler));
+			atlasList.add(bound(PassBindings.FOR_GBUFFER, 0, texture(view.atlasHandle(), true), atlasSampler));
+			atlasList.add(bound(PassBindings.FOR_GBUFFER, 1, normalAtlas, atlasSampler));
+			atlasList.add(bound(PassBindings.FOR_GBUFFER, 2, specularAtlas, atlasSampler));
 			List<TextureBinding> pyramidTexture = pyramidList, atlasTexture = atlasList;
 			int groups = (table.slotCount() + 63) / 64;
 
@@ -1013,7 +984,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				// each level is made from the one above; the first from the frame's depth
 				writePass(Math.max(0, level - 1));
 				sourceList.clear();
-				sourceList.add(level == 0 ? bound(FOR_PYRAMID, 0, targets.sharedDepth, layerSampler) : pyramidList.get(0));
+				sourceList.add(level == 0 ? bound(PassBindings.FOR_PYRAMID, 0, targets.sharedDepth, layerSampler) : pyramidList.get(0));
 				int width = Math.max(1, targets.pyramid.width() >> level), height = Math.max(1, targets.pyramid.height() >> level);
 				device.dispatchCompute(pyramidProgram, List.of(), sourceList, targets.pyramidTargets.get(level), uniforms, (width + 7) / 8, (height + 7) / 8, 1);
 			}
@@ -1071,26 +1042,26 @@ public final class TerrainRenderer implements AutoCloseable {
 		device.pushDebugGroup("terrain resolve");
 		timings.begin(RESOLVE);
 		List<TextureBinding> layers = textures();
-		layers.add(bound(FOR_RESOLVE, 0, targets.albedo, layerSampler));
-		layers.add(bound(FOR_RESOLVE, 1, targets.normal, layerSampler));
-		layers.add(bound(FOR_RESOLVE, 2, targets.material, layerSampler));
-		layers.add(bound(FOR_RESOLVE, 3, targets.light, layerSampler));
-		layers.add(bound(FOR_RESOLVE, 4, targets.depthCopy, layerSampler));
-		layers.add(bound(FOR_RESOLVE, 5, texture(view.lightmapHandle(), false), lightmapSampler));
+		layers.add(bound(PassBindings.FOR_RESOLVE, 0, targets.albedo, layerSampler));
+		layers.add(bound(PassBindings.FOR_RESOLVE, 1, targets.normal, layerSampler));
+		layers.add(bound(PassBindings.FOR_RESOLVE, 2, targets.material, layerSampler));
+		layers.add(bound(PassBindings.FOR_RESOLVE, 3, targets.light, layerSampler));
+		layers.add(bound(PassBindings.FOR_RESOLVE, 4, targets.depthCopy, layerSampler));
+		layers.add(bound(PassBindings.FOR_RESOLVE, 5, texture(view.lightmapHandle(), false), lightmapSampler));
 		if (shadows.active()) {
-			layers.add(bound(FOR_RESOLVE, 6, shadows.depth(0), shadowSampler));
-			layers.add(bound(FOR_RESOLVE, 7, shadows.depth(1), shadowSampler));
+			layers.add(bound(PassBindings.FOR_RESOLVE, 6, shadows.depth(0), shadowSampler));
+			layers.add(bound(PassBindings.FOR_RESOLVE, 7, shadows.depth(1), shadowSampler));
 		}
 		if (lights.lightShadows != null)
-			layers.add(bound(FOR_RESOLVE, 8, lights.lightShadows, shadowSampler));
-		layers.add(bound(FOR_RESOLVE, 9, targets.history, layerSampler));
+			layers.add(bound(PassBindings.FOR_RESOLVE, 8, lights.lightShadows, shadowSampler));
+		layers.add(bound(PassBindings.FOR_RESOLVE, 9, targets.history, layerSampler));
 		if (lights.lightCells != null)
-			layers.add(bound(FOR_RESOLVE, 11, lights.lightCells, layerSampler));
+			layers.add(bound(PassBindings.FOR_RESOLVE, 11, lights.lightCells, layerSampler));
 		farLamps.bind(layers, layerSampler);
 		// (solid terrain reads the drawn maps where it has no traced answer, as before: far terrain among it, when far terrain
 		// is not in the rays' world; when it is, nothing reads the far map in a frame with traced answers)
 		if (farShadowActive)
-			layers.add(bound(FOR_RESOLVE, 13, far.shadowTexture(), shadowSampler));
+			layers.add(bound(PassBindings.FOR_RESOLVE, 13, far.shadowTexture(), shadowSampler));
 		rays.bindForLighting(layers);
 		device.drawFullscreen(resolveProgram, null, layers, uniforms);
 		timings.end(RESOLVE);
@@ -1116,9 +1087,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (structures.structureCount() > 0) {
 			writeUniforms(view, 0);
 			List<TextureBinding> atlases = textures();
-			atlases.add(bound(FOR_GBUFFER, 0, texture(view.atlasHandle(), true), atlasSampler));
-			atlases.add(bound(FOR_GBUFFER, 1, normalAtlas, atlasSampler));
-			atlases.add(bound(FOR_GBUFFER, 2, specularAtlas, atlasSampler));
+			atlases.add(bound(PassBindings.FOR_GBUFFER, 0, texture(view.atlasHandle(), true), atlasSampler));
+			atlases.add(bound(PassBindings.FOR_GBUFFER, 1, normalAtlas, atlasSampler));
+			atlases.add(bound(PassBindings.FOR_GBUFFER, 2, specularAtlas, atlasSampler));
 			device.pushDebugGroup("moving structures");
 			structures.drawGbuffer(targets.gbuffer, atlases, uniforms, steady(view), view.cameraX(), view.cameraY(), view.cameraZ());
 			device.popDebugGroup();
@@ -1391,24 +1362,24 @@ public final class TerrainRenderer implements AutoCloseable {
 		timings.begin(SHAFTS);
 		device.pushDebugGroup("light in the air");
 		List<TextureBinding> asked = textures();
-		asked.add(bound(FOR_SHAFTS, 0, targets.sharedDepth, layerSampler));
+		asked.add(bound(PassBindings.FOR_SHAFTS, 0, targets.sharedDepth, layerSampler));
 		// (with rays, the sun's maps traced by rays: the air is lit as the rays find the sun reaches it)
-		asked.add(bound(FOR_SHAFTS, 6, rays.sunMap(0), shadowSampler));
-		asked.add(bound(FOR_SHAFTS, 7, rays.sunMap(1), shadowSampler));
+		asked.add(bound(PassBindings.FOR_SHAFTS, 6, rays.sunMap(0), shadowSampler));
+		asked.add(bound(PassBindings.FOR_SHAFTS, 7, rays.sunMap(1), shadowSampler));
 		if (lights.lightCount > 0) {
-			asked.add(bound(FOR_SHAFTS, 1, targets.depthCopy, layerSampler));
-			asked.add(bound(FOR_SHAFTS, 2, targets.normal, layerSampler));
-			asked.add(bound(FOR_SHAFTS, 3, targets.light, layerSampler));
+			asked.add(bound(PassBindings.FOR_SHAFTS, 1, targets.depthCopy, layerSampler));
+			asked.add(bound(PassBindings.FOR_SHAFTS, 2, targets.normal, layerSampler));
+			asked.add(bound(PassBindings.FOR_SHAFTS, 3, targets.light, layerSampler));
 			// (the rays' answers as kept aside for the air: the tracer's image holds the late rays' by now)
 			if (rays.tracedLight() != null && rays.airLampsMade())
-				asked.add(bound(FOR_SHAFTS, 4, rays.airLamps(), layerSampler));
+				asked.add(bound(PassBindings.FOR_SHAFTS, 4, rays.airLamps(), layerSampler));
 			else if (lights.lightShadows != null)
-				asked.add(bound(FOR_SHAFTS, 8, lights.lightShadows, shadowSampler));
+				asked.add(bound(PassBindings.FOR_SHAFTS, 8, lights.lightShadows, shadowSampler));
 		}
 		device.drawFullscreen(volumetricProgram, targets.shaftsTarget, asked, uniforms);
 		// laid over the frame, smoothed between its pixels (the lightmap's sampler is the one that blends neighbours)
 		List<TextureBinding> laid = textures();
-		laid.add(bound(FOR_BLIT, 0, targets.shafts, lightmapSampler));
+		laid.add(bound(PassBindings.FOR_BLIT, 0, targets.shafts, lightmapSampler));
 		device.drawFullscreenBlended(blitProgram, null, laid, uniforms);
 		device.popDebugGroup();
 		timings.end(SHAFTS);
@@ -1433,7 +1404,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		// alone, so that depth is attached to nothing being drawn into and is read as it lies. (They were drawn into the
 		// game's own framebuffer, which has it attached, and so read a copy of it made each frame: review TR8.)
 		List<TextureBinding> read = textures();
-		read.add(bound(FOR_CLOUDS, 0, targets.sharedDepth, layerSampler));
+		read.add(bound(PassBindings.FOR_CLOUDS, 0, targets.sharedDepth, layerSampler));
 		device.drawFullscreenBlended(cloudsProgram, frameColourTarget(view), read, uniforms);
 		device.popDebugGroup();
 		timings.end(CLOUDS);
@@ -1504,7 +1475,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (frameTarget == null || frameTargetColour != view.colorHandle()) {
 			if (frameTarget != null)
 				frameTarget.close();
-			frameTarget = device.createFramebuffer(new FramebufferDesc("the frame's colour", List.of(frameColor(view)), null));
+			frameTarget = device.createFramebuffer(new FramebufferDesc("the frame's colour", List.of(targets.frameColor(view)), null));
 			frameTargetColour = view.colorHandle();
 		}
 		return frameTarget;
@@ -1518,89 +1489,16 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 	}
 
-	private GpuTexture frameColor(View view) {
-		if (frameColor == null || frameColorHandle != view.colorHandle()) {
-			frameColor = device.importTexture("game colour", view.colorHandle());
-			frameColorHandle = view.colorHandle();
-		}
-		return frameColor;
-	}
-
-	/**
-	 * Keeps the picture as it stands now, with the solid world relit, the blended terrain drawn and the light in the air
-	 * laid over both, for the next frame's reflections to read; and the view it was drawn from, so a point can be found
-	 * in it again.
-	 */
-	/**
-	 * Bloom: what gives off light glows beyond its own outline. Drawn last, over everything, and after the picture has
-	 * been kept for the next frame's reflections (which would otherwise bloom a second time).
-	 */
-	private void drawBloom(View view) {
-		if (settings.bloom() <= 0 || !settings.engineLighting() || layerShown() || !targets.fits(view))
-			return;
-		device.pushDebugGroup("bloom");
-		device.drawFullscreen(bloomBrightProgram, targets.bloomTarget[0], List.of(new TextureBinding(0, frameColor(view), layerSampler), new TextureBinding(1, targets.light, layerSampler),
-			new TextureBinding(2, targets.albedo, layerSampler), new TextureBinding(3, targets.sharedDepth, layerSampler), new TextureBinding(4, targets.depthCopy, layerSampler),
-			new TextureBinding(5, targets.handBefore, layerSampler), new TextureBinding(6, targets.blendedGlow, layerSampler)), uniforms);
-		// spread a little: across into the spare, down into "near"
-		device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler)), uniforms);
-		device.drawFullscreen(bloomDownProgram, targets.bloomTarget[0], List.of(new TextureBinding(0, targets.bloom[2], lightmapSampler)), uniforms);
-		// and a lot: three times more, from "near" into "wide"
-		device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler)), uniforms);
-		device.drawFullscreen(bloomDownProgram, targets.bloomTarget[1], List.of(new TextureBinding(0, targets.bloom[2], lightmapSampler)), uniforms);
-		for (int more = 0; more < 2; more++) {
-			device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(0, targets.bloom[1], lightmapSampler)), uniforms);
-			device.drawFullscreen(bloomDownProgram, targets.bloomTarget[1], List.of(new TextureBinding(0, targets.bloom[2], lightmapSampler)), uniforms);
-		}
-		device.drawFullscreenBlended(bloomCompositeProgram, null, List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler), new TextureBinding(1, targets.bloom[1], lightmapSampler)),
-			uniforms);
-		device.popDebugGroup();
-	}
-
 	/**
 	 * Keeps the picture as it stands, to know the hand by: call just before the game draws the hand, and
 	 * {@link #relightHand} after it has.
 	 */
 	public void beforeHand() {
-		handBeforeKept = false;
-		View view = lastView;
-		if (view == null || !settings.relightForeign() || !settings.engineLighting() || layerShown() || !targets.fits(view))
-			return;
-		GfxDevice.StateScope scope = device.preserveState();
-		try {
-			device.drawFullscreen(copyProgram, targets.handBeforeTarget, List.of(new TextureBinding(0, frameColor(view), layerSampler)), uniforms);
-			handBeforeKept = true;
-		} finally {
-			scope.close();
-		}
+		post.beforeHand(lastView, settings, layerShown());
 	}
 
-	private void keepHistory(View view) {
-		historyValid = false;
-		if (!settings.reflections() || !settings.engineLighting() || layerShown() && debugLayer != DebugLayer.REFLECTIONS || !targets.fits(view))
-			return;
-		timings.begin(HISTORY);
-		List<TextureBinding> frame = textures();
-		frame.add(bound(FOR_FRAME_COPY, 0, frameColor(view), layerSampler));
-		device.drawFullscreen(copyProgram, targets.historyTarget, frame, uniforms);
-		timings.end(HISTORY);
-		// (without its jitter: a point is found again in the kept picture where it was, not where that frame's shift put it)
-		previousViewProjection.set(steady(view));
-		previousX = view.cameraX();
-		previousY = view.cameraY();
-		previousZ = view.cameraZ();
-		historyValid = true;
-	}
-
-	/**
-	 * Relights what the game and other mods have drawn over the terrain since it was lit: entities, block entities,
-	 * anything drawn with a shader of its own. Run where the game is about to draw its blended terrain, which is after
-	 * all of those. Nothing about how they are drawn is changed; their pixels are found by depth and rewritten.
-	 */
 	/** The view of the frame's last solid pass, for the hand, which is drawn after the world. */
 	private View lastView;
-	/** While the hand is being relit: the block and sky light where the player stands, 0 to 240. Otherwise -1. */
-	private float handBlockLight = -1, handSkyLight;
 
 	/**
 	 * Relights the player's hand, which the game draws after the world and after clearing the frame's depth.
@@ -1609,91 +1507,19 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * @param skyLight   the sky light there, 0 to 15
 	 */
 	public void relightHand(int blockLight, int skyLight) {
-		if (lastView == null || !handBeforeKept)
+		if (lastView == null || !post.takeHandBefore())
 			return;
-		handBeforeKept = false;
 		GfxDevice.StateScope scope = device.preserveState();
 		try {
-			handBlockLight = blockLight * 16;
-			handSkyLight = skyLight * 16;
+			post.handLight(blockLight, skyLight);
 			writeUniforms(lastView, 0);
-			relightForeign(lastView, false);
+			post.relightForeign(lastView, settings, layerShown(), false);
 			// a light carried glows, and its glow is spread as the glow of the world was (which is done by now)
 			if (settings.heldReach() > 0 && settings.heldSides() != 0)
-				drawBloom(lastView);
+				post.drawBloom(lastView, settings, layerShown());
 		} finally {
-			handBlockLight = -1;
+			post.handDone();
 			scope.close();
-		}
-	}
-
-	private void relightForeign(View view) {
-		relightForeign(view, true);
-	}
-
-	/** -Daetheris.relightCopy=true relights by way of a copy, as it used to be done (see relightForeign). */
-	private static final boolean FOREIGN_COPY = Boolean.getBoolean("aetheris.relightCopy");
-
-	/** The copy's textures, made only when the copy is used; two more the size of the frame. */
-	private void ensureForeignCopy() {
-		if (foreignTarget != null)
-			return;
-		foreignColor = targets.layer("foreign colour", TextureFormat.RGBA8);
-		foreignDepth = targets.layer("foreign depth", TextureFormat.R32F);
-		foreignTarget = device.createFramebuffer(new FramebufferDesc("foreign copy", List.of(foreignColor, foreignDepth), null));
-	}
-
-	private void relightForeign(View view, boolean timed) {
-		if (!settings.relightForeign() || !settings.engineLighting() || layerShown() || !targets.fits(view))
-			return;
-		frameColor(view);
-		if (timed)
-			timings.begin(FOREIGN);
-		device.pushDebugGroup("relight foreign geometry");
-		List<TextureBinding> textures = textures();
-		if (FOREIGN_COPY) {
-			// the old way, kept for a driver that will not let a pass read the pixel it writes: copy the pixels aside first
-			ensureForeignCopy();
-			device.clearColor(foreignTarget, 0, 0, 0, 0, 0);
-			device.clearColor(foreignTarget, 1, 1, 0, 0, 0);
-			device.drawFullscreen(foreignCopyProgram, foreignTarget, List.of(new TextureBinding(0, frameColor, layerSampler),
-				new TextureBinding(1, targets.sharedDepth, layerSampler), new TextureBinding(2, targets.albedo, layerSampler), new TextureBinding(3, targets.depthCopy, layerSampler)),
-				uniforms);
-			textures.add(bound(FOR_FOREIGN, 0, foreignColor, layerSampler));
-			textures.add(bound(FOR_FOREIGN, 1, foreignDepth, layerSampler));
-			textures.add(bound(FOR_FOREIGN, 2, targets.albedo, layerSampler));
-			textures.add(bound(FOR_FOREIGN, 3, targets.light, layerSampler));
-			textures.add(bound(FOR_FOREIGN, 5, texture(view.lightmapHandle(), false), lightmapSampler));
-		} else {
-			// One pass, over the frame itself: each pixel reads its own colour and depth from the frame and, if someone
-			// other than the engine drew it, writes it back relit. (There used to be a pass before this one that copied
-			// those pixels into two more frame-sized textures, only so that this one could read them.)
-			device.readOwnPixels();
-			textures.add(bound(FOR_FOREIGN, 0, frameColor, layerSampler));
-			textures.add(bound(FOR_FOREIGN, 1, targets.sharedDepth, layerSampler));
-			textures.add(bound(FOR_FOREIGN, 2, targets.albedo, layerSampler));
-			textures.add(bound(FOR_FOREIGN, 3, targets.light, layerSampler));
-			textures.add(bound(FOR_FOREIGN, 4, targets.depthCopy, layerSampler));
-			textures.add(bound(FOR_FOREIGN, 9, targets.handBefore, layerSampler));
-			textures.add(bound(FOR_FOREIGN, 5, texture(view.lightmapHandle(), false), lightmapSampler));
-		}
-		if (shadows.active()) {
-			// (with rays, the sun's maps traced by rays, for the hand and what has no late ray of its own)
-			textures.add(bound(FOR_FOREIGN, 6, rays.sunMap(0), shadowSampler));
-			textures.add(bound(FOR_FOREIGN, 7, rays.sunMap(1), shadowSampler));
-		}
-		if (lights.lightShadows != null)
-			textures.add(bound(FOR_FOREIGN, 8, lights.lightShadows, shadowSampler));
-		if (lights.lightCells != null)
-			textures.add(bound(FOR_FOREIGN, 11, lights.lightCells, layerSampler));
-		farLamps.bind(textures, layerSampler);
-		if (rays.lateRays() != null)
-			textures.add(bound(FOR_FOREIGN, 12, rays.lateRays(), layerSampler));
-		device.drawFullscreen(foreignLightProgram, null, textures, uniforms);
-		device.popDebugGroup();
-		if (timed) {
-			timings.end(FOREIGN);
-			foreignRelit = true;
 		}
 	}
 
@@ -1706,7 +1532,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.LATE_RAYS);
 			writeUniforms(view, 0);
 		}
-		relightForeign(view);
+		post.relightForeign(view, settings, layerShown(), true);
 		// Glowing text the engine draws (the signs': PreparedText), after the relighting, which leaves it as the game draws
 		// it, and before the water and glass, through which it is seen
 		if (afterRelight != null)
@@ -1722,9 +1548,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			if (!items.isEmpty() || structures.anyBlended()) {
 				// water bends the view of what is behind it, so it needs that picture to read while it is itself being drawn
 				if (targets.fits(view)) {
-					List<TextureBinding> frame = textures();
-					frame.add(bound(FOR_FRAME_COPY, 0, frameColor(view), layerSampler));
-					device.drawFullscreen(copyProgram, targets.behindWaterTarget, frame, uniforms);
+					post.copyFrame(view, targets.behindWaterTarget);
 				}
 				// (the blended pass reads last frame's picture for its reflections; this frame's is kept once it has)
 				drawTranslucentSections(view);
@@ -1736,9 +1560,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		// The light in the air is laid over everything, the water and glass included, so it comes after them. (It came
 		// before them at first, and near water, which it never reached, did not match far water, which it did.)
 		drawVolumetric(view);
-		keepHistory(view);
+		post.keepHistory(view, settings, layerShown() && debugLayer != DebugLayer.REFLECTIONS);
 		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.BLOOM);
-		drawBloom(view);
+		post.drawBloom(view, settings, layerShown());
 		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.BLOOM);
 	}
 
@@ -1747,29 +1571,29 @@ public final class TerrainRenderer implements AutoCloseable {
 		items.sort(FARTHEST_FIRST);
 		device.pushDebugGroup("terrain translucent");
 		List<TextureBinding> textures = textures();
-		textures.add(bound(FOR_FORWARD, 0, texture(view.atlasHandle(), true), atlasSampler));
-		textures.add(bound(FOR_FORWARD, 1, texture(view.lightmapHandle(), false), lightmapSampler));
-		textures.add(bound(FOR_FORWARD, 2, normalAtlas, atlasSampler));
-		textures.add(bound(FOR_FORWARD, 3, specularAtlas, atlasSampler));
+		textures.add(bound(PassBindings.FOR_FORWARD, 0, texture(view.atlasHandle(), true), atlasSampler));
+		textures.add(bound(PassBindings.FOR_FORWARD, 1, texture(view.lightmapHandle(), false), lightmapSampler));
+		textures.add(bound(PassBindings.FOR_FORWARD, 2, normalAtlas, atlasSampler));
+		textures.add(bound(PassBindings.FOR_FORWARD, 3, specularAtlas, atlasSampler));
 		if (shadows.active()) {
 			// (with rays, the sun's maps traced by rays, for a surface behind the nearest one at a pixel)
-			textures.add(bound(FOR_FORWARD, 6, rays.sunMap(0), shadowSampler));
-			textures.add(bound(FOR_FORWARD, 7, rays.sunMap(1), shadowSampler));
+			textures.add(bound(PassBindings.FOR_FORWARD, 6, rays.sunMap(0), shadowSampler));
+			textures.add(bound(PassBindings.FOR_FORWARD, 7, rays.sunMap(1), shadowSampler));
 		}
 		if (rays.lateRays() != null) {
-			textures.add(bound(FOR_FORWARD, 13, rays.lateRays(), layerSampler));
-			textures.add(bound(FOR_FORWARD, 14, rays.waterDepth(), layerSampler));
+			textures.add(bound(PassBindings.FOR_FORWARD, 13, rays.lateRays(), layerSampler));
+			textures.add(bound(PassBindings.FOR_FORWARD, 14, rays.waterDepth(), layerSampler));
 		}
 		if (lights.lightShadows != null)
-			textures.add(bound(FOR_FORWARD, 8, lights.lightShadows, shadowSampler));
+			textures.add(bound(PassBindings.FOR_FORWARD, 8, lights.lightShadows, shadowSampler));
 		if (targets.gbuffer != null) {
 			// (the solid terrain's depth says by itself where there is solid terrain: the layer is cleared to "none")
-			textures.add(bound(FOR_FORWARD, 4, targets.depthCopy, layerSampler));
-			textures.add(bound(FOR_FORWARD, 9, targets.history, layerSampler));
-			textures.add(bound(FOR_FORWARD, 12, targets.behindWater, lightmapSampler));
+			textures.add(bound(PassBindings.FOR_FORWARD, 4, targets.depthCopy, layerSampler));
+			textures.add(bound(PassBindings.FOR_FORWARD, 9, targets.history, layerSampler));
+			textures.add(bound(PassBindings.FOR_FORWARD, 12, targets.behindWater, lightmapSampler));
 		}
 		if (lights.lightCells != null)
-			textures.add(bound(FOR_FORWARD, 11, lights.lightCells, layerSampler));
+			textures.add(bound(PassBindings.FOR_FORWARD, 11, lights.lightCells, layerSampler));
 		farLamps.bind(textures, layerSampler);
 		if (rays.tracedMirror() != null)
 			textures.add(new TextureBinding(5, rays.tracedMirror(), layerSampler));
@@ -1779,7 +1603,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			if (blendedTarget == null || blendedTargetColour != view.colorHandle()) {
 				if (blendedTarget != null)
 					blendedTarget.close();
-				blendedTarget = device.createFramebuffer(new FramebufferDesc("blended terrain and its glow", List.of(frameColor(view), targets.blendedGlow), targets.sharedDepth));
+				blendedTarget = device.createFramebuffer(new FramebufferDesc("blended terrain and its glow", List.of(targets.frameColor(view), targets.blendedGlow), targets.sharedDepth));
 				blendedTargetColour = view.colorHandle();
 			}
 			device.clearColor(blendedTarget, 1, 0, 0, 0, 0);
@@ -1886,9 +1710,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		u.putInt(FrameUniforms.CULL, table.slotCount()).putInt(FrameUniforms.CULL + 4, blockCapacity).putInt(FrameUniforms.CULL + 8, listCapacity).putInt(FrameUniforms.CULL + 12, pass);
 		u.putFloat(FrameUniforms.PYRAMID, targets.pyramid == null ? 1 : targets.pyramid.width()).putFloat(FrameUniforms.PYRAMID + 4, targets.pyramid == null ? 1 : targets.pyramid.height())
-			.putFloat(FrameUniforms.PYRAMID + 8, targets.pyramidLevels).putFloat(FrameUniforms.PYRAMID + 12, handBlockLight >= 0 ? 1 + 2 * (settings.heldReach() > 0 ? settings.heldSides() : 0) + Math.min(settings.heldReach(), 15) / 16 : 0);
-		if (handBlockLight >= 0)
-			u.putFloat(FrameUniforms.SUN_DIRECTION + 12, handBlockLight).putFloat(FrameUniforms.SUN_COLOR + 12, handSkyLight);
+			.putFloat(FrameUniforms.PYRAMID + 8, targets.pyramidLevels);
+		// (the hand's light while it is relit, over the sun's fourth numbers; and the picture kept for reflections)
+		post.putUniforms(u, view, settings);
 		// How much of a day this is, by the game's own light from the sky and not by the sun's strength: at dawn the game's
 		// light is at its day level well before the sun is up to strength, and exposure that waited for the sun left the
 		// morning a quarter brighter than vanilla.
@@ -1905,11 +1729,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		lights.putUniforms(u, view, settings);
 		u.putFloat(FrameUniforms.DEPTH_SCALE, view.depthScale()).putFloat(FrameUniforms.DEPTH_SCALE + 4, view.depthOffset()).putFloat(FrameUniforms.DEPTH_SCALE + 8, settings.volumetric()).putFloat(FrameUniforms.DEPTH_SCALE + 12, rays.lateRays() != null ? 1 : 0);
 		rays.putUniforms(u, settings, farTraced());
-		previousViewProjection.get(FrameUniforms.PREVIOUS_VIEW_PROJECTION, u);
 		for (int i = 0; i < 4; i++)
 			u.putFloat(FrameUniforms.BEND_HEAT + i * 4, bendHeat[i]).putFloat(FrameUniforms.BEND_PORTAL + i * 4, bendPortal[i]);
-		u.putFloat(FrameUniforms.REFLECTION, (float) (view.cameraX() - previousX)).putFloat(FrameUniforms.REFLECTION + 4, (float) (view.cameraY() - previousY))
-			.putFloat(FrameUniforms.REFLECTION + 8, (float) (view.cameraZ() - previousZ)).putFloat(FrameUniforms.REFLECTION + 12, historyValid && settings.reflections() && settings.engineLighting() ? 1 : 0);
 		shadows.putUniforms(u, settings);
 		u.putFloat(FrameUniforms.SHADOW_FAR, farShadowActive ? 1 : 0).putFloat(FrameUniforms.SHADOW_FAR + 4, 1f / far.shadowSize()).putFloat(FrameUniforms.SHADOW_FAR + 8, far.shadowTexelBlocks()).putFloat(FrameUniforms.SHADOW_FAR + 12, settings.bloom());
 		boolean farDrawn = far.drawing();
@@ -1958,9 +1779,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			return;
 		closeGbuffer();
 		targets.make(view);
-		handBeforeKept = false;
-		historyValid = false;
-		frameColor = null;
+		post.targetsRemade();
 	}
 
 	/**
@@ -1978,12 +1797,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		// (the motion vectors are the frame's size too, and the frame's colour framebuffer is over the game's old texture)
 		closeMotion();
 		closeFrameTarget();
-		if (foreignTarget != null) {
-			foreignTarget.close();
-			foreignColor.close();
-			foreignDepth.close();
-			foreignTarget = null;
-		}
+		post.closeTargets();
 		if (blendedTarget != null)
 			blendedTarget.close();
 		blendedTarget = null;
@@ -2144,19 +1958,12 @@ public final class TerrainRenderer implements AutoCloseable {
 		motionProgram.close();
 		motionViewProgram.close();
 		shadowProgram.close();
-		if (foreignCopyProgram != null)
-			foreignCopyProgram.close();
-		copyProgram.close();
+		post.close();
 		preparedText.close();
 		skyProgram.close();
 		cloudsProgram.close();
 		volumetricProgram.close();
 		blitProgram.close();
-		bloomBrightProgram.close();
-		bloomCompositeProgram.close();
-		bloomAcrossProgram.close();
-		bloomDownProgram.close();
-		foreignLightProgram.close();
 		cullProgram.close();
 		pyramidProgram.close();
 		rays.close();

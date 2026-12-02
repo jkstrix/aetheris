@@ -59,6 +59,9 @@ final class GbufferTargets {
 	GpuTexture pyramid;
 	int pyramidLevels;
 	List<List<ImageBinding>> pyramidTargets;
+	/** The game's own colour texture, looked up again only when the game has replaced it (or the targets were made again). */
+	private GpuTexture frameColor;
+	private long frameColorHandle = -1;
 
 	GbufferTargets(GfxDevice device) {
 		this.device = device;
@@ -104,6 +107,7 @@ final class GbufferTargets {
 		for (int level = 0; level < pyramidLevels; level++)
 			levels.add(List.of(new ImageBinding(0, pyramid, level)));
 		pyramidTargets = levels;
+		frameColor = null;
 		if (!gbuffer.isComplete())
 			throw new IllegalStateException("the G-buffer could not be built on the game's depth buffer: " + gbuffer.status());
 	}
@@ -114,6 +118,15 @@ final class GbufferTargets {
 	 */
 	void remade() {
 		depthHandle = -1;
+	}
+
+	/** The game's own colour texture, as this view has it. */
+	GpuTexture frameColor(TerrainRenderer.View view) {
+		if (frameColor == null || frameColorHandle != view.colorHandle()) {
+			frameColor = device.importTexture("game colour", view.colorHandle());
+			frameColorHandle = view.colorHandle();
+		}
+		return frameColor;
 	}
 
 	/** A texture of the frame's size, as the targets were last made. */

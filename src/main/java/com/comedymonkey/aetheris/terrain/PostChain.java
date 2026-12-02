@@ -1,0 +1,311 @@
+package com.comedymonkey.aetheris.terrain;
+
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.Map;
+
+import org.joml.Matrix4f;
+
+import com.comedymonkey.aetheris.diag.StageTimings;
+import com.comedymonkey.aetheris.gfx.api.FramebufferDesc;
+import com.comedymonkey.aetheris.gfx.api.GfxDevice;
+import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuFramebuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuProgram;
+import com.comedymonkey.aetheris.gfx.api.GpuSampler;
+import com.comedymonkey.aetheris.gfx.api.GpuTexture;
+import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
+import com.comedymonkey.aetheris.gfx.api.TextureBinding;
+import com.comedymonkey.aetheris.gfx.api.TextureFormat;
+import com.comedymonkey.aetheris.shader.GlslPreprocessor;
+
+/**
+ * What the terrain renderer does to the picture once the world is lit: relights what the game and other mods drew over
+ * the terrain ({@link #relightForeign}), and the hand by the same pass; keeps the picture for the next frame's
+ * reflections ({@link #keepHistory}) and the picture before the hand, to know the hand by ({@link #beforeHand}); and
+ * draws bloom ({@link #drawBloom}). The renderer calls each where the frame has come to it.
+ */
+final class PostChain {
+	/** -Daetheris.relightCopy=true relights by way of a copy, as it used to be done (see relightForeign). */
+	private static final boolean FOREIGN_COPY = Boolean.getBoolean("aetheris.relightCopy");
+
+	private final GfxDevice device;
+	private final GbufferTargets targets;
+	private final PassBindings bindings;
+	private final GpuBuffer uniforms;
+	private final ChosenLights lights;
+	private final FrameRays rays;
+	private final SunShadowMaps shadows;
+	private final FarLamps farLamps;
+	private final StageTimings timings;
+	private final GpuSampler layerSampler, lightmapSampler, shadowSampler;
+	private final FrameRays.Frame frame;
+	// the copy of the picture (util/copy.frag), the relight and the copy before it the old way (foreign/light.frag,
+	// foreign/copy.frag), and bloom's passes
+	private final GpuProgram copyProgram, foreignCopyProgram, foreignLightProgram, bloomBrightProgram, bloomCompositeProgram, bloomAcrossProgram,
+		bloomDownProgram;
+	// what the game and mods drew over the terrain, copied aside to be relit the old way (FOREIGN_COPY)
+	private GpuTexture foreignColor, foreignDepth;
+	private GpuFramebuffer foreignTarget;
+	/** Whether the picture before the hand (GbufferTargets.handBefore) was kept this frame. */
+	private boolean handBeforeKept;
+	/** Whether the picture kept for reflections (GbufferTargets.history) holds last frame's, seen from previousViewProjection. */
+	private boolean historyValid;
+	/** The view the picture kept for reflections was seen from, without its jitter, and where the camera was. */
+	private final Matrix4f previousViewProjection = new Matrix4f();
+	private double previousX, previousY, previousZ;
+	/** While the hand is being relit: the block and sky light where the player stands, 0 to 240. Otherwise -1. */
+	private float handBlockLight = -1, handSkyLight;
+	/** Whether what the game and other mods drew over the terrain has been relit this frame (not counting the hand). */
+	private boolean foreignRelit;
+
+	PostChain(GfxDevice device, GlslPreprocessor.SourceLoader shaders, GbufferTargets targets, PassBindings bindings, FrameUniforms block, ChosenLights lights,
+		FrameRays rays, SunShadowMaps shadows, FarLamps farLamps, StageTimings timings, GpuSampler layerSampler, GpuSampler lightmapSampler,
+		GpuSampler shadowSampler, FrameRays.Frame frame) {
+		this.device = device;
+		this.targets = targets;
+		this.bindings = bindings;
+		this.uniforms = block.buffer;
+		this.lights = lights;
+		this.rays = rays;
+		this.shadows = shadows;
+		this.farLamps = farLamps;
+		this.timings = timings;
+		this.layerSampler = layerSampler;
+		this.lightmapSampler = lightmapSampler;
+		this.shadowSampler = shadowSampler;
+		this.frame = frame;
+		this.foreignCopyProgram = FOREIGN_COPY ? program(shaders, "foreign/copy", "lib/fullscreen.vert", "foreign/copy.frag") : null;
+		this.foreignLightProgram = device.createProgram(ProgramDesc.graphics("foreign/light",
+			GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("foreign/light.frag", shaders, FOREIGN_COPY ? Map.of("FOREIGN_COPY", "") : Map.of()).source()));
+		this.copyProgram = program(shaders, "util/copy", "lib/fullscreen.vert", "util/copy.frag");
+		this.bloomBrightProgram = program(shaders, "bloom/bright", "lib/fullscreen.vert", "bloom/bright.frag");
+		this.bloomCompositeProgram = program(shaders, "bloom/composite", "lib/fullscreen.vert", "bloom/composite.frag");
+		this.bloomAcrossProgram = device.createProgram(ProgramDesc.graphics("bloom/blur across", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("bloom/blur.frag", shaders, Map.of("HORIZONTAL", "")).source()));
+		this.bloomDownProgram = program(shaders, "bloom/blur down", "lib/fullscreen.vert", "bloom/blur.frag");
+	}
+
+	private GpuProgram program(GlslPreprocessor.SourceLoader shaders, String name, String vertex, String fragment) {
+		return device.createProgram(ProgramDesc.graphics(name, GlslPreprocessor.process(vertex, shaders, Map.of()).source(),
+			GlslPreprocessor.process(fragment, shaders, Map.of()).source()));
+	}
+
+	/**
+	 * Whether what the game and other mods drew over the terrain this frame (entities, block entities and the like, not
+	 * the hand) has been relit, with the light sources it was given among the light.
+	 */
+	boolean foreignRelit() {
+		return foreignRelit;
+	}
+
+	/** A new frame: nothing has been relit in it yet. */
+	void frameBegun() {
+		foreignRelit = false;
+	}
+
+	/** The G-buffer's targets were made again: neither the picture before the hand nor the one for reflections is in them. */
+	void targetsRemade() {
+		handBeforeKept = false;
+		historyValid = false;
+	}
+
+	/**
+	 * Bloom: what gives off light glows beyond its own outline. Drawn last, over everything, and after the picture has
+	 * been kept for the next frame's reflections (which would otherwise bloom a second time).
+	 */
+	void drawBloom(TerrainRenderer.View view, RendererSettings settings, boolean layerShown) {
+		if (settings.bloom() <= 0 || !settings.engineLighting() || layerShown || !targets.fits(view))
+			return;
+		device.pushDebugGroup("bloom");
+		device.drawFullscreen(bloomBrightProgram, targets.bloomTarget[0], List.of(new TextureBinding(0, targets.frameColor(view), layerSampler), new TextureBinding(1, targets.light, layerSampler),
+			new TextureBinding(2, targets.albedo, layerSampler), new TextureBinding(3, targets.sharedDepth, layerSampler), new TextureBinding(4, targets.depthCopy, layerSampler),
+			new TextureBinding(5, targets.handBefore, layerSampler), new TextureBinding(6, targets.blendedGlow, layerSampler)), uniforms);
+		// spread a little: across into the spare, down into "near"
+		device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler)), uniforms);
+		device.drawFullscreen(bloomDownProgram, targets.bloomTarget[0], List.of(new TextureBinding(0, targets.bloom[2], lightmapSampler)), uniforms);
+		// and a lot: three times more, from "near" into "wide"
+		device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler)), uniforms);
+		device.drawFullscreen(bloomDownProgram, targets.bloomTarget[1], List.of(new TextureBinding(0, targets.bloom[2], lightmapSampler)), uniforms);
+		for (int more = 0; more < 2; more++) {
+			device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(0, targets.bloom[1], lightmapSampler)), uniforms);
+			device.drawFullscreen(bloomDownProgram, targets.bloomTarget[1], List.of(new TextureBinding(0, targets.bloom[2], lightmapSampler)), uniforms);
+		}
+		device.drawFullscreenBlended(bloomCompositeProgram, null, List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler), new TextureBinding(1, targets.bloom[1], lightmapSampler)),
+			uniforms);
+		device.popDebugGroup();
+	}
+
+	/**
+	 * Keeps the picture as it stands, to know the hand by: just before the game draws the hand, for the frame's last solid
+	 * pass's view ({@code view}, null when there was none).
+	 */
+	void beforeHand(TerrainRenderer.View view, RendererSettings settings, boolean layerShown) {
+		handBeforeKept = false;
+		if (view == null || !settings.relightForeign() || !settings.engineLighting() || layerShown || !targets.fits(view))
+			return;
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			device.drawFullscreen(copyProgram, targets.handBeforeTarget, List.of(new TextureBinding(0, targets.frameColor(view), layerSampler)), uniforms);
+			handBeforeKept = true;
+		} finally {
+			scope.close();
+		}
+	}
+
+	/** Whether the picture before the hand was kept this frame, for the hand to be relit by; it is then used up. */
+	boolean takeHandBefore() {
+		if (!handBeforeKept)
+			return false;
+		handBeforeKept = false;
+		return true;
+	}
+
+	/** While the hand is being relit: the block and sky light where the player stands, 0 to 15. */
+	void handLight(int blockLight, int skyLight) {
+		handBlockLight = blockLight * 16;
+		handSkyLight = skyLight * 16;
+	}
+
+	/** The hand has been relit. */
+	void handDone() {
+		handBlockLight = -1;
+	}
+
+	/** Copies the frame's picture as it stands into a target of the frame's size. */
+	void copyFrame(TerrainRenderer.View view, GpuFramebuffer target) {
+		List<TextureBinding> picture = bindings.textures();
+		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, targets.frameColor(view), layerSampler));
+		device.drawFullscreen(copyProgram, target, picture, uniforms);
+	}
+
+	/**
+	 * Keeps the picture as it stands now, with the solid world relit, the blended terrain drawn and the light in the air
+	 * laid over both, for the next frame's reflections to read; and the view it was drawn from, so a point can be found
+	 * in it again.
+	 *
+	 * @param hidden whether a layer of the G-buffer is shown in place of the picture, other than the reflections' own
+	 */
+	void keepHistory(TerrainRenderer.View view, RendererSettings settings, boolean hidden) {
+		historyValid = false;
+		if (!settings.reflections() || !settings.engineLighting() || hidden || !targets.fits(view))
+			return;
+		timings.begin(TerrainRenderer.HISTORY);
+		copyFrame(view, targets.historyTarget);
+		timings.end(TerrainRenderer.HISTORY);
+		// (without its jitter: a point is found again in the kept picture where it was, not where that frame's shift put it)
+		previousViewProjection.set(frame.steady(view));
+		previousX = view.cameraX();
+		previousY = view.cameraY();
+		previousZ = view.cameraZ();
+		historyValid = true;
+	}
+
+	/** The copy's textures, made only when the copy is used; two more the size of the frame. */
+	private void ensureForeignCopy() {
+		if (foreignTarget != null)
+			return;
+		foreignColor = targets.layer("foreign colour", TextureFormat.RGBA8);
+		foreignDepth = targets.layer("foreign depth", TextureFormat.R32F);
+		foreignTarget = device.createFramebuffer(new FramebufferDesc("foreign copy", List.of(foreignColor, foreignDepth), null));
+	}
+
+	/**
+	 * Relights what the game and other mods have drawn over the terrain since it was lit: entities, block entities,
+	 * anything drawn with a shader of its own. Run where the game is about to draw its blended terrain, which is after
+	 * all of those; and for the hand, after it is drawn. Nothing about how they are drawn is changed; their pixels are
+	 * found by depth and rewritten.
+	 *
+	 * @param timed whether this is the frame's relighting, timed and counted (not the hand's)
+	 */
+	void relightForeign(TerrainRenderer.View view, RendererSettings settings, boolean layerShown, boolean timed) {
+		if (!settings.relightForeign() || !settings.engineLighting() || layerShown || !targets.fits(view))
+			return;
+		GpuTexture frameColor = targets.frameColor(view);
+		if (timed)
+			timings.begin(TerrainRenderer.FOREIGN);
+		device.pushDebugGroup("relight foreign geometry");
+		List<TextureBinding> textures = bindings.textures();
+		if (FOREIGN_COPY) {
+			// the old way, kept for a driver that will not let a pass read the pixel it writes: copy the pixels aside first
+			ensureForeignCopy();
+			device.clearColor(foreignTarget, 0, 0, 0, 0, 0);
+			device.clearColor(foreignTarget, 1, 1, 0, 0, 0);
+			device.drawFullscreen(foreignCopyProgram, foreignTarget, List.of(new TextureBinding(0, frameColor, layerSampler),
+				new TextureBinding(1, targets.sharedDepth, layerSampler), new TextureBinding(2, targets.albedo, layerSampler), new TextureBinding(3, targets.depthCopy, layerSampler)),
+				uniforms);
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 0, foreignColor, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 1, foreignDepth, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 2, targets.albedo, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 3, targets.light, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 5, frame.texture(view.lightmapHandle(), false), lightmapSampler));
+		} else {
+			// One pass, over the frame itself: each pixel reads its own colour and depth from the frame and, if someone
+			// other than the engine drew it, writes it back relit. (There used to be a pass before this one that copied
+			// those pixels into two more frame-sized textures, only so that this one could read them.)
+			device.readOwnPixels();
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 0, frameColor, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 1, targets.sharedDepth, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 2, targets.albedo, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 3, targets.light, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 4, targets.depthCopy, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 9, targets.handBefore, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 5, frame.texture(view.lightmapHandle(), false), lightmapSampler));
+		}
+		if (shadows.active()) {
+			// (with rays, the sun's maps traced by rays, for the hand and what has no late ray of its own)
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 6, rays.sunMap(0), shadowSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 7, rays.sunMap(1), shadowSampler));
+		}
+		if (lights.lightShadows != null)
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 8, lights.lightShadows, shadowSampler));
+		if (lights.lightCells != null)
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 11, lights.lightCells, layerSampler));
+		farLamps.bind(textures, layerSampler);
+		if (rays.lateRays() != null)
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 12, rays.lateRays(), layerSampler));
+		device.drawFullscreen(foreignLightProgram, null, textures, uniforms);
+		device.popDebugGroup();
+		if (timed) {
+			timings.end(TerrainRenderer.FOREIGN);
+			foreignRelit = true;
+		}
+	}
+
+	/**
+	 * Puts the hand's light while it is relit (uPyramid.w, and the block and sky light in the fourth numbers of
+	 * uSunDirection and uSunColor, over what the sun put there) and the picture kept for reflections (uPreviousViewProjection,
+	 * uReflection) in the frame's block. Called once the sun's numbers are in it.
+	 */
+	void putUniforms(ByteBuffer u, TerrainRenderer.View view, RendererSettings settings) {
+		u.putFloat(FrameUniforms.PYRAMID + 12, handBlockLight >= 0 ? 1 + 2 * (settings.heldReach() > 0 ? settings.heldSides() : 0) + Math.min(settings.heldReach(), 15) / 16 : 0);
+		if (handBlockLight >= 0)
+			u.putFloat(FrameUniforms.SUN_DIRECTION + 12, handBlockLight).putFloat(FrameUniforms.SUN_COLOR + 12, handSkyLight);
+		previousViewProjection.get(FrameUniforms.PREVIOUS_VIEW_PROJECTION, u);
+		u.putFloat(FrameUniforms.REFLECTION, (float) (view.cameraX() - previousX)).putFloat(FrameUniforms.REFLECTION + 4, (float) (view.cameraY() - previousY))
+			.putFloat(FrameUniforms.REFLECTION + 8, (float) (view.cameraZ() - previousZ))
+			.putFloat(FrameUniforms.REFLECTION + 12, historyValid && settings.reflections() && settings.engineLighting() ? 1 : 0);
+	}
+
+	/** Lets go of the copy's textures (with the G-buffer). */
+	void closeTargets() {
+		if (foreignTarget != null) {
+			foreignTarget.close();
+			foreignColor.close();
+			foreignDepth.close();
+			foreignTarget = null;
+		}
+	}
+
+	void close() {
+		if (foreignCopyProgram != null)
+			foreignCopyProgram.close();
+		copyProgram.close();
+		bloomBrightProgram.close();
+		bloomCompositeProgram.close();
+		bloomAcrossProgram.close();
+		bloomDownProgram.close();
+		foreignLightProgram.close();
+	}
+}
