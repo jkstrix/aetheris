@@ -436,4 +436,52 @@ class ReusedShapesTest {
 		}
 		assertEquals(1, reused.drawnCount(), "after forgetting, drawn as new");
 	}
+
+	@Test
+	void aThingWhoseDrawingThrewIsTakenBackAndTheOthersAreKept() {
+		// (review INT-3: one renderer that throws used to take every thing's shape away for the session)
+		ShapeWriter writer = new ShapeWriter(64, true);
+		ReusedShapes reused = new ReusedShapes(writer);
+		Creature before = new Creature(), broken = new Creature(), after = new Creature();
+		broken.x = 3;
+		after.x = 6;
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		writer.begin(textures);
+		reused.begin(1, 0);
+		assertFalse(reused.reuse(before, before.mark(0)));
+		before.draw(writer, 0);
+		reused.drawn();
+		int kept = writer.quads();
+		assertFalse(reused.reuse(broken, broken.mark(0)));
+		// two whole quads and one corner of a third, and then its renderer throws
+		VertexConsumer lane = writer.lane("body", "skin");
+		box(lane, 3, 0, 0, 1, 0xFFFFFFFF);
+		box(lane, 3, 1, 0, 1, 0xFFFFFFFF);
+		lane.addVertex(3, 2, 0, 0xFFFFFFFF, 0, 0, 0, 0xF000F0, 0, 1, 0);
+		reused.failed();
+		assertEquals(kept, writer.quads(), "what it wrote is taken back");
+		assertFalse(reused.reuse(after, after.mark(0)));
+		after.draw(writer, 0);
+		reused.drawn();
+		int quads = writer.finish();
+		reused.finish();
+		assertTrue(reused.hasQuads(before));
+		assertFalse(reused.hasQuads(broken));
+		assertTrue(reused.hasQuads(after));
+
+		// the same as drawing the two others alone: not a corner of the broken one is left, nor does it bend their layers
+		ShapeWriter alone = new ShapeWriter(64);
+		alone.begin(textures);
+		before.draw(alone, 0);
+		alone.thing();
+		after.draw(alone, 0);
+		assertEquals(quads, alone.finish());
+		assertTrue(java.util.Arrays.equals(bytes(alone, quads), bytes(writer, quads)));
+
+		// given again unchanged, it is drawn afresh, not copied from a capture it is not in
+		writer.begin(textures);
+		reused.begin(1, 0);
+		reused.reuse(before, before.mark(0));
+		assertFalse(reused.reuse(broken, broken.mark(0)));
+	}
 }

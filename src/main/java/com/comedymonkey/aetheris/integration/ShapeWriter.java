@@ -208,6 +208,21 @@ final class ShapeWriter {
 		layers = 0;
 	}
 
+	/**
+	 * The thing being drawn is given up, its drawing having thrown part of the way through: its quads written down from
+	 * the {@code from}th on are taken back, those still being gathered are dropped, and another thing begins. (The count
+	 * of quads with a texture not yet known is not taken back: at worst the capture is taken again once it is known.)
+	 */
+	void abandon(int from) {
+		for (int i = 0; i < busy.size(); i++)
+			busy.get(i).vertices = 0;
+		busy.clear();
+		if (from < quads)
+			quads = from;
+		thing++;
+		layers = 0;
+	}
+
 	/** The capture is finished: the last quads are written down. @return how many quads there are */
 	int finish() {
 		thing();

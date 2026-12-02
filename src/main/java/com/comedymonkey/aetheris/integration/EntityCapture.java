@@ -56,6 +56,8 @@ final class EntityCapture {
 
 	private static final ShapeWriter WRITER = new ShapeWriter(MOST_QUADS, true);
 	private static final ReusedShapes REUSED = new ReusedShapes(WRITER);
+	/** The renderers that threw here: what they draw is left out, and the rest still given (review INT-3). */
+	private static final LeftOutRenderers LEFT_OUT = new LeftOutRenderers("entity");
 	private static long taken = Long.MIN_VALUE;
 	private static boolean failed, fullLogged;
 	private static final Set<Entity> LAST_TRACED = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
@@ -217,7 +219,7 @@ final class EntityCapture {
 			// (where it is drawn this frame, worked out once and used for the reach, the mark and the drawing)
 			double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()),
 				z = Mth.lerp(partialTick, entity.zOld, entity.getZ());
-			if (given(entity, x, y, z, cameraX, cameraY, cameraZ, limit)) {
+			if (given(entity, x, y, z, cameraX, cameraY, cameraZ, limit) && (LEFT_OUT.none() || !LEFT_OUT.leftOut(mc.getEntityRenderDispatcher().getRenderer(entity)))) {
 				int i = IN_REACH.size();
 				if (i == marks.length)
 					grow();
@@ -280,8 +282,18 @@ final class EntityCapture {
 						LAST_TRACED.add(entity);
 					continue;
 				}
-				dispatcher.render(entity, xs[i] - anchorX, ys[i] - anchorY, zs[i] - anchorZ, Mth.lerp(partialTick, entity.yRotO, entity.getYRot()), partialTick, pose,
-					SOURCE, dispatcher.getPackedLightCoords(entity, partialTick));
+				try {
+					dispatcher.render(entity, xs[i] - anchorX, ys[i] - anchorY, zs[i] - anchorZ, Mth.lerp(partialTick, entity.yRotO, entity.getYRot()), partialTick, pose,
+						SOURCE, dispatcher.getPackedLightCoords(entity, partialTick));
+				} catch (RuntimeException | LinkageError e) {
+					// One renderer that cannot be put through this way (it casts the buffer source to the game's own, or
+					// reads what only the game's pass sets up) is left out, and only it: its entities keep the game's round
+					// shadow, and the rest are still given. (A new pose stack: one it threw out of may be left pushed.)
+					REUSED.failed();
+					LEFT_OUT.failed(dispatcher.getRenderer(entity), entity.getType(), e);
+					pose = new PoseStack();
+					continue;
+				}
 				REUSED.drawn();
 				if (REUSED.hasQuads(entity))
 					LAST_TRACED.add(entity);
@@ -299,7 +311,8 @@ final class EntityCapture {
 			countedCopied += REUSED.copiedCount();
 			countedMoved += REUSED.movedCount();
 		} catch (RuntimeException e) {
-			// some mod's entity cannot be put through this way: entities cast no traced shadow for the session
+			// Something other than one entity's renderer failed (each of those is caught above, and left out alone): entities
+			// cast no traced shadow for the session.
 			failed = true;
 			quads = 0;
 			REUSED.forget();

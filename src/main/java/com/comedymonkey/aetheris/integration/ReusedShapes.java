@@ -360,6 +360,29 @@ final class ReusedShapes {
 		entry.omitted = false;
 	}
 
+	/**
+	 * The thing {@link #reuse}, {@link #reuseMoved}, {@link #reuseStill} or {@link #drawNext} said was to be drawn could
+	 * not be: its renderer threw (review INT-3). What of it was written down is taken back, and it has no quads in this
+	 * capture; given again, it is drawn afresh.
+	 */
+	void failed() {
+		writer.abandon(drawingFrom);
+		Entry entry = drawing;
+		drawing = null;
+		entry.mark = MOVED;
+		entry.from = writer.quads();
+		entry.count = 0;
+		entry.capture = capture;
+		entry.tickTaken = tick;
+		entry.cutOff = true;
+		entry.omitted = false;
+		entry.still = false;
+		entry.unknown = false;
+		entry.unknownTextures = null;
+		entry.steadyTick = Long.MIN_VALUE;
+		entry.placedX = Double.NaN;
+	}
+
 	/** Whether this thing has quads in the capture just finished (or was copied or moved with some). */
 	boolean hasQuads(Object key) {
 		Entry entry = entries.get(key);

@@ -16,6 +16,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -67,6 +68,8 @@ final class BlockEntityCapture {
 	 */
 	private static final int FAR_EVERY_TICKS = 4;
 	private static final ReusedShapes REUSED = new ReusedShapes(WRITER);
+	/** The renderers that threw here: what they draw is left out, and the rest still given (review INT-3). */
+	private static final LeftOutRenderers LEFT_OUT = new LeftOutRenderers("block entity");
 	/** The near drawn, and far drawn and copied, in the captures since the engine's report last asked. */
 	private static long countedCaptures, countedDrawn, countedCopied;
 	/** Which render types draw solid shapes: decided once for each, by its name. */
@@ -148,7 +151,10 @@ final class BlockEntityCapture {
 					BlockPos at = entity.getBlockPos();
 					double dx = at.getX() + 0.5 - cameraX, dy = at.getY() + 0.5 - cameraY, dz = at.getZ() + 0.5 - cameraZ;
 					double away = dx * dx + dy * dy + dz * dz;
-					if (away > limit || dispatcher.getRenderer(entity) == null)
+					if (away > limit)
+						continue;
+					BlockEntityRenderer<BlockEntity> drawnBy = dispatcher.getRenderer(entity);
+					if (drawnBy == null || LEFT_OUT.leftOut(drawnBy))
 						continue;
 					if (FlywheelFeed.shapeFromFlywheel(entity))
 						continue;
@@ -169,6 +175,29 @@ final class BlockEntityCapture {
 		for (int o = 0; o < order.length; o++) {
 			IN_REACH.add(found.get(order[o]));
 			inReachDistance[o] = distSq[order[o]];
+		}
+	}
+
+	/**
+	 * Puts a block entity through its renderer, at the pose pushed for it on {@link #POSE}, which this pops. When the
+	 * renderer throws (it casts the buffer source to the game's own, or reads what only the game's pass sets up), what it
+	 * wrote is taken back and that renderer alone is left out from then on: the other block entities are still given
+	 * (review INT-3).
+	 *
+	 * @return whether it was drawn ({@link ReusedShapes#drawn} is then the caller's to call)
+	 */
+	private static boolean draw(BlockEntityRenderDispatcher dispatcher, BlockEntity entity, float partialTick) {
+		try {
+			dispatcher.render(entity, partialTick, POSE, SOURCE);
+			return true;
+		} catch (RuntimeException | LinkageError e) {
+			REUSED.failed();
+			LEFT_OUT.failed(dispatcher.getRenderer(entity), entity.getType(), e);
+			return false;
+		} finally {
+			// (back to the one pose the stack holds between block entities, whatever a renderer that threw left pushed)
+			while (!POSE.clear())
+				POSE.popPose();
 		}
 	}
 
@@ -230,18 +259,14 @@ final class BlockEntityCapture {
 				}
 				POSE.pushPose();
 				POSE.translate(at.getX() - anchorX, at.getY() - anchorY, at.getZ() - anchorZ);
-				try {
-					dispatcher.render(entity, partialTick, POSE, SOURCE);
-				} finally {
-					POSE.popPose();
-				}
-				REUSED.drawn();
+				if (draw(dispatcher, entity, partialTick))
+					REUSED.drawn();
 			}
 			// The block entities of Sable's sub-levels, which are in plot chunks far out from here: each placed where its
 			// sub-level is (docs/phases/13-create-and-sub-levels.md). A contraption's come with the entities (EntityCapture).
-			RuntimeException[] thrown = {null};
 			MovingStructureFeed.forEachSubLevelBlockEntity(mc.level, cameraX, cameraY, cameraZ, reach, (entity, placement) -> {
-				if (thrown[0] != null || dispatcher.getRenderer(entity) == null || FlywheelFeed.shapeFromFlywheel(entity))
+				BlockEntityRenderer<BlockEntity> drawnBy = dispatcher.getRenderer(entity);
+				if (drawnBy == null || LEFT_OUT.leftOut(drawnBy) || FlywheelFeed.shapeFromFlywheel(entity))
 					return;
 				// (drawn each time: their sub-level moves them)
 				REUSED.drawNext(entity, changes(entity), Double.NaN, 0, 0, 0);
@@ -253,19 +278,12 @@ final class BlockEntityCapture {
 				// the block's own corner taken where its sub-level has it, column by column
 				POSE.last().pose().set((float) placement[0], (float) placement[4], (float) placement[8], 0, (float) placement[1], (float) placement[5],
 					(float) placement[9], 0, (float) placement[2], (float) placement[6], (float) placement[10], 0, (float) shiftX, (float) shiftY, (float) shiftZ, 1);
-				try {
-					dispatcher.render(entity, partialTick, POSE, SOURCE);
-				} catch (RuntimeException e) {
-					thrown[0] = e;
-				} finally {
-					POSE.popPose();
-				}
-				REUSED.drawn();
+				if (draw(dispatcher, entity, partialTick))
+					REUSED.drawn();
 			});
-			if (thrown[0] != null)
-				throw thrown[0];
 		} catch (RuntimeException e) {
-			// some mod's block entity cannot be put through this way: block entities cast no traced shadow for the session
+			// Something other than one block entity's renderer failed (each of those is caught in draw, and left out alone):
+			// block entities cast no traced shadow for the session.
 			failed = true;
 			REUSED.forget();
 			renderer.sunTracer().setBlockEntities(null, 0, 0, 0, 0);
