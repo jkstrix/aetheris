@@ -151,7 +151,21 @@ final class PresentWindow implements AutoCloseable {
 							org.lwjgl.system.JNI.callI(flush);
 					}
 				}
-				case "overlay" -> showOverlay(parent);
+				case "overlay" -> showOverlay(parent, false);
+				case "cover" -> showOverlay(parent, true);
+				case "resize" -> {
+					// the game's window a pixel wider and back: OpenGL's surface changes size, which Windows cannot keep showing
+					// straight to the monitor
+					try (MemoryStack stack = MemoryStack.stackPush()) {
+						org.lwjgl.system.windows.RECT rect = org.lwjgl.system.windows.RECT.calloc(stack);
+						if (org.lwjgl.system.windows.User32.GetWindowRect(parent, rect)) {
+							int w = rect.right() - rect.left(), h = rect.bottom() - rect.top();
+							int flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+							SetWindowPos(parent, 0, 0, 0, w + 1, h, flags);
+							SetWindowPos(parent, 0, 0, 0, w, h, flags);
+						}
+					}
+				}
 				default -> {
 				}
 			}
@@ -167,17 +181,23 @@ final class PresentWindow implements AutoCloseable {
 	 * window's last OpenGL picture straight to the monitor (the screen captured through the compositor showed the new
 	 * picture all along).
 	 */
-	private void showOverlay(long parent) {
+	private void showOverlay(long parent, boolean whole) {
 		if (overlay != 0)
 			return;
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			org.lwjgl.system.windows.POINT corner = org.lwjgl.system.windows.POINT.calloc(stack);
 			org.lwjgl.system.windows.User32.ClientToScreen(parent, corner);
+			// whole: over all of the game window's client area, as the switcher of switching away and back covers the screen,
+			// and all but wholly see-through (1 of 255) so that nothing of it shows; else a small square in the corner
+			int extra = whole ? org.lwjgl.system.windows.User32.WS_EX_LAYERED : 0;
 			overlay = CreateWindowEx(org.lwjgl.system.windows.User32.WS_EX_TOPMOST | org.lwjgl.system.windows.User32.WS_EX_TOOLWINDOW
-				| org.lwjgl.system.windows.User32.WS_EX_NOACTIVATE | org.lwjgl.system.windows.User32.WS_EX_TRANSPARENT, className, "", org.lwjgl.system.windows.User32.WS_POPUP,
-				corner.x(), corner.y(), 16, 16, 0, 0, module, 0);
-			if (overlay != 0)
-				org.lwjgl.system.windows.User32.ShowWindow(overlay, org.lwjgl.system.windows.User32.SW_SHOWNOACTIVATE);
+				| org.lwjgl.system.windows.User32.WS_EX_NOACTIVATE | org.lwjgl.system.windows.User32.WS_EX_TRANSPARENT | extra, className, "",
+				org.lwjgl.system.windows.User32.WS_POPUP, corner.x(), corner.y(), whole ? Math.max(1, width) : 16, whole ? Math.max(1, height) : 16, 0, 0, module, 0);
+			if (overlay == 0)
+				return;
+			if (whole)
+				org.lwjgl.system.windows.User32.SetLayeredWindowAttributes(overlay, 0, (byte) 1, org.lwjgl.system.windows.User32.LWA_ALPHA);
+			org.lwjgl.system.windows.User32.ShowWindow(overlay, org.lwjgl.system.windows.User32.SW_SHOWNOACTIVATE);
 		}
 	}
 
