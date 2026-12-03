@@ -39,6 +39,13 @@ vec3 screenUncurveAsReflected(vec3 finished) {
 // blue out of the brightest whites (white itself grades to 1, 1, 0.93 or so at the look's full amount at noon), so a
 // white it did not make (the sun's glare, the tops of clouds, snow the game draws) comes back with a little less blue,
 // the nearest the grade can make.
+// (The last step, by the grade as it is, from {s}, the colour the first ones found.)
+vec3 lookUngradeLast(vec3 graded, vec3 s, float amount, float day) {
+	vec3 g = lookGradeOpen(s, day);
+	vec3 slope = (1.0 - amount) + amount * vec3(greaterThan(g, vec3(0.0))) * vec3(lessThan(g, vec3(1.0)));
+	return clamp(s + (graded - mix(s, clamp(g, 0.0, 1.0), amount)) / max(slope, vec3(0.15)), -0.25, 1.0);
+}
+
 vec3 lookUngrade(vec3 graded) {
 	float amount = uLook.x * lookSky();
 	if (amount <= 0.0)
@@ -47,19 +54,66 @@ vec3 lookUngrade(vec3 graded) {
 	vec3 s = graded;
 	for (int i = 0; i < 3; i++)
 		s = clamp(s + graded - mix(s, lookGradeOpen(s, day), amount), -0.25, 1.0);
-	vec3 g = lookGradeOpen(s, day);
-	vec3 slope = (1.0 - amount) + amount * vec3(greaterThan(g, vec3(0.0))) * vec3(lessThan(g, vec3(1.0)));
-	return clamp(s + (graded - mix(s, clamp(g, 0.0, 1.0), amount)) / max(slope, vec3(0.15)), -0.25, 1.0);
+	return lookUngradeLast(graded, s, amount, day);
 }
+
+// The look's grade undone by a table (review SH15's cost; terrain.LookTable). The grade depends on nothing but the colour,
+// the look's amount and how far it is day, the same for the whole frame, so the four turns of the grade above need not
+// be taken at every pixel of every pass: the first three are taken once a frame for 32 x 32 x 32 colours evenly over the
+// screen's range (util/look_table.frag, which builds this file with LOOK_TABLE_FILL), and a pass reads the colour they
+// find between the eight nearest, and takes the last step itself: one turn of the grade in place of four. The table is
+// two-dimensional, 32 wide and 32 x 32 high: blue picks a band of 32 rows, green the row within it and red the column,
+// read between texels by the card's own blending across red and green, in two bands at a time, and between the two
+// bands here. Not the whole of lookUngrade: where the grade holds a colour to the screen's range its undoing has a
+// corner, and read between texels across that corner a colour came back from the round trip up to three and a half
+// steps of the eight bits off; the first three steps have no such corner, and the last one, taken here, puts the corner
+// back where it is. Nor are those three held to a quarter below nought and white as each is above, which would put
+// corners of their own at the edges of that range: only to a range wide enough never to hold them (one below nought to
+// two), and what is read is held to the range afterwards. Every colour the grade can make then comes back from the round
+// trip as near as with lookUngrade (terrain.ScreenFitTest, which writes the table again in Java and measures both).
+const int LOOK_TABLE_SIZE = 32;
+
+// The first three steps of lookUngrade, held only to the wide range (see above): what the table holds.
+vec3 lookUngradeOpen(vec3 graded, float amount, float day) {
+	vec3 s = graded;
+	for (int i = 0; i < 3; i++)
+		s = clamp(s + graded - mix(s, lookGradeOpen(s, day), amount), -1.0, 2.0);
+	return s;
+}
+
+#if !defined(LOOK_UNGRADE_EXACT) && !defined(LOOK_TABLE_FILL)
+// (terrain.LookTable.UNIT: a unit no pass that includes this file uses for anything else, bound by every draw of such a pass)
+layout(binding = 20) uniform sampler2D uLookTable;
+
+vec3 lookUngradeTable(vec3 graded) {
+	float amount = uLook.x * lookSky();
+	if (amount <= 0.0)
+		return graded;
+	vec3 at = clamp(graded, 0.0, 1.0) * float(LOOK_TABLE_SIZE - 1);
+	float band = min(floor(at.b), float(LOOK_TABLE_SIZE - 2));
+	// (texel centres: a colour exactly on the table's grid is read from its own texel alone)
+	vec2 size = vec2(LOOK_TABLE_SIZE, LOOK_TABLE_SIZE * LOOK_TABLE_SIZE);
+	vec2 low = vec2(at.r + 0.5, band * float(LOOK_TABLE_SIZE) + at.g + 0.5);
+	vec3 below = textureLod(uLookTable, low / size, 0.0).rgb;
+	vec3 above = textureLod(uLookTable, (low + vec2(0.0, LOOK_TABLE_SIZE)) / size, 0.0).rgb;
+	vec3 s = clamp(mix(below, above, at.b - band), -0.25, 1.0);
+	return lookUngradeLast(graded, s, amount, lookDay());
+}
+#endif
 
 // A light fitted to the screen: lib/lighting.glsl's toScreen.
 vec3 screenFit(vec3 light) {
 	return lookGrade(screenCurve(light));
 }
 
-// The light a finished colour stood for: the fit undone.
+// The light a finished colour stood for: the fit undone. By the table (lookUngradeTable), or with
+// -Daetheris.lookTable=false (LOOK_UNGRADE_EXACT) by the sums at every pixel as before.
 vec3 screenUnfit(vec3 finished) {
+#if defined(LOOK_UNGRADE_EXACT) || defined(LOOK_TABLE_FILL)
 	return screenUncurve(lookUngrade(clamp(finished, 0.0, 1.0)));
+#else
+	return screenUncurve(lookUngradeTable(clamp(finished, 0.0, 1.0)));
+#endif
 }
 
 // The light above what the screen can show (review SH15, stage 2, part 3). A finished colour stands for no more light
@@ -90,6 +144,12 @@ vec3 sceneWithAbove(vec3 light, vec3 above, vec3 finished) {
 
 vec3 sceneLight(vec3 finished, vec3 core) {
 	vec3 light = screenUnfit(finished);
+	// No light above the curve's white below where the curve is white (about 9.21 over the exposure: screenUncurve's
+	// floor): at nearly every pixel. Asked of the round trip through the curve instead, its rounding left a few
+	// ten-thousandths of the light as "above" at about half of them, and each took the dear path for nothing
+	// (sceneWithAbove, which kept none of it); most of what keeping light cost the sky at 4K (SH15's cost).
+	if (max(core.r, max(core.g, core.b)) * uTime.z <= 9.0)
+		return light;
 	vec3 capped = screenUncurve(screenCurve(core));
 	vec3 above = max(core - capped, vec3(0.0));
 	if (max(above.r, max(above.g, above.b)) <= 0.0)

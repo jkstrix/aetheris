@@ -416,6 +416,26 @@ noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB,
   history copy 0.09; the card's heap 4,897 to 5,288 MB (+391; TR11's -199 inside it). TR11 alone was level (above).
   So SH15 Stage 2 costs about 0.5 ms at 4K and 400 MB: to bring down (the sky first) against the 4K 200 fps budget.
   Also seen in these runs: the first check after a rebuild reads about 5% slow (shader caches); run twice.
+- **SH15's cost, being brought down** (the owner: sky first). Found by experiment at 4K, high noon: of the float sky's
+  0.4 ms, about 0.2 was the fit undone and the light above white, and about 0.18 writing the float scene beside the frame
+  (the sky with the fit arithmetic skipped: 0.23 ms). Part 1 (`3ef45c1`): the look's grade undone by a table filled once
+  a frame (terrain.LookTable, unit 20; `-Daetheris.lookTable=false` for the sums): about 0.1 ms over the frame, the sky
+  0.46 to 0.43. Part 2 (`37eefc0`): no light above white looked for below the curve's white, where the round trip's
+  rounding sent half the pixels down the dear path for nothing: the sky 0.35-0.37 to 0.28-0.29 ms, the frame 0.1 to 0.2
+  ms, high noon about 2%. Stills unchanged within the runs' spread. Left: the second output's 0.18 ms (a plain 4K write
+  of eight bytes a pixel should be about 0.05).
+- **The merged CPU work (PR #1, 32 chunks to 177 fps) checked at 16 chunks:** the GPU read about 5% slower in four runs
+  after the merge, but evenly across every pass including ones it does not touch (far terrain, the world border's
+  drawing, Vulkan's rays): the card running slower late in a day of 4K runs, not the change; the engine's CPU 0.28 ms
+  lower. Comparisons across a merge want runs of both close together.
+- **SH15's real cost, measured properly** (on `2866cf4`: SH15 off with `-LaunchProps aetheris.sceneLight=false` and on,
+  alternated in one sitting after a warm-up run, two runs each): high noon 149.6 to 141.7 fps (6.72 to 7.08 ms, -5.3%),
+  lake 132.8 to 124.5 (7.55 to 8.06 ms, -6.3%), street at night 89.7 and 89.8 (level); the card's heap +175 MB. The
+  earlier -7% and +391 MB compared runs hours apart: **today's runs drifted 5 to 6% between sittings** (high noon 133.5
+  in one sitting, 142.3 on the same code two hours later), as much as the effects measured, so only alternated runs in
+  one sitting are to be believed; per-pass timings within a run hold. A clear of the float scene before the sky did not
+  cut the second output's cost (tried, taken out). Next: the lake's extra half millisecond (water in light, its
+  reflections), and the sky's second output.
 
 ### Batch 13: merged and measured 2026-12-03
 

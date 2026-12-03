@@ -201,6 +201,8 @@ public final class TerrainStreamer implements AutoCloseable {
 	private final Long2ObjectOpenHashMap<Stored> stored = new Long2ObjectOpenHashMap<>();
 	/** Those of {@link #stored} that have blended geometry: far fewer, and gone through every frame to be drawn in order. */
 	private final Long2ObjectOpenHashMap<Stored> blended = new Long2ObjectOpenHashMap<>();
+	/** The same, by regions, for finding those in view without testing every one (forEachTranslucentIn). */
+	private final SectionRegions<Stored> blendedRegions = new SectionRegions<>();
 	/** Each section's light sources, as its mesh gave them (SectionMesh.lights). */
 	private final Long2ObjectOpenHashMap<float[]> lights = new Long2ObjectOpenHashMap<>();
 	/**
@@ -440,6 +442,17 @@ public final class TerrainStreamer implements AutoCloseable {
 			visitor.accept(entry.getLongKey(), entry.getValue().translucent, entry.getValue().translucentVertices);
 	}
 
+	/**
+	 * Each stored blended mesh in a region of {@link #BLENDED_REGION_SIDE} sections a side that the test says may hold one
+	 * wanted, given the section coordinates of the region's lowest corner; those of the other regions are not looked at.
+	 */
+	public void forEachTranslucentIn(SectionRegions.RegionTest regions, MeshVisitor visitor) {
+		blendedRegions.forEachIn(regions, (section, mesh) -> visitor.accept(section, mesh.translucent, mesh.translucentVertices));
+	}
+
+	/** Sections a side of the regions forEachTranslucentIn tests. */
+	public static final int BLENDED_REGION_SIDE = SectionRegions.SIDE;
+
 	/** The GPU buffer that solid mesh ranges with this block number are in. */
 	public GpuBuffer meshBuffer(int block) {
 		return arena.buffer(new GeometryArena.Range(block, 0, 0));
@@ -558,8 +571,10 @@ public final class TerrainStreamer implements AutoCloseable {
 			entry.sortedY = cameraBlockY;
 			entry.sortedZ = cameraBlockZ;
 			stored.put(result.section, entry);
-			if (translucent != null)
+			if (translucent != null) {
 				blended.put(result.section, entry);
+				blendedRegions.put(result.section, entry);
+			}
 			if (opaque != null && opaqueListener != null)
 				opaqueListener.stored(result.section, opaque, mesh.opaqueVertices(), result.shape);
 			if (opaque == null && opaqueListener != null)
@@ -679,6 +694,7 @@ public final class TerrainStreamer implements AutoCloseable {
 		if (old == null)
 			return;
 		blended.remove(section);
+		blendedRegions.remove(section);
 		if (old.opaque != null) {
 			arena.free(old.opaque);
 			if (opaqueListener != null)
@@ -803,6 +819,7 @@ public final class TerrainStreamer implements AutoCloseable {
 		awaitingUpload.clear();
 		stored.clear();
 		blended.clear();
+		blendedRegions.clear();
 		bending.clear();
 		arena.close();
 		blendedArena.close();

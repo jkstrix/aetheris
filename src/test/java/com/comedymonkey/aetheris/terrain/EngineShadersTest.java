@@ -253,7 +253,7 @@ class EngineShadersTest {
 		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("GpuFramebuffer over = scene ? targets.sceneTarget : null;"));
 		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("laid.add(bound(PassBindings.FOR_BLIT, 1, targets.sharedDepth, layerSampler)); if (light)"));
 		// (or reading its own pixel of the float scene where that holds light: review SH15, stage 2)
-		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("device.drawFullscreen(airOverSceneProgram, over, laid, uniforms); else device.drawFullscreenBlended(airOverProgram, over, laid, uniforms);"));
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("device.drawFullscreen(airOverSceneProgram, over, lookTable.with(laid), uniforms); else device.drawFullscreenBlended(airOverProgram, over, laid, uniforms);"));
 		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.airByDepth\", \"true\"))"));
 	}
 

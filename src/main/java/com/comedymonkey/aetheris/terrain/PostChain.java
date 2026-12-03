@@ -79,6 +79,8 @@ final class PostChain {
 	 * taking back once the world is drawn that fits the rest to the screen (foreign/take_back.frag built with SCENE_FINISH).
 	 */
 	private final GpuProgram bloomBrightSceneProgram, fittedCopyProgram, fittedBothProgram, unfitProgram, historySceneProgram, finishProgram;
+	/** The table the passes built for the float scene holding light undo the look's grade by (LookTable), bound by every draw of them. */
+	private final LookTable lookTable;
 	/** Whether the picture kept for reflections was kept from the float scene holding light (TerrainRenderer.SCENE_LIGHT): the curve alone undone. */
 	private boolean historyInLight;
 	// what the game and mods drew over the terrain, copied aside to be relit the old way (FOREIGN_COPY)
@@ -100,8 +102,9 @@ final class PostChain {
 
 	PostChain(GfxDevice device, GlslPreprocessor.SourceLoader shaders, GbufferTargets targets, PassBindings bindings, FrameUniforms block, ChosenLights lights,
 		FrameRays rays, SunShadowMaps shadows, FarLamps farLamps, StageTimings timings, GpuSampler layerSampler, GpuSampler lightmapSampler,
-		GpuSampler shadowSampler, FrameRays.Frame frame) {
+		GpuSampler shadowSampler, FrameRays.Frame frame, LookTable lookTable) {
 		this.device = device;
+		this.lookTable = lookTable;
 		this.targets = targets;
 		this.bindings = bindings;
 		this.uniforms = block.buffer;
@@ -228,11 +231,12 @@ final class PostChain {
 		if (light) {
 			// (each pixel of the float scene read and drawn by the pass itself, which adds the glow to its light)
 			device.readOwnPixels();
-			device.drawFullscreen(bloomCompositeSceneProgram, targets.sceneTarget, List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler),
-				new TextureBinding(1, targets.bloom[1], lightmapSampler), new TextureBinding(2, targets.scene, layerSampler)), uniforms);
+			device.drawFullscreen(bloomCompositeSceneProgram, targets.sceneTarget, lookTable.with(List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler),
+				new TextureBinding(1, targets.bloom[1], lightmapSampler), new TextureBinding(2, targets.scene, layerSampler))), uniforms);
 		} else {
-			device.drawFullscreenBlended(scene ? bloomCompositeSceneProgram : bloomCompositeProgram, scene ? targets.sceneTarget : null,
-				List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler), new TextureBinding(1, targets.bloom[1], lightmapSampler)), uniforms);
+			List<TextureBinding> glow = List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler), new TextureBinding(1, targets.bloom[1], lightmapSampler));
+			device.drawFullscreenBlended(scene ? bloomCompositeSceneProgram : bloomCompositeProgram, scene ? targets.sceneTarget : null, scene ? lookTable.with(glow) : glow,
+				uniforms);
 		}
 		device.popDebugGroup();
 	}
@@ -297,9 +301,9 @@ final class PostChain {
 		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, targets.scene, layerSampler));
 		if (both) {
 			device.readOwnPixels();
-			device.drawFullscreen(fittedBothProgram, targets.behindWaterSceneTarget, picture, uniforms);
+			device.drawFullscreen(fittedBothProgram, targets.behindWaterSceneTarget, lookTable.with(picture), uniforms);
 		} else {
-			device.drawFullscreen(fittedCopyProgram, targets.behindWaterTarget, picture, uniforms);
+			device.drawFullscreen(fittedCopyProgram, targets.behindWaterTarget, lookTable.with(picture), uniforms);
 		}
 	}
 
@@ -309,7 +313,7 @@ final class PostChain {
 		List<TextureBinding> picture = bindings.textures();
 		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, targets.scene, layerSampler));
 		device.readOwnPixels();
-		device.drawFullscreen(unfitProgram, targets.sceneTarget, picture, uniforms);
+		device.drawFullscreen(unfitProgram, targets.sceneTarget, lookTable.with(picture), uniforms);
 		device.popDebugGroup();
 	}
 
@@ -333,7 +337,7 @@ final class PostChain {
 		if (historyInLight) {
 			List<TextureBinding> picture = bindings.textures();
 			picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, targets.scene, layerSampler));
-			device.drawFullscreen(historySceneProgram, targets.historyTarget, picture, uniforms);
+			device.drawFullscreen(historySceneProgram, targets.historyTarget, lookTable.with(picture), uniforms);
 		} else {
 			copyFrame(scene ? targets.scene : targets.frameColor(view), targets.historyTarget);
 		}
@@ -426,7 +430,7 @@ final class PostChain {
 		if (scene != null) {
 			// (the float scene, read at each pixel as the frame is, and drawn into beside it)
 			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 14, targets.scene, layerSampler));
-			device.drawFullscreen(foreignLightSceneProgram, scene, textures, uniforms);
+			device.drawFullscreen(foreignLightSceneProgram, scene, lookTable.with(textures), uniforms);
 		} else {
 			device.drawFullscreen(LIGHT_AROUND ? foreignLightAroundProgram : foreignLightProgram, null, textures, uniforms);
 		}
@@ -445,8 +449,8 @@ final class PostChain {
 	void takeBack(TerrainRenderer.View view) {
 		device.pushDebugGroup("the float scene takes back the frame");
 		device.readOwnPixels();
-		device.drawFullscreen(takeBackProgram, targets.sceneTarget, List.of(new TextureBinding(0, targets.frameColor(view), layerSampler),
-			new TextureBinding(1, targets.scene, layerSampler)), uniforms);
+		device.drawFullscreen(takeBackProgram, targets.sceneTarget, lookTable.with(List.of(new TextureBinding(0, targets.frameColor(view), layerSampler),
+			new TextureBinding(1, targets.scene, layerSampler))), uniforms);
 		device.popDebugGroup();
 	}
 
@@ -458,8 +462,8 @@ final class PostChain {
 	void finishScene(TerrainRenderer.View view) {
 		device.pushDebugGroup("the float scene takes back the frame, and is fitted");
 		device.readOwnPixels();
-		device.drawFullscreen(finishProgram, targets.sceneTarget, List.of(new TextureBinding(0, targets.frameColor(view), layerSampler),
-			new TextureBinding(1, targets.scene, layerSampler)), uniforms);
+		device.drawFullscreen(finishProgram, targets.sceneTarget, lookTable.with(List.of(new TextureBinding(0, targets.frameColor(view), layerSampler),
+			new TextureBinding(1, targets.scene, layerSampler))), uniforms);
 		device.popDebugGroup();
 	}
 
