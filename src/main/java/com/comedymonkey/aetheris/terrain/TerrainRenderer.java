@@ -605,7 +605,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		@Override
 		public void drawBlendedUncounted(GpuFramebuffer target, GpuProgram program, List<TextureBinding> textures) {
 			int sections = sectionsThisFrame, calls = callsThisFrame;
-			submit(target, program, textures, DrawState.OPAQUE);
+			submit(target, program, textures, DrawState.OPAQUE, true);
 			sectionsThisFrame = sections;
 			callsThisFrame = calls;
 		}
@@ -1624,22 +1624,30 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * ring, and its quads are split between the two kinds' commands, so every quad is drawn once.
 	 */
 	private void drawCulled(int pass, GpuFramebuffer target, GpuProgram plainProgram, GpuProgram program, List<TextureBinding> textures) {
+		// One draw of runs for each ring and kind, a run for each mesh buffer: what they share is bound once, not once a
+		// buffer (docs/reviews/2026-12-03-cpu-at-32-chunks.md). Drawn in the same order as one draw a buffer was.
 		for (int ring = 0; ring < CulledLists.ringsOf(pass); ring++)
-			for (int kind = 0; kind < CulledLists.KINDS; kind++)
+			for (int kind = 0; kind < CulledLists.KINDS; kind++) {
+				culledRuns.clear();
 				for (int block = 0; block < table.blockCount(); block++) {
 					int sections = table.sectionsInBlock(block);
 					if (sections == 0)
 						continue;
 					// (with the records of the quads in that mesh buffer, which the vertex shaders read: lib/terrain_vertex.glsl)
-					List<BufferBinding> storage = List.of(tableStorage.get(0), new BufferBinding(TerrainVertex.RECORDS_BINDING, terrain.meshRecords(block)));
 					long first = CulledLists.commandAt(ring, kind, block, blockCapacity, listCapacity);
 					long count = CulledLists.countAt(pass, ring, kind, block, blockCapacity);
-					device.drawIndexedIndirectCount(target, kind == 0 ? plainProgram : program, layout, terrain.meshBuffer(block), indices, culledCommands,
-						first * COMMAND_BYTES, counts, count * Integer.BYTES, (int) Math.min((long) sections * CulledLists.PER_SECTION, listCapacity),
-						textures, storage, uniforms, DrawState.OPAQUE);
+					culledRuns.add(new GfxDevice.IndirectRun(terrain.meshBuffer(block), new BufferBinding(TerrainVertex.RECORDS_BINDING, terrain.meshRecords(block)),
+						first * COMMAND_BYTES, (int) Math.min((long) sections * CulledLists.PER_SECTION, listCapacity), count * Integer.BYTES));
 					callsThisFrame++;
 				}
+				if (!culledRuns.isEmpty())
+					device.drawIndexedIndirectRuns(target, kind == 0 ? plainProgram : program, layout, indices, culledCommands, counts, textures, tableStorage,
+						uniforms, DrawState.OPAQUE, culledRuns);
+			}
 	}
+
+	/** The runs of one draw of the culled solid sections (drawCulled), kept from one to the next. */
+	private final List<GfxDevice.IndirectRun> culledRuns = new ArrayList<>();
 
 	/**
 	 * Makes the GPU's side of culling fit the section table, and sends it the slots that changed. When the table or the
@@ -2181,18 +2189,29 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.clearColor(blendedTarget, 1, 0, 0, 0, 0);
 			target = blendedTarget;
 		}
-		submit(target, scene ? forwardSceneProgram : forwardProgram, textures, DrawState.TRANSLUCENT);
+		submit(target, scene ? forwardSceneProgram : forwardProgram, textures, DrawState.TRANSLUCENT, false);
 		// the blended quads of moving structures after the terrain's, ordered among themselves (the two are ordered by
 		// layer, as the terrain's and the game's are)
 		structures.drawBlended(target, textures, uniforms, steady(view), view.cameraX(), view.cameraY(), view.cameraZ(), scene);
 		device.popDebugGroup();
 	}
 
-	/** Issues the gathered sections, in their order, as indirect draws: consecutive sections in one mesh buffer share a call. */
-	private void submit(GpuFramebuffer target, GpuProgram program, List<TextureBinding> textures, DrawState state) {
-		reserve(items.size());
-		for (int i = 0; i < items.size(); i++) {
-			Item item = items.get(i);
+	/**
+	 * Issues the gathered sections as indirect draws, one draw of runs with a run for each stretch of sections in one mesh
+	 * buffer.
+	 *
+	 * @param byBuffer whether the sections may be drawn in any order, and are drawn a mesh buffer at a time (a run for each
+	 *                 buffer), in their order within each; otherwise in their order, a run for each stretch of consecutive
+	 *                 sections in one buffer. Drawn in the order they are gathered in, the blended arena's buffers come
+	 *                 interleaved and nearly every section was a draw of its own, binding everything again
+	 *                 (docs/reviews/2026-12-03-cpu-at-32-chunks.md)
+	 */
+	private void submit(GpuFramebuffer target, GpuProgram program, List<TextureBinding> textures, DrawState state, boolean byBuffer) {
+		int count = items.size();
+		reserve(count);
+		int[] order = submitOrder(count, byBuffer);
+		for (int i = 0; i < count; i++) {
+			Item item = items.get(order[i]);
 			int at = i * COMMAND_BYTES;
 			commandBytes.putInt(at, item.indexCount);
 			commandBytes.putInt(at + 4, 1);
@@ -2207,23 +2226,59 @@ public final class TerrainRenderer implements AutoCloseable {
 			drawBytes.putFloat(at + 12, 0);
 		}
 		// (both buffers are written to by position only, so each stands at its start; its limit says how much to send)
-		device.writeBuffer(commands, 0, commandBytes.limit(items.size() * COMMAND_BYTES));
-		device.writeBuffer(draws, 0, drawBytes.limit(items.size() * DRAW_BYTES));
+		device.writeBuffer(commands, 0, commandBytes.limit(count * COMMAND_BYTES));
+		device.writeBuffer(draws, 0, drawBytes.limit(count * DRAW_BYTES));
 		commandBytes.clear();
 		drawBytes.clear();
+		submitRuns.clear();
 		int start = 0;
-		while (start < items.size()) {
-			int block = items.get(start).block, end = start + 1;
-			while (end < items.size() && items.get(end).block == block)
+		while (start < count) {
+			int block = items.get(order[start]).block, end = start + 1;
+			while (end < count && items.get(order[end]).block == block)
 				end++;
 			// (with the records of the quads in that mesh buffer, which the vertex shaders read: lib/terrain_vertex.glsl)
-			List<BufferBinding> storage = List.of(drawStorage.get(0), new BufferBinding(TerrainVertex.RECORDS_BINDING, terrain.blendedMeshRecords(block)));
-			device.drawIndexedIndirect(target, program, layout, terrain.blendedMeshBuffer(block), indices, commands, (long) start * COMMAND_BYTES,
-				end - start, textures, storage, uniforms, state);
+			submitRuns.add(new GfxDevice.IndirectRun(terrain.blendedMeshBuffer(block), new BufferBinding(TerrainVertex.RECORDS_BINDING, terrain.blendedMeshRecords(block)),
+				(long) start * COMMAND_BYTES, end - start, 0));
 			callsThisFrame++;
 			start = end;
 		}
-		sectionsThisFrame += items.size();
+		if (!submitRuns.isEmpty())
+			device.drawIndexedIndirectRuns(target, program, layout, indices, commands, null, textures, drawStorage, uniforms, state, submitRuns);
+		sectionsThisFrame += count;
+	}
+
+	/** The runs of one submit, kept from one to the next. */
+	private final List<GfxDevice.IndirectRun> submitRuns = new ArrayList<>();
+	/** The order submit draws the items in, and the count of items in each mesh buffer for putting them in it. */
+	private int[] submitOrder = new int[0], submitBlockCounts = new int[0];
+
+	/**
+	 * The order to draw the first {@code count} items in: as they are, or (byBuffer) a mesh buffer at a time, in the order
+	 * of the buffers' numbers, keeping the items' own order within each buffer.
+	 */
+	private int[] submitOrder(int count, boolean byBuffer) {
+		if (submitOrder.length < count)
+			submitOrder = new int[Math.max(count, submitOrder.length * 2)];
+		int[] order = submitOrder;
+		if (!byBuffer) {
+			for (int i = 0; i < count; i++)
+				order[i] = i;
+			return order;
+		}
+		int blocks = 0;
+		for (int i = 0; i < count; i++)
+			blocks = Math.max(blocks, items.get(i).block + 1);
+		if (submitBlockCounts.length < blocks + 1)
+			submitBlockCounts = new int[blocks + 1];
+		int[] starts = submitBlockCounts;
+		java.util.Arrays.fill(starts, 0, blocks + 1, 0);
+		for (int i = 0; i < count; i++)
+			starts[items.get(i).block + 1]++;
+		for (int b = 0; b < blocks; b++)
+			starts[b + 1] += starts[b];
+		for (int i = 0; i < count; i++)
+			order[starts[items.get(i).block]++] = i;
+		return order;
 	}
 
 	/** The view-projection without its jitter, as last worked out, and the view it was worked out for. */
@@ -2404,10 +2459,24 @@ public final class TerrainRenderer implements AutoCloseable {
 		gatherX = view.cameraX();
 		gatherY = view.cameraY();
 		gatherZ = view.cameraZ();
-		terrain.forEachTranslucent(gatherVisitor);
+		// (only the sections of regions whose box is in view are looked at: review of the CPU at 32 chunks, change C)
+		terrain.forEachTranslucentIn(regionInView, gatherVisitor);
 		gatheredMatrix.set(seen);
 		blendedGathered = true;
 	}
+
+	/**
+	 * Whether a region of blended sections (TerrainStreamer.forEachTranslucentIn), given the section coordinates of its
+	 * lowest corner, may be in the view being gathered for: its box, from its lowest section's lowest corner to its highest
+	 * section's highest, each widened as a section's own box is (gather), so that every section gather would take is in a
+	 * region this lets through.
+	 */
+	private final SectionRegions.RegionTest regionInView = (sectionX, sectionY, sectionZ) -> {
+		float x = (float) (sectionX * 16.0 - gatherX), y = (float) (sectionY * 16.0 - gatherY), z = (float) (sectionZ * 16.0 - gatherZ);
+		float last = (TerrainStreamer.BLENDED_REGION_SIDE - 1) * 16f;
+		return frustum.testAab(x + TerrainVertex.POSITION_MIN, y + TerrainVertex.POSITION_MIN, z + TerrainVertex.POSITION_MIN,
+			x + last + TerrainVertex.POSITION_MAX, y + last + TerrainVertex.POSITION_MAX, z + last + TerrainVertex.POSITION_MAX);
+	};
 
 	/** The view the blended sections in items were gathered for this frame (gatherTranslucent); not set until they are. */
 	private final Matrix4f gatheredMatrix = new Matrix4f();
