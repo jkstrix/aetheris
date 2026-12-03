@@ -361,6 +361,18 @@ The two small bugs, looked into 2026-12-03:
     frame is off the screen. The same happens in vanilla Minecraft started full screen with a 4K window size. The owner's
   choice: the dev game's `fml.toml` set to 1920x1080, no change in Aetheris (a `-PdevSize=3840x2160` run puts it back).
 
+### Lava on the move and item lights, 2026-12-03: merged, on by default
+
+The owner's brief, done in its own session (branch `claude/lava-fall-item-lights-9a68cf`, merged as `9418f7a`; write-up
+with the before and after figures and the validation in `docs/analysis/2026-12-03-lava-falls-and-item-lights.md`).
+Lava on the move (`lavaFall`): the sides of falls, streams and the spread at their foot hot, bright and moving with the
+flow, still lava's top unchanged (a unit test holds its code); lava in traced reflections (`lavaInMirrors`); dropped
+items that are light-giving blocks light their surroundings, renderer-side only, nearest first within a budget
+(`itemLights`; no game light level, relighting or spawning touched); torches and lanterns golden (`warmTorches`). The
+owner, in their own game: "Looks good"; on by default at their word, each `-Daetheris.<name>=false` gives the old
+picture. INT-11 (more creatures giving light, off by default) overlaps the item lights: to settle when the owner
+looks at batch 13's switches.
+
 ### Batch 15: done 2026-12-03; SH15 on by default, its cost to bring down
 
 Before figures: the check on `2f53c3e` (`run/check-results/batch15-before`): street at night 87 to 96 fps, west 85,
@@ -1106,7 +1118,7 @@ a default without the owner.
   - [ ] **SH21** With DLSS off there is no anti-aliasing unless the temporal upscaler is switched on by hand (Quality; risk Low, difficulty Low)
   - [ ] **LMP15** A ninth lamp reaching a cell gives it no light at all (Quality; risk Medium, difficulty Medium)
   - [ ] **VK9** DLSS can be told which pixels have only the camera's motion (Quality; risk Low, difficulty Low)
-  - [ ] **INT-11** Creatures that give light are glow squids only (Quality; risk Low, difficulty Low)
+  - [ ] **INT-11** Creatures that give light are glow squids only (Quality; risk Low, difficulty Low) (dropped light-giving items now light their surroundings: `itemLights`, on by default since 2026-12-03)
 
 ---
 
