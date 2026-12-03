@@ -565,10 +565,8 @@ the rest are ticked above as done or settled from those records.
   - TD16: the ray tracer, DLSS and presenting still in `gfx.vk`; terrain and far.render still depend on each other
   - TD18: the captures and the exposure meter still keep their own static resets
   - H1: where the test world `run/saves/RT Test` is kept (the owner's decision)
-- Section 10, research:
-  - R-1.2: vanilla core shaders and post chains extracted
-  - R-9.1, R-9.2: Veil's shader rewriting order and composite alpha
-  - R-10.3: Aeronautics' balloon overlay and levitite look (E5)
+- Section 10, research (looked at again 2026-12-03: R-1.2, R-9.2 and R-10.3 ticked there):
+  - R-9.1: Veil's shader rewriting order, a question for lane B only, which nothing on this list builds
 - Section 11, later by the owner's decision:
   - O7: the new settings screen, last
   - FR4: far terrain's detail distance on the video screen (with O7)
@@ -821,7 +819,8 @@ perfectly, no notes" (the owner). Ray tracing and DLSS work outside the dev game
 
 **Not in a batch:**
 - **Section 7 (low value now):** each is taken up with whichever batch touches the same code.
-- **Research** (R-1.2, R-9.1, R-9.2, R-10.3): each closes when its subject is built or tried.
+- **Research** (R-9.1; R-1.2, R-9.2 and R-10.3 closed 2026-12-03): closes when its subject is built or tried. R-10.3's
+  levitite look, built behind `-Daetheris.levititeLook` (off), is for the owner to see in the next picture batch.
 - **H1:** the owner's decision.
 - **Section 11 (O7 and FR4, then O4 and O6):** last, by the owner's decision. O7's quality slider is chosen from the
   costs measured in batches 1 and 11 to 14.
@@ -1560,9 +1559,43 @@ None of it is in the way. From the old open items.
 - [x] **FT6** Write throughput flattens between 4 and 8 workers; cause not found. Tile reduction (60 to 90 µs) not profiled.
 
 **Research that closes when its subject is built or tried:**
-- [ ] **R-1.2** Vanilla core shaders and post chains extracted.
-- [ ] **R-9.1, R-9.2** Veil's shader rewriting order and composite alpha.
-- [ ] **R-10.3** Aeronautics' balloon overlay, and its levitite look, which is lost on sub-levels the engine draws (E5).
+- [x] **R-1.2** Vanilla core shaders and post chains extracted. (settled 2026-12-03: done in milestone 1C's first step,
+  `97c5321`, which reproduced vanilla's terrain shading from the shaders in the client's resources: the lightmap, the
+  cutout thresholds, the fog, the face shading (`docs/phases/01c-terrain-drawing-step1.md`). Of the post chains, the
+  Fabulous one is set down to Fancy while the engine draws (`048bec3`) and the entity outlines' is sized with the render
+  size (U3, `b14e9b9`). Lane B, the other thing it was wanted for, is not planned: see R-9.1.)
+- [ ] **R-9.1** Veil's shader rewriting order. Neither built nor tried. It asks in what order Veil's rewriting of the
+  game's shaders (its dynamic buffers) and the engine's own patch of the same shaders would run, and whether Veil's
+  buffers could be pointed at the engine's G-buffer: a question for lane B only, the game's and other mods' shaders
+  writing straight into the G-buffer. The engine patches none of the game's shaders: entities are relit (lighting step
+  4) and cast shadows through the game's own renderers (step 7), Flywheel's parts write the G-buffer through the
+  engine's own backend (phase 13), and nothing on this list builds lane B. What it would take, should lane B be taken
+  up (entities with real materials): read Veil 4.3.2's `DynamicBufferProcessor`, `DynamicBufferShard` and its dynamic
+  buffers' `LevelRendererMixin` for the order its processors run in and the outputs they declare, then a spike that
+  patches one of the game's entity shaders with Veil's buffers on and off. In no one's way until then.
+- [x] **R-9.2** Veil's composite alpha. (settled 2026-12-03: tried in the game. Veil's light pass and its composite
+  run over the engine's frame, its copy of the depth working since B4 gave the main target the stencil it needs
+  (`6645d04`); E4 (`8365576`) had the engine light Veil's lamps itself, and at the owner's decision of 2026-12-02 (LMP21)
+  they stay Veil's, drawn by Veil over the engine's frame, where with the engine's lighting of them off "they all look
+  right and steady".)
+- [x] **R-10.3** Aeronautics' balloon overlay, and its levitite look, which is lost on sub-levels the engine draws (E5).
+  (2026-12-03.) **The balloon overlay**, settled by reading: the question was whether its soft-light composite, at
+  Veil's after-solid-blocks stage, should sample the engine's lit scene rather than the colour other mods drew. It
+  already does: the engine lights its terrain into the main target in the solid layer, before that stage, and the
+  overlay's depth test reads the main depth the engine shares (`ClientBalloonEffectRenderer`, `aeronautics:soft_light`;
+  document 08's row saying it gets lane A colour predates the lighting moving there). Not yet seen with the engine on.
+  **The levitite look**, built (`8ced9a7`), behind `-Daetheris.levititeLook=true`, off by default: the game's sections
+  keep Aeronautics' two levitite layers while the engine draws the blocks, so that Aeronautics draws its look over the
+  engine's plain model, on ships and on the ground alike; its fluids and other mods' extra geometry stay hollow. What it
+  draws counts as another mod's pixels: near the eye the engine relights it, and beyond about 17 blocks (where
+  Aeronautics' layer, a hair nearer than the model, is no longer told from the terrain by its depth) it is as
+  Aeronautics lit it. (The engine's own mesher puts the two layers into its opaque pass as further copies of the plain
+  model, three of each face in the G-buffer and the tracer; harmless to the look, left.) **To look at, with it on**: a
+  levitite block on the ground and on a ship standing still (the slow stir of its colour, and no speckling where
+  Aeronautics' layer lies over the engine's model); the ship flying (the coloured ghosts trailing it, hidden by what
+  stands in front); walking away from it (whether a step in brightness shows at about 17 blocks); a balloon's hot-air
+  overlay on the same ship (soft-lit over the lit scene, nothing drawn through the hull). Then off: levitite plain, as
+  today.
 
 ## 11. Later, by the owner's decision
 
