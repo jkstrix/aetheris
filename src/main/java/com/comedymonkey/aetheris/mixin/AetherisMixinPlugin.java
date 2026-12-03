@@ -54,23 +54,11 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 	 * it, leaves the game to do as it does (integration.SignTexts: the signs' text is then drawn by the game). The portal
 	 * crossing's two (docs/phases/16-the-portal-crossing.md) need not even ask: each only leaves out something of the
 	 * game's, and without it the game's purple overlay or loading screen simply stays. So does the blit to the window's back
- * buffer left out while Vulkan presents (MinecraftMixin): without it the blit is made as before. The three of the
-	 * walk of the game's dirty sections ({@link #COMPILE_DIRTY_ONLY}) are applied only with their switch on, and without
-	 * all three the game walks as it did.
+ * buffer left out while Vulkan presents (MinecraftMixin): without it the blit is made as before.
 	 */
 	public static final Map<String, String> NOT_DEPENDED_ON = Map.of("BlockEntityPassMixin", "net.minecraft.client.renderer.LevelRenderer",
 		"SignRendererMixin", "net.minecraft.client.renderer.blockentity.SignRenderer", "GuiMixin", "net.minecraft.client.gui.Gui",
-		"ReceivingLevelScreenMixin", "net.minecraft.client.gui.screens.ReceivingLevelScreen", "MinecraftMixin", "net.minecraft.client.Minecraft",
-		"CompileSectionsMixin", "net.minecraft.client.renderer.LevelRenderer", "SectionOcclusionGraphMixin", "net.minecraft.client.renderer.SectionOcclusionGraph",
-		"RenderSectionMixin", "net.minecraft.client.renderer.chunk.SectionRenderDispatcher$RenderSection");
-	/**
-	 * -Daetheris.compileDirtyOnly=true: the game's {@code compileSections} walks only its visible sections that are
-	 * dirty, in the same order, not all of them (integration.GameCompileWalk; review of the CPU at 32 chunks, change D).
-	 * Off by default until it is measured. Read here, once, as the mixins are applied: off, its three mixins are not
-	 * applied, and the game's code is exactly as it was.
-	 */
-	public static final boolean COMPILE_DIRTY_ONLY = Boolean.getBoolean("aetheris.compileDirtyOnly");
-	private static final Set<String> COMPILE_DIRTY_ONLY_MIXINS = Set.of("CompileSectionsMixin", "SectionOcclusionGraphMixin", "RenderSectionMixin");
+		"ReceivingLevelScreenMixin", "net.minecraft.client.gui.screens.ReceivingLevelScreen", "MinecraftMixin", "net.minecraft.client.Minecraft");
 	private static final Set<String> APPLIED = ConcurrentHashMap.newKeySet();
 
 	/**
@@ -114,10 +102,7 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 
 	@Override
 	public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-		String name = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
-		if (COMPILE_DIRTY_ONLY_MIXINS.contains(name))
-			return COMPILE_DIRTY_ONLY;
-		String mod = OPTIONAL.get(name);
+		String mod = OPTIONAL.get(mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1));
 		if (mod == null)
 			return true;
 		// The mods as the loader has found them, a list that exists before any mod is constructed (mixins are applied

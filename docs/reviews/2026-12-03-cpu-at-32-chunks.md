@@ -186,17 +186,6 @@ every section with an empty one then (not compared against the build before thes
   about each layer. `compileSections` was left as it is.
 - **C**: `terrain.SectionRegions`, the blended sections kept also in regions of 8x8x8 sections; the gather tests each
   region's box and looks only at the sections of those in view.
-- **D** (built after the measurements above, off by default until measured: `-Daetheris.compileDirtyOnly=true`, given
-  to the dev game as `tools/dev-game.sh start -PdevProps=aetheris.compileDirtyOnly=true`): the other half of B, for
-  `compileSections`, which walked every visible section each frame (a `SectionPos` made for each, its mark read) to
-  find the few marked dirty. `integration.DirtySectionWalk` keeps each section's place in the visible list, stamped as
-  the graph adds it (`applyFrustum`, and the update's additions to the end in `setupRender`), with every mark the game
-  sets (`setDirty`, `reset`); a wrap of the walk's `iterator` call gives it the visible sections that are dirty, in the
-  order of their places, so it builds and schedules exactly what it did. Where it cannot vouch for that (another list in
-  the game's place, as Veil's other camera puts there; the list emptied; a section in it twice) the game walks its own
-  list until the list is next made again. `CompileWalkTargetsTest` holds the game's bytecode to those being the only
-  places it changes the list and the marks. To measure: the script below, still and turning, with and without the
-  switch, the ledger's "game: terrain setup, section compiling, its empty solid layer".
 
 ## To measure again
 
