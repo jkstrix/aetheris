@@ -56,7 +56,8 @@ layout(location = 0) out vec4 oAlbedo;
 layout(location = 1) out vec4 oNormal;
 layout(location = 2) out vec4 oMaterial;
 layout(location = 3) out vec4 oLight;
-layout(location = 4) out float oDepth;
+// the depth and the distance ahead, as terrain/gbuffer.frag writes them (review SH3)
+layout(location = 4) out vec2 oDepth;
 
 // FarTile.MATERIAL_*
 const uint WATER = 1u, FOLIAGE = 2u, SNOW = 4u;
@@ -221,5 +222,5 @@ void main() {
 	if (!molten)
 		glows = min(glows, 0.96);
 	oLight = vec4(vLight.y * 240.0 / 255.0, vLight.x * 240.0 / 255.0, glows, 1.0);
-	oDepth = gl_FragCoord.z;
+	oDepth = vec2(gl_FragCoord.z, 1.0 / gl_FragCoord.w);
 }

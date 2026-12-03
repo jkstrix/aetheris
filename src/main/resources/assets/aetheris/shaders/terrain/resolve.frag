@@ -194,6 +194,11 @@ void main() {
 	float depth = texelFetch(uDepth, pixel, 0).r;
 	vec4 clip = uInverseViewProjection * vec4(vec3(screen, depth) * 2.0 - 1.0, 1.0);
 	vec3 position = clip.xyz / clip.w;
+#ifdef LINEAR_DISTANCE
+	// (review SH3: from the distance ahead the G-buffer wrote beside the depth, exact far off; the sky, which has none, as before)
+	if (depth < 1.0)
+		position = placeAtDistance(screen, texelFetch(uDepth, pixel, 0).g);
+#endif
 	// The way the face itself points, from how the position changes across the screen (the stored normal is the normal
 	// map's). Wrong along the outlines of things, where neighbouring pixels are of different surfaces; it is used only
 	// to nudge the shadow lookup, so that costs a pixel's width of error there.

@@ -97,7 +97,8 @@ final class GbufferTargets {
 		normal = layer("normal", TextureFormat.RGB10_A2);
 		material = layer("material", TextureFormat.RGBA8);
 		light = layer("light", TextureFormat.RGBA8);
-		depthCopy = layer("depth", TextureFormat.R32F);
+		// (with the distance ahead beside the depth where the lighting pass is to rebuild places from it: review SH3)
+		depthCopy = layer("depth", TerrainRenderer.LINEAR_DISTANCE ? TextureFormat.RG32F : TextureFormat.R32F);
 		sharedDepth = device.importTexture("game depth", view.depthHandle());
 		gbuffer = device.createFramebuffer(new FramebufferDesc("g-buffer", List.of(albedo, normal, material, light, depthCopy), sharedDepth));
 		// (with the float scene the light in the air, what is behind the water and the picture kept for reflections are kept

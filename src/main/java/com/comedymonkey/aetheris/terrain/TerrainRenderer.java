@@ -185,6 +185,23 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	static final boolean OUTLINE_AMBIENT = Boolean.parseBoolean(System.getProperty("aetheris.outlineAmbient", "false"));
 	/**
+	 * Whether the lighting pass rebuilds where each surface is from its distance ahead, not from its depth (review SH3). The
+	 * G-buffer's depth layer holds gl_FragCoord.z as a 32-bit float, and with the game's near plane of 0.05 blocks a depth
+	 * is about 1 - 0.05/d, where floats are 2^-24 apart: the distance can be told only to about d squared x 1.2e-6 blocks,
+	 * 0.3 at 500 blocks, 1.2 at 1000, 4.8 at 2000, and undoing the view loses as much again. Far cliffs then have runs of
+	 * pixels at one depth, and what is looked up from the place (the far shadow map, whose texels are under a block; the
+	 * clouds' shadows; the mist's height; the way a face points, where SH2's outline test does not take over) is that
+	 * coarse, and crawls as the camera turns. With it, the layer is two floats: the depth as before, which every other
+	 * reader and every test against the game's depth reads as it did, and beside it the distance ahead, 1/gl_FragCoord.w,
+	 * exact at any range, which the G-buffer's shaders always write (terrain/gbuffer.frag, far/terrain.frag, Flywheel's
+	 * flywheel/gbuffer.frag; a one-float layer drops it). The lighting pass (terrain/resolve.frag, LINEAR_DISTANCE) then
+	 * takes the place at that distance on the line of sight through the pixel (lib/terrain_frame.glsl, placeAtDistance).
+	 * The effect is suspected, not seen; it changes where the far places are, a little, so the picture: off by default,
+	 * {@code -Daetheris.linearDistance=true} turns it on, at 4 more bytes a pixel (33 MB at 3840x2160). Off, the layer is
+	 * one float as before and the second number the shaders write goes nowhere. Read once.
+	 */
+	static final boolean LINEAR_DISTANCE = Boolean.parseBoolean(System.getProperty("aetheris.linearDistance", "false"));
+	/**
 	 * Whether the blended pass's search of the screen for what a surface mirrors (lib/reflection.glsl; water where no ray
 	 * answered, glass, ice and the like where none was sent) takes the mirrored line to meet the terrain only within a thin
 	 * slab behind what the screen shows, a fixed half a block and a little more far off, and only where the terrain faces
@@ -239,6 +256,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			defines.put("OUTLINE_AMBIENT", "");
 		if (LAVA_FALL)
 			defines.put("LAVA_FALL", "");
+		// (SH3: places rebuilt from the distance ahead)
+		if (LINEAR_DISTANCE)
+			defines.put("LINEAR_DISTANCE", "");
 		return Map.copyOf(defines);
 	}
 	/** The defines terrain/gbuffer.frag is built with, for the terrain: these, and LAVA_FALL with {@link #LAVA_FALL}. */

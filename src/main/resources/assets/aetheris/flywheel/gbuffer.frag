@@ -27,7 +27,8 @@ layout(location = 0) out vec4 _aetheris_albedo;
 layout(location = 1) out vec4 _aetheris_normal;
 layout(location = 2) out vec4 _aetheris_material;
 layout(location = 3) out vec4 _aetheris_light;
-layout(location = 4) out float _aetheris_depth;
+// the depth and the distance ahead, as the engine's terrain/gbuffer.frag writes them (review SH3)
+layout(location = 4) out vec2 _aetheris_depth;
 
 // The engine's packNormal (lib/terrain_frame.glsl), which terrain/resolve.frag undoes.
 vec2 _aetheris_packNormal(vec3 n) {
@@ -102,5 +103,5 @@ void main() {
     vec2 light = flw_material.useLight ? clamp(flw_fragLight * (256.0 / 255.0), 0.0, 240.0 / 255.0) : vec2(240.0 / 255.0);
     float sunReaches = unshaded ? 1.0 : smoothstep(0.0, 0.08, dot(_aetheris_sun.xyz, face));
     _aetheris_light = vec4(light, glows, sunReaches);
-    _aetheris_depth = gl_FragCoord.z;
+    _aetheris_depth = vec2(gl_FragCoord.z, 1.0 / gl_FragCoord.w);
 }
