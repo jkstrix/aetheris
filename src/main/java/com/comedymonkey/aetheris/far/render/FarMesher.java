@@ -33,6 +33,18 @@ import com.comedymonkey.aetheris.far.FarTile;
  * there until the rest comes, and the coarser patch under it shows meanwhile. The price: land that truly ends in
  * nothing (an island in a void) has no side there either.
  * <p>
+ * <b>Holes in the sea.</b> The rest does not always come. A coarser tile reduced while some of the tiles under it were
+ * missing keeps their columns empty, and a server reduces its tiles from the chunks it has, which round the part of the
+ * world anyone has visited is a scatter of chunks with ungenerated ones between. Nothing is drawn in such a column, and
+ * through it the sky shows: on land among hills, but on the sea, an even dark plane, as pale flat oblongs, a chunk or a
+ * few across, out to the horizon (the owner, 2026-12-03: "That's where the rendering stops"). So, with
+ * {@code -Daetheris.seaEdgeFog} (on unless it is false, as the sky's part of it in sky/sky.frag), an empty column of a
+ * tile that is there is given the sea's surface when the sea is what lies round it: looking from it east, west, north
+ * and south over the grid, past any other empty columns, at least two of the four ways come to a column, and every
+ * column they come to has water at its top, all at one height. It is given that water's run, which as the lowest run of
+ * its column goes on down (so nothing beside it shows a side into it, and it is deep: no bed shows through it). Land and
+ * the shore are left as they were, and a column of a tile that has not arrived is still left to the coarser patch under it.
+ * <p>
  * The lowest run of a column is taken to go on down for ever when sides are worked out. Whatever recorded the column
  * may have stopped a few blocks under the surface, and a cliff higher than that would otherwise show a slot of sky
  * between the bottom of one column's record and the top of the next.
@@ -86,6 +98,12 @@ public final class FarMesher {
 	private static final int OPEN = 0xFF;
 	private static final int MOST_OPEN = 32;
 
+	/**
+	 * {@code -Daetheris.seaEdgeFog=false} leaves empty columns in the sea empty, as before (see Holes in the sea, above);
+	 * on by default. The same switch builds sky/sky.frag with SEA_EDGE_FOG (TerrainRenderer.SEA_EDGE_FOG).
+	 */
+	public static final boolean SEA_ACROSS_HOLES = Boolean.parseBoolean(System.getProperty("aetheris.seaEdgeFog", "true"));
+
 	private FarMesher() {}
 
 	/**
@@ -102,6 +120,12 @@ public final class FarMesher {
 	/** A thread's working arrays, kept from one patch to the next. */
 	private static final class Scratch {
 		final int[] starts = new int[GRID * GRID + 1];
+		/** Whether each column's tile is there (its column may still be empty). */
+		final boolean[] known = new boolean[GRID * GRID];
+		/** The sea given to empty columns (seaAcrossHoles): which column, and the run and material it is given. */
+		int[] holeColumn = new int[256];
+		long[] holeRun = new long[256], holeMaterial = new long[256];
+		int holes;
 		/** How far down from the top of a column's ground its sides are coloured as its surface: 0 at level 0. */
 		int skin;
 		// every column's runs, highest first, and each run's material as its tile's palette has it
@@ -195,8 +219,15 @@ public final class FarMesher {
 	 *              0 to 3 and its neighbours' for -1 and 4; null where there is none. All of one level
 	 */
 	public static Mesh mesh(FarTile[] tiles) {
+		return mesh(tiles, SEA_ACROSS_HOLES);
+	}
+
+	/** As {@link #mesh(FarTile[])}, with the sea given to empty columns round which it lies or not (SEA_ACROSS_HOLES). */
+	static Mesh mesh(FarTile[] tiles, boolean seaAcrossHoles) {
 		Scratch s = SCRATCH.get();
 		int tileMask = gather(s, tiles);
+		if (seaAcrossHoles && tileMask != 0)
+			seaAcrossHoles(s);
 		Arrays.fill(s.wordsOf, 0);
 		s.flats = 0;
 		s.minY = Integer.MAX_VALUE;
@@ -244,6 +275,7 @@ public final class FarMesher {
 				int x = gx - 1, tileX = Math.floorDiv(x, FarTile.SIZE), inX = x - tileX * FarTile.SIZE;
 				s.starts[gz * GRID + gx] = count;
 				FarTile tile = tiles[(tileZ + 1) * INPUT_TILES + tileX + 1];
+				s.known[gz * GRID + gx] = tile != null;
 				if (tile == null)
 					continue;
 				if (tileX >= 0 && tileX < TILES && tileZ >= 0 && tileZ < TILES)
@@ -263,6 +295,71 @@ public final class FarMesher {
 		}
 		s.starts[GRID * GRID] = count;
 		return mask;
+	}
+
+	/**
+	 * Gives the sea to the patch's empty columns round which it lies (see Holes in the sea, above). Each column is judged
+	 * by the columns as they were gathered, not as others have been given the sea, so the order they are looked at in
+	 * changes nothing.
+	 */
+	private static void seaAcrossHoles(Scratch s) {
+		s.holes = 0;
+		for (int gz = 1; gz < GRID - 1; gz++)
+			for (int gx = 1; gx < GRID - 1; gx++) {
+				int column = gz * GRID + gx;
+				if (!s.known[column] || s.starts[column] != s.starts[column + 1])
+					continue;
+				int found = 0, height = 0, from = -1;
+				boolean sea = true;
+				for (int way = 0; way < 4 && sea; way++) {
+					int dx = way == 0 ? 1 : way == 1 ? -1 : 0, dz = way == 2 ? 1 : way == 3 ? -1 : 0;
+					for (int x = gx + dx, z = gz + dz; x >= 0 && x < GRID && z >= 0 && z < GRID; x += dx, z += dz) {
+						int there = z * GRID + x;
+						if (s.starts[there] == s.starts[there + 1])
+							continue;
+						int run = s.starts[there];
+						if ((FarTile.flags(s.materials[run]) & FarTile.MATERIAL_WATER) == 0 || found > 0 && s.top(run) != height) {
+							sea = false;
+						} else {
+							height = s.top(run);
+							if (found++ == 0)
+								from = run;
+						}
+						break;
+					}
+				}
+				if (!sea || found < 2)
+					continue;
+				if (s.holes == s.holeColumn.length) {
+					s.holeColumn = Arrays.copyOf(s.holeColumn, s.holes * 2);
+					s.holeRun = Arrays.copyOf(s.holeRun, s.holes * 2);
+					s.holeMaterial = Arrays.copyOf(s.holeMaterial, s.holes * 2);
+				}
+				s.holeColumn[s.holes] = column;
+				s.holeRun[s.holes] = s.runs[from];
+				s.holeMaterial[s.holes++] = s.materials[from];
+			}
+		if (s.holes == 0)
+			return;
+		// the runs laid out again with each column given the sea in its place (the columns are in the order they were found)
+		int count = s.starts[GRID * GRID];
+		long[] runs = new long[Math.max(s.runs.length, count + s.holes)], materials = new long[runs.length];
+		int to = 0, hole = 0;
+		for (int column = 0; column < GRID * GRID; column++) {
+			int from = s.starts[column], end = s.starts[column + 1];
+			s.starts[column] = to;
+			if (hole < s.holes && s.holeColumn[hole] == column) {
+				runs[to] = s.holeRun[hole];
+				materials[to++] = s.holeMaterial[hole++];
+				continue;
+			}
+			System.arraycopy(s.runs, from, runs, to, end - from);
+			System.arraycopy(s.materials, from, materials, to, end - from);
+			to += end - from;
+		}
+		s.starts[GRID * GRID] = to;
+		s.runs = runs;
+		s.materials = materials;
 	}
 
 	/** Words 2 and 3 of a quad of this material, lit as given. */
