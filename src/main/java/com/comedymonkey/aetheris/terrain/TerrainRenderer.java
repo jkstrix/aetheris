@@ -558,16 +558,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** The frame's own colour as a framebuffer of the engine's, for drawing the motion vectors' debug view over it. */
 	private GpuFramebuffer frameTarget;
 	private long frameTargetColour;
-	/**
-	 * The view without its jitter and the camera's place, as the main view of last frame had them (motionPrevious) and as
-	 * this frame's has them (motionLast, which becomes the previous at the next frame); whether last frame had a main
-	 * view at all; whether this frame's has been taken yet; and this frame's view itself, for the pass that makes the
-	 * vectors once the world is drawn.
-	 */
-	private final Matrix4f motionPrevious = new Matrix4f(), motionLast = new Matrix4f();
-	private double motionPreviousX, motionPreviousY, motionPreviousZ, motionLastX, motionLastY, motionLastZ;
-	private boolean motionKnown, motionLastKnown, motionTaken, motionMade, motionValid;
-	private View motionView;
+	/** The views the motion vectors are measured between, and how far this frame has gone with them. */
+	private final MotionViews motionViews = new MotionViews();
 	/**
 	 * Each stored section's shape (TerrainStreamer.shapeOf): a section stored again with the same shape changes no shadow
 	 * picture, which sections stored again for a change of light alone did, again and again (review LMP3).
@@ -999,14 +991,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * pass after this is the frame's main view, from which the motion vectors are measured.
 	 */
 	public void frameStarted() {
-		// a frame in which the world was not drawn at all (a menu over a loading screen) breaks the chain: the next view
-		// has no "last frame" to be measured against
-		if (!motionTaken)
-			motionLastKnown = false;
-		motionTaken = false;
-		motionMade = false;
-		motionValid = false;
-		motionView = null;
+		motionViews.frameStarted();
 		frameExposure = Float.NaN;
 		sceneFitted = null;
 		lookTable.frameStarted();
@@ -1020,7 +1005,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * the screen last frame.
 	 */
 	public GpuTexture motionVectors() {
-		return motionValid ? motion : null;
+		return motionViews.valid() ? motion : null;
 	}
 
 	/**
@@ -1032,14 +1017,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * @return false, filling nothing, when this frame's main view has not been drawn yet or the last frame had none
 	 */
 	public boolean frameViews(Matrix4f current, Matrix4f previous, double[] moved) {
-		if (!motionTaken || !motionKnown)
-			return false;
-		current.set(motionLast);
-		previous.set(motionPrevious);
-		moved[0] = motionLastX - motionPreviousX;
-		moved[1] = motionLastY - motionPreviousY;
-		moved[2] = motionLastZ - motionPreviousZ;
-		return true;
+		return motionViews.frameViews(current, previous, moved);
 	}
 
 	/**
@@ -1047,7 +1025,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * (blur.MotionBlur), which measures its own streaks from it; null before it is drawn in this frame.
 	 */
 	public View mainView() {
-		return motionTaken ? motionView : null;
+		return motionViews.mainView();
 	}
 
 	/**
@@ -1055,20 +1033,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * without its jitter becomes the one measured against, and this frame's is kept for the next.
 	 */
 	private void takeMotionView(View view) {
-		if (motionTaken)
-			return;
-		motionTaken = true;
-		motionKnown = motionLastKnown;
-		motionPrevious.set(motionLast);
-		motionPreviousX = motionLastX;
-		motionPreviousY = motionLastY;
-		motionPreviousZ = motionLastZ;
-		motionLast.set(steady(view));
-		motionLastX = view.cameraX();
-		motionLastY = view.cameraY();
-		motionLastZ = view.cameraZ();
-		motionLastKnown = true;
-		motionView = view;
+		if (!motionViews.taken())
+			motionViews.take(view, steady(view));
 	}
 
 	/**
@@ -1082,10 +1048,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			closeMotion();
 			return;
 		}
-		View view = motionView;
-		if (motionMade || view == null || !targets.fits(view))
+		View view = motionViews.mainView();
+		if (motionViews.made() || view == null || !targets.fits(view))
 			return;
-		motionMade = true;
+		motionViews.making();
 		if (motion == null) {
 			motion = targets.layer("motion vectors", TextureFormat.RGBA16F);
 			motionTarget = device.createFramebuffer(new FramebufferDesc("motion vectors", List.of(motion), null));
@@ -1102,7 +1068,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.drawFullscreen(motionProgram, motionTarget, read, uniforms);
 			device.popDebugGroup();
 			timings.end(MOTION);
-			motionValid = true;
+			motionViews.madeWhole();
 			if (debugLayer == DebugLayer.MOTION) {
 				List<TextureBinding> shown = textures();
 				shown.add(bound(PassBindings.FOR_MOTION, TextureUnits.MotionView.MOTION, motion, layerSampler));
@@ -1119,7 +1085,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	private void closeMotion() {
-		motionValid = false;
+		motionViews.lost();
 		if (motion == null)
 			return;
 		motionTarget.close();
@@ -1143,7 +1109,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * perspective renderer, draws into a depth and a colour of its own), and not while a panoramic screenshot is taken.
 	 */
 	private boolean sceneFloat(View view) {
-		View main = motionTaken ? motionView : null;
+		View main = motionViews.mainView();
 		return SCENE_FLOAT && settings.engineLighting() && !layerShown() && !panoramic && main != null && view.depthHandle() == main.depthHandle()
 			&& view.colorHandle() == main.colorHandle() && targets.fits(view);
 	}
@@ -1974,7 +1940,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.pushDebugGroup("sky");
 			// (into the frame and the float scene together, where the frame will take it: the sky comes before the frame's
 			// first solid pass, so it is the frame's main view if nothing of the world has been drawn in the frame yet)
-			boolean scene = SCENE_FLOAT && settings.engineLighting() && !layerShown() && !panoramic && !motionTaken && targets.fits(view);
+			boolean scene = SCENE_FLOAT && settings.engineLighting() && !layerShown() && !panoramic && !motionViews.taken() && targets.fits(view);
 			skyCover.drawSky(scene ? skySceneProgram : skyProgram, targets.pyramid, uniforms, layerSampler, scene ? frameSceneTarget(view) : null, scene);
 			device.popDebugGroup();
 			timings.end(SKY);
@@ -2501,9 +2467,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		u.putFloat(FrameUniforms.CAMERA_FRACTION + 12, MOVING_GRAINS ? 1 : 0);
 		// last frame's main view without its jitter, and how far the camera has moved since (worked out in doubles, so a
 		// camera far from the world's origin loses nothing)
-		motionPrevious.get(FrameUniforms.MOTION_PREVIOUS, u);
-		u.putFloat(FrameUniforms.MOTION_FRAME, (float) (view.cameraX() - motionPreviousX)).putFloat(FrameUniforms.MOTION_FRAME + 4, (float) (view.cameraY() - motionPreviousY))
-			.putFloat(FrameUniforms.MOTION_FRAME + 8, (float) (view.cameraZ() - motionPreviousZ)).putFloat(FrameUniforms.MOTION_FRAME + 12, motionKnown ? 1 : 0);
+		motionViews.putPrevious(u, FrameUniforms.MOTION_PREVIOUS, FrameUniforms.MOTION_FRAME, view.cameraX(), view.cameraY(), view.cameraZ());
 		// the far lamps (all noughts while there are none, and the shaders then do exactly as before there were any)
 		farLamps.putUniforms(u, FrameUniforms.FAR_LAMPS, view.cameraX(), view.cameraY(), view.cameraZ());
 		// what every pixel worked out alike from the numbers above, worked out once from them (review SH6)
