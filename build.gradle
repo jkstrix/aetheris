@@ -30,7 +30,9 @@ neoForge {
         // a dev client that opens a world straight away: gradlew runClientWorld -Pworld="New World"
         clientWorld {
             client()
-            programArguments.addAll('--quickPlaySingleplayer', (project.findProperty('world') ?: 'New World').toString())
+            // -PdevJoin=host:port joins that server in place of opening a singleplayer world (a dedicated server: runServer)
+            if (project.hasProperty('devJoin')) programArguments.addAll('--quickPlayMultiplayer', project.property('devJoin').toString())
+            else programArguments.addAll('--quickPlaySingleplayer', (project.findProperty('world') ?: 'New World').toString())
             // -PdevShots saves a screenshot from the engine and one from vanilla, for comparing (DevScreenshots)
             if (project.hasProperty('devShots')) systemProperty 'aetheris.devScreenshots', 'true'
             // -PdevTime=3000 sets the time of day before those screenshots, so the sun is where the comparison needs it
