@@ -334,6 +334,12 @@ retried on regaining the focus and after 1, 2, 4, at most 8 s. One log line per 
 To test with the owner (NVIDIA at Auto): full screen start-up, F10, alt-tab, F11 out and in, windowed and maximised as
 now, then with frame generation on. Risks: the acquire refused for the child window (then OpenGL presents in full
 screen); the acquire taking the focus (an acquire/release loop).
+Tested 2026-12-03: the driver refused to make the swapchain application-controlled (Vulkan error -3): the presenting
+window is a child of the game's, and Windows lets only a top-level window hold exclusive full screen. A follow-up kept
+Vulkan in a window and OpenGL in full screen (`dd34bd9`), so frame generation would not run in exclusive full screen,
+which was not what was promised. Both reverted at the owner's word (back to `before-fse-app` in the code); the owner
+will look at the hand-over themselves. Left open: exclusive full screen with Vulkan presenting on NVIDIA's Auto (a
+top-level presenting window, or borderless full screen, are the routes found).
 
 ### Batch 13: merged and measured 2026-12-03
 
