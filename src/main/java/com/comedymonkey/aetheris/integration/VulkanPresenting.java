@@ -48,6 +48,8 @@ public final class VulkanPresenting {
 	private static int blitWidth, blitHeight;
 	/** -Daetheris.backBufferAlways=true has the game blit into the back buffer while Vulkan presents, as it did before. */
 	private static final boolean BACK_BUFFER_ALWAYS = Boolean.getBoolean("aetheris.backBufferAlways");
+	/** Set once the game was told its full-screen window has the focus after all (focusInStep): logged once. */
+	private static boolean focusCorrectedSaid;
 
 	private VulkanPresenting() {}
 
@@ -144,6 +146,7 @@ public final class VulkanPresenting {
 					VulkanPresenter presenting = presenter;
 					FullScreenHandover.afterPresented(window.getWindow(), FullScreenHandover.fullScreen(window.getWindow(), window.isFullscreen()),
 						presenting::settlePresenting);
+					focusInStep(mc, window);
 				}
 			} finally {
 				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.PRESENTING);
@@ -153,6 +156,24 @@ public final class VulkanPresenting {
 			fail("while presenting", e);
 			// the swap shows this frame's picture at once (blitted into the back buffer now, if the game's blit was left out)
 			return byOpenGl();
+		}
+	}
+
+	/**
+	 * While the hand-over shows the full screen through the compositor, the game is never left believing its window lost
+	 * the focus when the window has it. The hand-over hides a change of focus from the game (FullScreenHandover), and a
+	 * focus given back while it hid it was never heard: the game then opened its pause menu again each time it was
+	 * closed, until a switch away and back (the owner's report). One query a frame; nothing while the game is right.
+	 */
+	private static void focusInStep(Minecraft mc, Window window) {
+		if (mc.isWindowActive() || !FullScreenHandover.composed())
+			return;
+		if (GLFW.glfwGetWindowAttrib(window.getWindow(), GLFW.GLFW_FOCUSED) != GLFW.GLFW_TRUE)
+			return;
+		mc.setWindowActive(true);
+		if (!focusCorrectedSaid) {
+			focusCorrectedSaid = true;
+			LOGGER.info("The game believed its full-screen window had lost the focus while it had it; it is told it has it. Logged once");
 		}
 	}
 

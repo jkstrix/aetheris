@@ -160,7 +160,7 @@ public final class FullScreenHandover {
 	 */
 	private static boolean handOver(long glfwWindow, long hwnd) {
 		// GLFW iconifies a full-screen window that loses the focus, and the game pauses for it: neither is told of this one,
-		// unless the game's window does not get the focus back (below). The key and mouse button callbacks are left on:
+		// and after it the game is told whether its window has the focus (below). The key and mouse button callbacks are left on:
 		// GLFW releases held keys when its window loses the focus, and it drops a release for a key it already counts as
 		// released, so keeping the game from hearing these releases would leave a key held through this pressed for good.
 		// What it costs: a key held through the hand-over is released and comes back with the key's next repeat; a held
@@ -169,7 +169,6 @@ public final class FullScreenHandover {
 		GLFW.glfwSetWindowAttrib(glfwWindow, GLFW.GLFW_AUTO_ICONIFY, GLFW.GLFW_FALSE);
 		GLFWWindowFocusCallback focus = GLFW.glfwSetWindowFocusCallback(glfwWindow, null);
 		long cover = 0;
-		boolean back = true;
 		try {
 			cover = cover(hwnd);
 			boolean released = cover != 0 && deactivate(hwnd, cover);
@@ -193,14 +192,18 @@ public final class FullScreenHandover {
 			// The game's window brought to the front again, whatever happened above: the cover may have taken the focus even
 			// where the hand-over is counted as failed (the foreground window read as none mid-change).
 			if (cover != 0)
-				back = bringBack(hwnd);
+				bringBack(hwnd);
 			GLFW.glfwSetWindowFocusCallback(glfwWindow, focus);
 			if (iconify)
 				GLFW.glfwSetWindowAttrib(glfwWindow, GLFW.GLFW_AUTO_ICONIFY, GLFW.GLFW_TRUE);
-			// Windows would not give the game's window the focus back: the game is told it lost it, as it would have been
-			// had the hand-over not hidden it, so it frees the mouse and pauses rather than run on believing it has it.
-			if (!back && focus != null)
-				focus.invoke(glfwWindow, false);
+			// The game is told whether its window has the focus as the window has it now. Windows may finish giving the focus
+			// back while the callback was detached (the message dispatched inside bringBack, and so never heard), or after
+			// it, when the foreground window reads as none mid-change: telling the game it lost the focus on that reading, as
+			// this first did, left it believing so after the window had it again, and it opened its pause menu again each
+			// time it was closed, until a switch away and back (the owner's report). A focus given later still reaches the
+			// game through its own callback.
+			if (focus != null)
+				focus.invoke(glfwWindow, GLFW.glfwGetWindowAttrib(glfwWindow, GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE);
 		}
 	}
 
