@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.present;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-import com.comedymonkey.aetheris.gfx.vk.PresentLifecycle.Action;
+import com.comedymonkey.aetheris.present.PresentLifecycle.Action;
 
 /** When presenting through Vulkan starts, stops, falls back to OpenGL and tries again; plain values, no graphics card. */
 class PresentLifecycleTest {

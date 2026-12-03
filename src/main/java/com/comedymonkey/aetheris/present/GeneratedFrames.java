@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.present;
 
 import static org.lwjgl.vulkan.VK10.*;
 
@@ -23,6 +23,13 @@ import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46FrameCopy;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
+import com.comedymonkey.aetheris.gfx.vk.Buffer;
+import com.comedymonkey.aetheris.gfx.vk.ExportedTexture;
+import com.comedymonkey.aetheris.gfx.vk.Fence;
+import com.comedymonkey.aetheris.gfx.vk.Image;
+import com.comedymonkey.aetheris.gfx.vk.ImageView;
+import com.comedymonkey.aetheris.gfx.vk.Texture;
+import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 
 /**

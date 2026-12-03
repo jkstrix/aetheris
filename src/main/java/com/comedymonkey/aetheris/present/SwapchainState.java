@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.present;
 
 import static org.lwjgl.vulkan.KHRSurface.VK_ERROR_SURFACE_LOST_KHR;
 import static org.lwjgl.vulkan.KHRSwapchain.VK_ERROR_OUT_OF_DATE_KHR;

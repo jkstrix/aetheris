@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.present;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-import com.comedymonkey.aetheris.gfx.vk.FullScreenHandover.Decision;
+import com.comedymonkey.aetheris.present.FullScreenHandover.Decision;
 
 /**
  * When the full-screen hand-over runs: once each spell of presenting through Vulkan in full screen, again after OpenGL

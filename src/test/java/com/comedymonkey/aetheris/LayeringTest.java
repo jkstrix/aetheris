@@ -17,7 +17,7 @@ import com.comedymonkey.aetheris.testing.JavaSources;
  * <ul>
  * <li>only {@code gfx.gl46} may use OpenGL, so another graphics API can be added without touching the engine;</li>
  * <li>only the Vulkan device ({@code gfx.vk}) and the features made on Vulkan alone ({@code trace}, the ray tracer;
- * {@code dlss}, NVIDIA's DLSS) may use Vulkan;</li>
+ * {@code dlss}, NVIDIA's DLSS; {@code present}, presenting through Vulkan) may use Vulkan;</li>
  * <li>only the integration layer (the mod's entry class, {@code integration}, {@code mixin}, {@code compat}) may use
  * Minecraft, NeoForge or another mod, so the engine can be built and tested without them.</li>
  * </ul>
@@ -32,7 +32,7 @@ class LayeringTest {
 		"com.simibubi.");
 	private static final List<String> INTEGRATION = List.of("integration/", "mixin/", "compat/");
 	// (the device, and the features moved out of its package that are made on Vulkan alone: review TD16)
-	private static final List<String> VULKAN = List.of("gfx/vk/", "trace/", "dlss/");
+	private static final List<String> VULKAN = List.of("gfx/vk/", "trace/", "dlss/", "present/");
 
 	@Test
 	void onlyTheGlDeviceUsesOpenGlAndOnlyIntegrationUsesTheGame() throws IOException {

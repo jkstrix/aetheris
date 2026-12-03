@@ -16,7 +16,7 @@ import com.comedymonkey.aetheris.dlss.GenerationCamera;
 import com.comedymonkey.aetheris.dlss.Ngx;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
-import com.comedymonkey.aetheris.gfx.vk.VulkanPresenter;
+import com.comedymonkey.aetheris.present.VulkanPresenter;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 
 import net.minecraft.client.Camera;

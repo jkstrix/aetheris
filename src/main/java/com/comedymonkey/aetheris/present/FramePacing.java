@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.present;
 
 /**
  * When to show the real frame after the generated one, and what the frames shown come to, on plain values

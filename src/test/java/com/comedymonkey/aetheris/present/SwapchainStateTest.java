@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.present;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -17,9 +17,9 @@ import static org.lwjgl.vulkan.VK10.VK_TIMEOUT;
 
 import org.junit.jupiter.api.Test;
 
-import com.comedymonkey.aetheris.gfx.vk.SwapchainState.AfterAcquire;
-import com.comedymonkey.aetheris.gfx.vk.SwapchainState.Before;
-import com.comedymonkey.aetheris.gfx.vk.SwapchainState.Result;
+import com.comedymonkey.aetheris.present.SwapchainState.AfterAcquire;
+import com.comedymonkey.aetheris.present.SwapchainState.Before;
+import com.comedymonkey.aetheris.present.SwapchainState.Result;
 
 /**
  * What the presenter does with its swapchain from frame to frame: resizing, minimising, switching vertical sync, a

@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.present;
 
 /**
  * Whether the finished picture is presented through Vulkan, from frame to frame: started when it is wanted, stopped

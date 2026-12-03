@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.present;
 
 import static org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 import static org.lwjgl.vulkan.KHRSwapchain.vkAcquireNextImageKHR;
@@ -23,6 +23,16 @@ import com.comedymonkey.aetheris.dlss.FrameGeneration;
 import com.comedymonkey.aetheris.dlss.GenerationCamera;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46FrameCopy;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
+import com.comedymonkey.aetheris.gfx.vk.CommandPool;
+import com.comedymonkey.aetheris.gfx.vk.Fence;
+import com.comedymonkey.aetheris.gfx.vk.Image;
+import com.comedymonkey.aetheris.gfx.vk.QueryPool;
+import com.comedymonkey.aetheris.gfx.vk.Semaphore;
+import com.comedymonkey.aetheris.gfx.vk.Surface;
+import com.comedymonkey.aetheris.gfx.vk.Swapchain;
+import com.comedymonkey.aetheris.gfx.vk.SwapchainChoice;
+import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
+import com.comedymonkey.aetheris.gfx.vk.VulkanPresentation;
 
 /**
  * Presents the game's finished picture through a Vulkan swapchain of the mod's own, in place of OpenGL's buffer swap

@@ -17,7 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK12;
 
-import com.comedymonkey.aetheris.gfx.vk.GeneratedFrames;
+import com.comedymonkey.aetheris.present.GeneratedFrames;
 
 /** Frame generation's reasons for not running, in a player's words, and its file checked apart from DLSS's. */
 class FrameGenerationTest {

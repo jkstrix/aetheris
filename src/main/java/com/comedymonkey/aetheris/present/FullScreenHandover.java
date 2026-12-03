@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.present;
 
 import static org.lwjgl.system.windows.User32.CreateWindowEx;
 import static org.lwjgl.system.windows.User32.DestroyWindow;

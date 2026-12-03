@@ -29,10 +29,10 @@ import org.lwjgl.vulkan.VkWin32SurfaceCreateInfoKHR;
  * what a surface offers, and swapchains on them, for {@link VulkanPresenter}. They are the device's objects like any
  * other, closed by their caller and let go of with the device if forgotten.
  */
-final class VulkanPresentation {
+public final class VulkanPresentation {
 	private final VulkanDevice device;
 
-	VulkanPresentation(VulkanDevice device) {
+	public VulkanPresentation(VulkanDevice device) {
 		this.device = device;
 	}
 

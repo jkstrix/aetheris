@@ -41,8 +41,8 @@ class PackageLayersTest {
 		List.of("gfx.gl46", "gfx.vk", "far.store", "graph"),
 		// the features that stand on those alone
 		List.of("far.render", "blur", "crossing", "exposure", "upscale", "dlss"),
-		// the terrain, which owns far terrain
-		List.of("terrain"),
+		// the terrain, which owns far terrain; presenting, which shows what DLSS Frame Generation makes
+		List.of("terrain", "present"),
 		// the ray tracer, which the terrain and far terrain are given through their own interfaces (terrain.SunTracer,
 		// far.render.FarRayWorld) and which takes their meshes and structures
 		List.of("trace"),
@@ -51,8 +51,7 @@ class PackageLayersTest {
 
 	/** Uses the layers do not allow, kept knowingly: "from -> to", and why. */
 	private static final Map<String, String> KNOWN = Map.of(
-		"gfx.vk -> gfx.gl46", "the memory and frames shared between Vulkan and OpenGL (Gl46Sharing, Gl46DeviceIdentity): the two devices meet there by design",
-		"gfx.vk -> dlss", "presenting (VulkanPresenter, GeneratedFrames) still lives in the device package and shows the frames DLSS Frame Generation makes: it wants a package of its own (TD16)");
+		"gfx.vk -> gfx.gl46", "the memory and frames shared between Vulkan and OpenGL (Gl46Sharing, Gl46DeviceIdentity): the two devices meet there by design");
 
 	private static boolean glue(String pack) {
 		return pack.isEmpty() || pack.equals("integration") || pack.startsWith("integration.") || pack.equals("mixin") || pack.equals("compat")

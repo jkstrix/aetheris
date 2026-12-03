@@ -1837,14 +1837,14 @@ public final class VulkanDevice implements ComputeDevice {
 	 *
 	 * @return Vulkan's result
 	 */
-	int submit(VkSubmitInfo info, long fence) {
+	public int submit(VkSubmitInfo info, long fence) {
 		synchronized (queueLock) {
 			return vkQueueSubmit(queue, info, fence);
 		}
 	}
 
 	/** Presents on the device's queue, holding the queue's lock (see {@link #submit}). @return Vulkan's result */
-	int present(VkPresentInfoKHR info) {
+	public int present(VkPresentInfoKHR info) {
 		synchronized (queueLock) {
 			return vkQueuePresentKHR(queue, info);
 		}

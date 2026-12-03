@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.present;
 
 /**
  * The thread that shows frames while frame generation is on (docs/phases/12-frame-generation.md, "The pacing"). The
