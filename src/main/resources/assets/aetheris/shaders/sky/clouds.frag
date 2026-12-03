@@ -41,6 +41,10 @@ in vec2 vScreen;
 
 layout(location = 0) out vec4 fragColor;
 
+#ifdef SCENE_FLOAT
+// (built for the float scene this is the pass's main, run by the one at the end of the file)
+#define main cloudsMain
+#endif
 void main() {
 	vec4 far = uInverseViewProjection * vec4(vec3(vScreen, 1.0) * 2.0 - 1.0, 1.0);
 	vec3 direction = normalize(far.xyz / far.w);
@@ -191,3 +195,12 @@ void main() {
 	float hazed = 1.0 - exp(-max(seen - 600.0, 0.0) / 6000.0);
 	fragColor = vec4(mix(colour, uFogColor.rgb, hazed * 0.7), cloud * (1.0 - hazed * 0.5));
 }
+#ifdef SCENE_FLOAT
+#undef main
+// Built for the float scene (review SH15; TerrainRenderer.SCENE_FLOAT): what the pass writes is held to the range the
+// game's eight-bit frame held it to, so that it is laid over the picture as it was.
+void main() {
+	cloudsMain();
+	fragColor = clamp(fragColor, 0.0, 1.0);
+}
+#endif

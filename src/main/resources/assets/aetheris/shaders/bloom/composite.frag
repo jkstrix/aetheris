@@ -61,6 +61,10 @@ vec4 heldFlame() {
 
 layout(location = 0) out vec4 fragColor;
 
+#ifdef SCENE_FLOAT
+// (built for the float scene this is the pass's main, run by the one at the end of the file)
+#define main bloomMain
+#endif
 void main() {
 	vec3 glow = (textureLod(uNear, vScreen, 0.0).rgb * 1.6 + textureLod(uWide, vScreen, 0.0).rgb * 2.4) * uShadowFar.w;
 	// laid over as light is: the picture keeps what the glow does not cover
@@ -77,3 +81,12 @@ void main() {
 	if (fragColor.a > 0.0)
 		fragColor += screenGrain();
 }
+#ifdef SCENE_FLOAT
+#undef main
+// Built for the float scene (review SH15; TerrainRenderer.SCENE_FLOAT): what the pass writes is held to the range the
+// game's eight-bit frame held it to, so that it is laid over the picture as it was.
+void main() {
+	bloomMain();
+	fragColor = clamp(fragColor, 0.0, 1.0);
+}
+#endif

@@ -14,8 +14,8 @@ import com.comedymonkey.aetheris.gfx.api.TextureBinding;
 final class PassBindings {
 	/** The users of kept bindings: each has sixteen units of its own. */
 	static final int FOR_RESOLVE = 0, FOR_FORWARD = 1, FOR_FOREIGN = 2, FOR_GBUFFER = 3, FOR_CULL = 4, FOR_SHAFTS = 5, FOR_BLIT = 6, FOR_CLOUD_DEPTH = 7,
-		FOR_CLOUDS = 8, FOR_FRAME_COPY = 9, FOR_PYRAMID = 10, FOR_MOTION = 11;
-	private final TextureBinding[] kept = new TextureBinding[12 * 16];
+		FOR_CLOUDS = 8, FOR_FRAME_COPY = 9, FOR_PYRAMID = 10, FOR_MOTION = 11, FOR_FIT = 12;
+	private final TextureBinding[] kept = new TextureBinding[13 * 16];
 	private final ArrayList<TextureBinding> list = new ArrayList<>();
 
 	/** The binding of a texture to a unit for one user of bindings (FOR_...), the same object as last time when nothing differs. */

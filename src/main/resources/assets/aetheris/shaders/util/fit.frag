@@ -1,0 +1,19 @@
+#version 460 core
+// The float scene fitted to the game's frame (review SH15; TerrainRenderer.SCENE_FLOAT), once, at the end of the
+// engine's blended stage: the finished picture its passes drew in sixteen-bit floats is cut to the frame's eight bits
+// here, with the screen's grain of half a step (lib/screen_grain.glsl), so that it is cut once and its gradients do not
+// band. The grain is added whatever -Daetheris.screenGrain says: the sky has always had it, and the sky is in the float
+// scene with the rest. The alpha (how much what the game and other mods drew glows, for bloom) is passed on as it is.
+// Built with SCENE_FLOAT.
+
+#include "lib/terrain_frame.glsl"
+#include "lib/screen_grain.glsl"
+
+layout(binding = 0) uniform sampler2D uScene;
+
+layout(location = 0) out vec4 fragColor;
+
+void main() {
+	vec4 scene = texelFetch(uScene, ivec2(gl_FragCoord.xy), 0);
+	fragColor = clamp(vec4(scene.rgb + screenGrainAlways(), scene.a), 0.0, 1.0);
+}

@@ -330,6 +330,10 @@ vec4 lampGlow(vec3 direction, float far, float eye, bool submerged, float grain)
 const float HAZE_DEPTH = 0.45 * 1536.0, HAZE_SKY_NEAR = 200.0, HAZE_SKY_FAR = 800.0;
 #endif
 
+#ifdef SCENE_FLOAT
+// (built for the float scene this is the pass's main, run by the one at the end of the file)
+#define main airMain
+#endif
 void main() {
 	// uDepthScale.z: how strong the effect is, 0 for off
 	float strength = uDepthScale.z;
@@ -483,3 +487,12 @@ void main() {
 	fragColor = vec4((shaftColour * shafts + lamps.rgb * lamps.a * (1.0 - shafts) + veilColour * veil * (1.0 - shafts) * (1.0 - lamps.a)) / amount, amount)
 		+ screenGrain();
 }
+#ifdef SCENE_FLOAT
+#undef main
+// Built for the float scene (review SH15; TerrainRenderer.SCENE_FLOAT): what the pass writes is held to the range its
+// eight-bit target held it to (that target is in floats too), so that it is laid over the picture as it was.
+void main() {
+	airMain();
+	fragColor = clamp(fragColor, 0.0, 1.0);
+}
+#endif

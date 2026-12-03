@@ -249,7 +249,9 @@ class EngineShadersTest {
 		String renderer = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("aetheris.mainSources"))
 			.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java")).replaceAll("\\s+", " ");
 		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("asked.add(bound(PassBindings.FOR_SHAFTS, 0, targets.sharedDepth, layerSampler));"));
-		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("laid.add(bound(PassBindings.FOR_BLIT, 1, targets.sharedDepth, layerSampler)); device.drawFullscreenBlended(airOverProgram, null, laid, uniforms);"));
+		// (over the frame, or over the float scene in its place: review SH15)
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("GpuFramebuffer over = scene ? targets.sceneTarget : null;"));
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("laid.add(bound(PassBindings.FOR_BLIT, 1, targets.sharedDepth, layerSampler)); device.drawFullscreenBlended(airOverProgram, over, laid, uniforms);"));
 		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.airByDepth\", \"true\"))"));
 	}
 

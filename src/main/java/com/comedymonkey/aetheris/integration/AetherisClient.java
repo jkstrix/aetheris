@@ -447,6 +447,9 @@ public final class AetherisClient {
 		// could close a shadow map that the later pass still meant to read.
 		if (fresh)
 			settings(mc, renderer, sun, true);
+		// (before every pass: a panoramic screenshot draws the world six times over within one frame, and no pass of it takes
+		// the float scene, TerrainRenderer.SCENE_FLOAT)
+		renderer.setPanoramic(mc.gameRenderer.isPanoramicMode());
 		// the shift this projection carries: this frame's, when it is the projection the shift was put into
 		boolean shifted = UPSCALING.shifted(projection);
 		// the clock moving effects are timed by (water, clouds, flicker): the game's, or held still at -Daetheris.devClock ticks

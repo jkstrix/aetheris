@@ -240,7 +240,7 @@ class MovingStructuresTest {
 			structures.place(2, at(-8, -8, -80), 1);
 		});
 		assertTrue(structures.anyBlended());
-		structures.drawBlended(target, List.of(), null, view, 0, 0, 0);
+		structures.drawBlended(target, List.of(), null, view, 0, 0, 0, false);
 		assertEquals(2, structures.drawnLastPass());
 		FakeDevice.Draw drawn = device.draws.get(device.draws.size() - 1);
 		assertTrue(drawn.blend(), "mixed over what is there");
@@ -260,7 +260,7 @@ class MovingStructuresTest {
 			structures.place(2, at(-8, -8, -80), 1);
 			structures.place(3, at(-8, -8, -50), 1);
 		});
-		structures.drawBlended(target, List.of(), null, view, 0, 0, 0);
+		structures.drawBlended(target, List.of(), null, view, 0, 0, 0, false);
 		assertEquals(3, structures.drawnLastPass());
 		ByteBuffer read = ByteBuffer.allocateDirect(3 * MovingStructures.DRAW_BYTES).order(ByteOrder.nativeOrder());
 		device.readBuffer(structures.drawMatrices(), 0, read);

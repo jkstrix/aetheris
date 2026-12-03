@@ -724,12 +724,14 @@ public final class MovingStructures implements AutoCloseable {
 	 * from the camera first, after the terrain's own.
 	 *
 	 * @param textures as the terrain's blended pass binds them
+	 * @param scene    whether the terrain's blended pass draws into the float scene this frame (TerrainRenderer.SCENE_FLOAT),
+	 *                 and these with the pass built for it
 	 */
 	public void drawBlended(GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms, Matrix4fc viewProjection, double cameraX, double cameraY,
-		double cameraZ) {
+		double cameraZ, boolean scene) {
 		frustum.set(viewProjection);
 		gather(true, true, true, cameraX, cameraY, cameraZ);
-		submit(target, forwardProgram, true, textures, uniforms, DrawState.TRANSLUCENT, cameraX, cameraY, cameraZ);
+		submit(target, scene ? forwardSceneProgram : forwardProgram, true, textures, uniforms, DrawState.TRANSLUCENT, cameraX, cameraY, cameraZ);
 	}
 
 	/**

@@ -65,6 +65,10 @@ layout(location = 1) out vec4 oGlow;
 // and far water, which is part of the solid world, had both: the owner's lake changed shade along the line where the
 // game's chunks end.)
 
+#ifdef SCENE_FLOAT
+// (built for the float scene this is the pass's main, run by the one at the end of the file)
+#define main forwardMain
+#endif
 void main() {
 	// the game's "cutout" layer reads the full-size texture only; its other layers use mip levels
 	bool noMips = (vFlags & FLAG_NO_MIPS) != 0u;
@@ -323,3 +327,12 @@ void main() {
 	fragColor = vec4(lookFog(lookNight(picture, length(vPosition)), vPosition, fromCamera) + screenGrain(), alpha);
 	oGlow = vec4(glow, 0.0, 0.0, alpha);
 }
+#ifdef SCENE_FLOAT
+#undef main
+// Built for the float scene (review SH15; TerrainRenderer.SCENE_FLOAT): the colour is held to the range the game's
+// eight-bit frame held it to, so that it is laid over the picture as it was (the glow beside it is in eight bits still).
+void main() {
+	forwardMain();
+	fragColor = clamp(fragColor, 0.0, 1.0);
+}
+#endif

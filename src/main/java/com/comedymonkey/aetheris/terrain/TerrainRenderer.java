@@ -319,6 +319,10 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * the sky, the clouds and the light in the air. Null while the switch is off.
 	 */
 	private final GpuProgram forwardSceneProgram, resolveSceneProgram, skySceneProgram, cloudsSceneProgram, volumetricSceneProgram;
+	/** The float scene fitted to the game's frame, with the screen's grain (util/fit.frag); null while the switch is off. */
+	private final GpuProgram fitProgram;
+	/** Whether the game is taking a panoramic screenshot, drawing the world six times over (setPanoramic): no frame of it takes the float scene. */
+	private boolean panoramic;
 	/** Whether the engine draws the sky this frame (it does not in a dimension with a sky of its own, or under a blocked sky). */
 	private boolean skyDrawn;
 	/** The sky shaded only where it can be seen (review SH11; off unless -Daetheris.skyWhereSeen=true). */
@@ -668,8 +672,9 @@ public final class TerrainRenderer implements AutoCloseable {
 				GlslPreprocessor.process("sky/clouds.frag", shaders, withSceneFloat(CLOUD_PATTERN ? Map.of() : Map.of("CLOUDS_HASHED", ""))).source()));
 			this.volumetricSceneProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene", fullscreen,
 				GlslPreprocessor.process("sky/volumetric.frag", shaders, withSceneFloat(HAZE_FROM_SKY ? Map.of("HAZE_FROM_SKY", "") : Map.of())).source()));
+			this.fitProgram = device.createProgram(ProgramDesc.graphics("util/fit", fullscreen, GlslPreprocessor.process("util/fit.frag", shaders, withSceneFloat(Map.of())).source()));
 		} else {
-			this.forwardSceneProgram = this.resolveSceneProgram = this.skySceneProgram = this.cloudsSceneProgram = this.volumetricSceneProgram = null;
+			this.forwardSceneProgram = this.resolveSceneProgram = this.skySceneProgram = this.cloudsSceneProgram = this.volumetricSceneProgram = this.fitProgram = null;
 		}
 		this.motionProgram = program(shaders, "upscale/motion", "lib/fullscreen.vert", "upscale/motion.frag");
 		this.preparedText = new PreparedText(device, shaders);
@@ -948,6 +953,23 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	public void setDebugLayer(DebugLayer layer) {
 		debugLayer = layer;
+	}
+
+	/** Says, before each pass, whether the game is taking a panoramic screenshot (no frame of which takes the float scene). */
+	public void setPanoramic(boolean panoramic) {
+		this.panoramic = panoramic;
+	}
+
+	/**
+	 * Whether this pass of the frame draws into the float scene (SCENE_FLOAT): with the switch on, the engine's lighting on,
+	 * no layer of the G-buffer shown, the targets made for this view, and for the frame's main view, the one its first
+	 * solid pass drew (by the game's frame it draws into: another view of the world drawn in the frame, such as Veil's
+	 * perspective renderer, draws into a depth and a colour of its own), and not while a panoramic screenshot is taken.
+	 */
+	private boolean sceneFloat(View view) {
+		View main = motionTaken ? motionView : null;
+		return SCENE_FLOAT && settings.engineLighting() && !layerShown() && !panoramic && main != null && view.depthHandle() == main.depthHandle()
+			&& view.colorHandle() == main.colorHandle() && targets.fits(view);
 	}
 
 	public boolean engineLighting() {
@@ -1651,7 +1673,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * terrain's own depth, normals and light levels at the end of each line of sight, the rays' answers there as kept aside (with
 	 * rays), and the lamps' shadow pictures (without rays; with them the pictures may not be drawn at all).
 	 */
-	private void drawVolumetric(View view) {
+	private void drawVolumetric(View view, boolean scene) {
 		if (settings.volumetric() <= 0 || !shadows.active() || !settings.engineLighting() || layerShown() || !targets.fits(view))
 			return;
 		timings.begin(SHAFTS);
@@ -1671,17 +1693,19 @@ public final class TerrainRenderer implements AutoCloseable {
 			else if (lights.lightShadows != null)
 				asked.add(bound(PassBindings.FOR_SHAFTS, 8, lights.lightShadows, shadowSampler));
 		}
-		device.drawFullscreen(volumetricProgram, targets.shaftsTarget, asked, uniforms);
+		device.drawFullscreen(scene ? volumetricSceneProgram : volumetricProgram, targets.shaftsTarget, asked, uniforms);
 		// laid over the frame, smoothed between its pixels (the lightmap's sampler is the one that blends neighbours); or with
 		// regard to depth (AIR_BY_DEPTH), each pixel read whole, with the depth the pass read
+		// (over the float scene in its place, where that is the picture: SCENE_FLOAT)
+		GpuFramebuffer over = scene ? targets.sceneTarget : null;
 		List<TextureBinding> laid = textures();
 		if (AIR_BY_DEPTH) {
 			laid.add(bound(PassBindings.FOR_BLIT, 0, targets.shafts, layerSampler));
 			laid.add(bound(PassBindings.FOR_BLIT, 1, targets.sharedDepth, layerSampler));
-			device.drawFullscreenBlended(airOverProgram, null, laid, uniforms);
+			device.drawFullscreenBlended(airOverProgram, over, laid, uniforms);
 		} else {
 			laid.add(bound(PassBindings.FOR_BLIT, 0, targets.shafts, lightmapSampler));
-			device.drawFullscreenBlended(blitProgram, null, laid, uniforms);
+			device.drawFullscreenBlended(blitProgram, over, laid, uniforms);
 		}
 		device.popDebugGroup();
 		timings.end(SHAFTS);
@@ -1696,7 +1720,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * game's frame after blended terrain, so a cloud is kept only where it is nearer than whatever has been drawn at the
 	 * pixel, and nearer water still wins where it is in front (B14).
 	 */
-	private void drawClouds(View view) {
+	private void drawClouds(View view, boolean scene) {
 		if (!cloudsActive(view) || layerShown() || !targets.fits(view))
 			return;
 		timings.begin(CLOUDS);
@@ -1715,7 +1739,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		read.add(bound(PassBindings.FOR_CLOUDS, 0, targets.sharedDepth, layerSampler));
 		if (CLOUD_PATTERN)
 			read.add(bound(PassBindings.FOR_CLOUDS, 1, cloudPattern, layerSampler));
-		device.drawFullscreenBlended(CLOUD_PATTERN ? cloudsProgram : cloudsHashedProgram, frameColourTarget(view), read, uniforms);
+		// (into the float scene in the frame's place, where that is the picture: SCENE_FLOAT)
+		if (scene)
+			device.drawFullscreenBlended(cloudsSceneProgram, targets.sceneTarget, read, uniforms);
+		else
+			device.drawFullscreenBlended(CLOUD_PATTERN ? cloudsProgram : cloudsHashedProgram, frameColourTarget(view), read, uniforms);
 		device.popDebugGroup();
 		timings.end(CLOUDS);
 	}
@@ -1831,7 +1859,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			post.relightForeign(lastView, settings, layerShown(), false);
 			// a light carried glows, and its glow is spread as the glow of the world was (which is done by now)
 			if (settings.heldReach() > 0 && settings.heldSides() != 0)
-				post.drawBloom(lastView, settings, layerShown());
+				post.drawBloom(lastView, settings, layerShown(), false);
 		} finally {
 			post.handDone();
 			scope.close();
@@ -1852,6 +1880,15 @@ public final class TerrainRenderer implements AutoCloseable {
 		// it, and before the water and glass, through which it is seen
 		if (afterRelight != null)
 			afterRelight.run();
+		// From here to the end of the stage the engine's passes draw into the float scene in place of the game's frame, where
+		// this frame takes it (SCENE_FLOAT), starting from the frame as it stands; and the float scene is fitted to the frame
+		// at the end.
+		boolean scene = sceneFloat(view);
+		if (scene) {
+			device.pushDebugGroup("the frame into the float scene");
+			post.copyFrame(targets.frameColor(view), targets.sceneTarget);
+			device.popDebugGroup();
+		}
 		timings.begin(BLENDED);
 		try {
 			// Which blended sections are in view is found out first: with none (no water or glass to be seen), the copy
@@ -1863,26 +1900,38 @@ public final class TerrainRenderer implements AutoCloseable {
 			if (!items.isEmpty() || structures.anyBlended()) {
 				// water bends the view of what is behind it, so it needs that picture to read while it is itself being drawn
 				if (targets.fits(view)) {
-					post.copyFrame(view, targets.behindWaterTarget);
+					post.copyFrame(scene ? targets.scene : targets.frameColor(view), targets.behindWaterTarget);
 				}
 				// (the blended pass reads last frame's picture for its reflections; this frame's is kept once it has)
-				drawTranslucentSections(view);
+				drawTranslucentSections(view, scene);
 			}
 		} finally {
 			timings.end(BLENDED);
 		}
-		drawClouds(view);
+		drawClouds(view, scene);
 		// The light in the air is laid over everything, the water and glass included, so it comes after them. (It came
 		// before them at first, and near water, which it never reached, did not match far water, which it did.)
-		drawVolumetric(view);
-		post.keepHistory(view, settings, layerShown() && debugLayer != DebugLayer.REFLECTIONS);
+		drawVolumetric(view, scene);
+		post.keepHistory(view, settings, layerShown() && debugLayer != DebugLayer.REFLECTIONS, scene);
 		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.BLOOM);
-		post.drawBloom(view, settings, layerShown());
+		post.drawBloom(view, settings, layerShown(), scene);
 		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.BLOOM);
+		if (scene) {
+			// the float scene fitted to the frame, once, with the screen's grain: from here on everything reads the frame as before
+			device.pushDebugGroup("the float scene fitted to the frame");
+			List<TextureBinding> picture = textures();
+			picture.add(bound(PassBindings.FOR_FIT, 0, targets.scene, layerSampler));
+			device.drawFullscreen(fitProgram, frameColourTarget(view), picture, uniforms);
+			device.popDebugGroup();
+		}
 	}
 
-	/** Draws the blended sections that {@link #gatherTranslucent} found, farthest first. */
-	private void drawTranslucentSections(View view) {
+	/**
+	 * Draws the blended sections that {@link #gatherTranslucent} found, farthest first.
+	 *
+	 * @param scene whether they are drawn into the float scene in place of the game's frame (SCENE_FLOAT)
+	 */
+	private void drawTranslucentSections(View view, boolean scene) {
 		items.sort(FARTHEST_FIRST);
 		device.pushDebugGroup("terrain translucent");
 		List<TextureBinding> textures = textures();
@@ -1918,7 +1967,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			textures.add(new TextureBinding(5, rays.tracedMirror(), layerSampler));
 		// drawn into the frame's own colour with the glow beside it (lighting off, or no G-buffer: into the frame alone)
 		GpuFramebuffer target = null;
-		if (settings.engineLighting() && targets.fits(view)) {
+		if (scene) {
+			// (the float scene's own framebuffer of it, the glow and the game's depth)
+			device.clearColor(targets.sceneBlendedTarget, 1, 0, 0, 0, 0);
+			target = targets.sceneBlendedTarget;
+		} else if (settings.engineLighting() && targets.fits(view)) {
 			if (blendedTarget == null || blendedTargetColour != view.colorHandle()) {
 				if (blendedTarget != null)
 					blendedTarget.close();
@@ -1928,10 +1981,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.clearColor(blendedTarget, 1, 0, 0, 0, 0);
 			target = blendedTarget;
 		}
-		submit(target, forwardProgram, textures, DrawState.TRANSLUCENT);
+		submit(target, scene ? forwardSceneProgram : forwardProgram, textures, DrawState.TRANSLUCENT);
 		// the blended quads of moving structures after the terrain's, ordered among themselves (the two are ordered by
 		// layer, as the terrain's and the game's are)
-		structures.drawBlended(target, textures, uniforms, steady(view), view.cameraX(), view.cameraY(), view.cameraZ());
+		structures.drawBlended(target, textures, uniforms, steady(view), view.cameraX(), view.cameraY(), view.cameraZ(), scene);
 		device.popDebugGroup();
 	}
 
@@ -2313,6 +2366,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			skySceneProgram.close();
 			cloudsSceneProgram.close();
 			volumetricSceneProgram.close();
+			fitProgram.close();
 		}
 		structures.close();
 		partOcclusion.close();

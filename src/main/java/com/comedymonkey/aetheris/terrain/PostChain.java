@@ -169,12 +169,17 @@ final class PostChain {
 	/**
 	 * Bloom: what gives off light glows beyond its own outline. Drawn last, over everything, and after the picture has
 	 * been kept for the next frame's reflections (which would otherwise bloom a second time).
+	 *
+	 * @param scene whether the picture is the float scene (TerrainRenderer.SCENE_FLOAT), read and drawn over in place of
+	 *              the game's frame; never for the hand, which is drawn over the frame after the float scene is fitted to it
 	 */
-	void drawBloom(TerrainRenderer.View view, RendererSettings settings, boolean layerShown) {
+	void drawBloom(TerrainRenderer.View view, RendererSettings settings, boolean layerShown, boolean scene) {
 		if (settings.bloom() <= 0 || !settings.engineLighting() || layerShown || !targets.fits(view))
 			return;
 		device.pushDebugGroup("bloom");
-		device.drawFullscreen(bloomBrightProgram, targets.bloomTarget[0], List.of(new TextureBinding(0, targets.frameColor(view), layerSampler), new TextureBinding(1, targets.light, layerSampler),
+		// (the float scene's alpha carries the relight's marks of what glows, as the frame's does: it was the frame's)
+		GpuTexture picture = scene ? targets.scene : targets.frameColor(view);
+		device.drawFullscreen(bloomBrightProgram, targets.bloomTarget[0], List.of(new TextureBinding(0, picture, layerSampler), new TextureBinding(1, targets.light, layerSampler),
 			new TextureBinding(2, targets.albedo, layerSampler), new TextureBinding(3, targets.sharedDepth, layerSampler), new TextureBinding(4, targets.depthCopy, layerSampler),
 			new TextureBinding(5, targets.handBefore, layerSampler), new TextureBinding(6, targets.blendedGlow, layerSampler)), uniforms);
 		// spread a little: across into the spare, down into "near"
@@ -187,8 +192,8 @@ final class PostChain {
 			device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(0, targets.bloom[1], lightmapSampler)), uniforms);
 			device.drawFullscreen(bloomDownProgram, targets.bloomTarget[1], List.of(new TextureBinding(0, targets.bloom[2], lightmapSampler)), uniforms);
 		}
-		device.drawFullscreenBlended(bloomCompositeProgram, null, List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler), new TextureBinding(1, targets.bloom[1], lightmapSampler)),
-			uniforms);
+		device.drawFullscreenBlended(scene ? bloomCompositeSceneProgram : bloomCompositeProgram, scene ? targets.sceneTarget : null,
+			List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler), new TextureBinding(1, targets.bloom[1], lightmapSampler)), uniforms);
 		device.popDebugGroup();
 	}
 
@@ -228,10 +233,14 @@ final class PostChain {
 		handBlockLight = -1;
 	}
 
-	/** Copies the frame's picture as it stands into a target of the frame's size. */
-	void copyFrame(TerrainRenderer.View view, GpuFramebuffer target) {
+	/**
+	 * Copies the picture as it stands into a target of the frame's size.
+	 *
+	 * @param source the game's frame (GbufferTargets.frameColor), or the float scene where that is the picture
+	 */
+	void copyFrame(GpuTexture source, GpuFramebuffer target) {
 		List<TextureBinding> picture = bindings.textures();
-		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, targets.frameColor(view), layerSampler));
+		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, source, layerSampler));
 		device.drawFullscreen(copyProgram, target, picture, uniforms);
 	}
 
@@ -241,13 +250,14 @@ final class PostChain {
 	 * in it again.
 	 *
 	 * @param hidden whether a layer of the G-buffer is shown in place of the picture, other than the reflections' own
+	 * @param scene  whether the picture is the float scene (TerrainRenderer.SCENE_FLOAT), kept in place of the game's frame
 	 */
-	void keepHistory(TerrainRenderer.View view, RendererSettings settings, boolean hidden) {
+	void keepHistory(TerrainRenderer.View view, RendererSettings settings, boolean hidden, boolean scene) {
 		historyValid = false;
 		if (!settings.reflections() || !settings.engineLighting() || hidden || !targets.fits(view))
 			return;
 		timings.begin(TerrainRenderer.HISTORY);
-		copyFrame(view, targets.historyTarget);
+		copyFrame(scene ? targets.scene : targets.frameColor(view), targets.historyTarget);
 		timings.end(TerrainRenderer.HISTORY);
 		// (without its jitter: a point is found again in the kept picture where it was, not where that frame's shift put it)
 		previousViewProjection.set(frame.steady(view));
