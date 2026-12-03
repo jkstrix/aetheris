@@ -97,10 +97,6 @@ final class PresentWindow implements AutoCloseable {
 			procedure.free();
 			throw new IllegalStateException("Windows would not make the presenting window (error " + error + ")");
 		}
-		// and shown at once, its frame worked out again, rather than left for Windows to compose when it next recomposes the
-		// game's window (the owner's frozen loading screen, cleared by switching away and back)
-		SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | org.lwjgl.system.windows.User32.SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | org.lwjgl.system.windows.User32.SWP_SHOWWINDOW
-			| org.lwjgl.system.windows.User32.SWP_FRAMECHANGED);
 		return new PresentWindow(hwnd, module, className, procedure, width, height);
 	}
 
