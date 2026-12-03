@@ -1,0 +1,95 @@
+#version 460
+// Which opacity micromap each triangle of a structure's quads with holes uses (review LMP7 and RT-A6;
+// gfx.vk.OpacityMicromaps, whose triangleIndex is this step for step, and is what the tests hold). One thread a
+// triangle, written to where the structure's build reads its micromaps' indices (gfx.vk.RayScene.build): the unknown
+// micromap for a quad whose answer is more than the atlas's (a light's own, a fluid's, the game's glass) or whose
+// texture is not laid on one region of the atlas by its corners; else its region's micromap for the way the triangle
+// lies on the region, or the constant all of the region is. Compiled only with -Daetheris.opacityMicromaps, in a dev run.
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x = 64) in;
+
+// the quads' vertices (mesh.TerrainVertex, five words each, as the ray shader reads them), and the table of regions
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Words {
+	uint word[];
+};
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Indices {
+	uint index[];
+};
+
+layout(push_constant) uniform Job {
+	uvec2 vertices;   // the structure's first quad with holes
+	uvec2 indices;    // where its triangles' indices go
+	uvec2 table;      // OpacityMicromaps.Plan's table: the slots, then the regions' records
+	uint triangles;   // how many triangles
+	uint shift;       // the table has 2^(32 - shift) slots
+	vec2 atlasSize;
+	float tolerance;  // how far a corner may lie from its region's, in texels (OpacityMicromaps.tolerance)
+	uint probes;      // the most probes a region is from where its key hashes to
+} job;
+
+const uint WORDS = 5u;
+const uint RECORD_WORDS = %RECORD_WORDS%u;
+const int ALL_UNKNOWN = %ALL_UNKNOWN%, CONSTANTS = %CONSTANTS%;
+// For the three corners of a region a triangle's vertices lie on, at first * 16 + second * 4 + third, the micromap
+// of the region's it uses, or -1 (OpacityMicromaps.VARIANT)
+const int VARIANT[64] = int[64](%VARIANTS%);
+
+// Which corner of the region [from, to] a vertex at p is on (x by bit 0, y by bit 1), or 4 for none.
+uint cornerOf(vec2 p, ivec2 from, ivec2 to) {
+	uint x = abs(p.x - float(from.x)) <= job.tolerance ? 0u : abs(p.x - float(to.x)) <= job.tolerance ? 1u : 2u;
+	uint y = abs(p.y - float(from.y)) <= job.tolerance ? 0u : abs(p.y - float(to.y)) <= job.tolerance ? 1u : 2u;
+	return x == 2u || y == 2u ? 4u : x | y << 1;
+}
+
+int indexOf(uint triangle) {
+	Words vertices = Words(job.vertices);
+	uint first = (triangle >> 1) * 4u;
+	uint lit = vertices.word[first * WORDS + 4u], flags = lit >> 24, block = lit & 0xFFu, sky = lit >> 8 & 0xFFu;
+	uint material = vertices.word[first * WORDS + 1u] >> 16;
+	if ((flags & 1u) != 0u && block >= 208u && block > sky || (flags & 8u) != 0u || (material & 0xFFF0u) == 16u)
+		return ALL_UNKNOWN;
+	uvec3 corner = (triangle & 1u) == 0u ? uvec3(0u, 1u, 2u) : uvec3(0u, 2u, 3u);
+	vec2 p[3];
+	for (int i = 0; i < 3; i++) {
+		uint uv = vertices.word[(first + corner[i]) * WORDS + 2u];
+		p[i] = vec2(float(uv & 0xFFFFu) / 65535.0 * job.atlasSize.x, float(uv >> 16) / 65535.0 * job.atlasSize.y);
+	}
+	ivec2 from = ivec2(floor(min(p[0], min(p[1], p[2])) + 0.5)), to = ivec2(floor(max(p[0], max(p[1], p[2])) + 0.5));
+	if (to.x <= from.x || to.y <= from.y)
+		return ALL_UNKNOWN;
+	Words table = Words(job.table);
+	uint slots = 1u << (32u - job.shift);
+	uint key = uint(from.x) | uint(from.y) << 16, slot = key * 0x9E3779B1u >> job.shift, record = 0xFFFFFFFFu;
+	for (uint k = 0u; k < job.probes; k++) {
+		uint held = table.word[slot * 2u];
+		if (held == 0u)
+			break;
+		if (held == key + 1u) {
+			record = table.word[slot * 2u + 1u];
+			break;
+		}
+		slot = slot + 1u & slots - 1u;
+	}
+	if (record == 0xFFFFFFFFu)
+		return ALL_UNKNOWN;
+	uint at = slots * 2u + record * RECORD_WORDS;
+	if (int(table.word[at + 2u]) != to.x - from.x || int(table.word[at + 3u]) != to.y - from.y)
+		return ALL_UNKNOWN;
+	uint a = cornerOf(p[0], from, to), b = cornerOf(p[1], from, to), c = cornerOf(p[2], from, to);
+	if (a == 4u || b == 4u || c == 4u)
+		return ALL_UNKNOWN;
+	int variant = VARIANT[a * 16u + b * 4u + c];
+	if (variant < 0)
+		return ALL_UNKNOWN;
+	int base = int(table.word[at + 4u]);
+	return base < CONSTANTS ? base : base + variant;
+}
+
+void main() {
+	uint triangle = gl_GlobalInvocationID.x;
+	if (triangle >= job.triangles)
+		return;
+	Indices written = Indices(job.indices);
+	written.index[triangle] = uint(indexOf(triangle));
+}

@@ -2,6 +2,7 @@ package com.comedymonkey.aetheris.gfx.vk;
 
 import static com.comedymonkey.aetheris.terrain.SunTracer.FAR_HIDDEN;
 import static com.comedymonkey.aetheris.terrain.SunTracer.FAR_PARTLY_COVERED;
+import static org.lwjgl.vulkan.EXTOpacityMicromap.VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.*;
 import static org.lwjgl.vulkan.VK10.*;
 import static org.lwjgl.vulkan.VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
@@ -28,12 +29,14 @@ import org.lwjgl.vulkan.VkAccelerationStructureBuildRangeInfoKHR;
 import org.lwjgl.vulkan.VkAccelerationStructureBuildSizesInfoKHR;
 import org.lwjgl.vulkan.VkAccelerationStructureGeometryKHR;
 import org.lwjgl.vulkan.VkAccelerationStructureInstanceKHR;
+import org.lwjgl.vulkan.VkAccelerationStructureTrianglesOpacityMicromapEXT;
 import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkCopyAccelerationStructureInfoKHR;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkFormatProperties;
 import org.lwjgl.vulkan.VkMemoryBarrier;
+import org.lwjgl.vulkan.VkMicromapUsageEXT;
 
 import com.comedymonkey.aetheris.gfx.api.BufferDesc;
 import com.comedymonkey.aetheris.gfx.api.BufferUsage;
@@ -345,6 +348,8 @@ final class RayScene {
 		long recordOffset, recordBytes;
 		/** The book it is kept in (sections, or far terrain's), by which compact asks whether it is still the one shown. */
 		StructureBook<Source, Held> book;
+		/** The opacity micromaps its quads with holes were built with (OpacityMicromaps), which it refers to while it lives; null for none. */
+		MicromapArray micromaps;
 	}
 
 	/**
@@ -372,6 +377,27 @@ final class RayScene {
 	private final GfxDevice gfx;
 	private final VulkanDevice vulkan;
 	private final VkDevice device;
+	/**
+	 * Opacity micromaps (OpacityMicromaps; review LMP7 and RT-A6), with -Daetheris.opacityMicromaps where the card builds
+	 * them: the atlas's as last given (setAtlas), null for none; those of atlases given before, kept while a structure
+	 * built with them lives (MicromapArray.users); the shader that gives each triangle of a structure's quads with holes
+	 * its micromap (vk/micromap_indices.comp), null with the switch off, where the card cannot, or where it could not be
+	 * compiled (it is not shipped: a dev run compiles it); and, for each frame in flight, MICROMAP_INDEX_BYTES where it
+	 * writes the indices for the frame's builds to read.
+	 */
+	private MicromapArray micromaps;
+	private final List<MicromapArray> oldMicromaps = new ArrayList<>();
+	private final ComputePipeline micromapIndexer;
+	private final Buffer micromapIndices;
+	private final long micromapIndicesAddress;
+	/** The finest subdivision level of micromap the card builds (VulkanDevice.opacityMicromapLevels). */
+	private final int micromapLevels;
+	/**
+	 * The room for a frame's triangles' micromap indices, four bytes each: a million triangles of quads with holes. A
+	 * structure whose would not fit what is left is built without micromaps, its quads with holes asked of the shader as
+	 * without them.
+	 */
+	static final long MICROMAP_INDEX_BYTES = 4L << 20;
 	/** Makes the scene's buffers, which close with the tracer's (TracedSun.buffer, nearBuffer), and gives one back early. */
 	private final LampKeeping.BufferMaker buffers, near;
 	private final Consumer<Buffer> giveBack;
@@ -629,6 +655,79 @@ final class RayScene {
 			fastParts = null;
 			spinnerProxies = null;
 			spinnerProxiesAt = spinnerProxiesAddress = 0;
+		}
+		// (opacity micromaps, with the switch on where the card builds them: their indices' shader is compiled here, which only
+		// a dev run can do; without it the quads with holes are asked of the ray shader as before)
+		ComputePipeline indexer = null;
+		Buffer indexMemory = null;
+		micromapLevels = OpacityMicromaps.ON ? vulkan.opacityMicromapLevels() : 0;
+		if (micromapLevels > 0) {
+			try {
+				ByteBuffer spirv = ShippedSpirv.compute("traced light: micromap indices", OpacityMicromaps.indexShaderSource());
+				try {
+					indexer = vulkan.computePipeline("traced light: micromap indices", spirv, vulkan.descriptorLayout(), OpacityMicromaps.INDEX_PUSH_BYTES);
+				} finally {
+					MemoryUtil.memFree(spirv);
+				}
+				indexMemory = buffer("traced light: micromap indices", MICROMAP_INDEX_BYTES * FRAMES, USE_BUILD_INPUT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
+			} catch (RuntimeException | LinkageError e) {
+				indexer = null;
+				LOGGER.warn("Opacity micromaps: their shader could not be made (it is compiled only in a dev run); quads with holes are tested in the ray shader as before. {}",
+					e.toString());
+			}
+		}
+		micromapIndexer = indexer;
+		micromapIndices = indexer == null ? null : indexMemory;
+		micromapIndicesAddress = micromapIndices == null ? 0 : micromapIndices.deviceAddress();
+	}
+
+	/**
+	 * Whether the structures' quads with holes are given opacity micromaps (OpacityMicromaps): the switch is on, the card
+	 * builds them, and their shader was made. The ray shader is then compiled with TracedSun.withMicromaps.
+	 */
+	boolean usesMicromaps() {
+		return micromapIndexer != null;
+	}
+
+	/**
+	 * The block atlas the ray shader reads has been given (TracedSun.setAtlas, with every frame of the tracer's finished):
+	 * its opacity micromaps are built, from the same texels, over its regions ({@code regions}: x, y, width and height of
+	 * each, the game's sprites; null for none known), and structures built from now on are given them. Those of the atlas
+	 * before are kept while a structure built with them lives. Nothing with micromaps not in use.
+	 */
+	void setAtlas(ByteBuffer pixels, int width, int height, int[] regions) {
+		if (micromapIndexer == null || closed)
+			return;
+		MicromapArray made = null;
+		long start = System.nanoTime();
+		OpacityMicromaps.Plan plan = OpacityMicromaps.plan(pixels, width, height, regions, micromapLevels);
+		if (plan != null) {
+			try {
+				made = MicromapArray.build(vulkan, buffers, giveBack, plan);
+				LOGGER.info("Opacity micromaps built in {} ms: {} of the atlas's {} regions mapped, {} micromaps at subdivision level {}, {} kB",
+					(System.nanoTime() - start) / 1_000_000, plan.regionsMapped(), plan.regions(), plan.micromaps(), plan.level(), plan.data().capacity() / 1024);
+			} catch (RuntimeException e) {
+				LOGGER.warn("Opacity micromaps could not be built; quads with holes are tested in the ray shader as before. {}", e.toString());
+			} finally {
+				plan.free();
+			}
+		}
+		if (micromaps != null) {
+			micromaps.current = false;
+			if (micromaps.unused())
+				micromaps.close();
+			else
+				oldMicromaps.add(micromaps);
+		}
+		micromaps = made;
+	}
+
+	/** A structure built with these micromaps has gone: they go too once no other refers to them and they are not the atlas's. */
+	private void micromapsLetGo(MicromapArray array) {
+		array.users--;
+		if (array.unused()) {
+			array.close();
+			oldMicromaps.remove(array);
 		}
 	}
 
@@ -1275,6 +1374,10 @@ final class RayScene {
 			farRecords.free(old.recordBlock, old.recordOffset, old.recordBytes);
 		// (a far patch's vertices may have been let go of already, in compact: nothing is freed twice)
 		old.copyBytes = old.recordBytes = 0;
+		if (old.micromaps != null) {
+			micromapsLetGo(old.micromaps);
+			old.micromaps = null;
+		}
 	}
 
 	/**
@@ -1906,6 +2009,10 @@ final class RayScene {
 				first.structureBlock = one.structureBlock;
 				first.structureOffset = one.structureOffset;
 				first.structureBytes = one.structureBytes;
+				// (the first build refers to the micromaps too, until it goes)
+				first.micromaps = one.micromaps;
+				if (first.micromaps != null)
+					first.micromaps.users++;
 				one.book.replaced(first);
 				one.structure = smaller;
 				one.structureAddress = smaller.address();
@@ -1990,6 +2097,15 @@ final class RayScene {
 		VkAccelerationStructureBuildGeometryInfoKHR.Buffer builds = VkAccelerationStructureBuildGeometryInfoKHR.calloc(most);
 		VkAccelerationStructureBuildRangeInfoKHR.Buffer ranges = VkAccelerationStructureBuildRangeInfoKHR.calloc(most * 3);
 		PointerBuffer rangePointers = MemoryUtil.memAllocPointer(most);
+		// (with opacity micromaps, each structure's quads with holes given the atlas's: the micromap and its indices named in
+		// the geometry, the indices worked out on the card before the builds, a job each: where its quads with holes are,
+		// where their indices go, and how many triangles)
+		MicromapArray maps = micromaps;
+		VkAccelerationStructureTrianglesOpacityMicromapEXT.Buffer micromapGeometries = maps == null ? null : VkAccelerationStructureTrianglesOpacityMicromapEXT.calloc(most);
+		VkMicromapUsageEXT.Buffer micromapUsages = maps == null ? null : VkMicromapUsageEXT.calloc(most);
+		long[] micromapJobs = maps == null ? null : new long[most * 3];
+		int jobCount = 0;
+		long indicesUsed = 0;
 		boolean fromArena = false;
 		List<Held> compacting = toCompact.get(slot);
 		compacting.clear();
@@ -2012,6 +2128,7 @@ final class RayScene {
 						// The solid quads and those with holes share their vertices (the arena's, or the start of the copy),
 						// those with holes beginning after the solid ones; the stained glass has its own, in the copy.
 						int meshQuads = source.solidQuads() + source.holedQuads(), parts = 0;
+						long holedIndices = 0;
 						int[] quadsOf = {source.solidQuads(), source.holedQuads(), source.tintedQuads()}, primitives = new int[3];
 						boolean[] ofTints = new boolean[3];
 						for (int kind = KIND_SOLID; kind <= KIND_TINTS; kind++) {
@@ -2028,6 +2145,18 @@ final class RayScene {
 								.maxVertex((kind == KIND_TINTS ? quads : meshQuads) * 4 - 1)
 								.indexType(VK_INDEX_TYPE_UINT32);
 							geometry.geometry().triangles().indexData().deviceAddress(indicesAddress);
+							if (kind == KIND_HOLED && maps != null && indicesUsed + quads * 8L <= MICROMAP_INDEX_BYTES) {
+								// (each triangle's micromap, at its index in the frame's room: every one of them a micromap of the
+								// one level, as the geometry must say before the indices are worked out: OpacityMicromaps.ALL_UNKNOWN)
+								holedIndices = micromapIndicesAddress + slot * MICROMAP_INDEX_BYTES + indicesUsed;
+								indicesUsed += quads * 8L;
+								VkMicromapUsageEXT usage = micromapUsages.get(count).count(quads * 2).subdivisionLevel(maps.level).format(VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT);
+								VkAccelerationStructureTrianglesOpacityMicromapEXT attached = micromapGeometries.get(count).sType$Default().indexType(VK_INDEX_TYPE_UINT32)
+									.indexStride(Integer.BYTES).baseTriangle(0).micromap(maps.handle).pUsageCounts(VkMicromapUsageEXT.create(usage.address(), 1));
+								attached.indexBuffer().deviceAddress(holedIndices);
+								// (by address: LWJGL's pNext taking a struct would put it in front of what is there)
+								geometry.geometry().triangles().pNext(attached.address());
+							}
 							ranges.get(count * 3 + parts).primitiveCount(quads * 2).primitiveOffset(0).firstVertex(kind == KIND_HOLED ? source.solidQuads() * 4 : 0)
 								.transformOffset(0);
 							primitives[parts] = quads * 2;
@@ -2110,6 +2239,14 @@ final class RayScene {
 
 						for (int part = 0; part < parts; part++)
 							geometries.get(count * 3 + part).geometry().triangles().vertexData().deviceAddress(ofTints[part] ? made.tintAddress : builtFrom);
+						if (holedIndices != 0) {
+							micromapJobs[jobCount * 3] = builtFrom + (long) source.solidQuads() * 4 * VERTEX_BYTES;
+							micromapJobs[jobCount * 3 + 1] = holedIndices;
+							micromapJobs[jobCount * 3 + 2] = source.holedQuads() * 2L;
+							jobCount++;
+							made.micromaps = maps;
+							maps.users++;
+						}
 						build.dstAccelerationStructure(made.structure.handle());
 						if (scratchRoom == ROOM_OWN) {
 							Buffer own = outsized("traced light: build scratch for one large structure", scratchNeeded + 256,
@@ -2142,8 +2279,12 @@ final class RayScene {
 				}
 			}
 			if (count > 0) {
-				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0,
-					VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT), null, null);
+				// (the micromaps' indices first, where there are any, and the builds then wait for them as for the copies)
+				if (jobCount > 0)
+					recordMicromapIndices(commandBuffer, stack, maps, micromapJobs, jobCount);
+				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT | (jobCount > 0 ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : 0),
+					VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, VkMemoryBarrier.calloc(1, stack).sType$Default()
+						.srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT | (jobCount > 0 ? VK_ACCESS_SHADER_WRITE_BIT : 0)).dstAccessMask(VK_ACCESS_SHADER_READ_BIT), null, null);
 				vkCmdBuildAccelerationStructuresKHR(commandBuffer, VkAccelerationStructureBuildGeometryInfoKHR.create(builds.address(), count),
 					MemoryUtil.memPointerBuffer(rangePointers.address(), count));
 				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
@@ -2171,8 +2312,32 @@ final class RayScene {
 			ranges.free();
 			builds.free();
 			geometries.free();
+			if (micromapGeometries != null) {
+				micromapGeometries.free();
+				micromapUsages.free();
+			}
 		}
 		return fromArena;
+	}
+
+	/**
+	 * Records the micromap indices' shader for each structure of this frame's builds whose quads with holes are given
+	 * micromaps (vk/micromap_indices.comp; {@code jobs}: three numbers each, where its quads with holes are, where their
+	 * indices go, and how many triangles), after the copies this frame made (a moving structure's quads are read from its
+	 * copy).
+	 */
+	private void recordMicromapIndices(VkCommandBuffer commandBuffer, MemoryStack stack, MicromapArray maps, long[] jobs, int count) {
+		vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+			VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT), null, null);
+		vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, micromapIndexer.handle());
+		ByteBuffer push = stack.malloc(OpacityMicromaps.INDEX_PUSH_BYTES);
+		for (int i = 0; i < count; i++) {
+			int triangles = (int) jobs[i * 3 + 2];
+			push.putLong(0, jobs[i * 3]).putLong(8, jobs[i * 3 + 1]).putLong(16, maps.tableAddress).putInt(24, triangles).putInt(28, maps.shift)
+				.putFloat(32, maps.atlasWidth).putFloat(36, maps.atlasHeight).putFloat(40, maps.tolerance).putInt(44, maps.probes);
+			vkCmdPushConstants(commandBuffer, micromapIndexer.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+			vkCmdDispatch(commandBuffer, (triangles + 63) / 64, 1, 1);
+		}
 	}
 
 	/**
@@ -2291,6 +2456,13 @@ final class RayScene {
 		MemoryUtil.nmemFree(tableScratch);
 		sectionRun.close();
 		farRun.close();
+		// (the structures that referred to them are gone)
+		for (MicromapArray old : oldMicromaps)
+			old.close();
+		oldMicromaps.clear();
+		if (micromaps != null)
+			micromaps.close();
+		micromaps = null;
 	}
 
 	private Buffer buffer(String label, long bytes, int usage, boolean hostVisible) {

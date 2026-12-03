@@ -279,6 +279,15 @@ public interface SunTracer extends AutoCloseable {
 	void setAtlas(ByteBuffer pixels, int width, int height);
 
 	/**
+	 * The block atlas as {@link #setAtlas(ByteBuffer, int, int)} gives it, with its regions (AtlasRegions: the game's
+	 * sprites, x, y, width and height each; null for none known), over which a tracer may build opacity micromaps (review
+	 * LMP7 and RT-A6). One that does not use them is given the atlas alone.
+	 */
+	default void setAtlas(ByteBuffer pixels, int width, int height, int[] regions) {
+		setAtlas(pixels, width, height);
+	}
+
+	/**
 	 * Sends this frame's rays. To be called after the rays' starts have been stored in {@link #depthImage}. What it
 	 * answers, in the picture, the mirror image, the lamps' colours and the sun's maps, is read only after
 	 * {@link #awaitRays}.

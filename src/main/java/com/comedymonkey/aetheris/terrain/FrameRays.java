@@ -483,7 +483,8 @@ final class FrameRays {
 				tracerAtlasHeight = blocks.height();
 				ByteBuffer pixels = ByteBuffer.allocateDirect(blocks.width() * blocks.height() * 4).order(ByteOrder.nativeOrder());
 				device.readTexture(blocks, 0, pixels);
-				sunTracer.setAtlas(pixels, blocks.width(), blocks.height());
+				// (with where its textures lie, for the tracer's opacity micromaps where they are in use: AtlasRegions)
+				sunTracer.setAtlas(pixels, blocks.width(), blocks.height(), AtlasRegions.forAtlas(blocks.width(), blocks.height()));
 			}
 			// (none at all while measuring without them: noLampRays)
 			int lit = noLampRays() ? 0 : Math.min(lights.lightCount, 63);

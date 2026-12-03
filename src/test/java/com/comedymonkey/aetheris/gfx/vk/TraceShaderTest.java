@@ -220,6 +220,63 @@ class TraceShaderTest {
 		assertTrue(glsl.contains("vec4 axisRadius = parts.spinner[k * 3], pivotCoverage = parts.spinner[k * 3 + 1], reaches = parts.spinner[k * 3 + 2];"));
 	}
 
+	/**
+	 * Opacity micromaps (LMP7, RT-A6, -Daetheris.opacityMicromaps): with the switch off, as by default, the ray shader is
+	 * as it was, with nothing of them in it (so the one shipped); with them (TracedSun.withMicromaps) it compiles for every
+	 * part and variant, and only the one query with a stretch where quads with holes are passed asks of every face, and
+	 * then counts a face that is not a quad with holes wherever it is met.
+	 */
+	@Test
+	void opacityMicromapsChangeTheRayShaderOnlyWithTheirSwitch() {
+		assertFalse(OpacityMicromaps.ON, "off unless -Daetheris.opacityMicromaps=true");
+		for (int part = 0; part < TracedSun.PARTS; part++)
+			for (int variant = 0; variant < TracedSun.VARIANTS; variant++) {
+				String without = TracedSun.shaderSource(part, variant, false);
+				assertFalse(without.contains("holedCandidate") || without.contains("micromap"), "nothing of them with the switch off");
+				String with = TracedSun.withMicromaps(without);
+				ByteBuffer compiled = VulkanShaderCompiler.compileCompute("traced light, with opacity micromaps", with);
+				MemoryUtil.memFree(compiled);
+				assertTrue(with.contains("\t\t| (holesCountFrom > queryFrom ? gl_RayFlagsNoOpaqueEXT : 0u), mask, from, queryFrom,\n"));
+				assertTrue(with.contains("\t\t\tif ((rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom || !holedCandidate(query)) && solidThere(query, marks)"));
+				// (the rest of the text as it was: the changes are these lines and the new function alone)
+				assertEquals(without.lines().count() + 11, with.lines().count());
+				// (blockedThrownDown already asks of every face, and tells holed faces apart the same way)
+				assertTrue(with.contains("\tbool holed = (entry.w & SHAPE) == 0u && (kind == KIND_HOLED || kind == KIND_TINTS);"));
+				assertTrue(with.contains("\treturn (entry.w & SHAPE) == 0u && (kind == KIND_HOLED || kind == KIND_TINTS);"));
+			}
+	}
+
+	/**
+	 * The micromap indices' shader (vk/micromap_indices.comp) compiles with everything filled in; its push constants are
+	 * where RayScene.recordMicromapIndices puts them; its variants are OpacityMicromaps.VARIANT; and its rules for the quads the
+	 * micromaps cannot answer for are the ray shader's own (marksOf's light of its own, a fluid, gameGlass).
+	 */
+	@Test
+	void theMicromapIndicesShaderIsTheJavasStepForStep() {
+		String source = OpacityMicromaps.indexShaderSource();
+		assertFalse(source.matches("(?s).*%[A-Z_]+%.*"), "every marked name filled in");
+		ByteBuffer compiled = VulkanShaderCompiler.compileCompute("traced light: micromap indices", source);
+		try {
+			Spirv spirv = new Spirv(compiled);
+			assertEquals(Map.of("vertices", 0, "indices", 8, "table", 16, "triangles", 24, "shift", 28, "atlasSize", 32, "tolerance", 40, "probes", 44),
+				spirv.memberOffsets(spirv.pushConstantBlock()));
+			assertEquals(48, OpacityMicromaps.INDEX_PUSH_BYTES);
+		} finally {
+			MemoryUtil.memFree(compiled);
+		}
+		StringBuilder variants = new StringBuilder();
+		for (int value : OpacityMicromaps.VARIANT)
+			variants.append(value).append(',');
+		assertEquals(variants.toString(), find(source, "const int VARIANT\\[64\\] = int\\[64\\]\\(([-0-9,\\s]+)\\);", "the variants").replaceAll("\\s", "") + ",");
+		assertTrue(source.contains("if ((flags & 1u) != 0u && block >= 208u && block > sky || (flags & 8u) != 0u || (material & 0xFFF0u) == 16u)"));
+		assertTrue(shader.contains("bool own = (flags & 1u) != 0u && block >= 208u && block > sky;"), "the ray shader's light of its own");
+		assertTrue(shader.contains("return (flags & 8u) == 0u && (material & 0xFFF0u) == 16u;"), "its game's glass");
+		assertTrue(shader.contains("\tif (texel.a > 0.3)\n\t\treturn 1u;"), "what the micromaps class texels by (OpacityMicromaps.SOLID_ALPHA)");
+		assertTrue(shader.contains("vec4 texel = texelFetch(atlas, ivec2(place / 65535.0 * vec2(textureSize(atlas, 0))), 0);"), "and where it reads them");
+		assertTrue(shader.contains("uvec3 corner = (primitive & 1) == 0 ? uvec3(0u, 1u, 2u) : uvec3(0u, 2u, 3u);"), "a triangle's corners as the indices take them");
+		assertTrue(source.contains("uvec3 corner = (triangle & 1u) == 0u ? uvec3(0u, 1u, 2u) : uvec3(0u, 2u, 3u);"));
+	}
+
 	@Test
 	void theTableAndTheLightsAreReadSixteenBytesAnEntryAsTheyAreWritten() throws ReflectiveOperationException {
 		Spirv spirv = tracer(false);
