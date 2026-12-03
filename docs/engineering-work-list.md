@@ -1575,7 +1575,10 @@ None of it is in the way. From the old open items.
     Faint Lamp Rays, Lamp Distance, Portal Crossing, far terrain's detail distance, and the picture changes of section 5.
 - [ ] **FR4** Far terrain's detail distance on the video screen: today only `-Daetheris.farDetail` (`AetherisClient.java:691`). Belongs with O7.
 - [ ] **O4** Styling the Nether. Not to be started until the engine is finished (the owner, 2026-11-30: "Nether isn't
-  done, just the lava, we are going to style that later"). Only its lava has had art direction.
+  done, just the lava, we are going to style that later"). Only its lava has had art direction. Planned 2026-12-03 from
+  the owner's brief (hot, oppressive, hostile; lighting, air, smoke, heat distortion, particles and grade only):
+  [the plan](analysis/2026-12-03-nether-atmosphere-plan.md), steps N1 to N7 behind one setting, with four decisions
+  for the owner still open. Nothing built.
 - [ ] **O6** Styling the End, as a place: its sky, its light, its ground and islands, the void below (the owner,
   2026-11-30). The End portal (O5) is done, approved, and not part of this.
 
