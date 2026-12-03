@@ -720,6 +720,32 @@ class TracedFrameTest {
 		}
 	}
 
+	/**
+	 * With the shared steadying off (FrameRays.SHARED_STEADYING, batch 14's item 10) the sun's shadow and colour are
+	 * steadied by trace/denoise.frag into the pictures they always were, and nothing of the shared steadying is made, run
+	 * or read.
+	 */
+	@Test
+	void withTheSharedSteadyingOffTheSunIsSteadiedAsBefore() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			for (int frame = 0; frame < 2; frame++) {
+				rig.frame();
+				Call denoise = rig.only("trace/denoise");
+				assertEquals("drawFullscreen", denoise.method());
+				assertEquals(TextureFormat.R32F, denoise.formats().get(2), "the shadow kept in one float, as before");
+				assertEquals(TextureFormat.RGB10_A2, denoise.formats().get(3));
+				assertEquals(TextureFormat.R32F, rig.only("terrain/resolve").formats().get(15));
+				for (Call call : rig.calls) {
+					assertFalse(call.program() != null && call.program().contains("steady"), call.program());
+					assertFalse(call.textures().values().stream().anyMatch(label -> label.contains("steadying's distance")), call.toString());
+				}
+			}
+		}
+	}
+
 	/** Without lamps, with light sources off, or without rays, nothing is steadied and the lighting pass reads as before. */
 	@Test
 	void nothingIsSteadiedWithoutLampsOrRays() throws InterruptedException {

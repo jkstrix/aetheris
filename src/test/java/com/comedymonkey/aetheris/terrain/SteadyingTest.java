@@ -5,19 +5,42 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
 import java.util.stream.Collectors;
+import java.util.zip.GZIPInputStream;
 
 import org.junit.jupiter.api.Test;
 
+import com.comedymonkey.aetheris.gfx.api.GfxDevice;
+import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
+import com.comedymonkey.aetheris.gfx.api.ShaderStage;
+import com.comedymonkey.aetheris.memory.MemoryBudget;
+import com.comedymonkey.aetheris.shader.GlslPreprocessor;
+import com.comedymonkey.aetheris.testing.FakeDevice;
+import com.comedymonkey.aetheris.testing.GlslCompiling;
+
 /**
  * Batch 14's steadying (docs/engineering-work-list.md, items 10 and 12): the bounced light gathered by groups (review
- * RT-A11, FrameRays.BOUNCE_TILE), worked out step for step as the pass a pixel at a time works it out.
+ * RT-A11, FrameRays.BOUNCE_TILE), worked out step for step as the pass a pixel at a time works it out; the shared
+ * steadying's rules (lib/steady.glsl, FrameRays.SHARED_STEADYING), done here in Java as the shader does them, against
+ * what steadying must do; and with every switch off, the passes built from the files as they were before batch 14
+ * (kept in the test resources, steadying-golden).
  */
 class SteadyingTest {
 	private static final Path SHADERS = Path.of(System.getProperty("aetheris.mainSources")).resolveSibling("resources").resolve("assets/aetheris/shaders");
+	private static final Path GOLDEN = Path.of(System.getProperty("aetheris.mainSources")).getParent().getParent()
+		.resolve("test/resources/com/comedymonkey/aetheris/terrain/steadying-golden");
 
 	private static String shader(String path) throws IOException {
 		// (as checked out on Windows the lines may end in a carriage return as well)
@@ -77,5 +100,223 @@ class SteadyingTest {
 	@Test
 	void theBouncedLightIsGatheredByGroupsOnlyWhenAskedFor() {
 		assertFalse(FrameRays.BOUNCE_TILE, "off unless -Daetheris.bounceTile=true");
+	}
+
+	// ---- the shared steadying (lib/steady.glsl), in Java as the shader has it
+
+	/** steadySameSurface: within 5% of the second distance and 0.3 blocks, and no surface (a negative distance) is none. */
+	private static boolean sameSurface(double there, double here) {
+		return there >= 0 && Math.abs(there - here) <= 0.05 * here + 0.3;
+	}
+
+	/** steadyAge. */
+	private static double age(double keptAge, boolean kept) {
+		return kept ? Math.min(keptAge + 1, 64) : 1;
+	}
+
+	/** steadyTake. */
+	private static double take(double age, double rate) {
+		return Math.max(1 / age, rate);
+	}
+
+	/**
+	 * steadyTaps: the weights of the four texels round a place (in shares of the picture, whose distances are
+	 * {@code ahead[y][x]}), as reading blended weighs them, each nothing off the picture or on another surface; in the
+	 * order the shader takes them (across, then up), with their sum last.
+	 */
+	private static double[] taps(double[][] ahead, double placeX, double placeY, double aheadThen) {
+		int height = ahead.length, width = ahead[0].length;
+		double texelX = placeX * width - 0.5, texelY = placeY * height - 0.5;
+		int baseX = (int) Math.floor(texelX), baseY = (int) Math.floor(texelY);
+		double alongX = texelX - baseX, alongY = texelY - baseY;
+		double[] weights = new double[5];
+		for (int i = 0; i < 4; i++) {
+			int sideX = i & 1, sideY = i >> 1, x = baseX + sideX, y = baseY + sideY;
+			double share = (sideX == 1 ? alongX : 1 - alongX) * (sideY == 1 ? alongY : 1 - alongY);
+			boolean inside = x >= 0 && y >= 0 && x < width && y < height;
+			weights[i] = inside && sameSurface(ahead[Math.clamp(y, 0, height - 1)][Math.clamp(x, 0, width - 1)], aheadThen) ? share : 0;
+			weights[4] += weights[i];
+		}
+		return weights;
+	}
+
+	private static double[][] copy(double[][] picture) {
+		return Arrays.stream(picture).map(double[]::clone).toArray(double[][]::new);
+	}
+
+	/** The library's rules are the ones above, line for line, and its same surface the one every steadying pass has. */
+	@Test
+	void theSharedRulesAreTheLibrarysLineForLine() throws IOException {
+		String library = shader("lib/steady.glsl");
+		assertTrue(library.contains("return there >= 0.0 && abs(there - here) <= 0.05 * here + 0.3;"));
+		assertTrue(library.contains("const float STEADY_MOST_AGE = 64.0;"));
+		assertTrue(library.contains("return kept ? min(keptAge + 1.0, STEADY_MOST_AGE) : 1.0;"));
+		assertTrue(library.contains("return max(1.0 / age, rate);"));
+		assertTrue(library.contains("vec2 texel = place * vec2(size) - 0.5;") && library.contains("ivec2 side = ivec2(i & 1, i >> 1), at = base + side;")
+			&& library.contains("vec2 share = mix(1.0 - along, along, vec2(side));"));
+		assertTrue(library.contains("taps.weight[i] = inside && steadySameSurface(texelFetch(lastAhead, taps.at[i], 0).r, aheadThen) ? share.x * share.y : 0.0;"));
+		// last frame's place through the motion matrices, which are set whenever there was a last frame (not the
+		// reflections' matrices, set only while screen reflections are on)
+		assertTrue(library.contains("vec4 before = uMotionPrevious * vec4(clip.xyz / clip.w + uMotionFrame.xyz, 1.0);"));
+		assertTrue(library.contains("return uMotionFrame.w > 0.5 && before.w > 0.0"));
+		assertFalse(library.contains("uReflection") || library.contains("uPreviousViewProjection"));
+		// the same surface as the bounced light's gathering and the lamps' steadying have it
+		assertTrue(shader("trace/bounce.frag").contains("abs(thereAhead - ahead) > 0.05 * ahead + 0.3"));
+		assertTrue(shader("trace/lamps.comp").contains("abs(tileAhead[there] - ahead) > 0.05 * ahead + 0.3"));
+	}
+
+	/**
+	 * A pixel with no past takes all of this frame's answer; each frame it is steadied it takes less, 1 / its age, until
+	 * that is less than its signal's rate, which it then keeps.
+	 */
+	@Test
+	void aPixelWithNoPastTakesThisFramesAnswerAndALongSteadiedOneItsSignalsRate() {
+		assertEquals(1, take(age(0, false), 0.12));
+		assertEquals(1, take(age(37, false), 0.12), "nothing kept: no past, whatever was there");
+		double age = age(0, false);
+		for (int frame = 2; frame <= 100; frame++) {
+			age = age(age, true);
+			assertEquals(Math.min(frame, 64), age);
+			assertEquals(Math.max(1.0 / Math.min(frame, 64), 0.12), take(age, 0.12), 1e-12);
+		}
+		assertEquals(0.12, take(age, 0.12), "the sun's own rate once steadied");
+		assertEquals(0.07, take(age, 0.07), "the bounced light's");
+	}
+
+	/**
+	 * Standing still, a pixel steadied by the shared steadying comes to what the old pass gives it: from its ninth frame
+	 * the two take the same share of each frame's answer, and what differs from the frames before fades by 0.88 a frame.
+	 */
+	@Test
+	void standingStillTheSunIsSteadiedAsTheOldPassSteadiesIt() {
+		Random random = new Random(14);
+		double old = Double.NaN, shared = 0, age = 0;
+		boolean kept = false;
+		for (int frame = 0; frame < 120; frame++) {
+			// a soft edge's grain: about half the sun arrives, each frame's few rays finding more or less of it
+			double now = Math.clamp(0.5 + random.nextGaussian() * 0.25, 0, 1);
+			old = Double.isNaN(old) ? now : old + (now - old) * 0.12;
+			age = age(age, kept);
+			shared = kept ? shared + (now - shared) * take(age, 0.12) : now;
+			kept = true;
+			if (frame >= 80)
+				assertEquals(old, shared, 1.0e-4, "frame " + frame);
+		}
+	}
+
+	/**
+	 * What was kept is read where last frame's surface was this one: on one surface, as reading blended reads it; a texel
+	 * of another surface (what stood in front, or behind) has no say; and a pixel whose four texels were all another
+	 * surface's, ground newly out from behind something, keeps nothing and shows this frame's answer at once.
+	 */
+	@Test
+	void whatWasKeptIsReadOnlyWhereLastFramesSurfaceWasThisOne() {
+		// a picture of four by four, all of it ground 20 blocks ahead
+		double[][] ground = new double[4][4];
+		for (double[] row : ground)
+			Arrays.fill(row, 20);
+		// a place a quarter of the way from texel 1 to texel 2 across, half way from row 1 to row 2
+		double placeX = 1.75 / 4, placeY = 2.0 / 4;
+		double[] all = taps(ground, placeX, placeY, 20.4);
+		assertEquals(1, all[4], 1e-12, "on one surface, the four weigh as reading blended weighs them");
+		assertEquals(0.75 * 0.5, all[0], 1e-12);
+		assertEquals(0.25 * 0.5, all[1], 1e-12);
+		// a post 5 blocks ahead stood at texel (2, 2) last frame: it has no say, and the rest are weighed among themselves
+		double[][] post = copy(ground);
+		post[2][2] = 5;
+		double[] some = taps(post, placeX, placeY, 20.4);
+		assertEquals(0, some[3]);
+		assertEquals(1 - 0.25 * 0.5, some[4], 1e-12);
+		// the post stood over all four: the ground now seen there keeps nothing of it
+		double[][] covered = copy(ground);
+		for (int y = 1; y <= 2; y++)
+			for (int x = 1; x <= 2; x++)
+				covered[y][x] = 5;
+		assertEquals(0, taps(covered, placeX, placeY, 20.4)[4], "nothing kept");
+		assertEquals(1, take(age(12, false), 0.12), "so this frame's answer is shown at once");
+		// no surface last frame (the sky, -1) is no surface's
+		double[][] sky = copy(ground);
+		for (double[] row : sky)
+			Arrays.fill(row, -1);
+		assertEquals(0, taps(sky, placeX, placeY, 0.1)[4]);
+		// and off the picture nothing is read: a place at the corner has a quarter of one texel inside it
+		assertEquals(0.25, taps(ground, 0.0, 0.0, 20)[4], 1e-12);
+	}
+
+	/**
+	 * The sun on the shared steadying gives each pixel this frame what trace/denoise.frag gives it, and the settled bit as
+	 * it works it out: the nine answers' loop and sums are its, line for line; it keeps the pixel's age beside its shadow
+	 * and takes from it how much of this frame to mix in at trace/denoise.frag's rate; a young pixel's answer is taken from
+	 * the 5 by 5 on the same surface; and what was kept is held to the 3 by 3's bounds widened by the 5 by 5's same surface.
+	 */
+	@Test
+	void theSunOnTheSharedSteadyingGivesEachPixelTodaysAnswerAndSettledBit() throws IOException {
+		String old = shader("trace/denoise.frag"), shared = shader("trace/steady_sun.comp");
+		String nine = code(from(old, "float sum = 0.0, least = 1.0, most = 0.0, tintWeight = 0.0;"));
+		nine = nine.substring(0, nine.indexOf("vec4 clip"));
+		String nineShared = code(from(shared, "float sum = 0.0, least = 1.0, most = 0.0, tintWeight = 0.0;"));
+		nineShared = nineShared.substring(0, nineShared.indexOf("float wideSum"));
+		assertEquals(nine.replace("float answer = texelFetch(uTraced, clamp(pixel + ivec2(dx, dy), ivec2(0), last), 0).a;",
+			"float answer = tileAnswer[centre + dy * SPAN + dx];"), nineShared);
+		assertTrue(old.contains("oSun = mix(kept, now, 0.12);") && shared.contains("const float TAKE = 0.12;"));
+		assertTrue(code(old).contains(code(shared.substring(shared.indexOf("vec3 tintOf(float answer) {"), shared.indexOf("void main()")))),
+			"the colour glass gave the light read as trace/denoise.frag reads it");
+		assertTrue(shared.contains("float age = steadyAge(keptAge, kept);") && shared.contains("float take = steadyTake(age, TAKE);"));
+		assertTrue(shared.contains("imageStore(uSun, pixel, vec4(mix(clamp(keptShare, least, most), now, take), age, 0.0, 0.0));"));
+		assertTrue(shared.contains("imageStore(uTint, pixel, vec4(mix(clamp(keptTint, tintLeast, tintMost), tintNow, take), unsettled));"));
+		assertTrue(shared.contains("if (age < 4.0) {\n\t\tnow = wideSum / wideCounts;"));
+		assertTrue(shared.contains("float counts = float((3 - abs(dx)) * (3 - abs(dy)));"));
+		// the sky's: lit, white and unsettled, as trace/denoise.frag writes it
+		assertTrue(old.contains("oSun = 1.0;\n\t\toTint = vec4(1.0);"));
+		assertTrue(shared.contains("imageStore(uSun, pixel, vec4(1.0, 0.0, 0.0, 0.0));\n\t\timageStore(uTint, pixel, vec4(1.0));"));
+		// what it kept is built on only where it was made last frame (the pass's number, FrameRays.sunKept)
+		assertTrue(shared.contains("if ((uCull.w & 1) != 0 && steadyPlace("));
+	}
+
+	// ---- with the switches off
+
+	/** A shader file as it was before batch 14 (the test resources' steadying-golden, taken before any of it was changed). */
+	private static String golden(String path) throws IOException {
+		try (InputStream in = new GZIPInputStream(Files.newInputStream(GOLDEN.resolve(path.replace('/', '-') + ".gz")))) {
+			return new String(in.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
+		}
+	}
+
+	/**
+	 * With every switch of batch 14's steadying off (as they are by default), the sun's shadow and the bounced light are
+	 * steadied by the passes they were steadied by before it, built from their files with no defines, and those files are
+	 * as they were before batch 14 to the character; nothing of the shared steadying, or of the bounced light gathered by
+	 * groups, is built.
+	 */
+	@Test
+	void withTheSwitchesOffThePassesAreBuiltFromTheFilesAsTheyWereBefore() throws Exception {
+		assertFalse(FrameRays.SHARED_STEADYING, "off unless -Daetheris.sharedSteadying=true");
+		assertFalse(FrameRays.STEADY_SUN);
+		assertFalse(FrameRays.BOUNCE_TILE);
+		for (String file : List.of("trace/denoise.frag", "trace/bounce.frag"))
+			assertEquals(golden(file), shader(file), file + " is as it was before batch 14");
+		List<ProgramDesc> programs = new ArrayList<>();
+		FakeDevice fake = new FakeDevice(new MemoryBudget(1L << 31));
+		GfxDevice device = (GfxDevice) Proxy.newProxyInstance(GfxDevice.class.getClassLoader(), new Class<?>[] {GfxDevice.class}, (proxy, method, arguments) -> {
+			if (method.getName().equals("createProgram"))
+				programs.add((ProgramDesc) arguments[0]);
+			try {
+				return method.invoke(fake, arguments);
+			} catch (InvocationTargetException e) {
+				throw e.getCause();
+			}
+		});
+		TerrainStreamer streamer = new TerrainStreamer(device, section -> TerrainStreamer.Source.Snapshot.EMPTY);
+		TerrainRenderer renderer = new TerrainRenderer(device, streamer, GlslCompiling.FILES);
+		renderer.close();
+		streamer.close();
+		Map<String, String> built = new HashMap<>();
+		for (ProgramDesc program : programs) {
+			assertFalse(program.label().contains("steady") || program.label().contains("by groups"), program.label() + " is built with the switches off");
+			if (program.sources().containsKey(ShaderStage.FRAGMENT))
+				built.put(program.label(), program.sources().get(ShaderStage.FRAGMENT));
+		}
+		assertEquals(GlslPreprocessor.process("trace/denoise.frag", GlslCompiling.FILES, Map.of()).source(), built.get("trace/denoise"));
+		assertEquals(GlslPreprocessor.process("trace/bounce.frag", GlslCompiling.FILES, Map.of()).source(), built.get("trace/bounce"));
 	}
 }

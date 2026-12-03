@@ -718,6 +718,9 @@ class TraceShaderTest {
 		// (the bounced light gathered by groups, FrameRays.BOUNCE_TILE: the answers, the depth, what was kept and the normals,
 		// into this turn's picture)
 		assertEquals(List.of(texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/bounce.comp")));
+		// (the sun steadied on the shared steadying, FrameRays.STEADY_SUN: the answers, the depth, the shadow and the colour
+		// kept, last frame's distance picture; into this turn's shadow and colour)
+		assertEquals(List.of(texture(0), texture(1), texture(2), texture(3), texture(4), image(0), image(1), uniform(0)), sorted(engineCompute("trace/steady_sun.comp")));
 	}
 
 	@Test

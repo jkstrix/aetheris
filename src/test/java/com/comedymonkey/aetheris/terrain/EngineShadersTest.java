@@ -234,6 +234,9 @@ class EngineShadersTest {
 		compiles("trace/bounce.frag", Map.of());
 		// (and the bounced light gathered by groups, FrameRays.BOUNCE_TILE)
 		compiles("trace/bounce.comp", Map.of());
+		// (and the shared steadying's passes, FrameRays.SHARED_STEADYING: the sun's, and the distance picture)
+		compiles("trace/steady_sun.comp", Map.of());
+		compiles("trace/steady_distance.frag", Map.of());
 		compiles("trace/denoise.frag", Map.of());
 		compiles("trace/water.frag", Map.of());
 	}
