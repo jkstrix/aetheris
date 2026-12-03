@@ -85,6 +85,30 @@ public final class SkyModel {
 	}
 
 	/**
+	 * The sun's and the moon's light as the air leaves it, the same for every pixel of a frame, for the shaders that
+	 * worked it out at every pixel (review SH6): nine numbers, in float and in the order the shaders take them. The sun's
+	 * light through the whole depth of air on its line, as lib/sky.glsl colours its disc ({@code exp(-air *
+	 * skyAirmass(sun.y))}, three colours); the moon's through half that, as its face is coloured; and the sun's and the
+	 * moon's light together as they reach the clouds (sky/clouds.frag's {@code sunlight + moonlight}).
+	 *
+	 * @param sunY the height of the direction towards the sun (uSky.y)
+	 * @param look how much of the look there is (uLook.x)
+	 */
+	static void throughAir(float sunY, float look, float[] into) {
+		float sunAirmass = airmass(sunY), moonAirmass = airmass(-sunY);
+		float sunUp = smoothstep(-0.1f, 0.05f, sunY), moonUp = smoothstep(-0.1f, 0.05f, -sunY);
+		float[] moonTint = {0.6f, 0.7f, 1.0f};
+		for (int c = 0; c < 3; c++) {
+			float air = AIR[c] + HAZE;
+			into[c] = (float) Math.exp(-air * sunAirmass);
+			into[3 + c] = (float) Math.exp(-air * moonAirmass * 0.5f);
+			float sunlight = (float) Math.exp(-air * sunAirmass * 0.9f) * (float) Math.exp(-OZONE[c] * sunAirmass) * SUN * 0.75f * sunUp;
+			float moonlight = moonTint[c] * MOON * 3.0f * (1.0f + 3.0f * look) * moonUp;
+			into[6 + c] = sunlight + moonlight;
+		}
+	}
+
+	/**
 	 * The sky's colour at the horizon in the direction the camera looks, as a colour for the screen (0 to 1).
 	 *
 	 * @param sunX     the direction towards the sun, wherever it is, above the horizon or below

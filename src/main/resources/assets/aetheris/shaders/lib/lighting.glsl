@@ -23,6 +23,26 @@ vec3 toLinear(vec3 c) {
 	return pow(c, vec3(2.2));
 }
 
+// The game's lightmap with no light at all, and with full block light and no sky, as light: the same for every pixel. A
+// pass drawn with lib/fullscreen.vert built with LIGHTMAP_ENDS has them from there, worked out by the same sums once for
+// the whole frame (review SH6); any other works them out here.
+#ifdef LIGHTMAP_ENDS
+flat in vec3 vLightmapNone, vLightmapFull;
+vec3 lightmapNone() {
+	return vLightmapNone;
+}
+vec3 lightmapFull() {
+	return vLightmapFull;
+}
+#else
+vec3 lightmapNone() {
+	return toLinear(lightmapColor(uLightmap, vec2(0.0)).rgb);
+}
+vec3 lightmapFull() {
+	return toLinear(lightmapColor(uLightmap, vec2(240.0, 0.0)).rgb);
+}
+#endif
+
 // Fits bright values into the screen's range: dim values are left as they are and bright ones are eased up to white.
 // (A film-like curve was used first. It deepens darks and lifts mid-tones, and measured against vanilla from the same
 // spot it made the picture a fifth to a third brighter in the middle and up to half darker at the dark end.)
@@ -412,12 +432,14 @@ bool reflectSurroundings = true;
 //   blur     0 for a sharp mirror to 1 for a surface so rough it mirrors only an average of everything
 //   skySeen  how open to the sky the place is, 0 to 1; under cover the surroundings are dark
 vec3 surroundings(vec3 direction, float blur, float skySeen) {
-	// the sky's own brightness goes with the sun's; in this scale a sunlit white surface is about 3
-	float sunStrength = max(uSunColor.r, max(uSunColor.g, uSunColor.b));
-	float brightness = 0.25 + sunStrength * 0.3;
-	vec3 horizon = toLinear(uFogColor.rgb) * brightness, overhead = toLinear(uSkyColor.rgb) * brightness;
-	// ground in the open: a dull green-grey, lit by the sun and the sky
-	vec3 ground = vec3(0.16, 0.17, 0.11) * (sunStrength * 0.8 + 0.35);
+	// The sky's own brightness goes with the sun's; in this scale a sunlit white surface is about 3. Ground in the open: a
+	// dull green-grey, lit by the sun and the sky. The three are the same for the whole frame, and are worked out once
+	// from the same numbers by the same sums (terrain.FrameTerms; review SH6), as they were here:
+	//   sunStrength = max(uSunColor.r, max(uSunColor.g, uSunColor.b)), brightness = 0.25 + sunStrength * 0.3
+	//   horizon = toLinear(uFogColor.rgb) * brightness, overhead = toLinear(uSkyColor.rgb) * brightness
+	//   ground = vec3(0.16, 0.17, 0.11) * (sunStrength * 0.8 + 0.35)
+	vec3 horizon = uSurroundHorizon.rgb, overhead = uSurroundOverhead.rgb;
+	vec3 ground = uSurroundGround.rgb;
 	float height = direction.y * (1.0 - blur);
 	// with the engine's own sky, what is above the horizon is that sky's air (not its sun: the sun's highlight is worked
 	// out apart) and the horizon is its horizon
@@ -896,7 +918,7 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// corridor of lamps: bright near each, a falling away, pools of light, darker between; "prevent walls, floors
 		// and ceilings from appearing self-illuminated". An earlier attempt at the lights' own sums came out white from
 		// end to end; that one had no falling away with distance beyond the reach's, and three times this strength.)
-		vec3 full = toLinear(lightmapColor(uLightmap, vec2(240.0, 0.0)).rgb);
+		vec3 full = lightmapFull();
 		vec3 hue = colour / weight;
 		hue /= max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);
 		// (what glass made of each light is in direct already, light by light)
@@ -969,7 +991,7 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	// torch in daylight the whole hardly rises while the block light's share does, so the sky's share came out smaller,
 	// and setting a torch down made the ground round it darker by day. The owner: "when I put torches down it seems to
 	// get darker".) Where there is no block light the two sums are the same.
-	vec3 fromSky = max(toLinear(lightmapColor(uLightmap, vec2(0.0, levels.y)).rgb) - toLinear(lightmapColor(uLightmap, vec2(0.0)).rgb), 0.0);
+	vec3 fromSky = max(toLinear(lightmapColor(uLightmap, vec2(0.0, levels.y)).rgb) - lightmapNone(), 0.0);
 	vec3 carried;
 	directBlockLight(fromBlocks, levels.x / 16.0, position, normal, faceNormal, toCamera, roughness, f0, shine, carried);
 	fromBlocks += carried;

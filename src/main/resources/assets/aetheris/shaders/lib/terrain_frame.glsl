@@ -166,6 +166,29 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// For each light above, how far it is still handed over for having only just been given its place (terrain.FarLamps):
 	// 1 when it is new among them, falling to nought over half a second, four to a vector
 	vec4 uLightFade[16];
+	// Numbers that are the same for every pixel of a frame, worked out once on the CPU from the numbers above by the sums
+	// the shaders did at every pixel (terrain.FrameTerms, terrain.SkyModel.throughAir; review SH6). Each is written beside
+	// the sums it replaces. x: lib/look.glsl's lookDay, y: lookDark, z: lookTwilight, w: lookSky
+	vec4 uLookTerms;
+	// rgb: the sun's light as the air leaves it, as its disc is coloured (lib/sky.glsl, skyLight); and the moon's at half
+	// the depth of air, as its face is
+	vec4 uSunThroughAir;
+	vec4 uMoonThroughAir;
+	// rgb: the sun's and the moon's light together as they reach the clouds (sky/clouds.frag)
+	vec4 uCloudLight;
+	// xy: the cosine and sine of the clock's turn round the circle the haze drifts on (sky/volumetric.frag, hazeAt)
+	vec4 uHazeDrift;
+	// xy: the view's own scale across and up, the lengths of the first three numbers of uViewProjection's first two rows
+	// (sky/volumetric.frag)
+	vec4 uViewScale;
+	// rgb: the hue of the light in the air, the sun's colour at its brightest part's strength of 1, for the screen
+	// (sky/volumetric.frag)
+	vec4 uShaftColour;
+	// rgb: lib/lighting.glsl's stand-in for the surroundings: the horizon and the sky overhead as the game colours them, and
+	// open ground, each at the sky's brightness
+	vec4 uSurroundHorizon;
+	vec4 uSurroundOverhead;
+	vec4 uSurroundGround;
 };
 
 // How far light i of those above is handed over from the near rule (its rays, or its shadow pictures) to the far rule, 0 to

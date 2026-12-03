@@ -44,7 +44,7 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
  * (gfx.vk.TracedSun, the tracer the game uses, needs a graphics card; its own arithmetic is tested in TracedSunTest.)
  */
 class SunTracerTest {
-	private static final int UNIFORM_BYTES = 3840;
+	private static final int UNIFORM_BYTES = FrameUniforms.BYTES;
 	/** Where lib/terrain_frame.glsl has "the sun's shadows on solid terrain were traced this frame" (uEntityShadow.y). */
 	private static final int TRACED = 2820;
 	private static final double CAMERA_X = 100.5, CAMERA_Y = 64, CAMERA_Z = -200.5;

@@ -372,7 +372,7 @@ vec3 skySeeing(vec3 direction) {
 
 // Everything in the sky in a direction, as light: the air, the stars, the northern lights, the sun and the moon.
 vec3 skyLight(vec3 direction) {
-	vec3 sun = uSky.xyz, air = SKY_AIR + SKY_HAZE;
+	vec3 sun = uSky.xyz;
 	// in an eclipse of the sun the whole sky darkens as the sun is covered, to a deep twilight, and the stars come out
 	float covered = skySunCovered();
 	vec3 light = skyAtmosphere(direction) * (1.0 - 0.93 * covered * covered);
@@ -401,7 +401,8 @@ vec3 skyLight(vec3 direction) {
 		// and what the eye takes in is the air round it lit up (skyScatter), not a glow drawn round a disc. Its
 		// colour is what the air has left of its light: white high up, yellow lower, orange and red at the horizon, where
 		// it is also far dimmer.
-		vec3 sunColour = exp(-air * skyAirmass(sun.y));
+		// (exp(-air * skyAirmass(sun.y)), the same for the whole frame: worked out once, terrain.SkyModel.throughAir)
+		vec3 sunColour = uSunThroughAir.rgb;
 		float beyondSun = max(fromSun - SKY_SUN_SIZE, 0.0);
 		// (only the disc's own edge diffused a hair's breadth by the air; the glow round it is the air, in skyScatter)
 		vec3 glare = sunColour * 2.5 * exp(-beyondSun * 110.0) * (1.0 - covered);
@@ -440,7 +441,8 @@ vec3 skyLight(vec3 direction) {
 			// The moon is beyond the air. Its light is dimmed and coloured by the air it comes through, and the air's
 			// own light lies over it as over everything behind it: it takes the place only of the stars. (Drawn over the
 			// sky with nothing in front of it, as it first was, it looked like something hanging close by.)
-			vec3 through = exp(-air * skyAirmass(moon.y) * 0.5);
+			// (exp(-air * skyAirmass(moon.y) * 0.5), worked out once a frame as the sun's colour is)
+			vec3 through = uMoonThroughAir.rgb;
 			// Seen four times a hair apart and averaged: the finest detail is softened, as the air softens it, while
 			// the seas and the larger craters stay clear. The moon is a sunlit rock, not a lamp: no brighter than that.
 			const float soft = 0.011;

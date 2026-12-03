@@ -45,7 +45,7 @@ class FarLampsTest {
 	private static final Path SHADERS = Path.of(System.getProperty("aetheris.mainSources")).resolveSibling("resources").resolve("assets/aetheris/shaders");
 	/** Where lib/terrain_frame.glsl has the lights and the far lamps' numbers. */
 	private static final int LIGHT_INFO = 544, LIGHT_PLACE = 560, LIGHT_COLOUR = 1584, FAR = FrameUniforms.FAR_LAMPS, PAIRS = FAR + 64, FADES = FAR + 320,
-		BLOCK = FAR + FarLamps.UNIFORM_BYTES;
+		FAR_END = FAR + FarLamps.UNIFORM_BYTES, BLOCK = FrameUniforms.BYTES;
 	/** The street of lamps at night in the test world: about -175 to -45 east, at 230 up and 520 south (the owner's). */
 	private static final double STREET_WEST = -175, STREET_EAST = -45, STREET_Y = 230.5, STREET_Z = 520;
 	private static final double SECOND = 1.0e9;
@@ -513,7 +513,7 @@ class FarLampsTest {
 				seen[run] = rig.uniforms;
 				if (run != 1) {
 					assertEquals(0, rig.farTexturesMade, "no far lamps' texture is made");
-					for (int at = FAR; at < BLOCK; at += 4)
+					for (int at = FAR; at < FAR_END; at += 4)
 						assertEquals(0, rig.uniforms.getFloat(at), 0, "the far lamps' numbers are noughts, at byte " + at);
 					assertFalse(rig.renderer.addedLightInUse(149), "a Veil light beyond the 63 is Veil's to draw");
 				} else {

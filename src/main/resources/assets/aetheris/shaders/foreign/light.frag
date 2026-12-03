@@ -39,6 +39,8 @@ layout(binding = 12) uniform sampler2D uLateRays;
 layout(binding = 10) uniform sampler2D uLightAround;
 #endif
 
+// the lightmap's two fixed places come from the full-screen triangle, built with this (lib/fullscreen.vert; review SH6)
+#define LIGHTMAP_ENDS 5
 #include "lib/lighting.glsl"
 #include "lib/late_rays.glsl"
 #include "lib/pixel_number.glsl"
@@ -166,7 +168,7 @@ void main() {
 	vec3 placeTexel = lightmapColor(uLightmap, levels).rgb;
 	vec3 gameLight = toLinear(placeTexel);
 	// (the sky's share is worked out without the block light, as lib/lighting.glsl's surfaceLight does and for its reason)
-	vec3 fromSky = max(toLinear(lightmapColor(uLightmap, vec2(0.0, levels.y)).rgb) - toLinear(lightmapColor(uLightmap, vec2(0.0)).rgb), 0.0);
+	vec3 fromSky = max(toLinear(lightmapColor(uLightmap, vec2(0.0, levels.y)).rgb) - lightmapNone(), 0.0);
 	// A light carried in the hand lights the hand, and the thing itself glows: the game draws both in the light of the
 	// place the player stands, so in the dark a torch in the hand was as dark as the hand. With a light carried
 	// (uPyramid.w says how strong, above the 1 that says this is the hand) the hand is lit by block light of that level.
