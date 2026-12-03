@@ -2439,6 +2439,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		farLamps.putUniforms(u, FrameUniforms.FAR_LAMPS, view.cameraX(), view.cameraY(), view.cameraZ());
 		// what every pixel worked out alike from the numbers above, worked out once from them (review SH6)
 		FrameTerms.put(u);
+		// and each light taken apart once from its numbers above, for the lighting passes (review SH9, LMP14)
+		LampRecords.put(u);
 		block.send(pass);
 	}
 

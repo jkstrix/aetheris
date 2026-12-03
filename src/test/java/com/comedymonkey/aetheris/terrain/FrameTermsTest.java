@@ -177,8 +177,8 @@ class FrameTermsTest {
 		assertEquals(two[1], u.getFloat(FrameUniforms.HAZE_DRIFT + 4));
 		assertEquals(5, u.getFloat(FrameUniforms.VIEW_SCALE));
 		assertEquals(2, u.getFloat(FrameUniforms.VIEW_SCALE + 4));
-		// the last member, so nothing after the block's end is written
-		assertEquals(FrameUniforms.BYTES, FrameUniforms.SURROUND_GROUND + 16);
+		// the last of them, so nothing after them is written
+		assertEquals(FrameUniforms.LAMP_HUE, FrameUniforms.SURROUND_GROUND + 16);
 	}
 
 	/** lib/sky.glsl's skyAirmass, in double. */
