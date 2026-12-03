@@ -47,7 +47,7 @@ class LightAroundTest {
 		// read blended (the lightmap's sampler, which blends), and made once a frame before the pass
 		String chain = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/terrain/PostChain.java"))
 			.replaceAll("\\s+", " ");
-		assertTrue(chain.contains("textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 10, aroundBlocks, lightmapSampler));"));
+		assertTrue(chain.contains("textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.LIGHT_AROUND, aroundBlocks, lightmapSampler));"));
 		assertTrue(chain.contains("if (LIGHT_AROUND) makeLightAround(); List<TextureBinding> textures = bindings.textures();"));
 		assertTrue(chain.contains("aroundMade = false;"));
 		// off by default (a changed look of creatures)

@@ -437,6 +437,44 @@ class ReusedShapesTest {
 		assertEquals(1, reused.drawnCount(), "after forgetting, drawn as new");
 	}
 
+	/**
+	 * Made anew over the same writer, as EntityCapture and BlockEntityCapture make it with each tracer (review TD18), it
+	 * draws and copies, frame by frame, exactly as one that is forgotten does, and gives the same bytes.
+	 */
+	@Test
+	void madeAnewItDoesAsOneForgotten() {
+		ShapeWriter forgottenWriter = new ShapeWriter(64, true), madeWriter = new ShapeWriter(64, true);
+		ReusedShapes forgotten = new ReusedShapes(forgottenWriter), made = new ReusedShapes(madeWriter);
+		Creature creature = new Creature();
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		for (int frame = 0; frame < 10; frame++) {
+			creature.tick = frame / 2;
+			creature.walking = frame >= 6;
+			if (frame == 3 || frame == 7) {
+				forgotten.forget();
+				made = new ReusedShapes(madeWriter);
+			}
+			ShapeWriter[] writers = {forgottenWriter, madeWriter};
+			ReusedShapes[] reused = {forgotten, made};
+			int[] drawn = new int[2];
+			byte[][] given = new byte[2][];
+			for (int i = 0; i < 2; i++) {
+				writers[i].begin(textures);
+				reused[i].begin(creature.tick, 0);
+				if (!reused[i].reuse(creature, creature.mark(0.5f))) {
+					creature.draw(writers[i], 0.5f);
+					reused[i].drawn();
+				}
+				int quads = writers[i].finish();
+				reused[i].finish();
+				drawn[i] = reused[i].drawnCount();
+				given[i] = bytes(writers[i], quads);
+			}
+			assertEquals(drawn[0], drawn[1], "drawn alike at frame " + frame);
+			org.junit.jupiter.api.Assertions.assertArrayEquals(given[0], given[1], "the same bytes at frame " + frame);
+		}
+	}
+
 	@Test
 	void aThingWhoseDrawingThrewIsTakenBackAndTheOthersAreKept() {
 		// (review INT-3: one renderer that throws used to take every thing's shape away for the session)

@@ -561,9 +561,7 @@ the rest are ticked above as done or settled from those records.
   - RT-A6: the same as LMP7
 - Section 7, low value now: all eight settled 2026-12-03 (the reasons and figures under each)
 - Section 8, technical debt:
-  - TR13: the texture-unit numbers still to name, and the motion vectors' flags still in the renderer
   - TD16: the ray tracer, DLSS and presenting still in `gfx.vk`; terrain and far.render still depend on each other
-  - TD18: the captures and the exposure meter still keep their own static resets
   - H1: where the test world `run/saves/RT Test` is kept (the owner's decision)
 - Section 10, research:
   - R-1.2: vanilla core shaders and post chains extracted
@@ -1513,11 +1511,27 @@ later measurement says otherwise.
 - [x] **TD13** Test suite: strong on arithmetic, absent on anything that touches a GPU or the game, and fragile in three specific ways (Debt; risk Low, difficulty Low)
 - [x] **TD14** The layering tests hold, with four holes worth knowing (Debt; risk Low, difficulty Low)
 - [x] **TD12** The six largest classes and where they split (Debt; risk Medium, difficulty High)
-- [ ] **TR13** The frame is one 3,529-line class held together by byte offsets, texture-unit numbers and some thirty flags (Debt; risk Low-Med, difficulty Medium)
+- [x] **TR13** The frame is one 3,529-line class held together by byte offsets, texture-unit numbers and some thirty flags (Debt; risk Low-Med, difficulty Medium)
+  2026-12-03, the rest of batch 8's part: done, structure only. The texture units named in one place
+  (`terrain/TextureUnits`: a class for each shader file that reads textures, each unit named as the shader names its
+  sampler, the far lamps', the look table's and the lighting passes' lightmap once for all), and every binding in the
+  terrain package gives its unit by name. The shaders keep their numbers, since SceneFloatTest holds the passes' text to
+  the character; `TextureUnitsTest` builds every pass with each switch's defines, has the compiler preprocess it, and
+  holds every sampler it declares to its name at the shader's unit, no two samplers of a pass to one unit, every kept
+  binding below PassBindings' sixteen, and the terrain's storage buffers (the quads' records at `RECORDS_BINDING`) to
+  bindings of their own. The motion vectors' views and five flags are `terrain/MotionViews` (`MotionViewsTest`). Every
+  number and step is what it was: no change in behaviour.
 - [x] **LMP17** One file holds three shaders, a state machine and the tests' arithmetic, tied together by byte offsets (Debt; risk Low, difficulty Medium)
 - [x] **TD11** A fifth of the shader text lives in Java strings, including the largest shader in the project (Debt; risk Low, difficulty Medium)
 - [ ] **TD16** Package dependencies: one clean outside boundary, several cycles inside, and features living in the device package (Debt; risk Low, difficulty Medium)
-- [ ] **TD18** The integration layer is 28 static-only classes with 115 mutable static field declarations (Debt; risk Medium, difficulty Med-High)
+- [x] **TD18** The integration layer is 28 static-only classes with 115 mutable static field declarations (Debt; risk Medium, difficulty Med-High)
+  2026-12-03, the rest of batch 8's part: done, structure only. The captures and the exposure meter keep their state as
+  one object each, made anew with its owner as SignTexts' is: what `EntityCapture` and `BlockEntityCapture` took for a
+  tracer is a `Taken`, made anew when the capture sees another tracer (by identity, held weakly) and let go of whole when
+  the world is left or the rays want nothing; `AutoExposure`'s eye is an `Eye`, made anew with each engine and when it
+  stops. The client no longer tells the captures of a new tracer. A new `ReusedShapes`, `CaptureSchedule` (over the same
+  `CaptureSchedule.Kept`) and `EyeAdaptation` are each held to do exactly as one forgotten or reset. What is forgotten,
+  and when, is as it was: no change in behaviour. (The mixins' static entry points stay, as the review allows.)
 - [x] **INT-14** Each setting is written down in four places, and `AetherisClient` holds the frame's whole order in static fields (Debt; risk Low-Med, difficulty Medium)
 - [x] **VK10** The start-up checks build a whole second Vulkan device every time the engine switches on (Debt; risk Low, difficulty Low)
 - [x] **VK11** The Vulkan device's general compute path serves only the start-up check (Debt; risk Low, difficulty Low)

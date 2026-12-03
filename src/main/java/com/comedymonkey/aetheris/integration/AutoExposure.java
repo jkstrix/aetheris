@@ -39,23 +39,38 @@ final class AutoExposure {
 	/** How fast the glare ease moves, as in AetherisClient.settings, and the most game time one step of it may take. */
 	private static final double GLARE_RATE = 36, GLARE_STEP_SECONDS = 0.25;
 
-	private static final EyeAdaptation EYE = new EyeAdaptation(TerrainRenderer.exposure(1), TerrainRenderer.exposure(0));
+	/**
+	 * The eye as it stands for one engine, since it last started again: where it is adapted to, where and in which world
+	 * the picture was last measured, and the game's time it was last moved by and the glare ease last moved at. Made anew
+	 * when the engine is (a new one has a new meter), which {@link #frameStarted} notices by identity (as SignTexts
+	 * notices a new renderer), and when automatic exposure stops: one object replaced, in place of fields reset one by one
+	 * (review TD18).
+	 */
+	private static final class Eye {
+		/** The engine it was made for. */
+		final Engine engine;
+		final EyeAdaptation adaptation = new EyeAdaptation(TerrainRenderer.exposure(1), TerrainRenderer.exposure(0));
+		/** Where the camera was, and in which world, when the picture was last measured. */
+		ClientLevel meteredLevel;
+		double cameraX = Double.NaN, cameraY, cameraZ;
+		/**
+		 * The game's time of this frame in seconds, never less than the last frame's (a server's correction of the client's
+		 * clock does not take the meter back); NaN before the first frame since the eye started again.
+		 */
+		double instant = Double.NaN;
+		/** The game's time the glare ease last moved at; NaN until it first does. */
+		double glareSeconds = Double.NaN;
+
+		Eye(Engine engine) {
+			this.engine = engine;
+		}
+	}
+
+	private static Eye eye = new Eye(null);
 	/** Whether automatic exposure is at work this frame. */
 	private static boolean active;
-	/** The engine the eye's state was built for: a new one has a new meter, and the eye starts again with it. */
-	private static Engine engineFor;
-	/** Where the camera was, and in which world, when the picture was last measured. */
-	private static ClientLevel meteredLevel;
-	private static double cameraX = Double.NaN, cameraY, cameraZ;
-	/**
-	 * The game's time of this frame in seconds, never less than the last frame's (a server's correction of the client's
-	 * clock does not take the meter back); NaN before the first frame since the eye started again.
-	 */
-	private static double instant = Double.NaN;
 	/** The game's time of this frame in seconds, as the game has it. */
 	private static double now;
-	/** The game's time the glare ease last moved at; NaN until it first does. */
-	private static double glareSeconds = Double.NaN;
 	/** This frame's change from the rule's exposure, as a multiple, and the rule's exposure itself. */
 	private static float gain = 1, rule = 1;
 	/** Why automatic exposure stopped, in words; null while it has not. Kept until the setting is switched off. */
@@ -67,9 +82,8 @@ final class AutoExposure {
 	static void frameStarted(Minecraft mc) {
 		EngineController controller = AetherisClient.controller();
 		Engine engine = controller == null ? null : controller.engine();
-		if (engine != engineFor) {
-			engineFor = engine;
-			restart();
+		if (engine != eye.engine) {
+			eye = new Eye(engine);
 			failed = null;
 		}
 		// (frames are drawn before the config file is read, while the game loads, and a setting cannot be read before)
@@ -87,16 +101,16 @@ final class AutoExposure {
 		meter.setTimed(AetherisConfig.showOverlay() || FrameMarks.DEV_REPORTS);
 		float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
 		now = (mc.level.getGameTime() + (double) partial) / 20.0;
-		instant = Double.isNaN(instant) ? now : Math.max(instant, now);
+		eye.instant = Double.isNaN(eye.instant) ? now : Math.max(eye.instant, now);
 		ExposureMeter.Reading reading;
 		try {
-			reading = meter.take(instant);
+			reading = meter.take(eye.instant);
 		} catch (RuntimeException | Error e) {
 			fail(engine, e);
 			return;
 		}
 		rule = TerrainRenderer.exposure(AetherisClient.daylight(mc, partial));
-		double stops = EYE.update(instant, reading == null ? Double.NaN : reading.sceneLog2(), rule, AetherisConfig.EXPOSURE_COMPENSATION.get() / 10.0);
+		double stops = eye.adaptation.update(eye.instant, reading == null ? Double.NaN : reading.sceneLog2(), rule, AetherisConfig.EXPOSURE_COMPENSATION.get() / 10.0);
 		gain = (float) Math.pow(2, stops);
 		engine.terrainRenderer().setExposureGain(gain);
 	}
@@ -115,27 +129,27 @@ final class AutoExposure {
 		TerrainRenderer renderer = engine.terrainRenderer();
 		ExposureMeter meter = engine.exposureMeter();
 		Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
-		boolean elsewhere = mc.level != meteredLevel || Double.isNaN(cameraX)
-			|| Math.abs(camera.x - cameraX) + Math.abs(camera.y - cameraY) + Math.abs(camera.z - cameraZ) > TELEPORT_BLOCKS;
-		meteredLevel = mc.level;
-		cameraX = camera.x;
-		cameraY = camera.y;
-		cameraZ = camera.z;
+		boolean elsewhere = mc.level != eye.meteredLevel || Double.isNaN(eye.cameraX)
+			|| Math.abs(camera.x - eye.cameraX) + Math.abs(camera.y - eye.cameraY) + Math.abs(camera.z - eye.cameraZ) > TELEPORT_BLOCKS;
+		eye.meteredLevel = mc.level;
+		eye.cameraX = camera.x;
+		eye.cameraY = camera.y;
+		eye.cameraZ = camera.z;
 		float exposure = renderer.frameExposure();
 		// a layer of the G-buffer shown in place of the picture, or no pass of the engine's this frame: nothing to measure,
 		// and what was measured before is of another picture
 		if (elsewhere || Float.isNaN(exposure) || renderer.debugLayer() != TerrainRenderer.DebugLayer.NONE) {
 			meter.forget();
-			EYE.reset();
+			eye.adaptation.reset();
 			// (and the meter's clock is the game's again: another world's may stand behind this one's, and measurements
 			// kept back to wait for it to catch up would never be read)
-			instant = now;
+			eye.instant = now;
 		}
 		if (Float.isNaN(exposure) || renderer.debugLayer() != TerrainRenderer.DebugLayer.NONE)
 			return;
 		RenderTarget main = mc.getMainRenderTarget();
 		try {
-			meter.measure(main.getColorTextureId(), main.width, main.height, exposure, instant);
+			meter.measure(main.getColorTextureId(), main.width, main.height, exposure, eye.instant);
 		} catch (RuntimeException | Error e) {
 			fail(engine, e);
 		}
@@ -146,9 +160,9 @@ final class AutoExposure {
 	 * automatic exposure is off: the same rate, and no more than a quarter of a second at a step.
 	 */
 	static float easeGlare(Minecraft mc, float glare, float wanted) {
-		double seconds = mc.level == null ? glareSeconds : (mc.level.getGameTime() + (double) mc.getTimer().getGameTimeDeltaPartialTick(false)) / 20.0;
-		double step = Double.isNaN(glareSeconds) || Double.isNaN(seconds) ? 0 : Math.max(0, Math.min(seconds - glareSeconds, GLARE_STEP_SECONDS));
-		glareSeconds = seconds;
+		double seconds = mc.level == null ? eye.glareSeconds : (mc.level.getGameTime() + (double) mc.getTimer().getGameTimeDeltaPartialTick(false)) / 20.0;
+		double step = Double.isNaN(eye.glareSeconds) || Double.isNaN(seconds) ? 0 : Math.max(0, Math.min(seconds - eye.glareSeconds, GLARE_STEP_SECONDS));
+		eye.glareSeconds = seconds;
 		return glare + (wanted - glare) * (float) -Math.expm1(-step * GLARE_RATE);
 	}
 
@@ -174,21 +188,22 @@ final class AutoExposure {
 	static String describe() {
 		if (failed != null)
 			return "automatic exposure: stopped (" + failed + "); the rule's exposure is used";
-		Engine engine = engineFor;
+		Engine engine = eye.engine;
 		if (!active || engine == null)
 			return "automatic exposure: not at work (it needs Terrain Lighting and the engine drawing the world)";
 		TerrainRenderer renderer = engine.terrainRenderer();
-		double scene = EYE.sceneLog2();
+		double scene = eye.adaptation.sceneLog2();
 		String seen = Double.isNaN(scene) ? "not read yet" : String.format(Locale.ROOT, "2^%.2f (wants x%.2f of the rule)", scene,
-			Math.pow(2, EYE.wantedLog2(scene)) / rule);
+			Math.pow(2, eye.adaptation.wantedLog2(scene)) / rule);
 		return String.format(Locale.ROOT, "automatic exposure: scene %s; exposure %.3f = rule %.3f x gain %.3f (%+.2f stops) x glare; meter %.3f ms GPU, %s",
-			seen, renderer.frameExposure(), rule, gain, EYE.stops(), engine.exposureMeter().gpuMillis(), engine.exposureMeter().describe());
+			seen, renderer.frameExposure(), rule, gain, eye.adaptation.stops(), engine.exposureMeter().gpuMillis(), engine.exposureMeter().describe());
 	}
 
 	/** Stops: the renderer's exposure is the rule's again, and nothing of the meter is kept. */
 	private static void stop(Engine engine) {
 		active = false;
-		restart();
+		// (the eye starts again, for the same engine)
+		eye = new Eye(eye.engine);
 		gain = 1;
 		if (engine != null) {
 			engine.terrainRenderer().setExposureGain(1);
@@ -201,15 +216,7 @@ final class AutoExposure {
 	 * (review INT-10). A new world is taken as elsewhere by being another world, which it is in any case.
 	 */
 	static void levelChanged() {
-		meteredLevel = null;
-	}
-
-	private static void restart() {
-		EYE.reset();
-		meteredLevel = null;
-		cameraX = Double.NaN;
-		instant = Double.NaN;
-		glareSeconds = Double.NaN;
+		eye.meteredLevel = null;
 	}
 
 	private static void fail(Engine engine, Throwable e) {

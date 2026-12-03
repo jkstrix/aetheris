@@ -642,9 +642,8 @@ public final class AetherisClient {
 		});
 		renderer.setSunTracer(tracer);
 		if (tracer != null && tracer != tracerBefore) {
+			// (the captures notice the new tracer themselves, and let go of what they took for the last)
 			capturesMade = true;
-			EntityCapture.forget();
-			BlockEntityCapture.forget();
 			LOGGER.info("Traced shadows are on");
 		} else if (fresh && DEV_SCREENSHOTS && tracer != null && ++tracedShadowsFrames % 600 == 0) {
 			LOGGER.info("{}", renderer.sunTracer().stats());

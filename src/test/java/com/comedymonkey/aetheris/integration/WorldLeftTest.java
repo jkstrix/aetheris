@@ -52,6 +52,18 @@ class WorldLeftTest {
 		assertTrue(guest.contains("context = null;"), "Flywheel's frame, with the world in it");
 	}
 
+	/**
+	 * Automatic exposure's eye is one object, made anew when the engine is (seen by identity) and when automatic exposure
+	 * stops, in place of fields set back one by one (review TD18).
+	 */
+	@Test
+	void theEyeOfAutomaticExposureIsOneObjectMadeAnewWithTheEngine() throws IOException {
+		String exposure = read("integration/AutoExposure.java");
+		assertTrue(body(exposure, "static void frameStarted(Minecraft mc)").contains("if (engine != eye.engine) { eye = new Eye(engine); failed = null; }"));
+		assertTrue(body(exposure, "private static void stop(Engine engine)").contains("eye = new Eye(eye.engine);"));
+		assertFalse(exposure.contains("restart()") || exposure.contains("engineFor") || exposure.contains("EYE."), "no reset of its own");
+	}
+
 	@Test
 	void theCapturesAreMadeOnlyOnceThereHasBeenATracer() throws IOException {
 		String client = read("integration/AetherisClient.java");
@@ -61,5 +73,21 @@ class WorldLeftTest {
 		assertTrue(client.contains("} else if (capturesMade) { EntityCapture.noFrame();"), "nor by a frame without rays");
 		assertTrue(client.contains("if (capturesMade) BlockEntityCapture.update("), "nor the block entities' capture");
 		assertFalse(client.replace("if (capturesMade) BlockEntityCapture.update(", "").contains("BlockEntityCapture.update("), "called nowhere else");
+	}
+
+	/**
+	 * What each capture took for one tracer is one object, made anew when the capture sees another tracer (by identity, as
+	 * SignTexts sees a new renderer) and let go of whole when the world is left or the rays want it no more; the client no
+	 * longer tells the captures of a new tracer (review TD18).
+	 */
+	@Test
+	void whatTheCapturesTookForATracerIsOneObjectMadeAnewWithIt() throws IOException {
+		for (String capture : new String[] {"integration/EntityCapture.java", "integration/BlockEntityCapture.java"}) {
+			String source = read(capture);
+			assertTrue(source.contains("if (taken.tracer.get() != renderer.sunTracer()) taken = new Taken(renderer.sunTracer());"), capture + " sees a new tracer");
+			assertTrue(body(source, "static void forget()").contains("taken = NOTHING;"), capture + " lets go whole");
+			assertFalse(source.contains("REUSED") || source.contains("IN_REACH") || source.contains("SCHEDULE."), capture + ": nothing taken kept beside it");
+		}
+		assertTrue(read("integration/AetherisClient.java").contains("capturesMade = true; LOGGER.info(\"Traced shadows are on\");"), "not told of a new tracer");
 	}
 }

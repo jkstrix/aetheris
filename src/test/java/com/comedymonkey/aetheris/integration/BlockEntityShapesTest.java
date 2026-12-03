@@ -92,7 +92,8 @@ class BlockEntityShapesTest {
 	/** Taken once a tick; given to the tracer only when they differ; while they keep differing, taken every frame. */
 	@Test
 	void shapesAreTakenEachTickAndEveryFrameWhileTheyChange() {
-		CaptureSchedule schedule = new CaptureSchedule(64);
+		CaptureSchedule.Kept kept = new CaptureSchedule.Kept(64, 0);
+		CaptureSchedule schedule = new CaptureSchedule(kept);
 		assertTrue(schedule.due(10), "nothing taken yet");
 		assertTrue(schedule.taken(10, shapes(1, 2, 3), 12), "the first are new");
 		// (they differed from nothing, so they are taken again the next frame, to see whether they are still changing)
@@ -114,9 +115,16 @@ class BlockEntityShapesTest {
 		assertTrue(schedule.taken(12, shapes(), 0));
 		assertFalse(schedule.taken(13, shapes(), 0), "still none");
 
-		// forgetting makes the next ones new, whatever they are
-		schedule.forget();
+		// a schedule made anew over the same storage (for a new tracer, BlockEntityCapture.Taken) has taken nothing: the next
+		// ones are new, whatever they are, though the storage still holds the last
+		schedule = new CaptureSchedule(kept);
 		assertTrue(schedule.due(13));
 		assertTrue(schedule.taken(13, shapes(), 0), "none counts as new for a new tracer");
+		assertTrue(schedule.taken(14, shapes(1, 2, 5), 12));
+		assertFalse(schedule.taken(14, shapes(1, 2, 5), 12));
+		schedule = new CaptureSchedule(kept);
+		assertTrue(schedule.due(14), "due at once, in the same tick");
+		assertTrue(schedule.taken(14, shapes(1, 2, 5), 12), "the very shapes still kept are new to a new tracer");
+		assertTrue(schedule.due(14), "and taken again the next frame, as the first ever are");
 	}
 }

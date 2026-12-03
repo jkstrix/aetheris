@@ -1,5 +1,6 @@
 package com.comedymonkey.aetheris.integration;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -8,6 +9,7 @@ import java.util.Map;
 
 import com.comedymonkey.aetheris.mixin.RenderStateShardAccessor;
 import com.comedymonkey.aetheris.terrain.ShapeLooks;
+import com.comedymonkey.aetheris.terrain.SunTracer;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -67,7 +69,6 @@ final class BlockEntityCapture {
 	 * and at the captures between only while they come out otherwise each time (see update).
 	 */
 	private static final int FAR_EVERY_TICKS = 4;
-	private static final ReusedShapes REUSED = new ReusedShapes(WRITER);
 	/** The renderers that threw here: what they draw is left out, and the rest still given (review INT-3). */
 	private static final LeftOutRenderers LEFT_OUT = new LeftOutRenderers("block entity");
 	/** The near drawn, and far drawn and copied, in the captures since the engine's report last asked. */
@@ -75,22 +76,51 @@ final class BlockEntityCapture {
 	/** Which render types draw solid shapes: decided once for each, by its name. */
 	private static final Map<RenderType, Boolean> SHAPED = new IdentityHashMap<>();
 	private static final MultiBufferSource SOURCE = type -> shaped(type) ? WRITER.lane(type, TextureLooks.textureOf(type)) : ShapeWriter.NOTHING;
-	private static final CaptureSchedule SCHEDULE = new CaptureSchedule(MOST_QUADS * ShapeWriter.QUAD_BYTES, MOST_QUADS * ShapeLooks.BYTES);
+	/** Where the schedule keeps the last shapes it was given (CaptureSchedule.Kept): made once, for every schedule made anew over it. */
+	private static final CaptureSchedule.Kept SCHEDULE_KEPT = new CaptureSchedule.Kept(MOST_QUADS * ShapeWriter.QUAD_BYTES, MOST_QUADS * ShapeLooks.BYTES);
 	private static final PoseStack POSE = new PoseStack();
 	private static boolean failed, fullLogged;
 	/** How many block entities were far in the last capture. */
 	private static int lastFar;
-	/**
-	 * The block entities in reach found by the last walk of the chunks, nearest first, and how far each was from the camera
-	 * (squared). The chunks are walked at the first capture of each tick; the captures between, taken while some block
-	 * entity changes, go through these again instead (see update).
-	 */
-	private static final ArrayList<BlockEntity> IN_REACH = new ArrayList<>();
+	/** How far from the camera (squared) each block entity in reach the last walk of the chunks found was (Taken.inReach). */
 	private static double[] inReachDistance = new double[64];
-	/** The tick the chunks were last walked in, and the anchor then: NaN for not walked since forgotten. */
-	private static long walkedTick = Long.MIN_VALUE;
-	private static double walkedAnchorX = Double.NaN, walkedAnchorY, walkedAnchorZ;
-	private static float walkedReach = Float.NaN;
+
+	/**
+	 * What was taken for one tracer: when the shapes are taken again and whether they are new (the schedule), the shapes
+	 * kept to be copied from one capture to the next, and what the last walk of the chunks found. Made anew with each
+	 * tracer, which {@link #update} notices by identity (as SignTexts notices a new renderer), and when what was taken is
+	 * let go of ({@link #forget}): one object replaced, in place of fields forgotten one by one (review TD18). The writer,
+	 * and where the schedule keeps the last shapes, are not in it: they are the session's, made with the first tracer
+	 * (review INT-10), and read only as far as what is in it says.
+	 */
+	private static final class Taken {
+		/** The tracer it was taken for, held weakly: one closed with its engine is not kept reachable by this. */
+		final WeakReference<SunTracer> tracer;
+		final CaptureSchedule schedule = new CaptureSchedule(SCHEDULE_KEPT);
+		final ReusedShapes reused = new ReusedShapes(WRITER);
+		/**
+		 * The block entities in reach found by the last walk of the chunks, nearest first. The chunks are walked at the first
+		 * capture of each tick; the captures between, taken while some block entity changes, go through these again instead
+		 * (see update).
+		 */
+		final ArrayList<BlockEntity> inReach = new ArrayList<>();
+		/** The tick the chunks were last walked in, and the anchor and reach then: none for not walked. */
+		long walkedTick = Long.MIN_VALUE;
+		double walkedAnchorX = Double.NaN, walkedAnchorY, walkedAnchorZ;
+		float walkedReach = Float.NaN;
+
+		Taken(SunTracer tracer) {
+			this.tracer = new WeakReference<>(tracer);
+		}
+	}
+
+	/**
+	 * Nothing taken, for no tracer: what there is between a capture's being let go of and its next tracer. It is never
+	 * written to: the capture replaces it with one for its tracer before it takes anything, and while there is no tracer
+	 * takes nothing.
+	 */
+	private static final Taken NOTHING = new Taken(null);
+	private static Taken taken = NOTHING;
 
 	private BlockEntityCapture() {}
 
@@ -106,13 +136,9 @@ final class BlockEntityCapture {
 		return known;
 	}
 
-	/** Forgets what was taken, so that the next call takes everything afresh (a new tracer has nothing). */
+	/** Lets go of what was taken, so that the next call takes everything afresh: when the world is left (review INT-10). */
 	static void forget() {
-		SCHEDULE.forget();
-		REUSED.forget();
-		IN_REACH.clear();
-		walkedTick = Long.MIN_VALUE;
-		walkedAnchorX = Double.NaN;
+		taken = NOTHING;
 	}
 
 	/** For the engine's report: block entities drawn and copied a capture, on average over the captures since it last asked. */
@@ -131,10 +157,10 @@ final class BlockEntityCapture {
 
 	/**
 	 * Finds the block entities in the loaded chunks within {@code reach} blocks of the camera that the game draws with a
-	 * renderer and Flywheel does not draw in its place, and keeps them nearest first ({@link #IN_REACH}).
+	 * renderer and Flywheel does not draw in its place, and keeps them nearest first (Taken.inReach).
 	 */
 	private static void walk(Minecraft mc, BlockEntityRenderDispatcher dispatcher, float reach, double cameraX, double cameraY, double cameraZ) {
-		IN_REACH.clear();
+		taken.inReach.clear();
 		double limit = (double) reach * reach;
 		int chunks = (int) Math.ceil(reach / 16.0);
 		int middleX = (int) Math.floor(cameraX) >> 4, middleZ = (int) Math.floor(cameraZ) >> 4;
@@ -173,7 +199,7 @@ final class BlockEntityCapture {
 		if (inReachDistance.length < order.length)
 			inReachDistance = new double[Math.max(order.length, inReachDistance.length * 2)];
 		for (int o = 0; o < order.length; o++) {
-			IN_REACH.add(found.get(order[o]));
+			taken.inReach.add(found.get(order[o]));
 			inReachDistance[o] = distSq[order[o]];
 		}
 	}
@@ -191,7 +217,7 @@ final class BlockEntityCapture {
 			dispatcher.render(entity, partialTick, POSE, SOURCE);
 			return true;
 		} catch (RuntimeException | LinkageError e) {
-			REUSED.failed();
+			taken.reused.failed();
 			LEFT_OUT.failed(dispatcher.getRenderer(entity), entity.getType(), e);
 			return false;
 		} finally {
@@ -206,17 +232,20 @@ final class BlockEntityCapture {
 	 * take them and they have changed since they were last given.
 	 */
 	static void update(Minecraft mc, TerrainRenderer renderer, float reach, float partialTick, double cameraX, double cameraY, double cameraZ) {
+		// (a new tracer has nothing: what was taken for another is let go of whole)
+		if (taken.tracer.get() != renderer.sunTracer())
+			taken = new Taken(renderer.sunTracer());
 		if (failed || mc.level == null || renderer.sunTracer() == null)
 			return;
 		long tick = mc.level.getGameTime();
 		// (and when a texture the last capture did not know is known now: taken again, as it would come out otherwise)
 		boolean texturesNew = WRITER.texturesNowKnown(TextureLooks.SOURCE);
-		if (!SCHEDULE.due(tick) && !texturesNew)
+		if (!taken.schedule.due(tick) && !texturesNew)
 			return;
 		double anchorX = Math.floor(cameraX / ANCHOR) * ANCHOR, anchorY = Math.floor(cameraY / ANCHOR) * ANCHOR, anchorZ = Math.floor(cameraZ / ANCHOR) * ANCHOR;
 		WRITER.begin(TextureLooks.SOURCE);
 		// (the far due a capture, by how many were far the last time, with one to spare)
-		REUSED.begin(tick, TextureLooks.generation(), anchorX, anchorY, anchorZ, (int) Math.ceil(lastFar / (double) FAR_EVERY_TICKS) + 1, texturesNew);
+		taken.reused.begin(tick, TextureLooks.generation(), anchorX, anchorY, anchorZ, (int) Math.ceil(lastFar / (double) FAR_EVERY_TICKS) + 1, texturesNew);
 		int far = 0;
 		double near = EntityCapture.NEAR * EntityCapture.NEAR;
 		BlockEntityRenderDispatcher dispatcher = mc.getBlockEntityRenderDispatcher();
@@ -227,40 +256,40 @@ final class BlockEntityCapture {
 		// block entity that never stops moving used to make the whole capture run every frame. What is found, near or far,
 		// and in reach, is then the walk's, as it was in every frame of a tick when nothing changed. (The anchor moving, a
 		// texture becoming known, or another reach has the walk done again at once.)
-		boolean walk = tick != walkedTick || texturesNew || anchorX != walkedAnchorX || anchorY != walkedAnchorY || anchorZ != walkedAnchorZ
-			|| reach != walkedReach;
+		boolean walk = tick != taken.walkedTick || texturesNew || anchorX != taken.walkedAnchorX || anchorY != taken.walkedAnchorY || anchorZ != taken.walkedAnchorZ
+			|| reach != taken.walkedReach;
 		try {
 			if (walk) {
 				walk(mc, dispatcher, reach, cameraX, cameraY, cameraZ);
-				walkedTick = tick;
-				walkedAnchorX = anchorX;
-				walkedAnchorY = anchorY;
-				walkedAnchorZ = anchorZ;
-				walkedReach = reach;
+				taken.walkedTick = tick;
+				taken.walkedAnchorX = anchorX;
+				taken.walkedAnchorY = anchorY;
+				taken.walkedAnchorZ = anchorZ;
+				taken.walkedReach = reach;
 			}
-			for (int i = 0; i < IN_REACH.size(); i++) {
-				BlockEntity entity = IN_REACH.get(i);
+			for (int i = 0; i < taken.inReach.size(); i++) {
+				BlockEntity entity = taken.inReach.get(i);
 				// (gone since the walk: a block broken, a chunk let go of; the walk would not have found it)
 				if (!walk && entity.isRemoved())
 					continue;
 				BlockPos at = entity.getBlockPos();
 				double away = inReachDistance[i];
 				if (WRITER.full()) {
-					REUSED.omitted(entity);
+					taken.reused.omitted(entity);
 					continue;
 				}
 				if (away <= near) {
-					if (REUSED.reuseStill(entity, changes(entity), walk, at.getX(), at.getY(), at.getZ()))
+					if (taken.reused.reuseStill(entity, changes(entity), walk, at.getX(), at.getY(), at.getZ()))
 						continue;
 				} else {
 					far++;
-					if (REUSED.reuseMoved(entity, changes(entity), FAR_EVERY_TICKS, at.getX(), at.getY(), at.getZ(), 0))
+					if (taken.reused.reuseMoved(entity, changes(entity), FAR_EVERY_TICKS, at.getX(), at.getY(), at.getZ(), 0))
 						continue;
 				}
 				POSE.pushPose();
 				POSE.translate(at.getX() - anchorX, at.getY() - anchorY, at.getZ() - anchorZ);
 				if (draw(dispatcher, entity, partialTick))
-					REUSED.drawn();
+					taken.reused.drawn();
 			}
 			// The block entities of Sable's sub-levels, which are in plot chunks far out from here: each placed where its
 			// sub-level is (docs/phases/13-create-and-sub-levels.md). A contraption's come with the entities (EntityCapture).
@@ -269,7 +298,7 @@ final class BlockEntityCapture {
 				if (drawnBy == null || LEFT_OUT.leftOut(drawnBy) || FlywheelFeed.shapeFromFlywheel(entity))
 					return;
 				// (drawn each time: their sub-level moves them)
-				REUSED.drawNext(entity, changes(entity), Double.NaN, 0, 0, 0);
+				taken.reused.drawNext(entity, changes(entity), Double.NaN, 0, 0, 0);
 				BlockPos at = entity.getBlockPos();
 				double shiftX = placement[0] * at.getX() + placement[1] * at.getY() + placement[2] * at.getZ() + placement[3] - anchorX;
 				double shiftY = placement[4] * at.getX() + placement[5] * at.getY() + placement[6] * at.getZ() + placement[7] - anchorY;
@@ -279,29 +308,29 @@ final class BlockEntityCapture {
 				POSE.last().pose().set((float) placement[0], (float) placement[4], (float) placement[8], 0, (float) placement[1], (float) placement[5],
 					(float) placement[9], 0, (float) placement[2], (float) placement[6], (float) placement[10], 0, (float) shiftX, (float) shiftY, (float) shiftZ, 1);
 				if (draw(dispatcher, entity, partialTick))
-					REUSED.drawn();
+					taken.reused.drawn();
 			});
 		} catch (RuntimeException e) {
 			// Something other than one block entity's renderer failed (each of those is caught in draw, and left out alone):
 			// block entities cast no traced shadow for the session.
 			failed = true;
-			REUSED.forget();
+			taken.reused.forget();
 			renderer.sunTracer().setBlockEntities(null, 0, 0, 0, 0);
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("A block entity could not be given to the ray tracer; block entities cast no traced shadows this session", e);
 			return;
 		}
 		// (whole quads only: a shape cut off at the limit loses its last corners)
 		int quads = WRITER.finish();
-		REUSED.finish();
+		taken.reused.finish();
 		lastFar = far;
 		countedCaptures++;
-		countedDrawn += REUSED.drawnCount();
-		countedCopied += REUSED.movedCount();
+		countedDrawn += taken.reused.drawnCount();
+		countedCopied += taken.reused.movedCount();
 		if (WRITER.full() && !fullLogged) {
 			fullLogged = true;
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("More than {} quads of block entities are in reach; the rest cast no traced shadow. Logged once.", MOST_QUADS);
 		}
-		if (SCHEDULE.taken(tick, WRITER.corners(), quads * ShapeWriter.QUAD_BYTES, WRITER.looks(), quads * ShapeLooks.BYTES))
+		if (taken.schedule.taken(tick, WRITER.corners(), quads * ShapeWriter.QUAD_BYTES, WRITER.looks(), quads * ShapeLooks.BYTES))
 			renderer.sunTracer().setBlockEntities(WRITER.corners(), WRITER.looks(), quads, anchorX, anchorY, anchorZ);
 		// (A texture not yet read back has its quads kept, grey, until it is known, and then the shapes are taken again: see
 		// the top. They were taken again every frame until then, which for a texture the game had not loaded, of a creature's

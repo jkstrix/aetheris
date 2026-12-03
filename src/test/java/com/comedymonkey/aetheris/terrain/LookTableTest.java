@@ -70,7 +70,7 @@ class LookTableTest {
 			}
 		}
 		assertEquals(Set.of("lib/screen_fit.glsl uLookTable"), byUnit.get(String.valueOf(LookTable.UNIT)), "only the table is at unit " + LookTable.UNIT + ": " + byUnit);
-		for (int unit : new int[] {TerrainRenderer.FORWARD_FAR_SHADOW_UNIT, TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT})
+		for (int unit : new int[] {TextureUnits.Forward.SHADOW_FAR_MAP, TextureUnits.Foreign.SHADOW_FAR_MAP})
 			assertNotEquals(LookTable.UNIT, unit, "a far shadow map's unit is the table's");
 	}
 

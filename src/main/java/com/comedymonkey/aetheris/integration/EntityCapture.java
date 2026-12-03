@@ -1,11 +1,13 @@
 package com.comedymonkey.aetheris.integration;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 
+import com.comedymonkey.aetheris.terrain.SunTracer;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -55,16 +57,11 @@ final class EntityCapture {
 	private static final EquipmentSlot[] SLOTS = EquipmentSlot.values();
 
 	private static final ShapeWriter WRITER = new ShapeWriter(MOST_QUADS, true);
-	private static final ReusedShapes REUSED = new ReusedShapes(WRITER);
 	/** The renderers that threw here: what they draw is left out, and the rest still given (review INT-3). */
 	private static final LeftOutRenderers LEFT_OUT = new LeftOutRenderers("entity");
-	private static long taken = Long.MIN_VALUE;
 	private static boolean failed, fullLogged;
 	private static final Set<Entity> LAST_TRACED = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
 	private static Set<Entity> tracedThisFrame = LAST_TRACED;
-	/** What the tracer was last given: whether anything since this was forgotten, whether they cast shadows, and where they were kept relative to. */
-	private static boolean handed, handedCastShadows;
-	private static double handedX, handedY, handedZ;
 	/**
 	 * Within this many blocks of the camera an entity is drawn every frame, as the game would draw it (or copied where it
 	 * cannot have changed); beyond it, drawn once a tick and moved between (ReusedShapes.reuseMoved). Not a setting: it is
@@ -105,8 +102,10 @@ final class EntityCapture {
 	 * remote can still switch it in a running game) and tested as a field wherever it is wanted after.
 	 */
 	private static boolean everyFrame;
-	/** This frame's entities in reach, in the order the game lists them, and for each: its mark, its changes, where it is, which way it faces, how often it is drawn (0: every frame). */
-	private static final ArrayList<Entity> IN_REACH = new ArrayList<>();
+	/**
+	 * For each of this frame's entities in reach (Taken.inReach, in the order the game lists them): its mark, its changes,
+	 * where it is, which way it faces, how often it is drawn (0: every frame).
+	 */
 	private static long[] marks = new long[64], changes = new long[64];
 	private static double[] xs = new double[64], ys = new double[64], zs = new double[64];
 	private static float[] yaws = new float[64];
@@ -150,14 +149,47 @@ final class EntityCapture {
 		return lane;
 	}
 
+	/**
+	 * What was taken for one tracer: the mark of everything in reach when the shapes were last taken, and what the tracer
+	 * was last given; the shapes kept to be copied from one capture to the next; and this frame's entities in reach. Made
+	 * anew with each tracer, which {@link #update} notices by identity (as SignTexts notices a new renderer), and when what
+	 * was taken is let go of ({@link #forget}): one object replaced, in place of fields forgotten one by one (review
+	 * TD18). The writer and its lanes are not in it: they are the session's, made with the first tracer (review INT-10),
+	 * and what the writer keeps of the last capture is read only through the shapes kept here.
+	 */
+	private static final class Taken {
+		/** The tracer it was taken for, held weakly: one closed with its engine is not kept reachable by this. */
+		final WeakReference<SunTracer> tracer;
+		final ReusedShapes reused = new ReusedShapes(WRITER);
+		final ArrayList<Entity> inReach = new ArrayList<>();
+		/** The mark of everything in reach when the shapes were last taken; Long.MIN_VALUE for none taken. */
+		long mark = Long.MIN_VALUE;
+		/** What the tracer was last given: whether anything, whether they cast shadows, and where they were kept relative to. */
+		boolean handed, handedCastShadows;
+		double handedX, handedY, handedZ;
+
+		Taken(SunTracer tracer) {
+			this.tracer = new WeakReference<>(tracer);
+		}
+	}
+
+	/**
+	 * Nothing taken, for no tracer: what there is between a capture's being let go of and its next tracer. It is never
+	 * written to: the capture replaces it with one for its tracer before it takes anything, and while there is no tracer
+	 * takes nothing. (So letting go, which the frame does every frame while the rays want nothing of the capture, makes
+	 * nothing new.)
+	 */
+	private static final Taken NOTHING = new Taken(null);
+	private static Taken taken = NOTHING;
+
 	private EntityCapture() {}
 
-	/** Forgets what was taken, so that the next call takes everything afresh (a new tracer has nothing). */
+	/**
+	 * Lets go of what was taken, so that the next call takes everything afresh: when the rays want the entities no more,
+	 * and when the world is left (review INT-10: the entities kept to be copied belong to it).
+	 */
 	static void forget() {
-		taken = Long.MIN_VALUE;
-		handed = false;
-		REUSED.forget();
-		IN_REACH.clear();
+		taken = NOTHING;
 	}
 
 	/** What this frame's entities are measured by: the camera, how far through the tick it is, the reach squared. */
@@ -206,6 +238,9 @@ final class EntityCapture {
 	 *                    mirrors (traced reflections on)
 	 */
 	static void update(Minecraft mc, TerrainRenderer renderer, float reach, float partialTick, double cameraX, double cameraY, double cameraZ, boolean castShadows) {
+		// (a new tracer has nothing: what was taken for another is let go of whole)
+		if (taken.tracer.get() != renderer.sunTracer())
+			taken = new Taken(renderer.sunTracer());
 		noFrame();
 		if (failed || mc.level == null || renderer.sunTracer() == null)
 			return;
@@ -230,7 +265,7 @@ final class EntityCapture {
 		long now = castShadows ? 17 : 19;
 		now = now * 31 + Double.doubleToLongBits(anchorX) * 3 + Double.doubleToLongBits(anchorY) * 5 + Double.doubleToLongBits(anchorZ) * 7;
 		now = now * 31 + TextureLooks.generation();
-		IN_REACH.clear();
+		taken.inReach.clear();
 		double farDraws = 0;
 		int near = 0;
 		ArrayList<Entity> all = FrameEntities.of(mc.level);
@@ -240,7 +275,7 @@ final class EntityCapture {
 			double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()),
 				z = Mth.lerp(partialTick, entity.zOld, entity.getZ());
 			if (given(entity, x, y, z, cameraX, cameraY, cameraZ, limit) && (LEFT_OUT.none() || !LEFT_OUT.leftOut(mc.getEntityRenderDispatcher().getRenderer(entity)))) {
-				int i = IN_REACH.size();
+				int i = taken.inReach.size();
 				if (i == marks.length)
 					grow();
 				xs[i] = x;
@@ -261,27 +296,27 @@ final class EntityCapture {
 					near++;
 				else
 					farDraws += 1.0 / everyTicks[i];
-				IN_REACH.add(entity);
+				taken.inReach.add(entity);
 				now = now * 31 + mark;
 			}
 		}
 		countedFrames++;
-		countedInReach += IN_REACH.size();
+		countedInReach += taken.inReach.size();
 		countedNear += near;
 		// (a texture not known when they were last taken, and known now, makes them come out otherwise: taken again)
 		boolean texturesNew = WRITER.texturesNowKnown(TextureLooks.SOURCE);
-		if (now == taken && !texturesNew) {
+		if (now == taken.mark && !texturesNew) {
 			tracedThisFrame = LAST_TRACED;
 			return;
 		}
 		countedCaptures++;
-		taken = now;
+		taken.mark = now;
 		WRITER.begin(TextureLooks.SOURCE);
 		LAST_TRACED.clear();
 		// The far draws due in a tick, spread over its frames, with one to spare: about ten a frame with seventy-eight far
 		// creatures at 150 frames a second. One that must be drawn (new, or changed) is drawn whatever the budget.
 		int budget = (int) Math.ceil(farDraws / Math.max(framesPerTick, 1)) + 1;
-		REUSED.begin(tick, TextureLooks.generation(), anchorX, anchorY, anchorZ, budget, texturesNew);
+		taken.reused.begin(tick, TextureLooks.generation(), anchorX, anchorY, anchorZ, budget, texturesNew);
 		EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
 		PoseStack pose = new PoseStack();
 		int quads;
@@ -291,22 +326,22 @@ final class EntityCapture {
 		try {
 			// the round patch the game draws under an entity is not part of its shape
 			dispatcher.setRenderShadow(false);
-			int[] order = entityOrder(IN_REACH.size());
+			int[] order = entityOrder(taken.inReach.size());
 			for (int o = 0; o < order.length; o++) {
 				int i = order[o];
-				Entity entity = IN_REACH.get(i);
+				Entity entity = taken.inReach.get(i);
 				if (WRITER.full()) {
-					REUSED.omitted(entity);
+					taken.reused.omitted(entity);
 					continue;
 				}
 				boolean pastBudget = bounded && everyTicks[i] == 0 && !owns[i] && nearSpent > NEAR_BUDGET_NANOS;
 				if (pastBudget)
 					countedPastBudget++;
-				boolean written = pastBudget ? REUSED.reuseOverBudget(entity, marks[i], changes[i], NEAR_STALE_TICKS, xs[i], ys[i], zs[i], yaws[i])
-					: everyTicks[i] == 0 ? REUSED.reuse(entity, marks[i], changes[i], xs[i], ys[i], zs[i], yaws[i])
-					: REUSED.reuseMoved(entity, changes[i], everyTicks[i], xs[i], ys[i], zs[i], yaws[i]);
+				boolean written = pastBudget ? taken.reused.reuseOverBudget(entity, marks[i], changes[i], NEAR_STALE_TICKS, xs[i], ys[i], zs[i], yaws[i])
+					: everyTicks[i] == 0 ? taken.reused.reuse(entity, marks[i], changes[i], xs[i], ys[i], zs[i], yaws[i])
+					: taken.reused.reuseMoved(entity, changes[i], everyTicks[i], xs[i], ys[i], zs[i], yaws[i]);
 				if (written) {
-					if (REUSED.hasQuads(entity))
+					if (taken.reused.hasQuads(entity))
 						LAST_TRACED.add(entity);
 					continue;
 				}
@@ -320,53 +355,54 @@ final class EntityCapture {
 					// One renderer that cannot be put through this way (it casts the buffer source to the game's own, or
 					// reads what only the game's pass sets up) is left out, and only it: its entities keep the game's round
 					// shadow, and the rest are still given. (A new pose stack: one it threw out of may be left pushed.)
-					REUSED.failed();
+					taken.reused.failed();
 					LEFT_OUT.failed(dispatcher.getRenderer(entity), entity.getType(), e);
 					pose = new PoseStack();
 					continue;
 				}
 				if (drawStart != 0)
 					nearSpent += System.nanoTime() - drawStart;
-				REUSED.drawn();
-				if (REUSED.hasQuads(entity))
+				taken.reused.drawn();
+				if (taken.reused.hasQuads(entity))
 					LAST_TRACED.add(entity);
 			}
 			// (whole quads only: a shape cut off at the limit loses its last corners)
 			quads = WRITER.finish();
-			REUSED.finish();
+			taken.reused.finish();
 			tracedThisFrame = LAST_TRACED;
 			if (WRITER.full() && !fullLogged) {
 				fullLogged = true;
 				org.slf4j.LoggerFactory.getLogger("Aetheris").warn("More than {} quads of entities are in reach; nearer ones are kept and the rest keep the game's round shadow. Logged once.", MOST_QUADS);
 			}
-			countedDrawn += REUSED.drawnCount();
-			countedTried += REUSED.triedCount();
-			countedCopied += REUSED.copiedCount();
-			countedMoved += REUSED.movedCount();
+			countedDrawn += taken.reused.drawnCount();
+			countedTried += taken.reused.triedCount();
+			countedCopied += taken.reused.copiedCount();
+			countedMoved += taken.reused.movedCount();
 		} catch (RuntimeException e) {
 			// Something other than one entity's renderer failed (each of those is caught above, and left out alone): entities
 			// cast no traced shadow for the session.
 			failed = true;
 			quads = 0;
-			REUSED.forget();
+			taken.reused.forget();
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("An entity could not be given to the ray tracer; entities cast no traced shadows this session", e);
 		} finally {
 			dispatcher.setRenderShadow(true);
 		}
 		// What is the same as the tracer has, in the same place and casting shadows as it was, is not given again: the
 		// tracer builds its structure again each time it is given them.
-		if (handed && !failed && castShadows == handedCastShadows && anchorX == handedX && anchorY == handedY && anchorZ == handedZ && WRITER.sameAsLast())
+		if (taken.handed && !failed && castShadows == taken.handedCastShadows && anchorX == taken.handedX && anchorY == taken.handedY && anchorZ == taken.handedZ
+			&& WRITER.sameAsLast())
 			return;
-		handed = true;
+		taken.handed = true;
 		countedHanded++;
-		handedCastShadows = castShadows;
-		handedX = anchorX;
-		handedY = anchorY;
-		handedZ = anchorZ;
+		taken.handedCastShadows = castShadows;
+		taken.handedX = anchorX;
+		taken.handedY = anchorY;
+		taken.handedZ = anchorZ;
 		renderer.sunTracer().setEntities(WRITER.corners(), WRITER.looks(), quads, castShadows, anchorX, anchorY, anchorZ);
 	}
 
-	/** Indices of {@link #IN_REACH}, nearest to the camera first (same places as {@code xs}/{@code ys}/{@code zs}). */
+	/** Indices of this frame's entities in reach (Taken.inReach), nearest to the camera first (same places as {@code xs}/{@code ys}/{@code zs}). */
 	private static int[] entityOrder(int count) {
 		Integer[] order = new Integer[count];
 		for (int i = 0; i < count; i++)
