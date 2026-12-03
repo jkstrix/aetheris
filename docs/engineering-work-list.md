@@ -320,6 +320,11 @@ Undone at the owner's word, as they did not cure it: the nudges and the repro ha
 `00a3fa0`, `ce44f78`), the presenting window shown at once (`7717f85`), presenting started after loading (`71e0f73`).
 Kept: exclusive full screen refused while not full screen (`18ca963`, `b60a503`; the frame fixed), the presenting check
 once a game with 3 frames (`f7d92d5`; the stall at every switch on gone).
+Bisected with the owner, 2026-12-03, on Auto: a build of 2 December 06:03 freezes; the build before VK8 (`e77fe01`)
+freezes; the end of 30 November (`e2f6487`) freezes; the first presenting build (`d9636cc`) was too early to judge
+(stripes). So full screen with presenting through Vulkan has never worked with NVIDIA's present method on Auto: not a
+regression. To decide: OpenGL presents while the game is full screen (simple; frame generation then only windowed or
+borderless), or exclusive full screen taken by the application (VK_EXT_full_screen_exclusive, application-controlled).
 
 ### Batch 13: merged and measured 2026-12-03
 
