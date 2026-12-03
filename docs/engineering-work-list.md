@@ -283,6 +283,21 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
+### Batch 13: merged 2026-12-03, measurement waiting for the owner's go
+
+Two agents, sky and shading, and far terrain; merged with two conflicts (the lighting pass's defines, the relight's
+bindings), both kept. On by default: the cloud shadows' softer edges (the owner's request, `softCloudShadows`), SH10's
+cloud pattern from a texture (`cloudPattern`, the same picture), FAR10's far shadow map freed while rays answer
+(`farShadowRelease`, 128 MB), FG1's recapture after a resource reload (`farRecaptureOnReload`), far water's opacity from
+the texture (`farWaterFromTexture`). Off for measuring or for the owner to see: SH11 the sky shaded only where seen
+(`skyWhereSeen`), SH12 the light round a creature from an average (`lightAround`), SH2 ambient on outlines
+(`outlineAmbient`), SH19 far haze from the sky's colour (`hazeFromSky`), INT-11 more creatures giving light
+(`moreCreatureLights`), FR2 far mountains' shadows near by (`farShadowsNear`), FR3 far shadows on water and creatures
+(`farShadowsWaterEntities`), FG2 tint blending (`farTintBlend`), FG3 beds' and chests' colours (`farEntityBlockColours`),
+FAR16's levels by height (`farLevelsByHeight`). Not done: SH3 (a linear distance in the G-buffer: medium risk, effect
+unproven); FAR16's part 2 (coarser patches for rays, with O7); FG1 for stored tiles not loaded; FG3 for other mods.
+All `-Daetheris.<name>`.
+
 ### Batch 12: six merged and measured 2026-12-02; the owner looked ("everything else looked amazing")
 
 Measured (with the glass fix below, `50ca994`, `4ee056c`): all default-on switches back against the defaults, frames a
