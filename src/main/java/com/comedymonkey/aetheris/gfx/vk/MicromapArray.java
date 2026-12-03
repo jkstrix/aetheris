@@ -97,12 +97,13 @@ final class MicromapArray {
 			info.get(0).triangleArray().deviceAddress(triangles.deviceAddress());
 			VkMicromapBuildSizesInfoEXT sizes = VkMicromapBuildSizesInfoEXT.calloc(stack).sType$Default();
 			vkGetMicromapBuildSizesEXT(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info.get(0), sizes);
-			storage = buffers.make("traced light: opacity micromaps", sizes.micromapSize(), VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+			long guard = RayScene.DBG.contains("guard") ? 64L << 20 : 0;
+			storage = buffers.make("traced light: opacity micromaps", sizes.micromapSize() + guard, VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
 				false);
 			scratch = buffers.make("traced light: opacity micromaps' build scratch", sizes.buildScratchSize() + 256,
 				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
 			LongBuffer made = stack.mallocLong(1);
-			int result = vkCreateMicromapEXT(device, VkMicromapCreateInfoEXT.calloc(stack).sType$Default().buffer(storage.handle()).offset(0).size(sizes.micromapSize())
+			int result = vkCreateMicromapEXT(device, VkMicromapCreateInfoEXT.calloc(stack).sType$Default().buffer(storage.handle()).offset(guard).size(sizes.micromapSize())
 				.type(VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT), null, made);
 			if (result != VK_SUCCESS)
 				throw new IllegalStateException("Vulkan error " + result + " while making the opacity micromaps");
