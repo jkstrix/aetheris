@@ -142,9 +142,37 @@ follows whichever side is slower: with traced shadows off the frame was 6.0 ms, 
 so expect the GPU to become the limit somewhere near 7 to 8 ms (125 to 140 fps) at 32 chunks and 1080p. That is worth
 measuring after A, with the camera still and turning.
 
-## Built (2026-12-03), not yet measured in the game
+## Built and measured (2026-12-03)
 
-Each its own commit on this branch; unit tests pass after each.
+Each its own commit on this branch; unit tests pass after each. Measured with all three in, in the same game, place and
+settings as above (the branch built from its worktree, run in `run-lead`):
+
+| | before: fps | before: CPU ms | after: fps | after: CPU ms |
+|---|---|---|---|---|
+| 12 chunks | 235 | 4.09 | 240 | 3.96 |
+| 32 chunks, still | 84 to 91 | 10.8 to 11.7 | 177 | 5.60 |
+| 32 chunks, turning 30°/s | 75 | 13.1 | 181 | 5.42 |
+
+The parts that were the trouble (ledger, ms CPU a frame, 32 chunks, still; before, then after):
+
+| part | before | after |
+|---|---|---|
+| engine: rays, outside the tracer | 2.30 to 2.50 | 0.40 |
+| engine: late rays, outside the tracer | 2.15 to 2.20 | 0.09 |
+| game: its empty cutout layers | 0.43 to 0.50 | 0.03 |
+| game: lines, tripwire | 0.20 | 0.02 |
+| other mods at the game's stage events (Veil's layer) | 0.27 | 0.09 |
+| engine stages draw 1 + draw 2 | 0.65 | 0.22 |
+| engine stage: blended (the gather, now by region, is in the rays part) | 0.40 | 0.27 |
+| game: terrain setup, section compiling, its empty solid layer | 0.61 to 0.77 | 0.50 (1.08 turning) |
+
+The frame at 32 chunks is now 5.2 to 5.6 ms on both sides of the ledger. What is left of the 1.5 ms more than at 12
+chunks is mostly the game's own: its setup and `compileSections` (0.5 ms, 1.1 turning, the half of B left out), its block
+entities' walk (0.3 to 0.5 ms), and entities, which varied from 0.14 to 1.15 ms between runs with whatever was nearby.
+
+Pictures at 32 chunks look as before (water, far hills, the portal tower). The engine switched off and on again draws the
+same scene before and after; the first frame after switching on shows the sky alone, as the game's `allChanged` replaces
+every section with an empty one then (not compared against the build before these changes).
 
 - **A** (`9be65a3`): `GfxDevice.drawIndexedIndirectRuns`, several indirect draws with what they share bound once and
   only their vertex buffer, records and commands changing; the culled solid sections drawn with it (one draw of runs per
