@@ -117,10 +117,9 @@ final class VulkanPresentation {
 			LongBuffer handle = stack.mallocLong(1);
 			// Exclusive full screen refused, where the device can say so (VulkanDevice.refusesExclusive), while the game is not
 			// full screen: left to the driver, the game's window maximised was taken into exclusive full screen, its frame and
-			// the taskbar gone until the Windows key brought them back. While the game is full screen it is left to the driver
-			// as before: the game's full screen is OpenGL's exclusive full screen, and refused, the Vulkan window could not take
-			// it over, so the screen kept OpenGL's last picture (the owner: frozen after switching the engine off and on, and
-			// on the loading screen, until switching away and back; never in a window).
+			// the taskbar gone until the Windows key brought them back. While the game is full screen it is left to the driver.
+			// The monitor keeping OpenGL's last picture there is the game window's own exclusive present, which a child window
+			// cannot take (FullScreenHandover gives it to the compositor while Vulkan presents).
 			long exclusive = device.refusesExclusive() && !exclusiveAllowed ? org.lwjgl.vulkan.VkSurfaceFullScreenExclusiveInfoEXT.calloc(stack)
 				.sType$Default()
 				.fullScreenExclusive(org.lwjgl.vulkan.EXTFullScreenExclusive.VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT)

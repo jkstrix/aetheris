@@ -7,6 +7,7 @@ import org.lwjgl.glfw.GLFWNativeWin32;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.comedymonkey.aetheris.gfx.vk.FullScreenHandover;
 import com.comedymonkey.aetheris.gfx.vk.PresentLifecycle;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 import com.comedymonkey.aetheris.gfx.vk.VulkanPresenter;
@@ -108,21 +109,23 @@ public final class VulkanPresenting {
 		}
 		// (with the setting off this is all that runs: nothing of the game's is touched)
 		if (action == PresentLifecycle.Action.NONE && presenter == null)
-			return true;
+			return byOpenGl();
 		if (action == PresentLifecycle.Action.STOP) {
 			stop("Presenting through Vulkan has stopped; OpenGL presents");
-			return true;
+			return byOpenGl();
 		}
 		Minecraft mc = Minecraft.getInstance();
 		Window window = mc.getWindow();
 		if (action == PresentLifecycle.Action.START)
 			start(window);
 		if (presenter == null)
-			return true;
+			return byOpenGl();
 		try {
 			// frame generation started or stopped on the presenter as its setting is switched (FrameGenerating); when it
 			// needs extensions the device was not made with, the presenter is made again on a device that has them
 			if (!FrameGenerating.atSwap(presenter)) {
+				// (one frame of OpenGL while the device is made again: the full-screen window is left as the hand-over set
+				// it, so this swap does not take the monitor back)
 				letGo();
 				return true;
 			}
@@ -133,7 +136,10 @@ public final class VulkanPresenting {
 			com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.PRESENTING);
 			try {
 				presenter.fullScreen(window.isFullscreen());
-				presenter.present(main.getColorTextureId(), main.width, main.height, window.getWidth(), window.getHeight(), mc.options.enableVsync().get());
+				VulkanPresenter.Outcome outcome = presenter.present(main.getColorTextureId(), main.width, main.height, window.getWidth(), window.getHeight(), mc.options.enableVsync().get());
+				// (after the picture is in the Vulkan window: handing the monitor over before that would show it empty)
+				if (outcome == VulkanPresenter.Outcome.PRESENTED)
+					FullScreenHandover.afterPresented(window.getWindow(), window.isFullscreen());
 			} finally {
 				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.PRESENTING);
 			}
@@ -141,8 +147,20 @@ public final class VulkanPresenting {
 		} catch (RuntimeException | LinkageError e) {
 			fail("while presenting", e);
 			// the swap shows this frame's picture at once (blitted into the back buffer now, if the game's blit was left out)
-			return true;
+			return byOpenGl();
 		}
+	}
+
+	/**
+	 * OpenGL swaps this frame, and where Vulkan had taken the full screen's popup style off, it is put back first so the
+	 * game's own full screen is as it was.
+	 */
+	private static boolean byOpenGl() {
+		if (WINDOWS && !windowClosing) {
+			Window window = Minecraft.getInstance().getWindow();
+			FullScreenHandover.beforeOpenGlPresents(window.getWindow(), window.isFullscreen());
+		}
+		return true;
 	}
 
 	/** Whether presenting through Vulkan is asked for and possible now: the setting is on, the engine is on, and this is Windows. */
@@ -270,7 +288,7 @@ public final class VulkanPresenting {
 	 */
 	public static String describe() {
 		if (presenter != null)
-			return "Presenting: Vulkan, " + presenter.describe();
+			return "Presenting: Vulkan, " + presenter.describe() + (FullScreenHandover.composed() ? "; full screen shown by the compositor" : "");
 		if (!WINDOWS)
 			return "Presenting: OpenGL (presenting through Vulkan is written for Windows only)";
 		if (!AetherisConfig.SPEC.isLoaded() || !AetherisConfig.PRESENT_THROUGH_VULKAN.get())
