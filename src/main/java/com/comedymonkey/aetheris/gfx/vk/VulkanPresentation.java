@@ -111,15 +111,17 @@ final class VulkanPresentation {
 	 *                   caller's to close), or null
 	 */
 	public Swapchain createSwapchain(String label, Surface surface, SwapchainChoice.SurfaceFormat format, int width, int height, int imageCount, int presentMode,
-		int compositeAlpha, int transform, Swapchain old) {
+		int compositeAlpha, int transform, Swapchain old, boolean exclusiveAllowed) {
 		device.requirePresentation();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			LongBuffer handle = stack.mallocLong(1);
-			// Exclusive full screen refused where the device can say so (VulkanDevice.refusesExclusive): left to the driver, a
-			// window covering the monitor, the game's maximised, was taken into exclusive full screen, its frame and the
-			// taskbar gone until the Windows key brought them back. Refused, the window stays a window; full screen is the
-			// game's borderless window, which Windows' compositor presents by the same quick path.
-			long exclusive = device.refusesExclusive() ? org.lwjgl.vulkan.VkSurfaceFullScreenExclusiveInfoEXT.calloc(stack)
+			// Exclusive full screen refused, where the device can say so (VulkanDevice.refusesExclusive), while the game is not
+			// full screen: left to the driver, the game's window maximised was taken into exclusive full screen, its frame and
+			// the taskbar gone until the Windows key brought them back. While the game is full screen it is left to the driver
+			// as before: the game's full screen is OpenGL's exclusive full screen, and refused, the Vulkan window could not take
+			// it over, so the screen kept OpenGL's last picture (the owner: frozen after switching the engine off and on, and
+			// on the loading screen, until switching away and back; never in a window).
+			long exclusive = device.refusesExclusive() && !exclusiveAllowed ? org.lwjgl.vulkan.VkSurfaceFullScreenExclusiveInfoEXT.calloc(stack)
 				.sType$Default()
 				.fullScreenExclusive(org.lwjgl.vulkan.EXTFullScreenExclusive.VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT)
 				.address() : 0L;

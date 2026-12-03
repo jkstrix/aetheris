@@ -143,6 +143,7 @@ public final class VulkanPresenting {
 			RenderTarget main = mc.getMainRenderTarget();
 			com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.PRESENTING);
 			try {
+				presenter.fullScreen(window.isFullscreen());
 				presenter.present(main.getColorTextureId(), main.width, main.height, window.getWidth(), window.getHeight(), mc.options.enableVsync().get());
 			} finally {
 				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.PRESENTING);

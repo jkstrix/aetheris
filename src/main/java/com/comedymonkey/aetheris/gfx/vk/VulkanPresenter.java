@@ -84,6 +84,8 @@ public final class VulkanPresenter implements AutoCloseable {
 	private final String offered;
 	private int[] presentModes;
 	private Swapchain swapchain;
+	/** Whether the game is full screen (fullScreen), and whether it was when the swapchain was made. */
+	private boolean fullScreen, madeFullScreen;
 	/** One for each swapchain image: signalled when the image's blit is done, waited on by its presenting. */
 	private Semaphore[] presentable = new Semaphore[0];
 	private SharedFrame frame;
@@ -267,6 +269,14 @@ public final class VulkanPresenter implements AutoCloseable {
 	}
 
 	/** What the surface offered when it was made, as a line for the log. */
+	/**
+	 * Tells it whether the game is full screen, before {@link #present}: the swapchain allows exclusive full screen then
+	 * and refuses it otherwise (VulkanPresentation.createSwapchain), and is made again when that changes.
+	 */
+	public void fullScreen(boolean full) {
+		fullScreen = full;
+	}
+
 	/** Asks Windows to show the presenting window over the game's, in the given ways (PresentWindow.nudge). */
 	public void nudgeWindow(String modes, long parent) {
 		window.nudge(modes, parent);
@@ -301,6 +311,10 @@ public final class VulkanPresenter implements AutoCloseable {
 		synchronized (stateLock) {
 			before = state.before(windowWidth, windowHeight, SwapchainChoice.presentMode(presentModes, vsync));
 		}
+		// (the game went into or out of full screen since the swapchain was made: made again, with exclusive full screen
+		// allowed or refused to match: VulkanPresentation.createSwapchain)
+		if (before == SwapchainState.Before.PRESENT && swapchain != null && madeFullScreen != fullScreen)
+			before = SwapchainState.Before.REMAKE;
 		if (before == SwapchainState.Before.REMAKE && pacer != null)
 			// (the presenting thread must be idle before the swapchain is touched: it alone uses it while it runs)
 			pacer.drain();
@@ -587,7 +601,8 @@ public final class VulkanPresenter implements AutoCloseable {
 		swapchain = null;
 		try {
 			swapchain = presentation.createSwapchain("presenting: swapchain", surface, format, extent[0], extent[1],
-				SwapchainChoice.imageCount(offer.minImages(), offer.maxImages()), mode, alpha, offer.currentTransform(), old);
+				SwapchainChoice.imageCount(offer.minImages(), offer.maxImages()), mode, alpha, offer.currentTransform(), old, fullScreen);
+			madeFullScreen = fullScreen;
 		} finally {
 			// (the old one is retired by the making of the new, whether or not that worked)
 			if (old != null)
