@@ -1641,6 +1641,12 @@ now from their plans (`docs/analysis/2026-12-03-nether-atmosphere-plan.md`, `...
 decisions the owner answered the same day (recorded in each plan), each behind its one setting, off until the owner has
 seen it.
 
+**Tests at 12 chunks** (the owner, 2026-12-03): the check and the dev tests keep the render distance at 12 (the
+check's `view 16` back to `view 12`, which is what every check before `f86a37a` really ran at). Noted, low priority,
+not chased: raising the render distance a long way in play (12 to 32 in a test) holds the frame about 15 s while the
+game rebuilds (not change D, not VK7: both ruled out by test). Change D is reverted (`7032e3b`; branch
+`worktree-agent-a004bec0d9ab07d8d` keeps it; about 0.15 ms at 32 chunks standing still).
+
 **After the first release** (the owner, 2026-12-03): opacity micromaps (item 16, LMP7, RT-A6: built, held off, the
 device-loss fault and how to resume written under item 16); full DLSS Ray Reconstruction (the spike passed on the
 owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`).

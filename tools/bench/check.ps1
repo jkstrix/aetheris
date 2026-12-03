@@ -66,7 +66,7 @@ set temporalUpscaler false
 set jitter true
 set motionBlur false
 set autoExposure false
-view 16
+view 12
 prop aetheris.devClock 6000
 '@
 # (prop aetheris.devClock holds the clock water, clouds and flicker are timed by, so the stills of two runs can be compared;
