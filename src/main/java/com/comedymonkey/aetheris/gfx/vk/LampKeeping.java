@@ -127,7 +127,15 @@ final class LampKeeping {
 	 * the parts' quads, which it does for the hashes anyway. See OWN_MOVERS_REACH for what the rays do with it.
 	 */
 	static final int OWN_MOVERS = MOVER_BOX + 6 * LAMPS;
-	static final int HASH_WORDS = OWN_MOVERS + 2;
+	/**
+	 * And (LMP8), with lamps resampled (ResampledLamps.ON), a word for each picture's slot: the frame, 1 to 256 (0 none), its
+	 * lamp's rays last met glass that coloured them, written by the ray shader and read by it in the frames after, so that
+	 * such a lamp keeps exact rays (RT18). By the slot, which stays with a lamp where its number in the frame's list may not;
+	 * never put back (a mark holds ResampledLamps.GLASS_FRAMES frames by its own number, and starts as nothing with the
+	 * buffer). The words are there only with the switch, so that without it the buffer is as it was.
+	 */
+	static final int GLASS_SEEN = OWN_MOVERS + 2;
+	static final int HASH_WORDS = GLASS_SEEN + (ResampledLamps.ON ? SLOTS : 0);
 	/**
 	 * What the GPU tells the CPU of each frame, a region a frame in flight: for each picture, why it is out of date (1 the
 	 * shapes near its lamp, 2 the terrain); for each light, why its picture was not believed though the CPU said it could be

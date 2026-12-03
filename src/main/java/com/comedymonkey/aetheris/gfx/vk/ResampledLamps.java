@@ -18,9 +18,9 @@ package com.comedymonkey.aetheris.gfx.vk;
  * <p>
  * <b>What changes.</b> Each pixel chooses before it asks: a cheap walk of the same list weighs every lamp it is in reach of
  * and faces by its light if nothing stood in the way (the shader's lampWeight, the lighting pass's own falloff), keeps the
- * {@code EXACT} strongest for exact rays as today, keeps exact rays too for up to three lamps glass has lately coloured
+ * {@link #EXACT} strongest for exact rays as today, keeps exact rays too for up to three lamps glass has lately coloured
  * here (open item RT18, so a red window and a blue one still light in their own colours), and draws from all the rest, by
- * their weight, {@code RAYS} lamps (one or two) through weighted reservoirs: a lamp displaced from the strongest goes into
+ * their weight, {@link #RAYS} lamps (one or two) through weighted reservoirs: a lamp displaced from the strongest goes into
  * the reservoir then, so every other lamp goes in exactly once. Then it asks only the lamps it chose, each pixel its own,
  * in a loop as long as the most any pixel of the warp chose: three or four steps where there were nine to thirteen.
  * <p>
@@ -39,16 +39,36 @@ package com.comedymonkey.aetheris.gfx.vk;
  * <b>What it is not quite.</b> The draw weighs lamps by the tracer's numbers (place and reach, a light-giving block's
  * falloff), the steadying by the lamps' colours and kinds and the far rule's hand-over: where those differ within one
  * reservoir's lamps and some of them are shadowed, the steadied colour leans a little to the drawn ones'. The light in the
- * air reads the shared answers as lamps' own (for the faint lamps, at the quarter size it already reads a vote of four).
+ * air reads the shared answers as lamps' own (at its half size it takes a vote of the four pixels each of its own covers, which blurs them a little).
  * A lamp glass colours is kept exact only once a ray of its has met the glass (a frame or two late, held for
  * {@link #GLASS_FRAMES} frames after the last), and only where the lamps are kept (LampKeeping.on).
  * <p>
  * This is the arithmetic, in Java, step for step as vk/traced_light_resampled.glsl has it (the same weights, the same
- * hash and order of draws), so that it can be tested without a graphics card.
+ * hash and order of draws), so that it can be tested without a graphics card; and the putting of that file into the ray
+ * shader ({@link #into}), only with the switch.
  */
 final class ResampledLamps {
+	/**
+	 * Whether lamps are resampled (LMP8): each pixel asks its EXACT strongest lamps, those glass lately coloured and RAYS
+	 * drawn from the rest, where it asks every lamp in reach. A change to the picture (another grain, which the steadying
+	 * gathers; shared answers for the weaker lamps), for the owner to judge in motion: off by default; {@code
+	 * -Daetheris.resampledLamps=true} turns it on. With it the ray shader's text is another (into), not the one shipped, and
+	 * is compiled at run time, so in a dev run only for now. Read once.
+	 */
+	static final boolean ON = Boolean.getBoolean("aetheris.resampledLamps");
 	/** The most lamps a pixel may keep exact rays for by strength, and the most rays it may send for the rest. */
 	static final int MOST_EXACT = 3, MOST_RAYS = 2;
+	/**
+	 * How many of a pixel's strongest lamps keep exact rays, with lamps resampled: {@code -Daetheris.resampledLamps.exact},
+	 * 0 to MOST_EXACT, 2 by default. Read once.
+	 */
+	static final int EXACT = Math.max(0, Math.min(MOST_EXACT, Integer.getInteger("aetheris.resampledLamps.exact", 2)));
+	/**
+	 * How many lamps a pixel draws from the rest, a ray each, with lamps resampled: {@code -Daetheris.resampledLamps.rays},
+	 * 1 or 2, 1 by default (with two, the rest are split between two reservoirs by a hash that changes every frame). Read
+	 * once.
+	 */
+	static final int RAYS = Math.max(1, Math.min(MOST_RAYS, Integer.getInteger("aetheris.resampledLamps.rays", 1)));
 	/** The most lamps glass has lately coloured that keep exact rays ahead of the rest (RT18: as many as a pixel lists). */
 	static final int MOST_GLASSY = 3;
 	/** The frames a lamp glass coloured keeps exact rays for after its rays last met the glass. */
@@ -61,8 +81,50 @@ final class ResampledLamps {
 
 	private ResampledLamps() {}
 
+	/** The ray shader's text with lamps resampled, by the switches' numbers ({@link #EXACT}, {@link #RAYS}). */
+	static String into(String text) {
+		return into(text, EXACT, RAYS);
+	}
+
 	/**
-	 * Light's weight at a pixel as the ray shader's lampWeight gives it, a light-giving block's light if nothing stood in the
+	 * The ray shader's text with lamps resampled (TracedSun.shaderSource, with the switch): vk/traced_light_resampled.glsl
+	 * before pixelLamps, whose walk then gives way to resampledLamps (the walk left whole, called by nothing); no lamp asked
+	 * in turn (lampsInTurnThisFrame false: the choice thins the lamps itself, and the group's wait for it is not made); and
+	 * a lamp whose ray glass coloured marked (askLamp, resampledGlassSeen). Put in here rather than written into
+	 * traced_light.comp so that with the switch off the shader is as it was, to the character, and is the one shipped. Each
+	 * place it goes is found once or the text is not made.
+	 */
+	static String into(String text, int exact, int rays) {
+		String file = VulkanShaderFiles.read("traced_light_resampled.glsl").replace("%RESAMPLED_EXACT%", Integer.toString(exact))
+			.replace("%RESAMPLED_RAYS%", Integer.toString(rays)).replace("%RESAMPLED_GLASS%", Integer.toString(LampKeeping.GLASS_SEEN))
+			.replace("%RESAMPLED_SLOTS%", Integer.toString(LampKeeping.SLOTS)).replace("%RESAMPLED_GLASS_FRAMES%", Integer.toString(GLASS_FRAMES))
+			.replace("%RESAMPLED_LEAST%", Float.toString(LEAST_WEIGHT));
+		text = once(text, "", "// The lamps on the group's list: each asked about now, or (where lamps are asked in turn, inTurn) left for lampsInTurn.\n", file);
+		text = once(text, "void pixelLamps(ivec2 pixel, uvec2 groupList, bool inTurn) {\n", "",
+			"\t// (lamps resampled: LMP8)\n\tresampledLamps(pixel, groupList);\n}\n\n"
+				+ "// (the walk as it was, called by nothing while lamps are resampled)\nvoid pixelLampsWalked(ivec2 pixel, uvec2 groupList, bool inTurn) {\n");
+		text = once(text, "bool lampsInTurnThisFrame(uvec2 groupList) {\n", "",
+			"\t// (no lamp asked in turn while lamps are resampled, which chooses for itself: LMP8)\n\treturn false;\n}\n\n"
+				+ "// (the rule as it was, called by nothing while lamps are resampled)\nbool lampsInTurnThisFrameAsBefore(uvec2 groupList) {\n");
+		text = once(text, "\t\tuvec3 steps = uvec3(clamp((1.0 - tintSeen) * float(LAMP_STEPS) + 0.5, 0.0, float(LAMP_STEPS)));\n", "",
+			"\t\t// (glass coloured its light: marked, so that the lamp keeps exact rays for a while, LMP8)\n\t\tif (steps != uvec3(0u))\n\t\t\tresampledGlassSeen(i);\n");
+		return text;
+	}
+
+	/**
+	 * The text with {@code added} put between {@code before} and {@code after}, which stand together once in it, or
+	 * IllegalStateException: the ray shader has changed, and into must learn where it goes now.
+	 */
+	private static String once(String text, String before, String after, String added) {
+		String place = before + after;
+		int at = text.indexOf(place);
+		if (at < 0 || text.indexOf(place, at + 1) >= 0)
+			throw new IllegalStateException("the ray shader's place for resampled lamps is not there once: " + place.strip());
+		return text.substring(0, at + before.length()) + added + text.substring(at + before.length());
+	}
+
+	/**
+	 * A light's weight at a pixel as the ray shader's lampWeight gives it, a light-giving block's light if nothing stood in the
 	 * way (left cubed over 1 + 0.08 d squared, by its reach, and how the surface faces it as though the lamp stood 0.6 off it),
 	 * never less than LEAST_WEIGHT; less than nothing where the lamps' loop asks no ray (out of its reach, or behind the
 	 * surface by its own test).
