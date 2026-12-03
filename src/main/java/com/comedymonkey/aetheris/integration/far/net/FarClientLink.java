@@ -9,6 +9,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 import com.comedymonkey.aetheris.far.FarTile;
 import com.comedymonkey.aetheris.far.FarTileKey;
@@ -99,6 +100,8 @@ public final class FarClientLink implements FarTileSource {
 	private final Long2LongOpenHashMap materials = new Long2LongOpenHashMap();
 	/** Colours a tile from the server again from this client's textures, given what its entries stand for; null for not at all. */
 	private volatile BiFunction<FarTile, long[], FarTile> recolour;
+	/** Gives a tile read from the source the colours of the textures in use now; null for not at all. */
+	private volatile UnaryOperator<FarTile> recolourStored;
 	private long ticks;
 	private long worldTime;
 	private int blockX, blockZ;
@@ -128,7 +131,8 @@ public final class FarClientLink implements FarTileSource {
 			// the cache's answer says what to tell the server we already hold
 			answer.thenAccept(tile -> want(asked, packed, FarProtocol.have(tile)));
 		}
-		return answer;
+		UnaryOperator<FarTile> recolourStored = this.recolourStored;
+		return recolourStored == null ? answer : answer.thenApply(recolourStored);
 	}
 
 	@Override
@@ -186,6 +190,16 @@ public final class FarClientLink implements FarTileSource {
 	 */
 	public void recolourWith(BiFunction<FarTile, long[], FarTile> recolour) {
 		this.recolour = recolour;
+	}
+
+	/**
+	 * How a tile read from the source, which may have been stored with the colours of other textures, is given those of
+	 * the textures in use now (the rest of FG1): ClientFarCapture.recolourStored on the client. It is handed every tile
+	 * {@link #request} answers with, and must give back the tile itself when it has nothing to change, as it does by far
+	 * the most often. The source keeps its tiles as they are.
+	 */
+	public void recolourStoredWith(UnaryOperator<FarTile> recolourStored) {
+		this.recolourStored = recolourStored;
 	}
 
 	/** The server's welcome while in {@link Mode#REMOTE}, for showing its limits; otherwise null. */

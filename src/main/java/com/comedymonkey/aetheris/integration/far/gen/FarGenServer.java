@@ -10,6 +10,7 @@ import com.comedymonkey.aetheris.far.store.FarStore;
 import com.comedymonkey.aetheris.integration.far.capture.ChunkCapture;
 import com.comedymonkey.aetheris.integration.far.capture.FarMaterials;
 import com.comedymonkey.aetheris.integration.far.capture.PaletteIdentities;
+import com.comedymonkey.aetheris.integration.far.capture.PaletteNames;
 import com.comedymonkey.aetheris.integration.far.capture.SablePlots;
 import com.comedymonkey.aetheris.integration.far.server.FarServer;
 import com.comedymonkey.aetheris.integration.far.server.FarServerConfig;
@@ -50,6 +51,7 @@ public final class FarGenServer {
 
 	private static Function<ResourceKey<Level>, FarStore> stores;
 	private static Supplier<FarMaterials> materials;
+	private static Supplier<PaletteNames> names;
 	private static volatile ChunkCapture capture;
 	private static volatile FarGeneration generation;
 	/** What this server's palette entries stand for, gathered from what it captures and generates (review FS1). */
@@ -72,10 +74,14 @@ public final class FarGenServer {
 	 * @param materials what blocks are to far terrain; asked on the server thread about once a second. Null from it means
 	 *                  not ready yet. A dedicated server gives one FarMaterials over MapColours; a client gives its own
 	 *                  texture materials (ClientFarCapture::materials), and a different one after a resource reload
+	 * @param names     where what the palette entries of tiles made from now on stand for is kept by name (PaletteNames),
+	 *                  so that the client can colour them again after its textures change; null from it for nowhere, as
+	 *                  on a dedicated server, whose map colours never change
 	 */
-	public static void install(Function<ResourceKey<Level>, FarStore> stores, Supplier<FarMaterials> materials) {
+	public static void install(Function<ResourceKey<Level>, FarStore> stores, Supplier<FarMaterials> materials, Supplier<PaletteNames> names) {
 		FarGenServer.stores = stores;
 		FarGenServer.materials = materials;
+		FarGenServer.names = names;
 		NeoForge.EVENT_BUS.addListener((ServerStartedEvent event) -> ticks = 0);
 		NeoForge.EVENT_BUS.addListener((ServerTickEvent.Pre event) -> {
 			FarGeneration running = generation;
@@ -102,6 +108,8 @@ public final class FarGenServer {
 			if (now != null && capture == null) {
 				ChunkCapture workers = new ChunkCapture("server", workerThreads(), WAITING_LIMIT, now);
 				workers.setIdentities(IDENTITIES);
+				// in a singleplayer game, where the client's textures colour the tiles, what they stand for is kept by name
+				workers.setNames(names.get());
 				prime(now, event.getServer());
 				capture = workers;
 				generation = new FarGeneration(event.getServer(), workers, new FarGeneration.Output() {

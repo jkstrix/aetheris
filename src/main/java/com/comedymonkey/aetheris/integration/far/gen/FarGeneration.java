@@ -491,7 +491,7 @@ public final class FarGeneration implements AutoCloseable {
 		roughWaiting.incrementAndGet();
 		roughWorkers.execute(() -> {
 			try {
-				output.take(key, pass.tile(x, z, stamp, capture.materials()), null);
+				output.take(key, pass.tile(x, z, stamp, capture.materials(), capture.names()), null);
 				rough.incrementAndGet();
 			} catch (RuntimeException e) {
 				if (failed.incrementAndGet() <= 5)

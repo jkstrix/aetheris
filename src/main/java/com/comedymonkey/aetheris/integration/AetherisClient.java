@@ -78,6 +78,10 @@ public final class AetherisClient {
 		com.comedymonkey.aetheris.integration.far.capture.client.ClientFarCapture.install(
 			level -> farLink.mode() == com.comedymonkey.aetheris.integration.far.net.FarClientLink.Mode.LOCAL ? farLink.sink() : null);
 		com.comedymonkey.aetheris.integration.far.FarWiring.materials(com.comedymonkey.aetheris.integration.far.capture.client.ClientFarCapture::materials);
+		// (what the client's textures' palette entries stand for is kept by name, its own server's tiles' too, so that stored
+		// far terrain takes the colours of another resource pack; when those change, what is drawn from it is drawn again)
+		com.comedymonkey.aetheris.integration.far.FarWiring.names(com.comedymonkey.aetheris.integration.far.capture.client.ClientFarCapture.names());
+		com.comedymonkey.aetheris.integration.far.capture.client.ClientFarCapture.onStoredRecoloured(() -> farRecolours++);
 		modBus.addListener((RegisterGuiLayersEvent event) ->
 			event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(MOD_ID, "overlay"), new DebugOverlay(controller)));
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre event) -> {
@@ -464,6 +468,9 @@ public final class AetherisClient {
 	private static com.comedymonkey.aetheris.integration.far.net.FarClientLink farLink;
 	/** Counts the times the link has changed what it reads from; part of the number that tells the renderer one world from another. */
 	private static volatile int farSwitches;
+	/** How often the colours stored far terrain is given have changed, and how many of those the renderer has been told of. */
+	private static volatile int farRecolours;
+	private static int farRecoloursTold;
 	/**
 	 * How far from the camera far terrain's columns are one block wide ({@code -Daetheris.farDetail}, for trying other
 	 * distances; read every frame, so the dev remote's "prop" changes it while the game runs). Each coarser level reaches
@@ -595,6 +602,10 @@ public final class AetherisClient {
 		// network does that from their requests)
 		com.comedymonkey.aetheris.integration.far.FarFrontier.reach(settings.farOn() ? settings.farReach() : 0);
 		renderer.apply(settings);
+		if (farRecolours != farRecoloursTold) {
+			farRecoloursTold = farRecolours;
+			renderer.farEveryTileChanged();
+		}
 		// traced shadows: made when switched on, closed when switched off (the renderer closes what it is given)
 		boolean traced = (AetherisConfig.TRACED_SHADOWS.get() || DEV_TRACED) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
 		com.comedymonkey.aetheris.terrain.SunTracer tracerBefore = renderer.sunTracer();

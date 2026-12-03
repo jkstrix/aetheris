@@ -1722,6 +1722,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		return far.describe();
 	}
 
+	/** The colours stored far terrain is given have changed: every far patch is meshed again (FarTerrainRenderer.everyTileChanged). Any thread. */
+	public void farEveryTileChanged() {
+		far.everyTileChanged();
+	}
+
 	/** Far terrain work and resident mesh, for development benchmarks. */
 	public FarTerrainRenderer.Settlement farTerrainSettlement() {
 		return far.settlement();

@@ -68,6 +68,8 @@ public final class FarClientNet {
 		this.link = new FarClientLink(decoder);
 		// a dedicated server's tiles have map colours: put this game's own texture colours in, where the server says what they are
 		link.recolourWith(ClientFarCapture::recolour);
+		// and tiles stored with the colours of other textures (a resource pack since changed) are given this game's own as they are read
+		link.recolourStoredWith(ClientFarCapture::recolourStored);
 	}
 
 	/**

@@ -260,6 +260,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	private final ConcurrentLinkedQueue<Result> finished = new ConcurrentLinkedQueue<>();
 	private final ArrayDeque<Result> waiting = new ArrayDeque<>();
 	private final ConcurrentLinkedQueue<FarTileKey> changed = new ConcurrentLinkedQueue<>();
+	/** Set by {@link #everyTileChanged}, taken by the next frame. */
+	private volatile boolean everyTileChanged;
 	private final List<Patch> candidates = new ArrayList<>();
 	private ExecutorService workers;
 	int workerCount, inFlight;
@@ -514,6 +516,18 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		uploads.beginFrame();
 		uploadedThisFrame = 0;
 		if (on) {
+			if (everyTileChanged) {
+				everyTileChanged = false;
+				long now = System.nanoTime();
+				for (Patch patch : patches.values()) {
+					patch.lastChange = now;
+					if (!patch.dirty) {
+						patch.dirty = true;
+						patch.dirtySince = now;
+						patch.version++;
+					}
+				}
+			}
 			for (FarTileKey key; (key = changed.poll()) != null;)
 				tileChanged(key);
 			upload();
@@ -539,6 +553,14 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		uploads.endFrame();
 		uploadedLastFrame = uploadedThisFrame;
 		uploadedMost = Math.max(uploadedMost, uploadedThisFrame);
+	}
+
+	/**
+	 * Every tile may have new content (the colours stored tiles are given have changed): every patch is meshed again,
+	 * each still drawn as it was until its new mesh is ready. Any thread; done at the next frame.
+	 */
+	public void everyTileChanged() {
+		everyTileChanged = true;
 	}
 
 	/** A tile has new content: every patch that was meshed from it is meshed again. */

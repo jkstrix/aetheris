@@ -77,6 +77,8 @@ public final class ChunkCapture implements AutoCloseable {
 	private volatile FarMaterials materials;
 	/** Where what each palette entry was made from is gathered, for clients to colour tiles again; null for nowhere. */
 	private volatile PaletteIdentities identities;
+	/** Where what each palette entry was made from is kept by name, to colour stored tiles again later; null for nowhere. */
+	private volatile PaletteNames names;
 	private final LongAdder chunks = new LongAdder(), copyNanos = new LongAdder(), buildNanos = new LongAdder(), runs = new LongAdder(),
 		rawRuns = new LongAdder(), refused = new LongAdder(), failed = new LongAdder();
 
@@ -110,6 +112,16 @@ public final class ChunkCapture implements AutoCloseable {
 	/** Gathers, from every tile built from now on, what its palette entries were made from (review FS1). */
 	public void setIdentities(PaletteIdentities identities) {
 		this.identities = identities;
+	}
+
+	/** Where what palette entries were made from is kept by name, or null for nowhere. */
+	public PaletteNames names() {
+		return names;
+	}
+
+	/** Keeps, from every tile built from now on, what its palette entries were made from by name (PaletteNames). */
+	public void setNames(PaletteNames names) {
+		this.names = names;
 	}
 
 	public void setMaterials(FarMaterials materials) {
@@ -224,6 +236,9 @@ public final class ChunkCapture implements AutoCloseable {
 			long[] identities = taker == null && gathered == null ? null : ChunkTiles.identities(scratch, materials, snapshot.biomeRegistry);
 			if (gathered != null)
 				gathered.record(tile, identities);
+			PaletteNames named = this.names;
+			if (named != null)
+				named.record(tile, scratch.builder.lastPaletteKeys(), materials);
 			buildNanos.add(System.nanoTime() - start);
 			runs.add(scratch.builder.lastRunCount());
 			rawRuns.add(scratch.builder.lastRawRunCount());

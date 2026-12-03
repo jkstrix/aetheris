@@ -365,6 +365,21 @@ class FarClientLinkTest {
 		assertTrue(toServer.messages.isEmpty());
 	}
 
+	/** A tile read from the store is handed through what gives stored tiles the colours in use now; the store keeps its own. */
+	@Test
+	void tilesReadAreGivenTheColoursInUseNow() throws Exception {
+		FarTile held = FarTesting.tile(0, 3, 3, 1);
+		cache.accept(held);
+		link.attachLocal(cache, cache, null);
+		long[] palette = held.palette().clone();
+		palette[0] = FarTile.material(0x123456, 0x654321, 0, 0);
+		FarTile recoloured = new FarTile(held.key(), held.columnStarts(), held.runs(), palette, held.stamp(), held.kind());
+		link.recolourStoredWith(tile -> tile == held ? recoloured : tile);
+		assertEquals(recoloured, link.request(held.key()).get());
+		assertEquals(held, cache.tiles.get(held.key()), "the store keeps the tile as it was stored");
+		assertNull(link.request(new FarTileKey(0, 50, 50)).get(), "no tile is still no tile");
+	}
+
 	@Test
 	void unsolicitedTilesAreNotStored() {
 		remote(16, 100);

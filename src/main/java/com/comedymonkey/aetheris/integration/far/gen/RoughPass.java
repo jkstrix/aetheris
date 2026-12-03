@@ -5,6 +5,7 @@ import java.util.HashMap;
 import com.comedymonkey.aetheris.far.FarTile;
 import com.comedymonkey.aetheris.far.FarTileKey;
 import com.comedymonkey.aetheris.integration.far.capture.FarMaterials;
+import com.comedymonkey.aetheris.integration.far.capture.PaletteNames;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -84,6 +85,14 @@ public final class RoughPass {
 
 	/** A chunk's rough tile. Any thread; uses nothing that is not its own or the generator's unchanging parts. */
 	public FarTile tile(int chunkX, int chunkZ, long stamp, FarMaterials materials) {
+		return tile(chunkX, chunkZ, stamp, materials, null);
+	}
+
+	/**
+	 * As {@link #tile(int, int, long, FarMaterials)}, keeping what each palette entry was made from in names as well (null
+	 * for not), so that the tile can be coloured again once it is stored.
+	 */
+	public FarTile tile(int chunkX, int chunkZ, long stamp, FarMaterials materials, PaletteNames names) {
 		double[] heights = new double[CORNERS * CORNERS];
 		@SuppressWarnings("unchecked")
 		Holder<Biome>[] biome = (Holder<Biome>[]) new Holder<?>[CORNERS * CORNERS];
@@ -119,6 +128,8 @@ public final class RoughPass {
 					long entry = materials.material(water, in);
 					Integer index = entries.get(entry);
 					if (index == null) {
+						if (names != null)
+							names.record(entry, water, in);
 						if (entries.size() == palette.length)
 							palette = java.util.Arrays.copyOf(palette, palette.length * 2);
 						index = entries.size();
@@ -147,6 +158,8 @@ public final class RoughPass {
 					long entry = part == 0 ? materials.material(cover, tinted ? in : null) : materials.material(stone, null);
 					Integer index = entries.get(entry);
 					if (index == null) {
+						if (names != null)
+							names.record(entry, part == 0 ? cover : stone, part == 0 && tinted ? in : null);
 						if (entries.size() == palette.length)
 							palette = java.util.Arrays.copyOf(palette, palette.length * 2);
 						index = entries.size();

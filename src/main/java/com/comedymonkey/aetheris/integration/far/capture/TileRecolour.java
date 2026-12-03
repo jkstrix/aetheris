@@ -45,6 +45,14 @@ public final class TileRecolour {
 	 * @throws IllegalArgumentException if there is not one identity for each palette entry
 	 */
 	public static FarTile recolour(FarTile tile, long[] identities, FarMaterials materials, Registry<Biome> biomeRegistry) {
+		return recolour(tile, identities, materials, biomeRegistry, null);
+	}
+
+	/**
+	 * As {@link #recolour(FarTile, long[], FarMaterials, Registry)}, keeping what each new entry was made from in names
+	 * as well (null for not), so that the tile can be coloured again once it is stored.
+	 */
+	public static FarTile recolour(FarTile tile, long[] identities, FarMaterials materials, Registry<Biome> biomeRegistry, PaletteNames names) {
 		if (identities.length != tile.materialCount())
 			throw new IllegalArgumentException(identities.length + " identities for " + tile.materialCount() + " materials");
 		long[] palette = new long[identities.length];
@@ -54,6 +62,8 @@ public final class TileRecolour {
 			Holder<Biome> biome = biomeId < 0 ? null : biomeRegistry.getHolder(biomeId).orElse(null);
 			// what the sender left out or this side does not know keeps the sender's colours
 			palette[i] = state.isAir() ? tile.material(i) : materials.material(state, biome);
+			if (names != null && !state.isAir() && (biomeId < 0 || biome != null))
+				names.record(palette[i], state, biome);
 		}
 		return new FarTile(tile.key(), tile.columnStarts(), tile.runs(), palette, tile.stamp(), tile.kind());
 	}
