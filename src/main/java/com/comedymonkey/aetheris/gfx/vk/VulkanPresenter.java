@@ -663,29 +663,10 @@ public final class VulkanPresenter implements AutoCloseable {
 		Swapchain old = swapchain;
 		swapchain = null;
 		try {
-			try {
-				swapchain = presentation.createSwapchain("presenting: swapchain", surface, format, extent[0], extent[1],
-					SwapchainChoice.imageCount(offer.minImages(), offer.maxImages()), mode, alpha, offer.currentTransform(), old, how, monitor);
-			} catch (IllegalStateException e) {
-				if (how != VulkanPresentation.Exclusive.APPLICATION)
-					throw e;
-				// The driver would not make it application-controlled (on the owner's NVIDIA card, Vulkan error -3: the presenting
-				// window is a child of the game's, and Windows lets only a top-level window hold exclusive full screen). Not a
-				// failure of presenting: made without it, never asked for again, and OpenGL presents while the game is full
-				// screen; in a window Vulkan presents as before. (The old swapchain was retired by the refused making: none is
-				// passed this time.)
-				LOGGER.info("Exclusive full screen refused as the swapchain was made ({}): OpenGL presents while the game is full screen, Vulkan in a window",
-					e.getMessage());
-				exclusive.unmakeable();
-				how = VulkanPresentation.Exclusive.REFUSED;
-				swapchain = presentation.createSwapchain("presenting: swapchain", surface, format, extent[0], extent[1],
-					SwapchainChoice.imageCount(offer.minImages(), offer.maxImages()), mode, alpha, offer.currentTransform(), null, how, 0);
-			}
+			swapchain = presentation.createSwapchain("presenting: swapchain", surface, format, extent[0], extent[1],
+				SwapchainChoice.imageCount(offer.minImages(), offer.maxImages()), mode, alpha, offer.currentTransform(), old, how, monitor);
 			madeFullScreen = fullScreen;
-			if (fullScreen && exclusive.isUnmakeable())
-				exclusive.madeFullScreenWithout();
-			else
-				exclusive.made(how == VulkanPresentation.Exclusive.APPLICATION);
+			exclusive.made(how == VulkanPresentation.Exclusive.APPLICATION);
 		} finally {
 			// (the old one is retired by the making of the new, whether or not that worked; a failure leaves nothing held)
 			if (swapchain == null)
@@ -717,9 +698,6 @@ public final class VulkanPresenter implements AutoCloseable {
 			return VulkanPresentation.Exclusive.REFUSED;
 		if (!EXCLUSIVE_CONTROLLED)
 			return VulkanPresentation.Exclusive.DRIVER;
-		// (refused once as a swapchain was made: not asked for again; OpenGL presents while full screen)
-		if (exclusive.isUnmakeable())
-			return VulkanPresentation.Exclusive.REFUSED;
 		if (presentation.exclusiveOffered(surface, monitor))
 			return VulkanPresentation.Exclusive.APPLICATION;
 		if (!exclusiveNotOfferedSaid) {
