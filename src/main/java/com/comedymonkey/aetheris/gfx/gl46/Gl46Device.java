@@ -428,6 +428,8 @@ public final class Gl46Device implements GfxDevice {
 
 	/** The scope in progress, whose saved state every call inside it shares; null outside one. */
 	private SavedState scope;
+	/** The depth offset's two numbers as they stood before an indirect draw that set its own (DrawState.offset), until it ends. */
+	private float[] offsetBefore;
 
 	/**
 	 * The graphics state a draw is about to change, read so it can be put back. The game and every other mod draw with
@@ -1036,6 +1038,14 @@ public final class Gl46Device implements GfxDevice {
 		GL11.glDepthFunc(GL11.GL_LEQUAL);
 		GL11.glDepthMask(state.depthWrite());
 		GL11.glEnable(GL11.GL_CULL_FACE);
+		if (state.offset()) {
+			// (the state scope has turned the offset off and puts its switch back after; the game keeps its own record of
+			// the two numbers and skips setting them when it believes they are set already, so they are read here and put
+			// back by endIndirect)
+			offsetBefore = new float[] {GL11.glGetFloat(GL11.GL_POLYGON_OFFSET_FACTOR), GL11.glGetFloat(GL11.GL_POLYGON_OFFSET_UNITS)};
+			GL11.glPolygonOffset(state.offsetSlope(), state.offsetUnits());
+			GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL);
+		}
 		if (state.blend()) {
 			GL11.glEnable(GL11.GL_BLEND);
 			// colour mixed by alpha; alpha accumulates as coverage, as in the translucent layer the game draws
@@ -1047,6 +1057,12 @@ public final class Gl46Device implements GfxDevice {
 	}
 
 	private void endIndirect(SavedState saved, List<BufferBinding> storage, GpuBuffer uniforms) {
+		if (offsetBefore != null) {
+			// off again, as the scope keeps it between draws
+			GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
+			GL11.glPolygonOffset(offsetBefore[0], offsetBefore[1]);
+			offsetBefore = null;
+		}
 		if (uniforms != null)
 			GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, 0);
 		for (BufferBinding binding : storage)

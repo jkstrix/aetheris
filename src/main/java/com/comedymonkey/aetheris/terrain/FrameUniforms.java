@@ -31,8 +31,14 @@ final class FrameUniforms {
 		MOTION_PREVIOUS = 3184, MOTION_FRAME = 3248;
 	/** The far lamps' members (terrain.FarLamps writes them, from FAR_LAMPS on: FarLamps.putUniforms). */
 	static final int FAR_LAMPS = 3264, FAR_GRID = 3280, FAR_SHAPE = 3296, FAR_GATHER = 3312, LIGHT_PAIR = 3328, LIGHT_FADE = 3584;
+	/** The numbers every pixel of a frame shares, worked out once (FrameTerms writes them, from LOOK_TERMS on: review SH6). */
+	static final int LOOK_TERMS = FAR_LAMPS + FarLamps.UNIFORM_BYTES, SUN_THROUGH_AIR = LOOK_TERMS + 16, MOON_THROUGH_AIR = LOOK_TERMS + 32,
+		CLOUD_LIGHT = LOOK_TERMS + 48, HAZE_DRIFT = LOOK_TERMS + 64, VIEW_SCALE = LOOK_TERMS + 80, SHAFT_COLOUR = LOOK_TERMS + 96,
+		SURROUND_HORIZON = LOOK_TERMS + 112, SURROUND_OVERHEAD = LOOK_TERMS + 128, SURROUND_GROUND = LOOK_TERMS + 144;
+	/** Each light taken apart once (LampRecords writes them, from LAMP_HUE on: review SH9, LMP14). */
+	static final int LAMP_HUE = LOOK_TERMS + FrameTerms.BYTES, LAMP_WAY = LAMP_HUE + LampRecords.LIGHTS * 16, LAMP_OWN = LAMP_WAY + LampRecords.LIGHTS * 16;
 	/** The block's whole size in bytes. */
-	static final int BYTES = FAR_LAMPS + FarLamps.UNIFORM_BYTES;
+	static final int BYTES = LAMP_HUE + LampRecords.BYTES;
 	/** Where the culling pass's number is (uCull.w), which is sent by itself. */
 	private static final int PASS = CULL + 12;
 

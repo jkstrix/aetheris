@@ -53,9 +53,10 @@ float hazeAt(vec3 point, float eye) {
 	// where the point is in the world, wrapped to stay precise; the drifts move a block every two seconds, round a wide
 	// circle, so that they are back where they began when the clock starts again after 180 seconds (noise does not
 	// repeat, and a drift in a straight line made the mist jump at that moment)
+	// (the circle's cosine and sine, of the clock's turn uTime.x * (6.2831853 / 180.0), are the same for the whole frame and
+	// worked out once: terrain.FrameTerms, review SH6)
 	vec3 world = cameraWorld(point);
-	float turn = uTime.x * (6.2831853 / 180.0);
-	float drifts = skyNoise3(vec3(world.x + 14.3 * cos(turn), world.y * 2.2, world.z + 14.3 * sin(turn)) / 37.0);
+	float drifts = skyNoise3(vec3(world.x + 14.3 * uHazeDrift.x, world.y * 2.2, world.z + 14.3 * uHazeDrift.y) / 37.0);
 	return low * (0.45 + 1.1 * drifts * drifts * 2.0);
 }
 
@@ -116,10 +117,9 @@ float lampInSight(vec3 at, float reach) {
 	float edge = smoothstep(0.85, 1.0, max(abs(place.x), abs(place.y)));
 	if (edge >= 1.0)
 		return agrees;
-	// (a third of a block on the screen at the lamp's distance: the view's own scale across and up)
-	vec2 scale = vec2(length(vec3(uViewProjection[0][0], uViewProjection[1][0], uViewProjection[2][0])),
-		length(vec3(uViewProjection[0][1], uViewProjection[1][1], uViewProjection[2][1])));
-	vec2 stride = 0.35 * scale / clip.w;
+	// (a third of a block on the screen at the lamp's distance: the view's own scale across and up, the lengths of its first
+	// two rows' first three numbers, worked out once a frame: terrain.FrameTerms, review SH6)
+	vec2 stride = 0.35 * uViewScale.xy / clip.w;
 	ivec2 size = textureSize(uDepth, 0);
 	float seen = 0.0;
 	for (int k = 0; k < 5; k++) {
@@ -478,7 +478,9 @@ void main() {
 	// Lit air is bright: it is laid over the picture at the light's own hue and at full brightness, so that it lightens
 	// whatever is behind it, the sky included. (At the brightness of a sunlit surface, as it first was, it was no brighter
 	// than the sky it was drawn against, and a shaft seen against the sky was not seen at all.)
-	vec3 shaftColour = pow(uSunColor.rgb / max(max(uSunColor.r, uSunColor.g), max(uSunColor.b, 1.0e-4)), vec3(1.0 / 2.2));
+	// (the light's hue, pow(uSunColor.rgb / max(max(uSunColor.r, uSunColor.g), max(uSunColor.b, 1.0e-4)), vec3(1.0 / 2.2)),
+	// worked out once a frame: terrain.FrameTerms, review SH6)
+	vec3 shaftColour = uShaftColour.rgb;
 	if (submerged)
 		shaftColour *= vec3(0.62, 0.92, 1.0);
 	// (the shafts over the lamps' glow over the haze)

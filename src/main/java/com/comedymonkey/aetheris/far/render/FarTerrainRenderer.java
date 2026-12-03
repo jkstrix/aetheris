@@ -1340,10 +1340,16 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	/** Draws a list's calls (made by choose or for a shadow map) from a buffer of commands: each call one buffer of quads. */
 	void drawList(DrawList list, GpuBuffer commands, GpuFramebuffer target, GpuProgram discarding, GpuProgram whole, GpuBuffer indices, GpuBuffer uniforms,
 		boolean counted) {
+		drawList(list, commands, target, discarding, whole, indices, uniforms, counted, DrawState.OPAQUE);
+	}
+
+	/** As the other drawList, with the draws' fixed settings given (the far shadow map's depth offset). */
+	void drawList(DrawList list, GpuBuffer commands, GpuFramebuffer target, GpuProgram discarding, GpuProgram whole, GpuBuffer indices, GpuBuffer uniforms,
+		boolean counted, DrawState state) {
 		for (int[] call : list.calls) {
 			GpuBuffer quads = arena.buffer(new GeometryArena.Range(call[2], 0, 0));
 			device.drawIndexedIndirect(target, call[3] != 0 ? whole : discarding, layout, quads, indices, commands, (long) call[0] * COMMAND_BYTES, call[1], List.of(),
-				List.of(new BufferBinding(3, quads), new BufferBinding(4, list.patches), new BufferBinding(5, coverBuffer)), uniforms, DrawState.OPAQUE);
+				List.of(new BufferBinding(3, quads), new BufferBinding(4, list.patches), new BufferBinding(5, coverBuffer)), uniforms, state);
 			if (counted)
 				drawCalls++;
 		}

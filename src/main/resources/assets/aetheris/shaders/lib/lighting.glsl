@@ -23,6 +23,26 @@ vec3 toLinear(vec3 c) {
 	return pow(c, vec3(2.2));
 }
 
+// The game's lightmap with no light at all, and with full block light and no sky, as light: the same for every pixel. A
+// pass drawn with lib/fullscreen.vert built with LIGHTMAP_ENDS has them from there, worked out by the same sums once for
+// the whole frame (review SH6); any other works them out here.
+#ifdef LIGHTMAP_ENDS
+flat in vec3 vLightmapNone, vLightmapFull;
+vec3 lightmapNone() {
+	return vLightmapNone;
+}
+vec3 lightmapFull() {
+	return vLightmapFull;
+}
+#else
+vec3 lightmapNone() {
+	return toLinear(lightmapColor(uLightmap, vec2(0.0)).rgb);
+}
+vec3 lightmapFull() {
+	return toLinear(lightmapColor(uLightmap, vec2(240.0, 0.0)).rgb);
+}
+#endif
+
 // Fits bright values into the screen's range: dim values are left as they are and bright ones are eased up to white.
 // (A film-like curve was used first. It deepens darks and lifts mid-tones, and measured against vanilla from the same
 // spot it made the picture a fifth to a third brighter in the middle and up to half darker at the dark end.)
@@ -412,12 +432,14 @@ bool reflectSurroundings = true;
 //   blur     0 for a sharp mirror to 1 for a surface so rough it mirrors only an average of everything
 //   skySeen  how open to the sky the place is, 0 to 1; under cover the surroundings are dark
 vec3 surroundings(vec3 direction, float blur, float skySeen) {
-	// the sky's own brightness goes with the sun's; in this scale a sunlit white surface is about 3
-	float sunStrength = max(uSunColor.r, max(uSunColor.g, uSunColor.b));
-	float brightness = 0.25 + sunStrength * 0.3;
-	vec3 horizon = toLinear(uFogColor.rgb) * brightness, overhead = toLinear(uSkyColor.rgb) * brightness;
-	// ground in the open: a dull green-grey, lit by the sun and the sky
-	vec3 ground = vec3(0.16, 0.17, 0.11) * (sunStrength * 0.8 + 0.35);
+	// The sky's own brightness goes with the sun's; in this scale a sunlit white surface is about 3. Ground in the open: a
+	// dull green-grey, lit by the sun and the sky. The three are the same for the whole frame, and are worked out once
+	// from the same numbers by the same sums (terrain.FrameTerms; review SH6), as they were here:
+	//   sunStrength = max(uSunColor.r, max(uSunColor.g, uSunColor.b)), brightness = 0.25 + sunStrength * 0.3
+	//   horizon = toLinear(uFogColor.rgb) * brightness, overhead = toLinear(uSkyColor.rgb) * brightness
+	//   ground = vec3(0.16, 0.17, 0.11) * (sunStrength * 0.8 + 0.35)
+	vec3 horizon = uSurroundHorizon.rgb, overhead = uSurroundOverhead.rgb;
+	vec3 ground = uSurroundGround.rgb;
 	float height = direction.y * (1.0 - blur);
 	// with the engine's own sky, what is above the horizon is that sky's air (not its sun: the sun's highlight is worked
 	// out apart) and the horizon is its horizon
@@ -730,31 +752,31 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 			shine += strength * reaches * highlightFrom(toLight, normal, toCamera, roughness, f0);
 			continue;
 		}
+		// The light's own numbers, taken apart from its colour and marks once a frame on the CPU (terrain.LampRecords: the
+		// same rules as lib/lamp_marks.glsl and lib/lamps.glsl's lampAt, and farLampsLight's above; review SH9 and LMP14),
+		// where every pixel it might light took them apart again.
+		int marks = int(uLampOwn[i].w + 0.5);
 		// A light from outside the engine that the game's light levels know nothing of (another mod's dynamic light: a
 		// Veil light, compat.veil.VeilLights), its marks in its blue as terrain.AddedLights writes them, 128 and up. Its
 		// light is added, as a carried light's is, and falls off and turns to a surface as Veil's own does, so a lamp lights
 		// the ground with the colour, reach and shape its maker gave it: as the cube of how far short of its reach the
 		// place is, and on a face turned from it still 0.4 of 1.4. Terrain stops it as it stops other lights (rays, or the
 		// light's shadow pictures), unless its maker asked for none to.
-		float addedMarks = floor(uLightColor[i].b / 8.0);
-		if (addedMarks > 127.5) {
-			vec3 own = uLightColor[i].rgb;
-			vec2 folded = floor(own.rg / 8.0);
-			own.rg -= folded * 8.0;
-			own.b -= addedMarks * 8.0;
-			addedMarks -= 128.0;
-			bool shadowless = mod(addedMarks, 2.0) > 0.5, alsoDrawn = mod(floor(addedMarks / 2.0), 2.0) > 0.5;
-			float cone = floor(addedMarks / 4.0);
+		if ((marks & LAMP_RECORD_ADDED) != 0) {
+			// (its own colour with the marks taken out; whether nothing is to stop it, and whether something else draws it too)
+			vec3 own = uLampHue[i].rgb;
+			bool shadowless = (marks & LAMP_RECORD_SHADOWLESS) != 0, alsoDrawn = (marks & LAMP_RECORD_ALSO_DRAWN) != 0;
 			if (alsoDrawn && !sharedLightsFall)
 				continue;
 			float left = 1.0 - away / reach;
 			float strength = left * left * left;
 			float faces;
-			if (cone > 0.5) {
+			// (its spread, nought for one that shines all round)
+			float spread = uLampHue[i].w;
+			if (spread > 0.0) {
 				// one that shines one way (a Veil area light): the way unfolded from the octahedron it was folded onto, and
 				// its light fading as Veil's does, to nothing at its spread from that way; a face is lit as Veil lights one
-				vec3 way = lampAddedWay(folded);
-				float spread = lampAddedSpread(cone);
+				vec3 way = uLampWay[i].xyz;
 				float off = acos(clamp(dot(-toLight, way), -1.0, 1.0));
 				strength *= 1.0 - smoothstep(0.0, 1.0, min(off, spread) / spread);
 				faces = (dot(normal, toLight) * 0.5 + 0.5 + 0.4) / 1.4;
@@ -797,31 +819,20 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// The light's colour comes with the way the light is thrown added to its blue, in steps of 8 (0 for all round, 1
 		// to 6 for east, west, up, down, south, north: McTerrainSource.aim). A lamp with its lens on one side gives no
 		// direct light behind the lens: one fixed under a ceiling does not light the ceiling.
-		vec3 hue = uLightColor[i].rgb;
-		float aim = floor(hue.b / 8.0);
-		hue.b -= aim * 8.0;
-		// (and 8 more for a light that wavers, lava's: each in its own time, never still and never out)
-		float wavers = 1.0;
+		// (8 more for a light that wavers, lava's: each in its own time, never still and never out; its colour comes with
+		// the marks taken out and this frame's wavering already in it, and the wavering beside it)
 		// (16 more marks a Nether portal's light, for whoever reads the lights outside the shaders)
 		// (and 32 more a beacon's)
 		// (and 64 more an End portal's)
-		if (aim > 63.5)
-			aim -= 64.0;
-		if (aim > 31.5)
-			aim -= 32.0;
-		if (aim > 15.5) {
-			aim -= 16.0;
+		vec3 hue = uLampHue[i].rgb;
+		float wavers = uLampHue[i].w;
+		if ((marks & LAMP_RECORD_PORTAL) != 0) {
 			// (a Nether portal: it takes the light of day from what is round it, and leaves its own)
 			riftShade = max(riftShade, nearness);
 		}
-		if (aim > 7.5) {
-			aim -= 8.0;
-			wavers = lampWavers(uLightPlace[i].xyz);
-			hue *= wavers;
-		}
 		float open = 1.0;
-		if (aim > 0.5) {
-			open = smoothstep(-0.3, 0.15, dot(-toLight, lampAimWay(aim)));
+		if ((marks & LAMP_RECORD_AIMED) != 0) {
+			open = smoothstep(-0.3, 0.15, dot(-toLight, uLampWay[i].xyz));
 		}
 		float guess = clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0);
 		// Near the edge of the lights chosen, a light is handed over to the far rule (lampHandOver), which farLampsLight lights
@@ -850,9 +861,9 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// (one step a block, and a street of lamps all at the top level) have everything evenly lit.
 		float left = 1.0 - away / reach;
 		float strength = left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0) * wavers;
-		// its colour as a hue at plain light's brightness, and that hue made strong
-		vec3 own = hue / max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);
-		own = max(mix(vec3(dot(own, vec3(0.299, 0.587, 0.114))), own, 2.2), 0.0);
+		// its colour as a hue at plain light's brightness, and that hue made strong (lib/lamps.glsl's lampOwnColour, once a
+		// frame on the CPU)
+		vec3 own = uLampOwn[i].rgb;
 		whole += strength * own * (0.35 + 0.65 * open);
 		// What stained glass made of this light on its way here, as rays found it: each lamp its own colour, so a red
 		// window and a blue one lit by different lamps throw red and blue, not one purple. Squared, as the one colour for
@@ -896,7 +907,7 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// corridor of lamps: bright near each, a falling away, pools of light, darker between; "prevent walls, floors
 		// and ceilings from appearing self-illuminated". An earlier attempt at the lights' own sums came out white from
 		// end to end; that one had no falling away with distance beyond the reach's, and three times this strength.)
-		vec3 full = toLinear(lightmapColor(uLightmap, vec2(240.0, 0.0)).rgb);
+		vec3 full = lightmapFull();
 		vec3 hue = colour / weight;
 		hue /= max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);
 		// (what glass made of each light is in direct already, light by light)
@@ -969,7 +980,7 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	// torch in daylight the whole hardly rises while the block light's share does, so the sky's share came out smaller,
 	// and setting a torch down made the ground round it darker by day. The owner: "when I put torches down it seems to
 	// get darker".) Where there is no block light the two sums are the same.
-	vec3 fromSky = max(toLinear(lightmapColor(uLightmap, vec2(0.0, levels.y)).rgb) - toLinear(lightmapColor(uLightmap, vec2(0.0)).rgb), 0.0);
+	vec3 fromSky = max(toLinear(lightmapColor(uLightmap, vec2(0.0, levels.y)).rgb) - lightmapNone(), 0.0);
 	vec3 carried;
 	directBlockLight(fromBlocks, levels.x / 16.0, position, normal, faceNormal, toCamera, roughness, f0, shine, carried);
 	fromBlocks += carried;
