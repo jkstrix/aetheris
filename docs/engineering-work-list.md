@@ -526,6 +526,10 @@ noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB,
   walk round players opt-in. Turning the rest off (generation off by default, or level 3 to ask) trades the far view of
   land nobody has visited for save files that do not grow: the owner's call. Also seen: pale flat oblongs on the sea round
   20000, 0 in far terrain (`run-join/screenshots/join-generated-area-2.png`), not looked into.
+- **Decided by the owner, 2026-12-03:** servers keep generating real chunks round players for their far tiles, as now
+  (settled, no change). Full DLSS Ray Reconstruction: later, not for the first release. The pale oblongs on the sea are
+  where far terrain stops at the end of the render distance: under water and over the sea it should fade into fog
+  there (to do). H1: a copy of the test world is kept in the repository (trimmed, in Git LFS: `testworld/`).
 
 **Open items, sorted 2026-12-03:** every box still unticked once the batch records were read against each one;
 the rest are ticked above as done or settled from those records.
