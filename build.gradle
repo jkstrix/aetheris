@@ -254,6 +254,9 @@ tasks.named('test', Test) {
     systemProperty 'aetheris.mainSources', file('src/main/java').absolutePath
     // ServerJarTest reads the list of what goes into the server's jar
     systemProperty 'aetheris.serverJarList', file('gradle/server-jar.txt').absolutePath
+    // the renderer's tests hold the picture as it was before SH15 (the float scene off), which -Daetheris.sceneLight=false
+    // gives back; the float scene's own shaders are compiled by SceneFloatTest whatever this says
+    systemProperty 'aetheris.sceneLight', 'false'
     inputs.file('gradle/server-jar.txt')
     // and the server's jar as the build makes it, whose compiled classes it reads too (review TD14, hole 3)
     def serverJarFile = tasks.named('serverJar', Jar).flatMap { it.archiveFile }

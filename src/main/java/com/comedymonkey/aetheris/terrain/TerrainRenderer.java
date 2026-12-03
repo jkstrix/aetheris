@@ -280,9 +280,10 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * write; and the fit, one pass over the frame. Off by default; {@code -Daetheris.sceneFloat=true} turns it on; with it
 	 * off nothing of it is made or built and every frame is drawn as before. It stays off with the relight by way of a
 	 * copy ({@code -Daetheris.relightCopy=true}, PostChain), which relights from a copy it cannot write the float scene
-	 * from. Stage 2's switch ({@code -Daetheris.sceneLight=true}, SCENE_LIGHT) turns it on as well. Read once.
+	 * from. Stage 2 (SCENE_LIGHT), on by default, turns it on as well. Read once.
 	 */
-	static final boolean SCENE_FLOAT = (Boolean.parseBoolean(System.getProperty("aetheris.sceneFloat", "false")) || Boolean.getBoolean("aetheris.sceneLight"))
+	static final boolean SCENE_FLOAT = (Boolean.parseBoolean(System.getProperty("aetheris.sceneFloat", "false"))
+		|| Boolean.parseBoolean(System.getProperty("aetheris.sceneLight", "true")))
 		&& !Boolean.getBoolean("aetheris.relightCopy");
 	/**
 	 * Whether the float scene holds light, not finished colour (review SH15, stage 2; lib/screen_fit.glsl): every pass that
@@ -306,10 +307,12 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * it (lib/screen_fit.glsl, lookUngrade). What it
 	 * costs: the fit and its undoing at every pass that writes or reads the float scene (a few dozen operations a pixel);
 	 * the clouds, the light in the air and bloom's last step read their own pixel. Implies the float scene (SCENE_FLOAT),
-	 * whose switch it turns on; off by default, {@code -Daetheris.sceneLight=true} turns it on. With it off nothing of it
+	 * whose switch it turns on. On by default since the owner saw it (2026-12-03: "a much more natural bloom and feel");
+	 * {@code -Daetheris.sceneLight=false} turns it off, and with -Daetheris.sceneFloat unset the picture is then exactly as
+	 * it was before SH15. With it off nothing of it
 	 * is built, and the float scene is stage 1's. Read once.
 	 */
-	static final boolean SCENE_LIGHT = SCENE_FLOAT && Boolean.getBoolean("aetheris.sceneLight");
+	static final boolean SCENE_LIGHT = SCENE_FLOAT && Boolean.parseBoolean(System.getProperty("aetheris.sceneLight", "true"));
 	/**
 	 * With the float scene holding light (SCENE_LIGHT): whether glass and ice are blended over the picture in light, as the
 	 * card blends them (true, the default), or in finished colour as before (false: {@code -Daetheris.sceneLightGlass=false}).
