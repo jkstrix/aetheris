@@ -110,6 +110,9 @@ neoForge {
         server {
             server()
             programArguments.add('--nogui')
+            // -PdevGameDir=folder runs the server in that folder in place of run/ (its world, eula.txt and server.properties
+            // kept apart from the dev client's)
+            if (project.hasProperty('devGameDir')) gameDirectory = project.file(project.property('devGameDir').toString())
         }
         configureEach {
             logLevel = org.slf4j.event.Level.INFO
