@@ -693,6 +693,33 @@ class TracedFrameTest {
 		}
 	}
 
+	/**
+	 * With the switch off (FrameRays.BOUNCE_TILE, review RT-A11) the bounced light is gathered a pixel at a time, drawn into
+	 * this turn's picture from the other's, as before, and the pass by groups is neither made nor run.
+	 */
+	@Test
+	void theBouncedLightIsGatheredAPixelAtATimeAsBeforeWithTheSwitchOff() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			for (int frame = 0; frame < 2; frame++) {
+				rig.frame();
+				Call bounce = rig.only("trace/bounce");
+				assertEquals("drawFullscreen", bounce.method());
+				assertEquals("tracer mirror", bounce.textures().get(0));
+				assertEquals("g-buffer/depth", bounce.textures().get(1));
+				assertTrue(bounce.textures().get(2).startsWith("g-buffer/bounced light "), bounce.textures().get(2));
+				assertEquals(TextureFormat.RGBA16F, bounce.formats().get(2));
+				assertEquals("g-buffer/normal", bounce.textures().get(3));
+				assertTrue(rig.of("trace/bounce, by groups").isEmpty(), "the pass by groups is not run");
+				String kept = bounce.textures().get(2);
+				assertEquals(kept.endsWith("0") ? kept.replace(" 0", " 1") : kept.replace(" 1", " 0"), rig.only("terrain/resolve").textures().get(16),
+					"the lighting reads this turn's picture");
+			}
+		}
+	}
+
 	/** Without lamps, with light sources off, or without rays, nothing is steadied and the lighting pass reads as before. */
 	@Test
 	void nothingIsSteadiedWithoutLampsOrRays() throws InterruptedException {

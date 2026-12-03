@@ -232,6 +232,8 @@ class EngineShadersTest {
 		compiles("trace/mirror.comp", Map.of());
 		compiles("trace/depth.comp", Map.of());
 		compiles("trace/bounce.frag", Map.of());
+		// (and the bounced light gathered by groups, FrameRays.BOUNCE_TILE)
+		compiles("trace/bounce.comp", Map.of());
 		compiles("trace/denoise.frag", Map.of());
 		compiles("trace/water.frag", Map.of());
 	}

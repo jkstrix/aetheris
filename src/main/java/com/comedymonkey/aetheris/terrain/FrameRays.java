@@ -76,12 +76,14 @@ final class FrameRays {
 	private final Frame frame;
 	// The rays' passes: the frame's depth where the tracer reads it (trace/depth.comp), the mirrored rays' starts
 	// (trace/mirror.comp) and water's surface for them (trace/water.frag), the sun's answer and the bounced light steadied
-	// over time (trace/denoise.frag, trace/bounce.frag); with light sources, the lamps' traced shadows steadied over time
-	// and their reach kept aside for the light in the air, in one pass (trace/lamps.comp); the late rays' starts
-	// (trace/late.comp) and where the water and glass are for them (trace/seethrough.frag); and the sun's traced maps made
-	// into depth textures (trace/sunmap.frag).
+	// over time (trace/denoise.frag, trace/bounce.frag, or trace/bounce.comp with BOUNCE_TILE); with light sources, the
+	// lamps' traced shadows steadied over time and their reach kept aside for the light in the air, in one pass
+	// (trace/lamps.comp); the late rays' starts (trace/late.comp) and where the water and glass are for them
+	// (trace/seethrough.frag); and the sun's traced maps made into depth textures (trace/sunmap.frag).
 	private final GpuProgram traceBounceProgram, traceDenoiseProgram, traceLampsProgram, traceMirrorProgram, traceWaterProgram, traceDepthProgram,
 		traceLateProgram, seeThroughProgram, sunMapProgram;
+	/** The bounced light gathered by groups (trace/bounce.comp), made only with BOUNCE_TILE; null otherwise. */
+	private final GpuProgram traceBounceTileProgram;
 	/** The tracer, when one is set (setTracer), and whether it has failed (traced shadows are then off until one is set again). */
 	private SunTracer sunTracer;
 	private boolean tracerFailed;
@@ -124,6 +126,16 @@ final class FrameRays {
 		return Boolean.getBoolean("aetheris.devNoLampRays");
 	}
 	private boolean sunSteadied;
+	/**
+	 * Whether bounced light is gathered by groups of 16 by 16 pixels that read their patches once into shared memory
+	 * (trace/bounce.comp; review RT-A11), where trace/bounce.frag reads 75 texels at every pixel. The same arithmetic in
+	 * the same order, but not proven the same to the bit: the fragment pass takes its place on the screen from the
+	 * full-screen triangle's interpolation where the compute pass works it out from the pixel, the driver turns a fragment's
+	 * output into half floats where the compute pass's store does, and the compiler may fuse the sums differently in the
+	 * two stages; any of these can move the last bit of a pixel now and then. So off by default until stills taken with it
+	 * on and off match exactly; {@code -Daetheris.bounceTile=true} turns it on. Read once.
+	 */
+	static final boolean BOUNCE_TILE = Boolean.getBoolean("aetheris.bounceTile");
 	/** Bounced light gathered over time, likewise two pictures turn about; and how strong it is (0 for none). */
 	private final GpuTexture[] gatheredBounce = new GpuTexture[2];
 	private final GpuFramebuffer[] gatheredBounceTarget = new GpuFramebuffer[2];
@@ -214,6 +226,9 @@ final class FrameRays {
 		this.lightmapSampler = lightmapSampler;
 		this.frame = frame;
 		traceBounceProgram = program(shaders, "trace/bounce", "lib/fullscreen.vert", "trace/bounce.frag");
+		traceBounceTileProgram = BOUNCE_TILE
+			? device.createProgram(ProgramDesc.compute("trace/bounce, by groups", GlslPreprocessor.process("trace/bounce.comp", shaders, Map.of()).source()))
+			: null;
 		traceDenoiseProgram = program(shaders, "trace/denoise", "lib/fullscreen.vert", "trace/denoise.frag");
 		traceLampsProgram = device.createProgram(ProgramDesc.compute("trace/lamps", GlslPreprocessor.process("trace/lamps.comp", shaders, Map.of()).source()));
 		traceMirrorProgram = device.createProgram(ProgramDesc.compute("trace/mirror",
@@ -495,9 +510,14 @@ final class FrameRays {
 			if (bounced != null) {
 				ensureBounce();
 				timings.begin(TerrainRenderer.BOUNCE_GATHER);
-				device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], List.of(new TextureBinding(0, bounced, layerSampler),
-					new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler),
-					new TextureBinding(3, targets.normal, layerSampler)), uniforms);
+				List<TextureBinding> bounceTextures = List.of(new TextureBinding(0, bounced, layerSampler), new TextureBinding(1, targets.depthCopy, layerSampler),
+					new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler), new TextureBinding(3, targets.normal, layerSampler));
+				// (by groups that share their reads, with BOUNCE_TILE; or a pixel at a time, as before)
+				if (traceBounceTileProgram != null)
+					device.dispatchCompute(traceBounceTileProgram, List.of(), bounceTextures, List.of(new ImageBinding(0, gatheredBounce[steadyTurn], 0)), uniforms,
+						(gatheredBounce[steadyTurn].width() + 15) / 16, (gatheredBounce[steadyTurn].height() + 15) / 16, 1);
+				else
+					device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], bounceTextures, uniforms);
 				timings.end(TerrainRenderer.BOUNCE_GATHER);
 			}
 			// the lamps' answers, while they are still in the tracer's image: steadied for the lighting pass, and kept aside
@@ -867,6 +887,8 @@ final class FrameRays {
 		if (lampsRegion != null)
 			lampsRegion.close();
 		traceBounceProgram.close();
+		if (traceBounceTileProgram != null)
+			traceBounceTileProgram.close();
 		traceWaterProgram.close();
 		traceLateProgram.close();
 		if (lateGroupsUnused != null)

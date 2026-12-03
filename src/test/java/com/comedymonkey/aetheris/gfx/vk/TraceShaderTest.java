@@ -715,6 +715,9 @@ class TraceShaderTest {
 		// (and last frame's steadied colour of the sun at 3, whose alpha says where the sun was settled: review RT-A5)
 		assertEquals(List.of(texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/depth.comp")));
 		assertEquals(List.of(texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/mirror.comp")));
+		// (the bounced light gathered by groups, FrameRays.BOUNCE_TILE: the answers, the depth, what was kept and the normals,
+		// into this turn's picture)
+		assertEquals(List.of(texture(0), texture(1), texture(2), texture(3), image(0), uniform(0)), sorted(engineCompute("trace/bounce.comp")));
 	}
 
 	@Test
