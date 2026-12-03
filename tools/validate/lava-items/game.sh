@@ -26,9 +26,11 @@ start)
   args=(runClientWorld "-Pworld=Lava Test" -PdevRemote -PdevPrefix=lava "-PdevMark=$MARK" -PdevSize=3840x2160 "-PdevGameDir=$G" --console=plain)
   [ -n "$props" ] && args+=("-PdevProps=$props")
   (cd "$root" && ./gradlew "${args[@]}" > "$L" 2>&1 &)
-  n=0
-  until grep -q "Aetheris is on\|BUILD FAILED\|Mod loading has failed\|could not start" "$L" 2>/dev/null || [ $n -ge 120 ]; do sleep 5; n=$((n+1)); done
-  grep -q "Aetheris is on" "$L" && { sleep 10; echo "game is up"; } || { echo "game did NOT come up"; grep -n "BUILD FAILED\|Mod loading has failed\|could not start" "$L" | head -3; exit 1; }
+  # (up when the dev remote, which runs only in a world, answers)
+  n=0; ping="$D/0-ping.txt"
+  until [ -e "$ping.done" ] || grep -q "BUILD FAILED\|Mod loading has failed\|could not start" "$L" 2>/dev/null || [ $n -ge 120 ]; do
+    [ -e "$ping" ] || echo "wait 1" > "$ping"; sleep 5; n=$((n+1)); done
+  [ -e "$ping.done" ] && { sleep 10; echo "game is up"; } || { echo "game did NOT come up"; grep -n "BUILD FAILED\|Mod loading has failed\|could not start" "$L" | head -3; exit 1; }
   ;;
 run)
   name=$(basename "$2" .txt); f="$D/$(date +%s%N)-$name.txt"
