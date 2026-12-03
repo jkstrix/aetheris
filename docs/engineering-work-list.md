@@ -283,6 +283,15 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
+### Presenting fixes, 2026-12-03: built, to be tested with the far-terrain changes
+
+The owner's reports: the window's frame and the taskbar vanish when the game is maximised (not full screen) until the
+Windows key; the red loading screen sometimes stays frozen until switching away and back. Done: swapchains refuse
+exclusive full screen where offered (`18ca963`, `-Daetheris.allowFullScreenExclusive=true` leaves it to the driver);
+presenting through Vulkan starts once the loading screen is gone (`71e0f73`, `-Daetheris.presentAfterLoading=false`);
+the presenting window shown at once when made (`7717f85`). Test: a validation run, then the owner maximises and starts
+the game a few times.
+
 ### Batch 13: merged and measured 2026-12-03
 
 Measured on `9049432` (the check's new hills-at-dusk place): the five default-on items switched back against the
