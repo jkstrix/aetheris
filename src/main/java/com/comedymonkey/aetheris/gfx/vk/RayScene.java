@@ -1887,6 +1887,14 @@ final class RayScene {
 	}
 
 	/**
+	 * Whether no structure waits to be built (build): with one waiting, a later frame's top level may hold what this one's
+	 * does not, though nothing more is given (review RT-A3; TracedSun.sceneChanges).
+	 */
+	boolean settled() {
+		return sections.nextPending() == null && moving.nextPending() == null && far.nextPending() == null;
+	}
+
+	/**
 	 * Builds the structures waiting, sections' first and then moving ones', as many as this frame has room for; what is
 	 * to be copied (stained glass, moving structures' meshes) goes to the GPU first.
 	 *

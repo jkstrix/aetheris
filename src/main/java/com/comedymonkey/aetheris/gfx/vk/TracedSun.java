@@ -416,11 +416,13 @@ public final class TracedSun implements SunTracer {
 
 	@Override
 	public void setBlockEntities(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {
+		sceneChanges++;
 		scene.setBlockEntities(corners, quadCount, anchorX, anchorY, anchorZ);
 	}
 
 	@Override
 	public void setParts(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {
+		sceneChanges++;
 		scene.setParts(corners, quadCount, anchorX, anchorY, anchorZ);
 	}
 
@@ -431,16 +433,31 @@ public final class TracedSun implements SunTracer {
 
 	@Override
 	public void setBlockEntities(ByteBuffer corners, ByteBuffer looks, int quadCount, double anchorX, double anchorY, double anchorZ) {
+		sceneChanges++;
 		scene.setBlockEntities(corners, looks, quadCount, anchorX, anchorY, anchorZ);
 	}
 
 	@Override
 	public void setParts(ByteBuffer corners, ByteBuffer looks, int quadCount, double anchorX, double anchorY, double anchorZ) {
+		sceneChanges++;
 		scene.setParts(corners, looks, quadCount, anchorX, anchorY, anchorZ);
+	}
+
+	/**
+	 * Counts every change given of what the sun's maps' rays can meet, and every frame that leaves a structure waiting to
+	 * be built (sceneChanges, review RT-A3): each scene method but the entities' (the maps' rays pass entities,
+	 * MASK_NOT_ENTITIES in vk/traced_light.comp's sunMaps), whether or not what it gives differs.
+	 */
+	private long sceneChanges;
+
+	@Override
+	public long sceneChanges() {
+		return sceneChanges;
 	}
 
 	@Override
 	public void setAtlas(ByteBuffer pixels, int atlasWidth, int atlasHeight) {
+		sceneChanges++;
 		if (closed)
 			return;
 		long bytes = (long) atlasWidth * atlasHeight * 4;
@@ -503,46 +520,81 @@ public final class TracedSun implements SunTracer {
 
 	@Override
 	public void sectionStored(long section, GpuBuffer meshBuffer, long meshOffset, int solidVertices, int holedVertices, ByteBuffer blended, int blendedCount) {
+		sceneChanges++;
 		scene.sectionStored(section, meshBuffer, meshOffset, solidVertices, holedVertices, blended, blendedCount);
 	}
 
 	@Override
 	public void sectionReleased(long section) {
+		sceneChanges++;
 		scene.sectionReleased(section);
 	}
 
 	@Override
 	public void structureStored(long structure, ByteBuffer mesh, int vertexCount, ByteBuffer blended, int blendedCount) {
+		sceneChanges++;
 		scene.structureStored(structure, mesh, vertexCount, blended, blendedCount);
 	}
 
 	@Override
 	public void farStored(long patch, ByteBuffer mesh, int quadCount, int level, long originX, long originZ) {
+		sceneChanges++;
 		scene.farStored(patch, mesh, quadCount, level, originX, originZ);
 	}
 
 	@Override
 	public void farShown(long patch, int how) {
+		sceneChanges++;
 		scene.farShown(patch, how);
 	}
 
 	@Override
 	public void farReleased(long patch) {
+		sceneChanges++;
 		scene.farReleased(patch);
 	}
 
 	@Override
 	public void farCover(ByteBuffer cover, float coverBlocks, float clearBlocks, float topY) {
+		// (given every frame far terrain is in the rays' world: a change only when it says something else, sceneChanges)
+		if (coverChanged(cover, coverBlocks, clearBlocks, topY))
+			sceneChanges++;
 		scene.farCover(cover, coverBlocks, clearBlocks, topY);
+	}
+
+	/** Far terrain's cover as last given (farCover), as RayScene keeps it: its first 2048 bytes, and its three numbers. */
+	private final byte[] coverGiven = new byte[2048], coverNow = new byte[2048];
+	private boolean coverWasGiven, coverHad;
+	private float coverBlocksGiven, clearBlocksGiven, topGiven;
+
+	/** Whether far terrain's cover says something other than when it was last given; it is kept as given now. */
+	private boolean coverChanged(ByteBuffer cover, float coverBlocks, float clearBlocks, float topY) {
+		boolean had = cover != null;
+		int bytes = had ? Math.min(cover.capacity(), coverNow.length) : 0;
+		java.util.Arrays.fill(coverNow, (byte) 0);
+		if (had)
+			cover.get(0, coverNow, 0, bytes);
+		boolean changed = !coverWasGiven || had != coverHad || Float.floatToIntBits(coverBlocks) != Float.floatToIntBits(coverBlocksGiven)
+			|| Float.floatToIntBits(clearBlocks) != Float.floatToIntBits(clearBlocksGiven) || Float.floatToIntBits(topY) != Float.floatToIntBits(topGiven)
+			|| !java.util.Arrays.equals(coverNow, coverGiven);
+		System.arraycopy(coverNow, 0, coverGiven, 0, coverNow.length);
+		coverWasGiven = true;
+		coverHad = had;
+		coverBlocksGiven = coverBlocks;
+		clearBlocksGiven = clearBlocks;
+		topGiven = topY;
+		return changed;
 	}
 
 	@Override
 	public void structurePlaced(long structure, float[] rotation, double x, double y, double z) {
+		sceneChanges++;
 		scene.structurePlaced(structure, rotation, x, y, z);
 	}
 
 	@Override
 	public void structureReleased(long structure) {
+		sceneChanges++;
 		scene.structureReleased(structure);
 	}
 
@@ -887,6 +939,9 @@ public final class TracedSun implements SunTracer {
 			if (stamping)
 				vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 1);
 			boolean fromArena = scene.build(commandBuffer, slot);
+			// (with a structure still waiting, the next frame's top level may differ with nothing more given: sceneChanges)
+			if (!scene.settled())
+				sceneChanges++;
 			if (stamping)
 				vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 2);
 			scene.buildShapes(commandBuffer, stack, slot);
