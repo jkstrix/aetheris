@@ -227,4 +227,24 @@ class EyeAdaptationTest {
 			stops[frame] = eye.update(frame / 60.0, frame < 100 ? USUAL_DAY : frame < 200 ? TORCHLIT_CAVE : LAVA, frame < 150 ? DAY : NIGHT, 0);
 		return stops;
 	}
+
+	/**
+	 * One made anew, as integration.AutoExposure makes it with each engine and whenever it stops (review TD18), follows
+	 * every scene, step for step, exactly as one that is reset does.
+	 */
+	@Test
+	void oneMadeAnewIsAsOneReset() {
+		EyeAdaptation reset = new EyeAdaptation(DAY, NIGHT);
+		for (int frame = 0; frame < 90; frame++)
+			reset.update(frame / 60.0, frame < 40 ? TORCHLIT_CAVE : LAVA, NIGHT, 0.3);
+		reset.reset();
+		EyeAdaptation made = new EyeAdaptation(DAY, NIGHT);
+		assertEquals(made.stops(), reset.stops());
+		assertEquals(Double.doubleToLongBits(made.sceneLog2()), Double.doubleToLongBits(reset.sceneLog2()));
+		for (int frame = 0; frame < 300; frame++) {
+			double seconds = 40 + frame / 60.0, scene = frame % 7 == 3 ? Double.NaN : frame < 100 ? USUAL_DAY : frame < 200 ? TORCHLIT_CAVE : LAVA;
+			double rule = frame < 150 ? DAY : NIGHT;
+			assertEquals(Double.doubleToLongBits(made.update(seconds, scene, rule, 0)), Double.doubleToLongBits(reset.update(seconds, scene, rule, 0)), "frame " + frame);
+		}
+	}
 }

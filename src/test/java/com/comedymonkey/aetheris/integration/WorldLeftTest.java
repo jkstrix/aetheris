@@ -52,6 +52,18 @@ class WorldLeftTest {
 		assertTrue(guest.contains("context = null;"), "Flywheel's frame, with the world in it");
 	}
 
+	/**
+	 * Automatic exposure's eye is one object, made anew when the engine is (seen by identity) and when automatic exposure
+	 * stops, in place of fields set back one by one (review TD18).
+	 */
+	@Test
+	void theEyeOfAutomaticExposureIsOneObjectMadeAnewWithTheEngine() throws IOException {
+		String exposure = read("integration/AutoExposure.java");
+		assertTrue(body(exposure, "static void frameStarted(Minecraft mc)").contains("if (engine != eye.engine) { eye = new Eye(engine); failed = null; }"));
+		assertTrue(body(exposure, "private static void stop(Engine engine)").contains("eye = new Eye(eye.engine);"));
+		assertFalse(exposure.contains("restart()") || exposure.contains("engineFor") || exposure.contains("EYE."), "no reset of its own");
+	}
+
 	@Test
 	void theCapturesAreMadeOnlyOnceThereHasBeenATracer() throws IOException {
 		String client = read("integration/AetherisClient.java");
