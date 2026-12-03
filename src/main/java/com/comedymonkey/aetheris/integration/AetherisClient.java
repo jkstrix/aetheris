@@ -547,6 +547,8 @@ public final class AetherisClient {
 		renderer.timings().setWanted(timed);
 		controller.engine().upscaler().timings().setWanted(timed);
 		renderer.setPbrAtlases(McPbrAtlases.latest());
+		// far water as see-through as the water texture near water is drawn with
+		renderer.setWaterOpacity(com.comedymonkey.aetheris.integration.far.capture.client.ClientFarCapture.waterOpacity());
 		// The eye closes against glare: looking towards the sun the whole picture is made less bright, over about a second,
 		// and opens again looking away. Only by day, and only while the engine draws the sky.
 		org.joml.Vector3f look = mc.gameRenderer.getMainCamera().getLookVector();

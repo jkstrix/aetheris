@@ -77,7 +77,8 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// How many of the frame's rays were sent (gfx.vk.TracedSun's setRayShares, docs/phases/15-cost-of-the-frames-rays.md):
 	// x: 2 when each pixel's rays asked about half the lamps this frame, 1 when they asked about all of them, y: which half,
 	// a pixel in column c having asked about lamp i where c + i + y is even (0 or 1). (This was a member kept unused, so
-	// that those after it keep their places.)
+	// that those after it keep their places.) z: how opaque the game's water texture is on average, 0 to 1, for far water
+	// (terrain/resolve.frag), 0 for the constant it had.
 	vec4 uRayShares;
 	// x: 1 when far terrain was in this frame's rays (docs/phases/14-far-terrain-in-the-ray-scene.md), so that far terrain's
 	// pixels too read the traced answer (it once said whether there was an entity shadow map), y: 1 when the sun's shadows

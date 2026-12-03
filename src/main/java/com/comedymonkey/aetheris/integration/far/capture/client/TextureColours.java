@@ -230,6 +230,20 @@ public final class TextureColours implements FarMaterials.Colours {
 		return FarMaterials.colours(pack(top), pack(side));
 	}
 
+	/**
+	 * How opaque the game's still water texture is on average, 0 to 1, as near water draws it texel by texel; or -1 if it
+	 * is not known. For far water, which must be as see-through as the near water it joins.
+	 */
+	public float waterOpacity() {
+		try {
+			TextureAtlasSprite sprite = source.get(IClientFluidTypeExtensions.of(net.minecraft.world.level.material.Fluids.WATER).getStillTexture());
+			float[] average = sprite == null ? null : averages.get(sprite);
+			return average == null || average[3] <= 0 ? -1 : average[3];
+		} catch (RuntimeException e) {
+			return -1;
+		}
+	}
+
 	/** Lays the textures of one face of a model over what is in {@code into}. */
 	private void face(float[] into, BakedModel model, List<BakedQuad> loose, BlockState state, Direction direction, Tint tint, RandomSource random) {
 		float[] face = new float[4];

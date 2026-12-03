@@ -49,8 +49,10 @@ layout(location = 0) out vec4 fragColor;
 #include "lib/water.glsl"
 #include "lib/water_bed.glsl"
 
-// How see-through the game's water texture is: what terrain/forward.frag reads from the texture for near water.
-const float WATER_SOLID = 0.7;
+// How see-through the game's water texture is: what terrain/forward.frag reads from the texture for near water. Its
+// average, as the renderer has it from the textures (uRayShares.z), and otherwise the constant it was.
+const float WATER_SOLID_BEFORE = 0.7;
+#define WATER_SOLID (uRayShares.z > 0.0 ? uRayShares.z : WATER_SOLID_BEFORE)
 
 // Far terrain's water (far/terrain.frag marks it in the normal layer's third number), as terrain/forward.frag draws
 // near water over deep water, step for step: the same sheen in lanes, the same mirroring of the sky and of the screen,

@@ -356,6 +356,21 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	private final FarTerrainRenderer far;
+	/**
+	 * How see-through far water is drawn (terrain/resolve.frag, farWater): the average opacity of the game's water texture
+	 * as the resource packs give it (setWaterOpacity), which near water reads texel by texel. Until it is known, that of
+	 * the mod's own water texture, whose alpha is 180 throughout. Far water used the constant 0.7 (left from review SH22).
+	 * {@code -Daetheris.farWaterFromTexture=false} draws it with 0.7 again. Read once.
+	 */
+	private static final boolean WATER_OPACITY_FROM_TEXTURE = Boolean.parseBoolean(System.getProperty("aetheris.farWaterFromTexture", "true"));
+	private float waterOpacity = 180f / 255f;
+
+	/** Sets the water texture's average opacity, 0 to 1, for far water; a number outside that (not known yet) is passed over. */
+	public void setWaterOpacity(float opacity) {
+		if (opacity > 0 && opacity <= 1)
+			waterOpacity = opacity;
+	}
+
 	/** Whether the far shadow map may be read this frame; and whether far terrain was answered by rays last frame (farTraced). */
 	private boolean farShadowActive, farTracedLast;
 	private final Matrix4f farShadowBuilding = new Matrix4f();
@@ -1909,6 +1924,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		lights.putUniforms(u, view, settings);
 		u.putFloat(FrameUniforms.DEPTH_SCALE, view.depthScale()).putFloat(FrameUniforms.DEPTH_SCALE + 4, view.depthOffset()).putFloat(FrameUniforms.DEPTH_SCALE + 8, settings.volumetric()).putFloat(FrameUniforms.DEPTH_SCALE + 12, rays.lateRays() != null ? 1 : 0);
 		rays.putUniforms(u, settings, farTraced());
+		u.putFloat(FrameUniforms.RAY_SHARES + 8, WATER_OPACITY_FROM_TEXTURE ? waterOpacity : 0);
 		for (int i = 0; i < 4; i++)
 			u.putFloat(FrameUniforms.BEND_HEAT + i * 4, bendHeat[i]).putFloat(FrameUniforms.BEND_PORTAL + i * 4, bendPortal[i]);
 		shadows.putUniforms(u, settings);

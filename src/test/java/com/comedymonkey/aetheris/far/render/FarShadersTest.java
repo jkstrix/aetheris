@@ -185,4 +185,19 @@ class FarShadersTest {
 		field.setAccessible(true);
 		return field.get(null);
 	}
+
+	@Test
+	void farWaterIsAsSeeThroughAsTheWaterTextureTheRendererGivesAndOtherwiseAsBefore() throws IOException {
+		// (left from review SH22) the lighting pass reads the water texture's opacity from the frame's numbers, where the
+		// renderer puts it, and the constant it had where nothing is put; and nothing else writes over it
+		compiles("terrain/resolve.frag", Map.of("FAR_SHADOWS", ""));
+		String resolve = Files.readString(ROOT.resolve("terrain/resolve.frag")).replaceAll("\\s+", " ");
+		assertTrue(resolve.contains("const float WATER_SOLID_BEFORE = 0.7; #define WATER_SOLID (uRayShares.z > 0.0 ? uRayShares.z : WATER_SOLID_BEFORE)"));
+		assertTrue(resolve.contains("overMirrored(scattered, WATER_SOLID, reflected, strength, alpha)"));
+		Path java = Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/terrain");
+		String renderer = Files.readString(java.resolve("TerrainRenderer.java")), rays = Files.readString(java.resolve("FrameRays.java"));
+		assertTrue(renderer.contains("u.putFloat(FrameUniforms.RAY_SHARES + 8, WATER_OPACITY_FROM_TEXTURE ? waterOpacity : 0);"));
+		assertTrue(renderer.contains("private float waterOpacity = 180f / 255f;"), "the mod's own water texture's until the textures are read");
+		assertFalse(rays.contains("RAY_SHARES + 8,"), "the rays' numbers leave it alone");
+	}
 }

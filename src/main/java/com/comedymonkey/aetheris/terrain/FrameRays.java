@@ -830,7 +830,8 @@ final class FrameRays {
 		u.putFloat(FrameUniforms.ENTITY_SHADOW + 4, tracedLight != null ? 1 : 0).putFloat(FrameUniforms.ENTITY_SHADOW + 8, tracedMirror != null ? 1 : 0)
 			.putFloat(FrameUniforms.ENTITY_SHADOW + 12, bounceTraced ? settings.tracedBounce() : 0);
 		u.putFloat(FrameUniforms.RAY_SHARES, tracedLight != null && lampsHalf >= 0 ? 2 : 1).putFloat(FrameUniforms.RAY_SHARES + 4, Math.max(lampsHalf, 0))
-			.putFloat(FrameUniforms.RAY_SHARES + 8, 0).putFloat(FrameUniforms.RAY_SHARES + 12, 0);
+			.putFloat(FrameUniforms.RAY_SHARES + 12, 0);
+		// (RAY_SHARES + 8 is far water's opacity, which the renderer writes: TerrainRenderer.setWaterOpacity)
 		putLamps(u, FrameUniforms.LAMPS, settings);
 	}
 

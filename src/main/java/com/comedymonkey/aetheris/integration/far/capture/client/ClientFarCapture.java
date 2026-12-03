@@ -57,6 +57,8 @@ public final class ClientFarCapture {
 	private static volatile Registry<Biome> biomes;
 	private static ClientLevel biomesOf;
 	private static TextureColours colours;
+	/** The water texture's average opacity from the textures last read, or -1 before any (TextureColours.waterOpacity). */
+	private static float waterOpacity = -1;
 	private static final DirtyChunks dirty = new DirtyChunks(QUIET_TICKS, LONGEST_TICKS);
 	private static final LongArrayList again = new LongArrayList();
 	/** The world the waiting chunks are in. */
@@ -78,6 +80,11 @@ public final class ClientFarCapture {
 		NeoForge.EVENT_BUS.addListener(ClientFarCapture::chunkUnloaded);
 		NeoForge.EVENT_BUS.addListener(ClientFarCapture::levelUnloaded);
 		NeoForge.EVENT_BUS.addListener(ClientFarCapture::ticked);
+	}
+
+	/** How opaque the game's water texture is on average, from the textures last read; -1 before any. Main thread. */
+	public static float waterOpacity() {
+		return waterOpacity;
 	}
 
 	/** What capture has cost so far, or null before the first world. Any thread. */
@@ -159,6 +166,7 @@ public final class ClientFarCapture {
 						mark(level, at.x + x, at.z + z);
 			}
 			colours = TextureColours.read(mc);
+			waterOpacity = colours.waterOpacity();
 			FarMaterials materials = new FarMaterials(colours);
 			if (capture == null)
 				capture = new ChunkCapture("capture", workerThreads(), WAITING_LIMIT, materials);
