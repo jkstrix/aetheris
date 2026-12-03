@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.dlss;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -133,11 +133,27 @@ class DlssTest {
 	}
 
 	@Test
+	void everyNativeMethodIsOneTheBridgeDefinesUnderTheClassesOwnName() throws java.io.IOException {
+		// (review TD16: the bridge's functions are named by the Java class's binary name, so moving NgxBridge to another
+		// package moves them too; a method the library does not define under that name fails only when it is called)
+		Path main = Path.of(System.getProperty("aetheris.mainSources"));
+		String bridge = java.nio.file.Files.readString(main.getParent().getParent().getParent().resolve("native/aetheris_dlss.cpp"));
+		String prefix = "Java_" + NgxBridge.class.getName().replace('_', '\u0001').replace('.', '_').replace("\u0001", "_1") + "_";
+		int natives = 0;
+		for (java.lang.reflect.Method method : NgxBridge.class.getDeclaredMethods())
+			if (java.lang.reflect.Modifier.isNative(method.getModifiers())) {
+				natives++;
+				assertTrue(bridge.contains(" " + prefix + method.getName() + "("), method.getName() + " is not defined by the bridge as " + prefix + method.getName());
+			}
+		assertEquals(natives, bridge.split("JNIEXPORT ", -1).length - 1, "the bridge defines exactly the native methods NgxBridge declares");
+	}
+
+	@Test
 	void theMaskOfPixelsToLeanOnThisFrameIsHandedOverAsTheBridgeReadsItAndMarksWhatTheMotionPassDoesNotTrust() throws java.io.IOException {
 		// (review VK9) the bridge's version moved with its arrays, and Java builds them as long as the bridge reads them
 		Path main = Path.of(System.getProperty("aetheris.mainSources"));
 		String bridge = java.nio.file.Files.readString(main.getParent().getParent().getParent().resolve("native/aetheris_dlss.cpp"));
-		String dlss = java.nio.file.Files.readString(main.resolve("com/comedymonkey/aetheris/gfx/vk/Dlss.java")).replaceAll("\\s+", " ");
+		String dlss = java.nio.file.Files.readString(main.resolve("com/comedymonkey/aetheris/dlss/Dlss.java")).replaceAll("\\s+", " ");
 		assertTrue(bridge.contains("constexpr jint ABI_VERSION = " + NgxBridge.ABI_VERSION + ";"));
 		assertTrue(bridge.contains("env->GetLongArrayRegion(handles, 0, 12, h);") && bridge.contains("env->GetIntArrayRegion(ints, 0, 20, i);"));
 		assertEquals(12, elements(dlss, "long[] handles = {"));

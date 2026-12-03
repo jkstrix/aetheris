@@ -10,7 +10,7 @@ import java.nio.ByteOrder;
 
 import org.junit.jupiter.api.Test;
 
-import com.comedymonkey.aetheris.gfx.vk.DlssFiles;
+import com.comedymonkey.aetheris.dlss.DlssFiles;
 
 /**
  * The ray reconstruction spike's self-test, all that needs no graphics card: its switch, the noise it puts on the

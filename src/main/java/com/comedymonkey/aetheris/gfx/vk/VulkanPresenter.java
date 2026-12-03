@@ -19,6 +19,8 @@ import org.lwjgl.vulkan.VkPresentInfoKHR;
 import org.lwjgl.vulkan.VkSubmitInfo;
 
 import com.comedymonkey.aetheris.diag.WholeFrame;
+import com.comedymonkey.aetheris.dlss.FrameGeneration;
+import com.comedymonkey.aetheris.dlss.GenerationCamera;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46FrameCopy;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
 

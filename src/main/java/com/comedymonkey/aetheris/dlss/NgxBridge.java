@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.dlss;
 
 /**
  * The mod's native library, {@value DlssFiles#NATIVE_NAME}: thin calls into NVIDIA's NGX for Vulkan (native/aetheris_dlss.cpp

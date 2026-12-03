@@ -27,7 +27,7 @@ import org.slf4j.LoggerFactory;
  * objects are not tied to the thread that made them, so what the work creates is used from the render thread
  * afterwards.
  */
-final class LargeStackThread {
+public final class LargeStackThread {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	/** Room for a few thousand extension entries. */
 	private static final int STACK_BYTES = 4 << 20;
@@ -35,7 +35,7 @@ final class LargeStackThread {
 	private LargeStackThread() {}
 
 	/** Runs {@code work} on a thread with a large scratch stack and returns what it returned, or throws what it threw. */
-	static <T> T call(Supplier<T> work) {
+	public static <T> T call(Supplier<T> work) {
 		AtomicReference<T> result = new AtomicReference<>();
 		AtomicReference<Throwable> failure = new AtomicReference<>();
 		Thread thread = new Thread(() -> {

@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.dlss;
 
 /**
  * The sub-pixel jitter DLSS asks for (DLSS programming guide, section 3.7): a Halton sequence in bases 2 and 3, cycled

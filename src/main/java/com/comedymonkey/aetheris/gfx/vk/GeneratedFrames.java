@@ -14,6 +14,9 @@ import org.lwjgl.vulkan.VkImageMemoryBarrier;
 import org.lwjgl.vulkan.VkMemoryBarrier;
 import org.lwjgl.vulkan.VkSubmitInfo;
 
+import com.comedymonkey.aetheris.dlss.Dlss;
+import com.comedymonkey.aetheris.dlss.FrameGeneration;
+import com.comedymonkey.aetheris.dlss.GenerationCamera;
 import com.comedymonkey.aetheris.gfx.api.BufferDesc;
 import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
@@ -49,7 +52,7 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * Render thread for everything but {@link #generated}, {@link #real}, {@link #evaluated} and {@link #leftOut}, which the
  * presenting thread reads for a set handed to it.
  */
-final class GeneratedFrames implements AutoCloseable {
+public final class GeneratedFrames implements AutoCloseable {
 	/** Sets of outputs that turn about: one being shown while the next is made. */
 	static final int SETS = 2;
 	private static final int FORMAT = VK_FORMAT_R8G8B8A8_UNORM;
@@ -145,7 +148,7 @@ final class GeneratedFrames implements AutoCloseable {
 	 * without the buffer device address feature cannot make such a buffer; NGX asks for the feature's extension, so the
 	 * device frame generation runs on has it.
 	 */
-	static int leftOutUsage(boolean deviceAddressesBuffers) {
+	public static int leftOutUsage(boolean deviceAddressesBuffers) {
 		return VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT
 			| (deviceAddressesBuffers ? org.lwjgl.vulkan.VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0);
 	}

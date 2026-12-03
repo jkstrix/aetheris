@@ -10,18 +10,18 @@ import java.util.Set;
 
 import org.lwjgl.system.MemoryUtil;
 
+import com.comedymonkey.aetheris.dlss.Dlss;
+import com.comedymonkey.aetheris.dlss.DlssFiles;
+import com.comedymonkey.aetheris.dlss.DlssJitter;
+import com.comedymonkey.aetheris.dlss.DlssQuality;
+import com.comedymonkey.aetheris.dlss.Ngx;
+import com.comedymonkey.aetheris.dlss.RayReconstruction;
 import com.comedymonkey.aetheris.gfx.api.DeviceLink;
 import com.comedymonkey.aetheris.gfx.api.FramebufferDesc;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuFramebuffer;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
-import com.comedymonkey.aetheris.gfx.vk.Dlss;
-import com.comedymonkey.aetheris.gfx.vk.DlssFiles;
-import com.comedymonkey.aetheris.gfx.vk.DlssJitter;
-import com.comedymonkey.aetheris.gfx.vk.DlssQuality;
-import com.comedymonkey.aetheris.gfx.vk.Ngx;
-import com.comedymonkey.aetheris.gfx.vk.RayReconstruction;
 import com.comedymonkey.aetheris.gfx.vk.SharedDevices;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 import com.comedymonkey.aetheris.memory.MemoryCategory;

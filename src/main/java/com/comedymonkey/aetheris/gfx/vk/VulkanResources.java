@@ -47,11 +47,11 @@ public final class VulkanResources {
 			this.release = release;
 		}
 
-		String label() {
+		public String label() {
 			return label;
 		}
 
-		boolean isOpen() {
+		public boolean isOpen() {
 			return release != null;
 		}
 

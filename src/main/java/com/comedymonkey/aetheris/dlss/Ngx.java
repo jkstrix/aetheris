@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.dlss;
 
 import static org.lwjgl.vulkan.VK10.vkGetInstanceProcAddr;
 
@@ -9,6 +9,8 @@ import org.lwjgl.vulkan.VK;
 import org.lwjgl.vulkan.VkInstance;
 
 import com.comedymonkey.aetheris.gfx.api.GpuResource;
+import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
+import com.comedymonkey.aetheris.gfx.vk.VulkanResources;
 
 /**
  * NVIDIA's NGX started on one Vulkan device: what DLSS Super Resolution ({@link Dlss}) and DLSS Frame Generation

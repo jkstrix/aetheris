@@ -1793,7 +1793,7 @@ public final class VulkanDevice implements ComputeDevice {
 		return physical;
 	}
 
-	VkInstance instance() {
+	public VkInstance instance() {
 		return instance;
 	}
 
@@ -1806,7 +1806,7 @@ public final class VulkanDevice implements ComputeDevice {
 	 * Records commands of this package's own: into the batch being gathered, to run with it, or outside a batch in a
 	 * submission of their own that is waited for. For work handed to a library that records into a command buffer (NGX).
 	 */
-	void record(Consumer<VkCommandBuffer> record) {
+	public void record(Consumer<VkCommandBuffer> record) {
 		requireOpen();
 		if (batch != null)
 			record.accept(batch);
@@ -1903,7 +1903,7 @@ public final class VulkanDevice implements ComputeDevice {
 	 * wait fails (the device lost, or out of memory) that is logged and the caller lets go anyway, which a lost device
 	 * allows; what was submitted is not freed, since the GPU may not have finished with it.
 	 */
-	void waitIdleUnlessClosing() {
+	public void waitIdleUnlessClosing() {
 		if (closed)
 			return;
 		int result;
@@ -2123,7 +2123,7 @@ public final class VulkanDevice implements ComputeDevice {
 	 * @throws IllegalStateException when OpenGL's adapter is known and no Vulkan device is it (a laptop drawing on its
 	 *                               integrated card, two cards, or a Vulkan driver other than OpenGL's), naming both sides
 	 */
-	static VkPhysicalDevice openGlPhysicalDevice(VkInstance instance, VkPhysicalDeviceProperties properties, MemoryStack stack) {
+	public static VkPhysicalDevice openGlPhysicalDevice(VkInstance instance, VkPhysicalDeviceProperties properties, MemoryStack stack) {
 		PointerBuffer devices = physicalDevices(instance, stack);
 		Gl46DeviceIdentity openGl = Gl46DeviceIdentity.forVulkanMatching();
 		if (openGl == null) {

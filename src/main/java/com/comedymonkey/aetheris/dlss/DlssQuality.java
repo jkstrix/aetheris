@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.dlss;
 
 /**
  * DLSS's quality modes: how much smaller than the output the world is drawn. NGX is asked for the render size of each

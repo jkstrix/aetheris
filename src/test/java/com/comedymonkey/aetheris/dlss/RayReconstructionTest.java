@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.dlss;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -156,11 +156,11 @@ class RayReconstructionTest {
 		assertTrue(bridge.replaceAll("\\s+", " ").contains(
 			"NGX_VULKAN_CREATE_DLSS_EXT1(context->device, reinterpret_cast<VkCommandBuffer>(commandBuffer), 1, 1, &feature, context->parameters, &create);"));
 		// every native method Java declares for it is one the bridge defines
-		String java = Files.readString(main.resolve("com/comedymonkey/aetheris/gfx/vk/NgxBridge.java"));
+		String java = Files.readString(main.resolve("com/comedymonkey/aetheris/dlss/NgxBridge.java"));
 		for (String method : List.of("reconstructionCapabilities", "reconstructionOptimalSettings", "reconstructionStats", "reconstructionCreate", "reconstructionEvaluate",
 			"reconstructionRelease")) {
 			assertTrue(java.contains("static native ") && java.contains(" " + method + "("), method);
-			assertTrue(bridge.contains("Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_" + method + "("), method);
+			assertTrue(bridge.contains("Java_com_comedymonkey_aetheris_dlss_NgxBridge_" + method + "("), method);
 		}
 	}
 

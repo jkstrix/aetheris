@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.dlss;
 
 import static org.lwjgl.vulkan.VK10.*;
 
@@ -26,6 +26,13 @@ import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
 
 import com.comedymonkey.aetheris.gfx.api.GpuResource;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
+import com.comedymonkey.aetheris.gfx.vk.Image;
+import com.comedymonkey.aetheris.gfx.vk.ImageView;
+import com.comedymonkey.aetheris.gfx.vk.LargeStackThread;
+import com.comedymonkey.aetheris.gfx.vk.Texture;
+import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
+import com.comedymonkey.aetheris.gfx.vk.VulkanFormats;
+import com.comedymonkey.aetheris.gfx.vk.VulkanResources;
 
 /**
  * NVIDIA's DLSS Super Resolution on the mod's own Vulkan device (docs/architecture/13-upscaling-and-frame-generation.md,

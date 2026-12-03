@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.dlss;
 
 import static org.lwjgl.vulkan.VK10.*;
 
@@ -13,6 +13,9 @@ import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
 
 import com.comedymonkey.aetheris.gfx.api.GpuResource;
+import com.comedymonkey.aetheris.gfx.vk.Image;
+import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
+import com.comedymonkey.aetheris.gfx.vk.VulkanResources;
 
 /**
  * NVIDIA's DLSS Ray Reconstruction on the mod's own Vulkan device, called through NGX's own interface (the DLSS SDK's

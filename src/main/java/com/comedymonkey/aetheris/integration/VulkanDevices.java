@@ -10,10 +10,10 @@ import java.util.concurrent.CompletableFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.comedymonkey.aetheris.dlss.Dlss;
+import com.comedymonkey.aetheris.dlss.DlssFiles;
+import com.comedymonkey.aetheris.dlss.Ngx;
 import com.comedymonkey.aetheris.gfx.vk.DeviceShare;
-import com.comedymonkey.aetheris.gfx.vk.Dlss;
-import com.comedymonkey.aetheris.gfx.vk.DlssFiles;
-import com.comedymonkey.aetheris.gfx.vk.Ngx;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 
 import net.minecraft.client.Minecraft;
@@ -229,7 +229,7 @@ final class VulkanDevices {
 
 	/**
 	 * NGX started on the device as it is now, for DLSS and frame generation to share: NVIDIA's library is started once for
-	 * each device (gfx.vk.Ngx says where the guides say so). Started on the first asking, with the libraries of whichever
+	 * each device (dlss.Ngx says where the guides say so). Started on the first asking, with the libraries of whichever
 	 * asks first (both are the same bridge and the same folders), and shut down before the device is closed or made
 	 * again. Ask only while holding the device.
 	 *
@@ -248,7 +248,7 @@ final class VulkanDevices {
 	 *
 	 * @return whether it was: the device is then gone, to be taken again
 	 */
-	static boolean startNgxAgainFor(com.comedymonkey.aetheris.gfx.vk.DlssFiles.Nvidia library) {
+	static boolean startNgxAgainFor(com.comedymonkey.aetheris.dlss.DlssFiles.Nvidia library) {
 		settle();
 		Ngx kept = SHARE.kept("NGX", Ngx.class);
 		if (kept == null || kept.knows(library))

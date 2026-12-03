@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.dlss;
 
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;

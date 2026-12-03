@@ -179,7 +179,7 @@ final class Upscaling {
 			dlss = started;
 			dlssRefused = null;
 			return true;
-		} catch (com.comedymonkey.aetheris.gfx.vk.Dlss.Unavailable | LinkageError | RuntimeException e) {
+		} catch (com.comedymonkey.aetheris.dlss.Dlss.Unavailable | LinkageError | RuntimeException e) {
 			dlssRefused = e.getMessage();
 			LOGGER.warn("DLSS is not in use: {}. Aetheris's own upscaler is used instead", dlssRefused);
 			return false;
@@ -206,8 +206,8 @@ final class Upscaling {
 			return true;
 		} catch (java.util.concurrent.CompletionException e) {
 			Throwable cause = e.getCause() != null ? e.getCause() : e;
-			dlssRefused = cause instanceof com.comedymonkey.aetheris.gfx.vk.Dlss.Unavailable ? cause.getMessage() : cause.toString();
-		} catch (com.comedymonkey.aetheris.gfx.vk.Dlss.Unavailable | LinkageError | RuntimeException e) {
+			dlssRefused = cause instanceof com.comedymonkey.aetheris.dlss.Dlss.Unavailable ? cause.getMessage() : cause.toString();
+		} catch (com.comedymonkey.aetheris.dlss.Dlss.Unavailable | LinkageError | RuntimeException e) {
 			dlssRefused = e.getMessage();
 		}
 		LOGGER.warn("DLSS is not in use: {}. Aetheris's own upscaler is used instead", dlssRefused);

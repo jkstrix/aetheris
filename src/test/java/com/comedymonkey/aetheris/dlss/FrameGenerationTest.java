@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.dlss;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK12;
+
+import com.comedymonkey.aetheris.gfx.vk.GeneratedFrames;
 
 /** Frame generation's reasons for not running, in a player's words, and its file checked apart from DLSS's. */
 class FrameGenerationTest {
