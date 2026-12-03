@@ -151,42 +151,9 @@ final class PresentWindow implements AutoCloseable {
 							org.lwjgl.system.JNI.callI(flush);
 					}
 				}
-				case "overlay" -> showOverlay(parent);
 				default -> {
 				}
 			}
-	}
-
-	/** A small window of no consequence laid over the game's for a moment (overlay), or 0. */
-	private long overlay;
-
-	/**
-	 * Lays a small window over the game window's corner, on top of everything and taking no input or focus, until
-	 * {@link #hideOverlay}. Switching away and back, which the owner found brings the presenting window to the screen, does
-	 * the same: a window over the game's makes Windows compose the screen again, where it had been showing the game
-	 * window's last OpenGL picture straight to the monitor (the screen captured through the compositor showed the new
-	 * picture all along).
-	 */
-	private void showOverlay(long parent) {
-		if (overlay != 0)
-			return;
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			org.lwjgl.system.windows.POINT corner = org.lwjgl.system.windows.POINT.calloc(stack);
-			org.lwjgl.system.windows.User32.ClientToScreen(parent, corner);
-			overlay = CreateWindowEx(org.lwjgl.system.windows.User32.WS_EX_TOPMOST | org.lwjgl.system.windows.User32.WS_EX_TOOLWINDOW
-				| org.lwjgl.system.windows.User32.WS_EX_NOACTIVATE | org.lwjgl.system.windows.User32.WS_EX_TRANSPARENT, className, "", org.lwjgl.system.windows.User32.WS_POPUP,
-				corner.x(), corner.y(), 16, 16, 0, 0, module, 0);
-			if (overlay != 0)
-				org.lwjgl.system.windows.User32.ShowWindow(overlay, org.lwjgl.system.windows.User32.SW_SHOWNOACTIVATE);
-		}
-	}
-
-	/** Takes away the window {@link #showOverlay} laid over the game's, if there is one. */
-	void hideOverlay() {
-		if (overlay == 0)
-			return;
-		org.lwjgl.system.windows.User32.DestroyWindow(overlay);
-		overlay = 0;
 	}
 
 	/** Destroys the window: the game's own window shows again where it was. */
@@ -194,7 +161,6 @@ final class PresentWindow implements AutoCloseable {
 	public void close() {
 		if (closed)
 			return;
-		hideOverlay();
 		closed = true;
 		DestroyWindow(hwnd);
 		UnregisterClass(className, module);

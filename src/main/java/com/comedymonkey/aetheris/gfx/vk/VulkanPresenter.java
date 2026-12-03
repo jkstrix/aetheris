@@ -282,11 +282,6 @@ public final class VulkanPresenter implements AutoCloseable {
 		window.nudge(modes, parent);
 	}
 
-	/** Takes away what {@link #nudgeWindow} laid over the game's window, if anything. */
-	public void endNudge() {
-		window.hideOverlay();
-	}
-
 	public String offered() {
 		return offered;
 	}
