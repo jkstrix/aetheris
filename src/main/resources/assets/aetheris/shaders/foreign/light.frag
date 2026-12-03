@@ -46,6 +46,17 @@ layout(binding = 10) uniform sampler2D uLightAround;
 in vec2 vScreen;
 
 layout(location = 0) out vec4 fragColor;
+#ifdef SCENE_FLOAT
+// Built for the float scene (review SH15; TerrainRenderer.SCENE_FLOAT), and never with FOREIGN_COPY: what is relit is
+// written into the game's frame as ever and into the float scene beside it (held to the range the frame holds it to),
+// and what was drawn into the frame alone over the terrain or the sky and is not relit (a round shadow, a block's cracks,
+// a sky the game draws) is taken back into the float scene as the frame has it (lib/scene_take_back.glsl). The float scene
+// is read here at each pixel, as the frame is.
+layout(location = 1) out vec4 sceneColor;
+layout(binding = 14) uniform sampler2D uScene;
+#include "lib/screen_grain.glsl"
+#include "lib/scene_take_back.glsl"
+#endif
 
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -82,8 +93,19 @@ void main() {
 	// terrain; the albedo's alpha was read only to ask the same: review SH7)
 	float terrainDepth = texelFetch(uTerrainDepth, pixel, 0).r;
 	// the two depths of a terrain pixel are the same number kept two ways, and differ by less than this
+#ifdef SCENE_FLOAT
+	if (uPyramid.w < 0.5 && depth >= terrainDepth - 3.0e-7) {
+		vec4 frame = texelFetch(uForeign, pixel, 0);
+		if (!takenBack(frame, texelFetch(uScene, pixel, 0)))
+			discard;
+		fragColor = frame;
+		sceneColor = frame;
+		return;
+	}
+#else
 	if (uPyramid.w < 0.5 && depth >= terrainDepth - 3.0e-7)
 		discard;
+#endif
 	vec4 drawn = texelFetch(uForeign, pixel, 0);
 	float marked = drawn.a;
 	drawn.a = 1.0;
@@ -278,4 +300,7 @@ void main() {
 	if (any(isnan(relit)) || any(isinf(relit)))
 		relit = drawn.rgb;
 	fragColor = vec4(relit, 1.0 - 0.9 * glows);
+#ifdef SCENE_FLOAT
+	sceneColor = clamp(fragColor, 0.0, 1.0);
+#endif
 }

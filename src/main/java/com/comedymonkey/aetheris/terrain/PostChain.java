@@ -69,6 +69,8 @@ final class PostChain {
 	 * scene (TerrainRenderer.SCENE_FLOAT); null while it is off.
 	 */
 	private final GpuProgram foreignLightSceneProgram, bloomCompositeSceneProgram;
+	/** The float scene's taking back of what was drawn into the frame alone (foreign/take_back.frag); null while it is off. */
+	private final GpuProgram takeBackProgram;
 	// what the game and mods drew over the terrain, copied aside to be relit the old way (FOREIGN_COPY)
 	private GpuTexture foreignColor, foreignDepth;
 	private GpuFramebuffer foreignTarget;
@@ -136,8 +138,10 @@ final class PostChain {
 					TerrainRenderer.withFarShadows(TerrainRenderer.withSceneFloat(LIGHT_AROUND ? Map.of("LIGHT_AROUND", "") : Map.of()), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
 			this.bloomCompositeSceneProgram = device.createProgram(ProgramDesc.graphics("bloom/composite, float scene", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 				GlslPreprocessor.process("bloom/composite.frag", shaders, TerrainRenderer.withSceneFloat(Map.of())).source()));
+			this.takeBackProgram = device.createProgram(ProgramDesc.graphics("foreign/take back", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+				GlslPreprocessor.process("foreign/take_back.frag", shaders, TerrainRenderer.withSceneFloat(Map.of())).source()));
 		} else {
-			this.foreignLightSceneProgram = this.bloomCompositeSceneProgram = null;
+			this.foreignLightSceneProgram = this.bloomCompositeSceneProgram = this.takeBackProgram = null;
 		}
 	}
 
@@ -276,6 +280,11 @@ final class PostChain {
 		foreignTarget = device.createFramebuffer(new FramebufferDesc("foreign copy", List.of(foreignColor, foreignDepth), null));
 	}
 
+	/** Sets the far shadow map the relight reads this frame, or null for none (only with TerrainRenderer.FAR_SHADOWS_WATER_ENTITIES). */
+	void farShadowMap(GpuTexture map) {
+		farShadowMap = map;
+	}
+
 	/**
 	 * Relights what the game and other mods have drawn over the terrain since it was lit: entities, block entities,
 	 * anything drawn with a shader of its own. Run where the game is about to draw its blended terrain, which is after
@@ -283,13 +292,11 @@ final class PostChain {
 	 * found by depth and rewritten.
 	 *
 	 * @param timed whether this is the frame's relighting, timed and counted (not the hand's)
+	 * @param scene null, or where the frame takes the float scene (TerrainRenderer.SCENE_FLOAT; never for the hand) the
+	 *              frame's colour with the float scene beside it: what is relit is written into both, and what was drawn
+	 *              into the frame alone and is not relit is taken back into the float scene (foreign/light.frag)
 	 */
-	/** Sets the far shadow map the relight reads this frame, or null for none (only with TerrainRenderer.FAR_SHADOWS_WATER_ENTITIES). */
-	void farShadowMap(GpuTexture map) {
-		farShadowMap = map;
-	}
-
-	void relightForeign(TerrainRenderer.View view, RendererSettings settings, boolean layerShown, boolean timed) {
+	void relightForeign(TerrainRenderer.View view, RendererSettings settings, boolean layerShown, boolean timed, GpuFramebuffer scene) {
 		if (!settings.relightForeign() || !settings.engineLighting() || layerShown || !targets.fits(view))
 			return;
 		GpuTexture frameColor = targets.frameColor(view);
@@ -341,12 +348,31 @@ final class PostChain {
 			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT, farShadowMap, shadowSampler));
 		if (LIGHT_AROUND)
 			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 10, aroundBlocks, lightmapSampler));
-		device.drawFullscreen(LIGHT_AROUND ? foreignLightAroundProgram : foreignLightProgram, null, textures, uniforms);
+		if (scene != null) {
+			// (the float scene, read at each pixel as the frame is, and drawn into beside it)
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 14, targets.scene, layerSampler));
+			device.drawFullscreen(foreignLightSceneProgram, scene, textures, uniforms);
+		} else {
+			device.drawFullscreen(LIGHT_AROUND ? foreignLightAroundProgram : foreignLightProgram, null, textures, uniforms);
+		}
 		device.popDebugGroup();
 		if (timed) {
 			timings.end(TerrainRenderer.FOREIGN);
 			foreignRelit = true;
 		}
+	}
+
+	/**
+	 * Takes back into the float scene (TerrainRenderer.SCENE_FLOAT) what was drawn into the frame alone since the two were
+	 * last the same, where nothing is relit (foreign/take_back.frag): after the engine's glowing text, and in place of the
+	 * relight while that is switched off. Each pixel of the float scene reads itself.
+	 */
+	void takeBack(TerrainRenderer.View view) {
+		device.pushDebugGroup("the float scene takes back the frame");
+		device.readOwnPixels();
+		device.drawFullscreen(takeBackProgram, targets.sceneTarget, List.of(new TextureBinding(0, targets.frameColor(view), layerSampler),
+			new TextureBinding(1, targets.scene, layerSampler)), uniforms);
+		device.popDebugGroup();
 	}
 
 	/**
@@ -425,6 +451,7 @@ final class PostChain {
 		if (foreignLightSceneProgram != null) {
 			foreignLightSceneProgram.close();
 			bloomCompositeSceneProgram.close();
+			takeBackProgram.close();
 		}
 	}
 }

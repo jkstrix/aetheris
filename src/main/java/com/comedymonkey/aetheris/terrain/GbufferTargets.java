@@ -61,8 +61,9 @@ final class GbufferTargets {
 	List<List<ImageBinding>> pyramidTargets;
 	/**
 	 * The float scene (review SH15, stage 1; TerrainRenderer.SCENE_FLOAT): the engine's finished picture at the frame's
-	 * size in sixteen-bit floats, which its passes draw into from the blended stage on in place of the game's eight-bit
-	 * frame, fitted to that frame once at the end of the stage. Made only while the switch is on; null otherwise. With it,
+	 * size in sixteen-bit floats, which the sky, the lighting pass and the relight write beside the game's eight-bit frame
+	 * and the blended stage's passes in its place, fitted to that frame once at the end of that stage. Made only while the
+	 * switch is on; null otherwise. With it,
 	 * its framebuffer alone (for what reads the frame's depth as a texture while it draws: the clouds, the light in the
 	 * air, bloom), and with the blended terrain's glow and the game's depth (the blended pass's).
 	 */

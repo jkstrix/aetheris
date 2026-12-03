@@ -42,6 +42,13 @@ layout(binding = 23) uniform usampler2D uTracedLamps;
 in vec2 vScreen;
 
 layout(location = 0) out vec4 fragColor;
+#ifdef SCENE_FLOAT
+// Built for the float scene (review SH15; TerrainRenderer.SCENE_FLOAT), the lit terrain is drawn into the game's frame
+// as ever, with the screen's grain where it had it, and into the float scene beside it, there without the grain (which
+// the fit adds: util/fit.frag) and not cut to eight bits; held to the range the frame holds it to. The frame is then
+// as it was at the end of the solid pass, and the float scene is what it was cut from.
+layout(location = 1) out vec4 sceneColor;
+#endif
 
 #include "lib/lighting.glsl"
 #define SCENE_DEPTH uDepth
@@ -107,6 +114,10 @@ bool bentHere(ivec2 pixel, vec4 region) {
 	return all(greaterThanEqual(vec2(pixel), region.xy)) && all(lessThanEqual(vec2(pixel), region.zw));
 }
 
+#ifdef SCENE_FLOAT
+// (built for the float scene this is the pass's main, run by the one at the end of the file)
+#define main resolveMain
+#endif
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	vec2 screen = vScreen;
@@ -379,3 +390,13 @@ void main() {
 		fragColor = vec4(applyFog(color, fogDistance(position)), 1.0);
 	}
 }
+#ifdef SCENE_FLOAT
+#undef main
+void main() {
+	resolveMain();
+	sceneColor = clamp(fragColor, 0.0, 1.0);
+	// (screenGrain is nought here, and says whether it was asked for: lib/screen_grain.glsl)
+	if (screenGrained)
+		fragColor.rgb += frameGrain();
+}
+#endif

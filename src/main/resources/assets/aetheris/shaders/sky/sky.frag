@@ -8,6 +8,12 @@
 in vec2 vScreen;
 
 layout(location = 0) out vec4 fragColor;
+#ifdef SCENE_FLOAT
+// Built for the float scene (review SH15; TerrainRenderer.SCENE_FLOAT), the sky is drawn into the game's frame as ever
+// and into the float scene beside it, there without the grain (which the fit adds: util/fit.frag) and not cut to eight
+// bits; held to the range the frame holds it to.
+layout(location = 1) out vec4 sceneColor;
+#endif
 
 #if defined(SKY_SKIPS) || defined(SKY_FILL)
 // Where last frame's terrain covered the sky round about (sky/sky_cover.frag; review SH11, terrain.SkyCover), a tile of 16
@@ -39,4 +45,7 @@ void main() {
 	// a grain finer than one step of the screen's range: without it a sky this smooth shows as bands
 	float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
 	fragColor = vec4(colour + (grain - 0.5) / 255.0, 1.0);
+#ifdef SCENE_FLOAT
+	sceneColor = vec4(clamp(colour, 0.0, 1.0), 1.0);
+#endif
 }

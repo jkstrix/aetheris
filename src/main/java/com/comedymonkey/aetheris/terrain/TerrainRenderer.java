@@ -262,20 +262,25 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * Whether the engine's passes keep the finished picture in a target of their own in sixteen-bit floats (the float
 	 * scene, GbufferTargets.scene) and fit it to the game's eight-bit frame once, with the screen's grain, at the end of
 	 * the engine's blended stage (review SH15, stage 1; util/fit.frag). The picture is the same finished colour as before,
-	 * fitted to the screen in each pass as before; only what the passes after the lighting pass work on is no longer cut to
-	 * eight bits between them: the copy kept for next frame's reflections, the copy water looks through, the light in the
-	 * air, the clouds and bloom. Smooth bright gradients mirrored in water no longer step, and the haze, deep water and
-	 * bloom's skirts no longer band. Every pass that writes into the float scene is built a second time with SCENE_FLOAT,
-	 * in which it adds no grain of its own (lib/screen_grain.glsl: the grain is added once, by the fit) and holds what it
-	 * writes to the range the eight-bit frame held it to. A frame takes the float scene only with the engine's lighting on,
-	 * no layer of the G-buffer shown, the targets made for the frame, and for the frame's main view (not another view of
-	 * the world drawn in the frame, nor a panoramic screenshot); any other frame is drawn exactly as before, and so is the
-	 * hand, which is drawn after the fit. What it costs: one more target of the frame's size at eight bytes a pixel; the
-	 * light in the air, what is behind the water and the copy kept for reflections at twice their size; and the fit, one
-	 * pass over the frame. Off by default; {@code -Daetheris.sceneFloat=true}
-	 * turns it on; with it off nothing of it is made or built and every frame is drawn as before. It stays off with the
-	 * relight by way of a copy ({@code -Daetheris.relightCopy=true}, PostChain), which relights from a copy it cannot
-	 * write the float scene from. Read once.
+	 * fitted to the screen in each pass as before; only it is no longer cut to eight bits between the passes: the sky and
+	 * the lighting pass write the frame as before and the float scene beside it, without the grain; the relight writes
+	 * what it relights into both, and takes back into the float scene what the game drew into the frame alone and is not
+	 * relit (a creature's round shadow, a block's cracks, a sky the game draws; lib/scene_take_back.glsl), as a pass of
+	 * its own does after the glowing text and while the relight is switched off; and from there the water and glass, the
+	 * clouds, the light in the air and bloom draw into the float scene alone, and the copies kept for next frame's
+	 * reflections and for water to look through are taken from it. Smooth bright gradients mirrored in water no longer
+	 * step, and the haze, deep water and bloom's skirts no longer band. Every pass that writes into the float scene is
+	 * built a second time with SCENE_FLOAT, in which it adds no grain of its own (lib/screen_grain.glsl: the grain is
+	 * added once, by the fit, always, the sky needing it) and holds what it writes to the range the eight-bit frame held
+	 * it to. A frame takes the float scene only with the engine's lighting on, no layer of the G-buffer shown, the targets
+	 * made for the frame, and for the frame's main view (not another view of the world drawn in the frame, nor a panoramic
+	 * screenshot); any other frame is drawn exactly as before, and so is the hand, which is drawn after the fit. What it
+	 * costs: one more target of the frame's size at eight bytes a pixel; the light in the air, what is behind the water and
+	 * the copy kept for reflections at twice their size; the second target the sky, the lighting pass and the relight
+	 * write; and the fit, one pass over the frame. Off by default; {@code -Daetheris.sceneFloat=true} turns it on; with it
+	 * off nothing of it is made or built and every frame is drawn as before. It stays off with the relight by way of a
+	 * copy ({@code -Daetheris.relightCopy=true}, PostChain), which relights from a copy it cannot write the float scene
+	 * from. Read once.
 	 */
 	static final boolean SCENE_FLOAT = Boolean.parseBoolean(System.getProperty("aetheris.sceneFloat", "false")) && !Boolean.getBoolean("aetheris.relightCopy");
 
@@ -323,6 +328,15 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final GpuProgram fitProgram;
 	/** Whether the game is taking a panoramic screenshot, drawing the world six times over (setPanoramic): no frame of it takes the float scene. */
 	private boolean panoramic;
+	/**
+	 * Whether this frame's solid pass drew into the float scene (sceneFloat), which its blended pass then goes on in; and
+	 * the frame's colour with the float scene beside it as a framebuffer of the engine's (frameSceneTarget), with the
+	 * game's colour texture and the float scene it was made over.
+	 */
+	private boolean sceneSolid;
+	private GpuFramebuffer frameSceneTarget;
+	private long frameSceneColour;
+	private GpuTexture frameSceneScene;
 	/** Whether the engine draws the sky this frame (it does not in a dimension with a sky of its own, or under a blocked sky). */
 	private boolean skyDrawn;
 	/** The sky shaded only where it can be seen (review SH11; off unless -Daetheris.skyWhereSeen=true). */
@@ -1376,9 +1390,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (farShadowActive)
 			layers.add(bound(PassBindings.FOR_RESOLVE, 13, far.shadowTexture(), shadowSampler));
 		rays.bindForLighting(layers);
-		device.drawFullscreen(resolveProgram, null, layers, uniforms);
+		// into the frame and the float scene together, where the frame takes it (SCENE_FLOAT): the frame is as it was, and
+		// the float scene what it was cut from
+		boolean scene = sceneSolid = sceneFloat(view);
+		GpuFramebuffer target = scene ? frameSceneTarget(view) : null;
+		device.drawFullscreen(scene ? resolveSceneProgram : resolveProgram, target, layers, uniforms);
 		// (and the sky where it was left for the terrain to cover and the terrain did not: SkyCover)
-		skyCover.fill(targets.depthCopy, uniforms, layerSampler);
+		skyCover.fill(targets.depthCopy, uniforms, layerSampler, target, scene);
 		timings.end(RESOLVE);
 		device.popDebugGroup();
 	}
@@ -1765,7 +1783,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			writeUniforms(view, 0);
 			timings.begin(SKY);
 			device.pushDebugGroup("sky");
-			skyCover.drawSky(skyProgram, targets.pyramid, uniforms, layerSampler);
+			// (into the frame and the float scene together, where the frame will take it: the sky comes before the frame's
+			// first solid pass, so it is the frame's main view if nothing of the world has been drawn in the frame yet)
+			boolean scene = SCENE_FLOAT && settings.engineLighting() && !layerShown() && !panoramic && !motionTaken && targets.fits(view);
+			skyCover.drawSky(scene ? skySceneProgram : skyProgram, targets.pyramid, uniforms, layerSampler, scene ? frameSceneTarget(view) : null, scene);
 			device.popDebugGroup();
 			timings.end(SKY);
 		} finally {
@@ -1830,6 +1851,25 @@ public final class TerrainRenderer implements AutoCloseable {
 			frameTarget.close();
 			frameTarget = null;
 		}
+		if (frameSceneTarget != null) {
+			frameSceneTarget.close();
+			frameSceneTarget = null;
+		}
+	}
+
+	/**
+	 * A framebuffer of the frame's colour with the float scene beside it (SCENE_FLOAT), and no depth: drawn into by the
+	 * passes that write both together (the sky, the lighting pass, the relight).
+	 */
+	private GpuFramebuffer frameSceneTarget(View view) {
+		if (frameSceneTarget == null || frameSceneColour != view.colorHandle() || frameSceneScene != targets.scene) {
+			if (frameSceneTarget != null)
+				frameSceneTarget.close();
+			frameSceneTarget = device.createFramebuffer(new FramebufferDesc("the frame's colour and the float scene", List.of(targets.frameColor(view), targets.scene), null));
+			frameSceneColour = view.colorHandle();
+			frameSceneScene = targets.scene;
+		}
+		return frameSceneTarget;
 	}
 
 	/**
@@ -1856,7 +1896,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		try {
 			post.handLight(blockLight, skyLight);
 			writeUniforms(lastView, 0);
-			post.relightForeign(lastView, settings, layerShown(), false);
+			post.relightForeign(lastView, settings, layerShown(), false, null);
 			// a light carried glows, and its glow is spread as the glow of the world was (which is done by now)
 			if (settings.heldReach() > 0 && settings.heldSides() != 0)
 				post.drawBloom(lastView, settings, layerShown(), false);
@@ -1875,20 +1915,25 @@ public final class TerrainRenderer implements AutoCloseable {
 			com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.LATE_RAYS);
 			writeUniforms(view, 0);
 		}
-		post.relightForeign(view, settings, layerShown(), true);
+		// Where this frame takes the float scene (SCENE_FLOAT; its solid pass drew into it), the relight writes the frame and
+		// the float scene together and takes back into the float scene what was drawn into the frame alone; with the relight
+		// switched off, only that.
+		boolean scene = sceneSolid && sceneFloat(view);
+		if (scene && !settings.relightForeign())
+			post.takeBack(view);
+		else
+			post.relightForeign(view, settings, layerShown(), true, scene ? frameSceneTarget(view) : null);
 		// Glowing text the engine draws (the signs': PreparedText), after the relighting, which leaves it as the game draws
-		// it, and before the water and glass, through which it is seen
-		if (afterRelight != null)
+		// it, and before the water and glass, through which it is seen (into the frame, and taken back into the float scene
+		// where there is one, in a frame with such text)
+		if (afterRelight != null) {
+			boolean text = scene && preparedText.pending(PreparedText.Batch.GLOWING);
 			afterRelight.run();
-		// From here to the end of the stage the engine's passes draw into the float scene in place of the game's frame, where
-		// this frame takes it (SCENE_FLOAT), starting from the frame as it stands; and the float scene is fitted to the frame
-		// at the end.
-		boolean scene = sceneFloat(view);
-		if (scene) {
-			device.pushDebugGroup("the frame into the float scene");
-			post.copyFrame(targets.frameColor(view), targets.sceneTarget);
-			device.popDebugGroup();
+			if (text)
+				post.takeBack(view);
 		}
+		// (where the frame takes the float scene, from here to the end of the stage the engine's passes draw into it alone,
+		// and it is fitted to the frame at the end)
 		timings.begin(BLENDED);
 		try {
 			// Which blended sections are in view is found out first: with none (no water or glass to be seen), the copy
@@ -2158,6 +2203,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			return;
 		closeGbuffer();
 		targets.make(view);
+		// (a new float scene holds nothing yet: what the sky and the lighting pass leave unwritten in it this frame is taken
+		// back from the frame by the relight, which must not find whatever the new texture's memory held)
+		if (targets.scene != null)
+			device.clearColor(targets.sceneTarget, 0, 0, 0, 0, 0);
 		post.targetsRemade();
 	}
 

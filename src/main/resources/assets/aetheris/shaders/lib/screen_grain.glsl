@@ -16,7 +16,10 @@ float screenGrainAlways() {
 float frameGrain() {
 	return uCameraBlock.w != 1 ? 0.0 : screenGrainAlways();
 }
-#define screenGrain() 0.0
+// (and whether the pass asked for the grain at the pixel: a pass that writes the game's frame beside the float scene
+// gives the frame the grain where it always did, terrain/resolve.frag)
+bool screenGrained = false;
+#define screenGrain() (screenGrained = true, 0.0)
 #else
 float screenGrain() {
 	if (uCameraBlock.w != 1)

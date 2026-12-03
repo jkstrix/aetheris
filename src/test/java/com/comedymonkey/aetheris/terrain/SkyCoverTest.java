@@ -46,9 +46,10 @@ class SkyCoverTest {
 		// the renderer: the sky through SkyCover, the pyramid told when built, the filling straight after the lighting pass
 		String renderer = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java"))
 			.replaceAll("\\s+", " ");
-		assertTrue(renderer.contains("skyCover.drawSky(skyProgram, targets.pyramid, uniforms, layerSampler);"));
+		// (into the frame, or into the frame and the float scene together, review SH15, as the lighting pass draws)
+		assertTrue(renderer.contains("skyCover.drawSky(scene ? skySceneProgram : skyProgram, targets.pyramid, uniforms, layerSampler, scene ? frameSceneTarget(view) : null, scene);"));
 		assertTrue(renderer.contains("skyCover.pyramidBuilt(targets.pyramid, steady(view));"));
-		assertTrue(renderer.contains("device.drawFullscreen(resolveProgram, null, layers, uniforms); // (and the sky where it was left for the terrain to cover and the terrain did not: SkyCover) skyCover.fill(targets.depthCopy, uniforms, layerSampler);"));
+		assertTrue(renderer.contains("device.drawFullscreen(scene ? resolveSceneProgram : resolveProgram, target, layers, uniforms); // (and the sky where it was left for the terrain to cover and the terrain did not: SkyCover) skyCover.fill(targets.depthCopy, uniforms, layerSampler, target, scene);"));
 		assertTrue(renderer.contains("device.preserveState(SkyCover.ON ? 1 : 0)"));
 		// off by default, for measuring
 		assertFalse(SkyCover.ON);

@@ -102,8 +102,11 @@ final class SkyCover {
 	 * @param pyramid  the depth pyramid as it is now (last frame's), or null
 	 * @param uniforms the frame's numbers, already written for this frame's sky; the view in uMotionPrevious is replaced
 	 *                 by the pyramid's until the solid pass writes them all again
+	 * @param target   what the sky is drawn into: null for the frame the game has bound, or the frame's colour with the
+	 *                 float scene beside it (TerrainRenderer.SCENE_FLOAT), {@code whole} then being built for it
+	 * @param scene    whether that is the float scene's
 	 */
-	void drawSky(GpuProgram whole, GpuTexture pyramid, GpuBuffer uniforms, GpuSampler sampler) {
+	void drawSky(GpuProgram whole, GpuTexture pyramid, GpuBuffer uniforms, GpuSampler sampler, GpuFramebuffer target, boolean scene) {
 		boolean known = builtAt == skies && pyramid != null && pyramid == builtPyramid;
 		skies++;
 		if (waiting) {
@@ -113,7 +116,7 @@ final class SkyCover {
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("The sky's filling pass did not run after the sky left tiles to it; the sky is shaded whole from now on");
 		}
 		if (!ON || missed || !known) {
-			device.drawFullscreen(whole, null, List.of(), uniforms);
+			device.drawFullscreen(whole, target, List.of(), uniforms);
 			return;
 		}
 		int width = (pyramid.width() * 2 + TILE) / TILE, height = (pyramid.height() * 2 + TILE) / TILE;
@@ -125,16 +128,21 @@ final class SkyCover {
 		builtView.get(matrix);
 		device.writeBuffer(uniforms, FrameUniforms.MOTION_PREVIOUS, matrix);
 		device.drawFullscreen(cover, marksTarget, List.of(new TextureBinding(0, pyramid, sampler)), uniforms);
-		device.drawFullscreen(sky, null, List.of(new TextureBinding(0, marks, sampler)), uniforms);
+		device.drawFullscreen(scene ? skyScene : sky, target, List.of(new TextureBinding(0, marks, sampler)), uniforms);
 		waiting = true;
 	}
 
-	/** Once the solid terrain has been lit: shades the sky at every pixel of the tiles left that the terrain did not cover. */
-	void fill(GpuTexture terrainDepth, GpuBuffer uniforms, GpuSampler sampler) {
+	/**
+	 * Once the solid terrain has been lit: shades the sky at every pixel of the tiles left that the terrain did not cover.
+	 *
+	 * @param target as for drawSky, as the lighting pass drew this frame
+	 * @param scene  whether that is the float scene's
+	 */
+	void fill(GpuTexture terrainDepth, GpuBuffer uniforms, GpuSampler sampler, GpuFramebuffer target, boolean scene) {
 		if (!waiting)
 			return;
 		waiting = false;
-		device.drawFullscreen(fill, null, List.of(new TextureBinding(0, marks, sampler), new TextureBinding(1, terrainDepth, sampler)), uniforms);
+		device.drawFullscreen(scene ? fillScene : fill, target, List.of(new TextureBinding(0, marks, sampler), new TextureBinding(1, terrainDepth, sampler)), uniforms);
 	}
 
 	void close() {

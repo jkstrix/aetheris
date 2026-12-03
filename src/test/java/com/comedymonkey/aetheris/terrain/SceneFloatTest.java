@@ -108,8 +108,9 @@ class SceneFloatTest {
 		GlslCompiling.ready();
 		for (Case pass : CASES)
 			compiles(pass.path(), TerrainRenderer.withSceneFloat(pass.defines()));
-		// and the float scene's own pass: its fitting to the frame
+		// and the float scene's own passes: its fitting to the frame, and its taking back of what was drawn into the frame alone
 		compiles("util/fit.frag", TerrainRenderer.withSceneFloat(Map.of()));
+		compiles("foreign/take_back.frag", TerrainRenderer.withSceneFloat(Map.of()));
 	}
 
 	@Test
