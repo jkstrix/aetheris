@@ -283,6 +283,17 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
+### Far terrain's rest, 2026-12-03: merged, to be tested with the presenting fixes
+
+The owner's decisions on batch 13's unfinished parts. FG3 reverted (`e9dca1e`): far terrain is not to show block
+entities at all. Blocks drawn by their block entities (render shape not a model: chests, beds, signs, banners, heads,
+shulker boxes, most of Create's machines) are left out of far tiles, the ground showing (`35a1c1b`,
+`-Daetheris.farBlockEntities=true` keeps them); furnaces, hoppers and barrels stay; stored tiles keep them until
+recaptured. FG1's rest (`801c044`, `-Daetheris.farRecolourStored`, on): a table of each far colour's block and biome by
+name (`aetheris/far/palette-names.bin`, tens of KB) recolours all stored far terrain after a pack change, on reading,
+and patches are meshed again; tiles stored before this, and server tiles without identities, recolour when recaptured.
+FAR16's part 2 left for the quality slider (O7).
+
 ### Presenting fixes, 2026-12-03: built, to be tested with the far-terrain changes
 
 The owner's reports: the window's frame and the taskbar vanish when the game is maximised (not full screen) until the
