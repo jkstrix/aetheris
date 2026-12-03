@@ -289,6 +289,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final GpuProgram airOverProgram;
 	/** Whether the engine draws the sky this frame (it does not in a dimension with a sky of its own, or under a blocked sky). */
 	private boolean skyDrawn;
+	/** The sky shaded only where it can be seen (review SH11; off unless -Daetheris.skyWhereSeen=true). */
+	private final SkyCover skyCover;
 	private final GpuVertexLayout layout;
 	/**
 	 * Whether the clouds' walk by cells reads the clouds' pattern of drifts at each cell from a texture made once (review
@@ -623,6 +625,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.motionProgram = program(shaders, "upscale/motion", "lib/fullscreen.vert", "upscale/motion.frag");
 		this.preparedText = new PreparedText(device, shaders);
 		this.motionViewProgram = program(shaders, "upscale/motion view", "lib/fullscreen.vert", "upscale/motion_view.frag");
+		this.skyCover = new SkyCover(device, shaders);
 		terrain.setOpaqueListener(new TerrainStreamer.OpaqueListener() {
 			@Override
 			public void stored(long section, GeometryArena.Range range, int vertices, long shape) {
@@ -1209,6 +1212,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			}
 			timings.end(PYRAMID);
 			device.popDebugGroup();
+			skyCover.pyramidBuilt(targets.pyramid, steady(view));
 
 			// whatever has come into view since
 			device.pushDebugGroup("terrain g-buffer, second pass");
@@ -1304,6 +1308,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			layers.add(bound(PassBindings.FOR_RESOLVE, 13, far.shadowTexture(), shadowSampler));
 		rays.bindForLighting(layers);
 		device.drawFullscreen(resolveProgram, null, layers, uniforms);
+		// (and the sky where it was left for the terrain to cover and the terrain did not: SkyCover)
+		skyCover.fill(targets.depthCopy, uniforms, layerSampler);
 		timings.end(RESOLVE);
 		device.popDebugGroup();
 	}
@@ -1676,14 +1682,14 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * before any terrain.
 	 */
 	public void drawSky(View view) {
-		// (the sky binds no texture, so no texture unit is saved)
-		GfxDevice.StateScope scope = device.preserveState(0);
+		// (the sky binds no texture, so no texture unit is saved; shaded only where seen, it binds one: SkyCover)
+		GfxDevice.StateScope scope = device.preserveState(SkyCover.ON ? 1 : 0);
 		try {
 			skyDrawn = true;
 			writeUniforms(view, 0);
 			timings.begin(SKY);
 			device.pushDebugGroup("sky");
-			device.drawFullscreen(skyProgram, null, List.of(), uniforms);
+			skyCover.drawSky(skyProgram, targets.pyramid, uniforms, layerSampler);
 			device.popDebugGroup();
 			timings.end(SKY);
 		} finally {
@@ -2227,6 +2233,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		post.close();
 		preparedText.close();
 		skyProgram.close();
+		skyCover.close();
 		cloudsProgram.close();
 		if (cloudsHashedProgram != null)
 			cloudsHashedProgram.close();

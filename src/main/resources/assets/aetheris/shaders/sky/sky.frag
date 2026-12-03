@@ -9,7 +9,28 @@ in vec2 vScreen;
 
 layout(location = 0) out vec4 fragColor;
 
+#if defined(SKY_SKIPS) || defined(SKY_FILL)
+// Where last frame's terrain covered the sky round about (sky/sky_cover.frag; review SH11, terrain.SkyCover), a tile of 16
+// by 16 pixels to a texel: 1 where the sky is not shaded at first.
+layout(binding = 0) uniform sampler2D uSkyCover;
+#endif
+#ifdef SKY_FILL
+// The terrain's depth, once the solid terrain (far terrain with it) has been drawn: 1 where there is none
+layout(binding = 1) uniform sampler2D uTerrainDepth;
+#endif
+
 void main() {
+#ifdef SKY_SKIPS
+	// (left for the terrain to cover, and shaded after it where it did not: SKY_FILL)
+	if (texelFetch(uSkyCover, ivec2(gl_FragCoord.xy) / 16, 0).r > 0.5)
+		discard;
+#endif
+#ifdef SKY_FILL
+	// the pixels left above that the terrain did not cover after all; every other pixel is as it is
+	ivec2 pixel = ivec2(gl_FragCoord.xy);
+	if (texelFetch(uSkyCover, pixel / 16, 0).r < 0.5 || texelFetch(uTerrainDepth, pixel, 0).r < 1.0)
+		discard;
+#endif
 	// which way this pixel looks
 	vec4 far = uInverseViewProjection * vec4(vec3(vScreen, 1.0) * 2.0 - 1.0, 1.0);
 	vec3 direction = normalize(far.xyz / far.w);
