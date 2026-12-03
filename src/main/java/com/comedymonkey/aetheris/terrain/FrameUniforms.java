@@ -37,8 +37,14 @@ final class FrameUniforms {
 		SURROUND_HORIZON = LOOK_TERMS + 112, SURROUND_OVERHEAD = LOOK_TERMS + 128, SURROUND_GROUND = LOOK_TERMS + 144;
 	/** Each light taken apart once (LampRecords writes them, from LAMP_HUE on: review SH9, LMP14). */
 	static final int LAMP_HUE = LOOK_TERMS + FrameTerms.BYTES, LAMP_WAY = LAMP_HUE + LampRecords.LIGHTS * 16, LAMP_OWN = LAMP_WAY + LampRecords.LIGHTS * 16;
+	/**
+	 * The Nether's atmosphere's members (terrain.NetherAtmosphere writes them: NetherAtmosphere.putUniforms), which only the
+	 * passes' Nether variants declare; the block is sent with them whatever is drawn, and every other pass reads nothing
+	 * there.
+	 */
+	static final int NETHER = LAMP_HUE + LampRecords.BYTES;
 	/** The block's whole size in bytes. */
-	static final int BYTES = LAMP_HUE + LampRecords.BYTES;
+	static final int BYTES = NETHER + 16;
 	/** Where the culling pass's number is (uCull.w), which is sent by itself. */
 	private static final int PASS = CULL + 12;
 

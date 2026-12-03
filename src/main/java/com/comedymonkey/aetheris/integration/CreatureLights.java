@@ -30,7 +30,8 @@ final class CreatureLights {
 	/**
 	 * Whether creatures and things other than the glow squid give light (review INT-11). New light where there was none, so
 	 * a changed picture, for the owner to see: off by default; {@code -Daetheris.moreCreatureLights=true} turns it on. Each
-	 * is one more light for the rays where it is among the nearest 63. Read once.
+	 * is one more light for the rays where it is among the nearest 63. Read once. On as well wherever the Nether's atmosphere
+	 * is drawn (work list O4, the owner's decision of 2026-12-03): in a darker Nether this is how threats show.
 	 */
 	static final boolean MORE = Boolean.parseBoolean(System.getProperty("aetheris.moreCreatureLights", "false"));
 	/** How far a glow squid's light reaches, in blocks. */
@@ -80,6 +81,8 @@ final class CreatureLights {
 	static void update(Minecraft mc, TerrainRenderer renderer, float partialTick, double cameraX, double cameraY, double cameraZ) {
 		int count = 0;
 		ITEMS.clear();
+		// (MORE, or the Nether's atmosphere drawn)
+		boolean more = MORE || NetherLook.on(mc);
 		if (mc.level != null && AetherisConfig.LIGHT_SOURCES.get()) {
 			org.joml.Vector3f look = mc.gameRenderer.getMainCamera().getLookVector();
 			double halfView = ItemLights.halfView(mc.options.fov().get() * Math.max(1.0, mc.options.fovEffectScale().get() * 1.15),
@@ -89,7 +92,7 @@ final class CreatureLights {
 			for (int e = 0; e < all.size(); e++) {
 				Entity entity = all.get(e);
 				// (glow squids alone, as they always were: the first so many; with more kinds, the nearest so many)
-				if (!MORE && !ItemLights.ON && count == MOST)
+				if (!more && !ItemLights.ON && count == MOST)
 					break;
 				if (entity.isInvisible())
 					continue;
@@ -106,7 +109,7 @@ final class CreatureLights {
 				} else if (ItemLights.ON && (entity instanceof net.minecraft.world.entity.item.ItemEntity || entity instanceof net.minecraft.world.entity.decoration.ItemFrame)) {
 					offerItem(entity, partialTick, cameraX, cameraY, cameraZ, look, halfView);
 					continue;
-				} else if (MORE) {
+				} else if (more) {
 					double[] light = moreLight(mc, entity);
 					if (light == null)
 						continue;
@@ -123,7 +126,7 @@ final class CreatureLights {
 				double away = dx * dx + dy * dy + dz * dz;
 				if (away > (RANGE + reach) * (RANGE + reach))
 					continue;
-				if (count == MOST && !MORE)
+				if (count == MOST && !more)
 					continue;
 				count = keep(lights, apart, count, away, x, y, z, reach, red, green, blue);
 			}

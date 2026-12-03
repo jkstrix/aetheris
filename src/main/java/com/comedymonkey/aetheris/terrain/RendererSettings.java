@@ -85,13 +85,19 @@ import com.comedymonkey.aetheris.far.FarTileSource;
  *                           that burns is held on (a torch), for its flame
  * @param reliefDepth        how deep textures' relief is drawn, 1 for the standard quarter of a block and 0 for none
  * @param reliefShadows      whether relief shades itself
+ * @param netherAtmosphere   whether the setting Nether Atmosphere is on (terrain.NetherAtmosphere): the Nether's own look,
+ *                           drawn only in the Nether; off, everything is drawn as it was before it
+ * @param nether             whether the dimension being drawn is the Nether
+ * @param nightVision        how far Night Vision lights the dark, 0 for not at all to 1, as the game scales its own effect
+ *                           (flickering in its last seconds): it takes back the Nether's darkness as it lifts the game's
  */
 public record RendererSettings(boolean engineLighting, boolean shadows, float shadowDistance, int shadowSize, boolean relightForeign, float waterRipples,
 	boolean reflections, boolean motionVectors, boolean clouds, FarTileSource farSource, boolean farOn, int farWorld, int farNearChunks, int farReach,
 	int farDetail, float glareAdapt, float volumetric, float look, float bloom, boolean tracedReflections, boolean tracedFarTerrain, float tracedBounce,
 	boolean tracedRefraction, int tracedLampRays, int tracedBounceRays, int tracedFaintLamps, boolean underwater, float underwaterDepth,
 	boolean underwaterCovered, int eyeBlockLight, int eyeSkyLight, boolean lightSources, double lampDistance, int shadowedLights, float heldReach,
-	float heldRed, float heldGreen, float heldBlue, int heldSides, float reliefDepth, boolean reliefShadows) {
+	float heldRed, float heldGreen, float heldBlue, int heldSides, float reliefDepth, boolean reliefShadows, boolean netherAtmosphere, boolean nether,
+	float nightVision) {
 	/** The farthest the setting Lamp Distance goes, in blocks (docs/phases/16-far-lamps.md). */
 	static final double MOST_LAMP_DISTANCE = 256;
 
@@ -102,7 +108,7 @@ public record RendererSettings(boolean engineLighting, boolean shadows, float sh
 	 * it would change nothing.
 	 */
 	public static final RendererSettings DEFAULTS = new RendererSettings(true, true, 96, 4096, true, 1, true, false, true, null, false, 0, 0, 96, 384, 1, 1, 1, 1,
-		true, true, 1, true, 1, 1, 1, false, 0, false, -1, -1, true, ChosenLights.LIGHT_RANGE, 4, 0, 1, 1, 1, 0, 1, true);
+		true, true, 1, true, 1, 1, 1, false, 0, false, -1, -1, true, ChosenLights.LIGHT_RANGE, 4, 0, 1, 1, 1, 0, 1, true, false, false, 0);
 
 	/** Holds each number to the range the renderer allows, as its setters did. */
 	public RendererSettings {
@@ -119,6 +125,7 @@ public record RendererSettings(boolean engineLighting, boolean shadows, float sh
 		lampDistance = Math.max(ChosenLights.LIGHT_RANGE, Math.min(lampDistance, MOST_LAMP_DISTANCE));
 		shadowedLights = Math.max(0, Math.min(ChosenLights.MAX_SHADOWED_LIGHTS, shadowedLights));
 		heldSides = Math.max(0, Math.min(15, heldSides));
+		nightVision = Math.max(0, Math.min(1, nightVision));
 	}
 
 	/** Whether far terrain is wanted as {@code other} wants it: the same source, world, distances and detail. */

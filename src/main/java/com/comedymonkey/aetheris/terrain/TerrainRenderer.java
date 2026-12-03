@@ -725,6 +725,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final FarLamps farLamps;
 	/** What is done to the picture once the world is lit: the relight of what others drew, the picture kept for reflections, bloom. */
 	private final PostChain post;
+	/**
+	 * The Nether's atmosphere (work list O4): the passes' Nether variants, drawn in their places in the Nether while the setting
+	 * Nether Atmosphere is on, and what they are given. Nothing of it is built while the setting has never been on.
+	 */
+	private final NetherAtmosphere nether;
 	/** The look's grade undone by a table, where the float scene holds light (LookTable); one that binds nothing otherwise. */
 	private final LookTable lookTable;
 	/** While a light's shadow picture is culled for: the culling pass keeps what is inside this matrix's bounds. */
@@ -781,6 +786,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (next.equals(last))
 			return;
 		settings = next;
+		// (the Nether's atmosphere: its passes built the first time the setting is on, and whether it is drawn)
+		nether.apply(next);
 		if (next.shadowSize() != last.shadowSize())
 			shadows.close();
 		// (the defaults ask of far terrain what it has from the start, so it need not be told them)
@@ -805,6 +812,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.targets = new GbufferTargets(device);
 		this.shadows = new SunShadowMaps(device);
 		this.lights = new ChosenLights(device, terrain);
+		this.nether = new NetherAtmosphere();
 		this.forwardProgram = device.createProgram(ProgramDesc.graphics("terrain/forward", GlslPreprocessor.process("terrain/forward.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("terrain/forward.frag", shaders, forwardDefines()).source()));
 		this.gbufferProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer",
@@ -819,6 +827,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		// (the pass that lights the G-buffer is the one that reads the far shadow map: lib/lighting.glsl)
 		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, resolveDefines()).source()));
+		// (and in the Nether with its atmosphere, built the first time the setting is on: NetherAtmosphere)
+		String[] resolveNether = NetherAtmosphere.resolveParts();
+		nether.register(resolveProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, Nether",
+			GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+			GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(resolveDefines(), resolveNether)).source())));
 		this.skyProgram = device.createProgram(ProgramDesc.graphics("sky/sky", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("sky/sky.frag", shaders, skyDefines(Map.of())).source()));
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
@@ -847,6 +860,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			this.resolveSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, withScene(resolveDefines())).source()));
+			nether.register(resolveSceneProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, Nether",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withScene(resolveDefines()), resolveNether)).source())));
 			this.skySceneProgram = device.createProgram(ProgramDesc.graphics("sky/sky, float scene", fullscreen,
 				GlslPreprocessor.process("sky/sky.frag", shaders, withScene(skyDefines(Map.of()))).source()));
 			this.cloudsSceneProgram = device.createProgram(ProgramDesc.graphics("sky/clouds, float scene", fullscreen,
@@ -935,7 +951,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.far = new FarTerrainRenderer(device, shaders);
 		this.rays = new FrameRays(device, shaders, targets, block, lights, shadows, structures, timings, atlasSampler, layerSampler, lightmapSampler, raysFrame);
 		this.post = new PostChain(device, shaders, targets, bindings, block, lights, rays, shadows, farLamps, timings, layerSampler, lightmapSampler, shadowSampler,
-			raysFrame, lookTable);
+			raysFrame, lookTable, nether);
 		reserve(4096);
 		reserveIndices(16384);
 	}
@@ -1547,7 +1563,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		// the float scene what it was cut from
 		boolean scene = sceneSolid = sceneFloat(view);
 		GpuFramebuffer target = scene ? frameSceneTarget(view) : null;
-		device.drawFullscreen(scene ? resolveSceneProgram : resolveProgram, target, scene ? lookTable.with(layers) : layers, uniforms);
+		device.drawFullscreen(nether.swap(scene ? resolveSceneProgram : resolveProgram), target, scene ? lookTable.with(layers) : layers, uniforms);
 		// (and the sky where it was left for the terrain to cover and the terrain did not: SkyCover)
 		skyCover.fill(targets.depthCopy, uniforms, layerSampler, target, scene);
 		timings.end(RESOLVE);
@@ -2499,6 +2515,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		FrameTerms.put(u);
 		// and each light taken apart once from its numbers above, for the lighting passes (review SH9, LMP14)
 		LampRecords.put(u);
+		// and the Nether's atmosphere's, read only by its passes (noughts while it is not drawn)
+		nether.putUniforms(u);
 		block.send(pass);
 	}
 
@@ -2723,6 +2741,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		motionViewProgram.close();
 		shadowProgram.close();
 		post.close();
+		nether.close();
 		preparedText.close();
 		skyProgram.close();
 		skyCover.close();

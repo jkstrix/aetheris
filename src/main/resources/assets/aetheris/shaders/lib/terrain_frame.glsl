@@ -200,6 +200,12 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	vec4 uLampWay[64];
 	// rgb: a block's colour made strong (lib/lamps.glsl's lampOwnColour); w: what it is, LAMP_RECORD_* added together
 	vec4 uLampOwn[64];
+#ifdef NETHER
+	// The Nether's atmosphere (terrain.NetherAtmosphere, lib/nether.glsl), read only by the passes' Nether variants, which
+	// are drawn only in the Nether while the setting Nether Atmosphere is on. x: 1 while its look is drawn; y: how much of
+	// its darkness there is (1, less as Night Vision takes it back)
+	vec4 uNether;
+#endif
 };
 
 // What a light is, as uLampOwn's fourth number says (terrain.LampRecords): one from outside the engine (and with it whether
@@ -325,3 +331,8 @@ vec3 cameraWorld(vec3 position) {
 vec2 cameraWorldXZ(vec3 position) {
 	return vec2(uCameraBlock.x, uCameraBlock.z) + uCameraFraction.xz + position.xz;
 }
+#ifdef NETHER
+
+// (the Nether's atmosphere's shared sums, for the passes' Nether variants alone: terrain.NetherAtmosphere)
+#include "lib/nether.glsl"
+#endif
