@@ -43,6 +43,14 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * <p>
  * One capture is in flight at a time: a frame that begins while the last one's has not come back writes nothing down
  * ({@link #canRecord}). Render thread only.
+ * <p>
+ * <b>Parts spinning fast</b> (LMP20, SpinningParts; {@code -Daetheris.blurredSpinners=true}, off by default). Each draw
+ * made into quads again is set, instance by instance, against what came back of it last time, where its layout is the
+ * same (the same mesh, as many instances, as many quads: each instance's corners then come back in the same order), and
+ * the turn of each is fitted over the frames between the two. Those found turning fast are given to a tracer that takes
+ * them apart (SunTracer.setSpinners) with the cylinder each sweeps, and left out of the parts it is given (setParts).
+ * Every result that changes anything is then laid out whole, the parts and the fast parts apart. With it off nothing of
+ * this is done or kept.
  */
 public final class ShapeCapture implements AutoCloseable {
 	/** The most quads given to the tracer (SunTracer.setParts takes as many), and the vertices written down for them. */
@@ -51,11 +59,19 @@ public final class ShapeCapture implements AutoCloseable {
 	/** A draw in a frame's plan: written down this frame (with where), or kept from before ({@code draw} null). */
 	private record Planned(Object key, CapturedShapes.Draw draw) {}
 
-	/** What is held of one draw: its shape, what came back of it, and the quads made of that. */
+	/**
+	 * What is held of one draw: its shape, what came back of it, and the quads made of that. While fast parts are told
+	 * apart (spinners): the quads made last time ({@code previous}, how many), the frame what came back was drawn in, and
+	 * for each instance its cylinder where it is spinning fast (null for none at all).
+	 */
 	private static final class Held {
 		CapturedShapes.Draw shape;
 		ByteBuffer vertices, corners, looks;
 		int vertexBytes, quads;
+		ByteBuffer previous;
+		int previousQuads;
+		long frame;
+		SpinningParts.Spin[] spins;
 	}
 
 	private final GfxDevice device;
@@ -89,9 +105,24 @@ public final class ShapeCapture implements AutoCloseable {
 	private SunTracer givenTo;
 	/** For the report: results come back, of them the same as the one before; frames written down, and frames that only kept. */
 	private long results, unchanged, writtenFrames, keptFrames;
+	/** Whether parts spinning fast are told apart (LMP20, SpinningParts.ON); and with it, what is given of them apart. */
+	private final boolean spinners;
+	private final ByteBuffer fastCorners, fastLooks, proxies;
+	private int fastGiven, proxiesGiven;
+	/** Frames counted by poll, which is asked once a frame, and the frame the capture in flight was drawn in. */
+	private long frames, flightFrame;
 
 	/** @param bindingIndex the storage buffer binding the vertex shaders write at */
 	public ShapeCapture(GfxDevice device, int bindingIndex) {
+		this(device, bindingIndex, SpinningParts.ON);
+	}
+
+	/** @param spinners whether parts spinning fast are told apart (LMP20; SpinningParts.ON) */
+	ShapeCapture(GfxDevice device, int bindingIndex, boolean spinners) {
+		this.spinners = spinners;
+		this.fastCorners = spinners ? ByteBuffer.allocateDirect(MOST_QUADS * 4 * CapturedShapes.CORNER_BYTES).order(ByteOrder.nativeOrder()) : null;
+		this.fastLooks = spinners ? ByteBuffer.allocateDirect(MOST_QUADS * ShapeLooks.BYTES).order(ByteOrder.nativeOrder()) : null;
+		this.proxies = spinners ? ByteBuffer.allocateDirect(SpinningParts.MOST_PROXIES * SpinningParts.PROXY_BYTES).order(ByteOrder.nativeOrder()) : null;
 		this.device = device;
 		long bytes = (long) MOST_VERTICES * CapturedShapes.VERTEX_BYTES;
 		this.written = device.createBuffer(new BufferDesc("flywheel/captured vertices", bytes, BufferUsage.GPU_ONLY, MemoryCategory.FRAME));
@@ -193,6 +224,7 @@ public final class ShapeCapture implements AutoCloseable {
 		flightX = lastX = originX;
 		flightY = lastY = originY;
 		flightZ = lastZ = originZ;
+		flightFrame = frames;
 		lastPlan = keys;
 		if (used == 0) {
 			keptFrames++;
@@ -226,6 +258,7 @@ public final class ShapeCapture implements AutoCloseable {
 	 * @return whether anything came back (given to the tracer or not, because it has it already)
 	 */
 	public boolean poll(SunTracer tracer) {
+		frames++;
 		if (emptyReady) {
 			emptyReady = false;
 		} else {
@@ -255,19 +288,35 @@ public final class ShapeCapture implements AutoCloseable {
 			CapturedShapes.Draw draw = planned.draw();
 			if (draw == null) {
 				// (kept from before: held, or, if it is not, left out until it is written down)
-				if (kept != null)
+				if (kept != null) {
+					stood(kept, planned.key(), remade);
 					next.put(planned.key(), kept);
+				}
 				continue;
 			}
 			int at = draw.base() * CapturedShapes.VERTEX_BYTES, length = draw.vertices() * draw.instances() * CapturedShapes.VERTEX_BYTES;
 			if (at + length > bytes)
 				continue;
 			if (kept != null && sameShape(kept.shape, draw) && kept.vertexBytes == length && incoming.slice(at, length).mismatch(kept.vertices.slice(0, length)) == -1) {
+				stood(kept, planned.key(), remade);
 				next.put(planned.key(), kept);
 				continue;
 			}
 			Held made = kept != null ? kept : new Held();
+			// (while fast parts are told apart: what was made of it last time kept aside to set this time's against, where
+			// its layout is the same)
+			boolean comparable = spinners && kept != null && sameShape(kept.shape, draw) && kept.quads > 0;
+			if (comparable) {
+				ByteBuffer last = made.corners;
+				made.corners = made.previous;
+				made.previous = last;
+				made.previousQuads = made.quads;
+			}
 			fill(made, draw, at, length);
+			if (spinners) {
+				made.spins = comparable ? spins(made, (int) Math.max(1, flightFrame - made.frame)) : null;
+				made.frame = flightFrame;
+			}
 			next.put(planned.key(), made);
 			remade.add(planned.key());
 		}
@@ -296,27 +345,79 @@ public final class ShapeCapture implements AutoCloseable {
 		boolean same = sameLayout && remade.isEmpty();
 		if (same)
 			unchanged++;
-		int before = tracer != null && tracer == givenTo ? quadsGiven : 0;
+		int before = tracer != null && tracer == givenTo ? quadsGiven + fastGiven : 0;
 		if (!same) {
 			WholeFrame.enter(WholeFrame.FLYWHEEL_TO_TRACER);
-			if (sameLayout) {
+			if (sameLayout && !spinners) {
 				// (only the draws made again are copied into place)
 				for (int i = 0; i < givenKeys.size(); i++)
 					if (remade.contains(givenKeys.get(i)))
 						place(held.get(givenKeys.get(i)), givenStarts[i], givenCounts[i]);
 			} else {
-				layOut();
+				// (laid out whole; with fast parts told apart, apart from the rest where the tracer takes them so)
+				layOut(spinners && tracer != null && tracer.takesSpinners());
 			}
 			WholeFrame.leave(WholeFrame.FLYWHEEL_TO_TRACER);
 		}
 		// (a tracer not given these yet has had none of them: a new one is given them even when they have not changed)
-		if (tracer != null && (!same || tracer != givenTo) && (quadsGiven > 0 || before > 0)) {
+		if (tracer != null && (!same || tracer != givenTo) && (quadsGiven + fastGiven > 0 || before > 0)) {
 			WholeFrame.enter(WholeFrame.FLYWHEEL_TO_TRACER);
-			tracer.setParts(corners, looks, quadsGiven, heldX, heldY, heldZ);
+			give(tracer);
 			WholeFrame.leave(WholeFrame.FLYWHEEL_TO_TRACER);
 			givenTo = tracer;
 		}
 		return true;
+	}
+
+	/** Gives a tracer what was last laid out: the parts, and the fast parts apart where it takes them so. */
+	private void give(SunTracer tracer) {
+		tracer.setParts(corners, looks, quadsGiven, heldX, heldY, heldZ);
+		if (spinners && tracer.takesSpinners())
+			tracer.setSpinners(fastCorners, fastLooks, fastGiven, proxies, proxiesGiven, heldX, heldY, heldZ);
+	}
+
+	/**
+	 * A draw whose parts came back as they were, or were kept from before (still, either way): while fast parts are told
+	 * apart, it is spinning no longer, and the frame of what is held is this one; if it was spinning, it is laid out again.
+	 */
+	private void stood(Held one, Object key, List<Object> remade) {
+		if (!spinners)
+			return;
+		one.frame = flightFrame;
+		if (one.spins != null) {
+			one.spins = null;
+			remade.add(key);
+		}
+	}
+
+	/**
+	 * Each instance's cylinder where it is spinning fast, from the quads made last time and this time (as many of each),
+	 * over the frames between; null where none is.
+	 */
+	private static SpinningParts.Spin[] spins(Held one, int framesBetween) {
+		if (one.previous == null || one.previousQuads != one.quads || one.quads == 0)
+			return null;
+		int instances = one.shape.instances(), per = perInstance(one);
+		if (per <= 0)
+			return null;
+		java.nio.FloatBuffer before = one.previous.duplicate().clear().order(one.previous.order()).asFloatBuffer(),
+			now = one.corners.duplicate().clear().order(one.corners.order()).asFloatBuffer();
+		SpinningParts.Spin[] found = null;
+		for (int k = 0; k < instances && k * per < one.quads; k++) {
+			SpinningParts.Spin spin = SpinningParts.spin(before, now, k * per, Math.min(per, one.quads - k * per), framesBetween);
+			if (spin == null)
+				continue;
+			if (found == null)
+				found = new SpinningParts.Spin[instances];
+			found[k] = spin;
+		}
+		return found;
+	}
+
+	/** How many quads each instance of a held draw makes (they come one instance after another). */
+	private static int perInstance(Held one) {
+		CapturedShapes.Draw alone = new CapturedShapes.Draw(0, one.shape.vertices(), 1, one.shape.triangles());
+		return CapturedShapes.quadsOf(alone);
 	}
 
 	/**
@@ -324,10 +425,10 @@ public final class ShapeCapture implements AutoCloseable {
 	 * switched on), there being no new result to give it while nothing changes.
 	 */
 	public void offer(SunTracer tracer) {
-		if (tracer == null || tracer == givenTo || quadsGiven == 0)
+		if (tracer == null || tracer == givenTo || quadsGiven + fastGiven == 0)
 			return;
 		WholeFrame.enter(WholeFrame.FLYWHEEL_TO_TRACER);
-		tracer.setParts(corners, looks, quadsGiven, heldX, heldY, heldZ);
+		give(tracer);
 		WholeFrame.leave(WholeFrame.FLYWHEEL_TO_TRACER);
 		givenTo = tracer;
 	}
@@ -360,10 +461,14 @@ public final class ShapeCapture implements AutoCloseable {
 		one.quads = CapturedShapes.assemble(one.vertices, draw.vertices() * draw.instances(), List.of(alone), one.corners, one.looks, quads);
 	}
 
-	/** Puts every held draw of the plan into what is given to the tracer, one after another, as far as there is room. */
-	private void layOut() {
+	/**
+	 * Puts every held draw of the plan into what is given to the tracer, one after another, as far as there is room; with
+	 * {@code split} (fast parts told apart, to a tracer that takes them), each instance found spinning fast into the fast
+	 * parts' quads instead, with its cylinder, as far as there is room for those (the rest given as parts).
+	 */
+	private void layOut(boolean split) {
 		givenKeys.clear();
-		int quads = 0;
+		int quads = 0, fast = 0, proxyCount = 0;
 		for (Planned planned : inFlight) {
 			Held one = held.get(planned.key());
 			if (one == null)
@@ -377,10 +482,38 @@ public final class ShapeCapture implements AutoCloseable {
 			givenKeys.add(planned.key());
 			givenStarts[i] = quads;
 			givenCounts[i] = count;
+			if (split && one.spins != null) {
+				int per = perInstance(one);
+				for (int k = 0; k < one.spins.length && k * per < one.quads; k++) {
+					int from = k * per, n = Math.min(per, one.quads - from);
+					SpinningParts.Spin spin = one.spins[k];
+					if (spin != null && proxyCount < SpinningParts.MOST_PROXIES && fast + n <= MOST_QUADS) {
+						copy(one, from, fastCorners, fastLooks, fast, n);
+						SpinningParts.put(proxies, proxyCount++, spin);
+						fast += n;
+					} else {
+						n = Math.min(n, MOST_QUADS - quads);
+						copy(one, from, corners, looks, quads, n);
+						quads += n;
+					}
+				}
+				givenCounts[i] = quads - givenStarts[i];
+				continue;
+			}
 			place(one, quads, count);
 			quads += count;
 		}
 		quadsGiven = quads;
+		fastGiven = fast;
+		proxiesGiven = proxyCount;
+	}
+
+	/** Copies {@code count} of a held draw's quads, from its {@code from}th, into quads and looks from their {@code to}th. */
+	private static void copy(Held one, int from, ByteBuffer intoCorners, ByteBuffer intoLooks, int to, int count) {
+		if (count <= 0)
+			return;
+		intoCorners.put(to * 4 * CapturedShapes.CORNER_BYTES, one.corners, from * 4 * CapturedShapes.CORNER_BYTES, count * 4 * CapturedShapes.CORNER_BYTES);
+		intoLooks.put(to * ShapeLooks.BYTES, one.looks, from * ShapeLooks.BYTES, count * ShapeLooks.BYTES);
 	}
 
 	private void place(Held one, int start, int count) {
@@ -398,7 +531,17 @@ public final class ShapeCapture implements AutoCloseable {
 	/** What has come back so far, in words, for the report. */
 	public String describe() {
 		return String.format(java.util.Locale.ROOT, "%,d quads given; %d of %d results the same as the one before, not made into quads again; written down in %d frames, "
-			+ "%d frames only kept or let go of", quadsGiven, unchanged, results, writtenFrames, keptFrames);
+			+ "%d frames only kept or let go of", quadsGiven, unchanged, results, writtenFrames, keptFrames)
+			+ (spinners ? String.format(java.util.Locale.ROOT, "; %d parts spinning fast, %,d quads, given apart (LMP20)", proxiesGiven, fastGiven) : "");
+	}
+
+	/** How many quads were last given apart as parts spinning fast, and how many such parts (LMP20). */
+	int fastGiven() {
+		return fastGiven;
+	}
+
+	int spinnersGiven() {
+		return proxiesGiven;
 	}
 
 	@Override

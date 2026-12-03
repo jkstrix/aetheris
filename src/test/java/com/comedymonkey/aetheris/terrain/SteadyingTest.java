@@ -55,11 +55,12 @@ class SteadyingTest {
 	}
 
 	/**
-	 * The lines as the driver compiles them without STEADY (the bounced light on the shared steadying, item 10b): what stands
-	 * between {@code #ifdef STEADY} and its {@code #else} or {@code #endif} left out, the directives with it.
+	 * The lines as the driver compiles them without STEADY (the bounced light and the lamps' shadows on the shared
+	 * steadying, items 10b and 10c): what stands between {@code #ifdef STEADY} and its {@code #else} or {@code #endif} left
+	 * out, the directives with it; the lines kept joined as they were.
 	 */
 	private static String withoutSteady(String source) {
-		StringBuilder kept = new StringBuilder();
+		List<String> kept = new ArrayList<>();
 		boolean inSteady = false, keeping = true;
 		for (String line : source.split("\n", -1)) {
 			String bare = line.strip();
@@ -81,10 +82,10 @@ class SteadyingTest {
 				continue;
 			}
 			if (keeping)
-				kept.append(line).append('\n');
+				kept.add(line);
 		}
 		assertFalse(inSteady, "every STEADY conditional is closed");
-		return kept.toString();
+		return String.join("\n", kept);
 	}
 
 	/** The code alone: comments, blank lines and the spaces at either end of each line left out. */
@@ -191,7 +192,8 @@ class SteadyingTest {
 		assertTrue(library.contains("taps.weight[i] = inside && steadySameSurface(texelFetch(lastAhead, taps.at[i], 0).r, aheadThen) ? share.x * share.y : 0.0;"));
 		// last frame's place through the motion matrices, which are set whenever there was a last frame (not the
 		// reflections' matrices, set only while screen reflections are on)
-		assertTrue(library.contains("vec4 before = uMotionPrevious * vec4(clip.xyz / clip.w + uMotionFrame.xyz, 1.0);"));
+		assertTrue(library.contains("vec4 before = uMotionPrevious * vec4(position + uMotionFrame.xyz, 1.0);"));
+		assertTrue(library.contains("return steadyPlaceAt(clip.xyz / clip.w, place, aheadThen);"), "from the screen, through the same");
 		assertTrue(library.contains("return uMotionFrame.w > 0.5 && before.w > 0.0"));
 		assertFalse(library.contains("uReflection") || library.contains("uPreviousViewProjection"));
 		// the same surface as the bounced light's gathering and the lamps' steadying have it
@@ -356,6 +358,97 @@ class SteadyingTest {
 		assertEquals(1.5, heldTo(new double[] {9, 9, 9, 9}, 2)[0], 1e-12);
 	}
 
+	/**
+	 * trace/lamps.comp with STEADY: what was kept for one pixel, from the four texels round last frame's place, each with
+	 * its weight from steadyTaps (nothing on another surface) and its share, alpha and age as the pictures hold them: the
+	 * share as reading blended reads it, taken back out by its alpha, and the age weighed by how far lamps lit each texel.
+	 * {share, alpha, age}; the share and age are NaN where nothing is kept (less than a quarter's alpha, or no weight).
+	 */
+	private static double[] keptLamps(double[] weights, double[] shares, double[] alphas, double[] ages) {
+		double total = 0, share = 0, alpha = 0, age = 0, ageWeight = 0;
+		for (int i = 0; i < 4; i++) {
+			total += weights[i];
+			share += shares[i] * alphas[i] * weights[i];
+			alpha += alphas[i] * weights[i];
+			age += ages[i] * weights[i] * alphas[i];
+			ageWeight += weights[i] * alphas[i];
+		}
+		if (total <= 1.0e-3 || !(alpha / total > 0.25))
+			return new double[] {Double.NaN, alpha / Math.max(total, 1.0e-12), Double.NaN};
+		return new double[] {share / alpha, alpha / total, age / ageWeight};
+	}
+
+	/** The age as the lamps' age picture holds it: eight bits, in thirds of a frame, rounded. */
+	private static double storedAge(double age) {
+		return Math.floor(age * 3 + 0.5) / 3;
+	}
+
+	/**
+	 * The lamps on the shared steadying (item 10c, trace/lamps.comp with STEADY): this frame's share and bounds are worked
+	 * out as before (the bounds from the 5 by 5, LMP18's lesson, kept), and what was kept is read through lib/steady.glsl:
+	 * the motion matrices alone, the four texels on the same surface, the pixel's age in a picture of its own, and 1 / age
+	 * of this frame's share, never less than the old 0.15. At a pillar's edge in motion, the lit floor no longer takes a
+	 * share of the pillar's shadowed face; a pixel newly lit shows its share at once.
+	 */
+	@Test
+	void theLampsOnTheSharedSteadyingKeepOnlyTheirOwnSurfaceAndCountTheirAge() throws IOException {
+		String lamps = shader("trace/lamps.comp");
+		String steady = lamps.substring(lamps.indexOf("#ifdef STEADY\n// As below, on the shared steadying"));
+		steady = steady.substring(0, steady.indexOf("#else"));
+		// what this frame gives and the bounds, as the old keeping has them (the old keeping is in the #else)
+		String old = withoutSteady(lamps);
+		for (String line : List.of("vec3 toPicture = tileFull * 1.7 * clamp(weight * 4.0, 0.0, 1.0);", "vec3 all = blockAll * toPicture + addedAll;",
+			"vec3 share = lampShare(blockNow * toPicture + addedNow, all), lowest = lampShare(blockLeast * toPicture + addedLeast, all),",
+			"highest = lampShare(blockMost * toPicture + addedMost, all);", "vec3 steady = clamp(kept.rgb / kept.a, lowest, highest);",
+			"if (!(kept.a > 0.25) || !(kept.r >= 0.0 && kept.g >= 0.0 && kept.b >= 0.0))"))
+			assertTrue(steady.contains(line) && old.contains(line), line);
+		assertTrue(old.contains("sameSurfaceBounds(centre, ahead, facing, allReach, someReach);"), "the bounds from the 5 by 5 stand (LMP18)");
+		// what was kept, through the library, and only where this pass ran last frame
+		assertTrue(steady.contains("if (uLamps.w < 0.5 || !steadyPlaceAt(position, place, aheadThen))"));
+		assertTrue(steady.contains("SteadyTaps taps = steadyTaps(uLastAhead, place, aheadThen);"));
+		assertTrue(steady.contains("keptAge += float(texelFetch(uKeptAge, taps.at[i], 0).r) / 3.0 * taps.weight[i] * one.a;"));
+		assertTrue(steady.contains("steadiedAge = steadyAge(keptAge / max(ageWeight, 1.0e-6), true);"));
+		assertTrue(steady.contains("return vec4(mix(steady, share, steadyTake(steadiedAge, TAKE)), 1.0);"));
+		assertFalse(steady.contains("uReflection") || steady.contains("textureLod"), "no blended reading, nor the reflections' matrices");
+		assertTrue(lamps.contains("imageStore(uSteadyAge, pixel, uvec4(uint(steadiedAge * 3.0 + 0.5)));"));
+		assertTrue(lamps.contains("const float TAKE = 0.15;"));
+
+		// A pillar's edge in motion: last frame's place falls between two texels of the lit floor (share 0.8, long
+		// steadied) and two of the pillar's face beside it (share 0.1, a nearer surface). Read blended, the floor took half
+		// of the face's darkness; on the shared steadying the face's texels have no say.
+		double[][] ahead = {{12, 4}, {12, 4}};
+		double[] weights = taps(ahead, 1.0 / 2, 1.0 / 2, 12.2);
+		assertEquals(0, weights[1]);
+		assertEquals(0, weights[3]);
+		double[] kept = keptLamps(weights, new double[] {0.8, 0.1, 0.8, 0.1}, new double[] {1, 1, 1, 1}, new double[] {64, 64, 64, 64});
+		assertEquals(0.8, kept[0], 1e-12, "the floor's own share, where reading blended took (0.8 + 0.1) / 2");
+		assertEquals(64, kept[2], 1e-12);
+		assertEquals(0.15, take(age(kept[2], true), 0.15), "long steadied: the old rate");
+
+		// A texel no lamp lit (alpha 0, its age any old number) has no say in the share nor the age.
+		double[] edge = keptLamps(new double[] {0.25, 0.25, 0.25, 0.25}, new double[] {0.6, 0, 0.6, 0}, new double[] {1, 0, 1, 0}, new double[] {10, 255, 10, 3});
+		assertEquals(0.6, edge[0], 1e-12);
+		assertEquals(10, edge[2], 1e-12);
+		// Mostly unlit last frame: nothing kept, so a pixel newly lit takes all of this frame's share
+		double[] newly = keptLamps(new double[] {0.25, 0.25, 0.25, 0.25}, new double[] {0.6, 0, 0, 0}, new double[] {1, 0, 0, 0}, new double[] {10, 0, 0, 0});
+		assertTrue(Double.isNaN(newly[0]), "not kept below a quarter's alpha");
+		assertEquals(1, take(age(0, false), 0.15));
+		// and newly out from behind the pillar: none of the four on this surface, nothing kept
+		assertEquals(0, taps(new double[][] {{4, 4}, {4, 4}}, 0.5, 0.5, 12.2)[4]);
+
+		// The age, kept in eight bits, still counts each frame and reaches the most it counts: from nothing, a pixel takes
+		// 1, 1/2, 1/3 ... of each frame's share, as the shared steadying has it, and then the old rate.
+		double age = age(0, false);
+		for (int frame = 2; frame <= 80; frame++) {
+			double next = storedAge(age(storedAge(age), true));
+			assertEquals(Math.min(frame, 64), next, 1e-12, "frame " + frame);
+			age = next;
+		}
+		assertEquals(64, age, 1e-12);
+		assertTrue(64 * 3 <= 255, "the most it counts fits in eight bits");
+		assertEquals(0.15, take(age, 0.15));
+	}
+
 	// ---- with the switches off
 
 	/** A shader file as it was before batch 14 (the test resources' steadying-golden, taken before any of it was changed). */
@@ -368,14 +461,17 @@ class SteadyingTest {
 	/**
 	 * With every switch of batch 14's steadying off (as they are by default), the sun's shadow and the bounced light are
 	 * steadied by the passes they were steadied by before it, built from their files with no defines, and those files are
-	 * as they were before batch 14 to the character; nothing of the shared steadying, or of the bounced light gathered by
-	 * groups, is built.
+	 * as they were before batch 14 to the character; the lamps' shadows by trace/lamps.comp built with no defines, whose
+	 * lines without STEADY (all the driver compiles of it then) are the file as it was before item 10c to the character;
+	 * nothing of the shared steadying, or of the bounced light gathered by groups, is built.
 	 */
 	@Test
 	void withTheSwitchesOffThePassesAreBuiltFromTheFilesAsTheyWereBefore() throws Exception {
 		assertFalse(FrameRays.SHARED_STEADYING, "off unless -Daetheris.sharedSteadying=true");
 		assertFalse(FrameRays.STEADY_SUN);
 		assertFalse(FrameRays.STEADY_BOUNCE);
+		assertFalse(FrameRays.STEADY_LAMPS);
+		assertEquals(golden("trace/lamps.comp"), withoutSteady(shader("trace/lamps.comp")), "trace/lamps.comp without STEADY is as it was before item 10c");
 		assertFalse(FrameRays.BOUNCE_TILE);
 		for (String file : List.of("trace/denoise.frag", "trace/bounce.frag"))
 			assertEquals(golden(file), shader(file), file + " is as it was before batch 14");
@@ -399,7 +495,12 @@ class SteadyingTest {
 			assertFalse(program.label().contains("steady") || program.label().contains("by groups"), program.label() + " is built with the switches off");
 			if (program.sources().containsKey(ShaderStage.FRAGMENT))
 				built.put(program.label(), program.sources().get(ShaderStage.FRAGMENT));
+			else if (program.sources().containsKey(ShaderStage.COMPUTE))
+				built.put(program.label(), program.sources().get(ShaderStage.COMPUTE));
 		}
+		String lamps = GlslPreprocessor.process("trace/lamps.comp", GlslCompiling.FILES, Map.of()).source();
+		assertEquals(lamps, built.get("trace/lamps"), "built with no defines");
+		assertFalse(lamps.contains("#define STEADY"));
 		assertEquals(GlslPreprocessor.process("trace/denoise.frag", GlslCompiling.FILES, Map.of()).source(), built.get("trace/denoise"));
 		assertEquals(GlslPreprocessor.process("trace/bounce.frag", GlslCompiling.FILES, Map.of()).source(), built.get("trace/bounce"));
 	}

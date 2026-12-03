@@ -255,6 +255,24 @@ public interface SunTracer extends AutoCloseable {
 	}
 
 	/**
+	 * Whether this tracer takes the parts found spinning fast apart (setSpinners; LMP20, SpinningParts). One that does not
+	 * is given every part by setParts, as before.
+	 */
+	default boolean takesSpinners() {
+		return false;
+	}
+
+	/**
+	 * The parts found spinning fast (SpinningParts, with -Daetheris.blurredSpinners), given apart from the rest of the parts
+	 * (setParts, which then leaves them out), relative to the same place: their quads with how each looks, to be seen in
+	 * mirrors as they are and to stop no light; and for each the cylinder it sweeps (SpinningParts.PROXY_BYTES each), which
+	 * stops a ray that crosses it with the chance the part covers it. They stand until given again; none for none. Only
+	 * read during the call. Asked only of a tracer that takesSpinners.
+	 */
+	default void setSpinners(ByteBuffer corners, ByteBuffer looks, int quadCount, ByteBuffer proxies, int proxyCount, double anchorX, double anchorY,
+		double anchorZ) {}
+
+	/**
 	 * The block atlas, for rays that meet a quad with holes in it to read: red, green, blue and alpha bytes, row by row.
 	 * Only read during the call. Until it is given, every quad counts as solid all over.
 	 */

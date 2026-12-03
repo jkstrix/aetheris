@@ -182,6 +182,44 @@ class TraceShaderTest {
 		assertEquals(constant("PUSH_BYTES"), 96 + 16, "the push constants' size the pipeline is made with is the block's");
 	}
 
+	/**
+	 * The parts spinning fast (LMP20, -Daetheris.blurredSpinners): with the switch off, as by default, the ray shader is as
+	 * it was, with nothing of them in it (so the one shipped); with it on (TracedSun.withSpinners) it compiles for every
+	 * part and variant, the cylinders' address and count follow the push constants' last at SPINNERS_AT (the block 128
+	 * bytes long, as the pipeline is then made), and the sun's and the lamps' rays ask the cylinders; the cylinder's
+	 * arithmetic is SpinningParts.span's, line for line.
+	 */
+	@Test
+	void thePartsSpinningFastArePutInOnlyWithTheirSwitch() throws ReflectiveOperationException {
+		assertFalse(com.comedymonkey.aetheris.terrain.SpinningParts.ON, "off unless -Daetheris.blurredSpinners=true");
+		for (int part = 0; part < TracedSun.PARTS; part++)
+			for (int variant = 0; variant < TracedSun.VARIANTS; variant++)
+				assertFalse(TracedSun.shaderSource(part, variant, false).contains("spinner"), "nothing of them with the switch off");
+		assertEquals(112, constant("SPINNERS_AT"));
+		for (int part = 0; part < TracedSun.PARTS; part++)
+			for (int variant = 0; variant < TracedSun.VARIANTS; variant++) {
+				String with = TracedSun.withSpinners(TracedSun.shaderSource(part, variant, false));
+				ByteBuffer compiled = VulkanShaderCompiler.compileCompute("traced light, with the parts spinning fast", with);
+				try {
+					Spirv spirv = new Spirv(compiled);
+					assertEquals(112, spirv.memberOffsets(spirv.pushConstantBlock()).get("spinners"), "after the push constants' last");
+				} finally {
+					MemoryUtil.memFree(compiled);
+				}
+				assertTrue(with.contains("\tif (spinnerStops(place, towards, 1024.0, dot(towards, vec3(17.0, 31.0, 47.0)))) {"), "the sun's rays ask them");
+				assertTrue(with.contains("\tif (!stopped && reach > 0.01 && spinnerStops(from, along, reach, float(i) * 3.7 + turn))"), "and the lamps'");
+			}
+		String glsl = VulkanShaderFiles.read("traced_light_spinners.glsl");
+		for (String line : List.of("float startHeight = dot(off, axis), wayHeight = dot(along, axis);",
+			"float a = dot(wayAcross, wayAcross), b = dot(offAcross, wayAcross), c = dot(offAcross, offAcross) - radius * radius;",
+			"float d = b * b - a * c;", "span = vec2(-b - root, -b + root) / a;", "float one = (low - startHeight) / wayHeight, other = (high - startHeight) / wayHeight;",
+			"span = vec2(max(span.x, min(one, other)), min(span.y, max(one, other)));", "if (span.x <= span.y && span.x > 0.0 && span.x < reach"))
+			assertTrue(glsl.contains(line), line);
+		// three vec4 a cylinder, as SpinningParts puts them down
+		assertEquals(48, com.comedymonkey.aetheris.terrain.SpinningParts.PROXY_BYTES);
+		assertTrue(glsl.contains("vec4 axisRadius = parts.spinner[k * 3], pivotCoverage = parts.spinner[k * 3 + 1], reaches = parts.spinner[k * 3 + 2];"));
+	}
+
 	@Test
 	void theTableAndTheLightsAreReadSixteenBytesAnEntryAsTheyAreWritten() throws ReflectiveOperationException {
 		Spirv spirv = tracer(false);

@@ -239,6 +239,8 @@ class EngineShadersTest {
 		compiles("trace/steady_distance.frag", Map.of());
 		// (and the bounced light on the shared steadying, FrameRays.STEADY_BOUNCE)
 		compiles("trace/bounce.comp", Map.of("STEADY", ""));
+		// (and the lamps' shadows on the shared steadying, FrameRays.STEADY_LAMPS)
+		compiles("trace/lamps.comp", Map.of("STEADY", ""));
 		compiles("trace/denoise.frag", Map.of());
 		compiles("trace/water.frag", Map.of());
 	}

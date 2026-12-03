@@ -71,6 +71,30 @@ layout(std430, binding = 0) readonly buffer LampsRegion {
 	ivec4 uRegion;
 	ivec4 uArea;
 };
+#ifdef STEADY
+// Built with STEADY, the share is steadied on the shared steadying (lib/steady.glsl; batch 14, item 10c;
+// FrameRays.STEADY_LAMPS) in place of keeping it by rules of its own. This frame's share and the bounds it is held to are
+// worked out as above (the share from the 3 by 3, the bounds from the 5 by 5: LMP18). What differs is what was kept:
+// - Last frame's place is found through the motion matrices alone, as for the sun and the bounced light.
+// - What was kept is read at the four texels round that place, each only where last frame's surface was this one (the
+//   distance picture made at the end of last frame), where reading blended took a share of whatever stood there: at a
+//   pillar's edge in motion, the lit floor behind took some of the pillar's shadowed face, and the pool of light along
+//   the edge shimmered. Each texel still counts only as far as lamps lit it (its alpha), as before.
+// - Each pixel counts the frames it has been steadied for, in a picture of its own (uKeptAge, uSteadyAge: a whole number
+//   of eight bits a pixel, the age in thirds of a frame), and takes 1 / that of this frame's share, never less than TAKE: a
+//   pixel newly lit, or newly out from behind something, shows this frame's share at once and settles over its first
+//   frames, where it took 0.15 of a share from the wrong surface.
+// The age is weighed as the share is, by how far lamps lit each texel: a texel no lamp lit holds no age worth reading
+// (the pass writes none where it writes nothing, so what is there may be any old number).
+#include "lib/steady.glsl"
+// how many frames each pixel had been steadied for, last frame; last frame's distance picture (trace/steady_distance.frag)
+layout(binding = 6) uniform usampler2D uKeptAge;
+layout(binding = 7) uniform sampler2D uLastAhead;
+// how many frames each pixel has been steadied for, this turn
+layout(r8ui, binding = 2) uniform writeonly uimage2D uSteadyAge;
+// This pixel's age as keptShare works it out, for main to store (0 where no lamp lights it).
+float steadiedAge;
+#endif
 
 // How much of this frame's share is mixed into what was kept: a little more than the sun's, for lamps move.
 const float TAKE = 0.15;
@@ -266,6 +290,48 @@ vec4 steadied(int centre, vec3 position, int listedCount, uvec2 listed) {
 	return keptShare(position, weight, blockAll, blockNow, blockLeast, blockMost, addedAll, addedNow, addedLeast, addedMost);
 }
 
+#ifdef STEADY
+// As below, on the shared steadying: the steadied share, built on what was kept for this surface last frame, and the
+// pixel's age (steadiedAge).
+vec4 keptShare(vec3 position, float weight, vec3 blockAll, vec3 blockNow, vec3 blockLeast, vec3 blockMost, vec3 addedAll, vec3 addedNow, vec3 addedLeast,
+	vec3 addedMost) {
+	// the blocks' light as the lighting pass puts it into the picture, and this frame's share and bounds (as below)
+	vec3 toPicture = tileFull * 1.7 * clamp(weight * 4.0, 0.0, 1.0);
+	vec3 all = blockAll * toPicture + addedAll;
+	float strongest = max(all.r, max(all.g, all.b));
+	if (strongest <= 1.0e-6)
+		return vec4(0.0);
+	vec3 share = lampShare(blockNow * toPicture + addedNow, all), lowest = lampShare(blockLeast * toPicture + addedLeast, all),
+		highest = lampShare(blockMost * toPicture + addedMost, all);
+	steadiedAge = steadyAge(0.0, false);
+
+	// what was kept for this surface last frame, where this pass ran last frame (uLamps.w) and the surface was on the
+	// screen
+	vec2 place;
+	float aheadThen;
+	if (uLamps.w < 0.5 || !steadyPlaceAt(position, place, aheadThen))
+		return vec4(share, 1.0);
+	SteadyTaps taps = steadyTaps(uLastAhead, place, aheadThen);
+	if (taps.total <= STEADY_LEAST_WEIGHT)
+		return vec4(share, 1.0);
+	vec4 kept = vec4(0.0);
+	float keptAge = 0.0, ageWeight = 0.0;
+	for (int i = 0; i < 4; i++) {
+		vec4 one = texelFetch(uKept, taps.at[i], 0);
+		kept += one * taps.weight[i];
+		keptAge += float(texelFetch(uKeptAge, taps.at[i], 0).r) / 3.0 * taps.weight[i] * one.a;
+		ageWeight += taps.weight[i] * one.a;
+	}
+	kept /= taps.total;
+	// (kept multiplied by whether it was lit by lamps at all, and taken back out, as below; mostly unlit, or no number at
+	// all, and it is not kept)
+	if (!(kept.a > 0.25) || !(kept.r >= 0.0 && kept.g >= 0.0 && kept.b >= 0.0))
+		return vec4(share, 1.0);
+	steadiedAge = steadyAge(keptAge / max(ageWeight, 1.0e-6), true);
+	vec3 steady = clamp(kept.rgb / kept.a, lowest, highest);
+	return vec4(mix(steady, share, steadyTake(steadiedAge, TAKE)), 1.0);
+}
+#else
 // From the lamps' light at a place, if nothing stood in the way (all), the light the rays let through this frame (now),
 // and the least and most the neighbours' answers would let through, for the light-giving blocks and the added lights
 // apart: the steadied share, built on what was kept for the place last frame.
@@ -302,6 +368,7 @@ vec4 keptShare(vec3 position, float weight, vec3 blockAll, vec3 blockNow, vec3 b
 	vec3 steady = clamp(kept.rgb / kept.a, lowest, highest);
 	return vec4(mix(steady, share, TAKE), 1.0);
 }
+#endif
 
 // ---- half the lamps at each pixel, in turn (uArea.w 1 or 2)
 //
@@ -578,10 +645,17 @@ void main() {
 		return;
 	// (half the lamps at each pixel, uArea.w 1 or 2: the same, each lamp's answer from the pixels that asked about it)
 	bool halved = uArea.w != 0;
+#ifdef STEADY
+	steadiedAge = 0.0;
+#endif
 	if (halved)
 		imageStore(uSteady, pixel, steadiedInTurn(centre, pixel, position, listedCount, listed));
 	else
 		imageStore(uSteady, pixel, steadied(centre, position, listedCount, listed));
+#ifdef STEADY
+	// (the age in thirds of a frame, rounded: a whole frame is three steps exactly, and the most it counts, 64, is 192)
+	imageStore(uSteadyAge, pixel, uvec4(uint(steadiedAge * 3.0 + 0.5)));
+#endif
 	// (the air's picture is half the frame's size, rounded down: its pixel at half this one's, from the first of its four)
 	if (uArea.z == 1 && (pixel.x & 1) == 0 && (pixel.y & 1) == 0 && all(lessThan(pixel >> 1, imageSize(uAir)))) {
 		if (halved)

@@ -45,6 +45,7 @@ import com.comedymonkey.aetheris.mesh.TerrainVertex;
 import com.comedymonkey.aetheris.scene.SectionKey;
 import com.comedymonkey.aetheris.terrain.GeometryArena;
 import com.comedymonkey.aetheris.terrain.ShapeLooks;
+import com.comedymonkey.aetheris.terrain.SpinningParts;
 import com.comedymonkey.aetheris.terrain.StructureBook;
 
 /**
@@ -475,6 +476,24 @@ final class RayScene {
 
 	// the entities and the block entities, each as bare corners in a structure of its own (Shapes)
 	private final Shapes entities, blockEntities, parts;
+	/**
+	 * Flywheel's parts found spinning fast (LMP20, terrain.SpinningParts; made only with -Daetheris.blurredSpinners, null
+	 * otherwise): a fourth set of shapes, in the bit of the mask only mirrored rays ask (MASK_MIRRORED_ONLY), so they are
+	 * seen in mirrors as they are and stop neither the sun's light nor a lamp's; and for each, the cylinder it sweeps, a
+	 * region of them for each frame in flight placed relative to the camera (placeAll), which the ray shader reads by the
+	 * address in its push constants (TracedSun.withSpinners) and is stopped by with the chance the part covers it. Not in
+	 * the structures: a ray crosses a few dozen cylinders in a loop of plain arithmetic, the same within a lamp's kept
+	 * sphere as beyond it (where a lamp's ray is answered by its kept picture, which a chance drawn once would leave
+	 * standing).
+	 */
+	private final Shapes fastParts;
+	private final Buffer spinnerProxies;
+	private final long spinnerProxiesAt, spinnerProxiesAddress;
+	/** The cylinders as last given (SpinningParts.PROXY_FLOATS each), how many, where relative to; and how many were placed in each frame's region. */
+	private final float[] proxiesGiven = new float[SpinningParts.MOST_PROXIES * SpinningParts.PROXY_FLOATS];
+	private int proxyCount;
+	private double proxyAnchorX, proxyAnchorY, proxyAnchorZ;
+	private final int[] proxiesPlaced = new int[FRAMES];
 	/** The tracer's frame now, as TracedSun counts them (frameBegins). */
 	private int frame;
 	/** How many instances this frame's top-level structure has so far, while it is being put together; and how many sections and moving structures it has room for. */
@@ -599,6 +618,18 @@ final class RayScene {
 		blockEntities = new Shapes("block entities'", MASK_BLOCK_ENTITIES, false);
 		// (what Flywheel turns and moves: closed models whose every face stops light, as an entity's do)
 		parts = new Shapes("Flywheel's parts'", MASK_PARTS, true);
+		// (and those of them spinning fast, apart, with their cylinders: LMP20)
+		if (SpinningParts.ON) {
+			fastParts = new Shapes("Flywheel's fast parts'", MASK_MIRRORED_ONLY, true);
+			spinnerProxies = buffer("traced light: fast parts' cylinders", (long) SpinningParts.MOST_PROXIES * SpinningParts.PROXY_BYTES * FRAMES,
+				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, true);
+			spinnerProxiesAt = spinnerProxies.mappedAddress();
+			spinnerProxiesAddress = spinnerProxies.deviceAddress();
+		} else {
+			fastParts = null;
+			spinnerProxies = null;
+			spinnerProxiesAt = spinnerProxiesAddress = 0;
+		}
 	}
 
 	/**
@@ -946,6 +977,52 @@ final class RayScene {
 			parts.set(corners, looks, quadCount, MASK_PARTS, anchorX, anchorY, anchorZ);
 	}
 
+	/** Whether the parts found spinning fast are taken apart (LMP20: made with -Daetheris.blurredSpinners). */
+	boolean takesSpinners() {
+		return fastParts != null;
+	}
+
+	/** The parts found spinning fast and their cylinders, as SunTracer.setSpinners takes them (only where takesSpinners). */
+	void setSpinners(ByteBuffer corners, ByteBuffer looks, int quadCount, ByteBuffer proxies, int count, double anchorX, double anchorY, double anchorZ) {
+		if (closed || fastParts == null)
+			return;
+		fastParts.set(corners, looks, quadCount, MASK_MIRRORED_ONLY, anchorX, anchorY, anchorZ);
+		proxyCount = proxies == null ? 0 : Math.clamp(count, 0, SpinningParts.MOST_PROXIES);
+		if (proxyCount > 0)
+			proxies.duplicate().clear().order(proxies.order()).asFloatBuffer().get(0, proxiesGiven, 0, proxyCount * SpinningParts.PROXY_FLOATS);
+		proxyAnchorX = anchorX;
+		proxyAnchorY = anchorY;
+		proxyAnchorZ = anchorZ;
+	}
+
+	/** Where this frame's region of the fast parts' cylinders is, for the ray shader (0 where they are not taken apart). */
+	long spinnersAddress(int slot) {
+		return spinnerProxies == null ? 0 : spinnerProxiesAddress + (long) slot * SpinningParts.MOST_PROXIES * SpinningParts.PROXY_BYTES;
+	}
+
+	/** How many cylinders were placed in this frame's region (placeAll). */
+	int spinnersPlaced(int slot) {
+		return proxiesPlaced[slot];
+	}
+
+	/**
+	 * Puts the fast parts' cylinders in this frame's region, relative to the camera as everything placed is: their pivots
+	 * moved from where they were given relative to, the rest as given.
+	 */
+	private void placeSpinners(int slot, double cameraX, double cameraY, double cameraZ) {
+		if (spinnerProxies == null)
+			return;
+		long region = spinnerProxiesAt + (long) slot * SpinningParts.MOST_PROXIES * SpinningParts.PROXY_BYTES;
+		float shiftX = (float) (proxyAnchorX - cameraX), shiftY = (float) (proxyAnchorY - cameraY), shiftZ = (float) (proxyAnchorZ - cameraZ);
+		for (int i = 0; i < proxyCount; i++) {
+			int from = i * SpinningParts.PROXY_FLOATS;
+			long to = region + (long) i * SpinningParts.PROXY_BYTES;
+			for (int k = 0; k < SpinningParts.PROXY_FLOATS; k++)
+				MemoryUtil.memPutFloat(to + k * 4L, proxiesGiven[from + k] + (k == 4 ? shiftX : k == 5 ? shiftY : k == 6 ? shiftZ : 0));
+		}
+		proxiesPlaced[slot] = proxyCount;
+	}
+
 	GeometryArena.BufferSource meshBuffers() {
 		return this::arenaBuffer;
 	}
@@ -1264,10 +1341,14 @@ final class RayScene {
 		entities.build(commandBuffer, stack, slot);
 		blockEntities.build(commandBuffer, stack, slot);
 		parts.build(commandBuffer, stack, slot);
+		if (fastParts != null)
+			fastParts.build(commandBuffer, stack, slot);
 		// (and how they look, where this frame's mirrored rays read it)
 		entities.shareLooks(slot);
 		blockEntities.shareLooks(slot);
 		parts.shareLooks(slot);
+		if (fastParts != null)
+			fastParts.shareLooks(slot);
 	}
 
 	/** The three sets of shapes as the lamps' keeping reads them (LampKeeping.ShapeSet). */
@@ -1296,7 +1377,8 @@ final class RayScene {
 		// terrain's patches, nearest first, have whatever room the sections leave: at the limit they are farther than any
 		// section, and go first. They used to be placed in the order of a hash map, the shapes last, so the entities' one
 		// instance was the one that went. (Which comes first in the instance buffer has nothing to do with which has room.)
-		int shapes = (entities.placeable() ? 1 : 0) + (blockEntities.placeable() ? 1 : 0) + (parts.placeable() ? 1 : 0);
+		int shapes = (entities.placeable() ? 1 : 0) + (blockEntities.placeable() ? 1 : 0) + (parts.placeable() ? 1 : 0)
+			+ (fastParts != null && fastParts.placeable() ? 1 : 0);
 		placeRoom = roomForSections(shapes, 0);
 		int movingPlaced = Math.min(movingShown(), placeRoom);
 		it.unimi.dsi.fastutil.longs.LongOpenHashSet out = sectionsLeftOut(roomForSections(shapes, movingPlaced), cameraBlockX >> 4, cameraBlockY >> 4,
@@ -1337,6 +1419,12 @@ final class RayScene {
 			count++;
 			shapesPlaced |= 4;
 		}
+		// (and the parts spinning fast, seen in mirrors alone, with their cylinders: LMP20)
+		if (fastParts != null && fastParts.place(placed, count, cameraX, cameraY, cameraZ)) {
+			count++;
+			shapesPlaced |= 8;
+		}
+		placeSpinners(slot, cameraX, cameraY, cameraZ);
 		writeFarFrame(slot, cameraY, cameraBlockX, cameraBlockY, cameraBlockZ, cameraFractionX, cameraFractionY, cameraFractionZ);
 		MemoryUtil.memCopy(instancesScratch + (long) movingFrom * VkAccelerationStructureInstanceKHR.SIZEOF,
 			instancesRegion + (long) movingTo * VkAccelerationStructureInstanceKHR.SIZEOF, (long) (count - movingFrom) * VkAccelerationStructureInstanceKHR.SIZEOF);
@@ -2140,7 +2228,7 @@ final class RayScene {
 	 */
 	String refitStats() {
 		int[] world = worldRefits.takeCounts(), shapes = {0, 0};
-		for (Shapes set : List.of(entities, blockEntities, parts)) {
+		for (Shapes set : fastParts == null ? List.of(entities, blockEntities, parts) : List.of(entities, blockEntities, parts, fastParts)) {
 			int[] counts = set.refits.takeCounts();
 			shapes[0] += counts[0];
 			shapes[1] += counts[1];
@@ -2197,6 +2285,8 @@ final class RayScene {
 		entities.close();
 		blockEntities.close();
 		parts.close();
+		if (fastParts != null)
+			fastParts.close();
 		MemoryUtil.nmemFree(instancesScratch);
 		MemoryUtil.nmemFree(tableScratch);
 		sectionRun.close();
