@@ -175,6 +175,16 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	static final boolean NORMAL_ROUGHNESS = Boolean.parseBoolean(System.getProperty("aetheris.normalRoughness", "true"));
 	/**
+	 * Whether the lighting pass leaves the light from all round undarkened on an outline pixel (review SH2; terrain/resolve.frag,
+	 * built with OUTLINE_AMBIENT): the way a face points is worked out there from the positions of neighbouring pixels on two
+	 * surfaces, which points nowhere meaningful, and the light from all round was darkened for the surface's tilt from it, by
+	 * up to two thirds, a dark pixel along the outlines of things wherever that light matters (shade, night, caves). Every
+	 * other pixel is lit to the bit as before; where a face's direction cannot be had at all it is taken to face the eye, as
+	 * the relighting pass does. A changed look, for the owner to see: off by default; {@code -Daetheris.outlineAmbient=true}
+	 * turns it on. Two screen differences of depth and a test a pixel. Read once.
+	 */
+	static final boolean OUTLINE_AMBIENT = Boolean.parseBoolean(System.getProperty("aetheris.outlineAmbient", "false"));
+	/**
 	 * Whether the blended pass's search of the screen for what a surface mirrors (lib/reflection.glsl; water where no ray
 	 * answered, glass, ice and the like where none was sent) takes the mirrored line to meet the terrain only within a thin
 	 * slab behind what the screen shows, a fixed half a block and a little more far off, and only where the terrain faces
@@ -205,7 +215,14 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** The defines terrain/resolve.frag is built with: it reads the far shadow map (and within the drawn maps too with FAR_SHADOWS_NEAR). */
 	static Map<String, String> resolveDefines() {
-		return FAR_SHADOWS_NEAR ? Map.of("FAR_SHADOWS", "", "FAR_SHADOWS_NEAR", Integer.toString(Math.max(1, FAR_SHADOWS_NEAR_LIFT))) : Map.of("FAR_SHADOWS", "");
+		Map<String, String> defines = new java.util.HashMap<>();
+		defines.put("FAR_SHADOWS", "");
+		if (FAR_SHADOWS_NEAR)
+			defines.put("FAR_SHADOWS_NEAR", Integer.toString(Math.max(1, FAR_SHADOWS_NEAR_LIFT)));
+		// (SH2: the light from all round left undarkened on outline pixels)
+		if (OUTLINE_AMBIENT)
+			defines.put("OUTLINE_AMBIENT", "");
+		return Map.copyOf(defines);
 	}
 	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16;
 	/**

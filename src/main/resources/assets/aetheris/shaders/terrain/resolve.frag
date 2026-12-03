@@ -187,6 +187,19 @@ void main() {
 	// map's). Wrong along the outlines of things, where neighbouring pixels are of different surfaces; it is used only
 	// to nudge the shadow lookup, so that costs a pixel's width of error there.
 	vec3 faceNormal = normalize(cross(dFdx(position), dFdy(position)));
+#ifdef OUTLINE_AMBIENT
+	// On an outline (a pixel with a neighbour on another surface: the relighting pass's test, foreign/light.frag) that
+	// direction is no face's, and the light from all round was darkened for the surface's tilt from it, by up to two
+	// thirds: a dark fringe along the outlines of things in shade and at night. There the light from all round is not
+	// darkened for tilt (lib/lighting.glsl, faceUnknown); what else the direction is used for is as it was. A face of no
+	// direction at all (the changes nought, and the sum no number) is taken to face the eye, as there. (Review SH2;
+	// TerrainRenderer.OUTLINE_AMBIENT.)
+	faceUnknown = abs(dFdx(depth)) + abs(dFdy(depth)) > 0.002 * (1.0 - depth) + 1.0e-5;
+	if (any(isnan(faceNormal)) || any(isinf(faceNormal))) {
+		faceNormal = -normalize(position);
+		faceUnknown = true;
+	}
+#endif
 	if (dot(faceNormal, position) > 0.0)
 		faceNormal = -faceNormal;
 	vec4 albedo = texelFetch(uAlbedo, pixel, 0);
@@ -201,6 +214,8 @@ void main() {
 	if (normalData.a > 0.5 && uDebug.y > 0.5) {
 		shadowNudge = uSunDirection.xyz * 0.7;
 		faceNormal = vec3(0.0, 1.0, 0.0);
+		// (which is known)
+		faceUnknown = false;
 	}
 	vec4 material = texelFetch(uMaterial, pixel, 0);
 	vec4 lightData = texelFetch(uLight, pixel, 0);

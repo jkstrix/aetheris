@@ -68,6 +68,12 @@ float sunThroughWater = 1.0;
 // nothing where no rays were sent. Set by the pass that has such an answer.
 vec3 tracedBounce = vec3(0.0);
 
+// Whether the way the surface's face points is not known at this pixel: on an outline, where it was worked out from the
+// positions of neighbouring pixels on different surfaces. The light from all round is then not darkened for the surface's
+// tilt, which would be a tilt from a direction that is no face's. Set by the pass that knows (terrain/resolve.frag,
+// review SH2).
+bool faceUnknown = false;
+
 // How much of the sun's light reaches this pixel past the terrain, as rays have found it (terrain.SunTracer), or less
 // than nothing when no ray was sent and the shadow maps are to be read. Set by the pass that has such an answer.
 float tracedSun = -1.0;
@@ -963,7 +969,7 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	// A part of the surface tilted away from the way its face points is in a dip or on the side of a bump, where less
 	// of the light from all round reaches. Without this the normal map shows only in the sun's light, and in shade a
 	// surface with relief looks flat.
-	float tilted = max(dot(normal, faceNormal), 0.3);
+	float tilted = faceUnknown ? 1.0 : max(dot(normal, faceNormal), 0.3);
 	around *= mix(1.0, tilted * tilted, 0.7);
 	vec3 fill = scatters * (around + tracedBounce) * material.z;
 
