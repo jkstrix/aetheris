@@ -361,6 +361,30 @@ The two small bugs, looked into 2026-12-03:
     frame is off the screen. The same happens in vanilla Minecraft started full screen with a 4K window size. The owner's
   choice: the dev game's `fml.toml` set to 1920x1080, no change in Aetheris (a `-PdevSize=3840x2160` run puts it back).
 
+### Batch 14, 2026-12-03: built, switches off, for the owner to see in motion
+
+Design (read-only review): LMP8 and ReSTIR GI judged unlikely to pay on the old figures, RT-A11 as written a no-op at the
+default, item 10 worth it for the picture, DLSS RR possible but a batch of its own. Built, merged into main, all OFF
+by default: 14.0 measuring (stage timers "sun steady", "bounce gather", "steady distance"; Vulkan parts "lamp pictures",
+"mirrored and bounced", "sun and lamps"; `-Daetheris.devNoLampRays`; check places `street-night-turn`, `lake-fly`;
+`-Steady` and tools/bench/steady-compare.py, run with `python -P`); RT-A11 (`bounceTile`, the gather in shared memory);
+10a/10b/10c the shared steadying for the sun, bounce and lamps (`sharedSteadying`, sub-switches `.sun`, `.bounce`,
+`.lamps`; history kept with screen reflections off too, which today it is not); LMP20 (`blurredSpinners`: fast-spinning
+parts cast a blurred part shadow through a cylinder tested in the ray shader; with it on the ray shader is compiled
+at run time, so dev runs only for now). Measured (alternated in one sitting, `b14-off1/2` against `b14-on1/2` with
+`sharedSteadying` and `bounceTile` on): high noon and the street level, the lake 2 to 6% down; the bounce gather 0.24 to
+0.31 ms (so RT-A11 passes its 0.1 ms bar; with the tile and bounce steadying on 0.22 to 0.24); the sun's steadying
+0.08-0.11 to 0.26-0.33 ms plus 0.025 for the distance picture: over the batch's 0.1 ms budget, to bring down before it
+could be on. Steadiness by the new tool: flicker standing the same (lake 2.80, street 0.66-0.67); settling after a turn
+not measurable that way (moving water, clouds and jitter swamp it): for the owner's eye in motion. **Lamps reproduced
+(LMP8's bar):** with `devNoLampRays` the street at night (west) goes 77.2 to 110.0 fps, GPU 12.97 to 9.11 ms, Vulkan's
+rays 4.34 to 0.89 ms (sun and lamps 3.33 to 0.21): lamps cost about 3.4 ms of rays and 0.5 of OpenGL, far past the 1.5 ms
+bar, so LMP8 is being built after all (behind a switch). Merged with it (`228f779`): TR4 (one upload of the blended
+list, level water tops never re-sorted), VK7 (c) (DLSS's 1.75-1.8 s start on a worker, `dlssStartAside`, on: to be
+proved safe under the validation layer), INT-5 (`nearEntityBudget`, off), RT-A3 (`sunMapsWhenChanged`, off), SH3
+(`linearDistance`, off). Being built: opacity micromaps (the forest reading: leaves with holes cost up to 1.3 ms of
+rays), LMP8, a DLSS Ray Reconstruction spike.
+
 ### Lava on the move and item lights, 2026-12-03: merged, on by default
 
 The owner's brief, done in its own session (branch `claude/lava-fall-item-lights-9a68cf`, merged as `9418f7a`; write-up
