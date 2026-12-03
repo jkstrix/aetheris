@@ -6,8 +6,8 @@ import com.comedymonkey.aetheris.core.EngineController;
 import com.comedymonkey.aetheris.far.FarTileSource;
 import com.comedymonkey.aetheris.far.render.DevFarSource;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Trace;
-import com.comedymonkey.aetheris.gfx.vk.TraceSpike;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
+import com.comedymonkey.aetheris.trace.TraceSpike;
 
 /**
  * The dev tools' side of DevHooks, found by name by a dev run. Left out of the release jar with the tools it calls

@@ -29,7 +29,7 @@ import net.minecraft.client.Minecraft;
  * the device is made once with the union of what its users can ask for, in whatever order DLSS, presenting and frame
  * generation are switched on, and neither it nor NGX is started a second time (reviews VK7 and VK14). Making it again,
  * with every user letting go, is left for what cannot be known up front: a library of NVIDIA's downloaded while the game
- * runs, or a card that cannot have the union. Each user still works alone. The ray tracer's device (gfx.vk.TracedSun) is not this one: it lives and dies with traced shadows.
+ * runs, or a card that cannot have the union. Each user still works alone. The ray tracer's device (trace.TracedSun) is not this one: it lives and dies with traced shadows.
  * <p>
  * Render thread only, but for a start of DLSS's made on a thread of its own ({@link #aside}: review VK7), which alone
  * touches the share and NGX while it runs: every way in here waits for it first ({@link #settle}), when called from any

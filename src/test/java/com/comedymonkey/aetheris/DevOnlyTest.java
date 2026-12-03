@@ -91,11 +91,11 @@ class DevOnlyTest {
 			assertTrue(line.endsWith("$*.class") || all.stream().anyMatch(name -> ServerJarTest.pattern(line).matcher(name.replace('.', '/') + ".class").matches()),
 				line + " names no class");
 		// and the list says what it is thought to say
-		for (String tool : List.of("integration.DevRemote", "integration.DevScreenshots", "integration.DevTools", "far.render.DevFarSource", "gfx.vk.TraceSpike",
+		for (String tool : List.of("integration.DevRemote", "integration.DevScreenshots", "integration.DevTools", "far.render.DevFarSource", "trace.TraceSpike",
 			"integration.far.gen.FarGenDev", "gfx.gl46.Gl46Trace"))
 			assertTrue(devOnly(ROOT + "." + tool), tool + " is left out");
 		assertTrue(devOnly(ROOT + ".integration.DevRemote$Instruction"), "with its nested classes");
-		for (String kept : List.of("integration.DevHooks", "integration.AetherisClient", "gfx.vk.TracedSun", "gfx.gl46.Gl46Framebuffers", "far.render.FarTerrainRenderer"))
+		for (String kept : List.of("integration.DevHooks", "integration.AetherisClient", "trace.TracedSun", "gfx.gl46.Gl46Framebuffers", "far.render.FarTerrainRenderer"))
 			assertFalse(devOnly(ROOT + "." + kept), kept + " is kept");
 	}
 

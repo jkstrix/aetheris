@@ -461,7 +461,7 @@ public final class VulkanDevice implements ComputeDevice {
 
 	/**
 	 * The finest subdivision level of an opacity micromap in the four-state form this device builds (review LMP7 and
-	 * RT-A6: OpacityMicromaps), or 0 when opacity micromaps are not switched on: the switch is off (as by default), the
+	 * RT-A6: trace.OpacityMicromaps), or 0 when opacity micromaps are not switched on: the switch is off (as by default), the
 	 * device has no ray tracing, or the card does not offer VK_EXT_opacity_micromap and its micromap feature.
 	 */
 	public int opacityMicromapLevels() {
@@ -582,9 +582,9 @@ public final class VulkanDevice implements ComputeDevice {
 			boolean exclusiveRefusal = surfaceCapabilities2 && offered.contains(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
 			if (exclusiveRefusal && !wanted.contains(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME))
 				wanted.add(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
-			// (and, with -Daetheris.opacityMicromaps, opacity micromaps where the card offers them: OpacityMicromaps. A device
+			// (and, with -Daetheris.opacityMicromaps, opacity micromaps where the card offers them: OpacityMicromapSwitch. A device
 			// Vulkan will not make with them is made without, so that they can never cost the ray tracing itself.)
-			int micromapLevels = traceable && OpacityMicromaps.ON ? opacityMicromapLevels(physical, offered, stack) : 0;
+			int micromapLevels = traceable && OpacityMicromapSwitch.ON ? opacityMicromapLevels(physical, offered, stack) : 0;
 			VkDevice device = traceable ? createDevice(physical, family, true, micromapLevels > 0, wanted, stack) : null;
 			if (device == null && micromapLevels > 0) {
 				LOGGER.warn("Vulkan would not make a device on {} with opacity micromaps; it is made without them", name);
@@ -1785,11 +1785,11 @@ public final class VulkanDevice implements ComputeDevice {
 	}
 
 	/** The device itself, for recording commands in the rest of this package. */
-	VkDevice device() {
+	public VkDevice device() {
 		return device;
 	}
 
-	VkPhysicalDevice physical() {
+	public VkPhysicalDevice physical() {
 		return physical;
 	}
 
@@ -1821,12 +1821,12 @@ public final class VulkanDevice implements ComputeDevice {
 	 *
 	 * @param release what letting it go means; run once, before the device itself is destroyed
 	 */
-	VulkanResources.Entry track(String kind, String label, Runnable release) {
+	public VulkanResources.Entry track(String kind, String label, Runnable release) {
 		requireOpen();
 		return resources.add(kind, label, 0, null, VulkanResources.Owner.CALLER, release);
 	}
 
-	VkQueue queue() {
+	public VkQueue queue() {
 		return queue;
 	}
 
@@ -1883,7 +1883,7 @@ public final class VulkanDevice implements ComputeDevice {
 	}
 
 	/** Records one batch of commands, submits it, and waits until the GPU has done it. For the rest of this package. */
-	void runAndWait(Consumer<VkCommandBuffer> record) {
+	public void runAndWait(Consumer<VkCommandBuffer> record) {
 		submit(record, null, null);
 	}
 
@@ -2043,7 +2043,7 @@ public final class VulkanDevice implements ComputeDevice {
 	 * compile, say): what had been made by then is let go of as {@link #close} would, but not reported as forgotten,
 	 * since the user never got as far as owning it and the failure is reported by whoever caught it.
 	 */
-	void closeAfterFailedSetUp() {
+	public void closeAfterFailedSetUp() {
 		close(false);
 	}
 

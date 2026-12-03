@@ -16,6 +16,8 @@ import com.comedymonkey.aetheris.testing.JavaSources;
  * of every source file:
  * <ul>
  * <li>only {@code gfx.gl46} may use OpenGL, so another graphics API can be added without touching the engine;</li>
+ * <li>only the Vulkan device ({@code gfx.vk}) and the features made on Vulkan alone ({@code trace}, the ray tracer) may
+ * use Vulkan;</li>
  * <li>only the integration layer (the mod's entry class, {@code integration}, {@code mixin}, {@code compat}) may use
  * Minecraft, NeoForge or another mod, so the engine can be built and tested without them.</li>
  * </ul>
@@ -29,6 +31,8 @@ class LayeringTest {
 	private static final List<String> GAME_PACKAGES = List.of("net.minecraft.", "net.neoforged.", "com.mojang.", "foundry.", "dev.engine_room.", "dev.ryanhcode.",
 		"com.simibubi.");
 	private static final List<String> INTEGRATION = List.of("integration/", "mixin/", "compat/");
+	// (the device, and the features moved out of its package that are made on Vulkan alone: review TD16)
+	private static final List<String> VULKAN = List.of("gfx/vk/", "trace/");
 
 	@Test
 	void onlyTheGlDeviceUsesOpenGlAndOnlyIntegrationUsesTheGame() throws IOException {
@@ -39,13 +43,14 @@ class LayeringTest {
 			String relative = source.getKey();
 			String inEngine = relative.startsWith(ROOT_PACKAGE) ? relative.substring(ROOT_PACKAGE.length()) : relative;
 			boolean gl = inEngine.startsWith("gfx/gl46/");
+			boolean vulkan = VULKAN.stream().anyMatch(inEngine::startsWith);
 			// the entry class sits directly in the root package
 			boolean integration = !inEngine.contains("/") || INTEGRATION.stream().anyMatch(inEngine::startsWith);
 			for (String line : source.getValue().split("\\R")) {
 				// fully qualified uses in code count as much as imports
 				if (!gl && line.contains("org.lwjgl.opengl"))
 					violations.add(relative + " uses OpenGL: " + line.strip());
-				if (!inEngine.startsWith("gfx/vk/") && line.contains("org.lwjgl.vulkan"))
+				if (!vulkan && line.contains("org.lwjgl.vulkan"))
 					violations.add(relative + " uses Vulkan: " + line.strip());
 				if (!integration)
 					for (String game : GAME_PACKAGES)

@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -29,6 +29,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.system.MemoryUtil;
 
+import com.comedymonkey.aetheris.gfx.vk.DescriptorBinding;
+import com.comedymonkey.aetheris.gfx.vk.SpirvBindings;
+import com.comedymonkey.aetheris.gfx.vk.VulkanShaderCompiler;
 import com.comedymonkey.aetheris.mesh.TerrainVertex;
 import com.comedymonkey.aetheris.shader.GlslPreprocessor;
 import com.comedymonkey.aetheris.terrain.ShapeLooks;
@@ -152,7 +155,7 @@ class TraceShaderTest {
 		assertTrue(rays.contains("vec3 normal = normalOf(start); vec3 place = start.xyz; float grain = hash(place * 37.0 + frame.towardsSun.w);"));
 		// The second reads the starts the first writes its answers over: it is sent first, and the first waits for it. Only
 		// where there are mirrored or bounced rays to send. The sun's maps and the late rays go with the first.
-		String java = spaced(readJava("gfx/vk/TracedSun.java"));
+		String java = spaced(readJava("trace/TracedSun.java"));
 		int second = java.indexOf("ComputePipeline second = pipeline(PART_SECOND, variant);"), waits = java.indexOf(
 			"vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, null, null);"),
 			first = java.indexOf("vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.handle());");
@@ -604,7 +607,7 @@ class TraceShaderTest {
 		assertEquals(1, Integer.bitCount(bent));
 		assertEquals(0, bent & (1 | 2 | constant("MODE_LATE") | constant("MODE_MAPS")), "a bit of its own beside mirrored, bounced, late and maps");
 		// both the frame's and the late rays' dispatches carry it; the maps', which stained glass does not stop, do not
-		String java = readJava("gfx/vk/TracedSun.java");
+		String java = readJava("trace/TracedSun.java");
 		assertTrue(java.contains("(int) mirrorLight[10] : 0) | (bentLight ? MODE_BENT : 0) | SUN_MODES);"), "the frame's rays");
 		assertTrue(java.contains("int lateMode = MODE_LATE | (bentLight ? MODE_BENT : 0) | SUN_MODES;") && java.contains("putInt(28, lateMode"), "the late rays");
 		// the straight ray first; the bent way only where it met glass, and only with light to be bent
@@ -626,7 +629,7 @@ class TraceShaderTest {
 		assertEquals(1, Integer.bitCount(sequence));
 		assertEquals(0, sequence & (1 | 2 | constant("MODE_LATE") | constant("MODE_MAPS") | constant("MODE_BENT") | LampKeeping.MODE_NEAR));
 		// carried by the frame's and the late rays' dispatches while the switch is on (its default)
-		String java = readJava("gfx/vk/TracedSun.java");
+		String java = readJava("trace/TracedSun.java");
 		assertTrue(java.contains("private static final int SUN_MODES = SUN_DISC_SEQUENCE ? MODE_SUN_SEQUENCE : 0;"));
 		assertTrue(java.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.sunDiscSequence\", \"true\"))"));
 		// the place's own chance turned by the golden ratio's share of a turn each frame; the fresh chance otherwise
@@ -922,7 +925,7 @@ class TraceShaderTest {
 		// dispatches that each take their own pixels, or by the whole in one where the frame's rays go in one.
 		assertTrue(rays.contains("if ((frame.bases.w & MODE_LATE_SPLIT) != 0 && (mirroredWay != 0u) != mirrors) return;"));
 		assertTrue(rays.contains("if (PART != 1 && mirrors && mirroredWay != 0u) seen = lateMirrored(start.xyz, mirroredWay - 1u);"));
-		String java = spaced(readJava("gfx/vk/TracedSun.java"));
+		String java = spaced(readJava("trace/TracedSun.java"));
 		assertTrue(java.contains("putInt(28, lateMode | (mirrors ? (several ? MODE_LATE_SPLIT : MODE_LATE_MIRRORS) : 0));"));
 		int first = java.indexOf("ComputePipeline lateRays = pipeline(inSeveralParts() ? PART_FIRST : PART_WHOLE);"), second = java.indexOf("ComputePipeline lateMirrored = pipeline(PART_WHOLE);");
 		int fill = java.indexOf("vkCmdFillBuffer(commandBuffer, lateGroupsMemory.handle(), 0, LATE_GROUPS_BYTES, 0);");
@@ -1449,7 +1452,7 @@ class TraceShaderTest {
 			assertEquals((double) stopped / LampKeeping.NEAR_SAMPLES, narrow / 254.0, 0.5 / 254.0 + 1e-6);
 		}
 		// the words put back to nothing before a face is made in eight bits, for its texels to be added into; the buffer as long
-		String keepingJava = spaced(readJava("gfx/vk/LampKeeping.java"));
+		String keepingJava = spaced(readJava("trace/LampKeeping.java"));
 		assertTrue(keepingJava.contains("vkCmdFillBuffer(commandBuffer, maps.handle(), ((long) one[1] * NEAR_TEXELS) * TEXEL_BYTES + one[2] * faceBytes, faceBytes, 0);"));
 		assertTrue(keepingJava.contains("making.putFloat(0, one[2]).putInt(20, one[1])"), "one[1] the picture (bases.y), one[2] the face (towardsSun.x)");
 		assertTrue(keepingJava.contains("(long) SLOTS * NEAR_TEXELS * TEXEL_BYTES"));
@@ -1470,7 +1473,7 @@ class TraceShaderTest {
 		assertTrue(lighting.contains("float strength = left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0) * wavers;"), "the lighting pass's weight");
 		assertTrue(lighting.contains("float towards = max(dot(normal, normalize(to + normal * (tracedLightsKnown ? 0.6 : 0.35))), 0.0);"), "and its facing");
 		assertEquals(LampKeeping.FAINT_SHARE, constantFloat("FAINT_LAMPS_SHARE"), "the renderer gives the share LampKeeping counts with");
-		String java = spaced(readJava("gfx/vk/TracedSun.java"));
+		String java = spaced(readJava("trace/TracedSun.java"));
 		assertTrue(java.contains("new LampKeeping.Frame(slot, frame, LampKeeping.on(),"));
 		assertTrue(java.contains("set.writeBuffer(11, keeping.frames());"));
 		// (what the rays count of each lamp's reach is copied out to what the CPU reads after the frame's rays, RT28)
@@ -1481,7 +1484,7 @@ class TraceShaderTest {
 	@Test
 	void howManyLampsAndBouncedRaysAreSentRidesInThePushConstantsSpareNumbersAndAPixelNotAskedSaysSo() throws IOException {
 		// (docs/phases/15-cost-of-the-frames-rays.md) the two numbers of the push constants no one read: the sky's colours' fourth
-		String java = readJava("gfx/vk/TracedSun.java");
+		String java = readJava("trace/TracedSun.java");
 		assertTrue(java.contains("push.putFloat(60, lampTurn).putFloat(76, bounceShare);"));
 		assertTrue(shader.contains("int lampTurn = int(frame.overhead.w + 0.5);") && shader.contains("float share = frame.horizon.w;"));
 		assertFalse(shader.contains("frame.overhead.rgb") || shader.contains("frame.overhead.xyz"), "nothing else reads the first of them");
@@ -1527,7 +1530,7 @@ class TraceShaderTest {
 						assertEquals(15, asked, "each of the four once in four frames");
 					}
 		// (the frame's number is the frame modulo 256, a multiple of four: the turn runs on across it)
-		assertTrue(readJava("gfx/vk/TracedSun.java").contains("putFloat(12, frame & 255);"));
+		assertTrue(readJava("trace/TracedSun.java").contains("putFloat(12, frame & 255);"));
 		// the answer taken only from a pixel that asked and lies on the same surface; else asked here
 		assertTrue(rays.contains("if ((turnAsked[asker][word] & bit) != 0u && abs(there.w - ahead) <= 0.05 * ahead + 0.3 && dot(turnSurface[asker].facing.xyz, normal) > 0.9) { "
 			+ "// (reaching, it is not listed for glass, nor counted in the mean colour of the rest) "
@@ -1543,7 +1546,7 @@ class TraceShaderTest {
 		String pixel = rays.substring(rays.indexOf("void framePixel(ivec2 pixel, ivec2 size, uvec2 groupList) {"), rays.indexOf("bool pixelBegins(ivec2 pixel, ivec2 size) {"));
 		assertFalse(pixel.contains("return"), "framePixel returns before nothing");
 		// the share the setting gives is the one the tracer is told, at 76 of the frame's region
-		assertTrue(readJava("gfx/vk/LampKeeping.java").contains("MemoryUtil.memPutFloat(region + 76, faint);"));
+		assertTrue(readJava("trace/LampKeeping.java").contains("MemoryUtil.memPutFloat(region + 76, faint);"));
 	}
 
 	/**
@@ -1575,7 +1578,7 @@ class TraceShaderTest {
 		assertTrue(chosen.contains("u.putFloat(FrameUniforms.LIGHT_GRID, (float) (gridX - view.cameraX()))"), "the same corner as the lighting pass's");
 		assertTrue(readJava("terrain/FrameRays.java").contains("lights.tellTracer(sunTracer, view);"));
 		// TracedSun: the corner, then the lists; LampKeeping: whether there are any at 72, where at 80
-		String traced = spaced(readJava("gfx/vk/TracedSun.java")), keeping = spaced(readJava("gfx/vk/LampKeeping.java"));
+		String traced = spaced(readJava("trace/TracedSun.java")), keeping = spaced(readJava("trace/LampKeeping.java"));
 		assertTrue(traced.contains("MemoryUtil.memPutLong(cellsTo + 16 + i * 8L, cellMasks[i]);") && traced.contains("MemoryUtil.memPutFloat(cellsTo + 8, cellsCornerZ);"));
 		assertTrue(traced.contains("keeping.tellCells(slot, cellsOn ? cells.deviceAddress() + (long) slot * CELLS_BYTES : 0);"));
 		assertTrue(keeping.contains("MemoryUtil.memPutInt(region + 72, address != 0 ? 1 : 0); MemoryUtil.memPutLong(region + 80, address);"));
@@ -1643,7 +1646,7 @@ class TraceShaderTest {
 		// the start read once, where lampsOfGroup read it
 		assertTrue(rays.contains("vec4 start = pixelStartRead ? pixelStart : imageLoad(rays, pixel);"));
 		// the switch, read once, told at 88 every frame
-		String keeping = readJava("gfx/vk/LampKeeping.java");
+		String keeping = readJava("trace/LampKeeping.java");
 		assertTrue(keeping.contains("static final boolean PICTURE_FIRST = Boolean.parseBoolean(System.getProperty(\"aetheris.lampPictureFirst\", \"true\"));"));
 		assertTrue(spaced(keeping).contains("MemoryUtil.memPutFloat(region + 76, faint); MemoryUtil.memPutInt(region + 88, PICTURE_FIRST ? 1 : 0);"));
 	}
@@ -1810,7 +1813,7 @@ class TraceShaderTest {
 		assertEquals(3, farQueries, "farBlocked, farExit and farMeet");
 		assertTrue(others > 0);
 		assertTrue(TracedSun.BINDINGS.contains(new DescriptorBinding(12, org.lwjgl.vulkan.KHRAccelerationStructure.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)));
-		assertTrue(spaced(readJava("gfx/vk/TracedSun.java")).contains("set.writeAccelerationStructure(12, scene.farWorld());"));
+		assertTrue(spaced(readJava("trace/TracedSun.java")).contains("set.writeAccelerationStructure(12, scene.farWorld());"));
 	}
 
 	private static List<DescriptorBinding> sorted(List<DescriptorBinding> bindings) {

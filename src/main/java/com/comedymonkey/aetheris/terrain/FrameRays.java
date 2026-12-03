@@ -41,7 +41,7 @@ import com.comedymonkey.aetheris.shader.GlslPreprocessor;
  * are wanted, at the G-buffer's size, and let go of with the G-buffer and when there is no tracer ({@link #closeTargets}).
  */
 final class FrameRays {
-	/** The share of its lamps' light below which a lamp is faint at a pixel, asked in turn at the setting "Faint in Turn" (gfx.vk.LampKeeping's FAINT_SHARE). */
+	/** The share of its lamps' light below which a lamp is faint at a pixel, asked in turn at the setting "Faint in Turn" (trace.LampKeeping's FAINT_SHARE). */
 	static final float FAINT_LAMPS_SHARE = 0.02f;
 
 	/** What the rays ask of the renderer. */

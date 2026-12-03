@@ -9,7 +9,7 @@ import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 /**
  * Where the game reaches the dev tools: the dev remote (DevRemote), the screenshots and reports (DevScreenshots), the
  * OpenGL error trace (gfx.gl46.Gl46Trace), the made-up far world (far.render.DevFarSource) and the trace spike
- * (gfx.vk.TraceSpike). The dev run has them all; the release jar leaves them out (gradle/dev-only.txt, review TD9),
+ * (trace.TraceSpike). The dev run has them all; the release jar leaves them out (gradle/dev-only.txt, review TD9),
  * so nothing that ships names them. It names this instead, whose dev side (DevTools, left out with them) is looked for
  * by name once; where it is not there, every hook here does nothing.
  */

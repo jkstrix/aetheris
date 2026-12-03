@@ -1,7 +1,7 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
-import static com.comedymonkey.aetheris.gfx.vk.LampArithmetic.keyPlace;
-import static com.comedymonkey.aetheris.gfx.vk.LampArithmetic.placeOf;
+import static com.comedymonkey.aetheris.trace.LampArithmetic.keyPlace;
+import static com.comedymonkey.aetheris.trace.LampArithmetic.placeOf;
 import static org.lwjgl.vulkan.VK10.*;
 
 import java.nio.ByteBuffer;
@@ -13,6 +13,12 @@ import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkMemoryBarrier;
 
+import com.comedymonkey.aetheris.gfx.vk.Buffer;
+import com.comedymonkey.aetheris.gfx.vk.ComputePipeline;
+import com.comedymonkey.aetheris.gfx.vk.DescriptorLayout;
+import com.comedymonkey.aetheris.gfx.vk.DescriptorSet;
+import com.comedymonkey.aetheris.gfx.vk.ShippedSpirv;
+import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 import com.comedymonkey.aetheris.mesh.TerrainVertex;
 import com.comedymonkey.aetheris.scene.SectionKey;
 import com.comedymonkey.aetheris.terrain.StructureBook;
@@ -66,7 +72,7 @@ import com.comedymonkey.aetheris.terrain.StructureBook;
  * is never kept. With the switch {@code aetheris.lampRaysEveryPixel} (the dev remote's {@code prop
  * aetheris.lampRaysEveryPixel true}, read every frame) nothing here runs and every ray is sent whole, as before, to compare.
  */
-final class LampKeeping {
+public final class LampKeeping {
 	/** The sphere round a lamp's middle within which its picture answers, in blocks. */
 	static final float NEAR_REACH = 0.95f;
 	/** How much wider than the sphere a quad must keep away to have no part in the picture: the ball, and a margin. */
@@ -310,7 +316,7 @@ final class LampKeeping {
 	 * with other shapes near it than lie there now, for the CPU to make it again. The text is the file
 	 * shaders/vk/lamps_kept.comp, with this class's numbers put in.
 	 */
-	static final String KEEPING_SOURCE = numbered(VulkanShaderFiles.read("lamps_kept.comp"));
+	public static final String KEEPING_SOURCE = numbered(VulkanShaderFiles.read("lamps_kept.comp"));
 
 	/** The shaders' text with this class's numbers in it. */
 	private static String numbered(String text) {

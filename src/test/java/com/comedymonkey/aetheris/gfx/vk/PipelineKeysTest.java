@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
  * it instead of building another (the reason the device has a cache at all: one pipeline used to be built per call).
  */
 class PipelineKeysTest {
-	/** The traced light's bindings, as gfx.vk.TracedSun asks for them. */
+	/** The traced light's bindings, as trace.TracedSun asks for them. */
 	private static final DescriptorBinding[] TRACED = {
 		new DescriptorBinding(0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR),
 		new DescriptorBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),

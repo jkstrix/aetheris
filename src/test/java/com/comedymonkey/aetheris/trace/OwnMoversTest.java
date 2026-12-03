@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -177,11 +177,11 @@ class OwnMoversTest {
 			new float[12]);
 		assertEquals(0, job.getInt(60));
 		assertTrue(LampKeeping.OWN_MOVER_JOB != 0);
-		String java = spaced(readJava("gfx/vk/LampKeeping.java"));
+		String java = spaced(readJava("trace/LampKeeping.java"));
 		assertTrue(java.contains("boolean ownMoversLeftOut = !ownMoversCast();"), "the switch read every frame, as the keeping is recorded");
 		assertTrue(java.contains("if (set1.parts() && ownMoversLeftOut) MemoryUtil.memPutInt(jobsRegion + (long) jobCount * JOB_BYTES + 60, OWN_MOVER_JOB);"));
 		assertTrue(java.contains("vkCmdFillBuffer(commandBuffer, hashes.handle(), (long) OWN_MOVERS * 4, 8, 0);"), "put back to nothing each frame");
-		assertTrue(spaced(readJava("gfx/vk/RayScene.java")).contains("maskBuilt != MASK_MIRRORED_ONLY, maskBuilt == MASK_ENTITIES, maskBuilt == MASK_PARTS);"),
+		assertTrue(spaced(readJava("trace/RayScene.java")).contains("maskBuilt != MASK_MIRRORED_ONLY, maskBuilt == MASK_ENTITIES, maskBuilt == MASK_PARTS);"),
 			"Flywheel's parts told apart as the tracer holds them");
 		// the switch: off by default, today's behaviour back with it
 		assertFalse(LampKeeping.ownMoversCast());

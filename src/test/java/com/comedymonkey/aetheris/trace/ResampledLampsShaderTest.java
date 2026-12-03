@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -10,6 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.system.MemoryUtil;
 
+import com.comedymonkey.aetheris.gfx.vk.VulkanShaderCompiler;
 import com.comedymonkey.aetheris.terrain.SpinningParts;
 import com.comedymonkey.aetheris.testing.TestNatives;
 

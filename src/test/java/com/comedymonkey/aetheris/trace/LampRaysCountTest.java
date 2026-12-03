@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,7 +16,7 @@ import com.comedymonkey.aetheris.scene.SectionKey;
 /**
  * The lamps' rays counted in a model of the owner's street of lights (docs/phases/15-the-lamps-rays.md): how many ray
  * queries the lamps' part of a pixel's work asks, as it was (one for each lamp in reach that the surface faces:
- * docs/phases/15-cost-of-the-frames-rays.md) and with the lamps kept (gfx.vk.LampKeeping): none where the lamp's picture
+ * docs/phases/15-cost-of-the-frames-rays.md) and with the lamps kept (trace.LampKeeping): none where the lamp's picture
  * says its fitting stops the ray, none where the grid proves the rest of the way clear, one from the lamp's sphere on
  * otherwise, and one whole where the surface is within the lamp's sphere. What a query costs is the card's to say.
  * <p>

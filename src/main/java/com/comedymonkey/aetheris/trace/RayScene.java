@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 import static com.comedymonkey.aetheris.terrain.SunTracer.FAR_HIDDEN;
 import static com.comedymonkey.aetheris.terrain.SunTracer.FAR_PARTLY_COVERED;
@@ -44,6 +44,12 @@ import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
 import com.comedymonkey.aetheris.gfx.buffers.GeometryArena;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
+import com.comedymonkey.aetheris.gfx.vk.AccelerationStructure;
+import com.comedymonkey.aetheris.gfx.vk.Buffer;
+import com.comedymonkey.aetheris.gfx.vk.ComputePipeline;
+import com.comedymonkey.aetheris.gfx.vk.QueryPool;
+import com.comedymonkey.aetheris.gfx.vk.ShippedSpirv;
+import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.mesh.TerrainVertex;
 import com.comedymonkey.aetheris.scene.SectionKey;

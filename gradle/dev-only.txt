@@ -17,8 +17,8 @@ com/comedymonkey/aetheris/integration/DevScreenshots$*.class
 com/comedymonkey/aetheris/far/render/DevFarSource.class
 com/comedymonkey/aetheris/far/render/DevFarSource$*.class
 # What ray tracing terrain would cost on a machine, measured
-com/comedymonkey/aetheris/gfx/vk/TraceSpike.class
-com/comedymonkey/aetheris/gfx/vk/TraceSpike$*.class
+com/comedymonkey/aetheris/trace/TraceSpike.class
+com/comedymonkey/aetheris/trace/TraceSpike$*.class
 # Far terrain generation's measuring run
 com/comedymonkey/aetheris/integration/far/gen/FarGenDev.class
 com/comedymonkey/aetheris/integration/far/gen/FarGenDev$*.class

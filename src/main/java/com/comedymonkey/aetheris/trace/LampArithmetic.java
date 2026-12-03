@@ -1,11 +1,11 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.EDGE;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.NEAR_REACH;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.NEAR_SIZE;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.PACKING;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.TIE;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.WINDOW;
+import static com.comedymonkey.aetheris.trace.LampKeeping.EDGE;
+import static com.comedymonkey.aetheris.trace.LampKeeping.NEAR_REACH;
+import static com.comedymonkey.aetheris.trace.LampKeeping.NEAR_SIZE;
+import static com.comedymonkey.aetheris.trace.LampKeeping.PACKING;
+import static com.comedymonkey.aetheris.trace.LampKeeping.TIE;
+import static com.comedymonkey.aetheris.trace.LampKeeping.WINDOW;
 
 /**
  * The lamps' keeping's arithmetic as its shaders have it (shaders/vk/traced_light_lamps.glsl and lamps_kept.comp, with

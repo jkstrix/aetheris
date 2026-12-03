@@ -27,7 +27,7 @@ class LampHalvesTest {
 	}
 
 	private static String tracer() throws ReflectiveOperationException {
-		Field field = com.comedymonkey.aetheris.gfx.vk.TracedSun.class.getDeclaredField("SHADER");
+		Field field = com.comedymonkey.aetheris.trace.TracedSun.class.getDeclaredField("SHADER");
 		field.setAccessible(true);
 		return (String) field.get(null);
 	}

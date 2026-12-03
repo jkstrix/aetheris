@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 import static org.lwjgl.vulkan.KHRAccelerationStructure.*;
 import static org.lwjgl.vulkan.VK10.*;
@@ -29,6 +29,18 @@ import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.api.SamplerDesc;
 import com.comedymonkey.aetheris.gfx.buffers.GeometryArena;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
+import com.comedymonkey.aetheris.gfx.vk.Buffer;
+import com.comedymonkey.aetheris.gfx.vk.ComputePipeline;
+import com.comedymonkey.aetheris.gfx.vk.DescriptorBinding;
+import com.comedymonkey.aetheris.gfx.vk.DescriptorLayout;
+import com.comedymonkey.aetheris.gfx.vk.DescriptorSet;
+import com.comedymonkey.aetheris.gfx.vk.Fence;
+import com.comedymonkey.aetheris.gfx.vk.Image;
+import com.comedymonkey.aetheris.gfx.vk.ImageView;
+import com.comedymonkey.aetheris.gfx.vk.QueryPool;
+import com.comedymonkey.aetheris.gfx.vk.Sampler;
+import com.comedymonkey.aetheris.gfx.vk.ShippedSpirv;
+import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.terrain.SpinningParts;
 import com.comedymonkey.aetheris.terrain.SunTracer;
@@ -103,7 +115,7 @@ public final class TracedSun implements SunTracer {
 	 * in one dispatch; all but the mirrored and bounced rays, with the late rays and the sun's maps; the mirrored and
 	 * bounced rays alone.
 	 */
-	static final int PART_WHOLE = 0, PART_FIRST = 1, PART_SECOND = 2, PARTS = 3;
+	public static final int PART_WHOLE = 0, PART_FIRST = 1, PART_SECOND = 2, PARTS = 3;
 	private static final String[] PART_NAMES = {"traced light", "traced light: sun, lamps, late rays and maps", "traced light: mirrored and bounced rays"};
 	/**
 	 * What the ray shader binds, and what the descriptor set is written with: the top-level structure, the rays' image,
@@ -819,7 +831,7 @@ public final class TracedSun implements SunTracer {
 	}
 
 	/** The same, with the mirror's debug picture on or off (-Daetheris.devMirrorDebug, a dev run's: it is not shipped). */
-	static String shaderSource(int part, int variant, boolean debugMirror) {
+	public static String shaderSource(int part, int variant, boolean debugMirror) {
 		String text = SHADER.replace("%DEBUG_MIRROR%", debugMirror ? "true" : "false").replace("%PART%", Integer.toString(part))
 			.replace("%WALK%", (variant & VARIANT_NO_WALK) != 0 ? "0" : "1");
 		// (with the parts spinning fast taken apart, LMP20, a dev run's alone: that text is not shipped, and is compiled there)
@@ -914,7 +926,7 @@ public final class TracedSun implements SunTracer {
 	}
 
 	/** The variants of the ray shader: with the walk (0) or without it (shaderSource). */
-	static final int VARIANT_NO_WALK = 1, VARIANTS = 2;
+	public static final int VARIANT_NO_WALK = 1, VARIANTS = 2;
 
 	/** The variant the frame's rays are sent by this frame: without the walk unless it is asked for. */
 	static int variant() {

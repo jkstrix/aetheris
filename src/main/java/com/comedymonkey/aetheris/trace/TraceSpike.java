@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 import static org.lwjgl.vulkan.KHRAccelerationStructure.*;
 import static org.lwjgl.vulkan.VK10.*;
@@ -26,6 +26,15 @@ import org.lwjgl.vulkan.VkMemoryBarrier;
 
 import com.comedymonkey.aetheris.gfx.api.BufferDesc;
 import com.comedymonkey.aetheris.gfx.api.BufferUsage;
+import com.comedymonkey.aetheris.gfx.vk.AccelerationStructure;
+import com.comedymonkey.aetheris.gfx.vk.Buffer;
+import com.comedymonkey.aetheris.gfx.vk.ComputePipeline;
+import com.comedymonkey.aetheris.gfx.vk.DescriptorBinding;
+import com.comedymonkey.aetheris.gfx.vk.DescriptorLayout;
+import com.comedymonkey.aetheris.gfx.vk.DescriptorSet;
+import com.comedymonkey.aetheris.gfx.vk.ImageView;
+import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
+import com.comedymonkey.aetheris.gfx.vk.VulkanShaderCompiler;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 
 /**

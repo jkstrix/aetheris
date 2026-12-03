@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 import static org.lwjgl.vulkan.EXTOpacityMicromap.*;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR;
@@ -19,6 +19,10 @@ import org.lwjgl.vulkan.VkMicromapBuildInfoEXT;
 import org.lwjgl.vulkan.VkMicromapBuildSizesInfoEXT;
 import org.lwjgl.vulkan.VkMicromapCreateInfoEXT;
 import org.lwjgl.vulkan.VkMicromapUsageEXT;
+
+import com.comedymonkey.aetheris.gfx.vk.Buffer;
+import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
+import com.comedymonkey.aetheris.gfx.vk.VulkanResources;
 
 /**
  * One atlas's opacity micromaps on the card (OpacityMicromaps.Plan, built once when the ray shader's atlas is given:

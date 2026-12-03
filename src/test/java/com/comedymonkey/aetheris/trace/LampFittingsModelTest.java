@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,7 +11,7 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 /**
- * A lamp's picture of its own fitting (gfx.vk.LampKeeping; docs/phases/15-the-lamps-rays.md) against the rays it stands
+ * A lamp's picture of its own fitting (trace.LampKeeping; docs/phases/15-the-lamps-rays.md) against the rays it stands
  * for. A lamp's ray today: from a place on the lamp's little ball chosen afresh each frame, by one of two rules chosen with
  * a grain each frame (thrown down, or not), the lamps' fittings rule within the lamp's own block and everything beyond it.
  * With the lamp kept: the part within the lamp's sphere drawn from the picture's share, made by the same rules from places

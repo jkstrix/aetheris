@@ -1,10 +1,12 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.stream.IntStream;
 
 import org.lwjgl.system.MemoryUtil;
+
+import com.comedymonkey.aetheris.gfx.vk.OpacityMicromapSwitch;
 
 /**
  * Opacity micromaps for the terrain's quads with holes (review LMP7 and RT-A6, work list item 16): the holes of the
@@ -42,27 +44,10 @@ import org.lwjgl.system.MemoryUtil;
  */
 final class OpacityMicromaps {
 	/**
-	 * Whether opacity micromaps are used: {@code -Daetheris.opacityMicromaps=true}, off by default. Read once, when the
-	 * Vulkan device is made (VulkanDevice asks for the extension and its feature only with it on, and only where the card
-	 * offers them) and when the tracer's scene is. With it off nothing of them is made or asked for, the ray shader is
-	 * the one shipped, and everything is as it was.
-	 * <p>
-	 * <b>Held off until after the first release</b> (the owner, 2026-12-03): on the RTX 5090 the graphics device is lost
-	 * about two seconds after the micromaps are attached and traversed (docs/engineering-work-list.md, LMP7/RT-A6, for
-	 * what was found). Asked for, they stay off and say so once in the log, so the switch can never cost the device.
-	 * {@code -Daetheris.opacityMicromaps.unsafe=true} as well lets them on, for resuming the work.
+	 * Whether opacity micromaps are used: {@code -Daetheris.opacityMicromaps=true}, off by default, and held off until after
+	 * the first release ({@link OpacityMicromapSwitch}, beside the device, which asks for them).
 	 */
-	static final boolean ON = asked();
-
-	private static boolean asked() {
-		if (!Boolean.getBoolean("aetheris.opacityMicromaps"))
-			return false;
-		if (Boolean.getBoolean("aetheris.opacityMicromaps.unsafe"))
-			return true;
-		org.slf4j.LoggerFactory.getLogger("Aetheris").warn("Opacity micromaps are held off until after the first release: the device is lost when they are traced on this "
-			+ "driver (-Daetheris.opacityMicromaps.unsafe=true lets them on, for working on them)");
-		return false;
-	}
+	static final boolean ON = OpacityMicromapSwitch.ON;
 
 	/** The alpha, of 255, from which the ray shader takes a texel as solid (metThere: texel.a > 0.3; 76 / 255 is under, 77 / 255 over). */
 	static final int SOLID_ALPHA = 77;

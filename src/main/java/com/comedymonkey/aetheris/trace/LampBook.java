@@ -1,18 +1,18 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
-import static com.comedymonkey.aetheris.gfx.vk.LampArithmetic.placeOf;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.APART_AFTER;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.FACES_A_FRAME;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.NEAR_MARGIN;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.NEAR_REACH;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.NO_SLOT;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.PLACES;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.SLOTS;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.WHY_MAKING;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.WHY_NO_SLOT;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.WHY_READY;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.WHY_WAITING;
-import static com.comedymonkey.aetheris.gfx.vk.LampKeeping.WINDOW_REACH;
+import static com.comedymonkey.aetheris.trace.LampArithmetic.placeOf;
+import static com.comedymonkey.aetheris.trace.LampKeeping.APART_AFTER;
+import static com.comedymonkey.aetheris.trace.LampKeeping.FACES_A_FRAME;
+import static com.comedymonkey.aetheris.trace.LampKeeping.NEAR_MARGIN;
+import static com.comedymonkey.aetheris.trace.LampKeeping.NEAR_REACH;
+import static com.comedymonkey.aetheris.trace.LampKeeping.NO_SLOT;
+import static com.comedymonkey.aetheris.trace.LampKeeping.PLACES;
+import static com.comedymonkey.aetheris.trace.LampKeeping.SLOTS;
+import static com.comedymonkey.aetheris.trace.LampKeeping.WHY_MAKING;
+import static com.comedymonkey.aetheris.trace.LampKeeping.WHY_NO_SLOT;
+import static com.comedymonkey.aetheris.trace.LampKeeping.WHY_READY;
+import static com.comedymonkey.aetheris.trace.LampKeeping.WHY_WAITING;
+import static com.comedymonkey.aetheris.trace.LampKeeping.WINDOW_REACH;
 
 import java.util.ArrayList;
 import java.util.HashMap;

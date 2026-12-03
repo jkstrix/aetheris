@@ -635,7 +635,7 @@ public final class AetherisClient {
 		// (the driver's compiled pipeline is kept in the game's folder, so a restart does not compile it again; and the new
 		// tracer is given to the renderer as it is made, so that a failure there counts as its failing to start)
 		com.comedymonkey.aetheris.terrain.SunTracer tracer = tracerSwitch.next(traced, tracerBefore, () -> {
-			com.comedymonkey.aetheris.terrain.SunTracer made = com.comedymonkey.aetheris.gfx.vk.TracedSun.create(controller.engine().device(),
+			com.comedymonkey.aetheris.terrain.SunTracer made = com.comedymonkey.aetheris.trace.TracedSun.create(controller.engine().device(),
 				mc.gameDirectory.toPath().resolve(MOD_ID).resolve("vulkan-pipeline-cache.bin"));
 			renderer.setSunTracer(made);
 			return made;

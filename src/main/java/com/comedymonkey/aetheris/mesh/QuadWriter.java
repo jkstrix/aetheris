@@ -157,7 +157,7 @@ public final class QuadWriter {
 	 * As {@link #take}, with the quads that have no holes ({@link TerrainVertex#FLAG_CUTOUT} not set) first and those
 	 * with holes after them, each in the order they were written. The ray tracer builds its structures from the mesh
 	 * where it lies on the GPU, and needs the two kinds in two runs: a ray passes the first kind without asking, and must
-	 * read the texture of the second (gfx.vk.TracedSun).
+	 * read the texture of the second (trace.TracedSun).
 	 * <p>
 	 * Of the quads with no holes, those of which the G-buffer's shader may still throw a fragment away (the End portal's
 	 * surface: {@link TerrainVertex#mayDiscard}) go last, just before those with holes. Every quad before them can then

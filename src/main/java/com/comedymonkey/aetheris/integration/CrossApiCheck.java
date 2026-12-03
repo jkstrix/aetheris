@@ -78,7 +78,7 @@ final class CrossApiCheck {
 			lines.add(part("buffer and compute shader", () -> buffer(vulkan)));
 			lines.add(part("hand-over cost", () -> timing(vulkan)));
 			lines.add(part("render graph passes on either device", () -> graph(gfx, vulkan)));
-			// -Daetheris.devTraceSpike=true measures what ray tracing terrain would cost here (gfx.vk.TraceSpike, a dev run's)
+			// -Daetheris.devTraceSpike=true measures what ray tracing terrain would cost here (trace.TraceSpike, a dev run's)
 			if (Boolean.getBoolean("aetheris.devTraceSpike"))
 				lines.addAll(DevHooks.HOOKS.traceSpike(vulkan, 3840, 2160));
 			String error = Gl46Sharing.pendingError();

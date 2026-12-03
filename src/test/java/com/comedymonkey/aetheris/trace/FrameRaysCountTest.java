@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
  * Each case states what it assumes; the table is printed (run with --info to see it) and its numbers are asserted, so
  * that the note's table is this one.
  * <p>
- * "Kept" is with the lamps' rays kept (gfx.vk.LampKeeping; docs/phases/15-the-lamps-rays.md): a lamp's ray is asked only
+ * "Kept" is with the lamps' rays kept (trace.LampKeeping; docs/phases/15-the-lamps-rays.md): a lamp's ray is asked only
  * where its picture lets it past its fitting and the grid cannot prove the rest of the way clear, the share of the lamps'
  * rays that is so taken from the model street's floor (LampRaysCountTest, which asserts it lies within the bounds here).
  */

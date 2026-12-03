@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 /**
  * Resampled lamp selection (LMP8 of docs/engineering-work-list.md, item 11: the ReSTIR family's resampled importance

@@ -43,15 +43,15 @@ class PackageLayersTest {
 		List.of("far.render", "blur", "crossing", "exposure", "upscale"),
 		// the terrain, which owns far terrain
 		List.of("terrain"),
+		// the ray tracer, which the terrain and far terrain are given through their own interfaces (terrain.SunTracer,
+		// far.render.FarRayWorld) and which takes their meshes and structures
+		List.of("trace"),
 		// the engine, which owns the features and starts the devices
 		List.of("core"));
 
 	/** Uses the layers do not allow, kept knowingly: "from -> to", and why. */
 	private static final Map<String, String> KNOWN = Map.of(
-		"gfx.vk -> gfx.gl46", "the memory and frames shared between Vulkan and OpenGL (Gl46Sharing, Gl46FrameCopy, Gl46DeviceIdentity): the two devices meet there by design",
-		"gfx.vk -> terrain", "the ray tracer (TracedSun, LampKeeping, PlacedRun) lives in the device package and implements terrain.SunTracer: it wants a package of its own (TD16)",
-		"gfx.vk -> far.render", "the ray tracer takes far terrain's ray meshes (FarRayMesh, FarMesher), for the same reason",
-		"gfx.vk -> core", "ShippedSpirv names the start-up check's shaders, which core.SelfChecks holds");
+		"gfx.vk -> gfx.gl46", "the memory and frames shared between Vulkan and OpenGL (Gl46Sharing, Gl46DeviceIdentity): the two devices meet there by design");
 
 	private static boolean glue(String pack) {
 		return pack.isEmpty() || pack.equals("integration") || pack.startsWith("integration.") || pack.equals("mixin") || pack.equals("compat")

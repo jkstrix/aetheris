@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.gfx.vk;
+package com.comedymonkey.aetheris.trace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -16,7 +16,7 @@ import com.comedymonkey.aetheris.mesh.TerrainVertex;
 import com.comedymonkey.aetheris.scene.SectionKey;
 
 /**
- * The lamps kept (gfx.vk.LampKeeping; docs/phases/15-the-lamps-rays.md), played on the CPU: the arithmetic the shaders
+ * The lamps kept (trace.LampKeeping; docs/phases/15-the-lamps-rays.md), played on the CPU: the arithmetic the shaders
  * have (a lamp's picture's faces and texels, the sphere's end, the blocks a quad marks and the walk that proves a stretch
  * clear), and the bookkeeping that says which sections' bits and which lamps' pictures can be believed. Above all: a
  * stretch the grid says is clear meets no quad, over random scenes of blocks, slabs, posts, plants, model boxes reaching
@@ -660,7 +660,7 @@ class LampKeepingModelTest {
 			assertFalse(one);
 		// and record feeds them only so: no section's bits made again, the shapes' grid neither filled nor marked (their quads
 		// still hashed), the states not worked out
-		String source = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("aetheris.mainSources"), "com/comedymonkey/aetheris/gfx/vk/LampKeeping.java"))
+		String source = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("aetheris.mainSources"), "com/comedymonkey/aetheris/trace/LampKeeping.java"))
 			.replaceAll("\\s+", " ");
 		assertTrue(source.contains("boolean feeding = gridsRead(); if (feeding && !gridsFed) window.redoAll(); gridsFed = feeding;"));
 		assertTrue(source.contains("long[] chosen = feeding ? window.chosen(SECTIONS_A_FRAME) : new long[0];"));
