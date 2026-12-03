@@ -325,6 +325,15 @@ freezes; the end of 30 November (`e2f6487`) freezes; the first presenting build 
 (stripes). So full screen with presenting through Vulkan has never worked with NVIDIA's present method on Auto: not a
 regression. To decide: OpenGL presents while the game is full screen (simple; frame generation then only windowed or
 borderless), or exclusive full screen taken by the application (VK_EXT_full_screen_exclusive, application-controlled).
+The owner chose the second. Built (`a84c1cd` on the agent's branch, merged): while the game is full screen the Vulkan
+swapchain is made application-controlled on the game's monitor and acquires exclusive full screen; whenever it is not
+held (refused, lost, let go of on losing the focus) OpenGL presents that frame, so the picture can never freeze;
+released in the frame the game leaves full screen, before the swapchain is remade to refuse it, and before closing;
+retried on regaining the focus and after 1, 2, 4, at most 8 s. One log line per acquire, loss, release, refusal.
+`-Daetheris.presentExclusive=false` leaves it to the driver as before. The state before it is tagged `before-fse-app`.
+To test with the owner (NVIDIA at Auto): full screen start-up, F10, alt-tab, F11 out and in, windowed and maximised as
+now, then with frame generation on. Risks: the acquire refused for the child window (then OpenGL presents in full
+screen); the acquire taking the focus (an acquire/release loop).
 
 ### Batch 13: merged and measured 2026-12-03
 
