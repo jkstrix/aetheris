@@ -90,6 +90,8 @@ class LavaFallsTest {
 		assertTrue((steps + repeat - 1) / 1023.0 < 0.5 - 1.0e-3, "clear of far water's");
 		// (the normal is RGB10_A2: whole steps of 1023 come back as they went in)
 		assertTrue(Files.readString(SHADERS.resolve("terrain/gbuffer.frag")).contains("float(LAVA_FALL_STEPS + (vMaterial - 1u) % uint(LAVA_FALL_REPEAT)) / 1023.0"));
+		// and the tracer, which draws lava its mirrored rays meet by the same file, counts the tops in the same sixty-fours
+		assertTrue(Files.readString(SHADERS.resolve("vk/traced_light.comp")).contains("const int LAVA_FALL_REPEAT = " + LavaFalls.REPEAT + ";"));
 	}
 
 	/** With the switch on, the passes that draw falls compile: the G-buffer's (both kinds) and the lighting pass, as built. */

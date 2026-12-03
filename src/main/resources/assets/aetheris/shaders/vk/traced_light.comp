@@ -78,6 +78,8 @@ layout(push_constant) uniform Frame {
 	vec4 sunLight;     // the sun's or moon's light, as the lighting pass has it (for the maps: x, their depth in blocks)
 	vec4 overhead;     // the colour of the sky overhead, as the screen has it
 	vec4 horizon;      // and of the horizon
+	ivec4 lavaCamera;  // for lava a mirrored ray meets (lavaMet): the camera's block; w the look's strength as a float's bits, less than 0 to light lava as ground
+	vec4 lavaPlace;    // the camera's place within its block; w the time as the look counts it (0 to 180 seconds)
 } frame;
 
 // What this dispatch is to do (TracedSun's MODE_ numbers): the frame's own rays, with 1 for mirrored rays and 2 for
@@ -575,12 +577,16 @@ bool nearest(vec3 from, vec3 way, float reach, uint mask, out int structure, out
 // entities and Flywheel's parts in the looks their capture gave (TracedSun.Shapes), a colour for each quad.
 // (whether the last meet met a set of shapes first, and asked the terrain again: see meetThroughGlass)
 bool shapeMet = false;
+// The material number of the terrain's quad meet met last, 0 for anything else: for lava, where its fall begins
+// (integration.terrain.LavaFalls), which lavaMet draws by.
+uint metMaterial = 0u;
 
 bool meet(vec3 from, vec3 way, float reach, uint mask, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far) {
 	int structure, geometry, primitive;
 	vec2 across;
 	mat3 turn;
 	shapeMet = false;
+	metMaterial = 0u;
 	if (!nearest(from, way, reach, mask, structure, geometry, primitive, across, turn, far))
 		return false;
 	uvec4 entry = section[uint(frame.bases.x + structure) * 2u];
@@ -632,6 +638,7 @@ bool meet(vec3 from, vec3 way, float reach, uint mask, out vec3 colour, out vec3
 			place += share[i] * vec2(uv & 0xFFFFu, uv >> 16);
 		}
 		marks = marksOf(vertices, first, kind);
+		metMaterial = vertices.word[first * WORDS + 1u] >> 16;
 		uint tint = vertices.word[first * WORDS + 3u];
 		// (the corners are where the structure has them: turned as it is placed, for a moving one)
 		normal = normalize(turn * cross(at[1] - at[0], at[2] - at[0]));
@@ -742,6 +749,38 @@ vec3 sunOn(vec3 there, vec3 normal) {
 	return frame.sunLight.rgb * facing;
 }
 
+// ---- Lava a mirrored ray meets (TerrainRenderer.LAVA_IN_MIRRORS): drawn as it is seen straight, by the lighting
+// pass's own lib/lava.glsl (TracedSun puts its text here), in its own light, with the look's pattern, the top's or, for
+// the side of a fall, the fall's. Lit as ground, as it was, lava came back from a mirror as dull orange.
+#define LAVA_FALL
+// (as lib/terrain_frame.glsl has it, and integration.terrain.LavaFalls.REPEAT: TraceShaderTest holds the three together)
+const int LAVA_FALL_REPEAT = 64;
+#define LAVA_TIME frame.lavaPlace.w
+#define LAVA_LOOK max(intBitsToFloat(frame.lavaCamera.w), 0.0)
+// (the names lib/lava.glsl's top reads them by, in the lighting pass's frame block)
+#define uLook vec4(LAVA_LOOK)
+#define uTime vec4(LAVA_TIME)
+vec3 cameraWorld(vec3 position) {
+	return vec3(frame.lavaCamera.xyz) + frame.lavaPlace.xyz + position;
+}
+%LAVA%
+#undef uLook
+#undef uTime
+
+// Whether lava met by a mirrored ray is drawn in its own light (lavaMet): TracedSun gives a look of less than 0 when not.
+bool lavaInMirrors() {
+	return intBitsToFloat(frame.lavaCamera.w) >= 0.0;
+}
+
+// Lava met by a mirrored ray, as light: own, its texture's colour there (linear); surface, the place on it, relative to
+// the camera; normal, which way it faces; away, how far along the ray. The side of a fall is drawn falling where the
+// mesher marked it (its material number, metMaterial), as terrain/gbuffer.frag marks it for the lighting pass.
+vec3 lavaMet(vec3 own, vec3 surface, vec3 normal, float away) {
+	if (metMaterial != 0u && abs(normal.y) < 0.5)
+		return lavaFallSurface(own, cameraWorld(surface), normal, float((metMaterial - 1u) % uint(LAVA_FALL_REPEAT)), away);
+	return lavaSurface(own, surface, normal);
+}
+
 // What a mirrored ray brings back: the nearest thing along it, terrain, moving structure, creature, the player, block
 // entity or Flywheel's part, lit by the sun where the sun reaches it and by the sky and the lamps as far as its own
 // light levels say (back); false where the ray goes off into the sky. From start.xyz along way.
@@ -768,6 +807,12 @@ bool mirroredLight(vec4 start, vec3 way, out vec3 back) {
 	if (!found)
 		return false;
 	float brightness = 0.25 + max(frame.sunLight.r, max(frame.sunLight.g, frame.sunLight.b)) * 0.3;
+	// Lava (a fluid that gives its own light: the vertex's 8 and 64 in the marks' low bits), with lavaInMirrors: in its
+	// own light, as it is seen straight, and nothing else lights it; as far off things are, gone over into the horizon.
+	if (lavaInMirrors() && (marks & 72u) == 72u) {
+		back = mix(lavaMet(colour, there - normal * 0.03, normal, far) * tint, pow(frame.horizon.rgb, vec3(2.2)) * brightness, 1.0 - exp(-far / 900.0));
+		return true;
+	}
 	vec3 lit = sunOn(there, normal);
 	// its own light levels, three bits each: from the sky, and from lamps
 	float fromSky = float(marks >> 13 & 7u) / 7.0, fromLamps = float(marks >> 10 & 7u) / 7.0;

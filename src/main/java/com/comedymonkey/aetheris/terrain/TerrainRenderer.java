@@ -220,6 +220,13 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * {@code -Daetheris.lavaFall=true} turns it on. Read once.
 	 */
 	public static final boolean LAVA_FALL = Boolean.parseBoolean(System.getProperty("aetheris.lavaFall", "false"));
+	/**
+	 * Whether lava that a traced mirrored ray meets (a polished floor or still water showing lava, on the screen or off it)
+	 * is drawn as it is seen straight, in its own light and with the look's pattern (vk/traced_light.comp, lavaMet), rather
+	 * than lit as ground is, by its light level, which showed it as dull orange. A change of picture for the owner to see:
+	 * off by default; {@code -Daetheris.lavaInMirrors=true} turns it on. Read once.
+	 */
+	public static final boolean LAVA_IN_MIRRORS = Boolean.parseBoolean(System.getProperty("aetheris.lavaInMirrors", "false"));
 
 	/** The defines terrain/resolve.frag is built with: it reads the far shadow map (and within the drawn maps too with FAR_SHADOWS_NEAR). */
 	static Map<String, String> resolveDefines() {

@@ -23,12 +23,24 @@ final class VulkanShaderFiles {
 	 * @throws IllegalStateException when the file is not there
 	 */
 	static String read(String name) {
-		try (InputStream in = VulkanShaderFiles.class.getResourceAsStream(FOLDER + name)) {
+		return readFile(FOLDER + name);
+	}
+
+	/**
+	 * One of the engine's shared shader files that a Vulkan shader is given the text of (lib/lava.glsl, path relative to
+	 * the shaders' folder), read from the mod's own jar as these are, and with line feeds alone, as {@link #read}.
+	 */
+	static String readShared(String path) {
+		return readFile("/assets/aetheris/shaders/" + path);
+	}
+
+	private static String readFile(String name) {
+		try (InputStream in = VulkanShaderFiles.class.getResourceAsStream(name)) {
 			if (in == null)
-				throw new IllegalStateException("the shader file " + FOLDER + name + " is not among the mod's resources");
+				throw new IllegalStateException("the shader file " + name + " is not among the mod's resources");
 			return new String(in.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
 		} catch (IOException e) {
-			throw new UncheckedIOException("reading the shader file " + FOLDER + name, e);
+			throw new UncheckedIOException("reading the shader file " + name, e);
 		}
 	}
 }

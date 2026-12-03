@@ -61,7 +61,8 @@ import com.comedymonkey.aetheris.terrain.SunTracer;
 public final class TracedSun implements SunTracer {
 	/** The scene's (RayScene), named here as the frame uses them. */
 	private static final int MOST_INSTANCES = RayScene.MOST_INSTANCES, FRAMES = RayScene.FRAMES, MOST_LIGHTS = 63;
-	private static final int PUSH_BYTES = 80;
+	/** The frame's push constants: five vectors, and two for lava met by mirrored rays (setLava). */
+	private static final int PUSH_BYTES = 112, LAVA_AT = 80;
 	/**
 	 * The late rays' groups (traceLate): three 32-bit numbers, in a buffer of this many bytes, shared with OpenGL, which
 	 * writes them and the dispatch reads them.
@@ -230,6 +231,9 @@ public final class TracedSun implements SunTracer {
 	 * the sky's colours' fourth (frame.overhead.w and frame.horizon.w).
 	 */
 	private int lampTurn, bounceShare = 1;
+	/** What mirrored rays draw lava by (setLava, putLava): the time and the look's strength, and the camera as last traced from. */
+	private float lavaTime, lavaLook = -1, lavaFractionX, lavaFractionY, lavaFractionZ;
+	private int lavaCameraX, lavaCameraY, lavaCameraZ;
 	private float lateTowardsX, lateTowardsY, lateTowardsZ;
 	/**
 	 * Whether the late rays are to send the mirrored rays of the smooth see-through surfaces whose starts carry one
@@ -682,6 +686,22 @@ public final class TracedSun implements SunTracer {
 	}
 
 	@Override
+	public void setLava(float time, float look) {
+		lavaTime = time;
+		lavaLook = look;
+	}
+
+	/**
+	 * Writes what mirrored rays draw lava by into the push constants (frame.lavaCamera and frame.lavaPlace in
+	 * traced_light.comp): the camera's block, the look's strength (as the bits of a float, in the fourth), the camera's
+	 * place within its block and the time. A look of less than 0 (as until setLava is called) has lava lit as ground.
+	 */
+	private void putLava(ByteBuffer push) {
+		push.putInt(LAVA_AT, lavaCameraX).putInt(LAVA_AT + 4, lavaCameraY).putInt(LAVA_AT + 8, lavaCameraZ).putFloat(LAVA_AT + 12, lavaLook)
+			.putFloat(LAVA_AT + 16, lavaFractionX).putFloat(LAVA_AT + 20, lavaFractionY).putFloat(LAVA_AT + 24, lavaFractionZ).putFloat(LAVA_AT + 28, lavaTime);
+	}
+
+	@Override
 	public void setRayShares(int lampTurn, int bounceShare) {
 		this.lampTurn = Math.max(0, Math.min(2, lampTurn));
 		this.bounceShare = Math.max(1, Math.min(4, bounceShare));
@@ -804,8 +824,15 @@ public final class TracedSun implements SunTracer {
 		frame++;
 		int slot = frame % FRAMES;
 		long t0 = System.nanoTime();
-		// (the light the mirrored rays are lit by, kept for the late rays' mirrored rays: traceLate)
+		// (the light the mirrored rays are lit by, kept for the late rays' mirrored rays: traceLate; and the camera, for the
+		// lava they meet)
 		lateLightKnown = mirrorLight != null && ((int) mirrorLight[10] & 1) != 0;
+		lavaCameraX = cameraBlockX;
+		lavaCameraY = cameraBlockY;
+		lavaCameraZ = cameraBlockZ;
+		lavaFractionX = cameraFractionX;
+		lavaFractionY = cameraFractionY;
+		lavaFractionZ = cameraFractionZ;
 		if (lateLightKnown)
 			System.arraycopy(mirrorLight, 0, lateLight, 0, lateLight.length);
 		try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -912,6 +939,7 @@ public final class TracedSun implements SunTracer {
 				push.putFloat(44, mirrorLight != null ? mirrorLight[9] : 0);
 				// (the two spare numbers: how many lamps' and bounced rays are sent, setRayShares)
 				push.putFloat(60, lampTurn).putFloat(76, bounceShare);
+				putLava(push);
 				// (in two parts, inSeveralParts: the mirrored and bounced rays first, where there are any to send, and the rest
 				// once they have read the starts the rest write their answers over; or all in one, as before)
 				boolean several = inSeveralParts();
@@ -1119,6 +1147,7 @@ public final class TracedSun implements SunTracer {
 			boolean mirrors = lateMirrors && lateLightKnown, several = inSeveralParts();
 			int lateMode = MODE_LATE | (bentLight ? MODE_BENT : 0) | SUN_MODES;
 			push.putInt(16, slot * MOST_INSTANCES).putInt(28, lateMode | (mirrors ? (several ? MODE_LATE_SPLIT : MODE_LATE_MIRRORS) : 0));
+			putLava(push);
 			if (mirrors) {
 				for (int i = 0; i < 9; i++)
 					push.putFloat(32 + (i / 3) * 16 + (i % 3) * 4, lateLight[i]);
@@ -1293,5 +1322,6 @@ public final class TracedSun implements SunTracer {
 	 * Before it is compiled, shaderSource fills in the part of the frame's rays and the variant; the variants a game
 	 * without dev switches uses are compiled when the mod is built (ShippedSpirv).
 	 */
-	private static final String SHADER =VulkanShaderFiles.read("traced_light.comp").replace("%LAMP_RAYS%\n", LampKeeping.RAY_SOURCE);
+	private static final String SHADER =VulkanShaderFiles.read("traced_light.comp").replace("%LAMP_RAYS%\n", LampKeeping.RAY_SOURCE)
+		.replace("%LAVA%\n", VulkanShaderFiles.readShared("lib/lava.glsl"));
 }

@@ -148,6 +148,13 @@ public interface SunTracer extends AutoCloseable {
 	default void setFaintLamps(float share) {}
 
 	/**
+	 * What mirrored rays need to draw lava they meet as it is drawn seen straight (lib/lava.glsl): the frame's time as the
+	 * look counts it (uTime.x, 0 to 180 seconds) and the look's strength (uLook.x). A look of less than 0 has lava met by a
+	 * mirrored ray lit as ground, as it always was (with -Daetheris.lavaInMirrors off, the renderer gives -1).
+	 */
+	default void setLava(float time, float look) {}
+
+	/**
 	 * The lights each cell of the renderer's light grid lists, the only ones the lighting reads in it (ChosenLights; 4-block
 	 * cells, 32 by 16 by 32 of them, cell by cell in the order ((z * 16 + y) * 32 + x), a bit a light), and where the grid's
 	 * corner is relative to the camera; null while there is no grid. Given before every {@link #trace}. A lamp the cell under

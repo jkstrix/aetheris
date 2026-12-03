@@ -426,6 +426,8 @@ final class FrameRays {
 			int half = settings.tracedLampRays() >= 2 ? rayTurns++ & 1 : -1;
 			sunTracer.setRayShares(half < 0 ? 0 : 1 + half, settings.tracedBounceRays());
 			sunTracer.setFaintLamps(settings.tracedFaintLamps() >= 2 ? FAINT_LAMPS_SHARE : 0);
+			// (lava met by a mirrored ray drawn as it is seen straight, with TerrainRenderer.LAVA_IN_MIRRORS: its time and the look)
+			sunTracer.setLava(block.bytes.getFloat(FrameUniforms.TIME), TerrainRenderer.LAVA_IN_MIRRORS ? block.bytes.getFloat(FrameUniforms.LOOK) : -1);
 			// (the lights each cell of the grid lists, which alone the lighting reads there: review LMP4)
 			lights.tellTracer(sunTracer, view);
 			tracedLight = sunTracer.trace(view.cameraX(), view.cameraY(), view.cameraZ(), block.bytes.getInt(FrameUniforms.CAMERA_BLOCK), block.bytes.getInt(FrameUniforms.CAMERA_BLOCK + 4), block.bytes.getInt(FrameUniforms.CAMERA_BLOCK + 8), block.bytes.getFloat(FrameUniforms.CAMERA_FRACTION),

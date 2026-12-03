@@ -175,9 +175,11 @@ class TraceShaderTest {
 		Spirv spirv = tracer(false);
 		Map<String, Integer> offsets = spirv.memberOffsets(spirv.pushConstantBlock());
 		// trace(): the light's direction and the frame at 0, the four whole numbers at 16, then the sun's light, the sky
-		// overhead and the horizon, each four floats
-		assertEquals(Map.of("towardsSun", 0, "bases", 16, "sunLight", 32, "overhead", 48, "horizon", 64), offsets);
-		assertEquals(constant("PUSH_BYTES"), 64 + 16, "the push constants' size the pipeline is made with is the block's");
+		// overhead and the horizon, each four floats; then what lava met by a mirrored ray is drawn by (putLava, at LAVA_AT):
+		// the camera's block and the look, and its place in the block and the time
+		assertEquals(Map.of("towardsSun", 0, "bases", 16, "sunLight", 32, "overhead", 48, "horizon", 64, "lavaCamera", 80, "lavaPlace", 96), offsets);
+		assertEquals(80, constant("LAVA_AT"));
+		assertEquals(constant("PUSH_BYTES"), 96 + 16, "the push constants' size the pipeline is made with is the block's");
 	}
 
 	@Test
