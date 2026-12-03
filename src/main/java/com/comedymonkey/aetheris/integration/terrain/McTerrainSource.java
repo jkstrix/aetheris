@@ -525,8 +525,25 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 			return ORANGE;
 		if (name.contains("fire") || name.contains("lava") || name.contains("magma") || name.contains("furnace") || name.contains("smoker"))
 			return FIRE;
+		// (a plain flame: a torch, a lantern, a candle; the soul, redstone, sea and jack o' kinds were taken above)
+		if (WARM_FLAMES && (name.contains("torch") || name.contains("lantern") || name.contains("candle")))
+			return FLAME;
 		return PLAIN;
 	}
+
+	/**
+	 * Whether a plain flame (a torch, wall torch, lantern or candle, set down, held or lying as an item) gives warm
+	 * light, the golden colour of {@link #FLAME}, rather than plain light, which the lighting makes the colour of the
+	 * game's own block light at its brightest and comes out nearly white (the owner: "regular lanterns and torches should
+	 * cast a warm colour"). A change of picture for the owner to see: off by default; {@code -Daetheris.warmTorches=true}
+	 * turns it on. Read once (the terrain's lights are recorded when it is meshed).
+	 */
+	public static final boolean WARM_FLAMES = Boolean.parseBoolean(System.getProperty("aetheris.warmTorches", "false"));
+	/**
+	 * A plain flame's light with {@link #WARM_FLAMES}: golden, between plain light and fire's ({@link #FIRE}, a campfire's).
+	 * The lighting makes a light's colour strong (lib/lighting.glsl), so this comes out about 1.4, 0.93, 0.36 of plain light.
+	 */
+	static final float[] FLAME = {1.1f, 0.9f, 0.66f};
 
 	private static final float[] WARM = {1.1f, 0.92f, 0.62f}, PINK = {1.15f, 0.7f, 1.0f}, ORANGE = {1.15f, 0.7f, 0.4f};
 	private static final float[][] DYE_LIGHTS = new float[net.minecraft.world.item.DyeColor.values().length][];
