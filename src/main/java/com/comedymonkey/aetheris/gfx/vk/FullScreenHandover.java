@@ -5,8 +5,6 @@ import static org.lwjgl.system.windows.User32.DestroyWindow;
 import static org.lwjgl.system.windows.User32.GetWindowRect;
 import static org.lwjgl.system.windows.User32.GWL_STYLE;
 import static org.lwjgl.system.windows.User32.GetWindowLongPtr;
-import static org.lwjgl.system.windows.User32.PM_REMOVE;
-import static org.lwjgl.system.windows.User32.PeekMessage;
 import static org.lwjgl.system.windows.User32.SWP_FRAMECHANGED;
 import static org.lwjgl.system.windows.User32.SWP_NOACTIVATE;
 import static org.lwjgl.system.windows.User32.SWP_NOMOVE;
@@ -14,7 +12,6 @@ import static org.lwjgl.system.windows.User32.SWP_NOSIZE;
 import static org.lwjgl.system.windows.User32.SWP_NOZORDER;
 import static org.lwjgl.system.windows.User32.SetWindowLongPtr;
 import static org.lwjgl.system.windows.User32.SetWindowPos;
-import static org.lwjgl.system.windows.User32.TranslateMessage;
 import static org.lwjgl.system.windows.User32.WS_EX_TOOLWINDOW;
 import static org.lwjgl.system.windows.User32.WS_EX_TOPMOST;
 import static org.lwjgl.system.windows.User32.WS_POPUP;
@@ -25,7 +22,6 @@ import org.lwjgl.glfw.GLFWNativeWin32;
 import org.lwjgl.glfw.GLFWWindowFocusCallback;
 import org.lwjgl.system.JNI;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.windows.MSG;
 import org.lwjgl.system.windows.RECT;
 import org.lwjgl.system.windows.User32;
 import org.slf4j.Logger;
@@ -50,7 +46,9 @@ import org.slf4j.LoggerFactory;
  * the game's window, so the driver never let go.
  * <p>
  * {@code -Daetheris.composeFullScreen=false} leaves this out. Windows only, and the render thread's alone: it is the
- * thread that made the game's window. Nothing here calls Vulkan.
+ * thread that made the game's window. Nothing here calls Vulkan. A hand-over that fails is tried again the next time
+ * Vulkan presents after OpenGL has (the engine switched off and on, say), and the monitor is handed over again if
+ * GLFW puts the popup style back (a change of the full-screen video mode).
  */
 public final class FullScreenHandover {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
@@ -58,8 +56,6 @@ public final class FullScreenHandover {
 	private static final boolean ENABLED = !"false".equalsIgnoreCase(System.getProperty("aetheris.composeFullScreen"));
 	/** The style bits Windows keeps in the low half of what {@code GetWindowLongPtr} returns for {@code GWL_STYLE}. */
 	private static final long STYLE_BITS = 0xFFFF_FFFFL;
-	/** How many posted messages to dispatch while the game's window is deactivated, so the driver finishes letting go. */
-	private static final int MESSAGES = 32;
 	/**
 	 * How long to leave the game's window deactivated, so the driver lets go of the monitor before it is brought back. One
 	 * frame: long enough for the hand-over, and nothing like the stall of presenting's old start-up check.
@@ -67,8 +63,8 @@ public final class FullScreenHandover {
 	private static final long HANDOVER_MILLIS = 16;
 
 	private static final Decision DECISION = new Decision();
-	/** The game window's style before the popup bit was cleared; -1 when it was not. */
-	private static long savedStyle = -1;
+	/** Whether the popup bit was taken off the game's window by the hand-over (it is put back when OpenGL presents again). */
+	private static boolean popupCleared;
 	private static boolean failureSaid;
 	/** Set once the game's window was actually deactivated, which is what lets the compositor take the monitor. */
 	private static boolean showing;
@@ -80,11 +76,15 @@ public final class FullScreenHandover {
 	 * the compositor.
 	 *
 	 * @param glfwWindow the game's window
-	 * @param fullScreen whether the game is full screen
+	 * @param fullScreen whether the game's window is full screen now: the game asks for it and GLFW has put the window on
+	 *                   a monitor ({@link #fullScreen}), not only the game's setting, which turns a frame early
+	 * @param settle     run before the monitor is handed over, to let what was handed to frame generation's presenting
+	 *                   thread be presented first, so the compositor is not shown an empty Vulkan window and nothing
+	 *                   presents while the window's style changes
 	 */
-	public static void afterPresented(long glfwWindow, boolean fullScreen) {
+	public static void afterPresented(long glfwWindow, boolean fullScreen, Runnable settle) {
 		if (ENABLED)
-			act(glfwWindow, fullScreen, true);
+			act(glfwWindow, fullScreen, true, settle);
 	}
 
 	/**
@@ -96,7 +96,17 @@ public final class FullScreenHandover {
 	 */
 	public static void beforeOpenGlPresents(long glfwWindow, boolean fullScreen) {
 		if (ENABLED)
-			act(glfwWindow, fullScreen, false);
+			act(glfwWindow, fullScreen, false, null);
+	}
+
+	/**
+	 * Whether the game's window is full screen now: the game asks for it and GLFW has put it on a monitor. The game's own
+	 * setting turns as F11 is pressed, a frame before GLFW changes the window (Window.updateDisplay, after the swap), so
+	 * on that alone the hand-over ran on the window still in a window and the full screen that followed was never handed
+	 * over.
+	 */
+	public static boolean fullScreen(long glfwWindow, boolean asked) {
+		return asked && glfwWindow != 0 && GLFW.glfwGetWindowMonitor(glfwWindow) != 0;
 	}
 
 	/** Whether the game's full screen is being shown by the compositor for Vulkan. */
@@ -104,22 +114,29 @@ public final class FullScreenHandover {
 		return showing;
 	}
 
-	private static void act(long glfwWindow, boolean fullScreen, boolean vulkanPresents) {
-		switch (DECISION.frame(fullScreen, vulkanPresents)) {
+	private static void act(long glfwWindow, boolean fullScreen, boolean vulkanPresents, Runnable settle) {
+		long hwnd = glfwWindow == 0 ? 0 : GLFWNativeWin32.glfwGetWin32Window(glfwWindow);
+		// (the popup style put back on a window the hand-over had composed: GLFW does so when the full-screen video mode
+		// changes, glfwSetWindowMonitor again; the monitor is then handed over again)
+		boolean popupBack = vulkanPresents && fullScreen && DECISION.composed() && hwnd != 0 && hasPopup(GetWindowLongPtr(hwnd, GWL_STYLE));
+		switch (DECISION.frame(fullScreen, vulkanPresents, popupBack)) {
 			case COMPOSE -> {
 				// A failure of the hand-over must not stop presenting: the picture is already in the Vulkan window, and
 				// switching away and back still shows it.
 				try {
-					long hwnd = glfwWindow == 0 ? 0 : GLFWNativeWin32.glfwGetWin32Window(glfwWindow);
+					if (settle != null)
+						settle.run();
 					DECISION.composed(hwnd != 0 && handOver(glfwWindow, hwnd));
 				} catch (RuntimeException | LinkageError e) {
+					// (the popup style put back if it was taken off before the failure: OpenGL's full screen stays as vanilla's)
+					if (hwnd != 0)
+						restore(hwnd);
 					showing = false;
 					DECISION.composed(false);
 					LOGGER.warn("The full screen could not be given to the compositor ({}); if the picture stays on OpenGL's last frame, switch away and back", e.toString());
 				}
 			}
 			case RESTORE -> {
-				long hwnd = glfwWindow == 0 ? 0 : GLFWNativeWin32.glfwGetWin32Window(glfwWindow);
 				if (hwnd != 0)
 					restore(hwnd);
 				showing = false;
@@ -127,7 +144,8 @@ public final class FullScreenHandover {
 			}
 			case NONE -> {
 				if (!fullScreen) {
-					savedStyle = -1;
+					// (the game left full screen, and GLFW set the window's style itself)
+					popupCleared = false;
 					showing = false;
 				}
 			}
@@ -141,11 +159,17 @@ public final class FullScreenHandover {
 	 * @return whether the popup style was taken off (it is put back when OpenGL presents again)
 	 */
 	private static boolean handOver(long glfwWindow, long hwnd) {
-		// GLFW iconifies a full-screen window that loses the focus, and the game pauses for it: neither is told of this one.
+		// GLFW iconifies a full-screen window that loses the focus, and the game pauses for it: neither is told of this one,
+		// unless the game's window does not get the focus back (below). The key and mouse button callbacks are left on:
+		// GLFW releases held keys when its window loses the focus, and it drops a release for a key it already counts as
+		// released, so keeping the game from hearing these releases would leave a key held through this pressed for good.
+		// What it costs: a key held through the hand-over is released and comes back with the key's next repeat; a held
+		// mouse button is released.
 		boolean iconify = GLFW.glfwGetWindowAttrib(glfwWindow, GLFW.GLFW_AUTO_ICONIFY) == GLFW.GLFW_TRUE;
 		GLFW.glfwSetWindowAttrib(glfwWindow, GLFW.GLFW_AUTO_ICONIFY, GLFW.GLFW_FALSE);
 		GLFWWindowFocusCallback focus = GLFW.glfwSetWindowFocusCallback(glfwWindow, null);
 		long cover = 0;
+		boolean back = true;
 		try {
 			cover = cover(hwnd);
 			boolean released = cover != 0 && deactivate(hwnd, cover);
@@ -157,8 +181,6 @@ public final class FullScreenHandover {
 			// (left deactivated for a frame, so the driver finishes letting go before the window is brought back)
 			if (released)
 				waitForTheMonitor();
-			if (released)
-				foreground(hwnd);
 			showing = released && cleared;
 			if (showing) {
 				failureSaid = false;
@@ -168,10 +190,37 @@ public final class FullScreenHandover {
 		} finally {
 			if (cover != 0)
 				DestroyWindow(cover);
+			// The game's window brought to the front again, whatever happened above: the cover may have taken the focus even
+			// where the hand-over is counted as failed (the foreground window read as none mid-change).
+			if (cover != 0)
+				back = bringBack(hwnd);
 			GLFW.glfwSetWindowFocusCallback(glfwWindow, focus);
 			if (iconify)
 				GLFW.glfwSetWindowAttrib(glfwWindow, GLFW.GLFW_AUTO_ICONIFY, GLFW.GLFW_TRUE);
+			// Windows would not give the game's window the focus back: the game is told it lost it, as it would have been
+			// had the hand-over not hidden it, so it frees the mouse and pauses rather than run on believing it has it.
+			if (!back && focus != null)
+				focus.invoke(glfwWindow, false);
 		}
+	}
+
+	/**
+	 * Puts the game's window in front again; when SetForegroundWindow is refused, as switching to it does
+	 * (SwitchToThisWindow).
+	 *
+	 * @return whether it is in front
+	 */
+	private static boolean bringBack(long hwnd) {
+		if (foregroundWindow() == hwnd)
+			return true;
+		foreground(hwnd);
+		if (foregroundWindow() != hwnd) {
+			long fn = User32.getLibrary().getFunctionAddress("SwitchToThisWindow");
+			if (fn != 0)
+				JNI.callPV(hwnd, 1, fn);
+			GLFW.glfwPollEvents();
+		}
+		return foregroundWindow() == hwnd;
 	}
 
 	/**
@@ -206,11 +255,14 @@ public final class FullScreenHandover {
 		return front != 0 && front != game;
 	}
 
-	/** Lets this process put a window of its own in front, which a foreground lock would otherwise refuse. */
+	/**
+	 * Lets this process put a window of its own in front, which a foreground lock would otherwise refuse. This process
+	 * only (not ASFW_ANY, which let every process on the machine take the foreground from the game).
+	 */
 	private static void allowForeground() {
 		long fn = User32.getLibrary().getFunctionAddress("AllowSetForegroundWindow");
 		if (fn != 0)
-			JNI.callPI(-1, fn);
+			JNI.callPI((int) ProcessHandle.current().pid(), fn);
 	}
 
 	private static boolean foreground(long hwnd) {
@@ -223,14 +275,13 @@ public final class FullScreenHandover {
 		return fn == 0 ? 0 : JNI.callP(fn);
 	}
 
+	/**
+	 * Dispatches what Windows has sent and posted for the change of active window, through GLFW's own loop (a loop of
+	 * its own here took every message of the thread, a quit request included, past GLFW). The focus callback is detached
+	 * meanwhile (handOver); the game's other callbacks run as they do each frame.
+	 */
 	private static void pump() {
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			MSG message = MSG.malloc(stack);
-			for (int i = 0; i < MESSAGES && PeekMessage(message, 0, 0, 0, PM_REMOVE); i++) {
-				TranslateMessage(message);
-				User32.DispatchMessage(message);
-			}
-		}
+		GLFW.glfwPollEvents();
 	}
 
 	/** Leaves the game's window deactivated for one frame, and dispatches what Windows posts for that. */
@@ -246,24 +297,28 @@ public final class FullScreenHandover {
 	/** Takes {@code WS_POPUP} off the game's window, so a later swap is not shown straight to the monitor. */
 	private static boolean clearPopup(long hwnd) {
 		long style = styleBits(GetWindowLongPtr(hwnd, GWL_STYLE));
-		savedStyle = style;
 		if (!hasPopup(style))
 			return true;
 		SetWindowLongPtr(hwnd, GWL_STYLE, composedStyle(style));
 		SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-		return !hasPopup(styleBits(GetWindowLongPtr(hwnd, GWL_STYLE)));
+		boolean cleared = !hasPopup(styleBits(GetWindowLongPtr(hwnd, GWL_STYLE)));
+		popupCleared |= cleared;
+		return cleared;
 	}
 
-	/** Puts the style back, when the game is still full screen and nothing else has changed it since. */
+	/**
+	 * Puts {@code WS_POPUP} back on the game's window, where the hand-over took it off, so OpenGL's full screen is as
+	 * vanilla has it. Only that bit is put back, into the style as it is now: the other bits may have changed since
+	 * (minimised by switching away, for one) and are left as they are.
+	 */
 	private static void restore(long hwnd) {
-		long style = savedStyle;
-		savedStyle = -1;
-		if (style < 0)
+		if (!popupCleared)
 			return;
+		popupCleared = false;
 		long current = styleBits(GetWindowLongPtr(hwnd, GWL_STYLE));
-		if (current != composedStyle(style))
+		if (hasPopup(current))
 			return;
-		SetWindowLongPtr(hwnd, GWL_STYLE, style);
+		SetWindowLongPtr(hwnd, GWL_STYLE, restoredStyle(current));
 		SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 	}
 
@@ -278,6 +333,11 @@ public final class FullScreenHandover {
 
 	static long composedStyle(long style) {
 		return styleBits(style) & ~Integer.toUnsignedLong(WS_POPUP);
+	}
+
+	/** The style as it is, with {@code WS_POPUP} put back on it. */
+	static long restoredStyle(long style) {
+		return styleBits(style) | Integer.toUnsignedLong(WS_POPUP);
 	}
 
 	/**
@@ -297,22 +357,33 @@ public final class FullScreenHandover {
 		private boolean attempted;
 		private boolean composed;
 
-		Action frame(boolean fullScreen, boolean vulkanPresents) {
+		/**
+		 * @param popupBack whether the popup style is back on a window the hand-over had composed (GLFW put it back when the
+		 *                  full-screen video mode changed): handed over again
+		 */
+		Action frame(boolean fullScreen, boolean vulkanPresents, boolean popupBack) {
 			if (!fullScreen) {
 				// (the game left full screen and set the window's style itself)
 				attempted = false;
 				composed = false;
 				return Action.NONE;
 			}
-			if (vulkanPresents && !attempted) {
+			if (vulkanPresents && (!attempted || composed && popupBack)) {
 				attempted = true;
 				return Action.COMPOSE;
 			}
-			if (!vulkanPresents && composed) {
+			if (!vulkanPresents) {
+				// OpenGL presents: the next spell of Vulkan presenting hands over again, whether this one's hand-over worked or
+				// failed (a failure was otherwise never tried again in the same full screen, F10 off and on freezing again)
 				attempted = false;
-				return Action.RESTORE;
+				if (composed)
+					return Action.RESTORE;
 			}
 			return Action.NONE;
+		}
+
+		Action frame(boolean fullScreen, boolean vulkanPresents) {
+			return frame(fullScreen, vulkanPresents, false);
 		}
 
 		void composed(boolean value) {

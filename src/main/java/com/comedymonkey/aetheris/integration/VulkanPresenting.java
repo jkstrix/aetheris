@@ -107,7 +107,8 @@ public final class VulkanPresenting {
 			restarting = false;
 			VulkanDevices.release(VulkanDevices.PRESENTING);
 		}
-		// (with the setting off this is all that runs: nothing of the game's is touched)
+		// (with the setting off this is all that runs: OpenGL swaps, and where an earlier spell of presenting through Vulkan
+		// had taken the full screen's popup style off the game's window, it is put back first: FullScreenHandover)
 		if (action == PresentLifecycle.Action.NONE && presenter == null)
 			return byOpenGl();
 		if (action == PresentLifecycle.Action.STOP) {
@@ -137,9 +138,13 @@ public final class VulkanPresenting {
 			try {
 				presenter.fullScreen(window.isFullscreen());
 				VulkanPresenter.Outcome outcome = presenter.present(main.getColorTextureId(), main.width, main.height, window.getWidth(), window.getHeight(), mc.options.enableVsync().get());
-				// (after the picture is in the Vulkan window: handing the monitor over before that would show it empty)
-				if (outcome == VulkanPresenter.Outcome.PRESENTED)
-					FullScreenHandover.afterPresented(window.getWindow(), window.isFullscreen());
+				// (after the picture is in the Vulkan window: handing the monitor over before that would show it empty; with frame
+				// generation on, PRESENTED is only handed to its presenting thread, which is let finish first)
+				if (outcome == VulkanPresenter.Outcome.PRESENTED) {
+					VulkanPresenter presenting = presenter;
+					FullScreenHandover.afterPresented(window.getWindow(), FullScreenHandover.fullScreen(window.getWindow(), window.isFullscreen()),
+						presenting::settlePresenting);
+				}
 			} finally {
 				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.PRESENTING);
 			}
@@ -158,7 +163,7 @@ public final class VulkanPresenting {
 	private static boolean byOpenGl() {
 		if (WINDOWS && !windowClosing) {
 			Window window = Minecraft.getInstance().getWindow();
-			FullScreenHandover.beforeOpenGlPresents(window.getWindow(), window.isFullscreen());
+			FullScreenHandover.beforeOpenGlPresents(window.getWindow(), FullScreenHandover.fullScreen(window.getWindow(), window.isFullscreen()));
 		}
 		return true;
 	}

@@ -752,6 +752,15 @@ public final class VulkanPresenter implements AutoCloseable {
 			generation.inputsReady(camera, reset);
 	}
 
+	/**
+	 * Waits until frame generation's presenting thread, if it runs, has presented what it was handed and is idle: before
+	 * the game's window is changed under it (integration.VulkanPresenting, the full-screen hand-over).
+	 */
+	public void settlePresenting() {
+		if (pacer != null)
+			pacer.drain();
+	}
+
 	/** A frame of the game starts: frame generation forgets what it was given for the last. */
 	public void frameStarted() {
 		if (generation != null)

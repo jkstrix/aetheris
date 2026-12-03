@@ -61,4 +61,35 @@ class FullScreenHandoverTest {
 		// the hand-over changed nothing (it failed): OpenGL presenting does not restore a style it does not own
 		assertEquals(Decision.Action.NONE, decision.frame(true, false));
 	}
+
+	@Test
+	void aFailedHandOverIsTriedAgainOnceOpenGlHasPresented() {
+		Decision decision = new Decision();
+		assertEquals(Decision.Action.COMPOSE, decision.frame(true, true));
+		decision.composed(false);
+		// not hammered while Vulkan goes on presenting
+		assertEquals(Decision.Action.NONE, decision.frame(true, true));
+		// the engine switched off (OpenGL presents) and on again in the same full screen: tried again, not left frozen
+		assertEquals(Decision.Action.NONE, decision.frame(true, false));
+		assertEquals(Decision.Action.COMPOSE, decision.frame(true, true));
+	}
+
+	@Test
+	void thePopupStylePutBackByGlfwIsHandedOverAgain() {
+		Decision decision = new Decision();
+		assertEquals(Decision.Action.COMPOSE, decision.frame(true, true));
+		decision.composed(true);
+		assertEquals(Decision.Action.NONE, decision.frame(true, true, false));
+		// a change of the full-screen video mode: GLFW sets the popup style again
+		assertEquals(Decision.Action.COMPOSE, decision.frame(true, true, true));
+	}
+
+	@Test
+	void onlyThePopupBitIsPutBackIntoTheStyleAsItIsNow() {
+		long composed = FullScreenHandover.composedStyle(POPUP);
+		// minimised since (WS_MINIMIZE): kept, and the popup bit added
+		long minimised = composed | 0x2000_0000L;
+		assertEquals(minimised | 0x8000_0000L, FullScreenHandover.restoredStyle(minimised));
+		assertTrue(FullScreenHandover.hasPopup(FullScreenHandover.restoredStyle(composed)));
+	}
 }
