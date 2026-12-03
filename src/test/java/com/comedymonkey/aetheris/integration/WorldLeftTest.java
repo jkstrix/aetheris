@@ -62,4 +62,20 @@ class WorldLeftTest {
 		assertTrue(client.contains("if (capturesMade) BlockEntityCapture.update("), "nor the block entities' capture");
 		assertFalse(client.replace("if (capturesMade) BlockEntityCapture.update(", "").contains("BlockEntityCapture.update("), "called nowhere else");
 	}
+
+	/**
+	 * What each capture took for one tracer is one object, made anew when the capture sees another tracer (by identity, as
+	 * SignTexts sees a new renderer) and let go of whole when the world is left or the rays want it no more; the client no
+	 * longer tells the captures of a new tracer (review TD18).
+	 */
+	@Test
+	void whatTheCapturesTookForATracerIsOneObjectMadeAnewWithIt() throws IOException {
+		for (String capture : new String[] {"integration/EntityCapture.java", "integration/BlockEntityCapture.java"}) {
+			String source = read(capture);
+			assertTrue(source.contains("if (taken.tracer.get() != renderer.sunTracer()) taken = new Taken(renderer.sunTracer());"), capture + " sees a new tracer");
+			assertTrue(body(source, "static void forget()").contains("taken = NOTHING;"), capture + " lets go whole");
+			assertFalse(source.contains("REUSED") || source.contains("IN_REACH") || source.contains("SCHEDULE."), capture + ": nothing taken kept beside it");
+		}
+		assertTrue(read("integration/AetherisClient.java").contains("capturesMade = true; LOGGER.info(\"Traced shadows are on\");"), "not told of a new tracer");
+	}
 }
