@@ -499,6 +499,40 @@ the rest are ticked above as done or settled from those records.
   - O4: styling the Nether
   - O6: styling the End
 
+### Dedicated server, 2026-12-03: checked
+
+`runServer -PdevGameDir=run-server` with one dev client joining it (`runClientWorld -PdevJoin=localhost:25565
+-PdevGameDir=run-join -PdevRemote`); commands from the server's console by RCON, and from the player by the dev remote.
+1. Start: failed at first, `Module org.lwjgl not found, required by org.lwjgl.vulkan` (the dev server has no LWJGL and
+   the binding is on every run's class path). Fixed (`08b8ab9`: the dev server run alone gets LWJGL's classes); then
+   "Far terrain on (reach 8192 blocks, 500 KiB/s a player, underground not sent)", up in 3.7 s.
+2. Joining and serving: the client "Far terrain from the server: reach 8192 blocks, 500 KiB/s, generation on"; the
+   server at its stop "70723 tiles and 54058 KiB sent in 4829 messages, ... 15038 refused, 0 dropped as flood"; the
+   client 70,372 tiles received, all recoloured, none bad. Far terrain in its proper colours (forest, sand, snowy peaks,
+   sea) in `run-join/screenshots/join-horizon.png`. Seen too, for the owner: pale flat oblongs on the sea round
+   20000, 0 (no frozen ocean there; none under the player looking down), `join-generated-area-2.png`.
+3. Generation: `generate minecraft:overworld 20000 0 64` "12853 to look at", status 3245, 9601, then "Far terrain
+   generation done: ... 12853 of 12853 chunks looked at" in 41 s, the region files made; `generate stop` on a radius
+   of 128 "Gave up 1 far terrain generation request(s)", status then "Nothing is being generated"; 600 refused (most
+   512). **Left open: with `generationRadius` 0 chunks are still generated round the player**, by players' tile
+   requests (`generation` true, `generationLevel` 2, `generationPermissionLevel` 0, and the client asks by default):
+   standing at spawn for 16 minutes made real chunks in 64 region files out to about 2,000 blocks, and the server
+   counted 142,100 chunks asked for. FS9 closed only the walk round players; a default for the owner to decide.
+4. Live config: `maxDistance` 8192 to 2048 and `bytesPerSecond` 512000 to 256000 saved while running: "the server's
+   settings were reloaded (reach 2048 blocks, 250 KiB/s a player)" at once, and back again the same. The client takes
+   the new welcome without a log line; its subscriptions fell from 9708 to 5584.
+5. Permission: a non-operator's `/aetheris far generate ...` and `... status` answered "Incorrect argument for
+   command"; after `op Dev` both ran from the player; after `deop` refused again.
+6. Prune and re-ask: teleported to 20000, 0 and back; the subscriptions dropped and came back, with new requests and
+   tiles each way (1152 to 1279 requests and 2,900 tiles on coming back). Stored tiles: `remove` of an area near the
+   player, count 4818 to 772, then 5195 again within 40 s, and the client received 1,400 tiles more.
+7. Compaction: removing 20838 tiles round 20000, 0 with the player away, the files there shrank (r.0.37.0 5.6 MB to
+   192 kB) within 15 s; no `.compacting` file seen polling five times a second for a minute, and none after the stop.
+
+Also: the server's config is `<server>/config/aetheris-server.toml`, not the world's `serverconfig` as the docs said
+(corrected, `7915148`). For the check: `-PdevGameDir` for the server run (`104e569`), `-PdevJoin` (`51b8002`), the dev
+remote's `cmd` joined to a server and `far` (`a3f884b`), the run folders ignored (`28cb42b`).
+
 ### Batch 13: merged and measured 2026-12-03
 
 **Reviewed by the owner, 2026-12-03:** "The game currently looks great": batch 13's look switches (SH19, SH2, FR2,
