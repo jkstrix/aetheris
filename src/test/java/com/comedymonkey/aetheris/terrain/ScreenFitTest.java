@@ -293,6 +293,8 @@ class ScreenFitTest {
 	/** lib/screen_fit.glsl's sceneLight: the finished colour undone, with what of the surface's light was above the curve's white. */
 	static float[] sceneLight(float[] finished, float[] core, float amount, float day) {
 		float[] light = screenUnfit(finished, amount, day);
+		if (Math.max(core[0], Math.max(core[1], core[2])) * EXPOSURE <= 9.0f)
+			return light;
 		float[] capped = screenUncurve(screenCurve(core));
 		float[] above = new float[3];
 		for (int i = 0; i < 3; i++)

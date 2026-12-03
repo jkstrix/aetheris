@@ -144,6 +144,12 @@ vec3 sceneWithAbove(vec3 light, vec3 above, vec3 finished) {
 
 vec3 sceneLight(vec3 finished, vec3 core) {
 	vec3 light = screenUnfit(finished);
+	// No light above the curve's white below where the curve is white (about 9.21 over the exposure: screenUncurve's
+	// floor): at nearly every pixel. Asked of the round trip through the curve instead, its rounding left a few
+	// ten-thousandths of the light as "above" at about half of them, and each took the dear path for nothing
+	// (sceneWithAbove, which kept none of it); most of what keeping light cost the sky at 4K (SH15's cost).
+	if (max(core.r, max(core.g, core.b)) * uTime.z <= 9.0)
+		return light;
 	vec3 capped = screenUncurve(screenCurve(core));
 	vec3 above = max(core - capped, vec3(0.0));
 	if (max(above.r, max(above.g, above.b)) <= 0.0)
