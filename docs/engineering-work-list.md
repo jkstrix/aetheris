@@ -358,8 +358,26 @@ The two small bugs, looked into 2026-12-03:
   (`run/options.txt`), so Minecraft's windowed size is the size NeoForge's loading window was made at, from
   `run/config/fml.toml`: 3840x2160, left there by a run with `-PdevSize=3840x2160` (NeoForge writes `--width` and
   `--height` back into that file). Leaving full screen restores that as the window's inside, so on a 4K monitor the
-  frame is off the screen. The same happens in vanilla Minecraft started full screen with a 4K window size. The owner's
-choice: the dev game's `fml.toml` set to 1920x1080, no change in Aetheris (a `-PdevSize=3840x2160` run puts it back).
+    frame is off the screen. The same happens in vanilla Minecraft started full screen with a 4K window size. The owner's
+  choice: the dev game's `fml.toml` set to 1920x1080, no change in Aetheris (a `-PdevSize=3840x2160` run puts it back).
+
+### Batch 15: in progress 2026-12-03
+
+Before figures: the check on `2f53c3e` (`run/check-results/batch15-before`): street at night 87 to 96 fps, west 85,
+noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB, the card's heap 4,450 to 4,500 MB.
+- **RT-A9: measured, not built.** At a real 32 chunks (the dev remote's `view` now sends the options, `f86a37a`: it
+  never reached the server before, so earlier "32 chunk" runs stayed at 12) the ray scene holds 27,673 sections against
+  4,145 at 12, as the review counted; Vulkan's top-level build is 0.194 ms against 0.106, the frame's rays 0.767 against
+  0.675, placing structures on the CPU 0.004 ms. The review's bar was a build near 1 ms: at 0.19 grouping sections could
+  save 0.1 to 0.2 ms at 32 chunks and nothing at 12. Left in section 7.
+- **Found by that run, for later:** at 32 chunks the frame falls to 78 fps with **12.7 ms of CPU a frame** (3.9 at 12
+  chunks); the GPU is 12.9 ms. Long view distances are CPU-bound somewhere outside the tracer: to profile.
+- **SH14: not repacked**, as the review concludes ("the layout should stay"): the spare bits went to SH2 and SH7, and
+  SH3 is set aside.
+- **TR11:** part 1 (`5232010`): CPU meshes freed the moment they are uploaded (MeshMemory). Part 2, the 20-byte vertex
+  and a 16-byte record a quad (the owner chose to do it): in progress.
+- **SH15:** the owner chose the full change (light in float, fitted to the screen once), behind a switch, off by
+  default; being designed.
 
 ### Batch 13: merged and measured 2026-12-03
 
