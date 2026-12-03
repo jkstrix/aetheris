@@ -136,6 +136,29 @@ public final class FarServer {
 	 * the player owns the world. The store is the server's: never close it, and stop using it when the world closes.
 	 * It is also where generation hands its tiles in.
 	 */
+	/**
+	 * Captures again, a few chunks a tick as refused captures are offered again, every full chunk within the view
+	 * distance of each player (open item FG1): in a singleplayer game the tiles are coloured from the client's textures,
+	 * and after a resource pack has changed them those of the chunks round the player are made again with the new
+	 * colours, where before they kept the old ones until each chunk was next saved. Tiles of chunks no one is near keep
+	 * theirs: a tile holds colours, not what they were made from. Server thread.
+	 */
+	public static void recaptureLoaded() {
+		FarServer running = current;
+		if (running == null || chunkCapture == null || !running.limits.enabled())
+			return;
+		int reach = running.server.getPlayerList().getViewDistance() + 1;
+		for (ServerPlayer player : running.server.getPlayerList().getPlayers()) {
+			ServerLevel level = player.serverLevel();
+			if (!FarServerLimits.keeps(level.dimensionType().hasSkyLight()) || running.open(level) == null)
+				continue;
+			ChunkPos at = player.chunkPosition();
+			for (int z = -reach; z <= reach; z++)
+				for (int x = -reach; x <= reach; x++)
+					running.pending.mark(level.dimension(), ChunkPos.asLong(at.x + x, at.z + z));
+		}
+	}
+
 	/** Server thread, before capture workers stop: retry every chunk that was refused. */
 	public static void flushPendingCaptures() {
 		FarServer running = current;

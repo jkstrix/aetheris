@@ -43,6 +43,13 @@ public final class ClientFarCapture {
 	private static final int CHUNKS_A_TICK = 6;
 	/** Chunks waiting for a worker before the main thread stops copying more. */
 	private static final int WAITING_LIMIT = 48;
+	/**
+	 * Whether a resource reload that changes the textures has the chunks loaded round the player captured again with the
+	 * new colours (open item FG1), where before their tiles kept the old colours until each chunk next changed. Tiles of
+	 * chunks not loaded keep theirs: a tile holds colours, not the blocks they were taken from. On by default;
+	 * {@code -Daetheris.farRecaptureOnReload=false} turns it off. Read once.
+	 */
+	private static final boolean RECAPTURE_ON_RELOAD = Boolean.parseBoolean(System.getProperty("aetheris.farRecaptureOnReload", "true"));
 
 	private static Function<ClientLevel, FarTileSink> sinks;
 	// read by other threads through materials() and recolour()
@@ -142,6 +149,15 @@ public final class ClientFarCapture {
 		// The textures are read on the first tick in a world, and again whenever the game has reloaded them. This is done
 		// whether or not this world's chunks are captured here: the server inside a singleplayer game colours with them too.
 		if (colours == null || colours.stale(mc)) {
+			// a reload, not the first reading in a world: the chunks loaded round the player are captured again, with the
+			// new colours (FG1)
+			if (colours != null && RECAPTURE_ON_RELOAD && mc.player != null) {
+				ChunkPos at = mc.player.chunkPosition();
+				int reach = mc.options.getEffectiveRenderDistance() + 1;
+				for (int z = -reach; z <= reach; z++)
+					for (int x = -reach; x <= reach; x++)
+						mark(level, at.x + x, at.z + z);
+			}
 			colours = TextureColours.read(mc);
 			FarMaterials materials = new FarMaterials(colours);
 			if (capture == null)

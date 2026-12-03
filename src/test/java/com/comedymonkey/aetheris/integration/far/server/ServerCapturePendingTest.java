@@ -21,7 +21,7 @@ class ServerCapturePendingTest {
 	private static final long A = ChunkPos.asLong(1, 2), B = ChunkPos.asLong(3, 4);
 
 	/** The game as the helper sees it. */
-	private static final class Game implements ServerCapturePending.Captures<Long> {
+	private static class Game implements ServerCapturePending.Captures<Long> {
 		final Set<Long> loaded = new HashSet<>();
 		final List<Long> captured = new ArrayList<>();
 		boolean refuse;
@@ -162,5 +162,37 @@ class ServerCapturePendingTest {
 		ticks(pending, game, ServerCapturePending.QUIET_TICKS + 1);
 		assertEquals(List.of(), game.captured);
 		assertEquals(0, pending.size());
+	}
+
+	/**
+	 * Open item FG1: after a resource reload every chunk round a player is marked (FarServer.recaptureLoaded); those
+	 * loaded are captured again in full, a few a tick, whether or not the store holds them, and the rest are dropped.
+	 */
+	@Test
+	void chunksMarkedAfterAReloadAreCapturedAgainInFullIfLoadedAndDroppedOtherwise() {
+		ServerCapturePending<Long> pending = new ServerCapturePending<>();
+		List<Boolean> onlyIfMissing = new ArrayList<>();
+		Game game = new Game() {
+			@Override
+			public boolean capture(ResourceKey<Level> dimension, long chunk, Long chunkLoaded, boolean whenMissing) {
+				onlyIfMissing.add(whenMissing);
+				return super.capture(dimension, chunk, chunkLoaded, whenMissing);
+			}
+		};
+		Set<Long> loaded = new HashSet<>();
+		for (int z = -4; z <= 4; z++)
+			for (int x = -4; x <= 4; x++) {
+				pending.mark(Level.OVERWORLD, ChunkPos.asLong(x, z));
+				if (Math.abs(x) <= 2 && Math.abs(z) <= 2)
+					loaded.add(ChunkPos.asLong(x, z));
+			}
+		game.loaded.addAll(loaded);
+		ticks(pending, game, 1);
+		org.junit.jupiter.api.Assertions.assertTrue(game.captured.size() <= 6, "a few a tick: " + game.captured.size());
+		ticks(pending, game, 100);
+		assertEquals(loaded, new HashSet<>(game.captured), "every loaded chunk once, none of the others");
+		assertEquals(loaded.size(), game.captured.size());
+		assertEquals(0, pending.size());
+		assertEquals(List.of(false), onlyIfMissing.stream().distinct().toList(), "captured again whether or not the store holds a tile");
 	}
 }

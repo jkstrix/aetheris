@@ -55,6 +55,12 @@ public final class FarGenServer {
 	/** What this server's palette entries stand for, gathered from what it captures and generates (review FS1). */
 	private static final PaletteIdentities IDENTITIES = new PaletteIdentities();
 	private static int ticks;
+	/**
+	 * Whether, when the materials change (a resource reload in a singleplayer game), the chunks loaded round the players
+	 * are captured again with the new colours (open item FG1; FarServer.recaptureLoaded). On by default;
+	 * {@code -Daetheris.farRecaptureOnReload=false} leaves them as they were until each is next saved. Read once.
+	 */
+	static final boolean RECAPTURE_ON_RELOAD = Boolean.parseBoolean(System.getProperty("aetheris.farRecaptureOnReload", "true"));
 
 	private FarGenServer() {}
 
@@ -117,6 +123,9 @@ public final class FarGenServer {
 				capture.setMaterials(now);
 				// other colours make other entries; those of the colours before stay known, for the tiles made with them
 				prime(now, event.getServer());
+				// and the chunks round the players are made again with the new colours (FG1)
+				if (RECAPTURE_ON_RELOAD)
+					FarServer.recaptureLoaded();
 			}
 		}
 		FarGeneration running = generation;
