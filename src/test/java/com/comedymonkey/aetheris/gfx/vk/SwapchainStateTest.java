@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.lwjgl.vulkan.EXTFullScreenExclusive.VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT;
 import static org.lwjgl.vulkan.KHRSurface.VK_ERROR_SURFACE_LOST_KHR;
 import static org.lwjgl.vulkan.KHRSurface.VK_PRESENT_MODE_FIFO_KHR;
 import static org.lwjgl.vulkan.KHRSurface.VK_PRESENT_MODE_IMMEDIATE_KHR;
@@ -43,7 +42,6 @@ class SwapchainStateTest {
 		assertEquals(Result.NOT_READY, SwapchainState.classify(VK_NOT_READY));
 		assertEquals(Result.SURFACE_LOST, SwapchainState.classify(VK_ERROR_SURFACE_LOST_KHR));
 		assertEquals(Result.DEVICE_LOST, SwapchainState.classify(VK_ERROR_DEVICE_LOST));
-		assertEquals(Result.EXCLUSIVE_LOST, SwapchainState.classify(VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT));
 		assertEquals(Result.FAILED, SwapchainState.classify(VK_ERROR_OUT_OF_DEVICE_MEMORY));
 	}
 
@@ -127,20 +125,5 @@ class SwapchainStateTest {
 		assertTrue(assertThrows(IllegalStateException.class, () -> state.acquired(Result.DEVICE_LOST, false)).getMessage().contains("device was lost"));
 		assertTrue(assertThrows(IllegalStateException.class, () -> state.presented(Result.FAILED)).getMessage().contains("presenting"));
 		assertTrue(assertThrows(IllegalStateException.class, () -> state.presented(Result.DEVICE_LOST)).getMessage().contains("device was lost"));
-	}
-
-	@Test
-	void exclusiveFullScreenLostIsNoFailureTheFrameGoesByAndThePresenterIsTold() {
-		made(1920, 1080, VK_PRESENT_MODE_FIFO_KHR);
-		assertFalse(state.takeExclusiveLost());
-		assertEquals(AfterAcquire.SKIP, state.acquired(Result.EXCLUSIVE_LOST, false), "no image: nothing to draw into, and not made again");
-		assertEquals(0, state.stalls(), "not a stall");
-		assertTrue(state.takeExclusiveLost());
-		assertFalse(state.takeExclusiveLost(), "told once");
-		assertEquals(AfterAcquire.SKIP, state.acquired(Result.EXCLUSIVE_LOST, true), "nor on the presenting thread, which asks as a second asking");
-		state.takeExclusiveLost();
-		state.presented(Result.EXCLUSIVE_LOST);
-		assertTrue(state.takeExclusiveLost());
-		assertEquals(Before.PRESENT, state.before(1920, 1080, VK_PRESENT_MODE_FIFO_KHR), "the swapchain still fits: it is kept");
 	}
 }

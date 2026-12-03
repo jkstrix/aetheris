@@ -11,15 +11,12 @@ import java.util.List;
 import java.util.Locale;
 
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.vulkan.EXTFullScreenExclusive;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkCommandBufferBeginInfo;
 import org.lwjgl.vulkan.VkImageBlit;
 import org.lwjgl.vulkan.VkImageMemoryBarrier;
 import org.lwjgl.vulkan.VkPresentInfoKHR;
 import org.lwjgl.vulkan.VkSubmitInfo;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.diag.WholeFrame;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46FrameCopy;
@@ -53,27 +50,10 @@ import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
  * idle. Frame generation failing by itself is let go of at once, with one line said ({@link #onGenerationFailed}), and
  * the real frames are presented as before.
  * <p>
- * While the game is full screen, the swapchain is made to hold exclusive full screen on the game's monitor when asked
- * (application-controlled, where the surface offers it), and asks for it as soon as it is made: the game's full screen
- * is OpenGL's exclusive full screen, which a Vulkan window over it never took over by itself on NVIDIA's Auto present
- * method, so the monitor kept OpenGL's last picture. Whenever it is not held (refused, lost to another window, let go of
- * as the window lost the focus), nothing is presented through Vulkan and OpenGL swaps instead ({@link Outcome#OPENGL}),
- * so the picture is never left frozen; it is asked for again when the window has the focus back, and now and then
- * ({@link ExclusiveMode}). It is let go of the moment the game leaves full screen, before the swapchain is made again to
- * refuse it, and before the swapchain is closed. -Daetheris.presentExclusive=false leaves it to the driver while full
- * screen, as before. One line in the log says each time it is acquired, lost, let go of or refused.
- * <p>
  * Any other failure is thrown, with the reason, for the caller to close this and let OpenGL present again. Windows only.
  * Call everything on the render thread, which is the thread that made the game's window.
  */
 public final class VulkanPresenter implements AutoCloseable {
-	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
-	/**
-	 * Whether exclusive full screen is held by the swapchain while the game is full screen, acquired and let go of by the
-	 * presenter (see the class's description). -Daetheris.presentExclusive=false leaves it to the driver while full
-	 * screen, as before. Read once.
-	 */
-	static final boolean EXCLUSIVE_CONTROLLED = Boolean.parseBoolean(System.getProperty("aetheris.presentExclusive", "true"));
 	/** How long to wait for a swapchain image before letting the frame go by unpresented. */
 	private static final long ACQUIRE_TIMEOUT_NANOS = 250_000_000L;
 	/** How long to wait for the GPU to finish a frame of two frames before: far longer than any frame takes. */
@@ -88,12 +68,7 @@ public final class VulkanPresenter implements AutoCloseable {
 		/** It was handed to the presentation engine. */
 		PRESENTED,
 		/** Nothing was presented this frame; what is on the screen stays. */
-		SKIPPED,
-		/**
-		 * Nothing was presented through Vulkan, and OpenGL is to swap this frame as the game always does: the game is full
-		 * screen and the swapchain does not hold exclusive full screen, without which what it presents is not seen.
-		 */
-		OPENGL
+		SKIPPED
 	}
 
 	private final VulkanDevice device;
@@ -109,12 +84,8 @@ public final class VulkanPresenter implements AutoCloseable {
 	private final String offered;
 	private int[] presentModes;
 	private Swapchain swapchain;
-	/** Whether the game is full screen ({@link #screen}), and whether it was when the swapchain was made. */
+	/** Whether the game is full screen (fullScreen), and whether it was when the swapchain was made. */
 	private boolean fullScreen, madeFullScreen;
-	/** Exclusive full screen held by the swapchain while the game is full screen; the render thread's alone. */
-	private final ExclusiveMode exclusive = new ExclusiveMode();
-	/** Set once the log has said the surface does not offer exclusive full screen held when asked. */
-	private boolean exclusiveNotOfferedSaid;
 	/** One for each swapchain image: signalled when the image's blit is done, waited on by its presenting. */
 	private Semaphore[] presentable = new Semaphore[0];
 	private SharedFrame frame;
@@ -132,7 +103,7 @@ public final class VulkanPresenter implements AutoCloseable {
 	private java.util.function.Consumer<String> generationFailed;
 	/** Whether Vulkan has signalled the semaphore OpenGL must wait on before it next writes the shared image. */
 	private boolean vulkanOwes;
-	private long presented, skipped, remade, openGlPresented;
+	private long presented, skipped, remade;
 	private double handOverMillis, waitMillis, presentMillis;
 	private boolean closed;
 	/**
@@ -297,27 +268,15 @@ public final class VulkanPresenter implements AutoCloseable {
 		}
 	}
 
+	/** What the surface offered when it was made, as a line for the log. */
 	/**
-	 * Tells it how the game's window stands, every frame, minimised or not, before {@link #present}. The swapchain holds
-	 * exclusive full screen when asked while the game is full screen, and refuses it otherwise
-	 * (VulkanPresentation.createSwapchain); it is made again when that changes. Exclusive full screen held is let go of
-	 * here at once, before anything else, when the game is no longer full screen or the window has lost the focus.
-	 *
-	 * @param fullScreen whether the game is full screen, as its own setting says: that turns false in the frame the game
-	 *                   leaves full screen, before GLFW takes the window off the monitor (just after this frame's swap)
-	 * @param onMonitor  whether GLFW has the window on the monitor: that turns true only in the frame after the game goes
-	 *                   full screen, once the window covers the monitor, which is when exclusive full screen is asked for
-	 * @param focused    whether the window has the focus and is not minimised
+	 * Tells it whether the game is full screen, before {@link #present}: the swapchain allows exclusive full screen then
+	 * and refuses it otherwise (VulkanPresentation.createSwapchain), and is made again when that changes.
 	 */
-	public void screen(boolean fullScreen, boolean onMonitor, boolean focused) {
-		// (with the presenter not to control it, as before: the game's own setting alone)
-		boolean full = fullScreen && (onMonitor || !EXCLUSIVE_CONTROLLED);
-		this.fullScreen = full;
-		if (exclusive.screen(full, focused) == ExclusiveMode.Step.RELEASE && !closed && swapchain != null)
-			releaseExclusive(full ? "the game's window lost the focus" : "the game is leaving full screen");
+	public void fullScreen(boolean full) {
+		fullScreen = full;
 	}
 
-	/** What the surface offered when it was made, as a line for the log. */
 	public String offered() {
 		return offered;
 	}
@@ -339,14 +298,9 @@ public final class VulkanPresenter implements AutoCloseable {
 		long start = System.nanoTime();
 		window.fit(windowWidth, windowHeight);
 		SwapchainState.Before before;
-		boolean lostThere;
 		synchronized (stateLock) {
 			before = state.before(windowWidth, windowHeight, SwapchainChoice.presentMode(presentModes, vsync));
-			lostThere = state.takeExclusiveLost();
 		}
-		// (exclusive full screen lost on the presenting thread of frame generation since the last frame)
-		if (lostThere)
-			exclusiveLost(start);
 		// (the game went into or out of full screen since the swapchain was made: made again, with exclusive full screen
 		// allowed or refused to match: VulkanPresentation.createSwapchain)
 		if (before == SwapchainState.Before.PRESENT && swapchain != null && madeFullScreen != fullScreen)
@@ -357,17 +311,6 @@ public final class VulkanPresenter implements AutoCloseable {
 		if (before == SwapchainState.Before.SKIP || before == SwapchainState.Before.REMAKE && !remake(windowWidth, windowHeight, vsync, true)) {
 			skipped++;
 			return Outcome.SKIPPED;
-		}
-
-		// Full screen without exclusive full screen held: asked for now and then, and until it is held OpenGL presents, as
-		// what Vulkan presents would not be seen. Nothing is handed over.
-		if (!exclusive.vulkanPresents()) {
-			if (exclusive.beforeFrame(start) == ExclusiveMode.Step.ACQUIRE)
-				acquireExclusive(start);
-			if (!exclusive.vulkanPresents()) {
-				openGlPresented++;
-				return Outcome.OPENGL;
-			}
 		}
 
 		// OpenGL: the picture into the shared image, once Vulkan has finished reading the last one out of it (with frame
@@ -448,17 +391,6 @@ public final class VulkanPresenter implements AutoCloseable {
 			outcome = Outcome.SKIPPED;
 		}
 		vulkanOwes = true;
-		boolean lost;
-		synchronized (stateLock) {
-			lost = state.takeExclusiveLost();
-		}
-		if (lost) {
-			// (acquiring or presenting said exclusive full screen was lost: this frame's picture is not seen, so OpenGL
-			// swaps it, and goes on swapping until it is held again)
-			exclusiveLost(System.nanoTime());
-			openGlPresented++;
-			outcome = Outcome.OPENGL;
-		}
 		long end = System.nanoTime();
 		handOverMillis = average(handOverMillis, handedOver - start);
 		waitMillis = average(waitMillis, waited - handedOver);
@@ -655,22 +587,14 @@ public final class VulkanPresenter implements AutoCloseable {
 		if (alpha == 0)
 			throw new IllegalStateException("the window's surface offers no way of treating alpha");
 		int mode = SwapchainChoice.presentMode(offer.presentModes(), vsync);
-		long monitor = fullScreen && EXCLUSIVE_CONTROLLED ? window.monitor() : 0;
-		VulkanPresentation.Exclusive how = exclusiveFor(monitor);
-		// (a hold passes to the new swapchain by itself: let go of first when the new one is not to hold it)
-		if (exclusive.held() && how != VulkanPresentation.Exclusive.APPLICATION && swapchain != null)
-			releaseExclusive("the swapchain is made again without it");
 		Swapchain old = swapchain;
 		swapchain = null;
 		try {
 			swapchain = presentation.createSwapchain("presenting: swapchain", surface, format, extent[0], extent[1],
-				SwapchainChoice.imageCount(offer.minImages(), offer.maxImages()), mode, alpha, offer.currentTransform(), old, how, monitor);
+				SwapchainChoice.imageCount(offer.minImages(), offer.maxImages()), mode, alpha, offer.currentTransform(), old, fullScreen);
 			madeFullScreen = fullScreen;
-			exclusive.made(how == VulkanPresentation.Exclusive.APPLICATION);
 		} finally {
-			// (the old one is retired by the making of the new, whether or not that worked; a failure leaves nothing held)
-			if (swapchain == null)
-				exclusive.gone();
+			// (the old one is retired by the making of the new, whether or not that worked)
 			if (old != null)
 				old.close();
 			for (Semaphore each : presentable)
@@ -685,62 +609,6 @@ public final class VulkanPresenter implements AutoCloseable {
 		}
 		remade++;
 		return true;
-	}
-
-	/**
-	 * How the swapchain about to be made treats exclusive full screen: refused while the game is not full screen; while it
-	 * is, held when asked where the surface offers that on the game's monitor, else left to the driver as before.
-	 *
-	 * @param monitor the monitor the game's window is on; 0 when not full screen or not to control it
-	 */
-	private VulkanPresentation.Exclusive exclusiveFor(long monitor) {
-		if (!fullScreen)
-			return VulkanPresentation.Exclusive.REFUSED;
-		if (!EXCLUSIVE_CONTROLLED)
-			return VulkanPresentation.Exclusive.DRIVER;
-		if (presentation.exclusiveOffered(surface, monitor))
-			return VulkanPresentation.Exclusive.APPLICATION;
-		if (!exclusiveNotOfferedSaid) {
-			exclusiveNotOfferedSaid = true;
-			LOGGER.info("Exclusive full screen refused: {}; left to the driver while full screen, as before",
-				device.refusesExclusive() ? "the presenting window's surface does not offer it on the game's monitor" : "the Vulkan device has no VK_EXT_full_screen_exclusive");
-		}
-		return VulkanPresentation.Exclusive.DRIVER;
-	}
-
-	/**
-	 * Asks for exclusive full screen, with the presenting thread of frame generation idle; while it is refused, OpenGL
-	 * presents and it is asked for again later (ExclusiveMode).
-	 */
-	private void acquireExclusive(long now) {
-		if (pacer != null)
-			pacer.drain();
-		int result = presentation.acquireExclusive(swapchain);
-		if (result == VK_SUCCESS) {
-			exclusive.acquired();
-			LOGGER.info("Exclusive full screen acquired: the Vulkan swapchain has the screen ({}x{}, {}; Vulkan result {})", swapchain.width(), swapchain.height(),
-				presentMode(), result);
-		} else if (exclusive.refused(result, now)) {
-			LOGGER.info("Exclusive full screen refused (Vulkan result {}): OpenGL presents while it is not held, and it is asked for again now and then", result);
-		}
-	}
-
-	/** Exclusive full screen was lost: OpenGL presents from now, with the presenting thread of frame generation idle, until it is held again. */
-	private void exclusiveLost(long now) {
-		if (pacer != null)
-			pacer.drain();
-		if (exclusive.lost(now))
-			LOGGER.info("Exclusive full screen lost (Vulkan result {}): OpenGL presents until it is acquired again",
-				EXTFullScreenExclusive.VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT);
-	}
-
-	/** Lets go of exclusive full screen, with the presenting thread of frame generation idle. */
-	private void releaseExclusive(String why) {
-		if (pacer != null)
-			pacer.drain();
-		int result = presentation.releaseExclusive(swapchain);
-		exclusive.released();
-		LOGGER.info("Exclusive full screen released ({}; Vulkan result {})", why, result);
 	}
 
 	/** OpenGL's textures handed over each frame: the frame, and with frame generation on everything it is given. */
@@ -1017,13 +885,12 @@ public final class VulkanPresenter implements AutoCloseable {
 					.pImageIndices(stack.ints(image)));
 				synchronized (stateLock) {
 					try {
-						// (exclusive full screen lost is marked for the render thread, which lets OpenGL present from its next frame)
 						state.presented(SwapchainState.classify(shown));
 					} catch (IllegalStateException e) {
 						throw new IllegalStateException(e.getMessage() + " (Vulkan result " + shown + ")", e);
 					}
 				}
-				return shown != EXTFullScreenExclusive.VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT;
+				return true;
 			}
 		}
 
@@ -1073,11 +940,6 @@ public final class VulkanPresenter implements AutoCloseable {
 		String made = swapchain == null ? "no swapchain yet"
 			: swapchain.width() + "x" + swapchain.height() + " " + SwapchainChoice.formatName(swapchain.format()) + ", " + swapchain.imageCount() + " images, "
 				+ presentMode();
-		if (exclusive.controlled())
-			made += exclusive.held() ? ", exclusive full screen held"
-				: ", exclusive full screen not held (OpenGL presents; refused " + exclusive.refusals() + " times)";
-		if (openGlPresented > 0)
-			made += ", " + openGlPresented + " frames presented by OpenGL for want of exclusive full screen";
 		if (generation != null)
 			return String.format(Locale.ROOT, "%s; frame generation: %.0f frames a second drawn, %.0f shown, %.0f of them generated; real frames held back %.2f ms; %s; CPU per frame, averaged: hand-over %.3f ms, generation's submission %.3f ms; swapchain made %d times",
 				made, pacing.drawnPerSecond(), pacing.shownPerSecond(), pacing.generatedPerSecond(), pacing.heldBackMillis(), generation.describe(), handOverMillis, presentMillis,
@@ -1143,15 +1005,6 @@ public final class VulkanPresenter implements AutoCloseable {
 			} catch (RuntimeException e) {
 				failed = e;
 			}
-			// (exclusive full screen let go of before the swapchain goes, so the game's own window has the screen again)
-			if (exclusive.held() && swapchain != null) {
-				try {
-					releaseExclusive("presenting through Vulkan is stopping");
-				} catch (RuntimeException e) {
-					failed = failed != null ? failed : e;
-				}
-			}
-			exclusive.gone();
 			try {
 				device.waitIdle();
 			} catch (RuntimeException e) {

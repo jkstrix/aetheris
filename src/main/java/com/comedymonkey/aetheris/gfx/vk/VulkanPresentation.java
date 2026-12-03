@@ -1,6 +1,5 @@
 package com.comedymonkey.aetheris.gfx.vk;
 
-import static org.lwjgl.vulkan.KHRGetSurfaceCapabilities2.vkGetPhysicalDeviceSurfaceCapabilities2KHR;
 import static org.lwjgl.vulkan.KHRSurface.vkDestroySurfaceKHR;
 import static org.lwjgl.vulkan.KHRSurface.vkGetPhysicalDeviceSurfaceCapabilitiesKHR;
 import static org.lwjgl.vulkan.KHRSurface.vkGetPhysicalDeviceSurfaceFormatsKHR;
@@ -19,14 +18,8 @@ import java.util.List;
 
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.windows.WinBase;
-import org.lwjgl.vulkan.EXTFullScreenExclusive;
 import org.lwjgl.vulkan.VkFormatProperties;
-import org.lwjgl.vulkan.VkPhysicalDeviceSurfaceInfo2KHR;
-import org.lwjgl.vulkan.VkSurfaceCapabilities2KHR;
-import org.lwjgl.vulkan.VkSurfaceCapabilitiesFullScreenExclusiveEXT;
 import org.lwjgl.vulkan.VkSurfaceCapabilitiesKHR;
-import org.lwjgl.vulkan.VkSurfaceFullScreenExclusiveInfoEXT;
-import org.lwjgl.vulkan.VkSurfaceFullScreenExclusiveWin32InfoEXT;
 import org.lwjgl.vulkan.VkSurfaceFormatKHR;
 import org.lwjgl.vulkan.VkSwapchainCreateInfoKHR;
 import org.lwjgl.vulkan.VkWin32SurfaceCreateInfoKHR;
@@ -37,24 +30,6 @@ import org.lwjgl.vulkan.VkWin32SurfaceCreateInfoKHR;
  * other, closed by their caller and let go of with the device if forgotten.
  */
 final class VulkanPresentation {
-	/** How a swapchain treats exclusive full screen (VK_EXT_full_screen_exclusive). */
-	enum Exclusive {
-		/**
-		 * Refused, where the device can say so ({@link VulkanDevice#refusesExclusive}): while the game is not full screen.
-		 * Left to the driver, the game's window maximised was taken into exclusive full screen, its frame and the taskbar
-		 * gone until the Windows key brought them back.
-		 */
-		REFUSED,
-		/** Left to the driver, nothing said: while the game is full screen and the presenter is not to control it. */
-		DRIVER,
-		/**
-		 * Held only when the presenter asks for it and until it lets go (vkAcquireFullScreenExclusiveModeEXT and
-		 * vkReleaseFullScreenExclusiveModeEXT): while the game is full screen, where the surface offers it
-		 * ({@link #exclusiveOffered}). See ExclusiveMode.
-		 */
-		APPLICATION
-	}
-
 	private final VulkanDevice device;
 
 	VulkanPresentation(VulkanDevice device) {
@@ -117,29 +92,6 @@ final class VulkanPresentation {
 		}
 	}
 
-	/**
-	 * Whether a swapchain on the surface can be made to hold exclusive full screen on a monitor when asked
-	 * ({@link Exclusive#APPLICATION}): the device has VK_EXT_full_screen_exclusive, and the surface says so
-	 * (VkSurfaceCapabilitiesFullScreenExclusiveEXT, asked with the monitor, as Vulkan requires on Windows). False when
-	 * asking fails.
-	 *
-	 * @param monitor the Windows handle of the monitor the game's window is on
-	 */
-	public boolean exclusiveOffered(Surface surface, long monitor) {
-		device.requirePresentation();
-		if (!device.refusesExclusive() || monitor == 0)
-			return false;
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			VkSurfaceFullScreenExclusiveWin32InfoEXT onMonitor = VkSurfaceFullScreenExclusiveWin32InfoEXT.calloc(stack).sType$Default().hmonitor(monitor);
-			VkPhysicalDeviceSurfaceInfo2KHR asked = VkPhysicalDeviceSurfaceInfo2KHR.calloc(stack).sType$Default().pNext(onMonitor.address()).surface(surface.handle());
-			VkSurfaceCapabilitiesFullScreenExclusiveEXT exclusive = VkSurfaceCapabilitiesFullScreenExclusiveEXT.calloc(stack).sType$Default();
-			VkSurfaceCapabilities2KHR capabilities = VkSurfaceCapabilities2KHR.calloc(stack).sType$Default().pNext(exclusive.address());
-			return vkGetPhysicalDeviceSurfaceCapabilities2KHR(device.physical(), asked, capabilities) == VK_SUCCESS && exclusive.fullScreenExclusiveSupported();
-		} catch (RuntimeException e) {
-			return false;
-		}
-	}
-
 	/** Whether images of a format, laid out optimally, can be blitted to. */
 	public boolean canBlitTo(int format) {
 		device.requireOpen();
@@ -156,41 +108,26 @@ final class VulkanPresentation {
 	 *
 	 * @param imageCount the least number of images asked for (the swapchain may have more)
 	 * @param old        the swapchain it replaces, which is retired by this whether or not it succeeds (and is still its
-	 *                   caller's to close), or null; exclusive full screen it holds passes to the new one
-	 * @param exclusive  how it treats exclusive full screen
-	 * @param monitor    with {@link Exclusive#APPLICATION}, the Windows handle of the monitor the game's window is on
+	 *                   caller's to close), or null
 	 */
 	public Swapchain createSwapchain(String label, Surface surface, SwapchainChoice.SurfaceFormat format, int width, int height, int imageCount, int presentMode,
-		int compositeAlpha, int transform, Swapchain old, Exclusive exclusive, long monitor) {
+		int compositeAlpha, int transform, Swapchain old, boolean exclusiveAllowed) {
 		device.requirePresentation();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			LongBuffer handle = stack.mallocLong(1);
 			// Exclusive full screen refused, where the device can say so (VulkanDevice.refusesExclusive), while the game is not
 			// full screen: left to the driver, the game's window maximised was taken into exclusive full screen, its frame and
-			// the taskbar gone until the Windows key brought them back. While the game is full screen, refused, the Vulkan
-			// window could not take OpenGL's exclusive full screen over, so the screen kept OpenGL's last picture (the owner:
-			// frozen after switching the engine off and on, and on the loading screen, until switching away and back; never
-			// in a window); so then it is held when the presenter asks for it (application-controlled, which on Windows
-			// must name the monitor), or, with that switched off or not offered, left to the driver as before.
-			long chained = 0L;
-			if (exclusive == Exclusive.REFUSED && device.refusesExclusive()) {
-				chained = VkSurfaceFullScreenExclusiveInfoEXT.calloc(stack)
-					.sType$Default()
-					.fullScreenExclusive(EXTFullScreenExclusive.VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT)
-					.address();
-			} else if (exclusive == Exclusive.APPLICATION) {
-				if (!device.refusesExclusive() || monitor == 0)
-					throw new IllegalArgumentException("exclusive full screen held when asked needs VK_EXT_full_screen_exclusive and a monitor");
-				VkSurfaceFullScreenExclusiveWin32InfoEXT onMonitor = VkSurfaceFullScreenExclusiveWin32InfoEXT.calloc(stack).sType$Default().hmonitor(monitor);
-				chained = VkSurfaceFullScreenExclusiveInfoEXT.calloc(stack)
-					.sType$Default()
-					.pNext(onMonitor.address())
-					.fullScreenExclusive(EXTFullScreenExclusive.VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT)
-					.address();
-			}
+			// the taskbar gone until the Windows key brought them back. While the game is full screen it is left to the driver
+			// as before: the game's full screen is OpenGL's exclusive full screen, and refused, the Vulkan window could not take
+			// it over, so the screen kept OpenGL's last picture (the owner: frozen after switching the engine off and on, and
+			// on the loading screen, until switching away and back; never in a window).
+			long exclusive = device.refusesExclusive() && !exclusiveAllowed ? org.lwjgl.vulkan.VkSurfaceFullScreenExclusiveInfoEXT.calloc(stack)
+				.sType$Default()
+				.fullScreenExclusive(org.lwjgl.vulkan.EXTFullScreenExclusive.VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT)
+				.address() : 0L;
 			check(vkCreateSwapchainKHR(device.device(), VkSwapchainCreateInfoKHR.calloc(stack)
 				.sType$Default()
-				.pNext(chained)
+				.pNext(exclusive)
 				.surface(surface.handle())
 				.minImageCount(imageCount)
 				.imageFormat(format.format())
@@ -219,29 +156,6 @@ final class VulkanPresentation {
 				throw e;
 			}
 		}
-	}
-
-	/**
-	 * Asks for exclusive full screen for a swapchain made {@link Exclusive#APPLICATION} that does not hold it. Call on the
-	 * thread that made the window, with nothing else using the swapchain: Windows may send the window messages, and the
-	 * swapchain is externally synchronised.
-	 *
-	 * @return Vulkan's result: VK_SUCCESS when held, else why not (VK_ERROR_INITIALIZATION_FAILED when it cannot be had now)
-	 */
-	public int acquireExclusive(Swapchain swapchain) {
-		device.requirePresentation();
-		return EXTFullScreenExclusive.vkAcquireFullScreenExclusiveModeEXT(device.device(), swapchain.handle());
-	}
-
-	/**
-	 * Lets go of exclusive full screen held by a swapchain made {@link Exclusive#APPLICATION}, on the same terms as
-	 * {@link #acquireExclusive}.
-	 *
-	 * @return Vulkan's result
-	 */
-	public int releaseExclusive(Swapchain swapchain) {
-		device.requirePresentation();
-		return EXTFullScreenExclusive.vkReleaseFullScreenExclusiveModeEXT(device.device(), swapchain.handle());
 	}
 
 	/** As check, saying plainly when the surface has gone. */

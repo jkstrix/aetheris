@@ -1575,8 +1575,7 @@ public final class VulkanDevice implements ComputeDevice {
 	 * Whether this device's swapchains can refuse exclusive full screen (VK_EXT_full_screen_exclusive was offered and
 	 * enabled). Left to the driver, a swapchain on a window covering the monitor (the game's window maximised) may be
 	 * taken into exclusive full screen by itself: the owner saw the window's frame and the taskbar vanish until the
-	 * Windows key brought them back. The same extension lets a swapchain hold exclusive full screen only when asked, which
-	 * the presenter does while the game is full screen (VulkanPresenter, ExclusiveMode).
+	 * Windows key brought them back.
 	 */
 	boolean refusesExclusive() {
 		return refusesExclusive;

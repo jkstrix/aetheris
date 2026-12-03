@@ -80,8 +80,7 @@ public final class VulkanPresenting {
 	 * From the mixin, at the game's buffer swap (RenderSystem.flipFrame), after the game has drawn its finished picture
 	 * (into the window's back buffer, unless Vulkan is presenting it) and before it swaps.
 	 *
-	 * @return true when OpenGL is to swap as it always does (also while the game is full screen and the presenter's
-	 *         swapchain does not hold exclusive full screen); false when the picture was presented through Vulkan (or,
+	 * @return true when OpenGL is to swap as it always does; false when the picture was presented through Vulkan (or,
 	 *         with the window minimised, not presented at all) and the swap is to be left out
 	 */
 	public static boolean openGlSwaps() {
@@ -121,12 +120,6 @@ public final class VulkanPresenting {
 		if (presenter == null)
 			return true;
 		try {
-			// how the window stands, first, every frame: exclusive full screen held is let go of at once when the game leaves
-			// full screen (in the frame its setting turns off, before GLFW takes the window off the monitor after this swap)
-			// or the window loses the focus (VulkanPresenter.screen)
-			long handle = window.getWindow();
-			boolean minimised = GLFW.glfwGetWindowAttrib(handle, GLFW.GLFW_ICONIFIED) != 0;
-			presenter.screen(window.isFullscreen(), GLFW.glfwGetWindowMonitor(handle) != 0, !minimised && GLFW.glfwGetWindowAttrib(handle, GLFW.GLFW_FOCUSED) != 0);
 			// frame generation started or stopped on the presenter as its setting is switched (FrameGenerating); when it
 			// needs extensions the device was not made with, the presenter is made again on a device that has them
 			if (!FrameGenerating.atSwap(presenter)) {
@@ -134,19 +127,17 @@ public final class VulkanPresenting {
 				return true;
 			}
 			// minimised: nothing to present to, and nothing for OpenGL to show either
-			if (minimised)
+			if (GLFW.glfwGetWindowAttrib(window.getWindow(), GLFW.GLFW_ICONIFIED) != 0)
 				return false;
 			RenderTarget main = mc.getMainRenderTarget();
-			VulkanPresenter.Outcome outcome;
 			com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.PRESENTING);
 			try {
-				outcome = presenter.present(main.getColorTextureId(), main.width, main.height, window.getWidth(), window.getHeight(), mc.options.enableVsync().get());
+				presenter.fullScreen(window.isFullscreen());
+				presenter.present(main.getColorTextureId(), main.width, main.height, window.getWidth(), window.getHeight(), mc.options.enableVsync().get());
 			} finally {
 				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.PRESENTING);
 			}
-			// full screen without exclusive full screen held: what Vulkan presents would not be seen, so OpenGL swaps this
-			// frame as the game always does (the game's blit into the back buffer made now, if it was left out)
-			return outcome == VulkanPresenter.Outcome.OPENGL;
+			return false;
 		} catch (RuntimeException | LinkageError e) {
 			fail("while presenting", e);
 			// the swap shows this frame's picture at once (blitted into the back buffer now, if the game's blit was left out)
