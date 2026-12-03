@@ -29,16 +29,30 @@ import net.minecraft.client.Minecraft;
  * behind.
  */
 final class PresentCheck {
-	private static final int FRAMES = 30;
+	/**
+	 * Frames presented. Each waited some 150 ms on the hand-over from OpenGL here (against 0.09 ms once presenting runs), so
+	 * 30 held the game still for four to five seconds each time the engine came on: the owner's frozen red loading screen,
+	 * and the frozen picture after switching to vanilla and back. Three are enough for what it proves.
+	 */
+	private static final int FRAMES = 3;
+	/**
+	 * Whether it has run in this game: once is enough, as it proves what this machine can do (the engine switched off and
+	 * on ran it again every time). -Daetheris.presentCheckEveryTime=true runs it at every switch on, as before.
+	 */
+	private static boolean ran;
+	private static final boolean EVERY_TIME = Boolean.getBoolean("aetheris.presentCheckEveryTime");
 
 	private PresentCheck() {}
 
 	static boolean wanted() {
+		if (ran && !EVERY_TIME)
+			return false;
 		return Boolean.getBoolean("aetheris.devPresentCheck") || AetherisConfig.SPEC.isLoaded() && AetherisConfig.PRESENT_THROUGH_VULKAN.get();
 	}
 
 	/** What was found, as lines of text. */
 	static List<String> run() {
+		ran = true;
 		List<String> lines = new ArrayList<>();
 		if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
 			lines.add("presenting through Vulkan: not tested (only written for Windows so far)");
