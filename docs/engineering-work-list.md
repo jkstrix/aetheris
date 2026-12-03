@@ -374,10 +374,32 @@ noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB,
   chunks); the GPU is 12.9 ms. Long view distances are CPU-bound somewhere outside the tracer: to profile.
 - **SH14: not repacked**, as the review concludes ("the layout should stay"): the spare bits went to SH2 and SH7, and
   SH3 is set aside.
-- **TR11:** part 1 (`5232010`): CPU meshes freed the moment they are uploaded (MeshMemory). Part 2, the 20-byte vertex
-  and a 16-byte record a quad (the owner chose to do it): in progress.
-- **SH15:** the owner chose the full change (light in float, fitted to the screen once), behind a switch, off by
-  default; being designed.
+- **The check was at 12 chunks, not 16.** Its `view 16` never reached the server until `f86a37a`, so every check
+  baseline before it, this batch's first before run and earlier batches' included, loaded 12 chunks of terrain. The
+  before run was made again at a real 16 on `f86a37a` (`run/check-results/batch15-before16`): street at night 93.4 fps,
+  west 83.1, noon 95.4, high noon 143.0, lake 129.7, hills 144.6; engine video memory 1,775 MB, the card's heap 4,897
+  MB. Later batches compare against that.
+- **TR11: done.** Part 1 (`5232010`): CPU meshes freed the moment they are uploaded (MeshMemory). Part 2 (`04a6169`,
+  the owner chose to do it): a 20-byte vertex and a 16-byte record a quad (normals of corners 0 and 2, tangent, texture
+  bounds) in an OpenGL buffer beside each arena block, read by `gl_VertexID / 4`; the vertex's first five words are as
+  before, so Vulkan changes only its stride. Measured (`tr11-after` against `batch15-before16`, same order): every place
+  within 1% (lake 129.7 to 130.7, street at noon 95.4 to 95.9, the rest level); engine video memory 1,775 to 1,718 MB,
+  the card's heap 4,897 to 4,698 MB (-199). Stills within the runs' own spread; the before run's street-at-night still
+  had the pause menu open (the focus bug below), so that one comparison is void. One intermittent native crash (exit
+  -805306369, no hs_err) in a first check run on `04a6169`, not repeated in three runs since nor under the validation
+  layer (no message): to watch in the batch test.
+- **Focus in the full screen** (the owner's report: the pause menu comes back each time it is closed, until alt-tab):
+  the hand-over hid a focus given back from the game, or told it the focus was lost on a mid-change reading. Fixed
+  (`ceb8df0`): the game is told the window's real focus after the hand-over, and corrected (one log line) if it ever
+  believes otherwise while the compositor shows the full screen. For the owner to confirm in play.
+- **SH15:** the owner chose the full change, both stages in this batch, behind switches, off by default. Stage 1
+  (`-Daetheris.sceneFloat`): the engine's passes keep finished colour in an RGBA16F target of their own, rounded to 8
+  bits with one grain at the end of the engine's passes (no steps in reflections, no banding in haze, deep water and
+  bloom; the look otherwise the same). Stage 2 (`-Daetheris.sceneLight`): that target holds light, so reflections and
+  bloom keep the real brightness of lamps, lava and the sun; glass and ice then blend in light, which changes the
+  approved glass look while it is on (a fallback keeps glass on finished colour). Unquantised colour into DLSS, the
+  temporal upscaler and motion blur with them. Design: the fit after bloom, before the game's particles and hand, the
+  crossing and frame generation (their looks are defined on finished colour). Stage 1 being built.
 
 ### Batch 13: merged and measured 2026-12-03
 
