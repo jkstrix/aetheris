@@ -268,6 +268,78 @@ class FarMesherTest {
 		assertEquals(0, count(quads, quad -> quad.colour == 0xE0D0A0));
 	}
 
+	/** The sea: water from 48 up to its surface at 63, on sand. */
+	private static long[] sea() {
+		return new long[] {FarTile.run(48, 63, WATER, 15, 0), FarTile.run(30, 48, SAND, 10, 0)};
+	}
+
+	/** How many columns the water's tops cover. */
+	private static long waterArea(List<Quad> quads) {
+		return quads.stream().filter(quad -> quad.face == FarMesher.FACE_UP && (quad.material & FarTile.MATERIAL_WATER) != 0).mapToLong(quad -> (long) quad.along * quad.across).sum();
+	}
+
+	private static List<Quad> mesh(Columns columns, boolean withRing, boolean seaAcrossHoles) {
+		last = FarMesher.mesh(tiles(0, columns, withRing), seaAcrossHoles);
+		return quads(last);
+	}
+
+	@Test
+	void aHoleInTheSeaIsGivenTheSeasSurfaceWhileTheSwitchIsOn() {
+		// the open sea, with a hole of empty columns four wide and eight long in it (a tile reduced with chunks missing)
+		Columns holed = (x, z) -> x >= 20 && x < 24 && z >= 20 && z < 28 ? new long[0] : sea();
+		// as before: the hole is a hole, and nothing round it shows a side into it
+		List<Quad> before = mesh(holed, true, false);
+		assertEquals(64 * 64 - 4 * 8, waterArea(before));
+		assertTrue(before.stream().allMatch(quad -> quad.face == FarMesher.FACE_UP));
+		// with it: the sea's surface goes on across the hole, deep (no bed showing), level with the rest, and the whole of
+		// it one quad, as the open sea is; nothing shows a side
+		List<Quad> after = mesh(holed, true, true);
+		assertEquals(1, after.size());
+		Quad top = after.get(0);
+		assertEquals(FarMesher.FACE_UP, top.face);
+		assertEquals(63, top.y);
+		assertEquals(64, top.along);
+		assertEquals(64, top.across);
+		assertEquals(0, top.corners);
+		assertEquals(0, top.bed);
+		assertEquals(15, top.sky);
+		assertEquals(after, mesh((x, z) -> sea(), true, true), "the same as the sea with no hole in it");
+		// and the default is on
+		assertTrue(FarMesher.SEA_ACROSS_HOLES);
+	}
+
+	@Test
+	void aHoleIsGivenTheSeaOnlyWhereTheSeaIsAllRoundIt() {
+		// by the shore: land west of x 32, the sea east, a hole in the sea against the shore. Land is one of the ways, so
+		// it is left a hole
+		Columns shore = (x, z) -> x >= 32 && x < 36 && z >= 10 && z < 14 ? new long[0] : x < 32 ? ground(64) : sea();
+		assertEquals(32 * 64 - 16, waterArea(mesh(shore, true, true)));
+		assertEquals(mesh(shore, true, false), mesh(shore, true, true));
+		// between waters at two heights (a lake above the sea), likewise
+		Columns twoWaters = (x, z) -> x >= 22 && x < 26 && z >= 10 && z < 14 ? new long[0]
+			: x < 22 ? new long[] {FarTile.run(60, 71, WATER, 15, 0), FarTile.run(40, 60, STONE, 0, 0)} : sea();
+		assertEquals(mesh(twoWaters, true, false), mesh(twoWaters, true, true));
+		// a hole on land is left as it was
+		Columns land = (x, z) -> x >= 20 && x < 24 && z >= 20 && z < 24 ? new long[0] : ground(64);
+		assertEquals(mesh(land, true, false), mesh(land, true, true));
+		// with only one way to go by (a patch empty but for a corner of sea, and nothing round it), it is left
+		List<Quad> lone = mesh((x, z) -> x >= 40 && x < 64 && z >= 0 && z < 24 ? sea() : new long[0], true, true);
+		assertEquals(24 * 24, waterArea(lone));
+		// a hole in the patch's corner, with the sea to its west and north and nothing known beyond the patch, is given the sea
+		Columns corner = (x, z) -> x >= 0 && x < 64 && z >= 0 && z < 64 && !(x >= 40 && z >= 40) ? sea() : new long[0];
+		assertEquals(64 * 64, waterArea(mesh(corner, true, true)));
+	}
+
+	@Test
+	void aTileThatHasNotArrivedIsStillLeftToTheCoarserPatch() {
+		FarTile[] tiles = tiles(0, (x, z) -> sea());
+		// the patch's own tile (1, 1) missing: its columns are not known, and are not given the sea
+		tiles[2 * FarMesher.INPUT_TILES + 2] = null;
+		FarMesher.Mesh mesh = FarMesher.mesh(tiles, true);
+		assertEquals(0xFFFF & ~(1 << 5), mesh.tileMask());
+		assertEquals(64 * 64 - 16 * 16, waterArea(quads(mesh)));
+	}
+
 	@Test
 	void aMissingTileLeavesItsPlaceEmptyAndIsSaidToBeMissing() {
 		FarTile[] tiles = new FarTile[36];

@@ -406,6 +406,19 @@ public final class TerrainRenderer implements AutoCloseable {
 		return Map.copyOf(more);
 	}
 
+	/** The sky's defines (sky/sky.frag, here and in SkyCover): these, with SEA_EDGE_FOG while {@link #SEA_EDGE_FOG} is on. */
+	static Map<String, String> skyDefines(Map<String, String> defines) {
+		return skyDefines(defines, SEA_EDGE_FOG);
+	}
+
+	static Map<String, String> skyDefines(Map<String, String> defines, boolean seaEdgeFog) {
+		if (!seaEdgeFog)
+			return defines;
+		Map<String, String> more = new java.util.HashMap<>(defines);
+		more.put("SEA_EDGE_FOG", "");
+		return Map.copyOf(more);
+	}
+
 	/** A pass's defines for the float scene as this run has it: holding light (SCENE_LIGHT) or finished colour (SCENE_FLOAT). */
 	static Map<String, String> withScene(Map<String, String> defines) {
 		return SCENE_LIGHT ? withSceneLight(defines) : withSceneFloat(defines);
@@ -453,6 +466,17 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * turns it on. Read once.
 	 */
 	static final boolean HAZE_FROM_SKY = Boolean.parseBoolean(System.getProperty("aetheris.hazeFromSky", "false"));
+	/**
+	 * Whether the sea fades into fog where the drawing of it stops (the owner, 2026-12-03: "That's where the rendering
+	 * stops, at the end of rendering distance underwater should fog"). Two parts: far terrain gives the sea's surface to
+	 * the empty columns of its tiles round which the sea lies (far.render.FarMesher, Holes in the sea), which were pale
+	 * flat oblongs of sky on the sea; and sky/sky.frag, built with SEA_EDGE_FOG, colours the sky seen from under water as
+	 * the water colours whatever is seen through it (lookWater), but for the window on the sky straight overhead, so that
+	 * where the world drawn ends under water it ends in the water's own fog and not in the bright sky. Asked for by the
+	 * owner: on by default; {@code -Daetheris.seaEdgeFog=false} gives the picture as before (FarMesher reads the same
+	 * switch). Read once.
+	 */
+	public static final boolean SEA_EDGE_FOG = Boolean.parseBoolean(System.getProperty("aetheris.seaEdgeFog", "true"));
 	private final GpuProgram airOverProgram;
 	/**
 	 * The passes that draw into the float scene, built with SCENE_FLOAT (see there): the blended pass, the lighting pass,
@@ -795,7 +819,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		// (the pass that lights the G-buffer is the one that reads the far shadow map: lib/lighting.glsl)
 		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, resolveDefines()).source()));
-		this.skyProgram = program(shaders, "sky/sky", "lib/fullscreen.vert", "sky/sky.frag");
+		this.skyProgram = device.createProgram(ProgramDesc.graphics("sky/sky", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("sky/sky.frag", shaders, skyDefines(Map.of())).source()));
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
 		this.volumetricProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("sky/volumetric.frag", shaders, HAZE_FROM_SKY ? Map.of("HAZE_FROM_SKY", "") : Map.of()).source()));
@@ -823,7 +848,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, withScene(resolveDefines())).source()));
 			this.skySceneProgram = device.createProgram(ProgramDesc.graphics("sky/sky, float scene", fullscreen,
-				GlslPreprocessor.process("sky/sky.frag", shaders, withScene(Map.of())).source()));
+				GlslPreprocessor.process("sky/sky.frag", shaders, withScene(skyDefines(Map.of()))).source()));
 			this.cloudsSceneProgram = device.createProgram(ProgramDesc.graphics("sky/clouds, float scene", fullscreen,
 				GlslPreprocessor.process("sky/clouds.frag", shaders, withScene(CLOUD_PATTERN ? Map.of() : Map.of("CLOUDS_HASHED", ""))).source()));
 			this.volumetricSceneProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene", fullscreen,

@@ -52,6 +52,31 @@ void main() {
 #else
 	vec3 colour = lookNightSky(lookTwilightSky(lookSkyColour(pow(1.0 - exp(-skyLight(direction) * uTime.z), vec3(1.0 / 2.2)), direction), direction), direction);
 #endif
+#ifdef SEA_EDGE_FOG
+	// Seen from under water, the sky is what is left where the world drawn has ended: past the game's chunks and the far
+	// sea bed, and wherever far water's surface is not drawn over the eye (its top is not drawn from below). Shown as it
+	// is, the end of the world under water was the bright sky, where everything nearer had gone into the water's own blue
+	// (the owner, 2026-12-03: "at the end of rendering distance underwater should fog"). So it is coloured as the water
+	// colours what is seen through it (lib/look.glsl, lookWater), as from a long way off: looking level or down, nothing
+	// but the water's own light; looking up, the underside of the surface as terrain/forward.frag draws it, the deeper
+	// water's colour mirrored, seen through the water up to it. In the round window on the sky overhead, open by day, the
+	// sky is left as it is: there terrain/forward.frag lays the surface over it as before, and beyond the window that
+	// surface hides it wholly, so where near water's surface is drawn nothing changes. (TerrainRenderer.SEA_EDGE_FOG)
+	if (lookSubmerged()) {
+		// (as terrain/forward.frag has the window and the colour beyond it: the line of sight bent as it leaves the water,
+		// and the window closed as the light goes)
+		float bent = 1.0 - 1.33 * 1.33 * (1.0 - direction.y * direction.y);
+		float window = direction.y > 0.0 ? smoothstep(0.0, 0.16, bent) : 0.0;
+		float dark = 1.0 - smoothstep(LOOK_WATER_NIGHT, 0.30, lookWaterLight());
+		// (four hundred blocks: farther than the water lets anything through from, and past the surface looking up)
+		vec3 water = lookWater(lookWaterBody(uLook.z + 9.0) * 1.15, direction * 400.0);
+		colour = mix(water, colour, window * (1.0 - dark));
+#ifdef SCENE_LIGHT
+		// (none of the sun's light above what the screen shows is kept but in the window)
+		light *= window * (1.0 - dark);
+#endif
+	}
+#endif
 	// a grain finer than one step of the screen's range: without it a sky this smooth shows as bands
 	float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
 	fragColor = vec4(colour + (grain - 0.5) / 255.0, 1.0);

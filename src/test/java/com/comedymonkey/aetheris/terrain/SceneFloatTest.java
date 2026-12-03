@@ -107,9 +107,10 @@ class SceneFloatTest {
 	 * The float scene's own names, each asked of by #ifdef or #ifndef alone: stage 1's and stage 2's. And the names of
 	 * other switches whose parts must leave every pass as it was while they are off, held here the same way: LAVA_FALL
 	 * (the sides of lava falls drawn falling, TerrainRenderer.LAVA_FALL) and LINEAR_DISTANCE (places rebuilt from the
-	 * distance ahead, TerrainRenderer.LINEAR_DISTANCE, review SH3).
+	 * distance ahead, TerrainRenderer.LINEAR_DISTANCE, review SH3), and SEA_EDGE_FOG (the sky from under water in the
+	 * water's own fog, TerrainRenderer.SEA_EDGE_FOG; SeaEdgeFogTest).
 	 */
-	private static final String SCENE_NAMES = "(?:SCENE_(?:FLOAT|LIGHT|GLASS_FINISHED|FINISH)|LAVA_FALL|LINEAR_DISTANCE)";
+	private static final String SCENE_NAMES = "(?:SCENE_(?:FLOAT|LIGHT|GLASS_FINISHED|FINISH)|LAVA_FALL|LINEAR_DISTANCE|SEA_EDGE_FOG)";
 	private static final Pattern SCENE_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + SCENE_NAMES + "\\s*$"),
 		SCENE_NAME = Pattern.compile("\\b" + SCENE_NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");
