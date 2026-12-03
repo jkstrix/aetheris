@@ -6,6 +6,7 @@ import java.util.function.Function;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
+import com.comedymonkey.aetheris.integration.LevititeLook;
 import com.comedymonkey.aetheris.integration.MovingStructureFeed;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.llamalad7.mixinextras.sugar.Local;
@@ -37,6 +38,10 @@ import net.neoforged.neoforge.client.model.data.ModelData;
  * Sable's plot sections (the blocks of its moving structures) are built this way only while the engine draws those
  * structures itself; otherwise their geometry is built as the game builds it, and Sable draws it
  * (integration.MovingStructureFeed.hollows; docs/phases/13-create-and-sub-levels.md).
+ * <p>
+ * With {@code -Daetheris.levititeLook=true} (off by default) Aeronautics' two levitite layers are built all the same,
+ * the block's solid layer still left to the engine, so that Aeronautics draws its levitite look over the engine's picture
+ * (integration.LevititeLook).
  */
 @Mixin(SectionCompiler.class)
 public abstract class SectionCompilerMixin {
@@ -44,7 +49,9 @@ public abstract class SectionCompilerMixin {
 		at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/block/BlockRenderDispatcher;renderBatched(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/BlockAndTintGetter;Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;ZLnet/minecraft/util/RandomSource;Lnet/neoforged/neoforge/client/model/data/ModelData;Lnet/minecraft/client/renderer/RenderType;)V"))
 	private boolean aetheris$blocks(BlockRenderDispatcher dispatcher, BlockState state, BlockPos pos, BlockAndTintGetter level, PoseStack pose,
 		VertexConsumer consumer, boolean checkSides, RandomSource random, ModelData modelData, RenderType renderType, @Local(argsOnly = true) SectionPos section) {
-		return !MovingStructureFeed.hollows(section.x(), section.z());
+		// (Aeronautics' two levitite layers are still built with -Daetheris.levititeLook, for Aeronautics to draw its look
+		// over the engine's plain model: integration.LevititeLook)
+		return !MovingStructureFeed.hollows(section.x(), section.z()) || LevititeLook.kept(renderType);
 	}
 
 	@WrapWithCondition(method = "compile(Lnet/minecraft/core/SectionPos;Lnet/minecraft/client/renderer/chunk/RenderChunkRegion;Lcom/mojang/blaze3d/vertex/VertexSorting;Lnet/minecraft/client/renderer/SectionBufferBuilderPack;Ljava/util/List;)Lnet/minecraft/client/renderer/chunk/SectionCompiler$Results;",
