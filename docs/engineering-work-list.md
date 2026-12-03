@@ -283,7 +283,15 @@ terrain the same; the street's patches the torch's flame and a block's animated 
 insides Aetheris reads: Create 6.0.10, Flywheel 1.0.6, Sable 2.0.6, Veil 4.3.2". Left: the side effects INT-3 suspects
 (a renderer drawing by itself during the capture) were not shown and are not touched.
 
-### Batch 13: merged 2026-12-03, measurement waiting for the owner's go
+### Batch 13: merged and measured 2026-12-03
+
+Measured on `9049432` (the check's new hills-at-dusk place): the five default-on items switched back against the
+defaults, frames a second: lake 138.1 to 137.3, hills 151.0 to 150.3, hills at dusk 142.3 to 143.4, street at night
+91.8 to 93.1, all within their spread; the street at noon's before run was taken from the wrong place (the teleport
+did not land: nearby chunks unloaded), void; after, 95.9 (batch 12's 90.0). SH10 makes the clouds pass 0.05 to 0.08 ms
+faster. SH11 on: the sky pass 0.22 to 0.33 ms at noon, 0.11 to 0.09 at dusk, 0.87 to 0.88 at night, frames a second the
+same: no gain, left off. Validation (hills at dusk, toggles): **no finding**.
+
 
 Two agents, sky and shading, and far terrain; merged with two conflicts (the lighting pass's defines, the relight's
 bindings), both kept. On by default: the cloud shadows' softer edges (the owner's request, `softCloudShadows`), SH10's
