@@ -328,6 +328,7 @@ final class OpacityMicromaps {
 		int level = Math.max(1, Math.min(mostLevel, common + EXTRA_LEVELS));
 		while (level > 1 && (CONSTANTS + (long) mixed * VARIANTS) * bytesOf(level) > MOST_BYTES)
 			level--;
+		if (RayScene.DBG.contains("level3")) level = Math.min(level, 3);
 		int room = (int) Math.min(mixed, (MOST_BYTES / bytesOf(level) - CONSTANTS) / VARIANTS);
 
 		int slots = 16;
@@ -373,6 +374,16 @@ final class OpacityMicromaps {
 				for (int variant = 0; variant < VARIANTS; variant++)
 					classify(texels[k], variant, finalLevel, reach, data, (first[k] + variant) * bytes);
 		});
+		if (RayScene.DBG.contains("samedata"))
+			for (int m = CONSTANTS + VARIANTS; m < micromaps; m++)
+				for (int i = 0; i < bytes; i++)
+					data.put(m * bytes + i, data.get((CONSTANTS + (m - CONSTANTS) % VARIANTS) * bytes + i));
+		if (RayScene.DBG.contains("no2"))
+			for (int i = 0; i < data.capacity(); i++) {
+				int b = data.get(i) & 0xFF, o = 0;
+				for (int q = 0; q < 4; q++) { int st = b >> q * 2 & 3; o |= (st == 2 ? 3 : st) << q * 2; }
+				data.put(i, (byte) o);
+			}
 		for (int k = 0; k < keptCount; k++) {
 			Texels t = texels[k];
 			int key = t.x | t.y << 16;
@@ -480,7 +491,7 @@ final class OpacityMicromaps {
 		for (int i = 0; i < 64; i++)
 			variants.append(i == 0 ? "" : i % 16 == 0 ? ",\n\t" : ", ").append(VARIANT[i]);
 		return VulkanShaderFiles.read("micromap_indices.comp").replace("%VARIANTS%", variants).replace("%ALL_UNKNOWN%", Integer.toString(ALL_UNKNOWN))
-			.replace("%CONSTANTS%", Integer.toString(CONSTANTS)).replace("%RECORD_WORDS%", Integer.toString(RECORD_WORDS));
+			.replace("%CONSTANTS%", Integer.toString(CONSTANTS)).replace("%RECORD_WORDS%", Integer.toString(RECORD_WORDS)).replace("written.index[triangle] = uint(indexOf(triangle));", RayScene.DBG.contains("mod") ? "int got = indexOf(triangle); written.index[triangle] = uint(got >= CONSTANTS ? (got - CONSTANTS) % (16 * " + RayScene.DBG.replaceAll(".*mod([0-9]+).*", "$1") + ") + CONSTANTS : got);" : RayScene.DBG.contains("shift") ? "int got = indexOf(triangle); written.index[triangle] = uint(got >= CONSTANTS ? (got - CONSTANTS) % 16 + CONSTANTS + 16 * " + RayScene.DBG.replaceAll(".*shift([0-9]+).*", "$1") + " : got);" : RayScene.DBG.contains("cap") ? "int got = indexOf(triangle); written.index[triangle] = uint(got >= " + RayScene.DBG.replaceAll(".*cap([0-9]+).*", "$1") + " ? 0 : got);" : RayScene.DBG.contains("constonly") ? "int got = indexOf(triangle); written.index[triangle] = uint(got >= CONSTANTS ? 0 : got);" : RayScene.DBG.contains("unknownonly") ? "int got = indexOf(triangle); written.index[triangle] = 0u;" : "written.index[triangle] = uint(indexOf(triangle));");
 	}
 
 	/** The push constants of the indices' shader: three addresses, the triangles, the table's shift, the atlas's size, the tolerance, the probes. */

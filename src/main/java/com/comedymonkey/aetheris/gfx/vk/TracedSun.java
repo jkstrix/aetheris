@@ -873,10 +873,13 @@ public final class TracedSun implements SunTracer {
 	 * (with them it is compiled in the dev run). Each place it goes is found once or the text is not made.
 	 */
 	static String withMicromaps(String text) {
+		if (RayScene.DBG.contains("ext"))
+			text = replacedOnce(text, "#extension GL_EXT_ray_query : require\n", "#extension GL_EXT_ray_query : require\n#extension GL_EXT_opacity_micromap : require\n");
 		text = replacedOnce(text, "bool blocked(vec3 from, vec3 towards, float reach, bool culling, bool sun, uint mask) {\n",
 			"// Whether the candidate a query is asking about is a quad with holes or of stained glass (as blockedThrownDown tells it):\n"
 				+ "// with opacity micromaps, the faces a lamp's ray passes within its own block (TracedSun.withMicromaps).\n"
 				+ "bool holedCandidate(rayQueryEXT query) {\n"
+				+ (RayScene.DBG.contains("candtrue") ? "return true;\n" : RayScene.DBG.contains("candfalse") ? "return false;\n" : "")
 				+ "\tuvec4 entry = section[uint(frame.bases.x + rayQueryGetIntersectionInstanceCustomIndexEXT(query, false)) * 2u];\n"
 				+ "\tuint kind = entry.w >> (2u * uint(rayQueryGetIntersectionGeometryIndexEXT(query, false))) & 3u;\n"
 				+ "\treturn (entry.w & SHAPE) == 0u && (kind == KIND_HOLED || kind == KIND_TINTS);\n"
@@ -886,11 +889,17 @@ public final class TracedSun implements SunTracer {
 			"\trayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | (culling ? gl_RayFlagsCullBackFacingTrianglesEXT : 0u), mask, from, queryFrom,\n",
 			"\t// (with opacity micromaps, a query in which quads with holes are passed for a stretch asks of every face, so that a\n"
 				+ "\t// micromap's solid there is a question: TracedSun.withMicromaps)\n"
-				+ "\trayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | (culling ? gl_RayFlagsCullBackFacingTrianglesEXT : 0u)\n"
-				+ "\t\t| (holesCountFrom > queryFrom ? gl_RayFlagsNoOpaqueEXT : 0u), mask, from, queryFrom,\n");
+				+ (RayScene.DBG.contains("noculling") ? "\trayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT\n" : "\trayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | (culling ? gl_RayFlagsCullBackFacingTrianglesEXT : 0u)\n")
+				+ (RayScene.DBG.contains("ext") ? "\t\t| (holesCountFrom < -1.0 ? gl_RayFlagsForceOpacityMicromap2StateEXT : 0u)\n" : "")
+				+ (RayScene.DBG.contains("noflag") ? "\t\t, mask, from, queryFrom,\n" :"\t\t| (holesCountFrom > queryFrom ? gl_RayFlagsNoOpaqueEXT : 0u), mask, from, queryFrom,\n"));
+		if (RayScene.DBG.contains("nocond"))
+			return text;
 		return replacedOnce(text,
 			"\t\t\tif (rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom && solidThere(query, marks)",
-			"\t\t\tif ((rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom || !holedCandidate(query)) && solidThere(query, marks)");
+			RayScene.DBG.contains("noread") ? "\t\t\tif ((marks = 0u, true)"
+			: RayScene.DBG.contains("eps") ?"\t\t\tif ((rayQueryGetIntersectionTEXT(query, false) < holesCountFrom ? (marks = 0u, rayQueryGetIntersectionTEXT(query, false) > queryFrom + 0.05) : solidThere(query, marks))"
+			: RayScene.DBG.contains("confirmall") ?"\t\t\tif ((rayQueryGetIntersectionTEXT(query, false) < holesCountFrom ? (marks = 0u, true) : solidThere(query, marks))"
+			: "\t\t\tif ((rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom || !holedCandidate(query)) && solidThere(query, marks)");
 	}
 
 	/**
@@ -926,7 +935,7 @@ public final class TracedSun implements SunTracer {
 			// (built with the mod: ShippedSpirv; compiled here only for a dev variant, in a dev run)
 			// (and with opacity micromaps in use, their text: withMicromaps)
 			String source = shaderSource(part, variant);
-			ByteBuffer spirv = ShippedSpirv.compute("traced light", scene.usesMicromaps() ? withMicromaps(source) : source);
+			ByteBuffer spirv = ShippedSpirv.compute("traced light", scene.usesMicromaps() && !RayScene.DBG.contains("noshader") ? withMicromaps(source) : source);
 			try {
 				pipelines[part][variant] = vulkan.computePipeline(PART_NAMES[part], spirv, layout, PUSH_BYTES);
 			} finally {

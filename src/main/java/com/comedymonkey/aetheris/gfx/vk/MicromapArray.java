@@ -2,6 +2,8 @@ package com.comedymonkey.aetheris.gfx.vk;
 
 import static org.lwjgl.vulkan.EXTOpacityMicromap.*;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR;
+import static org.lwjgl.vulkan.KHRSynchronization2.VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+import static org.lwjgl.vulkan.KHRSynchronization2.vkCmdPipelineBarrier2KHR;
 import static org.lwjgl.vulkan.VK10.*;
 import static org.lwjgl.vulkan.VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
@@ -11,7 +13,8 @@ import java.util.function.Consumer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkDevice;
-import org.lwjgl.vulkan.VkMemoryBarrier;
+import org.lwjgl.vulkan.VkDependencyInfo;
+import org.lwjgl.vulkan.VkMemoryBarrier2;
 import org.lwjgl.vulkan.VkMicromapBuildInfoEXT;
 import org.lwjgl.vulkan.VkMicromapBuildSizesInfoEXT;
 import org.lwjgl.vulkan.VkMicromapCreateInfoEXT;
@@ -108,13 +111,13 @@ final class MicromapArray {
 			info.get(0).scratchData().deviceAddress(scratch.deviceAddress() + 255 & ~255L);
 			vulkan.runAndWait(commandBuffer -> {
 				vkCmdBuildMicromapsEXT(commandBuffer, info);
-				// (the micromaps written before any structure's build reads them, in any later commands on the queue: Vulkan
-				// names the micromap build's stage and accesses only in synchronization2, which the tracer does not use, so
-				// all of them)
+				// (the micromaps written before any structure's build reads them, in any later commands on the queue: the
+				// micromap build's stage and accesses are named only in synchronization2, which the device is made with
+				// wherever it is made with micromaps, VulkanDevice.createDevice)
 				try (MemoryStack inner = MemoryStack.stackPush()) {
-					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
-						VkMemoryBarrier.calloc(1, inner).sType$Default().srcAccessMask(VK_ACCESS_MEMORY_WRITE_BIT).dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT),
-						null, null);
+					vkCmdPipelineBarrier2KHR(commandBuffer, VkDependencyInfo.calloc(inner).sType$Default().pMemoryBarriers(VkMemoryBarrier2.calloc(1, inner).sType$Default()
+						.srcStageMask(VK_PIPELINE_STAGE_2_MICROMAP_BUILD_BIT_EXT).srcAccessMask(VK_ACCESS_2_MICROMAP_WRITE_BIT_EXT)
+						.dstStageMask(VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR).dstAccessMask(VK_ACCESS_2_MICROMAP_READ_BIT_EXT)));
 				}
 			});
 			MicromapArray array = new MicromapArray(vulkan, giveBack, handle, storage, table, plan);

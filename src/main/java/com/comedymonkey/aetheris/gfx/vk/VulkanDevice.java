@@ -42,6 +42,7 @@ import org.lwjgl.vulkan.EXTFullScreenExclusive;
 import org.lwjgl.vulkan.EXTMemoryBudget;
 import org.lwjgl.vulkan.EXTOpacityMicromap;
 import org.lwjgl.vulkan.KHRGetSurfaceCapabilities2;
+import org.lwjgl.vulkan.KHRSynchronization2;
 import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VK12;
 import org.lwjgl.vulkan.VkAccelerationStructureCreateInfoKHR;
@@ -98,6 +99,7 @@ import org.lwjgl.vulkan.VkPhysicalDeviceOpacityMicromapPropertiesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayQueryFeaturesKHR;
+import org.lwjgl.vulkan.VkPhysicalDeviceSynchronization2FeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
 import org.lwjgl.vulkan.VkPipelineCacheCreateInfo;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
@@ -636,20 +638,23 @@ public final class VulkanDevice implements ComputeDevice {
 
 	/**
 	 * The finest subdivision level of a four-state opacity micromap the card builds, if it offers VK_EXT_opacity_micromap
-	 * with its micromap feature (the RTX 40 and 50 cards do); 0 if not, said once in the log.
+	 * with its micromap feature (the RTX 40 and 50 cards do), and VK_KHR_synchronization2 with its feature, which the
+	 * extension needs under Vulkan 1.2 (the version the instance asks for); 0 if not, said once in the log.
 	 */
 	private static int opacityMicromapLevels(VkPhysicalDevice physical, Set<String> offered, MemoryStack outer) {
-		if (!offered.contains(EXTOpacityMicromap.VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME)) {
-			LOGGER.info("Opacity micromaps were asked for, but the card does not offer {}; quads with holes are tested in the ray shader as before",
-				EXTOpacityMicromap.VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
-			return 0;
-		}
+		for (String needed : List.of(EXTOpacityMicromap.VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME, KHRSynchronization2.VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME))
+			if (!offered.contains(needed)) {
+				LOGGER.info("Opacity micromaps were asked for, but the card does not offer {}; quads with holes are tested in the ray shader as before", needed);
+				return 0;
+			}
 		try (MemoryStack stack = outer.push()) {
 			// (each asked by address: see createDevice on LWJGL's pNext taking a struct)
 			VkPhysicalDeviceOpacityMicromapFeaturesEXT micromap = VkPhysicalDeviceOpacityMicromapFeaturesEXT.calloc(stack).sType$Default();
-			VK11.vkGetPhysicalDeviceFeatures2(physical, VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(micromap.address()));
-			if (!micromap.micromap()) {
-				LOGGER.info("Opacity micromaps were asked for, but the card's driver does not offer the feature; quads with holes are tested in the ray shader as before");
+			VkPhysicalDeviceSynchronization2FeaturesKHR synchronization2 = VkPhysicalDeviceSynchronization2FeaturesKHR.calloc(stack).sType$Default()
+				.pNext(micromap.address());
+			VK11.vkGetPhysicalDeviceFeatures2(physical, VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(synchronization2.address()));
+			if (!micromap.micromap() || !synchronization2.synchronization2()) {
+				LOGGER.info("Opacity micromaps were asked for, but the card's driver does not offer the feature (or synchronization2's); quads with holes are tested in the ray shader as before");
 				return 0;
 			}
 			VkPhysicalDeviceOpacityMicromapPropertiesEXT limits = VkPhysicalDeviceOpacityMicromapPropertiesEXT.calloc(stack).sType$Default();
@@ -667,8 +672,12 @@ public final class VulkanDevice implements ComputeDevice {
 			List<String> names = new ArrayList<>(VulkanProbe.SHARING_WINDOWS);
 			if (rayTracing)
 				names.addAll(VulkanProbe.RAY_TRACING);
-			if (rayTracing && micromaps)
+			// (synchronization2 with them: the micromaps' extension requires it under Vulkan 1.2, and their build's stage and
+			// accesses are named only in it, MicromapArray.build)
+			if (rayTracing && micromaps) {
+				names.add(KHRSynchronization2.VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
 				names.add(EXTOpacityMicromap.VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
+			}
 			for (String extension : extra)
 				if (!names.contains(extension))
 					names.add(extension);
@@ -705,9 +714,11 @@ public final class VulkanDevice implements ComputeDevice {
 					.pNext(rayQuery.address())
 					.accelerationStructure(true);
 				chain = structures.address();
-				// (opacity micromaps' feature, put at the head of the chain by address like the rest)
-				if (micromaps)
+				// (opacity micromaps' feature, and synchronization2's, put at the head of the chain by address like the rest)
+				if (micromaps) {
+					chain = VkPhysicalDeviceSynchronization2FeaturesKHR.calloc(stack).sType$Default().pNext(chain).synchronization2(true).address();
 					chain = VkPhysicalDeviceOpacityMicromapFeaturesEXT.calloc(stack).sType$Default().pNext(chain).micromap(true).address();
+				}
 			}
 			// acceleration structures are addressed by buffer device address, a Vulkan 1.2 feature; a library that addresses
 			// buffers itself (DLSS) asks for its extension, and the feature is what that extension exists for
