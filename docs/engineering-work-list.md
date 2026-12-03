@@ -1659,7 +1659,12 @@ owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`)
   [the plan](analysis/2026-12-03-nether-atmosphere-plan.md), steps N1 to N7 behind one setting, with four decisions
   for the owner still open. Nothing built.
 - [ ] **O6** Styling the End, as a place: its sky, its light, its ground and islands, the void below (the owner,
-  2026-11-30). The End portal (O5) is done, approved, and not part of this.
+  2026-11-30). The End portal (O5) is done, approved, and not part of this. Planned 2026-12-03 from the owner's brief
+  (an unstable reality outside space and time, cosmic unease; atmosphere, light, sky, particles and grade only):
+  [the plan](analysis/2026-12-03-end-atmosphere-plan.md), steps E1 to E8 behind one setting (light from no direction,
+  the air shared with O4's N3, a sky that is not space, a storm over the main island with flashes lighting the pillars,
+  haze that hides far islands, the dragon fight, particles), with four decisions for the owner still open. Nothing
+  built.
 
 ---
 
