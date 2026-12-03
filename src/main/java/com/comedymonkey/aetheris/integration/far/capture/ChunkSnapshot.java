@@ -58,6 +58,12 @@ public final class ChunkSnapshot {
 	PalettedContainer<BlockState>[] states = stateArray(0);
 	PalettedContainerRO<Holder<Biome>>[] biomes = biomeArray(0);
 	Registry<Biome> biomeRegistry;
+	/**
+	 * While far terrain's tints are blended (TileBuilder.BLEND_TINTS): the biomes of the eight chunks round this one, per
+	 * section, by (dz + 1) * 3 + dx + 1, with null for a chunk that was not loaded (and always for a saved chunk, whose
+	 * neighbours are not read). Their containers, like this chunk's, are never changed once a section holds them.
+	 */
+	final PalettedContainerRO<Holder<Biome>>[][] around = biomeRows(9);
 	final LightColumns light = new LightColumns();
 
 	// the biome codec is made from a world's registry; kept for as long as the same registry comes back
@@ -67,6 +73,11 @@ public final class ChunkSnapshot {
 	@SuppressWarnings("unchecked")
 	private static PalettedContainer<BlockState>[] stateArray(int count) {
 		return (PalettedContainer<BlockState>[]) new PalettedContainer<?>[count];
+	}
+
+	@SuppressWarnings("unchecked")
+	private static PalettedContainerRO<Holder<Biome>>[][] biomeRows(int count) {
+		return (PalettedContainerRO<Holder<Biome>>[][]) new PalettedContainerRO<?>[count][];
 	}
 
 	@SuppressWarnings("unchecked")
@@ -87,6 +98,7 @@ public final class ChunkSnapshot {
 			states = stateArray(sectionCount);
 			biomes = biomeArray(sectionCount);
 		}
+		java.util.Arrays.fill(around, null);
 		light.reset(minSection, sectionCount + 1, hasSky);
 	}
 
@@ -108,6 +120,7 @@ public final class ChunkSnapshot {
 	void clear() {
 		java.util.Arrays.fill(states, null);
 		java.util.Arrays.fill(biomes, null);
+		java.util.Arrays.fill(around, null);
 		biomeRegistry = null;
 	}
 
@@ -134,6 +147,18 @@ public final class ChunkSnapshot {
 			states[i] = section.hasOnlyAir() ? null : section.getStates().copy();
 			biomes[i] = section.getBiomes();
 		}
+		if (TileBuilder.BLEND_TINTS)
+			for (int dz = -1; dz <= 1; dz++)
+				for (int dx = -1; dx <= 1; dx++) {
+					ChunkAccess beside = dx == 0 && dz == 0 ? null : level.getChunkSource().getChunkNow(pos.x + dx, pos.z + dz);
+					if (beside == null || beside.getSectionsCount() != sectionCount)
+						continue;
+					PalettedContainerRO<Holder<Biome>>[] row = biomeArray(sectionCount);
+					LevelChunkSection[] theirs = beside.getSections();
+					for (int i = 0; i < sectionCount; i++)
+						row[i] = theirs[i].getBiomes();
+					around[(dz + 1) * 3 + dx + 1] = row;
+				}
 		LayerLightEventListener sky = hasSky ? engine.getLayerListener(LightLayer.SKY) : null;
 		LayerLightEventListener block = engine.getLayerListener(LightLayer.BLOCK);
 		for (int i = 0; i <= sectionCount; i++) {

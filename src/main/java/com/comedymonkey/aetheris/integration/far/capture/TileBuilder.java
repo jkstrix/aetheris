@@ -63,10 +63,27 @@ public final class TileBuilder {
 		int block(int x, int y, int z);
 	}
 
-	/** Which biome a block of the chunk is in, as a number the {@link Palette} understands. */
+	/**
+	 * Which biome a block of the chunk is in, as a number the {@link Palette} understands. While tints are blended
+	 * ({@link #blendTints}) x and z may be up to {@link #BLEND_RADIUS} outside the chunk: a source that knows the
+	 * neighbouring chunks answers for them, and one that does not answers for the nearest column inside.
+	 */
 	public interface Biomes {
 		int biome(int x, int y, int z);
 	}
+
+	/**
+	 * Whether a tinted material's colour is blended over the biomes of the columns round it (open item FG2), as the game
+	 * blends the colours of grass, leaves and water near by, where it was the colour of the one 4 by 4 by 4 cell of biome
+	 * it stands in: far off, a border between biomes was a line stepping along those cells, sharp where the game's
+	 * terrain beside it is soft. Off by default, being a change of far terrain's look: {@code -Daetheris.farTintBlend=true}
+	 * turns it on. Read once; a builder takes it when made.
+	 */
+	public static final boolean BLEND_TINTS = Boolean.parseBoolean(System.getProperty("aetheris.farTintBlend", "false"));
+	/** How many columns either way a tint is blended over: the game's own default (Biome Blend 5 by 5). */
+	public static final int BLEND_RADIUS = 2;
+	/** In a run's meta, above its light: set when what follows is a blend's number, not a biome's. */
+	private static final int BLENDED = 1 << 23;
 
 	/** Gives the tile's palette entry (FarTile.material) for a material; biome is -1 for a material no biome colours. */
 	public interface Palette {
@@ -113,6 +130,28 @@ public final class TileBuilder {
 	private long[] paletteValues = new long[64];
 	private int paletteCount;
 	private int lastRunCount;
+	/** For each palette entry, the material and biome reported for it (lastPaletteKeys): a blend reports its own cell's biome. */
+	private long[] paletteReported = new long[64];
+
+	// ---- tints blended over neighbouring biomes (blendTints)
+	private boolean blendTints = BLEND_TINTS;
+	/**
+	 * The chunk's blends, each the biomes of the (at most) four cells a column's neighbourhood spans, how many of its
+	 * columns each way fall in the first of them and the block's own biome: by number, and by a packed form to find one
+	 * again.
+	 */
+	private int blendCount;
+	private int[] blendBiomes = new int[64], blendSplits = new int[16];
+	private final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap blendNumbers = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+
+	{
+		blendNumbers.defaultReturnValue(-1);
+	}
+
+	/** Sets whether tints are blended (for tests; otherwise {@link #BLEND_TINTS}). */
+	public void blendTints(boolean blend) {
+		blendTints = blend;
+	}
 
 	/**
 	 * Starts a chunk. Sections are then given from the highest down, each with {@link #section} or {@link #emptySection}.
@@ -126,6 +165,8 @@ public final class TileBuilder {
 		this.light = light;
 		this.biomes = biomes;
 		rawCount = 0;
+		blendCount = 0;
+		blendNumbers.clear();
 		if (anyAbove)
 			Arrays.fill(above, 0);
 		anyAbove = false;
@@ -188,8 +229,82 @@ public final class TileBuilder {
 		if (lit)
 			meta = light.sky(x, above, z) & 15 | (light.block(x, above, z) & 15) << 4;
 		if ((token & TINTED) != 0)
-			meta |= biomes.biome(x, above - 1, z) + 1 << 8;
+			meta |= (blendTints ? tint(x, above - 1, z) : biomes.biome(x, above - 1, z) + 1) << 8;
 		return meta;
+	}
+
+	/**
+	 * A tinted block's colouring, as it goes in its run's meta: its biome plus one where every column within
+	 * BLEND_RADIUS is in its biome, as without blending; otherwise BLENDED and the number of a blend. The columns round a
+	 * block, five by five, fall in at most two cells of biome each way (a cell is four columns wide), so the blend is the
+	 * biomes of those four cells, weighted by how many of the 25 columns are in each.
+	 */
+	private int tint(int x, int y, int z) {
+		int own = biomes.biome(x, y, z);
+		int left = x - BLEND_RADIUS, right = x + BLEND_RADIUS, near = z - BLEND_RADIUS, far = z + BLEND_RADIUS;
+		// columns each way in the first cell: all five when the neighbourhood is within one cell that way
+		int splitX = (left >> 2) == (right >> 2) ? 5 : ((left >> 2) + 1) * 4 - left;
+		int splitZ = (near >> 2) == (far >> 2) ? 5 : ((near >> 2) + 1) * 4 - near;
+		int b00 = biomes.biome(left, y, near), b10 = splitX < 5 ? biomes.biome(right, y, near) : b00;
+		int b01 = splitZ < 5 ? biomes.biome(left, y, far) : b00;
+		int b11 = splitX < 5 ? (splitZ < 5 ? biomes.biome(right, y, far) : b10) : b01;
+		if (b00 == own && b10 == own && b01 == own && b11 == own)
+			return own + 1;
+		// a border along one axis does not care where the cells split along the other: one blend for the whole border
+		if (b00 == b01 && b10 == b11)
+			splitZ = 5;
+		if (b00 == b10 && b01 == b11)
+			splitX = 5;
+		// (biome numbers are small, a few hundred, so the packed form is the blend; it is checked all the same)
+		long packed = (long) (b00 & 0x3FFF) | (long) (b10 & 0x3FFF) << 14 | (long) (b01 & 0x3FFF) << 28 | (long) (b11 & 0x3FFF) << 42
+			| (long) splitX << 56 | (long) splitZ << 59 | (long) (own & 3) << 62;
+		int splits = splitX | splitZ << 4 | own << 8;
+		int number = blendNumbers.get(packed);
+		if (number < 0 || blendBiomes[number * 4] != b00 || blendBiomes[number * 4 + 1] != b10 || blendBiomes[number * 4 + 2] != b01
+			|| blendBiomes[number * 4 + 3] != b11 || blendSplits[number] != splits) {
+			number = blendCount++;
+			if (number == blendSplits.length) {
+				blendBiomes = Arrays.copyOf(blendBiomes, blendBiomes.length * 2);
+				blendSplits = Arrays.copyOf(blendSplits, blendSplits.length * 2);
+			}
+			blendBiomes[number * 4] = b00;
+			blendBiomes[number * 4 + 1] = b10;
+			blendBiomes[number * 4 + 2] = b01;
+			blendBiomes[number * 4 + 3] = b11;
+			blendSplits[number] = splits;
+			blendNumbers.put(packed, number);
+		}
+		return BLENDED | number;
+	}
+
+	/**
+	 * The palette entry of a material blended over a blend's biomes: each biome's entry from the palette, their top and
+	 * side colours averaged channel by channel, weighted by the columns in each (as the game averages its biome colours),
+	 * with the flags and light of the block's own biome's entry.
+	 */
+	private long blended(int material, int number, Palette palette) {
+		int splits = blendSplits[number], splitX = splits & 15, splitZ = splits >> 4 & 15, own = splits >> 8;
+		long ownEntry = palette.material(material, own);
+		int[] top = new int[3], side = new int[3];
+		for (int corner = 0; corner < 4; corner++) {
+			int acrossX = (corner & 1) == 0 ? splitX : 5 - splitX, acrossZ = (corner & 2) == 0 ? splitZ : 5 - splitZ;
+			int weight = acrossX * acrossZ;
+			if (weight == 0)
+				continue;
+			int biome = blendBiomes[number * 4 + corner];
+			long entry = biome == own ? ownEntry : palette.material(material, biome);
+			int topColour = FarTile.topColour(entry), sideColour = FarTile.sideColour(entry);
+			for (int channel = 0; channel < 3; channel++) {
+				top[channel] += (topColour >> channel * 8 & 0xFF) * weight;
+				side[channel] += (sideColour >> channel * 8 & 0xFF) * weight;
+			}
+		}
+		int topColour = 0, sideColour = 0;
+		for (int channel = 0; channel < 3; channel++) {
+			topColour |= (top[channel] + 12) / 25 << channel * 8;
+			sideColour |= (side[channel] + 12) / 25 << channel * 8;
+		}
+		return FarTile.material(topColour, sideColour, FarTile.flags(ownEntry), FarTile.emission(ownEntry));
 	}
 
 	private void emit(int column, int bottom, int top, int token, int meta) {
@@ -294,7 +409,9 @@ public final class TileBuilder {
 				if (last)
 					bottom = columnBottom;
 				int meta = rawMeta[run];
-				int entry = entry(materialOf(rawToken[run]), (meta >>> 8) - 1, palette);
+				int tint = meta >>> 8;
+				int entry = (tint & BLENDED) != 0 ? entry(materialOf(rawToken[run]), -1, tint & BLENDED - 1, palette)
+					: entry(materialOf(rawToken[run]), tint - 1, -1, palette);
 				if (count > starts[column] && entry == previousEntry && FarTile.bottom(runs[count - 1]) == top) {
 					// more of the run above: one run
 					long over = runs[count - 1];
@@ -326,13 +443,15 @@ public final class TileBuilder {
 	 * high 32 the biome's number plus one (0 for a material no biome colours). In the palette's order.
 	 */
 	public long[] lastPaletteKeys() {
-		return Arrays.copyOf(paletteKeys, paletteCount);
+		return Arrays.copyOf(paletteReported, paletteCount);
 	}
 
-	// ---- the tile's palette: (material, biome) to an index, by open addressing
+	// ---- the tile's palette: (material, biome or blend) to an index, by open addressing
 
-	private int entry(int material, int biome, Palette palette) {
-		long key = (long) (biome + 1) << 32 | material;
+	/** @param blend the number of a blend (tint), or -1 for a material in one biome (biome) or in none (biome -1) */
+	private int entry(int material, int biome, int blend, Palette palette) {
+		// (a blend's key has its top bit set, which a biome's number plus one never reaches)
+		long key = blend >= 0 ? (0x80000000L | blend) << 32 | material : (long) (biome + 1) << 32 | material;
 		int mask = paletteSlots.length - 1;
 		int slot = (int) (key * 0x9E3779B97F4A7C15L >>> 40) & mask;
 		while (paletteSlots[slot] != 0) {
@@ -345,10 +464,17 @@ public final class TileBuilder {
 		if (paletteCount == paletteKeys.length) {
 			paletteKeys = Arrays.copyOf(paletteKeys, paletteCount * 2);
 			paletteValues = Arrays.copyOf(paletteValues, paletteCount * 2);
+			paletteReported = Arrays.copyOf(paletteReported, paletteCount * 2);
 		}
 		int index = paletteCount++;
 		paletteKeys[index] = key;
-		paletteValues[index] = palette.material(material, biome);
+		if (blend >= 0) {
+			paletteValues[index] = blended(material, blend, palette);
+			paletteReported[index] = (long) ((blendSplits[blend] >> 8) + 1) << 32 | material;
+		} else {
+			paletteValues[index] = palette.material(material, biome);
+			paletteReported[index] = key;
+		}
 		paletteSlots[slot] = index + 1;
 		slotKeys[slot] = key;
 		if (paletteCount * 2 > paletteSlots.length)

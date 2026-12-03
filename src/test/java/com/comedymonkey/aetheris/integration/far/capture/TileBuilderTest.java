@@ -62,6 +62,10 @@ class TileBuilderTest {
 		}
 
 		FarTile build(TileBuilder builder) {
+			return build(builder, (material, biome) -> material * 100L + biome + 1);
+		}
+
+		FarTile build(TileBuilder builder, TileBuilder.Palette palette) {
 			builder.begin(MIN_Y, MAX_Y, this, this);
 			int[] tokens = new int[4096];
 			for (int top = MAX_Y; top > MIN_Y; top -= 16) {
@@ -77,7 +81,7 @@ class TileBuilderTest {
 				else
 					builder.emptySection();
 			}
-			return builder.finish(new FarTileKey(0, 3, -7), 1234, FarTile.KIND_SEEN, hasSky, (material, biome) -> material * 100L + biome + 1);
+			return builder.finish(new FarTileKey(0, 3, -7), 1234, FarTile.KIND_SEEN, hasSky, palette);
 		}
 
 		FarTile build() {
@@ -286,5 +290,54 @@ class TileBuilderTest {
 		assertEquals(300, tile.materialCount());
 		for (int i = 0; i < tile.runCount(); i++)
 			assertEquals(1, FarTile.top(tile.run(i)) - FarTile.bottom(tile.run(i)));
+	}
+
+	/**
+	 * Open item FG2: with tints blended, a tinted material near a border between biomes takes the colours of the biomes
+	 * of the columns five by five round it, weighted by how many are in each; away from a border, and for what no biome
+	 * colours, nothing changes. Biome 0 is black and biome 6 red 240 here, so a column's red says its share of biome 6.
+	 */
+	@Test
+	void aTintNearABorderBetweenBiomesIsBlendedOverTheColumnsRoundIt() {
+		World world = new World() {
+			@Override
+			public int biome(int x, int y, int z) {
+				// (asked beside the chunk too, up to two columns: as a chunk with neighbours of the same biomes would answer)
+				return x < 8 ? 0 : 6;
+			}
+		};
+		world.ground(10, STONE);
+		for (int column = 0; column < 256; column++)
+			world.set(column & 15, 10, column >> 4, GRASS);
+		TileBuilder.Palette palette = (material, biome) -> FarTile.material(biome * 40, biome * 40 << 8, 3 + biome, 0);
+		TileBuilder builder = new TileBuilder();
+		builder.blendTints(true);
+		FarTile tile = world.build(builder, palette);
+		int[] red = new int[16];
+		for (int x = 0; x < 16; x++) {
+			long top = tile.material(FarTile.materialOf(tile.run(tile.start(x, 5))));
+			red[x] = FarTile.topColour(top) & 0xFF;
+			assertEquals(red[x] << 8, FarTile.sideColour(top), "the side colour is blended alike");
+			assertEquals(x < 8 ? 3 : 9, FarTile.flags(top), "the flags are the block's own biome's");
+		}
+		// 0, 1, 2, 3 and 4 of the five columns across in biome 6, and as much in every row (the border runs along z)
+		assertArrayEquals(new int[] {0, 0, 0, 0, 0, 0, 48, 96, 144, 192, 240, 240, 240, 240, 240, 240}, red);
+		for (int z = 0; z < 16; z++)
+			assertEquals(tile.run(tile.start(7, 0)), tile.run(tile.start(7, z)), "the same entry along the border");
+		// stone, the two biomes' grass, and the four blends; each reported as its material in the block's own biome
+		assertEquals(7, tile.materialCount());
+		List<Long> reported = new ArrayList<>();
+		for (long key : builder.lastPaletteKeys())
+			reported.add(key);
+		assertEquals(List.of(1L << 32 | 2, 1L, 1L << 32 | 2, 1L << 32 | 2, 7L << 32 | 2, 7L << 32 | 2, 7L << 32 | 2).stream().sorted().toList(),
+			reported.stream().sorted().toList());
+
+		// the builder used again starts its blends again, and without blending a tint is its cell's, as before
+		assertEquals(tile.materialCount(), world.build(builder, palette).materialCount());
+		builder.blendTints(false);
+		FarTile plain = world.build(builder, palette);
+		assertEquals(3, plain.materialCount());
+		assertEquals(0, FarTile.topColour(plain.material(FarTile.materialOf(plain.run(plain.start(7, 0))))) & 0xFF);
+		assertEquals(240, FarTile.topColour(plain.material(FarTile.materialOf(plain.run(plain.start(8, 0))))) & 0xFF);
 	}
 }

@@ -12,6 +12,7 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.PalettedContainerRO;
 
 /**
  * Makes a chunk's level-0 tile from a {@link ChunkSnapshot}. Runs on a worker thread; everything it needs between
@@ -56,7 +57,21 @@ public final class ChunkTiles {
 		@Override
 		public int biome(int x, int y, int z) {
 			int section = Math.max(0, Math.min(snapshot.sectionCount - 1, (y >> 4) - snapshot.minSection));
-			Holder<Biome> biome = snapshot.biomes[section].get(x >> 2, (y & 15) >> 2, z >> 2);
+			PalettedContainerRO<Holder<Biome>> cells = snapshot.biomes[section];
+			// (beside the chunk only while tints are blended: the neighbour's, or the nearest column of this chunk's)
+			if ((x | z) >>> 4 != 0) {
+				int dx = x >> 4, dz = z >> 4;
+				PalettedContainerRO<Holder<Biome>>[] beside = dx < -1 || dx > 1 || dz < -1 || dz > 1 ? null : snapshot.around[(dz + 1) * 3 + dx + 1];
+				if (beside != null) {
+					cells = beside[section];
+					x &= 15;
+					z &= 15;
+				} else {
+					x = Math.max(0, Math.min(15, x));
+					z = Math.max(0, Math.min(15, z));
+				}
+			}
+			Holder<Biome> biome = cells.get(x >> 2, (y & 15) >> 2, z >> 2);
 			if (biome != lastBiome) {
 				lastBiome = biome;
 				lastBiomeIndex = materials.biomeIndex(biome);
