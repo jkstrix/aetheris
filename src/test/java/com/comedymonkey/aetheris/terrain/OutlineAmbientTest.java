@@ -40,7 +40,7 @@ class OutlineAmbientTest {
 		compiles("terrain/resolve.frag", Map.of("FAR_SHADOWS", "", "OUTLINE_AMBIENT", ""));
 		// the switch: off by default (a changed look)
 		String renderer = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java"));
-		assertTrue(renderer.contains("OUTLINE_AMBIENT ? Map.of(\"FAR_SHADOWS\", \"\", \"OUTLINE_AMBIENT\", \"\") : Map.of(\"FAR_SHADOWS\", \"\")"));
+		assertTrue(renderer.contains("if (OUTLINE_AMBIENT)") && renderer.contains("defines.put(\"OUTLINE_AMBIENT\", \"\");"));
 		assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.outlineAmbient\", \"false\"))"));
 	}
 
