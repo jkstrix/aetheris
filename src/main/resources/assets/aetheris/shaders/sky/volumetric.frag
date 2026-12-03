@@ -330,11 +330,19 @@ vec4 lampGlow(vec3 direction, float far, float eye, bool submerged, float grain)
 const float HAZE_DEPTH = 0.45 * 1536.0, HAZE_SKY_NEAR = 200.0, HAZE_SKY_FAR = 800.0;
 #endif
 
+#ifdef AIR_WITHOUT_SUN
+// In a dimension without a sun, where the dimension has an air of its own, this pass draws that in the place of the walk
+// under a sun (lib/air_without_sun.glsl; TerrainRenderer.airWithoutSun), with the dimension's own file after it.
+#include "lib/air_without_sun.glsl"
+#endif
 #ifdef SCENE_FLOAT
 // (built for the float scene this is the pass's main, run by the one at the end of the file)
 #define main airMain
 #endif
 void main() {
+#ifdef AIR_WITHOUT_SUN
+	airWithoutSun();
+#else
 	// uDepthScale.z: how strong the effect is, 0 for off
 	float strength = uDepthScale.z;
 	if (strength <= 0.0 || uShadow.z < 0.5)
@@ -488,6 +496,7 @@ void main() {
 	// here, and at night the haze's amount is a gradient of a few steps over the whole frame)
 	fragColor = vec4((shaftColour * shafts + lamps.rgb * lamps.a * (1.0 - shafts) + veilColour * veil * (1.0 - shafts) * (1.0 - lamps.a)) / amount, amount)
 		+ screenGrain();
+#endif
 }
 #ifdef SCENE_FLOAT
 #undef main

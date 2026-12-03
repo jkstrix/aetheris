@@ -155,6 +155,15 @@ public final class NetherAtmosphere implements AutoCloseable {
 		return on ? heat : null;
 	}
 
+	/**
+	 * The Nether's air, drawn in the place of the light in the air under a sun, which is not drawn without one
+	 * (TerrainRenderer.airWithoutSun; sky/volumetric.frag built with AIR_WITHOUT_SUN), for the float scene or not; null while
+	 * the look is not drawn. (None yet: N3 gives it one.)
+	 */
+	GpuProgram air(boolean scene) {
+		return null;
+	}
+
 	/** Before the frame's lighting: the heat volume's steps, while something changed in it has yet to settle. */
 	void prepare() {
 		if (on && heat != null)

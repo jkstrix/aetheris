@@ -1877,18 +1877,28 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * stopped by terrain as far as can be told without asking at every step. What the pass is given for that: the
 	 * terrain's own depth, normals and light levels at the end of each line of sight, the rays' answers there as kept aside (with
 	 * rays), and the lamps' shadow pictures (without rays; with them the pictures may not be drawn at all).
+	 * <p>
+	 * In a dimension without a sun, where the dimension has an air of its own (airWithoutSun), that is drawn in the same
+	 * place, at the same size and laid over the same way, reading no shadow map; and the terrain's own depth, normals and
+	 * light levels are given it whether or not there are lamps (its marks say where lava is).
 	 */
 	private void drawVolumetric(View view, boolean scene) {
-		if (settings.volumetric() <= 0 || !shadows.active() || !settings.engineLighting() || layerShown() || !targets.fits(view))
+		GpuProgram sunless = airWithoutSun(scene);
+		if (settings.volumetric() <= 0 || !shadows.active() && sunless == null || !settings.engineLighting() || layerShown() || !targets.fits(view))
 			return;
 		timings.begin(SHAFTS);
 		device.pushDebugGroup("light in the air");
 		List<TextureBinding> asked = textures();
 		asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.DEPTH, targets.sharedDepth, layerSampler));
 		// (with rays, the sun's maps traced by rays: the air is lit as the rays find the sun reaches it)
-		asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.SHADOW_NEAR, rays.sunMap(0), shadowSampler));
-		asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.SHADOW_WIDE, rays.sunMap(1), shadowSampler));
-		if (lights.lightCount > 0) {
+		if (sunless == null) {
+			asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.SHADOW_NEAR, rays.sunMap(0), shadowSampler));
+			asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.SHADOW_WIDE, rays.sunMap(1), shadowSampler));
+		} else {
+			// (what the dimension's own air reads besides: the Nether's heat volume)
+			nether.bindHeat(asked);
+		}
+		if (lights.lightCount > 0 || sunless != null) {
 			asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.TERRAIN_DEPTH, targets.depthCopy, layerSampler));
 			asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.TERRAIN_NORMAL, targets.normal, layerSampler));
 			asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.TERRAIN_LIGHT, targets.light, layerSampler));
@@ -1898,7 +1908,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			else if (lights.lightShadows != null)
 				asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.LIGHT_SHADOWS, lights.lightShadows, shadowSampler));
 		}
-		device.drawFullscreen(scene ? volumetricSceneProgram : volumetricProgram, targets.shaftsTarget, asked, uniforms);
+		device.drawFullscreen(sunless != null ? sunless : scene ? volumetricSceneProgram : volumetricProgram, targets.shaftsTarget, asked, uniforms);
 		// laid over the frame, smoothed between its pixels (the lightmap's sampler is the one that blends neighbours); or with
 		// regard to depth (AIR_BY_DEPTH), each pixel read whole, with the depth the pass read
 		// (over the float scene in its place, where that is the picture: SCENE_FLOAT; where it holds light, SCENE_LIGHT, each
@@ -1927,6 +1937,17 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		device.popDebugGroup();
 		timings.end(SHAFTS);
+	}
+
+	/**
+	 * The light in the air of a dimension without a sun, where the dimension has an air of its own: sky/volumetric.frag built
+	 * with AIR_WITHOUT_SUN and the dimension's own file (lib/air_without_sun.glsl), drawn in the place of the walk under a
+	 * sun, which is not drawn without one (drawVolumetric). The Nether's, while its atmosphere is drawn
+	 * (NetherAtmosphere.air); the End's to come. Built as the walk under a sun is, for the float scene or not
+	 * ({@code scene}). Null under a sun, and where the dimension has none, as everywhere before.
+	 */
+	private GpuProgram airWithoutSun(boolean scene) {
+		return shadows.active() ? null : nether.air(scene);
 	}
 
 	private boolean cloudsActive(View view) {
