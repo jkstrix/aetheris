@@ -48,6 +48,10 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * view &lt;chunks&gt;                             sets the game's render distance
  * window &lt;width&gt; &lt;height&gt;                   sets the window's size, so that runs compare at one size
  * engine on|off                            switches between the engine and vanilla rendering
+ * lightat &lt;x&gt; &lt;y&gt; &lt;z&gt;                     logs the game's light levels at a block, as the client and the server have them, and
+ *                                          whether the server's light there lets a monster spawn (renderer-side lights must
+ *                                          change none of it)
+ * lights                                   logs how many creature and item lights are given (CreatureLights, ItemLights)
  * reload                                   reads the game's resources again (not the engine's shaders: they need a restart)
  * quit                                     closes the game
  * </pre>
@@ -327,6 +331,24 @@ final class DevRemote {
 			// "layer SUNLIGHT" shows that layer of the G-buffer (the names of TerrainRenderer.DebugLayer); "layer NONE" the picture
 			case "layer" -> controller.engine().terrainRenderer().setDebugLayer(com.comedymonkey.aetheris.terrain.TerrainRenderer.DebugLayer.valueOf(rest.toUpperCase(Locale.ROOT)));
 			case "veilbuffers" -> VeilCalls.devBuffers();
+			case "lightat" -> {
+				String[] parts = rest.split("\s+");
+				net.minecraft.core.BlockPos at = new net.minecraft.core.BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+				LOGGER.info("Light at {} on the client: block {}, sky {}", at.toShortString(), mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, at),
+					mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, at));
+				MinecraftServer server = mc.getSingleplayerServer();
+				var dimension = mc.level.dimension();
+				if (server != null)
+					server.execute(() -> {
+						net.minecraft.server.level.ServerLevel level = server.getLevel(dimension);
+						boolean dark = net.minecraft.world.entity.monster.Monster.isDarkEnoughToSpawn(level, at, net.minecraft.util.RandomSource.create(1));
+						LOGGER.info("Light at {} on the server: block {}, sky {}, raw brightness {}, dark enough for a monster to spawn: {}", at.toShortString(),
+							level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, at), level.getBrightness(net.minecraft.world.level.LightLayer.SKY, at),
+							level.getMaxLocalRawBrightness(at), dark);
+					});
+				waitUntil = System.nanoTime() + 250_000_000L;
+			}
+			case "lights" -> LOGGER.info("Creature and item lights: {}", CreatureLights.describe());
 			case "quit" -> mc.stop();
 			default -> throw new IllegalArgumentException("no such instruction");
 		}

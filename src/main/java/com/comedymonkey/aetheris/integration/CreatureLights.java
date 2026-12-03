@@ -62,6 +62,14 @@ final class CreatureLights {
 	private static final java.util.IdentityHashMap<net.minecraft.world.item.Item, double[]> DRY = new java.util.IdentityHashMap<>(),
 		WET = new java.util.IdentityHashMap<>();
 	private static final double[] NONE = new double[0];
+	/** How many lights were given at the last update, and how many items were looked at for it. */
+	private static int lastCount;
+
+	/** For the dev remote's "lights": how many creature and item lights are given, and how many items were looked at. */
+	static String describe() {
+		return lastCount + " given (" + ITEMS.lookedAt() + " light-giving items in range and view looked at)";
+	}
+
 	/** How far each light kept is from the camera, squared, to keep the nearest. */
 	private static final double[] apart = new double[MOST];
 	private static boolean given;
@@ -124,6 +132,7 @@ final class CreatureLights {
 		}
 		// (told only when there is something new to tell: the renderer chooses its lights again each time it is, and a
 		// creature or an item keeping still gives the same light frame after frame)
+		lastCount = count;
 		boolean differs = ITEMS.changed(lights, count * AddedLights.NUMBERS);
 		if (!differs && count > 0 == given)
 			return;
