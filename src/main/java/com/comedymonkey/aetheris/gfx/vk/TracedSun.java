@@ -474,6 +474,15 @@ public final class TracedSun implements SunTracer {
 
 	@Override
 	public void setAtlas(ByteBuffer pixels, int atlasWidth, int atlasHeight) {
+		setAtlas(pixels, atlasWidth, atlasHeight, null);
+	}
+
+	/**
+	 * The block atlas, with its regions (the game's sprites, x, y, width and height each; null for none known), from which
+	 * the scene builds the atlas's opacity micromaps where they are in use (RayScene.setAtlas, OpacityMicromaps).
+	 */
+	@Override
+	public void setAtlas(ByteBuffer pixels, int atlasWidth, int atlasHeight, int[] regions) {
 		sceneChanges++;
 		if (closed)
 			return;
@@ -506,6 +515,8 @@ public final class TracedSun implements SunTracer {
 		atlasView = view;
 		buffers.remove(stage);
 		stage.close();
+		// (its opacity micromaps, of the same texels, with every frame finished: waitForAll above)
+		scene.setAtlas(pixels, atlasWidth, atlasHeight, regions);
 	}
 
 	private void destroyAtlas() {
@@ -848,6 +859,49 @@ public final class TracedSun implements SunTracer {
 		return text.substring(0, at + before.length()) + added + text.substring(at + before.length());
 	}
 
+	/**
+	 * The ray shader's text for opacity micromaps (OpacityMicromaps; review LMP7 and RT-A6), with which the card settles a
+	 * quad with holes where it is certainly solid or certainly clear, without asking the shader. Every query's answer
+	 * stays the shader's but one rule's: a lamp's ray passes quads with holes within its own block (holesCountFrom), which
+	 * a micromap's solid would no longer let it. So a query with that stretch in it (blocked, where holesCountFrom is past
+	 * where the query begins) is made with every face non-opaque, which turns a micromap's solid into a question again,
+	 * and a solid face that is not a quad with holes is then counted wherever it is met, as it was when the card counted
+	 * it unasked; a micromap's clear is passed by every ray, as the shader passes a hole. Put in here rather than written
+	 * into traced_light.comp so that without micromaps the shader is as it was, to the character, and is the one shipped
+	 * (with them it is compiled in the dev run). Each place it goes is found once or the text is not made.
+	 */
+	static String withMicromaps(String text) {
+		text = replacedOnce(text, "bool blocked(vec3 from, vec3 towards, float reach, bool culling, bool sun, uint mask) {\n",
+			"// Whether the candidate a query is asking about is a quad with holes or of stained glass (as blockedThrownDown tells it):\n"
+				+ "// with opacity micromaps, the faces a lamp's ray passes within its own block (TracedSun.withMicromaps).\n"
+				+ "bool holedCandidate(rayQueryEXT query) {\n"
+				+ "\tuvec4 entry = section[uint(frame.bases.x + rayQueryGetIntersectionInstanceCustomIndexEXT(query, false)) * 2u];\n"
+				+ "\tuint kind = entry.w >> (2u * uint(rayQueryGetIntersectionGeometryIndexEXT(query, false))) & 3u;\n"
+				+ "\treturn (entry.w & SHAPE) == 0u && (kind == KIND_HOLED || kind == KIND_TINTS);\n"
+				+ "}\n\n"
+				+ "bool blocked(vec3 from, vec3 towards, float reach, bool culling, bool sun, uint mask) {\n");
+		text = replacedOnce(text,
+			"\trayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | (culling ? gl_RayFlagsCullBackFacingTrianglesEXT : 0u), mask, from, queryFrom,\n",
+			"\t// (with opacity micromaps, a query in which quads with holes are passed for a stretch asks of every face, so that a\n"
+				+ "\t// micromap's solid there is a question: TracedSun.withMicromaps)\n"
+				+ "\trayQueryInitializeEXT(query, world, gl_RayFlagsTerminateOnFirstHitEXT | (culling ? gl_RayFlagsCullBackFacingTrianglesEXT : 0u)\n"
+				+ "\t\t| (holesCountFrom > queryFrom ? gl_RayFlagsNoOpaqueEXT : 0u), mask, from, queryFrom,\n");
+		return replacedOnce(text,
+			"\t\t\tif (rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom && solidThere(query, marks)",
+			"\t\t\tif ((rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom || !holedCandidate(query)) && solidThere(query, marks)");
+	}
+
+	/**
+	 * The text with {@code place}, which stands once in it, made {@code with}; or IllegalStateException: the shader has
+	 * changed, and withMicromaps must learn where its changes go now.
+	 */
+	private static String replacedOnce(String text, String place, String with) {
+		int at = text.indexOf(place);
+		if (at < 0 || text.indexOf(place, at + 1) >= 0)
+			throw new IllegalStateException("the ray shader's place for opacity micromaps is not there once: " + place.strip());
+		return text.substring(0, at) + with + text.substring(at + place.length());
+	}
+
 	/** The variants of the ray shader: with the walk (0) or without it (shaderSource). */
 	static final int VARIANT_NO_WALK = 1, VARIANTS = 2;
 
@@ -868,7 +922,9 @@ public final class TracedSun implements SunTracer {
 	private ComputePipeline pipeline(int part, int variant) {
 		if (pipelines[part][variant] == null) {
 			// (built with the mod: ShippedSpirv; compiled here only for a dev variant, in a dev run)
-			ByteBuffer spirv = ShippedSpirv.compute("traced light", shaderSource(part, variant));
+			// (and with opacity micromaps in use, their text: withMicromaps)
+			String source = shaderSource(part, variant);
+			ByteBuffer spirv = ShippedSpirv.compute("traced light", scene.usesMicromaps() ? withMicromaps(source) : source);
 			try {
 				pipelines[part][variant] = vulkan.computePipeline(PART_NAMES[part], spirv, layout, PUSH_BYTES);
 			} finally {
