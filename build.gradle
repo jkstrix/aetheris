@@ -220,6 +220,11 @@ dependencies {
     jarJar(lwjglVulkan) { transitive = false }
     // a plain library, not a mod: this puts it where the game can load it in dev runs and unit tests
     additionalRuntimeClasspath(lwjglVulkan) { transitive = false }
+    // The dev server has none of the client's libraries, and the binding's module (and shaderc's, below) needs LWJGL's own:
+    // without it the server run stops before the game starts ("Module org.lwjgl not found, required by org.lwjgl.vulkan").
+    // So the dev server alone is given LWJGL's classes (no natives: nothing on a server opens a window or Vulkan). An
+    // installed server takes the server's jar, which has no binding (serverJar, below).
+    serverAdditionalRuntimeClasspath("org.lwjgl:lwjgl:${lwjglVersion}") { transitive = false }
 
     // Shaderc turns the engine's GLSL into the SPIR-V that Vulkan takes. Unlike the Vulkan binding it has a native library
     // of its own, which LWJGL unpacks from the natives jar, and it is not packed into the mod's jar: the shaders a game
