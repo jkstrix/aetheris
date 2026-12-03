@@ -7,11 +7,15 @@ import java.nio.ByteOrder;
 
 import org.junit.jupiter.api.Test;
 
-/** The terrain vertex's last four bytes: the atlas coordinates of the corner diagonally opposite in its quad. */
+/**
+ * The part of the atlas a quad shows, in its record: the least and greatest of the atlas coordinates of its corners 0 and
+ * 2, which are diagonally opposite. (It was each vertex's last four bytes, the coordinates of the corner opposite it; the
+ * vertex shaders made the bounds from the two, and the corners they took them at were always 2 and 0.)
+ */
 class OppositeUvTest {
 	/** One step of the 16 bits an atlas coordinate is stored in. */
 	private static final float STEP = 1 / 65535f;
-	private static final int MATERIAL = 6, OWN_UV = 8, OPPOSITE_UV = 24;
+	private static final int MATERIAL = 6, OWN_UV = 8;
 
 	private static float unit(ByteBuffer mesh, int at) {
 		return (mesh.getShort(at) & 0xFFFF) / 65535f;
@@ -25,36 +29,46 @@ class OppositeUvTest {
 				240, 1, 0, 0, 1, 0);
 	}
 
-	private static void assertOpposites(ByteBuffer mesh, int quad, float[][] uvs) {
+	private static void assertBounds(ByteBuffer mesh, int quad, float[][] uvs) {
+		int quads = TerrainVertex.quads(mesh);
+		int[] bounds = new int[4];
+		TerrainVertex.recordUvBounds(mesh, TerrainVertex.recordAt(quads, quad), bounds);
+		assertEquals(Math.min(uvs[0][0], uvs[2][0]), bounds[0] / 65535f, STEP, "quad " + quad + ": the least u");
+		assertEquals(Math.min(uvs[0][1], uvs[2][1]), bounds[1] / 65535f, STEP, "quad " + quad + ": the least v");
+		assertEquals(Math.max(uvs[0][0], uvs[2][0]), bounds[2] / 65535f, STEP, "quad " + quad + ": the greatest u");
+		assertEquals(Math.max(uvs[0][1], uvs[2][1]), bounds[3] / 65535f, STEP, "quad " + quad + ": the greatest v");
 		for (int corner = 0; corner < 4; corner++) {
 			int at = (quad * 4 + corner) * TerrainVertex.BYTES;
-			float[] opposite = uvs[(corner + 2) % 4];
-			assertEquals(opposite[0], unit(mesh, at + OPPOSITE_UV), STEP, "quad " + quad + " corner " + corner + ": the opposite corner's u");
-			assertEquals(opposite[1], unit(mesh, at + OPPOSITE_UV + 2), STEP, "quad " + quad + " corner " + corner + ": the opposite corner's v");
 			assertEquals(uvs[corner][0], unit(mesh, at + OWN_UV), STEP, "quad " + quad + " corner " + corner + ": its own u is untouched");
 			assertEquals(uvs[corner][1], unit(mesh, at + OWN_UV + 2), STEP, "quad " + quad + " corner " + corner + ": its own v is untouched");
 		}
 	}
 
 	@Test
-	void aVertexIsTwentyEightBytes() {
-		assertEquals(28, TerrainVertex.BYTES);
+	void aVertexIsTwentyBytesAndAQuadNinetySix() {
+		assertEquals(20, TerrainVertex.BYTES);
+		assertEquals(16, TerrainVertex.RECORD_BYTES);
+		assertEquals(96, TerrainVertex.MESH_QUAD_BYTES);
 		QuadWriter writer = new QuadWriter(4);
 		quad(writer, 0, new float[][] {{0, 0}, {0, 1}, {1, 1}, {1, 0}});
-		assertEquals(4 * 28, writer.take().capacity());
+		ByteBuffer mesh = writer.take();
+		assertEquals(4 * 20 + 16, mesh.capacity());
+		assertEquals(1, TerrainVertex.quads(mesh));
+		assertEquals(4, TerrainVertex.vertices(mesh));
+		assertEquals(80, TerrainVertex.recordsOffset(1), "the record follows the quad's four vertices");
 	}
 
 	@Test
-	void eachCornerOfAQuadCarriesTheUvOfTheCornerTwoOn() {
-		float[][] uvs = {{0.125f, 0.25f}, {0.1875f, 0.75f}, {0.5f, 0.8125f}, {0.5625f, 0.3125f}};
+	void theRecordBoundsTheUvsOfCornersZeroAndTwo() {
+		float[][] uvs = {{0.5625f, 0.25f}, {0.1875f, 0.75f}, {0.125f, 0.8125f}, {0.5f, 0.3125f}};
 		QuadWriter writer = new QuadWriter(4);
 		quad(writer, 0, uvs);
-		assertOpposites(writer.take(), 0, uvs);
+		assertBounds(writer.take(), 0, uvs);
 	}
 
-	/** The writer starts with room for one quad, so the later ones are written after its buffer has grown. */
+	/** The writer starts with room for one quad, so the later ones are written after its buffers have grown. */
 	@Test
-	void everyQuadCarriesItsOwnOppositeCornersAsTheWriterGrows() {
+	void everyQuadCarriesItsOwnBoundsAsTheWriterGrows() {
 		float[][][] quads = new float[9][4][2];
 		QuadWriter writer = new QuadWriter(4);
 		for (int quad = 0; quad < quads.length; quad++) {
@@ -65,9 +79,26 @@ class OppositeUvTest {
 			quad(writer, quad, quads[quad]);
 		}
 		ByteBuffer mesh = writer.take();
-		assertEquals(quads.length * 4 * TerrainVertex.BYTES, mesh.capacity());
+		assertEquals(quads.length * TerrainVertex.MESH_QUAD_BYTES, mesh.capacity());
 		for (int quad = 0; quad < quads.length; quad++)
-			assertOpposites(mesh, quad, quads[quad]);
+			assertBounds(mesh, quad, quads[quad]);
+	}
+
+	/** The bounds are of the coordinates as the vertices store them, so they meet the vertices' exactly. */
+	@Test
+	void theBoundsAreTheStoredCoordinatesExactly() {
+		float[][] uvs = {{0.3f, 0.7f}, {0, 1}, {0.123456f, 0.654321f}, {1, 0}};
+		QuadWriter writer = new QuadWriter(4);
+		quad(writer, 0, uvs);
+		ByteBuffer mesh = writer.take();
+		int[] bounds = new int[4];
+		TerrainVertex.recordUvBounds(mesh, TerrainVertex.recordAt(1, 0), bounds);
+		int u0 = mesh.getShort(OWN_UV) & 0xFFFF, v0 = mesh.getShort(OWN_UV + 2) & 0xFFFF;
+		int u2 = mesh.getShort(2 * TerrainVertex.BYTES + OWN_UV) & 0xFFFF, v2 = mesh.getShort(2 * TerrainVertex.BYTES + OWN_UV + 2) & 0xFFFF;
+		assertEquals(Math.min(u0, u2), bounds[0]);
+		assertEquals(Math.min(v0, v2), bounds[1]);
+		assertEquals(Math.max(u0, u2), bounds[2]);
+		assertEquals(Math.max(v0, v2), bounds[3]);
 	}
 
 	@Test
@@ -76,10 +107,12 @@ class OppositeUvTest {
 		QuadWriter writer = new QuadWriter(4);
 		quad(writer, 0, uvs);
 		ByteBuffer mesh = writer.take();
-		assertEquals((short) 0xFFFF, mesh.getShort(OPPOSITE_UV), "corner 0's opposite is corner 2, at u = 1");
-		assertEquals((short) 0xFFFF, mesh.getShort(OPPOSITE_UV + 2));
-		assertEquals(0, mesh.getShort(2 * TerrainVertex.BYTES + OPPOSITE_UV), "corner 2's opposite is corner 0, at u = 0");
-		assertEquals(0, mesh.getShort(2 * TerrainVertex.BYTES + OPPOSITE_UV + 2));
+		int[] bounds = new int[4];
+		TerrainVertex.recordUvBounds(mesh, TerrainVertex.recordAt(1, 0), bounds);
+		assertEquals(0, bounds[0]);
+		assertEquals(0, bounds[1]);
+		assertEquals(0xFFFF, bounds[2]);
+		assertEquals(0xFFFF, bounds[3]);
 	}
 
 	@Test
@@ -96,31 +129,28 @@ class OppositeUvTest {
 					"quad " + quad + " corner " + corner + ": sixteen bits, unsigned, at offset 6");
 	}
 
-	/** Until its quad is complete a vertex's opposite corner is its own; setting it changes those four bytes and no others. */
+	/** A vertex is written in its own twenty bytes, and touches none beside it. */
 	@Test
-	void settingTheOppositeUvChangesOnlyItsFourBytes() {
-		ByteBuffer before = ByteBuffer.allocateDirect(3 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
-		ByteBuffer after = ByteBuffer.allocateDirect(3 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
+	void writingAVertexChangesOnlyItsTwentyBytes() {
+		ByteBuffer buffer = ByteBuffer.allocateDirect(3 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
+		for (int i = 0; i < buffer.capacity(); i++)
+			buffer.put(i, (byte) 0x5A);
 		int at = TerrainVertex.BYTES;
-		for (ByteBuffer buffer : new ByteBuffer[] {before, after})
-			TerrainVertex.put(buffer, at, 3, 4, 5, 777, 0.25f, 0.75f, 10, 20, 30, 40, 100, 200, 0.5f, TerrainVertex.FLAG_CUTOUT, 0, 0, 1, 9);
-		assertEquals(777, before.getShort(at + MATERIAL) & 0xFFFF);
-		assertEquals(0.25f, unit(before, at + OPPOSITE_UV), STEP, "its own u, until the quad is complete");
-		assertEquals(0.75f, unit(before, at + OPPOSITE_UV + 2), STEP, "its own v, until the quad is complete");
-
-		TerrainVertex.putOppositeUv(after, at, 0.625f, 0.375f);
-		assertEquals(0.625f, unit(after, at + OPPOSITE_UV), STEP);
-		assertEquals(0.375f, unit(after, at + OPPOSITE_UV + 2), STEP);
-		for (int i = 0; i < before.capacity(); i++)
-			if (i < at + OPPOSITE_UV || i >= at + OPPOSITE_UV + 4)
-				assertEquals(before.get(i), after.get(i), "byte " + i + " is not part of the opposite corner");
+		TerrainVertex.put(buffer, at, 3, 4, 5, 777, 0.25f, 0.75f, 10, 20, 30, 40, 100, 200, 0.5f, TerrainVertex.FLAG_CUTOUT);
+		assertEquals(777, buffer.getShort(at + MATERIAL) & 0xFFFF);
+		assertEquals(0.25f, unit(buffer, at + OWN_UV), STEP);
+		assertEquals(0.75f, unit(buffer, at + OWN_UV + 2), STEP);
+		assertEquals(TerrainVertex.FLAG_CUTOUT, buffer.get(at + 19));
+		for (int i = 0; i < buffer.capacity(); i++)
+			if (i < at || i >= at + TerrainVertex.BYTES)
+				assertEquals((byte) 0x5A, buffer.get(i), "byte " + i + " is not part of the vertex");
 	}
 
 	@Test
-	void anOppositeUvOutsideTheAtlasIsClampedToIt() {
+	void coordinatesOutsideTheAtlasAreClampedToIt() {
 		ByteBuffer vertex = ByteBuffer.allocateDirect(TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
-		TerrainVertex.putOppositeUv(vertex, 0, -0.5f, 1.5f);
-		assertEquals(0, unit(vertex, OPPOSITE_UV));
-		assertEquals(1, unit(vertex, OPPOSITE_UV + 2));
+		TerrainVertex.put(vertex, 0, 0, 0, 0, 0, -0.5f, 1.5f, 0, 0, 0, 0, 0, 0, 1, 0);
+		assertEquals(0, unit(vertex, OWN_UV));
+		assertEquals(1, unit(vertex, OWN_UV + 2));
 	}
 }

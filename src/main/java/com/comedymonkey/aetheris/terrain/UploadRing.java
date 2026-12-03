@@ -8,6 +8,7 @@ import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuFence;
+import com.comedymonkey.aetheris.mesh.TerrainVertex;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.memory.RingAllocator;
 
@@ -55,6 +56,26 @@ public final class UploadRing implements AutoCloseable {
 		staging.mapped().put((int) at, data, 0, bytes);
 		device.flushMapped(staging, at, bytes);
 		device.copyBuffer(staging, at, target, offset, bytes);
+		bytesThisFrame += bytes;
+		return true;
+	}
+
+	/**
+	 * Copies the first {@code quads} quads of a mesh as mesh.TerrainVertex lays one out (their vertices, then their
+	 * records, which are therefore {@code quads} quads' vertices from its start) to a range of an arena and that range's
+	 * records (GeometryArena.records): both, from one part of the ring, or neither.
+	 *
+	 * @return false, having done nothing, when the ring has no room until earlier frames finish: try again next frame
+	 */
+	public boolean uploadMesh(ByteBuffer mesh, int quads, GeometryArena arena, GeometryArena.Range range) {
+		int vertexBytes = quads * TerrainVertex.QUAD_VERTEX_BYTES, bytes = quads * TerrainVertex.MESH_QUAD_BYTES;
+		long at = ring.allocate(bytes, 4);
+		if (at == RingAllocator.NO_SPACE)
+			return false;
+		staging.mapped().put((int) at, mesh, 0, bytes);
+		device.flushMapped(staging, at, bytes);
+		device.copyBuffer(staging, at, arena.buffer(range), range.offset(), vertexBytes);
+		device.copyBuffer(staging, at + vertexBytes, arena.records(range), arena.recordOffset(range), bytes - vertexBytes);
 		bytesThisFrame += bytes;
 		return true;
 	}

@@ -12,13 +12,18 @@ import com.comedymonkey.aetheris.mesh.TerrainVertex;
 
 /** Blended quads of a moving structure's part, put in the order they are drawn in for an eye in the part's own space. */
 class QuadOrderTest {
-	/** Quads one block wide, the n-th at height n, each carrying its number as its material. */
+	/**
+	 * Quads one block wide, the n-th at height n, each carrying its number as its material, and in its record (its tangent,
+	 * and its normals and atlas bounds made from it), laid out as a mesh is: the vertices, then the records.
+	 */
 	private static ByteBuffer stack(int count) {
-		ByteBuffer quads = ByteBuffer.allocateDirect(count * 4 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
-		for (int quad = 0; quad < count; quad++)
+		ByteBuffer quads = ByteBuffer.allocateDirect(count * TerrainVertex.MESH_QUAD_BYTES).order(ByteOrder.nativeOrder());
+		for (int quad = 0; quad < count; quad++) {
 			for (int corner = 0; corner < 4; corner++)
 				TerrainVertex.put(quads, (quad * 4 + corner) * TerrainVertex.BYTES, corner == 1 || corner == 2 ? 1 : 0, quad, corner >= 2 ? 1 : 0, quad, 0, 0, 255,
-					255, 255, 128, 0, 240, 1, 0, 0, 1, 0, 0);
+					255, 255, 128, 0, 240, 1, 0);
+			TerrainVertex.putRecord(quads, TerrainVertex.recordAt(count, quad), quad, quad + 100, quad, quad * 3, quad * 5 + 1);
+		}
 		return quads;
 	}
 
@@ -40,6 +45,8 @@ class QuadOrderTest {
 		ByteBuffer below = order.farthestFirst(quads, centres, 0.5f, -10, 0.5f);
 		assertEquals(4, number(below, 0), "seen from below, the highest is farthest");
 		assertEquals(0, number(below, 4));
+		for (int place = 0; place < 5; place++)
+			assertEquals(number(below, place), TerrainVertex.recordTangent(below, TerrainVertex.recordAt(5, place)), "each quad's record goes with it, after all five");
 		ByteBuffer above = order.farthestFirst(quads, centres, 0.5f, 10, 0.5f);
 		assertEquals(0, number(above, 0), "and from above, the lowest");
 		assertEquals(4, number(above, 4));

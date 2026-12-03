@@ -1,5 +1,5 @@
-// One terrain vertex as the vertex shader receives it (TerrainVertex, and the layout in TerrainRenderer).
-// Needs lib/terrain_frame.glsl first.
+// One terrain vertex as the vertex shader receives it (TerrainVertex, and the layout in TerrainRenderer), and its quad's
+// record. Needs lib/terrain_frame.glsl first.
 layout(location = 0) in uvec3 aPosition;
 layout(location = 1) in uint aMaterial;
 layout(location = 2) in vec2 aUv;
@@ -7,11 +7,43 @@ layout(location = 3) in vec4 aColor;
 layout(location = 4) in uvec2 aLight;
 layout(location = 5) in float aOcclusion;
 layout(location = 6) in uint aFlags;
-layout(location = 7) in vec2 aNormal;
-// the angle of the tangent around the normal, 0 to 1 for a whole turn
-layout(location = 8) in float aTangent;
-// the atlas coordinates of the quad's diagonally opposite corner
-layout(location = 9) in vec2 aOppositeUv;
+
+// Each quad's record (TerrainVertex): four words, the normals of its corners 0 and 2, its tangent, and the least and
+// greatest atlas coordinates of those two corners. The draw binds those of the mesh buffer it draws from here
+// (TerrainVertex.RECORDS_BINDING), as many as that buffer has room for quads. The ranges in it start at whole quads, so
+// gl_VertexID (the index plus the draw's base vertex) over four is the quad's number in the buffer.
+layout(std430, binding = 4) readonly buffer QuadRecords {
+	uvec4 quadRecords[];
+};
+
+uvec4 quadRecord() {
+	return quadRecords[gl_VertexID >> 2];
+}
+
+// The vertex's normal as two numbers from -1 to 1 (unpackNormal makes it a direction). Each output taken from the normal
+// is flat, and is taken from corner 2 of a quad's first triangle and corner 0 of its second (OpenGL's last-vertex
+// convention, with the quads' indices 0, 1, 2 and 2, 3, 0): corners 1 and 2 are given corner 2's normal, and 3 and 0
+// corner 0's, so every flat output is as each corner's own normal would make it. The one smooth use of it, the game's
+// shading of blended terrain (vVanillaShade), sees at corners 1 and 3 the normals of corners 2 and 0; for a quad whose
+// corners share a normal, as every block's and fluid's do, that is the same. Read as the attribute it once was: two
+// signed bytes, x first, each over 127 and no less than -1.
+vec2 terrainNormal() {
+	int corner = gl_VertexID & 3;
+	uint word = quadRecord().x >> (corner == 1 || corner == 2 ? 16 : 0);
+	ivec2 bytes = ivec2(int(word << 24) >> 24, int(word << 16) >> 24);
+	return max(vec2(bytes) / 127.0, vec2(-1.0));
+}
+
+// The angle of the tangent around the normal, 0 to 1 for a whole turn: the byte over 255, as the attribute it once was.
+float terrainTangentAngle() {
+	return float(quadRecord().y & 0xFFu) / 255.0;
+}
+
+// The part of the atlas the quad shows: its least u and v, then its greatest (16 bits each, over 65535).
+vec4 terrainUvBounds() {
+	uvec4 record = quadRecord();
+	return vec4(uvec4(record.z & 0xFFFFu, record.z >> 16, record.w & 0xFFFFu, record.w >> 16)) / 65535.0;
+}
 
 #ifdef SECTION_TABLE
 // Draws issued by the culling shader carry the section's slot in the section table.
@@ -34,14 +66,14 @@ vec3 drawOrigin() {
 }
 #endif
 
-// The direction along the surface in which the texture runs across, from the angle the vertex stores
+// The direction along the surface in which the texture runs across, from the angle the quad's record stores
 // (TerrainVertex.unpackTangent; the two reference directions are those of TerrainVertex.tangentFrame).
 vec3 terrainTangent(vec3 normal) {
 	vec3 a = abs(normal.y) > 0.999 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
 	vec3 first = normalize(cross(a, normal));
 	vec3 second = cross(normal, first);
-	// the byte holds 256ths of a turn, and arrives as itself over 255
-	float angle = aTangent * (255.0 / 256.0) * 6.28318530718;
+	// the byte holds 256ths of a turn, and is read as itself over 255
+	float angle = terrainTangentAngle() * (255.0 / 256.0) * 6.28318530718;
 	return first * cos(angle) + second * sin(angle);
 }
 

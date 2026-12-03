@@ -24,11 +24,11 @@ out vec3 vPosition;
 void main() {
 	vPosition = terrainPosition();
 	gl_Position = uViewProjection * vec4(vPosition, 1.0);
-	vUvBounds = vec4(min(aUv, aOppositeUv), max(aUv, aOppositeUv));
+	vUvBounds = terrainUvBounds();
 	vUv = aUv;
 	vColor = aColor;
 	vOcclusion = aOcclusion;
-	vNormal = unpackNormal(aNormal);
+	vNormal = unpackNormal(terrainNormal());
 	vTangent = terrainTangent(vNormal);
 	vHandedness = (aFlags & FLAG_MIRRORED) != 0u ? -1.0 : 1.0;
 	// light is 0 to 240; the G-buffer stores it as that over 255

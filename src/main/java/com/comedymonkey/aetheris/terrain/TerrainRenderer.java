@@ -666,7 +666,8 @@ public final class TerrainRenderer implements AutoCloseable {
 					rays.tracer().sectionReleased(section);
 			}
 		});
-		// the attributes of TerrainVertex, at the locations lib/terrain_vertex.glsl declares
+		// the attributes of TerrainVertex, at the locations lib/terrain_vertex.glsl declares (each quad's record is read by the
+		// shaders from a buffer of its own: TerrainVertex.RECORDS_BINDING)
 		this.layout = device.createVertexLayout(new VertexLayoutDesc("terrain vertex", TerrainVertex.BYTES, List.of(
 			new Attribute(0, 3, ComponentType.U16, Conversion.INTEGER, 0),
 			new Attribute(1, 1, ComponentType.U16, Conversion.INTEGER, 6),
@@ -674,10 +675,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			new Attribute(3, 4, ComponentType.U8, Conversion.NORMALIZED, 12),
 			new Attribute(4, 2, ComponentType.U8, Conversion.INTEGER, 16),
 			new Attribute(5, 1, ComponentType.U8, Conversion.NORMALIZED, 18),
-			new Attribute(6, 1, ComponentType.U8, Conversion.INTEGER, 19),
-			new Attribute(7, 2, ComponentType.I8, Conversion.NORMALIZED, 20),
-			new Attribute(8, 1, ComponentType.U8, Conversion.NORMALIZED, 22),
-			new Attribute(9, 2, ComponentType.U16, Conversion.NORMALIZED, 24))));
+			new Attribute(6, 1, ComponentType.U8, Conversion.INTEGER, 19))));
 		this.structures = new MovingStructures(device, layout, shaders);
 		this.partOcclusion = new PartOcclusion(device, shaders);
 		this.atlasSampler = device.createSampler(new SamplerDesc("terrain atlas", false, SamplerDesc.Mips.NEAREST_BLENDED));
@@ -1440,13 +1438,14 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * ring, and its quads are split between the two kinds' commands, so every quad is drawn once.
 	 */
 	private void drawCulled(int pass, GpuFramebuffer target, GpuProgram plainProgram, GpuProgram program, List<TextureBinding> textures) {
-		List<BufferBinding> storage = tableStorage;
 		for (int ring = 0; ring < CulledLists.ringsOf(pass); ring++)
 			for (int kind = 0; kind < CulledLists.KINDS; kind++)
 				for (int block = 0; block < table.blockCount(); block++) {
 					int sections = table.sectionsInBlock(block);
 					if (sections == 0)
 						continue;
+					// (with the records of the quads in that mesh buffer, which the vertex shaders read: lib/terrain_vertex.glsl)
+					List<BufferBinding> storage = List.of(tableStorage.get(0), new BufferBinding(TerrainVertex.RECORDS_BINDING, terrain.meshRecords(block)));
 					long first = CulledLists.commandAt(ring, kind, block, blockCapacity, listCapacity);
 					long count = CulledLists.countAt(pass, ring, kind, block, blockCapacity);
 					device.drawIndexedIndirectCount(target, kind == 0 ? plainProgram : program, layout, terrain.meshBuffer(block), indices, culledCommands,
@@ -1910,12 +1909,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		device.writeBuffer(draws, 0, drawBytes.limit(items.size() * DRAW_BYTES));
 		commandBytes.clear();
 		drawBytes.clear();
-		List<BufferBinding> storage = drawStorage;
 		int start = 0;
 		while (start < items.size()) {
 			int block = items.get(start).block, end = start + 1;
 			while (end < items.size() && items.get(end).block == block)
 				end++;
+			// (with the records of the quads in that mesh buffer, which the vertex shaders read: lib/terrain_vertex.glsl)
+			List<BufferBinding> storage = List.of(drawStorage.get(0), new BufferBinding(TerrainVertex.RECORDS_BINDING, terrain.blendedMeshRecords(block)));
 			device.drawIndexedIndirect(target, program, layout, terrain.blendedMeshBuffer(block), indices, commands, (long) start * COMMAND_BYTES,
 				end - start, textures, storage, uniforms, state);
 			callsThisFrame++;

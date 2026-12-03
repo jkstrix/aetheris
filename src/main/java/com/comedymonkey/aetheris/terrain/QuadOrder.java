@@ -13,9 +13,8 @@ import com.comedymonkey.aetheris.mesh.TerrainVertex;
  * One instance keeps its working memory from call to call; it is not to be shared between threads.
  */
 final class QuadOrder {
-	private static final int QUAD_BYTES = 4 * TerrainVertex.BYTES;
 	private long[] keys = new long[256];
-	private ByteBuffer scratch = ByteBuffer.allocateDirect(256 * QUAD_BYTES).order(ByteOrder.nativeOrder());
+	private ByteBuffer scratch = ByteBuffer.allocateDirect(256 * TerrainVertex.MESH_QUAD_BYTES).order(ByteOrder.nativeOrder());
 
 	/** The middle of each quad of a mesh, in the mesh's own blocks: three numbers a quad. */
 	static float[] centres(ByteBuffer quads, int vertexCount) {
@@ -32,25 +31,24 @@ final class QuadOrder {
 	}
 
 	/**
-	 * The quads in drawing order for an eye at (x, y, z) in the mesh's own blocks, in a buffer used again by the next call
-	 * (its first {@code centres.length / 3} quads; nothing past them is meaningful).
+	 * The quads of a mesh (every quad it holds, as mesh.TerrainVertex lays a mesh out) in drawing order for an eye at (x,
+	 * y, z) in the mesh's own blocks, each with its record, in a buffer used again by the next call. It is laid out as a
+	 * mesh of {@code centres.length / 3} quads, their vertices and then their records; nothing past them is meaningful.
 	 */
 	ByteBuffer farthestFirst(ByteBuffer quads, float[] centres, float x, float y, float z) {
-		int count = centres.length / 3;
+		int count = centres.length / 3, given = TerrainVertex.quads(quads);
 		if (keys.length < count)
 			keys = new long[count];
-		if (scratch.capacity() < count * QUAD_BYTES)
-			scratch = ByteBuffer.allocateDirect(count * QUAD_BYTES).order(ByteOrder.nativeOrder());
+		if (scratch.capacity() < count * TerrainVertex.MESH_QUAD_BYTES)
+			scratch = ByteBuffer.allocateDirect(count * TerrainVertex.MESH_QUAD_BYTES).order(ByteOrder.nativeOrder());
 		for (int quad = 0; quad < count; quad++) {
 			float dx = centres[quad * 3] - x, dy = centres[quad * 3 + 1] - y, dz = centres[quad * 3 + 2] - z;
 			// a distance is never negative, so its bits sort as it does; the quad's number rides along below them
 			keys[quad] = (long) Float.floatToRawIntBits(dx * dx + dy * dy + dz * dz) << 32 | quad;
 		}
 		java.util.Arrays.sort(keys, 0, count);
-		for (int place = 0; place < count; place++) {
-			int quad = (int) keys[count - 1 - place];
-			scratch.put(place * QUAD_BYTES, quads, quad * QUAD_BYTES, QUAD_BYTES);
-		}
+		for (int place = 0; place < count; place++)
+			TerrainVertex.copyQuad(quads, given, (int) keys[count - 1 - place], scratch, count, place);
 		return scratch;
 	}
 }

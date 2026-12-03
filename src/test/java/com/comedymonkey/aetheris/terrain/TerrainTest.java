@@ -89,11 +89,11 @@ class TerrainTest {
 			writer.vertex(c[0], c[1], c[2], 0, 1 - c[0], c[2], 255, 255, 255, 255, 240, 240, 1, 0, 0, 1, 0);
 		assertEquals(8, writer.vertexCount());
 		ByteBuffer mesh = writer.take();
-		assertEquals(8 * TerrainVertex.BYTES, mesh.capacity());
+		assertEquals(2 * TerrainVertex.MESH_QUAD_BYTES, mesh.capacity());
 		float[] tangent = new float[3];
-		TerrainVertex.unpackTangent(mesh.get(22), 0, 1, 0, tangent);
+		TerrainVertex.unpackTangent(TerrainVertex.recordTangent(mesh, TerrainVertex.recordAt(2, 0)), 0, 1, 0, tangent);
 		assertEquals(1, tangent[0], 0.03);
-		TerrainVertex.unpackTangent(mesh.get(4 * TerrainVertex.BYTES + 22), 0, 1, 0, tangent);
+		TerrainVertex.unpackTangent(TerrainVertex.recordTangent(mesh, TerrainVertex.recordAt(2, 1)), 0, 1, 0, tangent);
 		assertEquals(-1, tangent[0], 0.03);
 		assertEquals(TerrainVertex.FLAG_CUTOUT, mesh.get(19) & TerrainVertex.FLAG_CUTOUT, "the quad's own flags are kept");
 		assertNotEquals(mesh.get(19) & TerrainVertex.FLAG_MIRRORED, mesh.get(4 * TerrainVertex.BYTES + 19) & TerrainVertex.FLAG_MIRRORED,
@@ -108,7 +108,7 @@ class TerrainTest {
 		for (int i = 0; i < 4 * 100 + 3; i++)
 			writer.vertex(i % 16, 0, i / 16 % 16, 0, (i & 1), (i >> 1 & 1), 1, 2, 3, 4, 0, 0, 1, 0, 0, 1, 0);
 		ByteBuffer mesh = writer.take();
-		assertEquals(400 * TerrainVertex.BYTES, mesh.capacity());
+		assertEquals(100 * TerrainVertex.MESH_QUAD_BYTES, mesh.capacity());
 		assertEquals(TerrainVertex.packPosition(399 % 16), mesh.getShort(399 * TerrainVertex.BYTES));
 	}
 
@@ -176,9 +176,9 @@ class TerrainTest {
 				return state == State.WAITING ? Snapshot.WAITING : Snapshot.EMPTY;
 			snapshotted.add(section);
 			return new Snapshot(State.READY, () -> {
-				ByteBuffer quad = ByteBuffer.allocateDirect(4 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
+				ByteBuffer quad = ByteBuffer.allocateDirect(TerrainVertex.MESH_QUAD_BYTES).order(ByteOrder.nativeOrder());
 				quad.putLong(0, section);
-				return new SectionMesh(quad, section % 2 == 0 ? ByteBuffer.allocateDirect(8 * TerrainVertex.BYTES) : null, 1_000_000);
+				return new SectionMesh(quad, section % 2 == 0 ? ByteBuffer.allocateDirect(2 * TerrainVertex.MESH_QUAD_BYTES) : null, 1_000_000);
 			});
 		}
 
@@ -302,7 +302,7 @@ class TerrainTest {
 					} catch (InterruptedException e) {
 						throw new IllegalStateException(e);
 					}
-				return new SectionMesh(ByteBuffer.allocateDirect(copy * 4 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder()), null, 1_000);
+				return new SectionMesh(ByteBuffer.allocateDirect(copy * TerrainVertex.MESH_QUAD_BYTES).order(ByteOrder.nativeOrder()), null, 1_000);
 			});
 		};
 		try (TerrainStreamer streamer = new TerrainStreamer(device, source)) {
@@ -334,7 +334,7 @@ class TerrainTest {
 					} catch (InterruptedException e) {
 						throw new IllegalStateException(e);
 					}
-					return new SectionMesh(ByteBuffer.allocateDirect(4 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder()), null, 0);
+					return new SectionMesh(ByteBuffer.allocateDirect(TerrainVertex.MESH_QUAD_BYTES).order(ByteOrder.nativeOrder()), null, 0);
 				});
 			return TerrainStreamer.Source.Snapshot.EMPTY;
 		};

@@ -80,9 +80,9 @@ void markBlock(KeptWords grid, ivec3 cell, ivec3 centre) {
 vec3 cornerOf(Job one, uint q, uint k) {
 	vec4 kept;
 	if (one.head.x == JOB_PACKED || one.head.x == JOB_TERRAIN) {
-		// (mesh.TerrainVertex: seven words; x and y, then z and the material, sixteen bits each)
+		// (mesh.TerrainVertex: five words; x and y, then z and the material, sixteen bits each)
 		KeptWords vertices = KeptWords(one.where.xy);
-		uint at = (q * 4u + k) * 7u;
+		uint at = (q * 4u + k) * 5u;
 		uint xy = vertices.word[at], zm = vertices.word[at + 1u];
 		kept = vec4(float(xy & 0xFFFFu) / 65535.0, float(xy >> 16) / 65535.0, float(zm & 0xFFFFu) / 65535.0, 1.0);
 	} else {
@@ -137,14 +137,14 @@ bool nearPoint(vec3 low, vec3 high, vec3 point, float reach) {
 uint terrainHash(KeptWords vertices, uint q, uint kind, ivec3 section) {
 	uint h = mixed(0x9e3779b9u ^ uint(section.x) * 0x85ebca6bu ^ uint(section.y) * 0xc2b2ae35u ^ uint(section.z) * 0x27d4eb2fu ^ kind);
 	for (uint k = 0u; k < 4u; k++) {
-		uint at = (q * 4u + k) * 7u;
+		uint at = (q * 4u + k) * 5u;
 		h = mixed(h ^ vertices.word[at]);
 		h = mixed(h ^ (vertices.word[at + 1u] & (kind == 1u ? 0xFFFFFFFFu : 0xFFFFu)) * 0x85ebca6bu);
 		if (kind == 1u)
 			h = mixed(h ^ vertices.word[at + 2u] * 0xc2b2ae35u);
 	}
 	if (kind == 1u)
-		h = mixed(h ^ (vertices.word[q * 28u + 4u] >> 24));
+		h = mixed(h ^ (vertices.word[q * 20u + 4u] >> 24));
 	return h;
 }
 

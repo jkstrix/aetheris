@@ -45,7 +45,7 @@ class MeshMemoryTest {
 			writer.vertex(corner & 1, 0, corner >> 1, 0, corner & 1, corner >> 1, 255, 255, 255, 255, 0, 240, 1, 0, 0, 1, 0);
 		ByteBuffer mesh = writer.takeCutoutLast();
 		assertNotNull(mesh);
-		assertEquals(before + 4L * TerrainVertex.BYTES, MeshMemory.liveBytes());
+		assertEquals(before + (long) TerrainVertex.MESH_QUAD_BYTES, MeshMemory.liveBytes());
 		MeshMemory.free(mesh);
 		assertEquals(before, MeshMemory.liveBytes());
 	}

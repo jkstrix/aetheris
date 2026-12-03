@@ -6,23 +6,28 @@ import java.nio.ByteOrder;
 /**
  * Collects the quads of one section's mesh as packed {@link TerrainVertex}es, four to a quad, growing as needed. When a
  * quad's fourth vertex arrives, its tangent is worked out from its positions and texture coordinates and written into
- * all four.
+ * its record, with the normals of its corners 0 and 2 and the part of the atlas it shows.
  * <p>
  * One writer per worker thread per pass; {@link #take} hands the finished mesh over and leaves the writer empty for
  * the next section.
  */
 public final class QuadWriter {
 	private ByteBuffer buffer;
+	/** Each finished quad's record, in the order of the quads in {@link #buffer}. */
+	private ByteBuffer records;
 	private int vertices;
 	/** The current quad's corners as they arrived, for the tangent. */
 	private final float[] px = new float[4], py = new float[4], pz = new float[4], pu = new float[4], pv = new float[4];
 	private float nx, ny, nz;
+	/** The current quad's corners 0 and 2's normals, packed. */
+	private int normal0, normal2;
 	private int flags;
 	/** Each quad's place in {@link #takeCutoutLast}'s order, kept from section to section. */
 	private byte[] places = new byte[1024];
 
 	public QuadWriter(int initialVertices) {
 		buffer = ByteBuffer.allocateDirect(initialVertices * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
+		records = ByteBuffer.allocateDirect(Math.max(1, (initialVertices + 3) / 4) * TerrainVertex.RECORD_BYTES).order(ByteOrder.nativeOrder());
 	}
 
 	/** Adds one vertex. Every fourth completes a quad. */
@@ -31,7 +36,7 @@ public final class QuadWriter {
 		int at = vertices * TerrainVertex.BYTES;
 		if (at + TerrainVertex.BYTES > buffer.capacity())
 			grow();
-		TerrainVertex.put(buffer, at, x, y, z, material, u, v, red, green, blue, alpha, blockLight, skyLight, occlusion, flags, nx, ny, nz, 0);
+		TerrainVertex.put(buffer, at, x, y, z, material, u, v, red, green, blue, alpha, blockLight, skyLight, occlusion, flags);
 		int corner = vertices & 3;
 		px[corner] = x;
 		py[corner] = y;
@@ -43,6 +48,9 @@ public final class QuadWriter {
 			this.ny = ny;
 			this.nz = nz;
 			this.flags = flags;
+			normal0 = TerrainVertex.packNormal(nx, ny, nz);
+		} else if (corner == 2) {
+			normal2 = TerrainVertex.packNormal(nx, ny, nz);
 		}
 		vertices++;
 		if (corner == 3)
@@ -95,20 +103,33 @@ public final class QuadWriter {
 		}
 		int tangent = TerrainVertex.packTangent(nx, ny, nz, tx, ty, tz);
 		int quadFlags = mirrored ? flags | TerrainVertex.FLAG_MIRRORED : flags;
-		for (int corner = 0; corner < 4; corner++) {
-			int at = (vertices - 4 + corner) * TerrainVertex.BYTES;
-			buffer.put(at + 19, (byte) quadFlags);
-			buffer.put(at + 22, (byte) tangent);
-			// corners arrive in order round the quad, so the one two on is diagonally opposite
-			int opposite = (corner + 2) & 3;
-			TerrainVertex.putOppositeUv(buffer, at, pu[opposite], pv[opposite]);
+		int first = (vertices - 4) * TerrainVertex.BYTES;
+		for (int corner = 0; corner < 4; corner++)
+			buffer.put(first + corner * TerrainVertex.BYTES + 19, (byte) quadFlags);
+		int quad = vertices / 4 - 1;
+		if ((quad + 1) * TerrainVertex.RECORD_BYTES > records.capacity()) {
+			ByteBuffer larger = ByteBuffer.allocateDirect(records.capacity() * 2).order(ByteOrder.nativeOrder());
+			larger.put(0, records, 0, quad * TerrainVertex.RECORD_BYTES);
+			records = larger;
 		}
+		// corners arrive in order round the quad, so corners 0 and 2 are diagonally opposite, and their atlas coordinates
+		// (as stored) bound the part of the texture it shows
+		TerrainVertex.putRecord(records, quad * TerrainVertex.RECORD_BYTES, normal0, normal2, tangent, buffer.getInt(first + 8),
+			buffer.getInt(first + 2 * TerrainVertex.BYTES + 8));
 	}
 
 	private void grow() {
 		ByteBuffer larger = ByteBuffer.allocateDirect(buffer.capacity() * 2).order(ByteOrder.nativeOrder());
 		larger.put(0, buffer, 0, vertices * TerrainVertex.BYTES);
 		buffer = larger;
+	}
+
+	/** A finished mesh of {@code quads} quads: their vertices as written, then their records (TerrainVertex). */
+	private ByteBuffer mesh(int quads) {
+		ByteBuffer mesh = MeshMemory.allocate(quads * TerrainVertex.MESH_QUAD_BYTES);
+		mesh.put(0, buffer, 0, quads * TerrainVertex.QUAD_VERTEX_BYTES);
+		mesh.put(TerrainVertex.recordsOffset(quads), records, 0, quads * TerrainVertex.RECORD_BYTES);
+		return mesh;
 	}
 
 	public int vertexCount() {
@@ -121,17 +142,15 @@ public final class QuadWriter {
 	}
 
 	/**
-	 * The finished mesh as a buffer of its own (null if nothing was written), and an empty writer. A trailing part-quad,
-	 * which only a broken model could leave, is dropped.
+	 * The finished mesh as a buffer of its own (null if nothing was written), and an empty writer: every quad's vertices,
+	 * then every quad's record (TerrainVertex). A trailing part-quad, which only a broken model could leave, is dropped.
 	 */
 	public ByteBuffer take() {
-		int whole = vertices & ~3;
+		int quads = vertices / 4;
 		vertices = 0;
-		if (whole == 0)
+		if (quads == 0)
 			return null;
-		ByteBuffer mesh = MeshMemory.allocate(whole * TerrainVertex.BYTES);
-		mesh.put(0, buffer, 0, whole * TerrainVertex.BYTES);
-		return mesh;
+		return mesh(quads);
 	}
 
 	/**
@@ -155,12 +174,12 @@ public final class QuadWriter {
 	 * the other one where they meet, as before there were groups.
 	 */
 	public ByteBuffer takeCutoutLast() {
-		int whole = vertices & ~3;
+		int quads = vertices / 4;
 		vertices = 0;
-		if (whole == 0)
+		if (quads == 0)
 			return null;
-		ByteBuffer mesh = MeshMemory.allocate(whole * TerrainVertex.BYTES);
-		int quadBytes = 4 * TerrainVertex.BYTES, quads = whole / 4;
+		ByteBuffer mesh = MeshMemory.allocate(quads * TerrainVertex.MESH_QUAD_BYTES);
+		int quadBytes = TerrainVertex.QUAD_VERTEX_BYTES, records = TerrainVertex.recordsOffset(quads);
 		// each quad's place in the order, and how many quads come before each place: a counting sort, which keeps the
 		// order quads were written in among those of the same place
 		if (places.length < quads)
@@ -174,8 +193,12 @@ public final class QuadWriter {
 		}
 		for (int place = 1; place < starts.length; place++)
 			starts[place] += starts[place - 1];
-		for (int quad = 0; quad < quads; quad++)
-			mesh.put(starts[places[quad]]++ * quadBytes, buffer, quad * quadBytes, quadBytes);
+		// (each quad's record goes with it)
+		for (int quad = 0; quad < quads; quad++) {
+			int place = starts[places[quad]]++;
+			mesh.put(place * quadBytes, buffer, quad * quadBytes, quadBytes);
+			mesh.put(records + place * TerrainVertex.RECORD_BYTES, this.records, quad * TerrainVertex.RECORD_BYTES, TerrainVertex.RECORD_BYTES);
+		}
 		return mesh;
 	}
 

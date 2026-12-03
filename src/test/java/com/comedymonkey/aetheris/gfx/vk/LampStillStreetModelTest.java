@@ -36,12 +36,12 @@ class LampStillStreetModelTest {
 	/** The frames the GPU's word comes back after (the frames in flight). */
 	static final int LATE = 3;
 
-	/** A terrain quad as the mesher keeps it: its four vertices, seven words each, and its kind (0 solid, 1 with holes, 2 glass). */
+	/** A terrain quad as the mesher keeps it: its four vertices, five words each, and its kind (0 solid, 1 with holes, 2 glass). */
 	record Quad(int[] words, int kind) {
 		float[][] corners(long key) {
 			float[][] corners = new float[4][3];
 			for (int k = 0; k < 4; k++) {
-				int xy = words[k * 7], zm = words[k * 7 + 1];
+				int xy = words[k * 5], zm = words[k * 5 + 1];
 				corners[k][0] = SectionKey.x(key) * 16 + unpack(xy & 0xFFFF);
 				corners[k][1] = SectionKey.y(key) * 16 + unpack(xy >>> 16);
 				corners[k][2] = SectionKey.z(key) * 16 + unpack(zm & 0xFFFF);
@@ -62,14 +62,14 @@ class LampStillStreetModelTest {
 	static List<Quad> boxQuads(double x0, double y0, double z0, double x1, double y1, double z1, long key, int kind, int light) {
 		List<Quad> quads = new ArrayList<>();
 		for (double[][] face : LampKeepingModelTest.boxFaces(x0, y0, z0, x1, y1, z1, null)) {
-			int[] words = new int[28];
+			int[] words = new int[20];
 			for (int k = 0; k < 4; k++) {
-				words[k * 7] = pack(face[k][0] - SectionKey.x(key) * 16) | pack(face[k][1] - SectionKey.y(key) * 16) << 16;
-				words[k * 7 + 1] = pack(face[k][2] - SectionKey.z(key) * 16) | 3 << 16;
-				words[k * 7 + 2] = 0x12345678 + k;
-				words[k * 7 + 3] = 0xFFFFFFFF;
+				words[k * 5] = pack(face[k][0] - SectionKey.x(key) * 16) | pack(face[k][1] - SectionKey.y(key) * 16) << 16;
+				words[k * 5 + 1] = pack(face[k][2] - SectionKey.z(key) * 16) | 3 << 16;
+				words[k * 5 + 2] = 0x12345678 + k;
+				words[k * 5 + 3] = 0xFFFFFFFF;
 				// block light, sky light and occlusion in the low three bytes, the flags (1: with holes) in the top
-				words[k * 7 + 4] = light | (kind == 1 ? 1 : 0) << 24;
+				words[k * 5 + 4] = light | (kind == 1 ? 1 : 0) << 24;
 			}
 			quads.add(new Quad(words, kind));
 		}
@@ -100,7 +100,7 @@ class LampStillStreetModelTest {
 			for (List<Quad> quads : terrain.values())
 				for (Quad quad : quads)
 					for (int k = 0; k < 4; k++)
-						quad.words[k * 7 + 4] = quad.words[k * 7 + 4] & 0xFF000000 | random.nextInt(1 << 24);
+						quad.words[k * 5 + 4] = quad.words[k * 5 + 4] & 0xFF000000 | random.nextInt(1 << 24);
 		}
 	}
 
@@ -444,12 +444,13 @@ class LampStillStreetModelTest {
 		int[] words = holed.words().clone();
 		// its light levels and occlusion: the same
 		for (int k = 0; k < 4; k++)
-			words[k * 7 + 4] = words[k * 7 + 4] & 0xFF000000 | 0x000102;
+			words[k * 5 + 4] = words[k * 5 + 4] & 0xFF000000 | 0x000102;
 		assertEquals(base, LampArithmetic.terrainHash(words, 1, 3, 4, -2));
-		// its tint, its normal and the atlas's opposite corner: not read by a lamp's ray
+		// its tint at each corner: not read by a lamp's ray (nor its normals or its bounds in the atlas, in its record, which is
+		// not kept for the rays)
 		words[3] = 0x11223344;
-		words[5] = 0x55667788;
-		words[6] = 0x7FFF7FFF;
+		words[8] = 0x55667788;
+		words[18] = 0x7FFF7FFF;
 		assertEquals(base, LampArithmetic.terrainHash(words, 1, 3, 4, -2));
 		// where it is, where in the atlas it is read (it has holes), what it is made of, its flags, its kind, its section: not
 		int[] moved = holed.words().clone();
@@ -490,7 +491,7 @@ class LampStillStreetModelTest {
 		assertTrue(keeping.contains("uint quadKind = one.where.w != 0u ? 2u : q >= one.where.z ? 1u : 0u; "
 			+ "atomicAdd(hashes.word[uint(TERRAIN_NOW) + one.head.w], terrainHash(vertices, q, quadKind, one.low.xyz));"));
 		assertTrue(keeping.contains("h = mixed(h ^ (vertices.word[at + 1u] & (kind == 1u ? 0xFFFFFFFFu : 0xFFFFu)) * 0x85ebca6bu);"));
-		assertTrue(keeping.contains("if (kind == 1u) h = mixed(h ^ (vertices.word[q * 28u + 4u] >> 24));"));
+		assertTrue(keeping.contains("if (kind == 1u) h = mixed(h ^ (vertices.word[q * 20u + 4u] >> 24));"));
 		// the comparison: both, into one word a light the rays read, and told to the CPU by the picture and by the light
 		assertTrue(keeping.contains("trusted = (kept[at].lamp[i].ready & ENTRY_READY) != 0u && stale == 0u ? TRUST_PICTURE : 0u;"));
 		assertTrue(keeping.contains("hashes.word[uint(TRUST) + i] = trusted;"));

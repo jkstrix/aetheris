@@ -58,11 +58,11 @@ class MovingStructuresTest {
 
 	/** A mesh of {@code quads} quads, each a unit square at height {@code y} of the part, with these flags. */
 	private static ByteBuffer quads(int quads, float y, int flags) {
-		ByteBuffer mesh = ByteBuffer.allocateDirect(quads * 4 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
+		ByteBuffer mesh = ByteBuffer.allocateDirect(quads * TerrainVertex.MESH_QUAD_BYTES).order(ByteOrder.nativeOrder());
 		for (int quad = 0; quad < quads; quad++)
 			for (int corner = 0; corner < 4; corner++) {
 				float x = quad + (corner == 1 || corner == 2 ? 1 : 0), z = corner >= 2 ? 1 : 0;
-				TerrainVertex.put(mesh, (quad * 4 + corner) * TerrainVertex.BYTES, x, y, z, 0, 0, 0, 255, 255, 255, 255, 0, 240, 1, flags, 0, 1, 0, 0);
+				TerrainVertex.put(mesh, (quad * 4 + corner) * TerrainVertex.BYTES, x, y, z, 0, 0, 0, 255, 255, 255, 255, 0, 240, 1, flags);
 			}
 		return mesh;
 	}

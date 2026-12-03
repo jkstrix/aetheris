@@ -3,10 +3,12 @@ package com.comedymonkey.aetheris.mesh;
 import java.nio.ByteBuffer;
 
 /**
- * The engine's terrain vertex: 28 bytes, against the 32 of Minecraft's block format, and carrying what Minecraft's
- * does not (a material, a tangent, ambient occlusion kept apart from colour, the extent of its quad's texture).
+ * The engine's terrain vertex: 20 bytes, against the 32 of Minecraft's block format, and carrying what Minecraft's does
+ * not (a material, ambient occlusion kept apart from colour); with each quad's own record of 16 bytes beside its four
+ * vertices (a tangent, the extent of its quad's texture). 96 bytes a quad in all.
  *
  * <pre>
+ * vertex:
  *  0  u16 x, y, z     position in the section, fixed point over -2 to 18 blocks (models may reach outside their block)
  *  6  u16 material    row in the material table
  *  8  u16 u, v        atlas coordinates, 0 to 65535 across the atlas
@@ -14,17 +16,43 @@ import java.nio.ByteBuffer;
  * 16  u8  block, sky  light, 0 to 240 as in Minecraft's lightmap coordinates
  * 18  u8  occlusion   ambient occlusion, 255 = none
  * 19  u8  flags       {@link #FLAG_CUTOUT} and the rest
- * 20  i8  nx, ny      normal, octahedral
- * 22  u8  tangent     angle of the tangent around the normal, 256 steps to the turn
- * 23  u8  reserved    zero
- * 24  u16 u, v        the atlas coordinates of the quad's opposite corner: with this vertex's own they bound the part
- *                     of the texture the quad shows, which parallax mapping must stay inside
+ *
+ * quad's record (four 32-bit words):
+ *  0  i8  nx, ny      corner 0's normal, octahedral ({@link #packNormal})
+ *  2  i8  nx, ny      corner 2's normal
+ *  4  u8  tangent     angle of the tangent around the normal, 256 steps to the turn
+ *  5  u8  reserved    zero, three of them
+ *  8  u16 u, v        the least atlas coordinates of corners 0 and 2
+ * 12  u16 u, v        the greatest: the two corners are diagonally opposite, so together they bound the part of the
+ *                     texture the quad shows, which parallax mapping must stay inside
  * </pre>
  *
+ * A mesh on the CPU is one buffer of all its quads' vertices, four to a quad, followed by all their records in the same
+ * order ({@link #recordsOffset}). On the GPU the vertices are in the geometry arena's buffers and the records in a buffer
+ * beside each (terrain.GeometryArena), which the vertex shaders read by the quad's number.
+ * <p>
+ * Why a corner's normal can go in its quad's record: every output of the vertex shaders taken from it is flat, and with
+ * OpenGL's last-vertex convention and the quads' indices (0, 1, 2 and 2, 3, 0) a flat output is taken from corner 2 for
+ * the first triangle and corner 0 for the second; corners 1 and 3 never give one. Corners 1 and 2 are given corner 2's
+ * normal, and 3 and 0 corner 0's. The one smooth use of the normal (the game's shading of blended terrain) sees the same
+ * at every corner of a quad whose corners share a normal, as every block's and fluid's do.
+ * <p>
  * The shaders' decoding of this lives in {@code lib/terrain_frame.glsl} and {@code lib/terrain_vertex.glsl}; the two must be changed together.
  */
 public final class TerrainVertex {
-	public static final int BYTES = 28;
+	/** A vertex's bytes. */
+	public static final int BYTES = 20;
+	/** The bytes of a quad's four vertices. */
+	public static final int QUAD_VERTEX_BYTES = 4 * BYTES;
+	/** The bytes of a quad's record. */
+	public static final int RECORD_BYTES = 16;
+	/** The bytes of a quad in a mesh, its four vertices and its record. */
+	public static final int MESH_QUAD_BYTES = QUAD_VERTEX_BYTES + RECORD_BYTES;
+	/**
+	 * The storage block the vertex shaders read the records from (lib/terrain_vertex.glsl): each draw binds there the
+	 * records beside the buffer its vertices are in (terrain.GeometryArena.records).
+	 */
+	public static final int RECORDS_BINDING = 4;
 
 	/** Position range: models may extend this far outside the section. */
 	public static final float POSITION_MIN = -2.0f, POSITION_MAX = 18.0f;
@@ -81,9 +109,9 @@ public final class TerrainVertex {
 		return false;
 	}
 
-	/** Writes one vertex at {@code at}. Colours and light are 0 to 255; {@code occlusion} and {@code normal} are 0 to 1 and unit length. */
+	/** Writes one vertex at {@code at}. Colours and light are 0 to 255; {@code occlusion} is 0 to 1. */
 	public static void put(ByteBuffer out, int at, float x, float y, float z, int material, float u, float v, int red, int green, int blue,
-		int alpha, int blockLight, int skyLight, float occlusion, int flags, float nx, float ny, float nz, int tangent) {
+		int alpha, int blockLight, int skyLight, float occlusion, int flags) {
 		out.putShort(at, packPosition(x));
 		out.putShort(at + 2, packPosition(y));
 		out.putShort(at + 4, packPosition(z));
@@ -98,20 +126,74 @@ public final class TerrainVertex {
 		out.put(at + 17, (byte) Math.min(255, Math.max(0, skyLight)));
 		out.put(at + 18, (byte) Math.round(Math.min(1, Math.max(0, occlusion)) * 255));
 		out.put(at + 19, (byte) flags);
-		int normal = packNormal(nx, ny, nz);
-		out.put(at + 20, (byte) (normal & 0xFF));
-		out.put(at + 21, (byte) (normal >> 8));
-		out.put(at + 22, (byte) tangent);
-		out.put(at + 23, (byte) 0);
-		// the opposite corner is written when the quad is complete (QuadWriter)
-		out.putShort(at + 24, packUnit(u));
-		out.putShort(at + 26, packUnit(v));
 	}
 
-	/** Sets the atlas coordinates of the quad's opposite corner in the vertex at {@code at}. */
-	public static void putOppositeUv(ByteBuffer out, int at, float u, float v) {
-		out.putShort(at + 24, packUnit(u));
-		out.putShort(at + 26, packUnit(v));
+	/** How many whole quads a mesh holds (its vertices, then its records); 0 for none. */
+	public static int quads(ByteBuffer mesh) {
+		return mesh == null ? 0 : mesh.capacity() / MESH_QUAD_BYTES;
+	}
+
+	/** How many vertices a mesh holds, four to each of its {@link #quads}. */
+	public static int vertices(ByteBuffer mesh) {
+		return quads(mesh) * 4;
+	}
+
+	/** Where the records begin in a mesh of this many quads: after all their vertices. */
+	public static int recordsOffset(int quads) {
+		return quads * QUAD_VERTEX_BYTES;
+	}
+
+	/** Where quad {@code quad}'s record is in a mesh of {@code quads} quads. */
+	public static int recordAt(int quads, int quad) {
+		return recordsOffset(quads) + quad * RECORD_BYTES;
+	}
+
+	/**
+	 * Writes a quad's record at {@code at}.
+	 *
+	 * @param normal0 corner 0's normal, as {@link #packNormal} gives it; {@code normal2} corner 2's
+	 * @param tangent as {@link #packTangent} gives it
+	 * @param uv0     corner 0's atlas coordinates as stored in its vertex (u in the low 16 bits, v in the high); {@code uv2}
+	 *                corner 2's
+	 */
+	public static void putRecord(ByteBuffer out, int at, int normal0, int normal2, int tangent, int uv0, int uv2) {
+		int u0 = uv0 & 0xFFFF, v0 = uv0 >>> 16, u2 = uv2 & 0xFFFF, v2 = uv2 >>> 16;
+		out.putInt(at, normal0 & 0xFFFF | (normal2 & 0xFFFF) << 16);
+		out.putInt(at + 4, tangent & 0xFF);
+		out.putInt(at + 8, Math.min(u0, u2) | Math.min(v0, v2) << 16);
+		out.putInt(at + 12, Math.max(u0, u2) | Math.max(v0, v2) << 16);
+	}
+
+	/** The packed normal ({@link #packNormal}) the vertex shaders give a corner (0 to 3) of the quad whose record is at {@code at}. */
+	public static int recordNormal(ByteBuffer mesh, int at, int corner) {
+		int both = mesh.getInt(at);
+		return corner == 1 || corner == 2 ? both >>> 16 : both & 0xFFFF;
+	}
+
+	/** The packed tangent ({@link #packTangent}) of the quad whose record is at {@code at}. */
+	public static int recordTangent(ByteBuffer mesh, int at) {
+		return mesh.getInt(at + 4) & 0xFF;
+	}
+
+	/**
+	 * The part of the atlas the quad whose record is at {@code at} shows, as stored, 0 to 65535: its least u, least v,
+	 * greatest u and greatest v, into {@code out}.
+	 */
+	public static void recordUvBounds(ByteBuffer mesh, int at, int[] out) {
+		int low = mesh.getInt(at + 8), high = mesh.getInt(at + 12);
+		out[0] = low & 0xFFFF;
+		out[1] = low >>> 16;
+		out[2] = high & 0xFFFF;
+		out[3] = high >>> 16;
+	}
+
+	/**
+	 * Copies quad {@code fromQuad} of a mesh of {@code fromQuads} quads, its vertices and its record, to be quad
+	 * {@code toQuad} of a mesh of {@code toQuads} quads.
+	 */
+	public static void copyQuad(ByteBuffer from, int fromQuads, int fromQuad, ByteBuffer to, int toQuads, int toQuad) {
+		to.put(toQuad * QUAD_VERTEX_BYTES, from, fromQuad * QUAD_VERTEX_BYTES, QUAD_VERTEX_BYTES);
+		to.put(recordAt(toQuads, toQuad), from, recordAt(fromQuads, fromQuad), RECORD_BYTES);
 	}
 
 	public static short packPosition(float blocks) {
@@ -123,7 +205,8 @@ public final class TerrainVertex {
 		return (packed & 0xFFFF) / POSITION_SCALE + POSITION_MIN;
 	}
 
-	private static short packUnit(float value) {
+	/** A number from 0 to 1 as 16 bits, as atlas coordinates are stored. */
+	public static short packUnit(float value) {
 		return (short) Math.round(Math.min(1, Math.max(0, value)) * 65535);
 	}
 

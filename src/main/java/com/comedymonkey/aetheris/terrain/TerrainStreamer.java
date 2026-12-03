@@ -116,10 +116,13 @@ public final class TerrainStreamer implements AutoCloseable {
 	}
 
 	/**
-	 * A hash of what a solid mesh's shadow depends on: every vertex's place, material, atlas coordinates, flags, normal,
-	 * tangent and texture bounds, and not its tint, light or ambient occlusion. A section is stored again with the same
-	 * blocks whenever the light changes in or beside it (a lamp's light update marks 27 sections), and only its light has
-	 * changed: with the same shape, the shadow pictures it is in are still right (review LMP3).
+	 * A hash of what a solid mesh's shadow depends on: every vertex's place, material, atlas coordinates and flags, and
+	 * every quad's record (its normals, tangent and texture bounds), and not its tint, light or ambient occlusion. A
+	 * section is stored again with the same blocks whenever the light changes in or beside it (a lamp's light update marks
+	 * 27 sections), and only its light has changed: with the same shape, the shadow pictures it is in are still right
+	 * (review LMP3).
+	 *
+	 * @param vertices how many vertices the mesh has: all of them, so that its records follow them
 	 */
 	static long shapeOf(ByteBuffer quads, int vertices) {
 		long h = 0x9E3779B97F4A7C15L ^ vertices;
@@ -127,7 +130,12 @@ public final class TerrainStreamer implements AutoCloseable {
 			int at = v * TerrainVertex.BYTES;
 			h = mixShape(h, quads.getLong(at));
 			h = mixShape(h, quads.getInt(at + 8) & 0xFFFFFFFFL | (long) (quads.get(at + 19) & 0xFF) << 32);
-			h = mixShape(h, quads.getLong(at + 20));
+		}
+		int count = vertices / 4;
+		for (int quad = 0; quad < count; quad++) {
+			int at = TerrainVertex.recordAt(count, quad);
+			h = mixShape(h, quads.getLong(at));
+			h = mixShape(h, quads.getLong(at + 8));
 		}
 		return h;
 	}
@@ -211,7 +219,7 @@ public final class TerrainStreamer implements AutoCloseable {
 	private double cameraBlockX, cameraBlockY, cameraBlockZ;
 	/** Reused while sorting: one number per quad, its distance and its index together. */
 	private long[] sortKeys = new long[256];
-	private ByteBuffer sortScratch = ByteBuffer.allocateDirect(256 * 4 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
+	private ByteBuffer sortScratch = ByteBuffer.allocateDirect(256 * TerrainVertex.MESH_QUAD_BYTES).order(ByteOrder.nativeOrder());
 	private long resortsTotal;
 	private long meshedTotal;
 	private double meshMillisSmoothed;
@@ -219,8 +227,9 @@ public final class TerrainStreamer implements AutoCloseable {
 
 	public TerrainStreamer(GfxDevice device, Source source) {
 		this.source = source;
-		this.arena = new GeometryArena(device, ARENA_BLOCK_BYTES, TerrainVertex.BYTES);
-		this.blendedArena = new GeometryArena(device, BLENDED_ARENA_BLOCK_BYTES, TerrainVertex.BYTES);
+		// (ranges of whole quads, each with its record beside it: mesh.TerrainVertex)
+		this.arena = new GeometryArena(device, ARENA_BLOCK_BYTES, TerrainVertex.QUAD_VERTEX_BYTES, "terrain/arena ", TerrainVertex.RECORD_BYTES);
+		this.blendedArena = new GeometryArena(device, BLENDED_ARENA_BLOCK_BYTES, TerrainVertex.QUAD_VERTEX_BYTES, "terrain/arena ", TerrainVertex.RECORD_BYTES);
 		this.uploads = new UploadRing(device, UPLOAD_RING_BYTES);
 		this.workerCount = Math.max(1, Runtime.getRuntime().availableProcessors() - 2);
 		AtomicInteger number = new AtomicInteger();
@@ -369,7 +378,10 @@ public final class TerrainStreamer implements AutoCloseable {
 		void accept(long section, GeometryArena.Range range, int vertices);
 	}
 
-	/** A section's blended quads as meshed, {@link #blendedVertices} vertices of them; null if it has none. Not to be changed. */
+	/**
+	 * A section's blended quads as meshed, {@link #blendedVertices} vertices of them and then their records
+	 * (mesh.TerrainVertex); null if it has none. Not to be changed.
+	 */
 	public ByteBuffer blendedQuads(long section) {
 		Stored entry = stored.get(section);
 		return entry == null ? null : entry.translucentQuads;
@@ -433,9 +445,19 @@ public final class TerrainStreamer implements AutoCloseable {
 		return arena.buffer(new GeometryArena.Range(block, 0, 0));
 	}
 
+	/** The records (mesh.TerrainVertex) of the quads in {@link #meshBuffer}, where the vertex shaders read them. */
+	public GpuBuffer meshRecords(int block) {
+		return arena.records(new GeometryArena.Range(block, 0, 0));
+	}
+
 	/** The GPU buffer that blended mesh ranges with this block number are in. */
 	public GpuBuffer blendedMeshBuffer(int block) {
 		return blendedArena.buffer(new GeometryArena.Range(block, 0, 0));
+	}
+
+	/** The records of the quads in {@link #blendedMeshBuffer}. */
+	public GpuBuffer blendedMeshRecords(int block) {
+		return blendedArena.records(new GeometryArena.Range(block, 0, 0));
 	}
 
 	private long distanceSquared(long section) {
@@ -482,7 +504,7 @@ public final class TerrainStreamer implements AutoCloseable {
 	/** @return false when the upload ring is full for this frame, having changed nothing */
 	private boolean store(Finished result) {
 		SectionMesh mesh = result.mesh;
-		long bytes = (long) (mesh.opaqueVertices() + mesh.translucentVertices()) * TerrainVertex.BYTES;
+		long bytes = (long) (TerrainVertex.quads(mesh.opaque()) + TerrainVertex.quads(mesh.translucent())) * TerrainVertex.MESH_QUAD_BYTES;
 		// (half the ring: an upload that does not fit before the ring's end costs the skipped tail as well as itself, and
 		// one larger than half could be refused for ever, with every mesh behind it)
 		if (bytes > uploads.capacity() / 2) {
@@ -497,19 +519,21 @@ public final class TerrainStreamer implements AutoCloseable {
 		}
 		GeometryArena.Range opaque = null, translucent = null;
 		if (mesh.opaque() != null) {
-			opaque = arena.allocate(mesh.opaque().capacity());
-			if (!uploads.upload(mesh.opaque(), arena.buffer(opaque), opaque.offset())) {
+			int quads = TerrainVertex.quads(mesh.opaque());
+			opaque = arena.allocate((long) quads * TerrainVertex.QUAD_VERTEX_BYTES);
+			if (!uploads.uploadMesh(mesh.opaque(), quads, arena, opaque)) {
 				arena.free(opaque);
 				return false;
 			}
 		}
 		float[] centres = null;
 		if (mesh.translucent() != null) {
-			translucent = blendedArena.allocate(mesh.translucent().capacity());
+			int quads = TerrainVertex.quads(mesh.translucent());
+			translucent = blendedArena.allocate((long) quads * TerrainVertex.QUAD_VERTEX_BYTES);
 			// blended quads must be drawn farthest first, so they go up already in order for where the camera is now
 			centres = result.centres;
 			ByteBuffer sorted = sortedFarthestFirst(result.section, mesh.translucent(), centres);
-			if (!uploads.upload(sorted, mesh.translucent().capacity(), blendedArena.buffer(translucent), translucent.offset())) {
+			if (!uploads.uploadMesh(sorted, quads, blendedArena, translucent)) {
 				// the opaque half's copy is already issued into a range that is now given back: harmless, nothing reads it
 				blendedArena.free(translucent);
 				if (opaque != null)
@@ -552,7 +576,7 @@ public final class TerrainStreamer implements AutoCloseable {
 
 	/** The centre of each quad of a mesh, in the section's own coordinates. */
 	private static float[] quadCentres(ByteBuffer quads) {
-		int count = quads.capacity() / (4 * TerrainVertex.BYTES);
+		int count = TerrainVertex.quads(quads);
 		float[] centres = new float[count * 3];
 		for (int quad = 0; quad < count; quad++)
 			for (int axis = 0; axis < 3; axis++) {
@@ -566,7 +590,8 @@ public final class TerrainStreamer implements AutoCloseable {
 
 	/**
 	 * A section's translucent quads in the order they must be drawn for where the camera is: farthest first, so nearer
-	 * ones blend over those behind them. The result is in a buffer reused by the next call.
+	 * ones blend over those behind them, each with its record, laid out as the mesh is (mesh.TerrainVertex). The result is
+	 * in a buffer reused by the next call.
 	 */
 	private ByteBuffer sortedFarthestFirst(long section, ByteBuffer quads, float[] centres) {
 		int count = centres.length / 3;
@@ -582,11 +607,8 @@ public final class TerrainStreamer implements AutoCloseable {
 			sortKeys[quad] = (long) Float.floatToRawIntBits(dx * dx + dy * dy + dz * dz) << 32 | quad;
 		}
 		java.util.Arrays.sort(sortKeys, 0, count);
-		int quadBytes = 4 * TerrainVertex.BYTES;
-		for (int place = 0; place < count; place++) {
-			int quad = (int) sortKeys[count - 1 - place];
-			sortScratch.put(place * quadBytes, quads, quad * quadBytes, quadBytes);
-		}
+		for (int place = 0; place < count; place++)
+			TerrainVertex.copyQuad(quads, count, (int) sortKeys[count - 1 - place], sortScratch, count, place);
 		return sortScratch;
 	}
 
@@ -633,7 +655,7 @@ public final class TerrainStreamer implements AutoCloseable {
 		for (int i = 0; i < found; i++) {
 			Stored mesh = stored.get(due[i]);
 			ByteBuffer sorted = sortedFarthestFirst(due[i], mesh.translucentQuads, mesh.translucentCentres);
-			if (!uploads.upload(sorted, mesh.translucentQuads.capacity(), blendedArena.buffer(mesh.translucent), mesh.translucent.offset())) {
+			if (!uploads.uploadMesh(sorted, mesh.translucentVertices / 4, blendedArena, mesh.translucent)) {
 				resortsSettled = false;
 				return;
 			}

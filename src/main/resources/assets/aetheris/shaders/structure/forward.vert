@@ -29,13 +29,15 @@ void main() {
 	vStill = 0.0;
 	vOpen = 0.0;
 	gl_Position = uViewProjection * vec4(vPosition, 1.0);
-	vec3 normal = unpackNormal(aNormal);
+	vec3 normal = unpackNormal(terrainNormal());
 	vTangent = structureDirection(terrainTangent(normal));
 	vNormal = structureDirection(normal);
 	vHandedness = (aFlags & FLAG_MIRRORED) != 0u ? -1.0 : 1.0;
 	vColor = aColor;
 	vOcclusion = aOcclusion;
 	vec2 light = structureLight();
+	// (at corners 1 and 3 with the normals of corners 2 and 0, the same for any quad whose corners share a normal:
+	// lib/terrain_vertex.glsl, terrainNormal)
 	vVanillaShade = aOcclusion * faceShade(vNormal, (aFlags & FLAG_UNSHADED) != 0u) * lightmapColor(uLightmap, light).rgb;
 	vLight = light / 255.0;
 	vUv = aUv;

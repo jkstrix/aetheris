@@ -67,7 +67,7 @@ public final class MovingStructures implements AutoCloseable {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	/** One draw's numbers in the storage buffer lib/structure_draw.glsl reads: a mat4 and a vec4. */
 	static final int DRAW_BYTES = 80;
-	private static final int COMMAND_BYTES = 20, QUAD_BYTES = 4 * TerrainVertex.BYTES;
+	private static final int COMMAND_BYTES = 20;
 	/** Moving structures are small beside the terrain: buffers of this size hold dozens of airships. */
 	private static final long ARENA_BLOCK_BYTES = 16L << 20, BLENDED_ARENA_BLOCK_BYTES = 4L << 20, UPLOAD_RING_BYTES = 16L << 20;
 	/** How many parts may have their blended quads put in a new order in one frame, and how far the eye must move first. */
@@ -193,8 +193,10 @@ public final class MovingStructures implements AutoCloseable {
 		// (where the glass and water are, for the tracer's late rays: drawn with the same vertex shader, so they lie exactly
 		// where they are drawn for the picture)
 		this.seeThroughProgram = program(shaders, "structure/see-through", "structure/forward.vert", "trace/seethrough.frag");
-		this.opaqueArena = new GeometryArena(device, ARENA_BLOCK_BYTES, TerrainVertex.BYTES, "structures/arena ");
-		this.blendedArena = new GeometryArena(device, BLENDED_ARENA_BLOCK_BYTES, TerrainVertex.BYTES, "structures/blended arena ");
+		// (ranges of whole quads, each with its record beside it, as the terrain's: mesh.TerrainVertex)
+		this.opaqueArena = new GeometryArena(device, ARENA_BLOCK_BYTES, TerrainVertex.QUAD_VERTEX_BYTES, "structures/arena ", TerrainVertex.RECORD_BYTES);
+		this.blendedArena = new GeometryArena(device, BLENDED_ARENA_BLOCK_BYTES, TerrainVertex.QUAD_VERTEX_BYTES, "structures/blended arena ",
+			TerrainVertex.RECORD_BYTES);
 		AtomicInteger number = new AtomicInteger();
 		// (two: a structure's parts come all at once when it is first seen, and are few beside the terrain's sections)
 		this.workers = Executors.newFixedThreadPool(2, job -> {
@@ -398,27 +400,29 @@ public final class MovingStructures implements AutoCloseable {
 	 * @return false, with nothing changed, when the upload ring has no room left this frame
 	 */
 	private boolean store(Part part, SectionMesh mesh, double cameraX, double cameraY, double cameraZ) {
-		long bytes = (long) (mesh.opaqueVertices() + mesh.translucentVertices()) * TerrainVertex.BYTES;
+		long bytes = (long) (TerrainVertex.quads(mesh.opaque()) + TerrainVertex.quads(mesh.translucent())) * TerrainVertex.MESH_QUAD_BYTES;
 		if (bytes > uploads.capacity() / 2) {
 			LOGGER.warn("A moving structure's part has {} MB of mesh, more than can be uploaded at once; it is left out", bytes >> 20);
 			mesh = new SectionMesh(null, null, 0);
 		}
 		GeometryArena.Range opaque = null, blended = null;
 		if (mesh.opaque() != null && mesh.opaqueVertices() >= 4) {
-			opaque = opaqueArena.allocate(mesh.opaque().capacity());
-			if (!uploads.upload(mesh.opaque(), opaqueArena.buffer(opaque), opaque.offset())) {
+			int quads = TerrainVertex.quads(mesh.opaque());
+			opaque = opaqueArena.allocate((long) quads * TerrainVertex.QUAD_VERTEX_BYTES);
+			if (!uploads.uploadMesh(mesh.opaque(), quads, opaqueArena, opaque)) {
 				opaqueArena.free(opaque);
 				return false;
 			}
 		}
 		float[] centres = null;
 		if (mesh.translucent() != null && mesh.translucentVertices() >= 4) {
-			blended = blendedArena.allocate(mesh.translucent().capacity());
+			int quads = TerrainVertex.quads(mesh.translucent());
+			blended = blendedArena.allocate((long) quads * TerrainVertex.QUAD_VERTEX_BYTES);
 			centres = QuadOrder.centres(mesh.translucent(), mesh.translucentVertices());
 			// put in order for where the eye is now, as the terrain's blended quads go up
 			double[] eye = eyeIn(part, cameraX, cameraY, cameraZ);
 			ByteBuffer sorted = order.farthestFirst(mesh.translucent(), centres, (float) eye[0], (float) eye[1], (float) eye[2]);
-			if (!uploads.upload(sorted, mesh.translucent().capacity(), blendedArena.buffer(blended), blended.offset())) {
+			if (!uploads.uploadMesh(sorted, quads, blendedArena, blended)) {
 				// (the solid half's copy is already on its way into a range now given back: harmless, nothing reads it)
 				blendedArena.free(blended);
 				if (opaque != null)
@@ -476,7 +480,7 @@ public final class MovingStructures implements AutoCloseable {
 				if (!Double.isNaN(part.sortedX) && dx * dx + dy * dy + dz * dz < RESORT_DISTANCE * RESORT_DISTANCE)
 					continue;
 				ByteBuffer sorted = order.farthestFirst(part.mesh.translucent(), part.centres, (float) eye[0], (float) eye[1], (float) eye[2]);
-				if (!uploads.upload(sorted, part.blendedVertices * TerrainVertex.BYTES, blendedArena.buffer(part.blended), part.blended.offset()))
+				if (!uploads.uploadMesh(sorted, part.blendedVertices / 4, blendedArena, part.blended))
 					return;
 				part.sortedX = eye[0];
 				part.sortedY = eye[1];
@@ -836,8 +840,9 @@ public final class MovingStructures implements AutoCloseable {
 			while (end < count && (blended ? passParts.get(end).blended : passParts.get(end).opaque).block() == first.block())
 				end++;
 			GeometryArena arena = blended ? blendedArena : opaqueArena;
+			// (with the records of the quads in that buffer, which the vertex shaders read: lib/terrain_vertex.glsl)
 			device.drawIndexedIndirect(target, program, layout, arena.buffer(first), indices, commands, (long) start * COMMAND_BYTES, end - start, textures,
-				drawStorage, uniforms, state);
+				List.of(drawStorage.get(0), new BufferBinding(TerrainVertex.RECORDS_BINDING, arena.records(first))), uniforms, state);
 			start = end;
 		}
 		partsDrawnThisFrame += count;

@@ -24,7 +24,8 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
 
 /**
  * The geometry arena's buffers can come from elsewhere (a ray tracer's memory, shared with Vulkan), and the meshes
- * already held move there and back with every range where it was (GeometryArena.setSource).
+ * already held move there and back with every range where it was (GeometryArena.setSource). The quads' records beside
+ * them stay in the device's own buffers.
  */
 class ArenaSourceTest {
 	private final FakeDevice device = new FakeDevice(new MemoryBudget(1 << 30));
@@ -55,26 +56,36 @@ class ArenaSourceTest {
 
 	@Test
 	void meshesMoveIntoBuffersFromTheNewSourceAndBackWithEveryRangeWhereItWas() {
-		try (GeometryArena arena = new GeometryArena(device, 1024, 28)) {
-			GeometryArena.Range first = arena.allocate(280), second = arena.allocate(560), large = arena.allocate(2048);
+		try (GeometryArena arena = new GeometryArena(device, 1024, TerrainVertex.QUAD_VERTEX_BYTES, "terrain/arena ", TerrainVertex.RECORD_BYTES)) {
+			GeometryArena.Range first = arena.allocate(240), second = arena.allocate(560), large = arena.allocate(2080);
 			fill(arena, first, 100);
 			fill(arena, second, 2000);
 			fill(arena, large, 70000);
 			GpuBuffer ownFirst = arena.buffer(first), ownLarge = arena.buffer(large);
+			GpuBuffer records = arena.records(first), largeRecords = arena.records(large);
+			assertSame(records, arena.records(second), "two ranges in one buffer share its records");
+			assertEquals(13 * 16, records.sizeBytes(), "a record for each whole quad the buffer has room for, and one for the part left over");
+			assertEquals(26 * 16, largeRecords.sizeBytes());
+			assertEquals(0, second.offset() % 80, "ranges begin at whole quads");
+			assertEquals(second.offset() / 80 * 16, arena.recordOffset(second));
+			assertEquals(7 * 16, arena.recordBytes(second));
 
 			arena.setSource(shared);
 			assertEquals(2, made.size(), "one for each buffer held");
 			assertSame(made.get(0), arena.buffer(first));
 			assertSame(made.get(0), arena.buffer(second), "two ranges in one buffer stay in one");
 			assertSame(made.get(1), arena.buffer(large));
-			assertEquals(2048, made.get(1).sizeBytes(), "a buffer made for one large mesh is moved at its own size");
+			assertEquals(2080, made.get(1).sizeBytes(), "a buffer made for one large mesh is moved at its own size");
 			assertHolds(arena, first, 100);
 			assertHolds(arena, second, 2000);
 			assertHolds(arena, large, 70000);
 			assertTrue(device.leaked().stream().noneMatch(label -> label.equals("buffer terrain/arena 0")), "the old buffers are closed");
+			assertSame(records, arena.records(first), "the records stay where they were");
+			assertSame(largeRecords, arena.records(large));
 
-			GeometryArena.Range later = arena.allocate(1000);
+			GeometryArena.Range later = arena.allocate(1040);
 			assertEquals(3, made.size(), "new buffers come from the new source");
+			assertTrue(arena.records(later) != null && !made.contains(arena.records(later)), "and their records from the device");
 			fill(arena, later, 5);
 
 			arena.setSource(null);
@@ -85,8 +96,22 @@ class ArenaSourceTest {
 			assertHolds(arena, large, 70000);
 			assertHolds(arena, later, 5);
 			assertNotSame(ownLarge, arena.buffer(large));
+			assertSame(records, arena.records(first));
 		}
 		assertEquals(List.of(), device.leaked(), "nothing is left behind");
+	}
+
+	@Test
+	void aBuffersRecordsGoWithIt() {
+		try (GeometryArena arena = new GeometryArena(device, 1024, TerrainVertex.QUAD_VERTEX_BYTES, "terrain/arena ", TerrainVertex.RECORD_BYTES)) {
+			GeometryArena.Range range = arena.allocate(160);
+			assertTrue(device.leaked().contains("buffer terrain/arena 0 records"));
+			arena.free(range);
+			assertEquals(List.of(), device.leaked(), "the buffer and its records are closed together");
+		}
+		try (GeometryArena arena = new GeometryArena(device, 1024, 28)) {
+			assertEquals(null, arena.records(arena.allocate(28)), "an arena made with no records keeps none");
+		}
 	}
 
 	@Test
@@ -137,6 +162,12 @@ class ArenaSourceTest {
 			device.readBuffer(streamer.meshBuffer(stored.get(0).block()), stored.get(0).offset(), read);
 			for (int quad = 0; quad < 5; quad++)
 				assertEquals(quad >= 3, (read.get(quad * 4 * TerrainVertex.BYTES + 19) & TerrainVertex.FLAG_CUTOUT) != 0, "quad " + quad + " as it lies in the buffer");
+			ByteBuffer records = ByteBuffer.allocateDirect(5 * TerrainVertex.RECORD_BYTES).order(ByteOrder.nativeOrder());
+			device.readBuffer(streamer.meshRecords(stored.get(0).block()), stored.get(0).offset() / TerrainVertex.QUAD_VERTEX_BYTES * TerrainVertex.RECORD_BYTES,
+				records);
+			int up = TerrainVertex.packNormal(0, 1, 0);
+			for (int quad = 0; quad < 5; quad++)
+				assertEquals(up | up << 16, records.getInt(quad * TerrainVertex.RECORD_BYTES), "quad " + quad + "'s record, beside it in the records");
 		}
 	}
 }

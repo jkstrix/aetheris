@@ -22,11 +22,11 @@ out vec3 vPosition;
 void main() {
 	vPosition = structurePosition();
 	gl_Position = uViewProjection * vec4(vPosition, 1.0);
-	vUvBounds = vec4(min(aUv, aOppositeUv), max(aUv, aOppositeUv));
+	vUvBounds = terrainUvBounds();
 	vUv = aUv;
 	vColor = aColor;
 	vOcclusion = aOcclusion;
-	vec3 normal = unpackNormal(aNormal);
+	vec3 normal = unpackNormal(terrainNormal());
 	// (the tangent is worked out in the part's own frame, where the mesher made it, and turned with the normal)
 	vTangent = structureDirection(terrainTangent(normal));
 	vNormal = structureDirection(normal);

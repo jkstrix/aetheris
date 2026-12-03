@@ -80,7 +80,7 @@ class QuadGroupsTest {
 			quad(writer, corners, 2, q[2] == ocean ? ocean : q[2], q[1]);
 		}
 		ByteBuffer mesh = writer.takeCutoutLast();
-		int quads = mesh.capacity() / (4 * TerrainVertex.BYTES);
+		int quads = TerrainVertex.quads(mesh);
 		assertEquals(written.length, quads, "every quad is kept");
 		int[] groups = new int[quads];
 		int[] kinds = new int[quads];

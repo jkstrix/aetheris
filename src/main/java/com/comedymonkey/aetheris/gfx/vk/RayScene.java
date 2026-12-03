@@ -89,11 +89,11 @@ import com.comedymonkey.aetheris.terrain.StructureBook;
  * where the game's own terrain is drawn they are passed by, as far terrain is not drawn there. Windows only.
  */
 final class RayScene {
-	/** A vertex, here as in the arena: mesh.TerrainVertex's 28 bytes. */
+	/** A vertex, here as in the arena: mesh.TerrainVertex's 20 bytes (the quads' records, kept apart, are not needed here). */
 	private static final int VERTEX_BYTES = TerrainVertex.BYTES;
 	/**
 	 * How the structures read a vertex's position: its first four unsigned 16-bit numbers, of which the fourth (the
-	 * material) is not used, 28 bytes apart. The card must say it can build from this; see the constructor.
+	 * material) is not used, 20 bytes apart. The card must say it can build from this; see the constructor.
 	 */
 	private static final int VERTEX_FORMAT = VK_FORMAT_R16G16B16A16_UNORM;
 	/**
@@ -1016,7 +1016,10 @@ final class RayScene {
 		return tinted;
 	}
 
-	/** Copies those of these blended quads that colour light to {@code to}, as they are. */
+	/**
+	 * Copies those of these blended quads that colour light to {@code to}: their vertices as they are, from the start of
+	 * the mesh (mesh.TerrainVertex; the records that follow the vertices in the mesh are not wanted here).
+	 */
 	static void copyTinted(long from, int quads, long to) {
 		for (int quad = 0; quad < quads; quad++) {
 			long first = from + (long) quad * 4 * VERTEX_BYTES;

@@ -38,7 +38,7 @@ class CutoutOrderTest {
 		for (int number = 0; number < holes.length; number++)
 			quad(writer, number, holes[number] == 1 ? TerrainVertex.FLAG_CUTOUT | TerrainVertex.FLAG_NO_MIPS : TerrainVertex.FLAG_EMITS);
 		ByteBuffer mesh = writer.takeCutoutLast();
-		assertEquals(holes.length * 4 * TerrainVertex.BYTES, mesh.capacity(), "every quad is kept");
+		assertEquals(holes.length * TerrainVertex.MESH_QUAD_BYTES, mesh.capacity(), "every quad is kept");
 		int[] expected = {0, 2, 5, 6, 1, 3, 4};
 		for (int quad = 0; quad < expected.length; quad++) {
 			assertEquals(expected[quad], number(mesh, quad), "quad " + quad);
@@ -57,9 +57,11 @@ class CutoutOrderTest {
 			quad(writer, 8, 0);
 		}
 		ByteBuffer before = plain.take(), after = ordered.takeCutoutLast();
-		int quadBytes = 4 * TerrainVertex.BYTES;
+		int quadBytes = TerrainVertex.QUAD_VERTEX_BYTES, record = TerrainVertex.RECORD_BYTES;
 		assertEquals(before.slice(quadBytes, quadBytes), after.slice(0, quadBytes), "the quad with no holes, byte for byte");
 		assertEquals(before.slice(0, quadBytes), after.slice(quadBytes, quadBytes), "the quad with holes, byte for byte");
+		assertEquals(before.slice(TerrainVertex.recordAt(2, 1), record), after.slice(TerrainVertex.recordAt(2, 0), record), "and their records with them");
+		assertEquals(before.slice(TerrainVertex.recordAt(2, 0), record), after.slice(TerrainVertex.recordAt(2, 1), record));
 	}
 
 	/** A floor quad as {@link #quad}, with a material of its own. */
@@ -120,7 +122,7 @@ class CutoutOrderTest {
 		SectionMesh mesh = new SectionMesh(writer.take(), null, 0);
 		assertEquals(4, mesh.opaqueSolidVertices(), "a solid quad after one with holes is asked about with them, never the other way about");
 		assertEquals(0, new SectionMesh(null, null, 0).opaqueSolidVertices(), "no opaque mesh, no solid quads");
-		ByteBuffer allSolid = ByteBuffer.allocateDirect(8 * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
+		ByteBuffer allSolid = ByteBuffer.allocateDirect(2 * TerrainVertex.MESH_QUAD_BYTES).order(ByteOrder.nativeOrder());
 		assertEquals(8, new SectionMesh(allSolid, null, 0).opaqueSolidVertices(), "all of a mesh with no holes");
 	}
 }

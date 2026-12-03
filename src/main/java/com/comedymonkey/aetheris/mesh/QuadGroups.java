@@ -82,7 +82,7 @@ public final class QuadGroups {
 	 */
 	public static int[] ends(ByteBuffer quads, int quadCount) {
 		int plain = 0, solid;
-		int quadBytes = 4 * TerrainVertex.BYTES;
+		int quadBytes = TerrainVertex.QUAD_VERTEX_BYTES;
 		while (plain < quadCount && !TerrainVertex.quadMayDiscard(quads, plain * quadBytes))
 			plain++;
 		solid = plain;
@@ -97,7 +97,7 @@ public final class QuadGroups {
 
 	/** Writes the ends of the first six groups of the quads from {@code from} to {@code to} into {@code ends} at {@code at}. */
 	private static void group(ByteBuffer quads, int from, int to, int[] ends, int at) {
-		int quadBytes = 4 * TerrainVertex.BYTES, last = 0;
+		int quadBytes = TerrainVertex.QUAD_VERTEX_BYTES, last = 0;
 		for (int quad = from; quad < to; quad++) {
 			int group = of(quads, quad * quadBytes);
 			if (group < last) {

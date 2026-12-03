@@ -14,9 +14,9 @@ layout(local_size_x = 8, local_size_y = 8) in;
 // in it and neither used, the street's by 3.7 ms).
 #define LAMP_WALK %WALK%
 
-// Vertices as the engine keeps them (mesh.TerrainVertex), where the geometry arena has them or in a copy: seven words
-// each (x and y; z and the material; place in the atlas; tint; block light, sky light, occlusion and flags; normal and
-// tangent; the opposite corner's place in the atlas)
+// Vertices as the engine keeps them (mesh.TerrainVertex), where the geometry arena has them or in a copy: five words
+// each (x and y; z and the material; place in the atlas; tint; block light, sky light, occlusion and flags). The quads'
+// records, which the arena keeps apart, are not read here.
 layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Vertices {
 	uint word[];
 };
@@ -126,7 +126,7 @@ const uint MARK_EVEN = 0x400u;
 // record (far.render.FarRayMesh.records: what the quad says of itself, sixteen bits a corner, corners 0 and 1 in the
 // first word and 2 and 3 in the second), which is what the table gives for far terrain in place of its vertices
 const uint KIND_HOLED = 1u, KIND_TINTS = 2u, KIND_FAR = 3u;
-const uint WORDS = 7u;
+const uint WORDS = 5u;
 const uint FAR_RECORD_WORDS = 2u;
 // which way each face of far terrain's boxes faces, outwards (far.render.FarMesher.FACE_*)
 const vec3 FAR_NORMALS[6] = vec3[6](vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0),

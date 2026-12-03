@@ -211,12 +211,12 @@ class TracedSunTest {
 
 	// ---- quads
 
-	/** Quads of one block's top face, each with these flags, packed as the terrain's are. */
+	/** Quads of one block's top face, each with these flags, packed as the terrain's are (their records, after them, nought). */
 	private static ByteBuffer quads(int... flags) {
-		ByteBuffer quads = ByteBuffer.allocateDirect(flags.length * QUAD).order(ByteOrder.nativeOrder());
+		ByteBuffer quads = ByteBuffer.allocateDirect(flags.length * TerrainVertex.MESH_QUAD_BYTES).order(ByteOrder.nativeOrder());
 		for (int quad = 0; quad < flags.length; quad++)
 			for (int corner = 0; corner < 4; corner++)
-				TerrainVertex.put(quads, quad * QUAD + corner * VERTEX, corner & 1, 1, corner >> 1, quad, 0, 0, 255, 255, 255, 128, 0, 240, 1, flags[quad], 0, 1, 0, 0);
+				TerrainVertex.put(quads, quad * QUAD + corner * VERTEX, corner & 1, 1, corner >> 1, quad, 0, 0, 255, 255, 255, 128, 0, 240, 1, flags[quad]);
 		return quads;
 	}
 

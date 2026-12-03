@@ -15,6 +15,11 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * one small buffer per section (docs/architecture/02-resource-management.md, section 3). A new buffer is added when the
  * existing ones are full, and released when its last mesh goes.
  * <p>
+ * An arena may keep a second buffer beside each, its records: so many bytes for each whole unit of its alignment (the
+ * terrain's: a quad's record, mesh.TerrainVertex, for each quad's four vertices), at the same place in the records as the
+ * unit is in its buffer ({@link #recordOffset}). The records are always the device's own buffers, whatever
+ * {@link #setSource} says: only the vertices are read by anything else.
+ * <p>
  * Called from the render thread only.
  */
 public final class GeometryArena implements AutoCloseable {
@@ -33,11 +38,20 @@ public final class GeometryArena implements AutoCloseable {
 
 	private static final class Block {
 		GpuBuffer buffer;
+		/** The block's records; null for an arena that keeps none. */
+		final GpuBuffer records;
 		final FreeListAllocator space;
 
-		Block(GpuBuffer buffer) {
+		Block(GpuBuffer buffer, GpuBuffer records) {
 			this.buffer = buffer;
+			this.records = records;
 			this.space = new FreeListAllocator(buffer.sizeBytes());
+		}
+
+		void close() {
+			buffer.close();
+			if (records != null)
+				records.close();
 		}
 	}
 
@@ -46,6 +60,8 @@ public final class GeometryArena implements AutoCloseable {
 	private final String label;
 	private final long blockBytes;
 	private final int alignment;
+	/** The bytes of records for each {@link #alignment} bytes of a buffer; 0 for none. */
+	private final int recordBytes;
 	/** Indexed by {@link Range#block}; an entry is null once its buffer has been released. */
 	private final List<Block> blocks = new ArrayList<>();
 	private long usedBytes;
@@ -54,7 +70,7 @@ public final class GeometryArena implements AutoCloseable {
 
 	/**
 	 * @param blockBytes the size of each buffer; a mesh larger than this gets a buffer of its own
-	 * @param alignment  ranges start at multiples of this (the vertex size, so a range's offset is a whole vertex index)
+	 * @param alignment  ranges start at multiples of this (a whole number of vertices, so a range's offset is a whole vertex index)
 	 */
 	public GeometryArena(GfxDevice device, long blockBytes, int alignment) {
 		this(device, blockBytes, alignment, "terrain/arena ");
@@ -62,10 +78,20 @@ public final class GeometryArena implements AutoCloseable {
 
 	/** @param label what its buffers are called, followed by each one's number */
 	public GeometryArena(GfxDevice device, long blockBytes, int alignment, String label) {
+		this(device, blockBytes, alignment, label, 0);
+	}
+
+	/**
+	 * @param alignment   ranges start at multiples of this, and are to be whole numbers of them
+	 * @param recordBytes the bytes of records each {@code alignment} bytes of a buffer has beside it ({@link #records}); 0
+	 *                    for none
+	 */
+	public GeometryArena(GfxDevice device, long blockBytes, int alignment, String label, int recordBytes) {
 		this.device = device;
 		this.label = label;
 		this.blockBytes = blockBytes;
 		this.alignment = alignment;
+		this.recordBytes = recordBytes;
 	}
 
 	public Range allocate(long bytes) {
@@ -79,7 +105,10 @@ public final class GeometryArena implements AutoCloseable {
 				return new Range(i, offset, bytes);
 			}
 		}
-		Block block = new Block(make(label + blocks.size(), Math.max(blockBytes, bytes)));
+		long size = Math.max(blockBytes, bytes);
+		Block block = new Block(make(label + blocks.size(), size), recordBytes == 0 ? null
+			: device.createBuffer(new BufferDesc(label + blocks.size() + " records", (size + alignment - 1) / alignment * recordBytes,
+				BufferUsage.GPU_ONLY, MemoryCategory.MESH)));
 		int index = blocks.indexOf(null);
 		if (index < 0) {
 			index = blocks.size();
@@ -99,7 +128,7 @@ public final class GeometryArena implements AutoCloseable {
 	 * Sets where buffers come from from now on, null for the device's own, and moves every buffer held to one from there:
 	 * each is copied on the GPU into a new one of the same size, which takes its place, and is then closed. Every range
 	 * stays where it was, in the buffer of the same number. Whoever made the old buffers must keep their memory until
-	 * the GPU has done the copies.
+	 * the GPU has done the copies. The records stay where they are, in the device's own buffers.
 	 */
 	public void setSource(BufferSource source) {
 		if (source == this.source)
@@ -121,7 +150,7 @@ public final class GeometryArena implements AutoCloseable {
 		block.space.free(range.offset());
 		usedBytes -= range.bytes();
 		if (block.space.isEmpty()) {
-			block.buffer.close();
+			block.close();
 			blocks.set(range.block(), null);
 		}
 	}
@@ -131,17 +160,32 @@ public final class GeometryArena implements AutoCloseable {
 		return blocks.get(range.block()).buffer;
 	}
 
+	/** The records beside the buffer a range is in; null for an arena that keeps none. */
+	public GpuBuffer records(Range range) {
+		return blocks.get(range.block()).records;
+	}
+
+	/** Where a range's records begin in {@link #records}: so many records for each whole unit of alignment before it. */
+	public long recordOffset(Range range) {
+		return range.offset() / alignment * recordBytes;
+	}
+
+	/** The bytes of records a range has. */
+	public long recordBytes(Range range) {
+		return range.bytes() / alignment * recordBytes;
+	}
+
 	/** Bytes of mesh stored. */
 	public long usedBytes() {
 		return usedBytes;
 	}
 
-	/** Bytes of buffer held, used or not. */
+	/** Bytes of buffer held, used or not, records with them. */
 	public long capacityBytes() {
 		long total = 0;
 		for (Block block : blocks)
 			if (block != null)
-				total += block.buffer.sizeBytes();
+				total += block.buffer.sizeBytes() + (block.records == null ? 0 : block.records.sizeBytes());
 		return total;
 	}
 
@@ -157,7 +201,7 @@ public final class GeometryArena implements AutoCloseable {
 	public void close() {
 		for (Block block : blocks)
 			if (block != null)
-				block.buffer.close();
+				block.close();
 		blocks.clear();
 		usedBytes = 0;
 	}

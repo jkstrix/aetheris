@@ -200,12 +200,12 @@ final class LampArithmetic {
 
 	/**
 	 * A terrain quad's hash for what lies near a lamp (the keeping shader's terrainHash): {@code words} the quad's four
-	 * vertices as they are kept, seven words each (mesh.TerrainVertex); {@code kind} 0 solid, 1 with holes, 2 stained glass.
+	 * vertices as they are kept, five words each (mesh.TerrainVertex); {@code kind} 0 solid, 1 with holes, 2 stained glass.
 	 */
 	static int terrainHash(int[] words, int kind, int sectionX, int sectionY, int sectionZ) {
 		int h = mixed(0x9e3779b9 ^ sectionX * 0x85ebca6b ^ sectionY * 0xc2b2ae35 ^ sectionZ * 0x27d4eb2f ^ kind);
 		for (int k = 0; k < 4; k++) {
-			int at = k * 7;
+			int at = k * 5;
 			h = mixed(h ^ words[at]);
 			h = mixed(h ^ (words[at + 1] & (kind == 1 ? 0xFFFFFFFF : 0xFFFF)) * 0x85ebca6b);
 			if (kind == 1)

@@ -44,11 +44,13 @@ public interface SunTracer extends AutoCloseable {
 	 *
 	 * @param meshBuffer    the arena buffer its solid mesh is in, one {@link #meshBuffers} gave; null for none
 	 * @param meshOffset    where in that buffer the mesh begins, in bytes: packed vertices, four to a quad
-	 *                      (mesh.TerrainVertex), not to be changed by anyone until the section is stored again or released
+	 *                      (mesh.TerrainVertex; the quads' records are kept apart, in buffers of the device's own), not to
+	 *                      be changed by anyone until the section is stored again or released
 	 * @param solidVertices how many vertices, from the first, are of quads with no holes
 	 * @param holedVertices how many follow them, of quads with holes (leaves, plants, torches, glass)
 	 * @param blended       the section's blended quads (stained glass and the like), which colour the light that passes
-	 *                      through them; null for none. Only read during the call
+	 *                      through them, as a mesh is laid out (their vertices from its start, then their records); null
+	 *                      for none. Only read during the call
 	 */
 	void sectionStored(long section, GpuBuffer meshBuffer, long meshOffset, int solidVertices, int holedVertices, ByteBuffer blended, int blendedCount);
 
@@ -61,8 +63,9 @@ public interface SunTracer extends AutoCloseable {
 	 * mesh is ready the old one, if there was one, goes on being shown.
 	 *
 	 * @param structure a number the caller chooses for it, its own to keep apart from others
-	 * @param vertices  its solid and cut-out quads, packed as the terrain's are (mesh.TerrainVertex), positions within the
-	 *                  range a section's may have; only read during the call
+	 * @param vertices  its solid and cut-out quads, packed as the terrain's are (mesh.TerrainVertex: their vertices from its
+	 *                  start, then their records), positions within the range a section's may have; only read during the
+	 *                  call
 	 * @param blended   its blended quads, which colour the light that passes through them; null for none. Only read
 	 *                  during the call
 	 */

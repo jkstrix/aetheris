@@ -67,12 +67,11 @@ class BendingTest {
 	private static void quad(ByteBuffer into, int index, float x, float y, float z, int flags, int material) {
 		float[][] corners = {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
 		for (int corner = 0; corner < 4; corner++)
-			TerrainVertex.put(into, index * QUAD + corner * VERTEX, x + corners[corner][0], y, z + corners[corner][1], material, 0, 0, 255, 255, 255, 255, 0, 240, 1, flags,
-				0, 1, 0, 0);
+			TerrainVertex.put(into, index * QUAD + corner * VERTEX, x + corners[corner][0], y, z + corners[corner][1], material, 0, 0, 255, 255, 255, 255, 0, 240, 1, flags);
 	}
 
 	private static ByteBuffer quads(int count) {
-		return ByteBuffer.allocateDirect(count * QUAD).order(ByteOrder.nativeOrder());
+		return ByteBuffer.allocateDirect(count * TerrainVertex.MESH_QUAD_BYTES).order(ByteOrder.nativeOrder());
 	}
 
 	@Test
