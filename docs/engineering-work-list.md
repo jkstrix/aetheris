@@ -400,6 +400,31 @@ ms); the OpenGL 0.5 ms and the pictures' 0.25 stay. With the switch off the ray 
 character; with it on it is compiled at run time (dev runs, as LMP20). Not yet run on the card: to measure (the street
 at night, west, with and without), run under the validation layer, and for the owner's eye in motion.
 
+### Batch 14's second sitting, 2026-12-03: LMP8 pays; the rest for the owner
+
+Merged into main (`6251df5`, pushed), switches off by default, measured alternated in one sitting:
+- **LMP8, resampled lamps** (`-Daetheris.resampledLamps`; `.exact` 0-3, default 2; `.rays` 1-2, default 1): each pixel
+  keeps exact rays for its two strongest lamps and for lamps recently seen through coloured glass, and draws one more by
+  weight from the rest, so a warp asks about 3 lamps where it asked 9 to 13 (why LMP4/LMP6 saved nothing: a warp's 32
+  pixels walk the list in step). Street at night, west: 79.3 to 93.5 fps (+18%), GPU 12.63 to 10.70 ms, sun and lamp
+  rays 3.29 to 1.25 ms; east: 83.5-87.3 to 89.9. Validation: nothing of it (only NGX's own frame-generation images, as
+  known, INT-15 part 3). With it on the ray shader is compiled at run time (dev runs only for now). **For the owner's
+  eye** (grain and how it settles); the strongest candidate of the day to switch on.
+- **The sun's shared steadying, made cheaper** (`79fa70f`): 0.08 ms off, 0.23 on (0.26-0.33 before the change): 0.15 ms
+  over the old pass, still a touch over the batch's 0.1. For the owner's eye in motion.
+- **DLSS Ray Reconstruction spike** (`611d4bb`; `-Daetheris.dlssRayReconstruction` runs only a self-test; bridge ABI 4,
+  DLL rebuilt from the local SDK): the self-test **passed on the owner's RTX 5090** (started in 1.65 s; a noisy pattern
+  denoised and brought up over 64 jittered frames, every judged pixel within 20 of 255 against noise of 24).
+  `nvngx_dlssd.dll` copied from the local SDK into `run-lead/aetheris/nvidia/` for it (release hash b49435ae...); no
+  download is offered for it. The full integration's plan, costs (about +1 to +1.8 ms a frame for the same rays, paying
+  only by cutting rays) and its effect on the approved looks: `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`.
+- **Opacity micromaps: broken when on**, off by default so harmless: the device was made without VK_KHR_synchronization2,
+  which the extension needs (API 1.2), and without the validation layer the device was lost about 3 s in, the tracer
+  then switching itself off (which made the switch-on runs look twice as fast). Being debugged.
+- One check run died at start-up in NeoForge's own mod loading ("Trying to access unbound value: ResourceKey
+  [minecraft:attribute / neoforge:swim_speed]", Aetheris not in the trace); the next run on the same code started: a
+  one-off of the loader's.
+
 ### Lava on the move and item lights, 2026-12-03: merged, on by default
 
 The owner's brief, done in its own session (branch `claude/lava-fall-item-lights-9a68cf`, merged as `9418f7a`; write-up
