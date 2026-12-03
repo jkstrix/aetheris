@@ -12,6 +12,7 @@ import com.comedymonkey.aetheris.gfx.api.DeviceLink;
 import com.comedymonkey.aetheris.gfx.api.FramebufferDesc;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuFramebuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.gfx.vk.Dlss;
@@ -20,6 +21,7 @@ import com.comedymonkey.aetheris.gfx.vk.DlssQuality;
 import com.comedymonkey.aetheris.gfx.vk.SharedDevices;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
+import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.comedymonkey.aetheris.upscale.Upscaler;
 
 /**
@@ -40,6 +42,13 @@ import com.comedymonkey.aetheris.upscale.Upscaler;
  * The colour is the frame's as it is after tone mapping, 0 to 1, so DLSS is made without its high-dynamic-range flag
  * (docs/phases/11-upscaling.md says why and what it costs).
  * <p>
+ * With the float scene (review SH15; terrain.TerrainRenderer.sceneFloatOn) the colour DLSS reads and the colour it writes
+ * are shared in sixteen-bit floats, not eight bits: DLSS is then given the world's finished picture as the float scene
+ * holds it, still 0 to 1 and so still without the high-dynamic-range flag, uncut, and what it makes goes into the
+ * upscaler's finished picture in floats, for motion blur and the last cut to eight bits (upscale.Upscaler.quantise). The
+ * formats are NGX's to be told, picture by picture, so nothing native changes. Frames that do not take the float scene
+ * give it the frame's eight bits in those floats, which is the same picture.
+ * <p>
  * All on the render thread. Close it before the engine's device: its shared pictures are charged to that device's budget.
  */
 final class DlssUpscaling implements AutoCloseable {
@@ -56,6 +65,8 @@ final class DlssUpscaling implements AutoCloseable {
 	 * once.
 	 */
 	static final boolean BIAS_MASK = Boolean.parseBoolean(System.getProperty("aetheris.dlssBiasMask", "true"));
+	/** The format of the colour DLSS reads and writes: sixteen-bit floats with the float scene (review SH15), eight bits otherwise. */
+	private static final TextureFormat COLOUR = TerrainRenderer.sceneFloatOn() ? TextureFormat.RGBA16F : TextureFormat.RGBA8;
 
 	private final GfxDevice gfx;
 	private final Dlss.Libraries libraries;
@@ -208,6 +219,19 @@ final class DlssUpscaling implements AutoCloseable {
 	}
 
 	void frame(Upscaler upscaler, Upscaler.Frame frame) {
+		frame(upscaler, frame, null);
+	}
+
+	/**
+	 * One frame, as {@link #frame(Upscaler, Upscaler.Frame)}, from the float scene where it is given one (review SH15): DLSS
+	 * reads it in place of the frame's colour, and what it makes goes into the upscaler's finished picture in floats, not
+	 * the window's colour.
+	 *
+	 * @param scene the world's finished picture in floats at the render size (terrain.TerrainRenderer.finishedScene), or
+	 *              null for the frame's colour
+	 * @return the finished picture in floats; null when DLSS read the frame's colour and wrote the window's
+	 */
+	GpuTexture frame(Upscaler upscaler, Upscaler.Frame frame, GpuTexture scene) {
 		if (vulkan == null) {
 			try {
 				takeUp();
@@ -217,7 +241,7 @@ final class DlssUpscaling implements AutoCloseable {
 		}
 		ensureSizes(frame.renderWidth(), frame.renderHeight(), frame.outputWidth(), frame.outputHeight());
 		readTimes();
-		upscaler.dlssPack(frame, packTarget);
+		upscaler.dlssPack(frame, packTarget, scene);
 		WholeFrame.enter(WholeFrame.HAND_DLSS_OUT);
 		link.toSecond(all);
 		WholeFrame.leave(WholeFrame.HAND_DLSS_OUT);
@@ -239,7 +263,7 @@ final class DlssUpscaling implements AutoCloseable {
 			WholeFrame.leave(WholeFrame.HAND_DLSS_BACK);
 		}
 		fresh = false;
-		upscaler.dlssOutput(output.onDrawing(), frame.outputHandle());
+		return upscaler.dlssOutput(output.onDrawing(), frame.outputHandle(), scene != null);
 	}
 
 	/** The shared pictures and DLSS's feature, made again when either size changes. */
@@ -265,7 +289,7 @@ final class DlssUpscaling implements AutoCloseable {
 			closeInputs();
 			madeRenderWidth = Math.max(renderWidth, keepWidth);
 			madeRenderHeight = Math.max(renderHeight, keepHeight);
-			colour = link.createSharedTexture(TextureDesc.of("DLSS: colour in", madeRenderWidth, madeRenderHeight, TextureFormat.RGBA8, MemoryCategory.FRAME));
+			colour = link.createSharedTexture(TextureDesc.of("DLSS: colour in", madeRenderWidth, madeRenderHeight, COLOUR, MemoryCategory.FRAME));
 			depth = link.createSharedTexture(TextureDesc.of("DLSS: depth", madeRenderWidth, madeRenderHeight, TextureFormat.R32F, MemoryCategory.FRAME));
 			motion = link.createSharedTexture(TextureDesc.of("DLSS: motion", madeRenderWidth, madeRenderHeight, TextureFormat.RG16F, MemoryCategory.FRAME));
 			// (and the mask of pixels to lean on this frame's colour at, review VK9: the packing pass's fourth output)
@@ -282,7 +306,7 @@ final class DlssUpscaling implements AutoCloseable {
 			}
 			madeOutputWidth = outputWidth;
 			madeOutputHeight = outputHeight;
-			output = link.createSharedTexture(TextureDesc.of("DLSS: colour out", outputWidth, outputHeight, TextureFormat.RGBA8, MemoryCategory.FRAME));
+			output = link.createSharedTexture(TextureDesc.of("DLSS: colour out", outputWidth, outputHeight, COLOUR, MemoryCategory.FRAME));
 		}
 		all = bias != null ? List.of(colour, depth, motion, bias, output) : List.of(colour, depth, motion, output);
 		quality = qualityFor(renderWidth, outputWidth);

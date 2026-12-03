@@ -111,6 +111,8 @@ class SceneFloatTest {
 		// and the float scene's own passes: its fitting to the frame, and its taking back of what was drawn into the frame alone
 		compiles("util/fit.frag", TerrainRenderer.withSceneFloat(Map.of()));
 		compiles("foreign/take_back.frag", TerrainRenderer.withSceneFloat(Map.of()));
+		// and its cut to the window's colour once it has been brought up to the window's size (upscale.Upscaler.quantise)
+		compiles("util/quantise.frag", Map.of());
 	}
 
 	@Test

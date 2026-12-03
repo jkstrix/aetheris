@@ -284,6 +284,15 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	static final boolean SCENE_FLOAT = Boolean.parseBoolean(System.getProperty("aetheris.sceneFloat", "false")) && !Boolean.getBoolean("aetheris.relightCopy");
 
+	/**
+	 * Whether the float scene is on (SCENE_FLOAT), for what brings the picture up to the window's size once the world is
+	 * drawn (integration.Upscaling, integration.DlssUpscaling): with it, the temporal upscaler, DLSS and motion blur work on
+	 * the float scene, not on the game's eight-bit frame (finishedScene).
+	 */
+	public static boolean sceneFloatOn() {
+		return SCENE_FLOAT;
+	}
+
 	/** A pass's defines with SCENE_FLOAT added: those of the variant the float scene draws with (SCENE_FLOAT). */
 	static Map<String, String> withSceneFloat(Map<String, String> defines) {
 		Map<String, String> more = new java.util.HashMap<>(defines);
@@ -334,6 +343,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * game's colour texture and the float scene it was made over.
 	 */
 	private boolean sceneSolid;
+	/**
+	 * The view whose float scene was fitted to the game's frame this frame (SCENE_FLOAT), which what brings the picture up
+	 * to the window's size may then take the picture from (finishedScene); null in a frame without.
+	 */
+	private View sceneFitted;
 	private GpuFramebuffer frameSceneTarget;
 	private long frameSceneColour;
 	private GpuTexture frameSceneScene;
@@ -848,6 +862,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		motionValid = false;
 		motionView = null;
 		frameExposure = Float.NaN;
+		sceneFitted = null;
 	}
 
 	/**
@@ -1968,7 +1983,35 @@ public final class TerrainRenderer implements AutoCloseable {
 			picture.add(bound(PassBindings.FOR_FIT, 0, targets.scene, layerSampler));
 			device.drawFullscreen(fitProgram, frameColourTarget(view), picture, uniforms);
 			device.popDebugGroup();
+			sceneFitted = view;
 		}
+	}
+
+	/**
+	 * Once the world is drawn (the hand too), and before it is brought up to the window's size: the float scene as the
+	 * finished picture of the world, at the render size, for the temporal upscaler, DLSS and motion blur to work on in place
+	 * of the game's eight-bit frame (review SH15; SCENE_FLOAT). What the game and other mods drew into the frame since the
+	 * float scene was fitted to it (particles, the weather, Veil's lights, the hand, the outlines of glowing creatures) is
+	 * taken back into the float scene first, where the frame is no longer the float scene so fitted (foreign/take_back.frag;
+	 * lib/scene_take_back.glsl). Only in a frame whose float scene was fitted to the frame named, with the targets still
+	 * made for it; null in any other, and always with the switch off, when nothing is done.
+	 *
+	 * @param colourHandle the colour the world was drawn into, at the render size, as a texture identifier in the graphics
+	 *                     API
+	 */
+	public GpuTexture finishedScene(long colourHandle) {
+		View view = sceneFitted;
+		if (!SCENE_FLOAT || view == null || view.colorHandle() != colourHandle || targets.scene == null || !targets.fits(view))
+			return null;
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			// (the frame's numbers as the float scene's passes read them: the hand's relighting has put its own in some)
+			writeUniforms(view, 0);
+			post.takeBack(view);
+		} finally {
+			scope.close();
+		}
+		return targets.scene;
 	}
 
 	/**

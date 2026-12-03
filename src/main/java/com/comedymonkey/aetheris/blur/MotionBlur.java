@@ -89,6 +89,12 @@ public final class MotionBlur implements AutoCloseable {
 	private GpuTexture copy, shown;
 	private GpuFramebuffer copyTarget, shownTarget;
 	private long shownHandle = -1;
+	/**
+	 * With the float scene (review SH15): the copy in sixteen-bit floats of the picture in floats the world was brought up
+	 * into, and a framebuffer over that picture, with the picture it was made over. Made only when first asked for.
+	 */
+	private GpuTexture floatCopy, floatShown;
+	private GpuFramebuffer floatCopyTarget, floatShownTarget;
 	/** The world's depth as last imported, by its identifier. */
 	private GpuTexture depth;
 	private long depthHandle = -1;
@@ -220,6 +226,65 @@ public final class MotionBlur implements AutoCloseable {
 		}
 		gathered = true;
 		return true;
+	}
+
+	/**
+	 * The blur itself, as {@link #gather(long, int, int, long)}, into the picture in floats the float scene was brought up
+	 * into (review SH15; upscale.Upscaler), from a copy of it in floats: the blur is then worked out uncut, and the picture
+	 * is cut to the window's colour after it.
+	 *
+	 * @param picture the world brought up to the window's size, in sixteen-bit floats
+	 * @return whether the blur was drawn
+	 */
+	public boolean gather(GpuTexture picture, long frame) {
+		gathered = false;
+		int width = picture.width(), height = picture.height();
+		if (velocityFrame != frame || velocity == null || width != shownWidth || height != shownHeight)
+			return false;
+		if (floatCopy == null || floatCopy.width() != width || floatCopy.height() != height) {
+			closeFloatCopy();
+			floatCopy = device.createTexture(TextureDesc.of("blur/the picture in floats, copied", width, height, TextureFormat.RGBA16F, MemoryCategory.FRAME));
+			floatCopyTarget = device.createFramebuffer(new FramebufferDesc("blur/the picture in floats, copied", List.of(floatCopy), null));
+		}
+		if (floatShown != picture) {
+			forgetFloatShown();
+			floatShownTarget = device.createFramebuffer(new FramebufferDesc("blur/the picture in floats", List.of(picture), null));
+			floatShown = picture;
+		}
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			timings.begin(GATHER);
+			device.pushDebugGroup("motion blur: gather, in floats");
+			device.drawFullscreen(acrossProgram, acrossTarget, List.of(new TextureBinding(0, velocity, exact)), uniforms);
+			device.drawFullscreen(downProgram, tilesTarget, List.of(new TextureBinding(0, across, exact)), uniforms);
+			device.drawFullscreen(neighboursProgram, neighboursTarget, List.of(new TextureBinding(0, tiles, exact)), uniforms);
+			device.drawFullscreen(copyProgram, floatCopyTarget, List.of(new TextureBinding(0, picture, exact)), null);
+			device.drawFullscreen(gatherProgram, floatShownTarget, List.of(new TextureBinding(0, floatCopy, exact), new TextureBinding(1, velocity, exact),
+				new TextureBinding(2, neighbours, exact)), uniforms);
+			device.popDebugGroup();
+			timings.end(GATHER);
+		} finally {
+			scope.close();
+		}
+		gathered = true;
+		return true;
+	}
+
+	private void closeFloatCopy() {
+		if (floatCopy == null)
+			return;
+		floatCopyTarget.close();
+		floatCopy.close();
+		floatCopyTarget = null;
+		floatCopy = null;
+	}
+
+	/** Forgets the picture in floats drawn into, and closes the framebuffer over it (the picture is not this one's). */
+	private void forgetFloatShown() {
+		if (floatShownTarget != null)
+			floatShownTarget.close();
+		floatShownTarget = null;
+		floatShown = null;
 	}
 
 	/** The programs, samplers, uniform buffer and timers, at the first frame that asks for them. */
@@ -390,6 +455,8 @@ public final class MotionBlur implements AutoCloseable {
 		closeVelocity();
 		closeTiles();
 		closeCopy();
+		closeFloatCopy();
+		forgetFloatShown();
 		forgetShown();
 		forgetDepth();
 		velocityFrame = Long.MIN_VALUE;

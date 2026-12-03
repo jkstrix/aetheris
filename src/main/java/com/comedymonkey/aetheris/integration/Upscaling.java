@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import com.comedymonkey.aetheris.core.Engine;
 import com.comedymonkey.aetheris.core.EngineController;
 import com.comedymonkey.aetheris.diag.WholeFrame;
+import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.comedymonkey.aetheris.upscale.Jitter;
 import com.comedymonkey.aetheris.upscale.Upscaler;
@@ -160,10 +161,15 @@ final class Upscaling {
 		}
 	}
 
-	/** One frame by DLSS; false, with DLSS given up for this engine, when it fails. */
-	private boolean dlssFrame(Engine engine, Upscaler.Frame frame) {
+	/**
+	 * One frame by DLSS; false, with DLSS given up for this engine, when it fails.
+	 *
+	 * @param scene the float scene to read in place of the frame's colour (review SH15), or null
+	 * @param made  where the finished picture in floats DLSS made from the float scene is put, at [0]
+	 */
+	private boolean dlssFrame(Engine engine, Upscaler.Frame frame, GpuTexture scene, GpuTexture[] made) {
 		try {
-			dlss.frame(engine.upscaler(), frame);
+			made[0] = dlss.frame(engine.upscaler(), frame, scene);
 			return true;
 		} catch (RuntimeException | Error e) {
 			dlssRefused = "it failed while running: " + e;
@@ -193,17 +199,29 @@ final class Upscaling {
 	 * on (stage U4; at a render scale of 100 that is temporal anti-aliasing), otherwise, when the world was drawn smaller,
 	 * by a smooth stretch. The temporal upscaler stands aside while a debug layer is shown, and in a frame without motion
 	 * vectors. Only while the engine draws; a failure switches the engine off and goes no further.
+	 * <p>
+	 * With the float scene (review SH15; TerrainRenderer.sceneFloatOn), in a frame that took it and is brought up by the
+	 * temporal upscaler or DLSS, or is to be blurred, the world is taken from the float scene, uncut, in place of the frame's
+	 * colour (TerrainRenderer.finishedScene takes back into it first what was drawn into the frame alone since it was
+	 * fitted), and brought up into a picture in floats at the window's size, which is returned: motion blur works on it, and
+	 * upscale.Upscaler.quantise then cuts it to the window's colour (AetherisClient). Without, as before, and null.
 	 *
 	 * @param lent   whether the main target had lent itself the render-size textures this frame
 	 * @param source the world's colour at the render size
 	 * @param depth  the world's depth at the render size
+	 * @return the picture brought up in floats, still to be cut to the window's colour; null when the window's colour was
+	 *         written (or nothing was done)
 	 */
-	void bringUp(EngineController controller, Engine engine, Minecraft mc, RenderTarget main, boolean lent, long source, long depth) {
+	GpuTexture bringUp(EngineController controller, Engine engine, Minecraft mc, RenderTarget main, boolean lent, long source, long depth) {
 		TerrainRenderer renderer = engine.terrainRenderer();
 		boolean steady = renderer.debugLayer() == TerrainRenderer.DebugLayer.NONE && renderer.motionVectors() != null;
 		boolean byDlss = steady && dlssWanted(controller, engine);
 		boolean temporal = steady && (byDlss || AetherisConfig.TEMPORAL_UPSCALER.get());
+		GpuTexture finished = null;
 		try {
+			// (the float scene, where this frame took it and something here works on it: TerrainRenderer.finishedScene)
+			boolean blurred = MotionBlurring.wanted() && renderer.debugLayer() == TerrainRenderer.DebugLayer.NONE;
+			GpuTexture scene = TerrainRenderer.sceneFloatOn() && (temporal || blurred) ? renderer.finishedScene(source) : null;
 			if (temporal) {
 				Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
 				boolean reset = mc.level != upscaledLevel || Double.isNaN(upscaledX)
@@ -217,24 +235,38 @@ final class Upscaling {
 				boolean dlssRan = false;
 				if (byDlss) {
 					WholeFrame.enter(WholeFrame.DLSS);
-					dlssRan = dlssFrame(engine, frame);
+					GpuTexture[] made = new GpuTexture[1];
+					dlssRan = dlssFrame(engine, frame, scene, made);
+					finished = made[0];
 					WholeFrame.leave(WholeFrame.DLSS);
 				}
 				if (dlssRan) {
 					upscaledHow = dlss.describe();
 				} else {
-					engine.upscaler().temporal(frame);
+					// (the history itself where nothing draws into it after; copied into a picture of its own where motion blur will)
+					finished = engine.upscaler().temporal(frame, scene, blurred);
 					upscaledHow = engine.upscaler().historyRead() ? "temporal" : "temporal (history started again)";
 				}
 			} else {
 				if (!AetherisConfig.TEMPORAL_UPSCALER.get() && !AetherisConfig.DLSS.get())
 					engine.upscaler().releaseHistory();
-				if (lent && engine.upscaler().stretch(source, RenderSize.renderWidth(), RenderSize.renderHeight(), main.getColorTextureId(), main.width, main.height))
+				if (scene != null) {
+					// (for motion blur alone: the float scene itself where the world was drawn at the window's size)
+					finished = lent ? engine.upscaler().stretchFinished(scene, main.width, main.height) : scene;
+					if (lent)
+						upscaledHow = "stretched";
+				} else if (lent && engine.upscaler().stretch(source, RenderSize.renderWidth(), RenderSize.renderHeight(), main.getColorTextureId(), main.width, main.height))
 					upscaledHow = "stretched";
 			}
+			if (scene != null)
+				upscaledHow += ", from the float scene";
+			else if (TerrainRenderer.sceneFloatOn())
+				engine.upscaler().releaseFinished();
 		} catch (RuntimeException | Error e) {
 			controller.fail("bringing the world up to the window's size", e);
+			return null;
 		}
+		return finished;
 	}
 
 	/**

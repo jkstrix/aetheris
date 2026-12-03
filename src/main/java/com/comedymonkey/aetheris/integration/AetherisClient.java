@@ -6,6 +6,7 @@ import com.comedymonkey.aetheris.core.Engine;
 import com.comedymonkey.aetheris.core.EngineController;
 import com.comedymonkey.aetheris.diag.FrameSegments;
 import com.comedymonkey.aetheris.diag.WholeFrame;
+import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.integration.material.McPbrAtlases;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.comedymonkey.aetheris.terrain.TerrainStreamer;
@@ -186,16 +187,28 @@ public final class AetherisClient {
 			PortalCrossing.standAside(engine);
 			return;
 		}
-		UPSCALING.bringUp(controller, engine, mc, main, lent, source, depth);
+		// (with the float scene, in a frame that took it, brought up into a picture in floats, not the main target's colour:
+		// review SH15, Upscaling.bringUp)
+		GpuTexture finished = UPSCALING.bringUp(controller, engine, mc, main, lent, source, depth);
 		// motion blur, at the window's size, after the upscaler and before frame generation is given the frame (only while
-		// it is on; it puts back what it touches)
+		// it is on; it puts back what it touches): on that picture in floats where there is one
 		WholeFrame.enter(WholeFrame.MOTION_BLUR);
 		try {
-			MotionBlurring.worldFinished(engine, main.getColorTextureId(), main.width, main.height);
+			MotionBlurring.worldFinished(engine, main.getColorTextureId(), main.width, main.height, finished);
 		} catch (RuntimeException | Error e) {
 			controller.fail("drawing motion blur", e);
 		}
 		WholeFrame.leave(WholeFrame.MOTION_BLUR);
+		// the picture in floats cut to the main target's colour, once, with the screen's grain, before the portal crossing and
+		// frame generation, which take the frame from there as before
+		if (finished != null) {
+			try {
+				engine.upscaler().quantise(finished, main.getColorTextureId());
+			} catch (RuntimeException | Error e) {
+				controller.fail("cutting the float scene to the window's colour", e);
+				return;
+			}
+		}
 		// the portal crossing, over the world and the hand, after motion blur (the tear is not smeared by the camera's
 		// motion) and before frame generation is given the frame (docs/phases/16-the-portal-crossing.md); with no crossing it
 		// touches nothing

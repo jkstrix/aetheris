@@ -34,6 +34,12 @@ import com.comedymonkey.aetheris.shader.GlslPreprocessor;
  * anti-aliasing.</li>
  * </ul>
  * Both work on the colour the frame has, after tone mapping, as the owner decided (docs/phases/11-upscaling.md).
+ * <p>
+ * With the float scene (review SH15; terrain.TerrainRenderer.sceneFloatOn) the temporal upscaler, DLSS and the stretch
+ * for motion blur may be given the world's finished picture in sixteen-bit floats in place of the game's eight-bit frame
+ * (terrain.TerrainRenderer.finishedScene), and then bring it up into a picture in floats at the window's size (the
+ * finished picture, or the temporal upscaler's history itself), which motion blur works on in turn and
+ * {@link #quantise} at last cuts to the window's eight bits, once, with the screen's grain.
  */
 public final class Upscaler implements AutoCloseable {
 	/** What one frame of the temporal upscaler is given. */
@@ -44,6 +50,14 @@ public final class Upscaler implements AutoCloseable {
 	private static final int STRETCH = 0, TEMPORAL = 1, DLSS = 2;
 	private final GfxDevice device;
 	private final GpuProgram stretchProgram, temporalProgram, copyProgram, packProgram;
+	/**
+	 * The float scene's way out (review SH15): the finished picture in sixteen-bit floats at the window's size, which what
+	 * brings the float scene up writes and motion blur works on, and the pass that cuts it to the window's eight bits with
+	 * the screen's grain (util/quantise.frag). Made only when first asked for: with the float scene off, never.
+	 */
+	private GpuTexture finished;
+	private GpuFramebuffer finishedTarget;
+	private GpuProgram quantiseProgram;
 	/** Closed with this, before anything of its own: what brings the picture up by other means (DLSS) and holds textures of the device's. */
 	private AutoCloseable attached;
 	private final GpuSampler smooth, exact;
@@ -133,11 +147,31 @@ public final class Upscaler implements AutoCloseable {
 	 * asked for; otherwise it starts from this frame alone.
 	 */
 	public void temporal(Frame frame) {
+		temporal(frame, null, false);
+	}
+
+	/**
+	 * One frame of the temporal upscaler, from the float scene where it is given one (review SH15): this frame's samples,
+	 * read from it in place of the frame's colour, mixed into the history, which is then the picture brought up, at the
+	 * window's size in sixteen-bit floats, and is not copied into the window's colour ({@link #quantise} does that later).
+	 *
+	 * @param scene the world's finished picture in floats at the render size (terrain.TerrainRenderer.finishedScene), or
+	 *              null for the frame's colour, as {@link #temporal(Frame)}
+	 * @param own   whether the picture returned is to be one that may be drawn into (motion blur will): the history is
+	 *              then copied into the finished picture, which is returned; otherwise the history itself is, which must
+	 *              not be drawn into (the next frame reads it)
+	 * @return the picture brought up, in floats; null when the frame's colour was read, and the window's colour written
+	 */
+	public GpuTexture temporal(Frame frame, GpuTexture scene, boolean own) {
 		ensureHistory(frame.outputWidth(), frame.outputHeight());
 		historyRead = !frame.reset() && historyFrame == frame.frame() - 1;
-		GpuTexture colour = importSource(frame.sourceHandle());
+		GpuTexture colour = scene != null ? scene : importSource(frame.sourceHandle());
 		GpuTexture depthTexture = importDepth(frame.depthHandle());
-		importOutput(frame.outputHandle());
+		if (scene == null)
+			importOutput(frame.outputHandle());
+		else if (own)
+			ensureFinished(frame.outputWidth(), frame.outputHeight());
+		GpuTexture result = null;
 		uniformBytes.putFloat(0, frame.renderWidth()).putFloat(4, frame.renderHeight()).putFloat(8, frame.outputWidth()).putFloat(12, frame.outputHeight());
 		uniformBytes.putFloat(16, frame.jitterPixelX()).putFloat(20, frame.jitterPixelY()).putFloat(24, historyRead ? 1 : 0).putFloat(28, 0);
 		GfxDevice.StateScope scope = device.preserveState();
@@ -148,7 +182,14 @@ public final class Upscaler implements AutoCloseable {
 			int write = turn ^ 1;
 			device.drawFullscreen(temporalProgram, historyTarget[write], List.of(new TextureBinding(0, colour, exact), new TextureBinding(1, frame.motion(), exact),
 				new TextureBinding(2, depthTexture, exact), new TextureBinding(3, history[turn], smooth)), uniforms);
-			device.drawFullscreen(copyProgram, outputTarget, List.of(new TextureBinding(0, history[write], exact)), null);
+			if (scene == null) {
+				device.drawFullscreen(copyProgram, outputTarget, List.of(new TextureBinding(0, history[write], exact)), null);
+			} else if (own) {
+				device.drawFullscreen(copyProgram, finishedTarget, List.of(new TextureBinding(0, history[write], exact)), null);
+				result = finished;
+			} else {
+				result = history[write];
+			}
 			device.popDebugGroup();
 			timings.end(TEMPORAL);
 			turn = write;
@@ -157,6 +198,7 @@ public final class Upscaler implements AutoCloseable {
 		} finally {
 			scope.close();
 		}
+		return result;
 	}
 
 	/**
@@ -166,8 +208,18 @@ public final class Upscaler implements AutoCloseable {
 	 * @param target a framebuffer over those three pictures in that order, at the render size
 	 */
 	public void dlssPack(Frame frame, GpuFramebuffer target) {
+		dlssPack(frame, target, null);
+	}
+
+	/**
+	 * As {@link #dlssPack(Frame, GpuFramebuffer)}, the world read from the float scene where it is given one (review SH15).
+	 *
+	 * @param scene the world's finished picture in floats at the render size (terrain.TerrainRenderer.finishedScene), or
+	 *              null for the frame's colour
+	 */
+	public void dlssPack(Frame frame, GpuFramebuffer target, GpuTexture scene) {
 		historyFrame = Long.MIN_VALUE;
-		GpuTexture colour = importSource(frame.sourceHandle());
+		GpuTexture colour = scene != null ? scene : importSource(frame.sourceHandle());
 		GpuTexture depthTexture = importDepth(frame.depthHandle());
 		uniformBytes.putFloat(0, frame.renderWidth()).putFloat(4, frame.renderHeight()).putFloat(8, frame.outputWidth()).putFloat(12, frame.outputHeight());
 		uniformBytes.putFloat(16, frame.jitterPixelX()).putFloat(20, frame.jitterPixelY()).putFloat(24, 0).putFloat(28, 0);
@@ -192,17 +244,102 @@ public final class Upscaler implements AutoCloseable {
 	 * @param outputHandle the main target's own colour
 	 */
 	public void dlssOutput(GpuTexture upscaled, long outputHandle) {
-		importOutput(outputHandle);
+		dlssOutput(upscaled, outputHandle, false);
+	}
+
+	/**
+	 * As {@link #dlssOutput(GpuTexture, long)}, or with the float scene (review SH15) into the finished picture in floats at
+	 * the window's size in place of the window's colour, which is returned ({@link #quantise} cuts it to the window's
+	 * colour later).
+	 *
+	 * @param toFinished whether what DLSS made goes into the finished picture
+	 * @return the finished picture; null when the window's colour was written
+	 */
+	public GpuTexture dlssOutput(GpuTexture upscaled, long outputHandle, boolean toFinished) {
+		GpuFramebuffer into;
+		if (toFinished) {
+			ensureFinished(upscaled.width(), upscaled.height());
+			into = finishedTarget;
+		} else {
+			importOutput(outputHandle);
+			into = outputTarget;
+		}
 		GfxDevice.StateScope scope = device.preserveState();
 		try {
 			device.pushDebugGroup("upscale: what DLSS made");
-			device.drawFullscreen(copyProgram, outputTarget, List.of(new TextureBinding(0, upscaled, exact)), null);
+			device.drawFullscreen(copyProgram, into, List.of(new TextureBinding(0, upscaled, exact)), null);
 			device.popDebugGroup();
 			timings.end(DLSS);
 			passes++;
 		} finally {
 			scope.close();
 		}
+		return toFinished ? finished : null;
+	}
+
+	/**
+	 * The float scene (review SH15) stretched smoothly up to the window's size into the finished picture in floats, which
+	 * is returned: for motion blur to work on where nothing else brings the world up, and it was drawn smaller. The history
+	 * is not kept by this, so a temporal frame after it starts afresh.
+	 *
+	 * @param scene the world's finished picture in floats at the render size (terrain.TerrainRenderer.finishedScene)
+	 */
+	public GpuTexture stretchFinished(GpuTexture scene, int outputWidth, int outputHeight) {
+		historyFrame = Long.MIN_VALUE;
+		ensureFinished(outputWidth, outputHeight);
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			timings.begin(STRETCH);
+			device.pushDebugGroup("upscale: the float scene stretched to the window");
+			device.drawFullscreen(stretchProgram, finishedTarget, List.of(new TextureBinding(0, scene, smooth)), null);
+			device.popDebugGroup();
+			timings.end(STRETCH);
+			passes++;
+		} finally {
+			scope.close();
+		}
+		return finished;
+	}
+
+	/**
+	 * The finished picture in floats (review SH15: what brought the float scene up to the window's size, motion blur
+	 * worked on it) cut to the window's eight bits into its colour, once, with the screen's grain of half a step
+	 * (util/quantise.frag), so that its gradients do not band. The program is made the first time this is asked for.
+	 *
+	 * @param picture      the finished picture, at the window's size
+	 * @param outputHandle the main target's own colour
+	 */
+	public void quantise(GpuTexture picture, long outputHandle) {
+		if (quantiseProgram == null)
+			quantiseProgram = program(device, shaders, "upscale/quantise", "util/quantise.frag");
+		importOutput(outputHandle);
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			device.pushDebugGroup("upscale: the finished picture cut to the window's colour");
+			device.drawFullscreen(quantiseProgram, outputTarget, List.of(new TextureBinding(0, picture, exact)), null);
+			device.popDebugGroup();
+		} finally {
+			scope.close();
+		}
+	}
+
+	/** The finished picture in floats at the window's size, made again when that changes. */
+	private void ensureFinished(int width, int height) {
+		if (finished != null && finished.width() == width && finished.height() == height)
+			return;
+		releaseFinished();
+		finished = device.createTexture(TextureDesc.of("upscale/finished picture in floats", width, height, TextureFormat.RGBA16F, MemoryCategory.FRAME));
+		finishedTarget = device.createFramebuffer(new FramebufferDesc("upscale/finished picture in floats", List.of(finished), null));
+	}
+
+	/** Lets go of the finished picture in floats, while the float scene is not brought up this way (review SH15). */
+	public void releaseFinished() {
+		if (finished == null)
+			return;
+		finishedTarget.close();
+		finished.close();
+		finishedTarget = null;
+		finished = null;
 	}
 
 	/**
@@ -460,6 +597,9 @@ public final class Upscaler implements AutoCloseable {
 		closeAttached();
 		closeHistory();
 		releaseFrameGeneration();
+		releaseFinished();
+		if (quantiseProgram != null)
+			quantiseProgram.close();
 		if (generationProgram != null)
 			generationProgram.close();
 		if (outputTarget != null)

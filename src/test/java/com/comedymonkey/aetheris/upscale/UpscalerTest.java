@@ -132,6 +132,42 @@ class UpscalerTest {
 		}
 	}
 
+	/**
+	 * From the float scene (review SH15) the temporal upscaler reads the scene and leaves its history as the picture brought
+	 * up, one pass and no copy into the window's colour, or copies it into a finished picture of its own when motion blur
+	 * is to draw into it; the stretch for motion blur alone and DLSS's output go into that finished picture; and the cut to
+	 * the window's colour is one pass more, its program made only then.
+	 */
+	@Test
+	void fromTheFloatSceneThePictureIsBroughtUpInFloatsAndCutOnceAtTheEnd() {
+		try (Rig rig = new Rig()) {
+			GpuTexture scene = rig.fake.createTexture(TextureDesc.of("the float scene", 160, 120, TextureFormat.RGBA16F, MemoryCategory.FRAME));
+			int programs = rig.fake.leaked().size();
+			GpuTexture history = rig.upscaler.temporal(rig.frame(160, 320, 10, false), scene, false);
+			assertEquals(1, rig.fake.fullscreenDraws, "the history alone: nothing copied");
+			assertEquals("upscale/history 1", history.label());
+			assertFalse(rig.fake.leaked().stream().anyMatch(label -> label.contains("finished picture")), "no picture of its own where the history will do");
+			GpuTexture own = rig.upscaler.temporal(rig.frame(160, 320, 11, false), scene, true);
+			assertTrue(rig.upscaler.historyRead());
+			assertEquals(3, rig.fake.fullscreenDraws, "the history, and its copy for motion blur to draw into");
+			assertEquals("upscale/finished picture in floats", own.label());
+			assertEquals(TextureFormat.RGBA16F, own.format());
+			assertEquals(320, own.width());
+			assertTrue(rig.upscaler.stretchFinished(scene, 320, 240) == own, "the same picture at the same size");
+			assertEquals(4, rig.fake.fullscreenDraws);
+			assertTrue(rig.upscaler.dlssOutput(history, 6, true) == own);
+			assertEquals(5, rig.fake.fullscreenDraws);
+			int before = rig.fake.leaked().size();
+			rig.upscaler.quantise(own, 6);
+			assertEquals(6, rig.fake.fullscreenDraws);
+			assertTrue(rig.fake.leaked().size() > before, "the cut's program is made when first asked for");
+			rig.upscaler.releaseFinished();
+			assertFalse(rig.fake.leaked().stream().anyMatch(label -> label.contains("finished picture")), "let go of when not in use");
+			scene.close();
+			assertTrue(programs > 0);
+		}
+	}
+
 	@Test
 	void nothingOfItsOwnIsLeftOpen() {
 		FakeDevice fake;
@@ -139,6 +175,9 @@ class UpscalerTest {
 			fake = rig.fake;
 			rig.upscaler.temporal(rig.frame(160, 320, 1, false));
 			rig.upscaler.stretch(5, 160, 120, 6, 320, 240);
+			GpuTexture scene = fake.createTexture(TextureDesc.of("the float scene", 160, 120, TextureFormat.RGBA16F, MemoryCategory.FRAME));
+			rig.upscaler.quantise(rig.upscaler.temporal(rig.frame(160, 320, 2, false), scene, true), 6);
+			scene.close();
 		}
 		assertEquals(List.of(), fake.leaked().stream().filter(label -> !label.startsWith("texture upscale/the ")).toList(),
 			"only the game's own textures, which it imported, are not closed by it");
