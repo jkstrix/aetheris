@@ -316,6 +316,10 @@ screen is now refused only while the game is not full screen (`b60a503`; the max
 to try: a reboot (the owner's machine after four days of this), then the build from before VK8 (`ffe8bf0^`, VK8 has no
 switch), and Vulkan's application-controlled exclusive full screen. Leaving full screen with F11 once left the window
 without its frame until resized.
+Undone at the owner's word, as they did not cure it: the nudges and the repro harness (reverted `8be8405`, `309ac34`,
+`00a3fa0`, `ce44f78`), the presenting window shown at once (`7717f85`), presenting started after loading (`71e0f73`).
+Kept: exclusive full screen refused while not full screen (`18ca963`, `b60a503`; the frame fixed), the presenting check
+once a game with 3 frames (`f7d92d5`; the stall at every switch on gone).
 
 ### Batch 13: merged and measured 2026-12-03
 
