@@ -350,11 +350,135 @@ class ShapeCaptureTest {
 		assertTrue(capture.canRecord());
 	}
 
-	/** A tracer that keeps only what it is told of parts. */
+	// ---- parts spinning fast (LMP20, SpinningParts)
+
+	/** A box from (x0, y0, z0) to (x1, y1, z1), as six quads of four vertices in order, turned by {@code angle} about z through (cx, cy). */
+	private static float[] turnedBox(double x0, double y0, double z0, double x1, double y1, double z1, double cx, double cy, double angle) {
+		double[][] c = new double[8][];
+		for (int i = 0; i < 8; i++)
+			c[i] = new double[] {(i & 1) == 0 ? x0 : x1, (i & 2) == 0 ? y0 : y1, (i & 4) == 0 ? z0 : z1};
+		int[][] faces = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
+		float[] out = new float[24 * 3];
+		double cos = Math.cos(angle), sin = Math.sin(angle);
+		for (int f = 0; f < 6; f++)
+			for (int k = 0; k < 4; k++) {
+				double[] one = c[faces[f][k]];
+				double x = one[0] - cx, y = one[1] - cy;
+				out[(f * 4 + k) * 3] = (float) (cx + x * cos - y * sin);
+				out[(f * 4 + k) * 3 + 1] = (float) (cy + x * sin + y * cos);
+				out[(f * 4 + k) * 3 + 2] = (float) one[2];
+			}
+		return out;
+	}
+
+	/** What the vertex shaders would write: these places, from {@code base}. */
+	private void writtenAt(ShapeCapture into, int base, float[] places) {
+		int count = places.length / 3;
+		ByteBuffer vertices = ByteBuffer.allocateDirect(count * CapturedShapes.VERTEX_BYTES).order(ByteOrder.nativeOrder());
+		for (int i = 0; i < count; i++)
+			vertices.putFloat(i * 16, places[i * 3]).putFloat(i * 16 + 4, places[i * 3 + 1]).putFloat(i * 16 + 8, places[i * 3 + 2]).putInt(i * 16 + 12, 0xF0808080);
+		device.writeBuffer(into.buffer().get(0).buffer(), (long) base * CapturedShapes.VERTEX_BYTES, vertices);
+	}
+
+	/** One frame of a draw of two instances, a blade turning about z through (8, 8) by {@code angle} and a still box. */
+	private void fanFrame(ShapeCapture into, PartsTracer to, double angle) {
+		assertTrue(into.beginFrame(0, 64, 0));
+		int base = into.reserve("fan", 24, 2, null);
+		writtenAt(into, base, turnedBox(8.2, 7.9, 0.4, 9.0, 8.1, 0.6, 8, 8, angle));
+		writtenAt(into, base + 24, turnedBox(20, 0, 0, 21, 1, 1, 0, 0, 0));
+		into.endFrame();
+		assertTrue(into.poll(to));
+	}
+
+	/**
+	 * With fast parts told apart (LMP20), a part turning more than about 10 degrees a frame since what came back of it
+	 * last time is given to a tracer that takes them apart, with its cylinder, and left out of the parts; the still part
+	 * of the same draw, a part turning slowly, and a part that has stopped are given as parts.
+	 */
+	@Test
+	void aPartTurningFastIsGivenApartWithItsCylinder() {
+		try (ShapeCapture spinning = new ShapeCapture(device, 7, true)) {
+			PartsTracer taking = new PartsTracer();
+			taking.spinnersTaken = true;
+			fanFrame(spinning, taking, 0);
+			assertEquals(12, taking.quads, "the first time, nothing to set it against: all are parts");
+			assertEquals(0, taking.fastQuads);
+			fanFrame(spinning, taking, Math.toRadians(20));
+			assertEquals(6, taking.quads, "the still box");
+			assertEquals(6, taking.fastQuads, "the blade, apart");
+			assertEquals(1, taking.proxyCount);
+			// its cylinder: about z (either way), through (8, 8), as wide as its farthest corner from there, from 0.4 to 0.6 high
+			ByteBuffer proxy = taking.proxies;
+			assertEquals(1, Math.abs(proxy.getFloat(8)), 1.0e-4);
+			assertEquals(Math.hypot(1.0, 0.1), proxy.getFloat(12), 1.0e-3);
+			assertEquals(8, proxy.getFloat(16), 1.0e-3);
+			assertEquals(8, proxy.getFloat(20), 1.0e-3);
+			assertEquals(0.2, proxy.getFloat(36) - proxy.getFloat(32), 1.0e-4);
+			assertEquals(Math.toRadians(20), proxy.getFloat(40), 1.0e-4);
+			// its coverage: a blade 0.8 by 0.2 seen along z, in a disc of that radius
+			assertEquals(0.8 * 0.2 / (Math.PI * (1.0 + 0.01)), proxy.getFloat(28), 1.0e-4);
+			// and its quads are the blade's as it came back
+			assertEquals(8 + 0.2 * Math.cos(Math.toRadians(20)) - (-0.1) * Math.sin(Math.toRadians(20)), taking.fastCorners.getFloat(0), 1.0e-4);
+			// slowly (5 degrees a frame): a part
+			fanFrame(spinning, taking, Math.toRadians(25));
+			assertEquals(12, taking.quads);
+			assertEquals(0, taking.fastQuads);
+			assertEquals(0, taking.proxyCount);
+			// fast again, then stopped (what came back the same as last time): a part again
+			fanFrame(spinning, taking, Math.toRadians(45));
+			assertEquals(6, taking.fastQuads);
+			fanFrame(spinning, taking, Math.toRadians(45));
+			assertEquals(12, taking.quads, "stopped");
+			assertEquals(0, taking.fastQuads);
+			assertTrue(spinning.describe().contains("parts spinning fast"));
+		}
+	}
+
+	/** A tracer that does not take fast parts apart is given every part as a part, fast or not; and with it off nothing is told apart. */
+	@Test
+	void aTracerThatDoesNotTakeThemApartIsGivenEveryPart() {
+		try (ShapeCapture spinning = new ShapeCapture(device, 7, true)) {
+			PartsTracer plain = new PartsTracer();
+			fanFrame(spinning, plain, 0);
+			fanFrame(spinning, plain, Math.toRadians(20));
+			assertEquals(12, plain.quads);
+			assertEquals(0, plain.spinnersGiven, "never asked");
+		}
+		PartsTracer taking = new PartsTracer();
+		taking.spinnersTaken = true;
+		try (ShapeCapture off = new ShapeCapture(device, 7, false)) {
+			fanFrame(off, taking, 0);
+			fanFrame(off, taking, Math.toRadians(20));
+			assertEquals(12, taking.quads);
+			assertEquals(0, taking.spinnersGiven, "nothing told apart with it off");
+			assertFalse(off.describe().contains("spinning"));
+		}
+		assertFalse(SpinningParts.ON, "off unless -Daetheris.blurredSpinners=true");
+	}
+
+	/** A tracer that keeps only what it is told of parts (and of parts spinning fast, where it is made to take them). */
 	private static final class PartsTracer implements SunTracer {
 		ByteBuffer corners;
 		int quads, given;
 		double anchorX, anchorZ;
+		boolean spinnersTaken;
+		ByteBuffer fastCorners, proxies;
+		int fastQuads, proxyCount, spinnersGiven;
+
+		@Override
+		public boolean takesSpinners() {
+			return spinnersTaken;
+		}
+
+		@Override
+		public void setSpinners(ByteBuffer corners, ByteBuffer looks, int quadCount, ByteBuffer proxies, int proxyCount, double anchorX, double anchorY,
+			double anchorZ) {
+			this.fastCorners = corners;
+			this.fastQuads = quadCount;
+			this.proxies = proxies;
+			this.proxyCount = proxyCount;
+			spinnersGiven++;
+		}
 
 		@Override
 		public void setParts(ByteBuffer corners, int quadCount, double anchorX, double anchorY, double anchorZ) {

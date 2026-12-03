@@ -30,6 +30,7 @@ import com.comedymonkey.aetheris.gfx.api.SamplerDesc;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.terrain.GeometryArena;
+import com.comedymonkey.aetheris.terrain.SpinningParts;
 import com.comedymonkey.aetheris.terrain.SunTracer;
 
 /**
@@ -61,8 +62,11 @@ import com.comedymonkey.aetheris.terrain.SunTracer;
 public final class TracedSun implements SunTracer {
 	/** The scene's (RayScene), named here as the frame uses them. */
 	private static final int MOST_INSTANCES = RayScene.MOST_INSTANCES, FRAMES = RayScene.FRAMES, MOST_LIGHTS = 63;
-	/** The frame's push constants: five vectors, and two for lava met by mirrored rays (setLava). */
-	private static final int PUSH_BYTES = 112, LAVA_AT = 80;
+	/**
+	 * The frame's push constants: five vectors, and two for lava met by mirrored rays (setLava); with the parts spinning
+	 * fast taken apart (LMP20, SpinningParts.ON), one more, where this frame's cylinders are and how many (putSpinners).
+	 */
+	private static final int PUSH_BYTES = SpinningParts.ON ? 128 : 112, LAVA_AT = 80, SPINNERS_AT = 112;
 	/**
 	 * The late rays' groups (traceLate): three 32-bit numbers, in a buffer of this many bytes, shared with OpenGL, which
 	 * writes them and the dispatch reads them.
@@ -442,6 +446,17 @@ public final class TracedSun implements SunTracer {
 	}
 
 	@Override
+	public boolean takesSpinners() {
+		return scene.takesSpinners();
+	}
+
+	@Override
+	public void setSpinners(ByteBuffer corners, ByteBuffer looks, int quadCount, ByteBuffer proxies, int proxyCount, double anchorX, double anchorY,
+		double anchorZ) {
+		scene.setSpinners(corners, looks, quadCount, proxies, proxyCount, anchorX, anchorY, anchorZ);
+	}
+
+	@Override
 	public void setAtlas(ByteBuffer pixels, int atlasWidth, int atlasHeight) {
 		if (closed)
 			return;
@@ -698,6 +713,15 @@ public final class TracedSun implements SunTracer {
 	 * traced_light.comp): the camera's block, the look's strength (as the bits of a float, in the fourth), the camera's
 	 * place within its block and the time. A look of less than 0 (as until setLava is called) has lava lit as ground.
 	 */
+	/**
+	 * Where this frame's region of the cylinders the parts spinning fast sweep is, and how many it holds (LMP20: the ray
+	 * shader's frame.spinners, put in by withSpinners), when they are taken apart; nothing otherwise.
+	 */
+	private void putSpinners(ByteBuffer push, int slot) {
+		if (SpinningParts.ON)
+			push.putLong(SPINNERS_AT, scene.spinnersAddress(slot)).putInt(SPINNERS_AT + 8, scene.spinnersPlaced(slot)).putInt(SPINNERS_AT + 12, 0);
+	}
+
 	private void putLava(ByteBuffer push) {
 		push.putInt(LAVA_AT, lavaCameraX).putInt(LAVA_AT + 4, lavaCameraY).putInt(LAVA_AT + 8, lavaCameraZ).putFloat(LAVA_AT + 12, lavaLook)
 			.putFloat(LAVA_AT + 16, lavaFractionX).putFloat(LAVA_AT + 20, lavaFractionY).putFloat(LAVA_AT + 24, lavaFractionZ).putFloat(LAVA_AT + 28, lavaTime);
@@ -733,8 +757,43 @@ public final class TracedSun implements SunTracer {
 
 	/** The same, with the mirror's debug picture on or off (-Daetheris.devMirrorDebug, a dev run's: it is not shipped). */
 	static String shaderSource(int part, int variant, boolean debugMirror) {
-		return SHADER.replace("%DEBUG_MIRROR%", debugMirror ? "true" : "false").replace("%PART%", Integer.toString(part))
+		String text = SHADER.replace("%DEBUG_MIRROR%", debugMirror ? "true" : "false").replace("%PART%", Integer.toString(part))
 			.replace("%WALK%", (variant & VARIANT_NO_WALK) != 0 ? "0" : "1");
+		// (with the parts spinning fast taken apart, LMP20, a dev run's alone: that text is not shipped, and is compiled there)
+		return SpinningParts.ON ? withSpinners(text) : text;
+	}
+
+	/**
+	 * The ray shader's text with the parts spinning fast put in (LMP20; SpinningParts, -Daetheris.blurredSpinners): where
+	 * the frame's cylinders are, after the push constants' last; vk/traced_light_spinners.glsl after the grain's hash; and
+	 * a ray towards the sun (sunRay) and a lamp's (askLamp) stopped by a cylinder it crosses, by the part's chance. Put in
+	 * here rather than written into traced_light.comp so that with the switch off the shader is as it was, to the
+	 * character, and is the one shipped. Each place it goes is found once or the text is not made.
+	 */
+	static String withSpinners(String text) {
+		text = once(text, "", "} frame;\n",
+			"\tuvec4 spinners;    // LMP20: xy the address of this frame's cylinders of the parts spinning fast, z how many (TracedSun.putSpinners)\n");
+		text = once(text, "", "// What the stained glass a ray has passed through has made of its light, since this was last set to white.\n",
+			VulkanShaderFiles.read("traced_light_spinners.glsl"));
+		text = once(text, "float sunRay(vec3 place, vec3 towards, uint mask, inout bool viaGlass, out vec3 tint) {\n", "",
+			"\t// (a part spinning fast in the way, by the chance that it covers it: LMP20)\n"
+				+ "\tif (spinnerStops(place, towards, 1024.0, dot(towards, vec3(17.0, 31.0, 47.0)))) {\n\t\ttint = vec3(1.0);\n\t\treturn 0.0;\n\t}\n");
+		text = once(text, "", "\tif (!stopped) {\n\t\tpixelReached[i >> 5] |= 1u << uint(i & 31);\n",
+			"\t// (a part spinning fast in the way, by the chance that it covers it, within the lamp's kept sphere as beyond it: LMP20)\n"
+				+ "\tif (!stopped && reach > 0.01 && spinnerStops(from, along, reach, float(i) * 3.7 + turn))\n\t\tstopped = true;\n");
+		return text;
+	}
+
+	/**
+	 * The text with {@code added} put between {@code before} and {@code after}, which stand together once in it, or
+	 * IllegalStateException: the shader has changed, and withSpinners must learn where it goes now.
+	 */
+	private static String once(String text, String before, String after, String added) {
+		String place = before + after;
+		int at = text.indexOf(place);
+		if (at < 0 || text.indexOf(place, at + 1) >= 0)
+			throw new IllegalStateException("the ray shader's place for the parts spinning fast is not there once: " + place.strip());
+		return text.substring(0, at + before.length()) + added + text.substring(at + before.length());
 	}
 
 	/** The variants of the ray shader: with the walk (0) or without it (shaderSource). */
@@ -942,6 +1001,7 @@ public final class TracedSun implements SunTracer {
 				// (the two spare numbers: how many lamps' and bounced rays are sent, setRayShares)
 				push.putFloat(60, lampTurn).putFloat(76, bounceShare);
 				putLava(push);
+				putSpinners(push, slot);
 				// (in two parts, inSeveralParts: the mirrored and bounced rays first, where there are any to send, and the rest
 				// once they have read the starts the rest write their answers over; or all in one, as before)
 				boolean several = inSeveralParts();
@@ -1156,6 +1216,7 @@ public final class TracedSun implements SunTracer {
 			int lateMode = MODE_LATE | (bentLight ? MODE_BENT : 0) | SUN_MODES;
 			push.putInt(16, slot * MOST_INSTANCES).putInt(28, lateMode | (mirrors ? (several ? MODE_LATE_SPLIT : MODE_LATE_MIRRORS) : 0));
 			putLava(push);
+			putSpinners(push, slot);
 			if (mirrors) {
 				for (int i = 0; i < 9; i++)
 					push.putFloat(32 + (i / 3) * 16 + (i % 3) * 4, lateLight[i]);
