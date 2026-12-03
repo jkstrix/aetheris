@@ -80,7 +80,7 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 		if (region == null)
 			return Snapshot.EMPTY;
 		BlockRenderDispatcher blocks = mc.getBlockRenderer();
-		Supplier<SectionMesh> job = () -> mesh(pos, region, extra, blocks);
+		Supplier<SectionMesh> job = () -> mesh(pos, region, extra, blocks, true);
 		return new Snapshot(State.READY, job);
 	}
 
@@ -92,11 +92,12 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 	 */
 	public static SectionMesh meshBlocks(net.minecraft.world.level.BlockAndTintGetter blocks, int cornerX, int cornerY, int cornerZ) {
 		return mesh(SectionPos.of(SectionPos.blockToSectionCoord(cornerX), SectionPos.blockToSectionCoord(cornerY), SectionPos.blockToSectionCoord(cornerZ)), blocks,
-			List.of(), Minecraft.getInstance().getBlockRenderer());
+			List.of(), Minecraft.getInstance().getBlockRenderer(), false);
 	}
 
+	/** @param world whether the blocks are the world's own (a section of terrain), and not a moving structure's */
 	private static SectionMesh mesh(SectionPos pos, net.minecraft.world.level.BlockAndTintGetter region, List<AddSectionGeometryEvent.AdditionalSectionRenderer> extra,
-		BlockRenderDispatcher blocks) {
+		BlockRenderDispatcher blocks, boolean world) {
 		long start = System.nanoTime();
 		QuadWriter[] writers = WRITERS.get();
 		// a section that failed part-way on this thread left its quads in the writers; they are not this section's
@@ -162,8 +163,15 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 							shore = new ShoreDistance(region, origin);
 						sink.shore(shore);
 					}
+					// a lava fall's faces carry where the fall begins, for the look to draw them falling (LavaFalls; not for a
+					// moving structure's lava, whose places are its own and not the world's)
+					int fall = LavaFalls.ON && world && fluid.is(net.minecraft.tags.FluidTags.LAVA) ? LavaFalls.mark(region, at) : 0;
+					if (fall != 0)
+						sink.marked(fall);
 					blocks.renderLiquid(at, unshaded, sink, state, fluid);
 					sink.shore(null);
+					if (fall != 0)
+						sink.marked(0);
 				}
 				// An End portal is not a model: the game draws it block by block with a renderer of its own. With the look
 				// on, the engine draws it (shaders/lib/endvoid.glsl) on a face laid a hair over the game's, which is then

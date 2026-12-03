@@ -189,6 +189,12 @@ void main() {
 
 	oAlbedo = vec4(color.rgb, 1.0);
 	oNormal = vec4(packNormal(normal) * 0.5 + 0.5, 0.0, (vFlags & FLAG_UNSHADED) != 0u ? 1.0 : 0.0);
+	// A side face of a lava fall (integration.terrain.LavaFalls, with -Daetheris.lavaFall=true; otherwise nothing is
+	// marked): where its fall begins, for the lighting to draw it falling (lib/lava.glsl, lavaFall). In the normal's spare
+	// number, as a whole number of its 1023 steps from LAVA_FALL_STEPS up: clear of the rift's mark (a quarter) and far
+	// water's (over a half).
+	if ((vFlags & (FLAG_FLUID | FLAG_EMITS_WHOLE)) == (FLAG_FLUID | FLAG_EMITS_WHOLE) && vMaterial != 0u && abs(vNormal.y) < 0.5)
+		oNormal.z = float(LAVA_FALL_STEPS + (vMaterial - 1u) % uint(LAVA_FALL_REPEAT)) / 1023.0;
 	float roughness = 1.0 - specularMap.r;
 #if defined(NO_DISCARD) && !defined(ROUGHNESS_AS_GIVEN)
 	// Seen from far off, several texels of a normal map that tilt differently fall in one pixel. The mip level averages them
