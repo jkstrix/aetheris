@@ -278,7 +278,12 @@ final class DevRemote {
 					LOGGER.warn("Dev remote: could not write the bench marker", e);
 				}
 			}
-			case "view" -> mc.options.renderDistance().set(Integer.parseInt(rest));
+			case "view" -> {
+				mc.options.renderDistance().set(Integer.parseInt(rest));
+				// the server sends a player chunks out to the distance the player asked for, which the game tells it only when
+				// the options are sent (as the video settings screen does on closing): without this it stayed at the old one
+				mc.options.broadcastOptions();
+			}
 			case "window" -> {
 				String[] parts = rest.split("\\s+", 2);
 				org.lwjgl.glfw.GLFW.glfwSetWindowSize(mc.getWindow().getWindow(), Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
