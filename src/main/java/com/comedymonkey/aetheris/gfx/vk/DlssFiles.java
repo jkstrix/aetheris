@@ -23,8 +23,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code <game>/aetheris/native/}, replaced whenever its bytes differ from the jar's. It is loaded only from there, and
  * only after its bytes have been found to be the jar's.</li>
  * <li>NVIDIA's own libraries ({@link Nvidia}: {@value #NVIDIA_NAME} for DLSS, {@value #GENERATION_NAME} for DLSS Frame
- * Generation) are never in the jar. They are in {@code <game>/aetheris/nvidia/}, fetched from NVIDIA's own repository
- * with the player's consent ({@link DlssDownload}) or put there by hand, and each is used only if its SHA-256 is the one
+ * Generation, {@value #RECONSTRUCTION_NAME} for DLSS Ray Reconstruction) are never in the jar. They are in
+ * {@code <game>/aetheris/nvidia/}, fetched from NVIDIA's own repository with the player's consent ({@link DlssDownload})
+ * or put there by hand (ray reconstruction's only by hand, as yet), and each is used only if its SHA-256 is the one
  * pinned here: version {@value #NVIDIA_VERSION}, the version this bridge was built and tested with. A file of any other
  * content is refused, signed by NVIDIA or not (docs/phases/11-dlss-bridge.md says why), with one exception for the
  * developer: with {@code -Daetheris.ngxDevelopmentLibraries=true} the development builds in the same SDK are taken too,
@@ -58,6 +59,17 @@ public final class DlssFiles {
 	public static final long GENERATION_BYTES = 7_506_544L;
 	/** Its SHA-256, computed from the file in NVIDIA's DLSS SDK at tag v310.9.16 (lib/Windows_x86_64/rel). */
 	public static final String GENERATION_SHA256 = "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7";
+	/**
+	 * NVIDIA's DLSS Ray Reconstruction library, of the same version and from the same tag (the RR guide, section 2.1:
+	 * "In the case of DLSS Ray Reconstruction, it is nvngx_dlssd.dll"). Nothing in the game asks for it yet: only the
+	 * spike's self-test, with {@code -Daetheris.dlssRayReconstruction=true} (integration.RayReconstructionCheck), and only
+	 * when the file is already in its folder. No download box offers it.
+	 */
+	public static final String RECONSTRUCTION_NAME = "nvngx_dlssd.dll";
+	/** Its size in bytes (the SDK's file at tag v310.9.16). */
+	public static final long RECONSTRUCTION_BYTES = 48_343_664L;
+	/** Its SHA-256, computed from the file in NVIDIA's DLSS SDK at tag v310.9.16 (lib/Windows_x86_64/rel). */
+	public static final String RECONSTRUCTION_SHA256 = "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee";
 	/** Whether the developer has asked for NVIDIA's development builds to be taken as well ({@link Nvidia#developmentSha256}). */
 	static final boolean DEVELOPMENT_LIBRARIES = Boolean.getBoolean("aetheris.ngxDevelopmentLibraries");
 
@@ -68,7 +80,14 @@ public final class DlssFiles {
 			NgxBridge.FEATURE_SUPER_RESOLUTION),
 		/** DLSS Frame Generation. */
 		FRAME_GENERATION(GENERATION_NAME, "DLSS Frame Generation", GENERATION_BYTES, GENERATION_SHA256,
-			"b49508de88b4c590a84f56128871d784cb87aaa2d32a0258f7786fffaf837fdc", NgxBridge.FEATURE_FRAME_GENERATION);
+			"b49508de88b4c590a84f56128871d784cb87aaa2d32a0258f7786fffaf837fdc", NgxBridge.FEATURE_FRAME_GENERATION),
+		/**
+		 * DLSS Ray Reconstruction: denoising and upscaling in one (the spike; docs/analysis/2026-12-03-dlss-ray-
+		 * reconstruction.md). Not asked ahead of the shared device's making (integration.VulkanDevices.AHEAD), and in no
+		 * download box.
+		 */
+		RAY_RECONSTRUCTION(RECONSTRUCTION_NAME, "DLSS Ray Reconstruction", RECONSTRUCTION_BYTES, RECONSTRUCTION_SHA256,
+			"c81bbf920c5cc710ca07b304ba1994ab5f8b003892c8f1d07e411850480f2120", NgxBridge.FEATURE_RAY_RECONSTRUCTION);
 
 		private final String fileName, feature, sha256, developmentSha256;
 		private final long bytes;

@@ -1,13 +1,14 @@
-// Aetheris's bridge from Java to NVIDIA's NGX library, for DLSS Super Resolution and DLSS Frame Generation on the
-// mod's own Vulkan device.
+// Aetheris's bridge from Java to NVIDIA's NGX library, for DLSS Super Resolution, DLSS Frame Generation and DLSS Ray
+// Reconstruction on the mod's own Vulkan device.
 //
 // Every function here is a thin call into NGX for Vulkan, as NVIDIA's guides describe it: "guide" is the DLSS
-// programming guide, "FG guide" the DLSS Frame Generation programming guide, and the section each function follows is
-// named beside it. Nothing is kept between calls except what NGX hands back: the parameter maps of one NGX instance,
-// kept in a Context, feature handles, and a frame generation feature's own parameter map beside its handle. The Java
-// side (gfx.vk.NgxBridge, gfx.vk.Ngx, gfx.vk.Dlss and gfx.vk.FrameGeneration) owns all of them and says when each is let
-// go of. NGX is not thread-safe (guide 5.2.4; FG guide 1, "General Usage"), and neither is this: the Java side calls it
-// from one thread.
+// programming guide, "FG guide" the DLSS Frame Generation programming guide, "RR guide" the DLSS-RR integration guide,
+// and the section each function follows is named beside it. Nothing is kept between calls except what NGX hands back:
+// the parameter maps of one NGX instance, kept in a Context, feature handles, and a frame generation or ray
+// reconstruction feature's own parameter map beside its handle. The Java side (gfx.vk.NgxBridge, gfx.vk.Ngx,
+// gfx.vk.Dlss, gfx.vk.FrameGeneration and gfx.vk.RayReconstruction) owns all of them and says when each is let go of. NGX
+// is not thread-safe (guide 5.2.4; FG guide 1, "General Usage"), and neither is this: the Java side calls it from one
+// thread.
 //
 // Results are NGX's own result codes, handed back to Java as ints, which turns them into words for the player.
 
@@ -26,6 +27,9 @@
 #include "nvsdk_ngx_helpers.h"
 #include "nvsdk_ngx_helpers_vk.h"
 #include "nvsdk_ngx_helpers_dlssg_vk.h"
+// Ray reconstruction's create and evaluate helpers and its parameters (RR guide 5.3, 5.4). Its optimal-settings and
+// statistics helpers are in the Direct3D and CUDA headers only, so the two are written out below as NVIDIA's are.
+#include "nvsdk_ngx_helpers_dlssd_vk.h"
 
 #include <cfloat>
 #include <cstring>
@@ -33,12 +37,21 @@
 namespace {
 
 // Bumped whenever a native method's signature or meaning changes, so that a Java side and a native library that do
-// not belong together are told apart before anything is called.
-constexpr jint ABI_VERSION = 3;
+// not belong together are told apart before anything is called. 4: ray reconstruction's methods added; those of DLSS
+// and frame generation are as they were in 3.
+constexpr jint ABI_VERSION = 4;
 
 // What the Java side keeps for one frame generation feature: its handle, and the parameter map given only to it, as the
 // FG guide asks of a program that runs more than one feature (FG guide 3, "Allocation").
 struct GenerationFeature {
+	NVSDK_NGX_Handle *handle;
+	NVSDK_NGX_Parameter *parameters;
+};
+
+// What the Java side keeps for one ray reconstruction feature: as for frame generation, its handle and a parameter map
+// of its own. DLSS's map is left alone: ray reconstruction's creation sets keys on the map it is given (the denoise mode,
+// the roughness mode, hardware depth, the guide images) that DLSS's own feature has no business seeing.
+struct ReconstructionFeature {
 	NVSDK_NGX_Handle *handle;
 	NVSDK_NGX_Parameter *parameters;
 };
@@ -497,6 +510,207 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generatio
 	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_ReleaseFeature(generation->handle);
 	NVSDK_NGX_VULKAN_DestroyParameters(generation->parameters);
 	delete generation;
+	return status;
+}
+
+// Whether DLSS Ray Reconstruction can run, as NGX reports it once started (RR guide 2.1, which sends the reader to the
+// DLSS guide's 5.2.6 with NVSDK_NGX_Parameter_SuperSamplingDenoising_* in place of SuperSampling_*): out[0] available,
+// out[1] needs a newer driver, out[2] and out[3] the oldest driver it runs on, out[4] the feature's initialisation result.
+// Each value NGX would not give is -1. Asked on a capability map allocated afresh for the asking, as frame generation's
+// are, so that DLSS's own map is not touched. Returns NGX's result for allocating the map.
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstructionCapabilities(JNIEnv *env, jclass, jlong, jintArray out) {
+	NVSDK_NGX_Parameter *capabilities = nullptr;
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetCapabilityParameters(&capabilities);
+	if (NVSDK_NGX_FAILED(status))
+		return status;
+	int available = -1, needsDriver = -1, initResult = -1;
+	unsigned int major = 0, minor = 0;
+	if (NVSDK_NGX_FAILED(capabilities->Get(NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &available)))
+		available = -1;
+	if (NVSDK_NGX_FAILED(capabilities->Get(NVSDK_NGX_Parameter_SuperSamplingDenoising_NeedsUpdatedDriver, &needsDriver)))
+		needsDriver = -1;
+	bool haveMajor = NVSDK_NGX_SUCCEED(capabilities->Get(NVSDK_NGX_Parameter_SuperSamplingDenoising_MinDriverVersionMajor, &major));
+	bool haveMinor = NVSDK_NGX_SUCCEED(capabilities->Get(NVSDK_NGX_Parameter_SuperSamplingDenoising_MinDriverVersionMinor, &minor));
+	if (NVSDK_NGX_FAILED(capabilities->Get(NVSDK_NGX_Parameter_SuperSamplingDenoising_FeatureInitResult, &initResult)))
+		initResult = -1;
+	NVSDK_NGX_VULKAN_DestroyParameters(capabilities);
+	jint values[5] = {available, needsDriver, haveMajor ? static_cast<jint>(major) : -1, haveMinor ? static_cast<jint>(minor) : -1, initResult};
+	env->SetIntArrayRegion(out, 0, 5, values);
+	return status;
+}
+
+// The render size ray reconstruction wants for an output size and quality mode, with the range it accepts (RR guide 5.5,
+// DLSS guide 5.2.8): out = optimal width, height, largest width, height, smallest width, height; a width of 0 means the
+// mode is not offered. NGX_DLSSD_GET_OPTIMAL_SETTINGS as NVIDIA's Direct3D header writes it (the Vulkan header has none):
+// the callback NGX left on a capability map, called with the size and mode, its answers read back. The sharpness it also
+// gives is ignored, as the RR guide says it must be. On a map allocated afresh, as above.
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstructionOptimalSettings(JNIEnv *env, jclass, jlong, jint outWidth, jint outHeight,
+	jint quality, jintArray out) {
+	NVSDK_NGX_Parameter *capabilities = nullptr;
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetCapabilityParameters(&capabilities);
+	if (NVSDK_NGX_FAILED(status))
+		return status;
+	unsigned int width = 0, height = 0, maxWidth = 0, maxHeight = 0, minWidth = 0, minHeight = 0;
+	void *callback = nullptr;
+	NVSDK_NGX_Parameter_GetVoidPointer(capabilities, NVSDK_NGX_Parameter_DLSSDOptimalSettingsCallback, &callback);
+	if (callback == nullptr) {
+		// (NVIDIA's helper: the library in use is too old for the query, or does not offer ray reconstruction at all)
+		status = NVSDK_NGX_Result_FAIL_OutOfDate;
+	} else {
+		NVSDK_NGX_Parameter_SetUI(capabilities, NVSDK_NGX_Parameter_Width, static_cast<unsigned int>(outWidth));
+		NVSDK_NGX_Parameter_SetUI(capabilities, NVSDK_NGX_Parameter_Height, static_cast<unsigned int>(outHeight));
+		NVSDK_NGX_Parameter_SetI(capabilities, NVSDK_NGX_Parameter_PerfQualityValue, quality);
+		// (NVIDIA's helper: "Some older DLSS dlls still expect this value to be set")
+		NVSDK_NGX_Parameter_SetI(capabilities, NVSDK_NGX_Parameter_RTXValue, 0);
+		status = reinterpret_cast<PFN_NVSDK_NGX_DLSS_GetOptimalSettingsCallback>(callback)(capabilities);
+		if (NVSDK_NGX_SUCCEED(status)) {
+			NVSDK_NGX_Parameter_GetUI(capabilities, NVSDK_NGX_Parameter_OutWidth, &width);
+			NVSDK_NGX_Parameter_GetUI(capabilities, NVSDK_NGX_Parameter_OutHeight, &height);
+			// (an older library may give no range: then it is the optimal size alone, as NVIDIA's helper takes it)
+			maxWidth = minWidth = width;
+			maxHeight = minHeight = height;
+			NVSDK_NGX_Parameter_GetUI(capabilities, NVSDK_NGX_Parameter_DLSS_Get_Dynamic_Max_Render_Width, &maxWidth);
+			NVSDK_NGX_Parameter_GetUI(capabilities, NVSDK_NGX_Parameter_DLSS_Get_Dynamic_Max_Render_Height, &maxHeight);
+			NVSDK_NGX_Parameter_GetUI(capabilities, NVSDK_NGX_Parameter_DLSS_Get_Dynamic_Min_Render_Width, &minWidth);
+			NVSDK_NGX_Parameter_GetUI(capabilities, NVSDK_NGX_Parameter_DLSS_Get_Dynamic_Min_Render_Height, &minHeight);
+		}
+	}
+	NVSDK_NGX_VULKAN_DestroyParameters(capabilities);
+	jint values[6] = {static_cast<jint>(width), static_cast<jint>(height), static_cast<jint>(maxWidth), static_cast<jint>(maxHeight),
+		static_cast<jint>(minWidth), static_cast<jint>(minHeight)};
+	env->SetIntArrayRegion(out, 0, 6, values);
+	return status;
+}
+
+// What ray reconstruction holds in video memory, and whether the library is NVIDIA's development build (RR guide 3.9,
+// DLSS guide 3.14): out = bytes, optimisation level, development branch. NGX_DLSSD_GET_STATS_2 as NVIDIA's Direct3D
+// header writes it, on a map allocated afresh. Returns NGX's result.
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstructionStats(JNIEnv *env, jclass, jlong, jlongArray out) {
+	NVSDK_NGX_Parameter *capabilities = nullptr;
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetCapabilityParameters(&capabilities);
+	if (NVSDK_NGX_FAILED(status))
+		return status;
+	unsigned long long bytes = 0;
+	unsigned int optLevel = 0, devBranch = 0;
+	void *callback = nullptr;
+	NVSDK_NGX_Parameter_GetVoidPointer(capabilities, NVSDK_NGX_Parameter_DLSSDGetStatsCallback, &callback);
+	if (callback == nullptr) {
+		status = NVSDK_NGX_Result_FAIL_OutOfDate;
+	} else {
+		status = reinterpret_cast<PFN_NVSDK_NGX_DLSS_GetStatsCallback>(callback)(capabilities);
+		if (NVSDK_NGX_SUCCEED(status)) {
+			NVSDK_NGX_Parameter_GetULL(capabilities, NVSDK_NGX_Parameter_SizeInBytes, &bytes);
+			NVSDK_NGX_Parameter_GetUI(capabilities, NVSDK_NGX_EParameter_OptLevel, &optLevel);
+			NVSDK_NGX_Parameter_GetUI(capabilities, NVSDK_NGX_EParameter_IsDevSnippetBranch, &devBranch);
+		}
+	}
+	NVSDK_NGX_VULKAN_DestroyParameters(capabilities);
+	jlong values[3] = {static_cast<jlong>(bytes), static_cast<jlong>(optLevel), static_cast<jlong>(devBranch)};
+	env->SetLongArrayRegion(out, 0, 3, values);
+	return status;
+}
+
+// Creates a DLSS Ray Reconstruction feature with a parameter map of its own, recording what it needs into a command
+// buffer the caller submits (RR guide 5.3; NGX_VULKAN_CREATE_DLSSD_EXT1). The denoise mode is the one NVIDIA supports,
+// DLUnified (the helper sets it whatever it is given). roughnessPacked: 1 when roughness is read from the normals' alpha
+// (NVSDK_NGX_DLSS_Roughness_Mode_Packed, RR guide 3.4.4), 0 when it is an image of its own. hardwareDepth: 1 when depth is
+// the depth buffer's (NVSDK_NGX_DLSS_Depth_Type_HW), 0 for linear depth (RR guide 3.4.7). Returns the feature, or 0 with
+// NGX's result in result[0].
+JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstructionCreate(JNIEnv *env, jclass, jlong handle, jlong commandBuffer,
+	jint renderWidth, jint renderHeight, jint outWidth, jint outHeight, jint quality, jint flags, jint roughnessPacked, jint hardwareDepth, jintArray result) {
+	Context *context = reinterpret_cast<Context *>(handle);
+	NVSDK_NGX_Parameter *parameters = nullptr;
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_AllocateParameters(&parameters);
+	if (NVSDK_NGX_FAILED(status)) {
+		put(env, result, 0, status);
+		return 0;
+	}
+	NVSDK_NGX_DLSSD_Create_Params create = {};
+	create.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
+	create.InRoughnessMode = roughnessPacked != 0 ? NVSDK_NGX_DLSS_Roughness_Mode_Packed : NVSDK_NGX_DLSS_Roughness_Mode_Unpacked;
+	create.InUseHWDepth = hardwareDepth != 0 ? NVSDK_NGX_DLSS_Depth_Type_HW : NVSDK_NGX_DLSS_Depth_Type_Linear;
+	create.InWidth = static_cast<unsigned int>(renderWidth);
+	create.InHeight = static_cast<unsigned int>(renderHeight);
+	create.InTargetWidth = static_cast<unsigned int>(outWidth);
+	create.InTargetHeight = static_cast<unsigned int>(outHeight);
+	create.InPerfQualityValue = static_cast<NVSDK_NGX_PerfQuality_Value>(quality);
+	create.InFeatureCreateFlags = flags;
+	create.InEnableOutputSubrects = false;
+	NVSDK_NGX_Handle *feature = nullptr;
+	// one GPU: the creation and visibility masks are both node 0, as for DLSS (guide 7)
+	status = NGX_VULKAN_CREATE_DLSSD_EXT1(context->device, reinterpret_cast<VkCommandBuffer>(commandBuffer), 1, 1, &feature, parameters, &create);
+	put(env, result, 0, status);
+	if (NVSDK_NGX_FAILED(status)) {
+		NVSDK_NGX_VULKAN_DestroyParameters(parameters);
+		return 0;
+	}
+	return reinterpret_cast<jlong>(new ReconstructionFeature{feature, parameters});
+}
+
+// Records one ray reconstruction evaluation into a command buffer (RR guide 5.4, 3.4; NGX_VULKAN_EVALUATE_DLSSD_EXT).
+//
+// handles: colour image, view; depth image, view; motion image, view; output image, view; diffuse albedo image, view;
+//          specular albedo image, view; normals image, view; roughness image, view (0 when it is in the normals' alpha);
+//          specular hit distance image, view (0 for none); specular motion vectors image, view (0 for none)
+// ints:    each of those ten images' format, width, height, in the same order (0 for one not given); depth aspect;
+//          render width, render height; reset
+// floats:  jitter x, jitter y (in render pixels); motion-vector scale x, y; the time since the last frame in
+//          milliseconds (0 when not known); world to view, view to clip (16 each, row-major for a row vector on the left,
+//          RR guide 3.4.9)
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstructionEvaluate(JNIEnv *env, jclass, jlong, jlong feature, jlong commandBuffer,
+	jlongArray handles, jintArray ints, jfloatArray floats) {
+	ReconstructionFeature *reconstruction = reinterpret_cast<ReconstructionFeature *>(feature);
+	jlong h[20];
+	jint i[34];
+	jfloat f[37];
+	env->GetLongArrayRegion(handles, 0, 20, h);
+	env->GetIntArrayRegion(ints, 0, 34, i);
+	env->GetFloatArrayRegion(floats, 0, 37, f);
+
+	// inputs are read, the output is written as a storage image (guide 3.4); depth with the aspect it was given
+	NVSDK_NGX_Resource_VK resources[10];
+	for (int k = 0; k < 10; k++)
+		resources[k] = imageResource(reinterpret_cast<VkImage>(h[2 * k]), reinterpret_cast<VkImageView>(h[2 * k + 1]), static_cast<VkFormat>(i[3 * k]), i[3 * k + 1],
+			i[3 * k + 2], k == 1 ? static_cast<VkImageAspectFlags>(i[30]) : VK_IMAGE_ASPECT_COLOR_BIT, k == 3);
+	auto given = [&](int k) { return h[2 * k] != 0 ? &resources[k] : nullptr; };
+	// (copied: NGX is handed pointers to them, which must stay good until the evaluation is recorded)
+	float worldToView[16], viewToClip[16];
+	std::memcpy(worldToView, f + 5, sizeof worldToView);
+	std::memcpy(viewToClip, f + 21, sizeof viewToClip);
+
+	NVSDK_NGX_VK_DLSSD_Eval_Params eval = {};
+	eval.pInColor = &resources[0];
+	eval.pInDepth = &resources[1];
+	eval.pInMotionVectors = &resources[2];
+	eval.pInOutput = &resources[3];
+	eval.pInDiffuseAlbedo = &resources[4];
+	eval.pInSpecularAlbedo = &resources[5];
+	eval.pInNormals = &resources[6];
+	eval.pInRoughness = given(7);
+	eval.pInSpecularHitDistance = given(8);
+	eval.pInMotionVectorsReflections = given(9);
+	eval.pInWorldToViewMatrix = worldToView;
+	eval.pInViewToClipMatrix = viewToClip;
+	// jitter in render pixels, in the same directions as motion vectors (RR guide 3.6, DLSS guide 3.7.3)
+	eval.InJitterOffsetX = f[0];
+	eval.InJitterOffsetY = f[1];
+	eval.InMVScaleX = f[2];
+	eval.InMVScaleY = f[3];
+	eval.InFrameTimeDeltaInMsec = f[4];
+	eval.InRenderSubrectDimensions.Width = static_cast<unsigned int>(i[31]);
+	eval.InRenderSubrectDimensions.Height = static_cast<unsigned int>(i[32]);
+	eval.InReset = i[33];
+	// no exposure image: exposure, automatic exposure and sharpening are not supported by ray reconstruction (RR guide 3.7)
+	return NGX_VULKAN_EVALUATE_DLSSD_EXT(reinterpret_cast<VkCommandBuffer>(commandBuffer), reconstruction->handle, reconstruction->parameters, &eval);
+}
+
+// Releases a ray reconstruction feature and its parameter map. The caller has made sure the GPU has finished every
+// evaluation of it (guide 5.5, to which RR guide 5.6 sends the reader).
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstructionRelease(JNIEnv *, jclass, jlong, jlong feature) {
+	ReconstructionFeature *reconstruction = reinterpret_cast<ReconstructionFeature *>(feature);
+	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_ReleaseFeature(reconstruction->handle);
+	NVSDK_NGX_VULKAN_DestroyParameters(reconstruction->parameters);
+	delete reconstruction;
 	return status;
 }
 

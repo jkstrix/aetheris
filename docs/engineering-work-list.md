@@ -1203,6 +1203,11 @@ a default without the owner.
       through the NGX bridge that already runs DLSS. RR replaces the engine's denoisers when DLSS is on.
   - **Gain.** None by itself. It is what lets items 5, 7 and 8 send fewer rays without visible grain.
   - **Picture.** Changes, so it is a setting. RR in particular changes the look and needs the owner's eye.
+  - **RR spike** (2026-12-03, not run on the card): the bridge's ray reconstruction calls (ABI 4; DLSS and frame
+    generation as they were), `gfx.vk.RayReconstruction`, `nvngx_dlssd.dll` pinned by hash but in no download box, and a
+    self-test behind `-Daetheris.dlssRayReconstruction` (off; it does nothing else). The plan for the whole of it, with
+    costs guessed (about +1 to +1.8 ms at 4K for the same rays, paid back only by cutting rays) and what to measure:
+    `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`.
 - [ ] **11. Resampled lamp selection (ReSTIR DI), as a setting** (roadmap item 5)
   - **Now.**
     - Each pixel walks its 8×8 group's lamp list and sends one ray to each lamp it faces (`TS:3824-3979`).
