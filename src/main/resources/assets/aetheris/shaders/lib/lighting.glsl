@@ -390,6 +390,13 @@ float sunArrives(vec3 position, vec3 faceNormal, vec4 lightData) {
 // What the surface mirrors of the world as the screen shows it, as light, and in alpha how far to trust it; set by a
 // pass that can look (lib/reflection.glsl). Where it is not trusted the stand-in below is used.
 vec4 reflectedScene = vec4(0.0);
+#ifdef LAVA_FALL
+
+// For a pixel of the side of a lava fall (integration.terrain.LavaFalls; the G-buffer normal's spare number says so),
+// the height of the fall's top in sixty-fours, which a pass that reads the G-buffer sets (terrain/resolve.frag); less
+// than 0 for every other pixel, which is drawn as it always was.
+float lavaFallTop = -1.0;
+#endif
 
 // Whether surfaceLight adds the reflection of the surroundings to shine. A pass that mixes that reflection in its own
 // way (blended terrain, which must also work out how opaque the reflection makes it) turns this off and calls
@@ -1007,6 +1014,11 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	}
 	if (lightData.z > 0.998) {
 		shine = vec3(0.0);
+#ifdef LAVA_FALL
+		// (the side of a lava fall, as the G-buffer marks it, falling: lib/lava.glsl)
+		if (lavaFallTop >= 0.0)
+			return lavaFallSurface(albedo, cameraWorld(position), faceNormal, lavaFallTop, length(position));
+#endif
 		return lavaSurface(albedo, position, faceNormal);
 	}
 	vec3 glow = albedo * lightData.z * 3.0;

@@ -92,6 +92,17 @@ class LavaFallsTest {
 		assertTrue(Files.readString(SHADERS.resolve("terrain/gbuffer.frag")).contains("float(LAVA_FALL_STEPS + (vMaterial - 1u) % uint(LAVA_FALL_REPEAT)) / 1023.0"));
 	}
 
+	/** With the switch on, the passes that draw falls compile: the G-buffer's (both kinds) and the lighting pass, as built. */
+	@Test
+	void thePassesBuiltWithLavaFallCompile() {
+		org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows"), "shaderc is here for Windows only");
+		com.comedymonkey.aetheris.testing.GlslCompiling.ready();
+		com.comedymonkey.aetheris.testing.GlslCompiling.compiles("terrain/gbuffer.frag", java.util.Map.of("LAVA_FALL", ""));
+		com.comedymonkey.aetheris.testing.GlslCompiling.compiles("terrain/gbuffer.frag", java.util.Map.of("LAVA_FALL", "", "NO_DISCARD", ""));
+		com.comedymonkey.aetheris.testing.GlslCompiling.compiles("terrain/resolve.frag", java.util.Map.of("LAVA_FALL", "", "FAR_SHADOWS", ""));
+		com.comedymonkey.aetheris.testing.GlslCompiling.compiles("terrain/resolve.frag", java.util.Map.of("LAVA_FALL", "", "FAR_SHADOWS", "", "SCENE_FLOAT", "", "SCENE_LIGHT", ""));
+	}
+
 	/**
 	 * The look of lava's top is approved and finished (the owner, 2026-12-03: "the current top surface is the visual target
 	 * and must remain visually unchanged"): lib/lava.glsl's lavaSurface, the colours of lavaGlow and the noise they are

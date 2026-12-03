@@ -25,7 +25,10 @@ import net.minecraft.world.level.material.FluidState;
  * are drawn as they always were. Read once.
  */
 public final class LavaFalls {
-	/** Whether lava falls are drawn falling. Off by default until the owner has seen it. Read once. */
+	/**
+	 * Whether lava falls are drawn falling: the same switch as terrain.TerrainRenderer.LAVA_FALL, which builds the passes
+	 * that draw them. Off by default until the owner has seen it.
+	 */
 	public static final boolean ON = Boolean.parseBoolean(System.getProperty("aetheris.lavaFall", "false"));
 	/** The tops of falls are counted in this many blocks before they repeat (lib/lava.glsl's LAVA_FALL_REPEAT). */
 	public static final int REPEAT = 64;

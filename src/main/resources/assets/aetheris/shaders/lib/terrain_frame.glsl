@@ -207,11 +207,14 @@ const uint FLAG_UNSHADED = 16u;
 const uint FLAG_EMITS = 32u;
 const uint FLAG_EMITS_WHOLE = 64u;
 const uint FLAG_RIFT = 128u;
+#ifdef LAVA_FALL
 
-// A lava fall's side faces (integration.terrain.LavaFalls): the height of the fall's top, counted in sixty-fours, rides
-// in the G-buffer normal's spare number as LAVA_FALL_STEPS more steps of its 1023 (terrain/gbuffer.frag writes it,
+// A lava fall's side faces (integration.terrain.LavaFalls; built with LAVA_FALL only while -Daetheris.lavaFall=true, and
+// with it off every pass is as it was: terrain.SceneFloatTest): the height of the fall's top, counted in sixty-fours,
+// rides in the G-buffer normal's spare number as LAVA_FALL_STEPS more steps of its 1023 (terrain/gbuffer.frag writes it,
 // lib/lava.glsl reads it). The two numbers must agree with LavaFalls.REPEAT and the test that holds them.
 const int LAVA_FALL_STEPS = 320, LAVA_FALL_REPEAT = 64;
+#endif
 
 // The normal stored as two numbers (octahedral mapping; TerrainVertex.unpackNormal).
 vec3 unpackNormal(vec2 encoded) {

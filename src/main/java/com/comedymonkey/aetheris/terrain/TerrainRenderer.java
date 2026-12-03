@@ -213,6 +213,14 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** How far towards the sun, in blocks, what shades a point within the drawn maps by the far map must stand ({@code -Daetheris.farShadowsNearLift}). */
 	static final int FAR_SHADOWS_NEAR_LIFT = Integer.getInteger("aetheris.farShadowsNearLift", 32);
 
+	/**
+	 * Whether the sides of lava falls are drawn falling (integration.terrain.LavaFalls marks them; lib/lava.glsl,
+	 * lavaFallSurface). Part of the look, a change of picture for the owner to see: off by default, and with it off the
+	 * passes are built without LAVA_FALL and are what they were to the character (SceneFloatTest);
+	 * {@code -Daetheris.lavaFall=true} turns it on. Read once.
+	 */
+	public static final boolean LAVA_FALL = Boolean.parseBoolean(System.getProperty("aetheris.lavaFall", "false"));
+
 	/** The defines terrain/resolve.frag is built with: it reads the far shadow map (and within the drawn maps too with FAR_SHADOWS_NEAR). */
 	static Map<String, String> resolveDefines() {
 		Map<String, String> defines = new java.util.HashMap<>();
@@ -222,6 +230,16 @@ public final class TerrainRenderer implements AutoCloseable {
 		// (SH2: the light from all round left undarkened on outline pixels)
 		if (OUTLINE_AMBIENT)
 			defines.put("OUTLINE_AMBIENT", "");
+		if (LAVA_FALL)
+			defines.put("LAVA_FALL", "");
+		return Map.copyOf(defines);
+	}
+	/** The defines terrain/gbuffer.frag is built with, for the terrain: these, and LAVA_FALL with {@link #LAVA_FALL}. */
+	static Map<String, String> gbufferDefines(Map<String, String> these) {
+		if (!LAVA_FALL)
+			return these;
+		Map<String, String> defines = new java.util.HashMap<>(these);
+		defines.put("LAVA_FALL", "");
 		return Map.copyOf(defines);
 	}
 	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16;
@@ -732,12 +750,13 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("terrain/forward.frag", shaders, forwardDefines()).source()));
 		this.gbufferProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer",
 			GlslPreprocessor.process("terrain/gbuffer.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
-			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, Map.of()).source()));
+			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, gbufferDefines(Map.of())).source()));
 		// the same, built without discard, for the quads no fragment of which is to be thrown away: the depth test can then
 		// be made before the fragment shader runs (CulledLists)
 		this.gbufferPlainProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer, plain",
 			GlslPreprocessor.process("terrain/gbuffer.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
-			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, NORMAL_ROUGHNESS ? Map.of("NO_DISCARD", "") : Map.of("NO_DISCARD", "", "ROUGHNESS_AS_GIVEN", "")).source()));
+			GlslPreprocessor.process("terrain/gbuffer.frag", shaders,
+				gbufferDefines(NORMAL_ROUGHNESS ? Map.of("NO_DISCARD", "") : Map.of("NO_DISCARD", "", "ROUGHNESS_AS_GIVEN", ""))).source()));
 		// (the pass that lights the G-buffer is the one that reads the far shadow map: lib/lighting.glsl)
 		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, resolveDefines()).source()));

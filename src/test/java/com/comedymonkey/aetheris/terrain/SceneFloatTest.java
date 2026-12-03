@@ -103,8 +103,12 @@ class SceneFloatTest {
 
 	private static final Path GOLDEN = Path.of(System.getProperty("aetheris.mainSources")).getParent().getParent()
 		.resolve("test/resources/com/comedymonkey/aetheris/terrain");
-	/** The float scene's own names, each asked of by #ifdef or #ifndef alone: stage 1's and stage 2's. */
-	private static final String SCENE_NAMES = "SCENE_(FLOAT|LIGHT|GLASS_FINISHED|FINISH)";
+	/**
+	 * The float scene's own names, each asked of by #ifdef or #ifndef alone: stage 1's and stage 2's. And the names of
+	 * other switches whose parts must leave every pass as it was while they are off, held here the same way: LAVA_FALL
+	 * (the sides of lava falls drawn falling, TerrainRenderer.LAVA_FALL).
+	 */
+	private static final String SCENE_NAMES = "(?:SCENE_(?:FLOAT|LIGHT|GLASS_FINISHED|FINISH)|LAVA_FALL)";
 	private static final Pattern SCENE_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + SCENE_NAMES + "\\s*$"),
 		SCENE_NAME = Pattern.compile("\\b" + SCENE_NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");
