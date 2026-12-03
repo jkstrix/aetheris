@@ -1,7 +1,8 @@
 // The shared steadying (batch 14, item 10 of docs/engineering-work-list.md): what every pass that steadies a traced
 // answer over time needs to find what it kept last frame for a pixel's surface, and how much of it to keep. Built on by
-// trace/steady_sun.comp (the sun's shadow and colour) and trace/bounce.comp with STEADY (the bounced light); each pass
-// keeps its own picture and its own rate, and reads what it kept through these.
+// trace/steady_sun.comp (the sun's shadow and colour), trace/bounce.comp with STEADY (the bounced light) and
+// trace/lamps.comp with STEADY (the lamps' shadows); each pass keeps its own picture and its own rate, and reads what
+// it kept through these.
 //
 // - Last frame's place: from the pixel's surface, through the motion matrices (uMotionPrevious, last frame's view without
 //   its jitter, and uMotionFrame, how far the camera has moved), which are set whenever there was a last frame. The old
@@ -28,14 +29,19 @@ bool steadySameSurface(float there, float here) {
 	return there >= 0.0 && abs(there - here) <= 0.05 * here + 0.3;
 }
 
-// Where the surface at a place on the screen, at a depth as stored, was on the screen last frame, and how far it was
-// ahead of last frame's camera; false where there was no last frame, or it was behind the camera or off the screen.
-bool steadyPlace(vec2 screen, float depth, out vec2 place, out float aheadThen) {
-	vec4 clip = uInverseViewProjection * vec4(vec3(screen, depth) * 2.0 - 1.0, 1.0);
-	vec4 before = uMotionPrevious * vec4(clip.xyz / clip.w + uMotionFrame.xyz, 1.0);
+// Where a surface, at a place relative to the camera, was on the screen last frame, and how far it was ahead of last
+// frame's camera; false where there was no last frame, or it was behind the camera or off the screen.
+bool steadyPlaceAt(vec3 position, out vec2 place, out float aheadThen) {
+	vec4 before = uMotionPrevious * vec4(position + uMotionFrame.xyz, 1.0);
 	place = before.xy / max(before.w, 1.0e-4) * 0.5 + 0.5;
 	aheadThen = before.w;
 	return uMotionFrame.w > 0.5 && before.w > 0.0 && all(greaterThanEqual(place, vec2(0.0))) && all(lessThanEqual(place, vec2(1.0)));
+}
+
+// The same for the surface at a place on the screen, at a depth as stored.
+bool steadyPlace(vec2 screen, float depth, out vec2 place, out float aheadThen) {
+	vec4 clip = uInverseViewProjection * vec4(vec3(screen, depth) * 2.0 - 1.0, 1.0);
+	return steadyPlaceAt(clip.xyz / clip.w, place, aheadThen);
 }
 
 // The four texels round a place in last frame's pictures, and how much each counts: as reading blended weighs them, and

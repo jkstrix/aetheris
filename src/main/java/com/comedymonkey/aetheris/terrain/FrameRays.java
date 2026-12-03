@@ -165,7 +165,8 @@ final class FrameRays {
 	 * first and its signal's own rate once it has a past. The picture changes, most in motion, so off by default;
 	 * {@code -Daetheris.sharedSteadying=true} turns it on, with each signal built on it, each of which can be kept on its
 	 * old pass by its own switch: the sun's shadow and colour ({@code -Daetheris.sharedSteadying.sun=false}, STEADY_SUN),
-	 * and the bounced light ({@code -Daetheris.sharedSteadying.bounce=false}, STEADY_BOUNCE). Read once.
+	 * the bounced light ({@code -Daetheris.sharedSteadying.bounce=false}, STEADY_BOUNCE), and the lamps' shadows
+	 * ({@code -Daetheris.sharedSteadying.lamps=false}, STEADY_LAMPS). Read once.
 	 */
 	static final boolean SHARED_STEADYING = Boolean.getBoolean("aetheris.sharedSteadying");
 	/**
@@ -183,6 +184,16 @@ final class FrameRays {
 	 * {@code -Daetheris.sharedSteadying.bounce=false}. Read once.
 	 */
 	static final boolean STEADY_BOUNCE = SHARED_STEADYING && Boolean.parseBoolean(System.getProperty("aetheris.sharedSteadying.bounce", "true"));
+	/**
+	 * Whether the lamps' shadows are steadied on the shared steadying (trace/lamps.comp built with STEADY, item 10c) in
+	 * place of their own keeping: this frame's share and its bounds as before (the bounds from the 5 by 5, LMP18), but what
+	 * was kept found through the motion matrices alone and read only where last frame's surface was this one, so the pools
+	 * of lamplight at a pillar's edge do not take the pillar's shadow in motion; and each pixel's age kept in a picture of
+	 * its own (steadyLampAge, eight bits a pixel, two that turn about: about 16 MB at 3840x2160), taking 1 / age of this
+	 * frame's share, never less than 0.15. The steadied picture the lighting reads is as it was. With SHARED_STEADYING,
+	 * unless {@code -Daetheris.sharedSteadying.lamps=false}. Read once.
+	 */
+	static final boolean STEADY_LAMPS = SHARED_STEADYING && Boolean.parseBoolean(System.getProperty("aetheris.sharedSteadying.lamps", "true"));
 	/** Bounced light gathered over time, likewise two pictures turn about; and how strong it is (0 for none). */
 	private final GpuTexture[] gatheredBounce = new GpuTexture[2];
 	private final GpuFramebuffer[] gatheredBounceTarget = new GpuFramebuffer[2];
@@ -196,6 +207,12 @@ final class FrameRays {
 	 */
 	private final GpuTexture[] steadyLamps = new GpuTexture[2];
 	private final GpuFramebuffer[] steadyLampsTarget = new GpuFramebuffer[2];
+	/**
+	 * On the shared steadying (STEADY_LAMPS), how many frames each pixel of the steadied pictures has been steadied for,
+	 * beside each of them: made and let go of with them, null otherwise. Never cleared (a whole number is never no number,
+	 * and the pass reads an age only as far as lamps lit the texel, which a cleared steadied picture says none did).
+	 */
+	private final GpuTexture[] steadyLampAge = new GpuTexture[2];
 	private boolean lampsSteadied, lampsKept;
 	/**
 	 * Whether this frame's lamps (those rays are asked about) can light no pixel of the screen at all (LampReach): the
@@ -282,9 +299,13 @@ final class FrameRays {
 		steadyBounceProgram = STEADY_BOUNCE
 			? device.createProgram(ProgramDesc.compute("trace/steady bounce", GlslPreprocessor.process("trace/bounce.comp", shaders, Map.of("STEADY", "")).source()))
 			: null;
-		steadyDistanceProgram = STEADY_SUN || STEADY_BOUNCE ? program(shaders, "trace/steady distance", "lib/fullscreen.vert", "trace/steady_distance.frag") : null;
+		steadyDistanceProgram = STEADY_SUN || STEADY_BOUNCE || STEADY_LAMPS ? program(shaders, "trace/steady distance", "lib/fullscreen.vert", "trace/steady_distance.frag") : null;
 		traceDenoiseProgram = program(shaders, "trace/denoise", "lib/fullscreen.vert", "trace/denoise.frag");
-		traceLampsProgram = device.createProgram(ProgramDesc.compute("trace/lamps", GlslPreprocessor.process("trace/lamps.comp", shaders, Map.of()).source()));
+		// (on the shared steadying, STEADY_LAMPS, built with STEADY; otherwise from the file as it was before it)
+		traceLampsProgram = STEADY_LAMPS
+			? device.createProgram(ProgramDesc.compute("trace/lamps, steadied on the shared steadying",
+				GlslPreprocessor.process("trace/lamps.comp", shaders, Map.of("STEADY", "")).source()))
+			: device.createProgram(ProgramDesc.compute("trace/lamps", GlslPreprocessor.process("trace/lamps.comp", shaders, Map.of()).source()));
 		traceMirrorProgram = device.createProgram(ProgramDesc.compute("trace/mirror",
 			GlslPreprocessor.process("trace/mirror.comp", shaders, Map.of()).source()));
 		traceWaterProgram = program(shaders, "trace/water", "terrain/forward.vert", "trace/water.frag");
@@ -596,18 +617,19 @@ final class FrameRays {
 				timings.end(TerrainRenderer.BOUNCE_GATHER);
 				bounceGathered = true;
 			}
-			// the distance picture next frame's shared steadying reads, once this frame's has read last frame's
-			if (steadyDistanceProgram != null) {
-				timings.begin(TerrainRenderer.STEADY_DISTANCE);
-				device.drawFullscreen(steadyDistanceProgram, lastAheadTarget, List.of(new TextureBinding(0, targets.depthCopy, layerSampler)), uniforms);
-				timings.end(TerrainRenderer.STEADY_DISTANCE);
-			}
 			// the lamps' answers, while they are still in the tracer's image: steadied for the lighting pass, and kept aside
 			// for the light in the air, which is drawn after the late rays have taken the image over
 			if (lights.lightCount > 0) {
 				timings.begin(TerrainRenderer.LAMP_SHADOWS);
 				steadyLampShadows(view, settings, lampsLastFrame);
 				timings.end(TerrainRenderer.LAMP_SHADOWS);
+			}
+			// the distance picture next frame's shared steadying reads, once this frame's passes have read last frame's (the
+			// lamps' last of them, STEADY_LAMPS)
+			if (steadyDistanceProgram != null) {
+				timings.begin(TerrainRenderer.STEADY_DISTANCE);
+				device.drawFullscreen(steadyDistanceProgram, lastAheadTarget, List.of(new TextureBinding(0, targets.depthCopy, layerSampler)), uniforms);
+				timings.end(TerrainRenderer.STEADY_DISTANCE);
 			}
 		} catch (RuntimeException e) {
 			failed(e);
@@ -666,6 +688,9 @@ final class FrameRays {
 				steadyLampsTarget[i] = device.createFramebuffer(new FramebufferDesc("lamp shadows, steadied " + i, List.of(steadyLamps[i]), null));
 				device.clearColor(steadyLampsTarget[i], 0, 0, 0, 0, 0);
 				steadyLampsHeld[i] = LampReach.none();
+				// (and each pixel's age beside it, on the shared steadying: STEADY_LAMPS)
+				if (STEADY_LAMPS)
+					steadyLampAge[i] = targets.layer("lamp shadows' age " + i, TextureFormat.R8UI);
 			}
 			lastFrame = false;
 		}
@@ -685,10 +710,19 @@ final class FrameRays {
 		writeLamps(settings);
 		List<ImageBinding> images = air ? List.of(new ImageBinding(0, steadyLamps[steadyTurn], 0), new ImageBinding(1, airLamps, 0))
 			: List.of(new ImageBinding(0, steadyLamps[steadyTurn], 0));
-		device.dispatchCompute(traceLampsProgram, List.of(new BufferBinding(0, lampsRegion)), List.of(new TextureBinding(0, tracedLight, layerSampler),
+		List<TextureBinding> textures = List.of(new TextureBinding(0, tracedLight, layerSampler),
 			new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, steadyLamps[steadyTurn ^ 1], lightmapSampler),
 			new TextureBinding(3, targets.normal, layerSampler), new TextureBinding(4, lights.lightCells, layerSampler),
-			new TextureBinding(5, frame.texture(view.lightmapHandle(), false), lightmapSampler)), images, uniforms,
+			new TextureBinding(5, frame.texture(view.lightmapHandle(), false), lightmapSampler));
+		if (STEADY_LAMPS) {
+			// (on the shared steadying: the ages kept and last frame's distance picture, read texel by texel; this turn's ages)
+			textures = new java.util.ArrayList<>(textures);
+			textures.add(new TextureBinding(6, steadyLampAge[steadyTurn ^ 1], layerSampler));
+			textures.add(new TextureBinding(7, lastAhead, layerSampler));
+			images = new java.util.ArrayList<>(images);
+			images.add(new ImageBinding(2, steadyLampAge[steadyTurn], 0));
+		}
+		device.dispatchCompute(traceLampsProgram, List.of(new BufferBinding(0, lampsRegion)), textures, images, uniforms,
 			LampReach.groups(area[0], area[2]), LampReach.groups(area[1], area[3]), 1);
 		device.popDebugGroup();
 		steadyLampsHeld[steadyTurn] = region;
@@ -813,6 +847,10 @@ final class FrameRays {
 			steadyLamps[i].close();
 			steadyLampsTarget[i] = null;
 			steadyLamps[i] = null;
+			if (steadyLampAge[i] != null) {
+				steadyLampAge[i].close();
+				steadyLampAge[i] = null;
+			}
 			steadyLampsHeld[i] = LampReach.none();
 		}
 	}
