@@ -170,7 +170,14 @@ final class CreatureLights {
 	}
 
 	/** How far over an item's place its light is: about the middle of the item as the game draws it lying there, in blocks. */
-	static final double ITEM_HEIGHT = 0.25;
+	static final double ITEM_HEIGHT = 0.4;
+	/**
+	 * How much brighter an item's light is made than asAdded's, so that a torch lying on the floor lights it about as the
+	 * same torch set down does. An added light falls off as Veil's do (lib/lighting.glsl), and the terrain's own lights
+	 * are made stronger (1.7 times, and their hue made strong); taken as asAdded gives it, a dropped torch's pool was
+	 * about half as bright as a placed torch's beside it (measured in the validation's room, 2026-12-03).
+	 */
+	static final double ITEM_BRIGHTNESS = 2.0;
 	/** How far out from an item frame's place, the way it faces, its item's light is. */
 	static final double FRAME_OUT = 0.15;
 
@@ -197,7 +204,12 @@ final class CreatureLights {
 					state = state.setValue(floor, true);
 			}
 			int level = emission(state);
-			return level > 0 ? asAdded(level, com.comedymonkey.aetheris.integration.terrain.McTerrainSource.lightColour(state)) : NONE;
+			if (level == 0)
+				return NONE;
+			double[] light = asAdded(level, com.comedymonkey.aetheris.integration.terrain.McTerrainSource.lightColour(state));
+			for (int i = 1; i < 4; i++)
+				light[i] = Math.min(light[i] * ITEM_BRIGHTNESS, AddedLights.MOST_COLOUR);
+			return light;
 		});
 	}
 
