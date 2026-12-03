@@ -32,6 +32,11 @@ final class TextureUnits {
 	 * TerrainRenderer.LIGHTING_TRIANGLE).
 	 */
 	static final int LIGHTING_LIGHTMAP = 5;
+	/**
+	 * The Nether's heat volume (lib/nether.glsl, uNetherHeat; HeatVolume, NetherAtmosphere.bindHeat): declared only by the
+	 * passes' Nether variants that read it, at a unit none of them uses for anything else.
+	 */
+	static final int NETHER_HEAT = 26;
 
 	private TextureUnits() {}
 
@@ -293,5 +298,12 @@ final class TextureUnits {
 		static final int DEPTH = 0;
 
 		private SteadyDistance() {}
+	}
+
+	/** A step of spreading the Nether's heat volume (nether/heat.comp; HeatVolume): the last step's result. */
+	static final class NetherHeat {
+		static final int PREVIOUS = 0;
+
+		private NetherHeat() {}
 	}
 }

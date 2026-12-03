@@ -55,7 +55,7 @@ class NetherAtmosphereTest {
 	private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*$"), ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*$"),
 		ENDIF = Pattern.compile("^\\s*#\\s*endif\\b.*$"), LINE = Pattern.compile("^\\s*#\\s*line\\b.*$");
 	/** The shader files that are the atmosphere's own, which had no text before it. */
-	private static final List<String> ITS_OWN = List.of();
+	private static final List<String> ITS_OWN = List.of("nether/heat.comp");
 
 	/**
 	 * The files the approved looks are drawn by, which nothing of the atmosphere may touch, each as its text's SHA-256 (with
@@ -129,6 +129,24 @@ class NetherAtmosphereTest {
 		for (Map<String, String> usual : List.of(Map.<String, String>of(), Map.of("LIGHT_AROUND", ""), Map.of("FOREIGN_COPY", ""), Map.of("FOREIGN_COPY", "", "LIGHT_AROUND", ""),
 			Map.of("FAR_SHADOWS", "", "FAR_SHADOW_UNIT", "13"), TerrainRenderer.withSceneFloat(Map.of()), TerrainRenderer.withSceneLight(Map.of("LIGHT_AROUND", ""))))
 			compiles("foreign/light.frag", NetherAtmosphere.defines(usual, lighting));
+		// the heat volume's step (N2)
+		compiles("nether/heat.comp", Map.of());
+	}
+
+	/** The heat volume's slots are where nether/heat.comp looks for them, for sections on both sides of the world's origin. */
+	@Test
+	void theHeatVolumesSlotsAreTheShadersOwn() {
+		assertEquals(0, HeatVolume.slot(0, 0, 0));
+		assertEquals(HeatVolume.slot(16, 6, 16), HeatVolume.slot(0, 0, 0), "the window's size apart, the same slot");
+		assertEquals(15, HeatVolume.slot(-1, 0, 0));
+		assertEquals(5 * 256, HeatVolume.slot(0, -1, 0));
+		assertEquals(15 * 16, HeatVolume.slot(0, 0, -1));
+		java.util.Set<Integer> slots = new java.util.HashSet<>();
+		for (int y = -3; y < 3; y++)
+			for (int z = -8; z < 8; z++)
+				for (int x = -8; x < 8; x++)
+					assertTrue(slots.add(HeatVolume.slot(x + 1000, y - 7, z - 333)), "a window's sections each have a slot of their own");
+		assertEquals(HeatVolume.SECTIONS_X * HeatVolume.SECTIONS_Y * HeatVolume.SECTIONS_Z, slots.size());
 	}
 
 	@Test
@@ -164,6 +182,9 @@ class NetherAtmosphereTest {
 			TestSettings.set(renderer, "nether", false, "netherAtmosphere", true);
 			assertTrue(programs.size() > before, "its variants are built when the setting is first on");
 			for (ProgramDesc program : programs.subList(before, programs.size())) {
+				// (its own passes, from its own shader files: the heat volume's spreading)
+				if (program.label().startsWith("nether/"))
+					continue;
 				assertTrue(program.label().contains("Nether"), program.label());
 				// (every stage of a variant declares the frame's block alike, its Nether members and all, or it does not link)
 				for (String source : program.sources().values())

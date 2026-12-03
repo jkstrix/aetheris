@@ -8,7 +8,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuProgram;
+import com.comedymonkey.aetheris.gfx.api.TextureBinding;
+import com.comedymonkey.aetheris.shader.GlslPreprocessor;
 
 /**
  * The Nether's atmosphere (work list O4; docs/analysis/2026-12-03-nether-atmosphere-plan.md): hot, oppressive and
@@ -34,6 +37,15 @@ public final class NetherAtmosphere implements AutoCloseable {
 	 * themselves, are not touched. Night Vision takes the darkness back. lib/nether.glsl, lib/lighting.glsl.
 	 */
 	public static final boolean DARK = part("aetheris.netherDark");
+	/**
+	 * N2, the heat volume ({@code -Daetheris.netherHeat}): the grid round the camera of the lava light that reaches the air
+	 * and how hot it is, which the layers in the air read (HeatVolume, nether/heat.comp; integration.NetherHeatScan finds its
+	 * seeds in the world). No change to the picture on its own. {@code -Daetheris.netherHeatShown=true} draws it over the
+	 * terrain in false colour, the light in red and the heat in green (terrain/resolve.frag).
+	 */
+	public static final boolean HEAT = part("aetheris.netherHeat");
+	/** Whether the heat volume is drawn over the terrain in false colour ({@code -Daetheris.netherHeatShown}, off by default). */
+	static final boolean HEAT_SHOWN = Boolean.getBoolean("aetheris.netherHeatShown");
 
 	/** The defines of every Nether variant: the frame block's Nether members, and lib/nether.glsl. */
 	static final String NETHER = "NETHER";
@@ -52,13 +64,22 @@ public final class NetherAtmosphere implements AutoCloseable {
 		}
 	}
 
+	private final GfxDevice device;
+	private final GlslPreprocessor.SourceLoader shaders;
 	private final Map<GpuProgram, Variant> variants = new IdentityHashMap<>();
+	/** The heat volume (N2), made with the variants; null before, or with its switch off. */
+	private HeatVolume heat;
 	/** Whether the variants have been built: the first time the setting was seen on. */
 	private boolean built;
 	/** Whether the Nether's look is drawn this frame: the setting on, in the Nether, with the engine's lighting. */
 	private boolean on;
 	/** How much of the darkness there is (uNether.y): 1, less as Night Vision takes it back. */
 	private float dark;
+
+	NetherAtmosphere(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
+		this.device = device;
+		this.shaders = shaders;
+	}
 
 	/**
 	 * The defines of a pass's Nether variant: its own, with NETHER and each of {@code parts} (the NETHER_... names) added.
@@ -82,6 +103,8 @@ public final class NetherAtmosphere implements AutoCloseable {
 	/** The parts the lighting pass (terrain/resolve.frag) is built with in the Nether. */
 	static String[] resolveParts() {
 		List<String> parts = new ArrayList<>(List.of(lightingParts()));
+		if (HEAT)
+			parts.add("NETHER_HEAT");
 		return parts.toArray(String[]::new);
 	}
 
@@ -112,6 +135,8 @@ public final class NetherAtmosphere implements AutoCloseable {
 			built = true;
 			for (Variant variant : variants.values())
 				variant.made = variant.make.get();
+			if (HEAT)
+				heat = new HeatVolume(device, shaders);
 		}
 		on = built && settings.netherAtmosphere() && settings.nether() && settings.engineLighting();
 		dark = DARK ? 1 - settings.nightVision() : 0;
@@ -122,15 +147,39 @@ public final class NetherAtmosphere implements AutoCloseable {
 		return on;
 	}
 
+	/**
+	 * The heat volume, for the client to give its seeds and window to (integration.NetherHeatScan): only while the look is
+	 * drawn; null otherwise, or with its switch off.
+	 */
+	public HeatVolume heat() {
+		return on ? heat : null;
+	}
+
+	/** Before the frame's lighting: the heat volume's steps, while something changed in it has yet to settle. */
+	void prepare() {
+		if (on && heat != null)
+			heat.spread();
+	}
+
+	/** Binds the heat volume for a pass whose Nether variant reads it (lib/nether.glsl's uNetherHeat), where there is one. */
+	void bindHeat(List<TextureBinding> textures) {
+		TextureBinding binding = on && heat != null ? heat.binding(TextureUnits.NETHER_HEAT) : null;
+		if (binding != null)
+			textures.add(binding);
+	}
+
 	/** Whether any variant has been built (for the tests: none is while the setting has never been on). */
 	boolean built() {
 		return built;
 	}
 
 	/** Puts the Nether's members of the frame's block (lib/terrain_frame.glsl, read only by the Nether variants). */
-	void putUniforms(ByteBuffer u) {
-		u.putFloat(FrameUniforms.NETHER, on ? 1 : 0).putFloat(FrameUniforms.NETHER + 4, on ? dark : 0).putFloat(FrameUniforms.NETHER + 8, 0)
+	void putUniforms(ByteBuffer u, int cameraBlockX, int cameraBlockY, int cameraBlockZ) {
+		boolean volume = on && heat != null && heat.ready();
+		u.putFloat(FrameUniforms.NETHER, on ? 1 : 0).putFloat(FrameUniforms.NETHER + 4, on ? dark : 0).putFloat(FrameUniforms.NETHER + 8, volume ? 1 : 0)
 			.putFloat(FrameUniforms.NETHER + 12, 0);
+		u.putFloat(FrameUniforms.NETHER_VOLUME, volume ? heat.originX(cameraBlockX) : 0).putFloat(FrameUniforms.NETHER_VOLUME + 4, volume ? heat.originY(cameraBlockY) : 0)
+			.putFloat(FrameUniforms.NETHER_VOLUME + 8, volume ? heat.originZ(cameraBlockZ) : 0).putFloat(FrameUniforms.NETHER_VOLUME + 12, volume && HEAT_SHOWN ? 1 : 0);
 	}
 
 	@Override
@@ -141,6 +190,10 @@ public final class NetherAtmosphere implements AutoCloseable {
 				variant.made = null;
 			}
 		variants.clear();
+		if (heat != null) {
+			heat.close();
+			heat = null;
+		}
 		built = false;
 	}
 }

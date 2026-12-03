@@ -404,6 +404,14 @@ void main() {
 		vec3 color = albedo.rgb * material.z * shade * lightmapColor(uLightmap, light).rgb;
 		fragColor = vec4(applyFog(color, fogDistance(position)), 1.0);
 	}
+#ifdef NETHER_HEAT
+	// (the Nether's heat volume drawn over the terrain in false colour, -Daetheris.netherHeatShown: the lava light that
+	// reaches the air in red, how hot it is in green, read half a block out from each surface; lib/nether.glsl)
+	if (uNetherVolume.w > 0.5) {
+		vec2 heat = netherHeat(position + faceNormal * 0.5);
+		fragColor.rgb = mix(fragColor.rgb, vec3(heat.x, heat.y, 0.12), 0.75);
+	}
+#endif
 }
 #ifdef SCENE_FLOAT
 #undef main

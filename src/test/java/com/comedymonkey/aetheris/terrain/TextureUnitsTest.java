@@ -87,7 +87,12 @@ class TextureUnitsTest {
 			build("lib/fullscreen.vert", TerrainRenderer.LIGHTING_TRIANGLE, "terrain/resolve.frag", with(farShadows, "OUTLINE_AMBIENT", "")),
 			build("lib/fullscreen.vert", TerrainRenderer.LIGHTING_TRIANGLE, "terrain/resolve.frag", with(farShadows, "LINEAR_DISTANCE", "")),
 			build("lib/fullscreen.vert", TerrainRenderer.LIGHTING_TRIANGLE, "terrain/resolve.frag", floated(farShadows)),
-			build("lib/fullscreen.vert", TerrainRenderer.LIGHTING_TRIANGLE, "terrain/resolve.frag", light(farShadows))));
+			build("lib/fullscreen.vert", TerrainRenderer.LIGHTING_TRIANGLE, "terrain/resolve.frag", light(farShadows)),
+			// (its Nether variants: NetherAtmosphere)
+			build("lib/fullscreen.vert", NetherAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE), "terrain/resolve.frag",
+				NetherAtmosphere.defines(farShadows, NetherAtmosphere.resolveParts())),
+			build("lib/fullscreen.vert", NetherAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE), "terrain/resolve.frag",
+				NetherAtmosphere.defines(light(farShadows), NetherAtmosphere.resolveParts()))));
 		Map<String, String> forwardFar = Map.of("FAR_SHADOWS", "", "FAR_SHADOW_UNIT", Integer.toString(TextureUnits.Forward.SHADOW_FAR_MAP));
 		passes.put(TextureUnits.Forward.class, List.of(build("terrain/forward.vert", "terrain/forward.frag"), build("structure/forward.vert", "terrain/forward.frag"),
 			build("terrain/forward.vert", "terrain/forward.frag", Map.of("SEARCH_AS_BEFORE", "")), build("terrain/forward.vert", "terrain/forward.frag", forwardFar),
@@ -141,6 +146,7 @@ class TextureUnitsTest {
 		passes.put(TextureUnits.Bounce.class, List.of(build("trace/bounce.frag"), build("trace/bounce.comp"), build("trace/bounce.comp", Map.of("STEADY", ""))));
 		passes.put(TextureUnits.Lamps.class, List.of(build("trace/lamps.comp"), build("trace/lamps.comp", Map.of("STEADY", ""))));
 		passes.put(TextureUnits.SteadyDistance.class, List.of(build("trace/steady_distance.frag")));
+		passes.put(TextureUnits.NetherHeat.class, List.of(build("nether/heat.comp")));
 		return passes;
 	}
 

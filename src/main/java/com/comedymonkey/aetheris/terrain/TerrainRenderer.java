@@ -806,13 +806,18 @@ public final class TerrainRenderer implements AutoCloseable {
 		return settings;
 	}
 
+	/** The Nether's atmosphere (work list O4), for what the client finds in the world for it (its heat volume's seeds). */
+	public NetherAtmosphere netherAtmosphere() {
+		return nether;
+	}
+
 	public TerrainRenderer(GfxDevice device, TerrainStreamer terrain, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
 		this.terrain = terrain;
 		this.targets = new GbufferTargets(device);
 		this.shadows = new SunShadowMaps(device);
 		this.lights = new ChosenLights(device, terrain);
-		this.nether = new NetherAtmosphere();
+		this.nether = new NetherAtmosphere(device, shaders);
 		this.forwardProgram = device.createProgram(ProgramDesc.graphics("terrain/forward", GlslPreprocessor.process("terrain/forward.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("terrain/forward.frag", shaders, forwardDefines()).source()));
 		this.gbufferProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer",
@@ -1533,6 +1538,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		farTracedLast = farTraced();
 		if (!whileTracing && sections && shadows.active() && mapsAfterRays)
 			drawShadowMaps(view, cullBuffers, pyramidList, atlasList, (table.slotCount() + 63) / 64, true);
+		// (in the Nether with its atmosphere: the heat volume's steps, while a change has yet to settle, before its window is
+		// put in the frame's numbers)
+		nether.prepare();
 		writeUniforms(view, 0);
 
 		device.pushDebugGroup("terrain resolve");
@@ -1559,6 +1567,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (farShadowActive)
 			layers.add(bound(PassBindings.FOR_RESOLVE, TextureUnits.Resolve.SHADOW_FAR_MAP, far.shadowTexture(), shadowSampler));
 		rays.bindForLighting(layers);
+		// (and the Nether's heat volume, for the lighting pass's Nether variant, where it is drawn)
+		nether.bindHeat(layers);
 		// into the frame and the float scene together, where the frame takes it (SCENE_FLOAT): the frame is as it was, and
 		// the float scene what it was cut from
 		boolean scene = sceneSolid = sceneFloat(view);
@@ -2516,7 +2526,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		// and each light taken apart once from its numbers above, for the lighting passes (review SH9, LMP14)
 		LampRecords.put(u);
 		// and the Nether's atmosphere's, read only by its passes (noughts while it is not drawn)
-		nether.putUniforms(u);
+		nether.putUniforms(u, (int) blockX, (int) blockY, (int) blockZ);
 		block.send(pass);
 	}
 

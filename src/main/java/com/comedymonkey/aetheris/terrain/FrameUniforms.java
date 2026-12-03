@@ -42,9 +42,9 @@ final class FrameUniforms {
 	 * passes' Nether variants declare; the block is sent with them whatever is drawn, and every other pass reads nothing
 	 * there.
 	 */
-	static final int NETHER = LAMP_HUE + LampRecords.BYTES;
+	static final int NETHER = LAMP_HUE + LampRecords.BYTES, NETHER_VOLUME = NETHER + 16;
 	/** The block's whole size in bytes. */
-	static final int BYTES = NETHER + 16;
+	static final int BYTES = NETHER_VOLUME + 16;
 	/** Where the culling pass's number is (uCull.w), which is sent by itself. */
 	private static final int PASS = CULL + 12;
 

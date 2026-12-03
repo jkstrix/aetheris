@@ -203,8 +203,11 @@ layout(std140, binding = 0) uniform TerrainFrame {
 #ifdef NETHER
 	// The Nether's atmosphere (terrain.NetherAtmosphere, lib/nether.glsl), read only by the passes' Nether variants, which
 	// are drawn only in the Nether while the setting Nether Atmosphere is on. x: 1 while its look is drawn; y: how much of
-	// its darkness there is (1, less as Night Vision takes it back)
+	// its darkness there is (1, less as Night Vision takes it back); z: 1 when the heat volume holds something to read
 	vec4 uNether;
+	// The heat volume's window (terrain.HeatVolume): xyz where its lowest corner is, in blocks from the camera's block; w: 1
+	// to draw it over the terrain in false colour (-Daetheris.netherHeatShown)
+	vec4 uNetherVolume;
 #endif
 };
 

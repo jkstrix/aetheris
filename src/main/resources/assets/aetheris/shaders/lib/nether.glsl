@@ -57,3 +57,28 @@ vec3 netherBleed(float away) {
 	return exp(-NETHER_ABSORB * away);
 }
 #endif
+
+#ifdef NETHER_HEAT
+// ---- N2. The heat volume (terrain.HeatVolume, nether/heat.comp)
+//
+// A grid round the camera, in cells of two blocks, 128 by 48 by 128 of them, laid out flat as 48 levels of 128 by 128 in
+// eight columns and six rows: for each cell of air, the lava light that reaches it (x) and how hot it is (y), each 0 to 1.
+// Read between cells: across and along by the card's own blending within a level, up between two levels here.
+layout(binding = 26) uniform sampler2D uNetherHeat;
+
+vec2 netherHeatLevel(vec2 across, float level) {
+	vec2 tile = vec2(mod(level, 8.0), floor(level / 8.0)) * 128.0;
+	return textureLod(uNetherHeat, (tile + clamp(across, 0.0, 127.0) + 0.5) / vec2(1024.0, 768.0), 0.0).rg;
+}
+
+// The heat volume at a place relative to the camera; nothing outside its window, or while it holds nothing yet.
+vec2 netherHeat(vec3 place) {
+	if (uNether.z < 0.5)
+		return vec2(0.0);
+	vec3 cell = (place + uCameraFraction.xyz - uNetherVolume.xyz) * 0.5 - 0.5;
+	if (any(lessThan(cell, vec3(-0.5))) || any(greaterThan(cell, vec3(127.5, 47.5, 127.5))))
+		return vec2(0.0);
+	float level = clamp(floor(cell.y), 0.0, 46.0);
+	return mix(netherHeatLevel(cell.xz, level), netherHeatLevel(cell.xz, level + 1.0), clamp(cell.y - level, 0.0, 1.0));
+}
+#endif
