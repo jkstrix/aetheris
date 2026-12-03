@@ -979,6 +979,47 @@ public final class Gl46Device implements GfxDevice {
 		endIndirect(saved, storage, uniforms);
 	}
 
+	@Override
+	public void drawIndexedIndirectRuns(GpuFramebuffer target, GpuProgram program, GpuVertexLayout layout, GpuBuffer indices, GpuBuffer commands,
+		GpuBuffer counts, List<TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms, DrawState state, List<IndirectRun> runs) {
+		IndirectRun first = null;
+		for (IndirectRun run : runs)
+			if (run.commandCount() > 0) {
+				first = run;
+				break;
+			}
+		if (first == null)
+			return;
+		// what the runs share, bound once; then for each run only its vertex buffer, its own storage buffer and the draw
+		SavedState saved = beginIndirect(target, program, layout, first.vertices(), indices, commands, textures, storage, uniforms, state);
+		Gl46VertexLayout vertexLayout = (Gl46VertexLayout) layout;
+		GpuBuffer boundVertices = first.vertices();
+		// (the storage binding points the runs used, each let go of afterwards as endIndirect lets go of the shared ones)
+		java.util.BitSet runPoints = new java.util.BitSet();
+		if (counts != null)
+			GL15.glBindBuffer(GL46.GL_PARAMETER_BUFFER, id(counts));
+		for (IndirectRun run : runs) {
+			if (run.commandCount() == 0)
+				continue;
+			if (run.vertices() != boundVertices) {
+				GL45.glVertexArrayVertexBuffer(vertexLayout.id, 0, id(run.vertices()), 0, vertexLayout.stride);
+				boundVertices = run.vertices();
+			}
+			GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, run.storage().index(), id(run.storage().buffer()));
+			runPoints.set(run.storage().index());
+			if (counts == null)
+				GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, run.commandOffset(), run.commandCount(), 20);
+			else
+				GL46.glMultiDrawElementsIndirectCount(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, run.commandOffset(), run.countOffset(), run.commandCount(), 20);
+		}
+		// (nothing else in the game uses the parameter binding point, so it is left at zero afterwards)
+		if (counts != null)
+			GL15.glBindBuffer(GL46.GL_PARAMETER_BUFFER, 0);
+		for (int point = runPoints.nextSetBit(0); point >= 0; point = runPoints.nextSetBit(point + 1))
+			GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, point, 0);
+		endIndirect(saved, storage, uniforms);
+	}
+
 	private SavedState beginIndirect(GpuFramebuffer target, GpuProgram program, GpuVertexLayout layout, GpuBuffer vertices, GpuBuffer indices,
 		GpuBuffer commands, List<TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms, DrawState state) {
 		Gl46VertexLayout vertexLayout = (Gl46VertexLayout) layout;

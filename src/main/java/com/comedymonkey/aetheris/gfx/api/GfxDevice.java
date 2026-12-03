@@ -187,6 +187,39 @@ public interface GfxDevice extends ComputeDevice {
 		GpuBuffer commands, long commandOffset, GpuBuffer counts, long countOffset, int maxCount, List<TextureBinding> textures,
 		List<BufferBinding> storage, GpuBuffer uniforms, DrawState state);
 
+	/**
+	 * One run of {@link #drawIndexedIndirectRuns}: commands drawn from their own vertex buffer, with one storage buffer of
+	 * their own beside the shared ones (the records of the quads in that mesh buffer).
+	 *
+	 * @param commandOffset bytes into the commands of the run's first command
+	 * @param commandCount  how many commands the run has; with counts, the most there can be
+	 * @param countOffset   with counts, bytes into them of the run's count; otherwise unused
+	 */
+	record IndirectRun(GpuBuffer vertices, BufferBinding storage, long commandOffset, int commandCount, long countOffset) {
+	}
+
+	/**
+	 * Several indirect draws one after another that differ only in their vertex buffer, one storage buffer and where their
+	 * commands are: the same as {@link #drawIndexedIndirect} (or, with {@code counts}, {@link #drawIndexedIndirectCount})
+	 * for each run in order, but with what they share bound once for all of them rather than once for each, which is
+	 * most of what a draw costs the CPU (review of the CPU at 32 chunks, docs/reviews/2026-12-03-cpu-at-32-chunks.md).
+	 *
+	 * @param counts where the GPU reads each run's count, or null to draw each run's commands as given
+	 */
+	default void drawIndexedIndirectRuns(GpuFramebuffer target, GpuProgram program, GpuVertexLayout layout, GpuBuffer indices, GpuBuffer commands,
+		GpuBuffer counts, List<TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms, DrawState state, List<IndirectRun> runs) {
+		for (IndirectRun run : runs) {
+			List<BufferBinding> all = new java.util.ArrayList<>(storage);
+			all.add(run.storage());
+			if (counts == null)
+				drawIndexedIndirect(target, program, layout, run.vertices(), indices, commands, run.commandOffset(), run.commandCount(), textures, all,
+					uniforms, state);
+			else
+				drawIndexedIndirectCount(target, program, layout, run.vertices(), indices, commands, run.commandOffset(), counts, run.countOffset(),
+					run.commandCount(), textures, all, uniforms, state);
+		}
+	}
+
 	/** Starts a named section in graphics debuggers; does nothing unless debug labels are on. */
 	void pushDebugGroup(String name);
 
