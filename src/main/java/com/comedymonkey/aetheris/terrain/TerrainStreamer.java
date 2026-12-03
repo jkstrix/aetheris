@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.mesh.MeshMemory;
 import com.comedymonkey.aetheris.mesh.SectionMesh;
 import com.comedymonkey.aetheris.mesh.TerrainVertex;
 import com.comedymonkey.aetheris.scene.SectionKey;
@@ -464,6 +465,8 @@ public final class TerrainStreamer implements AutoCloseable {
 			if (!versions.containsKey(result.section) || result.ticket != scheduled.get(result.section)) {
 				awaitingUpload.pollFirst();
 				inFlight.decrementAndGet();
+				MeshMemory.free(result.mesh.opaque());
+				MeshMemory.free(result.mesh.translucent());
 				continue;
 			}
 			if (!store(result))
@@ -488,6 +491,8 @@ public final class TerrainStreamer implements AutoCloseable {
 				LOGGER.warn("A section's mesh is {} MB, more than can be uploaded at once; it is left out. Logged once.", bytes >> 20);
 			}
 			release(result.section);
+			MeshMemory.free(mesh.opaque());
+			MeshMemory.free(mesh.translucent());
 			return true;
 		}
 		GeometryArena.Range opaque = null, translucent = null;
@@ -539,6 +544,9 @@ public final class TerrainStreamer implements AutoCloseable {
 		}
 		meshedTotal++;
 		meshMillisSmoothed += (mesh.nanos() / 1.0e6 - meshMillisSmoothed) * 0.05;
+		// the opaque mesh is in the upload ring now and nothing keeps it: its memory goes back at once, not when the
+		// collector gets to it (review TR11). The blended mesh is kept, for sorting again as the camera moves.
+		MeshMemory.free(mesh.opaque());
 		return true;
 	}
 

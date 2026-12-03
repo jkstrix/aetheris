@@ -118,8 +118,9 @@ public final class Engine implements AutoCloseable {
 			return;
 		terrainReported = true;
 		LOGGER.info("Terrain meshed: {} sections with geometry of {} known ({} still waiting for neighbours), {} vertices, {} MB in {} buffers, "
-			+ "{} ms per mesh on {} threads", stats.meshed(), stats.known(), stats.waiting(), stats.vertices(), stats.meshBytes() >> 20,
-			stats.arenaBlocks(), String.format(java.util.Locale.ROOT, "%.2f", stats.meshMillis()), stats.workers());
+			+ "{} ms per mesh on {} threads; {} MB of meshes on the CPU", stats.meshed(), stats.known(), stats.waiting(), stats.vertices(), stats.meshBytes() >> 20,
+			stats.arenaBlocks(), String.format(java.util.Locale.ROOT, "%.2f", stats.meshMillis()), stats.workers(),
+			com.comedymonkey.aetheris.mesh.MeshMemory.liveBytes() >> 20);
 	}
 
 	/** A frame ends. */

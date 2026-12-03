@@ -129,7 +129,7 @@ public final class QuadWriter {
 		vertices = 0;
 		if (whole == 0)
 			return null;
-		ByteBuffer mesh = ByteBuffer.allocateDirect(whole * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
+		ByteBuffer mesh = MeshMemory.allocate(whole * TerrainVertex.BYTES);
 		mesh.put(0, buffer, 0, whole * TerrainVertex.BYTES);
 		return mesh;
 	}
@@ -159,7 +159,7 @@ public final class QuadWriter {
 		vertices = 0;
 		if (whole == 0)
 			return null;
-		ByteBuffer mesh = ByteBuffer.allocateDirect(whole * TerrainVertex.BYTES).order(ByteOrder.nativeOrder());
+		ByteBuffer mesh = MeshMemory.allocate(whole * TerrainVertex.BYTES);
 		int quadBytes = 4 * TerrainVertex.BYTES, quads = whole / 4;
 		// each quad's place in the order, and how many quads come before each place: a counting sort, which keeps the
 		// order quads were written in among those of the same place
