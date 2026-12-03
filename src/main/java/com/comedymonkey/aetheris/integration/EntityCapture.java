@@ -85,6 +85,22 @@ final class EntityCapture {
 	 */
 	static final String EVERY_FRAME_PROPERTY = "aetheris.entitiesEveryFrame";
 	/**
+	 * How long a capture may spend drawing near entities through the game's renderers, in nanoseconds; 0 for no bound.
+	 * Within {@link #NEAR} every creature whose limbs move is drawn every frame, however many there are: about 16
+	 * microseconds each, so some 1.6 ms of the frame with a hundred animals in a pen, a farm or a crowd round the player
+	 * (review INT-5). With a bound, once the near draws of a capture have taken it, the near entities after (the farther,
+	 * as they are taken nearest first) are not drawn but moved rigidly, as far ones are (ReusedShapes.reuseOverBudget):
+	 * they glide and turn with their bodies and keep the pose of their last drawing, for at most {@link #NEAR_STALE_TICKS}
+	 * ticks, and are drawn whatever the bound once that is up, or the moment they look otherwise. The player, what it looks
+	 * out of, what it rides and its fishing hook are always drawn, and with {@link #EVERY_FRAME_PROPERTY} every entity is.
+	 * Stale limbs on some near creatures' shadows and reflections when it bites, so a picture change, and off by default:
+	 * {@code -Daetheris.nearEntityBudget=500} bounds it to half a millisecond (the number is in microseconds); unset or 0,
+	 * every near entity is drawn as before. Read once.
+	 */
+	static final long NEAR_BUDGET_NANOS = Math.max(0, Long.getLong("aetheris.nearEntityBudget", 0)) * 1000;
+	/** How many ticks old a near entity's pose may be while it is moved for being past the near draws' bound (NEAR_BUDGET_NANOS). */
+	static final int NEAR_STALE_TICKS = 1;
+	/**
 	 * {@link #EVERY_FRAME_PROPERTY} as it was read at the start of this frame's capture: read once a frame (so that the dev
 	 * remote can still switch it in a running game) and tested as a field wherever it is wanted after.
 	 */
@@ -95,6 +111,8 @@ final class EntityCapture {
 	private static double[] xs = new double[64], ys = new double[64], zs = new double[64];
 	private static float[] yaws = new float[64];
 	private static int[] everyTicks = new int[64];
+	/** For each, whether it is the player, what it looks out of, what it rides or rides with, or its fishing hook: always drawn as near. */
+	private static boolean[] owns = new boolean[64];
 	/** The game's tick last seen, the frames in it so far, and the frames a tick on average. */
 	private static long lastTick = Long.MIN_VALUE;
 	private static int framesThisTick;
@@ -102,6 +120,8 @@ final class EntityCapture {
 
 	/** Counted since the engine's report last asked (describe): frames, captures, entities in reach and near, drawn, tried, copied, moved, given to the tracer. */
 	private static long countedFrames, countedCaptures, countedInReach, countedNear, countedDrawn, countedTried, countedCopied, countedMoved, countedHanded;
+	/** Counted likewise: near entities taken past the near draws' bound (NEAR_BUDGET_NANOS). */
+	private static long countedPastBudget;
 
 	/** What each render type is written into: its lane in the writer, or nothing (decided once for each, by its kind and name). */
 	private static final Map<RenderType, VertexConsumer> LANES = new IdentityHashMap<>();
@@ -233,8 +253,9 @@ final class EntityCapture {
 				marks[i] = mark;
 				double dx = x - cameraX, dy = y - cameraY, dz = z - cameraZ, away = dx * dx + dy * dy + dz * dz;
 				// near: within NEAR, or the player, what it looks out of, what it rides and rides with, its fishing hook
-				boolean close = everyFrame || away <= NEAR * NEAR || entity == player || entity == camera || entity == hook
-					|| riding != null && entity.getRootVehicle() == riding;
+				boolean own = entity == player || entity == camera || entity == hook || riding != null && entity.getRootVehicle() == riding;
+				owns[i] = own;
+				boolean close = everyFrame || away <= NEAR * NEAR || own;
 				everyTicks[i] = close ? 0 : away <= FAR * FAR ? 1 : FAR_EVERY_TICKS;
 				if (close)
 					near++;
@@ -264,6 +285,9 @@ final class EntityCapture {
 		EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
 		PoseStack pose = new PoseStack();
 		int quads;
+		// (the time this capture's near draws have taken, while they are bounded: NEAR_BUDGET_NANOS)
+		boolean bounded = NEAR_BUDGET_NANOS > 0 && !everyFrame;
+		long nearSpent = 0;
 		try {
 			// the round patch the game draws under an entity is not part of its shape
 			dispatcher.setRenderShadow(false);
@@ -275,17 +299,24 @@ final class EntityCapture {
 					REUSED.omitted(entity);
 					continue;
 				}
-				boolean written = everyTicks[i] == 0 ? REUSED.reuse(entity, marks[i], changes[i], xs[i], ys[i], zs[i], yaws[i])
+				boolean pastBudget = bounded && everyTicks[i] == 0 && !owns[i] && nearSpent > NEAR_BUDGET_NANOS;
+				if (pastBudget)
+					countedPastBudget++;
+				boolean written = pastBudget ? REUSED.reuseOverBudget(entity, marks[i], changes[i], NEAR_STALE_TICKS, xs[i], ys[i], zs[i], yaws[i])
+					: everyTicks[i] == 0 ? REUSED.reuse(entity, marks[i], changes[i], xs[i], ys[i], zs[i], yaws[i])
 					: REUSED.reuseMoved(entity, changes[i], everyTicks[i], xs[i], ys[i], zs[i], yaws[i]);
 				if (written) {
 					if (REUSED.hasQuads(entity))
 						LAST_TRACED.add(entity);
 					continue;
 				}
+				long drawStart = bounded && everyTicks[i] == 0 ? System.nanoTime() : 0;
 				try {
 					dispatcher.render(entity, xs[i] - anchorX, ys[i] - anchorY, zs[i] - anchorZ, Mth.lerp(partialTick, entity.yRotO, entity.getYRot()), partialTick, pose,
 						SOURCE, dispatcher.getPackedLightCoords(entity, partialTick));
 				} catch (RuntimeException | LinkageError e) {
+					if (drawStart != 0)
+						nearSpent += System.nanoTime() - drawStart;
 					// One renderer that cannot be put through this way (it casts the buffer source to the game's own, or
 					// reads what only the game's pass sets up) is left out, and only it: its entities keep the game's round
 					// shadow, and the rest are still given. (A new pose stack: one it threw out of may be left pushed.)
@@ -294,6 +325,8 @@ final class EntityCapture {
 					pose = new PoseStack();
 					continue;
 				}
+				if (drawStart != 0)
+					nearSpent += System.nanoTime() - drawStart;
 				REUSED.drawn();
 				if (REUSED.hasQuads(entity))
 					LAST_TRACED.add(entity);
@@ -362,6 +395,7 @@ final class EntityCapture {
 		zs = java.util.Arrays.copyOf(zs, more);
 		yaws = java.util.Arrays.copyOf(yaws, more);
 		everyTicks = java.util.Arrays.copyOf(everyTicks, more);
+		owns = java.util.Arrays.copyOf(owns, more);
 	}
 
 	/** Which way an entity faces as the game turns its model this frame, in degrees: a creature's body; anything else, its own. */
@@ -378,12 +412,14 @@ final class EntityCapture {
 		long frames = Math.max(countedFrames, 1);
 		String line = String.format(java.util.Locale.ROOT,
 			"entities for the rays, a frame on average over %d frames: %.1f in reach, %.1f of them near%s; %.2f captures; %.2f drawn, %.2f tried, %.2f copied, "
-				+ "%.2f moved without drawing; given to the tracer %.2f times",
+				+ "%.2f moved without drawing%s; given to the tracer %.2f times",
 			countedFrames, countedInReach / (double) frames, countedNear / (double) frames,
 			everyFrame ? " (all drawn as near: " + EVERY_FRAME_PROPERTY + ")" : "", countedCaptures / (double) frames,
 			countedDrawn / (double) frames, countedTried / (double) frames, countedCopied / (double) frames, countedMoved / (double) frames,
+			NEAR_BUDGET_NANOS > 0 ? String.format(java.util.Locale.ROOT, " (%.2f near past the bound of %d microseconds)", countedPastBudget / (double) frames,
+				NEAR_BUDGET_NANOS / 1000) : "",
 			countedHanded / (double) frames);
-		countedFrames = countedCaptures = countedInReach = countedNear = countedDrawn = countedTried = countedCopied = countedMoved = countedHanded = 0;
+		countedFrames = countedCaptures = countedInReach = countedNear = countedDrawn = countedTried = countedCopied = countedMoved = countedHanded = countedPastBudget = 0;
 		return line;
 	}
 

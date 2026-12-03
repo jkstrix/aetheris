@@ -248,4 +248,43 @@ class FarShapesTest {
 		writer.finish();
 		reused.finish();
 	}
+
+	/** One capture of a near creature past the near draws' bound (review INT-5). @return whether it was drawn (not moved or copied) */
+	private static boolean pastBudget(ShapeWriter writer, ReusedShapes reused, Far cow, long tick, long mark, ShapeWriter.Textures textures) {
+		writer.begin(textures);
+		reused.begin(tick, 0, 0, 64, 0, 0, false);
+		boolean drawn = !reused.reuseOverBudget(cow, mark, cow.changes, 1, cow.x, cow.y, cow.z, cow.yaw);
+		if (drawn) {
+			cow.draw(writer, 0, 64, 0);
+			reused.drawn();
+		}
+		writer.finish();
+		reused.finish();
+		return drawn;
+	}
+
+	@Test
+	void aNearCreaturePastTheBudgetIsMovedForATickOrTwoAndDrawnWhenItLooksOtherwiseOrThatIsUp() {
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		ShapeWriter writer = new ShapeWriter(4096, true);
+		ReusedShapes reused = new ReusedShapes(writer);
+		Far cow = new Far();
+		cow.x = 10;
+		assertTrue(pastBudget(writer, reused, cow, 5, 1, textures), "new: drawn whatever the bound");
+		// it walks and turns (its mark changes every frame): moved, where a redraw would put its body
+		cow.x = 10.3;
+		cow.yaw = 12;
+		assertFalse(pastBudget(writer, reused, cow, 5, 2, textures), "moved");
+		ShapeWriter expected = drawnAll(List.of(cow), 0, 64, 0, textures);
+		for (int i = 0; i < expected.quads() * 12; i++)
+			assertEquals(expected.corners().getFloat(i * 4), writer.corners().getFloat(i * 4), 1e-4f);
+		cow.x = 10.6;
+		assertFalse(pastBudget(writer, reused, cow, 6, 3, textures), "a tick after its drawing: still moved");
+		cow.x = 10.9;
+		assertTrue(pastBudget(writer, reused, cow, 7, 4, textures), "two ticks after: drawn whatever the bound");
+		cow.x = 11.2;
+		assertFalse(pastBudget(writer, reused, cow, 7, 5, textures), "moved again");
+		cow.changes = 2;
+		assertTrue(pastBudget(writer, reused, cow, 7, 6, textures), "it looks otherwise (hurt, say): drawn at once");
+	}
 }
