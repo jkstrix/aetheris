@@ -823,7 +823,9 @@ public final class TracedSun implements SunTracer {
 		String text = SHADER.replace("%DEBUG_MIRROR%", debugMirror ? "true" : "false").replace("%PART%", Integer.toString(part))
 			.replace("%WALK%", (variant & VARIANT_NO_WALK) != 0 ? "0" : "1");
 		// (with the parts spinning fast taken apart, LMP20, a dev run's alone: that text is not shipped, and is compiled there)
-		return SpinningParts.ON ? withSpinners(text) : text;
+		text = SpinningParts.ON ? withSpinners(text) : text;
+		// (and with lamps resampled, LMP8, likewise: ResampledLamps.ON, -Daetheris.resampledLamps)
+		return ResampledLamps.ON ? ResampledLamps.into(text) : text;
 	}
 
 	/**

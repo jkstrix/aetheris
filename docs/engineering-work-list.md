@@ -384,6 +384,21 @@ list, level water tops never re-sorted), VK7 (c) (DLSS's 1.75-1.8 s start on a w
 proved safe under the validation layer), INT-5 (`nearEntityBudget`, off), RT-A3 (`sunMapsWhenChanged`, off), SH3
 (`linearDistance`, off). Being built: opacity micromaps (the forest reading: leaves with holes cost up to 1.3 ms of
 rays), LMP8, a DLSS Ray Reconstruction spike.
+**LMP8 built** (`0d0f433`, `1eaf07b`; `-Daetheris.resampledLamps`, off by default; `.exact` 0 to 3, 2 by default, `.rays`
+1 or 2, 1 by default). Why LMP4 and LMP6 saved nothing: a warp walks its group's lamp list together, one step a lamp
+however few of its pixels ask it, and a ray to one lamp from 8 pixels side by side takes about as long as from 32; so the
+lamps' cost goes with the lamps a warp asks, not the rays. So each pixel now chooses before it asks: its 2 strongest by
+`lampWeight` exact, up to 3 lamps glass lately coloured exact (RT18, marked by the frame in the keeping's words, held 8
+frames), and one drawn from all the rest by weight through a reservoir; then it asks only those, so the loop is as long
+as the most any pixel of the warp chose (a model street: 14.3 steps a warp to 3.0). A lamp not asked takes the drawn
+lamp's answer, so the answers stay a bit a lamp and every pass after reads them unchanged, the light let through being
+the light that arrives in expectation (the haze's per-lamp bit is fed so too). No reservoir kept between frames or
+pixels: every candidate is weighed at every pixel, so the draw is already exactly by weight, and the steadying (3 by 3,
+5 by 5 bounds, 10c over time) is the reuse; a kept-reservoir pass would cost 0.2 to 0.4 ms for nothing. Expected about
+1.5 to 2.3 ms of the 3.4 (reasoned, not measured: the drawn step is divergent, and the choice's walk costs some 0.1 to 0.2
+ms); the OpenGL 0.5 ms and the pictures' 0.25 stay. With the switch off the ray shader is the one shipped, to the
+character; with it on it is compiled at run time (dev runs, as LMP20). Not yet run on the card: to measure (the street
+at night, west, with and without), run under the validation layer, and for the owner's eye in motion.
 
 ### Lava on the move and item lights, 2026-12-03: merged, on by default
 
@@ -1236,7 +1251,7 @@ a default without the owner.
     artifacts ReSTIR is known for) and a switch back to exact rays for comparison.
   - **Picture.** Changes: different grain, and settling after lamps move. It is offered as a setting, Lamp Sampling:
     Exact or Resampled, and judged by the owner in motion before it becomes any default.
-  - [ ] **LMP8** Choosing a few lamps per pixel by weight, with resampling (the ReSTIR family) (Ray tracing; risk High, difficulty High). Effect unproven: reproduce before fixing.
+  - [x] **LMP8** Choosing a few lamps per pixel by weight, with resampling (the ReSTIR family) (Ray tracing; risk High, difficulty High). Effect unproven: reproduce before fixing. (Reproduced 2026-12-03 at 3.4 ms; built in batch 14, `0d0f433`, `1eaf07b`; `-Daetheris.resampledLamps`, off by default, not yet run on the card: see the batch 14 record)
 - [ ] **12. Spatiotemporal reuse for bounce (ReSTIR GI style)** (roadmap item 8)
   - **Now.**
     - One bounce ray per non-mirror pixel (48 blocks, terrain only), plus up to two sun rays at the hit.
