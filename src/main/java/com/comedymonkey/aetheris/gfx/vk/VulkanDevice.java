@@ -38,7 +38,9 @@ import org.lwjgl.system.JNI;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.windows.WinBase;
+import org.lwjgl.vulkan.EXTFullScreenExclusive;
 import org.lwjgl.vulkan.EXTMemoryBudget;
+import org.lwjgl.vulkan.KHRGetSurfaceCapabilities2;
 import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VK12;
 import org.lwjgl.vulkan.VkAccelerationStructureCreateInfoKHR;
@@ -390,6 +392,13 @@ public final class VulkanDevice implements ComputeDevice {
 	/** Held round every use of the queue ({@link #submit}). */
 	private final Object queueLock = new Object();
 	private boolean closed;
+	/** Set once made: see {@link #refusesExclusive()}. */
+	private boolean refusesExclusive;
+	/**
+	 * -Daetheris.allowFullScreenExclusive=true leaves exclusive full screen to the driver, as before (the extension is then
+	 * not asked for). Read once.
+	 */
+	static final boolean ALLOW_EXCLUSIVE_REFUSAL = !Boolean.getBoolean("aetheris.allowFullScreenExclusive");
 
 	private VulkanDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice device, VkQueue queue, int family, long commandPool, boolean rayTracing,
 		boolean addressesBuffers, boolean presentation, String name, int vendorId, int deviceId, byte[] cacheUuid, Path pipelineCacheFile) {
@@ -522,7 +531,14 @@ public final class VulkanDevice implements ComputeDevice {
 	 */
 	public static VulkanDevice create(Path pipelineCacheFile, Extensions extra) {
 		// only constructing the instance needs the large scratch stack (see LargeStackThread)
-		VkInstance instance = LargeStackThread.call(() -> createInstance(extra.instance()));
+		// A presenting device also asks, where the system offers them, for what lets its swapchains refuse exclusive full
+		// screen (VK_EXT_full_screen_exclusive, which needs VK_KHR_get_surface_capabilities2 on the instance): see
+		// VulkanPresentation.createSwapchain.
+		List<String> instanceWanted = new ArrayList<>(extra.instance());
+		boolean surfaceCapabilities2 = extra.presentation() && ALLOW_EXCLUSIVE_REFUSAL && instanceOffers(KHRGetSurfaceCapabilities2.VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+		if (surfaceCapabilities2 && !instanceWanted.contains(KHRGetSurfaceCapabilities2.VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME))
+			instanceWanted.add(KHRGetSurfaceCapabilities2.VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+		VkInstance instance = LargeStackThread.call(() -> createInstance(instanceWanted));
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkPhysicalDeviceProperties properties = VkPhysicalDeviceProperties.malloc(stack);
 			VkPhysicalDevice physical = openGlPhysicalDevice(instance, properties, stack);
@@ -546,6 +562,9 @@ public final class VulkanDevice implements ComputeDevice {
 			List<String> wanted = new ArrayList<>(extra.device());
 			if (budget && !wanted.contains(EXTMemoryBudget.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME))
 				wanted.add(EXTMemoryBudget.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+			boolean exclusiveRefusal = surfaceCapabilities2 && offered.contains(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
+			if (exclusiveRefusal && !wanted.contains(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME))
+				wanted.add(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
 			VkDevice device = traceable ? createDevice(physical, family, true, wanted, stack) : null;
 			boolean rayTracing = device != null;
 			if (device == null)
@@ -569,6 +588,7 @@ public final class VulkanDevice implements ComputeDevice {
 				properties.deviceID(), cacheUuid, pipelineCacheFile);
 			if (budget)
 				made.heapsReported = DeviceHeaps.register(name, made::heaps);
+			made.refusesExclusive = exclusiveRefusal;
 			return made;
 		} catch (RuntimeException | Error e) {
 			// a failed set-up leaves what it made to the instance's destruction
@@ -1549,6 +1569,32 @@ public final class VulkanDevice implements ComputeDevice {
 	/** Whether surfaces and swapchains can be made on this device. */
 	public boolean presentation() {
 		return presentation;
+	}
+
+	/**
+	 * Whether this device's swapchains can refuse exclusive full screen (VK_EXT_full_screen_exclusive was offered and
+	 * enabled). Left to the driver, a swapchain on a window covering the monitor (the game's window maximised) may be
+	 * taken into exclusive full screen by itself: the owner saw the window's frame and the taskbar vanish until the
+	 * Windows key brought them back.
+	 */
+	boolean refusesExclusive() {
+		return refusesExclusive;
+	}
+
+	/** Whether the extension that lets swapchains refuse exclusive full screen is offered on this system's instance. */
+	private static boolean instanceOffers(String extension) {
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			IntBuffer count = stack.mallocInt(1);
+			if (vkEnumerateInstanceExtensionProperties((java.nio.ByteBuffer) null, count, null) != VK_SUCCESS)
+				return false;
+			VkExtensionProperties.Buffer listed = VkExtensionProperties.malloc(count.get(0), stack);
+			if (vkEnumerateInstanceExtensionProperties((java.nio.ByteBuffer) null, count, listed) != VK_SUCCESS)
+				return false;
+			for (VkExtensionProperties properties : listed)
+				if (extension.equals(properties.extensionNameString()))
+					return true;
+			return false;
+		}
 	}
 
 	void requirePresentation() {

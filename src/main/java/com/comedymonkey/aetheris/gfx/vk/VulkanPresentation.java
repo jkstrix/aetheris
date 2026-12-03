@@ -115,8 +115,17 @@ final class VulkanPresentation {
 		device.requirePresentation();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			LongBuffer handle = stack.mallocLong(1);
+			// Exclusive full screen refused where the device can say so (VulkanDevice.refusesExclusive): left to the driver, a
+			// window covering the monitor, the game's maximised, was taken into exclusive full screen, its frame and the
+			// taskbar gone until the Windows key brought them back. Refused, the window stays a window; full screen is the
+			// game's borderless window, which Windows' compositor presents by the same quick path.
+			long exclusive = device.refusesExclusive() ? org.lwjgl.vulkan.VkSurfaceFullScreenExclusiveInfoEXT.calloc(stack)
+				.sType$Default()
+				.fullScreenExclusive(org.lwjgl.vulkan.EXTFullScreenExclusive.VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT)
+				.address() : 0L;
 			check(vkCreateSwapchainKHR(device.device(), VkSwapchainCreateInfoKHR.calloc(stack)
 				.sType$Default()
+				.pNext(exclusive)
 				.surface(surface.handle())
 				.minImageCount(imageCount)
 				.imageFormat(format.format())
