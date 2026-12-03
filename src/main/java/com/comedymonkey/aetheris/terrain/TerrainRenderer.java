@@ -214,19 +214,19 @@ public final class TerrainRenderer implements AutoCloseable {
 	static final int FAR_SHADOWS_NEAR_LIFT = Integer.getInteger("aetheris.farShadowsNearLift", 32);
 
 	/**
-	 * Whether the sides of lava falls are drawn falling (integration.terrain.LavaFalls marks them; lib/lava.glsl,
-	 * lavaFallSurface). Part of the look, a change of picture for the owner to see: off by default, and with it off the
-	 * passes are built without LAVA_FALL and are what they were to the character (SceneFloatTest);
-	 * {@code -Daetheris.lavaFall=true} turns it on. Read once.
+	 * Whether lava on the move (falls, streams) is drawn moving (integration.terrain.LavaFalls marks it; lib/lava.glsl,
+	 * lavaFallSurface, lavaFlowSurface). Part of the look; on by default since the owner saw it (2026-12-03: "Looks good",
+	 * "Yes, all on"). {@code -Daetheris.lavaFall=false} turns it off, and the passes are then built without LAVA_FALL and
+	 * are what they were to the character (SceneFloatTest). Read once.
 	 */
-	public static final boolean LAVA_FALL = Boolean.parseBoolean(System.getProperty("aetheris.lavaFall", "false"));
+	public static final boolean LAVA_FALL = Boolean.parseBoolean(System.getProperty("aetheris.lavaFall", "true"));
 	/**
 	 * Whether lava that a traced mirrored ray meets (a polished floor or still water showing lava, on the screen or off it)
 	 * is drawn as it is seen straight, in its own light and with the look's pattern (vk/traced_light.comp, lavaMet), rather
-	 * than lit as ground is, by its light level, which showed it as dull orange. A change of picture for the owner to see:
-	 * off by default; {@code -Daetheris.lavaInMirrors=true} turns it on. Read once.
+	 * than lit as ground is, by its light level, which showed it as dull orange. On by default since the owner saw it
+	 * (2026-12-03); {@code -Daetheris.lavaInMirrors=false} turns it off. Read once.
 	 */
-	public static final boolean LAVA_IN_MIRRORS = Boolean.parseBoolean(System.getProperty("aetheris.lavaInMirrors", "false"));
+	public static final boolean LAVA_IN_MIRRORS = Boolean.parseBoolean(System.getProperty("aetheris.lavaInMirrors", "true"));
 
 	/** The defines terrain/resolve.frag is built with: it reads the far shadow map (and within the drawn maps too with FAR_SHADOWS_NEAR). */
 	static Map<String, String> resolveDefines() {

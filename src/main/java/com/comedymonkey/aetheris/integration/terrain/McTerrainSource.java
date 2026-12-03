@@ -535,10 +535,10 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 	 * Whether a plain flame (a torch, wall torch, lantern or candle, set down, held or lying as an item) gives warm
 	 * light, the golden colour of {@link #FLAME}, rather than plain light, which the lighting makes the colour of the
 	 * game's own block light at its brightest and comes out nearly white (the owner: "regular lanterns and torches should
-	 * cast a warm colour"). A change of picture for the owner to see: off by default; {@code -Daetheris.warmTorches=true}
-	 * turns it on. Read once (the terrain's lights are recorded when it is meshed).
+	 * cast a warm colour"). On by default since the owner saw it (2026-12-03); {@code -Daetheris.warmTorches=false}
+	 * gives plain light again. Read once (the terrain's lights are recorded when it is meshed).
 	 */
-	public static final boolean WARM_FLAMES = Boolean.parseBoolean(System.getProperty("aetheris.warmTorches", "false"));
+	public static final boolean WARM_FLAMES = Boolean.parseBoolean(System.getProperty("aetheris.warmTorches", "true"));
 	/**
 	 * A plain flame's light with {@link #WARM_FLAMES}: golden, between plain light and fire's ({@link #FIRE}, a campfire's).
 	 * The lighting makes a light's colour strong (lib/lighting.glsl), so this comes out about 1.4, 0.93, 0.36 of plain light.

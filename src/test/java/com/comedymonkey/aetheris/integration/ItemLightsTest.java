@@ -95,11 +95,11 @@ class ItemLightsTest {
 	}
 
 	@Test
-	void offByDefaultAndTouchingNothingInPlay() throws IOException {
-		assertFalse(ItemLights.ON, "off by default (a changed picture)");
+	void onByDefaultAndTouchingNothingInPlay() throws IOException {
+		assertTrue(ItemLights.ON, "on by default, at the owner's word (2026-12-03)");
 		Path sources = Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/integration");
 		String items = Files.readString(sources.resolve("ItemLights.java")), creatures = Files.readString(sources.resolve("CreatureLights.java"));
-		assertTrue(items.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.itemLights\", \"false\"))"));
+		assertTrue(items.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.itemLights\", \"true\"))"));
 		// Drawing only: nothing here asks the game's light engine anything, sets a light level or a block, or reaches the
 		// server's world, so light levels, relighting and mob spawning (which reads the server's light levels) are as
 		// they were.

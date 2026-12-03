@@ -23,12 +23,12 @@ import com.comedymonkey.aetheris.terrain.AddedLights;
  * </ul>
  * Nothing is made while choosing: the candidates' arrays are kept and used again.
  * <p>
- * Part of the engine's light sources. {@code -Daetheris.itemLights=true} turns it on; off by default until the owner
- * has seen it. Read once.
+ * Part of the engine's light sources. On by default since the owner saw it (2026-12-03: "Looks good", "Yes, all on");
+ * {@code -Daetheris.itemLights=false} turns it off. Read once.
  */
 final class ItemLights {
 	/** Whether light-giving items on the ground and in item frames give light. */
-	static final boolean ON = Boolean.parseBoolean(System.getProperty("aetheris.itemLights", "false"));
+	static final boolean ON = Boolean.parseBoolean(System.getProperty("aetheris.itemLights", "true"));
 	/** The most item lights given at once, of the 64 the lighting chooses among. */
 	static final int MOST = 24;
 	/** Items closer than this to a light already chosen, in blocks, are part of it. */

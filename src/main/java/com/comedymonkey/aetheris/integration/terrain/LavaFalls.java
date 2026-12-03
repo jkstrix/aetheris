@@ -24,15 +24,15 @@ import net.minecraft.world.level.material.FluidState;
  * a section's mesher can see above it); a fall taller than that is taken to begin that far up, which the look does not
  * show, since by then the lava falls at a steady speed and where it began drops out of the pattern.
  * <p>
- * Part of the look. {@code -Daetheris.lavaFall=true} turns it on; off (the default) nothing is marked and lava's sides
- * are drawn as they always were. Read once.
+ * Part of the look. On by default since the owner saw it (2026-12-03); {@code -Daetheris.lavaFall=false} turns it off,
+ * and then nothing is marked and lava on the move is drawn as it always was. Read once.
  */
 public final class LavaFalls {
 	/**
 	 * Whether lava on the move is drawn moving: the same switch as terrain.TerrainRenderer.LAVA_FALL, which builds the passes
-	 * that draw them. Off by default until the owner has seen it.
+	 * that draw them. On by default (the owner, 2026-12-03).
 	 */
-	public static final boolean ON = Boolean.parseBoolean(System.getProperty("aetheris.lavaFall", "false"));
+	public static final boolean ON = Boolean.parseBoolean(System.getProperty("aetheris.lavaFall", "true"));
 	/** The tops of falls are counted in this many blocks before they repeat (lib/lava.glsl's LAVA_FALL_REPEAT). */
 	public static final int REPEAT = 64;
 	/** How far up the column the top of a fall is looked for, in blocks. */

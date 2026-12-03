@@ -3,16 +3,18 @@
 Built on branch `claude/lava-fall-item-lights-9a68cf` (2026-12-03), from the plan in
 [2026-12-03-lava-falls-and-item-lights-plan.md](2026-12-03-lava-falls-and-item-lights-plan.md) and the owner's words while
 it was built ("flowing lava should never stop being animated and it should be brighter, think of how flowing lava looks,
-don't change the top though still"; "regular lanterns and torches should cast a warm colour"). Not merged into main.
+don't change the top though still"; "regular lanterns and torches should cast a warm colour").
 
-Four switches, all off by default, each read once at the start (`-PdevProps=name=value` on `runClient`):
+The owner saw all four in their own game and approved them ("Looks good"), and made them the default ("Yes, all on").
+Four switches, all on by default, each read once at the start; `=false` gives the picture as it was
+(`-PdevProps=name=false` on `runClient`):
 
 | Switch | What it does |
 |---|---|
-| `aetheris.lavaFall=true` | Lava that is not still (falls, streams, the spread at the foot of a fall) drawn hot and moving with its flow |
-| `aetheris.lavaInMirrors=true` | Lava a traced reflection meets drawn in its own light, with its pattern |
-| `aetheris.itemLights=true` | Light-giving blocks lying as items, and in item frames, give light |
-| `aetheris.warmTorches=true` | Torches, wall torches, lanterns and candles give golden light, not near-white |
+| `aetheris.lavaFall` | Lava that is not still (falls, streams, the spread at the foot of a fall) drawn hot and moving with its flow |
+| `aetheris.lavaInMirrors` | Lava a traced reflection meets drawn in its own light, with its pattern |
+| `aetheris.itemLights` | Light-giving blocks lying as items, and in item frames, give light |
+| `aetheris.warmTorches` | Torches, wall torches, lanterns and candles give golden light, not near-white |
 
 With all four off, every pass is the text it was (SceneFloatTest holds it), nothing is marked in the meshes, and the
 stills of closed rooms match the old build to within the run-to-run noise (below).
