@@ -237,6 +237,21 @@ float distanceAhead(vec2 place, float depth) {
 	return 1.0 / dot(vec4(uInverseViewProjection[0][3], uInverseViewProjection[1][3], uInverseViewProjection[2][3], uInverseViewProjection[3][3]), at);
 }
 
+#ifdef LINEAR_DISTANCE
+// Where, relative to the camera, what was drawn at a place on the screen (0 to 1 across and up) is, from its distance ahead
+// (1/gl_FragCoord.w, as the G-buffer's shaders write it beside the depth: review SH3), exact at any range where the depth
+// is a block coarse at 1000 blocks. The line of sight through the place is found from two points on it near the eye, at
+// the near plane and half way into the depth's range, where undoing the view has nothing to cancel; along it the distance
+// ahead grows evenly (it is one row of the view), so the place is found by going along it to the distance. Exact for
+// whatever the game has put into its projection, view bobbing's shift of the eye among it.
+vec3 placeAtDistance(vec2 place, float distance) {
+	vec4 nearer = uInverseViewProjection * vec4(place * 2.0 - 1.0, -1.0, 1.0), farther = uInverseViewProjection * vec4(place * 2.0 - 1.0, 0.0, 1.0);
+	vec3 from = nearer.xyz / nearer.w, to = farther.xyz / farther.w;
+	float fromAhead = 1.0 / nearer.w, toAhead = 1.0 / farther.w;
+	return from + (to - from) * ((distance - fromAhead) / (toAhead - fromAhead));
+}
+
+#endif
 // Flags of a terrain vertex (TerrainVertex.FLAG_*).
 const uint FLAG_CUTOUT = 1u;
 const uint FLAG_NO_MIPS = 2u;

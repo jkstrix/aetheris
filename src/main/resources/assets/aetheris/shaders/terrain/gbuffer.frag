@@ -42,7 +42,9 @@ layout(location = 2) out vec4 oMaterial;
 // reaches the surface past its own face and its own relief (1 for all of it)
 layout(location = 3) out vec4 oLight;
 // the depth this fragment was drawn at (the layer is cleared to 1, the far end of the view, which reads as "no terrain")
-layout(location = 4) out float oDepth;
+// the depth, and beside it the distance ahead, exact at any range (review SH3: a layer of one float, as by default, keeps
+// the depth alone; TerrainRenderer.LINEAR_DISTANCE)
+layout(location = 4) out vec2 oDepth;
 
 // How far below its face a texture's relief can reach, in blocks (LabPBR: a height of 0 is a quarter of a block down).
 const float RELIEF_DEPTH = 0.25;
@@ -74,7 +76,7 @@ void main() {
 		oMaterial = vec4(1.0, 0.04, 1.0, 0.0);
 		// (253 of 255 in the glow: "its own colour and nothing else" to the lighting, lib/lighting.glsl)
 		oLight = vec4(vLight, 253.0 / 255.0, 0.0);
-		oDepth = gl_FragCoord.z;
+		oDepth = vec2(gl_FragCoord.z, 1.0 / gl_FragCoord.w);
 		return;
 	}
 	bool noMips = (vFlags & FLAG_NO_MIPS) != 0u;
@@ -257,5 +259,5 @@ void main() {
 		glows = max(glows, 0.6 * shows);
 	}
 	oLight = vec4(vLight, glows, sunReaches);
-	oDepth = gl_FragCoord.z;
+	oDepth = vec2(gl_FragCoord.z, 1.0 / gl_FragCoord.w);
 }

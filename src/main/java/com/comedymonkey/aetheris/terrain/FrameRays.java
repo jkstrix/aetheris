@@ -263,6 +263,29 @@ final class FrameRays {
 	private final GpuFramebuffer[] tracedMapTargets = new GpuFramebuffer[2];
 	private boolean tracedMapsMade;
 	/**
+	 * Whether the sun's maps are traced only when they can have changed (review RT-A3): they were traced every frame, two
+	 * maps of 1024 by 1024 texels, a ray each, and filled into their depth textures, whether or not anything had changed.
+	 * With it, a frame whose maps would be the last made, texel for texel, keeps those: the same maps' views (so the same
+	 * light, maps' size and grid), the camera at the very same place, and nothing those rays can meet changed since,
+	 * terrain, moving structures, block entities, parts, far terrain or the textures' holes, nor a structure left waiting to
+	 * be built (SunTracer.sceneChanges; the entities, which those rays pass, aside). The camera must stand quite still, as
+	 * far terrain's clear circle and the rays' starts are measured from it: it saves the maps' rays and fills on the frames
+	 * between the sun's ticks while the camera and the scene stand still, and nothing while either moves. Off by default
+	 * ({@code -Daetheris.sunMapsWhenChanged=true} to have it), the maps traced every frame as before: whether every way
+	 * the scene changes is counted is reasoned from the code, not seen. Read once.
+	 */
+	static final boolean SUN_MAPS_WHEN_CHANGED = Boolean.parseBoolean(System.getProperty("aetheris.sunMapsWhenChanged", "false"));
+	/**
+	 * What the traced maps now in their textures were traced from (SUN_MAPS_WHEN_CHANGED): the maps' views, the camera, the
+	 * light, and the tracer's count of the scene's changes; and the same for the maps asked for this frame, until they are
+	 * made. Whether the textures hold maps so known, and whether this frame keeps them.
+	 */
+	private final float[] madeViews = new float[32], askedViews = new float[32];
+	private final double[] madeCamera = new double[3], askedCamera = new double[3];
+	private final float[] madeLight = new float[3], askedLight = new float[3];
+	private long madeScene, askedScene = -1;
+	private boolean madeKnown, mapsKept;
+	/**
 	 * What {@link #trace} leaves {@link #finish} to do once OpenGL has waited for the rays (review VK5): whether there is
 	 * anything to do at all (the rays answered), the buffer the sun's maps were traced into (null for none), the mirror
 	 * image when bounced light was traced from it, whether bounced light is wanted at all, and whether the lamps' steadied
@@ -354,6 +377,8 @@ final class FrameRays {
 		tracerFailed = false;
 		lateRays = null;
 		tracedMapsMade = false;
+		madeKnown = false;
+		mapsKept = false;
 		finishOwed = false;
 		mapsToMake = null;
 		bounceSource = null;
@@ -396,7 +421,7 @@ final class FrameRays {
 	 * ({@link #trace}), the maps being made from what they traced once OpenGL has waited for them ({@link #finish}).
 	 */
 	boolean answered() {
-		return tracedLight != null && (tracedMapsMade || mapsToMake != null);
+		return tracedLight != null && (tracedMapsMade || mapsToMake != null || mapsKept);
 	}
 
 	/** The late rays' answers this frame, or null when none were sent. */
@@ -439,6 +464,7 @@ final class FrameRays {
 		tracedMirror = null;
 		bounceTraced = false;
 		tracedMapsMade = false;
+		mapsKept = false;
 		finishOwed = false;
 		mapsToMake = null;
 		bounceSource = null;
@@ -524,7 +550,9 @@ final class FrameRays {
 			// the sun's maps, traced with this frame's rays from the drawn maps' own views, for what reads them
 			for (int i = 0; i < 2; i++)
 				shadows.matrix(i).invert(mapView).get(mapViews, i * 16);
-			GpuBuffer maps = sunTracer.sunMaps(mapViews, 2 * SunShadowMaps.SHADOW_DEPTH);
+			// (or, where nothing they show can have changed, those made last kept: SUN_MAPS_WHEN_CHANGED)
+			boolean keep = keepMaps(view);
+			GpuBuffer maps = keep ? null : sunTracer.sunMaps(mapViews, 2 * SunShadowMaps.SHADOW_DEPTH);
 			sunTracer.setBentLight(settings.tracedRefraction());
 			// (half the lamps at each pixel where so set, the half changing every frame: the lighting pass and the lamps'
 			// steadying are told which, uRayShares and the lamps' region)
@@ -544,6 +572,7 @@ final class FrameRays {
 			// (the rest once OpenGL has waited for the rays: finish)
 			finishOwed = tracedLight != null;
 			mapsToMake = tracedLight != null ? maps : null;
+			mapsKept = tracedLight != null && keep;
 			bounceSource = bounceTraced ? mirror : null;
 			bounceWanted = bouncing;
 		} catch (RuntimeException e) {
@@ -561,9 +590,11 @@ final class FrameRays {
 	void finish(TerrainRenderer.View view, RendererSettings settings) {
 		boolean owed = finishOwed;
 		GpuBuffer maps = mapsToMake;
+		boolean kept = mapsKept;
 		GpuTexture bounced = bounceSource;
 		finishOwed = false;
 		mapsToMake = null;
+		mapsKept = false;
 		bounceSource = null;
 		if (sunTracer == null)
 			return;
@@ -572,8 +603,13 @@ final class FrameRays {
 			sunTracer.awaitRays();
 			if (!owed || tracedLight == null || tracerFailed)
 				return;
-			if (maps != null)
+			if (maps != null) {
 				makeTracedMaps(maps);
+				madeTraced();
+			} else if (kept) {
+				// (last made, and what they show unchanged: SUN_MAPS_WHEN_CHANGED)
+				tracedMapsMade = true;
+			}
 			// the sun's answer and the colour glass gave it, steadied over time (shaders/trace/denoise.frag, or
 			// shaders/trace/steady_sun.comp on the shared steadying)
 			steadyTurn ^= 1;
@@ -643,6 +679,8 @@ final class FrameRays {
 		tracedMirror = null;
 		finishOwed = false;
 		mapsToMake = null;
+		mapsKept = false;
+		madeKnown = false;
 		bounceSource = null;
 		org.slf4j.LoggerFactory.getLogger("Aetheris").error("Traced shadows failed and are off until switched on again; the shadow maps are used", e);
 	}
@@ -865,6 +903,37 @@ final class FrameRays {
 		// (z: 1 with this frame's steadied picture bound, 2 when no pixel has a steadied share and nothing is to be read)
 		into.putFloat(at, settings.eyeBlockLight()).putFloat(at + 4, settings.eyeSkyLight()).putFloat(at + 8, lampsSteadied ? 1 : lampsNowhere ? 2 : 0)
 			.putFloat(at + 12, lampsKept ? 1 : 0);
+	}
+
+	/**
+	 * Whether this frame keeps the traced maps made last (SUN_MAPS_WHEN_CHANGED): they are known, and were traced from the
+	 * very maps' views, camera and light of this frame, with the scene as it is now by the tracer's count. Otherwise what
+	 * this frame's maps are traced from is written down, for when they are made (madeTraced).
+	 */
+	private boolean keepMaps(TerrainRenderer.View view) {
+		askedScene = SUN_MAPS_WHEN_CHANGED ? sunTracer.sceneChanges() : -1;
+		if (askedScene < 0)
+			return false;
+		askedCamera[0] = view.cameraX();
+		askedCamera[1] = view.cameraY();
+		askedCamera[2] = view.cameraZ();
+		for (int i = 0; i < 3; i++)
+			askedLight[i] = block.bytes.getFloat(FrameUniforms.SUN_DIRECTION + i * 4);
+		boolean same = madeKnown && tracedMaps[0] != null && askedScene == madeScene && java.util.Arrays.equals(mapViews, madeViews)
+			&& java.util.Arrays.equals(askedCamera, madeCamera) && java.util.Arrays.equals(askedLight, madeLight);
+		System.arraycopy(mapViews, 0, askedViews, 0, mapViews.length);
+		return same;
+	}
+
+	/** The traced maps were made from what this frame asked for: written down as what they show (SUN_MAPS_WHEN_CHANGED). */
+	private void madeTraced() {
+		madeKnown = askedScene >= 0;
+		if (!madeKnown)
+			return;
+		System.arraycopy(askedViews, 0, madeViews, 0, askedViews.length);
+		System.arraycopy(askedCamera, 0, madeCamera, 0, 3);
+		System.arraycopy(askedLight, 0, madeLight, 0, 3);
+		madeScene = askedScene;
 	}
 
 	/**

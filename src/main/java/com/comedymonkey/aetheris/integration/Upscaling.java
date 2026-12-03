@@ -46,8 +46,18 @@ final class Upscaling {
 	private boolean jitteredThisFrame;
 	private float jitterClipX, jitterClipY;
 
+	/**
+	 * Whether DLSS is started on a thread of its own, the engine's own temporal upscaler bringing the world up meanwhile
+	 * (review VK7: the start froze the render thread for about 1.8 s, most of it NGX's start). Only when nothing else uses
+	 * the shared Vulkan device's NGX and the device need not be made again for it (VulkanDevices.mayStartAside); otherwise,
+	 * and always with {@code -Daetheris.dlssStartAside=false}, on the render thread as before. On by default. Read once.
+	 */
+	static final boolean START_ASIDE = Boolean.parseBoolean(System.getProperty("aetheris.dlssStartAside", "true"));
+
 	/** DLSS while it is in use (stage N2); null before it is first wanted, after it is switched off, and when it cannot be used. */
 	private DlssUpscaling dlss;
+	/** DLSS being started aside (START_ASIDE), until it is done and taken up at a frame; null when it is not. */
+	private java.util.concurrent.CompletableFuture<DlssUpscaling> dlssStarting;
 	/** Why DLSS is not in use though asked for, in a player's words; null when it is in use or not asked for. Kept until the setting is switched off. */
 	private String dlssRefused;
 	/** The engine DLSS was started for: a new engine has a new device, and what was made on the old one went with it. */
@@ -137,8 +147,17 @@ final class Upscaling {
 				engine.upscaler().attach(null);
 			dlss = null;
 			dlssRefused = null;
+			// (a start made aside is let go of once it is done)
+			if (dlssStarting != null && dlssStarting.isDone()) {
+				DlssUpscaling started = dlssStarting.isCompletedExceptionally() ? null : dlssStarting.getNow(null);
+				dlssStarting = null;
+				if (started != null)
+					started.close();
+			}
 			return false;
 		}
+		if (dlssStarting != null)
+			return dlssStarted(controller, engine);
 		if (dlss != null && dlssEngine == engine)
 			return true;
 		if (dlssRefused != null && dlssEngine == engine)
@@ -149,6 +168,12 @@ final class Upscaling {
 		try {
 			String version = net.neoforged.fml.ModList.get().getModContainerById(AetherisClient.MOD_ID).map(mod -> mod.getModInfo().getVersion().toString())
 				.orElse("unknown");
+			if (START_ASIDE && VulkanDevices.mayStartAside(VulkanPresenting.wanted())) {
+				java.nio.file.Path folder = mc.gameDirectory.toPath();
+				dlssStarting = VulkanDevices.aside("Aetheris DLSS start", () -> DlssUpscaling.startAside(folder, version));
+				LOGGER.info("DLSS is starting on a thread of its own; Aetheris's own upscaler brings the world up meanwhile");
+				return false;
+			}
 			DlssUpscaling started = DlssUpscaling.open(controller.engine().device(), mc.gameDirectory.toPath(), version);
 			engine.upscaler().attach(started);
 			dlss = started;
@@ -159,6 +184,39 @@ final class Upscaling {
 			LOGGER.warn("DLSS is not in use: {}. Aetheris's own upscaler is used instead", dlssRefused);
 			return false;
 		}
+	}
+
+	/**
+	 * DLSS started aside (START_ASIDE): false while it is still starting; once done, tied to the engine's OpenGL and taken
+	 * up, or its failure remembered and logged as a start on the render thread's is.
+	 */
+	private boolean dlssStarted(EngineController controller, Engine engine) {
+		if (!dlssStarting.isDone())
+			return false;
+		java.util.concurrent.CompletableFuture<DlssUpscaling> done = dlssStarting;
+		dlssStarting = null;
+		dlss = null;
+		dlssEngine = engine;
+		try {
+			DlssUpscaling started = done.join();
+			started.link(controller.engine().device());
+			engine.upscaler().attach(started);
+			dlss = started;
+			dlssRefused = null;
+			return true;
+		} catch (java.util.concurrent.CompletionException e) {
+			Throwable cause = e.getCause() != null ? e.getCause() : e;
+			dlssRefused = cause instanceof com.comedymonkey.aetheris.gfx.vk.Dlss.Unavailable ? cause.getMessage() : cause.toString();
+		} catch (com.comedymonkey.aetheris.gfx.vk.Dlss.Unavailable | LinkageError | RuntimeException e) {
+			dlssRefused = e.getMessage();
+		}
+		LOGGER.warn("DLSS is not in use: {}. Aetheris's own upscaler is used instead", dlssRefused);
+		return false;
+	}
+
+	/** Whether DLSS, asked for, is being started aside this frame: the engine's own temporal upscaler stands in for it. */
+	private boolean dlssStarting() {
+		return dlssStarting != null && AetherisConfig.DLSS.get();
 	}
 
 	/**
@@ -216,7 +274,8 @@ final class Upscaling {
 		TerrainRenderer renderer = engine.terrainRenderer();
 		boolean steady = renderer.debugLayer() == TerrainRenderer.DebugLayer.NONE && renderer.motionVectors() != null;
 		boolean byDlss = steady && dlssWanted(controller, engine);
-		boolean temporal = steady && (byDlss || AetherisConfig.TEMPORAL_UPSCALER.get());
+		// (while DLSS starts aside, the engine's own temporal upscaler stands in for it: the world is drawn with jitter for it)
+		boolean temporal = steady && (byDlss || dlssStarting() || AetherisConfig.TEMPORAL_UPSCALER.get());
 		GpuTexture finished = null;
 		try {
 			// (the float scene, where this frame took it and something here works on it: TerrainRenderer.finishedScene)
@@ -245,7 +304,7 @@ final class Upscaling {
 				} else {
 					// (the history itself where nothing draws into it after; copied into a picture of its own where motion blur will)
 					finished = engine.upscaler().temporal(frame, scene, blurred);
-					upscaledHow = engine.upscaler().historyRead() ? "temporal" : "temporal (history started again)";
+					upscaledHow = (engine.upscaler().historyRead() ? "temporal" : "temporal (history started again)") + (dlssStarting() ? ", while DLSS starts" : "");
 				}
 			} else {
 				if (!AetherisConfig.TEMPORAL_UPSCALER.get() && !AetherisConfig.DLSS.get())

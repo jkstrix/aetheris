@@ -342,6 +342,17 @@ public interface SunTracer extends AutoCloseable {
 	}
 
 	/**
+	 * A count that moves whenever anything the sun's maps' rays can meet ({@link #sunMaps}) has changed since it was last
+	 * asked, or may yet change with nothing more given (a structure still waiting to be built): the terrain, the moving
+	 * structures, the block entities, the parts and far terrain as given, and the textures' holes; not the entities, which
+	 * those rays pass. The same count in two frames, with the same maps' views, the same camera and the same light, means
+	 * the same maps (review RT-A3). Less than 0 for a tracer that cannot say, whose maps are then traced every frame.
+	 */
+	default long sceneChanges() {
+		return -1;
+	}
+
+	/**
 	 * The image for the late rays ({@link #traceLate}), the same size as {@link #depthImage}'s, which must have been asked
 	 * for first; null if there is none. It may be the depth image itself, whose answers have been read by the time the late
 	 * rays' starts are stored (the lighting pass, in the solid pass) and are not read after. It is to be written by a

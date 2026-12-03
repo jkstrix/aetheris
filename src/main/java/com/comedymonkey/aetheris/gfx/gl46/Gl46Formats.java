@@ -24,6 +24,7 @@ final class Gl46Formats {
 			case RGBA16F -> GL30.GL_RGBA16F;
 			case RGBA32F -> GL30.GL_RGBA32F;
 			case R32F -> GL30.GL_R32F;
+			case RG32F -> GL30.GL_RG32F;
 			case RG16F -> GL30.GL_RG16F;
 			case R8UI -> GL30.GL_R8UI;
 			case RG32UI -> GL30.GL_RG32UI;

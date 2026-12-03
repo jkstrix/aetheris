@@ -211,33 +211,10 @@ final class ReusedShapes {
 			omitted(key);
 			return true;
 		}
-		boolean must = !atHand(entry) || Double.isNaN(entry.placedX) || Double.isNaN(lastAnchorX) || entry.changes != changes || entry.unknown && texturesNew;
+		boolean must = !movable(entry, changes);
 		boolean due = tick - entry.drawnTick >= everyTicks;
 		if (!must && !(due && budget > 0)) {
-			int at = writer.quads();
-			// (as the game turns a model by 180 less its yaw: from as it faced then to as it faces now)
-			double turn = Math.toRadians(entry.placedYaw - yaw);
-			// (not moved at all, nor the anchor: the very bytes, which moving through the pivot and back would round)
-			if (entry.placedX == x && entry.placedY == y && entry.placedZ == z && entry.placedYaw == yaw && lastAnchorX == anchorX && lastAnchorY == anchorY
-				&& lastAnchorZ == anchorZ)
-				entry.cutOff = !writer.copyLast(entry.from, entry.count);
-			else
-				entry.cutOff = !writer.copyLastMoved(entry.from, entry.count, (float) (entry.placedX - lastAnchorX), (float) (entry.placedY - lastAnchorY),
-				(float) (entry.placedZ - lastAnchorZ), (float) Math.cos(turn), (float) Math.sin(turn), (float) (x - anchorX), (float) (y - anchorY), (float) (z - anchorZ));
-			entry.from = at;
-			entry.capture = capture;
-			entry.tickTaken = tick;
-			entry.placedX = x;
-			entry.placedY = y;
-			entry.placedZ = z;
-			entry.placedYaw = yaw;
-			entry.mark = MOVED;
-			entry.steadyTick = Long.MIN_VALUE;
-			entry.still = false;
-			// (moved grey: this capture is to be taken again, and it drawn, once its texture is known)
-			if (entry.unknown)
-				writer.stillUnknown(entry.unknownTextures, entry.count);
-			moved++;
+			moveLast(entry, x, y, z, yaw);
 			return true;
 		}
 		if (!must)
@@ -246,6 +223,62 @@ final class ReusedShapes {
 		wasSteady = false;
 		toDraw(entry, MOVED, changes, x, y, z, yaw);
 		return false;
+	}
+
+	/**
+	 * A near thing found over the capture's time for drawing near things (EntityCapture's near-entity budget, review
+	 * INT-5), in the order the capture takes them: copied as {@link #reuse} copies it where it cannot have changed; else its
+	 * last quads moved to where it is now, as a far thing's are ({@link #reuseMoved}), when they can be (at hand, and it
+	 * looks as it did: its changes mark the same, no texture since known) and it was drawn no more than {@code staleTicks}
+	 * ticks ago; otherwise it is to be drawn into the writer now, as {@link #reuse} says, and {@link #drawn} called after. So
+	 * a thing over the budget keeps its pose of a tick or two ago, gliding and turning with its body, and is drawn whatever
+	 * the budget once that is up or the moment it looks otherwise.
+	 *
+	 * @return whether its quads were copied or moved (and it is not to be drawn)
+	 */
+	boolean reuseOverBudget(Object key, long mark, long changes, int staleTicks, double x, double y, double z, float yaw) {
+		Entry entry = entries.get(key);
+		if (entry == null || entry.omitted && entry.capture == capture - 1 || !movable(entry, changes) || tick - entry.drawnTick > staleTicks)
+			return reuse(key, mark, changes, x, y, z, yaw);
+		boolean same = !entry.unknown && anchorX == lastAnchorX && anchorY == lastAnchorY && anchorZ == lastAnchorZ && entry.mark == mark;
+		if (same && entry.steadyTick == tick && entry.changingTick != tick)
+			return reuse(key, mark, changes, x, y, z, yaw);
+		entry(key);
+		moveLast(entry, x, y, z, yaw);
+		return true;
+	}
+
+	/** Whether a thing's last quads may be moved to where it is now: at hand, placed, and it looks as it did. */
+	private boolean movable(Entry entry, long changes) {
+		return atHand(entry) && !Double.isNaN(entry.placedX) && !Double.isNaN(lastAnchorX) && entry.changes == changes && !(entry.unknown && texturesNew);
+	}
+
+	/** Moves a thing's last quads to where it is now and turns them as its body has turned ({@link #reuseMoved}). */
+	private void moveLast(Entry entry, double x, double y, double z, float yaw) {
+		int at = writer.quads();
+		// (as the game turns a model by 180 less its yaw: from as it faced then to as it faces now)
+		double turn = Math.toRadians(entry.placedYaw - yaw);
+		// (not moved at all, nor the anchor: the very bytes, which moving through the pivot and back would round)
+		if (entry.placedX == x && entry.placedY == y && entry.placedZ == z && entry.placedYaw == yaw && lastAnchorX == anchorX && lastAnchorY == anchorY
+			&& lastAnchorZ == anchorZ)
+			entry.cutOff = !writer.copyLast(entry.from, entry.count);
+		else
+			entry.cutOff = !writer.copyLastMoved(entry.from, entry.count, (float) (entry.placedX - lastAnchorX), (float) (entry.placedY - lastAnchorY),
+				(float) (entry.placedZ - lastAnchorZ), (float) Math.cos(turn), (float) Math.sin(turn), (float) (x - anchorX), (float) (y - anchorY), (float) (z - anchorZ));
+		entry.from = at;
+		entry.capture = capture;
+		entry.tickTaken = tick;
+		entry.placedX = x;
+		entry.placedY = y;
+		entry.placedZ = z;
+		entry.placedYaw = yaw;
+		entry.mark = MOVED;
+		entry.steadyTick = Long.MIN_VALUE;
+		entry.still = false;
+		// (moved grey: this capture is to be taken again, and it drawn, once its texture is known)
+		if (entry.unknown)
+			writer.stillUnknown(entry.unknownTextures, entry.count);
+		moved++;
 	}
 
 	/**

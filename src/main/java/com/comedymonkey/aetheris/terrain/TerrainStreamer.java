@@ -86,6 +86,11 @@ public final class TerrainStreamer implements AutoCloseable {
 		final float[] translucentCentres;
 		/** Where the camera was, in blocks, when the translucent quads were last put in order. */
 		double sortedX, sortedY, sortedZ;
+		/**
+		 * Whether the translucent quads are all level tops of one height, a block square each (levelTopsOnly), whose order
+		 * no move of the camera can change: they are never sorted again (review TR4).
+		 */
+		boolean levelTops;
 
 		Stored(GeometryArena.Range opaque, int opaqueVertices, GeometryArena.Range translucent, int translucentVertices,
 			ByteBuffer translucentQuads, float[] translucentCentres) {
@@ -103,15 +108,16 @@ public final class TerrainStreamer implements AutoCloseable {
 	 * A mesh back from a worker, with what the render thread needs from scanning its quads worked out there too (review
 	 * TR5): how many solid vertices come before the first with holes, and before the first the G-buffer's shader may throw
 	 * a fragment of away, where the groups of quads by the way they face end, the portal and lava marks, the blended quads'
-	 * centres, and the solid mesh's shape (shapeOf).
+	 * centres and whether they are level tops only (levelTopsOnly), and the solid mesh's shape (shapeOf).
 	 */
 	private record Finished(long section, int ticket, SectionMesh mesh, int solidVertices, int plainVertices, int[] groupEnds, float[] marks,
-		float[] centres, long shape) {
+		float[] centres, boolean levelTops, long shape) {
 		static Finished of(long section, int ticket, SectionMesh mesh) {
 			return new Finished(section, ticket, mesh, mesh.opaque() == null ? 0 : mesh.opaqueSolidVertices(),
 				mesh.opaque() == null ? 0 : mesh.opaquePlainVertices(), mesh.opaqueGroupEnds(),
 				mesh.opaque() == null ? null : Bending.marks(mesh.opaque(), mesh.opaqueVertices()),
-				mesh.translucent() == null ? null : quadCentres(mesh.translucent()), mesh.opaque() == null ? 0 : shapeOf(mesh.opaque(), mesh.opaqueVertices()));
+				mesh.translucent() == null ? null : quadCentres(mesh.translucent()), mesh.translucent() != null && levelTopsOnly(mesh.translucent()),
+				mesh.opaque() == null ? 0 : shapeOf(mesh.opaque(), mesh.opaqueVertices()));
 		}
 	}
 
@@ -570,6 +576,7 @@ public final class TerrainStreamer implements AutoCloseable {
 			entry.sortedX = cameraBlockX;
 			entry.sortedY = cameraBlockY;
 			entry.sortedZ = cameraBlockZ;
+			entry.levelTops = result.levelTops;
 			stored.put(result.section, entry);
 			if (translucent != null) {
 				blended.put(result.section, entry);
@@ -601,6 +608,61 @@ public final class TerrainStreamer implements AutoCloseable {
 				centres[quad * 3 + axis] = sum / 4;
 			}
 		return centres;
+	}
+
+	/**
+	 * Whether a section's translucent quads are all level tops of one height, as the still surface of a lake or the sea
+	 * is: every corner at the same height, every quad a square of one block on the grid of blocks, and no two facing the
+	 * same way on one square. Such quads cannot cover one pixel twice: those on different squares meet only along edges,
+	 * which the rasteriser gives to one or the other, and of the two on one square (vanilla gives a level top its back face
+	 * as well, for being seen from below) one faces away and is dropped, as every blended draw drops back faces. So the
+	 * order they are drawn in changes nothing, and the order made when the mesh was stored stands wherever the camera goes
+	 * (review TR4: they were sorted again like any other). Worked out by the worker that meshed them.
+	 */
+	static boolean levelTopsOnly(ByteBuffer quads) {
+		int count = TerrainVertex.quads(quads);
+		if (count == 0)
+			return false;
+		int sides = Math.round(TerrainVertex.POSITION_MAX - TerrainVertex.POSITION_MIN);
+		boolean[] taken = new boolean[sides * sides * 2];
+		short height = quads.getShort(2);
+		int[] x = new int[4], z = new int[4];
+		for (int quad = 0; quad < count; quad++) {
+			int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+			for (int corner = 0; corner < 4; corner++) {
+				int at = (quad * 4 + corner) * TerrainVertex.BYTES;
+				if (quads.getShort(at + 2) != height)
+					return false;
+				x[corner] = quads.getShort(at) & 0xFFFF;
+				z[corner] = quads.getShort(at + 4) & 0xFFFF;
+				minX = Math.min(minX, x[corner]);
+				maxX = Math.max(maxX, x[corner]);
+				minZ = Math.min(minZ, z[corner]);
+				maxZ = Math.max(maxZ, z[corner]);
+			}
+			// a square of one block on the grid: its least corner on a whole block, its greatest on the next
+			int cellX = Math.round(TerrainVertex.unpackPosition((short) minX)), cellZ = Math.round(TerrainVertex.unpackPosition((short) minZ));
+			if ((TerrainVertex.packPosition(cellX) & 0xFFFF) != minX || (TerrainVertex.packPosition(cellX + 1) & 0xFFFF) != maxX
+				|| (TerrainVertex.packPosition(cellZ) & 0xFFFF) != minZ || (TerrainVertex.packPosition(cellZ + 1) & 0xFFFF) != maxZ)
+				return false;
+			// with its four corners the square's four (none twice, none between)
+			int seen = 0;
+			for (int corner = 0; corner < 4; corner++) {
+				if ((x[corner] != minX && x[corner] != maxX) || (z[corner] != minZ && z[corner] != maxZ))
+					return false;
+				seen |= 1 << ((x[corner] == maxX ? 1 : 0) | (z[corner] == maxZ ? 2 : 0));
+			}
+			if (seen != 0xF)
+				return false;
+			// which way it faces, by its winding; the same way twice on one square is two quads over the same pixels
+			long turn = (long) (z[1] - z[0]) * (x[2] - x[0]) - (long) (x[1] - x[0]) * (z[2] - z[0]);
+			int at = ((cellX - Math.round(TerrainVertex.POSITION_MIN)) * sides + cellZ - Math.round(TerrainVertex.POSITION_MIN)) * 2 + (turn > 0 ? 1 : 0);
+			if (cellX < TerrainVertex.POSITION_MIN || cellZ < TerrainVertex.POSITION_MIN || cellX + 1 > TerrainVertex.POSITION_MAX || cellZ + 1 > TerrainVertex.POSITION_MAX
+				|| taken[at])
+				return false;
+			taken[at] = true;
+		}
+		return true;
 	}
 
 	/**
@@ -639,7 +701,8 @@ public final class TerrainStreamer implements AutoCloseable {
 		int found = 0;
 		for (var entry : blended.long2ObjectEntrySet()) {
 			Stored mesh = entry.getValue();
-			if (mesh.translucentVertices <= 4)
+			// (one quad, or level tops only, keeps its order wherever the camera goes)
+			if (mesh.translucentVertices <= 4 || mesh.levelTops)
 				continue;
 			double dx = cameraBlockX - mesh.sortedX, dy = cameraBlockY - mesh.sortedY, dz = cameraBlockZ - mesh.sortedZ;
 			double moved = dx * dx + dy * dy + dz * dz;

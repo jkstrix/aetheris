@@ -4,6 +4,8 @@ import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,7 +31,9 @@ import net.minecraft.client.Minecraft;
  * with every user letting go, is left for what cannot be known up front: a library of NVIDIA's downloaded while the game
  * runs, or a card that cannot have the union. Each user still works alone. The ray tracer's device (gfx.vk.TracedSun) is not this one: it lives and dies with traced shadows.
  * <p>
- * Render thread only.
+ * Render thread only, but for a start of DLSS's made on a thread of its own ({@link #aside}: review VK7), which alone
+ * touches the share and NGX while it runs: every way in here waits for it first ({@link #settle}), when called from any
+ * other thread.
  */
 final class VulkanDevices {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
@@ -46,7 +50,87 @@ final class VulkanDevices {
 	/** The libraries of NVIDIA whose asking ahead failed this session, not asked ahead again. */
 	private static final Set<DlssFiles.Nvidia> NOT_AHEAD = EnumSet.noneOf(DlssFiles.Nvidia.class);
 
+	/** The work under way on a thread of its own ({@link #aside}), and that thread; null when there is none. */
+	private static volatile CompletableFuture<?> asideWork;
+	private static volatile Thread asideThread;
+
 	private VulkanDevices() {}
+
+	/**
+	 * Runs work that takes the share or starts NGX (a start of DLSS's) on a thread of its own, so that the render thread
+	 * goes on drawing meanwhile (review VK7). Until it is done, it alone touches the share and NGX: whatever else asks
+	 * anything here waits for it first ({@link #settle}), so nothing of the share, NGX's asking or NGX itself is ever used
+	 * from two threads at once, and NGX's calls stay one after another as its guides ask ("not thread-safe": they are not
+	 * asked to come from one thread, and NGX's asking already runs on Vulkan's set-up thread, gfx.vk.LargeStackThread).
+	 * Called only when {@link #mayStartAside} says so, on the render thread.
+	 *
+	 * @return done with what the work made, or with what it threw
+	 */
+	static <T> CompletableFuture<T> aside(String name, Callable<T> work) {
+		settle();
+		CompletableFuture<T> done = new CompletableFuture<>();
+		Thread thread = new Thread(() -> {
+			T made = null;
+			Throwable thrown = null;
+			try {
+				made = work.call();
+			} catch (Throwable t) {
+				thrown = t;
+			}
+			// (no longer aside before it is done: what it did comes before either, for whoever sees either)
+			asideWork = null;
+			asideThread = null;
+			if (thrown != null)
+				done.completeExceptionally(thrown);
+			else
+				done.complete(made);
+		}, name);
+		thread.setDaemon(true);
+		asideThread = thread;
+		asideWork = done;
+		thread.start();
+		return done;
+	}
+
+	/** Whether work runs aside ({@link #aside}) now. */
+	static boolean busyAside() {
+		return asideWork != null;
+	}
+
+	/**
+	 * Waits for the work running aside, if any, to be done ({@link #aside}); at once on its own thread, and when there is
+	 * none. A way in that does not wait (the report) must not touch the share while {@link #busyAside} says so.
+	 */
+	static void settle() {
+		CompletableFuture<?> work = asideWork;
+		if (work == null || Thread.currentThread() == asideThread)
+			return;
+		try {
+			work.join();
+		} catch (RuntimeException e) {
+			// (what it threw is for whoever started it)
+		}
+	}
+
+	/**
+	 * Whether a start of DLSS's may be made aside ({@link #aside}) now: only when nothing it does can reach what another
+	 * user is using on the render thread meanwhile. So no NGX started (frame generation, the one other user of NGX, is not
+	 * running; it waits for the start if it starts meanwhile), and no device to be made again for DLSS, which would tell
+	 * the other users to let go from the start's thread: none made yet, or one made with what DLSS asks for, known from its
+	 * asking ahead. Otherwise DLSS starts on the render thread as before: then NGX is started already, a moment's work, or
+	 * the device is to be made again, which the other users must let go of on their own thread.
+	 *
+	 * @param presenting whether DLSS asks for the presenting extensions too (VulkanPresenting.wanted)
+	 */
+	static boolean mayStartAside(boolean presenting) {
+		settle();
+		if (SHARE.kept("NGX", Ngx.class) != null)
+			return false;
+		if (SHARE.device() == null)
+			return true;
+		VulkanDevice.Extensions known = NGX_ASKED.get(DlssFiles.Nvidia.SUPER_RESOLUTION);
+		return known != null && SHARE.made().covers(presenting ? known.with(VulkanDevice.Extensions.PRESENTATION) : known);
+	}
 
 	/**
 	 * The device, made with at least these extensions, for {@code user}.
@@ -57,6 +141,7 @@ final class VulkanDevices {
 	 * @throws LinkageError          when the Vulkan binding or the system's Vulkan is missing
 	 */
 	static VulkanDevice take(String user, VulkanDevice.Extensions wanted, DeviceShare.Holder letGo) {
+		settle();
 		int before = SHARE.devicesMade();
 		boolean had = SHARE.device() != null;
 		VulkanDevice device = SHARE.take(user, wanted, letGo);
@@ -68,6 +153,7 @@ final class VulkanDevices {
 
 	/** {@code user} has closed everything it made on the device and wants it no longer. The last to go closes it. */
 	static void release(String user) {
+		settle();
 		boolean had = SHARE.device() != null;
 		SHARE.release(user);
 		if (had && SHARE.device() == null)
@@ -81,6 +167,7 @@ final class VulkanDevices {
 	 * @throws Dlss.Unavailable when NGX cannot say, or says the card cannot run the feature
 	 */
 	static VulkanDevice.Extensions ngxExtensions(Dlss.Libraries libraries, DlssFiles.Nvidia library) throws Dlss.Unavailable {
+		settle();
 		VulkanDevice.Extensions known = NGX_ASKED.get(library);
 		if (known != null)
 			return known;
@@ -132,6 +219,7 @@ final class VulkanDevices {
 
 	/** The share itself, for what users share on the device (NGX's instance). */
 	static DeviceShare<VulkanDevice> share() {
+		settle();
 		return SHARE;
 	}
 
@@ -144,6 +232,7 @@ final class VulkanDevices {
 	 * @throws Dlss.Unavailable when NGX will not start, in a player's words
 	 */
 	static Ngx ngx(Dlss.Libraries libraries) throws Dlss.Unavailable {
+		settle();
 		return SHARE.shared("NGX", Ngx.class, device -> Ngx.open(device, libraries));
 	}
 
@@ -156,6 +245,7 @@ final class VulkanDevices {
 	 * @return whether it was: the device is then gone, to be taken again
 	 */
 	static boolean startNgxAgainFor(com.comedymonkey.aetheris.gfx.vk.DlssFiles.Nvidia library) {
+		settle();
 		Ngx kept = SHARE.kept("NGX", Ngx.class);
 		if (kept == null || kept.knows(library))
 			return false;
@@ -167,6 +257,9 @@ final class VulkanDevices {
 
 	/** Who uses the device, for the report: "DLSS and presenting", or "nobody". */
 	static String users() {
+		// (the report does not wait for a start made aside)
+		if (busyAside())
+			return "DLSS, starting";
 		return SHARE.users().isEmpty() ? "nobody" : String.join(" and ", SHARE.users());
 	}
 }

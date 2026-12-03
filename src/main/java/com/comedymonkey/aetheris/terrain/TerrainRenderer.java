@@ -161,7 +161,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/** One section to draw this pass. */
-	private static final class Item {
+	static final class Item {
 		int block, baseVertex, indexCount;
 		float x, y, z, distanceSquared;
 	}
@@ -184,6 +184,23 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * turns it on. Two screen differences of depth and a test a pixel. Read once.
 	 */
 	static final boolean OUTLINE_AMBIENT = Boolean.parseBoolean(System.getProperty("aetheris.outlineAmbient", "false"));
+	/**
+	 * Whether the lighting pass rebuilds where each surface is from its distance ahead, not from its depth (review SH3). The
+	 * G-buffer's depth layer holds gl_FragCoord.z as a 32-bit float, and with the game's near plane of 0.05 blocks a depth
+	 * is about 1 - 0.05/d, where floats are 2^-24 apart: the distance can be told only to about d squared x 1.2e-6 blocks,
+	 * 0.3 at 500 blocks, 1.2 at 1000, 4.8 at 2000, and undoing the view loses as much again. Far cliffs then have runs of
+	 * pixels at one depth, and what is looked up from the place (the far shadow map, whose texels are under a block; the
+	 * clouds' shadows; the mist's height; the way a face points, where SH2's outline test does not take over) is that
+	 * coarse, and crawls as the camera turns. With it, the layer is two floats: the depth as before, which every other
+	 * reader and every test against the game's depth reads as it did, and beside it the distance ahead, 1/gl_FragCoord.w,
+	 * exact at any range, which the G-buffer's shaders always write (terrain/gbuffer.frag, far/terrain.frag, Flywheel's
+	 * flywheel/gbuffer.frag; a one-float layer drops it). The lighting pass (terrain/resolve.frag, LINEAR_DISTANCE) then
+	 * takes the place at that distance on the line of sight through the pixel (lib/terrain_frame.glsl, placeAtDistance).
+	 * The effect is suspected, not seen; it changes where the far places are, a little, so the picture: off by default,
+	 * {@code -Daetheris.linearDistance=true} turns it on, at 4 more bytes a pixel (33 MB at 3840x2160). Off, the layer is
+	 * one float as before and the second number the shaders write goes nowhere. Read once.
+	 */
+	static final boolean LINEAR_DISTANCE = Boolean.parseBoolean(System.getProperty("aetheris.linearDistance", "false"));
 	/**
 	 * Whether the blended pass's search of the screen for what a surface mirrors (lib/reflection.glsl; water where no ray
 	 * answered, glass, ice and the like where none was sent) takes the mirrored line to meet the terrain only within a thin
@@ -246,6 +263,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			defines.put("OUTLINE_AMBIENT", "");
 		if (LAVA_FALL)
 			defines.put("LAVA_FALL", "");
+		// (SH3: places rebuilt from the distance ahead)
+		if (LINEAR_DISTANCE)
+			defines.put("LINEAR_DISTANCE", "");
 		return Map.copyOf(defines);
 	}
 	/** The defines terrain/gbuffer.frag is built with, for the terrain: these, and LAVA_FALL with {@link #LAVA_FALL}. */
@@ -403,7 +423,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		more.put("SCENE_GLASS_FINISHED", "");
 		return Map.copyOf(more);
 	}
-	private static final Comparator<Item> FARTHEST_FIRST = (a, b) -> Float.compare(b.distanceSquared, a.distanceSquared);
+	/** The order the blended pass draws in, farthest first: what farthestOrder gives, without moving the items (TerrainTest). */
+	static final Comparator<Item> FARTHEST_FIRST = (a, b) -> Float.compare(b.distanceSquared, a.distanceSquared);
 
 	private final GfxDevice device;
 	private final TerrainStreamer terrain;
@@ -2180,12 +2201,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/**
-	 * Draws the blended sections that {@link #gatherTranslucent} found, farthest first.
+	 * Draws the blended sections that {@link #gatherTranslucent} found, farthest first (submit's order without byBuffer).
 	 *
 	 * @param scene whether they are drawn into the float scene in place of the game's frame (SCENE_FLOAT)
 	 */
 	private void drawTranslucentSections(View view, boolean scene) {
-		items.sort(FARTHEST_FIRST);
 		device.pushDebugGroup("terrain translucent");
 		List<TextureBinding> textures = textures();
 		textures.add(bound(PassBindings.FOR_FORWARD, 0, texture(view.atlasHandle(), true), atlasSampler));
@@ -2245,8 +2265,15 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * Issues the gathered sections as indirect draws, one draw of runs with a run for each stretch of sections in one mesh
 	 * buffer.
 	 *
+	 * <p>What is sent is sent once for each gathering (review TR4: with rays the same list went up three times a frame, for
+	 * the water's depth for the mirrored rays, the see-through surfaces for the late rays and the picture). The sections'
+	 * positions go up once, in the order they were gathered in, and each draw command finds its section's position by the
+	 * section's place in that order (its first instance, gl_BaseInstance, read by lib/terrain_vertex.glsl as before). The
+	 * commands go up once for each order asked for, the order by buffer in the first half of the commands buffer and
+	 * farthest first in the second, so that a pass that asks for an order already sent for this gathering sends nothing.
+	 *
 	 * @param byBuffer whether the sections may be drawn in any order, and are drawn a mesh buffer at a time (a run for each
-	 *                 buffer), in their order within each; otherwise in their order, a run for each stretch of consecutive
+	 *                 buffer), in their order within each; otherwise farthest first, a run for each stretch of consecutive
 	 *                 sections in one buffer. Drawn in the order they are gathered in, the blended arena's buffers come
 	 *                 interleaved and nearly every section was a draw of its own, binding everything again
 	 *                 (docs/reviews/2026-12-03-cpu-at-32-chunks.md)
@@ -2254,27 +2281,38 @@ public final class TerrainRenderer implements AutoCloseable {
 	private void submit(GpuFramebuffer target, GpuProgram program, List<TextureBinding> textures, DrawState state, boolean byBuffer) {
 		int count = items.size();
 		reserve(count);
-		int[] order = submitOrder(count, byBuffer);
-		for (int i = 0; i < count; i++) {
-			Item item = items.get(order[i]);
-			int at = i * COMMAND_BYTES;
-			commandBytes.putInt(at, item.indexCount);
-			commandBytes.putInt(at + 4, 1);
-			commandBytes.putInt(at + 8, 0);
-			commandBytes.putInt(at + 12, item.baseVertex);
-			// the draw's own number, by which the vertex shader finds its section's position
-			commandBytes.putInt(at + 16, i);
-			at = i * DRAW_BYTES;
-			drawBytes.putFloat(at, item.x);
-			drawBytes.putFloat(at + 4, item.y);
-			drawBytes.putFloat(at + 8, item.z);
-			drawBytes.putFloat(at + 12, 0);
+		if (sentPositions != gatherSerial) {
+			for (int i = 0; i < count; i++) {
+				Item item = items.get(i);
+				int at = i * DRAW_BYTES;
+				drawBytes.putFloat(at, item.x);
+				drawBytes.putFloat(at + 4, item.y);
+				drawBytes.putFloat(at + 8, item.z);
+				drawBytes.putFloat(at + 12, 0);
+			}
+			// (written to by position only, so it stands at its start; its limit says how much to send)
+			device.writeBuffer(draws, 0, drawBytes.limit(count * DRAW_BYTES));
+			drawBytes.clear();
+			sentPositions = gatherSerial;
 		}
-		// (both buffers are written to by position only, so each stands at its start; its limit says how much to send)
-		device.writeBuffer(commands, 0, commandBytes.limit(count * COMMAND_BYTES));
-		device.writeBuffer(draws, 0, drawBytes.limit(count * DRAW_BYTES));
-		commandBytes.clear();
-		drawBytes.clear();
+		int half = byBuffer ? 0 : 1;
+		int[] order = submitOrders[half];
+		if (sentOrders[half] != gatherSerial) {
+			order = submitOrder(count, byBuffer);
+			for (int i = 0; i < count; i++) {
+				Item item = items.get(order[i]);
+				int at = i * COMMAND_BYTES;
+				commandBytes.putInt(at, item.indexCount);
+				commandBytes.putInt(at + 4, 1);
+				commandBytes.putInt(at + 8, 0);
+				commandBytes.putInt(at + 12, item.baseVertex);
+				// the draw's own number, by which the vertex shader finds its section's position: its place in the gathering
+				commandBytes.putInt(at + 16, order[i]);
+			}
+			device.writeBuffer(commands, (long) half * capacity * COMMAND_BYTES, commandBytes.limit(count * COMMAND_BYTES));
+			commandBytes.clear();
+			sentOrders[half] = gatherSerial;
+		}
 		submitRuns.clear();
 		int start = 0;
 		while (start < count) {
@@ -2283,7 +2321,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				end++;
 			// (with the records of the quads in that mesh buffer, which the vertex shaders read: lib/terrain_vertex.glsl)
 			submitRuns.add(new GfxDevice.IndirectRun(terrain.blendedMeshBuffer(block), new BufferBinding(TerrainVertex.RECORDS_BINDING, terrain.blendedMeshRecords(block)),
-				(long) start * COMMAND_BYTES, end - start, 0));
+				((long) half * capacity + start) * COMMAND_BYTES, end - start, 0));
 			callsThisFrame++;
 			start = end;
 		}
@@ -2294,20 +2332,37 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	/** The runs of one submit, kept from one to the next. */
 	private final List<GfxDevice.IndirectRun> submitRuns = new ArrayList<>();
-	/** The order submit draws the items in, and the count of items in each mesh buffer for putting them in it. */
-	private int[] submitOrder = new int[0], submitBlockCounts = new int[0];
+	/**
+	 * The two orders submit draws the items in (by buffer, then farthest first), each kept for the gathering it was made
+	 * for, and the count of items in each mesh buffer for putting them in it.
+	 */
+	private final int[][] submitOrders = {new int[0], new int[0]};
+	private int[] submitBlockCounts = new int[0];
+	private long[] farthestKeys = new long[0];
+	/**
+	 * Which gathering of the blended sections (gatherSerial) the positions in draws were sent for, and the commands in each
+	 * half of commands (by buffer, farthest first); -1 for none, as after the buffers are made again.
+	 */
+	private int sentPositions = -1;
+	private final int[] sentOrders = {-1, -1};
+	/** Counts the gatherings of the blended sections: one more each time items is filled afresh (gatherTranslucent). */
+	private int gatherSerial;
 
 	/**
-	 * The order to draw the first {@code count} items in: as they are, or (byBuffer) a mesh buffer at a time, in the order
-	 * of the buffers' numbers, keeping the items' own order within each buffer.
+	 * The order to draw the first {@code count} items in: farthest first, or (byBuffer) a mesh buffer at a time, in the
+	 * order of the buffers' numbers, keeping the items' own order within each buffer. Farthest first is the order a stable
+	 * sort by distance gives (the items' own order where two are as far), as the blended pass's sort of the list itself
+	 * gave before (FARTHEST_FIRST), now made without moving the items, in whose order the positions are sent.
 	 */
 	private int[] submitOrder(int count, boolean byBuffer) {
-		if (submitOrder.length < count)
-			submitOrder = new int[Math.max(count, submitOrder.length * 2)];
-		int[] order = submitOrder;
+		int half = byBuffer ? 0 : 1;
+		if (submitOrders[half].length < count)
+			submitOrders[half] = new int[Math.max(count, submitOrders[half].length * 2)];
+		int[] order = submitOrders[half];
 		if (!byBuffer) {
-			for (int i = 0; i < count; i++)
-				order[i] = i;
+			if (farthestKeys.length < count)
+				farthestKeys = new long[Math.max(count, farthestKeys.length * 2)];
+			farthestOrder(items, count, farthestKeys, order);
 			return order;
 		}
 		int blocks = 0;
@@ -2324,6 +2379,19 @@ public final class TerrainRenderer implements AutoCloseable {
 		for (int i = 0; i < count; i++)
 			order[starts[items.get(i).block]++] = i;
 		return order;
+	}
+
+	/**
+	 * The first {@code count} items' places farthest first, into order: the order a stable sort of the list by
+	 * FARTHEST_FIRST leaves them in (where two are as far, in their own order), made by sorting keys, the distance's bits
+	 * turned over above the place. A distance is never negative, so its bits sort as it does.
+	 */
+	static void farthestOrder(List<Item> items, int count, long[] keys, int[] order) {
+		for (int i = 0; i < count; i++)
+			keys[i] = (long) (Integer.MAX_VALUE - Float.floatToIntBits(items.get(i).distanceSquared)) << 32 | i;
+		java.util.Arrays.sort(keys, 0, count);
+		for (int i = 0; i < count; i++)
+			order[i] = (int) keys[i];
 	}
 
 	/** The view-projection without its jitter, as last worked out, and the view it was worked out for. */
@@ -2504,6 +2572,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			return;
 		pool.addAll(items);
 		items.clear();
+		gatherSerial++;
 		frustum.set(seen);
 		gatherX = view.cameraX();
 		gatherY = view.cameraY();
@@ -2580,11 +2649,15 @@ public final class TerrainRenderer implements AutoCloseable {
 			draws.close();
 		}
 		capacity = Math.max(count, capacity * 2);
-		commands = device.createBuffer(new BufferDesc("terrain/draw commands", (long) capacity * COMMAND_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+		// (the commands in two halves, one for each order the blended sections are drawn in: submit)
+		commands = device.createBuffer(new BufferDesc("terrain/draw commands", 2L * capacity * COMMAND_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 		draws = device.createBuffer(new BufferDesc("terrain/draw positions", (long) capacity * DRAW_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
 		drawStorage = List.of(new BufferBinding(1, draws));
 		commandBytes = direct(capacity * COMMAND_BYTES);
 		drawBytes = direct(capacity * DRAW_BYTES);
+		// (what was sent went with the old buffers)
+		sentPositions = -1;
+		sentOrders[0] = sentOrders[1] = -1;
 	}
 
 	/**
