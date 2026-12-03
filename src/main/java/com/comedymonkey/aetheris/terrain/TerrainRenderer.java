@@ -274,6 +274,18 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * {@code -Daetheris.airByDepth=false} stretches it as before. Read once.
 	 */
 	static final boolean AIR_BY_DEPTH = Boolean.parseBoolean(System.getProperty("aetheris.airByDepth", "true"));
+	/**
+	 * Whether the haze over far terrain takes the colour of the sky behind it and a depth in blocks (review SH19;
+	 * sky/volumetric.frag built with HAZE_FROM_SKY). The haze was the fog's one colour in every direction, so a far ridge
+	 * faded towards a colour that was not that of the sky it stood against; beyond 200 blocks it now goes over, by 800, to
+	 * the sky's own colour along that heading, as the sky pass draws it with the look's, bright towards the sun and blue
+	 * away from it. And its depth was a share of far terrain's reach, so a mountain was hazier at a short reach than at a
+	 * long one; it is now 691 blocks, the share the default reach of 96 chunks gave, so at that reach it is as it was. The
+	 * sky's sums once a half-size pixel beyond 200 blocks (two scatterings), some 0.02 to 0.05 ms at 3840x2160 with far
+	 * terrain in view. A changed look of distance, for the owner: off by default; {@code -Daetheris.hazeFromSky=true}
+	 * turns it on. Read once.
+	 */
+	static final boolean HAZE_FROM_SKY = Boolean.parseBoolean(System.getProperty("aetheris.hazeFromSky", "false"));
 	private final GpuProgram airOverProgram;
 	/** Whether the engine draws the sky this frame (it does not in a dimension with a sky of its own, or under a blocked sky). */
 	private boolean skyDrawn;
@@ -580,7 +592,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, resolveDefines()).source()));
 		this.skyProgram = program(shaders, "sky/sky", "lib/fullscreen.vert", "sky/sky.frag");
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
-		this.volumetricProgram = program(shaders, "sky/volumetric", "lib/fullscreen.vert", "sky/volumetric.frag");
+		this.volumetricProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("sky/volumetric.frag", shaders, HAZE_FROM_SKY ? Map.of("HAZE_FROM_SKY", "") : Map.of()).source()));
 		this.blitProgram = program(shaders, "util/blit", "lib/fullscreen.vert", "util/blit.frag");
 		this.airOverProgram = program(shaders, "sky/air over", "lib/fullscreen.vert", "sky/air_over.frag");
 		this.cullProgram = device.createProgram(ProgramDesc.compute("cull/sections",

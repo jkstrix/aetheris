@@ -324,6 +324,12 @@ vec4 lampGlow(vec3 direction, float far, float eye, bool submerged, float grain)
 	return vec4(hue, amount);
 }
 
+#ifdef HAZE_FROM_SKY
+// How deep the haze over far terrain is, in blocks: 0.45 of the default reach of 96 chunks, so that at that reach it is as
+// it was; and from how far to how far it goes over from the fog's colour to the sky's (review SH19).
+const float HAZE_DEPTH = 0.45 * 1536.0, HAZE_SKY_NEAR = 200.0, HAZE_SKY_FAR = 800.0;
+#endif
+
 void main() {
 	// uDepthScale.z: how strong the effect is, 0 for off
 	float strength = uDepthScale.z;
@@ -358,7 +364,13 @@ void main() {
 	// hills washed out. There it gathers quickly at first and then ever more slowly: enough to set each ridge apart from
 	// the one behind it, never enough to take the colour out of the farthest.
 	if (uFar.y > 0.0)
+#ifdef HAZE_FROM_SKY
+		// (its depth a number of blocks, that which the default reach of 96 chunks gave: with a share of the reach, a
+		// mountain a thousand blocks off was hazier at a short reach than at a long one. Review SH19.)
+		toFog = 0.72 * (1.0 - exp(-away / HAZE_DEPTH));
+#else
 		toFog = 0.72 * (1.0 - exp(-away / (0.45 * uFar.y)));
+#endif
 	float veil = sky ? 0.0 : strength * (0.44 + 0.12 * low) * pow(toFog, 0.9) * thickHere;
 	vec3 veilColour = uFogColor.rgb;
 	// (under water there is no haze of the air: the water's own is in lib/look.glsl, lookWater)
@@ -370,6 +382,18 @@ void main() {
 		float brightness = dot(veilColour, LOOK_LUMA);
 		float towardsSun = lookTowardsSun(direction);
 		lookHaze(away, towardsSun, veilColour, veil);
+#ifdef HAZE_FROM_SKY
+		// Far off, the haze is the colour of the sky behind what it veils: the air between the eye and a far ridge scatters
+		// towards the eye the light the sky in that direction is made of, so the ridge fades into the very sky it stands
+		// against, bright on the side towards the sun and blue on the side away (review SH19). The sky as the sky pass
+		// draws it, with the look's, along the heading, lifted to the horizon where the ridge is seen below it; the fog's
+		// one colour near by, where the haze is thin anyway.
+		if (away > HAZE_SKY_NEAR) {
+			vec3 heading = normalize(vec3(direction.x + 1.0e-6, max(direction.y, 0.0), direction.z));
+			vec3 skyThere = lookNightSky(lookTwilightSky(lookSkyColour(pow(1.0 - exp(-skyAtmosphere(heading) * uTime.z), vec3(1.0 / 2.2)), heading), heading), heading);
+			veilColour = mix(veilColour, skyThere, smoothstep(HAZE_SKY_NEAR, HAZE_SKY_FAR, away));
+		}
+#endif
 		float mist = lookMist(away, eye, eye + position.y, cameraWorldXZ(position)) * min(strength, 1.0);
 		if (mist > 0.0) {
 			float both = 1.0 - (1.0 - veil) * (1.0 - mist);
