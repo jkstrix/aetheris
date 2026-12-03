@@ -1,0 +1,28 @@
+gui off
+set showOverlay false
+set dlss false
+set frameGeneration false
+set renderScale 100
+set temporalUpscaler false
+set jitter true
+set motionBlur false
+set autoExposure false
+view 16
+cmd time set 18000
+prop aetheris.devClock 6000
+lightat -84 101 -101
+lightat -83 101 -101
+lightat -84 102 -101
+lightat -44 101 -101
+lightat -4 101 -101
+lightat 116 101 -101
+cmd tp @s -97.5 104.5 -114.5 -45 25
+wait 6
+cmd summon item -93.5 102 -110.5 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s,Motion:[0.35d,0.25d,0.0d]}
+wait 0.3
+shot thrown-a
+wait 0.6
+shot thrown-b
+wait 3
+shot thrown-c
+lights

@@ -1,0 +1,305 @@
+gui off
+cmd gamemode spectator
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd gamerule doFireTick false
+cmd weather clear
+cmd time set 18000
+cmd tp @s 0.5 160 10.5 180 0
+wait 8
+cmd fill -16 140 -8 16 148 32 smooth_stone
+cmd fill -16 149 -8 16 149 32 polished_andesite
+cmd fill -16 150 -8 16 162 32 air
+cmd fill -16 163 -8 16 175 32 air
+cmd fill -8 148 9 8 148 16 smooth_stone
+cmd fill -8 149 9 8 149 16 water
+cmd fill -7 166 -1 6 167 2 stone_bricks
+cmd fill -5 165 1 4 165 1 lava
+wait 40
+cmd tp @s -123.5 110 -100.5 0 90
+wait 6
+cmd fill -140 100 -117 -107 107 -84 stone hollow
+cmd tp @s -83.5 110 -100.5 0 90
+wait 6
+cmd fill -100 100 -117 -67 107 -84 stone hollow
+cmd summon item -83.50 101 -100.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd tp @s -43.5 110 -100.5 0 90
+wait 6
+cmd fill -60 100 -117 -27 107 -84 stone hollow
+cmd summon item -43.50 101 -100.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd tp @s -3.5 110 -100.5 0 90
+wait 6
+cmd fill -20 100 -117 13 107 -84 stone hollow
+cmd summon item -3.50 101 -100.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd tp @s 36.5 110 -100.5 0 90
+wait 6
+cmd fill 20 100 -117 53 107 -84 stone hollow
+cmd summon item 24.50 101 -103.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 30.50 101 -103.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 36.50 101 -103.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 42.50 101 -103.50 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 48.50 101 -103.50 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 24.50 101 -97.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 30.50 101 -97.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 36.50 101 -97.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 42.50 101 -97.50 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 48.50 101 -97.50 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd tp @s 76.5 110 -100.5 0 90
+wait 6
+cmd fill 60 100 -117 93 107 -84 stone hollow
+cmd summon item 63.00 101 -106.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 66.00 101 -106.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 69.00 101 -106.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 72.00 101 -106.50 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 75.00 101 -106.50 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 78.00 101 -106.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 81.00 101 -106.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 84.00 101 -106.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 87.00 101 -106.50 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 90.00 101 -106.50 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 63.00 101 -103.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 66.00 101 -103.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 69.00 101 -103.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 72.00 101 -103.50 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 75.00 101 -103.50 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 78.00 101 -103.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 81.00 101 -103.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 84.00 101 -103.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 87.00 101 -103.50 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 90.00 101 -103.50 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 63.00 101 -100.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 66.00 101 -100.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 69.00 101 -100.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 72.00 101 -100.50 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 75.00 101 -100.50 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 78.00 101 -100.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 81.00 101 -100.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 84.00 101 -100.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 87.00 101 -100.50 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 90.00 101 -100.50 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 63.00 101 -97.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 66.00 101 -97.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 69.00 101 -97.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 72.00 101 -97.50 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 75.00 101 -97.50 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 78.00 101 -97.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 81.00 101 -97.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 84.00 101 -97.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 87.00 101 -97.50 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 90.00 101 -97.50 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 63.00 101 -94.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 66.00 101 -94.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 69.00 101 -94.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 72.00 101 -94.50 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 75.00 101 -94.50 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 78.00 101 -94.50 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 81.00 101 -94.50 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 84.00 101 -94.50 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 87.00 101 -94.50 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 90.00 101 -94.50 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd tp @s 116.5 110 -100.5 0 90
+wait 6
+cmd fill 100 100 -117 133 107 -84 stone hollow
+cmd summon item 102.25 101 -107.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 103.75 101 -107.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 105.25 101 -107.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 106.75 101 -107.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 108.25 101 -107.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 109.75 101 -107.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 111.25 101 -107.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 112.75 101 -107.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 114.25 101 -107.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 115.75 101 -107.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 117.25 101 -107.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 118.75 101 -107.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 120.25 101 -107.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 121.75 101 -107.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 123.25 101 -107.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 124.75 101 -107.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 126.25 101 -107.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 127.75 101 -107.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 129.25 101 -107.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 130.75 101 -107.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 102.25 101 -105.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 103.75 101 -105.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 105.25 101 -105.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 106.75 101 -105.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 108.25 101 -105.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 109.75 101 -105.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 111.25 101 -105.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 112.75 101 -105.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 114.25 101 -105.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 115.75 101 -105.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 117.25 101 -105.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 118.75 101 -105.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 120.25 101 -105.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 121.75 101 -105.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 123.25 101 -105.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 124.75 101 -105.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 126.25 101 -105.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 127.75 101 -105.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 129.25 101 -105.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 130.75 101 -105.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 102.25 101 -104.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 103.75 101 -104.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 105.25 101 -104.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 106.75 101 -104.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 108.25 101 -104.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 109.75 101 -104.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 111.25 101 -104.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 112.75 101 -104.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 114.25 101 -104.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 115.75 101 -104.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 117.25 101 -104.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 118.75 101 -104.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 120.25 101 -104.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 121.75 101 -104.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 123.25 101 -104.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 124.75 101 -104.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 126.25 101 -104.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 127.75 101 -104.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 129.25 101 -104.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 130.75 101 -104.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 102.25 101 -102.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 103.75 101 -102.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 105.25 101 -102.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 106.75 101 -102.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 108.25 101 -102.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 109.75 101 -102.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 111.25 101 -102.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 112.75 101 -102.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 114.25 101 -102.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 115.75 101 -102.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 117.25 101 -102.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 118.75 101 -102.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 120.25 101 -102.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 121.75 101 -102.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 123.25 101 -102.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 124.75 101 -102.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 126.25 101 -102.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 127.75 101 -102.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 129.25 101 -102.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 130.75 101 -102.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 102.25 101 -101.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 103.75 101 -101.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 105.25 101 -101.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 106.75 101 -101.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 108.25 101 -101.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 109.75 101 -101.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 111.25 101 -101.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 112.75 101 -101.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 114.25 101 -101.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 115.75 101 -101.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 117.25 101 -101.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 118.75 101 -101.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 120.25 101 -101.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 121.75 101 -101.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 123.25 101 -101.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 124.75 101 -101.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 126.25 101 -101.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 127.75 101 -101.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 129.25 101 -101.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 130.75 101 -101.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 102.25 101 -99.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 103.75 101 -99.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 105.25 101 -99.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 106.75 101 -99.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 108.25 101 -99.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 109.75 101 -99.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 111.25 101 -99.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 112.75 101 -99.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 114.25 101 -99.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 115.75 101 -99.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 117.25 101 -99.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 118.75 101 -99.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 120.25 101 -99.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 121.75 101 -99.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 123.25 101 -99.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 124.75 101 -99.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 126.25 101 -99.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 127.75 101 -99.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 129.25 101 -99.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 130.75 101 -99.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 102.25 101 -98.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 103.75 101 -98.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 105.25 101 -98.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 106.75 101 -98.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 108.25 101 -98.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 109.75 101 -98.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 111.25 101 -98.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 112.75 101 -98.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 114.25 101 -98.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 115.75 101 -98.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 117.25 101 -98.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 118.75 101 -98.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 120.25 101 -98.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 121.75 101 -98.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 123.25 101 -98.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 124.75 101 -98.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 126.25 101 -98.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 127.75 101 -98.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 129.25 101 -98.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 130.75 101 -98.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 102.25 101 -96.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 103.75 101 -96.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 105.25 101 -96.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 106.75 101 -96.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 108.25 101 -96.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 109.75 101 -96.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 111.25 101 -96.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 112.75 101 -96.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 114.25 101 -96.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 115.75 101 -96.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 117.25 101 -96.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 118.75 101 -96.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 120.25 101 -96.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 121.75 101 -96.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 123.25 101 -96.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 124.75 101 -96.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 126.25 101 -96.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 127.75 101 -96.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 129.25 101 -96.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 130.75 101 -96.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 102.25 101 -95.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 103.75 101 -95.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 105.25 101 -95.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 106.75 101 -95.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 108.25 101 -95.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 109.75 101 -95.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 111.25 101 -95.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 112.75 101 -95.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 114.25 101 -95.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 115.75 101 -95.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 117.25 101 -95.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 118.75 101 -95.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 120.25 101 -95.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 121.75 101 -95.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 123.25 101 -95.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 124.75 101 -95.25 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 126.25 101 -95.25 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 127.75 101 -95.25 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 129.25 101 -95.25 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 130.75 101 -95.25 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 102.25 101 -93.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 103.75 101 -93.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 105.25 101 -93.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 106.75 101 -93.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 108.25 101 -93.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 109.75 101 -93.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 111.25 101 -93.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 112.75 101 -93.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 114.25 101 -93.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 115.75 101 -93.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 117.25 101 -93.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 118.75 101 -93.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 120.25 101 -93.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 121.75 101 -93.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 123.25 101 -93.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 124.75 101 -93.75 {Item:{id:"minecraft:torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 126.25 101 -93.75 {Item:{id:"minecraft:sea_lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 127.75 101 -93.75 {Item:{id:"minecraft:soul_torch",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 129.25 101 -93.75 {Item:{id:"minecraft:lantern",count:1},Age:-32768s,PickupDelay:32767s}
+cmd summon item 130.75 101 -93.75 {Item:{id:"minecraft:glowstone",count:1},Age:-32768s,PickupDelay:32767s}
+wait 5
+lights

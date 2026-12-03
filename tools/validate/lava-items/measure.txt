@@ -1,0 +1,78 @@
+gui off
+set showOverlay false
+set dlss false
+set frameGeneration false
+set renderScale 100
+set temporalUpscaler false
+set jitter true
+set motionBlur false
+set autoExposure false
+view 16
+cmd time set 18000
+prop aetheris.devClock 6000
+cmd tp @s 0.5 152 12.5 180 -12
+wait 8
+shot lava-near
+report lava-near
+lights
+bench lava-near 600
+cmd tp @s 0.5 160 48.5 180 4
+wait 8
+shot lava-far
+report lava-far
+lights
+bench lava-far 600
+cmd tp @s 0.5 154 21.5 180 38
+wait 8
+shot lava-mirror
+report lava-mirror
+lights
+bench lava-mirror 600
+cmd tp @s 0.5 156 6.5 180 70
+wait 8
+shot lava-top
+report lava-top
+lights
+bench lava-top 600
+cmd tp @s -137.5 104.5 -114.5 -45 25
+wait 8
+shot room0
+report room0
+lights
+bench room0 600
+cmd tp @s -97.5 104.5 -114.5 -45 25
+wait 8
+shot room1
+report room1
+lights
+bench room1 600
+cmd tp @s -57.5 104.5 -114.5 -45 25
+wait 8
+shot room2
+report room2
+lights
+bench room2 600
+cmd tp @s -17.5 104.5 -114.5 -45 25
+wait 8
+shot room3
+report room3
+lights
+bench room3 600
+cmd tp @s 22.5 104.5 -114.5 -45 25
+wait 8
+shot room4
+report room4
+lights
+bench room4 600
+cmd tp @s 62.5 104.5 -114.5 -45 25
+wait 8
+shot room5
+report room5
+lights
+bench room5 600
+cmd tp @s 102.5 104.5 -114.5 -45 25
+wait 8
+shot room6
+report room6
+lights
+bench room6 600

@@ -1,0 +1,38 @@
+gui off
+set showOverlay false
+set dlss false
+set frameGeneration false
+set renderScale 100
+set temporalUpscaler false
+set jitter true
+set motionBlur false
+set autoExposure false
+view 16
+cmd time set 18000
+prop aetheris.devClock 6000
+cmd tp @s 0.5 152 12.5 180 -12
+wait 8
+prop aetheris.devClock 6000
+wait 1.5
+shot motion-6000
+prop aetheris.devClock 6005
+wait 1.5
+shot motion-6005
+prop aetheris.devClock 6010
+wait 1.5
+shot motion-6010
+prop aetheris.devClock 6020
+wait 1.5
+shot motion-6020
+prop aetheris.devClock 6040
+wait 1.5
+shot motion-6040
+cmd tp @s 0.5 156 6.5 180 70
+wait 6
+prop aetheris.devClock 6000
+wait 1.5
+shot top-6000
+prop aetheris.devClock 6005
+wait 1.5
+shot top-6005
+prop aetheris.devClock 6000
