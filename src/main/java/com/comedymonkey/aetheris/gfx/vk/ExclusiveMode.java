@@ -47,6 +47,13 @@ final class ExclusiveMode {
 	/** The Vulkan result of the last refusal said in the log since it was last held or the focus came back; 0 for none. */
 	private int refusalSaid;
 	private long refusals;
+	/**
+	 * Whether a swapchain could not be made application-controlled at all (the driver refused it as the swapchain was made:
+	 * the owner's NVIDIA card, Vulkan error -3, the presenting window being a child of the game's, which Windows does not
+	 * let hold exclusive full screen). From then on it is not asked for again, and OpenGL presents while the game is full
+	 * screen: the swapchain is made without it ({@link #madeFullScreenWithout}).
+	 */
+	private boolean unmakeable;
 
 	/**
 	 * Called every frame, minimised or not, before anything else is done with the swapchain.
@@ -75,7 +82,7 @@ final class ExclusiveMode {
 	 * @return {@link Step#ACQUIRE} when it is to be asked for now
 	 */
 	Step beforeFrame(long now) {
-		if (!controlled || held || !focused)
+		if (!controlled || held || !focused || unmakeable)
 			return Step.NONE;
 		return due || now - retryAt >= 0 ? Step.ACQUIRE : Step.NONE;
 	}
@@ -92,6 +99,28 @@ final class ExclusiveMode {
 			held = false;
 		else if (!held)
 			due = true;
+	}
+
+	/** Making a swapchain application-controlled was refused: see {@link #unmakeable}. */
+	void unmakeable() {
+		unmakeable = true;
+		held = false;
+		due = false;
+	}
+
+	/** Whether making a swapchain application-controlled was refused. */
+	boolean isUnmakeable() {
+		return unmakeable;
+	}
+
+	/**
+	 * A swapchain was made without exclusive full screen while the game is full screen and it cannot be had: OpenGL
+	 * presents while this lasts ({@link #vulkanPresents} false), and nothing is asked for.
+	 */
+	void madeFullScreenWithout() {
+		controlled = true;
+		held = false;
+		due = false;
 	}
 
 	/** There is no swapchain any more (making one failed, or the presenter is closing): nothing is held. */

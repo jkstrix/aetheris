@@ -149,4 +149,28 @@ class ExclusiveModeTest {
 		assertTrue(mode.vulkanPresents());
 		assertEquals(Step.NONE, mode.screen(false, true), "nothing is let go of twice");
 	}
+
+	@Test
+	void refusedAsTheSwapchainIsMadeOpenGlPresentsInFullScreenAndVulkanInAWindowAndNothingIsAskedAgain() {
+		ExclusiveMode mode = new ExclusiveMode();
+		mode.screen(true, true);
+		// the driver refused to make it application-controlled (the owner's card: a child window cannot hold it)
+		mode.unmakeable();
+		mode.madeFullScreenWithout();
+		assertTrue(mode.isUnmakeable());
+		assertFalse(mode.vulkanPresents(), "OpenGL presents while full screen");
+		assertEquals(Step.NONE, mode.beforeFrame(0), "not asked for");
+		assertEquals(Step.NONE, mode.beforeFrame(60_000_000_000L), "nor later");
+		mode.screen(true, false);
+		mode.screen(true, true);
+		assertEquals(Step.NONE, mode.beforeFrame(61_000_000_000L), "nor when the focus comes back");
+		// the game goes into a window: the swapchain is made again to refuse it, and Vulkan presents
+		mode.screen(false, true);
+		mode.made(false);
+		assertTrue(mode.vulkanPresents(), "Vulkan presents in a window");
+		// and back to full screen: OpenGL again
+		mode.screen(true, true);
+		mode.madeFullScreenWithout();
+		assertFalse(mode.vulkanPresents());
+	}
 }
