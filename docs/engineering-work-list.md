@@ -491,15 +491,7 @@ the rest are ticked above as done or settled from those records.
   - LMP7: set aside in batch 9; a forest reading first, then a micromap per texture mapping if it pays. The reading,
     2026-12-03 (under item 16): it pays, up to 1.2 ms of the frame's rays in a dense forest
   - RT-A6: the same as LMP7
-- Section 7, low value now:
-  - RT-A9 (one structure per region): left here by batch 15's measurement (0.1 to 0.2 ms at 32 chunks)
-  - blended-terrain occlusion
-  - far terrain's commands built on the GPU
-  - compacting hidden Flywheel instances
-  - moving render-thread CPU work to workers
-  - a material ID table and bindless textures on the OpenGL side
-  - a general suballocator in VD
-  - skipping vanilla's `SectionCompiler` walk
+- Section 7, low value now: all eight settled 2026-12-03 (the reasons and figures under each)
 - Section 8, technical debt:
   - TR13: the texture-unit numbers still to name, and the motion vectors' flags still in the renderer
   - TD16: the ray tracer, DLSS and presenting still in `gfx.vk`; terrain and far.render still depend on each other
@@ -1350,22 +1342,68 @@ a default without the owner.
 
 ## 7. Low value now (the roadmap's P3), in rough order
 
-- [ ] **One structure per region of sections (RT-A9)** instead of per section, for long view distances. The per-frame TLAS
-  cost grows with every loaded section.
-- [ ] **Blended-terrain occlusion.** 327 sections were measured drawn behind a wall (`docs/phases/01c-terrain-drawing-step3.md`).
-- [ ] **Far terrain's commands built on the GPU.** `choose` rewrites every command every frame on the CPU, though FR5
-  measured commands as nearly free on the GPU.
-- [ ] **Compacting hidden Flywheel instances.** Today they are moved off screen in the vertex shader (`flywheel/gbuffer.vert:58-67`).
-- [ ] **Moving render-thread CPU work to workers:** far `choose`, light gathering and sorting into cells (`TR:1331-1489`),
+Swept 2026-12-03 by the review's own rule for this section: each was weighed against the code and the measurements
+already taken (the batch records, item 1's table, `docs/reviews/2026-12-03-cpu-at-32-chunks.md`) before anything was
+built. None pays enough to build now; each is ticked as settled with its reason and figure, and can be opened again if a
+later measurement says otherwise.
+
+- [x] **One structure per region of sections (RT-A9)** instead of per section, for long view distances. The per-frame TLAS
+  cost grows with every loaded section. (settled 2026-12-03, from batch 15's measurement: at a real 32 chunks, 27,673
+  sections in the ray scene, the top-level build is 0.194 ms against 0.106 at 12 chunks and placing structures 0.004 ms,
+  against the review's bar of a build near 1 ms; grouping could save 0.1 to 0.2 ms at 32 chunks and nothing at 12. RT-A2
+  has since refitted the top level in place on most frames. Not built.)
+- [x] **Blended-terrain occlusion.** 327 sections were measured drawn behind a wall (`docs/phases/01c-terrain-drawing-step3.md`).
+  (settled 2026-12-03: what those hidden sections cost was measured in the same place at 0.066 ms, and most of that was
+  then the calls, since cut: the blended sections are drawn a run of a buffer at a time (change A of the 32-chunk report,
+  `9be65a3`), and the whole blended stage is 0.27 ms of CPU at 32 chunks, its gather by region included. Their hidden
+  fragments are thrown away by the depth test before shading. Culling them would need the depth pyramid on the GPU with
+  an indirect count, in the farthest-first order the blending needs, or a read-back a frame late that can leave out a
+  section that shows; the gather it would change is TR4's. Not worth it for well under 0.1 ms.)
+- [x] **Far terrain's commands built on the GPU.** `choose` rewrites every command every frame on the CPU, though FR5
+  measured commands as nearly free on the GPU. (settled 2026-12-03: far terrain's whole stage was 0.075 ms of CPU at 176
+  patches (`docs/phases/15-far-terrain-culling-and-shader.md`), about 0.2 ms at 32 chunks in the 32-chunk report, and its
+  commands cost 0.008 ms on the card with every one drawn no times; FAR8 has since taken the waste out of `choose`
+  (parents and children held, switches read once, no occlusion buffers while that test is off). Building them on the GPU
+  would save part of a tenth of a millisecond for a compute pass, a count buffer and a second path to keep in step.)
+- [x] **Compacting hidden Flywheel instances.** Today they are moved off screen in the vertex shader (`flywheel/gbuffer.vert:58-67`).
+  (settled 2026-12-03: a part hidden or out of view returns before Flywheel's vertex work, so it costs one read of its
+  entry a vertex (`docs/phases/15-flywheel-parts-out-of-sight.md`, which weighed compaction then); compaction would save
+  that read for an indirect count a draw, which the engine's device does not offer to foreign code. Listing 2,000
+  instances costs 8 µs of CPU. Flywheel's 0.27 ms in item 1's table is all in the frame's rays, which this does not touch.)
+- [x] **Moving render-thread CPU work to workers:** far `choose`, light gathering and sorting into cells (`TR:1331-1489`),
   `findBending`, translucent re-sort scans. Also remove the per-frame `System.getProperty` calls and small
-  allocations in far terrain and moving structures.
+  allocations in far terrain and moving structures. (settled 2026-12-03, part by part: far terrain's stage is about
+  0.2 ms at 32 chunks, `choose` a part of it (above); choosing lights and sorting them into cells, now
+  `terrain.ChosenLights`, runs only when a lit section is stored or released or the camera has moved two blocks, and the
+  grid is neither made nor sent again when the choice comes out as before (E19), which is most times: the efficiency
+  review put it at 0.2 to 0.4 ms on the frames it ran before that; `findBending` walks only the sections with heat or
+  portal marks and needs this frame's jittered matrix; the translucent re-sort scans are TR4's, open on another branch;
+  the property reads were TD3 (about 0.003 ms a frame, done but for the live comparing switches TD9 keeps) and the small
+  allocations FAR8 and INT-8, both done. What is left would come to about a tenth of a millisecond, and each move to a
+  worker hands its result over a frame late or waits for it: not worth the risk. The CPU at 32 chunks is 5.2 to 5.6 ms
+  after the report's changes, the rest of it mostly the game's own.)
 - [x] **A 20-byte terrain vertex (TR11).** 28 bytes today, 11 of them the same at all four corners. This saves memory and
   bandwidth; the GPU gain is unmeasured. (Done in batch 15 as TR11, `5232010`, `04a6169`: level speed, 199 MB less on the card.)
-- [ ] **A material ID table and bindless textures on the OpenGL side.** Entities are drawn by vanilla, so the CPU gain is
-  small. Worth it later if mirrored rays are to show textured entities instead of each quad's mean colour.
-- [ ] **A general suballocator in VD.** The tracer's `Slab` already covers the busy path.
-- [ ] **Skipping vanilla's `SectionCompiler` walk** where its visibility graph and block-entity list are not needed. It
-  saves CPU on the mesher threads only.
+- [x] **A material ID table and bindless textures on the OpenGL side.** Entities are drawn by vanilla, so the CPU gain is
+  small. Worth it later if mirrored rays are to show textured entities instead of each quad's mean colour. (settled
+  2026-12-03 as a speed-up: the terrain's draws already bind their atlases once for each draw of runs (`9be65a3`), and the
+  two terrain stages are 0.22 ms of CPU at 32 chunks with everything bound in them; entities are vanilla's. It stays a
+  means to a picture change, textured entities in mirrors, to be weighed with that change if it is wanted.)
+- [x] **A general suballocator in VD.** The tracer's `Slab` already covers the busy path. (settled 2026-12-03: the
+  memory made and let go of while playing, the sections' vertices and structures, is `RayScene`'s `Slab`s; the rest of
+  `VulkanDevice.createBuffer`'s callers make frame targets, uniforms, read-backs and staging at start, on a resize or when
+  a feature is switched, never in a frame. Nothing to gain in frame time.)
+- [x] **Skipping vanilla's `SectionCompiler` walk** where its visibility graph and block-entity list are not needed. It
+  saves CPU on the mesher threads only. (settled 2026-12-03: change B of the 32-chunk report (`750b63d`) took the game's
+  layer walks on the render thread, about 1 ms at 32 chunks (its empty cutout layers 0.43 to 0.50 ms to 0.03, tripwire
+  0.20 to 0.02, Veil's layer 0.27 to 0.09); it left `SectionCompiler` itself alone, which runs on the game's section
+  workers, not the render thread. Skipping its walk is not neutral: the visibility graph decides the game's list of
+  visible sections, which its block entities and change B's walk both read, and the block-entity list is needed wherever
+  there are any. No frame-time gain to set against that. What is left of the game's on the render thread is
+  `compileSections` (0.37 ms at 32 chunks by JFR; with the game's setup 0.50 ms, 1.08 turning), the half of change B
+  the report left out: it could walk only the sections marked dirty, in the same order, by a wrap of its iterator as B
+  does, for perhaps 0.2 to 0.3 ms at 32 chunks and nothing at 12; that is its own item, to be checked in the game with
+  Sable and Create in view.)
 
 ## 8. Technical debt
 
