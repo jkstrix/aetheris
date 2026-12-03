@@ -154,6 +154,8 @@ public final class VulkanPresenting {
 				if (presentsSinceStart == 2)
 					LOGGER.info("Presenting through Vulkan: the window nudged ({})", nudge);
 			}
+			if (presentsSinceStart == 6 || presentsSinceStart == 14)
+				presenter.endNudge();
 			return false;
 		} catch (RuntimeException | LinkageError e) {
 			fail("while presenting", e);
