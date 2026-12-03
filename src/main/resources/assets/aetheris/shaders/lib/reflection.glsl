@@ -189,5 +189,8 @@ float mirrorStrength(vec3 mirrored, float skySeen, vec3 shine) {
 // given in {alpha}, and its colour, returned, is set so the mix comes out right.
 vec3 overMirrored(vec3 scattered, float solid, vec3 reflected, float strength, out float alpha) {
 	alpha = 1.0 - (1.0 - solid) * (1.0 - strength);
+#ifdef SCENE_LIGHT
+	sceneCore = (scattered * solid + reflected) / max(alpha, 1.0e-3);
+#endif
 	return toScreen((scattered * solid + reflected) / max(alpha, 1.0e-3));
 }

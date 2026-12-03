@@ -219,6 +219,9 @@ void main() {
 	// (the hand with a light in it, more: in the dark it is the one bright thing)
 	vec3 change = min(engineLight / max(gameLight, vec3(0.02)), vec3(held > levels.x ? 30.0 : 6.0));
 	vec3 relit = toScreen(toLinear(drawn.rgb) * change);
+#ifdef SCENE_LIGHT
+	sceneCore = toLinear(drawn.rgb) * change;
+#endif
 	// under water a creature is seen through the water as the terrain is (the game's own fog is put out of sight then);
 	// not the hand, which is at the eye
 	if (lookSubmerged() && !hand)
@@ -312,7 +315,8 @@ void main() {
 #ifdef SCENE_FLOAT
 	sceneColor = clamp(fragColor, 0.0, 1.0);
 #ifdef SCENE_LIGHT
-	sceneColor.rgb = screenUnfit(sceneColor.rgb);
+	// (with the light above what the screen can show of the light it was relit by: lib/screen_fit.glsl)
+	sceneColor.rgb = sceneLight(sceneColor.rgb, sceneCore);
 #endif
 #endif
 }

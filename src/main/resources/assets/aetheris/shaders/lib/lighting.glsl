@@ -30,6 +30,13 @@ vec3 toScreen(vec3 c) {
 	c = 1.0 - exp(-c * EXPOSURE);
 	return lookGrade(pow(c, vec3(1.0 / 2.2)));
 }
+#ifdef SCENE_LIGHT
+// Where the float scene holds light (review SH15, stage 2): the light last fitted to the screen as the colour of the
+// surface a pass is drawing, before the curve (set by lit, and by lib/reflection.glsl's overMirrored), for what of it is
+// above what the screen can show to be kept beside the finished colour (lib/screen_fit.glsl, sceneLight). Nought where
+// the pass fitted none.
+vec3 sceneCore = vec3(0.0);
+#endif
 
 // What a surface reflects seen straight on, from LabPBR's code. For a metal this is its colour and it scatters no
 // light; 230 to 237 name metals whose colours are given here as approximations, and anything above takes the texture's.
@@ -1010,5 +1017,8 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 vec3 lit(vec3 albedoScreen, vec3 normal, vec3 faceNormal, vec4 material, vec4 lightData, vec3 position) {
 	vec3 shine;
 	vec3 scattered = surfaceLight(toLinear(lookSurface(albedoScreen)), normal, faceNormal, material, lightData, position, shine);
+#ifdef SCENE_LIGHT
+	sceneCore = scattered + shine;
+#endif
 	return toScreen(scattered + shine);
 }

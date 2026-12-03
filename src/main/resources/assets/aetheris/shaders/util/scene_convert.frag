@@ -8,7 +8,9 @@
 //   UNFIT                after that pass, the float scene turned back to light, in place;
 //   HISTORY              the copy kept for next frame's reflections: the float scene fitted to the screen with the curve
 //                        alone undone, which is what the reflections undid of the finished picture themselves before
-//                        (lib/reflection.glsl, fromScreen), so what is reflected looks as it did.
+//                        (lib/reflection.glsl, fromScreen), so what is reflected looks as it did; and the light above
+//                        what the screen can show (lib/screen_fit.glsl, sceneLight) beside it, so that a lamp, lava
+//                        and the sun are reflected as bright as they are.
 // The alpha (the relight's marks of what glows) is passed on as it is.
 
 #include "lib/terrain_frame.glsl"
@@ -26,7 +28,7 @@ void main() {
 #if defined(UNFIT)
 	fragColor = vec4(screenUnfit(scene.rgb), scene.a);
 #elif defined(HISTORY)
-	fragColor = vec4(screenUncurveAsReflected(screenFit(scene.rgb)), scene.a);
+	fragColor = vec4(min(screenUncurveAsReflected(screenFit(scene.rgb)) + sceneAbove(scene.rgb), vec3(SCENE_LIGHT_MOST)), scene.a);
 #else
 	fragColor = vec4(screenFit(scene.rgb), scene.a);
 #endif

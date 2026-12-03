@@ -62,9 +62,56 @@ vec3 screenUnfit(vec3 finished) {
 	return screenUncurve(lookUngrade(clamp(finished, 0.0, 1.0)));
 }
 
+// The light above what the screen can show (review SH15, stage 2, part 3). A finished colour stands for no more light
+// than the curve reaches before it is white (about 9.2 over the exposure, screenUncurve), so a lamp's bulb, lava and the
+// sun, which are many times brighter, kept only as their finished colour undone, would be reflected and spread by bloom
+// no brighter than a white wall. A pass that knows the light it fitted to the screen as a surface's colour ({core}: the
+// lighting pass's lib/lighting.glsl lit, the mirroring of lib/reflection.glsl's overMirrored, the relight's light, the
+// sky's) keeps beside the finished colour undone what of that light was above what the curve kept, as much of it as is
+// left of the surface in the finished colour after the fog, the dark of distance by night, the water's body and the like
+// (measured in light: what the finished colour stands for over what the surface's own colour stood for, at most all of
+// it), and only as far as it changes nothing when the picture is fitted again: where the finished colour is at the top
+// of the curve, white already, it does not; anywhere lower it would brighten the picture, and it is let go of (fully where
+// it would take the fitted colour a third of a step further from the finished colour than the light without it, from a
+// tenth on). So a lamp is kept as bright as it is, and a lamp
+// far off in the fog is no brighter than it shows. At most 255 times the curve's whitest light above it, and 30000 in all
+// (a sixteen-bit float holds up to 65504, and what is laid over it adds).
+const float SCENE_LIGHT_MOST = 30000.0;
+
+// The light above, added to the light a finished colour stands for, as far as it leaves the fitted colour as it was (see
+// above).
+vec3 sceneWithAbove(vec3 light, vec3 above, vec3 finished) {
+	vec3 total = min(light + min(above, vec3(255.0 * 9.21 / uTime.z)), vec3(SCENE_LIGHT_MOST));
+	vec3 off = abs(screenFit(total) - finished), was = abs(screenFit(light) - finished);
+	float kept = 1.0 - smoothstep(0.1 / 255.0, 0.33 / 255.0, max(off.r, max(off.g, off.b)) - max(was.r, max(was.g, was.b)));
+	total = light + (total - light) * kept;
+	return any(isnan(total)) || any(isinf(total)) ? light : total;
+}
+
+vec3 sceneLight(vec3 finished, vec3 core) {
+	vec3 light = screenUnfit(finished);
+	vec3 capped = screenUncurve(screenCurve(core));
+	vec3 above = max(core - capped, vec3(0.0));
+	if (max(above.r, max(above.g, above.b)) <= 0.0)
+		return light;
+	float survived = clamp(dot(max(light, vec3(0.0)), LOOK_LUMA) / max(dot(capped, LOOK_LUMA), 1.0e-4), 0.0, 1.0);
+	return sceneWithAbove(light, above * survived, clamp(finished, 0.0, 1.0));
+}
+
+// The light above what the screen can show that a light in the float scene holds (sceneLight): what of it its own
+// finished colour undone does not.
+vec3 sceneAbove(vec3 light) {
+	return max(light - screenUnfit(screenFit(light)), vec3(0.0));
+}
+
 // A pass that lays a colour over the picture as the frame's blending did (src x alpha + picture x (1 - alpha)), drawing
 // into the float scene and reading its own pixel there: the picture fitted, the colour laid over it in finished colour as
-// it always was, and the result undone. Its look is then the look it had.
+// it always was, and the result undone. Its look is then the look it had. The light above what the screen can show is
+// kept as far as the colour laid over leaves the picture showing, and as far as it changes nothing fitted (sceneLight).
 vec3 sceneOver(vec3 light, vec4 over) {
-	return screenUnfit(mix(screenFit(light), over.rgb, over.a));
+	vec3 fitted = screenFit(light);
+	vec3 above = max(light - screenUnfit(fitted), vec3(0.0));
+	vec3 finished = clamp(mix(fitted, over.rgb, over.a), 0.0, 1.0);
+	vec3 laid = screenUnfit(finished);
+	return max(above.r, max(above.g, above.b)) > 0.0 ? sceneWithAbove(laid, above * (1.0 - over.a), finished) : laid;
 }

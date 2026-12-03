@@ -174,6 +174,72 @@ class ScreenFitTest {
 		}
 	}
 
+	/** lib/screen_fit.glsl's sceneLight: the finished colour undone, with what of the surface's light was above the curve's white. */
+	static float[] sceneLight(float[] finished, float[] core, float amount, float day) {
+		float[] light = screenUnfit(finished, amount, day);
+		float[] capped = screenUncurve(screenCurve(core));
+		float[] above = new float[3];
+		for (int i = 0; i < 3; i++)
+			above[i] = Math.max(core[i] - capped[i], 0f);
+		if (Math.max(above[0], Math.max(above[1], above[2])) <= 0f)
+			return light;
+		float[] positive = {Math.max(light[0], 0f), Math.max(light[1], 0f), Math.max(light[2], 0f)};
+		float survived = clamp(dot(positive) / Math.max(dot(capped), 1.0e-4f), 0f, 1f);
+		float[] total = new float[3];
+		for (int i = 0; i < 3; i++)
+			total[i] = Math.min(light[i] + Math.min(above[i] * survived, 255f * 9.21f / EXPOSURE), 30000f);
+		// (as far as it leaves the fitted colour as it was: sceneWithAbove)
+		float[] target = {clamp(finished[0], 0f, 1f), clamp(finished[1], 0f, 1f), clamp(finished[2], 0f, 1f)};
+		float moved = error(screenFit(total, amount, day), target) - error(screenFit(light, amount, day), target);
+		float x = clamp((moved - 0.1f / 255f) / (0.23f / 255f), 0f, 1f);
+		float kept = 1f - x * x * (3f - 2f * x);
+		for (int i = 0; i < 3; i++)
+			total[i] = light[i] + (total[i] - light[i]) * kept;
+		return total;
+	}
+
+	/**
+	 * The light above what the screen can show (part 3): a surface lit many times brighter than the curve's white keeps
+	 * that light in the float scene, and fitted again it is the finished colour it was, within half a step; fogged or
+	 * darkened, less of it is kept, and none where nothing of the surface is left.
+	 */
+	@Test
+	void theLightAboveTheCurvesWhiteIsKeptAndChangesNothingFitted() {
+		float top = screenUncurve(new float[] {1f, 1f, 1f})[0];
+		for (float amount : AMOUNTS)
+			for (float day : DAYS)
+				for (float times : new float[] {0.2f, 0.9f, 1.5f, 4f, 40f, 400f}) {
+					float[] core = {top * times, top * times * 0.7f, top * times * 0.4f};
+					float[] finished = screenFit(core, amount, day);
+					float[] kept = sceneLight(finished, core, amount, day);
+					assertTrue(error(finished, screenFit(kept, amount, day)) <= HALF_STEP, "fitted again, as it was: " + times + " times the top, look " + amount + ", day " + day);
+					// unfogged, with the look off or by night, as much light as the surface had, but what the cap allows; by day
+					// with the look on, where the grade holds a colour at white (it does not move as the colour before it goes
+					// on rising), what is kept is held back as far as it would move the other colours fitted, but never less
+					// than the finished colour undone
+					float[] plain = screenUnfit(finished, amount, day);
+					for (int i = 0; i < 3; i++) {
+						assertTrue(kept[i] >= plain[i] - 1.0e-4f, "never less than the finished colour undone");
+						assertTrue(amount * day > 0f || core[i] < top || kept[i] >= Math.min(core[i], 255f * top) * 0.95f - top * 0.05f,
+							"the light kept: " + kept[i] + " of " + core[i] + " at " + times + " times the top, look " + amount + ", day " + day);
+					}
+					// half fogged towards a grey: less kept, and fitted again the fogged colour
+					float[] fogged = new float[3];
+					for (int i = 0; i < 3; i++)
+						fogged[i] = mix(finished[i], 0.5f, 0.5f);
+					float[] hazed = sceneLight(fogged, core, amount, day);
+					assertTrue(error(fogged, screenFit(hazed, amount, day)) <= HALF_STEP, "fogged, fitted again as it was");
+					assertTrue(dot(hazed) <= dot(kept), "fogged keeps less");
+				}
+		// (what is kept of a warm lamp forty times the curve's white, unfogged, at noon and at night, the look full on)
+		for (float day : new float[] {1f, 0f}) {
+			float[] core = {top * 40f, top * 28f, top * 16f};
+			float[] kept = sceneLight(screenFit(core, 1f, day), core, 1f, day);
+			System.out.printf(java.util.Locale.ROOT, "lib/screen_fit.glsl: a lamp at 40, 28, 16 times the top, day %.0f: kept %.1f, %.1f, %.1f times%n", day, kept[0] / top,
+				kept[1] / top, kept[2] / top);
+		}
+	}
+
 	private static float error(float[] a, float[] b) {
 		return Math.max(Math.abs(a[0] - b[0]), Math.max(Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])));
 	}

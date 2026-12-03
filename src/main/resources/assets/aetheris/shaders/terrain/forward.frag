@@ -343,7 +343,8 @@ void main() {
 	fragColor = clamp(fragColor, 0.0, 1.0);
 #ifdef SCENE_LIGHT
 #ifndef SCENE_GLASS_FINISHED
-	fragColor.rgb = screenUnfit(fragColor.rgb);
+	// (with the light above what the screen can show of the light the surface and its mirroring stood for: lib/screen_fit.glsl)
+	fragColor.rgb = sceneLight(fragColor.rgb, sceneCore);
 #endif
 #endif
 }

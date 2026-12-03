@@ -401,7 +401,8 @@ void main() {
 	resolveMain();
 	sceneColor = clamp(fragColor, 0.0, 1.0);
 #ifdef SCENE_LIGHT
-	sceneColor.rgb = screenUnfit(sceneColor.rgb);
+	// (with the light above what the screen can show of the light the surface was lit by: lib/screen_fit.glsl)
+	sceneColor.rgb = sceneLight(sceneColor.rgb, sceneCore);
 #endif
 	// (screenGrain is nought here, and says whether it was asked for: lib/screen_grain.glsl)
 	if (screenGrained)
