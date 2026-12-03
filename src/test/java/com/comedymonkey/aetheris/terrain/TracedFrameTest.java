@@ -67,6 +67,8 @@ class TracedFrameTest {
 		float depthRange;
 		/** Whether the late rays were asked for after this frame's rays, as they must be. */
 		boolean lateAfterTrace = true, tracedThisFrame;
+		/** How many lamps the last frame's rays were told of. */
+		int lampsTold = -1;
 
 		Tracer(FakeDevice fake) {
 			this.fake = fake;
@@ -139,6 +141,7 @@ class TracedFrameTest {
 			float cameraFractionY, float cameraFractionZ, float towardsLightX, float towardsLightY, float towardsLightZ, float[] lightPlaces, int lightCount,
 			float[] mirrorLight) {
 			traces++;
+			lampsTold = lightCount;
 			tracedThisFrame = picture;
 			assertTrue(bentBeforeTrace, "told whether to bend light before the frame's rays are sent");
 			bentBeforeTrace = false;
@@ -662,6 +665,84 @@ class TracedFrameTest {
 			assertEquals(made, rig.only("trace/lamps").textures().get(2));
 			assertEquals(kept, rig.only("terrain/resolve").textures().get(10));
 			assertEquals(1, rig.uniforms.getFloat(LAMPS + 12), "last frame's is there to build on");
+		}
+	}
+
+	/**
+	 * Measuring without the lamps' rays (batch 14, 14.0; FrameRays.noLampRays): with the dev property set the tracer is told
+	 * of no lamps, read every frame, and without it of every lamp as before.
+	 */
+	@Test
+	void whileMeasuringWithoutLampRaysTheTracerIsToldOfNoLamps() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			rig.renderer.setExtraLights(TORCH);
+			rig.frame();
+			assertEquals(1, tracer.lampsTold, "the torch, as before");
+			System.setProperty("aetheris.devNoLampRays", "true");
+			try {
+				rig.frame();
+				assertEquals(0, tracer.lampsTold, "no lamp, while measuring without them");
+			} finally {
+				System.clearProperty("aetheris.devNoLampRays");
+			}
+			rig.frame();
+			assertEquals(1, tracer.lampsTold, "and the torch again");
+		}
+	}
+
+	/**
+	 * With the switch off (FrameRays.BOUNCE_TILE, review RT-A11) the bounced light is gathered a pixel at a time, drawn into
+	 * this turn's picture from the other's, as before, and the pass by groups is neither made nor run.
+	 */
+	@Test
+	void theBouncedLightIsGatheredAPixelAtATimeAsBeforeWithTheSwitchOff() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			for (int frame = 0; frame < 2; frame++) {
+				rig.frame();
+				Call bounce = rig.only("trace/bounce");
+				assertEquals("drawFullscreen", bounce.method());
+				assertEquals("tracer mirror", bounce.textures().get(0));
+				assertEquals("g-buffer/depth", bounce.textures().get(1));
+				assertTrue(bounce.textures().get(2).startsWith("g-buffer/bounced light "), bounce.textures().get(2));
+				assertEquals(TextureFormat.RGBA16F, bounce.formats().get(2));
+				assertEquals("g-buffer/normal", bounce.textures().get(3));
+				assertTrue(rig.of("trace/bounce, by groups").isEmpty(), "the pass by groups is not run");
+				String kept = bounce.textures().get(2);
+				assertEquals(kept.endsWith("0") ? kept.replace(" 0", " 1") : kept.replace(" 1", " 0"), rig.only("terrain/resolve").textures().get(16),
+					"the lighting reads this turn's picture");
+			}
+		}
+	}
+
+	/**
+	 * With the shared steadying off (FrameRays.SHARED_STEADYING, batch 14's item 10) the sun's shadow and colour are
+	 * steadied by trace/denoise.frag into the pictures they always were, and nothing of the shared steadying is made, run
+	 * or read.
+	 */
+	@Test
+	void withTheSharedSteadyingOffTheSunIsSteadiedAsBefore() throws InterruptedException {
+		try (Rig rig = new Rig()) {
+			Tracer tracer = new Tracer(rig.fake);
+			rig.section(HERE, false);
+			rig.renderer.setSunTracer(tracer);
+			for (int frame = 0; frame < 2; frame++) {
+				rig.frame();
+				Call denoise = rig.only("trace/denoise");
+				assertEquals("drawFullscreen", denoise.method());
+				assertEquals(TextureFormat.R32F, denoise.formats().get(2), "the shadow kept in one float, as before");
+				assertEquals(TextureFormat.RGB10_A2, denoise.formats().get(3));
+				assertEquals(TextureFormat.R32F, rig.only("terrain/resolve").formats().get(15));
+				for (Call call : rig.calls) {
+					assertFalse(call.program() != null && call.program().contains("steady"), call.program());
+					assertFalse(call.textures().values().stream().anyMatch(label -> label.contains("steadying's distance")), call.toString());
+				}
+			}
 		}
 	}
 

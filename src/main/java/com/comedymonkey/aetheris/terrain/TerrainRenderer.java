@@ -626,7 +626,7 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	static final int CLEAR = 0, CULL_FIRST = 1, DRAW_FIRST = 2, PYRAMID = 3, CULL_SECOND = 4, DRAW_SECOND = 5, RESOLVE = 6, BLENDED = 7,
 		SHADOW = 8, FOREIGN = 9, SKY = 10, CLOUDS = 11, SHAFTS = 12, FAR = 13, FAR_SHADOW = 14, FAR_UPLOAD = 15, HISTORY = 16, MOTION = 17, LAMP_SHADOWS = 18,
-		STRUCTURES = 19;
+		STRUCTURES = 19, SUN_STEADY = 20, BOUNCE_GATHER = 21, STEADY_DISTANCE = 22;
 
 	/** The sun's shadow maps. */
 	private final SunShadowMaps shadows;
@@ -893,7 +893,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.skyCover = new SkyCover(device, shaders, lookTable);
 		this.farLamps = new FarLamps(device);
 		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload", "history", "motion",
-			"lamp shadows", "structures");
+			"lamp shadows", "structures", "sun steady", "bounce gather", "steady distance");
 		this.far = new FarTerrainRenderer(device, shaders);
 		this.rays = new FrameRays(device, shaders, targets, block, lights, shadows, structures, timings, atlasSampler, layerSampler, lightmapSampler, raysFrame);
 		this.post = new PostChain(device, shaders, targets, bindings, block, lights, rays, shadows, farLamps, timings, layerSampler, lightmapSampler, shadowSampler,

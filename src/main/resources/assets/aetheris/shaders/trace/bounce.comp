@@ -1,0 +1,156 @@
+#version 460 core
+// Bounced light, gathered, as trace/bounce.frag gathers it, by groups of 16 by 16 pixels (review RT-A11). There every
+// pixel read its patch of 5 by 5 at a stride of two, the answers, depth and normals of each, 75 reads a pixel, most of
+// them read again by the pixels round about. Here each group reads once the 24 by 24 its pixels' patches cover, its own
+// pixels and a ring of four round them, into memory the group shares (as trace/lamps.comp does for its 3 by 3), and every
+// pixel takes its patch from there. What is worked out from them is what trace/bounce.frag works out, step for step and
+// in the same order, so the answer is the same; only where it is read from differs. Chosen by TerrainRenderer's switch
+// (FrameRays.BOUNCE_TILE).
+//
+// Built with STEADY, the gathered light is steadied over time on the shared steadying (lib/steady.glsl; batch 14, item
+// 10b; FrameRays.STEADY_BOUNCE) in place of trace/bounce.frag's own rules. This frame's light is gathered as above;
+// what was kept is found through the motion matrices, so it is kept with screen reflections off too, and read at the
+// four texels round last frame's place only where last frame's surface was this one, where reading blended took a
+// share of whatever stood there: a glow left behind every edge that moved, fading at 0.07 a frame. Each pixel counts the
+// frames it has been gathered for, in alpha, and takes 1 / that of this frame's light, never less than 0.07, so ground
+// newly in view shows its light at once. And what was kept is held to this frame's light round the pixel, its mean and
+// one and a half times its spread either side, where at least four answers give the spread some meaning, so light that
+// has gone is let go of in a few frames, not faded over forty.
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+#include "lib/terrain_frame.glsl"
+#ifdef STEADY
+#include "lib/steady.glsl"
+#endif
+
+// the tracer's answers (rgb the light, alpha 2 where there is one), the frame's depth and normals, and what was kept
+layout(binding = 0) uniform sampler2D uTraced;
+layout(binding = 1) uniform sampler2D uDepth;
+layout(binding = 2) uniform sampler2D uKept;
+layout(binding = 3) uniform sampler2D uNormals;
+#ifdef STEADY
+// last frame's distance picture (trace/steady_distance.frag)
+layout(binding = 4) uniform sampler2D uLastAhead;
+#endif
+// this turn's gathered light, at the frame's size (built with STEADY, the pixel's age in alpha)
+layout(rgba16f, binding = 0) uniform writeonly image2D uLight;
+
+#ifdef STEADY
+// How much of this frame's light a long-gathered pixel takes: trace/bounce.frag's.
+const float TAKE = 0.07;
+#endif
+
+// a group's pixels each way, the ring round them that their patches reach (two steps of two), and the tile with it
+const int TILE = 16, RING = 4, SPAN = TILE + 2 * RING;
+
+// The group's pixels and the ring round them, row by row from the bottom left: the tracer's answer, the depth, where it
+// is less than 1 the distance ahead, and the normal as the G-buffer holds it. (Where the ring lies off the frame, the
+// frame's last row or column stands in for it, as trace/bounce.frag's clamped reads have it.)
+shared vec4 tileAnswer[SPAN * SPAN];
+shared float tileDepth[SPAN * SPAN];
+shared float tileAhead[SPAN * SPAN];
+shared vec2 tileFacing[SPAN * SPAN];
+
+void main() {
+	ivec2 size = textureSize(uDepth, 0), last = size - 1;
+	ivec2 local = ivec2(gl_LocalInvocationID.xy), corner = ivec2(gl_WorkGroupID.xy) * TILE, pixel = corner + local;
+	int index = local.y * TILE + local.x;
+	for (int k = index; k < SPAN * SPAN; k += TILE * TILE) {
+		ivec2 at = clamp(corner + ivec2(k % SPAN, k / SPAN) - RING, ivec2(0), last);
+		float there = texelFetch(uDepth, at, 0).r;
+		tileDepth[k] = there;
+		tileAnswer[k] = texelFetch(uTraced, at, 0);
+		tileFacing[k] = texelFetch(uNormals, at, 0).xy;
+		// (the same sum trace/bounce.frag makes for each neighbour it takes, made once for the texel)
+		tileAhead[k] = there < 1.0 ? distanceAhead((vec2(at) + 0.5) / vec2(last + 1), there) : 0.0;
+	}
+	memoryBarrierShared();
+	barrier();
+	if (any(greaterThan(pixel, last)))
+		return;
+
+	int centre = (local.y + RING) * SPAN + local.x + RING;
+	float depth = tileDepth[centre];
+	if (depth >= 1.0) {
+		imageStore(uLight, pixel, vec4(0.0));
+		return;
+	}
+	// (where trace/bounce.frag has the place on the screen from the full-screen triangle, the pixel's middle)
+	vec2 screen = (vec2(pixel) + 0.5) / vec2(size);
+	vec2 facing = tileFacing[centre];
+	float ahead = distanceAhead(screen, depth);
+	// this frame's answers from a patch round the pixel, those on the same surface only (trace/bounce.frag says why a
+	// pixel not asked has no say)
+	vec3 sum = vec3(0.0);
+	float count = 0.0, unasked = 0.0;
+#ifdef STEADY
+	// (and the squares, for the spread of this frame's light)
+	vec3 squares = vec3(0.0);
+#endif
+	for (int dy = -2; dy <= 2; dy++)
+		for (int dx = -2; dx <= 2; dx++) {
+			int there = centre + dy * 2 * SPAN + dx * 2;
+			vec4 one = tileAnswer[there];
+			if (one.a > 2.5)
+				unasked += 1.0;
+			if (one.a < 1.5 || one.a > 2.5 || tileDepth[there] >= 1.0)
+				continue;
+			float thereAhead = tileAhead[there];
+			vec2 turned = tileFacing[there] - facing;
+			if (abs(thereAhead - ahead) > 0.05 * ahead + 0.3 || dot(turned, turned) > 0.02)
+				continue;
+			// (one very bright answer among many dark ones is a speck, not a glow: each is held down)
+			sum += min(one.rgb, vec3(1.5));
+			count += 1.0;
+#ifdef STEADY
+			squares += min(one.rgb, vec3(1.5)) * min(one.rgb, vec3(1.5));
+#endif
+		}
+	vec3 now = count > 0.0 ? sum / count : vec3(0.0);
+#ifdef STEADY
+	// what was kept for this surface last frame, where this pass gathered last frame (bit 2 of the pass's number) and
+	// the surface was on the screen
+	vec2 place;
+	float aheadThen, keptAge = 0.0;
+	vec3 keptLight = now;
+	bool kept = false;
+	if ((uCull.w & 2) != 0 && steadyPlace(screen, depth, place, aheadThen)) {
+		SteadyTaps taps = steadyTaps(uLastAhead, place, aheadThen);
+		if (taps.total > STEADY_LEAST_WEIGHT) {
+			vec4 then = vec4(0.0);
+			for (int i = 0; i < 4; i++)
+				then += texelFetch(uKept, taps.at[i], 0) * taps.weight[i];
+			then /= taps.total;
+			// (a number that is no number is not kept; nor a pixel never gathered, of age nought)
+			if (all(greaterThanEqual(then, vec4(0.0))) && then.a > 0.5) {
+				kept = true;
+				keptLight = then.rgb;
+				keptAge = then.a;
+			}
+		}
+	}
+	if (kept && count == 0.0 && unasked > 0.0)
+		now = keptLight;
+	else if (count >= 4.0) {
+		vec3 spread = sqrt(max(squares / count - now * now, vec3(0.0)));
+		keptLight = clamp(keptLight, now - 1.5 * spread, now + 1.5 * spread);
+	}
+	float age = steadyAge(keptAge, kept);
+	imageStore(uLight, pixel, vec4(mix(keptLight, now, steadyTake(age, TAKE)), age));
+#else
+	vec4 clip = uInverseViewProjection * vec4(vec3(screen, depth) * 2.0 - 1.0, 1.0);
+	vec4 before = uPreviousViewProjection * vec4(clip.xyz / clip.w + uReflection.xyz, 1.0);
+	vec2 place = before.xy / max(before.w, 1.0e-4) * 0.5 + 0.5;
+	if (uReflection.w < 0.5 || before.w <= 0.0 || place.x < 0.0 || place.x > 1.0 || place.y < 0.0 || place.y > 1.0) {
+		imageStore(uLight, pixel, vec4(now, 1.0));
+		return;
+	}
+	vec4 kept = textureLod(uKept, place, 0.0);
+	if (!(kept.r >= 0.0 && kept.g >= 0.0 && kept.b >= 0.0 && kept.a > 0.5))
+		kept.rgb = now;
+	else if (count == 0.0 && unasked > 0.0)
+		now = kept.rgb;
+	imageStore(uLight, pixel, vec4(mix(kept.rgb, now, 0.07), 1.0));
+#endif
+}

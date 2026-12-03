@@ -138,17 +138,19 @@ public final class TracedSun implements SunTracer {
 	 * Readings of the GPU's clock through each frame's Vulkan work, for the whole frame's ledger (diag.WholeFrame):
 	 * {@link #RAY_STAMPS} through the frame's rays and {@link #LATE_STAMPS} round the late rays, in each frame's slot;
 	 * null where the card cannot time its compute work. Taken only while the ledger is running, and read when the slot's
-	 * fence has been waited for, so reading never waits.
+	 * fence has been waited for, so reading never waits. The frame's rays are read three times over (batch 14, 14.0): after
+	 * the lamps' pictures are made (LampKeeping.record), after the mirrored and bounced rays (the second part, where the
+	 * rays are sent in two), and after the sun's and lamps' rays; so what was one stretch, "frame rays", is three.
 	 */
 	private final QueryPool stampPool;
-	private static final int RAY_STAMPS = 7, LATE_STAMPS = 2, SLOT_STAMPS = RAY_STAMPS + LATE_STAMPS;
+	private static final int RAY_STAMPS = 9, LATE_STAMPS = 2, SLOT_STAMPS = RAY_STAMPS + LATE_STAMPS;
 	/** Nanoseconds in one tick of the GPU's clock. */
 	private final float stampNanos;
 	/** The ledger's frame each slot's rays, and late rays, were submitted in; 0 for not timed. */
 	private final long[] stampedFrame = new long[FRAMES], lateStampedFrame = new long[FRAMES];
 	/** The parts of the frame's Vulkan work, one for each stretch between two of its readings. */
 	private static final int[] RAY_PARTS = {WholeFrame.VK_RAYS_COMPACTION, WholeFrame.VK_RAYS_BUILDS, WholeFrame.VK_RAYS_SHAPES, WholeFrame.VK_RAYS_TOP,
-		WholeFrame.VK_RAYS_TRACE, WholeFrame.VK_RAYS_MAPS};
+		WholeFrame.VK_RAYS_LAMP_PICTURES, WholeFrame.VK_RAYS_MIRRORED, WholeFrame.VK_RAYS_TRACE, WholeFrame.VK_RAYS_MAPS};
 	private final Buffer lights;
 	private final long lightsAt;
 	/**
@@ -946,13 +948,16 @@ public final class TracedSun implements SunTracer {
 				int variant = variant();
 				ComputePipeline frameRays = pipeline(several ? PART_FIRST : PART_WHOLE, variant);
 				// The lamps' rays kept (LampKeeping; docs/phases/15-the-lamps-rays.md): the sections' bits made again, the
-				// shapes' grid, the lamps' pictures to make; all of it before the frame's rays that read it, and within the
-				// stretch the report gives as the frame's rays, so that it is counted with them.
+				// shapes' grid, the lamps' pictures to make; all of it before the frame's rays that read it, and timed as the
+				// first of the frame's rays' three parts ("frame rays: lamp pictures"), so that it is counted with them.
 				List<LampKeeping.ShapeSet> shapeSets = scene.shapeSets();
 				if (keeping.record(commandBuffer, stack, new LampKeeping.Frame(slot, frame, LampKeeping.on(), cameraBlockX, cameraBlockY, cameraBlockZ, cameraX, cameraY,
 					cameraZ, lightPlaces, lit), set, scene.sections(), scene.moving(), shapeSets, frameRays, push))
 					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
 						VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT), null, null);
+				// (the frame's rays timed in three: the lamps' pictures, then the mirrored and bounced rays, then the rest)
+				if (stamping)
+					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 5);
 				if (several && mirrorLight != null && ((int) mirrorLight[10] & 3) != 0) {
 					ComputePipeline second = pipeline(PART_SECOND, variant);
 					vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, second.handle());
@@ -961,6 +966,9 @@ public final class TracedSun implements SunTracer {
 					vkCmdDispatch(commandBuffer, paddedWidth / 8, paddedHeight / 8, 1);
 					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, null, null);
 				}
+				// (with the rays in one dispatch, or no mirrored or bounced rays, this stretch is nothing and the next has them all)
+				if (stamping)
+					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 6);
 				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.handle());
 				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, frameRays.layout(), 0, stack.longs(set.handle()), null);
 				vkCmdPushConstants(commandBuffer, frameRays.layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
@@ -968,7 +976,7 @@ public final class TracedSun implements SunTracer {
 				// (what the rays counted of each lamp's reach, for the CPU: LampKeeping)
 				keeping.afterRays(commandBuffer, stack, slot);
 				if (stamping)
-					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 5);
+					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + 7);
 				// The sun's maps, when they were asked for: a ray from each texel of each, from the map's sunward side away
 				// from the sun, and how far it went before it met something, as the map's depth (sunMaps).
 				if (mapsWanted != null) {
@@ -986,8 +994,8 @@ public final class TracedSun implements SunTracer {
 			}
 			mapsWanted = null;
 			if (stamping) {
-				// (a frame with nothing to trace has its last three readings together: no top level, no rays, no maps)
-				for (int at = tracing ? 6 : 4; at < RAY_STAMPS; at++)
+				// (a frame with nothing to trace has its last five readings together: no top level, no rays, no maps)
+				for (int at = tracing ? 8 : 4; at < RAY_STAMPS; at++)
 					vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stampPool.handle(), stampAt + at);
 			}
 			check(vkEndCommandBuffer(commandBuffer), "ending a command buffer");
