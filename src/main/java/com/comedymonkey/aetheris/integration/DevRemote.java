@@ -52,10 +52,12 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  *                                          whether the server's light there lets a monster spawn (renderer-side lights must
  *                                          change none of it)
  * lights                                   logs how many creature and item lights are given (CreatureLights, ItemLights)
+ * far                                      logs what far terrain's link has asked the server for and received
  * reload                                   reads the game's resources again (not the engine's shaders: they need a restart)
  * quit                                     closes the game
  * </pre>
- * Only in a singleplayer world: game commands are run on the game's own server.
+ * In a singleplayer world, game commands are run on the game's own server, as an operator; joined to a server, they are
+ * sent as the player types them, with the player's own permission.
  */
 final class DevRemote {
 	static final boolean ENABLED = Boolean.getBoolean("aetheris.devRemote");
@@ -233,8 +235,12 @@ final class DevRemote {
 		switch (word.toLowerCase(Locale.ROOT)) {
 			case "cmd" -> {
 				MinecraftServer server = mc.getSingleplayerServer();
-				if (server == null)
-					throw new IllegalStateException("there is no singleplayer server to run a command on");
+				if (server == null) {
+					// joined to a server: sent as the player would type it, with only the player's own permission
+					mc.player.connection.sendCommand(rest);
+					waitUntil = System.nanoTime() + 250_000_000L;
+					return;
+				}
 				java.util.UUID id = mc.player.getUUID();
 				server.execute(() -> {
 					ServerPlayer player = server.getPlayerList().getPlayer(id);
@@ -349,6 +355,7 @@ final class DevRemote {
 				waitUntil = System.nanoTime() + 250_000_000L;
 			}
 			case "lights" -> LOGGER.info("Creature and item lights: {}", CreatureLights.describe());
+			case "far" -> LOGGER.info("Far terrain link: {}", AetherisClient.farLinkStats());
 			case "quit" -> mc.stop();
 			default -> throw new IllegalArgumentException("no such instruction");
 		}

@@ -512,6 +512,11 @@ public final class AetherisClient {
 		return farLink == null ? 0 : farLink.tilesWaiting();
 	}
 
+	/** For development: one line of what the client has asked the server for and received. */
+	static String farLinkStats() {
+		return farLink == null ? "none" : farLink.stats();
+	}
+
 	/** For development: tiles asked for that have not arrived yet. */
 	static int farTilesUnanswered() {
 		return farLink == null ? 0 : farLink.tilesUnanswered();
