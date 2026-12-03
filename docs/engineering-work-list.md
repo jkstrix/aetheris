@@ -561,7 +561,6 @@ the rest are ticked above as done or settled from those records.
   - RT-A6: the same as LMP7
 - Section 7, low value now: all eight settled 2026-12-03 (the reasons and figures under each)
 - Section 8, technical debt:
-  - TD16: the ray tracer, DLSS and presenting still in `gfx.vk`; terrain and far.render still depend on each other
   - H1: where the test world `run/saves/RT Test` is kept (the owner's decision)
 - Section 10, research (looked at again 2026-12-03: R-1.2, R-9.2 and R-10.3 ticked there):
   - R-9.1: Veil's shader rewriting order, a question for lane B only, which nothing on this list builds
@@ -783,7 +782,7 @@ GameFog, TerrainChanges, KeyPresses).
 | TD14 | Done: other mods' packages forbidden outside the integration layer, comments ignored, the server jar read class by class |
 | TD21 | Done: the docs index and the architecture documents say what was built and what differs; superseded documents marked |
 | TR13 | In part: the uniform block's offsets named in one place (`FrameUniforms`, held to the GLSL block by `FrameUniformsTest`); texture-unit numbers not named; the rays' flags behind accessors, the motion vectors' still in the renderer |
-| TD16 | In part: core and diag, diag and terrain, core and terrain untangled; `PackageLayersTest` holds every package to a layer with its known exceptions listed. Left: the ray tracer, DLSS and presenting still in `gfx.vk`, and terrain and far.render still depend on each other |
+| TD16 | In part: core and diag, diag and terrain, core and terrain untangled; `PackageLayersTest` holds every package to a layer with its known exceptions listed. Left: the ray tracer, DLSS and presenting still in `gfx.vk`, and terrain and far.render still depend on each other (done 2026-12-03: section 8) |
 | TD18 | In part: the sky's per-frame statics one record, SignTexts' state one object made anew with its renderer. The captures and the exposure meter keep their own working resets |
 
 The test. Before `0592670` (batch 5's end), after `23de76a`. The five bench scenes at 2560x1440: avg fps -1.2% to -0.1%
@@ -1522,7 +1521,20 @@ later measurement says otherwise.
   number and step is what it was: no change in behaviour.
 - [x] **LMP17** One file holds three shaders, a state machine and the tests' arithmetic, tied together by byte offsets (Debt; risk Low, difficulty Medium)
 - [x] **TD11** A fifth of the shader text lives in Java strings, including the largest shader in the project (Debt; risk Low, difficulty Medium)
-- [ ] **TD16** Package dependencies: one clean outside boundary, several cycles inside, and features living in the device package (Debt; risk Low, difficulty Medium)
+- [x] **TD16** Package dependencies: one clean outside boundary, several cycles inside, and features living in the device package (Debt; risk Low, difficulty Medium)
+  2026-12-03, the rest of batch 8's part: done, structure only. The ray tracer is `trace` (TracedSun, RayScene,
+  PlacedRun, Refits, the lamps, the opacity micromaps, its shader files, TraceSpike), DLSS is `dlss` (Super Resolution,
+  Ray Reconstruction, frame generation, NGX and its native bridge, the files and downloads), presenting is `present`
+  (the presenter and its window, generated frames shown and paced); `gfx.vk` keeps the device, its objects, surfaces and
+  swapchains, sharing with OpenGL, the shader compiler and shipped SPIR-V, and the start-up checks. NgxBridge moved with
+  DLSS, so the bridge's 24 native functions are renamed with its package and the bridge built again (loaded and called
+  outside the game; `DlssTest` holds every native method to the bridge's name for it). The micromaps' switch the device
+  asks is `gfx.vk.OpacityMicromapSwitch`, the list of shaders shipped compiled `core.ShippedShaders` (the same SPIR-V).
+  The cycle: the terrain owns far terrain, so that way holds; the geometry arena and upload ring moved below both
+  (`gfx.buffers`), and far terrain knows the tracer as `far.render.FarRayWorld`, which `terrain.SunTracer` extends.
+  `PackageLayersTest`: gfx.buffers, devices, then far.render and dlss among the features, terrain and present, trace,
+  core; one known use left, gfx.vk and gfx.gl46 sharing memory by design. `LayeringTest` lets trace, dlss and present
+  use Vulkan. No change in behaviour.
 - [x] **TD18** The integration layer is 28 static-only classes with 115 mutable static field declarations (Debt; risk Medium, difficulty Med-High)
   2026-12-03, the rest of batch 8's part: done, structure only. The captures and the exposure meter keep their state as
   one object each, made anew with its owner as SignTexts' is: what `EntityCapture` and `BlockEntityCapture` took for a

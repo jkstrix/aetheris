@@ -26,7 +26,7 @@ import org.lwjgl.vulkan.VkWin32SurfaceCreateInfoKHR;
 
 /**
  * Presenting on a device made for it ({@link VulkanDevice.Extensions#PRESENTATION}): surfaces on windows of Windows,
- * what a surface offers, and swapchains on them, for {@link VulkanPresenter}. They are the device's objects like any
+ * what a surface offers, and swapchains on them, for present.VulkanPresenter. They are the device's objects like any
  * other, closed by their caller and let go of with the device if forgotten.
  */
 public final class VulkanPresentation {

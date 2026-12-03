@@ -162,7 +162,7 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * Ray tracing is switched on when the card offers it, and the device is created without it when it doesn't.
  * <p>
  * A device can be asked for more extensions when it is made ({@link Extensions}); one made for presenting
- * ({@link Extensions#PRESENTATION}) also makes surfaces on windows and swapchains on them, for {@link VulkanPresenter}.
+ * ({@link Extensions#PRESENTATION}) also makes surfaces on windows and swapchains on them, for present.VulkanPresenter.
  * <p>
  * Windows only so far. Not thread-safe: use it from one thread.
  */
@@ -527,7 +527,7 @@ public final class VulkanDevice implements ComputeDevice {
 
 	/**
 	 * A device made with extensions beyond its own, given by name, for a library that runs on it and says what it needs
-	 * (NVIDIA's NGX does: {@link Dlss}). Given none, it is the device {@link #create(Path)} makes. With
+	 * (NVIDIA's NGX does: dlss.Dlss). Given none, it is the device {@link #create(Path)} makes. With
 	 * VK_KHR_buffer_device_address among the device's, the device's buffer device address feature is switched on too, as
 	 * ray tracing switches it on, since the extension is there for it.
 	 *
