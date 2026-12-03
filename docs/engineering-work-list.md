@@ -345,9 +345,20 @@ OpenGL's picture to the compositor, which shows the Vulkan window (`FullScreenHa
 freezes on NVIDIA's Auto. The review's findings fixed on top (`6fe151f`): retried after a failed hand-over, decided by the
 window being on a monitor, handed over again when GLFW puts the popup style back, the game always brought back to the
 front, only the popup bit restored, frame generation's presenting let finish first. The owner, after `6fe151f`: "Still
-works". Still open from this section: the window frame missing once after leaving full screen with F11 (suspect:
-`RenderSize` putting back a stale window size across a resize), and the switch combination that left vanilla drawing
-only the sky.
+works".
+The two small bugs, looked into 2026-12-03:
+- Vanilla drawing only the sky after the switches set at once: not reproduced on today's code. With
+  `presentCheckEveryTime=true`, `allowFullScreenExclusive=true`, `backBufferAlways=true` and `raysWaitLate=false`
+  (`presentAfterLoading` is gone), vanilla after switching off matched a run without them in stills 1 to 24 s after,
+  terrain from the first second. The owner believes it was an earlier version's. The 378 "Depth formats do not match"
+  errors in that run's log were Veil's light pass in the first seconds of vanilla before the engine came on (see
+  `VeilCalls.stencil`), not this. Closed.
+- The window frame missing after leaving full screen with F11: not Aetheris's, and not `RenderSize` (it sets only the
+  framebuffer size; the windowed size is saved from GLFW's window size). The dev game starts in full screen
+  (`run/options.txt`), so Minecraft's windowed size is the size NeoForge's loading window was made at, from
+  `run/config/fml.toml`: 3840x2160, left there by a run with `-PdevSize=3840x2160` (NeoForge writes `--width` and
+  `--height` back into that file). Leaving full screen restores that as the window's inside, so on a 4K monitor the
+  frame is off the screen. The same happens in vanilla Minecraft started full screen with a 4K window size.
 
 ### Batch 13: merged and measured 2026-12-03
 
