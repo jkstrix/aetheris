@@ -122,6 +122,40 @@ final class PresentWindow implements AutoCloseable {
 		height = newHeight;
 	}
 
+	/**
+	 * Ways of asking Windows to show this window over the game's (the owner: after the engine is switched off and on, the
+	 * screen keeps OpenGL's last picture, the game running underneath, until switching away and back). For finding which
+	 * works, from -Daetheris.presentNudge (VulkanPresenting); names joined by commas: parentframe (the game's window's frame
+	 * worked out again), childcycle (this window hidden and shown), redraw (the game's window and its children redrawn),
+	 * dwmflush (waits for the compositor). Unknown names are passed over.
+	 */
+	void nudge(String modes, long parent) {
+		for (String mode : modes.split(","))
+			switch (mode.trim()) {
+				case "parentframe" -> SetWindowPos(parent, 0, 0, 0, 0, 0,
+					SWP_NOMOVE | org.lwjgl.system.windows.User32.SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | org.lwjgl.system.windows.User32.SWP_FRAMECHANGED);
+				case "childcycle" -> {
+					org.lwjgl.system.windows.User32.ShowWindow(hwnd, org.lwjgl.system.windows.User32.SW_HIDE);
+					org.lwjgl.system.windows.User32.ShowWindow(hwnd, org.lwjgl.system.windows.User32.SW_SHOWNA);
+				}
+				case "redraw" -> {
+					// RedrawWindow(parent, no rectangle, no region, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME)
+					long redraw = org.lwjgl.system.windows.User32.getLibrary().getFunctionAddress("RedrawWindow");
+					if (redraw != 0)
+						org.lwjgl.system.JNI.callPPPI(parent, 0L, 0L, 0x1 | 0x4 | 0x80 | 0x100 | 0x400, redraw);
+				}
+				case "dwmflush" -> {
+					try (org.lwjgl.system.SharedLibrary dwm = org.lwjgl.system.Library.loadNative(PresentWindow.class, "org.lwjgl", "dwmapi")) {
+						long flush = dwm.getFunctionAddress("DwmFlush");
+						if (flush != 0)
+							org.lwjgl.system.JNI.callI(flush);
+					}
+				}
+				default -> {
+				}
+			}
+	}
+
 	/** Destroys the window: the game's own window shows again where it was. */
 	@Override
 	public void close() {
