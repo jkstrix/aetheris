@@ -119,13 +119,13 @@ final class PostChain {
 		this.frame = frame;
 		this.foreignCopyProgram = FOREIGN_COPY ? program(shaders, "foreign/copy", "lib/fullscreen.vert", "foreign/copy.frag") : null;
 		this.foreignLightProgram = device.createProgram(ProgramDesc.graphics("foreign/light",
-			GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("lib/fullscreen.vert", shaders, TerrainRenderer.LIGHTING_TRIANGLE).source(),
 			GlslPreprocessor.process("foreign/light.frag", shaders,
 				TerrainRenderer.withFarShadows(FOREIGN_COPY ? Map.of("FOREIGN_COPY", "") : Map.of(), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
 		if (LIGHT_AROUND) {
 			// (the relighting pass itself as it is, built with the light around)
 			this.foreignLightAroundProgram = device.createProgram(ProgramDesc.graphics("foreign/light, light around",
-				GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, TerrainRenderer.LIGHTING_TRIANGLE).source(),
 				GlslPreprocessor.process("foreign/light.frag", shaders,
 					TerrainRenderer.withFarShadows(FOREIGN_COPY ? Map.of("FOREIGN_COPY", "", "LIGHT_AROUND", "") : Map.of("LIGHT_AROUND", ""), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
 			this.aroundGather = program(shaders, "foreign/light around", "lib/fullscreen.vert", "foreign/light_around.frag");
@@ -146,7 +146,7 @@ final class PostChain {
 		if (TerrainRenderer.SCENE_FLOAT) {
 			// (never with FOREIGN_COPY, which keeps the float scene off; with SCENE_LIGHT too where the float scene holds light)
 			this.foreignLightSceneProgram = device.createProgram(ProgramDesc.graphics(LIGHT_AROUND ? "foreign/light, light around, float scene" : "foreign/light, float scene",
-				GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, TerrainRenderer.LIGHTING_TRIANGLE).source(),
 				GlslPreprocessor.process("foreign/light.frag", shaders,
 					TerrainRenderer.withFarShadows(TerrainRenderer.withScene(LIGHT_AROUND ? Map.of("LIGHT_AROUND", "") : Map.of()), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
 			this.bloomCompositeSceneProgram = device.createProgram(ProgramDesc.graphics("bloom/composite, float scene", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),

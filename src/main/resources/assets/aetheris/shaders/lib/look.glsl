@@ -20,8 +20,11 @@ float lookDark();
 float lookSky();
 
 // How far it is sunrise or sunset, 0 to 1: the sun within a hand's breadth of the horizon, above it or just below.
+// (This and lookSky, lookDay and lookDark are the same for the whole frame, and are worked out once on the CPU into
+// uLookTerms, terrain.FrameTerms.look, from the same numbers by the same sums: review SH6. As they were here:
+// smoothstep(-0.14, -0.02, uSky.y) * (1.0 - smoothstep(0.12, 0.38, uSky.y)) * lookSky().)
 float lookTwilight() {
-	return smoothstep(-0.14, -0.02, uSky.y) * (1.0 - smoothstep(0.12, 0.38, uSky.y)) * lookSky();
+	return uLookTerms.z;
 }
 
 // How nearly a direction is towards the sun on the map, 0 to 1.
@@ -30,13 +33,14 @@ float lookTowardsSun(vec3 direction) {
 }
 
 // 1 where there is a sky with a sun or moon in it, 0 in a dimension without (the Nether), where none of this applies.
+// (max(uSunColor.r, max(uSunColor.g, uSunColor.b)) > 0.0 ? 1.0 : 0.0, once a frame)
 float lookSky() {
-	return max(uSunColor.r, max(uSunColor.g, uSunColor.b)) > 0.0 ? 1.0 : 0.0;
+	return uLookTerms.w;
 }
 
-// How far it is day, 0 to 1, by the sun's height.
+// How far it is day, 0 to 1, by the sun's height. (smoothstep(-0.05, 0.12, uSky.y) * lookSky(), once a frame)
 float lookDay() {
-	return smoothstep(-0.05, 0.12, uSky.y) * lookSky();
+	return uLookTerms.x;
 }
 
 // How much of the look there is by day.
@@ -228,9 +232,10 @@ vec3 lookRim(vec3 normal, vec3 position, float open) {
 	return (night * 0.05 * edge * vec3(0.62, 0.72, 1.0) + twilight * (0.11 * edge * facing + 0.06 * turned) * vec3(1.0, 0.70, 0.42)) * (night > 0.0 ? facing : 1.0) * open;
 }
 
-// How far it is night, 0 to 1, by the sun's depth below the horizon.
+// How far it is night, 0 to 1, by the sun's depth below the horizon. ((1.0 - smoothstep(-0.12, 0.05, uSky.y)) * lookSky(),
+// once a frame)
 float lookDark() {
-	return (1.0 - smoothstep(-0.12, 0.05, uSky.y)) * lookSky();
+	return uLookTerms.y;
 }
 
 // At night the land goes dark with distance: hills a little way off are darker than the ground underfoot, and far

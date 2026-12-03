@@ -1068,7 +1068,9 @@ class TraceShaderTest {
 			"uLightColor[i].w > 0.5 && uLightColor[i].w < 1.5", "uLightColor[i].w >= 1.5", "floor(hue.b / 8.0)", "rg / 8.0);",
 			"> 127.5", "> 63.5", "> 31.5", "> 15.5", "> 7.5",
 			// an added light's way and spread, lava's wavering and a block's lens on one side, from lib/lamp_marks.glsl
-			"lampAddedWay(folded);", "lampAddedSpread(cone);", "1.0 - smoothstep(0.0, 1.0, min(off, spread) / spread)", "lampWavers(uLightPlace[i].xyz);",
+			// (lib/lighting.glsl's own lights are taken apart on the CPU, terrain.LampRecords, by these rules too, which
+			// LampRecordsTest holds; what it still takes apart itself are the far lamps, farLampsLight, by its lamp's place)
+			"lampAddedWay(folded);", "lampAddedSpread(cone);", "1.0 - smoothstep(0.0, 1.0, min(off, spread) / spread)", "lampWavers(",
 			"lampAimWay(aim)", "smoothstep(-0.3, 0.15, dot(",
 			// how strong, the colour, the facing
 			"left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0)",

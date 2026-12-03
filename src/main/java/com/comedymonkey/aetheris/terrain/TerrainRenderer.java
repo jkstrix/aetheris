@@ -228,6 +228,13 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	public static final boolean LAVA_IN_MIRRORS = Boolean.parseBoolean(System.getProperty("aetheris.lavaInMirrors", "true"));
 
+	/**
+	 * The defines lib/fullscreen.vert is built with for the passes that light from the G-buffer and relight what was drawn
+	 * over it (terrain/resolve.frag, foreign/light.frag, which define LIGHTMAP_ENDS themselves): it works out the game's
+	 * lightmap at its two fixed places once, from the lightmap at unit 5, where they read it (review SH6).
+	 */
+	static final Map<String, String> LIGHTING_TRIANGLE = Map.of("LIGHTMAP_ENDS", "5");
+
 	/** The defines terrain/resolve.frag is built with: it reads the far shadow map (and within the drawn maps too with FAR_SHADOWS_NEAR). */
 	static Map<String, String> resolveDefines() {
 		Map<String, String> defines = new java.util.HashMap<>();
@@ -773,7 +780,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("terrain/gbuffer.frag", shaders,
 				gbufferDefines(NORMAL_ROUGHNESS ? Map.of("NO_DISCARD", "") : Map.of("NO_DISCARD", "", "ROUGHNESS_AS_GIVEN", ""))).source()));
 		// (the pass that lights the G-buffer is the one that reads the far shadow map: lib/lighting.glsl)
-		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, resolveDefines()).source()));
 		this.skyProgram = program(shaders, "sky/sky", "lib/fullscreen.vert", "sky/sky.frag");
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
@@ -799,7 +806,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			this.forwardSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/forward, float scene",
 				GlslPreprocessor.process("terrain/forward.vert", shaders, Map.of()).source(),
 				GlslPreprocessor.process("terrain/forward.frag", shaders, forwardSceneDefines(forwardDefines())).source()));
-			this.resolveSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene", fullscreen,
+			this.resolveSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, withScene(resolveDefines())).source()));
 			this.skySceneProgram = device.createProgram(ProgramDesc.graphics("sky/sky, float scene", fullscreen,
 				GlslPreprocessor.process("sky/sky.frag", shaders, withScene(Map.of())).source()));
@@ -2429,6 +2437,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			.putFloat(FrameUniforms.MOTION_FRAME + 8, (float) (view.cameraZ() - motionPreviousZ)).putFloat(FrameUniforms.MOTION_FRAME + 12, motionKnown ? 1 : 0);
 		// the far lamps (all noughts while there are none, and the shaders then do exactly as before there were any)
 		farLamps.putUniforms(u, FrameUniforms.FAR_LAMPS, view.cameraX(), view.cameraY(), view.cameraZ());
+		// what every pixel worked out alike from the numbers above, worked out once from them (review SH6)
+		FrameTerms.put(u);
+		// and each light taken apart once from its numbers above, for the lighting passes (review SH9, LMP14)
+		LampRecords.put(u);
 		block.send(pass);
 	}
 

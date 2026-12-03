@@ -50,6 +50,8 @@ layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 sceneColor;
 #endif
 
+// the lightmap's two fixed places come from the full-screen triangle, built with this (lib/fullscreen.vert; review SH6)
+#define LIGHTMAP_ENDS 5
 #include "lib/lighting.glsl"
 #define SCENE_DEPTH uDepth
 #include "lib/reflection.glsl"

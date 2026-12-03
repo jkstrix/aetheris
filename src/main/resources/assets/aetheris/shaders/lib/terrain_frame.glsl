@@ -166,7 +166,46 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// For each light above, how far it is still handed over for having only just been given its place (terrain.FarLamps):
 	// 1 when it is new among them, falling to nought over half a second, four to a vector
 	vec4 uLightFade[16];
+	// Numbers that are the same for every pixel of a frame, worked out once on the CPU from the numbers above by the sums
+	// the shaders did at every pixel (terrain.FrameTerms, terrain.SkyModel.throughAir; review SH6). Each is written beside
+	// the sums it replaces. x: lib/look.glsl's lookDay, y: lookDark, z: lookTwilight, w: lookSky
+	vec4 uLookTerms;
+	// rgb: the sun's light as the air leaves it, as its disc is coloured (lib/sky.glsl, skyLight); and the moon's at half
+	// the depth of air, as its face is
+	vec4 uSunThroughAir;
+	vec4 uMoonThroughAir;
+	// rgb: the sun's and the moon's light together as they reach the clouds (sky/clouds.frag)
+	vec4 uCloudLight;
+	// xy: the cosine and sine of the clock's turn round the circle the haze drifts on (sky/volumetric.frag, hazeAt)
+	vec4 uHazeDrift;
+	// xy: the view's own scale across and up, the lengths of the first three numbers of uViewProjection's first two rows
+	// (sky/volumetric.frag)
+	vec4 uViewScale;
+	// rgb: the hue of the light in the air, the sun's colour at its brightest part's strength of 1, for the screen
+	// (sky/volumetric.frag)
+	vec4 uShaftColour;
+	// rgb: lib/lighting.glsl's stand-in for the surroundings: the horizon and the sky overhead as the game colours them, and
+	// open ground, each at the sky's brightness
+	vec4 uSurroundHorizon;
+	vec4 uSurroundOverhead;
+	vec4 uSurroundGround;
+	// Each light above taken apart from its colour and marks once a frame on the CPU (terrain.LampRecords; review SH9 and
+	// LMP14), by the rules lib/lamp_marks.glsl and lib/lamps.glsl's lampAt have, for lib/lighting.glsl's directBlockLight
+	// and lampHandOver below. uLampHue: rgb: a light-giving block's colour with its marks taken out and this frame's
+	// wavering in it; an added light's own colour, its marks taken out; a carried light's colour as it is. w: a block's
+	// wavering (1 for one that does not waver), an added light's spread in radians (0 for one that shines all round).
+	vec4 uLampHue[64];
+	// xyz: the way a block with its lens on one side throws its light, or the way an added light shines (nought for one
+	// all round); w: how far the light is handed over to the far rule (lampHandOver)
+	vec4 uLampWay[64];
+	// rgb: a block's colour made strong (lib/lamps.glsl's lampOwnColour); w: what it is, LAMP_RECORD_* added together
+	vec4 uLampOwn[64];
 };
+
+// What a light is, as uLampOwn's fourth number says (terrain.LampRecords): one from outside the engine (and with it whether
+// nothing is to stop its light, and whether something else draws it too), a Nether portal's, a block with its lens on one
+// side.
+const int LAMP_RECORD_ADDED = 1, LAMP_RECORD_SHADOWLESS = 2, LAMP_RECORD_ALSO_DRAWN = 4, LAMP_RECORD_PORTAL = 8, LAMP_RECORD_AIMED = 16;
 
 // How far light i of those above is handed over from the near rule (its rays, or its shadow pictures) to the far rule, 0 to
 // 1 (lib/lighting.glsl, docs/phases/16-far-lamps.md). Nought well inside the lights chosen, and 1 a little before the edge
@@ -178,13 +217,13 @@ layout(std140, binding = 0) uniform TerrainFrame {
 // near (a street of more lamps than places) four tenths of the edge's distance and no less than 6, so that as few of the
 // lights near the camera as can be lose their rays to it. A light that has only just been given its place comes in lit as
 // a far lamp and goes over to its rays over half a second (uLightFade).
-const float HAND_OVER_BAND = 10.0, HAND_OVER_LEAST_BAND = 6.0, HAND_OVER_SLACK = 3.5;
+// It is the same for every pixel, and is worked out once a frame on the CPU (terrain.LampRecords.handOver, with
+// terrain.FarLamps' HAND_OVER_BAND, HAND_OVER_LEAST_BAND and HAND_OVER_SLACK: review SH9), as it was here:
+//   nought while uFarLamps.x < 0.5, else with edge = min(uFarLamps.y + uLightPlace[i].w, uFarLamps.z) and
+//   band = clamp(edge * 0.4, HAND_OVER_LEAST_BAND, HAND_OVER_BAND),
+//   max(smoothstep(edge - band, edge - HAND_OVER_SLACK, length(uLightPlace[i].xyz)), uLightFade[i >> 2][i & 3])
 float lampHandOver(int i) {
-	if (uFarLamps.x < 0.5)
-		return 0.0;
-	float edge = min(uFarLamps.y + uLightPlace[i].w, uFarLamps.z);
-	float band = clamp(edge * 0.4, HAND_OVER_LEAST_BAND, HAND_OVER_BAND);
-	return max(smoothstep(edge - band, edge - HAND_OVER_SLACK, length(uLightPlace[i].xyz)), uLightFade[i >> 2][i & 3]);
+	return uLampWay[i].w;
 }
 
 // How far in front of the camera what was drawn at a place on the screen is (0 to 1 across and up), from its depth as

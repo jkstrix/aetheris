@@ -213,7 +213,7 @@ class TracedFrameTest {
 						ByteBuffer data = (ByteBuffer) arguments[2];
 						int offset = (int) (long) arguments[1];
 						if (uniforms == null)
-							uniforms = ByteBuffer.allocateDirect(4096).order(ByteOrder.nativeOrder());
+							uniforms = ByteBuffer.allocateDirect(FrameUniforms.BYTES).order(ByteOrder.nativeOrder());
 						uniforms.put(offset, data, data.position(), data.remaining());
 					}
 					if (name.equals("writeBuffer") && "lamp shadows' region".equals(((GpuBuffer) arguments[0]).label())) {

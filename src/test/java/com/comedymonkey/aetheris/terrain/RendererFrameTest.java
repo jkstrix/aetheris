@@ -37,7 +37,7 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
  * the shaders, read at the places lib/terrain_frame.glsl declares.
  */
 class RendererFrameTest {
-	private static final int UNIFORM_BYTES = 3840, PASS = 316, RELIEF = 168, LIGHT_INFO = 544, LIGHT_KIND = 1584 + 12;
+	private static final int UNIFORM_BYTES = FrameUniforms.BYTES, PASS = 316, RELIEF = 168, LIGHT_INFO = 544, LIGHT_KIND = 1584 + 12;
 	/**
 	 * Where lib/terrain_frame.glsl has the view, the view's bounds, last frame's view for reflections, the jitter, last
 	 * frame's view for motion vectors and the camera's movement since.

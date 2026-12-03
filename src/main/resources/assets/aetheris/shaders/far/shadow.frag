@@ -1,5 +1,6 @@
 #version 460 core
-// See far/shadow.vert.
+// See far/shadow.vert. With -Daetheris.farShadowOffset=true the map is drawn with no fragment shader, its bias given by
+// the rasteriser's depth offset instead (far/render/FarShadowMap.OFFSET says how close the two are).
 
 // (the depth written is never nearer than the fragment's own, which lets the card test depth before running this and
 // drop what is already hidden in the map: review SH8)

@@ -45,19 +45,13 @@ class FarLampsTest {
 	private static final Path SHADERS = Path.of(System.getProperty("aetheris.mainSources")).resolveSibling("resources").resolve("assets/aetheris/shaders");
 	/** Where lib/terrain_frame.glsl has the lights and the far lamps' numbers. */
 	private static final int LIGHT_INFO = 544, LIGHT_PLACE = 560, LIGHT_COLOUR = 1584, FAR = FrameUniforms.FAR_LAMPS, PAIRS = FAR + 64, FADES = FAR + 320,
-		BLOCK = FAR + FarLamps.UNIFORM_BYTES;
+		FAR_END = FAR + FarLamps.UNIFORM_BYTES, BLOCK = FrameUniforms.BYTES;
 	/** The street of lamps at night in the test world: about -175 to -45 east, at 230 up and 520 south (the owner's). */
 	private static final double STREET_WEST = -175, STREET_EAST = -45, STREET_Y = 230.5, STREET_Z = 520;
 	private static final double SECOND = 1.0e9;
 
 	private static String shader(String path) throws IOException {
 		return Files.readString(SHADERS.resolve(path));
-	}
-
-	private static double constant(String source, String regex) {
-		Matcher matcher = Pattern.compile(regex).matcher(source);
-		assertTrue(matcher.find(), "/" + regex + "/ was not found: the shader has changed and this test must learn the new form");
-		return Double.parseDouble(matcher.group(1));
 	}
 
 	/** A renderer over the fake device, its grids built at once, its fading by a clock of the test's, the frame's numbers kept. */
@@ -352,15 +346,11 @@ class FarLampsTest {
 
 	@Test
 	void aLightChangingKindIsAlreadyLitAsAFarLampOnTheNearSide() throws IOException {
+		// (the hand-over is worked out once a frame on the CPU, LampRecords.handOver, with FarLamps' numbers, and the
+		// shaders read it from the frame's block: review SH9)
 		String frame = shader("lib/terrain_frame.glsl");
-		double band = constant(frame, "HAND_OVER_BAND = ([0-9.]+)"), least = constant(frame, "HAND_OVER_LEAST_BAND = ([0-9.]+)"),
-			slack = constant(frame, "HAND_OVER_SLACK = ([0-9.]+)");
-		assertEquals(FarLamps.HAND_OVER_BAND, band);
-		assertEquals(FarLamps.HAND_OVER_LEAST_BAND, least);
-		assertEquals(FarLamps.HAND_OVER_SLACK, slack);
-		assertTrue(frame.contains("float edge = min(uFarLamps.y + uLightPlace[i].w, uFarLamps.z);"));
-		assertTrue(frame.contains("float band = clamp(edge * 0.4, HAND_OVER_LEAST_BAND, HAND_OVER_BAND);"));
-		assertTrue(frame.contains("return max(smoothstep(edge - band, edge - HAND_OVER_SLACK, length(uLightPlace[i].xyz)), uLightFade[i >> 2][i & 3]);"));
+		double band = FarLamps.HAND_OVER_BAND, least = FarLamps.HAND_OVER_LEAST_BAND, slack = FarLamps.HAND_OVER_SLACK;
+		assertTrue(frame.replaceAll("\\s+", " ").contains("float lampHandOver(int i) { return uLampWay[i].w; }"));
 		// a street with room for all its lamps among the 63 (60), the owner's street (150, more than there are places), and
 		// the same with each lamp's Veil light beside it (300)
 		for (int lampsInStreet : new int[] {60, 150, 300})
@@ -386,7 +376,10 @@ class FarLampsTest {
 							if (same(every.get(k), light))
 								which = k;
 						assertTrue(which >= 0, "a light given a place is one of the street's");
-						now.put(which, handOver(rig.uniforms, (int) light[4], band, least, slack));
+						// (what the shaders read, which is the sum as the shader had it)
+						double handed = rig.uniforms.getFloat(FrameUniforms.LAMP_WAY + (int) light[4] * 16 + 12);
+						assertEquals(handOver(rig.uniforms, (int) light[4], band, least, slack), handed, 1.0e-5);
+						now.put(which, handed);
 					}
 					if (!before.isEmpty()) {
 						// a light that has just left the 63 was lit as a far lamp in its last frame among them
@@ -513,7 +506,7 @@ class FarLampsTest {
 				seen[run] = rig.uniforms;
 				if (run != 1) {
 					assertEquals(0, rig.farTexturesMade, "no far lamps' texture is made");
-					for (int at = FAR; at < BLOCK; at += 4)
+					for (int at = FAR; at < FAR_END; at += 4)
 						assertEquals(0, rig.uniforms.getFloat(at), 0, "the far lamps' numbers are noughts, at byte " + at);
 					assertFalse(rig.renderer.addedLightInUse(149), "a Veil light beyond the 63 is Veil's to draw");
 				} else {
@@ -630,25 +623,36 @@ class FarLampsTest {
 		String near = body(lighting, "void directBlockLight("), far = body(lighting, "void farLampsLight(");
 		// the same text in both, for each rule a far lamp is lit by
 		for (String rule : List.of(
-			// a block's light: its marks, its wavering, its lens, its share and strength and colour, its facing
-			"float aim = floor(hue.b / 8.0);", "hue.b -= aim * 8.0;", "if (aim > 63.5)", "if (aim > 31.5)", "if (aim > 15.5) {", "if (aim > 7.5) {",
-			// (the wavering, the lens's way and an added light's way and spread are lib/lamp_marks.glsl's, written once)
-			"wavers = lampWavers(", "open = smoothstep(-0.3, 0.15, dot(-toLight, lampAimWay(aim)));",
+			// a block's light: its share and strength, its facing
 			"clamp((level - (reach - away * 1.4) + 3.0) / 3.0, 0.0, 1.0)", "float nearness = 1.0 - away / reach;",
 			"float towards = max(dot(normal, normalize(to + normal * (tracedLightsKnown ? 0.6 : 0.35))), 0.0);",
-			"float strength = left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0) * wavers",
-			"vec3 own = hue / max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);", "own = max(mix(vec3(dot(own, vec3(0.299, 0.587, 0.114))), own, 2.2), 0.0);",
+			"float strength = left * left * left / (1.0 + 0.08 * away * away) * (reach / 15.0) * wavers", "open = smoothstep(-0.3, 0.15, dot(-toLight, ",
 			"weight += share;", "colour += share * hue;",
-			// an added light: taken apart, its falloff and cone and facing as Veil's
-			"vec2 folded = floor(own.rg / 8.0);", "own.b -= addedMarks * 8.0;", "addedMarks -= 128.0;",
-			"bool shadowless = mod(addedMarks, 2.0) > 0.5, alsoDrawn = mod(floor(addedMarks / 2.0), 2.0) > 0.5;", "if (alsoDrawn && !sharedLightsFall)",
-			"vec3 way = lampAddedWay(folded);", "float spread = lampAddedSpread(cone);",
+			// an added light: its falloff and cone and facing as Veil's
+			"if (alsoDrawn && !sharedLightsFall)", "float off = acos(clamp(dot(-toLight, way), -1.0, 1.0));",
 			"strength *= 1.0 - smoothstep(0.0, 1.0, min(off, spread) / spread);", "faces = (dot(normal, toLight) * 0.5 + 0.5 + 0.4) / 1.4;",
 			"faces = (max(dot(normal, toLight), 0.0) + 0.4) / 1.4;", "float left = 1.0 - away / reach;"))
 		{
 			assertTrue(near.contains(rule), "directBlockLight no longer has: " + rule + " (farLampsLight copies it; change both)");
 			assertTrue(far.contains(rule), "farLampsLight does not have: " + rule);
 		}
+		// Each light above is taken apart on the CPU (LampRecords, held to lib/lamps.glsl's lampAt by LampRecordsTest), and
+		// directBlockLight reads what it made; a far lamp is taken apart in farLampsLight by lampAt's rules, written alike.
+		String lamps = shader("lib/lamps.glsl");
+		for (String rule : List.of(
+			// a block's light: its marks, its wavering, its lens, its colour made strong
+			"floor(hue.b / 8.0);", "hue.b -= aim * 8.0;", "if (aim > 31.5)", "if (aim > 15.5) {", "if (aim > 7.5) {",
+			// (the wavering, the lens's way and an added light's way and spread are lib/lamp_marks.glsl's, written once)
+			"lampWavers(", "lampAimWay(aim)",
+			"vec3 own = hue / max(dot(hue, vec3(0.299, 0.587, 0.114)), 0.3);", "own = max(mix(vec3(dot(own, vec3(0.299, 0.587, 0.114))), own, 2.2), 0.0);",
+			// an added light: taken apart
+			"floor(hue.rg / 8.0)", "-= marks * 8.0;", "marks -= 128.0;", "mod(marks, 2.0) > 0.5", "lampAddedWay(folded);", "lampAddedSpread(cone);"))
+		{
+			assertTrue(lamps.contains(rule), "lib/lamps.glsl no longer has: " + rule + " (farLampsLight and LampRecords copy it; change all three)");
+			assertTrue(far.contains(rule.replace("marks", "addedMarks").replace("hue.rg", "own.rg")), "farLampsLight does not have: " + rule);
+		}
+		assertTrue(near.contains("vec3 hue = uLampHue[i].rgb;") && near.contains("vec3 own = uLampOwn[i].rgb;") && near.contains("vec3 way = uLampWay[i].xyz;"),
+			"directBlockLight reads its lights taken apart");
 		// what stops a far lamp's light: the game's light level's guess, standing where the rays' answer stands for the 63
 		assertTrue(far.contains("float share = nearness * agrees * kept;"));
 		assertTrue(far.contains("float reaches = open * (tracedLightsKnown ? agrees : 1.0);"));
