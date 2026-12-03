@@ -11,6 +11,28 @@
 // into the game's frame, and a pass may not read the depth buffer of the frame it is drawing into.)
 layout(binding = 0) uniform sampler2D uDepth;
 
+#ifndef CLOUDS_HASHED
+// The clouds' pattern of drifts at each cell, worked out once (sky/cloud_pattern.frag): what cloudDrifts gives at a whole
+// cell, read in place of its eight hashes (review SH10). It repeats every 256 cells, as the pattern does, so the cell is
+// wrapped to it, below nought too.
+layout(binding = 1) uniform sampler2D uCloudPattern;
+float cellDrifts(vec2 cell) {
+	return texelFetch(uCloudPattern, ivec2(cell) & 255, 0).r;
+}
+#else
+float cellDrifts(vec2 cell) {
+	return cloudDrifts(cell);
+}
+#endif
+
+// lib/clouds.glsl's cloudAt, the cell's drifts read as above.
+float cloudAtCell(vec2 place) {
+	vec2 cell = floor(place / CLOUD_CELL);
+	if (cellDrifts(cell) < 1.0 - uClouds.w)
+		return 0.0;
+	return cloudThickness(place / CLOUD_CELL);
+}
+
 // Near by, the clouds are walked cell by cell; from CLOUD_BLEND_FROM to CLOUD_BLEND_TO blocks that gives way to reading
 // their pattern smoothly, which carries them on to CLOUD_END.
 const float CLOUD_BLEND_FROM = 700.0, CLOUD_BLEND_TO = 1100.0, CLOUD_END = 9000.0;
@@ -67,10 +89,10 @@ void main() {
 	// so walking on through the empty cells behind a hill was work for nothing: review SH5)
 	for (int i = 0; i < 64 && along < to && cover < 0.98 && along * aheadPer <= terrain; i++) {
 		// whether this cell is cloud is decided for the cell; how thick its cloud is, at the very place the line is
-		float isCloud = cloudAt((cell + 0.5) * CLOUD_CELL);
+		float isCloud = cloudAtCell((cell + 0.5) * CLOUD_CELL);
 		float out_ = min(min(next.x, next.y), to);
 		if (isCloud > 0.0) {
-			float thickness = cloudAt(cloudPlace(direction * (along + out_) * 0.5));
+			float thickness = cloudAtCell(cloudPlace(direction * (along + out_) * 0.5));
 			thickness = thickness > 0.0 ? thickness : isCloud;
 			float fade = 1.0 - smoothstep(CLOUD_BLEND_FROM, CLOUD_BLEND_TO, along);
 			if (!inside) {

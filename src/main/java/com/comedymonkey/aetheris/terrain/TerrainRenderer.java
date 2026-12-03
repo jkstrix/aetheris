@@ -290,6 +290,20 @@ public final class TerrainRenderer implements AutoCloseable {
 	/** Whether the engine draws the sky this frame (it does not in a dimension with a sky of its own, or under a blocked sky). */
 	private boolean skyDrawn;
 	private final GpuVertexLayout layout;
+	/**
+	 * Whether the clouds' walk by cells reads the clouds' pattern of drifts at each cell from a texture made once (review
+	 * SH10; sky/cloud_pattern.frag, sky/clouds.frag) in place of working it out at each cell, eight hashes. The pattern does
+	 * not change with time and repeats every 256 cells, so a texture of 256 by 256 cells holds it whole, made by the same sum:
+	 * the same clouds. The far clouds' smooth readings, the thickness of a cloud at a place, and the clouds' shadows are as
+	 * they were. A texel read a cell walked in place of two noise readings; 256 KB, made the first time clouds are drawn.
+	 * On by default; {@code -Daetheris.cloudPattern=false} works the pattern out at each cell as before. Read once.
+	 */
+	static final boolean CLOUD_PATTERN = Boolean.parseBoolean(System.getProperty("aetheris.cloudPattern", "true"));
+	/** The clouds' pass as it was, working out the pattern at each cell (when CLOUD_PATTERN is off; else null), and the pass that makes the texture. */
+	private final GpuProgram cloudsHashedProgram, cloudPatternProgram;
+	/** The clouds' pattern of drifts at each cell (CLOUD_PATTERN), and the framebuffer it is made in, once; null until then. */
+	private GpuTexture cloudPattern;
+	private GpuFramebuffer cloudPatternTarget;
 	private final GpuSampler atlasSampler, lightmapSampler, layerSampler, shadowSampler;
 	/** The frame's numbers (lib/terrain_frame.glsl's TerrainFrame), and the buffer they are sent in, bound to every pass. */
 	private final FrameUniforms block;
@@ -596,6 +610,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("sky/volumetric.frag", shaders, HAZE_FROM_SKY ? Map.of("HAZE_FROM_SKY", "") : Map.of()).source()));
 		this.blitProgram = program(shaders, "util/blit", "lib/fullscreen.vert", "util/blit.frag");
 		this.airOverProgram = program(shaders, "sky/air over", "lib/fullscreen.vert", "sky/air_over.frag");
+		this.cloudPatternProgram = CLOUD_PATTERN ? program(shaders, "sky/cloud pattern", "lib/fullscreen.vert", "sky/cloud_pattern.frag") : null;
+		this.cloudsHashedProgram = CLOUD_PATTERN ? null : device.createProgram(ProgramDesc.graphics("sky/clouds, hashed",
+			GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(), GlslPreprocessor.process("sky/clouds.frag", shaders, Map.of("CLOUDS_HASHED", "")).source()));
 		this.cullProgram = device.createProgram(ProgramDesc.compute("cull/sections",
 			GlslPreprocessor.process("cull/sections.comp", shaders, CulledLists.defines()).source()));
 		this.pyramidProgram = device.createProgram(ProgramDesc.compute("cull/pyramid",
@@ -1634,9 +1651,17 @@ public final class TerrainRenderer implements AutoCloseable {
 		// the blended terrain, entities and whatever other mods drew. They are drawn into a framebuffer of the frame's colour
 		// alone, so that depth is attached to nothing being drawn into and is read as it lies. (They were drawn into the
 		// game's own framebuffer, which has it attached, and so read a copy of it made each frame: review TR8.)
+		if (CLOUD_PATTERN && cloudPattern == null) {
+			// (made once: the pattern never changes)
+			cloudPattern = device.createTexture(TextureDesc.of("clouds' pattern", 256, 256, TextureFormat.R32F, MemoryCategory.ATMOSPHERE));
+			cloudPatternTarget = device.createFramebuffer(new FramebufferDesc("clouds' pattern", List.of(cloudPattern), null));
+			device.drawFullscreen(cloudPatternProgram, cloudPatternTarget, List.of(), uniforms);
+		}
 		List<TextureBinding> read = textures();
 		read.add(bound(PassBindings.FOR_CLOUDS, 0, targets.sharedDepth, layerSampler));
-		device.drawFullscreenBlended(cloudsProgram, frameColourTarget(view), read, uniforms);
+		if (CLOUD_PATTERN)
+			read.add(bound(PassBindings.FOR_CLOUDS, 1, cloudPattern, layerSampler));
+		device.drawFullscreenBlended(CLOUD_PATTERN ? cloudsProgram : cloudsHashedProgram, frameColourTarget(view), read, uniforms);
 		device.popDebugGroup();
 		timings.end(CLOUDS);
 	}
@@ -2203,6 +2228,14 @@ public final class TerrainRenderer implements AutoCloseable {
 		preparedText.close();
 		skyProgram.close();
 		cloudsProgram.close();
+		if (cloudsHashedProgram != null)
+			cloudsHashedProgram.close();
+		if (cloudPatternProgram != null)
+			cloudPatternProgram.close();
+		if (cloudPatternTarget != null)
+			cloudPatternTarget.close();
+		if (cloudPattern != null)
+			cloudPattern.close();
 		volumetricProgram.close();
 		blitProgram.close();
 		airOverProgram.close();
