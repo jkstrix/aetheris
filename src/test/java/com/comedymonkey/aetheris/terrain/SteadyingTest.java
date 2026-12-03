@@ -54,6 +54,39 @@ class SteadyingTest {
 		return source.substring(source.lastIndexOf('\n', at) + 1);
 	}
 
+	/**
+	 * The lines as the driver compiles them without STEADY (the bounced light on the shared steadying, item 10b): what stands
+	 * between {@code #ifdef STEADY} and its {@code #else} or {@code #endif} left out, the directives with it.
+	 */
+	private static String withoutSteady(String source) {
+		StringBuilder kept = new StringBuilder();
+		boolean inSteady = false, keeping = true;
+		for (String line : source.split("\n", -1)) {
+			String bare = line.strip();
+			if (bare.equals("#ifdef STEADY")) {
+				assertFalse(inSteady, "no STEADY inside another");
+				inSteady = true;
+				keeping = false;
+				continue;
+			}
+			if (inSteady && bare.startsWith("#if"))
+				throw new AssertionError("no conditional inside a STEADY one: " + line);
+			if (inSteady && bare.equals("#else")) {
+				keeping = true;
+				continue;
+			}
+			if (inSteady && bare.equals("#endif")) {
+				inSteady = false;
+				keeping = true;
+				continue;
+			}
+			if (keeping)
+				kept.append(line).append('\n');
+		}
+		assertFalse(inSteady, "every STEADY conditional is closed");
+		return kept.toString();
+	}
+
 	/** The code alone: comments, blank lines and the spaces at either end of each line left out. */
 	private static String code(String source) {
 		return Arrays.stream(source.split("\n")).map(line -> line.replaceAll("//.*$", "").strip()).filter(line -> !line.isEmpty())
@@ -69,7 +102,8 @@ class SteadyingTest {
 	 */
 	@Test
 	void theBouncedLightGatheredByGroupsIsWorkedOutStepForStepAsAPixelAtATime() throws IOException {
-		String fragment = shader("trace/bounce.frag"), compute = shader("trace/bounce.comp");
+		// (as built without STEADY: the bounced light on the shared steadying is held below)
+		String fragment = shader("trace/bounce.frag"), compute = withoutSteady(shader("trace/bounce.comp"));
 		String asGroups = from(fragment, "vec3 sum = vec3(0.0);")
 			.replace("ivec2 at = clamp(pixel + ivec2(dx, dy) * 2, ivec2(0), last);", "int there = centre + dy * 2 * SPAN + dx * 2;")
 			.replace("vec4 one = texelFetch(uTraced, at, 0);", "vec4 one = tileAnswer[there];")
@@ -273,6 +307,55 @@ class SteadyingTest {
 		assertTrue(shared.contains("if ((uCull.w & 1) != 0 && steadyPlace("));
 	}
 
+	/** trace/bounce.comp with STEADY: what it gathers and holds what was kept to, as the shader has it. */
+	private static double[] heldTo(double[] answers, double kept) {
+		double sum = 0, squares = 0;
+		for (double answer : answers) {
+			sum += Math.min(answer, 1.5);
+			squares += Math.min(answer, 1.5) * Math.min(answer, 1.5);
+		}
+		int count = answers.length;
+		double now = count > 0 ? sum / count : 0;
+		if (count >= 4) {
+			double spread = Math.sqrt(Math.max(squares / count - now * now, 0));
+			kept = Math.clamp(kept, now - 1.5 * spread, now + 1.5 * spread);
+		}
+		return new double[] {now, kept};
+	}
+
+	/**
+	 * The bounced light on the shared steadying (item 10b, trace/bounce.comp with STEADY) gathers this frame's light as
+	 * trace/bounce.frag does, and keeps what it kept as the shared steadying keeps it: found through the motion matrices
+	 * and read only on the same surface (so no glow is left behind an edge that moved), the pixel's age in alpha, at least
+	 * trace/bounce.frag's 0.07 of this frame's light, and what was kept held to this frame's mean and one and a half times
+	 * its spread where four answers or more give one. A glow that has gone is let go of in a frame or two, where
+	 * trace/bounce.frag faded it at 0.07 a frame.
+	 */
+	@Test
+	void theBouncedLightOnTheSharedSteadyingKeepsNothingBehindAnEdgeAndLetsGoOfLightThatHasGone() throws IOException {
+		String steady = shader("trace/bounce.comp");
+		assertTrue(steady.contains("#ifdef STEADY\n#include \"lib/steady.glsl\"\n#endif"));
+		assertTrue(steady.contains("const float TAKE = 0.07;") && shader("trace/bounce.frag").contains("mix(kept.rgb, now, 0.07)"));
+		assertTrue(steady.contains("if ((uCull.w & 2) != 0 && steadyPlace(screen, depth, place, aheadThen)) {"));
+		assertTrue(steady.contains("SteadyTaps taps = steadyTaps(uLastAhead, place, aheadThen);"));
+		assertTrue(steady.contains("squares += min(one.rgb, vec3(1.5)) * min(one.rgb, vec3(1.5));"));
+		assertTrue(steady.contains("else if (count >= 4.0) {\n\t\tvec3 spread = sqrt(max(squares / count - now * now, vec3(0.0)));\n"
+			+ "\t\tkeptLight = clamp(keptLight, now - 1.5 * spread, now + 1.5 * spread);"));
+		assertTrue(steady.contains("if (kept && count == 0.0 && unasked > 0.0)\n\t\tnow = keptLight;"), "where none round about was asked, what was kept stands");
+		assertTrue(steady.contains("imageStore(uLight, pixel, vec4(mix(keptLight, now, steadyTake(age, TAKE)), age));"), "the age in alpha");
+		// a glow that has gone: five answers round the pixel find nothing much now, and what was kept, bright, is held to
+		// what they allow at once
+		double[] gone = heldTo(new double[] {0.02, 0.05, 0.0, 0.03, 0.01}, 0.9);
+		assertTrue(gone[1] < 0.1, "held down to " + gone[1]);
+		// a soft glow standing still, its answers a grain about what was kept: what was kept stands
+		double[] standing = heldTo(new double[] {0.2, 0.6, 0.35, 0.5, 0.15, 0.45}, 0.38);
+		assertEquals(0.38, standing[1], 1e-12);
+		// with fewer than four answers the spread says little: nothing is held
+		assertEquals(0.9, heldTo(new double[] {0.02, 0.05, 0.0}, 0.9)[1], 1e-12);
+		// and a speck is held down before it is counted, as trace/bounce.frag holds it
+		assertEquals(1.5, heldTo(new double[] {9, 9, 9, 9}, 2)[0], 1e-12);
+	}
+
 	// ---- with the switches off
 
 	/** A shader file as it was before batch 14 (the test resources' steadying-golden, taken before any of it was changed). */
@@ -292,6 +375,7 @@ class SteadyingTest {
 	void withTheSwitchesOffThePassesAreBuiltFromTheFilesAsTheyWereBefore() throws Exception {
 		assertFalse(FrameRays.SHARED_STEADYING, "off unless -Daetheris.sharedSteadying=true");
 		assertFalse(FrameRays.STEADY_SUN);
+		assertFalse(FrameRays.STEADY_BOUNCE);
 		assertFalse(FrameRays.BOUNCE_TILE);
 		for (String file : List.of("trace/denoise.frag", "trace/bounce.frag"))
 			assertEquals(golden(file), shader(file), file + " is as it was before batch 14");

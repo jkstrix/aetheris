@@ -86,10 +86,10 @@ final class FrameRays {
 	private final GpuProgram traceBounceTileProgram;
 	/**
 	 * The shared steadying's passes, made only while a signal is steadied on it (SHARED_STEADYING), null otherwise: the
-	 * sun's (trace/steady_sun.comp, STEADY_SUN), and the distance picture next frame's steadying reads
-	 * (trace/steady_distance.frag).
+	 * sun's (trace/steady_sun.comp, STEADY_SUN), the bounced light's (trace/bounce.comp with STEADY, STEADY_BOUNCE), and
+	 * the distance picture next frame's steadying reads (trace/steady_distance.frag).
 	 */
-	private final GpuProgram steadySunProgram, steadyDistanceProgram;
+	private final GpuProgram steadySunProgram, steadyBounceProgram, steadyDistanceProgram;
 	/**
 	 * The distance picture (trace/steady_distance.frag): how far ahead of the camera each pixel's surface was, made at the
 	 * end of each frame's steadying for the next frame's, which reads what was kept only where last frame's surface was
@@ -99,6 +99,11 @@ final class FrameRays {
 	private GpuFramebuffer lastAheadTarget;
 	/** Whether the sun's steadied picture in the other turn, and the distance picture, were made last frame, for the shared steadying to build on. */
 	private boolean sunKept;
+	/**
+	 * Whether the bounced light was gathered this frame (into this turn's picture), and whether it was last frame (so the
+	 * other turn's is there for the shared steadying to build on).
+	 */
+	private boolean bounceGathered, bounceKept;
 	/** The tracer, when one is set (setTracer), and whether it has failed (traced shadows are then off until one is set again). */
 	private SunTracer sunTracer;
 	private boolean tracerFailed;
@@ -159,8 +164,8 @@ final class FrameRays {
 	 * an edge that moved; and each pixel counts the frames it has been steadied for, taking all of this frame's answer at
 	 * first and its signal's own rate once it has a past. The picture changes, most in motion, so off by default;
 	 * {@code -Daetheris.sharedSteadying=true} turns it on, with each signal built on it, each of which can be kept on its
-	 * old pass by its own switch: the sun's shadow and colour ({@code -Daetheris.sharedSteadying.sun=false}, STEADY_SUN).
-	 * Read once.
+	 * old pass by its own switch: the sun's shadow and colour ({@code -Daetheris.sharedSteadying.sun=false}, STEADY_SUN),
+	 * and the bounced light ({@code -Daetheris.sharedSteadying.bounce=false}, STEADY_BOUNCE). Read once.
 	 */
 	static final boolean SHARED_STEADYING = Boolean.getBoolean("aetheris.sharedSteadying");
 	/**
@@ -170,6 +175,14 @@ final class FrameRays {
 	 * starts read of the two pictures is as it was. Read once.
 	 */
 	static final boolean STEADY_SUN = SHARED_STEADYING && Boolean.parseBoolean(System.getProperty("aetheris.sharedSteadying.sun", "true"));
+	/**
+	 * Whether the bounced light is steadied on the shared steadying (trace/bounce.comp built with STEADY, item 10b) in
+	 * place of trace/bounce.frag's rules: what was kept read only on the same surface (no glow left behind an edge that
+	 * moved), the pixel's age in alpha, and what was kept held to this frame's light round the pixel, its mean and one and
+	 * a half times its spread. Gathered by groups whatever BOUNCE_TILE says. With SHARED_STEADYING, unless
+	 * {@code -Daetheris.sharedSteadying.bounce=false}. Read once.
+	 */
+	static final boolean STEADY_BOUNCE = SHARED_STEADYING && Boolean.parseBoolean(System.getProperty("aetheris.sharedSteadying.bounce", "true"));
 	/** Bounced light gathered over time, likewise two pictures turn about; and how strong it is (0 for none). */
 	private final GpuTexture[] gatheredBounce = new GpuTexture[2];
 	private final GpuFramebuffer[] gatheredBounceTarget = new GpuFramebuffer[2];
@@ -266,7 +279,10 @@ final class FrameRays {
 		steadySunProgram = STEADY_SUN
 			? device.createProgram(ProgramDesc.compute("trace/steady sun", GlslPreprocessor.process("trace/steady_sun.comp", shaders, Map.of()).source()))
 			: null;
-		steadyDistanceProgram = STEADY_SUN ? program(shaders, "trace/steady distance", "lib/fullscreen.vert", "trace/steady_distance.frag") : null;
+		steadyBounceProgram = STEADY_BOUNCE
+			? device.createProgram(ProgramDesc.compute("trace/steady bounce", GlslPreprocessor.process("trace/bounce.comp", shaders, Map.of("STEADY", "")).source()))
+			: null;
+		steadyDistanceProgram = STEADY_SUN || STEADY_BOUNCE ? program(shaders, "trace/steady distance", "lib/fullscreen.vert", "trace/steady_distance.frag") : null;
 		traceDenoiseProgram = program(shaders, "trace/denoise", "lib/fullscreen.vert", "trace/denoise.frag");
 		traceLampsProgram = device.createProgram(ProgramDesc.compute("trace/lamps", GlslPreprocessor.process("trace/lamps.comp", shaders, Map.of()).source()));
 		traceMirrorProgram = device.createProgram(ProgramDesc.compute("trace/mirror",
@@ -408,8 +424,10 @@ final class FrameRays {
 		lampsHalf = -1;
 		// (what the lamps' steadying made last frame is there to build on only if it was made last frame)
 		lampsLastFrame = lampsSteadied;
-		// (and whether what the shared steadying kept of the sun is last frame's, to build on: STEADY_SUN)
+		// (and whether what the shared steadying kept of the sun, and of the bounced light, is last frame's, to build on)
 		sunKept = sunSteadied;
+		bounceKept = bounceGathered;
+		bounceGathered = false;
 		// (likewise the sun's: what it said is read where the starts are stored, review RT-A5)
 		boolean sunLastFrame = sunSteadied && SETTLED_SUN_RAYS;
 		sunSteadied = false;
@@ -538,10 +556,12 @@ final class FrameRays {
 			// the sun's answer and the colour glass gave it, steadied over time (shaders/trace/denoise.frag, or
 			// shaders/trace/steady_sun.comp on the shared steadying)
 			steadyTurn ^= 1;
+			// (on the shared steadying, the passes' number saying whether what each kept was made last frame: lib/steady.glsl)
+			if (steadyDistanceProgram != null)
+				block.sendPass((sunKept ? 1 : 0) | (bounceKept ? 2 : 0));
 			timings.begin(TerrainRenderer.SUN_STEADY);
 			if (steadySunProgram != null) {
-				// on the shared steadying (STEADY_SUN), the pass's number saying whether what it kept was made last frame
-				block.sendPass(sunKept ? 1 : 0);
+				// on the shared steadying (STEADY_SUN)
 				device.dispatchCompute(steadySunProgram, List.of(), List.of(new TextureBinding(0, tracedLight, layerSampler), new TextureBinding(1, targets.depthCopy, layerSampler),
 					new TextureBinding(2, steadySun[steadyTurn ^ 1], layerSampler), new TextureBinding(3, steadyTint[steadyTurn ^ 1], layerSampler),
 					new TextureBinding(4, lastAhead, layerSampler)), List.of(new ImageBinding(0, steadySun[steadyTurn], 0), new ImageBinding(1, steadyTint[steadyTurn], 0)),
@@ -561,13 +581,20 @@ final class FrameRays {
 				timings.begin(TerrainRenderer.BOUNCE_GATHER);
 				List<TextureBinding> bounceTextures = List.of(new TextureBinding(0, bounced, layerSampler), new TextureBinding(1, targets.depthCopy, layerSampler),
 					new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler), new TextureBinding(3, targets.normal, layerSampler));
-				// (by groups that share their reads, with BOUNCE_TILE; or a pixel at a time, as before)
-				if (traceBounceTileProgram != null)
+				// (on the shared steadying, STEADY_BOUNCE; by groups that share their reads, with BOUNCE_TILE; or a pixel at
+				// a time, as before)
+				if (steadyBounceProgram != null) {
+					List<TextureBinding> steadied = new java.util.ArrayList<>(bounceTextures);
+					steadied.add(new TextureBinding(4, lastAhead, layerSampler));
+					device.dispatchCompute(steadyBounceProgram, List.of(), steadied, List.of(new ImageBinding(0, gatheredBounce[steadyTurn], 0)), uniforms,
+						(gatheredBounce[steadyTurn].width() + 15) / 16, (gatheredBounce[steadyTurn].height() + 15) / 16, 1);
+				} else if (traceBounceTileProgram != null)
 					device.dispatchCompute(traceBounceTileProgram, List.of(), bounceTextures, List.of(new ImageBinding(0, gatheredBounce[steadyTurn], 0)), uniforms,
 						(gatheredBounce[steadyTurn].width() + 15) / 16, (gatheredBounce[steadyTurn].height() + 15) / 16, 1);
 				else
 					device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], bounceTextures, uniforms);
 				timings.end(TerrainRenderer.BOUNCE_GATHER);
+				bounceGathered = true;
 			}
 			// the distance picture next frame's shared steadying reads, once this frame's has read last frame's
 			if (steadyDistanceProgram != null) {
@@ -712,6 +739,8 @@ final class FrameRays {
 
 	/** Lets go of the bounced light's pictures (when it is not gathered, with the rays' other pictures, and with the G-buffer). */
 	private void closeBounce() {
+		bounceGathered = false;
+		bounceKept = false;
 		if (gatheredBounce[0] == null)
 			return;
 		for (int i = 0; i < 2; i++) {
@@ -959,6 +988,8 @@ final class FrameRays {
 			traceBounceTileProgram.close();
 		if (steadySunProgram != null)
 			steadySunProgram.close();
+		if (steadyBounceProgram != null)
+			steadyBounceProgram.close();
 		if (steadyDistanceProgram != null)
 			steadyDistanceProgram.close();
 		traceWaterProgram.close();
