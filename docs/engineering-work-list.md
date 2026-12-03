@@ -340,6 +340,14 @@ Vulkan in a window and OpenGL in full screen (`dd34bd9`), so frame generation wo
 which was not what was promised. Both reverted at the owner's word (back to `before-fse-app` in the code); the owner
 will look at the hand-over themselves. Left open: exclusive full screen with Vulkan presenting on NVIDIA's Auto (a
 top-level presenting window, or borderless full screen, are the routes found).
+Fixed 2026-12-03, the owner's own fix (`676c004`, tested by them): in the game's full screen the monitor is handed from
+OpenGL's picture to the compositor, which shows the Vulkan window (`FullScreenHandover`), so the picture no longer
+freezes on NVIDIA's Auto. The review's findings fixed on top (`6fe151f`): retried after a failed hand-over, decided by the
+window being on a monitor, handed over again when GLFW puts the popup style back, the game always brought back to the
+front, only the popup bit restored, frame generation's presenting let finish first. The owner, after `6fe151f`: "Still
+works". Still open from this section: the window frame missing once after leaving full screen with F11 (suspect:
+`RenderSize` putting back a stale window size across a resize), and the switch combination that left vanilla drawing
+only the sky.
 
 ### Batch 13: merged and measured 2026-12-03
 
