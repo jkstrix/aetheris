@@ -72,8 +72,8 @@ final class PostChain {
 	/** The float scene's taking back of what was drawn into the frame alone (foreign/take_back.frag); null while it is off. */
 	private final GpuProgram takeBackProgram;
 	/**
-	 * With the float scene holding light (TerrainRenderer.SCENE_LIGHT; null otherwise): bloom's gathering, which fits it to
-	 * the screen (bloom/bright.frag built with SCENE_LIGHT); the copy water looks through, fitted (util/scene_convert.frag),
+	 * With the float scene holding light (TerrainRenderer.SCENE_LIGHT; null otherwise): bloom's gathering, which gathers its
+	 * light (bloom/bright.frag built with SCENE_LIGHT); the copy water looks through, fitted (util/scene_convert.frag),
 	 * and with glass blended in finished colour the copy that fits the float scene in place as well, and the pass that
 	 * turns it back to light after the blended pass; the copy kept for reflections, with the curve alone undone; and the
 	 * taking back once the world is drawn that fits the rest to the screen (foreign/take_back.frag built with SCENE_FINISH).
@@ -209,7 +209,7 @@ final class PostChain {
 			return;
 		device.pushDebugGroup("bloom");
 		// (the float scene's alpha carries the relight's marks of what glows, as the frame's does: it was the frame's; where it
-		// holds light, TerrainRenderer.SCENE_LIGHT, it is fitted to the screen as it is read)
+		// holds light, TerrainRenderer.SCENE_LIGHT, what glows is gathered as light, and laid back over it as light)
 		GpuTexture picture = scene ? targets.scene : targets.frameColor(view);
 		boolean light = scene && TerrainRenderer.SCENE_LIGHT;
 		device.drawFullscreen(light ? bloomBrightSceneProgram : bloomBrightProgram, targets.bloomTarget[0], List.of(new TextureBinding(0, picture, layerSampler), new TextureBinding(1, targets.light, layerSampler),
@@ -226,7 +226,7 @@ final class PostChain {
 			device.drawFullscreen(bloomDownProgram, targets.bloomTarget[1], List.of(new TextureBinding(0, targets.bloom[2], lightmapSampler)), uniforms);
 		}
 		if (light) {
-			// (each pixel of the float scene read and drawn by the pass itself, which lays the glow over it as before)
+			// (each pixel of the float scene read and drawn by the pass itself, which adds the glow to its light)
 			device.readOwnPixels();
 			device.drawFullscreen(bloomCompositeSceneProgram, targets.sceneTarget, List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler),
 				new TextureBinding(1, targets.bloom[1], lightmapSampler), new TextureBinding(2, targets.scene, layerSampler)), uniforms);

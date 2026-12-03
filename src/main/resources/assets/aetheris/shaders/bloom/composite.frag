@@ -85,22 +85,31 @@ void main() {
 #undef main
 // Built for the float scene (review SH15; TerrainRenderer.SCENE_FLOAT): what the pass writes is held to the range the
 // game's eight-bit frame held it to, so that it is laid over the picture as it was.
-// Where the float scene holds light (SCENE_LIGHT; review SH15, stage 2), the pass draws into it reading its own pixel
-// (TerrainRenderer says so to the device first), and lays its colour over the picture fitted to the screen, in finished
-// colour as the frame's blending did, keeping the result as light (lib/screen_fit.glsl, sceneOver): its look is as it
-// was. Where it lays nothing over the picture, the pixel is left as it is.
+// Where the float scene holds light (SCENE_LIGHT; review SH15, stage 2), bloom is laid over it in light: the pass draws
+// into it reading its own pixel (TerrainRenderer says so to the device first); what was gathered is light
+// (bloom/bright.frag), and the spread glow is added to the light of the float scene as light is, with nothing held back
+// for what the glow covers, before the picture is fitted to the screen. Where there is no glow the pixel is left as it is.
+// So a glow is fitted with the light it lies on, eases into white as light does, and is as bright as what gives it off.
+// Its strength is the setting's (uShadowFar.w) times BLOOM_IN_LIGHT, chosen so that the spread glow of a lamp whose bulb
+// is just short of white (95 of 100 of the screen's range) lies over a middling daylit picture (six tenths) about as
+// brightly as it did laid over the finished colour (the light a step of the screen stands for there, 1.76 over the
+// exposure, against the bulb's 2.24: 0.95 x 1.76 / 2.24); where it lies over darker ground, as at night, its faint skirts
+// are fainter than they were and its heart brighter, as light's are. A first choice, for the owner to tune by eye.
 #ifdef SCENE_LIGHT
 layout(binding = 2) uniform sampler2D uScene;
 #include "lib/screen_fit.glsl"
+const float BLOOM_IN_LIGHT = 0.75;
 #endif
 void main() {
-	bloomMain();
-	fragColor = clamp(fragColor, 0.0, 1.0);
 #ifdef SCENE_LIGHT
-	if (fragColor.a <= 0.0)
+	vec3 glow = (textureLod(uNear, vScreen, 0.0).rgb * 1.6 + textureLod(uWide, vScreen, 0.0).rgb * 2.4) * uShadowFar.w * BLOOM_IN_LIGHT;
+	if (max(glow.r, max(glow.g, glow.b)) <= 0.0)
 		discard;
 	vec4 scene = texelFetch(uScene, ivec2(gl_FragCoord.xy), 0);
-	fragColor = vec4(sceneOver(scene.rgb, fragColor), scene.a);
+	fragColor = vec4(min(scene.rgb + glow, vec3(SCENE_LIGHT_MOST)), scene.a);
+#else
+	bloomMain();
+	fragColor = clamp(fragColor, 0.0, 1.0);
 #endif
 }
 #endif

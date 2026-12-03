@@ -240,6 +240,23 @@ class ScreenFitTest {
 		}
 	}
 
+	/**
+	 * Bloom laid over in light (part 4; bloom/composite.frag, BLOOM_IN_LIGHT): its strength is what makes the glow of a bulb
+	 * just short of white (0.95 of the screen's range) add as much to a middling daylit picture (0.6) as it added laid over
+	 * the finished colour, the light a step of the screen stands for there over the bulb's light, times the bulb's colour.
+	 */
+	@Test
+	void bloomsStrengthInLightIsWhatLaysAGlowOverADaylitPictureAsBefore() throws java.io.IOException {
+		double bulb = 0.95, ground = 0.6;
+		double bulbLight = -Math.log(1 - Math.pow(bulb, 2.2)) / EXPOSURE;
+		double perStep = 2.2 * Math.pow(ground, 1.2) / (1 - Math.pow(ground, 2.2)) / EXPOSURE;
+		double strength = bulb * perStep / bulbLight;
+		String composite = java.nio.file.Files.readString(com.comedymonkey.aetheris.testing.GlslCompiling.ROOT.resolve("bloom/composite.frag"));
+		java.util.regex.Matcher chosen = java.util.regex.Pattern.compile("const float BLOOM_IN_LIGHT = ([0-9.]+);").matcher(composite);
+		assertTrue(chosen.find(), "bloom/composite.frag says its strength in light");
+		assertTrue(Math.abs(Double.parseDouble(chosen.group(1)) - strength) < 0.01, "the strength chosen, " + chosen.group(1) + ", is " + strength);
+	}
+
 	private static float error(float[] a, float[] b) {
 		return Math.max(Math.abs(a[0] - b[0]), Math.max(Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])));
 	}

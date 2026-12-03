@@ -287,16 +287,23 @@ public final class TerrainRenderer implements AutoCloseable {
 	/**
 	 * Whether the float scene holds light, not finished colour (review SH15, stage 2; lib/screen_fit.glsl): every pass that
 	 * writes it still works out its finished colour with its maths unchanged, and keeps the light that colour stands for
-	 * (the fit undone: the look's grade, then the curve); every pass that reads it fits it to the screen first (the fit at
-	 * the end of the blended stage, util/fit.frag; the copy water looks through; bloom's gathering; the taking back of what
-	 * the game drew, which compares the frame with the float scene fitted). The light in the air, the clouds and bloom's
-	 * last step lay their colour over the picture by reading their own pixel of the float scene, fitting it, laying the
-	 * colour over in finished colour as the frame's blending did, and keeping that undone, so their look is as it was. The
+	 * (the fit undone: the look's grade, then the curve), and beside it, where the colour is white already, the light that
+	 * was above what the screen can show (lamps, lava, the sun: lib/screen_fit.glsl, sceneLight); every pass that reads it
+	 * fits it to the screen first (the fit at the end of the blended stage, util/fit.frag; the copy water looks through;
+	 * the taking back of what the game drew, which compares the frame with the float scene fitted). The light in the air
+	 * and the clouds lay their colour over the picture by reading their own pixel of the float scene, fitting it, laying
+	 * the colour over in finished colour as the frame's blending did, and keeping that undone, so their look is as it was.
+	 * Bloom gathers what glows as light, as bright as it is, and adds its glow to the light of the float scene
+	 * (bloom/bright.frag, bloom/composite.frag; its strength in light is a first choice, for the owner to tune). The
 	 * picture kept for next frame's reflections is the finished picture with only the curve undone (what the reflections
-	 * undid of it themselves before, lib/reflection.glsl, fromScreen), so what is reflected looks as it did, and is read as
-	 * it is. Water is drawn whole in its own shader and is as it was. Glass and ice, whose layers the card blends over each
-	 * other and over the picture, are blended in light: the one change of look this stage cannot avoid
-	 * ({@code -Daetheris.sceneLightGlass=false} blends them in finished colour as before: SCENE_LIGHT_GLASS). What it
+	 * undid of it themselves before, lib/reflection.glsl, fromScreen), with the light above beside it, so what is reflected
+	 * looks as it did but for lamps, lava and the sun, which are reflected as bright as they are; it is read as it is. Water
+	 * is drawn whole in its own shader and is as it was. Glass and ice, whose layers the card blends over each other and
+	 * over the picture, are blended in light: the one change of look this stage cannot avoid, beside the ones it is for
+	 * (bloom, and the brightest things reflected) ({@code -Daetheris.sceneLightGlass=false} blends them in finished colour
+	 * as before: SCENE_LIGHT_GLASS). By day with the look on, a white the grade did not make (the sun's glare, the tops of
+	 * clouds, snow the game draws) comes back from the float scene with a little less blue, the grade being unable to make
+	 * it (lib/screen_fit.glsl, lookUngrade). What it
 	 * costs: the fit and its undoing at every pass that writes or reads the float scene (a few dozen operations a pixel);
 	 * the clouds, the light in the air and bloom's last step read their own pixel. Implies the float scene (SCENE_FLOAT),
 	 * whose switch it turns on; off by default, {@code -Daetheris.sceneLight=true} turns it on. With it off nothing of it
