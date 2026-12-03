@@ -51,7 +51,7 @@ function Capture-Screen([string]$Path) {
 }
 
 if (Game-Process) { throw 'a repro game is already running' }
-if (-not (Test-Path "$Run\bench-pristine\$World")) { throw "no ${World}: run check.ps1 once first" }
+if (-not (Test-Path "$Run\bench-pristine\$World")) { throw "no $World: run check.ps1 once first" }
 New-Item -ItemType Directory -Force $Dev, $Out | Out-Null
 Remove-Item "$Out\*" -Force -ErrorAction SilentlyContinue
 $backup = "$Run\bench-results\backup"
