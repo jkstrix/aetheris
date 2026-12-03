@@ -306,6 +306,16 @@ Tested 2026-12-03: validation clean; the owner: "window sizing and title bar is 
 owner found it repeats on switching to vanilla and back: the presenting check at every switch on made its own device and
 presented 30 frames at some 150 ms each, four to five seconds still. Now once a game, 3 frames (`PresentCheck`,
 `-Daetheris.presentCheckEveryTime=true`); to be seen.
+Then, 2026-12-03 (the owner's tests): the freeze happens only in full screen (the game's full screen is OpenGL's
+exclusive full screen), never in a window; the screen captured through the compositor had the new picture while the
+monitor kept OpenGL's last one. NVIDIA's "Vulkan/OpenGL present method" set to "Prefer layered on DXGI swapchain" cures
+it; "Prefer native" does not; Auto (the default) freezes. Tried and not curing it on Auto: nudges (`presentNudge`:
+parentframe, childcycle, redraw, dwmflush, overlay, cover; resize untried), VK6 back, the full-screen-exclusive extension
+off, and every recent switch back at once (which also left vanilla drawing only the sky: to look into). Exclusive full
+screen is now refused only while the game is not full screen (`b60a503`; the maximised window keeps its frame). Still
+to try: a reboot (the owner's machine after four days of this), then the build from before VK8 (`ffe8bf0^`, VK8 has no
+switch), and Vulkan's application-controlled exclusive full screen. Leaving full screen with F11 once left the window
+without its frame until resized.
 
 ### Batch 13: merged and measured 2026-12-03
 
