@@ -213,7 +213,8 @@ Not defended:
 
 ## 4. Settings
 
-File: `<world>/serverconfig/aetheris-server.toml`, section `farTerrain`. Read when the server starts; serving's limits
+File: `<server>/config/aetheris-server.toml` (a copy in `<world>/serverconfig/` overrides it for that world), section
+`farTerrain`. Read when the server starts; serving's limits
 are read again when the file is saved while the server runs (FS4), and players whose welcome told figures that changed
 are welcomed again with a new session. `enabled`, `sendUnderground`, `undergroundDepth`, the caches, the threads and
 the `generation...` settings of `FarGeneration` take effect at the next start.
@@ -306,12 +307,12 @@ Not measured, because the game cannot be launched from here:
 
 Dev commands for the lead:
 
-- Add to `build.gradle` under `neoForge { runs { ... } }`:
-  `server { server(); programArguments.add('--nogui') }`, then `./gradlew runServer`. The first start writes
-  `run/eula.txt`; set `eula=true` and start again.
-- Join with `./gradlew runClient`, Multiplayer, `localhost`.
-- `runServer` uses the development classpath, which has the client's libraries on it. It does **not** prove that an
-  installed server loads the jar. For that: `./gradlew build`, install a NeoForge 21.1.248 server, put the jar in
+- `./gradlew runServer -PdevGameDir=run-server` (the server in a folder of its own). The first start writes
+  `eula.txt` there; set `eula=true`, and `online-mode=false` in `server.properties` so that the dev client can join.
+- Join with `./gradlew runClientWorld -PdevJoin=localhost:25565 -PdevGameDir=run-join` (add `-PdevRemote` to drive it:
+  joined to a server, the dev remote's `cmd` sends commands as the player, and `far` logs the link's figures).
+- `runServer` uses the development classpath, but not the client's libraries: the build gives it LWJGL's own classes,
+  which the Vulkan binding's module needs. It does **not** prove that an installed server loads the jar. For that: `./gradlew build`, install a NeoForge 21.1.248 server, put the jar in
   its `mods` folder and start it.
 
 ## 7. Verified APIs
@@ -349,7 +350,7 @@ Every name used was read in the decompiled 1.21.1 tree (`MC/` is `net/minecraft/
 | Config screen looks a setting up as `modid.configuration.<bare name>` unless it names a key | `NF/client/gui/ConfigurationScreen.java:554-557` |
 | `NeoForge.EVENT_BUS` | `NF/common/NeoForge.java` |
 | `@Mod` with `dist` defaulting to both; several entry classes for one mod; all-sides classes first | `FML/net/neoforged/fml/common/Mod.java`, `FML/net/neoforged/fml/javafmlmod/FMLJavaModLanguageProvider.java:33-34`, `FMLModContainer.java` |
-| `ModConfig.Type.SERVER`: in the world's `serverconfig`, loaded at server start, synced to clients | `FML/net/neoforged/fml/config/ModConfig.java` |
+| `ModConfig.Type.SERVER`: in the game's `config` folder (the world's `serverconfig` overrides it), loaded at server start, synced to clients | `FML/net/neoforged/fml/config/ModConfig.java` |
 | `ModContainer.registerConfig(Type, IConfigSpec)` | `FML/net/neoforged/fml/ModContainer.java` |
 | Dependency `side` accepts `CLIENT`, `SERVER`, `BOTH` | `FML/net/neoforged/neoforgespi/language/IModInfo.java` |
 | Client: `Minecraft.level`, `player`, `gameDirectory`, `hasSingleplayerServer()`, `getCurrentServer()`, `execute` | `MC/client/Minecraft.java` |

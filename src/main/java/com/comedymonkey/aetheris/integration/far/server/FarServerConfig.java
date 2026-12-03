@@ -6,8 +6,9 @@ import com.comedymonkey.aetheris.integration.far.gen.FarGeneration;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
- * The server owner's settings for far terrain: a config of NeoForge's SERVER type, so it is kept with the world (in
- * its serverconfig folder), and exists on a dedicated server and in a singleplayer world alike.
+ * The server owner's settings for far terrain: a config of NeoForge's SERVER type, so it exists on a dedicated server and
+ * in a singleplayer world alike. NeoForge 21.1 keeps it in the game's config folder (config/aetheris-server.toml); a copy
+ * in a world's serverconfig folder overrides it for that world (seen on the dedicated server, 2026-12-03).
  * <p>
  * The values are read when a server starts ({@link #limits}), and serving's limits again whenever NeoForge reloads the
  * file because it was changed while the server runs (review FS4; FarServerLimits.reloaded says which). Whether far
