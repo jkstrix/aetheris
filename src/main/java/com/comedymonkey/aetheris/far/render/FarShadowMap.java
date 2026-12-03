@@ -6,6 +6,7 @@ import java.util.Map;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 
+import com.comedymonkey.aetheris.gfx.api.DrawState;
 import com.comedymonkey.aetheris.gfx.api.FramebufferDesc;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
@@ -13,6 +14,7 @@ import com.comedymonkey.aetheris.gfx.api.GpuFramebuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuProgram;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
+import com.comedymonkey.aetheris.gfx.api.ShaderStage;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
@@ -39,6 +41,21 @@ final class FarShadowMap {
 	 */
 	static final long RELEASE_AFTER_NANOS = 5_000_000_000L;
 	private static final boolean RELEASE = Boolean.parseBoolean(System.getProperty("aetheris.farShadowRelease", "true"));
+	/**
+	 * -Daetheris.farShadowOffset=true draws the far shadow map with no fragment shader at all, its bias given by the
+	 * rasteriser's own depth offset (review FAR17, the second part), so that the card can test depth before anything and
+	 * runs nothing for a fragment. Off by default, because it is not the same bias to the bit: far/shadow.frag adds 1.5
+	 * times the sum of the depth's two slopes and a fixed 6e-5, where the offset adds a factor times the larger slope and
+	 * a number of the depth's smallest steps, which in a 32-bit float depth halve with each halving of the depth. The
+	 * numbers below give at least the shader's bias wherever the map's depth is a quarter or more (the sun's side of the
+	 * map's nearest quarter gets less), and at most twice it, so a still of far shadows should be compared before this
+	 * becomes the default. It matters only while the far map is drawn, that is with far terrain's rays off.
+	 */
+	static final boolean OFFSET = Boolean.parseBoolean(System.getProperty("aetheris.farShadowOffset", "false"));
+	/** The offset's factor: the larger slope times this is at least 1.5 times the sum of both slopes, and at most twice it. */
+	static final float OFFSET_SLOPE = 3.0f;
+	/** The offset's units: 2014 steps of 2^-25 (a 32-bit float depth's step between a quarter and a half) are just over 6e-5. */
+	static final float OFFSET_UNITS = 2014.0f;
 
 	private final FarTerrainRenderer far;
 	private final GfxDevice device;
@@ -80,8 +97,14 @@ final class FarShadowMap {
 		this.far = far;
 		this.device = device;
 		this.shadowList = far.new DrawList("shadow");
-		this.shadowProgram = device.createProgram(ProgramDesc.graphics("far/shadow", GlslPreprocessor.process("far/shadow.vert", shaders, Map.of()).source(),
-			GlslPreprocessor.process("far/shadow.frag", shaders, Map.of()).source()));
+		String vertex = GlslPreprocessor.process("far/shadow.vert", shaders, Map.of()).source();
+		this.shadowProgram = device.createProgram(OFFSET ? new ProgramDesc("far/shadow", Map.of(ShaderStage.VERTEX, vertex))
+			: ProgramDesc.graphics("far/shadow", vertex, GlslPreprocessor.process("far/shadow.frag", shaders, Map.of()).source()));
+	}
+
+	/** The far shadow map's draws: depth only, offset by the rasteriser with -Daetheris.farShadowOffset=true. */
+	static DrawState drawState() {
+		return OFFSET ? new DrawState(true, false, OFFSET_SLOPE, OFFSET_UNITS) : DrawState.OPAQUE;
 	}
 
 	/** Every patch has been let go of: there is no picture to read, and none being drawn. */
@@ -207,7 +230,7 @@ final class FarShadowMap {
 		list.calls.add(new int[] {callFrom, command - callFrom, callGroup, 0});
 		device.writeBuffer(list.commands, 0, list.commandBytes.slice(0, command * FarTerrainRenderer.COMMAND_BYTES));
 		device.writeBuffer(list.patches, 0, list.patchBytes.slice(0, count * FarTerrainRenderer.PATCH_BYTES));
-		far.drawList(list, list.commands, target, shadowProgram, shadowProgram, indices, uniforms, false);
+		far.drawList(list, list.commands, target, shadowProgram, shadowProgram, indices, uniforms, false, drawState());
 		return (int) triangles;
 	}
 

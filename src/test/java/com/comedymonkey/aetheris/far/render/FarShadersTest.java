@@ -94,6 +94,25 @@ class FarShadersTest {
 	}
 
 	@Test
+	void theFarShadowMapsDepthOffsetIsOffByDefaultAndNeverLessThanTheShadersBiasOverTheMapsFarThreeQuarters() {
+		// (review FAR17, the second part) by default the map is drawn as before, with far/shadow.frag's bias
+		assertFalse(FarShadowMap.OFFSET, "-Daetheris.farShadowOffset is off by default");
+		assertEquals(com.comedymonkey.aetheris.gfx.api.DrawState.OPAQUE, FarShadowMap.drawState());
+		// With it on, the rasteriser adds factor * max(|dz/dx|, |dz/dy|) + units * r, where in a 32-bit float depth r is
+		// 2^(e - 23) for the exponent e of the triangle's largest depth (OpenGL 4.6, 14.6.5). The shader added
+		// 1.5 * (|dz/dx| + |dz/dy|) + 6e-5. Over slopes of every kind and depths from a quarter up, never less, and at
+		// most about twice.
+		java.util.Random random = new java.util.Random(17);
+		for (int i = 0; i < 100_000; i++) {
+			float dx = (float) Math.pow(10, -7 + 5 * random.nextDouble()), dy = random.nextBoolean() ? 0 : (float) Math.pow(10, -7 + 5 * random.nextDouble());
+			float depth = 0.25f + 0.75f * random.nextFloat();
+			float shader = 1.5f * (dx + dy) + 6.0e-5f;
+			float offset = FarShadowMap.OFFSET_SLOPE * Math.max(dx, dy) + FarShadowMap.OFFSET_UNITS * Math.scalb(1.0f, Math.getExponent(depth) - 23);
+			assertTrue(offset >= shader && offset <= 2.01f * shader, "at slopes " + dx + ", " + dy + " and depth " + depth + ": " + offset + " against " + shader);
+		}
+	}
+
+	@Test
 	void theLightingPassReadsTheFarMapWithinTheDrawnMapsOnlyWithItsSwitchAndOnlyForWhatStandsWellTowardsTheSun() throws IOException {
 		// (open item FR2) the lighting pass as it is built with -Daetheris.farShadowsNear=true, and as by default
 		compiles("terrain/resolve.frag", Map.of("FAR_SHADOWS", "", "FAR_SHADOWS_NEAR", "32"));
