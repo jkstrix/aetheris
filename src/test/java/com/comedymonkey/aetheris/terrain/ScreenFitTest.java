@@ -15,6 +15,10 @@ import org.junit.jupiter.api.Test;
  * The grade cannot make every colour by day (it takes some blue out of the brightest whites, and tints black), and what
  * the round trip does to a colour it cannot make is measured and held to what was found, so that a change to the grade
  * or to the sums that makes it worse is seen.
+ * <p>
+ * The grade is undone by a table (review SH15's cost; terrain.LookTable, util/look_table.frag, lookUngradeTable), written
+ * again here as the card holds and reads it, or with -Daetheris.lookTable=false by the sums at every pixel (lookUngrade):
+ * both are held to the same.
  */
 class ScreenFitTest {
 	private static final float[] LUMA = {0.299f, 0.587f, 0.114f};
@@ -83,6 +87,12 @@ class ScreenFitTest {
 			for (int i = 0; i < 3; i++)
 				s[i] = clamp(s[i] + graded[i] - mix(s[i], g[i], amount), -0.25f, 1f);
 		}
+		return lookUngradeLast(graded, s, amount, day);
+	}
+
+	/** lookUngradeLast: the last step, by the grade as it is, from what the first ones found. */
+	static float[] lookUngradeLast(float[] graded, float[] found, float amount, float day) {
+		float[] s = found.clone();
 		float[] g = lookGradeOpen(s, day);
 		for (int i = 0; i < 3; i++) {
 			float slope = (1f - amount) + (g[i] > 0f && g[i] < 1f ? amount : 0f);
@@ -91,41 +101,145 @@ class ScreenFitTest {
 		return s;
 	}
 
+	/** lookUngradeOpen: the first three steps, held only to one below nought and two; what the table holds. */
+	static float[] lookUngradeOpen(float[] graded, float amount, float day) {
+		float[] s = graded.clone();
+		for (int step = 0; step < 3; step++) {
+			float[] g = lookGradeOpen(s, day);
+			for (int i = 0; i < 3; i++)
+				s[i] = clamp(s[i] + graded[i] - mix(s[i], g[i], amount), -1f, 2f);
+		}
+		return s;
+	}
+
+	/** The table's colours along each side (LOOK_TABLE_SIZE, LookTable.SIZE). */
+	static final int TABLE = LookTable.SIZE;
+	/** The tables made so far, by the look's amount and the day: each is the same whenever it is made. */
+	private static final java.util.Map<Long, float[]> TABLES = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/**
+	 * util/look_table.frag: the table as the card holds it, TABLE texels wide and TABLE x TABLE high, three floats a texel,
+	 * row after row from row nought: the texel at column x of row y is red x, green y % TABLE, blue y / TABLE over TABLE - 1.
+	 */
+	static float[] lookTable(float amount, float day) {
+		return TABLES.computeIfAbsent(((long) Float.floatToIntBits(amount) << 32) | (Float.floatToIntBits(day) & 0xffffffffL), key -> {
+			float[] table = new float[TABLE * TABLE * TABLE * 3];
+			for (int y = 0; y < TABLE * TABLE; y++)
+				for (int x = 0; x < TABLE; x++) {
+					float[] s = lookUngradeOpen(new float[] {x / (float) (TABLE - 1), (y % TABLE) / (float) (TABLE - 1), (y / TABLE) / (float) (TABLE - 1)}, amount, day);
+					System.arraycopy(s, 0, table, (y * TABLE + x) * 3, 3);
+				}
+			return table;
+		});
+	}
+
+	/**
+	 * lookUngradeTable: the table read as the card reads it, between the four nearest texels of each of the two nearest bands
+	 * with the card's blending, whose share between texels is held to 256ths (eight bits, as the cards the game is played
+	 * on blend), and between the two bands by the shader, at full precision; then the last step.
+	 */
+	static float[] lookUngradeTable(float[] graded, float amount, float day) {
+		if (amount <= 0)
+			return graded.clone();
+		float[] table = lookTable(amount, day);
+		float r = clamp(graded[0], 0f, 1f) * (TABLE - 1), g = clamp(graded[1], 0f, 1f) * (TABLE - 1), b = clamp(graded[2], 0f, 1f) * (TABLE - 1);
+		int band = (int) Math.min(Math.floor(b), TABLE - 2);
+		int r0 = (int) Math.min(Math.floor(r), TABLE - 2), g0 = (int) Math.min(Math.floor(g), TABLE - 2);
+		float fr = Math.round((r - r0) * 256f) / 256f, fg = Math.round((g - g0) * 256f) / 256f;
+		float[] s = new float[3];
+		for (int i = 0; i < 3; i++) {
+			float[] inBand = new float[2];
+			for (int k = 0; k < 2; k++) {
+				int row = (band + k) * TABLE + g0;
+				float low = mix(table[(row * TABLE + r0) * 3 + i], table[(row * TABLE + r0 + 1) * 3 + i], fr);
+				float high = mix(table[((row + 1) * TABLE + r0) * 3 + i], table[((row + 1) * TABLE + r0 + 1) * 3 + i], fr);
+				inBand[k] = mix(low, high, fg);
+			}
+			s[i] = clamp(mix(inBand[0], inBand[1], b - band), -0.25f, 1f);
+		}
+		return lookUngradeLast(graded, s, amount, day);
+	}
+
 	static float[] screenFit(float[] light, float amount, float day) {
 		return lookGrade(screenCurve(light), amount, day);
 	}
 
+	/** screenUnfit as the float scene is built by default: the grade undone by the table. */
 	static float[] screenUnfit(float[] finished, float amount, float day) {
+		return screenUnfit(finished, amount, day, true);
+	}
+
+	/** screenUnfit, the grade undone by the table or (-Daetheris.lookTable=false, LOOK_UNGRADE_EXACT) by the sums. */
+	static float[] screenUnfit(float[] finished, float amount, float day, boolean byTable) {
 		float[] f = new float[3];
 		for (int i = 0; i < 3; i++)
 			f[i] = clamp(finished[i], 0f, 1f);
-		return screenUncurve(lookUngrade(f, amount, day));
+		return screenUncurve(byTable ? lookUngradeTable(f, amount, day) : lookUngrade(f, amount, day));
 	}
 
 	/** The amounts of the look and of the day the sums are tried at: none, some and all of each. */
 	private static final float[] AMOUNTS = {0f, 0.35f, 0.7f, 1f}, DAYS = {0f, 0.5f, 1f};
 	private static final int STEPS = 40;
 
-	/** Every colour the grade makes from a curved colour comes back from the float scene within half a step of the eight bits. */
+	/**
+	 * Every colour the grade makes from a curved colour comes back from the float scene within half a step of the eight bits,
+	 * the grade undone by the table and by the sums alike.
+	 */
 	@Test
 	void aColourTheGradeMakesComesBackWithinHalfAStep() {
-		float worst = 0;
+		for (boolean byTable : new boolean[] {true, false}) {
+			float worst = 0;
+			String where = "";
+			for (float amount : AMOUNTS)
+				for (float day : DAYS)
+					for (int r = 0; r <= STEPS; r++)
+						for (int g = 0; g <= STEPS; g++)
+							for (int b = 0; b <= STEPS; b++) {
+								float[] curved = {r / (float) STEPS, g / (float) STEPS, b / (float) STEPS};
+								float[] finished = lookGrade(curved, amount, day);
+								float error = error(finished, screenFit(screenUnfit(finished, amount, day, byTable), amount, day));
+								if (error > worst) {
+									worst = error;
+									where = String.format(java.util.Locale.ROOT, "amount %.2f, day %.2f, curved %.3f %.3f %.3f", amount, day, curved[0], curved[1], curved[2]);
+								}
+							}
+			System.out.printf(java.util.Locale.ROOT, "lib/screen_fit.glsl, %s: worst error over the grade's range %.4f of a step (%s)%n", byTable ? "by the table" : "by the sums",
+				worst * 255f, where);
+			assertTrue(worst <= HALF_STEP, "the round trip of a colour the grade makes is within half a step: " + worst * 255f + " of a step at " + where);
+		}
+	}
+
+	/**
+	 * The table undoes the grade as nearly as the sums (lookUngradeTable against lookUngrade), tried more densely, between
+	 * the table's own colours, and at more amounts of the look and of the day (night, twilight's, noon's): wherever a colour
+	 * the grade makes comes back by the sums within 0.41 of a step of the eight bits (as near as they bring any back at the
+	 * amounts tried above), it comes back by the table within 0.45.
+	 */
+	@Test
+	void theTableUndoesTheGradeAsNearAsTheSums() {
+		int steps = 53;
+		float worstTable = 0, worstWhereSumsHold = 0, worstSums = 0, worstWorse = 0;
 		String where = "";
-		for (float amount : AMOUNTS)
-			for (float day : DAYS)
-				for (int r = 0; r <= STEPS; r++)
-					for (int g = 0; g <= STEPS; g++)
-						for (int b = 0; b <= STEPS; b++) {
-							float[] curved = {r / (float) STEPS, g / (float) STEPS, b / (float) STEPS};
-							float[] finished = lookGrade(curved, amount, day);
-							float error = error(finished, screenFit(screenUnfit(finished, amount, day), amount, day));
-							if (error > worst) {
-								worst = error;
-								where = String.format(java.util.Locale.ROOT, "amount %.2f, day %.2f, curved %.3f %.3f %.3f", amount, day, curved[0], curved[1], curved[2]);
+		for (float amount : new float[] {0f, 0.2f, 0.35f, 0.5f, 0.7f, 0.85f, 1f})
+			for (float day : new float[] {0f, 0.1f, 0.3f, 0.5f, 0.8f, 1f})
+				for (int r = 0; r <= steps; r++)
+					for (int g = 0; g <= steps; g++)
+						for (int b = 0; b <= steps; b++) {
+							float[] finished = lookGrade(new float[] {r / (float) steps, g / (float) steps, b / (float) steps}, amount, day);
+							float byTable = error(finished, screenFit(screenUnfit(finished, amount, day, true), amount, day));
+							float bySums = error(finished, screenFit(screenUnfit(finished, amount, day, false), amount, day));
+							worstTable = Math.max(worstTable, byTable);
+							worstSums = Math.max(worstSums, bySums);
+							worstWorse = Math.max(worstWorse, byTable - bySums);
+							if (bySums <= 0.41f / 255f && byTable > worstWhereSumsHold) {
+								worstWhereSumsHold = byTable;
+								where = String.format(java.util.Locale.ROOT, "amount %.2f, day %.2f, finished %.4f %.4f %.4f", amount, day, finished[0], finished[1], finished[2]);
 							}
 						}
-		System.out.printf(java.util.Locale.ROOT, "lib/screen_fit.glsl: worst error over the grade's range %.4f of a step (%s)%n", worst * 255f, where);
-		assertTrue(worst <= HALF_STEP, "the round trip of a colour the grade makes is within half a step: " + worst * 255f + " of a step at " + where);
+		System.out.printf(java.util.Locale.ROOT,
+			"lib/screen_fit.glsl: by the table, worst %.4f of a step where the sums are within 0.41 (%s); worst anywhere %.4f by the table, %.4f by the sums; at most %.4f worse than the sums%n",
+			worstWhereSumsHold * 255f, where, worstTable * 255f, worstSums * 255f, worstWorse * 255f);
+		assertTrue(worstWhereSumsHold <= 0.45f / 255f, "by the table within 0.45 of a step where the sums are within 0.41: " + worstWhereSumsHold * 255f + " at " + where);
 	}
 
 	/**
@@ -134,29 +248,31 @@ class ScreenFitTest {
 	 */
 	@Test
 	void anyColourComesBackAsNearAsTheGradeCanMakeIt() {
-		float worstPlain = 0, worstDay = 0;
-		String where = "";
-		for (float amount : AMOUNTS)
-			for (float day : DAYS)
-				for (int r = 0; r <= STEPS; r++)
-					for (int g = 0; g <= STEPS; g++)
-						for (int b = 0; b <= STEPS; b++) {
-							float[] finished = {r / (float) STEPS, g / (float) STEPS, b / (float) STEPS};
-							float error = error(finished, screenFit(screenUnfit(finished, amount, day), amount, day));
-							if (amount == 0 || day == 0) {
-								worstPlain = Math.max(worstPlain, error);
-							} else if (error > worstDay) {
-								worstDay = error;
-								where = String.format(java.util.Locale.ROOT, "amount %.2f, day %.2f, finished %.3f %.3f %.3f", amount, day, finished[0], finished[1], finished[2]);
+		for (boolean byTable : new boolean[] {true, false}) {
+			float worstPlain = 0, worstDay = 0;
+			String where = "";
+			for (float amount : AMOUNTS)
+				for (float day : DAYS)
+					for (int r = 0; r <= STEPS; r++)
+						for (int g = 0; g <= STEPS; g++)
+							for (int b = 0; b <= STEPS; b++) {
+								float[] finished = {r / (float) STEPS, g / (float) STEPS, b / (float) STEPS};
+								float error = error(finished, screenFit(screenUnfit(finished, amount, day, byTable), amount, day));
+								if (amount == 0 || day == 0) {
+									worstPlain = Math.max(worstPlain, error);
+								} else if (error > worstDay) {
+									worstDay = error;
+									where = String.format(java.util.Locale.ROOT, "amount %.2f, day %.2f, finished %.3f %.3f %.3f", amount, day, finished[0], finished[1], finished[2]);
+								}
 							}
-						}
-		System.out.printf(java.util.Locale.ROOT, "lib/screen_fit.glsl: worst error of any colour, look off or night %.4f of a step; by day %.2f steps (%s)%n", worstPlain * 255f,
-			worstDay * 255f, where);
-		assertTrue(worstPlain <= HALF_STEP, "with the look off or by night every colour comes back: " + worstPlain * 255f + " of a step");
-		assertTrue(worstDay * 255f < 20f, "by day no colour comes back further off than measured: " + worstDay * 255f + " steps at " + where);
-		// black, by day at the look's full amount, which the grade tints: taken a little below nought, it comes back black
-		float[] black = screenFit(screenUnfit(new float[3], 1f, 1f), 1f, 1f);
-		assertTrue(error(new float[3], black) <= HALF_STEP, "black comes back black: " + black[0] + " " + black[1] + " " + black[2]);
+			System.out.printf(java.util.Locale.ROOT, "lib/screen_fit.glsl, %s: worst error of any colour, look off or night %.4f of a step; by day %.2f steps (%s)%n",
+				byTable ? "by the table" : "by the sums", worstPlain * 255f, worstDay * 255f, where);
+			assertTrue(worstPlain <= HALF_STEP, "with the look off or by night every colour comes back: " + worstPlain * 255f + " of a step");
+			assertTrue(worstDay * 255f < 20f, "by day no colour comes back further off than measured: " + worstDay * 255f + " steps at " + where);
+			// black, by day at the look's full amount, which the grade tints: taken a little below nought, it comes back black
+			float[] black = screenFit(screenUnfit(new float[3], 1f, 1f, byTable), 1f, 1f);
+			assertTrue(error(new float[3], black) <= HALF_STEP, "black comes back black: " + black[0] + " " + black[1] + " " + black[2]);
+		}
 	}
 
 	/** The picture kept for reflections, the fitted float scene with the curve alone undone, is what the reflections undid of the finished picture before (lib/reflection.glsl, fromScreen). */

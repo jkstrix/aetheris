@@ -164,6 +164,20 @@ class SceneFloatTest {
 		compiles("foreign/take_back.frag", TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")));
 		for (Map<String, String> conversion : List.of(Map.<String, String>of(), Map.of("SCENE_GLASS_FINISHED", ""), Map.of("UNFIT", ""), Map.of("HISTORY", "")))
 			compiles("util/scene_convert.frag", TerrainRenderer.withSceneLight(conversion));
+		// the table the look's grade is undone by (LookTable), and each pass that undoes it with the table switched off
+		// (-Daetheris.lookTable=false: LOOK_UNGRADE_EXACT, the sums at every pixel as before)
+		compiles("util/look_table.frag", TerrainRenderer.withSceneLight(Map.of("LOOK_TABLE_FILL", "")));
+		for (String pass : List.of("terrain/resolve.frag", "terrain/forward.frag", "sky/sky.frag", "sky/clouds.frag", "sky/air_over.frag", "util/blit.frag", "foreign/light.frag",
+			"foreign/take_back.frag", "bloom/composite.frag", "util/fit.frag"))
+			compiles(pass, withExact(TerrainRenderer.withSceneLight(pass.equals("terrain/resolve.frag") ? Map.of("FAR_SHADOWS", "") : Map.of())));
+		compiles("util/scene_convert.frag", withExact(TerrainRenderer.withSceneLight(Map.of("UNFIT", ""))));
+		compiles("util/scene_convert.frag", withExact(TerrainRenderer.withSceneLight(Map.of("HISTORY", ""))));
+	}
+
+	private static Map<String, String> withExact(Map<String, String> defines) {
+		Map<String, String> more = new java.util.HashMap<>(defines);
+		more.put("LOOK_UNGRADE_EXACT", "");
+		return more;
 	}
 
 	@Test

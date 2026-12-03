@@ -339,11 +339,17 @@ public final class TerrainRenderer implements AutoCloseable {
 		return Map.copyOf(more);
 	}
 
-	/** A pass's defines with SCENE_FLOAT and SCENE_LIGHT added: those of its variant for the float scene holding light (SCENE_LIGHT). */
+	/**
+	 * A pass's defines with SCENE_FLOAT and SCENE_LIGHT added: those of its variant for the float scene holding light
+	 * (SCENE_LIGHT). With {@code -Daetheris.lookTable=false}, LOOK_UNGRADE_EXACT as well: the look's grade undone by the
+	 * sums at every pixel, not by the table (LookTable).
+	 */
 	static Map<String, String> withSceneLight(Map<String, String> defines) {
 		Map<String, String> more = new java.util.HashMap<>(defines);
 		more.put("SCENE_FLOAT", "");
 		more.put("SCENE_LIGHT", "");
+		if (!LookTable.ASKED)
+			more.put("LOOK_UNGRADE_EXACT", "");
 		return Map.copyOf(more);
 	}
 
@@ -650,6 +656,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final FarLamps farLamps;
 	/** What is done to the picture once the world is lit: the relight of what others drew, the picture kept for reflections, bloom. */
 	private final PostChain post;
+	/** The look's grade undone by a table, where the float scene holds light (LookTable); one that binds nothing otherwise. */
+	private final LookTable lookTable;
 	/** While a light's shadow picture is culled for: the culling pass keeps what is inside this matrix's bounds. */
 	private final Matrix4f cullMatrix = new Matrix4f();
 	private boolean cullByMatrix;
@@ -789,7 +797,6 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.motionProgram = program(shaders, "upscale/motion", "lib/fullscreen.vert", "upscale/motion.frag");
 		this.preparedText = new PreparedText(device, shaders);
 		this.motionViewProgram = program(shaders, "upscale/motion view", "lib/fullscreen.vert", "upscale/motion_view.frag");
-		this.skyCover = new SkyCover(device, shaders);
 		terrain.setOpaqueListener(new TerrainStreamer.OpaqueListener() {
 			@Override
 			public void stored(long section, GeometryArena.Range range, int vertices, long shape) {
@@ -848,13 +855,15 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.shadowSampler = device.createSampler(new SamplerDesc("shadow map", true, SamplerDesc.Mips.NONE, true));
 		this.block = new FrameUniforms(device);
 		this.uniforms = block.buffer;
+		this.lookTable = LookTable.make(device, shaders, uniforms);
+		this.skyCover = new SkyCover(device, shaders, lookTable);
 		this.farLamps = new FarLamps(device);
 		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload", "history", "motion",
 			"lamp shadows", "structures");
 		this.far = new FarTerrainRenderer(device, shaders);
 		this.rays = new FrameRays(device, shaders, targets, block, lights, shadows, structures, timings, atlasSampler, layerSampler, lightmapSampler, raysFrame);
 		this.post = new PostChain(device, shaders, targets, bindings, block, lights, rays, shadows, farLamps, timings, layerSampler, lightmapSampler, shadowSampler,
-			raysFrame);
+			raysFrame, lookTable);
 		reserve(4096);
 		reserveIndices(16384);
 	}
@@ -945,6 +954,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		motionView = null;
 		frameExposure = Float.NaN;
 		sceneFitted = null;
+		lookTable.frameStarted();
 	}
 
 	/**
@@ -1491,7 +1501,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		// the float scene what it was cut from
 		boolean scene = sceneSolid = sceneFloat(view);
 		GpuFramebuffer target = scene ? frameSceneTarget(view) : null;
-		device.drawFullscreen(scene ? resolveSceneProgram : resolveProgram, target, layers, uniforms);
+		device.drawFullscreen(scene ? resolveSceneProgram : resolveProgram, target, scene ? lookTable.with(layers) : layers, uniforms);
 		// (and the sky where it was left for the terrain to cover and the terrain did not: SkyCover)
 		skyCover.fill(targets.depthCopy, uniforms, layerSampler, target, scene);
 		timings.end(RESOLVE);
@@ -1832,13 +1842,13 @@ public final class TerrainRenderer implements AutoCloseable {
 			laid.add(bound(PassBindings.FOR_BLIT, 0, targets.shafts, layerSampler));
 			laid.add(bound(PassBindings.FOR_BLIT, 1, targets.sharedDepth, layerSampler));
 			if (light)
-				device.drawFullscreen(airOverSceneProgram, over, laid, uniforms);
+				device.drawFullscreen(airOverSceneProgram, over, lookTable.with(laid), uniforms);
 			else
 				device.drawFullscreenBlended(airOverProgram, over, laid, uniforms);
 		} else {
 			laid.add(bound(PassBindings.FOR_BLIT, 0, targets.shafts, lightmapSampler));
 			if (light)
-				device.drawFullscreen(blitSceneProgram, over, laid, uniforms);
+				device.drawFullscreen(blitSceneProgram, over, lookTable.with(laid), uniforms);
 			else
 				device.drawFullscreenBlended(blitProgram, over, laid, uniforms);
 		}
@@ -1879,9 +1889,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (scene && SCENE_LIGHT) {
 			read.add(bound(PassBindings.FOR_CLOUDS, 2, targets.scene, layerSampler));
 			device.readOwnPixels();
-			device.drawFullscreen(cloudsSceneProgram, targets.sceneTarget, read, uniforms);
+			device.drawFullscreen(cloudsSceneProgram, targets.sceneTarget, lookTable.with(read), uniforms);
 		} else if (scene)
-			device.drawFullscreenBlended(cloudsSceneProgram, targets.sceneTarget, read, uniforms);
+			device.drawFullscreenBlended(cloudsSceneProgram, targets.sceneTarget, lookTable.with(read), uniforms);
 		else
 			device.drawFullscreenBlended(CLOUD_PATTERN ? cloudsProgram : cloudsHashedProgram, frameColourTarget(view), read, uniforms);
 		device.popDebugGroup();
@@ -1898,7 +1908,8 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * before any terrain.
 	 */
 	public void drawSky(View view) {
-		// (the sky binds no texture, so no texture unit is saved; shaded only where seen, it binds one: SkyCover)
+		// (the sky binds no texture, so no texture unit is saved; shaded only where seen, it binds one: SkyCover; and in the
+		// float scene holding light the look's table, at a unit no scope saves: LookTable)
 		GfxDevice.StateScope scope = device.preserveState(SkyCover.ON ? 1 : 0);
 		try {
 			skyDrawn = true;
@@ -2096,7 +2107,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.pushDebugGroup("the float scene fitted to the frame");
 			List<TextureBinding> picture = textures();
 			picture.add(bound(PassBindings.FOR_FIT, 0, targets.scene, layerSampler));
-			device.drawFullscreen(fitProgram, frameColourTarget(view), picture, uniforms);
+			device.drawFullscreen(fitProgram, frameColourTarget(view), lookTable.with(picture), uniforms);
 			device.popDebugGroup();
 			sceneFitted = view;
 		}
@@ -2189,10 +2200,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.clearColor(blendedTarget, 1, 0, 0, 0, 0);
 			target = blendedTarget;
 		}
-		submit(target, scene ? forwardSceneProgram : forwardProgram, textures, DrawState.TRANSLUCENT, false);
+		submit(target, scene ? forwardSceneProgram : forwardProgram, scene ? lookTable.with(textures) : textures, DrawState.TRANSLUCENT, false);
 		// the blended quads of moving structures after the terrain's, ordered among themselves (the two are ordered by
-		// layer, as the terrain's and the game's are)
-		structures.drawBlended(target, textures, uniforms, steady(view), view.cameraX(), view.cameraY(), view.cameraZ(), scene);
+		// layer, as the terrain's and the game's are; with the table where theirs is built for the float scene, as the terrain's)
+		structures.drawBlended(target, scene ? lookTable.with(textures) : textures, uniforms, steady(view), view.cameraX(), view.cameraY(), view.cameraZ(), scene);
 		device.popDebugGroup();
 	}
 
@@ -2645,6 +2656,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			airOverSceneProgram.close();
 			blitSceneProgram.close();
 		}
+		lookTable.close();
 		structures.close();
 		partOcclusion.close();
 		layout.close();

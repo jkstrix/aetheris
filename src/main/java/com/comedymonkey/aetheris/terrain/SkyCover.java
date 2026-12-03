@@ -62,9 +62,12 @@ final class SkyCover {
 	/** Whether a frame's filling pass was ever missed: the sky is then drawn whole from that time on. */
 	private boolean missed;
 	private final ByteBuffer matrix = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder());
+	private final LookTable lookTable;
 
-	SkyCover(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
+	/** @param lookTable the table the sky built for the float scene holding light reads (LookTable) */
+	SkyCover(GfxDevice device, GlslPreprocessor.SourceLoader shaders, LookTable lookTable) {
 		this.device = device;
+		this.lookTable = lookTable;
 		if (!ON) {
 			cover = sky = fill = skyScene = fillScene = null;
 			return;
@@ -116,7 +119,7 @@ final class SkyCover {
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("The sky's filling pass did not run after the sky left tiles to it; the sky is shaded whole from now on");
 		}
 		if (!ON || missed || !known) {
-			device.drawFullscreen(whole, target, List.of(), uniforms);
+			device.drawFullscreen(whole, target, scene ? lookTable.with(List.of()) : List.of(), uniforms);
 			return;
 		}
 		int width = (pyramid.width() * 2 + TILE) / TILE, height = (pyramid.height() * 2 + TILE) / TILE;
@@ -128,7 +131,8 @@ final class SkyCover {
 		builtView.get(matrix);
 		device.writeBuffer(uniforms, FrameUniforms.MOTION_PREVIOUS, matrix);
 		device.drawFullscreen(cover, marksTarget, List.of(new TextureBinding(0, pyramid, sampler)), uniforms);
-		device.drawFullscreen(scene ? skyScene : sky, target, List.of(new TextureBinding(0, marks, sampler)), uniforms);
+		List<TextureBinding> marked = List.of(new TextureBinding(0, marks, sampler));
+		device.drawFullscreen(scene ? skyScene : sky, target, scene ? lookTable.with(marked) : marked, uniforms);
 		waiting = true;
 	}
 
@@ -142,7 +146,8 @@ final class SkyCover {
 		if (!waiting)
 			return;
 		waiting = false;
-		device.drawFullscreen(scene ? fillScene : fill, target, List.of(new TextureBinding(0, marks, sampler), new TextureBinding(1, terrainDepth, sampler)), uniforms);
+		List<TextureBinding> read = List.of(new TextureBinding(0, marks, sampler), new TextureBinding(1, terrainDepth, sampler));
+		device.drawFullscreen(scene ? fillScene : fill, target, scene ? lookTable.with(read) : read, uniforms);
 	}
 
 	void close() {
