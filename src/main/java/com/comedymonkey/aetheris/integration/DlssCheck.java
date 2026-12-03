@@ -61,6 +61,8 @@ final class DlssCheck {
 	/** What was found, as lines of text: whether DLSS is available, and if it is, how each part went. */
 	static List<String> run(GfxDevice gfx, Path gameDirectory, String modVersion) {
 		List<String> lines = new ArrayList<>();
+		// (NGX is not to be used from two threads at once: a start of DLSS's made aside is let finish first, VulkanDevices.aside)
+		VulkanDevices.settle();
 		Dlss.Libraries libraries;
 		Dlss.Extensions extensions;
 		try {

@@ -49,7 +49,9 @@ import com.comedymonkey.aetheris.upscale.Upscaler;
  * formats are NGX's to be told, picture by picture, so nothing native changes. Frames that do not take the float scene
  * give it the frame's eight bits in those floats, which is the same picture.
  * <p>
- * All on the render thread. Close it before the engine's device: its shared pictures are charged to that device's budget.
+ * All on the render thread, but for its start, which may be made on a thread of its own ({@link #startAside}: review VK7)
+ * and is then tied to OpenGL on the render thread ({@link #link}). Close it before the engine's device: its shared
+ * pictures are charged to that device's budget.
  */
 final class DlssUpscaling implements AutoCloseable {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
@@ -68,7 +70,8 @@ final class DlssUpscaling implements AutoCloseable {
 	/** The format of the colour DLSS reads and writes: sixteen-bit floats with the float scene (review SH15), eight bits otherwise. */
 	private static final TextureFormat COLOUR = TerrainRenderer.sceneFloatOn() ? TextureFormat.RGBA16F : TextureFormat.RGBA8;
 
-	private final GfxDevice gfx;
+	/** The engine's device it is tied to: given when it is tied to OpenGL (link), on the render thread. */
+	private GfxDevice gfx;
 	private final Dlss.Libraries libraries;
 	private final VulkanDevice.Extensions extensions;
 	/** What lives on the shared device: null while it is let go of, until the next frame takes the device up again. */
@@ -104,11 +107,63 @@ final class DlssUpscaling implements AutoCloseable {
 	 */
 	static DlssUpscaling open(GfxDevice gfx, Path gameDirectory, String modVersion) throws Dlss.Unavailable {
 		long start = System.nanoTime();
-		Dlss.Libraries libraries = Dlss.Libraries.load(gameDirectory, modVersion);
-		DlssUpscaling made = new DlssUpscaling(gfx, libraries, VulkanDevices.ngxExtensions(libraries, DlssFiles.Nvidia.SUPER_RESOLUTION));
-		made.takeUp();
-		LOGGER.info("DLSS {} on {} is in use, started in {} ms", made.dlss.version(), made.vulkan.name(), (System.nanoTime() - start) / 1_000_000);
+		DlssUpscaling made = started(gameDirectory, modVersion, start);
+		made.gfx = gfx;
+		made.linkUp();
+		made.logStarted(start, "");
 		return made;
+	}
+
+	/**
+	 * Starts DLSS as {@link #open} does, but for its tie to OpenGL, which {@link #link} then makes on the render thread: the
+	 * libraries loaded, NGX asked what it needs of Vulkan, the shared device taken (made, when none is) and NGX started on
+	 * it, which is the seconds of the start (review VK7: NGX's start took about 1.7 s of the 1.8 s on an RTX 5090, the
+	 * first feature about 0.1 s). Made on a thread of its own by VulkanDevices.aside, while nothing else may touch the
+	 * share or NGX (VulkanDevices.mayStartAside); nothing in it reads or writes OpenGL or the game.
+	 *
+	 * @throws Dlss.Unavailable as {@link #open}; nothing is left held
+	 */
+	static DlssUpscaling startAside(Path gameDirectory, String modVersion) throws Dlss.Unavailable {
+		long start = System.nanoTime();
+		DlssUpscaling made = started(gameDirectory, modVersion, start);
+		made.startedAside = start;
+		return made;
+	}
+
+	/** When the start made aside began, for its line in the log once it is tied to OpenGL; 0 for a start made here. */
+	private long startedAside;
+	/** How long each part of the start took, in milliseconds, for the log: the libraries, NGX's asking, the device, NGX. */
+	private long librariesMillis, askedMillis, deviceMillis, ngxMillis;
+
+	private static DlssUpscaling started(Path gameDirectory, String modVersion, long start) throws Dlss.Unavailable {
+		Dlss.Libraries libraries = Dlss.Libraries.load(gameDirectory, modVersion);
+		long loaded = System.nanoTime();
+		VulkanDevice.Extensions extensions = VulkanDevices.ngxExtensions(libraries, DlssFiles.Nvidia.SUPER_RESOLUTION);
+		DlssUpscaling made = new DlssUpscaling(null, libraries, extensions);
+		made.librariesMillis = (loaded - start) / 1_000_000;
+		made.askedMillis = (System.nanoTime() - loaded) / 1_000_000;
+		made.takeVulkan();
+		return made;
+	}
+
+	/**
+	 * Ties DLSS started aside ({@link #startAside}) to the engine's OpenGL device, on the render thread; when the shared
+	 * device was made again between, it is taken up again here as at a frame.
+	 *
+	 * @throws Dlss.Unavailable saying why not; nothing is left held
+	 */
+	void link(GfxDevice gfx) throws Dlss.Unavailable {
+		this.gfx = gfx;
+		if (vulkan == null)
+			takeUp();
+		else
+			linkUp();
+		logStarted(startedAside, ", started aside");
+	}
+
+	private void logStarted(long start, String how) {
+		LOGGER.info("DLSS {} on {} is in use, started in {} ms{} (libraries {} ms, asking NGX {} ms, the Vulkan device {} ms, NGX {} ms)", dlss.version(), vulkan.name(),
+			(System.nanoTime() - start) / 1_000_000, how, librariesMillis, askedMillis, deviceMillis, ngxMillis);
 	}
 
 	/**
@@ -117,6 +172,18 @@ final class DlssUpscaling implements AutoCloseable {
 	 * @throws Dlss.Unavailable saying why not; nothing is left held
 	 */
 	private void takeUp() throws Dlss.Unavailable {
+		takeVulkan();
+		linkUp();
+	}
+
+	/**
+	 * Takes the shared device and starts NGX on it: everything of the start but the link to OpenGL, so that it may be made
+	 * away from the render thread ({@link #startAside}).
+	 *
+	 * @throws Dlss.Unavailable saying why not; nothing is left held
+	 */
+	private void takeVulkan() throws Dlss.Unavailable {
+		long start = System.nanoTime();
 		VulkanDevice device;
 		try {
 			// (with presenting through Vulkan switched on too, the device is made fit for it from the first, so that the
@@ -138,19 +205,35 @@ final class DlssUpscaling implements AutoCloseable {
 		} catch (LinkageError | RuntimeException e) {
 			throw new Dlss.Unavailable("a Vulkan device with the extensions DLSS needs could not be made: " + e.getMessage());
 		}
-		Dlss started = null;
+		long taken = System.nanoTime();
+		deviceMillis = (taken - start) / 1_000_000;
 		try {
 			// (on NGX as it is started on the device for frame generation too: once for each device)
-			started = Dlss.on(VulkanDevices.ngx(libraries));
-			link = new SharedDevices(gfx, device);
-			dlss = started;
+			dlss = Dlss.on(VulkanDevices.ngx(libraries));
 			vulkan = device;
 		} catch (Dlss.Unavailable | RuntimeException | Error e) {
-			if (started != null)
-				started.close();
 			VulkanDevices.release(VulkanDevices.UPSCALING);
 			if (e instanceof Dlss.Unavailable known)
 				throw known;
+			throw new Dlss.Unavailable("DLSS could not start on the Vulkan device: " + e.getMessage());
+		}
+		ngxMillis = (System.nanoTime() - taken) / 1_000_000;
+	}
+
+	/**
+	 * Ties DLSS, started on the shared device, to the engine's OpenGL device (gfx), on the render thread.
+	 *
+	 * @throws Dlss.Unavailable saying why not; nothing is left held
+	 */
+	private void linkUp() throws Dlss.Unavailable {
+		try {
+			link = new SharedDevices(gfx, vulkan);
+		} catch (RuntimeException | Error e) {
+			Dlss started = dlss;
+			dlss = null;
+			vulkan = null;
+			started.close();
+			VulkanDevices.release(VulkanDevices.UPSCALING);
 			throw new Dlss.Unavailable("DLSS could not be tied to the game's OpenGL: " + e.getMessage());
 		}
 	}
@@ -354,7 +437,9 @@ final class DlssUpscaling implements AutoCloseable {
 	 */
 	private void letGoOfEverything() {
 		releaseSized();
-		quietly("the link between the devices", link::close);
+		// (started aside and not yet tied to OpenGL, there is no link)
+		if (link != null)
+			quietly("the link between the devices", link::close);
 		quietly("DLSS", dlss::close);
 	}
 
