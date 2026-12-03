@@ -277,11 +277,6 @@ public final class VulkanPresenter implements AutoCloseable {
 		fullScreen = full;
 	}
 
-	/** Asks Windows to show the presenting window over the game's, in the given ways (PresentWindow.nudge). */
-	public void nudgeWindow(String modes, long parent) {
-		window.nudge(modes, parent);
-	}
-
 	public String offered() {
 		return offered;
 	}

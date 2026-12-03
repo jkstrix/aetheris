@@ -48,9 +48,6 @@ public final class VulkanPresenting {
 	/** -Daetheris.backBufferAlways=true has the game blit into the back buffer while Vulkan presents, as it did before. */
 	private static final boolean BACK_BUFFER_ALWAYS = Boolean.getBoolean("aetheris.backBufferAlways");
 	/** -Daetheris.presentAfterLoading=false starts presenting through Vulkan during the loading screen, as before. Read once. */
-	/** Frames presented since the presenter was made, and the ways the window is nudged then (PresentWindow.nudge). */
-	private static int presentsSinceStart;
-	private static String nudge = "none";
 	private static final boolean AFTER_LOADING = !"false".equals(System.getProperty("aetheris.presentAfterLoading"));
 
 	private VulkanPresenting() {}
@@ -148,13 +145,6 @@ public final class VulkanPresenting {
 			} finally {
 				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.PRESENTING);
 			}
-			// (finding what makes Windows show the new window: -Daetheris.presentNudge, read at each start; PresentWindow.nudge)
-			presentsSinceStart++;
-			if ((presentsSinceStart == 2 || presentsSinceStart == 10) && !nudge.isEmpty() && !"none".equals(nudge)) {
-				presenter.nudgeWindow(nudge, GLFWNativeWin32.glfwGetWin32Window(window.getWindow()));
-				if (presentsSinceStart == 2)
-					LOGGER.info("Presenting through Vulkan: the window nudged ({})", nudge);
-			}
 			return false;
 		} catch (RuntimeException | LinkageError e) {
 			fail("while presenting", e);
@@ -195,8 +185,6 @@ public final class VulkanPresenting {
 			}
 			boolean again = restarting;
 			restarting = false;
-			presentsSinceStart = 0;
-			nudge = System.getProperty("aetheris.presentNudge", "none");
 			LIFECYCLE.started();
 			if (again)
 				LOGGER.info("Presenting through Vulkan again, on the Vulkan device as it was made again");
