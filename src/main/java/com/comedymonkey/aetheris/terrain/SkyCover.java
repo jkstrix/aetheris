@@ -75,9 +75,9 @@ final class SkyCover {
 		fill = device.createProgram(ProgramDesc.graphics("sky/sky, filled", fullscreen, GlslPreprocessor.process("sky/sky.frag", shaders, Map.of("SKY_FILL", "")).source()));
 		if (TerrainRenderer.SCENE_FLOAT) {
 			skyScene = device.createProgram(ProgramDesc.graphics("sky/sky, where seen, float scene", fullscreen,
-				GlslPreprocessor.process("sky/sky.frag", shaders, TerrainRenderer.withSceneFloat(Map.of("SKY_SKIPS", ""))).source()));
+				GlslPreprocessor.process("sky/sky.frag", shaders, TerrainRenderer.withScene(Map.of("SKY_SKIPS", ""))).source()));
 			fillScene = device.createProgram(ProgramDesc.graphics("sky/sky, filled, float scene", fullscreen,
-				GlslPreprocessor.process("sky/sky.frag", shaders, TerrainRenderer.withSceneFloat(Map.of("SKY_FILL", ""))).source()));
+				GlslPreprocessor.process("sky/sky.frag", shaders, TerrainRenderer.withScene(Map.of("SKY_FILL", ""))).source()));
 		} else {
 			skyScene = fillScene = null;
 		}

@@ -169,7 +169,12 @@ vec4 sceneReflection(vec3 position, vec3 normal, vec3 toCamera, float roughness)
 	trust *= margin.x * margin.y;
 	if (trust <= 0.0)
 		return vec4(0.0);
+#ifdef SCENE_LIGHT
+	// (kept from the float scene holding light with the curve alone undone, review SH15: read as it is)
+	return vec4(textureLod(uHistory, place, 0.0).rgb, trust);
+#else
 	return vec4(fromScreen(textureLod(uHistory, place, 0.0).rgb), trust);
+#endif
 }
 
 // How strongly a see-through surface mirrors, 0 to 1: the most it mirrors of any colour where the sky can be seen from

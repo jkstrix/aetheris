@@ -89,6 +89,18 @@ vec3 lookGrade(vec3 s) {
 	g = mix(vec3(dot(g, LOOK_LUMA)), g, 1.05);
 	return mix(s, clamp(g, 0.0, 1.0), amount);
 }
+#ifdef SCENE_LIGHT
+// lookGrade's colour before it is held to the screen's range and mixed in by the look's amount, at this much day, for the
+// grade to be undone where the float scene holds light (review SH15, stage 2; lib/screen_fit.glsl, lookUngrade). The
+// two must be changed together, and with terrain.ScreenFitTest, which writes both again in Java.
+vec3 lookGradeOpen(vec3 s, float day) {
+	float bright = dot(s, LOOK_LUMA);
+	vec3 g = mix(s, s * s * (3.0 - 2.0 * s), 0.15);
+	g += (1.0 - bright) * (1.0 - bright) * vec3(-0.010, 0.000, 0.030) * day;
+	g *= mix(vec3(1.0), vec3(1.05, 1.01, 0.93), bright * day);
+	return mix(vec3(dot(g, LOOK_LUMA)), g, 1.05);
+}
+#endif
 
 // What the sun's light is multiplied by: gold by day. And the sky's light from all round: blue-violet, so that what
 // the sun does not reach is cool where what it reaches is warm, and a thing has a lit side and a shaded side by colour

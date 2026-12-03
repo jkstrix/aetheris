@@ -331,8 +331,20 @@ void main() {
 #undef main
 // Built for the float scene (review SH15; TerrainRenderer.SCENE_FLOAT): the colour is held to the range the game's
 // eight-bit frame held it to, so that it is laid over the picture as it was (the glow beside it is in eight bits still).
+// Where the float scene holds light (SCENE_LIGHT; stage 2), what is drawn into it is the light the colour stands for
+// (lib/screen_fit.glsl): water, drawn whole, is then as it was, and glass and ice are blended over the picture in light.
+// With SCENE_GLASS_FINISHED as well (TerrainRenderer.SCENE_LIGHT_GLASS off) the pass draws into the float scene fitted to
+// the screen, in finished colour, as stage 1's does.
+#ifdef SCENE_LIGHT
+#include "lib/screen_fit.glsl"
+#endif
 void main() {
 	forwardMain();
 	fragColor = clamp(fragColor, 0.0, 1.0);
+#ifdef SCENE_LIGHT
+#ifndef SCENE_GLASS_FINISHED
+	fragColor.rgb = screenUnfit(fragColor.rgb);
+#endif
+#endif
 }
 #endif

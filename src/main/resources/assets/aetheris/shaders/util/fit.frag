@@ -4,10 +4,14 @@
 // here, with the screen's grain of half a step (lib/screen_grain.glsl), so that it is cut once and its gradients do not
 // band. The grain is added whatever -Daetheris.screenGrain says: the sky has always had it, and the sky is in the float
 // scene with the rest. The alpha (how much what the game and other mods drew glows, for bloom) is passed on as it is.
-// Built with SCENE_FLOAT.
+// Built with SCENE_FLOAT. Where the float scene holds light (SCENE_LIGHT; review SH15, stage 2) it is fitted to the screen
+// here first (lib/screen_fit.glsl).
 
 #include "lib/terrain_frame.glsl"
 #include "lib/screen_grain.glsl"
+#ifdef SCENE_LIGHT
+#include "lib/screen_fit.glsl"
+#endif
 
 layout(binding = 0) uniform sampler2D uScene;
 
@@ -15,5 +19,8 @@ layout(location = 0) out vec4 fragColor;
 
 void main() {
 	vec4 scene = texelFetch(uScene, ivec2(gl_FragCoord.xy), 0);
+#ifdef SCENE_LIGHT
+	scene.rgb = screenFit(scene.rgb);
+#endif
 	fragColor = clamp(vec4(scene.rgb + screenGrainAlways(), scene.a), 0.0, 1.0);
 }

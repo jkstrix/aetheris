@@ -69,6 +69,12 @@ final class GbufferTargets {
 	 */
 	GpuTexture scene;
 	GpuFramebuffer sceneTarget, sceneBlendedTarget;
+	/**
+	 * With the float scene holding light and glass blended in finished colour (TerrainRenderer.SCENE_LIGHT, and
+	 * SCENE_LIGHT_GLASS off): what is behind the water with the float scene beside it, both written by the copy that fits
+	 * the float scene to the screen before the blended pass (util/scene_convert.frag). Null otherwise.
+	 */
+	GpuFramebuffer behindWaterSceneTarget;
 	/** The game's own colour texture, looked up again only when the game has replaced it (or the targets were made again). */
 	private GpuTexture frameColor;
 	private long frameColorHandle = -1;
@@ -116,6 +122,8 @@ final class GbufferTargets {
 			scene = layer("scene", TextureFormat.RGBA16F);
 			sceneTarget = device.createFramebuffer(new FramebufferDesc("the float scene", List.of(scene), null));
 			sceneBlendedTarget = device.createFramebuffer(new FramebufferDesc("blended terrain and its glow, in the float scene", List.of(scene, blendedGlow), sharedDepth));
+			if (TerrainRenderer.SCENE_LIGHT && !TerrainRenderer.SCENE_LIGHT_GLASS)
+				behindWaterSceneTarget = device.createFramebuffer(new FramebufferDesc("behind water, and the float scene", List.of(behindWater, scene), null));
 		}
 		// the depth pyramid: half the frame's size at its largest, halving down to a single texel
 		int pyramidWidth = Math.max(1, width / 2), pyramidHeight = Math.max(1, height / 2);
@@ -167,6 +175,10 @@ final class GbufferTargets {
 		historyTarget.close();
 		history.close();
 		if (scene != null) {
+			if (behindWaterSceneTarget != null) {
+				behindWaterSceneTarget.close();
+				behindWaterSceneTarget = null;
+			}
 			sceneBlendedTarget.close();
 			sceneTarget.close();
 			scene.close();

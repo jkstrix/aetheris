@@ -11,8 +11,12 @@ layout(location = 0) out vec4 fragColor;
 #ifdef SCENE_FLOAT
 // Built for the float scene (review SH15; TerrainRenderer.SCENE_FLOAT), the sky is drawn into the game's frame as ever
 // and into the float scene beside it, there without the grain (which the fit adds: util/fit.frag) and not cut to eight
-// bits; held to the range the frame holds it to.
+// bits; held to the range the frame holds it to. Where the float scene holds light (SCENE_LIGHT; review SH15, stage 2), it
+// keeps the light that colour stands for (lib/screen_fit.glsl).
 layout(location = 1) out vec4 sceneColor;
+#ifdef SCENE_LIGHT
+#include "lib/screen_fit.glsl"
+#endif
 #endif
 
 #if defined(SKY_SKIPS) || defined(SKY_FILL)
@@ -46,6 +50,10 @@ void main() {
 	float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
 	fragColor = vec4(colour + (grain - 0.5) / 255.0, 1.0);
 #ifdef SCENE_FLOAT
+#ifdef SCENE_LIGHT
+	sceneColor = vec4(screenUnfit(colour), 1.0);
+#else
 	sceneColor = vec4(clamp(colour, 0.0, 1.0), 1.0);
+#endif
 #endif
 }

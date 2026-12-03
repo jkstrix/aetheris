@@ -25,6 +25,10 @@ float ahead(vec2 place, float depth) {
 	return depth >= 1.0 ? 1.0e6 : distanceAhead(place, depth);
 }
 
+#ifdef SCENE_LIGHT
+// (built for the float scene holding light this is the pass's main, run by the one at the end of the file)
+#define main airOverMain
+#endif
 void main() {
 	ivec2 whole = textureSize(uDepth, 0), half_ = textureSize(uAir, 0);
 	float here = ahead(vScreen, texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r);
@@ -53,3 +57,20 @@ void main() {
 	}
 	fragColor = total > 1.0e-4 ? sum / total : nearestAir;
 }
+#ifdef SCENE_LIGHT
+#undef main
+// Built for the float scene holding light (review SH15, stage 2; TerrainRenderer.SCENE_LIGHT), with SCENE_FLOAT: drawn
+// into the float scene reading its own pixel (TerrainRenderer says so to the device first), the light in the air laid over
+// the picture fitted to the screen, in finished colour as the frame's blending did, and the result kept as light
+// (lib/screen_fit.glsl, sceneOver), so its look is as it was. Where there is none, the pixel is left as it is.
+layout(binding = 2) uniform sampler2D uScene;
+#include "lib/screen_fit.glsl"
+void main() {
+	airOverMain();
+	fragColor = clamp(fragColor, 0.0, 1.0);
+	if (fragColor.a <= 0.0)
+		discard;
+	vec4 scene = texelFetch(uScene, ivec2(gl_FragCoord.xy), 0);
+	fragColor = vec4(sceneOver(scene.rgb, fragColor), scene.a);
+}
+#endif

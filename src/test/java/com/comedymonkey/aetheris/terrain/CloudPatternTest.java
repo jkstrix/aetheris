@@ -56,9 +56,9 @@ class CloudPatternTest {
 		assertTrue(renderer.contains("GlslPreprocessor.process(\"sky/clouds.frag\", shaders, Map.of(\"CLOUDS_HASHED\", \"\"))"));
 		assertTrue(renderer.contains("cloudPattern = device.createTexture(TextureDesc.of(\"clouds' pattern\", 256, 256, TextureFormat.R32F, MemoryCategory.ATMOSPHERE));"));
 		assertTrue(renderer.contains("if (CLOUD_PATTERN) read.add(bound(PassBindings.FOR_CLOUDS, 1, cloudPattern, layerSampler));"));
-		// (and into the float scene, review SH15, with the pass built for it as the switch above chose it)
+		// (and into the float scene, review SH15, with the pass built for it as the switch above chose it, for either stage)
 		assertTrue(renderer.contains("else device.drawFullscreenBlended(CLOUD_PATTERN ? cloudsProgram : cloudsHashedProgram,"));
-		assertTrue(renderer.contains("GlslPreprocessor.process(\"sky/clouds.frag\", shaders, withSceneFloat(CLOUD_PATTERN ? Map.of() : Map.of(\"CLOUDS_HASHED\", \"\")))"));
+		assertTrue(renderer.contains("GlslPreprocessor.process(\"sky/clouds.frag\", shaders, withScene(CLOUD_PATTERN ? Map.of() : Map.of(\"CLOUDS_HASHED\", \"\")))"));
 	}
 
 	/** GLSL's mod, in floats. */

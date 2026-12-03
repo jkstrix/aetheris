@@ -392,9 +392,17 @@ void main() {
 }
 #ifdef SCENE_FLOAT
 #undef main
+#ifdef SCENE_LIGHT
+// Where the float scene holds light (SCENE_LIGHT; review SH15, stage 2), it keeps the light the lit terrain's finished
+// colour stands for (lib/screen_fit.glsl).
+#include "lib/screen_fit.glsl"
+#endif
 void main() {
 	resolveMain();
 	sceneColor = clamp(fragColor, 0.0, 1.0);
+#ifdef SCENE_LIGHT
+	sceneColor.rgb = screenUnfit(sceneColor.rgb);
+#endif
 	// (screenGrain is nought here, and says whether it was asked for: lib/screen_grain.glsl)
 	if (screenGrained)
 		fragColor.rgb += frameGrain();

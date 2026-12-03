@@ -71,6 +71,16 @@ final class PostChain {
 	private final GpuProgram foreignLightSceneProgram, bloomCompositeSceneProgram;
 	/** The float scene's taking back of what was drawn into the frame alone (foreign/take_back.frag); null while it is off. */
 	private final GpuProgram takeBackProgram;
+	/**
+	 * With the float scene holding light (TerrainRenderer.SCENE_LIGHT; null otherwise): bloom's gathering, which fits it to
+	 * the screen (bloom/bright.frag built with SCENE_LIGHT); the copy water looks through, fitted (util/scene_convert.frag),
+	 * and with glass blended in finished colour the copy that fits the float scene in place as well, and the pass that
+	 * turns it back to light after the blended pass; the copy kept for reflections, with the curve alone undone; and the
+	 * taking back once the world is drawn that fits the rest to the screen (foreign/take_back.frag built with SCENE_FINISH).
+	 */
+	private final GpuProgram bloomBrightSceneProgram, fittedCopyProgram, fittedBothProgram, unfitProgram, historySceneProgram, finishProgram;
+	/** Whether the picture kept for reflections was kept from the float scene holding light (TerrainRenderer.SCENE_LIGHT): the curve alone undone. */
+	private boolean historyInLight;
 	// what the game and mods drew over the terrain, copied aside to be relit the old way (FOREIGN_COPY)
 	private GpuTexture foreignColor, foreignDepth;
 	private GpuFramebuffer foreignTarget;
@@ -131,18 +141,35 @@ final class PostChain {
 			GlslPreprocessor.process("bloom/blur.frag", shaders, Map.of("HORIZONTAL", "")).source()));
 		this.bloomDownProgram = program(shaders, "bloom/blur down", "lib/fullscreen.vert", "bloom/blur.frag");
 		if (TerrainRenderer.SCENE_FLOAT) {
-			// (never with FOREIGN_COPY, which keeps the float scene off)
+			// (never with FOREIGN_COPY, which keeps the float scene off; with SCENE_LIGHT too where the float scene holds light)
 			this.foreignLightSceneProgram = device.createProgram(ProgramDesc.graphics(LIGHT_AROUND ? "foreign/light, light around, float scene" : "foreign/light, float scene",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 				GlslPreprocessor.process("foreign/light.frag", shaders,
-					TerrainRenderer.withFarShadows(TerrainRenderer.withSceneFloat(LIGHT_AROUND ? Map.of("LIGHT_AROUND", "") : Map.of()), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
+					TerrainRenderer.withFarShadows(TerrainRenderer.withScene(LIGHT_AROUND ? Map.of("LIGHT_AROUND", "") : Map.of()), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
 			this.bloomCompositeSceneProgram = device.createProgram(ProgramDesc.graphics("bloom/composite, float scene", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
-				GlslPreprocessor.process("bloom/composite.frag", shaders, TerrainRenderer.withSceneFloat(Map.of())).source()));
+				GlslPreprocessor.process("bloom/composite.frag", shaders, TerrainRenderer.withScene(Map.of())).source()));
 			this.takeBackProgram = device.createProgram(ProgramDesc.graphics("foreign/take back", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
-				GlslPreprocessor.process("foreign/take_back.frag", shaders, TerrainRenderer.withSceneFloat(Map.of())).source()));
+				GlslPreprocessor.process("foreign/take_back.frag", shaders, TerrainRenderer.withScene(Map.of())).source()));
 		} else {
 			this.foreignLightSceneProgram = this.bloomCompositeSceneProgram = this.takeBackProgram = null;
 		}
+		if (TerrainRenderer.SCENE_LIGHT) {
+			this.bloomBrightSceneProgram = sceneProgram(shaders, "bloom/bright, float scene", "bloom/bright.frag", Map.of());
+			this.fittedCopyProgram = sceneProgram(shaders, "util/scene convert, fitted", "util/scene_convert.frag", Map.of());
+			this.fittedBothProgram = TerrainRenderer.SCENE_LIGHT_GLASS ? null
+				: sceneProgram(shaders, "util/scene convert, fitted into both", "util/scene_convert.frag", Map.of("SCENE_GLASS_FINISHED", ""));
+			this.unfitProgram = TerrainRenderer.SCENE_LIGHT_GLASS ? null : sceneProgram(shaders, "util/scene convert, undone", "util/scene_convert.frag", Map.of("UNFIT", ""));
+			this.historySceneProgram = sceneProgram(shaders, "util/scene convert, for reflections", "util/scene_convert.frag", Map.of("HISTORY", ""));
+			this.finishProgram = sceneProgram(shaders, "foreign/take back, finishing", "foreign/take_back.frag", Map.of("SCENE_FINISH", ""));
+		} else {
+			this.bloomBrightSceneProgram = this.fittedCopyProgram = this.fittedBothProgram = this.unfitProgram = this.historySceneProgram = this.finishProgram = null;
+		}
+	}
+
+	/** A full-screen pass built for the float scene holding light (TerrainRenderer.withSceneLight). */
+	private GpuProgram sceneProgram(GlslPreprocessor.SourceLoader shaders, String name, String fragment, Map<String, String> defines) {
+		return device.createProgram(ProgramDesc.graphics(name, GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process(fragment, shaders, TerrainRenderer.withSceneLight(defines)).source()));
 	}
 
 	private GpuProgram program(GlslPreprocessor.SourceLoader shaders, String name, String vertex, String fragment) {
@@ -181,9 +208,11 @@ final class PostChain {
 		if (settings.bloom() <= 0 || !settings.engineLighting() || layerShown || !targets.fits(view))
 			return;
 		device.pushDebugGroup("bloom");
-		// (the float scene's alpha carries the relight's marks of what glows, as the frame's does: it was the frame's)
+		// (the float scene's alpha carries the relight's marks of what glows, as the frame's does: it was the frame's; where it
+		// holds light, TerrainRenderer.SCENE_LIGHT, it is fitted to the screen as it is read)
 		GpuTexture picture = scene ? targets.scene : targets.frameColor(view);
-		device.drawFullscreen(bloomBrightProgram, targets.bloomTarget[0], List.of(new TextureBinding(0, picture, layerSampler), new TextureBinding(1, targets.light, layerSampler),
+		boolean light = scene && TerrainRenderer.SCENE_LIGHT;
+		device.drawFullscreen(light ? bloomBrightSceneProgram : bloomBrightProgram, targets.bloomTarget[0], List.of(new TextureBinding(0, picture, layerSampler), new TextureBinding(1, targets.light, layerSampler),
 			new TextureBinding(2, targets.albedo, layerSampler), new TextureBinding(3, targets.sharedDepth, layerSampler), new TextureBinding(4, targets.depthCopy, layerSampler),
 			new TextureBinding(5, targets.handBefore, layerSampler), new TextureBinding(6, targets.blendedGlow, layerSampler)), uniforms);
 		// spread a little: across into the spare, down into "near"
@@ -196,8 +225,15 @@ final class PostChain {
 			device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(0, targets.bloom[1], lightmapSampler)), uniforms);
 			device.drawFullscreen(bloomDownProgram, targets.bloomTarget[1], List.of(new TextureBinding(0, targets.bloom[2], lightmapSampler)), uniforms);
 		}
-		device.drawFullscreenBlended(scene ? bloomCompositeSceneProgram : bloomCompositeProgram, scene ? targets.sceneTarget : null,
-			List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler), new TextureBinding(1, targets.bloom[1], lightmapSampler)), uniforms);
+		if (light) {
+			// (each pixel of the float scene read and drawn by the pass itself, which lays the glow over it as before)
+			device.readOwnPixels();
+			device.drawFullscreen(bloomCompositeSceneProgram, targets.sceneTarget, List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler),
+				new TextureBinding(1, targets.bloom[1], lightmapSampler), new TextureBinding(2, targets.scene, layerSampler)), uniforms);
+		} else {
+			device.drawFullscreenBlended(scene ? bloomCompositeSceneProgram : bloomCompositeProgram, scene ? targets.sceneTarget : null,
+				List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler), new TextureBinding(1, targets.bloom[1], lightmapSampler)), uniforms);
+		}
 		device.popDebugGroup();
 	}
 
@@ -249,19 +285,58 @@ final class PostChain {
 	}
 
 	/**
+	 * With the float scene holding light (TerrainRenderer.SCENE_LIGHT): copies it, fitted to the screen, into what is behind
+	 * the water, for the water to read as it always has (util/scene_convert.frag).
+	 *
+	 * @param both whether the float scene itself is fitted in place too (glass blended in finished colour,
+	 *             TerrainRenderer.SCENE_LIGHT_GLASS off), the blended pass then drawing into it as stage 1's does
+	 *             ({@link #unfitScene} turns it back after)
+	 */
+	void copyFitted(boolean both) {
+		List<TextureBinding> picture = bindings.textures();
+		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, targets.scene, layerSampler));
+		if (both) {
+			device.readOwnPixels();
+			device.drawFullscreen(fittedBothProgram, targets.behindWaterSceneTarget, picture, uniforms);
+		} else {
+			device.drawFullscreen(fittedCopyProgram, targets.behindWaterTarget, picture, uniforms);
+		}
+	}
+
+	/** Turns the float scene, fitted in place by {@link #copyFitted} for the blended pass, back to light (util/scene_convert.frag). */
+	void unfitScene() {
+		device.pushDebugGroup("the float scene back to light");
+		List<TextureBinding> picture = bindings.textures();
+		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, targets.scene, layerSampler));
+		device.readOwnPixels();
+		device.drawFullscreen(unfitProgram, targets.sceneTarget, picture, uniforms);
+		device.popDebugGroup();
+	}
+
+	/**
 	 * Keeps the picture as it stands now, with the solid world relit, the blended terrain drawn and the light in the air
 	 * laid over both, for the next frame's reflections to read; and the view it was drawn from, so a point can be found
 	 * in it again.
 	 *
 	 * @param hidden whether a layer of the G-buffer is shown in place of the picture, other than the reflections' own
-	 * @param scene  whether the picture is the float scene (TerrainRenderer.SCENE_FLOAT), kept in place of the game's frame
+	 * @param scene  whether the picture is the float scene (TerrainRenderer.SCENE_FLOAT), kept in place of the game's frame;
+	 *               where it holds light (SCENE_LIGHT), kept fitted to the screen with the curve alone undone
+	 *               (util/scene_convert.frag), which is what the reflections undid of the finished picture themselves, and
+	 *               which they then read as it is
 	 */
 	void keepHistory(TerrainRenderer.View view, RendererSettings settings, boolean hidden, boolean scene) {
 		historyValid = false;
 		if (!settings.reflections() || !settings.engineLighting() || hidden || !targets.fits(view))
 			return;
 		timings.begin(TerrainRenderer.HISTORY);
-		copyFrame(scene ? targets.scene : targets.frameColor(view), targets.historyTarget);
+		historyInLight = scene && TerrainRenderer.SCENE_LIGHT;
+		if (historyInLight) {
+			List<TextureBinding> picture = bindings.textures();
+			picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, targets.scene, layerSampler));
+			device.drawFullscreen(historySceneProgram, targets.historyTarget, picture, uniforms);
+		} else {
+			copyFrame(scene ? targets.scene : targets.frameColor(view), targets.historyTarget);
+		}
 		timings.end(TerrainRenderer.HISTORY);
 		// (without its jitter: a point is found again in the kept picture where it was, not where that frame's shift put it)
 		previousViewProjection.set(frame.steady(view));
@@ -376,18 +451,35 @@ final class PostChain {
 	}
 
 	/**
+	 * Once the world is drawn, where the float scene holds light (TerrainRenderer.SCENE_LIGHT; TerrainRenderer.finishedScene):
+	 * takes back into it what was drawn into the frame alone since it was fitted, and fits the rest of it to the screen,
+	 * every pixel (foreign/take_back.frag built with SCENE_FINISH). Each pixel of the float scene reads itself.
+	 */
+	void finishScene(TerrainRenderer.View view) {
+		device.pushDebugGroup("the float scene takes back the frame, and is fitted");
+		device.readOwnPixels();
+		device.drawFullscreen(finishProgram, targets.sceneTarget, List.of(new TextureBinding(0, targets.frameColor(view), layerSampler),
+			new TextureBinding(1, targets.scene, layerSampler)), uniforms);
+		device.popDebugGroup();
+	}
+
+	/**
 	 * Puts the hand's light while it is relit (uPyramid.w, and the block and sky light in the fourth numbers of
 	 * uSunDirection and uSunColor, over what the sun put there) and the picture kept for reflections (uPreviousViewProjection,
 	 * uReflection) in the frame's block. Called once the sun's numbers are in it.
+	 *
+	 * @param readsLight whether the passes this is for read the picture kept for reflections as the float scene holding light
+	 *                   keeps it (TerrainRenderer.SCENE_LIGHT): it is read only where it was kept that way, and a picture kept
+	 *                   the other way (by a frame that did not take the float scene, or did) is not read
 	 */
-	void putUniforms(ByteBuffer u, TerrainRenderer.View view, RendererSettings settings) {
+	void putUniforms(ByteBuffer u, TerrainRenderer.View view, RendererSettings settings, boolean readsLight) {
 		u.putFloat(FrameUniforms.PYRAMID + 12, handBlockLight >= 0 ? 1 + 2 * (settings.heldReach() > 0 ? settings.heldSides() : 0) + Math.min(settings.heldReach(), 15) / 16 : 0);
 		if (handBlockLight >= 0)
 			u.putFloat(FrameUniforms.SUN_DIRECTION + 12, handBlockLight).putFloat(FrameUniforms.SUN_COLOR + 12, handSkyLight);
 		previousViewProjection.get(FrameUniforms.PREVIOUS_VIEW_PROJECTION, u);
 		u.putFloat(FrameUniforms.REFLECTION, (float) (view.cameraX() - previousX)).putFloat(FrameUniforms.REFLECTION + 4, (float) (view.cameraY() - previousY))
 			.putFloat(FrameUniforms.REFLECTION + 8, (float) (view.cameraZ() - previousZ))
-			.putFloat(FrameUniforms.REFLECTION + 12, historyValid && settings.reflections() && settings.engineLighting() ? 1 : 0);
+			.putFloat(FrameUniforms.REFLECTION + 12, historyValid && historyInLight == readsLight && settings.reflections() && settings.engineLighting() ? 1 : 0);
 	}
 
 	/** Lets go of the copy's textures (with the G-buffer). */
@@ -453,5 +545,8 @@ final class PostChain {
 			bloomCompositeSceneProgram.close();
 			takeBackProgram.close();
 		}
+		for (GpuProgram each : new GpuProgram[] {bloomBrightSceneProgram, fittedCopyProgram, fittedBothProgram, unfitProgram, historySceneProgram, finishProgram})
+			if (each != null)
+				each.close();
 	}
 }

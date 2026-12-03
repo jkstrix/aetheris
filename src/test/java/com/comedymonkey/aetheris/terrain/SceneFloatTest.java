@@ -45,10 +45,25 @@ import com.comedymonkey.aetheris.testing.GlslCompiling;
  * with the SCENE_FLOAT parts taken out, and the line markers (which only say where a line came from), the text of each
  * pass, as each switch that changes its defines builds it, is the same to the character. And the renderer, with the
  * switch off, makes nothing of the float scene and builds no pass with SCENE_FLOAT.
+ * <p>
+ * Stage 2 (TerrainRenderer.SCENE_LIGHT: the float scene holding light) is held the same way: its parts are written between
+ * {@code #ifdef SCENE_LIGHT} (or SCENE_GLASS_FINISHED, or SCENE_FINISH) and its {@code #else} or {@code #endif}, in the
+ * files above and in the shared libraries they include, and in three files that had no SCENE_FLOAT part before (bloom's
+ * gathering, the light in the air laid over by depth, and the stretch), whose text from before stage 2 is kept in
+ * scene-light-golden. Every variant either stage builds compiles, and the sums of lib/screen_fit.glsl are held by
+ * ScreenFitTest.
  */
 class SceneFloatTest {
-	/** A pass as its class builds it today: the shader file and the defines (as each switch that changes them makes them). */
-	private record Case(String path, Map<String, String> defines) {}
+	/**
+	 * A pass as its class builds it today: the shader file and the defines (as each switch that changes them makes them),
+	 * and the folder its text from before is kept in (scene-float-golden from before stage 1, scene-light-golden from
+	 * before stage 2).
+	 */
+	private record Case(String path, Map<String, String> defines, String golden) {
+		Case(String path, Map<String, String> defines) {
+			this(path, defines, "scene-float-golden");
+		}
+	}
 
 	/** Every pass with a SCENE_FLOAT variant, as built today with the defaults and with each switch that changes its defines. */
 	private static final List<Case> CASES = List.of(
@@ -79,11 +94,19 @@ class SceneFloatTest {
 		new Case("foreign/light.frag", Map.of("LIGHT_AROUND", "")),
 		new Case("foreign/light.frag", Map.of("FOREIGN_COPY", "")),
 		new Case("foreign/light.frag", Map.of("FOREIGN_COPY", "", "LIGHT_AROUND", "")),
-		new Case("foreign/light.frag", Map.of("FAR_SHADOWS", "", "FAR_SHADOW_UNIT", "13")));
+		new Case("foreign/light.frag", Map.of("FAR_SHADOWS", "", "FAR_SHADOW_UNIT", "13")),
+		// stage 2's: bloom's gathering, the light in the air laid over by depth, and the stretch it is laid over with
+		// otherwise (-Daetheris.airByDepth=false; also the upscaler's stretch)
+		new Case("bloom/bright.frag", Map.of(), "scene-light-golden"),
+		new Case("sky/air_over.frag", Map.of(), "scene-light-golden"),
+		new Case("util/blit.frag", Map.of(), "scene-light-golden"));
 
 	private static final Path GOLDEN = Path.of(System.getProperty("aetheris.mainSources")).getParent().getParent()
-		.resolve("test/resources/com/comedymonkey/aetheris/terrain/scene-float-golden");
-	private static final Pattern SCENE_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+SCENE_FLOAT\\s*$");
+		.resolve("test/resources/com/comedymonkey/aetheris/terrain");
+	/** The float scene's own names, each asked of by #ifdef or #ifndef alone: stage 1's and stage 2's. */
+	private static final String SCENE_NAMES = "SCENE_(FLOAT|LIGHT|GLASS_FINISHED|FINISH)";
+	private static final Pattern SCENE_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + SCENE_NAMES + "\\s*$"),
+		SCENE_NAME = Pattern.compile("\\b" + SCENE_NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");
 	private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*$"), ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*$"),
 		ENDIF = Pattern.compile("^\\s*#\\s*endif\\b.*$"), LINE = Pattern.compile("^\\s*#\\s*line\\b.*$");
@@ -92,8 +115,9 @@ class SceneFloatTest {
 	void withoutSceneFloatEveryPassIsWhatTheDriverWasGivenBeforeToTheCharacter() throws IOException {
 		for (Case pass : CASES) {
 			String now = GlslPreprocessor.process(pass.path(), GlslCompiling.FILES, pass.defines()).source();
-			String before = golden(pass.path());
-			assertFalse(before.contains("SCENE_FLOAT"), pass.path() + ": the text kept from before SH15 knows nothing of the float scene");
+			String before = golden(pass);
+			assertFalse(before.contains(pass.golden().equals("scene-float-golden") ? "SCENE_FLOAT" : "SCENE_LIGHT"),
+				pass.path() + ": the text kept from before knows nothing of what came after it");
 			List<String> nowLines = withoutSceneFloat(body(now), pass), beforeLines = withoutSceneFloat(body(before), pass);
 			for (int i = 0; i < Math.min(nowLines.size(), beforeLines.size()); i++)
 				if (!nowLines.get(i).equals(beforeLines.get(i)))
@@ -107,12 +131,39 @@ class SceneFloatTest {
 	void everyPassBuiltForTheFloatSceneCompiles() {
 		GlslCompiling.ready();
 		for (Case pass : CASES)
-			compiles(pass.path(), TerrainRenderer.withSceneFloat(pass.defines()));
+			if (pass.golden().equals("scene-float-golden"))
+				compiles(pass.path(), TerrainRenderer.withSceneFloat(pass.defines()));
 		// and the float scene's own passes: its fitting to the frame, and its taking back of what was drawn into the frame alone
 		compiles("util/fit.frag", TerrainRenderer.withSceneFloat(Map.of()));
 		compiles("foreign/take_back.frag", TerrainRenderer.withSceneFloat(Map.of()));
 		// and its cut to the window's colour once it has been brought up to the window's size (upscale.Upscaler.quantise)
 		compiles("util/quantise.frag", Map.of());
+	}
+
+	/**
+	 * Every pass built for the float scene holding light (stage 2) compiles: each of stage 1's passes as each switch builds
+	 * it, and the blended pass with glass blended in finished colour too; the three passes stage 2 adds a variant of; and
+	 * its own passes: the conversions of util/scene_convert.frag, the taking back that finishes the float scene, the fit.
+	 */
+	@Test
+	void everyPassBuiltForTheFloatSceneHoldingLightCompiles() {
+		GlslCompiling.ready();
+		for (Case pass : CASES) {
+			if (pass.defines().containsKey("FOREIGN_COPY"))
+				continue; // (the relight by way of a copy keeps the float scene off)
+			compiles(pass.path(), TerrainRenderer.withSceneLight(pass.defines()));
+			if (pass.path().equals("terrain/forward.frag")) {
+				Map<String, String> finished = new java.util.HashMap<>(TerrainRenderer.withSceneLight(pass.defines()));
+				finished.put("SCENE_GLASS_FINISHED", "");
+				compiles(pass.path(), finished);
+			}
+		}
+		compiles("foreign/light.frag", TerrainRenderer.withSceneLight(Map.of("LIGHT_AROUND", "", "FAR_SHADOWS", "", "FAR_SHADOW_UNIT", "13")));
+		compiles("util/fit.frag", TerrainRenderer.withSceneLight(Map.of()));
+		compiles("foreign/take_back.frag", TerrainRenderer.withSceneLight(Map.of()));
+		compiles("foreign/take_back.frag", TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")));
+		for (Map<String, String> conversion : List.of(Map.<String, String>of(), Map.of("SCENE_GLASS_FINISHED", ""), Map.of("UNFIT", ""), Map.of("HISTORY", "")))
+			compiles("util/scene_convert.frag", TerrainRenderer.withSceneLight(conversion));
 	}
 
 	@Test
@@ -153,8 +204,11 @@ class SceneFloatTest {
 		assertTrue(programs.size() > 20 && textures.size() > 10, "the renderer was built and its targets made: " + programs.size() + " programs, " + textures.size() + " textures");
 		for (ProgramDesc program : programs) {
 			assertFalse(program.label().contains("float scene"), program.label());
-			for (String source : program.sources().values())
+			for (String source : program.sources().values()) {
 				assertFalse(source.contains("#define SCENE_FLOAT"), program.label() + " is built with SCENE_FLOAT");
+				assertFalse(source.contains("#define SCENE_LIGHT"), program.label() + " is built with SCENE_LIGHT");
+			}
+			assertFalse(program.label().contains("scene convert") || program.label().contains("quantise"), program.label());
 		}
 		for (TextureDesc texture : textures) {
 			assertFalse(texture.label().equals("g-buffer/scene"), "the float scene's target is made");
@@ -165,9 +219,9 @@ class SceneFloatTest {
 			assertFalse(framebuffer.label().contains("float scene"), framebuffer.label());
 	}
 
-	/** The text of a shader file preprocessed before SH15 with no defines (each pass's own defines are only lines before the first marker). */
-	private static String golden(String path) throws IOException {
-		try (InputStream in = new GZIPInputStream(Files.newInputStream(GOLDEN.resolve(path.replace('/', '-') + ".gz")))) {
+	/** The text of a shader file preprocessed before SH15, or before its stage 2, with no defines (each pass's own defines are only lines before the first marker). */
+	private static String golden(Case pass) throws IOException {
+		try (InputStream in = new GZIPInputStream(Files.newInputStream(GOLDEN.resolve(pass.golden()).resolve(pass.path().replace('/', '-') + ".gz")))) {
 			return new String(in.readAllBytes(), StandardCharsets.UTF_8);
 		}
 	}
@@ -183,7 +237,8 @@ class SceneFloatTest {
 	/**
 	 * The lines as the driver compiles them without SCENE_FLOAT: what stands between {@code #ifdef SCENE_FLOAT} and its
 	 * {@code #else} or {@code #endif} taken out (and the directives themselves), what stands in an
-	 * {@code #ifndef SCENE_FLOAT} kept, and the line markers left out. SCENE_FLOAT is to be asked of in no other way.
+	 * {@code #ifndef SCENE_FLOAT} kept, and the line markers left out. SCENE_FLOAT is to be asked of in no other way. The
+	 * same for stage 2's names (SCENE_NAMES).
 	 */
 	private static List<String> withoutSceneFloat(List<String> lines, Case pass) {
 		// for each open conditional: whether it asks of SCENE_FLOAT, and whether its lines are kept
@@ -199,11 +254,11 @@ class SceneFloatTest {
 				continue;
 			}
 			if (OTHER_IF.matcher(line).matches()) {
-				assertFalse(line.contains("SCENE_FLOAT"), pass + ": SCENE_FLOAT is asked of by #ifdef or #ifndef alone: " + line);
+				assertFalse(SCENE_NAME.matcher(line).find(), pass + ": the float scene's names are asked of by #ifdef or #ifndef alone: " + line);
 				open.push(new boolean[] {false, true});
 			} else if (ELIF.matcher(line).matches()) {
 				assertFalse(open.isEmpty() || open.peek()[0], pass + ": no #elif in a SCENE_FLOAT conditional: " + line);
-				assertFalse(line.contains("SCENE_FLOAT"), pass + ": SCENE_FLOAT is asked of by #ifdef or #ifndef alone: " + line);
+				assertFalse(SCENE_NAME.matcher(line).find(), pass + ": the float scene's names are asked of by #ifdef or #ifndef alone: " + line);
 			} else if (ELSE.matcher(line).matches()) {
 				assertFalse(open.isEmpty(), pass + ": an #else with no conditional");
 				if (open.peek()[0]) {
@@ -215,7 +270,7 @@ class SceneFloatTest {
 				if (open.pop()[0])
 					continue;
 			} else {
-				assertFalse(keeping && line.contains("SCENE_FLOAT"), pass + ": SCENE_FLOAT outside a conditional of its own: " + line);
+				assertFalse(keeping && SCENE_NAME.matcher(line).find(), pass + ": a name of the float scene outside a conditional of its own: " + line);
 			}
 			if (keeping)
 				kept.add(line);

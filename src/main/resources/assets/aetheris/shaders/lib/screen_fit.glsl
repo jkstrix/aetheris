@@ -1,0 +1,70 @@
+// The float scene holding light (review SH15, stage 2; TerrainRenderer.SCENE_LIGHT): what the engine's passes keep in
+// the float scene is the light a pixel stands for, not its finished colour, and the picture is fitted to the screen from
+// it where it is read. The fit is lib/lighting.glsl's toScreen to the letter: the curve that eases bright values up to
+// white (1 - exp(-light x exposure), then the gamma), and the look's grade over it (lib/look.glsl, lookGrade). Undone, the
+// grade first and then the curve, a finished colour gives the light it stood for, and fitted again that light gives the
+// same colour back (within half a step of the eight bits wherever the grade can be undone: the test
+// terrain.ScreenFitTest holds these sums, written again in Java, to that). Every pass that writes the float scene still
+// works out its finished colour as it always did, with its maths unchanged, and keeps that colour undone; every pass that
+// reads it fits first. Needs lib/terrain_frame.glsl first; built only with SCENE_LIGHT, after a shader's own includes.
+
+#include "lib/sky.glsl"
+
+// The curve alone, and undone: the light a colour on the curve stood for. Below nought both go on as the mirror image of
+// what they are above it: by day the grade tints black a little blue-violet, so a black the grade did not make (a block's
+// cracks, a shadow the game draws) is a colour a little below nought before it, and a light a little below nought in the
+// float scene. Undone with a floor under what is left of the light's range a tenth of lib/reflection.glsl's fromScreen's,
+// so that white comes back within a hundredth of a step (with fromScreen's, a ninth); the brightest light it gives is
+// about 9.2 over the exposure.
+vec3 screenCurve(vec3 light) {
+	return sign(light) * pow(1.0 - exp(-abs(light) * uTime.z), vec3(1.0 / 2.2));
+}
+
+vec3 screenUncurve(vec3 curved) {
+	return sign(curved) * -log(max(1.0 - pow(min(abs(curved), vec3(1.0)), vec3(2.2)), vec3(1.0e-4))) / uTime.z;
+}
+
+// A finished colour with the curve alone undone, exactly as lib/reflection.glsl's fromScreen undoes it (the same floor):
+// the picture kept for reflections, which they used to undo so themselves (util/scene_convert.frag, HISTORY).
+vec3 screenUncurveAsReflected(vec3 finished) {
+	return -log(max(1.0 - pow(clamp(finished, 0.0, 1.0), vec3(2.2)), vec3(1.0e-3))) / uTime.z;
+}
+
+// The look's grade undone. The grade is near the identity (a little contrast, a little colour, a tint that goes with the
+// brightness), so a colour that grades to this one is found by a few steps of taking off what the grade put on, each
+// leaving a tenth or so of the last one's error: three as if the grade were never held to the screen's range
+// (lib/look.glsl, lookGradeOpen), which would crawl where it is held, and one more by the grade as it is, by its slope
+// there (where it is held, only the share the look's amount leaves of the colour as it was moves it). Looked for between
+// a quarter below nought (see screenCurve) and white. By day the grade cannot make every colour: it takes some of the
+// blue out of the brightest whites (white itself grades to 1, 1, 0.93 or so at the look's full amount at noon), so a
+// white it did not make (the sun's glare, the tops of clouds, snow the game draws) comes back with a little less blue,
+// the nearest the grade can make.
+vec3 lookUngrade(vec3 graded) {
+	float amount = uLook.x * lookSky();
+	if (amount <= 0.0)
+		return graded;
+	float day = lookDay();
+	vec3 s = graded;
+	for (int i = 0; i < 3; i++)
+		s = clamp(s + graded - mix(s, lookGradeOpen(s, day), amount), -0.25, 1.0);
+	vec3 g = lookGradeOpen(s, day);
+	vec3 slope = (1.0 - amount) + amount * vec3(greaterThan(g, vec3(0.0))) * vec3(lessThan(g, vec3(1.0)));
+	return clamp(s + (graded - mix(s, clamp(g, 0.0, 1.0), amount)) / max(slope, vec3(0.15)), -0.25, 1.0);
+}
+
+// A light fitted to the screen: lib/lighting.glsl's toScreen.
+vec3 screenFit(vec3 light) {
+	return lookGrade(screenCurve(light));
+}
+
+// The light a finished colour stood for: the fit undone.
+vec3 screenUnfit(vec3 finished) {
+	return screenUncurve(lookUngrade(clamp(finished, 0.0, 1.0)));
+}
+
+// A pass that lays a colour over the picture as the frame's blending did (src x alpha + picture x (1 - alpha)), drawing
+// into the float scene and reading its own pixel there: the picture fitted, the colour laid over it in finished colour as
+// it always was, and the result undone. Its look is then the look it had.
+vec3 sceneOver(vec3 light, vec4 over) {
+	return screenUnfit(mix(screenFit(light), over.rgb, over.a));
+}

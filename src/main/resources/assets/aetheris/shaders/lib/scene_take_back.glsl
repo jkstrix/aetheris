@@ -5,11 +5,16 @@
 // no longer the float scene so cut (by more than half a step of the eight bits, and a little for the float scene's own
 // rounding in sixteen bits), the frame is what the picture is, and the float scene takes it. The frame may have the grain
 // or not: the sky has always had it, the passes that write the picture only as -Daetheris.screenGrain says.
+// Where the float scene holds light (SCENE_LIGHT; review SH15, stage 2), it is fitted to the screen before it is compared
+// (lib/screen_fit.glsl, which a shader built so includes first).
 // For fragment shaders built with SCENE_FLOAT that include lib/terrain_frame.glsl and lib/screen_grain.glsl.
 
 const float TAKE_BACK_STEP = 0.6 / 255.0;
 
 bool takenBack(vec4 frame, vec4 scene) {
+#ifdef SCENE_LIGHT
+	scene.rgb = screenFit(scene.rgb);
+#endif
 	vec4 grained = clamp(vec4(scene.rgb + screenGrainAlways(), scene.a), 0.0, 1.0);
 	vec4 plain = clamp(vec4(scene.rgb + frameGrain(), scene.a), 0.0, 1.0);
 	vec4 offGrained = abs(frame - grained), offPlain = abs(frame - plain);

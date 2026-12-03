@@ -199,8 +199,22 @@ void main() {
 #undef main
 // Built for the float scene (review SH15; TerrainRenderer.SCENE_FLOAT): what the pass writes is held to the range the
 // game's eight-bit frame held it to, so that it is laid over the picture as it was.
+// Where the float scene holds light (SCENE_LIGHT; review SH15, stage 2), the pass draws into it reading its own pixel
+// (TerrainRenderer says so to the device first), and lays its colour over the picture fitted to the screen, in finished
+// colour as the frame's blending did, keeping the result as light (lib/screen_fit.glsl, sceneOver): its look is as it
+// was. Where it lays nothing over the picture, the pixel is left as it is.
+#ifdef SCENE_LIGHT
+layout(binding = 2) uniform sampler2D uScene;
+#include "lib/screen_fit.glsl"
+#endif
 void main() {
 	cloudsMain();
 	fragColor = clamp(fragColor, 0.0, 1.0);
+#ifdef SCENE_LIGHT
+	if (fragColor.a <= 0.0)
+		discard;
+	vec4 scene = texelFetch(uScene, ivec2(gl_FragCoord.xy), 0);
+	fragColor = vec4(sceneOver(scene.rgb, fragColor), scene.a);
+#endif
 }
 #endif

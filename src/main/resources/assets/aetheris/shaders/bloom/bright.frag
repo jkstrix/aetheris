@@ -17,6 +17,11 @@ layout(binding = 4) uniform sampler2D uTerrainDepth;
 layout(binding = 5) uniform sampler2D uBeforeHand;
 // how much blended terrain glows (terrain/forward.frag's second output), which the G-buffer does not know
 layout(binding = 6) uniform sampler2D uBlendedGlow;
+#ifdef SCENE_LIGHT
+// (where uFrame is the float scene holding light, review SH15, stage 2: it is fitted to the screen as it is read, so what
+// is gathered is the finished colour it always was; lib/screen_fit.glsl)
+#include "lib/screen_fit.glsl"
+#endif
 
 in vec2 vScreen;
 
@@ -29,6 +34,9 @@ void main() {
 		for (int x = 0; x < 4; x++) {
 			ivec2 pixel = min(base + ivec2(x, y), size - 1);
 			vec4 frame = texelFetch(uFrame, pixel, 0);
+#ifdef SCENE_LIGHT
+			frame.rgb = screenFit(frame.rgb);
+#endif
 			// (where there is terrain its depth is under 1; the albedo's alpha was read only to ask that: review SH7)
 			float terrainDepth = texelFetch(uTerrainDepth, pixel, 0).r;
 			bool terrain = terrainDepth < 1.0 && texelFetch(uFrameDepth, pixel, 0).r >= terrainDepth - 3.0e-7;

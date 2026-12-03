@@ -55,6 +55,11 @@ layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 sceneColor;
 layout(binding = 14) uniform sampler2D uScene;
 #include "lib/screen_grain.glsl"
+#ifdef SCENE_LIGHT
+// (where the float scene holds light, SCENE_LIGHT: review SH15, stage 2; what is written into it is the light the colour
+// stands for, lib/screen_fit.glsl, and it is fitted to the screen before it is compared with the frame)
+#include "lib/screen_fit.glsl"
+#endif
 #include "lib/scene_take_back.glsl"
 #endif
 
@@ -99,7 +104,11 @@ void main() {
 		if (!takenBack(frame, texelFetch(uScene, pixel, 0)))
 			discard;
 		fragColor = frame;
+#ifdef SCENE_LIGHT
+		sceneColor = vec4(screenUnfit(frame.rgb), frame.a);
+#else
 		sceneColor = frame;
+#endif
 		return;
 	}
 #else
@@ -302,5 +311,8 @@ void main() {
 	fragColor = vec4(relit, 1.0 - 0.9 * glows);
 #ifdef SCENE_FLOAT
 	sceneColor = clamp(fragColor, 0.0, 1.0);
+#ifdef SCENE_LIGHT
+	sceneColor.rgb = screenUnfit(sceneColor.rgb);
+#endif
 #endif
 }

@@ -280,9 +280,38 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * write; and the fit, one pass over the frame. Off by default; {@code -Daetheris.sceneFloat=true} turns it on; with it
 	 * off nothing of it is made or built and every frame is drawn as before. It stays off with the relight by way of a
 	 * copy ({@code -Daetheris.relightCopy=true}, PostChain), which relights from a copy it cannot write the float scene
-	 * from. Read once.
+	 * from. Stage 2's switch ({@code -Daetheris.sceneLight=true}, SCENE_LIGHT) turns it on as well. Read once.
 	 */
-	static final boolean SCENE_FLOAT = Boolean.parseBoolean(System.getProperty("aetheris.sceneFloat", "false")) && !Boolean.getBoolean("aetheris.relightCopy");
+	static final boolean SCENE_FLOAT = (Boolean.parseBoolean(System.getProperty("aetheris.sceneFloat", "false")) || Boolean.getBoolean("aetheris.sceneLight"))
+		&& !Boolean.getBoolean("aetheris.relightCopy");
+	/**
+	 * Whether the float scene holds light, not finished colour (review SH15, stage 2; lib/screen_fit.glsl): every pass that
+	 * writes it still works out its finished colour with its maths unchanged, and keeps the light that colour stands for
+	 * (the fit undone: the look's grade, then the curve); every pass that reads it fits it to the screen first (the fit at
+	 * the end of the blended stage, util/fit.frag; the copy water looks through; bloom's gathering; the taking back of what
+	 * the game drew, which compares the frame with the float scene fitted). The light in the air, the clouds and bloom's
+	 * last step lay their colour over the picture by reading their own pixel of the float scene, fitting it, laying the
+	 * colour over in finished colour as the frame's blending did, and keeping that undone, so their look is as it was. The
+	 * picture kept for next frame's reflections is the finished picture with only the curve undone (what the reflections
+	 * undid of it themselves before, lib/reflection.glsl, fromScreen), so what is reflected looks as it did, and is read as
+	 * it is. Water is drawn whole in its own shader and is as it was. Glass and ice, whose layers the card blends over each
+	 * other and over the picture, are blended in light: the one change of look this stage cannot avoid
+	 * ({@code -Daetheris.sceneLightGlass=false} blends them in finished colour as before: SCENE_LIGHT_GLASS). What it
+	 * costs: the fit and its undoing at every pass that writes or reads the float scene (a few dozen operations a pixel);
+	 * the clouds, the light in the air and bloom's last step read their own pixel. Implies the float scene (SCENE_FLOAT),
+	 * whose switch it turns on; off by default, {@code -Daetheris.sceneLight=true} turns it on. With it off nothing of it
+	 * is built, and the float scene is stage 1's. Read once.
+	 */
+	static final boolean SCENE_LIGHT = SCENE_FLOAT && Boolean.getBoolean("aetheris.sceneLight");
+	/**
+	 * With the float scene holding light (SCENE_LIGHT): whether glass and ice are blended over the picture in light, as the
+	 * card blends them (true, the default), or in finished colour as before (false: {@code -Daetheris.sceneLightGlass=false}).
+	 * In finished colour, the float scene is fitted to the screen where the copy water looks through is taken
+	 * (util/scene_convert.frag), the blended pass draws into it as stage 1's does, and it is turned back to light after it;
+	 * what was brighter than the screen's white is lost where glass or water is drawn. One more pass over the frame in a
+	 * frame with glass or water in view. Read once.
+	 */
+	static final boolean SCENE_LIGHT_GLASS = SCENE_LIGHT && Boolean.parseBoolean(System.getProperty("aetheris.sceneLightGlass", "true"));
 
 	/**
 	 * Whether the float scene is on (SCENE_FLOAT), for what brings the picture up to the window's size once the world is
@@ -297,6 +326,33 @@ public final class TerrainRenderer implements AutoCloseable {
 	static Map<String, String> withSceneFloat(Map<String, String> defines) {
 		Map<String, String> more = new java.util.HashMap<>(defines);
 		more.put("SCENE_FLOAT", "");
+		return Map.copyOf(more);
+	}
+
+	/** A pass's defines with SCENE_FLOAT and SCENE_LIGHT added: those of its variant for the float scene holding light (SCENE_LIGHT). */
+	static Map<String, String> withSceneLight(Map<String, String> defines) {
+		Map<String, String> more = new java.util.HashMap<>(defines);
+		more.put("SCENE_FLOAT", "");
+		more.put("SCENE_LIGHT", "");
+		return Map.copyOf(more);
+	}
+
+	/** A pass's defines for the float scene as this run has it: holding light (SCENE_LIGHT) or finished colour (SCENE_FLOAT). */
+	static Map<String, String> withScene(Map<String, String> defines) {
+		return SCENE_LIGHT ? withSceneLight(defines) : withSceneFloat(defines);
+	}
+
+	/**
+	 * The blended pass's defines for the float scene as this run has it (the terrain's and the moving structures'): with the
+	 * float scene holding light and glass blended in finished colour (SCENE_LIGHT_GLASS off), SCENE_GLASS_FINISHED as well,
+	 * which draws into the float scene in finished colour as stage 1's pass does while still reading the reflections' copy
+	 * as it is kept in that stage.
+	 */
+	static Map<String, String> forwardSceneDefines(Map<String, String> defines) {
+		if (!SCENE_LIGHT || SCENE_LIGHT_GLASS)
+			return withScene(defines);
+		Map<String, String> more = new java.util.HashMap<>(withSceneLight(defines));
+		more.put("SCENE_GLASS_FINISHED", "");
 		return Map.copyOf(more);
 	}
 	private static final Comparator<Item> FARTHEST_FIRST = (a, b) -> Float.compare(b.distanceSquared, a.distanceSquared);
@@ -335,6 +391,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final GpuProgram forwardSceneProgram, resolveSceneProgram, skySceneProgram, cloudsSceneProgram, volumetricSceneProgram;
 	/** The float scene fitted to the game's frame, with the screen's grain (util/fit.frag); null while the switch is off. */
 	private final GpuProgram fitProgram;
+	/**
+	 * With the float scene holding light (SCENE_LIGHT): the light in the air laid over it reading its own pixel, with regard
+	 * to depth and stretched (sky/air_over.frag, util/blit.frag, built with SCENE_LIGHT); null otherwise.
+	 */
+	private final GpuProgram airOverSceneProgram, blitSceneProgram;
 	/** Whether the game is taking a panoramic screenshot, drawing the world six times over (setPanoramic): no frame of it takes the float scene. */
 	private boolean panoramic;
 	/**
@@ -689,20 +750,31 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (SCENE_FLOAT) {
 			// (each built as the one above it is, with SCENE_FLOAT added)
 			String fullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source();
+			// (and with SCENE_LIGHT too where the float scene holds light, but the light in the air at half size, which is
+			// laid over the float scene by a pass of its own)
 			this.forwardSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/forward, float scene",
 				GlslPreprocessor.process("terrain/forward.vert", shaders, Map.of()).source(),
-				GlslPreprocessor.process("terrain/forward.frag", shaders, withSceneFloat(forwardDefines())).source()));
+				GlslPreprocessor.process("terrain/forward.frag", shaders, forwardSceneDefines(forwardDefines())).source()));
 			this.resolveSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene", fullscreen,
-				GlslPreprocessor.process("terrain/resolve.frag", shaders, withSceneFloat(resolveDefines())).source()));
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, withScene(resolveDefines())).source()));
 			this.skySceneProgram = device.createProgram(ProgramDesc.graphics("sky/sky, float scene", fullscreen,
-				GlslPreprocessor.process("sky/sky.frag", shaders, withSceneFloat(Map.of())).source()));
+				GlslPreprocessor.process("sky/sky.frag", shaders, withScene(Map.of())).source()));
 			this.cloudsSceneProgram = device.createProgram(ProgramDesc.graphics("sky/clouds, float scene", fullscreen,
-				GlslPreprocessor.process("sky/clouds.frag", shaders, withSceneFloat(CLOUD_PATTERN ? Map.of() : Map.of("CLOUDS_HASHED", ""))).source()));
+				GlslPreprocessor.process("sky/clouds.frag", shaders, withScene(CLOUD_PATTERN ? Map.of() : Map.of("CLOUDS_HASHED", ""))).source()));
 			this.volumetricSceneProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene", fullscreen,
 				GlslPreprocessor.process("sky/volumetric.frag", shaders, withSceneFloat(HAZE_FROM_SKY ? Map.of("HAZE_FROM_SKY", "") : Map.of())).source()));
-			this.fitProgram = device.createProgram(ProgramDesc.graphics("util/fit", fullscreen, GlslPreprocessor.process("util/fit.frag", shaders, withSceneFloat(Map.of())).source()));
+			this.fitProgram = device.createProgram(ProgramDesc.graphics("util/fit", fullscreen, GlslPreprocessor.process("util/fit.frag", shaders, withScene(Map.of())).source()));
 		} else {
 			this.forwardSceneProgram = this.resolveSceneProgram = this.skySceneProgram = this.cloudsSceneProgram = this.volumetricSceneProgram = this.fitProgram = null;
+		}
+		if (SCENE_LIGHT) {
+			String fullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source();
+			this.airOverSceneProgram = device.createProgram(ProgramDesc.graphics("sky/air over, float scene", fullscreen,
+				GlslPreprocessor.process("sky/air_over.frag", shaders, withSceneLight(Map.of())).source()));
+			this.blitSceneProgram = device.createProgram(ProgramDesc.graphics("util/blit, float scene", fullscreen,
+				GlslPreprocessor.process("util/blit.frag", shaders, withSceneLight(Map.of())).source()));
+		} else {
+			this.airOverSceneProgram = this.blitSceneProgram = null;
 		}
 		this.motionProgram = program(shaders, "upscale/motion", "lib/fullscreen.vert", "upscale/motion.frag");
 		this.preparedText = new PreparedText(device, shaders);
@@ -1729,16 +1801,28 @@ public final class TerrainRenderer implements AutoCloseable {
 		device.drawFullscreen(scene ? volumetricSceneProgram : volumetricProgram, targets.shaftsTarget, asked, uniforms);
 		// laid over the frame, smoothed between its pixels (the lightmap's sampler is the one that blends neighbours); or with
 		// regard to depth (AIR_BY_DEPTH), each pixel read whole, with the depth the pass read
-		// (over the float scene in its place, where that is the picture: SCENE_FLOAT)
+		// (over the float scene in its place, where that is the picture: SCENE_FLOAT; where it holds light, SCENE_LIGHT, each
+		// pixel of it read and drawn by the pass itself, which lays the light in the air over it in finished colour)
 		GpuFramebuffer over = scene ? targets.sceneTarget : null;
+		boolean light = scene && SCENE_LIGHT;
 		List<TextureBinding> laid = textures();
+		if (light) {
+			laid.add(bound(PassBindings.FOR_BLIT, 2, targets.scene, layerSampler));
+			device.readOwnPixels();
+		}
 		if (AIR_BY_DEPTH) {
 			laid.add(bound(PassBindings.FOR_BLIT, 0, targets.shafts, layerSampler));
 			laid.add(bound(PassBindings.FOR_BLIT, 1, targets.sharedDepth, layerSampler));
-			device.drawFullscreenBlended(airOverProgram, over, laid, uniforms);
+			if (light)
+				device.drawFullscreen(airOverSceneProgram, over, laid, uniforms);
+			else
+				device.drawFullscreenBlended(airOverProgram, over, laid, uniforms);
 		} else {
 			laid.add(bound(PassBindings.FOR_BLIT, 0, targets.shafts, lightmapSampler));
-			device.drawFullscreenBlended(blitProgram, over, laid, uniforms);
+			if (light)
+				device.drawFullscreen(blitSceneProgram, over, laid, uniforms);
+			else
+				device.drawFullscreenBlended(blitProgram, over, laid, uniforms);
 		}
 		device.popDebugGroup();
 		timings.end(SHAFTS);
@@ -1772,8 +1856,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		read.add(bound(PassBindings.FOR_CLOUDS, 0, targets.sharedDepth, layerSampler));
 		if (CLOUD_PATTERN)
 			read.add(bound(PassBindings.FOR_CLOUDS, 1, cloudPattern, layerSampler));
-		// (into the float scene in the frame's place, where that is the picture: SCENE_FLOAT)
-		if (scene)
+		// (into the float scene in the frame's place, where that is the picture: SCENE_FLOAT; where it holds light, SCENE_LIGHT,
+		// each pixel of it read and drawn by the pass itself, which lays the cloud over it in finished colour)
+		if (scene && SCENE_LIGHT) {
+			read.add(bound(PassBindings.FOR_CLOUDS, 2, targets.scene, layerSampler));
+			device.readOwnPixels();
+			device.drawFullscreen(cloudsSceneProgram, targets.sceneTarget, read, uniforms);
+		} else if (scene)
 			device.drawFullscreenBlended(cloudsSceneProgram, targets.sceneTarget, read, uniforms);
 		else
 			device.drawFullscreenBlended(CLOUD_PATTERN ? cloudsProgram : cloudsHashedProgram, frameColourTarget(view), read, uniforms);
@@ -1959,11 +2048,19 @@ public final class TerrainRenderer implements AutoCloseable {
 				gatherTranslucent(view);
 			if (!items.isEmpty() || structures.anyBlended()) {
 				// water bends the view of what is behind it, so it needs that picture to read while it is itself being drawn
+				// (where the float scene holds light, SCENE_LIGHT, the copy is fitted to the screen as it is taken, so the water
+				// reads it as before; and with glass blended in finished colour, SCENE_LIGHT_GLASS off, the float scene too, which
+				// the blended pass then draws into as stage 1's does, and which is turned back to light after it)
 				if (targets.fits(view)) {
-					post.copyFrame(scene ? targets.scene : targets.frameColor(view), targets.behindWaterTarget);
+					if (scene && SCENE_LIGHT)
+						post.copyFitted(!SCENE_LIGHT_GLASS);
+					else
+						post.copyFrame(scene ? targets.scene : targets.frameColor(view), targets.behindWaterTarget);
 				}
 				// (the blended pass reads last frame's picture for its reflections; this frame's is kept once it has)
 				drawTranslucentSections(view, scene);
+				if (scene && SCENE_LIGHT && !SCENE_LIGHT_GLASS && targets.fits(view))
+					post.unfitScene();
 			}
 		} finally {
 			timings.end(BLENDED);
@@ -1993,8 +2090,10 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * of the game's eight-bit frame (review SH15; SCENE_FLOAT). What the game and other mods drew into the frame since the
 	 * float scene was fitted to it (particles, the weather, Veil's lights, the hand, the outlines of glowing creatures) is
 	 * taken back into the float scene first, where the frame is no longer the float scene so fitted (foreign/take_back.frag;
-	 * lib/scene_take_back.glsl). Only in a frame whose float scene was fitted to the frame named, with the targets still
-	 * made for it; null in any other, and always with the switch off, when nothing is done.
+	 * lib/scene_take_back.glsl). Where the float scene holds light (SCENE_LIGHT), the same pass fits the rest of it to the
+	 * screen, so that what is returned is the finished picture all the same (it is not read as light again this frame).
+	 * Only in a frame whose float scene was fitted to the frame named, with the targets still made for it; null in any
+	 * other, and always with the switch off, when nothing is done.
 	 *
 	 * @param colourHandle the colour the world was drawn into, at the render size, as a texture identifier in the graphics
 	 *                     API
@@ -2007,7 +2106,10 @@ public final class TerrainRenderer implements AutoCloseable {
 		try {
 			// (the frame's numbers as the float scene's passes read them: the hand's relighting has put its own in some)
 			writeUniforms(view, 0);
-			post.takeBack(view);
+			if (SCENE_LIGHT)
+				post.finishScene(view);
+			else
+				post.takeBack(view);
 		} finally {
 			scope.close();
 		}
@@ -2173,7 +2275,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		u.putFloat(FrameUniforms.PYRAMID, targets.pyramid == null ? 1 : targets.pyramid.width()).putFloat(FrameUniforms.PYRAMID + 4, targets.pyramid == null ? 1 : targets.pyramid.height())
 			.putFloat(FrameUniforms.PYRAMID + 8, targets.pyramidLevels);
 		// (the hand's light while it is relit, over the sun's fourth numbers; and the picture kept for reflections)
-		post.putUniforms(u, view, settings);
+		post.putUniforms(u, view, settings, SCENE_LIGHT && sceneFloat(view));
 		// How much of a day this is, by the game's own light from the sky and not by the sun's strength: at dawn the game's
 		// light is at its day level well before the sun is up to strength, and exposure that waited for the sun left the
 		// morning a quarter brighter than vanilla.
@@ -2459,6 +2561,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			cloudsSceneProgram.close();
 			volumetricSceneProgram.close();
 			fitProgram.close();
+		}
+		if (SCENE_LIGHT) {
+			airOverSceneProgram.close();
+			blitSceneProgram.close();
 		}
 		structures.close();
 		partOcclusion.close();
