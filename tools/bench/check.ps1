@@ -3,12 +3,23 @@
 # and three timed runs. Run it before a batch and after, then compare the two with check-compare.py.
 #
 #   powershell -File tools/bench/check.ps1 -Label batch1-before [-Places street-night,street-noon] [-Validation]
-#     [-Props aetheris.tlasRefit=false,aetheris.farTopLevel=false]
+#     [-Props aetheris.tlasRefit=false,aetheris.farTopLevel=false] [-Steady]
 #   python tools/bench/check-compare.py batch1-before batch1-after
+#   python -P tools/bench/steady-compare.py batch14-before batch14-after
 #
 # Results: run/check-results/<label>/ holds report.txt (every report line, by place), bench.txt (the timed runs) and
 # one PNG still a place. -Validation starts the game under Khronos's validation layer (-PvkValidation) and saves the
 # layer's messages as validation.txt; its timings are not to be compared with a run without it.
+#
+# Places in motion (batch 14): street-night-turn and lake-fly are the street at night and the lake, their still taken
+# standing as the place's own is, and then the camera turned (the dev remote's turn 30) or flown (fly 6) through each
+# timed run and through the report, put back where it started before each run so that every run sees the same. Not in
+# the default set; name them with -Places.
+#
+# -Steady (batch 14): at each place, after its still, sixteen more taken standing (<place>-steady-0 to 15, -SteadyGap
+# seconds apart), then the camera turned for two seconds and stopped, a still every frame from the stop
+# (<place>-settle-0 to 47) and one once it has settled (<place>-settled). steady-compare.py reports from them how much
+# the picture flickers standing still and how many frames it takes to settle after a turn.
 param(
 	[Parameter(Mandatory = $true)][string]$Label,
 	[string[]]$Places = @('street-night', 'street-night-west', 'street-noon', 'high-noon', 'lake', 'hills'),
@@ -21,7 +32,10 @@ param(
 	# settings for the whole run (name=value, as in the config file, e.g. tracedFarTerrain=false), set after the common ones
 	[string[]]$Sets = @(),
 	# system properties given when the game starts (name=value), for switches read only once
-	[string[]]$LaunchProps = @()
+	[string[]]$LaunchProps = @(),
+	# the steadiness stills at each place (see above), and the seconds between the sixteen taken standing
+	[switch]$Steady,
+	[double]$SteadyGap = 0.1
 )
 $LaunchProps = @($LaunchProps | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $Sets = @($Sets | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -74,7 +88,25 @@ $Definitions = [ordered]@{
 	# not in the default set: the lifetimes batch 4 changed, worked through in the street, for a run under -Validation
 	# (traced shadows off and on, DLSS with frame generation on and off, presenting off and on, twenty window sizes, the
 	# engine off and on twice), then the devices' objects and memory (vkmem) before its report
-	'toggles'           = "cmd time set 18000`ncmd tp @s -180.5 231.5 520.5 -90 10`nwait 5`nset tracedShadows false`nwait 3`nset tracedShadows true`nwait 5`nset dlss true`nset renderScale 67`nwait 8`nset frameGeneration true`nwait 8`nset frameGeneration false`nwait 3`nset dlss false`nset renderScale 100`nwait 3`nset presentThroughVulkan false`nwait 3`nset presentThroughVulkan true`nwait 3`n" + ((1..10 | ForEach-Object { "window 1600 900`nwait 1`nwindow 1920 1080`nwait 1" }) -join "`n") + "`nwindow 3840 2160`nwait 3`nengine off`nwait 3`nengine on`nwait 10`nengine off`nwait 3`nengine on`nwait 10`nvkmem"
+	# the street at night and the lake in motion (see above; $Motion has where each starts and what moves it)
+	'street-night-turn' = 'motion'
+	'lake-fly'          = 'motion'
+	'toggles'           ="cmd time set 18000`ncmd tp @s -180.5 231.5 520.5 -90 10`nwait 5`nset tracedShadows false`nwait 3`nset tracedShadows true`nwait 5`nset dlss true`nset renderScale 67`nwait 8`nset frameGeneration true`nwait 8`nset frameGeneration false`nwait 3`nset dlss false`nset renderScale 100`nwait 3`nset presentThroughVulkan false`nwait 3`nset presentThroughVulkan true`nwait 3`n" + ((1..10 | ForEach-Object { "window 1600 900`nwait 1`nwindow 1920 1080`nwait 1" }) -join "`n") + "`nwindow 3840 2160`nwait 3`nengine off`nwait 3`nengine on`nwait 10`nengine off`nwait 3`nengine on`nwait 10`nvkmem"
+}
+
+# the places in motion: the place each starts from, and the dev remote's lines that start and stop the motion
+$Motion = @{
+	'street-night-turn' = @{ Base = 'street-night'; Start = 'turn 30'; Stop = 'turn 0' }
+	'lake-fly'          = @{ Base = 'lake'; Start = 'fly 6'; Stop = 'fly 0' }
+}
+
+# The steadiness stills at a place (-Steady): sixteen standing, then a turn, its stop and the frames after it, and the
+# picture settled. (The dev remote runs one line a frame, so the stills after the stop are of consecutive frames.)
+function Steady-Lines([string]$Place) {
+	$gap = $SteadyGap.ToString([cultureinfo]::InvariantCulture)
+	$standing = (0..15 | ForEach-Object { "shot $Place-steady-$_`nwait $gap" }) -join "`n"
+	$settling = (0..47 | ForEach-Object { "shot $Place-settle-$_" }) -join "`n"
+	"$standing`nturn 30`nwait 2`nturn 0`n$settling`nwait 4`nshot $Place-settled"
 }
 
 function Game-Process {
@@ -151,8 +183,18 @@ try {
 	}
 	foreach ($place in $Places) {
 		Write-Host "  $place"
-		$benches = (1..$Repeats | ForEach-Object { "bench $place-r$_ $Frames" }) -join "`n"
-		Run-Script $place "$($Definitions[$place])`nwaitfarsettled 180`nwait 8`nreport $place`nshot $place`n$benches"
+		$steadyLines = if ($Steady) { "`n$(Steady-Lines $place)" } else { '' }
+		if ($Motion.ContainsKey($place)) {
+			# the still standing, at the start; then each run from that start with the motion going, the first with the
+			# report taken in motion before it; and back to the start at the end
+			$m = $Motion[$place]
+			$from = $Definitions[$m.Base]
+			$benches = (1..$Repeats | ForEach-Object { "$from`nwait 3`n$($m.Start)`nwait 2`n$(if ($_ -eq 1) { "report $place`n" })bench $place-r$_ $Frames`n$($m.Stop)" }) -join "`n"
+			Run-Script $place "$from`nwaitfarsettled 180`nwait 8`nshot $place$steadyLines`n$benches`n$from"
+		} else {
+			$benches = (1..$Repeats | ForEach-Object { "bench $place-r$_ $Frames" }) -join "`n"
+			Run-Script $place "$($Definitions[$place])`nwaitfarsettled 180`nwait 8`nreport $place`nshot $place$steadyLines`n$benches"
+		}
 	}
 } finally {
 	Stop-Game

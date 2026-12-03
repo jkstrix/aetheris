@@ -113,6 +113,16 @@ final class FrameRays {
 	 * once. And whether the steadied picture the starts would read was made last frame, at this size.
 	 */
 	static final boolean SETTLED_SUN_RAYS = Boolean.parseBoolean(System.getProperty("aetheris.settledSunRays", "true"));
+	/**
+	 * For measuring only, never for playing (batch 14, 14.0): the tracer is told of no lamps, so the frame's rays send no
+	 * lamp ray at all, and what the lamps' rays cost is the difference from a run without it. The lamps then light as if
+	 * nothing stood in their way, or not at all where their steadied share is read, so the picture is wrong while it is on.
+	 * Off by default; {@code -Daetheris.devNoLampRays=true}, or the dev remote's {@code prop aetheris.devNoLampRays true},
+	 * turns it on. Read every frame.
+	 */
+	static boolean noLampRays() {
+		return Boolean.getBoolean("aetheris.devNoLampRays");
+	}
 	private boolean sunSteadied;
 	/** Bounced light gathered over time, likewise two pictures turn about; and how strong it is (0 for none). */
 	private final GpuTexture[] gatheredBounce = new GpuTexture[2];
@@ -381,7 +391,8 @@ final class FrameRays {
 				device.readTexture(blocks, 0, pixels);
 				sunTracer.setAtlas(pixels, blocks.width(), blocks.height());
 			}
-			int lit = Math.min(lights.lightCount, 63);
+			// (none at all while measuring without them: noLampRays)
+			int lit = noLampRays() ? 0 : Math.min(lights.lightCount, 63);
 			for (int i = 0; i < lit; i++) {
 				tracerLights[i * 4] = (float) (lights.lightPlace[i * 3] - view.cameraX());
 				tracerLights[i * 4 + 1] = (float) (lights.lightPlace[i * 3 + 1] - view.cameraY());
@@ -471,9 +482,11 @@ final class FrameRays {
 				makeTracedMaps(maps);
 			// the sun's answer and the colour glass gave it, steadied over time (shaders/trace/denoise.frag)
 			steadyTurn ^= 1;
+			timings.begin(TerrainRenderer.SUN_STEADY);
 			device.drawFullscreen(traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(0, tracedLight, layerSampler),
 				new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, steadySun[steadyTurn ^ 1], lightmapSampler),
 				new TextureBinding(3, steadyTint[steadyTurn ^ 1], lightmapSampler)), uniforms);
+			timings.end(TerrainRenderer.SUN_STEADY);
 			sunSteadied = true;
 			// (the bounced light's pictures are held only while it is gathered; switched on again, it starts from none, as
 			// after a change of the frame's size)
@@ -481,9 +494,11 @@ final class FrameRays {
 				closeBounce();
 			if (bounced != null) {
 				ensureBounce();
+				timings.begin(TerrainRenderer.BOUNCE_GATHER);
 				device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], List.of(new TextureBinding(0, bounced, layerSampler),
 					new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler),
 					new TextureBinding(3, targets.normal, layerSampler)), uniforms);
+				timings.end(TerrainRenderer.BOUNCE_GATHER);
 			}
 			// the lamps' answers, while they are still in the tracer's image: steadied for the lighting pass, and kept aside
 			// for the light in the air, which is drawn after the late rays have taken the image over

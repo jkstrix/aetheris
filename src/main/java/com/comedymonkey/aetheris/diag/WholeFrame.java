@@ -153,7 +153,11 @@ public final class WholeFrame {
 	public static final int VK_RAYS_BUILDS = PARTS.define("structures built", Kind.VULKAN, "rays");
 	public static final int VK_RAYS_SHAPES = PARTS.define("entities' and parts' structures", Kind.VULKAN, "rays");
 	public static final int VK_RAYS_TOP = PARTS.define("top level", Kind.VULKAN, "rays");
-	public static final int VK_RAYS_TRACE = PARTS.define("frame rays", Kind.VULKAN, "rays");
+	// (the frame's rays in three, batch 14's 14.0: the lamps' kept pictures made (gfx.vk.LampKeeping), the mirrored and bounced
+	// rays where they are sent apart, and the sun's and lamps' rays; together they are what the report called "frame rays")
+	public static final int VK_RAYS_LAMP_PICTURES = PARTS.define("frame rays: lamp pictures", Kind.VULKAN, "rays");
+	public static final int VK_RAYS_MIRRORED = PARTS.define("frame rays: mirrored and bounced", Kind.VULKAN, "rays");
+	public static final int VK_RAYS_TRACE = PARTS.define("frame rays: sun and lamps", Kind.VULKAN, "rays");
 	public static final int VK_RAYS_MAPS = PARTS.define("sun maps", Kind.VULKAN, "rays");
 	public static final int VK_LATE = PARTS.define("late rays", Kind.VULKAN, "late rays");
 	public static final int VK_DLSS = PARTS.define("DLSS", Kind.VULKAN, "DLSS");
