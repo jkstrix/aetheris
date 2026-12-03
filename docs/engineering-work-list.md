@@ -361,7 +361,7 @@ The two small bugs, looked into 2026-12-03:
     frame is off the screen. The same happens in vanilla Minecraft started full screen with a 4K window size. The owner's
   choice: the dev game's `fml.toml` set to 1920x1080, no change in Aetheris (a `-PdevSize=3840x2160` run puts it back).
 
-### Batch 15: in progress 2026-12-03
+### Batch 15: done 2026-12-03; SH15 on by default, its cost to bring down
 
 Before figures: the check on `2f53c3e` (`run/check-results/batch15-before`): street at night 87 to 96 fps, west 85,
 noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB, the card's heap 4,450 to 4,500 MB.
@@ -399,7 +399,23 @@ noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB,
   bloom keep the real brightness of lamps, lava and the sun; glass and ice then blend in light, which changes the
   approved glass look while it is on (a fallback keeps glass on finished colour). Unquantised colour into DLSS, the
   temporal upscaler and motion blur with them. Design: the fit after bloom, before the game's particles and hand, the
-  crossing and frame generation (their looks are defined on finished colour). Stage 1 being built.
+  crossing and frame generation (their looks are defined on finished colour). Built: Stage 1 (`a922046`, `e55f19b`,
+  `a151113`), Stage 2 (`c1064aa` unquantised colour into DLSS, the temporal upscaler and motion blur; `c0e3b6c` the
+  float scene holds light; `2c68d66` the light above the screen's white; `d9770da` bloom in light, strength 0.75 a
+  first choice). The owner, in play with Stage 2 on: "a much more natural bloom and feel, I love it"; on by default
+  since (`d709f69`); `-Daetheris.sceneLight=false` gives the picture as before SH15 (unit tests run so). Known: by day
+  with the look on, a white the grade did not make (glare, cloud tops, snow) comes back with up to 18 steps less blue.
+- **Measuring switches read once: use `-LaunchProps`, not `-Props`.** The check's `-Props` sets a property in the
+  running game; SH15's switches are read when the renderer's class loads, so the "switch on" runs `sh15s1-on` and
+  `sh15s2-on` had it only partly on, and the 1 to 2% read from them was wrong.
+- **The batch test** (`batch15-after2` on `d709f69`, SH15 on by default, against `batch15-before16`; a first run after
+  the rebuild, `batch15-after`, read the same): high noon 143.0 to 132.7 fps (-7.2%), hills 144.6 to 133.7 (-7.5%), lake
+  129.7 to 120.3 (-7.2%), street at night 93.4 to 88.8 (-4.9%), west 83.1 to 81.1 (-2.4%), noon 95.4 to 91.2 (-4.4%);
+  the engine's GPU time at high noon 4.31 to 4.85 ms, of which the sky 0.05 to 0.45 ms (the fit undone at every pixel
+  of a full-screen pass: several evaluations of the grade), the lighting pass +0.10, clouds +0.07, haze +0.09, the
+  history copy 0.09; the card's heap 4,897 to 5,288 MB (+391; TR11's -199 inside it). TR11 alone was level (above).
+  So SH15 Stage 2 costs about 0.5 ms at 4K and 400 MB: to bring down (the sky first) against the 4K 200 fps budget.
+  Also seen in these runs: the first check after a rebuild reads about 5% slow (shader caches); run twice.
 
 ### Batch 13: merged and measured 2026-12-03
 
