@@ -382,6 +382,11 @@ class TerrainTest {
 	}
 
 	private static float firstTranslucentHeight(FakeDevice device, TerrainStreamer streamer) {
+		// (the regions the blended meshes are also kept in hold the same, each section once: SectionRegions)
+		java.util.Map<Long, GeometryArena.Range> all = new java.util.HashMap<>(), byRegion = new java.util.HashMap<>();
+		streamer.forEachTranslucent((section, range, vertices) -> all.put(section, range));
+		streamer.forEachTranslucentIn((x, y, z) -> true, (section, range, vertices) -> assertEquals(null, byRegion.put(section, range)));
+		assertEquals(all, byRegion);
 		float[] height = new float[1];
 		streamer.forEachTranslucent((section, range, vertices) -> {
 			ByteBuffer read = ByteBuffer.allocateDirect(TerrainVertex.BYTES).order(ByteOrder.nativeOrder());

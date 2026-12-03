@@ -142,6 +142,23 @@ follows whichever side is slower: with traced shadows off the frame was 6.0 ms, 
 so expect the GPU to become the limit somewhere near 7 to 8 ms (125 to 140 fps) at 32 chunks and 1080p. That is worth
 measuring after A, with the camera still and turning.
 
+## Built (2026-12-03), not yet measured in the game
+
+Each its own commit on this branch; unit tests pass after each.
+
+- **A** (`9be65a3`): `GfxDevice.drawIndexedIndirectRuns`, several indirect draws with what they share bound once and
+  only their vertex buffer, records and commands changing; the culled solid sections drawn with it (one draw of runs per
+  ring and kind), and the blended sections too, the two ray passes' a mesh buffer at a time (`submit`, `byBuffer`). The
+  main blended pass keeps its farthest-first order. The device-level "bind only what changed" was done this way, as an
+  explicit draw of runs, rather than as a record of what is bound that every other call would have to keep true.
+- **B**: `integration.GameSectionWalk` and a wrap of the `listIterator` call in `LevelRenderer.renderSectionLayer`:
+  while the engine draws the terrain, the visible sections with any geometry at all are found once a frame and every
+  layer's walk is given those. This is wider than the Sable plots alone, so it is right whatever has geometry (the
+  moment after the engine switches on, before the game has rebuilt its sections, included), and the game still asks each
+  about each layer. `compileSections` was left as it is.
+- **C**: `terrain.SectionRegions`, the blended sections kept also in regions of 8x8x8 sections; the gather tests each
+  region's box and looks only at the sections of those in view.
+
 ## To measure again
 
 Dev remote, in a running game (`tools/dev-game.sh run <name>` with these on standard input):

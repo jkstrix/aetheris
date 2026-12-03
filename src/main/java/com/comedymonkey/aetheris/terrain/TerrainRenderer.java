@@ -2459,10 +2459,24 @@ public final class TerrainRenderer implements AutoCloseable {
 		gatherX = view.cameraX();
 		gatherY = view.cameraY();
 		gatherZ = view.cameraZ();
-		terrain.forEachTranslucent(gatherVisitor);
+		// (only the sections of regions whose box is in view are looked at: review of the CPU at 32 chunks, change C)
+		terrain.forEachTranslucentIn(regionInView, gatherVisitor);
 		gatheredMatrix.set(seen);
 		blendedGathered = true;
 	}
+
+	/**
+	 * Whether a region of blended sections (TerrainStreamer.forEachTranslucentIn), given the section coordinates of its
+	 * lowest corner, may be in the view being gathered for: its box, from its lowest section's lowest corner to its highest
+	 * section's highest, each widened as a section's own box is (gather), so that every section gather would take is in a
+	 * region this lets through.
+	 */
+	private final SectionRegions.RegionTest regionInView = (sectionX, sectionY, sectionZ) -> {
+		float x = (float) (sectionX * 16.0 - gatherX), y = (float) (sectionY * 16.0 - gatherY), z = (float) (sectionZ * 16.0 - gatherZ);
+		float last = (TerrainStreamer.BLENDED_REGION_SIDE - 1) * 16f;
+		return frustum.testAab(x + TerrainVertex.POSITION_MIN, y + TerrainVertex.POSITION_MIN, z + TerrainVertex.POSITION_MIN,
+			x + last + TerrainVertex.POSITION_MAX, y + last + TerrainVertex.POSITION_MAX, z + last + TerrainVertex.POSITION_MAX);
+	};
 
 	/** The view the blended sections in items were gathered for this frame (gatherTranslucent); not set until they are. */
 	private final Matrix4f gatheredMatrix = new Matrix4f();
