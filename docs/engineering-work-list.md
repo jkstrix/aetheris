@@ -466,7 +466,8 @@ noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB,
 **Open items, sorted 2026-12-03:** every box still unticked once the batch records were read against each one;
 the rest are ticked above as done or settled from those records.
 - Section 2, next in order:
-  - item 1: the table of each traced feature switched off and on, three alternations (the whole-frame part is taken)
+  - item 1: the table of each traced feature switched off and on, three alternations (the whole-frame part is taken).
+    Taken 2026-12-03, under item 1
   - item 3: open while RT-A3 and LMP14 are
   - RT-A3: set aside in batch 1; needs a whole-scene change signal, to be taken up with refitting
   - LMP14: the lighting pass's half (SH9's record decoded on the CPU; widens the frame's uniform block)
@@ -487,7 +488,8 @@ the rest are ticked above as done or settled from those records.
   - RT-A11: bounce's 75-texel gather (item 12)
 - Section 6, larger structural work:
   - item 16: opacity micromaps, open while LMP7 and RT-A6 are
-  - LMP7: set aside in batch 9; a forest reading first, then a micromap per texture mapping if it pays
+  - LMP7: set aside in batch 9; a forest reading first, then a micromap per texture mapping if it pays. The reading,
+    2026-12-03 (under item 16): it pays, up to 1.2 ms of the frame's rays in a dense forest
   - RT-A6: the same as LMP7
 - Section 7, low value now:
   - RT-A9 (one structure per region): left here by batch 15's measurement (0.1 to 0.2 ms at 32 chunks)
@@ -874,7 +876,32 @@ are compared on stills against the exact path and then given to the owner to wat
 
 ## 2. Next, in order
 
-- [ ] **1. A baseline table at the worst case** (roadmap item 0)
+- [x] **1. A baseline table at the worst case** (roadmap item 0)
+  Done 2026-12-03: the whole frame in batch 1's table, and below each traced feature off and on. One game on `3d08c4d`
+  at native 3840x2160, the street at night from its west end looking east (the check's `street-night` place and common
+  settings), everything on; a warm-up of two benches first, then for each setting a dev-remote script of `set` off,
+  `wait 6`, `report`, `bench 600`, `set` on, the same, three times over (`waitfarsettled 60` after each change of
+  `tracedShadows` and `tracedFarTerrain`, which remake structures). Means of three; within each three the whole-frame
+  GPU time spread 0.04 ms or less, but for one `tracedShadows` on run with a hitch (0.69). Everything on: 91.4 fps, GPU
+  10.94 ms, Vulkan's work 3.05 ms (frame rays 2.38, late rays 0.35, sun maps 0.16, top level 0.12), the rays' OpenGL
+  passes 0.49 ms. Recorded here, not in `docs/phases/`.
+
+  | Setting, off against on | fps off / on | GPU ms off / on | What it costs on | Where it goes |
+  |---|---|---|---|---|
+  | Traced Shadows (`tracedShadows`; off is the shadow maps) | 164.2 / 90.4 | 6.09 / 11.16 | **5.07 ms** | Vulkan's work 3.09 (frame rays 2.44, late rays 0.35, sun maps 0.16, top level 0.12); the rays' OpenGL passes 0.48; OpenGL held for Vulkan 3.75 in all |
+  | Bounced light (`tracedBounce` 0 against 100) | 96.8 / 91.3 | 10.33 / 10.94 | **0.61 ms** | frame rays 0.35; the bounce's OpenGL passes 0.21; resolve 0.03 |
+  | Light Through Glass (`tracedRefraction`) | 96.0 / 91.3 | 10.40 / 10.95 | **0.55 ms** | frame rays 0.41, late rays 0.12 |
+  | Flywheel's traced shadows (`flywheelShadows`) | 93.6 / 91.4 | 10.67 / 10.95 | **0.27 ms** | frame rays 0.24 (the street's Create machines) |
+  | Traced Far Terrain (`tracedFarTerrain`) | 93.0 / 91.4 | 10.75 / 10.95 | **0.20 ms** | frame rays 0.11, top level 0.06, late rays 0.02 |
+  | Traced reflections (`tracedReflections`) | 92.9 / 91.5 | 10.76 / 10.94 | **0.18 ms** | late rays 0.16 (0.20 to 0.35), frame rays 0.02 |
+  | Bounced Light Rays (`tracedBounceRays` 4 against 1) | 92.6 / 91.4 | 10.82 / 10.93 | 0.11 ms | frame rays 0.13 |
+  | Lamp Rays (`tracedLampRays` 2 against 1) | 91.3 / 91.5 | 10.96 / 10.92 | -0.04 ms: 2 saves nothing | at 2 the frame rays are 0.12 less, but the lamps' pass 0.06 and resolve 0.09 more |
+  | Faint Lamp Rays (`tracedFaintLamps` 2 against 1) | 90.2 / 91.5 | 11.06 / 10.93 | -0.12 ms: 2 costs more | at 2 the frame rays are 0.13 more (as RT30 found) |
+
+  So at the worst case the tracer is 5.1 of the frame's 10.9 ms. Of its parts that can be switched off, bounce and light
+  through glass are the dearest (0.6 and 0.55 ms), and the two settings meant to thin the lamps' rays do not pay here.
+  What OpenGL is held for is about 0.6 ms more than Vulkan's own work (item 14). In a dense forest by day the bounce
+  costs 1.3 to 1.4 ms and the whole tracer 4.2 to 4.3 (item 16's reading).
   - **Now.** No whole-frame report has been recorded at native 3840x2160 since the optimisation pass. Spot figures for
     the frame's rays exist, but there is no table of the whole frame, part by part, on both clocks. The RT28 note says
     figures drift by 2 ms and more between sessions.
@@ -1263,8 +1290,36 @@ a default without the owner.
   - **Gain.** Up to 0.2 ms for the lamps (the project's own `lampMeasure 8` bound). The gain for sun and bounce rays in
     forests is unmeasured, so take a forest reading first.
   - **Also free.** `NO_DUPLICATE_ANY_HIT` is needed for stained glass but not for quads with holes.
+  - **The forest reading, 2026-12-03.** A dark forest in the check world (found from the region files' leaves: x -500 to
+    -1000, z 0 to -650), at noon: from above (`tp -552.5 110 -40.5 90 35`, canopy filling the view)
+    and on the floor under the canopy (`tp -867.5 70 -599.5 90 5`). There is no switch that counts leaves as solid, so
+    the game's own one was used: Fast graphics draws leaves in the solid layer, so the tracer gets them as quads
+    without holes, met as opaque and never sent to the shader. Two games on `5c2ea09`, one after the other: Fast
+    (`graphicsMode:0`), then Fancy as played. At each place far terrain settled, 30 s more, a warm-up bench, `report`,
+    two benches of 600 frames, `report`; the means. The lake, which has next to no leaves in view, is the control: it
+    read the same in both games, so the difference is the leaves alone.
+
+    | Place | Leaves | fps | GPU ms | Vulkan's work ms | Frame rays ms | Sun maps ms |
+    |---|---|---|---|---|---|---|
+    | Lake (control) | with holes / solid | 122.9 / 123.5 | 8.15 / 8.12 | 1.89 / 1.87 | 1.34 / 1.33 | 0.17 / 0.17 |
+    | Forest from above | with holes / solid | 108.2 / 134.4 | **9.19 / 7.44** | 2.68 / 1.36 | **2.12 / 0.92** | 0.26 / 0.12 |
+    | Forest floor | with holes / solid | 131.5 / 148.7 | **7.62 / 6.74** | 2.63 / 1.81 | **2.09 / 1.42** | 0.28 / 0.13 |
+
+    Switched off and on three times in each game (means; Fancy against Fast): traced shadows cost 4.26 against 2.95 ms
+    of GPU from above and 4.16 against 3.47 on the floor; bounced light 1.35 against 0.88 from above and 1.42 against
+    1.06 on the floor, its rays 0.91 against 0.47 and 0.94 against 0.63 ms.
+  - **Verdict: it pays, by RT-A6's own bar.** RT-A6 said to leave it "if the frame's rays there are no dearer than over
+    the lake". They are 0.8 ms dearer (2.12 and 2.09 against 1.34 ms), and with the leaves solid the excess is gone
+    (0.92 and 1.42). Quads with holes cost the tracer 1.3 ms of Vulkan's work from above and 0.8 on the floor (frame rays
+    1.2 and 0.7, sun maps 0.14 and 0.15), 1.75 and 0.9 ms of the whole frame: from above the gap between 108 and 134
+    fps. That is far beyond the 0.2 ms bound for the lamps in the street. It is an upper bound for micromaps: solid
+    leaves also stop a ray at the first leaf, where with micromaps it still passes through the clear parts, and the
+    four-state form still asks the shader at edge texels. So micromaps would get a part of 0.8 to 1.3 ms at 4K in a
+    forest, nothing in the street. Worth building, measured at these two places, with batch 9's conditions kept (a
+    micromap per distinct texture mapping, "unknown" wherever the shader has a rule of its own, indices from the
+    mesher, rebuilt on an atlas change); judged by the forest's frame rays and sun maps lines.
   - [ ] **LMP7** Quads with holes could be answered by the acceleration structure itself (opacity micromaps) (Ray tracing; risk Medium, difficulty High)
-  - [ ] **RT-A6** Leaves and plants are alpha-tested in the ray loop, seven buffer reads and an atlas read a candidate (Ray tracing; risk Medium, difficulty High). Effect unproven: reproduce before fixing.
+  - [ ] **RT-A6** Leaves and plants are alpha-tested in the ray loop, seven buffer reads and an atlas read a candidate (Ray tracing; risk Medium, difficulty High). Effect unproven: reproduce before fixing. (Reproduced 2026-12-03: in a dense forest at noon quads with holes cost up to 1.2 ms of the frame's rays at 4K; the reading above.)
 - [x] **17. Refit the TLAS and the entity sets** (roadmap item 14)
   - **TLAS (RT-A2).**
     - It is built in full every frame with `PREFER_FAST_TRACE`: 0.17–0.20 ms at about 4,400 instances, probably near
