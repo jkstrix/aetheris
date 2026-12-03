@@ -391,7 +391,7 @@ noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB,
 - **Focus in the full screen** (the owner's report: the pause menu comes back each time it is closed, until alt-tab):
   the hand-over hid a focus given back from the game, or told it the focus was lost on a mid-change reading. Fixed
   (`ceb8df0`): the game is told the window's real focus after the hand-over, and corrected (one log line) if it ever
-  believes otherwise while the compositor shows the full screen. For the owner to confirm in play.
+  believes otherwise while the compositor shows the full screen. The owner, after playing in full screen: "it's fixed".
 - **SH15:** the owner chose the full change, both stages in this batch, behind switches, off by default. Stage 1
   (`-Daetheris.sceneFloat`): the engine's passes keep finished colour in an RGBA16F target of their own, rounded to 8
   bits with one grain at the end of the engine's passes (no steps in reflections, no banding in haze, deep water and
