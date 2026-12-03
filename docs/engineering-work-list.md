@@ -449,6 +449,56 @@ noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB,
   cut the second output's cost (tried, taken out). Next: the lake's extra half millisecond (water in light, its
   reflections), and the sky's second output.
 
+**Open items, sorted 2026-12-03:** every box still unticked once the batch records were read against each one;
+the rest are ticked above as done or settled from those records.
+- Section 2, next in order:
+  - item 1: the table of each traced feature switched off and on, three alternations (the whole-frame part is taken)
+  - item 3: open while RT-A3 and LMP14 are
+  - RT-A3: set aside in batch 1; needs a whole-scene change signal, to be taken up with refitting
+  - LMP14: the lighting pass's half (SH9's record decoded on the CPU; widens the frame's uniform block)
+- Section 3, the review's neutral findings:
+  - TR4: the three uploads of the same list and the "level fluid tops only" mark
+  - SH6: the rest of the whole-frame numbers worked out at every pixel
+  - SH9: the lamp record decoded once (with LMP14)
+  - FAR17: the far shadow map's bias by polygon offset
+  - INT-5: the near-entity time budget (a picture change)
+  - VK7: part (c), DLSS started on a worker (time the start first)
+  - SH3: a linear distance in the G-buffer, not done (medium risk, effect unproven)
+- Section 5, changes to the picture:
+  - LMP20: fast-spinning parts cast a blurred, part shadow (with item 10)
+  - item 10: one denoising framework, DLSS Ray Reconstruction as an option (batch 14)
+  - item 11: resampled lamp selection (ReSTIR DI) as a setting (batch 14)
+  - LMP8: a few lamps a pixel chosen by weight, with resampling (item 11)
+  - item 12: spatiotemporal reuse for bounce (batch 14)
+  - RT-A11: bounce's 75-texel gather (item 12)
+- Section 6, larger structural work:
+  - item 16: opacity micromaps, open while LMP7 and RT-A6 are
+  - LMP7: set aside in batch 9; a forest reading first, then a micromap per texture mapping if it pays
+  - RT-A6: the same as LMP7
+- Section 7, low value now:
+  - RT-A9 (one structure per region): left here by batch 15's measurement (0.1 to 0.2 ms at 32 chunks)
+  - blended-terrain occlusion
+  - far terrain's commands built on the GPU
+  - compacting hidden Flywheel instances
+  - moving render-thread CPU work to workers
+  - a material ID table and bindless textures on the OpenGL side
+  - a general suballocator in VD
+  - skipping vanilla's `SectionCompiler` walk
+- Section 8, technical debt:
+  - TR13: the texture-unit numbers still to name, and the motion vectors' flags still in the renderer
+  - TD16: the ray tracer, DLSS and presenting still in `gfx.vk`; terrain and far.render still depend on each other
+  - TD18: the captures and the exposure meter still keep their own static resets
+  - H1: where the test world `run/saves/RT Test` is kept (the owner's decision)
+- Section 10, research:
+  - R-1.2: vanilla core shaders and post chains extracted
+  - R-9.1, R-9.2: Veil's shader rewriting order and composite alpha
+  - R-10.3: Aeronautics' balloon overlay and levitite look (E5)
+- Section 11, later by the owner's decision:
+  - O7: the new settings screen, last
+  - FR4: far terrain's detail distance on the video screen (with O7)
+  - O4: styling the Nether
+  - O6: styling the End
+
 ### Batch 13: merged and measured 2026-12-03
 
 **Reviewed by the owner, 2026-12-03:** "The game currently looks great": batch 13's look switches (SH19, SH2, FR2,
@@ -970,7 +1020,7 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 - [x] **INT-3** One renderer that throws switches the capture off for every entity (or block entity) for the session, and other mods' renderers are run outside the pass they were written for (Correctness; risk Low, difficulty Low-Med)
 - [x] **INT-1** The Flywheel backend extends Flywheel's internal classes, with no version pin and no guard where Flywheel calls it (Correctness; risk Low, difficulty Low)
 - [x] **FAR4** A patch's quads for the ray scene can be replaced by older ones (Correctness; risk Low, difficulty Low)
-- [ ] **SH2** The lighting pass darkens ambient light by a face direction taken from depth differences, which is wrong along every outline (Correctness; risk Low, difficulty Low)
+- [x] **SH2** The lighting pass darkens ambient light by a face direction taken from depth differences, which is wrong along every outline (Correctness; risk Low, difficulty Low) (batch 13, `3291c2a`; `-Daetheris.outlineAmbient`, off by default, reviewed 2026-12-03)
 - [x] **TD2** `FarGenDev` is documented as a working measuring switch and is wired to nothing (Correctness; risk Low, difficulty Low)
 - [x] **TR2** The tracer's copy of the block atlas is not taken again when the game re-stitches the atlas (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 - [x] **LMP1** A lamp is known to the keeping by a place rebuilt from single-precision numbers (Correctness; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
@@ -988,7 +1038,7 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 Each is built as a setting, compared on stills against the exact path, and offered to the owner in motion. None becomes
 a default without the owner.
 
-- [ ] **8. Faint lamps asked in turn (the cheaper step)** (roadmap item 6)
+- [x] **8. Faint lamps asked in turn (the cheaper step)** (roadmap item 6) (batch 11: LMP6 and LMP4 built as settings, SH13 measured and reverted)
   - **Now.** RT30: Faint Lamp Rays at its second value now costs more than it saves, because it relied on the walk.
   - **Change (LMP6).**
     - A lamp that gives a rough surface less than a fiftieth of its lamps' unshadowed light is asked one frame in four,
@@ -1001,10 +1051,10 @@ a default without the owner.
     street). It overlaps item 5 and is not to be added to it.
   - **Why P1 although 5 is larger.** It is M effort, it reuses existing machinery, it fixes a dead setting (RT30), and it
     gives O7 a position before item 5 exists. If item 5 lands, this rule can stay as the fallback for its exact lamps.
-  - [ ] **LMP6** A rule for Faint Lamp Rays that saves rays: faint lamps asked in turn (Ray tracing; risk Medium, difficulty Medium)
-  - [ ] **LMP4** Every pixel asks every lamp in reach, though the lighting reads at most eight of them there (Ray tracing; risk Medium, difficulty High)
-  - [ ] **SH13** Medium win: the light in the air asks all 63 lamps at every pixel, and reads its drift noise at steps far closer than the drifts (Shader; risk Low, difficulty Medium)
-- [ ] **9. Settled sun pixels skip the edge ray** (roadmap item 7)
+  - [x] **LMP6** A rule for Faint Lamp Rays that saves rays: faint lamps asked in turn (Ray tracing; risk Medium, difficulty Medium) (batch 11, `237419e`; the setting Faint Lamp Rays at Faint in Turn, All by default at the owner's decision of 2026-12-02)
+  - [x] **LMP4** Every pixel asks every lamp in reach, though the lighting reads at most eight of them there (Ray tracing; risk Medium, difficulty High) (batch 11, `7e7eb74`; `-Daetheris.unlistedLampsInTurn`, off by default at the owner's decision, `9598589`: no measurable ray time saved)
+  - [x] **SH13** Medium win: the light in the air asks all 63 lamps at every pixel, and reads its drift noise at steps far closer than the drifts (Shader; risk Low, difficulty Medium) (settled in batch 11: measured 0.2 ms slower on the card, reverted at the owner's decision, `bda0089`)
+- [x] **9. Settled sun pixels skip the edge ray** (roadmap item 7) (batch 12: RT-A5 and RT-A12 on by default)
   - **Now.** Every sunlit pixel sends the middle ray and an edge ray every frame, plus two more on a disagreement, and
     each arriving ray asks far terrain as well (`TS:3480-3499`). Up to four queries are spent to learn "lit".
   - **Change (RT-A5).** Send the edge ray only where last frame's steadied answer, reprojected, is not wholly lit or
@@ -1015,8 +1065,8 @@ a default without the owner.
     is small, but it is a change to an approved look, so it is a setting unless the owner passes it.
   - **Pairs with.** The sun disc is sampled with white noise (RT-A12). Blue noise or a low-discrepancy sequence would
     let the temporal filter converge faster for the same rays.
-  - [ ] **RT-A5** Every sunlit pixel sends two sun rays (and two far rays) every frame, settled or not (Ray tracing; risk Medium, difficulty Medium)
-  - [ ] **RT-A12** The sun's disc is sampled with white noise in time; a sequence would steady the edges sooner for nothing (Quality; risk Low, difficulty Low)
+  - [x] **RT-A5** Every sunlit pixel sends two sun rays (and two far rays) every frame, settled or not (Ray tracing; risk Medium, difficulty Medium) (batch 12, `483be8d`; `-Daetheris.settledSunRays`, on by default)
+  - [x] **RT-A12** The sun's disc is sampled with white noise in time; a sequence would steady the edges sooner for nothing (Quality; risk Low, difficulty Low) (batch 12, `bb54e8d`; `-Daetheris.sunDiscSequence`, on by default)
 - [x] **LMP18** Reported by the owner on 2026-12-02, and there "for a very long time, way before today" (not from the
   batches): in the street of lights, a lamp's soft shadow and pool flicker a lot in motion. Seen on a pillar's face beside
   a red lamp: the band from lit to shaded is a coarse speckle that changes from frame to frame, and the red pool on the
@@ -1106,24 +1156,24 @@ a default without the owner.
   - **Picture.** Changes the look of bounce light, so it is a setting. Build it after item 5, so the reservoir code and
     its tests are shared.
   - [ ] **RT-A11** Gathering bounced light reads 75 texels a pixel at full size (Shader; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
-- [ ] **13. The other findings that change the picture**
-  - [ ] **FAR10** The far shadow map is 128 MB that is kept while rays answer for it (Memory; risk Low, difficulty Low)
-  - [ ] **FAR16** How the scheme scales, and the two places it spends more than the picture needs (View distance; risk Medium, difficulty Low)
-  - [ ] **SH10** Medium win: the clouds' pattern is sixteen hashes wherever it is asked, and it never changes (Shader; risk Low, difficulty Medium)
-  - [ ] **SH11** Medium win: the sky is shaded at every pixel and then covered by terrain (Shader; risk Medium, difficulty Medium)
-  - [ ] **SH12** Medium win: every pixel of a creature reads fifty scattered places to guess its light level (Shader; risk Low-Med, difficulty Medium)
-  - [ ] **LMP12** Forming each lamp's ray does work the answer often does not need (Shader; risk Low, difficulty Low-Med)
-  - [ ] **LMP9** A lamp's picture uses 32 bits a texel for shares known to a forty-eighth (Memory; risk Low, difficulty Low)
+- [x] **13. The other findings that change the picture** (batches 11 to 13: each built or settled, below)
+  - [x] **FAR10** The far shadow map is 128 MB that is kept while rays answer for it (Memory; risk Low, difficulty Low) (batch 13, `b1f389c`; `-Daetheris.farShadowRelease`, on by default)
+  - [x] **FAR16** How the scheme scales, and the two places it spends more than the picture needs (View distance; risk Medium, difficulty Low) (batch 13, `757e343`; `-Daetheris.farLevelsByHeight`, off by default, reviewed 2026-12-03; part 2, coarser patches for rays, left to O7 at the owner's decision)
+  - [x] **SH10** Medium win: the clouds' pattern is sixteen hashes wherever it is asked, and it never changes (Shader; risk Low, difficulty Medium) (batch 13, `2932053`; `-Daetheris.cloudPattern`, on by default)
+  - [x] **SH11** Medium win: the sky is shaded at every pixel and then covered by terrain (Shader; risk Medium, difficulty Medium) (settled in batch 13, `def0ded`: measured no gain; `-Daetheris.skyWhereSeen`, left off)
+  - [x] **SH12** Medium win: every pixel of a creature reads fifty scattered places to guess its light level (Shader; risk Low-Med, difficulty Medium) (batch 13, `a919af4`; `-Daetheris.lightAround`, off by default, reviewed 2026-12-03)
+  - [x] **LMP12** Forming each lamp's ray does work the answer often does not need (Shader; risk Low, difficulty Low-Med) (batch 11, `0b23651`; `-Daetheris.lampPictureFirst`, on by default)
+  - [x] **LMP9** A lamp's picture uses 32 bits a texel for shares known to a forty-eighth (Memory; risk Low, difficulty Low) (batch 11, `6a4cf0a`; on by default, `-Daetheris.lampPictures16=true` for the old)
   - [x] **SH15** Architectural win: the picture is fitted to the screen in the lighting pass, so everything after it works on eight bits of finished colour (Shader; risk High, difficulty High)
-  - [ ] **SH16** Terrain, water, the haze and bloom are written to eight bits with no grain; only the sky has one (Quality; risk Low, difficulty Low)
-  - [ ] **SH17** The half-size light in the air is stretched over the frame without regard to depth (Quality; risk Low, difficulty Low-Med)
-  - [ ] **SH18** With DLSS or the temporal upscaler on, the engine's grains stand still, so the filter cannot smooth them (Quality; risk Low-Med, difficulty Low)
-  - [ ] **SH19** Far haze is one colour whatever the direction, and its thickness follows the view-distance setting (Quality; risk Medium, difficulty Medium)
-  - [ ] **SH20** Normal-mapped smooth surfaces have nothing to stop their highlights sparkling at a distance (Quality; risk Low, difficulty Low)
-  - [ ] **SH21** With DLSS off there is no anti-aliasing unless the temporal upscaler is switched on by hand (Quality; risk Low, difficulty Low)
-  - [ ] **LMP15** A ninth lamp reaching a cell gives it no light at all (Quality; risk Medium, difficulty Medium)
-  - [ ] **VK9** DLSS can be told which pixels have only the camera's motion (Quality; risk Low, difficulty Low)
-  - [ ] **INT-11** Creatures that give light are glow squids only (Quality; risk Low, difficulty Low) (dropped light-giving items now light their surroundings: `itemLights`, on by default since 2026-12-03)
+  - [x] **SH16** Terrain, water, the haze and bloom are written to eight bits with no grain; only the sky has one (Quality; risk Low, difficulty Low) (batch 12, `ff50d4e`; `-Daetheris.screenGrain`, on by default)
+  - [x] **SH17** The half-size light in the air is stretched over the frame without regard to depth (Quality; risk Low, difficulty Low-Med) (batch 12, `e3274bc`, `11d8db8`; `-Daetheris.airByDepth`, on by default at the owner's decision)
+  - [x] **SH18** With DLSS or the temporal upscaler on, the engine's grains stand still, so the filter cannot smooth them (Quality; risk Low-Med, difficulty Low) (batch 12, `e9f1c13`, `2e3cef7`; `-Daetheris.movingGrains`, on by default at the owner's decision)
+  - [x] **SH19** Far haze is one colour whatever the direction, and its thickness follows the view-distance setting (Quality; risk Medium, difficulty Medium) (batch 13, `5f8f5a8`; `-Daetheris.hazeFromSky`, off by default, reviewed 2026-12-03)
+  - [x] **SH20** Normal-mapped smooth surfaces have nothing to stop their highlights sparkling at a distance (Quality; risk Low, difficulty Low) (batch 12, `1b2a646`; `-Daetheris.normalRoughness`, on by default)
+  - [x] **SH21** With DLSS off there is no anti-aliasing unless the temporal upscaler is switched on by hand (Quality; risk Low, difficulty Low) (settled in batch 12: not wanted by the owner; the temporal upscaler stays a choice, `temporalUpscaler`)
+  - [x] **LMP15** A ninth lamp reaching a cell gives it no light at all (Quality; risk Medium, difficulty Medium) (batch 11, `5f2fc53`; `-Daetheris.crowdedLampsFarRule`, off by default, `d0dfa9b`, reviewed 2026-12-03)
+  - [x] **VK9** DLSS can be told which pixels have only the camera's motion (Quality; risk Low, difficulty Low) (batch 12, `9b6a6c1`, `15c1e8b`; `-Daetheris.dlssBiasMask`, on by default, approved by the owner)
+  - [x] **INT-11** Creatures that give light are glow squids only (Quality; risk Low, difficulty Low) (dropped light-giving items now light their surroundings: `itemLights`, on by default since 2026-12-03) (batch 13, `899207b`; `-Daetheris.moreCreatureLights`, off by default, reviewed 2026-12-03)
 
 ---
 
@@ -1188,10 +1238,10 @@ a default without the owner.
     - The VD generic path's all-commands barriers after each dispatch and layout change (`VD:1695-1698`, `VD:2434`)
       can name the real next stage.
   - **Gain.** Small, likely under 0.1 ms, but it is the generic doc's rule and costs little.
-- [ ] **19. Major findings of the review**
+- [x] **19. Major findings of the review** (batch 15: TR11 done, SH14 and RT-A9 settled)
   - [x] **TR11** A terrain vertex is 28 bytes, 11 of them the same at all four corners; mesh buffers on the CPU side are left to the collector (Memory; risk Medium, difficulty Med-High)
   - [x] **SH14** (settled 2026-12-03: the layout stays, as the review concludes) Architectural win: the G-buffer's layout, and what is spare in it (Shader; risk High, difficulty High)
-  - [ ] **RT-A9** One structure and one instance a section: the ray scene's per-frame cost grows with every loaded section (View distance; risk Medium, difficulty High). Effect unproven: reproduce before fixing.
+  - [x] **RT-A9** One structure and one instance a section: the ray scene's per-frame cost grows with every loaded section (View distance; risk Medium, difficulty High). Effect unproven: reproduce before fixing. (settled in batch 15: measured at a real 32 chunks, the top-level build 0.19 ms against the review's bar of about 1 ms; not built, left in section 7)
 
 ---
 
@@ -1206,8 +1256,8 @@ a default without the owner.
 - [ ] **Moving render-thread CPU work to workers:** far `choose`, light gathering and sorting into cells (`TR:1331-1489`),
   `findBending`, translucent re-sort scans. Also remove the per-frame `System.getProperty` calls and small
   allocations in far terrain and moving structures.
-- [ ] **A 20-byte terrain vertex (TR11).** 28 bytes today, 11 of them the same at all four corners. This saves memory and
-  bandwidth; the GPU gain is unmeasured.
+- [x] **A 20-byte terrain vertex (TR11).** 28 bytes today, 11 of them the same at all four corners. This saves memory and
+  bandwidth; the GPU gain is unmeasured. (Done in batch 15 as TR11, `5232010`, `04a6169`: level speed, 199 MB less on the card.)
 - [ ] **A material ID table and bindless textures on the OpenGL side.** Entities are drawn by vanilla, so the CPU gain is
   small. Worth it later if mirrored rays are to show textured entities instead of each quad's mean colour.
 - [ ] **A general suballocator in VD.** The tracer's `Slab` already covers the busy path.
@@ -1284,11 +1334,11 @@ Not needed for the engine to work. From the old open items.
 None of it is in the way. From the old open items.
 
 **Far terrain refinements:**
-- [ ] **FR2** Far mountains shading ground within the wide map: the far map is read only beyond it (`lib/lighting.glsl`).
-- [ ] **FR3** Water and entities read the far shadow map: `FAR_SHADOWS` is defined for `terrain/resolve.frag` only.
-- [ ] **FG1** Recapture stored tiles after a resource-pack change (`ClientFarCapture.java`).
-- [ ] **FG2** Biome tint blending: one 4×4×4 cell's biome (`TileBuilder.java`).
-- [ ] **FG3** Block entities in captured tiles; they fall back to the particle icon.
+- [x] **FR2** Far mountains shading ground within the wide map: the far map is read only beyond it (`lib/lighting.glsl`). (batch 13, `3b3bef1`; `-Daetheris.farShadowsNear`, off by default, reviewed 2026-12-03)
+- [x] **FR3** Water and entities read the far shadow map: `FAR_SHADOWS` is defined for `terrain/resolve.frag` only. (batch 13, `39b1bf2`; `-Daetheris.farShadowsWaterEntities`, off by default, reviewed 2026-12-03)
+- [x] **FG1** Recapture stored tiles after a resource-pack change (`ClientFarCapture.java`). (batch 13, `d1c6744`, `-Daetheris.farRecaptureOnReload`, on by default; stored tiles 2026-12-03, `f1256b7`, `-Daetheris.farRecolourStored`, on by default)
+- [x] **FG2** Biome tint blending: one 4×4×4 cell's biome (`TileBuilder.java`). (batch 13, `d25d654`; `-Daetheris.farTintBlend`, off by default, reviewed 2026-12-03)
+- [x] **FG3** Block entities in captured tiles; they fall back to the particle icon. (settled 2026-12-03: built in batch 13, reverted at the owner's decision, `6fee459`: far terrain shows no block entities; blocks drawn by them left out, `3a32837`, `-Daetheris.farBlockEntities=true` keeps them)
 - [x] **FT1** Region file compaction; files never shrink. FAR12 is a cheap part of it.
 - [x] **FT2** Removing tiles, regions or dimensions, and ageing them out.
 - [x] **FT3** Listing the tiles in an area.
