@@ -1347,6 +1347,29 @@ a default without the owner.
   - **Effort.** M: one more binding and a second build. A cheap experiment with a clear yes or no.
   - [x] **RT-A4** Far terrain shares the top level with everything else, though no ray ever asks for both (Ray tracing; risk Low, difficulty Medium). Effect unproven: reproduce before fixing.
 - [ ] **16. Opacity micromaps for quads with holes** (roadmap item 13)
+  **After the first release, at the owner's word (2026-12-03).** What micromaps do: each leaf or plant texture is cut into
+  tiny triangles marked solid, clear or edge and handed to the ray-tracing hardware, so a ray meeting a solid or clear
+  part is answered without running the shader's alpha test; only the edges still are. Worth it by the forest reading
+  (leaves with holes cost up to 1.3 ms of rays in a dense forest, `forest-above` 108 against 134 fps with leaves solid;
+  expected back 0.4 to 0.9 ms; nothing in the street). Built behind `-Daetheris.opacityMicromaps` (`e10958e`, `aa3dcba`;
+  per atlas sprite, 16 variants for a quad's two triangles; the level 5 in practice, 5,378 of 6,025 regions, 86,051
+  micromaps, 21.5 MB, built in 0.5 to 2 s; conservative classing so the picture cannot change). **Held off** (it logs
+  and stays off when asked; `-Daetheris.opacityMicromaps.unsafe=true` as well lets it on): on the RTX 5090 the device is
+  lost about 2 s after the micromaps are attached and traversed (Vulkan error -4; the driver logs nvlddmkm event 153).
+  Fixed on the way: the device lacked VK_KHR_synchronization2, which the extension needs under Vulkan 1.2, and the
+  barrier after the build now names the micromap stages (`a4b83f7`); validation is clean. Ruled out by trial (switches in
+  `-Daetheris.omm.debug`, `RayScene.DBG`): the API use (validation clean), synchronisation (a full barrier fails too),
+  indices out of range (clamped, still fails), structure and scratch sizes, compaction, the level, the
+  unknown-transparent state, the shader's reads of hit data (fails with sun shadows only and no reads). It fails only
+  when structures use the non-constant per-region micromaps (built but not attached passes; the three constant ones
+  alone pass), and which index bands fail is erratic, not a threshold: corrupt micromap data, something writing over
+  their storage, or a driver fault with ray queries and micromaps. A second trigger: confirming hits on lamp rays inside
+  the lamp's own block faulted even with all-unknown micromaps. To resume: the `guard` switch on branch `micromaps-wip`
+  (`7a9f72d`, local, not pushed: is the storage overwritten?); copy the micromap storage back after the build and some
+  frames later and compare; give micromaps only to sprites with real holes (most regions count as mixed only through a
+  one-texel ring of their neighbours); a newer NVIDIA driver; a minimal repro in TraceSpike. The debug switches come out
+  when the fault is found. Trial script used: a dev-game run that waits for the build (`trial.sh` in that session's
+  scratchpad, not kept).
   - **Change (LMP7, RT-A6).**
     - Leaves, plants, bars and lanterns are a non-opaque geometry alpha-tested in the shader (`TS:2894-2912`).
     - `VK_EXT_opacity_micromap` lets the card settle fully solid and fully open parts itself. Use one micromap per
@@ -1565,6 +1588,11 @@ None of it is in the way. From the old open items.
 - [ ] **R-10.3** Aeronautics' balloon overlay, and its levitite look, which is lost on sub-levels the engine draws (E5).
 
 ## 11. Later, by the owner's decision
+
+**After the first release** (the owner, 2026-12-03): opacity micromaps (item 16, LMP7, RT-A6: built, held off, the
+device-loss fault and how to resume written under item 16); full DLSS Ray Reconstruction (the spike passed on the
+owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`).
+
 
 - [ ] **O7** A new settings screen. The owner, 2026-11-30: the screen "is getting busy"; once all the features are
   dialled in it is to be redone, and that work comes last. `integration/AetherisVideoScreen.java` gains a control with
