@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
+import com.comedymonkey.aetheris.gfx.buffers.GeometryArena;
 import com.comedymonkey.aetheris.memory.MemoryBudget;
 import com.comedymonkey.aetheris.testing.FakeDevice;
 

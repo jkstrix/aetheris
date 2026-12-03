@@ -41,10 +41,10 @@ import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.gfx.api.VertexLayoutDesc;
+import com.comedymonkey.aetheris.gfx.buffers.GeometryArena;
+import com.comedymonkey.aetheris.gfx.buffers.UploadRing;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.shader.GlslPreprocessor;
-import com.comedymonkey.aetheris.terrain.GeometryArena;
-import com.comedymonkey.aetheris.terrain.UploadRing;
 
 /**
  * Draws the world beyond the game's loaded chunks, from the tiles a {@link FarTileSource} hands out
@@ -144,7 +144,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 		/** The box of its quads that may be drawn as lava (FarQuads.hottest), null for none. */
 		int[] hottest;
 		// in the rays' world (setTracer): whether it is wanted there now, whether the tracer holds its quads, how it was last
-		// said to be shown there (SunTracer.FAR_*, -1 for not yet), whether a job for its quads alone is out, whether it has
+		// said to be shown there (FarRayWorld.FAR_*, -1 for not yet), whether a job for its quads alone is out, whether it has
 		// none the tracer would hold, and since when it has not been wanted there
 		boolean rayWanted, inRays, rayAsked, rayEmpty;
 		int rayHow = -1;
@@ -983,7 +983,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 * Sets, or with null takes away, the ray tracer far terrain is given to, so that it casts traced shadows and is mirrored
 	 * by traced reflections (FarRays.setTracer).
 	 */
-	public void setTracer(com.comedymonkey.aetheris.terrain.SunTracer tracer) {
+	public void setTracer(FarRayWorld tracer) {
 		rayScene.setTracer(tracer);
 	}
 

@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.terrain;
+package com.comedymonkey.aetheris.gfx.buffers;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
@@ -8,9 +8,9 @@ import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuFence;
-import com.comedymonkey.aetheris.mesh.TerrainVertex;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.memory.RingAllocator;
+import com.comedymonkey.aetheris.mesh.TerrainVertex;
 
 /**
  * Gets bytes from the CPU into GPU buffers without making the driver wait: they are written into a buffer that stays

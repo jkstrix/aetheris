@@ -16,6 +16,8 @@ import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.gfx.buffers.GeometryArena;
+import com.comedymonkey.aetheris.gfx.buffers.UploadRing;
 import com.comedymonkey.aetheris.mesh.MeshMemory;
 import com.comedymonkey.aetheris.mesh.SectionMesh;
 import com.comedymonkey.aetheris.mesh.TerrainVertex;

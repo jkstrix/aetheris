@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Test;
 import com.comedymonkey.aetheris.gfx.api.BufferDesc;
 import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.gfx.buffers.GeometryArena;
+import com.comedymonkey.aetheris.gfx.buffers.UploadRing;
 import com.comedymonkey.aetheris.memory.MemoryBudget;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.mesh.QuadWriter;

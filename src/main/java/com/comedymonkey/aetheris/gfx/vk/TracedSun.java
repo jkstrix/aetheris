@@ -27,9 +27,9 @@ import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.api.SamplerDesc;
+import com.comedymonkey.aetheris.gfx.buffers.GeometryArena;
 import com.comedymonkey.aetheris.gfx.gl46.Gl46Sharing;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
-import com.comedymonkey.aetheris.terrain.GeometryArena;
 import com.comedymonkey.aetheris.terrain.SpinningParts;
 import com.comedymonkey.aetheris.terrain.SunTracer;
 

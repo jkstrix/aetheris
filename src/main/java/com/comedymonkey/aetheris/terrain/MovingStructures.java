@@ -29,6 +29,8 @@ import com.comedymonkey.aetheris.gfx.api.GpuProgram;
 import com.comedymonkey.aetheris.gfx.api.GpuVertexLayout;
 import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureBinding;
+import com.comedymonkey.aetheris.gfx.buffers.GeometryArena;
+import com.comedymonkey.aetheris.gfx.buffers.UploadRing;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.mesh.SectionMesh;
 import com.comedymonkey.aetheris.mesh.TerrainVertex;

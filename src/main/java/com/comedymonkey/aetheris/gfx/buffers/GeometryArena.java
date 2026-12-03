@@ -1,4 +1,4 @@
-package com.comedymonkey.aetheris.terrain;
+package com.comedymonkey.aetheris.gfx.buffers;
 
 import java.util.ArrayList;
 import java.util.List;

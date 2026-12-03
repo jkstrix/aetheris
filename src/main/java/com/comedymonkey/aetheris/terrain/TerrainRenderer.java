@@ -35,6 +35,7 @@ import com.comedymonkey.aetheris.gfx.api.VertexLayoutDesc;
 import com.comedymonkey.aetheris.gfx.api.VertexLayoutDesc.Attribute;
 import com.comedymonkey.aetheris.gfx.api.VertexLayoutDesc.ComponentType;
 import com.comedymonkey.aetheris.gfx.api.VertexLayoutDesc.Conversion;
+import com.comedymonkey.aetheris.gfx.buffers.GeometryArena;
 import com.comedymonkey.aetheris.material.AtlasImage;
 import com.comedymonkey.aetheris.material.PbrAtlases;
 import com.comedymonkey.aetheris.memory.MemoryCategory;

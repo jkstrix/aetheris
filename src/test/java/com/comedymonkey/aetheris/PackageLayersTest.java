@@ -17,7 +17,7 @@ import com.comedymonkey.aetheris.testing.JavaSources;
 /**
  * Holds the engine's own packages to depending on each other one way (review TD14, hole 2, and TD16). LayeringTest
  * holds what may touch the outside; this holds the inside, which nothing held before, and which had grown cycles
- * (terrain and core, diag and core, diag and terrain) that made the packages one tangle.
+ * (terrain and core, diag and core, diag and terrain, terrain and far.render) that made the packages one tangle.
  * <p>
  * Each engine package has a layer, and may use only packages of lower layers. A use the layers do not allow is either
  * a mistake or one of the few listed below, each with its reason; a listed use that is no longer made must be struck off
@@ -34,10 +34,15 @@ class PackageLayersTest {
 		List.of("gfx.api", "shader", "scene", "mesh", "material", "far"),
 		// measuring, which every part reports through
 		List.of("diag"),
+		// GPU buffers shared out among their users on the API alone: the geometry arena and the upload ring, which the
+		// terrain, far terrain and the ray tracer all use
+		List.of("gfx.buffers"),
 		// the devices, and what is built on the API and the data alone
 		List.of("gfx.gl46", "gfx.vk", "far.store", "graph"),
-		// the features
-		List.of("terrain", "far.render", "blur", "crossing", "exposure", "upscale"),
+		// the features that stand on those alone
+		List.of("far.render", "blur", "crossing", "exposure", "upscale"),
+		// the terrain, which owns far terrain
+		List.of("terrain"),
 		// the engine, which owns the features and starts the devices
 		List.of("core"));
 
@@ -46,9 +51,7 @@ class PackageLayersTest {
 		"gfx.vk -> gfx.gl46", "the memory and frames shared between Vulkan and OpenGL (Gl46Sharing, Gl46FrameCopy, Gl46DeviceIdentity): the two devices meet there by design",
 		"gfx.vk -> terrain", "the ray tracer (TracedSun, LampKeeping, PlacedRun) lives in the device package and implements terrain.SunTracer: it wants a package of its own (TD16)",
 		"gfx.vk -> far.render", "the ray tracer takes far terrain's ray meshes (FarRayMesh, FarMesher), for the same reason",
-		"gfx.vk -> core", "ShippedSpirv names the start-up check's shaders, which core.SelfChecks holds",
-		"terrain -> far.render", "TerrainRenderer owns the FarTerrainRenderer",
-		"far.render -> terrain", "FarTerrainRenderer draws into the terrain's arena and ray scene (GeometryArena, UploadRing, SunTracer): the cycle stays until those move below both");
+		"gfx.vk -> core", "ShippedSpirv names the start-up check's shaders, which core.SelfChecks holds");
 
 	private static boolean glue(String pack) {
 		return pack.isEmpty() || pack.equals("integration") || pack.startsWith("integration.") || pack.equals("mixin") || pack.equals("compat")

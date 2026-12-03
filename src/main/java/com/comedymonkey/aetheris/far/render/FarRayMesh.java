@@ -7,7 +7,7 @@ import java.util.Arrays;
 import com.comedymonkey.aetheris.far.FarTile;
 
 /**
- * A patch of far terrain as the ray tracer holds it (terrain.SunTracer.farStored; docs/phases/14-far-terrain-in-the-ray-scene.md):
+ * A patch of far terrain as the ray tracer holds it (FarRayWorld.farStored; docs/phases/14-far-terrain-in-the-ray-scene.md):
  * the patch's own quads, as drawn, less those no ray needs.
  * <p>
  * <b>Which quads.</b> Rays into far terrain are sent with back faces passed by: a ray meets a face only from the side it
