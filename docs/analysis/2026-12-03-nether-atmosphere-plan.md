@@ -219,7 +219,10 @@ Each step is one batch, with one commit per item and one test at its end. The ow
 
 ## Decisions for the owner
 
-Each with the recommendation. Not yet answered.
+Each with the recommendation. **Answered by the owner, 2026-12-03:** 1, as recommended (lava's light in the
+brief's colours everywhere; each biome tints only the far colour and the ash). 2, "not too dark as you can't see,
+netherrack does faintly glow after all": the darkness stops well short of unseen, netherrack keeping a faint glow of its
+own. 3, as recommended (the game's fog keeps its reach; only its look changes). 4, INT-11 on with the Nether look.
 
 1. **The other biomes.** The brief describes the warm Nether wastes. Warped forest is purple, soul sand valley teal,
    basalt deltas grey. Recommended: the brief's colours for lava's light in every biome; each biome tints only the far

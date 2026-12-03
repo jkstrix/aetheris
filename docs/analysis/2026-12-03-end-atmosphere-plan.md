@@ -214,7 +214,11 @@ E2's groundwork (the air without the sun) is built once, with whichever of N3 an
 
 ## Decisions for the owner
 
-Each with the recommendation. Not yet answered.
+Each with the recommendation. **Answered by the owner, 2026-12-03:** 1, as recommended (the storm settles into
+a slower, brooding one after the dragon dies, and returns to full fury if it is summoned again). 2, as recommended (far
+terrain kept in the End; `KEEP_WITHOUT_SKY` one switch per dimension). 3, as recommended (flashes cast shadows,
+measured). 4, thunder **with the storm**, timed to the flashes, as part of this work (the game's own thunder sounds
+first).
 
 1. **After the dragon is dead.** Recommended: the storm stays for ever but settles into a slower, brooding one, and
    comes back to full fury if the dragon is summoned again. The other way: it clears once the dragon is dead.
