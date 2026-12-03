@@ -85,6 +85,9 @@ $Definitions = [ordered]@{
 	'hills'             = "cmd time set 6000`ncmd tp @s -260.5 110 520.5 -90 15"
 	# the same hills at dusk, the sun low behind the camera's left: haze, cloud shadows and far shadows at their longest
 	'hills-dusk'        = "cmd time set 12600`ncmd tp @s -260.5 110 520.5 -90 15"
+	# a dense dark forest, at noon (2026-12-03, the forest reading for opacity micromaps): from above, and on its floor
+	'forest-above'      = "cmd time set 6000`ncmd tp @s -552.5 110 -40.5 90 35"
+	'forest-floor'      = "cmd time set 6000`ncmd tp @s -867.5 70 -599.5 90 5"
 	# not in the default set: the lifetimes batch 4 changed, worked through in the street, for a run under -Validation
 	# (traced shadows off and on, DLSS with frame generation on and off, presenting off and on, twenty window sizes, the
 	# engine off and on twice), then the devices' objects and memory (vkmem) before its report
