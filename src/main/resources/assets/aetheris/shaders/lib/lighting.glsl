@@ -396,6 +396,8 @@ vec4 reflectedScene = vec4(0.0);
 // the height of the fall's top in sixty-fours, which a pass that reads the G-buffer sets (terrain/resolve.frag); less
 // than 0 for every other pixel, which is drawn as it always was.
 float lavaFallTop = -1.0;
+// And for a pixel of the top of lava that flows, the way it flows, in LAVA_FLOW_TURNS of a turn; less than 0 for others.
+int lavaFlowTurns = -1;
 #endif
 
 // Whether surfaceLight adds the reflection of the surroundings to shine. A pass that mixes that reflection in its own
@@ -1015,9 +1017,12 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	if (lightData.z > 0.998) {
 		shine = vec3(0.0);
 #ifdef LAVA_FALL
-		// (the side of a lava fall, as the G-buffer marks it, falling: lib/lava.glsl)
+		// (lava that is not still, as the G-buffer marks it, on the move: the side of a fall falling, the top of a stream
+		// flowing; lib/lava.glsl)
 		if (lavaFallTop >= 0.0)
 			return lavaFallSurface(albedo, cameraWorld(position), faceNormal, lavaFallTop, length(position));
+		if (lavaFlowTurns >= 0)
+			return lavaFlowSurface(albedo, cameraWorld(position), lavaFlowWay(lavaFlowTurns), length(position));
 #endif
 		return lavaSurface(albedo, position, faceNormal);
 	}

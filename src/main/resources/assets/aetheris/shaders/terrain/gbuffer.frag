@@ -190,12 +190,19 @@ void main() {
 	oAlbedo = vec4(color.rgb, 1.0);
 	oNormal = vec4(packNormal(normal) * 0.5 + 0.5, 0.0, (vFlags & FLAG_UNSHADED) != 0u ? 1.0 : 0.0);
 #ifdef LAVA_FALL
-	// A side face of a lava fall (integration.terrain.LavaFalls, with -Daetheris.lavaFall=true; otherwise nothing is
-	// marked): where its fall begins, for the lighting to draw it falling (lib/lava.glsl, lavaFall). In the normal's spare
-	// number, as a whole number of its 1023 steps from LAVA_FALL_STEPS up: clear of the rift's mark (a quarter) and far
-	// water's (over a half).
-	if ((vFlags & (FLAG_FLUID | FLAG_EMITS_WHOLE)) == (FLAG_FLUID | FLAG_EMITS_WHOLE) && vMaterial != 0u && abs(vNormal.y) < 0.5)
-		oNormal.z = float(LAVA_FALL_STEPS + (vMaterial - 1u) % uint(LAVA_FALL_REPEAT)) / 1023.0;
+	// Lava that is not still (integration.terrain.LavaFalls marks it, with -Daetheris.lavaFall=true; otherwise nothing is
+	// marked), for the lighting to draw it on the move (lib/lava.glsl): in the normal's spare number, as a whole number of
+	// its 1023 steps, clear of the rift's mark (a quarter) and far water's (over a half). A side face: where its fall
+	// begins, from LAVA_FALL_STEPS up. A top: the way it flows, from LAVA_FLOW_STEPS up, which is the way the game turned
+	// its flowing texture to run (down the texture: the game's flowing lava runs down its texture).
+	if ((vFlags & (FLAG_FLUID | FLAG_EMITS_WHOLE)) == (FLAG_FLUID | FLAG_EMITS_WHOLE) && vMaterial != 0u) {
+		if (abs(vNormal.y) < 0.5) {
+			oNormal.z = float(LAVA_FALL_STEPS + (vMaterial - 1u) % uint(LAVA_FALL_REPEAT)) / 1023.0;
+		} else if (dot(down.xz, down.xz) > 1.0e-4) {
+			int turns = int(mod(floor(atan(down.z, down.x) / 6.2831853 * float(LAVA_FLOW_TURNS) + 0.5), float(LAVA_FLOW_TURNS)));
+			oNormal.z = float(LAVA_FLOW_STEPS + turns) / 1023.0;
+		}
+	}
 #endif
 	float roughness = 1.0 - specularMap.r;
 #if defined(NO_DISCARD) && !defined(ROUGHNESS_AS_GIVEN)

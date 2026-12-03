@@ -580,6 +580,8 @@ bool shapeMet = false;
 // The material number of the terrain's quad meet met last, 0 for anything else: for lava, where its fall begins
 // (integration.terrain.LavaFalls), which lavaMet draws by.
 uint metMaterial = 0u;
+// And which way down its texture runs there, in the world (for lava's flowing top, the way it flows: lavaMet).
+vec3 metDown = vec3(0.0);
 
 bool meet(vec3 from, vec3 way, float reach, uint mask, out vec3 colour, out vec3 normal, out vec3 there, out uint marks, out float far) {
 	int structure, geometry, primitive;
@@ -631,14 +633,22 @@ bool meet(vec3 from, vec3 way, float reach, uint mask, out vec3 colour, out vec3
 		vec3 share = vec3(1.0 - across.x - across.y, across.x, across.y);
 		vec2 place = vec2(0.0);
 		vec3 at[3];
+		vec2 uvs[3];
 		for (int i = 0; i < 3; i++) {
 			uint v = (first + corner[i]) * WORDS;
 			uint xy = vertices.word[v], zm = vertices.word[v + 1u], uv = vertices.word[v + 2u];
 			at[i] = vec3(xy & 0xFFFFu, xy >> 16, zm & 0xFFFFu);
-			place += share[i] * vec2(uv & 0xFFFFu, uv >> 16);
+			uvs[i] = vec2(uv & 0xFFFFu, uv >> 16);
+			place += share[i] * uvs[i];
 		}
 		marks = marksOf(vertices, first, kind);
 		metMaterial = vertices.word[first * WORDS + 1u] >> 16;
+		// (only for lava on the move, the one thing that asks: lavaMet)
+		if (metMaterial != 0u && (marks & 72u) == 72u) {
+			vec3 e1 = at[1] - at[0], e2 = at[2] - at[0];
+			vec2 t1 = uvs[1] - uvs[0], t2 = uvs[2] - uvs[0];
+			metDown = turn * (e2 * t1.x - e1 * t2.x) * sign(t1.x * t2.y - t2.x * t1.y);
+		}
 		uint tint = vertices.word[first * WORDS + 3u];
 		// (the corners are where the structure has them: turned as it is placed, for a moving one)
 		normal = normalize(turn * cross(at[1] - at[0], at[2] - at[0]));
@@ -754,7 +764,7 @@ vec3 sunOn(vec3 there, vec3 normal) {
 // the side of a fall, the fall's. Lit as ground, as it was, lava came back from a mirror as dull orange.
 #define LAVA_FALL
 // (as lib/terrain_frame.glsl has it, and integration.terrain.LavaFalls.REPEAT: TraceShaderTest holds the three together)
-const int LAVA_FALL_REPEAT = 64;
+const int LAVA_FALL_REPEAT = 64, LAVA_FLOW_TURNS = 64;
 #define LAVA_TIME frame.lavaPlace.w
 #define LAVA_LOOK max(intBitsToFloat(frame.lavaCamera.w), 0.0)
 // (the names lib/lava.glsl's top reads them by, in the lighting pass's frame block)
@@ -774,10 +784,14 @@ bool lavaInMirrors() {
 
 // Lava met by a mirrored ray, as light: own, its texture's colour there (linear); surface, the place on it, relative to
 // the camera; normal, which way it faces; away, how far along the ray. The side of a fall is drawn falling where the
-// mesher marked it (its material number, metMaterial), as terrain/gbuffer.frag marks it for the lighting pass.
+// mesher marked it (its material number, metMaterial), and the top of lava that flows flowing, as terrain/gbuffer.frag
+// marks them for the lighting pass.
 vec3 lavaMet(vec3 own, vec3 surface, vec3 normal, float away) {
 	if (metMaterial != 0u && abs(normal.y) < 0.5)
 		return lavaFallSurface(own, cameraWorld(surface), normal, float((metMaterial - 1u) % uint(LAVA_FALL_REPEAT)), away);
+	// (the top of lava that flows, the way down its texture runs, as terrain/gbuffer.frag takes it)
+	if (metMaterial != 0u && dot(metDown.xz, metDown.xz) > 1.0e-8)
+		return lavaFlowSurface(own, cameraWorld(surface), normalize(metDown.xz), away);
 	return lavaSurface(own, surface, normal);
 }
 

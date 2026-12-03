@@ -44,15 +44,17 @@ class LavaFallsTest {
 	}
 
 	@Test
-	void lavaThatIsNotFallingKeepsItsLook() {
+	void stillLavaKeepsItsLookAndFlowingLavaFallsFromItsOwnTop() {
 		// a tank of still lava behind glass: sources on sources
 		assertEquals(0, LavaFalls.mark(64, column(63, 64, Kind.SOURCE, Kind.SOURCE)));
-		// the front of a stream on level ground: flowing, with nothing below
-		assertEquals(0, LavaFalls.mark(64, column(64, 64, Kind.FLOWING)));
-		// flowing lava resting on still lava
-		assertEquals(0, LavaFalls.mark(64, column(63, 64, Kind.SOURCE, Kind.FLOWING)));
+		// a lake's surface, with nothing above
+		assertEquals(0, LavaFalls.mark(64, column(64, 64, Kind.SOURCE)));
 		// and what is not lava
 		assertEquals(0, LavaFalls.mark(64, column(64, 64, Kind.NONE)));
+		// the front of a stream on level ground (flowing, with nothing below), and flowing lava resting on still lava: on the
+		// move, their sides rolling over from their own tops
+		assertEquals(Math.floorMod(65, LavaFalls.REPEAT), top(LavaFalls.mark(64, column(64, 64, Kind.FLOWING))));
+		assertEquals(Math.floorMod(65, LavaFalls.REPEAT), top(LavaFalls.mark(64, column(63, 64, Kind.SOURCE, Kind.FLOWING))));
 	}
 
 	@Test
@@ -91,7 +93,12 @@ class LavaFallsTest {
 		// (the normal is RGB10_A2: whole steps of 1023 come back as they went in)
 		assertTrue(Files.readString(SHADERS.resolve("terrain/gbuffer.frag")).contains("float(LAVA_FALL_STEPS + (vMaterial - 1u) % uint(LAVA_FALL_REPEAT)) / 1023.0"));
 		// and the tracer, which draws lava its mirrored rays meet by the same file, counts the tops in the same sixty-fours
-		assertTrue(Files.readString(SHADERS.resolve("vk/traced_light.comp")).contains("const int LAVA_FALL_REPEAT = " + LavaFalls.REPEAT + ";"));
+		Matcher flow = Pattern.compile("const int LAVA_FLOW_STEPS = (\\d+), LAVA_FLOW_TURNS = (\\d+);").matcher(frame);
+		assertTrue(flow.find());
+		int flowSteps = Integer.parseInt(flow.group(1)), turns = Integer.parseInt(flow.group(2));
+		assertTrue(flowSteps >= steps + repeat, "the ways a stream flows come after the falls' tops");
+		assertTrue((flowSteps + turns - 1) / 1023.0 < 0.5 - 1.0e-3, "clear of far water's");
+		assertTrue(Files.readString(SHADERS.resolve("vk/traced_light.comp")).contains("const int LAVA_FALL_REPEAT = " + LavaFalls.REPEAT + ", LAVA_FLOW_TURNS = " + turns + ";"));
 	}
 
 	/** With the switch on, the passes that draw falls compile: the G-buffer's (both kinds) and the lighting pass, as built. */

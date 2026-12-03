@@ -7,12 +7,15 @@ import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.FluidState;
 
 /**
- * Which of lava's faces belong to a fall, and where that fall begins, so that the look can draw lava that falls as
- * falling (shaders/lib/lava.glsl, lavaFall) rather than as the top's pattern stood on its side.
+ * Which lava is not still, and where the fall it is part of begins, so that the look can draw lava on the move as
+ * moving (shaders/lib/lava.glsl: lavaFallSurface, lavaFlowSurface) rather than as the still top's pattern, stood on its
+ * side for a fall.
  * <p>
- * A lava block's side faces are part of a fall when the block is falling lava, or when falling lava is right below it
- * (the lava spilling over the lip, whose outer face is flush with the fall's). Not marked: the sides of lava that is not
- * falling (a tank of it behind glass, the front of a stream on level ground), which keep the look they had.
+ * Every block of lava that is not a source is marked: falling lava, and lava flowing over the ground (a stream, the spread
+ * at the foot of a fall). So is a source with falling lava right below it (lava pouring over the lip, whose outer face is
+ * flush with the fall's). Its sides are drawn falling from the top of its fall (for lava flowing over level ground, its
+ * own top: the front of a stream rolling over its edge); its top, flowing (terrain/gbuffer.frag takes the way it flows
+ * from the way the game turned its texture). Not marked: still lava (a lake, a tank of it behind glass), drawn as it was.
  * <p>
  * The mark is the vertex's material number (lava's is otherwise always 0): 1 more than the height of the fall's top,
  * in whole blocks, counted in sixty-fours ({@link #mark}). terrain/gbuffer.frag passes it on for side faces in the
@@ -26,7 +29,7 @@ import net.minecraft.world.level.material.FluidState;
  */
 public final class LavaFalls {
 	/**
-	 * Whether lava falls are drawn falling: the same switch as terrain.TerrainRenderer.LAVA_FALL, which builds the passes
+	 * Whether lava on the move is drawn moving: the same switch as terrain.TerrainRenderer.LAVA_FALL, which builds the passes
 	 * that draw them. Off by default until the owner has seen it.
 	 */
 	public static final boolean ON = Boolean.parseBoolean(System.getProperty("aetheris.lavaFall", "false"));
@@ -56,12 +59,13 @@ public final class LavaFalls {
 	private LavaFalls() {}
 
 	/**
-	 * The mark for the faces of the lava at height {@code y}: 0 for lava that is not part of a fall, else 1 more than the
-	 * height of the fall's top (the top of the highest block of it) in sixty-fours, 1 to {@link #REPEAT}.
+	 * The mark for the faces of the lava at height {@code y}: 0 for still lava, else 1 more than the height of the top of
+	 * the fall it is part of (the top of the highest block of it; its own top, for lava flowing over level ground) in
+	 * sixty-fours, 1 to {@link #REPEAT}.
 	 */
 	public static int mark(int y, Column column) {
 		Kind here = column.at(0);
-		if (here == Kind.NONE || here != Kind.FALLING && column.at(-1) != Kind.FALLING)
+		if (here == Kind.NONE || here == Kind.SOURCE && column.at(-1) != Kind.FALLING)
 			return 0;
 		int up = 0;
 		while (up < MOST_ABOVE) {

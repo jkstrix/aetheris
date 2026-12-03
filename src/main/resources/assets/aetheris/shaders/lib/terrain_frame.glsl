@@ -214,6 +214,8 @@ const uint FLAG_RIFT = 128u;
 // rides in the G-buffer normal's spare number as LAVA_FALL_STEPS more steps of its 1023 (terrain/gbuffer.frag writes it,
 // lib/lava.glsl reads it). The two numbers must agree with LavaFalls.REPEAT and the test that holds them.
 const int LAVA_FALL_STEPS = 320, LAVA_FALL_REPEAT = 64;
+// The top of lava that flows: the way it flows, in LAVA_FLOW_TURNS steps of a turn, as LAVA_FLOW_STEPS more steps.
+const int LAVA_FLOW_STEPS = 384, LAVA_FLOW_TURNS = 64;
 #endif
 
 // The normal stored as two numbers (octahedral mapping; TerrainVertex.unpackNormal).

@@ -220,9 +220,12 @@ void main() {
 
 	vec4 normalData = texelFetch(uNormal, pixel, 0);
 #ifdef LAVA_FALL
-	// (the side of a lava fall carries where the fall begins: terrain/gbuffer.frag, lib/lava.glsl)
+	// (the side of a lava fall carries where the fall begins, the top of a stream the way it flows: terrain/gbuffer.frag,
+	// lib/lava.glsl)
 	int fallSteps = int(normalData.b * 1023.0 + 0.5) - LAVA_FALL_STEPS;
 	lavaFallTop = fallSteps >= 0 && fallSteps < LAVA_FALL_REPEAT ? float(fallSteps) : -1.0;
+	int flowSteps = int(normalData.b * 1023.0 + 0.5) - LAVA_FLOW_STEPS;
+	lavaFlowTurns = flowSteps >= 0 && flowSteps < LAVA_FLOW_TURNS ? flowSteps : -1;
 #endif
 	vec3 normal = unpackNormal(normalData.xy * 2.0 - 1.0);
 	// a plant is looked up in the shadow map from a little way towards the sun, clear of its own cards, and as a surface
