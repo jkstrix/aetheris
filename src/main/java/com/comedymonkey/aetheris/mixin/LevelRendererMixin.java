@@ -7,8 +7,11 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 
 import com.comedymonkey.aetheris.integration.AetherisClient;
+import com.comedymonkey.aetheris.integration.GameSectionWalk;
 import com.comedymonkey.aetheris.integration.TerrainChanges;
 
 import net.minecraft.client.Camera;
@@ -18,11 +21,16 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
+
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectListIterator;
 
 /**
  * Tells the engine when the game starts and finishes drawing the world, and answers for its terrain where other mods ask the
- * game about its sections. Additive injections only, but for the sky: other mods (Veil, Sable, Flywheel) inject into the
- * same method and must keep finding it as it is
+ * game about its sections. Additive injections only, but for the sky and the list each terrain layer's walk is given
+ * (aetheris$layerWalk, a wrap: the game asks the same questions of fewer sections): other mods (Veil, Sable, Flywheel)
+ * inject into the same method and must keep finding it as it is
  * (docs/architecture/05-compatibility-layer.md, section 1).
  */
 @Mixin(LevelRenderer.class)
@@ -53,6 +61,7 @@ public abstract class LevelRendererMixin {
 	@Inject(method = "renderLevel", at = @At("HEAD"))
 	private void aetheris$levelStart(DeltaTracker delta, boolean renderBlockOutline, Camera camera, GameRenderer gameRenderer,
 		LightTexture lightTexture, Matrix4f frustumMatrix, Matrix4f projectionMatrix, CallbackInfo ci) {
+		GameSectionWalk.frameBegun();
 		AetherisClient.levelStart();
 	}
 
@@ -65,6 +74,19 @@ public abstract class LevelRendererMixin {
 	private void aetheris$terrainLayer(RenderType layer, double cameraX, double cameraY, double cameraZ, Matrix4f modelView, Matrix4f projection,
 		CallbackInfo ci) {
 		AetherisClient.terrainLayer(layer, cameraX, cameraY, cameraZ, modelView, projection);
+	}
+
+	/**
+	 * The game's walk of its visible sections to draw one terrain layer: while the engine draws the terrain, given only
+	 * the visible sections the game has any geometry for, found once a frame, in the same order (GameSectionWalk; review
+	 * of the CPU at 32 chunks, change B). The call is wrapped, not replaced, and the game's list itself is untouched for
+	 * everything else that reads it (block entities, other mods).
+	 */
+	@WrapOperation(method = "renderSectionLayer", at = @At(value = "INVOKE",
+		target = "Lit/unimi/dsi/fastutil/objects/ObjectArrayList;listIterator(I)Lit/unimi/dsi/fastutil/objects/ObjectListIterator;"))
+	private ObjectListIterator<SectionRenderDispatcher.RenderSection> aetheris$layerWalk(ObjectArrayList<SectionRenderDispatcher.RenderSection> visible, int index,
+		Operation<ObjectListIterator<SectionRenderDispatcher.RenderSection>> original) {
+		return AetherisClient.drawsTerrain() ? GameSectionWalk.walk(visible, index) : original.call(visible, index);
 	}
 
 	/**
@@ -86,6 +108,7 @@ public abstract class LevelRendererMixin {
 	/** The world was replaced or closed: the engine's meshes of the old one go. */
 	@Inject(method = "setLevel", at = @At("HEAD"))
 	private void aetheris$setLevel(ClientLevel level, CallbackInfo ci) {
+		GameSectionWalk.clear();
 		AetherisClient.levelChanged(level == null);
 	}
 
