@@ -47,8 +47,6 @@ public final class VulkanPresenting {
 	private static int blitWidth, blitHeight;
 	/** -Daetheris.backBufferAlways=true has the game blit into the back buffer while Vulkan presents, as it did before. */
 	private static final boolean BACK_BUFFER_ALWAYS = Boolean.getBoolean("aetheris.backBufferAlways");
-	/** -Daetheris.presentAfterLoading=false starts presenting through Vulkan during the loading screen, as before. Read once. */
-	private static final boolean AFTER_LOADING = !"false".equals(System.getProperty("aetheris.presentAfterLoading"));
 
 	private VulkanPresenting() {}
 
@@ -117,14 +115,8 @@ public final class VulkanPresenting {
 		}
 		Minecraft mc = Minecraft.getInstance();
 		Window window = mc.getWindow();
-		if (action == PresentLifecycle.Action.START) {
-			// Not while the loading screen is up (it is asked again every frame until made): the change from OpenGL's swap
-			// to the Vulkan window's happened during loading, and the owner saw the red loading screen sometimes stay on
-			// the screen, frozen, until switching away and back. Made once the game is drawn.
-			if (AFTER_LOADING && mc.getOverlay() != null)
-				return true;
+		if (action == PresentLifecycle.Action.START)
 			start(window);
-		}
 		if (presenter == null)
 			return true;
 		try {
