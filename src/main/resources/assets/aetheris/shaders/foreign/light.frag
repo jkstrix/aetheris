@@ -34,6 +34,10 @@ layout(binding = 11) uniform sampler2D uLightCells;
 
 // the tracer's late rays (lib/late_rays.glsl); bound only when uDepthScale.w says there are such answers this frame
 layout(binding = 12) uniform sampler2D uLateRays;
+#ifdef LIGHT_AROUND
+// the terrain's light levels round about, averaged once a frame (foreign/light_around.frag): read blended at the pixel
+layout(binding = 10) uniform sampler2D uLightAround;
+#endif
 
 #include "lib/lighting.glsl"
 #include "lib/late_rays.glsl"
@@ -101,6 +105,10 @@ void main() {
 	if (hand) {
 		levels = vec2(uSunDirection.w, uSunColor.w);
 	} else {
+#ifdef LIGHT_AROUND
+		// (the same average made once a frame and read once here, in place of the 25 places below: review SH12)
+		levels = texture(uLightAround, vScreen).xy * 255.0;
+#else
 		ivec2 size = textureSize(uLight, 0);
 		float reach = float(max(size.y / 14, 8));
 		// Each pixel looks at places a little differently spread (turned by an amount that differs from pixel to pixel),
@@ -120,6 +128,7 @@ void main() {
 				sum += texelFetch(uAlbedo, place, 0).a > 0.0 ? texelFetch(uLight, place, 0).xy : vec2(0.0, 240.0 / 255.0);
 			}
 		levels = sum / 25.0 * 255.0;
+#endif
 	}
 	vec3 fromBlocks = toLinear(lightmapColor(uLightmap, vec2(levels.x, 0.0)).rgb);
 	// (the place's own lightmap texel, read once for the three uses below: review SH6)

@@ -16,7 +16,9 @@ import com.comedymonkey.aetheris.gfx.api.GpuSampler;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureBinding;
+import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
+import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.shader.GlslPreprocessor;
 
 /**
@@ -28,6 +30,23 @@ import com.comedymonkey.aetheris.shader.GlslPreprocessor;
 final class PostChain {
 	/** -Daetheris.relightCopy=true relights by way of a copy, as it used to be done (see relightForeign). */
 	private static final boolean FOREIGN_COPY = Boolean.getBoolean("aetheris.relightCopy");
+	/**
+	 * Whether the relighting pass reads the terrain's light levels round about a pixel from an average made once a frame
+	 * (review SH12; foreign/light_around.frag, foreign/light.frag built with LIGHT_AROUND), in place of averaging 25
+	 * scattered places of a wide square at every pixel of a creature, two reads a place. The same average, of a square a
+	 * little wider and not turned from pixel to pixel: a creature's brightness is the smooth mean the places only
+	 * estimated, without their grain, so not to the bit. Work: three small passes every frame while on (a texel for each 32
+	 * by 32 pixels: sixteen places each, then 2 x 21 reads of that small picture), some 0.01 ms at 3840x2160 whatever is in
+	 * view; and one blended read in place of 50 scattered reads at each relit pixel. A changed look of creatures, for the
+	 * owner to see: off by default; {@code -Daetheris.lightAround=true} turns it on. Read once.
+	 */
+	static final boolean LIGHT_AROUND = Boolean.parseBoolean(System.getProperty("aetheris.lightAround", "false"));
+	/** The light around's three passes (LIGHT_AROUND; else null), and its two small pictures and their framebuffers. */
+	private final GpuProgram aroundGather, aroundAcross, aroundDown;
+	private GpuTexture aroundBlocks, aroundAcrossed;
+	private GpuFramebuffer aroundBlocksTarget, aroundAcrossedTarget;
+	/** Whether the light around has been made this frame. */
+	private boolean aroundMade;
 
 	private final GfxDevice device;
 	private final GbufferTargets targets;
@@ -42,6 +61,7 @@ final class PostChain {
 	private final FrameRays.Frame frame;
 	// the copy of the picture (util/copy.frag), the relight and the copy before it the old way (foreign/light.frag,
 	// foreign/copy.frag), and bloom's passes
+	private final GpuProgram foreignLightAroundProgram;
 	private final GpuProgram copyProgram, foreignCopyProgram, foreignLightProgram, bloomBrightProgram, bloomCompositeProgram, bloomAcrossProgram,
 		bloomDownProgram;
 	// what the game and mods drew over the terrain, copied aside to be relit the old way (FOREIGN_COPY)
@@ -82,6 +102,21 @@ final class PostChain {
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("foreign/light.frag", shaders,
 				TerrainRenderer.withFarShadows(FOREIGN_COPY ? Map.of("FOREIGN_COPY", "") : Map.of(), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
+		if (LIGHT_AROUND) {
+			// (the relighting pass itself as it is, built with the light around)
+			this.foreignLightAroundProgram = device.createProgram(ProgramDesc.graphics("foreign/light, light around",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+				GlslPreprocessor.process("foreign/light.frag", shaders,
+					TerrainRenderer.withFarShadows(FOREIGN_COPY ? Map.of("FOREIGN_COPY", "", "LIGHT_AROUND", "") : Map.of("LIGHT_AROUND", ""), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
+			this.aroundGather = program(shaders, "foreign/light around", "lib/fullscreen.vert", "foreign/light_around.frag");
+			this.aroundAcross = device.createProgram(ProgramDesc.graphics("foreign/light around, across", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+				GlslPreprocessor.process("foreign/light_around.frag", shaders, Map.of("ACROSS", "")).source()));
+			this.aroundDown = device.createProgram(ProgramDesc.graphics("foreign/light around, down", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+				GlslPreprocessor.process("foreign/light_around.frag", shaders, Map.of("DOWN", "")).source()));
+		} else {
+			this.foreignLightAroundProgram = null;
+			this.aroundGather = this.aroundAcross = this.aroundDown = null;
+		}
 		this.copyProgram = program(shaders, "util/copy", "lib/fullscreen.vert", "util/copy.frag");
 		this.bloomBrightProgram = program(shaders, "bloom/bright", "lib/fullscreen.vert", "bloom/bright.frag");
 		this.bloomCompositeProgram = program(shaders, "bloom/composite", "lib/fullscreen.vert", "bloom/composite.frag");
@@ -106,6 +141,7 @@ final class PostChain {
 	/** A new frame: nothing has been relit in it yet. */
 	void frameBegun() {
 		foreignRelit = false;
+		aroundMade = false;
 	}
 
 	/** The G-buffer's targets were made again: neither the picture before the hand nor the one for reflections is in them. */
@@ -234,6 +270,8 @@ final class PostChain {
 		if (timed)
 			timings.begin(TerrainRenderer.FOREIGN);
 		device.pushDebugGroup("relight foreign geometry");
+		if (LIGHT_AROUND)
+			makeLightAround();
 		List<TextureBinding> textures = bindings.textures();
 		if (FOREIGN_COPY) {
 			// the old way, kept for a driver that will not let a pass read the pixel it writes: copy the pixels aside first
@@ -275,7 +313,9 @@ final class PostChain {
 			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 12, rays.lateRays(), layerSampler));
 		if (farShadowMap != null)
 			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT, farShadowMap, shadowSampler));
-		device.drawFullscreen(foreignLightProgram, null, textures, uniforms);
+		if (LIGHT_AROUND)
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 10, aroundBlocks, lightmapSampler));
+		device.drawFullscreen(LIGHT_AROUND ? foreignLightAroundProgram : foreignLightProgram, null, textures, uniforms);
 		device.popDebugGroup();
 		if (timed) {
 			timings.end(TerrainRenderer.FOREIGN);
@@ -308,7 +348,46 @@ final class PostChain {
 		}
 	}
 
+	/**
+	 * Makes the terrain's light levels round about each part of the screen for the relighting pass (LIGHT_AROUND), once a
+	 * frame: the blocks' means, spread across, and spread down back into the first picture, which the pass reads.
+	 */
+	private void makeLightAround() {
+		if (aroundMade)
+			return;
+		aroundMade = true;
+		int width = (targets.light.width() + 31) / 32, height = (targets.light.height() + 31) / 32;
+		if (aroundBlocks == null || aroundBlocks.width() != width || aroundBlocks.height() != height) {
+			closeLightAround();
+			aroundBlocks = device.createTexture(TextureDesc.of("light around", width, height, TextureFormat.RG16F, MemoryCategory.FRAME));
+			aroundAcrossed = device.createTexture(TextureDesc.of("light around, across", width, height, TextureFormat.RG16F, MemoryCategory.FRAME));
+			aroundBlocksTarget = device.createFramebuffer(new FramebufferDesc("light around", List.of(aroundBlocks), null));
+			aroundAcrossedTarget = device.createFramebuffer(new FramebufferDesc("light around, across", List.of(aroundAcrossed), null));
+		}
+		device.drawFullscreen(aroundGather, aroundBlocksTarget, List.of(new TextureBinding(0, targets.albedo, layerSampler), new TextureBinding(1, targets.light, layerSampler)),
+			uniforms);
+		device.drawFullscreen(aroundAcross, aroundAcrossedTarget, List.of(new TextureBinding(0, aroundBlocks, layerSampler)), uniforms);
+		device.drawFullscreen(aroundDown, aroundBlocksTarget, List.of(new TextureBinding(0, aroundAcrossed, layerSampler)), uniforms);
+	}
+
+	private void closeLightAround() {
+		if (aroundBlocks == null)
+			return;
+		aroundBlocksTarget.close();
+		aroundAcrossedTarget.close();
+		aroundBlocks.close();
+		aroundAcrossed.close();
+		aroundBlocks = null;
+	}
+
 	void close() {
+		if (LIGHT_AROUND) {
+			closeLightAround();
+			foreignLightAroundProgram.close();
+			aroundGather.close();
+			aroundAcross.close();
+			aroundDown.close();
+		}
 		if (foreignCopyProgram != null)
 			foreignCopyProgram.close();
 		copyProgram.close();
