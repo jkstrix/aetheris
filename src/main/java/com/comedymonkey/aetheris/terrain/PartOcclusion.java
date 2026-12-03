@@ -109,7 +109,7 @@ public final class PartOcclusion implements AutoCloseable {
 		device.writeBuffer(uniforms, 0, uniformBytes);
 		device.writeBuffer(hidden, 0, zero);
 		device.dispatchCompute(program, List.of(new BufferBinding(0, tests), new BufferBinding(1, entries), new BufferBinding(2, hidden)),
-			List.of(new TextureBinding(0, pyramid, pyramidSampler)), List.of(), uniforms, (count + 63) / 64, 1, 1);
+			List.of(new TextureBinding(TextureUnits.Cull.PYRAMID_DEPTH, pyramid, pyramidSampler)), List.of(), uniforms, (count + 63) / 64, 1, 1);
 		// How many it hid, on its way back for the report: one count in flight at a time, started once in COUNT_EVERY sends
 		// and asked after only from a few sends later. Nothing waits for it; but asking a fence is a call some drivers make
 		// the CPU wait on until their own thread has caught up with what was sent before (a threaded driver), so it is asked

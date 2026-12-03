@@ -121,13 +121,13 @@ final class PostChain {
 		this.foreignLightProgram = device.createProgram(ProgramDesc.graphics("foreign/light",
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, TerrainRenderer.LIGHTING_TRIANGLE).source(),
 			GlslPreprocessor.process("foreign/light.frag", shaders,
-				TerrainRenderer.withFarShadows(FOREIGN_COPY ? Map.of("FOREIGN_COPY", "") : Map.of(), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
+				TerrainRenderer.withFarShadows(FOREIGN_COPY ? Map.of("FOREIGN_COPY", "") : Map.of(), TextureUnits.Foreign.SHADOW_FAR_MAP)).source()));
 		if (LIGHT_AROUND) {
 			// (the relighting pass itself as it is, built with the light around)
 			this.foreignLightAroundProgram = device.createProgram(ProgramDesc.graphics("foreign/light, light around",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, TerrainRenderer.LIGHTING_TRIANGLE).source(),
 				GlslPreprocessor.process("foreign/light.frag", shaders,
-					TerrainRenderer.withFarShadows(FOREIGN_COPY ? Map.of("FOREIGN_COPY", "", "LIGHT_AROUND", "") : Map.of("LIGHT_AROUND", ""), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
+					TerrainRenderer.withFarShadows(FOREIGN_COPY ? Map.of("FOREIGN_COPY", "", "LIGHT_AROUND", "") : Map.of("LIGHT_AROUND", ""), TextureUnits.Foreign.SHADOW_FAR_MAP)).source()));
 			this.aroundGather = program(shaders, "foreign/light around", "lib/fullscreen.vert", "foreign/light_around.frag");
 			this.aroundAcross = device.createProgram(ProgramDesc.graphics("foreign/light around, across", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 				GlslPreprocessor.process("foreign/light_around.frag", shaders, Map.of("ACROSS", "")).source()));
@@ -148,7 +148,7 @@ final class PostChain {
 			this.foreignLightSceneProgram = device.createProgram(ProgramDesc.graphics(LIGHT_AROUND ? "foreign/light, light around, float scene" : "foreign/light, float scene",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, TerrainRenderer.LIGHTING_TRIANGLE).source(),
 				GlslPreprocessor.process("foreign/light.frag", shaders,
-					TerrainRenderer.withFarShadows(TerrainRenderer.withScene(LIGHT_AROUND ? Map.of("LIGHT_AROUND", "") : Map.of()), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
+					TerrainRenderer.withFarShadows(TerrainRenderer.withScene(LIGHT_AROUND ? Map.of("LIGHT_AROUND", "") : Map.of()), TextureUnits.Foreign.SHADOW_FAR_MAP)).source()));
 			this.bloomCompositeSceneProgram = device.createProgram(ProgramDesc.graphics("bloom/composite, float scene", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 				GlslPreprocessor.process("bloom/composite.frag", shaders, TerrainRenderer.withScene(Map.of())).source()));
 			this.takeBackProgram = device.createProgram(ProgramDesc.graphics("foreign/take back", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
@@ -215,26 +215,31 @@ final class PostChain {
 		// holds light, TerrainRenderer.SCENE_LIGHT, what glows is gathered as light, and laid back over it as light)
 		GpuTexture picture = scene ? targets.scene : targets.frameColor(view);
 		boolean light = scene && TerrainRenderer.SCENE_LIGHT;
-		device.drawFullscreen(light ? bloomBrightSceneProgram : bloomBrightProgram, targets.bloomTarget[0], List.of(new TextureBinding(0, picture, layerSampler), new TextureBinding(1, targets.light, layerSampler),
-			new TextureBinding(2, targets.albedo, layerSampler), new TextureBinding(3, targets.sharedDepth, layerSampler), new TextureBinding(4, targets.depthCopy, layerSampler),
-			new TextureBinding(5, targets.handBefore, layerSampler), new TextureBinding(6, targets.blendedGlow, layerSampler)), uniforms);
+		device.drawFullscreen(light ? bloomBrightSceneProgram : bloomBrightProgram, targets.bloomTarget[0], List.of(new TextureBinding(TextureUnits.BloomBright.FRAME, picture, layerSampler),
+			new TextureBinding(TextureUnits.BloomBright.LIGHT, targets.light, layerSampler), new TextureBinding(TextureUnits.BloomBright.ALBEDO, targets.albedo, layerSampler),
+			new TextureBinding(TextureUnits.BloomBright.FRAME_DEPTH, targets.sharedDepth, layerSampler),
+			new TextureBinding(TextureUnits.BloomBright.TERRAIN_DEPTH, targets.depthCopy, layerSampler),
+			new TextureBinding(TextureUnits.BloomBright.BEFORE_HAND, targets.handBefore, layerSampler),
+			new TextureBinding(TextureUnits.BloomBright.BLENDED_GLOW, targets.blendedGlow, layerSampler)), uniforms);
 		// spread a little: across into the spare, down into "near"
-		device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler)), uniforms);
-		device.drawFullscreen(bloomDownProgram, targets.bloomTarget[0], List.of(new TextureBinding(0, targets.bloom[2], lightmapSampler)), uniforms);
+		device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(TextureUnits.BloomBlur.SOURCE, targets.bloom[0], lightmapSampler)), uniforms);
+		device.drawFullscreen(bloomDownProgram, targets.bloomTarget[0], List.of(new TextureBinding(TextureUnits.BloomBlur.SOURCE, targets.bloom[2], lightmapSampler)), uniforms);
 		// and a lot: three times more, from "near" into "wide"
-		device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler)), uniforms);
-		device.drawFullscreen(bloomDownProgram, targets.bloomTarget[1], List.of(new TextureBinding(0, targets.bloom[2], lightmapSampler)), uniforms);
+		device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(TextureUnits.BloomBlur.SOURCE, targets.bloom[0], lightmapSampler)), uniforms);
+		device.drawFullscreen(bloomDownProgram, targets.bloomTarget[1], List.of(new TextureBinding(TextureUnits.BloomBlur.SOURCE, targets.bloom[2], lightmapSampler)), uniforms);
 		for (int more = 0; more < 2; more++) {
-			device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(0, targets.bloom[1], lightmapSampler)), uniforms);
-			device.drawFullscreen(bloomDownProgram, targets.bloomTarget[1], List.of(new TextureBinding(0, targets.bloom[2], lightmapSampler)), uniforms);
+			device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(TextureUnits.BloomBlur.SOURCE, targets.bloom[1], lightmapSampler)), uniforms);
+			device.drawFullscreen(bloomDownProgram, targets.bloomTarget[1], List.of(new TextureBinding(TextureUnits.BloomBlur.SOURCE, targets.bloom[2], lightmapSampler)), uniforms);
 		}
 		if (light) {
 			// (each pixel of the float scene read and drawn by the pass itself, which adds the glow to its light)
 			device.readOwnPixels();
-			device.drawFullscreen(bloomCompositeSceneProgram, targets.sceneTarget, lookTable.with(List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler),
-				new TextureBinding(1, targets.bloom[1], lightmapSampler), new TextureBinding(2, targets.scene, layerSampler))), uniforms);
+			device.drawFullscreen(bloomCompositeSceneProgram, targets.sceneTarget, lookTable.with(List.of(new TextureBinding(TextureUnits.BloomComposite.NEAR, targets.bloom[0], lightmapSampler),
+				new TextureBinding(TextureUnits.BloomComposite.WIDE, targets.bloom[1], lightmapSampler),
+				new TextureBinding(TextureUnits.BloomComposite.SCENE, targets.scene, layerSampler))), uniforms);
 		} else {
-			List<TextureBinding> glow = List.of(new TextureBinding(0, targets.bloom[0], lightmapSampler), new TextureBinding(1, targets.bloom[1], lightmapSampler));
+			List<TextureBinding> glow = List.of(new TextureBinding(TextureUnits.BloomComposite.NEAR, targets.bloom[0], lightmapSampler),
+				new TextureBinding(TextureUnits.BloomComposite.WIDE, targets.bloom[1], lightmapSampler));
 			device.drawFullscreenBlended(scene ? bloomCompositeSceneProgram : bloomCompositeProgram, scene ? targets.sceneTarget : null, scene ? lookTable.with(glow) : glow,
 				uniforms);
 		}
@@ -251,7 +256,7 @@ final class PostChain {
 			return;
 		GfxDevice.StateScope scope = device.preserveState();
 		try {
-			device.drawFullscreen(copyProgram, targets.handBeforeTarget, List.of(new TextureBinding(0, targets.frameColor(view), layerSampler)), uniforms);
+			device.drawFullscreen(copyProgram, targets.handBeforeTarget, List.of(new TextureBinding(TextureUnits.Copy.SOURCE, targets.frameColor(view), layerSampler)), uniforms);
 			handBeforeKept = true;
 		} finally {
 			scope.close();
@@ -284,7 +289,7 @@ final class PostChain {
 	 */
 	void copyFrame(GpuTexture source, GpuFramebuffer target) {
 		List<TextureBinding> picture = bindings.textures();
-		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, source, layerSampler));
+		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, TextureUnits.Copy.SOURCE, source, layerSampler));
 		device.drawFullscreen(copyProgram, target, picture, uniforms);
 	}
 
@@ -298,7 +303,7 @@ final class PostChain {
 	 */
 	void copyFitted(boolean both) {
 		List<TextureBinding> picture = bindings.textures();
-		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, targets.scene, layerSampler));
+		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, TextureUnits.SceneConvert.SCENE, targets.scene, layerSampler));
 		if (both) {
 			device.readOwnPixels();
 			device.drawFullscreen(fittedBothProgram, targets.behindWaterSceneTarget, lookTable.with(picture), uniforms);
@@ -311,7 +316,7 @@ final class PostChain {
 	void unfitScene() {
 		device.pushDebugGroup("the float scene back to light");
 		List<TextureBinding> picture = bindings.textures();
-		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, targets.scene, layerSampler));
+		picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, TextureUnits.SceneConvert.SCENE, targets.scene, layerSampler));
 		device.readOwnPixels();
 		device.drawFullscreen(unfitProgram, targets.sceneTarget, lookTable.with(picture), uniforms);
 		device.popDebugGroup();
@@ -336,7 +341,7 @@ final class PostChain {
 		historyInLight = scene && TerrainRenderer.SCENE_LIGHT;
 		if (historyInLight) {
 			List<TextureBinding> picture = bindings.textures();
-			picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, 0, targets.scene, layerSampler));
+			picture.add(bindings.bound(PassBindings.FOR_FRAME_COPY, TextureUnits.SceneConvert.SCENE, targets.scene, layerSampler));
 			device.drawFullscreen(historySceneProgram, targets.historyTarget, lookTable.with(picture), uniforms);
 		} else {
 			copyFrame(scene ? targets.scene : targets.frameColor(view), targets.historyTarget);
@@ -390,46 +395,48 @@ final class PostChain {
 			ensureForeignCopy();
 			device.clearColor(foreignTarget, 0, 0, 0, 0, 0);
 			device.clearColor(foreignTarget, 1, 1, 0, 0, 0);
-			device.drawFullscreen(foreignCopyProgram, foreignTarget, List.of(new TextureBinding(0, frameColor, layerSampler),
-				new TextureBinding(1, targets.sharedDepth, layerSampler), new TextureBinding(2, targets.albedo, layerSampler), new TextureBinding(3, targets.depthCopy, layerSampler)),
+			device.drawFullscreen(foreignCopyProgram, foreignTarget, List.of(new TextureBinding(TextureUnits.ForeignCopy.FRAME, frameColor, layerSampler),
+				new TextureBinding(TextureUnits.ForeignCopy.FRAME_DEPTH, targets.sharedDepth, layerSampler),
+				new TextureBinding(TextureUnits.ForeignCopy.ALBEDO, targets.albedo, layerSampler),
+				new TextureBinding(TextureUnits.ForeignCopy.TERRAIN_DEPTH, targets.depthCopy, layerSampler)),
 				uniforms);
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 0, foreignColor, layerSampler));
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 1, foreignDepth, layerSampler));
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 2, targets.albedo, layerSampler));
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 3, targets.light, layerSampler));
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 5, frame.texture(view.lightmapHandle(), false), lightmapSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.FOREIGN, foreignColor, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.FOREIGN_DEPTH, foreignDepth, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.ALBEDO, targets.albedo, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.LIGHT, targets.light, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.LIGHTMAP, frame.texture(view.lightmapHandle(), false), lightmapSampler));
 		} else {
 			// One pass, over the frame itself: each pixel reads its own colour and depth from the frame and, if someone
 			// other than the engine drew it, writes it back relit. (There used to be a pass before this one that copied
 			// those pixels into two more frame-sized textures, only so that this one could read them.)
 			device.readOwnPixels();
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 0, frameColor, layerSampler));
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 1, targets.sharedDepth, layerSampler));
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 2, targets.albedo, layerSampler));
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 3, targets.light, layerSampler));
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 4, targets.depthCopy, layerSampler));
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 9, targets.handBefore, layerSampler));
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 5, frame.texture(view.lightmapHandle(), false), lightmapSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.FOREIGN, frameColor, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.FOREIGN_DEPTH, targets.sharedDepth, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.ALBEDO, targets.albedo, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.LIGHT, targets.light, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.TERRAIN_DEPTH, targets.depthCopy, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.BEFORE_HAND, targets.handBefore, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.LIGHTMAP, frame.texture(view.lightmapHandle(), false), lightmapSampler));
 		}
 		if (shadows.active()) {
 			// (with rays, the sun's maps traced by rays, for the hand and what has no late ray of its own)
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 6, rays.sunMap(0), shadowSampler));
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 7, rays.sunMap(1), shadowSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.SHADOW_NEAR, rays.sunMap(0), shadowSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.SHADOW_WIDE, rays.sunMap(1), shadowSampler));
 		}
 		if (lights.lightShadows != null)
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 8, lights.lightShadows, shadowSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.LIGHT_SHADOWS, lights.lightShadows, shadowSampler));
 		if (lights.lightCells != null)
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 11, lights.lightCells, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.LIGHT_CELLS, lights.lightCells, layerSampler));
 		farLamps.bind(textures, layerSampler);
 		if (rays.lateRays() != null)
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 12, rays.lateRays(), layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.LATE_RAYS, rays.lateRays(), layerSampler));
 		if (farShadowMap != null)
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT, farShadowMap, shadowSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.SHADOW_FAR_MAP, farShadowMap, shadowSampler));
 		if (LIGHT_AROUND)
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 10, aroundBlocks, lightmapSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.LIGHT_AROUND, aroundBlocks, lightmapSampler));
 		if (scene != null) {
 			// (the float scene, read at each pixel as the frame is, and drawn into beside it)
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, 14, targets.scene, layerSampler));
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.SCENE, targets.scene, layerSampler));
 			device.drawFullscreen(foreignLightSceneProgram, scene, lookTable.with(textures), uniforms);
 		} else {
 			device.drawFullscreen(LIGHT_AROUND ? foreignLightAroundProgram : foreignLightProgram, null, textures, uniforms);
@@ -449,8 +456,8 @@ final class PostChain {
 	void takeBack(TerrainRenderer.View view) {
 		device.pushDebugGroup("the float scene takes back the frame");
 		device.readOwnPixels();
-		device.drawFullscreen(takeBackProgram, targets.sceneTarget, lookTable.with(List.of(new TextureBinding(0, targets.frameColor(view), layerSampler),
-			new TextureBinding(1, targets.scene, layerSampler))), uniforms);
+		device.drawFullscreen(takeBackProgram, targets.sceneTarget, lookTable.with(List.of(new TextureBinding(TextureUnits.TakeBack.FRAME, targets.frameColor(view), layerSampler),
+			new TextureBinding(TextureUnits.TakeBack.SCENE, targets.scene, layerSampler))), uniforms);
 		device.popDebugGroup();
 	}
 
@@ -462,8 +469,8 @@ final class PostChain {
 	void finishScene(TerrainRenderer.View view) {
 		device.pushDebugGroup("the float scene takes back the frame, and is fitted");
 		device.readOwnPixels();
-		device.drawFullscreen(finishProgram, targets.sceneTarget, lookTable.with(List.of(new TextureBinding(0, targets.frameColor(view), layerSampler),
-			new TextureBinding(1, targets.scene, layerSampler))), uniforms);
+		device.drawFullscreen(finishProgram, targets.sceneTarget, lookTable.with(List.of(new TextureBinding(TextureUnits.TakeBack.FRAME, targets.frameColor(view), layerSampler),
+			new TextureBinding(TextureUnits.TakeBack.SCENE, targets.scene, layerSampler))), uniforms);
 		device.popDebugGroup();
 	}
 
@@ -512,10 +519,11 @@ final class PostChain {
 			aroundBlocksTarget = device.createFramebuffer(new FramebufferDesc("light around", List.of(aroundBlocks), null));
 			aroundAcrossedTarget = device.createFramebuffer(new FramebufferDesc("light around, across", List.of(aroundAcrossed), null));
 		}
-		device.drawFullscreen(aroundGather, aroundBlocksTarget, List.of(new TextureBinding(0, targets.albedo, layerSampler), new TextureBinding(1, targets.light, layerSampler)),
+		device.drawFullscreen(aroundGather, aroundBlocksTarget, List.of(new TextureBinding(TextureUnits.LightAround.ALBEDO, targets.albedo, layerSampler),
+			new TextureBinding(TextureUnits.LightAround.LIGHT, targets.light, layerSampler)),
 			uniforms);
-		device.drawFullscreen(aroundAcross, aroundAcrossedTarget, List.of(new TextureBinding(0, aroundBlocks, layerSampler)), uniforms);
-		device.drawFullscreen(aroundDown, aroundBlocksTarget, List.of(new TextureBinding(0, aroundAcrossed, layerSampler)), uniforms);
+		device.drawFullscreen(aroundAcross, aroundAcrossedTarget, List.of(new TextureBinding(TextureUnits.LightAroundSpread.BLOCKS, aroundBlocks, layerSampler)), uniforms);
+		device.drawFullscreen(aroundDown, aroundBlocksTarget, List.of(new TextureBinding(TextureUnits.LightAroundSpread.BLOCKS, aroundAcrossed, layerSampler)), uniforms);
 	}
 
 	private void closeLightAround() {

@@ -739,7 +739,7 @@ class TraceShaderTest {
 		// and the renderer gives last frame's steadied colour, telling the pass whether it was made last frame
 		String java = spaced(readJava("terrain/FrameRays.java"));
 		assertTrue(java.contains("block.sendPass(sunLastFrame ? 1 : 0);"));
-		assertTrue(java.contains("new TextureBinding(3, steadyTint[steadyTurn], layerSampler)),"));
+		assertTrue(java.contains("new TextureBinding(TextureUnits.TraceDepth.SETTLED, steadyTint[steadyTurn], layerSampler)),"));
 		assertTrue(java.contains("boolean sunLastFrame = sunSteadied && SETTLED_SUN_RAYS; sunSteadied = false;"));
 		assertTrue(java.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.settledSunRays\", \"true\"))"));
 	}
@@ -1064,7 +1064,8 @@ class TraceShaderTest {
 		}
 		String renderer = readJava("terrain/TerrainRenderer.java");
 		assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.farShadowsWaterEntities\", \"false\"))"), "off by default");
-		assertTrue(renderer.contains("FORWARD_FAR_SHADOW_UNIT = 15, FOREIGN_FAR_SHADOW_UNIT = 13;"));
+		// (that the renderer gives the passes these units, TextureUnits.Forward and Foreign's SHADOW_FAR_MAP, is held by
+		// terrain.TextureUnitsTest, which builds the passes with them)
 	}
 
 	@Test

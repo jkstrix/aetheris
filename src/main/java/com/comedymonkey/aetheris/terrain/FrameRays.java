@@ -497,8 +497,10 @@ final class FrameRays {
 			// says where the sun's edge ray may be left out, the pass's number telling it whether that may be read)
 			block.sendPass(sunLastFrame ? 1 : 0);
 			device.dispatchCompute(traceDepthProgram, List.of(),
-				List.of(new TextureBinding(0, targets.depthCopy, layerSampler), new TextureBinding(1, targets.normal, layerSampler), new TextureBinding(2, targets.material, layerSampler),
-					new TextureBinding(3, steadyTint[steadyTurn], layerSampler)),
+				List.of(new TextureBinding(TextureUnits.TraceDepth.SOURCE, targets.depthCopy, layerSampler),
+					new TextureBinding(TextureUnits.TraceDepth.NORMALS, targets.normal, layerSampler),
+					new TextureBinding(TextureUnits.TraceDepth.MATERIAL, targets.material, layerSampler),
+					new TextureBinding(TextureUnits.TraceDepth.SETTLED, steadyTint[steadyTurn], layerSampler)),
 				List.of(new ImageBinding(0, image, 0)), uniforms,
 				(sunTracer.imageExtent(image)[0] + 7) / 8, (sunTracer.imageExtent(image)[1] + 7) / 8, 1);
 			// the block atlas, for rays to read where quads have holes: sent when it is first seen and when it is made again
@@ -536,8 +538,10 @@ final class FrameRays {
 				// (the pass's number tells the shader whether mirrored rays are wanted, or the image only cleared for bounced light)
 				block.sendPass(mirroring ? 1 : 0);
 				device.dispatchCompute(traceMirrorProgram, List.of(),
-					List.of(new TextureBinding(0, targets.depthCopy, layerSampler), new TextureBinding(1, targets.normal, layerSampler), new TextureBinding(2, targets.material, layerSampler),
-						new TextureBinding(3, waterDepth, layerSampler)),
+					List.of(new TextureBinding(TextureUnits.TraceMirror.SOURCE, targets.depthCopy, layerSampler),
+						new TextureBinding(TextureUnits.TraceMirror.NORMALS, targets.normal, layerSampler),
+						new TextureBinding(TextureUnits.TraceMirror.MATERIAL, targets.material, layerSampler),
+						new TextureBinding(TextureUnits.TraceMirror.WATER, waterDepth, layerSampler)),
 					List.of(new ImageBinding(0, mirror, 0)), uniforms, (sunTracer.imageExtent(mirror)[0] + 7) / 8, (sunTracer.imageExtent(mirror)[1] + 7) / 8, 1);
 				for (int i = 0; i < 3; i++) {
 					mirrorLight[i] = block.bytes.getFloat(FrameUniforms.SUN_COLOR + i * 4);
@@ -619,14 +623,17 @@ final class FrameRays {
 			timings.begin(TerrainRenderer.SUN_STEADY);
 			if (steadySunProgram != null) {
 				// on the shared steadying (STEADY_SUN)
-				device.dispatchCompute(steadySunProgram, List.of(), List.of(new TextureBinding(0, tracedLight, layerSampler), new TextureBinding(1, targets.depthCopy, layerSampler),
-					new TextureBinding(2, steadySun[steadyTurn ^ 1], layerSampler), new TextureBinding(3, steadyTint[steadyTurn ^ 1], layerSampler),
-					new TextureBinding(4, lastAhead, layerSampler)), List.of(new ImageBinding(0, steadySun[steadyTurn], 0), new ImageBinding(1, steadyTint[steadyTurn], 0)),
+				device.dispatchCompute(steadySunProgram, List.of(), List.of(new TextureBinding(TextureUnits.SteadySun.TRACED, tracedLight, layerSampler),
+					new TextureBinding(TextureUnits.SteadySun.DEPTH, targets.depthCopy, layerSampler),
+					new TextureBinding(TextureUnits.SteadySun.KEPT, steadySun[steadyTurn ^ 1], layerSampler),
+					new TextureBinding(TextureUnits.SteadySun.KEPT_TINT, steadyTint[steadyTurn ^ 1], layerSampler),
+					new TextureBinding(TextureUnits.SteadySun.LAST_AHEAD, lastAhead, layerSampler)), List.of(new ImageBinding(0, steadySun[steadyTurn], 0), new ImageBinding(1, steadyTint[steadyTurn], 0)),
 					uniforms, (steadySun[steadyTurn].width() + 15) / 16, (steadySun[steadyTurn].height() + 15) / 16, 1);
 			} else
-				device.drawFullscreen(traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(0, tracedLight, layerSampler),
-					new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, steadySun[steadyTurn ^ 1], lightmapSampler),
-					new TextureBinding(3, steadyTint[steadyTurn ^ 1], lightmapSampler)), uniforms);
+				device.drawFullscreen(traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(TextureUnits.SteadySun.TRACED, tracedLight, layerSampler),
+					new TextureBinding(TextureUnits.SteadySun.DEPTH, targets.depthCopy, layerSampler),
+					new TextureBinding(TextureUnits.SteadySun.KEPT, steadySun[steadyTurn ^ 1], lightmapSampler),
+					new TextureBinding(TextureUnits.SteadySun.KEPT_TINT, steadyTint[steadyTurn ^ 1], lightmapSampler)), uniforms);
 			timings.end(TerrainRenderer.SUN_STEADY);
 			sunSteadied = true;
 			// (the bounced light's pictures are held only while it is gathered; switched on again, it starts from none, as
@@ -636,13 +643,15 @@ final class FrameRays {
 			if (bounced != null) {
 				ensureBounce();
 				timings.begin(TerrainRenderer.BOUNCE_GATHER);
-				List<TextureBinding> bounceTextures = List.of(new TextureBinding(0, bounced, layerSampler), new TextureBinding(1, targets.depthCopy, layerSampler),
-					new TextureBinding(2, gatheredBounce[steadyTurn ^ 1], lightmapSampler), new TextureBinding(3, targets.normal, layerSampler));
+				List<TextureBinding> bounceTextures = List.of(new TextureBinding(TextureUnits.Bounce.TRACED, bounced, layerSampler),
+					new TextureBinding(TextureUnits.Bounce.DEPTH, targets.depthCopy, layerSampler),
+					new TextureBinding(TextureUnits.Bounce.KEPT, gatheredBounce[steadyTurn ^ 1], lightmapSampler),
+					new TextureBinding(TextureUnits.Bounce.NORMALS, targets.normal, layerSampler));
 				// (on the shared steadying, STEADY_BOUNCE; by groups that share their reads, with BOUNCE_TILE; or a pixel at
 				// a time, as before)
 				if (steadyBounceProgram != null) {
 					List<TextureBinding> steadied = new java.util.ArrayList<>(bounceTextures);
-					steadied.add(new TextureBinding(4, lastAhead, layerSampler));
+					steadied.add(new TextureBinding(TextureUnits.Bounce.LAST_AHEAD, lastAhead, layerSampler));
 					device.dispatchCompute(steadyBounceProgram, List.of(), steadied, List.of(new ImageBinding(0, gatheredBounce[steadyTurn], 0)), uniforms,
 						(gatheredBounce[steadyTurn].width() + 15) / 16, (gatheredBounce[steadyTurn].height() + 15) / 16, 1);
 				} else if (traceBounceTileProgram != null)
@@ -664,7 +673,7 @@ final class FrameRays {
 			// lamps' last of them, STEADY_LAMPS)
 			if (steadyDistanceProgram != null) {
 				timings.begin(TerrainRenderer.STEADY_DISTANCE);
-				device.drawFullscreen(steadyDistanceProgram, lastAheadTarget, List.of(new TextureBinding(0, targets.depthCopy, layerSampler)), uniforms);
+				device.drawFullscreen(steadyDistanceProgram, lastAheadTarget, List.of(new TextureBinding(TextureUnits.SteadyDistance.DEPTH, targets.depthCopy, layerSampler)), uniforms);
 				timings.end(TerrainRenderer.STEADY_DISTANCE);
 			}
 		} catch (RuntimeException e) {
@@ -748,15 +757,16 @@ final class FrameRays {
 		writeLamps(settings);
 		List<ImageBinding> images = air ? List.of(new ImageBinding(0, steadyLamps[steadyTurn], 0), new ImageBinding(1, airLamps, 0))
 			: List.of(new ImageBinding(0, steadyLamps[steadyTurn], 0));
-		List<TextureBinding> textures = List.of(new TextureBinding(0, tracedLight, layerSampler),
-			new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, steadyLamps[steadyTurn ^ 1], lightmapSampler),
-			new TextureBinding(3, targets.normal, layerSampler), new TextureBinding(4, lights.lightCells, layerSampler),
-			new TextureBinding(5, frame.texture(view.lightmapHandle(), false), lightmapSampler));
+		List<TextureBinding> textures = List.of(new TextureBinding(TextureUnits.Lamps.TRACED, tracedLight, layerSampler),
+			new TextureBinding(TextureUnits.Lamps.DEPTH, targets.depthCopy, layerSampler),
+			new TextureBinding(TextureUnits.Lamps.KEPT, steadyLamps[steadyTurn ^ 1], lightmapSampler),
+			new TextureBinding(TextureUnits.Lamps.NORMALS, targets.normal, layerSampler), new TextureBinding(TextureUnits.Lamps.LIGHT_CELLS, lights.lightCells, layerSampler),
+			new TextureBinding(TextureUnits.Lamps.LIGHTMAP, frame.texture(view.lightmapHandle(), false), lightmapSampler));
 		if (STEADY_LAMPS) {
 			// (on the shared steadying: the ages kept and last frame's distance picture, read texel by texel; this turn's ages)
 			textures = new java.util.ArrayList<>(textures);
-			textures.add(new TextureBinding(6, steadyLampAge[steadyTurn ^ 1], layerSampler));
-			textures.add(new TextureBinding(7, lastAhead, layerSampler));
+			textures.add(new TextureBinding(TextureUnits.Lamps.KEPT_AGE, steadyLampAge[steadyTurn ^ 1], layerSampler));
+			textures.add(new TextureBinding(TextureUnits.Lamps.LAST_AHEAD, lastAhead, layerSampler));
 			images = new java.util.ArrayList<>(images);
 			images.add(new ImageBinding(2, steadyLampAge[steadyTurn], 0));
 		}
@@ -1002,8 +1012,9 @@ final class FrameRays {
 			if (blended || structuresSeeThrough) {
 				device.clearDepth(seeThrough, 1);
 				// (the block atlas, for what forward.frag cuts out; and the pack's normal and specular maps, for the ways)
-				List<TextureBinding> atlases = List.of(new TextureBinding(0, frame.texture(view.atlasHandle(), true), atlasSampler),
-					new TextureBinding(2, frame.normalAtlas(), atlasSampler), new TextureBinding(3, frame.specularAtlas(), atlasSampler));
+				List<TextureBinding> atlases = List.of(new TextureBinding(TextureUnits.SeeThrough.ATLAS, frame.texture(view.atlasHandle(), true), atlasSampler),
+					new TextureBinding(TextureUnits.SeeThrough.NORMAL_ATLAS, frame.normalAtlas(), atlasSampler),
+					new TextureBinding(TextureUnits.SeeThrough.SPECULAR_ATLAS, frame.specularAtlas(), atlasSampler));
 				// (not counted among the sections drawn: they are drawn for the picture next)
 				frame.drawBlendedUncounted(seeThrough, seeThroughProgram, atlases);
 				// and the glass and water of moving structures, which are drawn with the terrain's (MovingStructures)
@@ -1020,8 +1031,10 @@ final class FrameRays {
 				groups = lateGroupsUnused;
 			}
 			device.dispatchCompute(traceLateProgram, List.of(new BufferBinding(0, groups)),
-				List.of(new TextureBinding(0, targets.sharedDepth, layerSampler), new TextureBinding(1, targets.depthCopy, layerSampler), new TextureBinding(2, targets.albedo, layerSampler),
-					new TextureBinding(3, waterDepth, layerSampler), new TextureBinding(4, mirrors ? mirrorWays : waterDepth, layerSampler)),
+				List.of(new TextureBinding(TextureUnits.TraceLate.FRAME_DEPTH, targets.sharedDepth, layerSampler),
+					new TextureBinding(TextureUnits.TraceLate.TERRAIN_DEPTH, targets.depthCopy, layerSampler), new TextureBinding(TextureUnits.TraceLate.ALBEDO, targets.albedo, layerSampler),
+					new TextureBinding(TextureUnits.TraceLate.SEE_THROUGH, waterDepth, layerSampler),
+					new TextureBinding(TextureUnits.TraceLate.MIRROR_WAYS, mirrors ? mirrorWays : waterDepth, layerSampler)),
 				List.of(new ImageBinding(0, image, 0)), uniforms, (sunTracer.imageExtent(image)[0] + 7) / 8, (sunTracer.imageExtent(image)[1] + 7) / 8, 1);
 			sunTracer.setLateMirrors(mirrors);
 			lateRays = sunTracer.traceLate();
@@ -1044,20 +1057,20 @@ final class FrameRays {
 	 */
 	void bindForLighting(List<TextureBinding> layers) {
 		if (tracedLight != null) {
-			layers.add(new TextureBinding(12, tracedLight, layerSampler));
-			layers.add(new TextureBinding(15, steadySun[steadyTurn], layerSampler));
-			layers.add(new TextureBinding(24, steadyTint[steadyTurn], layerSampler));
+			layers.add(new TextureBinding(TextureUnits.Resolve.TRACED_SUN, tracedLight, layerSampler));
+			layers.add(new TextureBinding(TextureUnits.Resolve.TRACED_SUN_STEADY, steadySun[steadyTurn], layerSampler));
+			layers.add(new TextureBinding(TextureUnits.Resolve.TRACED_TINT_STEADY, steadyTint[steadyTurn], layerSampler));
 			// (each lamp's colour through glass, where the tracer keeps them)
 			GpuTexture lampColours = sunTracer != null ? sunTracer.lampColourImage() : null;
 			if (lampColours != null)
-				layers.add(new TextureBinding(23, lampColours, layerSampler));
+				layers.add(new TextureBinding(TextureUnits.Resolve.TRACED_LAMPS, lampColours, layerSampler));
 			if (bounceTraced)
-				layers.add(new TextureBinding(16, gatheredBounce[steadyTurn], layerSampler));
+				layers.add(new TextureBinding(TextureUnits.Resolve.TRACED_BOUNCE, gatheredBounce[steadyTurn], layerSampler));
 			if (lampsSteadied)
-				layers.add(new TextureBinding(10, steadyLamps[steadyTurn], layerSampler));
+				layers.add(new TextureBinding(TextureUnits.Resolve.TRACED_LAMPS_STEADY, steadyLamps[steadyTurn], layerSampler));
 		}
 		if (tracedMirror != null)
-			layers.add(new TextureBinding(14, tracedMirror, layerSampler));
+			layers.add(new TextureBinding(TextureUnits.Resolve.TRACED_MIRROR, tracedMirror, layerSampler));
 	}
 
 	/**

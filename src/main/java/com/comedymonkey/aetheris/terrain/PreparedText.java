@@ -281,8 +281,8 @@ public final class PreparedText implements AutoCloseable {
 				writeUniforms(drawState, page.intensity());
 				int[] range = entry.getValue();
 				device.drawIndexedIndirect(null, program, layout, glyphs, indices, commands, (long) range[0] * 20, range[1],
-					List.of(new TextureBinding(0, texture(page.texture()), drawState.linearText() ? linear : nearest),
-						new TextureBinding(1, lightmap, nearest)),
+					List.of(new TextureBinding(TextureUnits.SignText.PAGE, texture(page.texture()), drawState.linearText() ? linear : nearest),
+						new TextureBinding(TextureUnits.SignText.LIGHTMAP, lightmap, nearest)),
 					List.of(new BufferBinding(0, glyphs), new BufferBinding(1, instances)), uniforms, DrawState.TRANSLUCENT);
 				drawnCalls++;
 			}

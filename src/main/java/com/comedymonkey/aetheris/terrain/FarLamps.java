@@ -1003,14 +1003,14 @@ public final class FarLamps implements AutoCloseable {
 	/** The bytes {@link #putUniforms} writes. */
 	static final int UNIFORM_BYTES = 64 + 2 * 64 * 4;
 
-	/** Adds the far lamps' two textures to a pass's, at units 17 and 18 (lib/lighting.glsl), while there is a grid to read. */
+	/** Adds the far lamps' two textures to a pass's, at their units (TextureUnits.FAR_GRID_MAP and FAR_LAMP_MAP), while there is a grid to read. */
 	void bind(List<TextureBinding> textures, GpuSampler sampler) {
 		if (!gridShown())
 			return;
 		if (gridBinding == null || gridBinding.sampler() != sampler)
-			gridBinding = new TextureBinding(17, gridTexture, sampler);
+			gridBinding = new TextureBinding(TextureUnits.FAR_GRID_MAP, gridTexture, sampler);
 		if (lampBinding == null || lampBinding.sampler() != sampler)
-			lampBinding = new TextureBinding(18, lampTexture, sampler);
+			lampBinding = new TextureBinding(TextureUnits.FAR_LAMP_MAP, lampTexture, sampler);
 		textures.add(gridBinding);
 		textures.add(lampBinding);
 	}

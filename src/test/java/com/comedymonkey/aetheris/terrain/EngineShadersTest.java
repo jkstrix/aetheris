@@ -164,7 +164,7 @@ class EngineShadersTest {
 		String renderer = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java"));
 		assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.tightReflections\", \"true\"))"));
 		assertTrue(renderer.contains("TIGHT_REFLECTIONS ? Map.of() : Map.of(\"SEARCH_AS_BEFORE\", \"\")"));
-		assertTrue(renderer.contains("textures.add(bound(PassBindings.FOR_FORWARD, 10, targets.normal, layerSampler));"));
+		assertTrue(renderer.contains("textures.add(bound(PassBindings.FOR_FORWARD, TextureUnits.Forward.SCENE_NORMALS, targets.normal, layerSampler));"));
 		String structures = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/terrain/MovingStructures.java"));
 		assertTrue(structures.contains("TerrainRenderer.forwardDefines()"), "the moving structures' blended pass alike");
 	}
@@ -257,10 +257,10 @@ class EngineShadersTest {
 		// and given the depth the half-size pass is given; the plain stretch while the switch is off, its default
 		String renderer = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("aetheris.mainSources"))
 			.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java")).replaceAll("\\s+", " ");
-		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("asked.add(bound(PassBindings.FOR_SHAFTS, 0, targets.sharedDepth, layerSampler));"));
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.DEPTH, targets.sharedDepth, layerSampler));"));
 		// (over the frame, or over the float scene in its place: review SH15)
 		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("GpuFramebuffer over = scene ? targets.sceneTarget : null;"));
-		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("laid.add(bound(PassBindings.FOR_BLIT, 1, targets.sharedDepth, layerSampler)); if (light)"));
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.DEPTH, targets.sharedDepth, layerSampler)); if (light)"));
 		// (or reading its own pixel of the float scene where that holds light: review SH15, stage 2)
 		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("device.drawFullscreen(airOverSceneProgram, over, lookTable.with(laid), uniforms); else device.drawFullscreenBlended(airOverProgram, over, laid, uniforms);"));
 		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.airByDepth\", \"true\"))"));

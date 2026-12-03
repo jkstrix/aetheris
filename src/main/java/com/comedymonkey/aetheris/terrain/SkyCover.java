@@ -130,8 +130,8 @@ final class SkyCover {
 		}
 		builtView.get(matrix);
 		device.writeBuffer(uniforms, FrameUniforms.MOTION_PREVIOUS, matrix);
-		device.drawFullscreen(cover, marksTarget, List.of(new TextureBinding(0, pyramid, sampler)), uniforms);
-		List<TextureBinding> marked = List.of(new TextureBinding(0, marks, sampler));
+		device.drawFullscreen(cover, marksTarget, List.of(new TextureBinding(TextureUnits.SkyMarks.LAST_PYRAMID, pyramid, sampler)), uniforms);
+		List<TextureBinding> marked = List.of(new TextureBinding(TextureUnits.Sky.SKY_COVER, marks, sampler));
 		device.drawFullscreen(scene ? skyScene : sky, target, scene ? lookTable.with(marked) : marked, uniforms);
 		waiting = true;
 	}
@@ -146,7 +146,7 @@ final class SkyCover {
 		if (!waiting)
 			return;
 		waiting = false;
-		List<TextureBinding> read = List.of(new TextureBinding(0, marks, sampler), new TextureBinding(1, terrainDepth, sampler));
+		List<TextureBinding> read = List.of(new TextureBinding(TextureUnits.Sky.SKY_COVER, marks, sampler), new TextureBinding(TextureUnits.Sky.TERRAIN_DEPTH, terrainDepth, sampler));
 		device.drawFullscreen(scene ? fillScene : fill, target, scene ? lookTable.with(read) : read, uniforms);
 	}
 

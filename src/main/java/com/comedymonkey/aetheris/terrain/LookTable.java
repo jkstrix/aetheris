@@ -44,8 +44,8 @@ final class LookTable {
 	static final boolean ASKED = Boolean.parseBoolean(System.getProperty("aetheris.lookTable", "true"));
 	/** The colours along each side of the table (lib/screen_fit.glsl, LOOK_TABLE_SIZE). */
 	static final int SIZE = 32;
-	/** The texture unit it is bound at (lib/screen_fit.glsl, uLookTable). */
-	static final int UNIT = 20;
+	/** The texture unit it is bound at (lib/screen_fit.glsl, uLookTable), as TextureUnits has it. */
+	static final int UNIT = TextureUnits.LOOK_TABLE;
 
 	private final GfxDevice device;
 	private final GpuBuffer uniforms;
