@@ -3,6 +3,8 @@
 // camera each pixel's surface is, made from the frame's depth once this frame's steadying passes have read last frame's.
 // A distance, not the depth as stored, so that next frame can set it beside a surface's distance from last frame's camera
 // without last frame's projection. -1 where there is no surface: no surface is the same as it.
+// Drawn only where the sun is not steadied on the shared steadying: where it is, trace/steady_sun.comp writes the same
+// picture beside its own, from the distances it has worked out already (FrameRays keeps two that turn about).
 
 #include "lib/terrain_frame.glsl"
 
