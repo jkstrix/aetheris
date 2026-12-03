@@ -358,7 +358,8 @@ The two small bugs, looked into 2026-12-03:
   (`run/options.txt`), so Minecraft's windowed size is the size NeoForge's loading window was made at, from
   `run/config/fml.toml`: 3840x2160, left there by a run with `-PdevSize=3840x2160` (NeoForge writes `--width` and
   `--height` back into that file). Leaving full screen restores that as the window's inside, so on a 4K monitor the
-  frame is off the screen. The same happens in vanilla Minecraft started full screen with a 4K window size.
+  frame is off the screen. The same happens in vanilla Minecraft started full screen with a 4K window size. The owner's
+choice: the dev game's `fml.toml` set to 1920x1080, no change in Aetheris (a `-PdevSize=3840x2160` run puts it back).
 
 ### Batch 13: merged and measured 2026-12-03
 
