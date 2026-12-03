@@ -20,7 +20,7 @@ final class FarRays {
 	// far terrain in the rays' world (setTracer): the tracer it is given to, null for none; a number that goes up each time
 	// that changes, so that quads made for one tracer are not given to the next; what the patches' place there was last
 	// worked out from, the highest block of what is shown there, and how near the camera there is none (farCover)
-	private com.comedymonkey.aetheris.terrain.SunTracer rays;
+	private FarRayWorld rays;
 	private int rayLink, rayMeshVersion = -1, rayCoverVersion = -1, raySelectVersion = -1, rayLinkSeen = -1;
 	private boolean raysHeldBack;
 	private float rayTop = Float.NEGATIVE_INFINITY, rayClear;
@@ -37,7 +37,7 @@ final class FarRays {
 	 * worker, and let go of when it leaves (after the same while a patch no longer wanted is kept). Everything given to the
 	 * old tracer is let go of there first: a tracer about to be closed is still open when this is called.
 	 */
-	void setTracer(com.comedymonkey.aetheris.terrain.SunTracer tracer) {
+	void setTracer(FarRayWorld tracer) {
 		if (tracer == rays)
 			return;
 		for (FarTerrainRenderer.Patch patch : far.patches.values()) {
@@ -53,7 +53,7 @@ final class FarRays {
 	}
 
 	/** The tracer far terrain is given to, or null for none. */
-	com.comedymonkey.aetheris.terrain.SunTracer tracer() {
+	FarRayWorld tracer() {
 		return rays;
 	}
 
@@ -140,7 +140,7 @@ final class FarRays {
 				if (wanted) {
 					patch.rayUnwantedNanos = 0;
 					if (patch.inRays) {
-						int how = partlyCovered(patch) ? com.comedymonkey.aetheris.terrain.SunTracer.FAR_PARTLY_COVERED : com.comedymonkey.aetheris.terrain.SunTracer.FAR_WHOLE;
+						int how = partlyCovered(patch) ? FarRayWorld.FAR_PARTLY_COVERED : FarRayWorld.FAR_WHOLE;
 						if (how != patch.rayHow) {
 							rays.farShown(patch.key, how);
 							patch.rayHow = how;
@@ -150,9 +150,9 @@ final class FarRays {
 						rayCandidates.add(patch);
 					}
 				} else if (patch.inRays) {
-					if (patch.rayHow != com.comedymonkey.aetheris.terrain.SunTracer.FAR_HIDDEN) {
-						rays.farShown(patch.key, com.comedymonkey.aetheris.terrain.SunTracer.FAR_HIDDEN);
-						patch.rayHow = com.comedymonkey.aetheris.terrain.SunTracer.FAR_HIDDEN;
+					if (patch.rayHow != FarRayWorld.FAR_HIDDEN) {
+						rays.farShown(patch.key, FarRayWorld.FAR_HIDDEN);
+						patch.rayHow = FarRayWorld.FAR_HIDDEN;
 					}
 					if (patch.rayUnwantedNanos == 0)
 						patch.rayUnwantedNanos = now;
@@ -187,7 +187,7 @@ final class FarRays {
 		return patch.drawable() && patch.quads > 0 && patch.distance <= far.rings.reach() && !(patch.level > 0 && far.replaced(patch)) && !far.hidden(patch);
 	}
 
-	/** Whether the game's own terrain is drawn over some of a patch, near enough that rays must ask where (SunTracer.FAR_PARTLY_COVERED). */
+	/** Whether the game's own terrain is drawn over some of a patch, near enough that rays must ask where (FarRayWorld.FAR_PARTLY_COVERED). */
 	private boolean partlyCovered(FarTerrainRenderer.Patch patch) {
 		if (patch.distance >= far.coverBlocks())
 			return false;
@@ -235,8 +235,8 @@ final class FarRays {
 		int given = 0, shown = 0, partly = 0;
 		for (FarTerrainRenderer.Patch patch : far.patches.values()) {
 			given += patch.inRays ? 1 : 0;
-			shown += patch.inRays && patch.rayHow > com.comedymonkey.aetheris.terrain.SunTracer.FAR_HIDDEN ? 1 : 0;
-			partly += patch.inRays && patch.rayHow == com.comedymonkey.aetheris.terrain.SunTracer.FAR_PARTLY_COVERED ? 1 : 0;
+			shown += patch.inRays && patch.rayHow > FarRayWorld.FAR_HIDDEN ? 1 : 0;
+			partly += patch.inRays && patch.rayHow == FarRayWorld.FAR_PARTLY_COVERED ? 1 : 0;
 		}
 		return String.format(Locale.ROOT, "; in the rays' world: %d patches given, %d shown (%d with the game's terrain in part of them), %d asked for, none to meet within %.0f blocks",
 			given, shown, partly, rayCandidates.size(), rayClear);

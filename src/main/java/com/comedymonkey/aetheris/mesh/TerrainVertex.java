@@ -29,7 +29,7 @@ import java.nio.ByteBuffer;
  *
  * A mesh on the CPU is one buffer of all its quads' vertices, four to a quad, followed by all their records in the same
  * order ({@link #recordsOffset}). On the GPU the vertices are in the geometry arena's buffers and the records in a buffer
- * beside each (terrain.GeometryArena), which the vertex shaders read by the quad's number.
+ * beside each (gfx.buffers.GeometryArena), which the vertex shaders read by the quad's number.
  * <p>
  * Why a corner's normal can go in its quad's record: every output of the vertex shaders taken from it is flat, and with
  * OpenGL's last-vertex convention and the quads' indices (0, 1, 2 and 2, 3, 0) a flat output is taken from corner 2 for
@@ -50,7 +50,7 @@ public final class TerrainVertex {
 	public static final int MESH_QUAD_BYTES = QUAD_VERTEX_BYTES + RECORD_BYTES;
 	/**
 	 * The storage block the vertex shaders read the records from (lib/terrain_vertex.glsl): each draw binds there the
-	 * records beside the buffer its vertices are in (terrain.GeometryArena.records).
+	 * records beside the buffer its vertices are in (gfx.buffers.GeometryArena.records).
 	 */
 	public static final int RECORDS_BINDING = 4;
 

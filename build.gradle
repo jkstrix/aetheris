@@ -230,7 +230,7 @@ dependencies {
     // of its own, which LWJGL unpacks from the natives jar, and it is not packed into the mod's jar: the shaders a game
     // needs are compiled by the build (compileSpirv, below) and shipped as SPIR-V (gfx.vk.ShippedSpirv). The dev run has it
     // on its class path for the dev variants that are not shipped, and so do the unit tests, which compile the ray
-    // tracer's shader (gfx.vk.TraceShaderTest) and hold the shipped SPIR-V to what it makes (gfx.vk.ShippedSpirvTest).
+    // tracer's shader (trace.TraceShaderTest) and hold the shipped SPIR-V to what it makes (gfx.vk.ShippedSpirvTest).
     implementation(lwjglShaderc) { transitive = false }
     additionalRuntimeClasspath(lwjglShaderc) { transitive = false }
     additionalRuntimeClasspath("${lwjglShaderc}:natives-windows") { transitive = false }

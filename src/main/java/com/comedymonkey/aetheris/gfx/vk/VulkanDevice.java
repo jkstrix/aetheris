@@ -162,7 +162,7 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * Ray tracing is switched on when the card offers it, and the device is created without it when it doesn't.
  * <p>
  * A device can be asked for more extensions when it is made ({@link Extensions}); one made for presenting
- * ({@link Extensions#PRESENTATION}) also makes surfaces on windows and swapchains on them, for {@link VulkanPresenter}.
+ * ({@link Extensions#PRESENTATION}) also makes surfaces on windows and swapchains on them, for present.VulkanPresenter.
  * <p>
  * Windows only so far. Not thread-safe: use it from one thread.
  */
@@ -461,7 +461,7 @@ public final class VulkanDevice implements ComputeDevice {
 
 	/**
 	 * The finest subdivision level of an opacity micromap in the four-state form this device builds (review LMP7 and
-	 * RT-A6: OpacityMicromaps), or 0 when opacity micromaps are not switched on: the switch is off (as by default), the
+	 * RT-A6: trace.OpacityMicromaps), or 0 when opacity micromaps are not switched on: the switch is off (as by default), the
 	 * device has no ray tracing, or the card does not offer VK_EXT_opacity_micromap and its micromap feature.
 	 */
 	public int opacityMicromapLevels() {
@@ -527,7 +527,7 @@ public final class VulkanDevice implements ComputeDevice {
 
 	/**
 	 * A device made with extensions beyond its own, given by name, for a library that runs on it and says what it needs
-	 * (NVIDIA's NGX does: {@link Dlss}). Given none, it is the device {@link #create(Path)} makes. With
+	 * (NVIDIA's NGX does: dlss.Dlss). Given none, it is the device {@link #create(Path)} makes. With
 	 * VK_KHR_buffer_device_address among the device's, the device's buffer device address feature is switched on too, as
 	 * ray tracing switches it on, since the extension is there for it.
 	 *
@@ -582,9 +582,9 @@ public final class VulkanDevice implements ComputeDevice {
 			boolean exclusiveRefusal = surfaceCapabilities2 && offered.contains(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
 			if (exclusiveRefusal && !wanted.contains(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME))
 				wanted.add(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
-			// (and, with -Daetheris.opacityMicromaps, opacity micromaps where the card offers them: OpacityMicromaps. A device
+			// (and, with -Daetheris.opacityMicromaps, opacity micromaps where the card offers them: OpacityMicromapSwitch. A device
 			// Vulkan will not make with them is made without, so that they can never cost the ray tracing itself.)
-			int micromapLevels = traceable && OpacityMicromaps.ON ? opacityMicromapLevels(physical, offered, stack) : 0;
+			int micromapLevels = traceable && OpacityMicromapSwitch.ON ? opacityMicromapLevels(physical, offered, stack) : 0;
 			VkDevice device = traceable ? createDevice(physical, family, true, micromapLevels > 0, wanted, stack) : null;
 			if (device == null && micromapLevels > 0) {
 				LOGGER.warn("Vulkan would not make a device on {} with opacity micromaps; it is made without them", name);
@@ -1785,15 +1785,15 @@ public final class VulkanDevice implements ComputeDevice {
 	}
 
 	/** The device itself, for recording commands in the rest of this package. */
-	VkDevice device() {
+	public VkDevice device() {
 		return device;
 	}
 
-	VkPhysicalDevice physical() {
+	public VkPhysicalDevice physical() {
 		return physical;
 	}
 
-	VkInstance instance() {
+	public VkInstance instance() {
 		return instance;
 	}
 
@@ -1806,7 +1806,7 @@ public final class VulkanDevice implements ComputeDevice {
 	 * Records commands of this package's own: into the batch being gathered, to run with it, or outside a batch in a
 	 * submission of their own that is waited for. For work handed to a library that records into a command buffer (NGX).
 	 */
-	void record(Consumer<VkCommandBuffer> record) {
+	public void record(Consumer<VkCommandBuffer> record) {
 		requireOpen();
 		if (batch != null)
 			record.accept(batch);
@@ -1821,12 +1821,12 @@ public final class VulkanDevice implements ComputeDevice {
 	 *
 	 * @param release what letting it go means; run once, before the device itself is destroyed
 	 */
-	VulkanResources.Entry track(String kind, String label, Runnable release) {
+	public VulkanResources.Entry track(String kind, String label, Runnable release) {
 		requireOpen();
 		return resources.add(kind, label, 0, null, VulkanResources.Owner.CALLER, release);
 	}
 
-	VkQueue queue() {
+	public VkQueue queue() {
 		return queue;
 	}
 
@@ -1837,14 +1837,14 @@ public final class VulkanDevice implements ComputeDevice {
 	 *
 	 * @return Vulkan's result
 	 */
-	int submit(VkSubmitInfo info, long fence) {
+	public int submit(VkSubmitInfo info, long fence) {
 		synchronized (queueLock) {
 			return vkQueueSubmit(queue, info, fence);
 		}
 	}
 
 	/** Presents on the device's queue, holding the queue's lock (see {@link #submit}). @return Vulkan's result */
-	int present(VkPresentInfoKHR info) {
+	public int present(VkPresentInfoKHR info) {
 		synchronized (queueLock) {
 			return vkQueuePresentKHR(queue, info);
 		}
@@ -1883,7 +1883,7 @@ public final class VulkanDevice implements ComputeDevice {
 	}
 
 	/** Records one batch of commands, submits it, and waits until the GPU has done it. For the rest of this package. */
-	void runAndWait(Consumer<VkCommandBuffer> record) {
+	public void runAndWait(Consumer<VkCommandBuffer> record) {
 		submit(record, null, null);
 	}
 
@@ -1903,7 +1903,7 @@ public final class VulkanDevice implements ComputeDevice {
 	 * wait fails (the device lost, or out of memory) that is logged and the caller lets go anyway, which a lost device
 	 * allows; what was submitted is not freed, since the GPU may not have finished with it.
 	 */
-	void waitIdleUnlessClosing() {
+	public void waitIdleUnlessClosing() {
 		if (closed)
 			return;
 		int result;
@@ -2043,7 +2043,7 @@ public final class VulkanDevice implements ComputeDevice {
 	 * compile, say): what had been made by then is let go of as {@link #close} would, but not reported as forgotten,
 	 * since the user never got as far as owning it and the failure is reported by whoever caught it.
 	 */
-	void closeAfterFailedSetUp() {
+	public void closeAfterFailedSetUp() {
 		close(false);
 	}
 
@@ -2123,7 +2123,7 @@ public final class VulkanDevice implements ComputeDevice {
 	 * @throws IllegalStateException when OpenGL's adapter is known and no Vulkan device is it (a laptop drawing on its
 	 *                               integrated card, two cards, or a Vulkan driver other than OpenGL's), naming both sides
 	 */
-	static VkPhysicalDevice openGlPhysicalDevice(VkInstance instance, VkPhysicalDeviceProperties properties, MemoryStack stack) {
+	public static VkPhysicalDevice openGlPhysicalDevice(VkInstance instance, VkPhysicalDeviceProperties properties, MemoryStack stack) {
 		PointerBuffer devices = physicalDevices(instance, stack);
 		Gl46DeviceIdentity openGl = Gl46DeviceIdentity.forVulkanMatching();
 		if (openGl == null) {

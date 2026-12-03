@@ -56,12 +56,12 @@ public final class McHost implements HostEnvironment {
 				lines.addAll(PresentCheck.run());
 			// DLSS is tried only when NVIDIA's library is in the game's folder already; nothing is downloaded here
 			// (and only when asked for, -Daetheris.devDlssCheck=true: starting NVIDIA's library takes seconds)
-			if (Boolean.getBoolean("aetheris.devDlssCheck") && com.comedymonkey.aetheris.gfx.vk.DlssFiles.platformSupported())
+			if (Boolean.getBoolean("aetheris.devDlssCheck") && com.comedymonkey.aetheris.dlss.DlssFiles.platformSupported())
 				lines.addAll(DlssCheck.run(device, Minecraft.getInstance().gameDirectory.toPath(), ModList.get().getModContainerById(AetherisClient.MOD_ID)
 					.map(mod -> mod.getModInfo().getVersion().toString()).orElse("unknown")));
 			// DLSS Ray Reconstruction's self-test, the spike of work list item 10: only with -Daetheris.dlssRayReconstruction=true
 			// (off by default; RayReconstructionCheck), and only with NVIDIA's nvngx_dlssd.dll in the game's folder already
-			if (RayReconstructionCheck.wanted() && com.comedymonkey.aetheris.gfx.vk.DlssFiles.platformSupported())
+			if (RayReconstructionCheck.wanted() && com.comedymonkey.aetheris.dlss.DlssFiles.platformSupported())
 				lines.addAll(RayReconstructionCheck.run(device, Minecraft.getInstance().gameDirectory.toPath(), ModList.get().getModContainerById(AetherisClient.MOD_ID)
 					.map(mod -> mod.getModInfo().getVersion().toString()).orElse("unknown")));
 		}

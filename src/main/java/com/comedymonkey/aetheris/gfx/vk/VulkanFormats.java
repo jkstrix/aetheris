@@ -5,7 +5,7 @@ import static org.lwjgl.vulkan.VK10.*;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 
 /** The engine's texture formats as Vulkan's: each the same bits in memory as the OpenGL device's format of that name. */
-final class VulkanFormats {
+public final class VulkanFormats {
 	private VulkanFormats() {}
 
 	static int of(TextureFormat format) {
@@ -29,7 +29,7 @@ final class VulkanFormats {
 	}
 
 	/** Whether a Vulkan format holds stencil beside its depth. */
-	static boolean hasStencil(int format) {
+	public static boolean hasStencil(int format) {
 		return format == VK_FORMAT_D24_UNORM_S8_UINT || format == VK_FORMAT_D32_SFLOAT_S8_UINT || format == VK_FORMAT_D16_UNORM_S8_UINT;
 	}
 }

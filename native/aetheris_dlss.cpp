@@ -5,8 +5,8 @@
 // programming guide, "FG guide" the DLSS Frame Generation programming guide, "RR guide" the DLSS-RR integration guide,
 // and the section each function follows is named beside it. Nothing is kept between calls except what NGX hands back:
 // the parameter maps of one NGX instance, kept in a Context, feature handles, and a frame generation or ray
-// reconstruction feature's own parameter map beside its handle. The Java side (gfx.vk.NgxBridge, gfx.vk.Ngx,
-// gfx.vk.Dlss, gfx.vk.FrameGeneration and gfx.vk.RayReconstruction) owns all of them and says when each is let go of. NGX
+// reconstruction feature's own parameter map beside its handle. The Java side (dlss.NgxBridge, dlss.Ngx,
+// dlss.Dlss, dlss.FrameGeneration and dlss.RayReconstruction) owns all of them and says when each is let go of. NGX
 // is not thread-safe (guide 5.2.4; FG guide 1, "General Usage"), and neither is this: the Java side calls it from one
 // thread.
 //
@@ -148,13 +148,13 @@ NVSDK_NGX_Resource_VK imageResource(VkImage image, VkImageView view, VkFormat fo
 
 extern "C" {
 
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_abiVersion(JNIEnv *, jclass) {
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_abiVersion(JNIEnv *, jclass) {
 	return ABI_VERSION;
 }
 
 // The instance extensions a feature needs, asked before the Vulkan instance exists (guide 2.3.1; FG guide, API
 // reference, NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements). Null on failure, with NGX's result in result[0].
-JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_instanceExtensions(JNIEnv *env, jclass, jint featureId, jstring project,
+JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_instanceExtensions(JNIEnv *env, jclass, jint featureId, jstring project,
 	jstring version, jstring data, jstring feature, jintArray result) {
 	Identity identity(env, project, version, data, feature, NVSDK_NGX_LOGGING_LEVEL_OFF, featureId);
 	uint32_t count = 0;
@@ -168,7 +168,7 @@ JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_i
 
 // The device extensions a feature needs on this card, asked between making the instance and making the device (guide
 // 2.3.1; FG guide, API reference, NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements).
-JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_deviceExtensions(JNIEnv *env, jclass, jint featureId, jlong instance,
+JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_deviceExtensions(JNIEnv *env, jclass, jint featureId, jlong instance,
 	jlong physical, jstring project, jstring version, jstring data, jstring feature, jintArray result) {
 	Identity identity(env, project, version, data, feature, NVSDK_NGX_LOGGING_LEVEL_OFF, featureId);
 	uint32_t count = 0;
@@ -184,7 +184,7 @@ JNIEXPORT jobjectArray JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_d
 // What the system says about a feature before NGX is started: result[0] NGX's result, result[1] the reasons it is not
 // supported as a bit field (0 when it is), result[2] the oldest hardware architecture it runs on (guide 2.3; FG guide 4,
 // "Querying Feature Requirements Before Initializing the NGX SDK").
-JNIEXPORT void JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_featureRequirements(JNIEnv *env, jclass, jint featureId, jlong instance,
+JNIEXPORT void JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_featureRequirements(JNIEnv *env, jclass, jint featureId, jlong instance,
 	jlong physical, jstring project, jstring version, jstring data, jstring feature, jintArray result) {
 	Identity identity(env, project, version, data, feature, NVSDK_NGX_LOGGING_LEVEL_OFF, featureId);
 	NVSDK_NGX_FeatureRequirement requirement = {};
@@ -197,7 +197,7 @@ JNIEXPORT void JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_featureRe
 
 // Starts NGX on a Vulkan device, identified by the mod's project id with the custom engine type (guide 5.2, 5.2.1),
 // and allocates the two parameter maps. Returns the context, or 0 with NGX's result in result[0].
-JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_init(JNIEnv *env, jclass, jlong instance, jlong physical, jlong device,
+JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_init(JNIEnv *env, jclass, jlong instance, jlong physical, jlong device,
 	jlong getInstanceProcAddr, jlong getDeviceProcAddr, jstring project, jstring version, jstring data, jstring feature, jint loggingLevel, jintArray result) {
 	Identity identity(env, project, version, data, feature, loggingLevel, NVSDK_NGX_Feature_SuperSampling);
 	VkDevice vkDevice = reinterpret_cast<VkDevice>(device);
@@ -226,7 +226,7 @@ JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_init(JNI
 // Whether DLSS can run, as NGX reports it once started (guide 5.2.6): out[0] available, out[1] needs a newer driver,
 // out[2] and out[3] the oldest driver it runs on, out[4] the feature's initialisation result (0 when NVIDIA has denied
 // it to this application). Each value NGX would not give is -1.
-JNIEXPORT void JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_capabilities(JNIEnv *env, jclass, jlong handle, jintArray out) {
+JNIEXPORT void JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_capabilities(JNIEnv *env, jclass, jlong handle, jintArray out) {
 	Context *context = reinterpret_cast<Context *>(handle);
 	int available = -1, needsDriver = -1, initResult = -1;
 	unsigned int major = 0, minor = 0;
@@ -248,7 +248,7 @@ JNIEXPORT void JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_capabilit
 // The render size DLSS wants for an output size and quality mode, with the range it accepts (guide 3.2.2, 5.2.8):
 // out = optimal width, height, largest width, height, smallest width, height. A width of 0 means the mode is not
 // offered for this output size.
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_optimalSettings(JNIEnv *env, jclass, jlong handle, jint outWidth, jint outHeight,
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_optimalSettings(JNIEnv *env, jclass, jlong handle, jint outWidth, jint outHeight,
 	jint quality, jintArray out) {
 	Context *context = reinterpret_cast<Context *>(handle);
 	unsigned int width = 0, height = 0, maxWidth = 0, maxHeight = 0, minWidth = 0, minHeight = 0;
@@ -263,7 +263,7 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_optimalSe
 
 // Creates the DLSS feature, recording what it needs into a command buffer the caller submits (guide 5.3). Returns its
 // handle, or 0 with NGX's result in result[0].
-JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_createFeature(JNIEnv *env, jclass, jlong handle, jlong commandBuffer, jint renderWidth,
+JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_createFeature(JNIEnv *env, jclass, jlong handle, jlong commandBuffer, jint renderWidth,
 	jint renderHeight, jint outWidth, jint outHeight, jint quality, jint flags, jintArray result) {
 	Context *context = reinterpret_cast<Context *>(handle);
 	NVSDK_NGX_DLSS_Create_Params create = {};
@@ -291,7 +291,7 @@ JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_createFe
 // ints:    colour format, width, height; depth format, width, height, aspect; motion format, width, height; output
 //          format, width, height; exposure format; render width, render height; reset; mask format, width, height
 // floats:  jitter x, jitter y (in render pixels), motion-vector scale x, y
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_evaluate(JNIEnv *env, jclass, jlong handle, jlong feature, jlong commandBuffer,
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_evaluate(JNIEnv *env, jclass, jlong handle, jlong feature, jlong commandBuffer,
 	jlongArray handles, jintArray ints, jfloatArray floats) {
 	Context *context = reinterpret_cast<Context *>(handle);
 	jlong h[12];
@@ -337,13 +337,13 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_evaluate(
 }
 
 // Releases a feature. The caller has made sure the GPU has finished every evaluation of it (guide 5.5).
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_releaseFeature(JNIEnv *, jclass, jlong, jlong feature) {
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_releaseFeature(JNIEnv *, jclass, jlong, jlong feature) {
 	return NVSDK_NGX_VULKAN_ReleaseFeature(reinterpret_cast<NVSDK_NGX_Handle *>(feature));
 }
 
 // What DLSS holds in video memory over all its features, and whether the library is NVIDIA's development build
 // (guide 3.14): out = bytes, optimisation level, development branch. Returns NGX's result.
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_stats(JNIEnv *env, jclass, jlong handle, jlongArray out) {
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_stats(JNIEnv *env, jclass, jlong handle, jlongArray out) {
 	Context *context = reinterpret_cast<Context *>(handle);
 	unsigned long long bytes = 0;
 	unsigned int optLevel = 0, devBranch = 0;
@@ -360,7 +360,7 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_stats(JNI
 // A capability map is allocated afresh for the asking (NVSDK_NGX_GetCapabilityParameters allocates a map "pre-populated
 // with NGX capabilities"), so that NVIDIA's library put in its folder after NGX was started on the device is seen.
 // Returns NGX's result for allocating the map.
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generationCapabilities(JNIEnv *env, jclass, jlong, jintArray out) {
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_generationCapabilities(JNIEnv *env, jclass, jlong, jintArray out) {
 	NVSDK_NGX_Parameter *capabilities = nullptr;
 	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetCapabilityParameters(&capabilities);
 	if (NVSDK_NGX_FAILED(status))
@@ -389,7 +389,7 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generatio
 // the helper does not set it and "your depth and motion vector resources must match the Render Width and Height
 // specified during feature creation" (API reference, NVSDK_NGX_DLSSG_Parameter_InternalWidth). Returns the feature, or 0
 // with NGX's result in result[0].
-JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generationCreate(JNIEnv *env, jclass, jlong, jlong commandBuffer, jint width,
+JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_generationCreate(JNIEnv *env, jclass, jlong, jlong commandBuffer, jint width,
 	jint height, jint backbufferFormat, jint renderWidth, jint renderHeight, jintArray result) {
 	NVSDK_NGX_Parameter *parameters = nullptr;
 	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_AllocateParameters(&parameters);
@@ -429,7 +429,7 @@ JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generati
 // floats:  camera view to clip, clip to camera view, clip to previous clip, previous clip to clip (16 each, in the order
 //          NGX reads a float[4][4]); jitter x, y; motion vector scale x, y; camera position, up, right, forward (3 each);
 //          near, far, vertical field of view in radians, aspect ratio
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generationEvaluate(JNIEnv *env, jclass, jlong, jlong feature, jlong commandBuffer,
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_generationEvaluate(JNIEnv *env, jclass, jlong, jlong feature, jlong commandBuffer,
 	jlongArray handles, jintArray ints, jfloatArray floats) {
 	GenerationFeature *generation = reinterpret_cast<GenerationFeature *>(feature);
 	jlong h[13];
@@ -505,7 +505,7 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generatio
 
 // Releases a frame generation feature and its parameter map. The caller has made sure the GPU has finished every
 // evaluation of it (FG guide 5, "Destroying the Feature").
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generationRelease(JNIEnv *, jclass, jlong, jlong feature) {
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_generationRelease(JNIEnv *, jclass, jlong, jlong feature) {
 	GenerationFeature *generation = reinterpret_cast<GenerationFeature *>(feature);
 	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_ReleaseFeature(generation->handle);
 	NVSDK_NGX_VULKAN_DestroyParameters(generation->parameters);
@@ -518,7 +518,7 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_generatio
 // out[1] needs a newer driver, out[2] and out[3] the oldest driver it runs on, out[4] the feature's initialisation result.
 // Each value NGX would not give is -1. Asked on a capability map allocated afresh for the asking, as frame generation's
 // are, so that DLSS's own map is not touched. Returns NGX's result for allocating the map.
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstructionCapabilities(JNIEnv *env, jclass, jlong, jintArray out) {
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_reconstructionCapabilities(JNIEnv *env, jclass, jlong, jintArray out) {
 	NVSDK_NGX_Parameter *capabilities = nullptr;
 	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetCapabilityParameters(&capabilities);
 	if (NVSDK_NGX_FAILED(status))
@@ -544,7 +544,7 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstru
 // mode is not offered. NGX_DLSSD_GET_OPTIMAL_SETTINGS as NVIDIA's Direct3D header writes it (the Vulkan header has none):
 // the callback NGX left on a capability map, called with the size and mode, its answers read back. The sharpness it also
 // gives is ignored, as the RR guide says it must be. On a map allocated afresh, as above.
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstructionOptimalSettings(JNIEnv *env, jclass, jlong, jint outWidth, jint outHeight,
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_reconstructionOptimalSettings(JNIEnv *env, jclass, jlong, jint outWidth, jint outHeight,
 	jint quality, jintArray out) {
 	NVSDK_NGX_Parameter *capabilities = nullptr;
 	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetCapabilityParameters(&capabilities);
@@ -585,7 +585,7 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstru
 // What ray reconstruction holds in video memory, and whether the library is NVIDIA's development build (RR guide 3.9,
 // DLSS guide 3.14): out = bytes, optimisation level, development branch. NGX_DLSSD_GET_STATS_2 as NVIDIA's Direct3D
 // header writes it, on a map allocated afresh. Returns NGX's result.
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstructionStats(JNIEnv *env, jclass, jlong, jlongArray out) {
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_reconstructionStats(JNIEnv *env, jclass, jlong, jlongArray out) {
 	NVSDK_NGX_Parameter *capabilities = nullptr;
 	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_GetCapabilityParameters(&capabilities);
 	if (NVSDK_NGX_FAILED(status))
@@ -616,7 +616,7 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstru
 // (NVSDK_NGX_DLSS_Roughness_Mode_Packed, RR guide 3.4.4), 0 when it is an image of its own. hardwareDepth: 1 when depth is
 // the depth buffer's (NVSDK_NGX_DLSS_Depth_Type_HW), 0 for linear depth (RR guide 3.4.7). Returns the feature, or 0 with
 // NGX's result in result[0].
-JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstructionCreate(JNIEnv *env, jclass, jlong handle, jlong commandBuffer,
+JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_reconstructionCreate(JNIEnv *env, jclass, jlong handle, jlong commandBuffer,
 	jint renderWidth, jint renderHeight, jint outWidth, jint outHeight, jint quality, jint flags, jint roughnessPacked, jint hardwareDepth, jintArray result) {
 	Context *context = reinterpret_cast<Context *>(handle);
 	NVSDK_NGX_Parameter *parameters = nullptr;
@@ -657,7 +657,7 @@ JNIEXPORT jlong JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstr
 // floats:  jitter x, jitter y (in render pixels); motion-vector scale x, y; the time since the last frame in
 //          milliseconds (0 when not known); world to view, view to clip (16 each, row-major for a row vector on the left,
 //          RR guide 3.4.9)
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstructionEvaluate(JNIEnv *env, jclass, jlong, jlong feature, jlong commandBuffer,
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_reconstructionEvaluate(JNIEnv *env, jclass, jlong, jlong feature, jlong commandBuffer,
 	jlongArray handles, jintArray ints, jfloatArray floats) {
 	ReconstructionFeature *reconstruction = reinterpret_cast<ReconstructionFeature *>(feature);
 	jlong h[20];
@@ -706,7 +706,7 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstru
 
 // Releases a ray reconstruction feature and its parameter map. The caller has made sure the GPU has finished every
 // evaluation of it (guide 5.5, to which RR guide 5.6 sends the reader).
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstructionRelease(JNIEnv *, jclass, jlong, jlong feature) {
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_reconstructionRelease(JNIEnv *, jclass, jlong, jlong feature) {
 	ReconstructionFeature *reconstruction = reinterpret_cast<ReconstructionFeature *>(feature);
 	NVSDK_NGX_Result status = NVSDK_NGX_VULKAN_ReleaseFeature(reconstruction->handle);
 	NVSDK_NGX_VULKAN_DestroyParameters(reconstruction->parameters);
@@ -715,7 +715,7 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_reconstru
 }
 
 // Lets go of the parameter maps and shuts NGX down on this device, once every feature is released (guide 5.6, 5.7).
-JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_shutdown(JNIEnv *, jclass, jlong handle) {
+JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_shutdown(JNIEnv *, jclass, jlong handle) {
 	Context *context = reinterpret_cast<Context *>(handle);
 	NVSDK_NGX_VULKAN_DestroyParameters(context->parameters);
 	NVSDK_NGX_VULKAN_DestroyParameters(context->capabilities);
@@ -725,7 +725,7 @@ JNIEXPORT jint JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_shutdown(
 }
 
 // NGX's own words for a result, for the log (the guide calls it a debugging aid, not for official use: guide 5.2).
-JNIEXPORT jstring JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_resultText(JNIEnv *env, jclass, jint result) {
+JNIEXPORT jstring JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_resultText(JNIEnv *env, jclass, jint result) {
 	const wchar_t *text = GetNGXResultAsString(static_cast<NVSDK_NGX_Result>(result));
 	if (text == nullptr)
 		return nullptr;
@@ -734,7 +734,7 @@ JNIEXPORT jstring JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_result
 
 // The file version written into a Windows library's version resource, as "a.b.c.d", or null when it has none: how
 // the version of nvngx_dlss.dll is told, NGX having no query for it.
-JNIEXPORT jstring JNICALL Java_com_comedymonkey_aetheris_gfx_vk_NgxBridge_fileVersion(JNIEnv *env, jclass, jstring path) {
+JNIEXPORT jstring JNICALL Java_com_comedymonkey_aetheris_dlss_NgxBridge_fileVersion(JNIEnv *env, jclass, jstring path) {
 	std::wstring file = wide(env, path);
 	DWORD ignored = 0;
 	DWORD size = GetFileVersionInfoSizeW(file.c_str(), &ignored);

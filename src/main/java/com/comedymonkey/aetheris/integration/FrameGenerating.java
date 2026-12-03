@@ -9,14 +9,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.core.Engine;
+import com.comedymonkey.aetheris.dlss.Dlss;
+import com.comedymonkey.aetheris.dlss.DlssFiles;
+import com.comedymonkey.aetheris.dlss.FrameGeneration;
+import com.comedymonkey.aetheris.dlss.GenerationCamera;
+import com.comedymonkey.aetheris.dlss.Ngx;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
-import com.comedymonkey.aetheris.gfx.vk.Dlss;
-import com.comedymonkey.aetheris.gfx.vk.DlssFiles;
-import com.comedymonkey.aetheris.gfx.vk.FrameGeneration;
-import com.comedymonkey.aetheris.gfx.vk.GenerationCamera;
-import com.comedymonkey.aetheris.gfx.vk.Ngx;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
-import com.comedymonkey.aetheris.gfx.vk.VulkanPresenter;
+import com.comedymonkey.aetheris.present.VulkanPresenter;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 
 import net.minecraft.client.Camera;

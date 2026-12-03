@@ -9,7 +9,7 @@
 >   by `terrain.TerrainRenderer`; the graph is used only by the start-up check of the two APIs
 >   (`integration.CrossApiCheck`). Section 4 gives the layering as built.
 > - Ray tracing, DLSS and frame generation are built, on Vulkan beside OpenGL (section 9.1). The tracing providers of
->   section 8 were not built as such: the rays are traced in hardware (`gfx.vk.TracedSun`, `gfx.vk.LampKeeping`).
+>   section 8 were not built as such: the rays are traced in hardware (`trace.TracedSun`, `trace.LampKeeping`).
 > - Aetheris is not client-only any more: a dedicated server can run far terrain's server side from a jar of its own
 >   (`AetherisCommon`, `gradle/server-jar.txt`).
 >
@@ -80,13 +80,18 @@ through it; that is not how the engine was built, see the note at the top). High
 │ core          the engine: EngineController starts and stops it,      │
 │               Engine owns the device and every feature.              │
 ├──────────────────────────────────────────────────────────────────────┤
-│ features      terrain (the frame, the lights, the shadows, the       │
-│               tracer's glue), far.render, blur, crossing, exposure,  │
+│ features      trace (the ray tracer), above                          │
+│               terrain (the frame, the lights, the shadows, the       │
+│               tracer's glue) and present (presenting through         │
+│               Vulkan), above                                         │
+│               far.render, dlss (DLSS, Ray Reconstruction and frame   │
+│               generation, through NGX), blur, crossing, exposure,    │
 │               upscale                                                │
 ├──────────────────────────────────────────────────────────────────────┤
-│ devices       gfx.gl46 (OpenGL 4.6), gfx.vk (Vulkan, and for now the │
-│               ray tracer, DLSS, frame generation and presenting);    │
+│ devices       gfx.gl46 (OpenGL 4.6), gfx.vk (the Vulkan device);     │
 │               far.store; graph                                       │
+├──────────────────────────────────────────────────────────────────────┤
+│ buffers       gfx.buffers: the geometry arena and the upload ring    │
 ├──────────────────────────────────────────────────────────────────────┤
 │ diag          measuring, which every part reports through            │
 ├──────────────────────────────────────────────────────────────────────┤
@@ -97,13 +102,15 @@ through it; that is not how the engine was built, see the note at the top). High
 
 Rules. The first four are held by unit tests that read the sources (and, for the server, the jar the build makes):
 
-- Only `gfx.gl46` uses OpenGL, and only `gfx.vk` uses Vulkan (`LayeringTest`).
+- Only `gfx.gl46` uses OpenGL, and only `gfx.vk` and the features made on Vulkan alone (`trace`, `dlss`, `present`)
+  use Vulkan (`LayeringTest`).
 - Only the integration layer uses Minecraft, NeoForge, Veil, Flywheel, Create or Sable (`LayeringTest`), so the engine
   can be built and tested without them.
 - An engine package uses only packages of lower layers, and never the integration layer (`PackageLayersTest`). The
-  few exceptions are listed in the test with their reasons: the ray tracer still lives in `gfx.vk` and so uses
-  `terrain` and `far.render`, and `terrain` and `far.render` use each other. A listed exception that is no longer made
-  fails the test, so the list only shrinks.
+  one exception is listed in the test with its reason: `gfx.vk` uses `gfx.gl46`, where the two devices share memory
+  and frames. The terrain owns far terrain and far terrain names nothing of the terrain's: the tracer reaches it as
+  `far.render.FarRayWorld`, and the terrain as `terrain.SunTracer`, which the tracer in `trace` implements. A listed
+  exception that is no longer made fails the test, so the list only shrinks.
 - What a dedicated server loads names nothing a server lacks (`ServerJarTest`, `CommonEntryTest`).
 - Each class that names another mod's classes is reached only once that mod is known to be loaded, and every call into
   it catches `LinkageError`, so a missing or changed mod gives up the feature and never stops the game.
@@ -269,7 +276,7 @@ What is known and unknown today:
 
 ## 11. Package structure
 
-The tree as it is on 2026-12-02, from `src/main/java/com/comedymonkey/aetheris` (the layers are those of section 4).
+The tree as it is on 2026-12-03, from `src/main/java/com/comedymonkey/aetheris` (the layers are those of section 4).
 
 ```
 com.comedymonkey.aetheris
@@ -277,8 +284,12 @@ com.comedymonkey.aetheris
 ├── core                 Engine, EngineController, EngineMode, settings, the start-up checks, the engine's report
 ├── gfx.api              device interfaces (no OpenGL, no Vulkan)
 ├── gfx.gl46             OpenGL 4.6 device, and its half of the memory shared with Vulkan
-├── gfx.vk               Vulkan device and shader compiler; for now also the ray tracer (TracedSun, LampKeeping,
-│                        PlacedRun), DLSS and NGX, frame generation and pacing, and presenting through Vulkan
+├── gfx.buffers          the geometry arena and the upload ring, which the terrain, far terrain and the tracer use
+├── gfx.vk               Vulkan device, its objects, surfaces and swapchains, sharing with OpenGL, the shader
+│                        compiler and the shipped SPIR-V, the start-up checks
+├── trace                the ray tracer: TracedSun and its scene, the lamps, opacity micromaps
+├── dlss                 DLSS, Ray Reconstruction and frame generation through NGX (the native bridge), its files
+├── present              presenting through Vulkan, and showing and pacing generated frames
 ├── graph                render graph (used only by the start-up check of the two APIs)
 ├── memory               budgets, heaps, free-list and ring allocators
 ├── shader               GLSL preprocessor

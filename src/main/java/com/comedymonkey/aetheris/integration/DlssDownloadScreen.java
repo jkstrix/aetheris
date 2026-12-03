@@ -8,9 +8,9 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.comedymonkey.aetheris.gfx.vk.DlssDownload;
-import com.comedymonkey.aetheris.gfx.vk.DlssDownloads;
-import com.comedymonkey.aetheris.gfx.vk.DlssFiles;
+import com.comedymonkey.aetheris.dlss.DlssDownload;
+import com.comedymonkey.aetheris.dlss.DlssDownloads;
+import com.comedymonkey.aetheris.dlss.DlssFiles;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;

@@ -26,7 +26,7 @@ import java.util.Set;
  * Only the instructions that declare types, variables and their decorations are read; nothing is executed or checked
  * beyond what is needed to find the bindings.
  */
-final class SpirvBindings {
+public final class SpirvBindings {
 	private static final int MAGIC = 0x07230203;
 	private static final int OP_CONSTANT = 43, OP_TYPE_IMAGE = 25, OP_TYPE_SAMPLER = 26, OP_TYPE_SAMPLED_IMAGE = 27, OP_TYPE_ARRAY = 28, OP_TYPE_RUNTIME_ARRAY = 29,
 		OP_TYPE_STRUCT = 30, OP_TYPE_POINTER = 32, OP_VARIABLE = 59, OP_DECORATE = 71, OP_TYPE_ACCELERATION_STRUCTURE = 5341;
@@ -42,7 +42,7 @@ final class SpirvBindings {
 	 *                                  (the device gives a shader one set), or when a binding is an array without a
 	 *                                  fixed length
 	 */
-	static List<DescriptorBinding> read(ByteBuffer spirv) {
+	public static List<DescriptorBinding> read(ByteBuffer spirv) {
 		IntBuffer words = spirv.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
 		if (words.remaining() < 5 || words.get(0) != MAGIC)
 			throw new IllegalArgumentException("not a SPIR-V module");

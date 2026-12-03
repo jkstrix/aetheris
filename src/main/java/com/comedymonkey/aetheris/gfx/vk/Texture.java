@@ -10,8 +10,8 @@ import com.comedymonkey.aetheris.gfx.api.TextureFormat;
  */
 public class Texture extends Resource implements GpuTexture {
 	private final TextureDesc desc;
-	final Image image;
-	final ImageView view;
+	public final Image image;
+	public final ImageView view;
 
 	Texture(VulkanDevice owner, VulkanResources.Entry entry, TextureDesc desc, Image image, ImageView view) {
 		super(owner, entry);

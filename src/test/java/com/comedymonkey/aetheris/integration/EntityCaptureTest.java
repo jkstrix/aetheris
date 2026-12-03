@@ -356,7 +356,7 @@ class EntityCaptureTest {
 
 	@Test
 	void whatIsWrittenDownIsWhatTheTracerTakesAndNoMoreThanItHasRoomFor() throws ReflectiveOperationException {
-		Class<?> tracer = Class.forName("com.comedymonkey.aetheris.gfx.vk.RayScene");
+		Class<?> tracer = Class.forName("com.comedymonkey.aetheris.trace.RayScene");
 		int most = (int) read(EntityCapture.class, "MOST_QUADS"), quadBytes = (int) read(EntityCapture.class, "QUAD_BYTES");
 		assertEquals(most * com.comedymonkey.aetheris.terrain.ShapeLooks.BYTES, writer().looks().capacity(), "a look for every quad");
 		assertTrue(writer().looks().isDirect());

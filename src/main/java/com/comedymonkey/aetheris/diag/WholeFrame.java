@@ -98,7 +98,7 @@ public final class WholeFrame {
 	public static final int FRAME_END = PARTS.define("engine: frame end (development scripts)", Kind.ENGINE);
 	public static final int PRESENTING = PARTS.define("engine: presenting through Vulkan, outside what is separated", Kind.ENGINE);
 
-	// ---- inside the tracer (gfx.vk.TracedSun), on the CPU
+	// ---- inside the tracer (trace.TracedSun), on the CPU
 	public static final int TRACER_FREEING = PARTS.define("tracer: letting go of what frames have finished with", Kind.ENGINE);
 	public static final int TRACER_BUILDING = PARTS.define("tracer: recording structures' builds", Kind.ENGINE);
 	public static final int TRACER_PLACING = PARTS.define("tracer: placing structures in the top level", Kind.ENGINE);
@@ -153,7 +153,7 @@ public final class WholeFrame {
 	public static final int VK_RAYS_BUILDS = PARTS.define("structures built", Kind.VULKAN, "rays");
 	public static final int VK_RAYS_SHAPES = PARTS.define("entities' and parts' structures", Kind.VULKAN, "rays");
 	public static final int VK_RAYS_TOP = PARTS.define("top level", Kind.VULKAN, "rays");
-	// (the frame's rays in three, batch 14's 14.0: the lamps' kept pictures made (gfx.vk.LampKeeping), the mirrored and bounced
+	// (the frame's rays in three, batch 14's 14.0: the lamps' kept pictures made (trace.LampKeeping), the mirrored and bounced
 	// rays where they are sent apart, and the sun's and lamps' rays; together they are what the report called "frame rays")
 	public static final int VK_RAYS_LAMP_PICTURES = PARTS.define("frame rays: lamp pictures", Kind.VULKAN, "rays");
 	public static final int VK_RAYS_MIRRORED = PARTS.define("frame rays: mirrored and bounced", Kind.VULKAN, "rays");

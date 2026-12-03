@@ -6,7 +6,7 @@ import org.lwjgl.opengl.GL45;
 
 /**
  * Copies the game's finished picture into a texture shared with another API, for that API to present
- * (gfx.vk.VulkanPresenter). The copy is turned upside down on the way: OpenGL keeps a texture's first row at the
+ * (present.VulkanPresenter). The copy is turned upside down on the way: OpenGL keeps a texture's first row at the
  * bottom of the picture, and a Vulkan swapchain shows its first row at the top, while a shared image is the same rows
  * in the same order for both.
  * <p>

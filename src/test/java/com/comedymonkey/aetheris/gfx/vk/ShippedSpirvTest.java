@@ -17,7 +17,10 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.system.MemoryUtil;
 
 import com.comedymonkey.aetheris.core.SelfChecks;
+import com.comedymonkey.aetheris.core.ShippedShaders;
 import com.comedymonkey.aetheris.testing.TestNatives;
+import com.comedymonkey.aetheris.trace.LampKeeping;
+import com.comedymonkey.aetheris.trace.TracedSun;
 
 /**
  * The SPIR-V the build compiles for the mod's jar (ShippedSpirv, the compileSpirv task), as the unit tests find it
@@ -43,7 +46,7 @@ class ShippedSpirvTest {
 	@Test
 	void everyShippedShaderIsBuiltAndIsWhatTheRunTimeCompilerMakesOfTheSameText() {
 		windowsOnly();
-		for (ShippedSpirv.Shader shader : ShippedSpirv.shipped()) {
+		for (ShippedSpirv.Shader shader : ShippedShaders.shipped()) {
 			byte[] shipped = ShippedSpirv.read(shader.file());
 			assertNotNull(shipped, shader.name() + " was not built into the mod's resources (" + shader.file() + ")");
 			ByteBuffer compiled = shader.compile();
@@ -58,7 +61,7 @@ class ShippedSpirvTest {
 	@Test
 	void whatTheTracerAndTheChecksAskForIsShipped() {
 		Set<String> files = new HashSet<>();
-		for (ShippedSpirv.Shader shader : ShippedSpirv.shipped())
+		for (ShippedSpirv.Shader shader : ShippedShaders.shipped())
 			assertTrue(files.add(shader.file()), shader.name() + " is listed twice");
 		// every part of the frame's rays, with the walk and without, as a game without dev switches compiles them
 		for (int part = 0; part < TracedSun.PARTS; part++)
@@ -78,7 +81,7 @@ class ShippedSpirvTest {
 		byte[] index = ShippedSpirv.read(ShippedSpirv.INDEX.substring(ShippedSpirv.FOLDER.length()));
 		assertNotNull(index, "the index was built");
 		List<String> lines = new String(index, StandardCharsets.UTF_8).lines().filter(line -> !line.startsWith("#")).toList();
-		List<ShippedSpirv.Shader> shipped = ShippedSpirv.shipped();
+		List<ShippedSpirv.Shader> shipped = ShippedShaders.shipped();
 		assertEquals(shipped.size(), lines.size());
 		for (int i = 0; i < lines.size(); i++)
 			assertEquals(shipped.get(i).file() + " " + shipped.get(i).name(), lines.get(i));

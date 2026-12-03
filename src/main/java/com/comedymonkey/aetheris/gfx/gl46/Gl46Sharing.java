@@ -465,7 +465,7 @@ public final class Gl46Sharing {
 	/**
 	 * Sends the GPU what OpenGL has been given so far, as a hand-over's signal does, and timed as its flush is: before a
 	 * wait for the other API asked for some way after the signal, so that the work given in between is a batch of its
-	 * own and is not held with the wait (gfx.vk.TracedSun.awaitRays).
+	 * own and is not held with the wait (trace.TracedSun.awaitRays).
 	 */
 	public static void flushQueued() {
 		flush();

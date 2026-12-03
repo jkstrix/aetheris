@@ -7,7 +7,7 @@ import java.util.Locale;
 import org.lwjgl.glfw.GLFWNativeWin32;
 
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
-import com.comedymonkey.aetheris.gfx.vk.VulkanPresenter;
+import com.comedymonkey.aetheris.present.VulkanPresenter;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.Window;
 

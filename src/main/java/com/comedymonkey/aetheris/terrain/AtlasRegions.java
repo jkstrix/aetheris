@@ -4,7 +4,7 @@ package com.comedymonkey.aetheris.terrain;
  * Where the textures lie in the block atlas: the game's sprites, as the game last stitched the atlas
  * (integration.AtlasRegionCapture), x, y, width and height of each, in texels. Given to the ray tracer with the atlas
  * (FrameRays, SunTracer.setAtlas), which builds its opacity micromaps over them where they are in use (review LMP7 and
- * RT-A6: gfx.vk.OpacityMicromaps). The regions only say where to look: what a micromap holds is read from the tracer's
+ * RT-A6: trace.OpacityMicromaps). The regions only say where to look: what a micromap holds is read from the tracer's
  * own copy of the atlas, so regions that are out of date cost micromaps, never a different answer.
  */
 public final class AtlasRegions {

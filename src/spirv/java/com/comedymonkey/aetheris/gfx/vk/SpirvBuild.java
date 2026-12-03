@@ -12,9 +12,11 @@ import java.util.stream.Stream;
 
 import org.lwjgl.system.MemoryUtil;
 
+import com.comedymonkey.aetheris.core.ShippedShaders;
+
 /**
  * The build's compiler of the shaders the mod ships (build.gradle, the compileSpirv task): compiles each of
- * {@link ShippedSpirv#shipped} with shaderc, as the game would at run time, and writes it where the game looks for it,
+ * {@link ShippedShaders#shipped} with shaderc, as the game would at run time, and writes it where the game looks for it,
  * with the index beside it. Run with the mod's classes and resources on the class path, and shaderc's native library
  * for the machine the build runs on.
  * <p>
@@ -35,7 +37,7 @@ public final class SpirvBuild {
 					Files.delete(file);
 			}
 		Files.createDirectories(folder);
-		List<ShippedSpirv.Shader> shipped = ShippedSpirv.shipped();
+		List<ShippedSpirv.Shader> shipped = ShippedShaders.shipped();
 		StringBuilder index = new StringBuilder("# The SPIR-V built with the mod (gfx.vk.ShippedSpirv): each file's name, and the shader it is.\n");
 		long bytes = 0;
 		for (ShippedSpirv.Shader shader : shipped) {

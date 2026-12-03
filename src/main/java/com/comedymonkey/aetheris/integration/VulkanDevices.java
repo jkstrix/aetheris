@@ -10,10 +10,10 @@ import java.util.concurrent.CompletableFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.comedymonkey.aetheris.dlss.Dlss;
+import com.comedymonkey.aetheris.dlss.DlssFiles;
+import com.comedymonkey.aetheris.dlss.Ngx;
 import com.comedymonkey.aetheris.gfx.vk.DeviceShare;
-import com.comedymonkey.aetheris.gfx.vk.Dlss;
-import com.comedymonkey.aetheris.gfx.vk.DlssFiles;
-import com.comedymonkey.aetheris.gfx.vk.Ngx;
 import com.comedymonkey.aetheris.gfx.vk.VulkanDevice;
 
 import net.minecraft.client.Minecraft;
@@ -29,7 +29,7 @@ import net.minecraft.client.Minecraft;
  * the device is made once with the union of what its users can ask for, in whatever order DLSS, presenting and frame
  * generation are switched on, and neither it nor NGX is started a second time (reviews VK7 and VK14). Making it again,
  * with every user letting go, is left for what cannot be known up front: a library of NVIDIA's downloaded while the game
- * runs, or a card that cannot have the union. Each user still works alone. The ray tracer's device (gfx.vk.TracedSun) is not this one: it lives and dies with traced shadows.
+ * runs, or a card that cannot have the union. Each user still works alone. The ray tracer's device (trace.TracedSun) is not this one: it lives and dies with traced shadows.
  * <p>
  * Render thread only, but for a start of DLSS's made on a thread of its own ({@link #aside}: review VK7), which alone
  * touches the share and NGX while it runs: every way in here waits for it first ({@link #settle}), when called from any
@@ -229,7 +229,7 @@ final class VulkanDevices {
 
 	/**
 	 * NGX started on the device as it is now, for DLSS and frame generation to share: NVIDIA's library is started once for
-	 * each device (gfx.vk.Ngx says where the guides say so). Started on the first asking, with the libraries of whichever
+	 * each device (dlss.Ngx says where the guides say so). Started on the first asking, with the libraries of whichever
 	 * asks first (both are the same bridge and the same folders), and shut down before the device is closed or made
 	 * again. Ask only while holding the device.
 	 *
@@ -248,7 +248,7 @@ final class VulkanDevices {
 	 *
 	 * @return whether it was: the device is then gone, to be taken again
 	 */
-	static boolean startNgxAgainFor(com.comedymonkey.aetheris.gfx.vk.DlssFiles.Nvidia library) {
+	static boolean startNgxAgainFor(com.comedymonkey.aetheris.dlss.DlssFiles.Nvidia library) {
 		settle();
 		Ngx kept = SHARE.kept("NGX", Ngx.class);
 		if (kept == null || kept.knows(library))

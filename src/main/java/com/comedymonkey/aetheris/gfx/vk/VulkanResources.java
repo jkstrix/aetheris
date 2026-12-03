@@ -18,7 +18,7 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * Nothing here calls Vulkan: what letting go of an object means is handed in with it. That is what lets this
  * bookkeeping be tested without a graphics card. Not thread-safe, like the device.
  */
-final class VulkanResources {
+public final class VulkanResources {
 	/** Who is to let an object go. */
 	enum Owner {
 		/** Whoever asked for it, by closing it. One still open when the device closes is a leak, and is named. */
@@ -31,7 +31,7 @@ final class VulkanResources {
 	}
 
 	/** One object, open until it is released. */
-	final class Entry {
+	public final class Entry {
 		private final String kind, label;
 		private final long bytes;
 		private final MemoryCategory category;
@@ -47,11 +47,11 @@ final class VulkanResources {
 			this.release = release;
 		}
 
-		String label() {
+		public String label() {
 			return label;
 		}
 
-		boolean isOpen() {
+		public boolean isOpen() {
 			return release != null;
 		}
 
@@ -59,7 +59,7 @@ final class VulkanResources {
 		 * Lets the object go. The second and later calls do nothing. It counts as released even if letting go fails, so
 		 * that a failure is reported once and not again at every later close.
 		 */
-		void release() {
+		public void release() {
 			if (release == null)
 				return;
 			Runnable letGo = release;

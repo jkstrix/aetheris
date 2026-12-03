@@ -28,6 +28,7 @@ import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
+import com.comedymonkey.aetheris.gfx.buffers.GeometryArena;
 import com.comedymonkey.aetheris.memory.MemoryBudget;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.mesh.QuadWriter;
@@ -41,7 +42,7 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
  * What the terrain renderer tells a ray tracer (SunTracer) and when, played through with a tracer that writes down what
  * it is told, over a fake device: the sections it is told of when it is set and as they come and go, where their meshes
  * lie, when it is asked for rays, what it is given each frame, what happens when it fails, and when it is closed.
- * (gfx.vk.TracedSun, the tracer the game uses, needs a graphics card; its own arithmetic is tested in TracedSunTest.)
+ * (trace.TracedSun, the tracer the game uses, needs a graphics card; its own arithmetic is tested in TracedSunTest.)
  */
 class SunTracerTest {
 	private static final int UNIFORM_BYTES = FrameUniforms.BYTES;

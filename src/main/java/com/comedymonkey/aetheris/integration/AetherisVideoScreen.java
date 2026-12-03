@@ -301,7 +301,7 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 			return;
 		}
 		java.nio.file.Path game = minecraft.gameDirectory.toPath();
-		java.nio.file.Path file = game.resolve("aetheris").resolve("nvidia").resolve(com.comedymonkey.aetheris.gfx.vk.DlssFiles.NVIDIA_NAME);
+		java.nio.file.Path file = game.resolve("aetheris").resolve("nvidia").resolve(com.comedymonkey.aetheris.dlss.DlssFiles.NVIDIA_NAME);
 		if (java.nio.file.Files.isRegularFile(file)) {
 			AetherisConfig.DLSS.set(true);
 			return;
@@ -322,9 +322,9 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 			AetherisConfig.FRAME_GENERATION.set(false);
 			return;
 		}
-		List<com.comedymonkey.aetheris.gfx.vk.DlssFiles.Nvidia> needed = new ArrayList<>(List.of(com.comedymonkey.aetheris.gfx.vk.DlssFiles.Nvidia.FRAME_GENERATION));
+		List<com.comedymonkey.aetheris.dlss.DlssFiles.Nvidia> needed = new ArrayList<>(List.of(com.comedymonkey.aetheris.dlss.DlssFiles.Nvidia.FRAME_GENERATION));
 		if (AetherisConfig.DLSS.get())
-			needed.add(0, com.comedymonkey.aetheris.gfx.vk.DlssFiles.Nvidia.SUPER_RESOLUTION);
+			needed.add(0, com.comedymonkey.aetheris.dlss.DlssFiles.Nvidia.SUPER_RESOLUTION);
 		AetherisConfig.FRAME_GENERATION.set(false);
 		DlssDownloadScreen.open(this, minecraft.gameDirectory.toPath(), needed, "DLSS Frame Generation", ready -> {
 			if (!ready)
