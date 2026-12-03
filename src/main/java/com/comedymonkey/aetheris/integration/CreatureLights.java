@@ -15,9 +15,20 @@ import net.minecraft.world.entity.GlowSquid;
  * camera is a light source of the engine's, as a lamp is: where it is drawn this frame, in its own blue-green, shedding
  * as far as a dim lamp and stopped by terrain, and gone dark for as long as the squid is (it goes dark when hurt).
  * <p>
+ * With {@link #MORE} on (review INT-11), others that give light in the same way: a blaze, a magma cube (the bigger the
+ * farther), anything on fire, a fireball in flight, an allay; a light-giving block held by anyone but the player (another
+ * player's torch on a server, a zombie with a lantern) or lying on the ground as an item. Each is one light from the same
+ * 63 the lighting chooses among, so where there are more than {@link #MOST} the nearest are given.
+ * <p>
  * Part of the engine's light sources: nothing is gathered while that setting is off.
  */
 final class CreatureLights {
+	/**
+	 * Whether creatures and things other than the glow squid give light (review INT-11). New light where there was none, so
+	 * a changed picture, for the owner to see: off by default; {@code -Daetheris.moreCreatureLights=true} turns it on. Each
+	 * is one more light for the rays where it is among the nearest 63. Read once.
+	 */
+	static final boolean MORE = Boolean.parseBoolean(System.getProperty("aetheris.moreCreatureLights", "false"));
 	/** How far a glow squid's light reaches, in blocks. */
 	private static final double REACH = 7;
 	/** Its light, linear, as the engine adds it to what a surface receives. */
@@ -26,13 +37,26 @@ final class CreatureLights {
 	private static final int MOST = 24;
 	/** No farther than the lighting looks for lights at all. */
 	private static final double RANGE = 48;
+	/**
+	 * How far the light of a blaze, a magma cube of the least size and each size more, a thing on fire and a fireball reach,
+	 * in blocks, as a light-giving block's level would (a fire block's is 15, a torch's 14).
+	 */
+	static final double BLAZE = 11, MAGMA_CUBE = 4, MAGMA_CUBE_SIZE = 2, MAGMA_CUBE_MOST = 12, BURNING = 10, FIREBALL = 10;
+	/** An allay's light: how far it reaches, and its pale blue, linear, as the glow squid's is given. */
+	static final double ALLAY = 6, ALLAY_RED = 0.30, ALLAY_GREEN = 0.55, ALLAY_BLUE = 0.75;
+	/** Fire's colour relative to plain torchlight (integration.terrain.McTerrainSource's FIRE). */
+	static final float[] FIRE = {1.1f, 0.8f, 0.55f};
+	/** The Ender Dragon's fireball's colour relative to plain torchlight (its purple). */
+	private static final float[] DRAGON = {0.85f, 0.45f, 1.2f};
 
 	private static double[] lights = new double[MOST * AddedLights.NUMBERS];
+	/** How far each light kept is from the camera, squared, to keep the nearest. */
+	private static final double[] apart = new double[MOST];
 	private static boolean given;
 
 	private CreatureLights() {}
 
-	/** Each frame, before the world is lit: the glow squids near the camera, given to the renderer as light sources. */
+	/** Each frame, before the world is lit: the creatures near the camera that give light, given to the renderer as light sources. */
 	static void update(Minecraft mc, TerrainRenderer renderer, float partialTick, double cameraX, double cameraY, double cameraZ) {
 		int count = 0;
 		if (mc.level != null && AetherisConfig.LIGHT_SOURCES.get()) {
@@ -40,19 +64,39 @@ final class CreatureLights {
 			java.util.ArrayList<Entity> all = FrameEntities.of(mc.level);
 			for (int e = 0; e < all.size(); e++) {
 				Entity entity = all.get(e);
-				if (count == MOST)
+				// (glow squids alone, as they always were: the first so many; with more kinds, the nearest so many)
+				if (!MORE && count == MOST)
 					break;
-				if (!(entity instanceof GlowSquid squid) || squid.isInvisible())
+				if (entity.isInvisible())
 					continue;
-				double x = Mth.lerp(partialTick, squid.xOld, squid.getX()), y = Mth.lerp(partialTick, squid.yOld, squid.getY()) + squid.getBbHeight() * 0.5,
-					z = Mth.lerp(partialTick, squid.zOld, squid.getZ());
+				double reach, red, green, blue;
+				if (entity instanceof GlowSquid squid) {
+					// (as the game brightens it again after it was hurt: over ten ticks)
+					double glow = strength(squid.getDarkTicksRemaining());
+					if (glow <= 0)
+						continue;
+					reach = REACH;
+					red = RED * glow;
+					green = GREEN * glow;
+					blue = BLUE * glow;
+				} else if (MORE) {
+					double[] light = moreLight(mc, entity);
+					if (light == null)
+						continue;
+					reach = light[0];
+					red = light[1];
+					green = light[2];
+					blue = light[3];
+				} else {
+					continue;
+				}
+				double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()) + entity.getBbHeight() * 0.5,
+					z = Mth.lerp(partialTick, entity.zOld, entity.getZ());
 				double dx = x - cameraX, dy = y - cameraY, dz = z - cameraZ;
-				if (dx * dx + dy * dy + dz * dz > (RANGE + REACH) * (RANGE + REACH))
+				double away = dx * dx + dy * dy + dz * dz;
+				if (away > (RANGE + reach) * (RANGE + reach))
 					continue;
-				// (as the game brightens it again after it was hurt: over ten ticks)
-				double glow = strength(squid.getDarkTicksRemaining());
-				if (glow > 0 && AddedLights.point(lights, count * AddedLights.NUMBERS, x, y, z, REACH, RED * glow, GREEN * glow, BLUE * glow, true, false))
-					count++;
+				count = keep(lights, apart, count, away, x, y, z, reach, red, green, blue);
 			}
 		}
 		// (told only when there is something to tell: the renderer chooses its lights again each time it is)
@@ -60,6 +104,99 @@ final class CreatureLights {
 			return;
 		given = count > 0;
 		renderer.setCreatureLights(count == 0 ? null : java.util.Arrays.copyOf(lights, count * AddedLights.NUMBERS));
+	}
+
+	/**
+	 * Keeps a light among those to be given: in the next place while there are fewer than the places, and after that in
+	 * the place of the farthest kept, if it is nearer than that one.
+	 *
+	 * @param into  the lights kept, seven numbers each (AddedLights)
+	 * @param apart how far each kept light is from the camera, squared; as many places as there are
+	 * @param count how many are kept so far
+	 * @param away  how far this one is from the camera, squared
+	 * @return how many are kept now
+	 */
+	static int keep(double[] into, double[] apart, int count, double away, double x, double y, double z, double reach, double red, double green, double blue) {
+		int place = count;
+		if (count == apart.length) {
+			place = 0;
+			for (int i = 1; i < count; i++)
+				if (apart[i] > apart[place])
+					place = i;
+			if (!(away < apart[place]))
+				return count;
+		}
+		if (!AddedLights.point(into, place * AddedLights.NUMBERS, x, y, z, reach, red, green, blue, true, false))
+			return count;
+		apart[place] = away;
+		return place == count ? count + 1 : count;
+	}
+
+	/**
+	 * The light something other than a glow squid gives (with {@link #MORE} on): how far it reaches, and its red, green and
+	 * blue, linear; or null for none. The brightest of what it is, whether it is on fire, and what it holds.
+	 */
+	private static double[] moreLight(Minecraft mc, Entity entity) {
+		if (entity instanceof net.minecraft.world.entity.animal.allay.Allay)
+			return new double[] {ALLAY, ALLAY_RED, ALLAY_GREEN, ALLAY_BLUE};
+		double level = 0;
+		float[] colour = FIRE;
+		if (entity instanceof net.minecraft.world.entity.monster.Blaze)
+			level = BLAZE;
+		else if (entity instanceof net.minecraft.world.entity.monster.MagmaCube cube)
+			level = magmaCube(cube.getSize());
+		else if (entity instanceof net.minecraft.world.entity.projectile.Fireball)
+			level = FIREBALL;
+		else if (entity instanceof net.minecraft.world.entity.projectile.DragonFireball) {
+			level = FIREBALL;
+			colour = DRAGON;
+		}
+		if (entity.displayFireAnimation() && BURNING > level) {
+			level = BURNING;
+			colour = FIRE;
+		}
+		// a light-giving block held (the player's own is the carried light: AetherisClient.heldLight) or lying on the ground
+		net.minecraft.world.item.ItemStack[] stacks = entity instanceof net.minecraft.world.entity.LivingEntity living && entity != mc.player
+			? new net.minecraft.world.item.ItemStack[] {living.getMainHandItem(), living.getOffhandItem()}
+			: entity instanceof net.minecraft.world.entity.item.ItemEntity item ? new net.minecraft.world.item.ItemStack[] {item.getItem()} : null;
+		if (stacks != null)
+			for (net.minecraft.world.item.ItemStack stack : stacks) {
+				net.minecraft.world.level.block.state.BlockState state = lightGiving(stack);
+				if (state != null && emission(state) > level) {
+					level = emission(state);
+					colour = com.comedymonkey.aetheris.integration.terrain.McTerrainSource.lightColour(state);
+				}
+			}
+		return level > 0 ? asAdded(level, colour) : null;
+	}
+
+	/** How far a magma cube of this size gives light, in blocks: the bigger the farther (sizes 1, 2 and 4 in the game). */
+	static double magmaCube(int size) {
+		return Math.min(MAGMA_CUBE + MAGMA_CUBE_SIZE * size, MAGMA_CUBE_MOST);
+	}
+
+	/**
+	 * A light of a block's level and colour (relative to plain torchlight), as an added light: as far as the level, and as
+	 * bright close by as the engine makes a light of that level carried in the hand (lib/lighting.glsl, directBlockLight:
+	 * the warmth of torchlight made linear, times the colour, times the level's share of 15).
+	 *
+	 * @return how far it reaches, and its red, green and blue, linear
+	 */
+	static double[] asAdded(double level, float[] colour) {
+		double share = level / 15.0;
+		return new double[] {level, colour[0] * share, Math.pow(0.85, 2.2) * colour[1] * share, Math.pow(0.65, 2.2) * colour[2] * share};
+	}
+
+	/** The block a stack would set down, if that block gives light; else null. */
+	private static net.minecraft.world.level.block.state.BlockState lightGiving(net.minecraft.world.item.ItemStack stack) {
+		if (stack.isEmpty() || !(stack.getItem() instanceof net.minecraft.world.item.BlockItem item))
+			return null;
+		net.minecraft.world.level.block.state.BlockState state = item.getBlock().defaultBlockState();
+		return emission(state) > 0 ? state : null;
+	}
+
+	private static int emission(net.minecraft.world.level.block.state.BlockState state) {
+		return state.getLightEmission(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO);
 	}
 
 	/** How much of its light a glow squid gives, 0 to 1, with this many ticks of darkness left (the game's own sum). */
