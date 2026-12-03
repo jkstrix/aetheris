@@ -40,6 +40,7 @@ import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.windows.WinBase;
 import org.lwjgl.vulkan.EXTFullScreenExclusive;
 import org.lwjgl.vulkan.EXTMemoryBudget;
+import org.lwjgl.vulkan.EXTOpacityMicromap;
 import org.lwjgl.vulkan.KHRGetSurfaceCapabilities2;
 import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VK12;
@@ -92,7 +93,10 @@ import org.lwjgl.vulkan.VkPhysicalDeviceExternalBufferInfo;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceOpacityMicromapFeaturesEXT;
+import org.lwjgl.vulkan.VkPhysicalDeviceOpacityMicromapPropertiesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayQueryFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
 import org.lwjgl.vulkan.VkPipelineCacheCreateInfo;
@@ -394,6 +398,8 @@ public final class VulkanDevice implements ComputeDevice {
 	private boolean closed;
 	/** Set once made: see {@link #refusesExclusive()}. */
 	private boolean refusesExclusive;
+	/** Set once made: see {@link #opacityMicromapLevels()}. */
+	private int micromapLevels;
 	/**
 	 * -Daetheris.allowFullScreenExclusive=true leaves exclusive full screen to the driver, as before (the extension is then
 	 * not asked for). Read once.
@@ -449,6 +455,15 @@ public final class VulkanDevice implements ComputeDevice {
 	/** Whether acceleration structures and ray queries are switched on. */
 	public boolean rayTracing() {
 		return rayTracing;
+	}
+
+	/**
+	 * The finest subdivision level of an opacity micromap in the four-state form this device builds (review LMP7 and
+	 * RT-A6: OpacityMicromaps), or 0 when opacity micromaps are not switched on: the switch is off (as by default), the
+	 * device has no ray tracing, or the card does not offer VK_EXT_opacity_micromap and its micromap feature.
+	 */
+	public int opacityMicromapLevels() {
+		return micromapLevels;
 	}
 
 	/** Whether a buffer can be made with VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, so that it has an address on the GPU. */
@@ -565,10 +580,18 @@ public final class VulkanDevice implements ComputeDevice {
 			boolean exclusiveRefusal = surfaceCapabilities2 && offered.contains(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
 			if (exclusiveRefusal && !wanted.contains(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME))
 				wanted.add(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
-			VkDevice device = traceable ? createDevice(physical, family, true, wanted, stack) : null;
+			// (and, with -Daetheris.opacityMicromaps, opacity micromaps where the card offers them: OpacityMicromaps. A device
+			// Vulkan will not make with them is made without, so that they can never cost the ray tracing itself.)
+			int micromapLevels = traceable && OpacityMicromaps.ON ? opacityMicromapLevels(physical, offered, stack) : 0;
+			VkDevice device = traceable ? createDevice(physical, family, true, micromapLevels > 0, wanted, stack) : null;
+			if (device == null && micromapLevels > 0) {
+				LOGGER.warn("Vulkan would not make a device on {} with opacity micromaps; it is made without them", name);
+				micromapLevels = 0;
+				device = createDevice(physical, family, true, false, wanted, stack);
+			}
 			boolean rayTracing = device != null;
 			if (device == null)
-				device = createDevice(physical, family, false, wanted, stack);
+				device = createDevice(physical, family, false, false, wanted, stack);
 			boolean addressesBuffers = addressesBuffers(rayTracing, wanted);
 			if (device == null)
 				throw new IllegalStateException("Vulkan would not create a device on " + name);
@@ -589,6 +612,10 @@ public final class VulkanDevice implements ComputeDevice {
 			if (budget)
 				made.heapsReported = DeviceHeaps.register(name, made::heaps);
 			made.refusesExclusive = exclusiveRefusal;
+			made.micromapLevels = rayTracing ? micromapLevels : 0;
+			if (made.micromapLevels > 0)
+				LOGGER.info("Opacity micromaps are on (-Daetheris.opacityMicromaps): {} builds them in four states to subdivision level {}", name,
+					made.micromapLevels);
 			return made;
 		} catch (RuntimeException | Error e) {
 			// a failed set-up leaves what it made to the instance's destruction
@@ -607,12 +634,41 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 	}
 
-	/** A device with the sharing extensions, the ray tracing ones if asked, and the extra ones given; null if Vulkan refuses. */
-	private static VkDevice createDevice(VkPhysicalDevice physical, int family, boolean rayTracing, List<String> extra, MemoryStack outer) {
+	/**
+	 * The finest subdivision level of a four-state opacity micromap the card builds, if it offers VK_EXT_opacity_micromap
+	 * with its micromap feature (the RTX 40 and 50 cards do); 0 if not, said once in the log.
+	 */
+	private static int opacityMicromapLevels(VkPhysicalDevice physical, Set<String> offered, MemoryStack outer) {
+		if (!offered.contains(EXTOpacityMicromap.VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME)) {
+			LOGGER.info("Opacity micromaps were asked for, but the card does not offer {}; quads with holes are tested in the ray shader as before",
+				EXTOpacityMicromap.VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
+			return 0;
+		}
+		try (MemoryStack stack = outer.push()) {
+			// (each asked by address: see createDevice on LWJGL's pNext taking a struct)
+			VkPhysicalDeviceOpacityMicromapFeaturesEXT micromap = VkPhysicalDeviceOpacityMicromapFeaturesEXT.calloc(stack).sType$Default();
+			VK11.vkGetPhysicalDeviceFeatures2(physical, VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(micromap.address()));
+			if (!micromap.micromap()) {
+				LOGGER.info("Opacity micromaps were asked for, but the card's driver does not offer the feature; quads with holes are tested in the ray shader as before");
+				return 0;
+			}
+			VkPhysicalDeviceOpacityMicromapPropertiesEXT limits = VkPhysicalDeviceOpacityMicromapPropertiesEXT.calloc(stack).sType$Default();
+			VK11.vkGetPhysicalDeviceProperties2(physical, VkPhysicalDeviceProperties2.calloc(stack).sType$Default().pNext(limits.address()));
+			return Math.max(0, limits.maxOpacity4StateSubdivisionLevel());
+		}
+	}
+
+	/**
+	 * A device with the sharing extensions, the ray tracing ones if asked (and with them opacity micromaps, if asked), and
+	 * the extra ones given; null if Vulkan refuses.
+	 */
+	private static VkDevice createDevice(VkPhysicalDevice physical, int family, boolean rayTracing, boolean micromaps, List<String> extra, MemoryStack outer) {
 		try (MemoryStack stack = outer.push()) {
 			List<String> names = new ArrayList<>(VulkanProbe.SHARING_WINDOWS);
 			if (rayTracing)
 				names.addAll(VulkanProbe.RAY_TRACING);
+			if (rayTracing && micromaps)
+				names.add(EXTOpacityMicromap.VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
 			for (String extension : extra)
 				if (!names.contains(extension))
 					names.add(extension);
@@ -649,6 +705,9 @@ public final class VulkanDevice implements ComputeDevice {
 					.pNext(rayQuery.address())
 					.accelerationStructure(true);
 				chain = structures.address();
+				// (opacity micromaps' feature, put at the head of the chain by address like the rest)
+				if (micromaps)
+					chain = VkPhysicalDeviceOpacityMicromapFeaturesEXT.calloc(stack).sType$Default().pNext(chain).micromap(true).address();
 			}
 			// acceleration structures are addressed by buffer device address, a Vulkan 1.2 feature; a library that addresses
 			// buffers itself (DLSS) asks for its extension, and the feature is what that extension exists for
