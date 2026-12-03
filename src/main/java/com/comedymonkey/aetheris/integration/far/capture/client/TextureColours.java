@@ -73,23 +73,9 @@ public final class TextureColours implements FarMaterials.Colours {
 	private final TextureAtlasSprite missing;
 	private final BlockRenderDispatcher blocks;
 	private final BlockColors blockColors;
-	/**
-	 * Open item FG3: for the game's own blocks drawn by their block entity alone (beds and chests), whose models have no
-	 * faces and give only a particle texture (a bed's is oak planks), the texture their block entity is drawn with, from
-	 * its own atlas; its average is in {@link #averages} beside the block atlas's. Empty with the switch off.
-	 */
-	private final Map<net.minecraft.world.level.block.Block, TextureAtlasSprite> entityLooks;
-	/**
-	 * Whether beds and chests take their colours from the textures their block entities are drawn with (FG3), where they
-	 * took their particle texture's: a bed was the colour of oak planks. A change of far terrain's look, if a small one
-	 * (such blocks are mostly under a roof, where far terrain shows nothing of them); off by default:
-	 * {@code -Daetheris.farEntityBlockColours=true} turns it on. Read once.
-	 */
-	private static final boolean ENTITY_BLOCK_COLOURS = Boolean.parseBoolean(System.getProperty("aetheris.farEntityBlockColours", "false"));
 
 	private TextureColours(Map<TextureAtlasSprite, float[]> averages, Map<ResourceLocation, TextureAtlasSprite> source, @Nullable TextureAtlasSprite missing,
-		BlockRenderDispatcher blocks, BlockColors blockColors, Map<net.minecraft.world.level.block.Block, TextureAtlasSprite> entityLooks) {
-		this.entityLooks = entityLooks;
+		BlockRenderDispatcher blocks, BlockColors blockColors) {
 		this.averages = averages;
 		this.source = source;
 		this.missing = missing;
@@ -104,33 +90,7 @@ public final class TextureColours implements FarMaterials.Colours {
 		Map<TextureAtlasSprite, float[]> averages = new IdentityHashMap<>(textures.size() * 2);
 		for (TextureAtlasSprite sprite : textures.values())
 			averages.put(sprite, average(sprite));
-		Map<net.minecraft.world.level.block.Block, TextureAtlasSprite> entityLooks = new IdentityHashMap<>();
-		if (ENTITY_BLOCK_COLOURS)
-			entityLooks(entityLooks, averages);
-		return new TextureColours(averages, textures, missingSprite(atlas), mc.getBlockRenderer(), mc.getBlockColors(), entityLooks);
-	}
-
-	/**
-	 * The textures the game's beds and chests are drawn with by their block entities (FG3), each averaged into
-	 * {@code averages}. Render thread, as the block atlas's: the textures' pixels are read here and never by a worker.
-	 * Only the game's own blocks: a mod's bed or chest may be drawn with textures of its own, and keeps its particle's.
-	 */
-	private static void entityLooks(Map<net.minecraft.world.level.block.Block, TextureAtlasSprite> into, Map<TextureAtlasSprite, float[]> averages) {
-		try {
-			for (net.minecraft.world.level.block.Block block : net.minecraft.core.registries.BuiltInRegistries.BLOCK)
-				if (block instanceof net.minecraft.world.level.block.BedBlock bed
-					&& "minecraft".equals(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).getNamespace()))
-					into.put(block, net.minecraft.client.renderer.Sheets.BED_TEXTURES[bed.getColor().getId()].sprite());
-			into.put(net.minecraft.world.level.block.Blocks.CHEST, net.minecraft.client.renderer.Sheets.CHEST_LOCATION.sprite());
-			into.put(net.minecraft.world.level.block.Blocks.TRAPPED_CHEST, net.minecraft.client.renderer.Sheets.CHEST_TRAP_LOCATION.sprite());
-			into.put(net.minecraft.world.level.block.Blocks.ENDER_CHEST, net.minecraft.client.renderer.Sheets.ENDER_CHEST_LOCATION.sprite());
-		} catch (RuntimeException e) {
-			// an atlas not there (a resource pack that broke it): the particle textures, as before
-			into.clear();
-			return;
-		}
-		for (TextureAtlasSprite sprite : into.values())
-			averages.computeIfAbsent(sprite, TextureColours::average);
+		return new TextureColours(averages, textures, missingSprite(atlas), mc.getBlockRenderer(), mc.getBlockColors());
 	}
 
 	/**
@@ -210,13 +170,10 @@ public final class TextureColours implements FarMaterials.Colours {
 			face(top, model, loose, state, Direction.UP, tint, random);
 			for (Direction direction : SIDES)
 				face(side, model, loose, state, direction, tint, random);
-			// a model with no faces that way (a crop, which is two crossed sheets): all of it, then (a block its block entity
-			// draws) the texture that draws it, then its particle's texture
+			// a model with no faces that way (a crop, which is two crossed sheets): all of it, then its particle's texture
 			if (top[3] == 0 && side[3] == 0) {
 				for (BakedQuad quad : loose)
 					over(top, quad, tint);
-				if (top[3] == 0)
-					over(top, entityLooks.get(state.getBlock()), -1);
 				if (top[3] == 0)
 					over(top, model.getParticleIcon(ModelData.EMPTY), -1);
 			}
