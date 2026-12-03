@@ -34,6 +34,13 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * is water. A state that gives off a different light from its block's usual state (a lit lamp, a lit furnace) is a
  * material of its own. A block that is not itself a full block but holds a fluid (seagrass, kelp, a waterlogged
  * fence) is that fluid. Colours are taken from the block's usual state.
+ * <p>
+ * A block the game draws with its block entity's renderer rather than with a model (a chest, a bed, a sign, a banner, a
+ * skull, a shulker box, many of Create's machines) is left out, as air is: far terrain shows what is under or behind
+ * it. Its model has no faces, so there is nothing to take its colour from but the particle icon, which is mostly the
+ * wrong colour (every bed was the colour of oak planks), and seen from far such a block is a speck on the ground at
+ * most. A block that has a block entity but is drawn with a model (a furnace, a hopper, a barrel) is kept as any other.
+ * A block entity's block that holds a fluid (a waterlogged chest) is that fluid, as for any block that is not kept.
  */
 public final class FarMaterials {
 	/** Where a material's colours come from: the real textures on a client, the game's map colours on a server. */
@@ -54,7 +61,14 @@ public final class FarMaterials {
 		return (long) (top & 0xFFFFFF) | (long) (side & 0xFFFFFF) << 24;
 	}
 
+	/**
+	 * Whether blocks drawn by their block entity alone are kept in far terrain, coloured by their particle icon, as they
+	 * were before they were left out. Off by default: {@code -Daetheris.farBlockEntities=true} keeps them. Read once.
+	 */
+	public static final boolean KEEP_BLOCK_ENTITIES = Boolean.parseBoolean(System.getProperty("aetheris.farBlockEntities", "false"));
+
 	private final Colours colours;
+	private final boolean keepBlockEntities;
 	private final ConcurrentHashMap<BlockState, Integer> tokens = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<BlockState, Integer> materialIds = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<Holder<Biome>, Integer> biomeIds = new ConcurrentHashMap<>();
@@ -65,7 +79,13 @@ public final class FarMaterials {
 	private int materialCount, biomeCount;
 
 	public FarMaterials(Colours colours) {
+		this(colours, KEEP_BLOCK_ENTITIES);
+	}
+
+	/** @param keepBlockEntities whether blocks drawn by their block entity alone are kept (for tests; otherwise {@link #KEEP_BLOCK_ENTITIES}) */
+	public FarMaterials(Colours colours, boolean keepBlockEntities) {
 		this.colours = colours;
+		this.keepBlockEntities = keepBlockEntities;
 	}
 
 	/** The state's token for {@link TileBuilder}; 0 for a state far terrain leaves out. */
@@ -183,14 +203,16 @@ public final class FarMaterials {
 	private int classify(BlockState state) {
 		if (state.isAir())
 			return 0;
-		int kind = state.getRenderShape() == RenderShape.INVISIBLE ? 0 : shapeKind(state);
-		BlockState shown = state;
+		RenderShape shape = state.getRenderShape();
+		boolean shown = shape == RenderShape.MODEL || shape == RenderShape.ENTITYBLOCK_ANIMATED && keepBlockEntities;
+		int kind = shown ? shapeKind(state) : 0;
+		BlockState drawn = state;
 		boolean fluid = false;
 		if (kind != TileBuilder.FULL) {
 			FluidState held = state.getFluidState();
 			if (!held.isEmpty()) {
-				shown = held.createLegacyBlock();
-				if (shown.isAir())
+				drawn = held.createLegacyBlock();
+				if (drawn.isAir())
 					return 0;
 				kind = TileBuilder.FULL;
 				fluid = true;
@@ -198,8 +220,8 @@ public final class FarMaterials {
 		}
 		if (kind == 0)
 			return 0;
-		BlockState usual = shown.getBlock().defaultBlockState();
-		BlockState from = emission(usual) == emission(shown) ? usual : shown;
+		BlockState usual = drawn.getBlock().defaultBlockState();
+		BlockState from = emission(usual) == emission(drawn) ? usual : drawn;
 		boolean tinted;
 		try {
 			tinted = fluid || colours.tinted(from);

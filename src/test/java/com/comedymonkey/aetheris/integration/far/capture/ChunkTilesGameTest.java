@@ -199,6 +199,56 @@ class ChunkTilesGameTest {
 		assertTrue(deepslate.length() == 6);
 	}
 
+	/**
+	 * Blocks the game draws with their block entity's renderer (a chest, a bed) are left out as air is: one on the ground
+	 * leaves the ground as it was, lit as open ground, and one in mid-air leaves nothing. A block with a block entity drawn
+	 * with a model (a furnace) is kept, and a waterlogged chest is the water it holds. With block entities kept, as with
+	 * -Daetheris.farBlockEntities=true, the chest is a block again.
+	 */
+	@Test
+	void blocksDrawnByTheirBlockEntityAreLeftOut() {
+		java.util.function.Function<FarMaterials, FarTile> build = materials -> {
+			Chunk chunk = new Chunk();
+			for (int z = 0; z < 16; z++)
+				for (int x = 0; x < 16; x++) {
+					chunk.fill(x, z, 0, 63, Blocks.STONE.defaultBlockState());
+					chunk.set(x, 63, z, Blocks.GRASS_BLOCK.defaultBlockState());
+				}
+			chunk.set(1, 64, 1, Blocks.CHEST.defaultBlockState());
+			chunk.set(2, 64, 1, Blocks.RED_BED.defaultBlockState());
+			chunk.set(3, 70, 1, Blocks.CHEST.defaultBlockState());
+			chunk.set(4, 64, 1, Blocks.FURNACE.defaultBlockState());
+			chunk.set(5, 64, 1, Blocks.PLAYER_HEAD.defaultBlockState());
+			chunk.set(6, 64, 1, Blocks.SHULKER_BOX.defaultBlockState());
+			// a chest standing in a pond, waterlogged
+			chunk.fill(8, 8, 61, 64, Blocks.WATER.defaultBlockState());
+			chunk.set(8, 61, 8, Blocks.CHEST.defaultBlockState().setValue(net.minecraft.world.level.block.ChestBlock.WATERLOGGED, true));
+			return ChunkTiles.build(chunk.snapshot(materials), materials, new ChunkTiles.Scratch());
+		};
+
+		FarMaterials materials = new FarMaterials(MapColours.INSTANCE, false);
+		for (BlockState drawnByItsEntity : List.of(Blocks.CHEST.defaultBlockState(), Blocks.RED_BED.defaultBlockState(), Blocks.SHULKER_BOX.defaultBlockState(),
+			Blocks.PLAYER_HEAD.defaultBlockState(), Blocks.OAK_SIGN.defaultBlockState(), Blocks.WHITE_BANNER.defaultBlockState()))
+			assertEquals(0, materials.token(drawnByItsEntity), drawnByItsEntity.toString());
+		FarTile tile = build.apply(materials);
+		List<String> ground = column(tile, 0, 0);
+		assertEquals(ground, column(tile, 1, 1), "a chest on the ground leaves the ground, lit");
+		assertEquals(ground, column(tile, 2, 1), "so does a bed");
+		assertEquals(ground, column(tile, 3, 1), "a chest in mid-air leaves nothing");
+		assertEquals(ground, column(tile, 5, 1), "a head");
+		assertEquals(ground, column(tile, 6, 1), "a shulker box");
+		List<String> furnace = column(tile, 4, 1);
+		assertEquals(ground.size() + 1, furnace.size(), furnace.toString());
+		assertTrue(furnace.get(0).contains(" 64..65 "), "a furnace is drawn with a model and kept: " + furnace);
+		List<String> pond = column(tile, 8, 8);
+		assertTrue(pond.get(0).contains(" f" + FarTile.MATERIAL_WATER + " e0 61..64 "), "the waterlogged chest is water: " + pond);
+
+		FarTile kept = build.apply(new FarMaterials(MapColours.INSTANCE, true));
+		List<String> chest = column(kept, 1, 1);
+		assertTrue(chest.get(0).contains(" 64..65 "), "kept, the chest is a block: " + chest);
+		assertTrue(column(kept, 3, 1).get(0).contains(" 70..71 "), "and the one in mid-air too: " + column(kept, 3, 1));
+	}
+
 	/** Sections of each form the game keeps them in read the same through the fast way as block by block. */
 	@Test
 	void everyFormOfSectionReadsTheSameAsBlockByBlock() {
