@@ -302,6 +302,10 @@ exclusive full screen where offered (`18ca963`, `-Daetheris.allowFullScreenExclu
 presenting through Vulkan starts once the loading screen is gone (`71e0f73`, `-Daetheris.presentAfterLoading=false`);
 the presenting window shown at once when made (`7717f85`). Test: a validation run, then the owner maximises and starts
 the game a few times.
+Tested 2026-12-03: validation clean; the owner: "window sizing and title bar is fixed". The freeze remained, and the
+owner found it repeats on switching to vanilla and back: the presenting check at every switch on made its own device and
+presented 30 frames at some 150 ms each, four to five seconds still. Now once a game, 3 frames (`PresentCheck`,
+`-Daetheris.presentCheckEveryTime=true`); to be seen.
 
 ### Batch 13: merged and measured 2026-12-03
 
