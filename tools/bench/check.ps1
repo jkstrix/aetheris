@@ -69,6 +69,8 @@ $Definitions = [ordered]@{
 	'lake'              = "cmd time set 6000`ncmd tp @s -100.5 120 640.5 180 30"
 	# hills behind hills west of the street at noon: terrain layered in depth, for overdraw and draw order
 	'hills'             = "cmd time set 6000`ncmd tp @s -260.5 110 520.5 -90 15"
+	# the same hills at dusk, the sun low behind the camera's left: haze, cloud shadows and far shadows at their longest
+	'hills-dusk'        = "cmd time set 12600`ncmd tp @s -260.5 110 520.5 -90 15"
 	# not in the default set: the lifetimes batch 4 changed, worked through in the street, for a run under -Validation
 	# (traced shadows off and on, DLSS with frame generation on and off, presenting off and on, twenty window sizes, the
 	# engine off and on twice), then the devices' objects and memory (vkmem) before its report
