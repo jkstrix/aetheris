@@ -1365,7 +1365,7 @@ a default without the owner.
   alone pass), and which index bands fail is erratic, not a threshold: corrupt micromap data, something writing over
   their storage, or a driver fault with ray queries and micromaps. A second trigger: confirming hits on lamp rays inside
   the lamp's own block faulted even with all-unknown micromaps. To resume: the `guard` switch on branch `micromaps-wip`
-  (`7a9f72d`, local, not pushed: is the storage overwritten?); copy the micromap storage back after the build and some
+  (`7a9f72d`, pushed: is the storage overwritten?); copy the micromap storage back after the build and some
   frames later and compare; give micromaps only to sprites with real holes (most regions count as mixed only through a
   one-texel ring of their neighbours); a newer NVIDIA driver; a minimal repro in TraceSpike. The debug switches come out
   when the fault is found. Trial script used: a dev-game run that waits for the build (`trial.sh` in that session's
