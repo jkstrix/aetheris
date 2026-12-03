@@ -1077,7 +1077,7 @@ a default without the owner.
   - [ ] **SH12** Medium win: every pixel of a creature reads fifty scattered places to guess its light level (Shader; risk Low-Med, difficulty Medium)
   - [ ] **LMP12** Forming each lamp's ray does work the answer often does not need (Shader; risk Low, difficulty Low-Med)
   - [ ] **LMP9** A lamp's picture uses 32 bits a texel for shares known to a forty-eighth (Memory; risk Low, difficulty Low)
-  - [ ] **SH15** Architectural win: the picture is fitted to the screen in the lighting pass, so everything after it works on eight bits of finished colour (Shader; risk High, difficulty High)
+  - [x] **SH15** Architectural win: the picture is fitted to the screen in the lighting pass, so everything after it works on eight bits of finished colour (Shader; risk High, difficulty High)
   - [ ] **SH16** Terrain, water, the haze and bloom are written to eight bits with no grain; only the sky has one (Quality; risk Low, difficulty Low)
   - [ ] **SH17** The half-size light in the air is stretched over the frame without regard to depth (Quality; risk Low, difficulty Low-Med)
   - [ ] **SH18** With DLSS or the temporal upscaler on, the engine's grains stand still, so the filter cannot smooth them (Quality; risk Low-Med, difficulty Low)
@@ -1152,8 +1152,8 @@ a default without the owner.
       can name the real next stage.
   - **Gain.** Small, likely under 0.1 ms, but it is the generic doc's rule and costs little.
 - [ ] **19. Major findings of the review**
-  - [ ] **TR11** A terrain vertex is 28 bytes, 11 of them the same at all four corners; mesh buffers on the CPU side are left to the collector (Memory; risk Medium, difficulty Med-High)
-  - [ ] **SH14** Architectural win: the G-buffer's layout, and what is spare in it (Shader; risk High, difficulty High)
+  - [x] **TR11** A terrain vertex is 28 bytes, 11 of them the same at all four corners; mesh buffers on the CPU side are left to the collector (Memory; risk Medium, difficulty Med-High)
+  - [x] **SH14** (settled 2026-12-03: the layout stays, as the review concludes) Architectural win: the G-buffer's layout, and what is spare in it (Shader; risk High, difficulty High)
   - [ ] **RT-A9** One structure and one instance a section: the ray scene's per-frame cost grows with every loaded section (View distance; risk Medium, difficulty High). Effect unproven: reproduce before fixing.
 
 ---
