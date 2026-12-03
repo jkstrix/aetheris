@@ -1,0 +1,54 @@
+gui off
+set showOverlay false
+set dlss false
+set frameGeneration false
+set renderScale 100
+set temporalUpscaler false
+set jitter true
+set motionBlur false
+set autoExposure false
+view 16
+cmd time set 18000
+prop aetheris.devClock 6000
+cmd tp @s 0.5 150.4 24.5 180 -4
+wait 8
+shot mirror-low-water
+cmd tp @s 10.5 150.3 6.5 135 -2
+wait 8
+shot mirror-low-floor
+cmd fill -14 149 22 -10 149 26 stone
+cmd fill -13 149 23 -11 149 25 lava
+wait 3
+cmd tp @s -11.5 154 28.5 180 55
+wait 8
+shot still-pool
+cmd setblock -134 101 -110 torch
+cmd setblock -130 101 -110 torch
+cmd setblock -126 101 -110 torch
+cmd setblock -122 101 -110 torch
+cmd setblock -118 101 -110 torch
+cmd setblock -114 101 -110 torch
+cmd setblock -134 101 -104 torch
+cmd setblock -130 101 -104 torch
+cmd setblock -126 101 -104 torch
+cmd setblock -122 101 -104 torch
+cmd setblock -118 101 -104 torch
+cmd setblock -114 101 -104 torch
+cmd setblock -134 101 -98 torch
+cmd setblock -130 101 -98 torch
+cmd setblock -126 101 -98 torch
+cmd setblock -122 101 -98 torch
+cmd setblock -118 101 -98 torch
+cmd setblock -114 101 -98 torch
+cmd setblock -134 101 -92 torch
+cmd setblock -130 101 -92 torch
+cmd setblock -126 101 -92 torch
+cmd setblock -122 101 -92 torch
+cmd setblock -118 101 -92 torch
+cmd setblock -114 101 -92 torch
+wait 4
+cmd tp @s -137.5 104.5 -114.5 -45 25
+wait 8
+shot placed-24
+lights
+bench placed-24 600
