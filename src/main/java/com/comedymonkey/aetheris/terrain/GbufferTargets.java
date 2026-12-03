@@ -59,6 +59,15 @@ final class GbufferTargets {
 	GpuTexture pyramid;
 	int pyramidLevels;
 	List<List<ImageBinding>> pyramidTargets;
+	/**
+	 * The float scene (review SH15, stage 1; TerrainRenderer.SCENE_FLOAT): the engine's finished picture at the frame's
+	 * size in sixteen-bit floats, which its passes draw into from the blended stage on in place of the game's eight-bit
+	 * frame, fitted to that frame once at the end of the stage. Made only while the switch is on; null otherwise. With it,
+	 * its framebuffer alone (for what reads the frame's depth as a texture while it draws: the clouds, the light in the
+	 * air, bloom), and with the blended terrain's glow and the game's depth (the blended pass's).
+	 */
+	GpuTexture scene;
+	GpuFramebuffer sceneTarget, sceneBlendedTarget;
 	/** The game's own colour texture, looked up again only when the game has replaced it (or the targets were made again). */
 	private GpuTexture frameColor;
 	private long frameColorHandle = -1;
@@ -84,7 +93,10 @@ final class GbufferTargets {
 		depthCopy = layer("depth", TextureFormat.R32F);
 		sharedDepth = device.importTexture("game depth", view.depthHandle());
 		gbuffer = device.createFramebuffer(new FramebufferDesc("g-buffer", List.of(albedo, normal, material, light, depthCopy), sharedDepth));
-		shafts = device.createTexture(TextureDesc.of("g-buffer/light in the air", Math.max(1, width / 2), Math.max(1, height / 2), TextureFormat.RGBA8,
+		// (with the float scene the light in the air, what is behind the water and the picture kept for reflections are kept
+		// in sixteen-bit floats too, as the picture they are made from or laid over is: TerrainRenderer.SCENE_FLOAT)
+		TextureFormat picture = TerrainRenderer.SCENE_FLOAT ? TextureFormat.RGBA16F : TextureFormat.RGBA8;
+		shafts = device.createTexture(TextureDesc.of("g-buffer/light in the air", Math.max(1, width / 2), Math.max(1, height / 2), picture,
 			MemoryCategory.FRAME));
 		shaftsTarget = device.createFramebuffer(new FramebufferDesc("light in the air", List.of(shafts), null));
 		for (int i = 0; i < 3; i++) {
@@ -92,13 +104,18 @@ final class GbufferTargets {
 				MemoryCategory.FRAME));
 			bloomTarget[i] = device.createFramebuffer(new FramebufferDesc("bloom " + i, List.of(bloom[i]), null));
 		}
-		behindWater = layer("behind water", TextureFormat.RGBA8);
+		behindWater = layer("behind water", picture);
 		behindWaterTarget = device.createFramebuffer(new FramebufferDesc("behind water", List.of(behindWater), null));
 		handBefore = layer("the picture before the hand", TextureFormat.RGBA8);
 		blendedGlow = layer("glow of blended terrain", TextureFormat.RGBA8);
 		handBeforeTarget = device.createFramebuffer(new FramebufferDesc("the picture before the hand", List.of(handBefore), null));
-		history = layer("history", TextureFormat.RGBA8);
+		history = layer("history", picture);
 		historyTarget = device.createFramebuffer(new FramebufferDesc("history", List.of(history), null));
+		if (TerrainRenderer.SCENE_FLOAT) {
+			scene = layer("scene", TextureFormat.RGBA16F);
+			sceneTarget = device.createFramebuffer(new FramebufferDesc("the float scene", List.of(scene), null));
+			sceneBlendedTarget = device.createFramebuffer(new FramebufferDesc("blended terrain and its glow, in the float scene", List.of(scene, blendedGlow), sharedDepth));
+		}
 		// the depth pyramid: half the frame's size at its largest, halving down to a single texel
 		int pyramidWidth = Math.max(1, width / 2), pyramidHeight = Math.max(1, height / 2);
 		pyramidLevels = 32 - Integer.numberOfLeadingZeros(Math.max(pyramidWidth, pyramidHeight));
@@ -148,6 +165,12 @@ final class GbufferTargets {
 		pyramid.close();
 		historyTarget.close();
 		history.close();
+		if (scene != null) {
+			sceneBlendedTarget.close();
+			sceneTarget.close();
+			scene.close();
+			scene = null;
+		}
 		handBeforeTarget.close();
 		handBefore.close();
 		blendedGlow.close();

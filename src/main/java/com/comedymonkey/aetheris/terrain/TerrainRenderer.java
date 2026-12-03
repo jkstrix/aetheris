@@ -258,6 +258,33 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * of the 1 that says there are clouds.
 	 */
 	static final boolean SOFT_CLOUD_SHADOWS = Boolean.parseBoolean(System.getProperty("aetheris.softCloudShadows", "true"));
+	/**
+	 * Whether the engine's passes keep the finished picture in a target of their own in sixteen-bit floats (the float
+	 * scene, GbufferTargets.scene) and fit it to the game's eight-bit frame once, with the screen's grain, at the end of
+	 * the engine's blended stage (review SH15, stage 1; util/fit.frag). The picture is the same finished colour as before,
+	 * fitted to the screen in each pass as before; only what the passes after the lighting pass work on is no longer cut to
+	 * eight bits between them: the copy kept for next frame's reflections, the copy water looks through, the light in the
+	 * air, the clouds and bloom. Smooth bright gradients mirrored in water no longer step, and the haze, deep water and
+	 * bloom's skirts no longer band. Every pass that writes into the float scene is built a second time with SCENE_FLOAT,
+	 * in which it adds no grain of its own (lib/screen_grain.glsl: the grain is added once, by the fit) and holds what it
+	 * writes to the range the eight-bit frame held it to. A frame takes the float scene only with the engine's lighting on,
+	 * no layer of the G-buffer shown, the targets made for the frame, and for the frame's main view (not another view of
+	 * the world drawn in the frame, nor a panoramic screenshot); any other frame is drawn exactly as before, and so is the
+	 * hand, which is drawn after the fit. What it costs: one more target of the frame's size at eight bytes a pixel; the
+	 * light in the air, what is behind the water and the copy kept for reflections at twice their size; and the fit, one
+	 * pass over the frame. Off by default; {@code -Daetheris.sceneFloat=true}
+	 * turns it on; with it off nothing of it is made or built and every frame is drawn as before. It stays off with the
+	 * relight by way of a copy ({@code -Daetheris.relightCopy=true}, PostChain), which relights from a copy it cannot
+	 * write the float scene from. Read once.
+	 */
+	static final boolean SCENE_FLOAT = Boolean.parseBoolean(System.getProperty("aetheris.sceneFloat", "false")) && !Boolean.getBoolean("aetheris.relightCopy");
+
+	/** A pass's defines with SCENE_FLOAT added: those of the variant the float scene draws with (SCENE_FLOAT). */
+	static Map<String, String> withSceneFloat(Map<String, String> defines) {
+		Map<String, String> more = new java.util.HashMap<>(defines);
+		more.put("SCENE_FLOAT", "");
+		return Map.copyOf(more);
+	}
 	private static final Comparator<Item> FARTHEST_FIRST = (a, b) -> Float.compare(b.distanceSquared, a.distanceSquared);
 
 	private final GfxDevice device;
@@ -287,6 +314,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	static final boolean HAZE_FROM_SKY = Boolean.parseBoolean(System.getProperty("aetheris.hazeFromSky", "false"));
 	private final GpuProgram airOverProgram;
+	/**
+	 * The passes that draw into the float scene, built with SCENE_FLOAT (see there): the blended pass, the lighting pass,
+	 * the sky, the clouds and the light in the air. Null while the switch is off.
+	 */
+	private final GpuProgram forwardSceneProgram, resolveSceneProgram, skySceneProgram, cloudsSceneProgram, volumetricSceneProgram;
 	/** Whether the engine draws the sky this frame (it does not in a dimension with a sky of its own, or under a blocked sky). */
 	private boolean skyDrawn;
 	/** The sky shaded only where it can be seen (review SH11; off unless -Daetheris.skyWhereSeen=true). */
@@ -622,6 +654,23 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.shadowProgram = device.createProgram(ProgramDesc.graphics("terrain/shadow",
 			GlslPreprocessor.process("terrain/shadow.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
 			GlslPreprocessor.process("terrain/shadow.frag", shaders, Map.of()).source()));
+		if (SCENE_FLOAT) {
+			// (each built as the one above it is, with SCENE_FLOAT added)
+			String fullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source();
+			this.forwardSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/forward, float scene",
+				GlslPreprocessor.process("terrain/forward.vert", shaders, Map.of()).source(),
+				GlslPreprocessor.process("terrain/forward.frag", shaders, withSceneFloat(forwardDefines())).source()));
+			this.resolveSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene", fullscreen,
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, withSceneFloat(resolveDefines())).source()));
+			this.skySceneProgram = device.createProgram(ProgramDesc.graphics("sky/sky, float scene", fullscreen,
+				GlslPreprocessor.process("sky/sky.frag", shaders, withSceneFloat(Map.of())).source()));
+			this.cloudsSceneProgram = device.createProgram(ProgramDesc.graphics("sky/clouds, float scene", fullscreen,
+				GlslPreprocessor.process("sky/clouds.frag", shaders, withSceneFloat(CLOUD_PATTERN ? Map.of() : Map.of("CLOUDS_HASHED", ""))).source()));
+			this.volumetricSceneProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene", fullscreen,
+				GlslPreprocessor.process("sky/volumetric.frag", shaders, withSceneFloat(HAZE_FROM_SKY ? Map.of("HAZE_FROM_SKY", "") : Map.of())).source()));
+		} else {
+			this.forwardSceneProgram = this.resolveSceneProgram = this.skySceneProgram = this.cloudsSceneProgram = this.volumetricSceneProgram = null;
+		}
 		this.motionProgram = program(shaders, "upscale/motion", "lib/fullscreen.vert", "upscale/motion.frag");
 		this.preparedText = new PreparedText(device, shaders);
 		this.motionViewProgram = program(shaders, "upscale/motion view", "lib/fullscreen.vert", "upscale/motion_view.frag");
@@ -2258,6 +2307,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		gbufferProgram.close();
 		gbufferPlainProgram.close();
 		resolveProgram.close();
+		if (SCENE_FLOAT) {
+			forwardSceneProgram.close();
+			resolveSceneProgram.close();
+			skySceneProgram.close();
+			cloudsSceneProgram.close();
+			volumetricSceneProgram.close();
+		}
 		structures.close();
 		partOcclusion.close();
 		layout.close();

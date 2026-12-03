@@ -64,6 +64,11 @@ final class PostChain {
 	private final GpuProgram foreignLightAroundProgram;
 	private final GpuProgram copyProgram, foreignCopyProgram, foreignLightProgram, bloomBrightProgram, bloomCompositeProgram, bloomAcrossProgram,
 		bloomDownProgram;
+	/**
+	 * The relight (with the light around or without, as the frame's own is built) and bloom's last step built for the float
+	 * scene (TerrainRenderer.SCENE_FLOAT); null while it is off.
+	 */
+	private final GpuProgram foreignLightSceneProgram, bloomCompositeSceneProgram;
 	// what the game and mods drew over the terrain, copied aside to be relit the old way (FOREIGN_COPY)
 	private GpuTexture foreignColor, foreignDepth;
 	private GpuFramebuffer foreignTarget;
@@ -123,6 +128,17 @@ final class PostChain {
 		this.bloomAcrossProgram = device.createProgram(ProgramDesc.graphics("bloom/blur across", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("bloom/blur.frag", shaders, Map.of("HORIZONTAL", "")).source()));
 		this.bloomDownProgram = program(shaders, "bloom/blur down", "lib/fullscreen.vert", "bloom/blur.frag");
+		if (TerrainRenderer.SCENE_FLOAT) {
+			// (never with FOREIGN_COPY, which keeps the float scene off)
+			this.foreignLightSceneProgram = device.createProgram(ProgramDesc.graphics(LIGHT_AROUND ? "foreign/light, light around, float scene" : "foreign/light, float scene",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+				GlslPreprocessor.process("foreign/light.frag", shaders,
+					TerrainRenderer.withFarShadows(TerrainRenderer.withSceneFloat(LIGHT_AROUND ? Map.of("LIGHT_AROUND", "") : Map.of()), TerrainRenderer.FOREIGN_FAR_SHADOW_UNIT)).source()));
+			this.bloomCompositeSceneProgram = device.createProgram(ProgramDesc.graphics("bloom/composite, float scene", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+				GlslPreprocessor.process("bloom/composite.frag", shaders, TerrainRenderer.withSceneFloat(Map.of())).source()));
+		} else {
+			this.foreignLightSceneProgram = this.bloomCompositeSceneProgram = null;
+		}
 	}
 
 	private GpuProgram program(GlslPreprocessor.SourceLoader shaders, String name, String vertex, String fragment) {
@@ -396,5 +412,9 @@ final class PostChain {
 		bloomAcrossProgram.close();
 		bloomDownProgram.close();
 		foreignLightProgram.close();
+		if (foreignLightSceneProgram != null) {
+			foreignLightSceneProgram.close();
+			bloomCompositeSceneProgram.close();
+		}
 	}
 }

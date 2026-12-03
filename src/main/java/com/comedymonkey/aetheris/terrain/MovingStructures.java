@@ -152,6 +152,8 @@ public final class MovingStructures implements AutoCloseable {
 	private final GfxDevice device;
 	private final GpuVertexLayout layout;
 	private final GpuProgram gbufferProgram, shadowProgram, forwardProgram, seeThroughProgram;
+	/** The blended pass built for the float scene, as the terrain's is (TerrainRenderer.SCENE_FLOAT); null while it is off. */
+	private final GpuProgram forwardSceneProgram;
 	private final GeometryArena opaqueArena, blendedArena;
 	/** Made when there is first something to upload: with no moving structure in the world the engine holds none of this. */
 	private UploadRing uploads;
@@ -190,6 +192,9 @@ public final class MovingStructures implements AutoCloseable {
 		// (built as the terrain's blended pass is: TerrainRenderer.forwardDefines)
 		this.forwardProgram = device.createProgram(ProgramDesc.graphics("structure/forward", GlslPreprocessor.process("structure/forward.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("terrain/forward.frag", shaders, TerrainRenderer.forwardDefines()).source()));
+		this.forwardSceneProgram = !TerrainRenderer.SCENE_FLOAT ? null
+			: device.createProgram(ProgramDesc.graphics("structure/forward, float scene", GlslPreprocessor.process("structure/forward.vert", shaders, Map.of()).source(),
+				GlslPreprocessor.process("terrain/forward.frag", shaders, TerrainRenderer.withSceneFloat(TerrainRenderer.forwardDefines())).source()));
 		// (where the glass and water are, for the tracer's late rays: drawn with the same vertex shader, so they lie exactly
 		// where they are drawn for the picture)
 		this.seeThroughProgram = program(shaders, "structure/see-through", "structure/forward.vert", "trace/seethrough.frag");
@@ -996,6 +1001,8 @@ public final class MovingStructures implements AutoCloseable {
 		gbufferProgram.close();
 		shadowProgram.close();
 		forwardProgram.close();
+		if (forwardSceneProgram != null)
+			forwardSceneProgram.close();
 		seeThroughProgram.close();
 	}
 }

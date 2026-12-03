@@ -47,6 +47,8 @@ final class SkyCover {
 	private final GfxDevice device;
 	/** The marking pass, the sky pass that leaves marked tiles, and the filling pass; null while off. */
 	private final GpuProgram cover, sky, fill;
+	/** The two sky passes built for the float scene (TerrainRenderer.SCENE_FLOAT); null while either is off. */
+	private final GpuProgram skyScene, fillScene;
 	/** The marks, and the framebuffer they are drawn into; remade when the frame's size changes. */
 	private GpuTexture marks;
 	private GpuFramebuffer marksTarget;
@@ -64,13 +66,21 @@ final class SkyCover {
 	SkyCover(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
 		if (!ON) {
-			cover = sky = fill = null;
+			cover = sky = fill = skyScene = fillScene = null;
 			return;
 		}
 		String fullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source();
 		cover = device.createProgram(ProgramDesc.graphics("sky/sky cover", fullscreen, GlslPreprocessor.process("sky/sky_cover.frag", shaders, Map.of()).source()));
 		sky = device.createProgram(ProgramDesc.graphics("sky/sky, where seen", fullscreen, GlslPreprocessor.process("sky/sky.frag", shaders, Map.of("SKY_SKIPS", "")).source()));
 		fill = device.createProgram(ProgramDesc.graphics("sky/sky, filled", fullscreen, GlslPreprocessor.process("sky/sky.frag", shaders, Map.of("SKY_FILL", "")).source()));
+		if (TerrainRenderer.SCENE_FLOAT) {
+			skyScene = device.createProgram(ProgramDesc.graphics("sky/sky, where seen, float scene", fullscreen,
+				GlslPreprocessor.process("sky/sky.frag", shaders, TerrainRenderer.withSceneFloat(Map.of("SKY_SKIPS", ""))).source()));
+			fillScene = device.createProgram(ProgramDesc.graphics("sky/sky, filled, float scene", fullscreen,
+				GlslPreprocessor.process("sky/sky.frag", shaders, TerrainRenderer.withSceneFloat(Map.of("SKY_FILL", ""))).source()));
+		} else {
+			skyScene = fillScene = null;
+		}
 	}
 
 	/**
@@ -142,6 +152,10 @@ final class SkyCover {
 			cover.close();
 			sky.close();
 			fill.close();
+			if (skyScene != null) {
+				skyScene.close();
+				fillScene.close();
+			}
 		}
 	}
 }

@@ -1,0 +1,221 @@
+package com.comedymonkey.aetheris.terrain;
+
+import static com.comedymonkey.aetheris.testing.GlslCompiling.compiles;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
+
+import org.joml.Matrix4f;
+import org.junit.jupiter.api.Test;
+
+import com.comedymonkey.aetheris.gfx.api.FramebufferDesc;
+import com.comedymonkey.aetheris.gfx.api.GfxDevice;
+import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
+import com.comedymonkey.aetheris.gfx.api.TextureDesc;
+import com.comedymonkey.aetheris.gfx.api.TextureFormat;
+import com.comedymonkey.aetheris.memory.MemoryBudget;
+import com.comedymonkey.aetheris.shader.GlslPreprocessor;
+import com.comedymonkey.aetheris.testing.FakeDevice;
+import com.comedymonkey.aetheris.testing.GlslCompiling;
+
+/**
+ * The float scene (review SH15, stage 1; TerrainRenderer.SCENE_FLOAT) is a switch, off by default, and with it off every
+ * frame must be drawn exactly as before it. Its passes are the engine's own shader files built a second time with
+ * SCENE_FLOAT, so whatever they do differently is written in those files between {@code #ifdef SCENE_FLOAT} and
+ * {@code #else} (or {@code #endif}), with the lines as they were after the {@code #else}. The preprocessor pastes such
+ * lines through for the driver to decide, so the text given to the driver is not the same as before; what the driver
+ * compiles of it without SCENE_FLOAT must be. Here that is held to the preprocessed text of each pass as it was before
+ * SH15 (kept in the test resources, scene-float-golden, one for each shader file, taken before any of them was changed):
+ * with the SCENE_FLOAT parts taken out, and the line markers (which only say where a line came from), the text of each
+ * pass, as each switch that changes its defines builds it, is the same to the character. And the renderer, with the
+ * switch off, makes nothing of the float scene and builds no pass with SCENE_FLOAT.
+ */
+class SceneFloatTest {
+	/** A pass as its class builds it today: the shader file and the defines (as each switch that changes them makes them). */
+	private record Case(String path, Map<String, String> defines) {}
+
+	/** Every pass with a SCENE_FLOAT variant, as built today with the defaults and with each switch that changes its defines. */
+	private static final List<Case> CASES = List.of(
+		// the blended pass, the terrain's and the moving structures' (TerrainRenderer.forwardDefines): as it is, with
+		// -Daetheris.tightReflections=false, and with -Daetheris.farShadowsWaterEntities=true
+		new Case("terrain/forward.frag", Map.of()),
+		new Case("terrain/forward.frag", Map.of("SEARCH_AS_BEFORE", "")),
+		new Case("terrain/forward.frag", Map.of("FAR_SHADOWS", "", "FAR_SHADOW_UNIT", "15")),
+		// the lighting pass (TerrainRenderer.resolveDefines): as it is, with -Daetheris.outlineAmbient=true, with
+		// -Daetheris.farShadowsNear=true
+		new Case("terrain/resolve.frag", Map.of("FAR_SHADOWS", "")),
+		new Case("terrain/resolve.frag", Map.of("FAR_SHADOWS", "", "OUTLINE_AMBIENT", "")),
+		new Case("terrain/resolve.frag", Map.of("FAR_SHADOWS", "", "FAR_SHADOWS_NEAR", "32")),
+		// the sky, whole, and shaded only where seen (SkyCover)
+		new Case("sky/sky.frag", Map.of()),
+		new Case("sky/sky.frag", Map.of("SKY_SKIPS", "")),
+		new Case("sky/sky.frag", Map.of("SKY_FILL", "")),
+		// the clouds, reading their pattern and (-Daetheris.cloudPattern=false) working it out
+		new Case("sky/clouds.frag", Map.of()),
+		new Case("sky/clouds.frag", Map.of("CLOUDS_HASHED", "")),
+		// the light in the air, as it is and with -Daetheris.hazeFromSky=true
+		new Case("sky/volumetric.frag", Map.of()),
+		new Case("sky/volumetric.frag", Map.of("HAZE_FROM_SKY", "")),
+		// bloom's last step
+		new Case("bloom/composite.frag", Map.of()),
+		// the relight (PostChain): as it is, with the light around, by way of a copy, both, and with the far shadows
+		new Case("foreign/light.frag", Map.of()),
+		new Case("foreign/light.frag", Map.of("LIGHT_AROUND", "")),
+		new Case("foreign/light.frag", Map.of("FOREIGN_COPY", "")),
+		new Case("foreign/light.frag", Map.of("FOREIGN_COPY", "", "LIGHT_AROUND", "")),
+		new Case("foreign/light.frag", Map.of("FAR_SHADOWS", "", "FAR_SHADOW_UNIT", "13")));
+
+	private static final Path GOLDEN = Path.of(System.getProperty("aetheris.mainSources")).getParent().getParent()
+		.resolve("test/resources/com/comedymonkey/aetheris/terrain/scene-float-golden");
+	private static final Pattern SCENE_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+SCENE_FLOAT\\s*$");
+	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");
+	private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*$"), ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*$"),
+		ENDIF = Pattern.compile("^\\s*#\\s*endif\\b.*$"), LINE = Pattern.compile("^\\s*#\\s*line\\b.*$");
+
+	@Test
+	void withoutSceneFloatEveryPassIsWhatTheDriverWasGivenBeforeToTheCharacter() throws IOException {
+		for (Case pass : CASES) {
+			String now = GlslPreprocessor.process(pass.path(), GlslCompiling.FILES, pass.defines()).source();
+			String before = golden(pass.path());
+			assertFalse(before.contains("SCENE_FLOAT"), pass.path() + ": the text kept from before SH15 knows nothing of the float scene");
+			List<String> nowLines = withoutSceneFloat(body(now), pass), beforeLines = withoutSceneFloat(body(before), pass);
+			for (int i = 0; i < Math.min(nowLines.size(), beforeLines.size()); i++)
+				if (!nowLines.get(i).equals(beforeLines.get(i)))
+					fail(pass + ": differs from the text before SH15 at its line " + (i + 1) + " (line markers left out):\nbefore: " + beforeLines.get(i)
+						+ "\nnow:    " + nowLines.get(i));
+			assertEquals(beforeLines.size(), nowLines.size(), pass + ": as many lines as before SH15");
+		}
+	}
+
+	@Test
+	void everyPassBuiltForTheFloatSceneCompiles() {
+		GlslCompiling.ready();
+		for (Case pass : CASES)
+			compiles(pass.path(), TerrainRenderer.withSceneFloat(pass.defines()));
+	}
+
+	@Test
+	void withTheSwitchOffTheRendererMakesNothingOfTheFloatSceneAndBuildsEveryPassAsBefore() throws Exception {
+		assertFalse(TerrainRenderer.SCENE_FLOAT, "the switch is off unless -Daetheris.sceneFloat=true");
+		List<ProgramDesc> programs = new ArrayList<>();
+		List<TextureDesc> textures = new ArrayList<>();
+		List<FramebufferDesc> framebuffers = new ArrayList<>();
+		FakeDevice fake = new FakeDevice(new MemoryBudget(1L << 31));
+		GfxDevice device = (GfxDevice) Proxy.newProxyInstance(GfxDevice.class.getClassLoader(), new Class<?>[] {GfxDevice.class}, (proxy, method, arguments) -> {
+			if (method.getName().equals("createProgram"))
+				programs.add((ProgramDesc) arguments[0]);
+			else if (method.getName().equals("createTexture"))
+				textures.add((TextureDesc) arguments[0]);
+			else if (method.getName().equals("createFramebuffer"))
+				framebuffers.add((FramebufferDesc) arguments[0]);
+			try {
+				return method.invoke(fake, arguments);
+			} catch (InvocationTargetException e) {
+				throw e.getCause();
+			}
+		});
+		TerrainStreamer streamer = new TerrainStreamer(device, section -> TerrainStreamer.Source.Snapshot.EMPTY);
+		TerrainRenderer renderer = new TerrainRenderer(device, streamer, GlslCompiling.FILES);
+		try {
+			TerrainRenderer.View view = new TerrainRenderer.View(new Matrix4f().setPerspective((float) Math.toRadians(70), 320f / 240f, 0.05f, 512), 0.5, 64, 0.5, 320, 240,
+				1, 2, 3, 4, 0.5f, 0.6f, 0.7f, 1, 100, 200, false, false, 0.6f, 0.8f, 0, 1, 1, 1, 0, 0.4f, 0.6f, 1, 1, 1, 0, 0.6f, 0.8f, 0, 0, 0, 0, Float.NaN, 0, 0.4f, 0);
+			renderer.beginFrame();
+			renderer.frameStarted();
+			renderer.drawSky(view);
+			renderer.draw(TerrainRenderer.Pass.OPAQUE, view);
+			renderer.draw(TerrainRenderer.Pass.TRANSLUCENT, view);
+			renderer.levelDrawn();
+		} finally {
+			renderer.close();
+			streamer.close();
+		}
+		assertTrue(programs.size() > 20 && textures.size() > 10, "the renderer was built and its targets made: " + programs.size() + " programs, " + textures.size() + " textures");
+		for (ProgramDesc program : programs) {
+			assertFalse(program.label().contains("float scene"), program.label());
+			for (String source : program.sources().values())
+				assertFalse(source.contains("#define SCENE_FLOAT"), program.label() + " is built with SCENE_FLOAT");
+		}
+		for (TextureDesc texture : textures) {
+			assertFalse(texture.label().equals("g-buffer/scene"), "the float scene's target is made");
+			if (texture.label().equals("g-buffer/light in the air") || texture.label().equals("g-buffer/behind water") || texture.label().equals("g-buffer/history"))
+				assertEquals(TextureFormat.RGBA8, texture.format(), texture.label());
+		}
+		for (FramebufferDesc framebuffer : framebuffers)
+			assertFalse(framebuffer.label().contains("float scene"), framebuffer.label());
+	}
+
+	/** The text of a shader file preprocessed before SH15 with no defines (each pass's own defines are only lines before the first marker). */
+	private static String golden(String path) throws IOException {
+		try (InputStream in = new GZIPInputStream(Files.newInputStream(GOLDEN.resolve(path.replace('/', '-') + ".gz")))) {
+			return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+		}
+	}
+
+	/** A preprocessed text without its version, its defines and the first line marker: the shader file's own lines on. */
+	private static List<String> body(String text) {
+		List<String> lines = List.of(text.split("\n", -1));
+		int start = lines.indexOf("#line 2 0");
+		assertTrue(start > 0, "the preprocessor's first line marker");
+		return lines.subList(start + 1, lines.size());
+	}
+
+	/**
+	 * The lines as the driver compiles them without SCENE_FLOAT: what stands between {@code #ifdef SCENE_FLOAT} and its
+	 * {@code #else} or {@code #endif} taken out (and the directives themselves), what stands in an
+	 * {@code #ifndef SCENE_FLOAT} kept, and the line markers left out. SCENE_FLOAT is to be asked of in no other way.
+	 */
+	private static List<String> withoutSceneFloat(List<String> lines, Case pass) {
+		// for each open conditional: whether it asks of SCENE_FLOAT, and whether its lines are kept
+		Deque<boolean[]> open = new ArrayDeque<>();
+		List<String> kept = new ArrayList<>();
+		for (String line : lines) {
+			boolean keeping = open.stream().allMatch(frame -> frame[1]);
+			if (LINE.matcher(line).matches())
+				continue;
+			var scene = SCENE_IF.matcher(line);
+			if (scene.matches()) {
+				open.push(new boolean[] {true, scene.group(1).equals("ifndef")});
+				continue;
+			}
+			if (OTHER_IF.matcher(line).matches()) {
+				assertFalse(line.contains("SCENE_FLOAT"), pass + ": SCENE_FLOAT is asked of by #ifdef or #ifndef alone: " + line);
+				open.push(new boolean[] {false, true});
+			} else if (ELIF.matcher(line).matches()) {
+				assertFalse(open.isEmpty() || open.peek()[0], pass + ": no #elif in a SCENE_FLOAT conditional: " + line);
+				assertFalse(line.contains("SCENE_FLOAT"), pass + ": SCENE_FLOAT is asked of by #ifdef or #ifndef alone: " + line);
+			} else if (ELSE.matcher(line).matches()) {
+				assertFalse(open.isEmpty(), pass + ": an #else with no conditional");
+				if (open.peek()[0]) {
+					open.peek()[1] = !open.peek()[1];
+					continue;
+				}
+			} else if (ENDIF.matcher(line).matches()) {
+				assertFalse(open.isEmpty(), pass + ": an #endif with no conditional");
+				if (open.pop()[0])
+					continue;
+			} else {
+				assertFalse(keeping && line.contains("SCENE_FLOAT"), pass + ": SCENE_FLOAT outside a conditional of its own: " + line);
+			}
+			if (keeping)
+				kept.add(line);
+		}
+		assertTrue(open.isEmpty(), pass + ": every conditional is closed");
+		return kept;
+	}
+}
