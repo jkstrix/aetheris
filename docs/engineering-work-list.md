@@ -451,6 +451,11 @@ noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB,
 
 ### Batch 13: merged and measured 2026-12-03
 
+**Reviewed by the owner, 2026-12-03:** "The game currently looks great": batch 13's look switches (SH19, SH2, FR2,
+FR3, FG2, FAR16, SH12, INT-11) marked reviewed with the game as it is, so they stay off by default; likewise FAR11 and
+INT-15 part 3 (batches 4 and 5) stay as built, and LMP15 (batch 11) stays off. Nothing owed on them.
+
+
 Measured on `9049432` (the check's new hills-at-dusk place): the five default-on items switched back against the
 defaults, frames a second: lake 138.1 to 137.3, hills 151.0 to 150.3, hills at dusk 142.3 to 143.4, street at night
 91.8 to 93.1, all within their spread; the street at noon's before run was taken from the wrong place (the teleport
