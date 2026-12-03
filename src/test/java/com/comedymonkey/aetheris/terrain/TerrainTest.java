@@ -381,6 +381,96 @@ class TerrainTest {
 		}
 	}
 
+	/** One level top a block square at a height, facing up (or, turned over, down: its back face, as vanilla gives it). */
+	private static void top(QuadWriter writer, float x, float z, float height, boolean down) {
+		float[][] corners = down ? new float[][] {{0, 0}, {1, 0}, {1, 1}, {0, 1}} : new float[][] {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
+		for (float[] corner : corners)
+			writer.vertex(x + corner[0], height, z + corner[1], 0, corner[0], corner[1], 255, 255, 255, 128, 0, 0, 1, 0, 0, down ? -1 : 1, 0);
+	}
+
+	/** Review TR4: which blended meshes are level tops only, whose order no move of the camera can change. */
+	@Test
+	void levelTopsAreFoundAndNothingElse() {
+		QuadWriter lake = new QuadWriter(8);
+		for (int x = 0; x < 16; x++)
+			for (int z = 0; z < 16; z++) {
+				top(lake, x, z, 14 + 8 / 9f - 0.001f, false);
+				top(lake, x, z, 14 + 8 / 9f - 0.001f, true);
+			}
+		assertTrue(TerrainStreamer.levelTopsOnly(lake.take()), "a lake's still surface, each top with its back face");
+
+		QuadWriter two = new QuadWriter(8);
+		top(two, 3, 4, 10, false);
+		top(two, 5, 4, 11, false);
+		assertFalse(TerrainStreamer.levelTopsOnly(two.take()), "two heights");
+
+		QuadWriter twice = new QuadWriter(8);
+		top(twice, 3, 4, 10, false);
+		top(twice, 3, 4, 10, false);
+		assertFalse(TerrainStreamer.levelTopsOnly(twice.take()), "the same square twice facing the same way covers its pixels twice");
+
+		QuadWriter off = new QuadWriter(8);
+		top(off, 3.5f, 4, 10, false);
+		assertFalse(TerrainStreamer.levelTopsOnly(off.take()), "a square off the grid of blocks may overlap another");
+
+		QuadWriter slope = new QuadWriter(8);
+		for (float[] corner : new float[][] {{0, 0}, {0, 1}, {1, 1}, {1, 0}})
+			slope.vertex(corner[0], 10 + corner[0] * 0.25f, corner[1], 0, corner[0], corner[1], 255, 255, 255, 128, 0, 0, 1, 0, 0, 1, 0);
+		assertFalse(TerrainStreamer.levelTopsOnly(slope.take()), "flowing water's sloped top");
+
+		QuadWriter pane = new QuadWriter(8);
+		for (float[] corner : new float[][] {{0, 0}, {0, 1}, {1, 1}, {1, 0}})
+			pane.vertex(2, corner[0], corner[1], 0, corner[0], corner[1], 255, 255, 255, 128, 0, 0, 1, 1, 0, 0, 0);
+		assertFalse(TerrainStreamer.levelTopsOnly(pane.take()), "an upright face");
+	}
+
+	/** Review TR4: a section of level tops is not sorted again, however far the camera goes; it keeps the order it was stored in. */
+	@Test
+	void levelTopsAreNeverSortedAgain() throws InterruptedException {
+		FakeDevice device = new FakeDevice(new MemoryBudget(1 << 30));
+		TerrainStreamer.Source source = section -> new TerrainStreamer.Source.Snapshot(TerrainStreamer.Source.State.READY, () -> {
+			QuadWriter writer = new QuadWriter(8);
+			for (int x = 0; x < 4; x++) {
+				top(writer, x, 0, 12, false);
+				top(writer, x, 0, 12, true);
+			}
+			return new SectionMesh(null, writer.take(), 0);
+		});
+		try (TerrainStreamer streamer = new TerrainStreamer(device, source)) {
+			streamer.setCamera(0.5, 14, 0.5);
+			streamer.markDirty(0);
+			runUntilIdle(streamer);
+			streamer.setCamera(40, -30, 9);
+			streamer.frame();
+			streamer.setCamera(-20, 50, -30);
+			streamer.frame();
+			assertEquals(0, streamer.translucentResorts());
+		}
+	}
+
+	/** Review TR4: the blended pass's order, made without moving the items, is the order sorting the list itself gave. */
+	@Test
+	void farthestFirstIsTheListsOwnSort() {
+		Random random = new Random(7);
+		for (int round = 0; round < 50; round++) {
+			int count = random.nextInt(200);
+			java.util.List<TerrainRenderer.Item> items = new java.util.ArrayList<>();
+			for (int i = 0; i < count; i++) {
+				TerrainRenderer.Item item = new TerrainRenderer.Item();
+				// (few distances, so that many are as far as another, and zero among them)
+				item.distanceSquared = random.nextInt(12) * random.nextInt(3) * 1000.5f;
+				item.block = i;
+				items.add(item);
+			}
+			java.util.List<TerrainRenderer.Item> sorted = new java.util.ArrayList<>(items);
+			sorted.sort(TerrainRenderer.FARTHEST_FIRST);
+			int[] order = new int[count];
+			TerrainRenderer.farthestOrder(items, count, new long[count], order);
+			for (int i = 0; i < count; i++)
+				assertEquals(sorted.get(i).block, items.get(order[i]).block);
+		}
+	}
+
 	private static float firstTranslucentHeight(FakeDevice device, TerrainStreamer streamer) {
 		// (the regions the blended meshes are also kept in hold the same, each section once: SectionRegions)
 		java.util.Map<Long, GeometryArena.Range> all = new java.util.HashMap<>(), byRegion = new java.util.HashMap<>();
