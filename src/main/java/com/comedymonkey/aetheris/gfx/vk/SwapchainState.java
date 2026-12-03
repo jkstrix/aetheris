@@ -1,5 +1,6 @@
 package com.comedymonkey.aetheris.gfx.vk;
 
+import static org.lwjgl.vulkan.EXTFullScreenExclusive.VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT;
 import static org.lwjgl.vulkan.KHRSurface.VK_ERROR_SURFACE_LOST_KHR;
 import static org.lwjgl.vulkan.KHRSwapchain.VK_ERROR_OUT_OF_DATE_KHR;
 import static org.lwjgl.vulkan.KHRSwapchain.VK_SUBOPTIMAL_KHR;
@@ -27,6 +28,12 @@ final class SwapchainState {
 		OUT_OF_DATE,
 		/** No image was free within the time allowed. */
 		NOT_READY,
+		/**
+		 * The swapchain, made to hold exclusive full screen when the presenter asks for it, does not hold it now (lost to
+		 * another window, or the game's window lost the focus): not a failure. Nothing is presented through it until it is
+		 * acquired again, and OpenGL presents meanwhile (ExclusiveMode).
+		 */
+		EXCLUSIVE_LOST,
 		SURFACE_LOST,
 		DEVICE_LOST,
 		/** Anything else: an error with no remedy here. */
@@ -56,6 +63,8 @@ final class SwapchainState {
 	private boolean made, stale;
 	private int width, height, mode;
 	private int stalls;
+	/** Set when acquiring or presenting said exclusive full screen was lost, until the presenter takes it. */
+	private boolean exclusiveLost;
 
 	static Result classify(int code) {
 		return switch (code) {
@@ -65,6 +74,7 @@ final class SwapchainState {
 			case VK_TIMEOUT, VK_NOT_READY -> Result.NOT_READY;
 			case VK_ERROR_SURFACE_LOST_KHR -> Result.SURFACE_LOST;
 			case VK_ERROR_DEVICE_LOST -> Result.DEVICE_LOST;
+			case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT -> Result.EXCLUSIVE_LOST;
 			default -> Result.FAILED;
 		};
 	}
@@ -120,6 +130,11 @@ final class SwapchainState {
 					throw new IllegalStateException("the swapchain gave no image for " + stalls + " frames running");
 				return AfterAcquire.SKIP;
 			}
+			case EXCLUSIVE_LOST -> {
+				// (no image was acquired; the presenter lets OpenGL present until exclusive full screen is held again)
+				exclusiveLost = true;
+				return AfterAcquire.SKIP;
+			}
 			default -> throw failure(result, "acquiring an image");
 		}
 	}
@@ -130,8 +145,17 @@ final class SwapchainState {
 			case SUCCESS -> {}
 			// (the image was handed to the presentation engine either way; the swapchain is made again before the next)
 			case SUBOPTIMAL, OUT_OF_DATE -> stale = true;
+			// (the present was refused, the image given back and its semaphore waited on all the same, as for out of date)
+			case EXCLUSIVE_LOST -> exclusiveLost = true;
 			default -> throw failure(result, "presenting");
 		}
+	}
+
+	/** Whether exclusive full screen was said to be lost since this was last asked; asking forgets it. */
+	boolean takeExclusiveLost() {
+		boolean lost = exclusiveLost;
+		exclusiveLost = false;
+		return lost;
 	}
 
 	private static IllegalStateException failure(Result result, String doing) {

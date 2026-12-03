@@ -4,6 +4,8 @@ import static org.lwjgl.system.windows.User32.CreateWindowEx;
 import static org.lwjgl.system.windows.User32.DefWindowProc;
 import static org.lwjgl.system.windows.User32.DestroyWindow;
 import static org.lwjgl.system.windows.User32.HTTRANSPARENT;
+import static org.lwjgl.system.windows.User32.MONITOR_DEFAULTTONEAREST;
+import static org.lwjgl.system.windows.User32.MonitorFromWindow;
 import static org.lwjgl.system.windows.User32.RegisterClassEx;
 import static org.lwjgl.system.windows.User32.SWP_NOACTIVATE;
 import static org.lwjgl.system.windows.User32.SWP_NOMOVE;
@@ -45,14 +47,15 @@ final class PresentWindow implements AutoCloseable {
 	/** Each window has a class of its own name, so that a class can never be registered twice in one run of the game. */
 	private static final AtomicInteger MADE = new AtomicInteger();
 
-	private final long hwnd, module;
+	private final long hwnd, parent, module;
 	private final String className;
 	private final WindowProc procedure;
 	private int width, height;
 	private boolean closed;
 
-	private PresentWindow(long hwnd, long module, String className, WindowProc procedure, int width, int height) {
+	private PresentWindow(long hwnd, long parent, long module, String className, WindowProc procedure, int width, int height) {
 		this.hwnd = hwnd;
+		this.parent = parent;
 		this.module = module;
 		this.className = className;
 		this.procedure = procedure;
@@ -97,11 +100,16 @@ final class PresentWindow implements AutoCloseable {
 			procedure.free();
 			throw new IllegalStateException("Windows would not make the presenting window (error " + error + ")");
 		}
-		return new PresentWindow(hwnd, module, className, procedure, width, height);
+		return new PresentWindow(hwnd, parent, module, className, procedure, width, height);
 	}
 
 	long hwnd() {
 		return hwnd;
+	}
+
+	/** The Windows handle of the monitor the game's window is on, or most of it, or the nearest to it if on none. */
+	long monitor() {
+		return MonitorFromWindow(parent, MONITOR_DEFAULTTONEAREST);
 	}
 
 	/**
