@@ -270,6 +270,18 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	private boolean on;
 	private int world, nearChunks;
 	FarRings rings = new FarRings(384, 96 * 16);
+	/**
+	 * Whether the levels are chosen with the camera's height above the ground in them (review FAR16, FarRings' lift):
+	 * flying high, each level is drawn only out to where its columns are as large on the screen as at the edge of level 0
+	 * seen from the ground, where it was drawn out to the same distance over the ground whatever the height, finer than
+	 * the picture needs. A change of which level is seen where while flying; off by default:
+	 * {@code -Daetheris.farLevelsByHeight=true} turns it on. Read once.
+	 */
+	private static final boolean LEVELS_BY_HEIGHT = Boolean.parseBoolean(System.getProperty("aetheris.farLevelsByHeight", "false"));
+	/** The camera's height above the ground is taken in steps of this many blocks, so that the rings change seldom. */
+	static final int LIFT_STEP = 32;
+	/** The top of the highest ground held within the detail distance of where the patches were last chosen (select), or none. */
+	private int groundTop = Integer.MIN_VALUE;
 	double cameraX, cameraY, cameraZ;
 	private double selectedX = Double.NaN, selectedZ;
 	private boolean selectAgain;
@@ -346,7 +358,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 				listening = source.onChanged(changed::add);
 		}
 		if (wants != this.on || reachChunks * 16 != rings.reach() || detailBlocks != rings.detail()) {
-			rings = new FarRings(detailBlocks, reachChunks * 16);
+			rings = new FarRings(detailBlocks, reachChunks * 16, rings.lift());
 			selectAgain = true;
 		}
 		this.on = wants;
@@ -505,6 +517,11 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			for (FarTileKey key; (key = changed.poll()) != null;)
 				tileChanged(key);
 			upload();
+			int lift = lift(LEVELS_BY_HEIGHT, cameraY, groundTop);
+			if (lift != rings.lift()) {
+				rings = new FarRings(rings.detail(), rings.reach(), lift);
+				selectAgain = true;
+			}
 			double movedX = cameraX - selectedX, movedZ = cameraZ - selectedZ;
 			if (selectAgain || Double.isNaN(selectedX) || movedX * movedX + movedZ * movedZ > 64 || frame % 32 == 0)
 				select();
@@ -663,10 +680,14 @@ public final class FarTerrainRenderer implements AutoCloseable {
 				under.wanted = under.standby = true;
 		long now = System.nanoTime();
 		patchesHeld = 0;
+		int top = Integer.MIN_VALUE;
 		for (Iterator<Patch> each = patches.values().iterator(); each.hasNext();) {
 			Patch patch = each.next();
 			double size = patch.blocks();
 			patch.distance = FarRings.nearest(cameraX, cameraZ, patch.x * size, patch.z * size, size);
+			// (the highest ground near the camera, for the lift: whatever level it is held at, within the detail distance)
+			if (patch.drawable() && patch.quads > 0 && patch.distance < rings.detail() * (1 + FarRings.BAND))
+				top = Math.max(top, patch.maxY);
 			if (patch.wanted) {
 				patch.unwantedNanos = 0;
 				patchesHeld++;
@@ -686,7 +707,18 @@ public final class FarTerrainRenderer implements AutoCloseable {
 			unlink(patch);
 			each.remove();
 		}
+		groundTop = top;
 		selectVersion++;
+	}
+
+	/**
+	 * How far the camera is above the highest ground near it, in steps of LIFT_STEP blocks down, for FarRings' lift; 0
+	 * when the levels are not chosen by height, or no ground is known yet.
+	 */
+	static int lift(boolean byHeight, double cameraY, int groundTop) {
+		if (!byHeight || groundTop == Integer.MIN_VALUE)
+			return 0;
+		return (int) Math.max(0, Math.floor((cameraY - groundTop) / LIFT_STEP)) * LIFT_STEP;
 	}
 
 	private Patch patch(int level, int x, int z) {
