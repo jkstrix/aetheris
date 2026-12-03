@@ -16,7 +16,8 @@ grading. Terrain generation, materials, textures and gameplay are not touched.
   acting on each other. No uniform fog.
 - **Near lava:** bright orange-gold light, strong colour bleeding, dense hot glow. **Away from lava:** fast falloff,
   deep shadow, less visibility.
-- **Lava oceans:** surface glow, scattering in the air above, thick heated air, local haze, softened with distance.
+- **Lava oceans:** surface glow, scattering in the air above, thick heated air, local haze, softened with distance
+  (read with "Lava stays as it is" below: the air above and across a lake, never over its pattern).
 - **Lava falls:** bright light in the air, a volumetric glow, heat-distortion columns, lit smoke rising. Landmarks seen
   from a long way off.
 - **Colour:** near lava white-hot, molten yellow, bright orange; middle distance burnt orange and crimson; far off dark
@@ -30,6 +31,25 @@ grading. Terrain generation, materials, textures and gameplay are not touched.
 - Bloom (SH15, approved and the default).
 - Terrain, blocks, textures, the built-in PBR pack, and everything gameplay. Being inside lava keeps the game's fog.
 - The Overworld and the End: everything here is drawn only in the Nether.
+
+## Lava stays as it is
+
+The owner, 2026-12-03: "Its very important the nether does not change the lava pattern on top of for falling lava".
+So nothing in this plan changes how lava's pixels look, on still lava's top or on falls and streams:
+
+- **Nothing moves them.** Distortion moves only what is seen through hot air, never lava itself: the rule today's
+  shimmer already keeps (`terrain/resolve.frag`, "the lava itself is not seen through the air over it", put in after
+  the owner saw strips in its plates).
+- **Nothing recolours them.** The Nether's grade (N7) is not applied to lava.
+- **Nothing is laid over them near the eye.** Haze, smoke and scattering (N3, N4) glow around and above lava, not over
+  its surface. Far off, lava fades with distance only as far as the game's fog fades it today.
+- **Their brightness on the screen is unchanged.** Exposure with lava in view stays as it is today (N1). Lava lights
+  itself, so the lower base light does not reach it.
+- **How it is known.** The G-buffer already marks molten lava (`uLight.z > 0.998`, the mark the shimmer uses to skip
+  it), so each pass leaves those pixels exactly as they are.
+- **How it is held.** A test of stills: a lava lake (from its shore and from above) and a fall, with Nether Atmosphere
+  on and off, must match on every pixel marked as lava, except where a particle passes in front. Every picture batch
+  runs it.
 
 **Switchable.** One setting, **Nether Atmosphere**, off until the owner has seen it, with a dev switch for each part
 (below) so each can be judged alone. With the setting off, every pass is the text it is today, held by a test as
@@ -83,7 +103,10 @@ Each part has its own switch (`-PdevProps=name=false` turns one off). All of the
 - Lava's light falls off faster in the Nether than the lamps' usual curve, so it is intense nearby and gone past it.
 - The air absorbs blue and green first (see N3), so lava's light turns from gold to orange to red as it travels:
   the colour bleeding the brief asks for, from one constant.
-- Narrow the Nether's exposure range, so automatic exposure does not lift the dark back to grey when no lava is in view.
+- Narrow the Nether's exposure range at its dark end only, so automatic exposure does not lift the dark back to grey
+  when no lava is in view. With lava in view the exposure is what it is today, so lava's brightness on the screen does
+  not change.
+- Lava lights itself (`McTerrainSource`: "it is not lit by anything"), so the lower floor does not reach its pixels.
 - **Kept readable:** a floor under which nothing goes, so mobs in the dark read as shapes against the haze and by their
   own glow. Night Vision still works: with it the floor goes back up.
 
@@ -105,8 +128,11 @@ replaces that work rather than adding to it.
   the eye a little more strongly forwards (the same Henyey and Greenstein rule as `lampScatter`). The density is broken
   up by noise, so the light is patchy and chaotic. With no sun there are no clean shafts, only light leaking unevenly
   through gaps in rock.
-- **Lava oceans** come out of it: the hot layer over a lake is thick, glowing from below, and softens what is seen across
-  the lake.
+- **Lava oceans** come out of it: the air above a lake is hot and glows from below, thickest at the far shore and
+  overhead. It softens what is seen across the lake (the far shore, the cliffs), not the lake's own surface: where the
+  line of sight ends on lava, the walk leaves out the air within the lake's clear distance (to be set by eye, about the
+  56 blocks the shimmer reaches), so the pattern reads as it does today. Beyond that the lake fades as far as the game's
+  fog fades it now, and no further.
 - **The game's fog distance is kept** (decision 3): how far the fog reaches, which also limits what is drawn, stays the
   game's; only its look is the engine's.
 
@@ -114,7 +140,9 @@ replaces that work rather than adding to it.
 
 - **Volcanic smoke.** Plumes of noise that rise and drift where the volume says the air is hot: thick over lakes and at
   the foot of falls, dark grey-brown, lit orange from underneath by the same light as N3. Smoke darkens what is behind
-  it as well as glowing: it is what makes the air feel choking.
+  it as well as glowing: it is what makes the air feel choking. It rises from beside and above lava, not across its
+  surface: plumes start a few blocks over a lake and beside a fall, so the lake's top and the fall's face are seen
+  clear, with the same clear distance as N3.
 - **Falls as landmarks.** Falls taller than a height to be agreed (eight blocks to start) are listed from `LavaFalls`'
   marks as vertical columns of light in the air, with lit smoke rising over them. Their glow in the haze is added after
   the fog has taken the fall itself, so from far off a fall reads as a smeared orange pillar through the gloom: a thing
@@ -123,10 +151,14 @@ replaces that work rather than adding to it.
 
 ### N5. Heat distortion (`aetheris.netherShimmer`)
 
-- Driven by the heat volume, not only by lava seen lower on the screen, so the air over lava wavers looking down on it
-  too, in shimmering columns over falls, and as a soft blur across a lake seen from far off.
-- Built on the shimmer that is there (its waves, its rule that lava itself is not seen through its own air) and kept to
-  `terrain.Bending`'s regions, so where nothing is hot it costs nothing. The Overworld's shimmer is left as it is.
+- Driven by the heat volume, not only by lava seen lower on the screen, so what is seen through hot air wavers from any
+  angle: the far shore across a lake, the rock behind a fall through the column of hot air beside it, the cavern seen
+  over a lava river.
+- **Lava itself never moves.** A pixel marked as lava is drawn where it is, from its own place, as today's shimmer
+  already does; and nothing is drawn from a lava pixel into a neighbour, so a fall's or a lake's edge does not smear.
+  Columns over falls bend what is behind and beside the fall, not its face.
+- Built on the shimmer that is there (its waves, its rule) and kept to `terrain.Bending`'s regions, so where nothing is
+  hot it costs nothing. The Overworld's shimmer is left as it is.
 
 ### N6. Particles (`aetheris.netherParticles`)
 
@@ -142,7 +174,8 @@ The biomes' own particles (spores, ash, white ash) stay as the game makes them.
 ### N7. The Nether's grade (`aetheris.netherGrade`)
 
 A grade for the Nether in the look: the blacks pulled towards maroon and purple-black, mid-tones a little less
-saturated, highlights kept warm. It has to be undone where the float scene holds light (SH15), so it needs its own
+saturated, highlights kept warm. Not applied to pixels marked as lava, whose approved colours (`lavaGlow`) stay
+exactly as they are; where the grade meets lava's glow in bloom, the glow keeps lava's colour. It has to be undone where the float scene holds light (SH15), so it needs its own
 inverse in the ungrade table (`util/look_table.frag`, `lookUngradeOpen`), tested as the day grade's is.
 
 ## Cost
@@ -177,7 +210,7 @@ Each step is one batch, with one commit per item and one test at its end. The ow
 
 | Step | What | The one test |
 |---|---|---|
-| N1 | Darkness and lava light | The owner looks: the fortress corridor and the lake's shore. Stills with the setting off match today's |
+| N1 | Darkness and lava light | The owner looks: the fortress corridor and the lake's shore. Stills with the setting off match today's; the lava test (above) passes, as it must in every batch below |
 | N2 | The heat volume and its view | Neutral: stills with the parts off match to within 2 of 255; the debug view; one run under the validation layer |
 | N3 | Ash haze, scattering, the colours by distance | The owner looks at all the places |
 | N4 | Smoke and lava-fall landmarks | The owner looks, the fall from far off |
