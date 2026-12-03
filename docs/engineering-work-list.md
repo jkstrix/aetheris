@@ -448,6 +448,20 @@ noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB,
   one sitting are to be believed; per-pass timings within a run hold. A clear of the float scene before the sky did not
   cut the second output's cost (tried, taken out). Next: the lake's extra half millisecond (water in light, its
   reflections), and the sky's second output.
+- **SH15's cost, closed for now.** Per pass, SH15 off against on in the same sitting (`ab-off1/2`, `ab-on1/2`): the
+  sky's "extra" was largely work moved into its timer, not added (with SH15 on the frame's clear drops 0.24 to 0.01 ms at
+  the lake and far terrain 0.87 to 0.58 at high noon, the sky taking the difference); counted together the sky adds 0.04
+  to 0.08 ms. The 0.4 ms is spread thinly: haze overlay +0.06 to 0.11, lighting pass +0.07 to 0.08, clouds +0.055,
+  relight +0.05 to 0.06, the reflection history's copy +0.05, blended +0.03. No single target left; batch 14 rewrites
+  the lighting passes, and the rest is for then.
+- **Decided by the owner, 2026-12-03:** not now: the settings screen (O7, and with it FR4 and FAR16's part 2) and the
+  Nether's and End's art direction (O4, O6). The intermittent native crash after TR11 counts as fixed (not seen since).
+- **For the owner, from the dedicated-server check:** with `generationRadius` 0 a server still makes real chunks round
+  players, through their far-tile requests (`generation` true, `generationLevel` 2, `generationPermissionLevel` 0, and
+  the client asks by default): 16 minutes at spawn wrote 64 region files out to about 2,000 blocks. FS9 made only the
+  walk round players opt-in. Turning the rest off (generation off by default, or level 3 to ask) trades the far view of
+  land nobody has visited for save files that do not grow: the owner's call. Also seen: pale flat oblongs on the sea round
+  20000, 0 in far terrain (`run-join/screenshots/join-generated-area-2.png`), not looked into.
 
 **Open items, sorted 2026-12-03:** every box still unticked once the batch records were read against each one;
 the rest are ticked above as done or settled from those records.
