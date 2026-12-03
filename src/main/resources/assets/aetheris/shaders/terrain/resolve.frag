@@ -245,6 +245,11 @@ void main() {
 	}
 	vec4 material = texelFetch(uMaterial, pixel, 0);
 	vec4 lightData = texelFetch(uLight, pixel, 0);
+#ifdef NETHER_AIR
+	// (in the Nether with its atmosphere, lava is fogged with the game's own fog colour, as it always was, and not with the
+	// Nether's far colour: lib/terrain_frame.glsl, applyFog)
+	netherGameFog = lightData.z > 0.998;
+#endif
 	vec2 light = lightData.xy * 255.0;
 
 	int layer = int(uDebug.x);
@@ -362,7 +367,11 @@ void main() {
 		// what the fog hides completely is not lit first
 		float fromCamera = fogDistance(position);
 		if (fromCamera >= uFogParams.y && uFogColor.a >= 1.0 && !lookSubmerged())
+#ifdef NETHER_AIR
+			fragColor = vec4(netherGameFog ? uNetherFog.rgb : uFogColor.rgb, 1.0);
+#else
 			fragColor = vec4(uFogColor.rgb, 1.0);
+#endif
 		else if (normalData.b > 0.5)
 			fragColor = vec4(farWater(albedo.rgb, normal, faceNormal, material, lightData, position, fromCamera) + screenGrain(), 1.0);
 		else

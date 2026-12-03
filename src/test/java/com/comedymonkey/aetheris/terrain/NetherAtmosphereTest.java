@@ -131,6 +131,27 @@ class NetherAtmosphereTest {
 			compiles("foreign/light.frag", NetherAtmosphere.defines(usual, lighting));
 		// the heat volume's step (N2)
 		compiles("nether/heat.comp", Map.of());
+		// the Nether's air (N3), drawn without the sun, for the frame and for the float scene, with the heat volume and without
+		compiles("sky/volumetric.frag", NetherAtmosphere.airDefines());
+		compiles("sky/volumetric.frag", TerrainRenderer.withSceneFloat(NetherAtmosphere.airDefines()));
+		compiles("sky/volumetric.frag", NetherAtmosphere.defines(Map.of("AIR_WITHOUT_SUN", ""), "NETHER_AIR"));
+		compiles("lib/fullscreen.vert", NetherAtmosphere.defines(Map.of()));
+		// and the laying over by depth that keeps it off lava
+		compiles("sky/air_over.frag", NetherAtmosphere.defines(Map.of(), NetherAtmosphere.airOverParts()));
+		compiles("sky/air_over.frag", NetherAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of()), NetherAtmosphere.airOverParts()));
+	}
+
+	/** The Nether's far colour (N3) is dark, keeps its darkness in every biome, and takes some of each biome's hue (decision 1). */
+	@Test
+	void theFarColourIsDarkAndTintedByTheBiome() {
+		float[] wastes = NetherAtmosphere.farColour(0.2f, 0.03f, 0.03f),
+			warped = NetherAtmosphere.farColour(0.1f, 0.02f, 0.1f),
+			souls = NetherAtmosphere.farColour(0.106f, 0.278f, 0.27f);
+		for (float[] far : List.of(wastes, warped, souls)) {
+			float luma = 0.299f * far[0] + 0.587f * far[1] + 0.114f * far[2];
+			assertTrue(luma < 0.05f && luma > 0.02f, "dark, never wholly black: " + luma);
+		}
+		assertTrue(wastes[0] > wastes[2] && warped[2] > wastes[2] && souls[1] > wastes[1], "each takes some of its biome's hue");
 	}
 
 	/** The heat volume's slots are where nether/heat.comp looks for them, for sections on both sides of the world's origin. */

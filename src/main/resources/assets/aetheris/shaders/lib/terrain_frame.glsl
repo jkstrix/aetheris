@@ -208,6 +208,9 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// The heat volume's window (terrain.HeatVolume): xyz where its lowest corner is, in blocks from the camera's block; w: 1
 	// to draw it over the terrain in false colour (-Daetheris.netherHeatShown)
 	vec4 uNetherVolume;
+	// rgb: the game's own fog colour, before the Nether's far colour took its place in uFogColor (integration.GameFog), which
+	// lava is fogged with as it always was
+	vec4 uNetherFog;
 #endif
 };
 
@@ -318,11 +321,21 @@ float fogDistance(vec3 position) {
 	return max(length(position.xz), abs(position.y));
 }
 
+#ifdef NETHER_AIR
+// In the Nether with its atmosphere the game's fog has the Nether's far colour (integration.GameFog); a pass that fogs lava
+// sets this for it, and lava is fogged with the game's own colour, exactly as it was (terrain/resolve.frag).
+bool netherGameFog = false;
+
+#endif
 // The game's fog (fog.glsl, linear_fog).
 vec3 applyFog(vec3 color, float fromCamera) {
 	if (fromCamera <= uFogParams.x)
 		return color;
 	float amount = fromCamera < uFogParams.y ? smoothstep(uFogParams.x, uFogParams.y, fromCamera) : 1.0;
+#ifdef NETHER_AIR
+	if (netherGameFog)
+		return mix(color, uNetherFog.rgb, amount * uFogColor.a);
+#endif
 	return mix(color, uFogColor.rgb, amount * uFogColor.a);
 }
 

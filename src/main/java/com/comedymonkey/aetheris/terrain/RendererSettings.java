@@ -90,6 +90,9 @@ import com.comedymonkey.aetheris.far.FarTileSource;
  * @param nether             whether the dimension being drawn is the Nether
  * @param nightVision        how far Night Vision lights the dark, 0 for not at all to 1, as the game scales its own effect
  *                           (flickering in its last seconds): it takes back the Nether's darkness as it lifts the game's
+ * @param netherFogRed       in the Nether with its atmosphere, the game's own fog colour before the Nether's far colour
+ *                           took its place (integration.GameFog), with netherFogGreen and netherFogBlue: lava is fogged
+ *                           with it, as it always was; 0 elsewhere
  */
 public record RendererSettings(boolean engineLighting, boolean shadows, float shadowDistance, int shadowSize, boolean relightForeign, float waterRipples,
 	boolean reflections, boolean motionVectors, boolean clouds, FarTileSource farSource, boolean farOn, int farWorld, int farNearChunks, int farReach,
@@ -97,7 +100,7 @@ public record RendererSettings(boolean engineLighting, boolean shadows, float sh
 	boolean tracedRefraction, int tracedLampRays, int tracedBounceRays, int tracedFaintLamps, boolean underwater, float underwaterDepth,
 	boolean underwaterCovered, int eyeBlockLight, int eyeSkyLight, boolean lightSources, double lampDistance, int shadowedLights, float heldReach,
 	float heldRed, float heldGreen, float heldBlue, int heldSides, float reliefDepth, boolean reliefShadows, boolean netherAtmosphere, boolean nether,
-	float nightVision) {
+	float nightVision, float netherFogRed, float netherFogGreen, float netherFogBlue) {
 	/** The farthest the setting Lamp Distance goes, in blocks (docs/phases/16-far-lamps.md). */
 	static final double MOST_LAMP_DISTANCE = 256;
 
@@ -108,7 +111,7 @@ public record RendererSettings(boolean engineLighting, boolean shadows, float sh
 	 * it would change nothing.
 	 */
 	public static final RendererSettings DEFAULTS = new RendererSettings(true, true, 96, 4096, true, 1, true, false, true, null, false, 0, 0, 96, 384, 1, 1, 1, 1,
-		true, true, 1, true, 1, 1, 1, false, 0, false, -1, -1, true, ChosenLights.LIGHT_RANGE, 4, 0, 1, 1, 1, 0, 1, true, false, false, 0);
+		true, true, 1, true, 1, 1, 1, false, 0, false, -1, -1, true, ChosenLights.LIGHT_RANGE, 4, 0, 1, 1, 1, 0, 1, true, false, false, 0, 0, 0, 0);
 
 	/** Holds each number to the range the renderer allows, as its setters did. */
 	public RendererSettings {

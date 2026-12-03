@@ -256,6 +256,11 @@ vec4 lampGlow(vec3 direction, float far, float eye, bool submerged, float grain)
 		Lamp lamp = lampAt(i);
 		if (lamp.portal)
 			continue;
+#ifdef NETHER_AIR
+		// (in the Nether with its atmosphere, lava's light in the air is the heat volume's: lib/nether_air.glsl)
+		if (lamp.molten)
+			continue;
+#endif
 		// Far lamps have no glow in the air (docs/phases/16-far-lamps.md): a light being handed over to them at the edge of
 		// the lights chosen (lampHandOver) has its glow faded out with its rays, so that it does not go out at once.
 		float handed = lampHandOver(i);
@@ -334,6 +339,10 @@ const float HAZE_DEPTH = 0.45 * 1536.0, HAZE_SKY_NEAR = 200.0, HAZE_SKY_FAR = 80
 // In a dimension without a sun, where the dimension has an air of its own, this pass draws that in the place of the walk
 // under a sun (lib/air_without_sun.glsl; TerrainRenderer.airWithoutSun), with the dimension's own file after it.
 #include "lib/air_without_sun.glsl"
+#endif
+#ifdef NETHER_AIR
+// (the Nether's, with its atmosphere: work list O4, N3)
+#include "lib/nether_air.glsl"
 #endif
 #ifdef SCENE_FLOAT
 // (built for the float scene this is the pass's main, run by the one at the end of the file)

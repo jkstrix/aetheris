@@ -887,6 +887,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		} else {
 			this.airOverSceneProgram = this.blitSceneProgram = null;
 		}
+		// (the light in the air laid over by depth, built again for the Nether with its atmosphere, which lays nothing on lava)
+		String[] airOverNether = NetherAtmosphere.airOverParts();
+		String netherFullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(Map.of())).source();
+		nether.register(airOverProgram, airOverNether, () -> device.createProgram(ProgramDesc.graphics("sky/air over, Nether", netherFullscreen,
+			GlslPreprocessor.process("sky/air_over.frag", shaders, NetherAtmosphere.defines(Map.of(), airOverNether)).source())));
+		nether.register(airOverSceneProgram, airOverNether, () -> device.createProgram(ProgramDesc.graphics("sky/air over, float scene, Nether", netherFullscreen,
+			GlslPreprocessor.process("sky/air_over.frag", shaders, NetherAtmosphere.defines(withSceneLight(Map.of()), airOverNether)).source())));
 		this.motionProgram = program(shaders, "upscale/motion", "lib/fullscreen.vert", "upscale/motion.frag");
 		this.preparedText = new PreparedText(device, shaders);
 		this.motionViewProgram = program(shaders, "upscale/motion view", "lib/fullscreen.vert", "upscale/motion_view.frag");
@@ -1924,10 +1931,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (AIR_BY_DEPTH) {
 			laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.AIR, targets.shafts, layerSampler));
 			laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.DEPTH, targets.sharedDepth, layerSampler));
+			// (in the Nether with its atmosphere, the G-buffer's light levels too, whose mark keeps the air off lava)
+			if (nether.on())
+				laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.LIGHT, targets.light, layerSampler));
 			if (light)
-				device.drawFullscreen(airOverSceneProgram, over, lookTable.with(laid), uniforms);
+				device.drawFullscreen(nether.swap(airOverSceneProgram), over, lookTable.with(laid), uniforms);
 			else
-				device.drawFullscreenBlended(airOverProgram, over, laid, uniforms);
+				device.drawFullscreenBlended(nether.swap(airOverProgram), over, laid, uniforms);
 		} else {
 			laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.Blit.SOURCE, targets.shafts, lightmapSampler));
 			if (light)

@@ -136,6 +136,8 @@ final class TextureUnits {
 	/** The light in the air laid over the frame by depth (sky/air_over.frag). */
 	static final class AirOver {
 		static final int AIR = 0, DEPTH = 1, SCENE = 2;
+		/** Its Nether variant's (NetherAtmosphere): the G-buffer's light levels, whose mark says where lava is. */
+		static final int LIGHT = 3;
 
 		private AirOver() {}
 	}

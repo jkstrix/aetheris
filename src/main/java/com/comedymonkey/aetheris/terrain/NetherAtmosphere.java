@@ -10,6 +10,7 @@ import java.util.function.Supplier;
 
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuProgram;
+import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureBinding;
 import com.comedymonkey.aetheris.shader.GlslPreprocessor;
 
@@ -46,6 +47,33 @@ public final class NetherAtmosphere implements AutoCloseable {
 	public static final boolean HEAT = part("aetheris.netherHeat");
 	/** Whether the heat volume is drawn over the terrain in false colour ({@code -Daetheris.netherHeatShown}, off by default). */
 	static final boolean HEAT_SHOWN = Boolean.getBoolean("aetheris.netherHeatShown");
+	/**
+	 * N3, ash haze and lava-lit scattering ({@code -Daetheris.netherAir}): the light in the air drawn without the sun
+	 * (lib/air_without_sun.glsl) with the Nether's own air (lib/nether_air.glsl): ash haze thicker low down in slow drifts,
+	 * its colour going with distance to the Nether's far colour; the lava light the heat volume holds caught in it, patchy,
+	 * white-gold to orange to crimson; hot air thicker. The game's fog keeps its reach and takes the far colour, tinted by the
+	 * biome (integration.GameFog), lava being fogged with the game's own colour as before. Nothing is laid over lava
+	 * (sky/air_over.frag's Nether variant). Read with the setting Light in the Air, as the walk under a sun is.
+	 */
+	public static final boolean AIR = part("aetheris.netherAir");
+	/**
+	 * The Nether's far colour (N3): dark maroon to purple-black, as the brief has it far off, where the game's own fog there
+	 * is a saturated red ("no bright cartoon-red fog"). The game's fog takes it in the Nether (integration.GameFog).
+	 */
+	static final float[] FAR = {0.075f, 0.018f, 0.030f};
+	/**
+	 * How much of the biome's own fog colour, brought to the far colour's brightness, tints it (decision 1: lava's light in
+	 * the brief's colours in every biome, each biome tinting only the far colour and the ash).
+	 */
+	static final float FAR_TINT = 0.5f;
+
+	/** The Nether's far colour, tinted by the game's own fog colour there (the biome's): red, green and blue. */
+	public static float[] farColour(float red, float green, float blue) {
+		float far = 0.299f * FAR[0] + 0.587f * FAR[1] + 0.114f * FAR[2];
+		float own = Math.max(0.299f * red + 0.587f * green + 0.114f * blue, 1.0e-4f);
+		float scale = far / own;
+		return new float[] {FAR[0] + (red * scale - FAR[0]) * FAR_TINT, FAR[1] + (green * scale - FAR[1]) * FAR_TINT, FAR[2] + (blue * scale - FAR[2]) * FAR_TINT};
+	}
 
 	/** The defines of every Nether variant: the frame block's Nether members, and lib/nether.glsl. */
 	static final String NETHER = "NETHER";
@@ -69,6 +97,10 @@ public final class NetherAtmosphere implements AutoCloseable {
 	private final Map<GpuProgram, Variant> variants = new IdentityHashMap<>();
 	/** The heat volume (N2), made with the variants; null before, or with its switch off. */
 	private HeatVolume heat;
+	/** The Nether's air (N3), for the frame and for the float scene, made with the variants; null before, or with its switch off. */
+	private GpuProgram air, airScene;
+	/** The game's own fog colour, which lava is fogged with (uNetherFog). */
+	private float fogRed, fogGreen, fogBlue;
 	/** Whether the variants have been built: the first time the setting was seen on. */
 	private boolean built;
 	/** Whether the Nether's look is drawn this frame: the setting on, in the Nether, with the engine's lighting. */
@@ -105,7 +137,22 @@ public final class NetherAtmosphere implements AutoCloseable {
 		List<String> parts = new ArrayList<>(List.of(lightingParts()));
 		if (HEAT)
 			parts.add("NETHER_HEAT");
+		if (AIR)
+			parts.add("NETHER_AIR");
 		return parts.toArray(String[]::new);
+	}
+
+	/** The parts the laying of the light in the air over the frame by depth (sky/air_over.frag) is built with in the Nether. */
+	static String[] airOverParts() {
+		return AIR ? new String[] {"NETHER_AIR"} : new String[0];
+	}
+
+	/** The defines the Nether's air is built with (sky/volumetric.frag), without the float scene's. */
+	static Map<String, String> airDefines() {
+		List<String> parts = new ArrayList<>(List.of("NETHER_AIR"));
+		if (HEAT)
+			parts.add("NETHER_HEAT");
+		return defines(Map.of("AIR_WITHOUT_SUN", ""), parts.toArray(String[]::new));
 	}
 
 	/**
@@ -137,9 +184,20 @@ public final class NetherAtmosphere implements AutoCloseable {
 				variant.made = variant.make.get();
 			if (HEAT)
 				heat = new HeatVolume(device, shaders);
+			if (AIR) {
+				// (as the walk under a sun is built: at half size, and for the float scene with SCENE_FLOAT alone)
+				String fullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, defines(Map.of())).source();
+				air = device.createProgram(ProgramDesc.graphics("sky/volumetric, Nether", fullscreen,
+					GlslPreprocessor.process("sky/volumetric.frag", shaders, airDefines()).source()));
+				airScene = TerrainRenderer.SCENE_FLOAT ? device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene, Nether", fullscreen,
+					GlslPreprocessor.process("sky/volumetric.frag", shaders, TerrainRenderer.withSceneFloat(airDefines())).source())) : null;
+			}
 		}
 		on = built && settings.netherAtmosphere() && settings.nether() && settings.engineLighting();
 		dark = DARK ? 1 - settings.nightVision() : 0;
+		fogRed = settings.netherFogRed();
+		fogGreen = settings.netherFogGreen();
+		fogBlue = settings.netherFogBlue();
 	}
 
 	/** Whether the Nether's look is drawn this frame. */
@@ -158,10 +216,10 @@ public final class NetherAtmosphere implements AutoCloseable {
 	/**
 	 * The Nether's air, drawn in the place of the light in the air under a sun, which is not drawn without one
 	 * (TerrainRenderer.airWithoutSun; sky/volumetric.frag built with AIR_WITHOUT_SUN), for the float scene or not; null while
-	 * the look is not drawn. (None yet: N3 gives it one.)
+	 * the look is not drawn, or with its switch off.
 	 */
 	GpuProgram air(boolean scene) {
-		return null;
+		return on ? scene ? airScene : air : null;
 	}
 
 	/** Before the frame's lighting: the heat volume's steps, while something changed in it has yet to settle. */
@@ -189,6 +247,7 @@ public final class NetherAtmosphere implements AutoCloseable {
 			.putFloat(FrameUniforms.NETHER + 12, 0);
 		u.putFloat(FrameUniforms.NETHER_VOLUME, volume ? heat.originX(cameraBlockX) : 0).putFloat(FrameUniforms.NETHER_VOLUME + 4, volume ? heat.originY(cameraBlockY) : 0)
 			.putFloat(FrameUniforms.NETHER_VOLUME + 8, volume ? heat.originZ(cameraBlockZ) : 0).putFloat(FrameUniforms.NETHER_VOLUME + 12, volume && HEAT_SHOWN ? 1 : 0);
+		u.putFloat(FrameUniforms.NETHER_FOG, fogRed).putFloat(FrameUniforms.NETHER_FOG + 4, fogGreen).putFloat(FrameUniforms.NETHER_FOG + 8, fogBlue).putFloat(FrameUniforms.NETHER_FOG + 12, 0);
 	}
 
 	@Override
@@ -203,6 +262,10 @@ public final class NetherAtmosphere implements AutoCloseable {
 			heat.close();
 			heat = null;
 		}
+		for (GpuProgram each : new GpuProgram[] {air, airScene})
+			if (each != null)
+				each.close();
+		air = airScene = null;
 		built = false;
 	}
 }

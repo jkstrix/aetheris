@@ -351,10 +351,12 @@ public final class AetherisConfig {
 	 *                              (RendererSettings.heldSides), or null for none; asked only while held lights are on
 	 * @param nether                whether the dimension being drawn is the Nether
 	 * @param nightVision           how far Night Vision lights the dark, 0 to 1, as the game scales its own effect
+	 * @param netherFog             in the Nether with its atmosphere, the game's own fog colour before the Nether's far colour
+	 *                              took its place (GameFog), red, green and blue; null elsewhere
 	 */
 	public record Moment(boolean frameGenerationWanted, FarTileSource farSource, boolean skyLight, int farWorld, int renderDistance, int farDetail,
 		float glareAdapt, boolean underwater, float underwaterDepth, boolean underwaterCovered, int eyeBlockLight, int eyeSkyLight, Supplier<float[]> heldLight,
-		boolean nether, float nightVision) {}
+		boolean nether, float nightVision, float[] netherFog) {}
 
 	/**
 	 * The terrain renderer's settings for this frame: the one place where each setting the renderer takes is read from the
@@ -380,6 +382,7 @@ public final class AetherisConfig {
 			// (no farther than the game's render distance: beyond it there are no sections, and so no lamps, to light with)
 			Math.min(lampDistance(read), near * 16), read.get(LIGHT_SHADOWS), held == null ? 0 : held[0], held == null ? 1 : held[1],
 			held == null ? 1 : held[2], held == null ? 1 : held[3], held == null ? 0 : (int) held[4],
-			read.get(PARALLAX) ? read.get(PARALLAX_DEPTH) / 100f : 0, read.get(PARALLAX_SHADOWS), read.get(NETHER_ATMOSPHERE), moment.nether(), moment.nightVision());
+			read.get(PARALLAX) ? read.get(PARALLAX_DEPTH) / 100f : 0, read.get(PARALLAX_SHADOWS), read.get(NETHER_ATMOSPHERE), moment.nether(), moment.nightVision(),
+			moment.netherFog() == null ? 0 : moment.netherFog()[0], moment.netherFog() == null ? 0 : moment.netherFog()[1], moment.netherFog() == null ? 0 : moment.netherFog()[2]);
 	}
 }
