@@ -9,8 +9,9 @@
 //   passes used the picture kept for screen reflections' matrices, set only while those reflections are on, and with
 //   them off kept nothing at all, so every frame was the tracer's grain alone.
 // - What was kept, read at the four texels round that place as bilinear reading weighs them, each only where last
-//   frame's surface there was this one: its distance ahead then, in the distance picture made at the end of last frame
-//   (trace/steady_distance.frag), within 5% and 0.3 blocks of how far this surface was ahead of last frame's camera. A
+//   frame's surface there was this one: its distance ahead then, in the distance picture made last frame (by
+//   trace/steady_sun.comp where the sun is on the shared steadying, otherwise by trace/steady_distance.frag at the end
+//   of the frame), within 5% and 0.3 blocks of how far this surface was ahead of last frame's camera. A
 //   pixel newly out from behind something takes nothing of what stood in front of it, where reading blended took a
 //   share of it, a trail behind every edge that moved.
 // - Each pixel's age: how many frames it has been steadied for, kept with it. A pixel takes 1 / age of this frame's
@@ -79,4 +80,44 @@ float steadyAge(float keptAge, bool kept) {
 // How much of this frame's answer a pixel of that age takes: 1 / age, never less than the signal's own rate.
 float steadyTake(float age, float rate) {
 	return max(1.0 / age, rate);
+}
+
+// steadyTaps' four texels read a gather at a time (textureGather), as a pass that reads several pictures there does
+// (trace/steady_sun.comp): one gather a picture's channel in place of four reads. The place a gather is given is the
+// corner the four share, half a texel from any other four, so the card's rounding of where it reads cannot move it onto
+// others; off the picture the sampler's clamping to the edge reads what steadyTaps' clamped reads read.
+vec2 steadyGatherAt(sampler2D lastAhead, vec2 place) {
+	ivec2 size = textureSize(lastAhead, 0);
+	return (floor(place * vec2(size) - 0.5) + 1.0) / vec2(size);
+}
+
+// A gather's four texels in steadyTaps' order (across, then up, from the texel nearest the picture's corner): a gather
+// gives them as (0, 1), (1, 1), (1, 0) and (0, 0).
+vec4 steadyGathered(vec4 gathered) {
+	return gathered.wzxy;
+}
+
+// steadyTaps' weights and their sum, worked out as it works them out, from the four distances a gather at steadyGatherAt
+// read in last frame's distance picture.
+struct SteadyWeights {
+	vec4 weight;
+	float total;
+};
+
+SteadyWeights steadyGatherWeights(sampler2D lastAhead, vec4 aheadThere, vec2 place, float aheadThen) {
+	ivec2 size = textureSize(lastAhead, 0);
+	vec2 texel = place * vec2(size) - 0.5;
+	ivec2 base = ivec2(floor(texel));
+	vec2 along = texel - vec2(base);
+	vec4 there = steadyGathered(aheadThere);
+	SteadyWeights taps;
+	taps.total = 0.0;
+	for (int i = 0; i < 4; i++) {
+		ivec2 side = ivec2(i & 1, i >> 1), at = base + side;
+		vec2 share = mix(1.0 - along, along, vec2(side));
+		bool inside = all(greaterThanEqual(at, ivec2(0))) && all(lessThan(at, size));
+		taps.weight[i] = inside && steadySameSurface(there[i], aheadThen) ? share.x * share.y : 0.0;
+		taps.total += taps.weight[i];
+	}
+	return taps;
 }

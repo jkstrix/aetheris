@@ -291,22 +291,267 @@ class SteadyingTest {
 		String nine = code(from(old, "float sum = 0.0, least = 1.0, most = 0.0, tintWeight = 0.0;"));
 		nine = nine.substring(0, nine.indexOf("vec4 clip"));
 		String nineShared = code(from(shared, "float sum = 0.0, least = 1.0, most = 0.0, tintWeight = 0.0;"));
-		nineShared = nineShared.substring(0, nineShared.indexOf("float wideSum"));
+		nineShared = nineShared.substring(0, nineShared.indexOf("if (!kept) {"));
+		// (each answer taken apart once, into the group's memory, by trace/denoise.frag's own lines: how much arrives, and
+		// the colour)
 		assertEquals(nine.replace("float answer = texelFetch(uTraced, clamp(pixel + ivec2(dx, dy), ivec2(0), last), 0).a;",
-			"float answer = tileAnswer[centre + dy * SPAN + dx];"), nineShared);
+			"vec4 sun = tileSun[centre + dy * SPAN + dx];").replace("float one = fract(answer) * 2.0;", "float one = sun.x;")
+			.replace("vec3 tint = tintOf(answer);", "vec3 tint = sun.yzw;"), nineShared);
+		assertTrue(old.contains("float one = fract(answer) * 2.0;") && old.contains("vec3 tint = tintOf(answer);"));
+		assertTrue(shared.contains("float answer = texelFetch(uTraced, at, 0).a;\n") && shared.contains("tileSun[k] = vec4(fract(answer) * 2.0, tintOf(answer));"));
+		assertTrue(shared.contains("ivec2 at = clamp(corner + ivec2(k % SPAN, k / SPAN) - RING, ivec2(0), last);"), "off the frame, its edge, as the clamped reads have it");
 		assertTrue(old.contains("oSun = mix(kept, now, 0.12);") && shared.contains("const float TAKE = 0.12;"));
 		assertTrue(code(old).contains(code(shared.substring(shared.indexOf("vec3 tintOf(float answer) {"), shared.indexOf("void main()")))),
 			"the colour glass gave the light read as trace/denoise.frag reads it");
 		assertTrue(shared.contains("float age = steadyAge(keptAge, kept);") && shared.contains("float take = steadyTake(age, TAKE);"));
 		assertTrue(shared.contains("imageStore(uSun, pixel, vec4(mix(clamp(keptShare, least, most), now, take), age, 0.0, 0.0));"));
 		assertTrue(shared.contains("imageStore(uTint, pixel, vec4(mix(clamp(keptTint, tintLeast, tintMost), tintNow, take), unsettled));"));
-		assertTrue(shared.contains("if (age < 4.0) {\n\t\tnow = wideSum / wideCounts;"));
+		// nothing kept: this frame's nine stand in for what was kept, before a young pixel's answer is taken from the 5 by 5
+		assertTrue(shared.contains("if (!kept) {\n\t\tkeptShare = now;\n\t\tkeptTint = tintNow;\n\t}"));
+		assertTrue(shared.indexOf("keptTint = tintNow;") < shared.indexOf("if (age < 4.0) {"));
+		assertTrue(shared.contains("\t\tnow = wideSum / wideCounts;\n\t\ttintNow = wideTintSum / wideTintWeight;\n\t}"));
 		assertTrue(shared.contains("float counts = float((3 - abs(dx)) * (3 - abs(dy)));"));
+		// the bounds widened by the rest of the 5 by 5 on the same surface, after the settled bit is worked out from the nine
+		assertTrue(shared.contains("if (inner || !steadySameSurface(tileAhead[there], ahead))\n\t\t\t\tcontinue;"));
+		assertTrue(shared.indexOf("float unsettled =") < shared.indexOf("if (inner || !steadySameSurface"));
 		// the sky's: lit, white and unsettled, as trace/denoise.frag writes it
 		assertTrue(old.contains("oSun = 1.0;\n\t\toTint = vec4(1.0);"));
 		assertTrue(shared.contains("imageStore(uSun, pixel, vec4(1.0, 0.0, 0.0, 0.0));\n\t\timageStore(uTint, pixel, vec4(1.0));"));
 		// what it kept is built on only where it was made last frame (the pass's number, FrameRays.sunKept)
-		assertTrue(shared.contains("if ((uCull.w & 1) != 0 && steadyPlace("));
+		assertTrue(shared.contains("bool placed = depth < 1.0 && (uCull.w & 1) != 0 && steadyPlace("));
+		// read a gather at a time, weighed as steadyTaps weighs them, summed in its order
+		assertTrue(shared.contains("SteadyWeights taps = steadyGatherWeights(uLastAhead, aheadThere, place, aheadThen);"));
+		assertTrue(shared.contains("shareAge += vec2(share[i], age[i]) * taps.weight[i];") && shared.contains("tint += vec3(red[i], green[i], blue[i]) * taps.weight[i];"));
+		// and the distance picture next frame reads, as trace/steady_distance.frag writes it: -1 where there is no surface
+		assertTrue(shader("trace/steady_distance.frag").contains("oAhead = depth < 1.0 ? distanceAhead(vScreen, depth) : -1.0;"));
+		assertTrue(shared.contains("tileAhead[k] = deep < 1.0 ? distanceAhead((vec2(at) + 0.5) / vec2(size), deep) : -1.0;"));
+		assertTrue(shared.contains("imageStore(uAhead, pixel, vec4(ahead));") && shared.contains("imageStore(uAhead, pixel, vec4(-1.0));"));
+	}
+
+	/**
+	 * trace/steady_sun.comp before its cost was cut, a pixel's steadying in Java as the shader had it: the 5 by 5 walked
+	 * whole, its sums made whatever the pixel's age. {@code share[y][x]} and {@code tint[y][x]} are the patch's answers
+	 * taken apart, {@code ahead[y][x]} its distances, the pixel in the middle. {sun, age, red, green, blue, unsettled}.
+	 */
+	private static double[] sunAsItWas(double[][] share, double[][][] tint, double[][] ahead, boolean kept, double keptShare, double keptAge, double[] keptTint) {
+		Nine nine = nine(share, tint);
+		double here = ahead[2][2];
+		double wideSum = 0, wideCounts = 0, wideTintWeight = 0;
+		double[] wideTintSum = new double[3];
+		for (int dy = -2; dy <= 2; dy++)
+			for (int dx = -2; dx <= 2; dx++) {
+				boolean inner = Math.abs(dx) <= 1 && Math.abs(dy) <= 1;
+				if (!sameSurface(ahead[2 + dy][2 + dx], here))
+					continue;
+				double one = share[2 + dy][2 + dx];
+				double[] colour = tint[2 + dy][2 + dx];
+				if (!inner)
+					nine.widen(one, colour);
+				double counts = (3 - Math.abs(dx)) * (3 - Math.abs(dy));
+				wideSum += one * counts;
+				wideCounts += counts;
+				double weight = counts * (one + 0.05);
+				for (int c = 0; c < 3; c++)
+					wideTintSum[c] += colour[c] * weight;
+				wideTintWeight += weight;
+			}
+		double shareKept = kept ? keptShare : nine.now;
+		double[] tintKept = kept ? keptTint : nine.tintNow.clone();
+		double age = age(keptAge, kept);
+		if (age < 4) {
+			nine.now = wideSum / wideCounts;
+			for (int c = 0; c < 3; c++)
+				nine.tintNow[c] = wideTintSum[c] / wideTintWeight;
+		}
+		return nine.steadied(shareKept, tintKept, age);
+	}
+
+	/**
+	 * trace/steady_sun.comp as it is: the bounds widened by the outer ring of the 5 by 5 alone (the 3 by 3 is in them
+	 * already), and the 5 by 5's sums made only for a young pixel, the one that reads them.
+	 */
+	private static double[] sunAsItIs(double[][] share, double[][][] tint, double[][] ahead, boolean kept, double keptShare, double keptAge, double[] keptTint) {
+		Nine nine = nine(share, tint);
+		double here = ahead[2][2];
+		double shareKept = kept ? keptShare : nine.now;
+		double[] tintKept = kept ? keptTint : nine.tintNow.clone();
+		for (int dy = -2; dy <= 2; dy++)
+			for (int dx = -2; dx <= 2; dx++) {
+				boolean inner = Math.abs(dx) <= 1 && Math.abs(dy) <= 1;
+				if (inner || !sameSurface(ahead[2 + dy][2 + dx], here))
+					continue;
+				nine.widen(share[2 + dy][2 + dx], tint[2 + dy][2 + dx]);
+			}
+		double age = age(keptAge, kept);
+		if (age < 4) {
+			double wideSum = 0, wideCounts = 0, wideTintWeight = 0;
+			double[] wideTintSum = new double[3];
+			for (int dy = -2; dy <= 2; dy++)
+				for (int dx = -2; dx <= 2; dx++) {
+					if (!sameSurface(ahead[2 + dy][2 + dx], here))
+						continue;
+					double one = share[2 + dy][2 + dx];
+					double counts = (3 - Math.abs(dx)) * (3 - Math.abs(dy));
+					wideSum += one * counts;
+					wideCounts += counts;
+					double weight = counts * (one + 0.05);
+					for (int c = 0; c < 3; c++)
+						wideTintSum[c] += tint[2 + dy][2 + dx][c] * weight;
+					wideTintWeight += weight;
+				}
+			nine.now = wideSum / wideCounts;
+			for (int c = 0; c < 3; c++)
+				nine.tintNow[c] = wideTintSum[c] / wideTintWeight;
+		}
+		return nine.steadied(shareKept, tintKept, age);
+	}
+
+	/** This frame's nine answers round a pixel, as trace/denoise.frag sums them, and the bounds and settled bit from them. */
+	private static final class Nine {
+		double now, least = 1, most;
+		double[] tintNow = new double[3], tintLeast = {1, 1, 1}, tintMost = new double[3];
+		double unsettled;
+
+		/** The bounds widened by one more answer. */
+		void widen(double one, double[] colour) {
+			least = Math.min(least, one);
+			most = Math.max(most, one);
+			for (int c = 0; c < 3; c++) {
+				tintLeast[c] = Math.min(tintLeast[c], colour[c]);
+				tintMost[c] = Math.max(tintMost[c], colour[c]);
+			}
+		}
+
+		/** What the pass stores: what was kept held to the bounds, with this frame's answer mixed in by the pixel's age. */
+		double[] steadied(double keptShare, double[] keptTint, double age) {
+			double take = take(age, 0.12);
+			double held = Math.clamp(keptShare, least, most);
+			double[] out = {held + (now - held) * take, age, 0, 0, 0, unsettled};
+			for (int c = 0; c < 3; c++) {
+				double heldTint = Math.clamp(keptTint[c], tintLeast[c], tintMost[c]);
+				out[2 + c] = heldTint + (tintNow[c] - heldTint) * take;
+			}
+			return out;
+		}
+	}
+
+	private static Nine nine(double[][] share, double[][][] tint) {
+		Nine nine = new Nine();
+		double sum = 0, tintWeight = 0;
+		double[] tintSum = new double[3];
+		for (int dy = -1; dy <= 1; dy++)
+			for (int dx = -1; dx <= 1; dx++) {
+				double one = share[2 + dy][2 + dx];
+				double counts = dx == 0 && dy == 0 ? 4 : dx == 0 || dy == 0 ? 2 : 1;
+				sum += one * counts;
+				nine.widen(one, tint[2 + dy][2 + dx]);
+				double weight = counts * (one + 0.05);
+				for (int c = 0; c < 3; c++)
+					tintSum[c] += tint[2 + dy][2 + dx][c] * weight;
+				tintWeight += weight;
+			}
+		nine.now = sum / 16;
+		for (int c = 0; c < 3; c++)
+			nine.tintNow[c] = tintSum[c] / tintWeight;
+		boolean oneColour = true;
+		for (int c = 0; c < 3; c++)
+			oneColour &= nine.tintMost[c] - nine.tintLeast[c] < 0.5 / 15;
+		nine.unsettled = nine.least == nine.most && (nine.most == 0 || nine.most == 1) && oneColour ? 0 : 1;
+		return nine;
+	}
+
+	/** What glass made of the sun's light, from the tracer's answer, as trace/denoise.frag's tintOf has it. */
+	private static double[] tintOf(double answer) {
+		double taken = Math.floor(answer);
+		return new double[] {1 - taken % 16 / 15, 1 - Math.floor(taken / 16) % 16 / 15, 1 - Math.floor(taken / 256) % 16 / 15};
+	}
+
+	/**
+	 * The sun's steadying with its cost cut gives every pixel what it gave before, to the bit in this arithmetic: the
+	 * bounds widened by the outer ring alone are the bounds widened by the whole 5 by 5 (whose inner 3 by 3 was in them
+	 * already), the 5 by 5's sums are only ever read by a young pixel, and what was kept stands in for nothing kept as it
+	 * did. Over patches of soft edges, glass, surfaces' edges and the sky, young pixels and old, kept and not.
+	 */
+	@Test
+	void theSunsSteadyingWithItsCostCutGivesEveryPixelWhatItGaveBefore() {
+		Random random = new Random(1014);
+		for (int trial = 0; trial < 20000; trial++) {
+			double[][] share = new double[5][5], ahead = new double[5][5];
+			double[][][] tint = new double[5][5][];
+			// a near surface and a far one, and the sky, round a middle that is always on the near one; now and then all
+			// lit or all dark
+			double near = 2 + random.nextDouble() * 40, far = near * (1.1 + random.nextDouble());
+			int lighting = random.nextInt(4);
+			for (int y = 0; y < 5; y++)
+				for (int x = 0; x < 5; x++) {
+					int what = random.nextInt(10);
+					ahead[y][x] = what < 6 ? near + random.nextDouble() * 0.2 : what < 9 ? far : -1;
+					// the answer as the tracer stores it: the colour glass gave the light, and half of how much arrives
+					double arrives = lighting == 0 ? 1 : lighting == 1 ? 0 : random.nextInt(9) / 8.0;
+					double answer = (random.nextInt(3) == 0 ? random.nextInt(4096) : 0) + arrives / 2;
+					share[y][x] = (answer - Math.floor(answer)) * 2;
+					tint[y][x] = tintOf(answer);
+				}
+			ahead[2][2] = near;
+			boolean kept = random.nextBoolean();
+			double keptShare = random.nextDouble(), keptAge = random.nextInt(8);
+			double[] keptTint = {random.nextDouble(), random.nextDouble(), random.nextDouble()};
+			double[] before = sunAsItWas(share, tint, ahead, kept, keptShare, keptAge, keptTint);
+			double[] now = sunAsItIs(share, tint, ahead, kept, keptShare, keptAge, keptTint);
+			assertTrue(Arrays.equals(before, now), "trial " + trial + ": " + Arrays.toString(before) + " against " + Arrays.toString(now));
+		}
+	}
+
+	/**
+	 * A gather at steadyGatherAt reads steadyTaps' four texels, clamped to the picture's edge as its reads are, wherever
+	 * the place falls, even where the card works out where it reads to no more than a 256th of a texel; and the weights
+	 * worked out from what it read, in steadyTaps' order, are steadyTaps' to the bit.
+	 */
+	@Test
+	void aGatherReadsTheFourTexelsSteadyTapsReads() throws IOException {
+		String library = shader("lib/steady.glsl");
+		assertTrue(library.contains("return (floor(place * vec2(size) - 0.5) + 1.0) / vec2(size);"));
+		assertTrue(library.contains("return gathered.wzxy;"));
+		assertTrue(library.contains("taps.weight[i] = inside && steadySameSurface(there[i], aheadThen) ? share.x * share.y : 0.0;"));
+		Random random = new Random(10);
+		int width = 7, height = 5;
+		double[][] ahead = new double[height][width];
+		for (int y = 0; y < height; y++)
+			for (int x = 0; x < width; x++)
+				ahead[y][x] = random.nextInt(3) == 0 ? -1 : 10 + random.nextInt(3) * 2;
+		// (a gather's order: (0, 1), (1, 1), (1, 0), (0, 0))
+		int[][] sides = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+		for (int trial = 0; trial < 20000; trial++) {
+			// (now and then exactly on a texel's middle or its edge, and at the picture's sides)
+			double placeX = random.nextInt(4) == 0 ? random.nextInt(2 * width + 1) / (2.0 * width) : random.nextDouble();
+			double placeY = random.nextInt(4) == 0 ? random.nextInt(2 * height + 1) / (2.0 * height) : random.nextDouble();
+			double aheadThen = 10 + random.nextInt(3) * 2 + random.nextDouble() * 0.5;
+			// where the gather is given, and the four texels the card reads there: those round the place it is given, as a
+			// reading blended would weigh them, the place worked out to a 256th of a texel and rounded either way
+			double atX = (Math.floor(placeX * width - 0.5) + 1) / width, atY = (Math.floor(placeY * height - 0.5) + 1) / height;
+			double rounding = (random.nextDouble() - 0.5) / 256;
+			int baseX = (int) Math.floor(Math.round((atX * width - 0.5) * 256) / 256.0 + rounding);
+			int baseY = (int) Math.floor(Math.round((atY * height - 0.5) * 256) / 256.0 + rounding);
+			double[] gathered = new double[4];
+			for (int i = 0; i < 4; i++)
+				gathered[i] = ahead[Math.clamp(baseY + sides[i][1], 0, height - 1)][Math.clamp(baseX + sides[i][0], 0, width - 1)];
+			// steadyGathered, then steadyGatherWeights
+			double[] there = {gathered[3], gathered[2], gathered[0], gathered[1]};
+			double texelX = placeX * width - 0.5, texelY = placeY * height - 0.5;
+			int fromX = (int) Math.floor(texelX), fromY = (int) Math.floor(texelY);
+			double alongX = texelX - fromX, alongY = texelY - fromY;
+			double[] weights = new double[5];
+			for (int i = 0; i < 4; i++) {
+				int sideX = i & 1, sideY = i >> 1, x = fromX + sideX, y = fromY + sideY;
+				double weight = (sideX == 1 ? alongX : 1 - alongX) * (sideY == 1 ? alongY : 1 - alongY);
+				boolean inside = x >= 0 && y >= 0 && x < width && y < height;
+				weights[i] = inside && sameSurface(there[i], aheadThen) ? weight : 0;
+				weights[4] += weights[i];
+			}
+			assertEquals(fromX, baseX, "the gather's four, across");
+			assertEquals(fromY, baseY, "and up");
+			assertTrue(Arrays.equals(taps(ahead, placeX, placeY, aheadThen), weights), "trial " + trial);
+		}
 	}
 
 	/** trace/bounce.comp with STEADY: what it gathers and holds what was kept to, as the shader has it. */
