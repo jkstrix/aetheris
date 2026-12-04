@@ -2,12 +2,14 @@ package com.comedymonkey.aetheris.integration;
 
 import com.comedymonkey.aetheris.core.Engine;
 import com.comedymonkey.aetheris.core.EngineController;
+import com.comedymonkey.aetheris.terrain.NetherAtmosphere;
 import com.comedymonkey.aetheris.terrain.SkyModel;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.DimensionSpecialEffects;
 import net.minecraft.client.renderer.FogRenderer;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.level.material.FogType;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 
@@ -16,7 +18,15 @@ import net.neoforged.neoforge.client.event.ViewportEvent;
  * which registers the two listeners. It keeps nothing of its own. Render thread only.
  */
 final class GameFog {
+	/** The game's own fog colour this frame, where the Nether's far colour took its place; null otherwise. */
+	private static float[] netherGameColour;
+
 	private GameFog() {}
+
+	/** The game's own fog colour this frame, where the Nether's far colour took its place (for lava, terrain.NetherAtmosphere); null otherwise. */
+	static float[] netherGameColour() {
+		return netherGameColour;
+	}
 
 	/**
 	 * While the engine draws far terrain the game's fog stands back to where far terrain ends; left where it is, at the
@@ -58,6 +68,19 @@ final class GameFog {
 	static void colour(ViewportEvent.ComputeFogColor event) {
 		Minecraft mc = Minecraft.getInstance();
 		EngineController controller = AetherisClient.controller();
+		netherGameColour = null;
+		// In the Nether with its atmosphere (work list O4, N3), the fog's look is replaced and its reach kept (decision 3): its
+		// colour is the Nether's far colour, tinted by the biome's own (decision 1), and the game's own is kept for lava, which
+		// is fogged with it as it always was (terrain.NetherAtmosphere). Left alone in lava, in powder snow, blind or in the dark.
+		if (controller != null && controller.drawsTerrain() && mc.level != null && mc.player != null && NetherAtmosphere.AIR && NetherLook.on(mc)
+			&& event.getCamera().getFluidInCamera() == FogType.NONE && !mc.player.hasEffect(MobEffects.BLINDNESS) && !mc.player.hasEffect(MobEffects.DARKNESS)) {
+			netherGameColour = new float[] {event.getRed(), event.getGreen(), event.getBlue()};
+			float[] far = NetherAtmosphere.farColour(event.getRed(), event.getGreen(), event.getBlue());
+			event.setRed(far[0]);
+			event.setGreen(far[1]);
+			event.setBlue(far[2]);
+			return;
+		}
 		if (controller == null || !controller.drawsTerrain() || mc.level == null || !AetherisConfig.SKY.get() || !AetherisConfig.ENGINE_LIGHTING.get()
 			|| mc.level.effects().skyType() != DimensionSpecialEffects.SkyType.NORMAL || event.getCamera().getFluidInCamera() != FogType.NONE)
 			return;

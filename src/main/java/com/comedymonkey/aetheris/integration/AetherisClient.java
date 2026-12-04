@@ -399,6 +399,11 @@ public final class AetherisClient {
 				WholeFrame.enter(WholeFrame.CREATURE_LIGHTS);
 				CreatureLights.update(mc, renderer, partial, cameraX, cameraY, cameraZ);
 				WholeFrame.leave(WholeFrame.CREATURE_LIGHTS);
+				// the Nether's heat volume's seeds, found in the world a section at a time while its atmosphere is drawn (work
+				// list O4, N2); nothing otherwise
+				NetherHeatScan.frame(mc, renderer, cameraX, cameraY, cameraZ);
+				// and its tall lava falls, as landmarks (N4)
+				NetherFalls.frame(mc, renderer, cameraX, cameraY, cameraZ);
 				// Lights other mods make through Veil, as they are this frame (their flicker and warm-up with them). The
 				// engine chooses among them with its own lights in the solid pass that follows. Off, and no longer a setting
 				// (the owner's decision of 2026-12-02): in the engine's lighting Flight Goggles Compat's lamps stopped short at
@@ -619,7 +624,7 @@ public final class AetherisClient {
 			new AetherisConfig.Moment(FrameGenerating.wanted(), farSource(), mc.level.dimensionType().hasSkyLight(),
 				System.identityHashCode(mc.level) * 31 + farSwitches, mc.options.getEffectiveRenderDistance(), farDetail(), glareAdapt, submerged, depth, covered,
 				mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, eyeAt), mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, eyeAt),
-				() -> heldLight(mc)));
+				() -> heldLight(mc), NetherLook.inNether(mc), NetherLook.nightVision(mc), GameFog.netherGameColour()));
 		farLimit = settings.farOn() ? settings.farReach() * 16 + 64 : 0;
 		// in singleplayer, the ground out to there that nobody has visited is asked for (a server with players over a
 		// network does that from their requests)

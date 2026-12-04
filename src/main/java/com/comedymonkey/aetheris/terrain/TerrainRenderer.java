@@ -726,6 +726,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final FarLamps farLamps;
 	/** What is done to the picture once the world is lit: the relight of what others drew, the picture kept for reflections, bloom. */
 	private final PostChain post;
+	/**
+	 * The Nether's atmosphere (work list O4): the passes' Nether variants, drawn in their places in the Nether while the setting
+	 * Nether Atmosphere is on, and what they are given. Nothing of it is built while the setting has never been on.
+	 */
+	private final NetherAtmosphere nether;
 	/** The look's grade undone by a table, where the float scene holds light (LookTable); one that binds nothing otherwise. */
 	private final LookTable lookTable;
 	/** While a light's shadow picture is culled for: the culling pass keeps what is inside this matrix's bounds. */
@@ -782,6 +787,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (next.equals(last))
 			return;
 		settings = next;
+		// (the Nether's atmosphere: its passes built the first time the setting is on, and whether it is drawn)
+		nether.apply(next);
 		if (next.shadowSize() != last.shadowSize())
 			shadows.close();
 		// (the defaults ask of far terrain what it has from the start, so it need not be told them)
@@ -800,12 +807,18 @@ public final class TerrainRenderer implements AutoCloseable {
 		return settings;
 	}
 
+	/** The Nether's atmosphere (work list O4), for what the client finds in the world for it (its heat volume's seeds). */
+	public NetherAtmosphere netherAtmosphere() {
+		return nether;
+	}
+
 	public TerrainRenderer(GfxDevice device, TerrainStreamer terrain, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
 		this.terrain = terrain;
 		this.targets = new GbufferTargets(device);
 		this.shadows = new SunShadowMaps(device);
 		this.lights = new ChosenLights(device, terrain);
+		this.nether = new NetherAtmosphere(device, shaders);
 		this.forwardProgram = device.createProgram(ProgramDesc.graphics("terrain/forward", GlslPreprocessor.process("terrain/forward.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("terrain/forward.frag", shaders, forwardDefines()).source()));
 		this.gbufferProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer",
@@ -820,6 +833,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		// (the pass that lights the G-buffer is the one that reads the far shadow map: lib/lighting.glsl)
 		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, resolveDefines()).source()));
+		// (and in the Nether with its atmosphere, built the first time the setting is on: NetherAtmosphere)
+		String[] resolveNether = NetherAtmosphere.resolveParts();
+		nether.register(resolveProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, Nether",
+			GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+			GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(resolveDefines(), resolveNether)).source())));
 		this.skyProgram = device.createProgram(ProgramDesc.graphics("sky/sky", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("sky/sky.frag", shaders, skyDefines(Map.of())).source()));
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
@@ -848,6 +866,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			this.resolveSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, withScene(resolveDefines())).source()));
+			nether.register(resolveSceneProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, Nether",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withScene(resolveDefines()), resolveNether)).source())));
 			this.skySceneProgram = device.createProgram(ProgramDesc.graphics("sky/sky, float scene", fullscreen,
 				GlslPreprocessor.process("sky/sky.frag", shaders, withScene(skyDefines(Map.of()))).source()));
 			this.cloudsSceneProgram = device.createProgram(ProgramDesc.graphics("sky/clouds, float scene", fullscreen,
@@ -867,6 +888,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		} else {
 			this.airOverSceneProgram = this.blitSceneProgram = null;
 		}
+		// (the light in the air laid over by depth, built again for the Nether with its atmosphere, which lays nothing on lava)
+		String[] airOverNether = NetherAtmosphere.airOverParts();
+		String netherFullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(Map.of())).source();
+		nether.register(airOverProgram, airOverNether, () -> device.createProgram(ProgramDesc.graphics("sky/air over, Nether", netherFullscreen,
+			GlslPreprocessor.process("sky/air_over.frag", shaders, NetherAtmosphere.defines(Map.of(), airOverNether)).source())));
+		nether.register(airOverSceneProgram, airOverNether, () -> device.createProgram(ProgramDesc.graphics("sky/air over, float scene, Nether", netherFullscreen,
+			GlslPreprocessor.process("sky/air_over.frag", shaders, NetherAtmosphere.defines(withSceneLight(Map.of()), airOverNether)).source())));
 		this.motionProgram = program(shaders, "upscale/motion", "lib/fullscreen.vert", "upscale/motion.frag");
 		this.preparedText = new PreparedText(device, shaders);
 		this.motionViewProgram = program(shaders, "upscale/motion view", "lib/fullscreen.vert", "upscale/motion_view.frag");
@@ -936,7 +964,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.far = new FarTerrainRenderer(device, shaders);
 		this.rays = new FrameRays(device, shaders, targets, block, lights, shadows, structures, timings, atlasSampler, layerSampler, lightmapSampler, raysFrame);
 		this.post = new PostChain(device, shaders, targets, bindings, block, lights, rays, shadows, farLamps, timings, layerSampler, lightmapSampler, shadowSampler,
-			raysFrame, lookTable);
+			raysFrame, lookTable, nether);
 		reserve(4096);
 		reserveIndices(16384);
 	}
@@ -1518,6 +1546,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		farTracedLast = farTraced();
 		if (!whileTracing && sections && shadows.active() && mapsAfterRays)
 			drawShadowMaps(view, cullBuffers, pyramidList, atlasList, (table.slotCount() + 63) / 64, true);
+		// (in the Nether with its atmosphere: the heat volume's steps, while a change has yet to settle, before its window is
+		// put in the frame's numbers)
+		nether.prepare();
 		writeUniforms(view, 0);
 
 		device.pushDebugGroup("terrain resolve");
@@ -1544,11 +1575,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (farShadowActive)
 			layers.add(bound(PassBindings.FOR_RESOLVE, TextureUnits.Resolve.SHADOW_FAR_MAP, far.shadowTexture(), shadowSampler));
 		rays.bindForLighting(layers);
+		// (and the Nether's heat volume, for the lighting pass's Nether variant, where it is drawn)
+		nether.bindHeat(layers);
 		// into the frame and the float scene together, where the frame takes it (SCENE_FLOAT): the frame is as it was, and
 		// the float scene what it was cut from
 		boolean scene = sceneSolid = sceneFloat(view);
 		GpuFramebuffer target = scene ? frameSceneTarget(view) : null;
-		device.drawFullscreen(scene ? resolveSceneProgram : resolveProgram, target, scene ? lookTable.with(layers) : layers, uniforms);
+		device.drawFullscreen(nether.swap(scene ? resolveSceneProgram : resolveProgram), target, scene ? lookTable.with(layers) : layers, uniforms);
 		// (and the sky where it was left for the terrain to cover and the terrain did not: SkyCover)
 		skyCover.fill(targets.depthCopy, uniforms, layerSampler, target, scene);
 		timings.end(RESOLVE);
@@ -1609,12 +1642,18 @@ public final class TerrainRenderer implements AutoCloseable {
 				// the matrix the G-buffer was drawn with, jitter and all
 				Matrix4fc matrix = view.viewProjection();
 				double cameraX = view.cameraX(), cameraY = view.cameraY(), cameraZ = view.cameraZ();
+				// (in the Nether with its heat shimmer, the heat's regions reach up over the hot air and a little to each side,
+				// where the heat volume bends what is seen: NetherAtmosphere.SHIMMER)
+				float up = nether.shimmers() ? NetherAtmosphere.BEND_UP : 0, aside = nether.shimmers() ? NetherAtmosphere.BEND_ASIDE : 0;
 				terrain.forEachBending((section, marks) -> {
 					double x = SectionKey.x(section) * 16.0 - cameraX, y = SectionKey.y(section) * 16.0 - cameraY, z = SectionKey.z(section) * 16.0 - cameraZ;
 					for (int kind = 0; kind < 2; kind++)
-						if (Bending.has(marks, kind * 6))
-							bending.add(kind == 0 ? Bending.PORTAL : Bending.HEAT, matrix, (float) (x + marks[kind * 6]), (float) (y + marks[kind * 6 + 1]),
-								(float) (z + marks[kind * 6 + 2]), (float) (x + marks[kind * 6 + 3]), (float) (y + marks[kind * 6 + 4]), (float) (z + marks[kind * 6 + 5]));
+						if (Bending.has(marks, kind * 6)) {
+							float wider = kind == 0 ? 0 : aside, higher = kind == 0 ? 0 : up;
+							bending.add(kind == 0 ? Bending.PORTAL : Bending.HEAT, matrix, (float) (x + marks[kind * 6]) - wider, (float) (y + marks[kind * 6 + 1]),
+								(float) (z + marks[kind * 6 + 2]) - wider, (float) (x + marks[kind * 6 + 3]) + wider, (float) (y + marks[kind * 6 + 4]) + higher,
+								(float) (z + marks[kind * 6 + 5]) + wider);
+						}
 				});
 				structures.forEachBending((kinds, lowX, lowY, lowZ, highX, highY, highZ) -> bending.add(kinds, matrix, (float) (lowX - cameraX), (float) (lowY - cameraY),
 					(float) (lowZ - cameraZ), (float) (highX - cameraX), (float) (highY - cameraY), (float) (highZ - cameraZ)));
@@ -1852,18 +1891,28 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * stopped by terrain as far as can be told without asking at every step. What the pass is given for that: the
 	 * terrain's own depth, normals and light levels at the end of each line of sight, the rays' answers there as kept aside (with
 	 * rays), and the lamps' shadow pictures (without rays; with them the pictures may not be drawn at all).
+	 * <p>
+	 * In a dimension without a sun, where the dimension has an air of its own (airWithoutSun), that is drawn in the same
+	 * place, at the same size and laid over the same way, reading no shadow map; and the terrain's own depth, normals and
+	 * light levels are given it whether or not there are lamps (its marks say where lava is).
 	 */
 	private void drawVolumetric(View view, boolean scene) {
-		if (settings.volumetric() <= 0 || !shadows.active() || !settings.engineLighting() || layerShown() || !targets.fits(view))
+		GpuProgram sunless = airWithoutSun(scene);
+		if (settings.volumetric() <= 0 || !shadows.active() && sunless == null || !settings.engineLighting() || layerShown() || !targets.fits(view))
 			return;
 		timings.begin(SHAFTS);
 		device.pushDebugGroup("light in the air");
 		List<TextureBinding> asked = textures();
 		asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.DEPTH, targets.sharedDepth, layerSampler));
 		// (with rays, the sun's maps traced by rays: the air is lit as the rays find the sun reaches it)
-		asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.SHADOW_NEAR, rays.sunMap(0), shadowSampler));
-		asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.SHADOW_WIDE, rays.sunMap(1), shadowSampler));
-		if (lights.lightCount > 0) {
+		if (sunless == null) {
+			asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.SHADOW_NEAR, rays.sunMap(0), shadowSampler));
+			asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.SHADOW_WIDE, rays.sunMap(1), shadowSampler));
+		} else {
+			// (what the dimension's own air reads besides: the Nether's heat volume)
+			nether.bindHeat(asked);
+		}
+		if (lights.lightCount > 0 || sunless != null) {
 			asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.TERRAIN_DEPTH, targets.depthCopy, layerSampler));
 			asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.TERRAIN_NORMAL, targets.normal, layerSampler));
 			asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.TERRAIN_LIGHT, targets.light, layerSampler));
@@ -1873,7 +1922,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			else if (lights.lightShadows != null)
 				asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.LIGHT_SHADOWS, lights.lightShadows, shadowSampler));
 		}
-		device.drawFullscreen(scene ? volumetricSceneProgram : volumetricProgram, targets.shaftsTarget, asked, uniforms);
+		device.drawFullscreen(sunless != null ? sunless : scene ? volumetricSceneProgram : volumetricProgram, targets.shaftsTarget, asked, uniforms);
 		// laid over the frame, smoothed between its pixels (the lightmap's sampler is the one that blends neighbours); or with
 		// regard to depth (AIR_BY_DEPTH), each pixel read whole, with the depth the pass read
 		// (over the float scene in its place, where that is the picture: SCENE_FLOAT; where it holds light, SCENE_LIGHT, each
@@ -1889,10 +1938,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (AIR_BY_DEPTH) {
 			laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.AIR, targets.shafts, layerSampler));
 			laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.DEPTH, targets.sharedDepth, layerSampler));
+			// (in the Nether with its atmosphere, the G-buffer's light levels too, whose mark keeps the air off lava)
+			if (nether.on())
+				laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.LIGHT, targets.light, layerSampler));
 			if (light)
-				device.drawFullscreen(airOverSceneProgram, over, lookTable.with(laid), uniforms);
+				device.drawFullscreen(nether.swap(airOverSceneProgram), over, lookTable.with(laid), uniforms);
 			else
-				device.drawFullscreenBlended(airOverProgram, over, laid, uniforms);
+				device.drawFullscreenBlended(nether.swap(airOverProgram), over, laid, uniforms);
 		} else {
 			laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.Blit.SOURCE, targets.shafts, lightmapSampler));
 			if (light)
@@ -1902,6 +1954,17 @@ public final class TerrainRenderer implements AutoCloseable {
 		}
 		device.popDebugGroup();
 		timings.end(SHAFTS);
+	}
+
+	/**
+	 * The light in the air of a dimension without a sun, where the dimension has an air of its own: sky/volumetric.frag built
+	 * with AIR_WITHOUT_SUN and the dimension's own file (lib/air_without_sun.glsl), drawn in the place of the walk under a
+	 * sun, which is not drawn without one (drawVolumetric). The Nether's, while its atmosphere is drawn
+	 * (NetherAtmosphere.air); the End's to come. Built as the walk under a sun is, for the float scene or not
+	 * ({@code scene}). Null under a sun, and where the dimension has none, as everywhere before.
+	 */
+	private GpuProgram airWithoutSun(boolean scene) {
+		return shadows.active() ? null : nether.air(scene);
 	}
 
 	private boolean cloudsActive(View view) {
@@ -2500,6 +2563,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		FrameTerms.put(u);
 		// and each light taken apart once from its numbers above, for the lighting passes (review SH9, LMP14)
 		LampRecords.put(u);
+		// and the Nether's atmosphere's, read only by its passes (noughts while it is not drawn)
+		nether.putUniforms(u, (int) blockX, (int) blockY, (int) blockZ);
 		block.send(pass);
 	}
 
@@ -2724,6 +2789,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		motionViewProgram.close();
 		shadowProgram.close();
 		post.close();
+		nether.close();
 		preparedText.close();
 		skyProgram.close();
 		skyCover.close();

@@ -32,6 +32,11 @@ final class TextureUnits {
 	 * TerrainRenderer.LIGHTING_TRIANGLE).
 	 */
 	static final int LIGHTING_LIGHTMAP = 5;
+	/**
+	 * The Nether's heat volume (lib/nether.glsl, uNetherHeat; HeatVolume, NetherAtmosphere.bindHeat): declared only by the
+	 * passes' Nether variants that read it, at a unit none of them uses for anything else.
+	 */
+	static final int NETHER_HEAT = 26;
 
 	private TextureUnits() {}
 
@@ -131,6 +136,8 @@ final class TextureUnits {
 	/** The light in the air laid over the frame by depth (sky/air_over.frag). */
 	static final class AirOver {
 		static final int AIR = 0, DEPTH = 1, SCENE = 2;
+		/** Its Nether variant's (NetherAtmosphere): the G-buffer's light levels, whose mark says where lava is. */
+		static final int LIGHT = 3;
 
 		private AirOver() {}
 	}
@@ -293,5 +300,12 @@ final class TextureUnits {
 		static final int DEPTH = 0;
 
 		private SteadyDistance() {}
+	}
+
+	/** A step of spreading the Nether's heat volume (nether/heat.comp; HeatVolume): the last step's result. */
+	static final class NetherHeat {
+		static final int PREVIOUS = 0;
+
+		private NetherHeat() {}
 	}
 }

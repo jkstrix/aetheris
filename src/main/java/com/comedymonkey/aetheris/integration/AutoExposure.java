@@ -6,6 +6,7 @@ import com.comedymonkey.aetheris.core.Engine;
 import com.comedymonkey.aetheris.core.EngineController;
 import com.comedymonkey.aetheris.exposure.ExposureMeter;
 import com.comedymonkey.aetheris.exposure.EyeAdaptation;
+import com.comedymonkey.aetheris.terrain.NetherAtmosphere;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 
@@ -112,6 +113,11 @@ final class AutoExposure {
 		rule = TerrainRenderer.exposure(AetherisClient.daylight(mc, partial));
 		double stops = eye.adaptation.update(eye.instant, reading == null ? Double.NaN : reading.sceneLog2(), rule, AetherisConfig.EXPOSURE_COMPENSATION.get() / 10.0);
 		gain = (float) Math.pow(2, stops);
+		// In the Nether with its atmosphere (terrain.NetherAtmosphere, N1) the range is narrowed at its dark end alone: the eye
+		// does not open past the night's exposure, which would lift the dark back to grey with no lava in view. With lava in
+		// view it closes as it always did, so lava is as bright on the screen as before.
+		if (NetherAtmosphere.DARK && NetherLook.on(mc))
+			gain = Math.min(gain, 1);
 		engine.terrainRenderer().setExposureGain(gain);
 	}
 

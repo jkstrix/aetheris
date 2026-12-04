@@ -826,6 +826,13 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// (and 64 more an End portal's)
 		vec3 hue = uLampHue[i].rgb;
 		float wavers = uLampHue[i].w;
+#ifdef NETHER_DARK
+		// (in the Nether, with its atmosphere, lava's light turns from gold to orange to red as it travels, and falls off
+		// faster: lib/nether.glsl)
+		bool netherLava = netherMolten(uLightColor[i].b);
+		if (netherLava)
+			hue *= netherBleed(away);
+#endif
 		if ((marks & LAMP_RECORD_PORTAL) != 0) {
 			// (a Nether portal: it takes the light of day from what is round it, and leaves its own)
 			riftShade = max(riftShade, nearness);
@@ -864,6 +871,12 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 		// its colour as a hue at plain light's brightness, and that hue made strong (lib/lamps.glsl's lampOwnColour, once a
 		// frame on the CPU)
 		vec3 own = uLampOwn[i].rgb;
+#ifdef NETHER_DARK
+		if (netherLava) {
+			strength *= netherLavaReach(away);
+			own *= netherBleed(away);
+		}
+#endif
 		whole += strength * own * (0.35 + 0.65 * open);
 		// What stained glass made of this light on its way here, as rays found it: each lamp its own colour, so a red
 		// window and a blue one lit by different lamps throw red and blue, not one purple. Squared, as the one colour for
@@ -975,6 +988,11 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	// light from all round: the game's light levels, the sky's share scaled by the fill
 	vec2 levels = lightData.xy * 255.0;
 	vec3 fromBlocks = toLinear(lightmapColor(uLightmap, vec2(levels.x, 0.0)).rgb);
+#ifdef NETHER_DARK
+	// (in the Nether, with its atmosphere: the lightmap's floor taken down to netherrack's faint glow, and block light falling
+	// away faster; lib/nether.glsl)
+	fromBlocks = netherDarkBlocks(fromBlocks, lightmapNone(), levels.x / 16.0);
+#endif
 	// The sky's share of the game's light: what the lightmap gives at this sky level with no block light, less what it
 	// gives with neither. (It was "the whole, less the block light's share". But the game's whole is capped: beside a
 	// torch in daylight the whole hardly rises while the block light's share does, so the sky's share came out smaller,
