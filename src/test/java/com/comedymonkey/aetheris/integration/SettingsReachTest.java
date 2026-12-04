@@ -43,7 +43,11 @@ class SettingsReachTest {
 		Map.entry("MOVING_STRUCTURES", "what is given to MovingStructures (integration.MovingStructureFeed)"),
 		Map.entry("FLYWHEEL_BACKEND", "Flywheel's backend (compat.flywheel)"), Map.entry("FLYWHEEL_SHADOWS", "Flywheel's parts in the rays (compat.flywheel)"),
 		Map.entry("MOTION_BLUR", "motion blur (integration.MotionBlurring)"), Map.entry("MOTION_BLUR_SHUTTER", "motion blur (integration.MotionBlurring)"),
-		Map.entry("BUILT_IN_PBR", "the specular atlas, which leaves the engine's own maps unread while it is off (integration.material.BuiltInPbr)"));
+		Map.entry("BUILT_IN_PBR", "the specular atlas, which leaves the engine's own maps unread while it is off (integration.material.BuiltInPbr)"),
+		Map.entry("QUALITY_PRESET", "the settings screen's quality slider, which only remembers it (integration.settings.QualityPresets)"),
+		Map.entry("ITEM_LIGHTS", "the lights given for items on the ground and in frames (integration.ItemLights, through CreatureLights)"),
+		Map.entry("GLASS_MIRRORS", "glass's mirrored rays (terrain.GlassMirrors, told each frame by AetherisClient)"),
+		Map.entry("SUGGESTED_FOR", "the card the first-launch suggestion was offered for (integration.settings.SuggestionScreen)"));
 
 	/** Reads every value at its default but those set here. */
 	private static final class Table implements AetherisConfig.Reading {
@@ -68,8 +72,8 @@ class SettingsReachTest {
 		}
 	};
 
-	/** A moment under a sky, twelve chunks of render distance, with a torch in the right hand. */
-	private static final AetherisConfig.Moment MOMENT = new AetherisConfig.Moment(false, SOURCE, true, 7, 12, 384, 0.9f, false, 0, false, 11, 4,
+	/** A moment under a sky, twelve chunks of render distance, with a torch in the right hand; far detail left to the setting. */
+	private static final AetherisConfig.Moment MOMENT = new AetherisConfig.Moment(false, SOURCE, true, 7, 12, 0, 0.9f, false, 0, false, 11, 4,
 		() -> new float[] {14, 1, 0.8f, 0.6f, 5}, false, 0, false);
 
 	private static List<Field> values() throws IllegalAccessException {
@@ -84,6 +88,8 @@ class SettingsReachTest {
 	private static Object other(ModConfigSpec.ConfigValue<?> value) {
 		if (value instanceof ModConfigSpec.BooleanValue flag)
 			return !flag.getDefault();
+		if (value.getDefault() instanceof String)
+			return "another";
 		ModConfigSpec.IntValue number = (ModConfigSpec.IntValue) value;
 		int min = number.getSpec().<Integer>getRange().getMin(), max = number.getSpec().<Integer>getRange().getMax();
 		return number.getDefault() != min ? min : max;

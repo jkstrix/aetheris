@@ -37,9 +37,13 @@ final class DevScreenshots {
 	/** The time of day to set before the pictures ({@code -Daetheris.devTime}), or -1 to leave it. */
 	/** Whether to build the showcase wall and move the player to it ({@code -Daetheris.devShowcase=true}). */
 	private static final boolean SHOWCASE = Boolean.getBoolean("aetheris.devShowcase");
-	/** Whether to open the video settings and save a picture of the screen ({@code -Daetheris.devSettings=true}). */
+	/**
+	 * Whether to open the video settings and save a picture of each of its sections, then of the first-launch suggestion
+	 * ({@code -Daetheris.devSettings=true}).
+	 */
 	private static final boolean SETTINGS = Boolean.getBoolean("aetheris.devSettings");
 	private static int settingsStage;
+	private static final com.comedymonkey.aetheris.integration.settings.Section[] SECTIONS = com.comedymonkey.aetheris.integration.settings.Section.values();
 	/** Whether to stand some entities in front of the player ({@code -Daetheris.devEntities=true}). */
 	private static final boolean ENTITIES = Boolean.getBoolean("aetheris.devEntities");
 	/** Which way to turn the player before the pictures, as "yaw,pitch" ({@code -Daetheris.devLook}), or null. */
@@ -149,11 +153,33 @@ final class DevScreenshots {
 			settingsStage = 1;
 		} else if (settingsStage == 1 && now >= readyAt) {
 			LOGGER.info("Asking for the video settings opened {}", mc.screen == null ? "nothing" : mc.screen.getClass().getName());
-			grab(mc, "settings");
 			settingsStage = 2;
-		} else if (settingsStage == 2) {
+		} else if (settingsStage >= 2 && settingsStage < 2 + 2 * SECTIONS.length && now >= readyAt) {
+			// each section in turn: shown, then a frame later its picture taken
+			int section = (settingsStage - 2) / 2;
+			if (!(mc.screen instanceof com.comedymonkey.aetheris.integration.settings.SettingsScreen screen)) {
+				settingsStage = 2 + 2 * SECTIONS.length;
+				return;
+			}
+			if ((settingsStage - 2) % 2 == 0)
+				screen.showSection(SECTIONS[section]);
+			else
+				grab(mc, "settings-" + SECTIONS[section].key);
+			readyAt = now + 300_000_000L;
+			settingsStage++;
+		} else if (settingsStage == 2 + 2 * SECTIONS.length && now >= readyAt) {
+			net.minecraft.client.gui.screens.Screen suggestion = com.comedymonkey.aetheris.integration.settings.SuggestionScreen.create(mc.screen,
+				new com.comedymonkey.aetheris.integration.settings.ConfigStore(mc, mc.screen).card());
+			if (suggestion != null)
+				mc.setScreen(suggestion);
+			readyAt = now + 500_000_000L;
+			settingsStage++;
+		} else if (settingsStage == 3 + 2 * SECTIONS.length && now >= readyAt) {
+			grab(mc, "suggestion");
+			settingsStage++;
+		} else if (settingsStage == 4 + 2 * SECTIONS.length) {
 			LOGGER.info("Development screenshots saved");
-			settingsStage = 3;
+			settingsStage++;
 		}
 	}
 

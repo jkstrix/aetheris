@@ -82,7 +82,8 @@ class EndAtmosphereTest {
 		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/bright.frag", "76652b8bdb48751509478d884a9ddc2c352ccf14d0d12b7c1a7f0023624fa4f1"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/blur.frag", "1411c1d482c20cab502a8b3758ccb89cee10f2e50e6a167dcc860c9af9aaad96"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/composite.frag", "0a7587867397caf5e0bf448a636eb326b5e4c6984236457c9e8bfeee20b47b3e"),
-		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/ItemLights.java", "37228355624f920ab0baaad602212ae3e88dcb08e42ea7fb07f9c2afcc4112f6"),
+		// (changed by the settings screen, O7: its switch became the setting Item Lights; the light it gives is as it was)
+		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/ItemLights.java", "e499c41d6ffcf242c006af4a63031623c0054f2393453340f3568c37d92c83fe"),
 		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/terrain/McTerrainSource.java", "71f3cb6e78e027f8a61a9bb3728088f5610f2ba4c70c84da70b5e20987a61de0"));
 
 	@Test

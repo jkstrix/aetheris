@@ -32,8 +32,7 @@ class PortalCrossingSettingsTest {
 		String key = AetherisConfig.PORTAL_CROSSING.getSpec().getTranslationKey();
 		assertTrue(words.has(key), key);
 		assertTrue(words.has(key + ".tooltip"), key + ".tooltip");
-		String screen = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/integration/AetherisVideoScreen.java"));
-		assertTrue(screen.contains("toggle(\"portalCrossing\""), "on the video settings screen");
+		assertTrue(OnTheScreen.has(AetherisConfig.PORTAL_CROSSING), "on the video settings screen");
 	}
 
 	@Test

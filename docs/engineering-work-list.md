@@ -1669,7 +1669,10 @@ device-loss fault and how to resume written under item 16); full DLSS Ray Recons
 owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`).
 
 
-- [ ] **O7** A new settings screen. The owner, 2026-11-30: the screen "is getting busy"; once all the features are
+- [ ] **O7** A new settings screen. **Screen built 2026-12-04** on the branch `claude/settings-screen`
+  ([the build notes](analysis/2026-12-04-settings-screen.md)): sections and rows, dropdowns, gates with reasons, the
+  quality slider with its checklist (Ray traced is today's defaults), the first-launch card suggestion; waiting for the
+  owner's look. Still open: the slider's positions from the cost table, the target frame rate, FAR16's part 2. The owner, 2026-11-30: the screen "is getting busy"; once all the features are
   dialled in it is to be redone, and that work comes last. `integration/AetherisVideoScreen.java` gains a control with
   each feature and has no grouping to speak of. Not to be started until the features are settled. Wanted in it:
   - **a target frame rate** the player sets, with the engine choosing what to give up or generate to hold it (frame
@@ -1680,7 +1683,7 @@ owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`)
     have finished everything and gone through the optimisation pass we can measure everything and decide what the
     slider does". Settings that belong on it: Light Through Glass, Traced Far Terrain, Lamp Rays, Bounced Light Rays,
     Faint Lamp Rays, Lamp Distance, Portal Crossing, far terrain's detail distance, and the picture changes of section 5.
-- [ ] **FR4** Far terrain's detail distance on the video screen: today only `-Daetheris.farDetail` (`AetherisClient.java:691`). Belongs with O7.
+- [x] **FR4** Far terrain's detail distance on the video screen: today only `-Daetheris.farDetail` (`AetherisClient.java:691`). Belongs with O7. (2026-12-04, branch `claude/settings-screen`: the setting `farDetail`, the row Far terrain detail under World, Near 192 / Normal 384 / Far 768 blocks; `-Daetheris.farDetail` still wins when given)
 - [x] **O4** Styling the Nether. Built 2026-12-04 (N1 to N7, each its own commit) behind the setting Nether Atmosphere,
   on by default since the owner approved it (2026-12-04, after the fix `01285b3`), with a dev switch for each part (`aetheris.netherDark`, `netherHeat`, `netherAir`,
   `netherSmoke`, `netherShimmer`, `netherParticles`, `netherGrade`, all on under the setting; `-Daetheris.netherHeatShown`

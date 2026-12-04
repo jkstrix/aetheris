@@ -20,7 +20,7 @@ import net.minecraft.world.entity.GlowSquid;
  * player's torch on a server, a zombie with a lantern). Each is one light from the same 63 the lighting chooses among, so
  * where there are more than {@link #MOST} the nearest are given.
  * <p>
- * With {@link ItemLights#ON} on, light-giving blocks lying on the ground as items and held in item frames, chosen by
+ * With {@link ItemLights#on} on, light-giving blocks lying on the ground as items and held in item frames, chosen by
  * {@link ItemLights} (at most its MOST more, piles as one, only what can light what is in view). (Items on the ground
  * were {@link #MORE}'s until then.) The renderer is told only when the lights given have changed.
  * <p>
@@ -84,6 +84,7 @@ final class CreatureLights {
 		// (MORE, or the Nether's atmosphere drawn)
 		boolean more = MORE || NetherLook.on(mc);
 		if (mc.level != null && AetherisConfig.LIGHT_SOURCES.get()) {
+			boolean items = ItemLights.on();
 			org.joml.Vector3f look = mc.gameRenderer.getMainCamera().getLookVector();
 			double halfView = ItemLights.halfView(mc.options.fov().get() * Math.max(1.0, mc.options.fovEffectScale().get() * 1.15),
 				mc.getWindow().getWidth() / (double) Math.max(1, mc.getWindow().getHeight()));
@@ -92,7 +93,7 @@ final class CreatureLights {
 			for (int e = 0; e < all.size(); e++) {
 				Entity entity = all.get(e);
 				// (glow squids alone, as they always were: the first so many; with more kinds, the nearest so many)
-				if (!more && !ItemLights.ON && count == MOST)
+				if (!more && !items && count == MOST)
 					break;
 				if (entity.isInvisible())
 					continue;
@@ -106,7 +107,7 @@ final class CreatureLights {
 					red = RED * glow;
 					green = GREEN * glow;
 					blue = BLUE * glow;
-				} else if (ItemLights.ON && (entity instanceof net.minecraft.world.entity.item.ItemEntity || entity instanceof net.minecraft.world.entity.decoration.ItemFrame)) {
+				} else if (items && (entity instanceof net.minecraft.world.entity.item.ItemEntity || entity instanceof net.minecraft.world.entity.decoration.ItemFrame)) {
 					offerItem(entity, partialTick, cameraX, cameraY, cameraZ, look, halfView);
 					continue;
 				} else if (more) {
@@ -130,7 +131,7 @@ final class CreatureLights {
 					continue;
 				count = keep(lights, apart, count, away, x, y, z, reach, red, green, blue);
 			}
-			if (ItemLights.ON)
+			if (items)
 				count += ITEMS.choose(lights, count);
 		}
 		// (told only when there is something new to tell: the renderer chooses its lights again each time it is, and a

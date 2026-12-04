@@ -117,7 +117,7 @@ final class FrameRays {
 	private GpuFramebuffer waterDepthTarget;
 	/**
 	 * Which way the nearest see-through surface at each pixel mirrors, where it is given a mirrored late ray
-	 * (SunTracer.GLASS_MIRRORS; shaders/trace/seethrough.frag's second picture), drawn beside the see-through depth in a
+	 * (GlassMirrors; shaders/trace/seethrough.frag's second picture), drawn beside the see-through depth in a
 	 * target of its own that shares that depth's pictures. Made the first frame it is wanted (about 33 MB at 3840x2160),
 	 * and let go of with the rays' other pictures.
 	 */
@@ -996,7 +996,7 @@ final class FrameRays {
 	 * water and glass are drawn first, depth only, to say where they are (shaders/trace/seethrough.frag), into the
 	 * picture the mirrored rays' water was drawn into earlier in the frame, which has been read by now. While this frame's
 	 * rays mirrored (traced reflections), the nearest smooth see-through surface other than water at each pixel (stained
-	 * glass, ice) is given a mirrored ray of its own with them (SunTracer.GLASS_MIRRORS): the way it mirrors is drawn
+	 * glass, ice) is given a mirrored ray of its own with them (GlassMirrors): the way it mirrors is drawn
 	 * beside the depth, and carried with the start.
 	 *
 	 * @return whether rays were sent, and their answers are to be read
@@ -1017,7 +1017,7 @@ final class FrameRays {
 		device.pushDebugGroup("late rays");
 		try {
 			// (with mirrored late rays, the target that has the picture of the ways beside the depth: nothing until drawn)
-			boolean mirrors = SunTracer.GLASS_MIRRORS && tracedMirror != null && (blended || structuresSeeThrough);
+			boolean mirrors = GlassMirrors.on() && tracedMirror != null && (blended || structuresSeeThrough);
 			if (mirrors)
 				ensureMirrorWays();
 			GpuFramebuffer seeThrough = mirrors ? mirrorWaysTarget : waterDepthTarget;
