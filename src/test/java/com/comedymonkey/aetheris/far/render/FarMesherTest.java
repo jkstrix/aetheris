@@ -76,6 +76,29 @@ class FarMesherTest {
 	}
 
 	@Test
+	void anIslandOverAVoidHasItsFlanksAndItsUndersideOnlyWhenTheVoidIsSaid() {
+		// an island ten columns across, from y 60 up to 70, with nothing round it in tiles that are there
+		FarTile[] tiles = tiles(0, (x, z) -> x >= 20 && x < 30 && z >= 20 && z < 30 ? new long[] {FarTile.run(60, 70, STONE, 0, 0)} : new long[0], true);
+		// as anywhere else: its top alone (nothing tells an empty column from one not known, and the ground goes on down)
+		List<Quad> land = quads(FarMesher.mesh(tiles, false, false));
+		assertEquals(0, count(land, quad -> quad.face == FarMesher.FACE_DOWN));
+		assertEquals(0, count(land, quad -> quad.face >= FarMesher.FACE_EAST && (quad.flags & FarMesher.SIDE_CURTAIN) == 0));
+		// over a void: its underside at its bottom, and its flanks from its bottom to its top on every side
+		last = FarMesher.mesh(tiles, false, true);
+		List<Quad> island = quads(last);
+		assertEquals(100, island.stream().filter(quad -> quad.face == FarMesher.FACE_DOWN && quad.y == 60).mapToLong(quad -> (long) quad.along * quad.across).sum());
+		for (int face = FarMesher.FACE_EAST; face <= FarMesher.FACE_NORTH; face++) {
+			int f = face;
+			List<Quad> flank = island.stream().filter(quad -> quad.face == f && (quad.flags & FarMesher.SIDE_CURTAIN) == 0).toList();
+			assertEquals(10, flank.stream().mapToInt(quad -> quad.along).sum(), "face " + face);
+			assertTrue(flank.stream().allMatch(quad -> quad.y == 60 && quad.across == 10), "face " + face);
+		}
+		// and nothing, curtains neither, hangs under it
+		assertEquals(60, last.minY());
+		assertTrue(curtains(last).stream().allMatch(quad -> quad.y >= 60));
+	}
+
+	@Test
 	void theQuadsOfEachFaceAreTogetherInTheFacesOrder() {
 		mesh((x, z) -> x >= 20 && x < 23 && z >= 30 && z < 33 ? new long[] {FarTile.run(70, 73, LEAVES, 15, 0), FarTile.run(58, 64, STONE, 12, 0)} : ground(64), true);
 		List<Quad> all = quads(last, 0, last.count());
@@ -279,7 +302,7 @@ class FarMesherTest {
 	}
 
 	private static List<Quad> mesh(Columns columns, boolean withRing, boolean seaAcrossHoles) {
-		last = FarMesher.mesh(tiles(0, columns, withRing), seaAcrossHoles);
+		last = FarMesher.mesh(tiles(0, columns, withRing), seaAcrossHoles, false);
 		return quads(last);
 	}
 
@@ -335,7 +358,7 @@ class FarMesherTest {
 		FarTile[] tiles = tiles(0, (x, z) -> sea());
 		// the patch's own tile (1, 1) missing: its columns are not known, and are not given the sea
 		tiles[2 * FarMesher.INPUT_TILES + 2] = null;
-		FarMesher.Mesh mesh = FarMesher.mesh(tiles, true);
+		FarMesher.Mesh mesh = FarMesher.mesh(tiles, true, false);
 		assertEquals(0xFFFF & ~(1 << 5), mesh.tileMask());
 		assertEquals(64 * 64 - 16 * 16, waterArea(quads(mesh)));
 	}

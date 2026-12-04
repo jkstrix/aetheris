@@ -134,6 +134,6 @@ public record RendererSettings(boolean engineLighting, boolean shadows, float sh
 	/** Whether far terrain is wanted as {@code other} wants it: the same source, world, distances and detail. */
 	boolean sameFar(RendererSettings other) {
 		return farSource == other.farSource && farOn == other.farOn && farWorld == other.farWorld && farNearChunks == other.farNearChunks
-			&& farReach == other.farReach && farDetail == other.farDetail;
+			&& farReach == other.farReach && farDetail == other.farDetail && end == other.end;
 	}
 }

@@ -271,6 +271,8 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	private AutoCloseable listening;
 	private boolean on;
 	private int world, nearChunks;
+	/** Whether the dimension has only a void under its land (the End), as the meshers read it. */
+	private volatile boolean voidBelow;
 	FarRings rings = new FarRings(384, 96 * 16);
 	/**
 	 * Whether the levels are chosen with the camera's height above the ground in them (review FAR16, FarRings' lift):
@@ -348,10 +350,17 @@ public final class FarTerrainRenderer implements AutoCloseable {
 	 * @param nearChunks   how far the game's own terrain reaches, in chunks
 	 * @param reachChunks  how far out far terrain is drawn, in chunks
 	 * @param detailBlocks how far from the camera columns are a block wide; each coarser level reaches twice as far
+	 * @param voidBelow    whether the dimension has only a void under its land (the End: FarMesher's class comment)
 	 */
 	public void want(FarTileSource source, boolean on, int world, int nearChunks, int reachChunks, int detailBlocks) {
+		want(source, on, world, nearChunks, reachChunks, detailBlocks, false);
+	}
+
+	/** As {@link #want(FarTileSource, boolean, int, int, int, int)}, in a dimension with only a void below or not. */
+	public void want(FarTileSource source, boolean on, int world, int nearChunks, int reachChunks, int detailBlocks, boolean voidBelow) {
 		boolean wants = on && source != null && reachChunks > 0;
-		if (source != this.source || world != this.world) {
+		if (source != this.source || world != this.world || voidBelow != this.voidBelow) {
+			this.voidBelow = voidBelow;
 			drop();
 			stopListening();
 			this.source = source;
@@ -863,7 +872,7 @@ public final class FarTerrainRenderer implements AutoCloseable {
 					FarTile[] tiles = new FarTile[asked.length];
 					for (int i = 0; i < asked.length; i++)
 						tiles[i] = asked[i].getNow(null);
-					mesh = FarMesher.mesh(tiles);
+					mesh = FarMesher.mesh(tiles, voidBelow);
 					hottest = FarQuads.hottest(mesh);
 					faceLines = FarFaces.table(mesh);
 					curtainTop = FarFaces.curtainTop(mesh);

@@ -800,7 +800,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			shadows.close();
 		// (the defaults ask of far terrain what it has from the start, so it need not be told them)
 		if (!next.sameFar(last))
-			far.want(next.farSource(), next.farOn(), next.farWorld(), next.farNearChunks(), next.farReach(), next.farDetail());
+			far.want(next.farSource(), next.farOn(), next.farWorld(), next.farNearChunks(), next.farReach(), next.farDetail(), next.end());
 		if (next.tracedFarTerrain() != last.tracedFarTerrain())
 			far.setTracer(next.tracedFarTerrain() ? rays.tracer() : null);
 		// Places are otherwise given out only when the lights are chosen again, which waits for a light to change or the

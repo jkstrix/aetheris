@@ -31,7 +31,9 @@ import com.comedymonkey.aetheris.far.FarTile;
  * goes down to the bottom of the world, and a side drawn against nothing was a wall from the hilltop to bedrock round
  * every hole in what was known: the owner's real world was ringed with them. With no side, the ground simply stops
  * there until the rest comes, and the coarser patch under it shows meanwhile. The price: land that truly ends in
- * nothing (an island in a void) has no side there either.
+ * nothing (an island in a void) has no side there either. So in a dimension with only a void below (the End: the
+ * {@code voidBelow} of {@link #mesh(FarTile[], boolean)}) a column of a tile that is there and empty is taken as empty,
+ * and the land beside it has its side down to its real bottom; see below.
  * <p>
  * <b>Holes in the sea.</b> The rest does not always come. A coarser tile reduced while some of the tiles under it were
  * missing keeps their columns empty, and a server reduces its tiles from the chunks it has, which round the part of the
@@ -48,6 +50,12 @@ import com.comedymonkey.aetheris.far.FarTile;
  * The lowest run of a column is taken to go on down for ever when sides are worked out. Whatever recorded the column
  * may have stopped a few blocks under the surface, and a cliff higher than that would otherwise show a slot of sky
  * between the bottom of one column's record and the top of the next.
+ * <p>
+ * <b>A void below.</b> Not so in the End, where under the islands there is nothing, and its tiles keep every run down
+ * to an island's underside. There every far island was drawn as its top and the steps across it alone, with no flank
+ * and no underside: a flat slab with a ragged fringe hanging under it (the owner, 2026-12-04). With {@code voidBelow}
+ * the lowest run ends where it ends, so each island has its underside, its sides go down to its real bottom (towards
+ * empty columns of a tile that is there as well), and its curtains hang no lower than it does.
  * <p>
  * Faces that lie in one plane and look alike are merged into one quad, as far as their shading allows: a top face is
  * darker in the corners where taller columns stand beside it, and faces merge along a direction only if that shading
@@ -153,6 +161,8 @@ public final class FarMesher {
 		int minY, maxY;
 		/** While the curtains are being made: sides go among them, marked. */
 		boolean curtains;
+		/** Whether there is only a void below (the End): a column's lowest run ends at its bottom (see the class comment). */
+		boolean voidBelow;
 
 		void quad(int x, int z, int y, int face, int along, int across, int corners, int flags, int a, int b) {
 			int group = curtains ? CURTAINS : face;
@@ -199,13 +209,13 @@ public final class FarMesher {
 			return FarTile.top(runs[run]);
 		}
 
-		/** Whether a column is solid in the block at this height; its lowest run counts as going on down. */
+		/** Whether a column is solid in the block at this height; its lowest run counts as going on down, but over a void. */
 		boolean solid(int column, int y) {
 			int from = starts[column], to = starts[column + 1];
 			for (int run = from; run < to; run++) {
 				if (y >= top(run))
 					return false;
-				if (y >= bottom(run) || run == to - 1)
+				if (y >= bottom(run) || run == to - 1 && !voidBelow)
 					return true;
 			}
 			return false;
@@ -219,12 +229,25 @@ public final class FarMesher {
 	 *              0 to 3 and its neighbours' for -1 and 4; null where there is none. All of one level
 	 */
 	public static Mesh mesh(FarTile[] tiles) {
-		return mesh(tiles, SEA_ACROSS_HOLES);
+		return mesh(tiles, SEA_ACROSS_HOLES, false);
 	}
 
-	/** As {@link #mesh(FarTile[])}, with the sea given to empty columns round which it lies or not (SEA_ACROSS_HOLES). */
-	static Mesh mesh(FarTile[] tiles, boolean seaAcrossHoles) {
+	/**
+	 * As {@link #mesh(FarTile[])}, in a dimension with only a void below or not.
+	 *
+	 * @param voidBelow whether there is nothing under the land (the End): see the class comment
+	 */
+	public static Mesh mesh(FarTile[] tiles, boolean voidBelow) {
+		return mesh(tiles, SEA_ACROSS_HOLES, voidBelow);
+	}
+
+	/**
+	 * As {@link #mesh(FarTile[], boolean)}, with the sea given to empty columns round which it lies or not
+	 * (SEA_ACROSS_HOLES).
+	 */
+	static Mesh mesh(FarTile[] tiles, boolean seaAcrossHoles, boolean voidBelow) {
 		Scratch s = SCRATCH.get();
+		s.voidBelow = voidBelow;
 		int tileMask = gather(s, tiles);
 		if (seaAcrossHoles && tileMask != 0)
 			seaAcrossHoles(s);
@@ -398,10 +421,14 @@ public final class FarMesher {
 						}
 						s.flat(z * COLUMNS + x, (top + FarTile.Y_BIAS) * 2, wordA(material, false), b, corners);
 					}
-					// an underside, where the run hangs over a gap; lit as the ground under it is
-					if (run + 1 < to && s.top(run + 1) != bottom)
+					// an underside, where the run hangs over a gap; lit as the ground under it is (over a void, the lowest
+					// run's too, lit as the run itself is)
+					boolean lowest = run + 1 == to;
+					if (lowest ? s.voidBelow : s.top(run + 1) != bottom) {
+						long under = s.runs[lowest ? run : run + 1];
 						s.flat(z * COLUMNS + x, (bottom + FarTile.Y_BIAS) * 2 + 1, wordA(material, true),
-							wordB(material, FarTile.skyLight(s.runs[run + 1]), FarTile.blockLight(s.runs[run + 1])), OPEN);
+							wordB(material, FarTile.skyLight(under), FarTile.blockLight(under)), OPEN);
+					}
 				}
 			}
 	}
@@ -559,7 +586,8 @@ public final class FarMesher {
 				int column = (z + 1) * GRID + x + 1, to = s.starts[column + 1];
 				if (to > s.starts[column] && s.starts[column + toNeighbour + 1] > s.starts[column + toNeighbour]) {
 					int body = body(s, column), top = Math.min(s.top(body), s.top(body(s, column + toNeighbour)));
-					int bottom = CURTAIN_FOOT;
+					// (over a void, from the column's real bottom: no lower than the island hangs)
+					int bottom = s.voidBelow ? s.bottom(to - 1) : CURTAIN_FOOT;
 					// in the colour of the ground's top run seen from the side, and lit as open ground is: a curtain is seen
 					// only where the ground has been cut open
 					if (top > bottom)
@@ -584,7 +612,8 @@ public final class FarMesher {
 	private static void column(Scratch s, int face, int line, int along, int column, int neighbour) {
 		int from = s.starts[column], to = s.starts[column + 1];
 		int theirFrom = s.starts[neighbour], theirTo = s.starts[neighbour + 1];
-		if (from == to || theirFrom == theirTo)
+		// (over a void, towards an empty column of a tile that is there as well: that column is empty)
+		if (from == to || theirFrom == theirTo && !(s.voidBelow && s.known[neighbour]))
 			return;
 		// the ground's surface, for the sides near its top (see the class comment); not water's, which has no hillside
 		int ground = to, skinFrom = Integer.MAX_VALUE, surface = 0;
@@ -603,13 +632,15 @@ public final class FarMesher {
 			s.pieceSurface = surface;
 			s.pieceSkinFrom = run >= ground ? skinFrom : Integer.MAX_VALUE;
 			// The air a side stands in is lit as the neighbouring column's ground below it is; with nothing below, as open sky.
-			int sky = 15, block = 0, floor = Integer.MIN_VALUE;
+			// (over a void, lit as the run itself is: the End has no open sky)
+			int sky = s.voidBelow ? FarTile.skyLight(s.runs[run]) : 15, block = s.voidBelow ? FarTile.blockLight(s.runs[run]) : 0;
+			int floor = Integer.MIN_VALUE;
 			int cursor = low;
-			if (run == to - 1 && theirTo > theirFrom)
+			if (run == to - 1 && theirTo > theirFrom && !s.voidBelow)
 				cursor = Math.min(low, s.top(theirTo - 1));
 			// the neighbour's runs from the lowest up
 			for (int their = theirTo - 1; their >= theirFrom && cursor < top; their--) {
-				int theirTop = s.top(their), theirBottom = their == theirTo - 1 ? Integer.MIN_VALUE : s.bottom(their);
+				int theirTop = s.top(their), theirBottom = their == theirTo - 1 && !s.voidBelow ? Integer.MIN_VALUE : s.bottom(their);
 				if (theirBottom >= top)
 					break;
 				if (theirBottom > cursor)
