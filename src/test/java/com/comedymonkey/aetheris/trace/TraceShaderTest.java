@@ -958,9 +958,10 @@ class TraceShaderTest {
 		assertTrue(forward.contains("nearestSeeThrough = abs(distanceAhead(place, texelFetch(uSeeThrough, pixel, 0).r) - ahead) < 0.002 + 0.0005 * ahead; if (nearestSeeThrough) {"));
 		assertTrue(forward.contains("} else if (!fluid && nearestSeeThrough) {"));
 		assertTrue(forward.contains("if (lateMirror(uLateRays, ivec2(gl_FragCoord.xy), traced)) { seen = vec4(traced, 1.0); rayFound = true; }"));
-		// and the switch: on by default
-		assertTrue(readJava("terrain/SunTracer.java").contains("boolean GLASS_MIRRORS = Boolean.parseBoolean(System.getProperty(\"aetheris.glassMirrors\", \"true\"));"));
-		assertTrue(spaced(readJava("terrain/FrameRays.java")).contains("boolean mirrors = SunTracer.GLASS_MIRRORS && tracedMirror != null && (blended || structuresSeeThrough);"));
+		// and the switch: the setting Glass Reflections, on by default, with -Daetheris.glassMirrors=false still holding it off
+		assertTrue(com.comedymonkey.aetheris.integration.AetherisConfig.GLASS_MIRRORS.getDefault(), "on by default");
+		assertTrue(readJava("terrain/GlassMirrors.java").contains("HELD_OFF = \"false\".equals(System.getProperty(\"aetheris.glassMirrors\"));"));
+		assertTrue(spaced(readJava("terrain/FrameRays.java")).contains("boolean mirrors = GlassMirrors.on() && tracedMirror != null && (blended || structuresSeeThrough);"));
 	}
 
 	/** The late answer's z and w for a light that was found, in floats, as the tracer's lateMirrored packs them. */

@@ -1,6 +1,8 @@
 package com.comedymonkey.aetheris.gfx.vk;
 
+import static org.lwjgl.vulkan.VK10.VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
 import static org.lwjgl.vulkan.VK10.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+import static org.lwjgl.vulkan.VK10.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
 import static org.lwjgl.vulkan.VK10.VK_SUCCESS;
 import static org.lwjgl.vulkan.VK10.VK_VERSION_MAJOR;
 import static org.lwjgl.vulkan.VK10.VK_VERSION_MINOR;
@@ -8,6 +10,7 @@ import static org.lwjgl.vulkan.VK10.VK_VERSION_PATCH;
 import static org.lwjgl.vulkan.VK10.vkCreateInstance;
 import static org.lwjgl.vulkan.VK10.vkDestroyInstance;
 import static org.lwjgl.vulkan.VK10.vkEnumerateDeviceExtensionProperties;
+import static org.lwjgl.vulkan.VK10.vkGetPhysicalDeviceMemoryProperties;
 import static org.lwjgl.vulkan.VK10.vkGetPhysicalDeviceProperties;
 
 import java.nio.ByteBuffer;
@@ -25,6 +28,7 @@ import org.lwjgl.vulkan.VkExtensionProperties;
 import org.lwjgl.vulkan.VkInstance;
 import org.lwjgl.vulkan.VkInstanceCreateInfo;
 import org.lwjgl.vulkan.VkPhysicalDevice;
+import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 
 /**
@@ -59,12 +63,16 @@ public final class VulkanProbe {
 	 * @param meshShaders   mesh shaders are offered
 	 * @param extensions    how many device extensions the driver lists
 	 * @param checkKey      the card and driver build, as the start-up check's pass is remembered by (CheckPass)
+	 * @param vendor        the card maker's PCI number (0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel)
+	 * @param integrated    the graphics are part of the processor, sharing the system's memory
+	 * @param memoryMb      the card's largest heap of its own memory, in megabytes (for an integrated chip, what the
+	 *                      driver sets aside of the system's)
 	 */
 	public record Report(boolean available, String problem, String device, String apiVersion, boolean rayTracing, boolean rayPipelines,
-		boolean memorySharing, boolean meshShaders, int extensions, String checkKey) {
+		boolean memorySharing, boolean meshShaders, int extensions, String checkKey, int vendor, boolean integrated, long memoryMb) {
 
 		static Report unavailable(String problem) {
-			return new Report(false, problem, "", "", false, false, false, false, 0, "");
+			return new Report(false, problem, "", "", false, false, false, false, 0, "", 0, false, 0);
 		}
 
 		/** The findings as lines of text, for the log and the overlay. */
@@ -83,7 +91,22 @@ public final class VulkanProbe {
 		}
 	}
 
+	/** The last answer, kept for the settings screen, which asks what the card can do without probing again. */
+	private static volatile Report last;
+
+	/** The last probe's answer, or a new probe's when there has been none (the engine probes as it starts). */
+	public static Report last() {
+		Report known = last;
+		return known != null ? known : run();
+	}
+
 	public static Report run() {
+		Report report = probeSafely();
+		last = report;
+		return report;
+	}
+
+	private static Report probeSafely() {
 		try {
 			// on a thread with a large scratch stack: see LargeStackThread for why constructing a VkInstance needs one
 			return LargeStackThread.call(VulkanProbe::probe);
@@ -131,6 +154,12 @@ public final class VulkanProbe {
 		boolean windows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
 		byte[] cacheUuid = new byte[16];
 		chosenProperties.pipelineCacheUUID().get(0, cacheUuid);
+		VkPhysicalDeviceMemoryProperties memory = VkPhysicalDeviceMemoryProperties.malloc(stack);
+		vkGetPhysicalDeviceMemoryProperties(chosen, memory);
+		long largestHeap = 0;
+		for (int i = 0; i < memory.memoryHeapCount(); i++)
+			if ((memory.memoryHeaps(i).flags() & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0)
+				largestHeap = Math.max(largestHeap, memory.memoryHeaps(i).size());
 		return new Report(true, "", chosenProperties.deviceNameString(),
 			VK_VERSION_MAJOR(version) + "." + VK_VERSION_MINOR(version) + "." + VK_VERSION_PATCH(version),
 			extensions.containsAll(RAY_TRACING),
@@ -138,7 +167,8 @@ public final class VulkanProbe {
 			extensions.containsAll(windows ? SHARING_WINDOWS : SHARING_LINUX),
 			extensions.contains("VK_EXT_mesh_shader"),
 			extensions.size(),
-			CheckPass.key(chosenProperties.vendorID(), chosenProperties.deviceID(), chosenProperties.driverVersion(), cacheUuid));
+			CheckPass.key(chosenProperties.vendorID(), chosenProperties.deviceID(), chosenProperties.driverVersion(), cacheUuid),
+			chosenProperties.vendorID(), chosenProperties.deviceType() == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, largestHeap >> 20);
 	}
 
 	private static Set<String> extensions(VkPhysicalDevice device, MemoryStack stack) {

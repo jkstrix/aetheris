@@ -1,0 +1,37 @@
+{
+  "_comment": "The settings suggested on first launch for the most common cards (Steam Hardware Survey, November 2026), and the rest of the RTX 50 series. Starting guesses from each card's class and memory, not measured: the measured cost table (work list item 1) replaces them. Names are matched as integration.settings.CardSuggestions.model makes them: lower case, without the maker's names, (R), (TM), GPU, Super or a 5090's D. preset: vanillaLook, low, medium, high, ultra, rayTraced. upscaler: off, aetherisTaa, dlss. scale: native, quality, balanced, performance. screen: the resolution's height the card is usually played at. farTerrain: the most chunks suggested, when less than the preset's. tryRayTraced: Ray traced offered to try (from tryRayTracedFromMb of memory, when given). vanilla: Rendering mode Vanilla suggested. prefix: the name only has to start with the match.",
+  "cards": [
+    {"match": "rtx 5070", "screen": 1440, "preset": "high", "upscaler": "dlss", "scale": "quality", "tryRayTraced": true},
+    {"match": "rtx 3060", "screen": 1080, "preset": "medium", "upscaler": "dlss", "scale": "quality"},
+    {"match": "rtx 4060 laptop", "screen": 1080, "preset": "medium", "upscaler": "dlss", "scale": "balanced"},
+    {"match": "rtx 4060", "screen": 1080, "preset": "medium", "upscaler": "dlss", "scale": "quality"},
+    {"match": "rtx 3050", "screen": 1080, "preset": "low", "upscaler": "dlss", "scale": "balanced"},
+    {"match": "rtx 5060", "screen": 1080, "preset": "high", "upscaler": "dlss", "scale": "quality", "farTerrain": 64},
+    {"match": "rtx 5060 ti", "screen": 1080, "preset": "high", "upscaler": "dlss", "scale": "quality", "tryRayTraced": true, "tryRayTracedFromMb": 15000},
+    {"match": "rtx 5060 laptop", "screen": 1080, "preset": "medium", "upscaler": "dlss", "scale": "balanced"},
+    {"match": "gtx 1650", "screen": 1080, "preset": "low", "upscaler": "aetherisTaa", "scale": "balanced", "farTerrain": 0},
+    {"match": "rtx 4060 ti", "screen": 1080, "preset": "high", "upscaler": "dlss", "scale": "quality", "farTerrain": 64},
+    {"match": "rtx 4070", "screen": 1440, "preset": "high", "upscaler": "dlss", "scale": "quality", "tryRayTraced": true},
+
+    {"match": "rtx 5070 ti", "screen": 1440, "preset": "high", "upscaler": "dlss", "scale": "quality", "tryRayTraced": true},
+    {"match": "rtx 5080", "screen": 1440, "preset": "rayTraced", "upscaler": "dlss", "scale": "quality"},
+    {"match": "rtx 5070 laptop", "screen": 1440, "preset": "high", "upscaler": "dlss", "scale": "balanced", "farTerrain": 64},
+    {"match": "rtx 5050 laptop", "screen": 1080, "preset": "medium", "upscaler": "dlss", "scale": "balanced"},
+    {"match": "rtx 5070 ti laptop", "screen": 1440, "preset": "high", "upscaler": "dlss", "scale": "balanced"},
+    {"match": "rtx 5090", "screen": 2160, "preset": "rayTraced", "upscaler": "dlss", "scale": "quality"},
+    {"match": "rtx 5050", "screen": 1080, "preset": "medium", "upscaler": "dlss", "scale": "quality", "farTerrain": 64},
+    {"match": "rtx 5080 laptop", "screen": 1440, "preset": "high", "upscaler": "dlss", "scale": "balanced", "tryRayTraced": true},
+    {"match": "rtx 5090 laptop", "screen": 1440, "preset": "rayTraced", "upscaler": "dlss", "scale": "balanced"},
+
+    {"match": "radeon graphics", "screen": 1080, "preset": "vanillaLook", "upscaler": "aetherisTaa", "scale": "performance"},
+    {"match": "uhd graphics", "prefix": true, "screen": 1080, "preset": "vanillaLook", "upscaler": "off", "scale": "native", "vanilla": true},
+    {"match": "hd graphics", "prefix": true, "screen": 1080, "preset": "vanillaLook", "upscaler": "off", "scale": "native", "vanilla": true},
+    {"match": "iris xe graphics", "screen": 1080, "preset": "vanillaLook", "upscaler": "aetherisTaa", "scale": "performance"},
+    {"match": "radeon rx 9070 xt", "screen": 1440, "preset": "high", "upscaler": "aetherisTaa", "scale": "quality"},
+    {"match": "radeon rx 580", "screen": 1080, "preset": "low", "upscaler": "aetherisTaa", "scale": "balanced"},
+    {"match": "radeon rx 9060 xt", "screen": 1080, "preset": "high", "upscaler": "aetherisTaa", "scale": "quality"},
+    {"match": "radeon rx 6600", "screen": 1080, "preset": "medium", "upscaler": "aetherisTaa", "scale": "quality"},
+    {"match": "radeon rx 7800 xt", "screen": 1440, "preset": "high", "upscaler": "aetherisTaa", "scale": "quality"},
+    {"match": "radeon rx 6700 xt", "screen": 1440, "preset": "medium", "upscaler": "aetherisTaa", "scale": "quality"}
+  ]
+}

@@ -38,12 +38,11 @@ class RaySharesSettingsTest {
 		for (String key : new String[] {"aetheris.options.tracedLampRays.all", "aetheris.options.tracedLampRays.half", "aetheris.options.tracedBounceRays.all",
 			"aetheris.options.tracedBounceRays.oneIn", "aetheris.options.tracedFaintLamps.all", "aetheris.options.tracedFaintLamps.notFaint"})
 			assertTrue(words.has(key), key);
-		String screen = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/integration/AetherisVideoScreen.java"));
-		assertTrue(screen.contains("\"aetheris.options.tracedLampRays\"") && screen.contains("AetherisConfig.TRACED_LAMP_RAYS::set"), "lamp rays on the screen");
-		assertTrue(screen.contains("\"aetheris.options.tracedBounceRays\"") && screen.contains("AetherisConfig.TRACED_BOUNCE_RAYS::set"), "bounced rays on the screen");
+		assertTrue(OnTheScreen.has(AetherisConfig.TRACED_LAMP_RAYS), "lamp rays on the screen");
+		assertTrue(OnTheScreen.has(AetherisConfig.TRACED_BOUNCE_RAYS), "bounced rays on the screen");
 		assertEquals(2, SettingsGiven.of(AetherisConfig.TRACED_LAMP_RAYS, 2).tracedLampRays(), "lamp rays handed to the renderer");
 		assertEquals(3, SettingsGiven.of(AetherisConfig.TRACED_BOUNCE_RAYS, 3).tracedBounceRays(), "bounced rays handed to the renderer");
-		assertTrue(screen.contains("\"aetheris.options.tracedFaintLamps\"") && screen.contains("AetherisConfig.TRACED_FAINT_LAMPS::set"), "faint lamps on the screen");
+		assertTrue(OnTheScreen.has(AetherisConfig.TRACED_FAINT_LAMPS), "faint lamps on the screen");
 		assertEquals(2, SettingsGiven.of(AetherisConfig.TRACED_FAINT_LAMPS, 2).tracedFaintLamps(), "faint lamps handed to the renderer");
 		String renderer = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/terrain/FrameRays.java"));
 		assertTrue(renderer.contains("sunTracer.setFaintLamps(settings.tracedFaintLamps() >= 2 ? FAINT_LAMPS_SHARE : 0);"), "and by the renderer to the tracer, 0 at the default");

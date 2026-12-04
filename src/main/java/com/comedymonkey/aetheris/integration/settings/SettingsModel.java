@@ -1,0 +1,421 @@
+package com.comedymonkey.aetheris.integration.settings;
+
+import static com.comedymonkey.aetheris.integration.AetherisConfig.AUTO_EXPOSURE;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.BLOOM;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.BUILT_IN_PBR;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.CLOUDS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.DLSS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.ENABLED;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.END_ATMOSPHERE;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.ENGINE_LIGHTING;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.ENTITY_SHADOWS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.EXPOSURE_COMPENSATION;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.FAR_DETAIL;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.FAR_TERRAIN;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.FLYWHEEL_BACKEND;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.FLYWHEEL_SHADOWS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.FRAME_GENERATION;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.GLASS_MIRRORS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.GPU_DEBUG;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.HELD_LIGHTS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.ITEM_LIGHTS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.LAMP_DISTANCE;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.LIGHT_SHADOWS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.LIGHT_SOURCES;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.LOOK;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.MOTION_BLUR;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.MOTION_BLUR_SHUTTER;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.MOVING_STRUCTURES;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.NETHER_ATMOSPHERE;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.PARALLAX;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.PARALLAX_DEPTH;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.PARALLAX_SHADOWS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.PORTAL_CROSSING;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.PRESENT_THROUGH_VULKAN;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.REFLECTIONS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.RELIGHT_ENTITIES;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.RENDER_SCALE;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.SHADOWS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.SHADOW_DISTANCE;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.SHADOW_RESOLUTION;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.SKY;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.TEMPORAL_UPSCALER;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.TRACED_BOUNCE;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.TRACED_BOUNCE_RAYS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.TRACED_FAINT_LAMPS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.TRACED_FAR_TERRAIN;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.TRACED_LAMP_RAYS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.TRACED_REFLECTIONS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.TRACED_REFRACTION;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.TRACED_SHADOWS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.VOLUMETRIC;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.VRAM_BUDGET_MB;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_RIPPLES;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import com.comedymonkey.aetheris.integration.settings.Setting.Pin;
+
+/**
+ * Every row of the settings screen, section by section, with what each needs before it can be changed. The one table of
+ * the settings' dependencies, which before lived only in the config's comments ("Needs engineLighting.").
+ * <p>
+ * The design and what was built: docs/analysis/2026-12-04-settings-screen.md (work list item O7).
+ */
+public final class SettingsModel {
+	private static final String GATE = "aetheris.settings.gate.";
+	private static final String CHOICE = "aetheris.settings.choice.";
+	private static final String VALUE = "aetheris.settings.value.";
+
+	/** The render scales offered, best first (upscale.RenderScale's steps): DLSS starts at Quality. */
+	static final int[] AETHERIS_SCALES = {100, 67, 58, 50}, DLSS_SCALES = {67, 58, 50};
+	/** Far terrain's detail distances, in blocks (FR4): near is coarser and cheaper, far finer. */
+	static final int[] FAR_DETAILS = {192, 384, 768};
+
+	private final List<Setting> settings = new ArrayList<>();
+
+	public SettingsModel() {
+		rendering();
+		display();
+		world();
+		upscaling();
+		lighting();
+		rayTracing();
+		atmosphere();
+		materials();
+		camera();
+		advanced();
+	}
+
+	public List<Setting> all() {
+		return settings;
+	}
+
+	public List<Setting> in(Section section) {
+		return settings.stream().filter(setting -> setting.section == section).toList();
+	}
+
+	public Setting byId(String id) {
+		for (Setting setting : settings)
+			if (setting.id.equals(id))
+				return setting;
+		throw new IllegalArgumentException("no setting " + id);
+	}
+
+	private Setting add(Setting setting) {
+		settings.add(setting);
+		return setting;
+	}
+
+	// ---- what rows need: each gives the reason it is not had, or null
+
+	static Text vanilla(SettingStore store) {
+		return store.get(ENABLED) ? null : Text.of(GATE + "vanilla");
+	}
+
+	static Text lighting(SettingStore store) {
+		Text before = vanilla(store);
+		return before != null ? before : store.get(ENGINE_LIGHTING) ? null : Text.of(GATE + "lighting");
+	}
+
+	static Text shadows(SettingStore store) {
+		Text before = lighting(store);
+		return before != null ? before : store.get(SHADOWS) ? null : Text.of(GATE + "shadows");
+	}
+
+	static Text lamps(SettingStore store) {
+		Text before = lighting(store);
+		return before != null ? before : store.get(LIGHT_SOURCES) ? null : Text.of(GATE + "lamps");
+	}
+
+	/** What the Ray tracing checkbox itself needs: a card that traces, Aetheris lighting, and shadows. */
+	static Text canTrace(SettingStore store) {
+		if (!store.card().rayTracing())
+			return Text.of(GATE + "card");
+		return shadows(store);
+	}
+
+	/** What a ray-traced feature needs: ray tracing, and all it needs. */
+	static Text traced(SettingStore store) {
+		Text before = canTrace(store);
+		return before != null ? before : store.get(TRACED_SHADOWS) ? null : Text.of(GATE + "tracing");
+	}
+
+	/** Whether rays are traced: the setting is on and everything it needs is there. */
+	public static boolean tracing(SettingStore store) {
+		return traced(store) == null;
+	}
+
+	private static Text farTerrain(SettingStore store) {
+		return store.get(FAR_TERRAIN) > 0 ? null : Text.of(GATE + "farTerrain");
+	}
+
+	// ---- labels
+
+	private static Text choice(String name) {
+		return Text.of(CHOICE + name);
+	}
+
+	private static Text off() {
+		return choice("off");
+	}
+
+	private static Text chunks(int count) {
+		return Text.of(VALUE + "chunks", count);
+	}
+
+	private static Text percent(int value) {
+		return Text.of(VALUE + "percent", value);
+	}
+
+	private static int[] range(int from, int to, int step) {
+		int[] values = new int[(to - from) / step + 1];
+		for (int i = 0; i < values.length; i++)
+			values[i] = from + i * step;
+		return values;
+	}
+
+	// ---- the sections
+
+	private void rendering() {
+		Section here = Section.RENDERING;
+		add(Setting.pinned(here, "renderingMode", Pin.of(choice("aetheris"), ENABLED, true), Pin.of(choice("vanilla"), ENABLED, false)));
+		add(Setting.special(here, "quality", Setting.Kind.QUALITY).gate(SettingsModel::vanilla));
+		add(Setting.special(here, "features", Setting.Kind.FEATURES).gate(SettingsModel::vanilla));
+		// (work list O7's target frame rate: not built yet, shown so the player knows it is coming)
+		add(Setting.choice(here, "targetFrameRate", store -> List.of(off()), store -> 0, (store, choice) -> {})
+			.gate(store -> Text.of(GATE + "notBuilt")));
+	}
+
+	private void display() {
+		Section here = Section.DISPLAY;
+		add(Setting.choice(here, "resolution", store -> {
+			List<Text> choices = new ArrayList<>();
+			choices.add(choice("current"));
+			choices.addAll(store.resolutions());
+			return choices;
+		}, store -> store.get(GameOption.RESOLUTION) + 1, (store, choice) -> store.set(GameOption.RESOLUTION, choice - 1))
+			.gate(store -> store.resolutions().isEmpty() ? Text.of(GATE + "noMonitor") : null)
+			.resetBy(store -> store.set(GameOption.RESOLUTION, -1)));
+		add(Setting.steps(here, "windowMode", GameOption.FULLSCREEN, new int[] {0, 1}, on -> choice(on == 0 ? "windowed" : "fullscreen")));
+		add(Setting.toggle(here, "vsync", GameOption.VSYNC));
+		add(Setting.steps(here, "frameRateLimit", GameOption.FRAME_RATE_LIMIT, new int[] {30, 60, 90, 120, 160, 200, 240, 260},
+			rate -> rate >= 260 ? choice("unlimited") : Text.of(VALUE + "fps", rate)));
+		add(Setting.choice(here, "guiScale", store -> {
+			List<Text> choices = new ArrayList<>();
+			choices.add(choice("auto"));
+			for (int scale = 1; scale <= store.largestGuiScale(); scale++)
+				choices.add(Text.literal(Integer.toString(scale)));
+			return choices;
+		}, store -> Math.min(store.get(GameOption.GUI_SCALE), store.largestGuiScale()), (store, choice) -> store.set(GameOption.GUI_SCALE, choice))
+			.resetBy(store -> store.set(GameOption.GUI_SCALE, 0)));
+		add(Setting.slider(here, "brightness", GameOption.GAMMA, 0, 100, 1, SettingsModel::percent));
+		add(Setting.steps(here, "menuBlur", GameOption.MENU_BLUR, new int[] {0, 2, 5, 10},
+			blur -> blur == 0 ? off() : choice(blur == 2 ? "low" : blur == 5 ? "normal" : "high")));
+	}
+
+	private void world() {
+		Section here = Section.WORLD;
+		add(Setting.slider(here, "renderDistance", GameOption.RENDER_DISTANCE, 2, 32, 1, SettingsModel::chunks).applyOnRelease());
+		add(Setting.slider(here, "simulationDistance", GameOption.SIMULATION_DISTANCE, 5, 32, 1, SettingsModel::chunks).applyOnRelease());
+		add(Setting.steps(here, "farTerrain", FAR_TERRAIN, new int[] {0, 32, 64, 96, 128}, reach -> reach == 0 ? off() : chunks(reach))
+			.gate(SettingsModel::vanilla));
+		add(Setting.steps(here, "farDetail", FAR_DETAIL, FAR_DETAILS, blocks -> choice(blocks == FAR_DETAILS[0] ? "near" : blocks == FAR_DETAILS[1] ? "normal" : "far"))
+			.gate(SettingsModel::vanilla).gate(SettingsModel::farTerrain));
+		add(Setting.slider(here, "entityDistance", GameOption.ENTITY_DISTANCE, 50, 500, 25, SettingsModel::percent));
+		add(Setting.steps(here, "particles", GameOption.PARTICLES, new int[] {0, 1, 2},
+			level -> Text.of(level == 0 ? "options.particles.all" : level == 1 ? "options.particles.decreased" : "options.particles.minimal")));
+		add(Setting.steps(here, "biomeBlend", GameOption.BIOME_BLEND, range(0, 7, 1),
+			radius -> radius == 0 ? off() : Text.of(VALUE + "square", radius * 2 + 1, radius * 2 + 1)));
+		add(Setting.steps(here, "mipmaps", GameOption.MIPMAPS, range(0, 4, 1), level -> level == 0 ? off() : Text.literal(Integer.toString(level))));
+		add(Setting.toggle(here, "roundShadows", GameOption.ENTITY_SHADOWS));
+		// (the game's own option, so in a section that stays while Rendering mode is Vanilla)
+		add(Setting.toggle(here, "smoothLighting", GameOption.AMBIENT_OCCLUSION));
+		add(Setting.toggle(here, "movingStructures", MOVING_STRUCTURES).gate(SettingsModel::vanilla)
+			.shownWhen(store -> store.modLoaded("create") || store.modLoaded("sable")));
+	}
+
+	private void upscaling() {
+		Section here = Section.UPSCALING;
+		add(Setting.choice(here, "upscaler", store -> List.of(off(), choice("aetherisTaa"), choice("dlss")),
+			store -> store.get(DLSS) ? 2 : store.get(TEMPORAL_UPSCALER) ? 1 : 0, (store, choice) -> {
+				if (choice == 0) {
+					store.set(DLSS, false);
+					store.set(TEMPORAL_UPSCALER, false);
+					store.set(RENDER_SCALE, 100);
+				} else if (choice == 1) {
+					store.set(DLSS, false);
+					store.set(TEMPORAL_UPSCALER, true);
+				} else
+					// (on only once NVIDIA's file is there; DLSS starts at Quality, so a native scale becomes Quality)
+					store.withNvidiaFiles(false, () -> {
+						store.set(TEMPORAL_UPSCALER, false);
+						store.set(DLSS, true);
+						if (store.get(RENDER_SCALE) > DLSS_SCALES[0])
+							store.set(RENDER_SCALE, DLSS_SCALES[0]);
+					});
+			}).writes(DLSS, TEMPORAL_UPSCALER, RENDER_SCALE)
+			.gate(SettingsModel::vanilla)
+			.choiceGate((store, choice) -> choice == 2 && !store.card().dlss() ? Text.of(GATE + "cardDlss") : null));
+		add(Setting.choice(here, "upscalerQuality", store -> {
+			List<Text> choices = new ArrayList<>();
+			for (int scale : store.get(DLSS) ? DLSS_SCALES : AETHERIS_SCALES)
+				choices.add(Text.of(VALUE + "scale", choice(scaleName(scale)), scale));
+			return choices;
+		}, store -> {
+			int[] scales = store.get(DLSS) ? DLSS_SCALES : AETHERIS_SCALES;
+			for (int i = 0; i < scales.length; i++)
+				if (scales[i] == store.get(RENDER_SCALE))
+					return i;
+			return Setting.CUSTOM;
+		}, (store, choice) -> store.set(RENDER_SCALE, (store.get(DLSS) ? DLSS_SCALES : AETHERIS_SCALES)[choice])).writes(RENDER_SCALE)
+			.gate(SettingsModel::vanilla)
+			.gate(store -> store.get(DLSS) || store.get(TEMPORAL_UPSCALER) ? null : Text.of(GATE + "upscaler")));
+		add(Setting.toggle(here, "frameGeneration", store -> store.get(FRAME_GENERATION), (store, on) -> {
+			if (on == 0)
+				store.set(FRAME_GENERATION, false);
+			else
+				// (it needs the picture presented through Vulkan, which is switched on with it and left on after)
+				store.withNvidiaFiles(true, () -> {
+					store.set(PRESENT_THROUGH_VULKAN, true);
+					store.set(FRAME_GENERATION, true);
+				});
+		}).writes(FRAME_GENERATION)
+			.gate(SettingsModel::vanilla)
+			.gate(store -> store.card().frameGeneration() ? null : Text.of(GATE + "cardFrameGeneration"))
+			.gate(store -> store.get(DLSS) ? null : Text.of(GATE + "dlss")));
+		add(Setting.pinned(here, "motionBlur", Pin.of(off(), MOTION_BLUR, false), Pin.of(choice("low"), MOTION_BLUR, true, MOTION_BLUR_SHUTTER, 25),
+			Pin.of(choice("medium"), MOTION_BLUR, true, MOTION_BLUR_SHUTTER, 50), Pin.of(choice("high"), MOTION_BLUR, true, MOTION_BLUR_SHUTTER, 75))
+			.gate(SettingsModel::vanilla));
+	}
+
+	/** A render scale's name: native, quality, balanced, performance (as upscale.RenderScale.stepName). */
+	static String scaleName(int scale) {
+		return scale >= 100 ? "native" : scale >= 67 ? "quality" : scale >= 58 ? "balanced" : "performance";
+	}
+
+	private void lighting() {
+		Section here = Section.LIGHTING;
+		add(Setting.toggle(here, "engineLighting", ENGINE_LIGHTING).gate(SettingsModel::vanilla));
+		add(Setting.pinned(here, "shadows", Pin.of(off(), SHADOWS, false),
+			Pin.of(choice("low"), SHADOWS, true, SHADOW_DISTANCE, 64, SHADOW_RESOLUTION, 2048),
+			Pin.of(choice("medium"), SHADOWS, true, SHADOW_DISTANCE, 96, SHADOW_RESOLUTION, 4096),
+			Pin.of(choice("high"), SHADOWS, true, SHADOW_DISTANCE, 128, SHADOW_RESOLUTION, 4096),
+			Pin.of(choice("ultra"), SHADOWS, true, SHADOW_DISTANCE, 256, SHADOW_RESOLUTION, 8192))
+			.gate(SettingsModel::lighting));
+		add(Setting.toggle(here, "mobShadows", ENTITY_SHADOWS).gate(SettingsModel::shadows));
+		add(Setting.pinned(here, "lamps", Pin.of(off(), LIGHT_SOURCES, false), Pin.of(choice("near"), LIGHT_SOURCES, true, LAMP_DISTANCE, 48),
+			Pin.of(choice("medium"), LIGHT_SOURCES, true, LAMP_DISTANCE, 96), Pin.of(choice("far"), LIGHT_SOURCES, true, LAMP_DISTANCE, 256))
+			.gate(SettingsModel::lighting));
+		add(Setting.steps(here, "lampShadows", LIGHT_SHADOWS, new int[] {0, 2, 4, 8}, count -> count == 0 ? off() : Text.literal(Integer.toString(count)))
+			.gate(SettingsModel::lamps).gate(store -> tracing(store) ? Text.of(GATE + "tracedLamps") : null));
+		add(Setting.toggle(here, "heldLights", HELD_LIGHTS).gate(SettingsModel::lamps));
+		add(Setting.choice(here, "reflections", store -> List.of(off(), choice("screenSpace"), choice("rayTraced")),
+			store -> !store.get(REFLECTIONS) ? 0 : store.get(TRACED_REFLECTIONS) && tracing(store) ? 2 : 1, (store, choice) -> {
+				store.set(REFLECTIONS, choice > 0);
+				if (choice > 0)
+					store.set(TRACED_REFLECTIONS, choice == 2);
+			}).writes(REFLECTIONS, TRACED_REFLECTIONS)
+			.gate(SettingsModel::lighting)
+			.choiceGate((store, choice) -> choice == 2 ? traced(store) : null));
+		add(Setting.toggle(here, "entityLighting", RELIGHT_ENTITIES).gate(SettingsModel::lighting));
+	}
+
+	private void rayTracing() {
+		Section here = Section.RAY_TRACING;
+		add(Setting.toggle(here, "rayTracing", TRACED_SHADOWS).gate(SettingsModel::canTrace));
+		add(Setting.pinned(here, "bounce", Pin.of(off(), TRACED_BOUNCE, 0), Pin.of(choice("low"), TRACED_BOUNCE, 100, TRACED_BOUNCE_RAYS, 4),
+			Pin.of(choice("medium"), TRACED_BOUNCE, 100, TRACED_BOUNCE_RAYS, 2), Pin.of(choice("high"), TRACED_BOUNCE, 100, TRACED_BOUNCE_RAYS, 1))
+			.gate(SettingsModel::traced));
+		add(Setting.toggle(here, "glass", TRACED_REFRACTION).gate(SettingsModel::traced));
+		add(Setting.toggle(here, "glassMirrors", GLASS_MIRRORS).gate(SettingsModel::traced)
+			.gate(store -> store.get(REFLECTIONS) && store.get(TRACED_REFLECTIONS) ? null : Text.of(GATE + "tracedReflections")));
+		add(Setting.toggle(here, "tracedFarTerrain", TRACED_FAR_TERRAIN).gate(SettingsModel::traced).gate(SettingsModel::farTerrain));
+		add(Setting.pinned(here, "rayBudget", Pin.of(choice("full"), TRACED_LAMP_RAYS, 1, TRACED_FAINT_LAMPS, 1),
+			Pin.of(choice("balanced"), TRACED_LAMP_RAYS, 1, TRACED_FAINT_LAMPS, 2), Pin.of(choice("fast"), TRACED_LAMP_RAYS, 2, TRACED_FAINT_LAMPS, 1))
+			.gate(SettingsModel::traced));
+		add(Setting.toggle(here, "flywheelShadows", FLYWHEEL_SHADOWS).gate(SettingsModel::traced)
+			.gate(store -> store.get(FLYWHEEL_BACKEND) ? null : Text.of(GATE + "flywheel"))
+			.shownWhen(store -> store.modLoaded("flywheel")));
+	}
+
+	private void atmosphere() {
+		Section here = Section.ATMOSPHERE;
+		add(Setting.pinned(here, "sky", Pin.of(choice("vanilla"), SKY, false), Pin.of(choice("aetheris"), SKY, true)).gate(SettingsModel::lighting));
+		// one setting for the game's clouds and Aetheris's (the owner: "there are now two cloud settings"); Aetheris's are
+		// drawn only while the game's are not off, so choosing them switches the game's on as well
+		add(Setting.choice(here, "clouds", store -> List.of(off(), choice("fast"), choice("fancy"), choice("aetheris")),
+			store -> store.get(GameOption.CLOUDS) == 0 ? 0 : store.get(CLOUDS) ? 3 : store.get(GameOption.CLOUDS), (store, choice) -> {
+				store.set(GameOption.CLOUDS, Math.min(choice, 2));
+				if (choice != 0)
+					store.set(CLOUDS, choice == 3);
+			}).writes(CLOUDS)
+			.choiceGate((store, choice) -> choice == 3 ? lighting(store) : null)
+			.resetBy(store -> {
+				store.set(GameOption.CLOUDS, GameOption.CLOUDS.defaultValue);
+				store.set(CLOUDS, CLOUDS.getDefault());
+			}));
+		int[] strengths = {0, 50, 100, 150};
+		add(Setting.steps(here, "lightShafts", VOLUMETRIC, strengths, SettingsModel::strength).gate(SettingsModel::shadows));
+		add(Setting.steps(here, "bloom", BLOOM, strengths, SettingsModel::strength).gate(SettingsModel::lighting));
+		add(Setting.steps(here, "colourGrade", LOOK, new int[] {0, 50, 100}, SettingsModel::strength).gate(SettingsModel::lighting));
+		add(Setting.toggle(here, "portalCrossing", PORTAL_CROSSING).gate(SettingsModel::lighting)
+			.gate(store -> store.get(LOOK) > 0 ? null : Text.of(GATE + "grade")));
+		add(Setting.pinned(here, "exposure", Pin.of(choice("fixed"), AUTO_EXPOSURE, false), Pin.of(choice("automatic"), AUTO_EXPOSURE, true))
+			.gate(SettingsModel::lighting));
+		add(Setting.steps(here, "exposureAdjustment", EXPOSURE_COMPENSATION, range(-20, 20, 5),
+			tenths -> Text.of(VALUE + "stops", String.format(Locale.ROOT, "%+.1f", tenths / 10.0)))
+			.gate(SettingsModel::lighting).gate(store -> store.get(AUTO_EXPOSURE) ? null : Text.of(GATE + "autoExposure")));
+		add(Setting.toggle(here, "netherAtmosphere", NETHER_ATMOSPHERE).gate(SettingsModel::lighting).group("dimensions"));
+		add(Setting.toggle(here, "endAtmosphere", END_ATMOSPHERE).gate(SettingsModel::lighting).group("dimensions"));
+	}
+
+	/** A strength's name: off, subtle (50%), normal (100%, the approved look), high (150%). */
+	private static Text strength(int percent) {
+		return percent == 0 ? off() : choice(percent < 100 ? "subtle" : percent == 100 ? "normal" : "high");
+	}
+
+	private void materials() {
+		Section here = Section.MATERIALS;
+		add(Setting.toggle(here, "builtInPbr", BUILT_IN_PBR).gate(SettingsModel::lighting));
+		add(Setting.pinned(here, "relief", Pin.of(off(), PARALLAX, false), Pin.of(choice("shallow"), PARALLAX, true, PARALLAX_DEPTH, 50),
+			Pin.of(choice("normal"), PARALLAX, true, PARALLAX_DEPTH, 100), Pin.of(choice("deep"), PARALLAX, true, PARALLAX_DEPTH, 150))
+			.gate(SettingsModel::lighting));
+		add(Setting.toggle(here, "reliefShadows", PARALLAX_SHADOWS).gate(SettingsModel::lighting)
+			.gate(store -> store.get(PARALLAX) ? null : Text.of(GATE + "relief")));
+		add(Setting.toggle(here, "waterWaves", WATER_RIPPLES).gate(SettingsModel::lighting));
+		add(Setting.toggle(here, "itemLights", ITEM_LIGHTS).gate(SettingsModel::lamps));
+	}
+
+	private void camera() {
+		Section here = Section.CAMERA;
+		add(Setting.toggle(here, "viewBobbing", GameOption.VIEW_BOBBING));
+		add(Setting.slider(here, "fovEffects", GameOption.FOV_EFFECTS, 0, 100, 5, SettingsModel::percent));
+		add(Setting.slider(here, "distortion", GameOption.SCREEN_EFFECTS, 0, 100, 5, SettingsModel::percent));
+		add(Setting.toggle(here, "lightningFlashes", store -> store.get(GameOption.HIDE_LIGHTNING_FLASHES) == 0,
+			(store, on) -> store.set(GameOption.HIDE_LIGHTNING_FLASHES, on == 0 ? 1 : 0))
+			.resetBy(store -> store.set(GameOption.HIDE_LIGHTNING_FLASHES, 0)));
+		add(Setting.steps(here, "attackIndicator", GameOption.ATTACK_INDICATOR, new int[] {0, 1, 2},
+			kind -> kind == 0 ? off() : Text.of(kind == 1 ? "options.attack.crosshair" : "options.attack.hotbar")));
+		add(Setting.slider(here, "glintSpeed", GameOption.GLINT_SPEED, 0, 100, 5, SettingsModel::percent));
+		add(Setting.slider(here, "glintStrength", GameOption.GLINT_STRENGTH, 0, 100, 5, SettingsModel::percent));
+		add(Setting.toggle(here, "autosaveIndicator", GameOption.AUTOSAVE_INDICATOR));
+	}
+
+	private void advanced() {
+		Section here = Section.ADVANCED;
+		add(Setting.choice(here, "overlay", store -> List.of(choice("hidden"), choice("summary"), choice("fullReport")), SettingStore::overlay,
+			SettingStore::setOverlay).resetBy(store -> store.setOverlay(0)));
+		add(Setting.steps(here, "vramBudget", VRAM_BUDGET_MB, new int[] {0, 4096, 6144, 8192, 12288, 16384, 24576},
+			mb -> mb == 0 ? choice("auto") : Text.of(VALUE + "gigabytes", mb / 1024)));
+		add(Setting.steps(here, "graphics", GameOption.GRAPHICS, new int[] {0, 1, 2},
+			mode -> Text.of(mode == 0 ? "options.graphics.fast" : mode == 1 ? "options.graphics.fancy" : "options.graphics.fabulous"))
+			.choiceGate((store, choice) -> choice == 2 && store.get(ENABLED) ? Text.of(GATE + "fabulous") : null));
+		add(Setting.steps(here, "chunkUpdates", GameOption.CHUNK_UPDATES, new int[] {0, 1, 2},
+			mode -> Text.of(mode == 0 ? "options.prioritizeChunkUpdates.none" : mode == 1 ? "options.prioritizeChunkUpdates.byPlayer" : "options.prioritizeChunkUpdates.nearby")));
+		add(Setting.toggle(here, "flywheelBackend", FLYWHEEL_BACKEND).gate(SettingsModel::vanilla).shownWhen(store -> store.modLoaded("flywheel")));
+		add(Setting.toggle(here, "gpuDebug", GPU_DEBUG));
+	}
+}

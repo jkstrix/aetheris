@@ -81,6 +81,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue ITEM_LIGHTS;
 	// glass, ice and other see-through surfaces given mirrored rays of their own (terrain.GlassMirrors; -Daetheris.glassMirrors=false still turns it off)
 	public static final ModConfigSpec.BooleanValue GLASS_MIRRORS;
+	// the graphics card the first-launch suggestion was last offered for (integration.settings.SuggestionScreen), empty for none yet
+	public static final ModConfigSpec.ConfigValue<String> SUGGESTED_FOR;
 
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -288,6 +290,26 @@ public final class AetherisConfig {
 			.comment("How long the shutter is open, as a percentage of each frame's step of game time: 50 is a film camera's usual half (a 180-degree shutter), 100 smears over the whole step. Needs motionBlur.")
 			.translation("aetheris.options.motionBlurShutter")
 			.defineInRange("motionBlurShutter", 50, 0, 100);
+		QUALITY_PRESET = builder
+			.comment("The video settings screen's quality slider: the position last chosen (0 the vanilla look, 1 low, 2 medium, 3 high, 4 ultra, 5 ray traced), or -1 for none. Only remembered for the screen, which shows Custom once anything has changed since; the settings themselves are the values above.")
+			.translation("aetheris.configuration.qualityPreset")
+			.defineInRange("qualityPreset", -1, -1, 5);
+		FAR_DETAIL = builder
+			.comment("How far from the camera, in blocks, far terrain keeps its full detail (columns one block wide); each coarser level beyond reaches twice as far as the one before. Less draws coarser columns nearer and costs less. Needs farTerrain.")
+			.translation("aetheris.options.farDetail")
+			.defineInRange("farDetail", 384, 16, 2048);
+		ITEM_LIGHTS = builder
+			.comment("Light-giving items lying on the ground or held in item frames give light, as the blocks they would set down do. Needs lightSources.")
+			.translation("aetheris.options.itemLights")
+			.define("itemLights", true);
+		GLASS_MIRRORS = builder
+			.comment("Glass, ice and other see-through surfaces mirror what rays find, as still water does. Needs tracedReflections.")
+			.translation("aetheris.options.glassMirrors")
+			.define("glassMirrors", true);
+		SUGGESTED_FOR = builder
+			.comment("The graphics card (its name and memory) that settings were last suggested for. Settings are suggested again, once, when the card is a different one. Empty: not yet.")
+			.translation("aetheris.configuration.suggestedFor")
+			.define("suggestedFor", "");
 		SPEC = builder.build();
 	}
 

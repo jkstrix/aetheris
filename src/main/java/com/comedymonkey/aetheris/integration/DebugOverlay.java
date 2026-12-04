@@ -53,11 +53,11 @@ public final class DebugOverlay implements LayeredDraw.Layer {
 	}
 
 	/** 0: hidden, 1: the summary, 2: the full report. */
-	static int mode() {
+	public static int mode() {
 		return !AetherisConfig.showOverlay() ? 0 : full ? 2 : 1;
 	}
 
-	static void setMode(int mode) {
+	public static void setMode(int mode) {
 		AetherisConfig.SHOW_OVERLAY.set(mode != 0);
 		full = mode == 2;
 	}

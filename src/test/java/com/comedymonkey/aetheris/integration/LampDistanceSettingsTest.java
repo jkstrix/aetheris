@@ -38,9 +38,8 @@ class LampDistanceSettingsTest {
 		assertEquals("aetheris.options.lampDistance", key);
 		for (String one : new String[] {key, key + ".tooltip", key + ".near", "aetheris.options.blocks"})
 			assertTrue(words.has(one), one);
-		String screen = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/integration/AetherisVideoScreen.java"));
-		assertTrue(screen.contains("\"aetheris.options.lampDistance\"") && screen.contains("AetherisConfig.LAMP_DISTANCE::set"), "on the screen");
-		assertTrue(screen.contains("new OptionInstance.Enum<>(AetherisConfig.LAMP_DISTANCES, Codec.INT), AetherisConfig.lampDistance()"), "by its steps");
+		// on the screen, with lamp lights themselves (Lamp lights: off, near 48, medium 96, far 256), each of its steps
+		assertEquals("lamps", OnTheScreen.row(AetherisConfig.LAMP_DISTANCE).id, "on the screen");
 		// handed to the renderer, rounded to its steps, and no farther than the render distance (twelve chunks for SettingsGiven)
 		assertEquals(128, SettingsGiven.of(AetherisConfig.LAMP_DISTANCE, 120).lampDistance());
 		assertEquals(192, SettingsGiven.of(AetherisConfig.LAMP_DISTANCE, 256).lampDistance(), "no farther than the render distance");

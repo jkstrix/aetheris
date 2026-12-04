@@ -31,8 +31,7 @@ class BentLightSettingsTest {
 		String key = AetherisConfig.TRACED_REFRACTION.getSpec().getTranslationKey();
 		assertTrue(words.has(key), key);
 		assertTrue(words.has(key + ".tooltip"), key + ".tooltip");
-		String screen = Files.readString(SOURCES.resolve("com/comedymonkey/aetheris/integration/AetherisVideoScreen.java"));
-		assertTrue(screen.contains("toggle(\"tracedRefraction\""), "on the video settings screen");
+		assertTrue(OnTheScreen.has(AetherisConfig.TRACED_REFRACTION), "on the video settings screen");
 		assertTrue(SettingsGiven.of(AetherisConfig.TRACED_REFRACTION, true).tracedRefraction(), "handed to the renderer");
 		assertFalse(SettingsGiven.of(AetherisConfig.TRACED_REFRACTION, false).tracedRefraction());
 	}

@@ -36,7 +36,6 @@ class MotionBlurSettingsTest {
 			// the video settings screen shows each setting's tooltip under its key with ".tooltip"
 			assertTrue(words.has(key + ".tooltip"), key + ".tooltip");
 		}
-		String screen = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/integration/AetherisVideoScreen.java"));
-		assertTrue(screen.contains("toggle(\"motionBlur\"") && screen.contains("\"aetheris.options.motionBlurShutter\""), "both are on the video settings screen");
+		assertTrue(OnTheScreen.has(AetherisConfig.MOTION_BLUR) && OnTheScreen.has(AetherisConfig.MOTION_BLUR_SHUTTER), "both are on the video settings screen");
 	}
 }
