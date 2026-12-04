@@ -141,7 +141,9 @@ class TextureUnitsTest {
 		passes.put(TextureUnits.Clouds.class, List.of(build("sky/clouds.frag"), build("sky/clouds.frag", Map.of("CLOUDS_HASHED", "")), build("sky/clouds.frag", floated(Map.of())),
 			build("sky/clouds.frag", light(Map.of())), build("sky/clouds.frag", light(Map.of("CLOUDS_HASHED", "")))));
 		passes.put(TextureUnits.Sky.class, List.of(build("sky/sky.frag"), build("sky/sky.frag", Map.of("SKY_SKIPS", "")), build("sky/sky.frag", Map.of("SKY_FILL", "")),
-			build("sky/sky.frag", light(Map.of("SKY_SKIPS", ""))), build("sky/sky.frag", light(Map.of("SKY_FILL", "")))));
+			build("sky/sky.frag", light(Map.of("SKY_SKIPS", ""))), build("sky/sky.frag", light(Map.of("SKY_FILL", ""))),
+			build("lib/fullscreen.vert", EndAtmosphere.defines(Map.of()), "sky/sky.frag", EndAtmosphere.defines(TerrainRenderer.skyDefines(Map.of()), EndAtmosphere.skyParts())),
+			build("lib/fullscreen.vert", EndAtmosphere.defines(Map.of()), "sky/sky.frag", EndAtmosphere.defines(light(TerrainRenderer.skyDefines(Map.of())), EndAtmosphere.skyParts()))));
 		passes.put(TextureUnits.SkyMarks.class, List.of(build("sky/sky_cover.frag")));
 		passes.put(TextureUnits.Cull.class, List.of(build("cull/sections.comp", CulledLists.defines()), build("cull/parts.comp")));
 		passes.put(TextureUnits.Pyramid.class, List.of(build("cull/pyramid.comp")));

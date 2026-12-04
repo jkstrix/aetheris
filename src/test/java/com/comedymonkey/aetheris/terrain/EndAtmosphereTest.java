@@ -165,6 +165,14 @@ class EndAtmosphereTest {
 		compiles("sky/volumetric.frag", EndAtmosphere.defines(Map.of("AIR_WITHOUT_SUN", ""), "END_AIR"));
 		compiles("sky/air_over.frag", EndAtmosphere.defines(Map.of(), EndAtmosphere.airOverParts()));
 		compiles("sky/air_over.frag", EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of()), EndAtmosphere.airOverParts()));
+		// the End's sky (E3), for the frame and for the float scene in each of its kinds, and under water's fog
+		String[] sky = EndAtmosphere.skyParts();
+		for (Map<String, String> usual : List.of(TerrainRenderer.skyDefines(Map.of()), TerrainRenderer.skyDefines(Map.of(), false),
+			TerrainRenderer.withSceneFloat(TerrainRenderer.skyDefines(Map.of())), TerrainRenderer.withSceneLight(TerrainRenderer.skyDefines(Map.of())))) {
+			compiles("sky/sky.frag", EndAtmosphere.defines(usual, sky));
+			for (String part : sky)
+				compiles("sky/sky.frag", EndAtmosphere.defines(usual, part));
+		}
 	}
 
 	@Test

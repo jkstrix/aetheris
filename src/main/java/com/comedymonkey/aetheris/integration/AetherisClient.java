@@ -709,8 +709,11 @@ public final class AetherisClient {
 		if (controller == null || !controller.drawsTerrain() || mc.level == null)
 			return false;
 		TerrainRenderer renderer = controller.engine().terrainRenderer();
+		// (the ordinary kind; or the End's, which the engine draws in the End with its atmosphere: EndLook.drawsSky)
+		net.minecraft.client.renderer.DimensionSpecialEffects.SkyType type = mc.level.effects().skyType();
 		if (!AetherisConfig.SKY.get() || !AetherisConfig.ENGINE_LIGHTING.get()
-			|| mc.level.effects().skyType() != net.minecraft.client.renderer.DimensionSpecialEffects.SkyType.NORMAL) {
+			|| type != net.minecraft.client.renderer.DimensionSpecialEffects.SkyType.NORMAL
+				&& !(type == net.minecraft.client.renderer.DimensionSpecialEffects.SkyType.END && EndLook.drawsSky(mc))) {
 			renderer.skyNotDrawn();
 			return false;
 		}

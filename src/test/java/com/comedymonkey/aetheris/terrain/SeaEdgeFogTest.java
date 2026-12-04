@@ -50,16 +50,19 @@ class SeaEdgeFogTest {
 		String before = Files.readString(GOLDEN.resolve("sky-sky.frag.txt")).replace("\r\n", "\n");
 		assertFalse(before.contains("SEA_EDGE_FOG"), "the text kept from before knows nothing of the switch");
 		assertTrue(now.contains("#ifdef SEA_EDGE_FOG"));
-		assertEquals(before, withoutSeaEdgeFog(now));
-		// and the renderer builds no sky without asking the switch: every sky pass goes through skyDefines
+		// (the End's atmosphere's parts taken out as well, whose text EndAtmosphereTest holds)
+		assertEquals(before, withoutSeaEdgeFog(withoutTheEnd(now)));
+		// and the renderer builds no sky without asking the switch: every sky pass goes through skyDefines (the End's
+		// variants as well, within EndAtmosphere.defines)
 		String renderer = Files.readString(MAIN.resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java")),
 			cover = Files.readString(MAIN.resolve("com/comedymonkey/aetheris/terrain/SkyCover.java"));
 		for (String java : List.of(renderer, cover)) {
-			int built = count(java, Pattern.quote("process(\"sky/sky.frag\", shaders, ")), asked = count(java, Pattern.quote("process(\"sky/sky.frag\", shaders, ") + "(?:withScene\\(|TerrainRenderer\\.withScene\\()?(?:TerrainRenderer\\.)?skyDefines\\(");
+			int built = count(java, Pattern.quote("process(\"sky/sky.frag\", shaders, ")), asked = count(java, Pattern.quote("process(\"sky/sky.frag\", shaders, ")
+				+ "(?:EndAtmosphere\\.defines\\()?(?:withScene\\(|TerrainRenderer\\.withScene\\()?(?:TerrainRenderer\\.)?skyDefines\\(");
 			assertTrue(built > 0);
 			assertEquals(built, asked);
 		}
-		assertEquals(2, count(renderer, Pattern.quote("process(\"sky/sky.frag\", shaders, ")));
+		assertEquals(4, count(renderer, Pattern.quote("process(\"sky/sky.frag\", shaders, ")));
 		assertEquals(4, count(cover, Pattern.quote("process(\"sky/sky.frag\", shaders, ")));
 	}
 
@@ -217,6 +220,34 @@ class SeaEdgeFogTest {
 			double share = window(direction[1]) * (1 - dark);
 			return new double[] {mix(water[0], sky[0], share), mix(water[1], sky[1], share), mix(water[2], sky[2], share)};
 		}
+	}
+
+	/**
+	 * The text with every part of the End's atmosphere's taken out ({@code #ifdef END_...}, what it holds and the directives,
+	 * what stands in its {@code #else} kept), as the shader is built anywhere but in the End's variants.
+	 */
+	private static String withoutTheEnd(String text) {
+		List<String> kept = new ArrayList<>();
+		java.util.Deque<boolean[]> open = new java.util.ArrayDeque<>();
+		for (String line : text.split("\n", -1)) {
+			String bare = line.trim();
+			boolean keeping = open.stream().allMatch(frame -> frame[1]);
+			if (bare.matches("#ifdef END_[A-Z_]+")) {
+				open.push(new boolean[] {true, false});
+				continue;
+			}
+			if (bare.startsWith("#if")) {
+				open.push(new boolean[] {false, true});
+			} else if (bare.startsWith("#else") && !open.isEmpty() && open.peek()[0]) {
+				open.peek()[1] = true;
+				continue;
+			} else if (bare.startsWith("#endif") && !open.isEmpty() && open.pop()[0]) {
+				continue;
+			}
+			if (keeping)
+				kept.add(line);
+		}
+		return String.join("\n", kept);
 	}
 
 	/** The text with every {@code #ifdef SEA_EDGE_FOG} part taken out, with what is nested in it. */

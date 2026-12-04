@@ -13,6 +13,14 @@ const vec3 END_LUMA = vec3(0.299, 0.587, 0.114);
 // in it, so nothing jumps when it starts again.
 const float END_CLOCK = 180.0;
 
+// A colour as the screen shows it, taken back to light by the curve undone (as lib/lighting.glsl's toScreen fits it, the
+// exposure and then the gamma): the air and the sky give their colours as the screen is to show them, and keep that look at
+// any exposure.
+vec3 endLightOf(vec3 screen) {
+	vec3 c = pow(clamp(screen, 0.0, 0.98), vec3(2.2));
+	return -log(1.0 - c) / max(uTime.z, 1.0e-3);
+}
+
 // Whether a G-buffer light level's glow (its third number) is the mark of the End portal's or gateway's surface.
 bool endPortalMark(float glow) {
 	return glow > 0.988 && glow < 0.996;

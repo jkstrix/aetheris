@@ -1,5 +1,7 @@
 package com.comedymonkey.aetheris.integration;
 
+import com.comedymonkey.aetheris.terrain.EndAtmosphere;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.level.Level;
 
@@ -22,5 +24,13 @@ final class EndLook {
 	 */
 	static boolean on(Minecraft mc) {
 		return AetherisConfig.SPEC.isLoaded() && AetherisConfig.END_ATMOSPHERE.get() && AetherisConfig.ENGINE_LIGHTING.get() && inEnd(mc);
+	}
+
+	/**
+	 * Whether the engine draws the End's sky in the game's place (terrain.EndAtmosphere, E3): the look drawn, with its sky's
+	 * switch on. The game's own End sky, its tiled stars, is then not drawn.
+	 */
+	static boolean drawsSky(Minecraft mc) {
+		return EndAtmosphere.SKY && on(mc);
 	}
 }

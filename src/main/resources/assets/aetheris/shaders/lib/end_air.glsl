@@ -30,12 +30,6 @@ const float END_ISLANDS = 72.0, END_THIN = 55.0;
 const vec3 END_AIR_NEAR = vec3(0.105, 0.092, 0.135), END_AIR_LAVENDER = vec3(0.30, 0.27, 0.42), END_AIR_CYAN = vec3(0.30, 0.52, 0.62),
 	END_AIR_FAR = vec3(0.62, 0.74, 0.92), END_AIR_VOID = vec3(0.004, 0.022, 0.030);
 
-// A colour as the screen shows it, taken back to light by the curve undone (as lib/lighting.glsl's toScreen fits it).
-vec3 endLightOf(vec3 screen) {
-	vec3 c = pow(clamp(screen, 0.0, 0.98), vec3(2.2));
-	return -log(1.0 - c) / max(uTime.z, 1.0e-3);
-}
-
 // The way the haze's brighter side lies, turning about the sky once round in the clock's 180 seconds, a little above the
 // horizon.
 vec3 endGlowWay() {

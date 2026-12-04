@@ -862,8 +862,13 @@ public final class TerrainRenderer implements AutoCloseable {
 		end.register(resolveProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, End",
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(resolveDefines(), resolveEnd)).source())));
-		this.skyProgram =device.createProgram(ProgramDesc.graphics("sky/sky", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+		this.skyProgram = device.createProgram(ProgramDesc.graphics("sky/sky", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("sky/sky.frag", shaders, skyDefines(Map.of())).source()));
+		// (and the End's sky, in the End with its atmosphere, drawn whole: EndAtmosphere)
+		String[] skyEnd = EndAtmosphere.skyParts();
+		end.register(skyProgram, skyEnd, () -> device.createProgram(ProgramDesc.graphics("sky/sky, End",
+			GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
+			GlslPreprocessor.process("sky/sky.frag", shaders, EndAtmosphere.defines(skyDefines(Map.of()), skyEnd)).source())));
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
 		this.volumetricProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("sky/volumetric.frag", shaders, HAZE_FROM_SKY ? Map.of("HAZE_FROM_SKY", "") : Map.of()).source()));
@@ -901,6 +906,9 @@ public final class TerrainRenderer implements AutoCloseable {
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withScene(resolveDefines()), resolveEnd)).source())));
 			this.skySceneProgram = device.createProgram(ProgramDesc.graphics("sky/sky, float scene", fullscreen,
 				GlslPreprocessor.process("sky/sky.frag", shaders, withScene(skyDefines(Map.of()))).source()));
+			end.register(skySceneProgram, skyEnd, () -> device.createProgram(ProgramDesc.graphics("sky/sky, float scene, End",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
+				GlslPreprocessor.process("sky/sky.frag", shaders, EndAtmosphere.defines(withScene(skyDefines(Map.of())), skyEnd)).source())));
 			this.cloudsSceneProgram = device.createProgram(ProgramDesc.graphics("sky/clouds, float scene", fullscreen,
 				GlslPreprocessor.process("sky/clouds.frag", shaders, withScene(CLOUD_PATTERN ? Map.of() : Map.of("CLOUDS_HASHED", ""))).source()));
 			this.volumetricSceneProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene", fullscreen,
@@ -2071,14 +2079,20 @@ public final class TerrainRenderer implements AutoCloseable {
 		// float scene holding light the look's table, at a unit no scope saves: LookTable)
 		GfxDevice.StateScope scope = device.preserveState(SkyCover.ON ? 1 : 0);
 		try {
-			skyDrawn = true;
+			// (the End's sky, in the End with its atmosphere, leaves reflections the colours they had there before: EndAtmosphere)
+			boolean endSky = end.drawsSky();
+			skyDrawn = !endSky;
 			writeUniforms(view, 0);
 			timings.begin(SKY);
 			device.pushDebugGroup("sky");
 			// (into the frame and the float scene together, where the frame will take it: the sky comes before the frame's
 			// first solid pass, so it is the frame's main view if nothing of the world has been drawn in the frame yet)
 			boolean scene = SCENE_FLOAT && settings.engineLighting() && !layerShown() && !panoramic && !motionViews.taken() && targets.fits(view);
-			skyCover.drawSky(scene ? skySceneProgram : skyProgram, targets.pyramid, uniforms, layerSampler, scene ? frameSceneTarget(view) : null, scene);
+			if (endSky)
+				// (drawn whole: SkyCover's own passes are the normal sky's)
+				device.drawFullscreen(end.swap(scene ? skySceneProgram : skyProgram), scene ? frameSceneTarget(view) : null, scene ? lookTable.with(List.of()) : List.of(), uniforms);
+			else
+				skyCover.drawSky(scene ? skySceneProgram : skyProgram, targets.pyramid, uniforms, layerSampler, scene ? frameSceneTarget(view) : null, scene);
 			device.popDebugGroup();
 			timings.end(SKY);
 		} finally {

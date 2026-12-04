@@ -47,6 +47,13 @@ public final class EndAtmosphere implements AutoCloseable {
 	 * variant). Read with the setting Light in the Air, as the walk under a sun is.
 	 */
 	public static final boolean AIR = part("aetheris.endAir");
+	/**
+	 * E3, the sky, not space ({@code -Daetheris.endSky}): the engine draws the End's sky in the place of the game's tiled stars
+	 * (integration.AetherisClient.sky), a sky of its own kind (lib/end_sky.glsl): a deep, dim gradient darkest overhead with no
+	 * stars; vast, slow ribbons of faint light high up that fold over themselves and drift against the way they lean; a weak
+	 * glow along the horizon, lavender to cyan, which the air fades into. Reflections keep the colours they had in the End.
+	 */
+	public static final boolean SKY = part("aetheris.endSky");
 
 	/** The define of every End variant: the frame block's End members, and lib/end.glsl. */
 	static final String END = "END_ATMOSPHERE";
@@ -118,6 +125,19 @@ public final class EndAtmosphere implements AutoCloseable {
 	 */
 	static String[] gradeParts() {
 		return LIGHT ? new String[] {"END_GRADE"} : new String[0];
+	}
+
+	/** The parts the sky (sky/sky.frag, drawn whole) is built with in the End. */
+	static String[] skyParts() {
+		List<String> parts = new ArrayList<>();
+		if (SKY)
+			parts.add("END_SKY");
+		return parts.toArray(String[]::new);
+	}
+
+	/** Whether the engine draws the End's sky this frame (E3), in the place of the game's. */
+	public boolean drawsSky() {
+		return on && SKY;
 	}
 
 	/** The parts the laying of the light in the air over the frame by depth (sky/air_over.frag) is built with in the End. */

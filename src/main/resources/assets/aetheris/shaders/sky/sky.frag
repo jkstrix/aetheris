@@ -4,6 +4,10 @@
 
 #include "lib/terrain_frame.glsl"
 #include "lib/sky.glsl"
+#ifdef END_SKY
+// In the End with its atmosphere (work list O6, E3): a sky of its own kind in the place of the game's stars
+#include "lib/end_sky.glsl"
+#endif
 
 in vec2 vScreen;
 
@@ -45,12 +49,20 @@ void main() {
 	vec4 far = uInverseViewProjection * vec4(vec3(vScreen, 1.0) * 2.0 - 1.0, 1.0);
 	vec3 direction = normalize(far.xyz / far.w);
 	// fitted to the screen as the terrain is (lib/lighting.glsl, toScreen), so the two meet at the horizon
+#ifdef END_SKY
+	// (the End's, as the screen shows it, and the light that stands for, for the float scene: lib/end_sky.glsl)
+	vec3 colour = endSky(direction);
+#ifdef SCENE_LIGHT
+	vec3 light = endLightOf(colour);
+#endif
+#else
 #ifdef SCENE_LIGHT
 	// (the sky's light kept, for what of it is above what the screen can show: the sun's glare, lib/screen_fit.glsl)
 	vec3 light = skyLight(direction);
 	vec3 colour = lookNightSky(lookTwilightSky(lookSkyColour(pow(1.0 - exp(-light * uTime.z), vec3(1.0 / 2.2)), direction), direction), direction);
 #else
 	vec3 colour = lookNightSky(lookTwilightSky(lookSkyColour(pow(1.0 - exp(-skyLight(direction) * uTime.z), vec3(1.0 / 2.2)), direction), direction), direction);
+#endif
 #endif
 #ifdef SEA_EDGE_FOG
 	// Seen from under water, the sky is what is left where the world drawn has ended: past the game's chunks and the far
