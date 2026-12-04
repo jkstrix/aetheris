@@ -1652,6 +1652,15 @@ None of it is in the way. From the old open items.
 their first look (`01285b3`: lava falls and the lava top keep their own brightness through the fog at every distance,
 never a silhouette or dark patches; netherrack glows faintly, the floor at 60%, never pitch black). Built N1 to N7
 (`043b37a` to `2de46c3`), behind the Nether Atmosphere setting, on by default at the owner's word (2026-12-04).
+Then, the same day, from the owner's atmosphere brief ("the atmosphere currently behaves like a uniform orange fog volume
+... the goal is making the environment feel hostile"): the layered atmosphere (`1d7334d`, `NetherAtmosphere.LAYERED`):
+charcoal and maroon ash darkening into purple-black with distance, lava's light gathered in pools round the lava, smoke
+under the roof and over lava seas lit from below, and the air laid over distant lava so a lava sea no longer stands out
+of the haze. The lava rule changed with it, at the owner's word: lava darkens with distance through the air and the fog
+but always keeps a faint glow (nothing over it within 16 blocks, the air eased in to 48, capped at 0.6; the fog capped at
+0.6); lava's surface and colours untouched. Seen in their game ("That's much better") and on by default at their word
+(`-Daetheris.netherLayered=false` gives the air as it was). Also that day: glass and water in the Nether lit with its
+darkness floor (`d207812`).
 
 **O4 and O6 brought forward** (the owner, 2026-12-03, after first deferring them): the Nether and the End are built
 now from their plans (`docs/analysis/2026-12-03-nether-atmosphere-plan.md`, `...-end-atmosphere-plan.md`), whose

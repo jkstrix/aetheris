@@ -90,7 +90,8 @@ public final class NetherAtmosphere implements AutoCloseable {
 	 */
 	public static final boolean GRADE = part("aetheris.netherGrade");
 	/**
-	 * The layered atmosphere ({@code -Daetheris.netherLayered=true}, off until the owner has seen it; the owner's brief of
+	 * The layered atmosphere ({@code -Daetheris.netherLayered}, on: the owner, 2026-12-04, having seen it, "That's much better",
+	 * "Yes, make default"; {@code =false} gives the Nether's air as it was before; the owner's brief of
 	 * 2026-12-04: "the atmosphere currently behaves like a uniform orange fog volume ... the goal is making the environment
 	 * feel hostile"). In the Nether's air (lib/nether_air.glsl): the ash a thin charcoal and deep maroon, darker and greyer
 	 * with distance into purple-black; lava's light in the air gathered close round the lava, so caverns away from it stay
@@ -100,7 +101,7 @@ public final class NetherAtmosphere implements AutoCloseable {
 	 * the fog, but the light getting fainter as it gets further away"); near the eye nothing lies over it, and lava's own
 	 * surface and colours are as they are.
 	 */
-	public static final boolean LAYERED = Boolean.getBoolean("aetheris.netherLayered");
+	public static final boolean LAYERED = part("aetheris.netherLayered");
 	/** How far up over lava, and to each side, the regions that may be bent reach in the Nether with the heat shimmer, in blocks. */
 	static final float BEND_UP = 12, BEND_ASIDE = 3;
 
