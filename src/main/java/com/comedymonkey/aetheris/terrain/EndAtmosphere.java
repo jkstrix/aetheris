@@ -105,6 +105,12 @@ public final class EndAtmosphere implements AutoCloseable {
 	 * discharges.
 	 */
 	public static final boolean FIGHT = part("aetheris.endFight");
+	/**
+	 * E8, particles ({@code -Daetheris.endParticles}): ancient dust, drifting energy sparks and floating motes in violet, cyan
+	 * and white, and during the fight sparks drawn up towards the storm; the game's own particle types on the client alone,
+	 * within about 32 blocks, a few a tick (integration.EndParticles).
+	 */
+	public static final boolean PARTICLES = part("aetheris.endParticles");
 
 	/** The define of every End variant: the frame block's End members, and lib/end.glsl. */
 	static final String END = "END_ATMOSPHERE";

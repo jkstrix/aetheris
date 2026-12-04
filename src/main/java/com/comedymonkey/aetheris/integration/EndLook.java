@@ -191,12 +191,14 @@ final class EndLook {
 	}
 
 	/**
-	 * Once a client tick: whether the dragon is dead, looked for every two seconds while the island's centre is loaded, by the
+	 * Once a client tick: what drifts in the air (EndParticles); and whether the dragon is dead, looked for every two seconds while the island's centre is loaded, by the
 	 * exit portal there: open (its portal blocks in place) once the dragon is dead, closed while it lives and from the moment
 	 * it is summoned again. Elsewhere the last seen is kept; in a world newly entered the dragon is taken to be alive until
 	 * seen otherwise.
 	 */
 	static void tick(Minecraft mc) {
+		// (what drifts in the air, E8)
+		EndParticles.tick(mc, fight);
 		if (mc.level != lookedIn) {
 			lookedIn = mc.level;
 			dragonDead = false;
