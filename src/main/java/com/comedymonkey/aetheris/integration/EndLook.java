@@ -18,10 +18,16 @@ import net.minecraft.world.level.block.Blocks;
  */
 final class EndLook {
 	/**
+	 * How strong the dragon fight's effects are (E7): its charged fog, its vortex, its turbulence, its sparks, and how much
+	 * wilder it makes the storm, all as a share of their strength as first built. The owner, 2026-12-04, after seeing them:
+	 * dialled down 30%.
+	 */
+	static final float FIGHT_STRENGTH = 0.7f;
+	/**
 	 * The storm's moods (decision 1, the owner's of 2026-12-03): brooding once the dragon is dead, furious while it lives (and
 	 * again if it is summoned once more), and at its wildest while it is fought (E7).
 	 */
-	static final float BROODING = 0.15f, ALIVE = 0.7f, FIGHTING = 1;
+	static final float BROODING = 0.15f, ALIVE = 0.7f, FIGHTING = ALIVE + (1 - ALIVE) * FIGHT_STRENGTH;
 	/** How long the storm takes to go round once, in seconds, brooding and at its wildest. */
 	private static final double TURN_BROODING = 280, TURN_WILDEST = 95;
 	/** How quickly the mood follows the dragon, in seconds (it eases, never changing in a frame). */
@@ -121,7 +127,10 @@ final class EndLook {
 			fight += ((fighting ? 1 : 0) - fight) * (float) (1 - Math.exp(-step / FIGHT_EASE));
 			turn = (float) ((turn + step / turnSeconds(mood)) % 1.0);
 		}
-		EndStorm.Lit lit = EndAtmosphere.STORM ? EndStorm.lit(now, mood) : null;
+		// Lightning only during the dragon fight (the owner, 2026-12-04): the storm's bolts, their flashes and their thunder
+		// while the dragon's boss bar is shown, and none otherwise; the storm itself goes on turning
+		boolean striking = EndAtmosphere.STORM && fighting;
+		EndStorm.Lit lit = striking ? EndStorm.lit(now, mood) : null;
 		flashing = false;
 		if (lit != null) {
 			EndStorm.Bolt bolt = lit.bolt();
@@ -149,14 +158,14 @@ final class EndLook {
 			end.setFlash(0, 1, 0, 0, false);
 		}
 		// Thunder with the storm (decision 4), for each bolt as it strikes, the storm's switch and its own on: EndThunder
-		EndStorm.Bolt newest = EndAtmosphere.STORM ? EndStorm.newest(now, mood) : null;
+		EndStorm.Bolt newest = striking ? EndStorm.newest(now, mood) : null;
 		if (newest != null && newest.start() > lastThundered) {
 			// (not for bolts that struck before this frame's step began: coming back to the End, or a clock held still)
 			if (EndAtmosphere.THUNDER && !clockHeld() && newest.start() >= now - step - 0.05)
 				EndThunder.strike(mc, newest);
 			lastThundered = newest.start();
 		}
-		end.setMoment(mood, fight, mc.options.screenEffectScale().get().floatValue(), turn);
+		end.setMoment(mood, fight * FIGHT_STRENGTH, mc.options.screenEffectScale().get().floatValue(), turn);
 	}
 
 	/**
@@ -198,7 +207,7 @@ final class EndLook {
 	 */
 	static void tick(Minecraft mc) {
 		// (what drifts in the air, E8)
-		EndParticles.tick(mc, fight);
+		EndParticles.tick(mc, fight * FIGHT_STRENGTH);
 		if (mc.level != lookedIn) {
 			lookedIn = mc.level;
 			dragonDead = false;

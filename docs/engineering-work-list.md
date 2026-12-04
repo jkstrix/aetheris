@@ -1700,6 +1700,19 @@ owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`)
   `endFarHaze`, `endFight`, `endParticles`); with the setting off every shader file is its text from before
   (EndAtmosphereTest) and the approved looks' files their bytes. Not yet seen in the game: the owner looks at the plan's
   places, and the bench measures it against the 0.8 ms budget.
+  - **The owner's first look, 2026-12-04 (evening), and what was changed for it.** On by default at their word. Then:
+    - *"the dragon fight effects need dialling down 30%"*: `EndLook.FIGHT_STRENGTH` 0.7 scales everything the fight
+      does (charged fog, vortex, turbulence, sparks, and how much wilder the storm gets).
+    - *"lightning should only be happening during the dragon fight"*: the storm's bolts, their flashes and their thunder
+      only while the dragon's boss bar is shown; the storm itself goes on turning, and its magenta discharges (cloud
+      glow, more the wilder it is) are left as they were.
+    - Far islands drawn as flat slabs with a ragged fringe under them: far terrain's mesher took a column's lowest run to
+      go on down for ever and drew no side towards an empty column, so an island over the void had its top and the
+      steps across it alone. Now, in the End (`FarMesher.mesh(tiles, voidBelow)`, from `RendererSettings.end`), the
+      lowest run ends at its bottom: undersides, flanks down to the real bottom (towards empty columns of tiles that
+      are there), and curtains no lower than the island. Not changed: coarse levels still thin small islands
+      (`FarReducer`'s two-of-four rule), and with no rough stand-in in the End (`RoughPass`) ground not yet generated
+      is still missing until it is.
 
 ---
 
