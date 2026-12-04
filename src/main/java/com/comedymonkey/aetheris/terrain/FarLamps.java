@@ -599,10 +599,23 @@ public final class FarLamps implements AutoCloseable {
 	/** The built lamps' texture as the shaders are to have it (marks put in), and whether it has changed since it was sent. */
 	private ByteBuffer lampBytes;
 	private boolean lampsDirty;
-	/** Whether the grid's lists have been sorted again since it was sent (and whether a lamp was marked before, for finding which have changed kind). */
+	/**
+	 * Which rows of the grid have lists sorted again since it was sent (only those are sent again), and whether any have;
+	 * and whether a lamp was marked before, for finding which have changed kind.
+	 */
+	private boolean[] gridDirtyRows = new boolean[0];
 	private boolean gridDirty;
 	private boolean[] wasMarked = new boolean[0];
 	private GpuTexture gridTexture, lampTexture;
+	/**
+	 * A finished grid on its way in (the owner, 2026-12-04: hitches as chunks load; sending a new grid whole took up to 8 ms
+	 * of a frame): sent into the second grid texture {@link #SLICE_ROWS} rows a frame, how many sent so far, and once it is
+	 * all there the two grid textures swap and it is taken. So no frame sends more than a slice of it, and a texture the GPU
+	 * may still be reading is never written while the new grid goes in.
+	 */
+	private Built incoming;
+	private int incomingSent;
+	private GpuTexture backGrid;
 	private TextureBinding gridBinding, lampBinding;
 	/** The lamps whose reach is marked (negative: one of the 63; nought: left out for now), to be put back. */
 	private int[] marked = new int[64];
@@ -674,13 +687,8 @@ public final class FarLamps implements AutoCloseable {
 		shown = Boolean.getBoolean("aetheris.farLampsShown");
 		this.distance = distance;
 		this.lightRange = lightRange;
-		boolean taken = false;
 		if (pending != null && pending.isDone())
-			{
-				com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_UPLOAD);
-				taken = take();
-				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_UPLOAD);
-			}
+			receive();
 		framesSinceGather++;
 		double ax = cameraX - anchorX, ay = cameraY - anchorY, az = cameraZ - anchorZ;
 		boolean urgent = distance != gatheredDistance;
@@ -707,11 +715,15 @@ public final class FarLamps implements AutoCloseable {
 				builds++;
 				pending = CompletableFuture.supplyAsync(() -> build(input), executor != null ? executor : worker());
 				if (pending.isDone())
-					taken |= take();
+					receive();
 			} else {
 				generationMarked = Integer.MIN_VALUE;
 			}
 		}
+		// a slice of the grid on its way in, and once it is all there, it is taken
+		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_UPLOAD);
+		boolean taken = sendIncoming();
+		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_UPLOAD);
 		// an added light's colour changed (a flicker, a lamp warming up): put in place, by its place in the list
 		if (built != null && added != coloursFrom && sameAdded(added, addedGeneration)) {
 			for (int a = 0; a < Math.min(added.length / AddedLights.NUMBERS, built.addedIds.length); a++) {
@@ -740,11 +752,20 @@ public final class FarLamps implements AutoCloseable {
 		}
 		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_UPLOAD);
 		if (gridDirty && gridTexture != null) {
-			device.writeTexture(gridTexture, 0, built.grid.clear());
+			// (only the rows with lists sorted again: most choosings change a lamp or two, whose lists lie in a row or two)
+			for (int row = 0; row < built.gridRows; row++) {
+				if (!gridDirtyRows[row])
+					continue;
+				int to = row;
+				while (to < built.gridRows && gridDirtyRows[to])
+					gridDirtyRows[to++] = false;
+				device.writeTextureRows(gridTexture, row, to - row, rows(built.grid, row, to));
+				row = to;
+			}
 			gridDirty = false;
 		}
 		if (lampsDirty && lampTexture != null) {
-			device.writeTexture(lampTexture, 0, lampBytes.clear());
+			device.writeTextureRows(lampTexture, 0, built.lampRows, lampBytes.clear());
 			lampsDirty = false;
 		}
 		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_UPLOAD);
@@ -778,6 +799,9 @@ public final class FarLamps implements AutoCloseable {
 			}
 			for (int k = 0; k < slots; k++)
 				grid.putFloat((first + k) * 4, k == far ? 0 : ids[k] + 1);
+			// (the rows its texels lie in, to be sent again: four floats a texel)
+			for (int row = (first >> 2) / TEXELS_WIDE, last = ((first + Math.max(slots, 1) - 1) >> 2) / TEXELS_WIDE; row <= last; row++)
+				gridDirtyRows[row] = true;
 		}
 	}
 
@@ -788,39 +812,76 @@ public final class FarLamps implements AutoCloseable {
 		return built.input.addedGeneration == addedGeneration || built.input.addedCount == added.length / AddedLights.NUMBERS;
 	}
 
-	/** Takes a finished build: sends its grid, and its lamps once marked. Whether it was taken. */
-	private boolean take() {
+	/** How many rows of a new grid are sent a frame: 512 KB (a row is 4096 texels of four floats). */
+	static final int SLICE_ROWS = 8;
+
+	/** A finished build has come: it is on its way in from now ({@link #sendIncoming}), in place of any still on its way. */
+	private void receive() {
 		Built next;
 		try {
 			next = pending.join();
 		} catch (CompletionException e) {
 			LOGGER.warn("The far lamps' grid could not be built ({}); the last one stands", String.valueOf(e.getCause()));
 			pending = null;
-			return false;
+			return;
 		}
 		pending = null;
-		if (gridTexture == null || gridTexture.height() != next.gridRows) {
-			if (gridTexture != null)
-				gridTexture.close();
-			gridTexture = device.createTexture(TextureDesc.of("far lamps' grid", TEXELS_WIDE, next.gridRows, TextureFormat.RGBA32F, MemoryCategory.FRAME));
-			gridBinding = null;
+		incoming = next;
+		incomingSent = 0;
+		backGrid = roomy(backGrid, next.gridRows, "far lamps' grid");
+	}
+
+	/**
+	 * Sends the next slice of the grid on its way in; once it is all there, the grid textures swap and the build is taken.
+	 * Whether a build was taken.
+	 */
+	private boolean sendIncoming() {
+		if (incoming == null)
+			return false;
+		int rows = Math.min(SLICE_ROWS, incoming.gridRows - incomingSent);
+		if (rows > 0) {
+			device.writeTextureRows(backGrid, incomingSent, rows, rows(incoming.grid, incomingSent, incomingSent + rows));
+			incomingSent += rows;
 		}
-		if (lampTexture == null || lampTexture.height() != next.lampRows) {
-			if (lampTexture != null)
-				lampTexture.close();
-			lampTexture = device.createTexture(TextureDesc.of("far lamps", TEXELS_WIDE, next.lampRows, TextureFormat.RGBA32F, MemoryCategory.FRAME));
-			lampBinding = null;
-		}
+		if (incomingSent < incoming.gridRows)
+			return false;
+		GpuTexture shown = gridTexture;
+		gridTexture = backGrid;
+		backGrid = shown;
+		gridBinding = null;
+		Built next = incoming;
+		incoming = null;
+		lampTexture = roomy(lampTexture, next.lampRows, "far lamps");
+		lampBinding = null;
 		built = next;
 		lampBytes = next.lamps;
 		markedCount = 0;
 		coloursFrom = next.input.addedFrom;
-		// (both sent once marked, this frame)
-		gridDirty = true;
+		// (its grid is sent already; its lamps are sent once marked, this frame, and the rows of any lists sorted again)
+		gridDirtyRows = new boolean[next.gridRows];
+		gridDirty = false;
 		lampsDirty = true;
 		takenAt = System.nanoTime();
 		lastBuildMillis = next.buildNanos / 1.0e6;
 		return true;
+	}
+
+	/**
+	 * A texture of at least {@code rows} rows: {@code texture} if it has them and is not more than twice as many again,
+	 * otherwise a new one with a quarter more to spare, so that a grid a little larger than the last is sent into the same
+	 * texture rather than one made for it (making and dropping one each build was part of the hitches).
+	 */
+	private GpuTexture roomy(GpuTexture texture, int rows, String label) {
+		if (texture != null && texture.height() >= rows && texture.height() <= rows * 2 + 16)
+			return texture;
+		if (texture != null)
+			texture.close();
+		return device.createTexture(TextureDesc.of(label, TEXELS_WIDE, rows + rows / 4 + 4, TextureFormat.RGBA32F, MemoryCategory.FRAME));
+	}
+
+	/** Rows {@code from} to {@code to} of a grid or lamps' bytes, as a buffer of their own. */
+	private static ByteBuffer rows(ByteBuffer bytes, int from, int to) {
+		return bytes.duplicate().limit(to * TEXELS_WIDE * 16).position(from * TEXELS_WIDE * 16).slice();
 	}
 
 	/**
@@ -982,8 +1043,11 @@ public final class FarLamps implements AutoCloseable {
 			gridTexture.close();
 		if (lampTexture != null)
 			lampTexture.close();
-		gridTexture = lampTexture = null;
+		if (backGrid != null)
+			backGrid.close();
+		gridTexture = lampTexture = backGrid = null;
 		gridBinding = lampBinding = null;
+		incoming = null;
 	}
 
 	/** Whether the shaders have a grid to read this frame. */

@@ -849,6 +849,28 @@ public final class Gl46Device implements GfxDevice {
 	}
 
 	@Override
+	public void writeTextureRows(GpuTexture texture, int y, int rows, ByteBuffer pixels) {
+		boolean floats = texture.format() == TextureFormat.RGBA32F;
+		int width = texture.width(), bytes = floats ? 16 : 4;
+		if (y < 0 || rows <= 0 || y + rows > texture.height())
+			throw new IllegalArgumentException(texture.label() + ": rows " + y + " to " + (y + rows) + " of " + texture.height());
+		if (pixels.remaining() < width * rows * bytes)
+			throw new IllegalArgumentException(texture.label() + " rows " + y + " to " + (y + rows) + " need " + width * rows * bytes + " bytes, given " + pixels.remaining());
+		int[] names = {GL12.GL_UNPACK_ROW_LENGTH, GL12.GL_UNPACK_SKIP_PIXELS, GL12.GL_UNPACK_SKIP_ROWS, GL11.GL_UNPACK_ALIGNMENT};
+		int[] defaults = {0, 0, 0, 1}, previous = new int[names.length];
+		int previousBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
+		for (int i = 0; i < names.length; i++) {
+			previous[i] = GL11.glGetInteger(names[i]);
+			GL11.glPixelStorei(names[i], defaults[i]);
+		}
+		GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
+		GL45.glTextureSubImage2D(id(texture), 0, 0, y, width, rows, GL11.GL_RGBA, floats ? GL11.GL_FLOAT : GL11.GL_UNSIGNED_BYTE, pixels);
+		GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, previousBuffer);
+		for (int i = 0; i < names.length; i++)
+			GL11.glPixelStorei(names[i], previous[i]);
+	}
+
+	@Override
 	public void clearColor(GpuFramebuffer target, int index, float red, float green, float blue, float alpha) {
 		// a clear obeys the scissor box and the colour mask, either of which the game may have left set
 		boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);

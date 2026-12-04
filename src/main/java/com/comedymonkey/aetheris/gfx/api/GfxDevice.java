@@ -107,6 +107,13 @@ public interface GfxDevice extends ComputeDevice {
 	 */
 	void writeTexture(GpuTexture texture, int level, ByteBuffer pixels);
 
+	/**
+	 * Fills rows {@code y} to {@code y + rows} of an RGBA8 or RGBA32F texture's first level, as {@link #writeTexture}
+	 * fills a whole level: {@code pixels} holds those rows alone, from its position. So that a large texture can be sent a
+	 * piece at a time, a few frames running, rather than all in one frame (terrain.FarLamps' grid).
+	 */
+	void writeTextureRows(GpuTexture texture, int y, int rows, ByteBuffer pixels);
+
 	/** Fills one colour texture of a framebuffer with a value. */
 	void clearColor(GpuFramebuffer target, int index, float red, float green, float blue, float alpha);
 

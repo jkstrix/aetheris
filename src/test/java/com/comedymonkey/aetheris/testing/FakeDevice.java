@@ -396,7 +396,7 @@ public final class FakeDevice implements GfxDevice {
 
 	public final List<Draw> draws = new ArrayList<>();
 
-	public int fullscreenDraws, clears, computeDispatches, scopes, textureWrites;
+	public int fullscreenDraws, clears, computeDispatches, scopes, textureWrites, textureRowWrites;
 
 	/** One recorded compute dispatch (of the kind with textures and images): the program, what was bound, and how many groups. */
 	public record Dispatch(String program, List<BufferBinding> buffers, List<com.comedymonkey.aetheris.gfx.api.TextureBinding> textures, int groupsX) {}
@@ -409,6 +409,14 @@ public final class FakeDevice implements GfxDevice {
 	public void writeTexture(GpuTexture texture, int level, ByteBuffer pixels) {
 		use(texture);
 		textureWrites++;
+	}
+
+	@Override
+	public void writeTextureRows(GpuTexture texture, int y, int rows, ByteBuffer pixels) {
+		use(texture);
+		if (y < 0 || rows <= 0 || y + rows > texture.height())
+			throw new IllegalArgumentException(texture.label() + ": rows " + y + " to " + (y + rows) + " of " + texture.height());
+		textureRowWrites++;
 	}
 
 	@Override

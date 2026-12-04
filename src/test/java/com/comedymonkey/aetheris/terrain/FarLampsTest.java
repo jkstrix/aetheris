@@ -75,7 +75,7 @@ class FarLampsTest {
 							uniforms = ByteBuffer.allocateDirect(BLOCK).order(ByteOrder.nativeOrder());
 						uniforms.put(offset, data, data.position(), data.remaining());
 					}
-					if (method.getName().equals("writeTexture"))
+					if (method.getName().equals("writeTexture") || method.getName().equals("writeTextureRows"))
 						writes.merge(((GpuTexture) arguments[0]).label(), 1, Integer::sum);
 					if (method.getName().equals("createTexture") && ((com.comedymonkey.aetheris.gfx.api.TextureDesc) arguments[0]).label().startsWith("far lamps"))
 						farTexturesMade++;
@@ -195,14 +195,16 @@ class FarLampsTest {
 			double x = -112, y = STREET_Y + 1.6, z = STREET_Z;
 			rig.draw(x, y, z);
 			assertEquals(1, rig.renderer.farLamps().builds(), "built on the first frame");
-			assertEquals(1, rig.writes("far lamps' grid"));
+			// (the grid sent on its way in, and the rows of the lists sorted again as the 63 were marked in it)
+			int firstGridWrites = rig.writes("far lamps' grid");
+			assertTrue(firstGridWrites >= 1, "the grid sent");
 			int lampWrites = rig.writes("far lamps");
 			assertTrue(lampWrites >= 1, "the lamps sent, marked");
 			// standing still: nothing at all, built or sent
 			for (int frame = 0; frame < 300; frame++)
 				rig.draw(x, y, z);
 			assertEquals(1, rig.renderer.farLamps().builds(), "not built again standing still");
-			assertEquals(1, rig.writes("far lamps' grid"), "the grid not sent again");
+			assertEquals(firstGridWrites, rig.writes("far lamps' grid"), "the grid not sent again");
 			assertEquals(lampWrites, rig.writes("far lamps"), "nor the lamps");
 			// a step that does not have the lights chosen again: nothing
 			rig.draw(x + 1, y, z);
@@ -213,7 +215,7 @@ class FarLampsTest {
 				rig.draw(x + 1 + step * 0.5, y, z);
 			assertEquals(1, rig.renderer.farLamps().builds(), "the grid stands while the camera is within the margin and the lights are the same");
 			assertTrue(rig.writes("far lamps") > lampWrites, "the marks of the 63 chosen again were sent");
-			assertEquals(rig.writes("far lamps"), rig.writes("far lamps' grid") + lampWrites - 1, "the lists sorted again with them");
+			assertTrue(rig.writes("far lamps' grid") > firstGridWrites, "the rows of the lists sorted again with them");
 			// and standing there, nothing again
 			int gridWrites = rig.writes("far lamps' grid");
 			lampWrites = rig.writes("far lamps");
