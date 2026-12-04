@@ -1648,6 +1648,11 @@ None of it is in the way. From the old open items.
 
 ## 11. Later, by the owner's decision
 
+**O4, the Nether, approved** (the owner, 2026-12-04, in their own game: "Looks good"), after one round of fixes from
+their first look (`01285b3`: lava falls and the lava top keep their own brightness through the fog at every distance,
+never a silhouette or dark patches; netherrack glows faintly, the floor at 60%, never pitch black). Built N1 to N7
+(`043b37a` to `2de46c3`), behind the Nether Atmosphere setting, still off by default until the owner says otherwise.
+
 **O4 and O6 brought forward** (the owner, 2026-12-03, after first deferring them): the Nether and the End are built
 now from their plans (`docs/analysis/2026-12-03-nether-atmosphere-plan.md`, `...-end-atmosphere-plan.md`), whose
 decisions the owner answered the same day (recorded in each plan), each behind its one setting, off until the owner has
