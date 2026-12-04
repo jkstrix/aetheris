@@ -199,7 +199,11 @@ public final class FarClientNet {
 
 	private FarStore open(Path folder) {
 		try {
-			return FarStore.open(folder, CACHE_THREADS);
+			FarStore store = FarStore.open(folder, CACHE_THREADS);
+			// (islands over a void keep their shape at the coarser levels: FarReducer)
+			if (store != null && minecraft.level != null)
+				store.setVoidBelow(!minecraft.level.dimensionType().hasSkyLight() && !minecraft.level.dimensionType().hasCeiling());
+			return store;
 		} catch (RuntimeException e) {
 			// without this a store that cannot open would be tried again every tick
 			gaveUp = true;

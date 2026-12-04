@@ -277,6 +277,8 @@ public final class FarServer {
 					failed.add(dimension);
 					return null;
 				}
+				// (islands over a void keep their shape at the coarser levels: FarReducer)
+				store.setVoidBelow(!level.dimensionType().hasSkyLight() && !level.dimensionType().hasCeiling());
 				// with no sky there is no "open to the sky" to keep, and the filter would leave only a roof
 				boolean strip = !limits.sendUnderground() && level.dimensionType().hasSkyLight();
 				FarServing.Dimension served = new FarServing.Dimension(dimension.location().toString(), new FarServing.Tiles() {

@@ -57,6 +57,30 @@ class FarReducerTest {
 		assertEquals(0, FarTile.bottom(tile.run(tile.start(x, z) + 2)), column);
 	}
 
+	/** Over a void (the End): an island one child column wide, and a foliage stalk, reduced at every level. */
+	@Test
+	void overAVoidASmallIslandComesThroughAndAStalkDoesNot() {
+		Terrains.Columns island = (x, z) -> x == 5 && z == 5 ? new long[][] {run(40, 52, STONE)} : new long[0][];
+		Terrains.Columns stalk = (x, z) -> x == 5 && z == 5 ? new long[][] {run(52, 70, LEAVES)} : new long[0][];
+		for (int level = 1; level <= FarTileKey.MAX_LEVEL; level++) {
+			FarTile child = Terrains.tile(new FarTileKey(level - 1, 0, 0), 7, FarTile.KIND_SEEN, island);
+			FarTile kept = FarReducer.reduce(new FarTileKey(level, 0, 0), new FarTile[] {child, null, null, null}, null, 7, FarTile.KIND_SEEN, true);
+			FarTileCodec.check(kept);
+			// the cell holding the child's column (5, 5) keeps it, at its height and thickness; no other cell has anything
+			for (int z = 0; z < 8; z++)
+				for (int x = 0; x < 8; x++)
+					assertEquals(x == 2 && z == 2 ? 1 : 0, runs(kept, x, z), "level " + level + " " + describe(kept, x, z));
+			assertEquals(52, top(kept, 2, 2));
+			assertEquals(40, FarTile.bottom(kept.run(kept.start(2, 2))));
+			// on land the same island is a quarter of its cell, and goes
+			assertEquals(0, runs(reduce(level, island), 2, 2), "level " + level + " on land");
+			// and a foliage stalk goes even over a void
+			FarTile stalkChild = Terrains.tile(new FarTileKey(level - 1, 0, 0), 7, FarTile.KIND_SEEN, stalk);
+			FarTile stalkReduced = FarReducer.reduce(new FarTileKey(level, 0, 0), new FarTile[] {stalkChild, null, null, null}, null, 7, FarTile.KIND_SEEN, true);
+			assertEquals(0, runs(stalkReduced, 2, 2), "level " + level + " stalk");
+		}
+	}
+
 	@Test
 	void flatGroundComesThroughEveryLevelUnchanged() {
 		for (int level = 1; level <= FarTileKey.MAX_LEVEL; level++) {

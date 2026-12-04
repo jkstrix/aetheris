@@ -49,6 +49,13 @@ import com.comedymonkey.aetheris.far.FarTileKey;
  * </ol>
  * Four identical columns give that column back unchanged, so flat ground, open sea and anything already as coarse as
  * its level come through every level exactly.
+ * <p>
+ * <b>Over a void</b> (a dimension with no sky and no ceiling: the End; {@code voidBelow}), islands float over nothing, and
+ * the count wore every island's edge away at each level until the small ones were gone (the owner, 2026-12-04). There a
+ * slab solid in one of the four stays unless what is solid there is foliage, and a tie always stays: an island keeps at
+ * least its footprint, rounded up to the coarser cells, and comes through every level; it does not grow beyond that, as
+ * a column is solid only where its own four have something. Foliage (chorus plants) is counted as everywhere else, so a
+ * thin stalk does not become a pillar the width of the cell.
  *
  * <h2>What follows from it</h2>
  * A tree's crown, five blocks across, covers whole cells at level 1 and is kept with the air under it; at level 2 it is
@@ -69,6 +76,8 @@ final class FarReducer {
 
 	/** What one thread reuses from tile to tile. */
 	private static final class Scratch {
+		/** Whether the tile being made is over a void (see the class comment). */
+		boolean voidBelow;
 		long[] runs = new long[4096];
 		int runCount;
 		final int[] starts = new int[FarTile.COLUMNS + 1];
@@ -158,7 +167,13 @@ final class FarReducer {
 	 * @return the tile for {@code key}. Its arrays are its own
 	 */
 	static FarTile reduce(FarTileKey key, FarTile[] children, FarTile previous, long stamp, byte kind) {
+		return reduce(key, children, previous, stamp, kind, false);
+	}
+
+	/** As {@link #reduce(FarTileKey, FarTile[], FarTile, long, byte)}, over a void or not (see the class comment). */
+	static FarTile reduce(FarTileKey key, FarTile[] children, FarTile previous, long stamp, byte kind, boolean voidBelow) {
 		Scratch scratch = SCRATCH.get();
+		scratch.voidBelow = voidBelow;
 		scratch.reset(children, previous);
 		int level = key.level();
 		for (int z = 0; z < FarTile.SIZE; z++)
@@ -232,7 +247,8 @@ final class FarReducer {
 					count++;
 				}
 			}
-			if (count >= 3 || count == 2 && tieStays(child, runs, at, end, solid, tiesStay))
+			if (count >= 3 || count == 2 && (scratch.voidBelow || tieStays(child, runs, at, end, solid, tiesStay))
+				|| count == 1 && scratch.voidBelow && !foliage(child, runs, at, solid))
 				solid |= KEPT;
 			cover[slab] = (byte) solid;
 		}
@@ -279,6 +295,12 @@ final class FarReducer {
 					return false;
 		}
 		return true;
+	}
+
+	/** Whether the one column solid in a slab is foliage there (over a void, the one solid column of a slab stays unless it is). */
+	private static boolean foliage(FarTile child, long[] runs, int[] at, int solid) {
+		int k = Integer.numberOfTrailingZeros(solid);
+		return (FarTile.flags(child.material(FarTile.materialOf(runs[at[k]]))) & FarTile.MATERIAL_FOLIAGE) != 0;
 	}
 
 	/** Settles a slab that two of the four columns are solid in. */

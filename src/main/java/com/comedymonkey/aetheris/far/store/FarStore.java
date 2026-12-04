@@ -231,6 +231,17 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	 */
 	private final ConcurrentHashMap<FarTileKey, Long> numbered = new ConcurrentHashMap<>();
 	private final Object numbering = new Object();
+	/**
+	 * Whether this store's dimension has only a void under its land (no sky and no ceiling: the End), so that its coarser
+	 * tiles keep their islands (FarReducer's rule over a void). Set by whoever opens the store.
+	 */
+	private volatile boolean voidBelow;
+
+	/** Says whether this store's dimension has only a void under its land (see voidBelow). */
+	public void setVoidBelow(boolean voidBelow) {
+		this.voidBelow = voidBelow;
+	}
+
 	/** For the tests alone (FarStoreTest's stress): run between a tile's being numbered and its going into the cache. */
 	static volatile Runnable numberedPause;
 	private volatile long lastFlushNanos = System.nanoTime(), lastPassNanos = System.nanoTime(), lastUnloadNanos = System.nanoTime();
@@ -1249,7 +1260,7 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 							kind = Math.min(kind, previous.kind());
 						}
 				}
-				FarTile tile = FarReducer.reduce(key, children, previous, stamp, (byte) kind);
+				FarTile tile = FarReducer.reduce(key, children, previous, stamp, (byte) kind, voidBelow);
 				long seq = number(key);
 				try {
 					// a child with a tile numbered below this one that it was not made from: made again
