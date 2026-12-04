@@ -7,36 +7,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 /**
- * The End's storm (EndStorm): its bolts are sums of the game's time alone, never more than two a second, each flash
- * brightening over several frames and fading smoothly (the plan's Comfort and safety), struck within the storm over the
- * island, and fewer once the dragon is dead (decision 1).
+ * The End's storm (EndStorm): its bolts are sums of the game's time alone, one a minute on average and never two close
+ * together (the owner, 2026-12-04), each flash brightening over several frames and fading smoothly (the plan's Comfort and
+ * safety), struck within the storm over the island.
  */
 class EndStormTest {
 	@Test
 	void theSameTimeGivesTheSameBolt() {
-		for (long slot = -50; slot < 500; slot++) {
-			EndStorm.Bolt one = EndStorm.bolt(slot, 0.7f), other = EndStorm.bolt(slot, 0.7f);
-			assertEquals(one, other, "slot " + slot);
-		}
+		for (long slot = -50; slot < 500; slot++)
+			assertEquals(EndStorm.bolt(slot), EndStorm.bolt(slot), "slot " + slot);
 	}
 
 	@Test
-	void neverMoreThanTwoFlashesASecond() {
-		for (float mood : new float[] {0, 0.15f, 0.7f, 1}) {
-			double last = Double.NEGATIVE_INFINITY;
-			int bolts = 0;
-			for (long slot = 0; slot < 20000; slot++) {
-				EndStorm.Bolt bolt = EndStorm.bolt(slot, mood);
-				if (bolt == null)
-					continue;
-				bolts++;
-				assertTrue(bolt.start() >= slot * EndStorm.SLOT && bolt.start() < (slot + 1) * EndStorm.SLOT, "a bolt strikes within its own slot");
-				// (two in neighbouring slots are at least three twentieths of a second apart)
-				assertTrue(bolt.start() - last >= 0.15 - 1.0e-9, "far enough from the last: " + (bolt.start() - last));
-				last = bolt.start();
-			}
-			assertTrue(bolts <= 20000 * 0.7, "at most one a slot of half a second, and in most slots none: " + bolts);
+	void oneAMinuteOnAverageAndNeverTwoClose() {
+		double first = EndStorm.bolt(0).start(), last = Double.NEGATIVE_INFINITY;
+		int slots = 20000;
+		for (long slot = 0; slot < slots; slot++) {
+			EndStorm.Bolt bolt = EndStorm.bolt(slot);
+			assertTrue(bolt.start() >= slot * EndStorm.SLOT && bolt.start() < (slot + 1) * EndStorm.SLOT, "a bolt strikes within its own slot");
+			assertTrue(bolt.start() - last >= 12 - 1.0e-9, "far enough from the last: " + (bolt.start() - last));
+			last = bolt.start();
 		}
+		assertEquals(60, (last - first) / (slots - 1), 0.5, "a minute apart on average");
 	}
 
 	@Test
@@ -59,9 +51,7 @@ class EndStormTest {
 	@Test
 	void boltsStrikeInTheStormOverTheIsland() {
 		for (long slot = 0; slot < 4000; slot++) {
-			EndStorm.Bolt bolt = EndStorm.bolt(slot, 1);
-			if (bolt == null)
-				continue;
+			EndStorm.Bolt bolt = EndStorm.bolt(slot);
 			assertTrue(Math.hypot(bolt.x(), bolt.z()) <= EndStorm.RADIUS + 1.0e-3);
 			assertTrue(bolt.y() >= EndStorm.LOW && bolt.y() <= EndStorm.HIGH);
 			assertTrue(bolt.peak() > 0.5f && bolt.peak() <= 1);
@@ -69,28 +59,15 @@ class EndStormTest {
 	}
 
 	@Test
-	void theStormBroodsOnceTheDragonIsDead() {
-		int brooding = 0, furious = 0, wildest = 0;
-		for (long slot = 0; slot < 20000; slot++) {
-			brooding += EndStorm.bolt(slot, 0.15f) != null ? 1 : 0;
-			furious += EndStorm.bolt(slot, 0.7f) != null ? 1 : 0;
-			wildest += EndStorm.bolt(slot, 1) != null ? 1 : 0;
-		}
-		assertTrue(brooding * 3 < furious && furious < wildest, brooding + ", " + furious + ", " + wildest);
-		assertTrue(wildest < 20000 * 0.7, "never a bolt in every slot");
-	}
-
-	@Test
 	void theBrightestBoltNowIsFound() {
-		double at = -1;
-		for (long slot = 0; slot < 1000 && at < 0; slot++) {
-			EndStorm.Bolt bolt = EndStorm.bolt(slot, 0.7f);
-			if (bolt != null)
-				at = bolt.start() + EndStorm.RISE;
-		}
-		EndStorm.Lit lit = EndStorm.lit(at, 0.7f);
+		EndStorm.Bolt bolt = EndStorm.bolt(3);
+		double at = bolt.start() + EndStorm.RISE;
+		EndStorm.Lit lit = EndStorm.lit(at);
 		assertNotNull(lit);
+		assertEquals(bolt, lit.bolt());
 		assertTrue(lit.brightness() > 0.5f);
-		assertNotNull(EndStorm.newest(at, 0.7f));
+		assertEquals(bolt, EndStorm.newest(at));
+		// and between bolts, none lit
+		assertEquals(null, EndStorm.lit(bolt.start() - 1));
 	}
 }

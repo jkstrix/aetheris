@@ -7,17 +7,21 @@ package com.comedymonkey.aetheris.terrain;
  * game's clock held (-Daetheris.devClock) is the same from one run to the next. Nothing here touches the world: a bolt is a
  * picture and a sound, never a strike.
  * <p>
- * Comfort and safety (the plan's section of that name, built in): time is cut into slots of half a second, and a slot has
- * at most one bolt, so there are never more than two flashes a second; each flash brightens over {@link #RISE} seconds,
- * several frames at any frame rate and never one, and fades smoothly after.
+ * Comfort and safety (the plan's section of that name, built in): each flash brightens over {@link #RISE} seconds, several
+ * frames at any frame rate and never one, and fades smoothly after. How often (the owner, 2026-12-04: "needs to average one
+ * a minute so it doesn't annoy people"): time is cut into slots of a minute, and each slot has exactly one bolt, at a moment
+ * drawn from the middle four fifths of it, so there is one a minute on average and never two within twelve seconds. Bolts
+ * are struck only during the dragon fight (integration.EndLook).
  */
 public final class EndStorm {
 	/** The storm's floor and roof, as heights in the world: high above the island and its pillars (the tallest reach about 104). */
 	public static final float LOW = 255, HIGH = 335;
 	/** How far from the island's centre (0, 0) its bolts strike, at most, in blocks. */
 	public static final float RADIUS = 380;
-	/** A slot of time, in seconds: at most one bolt strikes in each. */
-	public static final double SLOT = 0.5;
+	/** A slot of time, in seconds: exactly one bolt strikes in each. */
+	public static final double SLOT = 60;
+	/** The share of a slot at each end in which its bolt never strikes: so two bolts are at least twice this many slots apart. */
+	static final double MARGIN = 0.1;
 	/** How long a flash takes to brighten, how quickly it fades after (its light falling by e in this long), and when it is gone. */
 	public static final double RISE = 0.09, FADE = 0.30, GONE = 1.5;
 	/** How many slots back a flash may still be bright from. */
@@ -34,21 +38,10 @@ public final class EndStorm {
 	/** A bolt and how brightly it is lit now, 0 to 1 (its peak and its flash's rise and fall together). */
 	public record Lit(Bolt bolt, float brightness) {}
 
-	/**
-	 * The chance of a bolt in a slot, by the storm's mood: 0 brooding (the dragon dead: about one every ten seconds), 1 at its
-	 * wildest (the fight: more than one a second on average, never more than two).
-	 */
-	static double chance(float mood) {
-		double m = Math.max(0, Math.min(1, mood));
-		return 0.05 + 0.55 * m * m;
-	}
-
-	/** The bolt of a slot of time at this mood, or null for none. */
-	static Bolt bolt(long slot, float mood) {
+	/** The bolt of a slot of time. */
+	static Bolt bolt(long slot) {
 		long h = mixed(slot);
-		if (unit(h, 0) >= chance(mood))
-			return null;
-		double start = slot * SLOT + unit(h, 1) * SLOT * 0.7;
+		double start = slot * SLOT + (MARGIN + unit(h, 1) * (1 - 2 * MARGIN)) * SLOT;
 		double angle = unit(h, 2) * Math.PI * 2, radius = RADIUS * Math.sqrt(unit(h, 3));
 		float y = (float) (LOW + unit(h, 4) * (HIGH - LOW) * 0.5);
 		return new Bolt(start, (float) (Math.cos(angle) * radius), y, (float) (Math.sin(angle) * radius), (float) (0.55 + 0.45 * unit(h, 5)), (float) unit(h, 6),
@@ -68,14 +61,12 @@ public final class EndStorm {
 		return (float) (Math.exp(-(since - RISE) / FADE) * Math.min(1, left * 4));
 	}
 
-	/** The brightest bolt now, at this many seconds of the game's time and this mood; null for none. */
-	public static Lit lit(double seconds, float mood) {
+	/** The brightest bolt now, at this many seconds of the game's time; null for none. */
+	public static Lit lit(double seconds) {
 		long slot = (long) Math.floor(seconds / SLOT);
 		Lit best = null;
 		for (long s = slot; s > slot - SLOTS_BACK; s--) {
-			Bolt bolt = bolt(s, mood);
-			if (bolt == null)
-				continue;
+			Bolt bolt = bolt(s);
 			float brightness = envelope(seconds - bolt.start()) * bolt.peak();
 			if (brightness > 0 && (best == null || brightness > best.brightness()))
 				best = new Lit(bolt, brightness);
@@ -84,11 +75,11 @@ public final class EndStorm {
 	}
 
 	/** The newest bolt to have struck by this many seconds, among the last few slots; null for none. */
-	public static Bolt newest(double seconds, float mood) {
+	public static Bolt newest(double seconds) {
 		long slot = (long) Math.floor(seconds / SLOT);
 		for (long s = slot; s > slot - SLOTS_BACK; s--) {
-			Bolt bolt = bolt(s, mood);
-			if (bolt != null && bolt.start() <= seconds)
+			Bolt bolt = bolt(s);
+			if (bolt.start() <= seconds)
 				return bolt;
 		}
 		return null;

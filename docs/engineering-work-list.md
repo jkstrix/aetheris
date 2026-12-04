@@ -1709,6 +1709,13 @@ owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`)
     - *"lightning should only be happening during the dragon fight"*: the storm's bolts, their flashes and their thunder
       only while the dragon's boss bar is shown; the storm itself goes on turning, and its magenta discharges (cloud
       glow, more the wilder it is) are left as they were.
+      Then *"needs to average one a minute so it doesn't annoy people"*: `EndStorm` cuts time into minutes with exactly
+      one bolt each, struck in the middle four fifths of its minute (never two within twelve seconds).
+    - *"You can see where the textures join at 0 ~ 0"* (looking up at the storm from the island's centre): the white
+      fractures and magenta discharges took their beat from squares of the storm (70 and 90 blocks), turned about the
+      centre, so light ended on straight lines and four squares met at 0, 0; the plasma rivers read noise by the angle,
+      which jumps where it comes round. Now the beats' offsets are smooth noise, the rivers' noise is read round a circle,
+      and the arms fade out close to the centre instead of meeting in a point (`lib/end_sky.glsl`).
     - Far islands drawn as flat slabs with a ragged fringe under them: far terrain's mesher took a column's lowest run to
       go on down for ever and drew no side towards an empty column, so an island over the void had its top and the
       steps across it alone. Now, in the End (`FarMesher.mesh(tiles, voidBelow)`, from `RendererSettings.end`), the

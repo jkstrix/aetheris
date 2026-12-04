@@ -130,7 +130,7 @@ final class EndLook {
 		// Lightning only during the dragon fight (the owner, 2026-12-04): the storm's bolts, their flashes and their thunder
 		// while the dragon's boss bar is shown, and none otherwise; the storm itself goes on turning
 		boolean striking = EndAtmosphere.STORM && fighting;
-		EndStorm.Lit lit = striking ? EndStorm.lit(now, mood) : null;
+		EndStorm.Lit lit = striking ? EndStorm.lit(now) : null;
 		flashing = false;
 		if (lit != null) {
 			EndStorm.Bolt bolt = lit.bolt();
@@ -158,7 +158,7 @@ final class EndLook {
 			end.setFlash(0, 1, 0, 0, false);
 		}
 		// Thunder with the storm (decision 4), for each bolt as it strikes, the storm's switch and its own on: EndThunder
-		EndStorm.Bolt newest = striking ? EndStorm.newest(now, mood) : null;
+		EndStorm.Bolt newest = striking ? EndStorm.newest(now) : null;
 		if (newest != null && newest.start() > lastThundered) {
 			// (not for bolts that struck before this frame's step began: coming back to the End, or a clock held still)
 			if (EndAtmosphere.THUNDER && !clockHeld() && newest.start() >= now - step - 0.05)
