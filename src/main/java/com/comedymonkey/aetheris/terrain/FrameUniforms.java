@@ -43,8 +43,14 @@ final class FrameUniforms {
 	 * there.
 	 */
 	static final int NETHER = LAMP_HUE + LampRecords.BYTES, NETHER_VOLUME = NETHER + 16, NETHER_FOG = NETHER_VOLUME + 16, NETHER_FALLS = NETHER_FOG + 16;
+	/**
+	 * The End's atmosphere's members (terrain.EndAtmosphere writes them: EndAtmosphere.putUniforms), after the Nether's, which
+	 * only the passes' End variants declare (with as many members as the Nether's before them, unread: EndAtmosphere.defines);
+	 * the block is sent with them whatever is drawn, and every other pass reads nothing there.
+	 */
+	static final int END = NETHER_FALLS + 16 * NetherAtmosphere.FALLS, END_FLASH = END + 16, END_BOLT = END_FLASH + 16, END_STORM = END_BOLT + 16;
 	/** The block's whole size in bytes. */
-	static final int BYTES = NETHER_FALLS + 16 * NetherAtmosphere.FALLS;
+	static final int BYTES = END_STORM + 16;
 	/** Where the culling pass's number is (uCull.w), which is sent by itself. */
 	private static final int PASS = CULL + 12;
 

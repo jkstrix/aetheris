@@ -121,6 +121,8 @@ final class TextureUnits {
 	/** The frame taken back into the float scene, and its finishing (foreign/take_back.frag). */
 	static final class TakeBack {
 		static final int FRAME = 0, SCENE = 1;
+		/** Its End variant's, finishing (EndAtmosphere): the G-buffer's light levels, whose mark says where the End portal and gateway are. */
+		static final int END_MARKS = 2;
 
 		private TakeBack() {}
 	}
@@ -208,6 +210,8 @@ final class TextureUnits {
 	/** The float scene fitted into the frame (util/fit.frag). */
 	static final class Fit {
 		static final int SCENE = 0;
+		/** Its End variant's (EndAtmosphere): the G-buffer's light levels, whose mark says where the End portal and gateway are. */
+		static final int END_MARKS = 1;
 
 		private Fit() {}
 	}

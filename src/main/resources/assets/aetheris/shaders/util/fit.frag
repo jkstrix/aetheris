@@ -14,6 +14,12 @@
 #endif
 
 layout(binding = 0) uniform sampler2D uScene;
+#ifdef END_GRADE
+// In the End with its atmosphere (terrain.EndAtmosphere, E1), built so only where the float scene holds light: the End's
+// grade is laid on here, at the last, so nothing has to undo it; the G-buffer's light levels, whose mark says where the End
+// portal and gateway are, which the grade leaves as they are (lib/end.glsl).
+layout(binding = 1) uniform sampler2D uEndMarks;
+#endif
 
 layout(location = 0) out vec4 fragColor;
 
@@ -21,6 +27,10 @@ void main() {
 	vec4 scene = texelFetch(uScene, ivec2(gl_FragCoord.xy), 0);
 #ifdef SCENE_LIGHT
 	scene.rgb = screenFit(scene.rgb);
+#endif
+#ifdef END_GRADE
+	endGradeShare = endGradeKept(texelFetch(uEndMarks, ivec2(gl_FragCoord.xy), 0).z);
+	scene.rgb = endGrade(scene.rgb);
 #endif
 	fragColor = clamp(vec4(scene.rgb + screenGrainAlways(), scene.a), 0.0, 1.0);
 }

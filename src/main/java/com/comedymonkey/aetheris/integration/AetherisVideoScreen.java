@@ -108,7 +108,9 @@ public final class AetherisVideoScreen extends OptionsSubScreen {
 			// the Nether portal's crossing (docs/phases/16-the-portal-crossing.md), which is drawn with the look
 			toggle("portalCrossing", AetherisConfig.PORTAL_CROSSING.get(), AetherisConfig.PORTAL_CROSSING::set),
 			// the Nether's atmosphere (work list O4), drawn only in the Nether
-			toggle("netherAtmosphere", AetherisConfig.NETHER_ATMOSPHERE.get(), AetherisConfig.NETHER_ATMOSPHERE::set));
+			toggle("netherAtmosphere", AetherisConfig.NETHER_ATMOSPHERE.get(), AetherisConfig.NETHER_ATMOSPHERE::set),
+			// the End's atmosphere (work list O6), drawn only in the End
+			toggle("endAtmosphere", AetherisConfig.END_ATMOSPHERE.get(), AetherisConfig.END_ATMOSPHERE::set));
 		// automatic exposure (docs/phases/13-automatic-exposure.md): on or off, and the player's compensation in tenths of a stop
 		list.addSmall(toggle("autoExposure", AetherisConfig.AUTO_EXPOSURE.get(), AetherisConfig.AUTO_EXPOSURE::set),
 			new OptionInstance<>("aetheris.options.exposureCompensation", tip("exposureCompensation"),

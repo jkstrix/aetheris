@@ -92,13 +92,21 @@ class TextureUnitsTest {
 			build("lib/fullscreen.vert", NetherAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE), "terrain/resolve.frag",
 				NetherAtmosphere.defines(farShadows, NetherAtmosphere.resolveParts())),
 			build("lib/fullscreen.vert", NetherAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE), "terrain/resolve.frag",
-				NetherAtmosphere.defines(light(farShadows), NetherAtmosphere.resolveParts()))));
+				NetherAtmosphere.defines(light(farShadows), NetherAtmosphere.resolveParts())),
+			// (and its End variants: EndAtmosphere)
+			build("lib/fullscreen.vert", EndAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE), "terrain/resolve.frag",
+				EndAtmosphere.defines(farShadows, EndAtmosphere.resolveParts())),
+			build("lib/fullscreen.vert", EndAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE), "terrain/resolve.frag",
+				EndAtmosphere.defines(light(farShadows), EndAtmosphere.resolveParts()))));
 		Map<String, String> forwardFar = Map.of("FAR_SHADOWS", "", "FAR_SHADOW_UNIT", Integer.toString(TextureUnits.Forward.SHADOW_FAR_MAP));
 		passes.put(TextureUnits.Forward.class, List.of(build("terrain/forward.vert", "terrain/forward.frag"), build("structure/forward.vert", "terrain/forward.frag"),
 			build("terrain/forward.vert", "terrain/forward.frag", Map.of("SEARCH_AS_BEFORE", "")), build("terrain/forward.vert", "terrain/forward.frag", forwardFar),
 			build("structure/forward.vert", "terrain/forward.frag", with(forwardFar, "FAR_SHADOWS_NEAR", "32")),
 			build("terrain/forward.vert", "terrain/forward.frag", floated(Map.of())), build("terrain/forward.vert", "terrain/forward.frag", light(Map.of())),
-			build("terrain/forward.vert", "terrain/forward.frag", light(Map.of("SCENE_GLASS_FINISHED", "")))));
+			build("terrain/forward.vert", "terrain/forward.frag", light(Map.of("SCENE_GLASS_FINISHED", ""))),
+			build("terrain/forward.vert", EndAtmosphere.defines(Map.of()), "terrain/forward.frag", EndAtmosphere.defines(TerrainRenderer.forwardDefines(), EndAtmosphere.lightingParts())),
+			build("terrain/forward.vert", EndAtmosphere.defines(Map.of()), "terrain/forward.frag",
+				EndAtmosphere.defines(TerrainRenderer.forwardSceneDefines(TerrainRenderer.forwardDefines()), EndAtmosphere.lightingParts()))));
 		passes.put(TextureUnits.Gbuffer.class, List.of(build("terrain/gbuffer.vert", Map.of("SECTION_TABLE", ""), "terrain/gbuffer.frag"),
 			build("terrain/gbuffer.vert", Map.of("SECTION_TABLE", ""), "terrain/gbuffer.frag", Map.of("LAVA_FALL", "")),
 			build("structure/gbuffer.vert", "terrain/gbuffer.frag"), build("terrain/shadow.vert", Map.of("SECTION_TABLE", ""), "terrain/shadow.frag"),
@@ -110,13 +118,16 @@ class TextureUnitsTest {
 		for (Map<String, String> defines : List.of(Map.<String, String>of(), Map.of("LIGHT_AROUND", ""), Map.of("FOREIGN_COPY", ""), Map.of("FOREIGN_COPY", "", "LIGHT_AROUND", ""),
 			foreignFar, with(foreignFar, "FAR_SHADOWS_NEAR", "32"), floated(Map.of()), light(Map.of()), light(Map.of("LIGHT_AROUND", ""))))
 			foreign.add(build("lib/fullscreen.vert", TerrainRenderer.LIGHTING_TRIANGLE, "foreign/light.frag", defines));
+		for (Map<String, String> defines : List.of(foreignFar, light(Map.of("LIGHT_AROUND", ""))))
+			foreign.add(build("lib/fullscreen.vert", EndAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE), "foreign/light.frag", EndAtmosphere.defines(defines, EndAtmosphere.resolveParts())));
 		passes.put(TextureUnits.Foreign.class, foreign);
 		passes.put(TextureUnits.ForeignCopy.class, List.of(build("lib/fullscreen.vert", "foreign/copy.frag")));
 		passes.put(TextureUnits.LightAround.class, List.of(build("lib/fullscreen.vert", "foreign/light_around.frag")));
 		passes.put(TextureUnits.LightAroundSpread.class,
 			List.of(build("foreign/light_around.frag", Map.of("ACROSS", "")), build("foreign/light_around.frag", Map.of("DOWN", ""))));
 		passes.put(TextureUnits.TakeBack.class, List.of(build("foreign/take_back.frag", floated(Map.of())), build("foreign/take_back.frag", light(Map.of())),
-			build("foreign/take_back.frag", light(Map.of("SCENE_FINISH", "")))));
+			build("foreign/take_back.frag", light(Map.of("SCENE_FINISH", ""))),
+			build("foreign/take_back.frag", EndAtmosphere.defines(light(Map.of("SCENE_FINISH", "")), EndAtmosphere.gradeParts()))));
 		passes.put(TextureUnits.Volumetric.class, List.of(build("sky/volumetric.frag"), build("sky/volumetric.frag", Map.of("HAZE_FROM_SKY", "")),
 			build("sky/volumetric.frag", floated(Map.of())), build("sky/volumetric.frag", NetherAtmosphere.airDefines()),
 			build("sky/volumetric.frag", floated(NetherAtmosphere.airDefines()))));
@@ -134,7 +145,8 @@ class TextureUnitsTest {
 		passes.put(TextureUnits.Motion.class, List.of(build("upscale/motion.frag")));
 		passes.put(TextureUnits.MotionView.class, List.of(build("upscale/motion_view.frag")));
 		passes.put(TextureUnits.Copy.class, List.of(build("util/copy.frag")));
-		passes.put(TextureUnits.Fit.class, List.of(build("util/fit.frag", floated(Map.of())), build("util/fit.frag", light(Map.of()))));
+		passes.put(TextureUnits.Fit.class, List.of(build("util/fit.frag", floated(Map.of())), build("util/fit.frag", light(Map.of())),
+			build("util/fit.frag", EndAtmosphere.defines(light(Map.of()), EndAtmosphere.gradeParts()))));
 		passes.put(TextureUnits.SceneConvert.class, List.of(build("util/scene_convert.frag", light(Map.of())), build("util/scene_convert.frag", light(Map.of("SCENE_GLASS_FINISHED", ""))),
 			build("util/scene_convert.frag", light(Map.of("UNFIT", ""))), build("util/scene_convert.frag", light(Map.of("HISTORY", "")))));
 		passes.put(TextureUnits.BloomBright.class, List.of(build("bloom/bright.frag"), build("bloom/bright.frag", light(Map.of()))));

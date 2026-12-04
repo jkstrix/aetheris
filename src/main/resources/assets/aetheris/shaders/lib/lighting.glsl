@@ -993,6 +993,11 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	// away faster; lib/nether.glsl)
 	fromBlocks = netherDarkBlocks(fromBlocks, lightmapNone(), levels.x / 16.0);
 #endif
+#ifdef END_LIGHT
+	// (in the End, with its atmosphere: the lightmap's floor replaced by a weak light from all round whose colour drifts;
+	// lib/end.glsl)
+	fromBlocks = endLightBlocks(fromBlocks, lightmapNone());
+#endif
 	// The sky's share of the game's light: what the lightmap gives at this sky level with no block light, less what it
 	// gives with neither. (It was "the whole, less the block light's share". But the game's whole is capped: beside a
 	// torch in daylight the whole hardly rises while the block light's share does, so the sky's share came out smaller,
@@ -1007,6 +1012,10 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	// brighter than vanilla's).
 	// (A half for sideways faces, tried first, made every step of a terraced hillside a hard stripe.)
 	float open = normal.y >= 0.0 ? mix(0.78, 1.0, normal.y) : mix(0.78, 0.55, -normal.y);
+#ifdef END_LIGHT
+	// (in the End, with its atmosphere, the light comes from no direction: every face takes it alike)
+	open = 1.0;
+#endif
 	// (under stained glass the light from all round is the glass's colour too, most of it: the sun's ray says whether
 	// glass stands over the place. Without this a coloured window made a faint stain in a shadow that was faint itself;
 	// the owner asked for it "upped by quite a bit")

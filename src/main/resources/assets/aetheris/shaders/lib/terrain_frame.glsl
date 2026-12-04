@@ -216,6 +216,25 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// blocks from the camera's block; w its height. As many as uNether.w says.
 	vec4 uNetherFalls[16];
 #endif
+#ifdef END_ATMOSPHERE
+	// The End's atmosphere (terrain.EndAtmosphere, lib/end.glsl), read only by the passes' End variants, which are drawn only
+	// in the End while the setting End Atmosphere is on. They are never built with the Nether's members, whose room they
+	// declare here unread (END_AFTER_NETHER of them, given by EndAtmosphere.defines), so their own are where
+	// terrain.FrameUniforms puts them, after the Nether's.
+	vec4 uEndAfterNether[END_AFTER_NETHER];
+	// x: 1 while its look is drawn; y: the storm's mood, 0 brooding (the dragon dead) to 1 at its wildest (the fight); z: how
+	// far into the dragon fight it is, eased in and out over seconds; w: the game's Distortion Effects, 0 to 1
+	vec4 uEnd;
+	// xyz: the way from the camera to the storm's flash now, towards it; w: how strongly the flash lights the island and the
+	// air, 0 between flashes, and always with the game's Hide Lightning Flashes on
+	vec4 uEndFlash;
+	// xyz: where the bolt of the flash is in the storm, in blocks from the camera's block; w: how brightly the bolt itself is
+	// drawn in the storm, 0 to 1 (drawn with Hide Lightning Flashes on as well)
+	vec4 uEndBolt;
+	// x: how far the storm has turned about the island, in turns; y: the bolt's own number, 0 to 1, for its shape; z: 1 when
+	// the flash's own light is given as the sun's, with its shadows, 0 when the End's sums add it without; w: unused
+	vec4 uEndStorm;
+#endif
 };
 
 // What a light is, as uLampOwn's fourth number says (terrain.LampRecords): one from outside the engine (and with it whether
@@ -355,4 +374,9 @@ vec2 cameraWorldXZ(vec3 position) {
 
 // (the Nether's atmosphere's shared sums, for the passes' Nether variants alone: terrain.NetherAtmosphere)
 #include "lib/nether.glsl"
+#endif
+#ifdef END_ATMOSPHERE
+
+// (the End's atmosphere's shared sums, for the passes' End variants alone: terrain.EndAtmosphere)
+#include "lib/end.glsl"
 #endif

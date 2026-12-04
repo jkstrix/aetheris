@@ -29,15 +29,21 @@ class FrameUniformsTest {
 		int start = source.indexOf("uniform TerrainFrame {"), end = source.indexOf("};", start);
 		assertTrue(start >= 0 && end > start, "the block was not found");
 		String block = source.substring(start, end);
-		Matcher member = Pattern.compile("^[ \t]*(mat4|vec4|ivec4|uvec4)[ \t]+([A-Za-z0-9_]+)(?:[\\[]([0-9]+)[\\]])?;", Pattern.MULTILINE).matcher(block);
+		Matcher member = Pattern.compile("^[ \t]*(mat4|vec4|ivec4|uvec4)[ \t]+([A-Za-z0-9_]+)(?:[\\[]([0-9]+|END_AFTER_NETHER)[\\]])?;", Pattern.MULTILINE).matcher(block);
 		Map<String, Integer> offsets = new LinkedHashMap<>();
-		int bytes = 0;
+		int bytes = 0, room = 0;
 		while (member.find()) {
+			// (the room the End's atmosphere's variants declare for the Nether's members, which are counted already and have
+			// constants of their own: terrain.EndAtmosphere.defines)
+			if ("END_AFTER_NETHER".equals(member.group(3))) {
+				room++;
+				continue;
+			}
 			offsets.put(member.group(2), bytes);
 			bytes += (member.group(1).equals("mat4") ? 64 : 16) * (member.group(3) == null ? 1 : Integer.parseInt(member.group(3)));
 		}
 		long declared = block.lines().filter(line -> line.strip().endsWith(";") && !line.strip().startsWith("//")).count();
-		assertEquals(declared, offsets.size(), "the block has a member that is not a mat4 or a four-part vector; this test must learn its size");
+		assertEquals(declared, offsets.size() + room, "the block has a member that is not a mat4 or a four-part vector; this test must learn its size");
 		offsets.put("BYTES", bytes);
 		return offsets;
 	}

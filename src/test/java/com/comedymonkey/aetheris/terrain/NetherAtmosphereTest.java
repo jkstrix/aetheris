@@ -48,8 +48,12 @@ import com.comedymonkey.aetheris.testing.GlslCompiling;
 class NetherAtmosphereTest {
 	private static final Path GOLDEN = Path.of(System.getProperty("aetheris.mainSources")).getParent().getParent()
 		.resolve("test/resources/com/comedymonkey/aetheris/terrain/nether-golden");
-	/** The Nether's own names, each asked of by #ifdef or #ifndef alone. */
-	private static final String NAMES = "(?:NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN)";
+	/**
+	 * The Nether's own names, each asked of by #ifdef or #ifndef alone; and the End's atmosphere's (END_ATMOSPHERE and the
+	 * END_... names of its steps: EndAtmosphere), which are taken out the same way, the End's variants being drawn only in
+	 * the End (EndAtmosphereTest holds them against the same text).
+	 */
+	private static final String NAMES = "(?:NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|END_[A-Z_]+)";
 	private static final Pattern NETHER_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + NAMES + "\\s*$"), NETHER_NAME = Pattern.compile("\\b" + NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");
 	private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*$"), ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*$"),

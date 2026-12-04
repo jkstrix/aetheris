@@ -31,6 +31,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue PORTAL_CROSSING;
 	// the Nether's atmosphere (work list O4, docs/analysis/2026-12-03-nether-atmosphere-plan.md)
 	public static final ModConfigSpec.BooleanValue NETHER_ATMOSPHERE;
+	// the End's atmosphere (work list O6, docs/analysis/2026-12-03-end-atmosphere-plan.md)
+	public static final ModConfigSpec.BooleanValue END_ATMOSPHERE;
 	// automatic exposure (docs/phases/13-automatic-exposure.md)
 	public static final ModConfigSpec.BooleanValue AUTO_EXPOSURE;
 	public static final ModConfigSpec.IntValue EXPOSURE_COMPENSATION;
@@ -194,6 +196,10 @@ public final class AetherisConfig {
 			.comment("The Nether's own atmosphere: hot, oppressive and unwelcoming, made of light and the air alone. Darkness where lava's light does not reach, netherrack keeping a faint glow of its own; lava lighting what is near it intensely, its light turning from gold to orange and red as it travels. Drawn only in the Nether, and lava itself exactly as before. Off, the Nether is drawn as before. Needs engineLighting.")
 			.translation("aetheris.options.netherAtmosphere")
 			.define("netherAtmosphere", false);
+		END_ATMOSPHERE = builder
+			.comment("The End's own atmosphere: a place outside normal space and time, made of light, the air and the sky alone. A weak light from no direction whose colour drifts slowly, black shadows, and a grade of dark violet-greys near and cool colours far. Drawn only in the End, and the End portal and gateway exactly as before. Off, the End is drawn as before. Needs engineLighting.")
+			.translation("aetheris.options.endAtmosphere")
+			.define("endAtmosphere", false);
 		AUTO_EXPOSURE = builder
 			.comment("Automatic exposure: Aetheris measures how bright the picture is and the exposure follows it over the game's time, as eyes and cameras do. A usual day and a usual night keep the exposure they have with this off; a cave by day opens up slowly, coming out into daylight dazzles for a moment, and lava or a blazing sky are turned down. Off is the exposure exactly as before. Needs engineLighting.")
 			.translation("aetheris.options.autoExposure")
@@ -353,10 +359,11 @@ public final class AetherisConfig {
 	 * @param nightVision           how far Night Vision lights the dark, 0 to 1, as the game scales its own effect
 	 * @param netherFog             in the Nether with its atmosphere, the game's own fog colour before the Nether's far colour
 	 *                              took its place (GameFog), red, green and blue; null elsewhere
+	 * @param end                   whether the dimension being drawn is the End
 	 */
 	public record Moment(boolean frameGenerationWanted, FarTileSource farSource, boolean skyLight, int farWorld, int renderDistance, int farDetail,
 		float glareAdapt, boolean underwater, float underwaterDepth, boolean underwaterCovered, int eyeBlockLight, int eyeSkyLight, Supplier<float[]> heldLight,
-		boolean nether, float nightVision, float[] netherFog) {}
+		boolean nether, float nightVision, float[] netherFog, boolean end) {}
 
 	/**
 	 * The terrain renderer's settings for this frame: the one place where each setting the renderer takes is read from the
@@ -383,6 +390,7 @@ public final class AetherisConfig {
 			Math.min(lampDistance(read), near * 16), read.get(LIGHT_SHADOWS), held == null ? 0 : held[0], held == null ? 1 : held[1],
 			held == null ? 1 : held[2], held == null ? 1 : held[3], held == null ? 0 : (int) held[4],
 			read.get(PARALLAX) ? read.get(PARALLAX_DEPTH) / 100f : 0, read.get(PARALLAX_SHADOWS), read.get(NETHER_ATMOSPHERE), moment.nether(), moment.nightVision(),
-			moment.netherFog() == null ? 0 : moment.netherFog()[0], moment.netherFog() == null ? 0 : moment.netherFog()[1], moment.netherFog() == null ? 0 : moment.netherFog()[2]);
+			moment.netherFog() == null ? 0 : moment.netherFog()[0], moment.netherFog() == null ? 0 : moment.netherFog()[1], moment.netherFog() == null ? 0 : moment.netherFog()[2],
+			read.get(END_ATMOSPHERE), moment.end());
 	}
 }

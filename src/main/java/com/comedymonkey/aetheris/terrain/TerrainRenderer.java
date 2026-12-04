@@ -731,6 +731,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * Nether Atmosphere is on, and what they are given. Nothing of it is built while the setting has never been on.
 	 */
 	private final NetherAtmosphere nether;
+	/**
+	 * The End's atmosphere (work list O6): the passes' End variants, drawn in their places in the End while the setting End
+	 * Atmosphere is on, and what they are given. Nothing of it is built while the setting has never been on.
+	 */
+	private final EndAtmosphere end;
 	/** The look's grade undone by a table, where the float scene holds light (LookTable); one that binds nothing otherwise. */
 	private final LookTable lookTable;
 	/** While a light's shadow picture is culled for: the culling pass keeps what is inside this matrix's bounds. */
@@ -789,6 +794,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		settings = next;
 		// (the Nether's atmosphere: its passes built the first time the setting is on, and whether it is drawn)
 		nether.apply(next);
+		// (and the End's, likewise)
+		end.apply(next);
 		if (next.shadowSize() != last.shadowSize())
 			shadows.close();
 		// (the defaults ask of far terrain what it has from the start, so it need not be told them)
@@ -812,6 +819,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		return nether;
 	}
 
+	/** The End's atmosphere (work list O6), for what the client gives it of the moment (the storm, the flashes, the fight). */
+	public EndAtmosphere endAtmosphere() {
+		return end;
+	}
+
 	public TerrainRenderer(GfxDevice device, TerrainStreamer terrain, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
 		this.terrain = terrain;
@@ -819,8 +831,15 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.shadows = new SunShadowMaps(device);
 		this.lights = new ChosenLights(device, terrain);
 		this.nether = new NetherAtmosphere(device, shaders);
+		this.end = new EndAtmosphere(device, shaders);
 		this.forwardProgram = device.createProgram(ProgramDesc.graphics("terrain/forward", GlslPreprocessor.process("terrain/forward.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("terrain/forward.frag", shaders, forwardDefines()).source()));
+		// (each pass that lights surfaces built again for the End with its atmosphere, the first time the setting is on:
+		// EndAtmosphere; the water and glass of the blended pass with the rest, so they are lit as the ground is)
+		String[] endLighting = EndAtmosphere.lightingParts();
+		end.register(forwardProgram, endLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, End",
+			GlslPreprocessor.process("terrain/forward.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
+			GlslPreprocessor.process("terrain/forward.frag", shaders, EndAtmosphere.defines(forwardDefines(), endLighting)).source())));
 		this.gbufferProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer",
 			GlslPreprocessor.process("terrain/gbuffer.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
 			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, gbufferDefines(Map.of())).source()));
@@ -838,7 +857,12 @@ public final class TerrainRenderer implements AutoCloseable {
 		nether.register(resolveProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, Nether",
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(resolveDefines(), resolveNether)).source())));
-		this.skyProgram = device.createProgram(ProgramDesc.graphics("sky/sky", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+		// (and in the End with its atmosphere: EndAtmosphere)
+		String[] resolveEnd = EndAtmosphere.resolveParts();
+		end.register(resolveProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, End",
+			GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+			GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(resolveDefines(), resolveEnd)).source())));
+		this.skyProgram =device.createProgram(ProgramDesc.graphics("sky/sky", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("sky/sky.frag", shaders, skyDefines(Map.of())).source()));
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
 		this.volumetricProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
@@ -869,6 +893,12 @@ public final class TerrainRenderer implements AutoCloseable {
 			nether.register(resolveSceneProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, Nether",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withScene(resolveDefines()), resolveNether)).source())));
+			end.register(forwardSceneProgram, endLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, float scene, End",
+				GlslPreprocessor.process("terrain/forward.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
+				GlslPreprocessor.process("terrain/forward.frag", shaders, EndAtmosphere.defines(forwardSceneDefines(forwardDefines()), endLighting)).source())));
+			end.register(resolveSceneProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, End",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withScene(resolveDefines()), resolveEnd)).source())));
 			this.skySceneProgram = device.createProgram(ProgramDesc.graphics("sky/sky, float scene", fullscreen,
 				GlslPreprocessor.process("sky/sky.frag", shaders, withScene(skyDefines(Map.of()))).source()));
 			this.cloudsSceneProgram = device.createProgram(ProgramDesc.graphics("sky/clouds, float scene", fullscreen,
@@ -876,6 +906,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			this.volumetricSceneProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene", fullscreen,
 				GlslPreprocessor.process("sky/volumetric.frag", shaders, withSceneFloat(HAZE_FROM_SKY ? Map.of("HAZE_FROM_SKY", "") : Map.of())).source()));
 			this.fitProgram = device.createProgram(ProgramDesc.graphics("util/fit", fullscreen, GlslPreprocessor.process("util/fit.frag", shaders, withScene(Map.of())).source()));
+			// (the End's grade is laid on here in the End with its atmosphere, where the float scene holds light: EndAtmosphere)
+			String[] fitEnd = SCENE_LIGHT ? EndAtmosphere.gradeParts() : new String[0];
+			end.register(fitProgram, fitEnd, () -> device.createProgram(ProgramDesc.graphics("util/fit, End",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
+				GlslPreprocessor.process("util/fit.frag", shaders, EndAtmosphere.defines(withScene(Map.of()), fitEnd)).source())));
 		} else {
 			this.forwardSceneProgram = this.resolveSceneProgram = this.skySceneProgram = this.cloudsSceneProgram = this.volumetricSceneProgram = this.fitProgram = null;
 		}
@@ -964,7 +999,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.far = new FarTerrainRenderer(device, shaders);
 		this.rays = new FrameRays(device, shaders, targets, block, lights, shadows, structures, timings, atlasSampler, layerSampler, lightmapSampler, raysFrame);
 		this.post = new PostChain(device, shaders, targets, bindings, block, lights, rays, shadows, farLamps, timings, layerSampler, lightmapSampler, shadowSampler,
-			raysFrame, lookTable, nether);
+			raysFrame, lookTable, nether, end);
 		reserve(4096);
 		reserveIndices(16384);
 	}
@@ -1581,7 +1616,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		// the float scene what it was cut from
 		boolean scene = sceneSolid = sceneFloat(view);
 		GpuFramebuffer target = scene ? frameSceneTarget(view) : null;
-		device.drawFullscreen(nether.swap(scene ? resolveSceneProgram : resolveProgram), target, scene ? lookTable.with(layers) : layers, uniforms);
+		device.drawFullscreen(end.swap(nether.swap(scene ? resolveSceneProgram : resolveProgram)), target, scene ? lookTable.with(layers) : layers, uniforms);
 		// (and the sky where it was left for the terrain to cover and the terrain did not: SkyCover)
 		skyCover.fill(targets.depthCopy, uniforms, layerSampler, target, scene);
 		timings.end(RESOLVE);
@@ -2218,7 +2253,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.pushDebugGroup("the float scene fitted to the frame");
 			List<TextureBinding> picture = textures();
 			picture.add(bound(PassBindings.FOR_FIT, TextureUnits.Fit.SCENE, targets.scene, layerSampler));
-			device.drawFullscreen(fitProgram, frameColourTarget(view), lookTable.with(picture), uniforms);
+			// (in the End with its atmosphere, the G-buffer's light levels too, whose mark keeps the End's grade off the End
+			// portal and gateway: EndAtmosphere)
+			if (end.on())
+				picture.add(bound(PassBindings.FOR_FIT, TextureUnits.Fit.END_MARKS, targets.light, layerSampler));
+			device.drawFullscreen(end.swap(fitProgram), frameColourTarget(view), lookTable.with(picture), uniforms);
 			device.popDebugGroup();
 			sceneFitted = view;
 		}
@@ -2310,7 +2349,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.clearColor(blendedTarget, 1, 0, 0, 0, 0);
 			target = blendedTarget;
 		}
-		submit(target, scene ? forwardSceneProgram : forwardProgram, scene ? lookTable.with(textures) : textures, DrawState.TRANSLUCENT, false);
+		submit(target, end.swap(scene ? forwardSceneProgram : forwardProgram), scene ? lookTable.with(textures) : textures, DrawState.TRANSLUCENT, false);
 		// the blended quads of moving structures after the terrain's, ordered among themselves (the two are ordered by
 		// layer, as the terrain's and the game's are; with the table where theirs is built for the float scene, as the terrain's)
 		structures.drawBlended(target, scene ? lookTable.with(textures) : textures, uniforms, steady(view), view.cameraX(), view.cameraY(), view.cameraZ(), scene);
@@ -2565,6 +2604,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		LampRecords.put(u);
 		// and the Nether's atmosphere's, read only by its passes (noughts while it is not drawn)
 		nether.putUniforms(u, (int) blockX, (int) blockY, (int) blockZ);
+		// and the End's, read only by its passes (noughts while it is not drawn)
+		end.putUniforms(u, (int) blockX, (int) blockY, (int) blockZ);
 		block.send(pass);
 	}
 
@@ -2790,6 +2831,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		shadowProgram.close();
 		post.close();
 		nether.close();
+		end.close();
 		preparedText.close();
 		skyProgram.close();
 		skyCover.close();

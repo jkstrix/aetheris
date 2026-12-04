@@ -110,9 +110,10 @@ class SceneFloatTest {
 	 * distance ahead, TerrainRenderer.LINEAR_DISTANCE, review SH3), SEA_EDGE_FOG (the sky from under water in the water's
 	 * own fog, TerrainRenderer.SEA_EDGE_FOG; SeaEdgeFogTest), and the Nether's atmosphere's (NETHER and the NETHER_... names
 	 * of its parts, and AIR_WITHOUT_SUN, the light in the air drawn without the sun: terrain.NetherAtmosphere), which
-	 * NetherAtmosphereTest holds for every shader file besides.
+	 * NetherAtmosphereTest holds for every shader file besides, and the End's atmosphere's (END_ATMOSPHERE and the END_...
+	 * names of its steps: terrain.EndAtmosphere), which EndAtmosphereTest holds so.
 	 */
-	private static final String SCENE_NAMES = "(?:SCENE_(?:FLOAT|LIGHT|GLASS_FINISHED|FINISH)|LAVA_FALL|LINEAR_DISTANCE|SEA_EDGE_FOG|NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN)";
+	private static final String SCENE_NAMES = "(?:SCENE_(?:FLOAT|LIGHT|GLASS_FINISHED|FINISH)|LAVA_FALL|LINEAR_DISTANCE|SEA_EDGE_FOG|NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|END_[A-Z_]+)";
 	private static final Pattern SCENE_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + SCENE_NAMES + "\\s*$"),
 		SCENE_NAME = Pattern.compile("\\b" + SCENE_NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");

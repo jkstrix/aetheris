@@ -51,16 +51,21 @@ class ShaderFilesTest {
 		}
 	}
 
-	/** std140: a mat4 is 64 bytes, a vec4 or ivec4 is 16, and an array of either is that many times as much. */
+	/**
+	 * std140: a mat4 is 64 bytes, a vec4 or ivec4 is 16, and an array of either is that many times as much. (The End's
+	 * atmosphere's variants declare the room the Nether's members take before their own, as many as END_AFTER_NETHER says,
+	 * which are the Nether's members counted already: terrain.EndAtmosphere.defines.)
+	 */
 	@Test
 	void theFramesUniformBlockIsTheSizeTheRendererWrites() throws Exception {
 		String source = Files.readString(ROOT.resolve("lib/terrain_frame.glsl"));
 		int start = source.indexOf("uniform TerrainFrame {"), end = source.indexOf("};", start);
 		assertTrue(start >= 0 && end > start, "the block was not found");
-		Matcher member = Pattern.compile("^[ \t]*(mat4|vec4|ivec4|uvec4)[ \t]+[A-Za-z0-9_]+(?:[\\[]([0-9]+)[\\]])?;", Pattern.MULTILINE).matcher(source.substring(start, end));
+		Matcher member = Pattern.compile("^[ \t]*(mat4|vec4|ivec4|uvec4)[ \t]+[A-Za-z0-9_]+(?:[\\[]([0-9]+|END_AFTER_NETHER)[\\]])?;", Pattern.MULTILINE)
+			.matcher(source.substring(start, end));
 		int bytes = 0, members = 0;
 		while (member.find()) {
-			int count = member.group(2) == null ? 1 : Integer.parseInt(member.group(2));
+			int count = member.group(2) == null ? 1 : member.group(2).equals("END_AFTER_NETHER") ? 0 : Integer.parseInt(member.group(2));
 			bytes += (member.group(1).equals("mat4") ? 64 : 16) * count;
 			members++;
 		}

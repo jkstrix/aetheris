@@ -18,6 +18,12 @@
 // the game's frame, and the float scene being drawn into
 layout(binding = 0) uniform sampler2D uFrame;
 layout(binding = 1) uniform sampler2D uScene;
+#ifdef END_GRADE
+// In the End with its atmosphere, built so for the finishing alone (terrain.EndAtmosphere, E1): the frame was fitted with
+// the End's grade (util/fit.frag), and the rest is fitted with it here too; the G-buffer's light levels, whose mark says
+// where the End portal and gateway are, which the grade leaves as they are (lib/end.glsl).
+layout(binding = 2) uniform sampler2D uEndMarks;
+#endif
 
 layout(location = 0) out vec4 fragColor;
 
@@ -26,7 +32,12 @@ void main() {
 	vec4 frame = texelFetch(uFrame, pixel, 0);
 #ifdef SCENE_FINISH
 	vec4 scene = texelFetch(uScene, pixel, 0);
+#ifdef END_GRADE
+	endGradeShare = endGradeKept(texelFetch(uEndMarks, pixel, 0).z);
+	fragColor = takenBack(frame, scene) ? frame : vec4(endGrade(screenFit(scene.rgb)), scene.a);
+#else
 	fragColor = takenBack(frame, scene) ? frame : vec4(screenFit(scene.rgb), scene.a);
+#endif
 #else
 	if (!takenBack(frame, texelFetch(uScene, pixel, 0)))
 		discard;

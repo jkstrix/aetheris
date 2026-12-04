@@ -33,6 +33,6 @@ final class SettingsGiven {
 				return () -> {};
 			}
 		};
-		return AetherisConfig.rendererSettings(read, new AetherisConfig.Moment(false, none, true, 1, 12, 384, 1, false, 0, false, -1, -1, () -> null, false, 0, null));
+		return AetherisConfig.rendererSettings(read, new AetherisConfig.Moment(false, none, true, 1, 12, 384, 1, false, 0, false, -1, -1, () -> null, false, 0, null, false));
 	}
 }

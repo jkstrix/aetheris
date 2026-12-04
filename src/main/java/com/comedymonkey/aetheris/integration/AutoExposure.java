@@ -6,6 +6,7 @@ import com.comedymonkey.aetheris.core.Engine;
 import com.comedymonkey.aetheris.core.EngineController;
 import com.comedymonkey.aetheris.exposure.ExposureMeter;
 import com.comedymonkey.aetheris.exposure.EyeAdaptation;
+import com.comedymonkey.aetheris.terrain.EndAtmosphere;
 import com.comedymonkey.aetheris.terrain.NetherAtmosphere;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 import com.mojang.blaze3d.pipeline.RenderTarget;
@@ -117,6 +118,10 @@ final class AutoExposure {
 		// does not open past the night's exposure, which would lift the dark back to grey with no lava in view. With lava in
 		// view it closes as it always did, so lava is as bright on the screen as before.
 		if (NetherAtmosphere.DARK && NetherLook.on(mc))
+			gain = Math.min(gain, 1);
+		// So too in the End with its atmosphere (terrain.EndAtmosphere, E1): the eye opening up would lift its dim light and
+		// black shadows back to the grey the game's floor gave, and undo the dark the storm's flashes light the island out of.
+		if (EndAtmosphere.LIGHT && EndLook.on(mc))
 			gain = Math.min(gain, 1);
 		engine.terrainRenderer().setExposureGain(gain);
 	}

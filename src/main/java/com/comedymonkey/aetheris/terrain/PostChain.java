@@ -83,6 +83,11 @@ final class PostChain {
 	private final LookTable lookTable;
 	/** The Nether's atmosphere (work list O4): the relight's Nether variants, drawn in its place where the look is drawn. */
 	private final NetherAtmosphere nether;
+	/**
+	 * The End's atmosphere (work list O6): the relight's End variants, drawn in its place where the look is drawn, and the
+	 * finishing of the float scene with the End's grade.
+	 */
+	private final EndAtmosphere end;
 	/** Whether the picture kept for reflections was kept from the float scene holding light (TerrainRenderer.SCENE_LIGHT): the curve alone undone. */
 	private boolean historyInLight;
 	// what the game and mods drew over the terrain, copied aside to be relit the old way (FOREIGN_COPY)
@@ -104,10 +109,11 @@ final class PostChain {
 
 	PostChain(GfxDevice device, GlslPreprocessor.SourceLoader shaders, GbufferTargets targets, PassBindings bindings, FrameUniforms block, ChosenLights lights,
 		FrameRays rays, SunShadowMaps shadows, FarLamps farLamps, StageTimings timings, GpuSampler layerSampler, GpuSampler lightmapSampler,
-		GpuSampler shadowSampler, FrameRays.Frame frame, LookTable lookTable, NetherAtmosphere nether) {
+		GpuSampler shadowSampler, FrameRays.Frame frame, LookTable lookTable, NetherAtmosphere nether, EndAtmosphere end) {
 		this.device = device;
 		this.lookTable = lookTable;
 		this.nether = nether;
+		this.end = end;
 		this.targets = targets;
 		this.bindings = bindings;
 		this.uniforms = block.buffer;
@@ -131,6 +137,12 @@ final class PostChain {
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE)).source(),
 			GlslPreprocessor.process("foreign/light.frag", shaders, NetherAtmosphere.defines(
 				TerrainRenderer.withFarShadows(FOREIGN_COPY ? Map.of("FOREIGN_COPY", "") : Map.of(), TextureUnits.Foreign.SHADOW_FAR_MAP), netherParts)).source())));
+		// (and for the End with its atmosphere: EndAtmosphere)
+		String[] endParts = EndAtmosphere.resolveParts();
+		end.register(foreignLightProgram, endParts, () -> device.createProgram(ProgramDesc.graphics("foreign/light, End",
+			GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE)).source(),
+			GlslPreprocessor.process("foreign/light.frag", shaders, EndAtmosphere.defines(
+				TerrainRenderer.withFarShadows(FOREIGN_COPY ? Map.of("FOREIGN_COPY", "") : Map.of(), TextureUnits.Foreign.SHADOW_FAR_MAP), endParts)).source())));
 		if (LIGHT_AROUND) {
 			// (the relighting pass itself as it is, built with the light around)
 			this.foreignLightAroundProgram = device.createProgram(ProgramDesc.graphics("foreign/light, light around",
@@ -141,6 +153,10 @@ final class PostChain {
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE)).source(),
 				GlslPreprocessor.process("foreign/light.frag", shaders, NetherAtmosphere.defines(TerrainRenderer.withFarShadows(
 					FOREIGN_COPY ? Map.of("FOREIGN_COPY", "", "LIGHT_AROUND", "") : Map.of("LIGHT_AROUND", ""), TextureUnits.Foreign.SHADOW_FAR_MAP), netherParts)).source())));
+			end.register(foreignLightAroundProgram, endParts, () -> device.createProgram(ProgramDesc.graphics("foreign/light, light around, End",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("foreign/light.frag", shaders, EndAtmosphere.defines(TerrainRenderer.withFarShadows(
+					FOREIGN_COPY ? Map.of("FOREIGN_COPY", "", "LIGHT_AROUND", "") : Map.of("LIGHT_AROUND", ""), TextureUnits.Foreign.SHADOW_FAR_MAP), endParts)).source())));
 			this.aroundGather = program(shaders, "foreign/light around", "lib/fullscreen.vert", "foreign/light_around.frag");
 			this.aroundAcross = device.createProgram(ProgramDesc.graphics("foreign/light around, across", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 				GlslPreprocessor.process("foreign/light_around.frag", shaders, Map.of("ACROSS", "")).source()));
@@ -167,6 +183,11 @@ final class PostChain {
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE)).source(),
 				GlslPreprocessor.process("foreign/light.frag", shaders, NetherAtmosphere.defines(TerrainRenderer.withFarShadows(
 					TerrainRenderer.withScene(LIGHT_AROUND ? Map.of("LIGHT_AROUND", "") : Map.of()), TextureUnits.Foreign.SHADOW_FAR_MAP), netherParts)).source())));
+			end.register(foreignLightSceneProgram, endParts, () -> device.createProgram(ProgramDesc.graphics(
+				LIGHT_AROUND ? "foreign/light, light around, float scene, End" : "foreign/light, float scene, End",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(TerrainRenderer.LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("foreign/light.frag", shaders, EndAtmosphere.defines(TerrainRenderer.withFarShadows(
+					TerrainRenderer.withScene(LIGHT_AROUND ? Map.of("LIGHT_AROUND", "") : Map.of()), TextureUnits.Foreign.SHADOW_FAR_MAP), endParts)).source())));
 			this.bloomCompositeSceneProgram = device.createProgram(ProgramDesc.graphics("bloom/composite, float scene", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 				GlslPreprocessor.process("bloom/composite.frag", shaders, TerrainRenderer.withScene(Map.of())).source()));
 			this.takeBackProgram = device.createProgram(ProgramDesc.graphics("foreign/take back", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
@@ -182,6 +203,11 @@ final class PostChain {
 			this.unfitProgram = TerrainRenderer.SCENE_LIGHT_GLASS ? null : sceneProgram(shaders, "util/scene convert, undone", "util/scene_convert.frag", Map.of("UNFIT", ""));
 			this.historySceneProgram = sceneProgram(shaders, "util/scene convert, for reflections", "util/scene_convert.frag", Map.of("HISTORY", ""));
 			this.finishProgram = sceneProgram(shaders, "foreign/take back, finishing", "foreign/take_back.frag", Map.of("SCENE_FINISH", ""));
+			// (with the End's grade in the End with its atmosphere, which the fit laid on the frame: EndAtmosphere)
+			String[] gradeParts = EndAtmosphere.gradeParts();
+			end.register(finishProgram, gradeParts, () -> device.createProgram(ProgramDesc.graphics("foreign/take back, finishing, End",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
+				GlslPreprocessor.process("foreign/take_back.frag", shaders, EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")), gradeParts)).source())));
 		} else {
 			this.bloomBrightSceneProgram = this.fittedCopyProgram = this.fittedBothProgram = this.unfitProgram = this.historySceneProgram = this.finishProgram = null;
 		}
@@ -455,9 +481,9 @@ final class PostChain {
 		if (scene != null) {
 			// (the float scene, read at each pixel as the frame is, and drawn into beside it)
 			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.SCENE, targets.scene, layerSampler));
-			device.drawFullscreen(nether.swap(foreignLightSceneProgram), scene, lookTable.with(textures), uniforms);
+			device.drawFullscreen(end.swap(nether.swap(foreignLightSceneProgram)), scene, lookTable.with(textures), uniforms);
 		} else {
-			device.drawFullscreen(nether.swap(LIGHT_AROUND ? foreignLightAroundProgram : foreignLightProgram), null, textures, uniforms);
+			device.drawFullscreen(end.swap(nether.swap(LIGHT_AROUND ? foreignLightAroundProgram : foreignLightProgram)), null, textures, uniforms);
 		}
 		device.popDebugGroup();
 		if (timed) {
@@ -487,8 +513,13 @@ final class PostChain {
 	void finishScene(TerrainRenderer.View view) {
 		device.pushDebugGroup("the float scene takes back the frame, and is fitted");
 		device.readOwnPixels();
-		device.drawFullscreen(finishProgram, targets.sceneTarget, lookTable.with(List.of(new TextureBinding(TextureUnits.TakeBack.FRAME, targets.frameColor(view), layerSampler),
-			new TextureBinding(TextureUnits.TakeBack.SCENE, targets.scene, layerSampler))), uniforms);
+		List<TextureBinding> read = end.on()
+			// (in the End with its atmosphere, with the End's grade, and the G-buffer's light levels whose mark keeps it off the
+			// End portal and gateway, as the fit had them: EndAtmosphere)
+			? List.of(new TextureBinding(TextureUnits.TakeBack.FRAME, targets.frameColor(view), layerSampler), new TextureBinding(TextureUnits.TakeBack.SCENE, targets.scene, layerSampler),
+				new TextureBinding(TextureUnits.TakeBack.END_MARKS, targets.light, layerSampler))
+			: List.of(new TextureBinding(TextureUnits.TakeBack.FRAME, targets.frameColor(view), layerSampler), new TextureBinding(TextureUnits.TakeBack.SCENE, targets.scene, layerSampler));
+		device.drawFullscreen(end.swap(finishProgram), targets.sceneTarget, lookTable.with(read), uniforms);
 		device.popDebugGroup();
 	}
 

@@ -15,6 +15,10 @@ bool takenBack(vec4 frame, vec4 scene) {
 #ifdef SCENE_LIGHT
 	scene.rgb = screenFit(scene.rgb);
 #endif
+#ifdef END_GRADE
+	// (in the End with its atmosphere, once the frame has been fitted with the End's grade: lib/end.glsl)
+	scene.rgb = endGrade(scene.rgb);
+#endif
 	vec4 grained = clamp(vec4(scene.rgb + screenGrainAlways(), scene.a), 0.0, 1.0);
 	vec4 plain = clamp(vec4(scene.rgb + frameGrain(), scene.a), 0.0, 1.0);
 	vec4 offGrained = abs(frame - grained), offPlain = abs(frame - plain);

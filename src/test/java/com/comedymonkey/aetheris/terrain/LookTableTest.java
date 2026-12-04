@@ -82,7 +82,7 @@ class LookTableTest {
 	private static final Pattern FOR_LIGHT = Pattern.compile("\\b(withScene|withSceneLight|forwardSceneDefines|sceneProgram)\\s*\\(");
 	private static final Pattern ASSIGNED = Pattern.compile("(?:this\\.)?(\\w+)\\s*=(?!=)");
 	/** A pass's Nether variant, built for drawing in a field's program's place (NetherAtmosphere.register, swap). */
-	private static final Pattern NETHER_VARIANT = Pattern.compile("\\bnether\\.register\\((\\w+),");
+	private static final Pattern NETHER_VARIANT = Pattern.compile("\\b(?:nether|end)\\.register\\((\\w+),");
 
 	/**
 	 * Every program built for the float scene holding light from a shader that includes lib/screen_fit.glsl is drawn with the
@@ -107,7 +107,8 @@ class LookTableTest {
 					continue;
 				if (!readsTable.computeIfAbsent(fragment.group(1), LookTableTest::includesScreenFit))
 					continue;
-				// (a pass's Nether variant, NetherAtmosphere, is drawn in its place, by the same draw: it stands for that field)
+				// (a pass's Nether variant, NetherAtmosphere, is drawn in its place, by the same draw: it stands for that field; and
+				// its End variant, EndAtmosphere, likewise)
 				Matcher registered = NETHER_VARIANT.matcher(statement);
 				if (registered.find()) {
 					programs.computeIfAbsent(file.getKey(), key -> new TreeSet<>()).add(registered.group(1));
