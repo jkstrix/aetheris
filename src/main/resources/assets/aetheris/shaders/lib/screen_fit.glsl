@@ -103,7 +103,13 @@ vec3 lookUngradeTable(vec3 graded) {
 
 // A light fitted to the screen: lib/lighting.glsl's toScreen.
 vec3 screenFit(vec3 light) {
+#ifdef NETHER_GRADE
+	// (and in the Nether with its atmosphere, the Nether's grade over it, where the float scene is made the finished
+	// picture: util/fit.frag, foreign/take_back.frag's finishing; lib/nether.glsl)
+	return netherGrade(lookGrade(screenCurve(light)));
+#else
 	return lookGrade(screenCurve(light));
+#endif
 }
 
 // The light a finished colour stood for: the fit undone. By the table (lookUngradeTable), or with

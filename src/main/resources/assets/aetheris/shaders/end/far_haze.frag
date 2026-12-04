@@ -15,6 +15,9 @@
 // the picture as it was, and the frame's depth
 layout(binding = 0) uniform sampler2D uPicture;
 layout(binding = 1) uniform sampler2D uDepth;
+// the G-buffer's light levels, whose marks say where lava and the End portal and gateway are, which it leaves exactly as they
+// are (the owner's rule for lava: lib/end.glsl's endKeptMark)
+layout(binding = 2) uniform sampler2D uMarks;
 
 in vec2 vScreen;
 
@@ -52,6 +55,11 @@ void main() {
 	float depth = texelFetch(uDepth, pixel, 0).r;
 	float away = hazeAhead(vScreen, depth);
 	bool sky = depth >= 1.0;
+	// (lava, and the End portal and gateway: left exactly as they are, never blurred, bent, shimmering or tinted)
+	if (!sky && endKeptMark(texelFetch(uMarks, pixel, 0).z)) {
+		fragColor = own;
+		return;
+	}
 	// where it is in the world, for noise that stays with what it bends (the sky's, a long way out along the line of sight)
 	vec4 clip = uInverseViewProjection * vec4(vec3(vScreen, sky ? 0.9999 : depth) * 2.0 - 1.0, 1.0);
 	vec3 position = clip.xyz / clip.w;

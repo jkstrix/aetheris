@@ -1031,6 +1031,10 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	float tilted = faceUnknown ? 1.0 : max(dot(normal, faceNormal), 0.3);
 	around *= mix(1.0, tilted * tilted, 0.7);
 	vec3 fill = scatters * (around + tracedBounce) * material.z;
+#ifdef NETHER_DARK
+	// (in the Nether with its atmosphere, the ground's own faint glow, which no shade takes: lib/nether.glsl)
+	fill += netherGlow(albedo);
+#endif
 #ifdef END_FLASHES
 	// (in the End, the storm's flash round about, and without its shadows its direct light too: lib/end.glsl)
 	fill += scatters * endFlashSurface(normal) * material.z;

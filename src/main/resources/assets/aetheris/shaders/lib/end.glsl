@@ -26,6 +26,19 @@ bool endPortalMark(float glow) {
 	return glow > 0.988 && glow < 0.996;
 }
 
+// Whether it is lava's mark (light given off above 0.998, as the Nether's atmosphere knows lava). The owner's rule for
+// lava, the Nether's (2026-12-04), holds here too: nothing of the End's atmosphere darkens, covers, bends or recolours a
+// lava pixel; its top and its falls keep their own colours and brightness at every distance.
+bool endLavaMark(float glow) {
+	return glow > 0.998;
+}
+
+// Whether a G-buffer mark is one of the surfaces the End's atmosphere leaves exactly as they are: the End portal and
+// gateway, and lava.
+bool endKeptMark(float glow) {
+	return endPortalMark(glow) || endLavaMark(glow);
+}
+
 // The colour of the light from nowhere, at a brightness of one (by END_LUMA): it drifts between grey-violet and grey-teal,
 // once round in the clock's 180 seconds, with a slower swell of the second turn over it so it never swings evenly. Shared
 // by the light on the ground (END_LIGHT) and the air's own light (END_AIR), so the two always agree.
@@ -89,9 +102,10 @@ vec3 endFlashSurface(vec3 normal) {
 // How much of the grade a pixel takes, 0 to 1: set by the pass from the G-buffer's mark before it fits the colour.
 float endGradeShare = 1.0;
 
-// How much of the grade a pixel takes, from the G-buffer's light level's glow there: none on the End portal or gateway.
+// How much of the grade a pixel takes, from the G-buffer's light level's glow there: none on the End portal or gateway, or
+// on lava.
 float endGradeKept(float glow) {
-	return endPortalMark(glow) ? 0.0 : 1.0;
+	return endKeptMark(glow) ? 0.0 : 1.0;
 }
 
 vec3 endGrade(vec3 s) {

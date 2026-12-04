@@ -914,7 +914,12 @@ public final class TerrainRenderer implements AutoCloseable {
 			this.volumetricSceneProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene", fullscreen,
 				GlslPreprocessor.process("sky/volumetric.frag", shaders, withSceneFloat(HAZE_FROM_SKY ? Map.of("HAZE_FROM_SKY", "") : Map.of())).source()));
 			this.fitProgram = device.createProgram(ProgramDesc.graphics("util/fit", fullscreen, GlslPreprocessor.process("util/fit.frag", shaders, withScene(Map.of())).source()));
-			// (the End's grade is laid on here in the End with its atmosphere, where the float scene holds light: EndAtmosphere)
+			// (in the Nether with its atmosphere, with its grade, where the float scene holds light: NetherAtmosphere.GRADE)
+			String[] gradeNether = SCENE_LIGHT ? NetherAtmosphere.gradeParts() : new String[0];
+			nether.register(fitProgram, gradeNether, () -> device.createProgram(ProgramDesc.graphics("util/fit, Nether",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(Map.of())).source(),
+				GlslPreprocessor.process("util/fit.frag", shaders, NetherAtmosphere.defines(withScene(Map.of()), gradeNether)).source())));
+			// (and the End's grade, laid on here in the End with its atmosphere, where the float scene holds light: EndAtmosphere)
 			String[] fitEnd = SCENE_LIGHT ? EndAtmosphere.gradeParts() : new String[0];
 			end.register(fitProgram, fitEnd, () -> device.createProgram(ProgramDesc.graphics("util/fit, End",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
@@ -2039,7 +2044,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		device.pushDebugGroup("the End's haze over distant islands");
 		post.copyFrame(scene ? targets.scene : targets.frameColor(view), targets.behindWaterTarget);
 		List<TextureBinding> read = List.of(new TextureBinding(TextureUnits.EndFarHaze.PICTURE, targets.behindWater, layerSampler),
-			new TextureBinding(TextureUnits.EndFarHaze.DEPTH, targets.sharedDepth, layerSampler));
+			new TextureBinding(TextureUnits.EndFarHaze.DEPTH, targets.sharedDepth, layerSampler),
+			new TextureBinding(TextureUnits.EndFarHaze.MARKS, targets.light, layerSampler));
 		device.drawFullscreen(haze, scene ? targets.sceneTarget : frameColourTarget(view), read, uniforms);
 		device.popDebugGroup();
 	}
@@ -2303,11 +2309,14 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.pushDebugGroup("the float scene fitted to the frame");
 			List<TextureBinding> picture = textures();
 			picture.add(bound(PassBindings.FOR_FIT, TextureUnits.Fit.SCENE, targets.scene, layerSampler));
-			// (in the End with its atmosphere, the G-buffer's light levels too, whose mark keeps the End's grade off the End
-			// portal and gateway: EndAtmosphere)
+			// (in the Nether with its atmosphere, the G-buffer's light levels too, whose mark keeps its grade off lava)
+			if (nether.on())
+				picture.add(bound(PassBindings.FOR_FIT, TextureUnits.Fit.NETHER_LIGHT, targets.light, layerSampler));
+			// (and in the End with its atmosphere, whose marks keep the End's grade off the End portal and gateway and off lava:
+			// EndAtmosphere)
 			if (end.on())
 				picture.add(bound(PassBindings.FOR_FIT, TextureUnits.Fit.END_MARKS, targets.light, layerSampler));
-			device.drawFullscreen(end.swap(fitProgram), frameColourTarget(view), lookTable.with(picture), uniforms);
+			device.drawFullscreen(end.swap(nether.swap(fitProgram)), frameColourTarget(view), lookTable.with(picture), uniforms);
 			device.popDebugGroup();
 			sceneFitted = view;
 		}

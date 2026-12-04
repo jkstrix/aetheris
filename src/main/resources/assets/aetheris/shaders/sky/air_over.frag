@@ -75,8 +75,15 @@ void main() {
 #ifdef END_AIR
 	// (nothing of the End's air on the End portal's or gateway's own pixels near by, so they read exactly as without the
 	// atmosphere; far off the haze comes back over them as over everything, so a far portal does not stand out of it)
-	if (endPortalMark(texelFetch(uLight, ivec2(gl_FragCoord.xy), 0).z) && texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0)
-		fragColor *= smoothstep(32.0, 96.0, here);
+	// (and nothing on lava's own pixels at any distance, not even what a neighbour of the half-size picture would bring: the
+	// owner's rule for lava, as in the Nether)
+	float endMark = texelFetch(uLight, ivec2(gl_FragCoord.xy), 0).z;
+	if (texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0) {
+		if (endLavaMark(endMark))
+			fragColor = vec4(0.0);
+		else if (endPortalMark(endMark))
+			fragColor *= smoothstep(32.0, 96.0, here);
+	}
 #endif
 }
 #ifdef SCENE_LIGHT

@@ -1648,6 +1648,11 @@ None of it is in the way. From the old open items.
 
 ## 11. Later, by the owner's decision
 
+**O4, the Nether, approved** (the owner, 2026-12-04, in their own game: "Looks good"), after one round of fixes from
+their first look (`01285b3`: lava falls and the lava top keep their own brightness through the fog at every distance,
+never a silhouette or dark patches; netherrack glows faintly, the floor at 60%, never pitch black). Built N1 to N7
+(`043b37a` to `2de46c3`), behind the Nether Atmosphere setting, on by default at the owner's word (2026-12-04).
+
 **O4 and O6 brought forward** (the owner, 2026-12-03, after first deferring them): the Nether and the End are built
 now from their plans (`docs/analysis/2026-12-03-nether-atmosphere-plan.md`, `...-end-atmosphere-plan.md`), whose
 decisions the owner answered the same day (recorded in each plan), each behind its one setting, off until the owner has
@@ -1676,11 +1681,13 @@ owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`)
     slider does". Settings that belong on it: Light Through Glass, Traced Far Terrain, Lamp Rays, Bounced Light Rays,
     Faint Lamp Rays, Lamp Distance, Portal Crossing, far terrain's detail distance, and the picture changes of section 5.
 - [ ] **FR4** Far terrain's detail distance on the video screen: today only `-Daetheris.farDetail` (`AetherisClient.java:691`). Belongs with O7.
-- [ ] **O4** Styling the Nether. Not to be started until the engine is finished (the owner, 2026-11-30: "Nether isn't
-  done, just the lava, we are going to style that later"). Only its lava has had art direction. Planned 2026-12-03 from
-  the owner's brief (hot, oppressive, hostile; lighting, air, smoke, heat distortion, particles and grade only):
-  [the plan](analysis/2026-12-03-nether-atmosphere-plan.md), steps N1 to N7 behind one setting, with four decisions
-  for the owner still open. Nothing built.
+- [x] **O4** Styling the Nether. Built 2026-12-04 (N1 to N7, each its own commit) behind the setting Nether Atmosphere,
+  on by default since the owner approved it (2026-12-04, after the fix `01285b3`), with a dev switch for each part (`aetheris.netherDark`, `netherHeat`, `netherAir`,
+  `netherSmoke`, `netherShimmer`, `netherParticles`, `netherGrade`, all on under the setting; `-Daetheris.netherHeatShown`
+  draws the heat volume); with the setting off every shader file is held to its text from before (NetherAtmosphereTest).
+  The owner looked and approved ("Looks good"); the constants may still be tuned at their word. Planned
+  2026-12-03 from the owner's brief (hot, oppressive, hostile; lighting, air, smoke, heat distortion, particles and grade
+  only): [the plan](analysis/2026-12-03-nether-atmosphere-plan.md), with the owner's four decisions of 2026-12-03.
 - [ ] **O6** Styling the End, as a place: its sky, its light, its ground and islands, the void below (the owner,
   2026-11-30). The End portal (O5) is done, approved, and not part of this. Planned 2026-12-03 from the owner's brief
   (an unstable reality outside space and time, cosmic unease; atmosphere, light, sky, particles and grade only):

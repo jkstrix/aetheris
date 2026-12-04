@@ -42,7 +42,7 @@ final class FrameUniforms {
 	 * passes' Nether variants declare; the block is sent with them whatever is drawn, and every other pass reads nothing
 	 * there.
 	 */
-	static final int NETHER = LAMP_HUE + LampRecords.BYTES, NETHER_VOLUME = NETHER + 16, NETHER_FOG = NETHER_VOLUME + 16, NETHER_FALLS = NETHER_FOG + 16;
+	static final int NETHER = LAMP_HUE + LampRecords.BYTES, NETHER_VOLUME = NETHER + 16, NETHER_FALLS = NETHER_VOLUME + 16;
 	/**
 	 * The End's atmosphere's members (terrain.EndAtmosphere writes them: EndAtmosphere.putUniforms), after the Nether's, which
 	 * only the passes' End variants declare (with as many members as the Nether's before them, unread: EndAtmosphere.defines);

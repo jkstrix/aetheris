@@ -127,6 +127,7 @@ class TextureUnitsTest {
 			List.of(build("foreign/light_around.frag", Map.of("ACROSS", "")), build("foreign/light_around.frag", Map.of("DOWN", ""))));
 		passes.put(TextureUnits.TakeBack.class, List.of(build("foreign/take_back.frag", floated(Map.of())), build("foreign/take_back.frag", light(Map.of())),
 			build("foreign/take_back.frag", light(Map.of("SCENE_FINISH", ""))),
+			build("foreign/take_back.frag", NetherAtmosphere.defines(light(Map.of("SCENE_FINISH", "")), NetherAtmosphere.gradeParts())),
 			build("foreign/take_back.frag", EndAtmosphere.defines(light(Map.of("SCENE_FINISH", "")), EndAtmosphere.gradeParts()))));
 		passes.put(TextureUnits.Volumetric.class, List.of(build("sky/volumetric.frag"), build("sky/volumetric.frag", Map.of("HAZE_FROM_SKY", "")),
 			build("sky/volumetric.frag", floated(Map.of())), build("sky/volumetric.frag", NetherAtmosphere.airDefines()),
@@ -153,6 +154,7 @@ class TextureUnitsTest {
 		passes.put(TextureUnits.EndFarHaze.class, List.of(build("lib/fullscreen.vert", EndAtmosphere.defines(Map.of()), "end/far_haze.frag", EndAtmosphere.farHazeDefines()),
 			build("lib/fullscreen.vert", EndAtmosphere.defines(Map.of()), "end/far_haze.frag", light(EndAtmosphere.farHazeDefines()))));
 		passes.put(TextureUnits.Fit.class, List.of(build("util/fit.frag", floated(Map.of())), build("util/fit.frag", light(Map.of())),
+			build("util/fit.frag", NetherAtmosphere.defines(light(Map.of()), NetherAtmosphere.gradeParts())),
 			build("util/fit.frag", EndAtmosphere.defines(light(Map.of()), EndAtmosphere.gradeParts()))));
 		passes.put(TextureUnits.SceneConvert.class, List.of(build("util/scene_convert.frag", light(Map.of())), build("util/scene_convert.frag", light(Map.of("SCENE_GLASS_FINISHED", ""))),
 			build("util/scene_convert.frag", light(Map.of("UNFIT", ""))), build("util/scene_convert.frag", light(Map.of("HISTORY", "")))));

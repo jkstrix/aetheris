@@ -22,7 +22,7 @@ layout(binding = 1) uniform sampler2D uScene;
 // In the End with its atmosphere, built so for the finishing alone (terrain.EndAtmosphere, E1): the frame was fitted with
 // the End's grade (util/fit.frag), and the rest is fitted with it here too; the G-buffer's light levels, whose mark says
 // where the End portal and gateway are, which the grade leaves as they are (lib/end.glsl).
-layout(binding = 2) uniform sampler2D uEndMarks;
+layout(binding = 3) uniform sampler2D uEndMarks;
 #endif
 
 layout(location = 0) out vec4 fragColor;
@@ -30,6 +30,10 @@ layout(location = 0) out vec4 fragColor;
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	vec4 frame = texelFetch(uFrame, pixel, 0);
+#ifdef NETHER_GRADE
+	// (in the Nether with its atmosphere, the finishing fits with its grade, as util/fit.frag fitted the frame: not on lava)
+	netherUngraded = netherLavaAt(pixel);
+#endif
 #ifdef SCENE_FINISH
 	vec4 scene = texelFetch(uScene, pixel, 0);
 #ifdef END_GRADE

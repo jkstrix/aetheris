@@ -76,7 +76,8 @@ class EndAtmosphereTest {
 		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/RiftParticles.java", "87aebb3634048485318a8d458fe8c9b3157fcf26b79f308be57e25ada56e31b0"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/lib/glass.glsl", "d37fa9daaa62471e0d78a0107d26218d13626aa7a3fc07634f939511fd7147db"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/lib/reflection.glsl", "747b4036035eca823f0aabe871d2fb918d704c534091706d6d59ac919be430dd"),
-		Map.entry("src/main/resources/assets/aetheris/shaders/lib/screen_fit.glsl", "a4b92ea364802512423996466d52768091021475f8f1ef729b4e4e1326b87bac"),
+		// (as main has it with the Nether's grade, N7, approved by the owner on 2026-12-04: the End's touches it not at all)
+		Map.entry("src/main/resources/assets/aetheris/shaders/lib/screen_fit.glsl", "4af1b5c91aa788210efa54001525dc4c0e16bbd28545558df61ffb334a80131d"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/util/scene_convert.frag", "e47b5e619f84a1285bb8dfba94d4a86b57a69c50b1e9f9c8d31f0934c7c07024"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/bright.frag", "76652b8bdb48751509478d884a9ddc2c352ccf14d0d12b7c1a7f0023624fa4f1"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/blur.frag", "1411c1d482c20cab502a8b3758ccb89cee10f2e50e6a167dcc860c9af9aaad96"),

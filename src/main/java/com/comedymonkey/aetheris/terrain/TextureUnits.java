@@ -121,8 +121,13 @@ final class TextureUnits {
 	/** The frame taken back into the float scene, and its finishing (foreign/take_back.frag). */
 	static final class TakeBack {
 		static final int FRAME = 0, SCENE = 1;
-		/** Its End variant's, finishing (EndAtmosphere): the G-buffer's light levels, whose mark says where the End portal and gateway are. */
-		static final int END_MARKS = 2;
+		/** Its finishing's Nether variant's (NetherAtmosphere): the G-buffer's light levels, whose mark keeps the Nether's grade off lava. */
+		static final int NETHER_LIGHT = 2;
+		/**
+		 * Its finishing's End variant's (EndAtmosphere): the G-buffer's light levels, whose marks keep the End's grade off the End
+		 * portal and gateway and off lava.
+		 */
+		static final int END_MARKS = 3;
 
 		private TakeBack() {}
 	}
@@ -209,7 +214,8 @@ final class TextureUnits {
 
 	/** The End's haze over distant islands (end/far_haze.frag; EndAtmosphere, E6): the picture as it was, and the frame's depth. */
 	static final class EndFarHaze {
-		static final int PICTURE = 0, DEPTH = 1;
+		/** And the G-buffer's light levels, whose marks keep it off lava and the End portal and gateway. */
+		static final int PICTURE = 0, DEPTH = 1, MARKS = 2;
 
 		private EndFarHaze() {}
 	}
@@ -217,7 +223,12 @@ final class TextureUnits {
 	/** The float scene fitted into the frame (util/fit.frag). */
 	static final class Fit {
 		static final int SCENE = 0;
-		/** Its End variant's (EndAtmosphere): the G-buffer's light levels, whose mark says where the End portal and gateway are. */
+		/** Its Nether variant's (NetherAtmosphere): the G-buffer's light levels, whose mark keeps the Nether's grade off lava. */
+		static final int NETHER_LIGHT = 2;
+		/**
+		 * Its End variant's (EndAtmosphere): the G-buffer's light levels, whose marks keep the End's grade off the End portal and
+		 * gateway and off lava.
+		 */
 		static final int END_MARKS = 1;
 
 		private Fit() {}

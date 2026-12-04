@@ -627,7 +627,7 @@ public final class AetherisClient {
 			new AetherisConfig.Moment(FrameGenerating.wanted(), farSource(), mc.level.dimensionType().hasSkyLight(),
 				System.identityHashCode(mc.level) * 31 + farSwitches, mc.options.getEffectiveRenderDistance(), farDetail(), glareAdapt, submerged, depth, covered,
 				mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, eyeAt), mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, eyeAt),
-				() -> heldLight(mc), NetherLook.inNether(mc), NetherLook.nightVision(mc), GameFog.netherGameColour(), EndLook.inEnd(mc)));
+				() -> heldLight(mc), NetherLook.inNether(mc), NetherLook.nightVision(mc), EndLook.inEnd(mc)));
 		farLimit = settings.farOn() ? settings.farReach() * 16 + 64 : 0;
 		// in singleplayer, the ground out to there that nobody has visited is asked for (a server with players over a
 		// network does that from their requests)
@@ -838,7 +838,9 @@ public final class AetherisClient {
 		if (lit != null && controller.drawsTerrain()) {
 			RiftParticles.tick(Minecraft.getInstance(), lit);
 			VoidParticles.tick(Minecraft.getInstance(), lit);
-			// (and whether the End's dragon is dead, for its storm's mood: work list O6, EndLook)
+			// (and the Nether's, while its atmosphere is drawn: work list O4, N6)
+			NetherParticles.tick(Minecraft.getInstance(), lit);
+			// (and whether the End's dragon is dead, for its storm's mood, and what drifts in its air: work list O6, EndLook)
 			EndLook.tick(Minecraft.getInstance());
 		}
 		KeyPresses.consume(controller);

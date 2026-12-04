@@ -269,9 +269,9 @@ void main() {
 	vec4 material = texelFetch(uMaterial, pixel, 0);
 	vec4 lightData = texelFetch(uLight, pixel, 0);
 #ifdef NETHER_AIR
-	// (in the Nether with its atmosphere, lava is fogged with the game's own fog colour, as it always was, and not with the
-	// Nether's far colour: lib/terrain_frame.glsl, applyFog)
-	netherGameFog = lightData.z > 0.998;
+	// (in the Nether with its atmosphere, lava glows through the fog at its own brightness, never faded into the Nether's
+	// dark far colour: lib/terrain_frame.glsl, applyFog)
+	netherLavaGlows = lightData.z > 0.998;
 #endif
 	vec2 light = lightData.xy * 255.0;
 
@@ -389,12 +389,13 @@ void main() {
 		}
 		// what the fog hides completely is not lit first
 		float fromCamera = fogDistance(position);
-		if (fromCamera >= uFogParams.y && uFogColor.a >= 1.0 && !lookSubmerged())
 #ifdef NETHER_AIR
-			fragColor = vec4(netherGameFog ? uNetherFog.rgb : uFogColor.rgb, 1.0);
+		// (but lava is, in the Nether with its atmosphere: it glows through the fog however thick, out to where it is drawn)
+		if (fromCamera >= uFogParams.y && uFogColor.a >= 1.0 && !lookSubmerged() && !netherLavaGlows)
 #else
-			fragColor = vec4(uFogColor.rgb, 1.0);
+		if (fromCamera >= uFogParams.y && uFogColor.a >= 1.0 && !lookSubmerged())
 #endif
+			fragColor = vec4(uFogColor.rgb, 1.0);
 		else if (normalData.b > 0.5)
 			fragColor = vec4(farWater(albedo.rgb, normal, faceNormal, material, lightData, position, fromCamera) + screenGrain(), 1.0);
 		else
@@ -408,6 +409,10 @@ void main() {
 			bool inWater = lookSubmerged() && sunk > 0.0;
 			if (inWater)
 				sunThroughWater = 0.32 * exp(-sunk * 0.11);
+#ifdef NETHER_DARK
+			// (in the Nether with its atmosphere the ground glows faintly with its own light: lib/nether.glsl)
+			netherOwnGlow = true;
+#endif
 			vec3 surface = lookNight(lit(albedo.rgb, normal, faceNormal, material, lightData, position), length(position))
 				+ lookRim(normal, position, smoothstep(0.3, 1.0, lightData.y * 255.0 / 240.0));
 			if (inWater) {

@@ -25,6 +25,10 @@ layout(location = 0) out vec4 fragColor;
 
 void main() {
 	vec4 scene = texelFetch(uScene, ivec2(gl_FragCoord.xy), 0);
+#ifdef NETHER_GRADE
+	// (in the Nether with its atmosphere, its grade is laid on here, but not on lava: lib/nether.glsl)
+	netherUngraded = netherLavaAt(ivec2(gl_FragCoord.xy));
+#endif
 #ifdef SCENE_LIGHT
 	scene.rgb = screenFit(scene.rgb);
 #endif

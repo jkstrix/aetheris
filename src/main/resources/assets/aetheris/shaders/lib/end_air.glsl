@@ -114,6 +114,9 @@ float endUnderStorm(vec3 point, float height) {
 #endif
 
 vec4 dimensionAir(AirLine line) {
+	// (a line that ends on lava has nothing laid over it, near or far: the owner's rule for lava, lib/end.glsl's endLavaMark)
+	if (!line.sky && endLavaMark(texelFetch(uTerrainLight, line.frame, 0).z) && texelFetch(uTerrainDepth, line.frame, 0).r < 1.0)
+		return vec4(0.0);
 	float strength = uDepthScale.z;
 	float far = min(line.away, END_REACH);
 	// the brighter side of the haze

@@ -13,9 +13,10 @@
 //   With no sun there are no clean shafts: only light leaking unevenly through the gaps.
 // - Hot air is thicker: over a lake the heated air glows from below, thickest overhead and towards the far shore.
 // - Lava itself: nothing is laid over a line of sight that ends on lava (the G-buffer's mark), near or far: its pattern
-//   reads as it does without the atmosphere, and it fades only as far as the game's fog fades it (the owner, 2026-12-03:
-//   "Its very important the nether does not change the lava pattern on top of for falling lava"). sky/air_over.frag's
-//   Nether variant keeps the half-size picture off lava's pixels as well.
+//   reads as it does without the atmosphere (the owner, 2026-12-03: "Its very important the nether does not change the
+//   lava pattern on top of for falling lava"), and it glows through the fog at its own brightness, never in silhouette
+//   against the glowing air (lib/terrain_frame.glsl, applyFog). sky/air_over.frag's Nether variant keeps the half-size
+//   picture off lava's pixels as well, and the falls' landmark glow lies round a fall, never over it.
 // - The lamps' glow in the air is as it is under a sun, but for lava's, which is the heat volume's here.
 // - Built with NETHER_SMOKE as well (N4): volcanic smoke where the air is hot, and the tall falls as landmarks, below.
 // Needs lib/air_without_sun.glsl, lib/sky.glsl (skyNoise3) and sky/volumetric.frag's lampGlow and lampScatter.
