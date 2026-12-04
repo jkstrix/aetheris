@@ -379,12 +379,12 @@ could be on. Steadiness by the new tool: flicker standing the same (lake 2.80, s
 not measurable that way (moving water, clouds and jitter swamp it): for the owner's eye in motion. **Lamps reproduced
 (LMP8's bar):** with `devNoLampRays` the street at night (west) goes 77.2 to 110.0 fps, GPU 12.97 to 9.11 ms, Vulkan's
 rays 4.34 to 0.89 ms (sun and lamps 3.33 to 0.21): lamps cost about 3.4 ms of rays and 0.5 of OpenGL, far past the 1.5 ms
-bar, so LMP8 is being built after all (behind a switch). Merged with it (`228f779`): TR4 (one upload of the blended
+bar, so LMP8 is being built after all (behind a switch). Merged with it (`54dd8bd`): TR4 (one upload of the blended
 list, level water tops never re-sorted), VK7 (c) (DLSS's 1.75-1.8 s start on a worker, `dlssStartAside`, on: to be
 proved safe under the validation layer), INT-5 (`nearEntityBudget`, off), RT-A3 (`sunMapsWhenChanged`, off), SH3
 (`linearDistance`, off). Being built: opacity micromaps (the forest reading: leaves with holes cost up to 1.3 ms of
 rays), LMP8, a DLSS Ray Reconstruction spike.
-**LMP8 built** (`0d0f433`, `1eaf07b`; `-Daetheris.resampledLamps`, off by default; `.exact` 0 to 3, 2 by default, `.rays`
+**LMP8 built** (`9586aee`, `a174be6`; `-Daetheris.resampledLamps`, off by default; `.exact` 0 to 3, 2 by default, `.rays`
 1 or 2, 1 by default). Why LMP4 and LMP6 saved nothing: a warp walks its group's lamp list together, one step a lamp
 however few of its pixels ask it, and a ray to one lamp from 8 pixels side by side takes about as long as from 32; so the
 lamps' cost goes with the lamps a warp asks, not the rays. So each pixel now chooses before it asks: its 2 strongest by
@@ -402,7 +402,7 @@ at night, west, with and without), run under the validation layer, and for the o
 
 ### Batch 14's second sitting, 2026-12-03: LMP8 pays; the rest for the owner
 
-Merged into main (`6251df5`, pushed), switches off by default, measured alternated in one sitting:
+Merged into main (`8bed15b`, pushed), switches off by default, measured alternated in one sitting:
 - **LMP8, resampled lamps** (`-Daetheris.resampledLamps`; `.exact` 0-3, default 2; `.rays` 1-2, default 1): each pixel
   keeps exact rays for its two strongest lamps and for lamps recently seen through coloured glass, and draws one more by
   weight from the rest, so a warp asks about 3 lamps where it asked 9 to 13 (why LMP4/LMP6 saved nothing: a warp's 32
@@ -410,9 +410,9 @@ Merged into main (`6251df5`, pushed), switches off by default, measured alternat
   rays 3.29 to 1.25 ms; east: 83.5-87.3 to 89.9. Validation: nothing of it (only NGX's own frame-generation images, as
   known, INT-15 part 3). With it on the ray shader is compiled at run time (dev runs only for now). **For the owner's
   eye** (grain and how it settles); the strongest candidate of the day to switch on.
-- **The sun's shared steadying, made cheaper** (`79fa70f`): 0.08 ms off, 0.23 on (0.26-0.33 before the change): 0.15 ms
+- **The sun's shared steadying, made cheaper** (`dfeda8b`): 0.08 ms off, 0.23 on (0.26-0.33 before the change): 0.15 ms
   over the old pass, still a touch over the batch's 0.1. For the owner's eye in motion.
-- **DLSS Ray Reconstruction spike** (`611d4bb`; `-Daetheris.dlssRayReconstruction` runs only a self-test; bridge ABI 4,
+- **DLSS Ray Reconstruction spike** (`7a1d7c5`; `-Daetheris.dlssRayReconstruction` runs only a self-test; bridge ABI 4,
   DLL rebuilt from the local SDK): the self-test **passed on the owner's RTX 5090** (started in 1.65 s; a noisy pattern
   denoised and brought up over 64 jittered frames, every judged pixel within 20 of 255 against noise of 24).
   `nvngx_dlssd.dll` copied from the local SDK into `run-lead/aetheris/nvidia/` for it (release hash b49435ae...); no
@@ -427,7 +427,7 @@ Merged into main (`6251df5`, pushed), switches off by default, measured alternat
 
 ### Lava on the move and item lights, 2026-12-03: merged, on by default
 
-The owner's brief, done in its own session (branch `claude/lava-fall-item-lights-9a68cf`, merged as `9418f7a`; write-up
+The owner's brief, done in its own session (branch `claude/lava-fall-item-lights-9a68cf`, merged as `5e81392`; write-up
 with the before and after figures and the validation in `docs/analysis/2026-12-03-lava-falls-and-item-lights.md`).
 Lava on the move (`lavaFall`): the sides of falls, streams and the spread at their foot hot, bright and moving with the
 flow, still lava's top unchanged (a unit test holds its code); lava in traced reflections (`lavaInMirrors`); dropped
@@ -494,9 +494,9 @@ noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB,
   Also seen in these runs: the first check after a rebuild reads about 5% slow (shader caches); run twice.
 - **SH15's cost, being brought down** (the owner: sky first). Found by experiment at 4K, high noon: of the float sky's
   0.4 ms, about 0.2 was the fit undone and the light above white, and about 0.18 writing the float scene beside the frame
-  (the sky with the fit arithmetic skipped: 0.23 ms). Part 1 (`3ef45c1`): the look's grade undone by a table filled once
+  (the sky with the fit arithmetic skipped: 0.23 ms). Part 1 (`0ecee58`): the look's grade undone by a table filled once
   a frame (terrain.LookTable, unit 20; `-Daetheris.lookTable=false` for the sums): about 0.1 ms over the frame, the sky
-  0.46 to 0.43. Part 2 (`37eefc0`): no light above white looked for below the curve's white, where the round trip's
+  0.46 to 0.43. Part 2 (`944e413`): no light above white looked for below the curve's white, where the round trip's
   rounding sent half the pixels down the dear path for nothing: the sky 0.35-0.37 to 0.28-0.29 ms, the frame 0.1 to 0.2
   ms, high noon about 2%. Stills unchanged within the runs' spread. Left: the second output's 0.18 ms (a plain 4K write
   of eight bytes a pixel should be about 0.05).
@@ -504,7 +504,7 @@ noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB,
   after the merge, but evenly across every pass including ones it does not touch (far terrain, the world border's
   drawing, Vulkan's rays): the card running slower late in a day of 4K runs, not the change; the engine's CPU 0.28 ms
   lower. Comparisons across a merge want runs of both close together.
-- **SH15's real cost, measured properly** (on `2866cf4`: SH15 off with `-LaunchProps aetheris.sceneLight=false` and on,
+- **SH15's real cost, measured properly** (on `5e33b0b`: SH15 off with `-LaunchProps aetheris.sceneLight=false` and on,
   alternated in one sitting after a warm-up run, two runs each): high noon 149.6 to 141.7 fps (6.72 to 7.08 ms, -5.3%),
   lake 132.8 to 124.5 (7.55 to 8.06 ms, -6.3%), street at night 89.7 and 89.8 (level); the card's heap +175 MB. The
   earlier -7% and +391 MB compared runs hours apart: **today's runs drifted 5 to 6% between sittings** (high noon 133.5
@@ -529,7 +529,7 @@ noon 96, high noon 155, lake 137, hills 151; engine video memory about 1,600 MB,
 - **Decided by the owner, 2026-12-03:** servers keep generating real chunks round players for their far tiles, as now
   (settled, no change). Full DLSS Ray Reconstruction: later, not for the first release. The pale oblongs on the sea are
   where far terrain stops at the end of the render distance: under water and over the sea it should fade into fog
-  there (to do). H1: a copy of the test world is kept in the repository (trimmed, in Git LFS: `testworld/`).
+  there (to do). H1: a copy of the test world is kept off this disk (trimmed; taken out of the repository and its history on 2026-12-04, when the repository went public).
 
 **Open items, sorted 2026-12-03:** every box still unticked once the batch records were read against each one;
 the rest are ticked above as done or settled from those records.
@@ -575,7 +575,7 @@ the rest are ticked above as done or settled from those records.
 `runServer -PdevGameDir=run-server` with one dev client joining it (`runClientWorld -PdevJoin=localhost:25565
 -PdevGameDir=run-join -PdevRemote`); commands from the server's console by RCON, and from the player by the dev remote.
 1. Start: failed at first, `Module org.lwjgl not found, required by org.lwjgl.vulkan` (the dev server has no LWJGL and
-   the binding is on every run's class path). Fixed (`08b8ab9`: the dev server run alone gets LWJGL's classes); then
+   the binding is on every run's class path). Fixed (`6f3c955`: the dev server run alone gets LWJGL's classes); then
    "Far terrain on (reach 8192 blocks, 500 KiB/s a player, underground not sent)", up in 3.7 s.
 2. Joining and serving: the client "Far terrain from the server: reach 8192 blocks, 500 KiB/s, generation on"; the
    server at its stop "70723 tiles and 54058 KiB sent in 4829 messages, ... 15038 refused, 0 dropped as flood"; the
@@ -601,8 +601,8 @@ the rest are ticked above as done or settled from those records.
    192 kB) within 15 s; no `.compacting` file seen polling five times a second for a minute, and none after the stop.
 
 Also: the server's config is `<server>/config/aetheris-server.toml`, not the world's `serverconfig` as the docs said
-(corrected, `7915148`). For the check: `-PdevGameDir` for the server run (`104e569`), `-PdevJoin` (`51b8002`), the dev
-remote's `cmd` joined to a server and `far` (`a3f884b`), the run folders ignored (`28cb42b`).
+(corrected, `e94feac`). For the check: `-PdevGameDir` for the server run (`a433a2e`), `-PdevJoin` (`6b51493`), the dev
+remote's `cmd` joined to a server and `far` (`5d5e19d`), the run folders ignored (`5a10cae`).
 
 ### Batch 13: merged and measured 2026-12-03
 
@@ -933,7 +933,7 @@ are compared on stills against the exact path and then given to the owner to wat
 ## 2. Next, in order
 
 - [x] **1. A baseline table at the worst case** (roadmap item 0)
-  Done 2026-12-03: the whole frame in batch 1's table, and below each traced feature off and on. One game on `3d08c4d`
+  Done 2026-12-03: the whole frame in batch 1's table, and below each traced feature off and on. One game on `3970a5e`
   at native 3840x2160, the street at night from its west end looking east (the check's `street-night` place and common
   settings), everything on; a warm-up of two benches first, then for each setting a dev-remote script of `set` off,
   `wait 6`, `report`, `bench 600`, `set` on, the same, three times over (`waitfarsettled 60` after each change of
@@ -994,9 +994,9 @@ are compared on stills against the exact path and then given to the owner to wat
   Each is small, cheap and changes nothing in the picture; measure each against item 1's table. Reasoned at 0.2 to
   0.6 ms together in the street.
   - [x] **LMP5** The grids of blocks are still made every frame, though the walk that read them is off (Ray tracing; risk Low, difficulty Low)
-  - [x] **RT-A3** The sun's maps are traced every frame, 2.1 million texels, whether or not anything changed or reads them (Ray tracing; risk Low, difficulty Medium) (done 2026-12-03, `16635d1`: the sun's maps kept while nothing they show changed, behind `-Daetheris.sunMapsWhenChanged`, off; helps only while the camera stands still)
+  - [x] **RT-A3** The sun's maps are traced every frame, 2.1 million texels, whether or not anything changed or reads them (Ray tracing; risk Low, difficulty Medium) (done 2026-12-03, `408e10e`: the sun's maps kept while nothing they show changed, behind `-Daetheris.sunMapsWhenChanged`, off; helps only while the camera stands still)
   - [x] **LMP11** The picture is read at four texels and blended; one texel chosen by the same weights gives the same answer (Shader; risk Low, difficulty Low)
-  - [x] **LMP14** Each lamp's own numbers are taken apart again at every pixel (Shader; risk Low, difficulty Low) (done 2026-12-03 with SH9, `584412a`: the lamps decoded once a frame on the CPU, terrain/LampRecords)
+  - [x] **LMP14** Each lamp's own numbers are taken apart again at every pixel (Shader; risk Low, difficulty Low) (done 2026-12-03 with SH9, `4c47dbd`: the lamps decoded once a frame on the CPU, terrain/LampRecords)
   - [x] **SH4** Fast win: water walks the screen for a reflection and then discards it, and three more results are thrown away (Shader; risk Low, difficulty Low)
   - [x] **RT30 with LMP16**: the dead walk, volume and comparison code (about 1,480 lines of `LampKeeping.java`), It waited on the owner seeing S9; the owner removed S9 as obsolete on 2026-12-01, so it waits on nothing. It makes items 8 and 11 easier to build.
     RT30 as it stood: the setting Faint Lamp Rays (`tracedFaintLamps` 2) took a faint lamp's ray as stopped where the
@@ -1083,7 +1083,7 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 
 ### Phase 2
 
-- [x] **TR4** Blended sections are walked on the CPU two or three times a frame, drawn three times with rays, and flat water is still re-sorted (CPU; risk Low, difficulty Low) (done 2026-12-03, `aab2b61`: one upload of the blended list's positions, level water tops never re-sorted; neutral)
+- [x] **TR4** Blended sections are walked on the CPU two or three times a frame, drawn three times with rays, and flat water is still re-sorted (CPU; risk Low, difficulty Low) (done 2026-12-03, `fa699fe`: one upload of the blended list's positions, level water tops never re-sorted; neutral)
 - [x] **INT-8** Moving structures work out every part's box again in every pass (CPU; risk Low, difficulty Low)
 - [x] **FAR8** What the render thread does for far terrain every frame that it need not (CPU; risk Low, difficulty Low)
 - [x] **FAR5** Opening a store, closing one and asking a tile's kind all do file work on the thread that calls (CPU; risk Low, difficulty Low)
@@ -1097,16 +1097,16 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 - [x] **TR12** What still grows with loaded sections, not visible ones, at 32 chunks and more (View distance; risk Low, difficulty Low)
 - [x] **FAR15** The server's default ceiling on subscriptions is about what one client wants at the default reach (View distance; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 - [x] **SH5** Fast win: the clouds' walk goes on through empty cells behind terrain (Shader; risk Low, difficulty Low)
-- [x] **SH6** Fast win: numbers that are the same for the whole frame are worked out at every pixel (Shader; risk Low, difficulty Low) (done 2026-12-03, `2cbcf97`: the rest of the frame-wide numbers on the CPU, terrain/FrameTerms; alternated runs 2-5% faster with SH9)
+- [x] **SH6** Fast win: numbers that are the same for the whole frame are worked out at every pixel (Shader; risk Low, difficulty Low) (done 2026-12-03, `d209577`: the rest of the frame-wide numbers on the CPU, terrain/FrameTerms; alternated runs 2-5% faster with SH9)
 - [x] **SH7** Fast win: bloom's first pass reads up to seven textures at each of sixteen places, most of them for nothing (Shader; risk Low, difficulty Low)
 - [x] **SH8** Fast win: the shadow shaders write depth without saying which way, which turns the early depth test off (Shader; risk Low, difficulty Low)
-- [x] **SH9** Medium win: each lamp is taken apart again at every pixel it might light, and the far lamps do their dearest sums before their cheapest tests (Shader; risk Low, difficulty Low) (done 2026-12-03, `584412a`, with LMP14; the far lamps still decoded per pixel, from their own texture)
+- [x] **SH9** Medium win: each lamp is taken apart again at every pixel it might light, and the far lamps do their dearest sums before their cheapest tests (Shader; risk Low, difficulty Low) (done 2026-12-03, `4c47dbd`, with LMP14; the far lamps still decoded per pixel, from their own texture)
 - [x] **RT-A10** Every group of pixels gathers its lamps even when the frame has none, and sky and padding groups do it too (Shader; risk Low, difficulty Low)
-- [x] **FAR17** Two small things in far terrain's shaders (Shader; risk Low, difficulty Low) (done 2026-12-03, `8a094c8`: the far shadow map's bias by polygon offset behind `-Daetheris.farShadowOffset`, off: not the shader's bias to the bit)
+- [x] **FAR17** Two small things in far terrain's shaders (Shader; risk Low, difficulty Low) (done 2026-12-03, `950b7d3`: the far shadow map's bias by polygon offset behind `-Daetheris.farShadowOffset`, off: not the shader's bias to the bit)
 
 ### Phase 3
 
-- [x] **INT-5** Nothing bounds what the entities' capture costs near the camera (CPU; risk Low-Med, difficulty Medium) (done 2026-12-03, `2c04696`: a near-entity time budget behind `-Daetheris.nearEntityBudget=<microseconds>`, off)
+- [x] **INT-5** Nothing bounds what the entities' capture costs near the camera (CPU; risk Low-Med, difficulty Medium) (done 2026-12-03, `828ec96`: a near-entity time budget behind `-Daetheris.nearEntityBudget=<microseconds>`, off)
 - [x] **INT-4** One block entity that never stops moving makes the whole block entity capture run every frame, and all of it is handed to the tracer again (CPU; risk Medium, difficulty Medium)
 - [x] **LMP2** One glow squid or one flickering Veil light makes the lights be chosen again every frame (CPU; risk Low, difficulty Low-Med)
 - [x] **FAR7** Making a patch's quads for the tracer allocates an array for every side and sorts them four times (CPU; risk Low, difficulty Medium)
@@ -1114,10 +1114,10 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 - [x] **LMP3** The OpenGL shadow pictures of lights are drawn again whenever a section near them is stored, changed or not (GPU; risk Low, difficulty Medium)
 - [x] **INT-9** Textures' colours for the rays are read back from the GPU on the render thread, up to two a frame and up to 64 MB each (GPU; risk Low, difficulty Medium)
 - [x] **VK6** Presenting through Vulkan copies the whole frame more often than it needs to (GPU; risk Low, difficulty Low-Med)
-- [x] **VK7** Starting DLSS freezes the render thread for seconds, and switching frame generation on afterwards does it again (Vulkan; risk Medium, difficulty Medium) (done 2026-12-03, `b1c51ee`: DLSS started on a worker (`dlssStartAside`, on): 1.75-1.8 s no longer on the render thread; proved under the validation layer with Vulkan presenting on)
+- [x] **VK7** Starting DLSS freezes the render thread for seconds, and switching frame generation on afterwards does it again (Vulkan; risk Medium, difficulty Medium) (done 2026-12-03, `6e5aba2`: DLSS started on a worker (`dlssStartAside`, on): 1.75-1.8 s no longer on the render thread; proved under the validation layer with Vulkan presenting on)
 - [x] **TR10** The culled-command buffer is sized lists x mesh buffers x slots, and nothing about culling ever shrinks (Memory; risk Medium, difficulty Medium)
 - [x] **FAR11** Patches wholly under the game's own terrain are meshed, held and meshed again (Memory; risk Medium, difficulty Medium)
-- [x] **SH3** Positions rebuilt from depth are a block coarse at 1000 blocks and worse beyond (View distance; risk Medium, difficulty Medium) (done 2026-12-03, `caae57a`: the distance ahead kept in the G-buffer beside depth, positions rebuilt from it, behind `-Daetheris.linearDistance`, off)
+- [x] **SH3** Positions rebuilt from depth are a block coarse at 1000 blocks and worse beyond (View distance; risk Medium, difficulty Medium) (done 2026-12-03, `2307031`: the distance ahead kept in the G-buffer beside depth, positions rebuilt from it, behind `-Daetheris.linearDistance`, off)
 
 ---
 
@@ -1226,7 +1226,7 @@ a default without the owner.
   setting and its strength taken out of the config and the screen); `-Daetheris.veilLights=true` brings them in again
   to work on this. To find: whatever cuts the light short of its reach (where the lights are sorted to the parts of the
   screen they light, or a limit on an added light's reach), then whether it is steady (the lamps' steadying, LMP18).
-- [x] **LMP20** Option 3 of the same report, for later (with item 10): fast-spinning parts cast a blurred, part shadow, (done 2026-12-03, `470e3e4`: fast-spinning parts cast a blurred part shadow through a cylinder tested in the ray shader, behind `-Daetheris.blurredSpinners`, off; dev runs only while on)
+- [x] **LMP20** Option 3 of the same report, for later (with item 10): fast-spinning parts cast a blurred, part shadow, (done 2026-12-03, `c2e1cb7`: fast-spinning parts cast a blurred part shadow through a cylinder tested in the ray shader, behind `-Daetheris.blurredSpinners`, off; dev runs only while on)
   as the eye sees one (the tracer knowing each part's speed and averaging its shadow over a turn), in place of LMP19's
   rule.
 - [x] **10. One denoising framework; DLSS Ray Reconstruction as an option** (roadmap item 11) (built 2026-12-03 as batch 14: the shared steadying for the sun, bounce and lamps, `-Daetheris.sharedSteadying`, off, for the owner in motion; Ray Reconstruction's self-test passed, the full integration after the first release)
@@ -1276,7 +1276,7 @@ a default without the owner.
     artifacts ReSTIR is known for) and a switch back to exact rays for comparison.
   - **Picture.** Changes: different grain, and settling after lamps move. It is offered as a setting, Lamp Sampling:
     Exact or Resampled, and judged by the owner in motion before it becomes any default.
-  - [x] **LMP8** Choosing a few lamps per pixel by weight, with resampling (the ReSTIR family) (Ray tracing; risk High, difficulty High). Effect unproven: reproduce before fixing. (Reproduced 2026-12-03 at 3.4 ms; built in batch 14, `0d0f433`, `1eaf07b`; `-Daetheris.resampledLamps`, off by default, not yet run on the card: see the batch 14 record)
+  - [x] **LMP8** Choosing a few lamps per pixel by weight, with resampling (the ReSTIR family) (Ray tracing; risk High, difficulty High). Effect unproven: reproduce before fixing. (Reproduced 2026-12-03 at 3.4 ms; built in batch 14, `9586aee`, `a174be6`; `-Daetheris.resampledLamps`, off by default, not yet run on the card: see the batch 14 record)
 - [x] **12. Spatiotemporal reuse for bounce (ReSTIR GI style)** (roadmap item 8) (settled 2026-12-03: ReSTIR GI not built, the bounce's whole frame rays being about 1.2-1.3 ms; the reuse that pays is the bounce steadying (10b) with Bounced Light Rays at 1 in 2, which item 1's table bounds at under 0.11 ms: for the owner's eye)
   - **Now.**
     - One bounce ray per non-mirror pixel (48 blocks, terrain only), plus up to two sun rays at the hit.
@@ -1291,7 +1291,7 @@ a default without the owner.
     engine does not have today.
   - **Picture.** Changes the look of bounce light, so it is a setting. Build it after item 5, so the reservoir code and
     its tests are shared.
-  - [x] **RT-A11** Gathering bounced light reads 75 texels a pixel at full size (Shader; risk Low, difficulty Low). Effect unproven: reproduce before fixing. (done 2026-12-03, `9b8dc5c`: the gather in shared memory, `-Daetheris.bounceTile`, off until a still shows it identical; the gather measured 0.24-0.31 ms)
+  - [x] **RT-A11** Gathering bounced light reads 75 texels a pixel at full size (Shader; risk Low, difficulty Low). Effect unproven: reproduce before fixing. (done 2026-12-03, `c37b429`: the gather in shared memory, `-Daetheris.bounceTile`, off until a still shows it identical; the gather measured 0.24-0.31 ms)
 - [x] **13. The other findings that change the picture** (batches 11 to 13: each built or settled, below)
   - [x] **FAR10** The far shadow map is 128 MB that is kept while rays answer for it (Memory; risk Low, difficulty Low) (batch 13, `b1f389c`; `-Daetheris.farShadowRelease`, on by default)
   - [x] **FAR16** How the scheme scales, and the two places it spends more than the picture needs (View distance; risk Medium, difficulty Low) (batch 13, `757e343`; `-Daetheris.farLevelsByHeight`, off by default, reviewed 2026-12-03; part 2, coarser patches for rays, left to O7 at the owner's decision)
@@ -1347,13 +1347,13 @@ a default without the owner.
   tiny triangles marked solid, clear or edge and handed to the ray-tracing hardware, so a ray meeting a solid or clear
   part is answered without running the shader's alpha test; only the edges still are. Worth it by the forest reading
   (leaves with holes cost up to 1.3 ms of rays in a dense forest, `forest-above` 108 against 134 fps with leaves solid;
-  expected back 0.4 to 0.9 ms; nothing in the street). Built behind `-Daetheris.opacityMicromaps` (`e10958e`, `aa3dcba`;
+  expected back 0.4 to 0.9 ms; nothing in the street). Built behind `-Daetheris.opacityMicromaps` (`3c33ada`, `8160f0d`;
   per atlas sprite, 16 variants for a quad's two triangles; the level 5 in practice, 5,378 of 6,025 regions, 86,051
   micromaps, 21.5 MB, built in 0.5 to 2 s; conservative classing so the picture cannot change). **Held off** (it logs
   and stays off when asked; `-Daetheris.opacityMicromaps.unsafe=true` as well lets it on): on the RTX 5090 the device is
   lost about 2 s after the micromaps are attached and traversed (Vulkan error -4; the driver logs nvlddmkm event 153).
   Fixed on the way: the device lacked VK_KHR_synchronization2, which the extension needs under Vulkan 1.2, and the
-  barrier after the build now names the micromap stages (`a4b83f7`); validation is clean. Ruled out by trial (switches in
+  barrier after the build now names the micromap stages (`007cde9`); validation is clean. Ruled out by trial (switches in
   `-Daetheris.omm.debug`, `RayScene.DBG`): the API use (validation clean), synchronisation (a full barrier fails too),
   indices out of range (clamped, still fails), structure and scratch sizes, compaction, the level, the
   unknown-transparent state, the shader's reads of hit data (fails with sun shadows only and no reads). It fails only
@@ -1361,7 +1361,7 @@ a default without the owner.
   alone pass), and which index bands fail is erratic, not a threshold: corrupt micromap data, something writing over
   their storage, or a driver fault with ray queries and micromaps. A second trigger: confirming hits on lamp rays inside
   the lamp's own block faulted even with all-unknown micromaps. To resume: the `guard` switch on branch `micromaps-wip`
-  (`7a9f72d`, pushed: is the storage overwritten?); copy the micromap storage back after the build and some
+  (`4bd5197`, pushed: is the storage overwritten?); copy the micromap storage back after the build and some
   frames later and compare; give micromaps only to sprites with real holes (most regions count as mixed only through a
   one-texel ring of their neighbours); a newer NVIDIA driver; a minimal repro in TraceSpike. The debug switches come out
   when the fault is found. Trial script used: a dev-game run that waits for the build (`trial.sh` in that session's
@@ -1378,7 +1378,7 @@ a default without the owner.
     -1000, z 0 to -650), at noon: from above (`tp -552.5 110 -40.5 90 35`, canopy filling the view)
     and on the floor under the canopy (`tp -867.5 70 -599.5 90 5`). There is no switch that counts leaves as solid, so
     the game's own one was used: Fast graphics draws leaves in the solid layer, so the tracer gets them as quads
-    without holes, met as opaque and never sent to the shader. Two games on `5c2ea09`, one after the other: Fast
+    without holes, met as opaque and never sent to the shader. Two games on `b0cad7e`, one after the other: Fast
     (`graphicsMode:0`), then Fancy as played. At each place far terrain settled, 30 s more, a warm-up bench, `report`,
     two benches of 600 frames, `report`; the means. The lake, which has next to no leaves in view, is the control: it
     read the same in both games, so the difference is the leaves alone.
@@ -1562,7 +1562,7 @@ later measurement says otherwise.
 - [x] **TD21** Architecture documents and the index describe an engine that was not built (Debt; risk Low, difficulty Low)
 - [x] **TD9** Dev tooling and about ninety behaviour switches ship in the release jar (Debt; risk Low, difficulty Medium)
 - [x] **TD10** What RT30 leaves behind, measured: the dead code of the lamp rounds is larger than the item suggests (Debt; risk Medium, difficulty Medium)
-- [x] **H1** What is left of the housekeeping: the assistant's test world (`run/saves/RT Test`) is on this disk only and (done 2026-12-03: a copy of the test world in the repository, trimmed, in Git LFS: `testworld/rt-test.zip`)
+- [x] **H1** What is left of the housekeeping: the assistant's test world (`run/saves/RT Test`) is on this disk only and (done 2026-12-03: a trimmed copy of the test world; since 2026-12-04, when the repository went public, kept outside it, on another disk, and taken out of the repository's history)
   not in the repository. It holds the street of lights with its gold, water and glass, the glass site, the pool, a
   Nether portal, a line of Create's cogs and 16 torches near -190 200 448, where this list's measurements were taken.
   For the owner to decide where it is kept. (The remote and the old worktrees are done, under TD5; the branch
@@ -1633,7 +1633,7 @@ None of it is in the way. From the old open items.
   already does: the engine lights its terrain into the main target in the solid layer, before that stage, and the
   overlay's depth test reads the main depth the engine shares (`ClientBalloonEffectRenderer`, `aeronautics:soft_light`;
   document 08's row saying it gets lane A colour predates the lighting moving there). Not yet seen with the engine on.
-  **The levitite look**, built (`8ced9a7`), behind `-Daetheris.levititeLook=true`, off by default: the game's sections
+  **The levitite look**, built (`dcae65c`), behind `-Daetheris.levititeLook=true`, off by default: the game's sections
   keep Aeronautics' two levitite layers while the engine draws the blocks, so that Aeronautics draws its look over the
   engine's plain model, on ships and on the ground alike; its fluids and other mods' extra geometry stay hollow. What it
   draws counts as another mod's pixels: near the eye the engine relights it, and beyond about 17 blocks (where
@@ -1649,18 +1649,18 @@ None of it is in the way. From the old open items.
 ## 11. Later, by the owner's decision
 
 **O4, the Nether, approved** (the owner, 2026-12-04, in their own game: "Looks good"), after one round of fixes from
-their first look (`01285b3`: lava falls and the lava top keep their own brightness through the fog at every distance,
+their first look (`eac4a8c`: lava falls and the lava top keep their own brightness through the fog at every distance,
 never a silhouette or dark patches; netherrack glows faintly, the floor at 60%, never pitch black). Built N1 to N7
-(`043b37a` to `2de46c3`), behind the Nether Atmosphere setting, on by default at the owner's word (2026-12-04).
+(`acec988` to `e91c61f`), behind the Nether Atmosphere setting, on by default at the owner's word (2026-12-04).
 Then, the same day, from the owner's atmosphere brief ("the atmosphere currently behaves like a uniform orange fog volume
-... the goal is making the environment feel hostile"): the layered atmosphere (`1d7334d`, `NetherAtmosphere.LAYERED`):
+... the goal is making the environment feel hostile"): the layered atmosphere (`a47064f`, `NetherAtmosphere.LAYERED`):
 charcoal and maroon ash darkening into purple-black with distance, lava's light gathered in pools round the lava, smoke
 under the roof and over lava seas lit from below, and the air laid over distant lava so a lava sea no longer stands out
 of the haze. The lava rule changed with it, at the owner's word: lava darkens with distance through the air and the fog
 but always keeps a faint glow (nothing over it within 16 blocks, the air eased in to 48, capped at 0.6; the fog capped at
 0.6); lava's surface and colours untouched. Seen in their game ("That's much better") and on by default at their word
 (`-Daetheris.netherLayered=false` gives the air as it was). Also that day: glass and water in the Nether lit with its
-darkness floor (`d207812`).
+darkness floor (`8e5cc8d`).
 
 **O4 and O6 brought forward** (the owner, 2026-12-03, after first deferring them): the Nether and the End are built
 now from their plans (`docs/analysis/2026-12-03-nether-atmosphere-plan.md`, `...-end-atmosphere-plan.md`), whose
@@ -1670,7 +1670,7 @@ seen it.
 **Tests at 12 chunks** (the owner, 2026-12-03): the check and the dev tests keep the render distance at 12 (the
 check's `view 16` back to `view 12`, which is what every check before `f86a37a` really ran at). Noted, low priority,
 not chased: raising the render distance a long way in play (12 to 32 in a test) holds the frame about 15 s while the
-game rebuilds (not change D, not VK7: both ruled out by test). Change D is reverted (`7032e3b`; branch
+game rebuilds (not change D, not VK7: both ruled out by test). Change D is reverted (`10942b3`; branch
 `worktree-agent-a004bec0d9ab07d8d` keeps it; about 0.15 ms at 32 chunks standing still).
 
 **After the first release** (the owner, 2026-12-03): opacity micromaps (item 16, LMP7, RT-A6: built, held off, the
@@ -1694,7 +1694,7 @@ owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`)
     Faint Lamp Rays, Lamp Distance, Portal Crossing, far terrain's detail distance, and the picture changes of section 5.
 - [x] **FR4** Far terrain's detail distance on the video screen: today only `-Daetheris.farDetail` (`AetherisClient.java:691`). Belongs with O7. (2026-12-04, branch `claude/settings-screen`: the setting `farDetail`, the row Far terrain detail under World, Near 192 / Normal 384 / Far 768 blocks; `-Daetheris.farDetail` still wins when given)
 - [x] **O4** Styling the Nether. Built 2026-12-04 (N1 to N7, each its own commit) behind the setting Nether Atmosphere,
-  on by default since the owner approved it (2026-12-04, after the fix `01285b3`), with a dev switch for each part (`aetheris.netherDark`, `netherHeat`, `netherAir`,
+  on by default since the owner approved it (2026-12-04, after the fix `eac4a8c`), with a dev switch for each part (`aetheris.netherDark`, `netherHeat`, `netherAir`,
   `netherSmoke`, `netherShimmer`, `netherParticles`, `netherGrade`, all on under the setting; `-Daetheris.netherHeatShown`
   draws the heat volume); with the setting off every shader file is held to its text from before (NetherAtmosphereTest).
   The owner looked and approved ("Looks good"); the constants may still be tuned at their word. Planned
