@@ -158,3 +158,82 @@ restyling of every menu that is not rebuilt.
   put back after. `-PdevQuit` quits the game when the pictures are done; `-PdevModButton` adds the stand-in button
   on its own.
 - Not built: the plan's "What's new in Aetheris" card on the title screen. The repo has no changelog for it to read.
+
+# The modern menus, batch 3
+
+The one Settings screen: the game's Options screen and its sub-screens folded into the video settings screen as groups
+of sections, with a search box, key binds that say a shared key in words, and the resource packs as two lists.
+
+## Where things are
+
+- `integration/settings/SettingsScreen.java` is now the one Settings screen. It extends the game's `OptionsScreen`, so
+  mods' listeners for that screen reach it, and `getTitle()` says "Settings".
+- `integration/settings/Section.java` has the new sections, each in a `SectionGroup` (`SectionGroup.java`): Video (the
+  ten sections as they were), Sound, Controls (Movement, Mouse, Key binds), Interface (Chat, Language, Text and font,
+  Accessibility, Menus), Account (Skin, Online, Telemetry), Packs (Resource packs), About (Credits) and Other mods.
+- `integration/settings/SettingsModel.java` declares the new rows as data, as before. `GameOption.java` holds every game
+  option as a whole number with the game's default; `ConfigStore.java` reads and writes each through the game's
+  `Options`, so each change has the game's own effect (a new sound device reloads the sound engine, and so on).
+- `Setting.java` has new kinds: `ACTION` (a button that opens a link, the credits or a folder), `KEYS`, `LANGUAGES`,
+  `PACKS` and `MOD_BUTTONS`. `alsoIn` shows a row in a second section.
+- `KeyBindRows.java` lists and binds keys, the game's way with NeoForge's modifiers. `KeyClash.java` words a shared key.
+- `PackLists.java` holds the two resource pack lists, through the game's `PackSelectionModel`.
+- `SettingsSearch.java` matches a search.
+- `integration/menus/Menus.java` swaps the game's `OptionsScreen` and each sub-screen for the Settings screen at its
+  section: Sound, Controls (to Movement), Mouse, Key binds, Chat, Language, Font (to Text and font), Accessibility, Skin,
+  Online, Telemetry, Credits, and the pack screen when it is the resource packs' (by its title). The video settings
+  screen is swapped as before, whichever menus are chosen.
+
+## How it behaves
+
+- **One screen from both doors.** Settings on the title screen and the pause menu opens the same screen. A sub-screen
+  opened from anywhere, such as the accessibility link on the title screen or a mod's button for key binds, opens it at
+  that section. Esc goes back one step: it clears a search first, then closes the screen.
+- **The sidebar** has the group headings over their sections. It scrolls with the mouse wheel when it is taller than
+  the window.
+- **Rows.** Each of the game's options is a row with a name and one line saying what it does. Names are Aetheris's,
+  in the video settings' sentence case; choices use the game's own words. Continuous values are sliders (volumes, FOV,
+  sensitivity, chat sizes). Choices are dropdowns (sound device, chat visibility, narrator, main hand). On and off
+  values are checkboxes. A row is greyed with the reason when it needs something: prompt on links needs web links, the
+  narrator needs one on the system, high contrast needs its pack, and optional data needs telemetry allowed.
+- **Accessibility gathers rows**, as the game's own Accessibility screen does: subtitles, auto-jump, sneak and sprint,
+  menu blur, chat opacity and spacing, view bobbing, distortion, FOV effects, glint and lightning flashes are shown
+  there as well as in their own sections. A search finds each once, in its own section.
+- **The field of view** moved from the game's Options screen into Camera and effects. The world's difficulty is not on
+  this screen; it is on the pause menu's world card (batch 2).
+- **The Menus switch** moved from Advanced to Interface → Menus, as the plan placed it. With the game's own menus, the
+  Settings screen (reached only by the game's Video Settings button) shows only the video sections and Menus.
+- **Search.** The box at the top right ("Search all settings", Ctrl+F) finds every row with every word typed in its
+  name or description, in every section, under each section's name. Key binds are found by their name or key, and
+  languages by name or region. A section's heading in the results opens that section.
+- **Key binds.** The game's keys come under their categories, then "From other mods" with each mod's categories. Click
+  a key, then press the new one, or a mouse button, or a modifier and a key (NeoForge's modifiers, as on the game's
+  screen). Esc clears it, and right-click puts back the default. A key bound the same as another shows "Same key as
+  Sprint: both act at once" under its name, with the key's box edged in the warning colour, in place of the game's red
+  brackets. A changed key shows its default. Reset section puts back every key.
+- **Language.** One row per language, with the one in use marked. The choice takes effect as the screen closes, as on
+  the game's own screen.
+- **Resource packs.** Available packs are on the left and selected packs on the right. Click a pack to move it across,
+  and use the arrows on a selected pack to move it up or down. A pack made for another version asks first, as on the
+  game's screen. "Open pack folder" replaces Reset section here. The packs chosen are put into effect as the screen
+  closes. If the language changed too, the game loads its resources once for both. Dropping pack files on the window is
+  not built yet; the game's screen copies them in.
+- **Other mods' buttons** for the Options screen go in Other mods → From other mods. These are the buttons the mods'
+  listeners add, and those found on the game's Options screen built out of sight. The section is there only when a mod
+  has added a button.
+- **Credits, Telemetry** and the accessibility guide are rows with an Open button. They open the credits roll, the
+  game's links (each through the game's link confirmation) and the telemetry data folder.
+
+## Checking it
+
+- `./gradlew test`: `GameOptionRowsTest` checks that every game option has a row that reads it, and that every game
+  option is read and written through the game's `Options` (`ConfigStore.covers`). It also checks that music's default
+  is 0 (as `OptionsMixin` makes it), each section has rows, Accessibility gathers its rows, the new gates fire, the
+  action rows open their places, the shared-key words are right, and the search matches every word in any case.
+  `SettingsModelTest` covers every new row reading back each choice, the defaults not reading as Custom, and every row
+  having its words. `MenuCoverageTest` counts the Options screen and its sub-screens as built.
+- `-PdevSettings` now opens the game's Options screen (which opens the Settings screen), pictures every section, then
+  pictures a search for "chat". `-PdevQuit` quits after.
+- Not built: dropping pack files on the window, and the game's warning screen for Fabulous graphics on a card the game
+  has warned about. Fabulous is greyed while Aetheris draws, and with Rendering mode Vanilla the choice is made without
+  the warning.

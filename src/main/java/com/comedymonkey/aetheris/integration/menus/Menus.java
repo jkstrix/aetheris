@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.integration.AetherisConfig;
+import com.comedymonkey.aetheris.integration.settings.Section;
 import com.comedymonkey.aetheris.integration.settings.SettingsScreen;
 import com.comedymonkey.aetheris.mixin.AetherisMixinPlugin;
 
@@ -19,14 +20,30 @@ import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.ShareToLanScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.CreditsAndAttributionScreen;
+import net.minecraft.client.gui.screens.options.AccessibilityOptionsScreen;
+import net.minecraft.client.gui.screens.options.ChatOptionsScreen;
+import net.minecraft.client.gui.screens.options.FontOptionsScreen;
+import net.minecraft.client.gui.screens.options.LanguageSelectScreen;
+import net.minecraft.client.gui.screens.options.MouseSettingsScreen;
+import net.minecraft.client.gui.screens.options.OnlineOptionsScreen;
+import net.minecraft.client.gui.screens.options.OptionsScreen;
+import net.minecraft.client.gui.screens.options.SkinCustomizationScreen;
+import net.minecraft.client.gui.screens.options.SoundOptionsScreen;
 import net.minecraft.client.gui.screens.options.VideoSettingsScreen;
+import net.minecraft.client.gui.screens.options.controls.ControlsScreen;
+import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
+import net.minecraft.client.gui.screens.packs.PackSelectionScreen;
+import net.minecraft.client.gui.screens.telemetry.TelemetryInfoScreen;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 
 /**
  * The game's menus in Aetheris's look (docs/analysis/2026-12-04-modern-menus.md), and the one switch that puts them back
  * to the game's own.
  * <p>
- * Two ways in. A screen rebuilt as one of Aetheris's (the video settings screen; the title and pause screens to come) is
+ * Two ways in. A screen rebuilt as one of Aetheris's (the title and pause screens, the one Settings screen for the
+ * game's Options screen and each of its sub-screens) is
  * swapped for it as it opens, by its exact class ({@link SwapTable}). A screen the game holds on to after opening it (its
  * dialogs and loading screens: the world list asks whether the screen is still its progress screen, the death screen
  * delays its confirmation's buttons after opening it) stays the game's own, and only its drawing is Aetheris's
@@ -55,6 +72,22 @@ public final class Menus {
 	/** Sets up the swaps and looks, once, as the client starts. */
 	public static void setUp() {
 		swap(VideoSettingsScreen.class, (current, opening) -> new SettingsScreen(current), true);
+		// the game's Options screen and each of its sub-screens: the one Settings screen, at the sub-screen's section
+		settings(OptionsScreen.class, Section.RENDERING);
+		settings(SoundOptionsScreen.class, Section.SOUND);
+		settings(ControlsScreen.class, Section.MOVEMENT);
+		settings(MouseSettingsScreen.class, Section.MOUSE);
+		settings(KeyBindsScreen.class, Section.KEY_BINDS);
+		settings(ChatOptionsScreen.class, Section.CHAT);
+		settings(LanguageSelectScreen.class, Section.LANGUAGE);
+		settings(FontOptionsScreen.class, Section.TEXT);
+		settings(AccessibilityOptionsScreen.class, Section.ACCESSIBILITY);
+		settings(SkinCustomizationScreen.class, Section.SKIN);
+		settings(OnlineOptionsScreen.class, Section.ONLINE);
+		settings(TelemetryInfoScreen.class, Section.TELEMETRY);
+		settings(CreditsAndAttributionScreen.class, Section.CREDITS);
+		// the pack screen is the resource packs' only when opened for them (it is the data packs' too, when making a world)
+		swap(PackSelectionScreen.class, (current, opening) -> resourcePacks(opening) ? new SettingsScreen(current, Section.RESOURCE_PACKS) : opening, false);
 		// the demo's title screen has its own buttons (play the demo, reset it): left as the game's
 		swap(TitleScreen.class, (current, opening) -> Minecraft.getInstance().isDemo() ? opening : new AetherisTitleScreen(), false);
 		// the pause screen without its menu (F3 and Escape) is left as the game's
@@ -67,6 +100,15 @@ public final class Menus {
 	/** Whether the menus are Aetheris's now. */
 	public static boolean on() {
 		return !FORCED_VANILLA && AetherisConfig.SPEC.isLoaded() && AetherisConfig.MENUS.get();
+	}
+
+	private static void settings(Class<? extends Screen> games, Section section) {
+		swap(games, (current, opening) -> new SettingsScreen(current, section), false);
+	}
+
+	/** Whether a pack screen is the resource packs' (by its title, the game's own words for it). */
+	static boolean resourcePacks(Screen screen) {
+		return screen.getTitle().getContents() instanceof TranslatableContents words && words.getKey().equals("resourcePack.title");
 	}
 
 	static void swap(Class<? extends Screen> games, BinaryOperator<Screen> make, boolean always) {
@@ -113,6 +155,8 @@ public final class Menus {
 				title.arrangeModButtons();
 			else if (event.getScreen() instanceof AetherisPauseScreen pause)
 				pause.arrangeModButtons();
+			else if (event.getScreen() instanceof SettingsScreen settings)
+				settings.arrangeModButtons();
 		} catch (RuntimeException e) {
 			LOGGER.warn("Could not place other mods' buttons on {}", event.getScreen().getClass().getName(), e);
 		}

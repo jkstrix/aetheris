@@ -56,12 +56,15 @@ import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_RIPPLES
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.IntFunction;
 
 import com.comedymonkey.aetheris.integration.settings.Setting.Pin;
 
 /**
  * Every row of the settings screen, section by section, with what each needs before it can be changed. The one table of
- * the settings' dependencies, which before lived only in the config's comments ("Needs engineLighting.").
+ * the settings' dependencies, which before lived only in the config's comments ("Needs engineLighting."). The video
+ * sections come first; the rest are the game's own Options screen and its sub-screens, folded in (modern menus, batch 3:
+ * docs/analysis/2026-12-04-modern-menus.md).
  * <p>
  * The design and what was built: docs/analysis/2026-12-04-settings-screen.md (work list item O7).
  */
@@ -88,6 +91,21 @@ public final class SettingsModel {
 		materials();
 		camera();
 		advanced();
+		sound();
+		movement();
+		mouse();
+		keyBinds();
+		chat();
+		language();
+		text();
+		accessibility();
+		menus();
+		skin();
+		online();
+		telemetry();
+		add(Setting.special(Section.RESOURCE_PACKS, "resourcePacks", Setting.Kind.PACKS));
+		credits();
+		add(Setting.special(Section.MOD_BUTTONS, "modButtons", Setting.Kind.MOD_BUTTONS));
 	}
 
 	public List<Setting> all() {
@@ -95,7 +113,7 @@ public final class SettingsModel {
 	}
 
 	public List<Setting> in(Section section) {
-		return settings.stream().filter(setting -> setting.section == section).toList();
+		return settings.stream().filter(setting -> setting.in(section)).toList();
 	}
 
 	public Setting byId(String id) {
@@ -214,7 +232,7 @@ public final class SettingsModel {
 			.resetBy(store -> store.set(GameOption.GUI_SCALE, 0)));
 		add(Setting.slider(here, "brightness", GameOption.GAMMA, 0, 100, 1, SettingsModel::percent));
 		add(Setting.steps(here, "menuBlur", GameOption.MENU_BLUR, new int[] {0, 2, 5, 10},
-			blur -> blur == 0 ? off() : choice(blur == 2 ? "low" : blur == 5 ? "normal" : "high")));
+			blur -> blur == 0 ? off() : choice(blur == 2 ? "low" : blur == 5 ? "normal" : "high")).alsoIn(Section.ACCESSIBILITY));
 	}
 
 	private void world() {
@@ -392,16 +410,18 @@ public final class SettingsModel {
 
 	private void camera() {
 		Section here = Section.CAMERA;
-		add(Setting.toggle(here, "viewBobbing", GameOption.VIEW_BOBBING));
-		add(Setting.slider(here, "fovEffects", GameOption.FOV_EFFECTS, 0, 100, 5, SettingsModel::percent));
-		add(Setting.slider(here, "distortion", GameOption.SCREEN_EFFECTS, 0, 100, 5, SettingsModel::percent));
+		// (the field of view was on the game's Options screen itself)
+		add(Setting.slider(here, "fov", GameOption.FOV, 30, 110, 1, degrees -> Text.of(VALUE + "degrees", degrees)));
+		add(Setting.toggle(here, "viewBobbing", GameOption.VIEW_BOBBING).alsoIn(Section.ACCESSIBILITY));
+		add(Setting.slider(here, "fovEffects", GameOption.FOV_EFFECTS, 0, 100, 5, SettingsModel::percent).alsoIn(Section.ACCESSIBILITY));
+		add(Setting.slider(here, "distortion", GameOption.SCREEN_EFFECTS, 0, 100, 5, SettingsModel::percent).alsoIn(Section.ACCESSIBILITY));
 		add(Setting.toggle(here, "lightningFlashes", store -> store.get(GameOption.HIDE_LIGHTNING_FLASHES) == 0,
 			(store, on) -> store.set(GameOption.HIDE_LIGHTNING_FLASHES, on == 0 ? 1 : 0))
-			.resetBy(store -> store.set(GameOption.HIDE_LIGHTNING_FLASHES, 0)));
+			.resetBy(store -> store.set(GameOption.HIDE_LIGHTNING_FLASHES, 0)).alsoIn(Section.ACCESSIBILITY));
 		add(Setting.steps(here, "attackIndicator", GameOption.ATTACK_INDICATOR, new int[] {0, 1, 2},
 			kind -> kind == 0 ? off() : Text.of(kind == 1 ? "options.attack.crosshair" : "options.attack.hotbar")));
-		add(Setting.slider(here, "glintSpeed", GameOption.GLINT_SPEED, 0, 100, 5, SettingsModel::percent));
-		add(Setting.slider(here, "glintStrength", GameOption.GLINT_STRENGTH, 0, 100, 5, SettingsModel::percent));
+		add(Setting.slider(here, "glintSpeed", GameOption.GLINT_SPEED, 0, 100, 5, SettingsModel::percent).alsoIn(Section.ACCESSIBILITY));
+		add(Setting.slider(here, "glintStrength", GameOption.GLINT_STRENGTH, 0, 100, 5, SettingsModel::percent).alsoIn(Section.ACCESSIBILITY));
 		add(Setting.toggle(here, "autosaveIndicator", GameOption.AUTOSAVE_INDICATOR));
 	}
 
@@ -418,6 +438,150 @@ public final class SettingsModel {
 			mode -> Text.of(mode == 0 ? "options.prioritizeChunkUpdates.none" : mode == 1 ? "options.prioritizeChunkUpdates.byPlayer" : "options.prioritizeChunkUpdates.nearby")));
 		add(Setting.toggle(here, "flywheelBackend", FLYWHEEL_BACKEND).gate(SettingsModel::vanilla).shownWhen(store -> store.modLoaded("flywheel")));
 		add(Setting.toggle(here, "gpuDebug", GPU_DEBUG));
-		add(Setting.pinned(here, "menus", Pin.of(choice("aetheris"), MENUS, true), Pin.of(choice("gamesOwn"), MENUS, false)));
+	}
+
+	// ---- the game's other options: its Options screen and sub-screens, folded in (modern menus, batch 3)
+
+	private static Text seconds(int tenths) {
+		return tenths == 0 ? choice("none") : Text.of(VALUE + "seconds", String.format(Locale.ROOT, "%.1f", tenths / 10.0));
+	}
+
+	private static Text times(int tenths) {
+		return Text.of(VALUE + "times", String.format(Locale.ROOT, "%.1f", tenths / 10.0));
+	}
+
+	private void sound() {
+		Section here = Section.SOUND;
+		String[] volumes = {"master", "music", "records", "weather", "blocks", "hostile", "neutral", "players", "ambient", "voice"};
+		GameOption[] options = {GameOption.VOLUME_MASTER, GameOption.VOLUME_MUSIC, GameOption.VOLUME_RECORDS, GameOption.VOLUME_WEATHER,
+			GameOption.VOLUME_BLOCKS, GameOption.VOLUME_HOSTILE, GameOption.VOLUME_NEUTRAL, GameOption.VOLUME_PLAYERS, GameOption.VOLUME_AMBIENT,
+			GameOption.VOLUME_VOICE};
+		for (int i = 0; i < volumes.length; i++) {
+			Setting volume = Setting.slider(here, "volume." + volumes[i], options[i], 0, 100, 1, SettingsModel::percent);
+			add(i == 0 ? volume : volume.group("volumes"));
+		}
+		add(Setting.choice(here, "soundDevice", SettingStore::soundDevices, SettingStore::soundDevice, SettingStore::setSoundDevice)
+			.resetBy(store -> store.setSoundDevice(0)).group("devices"));
+		add(Setting.toggle(here, "subtitles", GameOption.SUBTITLES).group("devices").alsoIn(Section.ACCESSIBILITY));
+		add(Setting.toggle(here, "directionalAudio", GameOption.DIRECTIONAL_AUDIO).group("devices"));
+	}
+
+	private void movement() {
+		Section here = Section.MOVEMENT;
+		IntFunction<Text> holdOrToggle = toggled -> Text.of(toggled == 0 ? "options.key.hold" : "options.key.toggle");
+		add(Setting.steps(here, "toggleCrouch", GameOption.TOGGLE_CROUCH, new int[] {0, 1}, holdOrToggle).alsoIn(Section.ACCESSIBILITY));
+		add(Setting.steps(here, "toggleSprint", GameOption.TOGGLE_SPRINT, new int[] {0, 1}, holdOrToggle).alsoIn(Section.ACCESSIBILITY));
+		add(Setting.toggle(here, "autoJump", GameOption.AUTO_JUMP).alsoIn(Section.ACCESSIBILITY));
+		add(Setting.toggle(here, "operatorItemsTab", GameOption.OPERATOR_ITEMS_TAB));
+	}
+
+	private void mouse() {
+		Section here = Section.MOUSE;
+		// (the game shows its 0 to 1 doubled: the middle, its default, is 100%)
+		add(Setting.slider(here, "sensitivity", GameOption.SENSITIVITY, 0, 100, 1, half -> percent(half * 2)));
+		add(Setting.toggle(here, "invertMouse", GameOption.INVERT_MOUSE));
+		add(Setting.slider(here, "scrollSensitivity", GameOption.SCROLL_SENSITIVITY, -200, 100, 5,
+			step -> Text.literal(String.format(Locale.ROOT, "%.2f", Math.pow(10, step / 100.0)))));
+		add(Setting.toggle(here, "discreteScrolling", GameOption.DISCRETE_SCROLLING));
+		add(Setting.toggle(here, "touchscreen", GameOption.TOUCHSCREEN));
+		add(Setting.toggle(here, "rawMouseInput", GameOption.RAW_MOUSE_INPUT).shownWhen(SettingStore::rawMouseInputSupported));
+	}
+
+	private void keyBinds() {
+		add(Setting.special(Section.KEY_BINDS, "keyBinds", Setting.Kind.KEYS));
+	}
+
+	private void chat() {
+		Section here = Section.CHAT;
+		add(Setting.steps(here, "chatVisibility", GameOption.CHAT_VISIBILITY, new int[] {0, 1, 2},
+			shown -> Text.of(shown == 0 ? "options.chat.visibility.full" : shown == 1 ? "options.chat.visibility.system" : "options.chat.visibility.hidden")));
+		add(Setting.toggle(here, "chatColours", GameOption.CHAT_COLOURS));
+		add(Setting.toggle(here, "chatLinks", GameOption.CHAT_LINKS));
+		add(Setting.toggle(here, "chatLinksPrompt", GameOption.CHAT_LINKS_PROMPT).gate(store -> store.get(GameOption.CHAT_LINKS) != 0 ? null : Text.of(GATE + "chatLinks")));
+		add(Setting.toggle(here, "commandSuggestions", GameOption.COMMAND_SUGGESTIONS));
+		add(Setting.toggle(here, "hideMatchedNames", GameOption.HIDE_MATCHED_NAMES));
+		add(Setting.toggle(here, "reducedDebugInfo", GameOption.REDUCED_DEBUG_INFO));
+		add(Setting.slider(here, "chatOpacity", GameOption.CHAT_OPACITY, 0, 100, 1, SettingsModel::percent).group("chatLook").alsoIn(Section.ACCESSIBILITY));
+		add(Setting.slider(here, "textBackgroundOpacity", GameOption.TEXT_BACKGROUND_OPACITY, 0, 100, 1, SettingsModel::percent).group("chatLook")
+			.alsoIn(Section.ACCESSIBILITY));
+		add(Setting.slider(here, "chatScale", GameOption.CHAT_SCALE, 0, 100, 1, SettingsModel::percent).group("chatLook"));
+		add(Setting.slider(here, "chatLineSpacing", GameOption.CHAT_LINE_SPACING, 0, 100, 1, SettingsModel::percent).group("chatLook")
+			.alsoIn(Section.ACCESSIBILITY));
+		add(Setting.slider(here, "chatDelay", GameOption.CHAT_DELAY, 0, 60, 1, SettingsModel::seconds).group("chatLook").alsoIn(Section.ACCESSIBILITY));
+		// (in pixels, as the game shows them: ChatComponent.getWidth and getHeight)
+		add(Setting.slider(here, "chatWidth", GameOption.CHAT_WIDTH, 0, 100, 1, share -> Text.of(VALUE + "pixels", (int) Math.floor(share / 100.0 * 280 + 40)))
+			.group("chatSize"));
+		add(Setting.slider(here, "chatHeightFocused", GameOption.CHAT_HEIGHT_FOCUSED, 0, 100, 1,
+			share -> Text.of(VALUE + "pixels", (int) Math.floor(share / 100.0 * 160 + 20))).group("chatSize"));
+		add(Setting.slider(here, "chatHeightUnfocused", GameOption.CHAT_HEIGHT_UNFOCUSED, 0, 100, 1,
+			share -> Text.of(VALUE + "pixels", (int) Math.floor(share / 100.0 * 160 + 20))).group("chatSize"));
+	}
+
+	private void language() {
+		add(Setting.special(Section.LANGUAGE, "languages", Setting.Kind.LANGUAGES));
+	}
+
+	private void text() {
+		Section here = Section.TEXT;
+		add(Setting.toggle(here, "forceUnicodeFont", GameOption.FORCE_UNICODE_FONT));
+		add(Setting.toggle(here, "japaneseGlyphs", GameOption.JAPANESE_GLYPHS));
+	}
+
+	private void accessibility() {
+		Section here = Section.ACCESSIBILITY;
+		add(Setting.steps(here, "narrator", GameOption.NARRATOR, new int[] {0, 1, 2, 3},
+			mode -> mode == 0 ? off() : Text.of(mode == 1 ? "options.narrator.all" : mode == 2 ? "options.narrator.chat" : "options.narrator.system"))
+			.gate(store -> store.narratorAvailable() ? null : Text.of(GATE + "narrator")));
+		add(Setting.toggle(here, "narratorHotkey", GameOption.NARRATOR_HOTKEY));
+		add(Setting.toggle(here, "highContrast", GameOption.HIGH_CONTRAST).gate(store -> store.highContrastAvailable() ? null : Text.of(GATE + "highContrast")));
+		add(Setting.steps(here, "textBackground", GameOption.TEXT_BACKGROUND_CHAT_ONLY, new int[] {1, 0},
+			chatOnly -> Text.of(chatOnly == 1 ? "options.accessibility.text_background.chat" : "options.accessibility.text_background.everywhere")));
+		add(Setting.slider(here, "notificationTime", GameOption.NOTIFICATION_TIME, 5, 100, 5, SettingsModel::times));
+		add(Setting.slider(here, "darknessPulsing", GameOption.DARKNESS_PULSING, 0, 100, 5, SettingsModel::percent));
+		add(Setting.slider(here, "damageTilt", GameOption.DAMAGE_TILT, 0, 100, 5, SettingsModel::percent));
+		add(Setting.toggle(here, "monochromeLogo", GameOption.MONOCHROME_LOGO));
+		add(Setting.slider(here, "panoramaSpeed", GameOption.PANORAMA_SPEED, 0, 100, 5, SettingsModel::percent));
+		add(Setting.toggle(here, "hideSplashTexts", GameOption.HIDE_SPLASH_TEXTS));
+		add(Setting.action(here, "accessibilityGuide", store -> store.open(SettingStore.Place.ACCESSIBILITY_GUIDE)));
+	}
+
+	private void menus() {
+		add(Setting.pinned(Section.MENUS, "menus", Pin.of(choice("aetheris"), MENUS, true), Pin.of(choice("gamesOwn"), MENUS, false)));
+	}
+
+	private void skin() {
+		Section here = Section.SKIN;
+		add(Setting.toggle(here, "skinCape", GameOption.SKIN_CAPE));
+		add(Setting.toggle(here, "skinJacket", GameOption.SKIN_JACKET));
+		add(Setting.toggle(here, "skinLeftSleeve", GameOption.SKIN_LEFT_SLEEVE));
+		add(Setting.toggle(here, "skinRightSleeve", GameOption.SKIN_RIGHT_SLEEVE));
+		add(Setting.toggle(here, "skinLeftPants", GameOption.SKIN_LEFT_PANTS));
+		add(Setting.toggle(here, "skinRightPants", GameOption.SKIN_RIGHT_PANTS));
+		add(Setting.toggle(here, "skinHat", GameOption.SKIN_HAT));
+		add(Setting.steps(here, "mainHand", GameOption.MAIN_HAND, new int[] {0, 1},
+			hand -> Text.of(hand == 0 ? "options.mainHand.left" : "options.mainHand.right")));
+	}
+
+	private void online() {
+		Section here = Section.ONLINE;
+		add(Setting.toggle(here, "realmsNotifications", GameOption.REALMS_NOTIFICATIONS));
+		add(Setting.toggle(here, "allowServerListing", GameOption.ALLOW_SERVER_LISTING));
+	}
+
+	private void telemetry() {
+		Section here = Section.TELEMETRY;
+		add(Setting.toggle(here, "telemetryExtra", GameOption.TELEMETRY_EXTRA)
+			.gate(store -> store.telemetryAllowed() ? null : Text.of(GATE + "telemetryOff"))
+			.gate(store -> store.extraTelemetryAvailable() ? null : Text.of(GATE + "telemetryExtra")));
+		add(Setting.action(here, "telemetryData", store -> store.open(SettingStore.Place.TELEMETRY_DATA)));
+		add(Setting.action(here, "privacyStatement", store -> store.open(SettingStore.Place.PRIVACY_STATEMENT)));
+		add(Setting.action(here, "giveFeedback", store -> store.open(SettingStore.Place.FEEDBACK)));
+	}
+
+	private void credits() {
+		Section here = Section.CREDITS;
+		add(Setting.action(here, "credits", store -> store.open(SettingStore.Place.CREDITS)));
+		add(Setting.action(here, "attribution", store -> store.open(SettingStore.Place.ATTRIBUTION)));
+		add(Setting.action(here, "licenses", store -> store.open(SettingStore.Place.LICENSES)));
 	}
 }

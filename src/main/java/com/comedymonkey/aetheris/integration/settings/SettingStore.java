@@ -6,7 +6,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
  * Where the settings screen's values live: the mod's config, the game's own options, and what the screen is told about
- * the machine. In the game it is ConfigStore; in the tests, a table.
+ * the machine and the game. In the game it is ConfigStore; in the tests, a table.
  */
 public interface SettingStore {
 	<T> T get(ModConfigSpec.ConfigValue<T> value);
@@ -39,4 +39,45 @@ public interface SettingStore {
 	int overlay();
 
 	void setOverlay(int mode);
+
+	// ---- the game's other options (modern menus, batch 3)
+
+	/** The sound devices to choose from, the system's default first. */
+	List<Text> soundDevices();
+
+	/** The sound device chosen, its place in {@link #soundDevices()}. */
+	int soundDevice();
+
+	void setSoundDevice(int index);
+
+	/** A language the game offers: its code (en_us), its name and its region, in the language's own words. */
+	record Language(String code, String name, String region) {}
+
+	/** The languages, by name. */
+	List<Language> languages();
+
+	/** The language chosen (taking effect as the screen closes, as on the game's own screen). */
+	String language();
+
+	void setLanguage(String code);
+
+	boolean rawMouseInputSupported();
+
+	/** Whether the system has a narrator for the game to use. */
+	boolean narratorAvailable();
+
+	/** Whether the game's high contrast resource pack is there. */
+	boolean highContrastAvailable();
+
+	/** Whether the account and game allow any data collection, and the optional kind. */
+	boolean telemetryAllowed();
+
+	boolean extraTelemetryAvailable();
+
+	/** Places an action row's button opens. */
+	enum Place {
+		CREDITS, ATTRIBUTION, LICENSES, PRIVACY_STATEMENT, FEEDBACK, TELEMETRY_DATA, ACCESSIBILITY_GUIDE
+	}
+
+	void open(Place place);
 }

@@ -32,7 +32,17 @@ public final class Setting {
 		/** The quality slider, drawn by the screen from QualityPresets. */
 		QUALITY,
 		/** The quality slider's checklist of features, drawn by the screen from QualityPresets. */
-		FEATURES
+		FEATURES,
+		/** A button on the row's right that does something (opens a link, the credits, a folder). */
+		ACTION,
+		/** The key binds, a row for each of the game's and the mods' keys, drawn by the screen (KeyBindRows). */
+		KEYS,
+		/** The languages, a row for each, drawn by the screen. */
+		LANGUAGES,
+		/** The resource packs as two lists, available and selected, drawn by the screen (PackLists). */
+		PACKS,
+		/** The buttons other mods add to the game's Options screen, placed by the screen. */
+		MOD_BUTTONS
 	}
 
 	/** A dropdown's choice that stands for these config values. */
@@ -80,6 +90,10 @@ public final class Setting {
 	private Function<SettingStore, Text> custom = store -> Text.of("aetheris.settings.custom");
 	/** The config values this row writes, for Reset section and the tests. */
 	private final Set<ModConfigSpec.ConfigValue<?>> writes = new LinkedHashSet<>();
+	/** Other sections the row is shown in as well (the Accessibility section gathers rows from the rest, as the game's screen does). */
+	private final Set<Section> alsoIn = new LinkedHashSet<>();
+	/** What an action row's button does. */
+	private Consumer<SettingStore> act = store -> {};
 
 	private Setting(String id, Section section, Kind kind, Function<SettingStore, List<Text>> choices, ToIntFunction<SettingStore> read,
 		ObjIntConsumer<SettingStore> write, int min, int max, int step, IntFunction<Text> valueText) {
@@ -164,6 +178,14 @@ public final class Setting {
 		return new Setting(id, section, Kind.CHOICE, choices, read, write, 0, 0, 1, null);
 	}
 
+	/** A row with a button on its right, which does this. */
+	public static Setting action(Section section, String id, Consumer<SettingStore> act) {
+		Setting made = new Setting(id, section, Kind.ACTION, null, store -> 0, (store, value) -> {}, 0, 0, 1, null);
+		made.act = act;
+		made.reset = store -> {};
+		return made;
+	}
+
 	/** A row the screen draws itself (the quality slider and its checklist). */
 	public static Setting special(Section section, String id, Kind kind) {
 		return new Setting(id, section, kind, null, store -> 0, (store, value) -> {}, 0, 0, 1, null);
@@ -204,6 +226,12 @@ public final class Setting {
 	/** Shown only while this holds (rows for other mods' things, shown only with those mods). */
 	public Setting shownWhen(Predicate<SettingStore> when) {
 		shown = when;
+		return this;
+	}
+
+	/** Also shown in these sections. */
+	public Setting alsoIn(Section... sections) {
+		alsoIn.addAll(List.of(sections));
 		return this;
 	}
 
@@ -267,6 +295,16 @@ public final class Setting {
 	/** Why the dropdown's choice is greyed, or null when it is not. */
 	public Text choiceGate(SettingStore store, int choice) {
 		return choiceGate.apply(store, choice);
+	}
+
+	/** Whether the row is in the section, as its own or shown there as well. */
+	public boolean in(Section shownIn) {
+		return section == shownIn || alsoIn.contains(shownIn);
+	}
+
+	/** Presses an action row's button. */
+	public void act(SettingStore store) {
+		act.accept(store);
 	}
 
 	public boolean shown(SettingStore store) {

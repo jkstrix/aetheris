@@ -80,4 +80,71 @@ final class TableStore implements SettingStore {
 	public void setOverlay(int mode) {
 		overlay = mode;
 	}
+
+	// ---- the game's other options
+
+	int soundDevice;
+	String language = "en_us";
+	boolean narrator = true, highContrast = true, telemetry = true, extraTelemetry = true;
+	final List<Place> opened = new java.util.ArrayList<>();
+
+	@Override
+	public List<Text> soundDevices() {
+		return List.of(Text.of("options.audioDevice.default"), Text.literal("Speakers"), Text.literal("Headphones"));
+	}
+
+	@Override
+	public int soundDevice() {
+		return soundDevice;
+	}
+
+	@Override
+	public void setSoundDevice(int index) {
+		soundDevice = index;
+	}
+
+	@Override
+	public List<Language> languages() {
+		return List.of(new Language("de_de", "Deutsch", "Deutschland"), new Language("en_us", "English", "US"), new Language("fr_fr", "Français", "France"));
+	}
+
+	@Override
+	public String language() {
+		return language;
+	}
+
+	@Override
+	public void setLanguage(String code) {
+		language = code;
+	}
+
+	@Override
+	public boolean rawMouseInputSupported() {
+		return true;
+	}
+
+	@Override
+	public boolean narratorAvailable() {
+		return narrator;
+	}
+
+	@Override
+	public boolean highContrastAvailable() {
+		return highContrast;
+	}
+
+	@Override
+	public boolean telemetryAllowed() {
+		return telemetry;
+	}
+
+	@Override
+	public boolean extraTelemetryAvailable() {
+		return extraTelemetry;
+	}
+
+	@Override
+	public void open(Place place) {
+		opened.add(place);
+	}
 }

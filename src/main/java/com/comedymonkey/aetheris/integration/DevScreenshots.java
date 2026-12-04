@@ -43,7 +43,10 @@ final class DevScreenshots {
 	 */
 	private static final boolean SETTINGS = Boolean.getBoolean("aetheris.devSettings");
 	private static int settingsStage;
-	private static final com.comedymonkey.aetheris.integration.settings.Section[] SECTIONS = com.comedymonkey.aetheris.integration.settings.Section.values();
+	/** The settings screen's sections pictured (the mods' buttons have theirs only with such a mod), and after them a search. */
+	private static final com.comedymonkey.aetheris.integration.settings.Section[] SECTIONS = java.util.Arrays.stream(com.comedymonkey.aetheris.integration.settings.Section.values())
+		.filter(section -> section != com.comedymonkey.aetheris.integration.settings.Section.MOD_BUTTONS).toArray(com.comedymonkey.aetheris.integration.settings.Section[]::new);
+	private static final int SHOTS = SECTIONS.length + 1;
 	/**
 	 * Whether to open some of the game's dialogs and waiting screens, which the menus draw in Aetheris's look, and save a
 	 * picture of each ({@code -Daetheris.devMenus=true}).
@@ -196,38 +199,48 @@ final class DevScreenshots {
 		if (settingsStage == 0) {
 			if (mc.level == null || mc.screen != null || controller.engine() == null || !controller.engine().terrainSettled())
 				return;
-			mc.setScreen(new net.minecraft.client.gui.screens.options.VideoSettingsScreen(null, mc, mc.options));
+			// (the game's Options screen, as the title and pause menus open it: Aetheris's Settings screen opens in its place)
+			mc.setScreen(new net.minecraft.client.gui.screens.options.OptionsScreen(null, mc.options));
 			readyAt = now + SETTLE_NANOS;
 			settingsStage = 1;
 		} else if (settingsStage == 1 && now >= readyAt) {
-			LOGGER.info("Asking for the video settings opened {}", mc.screen == null ? "nothing" : mc.screen.getClass().getName());
+			LOGGER.info("Asking for the Options screen opened {}", mc.screen == null ? "nothing" : mc.screen.getClass().getName());
 			settingsStage = 2;
-		} else if (settingsStage >= 2 && settingsStage < 2 + 2 * SECTIONS.length && now >= readyAt) {
-			// each section in turn: shown, then a frame later its picture taken
-			int section = (settingsStage - 2) / 2;
+		} else if (settingsStage >= 2 && settingsStage < 2 + 2 * SHOTS && now >= readyAt) {
+			// each section in turn, then a search: shown, then a frame later its picture taken
+			int shot = (settingsStage - 2) / 2;
 			if (!(mc.screen instanceof com.comedymonkey.aetheris.integration.settings.SettingsScreen screen)) {
-				settingsStage = 2 + 2 * SECTIONS.length;
+				settingsStage = 2 + 2 * SHOTS;
 				return;
 			}
-			if ((settingsStage - 2) % 2 == 0)
-				screen.showSection(SECTIONS[section]);
+			boolean show = (settingsStage - 2) % 2 == 0;
+			if (shot == SECTIONS.length) {
+				if (show)
+					screen.searchFor("chat");
+				else {
+					grab(mc, "settings-search");
+					screen.searchFor("");
+				}
+			} else if (show)
+				screen.showSection(SECTIONS[shot]);
 			else
-				grab(mc, "settings-" + SECTIONS[section].key);
+				grab(mc, "settings-" + SECTIONS[shot].key);
 			readyAt = now + 300_000_000L;
 			settingsStage++;
-		} else if (settingsStage == 2 + 2 * SECTIONS.length && now >= readyAt) {
+		} else if (settingsStage == 2 + 2 * SHOTS && now >= readyAt) {
 			net.minecraft.client.gui.screens.Screen suggestion = com.comedymonkey.aetheris.integration.settings.SuggestionScreen.create(mc.screen,
 				new com.comedymonkey.aetheris.integration.settings.ConfigStore(mc, mc.screen).card());
 			if (suggestion != null)
 				mc.setScreen(suggestion);
 			readyAt = now + 500_000_000L;
 			settingsStage++;
-		} else if (settingsStage == 3 + 2 * SECTIONS.length && now >= readyAt) {
+		} else if (settingsStage == 3 + 2 * SHOTS && now >= readyAt) {
 			grab(mc, "suggestion");
 			settingsStage++;
-		} else if (settingsStage == 4 + 2 * SECTIONS.length) {
+		} else if (settingsStage == 4 + 2 * SHOTS) {
 			LOGGER.info("Development screenshots saved");
 			settingsStage++;
+			quitIfAsked();
 		}
 	}
 
