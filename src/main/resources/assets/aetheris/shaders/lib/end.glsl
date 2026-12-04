@@ -55,6 +55,29 @@ vec3 endLightBlocks(vec3 fromBlocks, vec3 none) {
 }
 #endif
 
+#ifdef END_FLASHES
+// ---- E5. Flashes
+//
+// A bolt of the storm lights the island for a moment from its place (uEndFlash: the way to it, and how strongly). With its
+// shadows wanted (uEndStorm.z) its light comes to the passes as the sun's, so the sun's maps or rays shadow it, and here only
+// the light the flash throws round about is added: the bright haze and cloud lighting what faces away. Without them, the
+// direct light is added here as well, unshadowed.
+// The flash's colour and strength, as light, at its brightest (integration.EndLook gives the sun's the same: 0.80, 0.86,
+// 1.0 at 1.6 times the noon sun's 0.95), and how much of it comes round about.
+const vec3 END_FLASH_LIGHT = vec3(0.80, 0.86, 1.0) * 1.52;
+const float END_FLASH_AROUND = 0.10;
+
+// The flash's light on a surface facing {normal} that is not the sun's, as light: what comes round about, and without its
+// shadows wanted the direct light too.
+vec3 endFlashSurface(vec3 normal) {
+	float strength = uEndFlash.w;
+	if (strength <= 0.0)
+		return vec3(0.0);
+	float direct = uEndStorm.z > 0.5 ? 0.0 : max(dot(normal, uEndFlash.xyz), 0.0);
+	return END_FLASH_LIGHT * strength * (direct + END_FLASH_AROUND * (0.6 + 0.4 * max(dot(normal, uEndFlash.xyz) * 0.5 + 0.5, 0.0)));
+}
+#endif
+
 #ifdef END_GRADE
 // ---- E1. The End's grade
 //

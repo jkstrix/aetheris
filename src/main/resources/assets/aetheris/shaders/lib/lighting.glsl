@@ -373,6 +373,11 @@ float sunArrives(vec3 position, vec3 faceNormal, vec4 lightData) {
 		return 0.0;
 	// Where there is no shadow map, the game's sky light stands in for one: full only where the sky is open overhead.
 	float arrives = smoothstep(11.0 / 15.0, 1.0, lightData.y * 255.0 / 240.0);
+#ifdef END_FLASHES
+	// (in the End, where the sun's light is a flash of the storm's and there is no sky light to stand in for a map, beyond
+	// the maps it reaches everything: EndAtmosphere, E5)
+	arrives = 1.0;
+#endif
 	if (uShadow.z > 0.5) {
 		if (tracedSun >= 0.0) {
 			// a ray was sent: the maps are not read
@@ -1026,6 +1031,10 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	float tilted = faceUnknown ? 1.0 : max(dot(normal, faceNormal), 0.3);
 	around *= mix(1.0, tilted * tilted, 0.7);
 	vec3 fill = scatters * (around + tracedBounce) * material.z;
+#ifdef END_FLASHES
+	// (in the End, the storm's flash round about, and without its shadows its direct light too: lib/end.glsl)
+	fill += scatters * endFlashSurface(normal) * material.z;
+#endif
 
 	// the surroundings, mirrored: for a metal in its own colour at every angle, for anything else faintly straight on
 	// and strongly edge-on

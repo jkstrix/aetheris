@@ -50,6 +50,24 @@ final class FrameTerms {
 	}
 
 	/**
+	 * Writes again the measures {@link #put} wrote from the sun's colour, as they are with no sun at all: the look's measures
+	 * (no sky with a sun in it, so none of the look's palette) and the surroundings mirrored. For the End's storm, whose flash
+	 * is given to the passes as the sun's light (EndAtmosphere, E5) in a dimension that has no sun, and must not bring the
+	 * Overworld's look and sky in with it.
+	 */
+	static void putWithoutSun(ByteBuffer u) {
+		float[] look = new float[4];
+		look(u.getFloat(FrameUniforms.SKY + 4), 0, 0, 0, look);
+		put(u, FrameUniforms.LOOK_TERMS, look[0], look[1], look[2], look[3]);
+		float[] around = new float[9];
+		surroundings(u.getFloat(FrameUniforms.FOG_COLOR), u.getFloat(FrameUniforms.FOG_COLOR + 4), u.getFloat(FrameUniforms.FOG_COLOR + 8),
+			u.getFloat(FrameUniforms.SKY_COLOR), u.getFloat(FrameUniforms.SKY_COLOR + 4), u.getFloat(FrameUniforms.SKY_COLOR + 8), 0, 0, 0, around);
+		put(u, FrameUniforms.SURROUND_HORIZON, around[0], around[1], around[2], 0);
+		put(u, FrameUniforms.SURROUND_OVERHEAD, around[3], around[4], around[5], 0);
+		put(u, FrameUniforms.SURROUND_GROUND, around[6], around[7], around[8], 0);
+	}
+
+	/**
 	 * lib/look.glsl's measures of the frame: how far it is day, night and sunrise or sunset, by the sun's height, and
 	 * whether there is a sky with a sun or moon in it at all.
 	 *

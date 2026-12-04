@@ -196,10 +196,17 @@ vec4 endStorm(vec3 direction) {
 // The End's sky in a direction, as the screen shows it.
 vec3 endSky(vec3 direction) {
 	vec3 colour = endSkyBase(direction);
+	float cloud = 0.0;
 #ifdef END_STORM
 	// (the storm over the main island laid over it: E4)
 	vec4 storm = endStorm(direction);
 	colour = colour * (1.0 - storm.a) + storm.rgb;
+	cloud = storm.a;
+#endif
+#ifdef END_FLASHES
+	// (the storm's cloud, and a little of the sky, lit by its flash, most towards it: E5; none with the game's Hide Lightning
+	// Flashes on, uEndFlash.w being nought then, though the bolt is drawn in the cloud)
+	colour += vec3(0.50, 0.56, 0.72) * uEndFlash.w * (0.08 + 0.55 * cloud) * (0.4 + 0.6 * max(dot(direction, uEndFlash.xyz), 0.0));
 #endif
 	return colour;
 }

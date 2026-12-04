@@ -1756,9 +1756,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		device.pushDebugGroup("far shadow map");
 		// (not while far terrain is answered by rays, as it was last frame: nothing reads the far map then (farTraced). It is
 		// begun again the first frame without, and the wide map and the sky light stand in for it while it is drawn.)
-		far.updateShadow(shadows.active() && !farTracedLast, view.lightX(), view.lightY(), view.lightZ(), indices, uniforms, farShadowStep);
+		// (not for the End's flashes, whose light is the sun's for a moment from a place that changes with every bolt: their
+		// shadows are the drawn maps' and the rays', and far terrain's map is not drawn again for each: EndAtmosphere)
+		far.updateShadow(shadows.active() && !farTracedLast && !end.flashing(), view.lightX(), view.lightY(), view.lightZ(), indices, uniforms, farShadowStep);
 		device.popDebugGroup();
-		farShadowActive = shadows.active() && !farTracedLast && far.shadowReady();
+		farShadowActive = shadows.active() && !farTracedLast && !end.flashing() && far.shadowReady();
 		post.farShadowMap(FAR_SHADOWS_WATER_ENTITIES && farShadowActive ? far.shadowTexture() : null);
 		timings.end(FAR_SHADOW);
 	}
@@ -1955,10 +1957,12 @@ public final class TerrainRenderer implements AutoCloseable {
 		List<TextureBinding> asked = textures();
 		asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.DEPTH, targets.sharedDepth, layerSampler));
 		// (with rays, the sun's maps traced by rays: the air is lit as the rays find the sun reaches it)
-		if (sunless == null) {
+		// (and in the End, while a flash of its storm is the sun's light, for the air it lights: EndAtmosphere)
+		if (sunless == null || shadows.active()) {
 			asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.SHADOW_NEAR, rays.sunMap(0), shadowSampler));
 			asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.SHADOW_WIDE, rays.sunMap(1), shadowSampler));
-		} else {
+		}
+		if (sunless != null) {
 			// (what the dimension's own air reads besides: the Nether's heat volume)
 			nether.bindHeat(asked);
 		}

@@ -36,6 +36,9 @@ record SkyFrame(long frame, ClientLevel level, float[] light, float[] sun, float
 		light[3] *= left;
 		light[4] *= left;
 		light[5] *= left;
+		// in the End with its atmosphere, a flash of the storm is the light for a moment, from its bolt, with the sun's shadows
+		// (work list O6, E5; EndLook.frame found it this frame)
+		EndLook.flashInto(light);
 		Vec3 colour = mc.level.getSkyColor(mc.gameRenderer.getMainCamera().getPosition(), partial);
 		float[] sun = SkyLight.sun(mc.level, partial);
 		return new SkyFrame(frame, mc.level, light, sun, eclipse, colour, AetherisClient.daylight(mc, partial));

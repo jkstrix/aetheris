@@ -37,6 +37,20 @@ final class EndLook {
 	private static boolean dragonDead;
 	private static ClientLevel lookedIn;
 	private static int ticks;
+	/** Whether this frame's flash gives its light as the sun's, and that light: the way towards it, its colour and strength. */
+	private static boolean flashing;
+	private static final float[] flash = new float[6];
+	/** When the last bolt whose thunder was played struck, in seconds of the game's time. */
+	private static double lastThundered = Double.NEGATIVE_INFINITY;
+	/**
+	 * The flash's colour, a cold white-blue, and how strong it is at its brightest against the sun's noon strength
+	 * (SkyLight.SUN, 0.95); and how far off it is half as strong, in blocks: over the island it lights everything, from the
+	 * outer islands it is a far glow.
+	 */
+	private static final float[] FLASH_LIGHT = {0.80f, 0.86f, 1.0f};
+	private static final float FLASH_SUN = 1.6f, FLASH_REACH = 450;
+	/** Below this the flash's light is not given as the sun's: the maps are not drawn for a glow too faint to cast a shadow. */
+	private static final float FLASH_LEAST = 0.02f;
 
 	/** Whether the dimension the game is in is the End. */
 	static boolean inEnd(Minecraft mc) {
@@ -82,7 +96,9 @@ final class EndLook {
 		EndAtmosphere end = renderer.endAtmosphere();
 		if (!on(mc)) {
 			lastSeconds = Double.NaN;
+			flashing = false;
 			end.setBolt(0, 0, 0, 0, 0);
+			end.setFlash(0, 1, 0, 0, false);
 			return;
 		}
 		double now = seconds(mc, partial);
@@ -98,13 +114,51 @@ final class EndLook {
 			turn = (float) ((turn + step / turnSeconds(mood)) % 1.0);
 		}
 		EndStorm.Lit lit = EndAtmosphere.STORM ? EndStorm.lit(now, mood) : null;
+		flashing = false;
 		if (lit != null) {
 			EndStorm.Bolt bolt = lit.bolt();
 			end.setBolt(bolt.x(), bolt.y(), bolt.z(), lit.brightness(), bolt.seed());
+			// The flash (E5): as strong as the bolt is bright, less the farther it is (from the outer islands a far glow); none
+			// with the game's Hide Lightning Flashes on, which leaves the bolts drawn in the storm and takes every flash away.
+			net.minecraft.world.phys.Vec3 eye = mc.gameRenderer.getMainCamera().getPosition();
+			double x = bolt.x() - eye.x, y = bolt.y() - eye.y, z = bolt.z() - eye.z, away = Math.max(1, Math.sqrt(x * x + y * y + z * z));
+			float strength = EndAtmosphere.FLASHES && !mc.options.hideLightningFlash().get()
+				? lit.brightness() / (float) (1 + (away / FLASH_REACH) * (away / FLASH_REACH)) : 0;
+			// (its light given as the sun's, with the sun's shadows, while those are wanted and shadows are on)
+			boolean asSun = strength > FLASH_LEAST && EndAtmosphere.FLASH_SHADOWS && AetherisConfig.SHADOWS.get();
+			end.setFlash((float) (x / away), (float) (y / away), (float) (z / away), strength, asSun);
+			if (asSun) {
+				flashing = true;
+				flash[0] = (float) (x / away);
+				flash[1] = (float) (y / away);
+				flash[2] = (float) (z / away);
+				flash[3] = FLASH_LIGHT[0] * FLASH_SUN * strength;
+				flash[4] = FLASH_LIGHT[1] * FLASH_SUN * strength;
+				flash[5] = FLASH_LIGHT[2] * FLASH_SUN * strength;
+			}
 		} else {
 			end.setBolt(0, 0, 0, 0, 0);
+			end.setFlash(0, 1, 0, 0, false);
+		}
+		// Thunder with the storm (decision 4), for each bolt as it strikes, the storm's switch and its own on: EndThunder
+		EndStorm.Bolt newest = EndAtmosphere.STORM ? EndStorm.newest(now, mood) : null;
+		if (newest != null && newest.start() > lastThundered) {
+			// (not for bolts that struck before this frame's step began: coming back to the End, or a clock held still)
+			if (EndAtmosphere.THUNDER && !clockHeld() && newest.start() >= now - step - 0.05)
+				EndThunder.strike(mc, newest);
+			lastThundered = newest.start();
 		}
 		end.setMoment(mood, 0, mc.options.screenEffectScale().get().floatValue(), turn);
+	}
+
+	/**
+	 * In a frame in which a flash of the storm gives its light as the sun's (E5), puts it in the place of the sky's light,
+	 * which in the End has none: the way towards it, then its colour and strength (SkyLight.of's order). Otherwise leaves
+	 * {@code light} as it is.
+	 */
+	static void flashInto(float[] light) {
+		if (flashing && inEnd(Minecraft.getInstance()))
+			System.arraycopy(flash, 0, light, 0, 6);
 	}
 
 	/** The mood the storm is easing towards: brooding once the dragon is dead, furious while it lives. */

@@ -62,6 +62,11 @@ vec3 endHazeColour(float along, float height) {
 	return mix(colour, END_AIR_VOID, smoothstep(30.0, -80.0, height));
 }
 
+#ifdef END_FLASHES
+// How much more brightly the haze takes the flash's light than a surface does (lib/end.glsl's END_FLASH_LIGHT): the air
+// lights up, and the pillars stand dark against it.
+const float END_FLASH_AIR = 2.2;
+#endif
 #ifdef END_STORM
 // The air's colour under the storm, as the screen shows it: violet, lit from above.
 const vec3 END_AIR_STORM = vec3(0.30, 0.15, 0.40);
@@ -80,6 +85,12 @@ vec4 dimensionAir(AirLine line) {
 	// the brighter side of the haze
 	float bright = 0.75 + 0.7 * pow(max(dot(line.direction, endGlowWay()), 0.0), 3.0);
 	int steps = clamp(int(ceil(float(END_STEPS) * pow(far / END_REACH, 1.0 / 3.0))), 4, END_STEPS);
+#ifdef END_FLASHES
+	// (the flash's strength in the air, scattered a little more strongly looking towards it; and the line's way in each of
+	// the sun's maps, for whether its light reaches a point: sky/volumetric.frag's reaches)
+	float flash = uEndFlash.w * END_FLASH_AIR * (0.7 + 0.6 * pow(max(dot(line.direction, uEndFlash.xyz), 0.0), 2.0));
+	vec4 nearWay = uShadowViewProjection[0] * vec4(line.direction, 0.0), wideWay = uShadowViewProjection[1] * vec4(line.direction, 0.0);
+#endif
 	vec3 gathered = vec3(0.0);
 	float through = 1.0, before = 0.0;
 	for (int i = 0; i < steps; i++) {
@@ -100,6 +111,14 @@ vec4 dimensionAir(AirLine line) {
 		colour = mix(colour, END_AIR_STORM, under);
 #endif
 		vec3 scattered = density * endLightOf(colour) * bright;
+#ifdef END_FLASHES
+		// the storm's flash in the air (E5): the haze lit bright for a moment, so what stands in it is a dark shape against it;
+		// where the flash's light is the sun's, as far as the sun's maps say it reaches this point of the air
+		if (flash > 0.0) {
+			float reach = uShadow.z > 0.5 ? reaches(point, along, nearWay, wideWay) : 1.0;
+			scattered += density * END_FLASH_LIGHT * flash * reach;
+		}
+#endif
 		gathered += through * stretch * scattered;
 		through *= exp(-density * stretch);
 	}

@@ -64,6 +64,30 @@ public final class EndAtmosphere implements AutoCloseable {
 	 * dead, and back to full fury if it is summoned again.
 	 */
 	public static final boolean STORM = part("aetheris.endStorm");
+	/**
+	 * E5, flashes and the pillars ({@code -Daetheris.endFlashes}; with the storm, E4, whose bolts they are): a strong bolt
+	 * lights the island for a moment from its own place in the storm, a place that changes with every bolt, and lights the air
+	 * too, so the pillars stand as dark shapes against bright haze, and then the island sinks back into the dark. The flash is
+	 * given to the passes as the sun's light (integration.SkyFrame), so the sun's machinery, otherwise idle in the End, casts
+	 * its shadows: traced with ray tracing on, from the shadow maps with it off (decision 3); the look's measures are written
+	 * again as with no sun ({@link #putUniforms}), and far terrain's shadow map is not redrawn for it. Only while a flash is
+	 * bright, and the maps are drawn again only when a new bolt strikes elsewhere, at most twice a second. The game's Hide
+	 * Lightning Flashes takes all of it away (the bolts are still drawn in the storm: the plan's Comfort and safety).
+	 */
+	public static final boolean FLASHES = part("aetheris.endFlashes");
+	/**
+	 * Whether the flashes cast shadows ({@code -Daetheris.endFlashShadows}, on): off, the flash lights the island and the air
+	 * from its place without shadows, by the End's own sums (lib/end.glsl), and the sun's maps and rays stay idle: the switch
+	 * that contains the shadows' cost, which the owner is to measure.
+	 */
+	public static final boolean FLASH_SHADOWS = part("aetheris.endFlashShadows");
+	/**
+	 * Thunder with the storm ({@code -Daetheris.endThunder}; with the storm, E4, decision 4): each bolt's thunder, the game's
+	 * own sound, played on the client alone, as late as sound takes to come from the bolt at 343 blocks a second, louder and
+	 * higher near and lower and softer far off (integration.EndThunder). Never heard by the server or anyone else, never
+	 * touching the world.
+	 */
+	public static final boolean THUNDER = part("aetheris.endThunder");
 
 	/** The define of every End variant: the frame block's End members, and lib/end.glsl. */
 	static final String END = "END_ATMOSPHERE";
@@ -100,6 +124,8 @@ public final class EndAtmosphere implements AutoCloseable {
 	/** The moment, as the client last gave it (setMoment, setBolt). */
 	private float mood, fight, distortion, turn, boltBrightness, boltSeed;
 	private double boltX, boltY, boltZ;
+	private float flashX, flashY = 1, flashZ, flashStrength;
+	private boolean flashAsSun;
 
 	EndAtmosphere(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
@@ -124,7 +150,14 @@ public final class EndAtmosphere implements AutoCloseable {
 		List<String> parts = new ArrayList<>();
 		if (LIGHT)
 			parts.add("END_LIGHT");
+		if (flashes())
+			parts.add("END_FLASHES");
 		return parts.toArray(String[]::new);
+	}
+
+	/** Whether the storm's flashes are drawn at all (E5): their switch on, and the storm's, whose bolts they are. */
+	static boolean flashes() {
+		return STORM && FLASHES;
 	}
 
 	/** The parts the lighting pass (terrain/resolve.frag) and the relight of what others drew (foreign/light.frag) are built with in the End. */
@@ -148,6 +181,9 @@ public final class EndAtmosphere implements AutoCloseable {
 		// (the storm is drawn in the End's sky)
 		if (SKY && STORM)
 			parts.add("END_STORM");
+		// (and the storm and sky lit by its flashes)
+		if (SKY && flashes())
+			parts.add("END_FLASHES");
 		return parts.toArray(String[]::new);
 	}
 
@@ -166,6 +202,8 @@ public final class EndAtmosphere implements AutoCloseable {
 		List<String> parts = new ArrayList<>(List.of("END_AIR"));
 		if (STORM)
 			parts.add("END_STORM");
+		if (flashes())
+			parts.add("END_FLASHES");
 		return defines(Map.of("AIR_WITHOUT_SUN", ""), parts.toArray(String[]::new));
 	}
 
@@ -250,15 +288,39 @@ public final class EndAtmosphere implements AutoCloseable {
 		boltSeed = seed;
 	}
 
+	/**
+	 * The storm's flash now (E5): the way from the camera to it (towards it, of length one), how strongly it lights the
+	 * island and the air (0 between flashes, and always with the game's Hide Lightning Flashes on), and whether its light is
+	 * given to the passes as the sun's, with the sun's shadows (integration.SkyFrame), or added by the End's own sums without.
+	 */
+	public void setFlash(float towardsX, float towardsY, float towardsZ, float strength, boolean asSun) {
+		flashX = towardsX;
+		flashY = towardsY;
+		flashZ = towardsZ;
+		flashStrength = flashes() ? Math.max(0, strength) : 0;
+		flashAsSun = asSun;
+	}
+
+	/** Whether a flash is giving its light as the sun's this frame: far terrain's shadow map is then not drawn for it. */
+	public boolean flashing() {
+		return on && flashAsSun && flashStrength > 0;
+	}
+
 	/** Puts the End's members of the frame's block (lib/terrain_frame.glsl, read only by the End variants). */
 	void putUniforms(ByteBuffer u, int cameraBlockX, int cameraBlockY, int cameraBlockZ) {
 		u.putFloat(FrameUniforms.END, on ? 1 : 0).putFloat(FrameUniforms.END + 4, on ? mood : 0).putFloat(FrameUniforms.END + 8, on ? fight : 0)
 			.putFloat(FrameUniforms.END + 12, on ? distortion : 0);
-		u.putFloat(FrameUniforms.END_FLASH, 0).putFloat(FrameUniforms.END_FLASH + 4, 1).putFloat(FrameUniforms.END_FLASH + 8, 0).putFloat(FrameUniforms.END_FLASH + 12, 0);
+		u.putFloat(FrameUniforms.END_FLASH, flashX).putFloat(FrameUniforms.END_FLASH + 4, flashY).putFloat(FrameUniforms.END_FLASH + 8, flashZ)
+			.putFloat(FrameUniforms.END_FLASH + 12, on ? flashStrength : 0);
 		u.putFloat(FrameUniforms.END_BOLT, (float) (boltX - cameraBlockX)).putFloat(FrameUniforms.END_BOLT + 4, (float) (boltY - cameraBlockY))
 			.putFloat(FrameUniforms.END_BOLT + 8, (float) (boltZ - cameraBlockZ)).putFloat(FrameUniforms.END_BOLT + 12, on ? boltBrightness : 0);
-		u.putFloat(FrameUniforms.END_STORM, on ? turn : 0).putFloat(FrameUniforms.END_STORM + 4, boltSeed).putFloat(FrameUniforms.END_STORM + 8, 0)
+		u.putFloat(FrameUniforms.END_STORM, on ? turn : 0).putFloat(FrameUniforms.END_STORM + 4, boltSeed).putFloat(FrameUniforms.END_STORM + 8, flashAsSun ? 1 : 0)
 			.putFloat(FrameUniforms.END_STORM + 12, 0);
+		// In the End the flash comes to the passes as the sun's light, and the look's measures, worked out from the sun's
+		// colour (FrameTerms), would take it for a sky with a sun in it: written again as with none, so nothing of the
+		// Overworld's look comes in with a flash.
+		if (flashing())
+			FrameTerms.putWithoutSun(u);
 	}
 
 	@Override
