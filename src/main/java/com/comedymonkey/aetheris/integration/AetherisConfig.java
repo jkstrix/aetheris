@@ -83,6 +83,7 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue GLASS_MIRRORS;
 	// the graphics card the first-launch suggestion was last offered for (integration.settings.SuggestionScreen), empty for none yet
 	public static final ModConfigSpec.ConfigValue<String> SUGGESTED_FOR;
+	public static final ModConfigSpec.BooleanValue COLLECTOR_HINT_SHOWN;
 
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -310,6 +311,10 @@ public final class AetherisConfig {
 			.comment("The graphics card (its name and memory) that settings were last suggested for. Settings are suggested again, once, when the card is a different one. Empty: not yet.")
 			.translation("aetheris.configuration.suggestedFor")
 			.define("suggestedFor", "");
+		COLLECTOR_HINT_SHOWN = builder
+			.comment("Whether the hint that a modern garbage collector (ZGC) makes play smoother has been shown in the chat. It is shown once, as a world is first joined, and only while the game runs on Java's default collector.")
+			.translation("aetheris.configuration.collectorHintShown")
+			.define("collectorHintShown", false);
 		SPEC = builder.build();
 	}
 

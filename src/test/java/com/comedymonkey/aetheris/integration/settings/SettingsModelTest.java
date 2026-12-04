@@ -42,7 +42,8 @@ class SettingsModelTest {
 		"JITTER", "for checking only; DLSS and the Aetheris upscaler switch it on themselves",
 		"MOTION_VECTORS", "for checking only; the upscalers and frame generation switch them on themselves",
 		"QUALITY_PRESET", "written by the quality slider (QualityPresets.apply), not a row",
-		"SUGGESTED_FOR", "written by the first-launch suggestion (SuggestionScreen), not a row");
+		"SUGGESTED_FOR", "written by the first-launch suggestion (SuggestionScreen), not a row",
+		"COLLECTOR_HINT_SHOWN", "written by the garbage collector's hint (integration.CollectorHint), not a row");
 
 	private static List<Setting> rows(SettingsModel model) {
 		return model.all().stream().filter(row -> row.kind != Setting.Kind.QUALITY && row.kind != Setting.Kind.FEATURES).toList();

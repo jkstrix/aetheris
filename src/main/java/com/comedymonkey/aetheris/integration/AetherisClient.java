@@ -124,6 +124,7 @@ public final class AetherisClient {
 		NeoForge.EVENT_BUS.addListener(com.comedymonkey.aetheris.integration.settings.SuggestionScreen::onTitleInit);
 		NeoForge.EVENT_BUS.addListener(TerrainChanges::chunkLoaded);
 		NeoForge.EVENT_BUS.addListener(TerrainChanges::chunkUnloaded);
+		NeoForge.EVENT_BUS.addListener(CollectorHint::loggedIn);
 	}
 
 	/**
