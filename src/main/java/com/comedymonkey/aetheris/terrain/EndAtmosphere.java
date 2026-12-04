@@ -10,6 +10,7 @@ import java.util.function.Supplier;
 
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuProgram;
+import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
 import com.comedymonkey.aetheris.shader.GlslPreprocessor;
 
 /**
@@ -37,6 +38,15 @@ public final class EndAtmosphere implements AutoCloseable {
 	 * and gateway keep their own colours. Automatic exposure does not open past the night's (integration.AutoExposure).
 	 */
 	public static final boolean LIGHT = part("aetheris.endLight");
+	/**
+	 * E2, the air ({@code -Daetheris.endAir}): the light in the air drawn without the sun (lib/air_without_sun.glsl, the
+	 * groundwork shared with the Nether's N3) with the End's own air (lib/end_air.glsl): haze that gathers much faster with
+	 * distance than ordinary air, so everything reads as farther off and larger; violet-grey near, lavender, then cyan and
+	 * white-blue far off; broken up by drifts of ancient dust; its brighter side turning slowly about the sky; deepening to
+	 * black over the void below. Nothing of it is laid over the End portal or gateway near by (sky/air_over.frag's End
+	 * variant). Read with the setting Light in the Air, as the walk under a sun is.
+	 */
+	public static final boolean AIR = part("aetheris.endAir");
 
 	/** The define of every End variant: the frame block's End members, and lib/end.glsl. */
 	static final String END = "END_ATMOSPHERE";
@@ -64,6 +74,8 @@ public final class EndAtmosphere implements AutoCloseable {
 	private final GfxDevice device;
 	private final GlslPreprocessor.SourceLoader shaders;
 	private final Map<GpuProgram, Variant> variants = new IdentityHashMap<>();
+	/** The End's air (E2), for the frame and for the float scene, made with the variants; null before, or with its switch off. */
+	private GpuProgram air, airScene;
 	/** Whether the variants have been built: the first time the setting was seen on. */
 	private boolean built;
 	/** Whether the End's look is drawn this frame: the setting on, in the End, with the engine's lighting. */
@@ -108,6 +120,17 @@ public final class EndAtmosphere implements AutoCloseable {
 		return LIGHT ? new String[] {"END_GRADE"} : new String[0];
 	}
 
+	/** The parts the laying of the light in the air over the frame by depth (sky/air_over.frag) is built with in the End. */
+	static String[] airOverParts() {
+		return AIR ? new String[] {"END_AIR"} : new String[0];
+	}
+
+	/** The defines the End's air is built with (sky/volumetric.frag), without the float scene's. */
+	static Map<String, String> airDefines() {
+		List<String> parts = new ArrayList<>(List.of("END_AIR"));
+		return defines(Map.of("AIR_WITHOUT_SUN", ""), parts.toArray(String[]::new));
+	}
+
 	/**
 	 * Says how to build {@code usual}'s End variant, which is built the first time the setting is seen on, and drawn with in
 	 * its place in the End while the setting is on. Nothing is built here. A pass with no part to change (every part that
@@ -135,6 +158,14 @@ public final class EndAtmosphere implements AutoCloseable {
 			built = true;
 			for (Variant variant : variants.values())
 				variant.made = variant.make.get();
+			if (AIR) {
+				// (as the walk under a sun is built: at half size, and for the float scene with SCENE_FLOAT alone)
+				String fullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, defines(Map.of())).source();
+				air = device.createProgram(ProgramDesc.graphics("sky/volumetric, End", fullscreen,
+					GlslPreprocessor.process("sky/volumetric.frag", shaders, airDefines()).source()));
+				airScene = TerrainRenderer.SCENE_FLOAT ? device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene, End", fullscreen,
+					GlslPreprocessor.process("sky/volumetric.frag", shaders, TerrainRenderer.withSceneFloat(airDefines())).source())) : null;
+			}
 		}
 		on = built && settings.endAtmosphere() && settings.end() && settings.engineLighting();
 	}
@@ -142,6 +173,14 @@ public final class EndAtmosphere implements AutoCloseable {
 	/** Whether the End's look is drawn this frame. */
 	public boolean on() {
 		return on;
+	}
+
+	/**
+	 * The End's air, drawn in the place of the light in the air under a sun (TerrainRenderer.airWithoutSun; sky/volumetric.frag
+	 * built with AIR_WITHOUT_SUN), for the float scene or not; null while the look is not drawn, or with its switch off.
+	 */
+	GpuProgram air(boolean scene) {
+		return on ? scene ? airScene : air : null;
 	}
 
 	/** Whether any variant has been built (for the tests: none is while the setting has never been on). */
@@ -164,6 +203,10 @@ public final class EndAtmosphere implements AutoCloseable {
 				variant.made = null;
 			}
 		variants.clear();
+		for (GpuProgram each : new GpuProgram[] {air, airScene})
+			if (each != null)
+				each.close();
+		air = airScene = null;
 		built = false;
 	}
 }

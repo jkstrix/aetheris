@@ -344,6 +344,10 @@ const float HAZE_DEPTH = 0.45 * 1536.0, HAZE_SKY_NEAR = 200.0, HAZE_SKY_FAR = 80
 // (the Nether's, with its atmosphere: work list O4, N3)
 #include "lib/nether_air.glsl"
 #endif
+#ifdef END_AIR
+// (the End's, with its atmosphere: work list O6, E2)
+#include "lib/end_air.glsl"
+#endif
 #ifdef SCENE_FLOAT
 // (built for the float scene this is the pass's main, run by the one at the end of the file)
 #define main airMain

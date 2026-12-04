@@ -130,10 +130,13 @@ class TextureUnitsTest {
 			build("foreign/take_back.frag", EndAtmosphere.defines(light(Map.of("SCENE_FINISH", "")), EndAtmosphere.gradeParts()))));
 		passes.put(TextureUnits.Volumetric.class, List.of(build("sky/volumetric.frag"), build("sky/volumetric.frag", Map.of("HAZE_FROM_SKY", "")),
 			build("sky/volumetric.frag", floated(Map.of())), build("sky/volumetric.frag", NetherAtmosphere.airDefines()),
-			build("sky/volumetric.frag", floated(NetherAtmosphere.airDefines()))));
+			build("sky/volumetric.frag", floated(NetherAtmosphere.airDefines())), build("sky/volumetric.frag", EndAtmosphere.airDefines()),
+			build("sky/volumetric.frag", floated(EndAtmosphere.airDefines()))));
 		passes.put(TextureUnits.AirOver.class, List.of(build("sky/air_over.frag"), build("sky/air_over.frag", light(Map.of())),
 			build("sky/air_over.frag", NetherAtmosphere.defines(Map.of(), NetherAtmosphere.airOverParts())),
-			build("sky/air_over.frag", NetherAtmosphere.defines(light(Map.of()), NetherAtmosphere.airOverParts()))));
+			build("sky/air_over.frag", NetherAtmosphere.defines(light(Map.of()), NetherAtmosphere.airOverParts())),
+			build("sky/air_over.frag", EndAtmosphere.defines(Map.of(), EndAtmosphere.airOverParts())),
+			build("sky/air_over.frag", EndAtmosphere.defines(light(Map.of()), EndAtmosphere.airOverParts()))));
 		passes.put(TextureUnits.Blit.class, List.of(build("util/blit.frag"), build("util/blit.frag", light(Map.of()))));
 		passes.put(TextureUnits.Clouds.class, List.of(build("sky/clouds.frag"), build("sky/clouds.frag", Map.of("CLOUDS_HASHED", "")), build("sky/clouds.frag", floated(Map.of())),
 			build("sky/clouds.frag", light(Map.of())), build("sky/clouds.frag", light(Map.of("CLOUDS_HASHED", "")))));

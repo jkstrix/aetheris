@@ -930,6 +930,13 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("sky/air_over.frag", shaders, NetherAtmosphere.defines(Map.of(), airOverNether)).source())));
 		nether.register(airOverSceneProgram, airOverNether, () -> device.createProgram(ProgramDesc.graphics("sky/air over, float scene, Nether", netherFullscreen,
 			GlslPreprocessor.process("sky/air_over.frag", shaders, NetherAtmosphere.defines(withSceneLight(Map.of()), airOverNether)).source())));
+		// (and for the End with its atmosphere, which lays nothing on the End portal or gateway near by)
+		String[] airOverEnd = EndAtmosphere.airOverParts();
+		String endFullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source();
+		end.register(airOverProgram, airOverEnd, () -> device.createProgram(ProgramDesc.graphics("sky/air over, End", endFullscreen,
+			GlslPreprocessor.process("sky/air_over.frag", shaders, EndAtmosphere.defines(Map.of(), airOverEnd)).source())));
+		end.register(airOverSceneProgram, airOverEnd, () -> device.createProgram(ProgramDesc.graphics("sky/air over, float scene, End", endFullscreen,
+			GlslPreprocessor.process("sky/air_over.frag", shaders, EndAtmosphere.defines(withSceneLight(Map.of()), airOverEnd)).source())));
 		this.motionProgram = program(shaders, "upscale/motion", "lib/fullscreen.vert", "upscale/motion.frag");
 		this.preparedText = new PreparedText(device, shaders);
 		this.motionViewProgram = program(shaders, "upscale/motion view", "lib/fullscreen.vert", "upscale/motion_view.frag");
@@ -1974,12 +1981,13 @@ public final class TerrainRenderer implements AutoCloseable {
 			laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.AIR, targets.shafts, layerSampler));
 			laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.DEPTH, targets.sharedDepth, layerSampler));
 			// (in the Nether with its atmosphere, the G-buffer's light levels too, whose mark keeps the air off lava)
-			if (nether.on())
+			// (and in the End with its atmosphere, whose mark keeps the air off the End portal and gateway near by)
+			if (nether.on() || end.on())
 				laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.LIGHT, targets.light, layerSampler));
 			if (light)
-				device.drawFullscreen(nether.swap(airOverSceneProgram), over, lookTable.with(laid), uniforms);
+				device.drawFullscreen(end.swap(nether.swap(airOverSceneProgram)), over, lookTable.with(laid), uniforms);
 			else
-				device.drawFullscreenBlended(nether.swap(airOverProgram), over, laid, uniforms);
+				device.drawFullscreenBlended(end.swap(nether.swap(airOverProgram)), over, laid, uniforms);
 		} else {
 			laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.Blit.SOURCE, targets.shafts, lightmapSampler));
 			if (light)
@@ -1995,10 +2003,15 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * The light in the air of a dimension without a sun, where the dimension has an air of its own: sky/volumetric.frag built
 	 * with AIR_WITHOUT_SUN and the dimension's own file (lib/air_without_sun.glsl), drawn in the place of the walk under a
 	 * sun, which is not drawn without one (drawVolumetric). The Nether's, while its atmosphere is drawn
-	 * (NetherAtmosphere.air); the End's to come. Built as the walk under a sun is, for the float scene or not
-	 * ({@code scene}). Null under a sun, and where the dimension has none, as everywhere before.
+	 * (NetherAtmosphere.air); the End's, while its atmosphere is drawn (EndAtmosphere.air), whatever the sun's maps are doing:
+	 * the storm's flashes borrow them (E5), and the End's air is drawn through a flash as between flashes. Built as the walk
+	 * under a sun is, for the float scene or not ({@code scene}). Null under a sun, and where the dimension has none, as
+	 * everywhere before.
 	 */
 	private GpuProgram airWithoutSun(boolean scene) {
+		GpuProgram endAir = end.air(scene);
+		if (endAir != null)
+			return endAir;
 		return shadows.active() ? null : nether.air(scene);
 	}
 

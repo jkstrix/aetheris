@@ -20,6 +20,11 @@ layout(binding = 1) uniform sampler2D uDepth;
 // over which nothing of the air is laid
 layout(binding = 3) uniform sampler2D uLight;
 #endif
+#ifdef END_AIR
+// In the End with its atmosphere (lib/end_air.glsl): the G-buffer's light levels, whose mark says where the End portal and
+// gateway are, over which nothing of the air is laid near by
+layout(binding = 3) uniform sampler2D uLight;
+#endif
 
 in vec2 vScreen;
 
@@ -66,6 +71,12 @@ void main() {
 	// pattern reads exactly as it does without the atmosphere)
 	if (texelFetch(uLight, ivec2(gl_FragCoord.xy), 0).z > 0.998 && texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0)
 		fragColor = vec4(0.0);
+#endif
+#ifdef END_AIR
+	// (nothing of the End's air on the End portal's or gateway's own pixels near by, so they read exactly as without the
+	// atmosphere; far off the haze comes back over them as over everything, so a far portal does not stand out of it)
+	if (endPortalMark(texelFetch(uLight, ivec2(gl_FragCoord.xy), 0).z) && texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0)
+		fragColor *= smoothstep(32.0, 96.0, here);
 #endif
 }
 #ifdef SCENE_LIGHT

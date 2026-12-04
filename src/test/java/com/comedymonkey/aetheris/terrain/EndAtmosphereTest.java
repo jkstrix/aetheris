@@ -158,6 +158,13 @@ class EndAtmosphereTest {
 		// the End's grade, where the float scene is fitted to the frame and where it is finished
 		compiles("util/fit.frag", EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of()), grade));
 		compiles("foreign/take_back.frag", EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")), grade));
+		// the End's air (E2), drawn without the sun, for the frame and for the float scene, and the laying over by depth that
+		// keeps it off the End portal near by
+		compiles("sky/volumetric.frag", EndAtmosphere.airDefines());
+		compiles("sky/volumetric.frag", TerrainRenderer.withSceneFloat(EndAtmosphere.airDefines()));
+		compiles("sky/volumetric.frag", EndAtmosphere.defines(Map.of("AIR_WITHOUT_SUN", ""), "END_AIR"));
+		compiles("sky/air_over.frag", EndAtmosphere.defines(Map.of(), EndAtmosphere.airOverParts()));
+		compiles("sky/air_over.frag", EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of()), EndAtmosphere.airOverParts()));
 	}
 
 	@Test
