@@ -17,6 +17,7 @@
 //   "Its very important the nether does not change the lava pattern on top of for falling lava"). sky/air_over.frag's
 //   Nether variant keeps the half-size picture off lava's pixels as well.
 // - The lamps' glow in the air is as it is under a sun, but for lava's, which is the heat volume's here.
+// - Built with NETHER_SMOKE as well (N4): volcanic smoke where the air is hot, and the tall falls as landmarks, below.
 // Needs lib/air_without_sun.glsl, lib/sky.glsl (skyNoise3) and sky/volumetric.frag's lampGlow and lampScatter.
 
 // How far the walk goes, in blocks, and in how many steps at most.
@@ -49,6 +50,69 @@ float netherAshAt(vec3 point, float eye) {
 vec3 netherLavaHue(float light) {
 	return NETHER_LAVA_LIGHT * pow(vec3(max(light, 0.0)), NETHER_LAVA_FADES);
 }
+
+#ifdef NETHER_SMOKE
+// ---- N4. Smoke and lava-fall landmarks
+//
+// Volcanic smoke: plumes of noise that rise and drift where the heat volume says the air is hot, thick over lakes and at
+// the foot of falls, dark grey-brown, lit orange from underneath by the same light as the haze. It darkens what is behind
+// it as well as glowing: it is what makes the air feel choking. It rises from beside and above lava, not across its
+// surface: where lava's light is at its strongest, at the surface itself, there is none, so a lake's top and a fall's face
+// are seen clear (and a line that ends on lava has nothing laid over it at all).
+// How thick the smoke is at the most, for each block; how much of the light that reaches it it sends on (its colour), and
+// how strongly it is lit from below by lava's light, beside the haze's own.
+const float NETHER_SMOKE_THICK = 0.06;
+const vec3 NETHER_SMOKE_COLOUR = vec3(0.34, 0.27, 0.21);
+const float NETHER_SMOKE_LIT = 0.7;
+// How fast the plumes rise, in blocks a second, and how long the noise takes to repeat its rising (a whole number of times
+// in the clock's 180 seconds, so nothing jumps when the clock starts again).
+const float NETHER_SMOKE_RISE = 1.4, NETHER_SMOKE_TURN = 20.0;
+
+// How thick the smoke is at a place in the world, given the heat volume there.
+float netherSmokeAt(vec3 world, vec2 heat) {
+	if (heat.y < 0.12)
+		return 0.0;
+	// (two layers of noise rising, each faded out as it starts again, half a turn apart: a plume that rises for ever)
+	float phase = fract(uTime.x / NETHER_SMOKE_TURN);
+	vec3 shape = world / vec3(5.0, 9.0, 5.0);
+	float rise = NETHER_SMOKE_RISE * NETHER_SMOKE_TURN / 9.0;
+	float one = skyNoise3(shape - vec3(0.0, phase * rise, 0.0)), other = skyNoise3(shape - vec3(0.0, fract(phase + 0.5) * rise, 0.0) + 17.3);
+	float mixed = mix(one, other, abs(2.0 * phase - 1.0));
+	// (none at lava's surface itself, where its light is strongest)
+	float clear = 1.0 - smoothstep(0.62, 0.9, heat.x);
+	return NETHER_SMOKE_THICK * smoothstep(0.42, 0.78, mixed) * smoothstep(0.12, 0.55, heat.y) * clear * uDepthScale.z;
+}
+
+// Falls as landmarks: each fall taller than eight blocks within the render distance (integration.NetherFalls lists the
+// nearest sixteen, uNetherFalls: xyz the middle of its foot from the camera's block, w its height) is a column of light in
+// the air, with its lit smoke rising over it as high again as half its height. Its glow is laid over everything, the fog
+// included, after the fog has taken the fall itself: from far off a fall reads as a smeared orange pillar through the
+// gloom, a thing to steer by. A fall hidden behind terrain shows nothing, nor does it over the fall's own face (lava).
+const vec3 NETHER_FALL_GLOW = vec3(1.0, 0.42, 0.10);
+const float NETHER_FALL_STRENGTH = 0.55;
+
+vec4 netherFalls(vec3 direction, float ends) {
+	int count = int(uNether.w + 0.5);
+	float glow = 0.0;
+	vec2 across = direction.xz;
+	float acrossSquared = max(dot(across, across), 1.0e-6);
+	for (int i = 0; i < count && i < 16; i++) {
+		vec4 fall = uNetherFalls[i];
+		vec3 foot = fall.xyz - uCameraFraction.xyz;
+		// the nearest the line comes to the fall's column, seen from above; not past what the line ends on
+		float t = clamp(dot(across, foot.xz) / acrossSquared, 0.0, ends);
+		vec3 at = direction * t;
+		float height = at.y - foot.y, top = fall.w * 1.5;
+		float off = length(at.xz - foot.xz), up = max(-height, 0.0) + max(height - top, 0.0);
+		// a few blocks wide near by, smeared wider far off; fading towards the top of the smoke over it
+		float wide = 2.5 + t / 60.0;
+		float fades = 1.0 - smoothstep(fall.w, top, height);
+		glow += exp(-(off * off + up * up) / (2.0 * wide * wide)) * mix(0.35, 1.0, fades);
+	}
+	float amount = 1.0 - exp(-glow * NETHER_FALL_STRENGTH * uDepthScale.z);
+	return vec4(pow(NETHER_FALL_GLOW, vec3(1.0 / 2.2)), amount);
+}
+#endif
 
 vec4 dimensionAir(AirLine line) {
 	// (a line that ends on lava has nothing laid over it: the G-buffer's mark, as the heat shimmer knows lava)
@@ -85,7 +149,14 @@ vec4 dimensionAir(AirLine line) {
 		float patches = skyNoise3((world + vec3(5.0 * sin(turn * 2.0), 0.0, 5.0 * cos(turn * 2.0))) / 6.5);
 		vec3 lit = netherLavaHue(heat.x) * heat.x * NETHER_GLOW * forwards * (0.25 + 1.5 * patches * patches);
 		vec3 ash = mix(ashNear, farLight, smoothstep(16.0, 110.0, along));
-		gathered += through * density * stretch * (lit + ash);
+		vec3 scattered = density * (lit + ash);
+#ifdef NETHER_SMOKE
+		// volcanic smoke, where the air is hot: it darkens what is behind it more than it glows (netherSmokeAt, N4)
+		float smoke = netherSmokeAt(world, heat);
+		density += smoke;
+		scattered += smoke * NETHER_SMOKE_COLOUR * (lit * NETHER_SMOKE_LIT + ash);
+#endif
+		gathered += through * stretch * scattered;
 		through *= exp(-density * stretch);
 	}
 	float haze = 1.0 - through;
@@ -95,6 +166,12 @@ vec4 dimensionAir(AirLine line) {
 	// the lamps' glow in the same air, over the haze, as the walk under a sun lays it (lava's left out: it is the heat
 	// volume's here)
 	vec4 lamps = lampGlow(line.direction, far, line.eye, false, line.grain);
+#ifdef NETHER_SMOKE
+	// and over all of it, the falls seen as landmarks through the gloom (netherFalls, N4)
+	vec4 falls = netherFalls(line.direction, line.sky ? 1.0e6 : line.away);
+	lamps = vec4(falls.rgb * falls.a + lamps.rgb * lamps.a * (1.0 - falls.a), 1.0 - (1.0 - falls.a) * (1.0 - lamps.a));
+	lamps.rgb /= max(lamps.a, 1.0e-4);
+#endif
 	float amount = 1.0 - (1.0 - haze) * (1.0 - lamps.a);
 	if (amount <= 0.0)
 		return vec4(0.0);

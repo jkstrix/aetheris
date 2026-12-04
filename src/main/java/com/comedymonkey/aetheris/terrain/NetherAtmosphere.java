@@ -57,6 +57,17 @@ public final class NetherAtmosphere implements AutoCloseable {
 	 */
 	public static final boolean AIR = part("aetheris.netherAir");
 	/**
+	 * N4, smoke and lava-fall landmarks ({@code -Daetheris.netherSmoke}; with the air, N3, and the heat volume, N2): plumes
+	 * of dark grey-brown smoke rising where the air is hot, lit orange from below, darkening what is behind them, never
+	 * across lava's own surface; and each fall taller than eight blocks within the render distance (integration.NetherFalls
+	 * lists the nearest {@link #FALLS}) a column of light in the air with lit smoke over it, laid over the fog: a smeared
+	 * orange pillar through the gloom (lib/nether_air.glsl).
+	 */
+	public static final boolean SMOKE = part("aetheris.netherSmoke");
+	/** How many falls are given as landmarks at most (uNetherFalls), the nearest. */
+	public static final int FALLS = 16;
+
+	/**
 	 * The Nether's far colour (N3): dark maroon to purple-black, as the brief has it far off, where the game's own fog there
 	 * is a saturated red ("no bright cartoon-red fog"). The game's fog takes it in the Nether (integration.GameFog).
 	 */
@@ -101,6 +112,9 @@ public final class NetherAtmosphere implements AutoCloseable {
 	private GpuProgram air, airScene;
 	/** The game's own fog colour, which lava is fogged with (uNetherFog). */
 	private float fogRed, fogGreen, fogBlue;
+	/** The falls given as landmarks (N4), nearest first: x, y, z of each one's foot in the world, and its height; and how many. */
+	private final double[] falls = new double[FALLS * 4];
+	private int fallCount;
 	/** Whether the variants have been built: the first time the setting was seen on. */
 	private boolean built;
 	/** Whether the Nether's look is drawn this frame: the setting on, in the Nether, with the engine's lighting. */
@@ -152,6 +166,9 @@ public final class NetherAtmosphere implements AutoCloseable {
 		List<String> parts = new ArrayList<>(List.of("NETHER_AIR"));
 		if (HEAT)
 			parts.add("NETHER_HEAT");
+		// (the smoke rises where the heat volume says the air is hot)
+		if (HEAT && SMOKE)
+			parts.add("NETHER_SMOKE");
 		return defines(Map.of("AIR_WITHOUT_SUN", ""), parts.toArray(String[]::new));
 	}
 
@@ -222,6 +239,15 @@ public final class NetherAtmosphere implements AutoCloseable {
 		return on ? scene ? airScene : air : null;
 	}
 
+	/**
+	 * The tall falls to show as landmarks (N4), from integration.NetherFalls: x, y, z of the middle of each one's foot in the
+	 * world, and its height, four numbers each, nearest first; at most {@link #FALLS} are taken.
+	 */
+	public void setFalls(double[] given, int count) {
+		fallCount = SMOKE && HEAT ? Math.min(count, FALLS) : 0;
+		System.arraycopy(given, 0, falls, 0, fallCount * 4);
+	}
+
 	/** Before the frame's lighting: the heat volume's steps, while something changed in it has yet to settle. */
 	void prepare() {
 		if (on && heat != null)
@@ -243,8 +269,12 @@ public final class NetherAtmosphere implements AutoCloseable {
 	/** Puts the Nether's members of the frame's block (lib/terrain_frame.glsl, read only by the Nether variants). */
 	void putUniforms(ByteBuffer u, int cameraBlockX, int cameraBlockY, int cameraBlockZ) {
 		boolean volume = on && heat != null && heat.ready();
+		int shown = on ? fallCount : 0;
 		u.putFloat(FrameUniforms.NETHER, on ? 1 : 0).putFloat(FrameUniforms.NETHER + 4, on ? dark : 0).putFloat(FrameUniforms.NETHER + 8, volume ? 1 : 0)
-			.putFloat(FrameUniforms.NETHER + 12, 0);
+			.putFloat(FrameUniforms.NETHER + 12, shown);
+		for (int i = 0; i < shown; i++)
+			u.putFloat(FrameUniforms.NETHER_FALLS + i * 16, (float) (falls[i * 4] - cameraBlockX)).putFloat(FrameUniforms.NETHER_FALLS + i * 16 + 4, (float) (falls[i * 4 + 1] - cameraBlockY))
+				.putFloat(FrameUniforms.NETHER_FALLS + i * 16 + 8, (float) (falls[i * 4 + 2] - cameraBlockZ)).putFloat(FrameUniforms.NETHER_FALLS + i * 16 + 12, (float) falls[i * 4 + 3]);
 		u.putFloat(FrameUniforms.NETHER_VOLUME, volume ? heat.originX(cameraBlockX) : 0).putFloat(FrameUniforms.NETHER_VOLUME + 4, volume ? heat.originY(cameraBlockY) : 0)
 			.putFloat(FrameUniforms.NETHER_VOLUME + 8, volume ? heat.originZ(cameraBlockZ) : 0).putFloat(FrameUniforms.NETHER_VOLUME + 12, volume && HEAT_SHOWN ? 1 : 0);
 		u.putFloat(FrameUniforms.NETHER_FOG, fogRed).putFloat(FrameUniforms.NETHER_FOG + 4, fogGreen).putFloat(FrameUniforms.NETHER_FOG + 8, fogBlue).putFloat(FrameUniforms.NETHER_FOG + 12, 0);

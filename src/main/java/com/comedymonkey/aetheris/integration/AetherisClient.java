@@ -402,6 +402,8 @@ public final class AetherisClient {
 				// the Nether's heat volume's seeds, found in the world a section at a time while its atmosphere is drawn (work
 				// list O4, N2); nothing otherwise
 				NetherHeatScan.frame(mc, renderer, cameraX, cameraY, cameraZ);
+				// and its tall lava falls, as landmarks (N4)
+				NetherFalls.frame(mc, renderer, cameraX, cameraY, cameraZ);
 				// Lights other mods make through Veil, as they are this frame (their flicker and warm-up with them). The
 				// engine chooses among them with its own lights in the solid pass that follows. Off, and no longer a setting
 				// (the owner's decision of 2026-12-02): in the engine's lighting Flight Goggles Compat's lamps stopped short at

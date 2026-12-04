@@ -203,7 +203,8 @@ layout(std140, binding = 0) uniform TerrainFrame {
 #ifdef NETHER
 	// The Nether's atmosphere (terrain.NetherAtmosphere, lib/nether.glsl), read only by the passes' Nether variants, which
 	// are drawn only in the Nether while the setting Nether Atmosphere is on. x: 1 while its look is drawn; y: how much of
-	// its darkness there is (1, less as Night Vision takes it back); z: 1 when the heat volume holds something to read
+	// its darkness there is (1, less as Night Vision takes it back); z: 1 when the heat volume holds something to read; w: how
+	// many of uNetherFalls there are
 	vec4 uNether;
 	// The heat volume's window (terrain.HeatVolume): xyz where its lowest corner is, in blocks from the camera's block; w: 1
 	// to draw it over the terrain in false colour (-Daetheris.netherHeatShown)
@@ -211,6 +212,9 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// rgb: the game's own fog colour, before the Nether's far colour took its place in uFogColor (integration.GameFog), which
 	// lava is fogged with as it always was
 	vec4 uNetherFog;
+	// The tall lava falls nearest the camera, as landmarks (integration.NetherFalls): xyz the middle of each one's foot, in
+	// blocks from the camera's block; w its height. As many as uNether.w says.
+	vec4 uNetherFalls[16];
 #endif
 };
 
