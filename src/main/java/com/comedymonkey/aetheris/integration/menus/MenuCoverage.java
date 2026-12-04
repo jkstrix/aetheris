@@ -56,7 +56,10 @@ public final class MenuCoverage {
 		// the Create world screen (with its game rules, data packs and experiments as sections)
 		SCREENS + "worldselection.SelectWorldScreen", SCREENS + "worldselection.EditWorldScreen", SCREENS + "multiplayer.JoinMultiplayerScreen",
 		SCREENS + "EditServerScreen", SCREENS + "DirectJoinServerScreen", SCREENS + "worldselection.CreateWorldScreen",
-		SCREENS + "worldselection.EditGameRulesScreen", SCREENS + "worldselection.ExperimentsScreen", NEOFORGE + "ScrollableExperimentsScreen");
+		SCREENS + "worldselection.EditGameRulesScreen", SCREENS + "worldselection.ExperimentsScreen", NEOFORGE + "ScrollableExperimentsScreen",
+		// batch 5: Statistics, Players and Mods, and the advancements as the Journal (the design the owner chose)
+		SCREENS + "achievement.StatsScreen", SCREENS + "social.SocialInteractionsScreen", NEOFORGE + "ModListScreen",
+		SCREENS + "advancements.AdvancementsScreen");
 
 	/** The game's layout kept, its panel and buttons in Aetheris's look. */
 	public static final Set<String> RESTYLED = Set.of(SCREENS + "AccessibilityOnboardingScreen", SCREENS + "DemoIntroScreen", SCREENS + "ConnectScreen",

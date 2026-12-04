@@ -78,6 +78,12 @@ final class DevScreenshots {
 		java.util.Map.entry("waiting", () -> net.minecraft.client.gui.screens.GenericWaitingScreen.createWaiting(
 			net.minecraft.network.chat.Component.translatable("connect.connecting"), net.minecraft.network.chat.CommonComponents.GUI_CANCEL,
 			() -> Minecraft.getInstance().setScreen(null))),
+		// batch 5: Statistics, Players, Mods and the advancements (the Journal), each through the game's own screen (the swaps)
+		java.util.Map.entry("stats", () -> new net.minecraft.client.gui.screens.achievement.StatsScreen(null, Minecraft.getInstance().player.getStats())),
+		java.util.Map.entry("players", () -> new net.minecraft.client.gui.screens.social.SocialInteractionsScreen(null)),
+		java.util.Map.entry("mods", () -> new net.neoforged.neoforge.client.gui.ModListScreen(null)),
+		java.util.Map.entry("advancements", () -> new net.minecraft.client.gui.screens.advancements.AdvancementsScreen(
+			Minecraft.getInstance().player.connection.getAdvancements(), null)),
 		// batch 4: the Play screen through the game's own world and server lists (the swaps), its server forms, and each of
 		// the Create world screen's sections (the first given the time the game takes to read its data packs)
 		java.util.Map.entry("play-worlds", () -> new net.minecraft.client.gui.screens.worldselection.SelectWorldScreen(null)),

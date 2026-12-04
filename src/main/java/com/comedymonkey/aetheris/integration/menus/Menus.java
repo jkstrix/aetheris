@@ -14,7 +14,11 @@ import com.comedymonkey.aetheris.integration.AetherisConfig;
 import com.comedymonkey.aetheris.integration.settings.Section;
 import com.comedymonkey.aetheris.integration.settings.SettingsScreen;
 import com.comedymonkey.aetheris.mixin.AetherisMixinPlugin;
+import com.comedymonkey.aetheris.mixin.AdvancementsScreenAccessor;
 import com.comedymonkey.aetheris.mixin.JoinMultiplayerScreenAccessor;
+import com.comedymonkey.aetheris.mixin.ModListScreenAccessor;
+import com.comedymonkey.aetheris.mixin.SocialInteractionsScreenAccessor;
+import com.comedymonkey.aetheris.mixin.StatsScreenAccessor;
 import com.comedymonkey.aetheris.mixin.SelectWorldScreenAccessor;
 
 import net.minecraft.client.Minecraft;
@@ -23,7 +27,11 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.ShareToLanScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.CreditsAndAttributionScreen;
+import net.minecraft.client.gui.screens.achievement.StatsScreen;
+import net.minecraft.client.gui.screens.advancements.AdvancementsScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
+import net.minecraft.client.gui.screens.social.SocialInteractionsScreen;
+import net.neoforged.neoforge.client.gui.ModListScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import net.minecraft.client.gui.screens.options.AccessibilityOptionsScreen;
@@ -104,6 +112,17 @@ public final class Menus {
 		// the list's parent, as when the game's multiplayer warning opens the server list)
 		swap(SelectWorldScreen.class, (current, opening) -> play(opening, AetherisPlayScreen.Section.WORLDS), false);
 		swap(JoinMultiplayerScreen.class, (current, opening) -> play(opening, AetherisPlayScreen.Section.SERVERS), false);
+		// batch 5: Statistics, Players and Mods, each going back where the game's would
+		swap(StatsScreen.class, (current, opening) -> AetherisMixinPlugin.applied("StatsScreenAccessor") && Minecraft.getInstance().player != null
+			? new AetherisStatsScreen(((StatsScreenAccessor) opening).aetheris$lastScreen(), Minecraft.getInstance().player.getStats()) : opening, false);
+		swap(SocialInteractionsScreen.class, (current, opening) -> AetherisMixinPlugin.applied("SocialInteractionsScreenAccessor") && Minecraft.getInstance().player != null
+			? new AetherisPlayersScreen(((SocialInteractionsScreenAccessor) opening).aetheris$lastScreen()) : opening, false);
+		swap(ModListScreen.class, (current, opening) -> AetherisMixinPlugin.applied("ModListScreenAccessor")
+			? new AetherisModsScreen(((ModListScreenAccessor) opening).aetheris$lastScreen()) : opening, false);
+		// the advancements: the Journal, the design the owner chose (decision D4)
+		swap(AdvancementsScreen.class, (current, opening) -> AetherisMixinPlugin.applied("AdvancementsScreenAccessor") && Minecraft.getInstance().player != null
+			? new AetherisAdvancementsScreen(((AdvancementsScreenAccessor) opening).aetheris$lastScreen(), Minecraft.getInstance().player.connection.getAdvancements())
+			: opening, false);
 		// Create world: the game's screen kept underneath for its steps, shown as Aetheris's
 		swap(CreateWorldScreen.class, (current, opening) -> AetherisMixinPlugin.applied("CreateWorldScreenAccessor")
 			? AetherisCreateWorldScreen.forGame((CreateWorldScreen) opening) : opening, false);

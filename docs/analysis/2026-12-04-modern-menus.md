@@ -295,3 +295,65 @@ server forms in the screen, and a Create world screen with five sections in plac
 - `-PdevMenus` now also pictures Worlds and Servers (opened through the game's own lists), the Add server and Direct join
   forms, and each section of Create world.
 - Not built: dropping pack files on the window, for data packs as for resource packs.
+
+# The modern menus, batch 5
+
+Statistics, Players, Mods, and the advancements screen as the Journal (design 2 of
+`2026-12-04-advancement-designs.html`), the design the owner chose on 2026-12-04.
+
+## What it adds
+
+- `integration/menus/kit/MenuFrame.java`: the frame these screens share. It holds the panel, the sidebar with the
+  screen's title at its top and its sections under it, the header over the content, and where everything goes. It is
+  a helper the screen holds, not a class it extends, because the screens extend the game's own classes (below).
+- `AetherisStatsScreen`: General, Items and Mobs in the sidebar, with a search. Items and mobs are tables whose column
+  headings sort, largest first, then smallest first, then by name again. Each figure is formatted as the game formats
+  it. Until the server sends the figures, it says they are being fetched, as the game's does.
+- `AetherisPlayersScreen`: All, Hidden and Blocked. Each player is a card with their face. The pane beside the cards
+  holds Hide or Show in chat and Report, which go through the game's own social manager and reporting.
+- `AetherisModsScreen`: All mods, With settings, and Updates (greyed out when every mod is up to date). It has a search
+  by name or id. A mod's pane shows its logo, version, Config, Website and Get the update, then its details and
+  description. Open mods folder sits in the footer.
+- `AetherisAdvancementsScreen` (the Journal) and `Journal` (its reckoning):
+  - The sidebar lists the tabs under each mod's name, Minecraft first, each with a ring and its percentage.
+  - The Next up strip shows the advancements closest to done in every tab, by the share of steps done. One-step
+    advancements are never in it, because they are only ever none or all. Clicking a card opens its tab and its card.
+    The strip folds away when the window is short, so the tree keeps its room.
+  - Filters (All, Earned, In progress, Challenges, Not started) show counts for the tab and dim the rest of the tree.
+    The search covers every tab: tabs without a match leave the sidebar, and the advancements that don't match dim.
+  - In the tree, tasks are squares, goals have their corners cut, and challenges have a second square round them.
+    Earned is amber, in progress is grey with a bar under it, and not started is greyed. You drag to move, scroll to
+    zoom, and use +, - and Fit and a minimap. A tree of more than 45 advancements opens at its root, at a readable
+    size.
+  - The card beside the tree shows the tab's summary (its ring, tasks, goals and challenges earned, how many are in
+    progress, and the latest earned) or the advancement clicked. That card has its kind, its description, when it was
+    earned, its steps as a checklist (those still to do first), what comes before it and what it leads to.
+  - Steps are named with the game's own names for the biome, mob, effect, item or block they are, and otherwise with
+    the criterion's name made readable.
+  - Keys: Up and Down move through the tabs, Left and Right move the tree, Ctrl+F searches, and Esc clears the search,
+    then the card, then closes. The advancements key closes the screen, as on the game's.
+
+## How it uses the game
+
+- Each screen extends the game's own class, so the game's notices still reach it and anything that looks for the
+  game's screen still finds it. The game sends the statistics to a `StatsScreen` (`onStatsUpdated`). It tells a
+  `SocialInteractionsScreen` when players join and leave. NeoForge's mod list and the game's `AdvancementsScreen` are
+  extended so that checks on the screen's class still hold. None of the game's own drawing or layout on those screens
+  is used. Where the game's method would touch the parts that are not built (its lists and tabs), the screen draws and
+  handles keys as `Screen` does.
+- The advancements come from the game as they come to the game's screen: as the listener of `ClientAdvancements`. Choosing
+  a tab tells the server, as the game's screen does, and closing the screen sends the game's closed-screen notice. The
+  game only sends the advancements a player can see, so the Journal has no count of those still hidden.
+- `mixin.StatsScreenAccessor`, `SocialInteractionsScreenAccessor`, `ModListScreenAccessor` and
+  `AdvancementsScreenAccessor` read the screen each goes back to. None is depended on: without one, that screen stays
+  the game's.
+- The menus follow only their own switch (decision D3). They show with Aetheris rendering off too (the owner,
+  2026-12-04).
+
+## Checking it
+
+- `./gradlew test`: `Batch5SearchTest` checks the three searches. `JournalTest` checks the states, Next up's order,
+  step names, the search, and where a tree opens and how far it zooms. `MenuCoverageTest` counts Statistics, Players,
+  Mods and the advancements screen as built.
+- `-PdevMenus` now also pictures Statistics, Players, Mods and the Journal, each opened through the game's own screen.
+- Still to do: one pass with Menus set to the game's own, to check every screen is the game's again.
