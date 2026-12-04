@@ -29,8 +29,14 @@ import net.minecraft.world.level.levelgen.RandomState;
  * for the same chunk replaces it and it never replaces a real one.
  * <p>
  * Only for worlds whose generator is the game's noise generator ({@link NoiseBasedChunkGenerator}, which data pack
- * terrain mods also use), under a sky and without a ceiling. For anything else {@link #of} answers null and there is
- * no rough pass for that dimension.
+ * terrain mods also use), without a ceiling. For anything else {@link #of} answers null and there is no rough pass for
+ * that dimension.
+ * <p>
+ * <b>Over a void</b> (a dimension with no sky and no ceiling: the End), the ground is not a height but islands floating
+ * over nothing, each with an underside: the terrain function is asked down the whole of each corner's column at every
+ * cell's height, each column of the chunk takes it from the four corners round it, and every stretch where it is solid
+ * is a run of the world's own stone (end stone), unlit as the End's real tiles are ({@link #floatingTile}; the owner,
+ * 2026-12-04: far terrain in the End showed only places that had been generated).
  *
  * <h2>How the height is found</h2>
  * The generator works its terrain out at the corners of cells 4 blocks wide and 8 high and fills in between. This
@@ -59,8 +65,11 @@ public final class RoughPass {
 	private final Climate.Sampler climate;
 	private final int minY, topY, cellHeight, seaLevel;
 	private final BlockState stone, water;
+	/** Whether the ground is islands over a void (the End), made by {@link #floatingTile}. */
+	private final boolean floating;
 
-	private RoughPass(NoiseBasedChunkGenerator generator, RandomState random, int levelMinY, int levelMaxY) {
+	private RoughPass(NoiseBasedChunkGenerator generator, RandomState random, int levelMinY, int levelMaxY, boolean floating) {
+		this.floating = floating;
 		NoiseGeneratorSettings settings = generator.generatorSettings().value();
 		NoiseRouter router = random.router();
 		this.estimate = router.initialDensityWithoutJaggedness();
@@ -78,9 +87,10 @@ public final class RoughPass {
 	/** The rough pass for a world, or null if it has none. Server thread (it reads the world's generator once). */
 	public static RoughPass of(ServerLevel level) {
 		ChunkGenerator generator = level.getChunkSource().getGenerator();
-		if (!(generator instanceof NoiseBasedChunkGenerator noise) || !level.dimensionType().hasSkyLight() || level.dimensionType().hasCeiling())
+		if (!(generator instanceof NoiseBasedChunkGenerator noise) || level.dimensionType().hasCeiling())
 			return null;
-		return new RoughPass(noise, level.getChunkSource().randomState(), level.getMinBuildHeight(), level.getMaxBuildHeight());
+		return new RoughPass(noise, level.getChunkSource().randomState(), level.getMinBuildHeight(), level.getMaxBuildHeight(),
+			!level.dimensionType().hasSkyLight());
 	}
 
 	/** A chunk's rough tile. Any thread; uses nothing that is not its own or the generator's unchanging parts. */
@@ -93,6 +103,8 @@ public final class RoughPass {
 	 * for not), so that the tile can be coloured again once it is stored.
 	 */
 	public FarTile tile(int chunkX, int chunkZ, long stamp, FarMaterials materials, PaletteNames names) {
+		if (floating)
+			return floatingTile(chunkX, chunkZ, stamp, materials, names);
 		double[] heights = new double[CORNERS * CORNERS];
 		@SuppressWarnings("unchecked")
 		Holder<Biome>[] biome = (Holder<Biome>[]) new Holder<?>[CORNERS * CORNERS];
@@ -208,8 +220,66 @@ public final class RoughPass {
 		return minY;
 	}
 
+	/**
+	 * A chunk's rough tile over a void (see the class comment): every stretch of each column where the terrain function,
+	 * taken from the four corners round it, is solid, as a run of the world's stone, highest first.
+	 */
+	private FarTile floatingTile(int chunkX, int chunkZ, long stamp, FarMaterials materials, PaletteNames names) {
+		int levels = (topY - minY) / cellHeight + 1;
+		double[] values = new double[CORNERS * CORNERS * levels];
+		int baseX = chunkX << 4, baseZ = chunkZ << 4;
+		for (int cz = 0; cz < CORNERS; cz++)
+			for (int cx = 0; cx < CORNERS; cx++) {
+				int x = baseX + cx * STEP, z = baseZ + cz * STEP, at = (cz * CORNERS + cx) * levels;
+				for (int k = 0; k < levels; k++)
+					values[at + k] = density.compute(new DensityFunction.SinglePointContext(x, minY + k * cellHeight, z));
+			}
+		long entry = materials.material(stone, null);
+		if (names != null)
+			names.record(entry, stone, null);
+		int[] starts = new int[FarTile.COLUMNS + 1];
+		long[] runs = new long[FarTile.COLUMNS * 2];
+		int count = 0;
+		double[] column = new double[levels];
+		for (int z = 0; z < 16; z++)
+			for (int x = 0; x < 16; x++) {
+				starts[z * 16 + x] = count;
+				int cx = x >> 3, cz = z >> 3;
+				double fx = (x & 7) / 8.0, fz = (z & 7) / 8.0;
+				int a = (cz * CORNERS + cx) * levels, b = a + levels, c = ((cz + 1) * CORNERS + cx) * levels, d = c + levels;
+				for (int k = 0; k < levels; k++) {
+					double north = values[a + k] + (values[b + k] - values[a + k]) * fx, south = values[c + k] + (values[d + k] - values[c + k]) * fx;
+					column[k] = north + (south - north) * fz;
+				}
+				// down the column, each solid stretch from where it turns solid to where it turns to air, placed between the
+				// two heights by how strongly each said so
+				for (int k = levels - 1; k >= 0; k--) {
+					if (column[k] <= 0)
+						continue;
+					int topK = k;
+					while (k > 0 && column[k - 1] > 0)
+						k--;
+					double top = topK == levels - 1 ? topY : minY + topK * cellHeight + cellHeight * column[topK] / (column[topK] - column[topK + 1]);
+					double bottom = k == 0 ? minY : minY + k * cellHeight - cellHeight * column[k] / (column[k] - column[k - 1]);
+					int upper = (int) Math.round(top), lower = (int) Math.round(bottom);
+					if (upper <= lower)
+						continue;
+					if (count == runs.length)
+						runs = java.util.Arrays.copyOf(runs, runs.length * 2);
+					runs[count++] = FarTile.run(lower, upper, 0, 0, 0);
+				}
+			}
+		starts[FarTile.COLUMNS] = count;
+		return new FarTile(new FarTileKey(0, chunkX, chunkZ), starts, java.util.Arrays.copyOf(runs, count), new long[] {entry}, stamp, FarTile.KIND_ROUGH);
+	}
+
 	/** The rough pass over a generator and its noise, for a world from this y up to (not including) that one. For tests. */
 	static RoughPass of(NoiseBasedChunkGenerator generator, RandomState random, int minY, int maxY) {
-		return new RoughPass(generator, random, minY, maxY);
+		return new RoughPass(generator, random, minY, maxY, false);
+	}
+
+	/** As {@link #of(NoiseBasedChunkGenerator, RandomState, int, int)}, over a void (the End). For tests. */
+	static RoughPass floating(NoiseBasedChunkGenerator generator, RandomState random, int minY, int maxY) {
+		return new RoughPass(generator, random, minY, maxY, true);
 	}
 }
