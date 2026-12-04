@@ -89,6 +89,8 @@ public final class AetherisClient {
 			event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(MOD_ID, "overlay"), new DebugOverlay(controller)));
 		NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre event) -> {
 			SEGMENTS.mark(FrameSegments.FRAME_START, System.nanoTime());
+			// (for saying what the game was doing if it stops drawing: HangWatch)
+			HangWatch.frame();
 			// (the whole frame's ledger, while anyone is looking: the last frame ends here and this one starts)
 			FrameMarks.frameStart(controller);
 			// (the dev tools, in a dev run: DevHooks)

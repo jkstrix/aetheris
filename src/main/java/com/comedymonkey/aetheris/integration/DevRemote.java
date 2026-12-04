@@ -324,6 +324,14 @@ final class DevRemote {
 			}
 			// "vkmem": what each live Vulkan device holds open, logged (VK8)
 			case "vkmem" -> com.comedymonkey.aetheris.gfx.vk.VulkanDevice.describeLive().forEach(each -> LOGGER.info("vkmem: {}", each));
+			// "freeze 15" holds the render thread that many seconds, as a hung game would (for HangWatch)
+			case "freeze" -> {
+				try {
+					Thread.sleep((long) (Double.parseDouble(rest) * 1000));
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			}
 			// "fly 100" moves the player level, the way they face, at that many blocks a second, every frame, until "fly 0"
 			case "fly" -> {
 				flyRate = Double.parseDouble(rest);
