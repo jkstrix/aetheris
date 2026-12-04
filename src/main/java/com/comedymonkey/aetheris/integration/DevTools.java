@@ -17,6 +17,12 @@ final class DevTools implements DevHooks {
 	DevTools() {}
 
 	@Override
+	public void registerListeners() {
+		if (DevScreenshots.devModButtonWanted())
+			net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(DevScreenshots::devModButton);
+	}
+
+	@Override
 	public void frameStart() {
 		Gl46Trace.frameStart();
 	}

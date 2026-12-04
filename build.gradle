@@ -42,6 +42,12 @@ neoForge {
             if (project.hasProperty('devSettings')) systemProperty 'aetheris.devSettings', 'true'
             // -PdevMenus opens some of the game's dialogs and waiting screens in the world and saves a picture of each
             if (project.hasProperty('devMenus')) systemProperty 'aetheris.devMenus', 'true'
+            // -PdevPanorama="peak@12300,water@1000" renders the title screen's panorama from each spot with the engine (DevPanorama)
+            if (project.hasProperty('devPanorama')) systemProperty 'aetheris.devPanorama', project.property('devPanorama').toString()
+            // -PdevQuit quits the game once the development pictures are taken
+            if (project.hasProperty('devQuit')) systemProperty 'aetheris.devQuit', 'true'
+            // -PdevModButton adds a stand-in mod button to the title and pause screens, for the menus' slot for other mods' buttons
+            if (project.hasProperty('devModButton')) systemProperty 'aetheris.devModButton', 'true'
             // -PdevEntities stands a few armour stands in front of the player
             if (project.hasProperty('devEntities')) systemProperty 'aetheris.devEntities', 'true'
             // -PdevLook=yaw,pitch turns the player before the pictures

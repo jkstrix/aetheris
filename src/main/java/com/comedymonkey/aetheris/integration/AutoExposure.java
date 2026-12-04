@@ -75,6 +75,8 @@ final class AutoExposure {
 	private static double now;
 	/** This frame's change from the rule's exposure, as a multiple, and the rule's exposure itself. */
 	private static float gain = 1, rule = 1;
+	/** The exposure kept while held (0: not held), for the six faces of a panorama to share one (DevPanorama). */
+	private static float heldGain;
 	/** Why automatic exposure stopped, in words; null while it has not. Kept until the setting is switched off. */
 	private static String failed;
 
@@ -123,6 +125,8 @@ final class AutoExposure {
 		// black shadows back to the grey the game's floor gave, and undo the dark the storm's flashes light the island out of.
 		if (EndAtmosphere.LIGHT && EndLook.on(mc))
 			gain = Math.min(gain, 1);
+		if (heldGain > 0)
+			gain = heldGain;
 		engine.terrainRenderer().setExposureGain(gain);
 	}
 
@@ -178,6 +182,11 @@ final class AutoExposure {
 	}
 
 	/** Whether automatic exposure is at work this frame. */
+	/** Keeps the exposure as it is now, the meter still measuring meanwhile; or lets it follow the meter again. */
+	static void hold(boolean held) {
+		heldGain = held ? gain : 0;
+	}
+
 	static boolean active() {
 		return active;
 	}

@@ -125,6 +125,9 @@ public final class AetherisClient {
 		com.comedymonkey.aetheris.integration.menus.Menus.setUp();
 		NeoForge.EVENT_BUS.addListener(com.comedymonkey.aetheris.integration.menus.Menus::onOpening);
 		NeoForge.EVENT_BUS.addListener(com.comedymonkey.aetheris.integration.menus.Menus::onRender);
+		NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST, com.comedymonkey.aetheris.integration.menus.Menus::onInitPost);
+		NeoForge.EVENT_BUS.addListener(com.comedymonkey.aetheris.integration.menus.LastPlayed::onLoggingIn);
+		DevHooks.HOOKS.registerListeners();
 		NeoForge.EVENT_BUS.addListener(com.comedymonkey.aetheris.integration.settings.SuggestionScreen::onTitleInit);
 		NeoForge.EVENT_BUS.addListener(TerrainChanges::chunkLoaded);
 		NeoForge.EVENT_BUS.addListener(TerrainChanges::chunkUnloaded);

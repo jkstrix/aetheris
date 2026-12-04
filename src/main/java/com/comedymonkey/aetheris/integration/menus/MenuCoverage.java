@@ -32,6 +32,8 @@ public final class MenuCoverage {
 		// in game
 		SCREENS + "PauseScreen", SCREENS + "ShareToLanScreen", SCREENS + "achievement.StatsScreen", SCREENS + "social.SocialInteractionsScreen",
 		SCREENS + "DeathScreen", NEOFORGE + "ModListScreen",
+		// rebuilt rather than restyled, by the owner's decision D4
+		SCREENS + "advancements.AdvancementsScreen",
 		// waiting, and dialogs
 		SCREENS + "LevelLoadingScreen", SCREENS + "ReceivingLevelScreen", SCREENS + "ProgressScreen", SCREENS + "GenericMessageScreen",
 		SCREENS + "GenericWaitingScreen", SCREENS + "ConfirmScreen", SCREENS + "AlertScreen", SCREENS + "ConfirmLinkScreen", SCREENS + "NoticeWithLinkScreen",
@@ -41,12 +43,14 @@ public final class MenuCoverage {
 	public static final Set<String> BUILT = Set.of(SCREENS + "options.VideoSettingsScreen", SCREENS + "LevelLoadingScreen", SCREENS + "ReceivingLevelScreen",
 		SCREENS + "ProgressScreen", SCREENS + "GenericMessageScreen", SCREENS + "GenericWaitingScreen", SCREENS + "ConfirmScreen", SCREENS + "AlertScreen",
 		SCREENS + "ConfirmLinkScreen", SCREENS + "NoticeWithLinkScreen", SCREENS + "ErrorScreen", SCREENS + "OutOfMemoryScreen",
-		SCREENS + "DatapackLoadFailureScreen", SCREENS + "worldselection.ConfirmExperimentalFeaturesScreen");
+		SCREENS + "DatapackLoadFailureScreen", SCREENS + "worldselection.ConfirmExperimentalFeaturesScreen",
+		// batch 2
+		SCREENS + "TitleScreen", SCREENS + "PauseScreen", SCREENS + "ShareToLanScreen", SCREENS + "DeathScreen");
 
 	/** The game's layout kept, its panel and buttons in Aetheris's look. */
 	public static final Set<String> RESTYLED = Set.of(SCREENS + "AccessibilityOnboardingScreen", SCREENS + "DemoIntroScreen", SCREENS + "ConnectScreen",
 		SCREENS + "DisconnectedScreen", SCREENS + "multiplayer.ServerReconfigScreen", SCREENS + "multiplayer.ServerLinksScreen",
-		NEOFORGE + "ModMismatchDisconnectedScreen", SCREENS + "advancements.AdvancementsScreen", NEOFORGE + "ConfigurationScreen",
+		NEOFORGE + "ModMismatchDisconnectedScreen", NEOFORGE + "ConfigurationScreen",
 		SCREENS + "reporting.ChatReportScreen", SCREENS + "reporting.ChatSelectionScreen", SCREENS + "reporting.NameReportScreen",
 		SCREENS + "reporting.ReportPlayerScreen", SCREENS + "reporting.ReportReasonSelectionScreen", SCREENS + "reporting.SkinReportScreen");
 	/** Restyled too: every Realms screen (Mojang's service, with its own account steps). */

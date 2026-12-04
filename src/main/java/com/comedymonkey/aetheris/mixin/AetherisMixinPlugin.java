@@ -56,6 +56,7 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 	 * game's, and without it the game's purple overlay or loading screen simply stays. So does the blit to the window's back
  * buffer left out while Vulkan presents (MinecraftMixin): without it the blit is made as before. So do the menus'
 	 * accessors (integration.menus.Looks): a look whose accessor is missing is not used, and the game draws its own screen.
+	 * And the menus' restyling (integration.menus.Restyle): without one of its mixins, that widget is drawn as the game's.
 	 */
 	public static final Map<String, String> NOT_DEPENDED_ON = Map.ofEntries(Map.entry("BlockEntityPassMixin", "net.minecraft.client.renderer.LevelRenderer"),
 		Map.entry("SignRendererMixin", "net.minecraft.client.renderer.blockentity.SignRenderer"),
@@ -72,7 +73,15 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 		Map.entry("LevelLoadingScreenAccessor", "net.minecraft.client.gui.screens.LevelLoadingScreen"),
 		Map.entry("NoticeWithLinkScreenAccessor", "net.minecraft.client.gui.screens.NoticeWithLinkScreen"),
 		Map.entry("ProgressScreenAccessor", "net.minecraft.client.gui.screens.ProgressScreen"),
-		Map.entry("ReceivingLevelScreenAccessor", "net.minecraft.client.gui.screens.ReceivingLevelScreen"));
+		Map.entry("ReceivingLevelScreenAccessor", "net.minecraft.client.gui.screens.ReceivingLevelScreen"),
+		Map.entry("AbstractButtonMixin", "net.minecraft.client.gui.components.AbstractButton"),
+		Map.entry("AbstractSelectionListMixin", "net.minecraft.client.gui.components.AbstractSelectionList"),
+		Map.entry("AbstractSliderButtonMixin", "net.minecraft.client.gui.components.AbstractSliderButton"),
+		Map.entry("CheckboxMixin", "net.minecraft.client.gui.components.Checkbox"),
+		Map.entry("DeathScreenAccessor", "net.minecraft.client.gui.screens.DeathScreen"),
+		Map.entry("EditBoxMixin", "net.minecraft.client.gui.components.EditBox"),
+		Map.entry("MenuBackgroundMixin", "net.minecraft.client.gui.screens.Screen"),
+		Map.entry("OptionsMixin", "net.minecraft.client.Options"));
 	private static final Set<String> APPLIED = ConcurrentHashMap.newKeySet();
 
 	/**

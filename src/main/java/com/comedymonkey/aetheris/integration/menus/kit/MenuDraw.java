@@ -36,13 +36,45 @@ public final class MenuDraw {
 	 */
 	public static void button(GuiGraphics graphics, Font font, int x, int y, int width, int height, Component label, boolean active, boolean hovered,
 		boolean focused) {
+		buttonFace(graphics, x, y, width, height, active, hovered, focused);
+		Component shown = ellipsis(font, label, width - 8);
+		graphics.drawString(font, shown, x + (width - font.width(shown)) / 2, y + (height - 8) / 2, active ? TEXT : DIM, false);
+	}
+
+	/** A button's face and edge without its label: for the game's own buttons restyled, which write their own label. */
+	public static void buttonFace(GuiGraphics graphics, int x, int y, int width, int height, boolean active, boolean hovered, boolean focused) {
 		int edge = !active ? PANEL_EDGE : hovered ? CONTROL_HOVER : CONTROL_EDGE;
 		if (focused && active)
 			edge = ACCENT;
 		graphics.fill(x, y, x + width, y + height, edge);
 		graphics.fill(x + 1, y + 1, x + width - 1, y + height - 1, hovered && active ? 0xFF262932 : CONTROL);
-		Component shown = ellipsis(font, label, width - 8);
-		graphics.drawString(font, shown, x + (width - font.width(shown)) / 2, y + (height - 8) / 2, active ? TEXT : DIM, false);
+	}
+
+	/** The button the eye goes to first (Continue, Resume): the accent's edge, and its tint over the face. */
+	public static void primaryFace(GuiGraphics graphics, int x, int y, int width, int height, boolean active, boolean hovered, boolean focused) {
+		buttonFace(graphics, x, y, width, height, active, hovered, focused);
+		if (!active)
+			return;
+		int edge = focused || hovered ? 0xFFF0BC62 : ACCENT;
+		graphics.fill(x, y, x + width, y + 1, edge);
+		graphics.fill(x, y + height - 1, x + width, y + height, edge);
+		graphics.fill(x, y, x + 1, y + height, edge);
+		graphics.fill(x + width - 1, y, x + width, y + height, edge);
+		graphics.fill(x + 1, y + 1, x + width - 1, y + height - 1, hovered ? 0x40E3A33A : 0x24E3A33A);
+	}
+
+	/** A text box's well: darker than a button, lit at the edge while it has the keyboard. */
+	public static void textBox(GuiGraphics graphics, int x, int y, int width, int height, boolean active, boolean focused) {
+		graphics.fill(x, y, x + width, y + height, focused && active ? ACCENT : active ? CONTROL_EDGE : PANEL_EDGE);
+		graphics.fill(x + 1, y + 1, x + width - 1, y + height - 1, 0xFF101115);
+	}
+
+	/** A slider: the track, the part up to the handle in the accent, and the handle. */
+	public static void slider(GuiGraphics graphics, int x, int y, int width, int height, double value, boolean active, boolean hovered, boolean focused) {
+		buttonFace(graphics, x, y, width, height, active, hovered, focused);
+		int handle = x + (int) (Math.max(0, Math.min(1, value)) * (width - 8));
+		graphics.fill(x + 1, y + height - 3, handle + 4, y + height - 1, active ? 0xC0E3A33A : DIM);
+		graphics.fill(handle, y + 1, handle + 8, y + height - 1, active ? (hovered || focused ? 0xFF8D929D : CONTROL_HOVER) : PANEL_EDGE);
 	}
 
 	/** A dropdown's chevron, seven pixels wide, its top-left corner at x, y. */

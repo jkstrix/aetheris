@@ -20,6 +20,9 @@ interface DevHooks {
 	/** The hooks: the dev tools' in a dev run, these that do nothing in a release. */
 	DevHooks HOOKS = find();
 
+	/** As the client sets up: the dev tools' own event listeners (the stand-in mod button for the menus' pictures). */
+	default void registerListeners() {}
+
 	/** At the start of each frame, on the render thread. */
 	default void frameStart() {}
 

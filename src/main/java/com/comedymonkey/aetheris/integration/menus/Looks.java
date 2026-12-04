@@ -11,6 +11,7 @@ import com.comedymonkey.aetheris.mixin.AbstractWidgetAccessor;
 import com.comedymonkey.aetheris.mixin.AlertScreenAccessor;
 import com.comedymonkey.aetheris.mixin.ConfirmLinkScreenAccessor;
 import com.comedymonkey.aetheris.mixin.ConfirmScreenAccessor;
+import com.comedymonkey.aetheris.mixin.DeathScreenAccessor;
 import com.comedymonkey.aetheris.mixin.ErrorScreenAccessor;
 import com.comedymonkey.aetheris.mixin.GenericWaitingScreenAccessor;
 import com.comedymonkey.aetheris.mixin.LevelLoadingScreenAccessor;
@@ -30,6 +31,7 @@ import net.minecraft.client.gui.screens.AlertScreen;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.DatapackLoadFailureScreen;
+import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.ErrorScreen;
 import net.minecraft.client.gui.screens.GenericMessageScreen;
 import net.minecraft.client.gui.screens.GenericWaitingScreen;
@@ -89,6 +91,15 @@ final class Looks {
 			Component message = ((GenericWaitingScreenAccessor) screen).aetheris$message();
 			return List.of(message != null ? message : Component.literal(LoadingDotsText.get(Util.getMillis())));
 		}, screen -> null), HOVER, "GenericWaitingScreenAccessor");
+
+		// the death screen: its title, how the player died and the score, over the game's own red; Respawn (or Spectate)
+		// and Title screen are its own buttons, still held back for a second as the game holds them
+		Menus.look(DeathScreen.class.getName(), dialog(Screen::getTitle, screen -> {
+			DeathScreenAccessor death = (DeathScreenAccessor) screen;
+			return java.util.Arrays.asList(death.aetheris$cause(), death.aetheris$score());
+		}, screen -> null), HOVER, "DeathScreenAccessor");
+		Menus.look(DeathScreen.TitleConfirmScreen.class.getName(),
+			dialog(Screen::getTitle, screen -> List.of(((ConfirmScreenAccessor) screen).aetheris$message()), screen -> null), HOVER, "ConfirmScreenAccessor");
 
 		Menus.look(GenericMessageScreen.class.getName(), (screen, graphics, mouseX, mouseY, partialTick) -> {
 			card(screen, graphics, mouseX, mouseY, partialTick, screen.getTitle(), null, -1, null);

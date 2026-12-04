@@ -15,7 +15,10 @@ import com.comedymonkey.aetheris.integration.settings.SettingsScreen;
 import com.comedymonkey.aetheris.mixin.AetherisMixinPlugin;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.ShareToLanScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.options.VideoSettingsScreen;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 
@@ -52,6 +55,12 @@ public final class Menus {
 	/** Sets up the swaps and looks, once, as the client starts. */
 	public static void setUp() {
 		swap(VideoSettingsScreen.class, (current, opening) -> new SettingsScreen(current), true);
+		// the demo's title screen has its own buttons (play the demo, reset it): left as the game's
+		swap(TitleScreen.class, (current, opening) -> Minecraft.getInstance().isDemo() ? opening : new AetherisTitleScreen(), false);
+		// the pause screen without its menu (F3 and Escape) is left as the game's
+		swap(PauseScreen.class, (current, opening) -> ((PauseScreen) opening).showsPauseMenu() ? new AetherisPauseScreen(false) : opening, false);
+		// Open to LAN is a panel of the pause screen
+		swap(ShareToLanScreen.class, (current, opening) -> Minecraft.getInstance().getSingleplayerServer() != null ? new AetherisPauseScreen(true) : opening, false);
 		Looks.register();
 	}
 
@@ -72,7 +81,9 @@ public final class Menus {
 	}
 
 	private static void check(String gamesClass) {
-		if (!MenuCoverage.REPLACED.contains(gamesClass))
+		// (a screen nested in one of the game's, as the death screen's confirmation, is covered by the screen it is in)
+		int nested = gamesClass.indexOf('$');
+		if (!MenuCoverage.REPLACED.contains(nested < 0 ? gamesClass : gamesClass.substring(0, nested)))
 			LOGGER.warn("{} is given Aetheris's look but is not listed as replaced (integration.menus.MenuCoverage)", gamesClass);
 	}
 
@@ -89,6 +100,21 @@ public final class Menus {
 			event.setNewScreen(entry.make().apply(event.getCurrentScreen(), opening));
 		} catch (RuntimeException | LinkageError e) {
 			fail(name, e);
+		}
+	}
+
+	/**
+	 * Once every mod has added its widgets to a screen as it is laid out: a screen of Aetheris's with a slot for other
+	 * mods' buttons (the title and pause screens) gives them their places. Registered last of the listeners.
+	 */
+	public static void onInitPost(ScreenEvent.Init.Post event) {
+		try {
+			if (event.getScreen() instanceof AetherisTitleScreen title)
+				title.arrangeModButtons();
+			else if (event.getScreen() instanceof AetherisPauseScreen pause)
+				pause.arrangeModButtons();
+		} catch (RuntimeException e) {
+			LOGGER.warn("Could not place other mods' buttons on {}", event.getScreen().getClass().getName(), e);
 		}
 	}
 

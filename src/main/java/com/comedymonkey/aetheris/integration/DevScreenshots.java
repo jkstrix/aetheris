@@ -52,6 +52,14 @@ final class DevScreenshots {
 	private static int menusStage;
 	/** The screens pictured, by the picture's name. */
 	private static final java.util.List<java.util.Map.Entry<String, java.util.function.Supplier<net.minecraft.client.gui.screens.Screen>>> MENU_SCREENS = java.util.List.of(
+		java.util.Map.entry("title", () -> new net.minecraft.client.gui.screens.TitleScreen()),
+		java.util.Map.entry("pause", () -> new net.minecraft.client.gui.screens.PauseScreen(true)),
+		java.util.Map.entry("lan", () -> new net.minecraft.client.gui.screens.ShareToLanScreen(null)),
+		java.util.Map.entry("death", () -> new net.minecraft.client.gui.screens.DeathScreen(
+			net.minecraft.network.chat.Component.translatable("death.attack.fall", Minecraft.getInstance().player.getDisplayName()), false)),
+		java.util.Map.entry("restyled-options", () -> new net.minecraft.client.gui.screens.options.OptionsScreen(null, Minecraft.getInstance().options)),
+		java.util.Map.entry("restyled-config", () -> new net.neoforged.neoforge.client.gui.ConfigurationScreen(
+			net.neoforged.fml.ModList.get().getModContainerById("neoforge").orElseThrow(), null)),
 		java.util.Map.entry("confirm", () -> new net.minecraft.client.gui.screens.ConfirmScreen(yes -> Minecraft.getInstance().setScreen(null),
 			net.minecraft.network.chat.Component.translatable("selectWorld.deleteQuestion"),
 			net.minecraft.network.chat.Component.translatable("selectWorld.deleteWarning", "New World"),
@@ -101,6 +109,12 @@ final class DevScreenshots {
 	private DevScreenshots() {}
 
 	static void afterFrame(EngineController controller) {
+		if (DevPanorama.wanted() && !DevPanorama.done()) {
+			DevPanorama.afterFrame(controller);
+			if (DevPanorama.done() && !MENUS)
+				quitIfAsked();
+			return;
+		}
 		if (SETTINGS) {
 			settingsPicture(controller);
 			return;
@@ -226,6 +240,8 @@ final class DevScreenshots {
 				return;
 			readyAt = now;
 			menusStage = 1;
+			// the title screen's picture, not the graphics card suggestion that opens over the first one of a session
+			System.setProperty("aetheris.noSuggestion", "true");
 		} else if (menusStage <= 2 * MENU_SCREENS.size() && now >= readyAt) {
 			// each screen in turn: opened, then a little later its picture taken
 			var screen = MENU_SCREENS.get((menusStage - 1) / 2);
@@ -234,6 +250,12 @@ final class DevScreenshots {
 			else {
 				LOGGER.info("Menus picture {}: {}{}", screen.getKey(), mc.screen == null ? "nothing" : mc.screen.getClass().getName(),
 					mc.screen != null && com.comedymonkey.aetheris.integration.menus.Menus.failed(mc.screen.getClass().getName()) ? ", its look failed" : "");
+				// what is on the title and pause screens, for checking the slot for other mods' buttons
+				if (mc.screen instanceof net.minecraft.client.gui.screens.TitleScreen || mc.screen instanceof net.minecraft.client.gui.screens.PauseScreen)
+					for (var child : mc.screen.children())
+						if (child instanceof net.minecraft.client.gui.components.AbstractWidget widget)
+							LOGGER.info("  widget {} '{}' at {} {} size {} {}", widget.getClass().getName(), widget.getMessage().getString(), widget.getX(), widget.getY(),
+								widget.getWidth(), widget.getHeight());
 				grab(mc, "menus-" + screen.getKey());
 			}
 			readyAt = now + 600_000_000L;
@@ -242,7 +264,30 @@ final class DevScreenshots {
 			mc.setScreen(null);
 			LOGGER.info("Development screenshots saved");
 			menusStage++;
+			quitIfAsked();
 		}
+	}
+
+	/** Quits the game once the pictures are taken, when asked to ({@code -Daetheris.devQuit=true}): for runs nobody watches. */
+	private static void quitIfAsked() {
+		if (Boolean.getBoolean("aetheris.devQuit")) {
+			LOGGER.info("Development pictures done: quitting, as asked");
+			Minecraft.getInstance().stop();
+		}
+	}
+
+	/**
+	 * A button added to the title and pause screens as another mod would add one, through NeoForge's event, for seeing
+	 * the menus' slot for other mods' buttons ({@code -Daetheris.devModButton=true}, and with the menus' pictures).
+	 */
+	static void devModButton(net.neoforged.neoforge.client.event.ScreenEvent.Init.Post event) {
+		if (event.getScreen() instanceof net.minecraft.client.gui.screens.TitleScreen || event.getScreen() instanceof net.minecraft.client.gui.screens.PauseScreen)
+			event.addListener(net.minecraft.client.gui.components.Button.builder(net.minecraft.network.chat.Component.literal("World map (a mod's button)"),
+				button -> LOGGER.info("The development mod button was pressed")).bounds(event.getScreen().width / 2 - 100, 4, 200, 20).build());
+	}
+
+	static boolean devModButtonWanted() {
+		return MENUS || Boolean.getBoolean("aetheris.devModButton");
 	}
 
 	/**
