@@ -363,7 +363,7 @@ public final class TracedSun implements SunTracer {
 				pipeline(PART_SECOND, variant);
 				pipeline(PART_FIRST);
 				// (and the late rays' mirrored rays' pipeline, where see-through surfaces are given them: traceLate)
-				if (GLASS_MIRRORS)
+				if (com.comedymonkey.aetheris.terrain.GlassMirrors.on())
 					pipeline(PART_WHOLE);
 			} else {
 				pipeline(PART_WHOLE, variant);

@@ -498,13 +498,14 @@ public final class AetherisClient {
 	private static volatile int farRecolours;
 	private static int farRecoloursTold;
 	/**
-	 * How far from the camera far terrain's columns are one block wide ({@code -Daetheris.farDetail}, for trying other
-	 * distances; read every frame, so the dev remote's "prop" changes it while the game runs). Each coarser level reaches
-	 * twice as far as the one before, so a shorter distance draws coarser columns nearer: about a quarter of the quads for
-	 * half the distance, and a picture that is not the approved one.
+	 * How far from the camera far terrain's columns are one block wide when {@code -Daetheris.farDetail} chooses it, for
+	 * trying other distances (read every frame, so the dev remote's "prop" changes it while the game runs); 0 leaves it to
+	 * the setting (AetherisConfig.FAR_DETAIL). Each coarser level reaches twice as far as the one before, so a shorter
+	 * distance draws coarser columns nearer: about a quarter of the quads for half the distance.
 	 */
 	private static int farDetail() {
-		return Math.max(16, Integer.getInteger("aetheris.farDetail", 384));
+		Integer asked = Integer.getInteger("aetheris.farDetail");
+		return asked == null ? 0 : Math.max(16, asked);
 	}
 
 	private static volatile float farLimit;
@@ -633,6 +634,8 @@ public final class AetherisClient {
 		// network does that from their requests)
 		com.comedymonkey.aetheris.integration.far.FarFrontier.reach(settings.farOn() ? settings.farReach() : 0);
 		renderer.apply(settings);
+		// (glass's mirrored rays are the tracer's, which reads them where it is drawn: told here, as the renderer is)
+		com.comedymonkey.aetheris.terrain.GlassMirrors.set(AetherisConfig.GLASS_MIRRORS.get());
 		if (farRecolours != farRecoloursTold) {
 			farRecoloursTold = farRecolours;
 			renderer.farEveryTileChanged();

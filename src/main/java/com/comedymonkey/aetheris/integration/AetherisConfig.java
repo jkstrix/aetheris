@@ -73,6 +73,14 @@ public final class AetherisConfig {
 	// motion blur (docs/phases/13-motion-blur.md)
 	public static final ModConfigSpec.BooleanValue MOTION_BLUR;
 	public static final ModConfigSpec.IntValue MOTION_BLUR_SHUTTER;
+	// the settings screen's quality slider (integration.settings.QualityPresets): the position last chosen, -1 for none
+	public static final ModConfigSpec.IntValue QUALITY_PRESET;
+	// how far from the camera far terrain keeps its full detail (FR4; -Daetheris.farDetail still wins, for trying others)
+	public static final ModConfigSpec.IntValue FAR_DETAIL;
+	// light-giving items on the ground and in frames give light (integration.ItemLights; -Daetheris.itemLights=false still turns it off)
+	public static final ModConfigSpec.BooleanValue ITEM_LIGHTS;
+	// glass, ice and other see-through surfaces given mirrored rays of their own (terrain.GlassMirrors; -Daetheris.glassMirrors=false still turns it off)
+	public static final ModConfigSpec.BooleanValue GLASS_MIRRORS;
 
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -349,7 +357,8 @@ public final class AetherisConfig {
 	 * @param skyLight              whether this dimension has a sky (far terrain is drawn only under one)
 	 * @param farWorld              a number that is different for a different world or dimension
 	 * @param renderDistance        the game's render distance, in chunks
-	 * @param farDetail             how far from the camera far terrain's columns are one block wide
+	 * @param farDetail             how far from the camera far terrain's columns are one block wide, when something other
+	 *                              than the setting chooses it ({@code -Daetheris.farDetail}); 0 to take the setting
 	 * @param glareAdapt            how far the eye has closed against glare, 1 for not at all
 	 * @param underwater            whether the camera is under water; how deep, and whether the water has something lying on it
 	 * @param eyeBlockLight         the game's block and sky light where the eye is, 0 to 15
@@ -383,7 +392,7 @@ public final class AetherisConfig {
 			// (the temporal upscaler is built on the motion vectors, so they are made while it is on; and frame generation is
 			// given them, so they are made while it is wanted too)
 			read.get(MOTION_VECTORS) || read.get(TEMPORAL_UPSCALER) || read.get(DLSS) || moment.frameGenerationWanted(), read.get(CLOUDS),
-			moment.farSource(), far, moment.farWorld(), near, reach, moment.farDetail(), moment.glareAdapt(), read.get(VOLUMETRIC) / 100f, read.get(LOOK) / 100f,
+			moment.farSource(), far, moment.farWorld(), near, reach, moment.farDetail() > 0 ? moment.farDetail() : read.get(FAR_DETAIL), moment.glareAdapt(), read.get(VOLUMETRIC) / 100f, read.get(LOOK) / 100f,
 			read.get(BLOOM) / 100f, read.get(TRACED_REFLECTIONS), read.get(TRACED_FAR_TERRAIN), read.get(TRACED_BOUNCE) / 100f, read.get(TRACED_REFRACTION),
 			read.get(TRACED_LAMP_RAYS), read.get(TRACED_BOUNCE_RAYS), read.get(TRACED_FAINT_LAMPS), moment.underwater(), moment.underwaterDepth(),
 			moment.underwaterCovered(), moment.eyeBlockLight(), moment.eyeSkyLight(), read.get(LIGHT_SOURCES),
