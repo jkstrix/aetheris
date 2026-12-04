@@ -990,13 +990,13 @@ are compared on stills against the exact path and then given to the owner to wat
     video memory, the gain is nothing and the check costs an hour.
   - **Risk.** Low. ReBAR memory is limited on some systems, which the fallback covers.
   - [x] **LMP13** What every pixel reads about the lamps lives in system memory, not on the card (Shader; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
-- [ ] **3. Picture-neutral ray and shader quick wins** (roadmap item 3)
+- [x] **3. Picture-neutral ray and shader quick wins** (roadmap item 3) (closed 2026-12-04: RT-A3 and LMP14 done)
   Each is small, cheap and changes nothing in the picture; measure each against item 1's table. Reasoned at 0.2 to
   0.6 ms together in the street.
   - [x] **LMP5** The grids of blocks are still made every frame, though the walk that read them is off (Ray tracing; risk Low, difficulty Low)
-  - [ ] **RT-A3** The sun's maps are traced every frame, 2.1 million texels, whether or not anything changed or reads them (Ray tracing; risk Low, difficulty Medium)
+  - [x] **RT-A3** The sun's maps are traced every frame, 2.1 million texels, whether or not anything changed or reads them (Ray tracing; risk Low, difficulty Medium) (done 2026-12-03, `16635d1`: the sun's maps kept while nothing they show changed, behind `-Daetheris.sunMapsWhenChanged`, off; helps only while the camera stands still)
   - [x] **LMP11** The picture is read at four texels and blended; one texel chosen by the same weights gives the same answer (Shader; risk Low, difficulty Low)
-  - [ ] **LMP14** Each lamp's own numbers are taken apart again at every pixel (Shader; risk Low, difficulty Low)
+  - [x] **LMP14** Each lamp's own numbers are taken apart again at every pixel (Shader; risk Low, difficulty Low) (done 2026-12-03 with SH9, `584412a`: the lamps decoded once a frame on the CPU, terrain/LampRecords)
   - [x] **SH4** Fast win: water walks the screen for a reflection and then discards it, and three more results are thrown away (Shader; risk Low, difficulty Low)
   - [x] **RT30 with LMP16**: the dead walk, volume and comparison code (about 1,480 lines of `LampKeeping.java`), It waited on the owner seeing S9; the owner removed S9 as obsolete on 2026-12-01, so it waits on nothing. It makes items 8 and 11 easier to build.
     RT30 as it stood: the setting Faint Lamp Rays (`tracedFaintLamps` 2) took a faint lamp's ray as stopped where the
@@ -1083,7 +1083,7 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 
 ### Phase 2
 
-- [ ] **TR4** Blended sections are walked on the CPU two or three times a frame, drawn three times with rays, and flat water is still re-sorted (CPU; risk Low, difficulty Low)
+- [x] **TR4** Blended sections are walked on the CPU two or three times a frame, drawn three times with rays, and flat water is still re-sorted (CPU; risk Low, difficulty Low) (done 2026-12-03, `aab2b61`: one upload of the blended list's positions, level water tops never re-sorted; neutral)
 - [x] **INT-8** Moving structures work out every part's box again in every pass (CPU; risk Low, difficulty Low)
 - [x] **FAR8** What the render thread does for far terrain every frame that it need not (CPU; risk Low, difficulty Low)
 - [x] **FAR5** Opening a store, closing one and asking a tile's kind all do file work on the thread that calls (CPU; risk Low, difficulty Low)
@@ -1097,16 +1097,16 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 - [x] **TR12** What still grows with loaded sections, not visible ones, at 32 chunks and more (View distance; risk Low, difficulty Low)
 - [x] **FAR15** The server's default ceiling on subscriptions is about what one client wants at the default reach (View distance; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
 - [x] **SH5** Fast win: the clouds' walk goes on through empty cells behind terrain (Shader; risk Low, difficulty Low)
-- [ ] **SH6** Fast win: numbers that are the same for the whole frame are worked out at every pixel (Shader; risk Low, difficulty Low)
+- [x] **SH6** Fast win: numbers that are the same for the whole frame are worked out at every pixel (Shader; risk Low, difficulty Low) (done 2026-12-03, `2cbcf97`: the rest of the frame-wide numbers on the CPU, terrain/FrameTerms; alternated runs 2-5% faster with SH9)
 - [x] **SH7** Fast win: bloom's first pass reads up to seven textures at each of sixteen places, most of them for nothing (Shader; risk Low, difficulty Low)
 - [x] **SH8** Fast win: the shadow shaders write depth without saying which way, which turns the early depth test off (Shader; risk Low, difficulty Low)
-- [ ] **SH9** Medium win: each lamp is taken apart again at every pixel it might light, and the far lamps do their dearest sums before their cheapest tests (Shader; risk Low, difficulty Low)
+- [x] **SH9** Medium win: each lamp is taken apart again at every pixel it might light, and the far lamps do their dearest sums before their cheapest tests (Shader; risk Low, difficulty Low) (done 2026-12-03, `584412a`, with LMP14; the far lamps still decoded per pixel, from their own texture)
 - [x] **RT-A10** Every group of pixels gathers its lamps even when the frame has none, and sky and padding groups do it too (Shader; risk Low, difficulty Low)
-- [ ] **FAR17** Two small things in far terrain's shaders (Shader; risk Low, difficulty Low)
+- [x] **FAR17** Two small things in far terrain's shaders (Shader; risk Low, difficulty Low) (done 2026-12-03, `8a094c8`: the far shadow map's bias by polygon offset behind `-Daetheris.farShadowOffset`, off: not the shader's bias to the bit)
 
 ### Phase 3
 
-- [ ] **INT-5** Nothing bounds what the entities' capture costs near the camera (CPU; risk Low-Med, difficulty Medium)
+- [x] **INT-5** Nothing bounds what the entities' capture costs near the camera (CPU; risk Low-Med, difficulty Medium) (done 2026-12-03, `2c04696`: a near-entity time budget behind `-Daetheris.nearEntityBudget=<microseconds>`, off)
 - [x] **INT-4** One block entity that never stops moving makes the whole block entity capture run every frame, and all of it is handed to the tracer again (CPU; risk Medium, difficulty Medium)
 - [x] **LMP2** One glow squid or one flickering Veil light makes the lights be chosen again every frame (CPU; risk Low, difficulty Low-Med)
 - [x] **FAR7** Making a patch's quads for the tracer allocates an array for every side and sorts them four times (CPU; risk Low, difficulty Medium)
@@ -1114,10 +1114,10 @@ Picture-neutral, in the tracker's phases (2 before 3); measure each against the 
 - [x] **LMP3** The OpenGL shadow pictures of lights are drawn again whenever a section near them is stored, changed or not (GPU; risk Low, difficulty Medium)
 - [x] **INT-9** Textures' colours for the rays are read back from the GPU on the render thread, up to two a frame and up to 64 MB each (GPU; risk Low, difficulty Medium)
 - [x] **VK6** Presenting through Vulkan copies the whole frame more often than it needs to (GPU; risk Low, difficulty Low-Med)
-- [ ] **VK7** Starting DLSS freezes the render thread for seconds, and switching frame generation on afterwards does it again (Vulkan; risk Medium, difficulty Medium)
+- [x] **VK7** Starting DLSS freezes the render thread for seconds, and switching frame generation on afterwards does it again (Vulkan; risk Medium, difficulty Medium) (done 2026-12-03, `b1c51ee`: DLSS started on a worker (`dlssStartAside`, on): 1.75-1.8 s no longer on the render thread; proved under the validation layer with Vulkan presenting on)
 - [x] **TR10** The culled-command buffer is sized lists x mesh buffers x slots, and nothing about culling ever shrinks (Memory; risk Medium, difficulty Medium)
 - [x] **FAR11** Patches wholly under the game's own terrain are meshed, held and meshed again (Memory; risk Medium, difficulty Medium)
-- [ ] **SH3** Positions rebuilt from depth are a block coarse at 1000 blocks and worse beyond (View distance; risk Medium, difficulty Medium)
+- [x] **SH3** Positions rebuilt from depth are a block coarse at 1000 blocks and worse beyond (View distance; risk Medium, difficulty Medium) (done 2026-12-03, `caae57a`: the distance ahead kept in the G-buffer beside depth, positions rebuilt from it, behind `-Daetheris.linearDistance`, off)
 
 ---
 
@@ -1226,10 +1226,10 @@ a default without the owner.
   setting and its strength taken out of the config and the screen); `-Daetheris.veilLights=true` brings them in again
   to work on this. To find: whatever cuts the light short of its reach (where the lights are sorted to the parts of the
   screen they light, or a limit on an added light's reach), then whether it is steady (the lamps' steadying, LMP18).
-- [ ] **LMP20** Option 3 of the same report, for later (with item 10): fast-spinning parts cast a blurred, part shadow,
+- [x] **LMP20** Option 3 of the same report, for later (with item 10): fast-spinning parts cast a blurred, part shadow, (done 2026-12-03, `470e3e4`: fast-spinning parts cast a blurred part shadow through a cylinder tested in the ray shader, behind `-Daetheris.blurredSpinners`, off; dev runs only while on)
   as the eye sees one (the tracer knowing each part's speed and averaging its shadow over a turn), in place of LMP19's
   rule.
-- [ ] **10. One denoising framework; DLSS Ray Reconstruction as an option** (roadmap item 11)
+- [x] **10. One denoising framework; DLSS Ray Reconstruction as an option** (roadmap item 11) (built 2026-12-03 as batch 14: the shared steadying for the sun, bounce and lamps, `-Daetheris.sharedSteadying`, off, for the owner in motion; Ray Reconstruction's self-test passed, the full integration after the first release)
   - **Now.**
     - Four separate filters with different rules: the sun (3×3 and a 0.12 blend), lamps (3×3 per lamp vote, 0.15),
       bounce (5×5, 0.07) and late rays (3×3, spatial only).
@@ -1248,7 +1248,7 @@ a default without the owner.
     self-test behind `-Daetheris.dlssRayReconstruction` (off; it does nothing else). The plan for the whole of it, with
     costs guessed (about +1 to +1.8 ms at 4K for the same rays, paid back only by cutting rays) and what to measure:
     `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`.
-- [ ] **11. Resampled lamp selection (ReSTIR DI), as a setting** (roadmap item 5)
+- [x] **11. Resampled lamp selection (ReSTIR DI), as a setting** (roadmap item 5) (done 2026-12-03 as LMP8, `-Daetheris.resampledLamps`, off: +18% in the street at night, for the owner's eye)
   - **Now.**
     - Each pixel walks its 8×8 group's lamp list and sends one ray to each lamp it faces (`TS:3824-3979`).
     - The answers are steadied in `trace/lamps.comp`.
@@ -1277,7 +1277,7 @@ a default without the owner.
   - **Picture.** Changes: different grain, and settling after lamps move. It is offered as a setting, Lamp Sampling:
     Exact or Resampled, and judged by the owner in motion before it becomes any default.
   - [x] **LMP8** Choosing a few lamps per pixel by weight, with resampling (the ReSTIR family) (Ray tracing; risk High, difficulty High). Effect unproven: reproduce before fixing. (Reproduced 2026-12-03 at 3.4 ms; built in batch 14, `0d0f433`, `1eaf07b`; `-Daetheris.resampledLamps`, off by default, not yet run on the card: see the batch 14 record)
-- [ ] **12. Spatiotemporal reuse for bounce (ReSTIR GI style)** (roadmap item 8)
+- [x] **12. Spatiotemporal reuse for bounce (ReSTIR GI style)** (roadmap item 8) (settled 2026-12-03: ReSTIR GI not built, the bounce's whole frame rays being about 1.2-1.3 ms; the reuse that pays is the bounce steadying (10b) with Bounced Light Rays at 1 in 2, which item 1's table bounds at under 0.11 ms: for the owner's eye)
   - **Now.**
     - One bounce ray per non-mirror pixel (48 blocks, terrain only), plus up to two sun rays at the hit.
     - A 5×5 gather at stride 2 and a 0.07 blend (`trace/bounce.frag`). RT-A11 notes 75 texel reads a pixel.
@@ -1291,7 +1291,7 @@ a default without the owner.
     engine does not have today.
   - **Picture.** Changes the look of bounce light, so it is a setting. Build it after item 5, so the reservoir code and
     its tests are shared.
-  - [ ] **RT-A11** Gathering bounced light reads 75 texels a pixel at full size (Shader; risk Low, difficulty Low). Effect unproven: reproduce before fixing.
+  - [x] **RT-A11** Gathering bounced light reads 75 texels a pixel at full size (Shader; risk Low, difficulty Low). Effect unproven: reproduce before fixing. (done 2026-12-03, `9b8dc5c`: the gather in shared memory, `-Daetheris.bounceTile`, off until a still shows it identical; the gather measured 0.24-0.31 ms)
 - [x] **13. The other findings that change the picture** (batches 11 to 13: each built or settled, below)
   - [x] **FAR10** The far shadow map is 128 MB that is kept while rays answer for it (Memory; risk Low, difficulty Low) (batch 13, `b1f389c`; `-Daetheris.farShadowRelease`, on by default)
   - [x] **FAR16** How the scheme scales, and the two places it spends more than the picture needs (View distance; risk Medium, difficulty Low) (batch 13, `757e343`; `-Daetheris.farLevelsByHeight`, off by default, reviewed 2026-12-03; part 2, coarser patches for rays, left to O7 at the owner's decision)
@@ -1562,7 +1562,7 @@ later measurement says otherwise.
 - [x] **TD21** Architecture documents and the index describe an engine that was not built (Debt; risk Low, difficulty Low)
 - [x] **TD9** Dev tooling and about ninety behaviour switches ship in the release jar (Debt; risk Low, difficulty Medium)
 - [x] **TD10** What RT30 leaves behind, measured: the dead code of the lamp rounds is larger than the item suggests (Debt; risk Medium, difficulty Medium)
-- [ ] **H1** What is left of the housekeeping: the assistant's test world (`run/saves/RT Test`) is on this disk only and
+- [x] **H1** What is left of the housekeeping: the assistant's test world (`run/saves/RT Test`) is on this disk only and (done 2026-12-03: a copy of the test world in the repository, trimmed, in Git LFS: `testworld/rt-test.zip`)
   not in the repository. It holds the street of lights with its gold, water and glass, the glass site, the pool, a
   Nether portal, a line of Create's cogs and 16 torches near -190 200 448, where this list's measurements were taken.
   For the owner to decide where it is kept. (The remote and the old worktrees are done, under TD5; the branch
@@ -1688,7 +1688,7 @@ owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`)
   The owner looked and approved ("Looks good"); the constants may still be tuned at their word. Planned
   2026-12-03 from the owner's brief (hot, oppressive, hostile; lighting, air, smoke, heat distortion, particles and grade
   only): [the plan](analysis/2026-12-03-nether-atmosphere-plan.md), with the owner's four decisions of 2026-12-03.
-- [ ] **O6** Styling the End, as a place: its sky, its light, its ground and islands, the void below (the owner,
+- [x] **O6** Styling the End, as a place: its sky, its light, its ground and islands, the void below (the owner, (built 2026-12-04, E1 to E8, behind the End Atmosphere setting, off: for the owner to look at)
   2026-11-30). The End portal (O5) is done, approved, and not part of this. Planned 2026-12-03 from the owner's brief
   (an unstable reality outside space and time, cosmic unease; atmosphere, light, sky, particles and grade only):
   [the plan](analysis/2026-12-03-end-atmosphere-plan.md), steps E1 to E8 behind one setting (light from no direction,
