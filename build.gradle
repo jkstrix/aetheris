@@ -531,6 +531,15 @@ if (project.hasProperty('devMark')) {
     }
 }
 
+// -PdevGc=zgc runs the game with Generational ZGC in place of G1, Java's default collector (2026-12-04: flying over new
+// ground, G1 paused the whole game for a median 19 ms about every 1.2 seconds, the 1% low of every flight); -PdevGc=g1
+// or no property, G1 as before
+if (project.hasProperty('devGc') && project.property('devGc') == 'zgc') {
+    tasks.matching { it.name == 'runClientWorld' || it.name == 'runClient' }.configureEach {
+        jvmArgs '-XX:+UseZGC', '-XX:+ZGenerational'
+    }
+}
+
 // -PdevJfr=path records the game with Java Flight Recorder into that file (the "profile" settings: stacks every 10 ms,
 // collector pauses, locks), for finding where the worst frames go (batch 3, item 7)
 if (project.hasProperty('devJfr')) {
