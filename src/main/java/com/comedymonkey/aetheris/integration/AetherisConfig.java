@@ -193,7 +193,7 @@ public final class AetherisConfig {
 		NETHER_ATMOSPHERE = builder
 			.comment("The Nether's own atmosphere: hot, oppressive and unwelcoming, made of light and the air alone. Darkness where lava's light does not reach, netherrack keeping a faint glow of its own; lava lighting what is near it intensely, its light turning from gold to orange and red as it travels. Drawn only in the Nether, and lava itself exactly as before. Off, the Nether is drawn as before. Needs engineLighting.")
 			.translation("aetheris.options.netherAtmosphere")
-			.define("netherAtmosphere", false);
+			.define("netherAtmosphere", true);
 		AUTO_EXPOSURE = builder
 			.comment("Automatic exposure: Aetheris measures how bright the picture is and the exposure follows it over the game's time, as eyes and cameras do. A usual day and a usual night keep the exposure they have with this off; a cave by day opens up slowly, coming out into daylight dazzles for a moment, and lava or a blazing sky are turned down. Off is the exposure exactly as before. Needs engineLighting.")
 			.translation("aetheris.options.autoExposure")

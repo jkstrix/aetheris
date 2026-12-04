@@ -1651,7 +1651,7 @@ None of it is in the way. From the old open items.
 **O4, the Nether, approved** (the owner, 2026-12-04, in their own game: "Looks good"), after one round of fixes from
 their first look (`01285b3`: lava falls and the lava top keep their own brightness through the fog at every distance,
 never a silhouette or dark patches; netherrack glows faintly, the floor at 60%, never pitch black). Built N1 to N7
-(`043b37a` to `2de46c3`), behind the Nether Atmosphere setting, still off by default until the owner says otherwise.
+(`043b37a` to `2de46c3`), behind the Nether Atmosphere setting, on by default at the owner's word (2026-12-04).
 
 **O4 and O6 brought forward** (the owner, 2026-12-03, after first deferring them): the Nether and the End are built
 now from their plans (`docs/analysis/2026-12-03-nether-atmosphere-plan.md`, `...-end-atmosphere-plan.md`), whose
@@ -1682,10 +1682,10 @@ owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`)
     Faint Lamp Rays, Lamp Distance, Portal Crossing, far terrain's detail distance, and the picture changes of section 5.
 - [ ] **FR4** Far terrain's detail distance on the video screen: today only `-Daetheris.farDetail` (`AetherisClient.java:691`). Belongs with O7.
 - [x] **O4** Styling the Nether. Built 2026-12-04 (N1 to N7, each its own commit) behind the setting Nether Atmosphere,
-  off until the owner has seen it, with a dev switch for each part (`aetheris.netherDark`, `netherHeat`, `netherAir`,
+  on by default since the owner approved it (2026-12-04, after the fix `01285b3`), with a dev switch for each part (`aetheris.netherDark`, `netherHeat`, `netherAir`,
   `netherSmoke`, `netherShimmer`, `netherParticles`, `netherGrade`, all on under the setting; `-Daetheris.netherHeatShown`
   draws the heat volume); with the setting off every shader file is held to its text from before (NetherAtmosphereTest).
-  For the owner to look at in the plan's places, and to tune; the lava test of stills still to be run. Planned
+  The owner looked and approved ("Looks good"); the constants may still be tuned at their word. Planned
   2026-12-03 from the owner's brief (hot, oppressive, hostile; lighting, air, smoke, heat distortion, particles and grade
   only): [the plan](analysis/2026-12-03-nether-atmosphere-plan.md), with the owner's four decisions of 2026-12-03.
 - [ ] **O6** Styling the End, as a place: its sky, its light, its ground and islands, the void below (the owner,
