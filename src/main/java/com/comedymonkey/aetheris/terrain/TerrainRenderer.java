@@ -2027,6 +2027,23 @@ public final class TerrainRenderer implements AutoCloseable {
 		return shadows.active() ? null : nether.air(scene);
 	}
 
+	/**
+	 * In the End with its atmosphere, the haze over distant islands (EndAtmosphere, E6; end/far_haze.frag): the picture as it
+	 * is after the blended pass copied into what is behind the water (read by the water alone, and done with by now), and
+	 * drawn again from the copy into itself, blurred, bent and shimmering by distance. Nothing otherwise.
+	 */
+	private void drawEndFarHaze(View view, boolean scene) {
+		GpuProgram haze = end.farHaze(scene);
+		if (haze == null || !settings.engineLighting() || layerShown() || !targets.fits(view))
+			return;
+		device.pushDebugGroup("the End's haze over distant islands");
+		post.copyFrame(scene ? targets.scene : targets.frameColor(view), targets.behindWaterTarget);
+		List<TextureBinding> read = List.of(new TextureBinding(TextureUnits.EndFarHaze.PICTURE, targets.behindWater, layerSampler),
+			new TextureBinding(TextureUnits.EndFarHaze.DEPTH, targets.sharedDepth, layerSampler));
+		device.drawFullscreen(haze, scene ? targets.sceneTarget : frameColourTarget(view), read, uniforms);
+		device.popDebugGroup();
+	}
+
 	private boolean cloudsActive(View view) {
 		return settings.clouds() && settings.engineLighting() && !Float.isNaN(view.cloudHeight());
 	}
@@ -2272,6 +2289,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			timings.end(BLENDED);
 		}
 		drawClouds(view, scene);
+		// (in the End with its atmosphere, the haze over distant islands, under the air: EndAtmosphere, E6)
+		drawEndFarHaze(view, scene);
 		// The light in the air is laid over everything, the water and glass included, so it comes after them. (It came
 		// before them at first, and near water, which it never reached, did not match far water, which it did.)
 		drawVolumetric(view, scene);

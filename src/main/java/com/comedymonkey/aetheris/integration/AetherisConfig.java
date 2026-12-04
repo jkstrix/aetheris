@@ -372,10 +372,13 @@ public final class AetherisConfig {
 	 * either to reaching the record from here or to a reason why it does not.
 	 */
 	public static RendererSettings rendererSettings(Reading read, Moment moment) {
-		// far terrain: out to what the player asks for, and only under a sky
+		// far terrain: out to what the player asks for, and only under a sky; or in the End with its atmosphere, for its haze
+		// over distant islands to hide (work list O6, decision 2: terrain.EndAtmosphere.FAR_HAZE; the server keeps it there,
+		// far.server.FarServerLimits.KEEP_IN_THE_END)
 		int near = moment.renderDistance();
 		int reach = read.get(FAR_TERRAIN);
-		boolean far = reach > near && moment.skyLight() && moment.farSource() != null;
+		boolean endFar = moment.end() && read.get(END_ATMOSPHERE) && read.get(ENGINE_LIGHTING) && com.comedymonkey.aetheris.terrain.EndAtmosphere.FAR_HAZE;
+		boolean far = reach > near && (moment.skyLight() || endFar) && moment.farSource() != null;
 		float[] held = read.get(HELD_LIGHTS) ? moment.heldLight().get() : null;
 		return new RendererSettings(read.get(ENGINE_LIGHTING), read.get(SHADOWS), read.get(SHADOW_DISTANCE), shadowResolution(read), read.get(RELIGHT_ENTITIES),
 			read.get(WATER_RIPPLES) ? 1 : 0, read.get(REFLECTIONS),

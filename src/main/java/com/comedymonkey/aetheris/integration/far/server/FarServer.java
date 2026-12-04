@@ -150,7 +150,7 @@ public final class FarServer {
 		int reach = running.server.getPlayerList().getViewDistance() + 1;
 		for (ServerPlayer player : running.server.getPlayerList().getPlayers()) {
 			ServerLevel level = player.serverLevel();
-			if (!FarServerLimits.keeps(level.dimensionType().hasSkyLight()) || running.open(level) == null)
+			if (!FarServerLimits.keeps(level.dimensionType().hasSkyLight(), level.dimension() == net.minecraft.world.level.Level.END) || running.open(level) == null)
 				continue;
 			ChunkPos at = player.chunkPosition();
 			for (int z = -reach; z <= reach; z++)
@@ -267,7 +267,7 @@ public final class FarServer {
 	private Open open(ServerLevel level) {
 		ResourceKey<Level> key = level.dimension();
 		Open open = dimensions.get(key);
-		if (open != null || !limits.enabled() || failed.contains(key) || !FarServerLimits.keeps(level.dimensionType().hasSkyLight()))
+		if (open != null || !limits.enabled() || failed.contains(key) || !FarServerLimits.keeps(level.dimensionType().hasSkyLight(), level.dimension() == net.minecraft.world.level.Level.END))
 			return open;
 		return dimensions.computeIfAbsent(key, dimension -> {
 			Path folder = DimensionType.getStorageFolder(dimension, server.getWorldPath(LevelResource.ROOT)).resolve(FarProtocol.MOD_ID).resolve("far");
@@ -509,7 +509,7 @@ public final class FarServer {
 		if (running == null || !(level instanceof ServerLevel serverLevel) || !chunk.getPersistedStatus().isOrAfter(ChunkStatus.FULL))
 			return;
 		// (not even marked to be captured later, in a dimension whose far terrain is not kept: it would be tried again for ever)
-		if (!FarServerLimits.keeps(serverLevel.dimensionType().hasSkyLight()))
+		if (!FarServerLimits.keeps(serverLevel.dimensionType().hasSkyLight(), serverLevel.dimension() == net.minecraft.world.level.Level.END))
 			return;
 		if (capture == null) {
 			running.pending.mark(serverLevel.dimension(), chunk.getPos().toLong());

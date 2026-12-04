@@ -59,7 +59,9 @@ class NetherAtmosphereTest {
 	private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*$"), ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*$"),
 		ENDIF = Pattern.compile("^\\s*#\\s*endif\\b.*$"), LINE = Pattern.compile("^\\s*#\\s*line\\b.*$");
 	/** The shader files that are the atmosphere's own, which had no text before it. */
-	private static final List<String> ITS_OWN = List.of("nether/heat.comp");
+	private static final List<String> ITS_OWN = List.of("nether/heat.comp",
+		// (and the End's atmosphere's own: EndAtmosphereTest)
+		"end/far_haze.frag");
 
 	/**
 	 * The files the approved looks are drawn by, which nothing of the atmosphere may touch, each as its text's SHA-256 (with

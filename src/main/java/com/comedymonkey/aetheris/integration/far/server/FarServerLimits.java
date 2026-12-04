@@ -54,18 +54,20 @@ public record FarServerLimits(boolean enabled, int maxDistance, int bytesPerSeco
 	}
 
 	/**
-	 * Whether far terrain is kept for dimensions with no sky (the Nether, the End). Off: the client draws far terrain only
-	 * under a sky, so there it was captured, written and reduced through every level, with a store of its own threads and
-	 * cache, for a record nothing read (review FAR9). Kept as a switch for when the Nether and the End are given far
-	 * terrain of their own look (open items O4 and O6): turned on, everything there works as it did.
+	 * Whether far terrain is kept for the dimensions with no sky, one switch for each: the Nether's (and any other's without
+	 * a sky), and the End's. Off: the client draws far terrain only under a sky, so there it was captured, written and reduced
+	 * through every level, with a store of its own threads and cache, for a record nothing read (review FAR9). The End's is on
+	 * (work list O6, the owner's decision 2 of 2026-12-03): far terrain kept in the End, so its outer islands are seen far
+	 * off for its atmosphere's haze to hide, the client drawing it there while End Atmosphere is on (AetherisConfig). The
+	 * Nether's is decided on its own, and stays off as before.
 	 */
-	public static final boolean KEEP_WITHOUT_SKY = false;
+	public static final boolean KEEP_WITHOUT_SKY = false, KEEP_IN_THE_END = true;
 
 	/**
 	 * Whether a dimension's far terrain is captured, stored and served, by the test the client makes before drawing it
-	 * (whether the dimension has light from a sky).
+	 * (whether the dimension has light from a sky; and the End, which has its own switch).
 	 */
-	public static boolean keeps(boolean hasSky) {
-		return hasSky || KEEP_WITHOUT_SKY;
+	public static boolean keeps(boolean hasSky, boolean theEnd) {
+		return hasSky || (theEnd ? KEEP_IN_THE_END : KEEP_WITHOUT_SKY);
 	}
 }

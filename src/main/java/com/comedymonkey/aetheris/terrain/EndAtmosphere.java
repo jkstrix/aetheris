@@ -88,6 +88,14 @@ public final class EndAtmosphere implements AutoCloseable {
 	 * touching the world.
 	 */
 	public static final boolean THUNDER = part("aetheris.endThunder");
+	/**
+	 * E6, haze over distant islands ({@code -Daetheris.endFarHaze}): one pass over the whole picture by depth (end/far_haze.frag)
+	 * that past about a hundred blocks takes detail away, bends outlines and makes depth edges shimmer, with its own colour,
+	 * cyan to lavender, all easing away smoothly as the eye comes closer; the bending and shimmer follow the game's Distortion
+	 * Effects. And far terrain drawn in the End (decision 2: integration.far.server.FarServerLimits keeps it there), so the
+	 * outer islands are there far off for it to hide.
+	 */
+	public static final boolean FAR_HAZE = part("aetheris.endFarHaze");
 
 	/** The define of every End variant: the frame block's End members, and lib/end.glsl. */
 	static final String END = "END_ATMOSPHERE";
@@ -117,6 +125,8 @@ public final class EndAtmosphere implements AutoCloseable {
 	private final Map<GpuProgram, Variant> variants = new IdentityHashMap<>();
 	/** The End's air (E2), for the frame and for the float scene, made with the variants; null before, or with its switch off. */
 	private GpuProgram air, airScene;
+	/** The haze over distant islands (E6), for the frame and for the float scene; null before, or with its switch off. */
+	private GpuProgram farHaze, farHazeScene;
 	/** Whether the variants have been built: the first time the setting was seen on. */
 	private boolean built;
 	/** Whether the End's look is drawn this frame: the setting on, in the End, with the engine's lighting. */
@@ -207,6 +217,11 @@ public final class EndAtmosphere implements AutoCloseable {
 		return defines(Map.of("AIR_WITHOUT_SUN", ""), parts.toArray(String[]::new));
 	}
 
+	/** The defines the haze over distant islands is built with (end/far_haze.frag), without the float scene's. */
+	static Map<String, String> farHazeDefines() {
+		return defines(Map.of(), "END_FAR_HAZE");
+	}
+
 	/**
 	 * Says how to build {@code usual}'s End variant, which is built the first time the setting is seen on, and drawn with in
 	 * its place in the End while the setting is on. Nothing is built here. A pass with no part to change (every part that
@@ -242,6 +257,14 @@ public final class EndAtmosphere implements AutoCloseable {
 				airScene = TerrainRenderer.SCENE_FLOAT ? device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene, End", fullscreen,
 					GlslPreprocessor.process("sky/volumetric.frag", shaders, TerrainRenderer.withSceneFloat(airDefines())).source())) : null;
 			}
+			if (FAR_HAZE) {
+				// (for the frame, and for the float scene as this run has it, holding light or finished colour)
+				String fullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, defines(Map.of())).source();
+				farHaze = device.createProgram(ProgramDesc.graphics("end/far haze, End", fullscreen,
+					GlslPreprocessor.process("end/far_haze.frag", shaders, farHazeDefines()).source()));
+				farHazeScene = TerrainRenderer.SCENE_FLOAT ? device.createProgram(ProgramDesc.graphics("end/far haze, float scene, End", fullscreen,
+					GlslPreprocessor.process("end/far_haze.frag", shaders, TerrainRenderer.withScene(farHazeDefines())).source())) : null;
+			}
 		}
 		on = built && settings.endAtmosphere() && settings.end() && settings.engineLighting();
 	}
@@ -257,6 +280,14 @@ public final class EndAtmosphere implements AutoCloseable {
 	 */
 	GpuProgram air(boolean scene) {
 		return on ? scene ? airScene : air : null;
+	}
+
+	/**
+	 * The haze over distant islands (E6; end/far_haze.frag), drawn over the picture after the blended pass, for the float scene
+	 * or not; null while the look is not drawn, or with its switch off.
+	 */
+	GpuProgram farHaze(boolean scene) {
+		return on ? scene ? farHazeScene : farHaze : null;
 	}
 
 	/** Whether any variant has been built (for the tests: none is while the setting has never been on). */
@@ -331,10 +362,10 @@ public final class EndAtmosphere implements AutoCloseable {
 				variant.made = null;
 			}
 		variants.clear();
-		for (GpuProgram each : new GpuProgram[] {air, airScene})
+		for (GpuProgram each : new GpuProgram[] {air, airScene, farHaze, farHazeScene})
 			if (each != null)
 				each.close();
-		air = airScene = null;
+		air = airScene = farHaze = farHazeScene = null;
 		built = false;
 	}
 }

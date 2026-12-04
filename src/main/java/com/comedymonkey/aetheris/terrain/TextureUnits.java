@@ -207,6 +207,13 @@ final class TextureUnits {
 		private Copy() {}
 	}
 
+	/** The End's haze over distant islands (end/far_haze.frag; EndAtmosphere, E6): the picture as it was, and the frame's depth. */
+	static final class EndFarHaze {
+		static final int PICTURE = 0, DEPTH = 1;
+
+		private EndFarHaze() {}
+	}
+
 	/** The float scene fitted into the frame (util/fit.frag). */
 	static final class Fit {
 		static final int SCENE = 0;

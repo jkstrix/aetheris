@@ -56,7 +56,7 @@ class EndAtmosphereTest {
 	private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*$"), ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*$"),
 		ENDIF = Pattern.compile("^\\s*#\\s*endif\\b.*$"), LINE = Pattern.compile("^\\s*#\\s*line\\b.*$");
 	/** The shader files that are either atmosphere's own, which had no text before it. */
-	static final List<String> ITS_OWN = List.of("nether/heat.comp");
+	static final List<String> ITS_OWN = List.of("nether/heat.comp", "end/far_haze.frag");
 
 	/**
 	 * The files the approved looks are drawn by, which nothing of the End's atmosphere may touch, each as its text's SHA-256
@@ -168,6 +168,10 @@ class EndAtmosphereTest {
 				compiles("sky/volumetric.frag", EndAtmosphere.defines(Map.of("AIR_WITHOUT_SUN", ""), "END_AIR", part));
 		compiles("sky/air_over.frag", EndAtmosphere.defines(Map.of(), EndAtmosphere.airOverParts()));
 		compiles("sky/air_over.frag", EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of()), EndAtmosphere.airOverParts()));
+		// the haze over distant islands (E6), for the frame and for the float scene of either kind
+		compiles("end/far_haze.frag", EndAtmosphere.farHazeDefines());
+		compiles("end/far_haze.frag", TerrainRenderer.withSceneFloat(EndAtmosphere.farHazeDefines()));
+		compiles("end/far_haze.frag", TerrainRenderer.withSceneLight(EndAtmosphere.farHazeDefines()));
 		// the End's sky (E3), for the frame and for the float scene in each of its kinds, and under water's fog
 		String[] sky = EndAtmosphere.skyParts();
 		for (Map<String, String> usual : List.of(TerrainRenderer.skyDefines(Map.of()), TerrainRenderer.skyDefines(Map.of(), false),
