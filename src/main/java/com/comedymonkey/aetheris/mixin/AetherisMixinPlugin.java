@@ -55,7 +55,8 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 	 * crossing's two (docs/phases/16-the-portal-crossing.md) need not even ask: each only leaves out something of the
 	 * game's, and without it the game's purple overlay or loading screen simply stays. So does the blit to the window's back
  * buffer left out while Vulkan presents (MinecraftMixin): without it the blit is made as before. So do the menus'
-	 * accessors (integration.menus.Looks): a look whose accessor is missing is not used, and the game draws its own screen.
+	 * accessors (integration.menus.Looks): a look whose accessor is missing is not used, and the game draws its own screen;
+	 * and the Play and Create world screens are not swapped in without theirs (integration.menus.Menus).
 	 * And the menus' restyling (integration.menus.Restyle): without one of its mixins, that widget is drawn as the game's.
 	 */
 	public static final Map<String, String> NOT_DEPENDED_ON = Map.ofEntries(Map.entry("BlockEntityPassMixin", "net.minecraft.client.renderer.LevelRenderer"),
@@ -79,6 +80,9 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 		Map.entry("AbstractSliderButtonMixin", "net.minecraft.client.gui.components.AbstractSliderButton"),
 		Map.entry("CheckboxMixin", "net.minecraft.client.gui.components.Checkbox"),
 		Map.entry("DeathScreenAccessor", "net.minecraft.client.gui.screens.DeathScreen"),
+		Map.entry("SelectWorldScreenAccessor", "net.minecraft.client.gui.screens.worldselection.SelectWorldScreen"),
+		Map.entry("JoinMultiplayerScreenAccessor", "net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen"),
+		Map.entry("CreateWorldScreenAccessor", "net.minecraft.client.gui.screens.worldselection.CreateWorldScreen"),
 		Map.entry("EditBoxMixin", "net.minecraft.client.gui.components.EditBox"),
 		Map.entry("MenuBackgroundMixin", "net.minecraft.client.gui.screens.Screen"),
 		Map.entry("OptionsMixin", "net.minecraft.client.Options"));

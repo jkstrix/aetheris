@@ -12,8 +12,6 @@ import org.slf4j.LoggerFactory;
 import com.comedymonkey.aetheris.integration.menus.kit.MenuButton;
 import com.comedymonkey.aetheris.integration.menus.kit.MenuDraw;
 import com.comedymonkey.aetheris.integration.menus.kit.MenuLink;
-import com.mojang.authlib.minecraft.BanDetails;
-import com.mojang.realmsclient.RealmsMainScreen;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -23,17 +21,13 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.LogoRenderer;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.SplashRenderer;
-import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.CreditsAndAttributionScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
-import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
-import net.minecraft.client.gui.screens.multiplayer.SafetyScreen;
 import net.minecraft.client.gui.screens.options.AccessibilityOptionsScreen;
 import net.minecraft.client.gui.screens.options.LanguageSelectScreen;
 import net.minecraft.client.gui.screens.options.OptionsScreen;
-import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.renderer.PanoramaRenderer;
@@ -62,8 +56,6 @@ public final class AetherisTitleScreen extends TitleScreen {
 	private final ModSlot slot = new ModSlot();
 	private final LogoRenderer logo = new LogoRenderer(false);
 	private SplashRenderer splash;
-	private boolean playOpen;
-	private MenuButton play;
 	private LastPlayed continueTo;
 	private CompletableFuture<LastPlayed> finding;
 	// worked out in init and arrange
@@ -113,31 +105,10 @@ public final class AetherisTitleScreen extends TitleScreen {
 			slot.own(addRenderableWidget(new ContinueButton(x, y, INNER, 30, to, button -> continueTo(to))));
 			y += 30 + 6;
 		}
-		play = slot.own(addRenderableWidget(new MenuButton(x, y, INNER, 20, Component.translatable(playOpen ? "aetheris.menus.play.open" : "aetheris.menus.play"),
-			button -> {
-				playOpen = !playOpen;
-				rebuildWidgets();
-				// the keyboard stays on Play, now a new button
-				setFocused(play);
-			})));
+		// Play: the one Play screen, at the section shown last (Worlds, Servers, and Realms from its sidebar)
+		slot.own(addRenderableWidget(new MenuButton(x, y, INNER, 20, Component.translatable("aetheris.menus.play"),
+			button -> minecraft.setScreen(new AetherisPlayScreen(this)))));
 		y += STEP;
-		if (playOpen) {
-			Component disabled = multiplayerDisabledReason();
-			slot.own(addRenderableWidget(new MenuButton(x + 12, y, INNER - 12, 20, Component.translatable("aetheris.menus.worlds"),
-				button -> minecraft.setScreen(new SelectWorldScreen(this)))));
-			y += STEP;
-			MenuButton servers = slot.own(addRenderableWidget(new MenuButton(x + 12, y, INNER - 12, 20, Component.translatable("aetheris.menus.servers"),
-				button -> minecraft.setScreen(minecraft.options.skipMultiplayerWarning ? new JoinMultiplayerScreen(this) : new SafetyScreen(this)))));
-			y += STEP;
-			MenuButton realms = slot.own(addRenderableWidget(new MenuButton(x + 12, y, INNER - 12, 20, Component.translatable("menu.online"),
-				button -> minecraft.setScreen(new RealmsMainScreen(this)))));
-			y += STEP;
-			servers.active = realms.active = disabled == null;
-			if (disabled != null) {
-				servers.setTooltip(Tooltip.create(disabled));
-				realms.setTooltip(Tooltip.create(disabled));
-			}
-		}
 		slot.own(addRenderableWidget(new MenuButton(x, y, INNER, 20, Component.translatable("aetheris.menus.settings"),
 			button -> minecraft.setScreen(new OptionsScreen(this, minecraft.options)))));
 		y += STEP;
@@ -259,19 +230,6 @@ public final class AetherisTitleScreen extends TitleScreen {
 			ServerData data = new ServerData(to.shown(), to.id(), ServerData.Type.OTHER);
 			ConnectScreen.startConnecting(this, minecraft, ServerAddress.parseString(to.id()), data, false, null);
 		}
-	}
-
-	/** As the game's own title screen says why multiplayer is not allowed, or null when it is. */
-	private Component multiplayerDisabledReason() {
-		if (minecraft.allowsMultiplayer())
-			return null;
-		if (minecraft.isNameBanned())
-			return Component.translatable("title.multiplayer.disabled.banned.name");
-		BanDetails ban = minecraft.multiplayerBan();
-		if (ban != null)
-			return ban.expires() != null ? Component.translatable("title.multiplayer.disabled.banned.temporary")
-				: Component.translatable("title.multiplayer.disabled.banned.permanent");
-		return Component.translatable("title.multiplayer.disabled");
 	}
 
 	/** Aetheris's version, for the foot of the screen (empty if it cannot be read). */

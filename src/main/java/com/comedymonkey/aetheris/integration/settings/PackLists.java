@@ -3,9 +3,11 @@ package com.comedymonkey.aetheris.integration.settings;
 import static com.comedymonkey.aetheris.integration.menus.kit.MenuTheme.*;
 
 import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,6 +28,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackResources;
 import net.minecraft.server.packs.repository.Pack;
+import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.server.packs.resources.IoSupplier;
 
 /**
@@ -33,41 +36,61 @@ import net.minecraft.server.packs.resources.IoSupplier;
  * top of the selected list drawn over the rest. Click a pack to move it across; the arrows on a selected pack move it up
  * and down. Through the game's own model of the two lists (PackSelectionModel), so packs that must stay where they are,
  * or cannot be taken off, behave as on the game's own screen; the choice is put into effect as the settings close.
+ * <p>
+ * The Create world screen's Data packs section shows the world's data packs the same way
+ * (integration.menus.AetherisCreateWorldScreen), over the game's list of them for the new world.
  */
-final class PackLists {
+public final class PackLists {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 	private static final ResourceLocation UNKNOWN_ICON = ResourceLocation.withDefaultNamespace("textures/misc/unknown_pack.png");
 	static final int ENTRY = 36, HEAD = 16;
 
 	private final Minecraft minecraft;
 	private final Screen screen;
+	private final PackRepository repository;
+	private final Consumer<PackRepository> output;
+	private final Path folder;
 	private PackSelectionModel model;
 	private final Map<String, ResourceLocation> icons = new HashMap<>();
 	private double scrollAvailable, scrollSelected;
 	// where the two lists were last drawn
 	private int left, top, right, bottom, middle;
 
+	/** The resource packs. */
 	PackLists(Minecraft minecraft, Screen screen) {
+		this(minecraft, screen, minecraft.getResourcePackRepository(), minecraft.options::updateResourcePacks, minecraft.getResourcePackDirectory());
+	}
+
+	/** Other packs: those of a repository, handed to {@code output} when chosen, with their files in {@code folder}. */
+	public PackLists(Minecraft minecraft, Screen screen, PackRepository repository, Consumer<PackRepository> output, Path folder) {
 		this.minecraft = minecraft;
 		this.screen = screen;
+		this.repository = repository;
+		this.output = output;
+		this.folder = folder;
 	}
 
 	/** Looks again for packs in the folder, as the section is shown. */
-	void refresh() {
+	public void refresh() {
 		if (model == null)
-			model = new PackSelectionModel(() -> {}, this::icon, minecraft.getResourcePackRepository(), minecraft.options::updateResourcePacks);
+			model = new PackSelectionModel(() -> {}, this::icon, repository, output);
 		else
 			model.findNewPacks();
 		icons.clear();
 	}
 
 	/** Puts the packs chosen into effect (the game loads its resources again only if they changed); true if they did. */
-	boolean commit() {
+	public boolean commit() {
 		if (model == null)
 			return false;
-		List<String> before = List.copyOf(minecraft.options.resourcePacks);
+		List<String> before = List.copyOf(repository.getSelectedIds());
 		model.commit();
-		return !before.equals(minecraft.options.resourcePacks);
+		return !before.equals(List.copyOf(repository.getSelectedIds()));
+	}
+
+	/** Whether the packs chosen differ from those in effect (in order too). */
+	public boolean changed() {
+		return model != null && !model.getSelected().map(PackSelectionModel.Entry::getId).toList().equals(List.copyOf(repository.getSelectedIds()));
 	}
 
 	private List<PackSelectionModel.Entry> available() {
@@ -78,7 +101,7 @@ final class PackLists {
 		return model.getSelected().toList();
 	}
 
-	void draw(GuiGraphics graphics, Font font, int left, int top, int right, int bottom, int mouseX, int mouseY) {
+	public void draw(GuiGraphics graphics, Font font, int left, int top, int right, int bottom, int mouseX, int mouseY) {
 		if (model == null)
 			refresh();
 		this.left = left;
@@ -137,7 +160,7 @@ final class PackLists {
 		}
 	}
 
-	boolean click(double mouseX, double mouseY) {
+	public boolean click(double mouseX, double mouseY) {
 		if (model == null || mouseY < top + HEAD || mouseY >= bottom || mouseX < left || mouseX >= right)
 			return false;
 		boolean selectedSide = mouseX >= middle;
@@ -171,7 +194,7 @@ final class PackLists {
 		return true;
 	}
 
-	boolean scroll(double mouseX, double mouseY, double amount) {
+	public boolean scroll(double mouseX, double mouseY, double amount) {
 		if (model == null || mouseX < left || mouseX >= right || mouseY < top || mouseY >= bottom)
 			return false;
 		if (mouseX >= middle)
@@ -188,8 +211,8 @@ final class PackLists {
 		scrollSelected = Math.max(0, Math.min(scrollSelected, Math.max(0, selected().size() * ENTRY - shown)));
 	}
 
-	void openFolder() {
-		Util.getPlatform().openPath(minecraft.getResourcePackDirectory());
+	public void openFolder() {
+		Util.getPlatform().openPath(folder);
 	}
 
 	/** A pack's icon, as the game's screen loads it (PackSelectionScreen.loadPackIcon), kept for the screen's life. */

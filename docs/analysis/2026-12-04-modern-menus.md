@@ -237,3 +237,61 @@ of sections, with a search box, key binds that say a shared key in words, and th
 - Not built: dropping pack files on the window, and the game's warning screen for Fabulous graphics on a card the game
   has warned about. Fabulous is greyed while Aetheris draws, and with Rendering mode Vanilla the choice is made without
   the warning.
+
+# The modern menus, batch 4
+
+Play: one Play screen for the worlds and the servers (decision D1), with each world's details, its edit form, and the
+server forms in the screen, and a Create world screen with five sections in place of the game's tabs and sub-screens.
+
+## Where things are
+
+- `integration/menus/AetherisPlayScreen.java` is the Play screen. The sidebar has Play (Worlds, Servers, Realms) and New
+  (New world, Add server, Direct join). Servers, Realms, Add server and Direct join are greyed with the game's reason when
+  multiplayer is not allowed. The middle column is a list of cards with a search box over it (Ctrl+F; Esc clears it
+  first). The right pane shows what is chosen. The screen remembers the section shown last this session.
+- `PlayWorlds.java` is the Worlds section. The cards show each world's icon, name, when it was last played and the
+  game's line about it, with a warning mark when the game would warn. The pane shows its details with Play, Edit,
+  Re-create and Delete straight under them; where the pane is too short for both, the details are left out and the
+  buttons are at its top (the owner, 2026-12-04). Edit opens the edit form in the pane: name, Reset icon,
+  Open folder, Make backup, Open backups folder, Optimise world, and Save or Cancel. Double-click or Enter plays.
+- `PlayServers.java` is the Servers section: the saved servers, then those found on the network. Each card shows the
+  server's icon, name, its message, and its ping as bars (a sweep while it is being asked). The pane shows players,
+  version, message and player list, with Join, Edit, Delete, Move up and Move down. Add server, Edit and Direct join
+  are forms in the pane. Refresh (or F5) asks every server again; Shift with the arrows moves a server.
+- `PlayDraw.java` draws the cards, the warning mark, the ping bars and wrapped lines.
+- `AetherisCreateWorldScreen.java` is Create world, with Game (name, game mode, difficulty, allow commands), World
+  (world type, Customise, seed, structures, bonus chest), Rules (every game rule under its category: switches as
+  checkboxes, numbers as boxes, a bad number turns red and greys Create), Data packs (the two lists, as resource packs
+  in Settings) and Experiments (each feature pack as a checkbox). A setting that cannot be changed is greyed with a lock
+  and the reason ("Hardcore is always Hard"). The header sums up the choice ("Survival · Normal · Default").
+- `kit/MenuCheckbox.java` is the checkbox.
+- `integration/settings/PackLists.java` now takes any pack repository, so Create world's Data packs use it too.
+- `Menus.java` swaps the game's world list and server list for the Play screen at Worlds or Servers. When the list's
+  parent is the Play screen already, as when the game's multiplayer warning opens the server list, it is that screen
+  again. Create world is swapped for Aetheris's.
+- The title screen's Play opens the Play screen; the buttons that unfolded under it are gone.
+- The top of the sidebar on the Play, Create world and Settings screens shows the screen's own title, as a window's,
+  in place of "AETHERIS" (the owner, 2026-12-04).
+
+## How it uses the game
+
+- The world list, server list, pings, network servers, icons, joining, deleting, backups, optimising and re-creating are
+  the game's own code, called the game's way, so worlds and servers behave exactly as on the game's screens.
+- Create world keeps the game's `CreateWorldScreen` underneath, built out of sight, and shows its settings
+  (`WorldCreationUiState`). Creating, reading the chosen data packs and putting them into effect are the game's own
+  steps, called through `mixin.CreateWorldScreenAccessor`. So the temporary data pack folder, the checks on the packs
+  and the experimental features warning are all the game's. The game's editors for flat and buffet worlds open from
+  Customise, restyled.
+- `mixin.SelectWorldScreenAccessor`, `JoinMultiplayerScreenAccessor` and `CreateWorldScreenAccessor` are not depended
+  on: without one, that screen stays the game's.
+- The game's multiplayer warning stays the game's screen, restyled, and opens on the way into Servers.
+- With Menus off, the game's own screens are used.
+
+## Checking it
+
+- `./gradlew test`: `PlayScreenTest` checks the world and server searches and the ping bars. `MenuCoverageTest` counts
+  the world list, edit world, server list, edit server, direct join, create world, game rules and experiments screens
+  as built.
+- `-PdevMenus` now also pictures Worlds and Servers (opened through the game's own lists), the Add server and Direct join
+  forms, and each section of Create world.
+- Not built: dropping pack files on the window, for data packs as for resource packs.

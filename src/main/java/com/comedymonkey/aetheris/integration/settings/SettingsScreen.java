@@ -457,7 +457,8 @@ public final class SettingsScreen extends OptionsScreen {
 	}
 
 	private void drawSections(GuiGraphics graphics, int mouseX, int mouseY) {
-		graphics.drawString(font, Component.literal("AETHERIS"), left + 10, top + 9, ACCENT, false);
+		// the screen's own title, as a window's (the owner, 2026-12-04)
+		graphics.drawString(font, MenuDraw.ellipsis(font, getTitle(), sidebarRight - left - 14), left + 10, top + 9, ACCENT, false);
 		boolean vanilla = !store.get(AetherisConfig.ENABLED);
 		graphics.enableScissor(left, contentTop, sidebarRight, bottom - 6);
 		for (Side side : sides()) {

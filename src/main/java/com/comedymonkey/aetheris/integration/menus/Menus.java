@@ -14,6 +14,8 @@ import com.comedymonkey.aetheris.integration.AetherisConfig;
 import com.comedymonkey.aetheris.integration.settings.Section;
 import com.comedymonkey.aetheris.integration.settings.SettingsScreen;
 import com.comedymonkey.aetheris.mixin.AetherisMixinPlugin;
+import com.comedymonkey.aetheris.mixin.JoinMultiplayerScreenAccessor;
+import com.comedymonkey.aetheris.mixin.SelectWorldScreenAccessor;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
@@ -21,6 +23,9 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.ShareToLanScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.CreditsAndAttributionScreen;
+import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
+import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
+import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import net.minecraft.client.gui.screens.options.AccessibilityOptionsScreen;
 import net.minecraft.client.gui.screens.options.ChatOptionsScreen;
 import net.minecraft.client.gui.screens.options.FontOptionsScreen;
@@ -43,7 +48,8 @@ import net.neoforged.neoforge.client.event.ScreenEvent;
  * to the game's own.
  * <p>
  * Two ways in. A screen rebuilt as one of Aetheris's (the title and pause screens, the one Settings screen for the
- * game's Options screen and each of its sub-screens) is
+ * game's Options screen and each of its sub-screens, the one Play screen for the world and server lists, and the Create
+ * world screen) is
  * swapped for it as it opens, by its exact class ({@link SwapTable}). A screen the game holds on to after opening it (its
  * dialogs and loading screens: the world list asks whether the screen is still its progress screen, the death screen
  * delays its confirmation's buttons after opening it) stays the game's own, and only its drawing is Aetheris's
@@ -94,12 +100,31 @@ public final class Menus {
 		swap(PauseScreen.class, (current, opening) -> ((PauseScreen) opening).showsPauseMenu() ? new AetherisPauseScreen(false) : opening, false);
 		// Open to LAN is a panel of the pause screen
 		swap(ShareToLanScreen.class, (current, opening) -> Minecraft.getInstance().getSingleplayerServer() != null ? new AetherisPauseScreen(true) : opening, false);
+		// the world list and the server list: the one Play screen, at Worlds or Servers (the same screen again when it is
+		// the list's parent, as when the game's multiplayer warning opens the server list)
+		swap(SelectWorldScreen.class, (current, opening) -> play(opening, AetherisPlayScreen.Section.WORLDS), false);
+		swap(JoinMultiplayerScreen.class, (current, opening) -> play(opening, AetherisPlayScreen.Section.SERVERS), false);
+		// Create world: the game's screen kept underneath for its steps, shown as Aetheris's
+		swap(CreateWorldScreen.class, (current, opening) -> AetherisMixinPlugin.applied("CreateWorldScreenAccessor")
+			? AetherisCreateWorldScreen.forGame((CreateWorldScreen) opening) : opening, false);
 		Looks.register();
 	}
 
 	/** Whether the menus are Aetheris's now. */
 	public static boolean on() {
 		return !FORCED_VANILLA && AetherisConfig.SPEC.isLoaded() && AetherisConfig.MENUS.get();
+	}
+
+	/** The Play screen for the game's world or server list: where the list goes back to, it goes back to. */
+	private static Screen play(Screen opening, AetherisPlayScreen.Section section) {
+		Screen back;
+		if (opening instanceof SelectWorldScreen && AetherisMixinPlugin.applied("SelectWorldScreenAccessor"))
+			back = ((SelectWorldScreenAccessor) opening).aetheris$lastScreen();
+		else if (opening instanceof JoinMultiplayerScreen && AetherisMixinPlugin.applied("JoinMultiplayerScreenAccessor"))
+			back = ((JoinMultiplayerScreenAccessor) opening).aetheris$lastScreen();
+		else
+			return opening;
+		return back instanceof AetherisPlayScreen screen ? screen.show(section) : new AetherisPlayScreen(back, section);
 	}
 
 	private static void settings(Class<? extends Screen> games, Section section) {

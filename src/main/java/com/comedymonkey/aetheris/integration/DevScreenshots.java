@@ -78,6 +78,29 @@ final class DevScreenshots {
 		java.util.Map.entry("waiting", () -> net.minecraft.client.gui.screens.GenericWaitingScreen.createWaiting(
 			net.minecraft.network.chat.Component.translatable("connect.connecting"), net.minecraft.network.chat.CommonComponents.GUI_CANCEL,
 			() -> Minecraft.getInstance().setScreen(null))),
+		// batch 4: the Play screen through the game's own world and server lists (the swaps), its server forms, and each of
+		// the Create world screen's sections (the first given the time the game takes to read its data packs)
+		java.util.Map.entry("play-worlds", () -> new net.minecraft.client.gui.screens.worldselection.SelectWorldScreen(null)),
+		java.util.Map.entry("play-servers", () -> new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(null)),
+		java.util.Map.entry("play-add", () -> {
+			if (Minecraft.getInstance().screen instanceof com.comedymonkey.aetheris.integration.menus.AetherisPlayScreen play)
+				play.startAddingServer();
+			return Minecraft.getInstance().screen;
+		}),
+		java.util.Map.entry("play-direct", () -> {
+			if (Minecraft.getInstance().screen instanceof com.comedymonkey.aetheris.integration.menus.AetherisPlayScreen play)
+				play.startDirectJoin();
+			return Minecraft.getInstance().screen;
+		}),
+		java.util.Map.entry("create-loading", () -> {
+			net.minecraft.client.gui.screens.worldselection.CreateWorldScreen.openFresh(Minecraft.getInstance(), null);
+			return Minecraft.getInstance().screen;
+		}),
+		java.util.Map.entry("create-game", () -> Minecraft.getInstance().screen),
+		createSection("create-world", com.comedymonkey.aetheris.integration.menus.AetherisCreateWorldScreen.Section.WORLD),
+		createSection("create-rules", com.comedymonkey.aetheris.integration.menus.AetherisCreateWorldScreen.Section.RULES),
+		createSection("create-packs", com.comedymonkey.aetheris.integration.menus.AetherisCreateWorldScreen.Section.DATA_PACKS),
+		createSection("create-experiments", com.comedymonkey.aetheris.integration.menus.AetherisCreateWorldScreen.Section.EXPERIMENTS),
 		java.util.Map.entry("progress", () -> {
 			net.minecraft.client.gui.screens.ProgressScreen progress = new net.minecraft.client.gui.screens.ProgressScreen(false);
 			progress.progressStartNoAbort(net.minecraft.network.chat.Component.translatable("menu.savingLevel"));
@@ -85,6 +108,17 @@ final class DevScreenshots {
 			progress.progressStagePercentage(42);
 			return progress;
 		}));
+
+	/** A picture of the Create world screen at a section (the screen shown, whatever it is, when it is not that screen). */
+	private static java.util.Map.Entry<String, java.util.function.Supplier<net.minecraft.client.gui.screens.Screen>> createSection(String name,
+		com.comedymonkey.aetheris.integration.menus.AetherisCreateWorldScreen.Section section) {
+		return java.util.Map.entry(name, () -> {
+			if (Minecraft.getInstance().screen instanceof com.comedymonkey.aetheris.integration.menus.AetherisCreateWorldScreen create)
+				create.show(section);
+			return Minecraft.getInstance().screen;
+		});
+	}
+
 	/** Whether to stand some entities in front of the player ({@code -Daetheris.devEntities=true}). */
 	private static final boolean ENTITIES = Boolean.getBoolean("aetheris.devEntities");
 	/** Which way to turn the player before the pictures, as "yaw,pitch" ({@code -Daetheris.devLook}), or null. */
@@ -258,7 +292,11 @@ final class DevScreenshots {
 		} else if (menusStage <= 2 * MENU_SCREENS.size() && now >= readyAt) {
 			// each screen in turn: opened, then a little later its picture taken
 			var screen = MENU_SCREENS.get((menusStage - 1) / 2);
-			if ((menusStage - 1) % 2 == 0)
+			boolean open = (menusStage - 1) % 2 == 0;
+			// (moved on first: opening a screen can draw frames before it returns, as Create world's loading screen does)
+			readyAt = now + 600_000_000L;
+			menusStage++;
+			if (open)
 				mc.setScreen(screen.getValue().get());
 			else {
 				LOGGER.info("Menus picture {}: {}{}", screen.getKey(), mc.screen == null ? "nothing" : mc.screen.getClass().getName(),
@@ -271,8 +309,6 @@ final class DevScreenshots {
 								widget.getWidth(), widget.getHeight());
 				grab(mc, "menus-" + screen.getKey());
 			}
-			readyAt = now + 600_000_000L;
-			menusStage++;
 		} else if (menusStage == 2 * MENU_SCREENS.size() + 1 && now >= readyAt) {
 			mc.setScreen(null);
 			LOGGER.info("Development screenshots saved");

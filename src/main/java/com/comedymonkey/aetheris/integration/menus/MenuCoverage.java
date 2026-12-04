@@ -51,7 +51,12 @@ public final class MenuCoverage {
 		SCREENS + "options.controls.ControlsScreen", SCREENS + "options.controls.KeyBindsScreen", SCREENS + "options.FontOptionsScreen",
 		SCREENS + "options.LanguageSelectScreen", SCREENS + "options.MouseSettingsScreen", SCREENS + "options.OnlineOptionsScreen",
 		SCREENS + "options.SkinCustomizationScreen", SCREENS + "options.SoundOptionsScreen", SCREENS + "telemetry.TelemetryInfoScreen",
-		SCREENS + "CreditsAndAttributionScreen");
+		SCREENS + "CreditsAndAttributionScreen",
+		// batch 4: the one Play screen (Worlds, with the edit form; Servers, with the add, edit and direct join forms) and
+		// the Create world screen (with its game rules, data packs and experiments as sections)
+		SCREENS + "worldselection.SelectWorldScreen", SCREENS + "worldselection.EditWorldScreen", SCREENS + "multiplayer.JoinMultiplayerScreen",
+		SCREENS + "EditServerScreen", SCREENS + "DirectJoinServerScreen", SCREENS + "worldselection.CreateWorldScreen",
+		SCREENS + "worldselection.EditGameRulesScreen", SCREENS + "worldselection.ExperimentsScreen", NEOFORGE + "ScrollableExperimentsScreen");
 
 	/** The game's layout kept, its panel and buttons in Aetheris's look. */
 	public static final Set<String> RESTYLED = Set.of(SCREENS + "AccessibilityOnboardingScreen", SCREENS + "DemoIntroScreen", SCREENS + "ConnectScreen",
