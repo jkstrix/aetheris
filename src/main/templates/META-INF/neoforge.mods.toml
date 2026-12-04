@@ -8,6 +8,8 @@ version = "${mod_version}"
 displayName = "${mod_name}"
 authors = "${mod_authors}"
 description = '''${mod_description}'''
+# The mod's icon in the Mods screen, at the root of the resources (the project pages' 512 px copy is docs/branding)
+logoFile = "aetheris_logo.png"
 
 [[mixins]]
 config = "${mod_id}.mixins.json"
