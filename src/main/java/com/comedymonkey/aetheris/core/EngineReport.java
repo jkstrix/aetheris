@@ -20,35 +20,6 @@ import com.comedymonkey.aetheris.terrain.TerrainStreamer;
 public final class EngineReport {
 	private EngineReport() {}
 
-	/**
-	 * The few figures worth watching while playing: who is rendering, the frame time, and what the engine's terrain pass
-	 * costs. Short on purpose: drawing text costs time every frame, and the full report costs about a millisecond.
-	 *
-	 * @param enabled whether the player has the engine switched on
-	 */
-	public static List<String> brief(EngineController controller, boolean enabled) {
-		Engine engine = controller.engine();
-		if (engine == null)
-			return lines(controller, enabled);
-		List<String> lines = new ArrayList<>();
-		FrameTimeHistogram frames = engine.frameTimes();
-		lines.add(String.format(Locale.ROOT, "Aetheris: %.2f ms (%.0f fps), 99th %.2f ms", frames.percentileMillis(0.5), frames.medianFps(),
-			frames.percentileMillis(0.99)));
-		var renderer = engine.terrainRenderer();
-		double cpu = 0, gpu = 0;
-		for (int stage = 0; stage < 8; stage++) {
-			cpu += renderer.timings().cpuMillis(stage);
-			gpu += renderer.timings().gpuMillis(stage);
-		}
-		lines.add(String.format(Locale.ROOT, "terrain: %d of %d solid sections, %d blended; %.2f ms CPU, %.2f ms GPU",
-			renderer.solidDrawnFirstPass() + renderer.solidDrawnSecondPass(), renderer.solidSections(), renderer.sectionsDrawn(), cpu, gpu));
-		// (the whole frame's totals by kind, once there are any: WholeFrame)
-		String whole = WholeFrame.summary();
-		if (whole != null)
-			lines.add(whole);
-		return lines;
-	}
-
 	/** @param enabled whether the player has the engine switched on */
 	public static List<String> lines(EngineController controller, boolean enabled) {
 		List<String> lines = new ArrayList<>();

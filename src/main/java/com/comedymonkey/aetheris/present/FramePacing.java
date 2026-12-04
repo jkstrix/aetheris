@@ -58,6 +58,8 @@ final class FramePacing {
 
 	/** A frame was presented at {@code now}. */
 	synchronized void shown(long now, boolean wasGenerated) {
+		// (and for the frame time graph, every frame shown: generated ones count in its frame rate)
+		com.comedymonkey.aetheris.diag.FrameTimeGraph.SHOWN.presented(now, wasGenerated);
 		roll(now);
 		shown++;
 		if (wasGenerated)

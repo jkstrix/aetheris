@@ -406,7 +406,7 @@ public final class SettingsModel {
 
 	private void advanced() {
 		Section here = Section.ADVANCED;
-		add(Setting.choice(here, "overlay", store -> List.of(choice("hidden"), choice("summary"), choice("fullReport")), SettingStore::overlay,
+		add(Setting.choice(here, "overlay", store -> List.of(choice("hidden"), choice("frameTimeGraph"), choice("fullReport")), SettingStore::overlay,
 			SettingStore::setOverlay).resetBy(store -> store.setOverlay(0)));
 		add(Setting.steps(here, "vramBudget", VRAM_BUDGET_MB, new int[] {0, 4096, 6144, 8192, 12288, 16384, 24576},
 			mb -> mb == 0 ? choice("auto") : Text.of(VALUE + "gigabytes", mb / 1024)));
