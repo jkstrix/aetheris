@@ -89,6 +89,18 @@ public final class NetherAtmosphere implements AutoCloseable {
 	 * float scene holding light (the default); without it, it is not laid on.
 	 */
 	public static final boolean GRADE = part("aetheris.netherGrade");
+	/**
+	 * The layered atmosphere ({@code -Daetheris.netherLayered=true}, off until the owner has seen it; the owner's brief of
+	 * 2026-12-04: "the atmosphere currently behaves like a uniform orange fog volume ... the goal is making the environment
+	 * feel hostile"). In the Nether's air (lib/nether_air.glsl): the ash a thin charcoal and deep maroon, darker and greyer
+	 * with distance into purple-black; lava's light in the air gathered close round the lava, so caverns away from it stay
+	 * dark; smoke lying under the roof and in a layer over lava seas, lit from below; and the air laid over distant lava
+	 * too, so a lava sea no longer stands out of the haze with a hard edge. Lava then darkens with distance, through the
+	 * air and the fog, but always keeps a faint glow (the owner: "Dark with distance but lava should still glow faint through
+	 * the fog, but the light getting fainter as it gets further away"); near the eye nothing lies over it, and lava's own
+	 * surface and colours are as they are.
+	 */
+	public static final boolean LAYERED = Boolean.getBoolean("aetheris.netherLayered");
 	/** How far up over lava, and to each side, the regions that may be bent reach in the Nether with the heat shimmer, in blocks. */
 	static final float BEND_UP = 12, BEND_ASIDE = 3;
 
@@ -178,6 +190,9 @@ public final class NetherAtmosphere implements AutoCloseable {
 			parts.add("NETHER_AIR");
 		if (HEAT && SHIMMER)
 			parts.add("NETHER_SHIMMER");
+		// (lava fades a little into the fog with distance, keeping a faint glow)
+		if (AIR && LAYERED)
+			parts.add("NETHER_LAYERED");
 		return parts.toArray(String[]::new);
 	}
 
@@ -188,7 +203,7 @@ public final class NetherAtmosphere implements AutoCloseable {
 
 	/** The parts the laying of the light in the air over the frame by depth (sky/air_over.frag) is built with in the Nether. */
 	static String[] airOverParts() {
-		return AIR ? new String[] {"NETHER_AIR"} : new String[0];
+		return !AIR ? new String[0] : LAYERED ? new String[] {"NETHER_AIR", "NETHER_LAYERED"} : new String[] {"NETHER_AIR"};
 	}
 
 	/** The defines the Nether's air is built with (sky/volumetric.frag), without the float scene's. */
@@ -199,6 +214,8 @@ public final class NetherAtmosphere implements AutoCloseable {
 		// (the smoke rises where the heat volume says the air is hot)
 		if (HEAT && SMOKE)
 			parts.add("NETHER_SMOKE");
+		if (LAYERED)
+			parts.add("NETHER_LAYERED");
 		return defines(Map.of("AIR_WITHOUT_SUN", ""), parts.toArray(String[]::new));
 	}
 

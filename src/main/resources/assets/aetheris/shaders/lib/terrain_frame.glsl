@@ -351,6 +351,10 @@ float fogDistance(vec3 position) {
 bool netherLavaGlows = false;
 // What the fog leaves of lava's red, green and blue where it is complete: a little of the green and blue, no more.
 const vec3 NETHER_LAVA_IN_FOG = vec3(1.0, 0.9, 0.8);
+#ifdef NETHER_LAYERED
+// With the layered atmosphere, the most of lava the fog takes: the rest glows through it.
+const float NETHER_LAVA_FOG_MOST = 0.6;
+#endif
 
 #endif
 // The game's fog (fog.glsl, linear_fog).
@@ -359,8 +363,15 @@ vec3 applyFog(vec3 color, float fromCamera) {
 		return color;
 	float amount = fromCamera < uFogParams.y ? smoothstep(uFogParams.x, uFogParams.y, fromCamera) : 1.0;
 #ifdef NETHER_AIR
+#ifdef NETHER_LAYERED
+	// (with the layered atmosphere lava darkens into the fog with distance as all else does, but never all the way: it keeps
+	// a faint glow, fainter the farther; lib/nether_air.glsl)
+	if (netherLavaGlows)
+		return mix(color, uFogColor.rgb, amount * uFogColor.a * NETHER_LAVA_FOG_MOST);
+#else
 	if (netherLavaGlows)
 		return color * mix(vec3(1.0), NETHER_LAVA_IN_FOG, amount * uFogColor.a);
+#endif
 #endif
 	return mix(color, uFogColor.rgb, amount * uFogColor.a);
 }
