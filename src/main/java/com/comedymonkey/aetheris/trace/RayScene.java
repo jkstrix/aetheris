@@ -152,6 +152,14 @@ final class RayScene {
 	// At the limit the shapes and the moving structures keep their places and the farthest sections are left out:
 	// sectionsLeftOut)
 	static final int MOST_INSTANCES = 65536, MOST_BUILDS_A_FRAME = 96, FRAMES = 3;
+	/**
+	 * How long a frame's recording of builds may go on after its first, in nanoseconds ({@code -Daetheris.tracerBuildMillis},
+	 * 1 ms): what is left waits for the next frame. Chunks arriving as the player moves brought dozens of sections at once,
+	 * recorded in one frame (asking the driver each one's sizes, making each), and were among the hitches as chunks load
+	 * (the owner, 2026-12-04). New sections' structures come a few frames later; the sun's rays meanwhile pass through
+	 * them, far out at the edge of the loaded world.
+	 */
+	static final long BUILD_NANOS = (long) (Double.parseDouble(System.getProperty("aetheris.tracerBuildMillis", "1.0")) * 1.0e6);
 	static final int USE_BUILD_INPUT = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 	/**
 	 * What the geometry arena's shared buffers are for, on the Vulkan side: built from and read by address here; drawn
@@ -2128,11 +2136,15 @@ final class RayScene {
 			VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
 			long staged = 0, scratched = 0;
 			int count = 0, farTriangles = 0;
+			long began = System.nanoTime();
 			building:
 			// (far terrain's patches last, and no more of them a frame than FAR_TRIANGLES_A_FRAME, but always one)
 			for (StructureBook<Source, Held> book : List.of(sections, moving, far)) {
 				StructureBook.Pending<Source> next;
 				while (count < most && (next = book.nextPending()) != null) {
+					// (the frame's time for recording builds spent: the rest next frame, but always one)
+					if (count > 0 && System.nanoTime() - began > BUILD_NANOS)
+						break building;
 					Source source = next.payload();
 					int stagingRoom = room(staged, source.bytes(), stagingSlot, count == 0);
 					if (stagingRoom == ROOM_LATER)
