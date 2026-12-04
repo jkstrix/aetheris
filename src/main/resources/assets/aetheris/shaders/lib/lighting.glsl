@@ -1017,6 +1017,10 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 	float tilted = faceUnknown ? 1.0 : max(dot(normal, faceNormal), 0.3);
 	around *= mix(1.0, tilted * tilted, 0.7);
 	vec3 fill = scatters * (around + tracedBounce) * material.z;
+#ifdef NETHER_DARK
+	// (in the Nether with its atmosphere, the ground's own faint glow, which no shade takes: lib/nether.glsl)
+	fill += netherGlow(albedo);
+#endif
 
 	// the surroundings, mirrored: for a metal in its own colour at every angle, for anything else faintly straight on
 	// and strongly edge-on

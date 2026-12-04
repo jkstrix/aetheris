@@ -21,12 +21,21 @@ bool netherMolten(float blue) {
 // ---- N1. Darkness and lava light
 //
 // The game's lightmap in the Nether has a floor: its ambient light leaves every place no light reaches a flat grey, and
-// with every face shaded alike that is most of what makes the Nether look flat and bright. Most of that floor is taken
-// away, and what is kept is netherrack's own faint glow, a dull warm red, so nothing is wholly unseen (the owner,
-// 2026-12-03: "not too dark as you can't see, netherrack does faintly glow after all"). A creature past lava's light
-// still reads as a shape against it, and by its own glow where it has one (integration.CreatureLights).
-const float NETHER_FLOOR_TAKEN = 0.65;
-const vec3 NETHER_FLOOR_GLOW = vec3(1.30, 0.80, 0.62);
+// with every face shaded alike that is most of what makes the Nether look flat and bright. Some of that floor is taken
+// away, and what is kept is warmer. And the Nether's ground glows faintly with a light of its own (netherGlow), so no
+// surface ever goes near black and netherrack always reads, dim and moody, even far from any lava or torch (the owner,
+// 2026-12-03: "not too dark as you can't see, netherrack does faintly glow after all"; 2026-12-04, of a tunnel nearly
+// black at the first floor of a third: "Netherrack should glow slightly so you should never be in the pitch black"). A
+// creature past lava's light still reads as a shape, and by its own glow where it has one (integration.CreatureLights).
+const float NETHER_FLOOR_TAKEN = 0.4;
+const vec3 NETHER_FLOOR_GLOW = vec3(1.20, 0.88, 0.75);
+// The ground's own glow: how much light it gives itself, as a share of plain light (the Nether's red stone the most,
+// netherrack, nether bricks, crimson nylium; other ground half as much), and its warm colour.
+const float NETHER_GLOW = 0.22, NETHER_GLOW_OTHER = 0.5;
+const vec3 NETHER_GLOW_TINT = vec3(1.15, 0.85, 0.75);
+// Set by the lighting pass for the terrain it lights (terrain/resolve.frag): the ground glows, and nothing else does (not
+// the creatures and things the relight lights, nor far water).
+bool netherOwnGlow = false;
 // Block light falls away faster than the game's levels have it: what is above the floor is taken by this power of the
 // level's share of full light, so it is bright near a light and goes quickly past it.
 const float NETHER_FALLOFF = 1.5;
@@ -44,6 +53,16 @@ vec3 netherDarkBlocks(vec3 fromBlocks, vec3 none, float level) {
 	vec3 above = max(fromBlocks - none, vec3(0.0)) * pow(clamp(level / 15.0, 0.0, 1.0), NETHER_FALLOFF);
 	vec3 kept = none * (1.0 - NETHER_FLOOR_TAKEN) * NETHER_FLOOR_GLOW;
 	return mix(fromBlocks, kept + above, dark);
+}
+
+// The light a surface of the Nether's ground gives itself, from its own colour (linear): a faint warm glow, the most for
+// the red stone the Nether is made of (red well over green and blue). With Night Vision it goes as the darkness does
+// (uNether.y), so the picture is then the game's own.
+vec3 netherGlow(vec3 albedo) {
+	if (!netherOwnGlow)
+		return vec3(0.0);
+	float red = smoothstep(0.25, 0.6, (albedo.r - max(albedo.g, albedo.b)) / max(albedo.r, 1.0e-3));
+	return albedo * NETHER_GLOW_TINT * (NETHER_GLOW * mix(NETHER_GLOW_OTHER, 1.0, red) * uNether.y);
 }
 
 // How much more quickly lava's light falls away with distance in the Nether than a lamp's usual 1 / (1 + 0.08 d²): it is

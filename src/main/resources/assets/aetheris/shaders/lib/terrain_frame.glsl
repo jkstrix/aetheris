@@ -209,9 +209,6 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// The heat volume's window (terrain.HeatVolume): xyz where its lowest corner is, in blocks from the camera's block; w: 1
 	// to draw it over the terrain in false colour (-Daetheris.netherHeatShown)
 	vec4 uNetherVolume;
-	// rgb: the game's own fog colour, before the Nether's far colour took its place in uFogColor (integration.GameFog), which
-	// lava is fogged with as it always was
-	vec4 uNetherFog;
 	// The tall lava falls nearest the camera, as landmarks (integration.NetherFalls): xyz the middle of each one's foot, in
 	// blocks from the camera's block; w its height. As many as uNether.w says.
 	vec4 uNetherFalls[16];
@@ -326,9 +323,15 @@ float fogDistance(vec3 position) {
 }
 
 #ifdef NETHER_AIR
-// In the Nether with its atmosphere the game's fog has the Nether's far colour (integration.GameFog); a pass that fogs lava
-// sets this for it, and lava is fogged with the game's own colour, exactly as it was (terrain/resolve.frag).
-bool netherGameFog = false;
+// In the Nether with its atmosphere the game's fog has the Nether's far colour, dark maroon to purple-black
+// (integration.GameFog). Lava gives light: it is not faded into that, nor darkened by it, at any distance it is drawn, but
+// glows through the fog at its own brightness, as bright far off as on the move close by, taking at most a slight warmth
+// with the fog's amount (the owner, 2026-12-04, of a fall gone dark in the fog: "Falling lava should never be in
+// silhouette", "it should be bright"). A pass that fogs lava sets this for it (terrain/resolve.frag, by the G-buffer's
+// mark); lava's own colours, its pattern on top and on the move, are as lib/lava.glsl makes them.
+bool netherLavaGlows = false;
+// What the fog leaves of lava's red, green and blue where it is complete: a little of the green and blue, no more.
+const vec3 NETHER_LAVA_IN_FOG = vec3(1.0, 0.9, 0.8);
 
 #endif
 // The game's fog (fog.glsl, linear_fog).
@@ -337,8 +340,8 @@ vec3 applyFog(vec3 color, float fromCamera) {
 		return color;
 	float amount = fromCamera < uFogParams.y ? smoothstep(uFogParams.x, uFogParams.y, fromCamera) : 1.0;
 #ifdef NETHER_AIR
-	if (netherGameFog)
-		return mix(color, uNetherFog.rgb, amount * uFogColor.a);
+	if (netherLavaGlows)
+		return color * mix(vec3(1.0), NETHER_LAVA_IN_FOG, amount * uFogColor.a);
 #endif
 	return mix(color, uFogColor.rgb, amount * uFogColor.a);
 }

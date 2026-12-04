@@ -31,8 +31,9 @@ import com.comedymonkey.aetheris.shader.GlslPreprocessor;
 public final class NetherAtmosphere implements AutoCloseable {
 	/**
 	 * N1, darkness and lava light ({@code -Daetheris.netherDark}): the engine's share of the lightmap's floor is taken
-	 * down, so what no light reaches is dark rather than grey, keeping a faint warm glow of netherrack's own (the owner,
-	 * 2026-12-03: "not too dark as you can't see, netherrack does faintly glow after all"); block light falls away faster
+	 * down and warmed, and the ground glows faintly with a warm light of its own, netherrack the most, so the Nether is dim
+	 * and moody but nothing goes near black (the owner, 2026-12-03: "not too dark as you can't see, netherrack does faintly
+	 * glow after all"; 2026-12-04: "Netherrack should glow slightly so you should never be in the pitch black"); block light falls away faster
 	 * than the game's levels; lava's light falls off faster and turns from gold to orange to red as it travels; automatic
 	 * exposure does not open up past the night's exposure (integration.AutoExposure). Lava's own pixels, which light
 	 * themselves, are not touched. Night Vision takes the darkness back. lib/nether.glsl, lib/lighting.glsl.
@@ -52,8 +53,8 @@ public final class NetherAtmosphere implements AutoCloseable {
 	 * (lib/air_without_sun.glsl) with the Nether's own air (lib/nether_air.glsl): ash haze thicker low down in slow drifts,
 	 * its colour going with distance to the Nether's far colour; the lava light the heat volume holds caught in it, patchy,
 	 * white-gold to orange to crimson; hot air thicker. The game's fog keeps its reach and takes the far colour, tinted by the
-	 * biome (integration.GameFog), lava being fogged with the game's own colour as before. Nothing is laid over lava
-	 * (sky/air_over.frag's Nether variant). Read with the setting Light in the Air, as the walk under a sun is.
+	 * biome (integration.GameFog); lava is not faded into it but glows through the fog at its own brightness, out to where
+	 * it is drawn (lib/terrain_frame.glsl, applyFog). Nothing is laid over lava (sky/air_over.frag's Nether variant). Read with the setting Light in the Air, as the walk under a sun is.
 	 */
 	public static final boolean AIR = part("aetheris.netherAir");
 	/**
@@ -134,8 +135,6 @@ public final class NetherAtmosphere implements AutoCloseable {
 	private HeatVolume heat;
 	/** The Nether's air (N3), for the frame and for the float scene, made with the variants; null before, or with its switch off. */
 	private GpuProgram air, airScene;
-	/** The game's own fog colour, which lava is fogged with (uNetherFog). */
-	private float fogRed, fogGreen, fogBlue;
 	/** The falls given as landmarks (N4), nearest first: x, y, z of each one's foot in the world, and its height; and how many. */
 	private final double[] falls = new double[FALLS * 4];
 	private int fallCount;
@@ -243,9 +242,6 @@ public final class NetherAtmosphere implements AutoCloseable {
 		}
 		on = built && settings.netherAtmosphere() && settings.nether() && settings.engineLighting();
 		dark = DARK ? 1 - settings.nightVision() : 0;
-		fogRed = settings.netherFogRed();
-		fogGreen = settings.netherFogGreen();
-		fogBlue = settings.netherFogBlue();
 	}
 
 	/** Whether the Nether's look is drawn this frame. */
@@ -313,7 +309,6 @@ public final class NetherAtmosphere implements AutoCloseable {
 				.putFloat(FrameUniforms.NETHER_FALLS + i * 16 + 8, (float) (falls[i * 4 + 2] - cameraBlockZ)).putFloat(FrameUniforms.NETHER_FALLS + i * 16 + 12, (float) falls[i * 4 + 3]);
 		u.putFloat(FrameUniforms.NETHER_VOLUME, volume ? heat.originX(cameraBlockX) : 0).putFloat(FrameUniforms.NETHER_VOLUME + 4, volume ? heat.originY(cameraBlockY) : 0)
 			.putFloat(FrameUniforms.NETHER_VOLUME + 8, volume ? heat.originZ(cameraBlockZ) : 0).putFloat(FrameUniforms.NETHER_VOLUME + 12, volume && HEAT_SHOWN ? 1 : 0);
-		u.putFloat(FrameUniforms.NETHER_FOG, fogRed).putFloat(FrameUniforms.NETHER_FOG + 4, fogGreen).putFloat(FrameUniforms.NETHER_FOG + 8, fogBlue).putFloat(FrameUniforms.NETHER_FOG + 12, 0);
 	}
 
 	@Override

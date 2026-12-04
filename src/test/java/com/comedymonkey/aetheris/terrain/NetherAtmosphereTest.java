@@ -141,6 +141,30 @@ class NetherAtmosphereTest {
 		compiles("sky/air_over.frag", NetherAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of()), NetherAtmosphere.airOverParts()));
 	}
 
+	/**
+	 * Lava glows through the Nether's fog at its own brightness, top and falls alike, at every distance it is drawn (the
+	 * owner, 2026-12-04: "Falling lava should never be in silhouette", "the lava top should never fade to dark"): the fog
+	 * takes from a lava pixel at most a little of its green and blue, never mixes it towards the dark far colour, and a lava
+	 * pixel past the fog's end is lit, not painted the fog's colour. And the ground glows faintly, never pitch black.
+	 */
+	@Test
+	void lavaGlowsThroughTheFogAndTheGroundNeverGoesBlack() throws IOException {
+		String frame = Files.readString(GlslCompiling.ROOT.resolve("lib/terrain_frame.glsl")).replaceAll("\\s+", " ");
+		assertTrue(frame.contains("if (netherLavaGlows) return color * mix(vec3(1.0), NETHER_LAVA_IN_FOG, amount * uFogColor.a);"));
+		assertTrue(frame.contains("const vec3 NETHER_LAVA_IN_FOG = vec3(1.0, 0.9, 0.8);"));
+		String resolve = Files.readString(GlslCompiling.ROOT.resolve("terrain/resolve.frag")).replaceAll("\\s+", " ");
+		assertTrue(resolve.contains("netherLavaGlows = lightData.z > 0.998;"));
+		assertTrue(resolve.contains("if (fromCamera >= uFogParams.y && uFogColor.a >= 1.0 && !lookSubmerged() && !netherLavaGlows)"));
+		assertTrue(resolve.contains("netherOwnGlow = true;"));
+		String nether = Files.readString(GlslCompiling.ROOT.resolve("lib/nether.glsl")).replaceAll("\\s+", " ");
+		assertTrue(nether.contains("const float NETHER_GLOW = 0.22, NETHER_GLOW_OTHER = 0.5;"));
+		// (and nothing of the air, the smoke or the falls' glow is laid over lava, nor the grade on it)
+		assertTrue(Files.readString(GlslCompiling.ROOT.resolve("lib/nether_air.glsl")).replaceAll("\\s+", " ")
+			.contains("if (!line.sky && texelFetch(uTerrainLight, line.frame, 0).z > 0.998 && texelFetch(uTerrainDepth, line.frame, 0).r < 1.0) return vec4(0.0);"));
+		assertTrue(Files.readString(GlslCompiling.ROOT.resolve("sky/air_over.frag")).replaceAll("\\s+", " ").contains("> 0.998 && texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0) fragColor = vec4(0.0);"));
+		assertTrue(nether.contains("if (amount <= 0.0 || netherUngraded) return s;"));
+	}
+
 	/** The Nether's grade (N7): where the float scene is made the finished picture, for the frame and for what is brought up to the window's size. */
 	@Test
 	void theGradesPassesCompile() {
