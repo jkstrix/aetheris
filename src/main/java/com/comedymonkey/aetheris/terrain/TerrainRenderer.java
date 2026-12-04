@@ -837,6 +837,12 @@ public final class TerrainRenderer implements AutoCloseable {
 		// (each pass that lights surfaces built again for the End with its atmosphere, the first time the setting is on:
 		// EndAtmosphere; the water and glass of the blended pass with the rest, so they are lit as the ground is)
 		String[] endLighting = EndAtmosphere.lightingParts();
+		// (and for the Nether with its atmosphere, so that glass and water there have its darkness floor and netherrack's
+		// glow as the ground has, not the game's own floor: the owner, 2026-12-04)
+		String[] netherLighting = NetherAtmosphere.lightingParts();
+		nether.register(forwardProgram, netherLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, Nether",
+			GlslPreprocessor.process("terrain/forward.vert", shaders, NetherAtmosphere.defines(Map.of())).source(),
+			GlslPreprocessor.process("terrain/forward.frag", shaders, NetherAtmosphere.defines(forwardDefines(), netherLighting)).source())));
 		end.register(forwardProgram, endLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, End",
 			GlslPreprocessor.process("terrain/forward.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
 			GlslPreprocessor.process("terrain/forward.frag", shaders, EndAtmosphere.defines(forwardDefines(), endLighting)).source())));
@@ -898,6 +904,9 @@ public final class TerrainRenderer implements AutoCloseable {
 			nether.register(resolveSceneProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, Nether",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withScene(resolveDefines()), resolveNether)).source())));
+			nether.register(forwardSceneProgram, netherLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, float scene, Nether",
+				GlslPreprocessor.process("terrain/forward.vert", shaders, NetherAtmosphere.defines(Map.of())).source(),
+				GlslPreprocessor.process("terrain/forward.frag", shaders, NetherAtmosphere.defines(forwardSceneDefines(forwardDefines()), netherLighting)).source())));
 			end.register(forwardSceneProgram, endLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, float scene, End",
 				GlslPreprocessor.process("terrain/forward.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
 				GlslPreprocessor.process("terrain/forward.frag", shaders, EndAtmosphere.defines(forwardSceneDefines(forwardDefines()), endLighting)).source())));
@@ -2424,7 +2433,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.clearColor(blendedTarget, 1, 0, 0, 0, 0);
 			target = blendedTarget;
 		}
-		submit(target, end.swap(scene ? forwardSceneProgram : forwardProgram), scene ? lookTable.with(textures) : textures, DrawState.TRANSLUCENT, false);
+		submit(target, end.swap(nether.swap(scene ? forwardSceneProgram : forwardProgram)), scene ? lookTable.with(textures) : textures, DrawState.TRANSLUCENT, false);
 		// the blended quads of moving structures after the terrain's, ordered among themselves (the two are ordered by
 		// layer, as the terrain's and the game's are; with the table where theirs is built for the float scene, as the terrain's)
 		structures.drawBlended(target, scene ? lookTable.with(textures) : textures, uniforms, steady(view), view.cameraX(), view.cameraY(), view.cameraZ(), scene);

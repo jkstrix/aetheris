@@ -135,6 +135,10 @@ class NetherAtmosphereTest {
 		for (Map<String, String> usual : List.of(Map.<String, String>of(), Map.of("LIGHT_AROUND", ""), Map.of("FOREIGN_COPY", ""), Map.of("FOREIGN_COPY", "", "LIGHT_AROUND", ""),
 			Map.of("FAR_SHADOWS", "", "FAR_SHADOW_UNIT", "13"), TerrainRenderer.withSceneFloat(Map.of()), TerrainRenderer.withSceneLight(Map.of("LIGHT_AROUND", ""))))
 			compiles("foreign/light.frag", NetherAtmosphere.defines(usual, lighting));
+		// the blended pass (glass and water), lit with the Nether's darkness floor as the ground is
+		compiles("terrain/forward.vert", NetherAtmosphere.defines(Map.of()));
+		for (Map<String, String> usual : List.of(TerrainRenderer.forwardDefines(), TerrainRenderer.forwardSceneDefines(TerrainRenderer.forwardDefines())))
+			compiles("terrain/forward.frag", NetherAtmosphere.defines(usual, lighting));
 		// the heat volume's step (N2)
 		compiles("nether/heat.comp", Map.of());
 		// the Nether's air (N3), drawn without the sun, for the frame and for the float scene, with the heat volume and without
