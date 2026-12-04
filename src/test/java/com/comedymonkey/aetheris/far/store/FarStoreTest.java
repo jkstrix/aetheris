@@ -539,6 +539,89 @@ class FarStoreTest {
 		}
 	}
 
+	/**
+	 * The same, harder and many times over, for the race it found (FarStore.build: a coarser tile made between a child's
+	 * tile being numbered and being seen took itself to hold it): twenty runs of 48 threads with every core kept busy
+	 * besides, each run in a store of its own, every coarser tile checked against the latest of its children after each. Run only with the environment's
+	 * AETHERIS_STRESS set (it takes a minute or more): {@code AETHERIS_STRESS=1 ./gradlew test --tests '*FarStoreTest.underStress*'}.
+	 */
+	@Test
+	void underStressTheCoarserTilesHoldTheLatestOfEveryChild() throws Exception {
+		org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("AETHERIS_STRESS") != null, "AETHERIS_STRESS not set");
+		int runs = 20, threads = 48, keys = 300, rounds = 3000;
+		// (every core kept busy as well, as in a full build, where it was seen: threads are then put off mid-step)
+		java.util.concurrent.atomic.AtomicBoolean loading = new java.util.concurrent.atomic.AtomicBoolean(true);
+		for (int i = 0; i < Runtime.getRuntime().availableProcessors(); i++) {
+			Thread busy = new Thread(() -> {
+				long spin = 0;
+				while (loading.get())
+					spin += System.nanoTime() & 1;
+				if (spin == 42)
+					System.out.print("");
+			});
+			busy.setDaemon(true);
+			busy.start();
+		}
+		// (and the moment between a tile's numbering and its being seen widened now and then, where the race was)
+		FarStore.numberedPause = () -> {
+			if (java.util.concurrent.ThreadLocalRandom.current().nextInt(50) == 0)
+				try {
+					Thread.sleep(1);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+		};
+		try {
+		for (int run = 0; run < runs; run++) {
+			Path folder = Files.createDirectory(directory.resolve("run" + run));
+			AtomicReference<Throwable> failure = new AtomicReference<>();
+			long[][] sent = new long[threads][keys];
+			try (FarStore store = FarStore.open(folder, 4, 300_000)) {
+				CountDownLatch done = new CountDownLatch(threads);
+				for (int t = 0; t < threads; t++) {
+					int thread = t, seed = run * 1000 + t;
+					new Thread(() -> {
+						try {
+							Random random = new Random(seed);
+							for (int round = 0; round < rounds; round++) {
+								int which = random.nextInt(keys);
+								FarTileKey key = chunk(which % 20 - 10, which / 20 - 7);
+								if (random.nextInt(2) == 0) {
+									long stamp = 1 + random.nextInt(100);
+									store.accept(Terrains.tile(key, stamp, FarTile.KIND_SEEN, (x, z) -> Terrains.ground(100 + (int) stamp, Terrains.GRASS)));
+									sent[thread][which] = Math.max(sent[thread][which], stamp);
+								} else {
+									store.request(random.nextInt(4) == 0 ? new FarTileKey(1 + random.nextInt(8), 0, 0) : key).get(30, TimeUnit.SECONDS);
+								}
+							}
+						} catch (Throwable e) {
+							failure.compareAndSet(null, e);
+						} finally {
+							done.countDown();
+						}
+					}).start();
+				}
+				assertTrue(done.await(200, TimeUnit.SECONDS));
+				if (failure.get() != null)
+					throw new AssertionError(failure.get());
+				long[] latest = new long[keys];
+				for (long[] one : sent)
+					for (int i = 0; i < keys; i++)
+						latest[i] = Math.max(latest[i], one[i]);
+				store.settle();
+				try {
+					check(store, latest);
+				} catch (AssertionError e) {
+					throw new AssertionError("run " + run + ": " + e.getMessage(), e);
+				}
+			}
+		}
+		} finally {
+			loading.set(false);
+			FarStore.numberedPause = null;
+		}
+	}
+
 	private static void check(FarStore store, long[] latest) throws Exception {
 		for (int which = 0; which < latest.length; which++) {
 			FarTileKey key = chunk(which % 20 - 10, which / 20 - 7);

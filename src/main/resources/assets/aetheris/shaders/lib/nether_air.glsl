@@ -115,10 +115,41 @@ vec4 netherFalls(vec3 direction, float ends) {
 }
 #endif
 
+#ifdef NETHER_LAYERED
+// ---- The layered atmosphere (NetherAtmosphere.LAYERED; the owner's brief of 2026-12-04: not a uniform orange fog, but
+// air that feels hostile: dark, heavy and lit only round the lava)
+//
+// - The ash is a thin charcoal and deep maroon, darker and greyer with distance into the far purple-black, so the air is
+//   not warm where no lava lights it.
+// - Lava's light in the air is gathered close round the lava (the heat volume's light raised to NETHER_POOL): bright pools
+//   of white-gold, orange and crimson air over lava, falling away fast, and the caverns between left dark.
+// - Smoke lies in layers: under the Nether's roof in dark drifting masses, and in a band over lava seas, both lit from
+//   below by whatever lava light reaches them; the rising plumes (N4) as before.
+// - Lava is no longer kept out of the air: near the eye nothing lies over it, from NETHER_LAVA_CLEAR blocks the air comes
+//   over it, in full by NETHER_LAVA_UNDER, never hiding more than NETHER_LAVA_AIR_MOST of it, so far lava darkens into
+//   the air but keeps a faint glow (the owner: "Dark with distance but lava should still glow faint through the fog").
+//   Lava's own surface and colours are as they are.
+const float NETHER_LAYERED_ASH = 0.007;
+const vec3 NETHER_ASH_CHARCOAL = vec3(0.0060, 0.0034, 0.0036);
+const float NETHER_POOL = 2.5, NETHER_POOL_GLOW = 2.6;
+const float NETHER_CEILING_FROM = 92.0, NETHER_CEILING_FULL = 114.0, NETHER_CEILING_THICK = 0.030;
+const float NETHER_SEA_LEVEL = 31.0, NETHER_SEA_SMOKE_LOW = 9.0, NETHER_SEA_SMOKE_HIGH = 26.0, NETHER_SEA_SMOKE_THICK = 0.025;
+const vec3 NETHER_CHARCOAL_SMOKE = vec3(0.16, 0.13, 0.12);
+const float NETHER_LAVA_CLEAR = 16.0, NETHER_LAVA_UNDER = 48.0, NETHER_LAVA_AIR_MOST = 0.6;
+#endif
+
 vec4 dimensionAir(AirLine line) {
-	// (a line that ends on lava has nothing laid over it: the G-buffer's mark, as the heat shimmer knows lava)
-	if (!line.sky && texelFetch(uTerrainLight, line.frame, 0).z > 0.998 && texelFetch(uTerrainDepth, line.frame, 0).r < 1.0)
+	bool onLava = !line.sky && texelFetch(uTerrainLight, line.frame, 0).z > 0.998 && texelFetch(uTerrainDepth, line.frame, 0).r < 1.0;
+#ifdef NETHER_LAYERED
+	// (over lava, nothing near the eye; farther, the air comes over it: see above)
+	float overLava = onLava ? smoothstep(NETHER_LAVA_CLEAR, NETHER_LAVA_UNDER, line.away) : 1.0;
+	if (overLava <= 0.0)
 		return vec4(0.0);
+#else
+	// (a line that ends on lava has nothing laid over it: the G-buffer's mark, as the heat shimmer knows lava)
+	if (onLava)
+		return vec4(0.0);
+#endif
 	float strength = uDepthScale.z;
 	float far = min(line.away, NETHER_REACH);
 	// the far colour, as light (the fog's colour as the screen shows it, its curve undone near enough for dim colours)
@@ -126,6 +157,9 @@ vec4 dimensionAir(AirLine line) {
 	// the ash's own colour near by, tinted by the far colour's hue (each biome tints the ash: decision 1)
 	vec3 farHue = farLight / max(dot(farLight, vec3(0.299, 0.587, 0.114)), 1.0e-4);
 	vec3 ashNear = mix(NETHER_ASH_NEAR, NETHER_ASH_NEAR * farHue * 0.45, 0.35);
+#ifdef NETHER_LAYERED
+	ashNear = mix(NETHER_ASH_CHARCOAL, NETHER_ASH_CHARCOAL * farHue * 0.45, 0.35);
+#endif
 	// (scattered a little more strongly forwards of its way up from the lava below)
 	float forwards = lampScatter(-line.direction.y);
 	int steps = clamp(int(ceil(float(NETHER_STEPS) * pow(far / NETHER_REACH, 1.0 / 3.0))), 4, NETHER_STEPS);
@@ -143,14 +177,35 @@ vec4 dimensionAir(AirLine line) {
 #ifdef NETHER_HEAT
 		heat = netherHeat(point);
 #endif
+#ifdef NETHER_LAYERED
+		float density = NETHER_LAYERED_ASH * strength * netherAshAt(point, line.eye) * (1.0 + 3.0 * heat.y);
+#else
 		float density = NETHER_ASH * strength * netherAshAt(point, line.eye) * (1.0 + NETHER_HOT_AIR * heat.y);
+#endif
 		// the light, patchy and uneven: the haze it is caught in broken up by finer noise, drifting round a circle that
 		// comes back to where it began as the clock starts again (noise does not repeat)
 		vec3 world = cameraWorld(point);
 		float patches = skyNoise3((world + vec3(5.0 * sin(turn * 2.0), 0.0, 5.0 * cos(turn * 2.0))) / 6.5);
+#ifdef NETHER_LAYERED
+		vec3 lit = netherLavaHue(heat.x) * pow(max(heat.x, 0.0), NETHER_POOL) * NETHER_POOL_GLOW * forwards * (0.25 + 1.5 * patches * patches);
+		vec3 ash = mix(ashNear, farLight, smoothstep(12.0, 90.0, along));
+#else
 		vec3 lit = netherLavaHue(heat.x) * heat.x * NETHER_GLOW * forwards * (0.25 + 1.5 * patches * patches);
 		vec3 ash = mix(ashNear, farLight, smoothstep(16.0, 110.0, along));
+#endif
 		vec3 scattered = density * (lit + ash);
+#ifdef NETHER_LAYERED
+		// smoke in layers: under the roof, and in a band over lava seas, in slow masses, lit from below (see above)
+		float height = line.eye + point.y;
+		float masses = skyNoise3(world / vec3(18.0, 7.0, 18.0) + vec3(uHazeDrift.x, 0.0, uHazeDrift.y) * 0.3);
+		float ceiling = NETHER_CEILING_THICK * smoothstep(NETHER_CEILING_FROM, NETHER_CEILING_FULL, height) * smoothstep(0.35, 0.7, masses);
+		float aboveSea = height - NETHER_SEA_LEVEL;
+		float seaLayer = NETHER_SEA_SMOKE_THICK * smoothstep(NETHER_SEA_SMOKE_LOW, NETHER_SEA_SMOKE_LOW + 6.0, aboveSea)
+			* (1.0 - smoothstep(NETHER_SEA_SMOKE_HIGH - 6.0, NETHER_SEA_SMOKE_HIGH, aboveSea)) * smoothstep(0.08, 0.3, heat.x) * smoothstep(0.4, 0.75, masses);
+		float layers = (ceiling + seaLayer) * strength;
+		density += layers;
+		scattered += layers * NETHER_CHARCOAL_SMOKE * (lit * 1.2 + ash);
+#endif
 #ifdef NETHER_SMOKE
 		// volcanic smoke, where the air is hot: it darkens what is behind it more than it glows (netherSmokeAt, N4)
 		float smoke = netherSmokeAt(world, heat);
@@ -176,5 +231,11 @@ vec4 dimensionAir(AirLine line) {
 	float amount = 1.0 - (1.0 - haze) * (1.0 - lamps.a);
 	if (amount <= 0.0)
 		return vec4(0.0);
-	return vec4((lamps.rgb * lamps.a + hazeColour * haze * (1.0 - lamps.a)) / amount, amount);
+	vec3 airColour = (lamps.rgb * lamps.a + hazeColour * haze * (1.0 - lamps.a)) / amount;
+#ifdef NETHER_LAYERED
+	// (over lava, eased in with distance and never hiding all of it: its colour as it is, only less of it laid on)
+	if (onLava)
+		amount = min(amount * overLava, NETHER_LAVA_AIR_MOST);
+#endif
+	return vec4(airColour, amount);
 }

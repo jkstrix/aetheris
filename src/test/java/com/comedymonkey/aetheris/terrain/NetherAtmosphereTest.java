@@ -135,6 +135,22 @@ class NetherAtmosphereTest {
 		for (Map<String, String> usual : List.of(Map.<String, String>of(), Map.of("LIGHT_AROUND", ""), Map.of("FOREIGN_COPY", ""), Map.of("FOREIGN_COPY", "", "LIGHT_AROUND", ""),
 			Map.of("FAR_SHADOWS", "", "FAR_SHADOW_UNIT", "13"), TerrainRenderer.withSceneFloat(Map.of()), TerrainRenderer.withSceneLight(Map.of("LIGHT_AROUND", ""))))
 			compiles("foreign/light.frag", NetherAtmosphere.defines(usual, lighting));
+		// the layered atmosphere (-Daetheris.netherLayered, off unless asked for): the lighting pass's fog, the air, and the
+		// laying of it over the frame, each with it
+		String[] resolveLayered = java.util.stream.Stream.concat(java.util.Arrays.stream(resolve), java.util.stream.Stream.of("NETHER_AIR", "NETHER_LAYERED"))
+			.distinct().toArray(String[]::new);
+		for (Map<String, String> usual : List.of(TerrainRenderer.resolveDefines(), TerrainRenderer.withSceneLight(TerrainRenderer.resolveDefines())))
+			compiles("terrain/resolve.frag", NetherAtmosphere.defines(usual, resolveLayered));
+		Map<String, String> airLayered = new java.util.HashMap<>(NetherAtmosphere.airDefines());
+		airLayered.put("NETHER_LAYERED", "");
+		compiles("sky/volumetric.frag", airLayered);
+		compiles("sky/volumetric.frag", TerrainRenderer.withSceneFloat(airLayered));
+		compiles("sky/air_over.frag", NetherAtmosphere.defines(Map.of(), "NETHER_AIR", "NETHER_LAYERED"));
+		compiles("sky/air_over.frag", NetherAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of()), "NETHER_AIR", "NETHER_LAYERED"));
+		// the blended pass (glass and water), lit with the Nether's darkness floor as the ground is
+		compiles("terrain/forward.vert", NetherAtmosphere.defines(Map.of()));
+		for (Map<String, String> usual : List.of(TerrainRenderer.forwardDefines(), TerrainRenderer.forwardSceneDefines(TerrainRenderer.forwardDefines())))
+			compiles("terrain/forward.frag", NetherAtmosphere.defines(usual, lighting));
 		// the heat volume's step (N2)
 		compiles("nether/heat.comp", Map.of());
 		// the Nether's air (N3), drawn without the sun, for the frame and for the float scene, with the heat volume and without
@@ -165,9 +181,20 @@ class NetherAtmosphereTest {
 		String nether = Files.readString(GlslCompiling.ROOT.resolve("lib/nether.glsl")).replaceAll("\\s+", " ");
 		assertTrue(nether.contains("const float NETHER_GLOW = 0.22, NETHER_GLOW_OTHER = 0.5;"));
 		// (and nothing of the air, the smoke or the falls' glow is laid over lava, nor the grade on it)
-		assertTrue(Files.readString(GlslCompiling.ROOT.resolve("lib/nether_air.glsl")).replaceAll("\\s+", " ")
-			.contains("if (!line.sky && texelFetch(uTerrainLight, line.frame, 0).z > 0.998 && texelFetch(uTerrainDepth, line.frame, 0).r < 1.0) return vec4(0.0);"));
-		assertTrue(Files.readString(GlslCompiling.ROOT.resolve("sky/air_over.frag")).replaceAll("\\s+", " ").contains("> 0.998 && texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0) fragColor = vec4(0.0);"));
+		String air = Files.readString(GlslCompiling.ROOT.resolve("lib/nether_air.glsl")).replaceAll("\\s+", " ");
+		assertTrue(air.contains("bool onLava = !line.sky && texelFetch(uTerrainLight, line.frame, 0).z > 0.998 && texelFetch(uTerrainDepth, line.frame, 0).r < 1.0;"));
+		assertTrue(air.contains("#else // (a line that ends on lava has nothing laid over it: the G-buffer's mark, as the heat shimmer knows lava) if (onLava) return vec4(0.0); #endif"));
+		String over = Files.readString(GlslCompiling.ROOT.resolve("sky/air_over.frag")).replaceAll("\\s+", " ");
+		assertTrue(over.contains("> 0.998 && texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0) #ifdef NETHER_LAYERED"));
+		assertTrue(over.contains("#else fragColor = vec4(0.0); #endif"));
+		// with the layered atmosphere (off unless asked for), lava darkens into the air and the fog with distance but always
+		// keeps a faint glow: the air over it eased in from 16 to 48 blocks and never more than 0.6 of it, the fog's never
+		// more than 0.6 (the owner, 2026-12-04: "Dark with distance but lava should still glow faint through the fog")
+		assertTrue(air.contains("const float NETHER_LAVA_CLEAR = 16.0, NETHER_LAVA_UNDER = 48.0, NETHER_LAVA_AIR_MOST = 0.6;"));
+		assertTrue(air.contains("if (onLava) amount = min(amount * overLava, NETHER_LAVA_AIR_MOST);"));
+		assertTrue(over.contains("fragColor.a = min(fragColor.a * smoothstep(NETHER_LAVA_CLEAR, NETHER_LAVA_UNDER, here), NETHER_LAVA_AIR_MOST);"));
+		assertTrue(frame.contains("const float NETHER_LAVA_FOG_MOST = 0.6;"));
+		assertTrue(frame.contains("if (netherLavaGlows) return mix(color, uFogColor.rgb, amount * uFogColor.a * NETHER_LAVA_FOG_MOST);"));
 		assertTrue(nether.contains("if (amount <= 0.0 || netherUngraded) return s;"));
 	}
 

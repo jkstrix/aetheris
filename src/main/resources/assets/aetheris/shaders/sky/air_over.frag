@@ -27,6 +27,11 @@ layout(binding = 3) uniform sampler2D uLight;
 #endif
 
 in vec2 vScreen;
+#ifdef NETHER_LAYERED
+
+// (as lib/nether_air.glsl has them: from how far the air comes over lava, where it is in full, and the most of it)
+const float NETHER_LAVA_CLEAR = 16.0, NETHER_LAVA_UNDER = 48.0, NETHER_LAVA_AIR_MOST = 0.6;
+#endif
 
 layout(location = 0) out vec4 fragColor;
 
@@ -70,7 +75,13 @@ void main() {
 	// (nothing of the Nether's air on lava's own pixels, not even what a neighbour of the half-size picture would bring: its
 	// pattern reads exactly as it does without the atmosphere)
 	if (texelFetch(uLight, ivec2(gl_FragCoord.xy), 0).z > 0.998 && texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0)
+#ifdef NETHER_LAYERED
+		// (with the layered atmosphere: none near the eye, eased in with distance, never hiding all of it, whatever a
+		// neighbour of the half-size picture brings: lib/nether_air.glsl)
+		fragColor.a = min(fragColor.a * smoothstep(NETHER_LAVA_CLEAR, NETHER_LAVA_UNDER, here), NETHER_LAVA_AIR_MOST);
+#else
 		fragColor = vec4(0.0);
+#endif
 #endif
 #ifdef END_AIR
 	// (nothing of the End's air on the End portal's or gateway's own pixels near by, so they read exactly as without the

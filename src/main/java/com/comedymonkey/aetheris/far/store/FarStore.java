@@ -224,6 +224,26 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	private final AtomicInteger busy = new AtomicInteger();
 	private final Thread[] workers;
 	private final AtomicLong lastSeq = new AtomicLong(), nextTickNanos = new AtomicLong(System.nanoTime());
+	/**
+	 * The tiles numbered and not yet in the cache, by key, with their numbers (number, published). A number is given out
+	 * and written here under {@link #numbering}, and taken away once its tile can be seen, so that a coarser tile being
+	 * built can tell whether a child has a tile on its way with a number below its own (build).
+	 */
+	private final ConcurrentHashMap<FarTileKey, Long> numbered = new ConcurrentHashMap<>();
+	private final Object numbering = new Object();
+	/**
+	 * Whether this store's dimension has only a void under its land (no sky and no ceiling: the End), so that its coarser
+	 * tiles keep their islands (FarReducer's rule over a void). Set by whoever opens the store.
+	 */
+	private volatile boolean voidBelow;
+
+	/** Says whether this store's dimension has only a void under its land (see voidBelow). */
+	public void setVoidBelow(boolean voidBelow) {
+		this.voidBelow = voidBelow;
+	}
+
+	/** For the tests alone (FarStoreTest's stress): run between a tile's being numbered and its going into the cache. */
+	static volatile Runnable numberedPause;
 	private volatile long lastFlushNanos = System.nanoTime(), lastPassNanos = System.nanoTime(), lastUnloadNanos = System.nanoTime();
 	private final AtomicBoolean closed = new AtomicBoolean();
 	private volatile boolean stopping;
@@ -833,7 +853,11 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 					return null;
 			}
 			// numbered here, where tiles for one key go through one at a time: of two tiles for a key, the one that stays has the later number
-			offered = new Held(tile, nextSeq(), true);
+			offered = new Held(tile, number(key), true);
+			// (for the tests alone: a pause between a tile's numbering and its being seen, where the race was)
+			Runnable pause = numberedPause;
+			if (pause != null)
+				pause.run();
 			cacheBytes.addAndGet(offered.bytes);
 			return offered;
 		}
@@ -843,6 +867,8 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	private boolean offer(FarTile tile, boolean readDisk) {
 		Offer offer = new Offer(tile, readDisk);
 		cache.compute(tile.key(), offer);
+		if (offer.offered != null)
+			published(tile.key(), offer.offered.seq);
 		if (offer.needsDisk)
 			return false;
 		if (offer.offered != null)
@@ -865,6 +891,18 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 			unwritten.add(held);
 			unwrittenCount.incrementAndGet();
 		}
+	}
+
+	/**
+	 * A coarser tile made again the same as the one it replaces has just gone into the cache with its new number: it joins
+	 * the cache's ages and the queue to be written, and nothing else happens (not counted among the unchanged tiles taken in).
+	 */
+	private void renumbered(Held held) {
+		ages.add(held);
+		agesCount.incrementAndGet();
+		unwrittenBytes.addAndGet(held.bytes);
+		unwritten.add(held);
+		unwrittenCount.incrementAndGet();
 	}
 
 	/** A tile has just gone into the cache, taken in or made. */
@@ -893,6 +931,40 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 	private long nextSeq() {
 		long now = System.currentTimeMillis();
 		return lastSeq.updateAndGet(last -> Math.max(last + 1, now));
+	}
+
+	/** A number for a tile about to go into the cache, written down as on its way until {@link #published}. */
+	private long number(FarTileKey key) {
+		synchronized (numbering) {
+			long seq = nextSeq();
+			numbered.put(key, seq);
+			return seq;
+		}
+	}
+
+	/** The tile numbered {@code seq} for this key can now be seen in the cache (or was not taken). */
+	private void published(FarTileKey key, long seq) {
+		numbered.remove(key, seq);
+	}
+
+	/**
+	 * Whether a child may have a tile newer than the one a coarser tile numbered {@code below} was made from (its number
+	 * {@code used}, or Long.MIN_VALUE for none): one on its way into the cache, or one that came in while it was being
+	 * built, with a number below the coarser tile's. A tile numbered above it is newer than the coarser tile, and is taken
+	 * in when the coarser tile is next built (it is owed then, as every tile taken in owes its parent). On a worker only.
+	 */
+	private boolean childMoved(FarTileKey child, long used, long below) {
+		Long coming;
+		// (read under the numbering's lock: a tile numbered before {@code below} is written down by now, one numbered after
+		// is above it)
+		synchronized (numbering) {
+			coming = numbered.get(child);
+		}
+		if (coming != null && coming < below)
+			return true;
+		Meta now = meta(child);
+		long seq = now == null ? Long.MIN_VALUE : now.seq();
+		return seq != used && seq < below;
 	}
 
 	// ---- reading and writing
@@ -1120,18 +1192,33 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 			startPass();
 	}
 
-	/** Makes a coarser tile from its children, or brings it up to date with those of them that are newer than it. */
+	/**
+	 * Makes a coarser tile from its children, or brings it up to date with those of them that are newer than it.
+	 * <p>
+	 * A coarser tile is numbered as it is made, after its children were read, and holds every child's tile numbered below
+	 * it: so a child whose number is not above the coarser tile's is already in it, and is not read again. A child's tile
+	 * is numbered before it can be seen, and another child's tile numbered after it can be seen first; a coarser tile made
+	 * in between, numbered after both, held the second and not the first, and was taken to hold both: the first was never
+	 * read into it (FarStoreTest's many threads, about one run in ten; 2026-12-04). So before it is put in the cache, every
+	 * child is looked at again (childMoved), and if one has a tile numbered below the coarser tile's that it was not made
+	 * from, it is made again.
+	 */
 	private void build(FarTileKey key) {
 		if (closed.get()) {
 			// not built, so still owed; the next opening finds it
 			return;
 		}
 		try {
-			Meta held = meta(key);
-			for (;;) {
+			// (made afresh from every child there is, once the tile held cannot be read)
+			boolean afresh = false;
+			for (int attempt = 0; attempt < BUILD_ATTEMPTS; attempt++) {
+				if (attempt > 0)
+					Thread.yield();
+				Meta held = afresh ? null : meta(key);
 				long heldSeq = held == null ? Long.MIN_VALUE : held.seq();
 				FarTile[] children = new FarTile[4];
-				long seq = heldSeq, stamp = Long.MIN_VALUE;
+				long[] used = new long[4];
+				long stamp = Long.MIN_VALUE;
 				int kind = Byte.MAX_VALUE, childless = 0;
 				boolean newer = false, keeps = false;
 				for (int which = 0; which < 4; which++) {
@@ -1147,11 +1234,11 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 					} else if (child != null)
 						// already in the tile being replaced
 						keeps = true;
+					used[which] = child == null ? Long.MIN_VALUE : child.seq();
 					if (child == null) {
 						childless |= 1 << which;
 						continue;
 					}
-					seq = Math.max(seq, child.seq());
 					stamp = Math.max(stamp, child.stamp());
 					kind = Math.min(kind, child.kind());
 				}
@@ -1162,7 +1249,7 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 					Held old = load(key);
 					if (old == null) {
 						// it cannot be read, so it is made afresh from every child there is
-						held = null;
+						afresh = true;
 						continue;
 					}
 					previous = old.tile;
@@ -1173,25 +1260,57 @@ public final class FarStore implements FarTileSource, FarTileSink, AutoCloseable
 							kind = Math.min(kind, previous.kind());
 						}
 				}
-				FarTile tile = FarReducer.reduce(key, children, previous, stamp, (byte) kind);
-				Held made = new Held(tile, seq, true);
-				Held now = cache.compute(key, (k, cached) -> {
-					// something as new was handed in or made while this was being built
-					if (cached != null && cached.seq >= made.seq)
-						return cached;
-					cacheBytes.addAndGet(made.bytes - (cached == null ? 0 : cached.bytes));
-					return made;
-				});
-				if (now == made) {
-					built.increment();
-					took(made);
+				FarTile tile = FarReducer.reduce(key, children, previous, stamp, (byte) kind, voidBelow);
+				long seq = number(key);
+				try {
+					// a child with a tile numbered below this one that it was not made from: made again
+					boolean moved = false;
+					for (int which = 0; which < 4 && !moved; which++)
+						moved = childMoved(key.child(which), used[which], seq);
+					if (moved)
+						continue;
+					// the same as the tile it replaces (made again from children that changed nothing here, or after a reopening):
+					// it goes in with its newer stamp and number, and nothing is announced or counted; it is written with its new
+					// number, and owes its own parent, so that the numbers above catch up and a reopening finds nothing owed
+					FarTile before = previous != null ? previous : held == null ? null : heldTile(key);
+					boolean same = before != null && tile.sameContentAs(before);
+					Held made = new Held(tile, seq, true);
+					Held now = cache.compute(key, (k, cached) -> {
+						// something newer was handed in while this was being built
+						if (cached != null && cached.seq >= made.seq)
+							return cached;
+						cacheBytes.addAndGet(made.bytes - (cached == null ? 0 : cached.bytes));
+						return made;
+					});
+					if (now == made) {
+						if (same) {
+							renumbered(made);
+							if (key.level() < FarTileKey.MAX_LEVEL)
+								owed.get(key.level() + 1).add(key.parent());
+						} else {
+							built.increment();
+							took(made);
+						}
+					}
+					return;
+				} finally {
+					published(key, seq);
 				}
-				return;
 			}
+			// children still changing after every attempt: whichever came in last owes this tile again, and it is built then
 		} catch (RuntimeException e) {
 			LOGGER.error("Could not build far terrain tile {}", key, e);
 		}
 	}
+
+	/** The tile held for a key, from the cache or the disk, or null if it cannot be read. On a worker only. */
+	private FarTile heldTile(FarTileKey key) {
+		Held held = load(key);
+		return held == null ? null : held.tile;
+	}
+
+	/** How many times a coarser tile is made again while its children change under it, before it is left to be owed again. */
+	private static final int BUILD_ATTEMPTS = 16;
 
 	private static boolean quarterEmpty(FarTile tile, int which) {
 		int half = FarTile.SIZE / 2, x0 = (which & 1) * half, z0 = (which >> 1) * half;
