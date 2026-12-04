@@ -69,6 +69,16 @@ public final class WholeFrame {
 	public static final int FLYWHEEL = PARTS.define("engine: Flywheel's frame", Kind.ENGINE);
 	public static final int SOLID_PASS = PARTS.define("engine: solid pass, outside its stages", Kind.ENGINE);
 	public static final int STRUCTURES_AND_GUEST = PARTS.define("engine: moving structures and Flywheel into the G-buffer", Kind.ENGINE);
+	// inside the solid pass, its work outside the stages, piece by piece (2026-12-04, finding the hitches as chunks load)
+	public static final int SUN_MAPS_BOOKS = PARTS.define("engine: the sun maps' bookkeeping", Kind.ENGINE);
+	public static final int CHOOSING_LIGHTS = PARTS.define("engine: choosing the lights", Kind.ENGINE);
+	public static final int FAR_LAMPS = PARTS.define("engine: far lamps told", Kind.ENGINE);
+	public static final int FAR_LAMPS_GATHER = PARTS.define("engine: far lamps gathered", Kind.ENGINE);
+	public static final int FAR_LAMPS_MARK = PARTS.define("engine: far lamps marked", Kind.ENGINE);
+	public static final int FAR_LAMPS_UPLOAD = PARTS.define("engine: far lamps sent to the GPU", Kind.ENGINE);
+	public static final int CULL_BUFFERS = PARTS.define("engine: culling's buffers and last frame's counts", Kind.ENGINE);
+	public static final int LAMP_SHADOWS = PARTS.define("engine: lamps' shadow pictures", Kind.ENGINE);
+	public static final int BENDING = PARTS.define("engine: finding what bends", Kind.ENGINE);
 	// inside that, Flywheel's pass, piece by piece (compat.flywheel, terrain.ShapeCapture; docs/phases/15-flywheel-parts-out-of-sight.md)
 	public static final int FLYWHEEL_WAIT = PARTS.define("Flywheel: waiting for its frame work at the G-buffer pass", Kind.WAIT);
 	public static final int FLYWHEEL_CHOOSING = PARTS.define("Flywheel: choosing what is drawn and written down", Kind.ENGINE);

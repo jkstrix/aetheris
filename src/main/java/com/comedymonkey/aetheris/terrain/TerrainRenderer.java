@@ -1426,8 +1426,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			// the blended pass comes after the solid one in the same frame, and reads the shadow maps that one drew
 			// (a moving structure that has moved makes the pictures it was in, and those it is in now, out of date)
 			if (pass == Pass.OPAQUE) {
+				com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.SUN_MAPS_BOOKS);
 				structures.takeMovedBoxes(this::solidChangedBox);
 				shadows.update(view, settings);
+				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.SUN_MAPS_BOOKS);
 			}
 			if (pass == Pass.OPAQUE) {
 				lastView = view;
@@ -1436,10 +1438,14 @@ public final class TerrainRenderer implements AutoCloseable {
 				post.frameBegun();
 				rays.frameBegun();
 				takeMotionView(view);
+				com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.CHOOSING_LIGHTS);
 				lights.choose(view, settings, rays.usable());
+				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.CHOOSING_LIGHTS);
 				// every other light within the setting's distance, as a far lamp (docs/phases/16-far-lamps.md)
 				boolean farLampsWanted = settings.lightSources() && settings.engineLighting() && settings.lampDistance() > ChosenLights.LIGHT_RANGE && !Boolean.getBoolean("aetheris.farLampsOff");
+				com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS);
 				lights.tellFarLamps(farLamps, farLampsWanted, settings.lampDistance(), view);
+				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS);
 			}
 			// (the solid pass sends the frame's numbers itself, once it knows how many sections and buffers there are)
 			if (pass == Pass.OPAQUE) {
@@ -1487,9 +1493,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		// places (see below, where the rays are handed over).
 		boolean whileTracing = rays.answersLater();
 		if (sections) {
+			com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.CULL_BUFFERS);
 			ensureCullBuffers();
 			readCounts();
 			device.writeBuffer(counts, 0, countsZero);
+			com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.CULL_BUFFERS);
 		} else {
 			// nothing will be drawn into a shadow map this frame, so none may be read
 			shadows.deactivate();
@@ -1548,8 +1556,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			drawFar(view);
 			if (shadows.active() && !mapsAfterRays)
 				drawShadowMaps(view, cullBuffers, pyramidTexture, atlasTexture, groups, false);
-			if (!whileTracing)
+			if (!whileTracing) {
+				com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.LAMP_SHADOWS);
 				drawLampShadows(view, groups);
+				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.LAMP_SHADOWS);
+			}
 		} else {
 			drawFar(view);
 		}
@@ -1557,7 +1568,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.STRUCTURES_AND_GUEST);
 		drawStructuresAndGuest(view, sections);
 		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.STRUCTURES_AND_GUEST);
+		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.BENDING);
 		findBending(view);
+		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.BENDING);
 		// (the frame's numbers are written first: the tracer takes the view's matrix and the camera's place from them, and
 		// what stands in them before this is whatever pass came last, a shadow map's or a light's among them)
 		if (rays.tracer() != null)
@@ -1586,8 +1599,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		// the pictures were drawn before the rays.
 		try {
 			if (whileTracing) {
-				if (sections)
+				if (sections) {
+					com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.LAMP_SHADOWS);
 					drawLampShadows(view, (table.slotCount() + 63) / 64);
+					com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.LAMP_SHADOWS);
+				}
 				if (sections && shadows.active() && mapsAfterRays)
 					drawShadowMaps(view, cullBuffers, pyramidList, atlasList, (table.slotCount() + 63) / 64, true);
 				writeUniforms(view, 0);

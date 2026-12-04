@@ -676,14 +676,20 @@ public final class FarLamps implements AutoCloseable {
 		this.lightRange = lightRange;
 		boolean taken = false;
 		if (pending != null && pending.isDone())
-			taken = take();
+			{
+				com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_UPLOAD);
+				taken = take();
+				com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_UPLOAD);
+			}
 		framesSinceGather++;
 		double ax = cameraX - anchorX, ay = cameraY - anchorY, az = cameraZ - anchorZ;
 		boolean urgent = distance != gatheredDistance;
 		boolean changed = urgent || terrain.lightsVersion() != gatheredVersion || extra != gatheredExtra || addedGeneration != gatheredGeneration
 			|| ax * ax + ay * ay + az * az > MARGIN * MARGIN;
 		if (changed && pending == null && (urgent || framesSinceGather >= GATHER_EVERY)) {
+			com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_GATHER);
 			Input input = gather(terrain, extra, added, addedGeneration, cameraX, cameraY, cameraZ, distance);
+			com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_GATHER);
 			gatheredVersion = terrain.lightsVersion();
 			gatheredExtra = extra;
 			gatheredGeneration = addedGeneration;
@@ -726,10 +732,13 @@ public final class FarLamps implements AutoCloseable {
 			for (int i = 0; i < nearFaded; i++)
 				nearFade[i] = (float) Math.max(0, nearFade[i] - seconds / FADE_IN_SECONDS);
 		if (taken || chosen != chosenMarked || addedGeneration != generationMarked) {
+			com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_MARK);
 			mark(added, addedGeneration, candidates, candidateCount, nearCount, byView, inView, chosenX, chosenY, chosenZ);
+			com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_MARK);
 			chosenMarked = chosen;
 			generationMarked = addedGeneration;
 		}
+		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_UPLOAD);
 		if (gridDirty && gridTexture != null) {
 			device.writeTexture(gridTexture, 0, built.grid.clear());
 			gridDirty = false;
@@ -738,6 +747,7 @@ public final class FarLamps implements AutoCloseable {
 			device.writeTexture(lampTexture, 0, lampBytes.clear());
 			lampsDirty = false;
 		}
+		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.FAR_LAMPS_UPLOAD);
 	}
 
 	/**

@@ -210,6 +210,15 @@ public final class FrameLedger implements AutoCloseable {
 	private long framesCounted, outOfStep, gpuMissing, vulkanTooLate;
 
 	/**
+	 * Slow frames told one by one ({@code -Daetheris.slowFrames=true}, or the dev remote's "prop aetheris.slowFrames true"):
+	 * a frame whose CPU time is more than twice the usual and at least 4 ms over it is logged with the parts that took
+	 * longest in it, so that a hitch can be put down to what was running in it. For finding hitches; read each frame.
+	 */
+	private static final org.slf4j.Logger SLOW_LOG = org.slf4j.LoggerFactory.getLogger("Aetheris/SlowFrames");
+	/** The usual frame's CPU time and GPU time (OpenGL's and Vulkan's), in nanoseconds: slow averages hitches do not drag up. */
+	private double usualCpu, usualGpu;
+
+	/**
 	 * @param clock      the CPU's clock in nanoseconds (System::nanoTime)
 	 * @param timestamps where the GPU's readings go, at least {@link #RING} times {@link #STAMPS} places; null to time the CPU alone
 	 */
@@ -270,6 +279,7 @@ public final class FrameLedger implements AutoCloseable {
 			current.closingOwner = stack[depth - 1];
 			current.cpuTotal = now - current.cpuStart;
 			current.closed = true;
+			slowFrame(current);
 		}
 		frame++;
 		currentSlot = (int) (frame % RING);
@@ -284,6 +294,21 @@ public final class FrameLedger implements AutoCloseable {
 		last = now;
 		stamp(-1);
 		collect();
+	}
+
+	/** A frame just closed, logged if it was slow and slow frames are asked for (see SLOW_LOG). */
+	private void slowFrame(Record record) {
+		long total = record.cpuTotal;
+		if (usualCpu == 0)
+			usualCpu = total;
+		boolean slow = total > usualCpu * 2 && total - usualCpu > 4_000_000;
+		usualCpu += (Math.min(total, usualCpu * 1.5) - usualCpu) * 0.05;
+		if (!slow || !Boolean.getBoolean("aetheris.slowFrames"))
+			return;
+		// the six parts that took longest
+		StringBuilder line = new StringBuilder(String.format(Locale.ROOT, "Slow frame %d: %.2f ms CPU (usually %.2f):", record.frame, total / 1e6, usualCpu / 1e6));
+		appendTop(line, record.cpu, " ");
+		SLOW_LOG.info(line.toString());
 	}
 
 	/** The work moves into {@code part}, inside whatever part it was in; {@link #leave} moves it back. */
@@ -488,7 +513,44 @@ public final class FrameLedger implements AutoCloseable {
 			windowGpuTotal[slot] = gpuTotal;
 			sumGpuTotal += gpuTotal;
 			gpuFrames++;
+			slowGpu(record, windowGpu[slot], gpuTotal);
 		}
+	}
+
+	/** A frame's GPU figures came back whole: logged if the GPU was slow in it and slow frames are asked for (SLOW_LOG). */
+	private void slowGpu(Record record, long[] gpu, long gpuTotal) {
+		long vulkanTotal = 0;
+		for (int p = 0; p < Parts.MOST; p++)
+			vulkanTotal += record.vulkan[p];
+		long total = gpuTotal + vulkanTotal;
+		if (usualGpu == 0)
+			usualGpu = total;
+		boolean slow = total > usualGpu * 2 && total - usualGpu > 4_000_000;
+		usualGpu += (Math.min(total, usualGpu * 1.5) - usualGpu) * 0.05;
+		if (!slow || !Boolean.getBoolean("aetheris.slowFrames"))
+			return;
+		StringBuilder line = new StringBuilder(String.format(Locale.ROOT, "Slow GPU frame %d: %.2f ms OpenGL, %.2f ms Vulkan (usually %.2f in all):",
+			record.frame, gpuTotal / 1e6, vulkanTotal / 1e6, usualGpu / 1e6));
+		appendTop(line, gpu, " GL ");
+		appendTop(line, record.vulkan, " VK ");
+		SLOW_LOG.info(line.toString());
+	}
+
+	/** The six parts with the most time in {@code times}, appended as "name ms;". */
+	private void appendTop(StringBuilder line, long[] times, String prefix) {
+		int count = parts.count();
+		int[] top = new int[6];
+		java.util.Arrays.fill(top, -1);
+		for (int part = 0; part < count; part++)
+			for (int i = 0; i < top.length; i++)
+				if (top[i] < 0 || times[part] > times[top[i]]) {
+					System.arraycopy(top, i, top, i + 1, top.length - i - 1);
+					top[i] = part;
+					break;
+				}
+		for (int part : top)
+			if (part >= 0 && times[part] > 0)
+				line.append(String.format(Locale.ROOT, "%s%s %.2f;", prefix, parts.name(part), times[part] / 1e6));
 	}
 
 	// ---- the figures
