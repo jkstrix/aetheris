@@ -66,6 +66,16 @@ public final class NetherAtmosphere implements AutoCloseable {
 	public static final boolean SMOKE = part("aetheris.netherSmoke");
 	/** How many falls are given as landmarks at most (uNetherFalls), the nearest. */
 	public static final int FALLS = 16;
+	/**
+	 * N5, heat distortion ({@code -Daetheris.netherShimmer}; with the heat volume, N2): the shimmer over lava driven by the
+	 * heat volume as well, so what is seen through hot air wavers from any angle (the far shore across a lake, the rock
+	 * beside a fall, a cavern over a lava river), built on the shimmer that is there and kept to terrain.Bending's regions,
+	 * which reach up over the hot air in the Nether (TerrainRenderer.findBending). Lava itself never moves, and nothing is
+	 * drawn from a lava pixel into a neighbour (terrain/resolve.frag). The Overworld's shimmer is as it was.
+	 */
+	public static final boolean SHIMMER = part("aetheris.netherShimmer");
+	/** How far up over lava, and to each side, the regions that may be bent reach in the Nether with the heat shimmer, in blocks. */
+	static final float BEND_UP = 12, BEND_ASIDE = 3;
 
 	/**
 	 * The Nether's far colour (N3): dark maroon to purple-black, as the brief has it far off, where the game's own fog there
@@ -153,6 +163,8 @@ public final class NetherAtmosphere implements AutoCloseable {
 			parts.add("NETHER_HEAT");
 		if (AIR)
 			parts.add("NETHER_AIR");
+		if (HEAT && SHIMMER)
+			parts.add("NETHER_SHIMMER");
 		return parts.toArray(String[]::new);
 	}
 
@@ -220,6 +232,11 @@ public final class NetherAtmosphere implements AutoCloseable {
 	/** Whether the Nether's look is drawn this frame. */
 	public boolean on() {
 		return on;
+	}
+
+	/** Whether the heat shimmer is driven by the heat volume this frame (N5): the regions that may be bent then reach over the hot air. */
+	boolean shimmers() {
+		return on && SHIMMER && heat != null;
 	}
 
 	/**

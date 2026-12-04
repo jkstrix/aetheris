@@ -1641,12 +1641,18 @@ public final class TerrainRenderer implements AutoCloseable {
 				// the matrix the G-buffer was drawn with, jitter and all
 				Matrix4fc matrix = view.viewProjection();
 				double cameraX = view.cameraX(), cameraY = view.cameraY(), cameraZ = view.cameraZ();
+				// (in the Nether with its heat shimmer, the heat's regions reach up over the hot air and a little to each side,
+				// where the heat volume bends what is seen: NetherAtmosphere.SHIMMER)
+				float up = nether.shimmers() ? NetherAtmosphere.BEND_UP : 0, aside = nether.shimmers() ? NetherAtmosphere.BEND_ASIDE : 0;
 				terrain.forEachBending((section, marks) -> {
 					double x = SectionKey.x(section) * 16.0 - cameraX, y = SectionKey.y(section) * 16.0 - cameraY, z = SectionKey.z(section) * 16.0 - cameraZ;
 					for (int kind = 0; kind < 2; kind++)
-						if (Bending.has(marks, kind * 6))
-							bending.add(kind == 0 ? Bending.PORTAL : Bending.HEAT, matrix, (float) (x + marks[kind * 6]), (float) (y + marks[kind * 6 + 1]),
-								(float) (z + marks[kind * 6 + 2]), (float) (x + marks[kind * 6 + 3]), (float) (y + marks[kind * 6 + 4]), (float) (z + marks[kind * 6 + 5]));
+						if (Bending.has(marks, kind * 6)) {
+							float wider = kind == 0 ? 0 : aside, higher = kind == 0 ? 0 : up;
+							bending.add(kind == 0 ? Bending.PORTAL : Bending.HEAT, matrix, (float) (x + marks[kind * 6]) - wider, (float) (y + marks[kind * 6 + 1]),
+								(float) (z + marks[kind * 6 + 2]) - wider, (float) (x + marks[kind * 6 + 3]) + wider, (float) (y + marks[kind * 6 + 4]) + higher,
+								(float) (z + marks[kind * 6 + 5]) + wider);
+						}
 				});
 				structures.forEachBending((kinds, lowX, lowY, lowZ, highX, highY, highZ) -> bending.add(kinds, matrix, (float) (lowX - cameraX), (float) (lowY - cameraY),
 					(float) (lowZ - cameraZ), (float) (highX - cameraX), (float) (highY - cameraY), (float) (highZ - cameraZ)));

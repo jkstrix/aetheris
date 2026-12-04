@@ -150,10 +150,33 @@ void main() {
 					}
 				}
 			}
+#ifdef NETHER_SHIMMER
+			// In the Nether with its atmosphere, the hot air the heat volume holds along the line of sight bends what is seen
+			// through it as well, from any angle: the far shore across a lake, the rock beside a fall, a cavern over a lava river
+			// (lib/nether.glsl). Within the same fifty-odd blocks; not lava itself, which is seen as it is.
+			// (the heat volume, which the shimmer is built with: NetherAtmosphere)
+#ifdef NETHER_HEAT
+			if (!molten && here < 1.0) {
+				vec4 seen = uInverseViewProjection * vec4(vec3((vec2(pixel) + 0.5) / vec2(size), here) * 2.0 - 1.0, 1.0);
+				vec3 sight = seen.xyz / seen.w;
+				float ends = length(sight), reach = min(ends, 56.0);
+				vec3 way = sight / max(ends, 1.0e-4);
+				for (int k = 1; k <= 3; k++) {
+					float along = reach * float(k) / 4.0;
+					hot = max(hot, smoothstep(0.25, 0.85, netherHeat(way * along).y) * (1.0 - smoothstep(20.0, 56.0, along)));
+				}
+			}
+#endif
+#endif
 			if (hot > 0.0) {
 				float turn = 6.2831853 * uTime.x / 180.0;
 				float sway = sin(gl_FragCoord.y * 0.19 / unit + turn * 270.0) + 0.6 * sin(gl_FragCoord.y * 0.43 / unit - turn * 410.0 + gl_FragCoord.x * 0.05 / unit);
 				int shift = int(round(sway * 1.7 * unit * hot * uLook.x));
+#ifdef NETHER_SHIMMER
+				// (and nothing is drawn from lava into a neighbour, so the edge of a fall or a lake does not smear)
+				if (texelFetch(uLight, ivec2(clamp(pixel.x + shift, 0, size.x - 1), pixel.y), 0).z > 0.998)
+					shift = 0;
+#endif
 				pixel.x = clamp(pixel.x + shift, 0, size.x - 1);
 				screen.x += float(shift) / float(size.x);
 			}
