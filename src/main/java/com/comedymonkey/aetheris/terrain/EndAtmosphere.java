@@ -54,6 +54,16 @@ public final class EndAtmosphere implements AutoCloseable {
 	 * glow along the horizon, lavender to cyan, which the air fades into. Reflections keep the colours they had in the End.
 	 */
 	public static final boolean SKY = part("aetheris.endSky");
+	/**
+	 * E4, the storm over the main island ({@code -Daetheris.endStorm}; drawn in the End's sky, E3): a vortex of purple-black
+	 * cloud high above the island's centre (EndStorm.LOW to HIGH), strongest over the island and calm by about a thousand
+	 * blocks out, its masses turning at their own speeds, cyan plasma rivers along its spiral arms, white fractures opening and
+	 * closing, magenta discharges between the masses, and lightning branching inside it that now and then reaches down out of
+	 * it (EndStorm's bolts; lib/end_sky.glsl). The air under it is violet (lib/end_air.glsl). Its mood follows the dragon
+	 * (decision 1, integration.EndLook): furious while the dragon lives, settling into a slower, brooding storm once it is
+	 * dead, and back to full fury if it is summoned again.
+	 */
+	public static final boolean STORM = part("aetheris.endStorm");
 
 	/** The define of every End variant: the frame block's End members, and lib/end.glsl. */
 	static final String END = "END_ATMOSPHERE";
@@ -87,6 +97,9 @@ public final class EndAtmosphere implements AutoCloseable {
 	private boolean built;
 	/** Whether the End's look is drawn this frame: the setting on, in the End, with the engine's lighting. */
 	private boolean on;
+	/** The moment, as the client last gave it (setMoment, setBolt). */
+	private float mood, fight, distortion, turn, boltBrightness, boltSeed;
+	private double boltX, boltY, boltZ;
 
 	EndAtmosphere(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
@@ -132,6 +145,9 @@ public final class EndAtmosphere implements AutoCloseable {
 		List<String> parts = new ArrayList<>();
 		if (SKY)
 			parts.add("END_SKY");
+		// (the storm is drawn in the End's sky)
+		if (SKY && STORM)
+			parts.add("END_STORM");
 		return parts.toArray(String[]::new);
 	}
 
@@ -148,6 +164,8 @@ public final class EndAtmosphere implements AutoCloseable {
 	/** The defines the End's air is built with (sky/volumetric.frag), without the float scene's. */
 	static Map<String, String> airDefines() {
 		List<String> parts = new ArrayList<>(List.of("END_AIR"));
+		if (STORM)
+			parts.add("END_STORM");
 		return defines(Map.of("AIR_WITHOUT_SUN", ""), parts.toArray(String[]::new));
 	}
 
@@ -208,11 +226,39 @@ public final class EndAtmosphere implements AutoCloseable {
 		return built;
 	}
 
+	/**
+	 * What the client says of the moment, once a frame (integration.EndLook): the storm's mood, 0 brooding (the dragon dead)
+	 * to 1 at its wildest (the fight); how far into the dragon fight it is, 0 to 1, eased; the game's Distortion Effects, 0 to
+	 * 1; and how far the storm has turned about the island, in turns.
+	 */
+	public void setMoment(float mood, float fight, float distortion, float turn) {
+		this.mood = mood;
+		this.fight = fight;
+		this.distortion = distortion;
+		this.turn = turn;
+	}
+
+	/**
+	 * The storm's bolt now (EndStorm): where it is in the world, how brightly it is drawn in the storm (0 to 1, 0 for none;
+	 * drawn with the game's Hide Lightning Flashes on as well), and its own number for its shape, 0 to 1.
+	 */
+	public void setBolt(double x, double y, double z, float brightness, float seed) {
+		boltX = x;
+		boltY = y;
+		boltZ = z;
+		boltBrightness = STORM ? brightness : 0;
+		boltSeed = seed;
+	}
+
 	/** Puts the End's members of the frame's block (lib/terrain_frame.glsl, read only by the End variants). */
 	void putUniforms(ByteBuffer u, int cameraBlockX, int cameraBlockY, int cameraBlockZ) {
-		u.putFloat(FrameUniforms.END, on ? 1 : 0).putFloat(FrameUniforms.END + 4, 0).putFloat(FrameUniforms.END + 8, 0).putFloat(FrameUniforms.END + 12, 0);
-		for (int at = FrameUniforms.END_FLASH; at < FrameUniforms.BYTES; at += 4)
-			u.putFloat(at, 0);
+		u.putFloat(FrameUniforms.END, on ? 1 : 0).putFloat(FrameUniforms.END + 4, on ? mood : 0).putFloat(FrameUniforms.END + 8, on ? fight : 0)
+			.putFloat(FrameUniforms.END + 12, on ? distortion : 0);
+		u.putFloat(FrameUniforms.END_FLASH, 0).putFloat(FrameUniforms.END_FLASH + 4, 1).putFloat(FrameUniforms.END_FLASH + 8, 0).putFloat(FrameUniforms.END_FLASH + 12, 0);
+		u.putFloat(FrameUniforms.END_BOLT, (float) (boltX - cameraBlockX)).putFloat(FrameUniforms.END_BOLT + 4, (float) (boltY - cameraBlockY))
+			.putFloat(FrameUniforms.END_BOLT + 8, (float) (boltZ - cameraBlockZ)).putFloat(FrameUniforms.END_BOLT + 12, on ? boltBrightness : 0);
+		u.putFloat(FrameUniforms.END_STORM, on ? turn : 0).putFloat(FrameUniforms.END_STORM + 4, boltSeed).putFloat(FrameUniforms.END_STORM + 8, 0)
+			.putFloat(FrameUniforms.END_STORM + 12, 0);
 	}
 
 	@Override

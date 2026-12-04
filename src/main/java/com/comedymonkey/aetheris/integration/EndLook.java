@@ -1,17 +1,42 @@
 package com.comedymonkey.aetheris.integration;
 
 import com.comedymonkey.aetheris.terrain.EndAtmosphere;
+import com.comedymonkey.aetheris.terrain.EndStorm;
+import com.comedymonkey.aetheris.terrain.TerrainRenderer;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 
 /**
- * Whether the End's atmosphere is drawn (work list O6; terrain.EndAtmosphere), for what the client does for it outside the
- * renderer: automatic exposure's dark end, and the parts to come. The renderer is told the same through its settings
+ * Whether the End's atmosphere is drawn (work list O6; terrain.EndAtmosphere), and what the client works out for it outside
+ * the renderer: automatic exposure's dark end, the game drawing its own sky or not, and the moment the renderer is given
+ * once a frame (the storm's mood and turn, its bolt). The renderer is told whether it is drawn through its settings
  * (AetherisConfig.rendererSettings). Render thread and client tick only.
  */
 final class EndLook {
+	/**
+	 * The storm's moods (decision 1, the owner's of 2026-12-03): brooding once the dragon is dead, furious while it lives (and
+	 * again if it is summoned once more), and at its wildest while it is fought (E7).
+	 */
+	static final float BROODING = 0.15f, ALIVE = 0.7f, FIGHTING = 1;
+	/** How long the storm takes to go round once, in seconds, brooding and at its wildest. */
+	private static final double TURN_BROODING = 280, TURN_WILDEST = 95;
+	/** How quickly the mood follows the dragon, in seconds (it eases, never changing in a frame). */
+	private static final double MOOD_EASE = 6;
+
 	private EndLook() {}
+
+	/** The storm's mood, as eased so far, and how far it has turned, in turns. */
+	private static float mood = ALIVE, turn;
+	/** The game's time last frame, in seconds, to move the storm on by; NaN before the first. */
+	private static double lastSeconds = Double.NaN;
+	/** Whether the dragon is dead, as last seen (the exit portal open at the island's centre), and in which world. */
+	private static boolean dragonDead;
+	private static ClientLevel lookedIn;
+	private static int ticks;
 
 	/** Whether the dimension the game is in is the End. */
 	static boolean inEnd(Minecraft mc) {
@@ -32,5 +57,86 @@ final class EndLook {
 	 */
 	static boolean drawsSky(Minecraft mc) {
 		return EndAtmosphere.SKY && on(mc);
+	}
+
+	/**
+	 * The game's time in seconds, as the engine's effects are timed by it: or held still at -Daetheris.devClock ticks, so the
+	 * storm and its bolts are held still with everything else for stills that can be compared (tools/bench/check.ps1).
+	 */
+	private static double seconds(Minecraft mc, float partial) {
+		long held = Long.getLong("aetheris.devClock", -1L);
+		return (held >= 0 ? held : mc.level.getGameTime() + (double) partial) / 20.0;
+	}
+
+	/** Whether the game's clock is held still for stills (-Daetheris.devClock). */
+	private static boolean clockHeld() {
+		return Long.getLong("aetheris.devClock", -1L) >= 0;
+	}
+
+	/**
+	 * Once a frame, before the sky is read for it: moves the storm on (its mood easing towards the dragon's state, its turn at
+	 * the mood's pace) and finds its bolt now (EndStorm), and gives the renderer the moment. Nothing while the look is not
+	 * drawn.
+	 */
+	static void frame(Minecraft mc, TerrainRenderer renderer, float partial) {
+		EndAtmosphere end = renderer.endAtmosphere();
+		if (!on(mc)) {
+			lastSeconds = Double.NaN;
+			end.setBolt(0, 0, 0, 0, 0);
+			return;
+		}
+		double now = seconds(mc, partial);
+		double step = Double.isNaN(lastSeconds) ? 0 : Math.max(0, Math.min(0.25, now - lastSeconds));
+		lastSeconds = now;
+		float wanted = moodWanted();
+		if (clockHeld()) {
+			// (held still: the mood as it would have settled, and the turn a sum of the clock, so a still is the same each run)
+			mood = wanted;
+			turn = (float) ((now / turnSeconds(mood)) % 1.0);
+		} else {
+			mood += (wanted - mood) * (float) (1 - Math.exp(-step / MOOD_EASE));
+			turn = (float) ((turn + step / turnSeconds(mood)) % 1.0);
+		}
+		EndStorm.Lit lit = EndAtmosphere.STORM ? EndStorm.lit(now, mood) : null;
+		if (lit != null) {
+			EndStorm.Bolt bolt = lit.bolt();
+			end.setBolt(bolt.x(), bolt.y(), bolt.z(), lit.brightness(), bolt.seed());
+		} else {
+			end.setBolt(0, 0, 0, 0, 0);
+		}
+		end.setMoment(mood, 0, mc.options.screenEffectScale().get().floatValue(), turn);
+	}
+
+	/** The mood the storm is easing towards: brooding once the dragon is dead, furious while it lives. */
+	private static float moodWanted() {
+		return dragonDead ? BROODING : ALIVE;
+	}
+
+	/** How long the storm takes to go round once at a mood, in seconds. */
+	private static double turnSeconds(float mood) {
+		return TURN_BROODING + (TURN_WILDEST - TURN_BROODING) * Math.max(0, Math.min(1, mood));
+	}
+
+	/**
+	 * Once a client tick: whether the dragon is dead, looked for every two seconds while the island's centre is loaded, by the
+	 * exit portal there: open (its portal blocks in place) once the dragon is dead, closed while it lives and from the moment
+	 * it is summoned again. Elsewhere the last seen is kept; in a world newly entered the dragon is taken to be alive until
+	 * seen otherwise.
+	 */
+	static void tick(Minecraft mc) {
+		if (mc.level != lookedIn) {
+			lookedIn = mc.level;
+			dragonDead = false;
+			ticks = 0;
+		}
+		if (!on(mc) || ticks++ % 40 != 0 || !mc.level.hasChunk(0, 0))
+			return;
+		// (the exit portal stands on the island's surface at its centre; its portal blocks are within two and a half blocks of
+		// the middle, round the bedrock pillar: (1, 1) is one of them)
+		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos(1, 0, 1);
+		boolean open = false;
+		for (int y = mc.level.getMinBuildHeight(); y < Math.min(mc.level.getMaxBuildHeight(), mc.level.getMinBuildHeight() + 192) && !open; y++)
+			open = mc.level.getBlockState(at.setY(y)).is(Blocks.END_PORTAL);
+		dragonDead = open;
 	}
 }

@@ -457,8 +457,11 @@ public final class AetherisClient {
 		// and the game's own sky colour alone reads the biomes at a couple of hundred points: worked out once a frame.
 		long frame = controller.engine().frames();
 		boolean fresh = skyFrame == null || !skyFrame.isOf(frame, mc.level);
-		if (fresh)
+		if (fresh) {
+			// (the End's storm moved on and its bolt found, before the sky is read: work list O6, EndLook)
+			EndLook.frame(mc, renderer, partial);
 			skyFrame = SkyFrame.read(mc, frame, partial);
+		}
 		float[] light = skyFrame.light(), sun = skyFrame.sun();
 		float eclipse = skyFrame.eclipse(), daylight = skyFrame.daylight();
 		Vec3 sky = skyFrame.colour();
@@ -835,6 +838,8 @@ public final class AetherisClient {
 		if (lit != null && controller.drawsTerrain()) {
 			RiftParticles.tick(Minecraft.getInstance(), lit);
 			VoidParticles.tick(Minecraft.getInstance(), lit);
+			// (and whether the End's dragon is dead, for its storm's mood: work list O6, EndLook)
+			EndLook.tick(Minecraft.getInstance());
 		}
 		KeyPresses.consume(controller);
 	}

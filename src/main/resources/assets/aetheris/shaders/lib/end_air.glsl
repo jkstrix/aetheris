@@ -62,6 +62,18 @@ vec3 endHazeColour(float along, float height) {
 	return mix(colour, END_AIR_VOID, smoothstep(30.0, -80.0, height));
 }
 
+#ifdef END_STORM
+// The air's colour under the storm, as the screen shows it: violet, lit from above.
+const vec3 END_AIR_STORM = vec3(0.30, 0.15, 0.40);
+
+// How far a point of the air is under the storm (E4), 0 to 1: high up towards its floor (EndStorm.LOW), over the island,
+// fading out as the storm calms with distance from the centre.
+float endUnderStorm(vec3 point, float height) {
+	float out_ = length(cameraWorldXZ(point));
+	return smoothstep(130.0, 250.0, height) * (1.0 - smoothstep(260.0, 900.0, out_));
+}
+#endif
+
 vec4 dimensionAir(AirLine line) {
 	float strength = uDepthScale.z;
 	float far = min(line.away, END_REACH);
@@ -80,7 +92,14 @@ vec4 dimensionAir(AirLine line) {
 		float height = line.eye + point.y;
 		// thicker the farther along the line: distance made greater
 		float density = END_HAZE * strength * (1.0 + along / END_GATHER) * endHazeAt(point, line.eye);
-		vec3 scattered = density * endLightOf(endHazeColour(along, height)) * bright;
+		vec3 colour = endHazeColour(along, height);
+#ifdef END_STORM
+		// under the storm (E4), the air thickens again towards its floor and turns violet: the one other place violet is
+		float under = endUnderStorm(point, height);
+		density *= 1.0 + 3.0 * under;
+		colour = mix(colour, END_AIR_STORM, under);
+#endif
+		vec3 scattered = density * endLightOf(colour) * bright;
 		gathered += through * stretch * scattered;
 		through *= exp(-density * stretch);
 	}
