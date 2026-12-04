@@ -25,6 +25,10 @@ const float END_HAZE_FROM = 110.0, END_HAZE_FULL = 420.0;
 // How wide its blur is, how far it bends the picture and how far edges shimmer, at the most, as shares of the picture's
 // height; and how much of the picture its own colour takes where it holds in full.
 const float END_HAZE_BLUR = 0.0045, END_HAZE_BEND = 0.0030, END_HAZE_SHIMMER = 0.0011, END_HAZE_TINT = 0.22;
+#ifdef END_FIGHT
+// How far the fight's turbulence bends the picture at the most, as a share of its height (E7).
+const float END_FIGHT_TURBULENCE = 0.0007;
+#endif
 // Its colour as the screen shows it: cyan to lavender.
 const vec3 END_HAZE_CYAN = vec3(0.36, 0.58, 0.68), END_HAZE_LAVENDER = vec3(0.44, 0.38, 0.62);
 // The blur's taps: a disc, evenly.
@@ -74,6 +78,16 @@ void main() {
 		vec2 waver = vec2(skyNoise3(world / 5.0 + quick), skyNoise3(world / 5.0 + 7.7 - quick)) - 0.5;
 		offset += waver * 2.0 * END_HAZE_SHIMMER * holds * edge * distort;
 	}
+#ifdef END_FIGHT
+	// During the dragon fight (E7), a little turbulence in the air at every distance past the eye's own reach: a faint, slow
+	// bending, far less than the far haze's, eased in and out with the fight and following Distortion Effects as well.
+	float turbulence = uEnd.z * distort * (sky ? 0.0 : smoothstep(6.0, 24.0, away));
+	if (turbulence > 0.0) {
+		vec3 slow = vec3(cos(turn * 4.0), sin(turn * 4.0), 0.0) * 1.2;
+		vec2 stir = vec2(skyNoise3(world / 11.0 + slow), skyNoise3(world / 11.0 + 4.1 - slow)) - 0.5;
+		offset += stir * 2.0 * END_FIGHT_TURBULENCE * turbulence;
+	}
+#endif
 	// (the offsets are shares of the picture's height: the same look at every size)
 	vec2 bent = vScreen + offset * vec2(size.y / size.x, 1.0);
 	vec4 picture = textureLod(uPicture, bent, 0.0);
@@ -84,7 +98,8 @@ void main() {
 		return;
 	}
 	if (holds <= 0.0) {
-		fragColor = own;
+		// (near: only what the fight's turbulence bends, if anything; else the pixel as it was)
+		fragColor = vec4(picture.rgb, own.a);
 		return;
 	}
 	// the blur: taps round the bent place, each counting as far as the haze holds where it lands (near things are not

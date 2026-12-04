@@ -96,6 +96,15 @@ public final class EndAtmosphere implements AutoCloseable {
 	 * outer islands are there far off for it to hide.
 	 */
 	public static final boolean FAR_HAZE = part("aetheris.endFarHaze");
+	/**
+	 * E7, the dragon fight ({@code -Daetheris.endFight}): found on the client by the dragon's boss bar (the one that makes
+	 * world fog), eased in and out over seconds (integration.EndLook). The air's drifts round the island turn into a slow
+	 * vortex, layers of charged fog lie at a few heights, cyan and magenta, brightening with each flash (lib/end_air.glsl), a
+	 * little turbulence bends the air at every distance, far less than the far haze does and following Distortion Effects
+	 * (end/far_haze.frag, drawn with the far haze's switch), and the storm grows wilder: faster turning, more bolts, more
+	 * discharges.
+	 */
+	public static final boolean FIGHT = part("aetheris.endFight");
 
 	/** The define of every End variant: the frame block's End members, and lib/end.glsl. */
 	static final String END = "END_ATMOSPHERE";
@@ -214,12 +223,14 @@ public final class EndAtmosphere implements AutoCloseable {
 			parts.add("END_STORM");
 		if (flashes())
 			parts.add("END_FLASHES");
+		if (FIGHT)
+			parts.add("END_FIGHT");
 		return defines(Map.of("AIR_WITHOUT_SUN", ""), parts.toArray(String[]::new));
 	}
 
 	/** The defines the haze over distant islands is built with (end/far_haze.frag), without the float scene's. */
 	static Map<String, String> farHazeDefines() {
-		return defines(Map.of(), "END_FAR_HAZE");
+		return FIGHT ? defines(Map.of(), "END_FAR_HAZE", "END_FIGHT") : defines(Map.of(), "END_FAR_HAZE");
 	}
 
 	/**

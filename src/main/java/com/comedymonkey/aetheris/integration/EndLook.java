@@ -29,8 +29,10 @@ final class EndLook {
 
 	private EndLook() {}
 
-	/** The storm's mood, as eased so far, and how far it has turned, in turns. */
-	private static float mood = ALIVE, turn;
+	/** How quickly the fight's haze and fog come and go, in seconds. */
+	private static final double FIGHT_EASE = 3;
+	/** The storm's mood, as eased so far, how far into the fight it is, and how far the storm has turned, in turns. */
+	private static float mood = ALIVE, fight, turn;
 	/** The game's time last frame, in seconds, to move the storm on by; NaN before the first. */
 	private static double lastSeconds = Double.NaN;
 	/** Whether the dragon is dead, as last seen (the exit portal open at the island's centre), and in which world. */
@@ -97,6 +99,7 @@ final class EndLook {
 		if (!on(mc)) {
 			lastSeconds = Double.NaN;
 			flashing = false;
+			fight = 0;
 			end.setBolt(0, 0, 0, 0, 0);
 			end.setFlash(0, 1, 0, 0, false);
 			return;
@@ -104,13 +107,18 @@ final class EndLook {
 		double now = seconds(mc, partial);
 		double step = Double.isNaN(lastSeconds) ? 0 : Math.max(0, Math.min(0.25, now - lastSeconds));
 		lastSeconds = now;
-		float wanted = moodWanted();
+		// the dragon fight (E7): on while the dragon's boss bar is shown, eased in and out over seconds
+		boolean fighting = EndAtmosphere.FIGHT && fighting(mc);
+		float wanted = moodWanted(fighting);
 		if (clockHeld()) {
-			// (held still: the mood as it would have settled, and the turn a sum of the clock, so a still is the same each run)
+			// (held still: the mood and the fight as they would have settled, and the turn a sum of the clock, so a still is
+			// the same each run)
 			mood = wanted;
+			fight = fighting ? 1 : 0;
 			turn = (float) ((now / turnSeconds(mood)) % 1.0);
 		} else {
 			mood += (wanted - mood) * (float) (1 - Math.exp(-step / MOOD_EASE));
+			fight += ((fighting ? 1 : 0) - fight) * (float) (1 - Math.exp(-step / FIGHT_EASE));
 			turn = (float) ((turn + step / turnSeconds(mood)) % 1.0);
 		}
 		EndStorm.Lit lit = EndAtmosphere.STORM ? EndStorm.lit(now, mood) : null;
@@ -148,7 +156,15 @@ final class EndLook {
 				EndThunder.strike(mc, newest);
 			lastThundered = newest.start();
 		}
-		end.setMoment(mood, 0, mc.options.screenEffectScale().get().floatValue(), turn);
+		end.setMoment(mood, fight, mc.options.screenEffectScale().get().floatValue(), turn);
+	}
+
+	/**
+	 * Whether the dragon is being fought: its boss bar is shown, the one that asks for the world's fog (the ender dragon's,
+	 * EndDragonFight; in the End no other boss asks for it).
+	 */
+	private static boolean fighting(Minecraft mc) {
+		return mc.gui != null && mc.gui.getBossOverlay().shouldCreateWorldFog();
 	}
 
 	/**
@@ -161,9 +177,12 @@ final class EndLook {
 			System.arraycopy(flash, 0, light, 0, 6);
 	}
 
-	/** The mood the storm is easing towards: brooding once the dragon is dead, furious while it lives. */
-	private static float moodWanted() {
-		return dragonDead ? BROODING : ALIVE;
+	/**
+	 * The mood the storm is easing towards: brooding once the dragon is dead, furious while it lives, at its wildest while it is
+	 * fought (a fight against a dragon summoned again brings it back to full fury before the exit portal is seen closed).
+	 */
+	private static float moodWanted(boolean fighting) {
+		return fighting ? FIGHTING : dragonDead ? BROODING : ALIVE;
 	}
 
 	/** How long the storm takes to go round once at a mood, in seconds. */

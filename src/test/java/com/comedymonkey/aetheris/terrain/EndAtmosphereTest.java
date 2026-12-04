@@ -172,6 +172,7 @@ class EndAtmosphereTest {
 		compiles("end/far_haze.frag", EndAtmosphere.farHazeDefines());
 		compiles("end/far_haze.frag", TerrainRenderer.withSceneFloat(EndAtmosphere.farHazeDefines()));
 		compiles("end/far_haze.frag", TerrainRenderer.withSceneLight(EndAtmosphere.farHazeDefines()));
+		compiles("end/far_haze.frag", EndAtmosphere.defines(Map.of(), "END_FAR_HAZE"));
 		// the End's sky (E3), for the frame and for the float scene in each of its kinds, and under water's fog
 		String[] sky = EndAtmosphere.skyParts();
 		for (Map<String, String> usual : List.of(TerrainRenderer.skyDefines(Map.of()), TerrainRenderer.skyDefines(Map.of(), false),

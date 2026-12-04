@@ -46,6 +46,16 @@ float endHazeAt(vec3 point, float eye) {
 	float void_ = 1.0 + 2.5 * smoothstep(40.0, -60.0, height);
 	vec3 world = cameraWorld(point);
 	float drifts = skyNoise3(vec3(world.x + 11.0 * uHazeDrift.x, world.y * 1.8, world.z + 11.0 * uHazeDrift.y) / 41.0);
+#ifdef END_FIGHT
+	// (during the dragon fight, E7, the drifts round the island turned into a slow vortex about its centre: the same noise
+	// read turned twice round in the clock's 180 seconds, faster nearer the middle, eased in with the fight)
+	float swirl = uEnd.z * (1.0 - smoothstep(150.0, 320.0, length(world.xz)));
+	if (swirl > 0.0) {
+		float angle = uTime.x * (6.2831853 / END_CLOCK) * 2.0 + 30.0 / (length(world.xz) + 40.0);
+		vec2 turned = mat2(cos(angle), sin(angle), -sin(angle), cos(angle)) * world.xz;
+		drifts = mix(drifts, skyNoise3(vec3(turned.x, world.y * 1.8, turned.y) / 33.0), swirl);
+	}
+#endif
 	// (the fine grain drifting round a small circle, twice in the clock's 180 seconds: noise does not repeat, and a drift in
 	// a straight line would jump when the clock starts again)
 	float turn = uTime.x * (6.2831853 / END_CLOCK) * 2.0;
@@ -62,6 +72,30 @@ vec3 endHazeColour(float along, float height) {
 	return mix(colour, END_AIR_VOID, smoothstep(30.0, -80.0, height));
 }
 
+#ifdef END_FIGHT
+// The charged fog's layers during the dragon fight (E7): their heights, how thick at their middle (as many times the
+// ordinary haze), their colours as the screen shows them, and how much brighter a flash makes them.
+const vec3 END_CHARGED_HEIGHTS = vec3(70.0, 92.0, 124.0);
+const float END_CHARGED_THICK = 7.0, END_CHARGED_FLASH = 4.0;
+const vec3 END_CHARGED_CYAN = vec3(0.20, 0.62, 0.70), END_CHARGED_MAGENTA = vec3(0.62, 0.20, 0.60);
+
+// The charged fog at a point of the air: rgb its colour, a how thick it is there (as many times the ordinary haze). Thin
+// layers a few blocks deep, round the island alone, broken up and rippling slowly.
+vec4 endChargedFog(vec3 point, float height) {
+	vec3 world = cameraWorld(point);
+	float round_ = 1.0 - smoothstep(140.0, 260.0, length(world.xz));
+	if (round_ <= 0.0)
+		return vec4(0.0);
+	float turn = uTime.x * (6.2831853 / END_CLOCK) * 3.0;
+	float ripple = 3.0 * (skyNoise3(world / 23.0 + vec3(cos(turn), 0.0, sin(turn)) * 0.8) - 0.5);
+	vec3 off = (vec3(height) + ripple - END_CHARGED_HEIGHTS) / vec3(3.5, 4.5, 6.0);
+	vec3 layers = exp(-off * off);
+	float broken = smoothstep(0.25, 0.75, skyNoise3(world / 17.0 + 3.0));
+	float thick = (layers.x + layers.y + layers.z) * broken * round_ * END_CHARGED_THICK;
+	vec3 colour = (END_CHARGED_CYAN * (layers.x + layers.z) + END_CHARGED_MAGENTA * layers.y) / max(layers.x + layers.y + layers.z, 1.0e-4);
+	return vec4(colour, thick);
+}
+#endif
 #ifdef END_FLASHES
 // How much more brightly the haze takes the flash's light than a surface does (lib/end.glsl's END_FLASH_LIGHT): the air
 // lights up, and the pillars stand dark against it.
@@ -111,6 +145,16 @@ vec4 dimensionAir(AirLine line) {
 		colour = mix(colour, END_AIR_STORM, under);
 #endif
 		vec3 scattered = density * endLightOf(colour) * bright;
+#ifdef END_FIGHT
+		// during the dragon fight (E7): layers of charged fog at a few heights round the island, cyan and magenta, glowing a
+		// little of themselves and brightening with each flash
+		if (uEnd.z > 0.0) {
+			vec4 charged = endChargedFog(point, height);
+			float thick = END_HAZE * strength * charged.a * uEnd.z;
+			density += thick;
+			scattered += thick * endLightOf(charged.rgb) * (1.0 + END_CHARGED_FLASH * uEndFlash.w);
+		}
+#endif
 #ifdef END_FLASHES
 		// the storm's flash in the air (E5): the haze lit bright for a moment, so what stands in it is a dark shape against it;
 		// where the flash's light is the sun's, as far as the sun's maps say it reaches this point of the air
