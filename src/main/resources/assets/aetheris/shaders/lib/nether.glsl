@@ -82,3 +82,47 @@ vec2 netherHeat(vec3 place) {
 	return mix(netherHeatLevel(cell.xz, level), netherHeatLevel(cell.xz, level + 1.0), clamp(cell.y - level, 0.0, 1.0));
 }
 #endif
+
+#ifdef NETHER_GRADE
+// ---- N7. The Nether's grade
+//
+// A grade for the Nether in the look (with the look's amount, uLook.x): the blacks pulled towards maroon and purple-black,
+// the mid-tones a little less saturated, the highlights kept warm. It is laid on where the float scene is made the finished
+// picture, the last thing done to it (lib/screen_fit.glsl's screenFit, in util/fit.frag and in foreign/take_back.frag's
+// finishing, both built with NETHER_GRADE): nothing reads the picture back as light after that, so it needs no undoing,
+// and every pass before it is as it was. (With the float scene not holding light, -Daetheris.sceneLight=false, it is not
+// laid on at all.) Not on lava: a pixel the G-buffer marks as lava keeps its approved colours exactly (netherUngraded). And
+// it is the identity in the brightest tones, so lava's white-hot glow, in bloom round lava too, keeps lava's colour.
+// the G-buffer's light levels, whose mark says where lava is (TextureUnits.Fit.NETHER_LIGHT, TakeBack.NETHER_LIGHT)
+layout(binding = 2) uniform sampler2D uNetherLight;
+// What the grade does: the colour the darkest tones are pulled towards, as a share of their own brightness and a little
+// beside; how much colour the mid-tones lose; the warmth the highlights keep.
+const vec3 NETHER_GRADE_DARK = vec3(1.25, 0.72, 1.05), NETHER_GRADE_LIFT = vec3(0.012, 0.002, 0.008);
+const float NETHER_GRADE_MUTED = 0.15;
+const vec3 NETHER_GRADE_WARM = vec3(1.03, 1.0, 0.95);
+// Set by the pass for a pixel of lava, which the grade leaves as it is.
+bool netherUngraded = false;
+
+// Whether the pixel at {pixel} is lava, by the G-buffer's mark (the shimmer's).
+bool netherLavaAt(ivec2 pixel) {
+	return texelFetch(uNetherLight, pixel, 0).z > 0.998;
+}
+
+// A finished colour, graded for the Nether.
+vec3 netherGrade(vec3 s) {
+	float amount = uLook.x;
+	if (amount <= 0.0 || netherUngraded)
+		return s;
+	float bright = dot(s, vec3(0.299, 0.587, 0.114));
+	// the blacks towards maroon and purple-black: the darkest tones take that hue at their own brightness, and a breath of it
+	float dark = 1.0 - smoothstep(0.0, 0.18, bright);
+	vec3 g = mix(s, bright * NETHER_GRADE_DARK, 0.35 * dark * dark) + NETHER_GRADE_LIFT * dark * dark;
+	// the mid-tones a little less saturated
+	float middle = smoothstep(0.06, 0.25, bright) * (1.0 - smoothstep(0.45, 0.75, bright));
+	g = mix(g, vec3(dot(g, vec3(0.299, 0.587, 0.114))), NETHER_GRADE_MUTED * middle);
+	// the highlights kept warm, and the very brightest left as they are
+	float high = smoothstep(0.45, 0.7, bright) * (1.0 - smoothstep(0.8, 0.95, bright));
+	g *= mix(vec3(1.0), NETHER_GRADE_WARM, high);
+	return mix(s, clamp(g, 0.0, 1.0), amount);
+}
+#endif

@@ -875,6 +875,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			this.volumetricSceneProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene", fullscreen,
 				GlslPreprocessor.process("sky/volumetric.frag", shaders, withSceneFloat(HAZE_FROM_SKY ? Map.of("HAZE_FROM_SKY", "") : Map.of())).source()));
 			this.fitProgram = device.createProgram(ProgramDesc.graphics("util/fit", fullscreen, GlslPreprocessor.process("util/fit.frag", shaders, withScene(Map.of())).source()));
+			// (in the Nether with its atmosphere, with its grade, where the float scene holds light: NetherAtmosphere.GRADE)
+			String[] gradeNether = SCENE_LIGHT ? NetherAtmosphere.gradeParts() : new String[0];
+			nether.register(fitProgram, gradeNether, () -> device.createProgram(ProgramDesc.graphics("util/fit, Nether",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(Map.of())).source(),
+				GlslPreprocessor.process("util/fit.frag", shaders, NetherAtmosphere.defines(withScene(Map.of()), gradeNether)).source())));
 		} else {
 			this.forwardSceneProgram = this.resolveSceneProgram = this.skySceneProgram = this.cloudsSceneProgram = this.volumetricSceneProgram = this.fitProgram = null;
 		}
@@ -2217,7 +2222,10 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.pushDebugGroup("the float scene fitted to the frame");
 			List<TextureBinding> picture = textures();
 			picture.add(bound(PassBindings.FOR_FIT, TextureUnits.Fit.SCENE, targets.scene, layerSampler));
-			device.drawFullscreen(fitProgram, frameColourTarget(view), lookTable.with(picture), uniforms);
+			// (in the Nether with its atmosphere, the G-buffer's light levels too, whose mark keeps its grade off lava)
+			if (nether.on())
+				picture.add(bound(PassBindings.FOR_FIT, TextureUnits.Fit.NETHER_LIGHT, targets.light, layerSampler));
+			device.drawFullscreen(nether.swap(fitProgram), frameColourTarget(view), lookTable.with(picture), uniforms);
 			device.popDebugGroup();
 			sceneFitted = view;
 		}

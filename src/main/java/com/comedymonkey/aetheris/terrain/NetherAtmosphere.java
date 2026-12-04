@@ -80,6 +80,14 @@ public final class NetherAtmosphere implements AutoCloseable {
 	 * 32 blocks of the player, a few a tick (integration.NetherParticles). The biomes' own particles are as the game makes them.
 	 */
 	public static final boolean PARTICLES = part("aetheris.netherParticles");
+	/**
+	 * N7, the Nether's grade ({@code -Daetheris.netherGrade}): with the look, the blacks pulled towards maroon and
+	 * purple-black, the mid-tones a little less saturated, the highlights kept warm and the brightest left alone; laid on
+	 * where the float scene is made the finished picture (util/fit.frag, foreign/take_back.frag's finishing), after which
+	 * nothing reads it back as light, so it needs no undoing in the look's table (lib/nether.glsl). Never on lava. Needs the
+	 * float scene holding light (the default); without it, it is not laid on.
+	 */
+	public static final boolean GRADE = part("aetheris.netherGrade");
 	/** How far up over lava, and to each side, the regions that may be bent reach in the Nether with the heat shimmer, in blocks. */
 	static final float BEND_UP = 12, BEND_ASIDE = 3;
 
@@ -172,6 +180,11 @@ public final class NetherAtmosphere implements AutoCloseable {
 		if (HEAT && SHIMMER)
 			parts.add("NETHER_SHIMMER");
 		return parts.toArray(String[]::new);
+	}
+
+	/** The parts the passes that make the float scene the finished picture (util/fit.frag, foreign/take_back.frag's finishing) are built with in the Nether. */
+	static String[] gradeParts() {
+		return GRADE ? new String[] {"NETHER_GRADE"} : new String[0];
 	}
 
 	/** The parts the laying of the light in the air over the frame by depth (sky/air_over.frag) is built with in the Nether. */

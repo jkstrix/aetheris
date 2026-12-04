@@ -182,6 +182,12 @@ final class PostChain {
 			this.unfitProgram = TerrainRenderer.SCENE_LIGHT_GLASS ? null : sceneProgram(shaders, "util/scene convert, undone", "util/scene_convert.frag", Map.of("UNFIT", ""));
 			this.historySceneProgram = sceneProgram(shaders, "util/scene convert, for reflections", "util/scene_convert.frag", Map.of("HISTORY", ""));
 			this.finishProgram = sceneProgram(shaders, "foreign/take back, finishing", "foreign/take_back.frag", Map.of("SCENE_FINISH", ""));
+			// (in the Nether with its atmosphere, fitting with its grade as util/fit.frag does: NetherAtmosphere.GRADE)
+			String[] gradeNether = NetherAtmosphere.gradeParts();
+			nether.register(finishProgram, gradeNether, () -> device.createProgram(ProgramDesc.graphics("foreign/take back, finishing, Nether",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(Map.of())).source(),
+				GlslPreprocessor.process("foreign/take_back.frag", shaders, NetherAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")), gradeNether))
+					.source())));
 		} else {
 			this.bloomBrightSceneProgram = this.fittedCopyProgram = this.fittedBothProgram = this.unfitProgram = this.historySceneProgram = this.finishProgram = null;
 		}
@@ -487,8 +493,12 @@ final class PostChain {
 	void finishScene(TerrainRenderer.View view) {
 		device.pushDebugGroup("the float scene takes back the frame, and is fitted");
 		device.readOwnPixels();
-		device.drawFullscreen(finishProgram, targets.sceneTarget, lookTable.with(List.of(new TextureBinding(TextureUnits.TakeBack.FRAME, targets.frameColor(view), layerSampler),
-			new TextureBinding(TextureUnits.TakeBack.SCENE, targets.scene, layerSampler))), uniforms);
+		List<TextureBinding> both = new java.util.ArrayList<>(List.of(new TextureBinding(TextureUnits.TakeBack.FRAME, targets.frameColor(view), layerSampler),
+			new TextureBinding(TextureUnits.TakeBack.SCENE, targets.scene, layerSampler)));
+		// (in the Nether with its atmosphere, the G-buffer's light levels too, whose mark keeps its grade off lava)
+		if (nether.on())
+			both.add(new TextureBinding(TextureUnits.TakeBack.NETHER_LIGHT, targets.light, layerSampler));
+		device.drawFullscreen(nether.swap(finishProgram), targets.sceneTarget, lookTable.with(both), uniforms);
 		device.popDebugGroup();
 	}
 

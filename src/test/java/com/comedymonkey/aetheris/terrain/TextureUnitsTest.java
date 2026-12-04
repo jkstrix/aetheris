@@ -116,7 +116,8 @@ class TextureUnitsTest {
 		passes.put(TextureUnits.LightAroundSpread.class,
 			List.of(build("foreign/light_around.frag", Map.of("ACROSS", "")), build("foreign/light_around.frag", Map.of("DOWN", ""))));
 		passes.put(TextureUnits.TakeBack.class, List.of(build("foreign/take_back.frag", floated(Map.of())), build("foreign/take_back.frag", light(Map.of())),
-			build("foreign/take_back.frag", light(Map.of("SCENE_FINISH", "")))));
+			build("foreign/take_back.frag", light(Map.of("SCENE_FINISH", ""))),
+			build("foreign/take_back.frag", NetherAtmosphere.defines(light(Map.of("SCENE_FINISH", "")), NetherAtmosphere.gradeParts()))));
 		passes.put(TextureUnits.Volumetric.class, List.of(build("sky/volumetric.frag"), build("sky/volumetric.frag", Map.of("HAZE_FROM_SKY", "")),
 			build("sky/volumetric.frag", floated(Map.of())), build("sky/volumetric.frag", NetherAtmosphere.airDefines()),
 			build("sky/volumetric.frag", floated(NetherAtmosphere.airDefines()))));
@@ -134,7 +135,8 @@ class TextureUnitsTest {
 		passes.put(TextureUnits.Motion.class, List.of(build("upscale/motion.frag")));
 		passes.put(TextureUnits.MotionView.class, List.of(build("upscale/motion_view.frag")));
 		passes.put(TextureUnits.Copy.class, List.of(build("util/copy.frag")));
-		passes.put(TextureUnits.Fit.class, List.of(build("util/fit.frag", floated(Map.of())), build("util/fit.frag", light(Map.of()))));
+		passes.put(TextureUnits.Fit.class, List.of(build("util/fit.frag", floated(Map.of())), build("util/fit.frag", light(Map.of())),
+			build("util/fit.frag", NetherAtmosphere.defines(light(Map.of()), NetherAtmosphere.gradeParts()))));
 		passes.put(TextureUnits.SceneConvert.class, List.of(build("util/scene_convert.frag", light(Map.of())), build("util/scene_convert.frag", light(Map.of("SCENE_GLASS_FINISHED", ""))),
 			build("util/scene_convert.frag", light(Map.of("UNFIT", ""))), build("util/scene_convert.frag", light(Map.of("HISTORY", "")))));
 		passes.put(TextureUnits.BloomBright.class, List.of(build("bloom/bright.frag"), build("bloom/bright.frag", light(Map.of()))));

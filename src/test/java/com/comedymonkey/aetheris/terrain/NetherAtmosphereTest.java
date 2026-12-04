@@ -141,6 +141,73 @@ class NetherAtmosphereTest {
 		compiles("sky/air_over.frag", NetherAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of()), NetherAtmosphere.airOverParts()));
 	}
 
+	/** The Nether's grade (N7): where the float scene is made the finished picture, for the frame and for what is brought up to the window's size. */
+	@Test
+	void theGradesPassesCompile() {
+		GlslCompiling.ready();
+		compiles("util/fit.frag", NetherAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of()), NetherAtmosphere.gradeParts()));
+		compiles("foreign/take_back.frag", NetherAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")), NetherAtmosphere.gradeParts()));
+		Map<String, String> exact = new java.util.HashMap<>(TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")));
+		exact.put("LOOK_UNGRADE_EXACT", "");
+		compiles("foreign/take_back.frag", NetherAtmosphere.defines(exact, NetherAtmosphere.gradeParts()));
+	}
+
+	/**
+	 * The Nether's grade (N7), its sums written again here as lib/nether.glsl has them: near the identity everywhere, so a
+	 * dark colour keeps its brightness near enough; the darkest tones take maroon and purple-black (red and blue over green);
+	 * mid-tones lose a little colour; and the brightest, as lava's white-hot glow, are left exactly as they are.
+	 */
+	@Test
+	void theGradePullsTheBlacksToMaroonAndLeavesTheBrightestAlone() throws IOException {
+		String file = Files.readString(GlslCompiling.ROOT.resolve("lib/nether.glsl")).replaceAll("\\s+", " ");
+		assertTrue(file.contains("const vec3 NETHER_GRADE_DARK = vec3(1.25, 0.72, 1.05), NETHER_GRADE_LIFT = vec3(0.012, 0.002, 0.008);"));
+		assertTrue(file.contains("const float NETHER_GRADE_MUTED = 0.15;"));
+		assertTrue(file.contains("const vec3 NETHER_GRADE_WARM = vec3(1.03, 1.0, 0.95);"));
+		assertTrue(file.contains("float dark = 1.0 - smoothstep(0.0, 0.18, bright); vec3 g = mix(s, bright * NETHER_GRADE_DARK, 0.35 * dark * dark) + NETHER_GRADE_LIFT * dark * dark;"));
+		assertTrue(file.contains("float middle = smoothstep(0.06, 0.25, bright) * (1.0 - smoothstep(0.45, 0.75, bright)); g = mix(g, vec3(dot(g, vec3(0.299, 0.587, 0.114))), NETHER_GRADE_MUTED * middle);"));
+		assertTrue(file.contains("float high = smoothstep(0.45, 0.7, bright) * (1.0 - smoothstep(0.8, 0.95, bright)); g *= mix(vec3(1.0), NETHER_GRADE_WARM, high);"));
+		double most = 0;
+		for (int r = 0; r <= 16; r++)
+			for (int g = 0; g <= 16; g++)
+				for (int b = 0; b <= 16; b++) {
+					double[] s = {r / 16.0, g / 16.0, b / 16.0}, graded = grade(s);
+					for (int k = 0; k < 3; k++)
+						most = Math.max(most, Math.abs(graded[k] - s[k]));
+					if (luma(s) >= 0.95)
+						assertTrue(java.util.Arrays.equals(s, graded), "the brightest left as they are: " + java.util.Arrays.toString(s));
+				}
+		assertTrue(most < 0.12, "near the identity: at most " + most);
+		double[] black = grade(new double[] {0.04, 0.04, 0.04});
+		assertTrue(black[0] > black[1] && black[2] > black[1], "a dark grey goes to maroon and purple-black: " + java.util.Arrays.toString(black));
+	}
+
+	private static double luma(double[] s) {
+		return 0.299 * s[0] + 0.587 * s[1] + 0.114 * s[2];
+	}
+
+	private static double smoothstep(double low, double high, double x) {
+		double t = Math.max(0, Math.min(1, (x - low) / (high - low)));
+		return t * t * (3 - 2 * t);
+	}
+
+	/** lib/nether.glsl's netherGrade at the look's full amount. */
+	private static double[] grade(double[] s) {
+		double[] darkHue = {1.25, 0.72, 1.05}, lift = {0.012, 0.002, 0.008}, warm = {1.03, 1.0, 0.95};
+		double bright = luma(s), dark = 1 - smoothstep(0, 0.18, bright);
+		double[] g = new double[3];
+		for (int k = 0; k < 3; k++)
+			g[k] = s[k] + (bright * darkHue[k] - s[k]) * 0.35 * dark * dark + lift[k] * dark * dark;
+		double middle = smoothstep(0.06, 0.25, bright) * (1 - smoothstep(0.45, 0.75, bright)), grey = luma(g);
+		double high = smoothstep(0.45, 0.7, bright) * (1 - smoothstep(0.8, 0.95, bright));
+		for (int k = 0; k < 3; k++) {
+			g[k] += (grey - g[k]) * 0.15 * middle;
+			g[k] *= 1 + (warm[k] - 1) * high;
+			g[k] = Math.max(0, Math.min(1, g[k]));
+		}
+		// (mixed in by the look's amount, 1: the graded colour itself; the identity exactly where nothing moved it)
+		return dark == 0 && middle == 0 && high == 0 ? s.clone() : g;
+	}
+
 	/** The Nether's far colour (N3) is dark, keeps its darkness in every biome, and takes some of each biome's hue (decision 1). */
 	@Test
 	void theFarColourIsDarkAndTintedByTheBiome() {
