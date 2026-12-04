@@ -16,6 +16,12 @@
 # timed run and through the report, put back where it started before each run so that every run sees the same. Not in
 # the default set; name them with -Places.
 #
+# A hot air balloon (2026-12-04, the owner): balloon and balloon-flying, named together and in that order, build one over
+# the lake (tools/bench/balloon.py) and make it a Sable ship; balloon's still is of it just built, on its platform while the
+# burner fills it, balloon-flying's forty seconds later, flying, the camera looking up after it, and its timed runs with
+# the ship moving. For Aeronautics' hot-air overlay, levitite on a ship (with -LaunchProps aetheris.levititeLook=true) and
+# a ship flying (work list R-10.3). Not in the default set.
+#
 # -Steady (batch 14): at each place, after its still, sixteen more taken standing (<place>-steady-0 to 15, -SteadyGap
 # seconds apart), then the camera turned for two seconds and stopped, a still every frame from the stop
 # (<place>-settle-0 to 47) and one once it has settled (<place>-settled). steady-compare.py reports from them how much
@@ -71,6 +77,9 @@ prop aetheris.devClock 6000
 '@
 # (prop aetheris.devClock holds the clock water, clouds and flicker are timed by, so the stills of two runs can be compared;
 # a build from before it leaves the clock running, and its stills differ by the clouds' drift)
+# the balloon's lines (tools/bench/balloon.py), made only when it is asked for: its basket's floor 35 blocks north of the
+# camera over the lake
+$Balloon = if ($Places -contains 'balloon') { (& python -I "$PSScriptRootalloon.py" -100 132 605) -join "`n" } else { '' }
 # the street of lights (about -175..-45, 230, 520, running east; 150 lamps, 63 traced, gold, water, stained glass):
 # from its west end looking east, from its east end looking west, the same by day, and from high over it; then the lake
 # beside it and the hills west of it
@@ -94,6 +103,9 @@ $Definitions = [ordered]@{
 	# the street at night and the lake in motion (see above; $Motion has where each starts and what moves it)
 	'street-night-turn' = 'motion'
 	'lake-fly'          = 'motion'
+	# a hot air balloon over the lake (see above): built and made a ship, then flying
+	'balloon'           = "cmd time set 6000`ncmd tp @s -100.5 140 640.5 180 0`n$Balloon"
+	'balloon-flying'    = "cmd tp @s -100.5 140 640.5 180 -25`nwait 40"
 	'toggles'           ="cmd time set 18000`ncmd tp @s -180.5 231.5 520.5 -90 10`nwait 5`nset tracedShadows false`nwait 3`nset tracedShadows true`nwait 5`nset dlss true`nset renderScale 67`nwait 8`nset frameGeneration true`nwait 8`nset frameGeneration false`nwait 3`nset dlss false`nset renderScale 100`nwait 3`nset presentThroughVulkan false`nwait 3`nset presentThroughVulkan true`nwait 3`n" + ((1..10 | ForEach-Object { "window 1600 900`nwait 1`nwindow 1920 1080`nwait 1" }) -join "`n") + "`nwindow 3840 2160`nwait 3`nengine off`nwait 3`nengine on`nwait 10`nengine off`nwait 3`nengine on`nwait 10`nvkmem"
 }
 
