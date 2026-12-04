@@ -40,6 +40,8 @@ neoForge {
             if (project.hasProperty('devShowcase')) systemProperty 'aetheris.devShowcase', 'true'
             // -PdevSettings opens the video settings in the world and saves a picture of the screen that appears
             if (project.hasProperty('devSettings')) systemProperty 'aetheris.devSettings', 'true'
+            // -PdevMenus opens some of the game's dialogs and waiting screens in the world and saves a picture of each
+            if (project.hasProperty('devMenus')) systemProperty 'aetheris.devMenus', 'true'
             // -PdevEntities stands a few armour stands in front of the player
             if (project.hasProperty('devEntities')) systemProperty 'aetheris.devEntities', 'true'
             // -PdevLook=yaw,pitch turns the player before the pictures

@@ -23,6 +23,7 @@ import static com.comedymonkey.aetheris.integration.AetherisConfig.LAMP_DISTANCE
 import static com.comedymonkey.aetheris.integration.AetherisConfig.LIGHT_SHADOWS;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.LIGHT_SOURCES;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.LOOK;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.MENUS;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.MOTION_BLUR;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.MOTION_BLUR_SHUTTER;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.MOVING_STRUCTURES;
@@ -417,5 +418,6 @@ public final class SettingsModel {
 			mode -> Text.of(mode == 0 ? "options.prioritizeChunkUpdates.none" : mode == 1 ? "options.prioritizeChunkUpdates.byPlayer" : "options.prioritizeChunkUpdates.nearby")));
 		add(Setting.toggle(here, "flywheelBackend", FLYWHEEL_BACKEND).gate(SettingsModel::vanilla).shownWhen(store -> store.modLoaded("flywheel")));
 		add(Setting.toggle(here, "gpuDebug", GPU_DEBUG));
+		add(Setting.pinned(here, "menus", Pin.of(choice("aetheris"), MENUS, true), Pin.of(choice("gamesOwn"), MENUS, false)));
 	}
 }

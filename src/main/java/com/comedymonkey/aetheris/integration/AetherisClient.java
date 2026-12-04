@@ -122,7 +122,9 @@ public final class AetherisClient {
 		NeoForge.EVENT_BUS.addListener(AetherisClient::tick);
 		NeoForge.EVENT_BUS.addListener(GameFog::colour);
 		NeoForge.EVENT_BUS.addListener(GameFog::distance);
-		NeoForge.EVENT_BUS.addListener(com.comedymonkey.aetheris.integration.settings.SettingsScreen::onOpening);
+		com.comedymonkey.aetheris.integration.menus.Menus.setUp();
+		NeoForge.EVENT_BUS.addListener(com.comedymonkey.aetheris.integration.menus.Menus::onOpening);
+		NeoForge.EVENT_BUS.addListener(com.comedymonkey.aetheris.integration.menus.Menus::onRender);
 		NeoForge.EVENT_BUS.addListener(com.comedymonkey.aetheris.integration.settings.SuggestionScreen::onTitleInit);
 		NeoForge.EVENT_BUS.addListener(TerrainChanges::chunkLoaded);
 		NeoForge.EVENT_BUS.addListener(TerrainChanges::chunkUnloaded);

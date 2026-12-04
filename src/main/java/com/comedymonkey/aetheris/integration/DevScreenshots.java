@@ -44,6 +44,36 @@ final class DevScreenshots {
 	private static final boolean SETTINGS = Boolean.getBoolean("aetheris.devSettings");
 	private static int settingsStage;
 	private static final com.comedymonkey.aetheris.integration.settings.Section[] SECTIONS = com.comedymonkey.aetheris.integration.settings.Section.values();
+	/**
+	 * Whether to open some of the game's dialogs and waiting screens, which the menus draw in Aetheris's look, and save a
+	 * picture of each ({@code -Daetheris.devMenus=true}).
+	 */
+	private static final boolean MENUS = Boolean.getBoolean("aetheris.devMenus");
+	private static int menusStage;
+	/** The screens pictured, by the picture's name. */
+	private static final java.util.List<java.util.Map.Entry<String, java.util.function.Supplier<net.minecraft.client.gui.screens.Screen>>> MENU_SCREENS = java.util.List.of(
+		java.util.Map.entry("confirm", () -> new net.minecraft.client.gui.screens.ConfirmScreen(yes -> Minecraft.getInstance().setScreen(null),
+			net.minecraft.network.chat.Component.translatable("selectWorld.deleteQuestion"),
+			net.minecraft.network.chat.Component.translatable("selectWorld.deleteWarning", "New World"),
+			net.minecraft.network.chat.Component.translatable("selectWorld.deleteButton"), net.minecraft.network.chat.CommonComponents.GUI_CANCEL)),
+		java.util.Map.entry("alert", () -> new net.minecraft.client.gui.screens.AlertScreen(() -> Minecraft.getInstance().setScreen(null),
+			net.minecraft.network.chat.Component.translatable("selectWorld.recreate.error.title"),
+			net.minecraft.network.chat.Component.translatable("selectWorld.recreate.error.text"))),
+		java.util.Map.entry("link", () -> new net.minecraft.client.gui.screens.ConfirmLinkScreen(yes -> Minecraft.getInstance().setScreen(null),
+			"https://www.minecraft.net/", false)),
+		java.util.Map.entry("error", () -> new net.minecraft.client.gui.screens.ErrorScreen(net.minecraft.network.chat.Component.translatable("selectWorld.unable_to_load"),
+			net.minecraft.network.chat.Component.literal("level.dat: Unexpected end of file"))),
+		java.util.Map.entry("message", () -> new net.minecraft.client.gui.screens.GenericMessageScreen(net.minecraft.network.chat.Component.translatable("menu.savingLevel"))),
+		java.util.Map.entry("waiting", () -> net.minecraft.client.gui.screens.GenericWaitingScreen.createWaiting(
+			net.minecraft.network.chat.Component.translatable("connect.connecting"), net.minecraft.network.chat.CommonComponents.GUI_CANCEL,
+			() -> Minecraft.getInstance().setScreen(null))),
+		java.util.Map.entry("progress", () -> {
+			net.minecraft.client.gui.screens.ProgressScreen progress = new net.minecraft.client.gui.screens.ProgressScreen(false);
+			progress.progressStartNoAbort(net.minecraft.network.chat.Component.translatable("menu.savingLevel"));
+			progress.progressStage(net.minecraft.network.chat.Component.translatable("menu.savingChunks"));
+			progress.progressStagePercentage(42);
+			return progress;
+		}));
 	/** Whether to stand some entities in front of the player ({@code -Daetheris.devEntities=true}). */
 	private static final boolean ENTITIES = Boolean.getBoolean("aetheris.devEntities");
 	/** Which way to turn the player before the pictures, as "yaw,pitch" ({@code -Daetheris.devLook}), or null. */
@@ -73,6 +103,10 @@ final class DevScreenshots {
 	static void afterFrame(EngineController controller) {
 		if (SETTINGS) {
 			settingsPicture(controller);
+			return;
+		}
+		if (MENUS) {
+			menusPicture(controller);
 			return;
 		}
 		// the showcase and the time of day can be asked for without the pictures
@@ -180,6 +214,34 @@ final class DevScreenshots {
 		} else if (settingsStage == 4 + 2 * SECTIONS.length) {
 			LOGGER.info("Development screenshots saved");
 			settingsStage++;
+		}
+	}
+
+	/** Opens each of MENU_SCREENS in turn in the world, and saves a picture of each as it is drawn: menus-confirm and so on. */
+	private static void menusPicture(EngineController controller) {
+		Minecraft mc = Minecraft.getInstance();
+		long now = System.nanoTime();
+		if (menusStage == 0) {
+			if (mc.level == null || mc.screen != null || controller.engine() == null || !controller.engine().terrainSettled())
+				return;
+			readyAt = now;
+			menusStage = 1;
+		} else if (menusStage <= 2 * MENU_SCREENS.size() && now >= readyAt) {
+			// each screen in turn: opened, then a little later its picture taken
+			var screen = MENU_SCREENS.get((menusStage - 1) / 2);
+			if ((menusStage - 1) % 2 == 0)
+				mc.setScreen(screen.getValue().get());
+			else {
+				LOGGER.info("Menus picture {}: {}{}", screen.getKey(), mc.screen == null ? "nothing" : mc.screen.getClass().getName(),
+					mc.screen != null && com.comedymonkey.aetheris.integration.menus.Menus.failed(mc.screen.getClass().getName()) ? ", its look failed" : "");
+				grab(mc, "menus-" + screen.getKey());
+			}
+			readyAt = now + 600_000_000L;
+			menusStage++;
+		} else if (menusStage == 2 * MENU_SCREENS.size() + 1 && now >= readyAt) {
+			mc.setScreen(null);
+			LOGGER.info("Development screenshots saved");
+			menusStage++;
 		}
 	}
 

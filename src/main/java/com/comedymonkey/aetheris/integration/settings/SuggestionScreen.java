@@ -6,12 +6,15 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.comedymonkey.aetheris.integration.menus.kit.MenuTheme.*;
+
 import com.comedymonkey.aetheris.integration.AetherisConfig;
+import com.comedymonkey.aetheris.integration.menus.kit.MenuButton;
+import com.comedymonkey.aetheris.integration.menus.kit.MenuDraw;
 import com.mojang.blaze3d.platform.Monitor;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.network.chat.Component;
@@ -94,12 +97,11 @@ public final class SuggestionScreen extends Screen {
 		boxLeft = (width - boxWidth) / 2;
 		boxTop = Math.max(6, (height - boxHeight) / 2);
 		int buttonWidth = (boxWidth - 24 - 8) / 3, y = boxTop + boxHeight - 28;
-		addRenderableWidget(Button.builder(Component.translatable("aetheris.suggestion.use"), pressed -> choose(true, false))
-			.bounds(boxLeft + 12, y, buttonWidth, 20).build());
-		addRenderableWidget(Button.builder(Component.translatable("aetheris.suggestion.keep"), pressed -> choose(false, false))
-			.bounds(boxLeft + 12 + buttonWidth + 4, y, buttonWidth, 20).build());
-		addRenderableWidget(Button.builder(Component.translatable("aetheris.suggestion.open"), pressed -> choose(false, true))
-			.bounds(boxLeft + 12 + (buttonWidth + 4) * 2, y, buttonWidth, 20).build());
+		addRenderableWidget(new MenuButton(boxLeft + 12, y, buttonWidth, 20, Component.translatable("aetheris.suggestion.use"), pressed -> choose(true, false)));
+		addRenderableWidget(new MenuButton(boxLeft + 12 + buttonWidth + 4, y, buttonWidth, 20, Component.translatable("aetheris.suggestion.keep"),
+			pressed -> choose(false, false)));
+		addRenderableWidget(new MenuButton(boxLeft + 12 + (buttonWidth + 4) * 2, y, buttonWidth, 20, Component.translatable("aetheris.suggestion.open"),
+			pressed -> choose(false, true)));
 	}
 
 	/** What the window says: the card, the suggestion in a line, and that it is a guess. */
@@ -119,13 +121,13 @@ public final class SuggestionScreen extends Screen {
 		if (!suggestion.vanilla() && suggestion.farTerrain() >= 0)
 			line = line.copy().append(suggestion.farTerrain() == 0 ? Component.translatable("aetheris.suggestion.noFar")
 				: Component.translatable("aetheris.suggestion.far", suggestion.farTerrain()));
-		text.add(line.copy().withStyle(style -> style.withColor(0xE3A33A)));
+		text.add(line.copy().withStyle(style -> style.withColor(ACCENT & 0xFFFFFF)));
 		if (suggestion.tryRayTraced())
 			text.add(Component.translatable("aetheris.suggestion.tryRayTraced"));
 		if (card.frameGeneration())
 			text.add(Component.translatable("aetheris.suggestion.frameGeneration"));
 		text.add(Component.empty());
-		text.add(Component.translatable(suggestion.listed() ? "aetheris.suggestion.guess" : "aetheris.suggestion.rules").withStyle(style -> style.withColor(0x8B909A)));
+		text.add(Component.translatable(suggestion.listed() ? "aetheris.suggestion.guess" : "aetheris.suggestion.rules").withStyle(style -> style.withColor(SUBTLE & 0xFFFFFF)));
 		return text;
 	}
 
@@ -146,10 +148,10 @@ public final class SuggestionScreen extends Screen {
 	@Override
 	public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
 		super.render(graphics, mouseX, mouseY, partialTick);
-		graphics.drawString(font, title, boxLeft + 12, boxTop + 12, 0xFFF2F2F2, false);
+		graphics.drawString(font, title, boxLeft + 12, boxTop + 12, TEXT, false);
 		int y = boxTop + 30;
 		for (FormattedCharSequence line : lines) {
-			graphics.drawString(font, line, boxLeft + 12, y, 0xFFD8DAE0, false);
+			graphics.drawString(font, line, boxLeft + 12, y, TEXT_SOFT, false);
 			y += 11;
 		}
 	}
@@ -157,9 +159,7 @@ public final class SuggestionScreen extends Screen {
 	@Override
 	public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
 		super.renderBackground(graphics, mouseX, mouseY, partialTick);
-		graphics.fill(boxLeft - 1, boxTop - 1, boxLeft + boxWidth + 1, boxTop + boxHeight + 1, 0xFF2B2E36);
-		graphics.fill(boxLeft, boxTop, boxLeft + boxWidth, boxTop + boxHeight, 0xF0121317);
-		graphics.fill(boxLeft, boxTop, boxLeft + 2, boxTop + boxHeight, 0xFFE3A33A);
+		MenuDraw.dialogBox(graphics, boxLeft, boxTop, boxLeft + boxWidth, boxTop + boxHeight);
 	}
 
 	@Override

@@ -54,12 +54,25 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 	 * it, leaves the game to do as it does (integration.SignTexts: the signs' text is then drawn by the game). The portal
 	 * crossing's two (docs/phases/16-the-portal-crossing.md) need not even ask: each only leaves out something of the
 	 * game's, and without it the game's purple overlay or loading screen simply stays. So does the blit to the window's back
- * buffer left out while Vulkan presents (MinecraftMixin): without it the blit is made as before.
+ * buffer left out while Vulkan presents (MinecraftMixin): without it the blit is made as before. So do the menus'
+	 * accessors (integration.menus.Looks): a look whose accessor is missing is not used, and the game draws its own screen.
 	 */
-	public static final Map<String, String> NOT_DEPENDED_ON = Map.of("BlockEntityPassMixin", "net.minecraft.client.renderer.LevelRenderer",
-		"SignRendererMixin", "net.minecraft.client.renderer.blockentity.SignRenderer", "GuiMixin", "net.minecraft.client.gui.Gui",
-		"ReceivingLevelScreenMixin", "net.minecraft.client.gui.screens.ReceivingLevelScreen", "MinecraftMixin", "net.minecraft.client.Minecraft",
-		"RenderSectionMixin", "net.minecraft.client.renderer.chunk.SectionRenderDispatcher$RenderSection");
+	public static final Map<String, String> NOT_DEPENDED_ON = Map.ofEntries(Map.entry("BlockEntityPassMixin", "net.minecraft.client.renderer.LevelRenderer"),
+		Map.entry("SignRendererMixin", "net.minecraft.client.renderer.blockentity.SignRenderer"),
+		Map.entry("GuiMixin", "net.minecraft.client.gui.Gui"),
+		Map.entry("ReceivingLevelScreenMixin", "net.minecraft.client.gui.screens.ReceivingLevelScreen"),
+		Map.entry("MinecraftMixin", "net.minecraft.client.Minecraft"),
+		Map.entry("RenderSectionMixin", "net.minecraft.client.renderer.chunk.SectionRenderDispatcher$RenderSection"),
+		Map.entry("AbstractWidgetAccessor", "net.minecraft.client.gui.components.AbstractWidget"),
+		Map.entry("AlertScreenAccessor", "net.minecraft.client.gui.screens.AlertScreen"),
+		Map.entry("ConfirmLinkScreenAccessor", "net.minecraft.client.gui.screens.ConfirmLinkScreen"),
+		Map.entry("ConfirmScreenAccessor", "net.minecraft.client.gui.screens.ConfirmScreen"),
+		Map.entry("ErrorScreenAccessor", "net.minecraft.client.gui.screens.ErrorScreen"),
+		Map.entry("GenericWaitingScreenAccessor", "net.minecraft.client.gui.screens.GenericWaitingScreen"),
+		Map.entry("LevelLoadingScreenAccessor", "net.minecraft.client.gui.screens.LevelLoadingScreen"),
+		Map.entry("NoticeWithLinkScreenAccessor", "net.minecraft.client.gui.screens.NoticeWithLinkScreen"),
+		Map.entry("ProgressScreenAccessor", "net.minecraft.client.gui.screens.ProgressScreen"),
+		Map.entry("ReceivingLevelScreenAccessor", "net.minecraft.client.gui.screens.ReceivingLevelScreen"));
 	private static final Set<String> APPLIED = ConcurrentHashMap.newKeySet();
 
 	/**

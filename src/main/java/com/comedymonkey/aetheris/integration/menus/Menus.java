@@ -1,0 +1,132 @@
+package com.comedymonkey.aetheris.integration.menus;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BinaryOperator;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.comedymonkey.aetheris.integration.AetherisConfig;
+import com.comedymonkey.aetheris.integration.settings.SettingsScreen;
+import com.comedymonkey.aetheris.mixin.AetherisMixinPlugin;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.options.VideoSettingsScreen;
+import net.neoforged.neoforge.client.event.ScreenEvent;
+
+/**
+ * The game's menus in Aetheris's look (docs/analysis/2026-12-04-modern-menus.md), and the one switch that puts them back
+ * to the game's own.
+ * <p>
+ * Two ways in. A screen rebuilt as one of Aetheris's (the video settings screen; the title and pause screens to come) is
+ * swapped for it as it opens, by its exact class ({@link SwapTable}). A screen the game holds on to after opening it (its
+ * dialogs and loading screens: the world list asks whether the screen is still its progress screen, the death screen
+ * delays its confirmation's buttons after opening it) stays the game's own, and only its drawing is Aetheris's
+ * ({@link ScreenLook}, given in {@link Looks}).
+ * <p>
+ * The switch is AetherisConfig.MENUS, with {@code -Daetheris.vanillaMenus=true} over it for a game that cannot reach the
+ * setting. Off, nothing here draws and nothing is swapped, but for the video settings screen, the only way to set the
+ * engine, which is Aetheris's either way. And a guard: should a look throw, it is not used again this session, the log
+ * says which and why, and the game draws its own screen.
+ */
+public final class Menus {
+	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
+	/** The game's own menus whatever the setting says. */
+	private static final boolean FORCED_VANILLA = Boolean.getBoolean("aetheris.vanillaMenus");
+
+	private static final SwapTable<Screen> SWAPS = new SwapTable<>();
+	/** The looks, by the exact name of the game's screen class each is for, with the mixins each needs. */
+	private static final Map<String, Look> LOOKS = new HashMap<>();
+	/** The screens, by class name, whose look or swap has failed this session. */
+	private static final Set<String> FAILED = ConcurrentHashMap.newKeySet();
+
+	private record Look(ScreenLook look, List<String> mixins) {}
+
+	private Menus() {}
+
+	/** Sets up the swaps and looks, once, as the client starts. */
+	public static void setUp() {
+		swap(VideoSettingsScreen.class, (current, opening) -> new SettingsScreen(current), true);
+		Looks.register();
+	}
+
+	/** Whether the menus are Aetheris's now. */
+	public static boolean on() {
+		return !FORCED_VANILLA && AetherisConfig.SPEC.isLoaded() && AetherisConfig.MENUS.get();
+	}
+
+	static void swap(Class<? extends Screen> games, BinaryOperator<Screen> make, boolean always) {
+		check(games.getName());
+		SWAPS.put(games, make, always);
+	}
+
+	/** Gives the game's screen of exactly this class a look, used while every mixin named is applied. */
+	static void look(String gamesClass, ScreenLook look, String... mixins) {
+		check(gamesClass);
+		LOOKS.put(gamesClass, new Look(look, List.of(mixins)));
+	}
+
+	private static void check(String gamesClass) {
+		if (!MenuCoverage.REPLACED.contains(gamesClass))
+			LOGGER.warn("{} is given Aetheris's look but is not listed as replaced (integration.menus.MenuCoverage)", gamesClass);
+	}
+
+	/** Swaps a screen as it opens, wherever it is opened from (the game, or another mod's button). */
+	public static void onOpening(ScreenEvent.Opening event) {
+		Screen opening = event.getNewScreen();
+		if (opening == null || !AetherisConfig.SPEC.isLoaded())
+			return;
+		SwapTable.Entry<Screen> entry = SWAPS.find(opening.getClass());
+		String name = opening.getClass().getName();
+		if (entry == null || FAILED.contains(name) || !entry.always() && !on())
+			return;
+		try {
+			event.setNewScreen(entry.make().apply(event.getCurrentScreen(), opening));
+		} catch (RuntimeException | LinkageError e) {
+			fail(name, e);
+		}
+	}
+
+	/** Draws a screen in its look, in place of the game's drawing of it. */
+	public static void onRender(ScreenEvent.Render.Pre event) {
+		if (!on())
+			return;
+		Screen screen = event.getScreen();
+		String name = screen.getClass().getName();
+		Look look = LOOKS.get(name);
+		if (look == null || FAILED.contains(name))
+			return;
+		for (String mixin : look.mixins())
+			if (!AetherisMixinPlugin.applied(mixin)) {
+				fail(name, new IllegalStateException(mixin + " was not applied"));
+				return;
+			}
+		try {
+			if (look.look().draw(screen, event.getGuiGraphics(), event.getMouseX(), event.getMouseY(), event.getPartialTick()))
+				event.setCanceled(true);
+		} catch (RuntimeException | LinkageError e) {
+			fail(name, e);
+			// the look may have moved the screen's buttons: the screen lays itself out again, as on a change of window size
+			try {
+				screen.resize(Minecraft.getInstance(), screen.width, screen.height);
+			} catch (RuntimeException again) {
+				LOGGER.warn("{} could not lay itself out again", name, again);
+			}
+		}
+	}
+
+	private static void fail(String name, Throwable e) {
+		if (FAILED.add(name))
+			LOGGER.error("Aetheris's look for {} failed, so the game's own screen is shown in its place for the rest of this session", name, e);
+	}
+
+	/** Whether a screen's look or swap has failed this session (for the tests and the development pictures). */
+	public static boolean failed(String gamesClass) {
+		return FAILED.contains(gamesClass);
+	}
+}

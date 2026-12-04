@@ -5,20 +5,21 @@ import java.util.List;
 
 import org.lwjgl.glfw.GLFW;
 
+import static com.comedymonkey.aetheris.integration.menus.kit.MenuTheme.*;
+
 import com.comedymonkey.aetheris.integration.AetherisConfig;
+import com.comedymonkey.aetheris.integration.menus.kit.MenuButton;
+import com.comedymonkey.aetheris.integration.menus.kit.MenuDraw;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.options.VideoSettingsScreen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
-import net.neoforged.neoforge.client.event.ScreenEvent;
 
 /**
- * Aetheris's video settings, opened in place of the game's own Video Settings screen, which it replaces entirely (work
- * list O7): sections down the left, their rows on the right, each row a dropdown, a checkbox or a slider with one line
+ * Aetheris's video settings, opened in place of the game's own Video Settings screen (by integration.menus.Menus,
+ * whichever menus are chosen), which it replaces entirely (work list O7): sections down the left, their rows on the right, each row a dropdown, a checkbox or a slider with one line
  * saying what it does, greyed with the reason while what it needs is off. The first section holds Rendering mode, the
  * quality slider and the checklist of features under it.
  * <p>
@@ -27,10 +28,7 @@ import net.neoforged.neoforge.client.event.ScreenEvent;
  * the config every frame), and are saved as the screen closes.
  */
 public final class SettingsScreen extends Screen {
-	// the look: a dark panel over the blurred world, one amber accent
-	private static final int PANEL = 0xF0121317, PANEL_EDGE = 0xFF2B2E36, SIDEBAR = 0xFF0D0E11, SELECTED = 0xFF22252D, HOVER = 0x18FFFFFF;
-	private static final int ACCENT = 0xFFE3A33A, TEXT = 0xFFF2F2F2, SUBTLE = 0xFF8B909A, DIM = 0xFF5D616A, REASON = 0xFFB98E4E;
-	private static final int CONTROL = 0xFF1C1E25, CONTROL_EDGE = 0xFF3A3E48, CONTROL_HOVER = 0xFF5D626E;
+	// (the look, a dark panel over the blurred world with one amber accent, is the menus' kit's: MenuTheme, MenuDraw)
 	private static final int ROW = 30, HEADING = 18, FEATURE_ROW = 16, POPUP_ITEM = 14, POPUP_MOST = 12;
 
 	private final Screen parent;
@@ -53,18 +51,7 @@ public final class SettingsScreen extends Screen {
 	/** The quality slider's position while it is dragged, -1 when it is not. */
 	private int qualityDrag = -1;
 	/** Suggest for my card, shown in the Rendering section. */
-	private Button suggest;
-
-	/**
-	 * Swaps the game's video settings screen for this one as it opens, wherever it is opened from (the options screen,
-	 * or another mod's button).
-	 */
-	public static void onOpening(ScreenEvent.Opening event) {
-		Screen opening = event.getNewScreen();
-		if (opening == null || opening.getClass() != VideoSettingsScreen.class || !AetherisConfig.SPEC.isLoaded())
-			return;
-		event.setNewScreen(new SettingsScreen(event.getCurrentScreen()));
-	}
+	private MenuButton suggest;
 
 	public SettingsScreen(Screen parent) {
 		super(Component.translatable("aetheris.settings.title"));
@@ -90,14 +77,15 @@ public final class SettingsScreen extends Screen {
 		contentBottom = bottom - 30;
 		controlWidth = Math.max(96, Math.min(150, (contentRight - contentLeft) * 36 / 100));
 		int buttonWidth = Math.min(120, (contentRight - contentLeft - 8) / 2);
-		addRenderableWidget(Button.builder(Component.translatable("aetheris.settings.resetSection"), pressed -> resetSection())
-			.bounds(contentRight - buttonWidth * 2 - 8, bottom - 24, buttonWidth, 20).build());
-		addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, pressed -> onClose()).bounds(contentRight - buttonWidth, bottom - 24, buttonWidth, 20).build());
-		suggest = addRenderableWidget(Button.builder(Component.translatable("aetheris.settings.suggest"), pressed -> {
-			SuggestionScreen window = SuggestionScreen.create(this, store.card());
-			if (window != null)
-				minecraft.setScreen(window);
-		}).bounds(contentLeft, bottom - 24, Math.max(60, Math.min(buttonWidth, contentRight - buttonWidth * 2 - 16 - contentLeft)), 20).build());
+		addRenderableWidget(new MenuButton(contentRight - buttonWidth * 2 - 8, bottom - 24, buttonWidth, 20, Component.translatable("aetheris.settings.resetSection"),
+			pressed -> resetSection()));
+		addRenderableWidget(new MenuButton(contentRight - buttonWidth, bottom - 24, buttonWidth, 20, CommonComponents.GUI_DONE, pressed -> onClose()));
+		suggest = addRenderableWidget(new MenuButton(contentLeft, bottom - 24, Math.max(60, Math.min(buttonWidth, contentRight - buttonWidth * 2 - 16 - contentLeft)), 20,
+			Component.translatable("aetheris.settings.suggest"), pressed -> {
+				SuggestionScreen window = SuggestionScreen.create(this, store.card());
+				if (window != null)
+					minecraft.setScreen(window);
+			}));
 		clampScroll();
 	}
 
@@ -154,8 +142,7 @@ public final class SettingsScreen extends Screen {
 	@Override
 	public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
 		super.renderBackground(graphics, mouseX, mouseY, partialTick);
-		graphics.fill(left - 1, top - 1, right + 1, bottom + 1, PANEL_EDGE);
-		graphics.fill(left, top, right, bottom, PANEL);
+		MenuDraw.panel(graphics, left, top, right, bottom);
 		graphics.fill(left, top, sidebarRight, bottom, SIDEBAR);
 	}
 
@@ -178,7 +165,7 @@ public final class SettingsScreen extends Screen {
 				drawRow(graphics, placed.setting(), y, placed.height(), pointerX, pointerY);
 		}
 		graphics.disableScissor();
-		drawScrollBar(graphics);
+		MenuDraw.scrollBar(graphics, right - 5, contentTop, contentBottom, contentHeight(), scroll);
 		if (open != null)
 			drawPopup(graphics, mouseX, mouseY);
 	}
@@ -218,7 +205,7 @@ public final class SettingsScreen extends Screen {
 				graphics.fill(left, y, left + 2, y + 20, ACCENT);
 			} else if (hovered)
 				graphics.fill(left, y, sidebarRight, y + 20, HOVER);
-			int colour = each.engine && vanilla ? DIM : each == section ? TEXT : 0xFFC4C7CE;
+			int colour = each.engine && vanilla ? DIM : each == section ? TEXT : TEXT_SIDE;
 			graphics.drawString(font, ellipsis(Component.translatable("aetheris.settings.section." + each.key), sidebarRight - left - 18), left + 10, y + 6,
 				colour, false);
 			y += 20;
@@ -226,9 +213,7 @@ public final class SettingsScreen extends Screen {
 	}
 
 	private void drawHeading(GuiGraphics graphics, Component text, int y) {
-		graphics.drawString(font, text, contentLeft, y + 6, ACCENT, false);
-		int after = contentLeft + font.width(text) + 6;
-		graphics.fill(after, y + 10, contentRight, y + 11, PANEL_EDGE);
+		MenuDraw.heading(graphics, font, text, contentLeft, y, contentRight);
 	}
 
 	private void drawRow(GuiGraphics graphics, Setting setting, int y, int height, int mouseX, int mouseY) {
@@ -246,14 +231,14 @@ public final class SettingsScreen extends Screen {
 				if (gate == null)
 					graphics.drawString(font, ellipsis(Component.translatable(setting.descriptionKey()), textWidth), contentLeft, y + 17, SUBTLE, false);
 				else {
-					drawLock(graphics, contentLeft, y + 17);
+					MenuDraw.lock(graphics, contentLeft, y + 17, REASON);
 					graphics.drawString(font, ellipsis(component(gate), textWidth - 10), contentLeft + 10, y + 17, REASON, false);
 				}
 				int x = contentRight - controlWidth, controlY = y + (ROW - 18) / 2;
 				boolean overControl = hovered && mouseX >= x && mouseX < contentRight && mouseY >= controlY && mouseY < controlY + 18;
 				switch (setting.kind) {
 					case CHOICE -> drawDropdown(graphics, setting, x, controlY, gate != null, overControl);
-					case TOGGLE -> drawCheckbox(graphics, contentRight - 14, y + (ROW - 12) / 2, setting.value(store) != 0, gate != null, overControl);
+					case TOGGLE -> MenuDraw.checkbox(graphics, contentRight - 14, y + (ROW - 12) / 2, setting.value(store) != 0, gate != null, overControl);
 					default -> drawSlider(graphics, setting, x, controlY, gate != null, overControl);
 				}
 				if (hovered && !overControl)
@@ -270,32 +255,7 @@ public final class SettingsScreen extends Screen {
 		List<Text> choices = setting.choices(store);
 		Component label = chosen >= 0 && chosen < choices.size() ? component(choices.get(chosen)) : component(setting.customText(store));
 		graphics.drawString(font, ellipsis(label, controlWidth - 22), x + 6, y + 5, greyed ? DIM : TEXT, false);
-		drawChevron(graphics, x + controlWidth - 12, y + 7, greyed ? DIM : SUBTLE);
-	}
-
-	private static void drawChevron(GuiGraphics graphics, int x, int y, int colour) {
-		for (int i = 0; i < 4; i++)
-			graphics.fill(x + i, y + i, x + 7 - i, y + i + 1, colour);
-	}
-
-	private static void drawLock(GuiGraphics graphics, int x, int y) {
-		graphics.fill(x + 1, y, x + 6, y + 1, REASON);
-		graphics.fill(x + 1, y, x + 2, y + 3, REASON);
-		graphics.fill(x + 5, y, x + 6, y + 3, REASON);
-		graphics.fill(x, y + 3, x + 7, y + 8, REASON);
-	}
-
-	private void drawCheckbox(GuiGraphics graphics, int x, int y, boolean on, boolean greyed, boolean hovered) {
-		graphics.fill(x, y, x + 12, y + 12, hovered && !greyed ? CONTROL_HOVER : CONTROL_EDGE);
-		graphics.fill(x + 1, y + 1, x + 11, y + 11, on && !greyed ? ACCENT : CONTROL);
-		if (on) {
-			int mark = greyed ? DIM : 0xFF16171B;
-			// a tick, from fills
-			graphics.fill(x + 3, y + 6, x + 4, y + 8, mark);
-			graphics.fill(x + 4, y + 7, x + 5, y + 9, mark);
-			for (int i = 0; i < 4; i++)
-				graphics.fill(x + 5 + i, y + 7 - i, x + 6 + i, y + 9 - i, mark);
-		}
+		MenuDraw.chevron(graphics, x + controlWidth - 12, y + 7, greyed ? DIM : SUBTLE);
 	}
 
 	private void drawSlider(GuiGraphics graphics, Setting setting, int x, int y, boolean greyed, boolean hovered) {
@@ -322,7 +282,7 @@ public final class SettingsScreen extends Screen {
 		for (int position = 0; position < count; position++) {
 			int x = qualityX(position);
 			boolean greyed = gate != null || presets.gate(store, position) != null;
-			int colour = greyed ? DIM : position == current ? ACCENT : 0xFFC4C7CE;
+			int colour = greyed ? DIM : position == current ? ACCENT : TEXT_SIDE;
 			graphics.fill(x - 2, trackY - 3, x + 2, trackY + 5, position == current && !greyed ? ACCENT : greyed ? DIM : CONTROL_HOVER);
 			Component name = Component.translatable("aetheris.settings.quality.short." + QualityPresets.NAMES.get(position));
 			// (centred under its notch, but kept inside the pane at the two ends)
@@ -356,7 +316,7 @@ public final class SettingsScreen extends Screen {
 				&& mouseY < contentBottom;
 			if (hovered)
 				graphics.fill(x - 2, rowY, x + columnWidth - 6, rowY + FEATURE_ROW, HOVER);
-			drawCheckbox(graphics, x, rowY + 2, presets.on(store, feature), reason != null, hovered);
+			MenuDraw.checkbox(graphics, x, rowY + 2, presets.on(store, feature), reason != null, hovered);
 			Component cost = Component.translatable("aetheris.settings.cost." + feature.cost());
 			int costWidth = font.width(cost) + 6, costX = x + columnWidth - 8 - costWidth;
 			graphics.drawString(font, ellipsis(Component.translatable("aetheris.settings." + feature.row()), costX - x - 22), x + 18, rowY + 4,
@@ -375,28 +335,19 @@ public final class SettingsScreen extends Screen {
 		}
 	}
 
-	private void drawScrollBar(GuiGraphics graphics) {
-		int total = contentHeight(), shown = contentBottom - contentTop;
-		if (total <= shown)
-			return;
-		int barHeight = Math.max(16, shown * shown / total), barTop = contentTop + (int) ((shown - barHeight) * scroll / (total - shown));
-		graphics.fill(right - 5, contentTop, right - 3, contentBottom, 0x30FFFFFF);
-		graphics.fill(right - 5, barTop, right - 3, barTop + barHeight, 0xA0FFFFFF);
-	}
-
 	private void drawPopup(GuiGraphics graphics, int mouseX, int mouseY) {
 		List<Text> choices = open.choices(store);
 		int shown = Math.min(POPUP_MOST, choices.size()), height = shown * POPUP_ITEM + 4;
 		graphics.pose().pushPose();
 		graphics.pose().translate(0, 0, 300);
 		graphics.fill(openX - 1, openY - 1, openX + openWidth + 1, openY + height + 1, CONTROL_HOVER);
-		graphics.fill(openX, openY, openX + openWidth, openY + height, 0xFF17181D);
+		graphics.fill(openX, openY, openX + openWidth, openY + height, POPUP);
 		int chosen = open.value(store), hovered = popupIndexAt(mouseX, mouseY);
 		for (int row = 0; row < shown; row++) {
 			int index = openFirst + row, y = openY + 2 + row * POPUP_ITEM;
 			Text reason = open.choiceGate(store, index);
 			if (index == hovered && reason == null)
-				graphics.fill(openX + 1, y, openX + openWidth - 1, y + POPUP_ITEM, 0xFF2C2F38);
+				graphics.fill(openX + 1, y, openX + openWidth - 1, y + POPUP_ITEM, POPUP_HOVER);
 			int colour = reason != null ? DIM : index == chosen ? ACCENT : TEXT;
 			graphics.drawString(font, ellipsis(component(choices.get(index)), openWidth - 12), openX + 6, y + 3, colour, false);
 			if (index == hovered && reason != null)
@@ -649,10 +600,7 @@ public final class SettingsScreen extends Screen {
 	}
 
 	private Component ellipsis(Component text, int width) {
-		if (font.width(text) <= width)
-			return text;
-		String plain = font.plainSubstrByWidth(text.getString(), Math.max(0, width - font.width("...")));
-		return Component.literal(plain + "...").withStyle(text.getStyle());
+		return MenuDraw.ellipsis(font, text, width);
 	}
 
 	/** The game's words for a Text. */

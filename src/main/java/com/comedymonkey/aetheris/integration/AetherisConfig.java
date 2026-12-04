@@ -83,6 +83,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue GLASS_MIRRORS;
 	// the graphics card the first-launch suggestion was last offered for (integration.settings.SuggestionScreen), empty for none yet
 	public static final ModConfigSpec.ConfigValue<String> SUGGESTED_FOR;
+	/** The game's menus in Aetheris's look (integration.menus.Menus), or the game's own; not the video settings screen, which is always Aetheris's. */
+	public static final ModConfigSpec.BooleanValue MENUS;
 
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -310,6 +312,10 @@ public final class AetherisConfig {
 			.comment("The graphics card (its name and memory) that settings were last suggested for. Settings are suggested again, once, when the card is a different one. Empty: not yet.")
 			.translation("aetheris.configuration.suggestedFor")
 			.define("suggestedFor", "");
+		MENUS = builder
+			.comment("The game's menus in Aetheris's look: its dialogs and loading screens now, its other menus as they are rebuilt. Off: the game's own menus. The video settings screen is Aetheris's either way. -Daetheris.vanillaMenus=true gives the game's own menus whatever this says.")
+			.translation("aetheris.options.aetherisMenus")
+			.define("aetherisMenus", true);
 		SPEC = builder.build();
 	}
 

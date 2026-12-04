@@ -47,7 +47,8 @@ class SettingsReachTest {
 		Map.entry("QUALITY_PRESET", "the settings screen's quality slider, which only remembers it (integration.settings.QualityPresets)"),
 		Map.entry("ITEM_LIGHTS", "the lights given for items on the ground and in frames (integration.ItemLights, through CreatureLights)"),
 		Map.entry("GLASS_MIRRORS", "glass's mirrored rays (terrain.GlassMirrors, told each frame by AetherisClient)"),
-		Map.entry("SUGGESTED_FOR", "the card the first-launch suggestion was offered for (integration.settings.SuggestionScreen)"));
+		Map.entry("SUGGESTED_FOR", "the card the first-launch suggestion was offered for (integration.settings.SuggestionScreen)"),
+		Map.entry("MENUS", "the menus' look (integration.menus.Menus)"));
 
 	/** Reads every value at its default but those set here. */
 	private static final class Table implements AetherisConfig.Reading {
