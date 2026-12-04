@@ -832,6 +832,8 @@ public final class AetherisClient {
 		if (lit != null && controller.drawsTerrain()) {
 			RiftParticles.tick(Minecraft.getInstance(), lit);
 			VoidParticles.tick(Minecraft.getInstance(), lit);
+			// (and the Nether's, while its atmosphere is drawn: work list O4, N6)
+			NetherParticles.tick(Minecraft.getInstance(), lit);
 		}
 		KeyPresses.consume(controller);
 	}

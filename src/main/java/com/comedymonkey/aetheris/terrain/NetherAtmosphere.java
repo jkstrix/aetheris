@@ -74,6 +74,12 @@ public final class NetherAtmosphere implements AutoCloseable {
 	 * drawn from a lava pixel into a neighbour (terrain/resolve.frag). The Overworld's shimmer is as it was.
 	 */
 	public static final boolean SHIMMER = part("aetheris.netherShimmer");
+	/**
+	 * N6, particles ({@code -Daetheris.netherParticles}): embers rising in the hot air over lava, sparse ash falling
+	 * everywhere, heavy smoke at the foot of tall falls and over lakes; the game's own particle types, client only, within
+	 * 32 blocks of the player, a few a tick (integration.NetherParticles). The biomes' own particles are as the game makes them.
+	 */
+	public static final boolean PARTICLES = part("aetheris.netherParticles");
 	/** How far up over lava, and to each side, the regions that may be bent reach in the Nether with the heat shimmer, in blocks. */
 	static final float BEND_UP = 12, BEND_ASIDE = 3;
 
