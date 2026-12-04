@@ -85,7 +85,7 @@ public final class Menus {
 
 	/** Sets up the swaps and looks, once, as the client starts. */
 	public static void setUp() {
-		swap(VideoSettingsScreen.class, (current, opening) -> new SettingsScreen(current), true);
+		swap(VideoSettingsScreen.class, (current, opening) -> new SettingsScreen(wayBack(opening, current)), true);
 		// the game's Options screen and each of its sub-screens: the one Settings screen, at the sub-screen's section
 		settings(OptionsScreen.class, Section.RENDERING);
 		settings(SoundOptionsScreen.class, Section.SOUND);
@@ -147,7 +147,38 @@ public final class Menus {
 	}
 
 	private static void settings(Class<? extends Screen> games, Section section) {
-		swap(games, (current, opening) -> new SettingsScreen(current, section), false);
+		swap(games, (current, opening) -> new SettingsScreen(wayBack(opening, current), section), false);
+	}
+
+	/** Said by {@link #lastScreenOf} when it cannot read where a screen goes back to. */
+	static final Object UNREAD = new Object();
+
+	/**
+	 * Where the Settings screen opened in place of one of the game's settings screens goes back to: where the game's
+	 * would (its lastScreen). The screen showing as it opened only when that cannot be read. Never the screen showing:
+	 * that may be a Settings screen going back to the game's screen being opened (with the menus switched on while it
+	 * was open), and the two would each go back to the other.
+	 */
+	static Screen wayBack(Screen opening, Screen current) {
+		return wayBack(opening, current, Menus::lastScreenOf);
+	}
+
+	@SuppressWarnings("unchecked")
+	static <S> S wayBack(S opening, S current, java.util.function.Function<S, Object> read) {
+		Object back = read.apply(opening);
+		return back == UNREAD ? current : (S) back;
+	}
+
+	private static Object lastScreenOf(Screen screen) {
+		if (screen instanceof net.minecraft.client.gui.screens.options.OptionsSubScreen && AetherisMixinPlugin.applied("OptionsSubScreenAccessor"))
+			return ((com.comedymonkey.aetheris.mixin.OptionsSubScreenAccessor) screen).aetheris$lastScreen();
+		if (screen instanceof OptionsScreen && AetherisMixinPlugin.applied("OptionsScreenAccessor"))
+			return ((com.comedymonkey.aetheris.mixin.OptionsScreenAccessor) screen).aetheris$lastScreen();
+		if (screen instanceof TelemetryInfoScreen && AetherisMixinPlugin.applied("TelemetryInfoScreenAccessor"))
+			return ((com.comedymonkey.aetheris.mixin.TelemetryInfoScreenAccessor) screen).aetheris$lastScreen();
+		if (screen instanceof CreditsAndAttributionScreen && AetherisMixinPlugin.applied("CreditsAndAttributionScreenAccessor"))
+			return ((com.comedymonkey.aetheris.mixin.CreditsAndAttributionScreenAccessor) screen).aetheris$lastScreen();
+		return UNREAD;
 	}
 
 	/** Whether a pack screen is the resource packs' (by its title, the game's own words for it). */
