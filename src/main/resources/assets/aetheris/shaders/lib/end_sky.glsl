@@ -110,27 +110,33 @@ vec4 endStormLayer(vec2 p, float away, float layer) {
 	float masses = skyNoise2(outer / 190.0 + layer * 3.1) * 0.55 + skyNoise2(outer / 83.0 + 1.7 + layer) * 0.25;
 	float core = skyNoise2(middle / 120.0 + 4.3 + layer) * 0.6 + skyNoise2(inner / 55.0 + 8.9) * 0.4;
 	masses = mix(masses + 0.12, core, inward * 0.7);
-	// the spiral arms, wound into the centre, turning with the storm
+	// the spiral arms, wound into the centre, turning with the storm; fading out close to the centre, where every arm would
+	// meet in a point (the owner, 2026-12-04: the joins could be seen at 0, 0)
 	float angle = atan(outer.y, outer.x);
 	float arms = 0.5 + 0.5 * sin(3.0 * angle + log(r + 40.0) * 4.2 + 1.5 * (masses - 0.5));
+	arms = mix(0.5, arms, smoothstep(15.0, 90.0, r));
 	float thick = clamp((masses * 0.9 + arms * 0.45 - 0.38) * 1.8, 0.0, 1.0) * reach;
 	// (thinner seen edge-on from far off, where many blocks of it lie along the line)
 	thick *= 0.55 + 0.45 * smoothstep(3000.0, 600.0, away);
 	if (thick <= 0.002)
 		return vec4(0.0);
 	vec3 glow = vec3(0.0);
-	// cyan plasma rivers along the arms, flowing round with the storm
-	float along = log(r + 40.0) * 2.6 - angle * 0.477;
-	float river = endRidge(skyNoise2(vec2(along * 3.0, angle * 0.9) + vec2(cos(clock), sin(clock)) * 0.5 + layer * 5.0), 9.0) * smoothstep(0.55, 0.85, arms);
+	// cyan plasma rivers along the arms, flowing round with the storm: noise read round a circle wound as the arms are, so
+	// it meets itself where the angle comes round (read by the angle itself, it had a seam out from the centre there)
+	float wind = angle + log(r + 40.0) * 1.4;
+	vec3 flow = vec3(cos(clock), sin(clock), 0.0) * 0.5 + layer * 5.0;
+	float river = endRidge(skyNoise3(vec3(cos(wind) * 0.9, sin(wind) * 0.9, log(r + 40.0) * 7.8) + flow), 9.0) * smoothstep(0.55, 0.85, arms);
 	glow += END_PLASMA * river * (0.35 + 0.45 * mood);
-	// white fractures, each patch opening and closing on its own beat (eight times round the clock's turn, offset by place)
-	vec2 cell = floor(outer / 70.0);
-	float beat = 0.5 + 0.5 * sin(clock * 8.0 + skyHash(vec3(cell, layer)) * 6.2831853);
+	// white fractures, opening and closing on beats of their own (eight times round the clock's turn), the beat's offset
+	// smooth noise over the storm, so an opening spreads across it with no edge (offsets by squares of the storm ended
+	// fractures on straight lines, four squares meeting at the centre)
+	float beat = 0.5 + 0.5 * sin(clock * 8.0 + skyNoise2(outer / 140.0 + 23.0 + layer * 7.0) * 18.85);
 	float fracture = endRidge(skyNoise2(outer / 34.0 + 11.0 + layer), 28.0) * smoothstep(0.82, 0.98, beat);
 	glow += END_FRACTURE * fracture * 0.8;
 	// magenta discharges where the outer masses and the inner meet, flickering on beats of their own, more the wilder it is
 	float meet = endRidge(clamp(masses - core + 0.5, 0.0, 1.0), 40.0);
-	float flicker = smoothstep(0.93 - 0.18 * mood, 1.0, 0.5 + 0.5 * sin(clock * 13.0 + skyHash(vec3(floor(middle / 90.0), 2.0)) * 6.2831853));
+	// (their beat's offset smooth noise as well, for the same reason)
+	float flicker = smoothstep(0.93 - 0.18 * mood, 1.0, 0.5 + 0.5 * sin(clock * 13.0 + skyNoise2(middle / 160.0 + 2.0) * 18.85));
 	glow += END_DISCHARGE * meet * flicker * 0.9;
 	// the bolt: lightning branching through the cloud round its place, and the cloud lit from within there
 	vec2 bolt = vec2(uCameraBlock.xz) + uEndBolt.xz;
