@@ -200,6 +200,22 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	vec4 uLampWay[64];
 	// rgb: a block's colour made strong (lib/lamps.glsl's lampOwnColour); w: what it is, LAMP_RECORD_* added together
 	vec4 uLampOwn[64];
+#ifdef NETHER
+	// The Nether's atmosphere (terrain.NetherAtmosphere, lib/nether.glsl), read only by the passes' Nether variants, which
+	// are drawn only in the Nether while the setting Nether Atmosphere is on. x: 1 while its look is drawn; y: how much of
+	// its darkness there is (1, less as Night Vision takes it back); z: 1 when the heat volume holds something to read; w: how
+	// many of uNetherFalls there are
+	vec4 uNether;
+	// The heat volume's window (terrain.HeatVolume): xyz where its lowest corner is, in blocks from the camera's block; w: 1
+	// to draw it over the terrain in false colour (-Daetheris.netherHeatShown)
+	vec4 uNetherVolume;
+	// rgb: the game's own fog colour, before the Nether's far colour took its place in uFogColor (integration.GameFog), which
+	// lava is fogged with as it always was
+	vec4 uNetherFog;
+	// The tall lava falls nearest the camera, as landmarks (integration.NetherFalls): xyz the middle of each one's foot, in
+	// blocks from the camera's block; w its height. As many as uNether.w says.
+	vec4 uNetherFalls[16];
+#endif
 };
 
 // What a light is, as uLampOwn's fourth number says (terrain.LampRecords): one from outside the engine (and with it whether
@@ -309,11 +325,21 @@ float fogDistance(vec3 position) {
 	return max(length(position.xz), abs(position.y));
 }
 
+#ifdef NETHER_AIR
+// In the Nether with its atmosphere the game's fog has the Nether's far colour (integration.GameFog); a pass that fogs lava
+// sets this for it, and lava is fogged with the game's own colour, exactly as it was (terrain/resolve.frag).
+bool netherGameFog = false;
+
+#endif
 // The game's fog (fog.glsl, linear_fog).
 vec3 applyFog(vec3 color, float fromCamera) {
 	if (fromCamera <= uFogParams.x)
 		return color;
 	float amount = fromCamera < uFogParams.y ? smoothstep(uFogParams.x, uFogParams.y, fromCamera) : 1.0;
+#ifdef NETHER_AIR
+	if (netherGameFog)
+		return mix(color, uNetherFog.rgb, amount * uFogColor.a);
+#endif
 	return mix(color, uFogColor.rgb, amount * uFogColor.a);
 }
 
@@ -325,3 +351,8 @@ vec3 cameraWorld(vec3 position) {
 vec2 cameraWorldXZ(vec3 position) {
 	return vec2(uCameraBlock.x, uCameraBlock.z) + uCameraFraction.xz + position.xz;
 }
+#ifdef NETHER
+
+// (the Nether's atmosphere's shared sums, for the passes' Nether variants alone: terrain.NetherAtmosphere)
+#include "lib/nether.glsl"
+#endif

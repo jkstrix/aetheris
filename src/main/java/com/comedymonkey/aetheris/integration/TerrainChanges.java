@@ -89,6 +89,8 @@ public final class TerrainChanges {
 	/** From the mixin: a section's blocks or light changed. */
 	public static void sectionChanged(int sectionX, int sectionY, int sectionZ) {
 		com.comedymonkey.aetheris.integration.far.capture.client.ClientFarCapture.sectionChanged(sectionX, sectionY, sectionZ);
+		// (the Nether's heat volume finds it again, while it is drawn: NetherHeatScan)
+		NetherHeatScan.sectionChanged(sectionX, sectionY, sectionZ);
 		if (MovingStructureFeed.isPlot(sectionX, sectionZ)) {
 			MovingStructureFeed.plotSectionChanged(sectionX, sectionY, sectionZ);
 			return;

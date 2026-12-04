@@ -15,6 +15,11 @@
 // pass read
 layout(binding = 0) uniform sampler2D uAir;
 layout(binding = 1) uniform sampler2D uDepth;
+#ifdef NETHER_AIR
+// In the Nether with its atmosphere (lib/nether_air.glsl): the G-buffer's light levels, whose mark says where lava is,
+// over which nothing of the air is laid
+layout(binding = 3) uniform sampler2D uLight;
+#endif
 
 in vec2 vScreen;
 
@@ -56,6 +61,12 @@ void main() {
 		}
 	}
 	fragColor = total > 1.0e-4 ? sum / total : nearestAir;
+#ifdef NETHER_AIR
+	// (nothing of the Nether's air on lava's own pixels, not even what a neighbour of the half-size picture would bring: its
+	// pattern reads exactly as it does without the atmosphere)
+	if (texelFetch(uLight, ivec2(gl_FragCoord.xy), 0).z > 0.998 && texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0)
+		fragColor = vec4(0.0);
+#endif
 }
 #ifdef SCENE_LIGHT
 #undef main

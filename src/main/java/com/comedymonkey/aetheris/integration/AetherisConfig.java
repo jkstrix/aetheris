@@ -29,6 +29,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.IntValue LOOK;
 	// the Nether portal's crossing drawn as the tear (docs/phases/16-the-portal-crossing.md)
 	public static final ModConfigSpec.BooleanValue PORTAL_CROSSING;
+	// the Nether's atmosphere (work list O4, docs/analysis/2026-12-03-nether-atmosphere-plan.md)
+	public static final ModConfigSpec.BooleanValue NETHER_ATMOSPHERE;
 	// automatic exposure (docs/phases/13-automatic-exposure.md)
 	public static final ModConfigSpec.BooleanValue AUTO_EXPOSURE;
 	public static final ModConfigSpec.IntValue EXPOSURE_COMPENSATION;
@@ -188,6 +190,10 @@ public final class AetherisConfig {
 			.comment("Going through a Nether portal is drawn as the portal's own tear closing in from the edges of the screen: its skin of liquid shadow swirling round the middle with small whirlpools in it, the world still seen falling inward and turning, coloured lightning across it and flashes of light with each bolt and heartbeat; arriving, the tear burns away from the middle. In place of the game's wobble, its purple overlay and its purple loading screen between the worlds. The game's Hide Lightning Flashes takes away the lightning and the flashes, and its Distortion Effects scales the turning and the falling inward. The Confusion effect keeps the game's own wobble. Off, the game's own effects exactly as before. Needs look.")
 			.translation("aetheris.options.portalCrossing")
 			.define("portalCrossing", true);
+		NETHER_ATMOSPHERE = builder
+			.comment("The Nether's own atmosphere: hot, oppressive and unwelcoming, made of light and the air alone. Darkness where lava's light does not reach, netherrack keeping a faint glow of its own; lava lighting what is near it intensely, its light turning from gold to orange and red as it travels. Drawn only in the Nether, and lava itself exactly as before. Off, the Nether is drawn as before. Needs engineLighting.")
+			.translation("aetheris.options.netherAtmosphere")
+			.define("netherAtmosphere", false);
 		AUTO_EXPOSURE = builder
 			.comment("Automatic exposure: Aetheris measures how bright the picture is and the exposure follows it over the game's time, as eyes and cameras do. A usual day and a usual night keep the exposure they have with this off; a cave by day opens up slowly, coming out into daylight dazzles for a moment, and lava or a blazing sky are turned down. Off is the exposure exactly as before. Needs engineLighting.")
 			.translation("aetheris.options.autoExposure")
@@ -343,9 +349,14 @@ public final class AetherisConfig {
 	 * @param eyeBlockLight         the game's block and sky light where the eye is, 0 to 15
 	 * @param heldLight             the light carried in the hand: its reach, red, green and blue, and the sides it is held on
 	 *                              (RendererSettings.heldSides), or null for none; asked only while held lights are on
+	 * @param nether                whether the dimension being drawn is the Nether
+	 * @param nightVision           how far Night Vision lights the dark, 0 to 1, as the game scales its own effect
+	 * @param netherFog             in the Nether with its atmosphere, the game's own fog colour before the Nether's far colour
+	 *                              took its place (GameFog), red, green and blue; null elsewhere
 	 */
 	public record Moment(boolean frameGenerationWanted, FarTileSource farSource, boolean skyLight, int farWorld, int renderDistance, int farDetail,
-		float glareAdapt, boolean underwater, float underwaterDepth, boolean underwaterCovered, int eyeBlockLight, int eyeSkyLight, Supplier<float[]> heldLight) {}
+		float glareAdapt, boolean underwater, float underwaterDepth, boolean underwaterCovered, int eyeBlockLight, int eyeSkyLight, Supplier<float[]> heldLight,
+		boolean nether, float nightVision, float[] netherFog) {}
 
 	/**
 	 * The terrain renderer's settings for this frame: the one place where each setting the renderer takes is read from the
@@ -371,6 +382,7 @@ public final class AetherisConfig {
 			// (no farther than the game's render distance: beyond it there are no sections, and so no lamps, to light with)
 			Math.min(lampDistance(read), near * 16), read.get(LIGHT_SHADOWS), held == null ? 0 : held[0], held == null ? 1 : held[1],
 			held == null ? 1 : held[2], held == null ? 1 : held[3], held == null ? 0 : (int) held[4],
-			read.get(PARALLAX) ? read.get(PARALLAX_DEPTH) / 100f : 0, read.get(PARALLAX_SHADOWS));
+			read.get(PARALLAX) ? read.get(PARALLAX_DEPTH) / 100f : 0, read.get(PARALLAX_SHADOWS), read.get(NETHER_ATMOSPHERE), moment.nether(), moment.nightVision(),
+			moment.netherFog() == null ? 0 : moment.netherFog()[0], moment.netherFog() == null ? 0 : moment.netherFog()[1], moment.netherFog() == null ? 0 : moment.netherFog()[2]);
 	}
 }

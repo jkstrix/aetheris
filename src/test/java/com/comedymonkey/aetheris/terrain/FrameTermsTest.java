@@ -52,7 +52,10 @@ class FrameTermsTest {
 			String java = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/terrain/" + file)).replaceAll("\\s+", " ");
 			int builds = count(java, "GlslPreprocessor.process(\"terrain/resolve.frag\"") + count(java, "GlslPreprocessor.process(\"foreign/light.frag\"");
 			assertTrue(builds > 0, file);
-			assertEquals(builds, count(java, "GlslPreprocessor.process(\"lib/fullscreen.vert\", shaders, " + (file.startsWith("Post") ? "TerrainRenderer." : "") + "LIGHTING_TRIANGLE)"),
+			// (their Nether variants with it as well, and the Nether's frame block: NetherAtmosphere)
+			String unit = (file.startsWith("Post") ? "TerrainRenderer." : "") + "LIGHTING_TRIANGLE";
+			assertEquals(builds, count(java, "GlslPreprocessor.process(\"lib/fullscreen.vert\", shaders, " + unit + ")")
+				+ count(java, "GlslPreprocessor.process(\"lib/fullscreen.vert\", shaders, NetherAtmosphere.defines(" + unit + "))"),
 				file + ": every program of the two passes has the triangle built with their unit");
 		}
 		// the blended pass, drawn with its own vertex shader, works them out as it did

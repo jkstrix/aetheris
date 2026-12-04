@@ -70,7 +70,7 @@ class SettingsReachTest {
 
 	/** A moment under a sky, twelve chunks of render distance, with a torch in the right hand. */
 	private static final AetherisConfig.Moment MOMENT = new AetherisConfig.Moment(false, SOURCE, true, 7, 12, 384, 0.9f, false, 0, false, 11, 4,
-		() -> new float[] {14, 1, 0.8f, 0.6f, 5});
+		() -> new float[] {14, 1, 0.8f, 0.6f, 5}, false, 0, null);
 
 	private static List<Field> values() throws IllegalAccessException {
 		List<Field> values = new ArrayList<>();
@@ -128,11 +128,11 @@ class SettingsReachTest {
 		assertEquals(12, made.farNearChunks());
 		assertEquals(192, made.lampDistance(), "lamps no farther than the render distance");
 		// no sky, or no source: no far terrain
-		assertTrue(!AetherisConfig.rendererSettings(new Table(), new AetherisConfig.Moment(false, SOURCE, false, 7, 12, 384, 1, false, 0, false, 0, 0, () -> null)).farOn());
-		assertTrue(!AetherisConfig.rendererSettings(new Table(), new AetherisConfig.Moment(false, null, true, 7, 12, 384, 1, false, 0, false, 0, 0, () -> null)).farOn());
+		assertTrue(!AetherisConfig.rendererSettings(new Table(), new AetherisConfig.Moment(false, SOURCE, false, 7, 12, 384, 1, false, 0, false, 0, 0, () -> null, false, 0, null)).farOn());
+		assertTrue(!AetherisConfig.rendererSettings(new Table(), new AetherisConfig.Moment(false, null, true, 7, 12, 384, 1, false, 0, false, 0, 0, () -> null, false, 0, null)).farOn());
 		// frame generation asks for the motion vectors
 		assertNotEquals(made.motionVectors(),
-			AetherisConfig.rendererSettings(new Table(), new AetherisConfig.Moment(true, SOURCE, true, 7, 12, 384, 0.9f, false, 0, false, 11, 4, MOMENT.heldLight())).motionVectors());
+			AetherisConfig.rendererSettings(new Table(), new AetherisConfig.Moment(true, SOURCE, true, 7, 12, 384, 0.9f, false, 0, false, 11, 4, MOMENT.heldLight(), false, 0, null)).motionVectors());
 	}
 
 	@Test
@@ -141,7 +141,7 @@ class SettingsReachTest {
 		off.set.put(AetherisConfig.HELD_LIGHTS, false);
 		RendererSettings made = AetherisConfig.rendererSettings(off, new AetherisConfig.Moment(false, SOURCE, true, 7, 12, 384, 1, false, 0, false, 0, 0, () -> {
 			throw new AssertionError("asked");
-		}));
+		}, false, 0, null));
 		assertEquals(0, made.heldReach());
 		assertEquals(1, made.heldRed());
 		assertEquals(0, made.heldSides());

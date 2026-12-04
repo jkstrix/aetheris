@@ -129,7 +129,7 @@ class LampRecordsTest {
 		assertEquals(LampRecords.ADDED | LampRecords.SHADOWLESS, (int) u.getFloat(FrameUniforms.LAMP_OWN + 16 + 12), "the added light");
 		assertEquals(30 / 255.0f * 6.2831853f, u.getFloat(FrameUniforms.LAMP_HUE + 16 + 12), 1.0e-6, "its spread");
 		assertTrue(u.getFloat(FrameUniforms.LAMP_WAY + 16 + 12) >= 0.6f, "its hand-over is at least its fade");
-		assertEquals(FrameUniforms.BYTES, FrameUniforms.LAMP_OWN + LampRecords.LIGHTS * 16, "the block's last numbers");
+		assertEquals(FrameUniforms.NETHER, FrameUniforms.LAMP_OWN + LampRecords.LIGHTS * 16, "the block's last numbers but the Nether's atmosphere's (FrameUniforms.NETHER), which only its passes read");
 	}
 
 	@Test

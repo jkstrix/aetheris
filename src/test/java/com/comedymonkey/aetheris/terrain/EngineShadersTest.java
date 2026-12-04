@@ -260,9 +260,9 @@ class EngineShadersTest {
 		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("asked.add(bound(PassBindings.FOR_SHAFTS, TextureUnits.Volumetric.DEPTH, targets.sharedDepth, layerSampler));"));
 		// (over the frame, or over the float scene in its place: review SH15)
 		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("GpuFramebuffer over = scene ? targets.sceneTarget : null;"));
-		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.DEPTH, targets.sharedDepth, layerSampler)); if (light)"));
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.DEPTH, targets.sharedDepth, layerSampler)); // (in the Nether with its atmosphere, the G-buffer's light levels too, whose mark keeps the air off lava) if (nether.on()) laid.add(bound(PassBindings.FOR_BLIT, TextureUnits.AirOver.LIGHT, targets.light, layerSampler)); if (light)"));
 		// (or reading its own pixel of the float scene where that holds light: review SH15, stage 2)
-		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("device.drawFullscreen(airOverSceneProgram, over, lookTable.with(laid), uniforms); else device.drawFullscreenBlended(airOverProgram, over, laid, uniforms);"));
+		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("device.drawFullscreen(nether.swap(airOverSceneProgram), over, lookTable.with(laid), uniforms); else device.drawFullscreenBlended(nether.swap(airOverProgram), over, laid, uniforms);"));
 		org.junit.jupiter.api.Assertions.assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.airByDepth\", \"true\"))"));
 	}
 

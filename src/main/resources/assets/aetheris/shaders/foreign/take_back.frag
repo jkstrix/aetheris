@@ -24,6 +24,10 @@ layout(location = 0) out vec4 fragColor;
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	vec4 frame = texelFetch(uFrame, pixel, 0);
+#ifdef NETHER_GRADE
+	// (in the Nether with its atmosphere, the finishing fits with its grade, as util/fit.frag fitted the frame: not on lava)
+	netherUngraded = netherLavaAt(pixel);
+#endif
 #ifdef SCENE_FINISH
 	vec4 scene = texelFetch(uScene, pixel, 0);
 	fragColor = takenBack(frame, scene) ? frame : vec4(screenFit(scene.rgb), scene.a);

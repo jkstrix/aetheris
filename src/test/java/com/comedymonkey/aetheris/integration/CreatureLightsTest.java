@@ -65,6 +65,8 @@ class CreatureLightsTest {
 		String source = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/integration/CreatureLights.java"));
 		assertTrue(source.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.moreCreatureLights\", \"false\"))"));
 		// other kinds are asked about only while it is on
-		assertTrue(source.replaceAll("\\s+", " ").contains("} else if (MORE) { double[] light = moreLight(mc, entity);"));
+		assertTrue(source.replaceAll("\\s+", " ").contains("} else if (more) { double[] light = moreLight(mc, entity);"));
+		// (that is, while MORE is, or wherever the Nether's atmosphere is drawn: work list O4, the owner's decision of 2026-12-03)
+		assertTrue(source.contains("boolean more = MORE || NetherLook.on(mc);"));
 	}
 }
