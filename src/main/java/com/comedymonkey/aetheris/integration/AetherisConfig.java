@@ -199,7 +199,7 @@ public final class AetherisConfig {
 		END_ATMOSPHERE = builder
 			.comment("The End's own atmosphere: a place outside normal space and time, made of light, the air, the sky and particles alone. A weak light from no direction whose colour drifts slowly, black shadows, and a grade of dark violet-greys near and cool colours far; haze that makes distance greater; a dim sky of slow ribbons, not stars; a plasma storm over the main island whose flashes light the pillars, with thunder; haze that hides far islands until you come closer; the dragon fight's charged fog; drifting dust and sparks. The game's Hide Lightning Flashes takes away the flashes, and its Distortion Effects scales the bending. Drawn only in the End, and the End portal and gateway exactly as before. Off, the End is drawn as before. Needs engineLighting.")
 			.translation("aetheris.options.endAtmosphere")
-			.define("endAtmosphere", false);
+			.define("endAtmosphere", true);
 		AUTO_EXPOSURE = builder
 			.comment("Automatic exposure: Aetheris measures how bright the picture is and the exposure follows it over the game's time, as eyes and cameras do. A usual day and a usual night keep the exposure they have with this off; a cave by day opens up slowly, coming out into daylight dazzles for a moment, and lava or a blazing sky are turned down. Off is the exposure exactly as before. Needs engineLighting.")
 			.translation("aetheris.options.autoExposure")

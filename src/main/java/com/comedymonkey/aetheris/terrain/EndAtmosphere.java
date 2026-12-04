@@ -16,8 +16,8 @@ import com.comedymonkey.aetheris.shader.GlslPreprocessor;
 /**
  * The End's atmosphere (work list O6; docs/analysis/2026-12-03-end-atmosphere-plan.md): an unstable reality outside normal
  * space and time, made of light, the air, the sky, particles and grading alone. Everything here is drawn only in the End,
- * and only while the setting End Atmosphere is on (RendererSettings.endAtmosphere, off by default until the owner has seen
- * it); its steps each have a switch of their own as well, so that each can be judged alone, all of them on unless switched
+ * and only while the setting End Atmosphere is on (RendererSettings.endAtmosphere, on by default at the owner's word since
+ * 2026-12-04); its steps each have a switch of their own as well, so that each can be judged alone, all of them on unless switched
  * off ({@code -PdevProps=aetheris.endLight=false} and the like). Read once.
  * <p>
  * How it leaves everything else as it was, as the Nether's does (NetherAtmosphere): what a step does differently is written

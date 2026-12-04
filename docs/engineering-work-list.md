@@ -1688,14 +1688,14 @@ owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`)
   The owner looked and approved ("Looks good"); the constants may still be tuned at their word. Planned
   2026-12-03 from the owner's brief (hot, oppressive, hostile; lighting, air, smoke, heat distortion, particles and grade
   only): [the plan](analysis/2026-12-03-nether-atmosphere-plan.md), with the owner's four decisions of 2026-12-03.
-- [x] **O6** Styling the End, as a place: its sky, its light, its ground and islands, the void below (the owner, (built 2026-12-04, E1 to E8, behind the End Atmosphere setting, off: for the owner to look at)
+- [x] **O6** Styling the End, as a place: its sky, its light, its ground and islands, the void below (the owner, (built 2026-12-04, E1 to E8, behind the End Atmosphere setting, on by default at the owner's word, 2026-12-04)
   2026-11-30). The End portal (O5) is done, approved, and not part of this. Planned 2026-12-03 from the owner's brief
   (an unstable reality outside space and time, cosmic unease; atmosphere, light, sky, particles and grade only):
   [the plan](analysis/2026-12-03-end-atmosphere-plan.md), steps E1 to E8 behind one setting (light from no direction,
   the air shared with O4's N3, a sky that is not space, a storm over the main island with flashes lighting the pillars,
   haze that hides far islands, the dragon fight, particles). The owner's four decisions answered 2026-12-03 (the storm
   broods after the dragon dies, far terrain kept in the End, flashes cast shadows, thunder with the storm). Built
-  2026-12-04, E1 to E8 one commit each, with the thunder, behind the setting End Atmosphere (off by default) and a dev
+  2026-12-04, E1 to E8 one commit each, with the thunder, behind the setting End Atmosphere (off by default then; on by default at the owner's word since 2026-12-04, constants still first guesses for them to tune) and a dev
   switch each (`aetheris.endLight`, `endAir`, `endSky`, `endStorm`, `endFlashes` with `endFlashShadows`, `endThunder`,
   `endFarHaze`, `endFight`, `endParticles`); with the setting off every shader file is its text from before
   (EndAtmosphereTest) and the approved looks' files their bytes. Not yet seen in the game: the owner looks at the plan's
