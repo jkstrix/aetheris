@@ -1412,6 +1412,15 @@ a default without the owner.
   and usage counts agree. A minimal repro (`trace/OmmRepro`, `-Daetheris.devOmmRepro`: one structure of quads with
   holes, random micromaps, a ray query confirming candidates) **hung the whole machine** (black screen, the owner
   had to reset) before it reported. No micromap run without the owner's go-ahead from now on. Driver 621.40.
+  **What the hang was (Windows' event log, read 2026-12-05):** every micromap failure that night is the same GPU
+  fault, an NVIDIA graphics exception (nvlddmkm event 13, ESR ...0017, the same registers each time, about 35 lines at
+  once) and then the driver's reset (event 153). In the game's trials the reset worked after two or three 153s and only
+  the Vulkan device was lost. In the repro's run (log `run/logs/2026-12-05-10.log.gz`, ending at 02:20:28 with
+  micromaps on, 1.3 s before the fault at 02:20:30) the fault was the same but the reset did not succeed: 153s went on
+  for a minute (02:20:30 to 02:21:24, some 40), then nothing until the owner reset at 02:22 (Kernel-Power 41, no
+  bugcheck: a hang, not a blue screen). So the repro reproduces the fault itself; what made the recovery fail is not
+  known (it ran inside the start-up check, while OpenGL was being set up on the same card, 240 waited 1080p
+  dispatches, half the rays starting on the quads, the lamp trigger).
   - **Change (LMP7, RT-A6).**
     - Leaves, plants, bars and lanterns are a non-opaque geometry alpha-tested in the shader (`TS:2894-2912`).
     - `VK_EXT_opacity_micromap` lets the card settle fully solid and fully open parts itself. Use one micromap per
