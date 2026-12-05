@@ -69,6 +69,14 @@ void main() {
 	vec3 tintNow = tintSum / tintWeight;
 	// (the colours come in fifteen steps: closer than half of one they are one colour)
 	float unsettled = least == most && (most == 0.0 || most == 1.0) && all(lessThan(tintMost - tintLeast, vec3(0.5 / 15.0))) ? 0.0 : 1.0;
+#ifdef RAW
+	// (built with RAW, while DLSS Ray Reconstruction denoises in this pass's place: the pixel's own answer as it is,
+	// terrain.RawRays; the settled mark as ever, for trace/depth.comp)
+	float own = texelFetch(uTraced, pixel, 0).a;
+	oSun = fract(own) * 2.0;
+	oTint = vec4(tintOf(own), unsettled);
+	return;
+#endif
 	// where this place was on the screen last frame
 	vec4 clip = uInverseViewProjection * vec4(vec3(vScreen, depth) * 2.0 - 1.0, 1.0);
 	vec4 before = uPreviousViewProjection * vec4(clip.xyz / clip.w + uReflection.xyz, 1.0);

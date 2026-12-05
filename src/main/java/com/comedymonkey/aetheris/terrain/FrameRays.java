@@ -88,6 +88,13 @@ final class FrameRays {
 	 * compiles nothing again.
 	 */
 	private GpuProgram traceLampsProgram, traceLampsPlainProgram, traceLampsSharedProgram;
+	/**
+	 * The sun's, the bounced light's and the lamps' separate passes built with RAW, which keep nothing from frame to frame,
+	 * used while DLSS Ray Reconstruction denoises in their place (RawRays); made the first time it runs, and kept. Whether
+	 * they are used this frame, decided as it begins.
+	 */
+	private GpuProgram rawDenoiseProgram, rawBounceProgram, rawLampsProgram;
+	private boolean raw;
 	private final GlslPreprocessor.SourceLoader shaders;
 	/** The bounced light gathered by groups (trace/bounce.comp), made only with BOUNCE_TILE; null otherwise. */
 	private final GpuProgram traceBounceTileProgram;
@@ -348,7 +355,7 @@ final class FrameRays {
 			: null;
 		this.shaders = shaders;
 		traceDenoiseProgram = program(shaders, "trace/denoise", "lib/fullscreen.vert", "trace/denoise.frag");
-		useSteadying(SharedSteadying.on());
+		useSteadying(SharedSteadying.on() && !RawRays.on());
 		traceMirrorProgram = device.createProgram(ProgramDesc.compute("trace/mirror",
 			GlslPreprocessor.process("trace/mirror.comp", shaders, Map.of()).source()));
 		traceWaterProgram = program(shaders, "trace/water", "terrain/forward.vert", "trace/water.frag");
@@ -362,8 +369,12 @@ final class FrameRays {
 	}
 
 	private GpuProgram program(GlslPreprocessor.SourceLoader shaders, String name, String vertex, String fragment) {
+		return program(shaders, name, vertex, fragment, Map.of());
+	}
+
+	private GpuProgram program(GlslPreprocessor.SourceLoader shaders, String name, String vertex, String fragment, Map<String, String> defines) {
 		return device.createProgram(ProgramDesc.graphics(name, GlslPreprocessor.process(vertex, shaders, Map.of()).source(),
-			GlslPreprocessor.process(fragment, shaders, Map.of()).source()));
+			GlslPreprocessor.process(fragment, shaders, defines).source()));
 	}
 
 	/** The tracer, or null for none. */
@@ -420,11 +431,23 @@ final class FrameRays {
 	void frameBegun() {
 		lateRays = null;
 		// (the setting Denoiser changed: the steadied pictures are made again for the other steadying, from no past)
-		boolean wanted = SharedSteadying.on();
+		// (and while ray reconstruction denoises in the engine's place, the separate steadying, which passes the raw answers
+		// through: RawRays)
+		raw = RawRays.on();
+		boolean wanted = SharedSteadying.on() && !raw;
 		if (wanted != shared) {
 			closeTargets();
 			useSteadying(wanted);
 		}
+		if (raw && rawDenoiseProgram == null) {
+			Map<String, String> defines = Map.of("RAW", "");
+			rawDenoiseProgram = program(shaders, "trace/denoise, raw", "lib/fullscreen.vert", "trace/denoise.frag", defines);
+			rawBounceProgram = program(shaders, "trace/bounce, raw", "lib/fullscreen.vert", "trace/bounce.frag", defines);
+			rawLampsProgram = device.createProgram(ProgramDesc.compute("trace/lamps, raw", GlslPreprocessor.process("trace/lamps.comp", shaders, defines).source()));
+		}
+		// (the separate steadying's lamps pass, or the same built with RAW)
+		if (!shared)
+			traceLampsProgram = raw ? rawLampsProgram : traceLampsPlainProgram;
 	}
 
 	/** Whether the rays are steadied on the shared steadying now. */
@@ -689,7 +712,7 @@ final class FrameRays {
 						new ImageBinding(2, lastAhead[steadyTurn], 0)),
 					uniforms, (steadySun[steadyTurn].width() + 15) / 16, (steadySun[steadyTurn].height() + 15) / 16, 1);
 			} else
-				device.drawFullscreen(traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(TextureUnits.SteadySun.TRACED, tracedLight, layerSampler),
+				device.drawFullscreen(raw ? rawDenoiseProgram : traceDenoiseProgram, steadySunTarget[steadyTurn], List.of(new TextureBinding(TextureUnits.SteadySun.TRACED, tracedLight, layerSampler),
 					new TextureBinding(TextureUnits.SteadySun.DEPTH, targets.depthCopy, layerSampler),
 					new TextureBinding(TextureUnits.SteadySun.KEPT, steadySun[steadyTurn ^ 1], lightmapSampler),
 					new TextureBinding(TextureUnits.SteadySun.KEPT_TINT, steadyTint[steadyTurn ^ 1], lightmapSampler)), uniforms);
@@ -713,11 +736,11 @@ final class FrameRays {
 					steadied.add(new TextureBinding(TextureUnits.Bounce.LAST_AHEAD, lastAhead(), layerSampler));
 					device.dispatchCompute(steadyBounceProgram, List.of(), steadied, List.of(new ImageBinding(0, gatheredBounce[steadyTurn], 0)), uniforms,
 						(gatheredBounce[steadyTurn].width() + 15) / 16, (gatheredBounce[steadyTurn].height() + 15) / 16, 1);
-				} else if (traceBounceTileProgram != null)
+				} else if (traceBounceTileProgram != null && !raw)
 					device.dispatchCompute(traceBounceTileProgram, List.of(), bounceTextures, List.of(new ImageBinding(0, gatheredBounce[steadyTurn], 0)), uniforms,
 						(gatheredBounce[steadyTurn].width() + 15) / 16, (gatheredBounce[steadyTurn].height() + 15) / 16, 1);
 				else
-					device.drawFullscreen(traceBounceProgram, gatheredBounceTarget[steadyTurn], bounceTextures, uniforms);
+					device.drawFullscreen(raw ? rawBounceProgram : traceBounceProgram, gatheredBounceTarget[steadyTurn], bounceTextures, uniforms);
 				timings.end(TerrainRenderer.BOUNCE_GATHER);
 				bounceGathered = true;
 			}
@@ -1168,7 +1191,8 @@ final class FrameRays {
 		traceDepthProgram.close();
 		traceMirrorProgram.close();
 		traceDenoiseProgram.close();
-		for (GpuProgram made : new GpuProgram[] {traceLampsPlainProgram, traceLampsSharedProgram, madeSteadySun, madeSteadyBounce, madeSteadyDistance})
+		for (GpuProgram made : new GpuProgram[] {traceLampsPlainProgram, traceLampsSharedProgram, madeSteadySun, madeSteadyBounce, madeSteadyDistance, rawDenoiseProgram,
+			rawBounceProgram, rawLampsProgram})
 			if (made != null)
 				made.close();
 		if (lampsRegion != null)

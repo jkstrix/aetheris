@@ -2371,9 +2371,31 @@ public final class TerrainRenderer implements AutoCloseable {
 		View view = lastView;
 		if (view == null || rays.tracer() == null || !targets.fits(view))
 			return null;
+		Matrix4f viewProjection = new Matrix4f(steady(view));
 		float[] inverse = new float[16];
-		new Matrix4f(steady(view)).invert().get(inverse);
-		return new com.comedymonkey.aetheris.upscale.Upscaler.Surfaces(targets.albedo, targets.normal, targets.material, inverse);
+		new Matrix4f(viewProjection).invert().get(inverse);
+		Matrix4f turn = cameraTurn(viewProjection);
+		float[] worldToView = new float[16], viewToClip = new float[16];
+		turn.get(worldToView);
+		// (the projection is what is left of the whole once the turn is taken out: the turn's inverse is its transpose)
+		new Matrix4f(viewProjection).mul(new Matrix4f(turn).transpose()).get(viewToClip);
+		return new com.comedymonkey.aetheris.upscale.Upscaler.Surfaces(targets.albedo, targets.normal, targets.material, inverse, worldToView, viewToClip);
+	}
+
+	/**
+	 * The camera's turn, from the world round the camera to view space, out of a whole view-projection with the camera at
+	 * the origin: a perspective projection's last row is (0, 0, -1, 0), so the view-projection's last row is the camera's
+	 * forward way turned about, and its first two rows lie along the view's x and y (the game's view bobbing tilts them a
+	 * little: they are made square to each other here, and what the bobbing does is left in the projection).
+	 */
+	static Matrix4f cameraTurn(Matrix4fc viewProjection) {
+		org.joml.Vector4f r0 = viewProjection.getRow(0, new org.joml.Vector4f()), r3 = viewProjection.getRow(3, new org.joml.Vector4f());
+		org.joml.Vector3f z = new org.joml.Vector3f(-r3.x, -r3.y, -r3.z).normalize();
+		org.joml.Vector3f x = new org.joml.Vector3f(r0.x, r0.y, r0.z);
+		x.sub(new org.joml.Vector3f(z).mul(x.dot(z))).normalize();
+		org.joml.Vector3f y = new org.joml.Vector3f(z).cross(x);
+		return new Matrix4f().setRow(0, new org.joml.Vector4f(x, 0)).setRow(1, new org.joml.Vector4f(y, 0)).setRow(2, new org.joml.Vector4f(z, 0))
+			.setRow(3, new org.joml.Vector4f(0, 0, 0, 1));
 	}
 
 	public GpuTexture finishedScene(long colourHandle) {

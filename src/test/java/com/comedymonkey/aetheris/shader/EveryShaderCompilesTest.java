@@ -48,6 +48,12 @@ class EveryShaderCompilesTest {
 		compiles("upscale/temporal.frag", Map.of());
 		compiles("upscale/dlss_pack.frag", Map.of());
 		compiles("upscale/rr_guides.frag", Map.of());
+		// the rays' separate passes built with RAW, while ray reconstruction denoises in their place (terrain.FrameRays,
+		// terrain.RawRays); trace/bounce.comp's RAW lines with them, as its gathering is held to trace/bounce.frag's
+		compiles("trace/denoise.frag", Map.of("RAW", ""));
+		compiles("trace/bounce.frag", Map.of("RAW", ""));
+		compiles("trace/lamps.comp", Map.of("RAW", ""));
+		compiles("trace/bounce.comp", Map.of("RAW", ""));
 		compiles("upscale/fg_pack.frag", Map.of());
 		compiles("upscale/motion.frag", Map.of());
 		compiles("upscale/motion_view.frag", Map.of());

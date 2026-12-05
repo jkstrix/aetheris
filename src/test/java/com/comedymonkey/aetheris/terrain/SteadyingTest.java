@@ -88,6 +88,33 @@ class SteadyingTest {
 		return String.join("\n", kept);
 	}
 
+	/**
+	 * The lines as built without RAW (the raw answers passed through while DLSS Ray Reconstruction denoises, terrain
+	 * .RawRays): each {@code #ifdef RAW} to its {@code #endif} left out, with nothing else inside a RAW block.
+	 */
+	private static String withoutRaw(String source) {
+		List<String> kept = new ArrayList<>();
+		boolean inRaw = false;
+		for (String line : source.split("\n", -1)) {
+			String bare = line.strip();
+			if (bare.equals("#ifdef RAW")) {
+				assertFalse(inRaw, "no RAW inside another");
+				inRaw = true;
+				continue;
+			}
+			if (inRaw && (bare.startsWith("#if") || bare.equals("#else")))
+				throw new AssertionError("a RAW block is plain lines: " + line);
+			if (inRaw && bare.equals("#endif")) {
+				inRaw = false;
+				continue;
+			}
+			if (!inRaw)
+				kept.add(line);
+		}
+		assertFalse(inRaw, "every RAW block is closed");
+		return String.join("\n", kept);
+	}
+
 	/** The code alone: comments, blank lines and the spaces at either end of each line left out. */
 	private static String code(String source) {
 		return Arrays.stream(source.split("\n")).map(line -> line.replaceAll("//.*$", "").strip()).filter(line -> !line.isEmpty())
@@ -105,6 +132,7 @@ class SteadyingTest {
 	void theBouncedLightGatheredByGroupsIsWorkedOutStepForStepAsAPixelAtATime() throws IOException {
 		// (as built without STEADY: the bounced light on the shared steadying is held below)
 		String fragment = shader("trace/bounce.frag"), compute = withoutSteady(shader("trace/bounce.comp"));
+		// (built with RAW the same: the RAW lines are held to each other with the rest)
 		String asGroups = from(fragment, "vec3 sum = vec3(0.0);")
 			.replace("ivec2 at = clamp(pixel + ivec2(dx, dy) * 2, ivec2(0), last);", "int there = centre + dy * 2 * SPAN + dx * 2;")
 			.replace("vec4 one = texelFetch(uTraced, at, 0);", "vec4 one = tileAnswer[there];")
@@ -287,7 +315,7 @@ class SteadyingTest {
 	 */
 	@Test
 	void theSunOnTheSharedSteadyingGivesEachPixelTodaysAnswerAndSettledBit() throws IOException {
-		String old = shader("trace/denoise.frag"), shared = shader("trace/steady_sun.comp");
+		String old = withoutRaw(shader("trace/denoise.frag")), shared = shader("trace/steady_sun.comp");
 		String nine = code(from(old, "float sum = 0.0, least = 1.0, most = 0.0, tintWeight = 0.0;"));
 		nine = nine.substring(0, nine.indexOf("vec4 clip"));
 		String nineShared = code(from(shared, "float sum = 0.0, least = 1.0, most = 0.0, tintWeight = 0.0;"));
@@ -641,7 +669,7 @@ class SteadyingTest {
 		String steady = lamps.substring(lamps.indexOf("#ifdef STEADY\n// As below, on the shared steadying"));
 		steady = steady.substring(0, steady.indexOf("#else"));
 		// what this frame gives and the bounds, as the old keeping has them (the old keeping is in the #else)
-		String old = withoutSteady(lamps);
+		String old = withoutSteady(withoutRaw(lamps));
 		for (String line : List.of("vec3 toPicture = tileFull * 1.7 * clamp(weight * 4.0, 0.0, 1.0);", "vec3 all = blockAll * toPicture + addedAll;",
 			"vec3 share = lampShare(blockNow * toPicture + addedNow, all), lowest = lampShare(blockLeast * toPicture + addedLeast, all),",
 			"highest = lampShare(blockMost * toPicture + addedMost, all);", "vec3 steady = clamp(kept.rgb / kept.a, lowest, highest);",
@@ -713,10 +741,11 @@ class SteadyingTest {
 	@Test
 	void withTheSwitchesOffThePassesAreBuiltFromTheFilesAsTheyWereBefore() throws Exception {
 		assertFalse(SharedSteadying.on(), "off until the setting Denoiser says Shared, or -Daetheris.sharedSteadying=true");
-		assertEquals(golden("trace/lamps.comp"), withoutSteady(shader("trace/lamps.comp")), "trace/lamps.comp without STEADY is as it was before item 10c");
+		// (and without RAW: what is built while ray reconstruction denoises, never with the switches off)
+		assertEquals(golden("trace/lamps.comp"), withoutSteady(withoutRaw(shader("trace/lamps.comp"))), "trace/lamps.comp without STEADY or RAW is as it was before item 10c");
 		assertFalse(FrameRays.BOUNCE_TILE);
 		for (String file : List.of("trace/denoise.frag", "trace/bounce.frag"))
-			assertEquals(golden(file), shader(file), file + " is as it was before batch 14");
+			assertEquals(golden(file), withoutRaw(shader(file)), file + " without RAW is as it was before batch 14");
 		List<ProgramDesc> programs = new ArrayList<>();
 		FakeDevice fake = new FakeDevice(new MemoryBudget(1L << 31));
 		GfxDevice device = (GfxDevice) Proxy.newProxyInstance(GfxDevice.class.getClassLoader(), new Class<?>[] {GfxDevice.class}, (proxy, method, arguments) -> {
@@ -734,7 +763,8 @@ class SteadyingTest {
 		streamer.close();
 		Map<String, String> built = new HashMap<>();
 		for (ProgramDesc program : programs) {
-			assertFalse(program.label().contains("steady") || program.label().contains("by groups"), program.label() + " is built with the switches off");
+			assertFalse(program.label().contains("steady") || program.label().contains("by groups") || program.label().contains("raw"),
+				program.label() + " is built with the switches off");
 			if (program.sources().containsKey(ShaderStage.FRAGMENT))
 				built.put(program.label(), program.sources().get(ShaderStage.FRAGMENT));
 			else if (program.sources().containsKey(ShaderStage.COMPUTE))

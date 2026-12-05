@@ -272,6 +272,7 @@ final class Upscaling {
 	/** The world has been drawn, and is not yet brought up to the window's size: so far it is not, for the dev report. */
 	void notBroughtUp() {
 		upscaledHow = "none";
+		com.comedymonkey.aetheris.terrain.RawRays.set(false);
 	}
 
 	/**
@@ -294,6 +295,8 @@ final class Upscaling {
 	 */
 	GpuTexture bringUp(EngineController controller, Engine engine, Minecraft mc, RenderTarget main, boolean lent, long source, long depth) {
 		TerrainRenderer renderer = engine.terrainRenderer();
+		// (whether ray reconstruction ran this frame, for the rays of the next: off unless it did)
+		com.comedymonkey.aetheris.terrain.RawRays.set(false);
 		boolean steady = renderer.debugLayer() == TerrainRenderer.DebugLayer.NONE && renderer.motionVectors() != null;
 		boolean byDlss = steady && dlssWanted(controller, engine);
 		// (while DLSS starts aside, the engine's own temporal upscaler stands in for it: the world is drawn with jitter for it)
@@ -323,6 +326,7 @@ final class Upscaling {
 				}
 				if (dlssRan) {
 					upscaledHow = dlss.describe();
+					com.comedymonkey.aetheris.terrain.RawRays.set(dlss.reconstructed());
 				} else {
 					// (the history itself where nothing draws into it after; copied into a picture of its own where motion blur will)
 					finished = engine.upscaler().temporal(frame, scene, blurred);

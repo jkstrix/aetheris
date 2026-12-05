@@ -104,9 +104,11 @@ public final class Upscaler implements AutoCloseable {
 
 	/**
 	 * The G-buffer's layers ray reconstruction's guides are made from (terrain/gbuffer.frag says what each holds), with the
-	 * matrix from clip space to the world round the camera, without the jitter, sixteen numbers column by column.
+	 * matrix from clip space to the world round the camera, without the jitter, and the two that make it, the camera's
+	 * turn (world round the camera to view) and its projection (view to clip), as ray reconstruction is given them: each
+	 * sixteen numbers column by column.
 	 */
-	public record Surfaces(GpuTexture albedo, GpuTexture normal, GpuTexture material, float[] inverseViewProjection) {}
+	public record Surfaces(GpuTexture albedo, GpuTexture normal, GpuTexture material, float[] inverseViewProjection, float[] worldToView, float[] viewToClip) {}
 
 	public Upscaler(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;

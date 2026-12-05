@@ -49,6 +49,12 @@ void main() {
 			count += 1.0;
 		}
 	vec3 now = count > 0.0 ? sum / count : vec3(0.0);
+#ifdef RAW
+	// (built with RAW, while DLSS Ray Reconstruction denoises in this pass's place: this frame's answers alone, still
+	// gathered over the surface as the rays go to one pixel in a few, terrain.RawRays)
+	oLight = vec4(now, 1.0);
+	return;
+#endif
 	vec4 clip = uInverseViewProjection * vec4(vec3(vScreen, depth) * 2.0 - 1.0, 1.0);
 	vec4 before = uPreviousViewProjection * vec4(clip.xyz / clip.w + uReflection.xyz, 1.0);
 	vec2 place = before.xy / max(before.w, 1.0e-4) * 0.5 + 0.5;

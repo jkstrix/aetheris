@@ -108,6 +108,12 @@ void main() {
 #endif
 		}
 	vec3 now = count > 0.0 ? sum / count : vec3(0.0);
+#ifdef RAW
+	// (built with RAW, while DLSS Ray Reconstruction denoises in this pass's place: this frame's answers alone, still
+	// gathered over the surface as the rays go to one pixel in a few, terrain.RawRays)
+	imageStore(uLight, pixel, vec4(now, 1.0));
+	return;
+#endif
 #ifdef STEADY
 	// what was kept for this surface last frame, where this pass gathered last frame (bit 2 of the pass's number) and
 	// the surface was on the screen

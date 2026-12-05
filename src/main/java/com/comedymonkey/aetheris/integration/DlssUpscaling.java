@@ -100,11 +100,11 @@ final class DlssUpscaling implements AutoCloseable {
 	private RayReconstruction reconstruction;
 	private RayReconstruction.Feature reconstructing;
 	private String reconstructionRefused;
+	/** Whether ray reconstruction ran in the last frame (terrain.RawRays). */
+	private boolean reconstructed;
 	/** What ray reconstruction is told of the surfaces, at the render size, and the framebuffer that writes them; made with its first frame. */
 	private DeviceLink.SharedTexture diffuse, specular, normals;
 	private GpuFramebuffer guidesTarget;
-	/** The matrices ray reconstruction is handed with no specular hit distance: not read, so each the identity. */
-	private static final float[] IDENTITY = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 	private DlssQuality quality;
 	private int renderWidth, renderHeight, outputWidth, outputHeight;
 	private boolean fresh;
@@ -309,7 +309,7 @@ final class DlssUpscaling implements AutoCloseable {
 		for (int at = 0; at < evaluatedFrame.length; at++) {
 			if (evaluatedFrame[at] == 0)
 				continue;
-			if (feature != evaluatedBy) {
+			if (feature == null || feature != evaluatedBy) {
 				evaluatedFrame[at] = 0;
 				continue;
 			}
@@ -346,6 +346,7 @@ final class DlssUpscaling implements AutoCloseable {
 	 *                 .reconstructionSurfaces), or null for DLSS
 	 */
 	GpuTexture frame(Upscaler upscaler, Upscaler.Frame frame, GpuTexture scene, Upscaler.Surfaces surfaces) {
+		reconstructed = false;
 		if (surfaces == null)
 			reconstructionRefused = null;
 		else if (reconstructionRefused == null && reconstruction == null)
@@ -377,7 +378,8 @@ final class DlssUpscaling implements AutoCloseable {
 				try {
 					reconstructing.evaluate(Dlss.View.of(colour.onSecond()), Dlss.View.of(depth.onSecond()), Dlss.View.of(motion.onSecond()), Dlss.View.of(output.onSecond()),
 						new RayReconstruction.Guides(Dlss.View.of(diffuse.onSecond()), Dlss.View.of(specular.onSecond()), Dlss.View.of(normals.onSecond()), null, null, null),
-						IDENTITY, IDENTITY, frame.jitterPixelX(), frame.jitterPixelY(), 1, 1, 0, frame.reset() || fresh);
+						surfaces.worldToView(), surfaces.viewToClip(), frame.jitterPixelX(), frame.jitterPixelY(), 1, 1, 0, frame.reset() || fresh);
+					reconstructed = true;
 				} catch (RuntimeException e) {
 					// (refused: DLSS takes over from the next frame, and this frame's picture is left as it was)
 					refuseReconstruction("it failed while running: " + e.getMessage());
@@ -388,7 +390,8 @@ final class DlssUpscaling implements AutoCloseable {
 				// (the jitter as the engine has it, both signs as they are: tried on the card with each sign turned about, this
 				// alone gave a picture that stands still, 0.1% of pixels changing from frame to frame against 12 to 26%)
 				frame.jitterPixelX(), frame.jitterPixelY(), 1, 1, frame.reset() || fresh);
-			if (WholeFrame.on()) {
+			// (ray reconstruction's evaluations are not timed for the ledger: its feature keeps only its last time)
+			if (WholeFrame.on() && !reconstruct) {
 				int at = feature.lastEvaluation() % Dlss.TIMED_EVALUATIONS;
 				evaluatedFrame[at] = WholeFrame.frame();
 				evaluation[at] = feature.lastEvaluation();
@@ -584,6 +587,11 @@ final class DlssUpscaling implements AutoCloseable {
 		} catch (RuntimeException e) {
 			LOGGER.warn("Letting go of {} for DLSS failed: {}", what, e.toString());
 		}
+	}
+
+	/** Whether ray reconstruction made the last frame's picture, in DLSS's place. */
+	boolean reconstructed() {
+		return reconstructed;
 	}
 
 	/** What it is doing, for the report: the sizes, the mode and how long the last upscale took on the GPU. */

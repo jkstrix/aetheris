@@ -23,6 +23,7 @@ class SharedSteadyingTest {
 	@AfterEach
 	void off() {
 		SharedSteadying.set(false);
+		RawRays.set(false);
 	}
 
 	@Test
@@ -69,5 +70,14 @@ class SharedSteadyingTest {
 		List<String> separate = programsBuilt();
 		assertTrue(separate.contains("trace/lamps"));
 		assertFalse(separate.stream().anyMatch(label -> label.contains("steady")), separate.toString());
+	}
+
+	@Test
+	void whileRayReconstructionDenoisesTheSeparatePassesAreUsedWhateverTheSetting() throws Exception {
+		SharedSteadying.set(true);
+		RawRays.set(true);
+		List<String> built = programsBuilt();
+		assertTrue(built.contains("trace/lamps"), built.toString());
+		assertFalse(built.stream().anyMatch(label -> label.contains("steady")), "the separate passes, which pass the raw answers through");
 	}
 }

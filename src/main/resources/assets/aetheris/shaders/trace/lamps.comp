@@ -345,6 +345,11 @@ vec4 keptShare(vec3 position, float weight, vec3 blockAll, vec3 blockNow, vec3 b
 		return vec4(0.0);
 	vec3 share = lampShare(blockNow * toPicture + addedNow, all), lowest = lampShare(blockLeast * toPicture + addedLeast, all),
 		highest = lampShare(blockMost * toPicture + addedMost, all);
+#ifdef RAW
+	// (built with RAW, while DLSS Ray Reconstruction denoises in this pass's place: this frame's share alone,
+	// terrain.RawRays)
+	return vec4(share, 1.0);
+#endif
 
 	// Where this place was on the screen last frame: by the view the screen's reflections keep (as trace/denoise.frag
 	// finds it) while they are on, else by the one the motion vectors keep, which is there whatever the settings. Both
