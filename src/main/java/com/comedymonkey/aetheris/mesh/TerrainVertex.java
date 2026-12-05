@@ -88,6 +88,13 @@ public final class TerrainVertex {
 	 */
 	public static final int MATERIAL_END_OCEAN = 32;
 
+	/**
+	 * The material row of ice (the block tag, which takes in other mods' ice too; integration.terrain.McTerrainSource):
+	 * nothing draws it otherwise, but the rays let much less light through it than through stained glass
+	 * (vk/traced_light.comp's metThere). Not glass's 16 and a bit for each side (shaders/lib/glass.glsl).
+	 */
+	public static final int MATERIAL_ICE = 34;
+
 	private TerrainVertex() {}
 
 	/**

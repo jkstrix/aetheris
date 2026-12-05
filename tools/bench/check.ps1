@@ -97,6 +97,9 @@ $Definitions = [ordered]@{
 	# a dense dark forest, at noon (2026-12-03, the forest reading for opacity micromaps): from above, and on its floor
 	'forest-above'      = "cmd time set 6000`ncmd tp @s -552.5 110 -40.5 90 35"
 	'forest-floor'      = "cmd time set 6000`ncmd tp @s -867.5 70 -599.5 90 5"
+	# a stone floor in the air under a roof of ice (west half) beside one of light blue stained glass (east half), seen
+	# from under the roofs at noon: the light the rays let through each (the owner: lights should not pass ice easily)
+	'ice-noon'          = "cmd time set 6000`ncmd fill -320 240 380 -300 240 400 minecraft:smooth_stone`ncmd fill -319 245 381 -311 245 399 minecraft:ice`ncmd fill -309 245 381 -301 245 399 minecraft:light_blue_stained_glass`ncmd tp @s -310.5 243 372.5 0 25`nwait 40"
 	# not in the default set: the lifetimes batch 4 changed, worked through in the street, for a run under -Validation
 	# (traced shadows off and on, DLSS with frame generation on and off, presenting off and on, twenty window sizes, the
 	# engine off and on twice), then the devices' objects and memory (vkmem) before its report

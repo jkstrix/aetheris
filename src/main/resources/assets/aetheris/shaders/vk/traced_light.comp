@@ -124,6 +124,12 @@ const int MOST_INSTANCES = 65536;
 const uint MARK_OWN_LIGHT = 0x100u;
 const uint MARK_TINTS = 0x200u;
 const uint MARK_EVEN = 0x400u;
+// The material number of ice (mesh.TerrainVertex.MATERIAL_ICE).
+const uint MATERIAL_ICE = 34u;
+// How much of the light one face of ice lets through: a block of it, met going in and coming out, about a fifth. Ice is
+// cloudy and thick; through stained glass's rule its pale blue let nearly all of the blue light through (the owner:
+// "lights shouldn't pass through ice very easily").
+const float ICE_PASSES = 0.45;
 // the kinds of geometry (TracedSun's KIND_ numbers), the words in a terrain vertex, and the words in a far quad's
 // record (far.render.FarRayMesh.records: what the quad says of itself, sixteen bits a corner, corners 0 and 1 in the
 // first word and 2 and 3 in the second), which is what the table gives for far terrain in place of its vertices
@@ -232,6 +238,11 @@ uint metThere(int structure, int geometry, int primitive, vec2 across, out uint 
 	// it is there. (A block of it is met twice, going in and coming out.)
 	if ((marks & MARK_TINTS) != 0u) {
 		vec3 hue = texel.rgb / max(max(texel.r, max(texel.g, texel.b)), 0.05);
+		// (ice dims what passes it, with a little of its blue)
+		if (material == MATERIAL_ICE) {
+			glass = ICE_PASSES * mix(vec3(1.0), hue, 0.25);
+			return 2u;
+		}
 		glass = mix(vec3(1.0), hue * hue * hue * 0.95, clamp(texel.a * 2.0, 0.0, 0.97));
 		return 2u;
 	}

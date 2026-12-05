@@ -205,7 +205,8 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 						sink.joined(joined(state, region, at));
 						// (the frame of an End portal that is open is marked for what the look makes of it)
 						boolean endFrame = state.is(net.minecraft.world.level.block.Blocks.END_PORTAL_FRAME) && besideEndPortal(region, at);
-						sink.marked(endFrame ? END_FRAME : 0);
+						// (and ice, which the rays let less light through than glass: TerrainVertex.MATERIAL_ICE)
+						sink.marked(endFrame ? END_FRAME : state.is(net.minecraft.tags.BlockTags.ICE) ? TerrainVertex.MATERIAL_ICE : 0);
 						// (the one pose set to this block's place, the same matrix pushPose and translate made from the identity;
 						// pushPose made a new pose of two matrices for every block and layer: found profiling the flight, batch 3)
 						pose.last().pose().translation(SectionPos.sectionRelative(at.getX()), SectionPos.sectionRelative(at.getY()), SectionPos.sectionRelative(at.getZ()));
