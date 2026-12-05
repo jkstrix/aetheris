@@ -439,6 +439,6 @@ class OpacityMicromapsTest {
 		assertNull(OpacityMicromaps.plan(pixels, size, size, null, 12));
 		assertNull(OpacityMicromaps.plan(pixels, size, size, rects, 0), "none where the card builds none");
 		assertNull(OpacityMicromaps.plan(pixels, size, size, new int[] {250, 250, 16, 16}, 12), "none for a region past the atlas");
-		assertFalse(OpacityMicromaps.ON, "off unless -Daetheris.opacityMicromaps=true");
+		assertTrue(OpacityMicromaps.ON, "on unless -Daetheris.opacityMicromaps=false");
 	}
 }

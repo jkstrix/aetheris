@@ -12,7 +12,7 @@ import net.neoforged.neoforge.client.event.TextureAtlasStitchedEvent;
 
 /**
  * Tells the engine where each texture lies in the block atlas (terrain.AtlasRegions) whenever the game stitches it: the
- * regions the ray tracer builds its opacity micromaps over, with -Daetheris.opacityMicromaps (review LMP7 and RT-A6). A
+ * regions the ray tracer builds its opacity micromaps over, where they are in use (review LMP7 and RT-A6). A
  * few thousand rectangles, kept whether or not the switch is on; nothing reads them with it off.
  */
 public final class AtlasRegionCapture {

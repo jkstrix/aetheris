@@ -59,7 +59,7 @@ class ClientJarTest {
 			assertNotNull(index, "the jar has the shipped shaders' index");
 			List<String> listed = new String(index, StandardCharsets.UTF_8).lines().filter(line -> !line.startsWith("#") && !line.isBlank())
 				.map(line -> line.substring(0, line.indexOf(' '))).toList();
-			assertEquals(10, listed.size(), "six ray shaders, the keeping shader and the three check shaders");
+			assertEquals(17, listed.size(), "six ray shaders, each with opacity micromaps and without, the micromap indices' shader, the keeping shader and the three check shaders");
 			for (String file : listed) {
 				byte[] inJar = read(jar, SPIRV + file);
 				assertNotNull(inJar, file + " is in the jar");
@@ -70,7 +70,7 @@ class ClientJarTest {
 			}
 			assertEquals(listed.size() + 1, names.stream().filter(name -> name.startsWith(SPIRV) && !name.equals(SPIRV)).count(), "and nothing else is there");
 			// and the files they were compiled from, which the game reads to find them
-			for (String source : List.of("traced_light.comp", "traced_light_lamps.glsl", "lamps_kept.comp"))
+			for (String source : List.of("traced_light.comp", "traced_light_lamps.glsl", "lamps_kept.comp", "micromap_indices.comp"))
 				assertTrue(names.contains("assets/aetheris/shaders/vk/" + source), source);
 
 			// the Vulkan binding, inside as a jar of its own for the loader to unpack, not its classes loose

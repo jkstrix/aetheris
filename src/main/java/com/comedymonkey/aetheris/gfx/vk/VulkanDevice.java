@@ -585,7 +585,7 @@ public final class VulkanDevice implements ComputeDevice {
 			boolean exclusiveRefusal = surfaceCapabilities2 && offered.contains(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
 			if (exclusiveRefusal && !wanted.contains(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME))
 				wanted.add(EXTFullScreenExclusive.VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
-			// (and, with -Daetheris.opacityMicromaps, opacity micromaps where the card offers them: OpacityMicromapSwitch. A device
+			// (and opacity micromaps where the card offers them, unless switched off: OpacityMicromapSwitch. A device
 			// Vulkan will not make with them is made without, so that they can never cost the ray tracing itself.)
 			int micromapLevels = traceable && OpacityMicromapSwitch.ON ? opacityMicromapLevels(physical, offered, stack) : 0;
 			VkDevice device = traceable ? createDevice(physical, family, true, micromapLevels > 0, wanted, stack) : null;
@@ -619,7 +619,7 @@ public final class VulkanDevice implements ComputeDevice {
 			made.refusesExclusive = exclusiveRefusal;
 			made.micromapLevels = rayTracing ? micromapLevels : 0;
 			if (made.micromapLevels > 0)
-				LOGGER.info("Opacity micromaps are on (-Daetheris.opacityMicromaps): {} builds them in four states to subdivision level {}", name,
+				LOGGER.info("Opacity micromaps are on (-Daetheris.opacityMicromaps=false for off): {} builds them in four states to subdivision level {}", name,
 					made.micromapLevels);
 			return made;
 		} catch (RuntimeException | Error e) {

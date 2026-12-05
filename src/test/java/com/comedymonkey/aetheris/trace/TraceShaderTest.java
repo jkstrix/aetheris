@@ -224,14 +224,14 @@ class TraceShaderTest {
 	}
 
 	/**
-	 * Opacity micromaps (LMP7, RT-A6, -Daetheris.opacityMicromaps): with the switch off, as by default, the ray shader is
-	 * as it was, with nothing of them in it (so the one shipped); with them (TracedSun.withMicromaps) it compiles for every
+	 * Opacity micromaps (LMP7, RT-A6; on where the card builds them, -Daetheris.opacityMicromaps=false for off): without
+	 * them the ray shader is as it was, with nothing of them in it; with them (TracedSun.withMicromaps) it compiles for every
 	 * part and variant, and only the one query with a stretch where quads with holes are passed asks of every face, and
 	 * then counts a face that is not a quad with holes wherever it is met.
 	 */
 	@Test
-	void opacityMicromapsChangeTheRayShaderOnlyWithTheirSwitch() {
-		assertFalse(OpacityMicromaps.ON, "off unless -Daetheris.opacityMicromaps=true");
+	void opacityMicromapsChangeTheRayShaderOnlyWhereTheyAreUsed() {
+		assertTrue(OpacityMicromaps.ON, "on unless -Daetheris.opacityMicromaps=false");
 		for (int part = 0; part < TracedSun.PARTS; part++)
 			for (int variant = 0; variant < TracedSun.VARIANTS; variant++) {
 				String without = TracedSun.shaderSource(part, variant, false);

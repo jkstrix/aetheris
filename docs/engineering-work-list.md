@@ -555,7 +555,7 @@ the rest are ticked above as done or settled from those records.
   - item 12: spatiotemporal reuse for bounce (batch 14)
   - RT-A11: bounce's 75-texel gather (item 12)
 - Section 6, larger structural work:
-  - item 16: opacity micromaps, open while LMP7 and RT-A6 are
+  - item 16: opacity micromaps, done 2026-12-05 (on by default where the card builds them), LMP7 and RT-A6 with it
   - LMP7: set aside in batch 9; a forest reading first, then a micromap per texture mapping if it pays. The reading,
     2026-12-03 (under item 16): it pays, up to 1.2 ms of the frame's rays in a dense forest
   - RT-A6: the same as LMP7
@@ -1379,7 +1379,10 @@ a default without the owner.
     are the same to the bit.
   - **Effort.** M: one more binding and a second build. A cheap experiment with a clear yes or no.
   - [x] **RT-A4** Far terrain shares the top level with everything else, though no ray ever asks for both (Ray tracing; risk Low, difficulty Medium). Effect unproven: reproduce before fixing.
-- [ ] **16. Opacity micromaps for quads with holes** (roadmap item 13)
+- [x] **16. Opacity micromaps for quads with holes** (roadmap item 13)
+  **Done 2026-12-05: on by default where the card builds them** (`-Daetheris.opacityMicromaps=false` for off). The
+  device loss was ours (`usageCountsCount` left at 0); what follows is the history, and the last bullets of "The run
+  that was approved" give the fix, the level-6 rule and the final tests.
   **After the first release, at the owner's word (2026-12-03).** What micromaps do: each leaf or plant texture is cut into
   tiny triangles marked solid, clear or edge and handed to the ray-tracing hardware, so a ray meeting a solid or clear
   part is answered without running the shader's alpha test; only the edges still are. Worth it by the forest reading
@@ -1647,6 +1650,28 @@ a default without the owner.
       621.40). A card that does not offer `VK_EXT_opacity_micromap` is made its device without them
       (`VulkanDevice.opacityMicromapLevels`). Left as they were: the debug switches (`-Daetheris.omm.debug`), and
       the build that took 6.3 s in the owner's game where the check's took half a second.
+    - **On by default, 2026-12-05, at the owner's word ("On where supported").** `OpacityMicromapSwitch` is on
+      unless `-Daetheris.opacityMicromaps=false`; a card without `VK_EXT_opacity_micromap` in four states is made
+      its device without them, as before. The shaders are now built with the mod (`core.ShippedShaders`: each of
+      the six ray shaders with micromaps and without, and the indices' shader; 17 shipped in place of 10, and
+      `ClientJarTest` holds the jar to them), so a released jar has them. The debug switches that changed what was
+      built or traced are out (`RayScene.DBG`, `MicromapArray`'s, `OpacityMicromaps`', `TracedSun`'s);
+      `-Daetheris.omm.debug=count` and `OmmRepro` stay. `micromap_indices.comp` itself is untouched (the
+      atmosphere tests hold its text), so its comment "compiled only ... in a dev run" is history.
+      **Tested the same day, final code, RTX 5090, driver 621.40:** the suite (1,442 tests, none failing) and the
+      jar build; the batch check at six places, off (`omm-final-off`) against on (`omm-final-on`): lake 130.6 to
+      133.6 fps, forest-above 116.2 to 119.6, forest-floor 136.1 to 141.6, the three street places within 0.6%;
+      stills of forest-floor and the street within the usual noise, lake and forest-above differing as they do
+      between any two games (water and leaves moving; the owner's "Looks the same" stands). The gain is less than
+      the level-6 trial's (0.3 ms of GPU at forest-floor against 0.65 to 0.85 ms of rays then); games differ by
+      that much and it was not chased. Under the validation layer (`omm-final-validation`, three places): 0
+      messages. One game of six minutes: three resource reloads, each remaking the micromaps without a fault (328,
+      332 and 678 ms; 843 ms at the start, 713 and 1,141 ms in the checks: the 6.3 s of the owner's game did not
+      come again and is unexplained), the Nether at two places and back; no device loss. The count of regions
+      mapped fell by one a reload (2,781, 2,780, 2,779: not looked into; an animated texture's frame at the moment
+      of capture is the guess). Not tested: any other card or driver. Seen in that game and not ours: the menus'
+      look for `ProgressScreen` failed on leaving the world after the reloads ("Image is not allocated", a font
+      glyph), and the game's own screen was shown.
     - **Seen in the same run:** 31 s without a frame on entering the world (11:02:42 to 11:03:13), the
       render thread in `vkCreateComputePipelines` for the traced sun's pipeline (`TracedSun.pipeline`). Whether that is
       a first compile with the micromap extension on, or happens every time, is not known.
@@ -1697,8 +1722,8 @@ a default without the owner.
     forest, nothing in the street. Worth building, measured at these two places, with batch 9's conditions kept (a
     micromap per distinct texture mapping, "unknown" wherever the shader has a rule of its own, indices from the
     mesher, rebuilt on an atlas change); judged by the forest's frame rays and sun maps lines.
-  - [ ] **LMP7** Quads with holes could be answered by the acceleration structure itself (opacity micromaps) (Ray tracing; risk Medium, difficulty High)
-  - [ ] **RT-A6** Leaves and plants are alpha-tested in the ray loop, seven buffer reads and an atlas read a candidate (Ray tracing; risk Medium, difficulty High). Effect unproven: reproduce before fixing. (Reproduced 2026-12-03: in a dense forest at noon quads with holes cost up to 1.2 ms of the frame's rays at 4K; the reading above.)
+  - [x] **LMP7** Quads with holes could be answered by the acceleration structure itself (opacity micromaps) (Ray tracing; risk Medium, difficulty High)
+  - [x] **RT-A6** Leaves and plants are alpha-tested in the ray loop, seven buffer reads and an atlas read a candidate (Ray tracing; risk Medium, difficulty High). Effect unproven: reproduce before fixing. (Reproduced 2026-12-03: in a dense forest at noon quads with holes cost up to 1.2 ms of the frame's rays at 4K; the reading above.)
 - [x] **17. Refit the TLAS and the entity sets** (roadmap item 14)
   - **TLAS (RT-A2).**
     - It is built in full every frame with `PREFER_FAST_TRACE`: 0.17–0.20 ms at about 4,400 instances, probably near
@@ -1968,8 +1993,8 @@ not chased: raising the render distance a long way in play (12 to 32 in a test) 
 game rebuilds (not change D, not VK7: both ruled out by test). Change D is reverted (`10942b3`; branch
 `worktree-agent-a004bec0d9ab07d8d` keeps it; about 0.15 ms at 32 chunks standing still).
 
-**After the first release** (the owner, 2026-12-03): opacity micromaps (item 16, LMP7, RT-A6: built, held off, the
-device-loss fault and how to resume written under item 16); full DLSS Ray Reconstruction (the spike passed on the
+**After the first release** (the owner, 2026-12-03): opacity micromaps (item 16, LMP7, RT-A6: done 2026-12-05, on by
+default where the card builds them; the fault was ours and is fixed, under item 16); full DLSS Ray Reconstruction (the spike passed on the
 owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`).
 
 
