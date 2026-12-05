@@ -283,10 +283,15 @@ class OpacityMicromapsTest {
 		try {
 			assertEquals(6, plan.level(), "a quarter of a texel along a side for the commonest region, 16 texels across");
 			assertEquals(5, plan.regions());
+			// (only the two patchy ones have micromaps of their own: the solid one beside a patchy one and an empty space
+			// is mixed through its ring alone, and is left to the shader all over, as without micromaps)
+			assertEquals(2, plan.regionsMapped());
+			assertEquals(OpacityMicromaps.CONSTANTS + 2 * OpacityMicromaps.VARIANTS, plan.micromaps());
 			int bytes = OpacityMicromaps.bytesOf(plan.level());
 			for (int start = 0; start < 4; start++)
 				for (int way = -1; way <= 1; way += 2) {
 					for (int triangle = 0; triangle < 2; triangle++) {
+						assertEquals(OpacityMicromaps.ALL_UNKNOWN, index(plan, face(size, 48, 32, 16, 16, start, way, 0, 0, 240, CUTOUT), triangle), "solid itself, its ring not");
 						assertEquals(OpacityMicromaps.ALL_OPAQUE, index(plan, face(size, 112, 112, 16, 16, start, way, 0, 0, 240, CUTOUT), triangle), "solid all over, its ring too");
 						assertEquals(OpacityMicromaps.ALL_TRANSPARENT, index(plan, face(size, 400, 400, 16, 16, start, way, 0, 0, 240, CUTOUT), triangle), "clear all over");
 					}
@@ -392,13 +397,17 @@ class OpacityMicromapsTest {
 			rects[i * 4] = i % 64 * 16;
 			rects[i * 4 + 1] = i / 64 * 16;
 			rects[i * 4 + 2] = rects[i * 4 + 3] = 16;
+			// (those along the atlas's edge with a solid texel in their middle, so that they have micromaps of their own:
+			// one clear itself whose ring alone is not, being past the atlas, is given the unknown one, as one not found is)
+			if (i % 64 == 0 || i % 64 == 63 || i / 64 == 0 || i / 64 == 63)
+				alpha(pixels, size, rects[i * 4] + 8, rects[i * 4 + 1] + 8, 255);
 		}
 		OpacityMicromaps.Plan plan = OpacityMicromaps.plan(pixels, size, size, rects, 12);
 		assertNotNull(plan);
 		try {
 			assertEquals(64 * 64, plan.regions());
 			assertTrue(plan.probes() <= OpacityMicromaps.MOST_PROBES);
-			// (clear all over, but for those along the atlas's edge, whose ring is past it: they have micromaps, unknown along that edge)
+			// (clear all over, but for those along the atlas's edge, which have micromaps)
 			for (int i = 0; i < 64 * 64; i++) {
 				int x = rects[i * 4], y = rects[i * 4 + 1], index = index(plan, face(size, x, y, 16, 16, i % 4, 1, 0, 0, 240, CUTOUT), i % 2);
 				boolean edge = x == 0 || y == 0 || x == size - 16 || y == size - 16;

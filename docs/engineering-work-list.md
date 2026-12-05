@@ -1547,11 +1547,98 @@ a default without the owner.
       the micromaps were built at 11:03:14 (4,595 of the atlas's 5,082 regions, 73,523 micromaps at level 5, 18,380 kB,
       717 ms). Every earlier trial lost the device about 2 s after that build. This one ran until the owner quit at
       11:05:40, through ray reconstruction at performance, native and quality, and the game closed cleanly.
-    - **Still to do before micromaps come off their hold.** The lamp trigger was not tried on purpose in the game (the
-      probe's `onsurface` passed). The picture with micromaps on has not been compared with the picture without. The
-      forest reading has not been taken again to see what they give back. The debug switches (`-Daetheris.omm.debug`)
-      and the hold itself (`OpacityMicromapSwitch`) are as they were.
-    - **Seen in the same run, not looked into:** 31 s without a frame on entering the world (11:02:42 to 11:03:13), the
+    - **Still to do before micromaps come off their hold** (see the batch check below for what has been done): find
+      why they give back so little; settle the picture from above. The debug switches (`-Daetheris.omm.debug`) and
+      the hold itself (`OpacityMicromapSwitch`) are as they were.
+    - **The batch check with micromaps off and on, 2026-12-05 (11:08 to 11:38), on `79001d6`.** Four games at
+      3840x2160 and 12 chunks (`tools/bench/check.ps1`, results in `run/check-results/`): `omm-off` and `omm-on` at
+      lake, forest-above, forest-floor, street-night, street-night-west and street-noon; `omm-off2` at the first
+      three, to see how much two games alike differ; `omm-on2` at forest-floor, forest-above, lake in that order.
+      - **No device loss in either game with micromaps on,** the street of lamps by night included (the lamp trigger:
+        63 traced lamps, their rays starting in the lamps' own blocks). 73,523 micromaps built each time, in 496 and
+        1390 ms.
+      - **The stall did not come back.** None of the four games went 10 s without a frame, so the 31 s below was a
+        first compile of the ray shader with micromaps, kept by the driver since.
+      - **Frame rate: little gained, far less than the 0.4 to 0.9 ms expected.** Medians of three runs of 600 frames;
+        Vulkan's rays from the report. `omm-on2` visited the places in another order, which by itself moved its
+        figures (its forest floor was the first place of the game), so `omm-on` is the like-for-like one.
+
+        | Place | fps off / off2 | fps on / on2 | rays ms off / off2 | rays ms on / on2 |
+        |---|---|---|---|---|
+        | Lake | 129.3 / 129.2 | 132.7 / 121.5 | 1.45 / 1.47 | 1.24 / 1.20 |
+        | Forest from above | 114.6 / 114.9 | 115.3 / 115.4 | 2.63 / 2.67 | 2.61 / 2.45 |
+        | Forest floor | 134.6 / 134.4 | 137.0 / 142.8 | 2.59 / 2.57 | 2.46 / 2.13 |
+        | Street, night | 87.7 | 87.3 | 3.24 | 3.25 |
+        | Street, night, west | 78.5 | 80.0 | 4.47 | 4.50 |
+        | Street, noon | 90.1 | 89.6 | 3.18 | 3.19 |
+
+        From above, where leaves with holes cost the most (1.2 ms of rays on 2026-12-03), the like-for-like gain is
+        0.02 ms. On the floor it is 0.13 ms and at the lake 0.2 ms (its hills are covered in grass tufts, so it is
+        not a control for this). The sun and lamps line barely moves (from above 1.13 to 1.11 ms). Why so little is
+        not known; how many micro-triangles are classed unknown, and so still go to the shader, has not been counted.
+      - **The picture: the same where the stills can tell, not settled from above.** Forest floor: `omm-on` against
+        `omm-off2` differs by 0.01 of 255 (no pixel by more than 16), less than the two games without micromaps
+        differ from each other (0.36). The three street stills pass (0.16, 0.47, 1.24). Lake and forest from above
+        read 3.2 to 4.1 against 1.2 and 1.8 between the two games without, which is over the bar of 2. At the lake
+        that is not leaves: in `omm-on` sections of near terrain were not yet drawn when the still was taken (the lake
+        is the first place of the game; `omm-off2` has a smaller hole of the kind), and in `omm-on2` the far shore was
+        drawn at another level of detail and the lava at another frame. From above no difference can be seen by eye
+        in the crops; the numbers are leaf texels shimmering between games. One pair of games is too few to say what
+        two games alike differ by, so this wants the owner's eye, or stills taken in one game.
+    - **How the micro-triangles are classed, counted 2026-12-05** (off the card: `OpacityMicromaps.classify` run over
+      the game's own 16-texel textures, side by side in a 2048 atlas, all 16 variants; solid / clear / unknown, in
+      per cent).
+
+      | Texture | Level 5 (in use) | Level 6 | Level 7 |
+      |---|---|---|---|
+      | Dark oak leaves | 29 / 1 / 70 | 49 / 13 / 39 | 59 / 21 / 20 |
+      | Oak leaves | 25 / 1 / 74 | 45 / 15 / 40 | 56 / 23 / 21 |
+      | Birch leaves | 11 / 2 / 87 | 32 / 21 / 47 | 44 / 32 / 25 |
+      | Spruce leaves | 15 / 1 / 84 | 37 / 16 / 47 | 49 / 26 / 25 |
+      | Short grass | 23 / 15 / 62 | 39 / 29 / 32 | 47 / 37 / 16 |
+      | Fern | 15 / 43 / 42 | 25 / 54 / 21 | 30 / 60 / 11 |
+
+      At level 5 a micro-triangle is half a texel, and its box grown by the reach (0.098 of a texel) always crosses a
+      texel's edge, so it is settled only where two by two texels agree: seven in ten of a leaf's are left to the
+      shader, and almost none are clear (a leaf's holes are single texels). Level 8 counts the same as level 7: what
+      is left there is the reach's band round each texel's edge. The level is 5 and not 6 because of `MOST_BYTES`:
+      4,595 regions count as mixed (most only through the one-texel ring of their neighbours), and at level 6 their
+      16 variants would be 75 MB against the 64 MB allowed. **Which micromap the triangles are in fact given, counted in a dev game (11:43 to 11:47,
+      `run/check-results/omm-count`, `-Daetheris.omm.debug=count`: the indices the card wrote, read back a frame
+      slot later):** of 23,156,592 triangles of quads with holes in 25,672 structures over lake, forest-above and
+      forest-floor, 19,793,190 (85%) were given a region's own micromap and 3,363,402 (15%) the one unknown all
+      over; none solid or clear all over, and none left out for want of room (`MICROMAP_INDEX_BYTES`). At the two
+      forest places alone 88% were given their own; at the lake 62%. So the triangles do get their micromaps, and
+      what holds the gain down is the classing at level 5 above. A reading, not measured: a micro-triangle settled
+      solid saves the shader's test at that hit and nothing of the traversal, where the 0.4 to 0.9 ms expected came
+      from leaves made solid all over, which stop every ray at the first leaf. Next to try: level 6 or 7 for the
+      regions quads with holes use (count as mixed only regions with holes of their own, so the data fits
+      `MOST_BYTES`), and the forest places read again.
+    - **Level 6 tried, 2026-12-05 (11:55 to 12:12): the gain expected is there.** Two trial switches in
+      `-Daetheris.omm.debug`, uncommitted: `ownholes` (a region whose own texels are all solid or all clear, mixed
+      only through its neighbours' ring, is given the micromap unknown all over, as without micromaps; 2,781 regions
+      are then mapped where 4,595 were, 44,499 micromaps, 44.5 MB) and `finer` (one level more). Two games,
+      `omm-l6` (`ownholes`) and `omm-l7` (`ownholes+finer`), at lake, forest-above, forest-floor as `omm-off`. **Both
+      were built at level 6:** level 7 for 2,781 regions is 182 MB and `MOST_BYTES` brought it back, so they are two
+      readings of one thing. No device loss, no stall.
+
+      | Place | fps off / off2 | fps level 5 | fps level 6, twice | rays ms off / off2 | rays ms level 5 | rays ms level 6, twice |
+      |---|---|---|---|---|---|---|
+      | Lake | 129.3 / 129.2 | 132.7 | 140.3 / 133.7 | 1.45 / 1.47 | 1.24 | 1.08 / 1.19 |
+      | Forest from above | 114.6 / 114.9 | 115.3 | 128.6 / 120.4 | 2.63 / 2.67 | 2.61 | 1.79 / 1.99 |
+      | Forest floor | 134.6 / 134.4 | 137.0 | 152.1 / 151.7 | 2.59 / 2.57 | 2.46 | 1.84 / 1.85 |
+
+      Rays: 0.65 to 0.85 ms back from above and 0.73 ms on the floor, where level 5 gave 0.02 and 0.13. The two
+      level 6 games differ from above by 8 fps, which is not explained. The picture: forest floor within what two
+      games alike differ by (0.17 to 0.51 of 255 against the games without, which differ by 0.36 from each other);
+      from above nothing to see by eye, and the numbers cannot tell (the two level 6 games differ by 5.7 from each
+      other there). Still for the owner's eye. **Made the rule the same day, at the owner's word:** `ownholes` is
+      what `OpacityMicromaps.plan` now does (`RING_ONLY`), both trial switches are out, and `OpacityMicromapsTest`
+      holds it (a solid region whose ring is not solid is given the unknown micromap; the level is 6). The whole
+      suite passes. Not run in the game again since the switch came out; the code the two games above ran is the
+      same. Left: whether level 7 is worth its memory (it would need micromaps for fewer regions, those quads with
+      holes in fact use).
+    - **Seen in the same run:** 31 s without a frame on entering the world (11:02:42 to 11:03:13), the
       render thread in `vkCreateComputePipelines` for the traced sun's pipeline (`TracedSun.pipeline`). Whether that is
       a first compile with the micromap extension on, or happens every time, is not known.
   - **The run that was approved first (kept for the record; all of it has now printed).** Save work. No game running, and no other gradle. Close

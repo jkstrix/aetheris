@@ -85,6 +85,16 @@ final class OpacityMicromaps {
 	/** The words of a terrain vertex (mesh.TerrainVertex, as the ray shader reads it). */
 	static final int WORDS = 5;
 
+	/**
+	 * What {@link #plan} marks a region with whose own texels are all solid or all clear, and only the ring of its
+	 * neighbours' is not: it is given the micromap unknown all over, as without micromaps, and none of its own. Most
+	 * regions of an atlas are so (4,595 counted as mixed in the test world's, 2,781 with holes of their own), and
+	 * sixteen micromaps for each kept the level a step coarser than {@link #EXTRA_LEVELS} asks, within
+	 * {@link #MOST_BYTES}: at half a texel a leaf's micro-triangles are seven in ten unknown, at a quarter four in ten
+	 * (work list item 16, 2026-12-05).
+	 */
+	private static final int RING_ONLY = -1;
+
 	private OpacityMicromaps() {}
 
 	private static int[] variants() {
@@ -217,6 +227,11 @@ final class OpacityMicromaps {
 			return solidOnes * 2 >= all ? UNKNOWN_OPAQUE : UNKNOWN_TRANSPARENT;
 		}
 
+		/** The state of the region's own texels, without the ring. */
+		int own() {
+			return state(x, y, x + width - 1, y + height - 1);
+		}
+
 		/** The state of the whole region and its ring. */
 		int whole() {
 			return state(x - 1, y - 1, x + width, y + height);
@@ -283,7 +298,8 @@ final class OpacityMicromaps {
 
 	/**
 	 * Plans the micromaps of an atlas: for each of its regions ({@code rects}: x, y, width, height, four ints each),
-	 * whether all of it is solid or clear (a constant) or which micromaps it has. The level is the finest that makes the
+	 * whether all of it is solid or clear (a constant), whether only its neighbours' texels round it differ (the constant
+	 * unknown all over: {@link #RING_ONLY}), or which micromaps it has. The level is the finest that makes the
 	 * commonest region's micro-triangles {@link #EXTRA_LEVELS} finer than its texels, no finer than {@code mostLevel}, and
 	 * coarser while the data would be more than {@link #MOST_BYTES}.
 	 *
@@ -314,10 +330,15 @@ final class OpacityMicromaps {
 			int r = kept[k];
 			texels[k] = new Texels(pixels, atlasWidth, atlasHeight, rects[r * 4], rects[r * 4 + 1], rects[r * 4 + 2], rects[r * 4 + 3]);
 			whole[k] = texels[k].whole();
+			if (whole[k] != OPAQUE && whole[k] != TRANSPARENT) {
+				int own = texels[k].own();
+				if (own == OPAQUE || own == TRANSPARENT)
+					whole[k] = RING_ONLY;
+			}
 		});
 		int mixed = 0;
 		for (int k = 0; k < keptCount; k++)
-			if (whole[k] != OPAQUE && whole[k] != TRANSPARENT) {
+			if (whole[k] != OPAQUE && whole[k] != TRANSPARENT && whole[k] != RING_ONLY) {
 				mixed++;
 				sides[Math.min(16, ceilLog2(Math.max(texels[k].width, texels[k].height)))]++;
 			}
@@ -352,6 +373,8 @@ final class OpacityMicromaps {
 				first[k] = ALL_OPAQUE;
 			else if (whole[k] == TRANSPARENT)
 				first[k] = ALL_TRANSPARENT;
+			else if (whole[k] == RING_ONLY)
+				first[k] = ALL_UNKNOWN;
 			else if (mapped < room) {
 				first[k] = micromaps;
 				micromaps += VARIANTS;

@@ -413,6 +413,13 @@ final class RayScene {
 	 */
 	static final long MICROMAP_INDEX_BYTES = 4L << 20;
 	static final String DBG = System.getProperty("aetheris.omm.debug", "");
+	/**
+	 * -Daetheris.omm.debug=count: which micromap the triangles of quads with holes were given by the indices' shader,
+	 * read back a frame slot later (the indices' memory is then made for the CPU to read) and logged as it grows.
+	 */
+	private static final boolean COUNT = DBG.contains("count");
+	private final long[][] countJobs = new long[FRAMES][];
+	private long countUnknown, countSolid, countClear, countMapped, countNoRoom, countStructures, countLogged, countLoggedAt;
 	/** Makes the scene's buffers, which close with the tracer's (TracedSun.buffer, nearBuffer), and gives one back early. */
 	private final LampKeeping.BufferMaker buffers, near;
 	private final Consumer<Buffer> giveBack;
@@ -684,7 +691,7 @@ final class RayScene {
 				} finally {
 					MemoryUtil.memFree(spirv);
 				}
-				indexMemory = buffer("traced light: micromap indices", MICROMAP_INDEX_BYTES * FRAMES, USE_BUILD_INPUT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
+				indexMemory = buffer("traced light: micromap indices", MICROMAP_INDEX_BYTES * FRAMES, USE_BUILD_INPUT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, COUNT);
 			} catch (RuntimeException | LinkageError e) {
 				indexer = null;
 				LOGGER.warn("Opacity micromaps: their shader could not be made (it is compiled only in a dev run); quads with holes are tested in the ray shader as before. {}",
@@ -2104,6 +2111,36 @@ final class RayScene {
 		return sections.nextPending() == null && moving.nextPending() == null && far.nextPending() == null;
 	}
 
+	/** -Daetheris.omm.debug=count: reads the indices this frame slot's last builds were given, now that they are written. */
+	private void countGiven(int slot) {
+		long[] jobs = countJobs[slot];
+		if (jobs != null && micromapIndices != null) {
+			countJobs[slot] = null;
+			long at = micromapIndices.mappedAddress();
+			for (int i = 0; i < jobs.length; i += 2) {
+				countStructures++;
+				for (long t = 0; t < jobs[i + 1]; t++) {
+					int index = MemoryUtil.memGetInt(at + jobs[i] + t * 4);
+					if (index == OpacityMicromaps.ALL_UNKNOWN)
+						countUnknown++;
+					else if (index == OpacityMicromaps.ALL_OPAQUE)
+						countSolid++;
+					else if (index == OpacityMicromaps.ALL_TRANSPARENT)
+						countClear++;
+					else
+						countMapped++;
+				}
+			}
+		}
+		long all = countUnknown + countSolid + countClear + countMapped + countNoRoom, now = System.nanoTime();
+		if (all != countLogged && now - countLoggedAt > 5_000_000_000L) {
+			countLogged = all;
+			countLoggedAt = now;
+			LOGGER.info("Opacity micromaps given, so far: {} structures, {} triangles of quads with holes: a region's own {}, unknown all over {}, solid all over {}, clear all over {}; no room for indices {}",
+				countStructures, all, countMapped, countUnknown, countSolid, countClear, countNoRoom);
+		}
+	}
+
 	/**
 	 * Builds the structures waiting, sections' first and then moving ones', as many as this frame has room for; what is
 	 * to be copied (stained glass, moving structures' meshes) goes to the GPU first.
@@ -2111,6 +2148,8 @@ final class RayScene {
 	 * @return whether any was built from the geometry arena's memory
 	 */
 	boolean build(VkCommandBuffer commandBuffer, int slot) {
+		if (COUNT)
+			countGiven(slot);
 		if (sections.nextPending() == null && moving.nextPending() == null && far.nextPending() == null)
 			return false;
 		long stagingSlot = STAGING_BYTES / FRAMES, stagingFrom = slot * stagingSlot;
@@ -2267,6 +2306,8 @@ final class RayScene {
 
 						for (int part = 0; part < parts; part++)
 							geometries.get(count * 3 + part).geometry().triangles().vertexData().deviceAddress(ofTints[part] ? made.tintAddress : builtFrom);
+						if (COUNT && maps != null && holedIndices == 0 && source.holedQuads() > 0)
+							countNoRoom += source.holedQuads() * 2L;
 						if (holedIndices != 0) {
 							micromapJobs[jobCount * 3] = builtFrom + (long) source.solidQuads() * 4 * VERTEX_BYTES;
 							micromapJobs[jobCount * 3 + 1] = holedIndices;
@@ -2313,6 +2354,14 @@ final class RayScene {
 						vkCmdFillBuffer(commandBuffer, micromapIndices.handle(), micromapJobs[i * 3 + 1] - micromapIndicesAddress, micromapJobs[i * 3 + 2] * 4, 0);
 				} else if (jobCount > 0)
 					recordMicromapIndices(commandBuffer, stack, maps, micromapJobs, jobCount);
+				if (COUNT && jobCount > 0) {
+					long[] jobs = new long[jobCount * 2];
+					for (int i = 0; i < jobCount; i++) {
+						jobs[i * 2] = micromapJobs[i * 3 + 1] - micromapIndicesAddress;
+						jobs[i * 2 + 1] = micromapJobs[i * 3 + 2];
+					}
+					countJobs[slot] = jobs;
+				}
 				if (DBG.contains("fullbarrier"))
 					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, VkMemoryBarrier.calloc(1, stack).sType$Default()
 						.srcAccessMask(VK_ACCESS_MEMORY_WRITE_BIT).dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT), null, null);
