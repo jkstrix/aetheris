@@ -1402,7 +1402,7 @@ a default without the owner.
   frames later and compare; give micromaps only to sprites with real holes (most regions count as mixed only through a
   one-texel ring of their neighbours); a newer NVIDIA driver; a minimal repro in TraceSpike. The debug switches come out
   when the fault is found. Trial script used: a dev-game run that waits for the build (`trial.sh` in that session's
-  scratchpad, not kept).
+  scratchpad, not kept).
   **2026-12-05, more trials, all failed the same way** (device lost about 2 s after the build, error -4, the tracer
   off; switches uncommitted on `claude/ray-reconstruction-micromaps`): `guard` (64 MB before the micromap: nothing
   writes over the start of its storage), `tail` (twice the size and 64 MB after: the card does not read past the size
@@ -1496,7 +1496,7 @@ a default without the owner.
       thousands of small maps. That does not fit this fault. Here the three constant maps in the same array pass, and
       a build that is not attached passes. The loss is on traversal of a non-uniform map, and separately on a lamp ray
       that starts on its own triangle and confirms the hit.
-  - **The probe, written and not run.** `trace/OmmFaultProbe` (left out of the jars, `gradle/dev-only.txt`). Nothing
+  - **The probe (its runs are below).** `trace/OmmFaultProbe` (left out of the jars, `gradle/dev-only.txt`). Nothing
     in the game calls it. `gradlew ommFaultProbe` does nothing unless `-PommFaultProbeConfirm=yes`. The program then
     refuses to start without `--i-saved-my-work`, which that task adds. One triangle, one dispatch, one wait, then it
     stops. No window. It asks whether an OpenGL context is current, finds none, and takes the discrete card; it does
@@ -1506,16 +1506,55 @@ a default without the owner.
     prints the last checkpoint and exits. The shader is compiled with debug line numbers so an Nsight Aftermath dump
     can name a shader line when the fault is in the shader; a fault inside the traversal hardware will still name the
     dispatch. The log is `build/omm-probe-work/omm-fault-probe.log`, flushed on every line.
+    The first `off` run (2026-12-05, 10:36) reached the RTX 5090, driver packing 621.40, Vulkan 1.4.357, four-state and
+    two-state levels both 12, scratch alignment 128, and then died listing the device's extensions: a few hundred
+    260-byte entries on LWJGL's stack (`OmmFaultProbe.offers`). No micromap command had been recorded. The list is
+    now taken off the stack, as `VulkanDevice.extensions` already does.
+    The same `off` run, after that fix, printed `PASSED off`: the bottom level, the top level and the one ray all waited out,
+    one hit and one candidate. The micromap-input address was a multiple of 256, so the 256-byte address rule holds on this card
+    without the probe rounding it. `VK_KHR_opacity_micromap` is offered. No micromap was built.
+    `constant` then printed `PASSED constant` (10:42) and `opaque` printed `PASSED opaque` (10:45). Both built the three uniform
+    maps. The ray that hit in `off` came back with no candidate and no committed hit for the all-unknown map (`0xFF`) and again
+    for the all-opaque map (`0x55`). Those two bytes are not clear in the four-state encoding, so the build was not reading them.
+    LWJGL's `pUsageCounts` stores the pointer and leaves `usageCountsCount` at 0, and every build and every attach did that
+    (`MicromapArray`, `RayScene`, the probe, `OmmRepro`). A count of 0 tells the driver the usage array is absent. The count is
+    now set. The 21.5 MB in the log above is the input, not the device micromap. After `usageCountsCount` was set, `opaque` printed `PASSED opaque` (10:53): 1280 bytes on the device, 1 hit, 0 candidates.
+    `constant` printed `PASSED constant` (10:53): 1280 bytes, 1 hit, 1 candidate. The uniform maps are read, and the earlier misses
+    were the missing count. `mixed` printed `PASSED mixed` (10:54): one non-uniform level-5 map, 1536 bytes, one ray, 1 hit, 1 candidate. No device loss.
+    A single mixed ray does not reproduce the fault. `mixed32` printed `PASSED mixed32` (10:54): 1024 rays, 756 hits, 501 candidates.
+    The split fits opaque, unknown and clear microtriangles of one mixed map. No device loss.
+    `onsurface` printed `PASSED onsurface` (10:56) once the ray started just in front of the triangle and pointed through it, with `NoOpaque`:
+    1 hit, 1 candidate, all-unknown map. The first attempt pointed off the triangle and missed without touching the map. None of these
+    one-triangle runs lost the device. The earlier device losses were against builds whose `usageCountsCount` was 0.
     Modes, each a separate process: `off` (device and one ray, no micromap built or attached); `constant` (the three
     uniform maps, the triangle on the all-unknown one); `mixed` (those three plus one non-uniform level-5 map, the
     triangle on that map, the ray confirming the hit); `onsurface` (uniform unknown map, the ray starting on the
     triangle with `NoOpaque`, the lamp trigger); `mixed-nocommit` (mixed map, the ray never confirms); `aligned`
     (mixed map with the 256-byte address rounding); `mixed32` (32 by 32 rays in one dispatch, only if a single ray
     comes back clean).
-    **Not run. Do not run it without the owner's go-ahead for that one mode.** A single ray can still lose the device.
-    The earlier hang was 240 full-HD dispatches while OpenGL was starting, and the reset never finished. This is one
-    wait and no OpenGL. If the driver's reset fails again, the machine can still hang.
-  - **The run to approve, and only this until it has printed.** Save work. No game running, and no other gradle. Close
+    **Run on 2026-12-05, each passing:** `off`, `constant`, `opaque` (added that day: the triangle on the all-opaque
+    map), `mixed`, `mixed32` and `onsurface`. **Not run:** `mixed-nocommit` and `aligned`. Running a mode that builds a
+    micromap still needs the owner's go-ahead.
+  - **The fault, found 2026-12-05: `usageCountsCount` was 0.** With the count set in `MicromapArray` (the build),
+    `RayScene` and `OmmRepro` (the attach), the two runs that used to fail were made again, at the owner's word, in one
+    dev game (`gradlew runClient` with `aetheris.devOmmRepro`, `aetheris.opacityMicromaps` and `.unsafe`; output kept
+    for now in `build/omm-repro-run.out`). Driver 621.40, as before.
+    - **The repro, which had hung the machine, passed every case** (11:02): 8,195 micromaps at level 5 over 16,384
+      quads, 240 full-HD dispatches a case. `none` 1067 ms, 760,622 of 2,073,600 rays of the last dispatch meeting a
+      quad; `constants` 1063 ms, 549,202; `regions` 1083 ms, 570,235; `regions, no confirm` 546 ms, 0;
+      `regions, plain sun rays` 1070 ms, 633,955.
+    - **In the game, no device loss.** The owner went on into the check world. Traced shadows came on at 11:03:12 and
+      the micromaps were built at 11:03:14 (4,595 of the atlas's 5,082 regions, 73,523 micromaps at level 5, 18,380 kB,
+      717 ms). Every earlier trial lost the device about 2 s after that build. This one ran until the owner quit at
+      11:05:40, through ray reconstruction at performance, native and quality, and the game closed cleanly.
+    - **Still to do before micromaps come off their hold.** The lamp trigger was not tried on purpose in the game (the
+      probe's `onsurface` passed). The picture with micromaps on has not been compared with the picture without. The
+      forest reading has not been taken again to see what they give back. The debug switches (`-Daetheris.omm.debug`)
+      and the hold itself (`OpacityMicromapSwitch`) are as they were.
+    - **Seen in the same run, not looked into:** 31 s without a frame on entering the world (11:02:42 to 11:03:13), the
+      render thread in `vkCreateComputePipelines` for the traced sun's pipeline (`TracedSun.pipeline`). Whether that is
+      a first compile with the micromap extension on, or happens every time, is not known.
+  - **The run that was approved first (kept for the record; all of it has now printed).** Save work. No game running, and no other gradle. Close
     other GPU programs. Optional, and the useful one if `mixed` faults: start Nsight Aftermath Monitor, or Nsight
     Graphics with GPU crash dumps, first, so the dump names the faulting instruction. Then, from the repo:
 

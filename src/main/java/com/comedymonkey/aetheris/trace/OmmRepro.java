@@ -145,7 +145,8 @@ public final class OmmRepro {
 				VkMicromapUsageEXT.Buffer usage = VkMicromapUsageEXT.calloc(1, stack);
 				usage.get(0).count(triangles).subdivisionLevel(LEVEL).format(VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT);
 				VkAccelerationStructureTrianglesOpacityMicromapEXT attached = VkAccelerationStructureTrianglesOpacityMicromapEXT.calloc(stack).sType$Default()
-					.indexType(VK_INDEX_TYPE_UINT32).indexStride(4).baseTriangle(0).micromap(maps.handle).pUsageCounts(usage);
+					.indexType(VK_INDEX_TYPE_UINT32).indexStride(4).baseTriangle(0).usageCountsCount(usage.remaining())
+					.micromap(maps.handle).pUsageCounts(usage);
 				attached.indexBuffer().deviceAddress(mapIndices.deviceAddress());
 				geometry.geometry().triangles().pNext(attached.address());
 			}

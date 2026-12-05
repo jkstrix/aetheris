@@ -2179,7 +2179,8 @@ final class RayScene {
 								indicesUsed += quads * 8L;
 								VkMicromapUsageEXT usage = micromapUsages.get(count).count(quads * 2).subdivisionLevel(maps.level).format(VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT);
 								VkAccelerationStructureTrianglesOpacityMicromapEXT attached = micromapGeometries.get(count).sType$Default().indexType(VK_INDEX_TYPE_UINT32)
-									.indexStride(Integer.BYTES).baseTriangle(0).micromap(maps.handle).pUsageCounts(VkMicromapUsageEXT.create(usage.address(), 1));
+									.indexStride(Integer.BYTES).baseTriangle(0).usageCountsCount(1).micromap(maps.handle)
+									.pUsageCounts(VkMicromapUsageEXT.create(usage.address(), 1));
 								attached.indexBuffer().deviceAddress(holedIndices);
 								// (by address: LWJGL's pNext taking a struct would put it in front of what is there)
 								geometry.geometry().triangles().pNext(attached.address());

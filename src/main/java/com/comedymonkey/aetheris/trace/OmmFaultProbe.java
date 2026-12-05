@@ -126,7 +126,7 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  */
 public final class OmmFaultProbe {
 	private static final int LEVEL = 5;
-	private static final Set<String> MODES = Set.of("off", "constant", "mixed", "onsurface", "mixed-nocommit", "aligned", "mixed32");
+	private static final Set<String> MODES = Set.of("off", "constant", "opaque", "mixed", "onsurface", "mixed-nocommit", "aligned", "mixed32");
 	private static final int USE_BUILD = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 	private static final int USE_MAP_INPUT = VK_BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT_EXT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
@@ -146,7 +146,7 @@ public final class OmmFaultProbe {
 		List<String> arguments = List.of(args);
 		if (!arguments.contains("--i-saved-my-work")) {
 			System.err.println("Refusing to start. This program can build opacity micromaps on the GPU, which has hung this machine.");
-			System.err.println("Usage: OmmFaultProbe <off|constant|mixed|onsurface|mixed-nocommit|aligned|mixed32> --i-saved-my-work");
+			System.err.println("Usage: OmmFaultProbe <off|constant|opaque|mixed|onsurface|mixed-nocommit|aligned|mixed32> --i-saved-my-work");
 			System.err.println("The gradle task adds the second argument only with -PommFaultProbeConfirm=yes. Do not pass it until the owner has approved that mode.");
 			System.exit(2);
 		}
@@ -223,8 +223,10 @@ public final class OmmFaultProbe {
 			} else if (attach) {
 				boolean mixed = mode.startsWith("mixed");
 				maps = engineMaps(level, mixed);
-				index = mixed ? 3 : 0;
-				say("engine micromaps built (" + (mixed ? "three constants plus one mixed map, index 3" : "three constant maps, index 0") + ")");
+				index = mode.equals("opaque") ? 1 : mixed ? 3 : 0;
+				say("engine micromaps built (" + (mixed ? "three constants plus one mixed map, index 3"
+					: mode.equals("opaque") ? "three constant maps, index 1 (all opaque)" : "three constant maps, index 0 (all unknown)")
+					+ "), " + maps.deviceBytes + " bytes on the device");
 			} else {
 				say("no micromap attached");
 			}
@@ -295,11 +297,12 @@ public final class OmmFaultProbe {
 			usage.get(0).count(1).subdivisionLevel(level).format(VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT);
 			VkMicromapBuildInfoEXT.Buffer info = VkMicromapBuildInfoEXT.calloc(1, stack);
 			info.get(0).sType$Default().type(VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT).flags(VK_BUILD_MICROMAP_PREFER_FAST_TRACE_BIT_EXT)
-				.mode(VK_BUILD_MICROMAP_MODE_BUILD_EXT).pUsageCounts(usage).triangleArrayStride(8);
+				.mode(VK_BUILD_MICROMAP_MODE_BUILD_EXT).usageCountsCount(usage.remaining()).pUsageCounts(usage).triangleArrayStride(8);
 			info.get(0).data().deviceAddress(dataAt);
 			info.get(0).triangleArray().deviceAddress(trianglesAt);
 			VkMicromapBuildSizesInfoEXT sizes = VkMicromapBuildSizesInfoEXT.calloc(stack).sType$Default();
 			vkGetMicromapBuildSizesEXT(vulkan.device(), VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info.get(0), sizes);
+			say("aligned micromap device size " + sizes.micromapSize() + " bytes");
 			Buffer storage = held("omm fault probe: micromap", sizes.micromapSize(), VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
 			int scratchAlign = Math.max(256, scratchAlignment());
 			Buffer scratch = held("omm fault probe: micromap scratch", sizes.buildScratchSize() + scratchAlign,
@@ -356,7 +359,8 @@ public final class OmmFaultProbe {
 				VkMicromapUsageEXT.Buffer usage = VkMicromapUsageEXT.calloc(1, stack);
 				usage.get(0).count(1).subdivisionLevel(Math.min(LEVEL, vulkan.opacityMicromapLevels())).format(VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT);
 				VkAccelerationStructureTrianglesOpacityMicromapEXT attached = VkAccelerationStructureTrianglesOpacityMicromapEXT.calloc(stack).sType$Default()
-					.indexType(VK_INDEX_TYPE_UINT32).indexStride(4).baseTriangle(0).micromap(micromap).pUsageCounts(usage);
+					.indexType(VK_INDEX_TYPE_UINT32).indexStride(4).baseTriangle(0).usageCountsCount(usage.remaining())
+					.micromap(micromap).pUsageCounts(usage);
 				attached.indexBuffer().deviceAddress(mapIndices.deviceAddress());
 				geometry.geometry().triangles().pNext(attached.address());
 			}
@@ -483,13 +487,17 @@ public final class OmmFaultProbe {
 			vkEnumerateDeviceExtensionProperties(vulkan.physical(), (ByteBuffer) null, count, null);
 			if (count.get(0) == 0)
 				return false;
-			VkExtensionProperties.Buffer found = VkExtensionProperties.calloc(count.get(0), stack);
-			count.rewind();
-			vkEnumerateDeviceExtensionProperties(vulkan.physical(), (ByteBuffer) null, count, found);
-			for (int i = 0; i < found.capacity(); i++)
-				if (name.equals(found.get(i).extensionNameString()))
-					return true;
-			return false;
+			// Too large for the stack: a few hundred entries of 260 bytes (VulkanDevice.extensions).
+			VkExtensionProperties.Buffer found = VkExtensionProperties.malloc(count.get(0));
+			try {
+				vkEnumerateDeviceExtensionProperties(vulkan.physical(), (ByteBuffer) null, count, found);
+				for (int i = 0; i < count.get(0); i++)
+					if (name.equals(found.get(i).extensionNameString()))
+						return true;
+				return false;
+			} finally {
+				found.free();
+			}
 		}
 	}
 
@@ -631,7 +639,7 @@ public final class OmmFaultProbe {
 		}
 	}
 
-	/** flags 0: one ray from above, confirming. 1: the ray starts on the triangle, with NoOpaque. 2: from above, never confirming. */
+	/** flags 0: one ray from above, confirming. 1: the ray starts just in front of the triangle and points through it, with NoOpaque. 2: from above, never confirming. */
 	private static String shader() {
 		return """
 			#version 460
@@ -648,8 +656,8 @@ public final class OmmFaultProbe {
 				float u = (float(pixel.x) + 0.5) / float(job.grid) * 0.5;
 				float v = (float(pixel.y) + 0.5) / float(job.grid) * 0.5;
 				bool onSurface = job.flags == 1;
-				vec3 from = onSurface ? vec3(u, v, 0.0) : vec3(u, v, 1.0);
-				vec3 way = onSurface ? normalize(vec3(0.15, 0.05, 1.0)) : vec3(0.0, 0.0, -1.0);
+				vec3 from = onSurface ? vec3(u, v, 0.05) : vec3(u, v, 1.0);
+				vec3 way = vec3(0.0, 0.0, -1.0);
 				uint rayFlags = gl_RayFlagsTerminateOnFirstHitEXT;
 				if (onSurface)
 					rayFlags |= gl_RayFlagsNoOpaqueEXT;

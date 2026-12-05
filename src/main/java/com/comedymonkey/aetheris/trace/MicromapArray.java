@@ -40,15 +40,19 @@ final class MicromapArray {
 	final long tableAddress;
 	final int shift, probes, atlasWidth, atlasHeight, level;
 	final float tolerance;
+	/** What {@code vkGetMicromapBuildSizesEXT} asked for, after the usage count was set. */
+	final long deviceBytes;
 	/** How many bottom-level structures built with these are alive; and whether these are still the atlas's. */
 	int users;
 	boolean current = true;
 
-	private MicromapArray(VulkanDevice vulkan, Consumer<Buffer> giveBack, long handle, Buffer storage, Buffer table, OpacityMicromaps.Plan plan) {
+	private MicromapArray(VulkanDevice vulkan, Consumer<Buffer> giveBack, long handle, Buffer storage, Buffer table,
+		OpacityMicromaps.Plan plan, long deviceBytes) {
 		this.giveBack = giveBack;
 		this.handle = handle;
 		this.storage = storage;
 		this.table = table;
+		this.deviceBytes = deviceBytes;
 		this.tableAddress = table.deviceAddress();
 		this.shift = plan.shift();
 		this.probes = plan.probes();
@@ -96,6 +100,9 @@ final class MicromapArray {
 				// (-Daetheris.omm.debug=fastbuild: built for a fast build, which the driver lays out otherwise)
 				.flags(RayScene.DBG.contains("fastbuild") ? VK_BUILD_MICROMAP_PREFER_FAST_BUILD_BIT_EXT : VK_BUILD_MICROMAP_PREFER_FAST_TRACE_BIT_EXT)
 				.mode(VK_BUILD_MICROMAP_MODE_BUILD_EXT)
+				// (LWJGL's pUsageCounts stores the pointer and leaves usageCountsCount at 0, which tells the build there
+				// are no micromaps. The count has to be set on its own.)
+				.usageCountsCount(usage.remaining())
 				.pUsageCounts(usage)
 				.triangleArrayStride(8);
 			info.get(0).data().deviceAddress(data.deviceAddress());
@@ -131,7 +138,7 @@ final class MicromapArray {
 						.dstStageMask(VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR).dstAccessMask(VK_ACCESS_2_MICROMAP_READ_BIT_EXT)));
 				}
 			});
-			MicromapArray array = new MicromapArray(vulkan, giveBack, handle, storage, table, plan);
+			MicromapArray array = new MicromapArray(vulkan, giveBack, handle, storage, table, plan, sizes.micromapSize());
 			handle = VK_NULL_HANDLE;
 			storage = null;
 			table = null;
