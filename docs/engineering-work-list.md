@@ -1385,7 +1385,16 @@ a default without the owner.
   frames later and compare; give micromaps only to sprites with real holes (most regions count as mixed only through a
   one-texel ring of their neighbours); a newer NVIDIA driver; a minimal repro in TraceSpike. The debug switches come out
   when the fault is found. Trial script used: a dev-game run that waits for the build (`trial.sh` in that session's
-  scratchpad, not kept).
+  scratchpad, not kept).
+  **2026-12-05, more trials, all failed the same way** (device lost about 2 s after the build, error -4, the tracer
+  off; switches uncommitted on `claude/ray-reconstruction-micromaps`): `guard` (64 MB before the micromap: nothing
+  writes over the start of its storage), `tail` (twice the size and 64 MB after: the card does not read past the size
+  it asked for), `noterminate` (no TerminateOnFirstHit anywhere: not the stop at a confirmed hit), `fastbuild` (built
+  for a fast build). Read and ruled out in the code: the storage is memory of its own (no shared buffer at offset 0);
+  far patches carry no quads with holes (their 8-byte vertices never reach the index job); the plan's data, offsets
+  and usage counts agree. A minimal repro (`trace/OmmRepro`, `-Daetheris.devOmmRepro`: one structure of quads with
+  holes, random micromaps, a ray query confirming candidates) **hung the whole machine** (black screen, the owner
+  had to reset) before it reported. No micromap run without the owner's go-ahead from now on. Driver 621.40.
   - **Change (LMP7, RT-A6).**
     - Leaves, plants, bars and lanterns are a non-opaque geometry alpha-tested in the shader (`TS:2894-2912`).
     - `VK_EXT_opacity_micromap` lets the card settle fully solid and fully open parts itself. Use one micromap per
