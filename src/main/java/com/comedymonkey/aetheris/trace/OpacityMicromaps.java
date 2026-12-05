@@ -44,8 +44,8 @@ import com.comedymonkey.aetheris.gfx.vk.OpacityMicromapSwitch;
  */
 final class OpacityMicromaps {
 	/**
-	 * Whether opacity micromaps are used: {@code -Daetheris.opacityMicromaps=true}, off by default, and held off until after
-	 * the first release ({@link OpacityMicromapSwitch}, beside the device, which asks for them).
+	 * Whether opacity micromaps are used: on where the card builds them, {@code -Daetheris.opacityMicromaps=false} for off
+	 * ({@link OpacityMicromapSwitch}, beside the device, which asks for them).
 	 */
 	static final boolean ON = OpacityMicromapSwitch.ON;
 
@@ -84,6 +84,16 @@ final class OpacityMicromaps {
 	static final int RECORD_WORDS = 6;
 	/** The words of a terrain vertex (mesh.TerrainVertex, as the ray shader reads it). */
 	static final int WORDS = 5;
+
+	/**
+	 * What {@link #plan} marks a region with whose own texels are all solid or all clear, and only the ring of its
+	 * neighbours' is not: it is given the micromap unknown all over, as without micromaps, and none of its own. Most
+	 * regions of an atlas are so (4,595 counted as mixed in the test world's, 2,781 with holes of their own), and
+	 * sixteen micromaps for each kept the level a step coarser than {@link #EXTRA_LEVELS} asks, within
+	 * {@link #MOST_BYTES}: at half a texel a leaf's micro-triangles are seven in ten unknown, at a quarter four in ten
+	 * (work list item 16, 2026-12-05).
+	 */
+	private static final int RING_ONLY = -1;
 
 	private OpacityMicromaps() {}
 
@@ -217,6 +227,11 @@ final class OpacityMicromaps {
 			return solidOnes * 2 >= all ? UNKNOWN_OPAQUE : UNKNOWN_TRANSPARENT;
 		}
 
+		/** The state of the region's own texels, without the ring. */
+		int own() {
+			return state(x, y, x + width - 1, y + height - 1);
+		}
+
 		/** The state of the whole region and its ring. */
 		int whole() {
 			return state(x - 1, y - 1, x + width, y + height);
@@ -283,7 +298,8 @@ final class OpacityMicromaps {
 
 	/**
 	 * Plans the micromaps of an atlas: for each of its regions ({@code rects}: x, y, width, height, four ints each),
-	 * whether all of it is solid or clear (a constant) or which micromaps it has. The level is the finest that makes the
+	 * whether all of it is solid or clear (a constant), whether only its neighbours' texels round it differ (the constant
+	 * unknown all over: {@link #RING_ONLY}), or which micromaps it has. The level is the finest that makes the
 	 * commonest region's micro-triangles {@link #EXTRA_LEVELS} finer than its texels, no finer than {@code mostLevel}, and
 	 * coarser while the data would be more than {@link #MOST_BYTES}.
 	 *
@@ -314,10 +330,15 @@ final class OpacityMicromaps {
 			int r = kept[k];
 			texels[k] = new Texels(pixels, atlasWidth, atlasHeight, rects[r * 4], rects[r * 4 + 1], rects[r * 4 + 2], rects[r * 4 + 3]);
 			whole[k] = texels[k].whole();
+			if (whole[k] != OPAQUE && whole[k] != TRANSPARENT) {
+				int own = texels[k].own();
+				if (own == OPAQUE || own == TRANSPARENT)
+					whole[k] = RING_ONLY;
+			}
 		});
 		int mixed = 0;
 		for (int k = 0; k < keptCount; k++)
-			if (whole[k] != OPAQUE && whole[k] != TRANSPARENT) {
+			if (whole[k] != OPAQUE && whole[k] != TRANSPARENT && whole[k] != RING_ONLY) {
 				mixed++;
 				sides[Math.min(16, ceilLog2(Math.max(texels[k].width, texels[k].height)))]++;
 			}
@@ -328,7 +349,6 @@ final class OpacityMicromaps {
 		int level = Math.max(1, Math.min(mostLevel, common + EXTRA_LEVELS));
 		while (level > 1 && (CONSTANTS + (long) mixed * VARIANTS) * bytesOf(level) > MOST_BYTES)
 			level--;
-		if (RayScene.DBG.contains("level3")) level = Math.min(level, 3);
 		int room = (int) Math.min(mixed, (MOST_BYTES / bytesOf(level) - CONSTANTS) / VARIANTS);
 
 		int slots = 16;
@@ -352,6 +372,8 @@ final class OpacityMicromaps {
 				first[k] = ALL_OPAQUE;
 			else if (whole[k] == TRANSPARENT)
 				first[k] = ALL_TRANSPARENT;
+			else if (whole[k] == RING_ONLY)
+				first[k] = ALL_UNKNOWN;
 			else if (mapped < room) {
 				first[k] = micromaps;
 				micromaps += VARIANTS;
@@ -374,16 +396,6 @@ final class OpacityMicromaps {
 				for (int variant = 0; variant < VARIANTS; variant++)
 					classify(texels[k], variant, finalLevel, reach, data, (first[k] + variant) * bytes);
 		});
-		if (RayScene.DBG.contains("samedata"))
-			for (int m = CONSTANTS + VARIANTS; m < micromaps; m++)
-				for (int i = 0; i < bytes; i++)
-					data.put(m * bytes + i, data.get((CONSTANTS + (m - CONSTANTS) % VARIANTS) * bytes + i));
-		if (RayScene.DBG.contains("no2"))
-			for (int i = 0; i < data.capacity(); i++) {
-				int b = data.get(i) & 0xFF, o = 0;
-				for (int q = 0; q < 4; q++) { int st = b >> q * 2 & 3; o |= (st == 2 ? 3 : st) << q * 2; }
-				data.put(i, (byte) o);
-			}
 		for (int k = 0; k < keptCount; k++) {
 			Texels t = texels[k];
 			int key = t.x | t.y << 16;
@@ -491,7 +503,7 @@ final class OpacityMicromaps {
 		for (int i = 0; i < 64; i++)
 			variants.append(i == 0 ? "" : i % 16 == 0 ? ",\n\t" : ", ").append(VARIANT[i]);
 		return VulkanShaderFiles.read("micromap_indices.comp").replace("%VARIANTS%", variants).replace("%ALL_UNKNOWN%", Integer.toString(ALL_UNKNOWN))
-			.replace("%CONSTANTS%", Integer.toString(CONSTANTS)).replace("%RECORD_WORDS%", Integer.toString(RECORD_WORDS)).replace("written.index[triangle] = uint(indexOf(triangle));", RayScene.DBG.contains("spread") ? "int got = indexOf(triangle); written.index[triangle] = uint(got >= CONSTANTS ? (got - CONSTANTS) % 16 + CONSTANTS + 16 * (((got - CONSTANTS) / 16) % 2) * " + RayScene.DBG.replaceAll(".*spread([0-9]+).*", "$1") + " : got);" : RayScene.DBG.contains("mod") ? "int got = indexOf(triangle); written.index[triangle] = uint(got >= CONSTANTS ? (got - CONSTANTS) % (16 * " + RayScene.DBG.replaceAll(".*mod([0-9]+).*", "$1") + ") + CONSTANTS : got);" : RayScene.DBG.contains("shift") ? "int got = indexOf(triangle); written.index[triangle] = uint(got >= CONSTANTS ? (got - CONSTANTS) % 16 + CONSTANTS + 16 * " + RayScene.DBG.replaceAll(".*shift([0-9]+).*", "$1") + " : got);" : RayScene.DBG.contains("cap") ? "int got = indexOf(triangle); written.index[triangle] = uint(got >= " + RayScene.DBG.replaceAll(".*cap([0-9]+).*", "$1") + " ? 0 : got);" : RayScene.DBG.contains("constonly") ? "int got = indexOf(triangle); written.index[triangle] = uint(got >= CONSTANTS ? 0 : got);" : RayScene.DBG.contains("unknownonly") ? "int got = indexOf(triangle); written.index[triangle] = 0u;" : "written.index[triangle] = uint(indexOf(triangle));");
+			.replace("%CONSTANTS%", Integer.toString(CONSTANTS)).replace("%RECORD_WORDS%", Integer.toString(RECORD_WORDS));
 	}
 
 	/** The push constants of the indices' shader: three addresses, the triangles, the table's shift, the atlas's size, the tolerance, the probes. */

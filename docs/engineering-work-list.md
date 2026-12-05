@@ -555,7 +555,7 @@ the rest are ticked above as done or settled from those records.
   - item 12: spatiotemporal reuse for bounce (batch 14)
   - RT-A11: bounce's 75-texel gather (item 12)
 - Section 6, larger structural work:
-  - item 16: opacity micromaps, open while LMP7 and RT-A6 are
+  - item 16: opacity micromaps, done 2026-12-05 (on by default where the card builds them), LMP7 and RT-A6 with it
   - LMP7: set aside in batch 9; a forest reading first, then a micromap per texture mapping if it pays. The reading,
     2026-12-03 (under item 16): it pays, up to 1.2 ms of the frame's rays in a dense forest
   - RT-A6: the same as LMP7
@@ -1387,7 +1387,10 @@ a default without the owner.
     are the same to the bit.
   - **Effort.** M: one more binding and a second build. A cheap experiment with a clear yes or no.
   - [x] **RT-A4** Far terrain shares the top level with everything else, though no ray ever asks for both (Ray tracing; risk Low, difficulty Medium). Effect unproven: reproduce before fixing.
-- [ ] **16. Opacity micromaps for quads with holes** (roadmap item 13)
+- [x] **16. Opacity micromaps for quads with holes** (roadmap item 13)
+  **Done 2026-12-05: on by default where the card builds them** (`-Daetheris.opacityMicromaps=false` for off). The
+  device loss was ours (`usageCountsCount` left at 0); what follows is the history, and the last bullets of "The run
+  that was approved" give the fix, the level-6 rule and the final tests.
   **After the first release, at the owner's word (2026-12-03).** What micromaps do: each leaf or plant texture is cut into
   tiny triangles marked solid, clear or edge and handed to the ray-tracing hardware, so a ray meeting a solid or clear
   part is answered without running the shader's alpha test; only the edges still are. Worth it by the forest reading
@@ -1429,6 +1432,268 @@ a default without the owner.
   bugcheck: a hang, not a blue screen). So the repro reproduces the fault itself; what made the recovery fail is not
   known (it ran inside the start-up check, while OpenGL was being set up on the same card, 240 waited 1080p
   dispatches, half the rays starting on the quads, the lamp trigger).
+
+  **2026-12-05, review of the layout against the spec. Nothing was run on the GPU.** The CPU-side layout matches
+  `VK_EXT_opacity_micromap` as the current Vulkan spec states it, and it matches the way NVIDIA's own samples lay the
+  same structures out. The split the trials found (uniform maps pass, mixed maps lose the device) is what a traversal
+  fault in the driver looks like. It is not a "must" the code breaks.
+  - **What was checked, and where it matches.**
+    - `VkMicromapTriangleEXT` is 8 bytes: `dataOffset` as a uint32, then the level and the format as uint16s
+      (`MicromapArray.java:82-86`). The spec describes that exact memory order. The format written is
+      `VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT`, whose value is 2, not 0.
+    - Four-state texels are two bits each, packed from the low bits of each byte (`OpacityMicromaps.java:169-171` and
+      the write at `263-265`). The spec says the same, LSB to MSB. Values are 0 transparent, 1 opaque, 2
+      unknown-transparent, 3 unknown-opaque (`OpacityMicromaps.java:55`), which is the spec's table. A level-5 map is
+      1024 micro-triangles, 256 bytes (`bytesOf`, `OpacityMicromaps.java:164-166`). NVIDIA's `vk_mini_samples`
+      `mm_process.cpp` uses the same size for level 5. (Their allocator uses 2 bytes for level 0 and level 1, where
+      this code uses the spec's round-up to one byte. The maps that fault are level 5, where the two sizes are the
+      same 256 bytes.)
+    - Micro-triangle order is the spec's space-filling curve. `OpacityMicromaps.microIndex` (`141-154`) is the spec's
+      integer form of `BarycentricsToSpaceFillingCurveIndex`, and `OpacityMicromapsTest` holds it to the spec's float
+      reference for every micro-triangle through level 8.
+    - `dataOffset` is `i * bytesOf(level)` (`MicromapArray.java:83`). The spec calls that offset byte-aligned. At
+      level 5 the stride is 256, which is also a multiple of 8 bytes. NVIDIA's sample comments that each triangle's
+      data starts on a 64-bit boundary; level 5 does.
+    - The micromap's usage count is one entry: every micromap, this level, four-state (`MicromapArray.java:91-92`).
+      The triangle array has that many entries, all with that level and format. The geometry's usage count is one
+      entry: every triangle of that geometry, the same level and format (`RayScene.java:2180-2182`). The spec requires
+      that count to equal the number of triangles of that format and level after special-index handling. This code
+      never writes the special indices -1..-4 (`VK_OPACITY_MICROMAP_SPECIAL_INDEX_*`). It uses real micromaps 0, 1 and
+      2 for the three constants, so a geometry can say "all of my triangles, one level" before the index shader runs
+      (`OpacityMicromaps.java:56-61`). That satisfies the count rule.
+    - The index buffer is `VK_INDEX_TYPE_UINT32`, stride 4, `baseTriangle` 0 (`RayScene.java:2181-2183`). Stride 4 is a
+      multiple of the index size, which is the spec's rule. `baseTriangle` is added to the index value, not used as a
+      byte offset into the buffer; 0 means the uint32 stored is the micromap index. The address passed is the first
+      index of that geometry (`2178`), and the count is that geometry's triangles only.
+    - The micromap struct is chained on the triangle geometry (`RayScene.java:2185`). Holed geometry is
+      non-opaque with `NO_DUPLICATE_ANY_HIT` (`2168`). The device enables `VK_EXT_opacity_micromap` and
+      synchronization2 (`VulkanDevice.java:644-665`, `730-733`). With the EXT extension enabled, the spec says
+      `OpRayQueryProceedKHR` uses micromap data without the shader declaring `OpacityMicromapIdKHR`. The ray shader
+      adds `GL_EXT_opacity_micromap` only for the debug flag `ext` (`TracedSun.java:888-889`). That is what the EXT
+      rule asks for. The KHR-only rule (the shader must declare the mode, and skipping it is undefined) applies when
+      EXT is not enabled.
+    - Scratch for the micromap build is rounded up to 256 bytes (`MicromapArray.java:122`). The spec requires a
+      multiple of `minAccelerationStructureScratchOffsetAlignment`. 256 meets that when the property is 256 or a
+      divisor of it. The storage offset is 0, which is a multiple of the 256 the create-info rule requires. Host
+      writes go to host-coherent memory (`VulkanDevice.createBuffer`) and the build is submitted after those writes.
+    - The barrier after the index shader uses `VK_ACCESS_SHADER_READ_BIT` into the acceleration-structure build
+      (`RayScene.java:2318-2320`). That is the access the spec names for index and vertex reads during a build. A full
+      barrier was already tried and the device was still lost, so this is recorded as compliant rather than as the
+      cause.
+  - **The one place the code does not apply a "must" itself.** `VUID-vkCmdBuildMicromapsEXT-pInfos-07515`: the device
+    addresses of the micromap's `data` and `triangleArray` must be multiples of 256. `MicromapArray.java:101-102`
+    passes `buffer.deviceAddress()` with no rounding. The spec warns that a buffer's own address is not guaranteed to
+    be that aligned and the application rounds it up. Validation on the faulting machine was clean, which means the
+    addresses this driver handed back were already multiples of 256. Uniform maps and mixed maps are built from those
+    same addresses, so an alignment miss would have failed both. The new probe prints the address modulo 256 before it
+    builds anything (`off`), and the mode `aligned` rounds the addresses up, so a later run can settle it on this card
+    rather than by the validation result alone.
+  - **NVIDIA's samples and notes, read 2026-12-05.** No NVIDIA note was found that says ray queries
+    (`rayQueryEXT` in a compute shader) plus non-uniform four-state micromaps fault on Blackwell or on a 621 driver.
+    The 621.35 hotfix notes excessive writes to `nvlog.nvlgstg`, not micromaps.
+    - `nvpro-samples/vk_mini_samples` `samples/mm_opacity` is a ray-tracing pipeline (`mm_opacity.rgen.glsl`,
+      `.rahit.glsl`, `.rchit.glsl`), not a ray query. Its EXT path is the same shape as this engine: uint32 indices,
+      stride 4, `baseTriangle` 0, one usage-count entry when every triangle shares a level, two-bit LSB packing,
+      `PREFER_FAST_TRACE`. The sample prefers `VK_KHR_opacity_micromap` when the driver offers it and falls back to
+      EXT. This game's LWJGL is 3.3.3, which has the EXT types and not the KHR ones, so the engine cannot switch to
+      the KHR build path without a binding the game does not ship. The probe prints whether the driver offers the KHR
+      name.
+    - The Opacity Micromap SDK (`github.com/NVIDIA-RTX/OMM`, samples in `NVIDIA-RTX/OMM-Samples`) bakes maps and
+      demonstrates them with DXR 1.2. Its Vulkan helper (`OmmHelperVK.cpp`) fills the same build structs, with a
+      256-byte placement alignment for the storage. It is not a ray-query sample.
+    - The closest public report is NVIDIA's own RTX Remix toolkit, pull request 12 (open as of this reading): on an
+      RTX 5090, building opacity micromaps lost the device (`VK_ERROR_DEVICE_LOST`) seconds later, with an Aftermath
+      dump, and their mitigation is to disable micromaps. They describe it as the GPU working set being overrun by
+      thousands of small maps. That does not fit this fault. Here the three constant maps in the same array pass, and
+      a build that is not attached passes. The loss is on traversal of a non-uniform map, and separately on a lamp ray
+      that starts on its own triangle and confirms the hit.
+  - **The probe (its runs are below).** `trace/OmmFaultProbe` (left out of the jars, `gradle/dev-only.txt`). Nothing
+    in the game calls it. `gradlew ommFaultProbe` does nothing unless `-PommFaultProbeConfirm=yes`. The program then
+    refuses to start without `--i-saved-my-work`, which that task adds. One triangle, one dispatch, one wait, then it
+    stops. No window. It asks whether an OpenGL context is current, finds none, and takes the discrete card; it does
+    not create a context. The device is created with `VK_NV_device_diagnostics_config` (shader debug info, resource
+    tracking, automatic checkpoints, shader error reporting) and `VK_NV_device_diagnostic_checkpoints` when the card
+    offers them. Checkpoints are set around the build and the dispatch, and on device loss (`Vulkan error -4`) it
+    prints the last checkpoint and exits. The shader is compiled with debug line numbers so an Nsight Aftermath dump
+    can name a shader line when the fault is in the shader; a fault inside the traversal hardware will still name the
+    dispatch. The log is `build/omm-probe-work/omm-fault-probe.log`, flushed on every line.
+    The first `off` run (2026-12-05, 10:36) reached the RTX 5090, driver packing 621.40, Vulkan 1.4.357, four-state and
+    two-state levels both 12, scratch alignment 128, and then died listing the device's extensions: a few hundred
+    260-byte entries on LWJGL's stack (`OmmFaultProbe.offers`). No micromap command had been recorded. The list is
+    now taken off the stack, as `VulkanDevice.extensions` already does.
+    The same `off` run, after that fix, printed `PASSED off`: the bottom level, the top level and the one ray all waited out,
+    one hit and one candidate. The micromap-input address was a multiple of 256, so the 256-byte address rule holds on this card
+    without the probe rounding it. `VK_KHR_opacity_micromap` is offered. No micromap was built.
+    `constant` then printed `PASSED constant` (10:42) and `opaque` printed `PASSED opaque` (10:45). Both built the three uniform
+    maps. The ray that hit in `off` came back with no candidate and no committed hit for the all-unknown map (`0xFF`) and again
+    for the all-opaque map (`0x55`). Those two bytes are not clear in the four-state encoding, so the build was not reading them.
+    LWJGL's `pUsageCounts` stores the pointer and leaves `usageCountsCount` at 0, and every build and every attach did that
+    (`MicromapArray`, `RayScene`, the probe, `OmmRepro`). A count of 0 tells the driver the usage array is absent. The count is
+    now set. The 21.5 MB in the log above is the input, not the device micromap. After `usageCountsCount` was set, `opaque` printed `PASSED opaque` (10:53): 1280 bytes on the device, 1 hit, 0 candidates.
+    `constant` printed `PASSED constant` (10:53): 1280 bytes, 1 hit, 1 candidate. The uniform maps are read, and the earlier misses
+    were the missing count. `mixed` printed `PASSED mixed` (10:54): one non-uniform level-5 map, 1536 bytes, one ray, 1 hit, 1 candidate. No device loss.
+    A single mixed ray does not reproduce the fault. `mixed32` printed `PASSED mixed32` (10:54): 1024 rays, 756 hits, 501 candidates.
+    The split fits opaque, unknown and clear microtriangles of one mixed map. No device loss.
+    `onsurface` printed `PASSED onsurface` (10:56) once the ray started just in front of the triangle and pointed through it, with `NoOpaque`:
+    1 hit, 1 candidate, all-unknown map. The first attempt pointed off the triangle and missed without touching the map. None of these
+    one-triangle runs lost the device. The earlier device losses were against builds whose `usageCountsCount` was 0.
+    Modes, each a separate process: `off` (device and one ray, no micromap built or attached); `constant` (the three
+    uniform maps, the triangle on the all-unknown one); `mixed` (those three plus one non-uniform level-5 map, the
+    triangle on that map, the ray confirming the hit); `onsurface` (uniform unknown map, the ray starting on the
+    triangle with `NoOpaque`, the lamp trigger); `mixed-nocommit` (mixed map, the ray never confirms); `aligned`
+    (mixed map with the 256-byte address rounding); `mixed32` (32 by 32 rays in one dispatch, only if a single ray
+    comes back clean).
+    **Run on 2026-12-05, each passing:** `off`, `constant`, `opaque` (added that day: the triangle on the all-opaque
+    map), `mixed`, `mixed32` and `onsurface`. **Not run:** `mixed-nocommit` and `aligned`. Running a mode that builds a
+    micromap still needs the owner's go-ahead.
+  - **The fault, found 2026-12-05: `usageCountsCount` was 0.** With the count set in `MicromapArray` (the build),
+    `RayScene` and `OmmRepro` (the attach), the two runs that used to fail were made again, at the owner's word, in one
+    dev game (`gradlew runClient` with `aetheris.devOmmRepro`, `aetheris.opacityMicromaps` and `.unsafe`; output kept
+    for now in `build/omm-repro-run.out`). Driver 621.40, as before.
+    - **The repro, which had hung the machine, passed every case** (11:02): 8,195 micromaps at level 5 over 16,384
+      quads, 240 full-HD dispatches a case. `none` 1067 ms, 760,622 of 2,073,600 rays of the last dispatch meeting a
+      quad; `constants` 1063 ms, 549,202; `regions` 1083 ms, 570,235; `regions, no confirm` 546 ms, 0;
+      `regions, plain sun rays` 1070 ms, 633,955.
+    - **In the game, no device loss.** The owner went on into the check world. Traced shadows came on at 11:03:12 and
+      the micromaps were built at 11:03:14 (4,595 of the atlas's 5,082 regions, 73,523 micromaps at level 5, 18,380 kB,
+      717 ms). Every earlier trial lost the device about 2 s after that build. This one ran until the owner quit at
+      11:05:40, through ray reconstruction at performance, native and quality, and the game closed cleanly.
+    - **Still to do before micromaps come off their hold** (see the batch check below for what has been done): find
+      why they give back so little; settle the picture from above. The debug switches (`-Daetheris.omm.debug`) and
+      the hold itself (`OpacityMicromapSwitch`) are as they were.
+    - **The batch check with micromaps off and on, 2026-12-05 (11:08 to 11:38), on `79001d6`.** Four games at
+      3840x2160 and 12 chunks (`tools/bench/check.ps1`, results in `run/check-results/`): `omm-off` and `omm-on` at
+      lake, forest-above, forest-floor, street-night, street-night-west and street-noon; `omm-off2` at the first
+      three, to see how much two games alike differ; `omm-on2` at forest-floor, forest-above, lake in that order.
+      - **No device loss in either game with micromaps on,** the street of lamps by night included (the lamp trigger:
+        63 traced lamps, their rays starting in the lamps' own blocks). 73,523 micromaps built each time, in 496 and
+        1390 ms.
+      - **The stall did not come back.** None of the four games went 10 s without a frame, so the 31 s below was a
+        first compile of the ray shader with micromaps, kept by the driver since.
+      - **Frame rate: little gained, far less than the 0.4 to 0.9 ms expected.** Medians of three runs of 600 frames;
+        Vulkan's rays from the report. `omm-on2` visited the places in another order, which by itself moved its
+        figures (its forest floor was the first place of the game), so `omm-on` is the like-for-like one.
+
+        | Place | fps off / off2 | fps on / on2 | rays ms off / off2 | rays ms on / on2 |
+        |---|---|---|---|---|
+        | Lake | 129.3 / 129.2 | 132.7 / 121.5 | 1.45 / 1.47 | 1.24 / 1.20 |
+        | Forest from above | 114.6 / 114.9 | 115.3 / 115.4 | 2.63 / 2.67 | 2.61 / 2.45 |
+        | Forest floor | 134.6 / 134.4 | 137.0 / 142.8 | 2.59 / 2.57 | 2.46 / 2.13 |
+        | Street, night | 87.7 | 87.3 | 3.24 | 3.25 |
+        | Street, night, west | 78.5 | 80.0 | 4.47 | 4.50 |
+        | Street, noon | 90.1 | 89.6 | 3.18 | 3.19 |
+
+        From above, where leaves with holes cost the most (1.2 ms of rays on 2026-12-03), the like-for-like gain is
+        0.02 ms. On the floor it is 0.13 ms and at the lake 0.2 ms (its hills are covered in grass tufts, so it is
+        not a control for this). The sun and lamps line barely moves (from above 1.13 to 1.11 ms). Why so little is
+        not known; how many micro-triangles are classed unknown, and so still go to the shader, has not been counted.
+      - **The picture: the same where the stills can tell, not settled from above.** Forest floor: `omm-on` against
+        `omm-off2` differs by 0.01 of 255 (no pixel by more than 16), less than the two games without micromaps
+        differ from each other (0.36). The three street stills pass (0.16, 0.47, 1.24). Lake and forest from above
+        read 3.2 to 4.1 against 1.2 and 1.8 between the two games without, which is over the bar of 2. At the lake
+        that is not leaves: in `omm-on` sections of near terrain were not yet drawn when the still was taken (the lake
+        is the first place of the game; `omm-off2` has a smaller hole of the kind), and in `omm-on2` the far shore was
+        drawn at another level of detail and the lava at another frame. From above no difference can be seen by eye
+        in the crops; the numbers are leaf texels shimmering between games. One pair of games is too few to say what
+        two games alike differ by, so this wants the owner's eye, or stills taken in one game.
+    - **How the micro-triangles are classed, counted 2026-12-05** (off the card: `OpacityMicromaps.classify` run over
+      the game's own 16-texel textures, side by side in a 2048 atlas, all 16 variants; solid / clear / unknown, in
+      per cent).
+
+      | Texture | Level 5 (in use) | Level 6 | Level 7 |
+      |---|---|---|---|
+      | Dark oak leaves | 29 / 1 / 70 | 49 / 13 / 39 | 59 / 21 / 20 |
+      | Oak leaves | 25 / 1 / 74 | 45 / 15 / 40 | 56 / 23 / 21 |
+      | Birch leaves | 11 / 2 / 87 | 32 / 21 / 47 | 44 / 32 / 25 |
+      | Spruce leaves | 15 / 1 / 84 | 37 / 16 / 47 | 49 / 26 / 25 |
+      | Short grass | 23 / 15 / 62 | 39 / 29 / 32 | 47 / 37 / 16 |
+      | Fern | 15 / 43 / 42 | 25 / 54 / 21 | 30 / 60 / 11 |
+
+      At level 5 a micro-triangle is half a texel, and its box grown by the reach (0.098 of a texel) always crosses a
+      texel's edge, so it is settled only where two by two texels agree: seven in ten of a leaf's are left to the
+      shader, and almost none are clear (a leaf's holes are single texels). Level 8 counts the same as level 7: what
+      is left there is the reach's band round each texel's edge. The level is 5 and not 6 because of `MOST_BYTES`:
+      4,595 regions count as mixed (most only through the one-texel ring of their neighbours), and at level 6 their
+      16 variants would be 75 MB against the 64 MB allowed. **Which micromap the triangles are in fact given, counted in a dev game (11:43 to 11:47,
+      `run/check-results/omm-count`, `-Daetheris.omm.debug=count`: the indices the card wrote, read back a frame
+      slot later):** of 23,156,592 triangles of quads with holes in 25,672 structures over lake, forest-above and
+      forest-floor, 19,793,190 (85%) were given a region's own micromap and 3,363,402 (15%) the one unknown all
+      over; none solid or clear all over, and none left out for want of room (`MICROMAP_INDEX_BYTES`). At the two
+      forest places alone 88% were given their own; at the lake 62%. So the triangles do get their micromaps, and
+      what holds the gain down is the classing at level 5 above. A reading, not measured: a micro-triangle settled
+      solid saves the shader's test at that hit and nothing of the traversal, where the 0.4 to 0.9 ms expected came
+      from leaves made solid all over, which stop every ray at the first leaf. Next to try: level 6 or 7 for the
+      regions quads with holes use (count as mixed only regions with holes of their own, so the data fits
+      `MOST_BYTES`), and the forest places read again.
+    - **Level 6 tried, 2026-12-05 (11:55 to 12:12): the gain expected is there.** Two trial switches in
+      `-Daetheris.omm.debug`, uncommitted: `ownholes` (a region whose own texels are all solid or all clear, mixed
+      only through its neighbours' ring, is given the micromap unknown all over, as without micromaps; 2,781 regions
+      are then mapped where 4,595 were, 44,499 micromaps, 44.5 MB) and `finer` (one level more). Two games,
+      `omm-l6` (`ownholes`) and `omm-l7` (`ownholes+finer`), at lake, forest-above, forest-floor as `omm-off`. **Both
+      were built at level 6:** level 7 for 2,781 regions is 182 MB and `MOST_BYTES` brought it back, so they are two
+      readings of one thing. No device loss, no stall.
+
+      | Place | fps off / off2 | fps level 5 | fps level 6, twice | rays ms off / off2 | rays ms level 5 | rays ms level 6, twice |
+      |---|---|---|---|---|---|---|
+      | Lake | 129.3 / 129.2 | 132.7 | 140.3 / 133.7 | 1.45 / 1.47 | 1.24 | 1.08 / 1.19 |
+      | Forest from above | 114.6 / 114.9 | 115.3 | 128.6 / 120.4 | 2.63 / 2.67 | 2.61 | 1.79 / 1.99 |
+      | Forest floor | 134.6 / 134.4 | 137.0 | 152.1 / 151.7 | 2.59 / 2.57 | 2.46 | 1.84 / 1.85 |
+
+      Rays: 0.65 to 0.85 ms back from above and 0.73 ms on the floor, where level 5 gave 0.02 and 0.13. The two
+      level 6 games differ from above by 8 fps, which is not explained. The picture: forest floor within what two
+      games alike differ by (0.17 to 0.51 of 255 against the games without, which differ by 0.36 from each other);
+      from above nothing to see by eye, and the numbers cannot tell (the two level 6 games differ by 5.7 from each
+      other there). Still for the owner's eye. **Made the rule the same day, at the owner's word:** `ownholes` is
+      what `OpacityMicromaps.plan` now does (`RING_ONLY`), both trial switches are out, and `OpacityMicromapsTest`
+      holds it (a solid region whose ring is not solid is given the unknown micromap; the level is 6). The whole
+      suite passes. **The owner looked (12:11 to 12:16, the check world, micromaps on by the rule with no debug
+      switch: 2,781 regions, level 6, 44.5 MB): "Looks the same."** No device loss in that game either. Left: whether level 7 is worth its memory (it would need micromaps for fewer regions, those quads with
+      holes in fact use).
+    - **The hold lifted, 2026-12-05, at the owner's word.** `OpacityMicromapSwitch` no longer asks for
+      `-Daetheris.opacityMicromaps.unsafe` and no longer warns of a lost device: `-Daetheris.opacityMicromaps=true`
+      alone switches them on. Still off by default, and where the paragraph at the head of this item says "Held
+      off" it is history. What stands between this and a player: the indices' shader and the ray shader's text for
+      micromaps are compiled only in a dev run (`ShippedSpirv`), so a released jar asked for them warns and tests
+      quads with holes in the ray shader as before; and they have run on one card and driver only (RTX 5090,
+      621.40). A card that does not offer `VK_EXT_opacity_micromap` is made its device without them
+      (`VulkanDevice.opacityMicromapLevels`). Left as they were: the debug switches (`-Daetheris.omm.debug`), and
+      the build that took 6.3 s in the owner's game where the check's took half a second.
+    - **On by default, 2026-12-05, at the owner's word ("On where supported").** `OpacityMicromapSwitch` is on
+      unless `-Daetheris.opacityMicromaps=false`; a card without `VK_EXT_opacity_micromap` in four states is made
+      its device without them, as before. The shaders are now built with the mod (`core.ShippedShaders`: each of
+      the six ray shaders with micromaps and without, and the indices' shader; 17 shipped in place of 10, and
+      `ClientJarTest` holds the jar to them), so a released jar has them. The debug switches that changed what was
+      built or traced are out (`RayScene.DBG`, `MicromapArray`'s, `OpacityMicromaps`', `TracedSun`'s);
+      `-Daetheris.omm.debug=count` and `OmmRepro` stay. `micromap_indices.comp` itself is untouched (the
+      atmosphere tests hold its text), so its comment "compiled only ... in a dev run" is history.
+      **Tested the same day, final code, RTX 5090, driver 621.40:** the suite (1,442 tests, none failing) and the
+      jar build; the batch check at six places, off (`omm-final-off`) against on (`omm-final-on`): lake 130.6 to
+      133.6 fps, forest-above 116.2 to 119.6, forest-floor 136.1 to 141.6, the three street places within 0.6%;
+      stills of forest-floor and the street within the usual noise, lake and forest-above differing as they do
+      between any two games (water and leaves moving; the owner's "Looks the same" stands). The gain is less than
+      the level-6 trial's (0.3 ms of GPU at forest-floor against 0.65 to 0.85 ms of rays then); games differ by
+      that much and it was not chased. Under the validation layer (`omm-final-validation`, three places): 0
+      messages. One game of six minutes: three resource reloads, each remaking the micromaps without a fault (328,
+      332 and 678 ms; 843 ms at the start, 713 and 1,141 ms in the checks: the 6.3 s of the owner's game did not
+      come again and is unexplained), the Nether at two places and back; no device loss. The count of regions
+      mapped fell by one a reload (2,781, 2,780, 2,779: not looked into; an animated texture's frame at the moment
+      of capture is the guess). Not tested: any other card or driver. Seen in that game and not ours: the menus'
+      look for `ProgressScreen` failed on leaving the world after the reloads ("Image is not allocated", a font
+      glyph), and the game's own screen was shown.
+    - **Seen in the same run:** 31 s without a frame on entering the world (11:02:42 to 11:03:13), the
+      render thread in `vkCreateComputePipelines` for the traced sun's pipeline (`TracedSun.pipeline`). Whether that is
+      a first compile with the micromap extension on, or happens every time, is not known.
+  - **The run that was approved first (kept for the record; all of it has now printed).** Save work. No game running, and no other gradle. Close
+    other GPU programs. Optional, and the useful one if `mixed` faults: start Nsight Aftermath Monitor, or Nsight
+    Graphics with GPU crash dumps, first, so the dump names the faulting instruction. Then, from the repo:
+
+    `gradlew ommFaultProbe -PommFaultProbeConfirm=yes -PommFaultProbeMode=off`
+
+    `off` creates the device with the extension and traces one ray against a triangle with no micromap. It does not
+    call `vkCmdBuildMicromapsEXT`. If that prints `PASSED off`, the next approval to ask for is the same command with
+    `ommFaultProbeMode=constant`, and only after that prints `PASSED constant`, `ommFaultProbeMode=mixed`. Stop at the
+    first `DEVICE LOST` or hang and keep `build/omm-probe-work/omm-fault-probe.log` and any `.nv-gpudmp` Aftermath
+    wrote. Do not chain the three in one sitting past a failure.
   - **Change (LMP7, RT-A6).**
     - Leaves, plants, bars and lanterns are a non-opaque geometry alpha-tested in the shader (`TS:2894-2912`).
     - `VK_EXT_opacity_micromap` lets the card settle fully solid and fully open parts itself. Use one micromap per
@@ -1465,8 +1730,8 @@ a default without the owner.
     forest, nothing in the street. Worth building, measured at these two places, with batch 9's conditions kept (a
     micromap per distinct texture mapping, "unknown" wherever the shader has a rule of its own, indices from the
     mesher, rebuilt on an atlas change); judged by the forest's frame rays and sun maps lines.
-  - [ ] **LMP7** Quads with holes could be answered by the acceleration structure itself (opacity micromaps) (Ray tracing; risk Medium, difficulty High)
-  - [ ] **RT-A6** Leaves and plants are alpha-tested in the ray loop, seven buffer reads and an atlas read a candidate (Ray tracing; risk Medium, difficulty High). Effect unproven: reproduce before fixing. (Reproduced 2026-12-03: in a dense forest at noon quads with holes cost up to 1.2 ms of the frame's rays at 4K; the reading above.)
+  - [x] **LMP7** Quads with holes could be answered by the acceleration structure itself (opacity micromaps) (Ray tracing; risk Medium, difficulty High)
+  - [x] **RT-A6** Leaves and plants are alpha-tested in the ray loop, seven buffer reads and an atlas read a candidate (Ray tracing; risk Medium, difficulty High). Effect unproven: reproduce before fixing. (Reproduced 2026-12-03: in a dense forest at noon quads with holes cost up to 1.2 ms of the frame's rays at 4K; the reading above.)
 - [x] **17. Refit the TLAS and the entity sets** (roadmap item 14)
   - **TLAS (RT-A2).**
     - It is built in full every frame with `PREFER_FAST_TRACE`: 0.17–0.20 ms at about 4,400 instances, probably near
@@ -1736,8 +2001,8 @@ not chased: raising the render distance a long way in play (12 to 32 in a test) 
 game rebuilds (not change D, not VK7: both ruled out by test). Change D is reverted (`10942b3`; branch
 `worktree-agent-a004bec0d9ab07d8d` keeps it; about 0.15 ms at 32 chunks standing still).
 
-**After the first release** (the owner, 2026-12-03): opacity micromaps (item 16, LMP7, RT-A6: built, held off, the
-device-loss fault and how to resume written under item 16); full DLSS Ray Reconstruction (the spike passed on the
+**After the first release** (the owner, 2026-12-03): opacity micromaps (item 16, LMP7, RT-A6: done 2026-12-05, on by
+default where the card builds them; the fault was ours and is fixed, under item 16); full DLSS Ray Reconstruction (the spike passed on the
 owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`).
 
 

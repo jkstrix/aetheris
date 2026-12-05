@@ -23,6 +23,7 @@
     "EditBoxMixin",
     "EntityRenderDispatcherMixin",
     "ErrorScreenAccessor",
+    "FontManagerMixin",
     "GameRendererMixin",
     "GenericWaitingScreenAccessor",
     "GuiMixin",

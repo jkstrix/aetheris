@@ -37,7 +37,7 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
 /**
  * While opacity micromaps are debugged (item 16): the smallest scene that uses them as the tracer does, to tell a fault of
  * the driver's from one of the engine's. Run on request ({@code -Daetheris.devOmmRepro=true}, with
- * {@code -Daetheris.opacityMicromaps=true} and {@code .unsafe=true} so the start-up check's device is made with them)
+ * the start-up check's device being made with them where the card builds them)
  * inside the start-up check, and reported in the log.
  * <p>
  * One structure of {@value #SIDE} by {@value #SIDE} quads with holes (non-opaque, no duplicate any-hit, as RayScene makes
@@ -62,7 +62,7 @@ public final class OmmRepro {
 	public static List<String> run(VulkanDevice vulkan) {
 		List<String> lines = new ArrayList<>();
 		if (!vulkan.rayTracing() || vulkan.opacityMicromapLevels() < LEVEL) {
-			lines.add("micromap repro: not run, the start-up check's device has no opacity micromaps (-Daetheris.opacityMicromaps=true and .unsafe=true)");
+			lines.add("micromap repro: not run, the start-up check's device has no opacity micromaps (the card builds none, or -Daetheris.opacityMicromaps=false)");
 			return lines;
 		}
 		OmmRepro repro = new OmmRepro(vulkan);
@@ -145,7 +145,8 @@ public final class OmmRepro {
 				VkMicromapUsageEXT.Buffer usage = VkMicromapUsageEXT.calloc(1, stack);
 				usage.get(0).count(triangles).subdivisionLevel(LEVEL).format(VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT);
 				VkAccelerationStructureTrianglesOpacityMicromapEXT attached = VkAccelerationStructureTrianglesOpacityMicromapEXT.calloc(stack).sType$Default()
-					.indexType(VK_INDEX_TYPE_UINT32).indexStride(4).baseTriangle(0).micromap(maps.handle).pUsageCounts(usage);
+					.indexType(VK_INDEX_TYPE_UINT32).indexStride(4).baseTriangle(0).usageCountsCount(usage.remaining())
+					.micromap(maps.handle).pUsageCounts(usage);
 				attached.indexBuffer().deviceAddress(mapIndices.deviceAddress());
 				geometry.geometry().triangles().pNext(attached.address());
 			}

@@ -329,6 +329,25 @@ var compileSpirv = tasks.register('compileSpirv', JavaExec) {
 }
 sourceSets.main.resources.srcDir(files(generatedSpirv).builtBy(compileSpirv))
 
+// One opacity-micromap ray, for the device-loss fault (docs/engineering-work-list.md, item 16). It is not part of build
+// or test. It does nothing unless -PommFaultProbeConfirm=yes, and the program then still stops at the first error.
+// Do not run it without the owner's go-ahead for that mode: a micromap traversal has hung this machine.
+tasks.register('ommFaultProbe', JavaExec) {
+    group = 'other'
+    description = 'One opacity-micromap ray on the GPU. Refuses to run unless -PommFaultProbeConfirm=yes. Needs the owner\'s go-ahead. See work list item 16.'
+    onlyIf { findProperty('ommFaultProbeConfirm') == 'yes' }
+    dependsOn tasks.named('classes')
+    mainClass = 'com.comedymonkey.aetheris.trace.OmmFaultProbe'
+    classpath = sourceSets.main.output + configurations.runtimeClasspath + configurations.spirvTool
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    systemProperty 'org.lwjgl.system.SharedLibraryExtractPath', layout.buildDirectory.dir('omm-probe-natives').get().asFile.absolutePath
+    def mode = findProperty('ommFaultProbeMode') ?: 'off'
+    args mode.toString(), '--i-saved-my-work'
+    def work = layout.buildDirectory.dir('omm-probe-work').get().asFile
+    workingDir = work
+    doFirst { work.mkdirs() }
+}
+
 var generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
     var replaceProperties = [
             minecraft_version_range: minecraft_version_range,

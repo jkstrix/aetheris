@@ -40,15 +40,19 @@ final class MicromapArray {
 	final long tableAddress;
 	final int shift, probes, atlasWidth, atlasHeight, level;
 	final float tolerance;
+	/** What {@code vkGetMicromapBuildSizesEXT} asked for, after the usage count was set. */
+	final long deviceBytes;
 	/** How many bottom-level structures built with these are alive; and whether these are still the atlas's. */
 	int users;
 	boolean current = true;
 
-	private MicromapArray(VulkanDevice vulkan, Consumer<Buffer> giveBack, long handle, Buffer storage, Buffer table, OpacityMicromaps.Plan plan) {
+	private MicromapArray(VulkanDevice vulkan, Consumer<Buffer> giveBack, long handle, Buffer storage, Buffer table,
+		OpacityMicromaps.Plan plan, long deviceBytes) {
 		this.giveBack = giveBack;
 		this.handle = handle;
 		this.storage = storage;
 		this.table = table;
+		this.deviceBytes = deviceBytes;
 		this.tableAddress = table.deviceAddress();
 		this.shift = plan.shift();
 		this.probes = plan.probes();
@@ -93,27 +97,24 @@ final class MicromapArray {
 			VkMicromapBuildInfoEXT.Buffer info = VkMicromapBuildInfoEXT.calloc(1, stack);
 			info.get(0).sType$Default()
 				.type(VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT)
-				// (-Daetheris.omm.debug=fastbuild: built for a fast build, which the driver lays out otherwise)
-				.flags(RayScene.DBG.contains("fastbuild") ? VK_BUILD_MICROMAP_PREFER_FAST_BUILD_BIT_EXT : VK_BUILD_MICROMAP_PREFER_FAST_TRACE_BIT_EXT)
+				.flags(VK_BUILD_MICROMAP_PREFER_FAST_TRACE_BIT_EXT)
 				.mode(VK_BUILD_MICROMAP_MODE_BUILD_EXT)
+				// (LWJGL's pUsageCounts stores the pointer and leaves usageCountsCount at 0, which tells the build there
+				// are no micromaps. The count has to be set on its own.)
+				.usageCountsCount(usage.remaining())
 				.pUsageCounts(usage)
 				.triangleArrayStride(8);
 			info.get(0).data().deviceAddress(data.deviceAddress());
 			info.get(0).triangleArray().deviceAddress(triangles.deviceAddress());
 			VkMicromapBuildSizesInfoEXT sizes = VkMicromapBuildSizesInfoEXT.calloc(stack).sType$Default();
 			vkGetMicromapBuildSizesEXT(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info.get(0), sizes);
-			// (-Daetheris.omm.debug=guard: the storage 64 MB larger and the micromap placed after that, to tell whether something
-			// outside the micromaps writes over the start of their memory)
-			long guard = RayScene.DBG.contains("guard") ? 64L << 20 : 0;
-			// (-Daetheris.omm.debug=tail: the micromap made twice its size and 64 MB more, in storage as large, to tell
-			// whether the card reads past the size it asked for)
-			long size = RayScene.DBG.contains("tail") ? sizes.micromapSize() * 2 + (64L << 20) : sizes.micromapSize();
-			storage = buffers.make("traced light: opacity micromaps", size + guard, VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+			long size = sizes.micromapSize();
+			storage = buffers.make("traced light: opacity micromaps", size, VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
 				false);
 			scratch = buffers.make("traced light: opacity micromaps' build scratch", sizes.buildScratchSize() + 256,
 				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
 			LongBuffer made = stack.mallocLong(1);
-			int result = vkCreateMicromapEXT(device, VkMicromapCreateInfoEXT.calloc(stack).sType$Default().buffer(storage.handle()).offset(guard).size(size)
+			int result = vkCreateMicromapEXT(device, VkMicromapCreateInfoEXT.calloc(stack).sType$Default().buffer(storage.handle()).offset(0).size(size)
 				.type(VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT), null, made);
 			if (result != VK_SUCCESS)
 				throw new IllegalStateException("Vulkan error " + result + " while making the opacity micromaps");
@@ -131,7 +132,7 @@ final class MicromapArray {
 						.dstStageMask(VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR).dstAccessMask(VK_ACCESS_2_MICROMAP_READ_BIT_EXT)));
 				}
 			});
-			MicromapArray array = new MicromapArray(vulkan, giveBack, handle, storage, table, plan);
+			MicromapArray array = new MicromapArray(vulkan, giveBack, handle, storage, table, plan, sizes.micromapSize());
 			handle = VK_NULL_HANDLE;
 			storage = null;
 			table = null;

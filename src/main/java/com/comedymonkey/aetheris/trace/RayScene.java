@@ -392,11 +392,11 @@ final class RayScene {
 	private final VulkanDevice vulkan;
 	private final VkDevice device;
 	/**
-	 * Opacity micromaps (OpacityMicromaps; review LMP7 and RT-A6), with -Daetheris.opacityMicromaps where the card builds
+	 * Opacity micromaps (OpacityMicromaps; review LMP7 and RT-A6), where the card builds
 	 * them: the atlas's as last given (setAtlas), null for none; those of atlases given before, kept while a structure
 	 * built with them lives (MicromapArray.users); the shader that gives each triangle of a structure's quads with holes
 	 * its micromap (vk/micromap_indices.comp), null with the switch off, where the card cannot, or where it could not be
-	 * compiled (it is not shipped: a dev run compiles it); and, for each frame in flight, MICROMAP_INDEX_BYTES where it
+	 * made; and, for each frame in flight, MICROMAP_INDEX_BYTES where it
 	 * writes the indices for the frame's builds to read.
 	 */
 	private MicromapArray micromaps;
@@ -412,7 +412,14 @@ final class RayScene {
 	 * without them.
 	 */
 	static final long MICROMAP_INDEX_BYTES = 4L << 20;
-	static final String DBG = System.getProperty("aetheris.omm.debug", "");
+	/**
+	 * -Daetheris.omm.debug=count (the one switch left of those the device-loss fault was looked for with, work list item
+	 * 16): which micromap the triangles of quads with holes were given by the indices' shader,
+	 * read back a frame slot later (the indices' memory is then made for the CPU to read) and logged as it grows.
+	 */
+	private static final boolean COUNT = System.getProperty("aetheris.omm.debug", "").contains("count");
+	private final long[][] countJobs = new long[FRAMES][];
+	private long countUnknown, countSolid, countClear, countMapped, countNoRoom, countStructures, countLogged, countLoggedAt;
 	/** Makes the scene's buffers, which close with the tracer's (TracedSun.buffer, nearBuffer), and gives one back early. */
 	private final LampKeeping.BufferMaker buffers, near;
 	private final Consumer<Buffer> giveBack;
@@ -684,10 +691,10 @@ final class RayScene {
 				} finally {
 					MemoryUtil.memFree(spirv);
 				}
-				indexMemory = buffer("traced light: micromap indices", MICROMAP_INDEX_BYTES * FRAMES, USE_BUILD_INPUT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
+				indexMemory = buffer("traced light: micromap indices", MICROMAP_INDEX_BYTES * FRAMES, USE_BUILD_INPUT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, COUNT);
 			} catch (RuntimeException | LinkageError e) {
 				indexer = null;
-				LOGGER.warn("Opacity micromaps: their shader could not be made (it is compiled only in a dev run); quads with holes are tested in the ray shader as before. {}",
+				LOGGER.warn("Opacity micromaps: their shader could not be made; quads with holes are tested in the ray shader as before. {}",
 					e.toString());
 			}
 		}
@@ -2104,6 +2111,36 @@ final class RayScene {
 		return sections.nextPending() == null && moving.nextPending() == null && far.nextPending() == null;
 	}
 
+	/** -Daetheris.omm.debug=count: reads the indices this frame slot's last builds were given, now that they are written. */
+	private void countGiven(int slot) {
+		long[] jobs = countJobs[slot];
+		if (jobs != null && micromapIndices != null) {
+			countJobs[slot] = null;
+			long at = micromapIndices.mappedAddress();
+			for (int i = 0; i < jobs.length; i += 2) {
+				countStructures++;
+				for (long t = 0; t < jobs[i + 1]; t++) {
+					int index = MemoryUtil.memGetInt(at + jobs[i] + t * 4);
+					if (index == OpacityMicromaps.ALL_UNKNOWN)
+						countUnknown++;
+					else if (index == OpacityMicromaps.ALL_OPAQUE)
+						countSolid++;
+					else if (index == OpacityMicromaps.ALL_TRANSPARENT)
+						countClear++;
+					else
+						countMapped++;
+				}
+			}
+		}
+		long all = countUnknown + countSolid + countClear + countMapped + countNoRoom, now = System.nanoTime();
+		if (all != countLogged && now - countLoggedAt > 5_000_000_000L) {
+			countLogged = all;
+			countLoggedAt = now;
+			LOGGER.info("Opacity micromaps given, so far: {} structures, {} triangles of quads with holes: a region's own {}, unknown all over {}, solid all over {}, clear all over {}; no room for indices {}",
+				countStructures, all, countMapped, countUnknown, countSolid, countClear, countNoRoom);
+		}
+	}
+
 	/**
 	 * Builds the structures waiting, sections' first and then moving ones', as many as this frame has room for; what is
 	 * to be copied (stained glass, moving structures' meshes) goes to the GPU first.
@@ -2111,6 +2148,8 @@ final class RayScene {
 	 * @return whether any was built from the geometry arena's memory
 	 */
 	boolean build(VkCommandBuffer commandBuffer, int slot) {
+		if (COUNT)
+			countGiven(slot);
 		if (sections.nextPending() == null && moving.nextPending() == null && far.nextPending() == null)
 			return false;
 		long stagingSlot = STAGING_BYTES / FRAMES, stagingFrom = slot * stagingSlot;
@@ -2172,14 +2211,15 @@ final class RayScene {
 								.maxVertex((kind == KIND_TINTS ? quads : meshQuads) * 4 - 1)
 								.indexType(VK_INDEX_TYPE_UINT32);
 							geometry.geometry().triangles().indexData().deviceAddress(indicesAddress);
-							if (kind == KIND_HOLED && maps != null && !DBG.contains("noattach") && indicesUsed + quads * 8L <= MICROMAP_INDEX_BYTES) {
+							if (kind == KIND_HOLED && maps != null && indicesUsed + quads * 8L <= MICROMAP_INDEX_BYTES) {
 								// (each triangle's micromap, at its index in the frame's room: every one of them a micromap of the
 								// one level, as the geometry must say before the indices are worked out: OpacityMicromaps.ALL_UNKNOWN)
 								holedIndices = micromapIndicesAddress + slot * MICROMAP_INDEX_BYTES + indicesUsed;
 								indicesUsed += quads * 8L;
 								VkMicromapUsageEXT usage = micromapUsages.get(count).count(quads * 2).subdivisionLevel(maps.level).format(VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT);
 								VkAccelerationStructureTrianglesOpacityMicromapEXT attached = micromapGeometries.get(count).sType$Default().indexType(VK_INDEX_TYPE_UINT32)
-									.indexStride(Integer.BYTES).baseTriangle(0).micromap(maps.handle).pUsageCounts(VkMicromapUsageEXT.create(usage.address(), 1));
+									.indexStride(Integer.BYTES).baseTriangle(0).usageCountsCount(1).micromap(maps.handle)
+									.pUsageCounts(VkMicromapUsageEXT.create(usage.address(), 1));
 								attached.indexBuffer().deviceAddress(holedIndices);
 								// (by address: LWJGL's pNext taking a struct would put it in front of what is there)
 								geometry.geometry().triangles().pNext(attached.address());
@@ -2192,7 +2232,7 @@ final class RayScene {
 						}
 						// (a section's structure, and a patch of far terrain's, is built to be compacted later: see compact, and why
 						// moving ones are not)
-						boolean compactable = (book == sections || book == far) && !(holedIndices != 0 && DBG.contains("nocompact"));
+						boolean compactable = book == sections || book == far;
 						VkAccelerationStructureBuildGeometryInfoKHR build = builds.get(count).sType$Default()
 							.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
 							.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | (compactable ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR : 0))
@@ -2201,7 +2241,7 @@ final class RayScene {
 							.geometryCount(parts);
 						vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, build,
 							each.ints(java.util.Arrays.copyOf(primitives, parts)), sizes);
-						long scratchNeeded = (holedIndices != 0 && DBG.contains("inflate") ? sizes.buildScratchSize() * 2 + 65536 : sizes.buildScratchSize()) + 255 & ~255L;
+						long scratchNeeded = sizes.buildScratchSize() + 255 & ~255L;
 						int scratchRoom = room(scratched, scratchNeeded, SCRATCH_BYTES, count == 0);
 						if (scratchRoom == ROOM_LATER)
 							break building;
@@ -2253,7 +2293,7 @@ final class RayScene {
 						made.meshQuads = meshQuads;
 						made.tintedQuads = source.tintedQuads();
 						made.kinds = made.far ? KIND_FAR : kinds(source.solidQuads(), source.holedQuads(), source.tintedQuads());
-						made.structureBytes = made.builtBytes = holedIndices != 0 && DBG.contains("inflate") ? (sizes.accelerationStructureSize() * 2 + (long) source.holedQuads() * 2 * OpacityMicromaps.bytesOf(maps.level) * 2 + (1 << 20) + 255 & ~255L) : sizes.accelerationStructureSize();
+						made.structureBytes = made.builtBytes = sizes.accelerationStructureSize();
 						if (made.far)
 							farTriangles += source.solidQuads() * 2;
 						made.structureSlab = inLargeSlab(!compactable, made.structureBytes) ? largeStructures : builtStructures;
@@ -2266,6 +2306,8 @@ final class RayScene {
 
 						for (int part = 0; part < parts; part++)
 							geometries.get(count * 3 + part).geometry().triangles().vertexData().deviceAddress(ofTints[part] ? made.tintAddress : builtFrom);
+						if (COUNT && maps != null && holedIndices == 0 && source.holedQuads() > 0)
+							countNoRoom += source.holedQuads() * 2L;
 						if (holedIndices != 0) {
 							micromapJobs[jobCount * 3] = builtFrom + (long) source.solidQuads() * 4 * VERTEX_BYTES;
 							micromapJobs[jobCount * 3 + 1] = holedIndices;
@@ -2307,14 +2349,16 @@ final class RayScene {
 			}
 			if (count > 0) {
 				// (the micromaps' indices first, where there are any, and the builds then wait for them as for the copies)
-				if (jobCount > 0 && DBG.contains("zero")) {
-					for (int i = 0; i < jobCount; i++)
-						vkCmdFillBuffer(commandBuffer, micromapIndices.handle(), micromapJobs[i * 3 + 1] - micromapIndicesAddress, micromapJobs[i * 3 + 2] * 4, 0);
-				} else if (jobCount > 0)
+				if (jobCount > 0)
 					recordMicromapIndices(commandBuffer, stack, maps, micromapJobs, jobCount);
-				if (DBG.contains("fullbarrier"))
-					vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, VkMemoryBarrier.calloc(1, stack).sType$Default()
-						.srcAccessMask(VK_ACCESS_MEMORY_WRITE_BIT).dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT), null, null);
+				if (COUNT && jobCount > 0) {
+					long[] jobs = new long[jobCount * 2];
+					for (int i = 0; i < jobCount; i++) {
+						jobs[i * 2] = micromapJobs[i * 3 + 1] - micromapIndicesAddress;
+						jobs[i * 2 + 1] = micromapJobs[i * 3 + 2];
+					}
+					countJobs[slot] = jobs;
+				}
 				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT | (jobCount > 0 ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : 0),
 					VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, VkMemoryBarrier.calloc(1, stack).sType$Default()
 						.srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT | (jobCount > 0 ? VK_ACCESS_SHADER_WRITE_BIT : 0)).dstAccessMask(VK_ACCESS_SHADER_READ_BIT), null, null);
