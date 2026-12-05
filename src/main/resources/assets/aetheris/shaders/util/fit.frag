@@ -21,20 +21,53 @@ layout(binding = 0) uniform sampler2D uScene;
 layout(binding = 1) uniform sampler2D uEndMarks;
 #endif
 
+#ifdef FINISH_LIGHT
+// Built with FINISH_LIGHT as well (TerrainRenderer.finishLight): with DLSS Ray Reconstruction the float scene is given to it
+// as light, unfitted and without bloom's glow (RR plan step 3, docs/analysis/2026-12-03-dlss-ray-reconstruction.md), and
+// what it makes at the window's size is finished here, in place: bloom's glow, kept aside at a quarter of the render size
+// (bloom/glow_aside.frag), is added to the light as bloom/composite.frag adds it, and the light is
+// fitted to the screen, with the Nether's or the End's grade where it is laid on, as the float scene's finishing fits it
+// (foreign/take_back.frag, SCENE_FINISH): no grain, which upscale.Upscaler.quantise adds once. The picture is read at its own
+// pixel, whatever its size; the glow and the G-buffer's marks, at the render size, by the place on the screen. Also at the
+// render size, in the float scene, in a frame that kept its light for ray reconstruction and was not brought up by it.
+layout(binding = 3) uniform sampler2D uGlow;
+in vec2 vScreen;
+
+// the pixel of a picture of this size at the place on the screen
+ivec2 atPlace(ivec2 size) {
+	return min(ivec2(vScreen * vec2(size)), size - 1);
+}
+
+#endif
 layout(location = 0) out vec4 fragColor;
 
 void main() {
 	vec4 scene = texelFetch(uScene, ivec2(gl_FragCoord.xy), 0);
+#ifdef FINISH_LIGHT
+	scene.rgb = min(scene.rgb + textureLod(uGlow, vScreen, 0.0).rgb, vec3(SCENE_LIGHT_MOST));
+#endif
 #ifdef NETHER_GRADE
 	// (in the Nether with its atmosphere, its grade is laid on here, but not on lava: lib/nether.glsl)
+#ifdef FINISH_LIGHT
+	netherUngraded = netherLavaAt(atPlace(textureSize(uNetherLight, 0)));
+#else
 	netherUngraded = netherLavaAt(ivec2(gl_FragCoord.xy));
+#endif
 #endif
 #ifdef SCENE_LIGHT
 	scene.rgb = screenFit(scene.rgb);
 #endif
 #ifdef END_GRADE
+#ifdef FINISH_LIGHT
+	endGradeShare = endGradeKept(texelFetch(uEndMarks, atPlace(textureSize(uEndMarks, 0)), 0).z);
+#else
 	endGradeShare = endGradeKept(texelFetch(uEndMarks, ivec2(gl_FragCoord.xy), 0).z);
+#endif
 	scene.rgb = endGrade(scene.rgb);
 #endif
+#ifdef FINISH_LIGHT
+	fragColor = vec4(scene.rgb, scene.a);
+#else
 	fragColor = clamp(vec4(scene.rgb + screenGrainAlways(), scene.a), 0.0, 1.0);
+#endif
 }

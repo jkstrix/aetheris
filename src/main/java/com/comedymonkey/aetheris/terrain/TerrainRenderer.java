@@ -504,6 +504,23 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * to the window's size may then take the picture from (finishedScene); null in a frame without.
 	 */
 	private View sceneFitted;
+	/**
+	 * Whether DLSS Ray Reconstruction is expected to bring this frame's world up (integration.Upscaling says so as the frame
+	 * starts): its light is then kept for it ({@link #keepsLight}).
+	 */
+	private boolean reconstructionExpected;
+	/**
+	 * The view whose light was kept for DLSS Ray Reconstruction this frame, bloom's glow aside (RR plan step 3,
+	 * docs/analysis/2026-12-03-dlss-ray-reconstruction.md): with the float scene holding light (SCENE_LIGHT), rays traced and
+	 * ray reconstruction expected, bloom gathers and spreads its glow as ever but keeps it aside (GbufferTargets.glow) in
+	 * place of adding it to the float scene, and the float scene is fitted to the game's frame without it, so that what the
+	 * game draws over the frame after is taken back as ever; once the world is drawn the float scene is given as light
+	 * ({@link #finishedScene}), what the game drew taken back into it, for ray reconstruction to read with its HDR flag
+	 * before the glow and the fit, which are then laid on what it made at the window's size ({@link #finishLight}). The
+	 * game's particles and hand go through it with the rest, as they went through DLSS (rr_guides.frag tells it of them as
+	 * what the game drew). Null in a frame without.
+	 */
+	private View lightKept;
 	private GpuFramebuffer frameSceneTarget;
 	private long frameSceneColour;
 	private GpuTexture frameSceneScene;
@@ -1112,6 +1129,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		motionViews.frameStarted();
 		frameExposure = Float.NaN;
 		sceneFitted = null;
+		lightKept = null;
 		lookTable.frameStarted();
 	}
 
@@ -2327,7 +2345,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		drawVolumetric(view, scene);
 		post.keepHistory(view, settings, layerShown() && debugLayer != DebugLayer.REFLECTIONS, scene);
 		com.comedymonkey.aetheris.diag.WholeFrame.enter(com.comedymonkey.aetheris.diag.WholeFrame.BLOOM);
-		post.drawBloom(view, settings, layerShown(), scene);
+		// (with ray reconstruction to come, its glow kept aside: lightKept)
+		if (post.drawBloom(view, settings, layerShown(), scene, scene && SCENE_LIGHT && reconstructionExpected && rays.tracer() != null))
+			lightKept = view;
 		com.comedymonkey.aetheris.diag.WholeFrame.leave(com.comedymonkey.aetheris.diag.WholeFrame.BLOOM);
 		if (scene) {
 			// the float scene fitted to the frame, once, with the screen's grain: from here on everything reads the frame as before
@@ -2356,7 +2376,9 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * lib/scene_take_back.glsl). Where the float scene holds light (SCENE_LIGHT), the same pass fits the rest of it to the
 	 * screen, so that what is returned is the finished picture all the same (it is not read as light again this frame).
 	 * Only in a frame whose float scene was fitted to the frame named, with the targets still made for it; null in any
-	 * other, and always with the switch off, when nothing is done.
+	 * other, and always with the switch off, when nothing is done. In a frame that kept its light for DLSS Ray Reconstruction
+	 * ({@link #keepsLight}), what is returned is the light, with what the game drew taken back into it as light, without
+	 * bloom's glow and not fitted: {@link #finishLight} finishes it, or what ray reconstruction made of it.
 	 *
 	 * @param colourHandle the colour the world was drawn into, at the render size, as a texture identifier in the graphics
 	 *                     API
@@ -2398,6 +2420,51 @@ public final class TerrainRenderer implements AutoCloseable {
 			.setRow(3, new org.joml.Vector4f(0, 0, 0, 1));
 	}
 
+	/**
+	 * Whether DLSS Ray Reconstruction is expected to bring this frame's world up: said by integration.Upscaling as each frame
+	 * starts, before the world is drawn; its light is then kept for it where it can be ({@link #keepsLight}).
+	 */
+	public void expectReconstruction(boolean expected) {
+		reconstructionExpected = expected;
+	}
+
+	/**
+	 * Whether the float scene {@link #finishedScene} gave this frame is light kept for DLSS Ray Reconstruction (lightKept),
+	 * still to be finished by {@link #finishLight}.
+	 */
+	public boolean keepsLight() {
+		return lightKept != null && lightKept == sceneFitted && targets.fits(lightKept);
+	}
+
+	/**
+	 * Finishes, in place, a picture of the world's light made from the float scene this frame kept as light
+	 * ({@link #keepsLight}): bloom's glow added and the light fitted to the screen (PostChain.finishLight). The picture is
+	 * what DLSS Ray Reconstruction made at the window's size, or, with {@code picture} null, the float scene itself at the
+	 * render size, in a frame that kept its light and was then not brought up by ray reconstruction. Nothing is done in a
+	 * frame that did not keep its light.
+	 *
+	 * @param target the framebuffer whose one colour is {@code picture}; ignored with {@code picture} null
+	 */
+	public void finishLight(GpuTexture picture, GpuFramebuffer target) {
+		if (!keepsLight())
+			return;
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			writeUniforms(lightKept, 0);
+			post.finishLight(picture != null ? picture : targets.scene, picture != null ? target : targets.sceneTarget);
+		} finally {
+			scope.close();
+		}
+	}
+
+	/**
+	 * Whether the float scene holds light (SCENE_LIGHT), for integration.DlssUpscaling: ray reconstruction is then made with
+	 * its HDR flag, and given the float scene's light (keepsLight).
+	 */
+	public static boolean sceneLightOn() {
+		return SCENE_LIGHT;
+	}
+
 	public GpuTexture finishedScene(long colourHandle) {
 		View view = sceneFitted;
 		if (!SCENE_FLOAT || view == null || view.colorHandle() != colourHandle || targets.scene == null || !targets.fits(view))
@@ -2406,7 +2473,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		try {
 			// (the frame's numbers as the float scene's passes read them: the hand's relighting has put its own in some)
 			writeUniforms(view, 0);
-			if (SCENE_LIGHT)
+			if (SCENE_LIGHT && lightKept == view)
+				post.takeBack(view);
+			else if (SCENE_LIGHT)
 				post.finishScene(view);
 			else
 				post.takeBack(view);

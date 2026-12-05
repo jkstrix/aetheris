@@ -230,6 +230,8 @@ final class TextureUnits {
 		 * gateway and off lava.
 		 */
 		static final int END_MARKS = 1;
+		/** Built with FINISH_LIGHT (TerrainRenderer.finishLight): bloom's glow, kept aside for ray reconstruction. */
+		static final int GLOW = 3;
 
 		private Fit() {}
 	}

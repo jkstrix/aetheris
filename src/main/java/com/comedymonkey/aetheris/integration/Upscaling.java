@@ -97,6 +97,11 @@ final class Upscaling {
 		} else if (RenderSize.scaled()) {
 			RenderSize.stop(mc);
 		}
+		// (whether ray reconstruction is to bring this frame up, for the renderer to keep its light for it:
+		// TerrainRenderer.keepsLight)
+		Engine engine = drawing ? controller.engine() : null;
+		if (engine != null)
+			engine.terrainRenderer().expectReconstruction(reconstructionWanted() && dlss != null && dlssEngine == engine && dlss.mayReconstruct());
 		if (!drawing || !jitterWanted()) {
 			jitter.reset();
 			return;
@@ -244,12 +249,13 @@ final class Upscaling {
 	/**
 	 * One frame by DLSS; false, with DLSS given up for this engine, when it fails.
 	 *
-	 * @param scene the float scene to read in place of the frame's colour (review SH15), or null
+	 * @param scene    the float scene to read in place of the frame's colour (review SH15), or null
+	 * @param surfaces what ray reconstruction is told of the surfaces, for it in DLSS's place; null for DLSS
 	 * @param made  where the finished picture in floats DLSS made from the float scene is put, at [0]
 	 */
-	private boolean dlssFrame(Engine engine, Upscaler.Frame frame, GpuTexture scene, GpuTexture[] made) {
+	private boolean dlssFrame(Engine engine, Upscaler.Frame frame, GpuTexture scene, Upscaler.Surfaces surfaces, GpuTexture[] made) {
 		try {
-			made[0] = dlss.frame(engine.upscaler(), frame, scene, reconstructionWanted() ? engine.terrainRenderer().reconstructionSurfaces() : null);
+			made[0] = dlss.frame(engine.upscaler(), frame, scene, surfaces);
 			return true;
 		} catch (RuntimeException | Error e) {
 			dlssRefused = "it failed while running: " + e;
@@ -299,6 +305,8 @@ final class Upscaling {
 		com.comedymonkey.aetheris.terrain.RawRays.set(false);
 		boolean steady = renderer.debugLayer() == TerrainRenderer.DebugLayer.NONE && renderer.motionVectors() != null;
 		boolean byDlss = steady && dlssWanted(controller, engine);
+		// (what ray reconstruction is told of the surfaces, where it is to run in DLSS's place: only while rays are traced)
+		Upscaler.Surfaces surfaces = byDlss && reconstructionWanted() && dlss.mayReconstruct() ? renderer.reconstructionSurfaces() : null;
 		// (while DLSS starts aside, the engine's own temporal upscaler stands in for it: the world is drawn with jitter for it)
 		boolean temporal = steady && (byDlss || dlssStarting() || AetherisConfig.TEMPORAL_UPSCALER.get());
 		GpuTexture finished = null;
@@ -306,6 +314,18 @@ final class Upscaling {
 			// (the float scene, where this frame took it and something here works on it: TerrainRenderer.finishedScene)
 			boolean blurred = MotionBlurring.wanted() && renderer.debugLayer() == TerrainRenderer.DebugLayer.NONE;
 			GpuTexture scene = TerrainRenderer.sceneFloatOn() && (temporal || blurred) ? renderer.finishedScene(source) : null;
+			// The float scene as light kept for ray reconstruction, bloom's glow aside (RR plan step 3; TerrainRenderer.keepsLight):
+			// what ray reconstruction makes of it is finished at the window's size below. Where it is not to run after all, the
+			// float scene is finished here first, at the render size, and brought up as ever. And where ray reconstruction, made
+			// for light, would be given a finished picture (in a frame that started before it was in use), the engine's own
+			// temporal upscaler brings that frame up in its place.
+			boolean light = scene != null && renderer.keepsLight();
+			if (TerrainRenderer.sceneLightOn() && surfaces != null && scene != null && !light) {
+				byDlss = false;
+				surfaces = null;
+			}
+			if (light && surfaces == null)
+				renderer.finishLight(null, null);
 			if (temporal) {
 				Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
 				boolean reset = mc.level != upscaledLevel || Double.isNaN(upscaledX)
@@ -320,14 +340,20 @@ final class Upscaling {
 				if (byDlss) {
 					WholeFrame.enter(WholeFrame.DLSS);
 					GpuTexture[] made = new GpuTexture[1];
-					dlssRan = dlssFrame(engine, frame, scene, made);
+					dlssRan = dlssFrame(engine, frame, scene, surfaces, made);
 					finished = made[0];
+					// (the light it made finished at the window's size: bloom's glow, then the fit)
+					if (dlssRan && light && finished != null)
+						renderer.finishLight(finished, engine.upscaler().finishedTarget());
 					WholeFrame.leave(WholeFrame.DLSS);
 				}
 				if (dlssRan) {
-					upscaledHow = dlss.describe();
+					upscaledHow = dlss.describe() + (light ? ", before bloom and the fit" : "");
 					com.comedymonkey.aetheris.terrain.RawRays.set(dlss.reconstructed());
 				} else {
+					// (DLSS failed with the light kept for ray reconstruction: it is finished at the render size first)
+					if (light && surfaces != null)
+						renderer.finishLight(null, null);
 					// (the history itself where nothing draws into it after; copied into a picture of its own where motion blur will)
 					finished = engine.upscaler().temporal(frame, scene, blurred);
 					upscaledHow = (engine.upscaler().historyRead() ? "temporal" : "temporal (history started again)") + (dlssStarting() ? ", while DLSS starts" : "");

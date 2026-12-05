@@ -123,7 +123,7 @@ class LookTableTest {
 		assertEquals(Map.of(
 			path("TerrainRenderer"), Set.of("forwardSceneProgram", "resolveSceneProgram", "skySceneProgram", "cloudsSceneProgram", "fitProgram", "airOverSceneProgram", "blitSceneProgram"),
 			path("PostChain"), Set.of("foreignLightSceneProgram", "bloomCompositeSceneProgram", "takeBackProgram", "fittedCopyProgram", "fittedBothProgram", "unfitProgram",
-				"historySceneProgram", "finishProgram"),
+				"historySceneProgram", "finishProgram", "finishLightProgram"),
 			path("SkyCover"), Set.of("skyScene", "fillScene"),
 			path("MovingStructures"), Set.of("forwardSceneProgram")), programs, "the programs that read the table, as they are built");
 		// the sky's hand-off: SkyCover draws the program TerrainRenderer gives it as whole

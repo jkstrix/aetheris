@@ -79,6 +79,13 @@ final class PostChain {
 	 * taking back once the world is drawn that fits the rest to the screen (foreign/take_back.frag built with SCENE_FINISH).
 	 */
 	private final GpuProgram bloomBrightSceneProgram, fittedCopyProgram, fittedBothProgram, unfitProgram, historySceneProgram, finishProgram;
+	/**
+	 * With the float scene holding light (null otherwise), for a frame whose light goes to DLSS Ray Reconstruction
+	 * (TerrainRenderer.keepsLight): bloom's last step keeping the glow aside (bloom/glow_aside.frag, so that bloom/composite.frag, which the approved bloom is drawn by, is untouched), and
+	 * the finishing of what ray reconstruction made, the glow added and the light fitted (util/fit.frag built with
+	 * FINISH_LIGHT; {@link #finishLight}).
+	 */
+	private final GpuProgram bloomGlowProgram, finishLightProgram;
 	/** The table the passes built for the float scene holding light undo the look's grade by (LookTable), bound by every draw of them. */
 	private final LookTable lookTable;
 	/** The Nether's atmosphere (work list O4): the relight's Nether variants, drawn in its place where the look is drawn. */
@@ -214,8 +221,17 @@ final class PostChain {
 			end.register(finishProgram, gradeParts, () -> device.createProgram(ProgramDesc.graphics("foreign/take back, finishing, End",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
 				GlslPreprocessor.process("foreign/take_back.frag", shaders, EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")), gradeParts)).source())));
+			this.bloomGlowProgram = program(shaders, "bloom/glow kept aside", "lib/fullscreen.vert", "bloom/glow_aside.frag");
+			this.finishLightProgram = sceneProgram(shaders, "util/fit, finishing what ray reconstruction made", "util/fit.frag", Map.of("FINISH_LIGHT", ""));
+			nether.register(finishLightProgram, gradeNether, () -> device.createProgram(ProgramDesc.graphics("util/fit, finishing what ray reconstruction made, Nether",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(Map.of())).source(),
+				GlslPreprocessor.process("util/fit.frag", shaders, NetherAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("FINISH_LIGHT", "")), gradeNether)).source())));
+			end.register(finishLightProgram, gradeParts, () -> device.createProgram(ProgramDesc.graphics("util/fit, finishing what ray reconstruction made, End",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
+				GlslPreprocessor.process("util/fit.frag", shaders, EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("FINISH_LIGHT", "")), gradeParts)).source())));
 		} else {
 			this.bloomBrightSceneProgram = this.fittedCopyProgram = this.fittedBothProgram = this.unfitProgram = this.historySceneProgram = this.finishProgram = null;
+			this.bloomGlowProgram = this.finishLightProgram = null;
 		}
 	}
 
@@ -258,8 +274,24 @@ final class PostChain {
 	 *              the game's frame; never for the hand, which is drawn over the frame after the float scene is fitted to it
 	 */
 	void drawBloom(TerrainRenderer.View view, RendererSettings settings, boolean layerShown, boolean scene) {
-		if (settings.bloom() <= 0 || !settings.engineLighting() || layerShown || !targets.fits(view))
-			return;
+		drawBloom(view, settings, layerShown, scene, false);
+	}
+
+	/**
+	 * As {@link #drawBloom(TerrainRenderer.View, RendererSettings, boolean, boolean)}, or, with {@code aside}, where the float
+	 * scene holds light, with the glow kept aside (GbufferTargets.glow) and not added to the float scene, for a frame whose
+	 * light goes to DLSS Ray Reconstruction (TerrainRenderer.keepsLight; {@link #finishLight} adds it to what that makes).
+	 *
+	 * @return whether the glow was kept aside: what is kept aside is this frame's (nothing, with bloom off)
+	 */
+	boolean drawBloom(TerrainRenderer.View view, RendererSettings settings, boolean layerShown, boolean scene, boolean aside) {
+		boolean keep = aside && scene && TerrainRenderer.SCENE_LIGHT && targets.fits(view) && targets.glow != null;
+		if (settings.bloom() <= 0 || !settings.engineLighting() || layerShown || !targets.fits(view)) {
+			// (no glow this frame: nothing is added)
+			if (keep)
+				device.clearColor(targets.glowTarget, 0, 0, 0, 0, 0);
+			return keep;
+		}
 		device.pushDebugGroup("bloom");
 		// (the float scene's alpha carries the relight's marks of what glows, as the frame's does: it was the frame's; where it
 		// holds light, TerrainRenderer.SCENE_LIGHT, what glows is gathered as light, and laid back over it as light)
@@ -281,7 +313,11 @@ final class PostChain {
 			device.drawFullscreen(bloomAcrossProgram, targets.bloomTarget[2], List.of(new TextureBinding(TextureUnits.BloomBlur.SOURCE, targets.bloom[1], lightmapSampler)), uniforms);
 			device.drawFullscreen(bloomDownProgram, targets.bloomTarget[1], List.of(new TextureBinding(TextureUnits.BloomBlur.SOURCE, targets.bloom[2], lightmapSampler)), uniforms);
 		}
-		if (light) {
+		if (keep) {
+			// (the glow as it would be added, every pixel of bloom's size written: for what ray reconstruction makes)
+			device.drawFullscreen(bloomGlowProgram, targets.glowTarget, List.of(new TextureBinding(TextureUnits.BloomComposite.NEAR, targets.bloom[0], lightmapSampler),
+				new TextureBinding(TextureUnits.BloomComposite.WIDE, targets.bloom[1], lightmapSampler)), uniforms);
+		} else if (light) {
 			// (each pixel of the float scene read and drawn by the pass itself, which adds the glow to its light)
 			device.readOwnPixels();
 			device.drawFullscreen(bloomCompositeSceneProgram, targets.sceneTarget, lookTable.with(List.of(new TextureBinding(TextureUnits.BloomComposite.NEAR, targets.bloom[0], lightmapSampler),
@@ -293,6 +329,31 @@ final class PostChain {
 			device.drawFullscreenBlended(scene ? bloomCompositeSceneProgram : bloomCompositeProgram, scene ? targets.sceneTarget : null, scene ? lookTable.with(glow) : glow,
 				uniforms);
 		}
+		device.popDebugGroup();
+		return keep;
+	}
+
+	/**
+	 * Finishes a picture of the world's light in place (util/fit.frag built with FINISH_LIGHT): bloom's glow, kept aside this
+	 * frame ({@link #drawBloom(TerrainRenderer.View, RendererSettings, boolean, boolean, boolean)}), added to it, and the
+	 * light fitted to the screen, with the Nether's or the End's grade where it is on, as the float scene's finishing fits
+	 * it; no grain. The picture may be at any size: what DLSS Ray Reconstruction made at the window's size, or the float
+	 * scene itself at the render size. Each pixel reads itself.
+	 *
+	 * @param target the framebuffer whose one colour is {@code picture}
+	 */
+	void finishLight(GpuTexture picture, GpuFramebuffer target) {
+		device.pushDebugGroup("the world's light finished: bloom's glow, and the fit");
+		device.readOwnPixels();
+		List<TextureBinding> textures = new java.util.ArrayList<>(List.of(new TextureBinding(TextureUnits.Fit.SCENE, picture, layerSampler),
+			new TextureBinding(TextureUnits.Fit.GLOW, targets.glow, lightmapSampler)));
+		// (in the Nether with its atmosphere, the G-buffer's light levels too, whose mark keeps its grade off lava; and in the
+		// End with its atmosphere, whose marks keep the End's grade off the End portal and gateway and off lava)
+		if (nether.on())
+			textures.add(new TextureBinding(TextureUnits.Fit.NETHER_LIGHT, targets.light, layerSampler));
+		if (end.on())
+			textures.add(new TextureBinding(TextureUnits.Fit.END_MARKS, targets.light, layerSampler));
+		device.drawFullscreen(end.swap(nether.swap(finishLightProgram)), target, lookTable.with(textures), uniforms);
 		device.popDebugGroup();
 	}
 
@@ -615,7 +676,8 @@ final class PostChain {
 			bloomCompositeSceneProgram.close();
 			takeBackProgram.close();
 		}
-		for (GpuProgram each : new GpuProgram[] {bloomBrightSceneProgram, fittedCopyProgram, fittedBothProgram, unfitProgram, historySceneProgram, finishProgram})
+		for (GpuProgram each : new GpuProgram[] {bloomBrightSceneProgram, fittedCopyProgram, fittedBothProgram, unfitProgram, historySceneProgram, finishProgram,
+			bloomGlowProgram, finishLightProgram})
 			if (each != null)
 				each.close();
 	}

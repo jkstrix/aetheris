@@ -3,6 +3,8 @@ package com.comedymonkey.aetheris.terrain;
 import static com.comedymonkey.aetheris.testing.GlslCompiling.compiles;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -109,6 +111,20 @@ class EngineShadersTest {
 		compiles("bloom/composite.frag", Map.of());
 		compiles("bloom/blur.frag", Map.of());
 		compiles("bloom/blur.frag", Map.of("HORIZONTAL", ""));
+	}
+
+	/**
+	 * Bloom's glow kept aside for DLSS Ray Reconstruction (bloom/glow_aside.frag) is the glow bloom/composite.frag adds to the
+	 * float scene holding light: the same sum of the near and wide spreads, at the same strength in light.
+	 */
+	@Test
+	void theGlowKeptAsideIsTheGlowBloomAddsInLight() throws IOException {
+		String sum = "vec3 glow = (textureLod(uNear, vScreen, 0.0).rgb * 1.6 + textureLod(uWide, vScreen, 0.0).rgb * 2.4) * uShadowFar.w * BLOOM_IN_LIGHT;";
+		String strength = "const float BLOOM_IN_LIGHT = 0.75;";
+		for (String path : List.of("bloom/composite.frag", "bloom/glow_aside.frag")) {
+			assertTrue(spaced(shader(path)).contains(sum), path + " sums the glow so");
+			assertTrue(spaced(shader(path)).contains(strength), path + " has bloom's strength in light");
+		}
 	}
 
 	@Test

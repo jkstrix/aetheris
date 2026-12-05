@@ -451,8 +451,10 @@ final class DlssUpscaling implements AutoCloseable {
 		if (reconstruct) {
 			ensureGuides();
 			// (roughness in the normals' alpha; the depth the depth buffer's, 0 to 1, as DLSS is given it)
+			// (with the float scene holding light, it is given light, above 1 where it is, before bloom's glow and the fit: its
+			// HDR flag, RR guide 3.1; terrain.TerrainRenderer.keepsLight)
 			reconstructing = reconstruction.createFeature("DLSS Ray Reconstruction in the frame", renderWidth, renderHeight, outputWidth, outputHeight, quality,
-				EnumSet.of(Dlss.Flag.MOTION_LOW_RES), true, true);
+				TerrainRenderer.sceneLightOn() ? EnumSet.of(Dlss.Flag.MOTION_LOW_RES, Dlss.Flag.HDR) : EnumSet.of(Dlss.Flag.MOTION_LOW_RES), true, true);
 		} else
 			feature = dlss.createFeature("DLSS in the frame", renderWidth, renderHeight, outputWidth, outputHeight, quality, EnumSet.of(Dlss.Flag.MOTION_LOW_RES));
 		this.renderWidth = renderWidth;
@@ -587,6 +589,11 @@ final class DlssUpscaling implements AutoCloseable {
 		} catch (RuntimeException e) {
 			LOGGER.warn("Letting go of {} for DLSS failed: {}", what, e.toString());
 		}
+	}
+
+	/** Whether ray reconstruction may be used in DLSS's place: it has not been refused (it is started with its first frame). */
+	boolean mayReconstruct() {
+		return reconstructionRefused == null;
 	}
 
 	/** Whether ray reconstruction made the last frame's picture, in DLSS's place. */

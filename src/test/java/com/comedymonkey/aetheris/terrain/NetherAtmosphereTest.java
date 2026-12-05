@@ -53,7 +53,10 @@ class NetherAtmosphereTest {
 	 * END_... names of its steps: EndAtmosphere), which are taken out the same way, the End's variants being drawn only in
 	 * the End (EndAtmosphereTest holds them against the same text).
 	 */
-	private static final String NAMES = "(?:NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|END_[A-Z_]+)";
+	// (and RAW, the rays' passes built for DLSS Ray Reconstruction, terrain.RawRays, whose parts SteadyingTest holds to leave
+	// every pass as it was while off; and FINISH_LIGHT, util/fit.frag's finishing of what ray reconstruction made, PostChain
+	// .finishLight, which without it is the fit as it was)
+	private static final String NAMES = "(?:NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|END_[A-Z_]+|RAW|FINISH_LIGHT)";
 	private static final Pattern NETHER_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + NAMES + "\\s*$"), NETHER_NAME = Pattern.compile("\\b" + NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");
 	private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*$"), ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*$"),
@@ -74,7 +77,8 @@ class NetherAtmosphereTest {
 		"src/main/resources/assets/aetheris/shaders/lib/rift.glsl", "99a8ce32c9996111522b00266b7697c74d4d085280a827469492d082ac564532",
 		"src/main/resources/assets/aetheris/shaders/lib/endvoid.glsl", "6ef5235fe628d51decf2bfe41d832f7d9277eff3b0fd2b85d0ba2ba7efeddb44",
 		"src/main/resources/assets/aetheris/shaders/crossing/crossing.frag", "f25585917776a3ca4e1a268224227e841d0f58397a4cdc57fd43efca5a5967da",
-		"src/main/resources/assets/aetheris/shaders/vk/traced_light.comp", "2b2d4fb4d6ba0bdbe7de78d60443a67c40e87c75387f0819f11699c5938f63ac",
+		// (changed on 2026-12-05 for ice alone, at the owner's asking: the light the rays let through it; lava in mirrors as it was)
+		"src/main/resources/assets/aetheris/shaders/vk/traced_light.comp", "39e48e7895dd83057e8cccb4d19f2706e9ed8662dc887b1ebc8ec0a0f4c4587e",
 		"src/main/java/com/comedymonkey/aetheris/integration/RiftParticles.java", "87aebb3634048485318a8d458fe8c9b3157fcf26b79f308be57e25ada56e31b0",
 		"src/main/java/com/comedymonkey/aetheris/integration/terrain/LavaFalls.java", "4a84bd8e80a708d698e936f8417fefcd5bf0c535a1d3cdbde95052a0769c46e5",
 		"src/main/java/com/comedymonkey/aetheris/integration/VoidParticles.java", "2c9e8022e836beeb5e0eb850ca74955d30eaf5418d0eae6f74553b1d69114d78");
@@ -89,7 +93,9 @@ class NetherAtmosphereTest {
 					continue;
 				Path golden = GOLDEN.resolve(path.replace('/', '-') + ".gz");
 				if (!Files.exists(golden)) {
-					assertTrue(ITS_OWN.contains(path), path + " has no text from before, and is not one of the atmosphere's own files");
+					// (or a file made after the atmosphere that asks nothing of it, which without it is trivially as it is)
+					assertTrue(ITS_OWN.contains(path) || Files.readAllLines(file).stream().noneMatch(line -> NETHER_IF.matcher(line).matches()),
+						path + " has no text from before, is not one of the atmosphere's own files, and asks of its parts");
 					continue;
 				}
 				String before;
@@ -203,6 +209,7 @@ class NetherAtmosphereTest {
 	void theGradesPassesCompile() {
 		GlslCompiling.ready();
 		compiles("util/fit.frag", NetherAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of()), NetherAtmosphere.gradeParts()));
+		compiles("util/fit.frag", NetherAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("FINISH_LIGHT", "")), NetherAtmosphere.gradeParts()));
 		compiles("foreign/take_back.frag", NetherAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")), NetherAtmosphere.gradeParts()));
 		Map<String, String> exact = new java.util.HashMap<>(TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")));
 		exact.put("LOOK_UNGRADE_EXACT", "");

@@ -155,13 +155,17 @@ class TextureUnitsTest {
 			build("lib/fullscreen.vert", EndAtmosphere.defines(Map.of()), "end/far_haze.frag", light(EndAtmosphere.farHazeDefines()))));
 		passes.put(TextureUnits.Fit.class, List.of(build("util/fit.frag", floated(Map.of())), build("util/fit.frag", light(Map.of())),
 			build("util/fit.frag", NetherAtmosphere.defines(light(Map.of()), NetherAtmosphere.gradeParts())),
-			build("util/fit.frag", EndAtmosphere.defines(light(Map.of()), EndAtmosphere.gradeParts()))));
+			build("util/fit.frag", EndAtmosphere.defines(light(Map.of()), EndAtmosphere.gradeParts())),
+			// (the finishing of what DLSS Ray Reconstruction made: PostChain.finishLight)
+			build("util/fit.frag", light(Map.of("FINISH_LIGHT", ""))),
+			build("util/fit.frag", NetherAtmosphere.defines(light(Map.of("FINISH_LIGHT", "")), NetherAtmosphere.gradeParts())),
+			build("util/fit.frag", EndAtmosphere.defines(light(Map.of("FINISH_LIGHT", "")), EndAtmosphere.gradeParts()))));
 		passes.put(TextureUnits.SceneConvert.class, List.of(build("util/scene_convert.frag", light(Map.of())), build("util/scene_convert.frag", light(Map.of("SCENE_GLASS_FINISHED", ""))),
 			build("util/scene_convert.frag", light(Map.of("UNFIT", ""))), build("util/scene_convert.frag", light(Map.of("HISTORY", "")))));
 		passes.put(TextureUnits.BloomBright.class, List.of(build("bloom/bright.frag"), build("bloom/bright.frag", light(Map.of()))));
 		passes.put(TextureUnits.BloomBlur.class, List.of(build("bloom/blur.frag"), build("bloom/blur.frag", Map.of("HORIZONTAL", ""))));
 		passes.put(TextureUnits.BloomComposite.class, List.of(build("bloom/composite.frag"), build("bloom/composite.frag", floated(Map.of())),
-			build("bloom/composite.frag", light(Map.of()))));
+			build("bloom/composite.frag", light(Map.of())), build("bloom/glow_aside.frag")));
 		passes.put(TextureUnits.SignText.class, List.of(build("text/prepared.vert", "text/prepared.frag")));
 		passes.put(TextureUnits.TraceDepth.class, List.of(build("trace/depth.comp")));
 		passes.put(TextureUnits.TraceMirror.class, List.of(build("trace/mirror.comp")));

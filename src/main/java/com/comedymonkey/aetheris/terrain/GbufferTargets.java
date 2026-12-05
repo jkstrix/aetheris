@@ -36,6 +36,13 @@ final class GbufferTargets {
 	/** Bloom: the glow at a quarter of the frame's size (near: spread a little; wide: spread a lot; spare: for the spreading). */
 	final GpuTexture[] bloom = new GpuTexture[3];
 	final GpuFramebuffer[] bloomTarget = new GpuFramebuffer[3];
+	/**
+	 * With the float scene holding light (TerrainRenderer.SCENE_LIGHT; null otherwise): bloom's glow as it would be added to
+	 * the light, kept aside at bloom's size in a frame whose light goes to DLSS Ray Reconstruction (TerrainRenderer.keepsLight),
+	 * to be added to what that makes (bloom/glow_aside.frag; util/fit.frag built with FINISH_LIGHT).
+	 */
+	GpuTexture glow;
+	GpuFramebuffer glowTarget;
 	/** What is behind the water: the picture as it stands just before the blended terrain is drawn, for water to look through. */
 	GpuTexture behindWater;
 	GpuFramebuffer behindWaterTarget;
@@ -111,6 +118,11 @@ final class GbufferTargets {
 			bloom[i] = device.createTexture(TextureDesc.of("g-buffer/bloom " + i, Math.max(1, width / 4), Math.max(1, height / 4), TextureFormat.RGBA16F,
 				MemoryCategory.FRAME));
 			bloomTarget[i] = device.createFramebuffer(new FramebufferDesc("bloom " + i, List.of(bloom[i]), null));
+		}
+		if (TerrainRenderer.SCENE_LIGHT) {
+			glow = device.createTexture(TextureDesc.of("g-buffer/bloom's glow kept aside", Math.max(1, width / 4), Math.max(1, height / 4), TextureFormat.RGBA16F,
+				MemoryCategory.FRAME));
+			glowTarget = device.createFramebuffer(new FramebufferDesc("bloom's glow kept aside", List.of(glow), null));
 		}
 		behindWater = layer("behind water", picture);
 		behindWaterTarget = device.createFramebuffer(new FramebufferDesc("behind water", List.of(behindWater), null));
@@ -194,6 +206,12 @@ final class GbufferTargets {
 		for (int i = 0; i < 3; i++) {
 			bloomTarget[i].close();
 			bloom[i].close();
+		}
+		if (glow != null) {
+			glowTarget.close();
+			glow.close();
+			glow = null;
+			glowTarget = null;
 		}
 		shafts.close();
 		gbuffer = null;

@@ -323,6 +323,11 @@ public final class Upscaler implements AutoCloseable {
 		return toFinished ? finished : null;
 	}
 
+	/** The framebuffer of the finished picture in floats, as last made (for a pass that finishes it in place); null before. */
+	public GpuFramebuffer finishedTarget() {
+		return finishedTarget;
+	}
+
 	/**
 	 * The float scene (review SH15) stretched smoothly up to the window's size into the finished picture in floats, which
 	 * is returned: for motion blur to work on where nothing else brings the world up, and it was drawn smaller. The history

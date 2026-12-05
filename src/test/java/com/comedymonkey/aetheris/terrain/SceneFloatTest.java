@@ -169,6 +169,9 @@ class SceneFloatTest {
 		}
 		compiles("foreign/light.frag", TerrainRenderer.withSceneLight(Map.of("LIGHT_AROUND", "", "FAR_SHADOWS", "", "FAR_SHADOW_UNIT", "13")));
 		compiles("util/fit.frag", TerrainRenderer.withSceneLight(Map.of()));
+		// (with DLSS Ray Reconstruction given the light: bloom's glow kept aside, and the finishing of what it made)
+		compiles("bloom/glow_aside.frag", Map.of());
+		compiles("util/fit.frag", TerrainRenderer.withSceneLight(Map.of("FINISH_LIGHT", "")));
 		compiles("foreign/take_back.frag", TerrainRenderer.withSceneLight(Map.of()));
 		compiles("foreign/take_back.frag", TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")));
 		for (Map<String, String> conversion : List.of(Map.<String, String>of(), Map.of("SCENE_GLASS_FINISHED", ""), Map.of("UNFIT", ""), Map.of("HISTORY", "")))

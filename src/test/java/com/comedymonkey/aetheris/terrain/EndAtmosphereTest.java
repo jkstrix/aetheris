@@ -50,7 +50,10 @@ class EndAtmosphereTest {
 	private static final Path GOLDEN = Path.of(System.getProperty("aetheris.mainSources")).getParent().getParent()
 		.resolve("test/resources/com/comedymonkey/aetheris/terrain/nether-golden");
 	/** The End's own names, and the Nether's, each asked of by #ifdef or #ifndef alone. */
-	private static final String NAMES = "(?:END_[A-Z_]+|NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN)";
+	// (and RAW, the rays' passes built for DLSS Ray Reconstruction, terrain.RawRays, whose parts SteadyingTest holds to leave
+	// every pass as it was while off; and FINISH_LIGHT, util/fit.frag's finishing of what ray reconstruction made, PostChain
+	// .finishLight, which without it is the fit as it was)
+	private static final String NAMES = "(?:END_[A-Z_]+|NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|RAW|FINISH_LIGHT)";
 	private static final Pattern OURS_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + NAMES + "\\s*$"), OUR_NAME = Pattern.compile("\\b" + NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");
 	private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*$"), ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*$"),
@@ -71,7 +74,8 @@ class EndAtmosphereTest {
 		Map.entry("src/main/resources/assets/aetheris/shaders/crossing/crossing.frag", "f25585917776a3ca4e1a268224227e841d0f58397a4cdc57fd43efca5a5967da"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/lib/lava.glsl", "099c7ebfbb05ddd017cd8435eb6630d1b58d8465b9cc3ac213739481ba4f0b6e"),
 		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/terrain/LavaFalls.java", "4a84bd8e80a708d698e936f8417fefcd5bf0c535a1d3cdbde95052a0769c46e5"),
-		Map.entry("src/main/resources/assets/aetheris/shaders/vk/traced_light.comp", "2b2d4fb4d6ba0bdbe7de78d60443a67c40e87c75387f0819f11699c5938f63ac"),
+		// (changed on 2026-12-05 for ice alone, at the owner's asking: the light the rays let through it)
+		Map.entry("src/main/resources/assets/aetheris/shaders/vk/traced_light.comp", "39e48e7895dd83057e8cccb4d19f2706e9ed8662dc887b1ebc8ec0a0f4c4587e"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/lib/rift.glsl", "99a8ce32c9996111522b00266b7697c74d4d085280a827469492d082ac564532"),
 		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/RiftParticles.java", "87aebb3634048485318a8d458fe8c9b3157fcf26b79f308be57e25ada56e31b0"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/lib/glass.glsl", "d37fa9daaa62471e0d78a0107d26218d13626aa7a3fc07634f939511fd7147db"),
@@ -84,7 +88,8 @@ class EndAtmosphereTest {
 		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/composite.frag", "0a7587867397caf5e0bf448a636eb326b5e4c6984236457c9e8bfeee20b47b3e"),
 		// (changed by the settings screen, O7: its switch became the setting Item Lights; the light it gives is as it was)
 		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/ItemLights.java", "e499c41d6ffcf242c006af4a63031623c0054f2393453340f3568c37d92c83fe"),
-		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/terrain/McTerrainSource.java", "71f3cb6e78e027f8a61a9bb3728088f5610f2ba4c70c84da70b5e20987a61de0"));
+		// (changed on 2026-12-05 for ice alone, its material number for the rays, at the owner's asking: the torches' colour as it was)
+		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/terrain/McTerrainSource.java", "662bed4de17740d90364da6de95306c1a76cf037a8161b23e70c60fb4d33dbcf"));
 
 	@Test
 	void withoutTheEndEveryShaderFileIsWhatTheDriverWasGivenBeforeToTheCharacter() throws IOException {
@@ -96,7 +101,9 @@ class EndAtmosphereTest {
 					continue;
 				Path golden = GOLDEN.resolve(path.replace('/', '-') + ".gz");
 				if (!Files.exists(golden)) {
-					assertTrue(ITS_OWN.contains(path), path + " has no text from before, and is not one of the atmospheres' own files");
+					// (or a file made after the atmospheres that asks nothing of them, which without them is trivially as it is)
+					assertTrue(ITS_OWN.contains(path) || Files.readAllLines(file).stream().noneMatch(line -> OURS_IF.matcher(line).matches()),
+						path + " has no text from before, is not one of the atmospheres' own files, and asks of their parts");
 					continue;
 				}
 				String before;
@@ -159,6 +166,7 @@ class EndAtmosphereTest {
 			compiles("terrain/forward.frag", EndAtmosphere.defines(usual, lighting));
 		// the End's grade, where the float scene is fitted to the frame and where it is finished
 		compiles("util/fit.frag", EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of()), grade));
+		compiles("util/fit.frag", EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("FINISH_LIGHT", "")), grade));
 		compiles("foreign/take_back.frag", EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")), grade));
 		// the End's air (E2), drawn without the sun, for the frame and for the float scene, and the laying over by depth that
 		// keeps it off the End portal near by
