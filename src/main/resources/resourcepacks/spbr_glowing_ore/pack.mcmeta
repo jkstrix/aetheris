@@ -1,0 +1,10 @@
+{
+  "pack": {
+    "pack_format": 34,
+    "description": [
+      {"text": "by ShulkerSakura", "color": "aqua"},
+      {"text": " · GPL-3.0\n", "color": "gray"},
+      {"text": "Ores glow in the dark", "color": "gray"}
+    ]
+  }
+}
