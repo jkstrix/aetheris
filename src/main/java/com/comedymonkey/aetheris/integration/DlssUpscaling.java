@@ -11,6 +11,7 @@ import com.comedymonkey.aetheris.diag.WholeFrame;
 import com.comedymonkey.aetheris.dlss.Dlss;
 import com.comedymonkey.aetheris.dlss.DlssFiles;
 import com.comedymonkey.aetheris.dlss.DlssQuality;
+import com.comedymonkey.aetheris.dlss.RayReconstruction;
 import com.comedymonkey.aetheris.gfx.api.DeviceLink;
 import com.comedymonkey.aetheris.gfx.api.FramebufferDesc;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
@@ -49,6 +50,15 @@ import com.comedymonkey.aetheris.upscale.Upscaler;
  * formats are NGX's to be told, picture by picture, so nothing native changes. Frames that do not take the float scene
  * give it the frame's eight bits in those floats, which is the same picture.
  * <p>
+ * <p>
+ * With DLSS Ray Reconstruction (the setting, AetherisConfig.RAY_RECONSTRUCTION, while rays are traced) the same pictures
+ * go to ray reconstruction in DLSS's place, with three more it reads beside them: the surfaces' diffuse and specular
+ * albedo and their normals with roughness, written from the G-buffer by a second OpenGL pass
+ * ({@link Upscaler#reconstructionGuides}). It denoises the traced light and brings the picture up in one; DLSS's own
+ * feature is let go of while it runs, and made again when it stops. NVIDIA's library of it (nvngx_dlssd.dll) is checked
+ * as DLSS's is, and NGX started again when the library came after it. When ray reconstruction cannot run, or fails, the
+ * reason is logged once and DLSS goes on alone until the setting is switched off and on.
+ * <p>
  * All on the render thread, but for its start, which may be made on a thread of its own ({@link #startAside}: review VK7)
  * and is then tied to OpenGL on the render thread ({@link #link}). Close it before the engine's device: its shared
  * pictures are charged to that device's budget.
@@ -86,6 +96,15 @@ final class DlssUpscaling implements AutoCloseable {
 	/** The sizes the shared pictures were made at: the largest render size asked for since, and the window's (VK8). */
 	private int madeRenderWidth, madeRenderHeight, madeOutputWidth, madeOutputHeight;
 	private Dlss.Feature feature;
+	/** Ray reconstruction on NGX, once it has been asked for and could start; its feature; and why it may not, once it was refused. */
+	private RayReconstruction reconstruction;
+	private RayReconstruction.Feature reconstructing;
+	private String reconstructionRefused;
+	/** What ray reconstruction is told of the surfaces, at the render size, and the framebuffer that writes them; made with its first frame. */
+	private DeviceLink.SharedTexture diffuse, specular, normals;
+	private GpuFramebuffer guidesTarget;
+	/** The matrices ray reconstruction is handed with no specular hit distance: not read, so each the identity. */
+	private static final float[] IDENTITY = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 	private DlssQuality quality;
 	private int renderWidth, renderHeight, outputWidth, outputHeight;
 	private boolean fresh;
@@ -252,6 +271,7 @@ final class DlssUpscaling implements AutoCloseable {
 			link = null;
 			dlss = null;
 			vulkan = null;
+			reconstruction = null;
 		}
 		LOGGER.info("DLSS has let go of the Vulkan device, which is being made again; it starts again on the new one at the next frame");
 	}
@@ -315,6 +335,22 @@ final class DlssUpscaling implements AutoCloseable {
 	 * @return the finished picture in floats; null when DLSS read the frame's colour and wrote the window's
 	 */
 	GpuTexture frame(Upscaler upscaler, Upscaler.Frame frame, GpuTexture scene) {
+		return frame(upscaler, frame, scene, null);
+	}
+
+	/**
+	 * One frame, as {@link #frame(Upscaler, Upscaler.Frame, GpuTexture)}, by DLSS Ray Reconstruction in DLSS's place where
+	 * it is given the surfaces and can run.
+	 *
+	 * @param surfaces the G-buffer's layers ray reconstruction's guides are made from (terrain.TerrainRenderer
+	 *                 .reconstructionSurfaces), or null for DLSS
+	 */
+	GpuTexture frame(Upscaler upscaler, Upscaler.Frame frame, GpuTexture scene, Upscaler.Surfaces surfaces) {
+		if (surfaces == null)
+			reconstructionRefused = null;
+		else if (reconstructionRefused == null && reconstruction == null)
+			startReconstruction();
+		boolean reconstruct = surfaces != null && reconstruction != null;
 		if (vulkan == null) {
 			try {
 				takeUp();
@@ -322,14 +358,32 @@ final class DlssUpscaling implements AutoCloseable {
 				throw new IllegalStateException("DLSS could not start again on the Vulkan device as it was made again: " + e.getMessage(), e);
 			}
 		}
-		ensureSizes(frame.renderWidth(), frame.renderHeight(), frame.outputWidth(), frame.outputHeight());
+		if (reconstruct && reconstruction == null) {
+			// (the device was made again since: ray reconstruction is asked for again on the new one)
+			startReconstruction();
+			reconstruct = reconstruction != null;
+		}
+		ensureSizes(frame.renderWidth(), frame.renderHeight(), frame.outputWidth(), frame.outputHeight(), reconstruct);
 		readTimes();
 		upscaler.dlssPack(frame, packTarget, scene);
+		if (reconstruct)
+			upscaler.reconstructionGuides(frame, guidesTarget, scene, surfaces);
+		List<DeviceLink.SharedTexture> handed = reconstruct ? withGuides() : all;
 		WholeFrame.enter(WholeFrame.HAND_DLSS_OUT);
-		link.toSecond(all);
+		link.toSecond(handed);
 		WholeFrame.leave(WholeFrame.HAND_DLSS_OUT);
 		try {
-			feature.evaluate(Dlss.View.of(colour.onSecond()), Dlss.View.of(depth.onSecond()), Dlss.View.of(motion.onSecond()), Dlss.View.of(output.onSecond()), null,
+			if (reconstruct) {
+				try {
+					reconstructing.evaluate(Dlss.View.of(colour.onSecond()), Dlss.View.of(depth.onSecond()), Dlss.View.of(motion.onSecond()), Dlss.View.of(output.onSecond()),
+						new RayReconstruction.Guides(Dlss.View.of(diffuse.onSecond()), Dlss.View.of(specular.onSecond()), Dlss.View.of(normals.onSecond()), null, null, null),
+						IDENTITY, IDENTITY, frame.jitterPixelX(), frame.jitterPixelY(), 1, 1, 0, frame.reset() || fresh);
+				} catch (RuntimeException e) {
+					// (refused: DLSS takes over from the next frame, and this frame's picture is left as it was)
+					refuseReconstruction("it failed while running: " + e.getMessage());
+				}
+			} else
+				feature.evaluate(Dlss.View.of(colour.onSecond()), Dlss.View.of(depth.onSecond()), Dlss.View.of(motion.onSecond()), Dlss.View.of(output.onSecond()), null,
 				bias != null ? Dlss.View.of(bias.onSecond()) : null,
 				// (the jitter as the engine has it, both signs as they are: tried on the card with each sign turned about, this
 				// alone gave a picture that stands still, 0.1% of pixels changing from frame to frame against 12 to 26%)
@@ -342,7 +396,7 @@ final class DlssUpscaling implements AutoCloseable {
 			}
 		} finally {
 			WholeFrame.enter(WholeFrame.HAND_DLSS_BACK);
-			link.toDrawing(all);
+			link.toDrawing(handed);
 			WholeFrame.leave(WholeFrame.HAND_DLSS_BACK);
 		}
 		fresh = false;
@@ -350,8 +404,10 @@ final class DlssUpscaling implements AutoCloseable {
 	}
 
 	/** The shared pictures and DLSS's feature, made again when either size changes. */
-	private void ensureSizes(int renderWidth, int renderHeight, int outputWidth, int outputHeight) {
-		if (feature != null && renderWidth == this.renderWidth && renderHeight == this.renderHeight && outputWidth == this.outputWidth && outputHeight == this.outputHeight)
+	private void ensureSizes(int renderWidth, int renderHeight, int outputWidth, int outputHeight, boolean reconstruct) {
+		// (the feature wanted is made already, at these sizes: DLSS's, or ray reconstruction's in its place)
+		boolean made = reconstruct ? reconstructing != null : feature != null;
+		if (made && renderWidth == this.renderWidth && renderHeight == this.renderHeight && outputWidth == this.outputWidth && outputHeight == this.outputHeight)
 			return;
 		// The pictures shared with Vulkan are made again only when the window's size changes or the world is drawn larger
 		// than they are; a smaller render size is written into their corner and DLSS told its size (the render subrect).
@@ -362,11 +418,7 @@ final class DlssUpscaling implements AutoCloseable {
 		// whole, with no subrect of its own)
 		boolean inputsFit = colour != null && renderWidth <= madeRenderWidth && renderHeight <= madeRenderHeight;
 		boolean outputFits = output != null && outputWidth == madeOutputWidth && outputHeight == madeOutputHeight;
-		if (feature != null) {
-			Dlss.Feature closing = feature;
-			feature = null;
-			quietly("the DLSS feature", closing::close);
-		}
+		closeFeatures();
 		if (!inputsFit) {
 			int keepWidth = madeRenderWidth, keepHeight = madeRenderHeight;
 			closeInputs();
@@ -393,22 +445,105 @@ final class DlssUpscaling implements AutoCloseable {
 		}
 		all = bias != null ? List.of(colour, depth, motion, bias, output) : List.of(colour, depth, motion, output);
 		quality = qualityFor(renderWidth, outputWidth);
-		feature = dlss.createFeature("DLSS in the frame", renderWidth, renderHeight, outputWidth, outputHeight, quality, EnumSet.of(Dlss.Flag.MOTION_LOW_RES));
+		if (reconstruct) {
+			ensureGuides();
+			// (roughness in the normals' alpha; the depth the depth buffer's, 0 to 1, as DLSS is given it)
+			reconstructing = reconstruction.createFeature("DLSS Ray Reconstruction in the frame", renderWidth, renderHeight, outputWidth, outputHeight, quality,
+				EnumSet.of(Dlss.Flag.MOTION_LOW_RES), true, true);
+		} else
+			feature = dlss.createFeature("DLSS in the frame", renderWidth, renderHeight, outputWidth, outputHeight, quality, EnumSet.of(Dlss.Flag.MOTION_LOW_RES));
 		this.renderWidth = renderWidth;
 		this.renderHeight = renderHeight;
 		this.outputWidth = outputWidth;
 		this.outputHeight = outputHeight;
 		fresh = true;
-		LOGGER.info("DLSS: {}x{} to {}x{}, {} mode", renderWidth, renderHeight, outputWidth, outputHeight, quality.name().toLowerCase(java.util.Locale.ROOT));
+		LOGGER.info("{}: {}x{} to {}x{}, {} mode", reconstruct ? "DLSS Ray Reconstruction" : "DLSS", renderWidth, renderHeight, outputWidth, outputHeight,
+			quality.name().toLowerCase(java.util.Locale.ROOT));
 	}
 
-	private void releaseSized() {
+	/** DLSS's feature and ray reconstruction's, whichever is made. */
+	private void closeFeatures() {
 		if (feature != null) {
-			// (the GPU may still be at the last frame's upscale; the feature's own release waits too, and does not throw)
 			Dlss.Feature closing = feature;
 			feature = null;
 			quietly("the DLSS feature", closing::close);
 		}
+		if (reconstructing != null) {
+			RayReconstruction.Feature closing = reconstructing;
+			reconstructing = null;
+			quietly("the ray reconstruction feature", closing::close);
+		}
+	}
+
+	/** The pictures ray reconstruction is told of the surfaces in, at the size the inputs were made at, and their framebuffer. */
+	private void ensureGuides() {
+		if (diffuse != null && diffuse.onDrawing().width() == madeRenderWidth && diffuse.onDrawing().height() == madeRenderHeight)
+			return;
+		closeGuides();
+		diffuse = link.createSharedTexture(TextureDesc.of("DLSS Ray Reconstruction: diffuse albedo", madeRenderWidth, madeRenderHeight, TextureFormat.RGBA8, MemoryCategory.FRAME));
+		specular = link.createSharedTexture(TextureDesc.of("DLSS Ray Reconstruction: specular albedo", madeRenderWidth, madeRenderHeight, TextureFormat.RGBA8, MemoryCategory.FRAME));
+		normals = link.createSharedTexture(TextureDesc.of("DLSS Ray Reconstruction: normals and roughness", madeRenderWidth, madeRenderHeight, TextureFormat.RGBA16F,
+			MemoryCategory.FRAME));
+		guidesTarget = gfx.createFramebuffer(new FramebufferDesc("DLSS Ray Reconstruction: what it is told of the surfaces", List.of(diffuse.onDrawing(), specular.onDrawing(),
+			normals.onDrawing()), null));
+	}
+
+	private void closeGuides() {
+		if (guidesTarget != null) {
+			GpuFramebuffer closing = guidesTarget;
+			guidesTarget = null;
+			quietly("ray reconstruction's guides' framebuffer", closing::close);
+		}
+		for (DeviceLink.SharedTexture each : new DeviceLink.SharedTexture[] {diffuse, specular, normals})
+			if (each != null)
+				quietly("a shared picture", each::close);
+		diffuse = specular = normals = null;
+	}
+
+	/** Every picture handed to Vulkan with ray reconstruction: DLSS's and the guides. */
+	private List<DeviceLink.SharedTexture> withGuides() {
+		List<DeviceLink.SharedTexture> handed = new java.util.ArrayList<>(all);
+		handed.add(diffuse);
+		handed.add(specular);
+		handed.add(normals);
+		return handed;
+	}
+
+	/**
+	 * Starts ray reconstruction on NGX, on the device DLSS holds: NGX started again first when NVIDIA's library of it came
+	 * after NGX started (the device is then made again, and taken up again here). Refused, the reason is logged once and
+	 * DLSS goes on alone.
+	 */
+	private void startReconstruction() {
+		try {
+			if (!libraries.present().contains(DlssFiles.Nvidia.RAY_RECONSTRUCTION))
+				throw new Dlss.Unavailable("NVIDIA's DLSS Ray Reconstruction library (" + DlssFiles.RECONSTRUCTION_NAME + ") is not in its folder");
+			if (vulkan != null && VulkanDevices.startNgxAgainFor(DlssFiles.Nvidia.RAY_RECONSTRUCTION) && vulkan != null)
+				letGo();
+			if (vulkan == null)
+				takeUp();
+			reconstruction = RayReconstruction.on(VulkanDevices.ngx(libraries));
+			LOGGER.info("DLSS Ray Reconstruction {} is in use in DLSS's place", reconstruction.version());
+		} catch (Dlss.Unavailable | RuntimeException | LinkageError e) {
+			refuseReconstruction(e.getMessage());
+		}
+	}
+
+	private void refuseReconstruction(String why) {
+		reconstruction = null;
+		reconstructionRefused = why == null ? "it could not start" : why;
+		if (reconstructing != null) {
+			RayReconstruction.Feature closing = reconstructing;
+			reconstructing = null;
+			quietly("the ray reconstruction feature", closing::close);
+		}
+		LOGGER.warn("DLSS Ray Reconstruction is not in use: {}. DLSS goes on alone", reconstructionRefused);
+	}
+
+	private void releaseSized() {
+		// (the GPU may still be at the last frame's upscale; the features' own releases wait too, and do not throw)
+		closeFeatures();
+		closeGuides();
 		closeInputs();
 		if (output != null) {
 			DeviceLink.SharedTexture closing = output;
@@ -455,8 +590,11 @@ final class DlssUpscaling implements AutoCloseable {
 	String describe() {
 		if (dlss == null)
 			return "DLSS, starting again on the Vulkan device as it was made again";
+		if (reconstructing != null)
+			return String.format(java.util.Locale.ROOT, "DLSS Ray Reconstruction %s, %s mode, %.3f ms GPU", reconstruction.version(), quality.name().toLowerCase(java.util.Locale.ROOT),
+				reconstructing.lastGpuMillis());
 		if (feature == null)
-			return "DLSS " + dlss.version() + ", not yet run";
+			return "DLSS " + dlss.version() + ", not yet run" + (reconstructionRefused != null ? " (ray reconstruction: " + reconstructionRefused + ")" : "");
 		return String.format(java.util.Locale.ROOT, "DLSS %s, %s mode, %.3f ms GPU", dlss.version(), quality.name().toLowerCase(java.util.Locale.ROOT), feature.lastGpuMillis());
 	}
 

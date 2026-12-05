@@ -42,10 +42,10 @@ final class VulkanDevices {
 	private static final DeviceShare<VulkanDevice> SHARE = new DeviceShare<>(wanted -> VulkanDevice.create(null, wanted), VulkanDevice::close, VulkanDevices::ahead);
 	/**
 	 * The libraries of NVIDIA whose extensions are asked ahead, when their file is in its folder and is the pinned one:
-	 * DLSS's and frame generation's. Not ray reconstruction's: nothing on the shared device uses it yet (its spike's
-	 * self-test makes a device of its own), and a file of it in the folder is to change nothing.
+	 * DLSS's, frame generation's and ray reconstruction's (which runs on the shared device in DLSS's place, see
+	 * DlssUpscaling).
 	 */
-	static final Set<DlssFiles.Nvidia> AHEAD = EnumSet.of(DlssFiles.Nvidia.SUPER_RESOLUTION, DlssFiles.Nvidia.FRAME_GENERATION);
+	static final Set<DlssFiles.Nvidia> AHEAD = EnumSet.of(DlssFiles.Nvidia.SUPER_RESOLUTION, DlssFiles.Nvidia.FRAME_GENERATION, DlssFiles.Nvidia.RAY_RECONSTRUCTION);
 	/**
 	 * NGX's extensions for each of NVIDIA's libraries, asked once a session: each asking makes a Vulkan instance to ask
 	 * on, and the answer does not change while the game runs.

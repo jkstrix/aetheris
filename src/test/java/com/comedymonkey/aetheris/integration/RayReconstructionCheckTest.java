@@ -33,8 +33,8 @@ class RayReconstructionCheckTest {
 			else
 				System.setProperty(RayReconstructionCheck.SWITCH, was);
 		}
-		// a file of it in NVIDIA's folder changes nothing about the device DLSS, presenting and frame generation share
-		assertFalse(VulkanDevices.AHEAD.contains(DlssFiles.Nvidia.RAY_RECONSTRUCTION));
+		// ray reconstruction runs on the device DLSS, presenting and frame generation share, so its needs are asked ahead too
+		assertTrue(VulkanDevices.AHEAD.contains(DlssFiles.Nvidia.RAY_RECONSTRUCTION));
 		assertTrue(VulkanDevices.AHEAD.contains(DlssFiles.Nvidia.SUPER_RESOLUTION) && VulkanDevices.AHEAD.contains(DlssFiles.Nvidia.FRAME_GENERATION));
 	}
 

@@ -2361,6 +2361,21 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * @param colourHandle the colour the world was drawn into, at the render size, as a texture identifier in the graphics
 	 *                     API
 	 */
+	/**
+	 * What DLSS Ray Reconstruction is told of this frame's surfaces (integration.DlssUpscaling): the G-buffer's albedo,
+	 * normal and material layers, with the matrix from clip space to the world round the camera without the jitter. Only
+	 * while rays are traced, with the targets made for this frame's view; null otherwise, and ray reconstruction is then
+	 * not run (there is nothing traced for it to denoise).
+	 */
+	public com.comedymonkey.aetheris.upscale.Upscaler.Surfaces reconstructionSurfaces() {
+		View view = lastView;
+		if (view == null || rays.tracer() == null || !targets.fits(view))
+			return null;
+		float[] inverse = new float[16];
+		new Matrix4f(steady(view)).invert().get(inverse);
+		return new com.comedymonkey.aetheris.upscale.Upscaler.Surfaces(targets.albedo, targets.normal, targets.material, inverse);
+	}
+
 	public GpuTexture finishedScene(long colourHandle) {
 		View view = sceneFitted;
 		if (!SCENE_FLOAT || view == null || view.colorHandle() != colourHandle || targets.scene == null || !targets.fits(view))

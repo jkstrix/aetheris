@@ -82,9 +82,8 @@ public final class DlssFiles {
 		FRAME_GENERATION(GENERATION_NAME, "DLSS Frame Generation", GENERATION_BYTES, GENERATION_SHA256,
 			"b49508de88b4c590a84f56128871d784cb87aaa2d32a0258f7786fffaf837fdc", NgxBridge.FEATURE_FRAME_GENERATION),
 		/**
-		 * DLSS Ray Reconstruction: denoising and upscaling in one (the spike; docs/analysis/2026-12-03-dlss-ray-
-		 * reconstruction.md). Not asked ahead of the shared device's making (integration.VulkanDevices.AHEAD), and in no
-		 * download box.
+		 * DLSS Ray Reconstruction: denoising and upscaling in one (docs/analysis/2026-12-03-dlss-ray-reconstruction.md),
+		 * offered for download when its setting is switched on.
 		 */
 		RAY_RECONSTRUCTION(RECONSTRUCTION_NAME, "DLSS Ray Reconstruction", RECONSTRUCTION_BYTES, RECONSTRUCTION_SHA256,
 			"c81bbf920c5cc710ca07b304ba1994ab5f8b003892c8f1d07e411850480f2120", NgxBridge.FEATURE_RAY_RECONSTRUCTION);

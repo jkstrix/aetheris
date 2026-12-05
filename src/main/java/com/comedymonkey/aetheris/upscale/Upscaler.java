@@ -94,6 +94,19 @@ public final class Upscaler implements AutoCloseable {
 	private GpuTexture generationDepth, generationMotion;
 	private GpuFramebuffer generationTarget;
 	private long generationTargets = Long.MIN_VALUE;
+	/**
+	 * What DLSS Ray Reconstruction is told of the surfaces (shaders/upscale/rr_guides.frag) and the camera's matrix it reads
+	 * them with: made only when first asked for, so that with ray reconstruction never switched on nothing of it exists.
+	 */
+	private GpuProgram guidesProgram;
+	private GpuBuffer guidesUniforms;
+	private final ByteBuffer guidesBytes = ByteBuffer.allocateDirect(80).order(ByteOrder.nativeOrder());
+
+	/**
+	 * The G-buffer's layers ray reconstruction's guides are made from (terrain/gbuffer.frag says what each holds), with the
+	 * matrix from clip space to the world round the camera, without the jitter, sixteen numbers column by column.
+	 */
+	public record Surfaces(GpuTexture albedo, GpuTexture normal, GpuTexture material, float[] inverseViewProjection) {}
 
 	public Upscaler(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
@@ -230,6 +243,37 @@ public final class Upscaler implements AutoCloseable {
 			device.pushDebugGroup("upscale: what DLSS is given");
 			device.drawFullscreen(packProgram, target, List.of(new TextureBinding(0, colour, exact), new TextureBinding(1, frame.motion(), exact),
 				new TextureBinding(2, depthTexture, exact)), uniforms);
+			device.popDebugGroup();
+		} finally {
+			scope.close();
+		}
+	}
+
+	/**
+	 * Writes what DLSS Ray Reconstruction is told of the surfaces into three pictures on memory shared with Vulkan
+	 * (shaders/upscale/rr_guides.frag): the diffuse albedo, the specular albedo, and the normals with roughness in alpha.
+	 * Timed with {@link #dlssPack}'s passes, after it.
+	 *
+	 * @param target a framebuffer over those three pictures in that order, at the render size
+	 * @param scene  the world's finished picture in floats, or null for the frame's colour, as {@link #dlssPack} was given
+	 */
+	public void reconstructionGuides(Frame frame, GpuFramebuffer target, GpuTexture scene, Surfaces surfaces) {
+		if (guidesProgram == null) {
+			guidesProgram = program(device, shaders, "upscale/ray reconstruction guides", "upscale/rr_guides.frag");
+			guidesUniforms = device.createBuffer(new BufferDesc("upscale/ray reconstruction's camera", guidesBytes.capacity(), BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+		}
+		GpuTexture colour = scene != null ? scene : importSource(frame.sourceHandle());
+		GpuTexture depthTexture = importDepth(frame.depthHandle());
+		guidesBytes.putFloat(0, frame.renderWidth()).putFloat(4, frame.renderHeight()).putFloat(8, frame.outputWidth()).putFloat(12, frame.outputHeight());
+		for (int i = 0; i < 16; i++)
+			guidesBytes.putFloat(16 + 4 * i, surfaces.inverseViewProjection()[i]);
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			device.writeBuffer(guidesUniforms, 0, guidesBytes);
+			device.pushDebugGroup("upscale: what ray reconstruction is told of the surfaces");
+			device.drawFullscreen(guidesProgram, target, List.of(new TextureBinding(0, surfaces.albedo(), exact), new TextureBinding(1, surfaces.normal(), exact),
+				new TextureBinding(2, surfaces.material(), exact), new TextureBinding(3, colour, exact), new TextureBinding(4, depthTexture, exact)),
+				guidesUniforms);
 			device.popDebugGroup();
 		} finally {
 			scope.close();
@@ -602,6 +646,10 @@ public final class Upscaler implements AutoCloseable {
 			quantiseProgram.close();
 		if (generationProgram != null)
 			generationProgram.close();
+		if (guidesProgram != null) {
+			guidesProgram.close();
+			guidesUniforms.close();
+		}
 		if (outputTarget != null)
 			outputTarget.close();
 		timings.close();

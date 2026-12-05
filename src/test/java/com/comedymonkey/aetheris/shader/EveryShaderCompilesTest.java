@@ -47,6 +47,7 @@ class EveryShaderCompilesTest {
 		// the upscaler and frame generation's packing (upscale.Upscaler), and the motion vectors (terrain.TerrainRenderer)
 		compiles("upscale/temporal.frag", Map.of());
 		compiles("upscale/dlss_pack.frag", Map.of());
+		compiles("upscale/rr_guides.frag", Map.of());
 		compiles("upscale/fg_pack.frag", Map.of());
 		compiles("upscale/motion.frag", Map.of());
 		compiles("upscale/motion_view.frag", Map.of());

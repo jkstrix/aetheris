@@ -74,6 +74,17 @@ class JitterTest {
 	}
 
 	@Test
+	void rayReconstructionIsGivenAtLeastThirtyTwoPhases() {
+		Jitter jitter = new Jitter();
+		jitter.advance(3840, 2560, Jitter.RAY_RECONSTRUCTION_PHASES);
+		assertEquals(32, jitter.phases(), "quality would be 18");
+		jitter.advance(3840, 1280, Jitter.RAY_RECONSTRUCTION_PHASES);
+		assertEquals(72, jitter.phases(), "more where the factor asks for more");
+		jitter.advance(3840, 2560);
+		assertEquals(18, jitter.phases(), "without it, as before");
+	}
+
+	@Test
 	void aChangeOfScaleStartsTheSequenceAgain() {
 		Jitter jitter = new Jitter();
 		for (int frame = 0; frame < 5; frame++)

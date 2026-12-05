@@ -21,6 +21,9 @@ public final class Jitter {
 	/** The fewest phases the sequence ever has (the guide's section 2.2). */
 	static final int LEAST_PHASES = 16;
 
+	/** The fewest phases DLSS Ray Reconstruction is to be given ("at least 32": its integration guide's 3.6). */
+	public static final int RAY_RECONSTRUCTION_PHASES = 32;
+
 	private int phase = -1, phases = LEAST_PHASES;
 	private float pixelX, pixelY;
 
@@ -53,7 +56,12 @@ public final class Jitter {
 	 * render scale takes effect at once; the sequence starts again from its first phase when the number changes.
 	 */
 	public void advance(int outputWidth, int renderWidth) {
-		int wanted = phases(outputWidth, renderWidth);
+		advance(outputWidth, renderWidth, 0);
+	}
+
+	/** As {@link #advance(int, int)}, with never fewer phases than {@code least}. */
+	public void advance(int outputWidth, int renderWidth, int least) {
+		int wanted = Math.max(least, phases(outputWidth, renderWidth));
 		if (wanted != phases) {
 			phases = wanted;
 			phase = -1;

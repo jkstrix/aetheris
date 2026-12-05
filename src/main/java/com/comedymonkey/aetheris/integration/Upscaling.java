@@ -99,7 +99,8 @@ final class Upscaling {
 			jitter.reset();
 			return;
 		}
-		jitter.advance(RenderSize.outputWidth(), RenderSize.renderWidth());
+		// (ray reconstruction asks for at least 32 phases: its guide's 3.6)
+		jitter.advance(RenderSize.outputWidth(), RenderSize.renderWidth(), reconstructionWanted() ? Jitter.RAY_RECONSTRUCTION_PHASES : 0);
 		jitterClipX = jitter.clipX(RenderSize.renderWidth());
 		jitterClipY = jitter.clipY(RenderSize.renderHeight());
 		projection.translateLocal(jitterClipX, jitterClipY, 0);
@@ -214,6 +215,11 @@ final class Upscaling {
 		return false;
 	}
 
+	/** Whether DLSS Ray Reconstruction is asked for in DLSS's place: its setting, with DLSS's (it runs only while rays are traced). */
+	private static boolean reconstructionWanted() {
+		return AetherisConfig.RAY_RECONSTRUCTION.get() && AetherisConfig.DLSS.get();
+	}
+
 	/** Whether DLSS, asked for, is being started aside this frame: the engine's own temporal upscaler stands in for it. */
 	private boolean dlssStarting() {
 		return dlssStarting != null && AetherisConfig.DLSS.get();
@@ -227,7 +233,7 @@ final class Upscaling {
 	 */
 	private boolean dlssFrame(Engine engine, Upscaler.Frame frame, GpuTexture scene, GpuTexture[] made) {
 		try {
-			made[0] = dlss.frame(engine.upscaler(), frame, scene);
+			made[0] = dlss.frame(engine.upscaler(), frame, scene, reconstructionWanted() ? engine.terrainRenderer().reconstructionSurfaces() : null);
 			return true;
 		} catch (RuntimeException | Error e) {
 			dlssRefused = "it failed while running: " + e;
