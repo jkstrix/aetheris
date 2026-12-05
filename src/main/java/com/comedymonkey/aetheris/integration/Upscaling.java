@@ -11,7 +11,9 @@ import com.comedymonkey.aetheris.core.EngineController;
 import com.comedymonkey.aetheris.diag.WholeFrame;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
+import com.comedymonkey.aetheris.upscale.FrameRateTarget;
 import com.comedymonkey.aetheris.upscale.Jitter;
+import com.comedymonkey.aetheris.upscale.RenderScale;
 import com.comedymonkey.aetheris.upscale.Upscaler;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 
@@ -86,7 +88,7 @@ final class Upscaling {
 		boolean drawing = controller != null && controller.drawsTerrain() && mc.level != null;
 		if (drawing) {
 			try {
-				RenderSize.begin(mc, AetherisConfig.RENDER_SCALE.get());
+				RenderSize.begin(mc, renderScale());
 			} catch (RuntimeException | Error e) {
 				RenderSize.stop(mc);
 				controller.fail("setting the world's render size", e);
@@ -213,6 +215,20 @@ final class Upscaling {
 		}
 		LOGGER.warn("DLSS is not in use: {}. Aetheris's own upscaler is used instead", dlssRefused);
 		return false;
+	}
+
+	/** The render scale moved to hold the target frame rate (work list O8), between the upscaler's steps. */
+	private final FrameRateTarget frameRate = new FrameRateTarget();
+	private static final int[] DLSS_STEPS = {RenderScale.QUALITY, RenderScale.BALANCED, RenderScale.PERFORMANCE},
+		AETHERIS_STEPS = {RenderScale.NATIVE, RenderScale.QUALITY, RenderScale.BALANCED, RenderScale.PERFORMANCE}, NO_STEPS = {};
+
+	/**
+	 * The render scale this frame: the player's, or a step below it while the target frame rate is not held (only with an
+	 * upscaler, which the steps are its own; the config is not written).
+	 */
+	private int renderScale() {
+		int[] steps = AetherisConfig.DLSS.get() ? DLSS_STEPS : AetherisConfig.TEMPORAL_UPSCALER.get() ? AETHERIS_STEPS : NO_STEPS;
+		return frameRate.scale(AetherisConfig.TARGET_FRAME_RATE.get(), steps, AetherisConfig.RENDER_SCALE.get(), FrameGenerating.active() ? 2 : 1, System.nanoTime());
 	}
 
 	/** Whether DLSS Ray Reconstruction is asked for in DLSS's place: its setting, with DLSS's (it runs only while rays are traced). */
@@ -360,6 +376,7 @@ final class Upscaling {
 		String upscale = engine == null ? "none" : String.format(Locale.ROOT, "%s (stretch %.3f ms GPU, temporal %.3f ms GPU)", upscaledHow,
 			engine.upscaler().stretchGpuMillis(), engine.upscaler().temporalGpuMillis());
 		return "render " + RenderSize.renderWidth() + "x" + RenderSize.renderHeight() + ", output " + RenderSize.outputWidth() + "x" + RenderSize.outputHeight()
-			+ "; jitter " + shift + "; motion vectors " + motion + "; upscaler " + upscale;
+			+ "; jitter " + shift + "; motion vectors " + motion + "; upscaler " + upscale
+			+ (AetherisConfig.TARGET_FRAME_RATE.get() > 0 ? String.format(Locale.ROOT, "; target %d fps, %.0f shown", AetherisConfig.TARGET_FRAME_RATE.get(), frameRate.measured()) : "");
 	}
 }

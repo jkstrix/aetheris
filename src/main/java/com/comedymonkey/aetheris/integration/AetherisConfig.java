@@ -85,6 +85,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.IntValue DENOISER;
 	// NVIDIA DLSS Ray Reconstruction in place of DLSS and the engine's own denoisers (integration.RayReconstructing)
 	public static final ModConfigSpec.BooleanValue RAY_RECONSTRUCTION;
+	// the frame rate the render scale is moved to hold, 0 for none (upscale.FrameRateTarget; work list O8)
+	public static final ModConfigSpec.IntValue TARGET_FRAME_RATE;
 	// the graphics card the first-launch suggestion was last offered for (integration.settings.SuggestionScreen), empty for none yet
 	public static final ModConfigSpec.ConfigValue<String> SUGGESTED_FOR;
 	/** The game's menus in Aetheris's look (integration.menus.Menus), or the game's own; not the video settings screen, which is always Aetheris's. */
@@ -320,6 +322,10 @@ public final class AetherisConfig {
 			.comment("NVIDIA DLSS Ray Reconstruction: one network that denoises the ray-traced light and brings the picture up to the window's size, in place of DLSS and Aetheris's own denoisers, on NVIDIA RTX cards. Needs dlss and tracedShadows, and a file of NVIDIA's (nvngx_dlssd.dll) in the aetheris/nvidia folder of the game folder; the video settings screen offers to download it.")
 			.translation("aetheris.options.rayReconstruction")
 			.define("rayReconstruction", false);
+		TARGET_FRAME_RATE = builder
+			.comment("A frame rate for Aetheris to hold, in frames shown a second (frame generation's made frames counted), or 0 for none. The render scale is lowered a step at a time when the frames fall short of it and raised again when there is room, between the steps the upscaler offers and never above renderScale, which stays as set; nothing else of the picture changes. Needs dlss or temporalUpscaler.")
+			.translation("aetheris.options.targetFrameRate")
+			.defineInRange("targetFrameRate", 0, 0, 1000);
 		SUGGESTED_FOR = builder
 			.comment("The graphics card (its name and memory) that settings were last suggested for. Settings are suggested again, once, when the card is a different one. Empty: not yet.")
 			.translation("aetheris.configuration.suggestedFor")

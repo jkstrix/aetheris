@@ -42,6 +42,7 @@ import static com.comedymonkey.aetheris.integration.AetherisConfig.SHADOWS;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.SHADOW_DISTANCE;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.SHADOW_RESOLUTION;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.SKY;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.TARGET_FRAME_RATE;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.TEMPORAL_UPSCALER;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.TRACED_BOUNCE;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.TRACED_BOUNCE_RAYS;
@@ -79,6 +80,8 @@ public final class SettingsModel {
 	static final int[] AETHERIS_SCALES = {100, 67, 58, 50}, DLSS_SCALES = {67, 58, 50};
 	/** Far terrain's detail distances, in blocks (FR4): near is coarser and cheaper, far finer. */
 	static final int[] FAR_DETAILS = {192, 384, 768};
+	/** The frame rates a target may be set at, frames a second shown; 0 for none. */
+	static final int[] TARGET_RATES = {0, 60, 90, 120, 144, 165, 200, 240};
 
 	private final List<Setting> settings = new ArrayList<>();
 
@@ -210,9 +213,10 @@ public final class SettingsModel {
 		add(Setting.pinned(here, "renderingMode", Pin.of(choice("aetheris"), ENABLED, true), Pin.of(choice("vanilla"), ENABLED, false)));
 		add(Setting.special(here, "quality", Setting.Kind.QUALITY).gate(SettingsModel::vanilla));
 		add(Setting.special(here, "features", Setting.Kind.FEATURES).gate(SettingsModel::vanilla));
-		// (work list O7's target frame rate: not built yet, shown so the player knows it is coming)
-		add(Setting.choice(here, "targetFrameRate", store -> List.of(off()), store -> 0, (store, choice) -> {})
-			.gate(store -> Text.of(GATE + "notBuilt")));
+		// (work list O8: the render scale moved between the upscaler's steps to hold it, upscale.FrameRateTarget)
+		add(Setting.steps(here, "targetFrameRate", TARGET_FRAME_RATE, TARGET_RATES, rate -> rate == 0 ? off() : Text.of(VALUE + "fps", rate))
+			.gate(SettingsModel::vanilla)
+			.gate(store -> store.get(DLSS) || store.get(TEMPORAL_UPSCALER) ? null : Text.of(GATE + "upscaler")));
 	}
 
 	private void display() {

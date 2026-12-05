@@ -51,8 +51,6 @@ class SettingsModelTest {
 	@Test
 	void everyChoiceReadsBackAsItWasWritten() {
 		for (Setting row : rows(model)) {
-			if (row.id.equals("targetFrameRate"))
-				continue;
 			int count = row.kind == Setting.Kind.CHOICE ? row.choices(new TableStore()).size() : row.kind == Setting.Kind.TOGGLE ? 2 : 0;
 			for (int choice = 0; choice < count; choice++) {
 				TableStore store = new TableStore();
@@ -111,7 +109,7 @@ class SettingsModelTest {
 	void rowsAreGreyedUntilWhatTheyNeedIsOn() {
 		TableStore store = new TableStore();
 		// at the defaults on an RTX 5090, only these are greyed, each for what it waits on
-		Map<String, Text> greyed = Map.of("targetFrameRate", Text.of("aetheris.settings.gate.notBuilt"),
+		Map<String, Text> greyed = Map.of("targetFrameRate", Text.of("aetheris.settings.gate.upscaler"),
 			"lampShadows", Text.of("aetheris.settings.gate.tracedLamps"), "upscalerQuality", Text.of("aetheris.settings.gate.upscaler"),
 			"frameGeneration", Text.of("aetheris.settings.gate.dlss"), "exposureAdjustment", Text.of("aetheris.settings.gate.autoExposure"),
 			"rayReconstruction", Text.of("aetheris.settings.gate.dlss"));
