@@ -566,7 +566,8 @@ the rest are ticked above as done or settled from those records.
   - R-9.1: Veil's shader rewriting order, a question for lane B only, which nothing on this list builds
 - Section 11, later by the owner's decision (brought up to date 2026-12-05):
   - O4, O6, O7 and FR4: done (O4 and O6 built and approved 2026-12-04; O7 and FR4 merged into main in `6ee768d`)
-  - O8: what O7 left open (the slider's positions from the cost table, the target frame rate, FAR16's part 2)
+  - O8: what O7 left open (the slider's positions from the cost table and FAR16's part 2; the target frame rate built
+    2026-12-05 on `claude/ray-reconstruction-micromaps`)
 - After the first release, by the owner's decision: opacity micromaps (item 16) and full DLSS Ray Reconstruction
 
 ### Dedicated server, 2026-12-03: checked
@@ -1248,6 +1249,25 @@ a default without the owner.
     self-test behind `-Daetheris.dlssRayReconstruction` (off; it does nothing else). The plan for the whole of it, with
     costs guessed (about +1 to +1.8 ms at 4K for the same rays, paid back only by cutting rays) and what to measure:
     `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`.
+  - **Full ray reconstruction and the settings** (2026-12-05, branch `claude/ray-reconstruction-micromaps`, at the
+    owner's word; not merged, for the owner's look):
+    - The settings screen: **Denoiser** under Ray tracing (Separate, each kind of light on its own filter as before, the
+      default; Shared, batch 14's shared steadying, now switchable at any frame, `terrain.SharedSteadying`;
+      `-Daetheris.sharedSteadying` still holds it either way), greyed while ray reconstruction runs; **Ray
+      Reconstruction** under Upscaling (off by default; needs DLSS, rays and NVIDIA's `nvngx_dlssd.dll`, offered for
+      download with the player's consent as DLSS's own is) (`a95224d`).
+    - Plan steps 1 and 2: the guides (`upscale/rr_guides.frag`: diffuse albedo, specular albedo by Karis's fit, world
+      normals with roughness), ray reconstruction's feature in DLSS's place, the jitter at 32 phases or more
+      (`45f3597`); given the camera's own turn and projection, split out of the steady view-projection (`6a0c169`).
+    - Plan step 4: while it runs, the sun's, the bounced light's and the lamps' separate passes are built with `RAW`
+      and keep nothing from frame to frame (`terrain.RawRays`); the shared steadying stands aside. Built without `RAW`
+      every file is as before to the character (`SteadyingTest`) (`6a0c169`).
+    - On the card (street, 4K, 67%): in use through both places, 2.8 ms GPU for ray reconstruction, about 98 fps
+      against DLSS's 136; the stills standing still match DLSS's (mean difference 0.2 of 255). Its look in motion is
+      for the owner. The raw passes compile at its first frame (about 0.3 s, once).
+    - Not done: step 3 (ray reconstruction before bloom and the fit, in HDR: a restructure of the frame's end that
+      touches approved looks), step 5 (water and glass guides, the specular hit distance: the bridge takes them, null
+      today), step 6 (a ray budget sweep, then the owner's look).
 - [x] **11. Resampled lamp selection (ReSTIR DI), as a setting** (roadmap item 5) (done 2026-12-03 as LMP8, `-Daetheris.resampledLamps`, off: +18% in the street at night, for the owner's eye)
   - **Now.**
     - Each pixel walks its 8×8 group's lamp list and sends one ray to each lamp it faces (`TS:3824-3979`).
@@ -1691,10 +1711,13 @@ owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`)
     through the optimisation pass we can measure everything and decide what the slider does". Settings that belong on
     it: Light Through Glass, Traced Far Terrain, Lamp Rays, Bounced Light Rays, Faint Lamp Rays, Lamp Distance, Portal
     Crossing, far terrain's detail distance, and the picture changes of section 5.
-  - [ ] **A target frame rate** (not done; a todo at the owner's word, 2026-12-05): the player sets a frame rate and
-    the engine chooses what to give up or generate to hold it (frame generation has its own, `DLSSG.TargetFrameRate`;
-    the render scale and the number of generated frames could follow it). The settings screen's row for it is there,
-    greyed "Not built yet".
+  - [x] **A target frame rate** (a todo at the owner's word, 2026-12-05; built the same night, `d75e2fb`, branch
+    `claude/ray-reconstruction-micromaps`): the row Target frame rate under Upscaling (Off, 60, 90, 120, 144, 165, 200,
+    240 fps shown; needs an upscaler). With an upscaler in use the render scale steps down its own steps (DLSS 67, 58,
+    50; Aetheris's 100, 67, 58, 50) when the frames shown fall 3% short over a second, and back up when the rate scaled
+    by the step's pixels would hold the target with 5% to spare; at most one step down every 2 s and up every 5 s,
+    never above the player's own scale, which the config keeps (`upscale.FrameRateTarget`). Frame generation's made
+    frames count. Nothing else of the picture changes. Unit tested; to be tried in play.
   - [ ] **FAR16's part 2**: coarser far terrain patches for rays, chosen by the slider.
 - [x] **FR4** Far terrain's detail distance on the video screen: today only `-Daetheris.farDetail` (`AetherisClient.java:691`). Belongs with O7. (2026-12-04, branch `claude/settings-screen`: the setting `farDetail`, the row Far terrain detail under World, Near 192 / Normal 384 / Far 768 blocks; `-Daetheris.farDetail` still wins when given)
 - [x] **O4** Styling the Nether. Built 2026-12-04 (N1 to N7, each its own commit) behind the setting Nether Atmosphere,
