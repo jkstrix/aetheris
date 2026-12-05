@@ -77,7 +77,10 @@ public final class SettingsModel {
 	private static final String VALUE = "aetheris.settings.value.";
 
 	/** The render scales offered, best first (upscale.RenderScale's steps): DLSS starts at Quality. */
-	static final int[] AETHERIS_SCALES = {100, 67, 58, 50}, DLSS_SCALES = {67, 58, 50};
+	// (DLSS at 100 is DLAA: NVIDIA's anti-aliasing at the window's size, offered as Native (DLAA))
+	static final int[] AETHERIS_SCALES = {100, 67, 58, 50}, DLSS_SCALES = {100, 67, 58, 50};
+	/** Where DLSS starts when switched on: Quality (native, DLAA, is chosen in the quality row). */
+	static final int DLSS_START = 67;
 	/** Far terrain's detail distances, in blocks (FR4): near is coarser and cheaper, far finer. */
 	static final int[] FAR_DETAILS = {192, 384, 768};
 	/** The frame rates a target may be set at, frames a second shown; 0 for none. */
@@ -283,8 +286,8 @@ public final class SettingsModel {
 					store.withNvidiaFiles(false, () -> {
 						store.set(TEMPORAL_UPSCALER, false);
 						store.set(DLSS, true);
-						if (store.get(RENDER_SCALE) > DLSS_SCALES[0])
-							store.set(RENDER_SCALE, DLSS_SCALES[0]);
+						if (store.get(RENDER_SCALE) > DLSS_START)
+							store.set(RENDER_SCALE, DLSS_START);
 					});
 			}).writes(DLSS, TEMPORAL_UPSCALER, RENDER_SCALE)
 			.gate(SettingsModel::vanilla)
@@ -292,7 +295,7 @@ public final class SettingsModel {
 		add(Setting.choice(here, "upscalerQuality", store -> {
 			List<Text> choices = new ArrayList<>();
 			for (int scale : store.get(DLSS) ? DLSS_SCALES : AETHERIS_SCALES)
-				choices.add(Text.of(VALUE + "scale", choice(scaleName(scale)), scale));
+				choices.add(Text.of(VALUE + "scale", choice(scaleName(scale, store.get(DLSS))), scale));
 			return choices;
 		}, store -> {
 			int[] scales = store.get(DLSS) ? DLSS_SCALES : AETHERIS_SCALES;
@@ -334,7 +337,12 @@ public final class SettingsModel {
 
 	/** A render scale's name: native, quality, balanced, performance (as upscale.RenderScale.stepName). */
 	static String scaleName(int scale) {
-		return scale >= 100 ? "native" : scale >= 67 ? "quality" : scale >= 58 ? "balanced" : "performance";
+		return scaleName(scale, false);
+	}
+
+	/** The name of a step, with DLSS's native step named DLAA. */
+	static String scaleName(int scale, boolean dlss) {
+		return scale >= 100 ? (dlss ? "dlaa" : "native") : scale >= 67 ? "quality" : scale >= 58 ? "balanced" : "performance";
 	}
 
 	private void lighting() {

@@ -263,7 +263,7 @@ public final class AetherisConfig {
 			.translation("aetheris.options.motionVectors")
 			.define("motionVectors", false);
 		RENDER_SCALE = builder
-			.comment("Draw the world at this percentage of the window's width and height and bring it up to the window's size afterwards; the hand and the interface are drawn at the window's size. 100 draws at the window's size, exactly as without this. The named steps are DLSS's: 67 quality, 58 balanced, 50 performance. Without the Temporal Upscaler the picture is stretched smoothly; with it, it is rebuilt from several frames.")
+			.comment("Draw the world at this percentage of the window's width and height and bring it up to the window's size afterwards; the hand and the interface are drawn at the window's size. 100 draws at the window's size, exactly as without this. The named steps are DLSS's: 100 native (DLAA with DLSS), 67 quality, 58 balanced, 50 performance. Without the Temporal Upscaler the picture is stretched smoothly; with it, it is rebuilt from several frames.")
 			.translation("aetheris.options.renderScale")
 			.defineInRange("renderScale", 100, 50, 100);
 		TEMPORAL_UPSCALER = builder

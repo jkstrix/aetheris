@@ -452,7 +452,7 @@ public final class SettingsScreen extends OptionsScreen {
 		int step = scale.value(store);
 		Component upscaling = Component.translatable("aetheris.settings.summary.upscaler", component(upscaler.choices(store).get(chosen)),
 			step < 0 ? Component.translatable("aetheris.settings.custom")
-				: Component.translatable("aetheris.settings.choice." + SettingsModel.scaleName((store.get(AetherisConfig.DLSS) ? SettingsModel.DLSS_SCALES : SettingsModel.AETHERIS_SCALES)[step])));
+				: Component.translatable("aetheris.settings.choice." + SettingsModel.scaleName((store.get(AetherisConfig.DLSS) ? SettingsModel.DLSS_SCALES : SettingsModel.AETHERIS_SCALES)[step], store.get(AetherisConfig.DLSS))));
 		return Component.translatable("aetheris.settings.summary.upscaled", quality, upscaling);
 	}
 

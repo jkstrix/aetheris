@@ -241,6 +241,7 @@
   "aetheris.settings.choice.aetherisTaa": "Aetheris TAA",
   "aetheris.settings.choice.dlss": "NVIDIA DLSS",
   "aetheris.settings.choice.native": "Native",
+  "aetheris.settings.choice.dlaa": "Native (DLAA)",
   "aetheris.settings.choice.quality": "Quality",
   "aetheris.settings.choice.performance": "Performance",
   "aetheris.settings.choice.screenSpace": "Screen-space",

@@ -183,9 +183,12 @@ class SettingsModelTest {
 		upscaler.choose(store, 2);
 		assertTrue(store.get(AetherisConfig.DLSS));
 		assertEquals(67, store.get(AetherisConfig.RENDER_SCALE), "a native scale becomes DLSS Quality");
-		assertEquals(3, quality.choices(store).size(), "DLSS: quality, balanced, performance");
-		assertEquals(0, quality.value(store));
-		quality.choose(store, 2);
+		assertEquals(4, quality.choices(store).size(), "DLSS: native (DLAA), quality, balanced, performance");
+		assertEquals(Text.of("aetheris.settings.value.scale", Text.of("aetheris.settings.choice.dlaa"), 100), quality.choices(store).get(0));
+		assertEquals(1, quality.value(store));
+		quality.choose(store, 0);
+		assertEquals(100, store.get(AetherisConfig.RENDER_SCALE), "native: DLAA");
+		quality.choose(store, 3);
 		assertEquals(50, store.get(AetherisConfig.RENDER_SCALE));
 		model.byId("frameGeneration").choose(store, 1);
 		assertTrue(store.get(AetherisConfig.FRAME_GENERATION));

@@ -224,7 +224,7 @@ final class Upscaling {
 
 	/** The render scale moved to hold the target frame rate (work list O8), between the upscaler's steps. */
 	private final FrameRateTarget frameRate = new FrameRateTarget();
-	private static final int[] DLSS_STEPS = {RenderScale.QUALITY, RenderScale.BALANCED, RenderScale.PERFORMANCE},
+	private static final int[] DLSS_STEPS = {RenderScale.NATIVE, RenderScale.QUALITY, RenderScale.BALANCED, RenderScale.PERFORMANCE},
 		AETHERIS_STEPS = {RenderScale.NATIVE, RenderScale.QUALITY, RenderScale.BALANCED, RenderScale.PERFORMANCE}, NO_STEPS = {};
 
 	/**
