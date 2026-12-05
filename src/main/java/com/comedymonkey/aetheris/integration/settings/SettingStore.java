@@ -33,7 +33,17 @@ public interface SettingStore {
 	 * download what is missing, and runs {@code ready} once they are all there; not at all if the player says no or the
 	 * download fails.
 	 */
-	void withNvidiaFiles(boolean frameGeneration, Runnable ready);
+	default void withNvidiaFiles(boolean frameGeneration, Runnable ready) {
+		withNvidiaFiles(frameGeneration ? NvidiaFiles.FRAME_GENERATION : NvidiaFiles.DLSS, ready);
+	}
+
+	/** Which of NVIDIA's files a feature needs: DLSS's alone, or with frame generation's or ray reconstruction's. */
+	enum NvidiaFiles {
+		DLSS, FRAME_GENERATION, RAY_RECONSTRUCTION
+	}
+
+	/** As {@link #withNvidiaFiles(boolean, Runnable)}, for the files a feature needs. */
+	void withNvidiaFiles(NvidiaFiles feature, Runnable ready);
 
 	/** The performance overlay's mode: 0 hidden, 1 a summary, 2 the full report (DebugOverlay). */
 	int overlay();

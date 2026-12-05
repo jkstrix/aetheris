@@ -309,13 +309,17 @@ public final class ConfigStore implements SettingStore {
 	}
 
 	@Override
-	public void withNvidiaFiles(boolean frameGeneration, Runnable ready) {
+	public void withNvidiaFiles(NvidiaFiles feature, Runnable ready) {
+		boolean frameGeneration = feature == NvidiaFiles.FRAME_GENERATION;
 		List<DlssFiles.Nvidia> needed = new ArrayList<>();
 		if (!frameGeneration || AetherisConfig.DLSS.get())
 			needed.add(DlssFiles.Nvidia.SUPER_RESOLUTION);
 		if (frameGeneration)
 			needed.add(DlssFiles.Nvidia.FRAME_GENERATION);
-		DlssDownloadScreen.open(screen, minecraft.gameDirectory.toPath(), needed, frameGeneration ? "DLSS Frame Generation" : "DLSS", done -> {
+		if (feature == NvidiaFiles.RAY_RECONSTRUCTION)
+			needed.add(DlssFiles.Nvidia.RAY_RECONSTRUCTION);
+		String name = frameGeneration ? "DLSS Frame Generation" : feature == NvidiaFiles.RAY_RECONSTRUCTION ? "DLSS Ray Reconstruction" : "DLSS";
+		DlssDownloadScreen.open(screen, minecraft.gameDirectory.toPath(), needed, name, done -> {
 			if (done)
 				ready.run();
 		});

@@ -4,6 +4,7 @@ import static com.comedymonkey.aetheris.integration.AetherisConfig.AUTO_EXPOSURE
 import static com.comedymonkey.aetheris.integration.AetherisConfig.BLOOM;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.BUILT_IN_PBR;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.CLOUDS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.DENOISER;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.DLSS;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.ENABLED;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.END_ATMOSPHERE;
@@ -33,6 +34,7 @@ import static com.comedymonkey.aetheris.integration.AetherisConfig.PARALLAX_DEPT
 import static com.comedymonkey.aetheris.integration.AetherisConfig.PARALLAX_SHADOWS;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.PORTAL_CROSSING;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.PRESENT_THROUGH_VULKAN;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.RAY_RECONSTRUCTION;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.REFLECTIONS;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.RELIGHT_ENTITIES;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.RENDER_SCALE;
@@ -165,6 +167,11 @@ public final class SettingsModel {
 	/** Whether rays are traced: the setting is on and everything it needs is there. */
 	public static boolean tracing(SettingStore store) {
 		return traced(store) == null;
+	}
+
+	/** Whether DLSS Ray Reconstruction denoises: its setting on, with DLSS and the rays it denoises. */
+	public static boolean rayReconstructing(SettingStore store) {
+		return store.get(RAY_RECONSTRUCTION) && store.get(DLSS) && store.card().dlss() && tracing(store);
 	}
 
 	private static Text farTerrain(SettingStore store) {
@@ -305,6 +312,17 @@ public final class SettingsModel {
 			.gate(SettingsModel::vanilla)
 			.gate(store -> store.card().frameGeneration() ? null : Text.of(GATE + "cardFrameGeneration"))
 			.gate(store -> store.get(DLSS) ? null : Text.of(GATE + "dlss")));
+		// (DLSS Ray Reconstruction: in DLSS's place while the rays are traced; on only once NVIDIA's file of it is there)
+		add(Setting.toggle(here, "rayReconstruction", store -> store.get(RAY_RECONSTRUCTION), (store, on) -> {
+			if (on == 0)
+				store.set(RAY_RECONSTRUCTION, false);
+			else
+				store.withNvidiaFiles(SettingStore.NvidiaFiles.RAY_RECONSTRUCTION, () -> store.set(RAY_RECONSTRUCTION, true));
+		}).writes(RAY_RECONSTRUCTION)
+			.gate(SettingsModel::vanilla)
+			.gate(store -> store.card().dlss() ? null : Text.of(GATE + "cardDlss"))
+			.gate(store -> store.get(DLSS) ? null : Text.of(GATE + "dlss"))
+			.gate(store -> tracing(store) ? null : Text.of(GATE + "tracing")));
 		add(Setting.pinned(here, "motionBlur", Pin.of(off(), MOTION_BLUR, false), Pin.of(choice("low"), MOTION_BLUR, true, MOTION_BLUR_SHUTTER, 25),
 			Pin.of(choice("medium"), MOTION_BLUR, true, MOTION_BLUR_SHUTTER, 50), Pin.of(choice("high"), MOTION_BLUR, true, MOTION_BLUR_SHUTTER, 75))
 			.gate(SettingsModel::vanilla));
@@ -351,6 +369,9 @@ public final class SettingsModel {
 		add(Setting.toggle(here, "glass", TRACED_REFRACTION).gate(SettingsModel::traced));
 		add(Setting.toggle(here, "glassMirrors", GLASS_MIRRORS).gate(SettingsModel::traced)
 			.gate(store -> store.get(REFLECTIONS) && store.get(TRACED_REFLECTIONS) ? null : Text.of(GATE + "tracedReflections")));
+		// (how the traced light is steadied; Ray Reconstruction, while it is in use, denoises in their place)
+		add(Setting.steps(here, "denoiser", DENOISER, new int[] {0, 1}, mode -> choice(mode == 0 ? "separate" : "shared")).gate(SettingsModel::traced)
+			.gate(store -> rayReconstructing(store) ? Text.of(GATE + "rayReconstructing") : null));
 		add(Setting.toggle(here, "tracedFarTerrain", TRACED_FAR_TERRAIN).gate(SettingsModel::traced).gate(SettingsModel::farTerrain));
 		add(Setting.pinned(here, "rayBudget", Pin.of(choice("full"), TRACED_LAMP_RAYS, 1, TRACED_FAINT_LAMPS, 1),
 			Pin.of(choice("balanced"), TRACED_LAMP_RAYS, 1, TRACED_FAINT_LAMPS, 2), Pin.of(choice("fast"), TRACED_LAMP_RAYS, 2, TRACED_FAINT_LAMPS, 1))

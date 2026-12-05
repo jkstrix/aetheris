@@ -81,6 +81,10 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.BooleanValue ITEM_LIGHTS;
 	// glass, ice and other see-through surfaces given mirrored rays of their own (terrain.GlassMirrors; -Daetheris.glassMirrors=false still turns it off)
 	public static final ModConfigSpec.BooleanValue GLASS_MIRRORS;
+	// how the traced answers are steadied over time: 0 each on its own pass, 1 on the shared steadying (terrain.SharedSteadying)
+	public static final ModConfigSpec.IntValue DENOISER;
+	// NVIDIA DLSS Ray Reconstruction in place of DLSS and the engine's own denoisers (integration.RayReconstructing)
+	public static final ModConfigSpec.BooleanValue RAY_RECONSTRUCTION;
 	// the graphics card the first-launch suggestion was last offered for (integration.settings.SuggestionScreen), empty for none yet
 	public static final ModConfigSpec.ConfigValue<String> SUGGESTED_FOR;
 	/** The game's menus in Aetheris's look (integration.menus.Menus), or the game's own; not the video settings screen, which is always Aetheris's. */
@@ -308,6 +312,14 @@ public final class AetherisConfig {
 			.comment("Glass, ice and other see-through surfaces mirror what rays find, as still water does. Needs tracedReflections.")
 			.translation("aetheris.options.glassMirrors")
 			.define("glassMirrors", true);
+		DENOISER = builder
+			.comment("How the ray-traced light is steadied from frame to frame: 0 each kind of light on its own filter (the sun, the lamps, the bounced light), 1 all of them on one shared filter that follows the camera's motion, so less trails behind moving edges. Needs tracedShadows. While rayReconstruction is in use it denoises instead.")
+			.translation("aetheris.options.denoiser")
+			.defineInRange("denoiser", 0, 0, 1);
+		RAY_RECONSTRUCTION = builder
+			.comment("NVIDIA DLSS Ray Reconstruction: one network that denoises the ray-traced light and brings the picture up to the window's size, in place of DLSS and Aetheris's own denoisers, on NVIDIA RTX cards. Needs dlss and tracedShadows, and a file of NVIDIA's (nvngx_dlssd.dll) in the aetheris/nvidia folder of the game folder; the video settings screen offers to download it.")
+			.translation("aetheris.options.rayReconstruction")
+			.define("rayReconstruction", false);
 		SUGGESTED_FOR = builder
 			.comment("The graphics card (its name and memory) that settings were last suggested for. Settings are suggested again, once, when the card is a different one. Empty: not yet.")
 			.translation("aetheris.configuration.suggestedFor")

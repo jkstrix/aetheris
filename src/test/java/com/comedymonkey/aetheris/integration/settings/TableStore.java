@@ -66,7 +66,7 @@ final class TableStore implements SettingStore {
 	}
 
 	@Override
-	public void withNvidiaFiles(boolean frameGeneration, Runnable ready) {
+	public void withNvidiaFiles(NvidiaFiles feature, Runnable ready) {
 		if (!filesRefused)
 			ready.run();
 	}

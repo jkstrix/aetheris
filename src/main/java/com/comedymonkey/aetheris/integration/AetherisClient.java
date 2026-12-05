@@ -645,6 +645,8 @@ public final class AetherisClient {
 		renderer.apply(settings);
 		// (glass's mirrored rays are the tracer's, which reads them where it is drawn: told here, as the renderer is)
 		com.comedymonkey.aetheris.terrain.GlassMirrors.set(AetherisConfig.GLASS_MIRRORS.get());
+		// (and how the rays' answers are steadied, which the rays pick up at the start of the next frame)
+		com.comedymonkey.aetheris.terrain.SharedSteadying.set(AetherisConfig.DENOISER.get() == 1);
 		if (farRecolours != farRecoloursTold) {
 			farRecoloursTold = farRecolours;
 			renderer.farEveryTileChanged();

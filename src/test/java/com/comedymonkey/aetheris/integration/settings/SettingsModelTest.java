@@ -113,7 +113,8 @@ class SettingsModelTest {
 		// at the defaults on an RTX 5090, only these are greyed, each for what it waits on
 		Map<String, Text> greyed = Map.of("targetFrameRate", Text.of("aetheris.settings.gate.notBuilt"),
 			"lampShadows", Text.of("aetheris.settings.gate.tracedLamps"), "upscalerQuality", Text.of("aetheris.settings.gate.upscaler"),
-			"frameGeneration", Text.of("aetheris.settings.gate.dlss"), "exposureAdjustment", Text.of("aetheris.settings.gate.autoExposure"));
+			"frameGeneration", Text.of("aetheris.settings.gate.dlss"), "exposureAdjustment", Text.of("aetheris.settings.gate.autoExposure"),
+			"rayReconstruction", Text.of("aetheris.settings.gate.dlss"));
 		for (Setting row : model.all())
 			assertEquals(greyed.get(row.id), row.gate(store), row.id);
 
@@ -194,6 +195,35 @@ class SettingsModelTest {
 		upscaler.choose(store, 0);
 		assertEquals(100, store.get(AetherisConfig.RENDER_SCALE), "no upscaler, no lowered scale");
 		assertFalse(store.get(AetherisConfig.DLSS));
+	}
+
+	@Test
+	void rayReconstructionNeedsDlssAndRaysAndItsFileAndThenTheDenoiserWaits() {
+		TableStore store = new TableStore();
+		Setting reconstruction = model.byId("rayReconstruction"), denoiser = model.byId("denoiser");
+		assertNull(denoiser.gate(store), "the denoiser is chosen while rays are traced");
+		assertEquals(0, denoiser.value(store), "separate filters by default");
+		denoiser.choose(store, 1);
+		assertEquals(1, store.get(AetherisConfig.DENOISER));
+		model.byId("upscaler").choose(store, 2);
+		assertNull(reconstruction.gate(store), "with DLSS and rays");
+		store.filesRefused = true;
+		reconstruction.choose(store, 1);
+		assertFalse(store.get(AetherisConfig.RAY_RECONSTRUCTION), "not on while NVIDIA's file is missing");
+		store.filesRefused = false;
+		reconstruction.choose(store, 1);
+		assertTrue(store.get(AetherisConfig.RAY_RECONSTRUCTION));
+		assertTrue(SettingsModel.rayReconstructing(store));
+		assertEquals(Text.of("aetheris.settings.gate.rayReconstructing"), denoiser.gate(store), "ray reconstruction denoises instead");
+		store.set(AetherisConfig.TRACED_SHADOWS, false);
+		assertEquals(Text.of("aetheris.settings.gate.tracing"), reconstruction.gate(store));
+		assertFalse(SettingsModel.rayReconstructing(store), "nothing to denoise without rays");
+		store.set(AetherisConfig.TRACED_SHADOWS, true);
+		model.byId("upscaler").choose(store, 1);
+		assertEquals(Text.of("aetheris.settings.gate.dlss"), reconstruction.gate(store));
+		assertNull(denoiser.gate(store), "Aetheris's denoiser again without DLSS");
+		store.card = TableStore.RADEON;
+		assertEquals(Text.of("aetheris.settings.gate.cardDlss"), reconstruction.gate(store));
 	}
 
 	@Test

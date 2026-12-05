@@ -704,7 +704,7 @@ class SteadyingTest {
 	}
 
 	/**
-	 * With every switch of batch 14's steadying off (as they are by default), the sun's shadow and the bounced light are
+	 * With the shared steadying off (the setting Denoiser's default), the sun's shadow and the bounced light are
 	 * steadied by the passes they were steadied by before it, built from their files with no defines, and those files are
 	 * as they were before batch 14 to the character; the lamps' shadows by trace/lamps.comp built with no defines, whose
 	 * lines without STEADY (all the driver compiles of it then) are the file as it was before item 10c to the character;
@@ -712,10 +712,7 @@ class SteadyingTest {
 	 */
 	@Test
 	void withTheSwitchesOffThePassesAreBuiltFromTheFilesAsTheyWereBefore() throws Exception {
-		assertFalse(FrameRays.SHARED_STEADYING, "off unless -Daetheris.sharedSteadying=true");
-		assertFalse(FrameRays.STEADY_SUN);
-		assertFalse(FrameRays.STEADY_BOUNCE);
-		assertFalse(FrameRays.STEADY_LAMPS);
+		assertFalse(SharedSteadying.on(), "off until the setting Denoiser says Shared, or -Daetheris.sharedSteadying=true");
 		assertEquals(golden("trace/lamps.comp"), withoutSteady(shader("trace/lamps.comp")), "trace/lamps.comp without STEADY is as it was before item 10c");
 		assertFalse(FrameRays.BOUNCE_TILE);
 		for (String file : List.of("trace/denoise.frag", "trace/bounce.frag"))
