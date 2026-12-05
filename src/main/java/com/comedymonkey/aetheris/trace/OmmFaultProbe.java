@@ -157,7 +157,6 @@ public final class OmmFaultProbe {
 		}
 		// Before OpacityMicromapSwitch is loaded, which happens on the first VulkanDevice.create.
 		System.setProperty("aetheris.opacityMicromaps", "true");
-		System.setProperty("aetheris.opacityMicromaps.unsafe", "true");
 		Path logFile = Path.of("omm-fault-probe.log").toAbsolutePath();
 		int exit = 1;
 		try (PrintWriter log = new PrintWriter(Files.newBufferedWriter(logFile, StandardCharsets.UTF_8))) {

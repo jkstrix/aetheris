@@ -1635,9 +1635,18 @@ a default without the owner.
       other there). Still for the owner's eye. **Made the rule the same day, at the owner's word:** `ownholes` is
       what `OpacityMicromaps.plan` now does (`RING_ONLY`), both trial switches are out, and `OpacityMicromapsTest`
       holds it (a solid region whose ring is not solid is given the unknown micromap; the level is 6). The whole
-      suite passes. Not run in the game again since the switch came out; the code the two games above ran is the
-      same. Left: whether level 7 is worth its memory (it would need micromaps for fewer regions, those quads with
+      suite passes. **The owner looked (12:11 to 12:16, the check world, micromaps on by the rule with no debug
+      switch: 2,781 regions, level 6, 44.5 MB): "Looks the same."** No device loss in that game either. Left: whether level 7 is worth its memory (it would need micromaps for fewer regions, those quads with
       holes in fact use).
+    - **The hold lifted, 2026-12-05, at the owner's word.** `OpacityMicromapSwitch` no longer asks for
+      `-Daetheris.opacityMicromaps.unsafe` and no longer warns of a lost device: `-Daetheris.opacityMicromaps=true`
+      alone switches them on. Still off by default, and where the paragraph at the head of this item says "Held
+      off" it is history. What stands between this and a player: the indices' shader and the ray shader's text for
+      micromaps are compiled only in a dev run (`ShippedSpirv`), so a released jar asked for them warns and tests
+      quads with holes in the ray shader as before; and they have run on one card and driver only (RTX 5090,
+      621.40). A card that does not offer `VK_EXT_opacity_micromap` is made its device without them
+      (`VulkanDevice.opacityMicromapLevels`). Left as they were: the debug switches (`-Daetheris.omm.debug`), and
+      the build that took 6.3 s in the owner's game where the check's took half a second.
     - **Seen in the same run:** 31 s without a frame on entering the world (11:02:42 to 11:03:13), the
       render thread in `vkCreateComputePipelines` for the traced sun's pipeline (`TracedSun.pipeline`). Whether that is
       a first compile with the micromap extension on, or happens every time, is not known.

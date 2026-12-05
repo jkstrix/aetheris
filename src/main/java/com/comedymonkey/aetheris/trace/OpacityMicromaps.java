@@ -44,8 +44,8 @@ import com.comedymonkey.aetheris.gfx.vk.OpacityMicromapSwitch;
  */
 final class OpacityMicromaps {
 	/**
-	 * Whether opacity micromaps are used: {@code -Daetheris.opacityMicromaps=true}, off by default, and held off until after
-	 * the first release ({@link OpacityMicromapSwitch}, beside the device, which asks for them).
+	 * Whether opacity micromaps are used: {@code -Daetheris.opacityMicromaps=true}, off by default
+	 * ({@link OpacityMicromapSwitch}, beside the device, which asks for them).
 	 */
 	static final boolean ON = OpacityMicromapSwitch.ON;
 
