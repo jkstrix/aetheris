@@ -8,6 +8,8 @@ version = "${mod_version}"
 displayName = "${mod_name}"
 authors = "${mod_authors}"
 description = '''${mod_description}'''
+# The built-in PBR maps are SPBR's, GPL-3.0, credited here and in the resource pack screen (integration.material.BuiltInPbr)
+credits = "Built-in PBR maps: SPBR by ShulkerSakura, based on Vanilla Normals Renewed by Poudingue (GPL-3.0, github.com/ShulkerSakura/SPBR)"
 # The mod's icon in the Mods screen, at the root of the resources (the project pages' 512 px copy is docs/branding)
 logoFile = "aetheris_logo.png"
 
