@@ -44,6 +44,11 @@ interface DevHooks {
 		return List.of("trace spike: not in this build (it is a dev run's tool)");
 	}
 
+	/** While opacity micromaps are debugged: the smallest scene that uses them, as lines for the start-up check, when asked for. */
+	default List<String> ommRepro(VulkanDevice vulkan) {
+		return List.of("micromap repro: not in this build (it is a dev run's tool)");
+	}
+
 	private static DevHooks find() {
 		try {
 			return (DevHooks) Class.forName(DEV_TOOLS).getDeclaredConstructor().newInstance();

@@ -37,7 +37,7 @@ public final class McHost implements HostEnvironment {
 		if (report.available() && report.memorySharing()) {
 			// (once a card and driver build: see CheckPass; the trace spike runs inside the check, so it forces it)
 			java.nio.file.Path passFile = Minecraft.getInstance().gameDirectory.toPath().resolve(AetherisClient.MOD_ID).resolve("cross-api-check.txt");
-			boolean forced = com.comedymonkey.aetheris.gfx.vk.CheckPass.forced() || Boolean.getBoolean("aetheris.devTraceSpike");
+			boolean forced = com.comedymonkey.aetheris.gfx.vk.CheckPass.forced() || Boolean.getBoolean("aetheris.devTraceSpike") || Boolean.getBoolean("aetheris.devOmmRepro");
 			if (!forced && com.comedymonkey.aetheris.gfx.vk.CheckPass.passedBefore(passFile, report.checkKey()))
 				lines.add("sharing with Vulkan: passed before on this card and driver, not run again (-Daetheris.crossApiCheck=always runs it)");
 			else {

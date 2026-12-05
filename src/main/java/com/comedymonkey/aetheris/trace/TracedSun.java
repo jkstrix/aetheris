@@ -905,13 +905,24 @@ public final class TracedSun implements SunTracer {
 				+ (RayScene.DBG.contains("ext") ? "\t\t| (holesCountFrom < -1.0 ? gl_RayFlagsForceOpacityMicromap2StateEXT : 0u)\n" : "")
 				+ (RayScene.DBG.contains("noflag") ? "\t\t, mask, from, queryFrom,\n" :"\t\t| (holesCountFrom > queryFrom ? gl_RayFlagsNoOpaqueEXT : 0u), mask, from, queryFrom,\n"));
 		if (RayScene.DBG.contains("nocond"))
-			return text;
-		return replacedOnce(text,
+			return withoutFirstHit(text);
+		return withoutFirstHit(replacedOnce(text,
 			"\t\t\tif (rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom && solidThere(query, marks)",
 			RayScene.DBG.contains("noread") ? "\t\t\tif ((marks = 0u, true)"
 			: RayScene.DBG.contains("eps") ?"\t\t\tif ((rayQueryGetIntersectionTEXT(query, false) < holesCountFrom ? (marks = 0u, rayQueryGetIntersectionTEXT(query, false) > queryFrom + 0.05) : solidThere(query, marks))"
 			: RayScene.DBG.contains("confirmall") ?"\t\t\tif ((rayQueryGetIntersectionTEXT(query, false) < holesCountFrom ? (marks = 0u, true) : solidThere(query, marks))"
-			: "\t\t\tif ((rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom || !holedCandidate(query)) && solidThere(query, marks)");
+			: "\t\t\tif ((rayQueryGetIntersectionTEXT(query, false) >= holesCountFrom || !holedCandidate(query)) && solidThere(query, marks)"));
+	}
+
+	/**
+	 * While opacity micromaps are debugged ({@code -Daetheris.omm.debug=noterminate}): every query made without
+	 * TerminateOnFirstHit, so that a query that confirms a candidate goes on to the nearest, to tell whether the fault
+	 * is in stopping a query at a confirmed hit in a structure with micromaps. The answers (blocked or not) stay the same.
+	 */
+	private static String withoutFirstHit(String text) {
+		if (!RayScene.DBG.contains("noterminate"))
+			return text;
+		return text.replace("gl_RayFlagsTerminateOnFirstHitEXT | ", "").replace("gl_RayFlagsTerminateOnFirstHitEXT\n", "0u\n");
 	}
 
 	/**

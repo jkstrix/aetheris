@@ -48,4 +48,9 @@ final class DevTools implements DevHooks {
 	public List<String> traceSpike(VulkanDevice vulkan, int width, int height) {
 		return TraceSpike.run(vulkan, width, height);
 	}
+
+	@Override
+	public List<String> ommRepro(VulkanDevice vulkan) {
+		return com.comedymonkey.aetheris.trace.OmmRepro.run(vulkan);
+	}
 }

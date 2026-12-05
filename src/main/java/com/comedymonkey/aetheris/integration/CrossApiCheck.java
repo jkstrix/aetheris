@@ -81,6 +81,9 @@ final class CrossApiCheck {
 			// -Daetheris.devTraceSpike=true measures what ray tracing terrain would cost here (trace.TraceSpike, a dev run's)
 			if (Boolean.getBoolean("aetheris.devTraceSpike"))
 				lines.addAll(DevHooks.HOOKS.traceSpike(vulkan, 3840, 2160));
+			// -Daetheris.devOmmRepro=true: the smallest scene with opacity micromaps, while they are debugged (trace.OmmRepro)
+			if (Boolean.getBoolean("aetheris.devOmmRepro"))
+				lines.addAll(DevHooks.HOOKS.ommRepro(vulkan));
 			String error = Gl46Sharing.pendingError();
 			if (error != null)
 				lines.add("sharing with Vulkan: OpenGL raised error " + error);

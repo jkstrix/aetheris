@@ -93,7 +93,8 @@ final class MicromapArray {
 			VkMicromapBuildInfoEXT.Buffer info = VkMicromapBuildInfoEXT.calloc(1, stack);
 			info.get(0).sType$Default()
 				.type(VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT)
-				.flags(VK_BUILD_MICROMAP_PREFER_FAST_TRACE_BIT_EXT)
+				// (-Daetheris.omm.debug=fastbuild: built for a fast build, which the driver lays out otherwise)
+				.flags(RayScene.DBG.contains("fastbuild") ? VK_BUILD_MICROMAP_PREFER_FAST_BUILD_BIT_EXT : VK_BUILD_MICROMAP_PREFER_FAST_TRACE_BIT_EXT)
 				.mode(VK_BUILD_MICROMAP_MODE_BUILD_EXT)
 				.pUsageCounts(usage)
 				.triangleArrayStride(8);
@@ -101,12 +102,18 @@ final class MicromapArray {
 			info.get(0).triangleArray().deviceAddress(triangles.deviceAddress());
 			VkMicromapBuildSizesInfoEXT sizes = VkMicromapBuildSizesInfoEXT.calloc(stack).sType$Default();
 			vkGetMicromapBuildSizesEXT(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info.get(0), sizes);
-			storage = buffers.make("traced light: opacity micromaps", sizes.micromapSize(), VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+			// (-Daetheris.omm.debug=guard: the storage 64 MB larger and the micromap placed after that, to tell whether something
+			// outside the micromaps writes over the start of their memory)
+			long guard = RayScene.DBG.contains("guard") ? 64L << 20 : 0;
+			// (-Daetheris.omm.debug=tail: the micromap made twice its size and 64 MB more, in storage as large, to tell
+			// whether the card reads past the size it asked for)
+			long size = RayScene.DBG.contains("tail") ? sizes.micromapSize() * 2 + (64L << 20) : sizes.micromapSize();
+			storage = buffers.make("traced light: opacity micromaps", size + guard, VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
 				false);
 			scratch = buffers.make("traced light: opacity micromaps' build scratch", sizes.buildScratchSize() + 256,
 				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
 			LongBuffer made = stack.mallocLong(1);
-			int result = vkCreateMicromapEXT(device, VkMicromapCreateInfoEXT.calloc(stack).sType$Default().buffer(storage.handle()).offset(0).size(sizes.micromapSize())
+			int result = vkCreateMicromapEXT(device, VkMicromapCreateInfoEXT.calloc(stack).sType$Default().buffer(storage.handle()).offset(guard).size(size)
 				.type(VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT), null, made);
 			if (result != VK_SUCCESS)
 				throw new IllegalStateException("Vulkan error " + result + " while making the opacity micromaps");
