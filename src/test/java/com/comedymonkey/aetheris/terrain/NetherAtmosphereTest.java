@@ -77,8 +77,9 @@ class NetherAtmosphereTest {
 		"src/main/resources/assets/aetheris/shaders/lib/rift.glsl", "99a8ce32c9996111522b00266b7697c74d4d085280a827469492d082ac564532",
 		"src/main/resources/assets/aetheris/shaders/lib/endvoid.glsl", "6ef5235fe628d51decf2bfe41d832f7d9277eff3b0fd2b85d0ba2ba7efeddb44",
 		"src/main/resources/assets/aetheris/shaders/crossing/crossing.frag", "f25585917776a3ca4e1a268224227e841d0f58397a4cdc57fd43efca5a5967da",
-		// (changed on 2026-12-05 for ice alone, at the owner's asking: the light the rays let through it; lava in mirrors as it was)
-		"src/main/resources/assets/aetheris/shaders/vk/traced_light.comp", "39e48e7895dd83057e8cccb4d19f2706e9ed8662dc887b1ebc8ec0a0f4c4587e",
+		// (changed on 2026-12-05 for ice alone, at the owner's asking: the light the rays let through it; and for the mirrored rays'
+		// distance in their alpha beside the 1 every reader takes, for DLSS Ray Reconstruction: lava in mirrors as it was)
+		"src/main/resources/assets/aetheris/shaders/vk/traced_light.comp", "b8b2c2d94ae68467088cd7f9b3d99da642d6837ced9b416343baff974daa285a",
 		"src/main/java/com/comedymonkey/aetheris/integration/RiftParticles.java", "87aebb3634048485318a8d458fe8c9b3157fcf26b79f308be57e25ada56e31b0",
 		"src/main/java/com/comedymonkey/aetheris/integration/terrain/LavaFalls.java", "4a84bd8e80a708d698e936f8417fefcd5bf0c535a1d3cdbde95052a0769c46e5",
 		"src/main/java/com/comedymonkey/aetheris/integration/VoidParticles.java", "2c9e8022e836beeb5e0eb850ca74955d30eaf5418d0eae6f74553b1d69114d78");

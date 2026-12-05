@@ -2401,7 +2401,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		turn.get(worldToView);
 		// (the projection is what is left of the whole once the turn is taken out: the turn's inverse is its transpose)
 		new Matrix4f(viewProjection).mul(new Matrix4f(turn).transpose()).get(viewToClip);
-		return new com.comedymonkey.aetheris.upscale.Upscaler.Surfaces(targets.albedo, targets.normal, targets.material, inverse, worldToView, viewToClip);
+		// (and the mirrored rays' answers with how far each went, and the see-through depth under which none is given: RR plan step 5)
+		return new com.comedymonkey.aetheris.upscale.Upscaler.Surfaces(targets.albedo, targets.normal, targets.material, inverse, worldToView, viewToClip,
+			rays.tracedMirror(), rays.tracedMirror() != null ? rays.waterDepth() : null);
 	}
 
 	/**

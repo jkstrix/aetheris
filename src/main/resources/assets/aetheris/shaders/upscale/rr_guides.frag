@@ -10,6 +10,14 @@
 // ray reconstruction takes it as lit evenly and keeps its detail, with no specular part, a normal towards the camera and
 // roughness 1. The sky has a mid grey albedo, no specular part and no normal, as the guide asks.
 //
+// The specular hit distance (RR guide 3.4.9; RR plan step 5), in a fourth picture: how far the pixel's mirrored ray went
+// before it met something, in blocks, as the tracer gives it beside its answer (vk/traced_light.comp, mirrored: 1 + blocks
+// / 8192 in alpha), so ray reconstruction moves a reflection by where the mirrored thing is, not with the surface. Given
+// only where the ray started from the surface the G-buffer holds, which the depth and motion ray reconstruction is given
+// are of: under water, glass or ice (the nearest see-through surface, trace/water.frag and trace/seethrough.frag) the ray
+// started from that surface instead, and nothing is said of it. Where nothing is known, and for a ray that went into the
+// sky, the sky's 65504: what is mirrored there moves as what is far off does.
+//
 // The pictures keep OpenGL's rows, as dlss_pack.frag's do.
 
 layout(std140, binding = 0) uniform Guides {
@@ -17,6 +25,8 @@ layout(std140, binding = 0) uniform Guides {
 	vec4 uSizes;
 	// from clip space to the world round the camera (the camera at the origin), without the jitter
 	mat4 uInverseViewProjection;
+	// x: 1 where there are mirrored rays' answers this frame, y: 1 where there is a see-through depth
+	vec4 uHave;
 };
 
 layout(binding = 0) uniform sampler2D uAlbedo;
@@ -24,10 +34,30 @@ layout(binding = 1) uniform sampler2D uNormal;
 layout(binding = 2) uniform sampler2D uMaterial;
 layout(binding = 3) uniform sampler2D uColour;
 layout(binding = 4) uniform sampler2D uDepth;
+// the tracer's answers to the mirrored rays, how far each went in alpha; the depth of the nearest see-through surface
+layout(binding = 5) uniform sampler2D uMirrored;
+layout(binding = 6) uniform sampler2D uSeeThrough;
 
 layout(location = 0) out vec4 oDiffuse;
 layout(location = 1) out vec4 oSpecular;
 layout(location = 2) out vec4 oNormal;
+layout(location = 3) out float oHitDistance;
+
+// the sky's hit distance, and what is given where none is known (RR guide 3.4.9)
+const float NO_HIT = 65504.0;
+
+// How far the pixel's mirrored ray went, where it started from the G-buffer's surface and met something; else NO_HIT.
+float hitDistance(ivec2 at, float depth) {
+	if (uHave.x < 0.5)
+		return NO_HIT;
+	if (uHave.y > 0.5) {
+		float seeThrough = texelFetch(uSeeThrough, at, 0).r;
+		if (seeThrough < 1.0 && seeThrough <= depth + 1.0e-6)
+			return NO_HIT;
+	}
+	float answer = texelFetch(uMirrored, at, 0).a;
+	return answer > 0.5 && answer < 1.5 ? max(answer - 1.0, 0.0) * 8192.0 : NO_HIT;
+}
 
 // The normal stored as two numbers, octahedral (as lib/terrain_frame.glsl's unpackNormal).
 vec3 unpackNormal(vec2 e) {
@@ -71,6 +101,7 @@ void main() {
 		oDiffuse = vec4(0.0);
 		oSpecular = vec4(0.0);
 		oNormal = vec4(0.0);
+		oHitDistance = 0.0;
 		return;
 	}
 	float depth = texelFetch(uDepth, at, 0).r;
@@ -78,6 +109,7 @@ void main() {
 		oDiffuse = vec4(0.5, 0.5, 0.5, 1.0);
 		oSpecular = vec4(0.0);
 		oNormal = vec4(0.0);
+		oHitDistance = NO_HIT;
 		return;
 	}
 	// the way from the camera to the pixel, in the world
@@ -90,6 +122,7 @@ void main() {
 		oDiffuse = vec4(clamp(colour / max(max(colour.r, max(colour.g, colour.b)), 1.0), 0.0, 1.0), 1.0);
 		oSpecular = vec4(0.0);
 		oNormal = vec4(-toPixel, 1.0);
+		oHitDistance = NO_HIT;
 		return;
 	}
 	vec3 base = pow(albedo.rgb, vec3(2.2));
@@ -102,4 +135,5 @@ void main() {
 	oDiffuse = vec4(metal ? vec3(0.0) : base, 1.0);
 	oSpecular = vec4(clamp(f0 * brdf.x + brdf.y, 0.0, 1.0), 1.0);
 	oNormal = vec4(normal, roughness);
+	oHitDistance = hitDistance(at, depth);
 }

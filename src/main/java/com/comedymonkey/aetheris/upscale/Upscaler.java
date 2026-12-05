@@ -100,15 +100,19 @@ public final class Upscaler implements AutoCloseable {
 	 */
 	private GpuProgram guidesProgram;
 	private GpuBuffer guidesUniforms;
-	private final ByteBuffer guidesBytes = ByteBuffer.allocateDirect(80).order(ByteOrder.nativeOrder());
+	private final ByteBuffer guidesBytes = ByteBuffer.allocateDirect(96).order(ByteOrder.nativeOrder());
 
 	/**
 	 * The G-buffer's layers ray reconstruction's guides are made from (terrain/gbuffer.frag says what each holds), with the
 	 * matrix from clip space to the world round the camera, without the jitter, and the two that make it, the camera's
 	 * turn (world round the camera to view) and its projection (view to clip), as ray reconstruction is given them: each
-	 * sixteen numbers column by column.
+	 * sixteen numbers column by column. And for the specular hit distance (RR plan step 5): the tracer's answers to this
+	 * frame's mirrored rays (vk/traced_light.comp, mirrored: how far each went, in alpha), and the depth of the nearest
+	 * see-through surface (water, glass, ice: trace/water.frag and trace/seethrough.frag draw it), under which no distance is
+	 * given; each null where there is none this frame.
 	 */
-	public record Surfaces(GpuTexture albedo, GpuTexture normal, GpuTexture material, float[] inverseViewProjection, float[] worldToView, float[] viewToClip) {}
+	public record Surfaces(GpuTexture albedo, GpuTexture normal, GpuTexture material, float[] inverseViewProjection, float[] worldToView, float[] viewToClip,
+		GpuTexture mirrored, GpuTexture seeThrough) {}
 
 	public Upscaler(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
@@ -252,11 +256,12 @@ public final class Upscaler implements AutoCloseable {
 	}
 
 	/**
-	 * Writes what DLSS Ray Reconstruction is told of the surfaces into three pictures on memory shared with Vulkan
-	 * (shaders/upscale/rr_guides.frag): the diffuse albedo, the specular albedo, and the normals with roughness in alpha.
+	 * Writes what DLSS Ray Reconstruction is told of the surfaces into four pictures on memory shared with Vulkan
+	 * (shaders/upscale/rr_guides.frag): the diffuse albedo, the specular albedo, the normals with roughness in alpha, and the
+	 * specular hit distance.
 	 * Timed with {@link #dlssPack}'s passes, after it.
 	 *
-	 * @param target a framebuffer over those three pictures in that order, at the render size
+	 * @param target a framebuffer over those four pictures in that order, at the render size
 	 * @param scene  the world's finished picture in floats, or null for the frame's colour, as {@link #dlssPack} was given
 	 */
 	public void reconstructionGuides(Frame frame, GpuFramebuffer target, GpuTexture scene, Surfaces surfaces) {
@@ -269,12 +274,17 @@ public final class Upscaler implements AutoCloseable {
 		guidesBytes.putFloat(0, frame.renderWidth()).putFloat(4, frame.renderHeight()).putFloat(8, frame.outputWidth()).putFloat(12, frame.outputHeight());
 		for (int i = 0; i < 16; i++)
 			guidesBytes.putFloat(16 + 4 * i, surfaces.inverseViewProjection()[i]);
+		// (whether there are mirrored rays' answers, and a see-through depth, this frame)
+		guidesBytes.putFloat(80, surfaces.mirrored() != null ? 1 : 0).putFloat(84, surfaces.seeThrough() != null ? 1 : 0).putFloat(88, 0).putFloat(92, 0);
 		GfxDevice.StateScope scope = device.preserveState();
 		try {
 			device.writeBuffer(guidesUniforms, 0, guidesBytes);
 			device.pushDebugGroup("upscale: what ray reconstruction is told of the surfaces");
 			device.drawFullscreen(guidesProgram, target, List.of(new TextureBinding(0, surfaces.albedo(), exact), new TextureBinding(1, surfaces.normal(), exact),
-				new TextureBinding(2, surfaces.material(), exact), new TextureBinding(3, colour, exact), new TextureBinding(4, depthTexture, exact)),
+				new TextureBinding(2, surfaces.material(), exact), new TextureBinding(3, colour, exact), new TextureBinding(4, depthTexture, exact),
+				// (where there is none, a picture that is bound, never read: the numbers above say so)
+				new TextureBinding(5, surfaces.mirrored() != null ? surfaces.mirrored() : colour, exact),
+				new TextureBinding(6, surfaces.seeThrough() != null ? surfaces.seeThrough() : depthTexture, exact)),
 				guidesUniforms);
 			device.popDebugGroup();
 		} finally {

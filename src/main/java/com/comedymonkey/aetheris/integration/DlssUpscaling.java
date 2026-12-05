@@ -103,7 +103,7 @@ final class DlssUpscaling implements AutoCloseable {
 	/** Whether ray reconstruction ran in the last frame (terrain.RawRays). */
 	private boolean reconstructed;
 	/** What ray reconstruction is told of the surfaces, at the render size, and the framebuffer that writes them; made with its first frame. */
-	private DeviceLink.SharedTexture diffuse, specular, normals;
+	private DeviceLink.SharedTexture diffuse, specular, normals, hitDistance;
 	private GpuFramebuffer guidesTarget;
 	private DlssQuality quality;
 	private int renderWidth, renderHeight, outputWidth, outputHeight;
@@ -377,7 +377,8 @@ final class DlssUpscaling implements AutoCloseable {
 			if (reconstruct) {
 				try {
 					reconstructing.evaluate(Dlss.View.of(colour.onSecond()), Dlss.View.of(depth.onSecond()), Dlss.View.of(motion.onSecond()), Dlss.View.of(output.onSecond()),
-						new RayReconstruction.Guides(Dlss.View.of(diffuse.onSecond()), Dlss.View.of(specular.onSecond()), Dlss.View.of(normals.onSecond()), null, null, null),
+						new RayReconstruction.Guides(Dlss.View.of(diffuse.onSecond()), Dlss.View.of(specular.onSecond()), Dlss.View.of(normals.onSecond()), null,
+							Dlss.View.of(hitDistance.onSecond()), null),
 						surfaces.worldToView(), surfaces.viewToClip(), frame.jitterPixelX(), frame.jitterPixelY(), 1, 1, 0, frame.reset() || fresh);
 					reconstructed = true;
 				} catch (RuntimeException e) {
@@ -489,8 +490,11 @@ final class DlssUpscaling implements AutoCloseable {
 		specular = link.createSharedTexture(TextureDesc.of("DLSS Ray Reconstruction: specular albedo", madeRenderWidth, madeRenderHeight, TextureFormat.RGBA8, MemoryCategory.FRAME));
 		normals = link.createSharedTexture(TextureDesc.of("DLSS Ray Reconstruction: normals and roughness", madeRenderWidth, madeRenderHeight, TextureFormat.RGBA16F,
 			MemoryCategory.FRAME));
+		// (how far each pixel's mirrored ray went, in blocks: RR guide 3.4.9)
+		hitDistance = link.createSharedTexture(TextureDesc.of("DLSS Ray Reconstruction: specular hit distance", madeRenderWidth, madeRenderHeight, TextureFormat.R32F,
+			MemoryCategory.FRAME));
 		guidesTarget = gfx.createFramebuffer(new FramebufferDesc("DLSS Ray Reconstruction: what it is told of the surfaces", List.of(diffuse.onDrawing(), specular.onDrawing(),
-			normals.onDrawing()), null));
+			normals.onDrawing(), hitDistance.onDrawing()), null));
 	}
 
 	private void closeGuides() {
@@ -499,10 +503,10 @@ final class DlssUpscaling implements AutoCloseable {
 			guidesTarget = null;
 			quietly("ray reconstruction's guides' framebuffer", closing::close);
 		}
-		for (DeviceLink.SharedTexture each : new DeviceLink.SharedTexture[] {diffuse, specular, normals})
+		for (DeviceLink.SharedTexture each : new DeviceLink.SharedTexture[] {diffuse, specular, normals, hitDistance})
 			if (each != null)
 				quietly("a shared picture", each::close);
-		diffuse = specular = normals = null;
+		diffuse = specular = normals = hitDistance = null;
 	}
 
 	/** Every picture handed to Vulkan with ray reconstruction: DLSS's and the guides. */
@@ -511,6 +515,7 @@ final class DlssUpscaling implements AutoCloseable {
 		handed.add(diffuse);
 		handed.add(specular);
 		handed.add(normals);
+		handed.add(hitDistance);
 		return handed;
 	}
 
