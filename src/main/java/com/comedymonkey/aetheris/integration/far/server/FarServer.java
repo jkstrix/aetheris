@@ -477,7 +477,10 @@ public final class FarServer {
 			running.serving.leave(event.getEntity().getUUID());
 	}
 
-	/** A chunk the game has saved: it has changed since it was last saved, and is captured once it has been left alone a while (FG5). */
+	/**
+	 * A chunk the game has saved: it has changed since it was last saved, and is captured once it has been left alone a
+	 * while (FG5). The save the game makes of a chunk it is unloading comes after the unload, and is not waited on.
+	 */
 	private static void onChunkSaved(ChunkDataEvent.Save event) {
 		capture(event.getLevel(), event.getChunk(), false);
 	}
@@ -498,6 +501,9 @@ public final class FarServer {
 
 	/** A chunk loaded from disk that the store has never seen, or knows only roughly: worlds that existed before the mod fill in as they are visited. */
 	private static void onChunkLoaded(ChunkEvent.Load event) {
+		FarServer running = current;
+		if (running != null && event.getLevel() instanceof ServerLevel)
+			running.pending.loaded();
 		capture(event.getLevel(), event.getChunk(), true);
 	}
 

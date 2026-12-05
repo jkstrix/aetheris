@@ -195,4 +195,80 @@ class ServerCapturePendingTest {
 		assertEquals(0, pending.size());
 		assertEquals(List.of(false), onlyIfMissing.stream().distinct().toList(), "captured again whether or not the store holds a tile");
 	}
+
+	/**
+	 * The game says a chunk is being unloaded and then saves it: that save is of a chunk already gone, and is not kept
+	 * waiting (a pregeneration lets go of a chunk after every one it makes).
+	 */
+	@Test
+	void theSaveThatFollowsAnUnloadIsNotWaitedOn() {
+		ServerCapturePending<Long> pending = new ServerCapturePending<>();
+		Game game = new Game();
+		for (int i = 0; i < 1000; i++) {
+			long chunk = ChunkPos.asLong(i, 0);
+			pending.unloaded(game, Level.OVERWORLD, chunk, chunk);
+			pending.saved(Level.OVERWORLD, chunk);
+		}
+		assertEquals(0, pending.size(), "nothing kept for chunks let go of");
+		assertEquals(List.of(), game.captured);
+	}
+
+	@Test
+	void aSaveOfAnotherChunkOrALaterSaveIsStillWaitedOn() {
+		ServerCapturePending<Long> pending = new ServerCapturePending<>();
+		Game game = new Game();
+		game.loaded.add(B);
+		pending.unloaded(game, Level.OVERWORLD, A, A);
+		pending.saved(Level.OVERWORLD, B);
+		assertEquals(1, pending.size(), "another chunk's save waits as before");
+		pending.unloaded(game, Level.OVERWORLD, A, A);
+		pending.saved(Level.NETHER, A);
+		assertEquals(2, pending.size(), "the same place in another dimension waits as before");
+		pending.unloaded(game, Level.OVERWORLD, A, A);
+		pending.loaded();
+		game.loaded.add(A);
+		pending.saved(Level.OVERWORLD, A);
+		assertEquals(3, pending.size(), "a chunk loaded again since and then saved waits as before");
+		ticks(pending, game, ServerCapturePending.QUIET_TICKS + 1);
+		assertEquals(Set.of(A, B), new HashSet<>(game.captured), "the loaded ones captured when quiet");
+	}
+
+	@Test
+	void anUnloadHeardInAnEarlierTickDoesNotSwallowASave() {
+		ServerCapturePending<Long> pending = new ServerCapturePending<>();
+		Game game = new Game();
+		pending.unloaded(game, Level.OVERWORLD, A, A);
+		ticks(pending, game, 1);
+		game.loaded.add(A);
+		pending.saved(Level.OVERWORLD, A);
+		assertEquals(1, pending.size());
+	}
+
+	/** Chunks let go of while waiting are dropped even while capture is saturated, and quickly, without counting against the few a tick. */
+	@Test
+	void unloadedWaitingChunksAreDroppedWhileCaptureIsSaturated() {
+		ServerCapturePending<Long> pending = new ServerCapturePending<>();
+		Game game = new Game();
+		for (int i = 0; i < 5000; i++)
+			pending.saved(Level.OVERWORLD, ChunkPos.asLong(i, 0));
+		game.refuse = true; // saturated throughout
+		ticks(pending, game, ServerCapturePending.QUIET_TICKS + 5000 / 256 + 2);
+		assertEquals(0, pending.size(), "every chunk that is no longer loaded let go of");
+		assertEquals(List.of(), game.captured);
+	}
+
+	@Test
+	void loadedWaitingChunksWaitWhileCaptureIsSaturated() {
+		ServerCapturePending<Long> pending = new ServerCapturePending<>();
+		Game game = new Game();
+		game.loaded.add(A);
+		pending.saved(Level.OVERWORLD, A);
+		game.refuse = true;
+		ticks(pending, game, ServerCapturePending.QUIET_TICKS + 10);
+		assertEquals(1, pending.size(), "kept until capture has room");
+		game.refuse = false;
+		ticks(pending, game, 1);
+		assertEquals(List.of(A), game.captured);
+		assertEquals(0, pending.size());
+	}
 }

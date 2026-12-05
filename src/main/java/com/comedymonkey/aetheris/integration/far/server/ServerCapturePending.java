@@ -35,6 +35,11 @@ final class ServerCapturePending<C> {
 	/** Captures refused for the moment are offered again at once on the next tick, and given this long at most. */
 	private static final int RETRY_LONGEST_TICKS = 200;
 	private static final int CHUNKS_A_TICK = 6;
+	/**
+	 * Waiting chunks looked at in a tick, at least: those found unloaded are let go of at once and not counted against
+	 * {@link #CHUNKS_A_TICK}, so a pregeneration's many chunks that were let go of meanwhile clear quickly.
+	 */
+	private static final int LOOKS_A_TICK = 256;
 	/** Unloaded chunks whose capture was refused, kept to be offered again; beyond this the oldest is given up. */
 	private static final int UNLOADED_KEPT = 256;
 
@@ -65,12 +70,26 @@ final class ServerCapturePending<C> {
 	private final ArrayDeque<Unloaded<C>> unloaded = new ArrayDeque<>();
 	private final LongArrayList again = new LongArrayList();
 	private long tick;
+	/**
+	 * The chunk whose unloading was heard last, until the next save, load or tick. The game says a chunk is being
+	 * unloaded and then saves it (ChunkMap.scheduleUnload: ChunkEvent.Unload, then save), so the save that follows an
+	 * unload is of a chunk already gone: waiting for its quiet period would only fill {@link #saved} with chunks that
+	 * are no longer there, one for every chunk a pregeneration lets go of.
+	 */
+	private ResourceKey<Level> justUnloadedDimension;
+	private long justUnloaded;
 
 	void clear() {
 		saved.clear();
 		refused.clear();
 		unloaded.clear();
 		again.clear();
+		justUnloadedDimension = null;
+	}
+
+	/** A chunk has been loaded: a save heard after this is not of a chunk that was let go of. */
+	void loaded() {
+		justUnloadedDimension = null;
 	}
 
 	/** A chunk whose capture was refused: offered again on the next ticks. */
@@ -80,11 +99,17 @@ final class ServerCapturePending<C> {
 
 	/** The game has saved a chunk: it is captured once it has been left alone for a while. */
 	void saved(ResourceKey<Level> dimension, long chunk) {
+		boolean goneAlready = dimension.equals(justUnloadedDimension) && chunk == justUnloaded;
+		justUnloadedDimension = null;
+		if (goneAlready)
+			return;
 		saved.computeIfAbsent(dimension, k -> new DirtyChunks(QUIET_TICKS, LONGEST_TICKS)).mark(chunk, tick);
 	}
 
 	/** A chunk is being unloaded: if it is waiting here, it is captured now, from the chunk being let go of. */
 	void unloaded(Captures<C> captures, ResourceKey<Level> dimension, long chunk, C loaded) {
+		justUnloadedDimension = dimension;
+		justUnloaded = chunk;
 		DirtyChunks waiting = saved.get(dimension), retry = refused.get(dimension);
 		boolean wanted = waiting != null && waiting.remove(chunk);
 		wanted |= retry != null && retry.remove(chunk);
@@ -98,6 +123,7 @@ final class ServerCapturePending<C> {
 	/** Server thread, once a tick: captures what is due. */
 	void tick(Captures<C> captures) {
 		tick++;
+		justUnloadedDimension = null;
 		retryUnloaded(captures);
 		drain(captures, refused, tick, CHUNKS_A_TICK);
 		drain(captures, saved, tick, CHUNKS_A_TICK);
@@ -134,13 +160,19 @@ final class ServerCapturePending<C> {
 			if (chunks.size() == 0)
 				continue;
 			again.clear();
-			chunks.drain(at, most, packed -> {
-				if (captures.saturated())
+			int looksAllowed = Math.max(most, LOOKS_A_TICK);
+			int[] looks = {0}, offered = {0};
+			chunks.drain(at, Integer.MAX_VALUE, packed -> {
+				if (looks[0]++ >= looksAllowed)
 					return false;
 				C loaded = captures.loaded(dimension, packed);
-				// unloaded meanwhile without this hearing of it, or the dimension is gone: nothing to capture
+				// unloaded meanwhile without this hearing of it, or the dimension is gone: nothing to capture. Let go of
+				// even while capture is saturated, which is when they pile up (a pregeneration keeps the workers full)
 				if (loaded == null)
 					return true;
+				if (offered[0] >= most || captures.saturated())
+					return false;
+				offered[0]++;
 				if (!captures.capture(dimension, packed, loaded, false) && !captures.saturated())
 					again.add(packed);
 				return true;
