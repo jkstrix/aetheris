@@ -1421,6 +1421,111 @@ a default without the owner.
   bugcheck: a hang, not a blue screen). So the repro reproduces the fault itself; what made the recovery fail is not
   known (it ran inside the start-up check, while OpenGL was being set up on the same card, 240 waited 1080p
   dispatches, half the rays starting on the quads, the lamp trigger).
+
+  **2026-12-05, review of the layout against the spec. Nothing was run on the GPU.** The CPU-side layout matches
+  `VK_EXT_opacity_micromap` as the current Vulkan spec states it, and it matches the way NVIDIA's own samples lay the
+  same structures out. The split the trials found (uniform maps pass, mixed maps lose the device) is what a traversal
+  fault in the driver looks like. It is not a "must" the code breaks.
+  - **What was checked, and where it matches.**
+    - `VkMicromapTriangleEXT` is 8 bytes: `dataOffset` as a uint32, then the level and the format as uint16s
+      (`MicromapArray.java:82-86`). The spec describes that exact memory order. The format written is
+      `VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT`, whose value is 2, not 0.
+    - Four-state texels are two bits each, packed from the low bits of each byte (`OpacityMicromaps.java:169-171` and
+      the write at `263-265`). The spec says the same, LSB to MSB. Values are 0 transparent, 1 opaque, 2
+      unknown-transparent, 3 unknown-opaque (`OpacityMicromaps.java:55`), which is the spec's table. A level-5 map is
+      1024 micro-triangles, 256 bytes (`bytesOf`, `OpacityMicromaps.java:164-166`). NVIDIA's `vk_mini_samples`
+      `mm_process.cpp` uses the same size for level 5. (Their allocator uses 2 bytes for level 0 and level 1, where
+      this code uses the spec's round-up to one byte. The maps that fault are level 5, where the two sizes are the
+      same 256 bytes.)
+    - Micro-triangle order is the spec's space-filling curve. `OpacityMicromaps.microIndex` (`141-154`) is the spec's
+      integer form of `BarycentricsToSpaceFillingCurveIndex`, and `OpacityMicromapsTest` holds it to the spec's float
+      reference for every micro-triangle through level 8.
+    - `dataOffset` is `i * bytesOf(level)` (`MicromapArray.java:83`). The spec calls that offset byte-aligned. At
+      level 5 the stride is 256, which is also a multiple of 8 bytes. NVIDIA's sample comments that each triangle's
+      data starts on a 64-bit boundary; level 5 does.
+    - The micromap's usage count is one entry: every micromap, this level, four-state (`MicromapArray.java:91-92`).
+      The triangle array has that many entries, all with that level and format. The geometry's usage count is one
+      entry: every triangle of that geometry, the same level and format (`RayScene.java:2180-2182`). The spec requires
+      that count to equal the number of triangles of that format and level after special-index handling. This code
+      never writes the special indices -1..-4 (`VK_OPACITY_MICROMAP_SPECIAL_INDEX_*`). It uses real micromaps 0, 1 and
+      2 for the three constants, so a geometry can say "all of my triangles, one level" before the index shader runs
+      (`OpacityMicromaps.java:56-61`). That satisfies the count rule.
+    - The index buffer is `VK_INDEX_TYPE_UINT32`, stride 4, `baseTriangle` 0 (`RayScene.java:2181-2183`). Stride 4 is a
+      multiple of the index size, which is the spec's rule. `baseTriangle` is added to the index value, not used as a
+      byte offset into the buffer; 0 means the uint32 stored is the micromap index. The address passed is the first
+      index of that geometry (`2178`), and the count is that geometry's triangles only.
+    - The micromap struct is chained on the triangle geometry (`RayScene.java:2185`). Holed geometry is
+      non-opaque with `NO_DUPLICATE_ANY_HIT` (`2168`). The device enables `VK_EXT_opacity_micromap` and
+      synchronization2 (`VulkanDevice.java:644-665`, `730-733`). With the EXT extension enabled, the spec says
+      `OpRayQueryProceedKHR` uses micromap data without the shader declaring `OpacityMicromapIdKHR`. The ray shader
+      adds `GL_EXT_opacity_micromap` only for the debug flag `ext` (`TracedSun.java:888-889`). That is what the EXT
+      rule asks for. The KHR-only rule (the shader must declare the mode, and skipping it is undefined) applies when
+      EXT is not enabled.
+    - Scratch for the micromap build is rounded up to 256 bytes (`MicromapArray.java:122`). The spec requires a
+      multiple of `minAccelerationStructureScratchOffsetAlignment`. 256 meets that when the property is 256 or a
+      divisor of it. The storage offset is 0, which is a multiple of the 256 the create-info rule requires. Host
+      writes go to host-coherent memory (`VulkanDevice.createBuffer`) and the build is submitted after those writes.
+    - The barrier after the index shader uses `VK_ACCESS_SHADER_READ_BIT` into the acceleration-structure build
+      (`RayScene.java:2318-2320`). That is the access the spec names for index and vertex reads during a build. A full
+      barrier was already tried and the device was still lost, so this is recorded as compliant rather than as the
+      cause.
+  - **The one place the code does not apply a "must" itself.** `VUID-vkCmdBuildMicromapsEXT-pInfos-07515`: the device
+    addresses of the micromap's `data` and `triangleArray` must be multiples of 256. `MicromapArray.java:101-102`
+    passes `buffer.deviceAddress()` with no rounding. The spec warns that a buffer's own address is not guaranteed to
+    be that aligned and the application rounds it up. Validation on the faulting machine was clean, which means the
+    addresses this driver handed back were already multiples of 256. Uniform maps and mixed maps are built from those
+    same addresses, so an alignment miss would have failed both. The new probe prints the address modulo 256 before it
+    builds anything (`off`), and the mode `aligned` rounds the addresses up, so a later run can settle it on this card
+    rather than by the validation result alone.
+  - **NVIDIA's samples and notes, read 2026-12-05.** No NVIDIA note was found that says ray queries
+    (`rayQueryEXT` in a compute shader) plus non-uniform four-state micromaps fault on Blackwell or on a 621 driver.
+    The 621.35 hotfix notes excessive writes to `nvlog.nvlgstg`, not micromaps.
+    - `nvpro-samples/vk_mini_samples` `samples/mm_opacity` is a ray-tracing pipeline (`mm_opacity.rgen.glsl`,
+      `.rahit.glsl`, `.rchit.glsl`), not a ray query. Its EXT path is the same shape as this engine: uint32 indices,
+      stride 4, `baseTriangle` 0, one usage-count entry when every triangle shares a level, two-bit LSB packing,
+      `PREFER_FAST_TRACE`. The sample prefers `VK_KHR_opacity_micromap` when the driver offers it and falls back to
+      EXT. This game's LWJGL is 3.3.3, which has the EXT types and not the KHR ones, so the engine cannot switch to
+      the KHR build path without a binding the game does not ship. The probe prints whether the driver offers the KHR
+      name.
+    - The Opacity Micromap SDK (`github.com/NVIDIA-RTX/OMM`, samples in `NVIDIA-RTX/OMM-Samples`) bakes maps and
+      demonstrates them with DXR 1.2. Its Vulkan helper (`OmmHelperVK.cpp`) fills the same build structs, with a
+      256-byte placement alignment for the storage. It is not a ray-query sample.
+    - The closest public report is NVIDIA's own RTX Remix toolkit, pull request 12 (open as of this reading): on an
+      RTX 5090, building opacity micromaps lost the device (`VK_ERROR_DEVICE_LOST`) seconds later, with an Aftermath
+      dump, and their mitigation is to disable micromaps. They describe it as the GPU working set being overrun by
+      thousands of small maps. That does not fit this fault. Here the three constant maps in the same array pass, and
+      a build that is not attached passes. The loss is on traversal of a non-uniform map, and separately on a lamp ray
+      that starts on its own triangle and confirms the hit.
+  - **The probe, written and not run.** `trace/OmmFaultProbe` (left out of the jars, `gradle/dev-only.txt`). Nothing
+    in the game calls it. `gradlew ommFaultProbe` does nothing unless `-PommFaultProbeConfirm=yes`. The program then
+    refuses to start without `--i-saved-my-work`, which that task adds. One triangle, one dispatch, one wait, then it
+    stops. No window. It asks whether an OpenGL context is current, finds none, and takes the discrete card; it does
+    not create a context. The device is created with `VK_NV_device_diagnostics_config` (shader debug info, resource
+    tracking, automatic checkpoints, shader error reporting) and `VK_NV_device_diagnostic_checkpoints` when the card
+    offers them. Checkpoints are set around the build and the dispatch, and on device loss (`Vulkan error -4`) it
+    prints the last checkpoint and exits. The shader is compiled with debug line numbers so an Nsight Aftermath dump
+    can name a shader line when the fault is in the shader; a fault inside the traversal hardware will still name the
+    dispatch. The log is `build/omm-probe-work/omm-fault-probe.log`, flushed on every line.
+    Modes, each a separate process: `off` (device and one ray, no micromap built or attached); `constant` (the three
+    uniform maps, the triangle on the all-unknown one); `mixed` (those three plus one non-uniform level-5 map, the
+    triangle on that map, the ray confirming the hit); `onsurface` (uniform unknown map, the ray starting on the
+    triangle with `NoOpaque`, the lamp trigger); `mixed-nocommit` (mixed map, the ray never confirms); `aligned`
+    (mixed map with the 256-byte address rounding); `mixed32` (32 by 32 rays in one dispatch, only if a single ray
+    comes back clean).
+    **Not run. Do not run it without the owner's go-ahead for that one mode.** A single ray can still lose the device.
+    The earlier hang was 240 full-HD dispatches while OpenGL was starting, and the reset never finished. This is one
+    wait and no OpenGL. If the driver's reset fails again, the machine can still hang.
+  - **The run to approve, and only this until it has printed.** Save work. No game running, and no other gradle. Close
+    other GPU programs. Optional, and the useful one if `mixed` faults: start Nsight Aftermath Monitor, or Nsight
+    Graphics with GPU crash dumps, first, so the dump names the faulting instruction. Then, from the repo:
+
+    `gradlew ommFaultProbe -PommFaultProbeConfirm=yes -PommFaultProbeMode=off`
+
+    `off` creates the device with the extension and traces one ray against a triangle with no micromap. It does not
+    call `vkCmdBuildMicromapsEXT`. If that prints `PASSED off`, the next approval to ask for is the same command with
+    `ommFaultProbeMode=constant`, and only after that prints `PASSED constant`, `ommFaultProbeMode=mixed`. Stop at the
+    first `DEVICE LOST` or hang and keep `build/omm-probe-work/omm-fault-probe.log` and any `.nv-gpudmp` Aftermath
+    wrote. Do not chain the three in one sitting past a failure.
   - **Change (LMP7, RT-A6).**
     - Leaves, plants, bars and lanterns are a non-opaque geometry alpha-tested in the shader (`TS:2894-2912`).
     - `VK_EXT_opacity_micromap` lets the card settle fully solid and fully open parts itself. Use one micromap per

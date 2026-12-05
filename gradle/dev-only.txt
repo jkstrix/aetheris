@@ -23,6 +23,9 @@ com/comedymonkey/aetheris/trace/TraceSpike.class
 com/comedymonkey/aetheris/trace/TraceSpike$*.class
 com/comedymonkey/aetheris/trace/OmmRepro.class
 com/comedymonkey/aetheris/trace/OmmRepro$*.class
+# One-dispatch opacity-micromap probe. Not called from the game. gradle ommFaultProbe refuses to run unless asked.
+com/comedymonkey/aetheris/trace/OmmFaultProbe.class
+com/comedymonkey/aetheris/trace/OmmFaultProbe$*.class
 # Far terrain generation's measuring run
 com/comedymonkey/aetheris/integration/far/gen/FarGenDev.class
 com/comedymonkey/aetheris/integration/far/gen/FarGenDev$*.class

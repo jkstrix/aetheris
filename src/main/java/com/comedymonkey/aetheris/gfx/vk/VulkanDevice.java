@@ -89,7 +89,10 @@ import org.lwjgl.vulkan.VkMemoryGetWin32HandleInfoKHR;
 import org.lwjgl.vulkan.VkMemoryRequirements;
 import org.lwjgl.vulkan.VkMemoryRequirements2;
 import org.lwjgl.vulkan.VkPhysicalDevice;
+import org.lwjgl.vulkan.NVDeviceDiagnosticsConfig;
+import org.lwjgl.vulkan.VkDeviceDiagnosticsConfigCreateInfoNV;
 import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructureFeaturesKHR;
+import org.lwjgl.vulkan.VkPhysicalDeviceDiagnosticsConfigFeaturesNV;
 import org.lwjgl.vulkan.VkPhysicalDeviceExternalBufferInfo;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
@@ -663,6 +666,15 @@ public final class VulkanDevice implements ComputeDevice {
 		}
 	}
 
+	/** Whether the card will record device-loss diagnostics (trace.OmmFaultProbe). False when the feature is absent. */
+	private static boolean diagnosticsConfig(VkPhysicalDevice physical, MemoryStack outer) {
+		try (MemoryStack stack = outer.push()) {
+			VkPhysicalDeviceDiagnosticsConfigFeaturesNV features = VkPhysicalDeviceDiagnosticsConfigFeaturesNV.calloc(stack).sType$Default();
+			VK11.vkGetPhysicalDeviceFeatures2(physical, VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(features.address()));
+			return features.diagnosticsConfig();
+		}
+	}
+
 	/**
 	 * A device with the sharing extensions, the ray tracing ones if asked (and with them opacity micromaps, if asked), and
 	 * the extra ones given; null if Vulkan refuses.
@@ -724,8 +736,22 @@ public final class VulkanDevice implements ComputeDevice {
 			// buffers itself (DLSS) asks for its extension, and the feature is what that extension exists for
 			if (addressesBuffers(rayTracing, extra))
 				chain = VkPhysicalDeviceVulkan12Features.calloc(stack).sType$Default().pNext(chain).bufferDeviceAddress(true).address();
+			// (only when a caller asked for the extension, which the game does not: trace.OmmFaultProbe, so a device-lost
+			// names its last command. The feature is enabled only where the card offers it.)
+			boolean diagnostics = extra.contains(NVDeviceDiagnosticsConfig.VK_NV_DEVICE_DIAGNOSTICS_CONFIG_EXTENSION_NAME)
+				&& diagnosticsConfig(physical, stack);
+			if (diagnostics)
+				chain = VkPhysicalDeviceDiagnosticsConfigFeaturesNV.calloc(stack).sType$Default().pNext(chain).diagnosticsConfig(true).address();
 			features.pNext(chain);
-			info.pNext(features.address());
+			long next = features.address();
+			if (diagnostics)
+				next = VkDeviceDiagnosticsConfigCreateInfoNV.calloc(stack).sType$Default().pNext(next)
+					.flags(NVDeviceDiagnosticsConfig.VK_DEVICE_DIAGNOSTICS_CONFIG_ENABLE_SHADER_DEBUG_INFO_BIT_NV
+						| NVDeviceDiagnosticsConfig.VK_DEVICE_DIAGNOSTICS_CONFIG_ENABLE_RESOURCE_TRACKING_BIT_NV
+						| NVDeviceDiagnosticsConfig.VK_DEVICE_DIAGNOSTICS_CONFIG_ENABLE_AUTOMATIC_CHECKPOINTS_BIT_NV
+						| NVDeviceDiagnosticsConfig.VK_DEVICE_DIAGNOSTICS_CONFIG_ENABLE_SHADER_ERROR_REPORTING_BIT_NV)
+					.address();
+			info.pNext(next);
 			PointerBuffer pointer = stack.mallocPointer(1);
 			if (vkCreateDevice(physical, info, null, pointer) != VK_SUCCESS)
 				return null;
