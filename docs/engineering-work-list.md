@@ -1265,9 +1265,26 @@ a default without the owner.
     - On the card (street, 4K, 67%): in use through both places, 2.8 ms GPU for ray reconstruction, about 98 fps
       against DLSS's 136; the stills standing still match DLSS's (mean difference 0.2 of 255). Its look in motion is
       for the owner. The raw passes compile at its first frame (about 0.3 s, once).
-    - Not done: step 3 (ray reconstruction before bloom and the fit, in HDR: a restructure of the frame's end that
-      touches approved looks), step 5 (water and glass guides, the specular hit distance: the bridge takes them, null
-      today), step 6 (a ray budget sweep, then the owner's look).
+    - Plan step 3 (`529a917`): ray reconstruction reads the float scene's light with its HDR flag, before bloom's glow
+      and the fit; bloom gathers and spreads as ever and keeps its glow aside (`bloom/glow_aside.frag`), laid on what ray
+      reconstruction made at the window's size with the fit (`util/fit.frag` with `FINISH_LIGHT`), by the place on the
+      screen, so it spreads as before (no radius to scale). The particles and hand go through it with the rest, as through
+      DLSS (drawing them after would mean reordering the game's own draws; RR's transparency layer is the remedy if they
+      smear). `composite.frag` untouched. On the card (4K, 67%): 2.84 ms; street at night 97 fps against DLSS with the
+      engine's denoisers 122, the lake 118 against 162; stills match.
+    - Plan step 5, the hit distance (`9d237e8`): the tracer's mirrored answers carry how far each ray went (alpha 1 +
+      blocks / 8192, which every reader still takes as 1), written into a fourth guide where the ray started from the
+      G-buffer's surface; 65504 under water and glass and for the sky. Not done: water's and glass's own guides, leaning
+      to the transparent surface with its depth and motion: for a session with the owner and NVIDIA's overlay.
+    - Switching it on and off in play (`rr-toggles` in the check): DLSS's feature and ray reconstruction's made in turn,
+      no failure, the picture right after.
+    - Plan step 6, the ray budget sweep (2026-12-05, street at night and the lake, 4K, 67%, one run each): half the lamps
+      (`tracedLampRays=2`) 92 / 113 fps, bounce at one pixel in four 93 / 114, both with faint lamps skipped 93 / 113,
+      against ray reconstruction with every ray 97 / 118; DLSS with the engine's denoisers and the same cuts 119 / 156
+      against 122 / 162. No gain: at 67% the tracer's whole GPU work is about 1.7 ms of a 10.5 ms frame in the street and
+      did not fall with the cuts; the runs' spread (some 4%) is drift. So ray reconstruction is a picture option at about
+      +2.2 ms, not a way to the frame budget at this scale; the plan's premise (lamps 4.3 to 6 ms) was measured at native.
+      Standing still, the cut picture holds under it; in motion it is for the owner.
 - [x] **11. Resampled lamp selection (ReSTIR DI), as a setting** (roadmap item 5) (done 2026-12-03 as LMP8, `-Daetheris.resampledLamps`, off: +18% in the street at night, for the owner's eye)
   - **Now.**
     - Each pixel walks its 8×8 group's lamp list and sends one ray to each lamp it faces (`TS:3824-3979`).
