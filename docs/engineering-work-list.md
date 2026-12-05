@@ -564,11 +564,10 @@ the rest are ticked above as done or settled from those records.
   - H1: where the test world `run/saves/RT Test` is kept (the owner's decision)
 - Section 10, research (looked at again 2026-12-03: R-1.2, R-9.2 and R-10.3 ticked there):
   - R-9.1: Veil's shader rewriting order, a question for lane B only, which nothing on this list builds
-- Section 11, later by the owner's decision:
-  - O7: the new settings screen, last
-  - FR4: far terrain's detail distance on the video screen (with O7)
-  - O4: styling the Nether
-  - O6: styling the End
+- Section 11, later by the owner's decision (brought up to date 2026-12-05):
+  - O4, O6, O7 and FR4: done (O4 and O6 built and approved 2026-12-04; O7 and FR4 merged into main in `6ee768d`)
+  - O8: what O7 left open (the slider's positions from the cost table, the target frame rate, FAR16's part 2)
+- After the first release, by the owner's decision: opacity micromaps (item 16) and full DLSS Ray Reconstruction
 
 ### Dedicated server, 2026-12-03: checked
 
@@ -819,8 +818,8 @@ perfectly, no notes" (the owner). Ray tracing and DLSS work outside the dev game
 - **Research** (R-9.1; R-1.2, R-9.2 and R-10.3 closed 2026-12-03): closes when its subject is built or tried. R-10.3's
   levitite look, built behind `-Daetheris.levititeLook` (off), is for the owner to see in the next picture batch.
 - **H1:** the owner's decision.
-- **Section 11 (O7 and FR4, then O4 and O6):** last, by the owner's decision. O7's quality slider is chosen from the
-  costs measured in batches 1 and 11 to 14.
+- **Section 11:** O4, O6, O7 and FR4 done. Left: O8, whose quality slider positions are chosen from the costs
+  measured in batches 1 and 11 to 14.
 
 **The order:** 1, 2, 3, 4, 7, 8, 9, 10, then the picture batches 11 to 15 with the owner, then section 11. Batches 5 and
 6 need no game test and are done between the others, whenever a test session is running.
@@ -842,7 +841,8 @@ the roadmap's item N, which is shown in brackets after each title (its item 0, t
 8. **Technical debt**.
 9. **Before a public release or the server**: not needed for the engine to work (old open items).
 10. **Good to have**: far-terrain refinements and research left open (old open items).
-11. **Later, by the owner's decision**: the new settings screen, which comes last, then the Nether and the End.
+11. **Later, by the owner's decision**: the new settings screen, the Nether and the End (all done), and O8, what the
+    settings screen left open.
 
 **The basis is the owner's worst case** (the owner, 2026-11-30): native 3840x2160, no DLSS, no frame generation,
 every feature at its highest, in a heavy scene: the street of lights at night (63 traced lamps, gold floor, water and
@@ -1294,7 +1294,7 @@ a default without the owner.
   - [x] **RT-A11** Gathering bounced light reads 75 texels a pixel at full size (Shader; risk Low, difficulty Low). Effect unproven: reproduce before fixing. (done 2026-12-03, `c37b429`: the gather in shared memory, `-Daetheris.bounceTile`, off until a still shows it identical; the gather measured 0.24-0.31 ms)
 - [x] **13. The other findings that change the picture** (batches 11 to 13: each built or settled, below)
   - [x] **FAR10** The far shadow map is 128 MB that is kept while rays answer for it (Memory; risk Low, difficulty Low) (batch 13, `b1f389c`; `-Daetheris.farShadowRelease`, on by default)
-  - [x] **FAR16** How the scheme scales, and the two places it spends more than the picture needs (View distance; risk Medium, difficulty Low) (batch 13, `757e343`; `-Daetheris.farLevelsByHeight`, off by default, reviewed 2026-12-03; part 2, coarser patches for rays, left to O7 at the owner's decision)
+  - [x] **FAR16** How the scheme scales, and the two places it spends more than the picture needs (View distance; risk Medium, difficulty Low) (batch 13, `757e343`; `-Daetheris.farLevelsByHeight`, off by default, reviewed 2026-12-03; part 2, coarser patches for rays, left to O7 at the owner's decision, now O8)
   - [x] **SH10** Medium win: the clouds' pattern is sixteen hashes wherever it is asked, and it never changes (Shader; risk Low, difficulty Medium) (batch 13, `2932053`; `-Daetheris.cloudPattern`, on by default)
   - [x] **SH11** Medium win: the sky is shaded at every pixel and then covered by terrain (Shader; risk Medium, difficulty Medium) (settled in batch 13, `def0ded`: measured no gain; `-Daetheris.skyWhereSeen`, left off)
   - [x] **SH12** Medium win: every pixel of a creature reads fifty scattered places to guess its light level (Shader; risk Low-Med, difficulty Medium) (batch 13, `a919af4`; `-Daetheris.lightAround`, off by default, reviewed 2026-12-03)
@@ -1678,20 +1678,24 @@ device-loss fault and how to resume written under item 16); full DLSS Ray Recons
 owner's card; the plan in `docs/analysis/2026-12-03-dlss-ray-reconstruction.md`).
 
 
-- [ ] **O7** A new settings screen. **Screen built 2026-12-04** on the branch `claude/settings-screen`
-  ([the build notes](analysis/2026-12-04-settings-screen.md)): sections and rows, dropdowns, gates with reasons, the
-  quality slider with its checklist (Ray traced is today's defaults), the first-launch card suggestion; waiting for the
-  owner's look. Still open: the slider's positions from the cost table, the target frame rate, FAR16's part 2. The owner, 2026-11-30: the screen "is getting busy"; once all the features are
-  dialled in it is to be redone, and that work comes last. `integration/AetherisVideoScreen.java` gains a control with
-  each feature and has no grouping to speak of. Not to be started until the features are settled. Wanted in it:
-  - **a target frame rate** the player sets, with the engine choosing what to give up or generate to hold it (frame
-    generation has its own, `DLSSG.TargetFrameRate`; the render scale and the number of generated frames could follow it);
-  - **options grouped into sets** that switch on and off together;
-  - **a quality slider** that switches features on and off and turns them up and down. What each position sets is
-    chosen with the owner from a table of every feature's cost at each of its settings (item 1 measures it): "when we
-    have finished everything and gone through the optimisation pass we can measure everything and decide what the
-    slider does". Settings that belong on it: Light Through Glass, Traced Far Terrain, Lamp Rays, Bounced Light Rays,
-    Faint Lamp Rays, Lamp Distance, Portal Crossing, far terrain's detail distance, and the picture changes of section 5.
+- [x] **O7** A new settings screen. (done: built 2026-12-04 on the branch `claude/settings-screen`
+  ([the build notes](analysis/2026-12-04-settings-screen.md)), merged into main at the owner's word (`6ee768d`), in the
+  0.9.2 alpha; the owner confirmed it done 2026-12-05. What it left open is O8.) Sections and rows with a line of
+  description each, dropdowns, locked rows saying why, the quality slider from Vanilla look to Ray traced with its
+  checklist (Ray traced is today's defaults), DLSS presets, the first-launch suggestion by card. The owner, 2026-11-30:
+  the old screen "is getting busy"; once all the features are dialled in it is to be redone, and that work comes last.
+- [ ] **O8** What O7 left open (split from O7, 2026-12-05). The screen's Target frame rate row is greyed "Not built
+  yet", and the slider's positions are first guesses.
+  - [ ] **The quality slider's positions** (`integration/settings/QualityPresets.java`), chosen with the owner from a table
+    of every feature's cost at each of its settings (item 1 measures it): "when we have finished everything and gone
+    through the optimisation pass we can measure everything and decide what the slider does". Settings that belong on
+    it: Light Through Glass, Traced Far Terrain, Lamp Rays, Bounced Light Rays, Faint Lamp Rays, Lamp Distance, Portal
+    Crossing, far terrain's detail distance, and the picture changes of section 5.
+  - [ ] **A target frame rate** (not done; a todo at the owner's word, 2026-12-05): the player sets a frame rate and
+    the engine chooses what to give up or generate to hold it (frame generation has its own, `DLSSG.TargetFrameRate`;
+    the render scale and the number of generated frames could follow it). The settings screen's row for it is there,
+    greyed "Not built yet".
+  - [ ] **FAR16's part 2**: coarser far terrain patches for rays, chosen by the slider.
 - [x] **FR4** Far terrain's detail distance on the video screen: today only `-Daetheris.farDetail` (`AetherisClient.java:691`). Belongs with O7. (2026-12-04, branch `claude/settings-screen`: the setting `farDetail`, the row Far terrain detail under World, Near 192 / Normal 384 / Far 768 blocks; `-Daetheris.farDetail` still wins when given)
 - [x] **O4** Styling the Nether. Built 2026-12-04 (N1 to N7, each its own commit) behind the setting Nether Atmosphere,
   on by default since the owner approved it (2026-12-04, after the fix `eac4a8c`), with a dev switch for each part (`aetheris.netherDark`, `netherHeat`, `netherAir`,
