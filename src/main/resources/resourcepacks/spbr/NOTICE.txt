@@ -1,0 +1,14 @@
+SPBR (Shulker's PBR) by ShulkerSakura
+https://github.com/ShulkerSakura/SPBR  ·  https://modrinth.com/resourcepack/spbr
+Based on Vanilla Normals Renewed by Poudingue: https://github.com/Poudingue/Vanilla-Normals-Renewed
+
+The normal (_n) and specular (_s) maps in this folder are taken unchanged from SPBR Legacy 261030 (Modrinth
+version nrXIQFze, for Minecraft 1.17 to 1.21.8) and are licensed under the GNU General Public License v3.0 or later;
+the licence is in LICENSE beside this file, and SPBR's own credits in SPBR_README.txt.
+
+Aetheris ships only the maps that line up with Minecraft 1.21.1's own block textures. Left out: SPBR's colour
+textures, models and CTM files; maps for blocks 1.21.1 does not have; maps whose block SPBR repaints in another
+shape; and anything of water, sky or clouds.
+
+Not from SPBR: textures/block/lava_still_s.png and lava_flow_s.png are Aetheris's own (MIT), kept from its earlier
+built-in maps.

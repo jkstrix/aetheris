@@ -1,0 +1,6 @@
+SPBR GlowingOre, a patch pack for SPBR by ShulkerSakura
+https://github.com/ShulkerSakura/SPBR  ·  https://modrinth.com/resourcepack/spbr-glowingore
+
+The specular (_s) maps in this folder are taken unchanged from SPBR-GlowingOre 3 (Modrinth version xDXvA1Hv) and are
+licensed under the GNU General Public License v3.0; the licence is in LICENSE beside this file, and SPBR's own credits
+in SPBR_README.txt.

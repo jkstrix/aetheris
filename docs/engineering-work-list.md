@@ -1220,6 +1220,14 @@ a default without the owner.
   (`resourcepacks/aetheris_pbr`, `integration.material.BuiltInPbr`), always active at the bottom of the packs so a
   player's own PBR pack wins where it has maps. The setting Built-in PBR (on) leaves its maps unread and the specular
   atlas is built again when it is switched. Done (`b921c08`); the owner had looked at the pack loaded as a zip.
+- [x] **SPBR in place of the built-in maps** (the owner's request of 2026-12-05, not happy with the generated ones):
+  the built-in pack is now SPBR by ShulkerSakura (based on VNR by Poudingue), GPL-3.0 and bundled kept GPL (the
+  owner's choice; the code stays MIT), `resourcepacks/spbr` with its LICENSE, NOTICE and credits; credited in the
+  resource pack screen and the mods list. From SPBR Legacy 261030 (1.17-1.21.8), only the `_n`/`_s` maps that line up
+  with 1.21.1's own textures (1,697): no colour textures or models, nothing of water, sky or clouds (the owner's word),
+  none for blocks 1.21.1 lacks or SPBR repaints in another shape; lava keeps our own specular maps. SPBR's GlowingOre
+  patch is `resourcepacks/spbr_glowing_ore`, off until turned on in the resource pack screen. The owner looked, glowing
+  ores on too: "those look amazing" (2026-12-05).
 - [x] **LMP21** Set aside for good (the owner's decision of 2026-12-02: Veil's lights stay Veil's; not to be fixed).
   The owner's report of 2026-12-02: with Veil Lights on, Flight Goggles Compat's lamps (Veil point lights)
   in the engine's lighting stop short at a block's edge a few blocks away, where Veil drawing them itself fades them
@@ -1402,7 +1410,7 @@ a default without the owner.
   frames later and compare; give micromaps only to sprites with real holes (most regions count as mixed only through a
   one-texel ring of their neighbours); a newer NVIDIA driver; a minimal repro in TraceSpike. The debug switches come out
   when the fault is found. Trial script used: a dev-game run that waits for the build (`trial.sh` in that session's
-  scratchpad, not kept).
+  scratchpad, not kept).
   **2026-12-05, more trials, all failed the same way** (device lost about 2 s after the build, error -4, the tracer
   off; switches uncommitted on `claude/ray-reconstruction-micromaps`): `guard` (64 MB before the micromap: nothing
   writes over the start of its storage), `tail` (twice the size and 64 MB after: the card does not read past the size
