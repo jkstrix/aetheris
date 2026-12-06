@@ -1,0 +1,15 @@
+{
+  "pack": {
+    "pack_format": 34,
+    "description": [
+      {
+        "text": "Aetheris",
+        "color": "gold"
+      },
+      {
+        "text": "\nTorches with a flame that lights",
+        "color": "gray"
+      }
+    ]
+  }
+}

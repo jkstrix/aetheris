@@ -1,0 +1,8 @@
+{
+  "parent": "aetheris:block/template_flame_torch_wall",
+  "textures": {
+    "torch": "minecraft:block/soul_torch",
+    "flame": "aetheris:block/soul_torch_flame",
+    "ember": "aetheris:block/soul_torch_ember"
+  }
+}

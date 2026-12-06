@@ -84,7 +84,8 @@ class EndAtmosphereTest {
 		// (as main has it with the Nether's grade, N7, approved by the owner on 2026-12-04: the End's touches it not at all)
 		Map.entry("src/main/resources/assets/aetheris/shaders/lib/screen_fit.glsl", "4af1b5c91aa788210efa54001525dc4c0e16bbd28545558df61ffb334a80131d"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/util/scene_convert.frag", "e47b5e619f84a1285bb8dfba94d4a86b57a69c50b1e9f9c8d31f0934c7c07024"),
-		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/bright.frag", "76652b8bdb48751509478d884a9ddc2c352ccf14d0d12b7c1a7f0023624fa4f1"),
+		// (changed on 2026-12-06 for the hand's glow alone, at the owner's asking: gathered at 1.4 rather than 0.55)
+		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/bright.frag", "02e1a63372c2fdb8344a52e45c6e83c25b4fa4c58274370bda29938a5553aca3"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/blur.frag", "1411c1d482c20cab502a8b3758ccb89cee10f2e50e6a167dcc860c9af9aaad96"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/composite.frag", "0a7587867397caf5e0bf448a636eb326b5e4c6984236457c9e8bfeee20b47b3e"),
 		// (changed by the settings screen, O7: its switch became the setting Item Lights; the light it gives is as it was)

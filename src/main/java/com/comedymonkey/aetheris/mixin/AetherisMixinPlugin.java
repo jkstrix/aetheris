@@ -94,7 +94,9 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 		Map.entry("CreateWorldScreenAccessor", "net.minecraft.client.gui.screens.worldselection.CreateWorldScreen"),
 		Map.entry("EditBoxMixin", "net.minecraft.client.gui.components.EditBox"),
 		Map.entry("MenuBackgroundMixin", "net.minecraft.client.gui.screens.Screen"),
-		Map.entry("OptionsMixin", "net.minecraft.client.Options"));
+		Map.entry("OptionsMixin", "net.minecraft.client.Options"),
+		Map.entry("ResourcePackDefaultsMixin", "net.minecraft.client.Options"),
+		Map.entry("VertexConsumerFlameMixin", "com.mojang.blaze3d.vertex.VertexConsumer"));
 	private static final Set<String> APPLIED = ConcurrentHashMap.newKeySet();
 
 	/**

@@ -39,6 +39,8 @@
     "OptionsScreenAccessor",
     "OptionsSubScreenAccessor",
     "OptionsMixin",
+    "ResourcePackDefaultsMixin",
+    "VertexConsumerFlameMixin",
     "ProgressScreenAccessor",
     "ReceivingLevelScreenAccessor",
     "ReceivingLevelScreenMixin",

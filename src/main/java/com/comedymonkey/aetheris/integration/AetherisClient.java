@@ -64,6 +64,8 @@ public final class AetherisClient {
 		modBus.addListener(AtlasRegionCapture::onStitched);
 		// the engine's own specular maps, a resource pack inside the mod (integration.material.BuiltInPbr)
 		modBus.addListener(com.comedymonkey.aetheris.integration.material.BuiltInPbr::register);
+		// the mod's torches, whose flames give off light (BuiltInTorches)
+		modBus.addListener(BuiltInTorches::register);
 		modBus.addListener(DrownedGlow::onAddLayers);
 		modBus.addListener(GlowSquidGlow::onAddLayers);
 		// (the textures creatures and block entities are drawn with, whose colours the ray tracer is told: another resource
@@ -790,8 +792,10 @@ public final class AetherisClient {
 			if (emission > 0) {
 				int side = (hand == net.minecraft.world.InteractionHand.MAIN_HAND) == rightHanded ? 1 : 2;
 				sides |= side;
-				// a torch burns with a flame (a redstone torch only glows)
-				if (item.getBlock() instanceof net.minecraft.world.level.block.BaseTorchBlock && !(item.getBlock() instanceof net.minecraft.world.level.block.RedstoneTorchBlock))
+				// a torch burns with a flame (a redstone torch only glows); painted over the hand only where the torch has no
+				// flame of its own (the mod's torches, BuiltInTorches, have one: the game's torch and soul torch)
+				if (item.getBlock() instanceof net.minecraft.world.level.block.BaseTorchBlock && !(item.getBlock() instanceof net.minecraft.world.level.block.RedstoneTorchBlock)
+					&& !(ownFlame(item.getBlock()) && BuiltInTorches.inUse(mc)))
 					sides |= side << 2;
 			}
 			if (emission > 0 && (best == null || emission > best[0])) {
@@ -802,6 +806,11 @@ public final class AetherisClient {
 		if (best != null)
 			best[4] = sides;
 		return best;
+	}
+
+	/** Whether the mod's torches (BuiltInTorches) give this torch a modelled flame of its own. */
+	private static boolean ownFlame(net.minecraft.world.level.block.Block block) {
+		return block == net.minecraft.world.level.block.Blocks.TORCH || block == net.minecraft.world.level.block.Blocks.SOUL_TORCH;
 	}
 
 	/**

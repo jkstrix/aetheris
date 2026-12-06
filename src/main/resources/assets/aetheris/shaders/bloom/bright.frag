@@ -64,6 +64,8 @@ void main() {
 			if (glows > 0.0)
 				sum += frame.rgb * glows;
 		}
-	// (the hand is close and large on the screen: its glow is spread less strongly than a lamp's across the street)
-	fragColor = vec4(sum / 16.0 * (uPyramid.w > 0.5 ? 0.55 : 1.0), 1.0);
+	// (the hand's glow is gathered more strongly than a lamp's across the street: what is held, the flame of a torch
+	// above all, is drawn in the eight-bit range, where a lamp in the world is drawn in its light, and its glow was faint
+	// beside theirs; the owner, 2026-12-06: "There should be bloom when they are in your hand")
+	fragColor = vec4(sum / 16.0 * (uPyramid.w > 0.5 ? 1.4 : 1.0), 1.0);
 }

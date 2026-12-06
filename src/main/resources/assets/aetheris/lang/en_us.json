@@ -148,6 +148,7 @@
   "aetheris.options.builtInPbr.tooltip": "The built-in SPBR maps by ShulkerSakura, which give blocks depth and make metals, gems and polished blocks shine. A resource pack with its own maps wins where it has them. Off: only resource packs' maps are used. Glowing ores are a resource pack of their own (SPBR Glowing Ores).",
   "aetheris.pack.pbr": "SPBR",
   "aetheris.pack.glowingOre": "SPBR Glowing Ores",
+  "aetheris.pack.torches": "Aetheris Torches",
   "aetheris.options.motionBlur": "Motion Blur",
   "aetheris.options.motionBlur.tooltip": "Smears what moves on the screen as the camera moves, as a film camera's shutter does. It follows the game's time, not the frame rate: the faster the frames come, the shorter the streaks, and a paused game or a recording keeps the blur of the moment it shows. The hand and the interface stay sharp; creatures and other mods' moving parts are blurred by the camera's motion only. Off, it costs nothing.",
   "aetheris.options.motionBlurShutter": "Shutter",
