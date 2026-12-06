@@ -43,6 +43,12 @@ final class GbufferTargets {
 	 */
 	GpuTexture glow;
 	GpuFramebuffer glowTarget;
+	/**
+	 * With it (null otherwise): where the hand is, at the render size, in a frame whose light goes to ray reconstruction
+	 * (foreign/hand_shown.frag): the glow kept aside is not laid over it (util/fit.frag built with FINISH_LIGHT).
+	 */
+	GpuTexture handShown;
+	GpuFramebuffer handShownTarget;
 	/** What is behind the water: the picture as it stands just before the blended terrain is drawn, for water to look through. */
 	GpuTexture behindWater;
 	GpuFramebuffer behindWaterTarget;
@@ -123,6 +129,8 @@ final class GbufferTargets {
 			glow = device.createTexture(TextureDesc.of("g-buffer/bloom's glow kept aside", Math.max(1, width / 4), Math.max(1, height / 4), TextureFormat.RGBA16F,
 				MemoryCategory.FRAME));
 			glowTarget = device.createFramebuffer(new FramebufferDesc("bloom's glow kept aside", List.of(glow), null));
+			handShown = layer("where the hand is", TextureFormat.RGBA8);
+			handShownTarget = device.createFramebuffer(new FramebufferDesc("where the hand is", List.of(handShown), null));
 		}
 		behindWater = layer("behind water", picture);
 		behindWaterTarget = device.createFramebuffer(new FramebufferDesc("behind water", List.of(behindWater), null));
@@ -212,6 +220,10 @@ final class GbufferTargets {
 			glow.close();
 			glow = null;
 			glowTarget = null;
+			handShownTarget.close();
+			handShown.close();
+			handShown = null;
+			handShownTarget = null;
 		}
 		shafts.close();
 		gbuffer = null;

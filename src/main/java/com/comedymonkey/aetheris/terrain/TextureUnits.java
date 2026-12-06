@@ -232,8 +232,17 @@ final class TextureUnits {
 		static final int END_MARKS = 1;
 		/** Built with FINISH_LIGHT (TerrainRenderer.finishLight): bloom's glow, kept aside for ray reconstruction. */
 		static final int GLOW = 3;
+		/** Built with FINISH_LIGHT: where the hand is (foreign/hand_shown.frag), which the glow is kept off. */
+		static final int HAND = 4;
 
 		private Fit() {}
+	}
+
+	/** Where the hand is, for a frame whose light goes to ray reconstruction (foreign/hand_shown.frag). */
+	static final class HandShown {
+		static final int FRAME = 0, BEFORE_HAND = 1;
+
+		private HandShown() {}
 	}
 
 	/** The float scene converted, fitted, undone or kept for reflections (util/scene_convert.frag). */

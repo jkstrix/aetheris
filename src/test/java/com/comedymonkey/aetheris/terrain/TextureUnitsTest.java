@@ -151,6 +151,7 @@ class TextureUnitsTest {
 		passes.put(TextureUnits.Motion.class, List.of(build("upscale/motion.frag")));
 		passes.put(TextureUnits.MotionView.class, List.of(build("upscale/motion_view.frag")));
 		passes.put(TextureUnits.Copy.class, List.of(build("util/copy.frag")));
+		passes.put(TextureUnits.HandShown.class, List.of(build("lib/fullscreen.vert", "foreign/hand_shown.frag")));
 		passes.put(TextureUnits.EndFarHaze.class, List.of(build("lib/fullscreen.vert", EndAtmosphere.defines(Map.of()), "end/far_haze.frag", EndAtmosphere.farHazeDefines()),
 			build("lib/fullscreen.vert", EndAtmosphere.defines(Map.of()), "end/far_haze.frag", light(EndAtmosphere.farHazeDefines()))));
 		passes.put(TextureUnits.Fit.class, List.of(build("util/fit.frag", floated(Map.of())), build("util/fit.frag", light(Map.of())),

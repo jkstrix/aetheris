@@ -86,6 +86,8 @@ final class PostChain {
 	 * FINISH_LIGHT; {@link #finishLight}).
 	 */
 	private final GpuProgram bloomGlowProgram, finishLightProgram;
+	/** With them (null otherwise): where the hand is, for the glow kept aside to be kept off it (foreign/hand_shown.frag; {@link #markHand}). */
+	private final GpuProgram handShownProgram;
 	/** The table the passes built for the float scene holding light undo the look's grade by (LookTable), bound by every draw of them. */
 	private final LookTable lookTable;
 	/** The Nether's atmosphere (work list O4): the relight's Nether variants, drawn in its place where the look is drawn. */
@@ -222,6 +224,7 @@ final class PostChain {
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
 				GlslPreprocessor.process("foreign/take_back.frag", shaders, EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("SCENE_FINISH", "")), gradeParts)).source())));
 			this.bloomGlowProgram = program(shaders, "bloom/glow kept aside", "lib/fullscreen.vert", "bloom/glow_aside.frag");
+			this.handShownProgram = program(shaders, "foreign/where the hand is", "lib/fullscreen.vert", "foreign/hand_shown.frag");
 			this.finishLightProgram = sceneProgram(shaders, "util/fit, finishing what ray reconstruction made", "util/fit.frag", Map.of("FINISH_LIGHT", ""));
 			nether.register(finishLightProgram, gradeNether, () -> device.createProgram(ProgramDesc.graphics("util/fit, finishing what ray reconstruction made, Nether",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(Map.of())).source(),
@@ -231,7 +234,7 @@ final class PostChain {
 				GlslPreprocessor.process("util/fit.frag", shaders, EndAtmosphere.defines(TerrainRenderer.withSceneLight(Map.of("FINISH_LIGHT", "")), gradeParts)).source())));
 		} else {
 			this.bloomBrightSceneProgram = this.fittedCopyProgram = this.fittedBothProgram = this.unfitProgram = this.historySceneProgram = this.finishProgram = null;
-			this.bloomGlowProgram = this.finishLightProgram = null;
+			this.bloomGlowProgram = this.finishLightProgram = this.handShownProgram = null;
 		}
 	}
 
@@ -286,6 +289,9 @@ final class PostChain {
 	 */
 	boolean drawBloom(TerrainRenderer.View view, RendererSettings settings, boolean layerShown, boolean scene, boolean aside) {
 		boolean keep = aside && scene && TerrainRenderer.SCENE_LIGHT && targets.fits(view) && targets.glow != null;
+		// (no hand yet this frame: markHand marks it once the game has drawn it)
+		if (keep)
+			device.clearColor(targets.handShownTarget, 0, 0, 0, 0, 0);
 		if (settings.bloom() <= 0 || !settings.engineLighting() || layerShown || !targets.fits(view)) {
 			// (no glow this frame: nothing is added)
 			if (keep)
@@ -346,7 +352,7 @@ final class PostChain {
 		device.pushDebugGroup("the world's light finished: bloom's glow, and the fit");
 		device.readOwnPixels();
 		List<TextureBinding> textures = new java.util.ArrayList<>(List.of(new TextureBinding(TextureUnits.Fit.SCENE, picture, layerSampler),
-			new TextureBinding(TextureUnits.Fit.GLOW, targets.glow, lightmapSampler)));
+			new TextureBinding(TextureUnits.Fit.GLOW, targets.glow, lightmapSampler), new TextureBinding(TextureUnits.Fit.HAND, targets.handShown, lightmapSampler)));
 		// (in the Nether with its atmosphere, the G-buffer's light levels too, whose mark keeps its grade off lava; and in the
 		// End with its atmosphere, whose marks keep the End's grade off the End portal and gateway and off lava)
 		if (nether.on())
@@ -372,6 +378,18 @@ final class PostChain {
 		} finally {
 			scope.close();
 		}
+	}
+
+	/**
+	 * In a frame whose light goes to ray reconstruction (TerrainRenderer.keepsLight), just after the game has drawn the hand:
+	 * where it is, so that the world's glow, kept aside and added after it, is not laid over it ({@link #finishLight}). Where
+	 * the light is not kept the glow is added before the hand is drawn, and the hand covers it.
+	 */
+	void markHand(TerrainRenderer.View view) {
+		if (handShownProgram == null || targets.handShown == null || !targets.fits(view))
+			return;
+		device.drawFullscreen(handShownProgram, targets.handShownTarget, List.of(new TextureBinding(TextureUnits.HandShown.FRAME, targets.frameColor(view), layerSampler),
+			new TextureBinding(TextureUnits.HandShown.BEFORE_HAND, targets.handBefore, layerSampler)), uniforms);
 	}
 
 	/** Whether the picture before the hand was kept this frame, for the hand to be relit by; it is then used up. */
@@ -677,7 +695,7 @@ final class PostChain {
 			takeBackProgram.close();
 		}
 		for (GpuProgram each : new GpuProgram[] {bloomBrightSceneProgram, fittedCopyProgram, fittedBothProgram, unfitProgram, historySceneProgram, finishProgram,
-			bloomGlowProgram, finishLightProgram})
+			bloomGlowProgram, finishLightProgram, handShownProgram})
 			if (each != null)
 				each.close();
 	}

@@ -31,6 +31,9 @@ layout(binding = 1) uniform sampler2D uEndMarks;
 // pixel, whatever its size; the glow and the G-buffer's marks, at the render size, by the place on the screen. Also at the
 // render size, in the float scene, in a frame that kept its light for ray reconstruction and was not brought up by it.
 layout(binding = 3) uniform sampler2D uGlow;
+// where the hand is, at the render size (foreign/hand_shown.frag): the world's glow is not laid over it, as it is not
+// where it is added before the hand is drawn
+layout(binding = 4) uniform sampler2D uHand;
 in vec2 vScreen;
 
 // the pixel of a picture of this size at the place on the screen
@@ -44,7 +47,7 @@ layout(location = 0) out vec4 fragColor;
 void main() {
 	vec4 scene = texelFetch(uScene, ivec2(gl_FragCoord.xy), 0);
 #ifdef FINISH_LIGHT
-	scene.rgb = min(scene.rgb + textureLod(uGlow, vScreen, 0.0).rgb, vec3(SCENE_LIGHT_MOST));
+	scene.rgb = min(scene.rgb + textureLod(uGlow, vScreen, 0.0).rgb * (1.0 - textureLod(uHand, vScreen, 0.0).r), vec3(SCENE_LIGHT_MOST));
 #endif
 #ifdef NETHER_GRADE
 	// (in the Nether with its atmosphere, its grade is laid on here, but not on lava: lib/nether.glsl)

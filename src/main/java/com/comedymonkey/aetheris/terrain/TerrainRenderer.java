@@ -2272,6 +2272,10 @@ public final class TerrainRenderer implements AutoCloseable {
 		try {
 			post.handLight(blockLight, skyLight);
 			writeUniforms(lastView, 0);
+			// (where the world's glow is kept aside for ray reconstruction, and added after the hand: where the hand is, to keep
+			// it off; the owner: "Flame bloom appearing through user model")
+			if (lightKept != null)
+				post.markHand(lastView);
 			post.relightForeign(lastView, settings, layerShown(), false, null);
 			// a light carried glows, and its glow is spread as the glow of the world was (which is done by now)
 			if (settings.heldReach() > 0 && settings.heldSides() != 0)
