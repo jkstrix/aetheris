@@ -21,6 +21,8 @@ flat out vec3 vTangent;
 flat out float vHandedness;
 flat out uint vFlags;
 flat out uint vMaterial;
+// the part of the atlas the quad shows, for the fragment shaders to read inside it (lib/within_texture.glsl)
+flat out vec4 vUvBounds;
 // 1 at a vertex of still water's surface, 0 elsewhere: a face is still water's top when it is 1 all over
 out float vStill;
 // how open the water is at a vertex of still water's surface, 0 at the shore to 1 well out
@@ -59,6 +61,7 @@ void main() {
 	// light is 0 to 240; the lighting takes it as that over 255
 	vLight = vec2(aLight) / 255.0;
 	vUv = aUv;
+	vUvBounds = terrainUvBounds();
 	vFlags = aFlags;
 	vMaterial = aMaterial;
 }

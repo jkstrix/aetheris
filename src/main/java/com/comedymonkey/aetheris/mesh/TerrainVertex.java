@@ -164,11 +164,24 @@ public final class TerrainVertex {
 	 *                corner 2's
 	 */
 	public static void putRecord(ByteBuffer out, int at, int normal0, int normal2, int tangent, int uv0, int uv2) {
-		int u0 = uv0 & 0xFFFF, v0 = uv0 >>> 16, u2 = uv2 & 0xFFFF, v2 = uv2 >>> 16;
+		putRecord(out, at, normal0, normal2, tangent, uv0, uv0, uv2, uv2);
+	}
+
+	/**
+	 * Writes a quad's record at {@code at}, the part of the atlas it shows bounded by all four corners' coordinates (each as
+	 * stored in its vertex). For a quad whose texture runs along its sides, as every block's does, that is what its corners
+	 * 0 and 2 bound; a texture turned some other way on its quad (flowing water's, turned with the flow) reaches past what
+	 * two opposite corners bound, and the shaders hold every read inside these bounds (lib/within_texture.glsl).
+	 */
+	public static void putRecord(ByteBuffer out, int at, int normal0, int normal2, int tangent, int uv0, int uv1, int uv2, int uv3) {
+		int uLeast = Math.min(Math.min(uv0 & 0xFFFF, uv1 & 0xFFFF), Math.min(uv2 & 0xFFFF, uv3 & 0xFFFF));
+		int vLeast = Math.min(Math.min(uv0 >>> 16, uv1 >>> 16), Math.min(uv2 >>> 16, uv3 >>> 16));
+		int uMost = Math.max(Math.max(uv0 & 0xFFFF, uv1 & 0xFFFF), Math.max(uv2 & 0xFFFF, uv3 & 0xFFFF));
+		int vMost = Math.max(Math.max(uv0 >>> 16, uv1 >>> 16), Math.max(uv2 >>> 16, uv3 >>> 16));
 		out.putInt(at, normal0 & 0xFFFF | (normal2 & 0xFFFF) << 16);
 		out.putInt(at + 4, tangent & 0xFF);
-		out.putInt(at + 8, Math.min(u0, u2) | Math.min(v0, v2) << 16);
-		out.putInt(at + 12, Math.max(u0, u2) | Math.max(v0, v2) << 16);
+		out.putInt(at + 8, uLeast | vLeast << 16);
+		out.putInt(at + 12, uMost | vMost << 16);
 	}
 
 	/** The packed normal ({@link #packNormal}) the vertex shaders give a corner (0 to 3) of the quad whose record is at {@code at}. */

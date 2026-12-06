@@ -39,6 +39,7 @@ layout(binding = 10) uniform sampler2D uSceneNormals;
 #include "lib/water_bed.glsl"
 #include "lib/rift.glsl"
 #include "lib/glass.glsl"
+#include "lib/within_texture.glsl"
 
 in vec2 vUv;
 in vec4 vColor;
@@ -51,6 +52,8 @@ flat in vec3 vTangent;
 flat in float vHandedness;
 flat in uint vFlags;
 flat in uint vMaterial;
+// the part of the atlas the quad shows (lib/terrain_vertex.glsl, terrainUvBounds)
+flat in vec4 vUvBounds;
 in float vStill;
 in float vOpen;
 
@@ -75,8 +78,11 @@ void main() {
 	// (a Nether portal's quads carry where they are on the portal in place of a colour: see below)
 	bool rift = (vFlags & FLAG_RIFT) != 0u;
 	// (glass with the same glass beside it has no frame along that side: lib/glass.glsl)
-	vec2 colourUv = (vFlags & FLAG_FLUID) == 0u ? joinedGlass(vUv, vPosition, vNormal, vMaterial) : vUv;
-	vec4 color = (noMips ? textureLod(uAtlas, colourUv, 0.0) : textureGrad(uAtlas, colourUv, dFdx(vUv), dFdy(vUv))) * (rift ? vec4(1.0) : vColor);
+	// (never from the texture beside the quad's in the atlas: lib/within_texture.glsl)
+	vec2 atlasSize = vec2(textureSize(uAtlas, 0)), uv = withinTexture(vUv, vUvBounds, atlasSize);
+	vec2 uvAcross = dFdx(vUv), uvDown = dFdy(vUv);
+	vec2 colourUv = (vFlags & FLAG_FLUID) == 0u ? withinTexture(joinedGlass(vUv, vPosition, vNormal, vMaterial), vUvBounds, atlasSize) : uv;
+	vec4 color = (noMips ? textureLod(uAtlas, colourUv, 0.0) : textureGrad(uAtlas, colourUv, uvAcross, uvDown)) * (rift ? vec4(1.0) : vColor);
 	oGlow = vec4(0.0);
 	// A Nether portal, with the look on, is not its texture at all (lib/rift.glsl). Where the pixel is on the portal:
 	// its block's place, which its quads carry, and where in the block it is.
@@ -111,8 +117,8 @@ void main() {
 	vec4 material = vec4(0.12, 0.02, vOcclusion, 0.0);
 	float glow = 0.0;
 	if (!fluid) {
-		vec4 normalMap = noMips ? textureLod(uNormalAtlas, vUv, 0.0) : texture(uNormalAtlas, vUv);
-		vec4 specularMap = noMips ? textureLod(uSpecularAtlas, vUv, 0.0) : texture(uSpecularAtlas, vUv);
+		vec4 normalMap = noMips ? textureLod(uNormalAtlas, uv, 0.0) : textureGrad(uNormalAtlas, uv, uvAcross, uvDown);
+		vec4 specularMap = noMips ? textureLod(uSpecularAtlas, uv, 0.0) : textureGrad(uSpecularAtlas, uv, uvAcross, uvDown);
 		vec2 tilt = clamp((normalMap.xy * 255.0 - 128.0) / 127.0, -1.0, 1.0);
 		vec3 down = cross(vNormal, vTangent) * vHandedness;
 		normal = normalize(vTangent * tilt.x + down * tilt.y + vNormal * sqrt(max(0.0, 1.0 - dot(tilt, tilt))));

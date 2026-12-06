@@ -112,10 +112,11 @@ public final class QuadWriter {
 			larger.put(0, records, 0, quad * TerrainVertex.RECORD_BYTES);
 			records = larger;
 		}
-		// corners arrive in order round the quad, so corners 0 and 2 are diagonally opposite, and their atlas coordinates
-		// (as stored) bound the part of the texture it shows
+		// the part of the texture it shows, bounded by its four corners' atlas coordinates (as stored): for a texture running
+		// along the quad's sides what corners 0 and 2 bound, and for one turned on it (flowing water) all of it
 		TerrainVertex.putRecord(records, quad * TerrainVertex.RECORD_BYTES, normal0, normal2, tangent, buffer.getInt(first + 8),
-			buffer.getInt(first + 2 * TerrainVertex.BYTES + 8));
+			buffer.getInt(first + TerrainVertex.BYTES + 8), buffer.getInt(first + 2 * TerrainVertex.BYTES + 8),
+			buffer.getInt(first + 3 * TerrainVertex.BYTES + 8));
 	}
 
 	private void grow() {

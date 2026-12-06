@@ -8,9 +8,11 @@ import java.nio.ByteOrder;
 import org.junit.jupiter.api.Test;
 
 /**
- * The part of the atlas a quad shows, in its record: the least and greatest of the atlas coordinates of its corners 0 and
- * 2, which are diagonally opposite. (It was each vertex's last four bytes, the coordinates of the corner opposite it; the
- * vertex shaders made the bounds from the two, and the corners they took them at were always 2 and 0.)
+ * The part of the atlas a quad shows, in its record: the least and greatest of the atlas coordinates of its four corners.
+ * For a texture running along the quad's sides that is what its diagonally opposite corners 0 and 2 bound; flowing water's
+ * texture is turned on its quad with the flow, and reaches past that (the shaders keep every read inside these bounds:
+ * lib/within_texture.glsl). (It was each vertex's last four bytes, the coordinates of the corner opposite it; then corners
+ * 0 and 2 alone.)
  */
 class OppositeUvTest {
 	/** One step of the 16 bits an atlas coordinate is stored in. */
@@ -33,10 +35,17 @@ class OppositeUvTest {
 		int quads = TerrainVertex.quads(mesh);
 		int[] bounds = new int[4];
 		TerrainVertex.recordUvBounds(mesh, TerrainVertex.recordAt(quads, quad), bounds);
-		assertEquals(Math.min(uvs[0][0], uvs[2][0]), bounds[0] / 65535f, STEP, "quad " + quad + ": the least u");
-		assertEquals(Math.min(uvs[0][1], uvs[2][1]), bounds[1] / 65535f, STEP, "quad " + quad + ": the least v");
-		assertEquals(Math.max(uvs[0][0], uvs[2][0]), bounds[2] / 65535f, STEP, "quad " + quad + ": the greatest u");
-		assertEquals(Math.max(uvs[0][1], uvs[2][1]), bounds[3] / 65535f, STEP, "quad " + quad + ": the greatest v");
+		float uLeast = 1, vLeast = 1, uMost = 0, vMost = 0;
+		for (float[] uv : uvs) {
+			uLeast = Math.min(uLeast, uv[0]);
+			vLeast = Math.min(vLeast, uv[1]);
+			uMost = Math.max(uMost, uv[0]);
+			vMost = Math.max(vMost, uv[1]);
+		}
+		assertEquals(uLeast, bounds[0] / 65535f, STEP, "quad " + quad + ": the least u");
+		assertEquals(vLeast, bounds[1] / 65535f, STEP, "quad " + quad + ": the least v");
+		assertEquals(uMost, bounds[2] / 65535f, STEP, "quad " + quad + ": the greatest u");
+		assertEquals(vMost, bounds[3] / 65535f, STEP, "quad " + quad + ": the greatest v");
 		for (int corner = 0; corner < 4; corner++) {
 			int at = (quad * 4 + corner) * TerrainVertex.BYTES;
 			assertEquals(uvs[corner][0], unit(mesh, at + OWN_UV), STEP, "quad " + quad + " corner " + corner + ": its own u is untouched");
@@ -61,6 +70,20 @@ class OppositeUvTest {
 	@Test
 	void theRecordBoundsTheUvsOfCornersZeroAndTwo() {
 		float[][] uvs = {{0.5625f, 0.25f}, {0.1875f, 0.75f}, {0.125f, 0.8125f}, {0.5f, 0.3125f}};
+		QuadWriter writer = new QuadWriter(4);
+		quad(writer, 0, uvs);
+		assertBounds(writer.take(), 0, uvs);
+	}
+
+	/**
+	 * Flowing water's texture, turned on its quad with the flow (the game's: the middle of the flowing texture, a square turned
+	 * by the flow's angle), is bounded by all four of its corners: corners 0 and 2 alone bound only part of it.
+	 */
+	@Test
+	void aTextureTurnedOnItsQuadIsBoundedByAllFourCorners() {
+		double angle = Math.toRadians(30);
+		float s = (float) (Math.sin(angle) * 0.25), c = (float) (Math.cos(angle) * 0.25);
+		float[][] uvs = {{0.5f - c - s, 0.5f - c + s}, {0.5f - c + s, 0.5f + c + s}, {0.5f + c + s, 0.5f + c - s}, {0.5f + c - s, 0.5f - c - s}};
 		QuadWriter writer = new QuadWriter(4);
 		quad(writer, 0, uvs);
 		assertBounds(writer.take(), 0, uvs);
@@ -93,12 +116,18 @@ class OppositeUvTest {
 		ByteBuffer mesh = writer.take();
 		int[] bounds = new int[4];
 		TerrainVertex.recordUvBounds(mesh, TerrainVertex.recordAt(1, 0), bounds);
-		int u0 = mesh.getShort(OWN_UV) & 0xFFFF, v0 = mesh.getShort(OWN_UV + 2) & 0xFFFF;
-		int u2 = mesh.getShort(2 * TerrainVertex.BYTES + OWN_UV) & 0xFFFF, v2 = mesh.getShort(2 * TerrainVertex.BYTES + OWN_UV + 2) & 0xFFFF;
-		assertEquals(Math.min(u0, u2), bounds[0]);
-		assertEquals(Math.min(v0, v2), bounds[1]);
-		assertEquals(Math.max(u0, u2), bounds[2]);
-		assertEquals(Math.max(v0, v2), bounds[3]);
+		int uLeast = 0xFFFF, vLeast = 0xFFFF, uMost = 0, vMost = 0;
+		for (int corner = 0; corner < 4; corner++) {
+			int u = mesh.getShort(corner * TerrainVertex.BYTES + OWN_UV) & 0xFFFF, v = mesh.getShort(corner * TerrainVertex.BYTES + OWN_UV + 2) & 0xFFFF;
+			uLeast = Math.min(uLeast, u);
+			vLeast = Math.min(vLeast, v);
+			uMost = Math.max(uMost, u);
+			vMost = Math.max(vMost, v);
+		}
+		assertEquals(uLeast, bounds[0]);
+		assertEquals(vLeast, bounds[1]);
+		assertEquals(uMost, bounds[2]);
+		assertEquals(vMost, bounds[3]);
 	}
 
 	@Test

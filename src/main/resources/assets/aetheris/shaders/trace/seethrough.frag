@@ -12,6 +12,7 @@
 // frame's own mirrored rays found (trace/mirror.comp), and is given none here.
 
 #include "lib/terrain_frame.glsl"
+#include "lib/within_texture.glsl"
 
 layout(binding = 0) uniform sampler2D uAtlas;
 // the pack's normal and specular maps, read as terrain/forward.frag reads them
@@ -24,18 +25,22 @@ flat in vec3 vNormal;
 flat in vec3 vTangent;
 flat in float vHandedness;
 flat in uint vFlags;
+// the part of the atlas the quad shows (lib/terrain_vertex.glsl, terrainUvBounds)
+flat in vec4 vUvBounds;
 
 layout(location = 0) out float oDepth;
 layout(location = 1) out float oMirror;
 
 void main() {
+	// (read inside the quad's own texture, at the mip levels its coordinates choose: lib/within_texture.glsl)
+	vec2 uv = withinTexture(vUv, vUvBounds, vec2(textureSize(uAtlas, 0))), uvAcross = dFdx(vUv), uvDown = dFdy(vUv);
 	// a Nether portal is drawn as a look of its own and is lit by nothing (lib/rift.glsl): what is behind it keeps its answer
 	if ((vFlags & FLAG_RIFT) != 0u)
 		discard;
 	// the game's thresholds, as forward.frag has them: 0.1 for "cutout", 0.5 for "cutout mipped"
 	bool noMips = (vFlags & FLAG_NO_MIPS) != 0u;
 	if ((vFlags & FLAG_CUTOUT) != 0u) {
-		float alpha = noMips ? textureLod(uAtlas, vUv, 0.0).a : texture(uAtlas, vUv).a;
+		float alpha = noMips ? textureLod(uAtlas, uv, 0.0).a : textureGrad(uAtlas, uv, uvAcross, uvDown).a;
 		if (alpha < (noMips ? 0.1 : 0.5))
 			discard;
 	}
@@ -46,8 +51,8 @@ void main() {
 		return;
 	// The surface as forward.frag has it: the way the pack's normal map tilts it, turned to face the viewer where it is
 	// seen from behind, and how rough its specular map says it is.
-	vec4 normalMap = noMips ? textureLod(uNormalAtlas, vUv, 0.0) : texture(uNormalAtlas, vUv);
-	vec4 specularMap = noMips ? textureLod(uSpecularAtlas, vUv, 0.0) : texture(uSpecularAtlas, vUv);
+	vec4 normalMap = noMips ? textureLod(uNormalAtlas, uv, 0.0) : textureGrad(uNormalAtlas, uv, uvAcross, uvDown);
+	vec4 specularMap = noMips ? textureLod(uSpecularAtlas, uv, 0.0) : textureGrad(uSpecularAtlas, uv, uvAcross, uvDown);
 	vec2 tilt = clamp((normalMap.xy * 255.0 - 128.0) / 127.0, -1.0, 1.0);
 	vec3 down = cross(vNormal, vTangent) * vHandedness;
 	vec3 normal = normalize(vTangent * tilt.x + down * tilt.y + vNormal * sqrt(max(0.0, 1.0 - dot(tilt, tilt))));

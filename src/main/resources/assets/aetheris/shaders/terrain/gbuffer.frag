@@ -13,6 +13,7 @@
 #include "lib/glass.glsl"
 #include "lib/endvoid.glsl"
 #include "lib/pixel_number.glsl"
+#include "lib/within_texture.glsl"
 
 layout(binding = 0) uniform sampler2D uAtlas;
 // the same layout as the atlas, holding each texture's LabPBR maps (PbrAtlases)
@@ -52,10 +53,11 @@ const float RELIEF_DEPTH = 0.25;
 const float RELIEF_RANGE = 48.0;
 const int RELIEF_STEPS = 32, REFINE_STEPS = 6, SHADOW_STEPS = 16;
 
-// Keeps a texture coordinate inside the part of the atlas this quad shows, by repeating that part.
+// Keeps a texture coordinate inside the part of the atlas this quad shows, by repeating that part (and off its very edge:
+// lib/within_texture.glsl).
 vec2 withinQuad(vec2 uv) {
 	vec2 size = max(vUvBounds.zw - vUvBounds.xy, vec2(1.0e-6));
-	return vUvBounds.xy + mod(uv - vUvBounds.xy, size);
+	return withinTexture(vUvBounds.xy + mod(uv - vUvBounds.xy, size), vUvBounds, vec2(textureSize(uAtlas, 0)));
 }
 
 // How far below the face the texture's surface is at a point, 0 at the face to 1 at the deepest.
@@ -161,6 +163,8 @@ void main() {
 	// (glass with the same glass beside it has no frame along that side: lib/glass.glsl)
 	if ((vFlags & FLAG_FLUID) == 0u)
 		uv = joinedGlass(uv, vPosition, vNormal, vMaterial);
+	// (and never from the texture beside the quad's in the atlas: lib/within_texture.glsl)
+	uv = withinTexture(uv, vUvBounds, vec2(textureSize(uAtlas, 0)));
 	vec4 color = (noMips ? textureLod(uAtlas, uv, 0.0) : textureGrad(uAtlas, uv, uvAcross, uvDown)) * vColor;
 #ifndef NO_DISCARD
 	if ((vFlags & FLAG_CUTOUT) != 0u && color.a < (noMips ? 0.1 : 0.5))

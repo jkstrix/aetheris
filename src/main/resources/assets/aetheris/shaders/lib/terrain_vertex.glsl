@@ -9,7 +9,7 @@ layout(location = 5) in float aOcclusion;
 layout(location = 6) in uint aFlags;
 
 // Each quad's record (TerrainVertex): four words, the normals of its corners 0 and 2, its tangent, and the least and
-// greatest atlas coordinates of those two corners. The draw binds those of the mesh buffer it draws from here
+// greatest atlas coordinates of its four corners. The draw binds those of the mesh buffer it draws from here
 // (TerrainVertex.RECORDS_BINDING), as many as that buffer has room for quads. The ranges in it start at whole quads, so
 // gl_VertexID (the index plus the draw's base vertex) over four is the quad's number in the buffer.
 layout(std430, binding = 4) readonly buffer QuadRecords {

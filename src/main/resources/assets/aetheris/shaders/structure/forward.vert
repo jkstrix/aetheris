@@ -21,6 +21,8 @@ flat out vec3 vTangent;
 flat out float vHandedness;
 flat out uint vFlags;
 flat out uint vMaterial;
+// the part of the atlas the quad shows, for the fragment shaders to read inside it (lib/within_texture.glsl)
+flat out vec4 vUvBounds;
 out float vStill;
 out float vOpen;
 
@@ -41,6 +43,7 @@ void main() {
 	vVanillaShade = aOcclusion * faceShade(vNormal, (aFlags & FLAG_UNSHADED) != 0u) * lightmapColor(uLightmap, light).rgb;
 	vLight = light / 255.0;
 	vUv = aUv;
+	vUvBounds = terrainUvBounds();
 	vFlags = aFlags;
 	vMaterial = aMaterial;
 }
