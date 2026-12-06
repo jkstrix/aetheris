@@ -23,6 +23,42 @@ vec3 placeOf(ivec2 texel, ivec2 size, float deep) {
 	return clip.xyz / clip.w;
 }
 
+#ifdef RAW
+// One of the lines a surface of this roughness (LabPBR's, perceptual: GGX's alpha is its square, as lib/lighting.glsl has
+// it) spreads light seen along {seen} over, picked by Heitz's sampling of the visible normals ("Sampling the GGX
+// Distribution of Visible Normals", 2018) with two numbers that change from pixel to pixel and from frame to frame. A
+// line that would leave below the surface is not sent: the mirrored line ({mirrored}) is sent in its place. Near-perfect
+// mirrors (an alpha under a thousandth) keep the mirrored line.
+vec3 scatteredWay(ivec2 texel, vec3 seen, vec3 normal, float roughness, vec3 mirrored) {
+	float alpha = roughness * roughness;
+	if (alpha < 1.0e-3)
+		return mirrored;
+	vec3 side = normalize(cross(normal, abs(normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), up = cross(normal, side);
+	vec3 toEye = -seen;
+	vec3 v = vec3(dot(toEye, side), dot(toEye, up), dot(toEye, normal));
+	if (v.z <= 0.0)
+		return mirrored;
+	// two numbers for this pixel this frame (interleaved gradient noise moved on by the frame's time and jitter phase)
+	vec2 at = vec2(texel) + vec2(97.0, 53.0) * fract(uTime.x * 7.31) + 5.588238 * uJitter.z;
+	float u1 = fract(52.9829189 * fract(dot(at, vec2(0.06711056, 0.00583715))));
+	float u2 = fract(52.9829189 * fract(dot(at + vec2(37.0, 17.0), vec2(0.00583715, 0.06711056))));
+	// the view stretched to the hemisphere's configuration, a point on the projected disc, and the normal back again
+	vec3 vh = normalize(vec3(alpha * v.x, alpha * v.y, v.z));
+	float lensq = vh.x * vh.x + vh.y * vh.y;
+	vec3 t1 = lensq > 0.0 ? vec3(-vh.y, vh.x, 0.0) * inversesqrt(lensq) : vec3(1.0, 0.0, 0.0);
+	vec3 t2 = cross(vh, t1);
+	float r = sqrt(u1), phi = 6.2831853 * u2;
+	float p1 = r * cos(phi), p2 = r * sin(phi);
+	float s = 0.5 * (1.0 + vh.z);
+	p2 = (1.0 - s) * sqrt(max(0.0, 1.0 - p1 * p1)) + s * p2;
+	vec3 nh = p1 * t1 + p2 * t2 + sqrt(max(0.0, 1.0 - p1 * p1 - p2 * p2)) * vh;
+	vec3 m = normalize(vec3(alpha * nh.x, alpha * nh.y, max(nh.z, 0.0)));
+	vec3 tangentWay = reflect(-v, m);
+	vec3 way = side * tangentWay.x + up * tangentWay.y + normal * tangentWay.z;
+	return dot(way, normal) > 0.01 ? normalize(way) : mirrored;
+}
+
+#endif
 void main() {
 	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
 	// (the picture's size is the frame's; the image is larger, rounded up to whole tiles, and what lies beyond the
@@ -54,6 +90,15 @@ void main() {
 	}
 	float away = length(place);
 	vec3 way = reflect(place / max(away, 1.0e-4), normal);
+#ifdef RAW
+	// (built with RAW, while DLSS Ray Reconstruction denoises in the engine's place: terrain.RawRays) A solid surface that
+	// is not a perfect mirror sends its ray not along the mirrored line but along one of the lines its roughness spreads
+	// the mirrored light over, a different one each frame, and ray reconstruction, told the roughness, averages them into a
+	// soft reflection. Sent along the mirrored line alone, a block of some roughness (gold, iron) mirrored the world as
+	// sharply as a mirror does; the owner: "their reflections are soft and ours are harsh". Water is left as it was.
+	if (water >= deep)
+		way = scatteredWay(texel, place / max(away, 1.0e-4), normal, texelFetch(uMaterial, texel, 0).x, way);
+#endif
 	// (nothing from far off, where a mirrored thing is a pixel or two; nor from a surface seen from behind)
 	if (away > 220.0 || dot(way, normal) <= 0.01) {
 		imageStore(uTarget, texel, vec4(0.0));

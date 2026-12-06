@@ -1496,7 +1496,9 @@ class TraceShaderTest {
 		String bounce = spaced(Files.readString(ROOT.resolve("trace/bounce.frag")));
 		assertTrue(bounce.contains("if (one.a < 1.5 || one.a > 2.5 || there >= 1.0) continue;"));
 		assertTrue(bounce.contains("else if (count == 0.0 && unasked > 0.0) now = kept.rgb;"), "where none round about was asked, what was kept stands");
-		assertTrue(Files.readString(ROOT.resolve("terrain/resolve.frag")).contains("traced.a > 0.5 && traced.a < 1.5"));
+		// (the solid terrain's, its own and those it gathers round about to soften them: terrain/resolve.frag, softMirror)
+		String resolve = Files.readString(ROOT.resolve("terrain/resolve.frag"));
+		assertTrue(resolve.contains("own.a > 0.5 && own.a < 1.5") && resolve.contains("found.a > 0.5 && found.a < 1.5"));
 		assertTrue(Files.readString(ROOT.resolve("terrain/forward.frag")).contains("traced.a > 0.5 && traced.a < 1.5"));
 	}
 

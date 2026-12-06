@@ -93,7 +93,7 @@ final class FrameRays {
 	 * used while DLSS Ray Reconstruction denoises in their place (RawRays); made the first time it runs, and kept. Whether
 	 * they are used this frame, decided as it begins.
 	 */
-	private GpuProgram rawDenoiseProgram, rawBounceProgram, rawLampsProgram;
+	private GpuProgram rawDenoiseProgram, rawBounceProgram, rawLampsProgram, rawMirrorProgram;
 	private boolean raw;
 	private final GlslPreprocessor.SourceLoader shaders;
 	/** The bounced light gathered by groups (trace/bounce.comp), made only with BOUNCE_TILE; null otherwise. */
@@ -444,6 +444,8 @@ final class FrameRays {
 			rawDenoiseProgram = program(shaders, "trace/denoise, raw", "lib/fullscreen.vert", "trace/denoise.frag", defines);
 			rawBounceProgram = program(shaders, "trace/bounce, raw", "lib/fullscreen.vert", "trace/bounce.frag", defines);
 			rawLampsProgram = device.createProgram(ProgramDesc.compute("trace/lamps, raw", GlslPreprocessor.process("trace/lamps.comp", shaders, defines).source()));
+			// (the mirrored rays' starts, each smooth block's ray spread by its roughness for ray reconstruction to average)
+			rawMirrorProgram = device.createProgram(ProgramDesc.compute("trace/mirror, raw", GlslPreprocessor.process("trace/mirror.comp", shaders, defines).source()));
 		}
 		// (the separate steadying's lamps pass, or the same built with RAW)
 		if (!shared)
@@ -618,7 +620,7 @@ final class FrameRays {
 					frame.drawBlendedUncounted(waterDepthTarget, traceWaterProgram, List.of());
 				// (the pass's number tells the shader whether mirrored rays are wanted, or the image only cleared for bounced light)
 				block.sendPass(mirroring ? 1 : 0);
-				device.dispatchCompute(traceMirrorProgram, List.of(),
+				device.dispatchCompute(raw ? rawMirrorProgram : traceMirrorProgram, List.of(),
 					List.of(new TextureBinding(TextureUnits.TraceMirror.SOURCE, targets.depthCopy, layerSampler),
 						new TextureBinding(TextureUnits.TraceMirror.NORMALS, targets.normal, layerSampler),
 						new TextureBinding(TextureUnits.TraceMirror.MATERIAL, targets.material, layerSampler),
@@ -1172,7 +1174,7 @@ final class FrameRays {
 	 */
 	void putUniforms(ByteBuffer u, RendererSettings settings, boolean farTraced) {
 		u.putFloat(FrameUniforms.ENTITY_SHADOW, farTraced ? 1 : 0);
-		u.putFloat(FrameUniforms.ENTITY_SHADOW + 4, tracedLight != null ? 1 : 0).putFloat(FrameUniforms.ENTITY_SHADOW + 8, tracedMirror != null ? 1 : 0)
+		u.putFloat(FrameUniforms.ENTITY_SHADOW + 4, tracedLight != null ? 1 : 0).putFloat(FrameUniforms.ENTITY_SHADOW + 8, tracedMirror == null ? 0 : raw ? 2 : 1)
 			.putFloat(FrameUniforms.ENTITY_SHADOW + 12, bounceTraced ? settings.tracedBounce() : 0);
 		u.putFloat(FrameUniforms.RAY_SHARES, tracedLight != null && lampsHalf >= 0 ? 2 : 1).putFloat(FrameUniforms.RAY_SHARES + 4, Math.max(lampsHalf, 0))
 			.putFloat(FrameUniforms.RAY_SHARES + 12, 0);
@@ -1192,7 +1194,7 @@ final class FrameRays {
 		traceMirrorProgram.close();
 		traceDenoiseProgram.close();
 		for (GpuProgram made : new GpuProgram[] {traceLampsPlainProgram, traceLampsSharedProgram, madeSteadySun, madeSteadyBounce, madeSteadyDistance, rawDenoiseProgram,
-			rawBounceProgram, rawLampsProgram})
+			rawBounceProgram, rawLampsProgram, rawMirrorProgram})
 			if (made != null)
 				made.close();
 		if (lampsRegion != null)

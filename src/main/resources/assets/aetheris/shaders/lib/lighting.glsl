@@ -1041,9 +1041,16 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 #endif
 
 	// the surroundings, mirrored: for a metal in its own colour at every angle, for anything else faintly straight on
-	// and strongly edge-on
+	// and edge-on more, strongly when smooth
 	if (reflectSurroundings) {
-		float edgeOn = pow(1.0 - max(dot(normal, toCamera), 0.0), 5.0);
+		// How much more is mirrored edge-on, less the rougher the surface: the part of Karis's fit to the mirrored light
+		// over all roughnesses ("Physically Based Shading on Mobile", 2014) that is the same for every colour. For a
+		// smooth surface it is about Schlick's (1 - cos)^5, as this was; but that rises to a whole mirror edge-on whatever
+		// the roughness, and a mid-rough block (SPBR's melon, half smooth) mirrored the sky across every part of it that
+		// leaned from the eye. At that roughness the most edge-on is a tenth.
+		float nv = max(dot(normal, toCamera), 0.0);
+		vec4 fit = material.x * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+		float edgeOn = clamp(1.04 * (min(fit.x * fit.x, exp2(-9.28 * nv)) * fit.x + fit.y) + fit.w, 0.0, 1.0);
 		vec3 mirrored = (f0 + (1.0 - f0) * edgeOn) * mirror * material.z;
 		// Most surfaces mirror nothing at all (a texture with no specular map has no smoothness), and working out what
 		// the surroundings would have shown them, the sky's colour in three directions, was about half the arithmetic of

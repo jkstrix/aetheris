@@ -86,7 +86,9 @@ void main() {
             float scale = inversesqrt(max(max(dot(along, along), dot(down, down)), 1.0e-20));
             // as the terrain's: the map's tilt, centred on 128 of 255, drawn stronger than it is given
             vec2 tilt = clamp((normalMap.xy * 255.0 - 128.0) / 127.0, -1.0, 1.0);
-            tilt = clamp(tilt * 1.6, -0.95, 0.95);
+            vec2 stronger = tilt * 1.6;
+            float lean = length(stronger), most = max(length(tilt), 0.8);
+            tilt = lean > most ? stronger * (most / lean) : stronger;
             float outward = sqrt(max(0.0, 1.0 - dot(tilt, tilt)));
             surface = normalize(along * scale * tilt.x + down * scale * tilt.y + face * outward);
         }

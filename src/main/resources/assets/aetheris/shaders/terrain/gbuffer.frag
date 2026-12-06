@@ -175,8 +175,16 @@ void main() {
 	// The map's tilt is drawn stronger than it is given. With the sun and the light from all round balanced to vanilla's
 	// levels, the sun is a smaller share of the light than a shader pack gives it, and the map's shading with it; the
 	// project owner found the relief's shading had been lost.
-	if (engineLit)
-		tilt = clamp(tilt * 1.6, -0.95, 0.95);
+	// Drawn stronger only up to a lean of 0.8, or the map's own where that is more. Clamped across and down apart, as it
+	// was, a texel leaning more than about 0.6 came out lying flat in the face: the bevelled edges and domes of SPBR's
+	// maps (a melon's rim, the corners of bricks, cobblestone's stones) then mirrored the sky edge-on and caught a low sun
+	// side-on, in lines along the edges of every block (the owner: "the strangeness happening with the watermelon and
+	// edges of the blocks"). Below that lean (most maps, all over) nothing changes.
+	if (engineLit) {
+		vec2 stronger = tilt * 1.6;
+		float lean = length(stronger), most = max(length(tilt), 0.8);
+		tilt = lean > most ? stronger * (most / lean) : stronger;
+	}
 	float out_ = sqrt(max(0.0, 1.0 - dot(tilt, tilt)));
 	vec3 normal = normalize(vTangent * tilt.x + down * tilt.y + vNormal * out_);
 

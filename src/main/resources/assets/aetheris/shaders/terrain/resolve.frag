@@ -57,6 +57,77 @@ layout(location = 1) out vec4 sceneColor;
 #include "lib/reflection.glsl"
 #include "lib/water.glsl"
 #include "lib/water_bed.glsl"
+#include "lib/pixel_number.glsl"
+
+// Where the solid terrain at a pixel is, relative to the camera, as main works out its own.
+vec3 terrainPlace(ivec2 at, vec2 size) {
+	vec2 place = (vec2(at) + 0.5) / size;
+	float deep = texelFetch(uDepth, at, 0).r;
+#ifdef LINEAR_DISTANCE
+	if (deep < 1.0)
+		return placeAtDistance(place, texelFetch(uDepth, at, 0).g);
+#endif
+	vec4 clip = uInverseViewProjection * vec4(vec3(place, deep) * 2.0 - 1.0, 1.0);
+	return clip.xyz / clip.w;
+}
+
+// What the mirrored rays found for a pixel of a smooth solid surface: the light, and in alpha how much of the mirrored
+// light it stands for (the rest is the stand-in sky's, lib/lighting.glsl), or nothing where no ray met anything near it
+// (the screen is then searched, as before).
+//
+// A surface that is not a perfect mirror spreads what it mirrors over a cone that widens with its roughness (GGX's alpha,
+// the square of LabPBR's), and a pixel's one ray along the mirrored line drew gold and iron as sharp as a mirror (the
+// owner: "their reflections are soft and ours are harsh"). So the answers of the pixels round about, on the same face,
+// are gathered with this one's: as far out as the cone's width at the distance the ray went, seen from the eye, a pixel's
+// neighbours mirror the neighbouring parts of the same reflected picture. Near what it mirrors (a block standing on
+// polished stone) a reflection stays sharp; far, it blurs. Sixteen pixels on a spiral turned by the pixel's number, which
+// a temporal filter averages over its frames. Only pixels of the same face are taken: on its plane, their mapped normal
+// close to this one's, about as rough. A ray of theirs that went off into the sky counts as the stand-in sky, so the
+// outline of what is mirrored softens on both sides. While DLSS Ray Reconstruction denoises (uEntityShadow.z 2: the rays
+// were each sent along a line the roughness spreads over, trace/mirror.comp as built for it) the pixel's own answer is
+// taken, as before, and ray reconstruction averages them.
+vec4 softMirror(ivec2 pixel, vec2 screen, float depth, vec3 position, vec3 normal, vec3 faceNormal, float roughness) {
+	vec4 own = texelFetch(uTracedMirror, pixel, 0);
+	bool ownMet = own.a > 0.5 && own.a < 1.5;
+	float alpha = roughness * roughness;
+	if (uEntityShadow.z > 1.5 || alpha < 2.0e-3)
+		return ownMet ? vec4(own.rgb, 1.0) : vec4(0.0);
+	vec2 size = vec2(textureSize(uDepth, 0));
+	float away = length(position);
+	// the angle a pixel spans from the eye, and the cone's width (twice alpha, about the mirrored light's spread) as
+	// seen from the eye at the distance the ray went (a ray into the sky: as far as can be)
+	vec4 up = uInverseViewProjection * vec4(vec3(screen + vec2(0.0, 1.0 / size.y), depth) * 2.0 - 1.0, 1.0);
+	vec4 here = uInverseViewProjection * vec4(vec3(screen, depth) * 2.0 - 1.0, 1.0);
+	float pixelAngle = length(up.xyz / up.w - here.xyz / here.w) / max(away, 1.0e-3);
+	float went = ownMet ? (own.a - 1.0) * 8192.0 : 1.0e6;
+	float radius = min(2.0 * alpha * went / (away + went) / max(pixelAngle, 1.0e-6), 40.0);
+	if (radius < 1.0)
+		return ownMet ? vec4(own.rgb, 1.0) : vec4(0.0);
+	float turn = 6.2831853 * pixelNumberNow();
+	vec3 sum = ownMet ? own.rgb : vec3(0.0);
+	float met = ownMet ? 1.0 : 0.0, taken = 1.0;
+	for (int i = 0; i < 16; i++) {
+		float out_ = sqrt((float(i) + 0.5) / 16.0), angle = float(i) * 2.39996323 + turn;
+		ivec2 at = pixel + ivec2(round(vec2(cos(angle), sin(angle)) * out_ * radius));
+		if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, ivec2(size))) || at == pixel)
+			continue;
+		float rough = texelFetch(uMaterial, at, 0).x;
+		if (rough >= 0.6 || abs(rough - roughness) > 0.15)
+			continue;
+		if (abs(dot(terrainPlace(at, size) - position, faceNormal)) > 0.03 + 0.003 * away)
+			continue;
+		if (dot(unpackNormal(texelFetch(uNormal, at, 0).xy * 2.0 - 1.0), normal) < 0.8)
+			continue;
+		float weight = exp(-2.0 * out_ * out_);
+		vec4 found = texelFetch(uTracedMirror, at, 0);
+		taken += weight;
+		if (found.a > 0.5 && found.a < 1.5) {
+			sum += found.rgb * weight;
+			met += weight;
+		}
+	}
+	return met > 0.0 ? vec4(sum / met, met / taken) : vec4(0.0);
+}
 
 // How see-through the game's water texture is: what terrain/forward.frag reads from the texture for near water. Its
 // average, as the renderer has it from the textures (uRayShares.z), and otherwise the constant it was.
@@ -384,8 +455,9 @@ void main() {
 		if (material.x < 0.6) {
 			// (as a ray found it, where rays were sent: what is off the screen is mirrored too; where the ray went off into
 			// the sky, or none was sent, the screen is searched as before and the stand-in sky fills in)
-			vec4 traced = uEntityShadow.z > 0.5 ? texelFetch(uTracedMirror, pixel, 0) : vec4(0.0);
-			reflectedScene = traced.a > 0.5 && traced.a < 1.5 ? vec4(traced.rgb, 1.0) : sceneReflection(position, normal, normalize(-position), material.x);
+			// (softened by the surface's roughness: softMirror)
+			vec4 traced = uEntityShadow.z > 0.5 ? softMirror(pixel, screen, depth, position, normal, faceNormal, material.x) : vec4(0.0);
+			reflectedScene = traced.a > 0.0 ? traced : sceneReflection(position, normal, normalize(-position), material.x);
 		}
 		// what the fog hides completely is not lit first
 		float fromCamera = fogDistance(position);
