@@ -131,6 +131,32 @@ void main() {
 	// what the surface is: water is smooth and reflects 2% straight on, whatever the pack says; the rest is read from
 	// the pack's maps as solid terrain's is
 	bool fluid = (vFlags & FLAG_FLUID) != 0u;
+#ifdef WATER_TEXELS
+	// Water's moving patterns (its swell's lean, its ripples, the flow, the rings, what is seen through it and the light
+	// gathered on its bed) are worked out once for each texel of the world, a sixteenth of a block, at the texel's middle,
+	// and not for each pixel of the screen: so they move in squares the size of the game's own texture's, as the rest of
+	// the world is drawn. (The owner, 2026-12-07: "The current moving textures and waves on water don't read as voxels,
+	// they are too smooth", "They need to read as minecraft texture resolution".) waterAt is the middle of this pixel's
+	// texel, on the face; waterTexelStep how far off that is in pixels across and down, by which what is carried from
+	// the corners is taken there too. Where a texel is smaller than a pixel of the screen there are no squares to draw,
+	// and it goes over into the pixel's own place (waterTexelShown).
+	vec3 waterAcross = dFdx(vPosition), waterDown = dFdy(vPosition);
+	vec3 waterAt = vPosition;
+	vec2 waterTexelStep = vec2(0.0);
+	float waterTexelShown = 0.0;
+	if (fluid && uTime.y > 0.0) {
+		waterTexelShown = 1.0 - smoothstep(0.5, 1.0, 16.0 * max(length(waterAcross), length(waterDown)));
+		vec3 within = uCameraFraction.xyz + vPosition;
+		// (along the face: a top's height is left as it is, and a side's depth)
+		vec3 along = abs(vNormal.y) > 0.5 ? vec3(1.0, 0.0, 1.0) : vec3(1.0) - step(0.5, abs(vNormal));
+		vec3 off = ((floor(within * 16.0) + 0.5) / 16.0 - within) * along * waterTexelShown;
+		waterAt = vPosition + off;
+		float xx = dot(waterAcross, waterAcross), xy = dot(waterAcross, waterDown), yy = dot(waterDown, waterDown);
+		float det = xx * yy - xy * xy;
+		if (det > 1.0e-12)
+			waterTexelStep = vec2(dot(waterAcross, off) * yy - dot(waterDown, off) * xy, dot(waterDown, off) * xx - dot(waterAcross, off) * xy) / det;
+	}
+#endif
 #ifdef LIVING_WATER
 	// (how the place and a landing's closeness change from pixel to pixel, taken here outside any branch, as they must
 	// be: lib/living_water.glsl, livingImpactGradient)
@@ -138,6 +164,18 @@ void main() {
 	float livingImpactAcross = dFdx(vImpact), livingImpactDown = dFdy(vImpact);
 	// (how much of the surface foam covers, laid over it at the end)
 	float livingFoamCover = 0.0;
+	// (where its patterns are worked out, and what is carried from the corners as it is there: at the pixel, or with
+	// WATER_TEXELS at the middle of its texel)
+	vec3 livingAt = vPosition;
+	vec2 livingFlow = vFlow;
+	float livingEnergy = vEnergy, livingImpact = vImpact, livingFoamHere = vFoam;
+#ifdef WATER_TEXELS
+	livingAt = waterAt;
+	livingFlow += waterTexelStep.x * dFdx(vFlow) + waterTexelStep.y * dFdy(vFlow);
+	livingEnergy = clamp(livingEnergy + waterTexelStep.x * dFdx(vEnergy) + waterTexelStep.y * dFdy(vEnergy), 0.0, 1.0);
+	livingImpact = clamp(livingImpact + waterTexelStep.x * livingImpactAcross + waterTexelStep.y * livingImpactDown, 0.0, 1.0);
+	livingFoamHere = clamp(livingFoamHere + waterTexelStep.x * dFdx(vFoam) + waterTexelStep.y * dFdy(vFoam), 0.0, 1.0);
+#endif
 #endif
 	vec3 normal = vNormal;
 	vec4 material = vec4(0.12, 0.02, vOcclusion, 0.0);
@@ -160,6 +198,9 @@ void main() {
 	// be finer than the picture's pixels; the swell, being long, is kept much farther.
 	if (fluid && vNormal.y > 0.9 && vStill > 0.999 && uTime.y > 0.0) {
 		vec2 place = waterPlace(vPosition);
+#ifdef WATER_TEXELS
+		place = waterPlace(waterAt);
+#endif
 		float away = length(vPosition);
 		vec2 slope;
 		waterSwell(place, uTime.x, slope);
@@ -185,47 +226,47 @@ void main() {
 	// (on a fall's side, how much water feeds it, 0 to 1, for how thick its sheet is; -1 elsewhere)
 	float livingFeed = -1.0;
 	if (fluid && (vLiving & LIVING_FLOW) != 0u && vNormal.y > 0.9 && uTime.y > 0.0) {
-		vec2 place = waterPlace(vPosition);
+		vec2 place = waterPlace(livingAt);
 		bool still = vStill > 0.999;
-		float energy = (vLiving & LIVING_TURBULENCE) != 0u ? vEnergy : 0.0;
+		float energy = (vLiving & LIVING_TURBULENCE) != 0u ? livingEnergy : 0.0;
 		vec2 slope = -normal.xz / max(normal.y, 0.2);
-		vec2 flow = vFlow;
+		vec2 flow = livingFlow;
 		// (the way foam is carried, and how much it boils in place as well: some wherever the water barely moves)
-		vec2 foamFlow = vFlow;
-		float foamChurn = 0.5 * (1.0 - smoothstep(0.05, 0.3, length(vFlow)));
+		vec2 foamFlow = livingFlow;
+		float foamChurn = 0.5 * (1.0 - smoothstep(0.05, 0.3, length(livingFlow)));
 		// Where a fall lands: rings spreading from it, the water there churned, and pushed outwards from it
-		if ((vLiving & LIVING_IMPACTS) != 0u && vImpact > 0.01) {
+		if ((vLiving & LIVING_IMPACTS) != 0u && livingImpact > 0.01) {
 			vec2 toward = livingImpactGradient(livingPlaceAcross, livingPlaceDown, livingImpactAcross, livingImpactDown);
-			slope += livingRings(vImpact, toward, uTime.x, length(vPosition)) * uTime.y;
+			slope += livingRings(livingImpact, toward, uTime.x, length(vPosition)) * uTime.y;
 			// churned close in, and its eddies stirred
-			slope += livingChurn(place, uTime.x, length(vPosition)) * (vImpact * vImpact * uTime.y);
-			energy = max(energy, min(1.0, 1.25 * vImpact));
+			slope += livingChurn(place, uTime.x, length(vPosition)) * (livingImpact * livingImpact * uTime.y);
+			energy = max(energy, min(1.0, 1.25 * livingImpact));
 			// pushed outwards, mostly close in (more, further out, drew the ripples out into a smear)
 			float steep = length(toward);
 			if (steep > 1.0e-4) {
-				flow -= toward / steep * (0.3 * vImpact * vImpact);
+				flow -= toward / steep * (0.3 * livingImpact * livingImpact);
 				// foam is thrown out from the landing harder, all the way out, as the water spreads from it
-				foamFlow -= toward / steep * (0.6 * vImpact);
+				foamFlow -= toward / steep * (0.6 * livingImpact);
 			}
 			flow /= max(length(flow), 1.0);
 			foamFlow /= max(length(foamFlow), 1.0);
-			foamChurn = max(foamChurn, vImpact);
+			foamChurn = max(foamChurn, livingImpact);
 		}
 		slope += livingLean(place, flow, energy, uTime.x, length(vPosition), still, still ? waterWind(place, uTime.x) : 1.0) * uTime.y;
 		normal = normalize(vec3(-slope.x, 1.0, -slope.y));
 		if ((vLiving & LIVING_HIGHLIGHTS) != 0u)
 			material.x = clamp(material.x * livingSheen(place, flow, energy, uTime.x), 0.03, 0.9);
 		if ((vLiving & LIVING_FOAM) != 0u)
-			livingFoamCover = livingFoam(place, foamFlow, vFoam, foamChurn, uTime.x, length(vPosition));
+			livingFoamCover = livingFoam(place, foamFlow, livingFoamHere, foamChurn, uTime.x, length(vPosition));
 	}
 	if (fluid && (vLiving & (LIVING_FALLS | LIVING_FALLING)) == (LIVING_FALLS | LIVING_FALLING) && abs(vNormal.y) < 0.5 && uTime.y > 0.0) {
 		float streak;
-		normal = livingFall(vNormal, vPosition, uTime.x, streak);
+		normal = livingFall(vNormal, livingAt, uTime.x, streak);
 		// rough where there is air in the water and smoother between, so its highlights run down it in streaks; and a
 		// little paler where there is most air, so a fall is not clear blue glass
 		material.x = mix(0.36, 0.78, streak);
 		// (a fall's side carries its feed where a level surface carries how stirred it is: ShoreDistance)
-		livingFeed = vEnergy;
+		livingFeed = livingEnergy;
 		// a heavy fall has more air in it, and is paler for it, in broader streaks, than a trickle (which is as it was)
 		color.rgb = mix(color.rgb, vec3(dot(color.rgb, vec3(0.30, 0.59, 0.11))) * 1.25 + 0.08, livingAired(livingFeed) * smoothstep(mix(0.55, 0.25, livingFeed), 0.9, streak));
 	}
@@ -233,11 +274,11 @@ void main() {
 	// and the foam splashes leave (Entity Splashes); nothing where the field says there is no water at this height, as
 	// everywhere while the setting is off
 	if (fluid && vNormal.y > 0.9 && uTime.y > 0.0) {
-		vec3 ripple = livingRipple(vPosition);
+		vec3 ripple = livingRipple(livingAt);
 		if (ripple != vec3(0.0)) {
 			normal = normalize(vec3(normal.x / max(normal.y, 0.2) - ripple.x, 1.0, normal.z / max(normal.y, 0.2) - ripple.y));
 			if (ripple.z > 0.02)
-				livingFoamCover = max(livingFoamCover, livingFoam(waterPlace(vPosition), vec2(0.0), ripple.z, 1.0, uTime.x, length(vPosition)));
+				livingFoamCover = max(livingFoamCover, livingFoam(waterPlace(livingAt), vec2(0.0), ripple.z, 1.0, uTime.x, length(vPosition)));
 		}
 	}
 #endif
@@ -385,6 +426,10 @@ void main() {
 		float showing = exp(-column * 0.35) * smoothstep(0.0, 0.3, column);
 		if (showing > 0.02) {
 			vec2 bottom = waterPlace(vPosition + sight * column) + uSunDirection.xz * column * 0.4;
+#ifdef WATER_TEXELS
+			// (the light gathered on the bed, in the bed's texels)
+			bottom = mix(bottom, (floor(bottom * 16.0) + 0.5) / 16.0, waterTexelShown);
+#endif
 #ifdef LIVING_WATER
 			// (carried with the flow, where the flow's motion is on)
 			float gathered;

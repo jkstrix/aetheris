@@ -233,8 +233,20 @@ public final class TerrainRenderer implements AutoCloseable {
 		with.put("LIVING_WATER", "");
 		// (and with waterfalls' foam, lib/waterfall_foam.glsl, which reads nothing while its field is off: WaterFoam)
 		with.put("WATERFALL_FOAM", "");
+		if (WATER_TEXELS)
+			with.put("WATER_TEXELS", "");
 		return Map.copyOf(with);
 	}
+
+	/**
+	 * Whether water's moving patterns (the swell's lean, the ripples, the flow, the rings, the light on its bed) are worked
+	 * out for each texel of the world, a sixteenth of a block, and not for each pixel of the screen (terrain/forward.frag,
+	 * WATER_TEXELS), so that they move in squares the size of the game's own textures'. The owner, 2026-12-07: "The current
+	 * moving textures and waves on water don't read as voxels, they are too smooth", "They need to read as minecraft
+	 * texture resolution". On; {@code -Daetheris.waterTexels=false} turns it off, and the water is then as smooth as it
+	 * was. Read once.
+	 */
+	static final boolean WATER_TEXELS = Boolean.parseBoolean(System.getProperty("aetheris.waterTexels", "true"));
 
 	/** The defines terrain/forward.frag is built with, for the terrain's blended pass and the moving structures' alike. */
 	static Map<String, String> forwardDefines() {
