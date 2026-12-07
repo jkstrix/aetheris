@@ -30,6 +30,14 @@ public final class QuadWriter {
 		records = ByteBuffer.allocateDirect(Math.max(1, (initialVertices + 3) / 4) * TerrainVertex.RECORD_BYTES).order(ByteOrder.nativeOrder());
 	}
 
+	/** What the next quad's record carries in its second word's bits 8 to 31 (living water's: LivingWater); 0 for nothing. */
+	private int quadBits;
+
+	/** Sets what the next quad to be completed carries in its record's second word, bits 8 to 31 (24 bits); used once. */
+	public void nextQuadBits(int bits) {
+		quadBits = bits & 0xFFFFFF;
+	}
+
 	/** Adds one vertex. Every fourth completes a quad. */
 	public void vertex(float x, float y, float z, int material, float u, float v, int red, int green, int blue, int alpha, int blockLight,
 		int skyLight, float occlusion, int flags, float nx, float ny, float nz) {
@@ -117,6 +125,11 @@ public final class QuadWriter {
 		TerrainVertex.putRecord(records, quad * TerrainVertex.RECORD_BYTES, normal0, normal2, tangent, buffer.getInt(first + 8),
 			buffer.getInt(first + TerrainVertex.BYTES + 8), buffer.getInt(first + 2 * TerrainVertex.BYTES + 8),
 			buffer.getInt(first + 3 * TerrainVertex.BYTES + 8));
+		if (quadBits != 0) {
+			int word = quad * TerrainVertex.RECORD_BYTES + 4;
+			records.putInt(word, records.getInt(word) | quadBits << 8);
+			quadBits = 0;
+		}
 	}
 
 	private void grow() {
@@ -140,6 +153,7 @@ public final class QuadWriter {
 	/** Throws away whatever has been written: for a writer reused after a mesh that failed part-way. */
 	public void reset() {
 		vertices = 0;
+		quadBits = 0;
 	}
 
 	/**

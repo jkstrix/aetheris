@@ -37,8 +37,10 @@ import net.minecraft.resources.ResourceLocation;
  * always was before (each asking waits for the driver: docs/phases/15-cost-of-entities-in-the-ray-scene.md). Until a
  * texture has been read, the quads drawn with it are given as a mid grey and kept whole, and the capture is taken again
  * once it has (one read again is given as it was known before until then). A texture larger than
- * {@link TextureMeans#MOST_SIDE} a side is read at a smaller level where it has one (the block atlas, halved four times by
- * the game), else read whole and averaged down; one with more than {@link #MOST_TEXELS} texels to read is not read at all.
+ * {@link TextureMeans#MASK_MOST_SIDE} a side is read at a smaller level where it has one (the block atlas, halved by the
+ * game), else read whole; it is averaged down to {@link TextureMeans#MOST_SIDE} for its means, and which of its texels are
+ * covered is kept at the size read, for the outlines of things drawn with it (ShapeWriter). One with more than
+ * {@link #MOST_TEXELS} texels to read is not read at all.
  * <p>
  * Render thread only.
  */
@@ -252,11 +254,12 @@ final class TextureLooks {
 			if (budget <= 0)
 				return known != null ? known.means : null;
 			budget--;
-			// at the smallest level of it that is not smaller than the table wants
+			// at the smallest level of it that is not smaller than the mask wants
 			int level = 0;
 			if (texture instanceof TextureAtlas atlas) {
+				// (no smaller than the mask wants: an item's outline is read from its texels)
 				int halvings = 0;
-				while (Math.max(width, height) >> halvings > TextureMeans.MOST_SIDE)
+				while (Math.max(width, height) >> halvings > TextureMeans.MASK_MOST_SIDE)
 					halvings++;
 				level = Math.max(0, Math.min(((TextureAtlasAccessor) atlas).aetheris$mipLevel(), halvings));
 			}

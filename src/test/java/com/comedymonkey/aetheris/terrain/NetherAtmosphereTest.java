@@ -56,7 +56,7 @@ class NetherAtmosphereTest {
 	// (and RAW, the rays' passes built for DLSS Ray Reconstruction, terrain.RawRays, whose parts SteadyingTest holds to leave
 	// every pass as it was while off; and FINISH_LIGHT, util/fit.frag's finishing of what ray reconstruction made, PostChain
 	// .finishLight, which without it is the fit as it was)
-	private static final String NAMES = "(?:NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|END_[A-Z_]+|RAW|FINISH_LIGHT)";
+	private static final String NAMES = "(?:NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|END_[A-Z_]+|RAW|FINISH_LIGHT|LIVING_WATER|WATERFALL_FOAM)";
 	private static final Pattern NETHER_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + NAMES + "\\s*$"), NETHER_NAME = Pattern.compile("\\b" + NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");
 	private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*$"), ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*$"),

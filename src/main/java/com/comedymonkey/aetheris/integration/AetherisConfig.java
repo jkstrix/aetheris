@@ -57,6 +57,9 @@ public final class AetherisConfig {
 	// how far lamps light what is round them in their own colour (docs/phases/16-far-lamps.md)
 	public static final ModConfigSpec.IntValue LAMP_DISTANCE;
 	public static final ModConfigSpec.BooleanValue WATER_RIPPLES;
+	/** Living water (integration.terrain.LivingWater): the flow's motion, and what rides on it. */
+	public static final ModConfigSpec.BooleanValue WATER_FLOW, WATER_TURBULENCE, WATERFALL_SURFACES, WATER_FLOW_REFRACTION, WATER_FLOW_HIGHLIGHTS, WATER_IMPACTS, WATER_FOAM, WATER_RIPPLE_SIMULATION, WATER_ENTITY_SPLASHES, WATER_ITEMS_SIT, WATERFALL_SPRAY,
+		WATERFALL_FOAM, WATERFALL_MIST;
 	public static final ModConfigSpec.BooleanValue RELIGHT_ENTITIES;
 	public static final ModConfigSpec.IntValue SHADOW_DISTANCE;
 	public static final ModConfigSpec.IntValue LIGHT_SHADOWS;
@@ -142,6 +145,63 @@ public final class AetherisConfig {
 			.comment("Water's surface ripples, which moves its highlights and reflections. Needs engineLighting.")
 			.translation("aetheris.options.waterRipples")
 			.define("waterRipples", true);
+		// Living water: on since the owner saw batch 1 of the water's work ("Looks good", 2026-12-06); each switch meshes the
+		// world again when it changes
+		WATER_FLOW = builder
+			.comment("Moving water shows its flow: ripples carried along with it and drawn out down it, faster water livelier, and the light on the bed moving with it. Still water stays as it is. Needs waterRipples.")
+			.translation("aetheris.options.waterFlow")
+			.define("waterFlow", true);
+		WATER_TURBULENCE = builder
+			.comment("Small eddies and swirls where the water is stirred: where flows turn, meet or split around something, and where water runs down towards a fall. Needs waterFlow.")
+			.translation("aetheris.options.waterTurbulence")
+			.define("waterTurbulence", true);
+		WATERFALL_SURFACES = builder
+			.comment("Waterfalls' faces sheet downwards, faster than any level water, in streaks of rougher and smoother water. Needs waterRipples.")
+			.translation("aetheris.options.waterfallSurfaces")
+			.define("waterfallSurfaces", true);
+		WATER_FLOW_REFRACTION = builder
+			.comment("What is seen through moving water is bent by its flow's ripples too, a little more where it runs fast. Needs waterFlow.")
+			.translation("aetheris.options.waterFlowRefraction")
+			.define("waterFlowRefraction", true);
+		WATER_FLOW_HIGHLIGHTS = builder
+			.comment("Fast or stirred water's highlights break up into patches as it flows; still water's stay smooth. Needs waterFlow.")
+			.translation("aetheris.options.waterFlowHighlights")
+			.define("waterFlowHighlights", true);
+		// batch 2 of the water's work: on since the owner saw it ("Yes, approved", 2026-12-06)
+		WATER_IMPACTS = builder
+			.comment("Where a waterfall lands in water: rings spread out from it, and the water churns and is pushed outwards (and, with waterFlowRefraction, what is seen through it shakes). The higher the fall and the more water feeds it, the harder it lands. Needs waterFlow.")
+			.translation("aetheris.options.waterImpacts")
+			.define("waterImpacts", true);
+		WATER_FOAM = builder
+			.comment("Light foam where water is stirred hard (where flows turn, meet or split around something) and where waterfalls land, drifting off with the current and breaking up as it goes. Needs waterFlow.")
+			.translation("aetheris.options.waterFoam")
+			.define("waterFoam", true);
+		// batch 3 of the water's work: on since the owner saw it ("Reflections fixed, batch 3 approved", 2026-12-07); neither meshes the world again
+		WATER_RIPPLE_SIMULATION = builder
+			.comment("Ripples spread out where things touch the water: rings where creatures and things go in, wakes behind what moves through it. They fade as they go and come back off the shore and off whatever stands in the water. Needs waterRipples.")
+			.translation("aetheris.options.waterRippleSimulation")
+			.define("waterRippleSimulation", true);
+		WATER_ENTITY_SPLASHES = builder
+			.comment("Where something goes into the water, the game's splash droplets are thrown up and fall back, more and higher the bigger it is and the harder it comes in, a column of them for something big; and, with waterRippleSimulation, foam is left there.")
+			.translation("aetheris.options.waterEntitySplashes")
+			.define("waterEntitySplashes", true);
+		WATER_ITEMS_SIT = builder
+			.comment("Items floating on water are drawn sitting in it, half under, where the game draws them hovering over it.")
+			.translation("aetheris.options.waterItemsSit")
+			.define("waterItemsSit", true);
+		// the waterfalls' spray, foam and mist (the owner's brief, 2026-12-07): on since the owner saw them ("Looks good", 2026-12-07); none meshes the world again
+		WATERFALL_SPRAY = builder
+			.comment("Where a waterfall lands, spray is thrown up and out in chunky square drops the size of the world's own pixels, white and the palest aqua: each flies an arc and is back in the water in under a second. Most stay low along the foot of the fall; a tall, full fall throws more of them and higher, a fall of three to six blocks a few, a step of a block or two the odd fleck. It comes and goes as the fall pulses, and whatever stands under a fall throws more. Never more than 2,000 drops at once, the nearest falls first.")
+			.translation("aetheris.options.waterfallSpray")
+			.define("waterfallSpray", true);
+		WATERFALL_FOAM = builder
+			.comment("Where a waterfall lands, white foam lies on the water round it in chunky pixels the size of the world's own, the more the higher the fall and the more water feeds it: a dense churn under a tall fall, a small ring under a middling one, nothing under a step of a block or two. In its place there, not on top of, waterFoam's soft foam. Needs waterFlow.")
+			.translation("aetheris.options.waterfallFoam")
+			.define("waterfallFoam", true);
+		WATERFALL_MIST = builder
+			.comment("At the foot of a tall waterfall that is wide or full, fine white specks hop low over the water, thickest at its surface: specks, never a fog, and nothing is hidden behind them. They count among waterfallSpray's 2,000 drops.")
+			.translation("aetheris.options.waterfallMist")
+			.define("waterfallMist", true);
 		LIGHT_SOURCES = builder
 			.comment("Light torches, lanterns and other light-giving blocks as lights with a place and a direction. Needs engineLighting.")
 			.translation("aetheris.options.lightSources")

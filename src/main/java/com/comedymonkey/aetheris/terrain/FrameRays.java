@@ -358,11 +358,14 @@ final class FrameRays {
 		useSteadying(SharedSteadying.on() && !RawRays.on());
 		traceMirrorProgram = device.createProgram(ProgramDesc.compute("trace/mirror",
 			GlslPreprocessor.process("trace/mirror.comp", shaders, Map.of()).source()));
-		traceWaterProgram = program(shaders, "trace/water", "terrain/forward.vert", "trace/water.frag");
+		// (the terrain's blended vertex shader as the terrain builds it, living water and all: with its flow written into the
+		// water's material, the shader without it took the flow for the distance from the shore, and moved the surface the
+		// mirrors start from otherwise than the water drawn)
+		traceWaterProgram = terrainVertexProgram(shaders, "trace/water", "trace/water.frag");
 		traceDepthProgram = device.createProgram(ProgramDesc.compute("trace/depth",
 			GlslPreprocessor.process("trace/depth.comp", shaders, Map.of()).source()));
 		traceLateProgram = device.createProgram(ProgramDesc.compute("trace/late", GlslPreprocessor.process("trace/late.comp", shaders, Map.of()).source()));
-		seeThroughProgram = program(shaders, "trace/see-through", "terrain/forward.vert", "trace/seethrough.frag");
+		seeThroughProgram = terrainVertexProgram(shaders, "trace/see-through", "trace/seethrough.frag");
 		sunMapProgram = device.createProgram(ProgramDesc.graphics("trace/sun map", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("trace/sunmap.frag", shaders, Map.of("MAP_SIZE", Integer.toString(SunTracer.SUN_MAP_SIZE), "MAP_DEPTH", Float.toString(2 * SunShadowMaps.SHADOW_DEPTH)))
 				.source()));
@@ -375,6 +378,12 @@ final class FrameRays {
 	private GpuProgram program(GlslPreprocessor.SourceLoader shaders, String name, String vertex, String fragment, Map<String, String> defines) {
 		return device.createProgram(ProgramDesc.graphics(name, GlslPreprocessor.process(vertex, shaders, Map.of()).source(),
 			GlslPreprocessor.process(fragment, shaders, defines).source()));
+	}
+
+	/** A program drawn with the terrain's blended vertex shader (terrain/forward.vert), built as TerrainRenderer builds it. */
+	private GpuProgram terrainVertexProgram(GlslPreprocessor.SourceLoader shaders, String name, String fragment) {
+		return device.createProgram(ProgramDesc.graphics(name, GlslPreprocessor.process("terrain/forward.vert", shaders, TerrainRenderer.withLivingWater(Map.of())).source(),
+			GlslPreprocessor.process(fragment, shaders, Map.of()).source()));
 	}
 
 	/** The tracer, or null for none. */

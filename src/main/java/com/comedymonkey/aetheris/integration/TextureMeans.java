@@ -15,12 +15,20 @@ import java.nio.ByteBuffer;
 final class TextureMeans {
 	/** No side of the table is longer than this: a texture larger is averaged down first. */
 	static final int MOST_SIDE = 256;
+	/**
+	 * No side of the mask (which texels are covered, at the size the texture was read) is longer than this: a texture read
+	 * larger has none, and its quads are kept or left out whole, as they always were.
+	 */
+	static final int MASK_MOST_SIDE = 2048;
 	/** For a texture that cannot be read: a mid grey, covered all over. */
 	static final TextureMeans NONE = flat(Math.round(0.6f * 255));
 	/** For what is drawn with no texture at all: white, covered all over, so that the colour is the vertices' own. */
 	static final TextureMeans WHITE = flat(255);
 
 	private final int width, height;
+	/** Which texels are covered (alpha at least half), a bit each, row by row; null for none. */
+	private final long[] mask;
+	private final int maskWidth, maskHeight;
 	/** For each corner of the table's grid, (width + 1) by (height + 1): the sums of red, green and blue times alpha, and of alpha, of every texel above and to the left. */
 	private final int[] sums;
 
@@ -29,13 +37,16 @@ final class TextureMeans {
 		int[] sums = new int[2 * 2 * 4];
 		int[] corner = {grey, grey, grey, 255};
 		System.arraycopy(corner, 0, sums, (1 * 2 + 1) * 4, 4);
-		return new TextureMeans(1, 1, sums);
+		return new TextureMeans(1, 1, sums, null, 0, 0);
 	}
 
-	private TextureMeans(int width, int height, int[] sums) {
+	private TextureMeans(int width, int height, int[] sums, long[] mask, int maskWidth, int maskHeight) {
 		this.width = width;
 		this.height = height;
 		this.sums = sums;
+		this.mask = mask;
+		this.maskWidth = maskWidth;
+		this.maskHeight = maskHeight;
 	}
 
 	/**
@@ -74,7 +85,43 @@ final class TextureMeans {
 					sums[base + c] = mean + sums[left + c] + sums[above + c] - sums[both + c];
 				}
 			}
-		return new TextureMeans(cellsAcross, cellsDown, sums);
+		// which texels are covered, at the size read: so that a quad partly holes can be given as the parts of it that are
+		// not (ShapeWriter), an item's outline rather than a square
+		long[] mask = null;
+		if (width <= MASK_MOST_SIDE && height <= MASK_MOST_SIDE) {
+			mask = new long[(width * height + 63) / 64];
+			for (int i = 0; i < width * height; i++)
+				if ((rgba.get(i * 4 + 3) & 255) >= 128)
+					mask[i >> 6] |= 1L << (i & 63);
+		}
+		return new TextureMeans(cellsAcross, cellsDown, sums, mask, width, height);
+	}
+
+	/** The same means, knowing nothing of which texels are covered: its quads are given whole (for the tests). */
+	TextureMeans withoutMask() {
+		return new TextureMeans(width, height, sums, null, 0, 0);
+	}
+
+	/** Whether it knows which of its texels are covered ({@link #covered}). */
+	boolean masked() {
+		return mask != null;
+	}
+
+	/** How many texels across and down the mask has: the texture's size as read. */
+	int maskWidth() {
+		return maskWidth;
+	}
+
+	int maskHeight() {
+		return maskHeight;
+	}
+
+	/** Whether a texel is covered (its alpha at least half), by its place in the mask; not, outside it. */
+	boolean covered(int x, int y) {
+		if (x < 0 || y < 0 || x >= maskWidth || y >= maskHeight)
+			return false;
+		int i = y * maskWidth + x;
+		return (mask[i >> 6] >>> (i & 63) & 1) != 0;
 	}
 
 	/**

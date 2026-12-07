@@ -213,6 +213,29 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	static final boolean TIGHT_REFLECTIONS = Boolean.parseBoolean(System.getProperty("aetheris.tightReflections", "true"));
 
+	/**
+	 * What the light in the air under the sun is built with (sky/volumetric.frag): its haze from the sky's colour, as set.
+	 */
+	static Map<String, String> airDefines() {
+		Map<String, String> defines = new java.util.HashMap<>();
+		if (HAZE_FROM_SKY)
+			defines.put("HAZE_FROM_SKY", "");
+		return Map.copyOf(defines);
+	}
+
+	/**
+	 * With living water (lib/living_water.glsl; integration.terrain.LivingWater): for the terrain's blended pass, its vertex
+	 * shader and its fragment shader alike (the moving structures' pass has no flow, and its vertex shader none of what this
+	 * reads). Nothing it reads is written while its switches are off, and the water is then drawn as it was.
+	 */
+	static Map<String, String> withLivingWater(Map<String, String> defines) {
+		Map<String, String> with = new java.util.HashMap<>(defines);
+		with.put("LIVING_WATER", "");
+		// (and with waterfalls' foam, lib/waterfall_foam.glsl, which reads nothing while its field is off: WaterFoam)
+		with.put("WATERFALL_FOAM", "");
+		return Map.copyOf(with);
+	}
+
 	/** The defines terrain/forward.frag is built with, for the terrain's blended pass and the moving structures' alike. */
 	static Map<String, String> forwardDefines() {
 		return withFarShadows(TIGHT_REFLECTIONS ? Map.of() : Map.of("SEARCH_AS_BEFORE", ""), TextureUnits.Forward.SHADOW_FAR_MAP);
@@ -748,6 +771,10 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * Nether Atmosphere is on, and what they are given. Nothing of it is built while the setting has never been on.
 	 */
 	private final NetherAtmosphere nether;
+	/** The ripples on the water round the camera (batch 3 of the water's work: WaterRipples). */
+	private final WaterRipples ripples;
+	/** The foam where waterfalls land, drawn on the water (Waterfall Foam: WaterFoam). */
+	private final WaterFoam foam;
 	/**
 	 * The End's atmosphere (work list O6): the passes' End variants, drawn in their places in the End while the setting End
 	 * Atmosphere is on, and what they are given. Nothing of it is built while the setting has never been on.
@@ -832,6 +859,16 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/** The Nether's atmosphere (work list O4), for what the client finds in the world for it (its heat volume's seeds). */
+	/** The ripples on the water round the camera, which the client gives the water's heights and pokes (integration.terrain.WaterContact). */
+	public WaterRipples waterRipples() {
+		return ripples;
+	}
+
+	/** The foam where waterfalls land, which the client gives the water's heights and where foam is made (integration.terrain.WaterfallSpray). */
+	public WaterFoam waterFoam() {
+		return foam;
+	}
+
 	public NetherAtmosphere netherAtmosphere() {
 		return nether;
 	}
@@ -848,9 +885,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.shadows = new SunShadowMaps(device);
 		this.lights = new ChosenLights(device, terrain);
 		this.nether = new NetherAtmosphere(device, shaders);
+		this.ripples = new WaterRipples(device, shaders);
+		this.foam = new WaterFoam(device, shaders);
 		this.end = new EndAtmosphere(device, shaders);
-		this.forwardProgram = device.createProgram(ProgramDesc.graphics("terrain/forward", GlslPreprocessor.process("terrain/forward.vert", shaders, Map.of()).source(),
-			GlslPreprocessor.process("terrain/forward.frag", shaders, forwardDefines()).source()));
+		this.forwardProgram = device.createProgram(ProgramDesc.graphics("terrain/forward", GlslPreprocessor.process("terrain/forward.vert", shaders, withLivingWater(Map.of())).source(),
+			GlslPreprocessor.process("terrain/forward.frag", shaders, withLivingWater(forwardDefines())).source()));
 		// (each pass that lights surfaces built again for the End with its atmosphere, the first time the setting is on:
 		// EndAtmosphere; the water and glass of the blended pass with the rest, so they are lit as the ground is)
 		String[] endLighting = EndAtmosphere.lightingParts();
@@ -858,11 +897,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		// glow as the ground has, not the game's own floor: the owner, 2026-12-04)
 		String[] netherLighting = NetherAtmosphere.lightingParts();
 		nether.register(forwardProgram, netherLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, Nether",
-			GlslPreprocessor.process("terrain/forward.vert", shaders, NetherAtmosphere.defines(Map.of())).source(),
-			GlslPreprocessor.process("terrain/forward.frag", shaders, NetherAtmosphere.defines(forwardDefines(), netherLighting)).source())));
+			GlslPreprocessor.process("terrain/forward.vert", shaders, withLivingWater(NetherAtmosphere.defines(Map.of()))).source(),
+			GlslPreprocessor.process("terrain/forward.frag", shaders, NetherAtmosphere.defines(withLivingWater(forwardDefines()), netherLighting)).source())));
 		end.register(forwardProgram, endLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, End",
-			GlslPreprocessor.process("terrain/forward.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
-			GlslPreprocessor.process("terrain/forward.frag", shaders, EndAtmosphere.defines(forwardDefines(), endLighting)).source())));
+			GlslPreprocessor.process("terrain/forward.vert", shaders, withLivingWater(EndAtmosphere.defines(Map.of()))).source(),
+			GlslPreprocessor.process("terrain/forward.frag", shaders, EndAtmosphere.defines(withLivingWater(forwardDefines()), endLighting)).source())));
 		this.gbufferProgram = device.createProgram(ProgramDesc.graphics("terrain/gbuffer",
 			GlslPreprocessor.process("terrain/gbuffer.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
 			GlslPreprocessor.process("terrain/gbuffer.frag", shaders, gbufferDefines(Map.of())).source()));
@@ -894,7 +933,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			GlslPreprocessor.process("sky/sky.frag", shaders, EndAtmosphere.defines(skyDefines(Map.of()), skyEnd)).source())));
 		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
 		this.volumetricProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
-			GlslPreprocessor.process("sky/volumetric.frag", shaders, HAZE_FROM_SKY ? Map.of("HAZE_FROM_SKY", "") : Map.of()).source()));
+			GlslPreprocessor.process("sky/volumetric.frag", shaders, airDefines()).source()));
 		this.blitProgram = program(shaders, "util/blit", "lib/fullscreen.vert", "util/blit.frag");
 		this.airOverProgram = program(shaders, "sky/air over", "lib/fullscreen.vert", "sky/air_over.frag");
 		this.cloudPatternProgram = CLOUD_PATTERN ? program(shaders, "sky/cloud pattern", "lib/fullscreen.vert", "sky/cloud_pattern.frag") : null;
@@ -913,8 +952,8 @@ public final class TerrainRenderer implements AutoCloseable {
 			// (and with SCENE_LIGHT too where the float scene holds light, but the light in the air at half size, which is
 			// laid over the float scene by a pass of its own)
 			this.forwardSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/forward, float scene",
-				GlslPreprocessor.process("terrain/forward.vert", shaders, Map.of()).source(),
-				GlslPreprocessor.process("terrain/forward.frag", shaders, forwardSceneDefines(forwardDefines())).source()));
+				GlslPreprocessor.process("terrain/forward.vert", shaders, withLivingWater(Map.of())).source(),
+				GlslPreprocessor.process("terrain/forward.frag", shaders, forwardSceneDefines(withLivingWater(forwardDefines()))).source()));
 			this.resolveSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, withScene(resolveDefines())).source()));
@@ -922,11 +961,11 @@ public final class TerrainRenderer implements AutoCloseable {
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withScene(resolveDefines()), resolveNether)).source())));
 			nether.register(forwardSceneProgram, netherLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, float scene, Nether",
-				GlslPreprocessor.process("terrain/forward.vert", shaders, NetherAtmosphere.defines(Map.of())).source(),
-				GlslPreprocessor.process("terrain/forward.frag", shaders, NetherAtmosphere.defines(forwardSceneDefines(forwardDefines()), netherLighting)).source())));
+				GlslPreprocessor.process("terrain/forward.vert", shaders, withLivingWater(NetherAtmosphere.defines(Map.of()))).source(),
+				GlslPreprocessor.process("terrain/forward.frag", shaders, NetherAtmosphere.defines(forwardSceneDefines(withLivingWater(forwardDefines())), netherLighting)).source())));
 			end.register(forwardSceneProgram, endLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, float scene, End",
-				GlslPreprocessor.process("terrain/forward.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
-				GlslPreprocessor.process("terrain/forward.frag", shaders, EndAtmosphere.defines(forwardSceneDefines(forwardDefines()), endLighting)).source())));
+				GlslPreprocessor.process("terrain/forward.vert", shaders, withLivingWater(EndAtmosphere.defines(Map.of()))).source(),
+				GlslPreprocessor.process("terrain/forward.frag", shaders, EndAtmosphere.defines(forwardSceneDefines(withLivingWater(forwardDefines())), endLighting)).source())));
 			end.register(resolveSceneProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, End",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withScene(resolveDefines()), resolveEnd)).source())));
@@ -938,7 +977,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			this.cloudsSceneProgram = device.createProgram(ProgramDesc.graphics("sky/clouds, float scene", fullscreen,
 				GlslPreprocessor.process("sky/clouds.frag", shaders, withScene(CLOUD_PATTERN ? Map.of() : Map.of("CLOUDS_HASHED", ""))).source()));
 			this.volumetricSceneProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene", fullscreen,
-				GlslPreprocessor.process("sky/volumetric.frag", shaders, withSceneFloat(HAZE_FROM_SKY ? Map.of("HAZE_FROM_SKY", "") : Map.of())).source()));
+				GlslPreprocessor.process("sky/volumetric.frag", shaders, withSceneFloat(airDefines())).source()));
 			this.fitProgram = device.createProgram(ProgramDesc.graphics("util/fit", fullscreen, GlslPreprocessor.process("util/fit.frag", shaders, withScene(Map.of())).source()));
 			// (in the Nether with its atmosphere, with its grade, where the float scene holds light: NetherAtmosphere.GRADE)
 			String[] gradeNether = SCENE_LIGHT ? NetherAtmosphere.gradeParts() : new String[0];
@@ -2498,7 +2537,13 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	private void drawTranslucentSections(View view, boolean scene) {
 		device.pushDebugGroup("terrain translucent");
+		// (the ripples on the water: this frame's steps, while something set going has yet to die away)
+		ripples.step(view.seconds());
+		// (and the foam where waterfalls land, while there is any)
+		foam.step(view.seconds());
 		List<TextureBinding> textures = textures();
+		textures.add(ripples.binding(TextureUnits.Forward.RIPPLE_SURFACE));
+		textures.add(foam.binding(TextureUnits.Forward.FOAM_FIELD));
 		textures.add(bound(PassBindings.FOR_FORWARD, TextureUnits.Forward.ATLAS, texture(view.atlasHandle(), true), atlasSampler));
 		textures.add(bound(PassBindings.FOR_FORWARD, TextureUnits.Forward.LIGHTMAP, texture(view.lightmapHandle(), false), lightmapSampler));
 		textures.add(bound(PassBindings.FOR_FORWARD, TextureUnits.Forward.NORMAL_ATLAS, normalAtlas, atlasSampler));
@@ -3027,6 +3072,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		shadowProgram.close();
 		post.close();
 		nether.close();
+		ripples.close();
+		foam.close();
 		end.close();
 		preparedText.close();
 		skyProgram.close();

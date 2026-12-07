@@ -31,9 +31,15 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
  * <p>
  * Two things change what is written beside the bare shape:
  * <ul>
- * <li>A quad whose texture is mostly holes where it shows it (less than {@link #LEAST_COVERED} of it covered) is left
- * out: the outer layer of a player's skin where the skin has nothing there, the parts of a glowing-eyes texture that are
- * not eyes. It neither casts a shadow nor is mirrored. Until a texture has been read its quads are all kept.</li>
+ * <li>A small quad whose texture is partly holes where it shows it (no more than {@link #PIECE_MOST_SIDE} texels a side,
+ * less than {@link #WHOLE_FROM} covered) is given as the parts of it that are covered, a strip for each run of covered
+ * texels along a row (at most {@link #MOST_PIECES} of them), each with its own colour: an item lying about or held, drawn
+ * as one square with its picture on it, is mirrored and casts its shadow as its own outline, not as a square of its mean
+ * colour (the owner, 2026-12-07, of items floating on water: "reflections are sqaures"). One with nothing covered is left
+ * out.</li>
+ * <li>Any other quad whose texture is mostly holes where it shows it (less than {@link #LEAST_COVERED} of it covered) is
+ * left out: the outer layer of a player's skin where the skin has nothing there, the parts of a glowing-eyes texture that
+ * are not eyes. It neither casts a shadow nor is mirrored. Until a texture has been read its quads are all kept.</li>
  * <li>Many creatures and block entities are drawn as a model and then the same model again with another texture over it
  * (a villager's clothes, a horse's markings, a banner's patterns): those quads lie exactly on the model's own, and a ray
  * would meet the one or the other by chance, a speckle of both. So the quads of each further render type a thing is
@@ -55,6 +61,12 @@ final class ShapeWriter {
 	static final int QUAD_BYTES = 4 * 3 * Float.BYTES;
 	/** A quad less covered than this, where its texture is known, is left out. */
 	static final float LEAST_COVERED = 0.25f;
+	/**
+	 * A quad showing no more texels than this a side, and less covered than {@link #WHOLE_FROM}, is given in pieces, at most
+	 * {@link #MOST_PIECES} of them (more, and it is given whole, as before).
+	 */
+	static final int PIECE_MOST_SIDE = 32, MOST_PIECES = 64;
+	static final float WHOLE_FROM = 0.95f;
 	/**
 	 * How far, in blocks, each further layer of a thing's drawing is moved out over the one before: a millimetre, thirty
 	 * times the step between floats at the farthest a mirrored ray goes (256 blocks), and too little to see.
@@ -132,7 +144,9 @@ final class ShapeWriter {
 	private final ArrayList<Lane> busy = new ArrayList<>();
 	/** The textures found not yet known in this capture, by the keys their lanes were given. */
 	private final ArrayList<Object> unknownTextures = new ArrayList<>();
-	private final float[] mean = new float[4], quadCorners = new float[12];
+	private final float[] mean = new float[4], pieceMean = new float[4], quadCorners = new float[12];
+	/** A partly covered quad's runs of covered texels: row, first and one past the last texel, three numbers each. */
+	private final int[] runs = new int[MOST_PIECES * 3];
 	/** The corners of a thing being moved (copyLastMoved), grown as needed. */
 	private float[] moving = new float[1024];
 	private Textures textures = texture -> TextureMeans.NONE;
@@ -402,7 +416,9 @@ final class ShapeWriter {
 		int[] colour = lane.colour;
 		float red = (colour[0] + colour[4] + colour[8] + colour[12]) / (4 * 255f), green = (colour[1] + colour[5] + colour[9] + colour[13]) / (4 * 255f),
 			blue = (colour[2] + colour[6] + colour[10] + colour[14]) / (4 * 255f), alpha = (colour[3] + colour[7] + colour[11] + colour[15]) / (4 * 255f);
-		if (lane.means != null && mean[3] * alpha < LEAST_COVERED)
+		// (a small quad partly holes is given as its covered parts, below)
+		boolean partly = lane.means != null && means.masked() && mean[3] < WHOLE_FROM;
+		if (!partly && lane.means != null && mean[3] * alpha < LEAST_COVERED)
 			return;
 		// which way it faces: across its two diagonals, which is the way it is wound to face (the game's faces are wound
 		// counter-clockwise seen from in front), and well defined for a quad that is a triangle with a corner twice
@@ -417,6 +433,17 @@ final class ShapeWriter {
 			nz /= length;
 			out = lane.layer * LAYER_STEP;
 		}
+		// the light it is drawn in: the most of its corners', block and sky (the game's 0 to 240, in sixteens)
+		int[] light = lane.light;
+		int block = Math.max(Math.max(light[0], light[2]), Math.max(light[4], light[6])), sky = Math.max(Math.max(light[1], light[3]), Math.max(light[5], light[7]));
+		int facing = ShapeLooks.facing(nx, ny, nz);
+		if (partly) {
+			if (alpha < LEAST_COVERED || pieces(lane, means, u0, v0, u1, v1, nx * out, ny * out, nz * out, red, green, blue, block >> 4, sky >> 4, facing))
+				return;
+			// (too many pieces, or no way to place them: whole, or left out, as before)
+			if (mean[3] * alpha < LEAST_COVERED)
+				return;
+		}
 		float[] put = quadCorners;
 		for (int corner = 0; corner < 12; corner += 3) {
 			put[corner] = at[corner] + nx * out;
@@ -424,13 +451,89 @@ final class ShapeWriter {
 			put[corner + 2] = at[corner + 2] + nz * out;
 		}
 		cornerFloats.put(quads * 12, put, 0, 12);
-		// the light it is drawn in: the most of its corners', block and sky (the game's 0 to 240, in sixteens)
-		int[] light = lane.light;
-		int block = Math.max(Math.max(light[0], light[2]), Math.max(light[4], light[6])), sky = Math.max(Math.max(light[1], light[3]), Math.max(light[5], light[7]));
 		// (two words a quad, in the order ShapeLooks.put writes them)
 		lookWords.put(quads * 2, ShapeLooks.colour(mean[0] * red, mean[1] * green, mean[2] * blue, block >> 4, sky >> 4));
-		lookWords.put(quads * 2 + 1, ShapeLooks.facing(nx, ny, nz));
+		lookWords.put(quads * 2 + 1, facing);
 		quads++;
+	}
+
+	/**
+	 * Writes down a partly covered quad as its covered parts: for each row of texels it shows, a strip for each run of
+	 * covered texels, placed on the quad where those texels are drawn (the quad's texture places taken as laid evenly over
+	 * it, as the game's are) and coloured as they are.
+	 *
+	 * @return whether it was given so (or left out, nothing in it covered); false where it shows too many texels, would be
+	 *         too many pieces, or its texture places do not span it, when it is to be given as before
+	 */
+	private boolean pieces(Lane lane, TextureMeans means, float u0, float v0, float u1, float v1, float outX, float outY, float outZ, float red,
+		float green, float blue, int block, int sky, int facing) {
+		int width = means.maskWidth(), height = means.maskHeight();
+		int firstX = (int) Math.floor(u0 * width + 1.0e-3f), lastX = (int) Math.ceil(u1 * width - 1.0e-3f);
+		int firstY = (int) Math.floor(v0 * height + 1.0e-3f), lastY = (int) Math.ceil(v1 * height - 1.0e-3f);
+		if (lastX - firstX > PIECE_MOST_SIDE || lastY - firstY > PIECE_MOST_SIDE || lastX <= firstX || lastY <= firstY)
+			return false;
+		int count = 0;
+		for (int y = firstY; y < lastY; y++)
+			for (int x = firstX; x < lastX; x++) {
+				if (!means.covered(x, y))
+					continue;
+				int from = x;
+				while (x + 1 < lastX && means.covered(x + 1, y))
+					x++;
+				if (count == MOST_PIECES)
+					return false;
+				runs[count * 3] = y;
+				runs[count * 3 + 1] = from;
+				runs[count * 3 + 2] = x + 1;
+				count++;
+			}
+		if (count == 0)
+			return true;
+		// Where a place on the texture is on the quad: from three of its corners whose texture places are not in a line, the
+		// first and the ways to the other two.
+		float[] at = lane.at, uv = lane.uv;
+		int[][] threes = {{0, 1, 2}, {0, 1, 3}, {0, 2, 3}, {1, 2, 3}};
+		int[] three = null;
+		float det = 0;
+		for (int[] each : threes) {
+			det = (uv[each[1] * 2] - uv[each[0] * 2]) * (uv[each[2] * 2 + 1] - uv[each[0] * 2 + 1])
+				- (uv[each[2] * 2] - uv[each[0] * 2]) * (uv[each[1] * 2 + 1] - uv[each[0] * 2 + 1]);
+			if (Math.abs(det) > 1.0e-12f) {
+				three = each;
+				break;
+			}
+		}
+		if (three == null)
+			return false;
+		int a = three[0], b = three[1], c = three[2];
+		float au = uv[a * 2], av = uv[a * 2 + 1], bu = uv[b * 2] - au, bv = uv[b * 2 + 1] - av, cu = uv[c * 2] - au, cv = uv[c * 2 + 1] - av;
+		float[] put = quadCorners;
+		for (int i = 0; i < count; i++) {
+			if (quads >= mostQuads) {
+				full = true;
+				return true;
+			}
+			int row = runs[i * 3];
+			float pu0 = Math.max(u0, (float) runs[i * 3 + 1] / width), pu1 = Math.min(u1, (float) runs[i * 3 + 2] / width);
+			float pv0 = Math.max(v0, (float) row / height), pv1 = Math.min(v1, (float) (row + 1) / height);
+			// its four corners, round it in turn
+			for (int corner = 0; corner < 4; corner++) {
+				float u = corner == 1 || corner == 2 ? pu1 : pu0, v = corner >= 2 ? pv1 : pv0;
+				float du = u - au, dv = v - av;
+				float towardsB = (du * cv - cu * dv) / det, towardsC = (bu * dv - du * bv) / det;
+				for (int axis = 0; axis < 3; axis++)
+					put[corner * 3 + axis] = at[a * 3 + axis] + towardsB * (at[b * 3 + axis] - at[a * 3 + axis]) + towardsC * (at[c * 3 + axis] - at[a * 3 + axis]);
+				put[corner * 3] += outX;
+				put[corner * 3 + 1] += outY;
+				put[corner * 3 + 2] += outZ;
+			}
+			cornerFloats.put(quads * 12, put, 0, 12);
+			means.mean(pu0, pv0, pu1, pv1, pieceMean);
+			lookWords.put(quads * 2, ShapeLooks.colour(pieceMean[0] * red, pieceMean[1] * green, pieceMean[2] * blue, block, sky));
+			lookWords.put(quads * 2 + 1, facing);
+			quads++;
+		}
+		return true;
 	}
 
 	/** One render type's quads, gathered a quad at a time. */

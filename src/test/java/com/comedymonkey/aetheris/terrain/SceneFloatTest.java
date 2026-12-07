@@ -111,9 +111,10 @@ class SceneFloatTest {
 	 * own fog, TerrainRenderer.SEA_EDGE_FOG; SeaEdgeFogTest), and the Nether's atmosphere's (NETHER and the NETHER_... names
 	 * of its parts, and AIR_WITHOUT_SUN, the light in the air drawn without the sun: terrain.NetherAtmosphere), which
 	 * NetherAtmosphereTest holds for every shader file besides, and the End's atmosphere's (END_ATMOSPHERE and the END_...
-	 * names of its steps: terrain.EndAtmosphere), which EndAtmosphereTest holds so.
+	 * names of its steps: terrain.EndAtmosphere), which EndAtmosphereTest holds so. And living water's (LIVING_WATER) and
+	 * the waterfalls' foam on it (WATERFALL_FOAM: terrain.WaterFoam, which lays nothing while there is none).
 	 */
-	private static final String SCENE_NAMES = "(?:SCENE_(?:FLOAT|LIGHT|GLASS_FINISHED|FINISH)|LAVA_FALL|LINEAR_DISTANCE|SEA_EDGE_FOG|NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|END_[A-Z_]+)";
+	private static final String SCENE_NAMES = "(?:SCENE_(?:FLOAT|LIGHT|GLASS_FINISHED|FINISH)|LAVA_FALL|LINEAR_DISTANCE|SEA_EDGE_FOG|NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|END_[A-Z_]+|LIVING_WATER|WATERFALL_FOAM)";
 	private static final Pattern SCENE_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + SCENE_NAMES + "\\s*$"),
 		SCENE_NAME = Pattern.compile("\\b" + SCENE_NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");

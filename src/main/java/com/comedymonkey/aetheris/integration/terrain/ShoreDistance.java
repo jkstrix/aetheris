@@ -30,9 +30,116 @@ final class ShoreDistance {
 	static final int COVERED = 1;
 	private final BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
 
-	ShoreDistance(BlockAndTintGetter region, BlockPos origin) {
+	/**
+	 * Living water's switches as they were when the section began (LivingWater), and its flow, worked out once asked for.
+	 * None for a moving structure's water, whose shaders are built without living water (terrain.MovingStructures) and
+	 * would read what it writes as something else.
+	 */
+	private final int living;
+	private WaterFlow flow;
+
+	ShoreDistance(BlockAndTintGetter region, BlockPos origin, boolean world) {
 		this.region = region;
 		this.origin = origin;
+		this.living = world ? LivingWater.bits() : 0;
+	}
+
+	private WaterFlow flow() {
+		if (flow == null)
+			flow = new WaterFlow(region, origin, (living & LivingWater.FOAM) != 0);
+		return flow;
+	}
+
+	/**
+	 * Living water's flow at a water vertex, for the high byte of its material (WaterFlow.flowAt); 0 while the flow's
+	 * motion is off, when nothing of it is written.
+	 */
+	int flowAt(float x, float y, float z) {
+		return (living & LivingWater.FLOW) == 0 ? 0 : flow().flowAt(x, y, z);
+	}
+
+	/**
+	 * What a water vertex carries in its ambient occlusion's byte (which water has none of: 255 there as it always was
+	 * while waterfalls' landings and foam are off): how close the corner is to where a fall lands, in the low five bits
+	 * (WaterFlow.impactAt), and how much foam is there, in the high three (WaterFlow.foamAt). terrain/forward.vert reads it
+	 * so wherever the face's record says either is on.
+	 */
+	int livingOcclusion(float x, float y, float z) {
+		if ((living & (LivingWater.IMPACTS | LivingWater.FOAM)) == 0)
+			return 255;
+		int impact = (living & LivingWater.IMPACTS) != 0 ? flow().impactAt(x, y, z) : 0;
+		int foam = (living & LivingWater.FOAM) != 0 ? flow().foamAt(x, y, z) : 0;
+		return impact | foam << 5;
+	}
+
+	/**
+	 * What a water face's record carries for living water (shifted into its second word's bits 8 to 31: QuadWriter): the
+	 * switches, whether it is falling water's, and with turbulence on how stirred each corner is, four bits each. 0 with
+	 * every switch off.
+	 *
+	 * @param corners the face's four corners, x y z first, within the section
+	 */
+	int faceBits(float[][] corners, float normalX, float normalY, float normalZ) {
+		if (living == 0)
+			return 0;
+		int bits = living;
+		if ((living & LivingWater.FALLS) != 0) {
+			// (the block the face belongs to: a little in from its middle, against the way it faces)
+			float x = 0, y = 0, z = 0;
+			for (float[] corner : corners) {
+				x += corner[0] / 4;
+				y += corner[1] / 4;
+				z += corner[2] / 4;
+			}
+			// (the game draws a water block's sides twice, the second time turned to face into the block: so the falling
+			// block is on whichever side of the face it is; the other is never water, or the side would not be drawn)
+			float inward = flow().fallingAt(x - normalX * 0.1f, y - normalY * 0.1f, z - normalZ * 0.1f) ? -0.1f
+				: flow().fallingAt(x + normalX * 0.1f, y + normalY * 0.1f, z + normalZ * 0.1f) ? 0.1f : 0;
+			if (inward != 0) {
+				bits |= LivingWater.FALLING;
+				// A fall's side: in place of how stirred each corner is (which only level water uses), how much water feeds
+				// the fall there, so its sheet is as thick as that (lib/living_water.glsl). Each corner takes its own column's
+				// and the column beside it along the face's, where that is falling too: so a wide fall's sheet is one sheet.
+				if (Math.abs(normalY) < 0.5f)
+					return bits | sheetFeed(corners, x + normalX * inward, y, z + normalZ * inward, Math.abs(normalX) > 0.5f) << 8;
+			} else if (Math.abs(normalY) < 0.5f) {
+				// A small step's face (WaterFlow.stepFeed): it sheets down as a fall's does, as thick as what pours over it.
+				// (Its water is on whichever side of the face it is, as a fall's is.)
+				int outX = Math.round(normalX), outZ = Math.round(normalZ);
+				int blockY = (int) Math.floor(y);
+				float feed = flow().stepFeed((int) Math.floor(x - normalX * 0.1f), blockY, (int) Math.floor(z - normalZ * 0.1f), outX, outZ);
+				if (feed < 0)
+					feed = flow().stepFeed((int) Math.floor(x + normalX * 0.1f), blockY, (int) Math.floor(z + normalZ * 0.1f), -outX, -outZ);
+				if (feed >= 0) {
+					int nibble = Math.round(feed * 15);
+					return bits | LivingWater.FALLING | (nibble | nibble << 4 | nibble << 8 | nibble << 12) << 8;
+				}
+			}
+		}
+		if ((living & LivingWater.TURBULENCE) != 0)
+			for (int i = 0; i < 4; i++)
+				bits |= flow().energyAt(corners[i][0], corners[i][1], corners[i][2]) << (8 + 4 * i);
+		return bits;
+	}
+
+	/**
+	 * A fall's side's feed at each of its corners, four bits each (WaterFlow.feed), the corners in the face's order.
+	 *
+	 * @param x a point within the block the face belongs to, within the section
+	 * @param facingX whether the face faces east or west (so runs north to south), else south or north
+	 */
+	private int sheetFeed(float[][] corners, float x, float y, float z, boolean facingX) {
+		int blockX = (int) Math.floor(x), blockY = (int) Math.floor(y), blockZ = (int) Math.floor(z);
+		float own = flow().feed(blockX, blockY, blockZ);
+		int bits = 0;
+		for (int i = 0; i < 4; i++) {
+			// the column beside this one on the corner's side, along the face
+			int side = (facingX ? corners[i][2] > blockZ + 0.5f : corners[i][0] > blockX + 0.5f) ? 1 : -1;
+			int besideX = facingX ? blockX : blockX + side, besideZ = facingX ? blockZ + side : blockZ;
+			float feed = flow().fallingBlock(besideX, blockY, besideZ) ? (own + flow().feed(besideX, blockY, besideZ)) / 2 : own;
+			bits |= Math.round(feed * 15) << 4 * i;
+		}
+		return bits;
 	}
 
 	/**

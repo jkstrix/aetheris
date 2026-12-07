@@ -13,6 +13,7 @@ public enum Section {
 	RAY_TRACING("rayTracing", SectionGroup.VIDEO, true),
 	ATMOSPHERE("atmosphere", SectionGroup.VIDEO, true),
 	MATERIALS("materials", SectionGroup.VIDEO, true),
+	WATER("water", SectionGroup.VIDEO, true),
 	CAMERA("camera", SectionGroup.VIDEO, false),
 	ADVANCED("advanced", SectionGroup.VIDEO, false),
 	SOUND("sound", SectionGroup.SOUND, false),

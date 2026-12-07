@@ -42,7 +42,9 @@ class ShapeWriterBytesTest {
 				int alpha = (x * 7 + y * 3) % 5 == 0 ? 0 : 255;
 				rgba.putInt((y * size + x) * 4, alpha << 24 | (x * 4) << 16 | (y * 4) << 8 | (x ^ y) * 4 & 255);
 			}
-		return TextureMeans.of(rgba, size, size);
+		// (without its mask: the quads it is held to are given whole, or left out, as the writer gave them when this was taken;
+		// a quad given in pieces, where the mask is known, is ShapeWriterTest's)
+		return TextureMeans.of(rgba, size, size).withoutMask();
 	}
 
 	@SuppressWarnings({"unchecked", "rawtypes"})

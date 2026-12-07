@@ -1,6 +1,19 @@
 package com.comedymonkey.aetheris.integration.settings;
 
 import static com.comedymonkey.aetheris.integration.AetherisConfig.AUTO_EXPOSURE;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_FLOW;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_FLOW_HIGHLIGHTS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_FOAM;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_IMPACTS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_ENTITY_SPLASHES;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_ITEMS_SIT;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_RIPPLE_SIMULATION;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_FLOW_REFRACTION;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_TURBULENCE;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATERFALL_SURFACES;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATERFALL_FOAM;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATERFALL_MIST;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.WATERFALL_SPRAY;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.BLOOM;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.BUILT_IN_PBR;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.CLOUDS;
@@ -97,6 +110,7 @@ public final class SettingsModel {
 		rayTracing();
 		atmosphere();
 		materials();
+		water();
 		camera();
 		advanced();
 		sound();
@@ -437,8 +451,37 @@ public final class SettingsModel {
 			.gate(SettingsModel::lighting));
 		add(Setting.toggle(here, "reliefShadows", PARALLAX_SHADOWS).gate(SettingsModel::lighting)
 			.gate(store -> store.get(PARALLAX) ? null : Text.of(GATE + "relief")));
-		add(Setting.toggle(here, "waterWaves", WATER_RIPPLES).gate(SettingsModel::lighting));
 		add(Setting.toggle(here, "itemLights", ITEM_LIGHTS).gate(SettingsModel::lamps));
+	}
+
+	/** Water: its waves, and living water's switches (integration.terrain.LivingWater), each of which needs the waves. */
+	private void water() {
+		Section here = Section.WATER;
+		add(Setting.toggle(here, "waterWaves", WATER_RIPPLES).gate(SettingsModel::lighting));
+		add(Setting.toggle(here, "waterFlow", WATER_FLOW).gate(SettingsModel::waves));
+		add(Setting.toggle(here, "waterTurbulence", WATER_TURBULENCE).gate(SettingsModel::flow));
+		add(Setting.toggle(here, "waterfallSurfaces", WATERFALL_SURFACES).gate(SettingsModel::waves));
+		add(Setting.toggle(here, "waterFlowRefraction", WATER_FLOW_REFRACTION).gate(SettingsModel::flow));
+		add(Setting.toggle(here, "waterFlowHighlights", WATER_FLOW_HIGHLIGHTS).gate(SettingsModel::flow));
+		add(Setting.toggle(here, "waterImpacts", WATER_IMPACTS).gate(SettingsModel::flow));
+		add(Setting.toggle(here, "waterFoam", WATER_FOAM).gate(SettingsModel::flow));
+		add(Setting.toggle(here, "waterRippleSimulation", WATER_RIPPLE_SIMULATION).gate(SettingsModel::waves));
+		add(Setting.toggle(here, "waterEntitySplashes", WATER_ENTITY_SPLASHES).gate(SettingsModel::vanilla));
+		add(Setting.toggle(here, "waterItemsSit", WATER_ITEMS_SIT).gate(SettingsModel::vanilla));
+		// the waterfalls': foam drawn on the flowing water, spray and mist thrown up as the game's own pieces are
+		add(Setting.toggle(here, "waterfallFoam", WATERFALL_FOAM).gate(SettingsModel::flow));
+		add(Setting.toggle(here, "waterfallSpray", WATERFALL_SPRAY).gate(SettingsModel::vanilla));
+		add(Setting.toggle(here, "waterfallMist", WATERFALL_MIST).gate(SettingsModel::vanilla));
+	}
+
+	static Text waves(SettingStore store) {
+		Text before = lighting(store);
+		return before != null ? before : store.get(WATER_RIPPLES) ? null : Text.of(GATE + "waves");
+	}
+
+	static Text flow(SettingStore store) {
+		Text before = waves(store);
+		return before != null ? before : store.get(WATER_FLOW) ? null : Text.of(GATE + "flow");
 	}
 
 	private void camera() {

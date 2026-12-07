@@ -27,6 +27,7 @@
     "GameRendererMixin",
     "GenericWaitingScreenAccessor",
     "GuiMixin",
+    "ItemEntityRendererMixin",
     "JoinMultiplayerScreenAccessor",
     "LevelLoadingScreenAccessor",
     "LevelRendererMixin",

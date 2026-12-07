@@ -669,6 +669,8 @@ final class DevScreenshots {
 			LOGGER.info("  {}", BlockEntityCapture.describe());
 			// the signs' text the engine draws in the game's place (docs/phases/15-glowing-sign-text.md)
 			LOGGER.info("  {}", SignTexts.describe());
+			// where waterfalls land, and what the foam's field was told of them (Waterfall Foam)
+			LOGGER.info("  {}", com.comedymonkey.aetheris.integration.terrain.WaterfallSpray.describe());
 			LOGGER.info("  upscaling: {}", AetherisClient.upscalingState());
 			if (AetherisConfig.AUTO_EXPOSURE.get())
 				LOGGER.info("  {}", AutoExposure.describe());

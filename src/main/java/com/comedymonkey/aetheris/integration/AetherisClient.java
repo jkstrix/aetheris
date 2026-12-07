@@ -413,6 +413,17 @@ public final class AetherisClient {
 				// the Nether's heat volume's seeds, found in the world a section at a time while its atmosphere is drawn (work
 				// list O4, N2); nothing otherwise
 				NetherHeatScan.frame(mc, renderer, cameraX, cameraY, cameraZ);
+				// what touches the water round the camera: the ripples' field and splashes (batch 3 of the water's work)
+				com.comedymonkey.aetheris.integration.terrain.WaterContact.frame(mc, renderer, cameraX, cameraY, cameraZ,
+					AetherisConfig.WATER_RIPPLE_SIMULATION.get() && AetherisConfig.WATER_RIPPLES.get(), AetherisConfig.WATER_ENTITY_SPLASHES.get(),
+					AetherisConfig.WATER_ITEMS_SIT.get());
+				// and where waterfalls land: their foam on the water (which needs the flow and the waves, as living water's parts
+				// do), and their spray and mist thrown up from it
+				WholeFrame.enter(WholeFrame.WATERFALLS);
+				com.comedymonkey.aetheris.integration.terrain.WaterfallSpray.frame(mc, renderer, cameraX, cameraY, cameraZ, AetherisConfig.WATERFALL_SPRAY.get(),
+					AetherisConfig.WATERFALL_FOAM.get() && AetherisConfig.WATER_FLOW.get() && AetherisConfig.WATER_RIPPLES.get(),
+					AetherisConfig.WATERFALL_MIST.get());
+				WholeFrame.leave(WholeFrame.WATERFALLS);
 				// and its tall lava falls, as landmarks (N4)
 				NetherFalls.frame(mc, renderer, cameraX, cameraY, cameraZ);
 				// Lights other mods make through Veil, as they are this frame (their flicker and warm-up with them). The
@@ -866,6 +877,12 @@ public final class AetherisClient {
 			// (and whether the End's dragon is dead, for its storm's mood, and what drifts in its air: work list O6, EndLook)
 			EndLook.tick(Minecraft.getInstance());
 		}
+		// (living water's switches, which the mesher writes into the water: a change meshes the world again)
+		if (com.comedymonkey.aetheris.integration.terrain.LivingWater.set(AetherisConfig.WATER_FLOW.get(), AetherisConfig.WATER_TURBULENCE.get(),
+			AetherisConfig.WATERFALL_SURFACES.get(), AetherisConfig.WATER_FLOW_REFRACTION.get(), AetherisConfig.WATER_FLOW_HIGHLIGHTS.get(),
+			AetherisConfig.WATER_IMPACTS.get(), AetherisConfig.WATER_FOAM.get())
+			&& Minecraft.getInstance().level != null)
+			Minecraft.getInstance().levelRenderer.allChanged();
 		KeyPresses.consume(controller);
 	}
 }

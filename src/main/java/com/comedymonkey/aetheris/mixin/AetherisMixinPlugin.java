@@ -62,6 +62,7 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 	public static final Map<String, String> NOT_DEPENDED_ON = Map.ofEntries(Map.entry("BlockEntityPassMixin", "net.minecraft.client.renderer.LevelRenderer"),
 		Map.entry("SignRendererMixin", "net.minecraft.client.renderer.blockentity.SignRenderer"),
 		Map.entry("GuiMixin", "net.minecraft.client.gui.Gui"),
+		Map.entry("ItemEntityRendererMixin", "net.minecraft.client.renderer.entity.ItemEntityRenderer"),
 		Map.entry("FontManagerMixin", "net.minecraft.client.gui.font.FontManager"),
 		Map.entry("ReceivingLevelScreenMixin", "net.minecraft.client.gui.screens.ReceivingLevelScreen"),
 		Map.entry("MinecraftMixin", "net.minecraft.client.Minecraft"),

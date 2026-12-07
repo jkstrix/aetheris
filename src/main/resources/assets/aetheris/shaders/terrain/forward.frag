@@ -37,6 +37,17 @@ layout(binding = 10) uniform sampler2D uSceneNormals;
 #include "lib/reflection.glsl"
 #include "lib/water.glsl"
 #include "lib/water_bed.glsl"
+#ifdef LIVING_WATER
+// the ripples on the water round the camera (terrain.WaterRipples, water/ripples.comp): always bound to this pass
+layout(binding = 27) uniform sampler2D uRippleSurface;
+#define LIVING_RIPPLES
+#include "lib/living_water.glsl"
+#endif
+#ifdef WATERFALL_FOAM
+// the foam where waterfalls land (terrain.WaterFoam, water/foam.comp): always bound to this pass
+layout(binding = 28) uniform sampler2D uFoamField;
+#include "lib/waterfall_foam.glsl"
+#endif
 #include "lib/rift.glsl"
 #include "lib/glass.glsl"
 #include "lib/within_texture.glsl"
@@ -56,6 +67,13 @@ flat in uint vMaterial;
 flat in vec4 vUvBounds;
 in float vStill;
 in float vOpen;
+#ifdef LIVING_WATER
+in vec2 vFlow;
+in float vEnergy;
+flat in uint vLiving;
+in float vImpact;
+in float vFoam;
+#endif
 
 layout(location = 0) out vec4 fragColor;
 // How much of what is drawn is light of its own, for bloom: blended terrain is not in the G-buffer, where solid
@@ -113,6 +131,14 @@ void main() {
 	// what the surface is: water is smooth and reflects 2% straight on, whatever the pack says; the rest is read from
 	// the pack's maps as solid terrain's is
 	bool fluid = (vFlags & FLAG_FLUID) != 0u;
+#ifdef LIVING_WATER
+	// (how the place and a landing's closeness change from pixel to pixel, taken here outside any branch, as they must
+	// be: lib/living_water.glsl, livingImpactGradient)
+	vec2 livingPlaceAcross = dFdx(vPosition.xz), livingPlaceDown = dFdy(vPosition.xz);
+	float livingImpactAcross = dFdx(vImpact), livingImpactDown = dFdy(vImpact);
+	// (how much of the surface foam covers, laid over it at the end)
+	float livingFoamCover = 0.0;
+#endif
 	vec3 normal = vNormal;
 	vec4 material = vec4(0.12, 0.02, vOcclusion, 0.0);
 	float glow = 0.0;
@@ -151,11 +177,98 @@ void main() {
 	// a mirror. (Treated as a mirror too, a waterfall's steep faces showed nothing but pale sky.)
 	if (fluid && !(vNormal.y > 0.9 && vStill > 0.999))
 		material.x = 0.62;
+#ifdef LIVING_WATER
+	// Living water (lib/living_water.glsl), each part only where its switch is on: the flow's motion laid over the surface
+	// as it was (and over flowing water, which had none), its shine broken where it runs fast, and a waterfall's faces
+	// sheeting down. (The normal as it was is kept, for what is seen through the water while Flow in Refraction is off.)
+	vec3 livingBefore = normal;
+	// (on a fall's side, how much water feeds it, 0 to 1, for how thick its sheet is; -1 elsewhere)
+	float livingFeed = -1.0;
+	if (fluid && (vLiving & LIVING_FLOW) != 0u && vNormal.y > 0.9 && uTime.y > 0.0) {
+		vec2 place = waterPlace(vPosition);
+		bool still = vStill > 0.999;
+		float energy = (vLiving & LIVING_TURBULENCE) != 0u ? vEnergy : 0.0;
+		vec2 slope = -normal.xz / max(normal.y, 0.2);
+		vec2 flow = vFlow;
+		// (the way foam is carried, and how much it boils in place as well: some wherever the water barely moves)
+		vec2 foamFlow = vFlow;
+		float foamChurn = 0.5 * (1.0 - smoothstep(0.05, 0.3, length(vFlow)));
+		// Where a fall lands: rings spreading from it, the water there churned, and pushed outwards from it
+		if ((vLiving & LIVING_IMPACTS) != 0u && vImpact > 0.01) {
+			vec2 toward = livingImpactGradient(livingPlaceAcross, livingPlaceDown, livingImpactAcross, livingImpactDown);
+			slope += livingRings(vImpact, toward, uTime.x, length(vPosition)) * uTime.y;
+			// churned close in, and its eddies stirred
+			slope += livingChurn(place, uTime.x, length(vPosition)) * (vImpact * vImpact * uTime.y);
+			energy = max(energy, min(1.0, 1.25 * vImpact));
+			// pushed outwards, mostly close in (more, further out, drew the ripples out into a smear)
+			float steep = length(toward);
+			if (steep > 1.0e-4) {
+				flow -= toward / steep * (0.3 * vImpact * vImpact);
+				// foam is thrown out from the landing harder, all the way out, as the water spreads from it
+				foamFlow -= toward / steep * (0.6 * vImpact);
+			}
+			flow /= max(length(flow), 1.0);
+			foamFlow /= max(length(foamFlow), 1.0);
+			foamChurn = max(foamChurn, vImpact);
+		}
+		slope += livingLean(place, flow, energy, uTime.x, length(vPosition), still, still ? waterWind(place, uTime.x) : 1.0) * uTime.y;
+		normal = normalize(vec3(-slope.x, 1.0, -slope.y));
+		if ((vLiving & LIVING_HIGHLIGHTS) != 0u)
+			material.x = clamp(material.x * livingSheen(place, flow, energy, uTime.x), 0.03, 0.9);
+		if ((vLiving & LIVING_FOAM) != 0u)
+			livingFoamCover = livingFoam(place, foamFlow, vFoam, foamChurn, uTime.x, length(vPosition));
+	}
+	if (fluid && (vLiving & (LIVING_FALLS | LIVING_FALLING)) == (LIVING_FALLS | LIVING_FALLING) && abs(vNormal.y) < 0.5 && uTime.y > 0.0) {
+		float streak;
+		normal = livingFall(vNormal, vPosition, uTime.x, streak);
+		// rough where there is air in the water and smoother between, so its highlights run down it in streaks; and a
+		// little paler where there is most air, so a fall is not clear blue glass
+		material.x = mix(0.36, 0.78, streak);
+		// (a fall's side carries its feed where a level surface carries how stirred it is: ShoreDistance)
+		livingFeed = vEnergy;
+		// a heavy fall has more air in it, and is paler for it, in broader streaks, than a trickle (which is as it was)
+		color.rgb = mix(color.rgb, vec3(dot(color.rgb, vec3(0.30, 0.59, 0.11))) * 1.25 + 0.08, livingAired(livingFeed) * smoothstep(mix(0.55, 0.25, livingFeed), 0.9, streak));
+	}
+	// Ripples spreading from where things have touched the water (Ripple Simulation), laid over the surface as it now is,
+	// and the foam splashes leave (Entity Splashes); nothing where the field says there is no water at this height, as
+	// everywhere while the setting is off
+	if (fluid && vNormal.y > 0.9 && uTime.y > 0.0) {
+		vec3 ripple = livingRipple(vPosition);
+		if (ripple != vec3(0.0)) {
+			normal = normalize(vec3(normal.x / max(normal.y, 0.2) - ripple.x, 1.0, normal.z / max(normal.y, 0.2) - ripple.y));
+			if (ripple.z > 0.02)
+				livingFoamCover = max(livingFoamCover, livingFoam(waterPlace(vPosition), vec2(0.0), ripple.z, 1.0, uTime.x, length(vPosition)));
+		}
+	}
+#endif
+#ifdef WATERFALL_FOAM
+	// Waterfall Foam (lib/waterfall_foam.glsl), on a level water surface: which texels of it are foam (x), and which of
+	// those the heart of a piece (y); nothing where its field says there is none, as everywhere while the setting is off.
+	// Where its field has foam it is the only foam: living water's soft foam is not drawn under it (the owner's choice,
+	// 2026-12-07; the pass is built with living water whenever it is built with this, TerrainRenderer.withLivingWater).
+	// (On any top of water, however it slopes: flowing water beside where a fall lands on the ground runs down from the
+	// fall's full height to its own within a block, steeper than living water's parts take for level. The owner,
+	// 2026-12-07: "It doesn't work when water falls onto land".)
+	vec2 fallFoam = vec2(0.0);
+	if (fluid && vNormal.y > 0.5 && uTime.y > 0.0) {
+		vec3 foamField = fallFoamField(vPosition);
+		if (foamField.x > 0.0) {
+			fallFoam = fallFoamPieces(vPosition, foamField.x, foamField.yz, uTime.x);
+			livingFoamCover *= 1.0 - smoothstep(0.0, 0.03, foamField.x);
+		}
+	}
+#endif
 	// seen from behind (the underside of a water surface from below), the surface faces the viewer
 	vec3 toCamera = normalize(-vPosition);
 	vec3 faceNormal = dot(vNormal, toCamera) < 0.0 ? -vNormal : vNormal;
 	if (dot(normal, toCamera) < 0.0)
 		normal = reflect(normal, toCamera) * -1.0;
+#ifdef LIVING_WATER
+	if ((vLiving & LIVING_REFRACTION) != 0u)
+		livingBefore = normal;
+	else if (dot(livingBefore, toCamera) < 0.0)
+		livingBefore = reflect(livingBefore, toCamera) * -1.0;
+#endif
 
 	vec4 lightData = vec4(vLight, glow, smoothstep(0.0, 0.08, dot(faceNormal, uSunDirection.xyz)));
 	// With rays, the nearest see-through surface at each pixel was given a ray of its own towards the sun (the late
@@ -242,8 +355,15 @@ void main() {
 		float water = clamp(terrainDistance(screen) - surfaceAhead, 0.0, 10.0);
 		vec3 sight = -toCamera;
 		// where a flat surface would send the line, and where this wave sends it: the difference is what the wave does
+#ifdef LIVING_WATER
+		// (bent by the flow's lean only with Flow in Refraction on, and then a little more where the water runs fast)
+		float livingBend = (vLiving & LIVING_REFRACTION) != 0u ? (1.0 + 0.8 * length(vFlow)) * (1.0 + 1.5 * vImpact) : 1.0;
+		vec3 bent = refract(sight, livingBefore, 0.75), flat_ = refract(sight, faceNormal, 0.75);
+		vec4 moved = uViewProjection * vec4(vPosition + sight * water + (bent - flat_) * water * livingBend, 1.0);
+#else
 		vec3 bent = refract(sight, normal, 0.75), flat_ = refract(sight, faceNormal, 0.75);
 		vec4 moved = uViewProjection * vec4(vPosition + sight * water + (bent - flat_) * water, 1.0);
+#endif
 		vec2 seenAt = moved.xy / max(moved.w, 1.0e-4) * 0.5 + 0.5;
 		// what is found there must be under the water: a wave must not pull something in front of the water into it
 		if (seenAt.x < 0.0 || seenAt.x > 1.0 || seenAt.y < 0.0 || seenAt.y > 1.0 || terrainDistance(seenAt) < surfaceAhead)
@@ -251,6 +371,11 @@ void main() {
 		vec3 through = textureLod(uBehind, seenAt, 0.0).rgb;
 		// how much water lies between the surface and what is seen through it
 		float column = clamp(terrainDistance(seenAt) - surfaceAhead, 0.0, 40.0);
+#ifdef LIVING_WATER
+		// a fall's sheet is as thick as the water feeding it makes it, not as deep as the way to whatever is behind it
+		if (livingFeed >= 0.0)
+			column = livingSheet(livingFeed);
+#endif
 
 		// Sunlight comes down through the same waves, and each wave gathers it or spreads it: bright wandering lines on
 		// the bottom of shallow water, where the surface's lean changes over. Fainter with depth, and only where the sun
@@ -260,8 +385,19 @@ void main() {
 		float showing = exp(-column * 0.35) * smoothstep(0.0, 0.3, column);
 		if (showing > 0.02) {
 			vec2 bottom = waterPlace(vPosition + sight * column) + uSunDirection.xz * column * 0.4;
+#ifdef LIVING_WATER
+			// (carried with the flow, where the flow's motion is on)
+			float gathered;
+			if ((vLiving & LIVING_FLOW) != 0u)
+				gathered = livingGathered(bottom, vFlow, uTime.x);
+			else {
+				vec2 lean = waterRipples(bottom * 1.7, uTime.x) + waterRipples(bottom.yx * 1.1 + 40.0, uTime.x);
+				gathered = 1.0 - smoothstep(0.0, 0.022, abs(lean.x - lean.y));
+			}
+#else
 			vec2 lean = waterRipples(bottom * 1.7, uTime.x) + waterRipples(bottom.yx * 1.1 + 40.0, uTime.x);
 			float gathered = 1.0 - smoothstep(0.0, 0.022, abs(lean.x - lean.y));
+#endif
 			float sunOnWater = clamp(max(uSunColor.r, max(uSunColor.g, uSunColor.b)), 0.0, 1.0) * skySeen * cloudShadow(vPosition);
 			through *= 1.0 + 0.45 * gathered * sunOnWater * showing;
 		}
@@ -288,9 +424,31 @@ void main() {
 		// The water's own colour goes with its depth: over the shallows it is pale and green-blue, over deep water dark
 		// and heavy. (Its mirroring is left as it is: that is the sky's colour, not the water's.)
 		float heavy = mix(smoothstep(1.5, 22.0, column), 1.0, handover);
+#ifdef LIVING_WATER
+		// (a fall's sheet, however thick, is water full of air and light: the shallows' colour, never deep water's)
+		if (livingFeed >= 0.0)
+			heavy = 0.0;
+#endif
 		picture = lookNight(lookNightWater(picture), length(vPosition));
 		vec3 body = picture * mix(lookWaterShallow(), lookWaterDeep(), heavy);
 		vec3 seen = mix(through, lookFog(mix(body, picture, strength), vPosition, fromCamera), deep);
+#ifdef LIVING_WATER
+		// Foam lies on the water, lit as the surface is (its light, taken out of the water's own colour) and seen over
+		// whatever is under it.
+		if (livingFoamCover > 0.0) {
+			float lit = dot(scattered, LOOK_LUMA) / max(dot(toLinear(color.rgb), LOOK_LUMA), 1.0e-3);
+			vec3 foamLit = toLinear(LIVING_FOAM_COLOUR) * lit;
+			seen = mix(seen, lookFog(lookNight(foamLit, length(vPosition)), vPosition, fromCamera), livingFoamCover);
+		}
+#endif
+#ifdef WATERFALL_FOAM
+		// and waterfalls' foam over that, lit the same way: each texel wholly foam or not at all
+		if (fallFoam.x > 0.0) {
+			float lit = dot(scattered, LOOK_LUMA) / max(dot(toLinear(color.rgb), LOOK_LUMA), 1.0e-3);
+			vec3 foamLit = toLinear(mix(FALL_FOAM_EDGE, FALL_FOAM_WHITE, fallFoam.y)) * lit;
+			seen = mix(seen, lookFog(lookNight(foamLit, length(vPosition)), vPosition, fromCamera), mix(FALL_FOAM_HIDES.x, FALL_FOAM_HIDES.y, fallFoam.y));
+		}
+#endif
 		// (with the screen's grain: lib/screen_grain.glsl)
 		fragColor = vec4(seen + screenGrain(), 1.0);
 		return;

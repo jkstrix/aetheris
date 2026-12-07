@@ -96,7 +96,8 @@ final class QuadSink implements VertexConsumer {
 		if (!pending)
 			return;
 		pending = false;
-		int material = shore == null ? marked : shore.at(x, y, z);
+		// (water's: its distance from the shore, and living water's flow in the high byte where that is on)
+		int material = shore == null ? marked : shore.at(x, y, z) | shore.flowAt(x, y, z) << 8;
 		if ((flags & TerrainVertex.FLAG_FLUID) == 0) {
 			// the chained path carries no separate ambient occlusion
 			out.vertex(x, y, z, material, u, v, red, green, blue, alpha, blockLight, skyLight, 1.0f, flags, nx, ny, nz);
@@ -138,9 +139,14 @@ final class QuadSink implements VertexConsumer {
 			faceY /= length;
 			faceZ /= length;
 		}
+		// (living water's switches and stirring, carried in the face's record, and where falls land and foam is, in each
+		// vertex's occlusion: nothing with them off)
+		if (shore != null)
+			out.nextQuadBits(shore.faceBits(held, faceX, faceY, faceZ));
 		for (int i = 0; i < 4; i++)
 			out.vertex(held[i][0], held[i][1], held[i][2], heldWhole[i][0], held[i][3], held[i][4], heldWhole[i][1], heldWhole[i][2], heldWhole[i][3],
-				heldWhole[i][4], heldWhole[i][5], heldWhole[i][6], 1.0f, flags, faceX, faceY, faceZ);
+				heldWhole[i][4], heldWhole[i][5], heldWhole[i][6], shore == null ? 1.0f : shore.livingOcclusion(held[i][0], held[i][1], held[i][2]) / 255f,
+				flags, faceX, faceY, faceZ);
 	}
 
 	@Override

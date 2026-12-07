@@ -42,7 +42,9 @@ class FarHazeTest {
 		compiles("sky/volumetric.frag", Map.of("HAZE_FROM_SKY", ""));
 		// the switch: off by default (a changed look of distance)
 		String renderer = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/terrain/TerrainRenderer.java"));
-		assertTrue(renderer.contains("GlslPreprocessor.process(\"sky/volumetric.frag\", shaders, HAZE_FROM_SKY ? Map.of(\"HAZE_FROM_SKY\", \"\") : Map.of())"));
+		// (built with airDefines, which holds it only while the switch is on)
+		assertTrue(renderer.contains("GlslPreprocessor.process(\"sky/volumetric.frag\", shaders, airDefines())"));
+		assertEquals(TerrainRenderer.HAZE_FROM_SKY, TerrainRenderer.airDefines().containsKey("HAZE_FROM_SKY"));
 		assertTrue(renderer.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.hazeFromSky\", \"false\"))"));
 	}
 }

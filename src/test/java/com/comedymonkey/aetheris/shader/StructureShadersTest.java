@@ -75,7 +75,9 @@ class StructureShadersTest {
 	/** What a vertex shader passes on (its "out" declarations), by kind and name. */
 	private static TreeSet<String> outputs(String path) {
 		TreeSet<String> found = new TreeSet<>();
-		Matcher matcher = Pattern.compile("(?m)^(flat )?out (\\w+) (\\w+);").matcher(GlslPreprocessor.process(path, FILES, Map.of()).source());
+		// (living water's are the terrain's own: the structures' blended pass is built without it, TerrainRenderer.withLivingWater)
+		String source = GlslPreprocessor.process(path, FILES, Map.of()).source().replaceAll("(?s)#ifdef LIVING_WATER.*?#endif", "");
+		Matcher matcher = Pattern.compile("(?m)^(flat )?out (\\w+) (\\w+);").matcher(source);
 		while (matcher.find())
 			found.add((matcher.group(1) == null ? "" : "flat ") + matcher.group(2) + " " + matcher.group(3));
 		return found;

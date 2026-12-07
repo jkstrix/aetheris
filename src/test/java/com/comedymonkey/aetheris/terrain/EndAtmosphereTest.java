@@ -53,7 +53,7 @@ class EndAtmosphereTest {
 	// (and RAW, the rays' passes built for DLSS Ray Reconstruction, terrain.RawRays, whose parts SteadyingTest holds to leave
 	// every pass as it was while off; and FINISH_LIGHT, util/fit.frag's finishing of what ray reconstruction made, PostChain
 	// .finishLight, which without it is the fit as it was)
-	private static final String NAMES = "(?:END_[A-Z_]+|NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|RAW|FINISH_LIGHT)";
+	private static final String NAMES = "(?:END_[A-Z_]+|NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|RAW|FINISH_LIGHT|LIVING_WATER|WATERFALL_FOAM)";
 	private static final Pattern OURS_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + NAMES + "\\s*$"), OUR_NAME = Pattern.compile("\\b" + NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");
 	private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*$"), ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*$"),
@@ -90,8 +90,10 @@ class EndAtmosphereTest {
 		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/composite.frag", "0a7587867397caf5e0bf448a636eb326b5e4c6984236457c9e8bfeee20b47b3e"),
 		// (changed by the settings screen, O7: its switch became the setting Item Lights; the light it gives is as it was)
 		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/ItemLights.java", "e499c41d6ffcf242c006af4a63031623c0054f2393453340f3568c37d92c83fe"),
-		// (changed on 2026-12-05 for ice alone, its material number for the rays, at the owner's asking: the torches' colour as it was)
-		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/terrain/McTerrainSource.java", "662bed4de17740d90364da6de95306c1a76cf037a8161b23e70c60fb4d33dbcf"));
+		// (changed on 2026-12-05 for ice alone, its material number for the rays, at the owner's asking; and on 2026-12-06 to
+		// tell the water's shore distances whether the water is a moving structure's, which is given no living water: the
+		// torches' colour as it was)
+		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/terrain/McTerrainSource.java", "8da87c539a54ccd41d5d9f6990792d1cfa8caafd1d01b422b729fd5f5354db18"));
 
 	@Test
 	void withoutTheEndEveryShaderFileIsWhatTheDriverWasGivenBeforeToTheCharacter() throws IOException {

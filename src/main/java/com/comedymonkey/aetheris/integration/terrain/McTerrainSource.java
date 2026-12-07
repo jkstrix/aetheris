@@ -160,7 +160,7 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 					// water's vertices carry how far they are from the shore, for the waves
 					if (fluid.is(net.minecraft.tags.FluidTags.WATER)) {
 						if (shore == null)
-							shore = new ShoreDistance(region, origin);
+							shore = new ShoreDistance(region, origin, world);
 						sink.shore(shore);
 					}
 					// a lava fall's faces carry where the fall begins, for the look to draw them falling (LavaFalls; not for a

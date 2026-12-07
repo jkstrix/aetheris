@@ -62,6 +62,13 @@ final class TextureUnits {
 			SHADOW_WIDE = 7, LIGHT_SHADOWS = 8, HISTORY = 9, SCENE_NORMALS = 10, LIGHT_CELLS = 11, BEHIND = 12, LATE_RAYS = 13, SEE_THROUGH = 14;
 		/** The far shadow map, with {@code -Daetheris.farShadowsWaterEntities} (TerrainRenderer.withFarShadows): a unit the pass reads nothing else at. */
 		static final int SHADOW_FAR_MAP = 15;
+		/**
+		 * The ripples on the water round the camera (lib/living_water.glsl, uRippleSurface; WaterRipples), read by the terrain's
+		 * pass, built with living water, at a unit no other sampler of it uses.
+		 */
+		static final int RIPPLE_SURFACE = 27;
+		/** The foam where waterfalls land (lib/waterfall_foam.glsl, uFoamField; WaterFoam), read by the same pass, built with WATERFALL_FOAM. */
+		static final int FOAM_FIELD = 28;
 
 		private Forward() {}
 	}
@@ -340,5 +347,19 @@ final class TextureUnits {
 		static final int PREVIOUS = 0;
 
 		private NetherHeat() {}
+	}
+
+	/** The ripples' step (water/ripples.comp): the last step's field. */
+	static final class WaterRipples {
+		static final int PREVIOUS = 0;
+
+		private WaterRipples() {}
+	}
+
+	/** The step of the foam where waterfalls land (water/foam.comp): the last step's field. */
+	static final class WaterFoam {
+		static final int PREVIOUS = 0;
+
+		private WaterFoam() {}
 	}
 }

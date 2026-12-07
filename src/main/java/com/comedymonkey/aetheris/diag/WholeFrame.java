@@ -64,6 +64,7 @@ public final class WholeFrame {
 	/** The signs' text the engine draws in the game's place (integration.SignTexts): both its batches, each where it is drawn. */
 	public static final int SIGN_TEXT = PARTS.define("engine: signs' text", Kind.ENGINE);
 	public static final int CREATURE_LIGHTS = PARTS.define("engine: creatures' lights", Kind.ENGINE);
+	public static final int WATERFALLS = PARTS.define("engine: waterfalls (landings found, foam's field told, spray)", Kind.ENGINE);
 	public static final int VEIL_LIGHTS = PARTS.define("engine: Veil's lights", Kind.ENGINE);
 	public static final int MOVING_STRUCTURES = PARTS.define("engine: moving structures (Sable, Create)", Kind.ENGINE);
 	public static final int FLYWHEEL = PARTS.define("engine: Flywheel's frame", Kind.ENGINE);

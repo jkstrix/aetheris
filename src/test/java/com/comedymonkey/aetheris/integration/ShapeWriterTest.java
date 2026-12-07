@@ -103,15 +103,59 @@ class ShapeWriterTest {
 		known.put("overlay", overlay);
 		writer.begin(textures(known));
 		upQuad(writer.lane("entity_translucent", "overlay"), 0, 0, 0, 1, 1, -1, 0);
-		assertEquals(0, writer.finish(), "an eighth covered: left out");
+		// (a small quad partly holes is given as its covered parts: here the band alone, where it is drawn on the quad)
+		assertEquals(1, writer.finish(), "an eighth covered: the band alone");
 		assertFalse(writer.unknown());
-		// the band alone is wholly covered
-		upQuad(writer.lane("entity_translucent", "overlay"), 0, 0, 0, 1, 0.125f, -1, 0);
-		assertEquals(1, writer.finish());
 		assertEquals(ShapeLooks.colour(0x40 / 255f, 0x30 / 255f, 0x20 / 255f, 0, 0), colourOf(writer, 0));
+		for (int corner = 0; corner < 4; corner++) {
+			float x = writer.corners().getFloat((corner * 3) * 4), z = writer.corners().getFloat((corner * 3 + 2) * 4);
+			assertTrue(z >= -1.0e-5f && z <= 0.125f + 1.0e-5f, "within the band: " + z);
+			assertTrue(x >= -1.0e-5f && x <= 1 + 1.0e-5f, "across the quad: " + x);
+		}
+		// the band alone is wholly covered: whole
+		upQuad(writer.lane("entity_translucent", "overlay"), 0, 0, 0, 1, 0.125f, -1, 0);
+		assertEquals(2, writer.finish());
+		assertEquals(ShapeLooks.colour(0x40 / 255f, 0x30 / 255f, 0x20 / 255f, 0, 0), colourOf(writer, 1));
 		// and a quad drawn see-through (its vertices' alpha) counts that too
 		upQuad(writer.lane("entity_translucent", "overlay"), 0, 0, 0, 1, 0.125f, 0x30FFFFFF, 0);
-		assertEquals(1, writer.finish(), "a fifth opaque: left out");
+		assertEquals(2, writer.finish(), "a fifth opaque: left out");
+		upQuad(writer.lane("entity_translucent", "overlay"), 0, 0, 0, 1, 1, 0x30FFFFFF, 0);
+		assertEquals(2, writer.finish(), "partly holes and a fifth opaque: left out");
+		// and a quad over nothing but holes, left out
+		upQuad(writer.lane("entity_translucent", "overlay"), 0, 0, 0.5f, 1, 1, -1, 0);
+		assertEquals(2, writer.finish(), "nothing covered: left out");
+	}
+
+	/**
+	 * An item drawn as one square with its picture on it is given as its outline, a strip for each run of covered texels
+	 * along a row, each where its texels are drawn and coloured as they are: mirrored and casting its shadow as itself, not
+	 * as a square (the owner, 2026-12-07: "reflections are sqaures").
+	 */
+	@Test
+	void aSmallQuadPartlyHolesIsGivenAsItsCoveredParts() {
+		// a little diamond, four texels a side: two in the middle of the top row, all of the two middle rows, two at the bottom
+		TextureMeans item = texture(4, 4, (x, y) -> (y == 0 || y == 3) ? (x == 1 || x == 2 ? 0xFF00FF00 : 0) : 0xFF0000FF);
+		ShapeWriter writer = new ShapeWriter(16);
+		writer.begin(textures(Map.of("item", item)));
+		upQuad(writer.lane("item", "item"), 0, 0, 0, 1, 1, -1, 0);
+		assertEquals(4, writer.finish(), "a strip a row");
+		float area = 0;
+		for (int quad = 0; quad < 4; quad++) {
+			float x0 = Float.MAX_VALUE, x1 = -Float.MAX_VALUE, z0 = Float.MAX_VALUE, z1 = -Float.MAX_VALUE;
+			for (int corner = 0; corner < 4; corner++) {
+				float x = writer.corners().getFloat((quad * 12 + corner * 3) * 4), z = writer.corners().getFloat((quad * 12 + corner * 3 + 2) * 4);
+				x0 = Math.min(x0, x);
+				x1 = Math.max(x1, x);
+				z0 = Math.min(z0, z);
+				z1 = Math.max(z1, z);
+			}
+			area += (x1 - x0) * (z1 - z0);
+			boolean edge = z0 < 0.01f || z1 > 0.99f;
+			assertEquals(edge ? 0.5f : 1f, x1 - x0, 1.0e-4f, "the row's covered run, " + quad);
+			assertEquals(edge ? 0.25f : 0.75f, edge ? x0 : x1 - 0.25f, 1.0e-4f, "where it is, " + quad);
+			assertEquals(edge ? ShapeLooks.colour(0, 1, 0, 0, 0) : ShapeLooks.colour(1, 0, 0, 0, 0), colourOf(writer, quad), "its own colour, " + quad);
+		}
+		assertEquals(0.75f, area, 1.0e-4f, "as much of the square as is covered");
 	}
 
 	/**

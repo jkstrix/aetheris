@@ -101,6 +101,7 @@ class TextureUnitsTest {
 		Map<String, String> forwardFar = Map.of("FAR_SHADOWS", "", "FAR_SHADOW_UNIT", Integer.toString(TextureUnits.Forward.SHADOW_FAR_MAP));
 		passes.put(TextureUnits.Forward.class, List.of(build("terrain/forward.vert", "terrain/forward.frag"), build("structure/forward.vert", "terrain/forward.frag"),
 			build("terrain/forward.vert", "terrain/forward.frag", Map.of("SEARCH_AS_BEFORE", "")), build("terrain/forward.vert", "terrain/forward.frag", forwardFar),
+			build("terrain/forward.vert", TerrainRenderer.withLivingWater(Map.of()), "terrain/forward.frag", TerrainRenderer.withLivingWater(TerrainRenderer.forwardDefines())),
 			build("structure/forward.vert", "terrain/forward.frag", with(forwardFar, "FAR_SHADOWS_NEAR", "32")),
 			build("terrain/forward.vert", "terrain/forward.frag", floated(Map.of())), build("terrain/forward.vert", "terrain/forward.frag", light(Map.of())),
 			build("terrain/forward.vert", "terrain/forward.frag", light(Map.of("SCENE_GLASS_FINISHED", ""))),
@@ -130,7 +131,8 @@ class TextureUnitsTest {
 			build("foreign/take_back.frag", NetherAtmosphere.defines(light(Map.of("SCENE_FINISH", "")), NetherAtmosphere.gradeParts())),
 			build("foreign/take_back.frag", EndAtmosphere.defines(light(Map.of("SCENE_FINISH", "")), EndAtmosphere.gradeParts()))));
 		passes.put(TextureUnits.Volumetric.class, List.of(build("sky/volumetric.frag"), build("sky/volumetric.frag", Map.of("HAZE_FROM_SKY", "")),
-			build("sky/volumetric.frag", floated(Map.of())), build("sky/volumetric.frag", NetherAtmosphere.airDefines()),
+			build("sky/volumetric.frag", floated(Map.of())), build("sky/volumetric.frag", TerrainRenderer.airDefines()),
+			build("sky/volumetric.frag", floated(TerrainRenderer.airDefines())), build("sky/volumetric.frag", NetherAtmosphere.airDefines()),
 			build("sky/volumetric.frag", floated(NetherAtmosphere.airDefines())), build("sky/volumetric.frag", EndAtmosphere.airDefines()),
 			build("sky/volumetric.frag", floated(EndAtmosphere.airDefines()))));
 		passes.put(TextureUnits.AirOver.class, List.of(build("sky/air_over.frag"), build("sky/air_over.frag", light(Map.of())),
@@ -176,6 +178,8 @@ class TextureUnitsTest {
 		passes.put(TextureUnits.Lamps.class, List.of(build("trace/lamps.comp"), build("trace/lamps.comp", Map.of("STEADY", ""))));
 		passes.put(TextureUnits.SteadyDistance.class, List.of(build("trace/steady_distance.frag")));
 		passes.put(TextureUnits.NetherHeat.class, List.of(build("nether/heat.comp")));
+		passes.put(TextureUnits.WaterRipples.class, List.of(build("water/ripples.comp")));
+		passes.put(TextureUnits.WaterFoam.class, List.of(build("water/foam.comp")));
 		return passes;
 	}
 
