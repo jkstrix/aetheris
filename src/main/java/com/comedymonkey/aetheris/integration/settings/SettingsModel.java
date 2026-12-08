@@ -56,6 +56,7 @@ import static com.comedymonkey.aetheris.integration.AetherisConfig.SHADOW_DISTAN
 import static com.comedymonkey.aetheris.integration.AetherisConfig.SHADOW_RESOLUTION;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.SKY;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.TARGET_FRAME_RATE;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.TEXTURE_LIGHTS;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.TEMPORAL_UPSCALER;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.TRACED_BOUNCE;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.TRACED_BOUNCE_RAYS;
@@ -452,6 +453,7 @@ public final class SettingsModel {
 		add(Setting.toggle(here, "reliefShadows", PARALLAX_SHADOWS).gate(SettingsModel::lighting)
 			.gate(store -> store.get(PARALLAX) ? null : Text.of(GATE + "relief")));
 		add(Setting.toggle(here, "itemLights", ITEM_LIGHTS).gate(SettingsModel::lamps));
+		add(Setting.toggle(here, "textureLights", TEXTURE_LIGHTS).gate(SettingsModel::lighting));
 	}
 
 	/** Water: its waves, and living water's switches (integration.terrain.LivingWater), each of which needs the waves. */

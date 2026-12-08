@@ -111,6 +111,9 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 		ShoreDistance shore = null;
 		float[] lights = new float[0];
 		int lightCount = 0;
+		// (the lights cast by blocks whose textures have glowing parts, with that setting on: TextureLights; the world's own
+		// blocks only)
+		TextureLights.Gathering glowingTextures = world ? TextureLights.gathering() : null;
 		ModelBlockRenderer.enableCaching();
 		try {
 			for (BlockPos at : BlockPos.betweenClosed(origin, origin.offset(15, 15, 15))) {
@@ -123,6 +126,8 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 				// lake of four hundred blocks was a hundred lights; the sixty or so nearest the camera were used, and the
 				// banks further off had none and stood dark beside it.)
 				int emission = state.getLightEmission(region, at);
+				if (glowingTextures != null && state.getRenderShape() == RenderShape.MODEL)
+					glowingTextures.offer(state, region, at, emission, blocks);
 				if (emission > 0 && state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) {
 					boolean atEdge = region.getFluidState(at.east()).isEmpty() || region.getFluidState(at.west()).isEmpty()
 						|| region.getFluidState(at.south()).isEmpty() || region.getFluidState(at.north()).isEmpty();
@@ -238,6 +243,15 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 			translucent.finishPending();
 		} finally {
 			ModelBlockRenderer.clearCache();
+		}
+		// (after the section's own lights, in the room they leave)
+		if (glowingTextures != null) {
+			float[] cast = glowingTextures.lights(MAX_LIGHTS_PER_SECTION - lightCount);
+			if (cast.length > 0) {
+				lights = java.util.Arrays.copyOf(lights, lightCount * SectionMesh.LIGHT_FLOATS + cast.length);
+				System.arraycopy(cast, 0, lights, lightCount * SectionMesh.LIGHT_FLOATS, cast.length);
+				lightCount += cast.length / SectionMesh.LIGHT_FLOATS;
+			}
 		}
 		return new SectionMesh(writers[0].takeCutoutLast(), writers[1].take(), System.nanoTime() - start,
 			lightCount == 0 ? null : java.util.Arrays.copyOf(lights, lightCount * SectionMesh.LIGHT_FLOATS));

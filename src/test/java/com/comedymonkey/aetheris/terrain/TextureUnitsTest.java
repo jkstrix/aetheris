@@ -110,6 +110,9 @@ class TextureUnitsTest {
 				EndAtmosphere.defines(TerrainRenderer.forwardSceneDefines(TerrainRenderer.forwardDefines()), EndAtmosphere.lightingParts()))));
 		passes.put(TextureUnits.Gbuffer.class, List.of(build("terrain/gbuffer.vert", Map.of("SECTION_TABLE", ""), "terrain/gbuffer.frag"),
 			build("terrain/gbuffer.vert", Map.of("SECTION_TABLE", ""), "terrain/gbuffer.frag", Map.of("LAVA_FALL", "")),
+			// (as the terrain's is built: with the light a texture's glowing parts lend the rest of it, and its atlas)
+			build("terrain/gbuffer.vert", Map.of("SECTION_TABLE", ""), "terrain/gbuffer.frag", TerrainRenderer.gbufferDefines(Map.of())),
+			build("terrain/gbuffer.vert", Map.of("SECTION_TABLE", ""), "terrain/gbuffer.frag", TerrainRenderer.gbufferDefines(Map.of("NO_DISCARD", ""))),
 			build("structure/gbuffer.vert", "terrain/gbuffer.frag"), build("terrain/shadow.vert", Map.of("SECTION_TABLE", ""), "terrain/shadow.frag"),
 			build("structure/shadow.vert", "terrain/shadow.frag")));
 		passes.put(TextureUnits.SeeThrough.class, List.of(build("terrain/forward.vert", "trace/seethrough.frag"), build("structure/forward.vert", "trace/seethrough.frag"),

@@ -53,7 +53,7 @@ class EndAtmosphereTest {
 	// (and RAW, the rays' passes built for DLSS Ray Reconstruction, terrain.RawRays, whose parts SteadyingTest holds to leave
 	// every pass as it was while off; and FINISH_LIGHT, util/fit.frag's finishing of what ray reconstruction made, PostChain
 	// .finishLight, which without it is the fit as it was)
-	private static final String NAMES = "(?:END_[A-Z_]+|NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|RAW|FINISH_LIGHT|LIVING_WATER|WATERFALL_FOAM|WATER_TEXELS)";
+	private static final String NAMES = "(?:END_[A-Z_]+|NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|RAW|FINISH_LIGHT|LIVING_WATER|WATERFALL_FOAM|WATER_TEXELS|TEXTURE_LIGHTS|TEXTURE_GLOW_BLOOM)";
 	private static final Pattern OURS_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + NAMES + "\\s*$"), OUR_NAME = Pattern.compile("\\b" + NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");
 	private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*$"), ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*$"),
@@ -85,7 +85,9 @@ class EndAtmosphereTest {
 		Map.entry("src/main/resources/assets/aetheris/shaders/lib/screen_fit.glsl", "4af1b5c91aa788210efa54001525dc4c0e16bbd28545558df61ffb334a80131d"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/util/scene_convert.frag", "e47b5e619f84a1285bb8dfba94d4a86b57a69c50b1e9f9c8d31f0934c7c07024"),
 		// (changed on 2026-12-06 for the hand's glow alone, at the owner's asking: gathered at 1.4 rather than 0.55)
-		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/bright.frag", "02e1a63372c2fdb8344a52e45c6e83c25b4fa4c58274370bda29938a5553aca3"),
+		// (and on 2026-12-08, at the owner's asking: half the bloom of what glows only by a resource pack's map, glowing ores and
+		// the like, TEXTURE_GLOW_BLOOM; lamps, flames, lava and portals as they were)
+		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/bright.frag", "85aeacd28c74ccae0d92575d97fe96a812831672b7570274499f46c177e04e9e"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/blur.frag", "1411c1d482c20cab502a8b3758ccb89cee10f2e50e6a167dcc860c9af9aaad96"),
 		Map.entry("src/main/resources/assets/aetheris/shaders/bloom/composite.frag", "0a7587867397caf5e0bf448a636eb326b5e4c6984236457c9e8bfeee20b47b3e"),
 		// (changed by the settings screen, O7: its switch became the setting Item Lights; the light it gives is as it was)
@@ -93,7 +95,10 @@ class EndAtmosphereTest {
 		// (changed on 2026-12-05 for ice alone, its material number for the rays, at the owner's asking; and on 2026-12-06 to
 		// tell the water's shore distances whether the water is a moving structure's, which is given no living water: the
 		// torches' colour as it was)
-		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/terrain/McTerrainSource.java", "8da87c539a54ccd41d5d9f6990792d1cfa8caafd1d01b422b729fd5f5354db18"));
+		// (and again for Glowing Textures Give Light, off by default: the mesher offers each block to integration.terrain
+		// .TextureLights while that is on, and adds the lights it makes of them after the section's own; nothing of the
+		// lights it recorded before, nor the torches' colour, is changed)
+		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/terrain/McTerrainSource.java", "752f1b8eecf2d95ac091ca922ef3ebba3281ad5b3c557ca371eafbcb183f68cd"));
 
 	@Test
 	void withoutTheEndEveryShaderFileIsWhatTheDriverWasGivenBeforeToTheCharacter() throws IOException {

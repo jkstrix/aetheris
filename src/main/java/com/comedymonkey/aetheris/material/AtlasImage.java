@@ -67,6 +67,19 @@ public final class AtlasImage {
 		placed.add(new Placed(x, y, textureWidth, textureHeight));
 	}
 
+	/**
+	 * One texture's part of the full-size image, as pixels row after row: what was placed there, or the "nothing special"
+	 * value where nothing was.
+	 */
+	public int[] pixels(int x, int y, int textureWidth, int textureHeight) {
+		int[] pixels = new int[textureWidth * textureHeight];
+		ByteBuffer full = levels[0];
+		for (int row = 0; row < textureHeight; row++)
+			for (int column = 0; column < textureWidth; column++)
+				pixels[row * textureWidth + column] = full.getInt(((y + row) * width + x + column) * 4);
+		return pixels;
+	}
+
 	private int leastAlpha = 255;
 
 	/**

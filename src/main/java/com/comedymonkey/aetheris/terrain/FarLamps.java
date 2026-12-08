@@ -203,6 +203,9 @@ public final class FarLamps implements AutoCloseable {
 
 		@Override
 		public void accept(double x, double y, double z, float reach, float red, float green, float blue) {
+			// (one of the terrain's that is an added light is no far lamp: TERRAIN_ADDED)
+			if (AddedLights.isAdded(blue))
+				return;
 			light(x, y, z, reach, red, green, blue, 0, -1);
 		}
 
@@ -629,6 +632,18 @@ public final class FarLamps implements AutoCloseable {
 	/** For each of the 63, the light level of the block it stands at, for the far rule's share of an added light being handed over. */
 	private final float[] nearPairs = new float[64];
 	/**
+	 * In place of an added light's number, for one of the terrain's own lights that is an added light: the light a block
+	 * casts whose texture has glowing parts (integration.terrain.TextureLights). The game's light levels know nothing of
+	 * it, so far off, where a lamp is lit by those levels, there is nothing to stop it going through walls: it is no far
+	 * lamp at all, and is drawn only as one of the 63.
+	 */
+	static final int TERRAIN_ADDED = -2;
+	/**
+	 * The pair such a light is given: more than any game light, so that the share of it handed over to the far rule near
+	 * the edge of the 63 (lib/lighting.glsl) comes to nothing. It fades out there, where a far lamp would take over.
+	 */
+	static final float TERRAIN_ADDED_PAIR = 40;
+	/**
 	 * For each of the 63, how far it is still handed over for having just been given its place (1 new, falling to nought
 	 * over FADE_IN_SECONDS), how many of them there are, and each one's by the light it is (its key, or for an added light
 	 * its place in the list) from the last choosing, to carry over to the next; and when the last frame was.
@@ -908,6 +923,8 @@ public final class FarLamps implements AutoCloseable {
 			nearFade[i] = fadeOf.containsKey(nearKeys[i]) ? fadeOf.get(nearKeys[i]) : 1;
 			if (a >= 0 && pairsGeneration == addedGeneration && a < pairs.length)
 				nearPairs[i] = pairs[a];
+			if (a == TERRAIN_ADDED)
+				nearPairs[i] = TERRAIN_ADDED_PAIR;
 		}
 		for (int i = nearFaded; i < nearFade.length; i++)
 			nearFade[i] = 0;

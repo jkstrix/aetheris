@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 
 import com.comedymonkey.aetheris.material.AtlasImage;
 import com.comedymonkey.aetheris.material.PbrAtlases;
+import com.comedymonkey.aetheris.material.TextureGlow;
 import com.comedymonkey.aetheris.mixin.TextureAtlasAccessor;
 import com.mojang.blaze3d.platform.NativeImage;
 
@@ -54,6 +55,9 @@ public final class McPbrAtlases {
 			builtWithBuiltIn = builtIn;
 			stale = true;
 		}
+		// (and Glowing Textures Give Light: the light lent within each texture is worked out only while it is on)
+		if (com.comedymonkey.aetheris.integration.AetherisConfig.textureLights() != builtWithLent)
+			stale = true;
 		if (stale) {
 			stale = false;
 			try {
@@ -68,8 +72,22 @@ public final class McPbrAtlases {
 
 	/** The game has stitched its block atlas: the companion atlases are out of date, and are built when next wanted. */
 	public static void onStitched(TextureAtlasStitchedEvent event) {
-		if (event.getAtlas().location().equals(InventoryMenu.BLOCK_ATLAS))
+		if (!event.getAtlas().location().equals(InventoryMenu.BLOCK_ATLAS))
+			return;
+		stale = true;
+		// With Glowing Textures Give Light on, built now and not when next wanted: the terrain's sections are meshed again
+		// after the atlas is stitched, and the lights their blocks cast are recorded as they are (integration.terrain
+		// .TextureLights). Built later, every section would be meshed a second time to record them.
+		try {
+			if (com.comedymonkey.aetheris.integration.AetherisConfig.textureLights() && com.comedymonkey.aetheris.integration.AetherisConfig.ENABLED.get()) {
+				stale = false;
+				builtWithBuiltIn = com.comedymonkey.aetheris.integration.AetherisConfig.builtInPbr();
+				build(event.getAtlas());
+			}
+		} catch (OutOfMemoryError | RuntimeException e) {
+			// (built when next wanted instead, where a failure is reported)
 			stale = true;
+		}
 	}
 
 	private static void build(TextureAtlas atlas) {
@@ -84,21 +102,94 @@ public final class McPbrAtlases {
 		ResourceManager resources = Minecraft.getInstance().getResourceManager();
 		int textures = 0;
 		java.util.Set<TextureAtlasSprite> mapped = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+		// What each texture's glowing parts give (material.TextureGlow): the light the texture gives off as a whole, kept
+		// for every texture with a specular map that says some of it glows; and, with Glowing Textures Give Light on, the
+		// light lent within the texture, drawn into an image of its own (which is the size of the atlas only when some
+		// texture lends any).
+		boolean lends = com.comedymonkey.aetheris.integration.AetherisConfig.textureLights();
+		java.util.Map<TextureAtlasSprite, TextureGlow.Light> giving = new java.util.IdentityHashMap<>();
+		AtlasImage lent = null;
+		long signature = 17;
 		for (TextureAtlasSprite sprite : atlas.getTextures().values()) {
 			textures++;
 			place(resources, sprite, "_n", normal);
-			if (place(resources, sprite, "_s", specular))
-				mapped.add(sprite);
+			if (!place(resources, sprite, "_s", specular))
+				continue;
+			mapped.add(sprite);
+			try {
+				SpriteContents contents = sprite.contents();
+				int width = contents.width(), height = contents.height();
+				int[] glow = specular.pixels(sprite.getX(), sprite.getY(), width, height);
+				boolean any = false;
+				for (int pixel : glow)
+					any |= TextureGlow.strength(pixel) > 0;
+				if (!any)
+					continue;
+				int[] colour = new int[width * height];
+				for (int y = 0; y < height; y++)
+					for (int x = 0; x < width; x++)
+						colour[y * width + x] = sprite.getPixelRGBA(0, x, y);
+				TextureGlow.Light light = TextureGlow.light(width, height, colour, glow);
+				if (light == null)
+					continue;
+				giving.put(sprite, light);
+				signature = signature * 31 + contents.name().hashCode();
+				signature = signature * 31 + Float.floatToIntBits(light.power());
+				signature = signature * 31 + Float.floatToIntBits(light.red() + 2 * light.green() + 4 * light.blue());
+				if (!lends)
+					continue;
+				int[] pixels = TextureGlow.lent(width, height, colour, normal.pixels(sprite.getX(), sprite.getY(), width, height), glow);
+				if (pixels == null)
+					continue;
+				if (lent == null)
+					lent = new AtlasImage(size.aetheris$width(), size.aetheris$height(), levels, PbrAtlases.NOTHING_LENT);
+				lent.place(sprite.getX(), sprite.getY(), width, height, (x, y) -> pixels[y * width + x], width, height);
+			} catch (RuntimeException e) {
+				LOGGER.warn("Could not work out the light {} gives; it is taken as giving none: {}", sprite.contents().name(), e.toString());
+			}
 		}
 		normal.buildLevels();
 		specular.buildLevels();
-		latest = new PbrAtlases(normal, specular, ++versions, textures, normal.placedCount(), specular.placedCount());
+		if (lent != null)
+			lent.buildLevels();
+		else
+			lent = new AtlasImage(1, 1, 1, PbrAtlases.NOTHING_LENT);
+		latest = new PbrAtlases(normal, specular, ++versions, textures, normal.placedCount(), specular.placedCount(), lent);
 		withSpecular = mapped;
+		builtWithLent = lends;
+		lights = new Lights(giving, signature);
+		if (!giving.isEmpty())
+			LOGGER.info("{} textures have parts that glow{}", giving.size(), lends ? "; " + lent.placedCount() + " of them lend light to the rest of the texture" : "");
 		LOGGER.info("PBR atlases built in {} ms: {}x{}, {} levels; of {} textures {} have a normal map and {} a specular map",
 			(System.nanoTime() - start) / 1_000_000, normal.width(), normal.height(), levels, textures, normal.placedCount(), specular.placedCount());
 	}
 
 	private static volatile java.util.Set<TextureAtlasSprite> withSpecular = java.util.Set.of();
+	/** Whether Glowing Textures Give Light was on when the atlases were last built. */
+	private static volatile boolean builtWithLent;
+
+	/** The light each texture with glowing parts gives off as a whole, and a number that changes when any of it does. */
+	private record Lights(java.util.Map<TextureAtlasSprite, TextureGlow.Light> giving, long signature) {}
+
+	private static volatile Lights lights = new Lights(java.util.Map.of(), 0);
+
+	/**
+	 * The light a texture gives off as a whole, by what its specular map says glows (material.TextureGlow); null for a
+	 * texture that gives none, or that has no such map. As the atlases were last built. Read from the meshing threads.
+	 */
+	public static TextureGlow.Light lightOf(TextureAtlasSprite sprite) {
+		return lights.giving.get(sprite);
+	}
+
+	/** A number that is different whenever {@link #lightOf} would answer differently for some texture. */
+	public static long lightsSignature() {
+		return lights.signature;
+	}
+
+	/** Whether any texture gives light. */
+	public static boolean anyLight() {
+		return !lights.giving.isEmpty();
+	}
 
 	/**
 	 * Whether a texture has a specular map, whose alpha says pixel by pixel what of it gives off light. Such a texture

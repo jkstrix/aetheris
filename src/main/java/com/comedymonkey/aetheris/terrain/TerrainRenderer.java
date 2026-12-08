@@ -305,14 +305,27 @@ public final class TerrainRenderer implements AutoCloseable {
 			defines.put("LINEAR_DISTANCE", "");
 		return Map.copyOf(defines);
 	}
-	/** The defines terrain/gbuffer.frag is built with, for the terrain: these, and LAVA_FALL with {@link #LAVA_FALL}. */
+	/**
+	 * The defines terrain/gbuffer.frag is built with, for the terrain: these, LAVA_FALL with {@link #LAVA_FALL}, and
+	 * TEXTURE_LIGHTS, the light a texture's glowing parts lend the rest of it (the setting Glowing Textures Give Light),
+	 * which reads nothing and changes nothing while the frame's block says the setting is off (uRayShares.w).
+	 */
 	static Map<String, String> gbufferDefines(Map<String, String> these) {
-		if (!LAVA_FALL)
-			return these;
 		Map<String, String> defines = new java.util.HashMap<>(these);
-		defines.put("LAVA_FALL", "");
+		if (LAVA_FALL)
+			defines.put("LAVA_FALL", "");
+		defines.put("TEXTURE_LIGHTS", "");
+		defines.put(TEXTURE_GLOW_BLOOM, "");
 		return Map.copyOf(defines);
 	}
+
+	/**
+	 * What terrain/gbuffer.frag and bloom/bright.frag are both built with: a point of the terrain that glows only because a
+	 * resource pack's specular map says so (glowing ores, a vein of lava painted into a rock) is marked in the G-buffer,
+	 * and bloom spreads half as much of its light. The owner, 2026-12-08, of the glowing ores: "I would lower the bloom on
+	 * emissive textures"; asked which, texture glow only, always, by half. Lamps, flames, lava and portals bloom as before.
+	 */
+	static final String TEXTURE_GLOW_BLOOM = "TEXTURE_GLOW_BLOOM";
 	private static final int COMMAND_BYTES = 20, DRAW_BYTES = 16;
 	/**
 	 * The culling pass for one face of one light's shadow pictures, whose lists are filled again for each (the passes before
@@ -700,6 +713,9 @@ public final class TerrainRenderer implements AutoCloseable {
 
 	// the block atlas's normal and specular maps: remade when the game rebuilds its atlas
 	private GpuTexture normalAtlas, specularAtlas;
+	/** The light each texture's glowing parts lend the rest of it (PbrAtlases.lent), and whether any lends any. */
+	private GpuTexture lentAtlas;
+	private boolean texturesLend;
 	private long pbrVersion = -1;
 	private int pbrNormals, pbrSpeculars, pbrTextures;
 	/** Whether a texture's specular map gives off light anywhere (PbrAtlases.anyGlow): see Bending. */
@@ -1465,6 +1481,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		closePbrAtlases();
 		normalAtlas = upload("normal atlas", atlases.normal());
 		specularAtlas = upload("specular atlas", atlases.specular());
+		lentAtlas = upload("lent light atlas", atlases.lent());
+		texturesLend = atlases.anyLent();
 		// The block atlas was stitched again (a resource reload, a change of packs). The game keeps its texture's name and
 		// gives it new storage, so neither the handle nor the size read when it was imported says so: it is imported again,
 		// and the tracer's copy of it taken again at the next trace, or rays would test cutout quads against the old layout
@@ -1485,6 +1503,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (normalAtlas != null) {
 			normalAtlas.close();
 			specularAtlas.close();
+			lentAtlas.close();
 			normalAtlas = null;
 		}
 	}
@@ -1592,6 +1611,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			atlasList.add(bound(PassBindings.FOR_GBUFFER, TextureUnits.Gbuffer.ATLAS, texture(view.atlasHandle(), true), atlasSampler));
 			atlasList.add(bound(PassBindings.FOR_GBUFFER, TextureUnits.Gbuffer.NORMAL_ATLAS, normalAtlas, atlasSampler));
 			atlasList.add(bound(PassBindings.FOR_GBUFFER, TextureUnits.Gbuffer.SPECULAR_ATLAS, specularAtlas, atlasSampler));
+			atlasList.add(bound(PassBindings.FOR_GBUFFER, TextureUnits.Gbuffer.LENT_ATLAS, lentAtlas, atlasSampler));
 			List<TextureBinding> pyramidTexture = pyramidList, atlasTexture = atlasList;
 			int groups = (table.slotCount() + 63) / 64;
 
@@ -2819,6 +2839,9 @@ public final class TerrainRenderer implements AutoCloseable {
 		u.putFloat(FrameUniforms.DEPTH_SCALE, view.depthScale()).putFloat(FrameUniforms.DEPTH_SCALE + 4, view.depthOffset()).putFloat(FrameUniforms.DEPTH_SCALE + 8, settings.volumetric()).putFloat(FrameUniforms.DEPTH_SCALE + 12, rays.lateRays() != null ? 1 : 0);
 		rays.putUniforms(u, settings, farTraced());
 		u.putFloat(FrameUniforms.RAY_SHARES + 8, WATER_OPACITY_FROM_TEXTURE ? waterOpacity : 0);
+		// (and whether the light a texture's glowing parts lend the rest of it is drawn: the setting Glowing Textures Give
+		// Light, while some texture lends any; terrain/gbuffer.frag)
+		u.putFloat(FrameUniforms.RAY_SHARES + 12, settings.textureLights() && settings.engineLighting() && texturesLend ? 1 : 0);
 		for (int i = 0; i < 4; i++)
 			u.putFloat(FrameUniforms.BEND_HEAT + i * 4, bendHeat[i]).putFloat(FrameUniforms.BEND_PORTAL + i * 4, bendPortal[i]);
 		shadows.putUniforms(u, settings);

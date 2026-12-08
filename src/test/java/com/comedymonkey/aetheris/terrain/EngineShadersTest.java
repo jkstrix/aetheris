@@ -56,6 +56,10 @@ class EngineShadersTest {
 		compiles("terrain/gbuffer.frag", Map.of("NO_DISCARD", ""));
 		// (and that variant with the roughness as the specular map gives it: -Daetheris.normalRoughness=false, review SH20)
 		compiles("terrain/gbuffer.frag", Map.of("NO_DISCARD", "", "ROUGHNESS_AS_GIVEN", ""));
+		// (and each as the terrain's is built: with the light a texture's glowing parts lend the rest of it, TEXTURE_LIGHTS)
+		compiles("terrain/gbuffer.frag", TerrainRenderer.gbufferDefines(Map.of()));
+		compiles("terrain/gbuffer.frag", TerrainRenderer.gbufferDefines(Map.of("NO_DISCARD", "")));
+		compiles("terrain/gbuffer.frag", TerrainRenderer.gbufferDefines(Map.of("NO_DISCARD", "", "ROUGHNESS_AS_GIVEN", "")));
 		compiles("terrain/shadow.vert", Map.of("SECTION_TABLE", ""));
 		compiles("terrain/shadow.frag", Map.of());
 		compiles("cull/sections.comp", CulledLists.defines());
@@ -108,6 +112,8 @@ class EngineShadersTest {
 		// (the light in the air laid over the frame with regard to depth: review SH17)
 		compiles("sky/air_over.frag", Map.of());
 		compiles("bloom/bright.frag", Map.of());
+		// (as it is built: knowing the mark for what glows by a pack's map alone)
+		compiles("bloom/bright.frag", Map.of(TerrainRenderer.TEXTURE_GLOW_BLOOM, ""));
 		compiles("bloom/composite.frag", Map.of());
 		compiles("bloom/blur.frag", Map.of());
 		compiles("bloom/blur.frag", Map.of("HORIZONTAL", ""));

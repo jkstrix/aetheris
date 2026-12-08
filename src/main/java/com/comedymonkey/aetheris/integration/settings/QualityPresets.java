@@ -24,21 +24,23 @@ public final class QualityPresets {
 
 	/** The rows the presets set, in the order they are set (ray tracing before what reads it). */
 	static final List<String> ROWS = List.of("engineLighting", "sky", "shadows", "rayTracing", "lamps", "reflections", "lightShafts", "bloom",
-		"colourGrade", "clouds", "relief", "farTerrain", "netherAtmosphere", "bounce", "glass", "glassMirrors", "tracedFarTerrain", "rayBudget");
+		"colourGrade", "clouds", "relief", "farTerrain", "netherAtmosphere", "textureLights", "bounce", "glass", "glassMirrors", "tracedFarTerrain", "rayBudget");
 
 	/**
 	 * Each preset's choice for each row, by the rows' order above; -1 leaves a row as it is (ray tracing's own rows,
 	 * which do nothing while it is off).
 	 */
 	private static final int[][] TABLE = {
-		// light sky shad  rt lamp refl shaf bloo grad clou reli far  neth boun glas mirr tfar budg
-		{0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, -1, -1, -1, -1, -1}, // vanilla look
-		{1, 1, 1, 0, 1, 0, 0, 1, 2, 2, 0, 0, 0, -1, -1, -1, -1, -1}, // low
-		{1, 1, 2, 0, 2, 1, 1, 2, 2, 3, 2, 2, 1, -1, -1, -1, -1, -1}, // medium
-		{1, 1, 3, 0, 3, 1, 2, 2, 2, 3, 2, 3, 1, -1, -1, -1, -1, -1}, // high
-		{1, 1, 4, 0, 3, 1, 2, 2, 2, 3, 3, 4, 1, -1, -1, -1, -1, -1}, // ultra
+		// light sky shad  rt lamp refl shaf bloo grad clou reli far  neth glow boun glas mirr tfar budg
+		// (glow: Glowing Textures Give Light, on by default since the owner approved it, 2026-12-08, and asked for it to go by
+		// performance: off at the two lightest positions, on from medium up)
+		{0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, -1, -1, -1, -1, -1}, // vanilla look
+		{1, 1, 1, 0, 1, 0, 0, 1, 2, 2, 0, 0, 0, 0, -1, -1, -1, -1, -1}, // low
+		{1, 1, 2, 0, 2, 1, 1, 2, 2, 3, 2, 2, 1, 1, -1, -1, -1, -1, -1}, // medium
+		{1, 1, 3, 0, 3, 1, 2, 2, 2, 3, 2, 3, 1, 1, -1, -1, -1, -1, -1}, // high
+		{1, 1, 4, 0, 3, 1, 2, 2, 2, 3, 3, 4, 1, 1, -1, -1, -1, -1, -1}, // ultra
 		// today's defaults: the shadow map at its default (the rays draw the near shadows), far terrain at 96
-		{1, 1, 2, 1, 3, 2, 2, 2, 2, 3, 2, 3, 1, 3, 1, 1, 1, 0}, // ray traced
+		{1, 1, 2, 1, 3, 2, 2, 2, 2, 3, 2, 3, 1, 1, 3, 1, 1, 1, 0}, // ray traced
 	};
 
 	/**

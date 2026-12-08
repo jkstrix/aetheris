@@ -19,6 +19,11 @@ layout(binding = 0) uniform sampler2D uAtlas;
 // the same layout as the atlas, holding each texture's LabPBR maps (PbrAtlases)
 layout(binding = 1) uniform sampler2D uNormalAtlas;
 layout(binding = 2) uniform sampler2D uSpecularAtlas;
+#ifdef TEXTURE_LIGHTS
+// and, in the same layout again, the light each texture's glowing parts lend the rest of it (material.TextureGlow): the
+// square root of a third of it. One black pixel while nothing lends any.
+layout(binding = 3) uniform sampler2D uLentAtlas;
+#endif
 
 in vec2 vUv;
 in vec4 vColor;
@@ -244,10 +249,37 @@ void main() {
 	// bulb, lens or flame, not its dark fitting). Without the second a lit lamp was a painted shape, lit like the wall
 	// behind it (the owner: "lights don't seem bright, they are just a flat colour, like they are painted").
 	float glows = specularMap.a > 0.999 ? 0.0 : specularMap.a;
+#ifdef TEXTURE_GLOW_BLOOM
+	// (what the pack's map alone says: see the mark below)
+	float paintedGlow = glows;
+#endif
 	if ((vFlags & FLAG_EMITS) != 0u) {
 		float bright = max(color.r, max(color.g, color.b));
 		glows = max(glows, 0.55 * smoothstep(0.55, 0.9, bright));
 	}
+#ifdef TEXTURE_LIGHTS
+	// Glowing Textures Give Light: what the texture's glowing parts lend this point of it, by the texture's own relief (a
+	// vein of lava painted low into a rock lights the walls of its crack), worked out when the atlases were built. It is
+	// light to be scattered by the surface's own colour, and of a colour of its own; the G-buffer has one number for light
+	// given off, which the lighting draws in the surface's colour. So the brightest part of the lent light goes into that
+	// number, and its colour into the surface's: the surface's colour is turned towards the lent light's by as much as that
+	// light outweighs what else is on the surface, reckoned roughly and on the generous side from the game's light levels
+	// and the sun. In the dark the point shows its colour by the lent light exactly; in daylight it is all but as it was.
+	// With the setting off nothing is read and nothing changes: the frame's block says whether it is on, in uRayShares.w
+	// (TerrainRenderer.writeUniforms), which nothing else reads.
+	if (uRayShares.w > 0.5 && engineLit && (vFlags & FLAG_FLUID) == 0u) {
+		vec3 kept = (noMips ? textureLod(uLentAtlas, uv, 0.0) : textureGrad(uLentAtlas, uv, uvAcross, uvDown)).rgb;
+		vec3 lent = kept * kept * 3.0;
+		float most = max(lent.r, max(lent.g, lent.b));
+		if (most > 0.0) {
+			vec2 levels = vLight * (255.0 / 240.0);
+			// (and what the point gives off itself, which is drawn in its own colour too: a glowing pixel keeps its colour)
+			float other = 1.5 * levels.x * levels.x + levels.y * levels.y * (0.1 + max(uSunColor.r, max(uSunColor.g, uSunColor.b))) + glows * 3.0;
+			oAlbedo.rgb *= pow((other + lent) / (other + most), vec3(1.0 / 2.2));
+			glows = max(glows, min(glows + most / 3.0, 0.9));
+		}
+	}
+#endif
 	// (a face its model says gives off light glows all over: nothing about it is guessed)
 	// (and a fluid that gives light, lava, is nothing but its own light: the most there is, which the lighting takes to
 	// mean that nothing else lights it)
@@ -270,6 +302,15 @@ void main() {
 		oAlbedo.rgb = mix(oAlbedo.rgb, old.rgb, shows);
 		glows = max(glows, 0.6 * shows);
 	}
+#ifdef TEXTURE_GLOW_BLOOM
+	// A point that glows because the pack's map says so, and for no other reason (not a lamp's bulb or flame, a face its
+	// model says gives light, lava, a portal: each of those makes it glow more than the map does), is marked: three
+	// quarters in the albedo's alpha, which is otherwise 1 and is only ever asked whether it is more than nought or a half.
+	// Bloom spreads half as much of such a point's light (bloom/bright.frag; the owner, 2026-12-08, of glowing ores: "I
+	// would lower the bloom on emissive textures"). What the point itself shows is as it was.
+	if (paintedGlow > 0.0 && glows < 0.988 && glows < paintedGlow + 0.12)
+		oAlbedo.a = 0.75;
+#endif
 	oLight = vec4(vLight, glows, sunReaches);
 	oDepth = vec2(gl_FragCoord.z, 1.0 / gl_FragCoord.w);
 }

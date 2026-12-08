@@ -82,6 +82,9 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.IntValue FAR_DETAIL;
 	// light-giving items on the ground and in frames give light (integration.ItemLights; -Daetheris.itemLights=false still turns it off)
 	public static final ModConfigSpec.BooleanValue ITEM_LIGHTS;
+	// the glowing parts of a texture (its specular map's emission) give light: to the rest of the texture, and to what is near the block
+	// (material.TextureGlow, integration.terrain.TextureLights)
+	public static final ModConfigSpec.BooleanValue TEXTURE_LIGHTS;
 	// glass, ice and other see-through surfaces given mirrored rays of their own (terrain.GlassMirrors; -Daetheris.glassMirrors=false still turns it off)
 	public static final ModConfigSpec.BooleanValue GLASS_MIRRORS;
 	// how the traced answers are steadied over time: 0 each on its own pass, 1 on the shared steadying (terrain.SharedSteadying)
@@ -370,6 +373,10 @@ public final class AetherisConfig {
 			.comment("Light-giving items lying on the ground or held in item frames give light, as the blocks they would set down do. Needs lightSources.")
 			.translation("aetheris.options.itemLights")
 			.define("itemLights", true);
+		TEXTURE_LIGHTS = builder
+			.comment("The glowing parts of a texture give light: a vein of lava painted into a rock lights the rock round it, by the texture's own relief, and the block lights what is near it as a dim lamp would. What glows is what a resource pack's specular map says does. Seen only: the game's own light levels are as they were. Never signs. Needs engineLighting; the light cast on what is near needs lightSources.")
+			.translation("aetheris.options.textureLights")
+			.define("textureLights", true);
 		GLASS_MIRRORS = builder
 			.comment("Glass, ice and other see-through surfaces mirror what rays find, as still water does. Needs tracedReflections.")
 			.translation("aetheris.options.glassMirrors")
@@ -435,6 +442,11 @@ public final class AetherisConfig {
 	/** Whether the engine's own specular maps are read (integration.material.BuiltInPbr); true before the config loads. */
 	public static boolean builtInPbr() {
 		return !SPEC.isLoaded() || BUILT_IN_PBR.get();
+	}
+
+	/** Whether glowing textures give light (TEXTURE_LIGHTS, with the engine's lighting on); not before the config is loaded. */
+	public static boolean textureLights() {
+		return SPEC.isLoaded() && TEXTURE_LIGHTS.get() && ENGINE_LIGHTING.get();
 	}
 
 	public static boolean showOverlay() {
@@ -506,6 +518,6 @@ public final class AetherisConfig {
 			Math.min(lampDistance(read), near * 16), read.get(LIGHT_SHADOWS), held == null ? 0 : held[0], held == null ? 1 : held[1],
 			held == null ? 1 : held[2], held == null ? 1 : held[3], held == null ? 0 : (int) held[4],
 			read.get(PARALLAX) ? read.get(PARALLAX_DEPTH) / 100f : 0, read.get(PARALLAX_SHADOWS), read.get(NETHER_ATMOSPHERE), moment.nether(), moment.nightVision(),
-			read.get(END_ATMOSPHERE), moment.end());
+			read.get(END_ATMOSPHERE), moment.end(), read.get(TEXTURE_LIGHTS));
 	}
 }

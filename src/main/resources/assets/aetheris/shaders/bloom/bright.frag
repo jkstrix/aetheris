@@ -61,6 +61,16 @@ void main() {
 				glows = 0.3;
 			if (terrain && glows > 0.998)
 				glows = 0.2;
+#ifdef TEXTURE_GLOW_BLOOM
+			// (and half of what glows only because a resource pack's map says so, glowing ores and the like, which the
+			// G-buffer marks in its albedo's alpha: terrain/gbuffer.frag. The owner, 2026-12-08: "I would lower the bloom on
+			// emissive textures". A lamp's bulb, a flame, lava and portals are spread as they were.)
+			if (terrain && uPyramid.w <= 0.5 && glows > 0.0 && glows < 0.988) {
+				float mark = texelFetch(uAlbedo, pixel, 0).a;
+				if (mark > 0.5 && mark < 0.9)
+					glows *= 0.5;
+			}
+#endif
 			if (glows > 0.0)
 				sum += frame.rgb * glows;
 		}

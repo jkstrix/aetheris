@@ -78,7 +78,7 @@ final class TextureUnits {
 	 * (terrain/shadow.frag), which are given the same list and read the atlas alone.
 	 */
 	static final class Gbuffer {
-		static final int ATLAS = 0, NORMAL_ATLAS = 1, SPECULAR_ATLAS = 2;
+		static final int ATLAS = 0, NORMAL_ATLAS = 1, SPECULAR_ATLAS = 2, LENT_ATLAS = 3;
 
 		private Gbuffer() {}
 	}

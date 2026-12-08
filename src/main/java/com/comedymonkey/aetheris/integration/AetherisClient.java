@@ -883,6 +883,11 @@ public final class AetherisClient {
 			AetherisConfig.WATER_IMPACTS.get(), AetherisConfig.WATER_FOAM.get())
 			&& Minecraft.getInstance().level != null)
 			Minecraft.getInstance().levelRenderer.allChanged();
+		// (and the lights that blocks with glowing textures cast, which the mesher records with the terrain's own: a change
+		// of the switch, or of what the textures give, meshes the world again)
+		if (com.comedymonkey.aetheris.integration.terrain.TextureLights.set(AetherisConfig.textureLights() && AetherisConfig.LIGHT_SOURCES.get())
+			&& Minecraft.getInstance().level != null)
+			Minecraft.getInstance().levelRenderer.allChanged();
 		KeyPresses.consume(controller);
 	}
 }

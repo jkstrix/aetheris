@@ -252,8 +252,9 @@ final class ChosenLights {
 		}
 		for (int i = 0; i < terrainLightCount; i++) {
 			int at = i * 7;
+			// (one of the terrain's that is an added light, cast by a block whose texture glows, is told apart: FarLamps.mark)
 			candidate(terrainLights[at], terrainLights[at + 1], terrainLights[at + 2], terrainLights[at + 3], terrainLights[at + 4], terrainLights[at + 5],
-				terrainLights[at + 6], -1);
+				terrainLights[at + 6], AddedLights.isAdded(terrainLights[at + 6]) ? FarLamps.TERRAIN_ADDED : -1);
 		}
 		for (int i = 0; i + 7 <= extraLights.length; i += 7)
 			candidate(extraLights[i], extraLights[i + 1], extraLights[i + 2], extraLights[i + 3], extraLights[i + 4], extraLights[i + 5], extraLights[i + 6], -1);

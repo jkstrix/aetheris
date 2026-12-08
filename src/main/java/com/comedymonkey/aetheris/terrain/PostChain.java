@@ -176,7 +176,9 @@ final class PostChain {
 			this.aroundGather = this.aroundAcross = this.aroundDown = null;
 		}
 		this.copyProgram = program(shaders, "util/copy", "lib/fullscreen.vert", "util/copy.frag");
-		this.bloomBrightProgram = program(shaders, "bloom/bright", "lib/fullscreen.vert", "bloom/bright.frag");
+		// (bloom's gathering knows the G-buffer's mark for what glows by a pack's map alone: TerrainRenderer.TEXTURE_GLOW_BLOOM)
+		this.bloomBrightProgram = device.createProgram(ProgramDesc.graphics("bloom/bright", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("bloom/bright.frag", shaders, Map.of(TerrainRenderer.TEXTURE_GLOW_BLOOM, "")).source()));
 		this.bloomCompositeProgram = program(shaders, "bloom/composite", "lib/fullscreen.vert", "bloom/composite.frag");
 		this.bloomAcrossProgram = device.createProgram(ProgramDesc.graphics("bloom/blur across", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("bloom/blur.frag", shaders, Map.of("HORIZONTAL", "")).source()));
@@ -205,7 +207,7 @@ final class PostChain {
 			this.foreignLightSceneProgram = this.bloomCompositeSceneProgram = this.takeBackProgram = null;
 		}
 		if (TerrainRenderer.SCENE_LIGHT) {
-			this.bloomBrightSceneProgram = sceneProgram(shaders, "bloom/bright, float scene", "bloom/bright.frag", Map.of());
+			this.bloomBrightSceneProgram = sceneProgram(shaders, "bloom/bright, float scene", "bloom/bright.frag", Map.of(TerrainRenderer.TEXTURE_GLOW_BLOOM, ""));
 			this.fittedCopyProgram = sceneProgram(shaders, "util/scene convert, fitted", "util/scene_convert.frag", Map.of());
 			this.fittedBothProgram = TerrainRenderer.SCENE_LIGHT_GLASS ? null
 				: sceneProgram(shaders, "util/scene convert, fitted into both", "util/scene_convert.frag", Map.of("SCENE_GLASS_FINISHED", ""));
