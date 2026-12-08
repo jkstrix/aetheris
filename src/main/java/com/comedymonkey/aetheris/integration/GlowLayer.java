@@ -112,7 +112,7 @@ abstract class GlowLayer<T extends LivingEntity, M extends EntityModel<T>> exten
 	}
 
 	/** How bright the game draws what is drawn in this light (packed block and sky light), from its light texture. */
-	private static float drawnIn(int light) {
+	static float drawnIn(int light) {
 		try {
 			NativeImage pixels = ((LightTextureAccessor) Minecraft.getInstance().gameRenderer.lightTexture()).aetheris$lightPixels();
 			int pixel = pixels.getPixelRGBA(Math.min(LightTexture.block(light), 15), Math.min(LightTexture.sky(light), 15));

@@ -64,8 +64,9 @@ class CreatureLightsTest {
 		assertFalse(CreatureLights.MORE, "off by default (a changed picture)");
 		String source = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/integration/CreatureLights.java"));
 		assertTrue(source.contains("Boolean.parseBoolean(System.getProperty(\"aetheris.moreCreatureLights\", \"false\"))"));
-		// other kinds are asked about only while it is on
-		assertTrue(source.replaceAll("\\s+", " ").contains("} else if (more) { double[] light = moreLight(mc, entity);"));
+		// other kinds are asked about only while it is on (what a creature wears or holds whose texture glows is asked
+		// about either way: GlowLights, at the owner's word of 2026-12-08, "they just need to cast light with the aetheris on")
+		assertTrue(source.replaceAll("\\s+", " ").contains("double[] light = more ? moreLight(mc, entity) : null, worn = wornLight(mc, entity);"));
 		// (that is, while MORE is, or wherever the Nether's atmosphere is drawn: work list O4, the owner's decision of 2026-12-03)
 		assertTrue(source.contains("boolean more = MORE || NetherLook.on(mc);"));
 	}

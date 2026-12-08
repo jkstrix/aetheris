@@ -63,6 +63,8 @@ final class CreatureLights {
 	private static final java.util.IdentityHashMap<net.minecraft.world.item.Item, double[]> DRY = new java.util.IdentityHashMap<>(),
 		WET = new java.util.IdentityHashMap<>();
 	private static final double[] NONE = new double[0];
+	/** The lights of items whose textures glow, as added lights, by the array GlowLights keeps for each. */
+	private static final java.util.IdentityHashMap<float[], double[]> GLOWING = new java.util.IdentityHashMap<>();
 	/** How many lights were given at the last update, and how many items were looked at for it. */
 	private static int lastCount;
 
@@ -110,16 +112,17 @@ final class CreatureLights {
 				} else if (items && (entity instanceof net.minecraft.world.entity.item.ItemEntity || entity instanceof net.minecraft.world.entity.decoration.ItemFrame)) {
 					offerItem(entity, partialTick, cameraX, cameraY, cameraZ, look, halfView);
 					continue;
-				} else if (more) {
-					double[] light = moreLight(mc, entity);
+				} else {
+					// (and what it wears or holds whose texture glows: GlowLights)
+					double[] light = more ? moreLight(mc, entity) : null, worn = wornLight(mc, entity);
+					if (worn != null && (light == null || worn[0] > light[0]))
+						light = worn;
 					if (light == null)
 						continue;
 					reach = light[0];
 					red = light[1];
 					green = light[2];
 					blue = light[3];
-				} else {
-					continue;
 				}
 				double x = Mth.lerp(partialTick, entity.xOld, entity.getX()), y = Mth.lerp(partialTick, entity.yOld, entity.getY()) + entity.getBbHeight() * 0.5,
 					z = Mth.lerp(partialTick, entity.zOld, entity.getZ());
@@ -196,6 +199,18 @@ final class CreatureLights {
 	static double[] itemLight(net.minecraft.world.item.ItemStack stack, boolean wet) {
 		if (stack.isEmpty())
 			return NONE;
+		// (an item that is no block: the light of its texture's glowing parts, if it has any: GlowLights)
+		if (!(stack.getItem() instanceof net.minecraft.world.item.BlockItem)) {
+			float[] glow = GlowLights.of(stack);
+			return glow == null ? NONE : GLOWING.computeIfAbsent(glow, lamp -> {
+				if (GLOWING.size() >= 512)
+					GLOWING.clear();
+				double[] light = asAdded(lamp[0], new float[] {lamp[1], lamp[2], lamp[3]});
+				for (int i = 1; i < 4; i++)
+					light[i] = Math.min(light[i] * ITEM_BRIGHTNESS, AddedLights.MOST_COLOUR);
+				return light;
+			});
+		}
 		return (wet ? WET : DRY).computeIfAbsent(stack.getItem(), item -> {
 			if (!(item instanceof net.minecraft.world.item.BlockItem blockItem))
 				return NONE;
@@ -280,6 +295,23 @@ final class CreatureLights {
 				}
 			}
 		return level > 0 ? asAdded(level, colour) : null;
+	}
+
+	/**
+	 * The light of what a creature wears and holds whose textures glow (GlowLights): the brightest of its armour and, but
+	 * for the player (whose own is the carried light: AetherisClient.heldLight), what is in its hands. As an added light,
+	 * or null for none.
+	 */
+	private static double[] wornLight(Minecraft mc, Entity entity) {
+		if (!(entity instanceof net.minecraft.world.entity.LivingEntity living) || entity == mc.player)
+			return null;
+		float[] best = null;
+		for (net.minecraft.world.item.ItemStack stack : living.getAllSlots()) {
+			float[] glow = GlowLights.of(stack);
+			if (glow != null && (best == null || glow[0] > best[0]))
+				best = glow;
+		}
+		return best == null ? null : asAdded(best[0], new float[] {best[1], best[2], best[3]});
 	}
 
 	/** How far a magma cube of this size gives light, in blocks: the bigger the farther (sizes 1, 2 and 4 in the game). */

@@ -110,6 +110,9 @@ public final class McPbrAtlases {
 		java.util.Map<TextureAtlasSprite, TextureGlow.Light> giving = new java.util.IdentityHashMap<>();
 		AtlasImage lent = null;
 		long signature = 17;
+		// (and the glowing parts themselves, to draw again over an item that wears the texture: material.GlowSheet)
+		java.util.List<TextureAtlasSprite> glowing = new java.util.ArrayList<>();
+		java.util.List<int[]> glowingPixels = new java.util.ArrayList<>();
 		for (TextureAtlasSprite sprite : atlas.getTextures().values()) {
 			textures++;
 			place(resources, sprite, "_n", normal);
@@ -133,6 +136,11 @@ public final class McPbrAtlases {
 				if (light == null)
 					continue;
 				giving.put(sprite, light);
+				int[] again = com.comedymonkey.aetheris.material.GlowSheet.glow(colour, glow);
+				if (again != null) {
+					glowing.add(sprite);
+					glowingPixels.add(again);
+				}
 				signature = signature * 31 + contents.name().hashCode();
 				signature = signature * 31 + Float.floatToIntBits(light.power());
 				signature = signature * 31 + Float.floatToIntBits(light.red() + 2 * light.green() + 4 * light.blue());
@@ -158,6 +166,7 @@ public final class McPbrAtlases {
 		withSpecular = mapped;
 		builtWithLent = lends;
 		lights = new Lights(giving, signature);
+		glows = glows(glowing, glowingPixels);
 		if (!giving.isEmpty())
 			LOGGER.info("{} textures have parts that glow{}", giving.size(), lends ? "; " + lent.placedCount() + " of them lend light to the rest of the texture" : "");
 		LOGGER.info("PBR atlases built in {} ms: {}x{}, {} levels; of {} textures {} have a normal map and {} a specular map",
@@ -172,6 +181,44 @@ public final class McPbrAtlases {
 	private record Lights(java.util.Map<TextureAtlasSprite, TextureGlow.Light> giving, long signature) {}
 
 	private static volatile Lights lights = new Lights(java.util.Map.of(), 0);
+
+	/**
+	 * The glowing parts of the atlas's textures, laid out together on a sheet (material.GlowSheet).
+	 *
+	 * @param pixels the sheet's, its rows one after another, four bytes packed red lowest; null for a sheet of nothing
+	 * @param places where each texture with glowing parts lies on it
+	 */
+	public record Glows(int width, int height, int[] pixels, java.util.Map<TextureAtlasSprite, com.comedymonkey.aetheris.material.GlowSheet.Place> places) {}
+
+	private static final Glows NO_GLOWS = new Glows(1, 1, null, java.util.Map.of());
+	private static volatile Glows glows = NO_GLOWS;
+
+	/** The glowing parts of the atlas's textures, as the atlases were last built: a new object each time they are. */
+	public static Glows glows() {
+		return glows;
+	}
+
+	private static Glows glows(java.util.List<TextureAtlasSprite> sprites, java.util.List<int[]> pixels) {
+		if (sprites.isEmpty())
+			return NO_GLOWS;
+		int[] widths = new int[sprites.size()], heights = new int[sprites.size()];
+		for (int i = 0; i < widths.length; i++) {
+			widths[i] = sprites.get(i).contents().width();
+			heights[i] = sprites.get(i).contents().height();
+		}
+		com.comedymonkey.aetheris.material.GlowSheet.Layout layout = com.comedymonkey.aetheris.material.GlowSheet.pack(widths, heights, 4096);
+		int[] sheet = new int[layout.width() * layout.height()];
+		java.util.Map<TextureAtlasSprite, com.comedymonkey.aetheris.material.GlowSheet.Place> places = new java.util.IdentityHashMap<>();
+		for (int i = 0; i < widths.length; i++) {
+			com.comedymonkey.aetheris.material.GlowSheet.Place place = layout.places()[i];
+			if (place == null)
+				continue;
+			for (int y = 0; y < place.height(); y++)
+				System.arraycopy(pixels.get(i), y * place.width(), sheet, (place.y() + y) * layout.width() + place.x(), place.width());
+			places.put(sprites.get(i), place);
+		}
+		return new Glows(layout.width(), layout.height(), sheet, places);
+	}
 
 	/**
 	 * The light a texture gives off as a whole, by what its specular map says glows (material.TextureGlow); null for a

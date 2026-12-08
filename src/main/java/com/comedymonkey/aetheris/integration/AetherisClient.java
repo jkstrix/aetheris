@@ -60,6 +60,8 @@ public final class AetherisClient {
 		FlywheelFeed.register();
 		modBus.addListener(KeyPresses::register);
 		modBus.addListener(McPbrAtlases::onStitched);
+		// (armour's glow is made from its textures, which may have changed with the packs: ArmourGlow)
+		modBus.addListener((net.neoforged.neoforge.client.event.TextureAtlasStitchedEvent event) -> ArmourGlow.forget());
 		// (where the block atlas's textures lie, for the ray tracer's opacity micromaps: AtlasRegionCapture)
 		modBus.addListener(AtlasRegionCapture::onStitched);
 		// the engine's own specular maps, a resource pack inside the mod (integration.material.BuiltInPbr)
@@ -795,9 +797,23 @@ public final class AetherisClient {
 		float[] best = null;
 		int sides = 0;
 		boolean rightHanded = mc.options.mainHand().get() == net.minecraft.world.entity.HumanoidArm.RIGHT;
+		// (armour worn whose texture glows gives light too, from no hand: GlowLights)
+		for (net.minecraft.world.item.ItemStack worn : mc.player.getArmorSlots()) {
+			float[] glow = GlowLights.of(worn);
+			if (glow != null && (best == null || glow[0] > best[0]))
+				best = new float[] {glow[0], glow[1], glow[2], glow[3], 0};
+		}
 		for (net.minecraft.world.InteractionHand hand : net.minecraft.world.InteractionHand.values()) {
-			if (!(mc.player.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BlockItem item))
+			if (!(mc.player.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BlockItem item)) {
+				// an item whose texture glows (a weapon, a tool) is a light carried on that side, as a lantern is
+				float[] glow = GlowLights.of(mc.player.getItemInHand(hand));
+				if (glow != null) {
+					sides |= (hand == net.minecraft.world.InteractionHand.MAIN_HAND) == rightHanded ? 1 : 2;
+					if (best == null || glow[0] > best[0])
+						best = new float[] {glow[0], glow[1], glow[2], glow[3], 0};
+				}
 				continue;
+			}
 			net.minecraft.world.level.block.state.BlockState state = item.getBlock().defaultBlockState();
 			int emission = state.getLightEmission(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO);
 			if (emission > 0) {

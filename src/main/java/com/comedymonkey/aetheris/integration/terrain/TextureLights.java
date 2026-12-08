@@ -144,6 +144,33 @@ public final class TextureLights {
 		}
 
 		/**
+		 * The colour of a light-giving block's own light, as its textures' glowing parts have it, or null to leave it as it
+		 * was: for a block the game has giving light, whose light the engine draws from the game's light levels and colours
+		 * by the block's name (McTerrainSource.lightColour). With this setting on, a block whose textures say what of it
+		 * glows gives light of that colour: the game's level says how far and how bright, the texture what colour (the
+		 * owner, 2026-12-08). Not the game's own blocks, whose colours are as the owner approved them.
+		 */
+		float[] lampColour(BlockState state, BlockRenderDispatcher blocks) {
+			if (net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace().equals("minecraft"))
+				return null;
+			float[] faces = known.faces.get(state);
+			if (faces == null) {
+				faces = faces(state, blocks);
+				known.faces.put(state, faces);
+			}
+			if (faces == NONE)
+				return null;
+			float power = 0, red = 0, green = 0, blue = 0;
+			for (int at = 0; at < 24; at += 4) {
+				power += faces[at];
+				red += faces[at] * faces[at + 1];
+				green += faces[at] * faces[at + 2];
+				blue += faces[at] * faces[at + 3];
+			}
+			return power < LEAST_POWER ? null : TextureLights.lampColour(red / power, green / power, blue / power);
+		}
+
+		/**
 		 * The lights gathered, as a section's lights are kept ({@link SectionMesh#LIGHT_FLOATS} numbers each), no more than
 		 * there is room for; empty when there are none.
 		 */
@@ -184,10 +211,27 @@ public final class TextureLights {
 	}
 
 	/**
+	 * A glow's colour (linear) as a lamp's, relative to plain torchlight as the other lamps' colours are: its hue kept and
+	 * made strong, the brightest part a little over one, as a dyed lamp's is (McTerrainSource.dyeLight); a glow with
+	 * hardly any hue is plain light.
+	 */
+	public static float[] lampColour(float red, float green, float blue) {
+		// (as the screen has it, which is what the other lamps' colours were chosen by)
+		red = (float) Math.pow(Math.max(red, 0), 1 / 2.2);
+		green = (float) Math.pow(Math.max(green, 0), 1 / 2.2);
+		blue = (float) Math.pow(Math.max(blue, 0), 1 / 2.2);
+		float most = Math.max(red, Math.max(green, blue)), least = Math.min(red, Math.min(green, blue));
+		if (!(most > 0) || most - least < 0.08f * most)
+			return new float[] {1, 1, 1};
+		float scale = 1.15f / most;
+		return new float[] {(red - least * 0.6f) * scale, (green - least * 0.6f) * scale, (blue - least * 0.6f) * scale};
+	}
+
+	/**
 	 * How far a light of this power reaches, in blocks: 2 for almost none, 12 for a block glowing white all over. By the
 	 * square root, as a light twice as strong is seen about that much farther.
 	 */
-	static float reach(float power) {
+	public static float reach(float power) {
 		return 2 + 10 * (float) Math.sqrt(Math.max(0, Math.min(1, power)));
 	}
 

@@ -113,4 +113,18 @@ class TextureLightsTest {
 		assertTrue(mesher.contains("TextureLights.Gathering glowingTextures = world ? TextureLights.gathering() : null;"));
 		assertTrue(mesher.contains("glowingTextures.lights(MAX_LIGHTS_PER_SECTION - lightCount);"));
 	}
+
+	@Test
+	void aGlowsColourAsALampsKeepsItsHueMadeStrongAndAGreyGlowIsPlainLight() {
+		float[] orange = TextureLights.lampColour(1, 0.2f, 0);
+		assertEquals(1.15f, orange[0], 1e-5);
+		assertTrue(orange[1] > 0.3f && orange[1] < orange[0]);
+		assertEquals(0, orange[2], 1e-6);
+		float[] pale = TextureLights.lampColour(0.5f, 0.5f, 0.52f);
+		assertEquals(1, pale[0]);
+		assertEquals(1, pale[2]);
+		// the hue made stronger: the least part taken down
+		float[] cyan = TextureLights.lampColour(0.3f, 0.9f, 1);
+		assertTrue(cyan[0] / cyan[2] < Math.pow(0.3, 1 / 2.2));
+	}
 }

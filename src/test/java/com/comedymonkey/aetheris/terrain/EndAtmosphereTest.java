@@ -98,7 +98,9 @@ class EndAtmosphereTest {
 		// (and again for Glowing Textures Give Light, off by default: the mesher offers each block to integration.terrain
 		// .TextureLights while that is on, and adds the lights it makes of them after the section's own; nothing of the
 		// lights it recorded before, nor the torches' colour, is changed)
-		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/terrain/McTerrainSource.java", "752f1b8eecf2d95ac091ca922ef3ebba3281ad5b3c557ca371eafbcb183f68cd"));
+		// (and, with that setting on, another mod's light-giving block takes its light's colour from its textures' glowing
+		// parts; the game's own blocks, the torches among them, keep theirs)
+		Map.entry("src/main/java/com/comedymonkey/aetheris/integration/terrain/McTerrainSource.java", "d700cac1ad655d7cc7907dd81925f0b954912d0ca4ad302179c1e1d87744d789"));
 
 	@Test
 	void withoutTheEndEveryShaderFileIsWhatTheDriverWasGivenBeforeToTheCharacter() throws IOException {

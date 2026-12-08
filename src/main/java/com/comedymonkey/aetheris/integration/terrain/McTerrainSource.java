@@ -146,6 +146,11 @@ public final class McTerrainSource implements TerrainStreamer.Source {
 					boolean molten = state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock;
 					boolean torn = state.is(net.minecraft.world.level.block.Blocks.NETHER_PORTAL);
 					float[] colour = molten ? MOLTEN : torn ? TORN : lightColour(state);
+					// (with Glowing Textures Give Light, another mod's block whose textures say what of it glows gives light of
+					// that colour: TextureLights.lampColour)
+					float[] painted = molten || torn || glowingTextures == null ? null : glowingTextures.lampColour(state, blocks);
+					if (painted != null)
+						colour = painted;
 					lights[base] = SectionPos.sectionRelative(at.getX()) + 0.5f;
 					// (lava's light is from its surface, a little over it: from the middle of the block, below the rim of
 					// the bank, it reached nothing that did not stand up out of the ground)
