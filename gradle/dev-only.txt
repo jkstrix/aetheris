@@ -15,6 +15,8 @@ com/comedymonkey/aetheris/integration/DevScreenshots.class
 com/comedymonkey/aetheris/integration/DevScreenshots$*.class
 com/comedymonkey/aetheris/integration/DevPanorama.class
 com/comedymonkey/aetheris/integration/DevPanorama$*.class
+com/comedymonkey/aetheris/integration/DevHud.class
+com/comedymonkey/aetheris/integration/DevHud$*.class
 # A made-up world to draw far terrain from (the unit tests use it too, from the compiled classes)
 com/comedymonkey/aetheris/far/render/DevFarSource.class
 com/comedymonkey/aetheris/far/render/DevFarSource$*.class

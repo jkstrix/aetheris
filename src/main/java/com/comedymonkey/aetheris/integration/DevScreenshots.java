@@ -166,6 +166,10 @@ final class DevScreenshots {
 			menusPicture(controller);
 			return;
 		}
+		if (DevHud.WANTED) {
+			DevHud.afterFrame(controller);
+			return;
+		}
 		// the showcase and the time of day can be asked for without the pictures
 		if (!(ENABLED || SHOWCASE || TIME >= 0) || stage > LAYERS.length + 1)
 			return;

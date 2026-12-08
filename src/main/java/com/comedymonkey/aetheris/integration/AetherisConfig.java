@@ -97,6 +97,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec.ConfigValue<String> SUGGESTED_FOR;
 	/** The game's menus in Aetheris's look (integration.menus.Menus), or the game's own; not the video settings screen, which is always Aetheris's. */
 	public static final ModConfigSpec.BooleanValue MENUS;
+	/** Boss bars, advancement ribbons and the game's and other mods' messages (toasts) in Aetheris's look (integration.hud.Hud), or the game's own. */
+	public static final ModConfigSpec.BooleanValue HUD;
 
 	static {
 		ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -401,6 +403,10 @@ public final class AetherisConfig {
 			.comment("The game's menus in Aetheris's look: its dialogs and loading screens now, its other menus as they are rebuilt. Off: the game's own menus. The video settings screen is Aetheris's either way. -Daetheris.vanillaMenus=true gives the game's own menus whatever this says.")
 			.translation("aetheris.options.aetherisMenus")
 			.define("aetherisMenus", true);
+		HUD = builder
+			.comment("Boss bars, advancement messages (as ribbons across the screen) and the game's and other mods' other messages (toasts) in Aetheris's look. Off: the game's own. -Daetheris.vanillaHud=true gives the game's own whatever this says.")
+			.translation("aetheris.options.aetherisHud")
+			.define("aetherisHud", true);
 		SPEC = builder.build();
 	}
 

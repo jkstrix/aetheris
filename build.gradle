@@ -44,6 +44,8 @@ neoForge {
             if (project.hasProperty('devSettings')) systemProperty 'aetheris.devSettings', 'true'
             // -PdevMenus opens some of the game's dialogs and waiting screens in the world and saves a picture of each
             if (project.hasProperty('devMenus')) systemProperty 'aetheris.devMenus', 'true'
+            // -PdevHud shows boss bars, toasts and advancement ribbons, made on the client alone, and saves three pictures as they play
+            if (project.hasProperty('devHud')) systemProperty 'aetheris.devHud', 'true'
             // -PdevPanorama="peak@12300,water@1000" renders the title screen's panorama from each spot with the engine (DevPanorama)
             if (project.hasProperty('devPanorama')) systemProperty 'aetheris.devPanorama', project.property('devPanorama').toString()
             // -PdevQuit quits the game once the development pictures are taken

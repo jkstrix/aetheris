@@ -135,6 +135,54 @@ public final class MenuDraw {
 		graphics.fill(x + Math.max(0, at), y, x + Math.min(width, at + length), y + 3, ACCENT);
 	}
 
+	// the Journal's shapes for the three kinds of advancement (AetherisAdvancementsScreen, and the HUD's ribbons)
+
+	/** A task's shape: a square of side {@code 2 * half + 1} round x, y, its edge and its face. */
+	public static void box(GuiGraphics graphics, int x, int y, int half, int edge, int fill) {
+		graphics.fill(x - half, y - half, x + half + 1, y + half + 1, edge);
+		graphics.fill(x - half + 1, y - half + 1, x + half, y + half, fill);
+	}
+
+	/** A rectangle's edge, one pixel wide. */
+	public static void outline(GuiGraphics graphics, int left, int top, int right, int bottom, int colour) {
+		graphics.fill(left, top, right, top + 1, colour);
+		graphics.fill(left, bottom - 1, right, bottom, colour);
+		graphics.fill(left, top, left + 1, bottom, colour);
+		graphics.fill(right - 1, top, right, bottom, colour);
+	}
+
+	/** A rectangle's edge in dashes of three pixels, two apart: the Journal's mark of the advancement chosen. */
+	public static void dashed(GuiGraphics graphics, int left, int top, int right, int bottom, int colour) {
+		for (int x = left; x < right; x += 5) {
+			graphics.fill(x, top, Math.min(right, x + 3), top + 1, colour);
+			graphics.fill(x, bottom - 1, Math.min(right, x + 3), bottom, colour);
+		}
+		for (int y = top; y < bottom; y += 5) {
+			graphics.fill(left, y, left + 1, Math.min(bottom, y + 3), colour);
+			graphics.fill(right - 1, y, right, Math.min(bottom, y + 3), colour);
+		}
+	}
+
+	/** A goal's shape: a square with its corners cut by {@code cut}, drawn row by row. */
+	public static void octagon(GuiGraphics graphics, int x, int y, int half, int cut, int edge, int fill) {
+		for (int dy = -half; dy <= half; dy++) {
+			int fromEdge = Math.min(dy + half, half - dy);
+			int inset = Math.max(0, cut - fromEdge);
+			int left = x - half + inset, right = x + half + 1 - inset;
+			if (dy == -half || dy == half) {
+				graphics.fill(left, y + dy, right, y + dy + 1, edge);
+				continue;
+			}
+			// the diagonal steps join the rows above and below them
+			int nextInset = Math.max(0, cut - Math.min(dy + 1 + half, half - dy - 1));
+			int priorInset = Math.max(0, cut - Math.min(dy - 1 + half, half - dy + 1));
+			int edgeWidth = Math.max(1, Math.max(Math.abs(inset - nextInset), Math.abs(inset - priorInset)));
+			graphics.fill(left, y + dy, left + edgeWidth, y + dy + 1, edge);
+			graphics.fill(right - edgeWidth, y + dy, right, y + dy + 1, edge);
+			graphics.fill(left + edgeWidth, y + dy, right - edgeWidth, y + dy + 1, fill);
+		}
+	}
+
 	/** The text, cut with "..." to fit in {@code width} pixels; as it is when it fits. */
 	public static Component ellipsis(Font font, Component text, int width) {
 		if (font.width(text) <= width)

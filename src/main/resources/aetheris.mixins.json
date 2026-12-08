@@ -65,7 +65,14 @@
     "TextureStateShardAccessor",
     "VeilLightRendererMixin",
     "ViewAreaMixin",
-    "WindowMixin"
+    "WindowMixin",
+    "AdvancementToastAccessor",
+    "BossHealthOverlayMixin",
+    "GuiGraphicsToastMixin",
+    "RecipeToastAccessor",
+    "SystemToastAccessor",
+    "ToastComponentMixin",
+    "TutorialToastAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

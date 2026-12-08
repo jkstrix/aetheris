@@ -38,6 +38,7 @@ import static com.comedymonkey.aetheris.integration.AetherisConfig.LIGHT_SHADOWS
 import static com.comedymonkey.aetheris.integration.AetherisConfig.LIGHT_SOURCES;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.LOOK;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.MENUS;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.HUD;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.MOTION_BLUR;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.MOTION_BLUR_SHUTTER;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.MOVING_STRUCTURES;
@@ -625,6 +626,7 @@ public final class SettingsModel {
 
 	private void menus() {
 		add(Setting.pinned(Section.MENUS, "menus", Pin.of(choice("aetheris"), MENUS, true), Pin.of(choice("gamesOwn"), MENUS, false)));
+		add(Setting.pinned(Section.MENUS, "hudMessages", Pin.of(choice("aetheris"), HUD, true), Pin.of(choice("gamesOwn"), HUD, false)));
 	}
 
 	private void skin() {
