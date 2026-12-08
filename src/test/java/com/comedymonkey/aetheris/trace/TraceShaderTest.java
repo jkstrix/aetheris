@@ -1040,9 +1040,9 @@ class TraceShaderTest {
 
 	@Test
 	void flywheelsVerticesAreWrittenDownAsCapturedShapesReadsThem() throws IOException {
-		// assets/aetheris/flywheel/gbuffer.vert is put together by Flywheel's compiler and cannot be compiled here: its
-		// writing is checked as text against CapturedShapes' reading
-		String vertex = Files.readString(ROOT.resolveSibling("flywheel").resolve("gbuffer.vert"));
+		// assets/aetheris/flywheel/gbuffer_body.glsl is put together by Flywheel's compiler and cannot be compiled here:
+		// its writing is checked as text against CapturedShapes' reading
+		String vertex = Files.readString(ROOT.resolveSibling("flywheel").resolve("gbuffer_body.glsl"));
 		assertTrue(vertex.contains("uvec4 _aetheris_captured[];"), "four words a vertex");
 		assertEquals(16, com.comedymonkey.aetheris.terrain.CapturedShapes.VERTEX_BYTES);
 		assertTrue(vertex.contains("uvec4(floatBitsToUint(flw_vertexPos.xyz), look)"), "x, y and z as floats' bits, then the look");

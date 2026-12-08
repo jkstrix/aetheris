@@ -19,7 +19,7 @@ public final class CapturedShapes {
 	/**
 	 * Each vertex as it comes back from the GPU: x, y and z as floats, and a fourth word that says how it looks: red, green
 	 * and blue a byte each (its texture's colour there, roughly, times its own), and in the top byte its light, block light
-	 * in the low four bits and sky light in the high four (assets/aetheris/flywheel/gbuffer.vert).
+	 * in the low four bits and sky light in the high four (assets/aetheris/flywheel/gbuffer_body.glsl).
 	 */
 	public static final int VERTEX_BYTES = 16;
 	/** Each corner as the tracer takes it: three floats. */

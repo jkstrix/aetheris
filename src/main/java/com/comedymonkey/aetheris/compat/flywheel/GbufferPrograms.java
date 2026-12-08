@@ -26,9 +26,9 @@ import net.minecraft.resources.ResourceLocation;
 /**
  * The programs the engine's Flywheel backend draws into the G-buffer with: Flywheel's own instancing pipeline, every
  * instance type's and material's GLSL as Flywheel compiles it for its built-in backend (Create's rotation maths among
- * them, unchanged), with the engine's own two main files in place of Flywheel's (assets/aetheris/flywheel/gbuffer.vert
- * and gbuffer.frag): the vertex one also writes down where each vertex ends up, for the ray tracer; the fragment one
- * writes the G-buffer's layers in place of a lit colour.
+ * them, unchanged), with the engine's own two main files in place of Flywheel's (assets/aetheris/flywheel/gbuffer.vert,
+ * or gbuffer_sable.vert where Sable's shader files replace Flywheel's; and gbuffer.frag): the vertex one also writes down
+ * where each vertex ends up, for the ray tracer; the fragment one writes the G-buffer's layers in place of a lit colour.
  * <p>
  * Flywheel builds a pipeline only through a method of its own package (PipelineCompiler.create), which is reached here by
  * reflection: Flywheel's jar is an automatic module, whose packages are open. Should that ever not hold, or the method
@@ -43,19 +43,41 @@ final class GbufferPrograms {
 	/** The storage buffer binding the vertex shader writes the vertices' places to. */
 	static final int CAPTURE_BINDING = 7;
 	private static final ResourceLocation COMPONENTS_HEADER = ResourceUtil.rl("internal/components_header.frag");
-	static final Pipeline PIPELINE = Pipeline.builder()
-		.compilerMarker("aetheris_gbuffer")
-		.vertexMain(ResourceLocation.fromNamespaceAndPath("aetheris", "gbuffer.vert"))
-		.fragmentMain(ResourceLocation.fromNamespaceAndPath("aetheris", "gbuffer.frag"))
-		.assembler(BufferTextureInstanceComponent::new)
-		.onLink(program -> {
-			program.setSamplerBinding("_flw_instances", Samplers.INSTANCE_BUFFER);
-			program.setSamplerBinding("_flw_lightLut", Samplers.LIGHT_LUT);
-			program.setSamplerBinding("_flw_lightSections", Samplers.LIGHT_SECTIONS);
-			program.setSamplerBinding("_aetheris_normalAtlas", NORMAL_UNIT);
-			program.setSamplerBinding("_aetheris_specularAtlas", SPECULAR_UNIT);
-		})
-		.build();
+	static final Pipeline PIPELINE = pipeline("aetheris_gbuffer", "gbuffer.vert");
+	/**
+	 * The same where Sable's light-storage replacement is installed: its vertex main also sets, for an embedding, the
+	 * lighting scene Sable's shader files look its light up in (assets/aetheris/flywheel/gbuffer_sable.vert). Without it an
+	 * embedding's light is looked up at the render origin and its sky light is multiplied by nothing, and a contraption is
+	 * drawn dark (the owner, 2026-12-08).
+	 */
+	static final Pipeline SABLE_PIPELINE = pipeline("aetheris_gbuffer_sable", "gbuffer_sable.vert");
+	/**
+	 * The uniforms Sable's instancing main (flywheel:internal/instancing/main.vert, Sable 2.0.6) sets an embedding's
+	 * lighting scene from: where the main file Flywheel would use declares them all, Sable's files are in use.
+	 */
+	static final List<String> SABLE_UNIFORMS = List.of("_flw_lightingSceneUniform", "_flw_lightingSkyLightScaleUniform", "_flw_lightingSceneMatrixUniform");
+	private static final ResourceLocation INSTANCING_MAIN = ResourceUtil.rl("internal/instancing/main.vert");
+
+	private static Pipeline pipeline(String marker, String vertexMain) {
+		return Pipeline.builder()
+			.compilerMarker(marker)
+			.vertexMain(ResourceLocation.fromNamespaceAndPath("aetheris", vertexMain))
+			.fragmentMain(ResourceLocation.fromNamespaceAndPath("aetheris", "gbuffer.frag"))
+			.assembler(BufferTextureInstanceComponent::new)
+			.onLink(program -> {
+				program.setSamplerBinding("_flw_instances", Samplers.INSTANCE_BUFFER);
+				program.setSamplerBinding("_flw_lightLut", Samplers.LIGHT_LUT);
+				program.setSamplerBinding("_flw_lightSections", Samplers.LIGHT_SECTIONS);
+				program.setSamplerBinding("_aetheris_normalAtlas", NORMAL_UNIT);
+				program.setSamplerBinding("_aetheris_specularAtlas", SPECULAR_UNIT);
+			})
+			.build();
+	}
+
+	/** Whether an instancing main file sets Sable's lighting scene (every one of {@link #SABLE_UNIFORMS} is in it). */
+	static boolean setsSablesScene(String instancingMain) {
+		return SABLE_UNIFORMS.stream().allMatch(instancingMain::contains);
+	}
 
 	private static PipelineCompiler compiler;
 	/** The sources the compiler was made from: Flywheel makes new ones at each resource reload. */
@@ -99,7 +121,10 @@ final class GbufferPrograms {
 				Method create = PipelineCompiler.class.getDeclaredMethod("create", ShaderSources.class, Pipeline.class, List.class, List.class, Collection.class);
 				create.setAccessible(true);
 				List<SourceComponent> fragmentComponents = List.of(sources.get(COMPONENTS_HEADER));
-				compiler = (PipelineCompiler) create.invoke(null, sources, PIPELINE, List.<SourceComponent>of(), fragmentComponents, List.<String>of());
+				// (the instancing main file Flywheel's own backend would use, Sable's in place of Flywheel's when it is installed)
+				boolean sable = setsSablesScene(sources.get(INSTANCING_MAIN).source());
+				LOGGER.info("Aetheris's Flywheel backend makes its programs for {}", sable ? "Sable's light storage" : "Flywheel's own light storage");
+				compiler = (PipelineCompiler) create.invoke(null, sources, sable ? SABLE_PIPELINE : PIPELINE, List.<SourceComponent>of(), fragmentComponents, List.<String>of());
 			} catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
 				LOGGER.warn("Aetheris's Flywheel backend could not make its programs through Flywheel's pipeline ({}); Flywheel draws with its own", e.toString());
 				failed = true;

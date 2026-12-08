@@ -293,11 +293,12 @@ tasks.named('test', Test) {
     def clientJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
     inputs.file(clientJar)
     doFirst { systemProperty 'aetheris.clientJar', clientJar.get().asFile.absolutePath }
-    // FlywheelShaderTest reads Flywheel's and Create's GLSL out of their jars (as files: none of their classes is loaded)
+    // FlywheelShaderTest reads Flywheel's, Create's and Sable's GLSL out of their jars (as files: none of their classes is loaded)
     dependsOn extractCompat
     doFirst {
         systemProperty 'aetheris.compatJars', layout.buildDirectory.dir('compat-jars').get().asFile.absolutePath
         systemProperty 'aetheris.createJar', configurations.createJar.singleFile.absolutePath
+        systemProperty 'aetheris.sableJar', configurations.sableJar.singleFile.absolutePath
     }
     testLogging { events 'failed'; exceptionFormat 'full' }
 }

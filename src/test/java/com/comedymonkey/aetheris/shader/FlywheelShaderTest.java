@@ -25,7 +25,8 @@ import org.lwjgl.system.MemoryUtil;
 import com.comedymonkey.aetheris.testing.TestNatives;
 
 /**
- * The vertex shader of the engine's Flywheel backend (assets/aetheris/flywheel/gbuffer.vert), put together as Flywheel's
+ * The vertex shaders of the engine's Flywheel backend (assets/aetheris/flywheel/gbuffer.vert, and gbuffer_sable.vert with
+ * Sable's shader files in place of Flywheel's, as Sable puts them there when it is installed), put together as Flywheel's
  * pipeline compiler puts it together for its instancing backend (PipelineCompiler.create, ShaderCache.expand, Flywheel
  * 1.0.6) and compiled for OpenGL with shaderc: Flywheel's own files read out of Flywheel's jar, Create's rotating
  * instance's vertex shader out of Create's, the default material, and in the two places where Flywheel generates GLSL
@@ -39,7 +40,9 @@ import com.comedymonkey.aetheris.testing.TestNatives;
 class FlywheelShaderTest {
 	private static final Path AETHERIS = Path.of(System.getProperty("aetheris.mainSources")).resolveSibling("resources").resolve("assets/aetheris/flywheel");
 	private static final Pattern INCLUDE = Pattern.compile("^\\s*#\\s*include\\s+\"(.*)\"", Pattern.MULTILINE);
-	private static ZipFile flywheel, create;
+	private static ZipFile flywheel, create, sable;
+	/** Whether Sable's shader files stand in front of Flywheel's, as Sable's resources do when it is installed. */
+	private static boolean withSable;
 
 	/** What InstanceStructComponent makes of Create's rotating layout (AllInstanceTypes.ROTATING): a field per element, by LayoutInterpreter's type names. */
 	private static final String ROTATING_STRUCT = """
@@ -91,6 +94,7 @@ class FlywheelShaderTest {
 			flywheel = new ZipFile(files.filter(path -> path.getFileName().toString().startsWith("flywheel-neoforge-")).findFirst().orElseThrow().toFile());
 		}
 		create = new ZipFile(System.getProperty("aetheris.createJar"));
+		sable = new ZipFile(System.getProperty("aetheris.sableJar"));
 	}
 
 	@AfterAll
@@ -99,6 +103,8 @@ class FlywheelShaderTest {
 			flywheel.close();
 		if (create != null)
 			create.close();
+		if (sable != null)
+			sable.close();
 	}
 
 	/** A file of Flywheel's sources by its name, "namespace:path", where Flywheel's ShaderSources looks: assets/namespace/flywheel/path. */
@@ -108,6 +114,9 @@ class FlywheelShaderTest {
 			if (namespace.equals("aetheris"))
 				return Files.readString(AETHERIS.resolve(path));
 			ZipFile jar = namespace.equals("create") ? create : flywheel;
+			// (Sable's resources hold files of Flywheel's namespace, which stand in front of Flywheel's own)
+			if (withSable && namespace.equals("flywheel") && sable.getEntry("assets/flywheel/flywheel/" + path) != null)
+				jar = sable;
 			var entry = jar.getEntry("assets/" + namespace + "/flywheel/" + path);
 			assertTrue(entry != null, name + " is in " + jar.getName());
 			try (var in = jar.getInputStream(entry)) {
@@ -200,8 +209,72 @@ class FlywheelShaderTest {
 	}
 
 	@Test
+	void withSablesFilesSablesOwnInstancingMainCompilesPutTogetherSoTheCheckIsSound() {
+		withSable(() -> {
+			compiles("flywheel:internal/instancing/main.vert", false);
+			compiles("flywheel:internal/instancing/main.vert", true);
+		});
+	}
+
+	@Test
+	void withSablesFilesTheBackendsSableVertexShaderCompiles() {
+		withSable(() -> {
+			compiles("aetheris:gbuffer_sable.vert", false);
+			compiles("aetheris:gbuffer_sable.vert", true);
+		});
+	}
+
+	@Test
+	void theSableVertexShaderSetsEverythingSablesInstancingMainSetsForAnEmbedding() {
+		// Sable's main sets, for an embedding, globals of its files from uniforms (_flw_x = _flw_xUniform): every one of
+		// them is set by the backend's Sable main too, or an embedding's light is looked up wrong (2026-12-08: contraptions
+		// drawn dark). A Sable that sets something more fails here.
+		String sables = withSable(() -> file("flywheel:internal/instancing/main.vert"));
+		String ours = file("aetheris:gbuffer_body.glsl") + file("aetheris:gbuffer_sable.vert");
+		Matcher set = Pattern.compile("(_flw_\\w+)\\s*=\\s*(_flw_\\w+Uniform)\\s*;").matcher(sables);
+		int found = 0;
+		while (set.find()) {
+			found++;
+			assertTrue(Pattern.compile(Pattern.quote(set.group(1)) + "\\s*=\\s*" + Pattern.quote(set.group(2)) + "\\s*;").matcher(ours).find(),
+				"the backend's Sable main sets " + set.group(1) + " from " + set.group(2) + ", as Sable's does");
+		}
+		assertTrue(found >= 5, "Sable's main sets its embedding's globals from uniforms (found " + found + ")");
+	}
+
+	@Test
+	void theBackendTellsSablesFilesByWhatItsInstancingMainSets() {
+		// compat.flywheel.GbufferPrograms.SABLE_UNIFORMS names Flywheel's classes and so is not loaded here: read from its source
+		String programs = javaSource("GbufferPrograms.java");
+		Matcher list = Pattern.compile("SABLE_UNIFORMS = List\\.of\\(([^)]*)\\)").matcher(programs);
+		assertTrue(list.find(), "SABLE_UNIFORMS in GbufferPrograms.java");
+		List<String> uniforms = Pattern.compile("\"(\\w+)\"").matcher(list.group(1)).results().map(found -> found.group(1)).toList();
+		assertEquals(3, uniforms.size());
+		String sables = withSable(() -> file("flywheel:internal/instancing/main.vert")), flywheels = file("flywheel:internal/instancing/main.vert");
+		for (String uniform : uniforms) {
+			assertTrue(sables.contains(uniform), "Sable's instancing main declares " + uniform);
+			assertTrue(!flywheels.contains(uniform), "Flywheel's own does not: " + uniform);
+		}
+	}
+
+	private static void withSable(Runnable check) {
+		withSable(() -> {
+			check.run();
+			return null;
+		});
+	}
+
+	private static <T> T withSable(java.util.function.Supplier<T> check) {
+		withSable = true;
+		try {
+			return check.get();
+		} finally {
+			withSable = false;
+		}
+	}
+
+	@Test
 	void theEntriesAndTheCaptureAreWhereTheBackendBindsThem() {
-		String vertex = file("aetheris:gbuffer.vert");
+		String vertex = file("aetheris:gbuffer_body.glsl");
 		Matcher entries = Pattern.compile("layout\\(std430, binding = (\\d+)\\) readonly buffer _AetherisEntries").matcher(vertex);
 		Matcher capture = Pattern.compile("layout\\(std430, binding = (\\d+)\\) writeonly buffer _AetherisCapture").matcher(vertex);
 		assertTrue(entries.find() && capture.find(), "both blocks are there");
@@ -215,11 +288,15 @@ class FlywheelShaderTest {
 
 	/** A whole-number constant as written in one of compat.flywheel's sources. */
 	private static int constant(String file, String name) {
+		Matcher found = Pattern.compile("\\b" + name + " = (\\d+)").matcher(javaSource(file));
+		assertTrue(found.find(), name + " in " + file);
+		return Integer.parseInt(found.group(1));
+	}
+
+	/** One of compat.flywheel's sources, as text. */
+	private static String javaSource(String file) {
 		try {
-			String source = Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/compat/flywheel").resolve(file));
-			Matcher found = Pattern.compile("\\b" + name + " = (\\d+)").matcher(source);
-			assertTrue(found.find(), name + " in " + file);
-			return Integer.parseInt(found.group(1));
+			return Files.readString(Path.of(System.getProperty("aetheris.mainSources")).resolve("com/comedymonkey/aetheris/compat/flywheel").resolve(file));
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}

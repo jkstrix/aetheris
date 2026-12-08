@@ -39,7 +39,7 @@ import net.minecraft.world.phys.Vec3;
  */
 final class GbufferEngine extends EngineImpl {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
-	/** Where the vertex shader finds this frame's entries (assets/aetheris/flywheel/gbuffer.vert). */
+	/** Where the vertex shader finds this frame's entries (assets/aetheris/flywheel/gbuffer_body.glsl). */
 	static final int ENTRIES_BINDING = 6;
 	/** The engine made last and not yet deleted: Flywheel makes one for each world, and a new one when it chooses again. */
 	private static GbufferEngine current;
