@@ -91,6 +91,25 @@ public final class AtlasImage {
 	}
 
 	/**
+	 * Turns a specular map's alpha from LabPBR's (255 for no light given off, less for the strength) into the strength
+	 * alone: 255 becomes 0, everywhere and at every level. To be called once every map is placed and before
+	 * {@link #buildLevels}, so that the smaller levels are averages of strengths. As LabPBR has it they are not: one pixel
+	 * that glows among three that do not averaged to just under 255, which says "glows strongly", and a face seen from far
+	 * off or at a steep angle glowed all over (the owner, 2026-12-08: "Emissive textures that are far or at too steep an
+	 * angle look funny"). {@link #leastAlphaPlaced} still says what the maps placed said.
+	 * <p>
+	 * The shaders read it as they did (terrain/gbuffer.frag, terrain/forward.frag: an alpha over 0.999 is none, less is the
+	 * strength): the strongest kept is 254, so none of what is kept or averaged from it reads as LabPBR's "none", and a
+	 * pixel read alone, close to, is what it was.
+	 */
+	public void glowAsStrength() {
+		for (ByteBuffer pixels : levels)
+			for (int at = 3; at < pixels.capacity(); at += 4)
+				if (pixels.get(at) == (byte) 255)
+					pixels.put(at, (byte) 0);
+	}
+
+	/**
 	 * Makes the smaller levels: each pixel is the average of the four it covers in the level above, taken within its own
 	 * texture only.
 	 */

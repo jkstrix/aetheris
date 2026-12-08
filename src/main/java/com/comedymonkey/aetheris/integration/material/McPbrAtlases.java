@@ -157,6 +157,8 @@ public final class McPbrAtlases {
 			}
 		}
 		normal.buildLevels();
+		// (what glows as a strength, none being 0, before the smaller levels are averaged from it)
+		specular.glowAsStrength();
 		specular.buildLevels();
 		if (lent != null)
 			lent.buildLevels();

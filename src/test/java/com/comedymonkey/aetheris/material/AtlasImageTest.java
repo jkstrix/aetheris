@@ -61,4 +61,25 @@ class AtlasImageTest {
 		assertEquals(PbrAtlases.pixel(40, 40, 40, 40), image.level(2).getInt(0));
 		assertEquals(PbrAtlases.pixel(150, 200, 200, 200), image.level(2).getInt(4));
 	}
+
+	/**
+	 * A specular map's glow is kept as a strength, none being 0, before the smaller levels are made: so one glowing pixel
+	 * among three that do not is a quarter of its strength there, not LabPBR's "just under 255", which glows strongly (the
+	 * owner, 2026-12-08: "Emissive textures that are far or at too steep an angle look funny").
+	 */
+	@Test
+	void aGlowKeptAsAStrengthAveragesToItsShareInTheSmallerLevels() {
+		AtlasImage image = new AtlasImage(4, 2, 2, PbrAtlases.DEFAULT_SPECULAR);
+		// a 2x2 texture: one pixel glowing at 200, three not at all; the other half of the image holds no texture
+		image.place(0, 0, 2, 2, (x, y) -> PbrAtlases.pixel(0, 10, 0, x == 0 && y == 0 ? 200 : 255), 2, 2);
+		image.glowAsStrength();
+		image.buildLevels();
+		assertEquals(200, image.level(0).getInt(0) >>> 24, "a glowing pixel keeps its strength");
+		assertEquals(0, image.level(0).getInt(4) >>> 24, "one that does not glow is none");
+		assertEquals(0, image.level(0).getInt(2 * 4) >>> 24, "and so is where no texture is");
+		assertEquals(50, image.level(1).getInt(0) >>> 24, "a quarter of the texture glowing is a quarter of the strength");
+		assertEquals(0, image.level(1).getInt(4) >>> 24, "where no texture is, none at the smaller level too");
+		assertEquals(200, image.leastAlphaPlaced(), "what the maps placed said is still known");
+		assertEquals(0, PbrAtlases.none().specular().level(0).getInt(0) >>> 24, "no maps at all: nothing glows");
+	}
 }
