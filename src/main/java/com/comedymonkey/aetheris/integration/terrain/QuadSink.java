@@ -51,6 +51,8 @@ final class QuadSink implements VertexConsumer {
 
 	QuadSink(QuadWriter out) {
 		this.out = out;
+		// (the quads are marked where their texture is only the normal and specular atlases' fill, as last built)
+		out.marks(com.comedymonkey.aetheris.integration.material.McPbrAtlases.fill()::bits);
 	}
 
 	/** Sets the flags for the vertices that follow, finishing any vertex in progress first. */

@@ -65,6 +65,8 @@ flat in uint vFlags;
 flat in uint vMaterial;
 // the part of the atlas the quad shows (lib/terrain_vertex.glsl, terrainUvBounds)
 flat in vec4 vUvBounds;
+// whether that part is only the normal atlas's fill (bit 0) and the specular atlas's (bit 1) (lib/terrain_vertex.glsl)
+flat in uint vAtlasFill;
 in float vStill;
 in float vOpen;
 #ifdef LIVING_WATER
@@ -181,8 +183,12 @@ void main() {
 	vec4 material = vec4(0.12, 0.02, vOcclusion, 0.0);
 	float glow = 0.0;
 	if (!fluid) {
-		vec4 normalMap = noMips ? textureLod(uNormalAtlas, uv, 0.0) : textureGrad(uNormalAtlas, uv, uvAcross, uvDown);
-		vec4 specularMap = noMips ? textureLod(uSpecularAtlas, uv, 0.0) : textureGrad(uSpecularAtlas, uv, uvAcross, uvDown);
+		// (where the quad shows only an atlas's fill, the numbers a reading there gives, without the reading: terrain/gbuffer.frag)
+		vec4 normalMap = vec4(128.0 / 255.0, 128.0 / 255.0, 1.0, 1.0), specularMap = vec4(0.0, 10.0 / 255.0, 0.0, 0.0);
+		if ((vAtlasFill & 1u) == 0u)
+			normalMap = noMips ? textureLod(uNormalAtlas, uv, 0.0) : textureGrad(uNormalAtlas, uv, uvAcross, uvDown);
+		if ((vAtlasFill & 2u) == 0u)
+			specularMap = noMips ? textureLod(uSpecularAtlas, uv, 0.0) : textureGrad(uSpecularAtlas, uv, uvAcross, uvDown);
 		vec2 tilt = clamp((normalMap.xy * 255.0 - 128.0) / 127.0, -1.0, 1.0);
 		vec3 down = cross(vNormal, vTangent) * vHandedness;
 		normal = normalize(vTangent * tilt.x + down * tilt.y + vNormal * sqrt(max(0.0, 1.0 - dot(tilt, tilt))));

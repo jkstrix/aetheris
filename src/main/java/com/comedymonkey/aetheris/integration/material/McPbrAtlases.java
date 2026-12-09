@@ -34,6 +34,8 @@ public final class McPbrAtlases {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Aetheris");
 
 	private static volatile PbrAtlases latest = PbrAtlases.none();
+	/** Where those atlases hold only their fill, taken against them (material.AtlasFill). */
+	private static volatile com.comedymonkey.aetheris.material.AtlasFill fill = com.comedymonkey.aetheris.material.AtlasFill.NONE;
 	private static long versions;
 
 	private McPbrAtlases() {}
@@ -64,10 +66,20 @@ public final class McPbrAtlases {
 				build(Minecraft.getInstance().getModelManager().getAtlas(InventoryMenu.BLOCK_ATLAS));
 			} catch (OutOfMemoryError | RuntimeException e) {
 				latest = PbrAtlases.none();
+				fill = com.comedymonkey.aetheris.material.AtlasFill.NONE;
 				LOGGER.warn("The PBR atlases could not be built; textures are drawn without normal and specular maps: {}", e.toString());
 			}
 		}
 		return latest;
+	}
+
+	/**
+	 * Where the atlases {@link #latest} last gave hold only their fill, for marking quads as they are meshed (QuadSink).
+	 * Read from the meshing threads; it names the build it was taken against, and a mark is used only while that build is
+	 * the one drawn with, so a mesh made against an older build is drawn as it always was.
+	 */
+	public static com.comedymonkey.aetheris.material.AtlasFill fill() {
+		return fill;
 	}
 
 	/** The game has stitched its block atlas: the companion atlases are out of date, and are built when next wanted. */
@@ -165,6 +177,7 @@ public final class McPbrAtlases {
 		else
 			lent = new AtlasImage(1, 1, 1, PbrAtlases.NOTHING_LENT);
 		latest = new PbrAtlases(normal, specular, ++versions, textures, normal.placedCount(), specular.placedCount(), lent);
+		fill = com.comedymonkey.aetheris.material.AtlasFill.of(versions, normal, specular);
 		withSpecular = mapped;
 		builtWithLent = lends;
 		lights = new Lights(giving, signature);

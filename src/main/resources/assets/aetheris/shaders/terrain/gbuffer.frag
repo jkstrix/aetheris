@@ -35,6 +35,7 @@ flat in float vHandedness;
 flat in uint vFlags;
 flat in uint vMaterial;
 flat in vec4 vUvBounds;
+flat in uint vAtlasFill;
 in vec3 vPosition;
 
 // base colour; alpha 1 marks a pixel the engine's terrain covers (the layer is cleared to 0)
@@ -57,6 +58,10 @@ const float RELIEF_DEPTH = 0.25;
 // Beyond this many blocks from the camera relief is not drawn; it fades out over the last two fifths of the way.
 const float RELIEF_RANGE = 48.0;
 const int RELIEF_STEPS = 32, REFINE_STEPS = 6, SHADOW_STEPS = 16;
+// What the normal and specular atlases hold wherever a texture has no map of its own, at every level (material.PbrAtlases:
+// DEFAULT_NORMAL, and NO_SPECULAR as the specular atlas is drawn from): the numbers a reading there gives, put in without
+// the reading for a quad marked as showing only that (vAtlasFill; material.AtlasFill).
+const vec4 NORMAL_FILL = vec4(128.0 / 255.0, 128.0 / 255.0, 1.0, 1.0), SPECULAR_FILL = vec4(0.0, 10.0 / 255.0, 0.0, 0.0);
 
 // Keeps a texture coordinate inside the part of the atlas this quad shows, by repeating that part (and off its very edge:
 // lib/within_texture.glsl).
@@ -125,7 +130,8 @@ void main() {
 			// same depths, and the depths show as bands (the project owner saw them as horizontal lines on a floor).
 			// (still, or moving while a temporal filter is on: lib/pixel_number.glsl)
 			float depth = -stride * pixelNumberNow();
-			float surface = reliefDepth(vUv);
+			// (the normal atlas's fill is at the surface: its alpha is 1)
+			float surface = (vAtlasFill & 1u) != 0u ? 0.0 : reliefDepth(vUv);
 			// A point at the very top of the relief cannot be passed by the line of sight, nor shaded by relief: and that
 			// is every point of a texture that has no height map at all, which used to cost eight readings here, and
 			// twenty-four in the sun, to learn nothing.
@@ -175,8 +181,11 @@ void main() {
 	if ((vFlags & FLAG_CUTOUT) != 0u && color.a < (noMips ? 0.1 : 0.5))
 		discard;
 #endif
-	vec4 normalMap = noMips ? textureLod(uNormalAtlas, uv, 0.0) : textureGrad(uNormalAtlas, uv, uvAcross, uvDown);
-	vec4 specularMap = noMips ? textureLod(uSpecularAtlas, uv, 0.0) : textureGrad(uSpecularAtlas, uv, uvAcross, uvDown);
+	vec4 normalMap = NORMAL_FILL, specularMap = SPECULAR_FILL;
+	if ((vAtlasFill & 1u) == 0u)
+		normalMap = noMips ? textureLod(uNormalAtlas, uv, 0.0) : textureGrad(uNormalAtlas, uv, uvAcross, uvDown);
+	if ((vAtlasFill & 2u) == 0u)
+		specularMap = noMips ? textureLod(uSpecularAtlas, uv, 0.0) : textureGrad(uSpecularAtlas, uv, uvAcross, uvDown);
 
 	// the map's normal is given across and down the texture, centred on 128 of 255; turn it into the world's
 	// directions with the surface's own frame

@@ -38,6 +38,25 @@ public final class QuadWriter {
 		quadBits = bits & 0xFFFFFF;
 	}
 
+	/** What a quad's record carries in its second word, bits 8 to 31, for the part of the atlas the quad shows. */
+	@FunctionalInterface
+	public interface Marks {
+		/** The bits, in place, for a quad whose texture is bounded by these atlas coordinates as stored (0 to 65535). */
+		int bits(int uLeast, int vLeast, int uMost, int vMost);
+	}
+
+	/** The marks of the quads that follow; null for none. */
+	private Marks marks;
+
+	/**
+	 * Sets what marks the quads that follow, from the part of the atlas each shows: where the normal and specular atlases
+	 * hold only their fill (material.AtlasFill). Water is not marked: its record carries living water's bits there. Null
+	 * marks none.
+	 */
+	public void marks(Marks marks) {
+		this.marks = marks;
+	}
+
 	/** Adds one vertex. Every fourth completes a quad. */
 	public void vertex(float x, float y, float z, int material, float u, float v, int red, int green, int blue, int alpha, int blockLight,
 		int skyLight, float occlusion, int flags, float nx, float ny, float nz) {
@@ -129,6 +148,10 @@ public final class QuadWriter {
 			int word = quad * TerrainVertex.RECORD_BYTES + 4;
 			records.putInt(word, records.getInt(word) | quadBits << 8);
 			quadBits = 0;
+		} else if (marks != null && (quadFlags & TerrainVertex.FLAG_FLUID) == 0) {
+			// (marked by the bounds as stored, which are what the shaders read)
+			int at = quad * TerrainVertex.RECORD_BYTES, low = records.getInt(at + 8), high = records.getInt(at + 12);
+			records.putInt(at + 4, records.getInt(at + 4) | marks.bits(low & 0xFFFF, low >>> 16, high & 0xFFFF, high >>> 16) & 0xFFFFFF00);
 		}
 	}
 

@@ -23,6 +23,7 @@ flat out uint vFlags;
 flat out uint vMaterial;
 // the part of the atlas the quad shows, for the fragment shaders to read inside it (lib/within_texture.glsl)
 flat out vec4 vUvBounds;
+flat out uint vAtlasFill;
 out float vStill;
 out float vOpen;
 
@@ -44,6 +45,7 @@ void main() {
 	vLight = light / 255.0;
 	vUv = aUv;
 	vUvBounds = terrainUvBounds();
+	vAtlasFill = terrainAtlasFill();
 	vFlags = aFlags;
 	vMaterial = aMaterial;
 }

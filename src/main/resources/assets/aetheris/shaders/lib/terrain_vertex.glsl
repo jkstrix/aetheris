@@ -55,6 +55,15 @@ vec4 terrainUvBounds() {
 	return vec4(uvec4(record.z & 0xFFFFu, record.z >> 16, record.w & 0xFFFFu, record.w >> 16)) / 65535.0;
 }
 
+// Whether all the quad's texture that can be read is the normal atlas's fill (bit 0) and the specular atlas's (bit 1), at
+// every level (material.AtlasFill): marked in its record's second word with the build of the atlases the marks were taken
+// against, and given only while that build is the one bound (uSkyColor.w). Water's record carries living water's bits
+// there instead, and water is given neither.
+uint terrainAtlasFill() {
+	uint word = quadRecord().y;
+	return (aFlags & FLAG_FLUID) == 0u && (word >> 10) == uint(uSkyColor.w) ? (word >> 8) & 3u : 0u;
+}
+
 #ifdef SECTION_TABLE
 // Draws issued by the culling shader carry the section's slot in the section table.
 #ifdef GL41

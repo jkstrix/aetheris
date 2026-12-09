@@ -27,6 +27,8 @@ flat in float vHandedness;
 flat in uint vFlags;
 // the part of the atlas the quad shows (lib/terrain_vertex.glsl, terrainUvBounds)
 flat in vec4 vUvBounds;
+// whether that part is only the normal atlas's fill (bit 0) and the specular atlas's (bit 1) (lib/terrain_vertex.glsl)
+flat in uint vAtlasFill;
 
 layout(location = 0) out float oDepth;
 layout(location = 1) out float oMirror;
@@ -49,9 +51,15 @@ void main() {
 	// (with the engine's lighting only, as forward.frag mirrors anything only then)
 	if ((vFlags & FLAG_FLUID) != 0u || uDebug.y < 0.5)
 		return;
+	// (where the quad shows only the specular atlas's fill, it is wholly rough, and given no ray below: lib/terrain_vertex.glsl)
+	if ((vAtlasFill & 2u) != 0u)
+		return;
 	// The surface as forward.frag has it: the way the pack's normal map tilts it, turned to face the viewer where it is
-	// seen from behind, and how rough its specular map says it is.
-	vec4 normalMap = noMips ? textureLod(uNormalAtlas, uv, 0.0) : textureGrad(uNormalAtlas, uv, uvAcross, uvDown);
+	// seen from behind, and how rough its specular map says it is. (Only the normal atlas's fill, the numbers a reading
+	// there gives, without the reading: terrain/gbuffer.frag.)
+	vec4 normalMap = vec4(128.0 / 255.0, 128.0 / 255.0, 1.0, 1.0);
+	if ((vAtlasFill & 1u) == 0u)
+		normalMap = noMips ? textureLod(uNormalAtlas, uv, 0.0) : textureGrad(uNormalAtlas, uv, uvAcross, uvDown);
 	vec4 specularMap = noMips ? textureLod(uSpecularAtlas, uv, 0.0) : textureGrad(uSpecularAtlas, uv, uvAcross, uvDown);
 	vec2 tilt = clamp((normalMap.xy * 255.0 - 128.0) / 127.0, -1.0, 1.0);
 	vec3 down = cross(vNormal, vTangent) * vHandedness;

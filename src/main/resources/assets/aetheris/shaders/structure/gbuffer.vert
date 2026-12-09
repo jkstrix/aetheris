@@ -17,12 +17,14 @@ flat out float vHandedness;
 flat out uint vFlags;
 flat out uint vMaterial;
 flat out vec4 vUvBounds;
+flat out uint vAtlasFill;
 out vec3 vPosition;
 
 void main() {
 	vPosition = structurePosition();
 	gl_Position = uViewProjection * vec4(vPosition, 1.0);
 	vUvBounds = terrainUvBounds();
+	vAtlasFill = terrainAtlasFill();
 	vUv = aUv;
 	vColor = aColor;
 	vOcclusion = aOcclusion;

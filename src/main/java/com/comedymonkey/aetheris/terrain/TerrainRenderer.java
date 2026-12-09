@@ -36,6 +36,7 @@ import com.comedymonkey.aetheris.gfx.api.VertexLayoutDesc.Attribute;
 import com.comedymonkey.aetheris.gfx.api.VertexLayoutDesc.ComponentType;
 import com.comedymonkey.aetheris.gfx.api.VertexLayoutDesc.Conversion;
 import com.comedymonkey.aetheris.gfx.buffers.GeometryArena;
+import com.comedymonkey.aetheris.material.AtlasFill;
 import com.comedymonkey.aetheris.material.AtlasImage;
 import com.comedymonkey.aetheris.material.PbrAtlases;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
@@ -742,6 +743,20 @@ public final class TerrainRenderer implements AutoCloseable {
 	private boolean texturesLend;
 	private long pbrVersion = -1;
 	private int pbrNormals, pbrSpeculars, pbrTextures;
+	/**
+	 * Whether a quad whose texture lies wholly where the normal atlas, or the specular atlas, holds only its fill is drawn
+	 * without reading that atlas, the fill put in instead (material.AtlasFill, marked in its record as it is meshed;
+	 * terrain/gbuffer.frag, terrain/forward.frag, trace/seethrough.frag): the same numbers, without the reading. On by
+	 * default; {@code -Daetheris.atlasFillRead=true} reads both atlases for every quad as before, for timing it both ways.
+	 * Read once; told to the shaders by the build of the atlases bound, or by a build no mark can name.
+	 */
+	static final boolean ATLAS_FILL_UNREAD = !Boolean.parseBoolean(System.getProperty("aetheris.atlasFillRead", "false"));
+
+	/** The build of the normal and specular atlases bound, as quads' marks name it (uSkyColor.w), or one no mark names. */
+	private float atlasFillBuild() {
+		long mask = (1L << AtlasFill.VERSION_BITS) - 1;
+		return ATLAS_FILL_UNREAD && pbrVersion >= 0 ? pbrVersion & mask : mask + 1;
+	}
 	/** Whether a texture's specular map gives off light anywhere (PbrAtlases.anyGlow): see Bending. */
 	private boolean specularGlows;
 	/**
@@ -3058,7 +3073,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		frameExposure = exposure(day) * settings.glareAdapt() * exposureGain;
 		u.putFloat(FrameUniforms.TIME, view.seconds()).putFloat(FrameUniforms.TIME + 4, settings.waterRipples()).putFloat(FrameUniforms.TIME + 8, frameExposure)
 			.putFloat(FrameUniforms.TIME + 12, 1 - (1 - SKY_FILL_DAY) * day);
-		u.putFloat(FrameUniforms.SKY_COLOR, view.skyRed()).putFloat(FrameUniforms.SKY_COLOR + 4, view.skyGreen()).putFloat(FrameUniforms.SKY_COLOR + 8, view.skyBlue()).putFloat(FrameUniforms.SKY_COLOR + 12, 0);
+		u.putFloat(FrameUniforms.SKY_COLOR, view.skyRed()).putFloat(FrameUniforms.SKY_COLOR + 4, view.skyGreen()).putFloat(FrameUniforms.SKY_COLOR + 8, view.skyBlue())
+			.putFloat(FrameUniforms.SKY_COLOR + 12, atlasFillBuild());
 		// the light sources, each relative to the camera; a carried light goes last, just below the eye
 		lights.putUniforms(u, view, settings);
 		u.putFloat(FrameUniforms.DEPTH_SCALE, view.depthScale()).putFloat(FrameUniforms.DEPTH_SCALE + 4, view.depthOffset()).putFloat(FrameUniforms.DEPTH_SCALE + 8, settings.volumetric()).putFloat(FrameUniforms.DEPTH_SCALE + 12, rays.lateRays() != null ? 1 : 0);

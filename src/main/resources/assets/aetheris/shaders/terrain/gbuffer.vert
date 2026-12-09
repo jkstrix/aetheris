@@ -18,6 +18,8 @@ flat out uint vFlags;
 flat out uint vMaterial;
 // the part of the atlas the quad shows: its least u and v, then its greatest
 flat out vec4 vUvBounds;
+// whether that part is only the normal atlas's fill (bit 0) and the specular atlas's (bit 1) (lib/terrain_vertex.glsl)
+flat out uint vAtlasFill;
 // where the surface is, relative to the camera
 out vec3 vPosition;
 
@@ -25,6 +27,7 @@ void main() {
 	vPosition = terrainPosition();
 	gl_Position = uViewProjection * vec4(vPosition, 1.0);
 	vUvBounds = terrainUvBounds();
+	vAtlasFill = terrainAtlasFill();
 	vUv = aUv;
 	vColor = aColor;
 	vOcclusion = aOcclusion;
