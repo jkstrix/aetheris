@@ -456,6 +456,12 @@ public final class TracedSun implements SunTracer {
 	}
 
 	@Override
+	public void setBlockEntities(ByteBuffer corners, ByteBuffer looks, int quadCount, int[] runs, int runCount, double anchorX, double anchorY, double anchorZ) {
+		sceneChanges++;
+		scene.setBlockEntities(corners, looks, quadCount, runs, runCount, anchorX, anchorY, anchorZ);
+	}
+
+	@Override
 	public void setParts(ByteBuffer corners, ByteBuffer looks, int quadCount, double anchorX, double anchorY, double anchorZ) {
 		sceneChanges++;
 		scene.setParts(corners, looks, quadCount, anchorX, anchorY, anchorZ);

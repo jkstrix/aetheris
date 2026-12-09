@@ -206,6 +206,16 @@ public interface SunTracer extends FarRayWorld, AutoCloseable {
 		setBlockEntities(corners, quadCount, anchorX, anchorY, anchorZ);
 	}
 
+	/**
+	 * The block entities' shapes with how each quad looks, as {@link #setBlockEntities} takes them, and which of them were
+	 * drawn otherwise lately (a banner swaying, a lid lifting): {@code runCount} runs of quads in {@code runs}, two numbers
+	 * each, the first quad and how many, in order. A tracer may keep those in a structure apart from the rest, so that the
+	 * still ones are not built again whenever one of them moves; one that does not takes them all as one.
+	 */
+	default void setBlockEntities(ByteBuffer corners, ByteBuffer looks, int quadCount, int[] runs, int runCount, double anchorX, double anchorY, double anchorZ) {
+		setBlockEntities(corners, looks, quadCount, anchorX, anchorY, anchorZ);
+	}
+
 	/** The shapes of what another renderer moves on the GPU as {@link #setParts} takes them, with how each quad looks. */
 	default void setParts(ByteBuffer corners, ByteBuffer looks, int quadCount, double anchorX, double anchorY, double anchorZ) {
 		setParts(corners, quadCount, anchorX, anchorY, anchorZ);

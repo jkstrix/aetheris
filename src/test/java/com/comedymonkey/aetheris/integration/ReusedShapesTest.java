@@ -610,4 +610,84 @@ class ReusedShapesTest {
 		reused.reuse(before, before.mark(0));
 		assertFalse(reused.reuse(broken, broken.mark(0)));
 	}
+
+	/**
+	 * The runs of the block entities that changed lately (ReusedShapes.keepLately; work list INT-4), as BlockEntityCapture
+	 * gives them to the tracer to be kept apart: a near banner swaying is in them at every capture, as is a far one drawn
+	 * once in four ticks while the window is longer than that; still ones are in them only while they are new, and then
+	 * never; and the runs are where those things' quads are in what is given, side by side ones as one.
+	 */
+	@Test
+	void theRunsOfThoseThatChangedLatelyAreTheSwayingAndNeverTheStill() {
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		ShapeWriter writer = new ShapeWriter(4096, true);
+		ReusedShapes reused = new ReusedShapes(writer);
+		reused.keepLately(8);
+		// a chest, a banner near, a sign, a banner far, and another far banner beside it
+		Creature[] blocks = new Creature[5];
+		for (int i = 0; i < blocks.length; i++) {
+			blocks[i] = new Creature();
+			blocks[i].x = i * 2;
+		}
+		blocks[1].sways = blocks[3].sways = blocks[4].sways = true;
+		boolean[] far = {false, false, false, true, true};
+		long tick = 50, taken = Long.MIN_VALUE;
+		float partialTick = 0;
+		for (int frame = 0; frame < 300; frame++) {
+			partialTick += 1 / 10f;
+			if (partialTick >= 1) {
+				partialTick -= 1;
+				tick++;
+				for (Creature block : blocks)
+					block.tick++;
+			}
+			boolean firstOfTick = tick != taken;
+			taken = tick;
+			writer.begin(textures);
+			reused.begin(tick, 0, 0, 0, 0, 10, false);
+			int[] from = new int[blocks.length];
+			for (int i = 0; i < blocks.length; i++) {
+				from[i] = writer.quads();
+				boolean copied = far[i] ? reused.reuseMoved(blocks[i], 0, 4, i, 0, 0, 0) : reused.reuseStill(blocks[i], 0, firstOfTick, i, 0, 0);
+				if (copied)
+					continue;
+				blocks[i].draw(writer, partialTick);
+				reused.drawn();
+			}
+			int quads = writer.finish();
+			reused.finish();
+			int[] runs = java.util.Arrays.copyOf(reused.lately(), reused.latelyRuns() * 2);
+			if (tick < 50 + 8) {
+				// (all new at first: everything changed lately)
+				assertTrue(java.util.Arrays.equals(new int[] {0, quads}, runs), "frame " + frame + ": all new, " + java.util.Arrays.toString(runs));
+				continue;
+			}
+			// the near banner, and the two far ones side by side as one run; not the chest nor the sign
+			assertTrue(java.util.Arrays.equals(new int[] {from[1], from[2] - from[1], from[3], quads - from[3]}, runs),
+				"frame " + frame + ": " + java.util.Arrays.toString(runs));
+		}
+		// with the window shorter than the far ones' time between draws, they are in the runs only now and then
+		ShapeWriter shortWriter = new ShapeWriter(4096, true);
+		ReusedShapes shortWindow = new ReusedShapes(shortWriter);
+		shortWindow.keepLately(2);
+		int withFar = 0, without = 0;
+		for (long t = 0; t < 40; t++) {
+			shortWriter.begin(textures);
+			shortWindow.begin(t, 0, 0, 0, 0, 10, false);
+			blocks[3].tick = (int) t;
+			if (!shortWindow.reuseMoved(blocks[3], 0, 4, 3, 0, 0, 0)) {
+				blocks[3].draw(shortWriter, 0);
+				shortWindow.drawn();
+			}
+			shortWriter.finish();
+			shortWindow.finish();
+			if (t >= 8) {
+				if (shortWindow.latelyRuns() > 0)
+					withFar++;
+				else
+					without++;
+			}
+		}
+		assertTrue(withFar > 0 && without > 0, withFar + " with, " + without + " without");
+	}
 }

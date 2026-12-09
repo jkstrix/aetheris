@@ -70,6 +70,8 @@ final class ReusedShapes {
 		float placedYaw;
 		/** The placement of the sub-level it stands in when it was last drawn (a copy), or null for one in the world itself. */
 		double[] placedBy;
+		/** The tick its quads last came out otherwise than in the capture before, or were new (see {@link #keepLately}). */
+		long changedTick = Long.MIN_VALUE;
 	}
 
 	private final ShapeWriter writer;
@@ -92,10 +94,58 @@ final class ReusedShapes {
 	private long drawingChanges;
 	/** How many things the capture drew, copied, tried (also drawn) and moved: for measuring and the engine's report. */
 	private int drawn, copied, tried, moved;
+	/**
+	 * For how many ticks a thing whose quads came out otherwise counts as changed lately (0: not kept), and the runs of
+	 * quads of the things that do in this capture, first quad and count each (see {@link #keepLately}).
+	 */
+	private int latelyTicks;
+	private int[] lately = new int[32];
+	private int latelyRuns;
+	/** Whether the thing being drawn has its quads of the capture just before at hand, at the same place, to be compared with. */
+	private boolean drawingComparable;
 
 	/** @param writer a writer that keeps the last capture's quads ({@link ShapeWriter#ShapeWriter(int, boolean)}) */
 	ReusedShapes(ShapeWriter writer) {
 		this.writer = writer;
+	}
+
+	/**
+	 * Keeps, for each capture from now on, the runs of quads of the things that changed lately ({@link #lately}): whose
+	 * quads came out otherwise than in the capture before (or were new) within the last {@code ticks} ticks, by bytes, not
+	 * by marks. BlockEntityCapture gives them to the tracer, which keeps those apart from the still ones (INT-4). A thing
+	 * drawn now and then that comes out otherwise each time (a far banner, drawn once in four ticks) stays in them while
+	 * the window is longer than the time between its draws.
+	 */
+	void keepLately(int ticks) {
+		latelyTicks = Math.max(ticks, 0);
+	}
+
+	/**
+	 * The runs of quads of this capture of the things that changed lately (see {@link #keepLately}), two numbers each: the
+	 * first quad and how many, in order and not touching (runs side by side are one). Read only as far as {@link #latelyRuns}.
+	 */
+	int[] lately() {
+		return lately;
+	}
+
+	/** How many runs {@link #lately} holds for this capture. */
+	int latelyRuns() {
+		return latelyRuns;
+	}
+
+	/** A thing's quads are written down in this capture: its run kept if it changed lately. */
+	private void noteRun(Entry entry) {
+		if (latelyTicks == 0 || entry.count <= 0 || entry.changedTick == Long.MIN_VALUE || tick - entry.changedTick >= latelyTicks)
+			return;
+		if (latelyRuns > 0 && lately[latelyRuns * 2 - 2] + lately[latelyRuns * 2 - 1] == entry.from) {
+			lately[latelyRuns * 2 - 1] += entry.count;
+			return;
+		}
+		if (latelyRuns * 2 == lately.length)
+			lately = java.util.Arrays.copyOf(lately, lately.length * 2);
+		lately[latelyRuns * 2] = entry.from;
+		lately[latelyRuns * 2 + 1] = entry.count;
+		latelyRuns++;
 	}
 
 	/** A capture begins, after the writer's, for things all near and kept relative to the same place. */
@@ -127,6 +177,7 @@ final class ReusedShapes {
 		this.texturesNew = texturesNew;
 		drawing = null;
 		drawn = copied = tried = moved = 0;
+		latelyRuns = 0;
 	}
 
 	private Entry entry(Object key) {
@@ -188,6 +239,7 @@ final class ReusedShapes {
 			entry.capture = capture;
 			entry.tickTaken = tick;
 			copied++;
+			noteRun(entry);
 			return true;
 		}
 		// tried: drawn and compared, the first time in a tick it would be copied
@@ -264,11 +316,14 @@ final class ReusedShapes {
 		double turn = Math.toRadians(entry.placedYaw - yaw);
 		// (not moved at all, nor the anchor: the very bytes, which moving through the pivot and back would round)
 		if (entry.placedX == x && entry.placedY == y && entry.placedZ == z && entry.placedYaw == yaw && lastAnchorX == anchorX && lastAnchorY == anchorY
-			&& lastAnchorZ == anchorZ)
+			&& lastAnchorZ == anchorZ) {
 			entry.cutOff = !writer.copyLast(entry.from, entry.count);
-		else
+		} else {
 			entry.cutOff = !writer.copyLastMoved(entry.from, entry.count, (float) (entry.placedX - lastAnchorX), (float) (entry.placedY - lastAnchorY),
 				(float) (entry.placedZ - lastAnchorZ), (float) Math.cos(turn), (float) Math.sin(turn), (float) (x - anchorX), (float) (y - anchorY), (float) (z - anchorZ));
+			// (its corners are others now: keepLately)
+			entry.changedTick = tick;
+		}
 		entry.from = at;
 		entry.capture = capture;
 		entry.tickTaken = tick;
@@ -284,6 +339,7 @@ final class ReusedShapes {
 		if (entry.unknown)
 			writer.stillUnknown(entry.unknownTextures, entry.count);
 		moved++;
+		noteRun(entry);
 	}
 
 	/**
@@ -341,6 +397,7 @@ final class ReusedShapes {
 			entry.capture = capture;
 			entry.tickTaken = tick;
 			copied++;
+			noteRun(entry);
 			return true;
 		}
 		trying = false;
@@ -355,6 +412,10 @@ final class ReusedShapes {
 	private void toDraw(Entry entry, long mark, long changes, double x, double y, double z, float yaw) {
 		drawingStill = false;
 		drawingPlacement = null;
+		// (what it is compared with to say whether it changed: its quads of the capture just before, where they are whole
+		// and were written at the same place relative to the same anchor; keepLately)
+		drawingComparable = latelyTicks > 0 && atHand(entry) && entry.placedX == x && entry.placedY == y && entry.placedZ == z && entry.placedYaw == yaw
+			&& anchorX == lastAnchorX && anchorY == lastAnchorY && anchorZ == lastAnchorZ;
 		triedFrom = entry.from;
 		triedCount = entry.count;
 		entry.mark = mark;
@@ -375,11 +436,15 @@ final class ReusedShapes {
 		drawing = null;
 		int count = writer.quads() - drawingFrom;
 		entry.still = false;
+		// (whether it came out as at the capture just before, where that was worked out on the way: keepLately)
+		boolean known = false, same = false;
 		if (drawingStill) {
 			drawn++;
 			// (still, and so copied until it must be drawn, when it came out byte for byte as at the capture just before)
 			entry.still = stillComparable && count == triedCount && writer.sameAsLast(drawingFrom, triedFrom, count);
 			entry.steadyTick = Long.MIN_VALUE;
+			known = stillComparable;
+			same = entry.still;
 		} else if (trying) {
 			tried++;
 			if (count == triedCount && writer.sameAsLast(drawingFrom, triedFrom, count))
@@ -394,6 +459,12 @@ final class ReusedShapes {
 			// at the last tick to where it is at this one) comes out otherwise at any moment past the tick, and what moves
 			// with the time itself was never steady. Otherwise whether it is steady is to be found again.
 			entry.steadyTick = wasSteady && count == triedCount && writer.sameAsLast(drawingFrom, triedFrom, count) ? tick : Long.MIN_VALUE;
+		}
+		if (latelyTicks > 0) {
+			if (!known)
+				same = drawingComparable && count == triedCount && writer.sameAsLast(drawingFrom, triedFrom, count);
+			if (!same)
+				entry.changedTick = tick;
 		}
 		entry.from = drawingFrom;
 		entry.count = count;
@@ -417,6 +488,7 @@ final class ReusedShapes {
 		entry.unknownTextures = entry.unknown ? writer.unknownTextures().toArray() : null;
 		entry.cutOff = writer.full();
 		entry.omitted = false;
+		noteRun(entry);
 	}
 
 	/**

@@ -50,8 +50,9 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  * is CaptureSchedule's: once a game tick, and every frame while they change; and when a texture not known when they were
  * last taken has become known. Only the first capture of a tick walks the chunks and draws every near block entity; those
  * between draw only the block entities that were seen to change, and copy the rest (see update). They are still given to
- * the tracer whole, as one set, whenever any of them has changed: the tracer then builds the one structure of them again,
- * which costs the GPU a build of a few thousand quads but no longer costs the CPU the whole capture.
+ * the tracer whole, as one set, whenever any of them has changed, with the runs of those that came out otherwise lately
+ * (ReusedShapes.keepLately): the tracer keeps those in a structure apart from the still ones (INT-4), so that a banner
+ * swaying builds again its own structure and not the street's chests and signs.
  */
 final class BlockEntityCapture {
 	/** No more quads than this are kept: some three thousand chests' worth. */
@@ -70,6 +71,13 @@ final class BlockEntityCapture {
 	 * and at the captures between only while they come out otherwise each time (see update).
 	 */
 	private static final int FAR_EVERY_TICKS = 4;
+	/**
+	 * For how many ticks a block entity whose quads came out otherwise is given to the tracer as drawn lately, to be kept
+	 * apart from the still ones (ReusedShapes.keepLately; work list INT-4): twice the far ones' time between draws, so that
+	 * a far banner drawn once in four ticks, a little late when the budget is short, stays with the drawn ones and the
+	 * still ones' structure is not built again each time it is drawn.
+	 */
+	private static final int LATELY_TICKS = 2 * FAR_EVERY_TICKS;
 	/** The renderers that threw here: what they draw is left out, and the rest still given (review INT-3). */
 	private static final LeftOutRenderers LEFT_OUT = new LeftOutRenderers("block entity");
 	/** The near drawn, and far drawn and copied, in the captures since the engine's report last asked. */
@@ -114,6 +122,7 @@ final class BlockEntityCapture {
 
 		Taken(SunTracer tracer) {
 			this.tracer = new WeakReference<>(tracer);
+			reused.keepLately(LATELY_TICKS);
 		}
 	}
 
@@ -348,8 +357,9 @@ final class BlockEntityCapture {
 			fullLogged = true;
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("More than {} quads of block entities are in reach; the rest cast no traced shadow. Logged once.", MOST_QUADS);
 		}
+		// (with the runs of those drawn otherwise lately, which the tracer may keep in a structure apart from the still ones)
 		if (taken.schedule.taken(tick, WRITER.corners(), quads * ShapeWriter.QUAD_BYTES, WRITER.looks(), quads * ShapeLooks.BYTES))
-			renderer.sunTracer().setBlockEntities(WRITER.corners(), WRITER.looks(), quads, anchorX, anchorY, anchorZ);
+			renderer.sunTracer().setBlockEntities(WRITER.corners(), WRITER.looks(), quads, taken.reused.lately(), taken.reused.latelyRuns(), anchorX, anchorY, anchorZ);
 		// (A texture not yet read back has its quads kept, grey, until it is known, and then the shapes are taken again: see
 		// the top. They were taken again every frame until then, which for a texture the game had not loaded, of a creature's
 		// head on a skull nobody had looked at, was every frame for good: docs/phases/15-cost-of-entities-in-the-ray-scene.md.)
