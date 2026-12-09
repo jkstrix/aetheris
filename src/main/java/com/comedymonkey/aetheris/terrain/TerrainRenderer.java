@@ -2394,6 +2394,15 @@ public final class TerrainRenderer implements AutoCloseable {
 			cloudPatternTarget = device.createFramebuffer(new FramebufferDesc("clouds' pattern", List.of(cloudPattern), null));
 			device.drawFullscreen(cloudPatternProgram, cloudPatternTarget, List.of(), uniforms);
 		}
+		GpuFramebuffer into = scene ? targets.sceneTarget : frameColourTarget(view);
+		// Only the part of the screen whose lines of sight reach the layer within the clouds' end is drawn: everywhere else
+		// the shader writes nothing (CloudBounds). Null for all of it; none, and the pass is not run.
+		int[] within = CloudBounds.WHOLE_FRAME ? null : CloudBounds.region(view.viewProjection(), view.cloudHeight(), into.width(), into.height());
+		if (within != null && within.length == 0) {
+			device.popDebugGroup();
+			timings.end(CLOUDS);
+			return;
+		}
 		List<TextureBinding> read = textures();
 		read.add(bound(PassBindings.FOR_CLOUDS, TextureUnits.Clouds.DEPTH, targets.sharedDepth, layerSampler));
 		if (CLOUD_PATTERN)
@@ -2403,13 +2412,23 @@ public final class TerrainRenderer implements AutoCloseable {
 		if (scene && SCENE_LIGHT) {
 			read.add(bound(PassBindings.FOR_CLOUDS, TextureUnits.Clouds.SCENE, targets.scene, layerSampler));
 			device.readOwnPixels();
-			device.drawFullscreen(cloudsSceneProgram, targets.sceneTarget, lookTable.with(read), uniforms);
+			drawFullscreenWithin(cloudsSceneProgram, into, lookTable.with(read), false, within);
 		} else if (scene)
-			device.drawFullscreenBlended(cloudsSceneProgram, targets.sceneTarget, lookTable.with(read), uniforms);
+			drawFullscreenWithin(cloudsSceneProgram, into, lookTable.with(read), true, within);
 		else
-			device.drawFullscreenBlended(CLOUD_PATTERN ? cloudsProgram : cloudsHashedProgram, frameColourTarget(view), read, uniforms);
+			drawFullscreenWithin(CLOUD_PATTERN ? cloudsProgram : cloudsHashedProgram, into, read, true, within);
 		device.popDebugGroup();
 		timings.end(CLOUDS);
+	}
+
+	/** A full-screen pass with the frame's uniforms, blended or not, run only within these pixels (null: all of them). */
+	private void drawFullscreenWithin(GpuProgram program, GpuFramebuffer into, List<TextureBinding> textures, boolean blend, int[] within) {
+		if (within != null)
+			device.drawFullscreenWithin(program, into, textures, uniforms, blend, within[0], within[1], within[2], within[3]);
+		else if (blend)
+			device.drawFullscreenBlended(program, into, textures, uniforms);
+		else
+			device.drawFullscreen(program, into, textures, uniforms);
 	}
 
 	/** How bright the picture is made before it is fitted to the screen, by how far the game's daylight is up (0 to 1). */

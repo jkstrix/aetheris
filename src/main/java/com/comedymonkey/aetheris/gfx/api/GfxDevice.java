@@ -169,6 +169,23 @@ public interface GfxDevice extends ComputeDevice {
 	void drawFullscreenBlended(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms);
 
 	/**
+	 * As {@link #drawFullscreenBlended} (blend) or {@link #drawFullscreen}, with the fragment shader run only at the pixels
+	 * inside a rectangle of the target (the scissor test), for a pass that would write nothing outside it. The triangle is
+	 * the same, so every pixel inside is drawn as without the rectangle. The target's region must be the whole of it. A
+	 * device that cannot limit a draw draws every pixel.
+	 *
+	 * @param x from the left, in pixels of the target
+	 * @param y from the bottom
+	 */
+	default void drawFullscreenWithin(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms, boolean blend, int x, int y,
+		int width, int height) {
+		if (blend)
+			drawFullscreenBlended(program, target, textures, uniforms);
+		else
+			drawFullscreen(program, target, textures, uniforms);
+	}
+
+	/**
 	 * As {@link #drawFullscreen}, but the target's depth is written: with whatever depth the program gives each pixel,
 	 * whatever was there before (a depth texture filled from numbers a shader reads, which no other call can write). The
 	 * program may read storage buffers.

@@ -1318,20 +1318,31 @@ public final class Gl41Device implements GfxDevice {
 
 	@Override
 	public void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms) {
-		drawFullscreen(program, target, textures, uniforms, false, false);
+		drawFullscreen(program, target, textures, uniforms, false, false, null);
 	}
 
 	@Override
 	public void drawFullscreenBlended(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms) {
-		drawFullscreen(program, target, textures, uniforms, true, false);
+		drawFullscreen(program, target, textures, uniforms, true, false, null);
+	}
+
+	@Override
+	public void drawFullscreenWithin(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms, boolean blend, int x, int y,
+		int width, int height) {
+		drawFullscreen(program, target, textures, uniforms, blend, false, new int[] {x, y, width, height});
 	}
 
 	@Override
 	public void drawFullscreenDepth(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, List<BufferBinding> buffers, GpuBuffer uniforms) {
-		drawFullscreen(program, target, textures, uniforms, false, true);
+		drawFullscreen(program, target, textures, uniforms, false, true, null);
 	}
 
-	private void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms, boolean blend, boolean depth) {
+	/** The scissor box as it was before a draw limited to a rectangle (drawFullscreenWithin). */
+	private final int[] scissorBox = new int[4];
+
+	/** @param within the pixels to run at, x, y, width and height, as the scissor test takes them; null for every pixel */
+	private void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms, boolean blend, boolean depth,
+		int[] within) {
 		if (!draws(program))
 			return;
 		SavedState saved = save(textures, target != null);
@@ -1361,8 +1372,19 @@ public final class Gl41Device implements GfxDevice {
 			GL11.glDisable(GL11.GL_BLEND);
 		}
 		GL11.glDisable(GL11.GL_CULL_FACE);
+		// (after the copy aside above, which the scissor test must not limit; the saved state has the test off, and puts it
+		// back on after if the game had it on: its box is put back here)
+		if (within != null) {
+			GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, scissorBox);
+			GL11.glEnable(GL11.GL_SCISSOR_TEST);
+			GL11.glScissor(within[0], within[1], within[2], within[3]);
+		}
 		// one triangle that covers the screen; the vertex shader makes its corners from the vertex number
 		GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+		if (within != null) {
+			GL11.glScissor(scissorBox[0], scissorBox[1], scissorBox[2], scissorBox[3]);
+			GL11.glDisable(GL11.GL_SCISSOR_TEST);
+		}
 		if (uniforms != null)
 			GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, 0);
 		restore(saved);

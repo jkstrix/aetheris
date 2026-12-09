@@ -75,7 +75,7 @@ class LookTableTest {
 	}
 
 	/** What starts a draw of a pass, in the code: the device's calls, and the renderer's own that end in them. */
-	private static final Pattern DRAW = Pattern.compile("\\b(drawFullscreen|drawFullscreenBlended|drawIndexedIndirect\\w*|submit)\\s*\\(");
+	private static final Pattern DRAW = Pattern.compile("\\b(drawFullscreen|drawFullscreenBlended|drawFullscreenWithin|drawIndexedIndirect\\w*|submit)\\s*\\(");
 	/** The fragment shader a program is built from. */
 	private static final Pattern FRAGMENT = Pattern.compile("\"(\\w+/\\w+\\.frag)\"");
 	/** What builds a program for the float scene holding light (TerrainRenderer.withSceneLight, directly or as the switches choose). */
