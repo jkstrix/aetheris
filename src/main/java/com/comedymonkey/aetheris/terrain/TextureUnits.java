@@ -165,9 +165,16 @@ final class TextureUnits {
 
 	/** The clouds (sky/clouds.frag). */
 	static final class Clouds {
-		static final int DEPTH = 0, CLOUD_PATTERN = 1, SCENE = 2;
+		static final int DEPTH = 0, CLOUD_PATTERN = 1, SCENE = 2, CLOUD_SQUARES = 3;
 
 		private Clouds() {}
+	}
+
+	/** The greatest of the clouds' pattern in each square of cells, made once from the pattern (sky/cloud_squares.frag). */
+	static final class CloudSquares {
+		static final int CLOUD_PATTERN = 0;
+
+		private CloudSquares() {}
 	}
 
 	/** The sky (sky/sky.frag), whole, where seen and filled (SkyCover). */

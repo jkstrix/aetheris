@@ -611,11 +611,23 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * On by default; {@code -Daetheris.cloudPattern=false} works the pattern out at each cell as before. Read once.
 	 */
 	static final boolean CLOUD_PATTERN = Boolean.parseBoolean(System.getProperty("aetheris.cloudPattern", "true"));
-	/** The clouds' pass as it was, working out the pattern at each cell (when CLOUD_PATTERN is off; else null), and the pass that makes the texture. */
-	private final GpuProgram cloudsHashedProgram, cloudPatternProgram;
+	/**
+	 * Whether the clouds' walk by cells passes through a square of 4 by 4 cells with no cloud without reading each cell's
+	 * drifts (sky/cloud_squares.frag, sky/clouds.frag): the greatest of the pattern in each square is made once from the
+	 * pattern's texture, and where even that is under the frame's threshold no cell of the square is cloud, as each cell's
+	 * own test would find. The walk still goes cell by cell by the same sums, so it meets the next cloud at the same place
+	 * and by the same face: the same clouds. 16 KB more, with CLOUD_PATTERN only. On by default;
+	 * {@code -Daetheris.cloudSquares=false} reads every cell as before, for timing it both ways. Read once.
+	 */
+	static final boolean CLOUD_SQUARES = CLOUD_PATTERN && Boolean.parseBoolean(System.getProperty("aetheris.cloudSquares", "true"));
+	/** The clouds' pass as it was, working out the pattern at each cell (when CLOUD_PATTERN is off; else null), and the passes that make the textures. */
+	private final GpuProgram cloudsHashedProgram, cloudPatternProgram, cloudSquaresProgram;
 	/** The clouds' pattern of drifts at each cell (CLOUD_PATTERN), and the framebuffer it is made in, once; null until then. */
 	private GpuTexture cloudPattern;
 	private GpuFramebuffer cloudPatternTarget;
+	/** The greatest of the pattern in each square of cells (CLOUD_SQUARES), and the framebuffer it is made in, once; null until then. */
+	private GpuTexture cloudSquares;
+	private GpuFramebuffer cloudSquaresTarget;
 	private final GpuSampler atlasSampler, lightmapSampler, layerSampler, shadowSampler;
 	/** The frame's numbers (lib/terrain_frame.glsl's TerrainFrame), and the buffer they are sent in, bound to every pass. */
 	private final FrameUniforms block;
@@ -998,12 +1010,14 @@ public final class TerrainRenderer implements AutoCloseable {
 		end.register(skyProgram, skyEnd, () -> device.createProgram(ProgramDesc.graphics("sky/sky, End",
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
 			GlslPreprocessor.process("sky/sky.frag", shaders, EndAtmosphere.defines(skyDefines(Map.of()), skyEnd)).source())));
-		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
+		this.cloudsProgram = device.createProgram(ProgramDesc.graphics("sky/clouds", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("sky/clouds.frag", shaders, cloudDefines()).source()));
 		this.volumetricProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("sky/volumetric.frag", shaders, airDefines()).source()));
 		this.blitProgram = program(shaders, "util/blit", "lib/fullscreen.vert", "util/blit.frag");
 		this.airOverProgram = program(shaders, "sky/air over", "lib/fullscreen.vert", "sky/air_over.frag");
 		this.cloudPatternProgram = CLOUD_PATTERN ? program(shaders, "sky/cloud pattern", "lib/fullscreen.vert", "sky/cloud_pattern.frag") : null;
+		this.cloudSquaresProgram = CLOUD_SQUARES ? program(shaders, "sky/cloud squares", "lib/fullscreen.vert", "sky/cloud_squares.frag") : null;
 		this.cloudsHashedProgram = CLOUD_PATTERN ? null : device.createProgram(ProgramDesc.graphics("sky/clouds, hashed",
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(), GlslPreprocessor.process("sky/clouds.frag", shaders, Map.of("CLOUDS_HASHED", "")).source()));
 		this.cullProgram = device.createProgram(ProgramDesc.compute("cull/sections",
@@ -1047,7 +1061,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
 				GlslPreprocessor.process("sky/sky.frag", shaders, EndAtmosphere.defines(withScene(skyDefines(Map.of())), skyEnd)).source())));
 			this.cloudsSceneProgram = device.createProgram(ProgramDesc.graphics("sky/clouds, float scene", fullscreen,
-				GlslPreprocessor.process("sky/clouds.frag", shaders, withScene(CLOUD_PATTERN ? Map.of() : Map.of("CLOUDS_HASHED", ""))).source()));
+				GlslPreprocessor.process("sky/clouds.frag", shaders, withScene(CLOUD_PATTERN ? cloudDefines() : Map.of("CLOUDS_HASHED", ""))).source()));
 			this.volumetricSceneProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene", fullscreen,
 				GlslPreprocessor.process("sky/volumetric.frag", shaders, withSceneFloat(airDefines())).source()));
 			this.fitProgram = device.createProgram(ProgramDesc.graphics("util/fit", fullscreen, GlslPreprocessor.process("util/fit.frag", shaders, withScene(Map.of())).source()));
@@ -1164,6 +1178,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			raysFrame, lookTable, nether, end);
 		reserve(4096);
 		reserveIndices(16384);
+	}
+
+	/** The clouds' pass's defines with the pattern read from its texture (CLOUD_PATTERN): with CLOUD_SQUARES as that switch is. */
+	static Map<String, String> cloudDefines() {
+		return CLOUD_SQUARES ? Map.of("CLOUD_SQUARES", "") : Map.of();
 	}
 
 	private GpuProgram program(GlslPreprocessor.SourceLoader shaders, String name, String vertex, String fragment) {
@@ -2409,6 +2428,13 @@ public final class TerrainRenderer implements AutoCloseable {
 			cloudPatternTarget = device.createFramebuffer(new FramebufferDesc("clouds' pattern", List.of(cloudPattern), null));
 			device.drawFullscreen(cloudPatternProgram, cloudPatternTarget, List.of(), uniforms);
 		}
+		if (CLOUD_SQUARES && cloudSquares == null) {
+			// (made once from the pattern, after it)
+			cloudSquares = device.createTexture(TextureDesc.of("clouds' squares", 64, 64, TextureFormat.R32F, MemoryCategory.ATMOSPHERE));
+			cloudSquaresTarget = device.createFramebuffer(new FramebufferDesc("clouds' squares", List.of(cloudSquares), null));
+			device.drawFullscreen(cloudSquaresProgram, cloudSquaresTarget, List.of(new TextureBinding(TextureUnits.CloudSquares.CLOUD_PATTERN, cloudPattern, layerSampler)),
+				uniforms);
+		}
 		GpuFramebuffer into = scene ? targets.sceneTarget : frameColourTarget(view);
 		// Only the part of the screen whose lines of sight reach the layer within the clouds' end is drawn: everywhere else
 		// the shader writes nothing (CloudBounds). Null for all of it; none, and the pass is not run.
@@ -2422,6 +2448,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		read.add(bound(PassBindings.FOR_CLOUDS, TextureUnits.Clouds.DEPTH, targets.sharedDepth, layerSampler));
 		if (CLOUD_PATTERN)
 			read.add(bound(PassBindings.FOR_CLOUDS, TextureUnits.Clouds.CLOUD_PATTERN, cloudPattern, layerSampler));
+		if (CLOUD_SQUARES)
+			read.add(bound(PassBindings.FOR_CLOUDS, TextureUnits.Clouds.CLOUD_SQUARES, cloudSquares, layerSampler));
 		// (into the float scene in the frame's place, where that is the picture: SCENE_FLOAT; where it holds light, SCENE_LIGHT,
 		// each pixel of it read and drawn by the pass itself, which lays the cloud over it in finished colour)
 		if (scene && SCENE_LIGHT) {
@@ -3364,6 +3392,12 @@ public final class TerrainRenderer implements AutoCloseable {
 			cloudPatternTarget.close();
 		if (cloudPattern != null)
 			cloudPattern.close();
+		if (cloudSquaresProgram != null)
+			cloudSquaresProgram.close();
+		if (cloudSquaresTarget != null)
+			cloudSquaresTarget.close();
+		if (cloudSquares != null)
+			cloudSquares.close();
 		volumetricProgram.close();
 		blitProgram.close();
 		airOverProgram.close();

@@ -145,7 +145,9 @@ class TextureUnitsTest {
 			build("sky/air_over.frag", EndAtmosphere.defines(light(Map.of()), EndAtmosphere.airOverParts()))));
 		passes.put(TextureUnits.Blit.class, List.of(build("util/blit.frag"), build("util/blit.frag", light(Map.of()))));
 		passes.put(TextureUnits.Clouds.class, List.of(build("sky/clouds.frag"), build("sky/clouds.frag", Map.of("CLOUDS_HASHED", "")), build("sky/clouds.frag", floated(Map.of())),
-			build("sky/clouds.frag", light(Map.of())), build("sky/clouds.frag", light(Map.of("CLOUDS_HASHED", "")))));
+			build("sky/clouds.frag", light(Map.of())), build("sky/clouds.frag", light(Map.of("CLOUDS_HASHED", ""))), build("sky/clouds.frag", Map.of("CLOUD_SQUARES", "")),
+			build("sky/clouds.frag", floated(Map.of("CLOUD_SQUARES", ""))), build("sky/clouds.frag", light(Map.of("CLOUD_SQUARES", "")))));
+		passes.put(TextureUnits.CloudSquares.class, List.of(build("sky/cloud_squares.frag")));
 		passes.put(TextureUnits.Sky.class, List.of(build("sky/sky.frag"), build("sky/sky.frag", Map.of("SKY_SKIPS", "")), build("sky/sky.frag", Map.of("SKY_FILL", "")),
 			build("sky/sky.frag", light(Map.of("SKY_SKIPS", ""))), build("sky/sky.frag", light(Map.of("SKY_FILL", ""))),
 			build("lib/fullscreen.vert", EndAtmosphere.defines(Map.of()), "sky/sky.frag", EndAtmosphere.defines(TerrainRenderer.skyDefines(Map.of()), EndAtmosphere.skyParts())),
