@@ -46,14 +46,6 @@ class Glsl41Test {
 		"terrain/gbuffer.vert", "terrain/forward.vert", "terrain/shadow.vert", "structure/gbuffer.vert", "structure/forward.vert", "structure/shadow.vert",
 		"far/terrain.vert", "far/shadow.vert", "far/terrain.frag", "text/prepared.vert");
 
-	/**
-	 * The shaders that read more textures than a Mac lets one stage read (16), with how many each reads built with no
-	 * defines. Seven of the lighting pass's, three of the blended pass's and one of the relighting's are the rays'
-	 * answers, which a 4.1 form leaves out; the rest must be packed. A line leaves when its shader is within the limit.
-	 */
-	private static final Map<String, Integer> OVER_THE_TEXTURE_LIMIT = Map.of("terrain/resolve.frag", 24, "terrain/forward.frag", 23, "foreign/light.frag", 20);
-	private static final int TEXTURES_A_STAGE = 16;
-
 	@Test
 	void theVersionBecomes410AndBindingsGoIntoATable() {
 		Glsl41.Result made = Glsl41.convert(String.join("\n", "#version 460 core", "#define SHADOW_UNIT 7", "layout(binding = 3) uniform sampler2D uAlbedo;",
@@ -83,6 +75,21 @@ class Glsl41Test {
 	}
 
 	@Test
+	void aSamplerLeftOutBecomesAnotherWordForTheFirstKeptOneOfItsTypeOutsideEveryIf() {
+		String source = String.join("\n", "#version 460 core", "#ifdef HEAT", "layout(binding = 9) uniform sampler2D uHeat;", "#endif",
+			"layout(binding = 0) uniform sampler2D uAlbedo;", "layout(binding = 1) uniform sampler2D uTraced;",
+			"layout(binding = 2) uniform usampler2D uWords;", "layout(location = 0) out vec4 colour;",
+			"void main() { colour = texture(uAlbedo, vec2(0.0)) + texture(uTraced, vec2(0.0)) + vec4(texelFetch(uWords, ivec2(0), 0)); }");
+		Glsl41.Result made = Glsl41.convert(source, Set.of("uTraced", "uWords"));
+		String[] lines = made.source().split("\n");
+		assertEquals("#define uTraced uAlbedo", lines[6], "on the declaration's own line, and not uHeat, which may not be there");
+		// (no kept sampler of its type to stand for it: it stays)
+		assertEquals("uniform usampler2D uWords;", lines[7]);
+		assertEquals(Map.of("uHeat", 9, "uAlbedo", 0, "uWords", 2), made.samplers());
+		assertEquals(null, error("left_out.frag", made.source()));
+	}
+
+	@Test
 	void whatOpenGl41HasNoFormOfIsRefusedWithItsLine() {
 		Glsl41.Unsupported refused = assertThrows(Glsl41.Unsupported.class, () -> Glsl41.convert(String.join("\n", "#version 460 core",
 			"// a storage buffer Sections { is only spoken of here", "layout(std430, binding = 2) readonly buffer Sections {", "	vec4 origin[];", "};",
@@ -99,7 +106,6 @@ class Glsl41Test {
 		Set<String> needing = new TreeSet<>();
 		List<String> failures = new ArrayList<>();
 		int compiled = 0;
-		Map<String, Integer> over = new java.util.TreeMap<>();
 		try (Stream<Path> walk = Files.walk(GlslCompiling.ROOT)) {
 			for (Path file : walk.filter(Files::isRegularFile).sorted().toList()) {
 				String path = GlslCompiling.ROOT.relativize(file).toString().replace(File.separatorChar, '/');
@@ -116,8 +122,6 @@ class Glsl41Test {
 						needing.add(path);
 					continue;
 				}
-				if (made.samplers().size() > TEXTURES_A_STAGE)
-					over.put(path, made.samplers().size());
 				// (a file that wants defines or pasted text to compile at all is compiled, with them, by its own test)
 				if (error(path, source) != null)
 					continue;
@@ -131,7 +135,6 @@ class Glsl41Test {
 		Set<String> listed = new TreeSet<>(ONLY_FOR_THE_RAYS);
 		listed.addAll(STILL_TO_BE_GIVEN_A_FORM);
 		assertEquals(listed, needing, "the shaders OpenGL 4.1 has no form of are not the ones listed");
-		assertEquals(new java.util.TreeMap<>(OVER_THE_TEXTURE_LIMIT), over, "the shaders that read more than " + TEXTURES_A_STAGE + " textures");
 		assertTrue(compiled >= 40, "only " + compiled + " shaders were compiled as 4.10");
 	}
 

@@ -38,6 +38,8 @@ public final class Glsl41 {
 	private static final Pattern BINDING = Pattern.compile("^binding\\s*=\\s*(\\w+)$");
 	private static final Pattern EARLY_TESTS = Pattern.compile("^\\s*layout\\s*\\(\\s*early_fragment_tests\\s*\\)\\s*in\\s*;.*$");
 	private static final Pattern DEPTH_HINT = Pattern.compile("^\\s*layout\\s*\\(\\s*depth_(greater|less|any|unchanged)\\s*\\)\\s*out\\s+float\\s+gl_FragDepth\\s*;.*$");
+	/** A sampler's declaration: its type and its name. */
+	private static final Pattern SAMPLER = Pattern.compile("\\buniform\\s+([iu]?sampler\\w+)\\s+(\\w+)\\s*;");
 	private static final Pattern NAME = Pattern.compile("^(\\w+)");
 	/** What 4.10 has no form of at all, each as the word found and what to say of it. */
 	private static final Map<Pattern, String> REFUSED = refused();
@@ -77,6 +79,23 @@ public final class Glsl41 {
 	 * @throws Unsupported naming each thing found that 4.10 has no form of, with its line
 	 */
 	public static Result convert(String source) {
+		return convert(source, java.util.Set.of());
+	}
+
+	/** The samplers that hold the rays' answers: never read by a game that traces no rays, as none on OpenGL 4.1 does. */
+	public static final java.util.Set<String> THE_RAYS_ANSWERS = java.util.Set.of("uTracedSun", "uTracedMirror", "uTracedSunSteady", "uTracedBounce",
+		"uTracedLampsSteady", "uTracedTintSteady", "uTracedLamps", "uLateRays", "uSeeThrough");
+
+	/**
+	 * As {@link #convert(String)}, with these samplers left out: a Mac lets one stage read 16 textures, and the
+	 * lighting passes declare more, some of them never read without rays. Each one's declaration is taken out and its
+	 * name made another word for the first sampler of the same type that is kept, so every line that reads it still
+	 * compiles (and would read that other texture, were it ever run: it is not, the shader's own numbers keep it from
+	 * those lines). One with no kept sampler of its type to stand for it is kept as it is.
+	 *
+	 * @param leftOut the names of samplers nothing binds on this device
+	 */
+	public static Result convert(String source, java.util.Set<String> leftOut) {
 		String[] lines = source.split("\n", -1);
 		if (lines.length == 0 || !VERSION.matcher(lines[0]).matches())
 			throw new Unsupported("the first line must be #version");
@@ -85,6 +104,22 @@ public final class Glsl41 {
 			Matcher define = DEFINE.matcher(line);
 			if (define.matches())
 				defines.put(define.group(1), define.group(2));
+		}
+		// (the first kept sampler of each type, to stand for the ones of that type left out)
+		Map<String, String> standIn = new LinkedHashMap<>();
+		boolean inComment = false;
+		int nested = 0;
+		for (int i = 1; i < lines.length && !leftOut.isEmpty(); i++) {
+			String text = withoutComments(lines[i], inComment).strip();
+			Matcher declared = SAMPLER.matcher(text);
+			inComment = endsInsideComment(lines[i], inComment);
+			// (one declared inside an #if may not be there at all: only those outside every #if can stand for another)
+			if (text.matches("#\\s*if.*"))
+				nested++;
+			else if (text.matches("#\\s*endif.*"))
+				nested--;
+			if (nested == 0 && declared.find() && !leftOut.contains(declared.group(2)))
+				standIn.putIfAbsent(declared.group(1), declared.group(2));
 		}
 		Map<String, Integer> samplers = new LinkedHashMap<>(), blocks = new LinkedHashMap<>();
 		List<String> problems = new ArrayList<>();
@@ -102,6 +137,12 @@ public final class Glsl41 {
 			if (EARLY_TESTS.matcher(code).matches() || DEPTH_HINT.matcher(code).matches()) {
 				// (the line is kept, empty, so the numbers of the lines after it stay as they were)
 				out.append('\n');
+				continue;
+			}
+			Matcher sampler = SAMPLER.matcher(code);
+			if (sampler.find() && leftOut.contains(sampler.group(2)) && standIn.containsKey(sampler.group(1))) {
+				// (on the declaration's own line, so the numbers of the lines after it stay as they were)
+				out.append("#define ").append(sampler.group(2)).append(' ').append(standIn.get(sampler.group(1))).append('\n');
 				continue;
 			}
 			Matcher uniform = LAID_OUT_UNIFORM.matcher(line);
