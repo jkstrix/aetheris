@@ -1,0 +1,191 @@
+package com.comedymonkey.aetheris.shader;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Makes the GLSL 4.10 form of one of the engine's shaders, for a device on OpenGL 4.1 (a Mac's), from the text
+ * {@link GlslPreprocessor} made of the 4.60 source (docs/research/2026-12-09-two-modes/02-opengl-4.1-census.md, 2.8).
+ * <p>
+ * What it does by rote, because 4.10 has no words for it and a device can do it another way or do without:
+ * <ul>
+ * <li>the version line becomes {@code #version 410 core}, with {@code #define GL41} after it, so a file can say what it
+ * does differently there under {@code #ifdef GL41};</li>
+ * <li>{@code binding = N} is taken out of the layout of every sampler and uniform block, and kept in a table by name:
+ * the device gives each its unit or binding point after linking, as 4.20's qualifier would have;</li>
+ * <li>{@code layout(early_fragment_tests) in;} and the {@code layout(depth_greater)} and {@code depth_less}
+ * redeclarations of {@code gl_FragDepth} are taken out: both only let the card reject pixels sooner, and the picture is
+ * the same without them;</li>
+ * <li>{@code dFdxFine} and {@code dFdyFine} become {@code dFdx} and {@code dFdy}.</li>
+ * </ul>
+ * What it cannot do is refused with the line it was found on: a storage block, an image, {@code gl_BaseInstance},
+ * {@code gl_DrawID}, a compute shader. Each of those needs the shader itself to say what replaces it, under
+ * {@code #ifdef GL41}.
+ * <p>
+ * Like the preprocessor it does not understand GLSL: it reads declarations a line at a time. A declaration inside an
+ * {@code #if} that is not taken is still put in the table; the device finds no such uniform after linking and passes it
+ * by.
+ */
+public final class Glsl41 {
+	private static final Pattern VERSION = Pattern.compile("^\\s*#\\s*version\\b.*$");
+	private static final Pattern DEFINE = Pattern.compile("^\\s*#\\s*define\\s+(\\w+)\\s+(\\S+)\\s*$");
+	/** A uniform declared with a layout: its qualifiers, its type or block name, and what follows. */
+	private static final Pattern LAID_OUT_UNIFORM = Pattern.compile("^(\\s*)layout\\s*\\(([^)]*)\\)\\s*uniform\\s+(\\w+)\\s*(.*)$");
+	private static final Pattern BINDING = Pattern.compile("^binding\\s*=\\s*(\\w+)$");
+	private static final Pattern EARLY_TESTS = Pattern.compile("^\\s*layout\\s*\\(\\s*early_fragment_tests\\s*\\)\\s*in\\s*;.*$");
+	private static final Pattern DEPTH_HINT = Pattern.compile("^\\s*layout\\s*\\(\\s*depth_(greater|less|any|unchanged)\\s*\\)\\s*out\\s+float\\s+gl_FragDepth\\s*;.*$");
+	private static final Pattern NAME = Pattern.compile("^(\\w+)");
+	/** What 4.10 has no form of at all, each as the word found and what to say of it. */
+	private static final Map<Pattern, String> REFUSED = refused();
+
+	/**
+	 * A shader's 4.10 form.
+	 *
+	 * @param source   the text to compile
+	 * @param samplers each sampler's texture unit, by the sampler's name
+	 * @param blocks   each uniform block's binding point, by the block's name
+	 */
+	public record Result(String source, Map<String, Integer> samplers, Map<String, Integer> blocks) {}
+
+	/** The shader uses something OpenGL 4.1 has not got and this cannot replace by rote. */
+	public static final class Unsupported extends RuntimeException {
+		private static final long serialVersionUID = 1L;
+
+		Unsupported(String message) {
+			super(message);
+		}
+	}
+
+	private Glsl41() {}
+
+	private static Map<Pattern, String> refused() {
+		Map<Pattern, String> refused = new LinkedHashMap<>();
+		refused.put(Pattern.compile("\\bbuffer\\s+\\w+\\s*(\\{|$)"), "a shader storage block");
+		refused.put(Pattern.compile("\\bgl_BaseInstance\\b"), "gl_BaseInstance");
+		refused.put(Pattern.compile("\\bgl_DrawID\\b"), "gl_DrawID");
+		refused.put(Pattern.compile("\\buniform\\s+(?:\\w+\\s+)*[iu]?image\\w+\\b"), "an image");
+		refused.put(Pattern.compile("\\blocal_size_x\\b"), "a compute shader");
+		return refused;
+	}
+
+	/**
+	 * @param source the whole text as the preprocessor made it: the version line first, includes pasted in
+	 * @throws Unsupported naming each thing found that 4.10 has no form of, with its line
+	 */
+	public static Result convert(String source) {
+		String[] lines = source.split("\n", -1);
+		if (lines.length == 0 || !VERSION.matcher(lines[0]).matches())
+			throw new Unsupported("the first line must be #version");
+		Map<String, String> defines = new LinkedHashMap<>();
+		for (String line : lines) {
+			Matcher define = DEFINE.matcher(line);
+			if (define.matches())
+				defines.put(define.group(1), define.group(2));
+		}
+		Map<String, Integer> samplers = new LinkedHashMap<>(), blocks = new LinkedHashMap<>();
+		List<String> problems = new ArrayList<>();
+		StringBuilder out = new StringBuilder(source.length() + 32);
+		out.append("#version 410 core\n#define GL41\n");
+		boolean comment = false;
+		for (int i = 1; i < lines.length; i++) {
+			String line = lines[i];
+			// (what is said of a thing in a comment is not a use of it)
+			String code = withoutComments(line, comment);
+			comment = endsInsideComment(line, comment);
+			for (Map.Entry<Pattern, String> each : REFUSED.entrySet())
+				if (each.getKey().matcher(code).find())
+					problems.add("line " + (i + 1) + ": " + each.getValue() + " (" + line.strip() + ")");
+			if (EARLY_TESTS.matcher(code).matches() || DEPTH_HINT.matcher(code).matches()) {
+				// (the line is kept, empty, so the numbers of the lines after it stay as they were)
+				out.append('\n');
+				continue;
+			}
+			Matcher uniform = LAID_OUT_UNIFORM.matcher(line);
+			if (uniform.matches())
+				line = withoutBinding(uniform, defines, samplers, blocks, problems, i + 1);
+			out.append(line.replace("dFdxFine", "dFdx").replace("dFdyFine", "dFdy"));
+			if (i + 1 < lines.length)
+				out.append('\n');
+		}
+		if (!problems.isEmpty())
+			throw new Unsupported("OpenGL 4.1 has no form of:\n  " + String.join("\n  ", problems));
+		return new Result(out.toString(), Map.copyOf(samplers), Map.copyOf(blocks));
+	}
+
+	/** The declaration with {@code binding = N} taken out of its layout, and N put in the table under its name. */
+	private static String withoutBinding(Matcher uniform, Map<String, String> defines, Map<String, Integer> samplers, Map<String, Integer> blocks,
+		List<String> problems, int lineNumber) {
+		String indent = uniform.group(1), type = uniform.group(3), rest = uniform.group(4);
+		List<String> kept = new ArrayList<>();
+		Integer binding = null;
+		for (String qualifier : uniform.group(2).split(",")) {
+			Matcher found = BINDING.matcher(qualifier.strip());
+			if (!found.matches()) {
+				kept.add(qualifier.strip());
+				continue;
+			}
+			String value = found.group(1);
+			// (a binding may be a macro; a macro may be another)
+			for (int depth = 0; depth < 8 && defines.containsKey(value); depth++)
+				value = defines.get(value);
+			try {
+				binding = Integer.parseInt(value);
+			} catch (NumberFormatException e) {
+				problems.add("line " + lineNumber + ": the binding " + found.group(1) + " is not a number this can read");
+				return uniform.group(0);
+			}
+		}
+		if (binding != null) {
+			if (type.matches("[iu]?sampler\\w+")) {
+				Matcher name = NAME.matcher(rest);
+				if (name.find())
+					samplers.put(name.group(1), binding);
+			} else if (rest.startsWith("{") || rest.isEmpty())
+				blocks.put(type, binding);
+		}
+		String layout = kept.isEmpty() ? "" : "layout(" + String.join(", ", kept) + ") ";
+		return indent + layout + "uniform " + type + (rest.isEmpty() ? "" : " " + rest);
+	}
+
+	private static String withoutComments(String line, boolean insideBlock) {
+		StringBuilder code = new StringBuilder();
+		boolean inside = insideBlock;
+		for (int i = 0; i < line.length(); i++) {
+			if (inside) {
+				if (line.startsWith("*/", i)) {
+					inside = false;
+					i++;
+				}
+			} else if (line.startsWith("//", i))
+				break;
+			else if (line.startsWith("/*", i)) {
+				inside = true;
+				i++;
+			} else
+				code.append(line.charAt(i));
+		}
+		return code.toString();
+	}
+
+	private static boolean endsInsideComment(String line, boolean insideBlock) {
+		boolean inside = insideBlock;
+		for (int i = 0; i < line.length(); i++) {
+			if (inside) {
+				if (line.startsWith("*/", i)) {
+					inside = false;
+					i++;
+				}
+			} else if (line.startsWith("//", i))
+				break;
+			else if (line.startsWith("/*", i)) {
+				inside = true;
+				i++;
+			}
+		}
+		return inside;
+	}
+}

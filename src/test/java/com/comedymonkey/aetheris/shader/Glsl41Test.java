@@ -1,0 +1,148 @@
+package com.comedymonkey.aetheris.shader;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.lwjgl.util.shaderc.Shaderc.*;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Test;
+import org.lwjgl.system.MemoryUtil;
+
+import com.comedymonkey.aetheris.testing.GlslCompiling;
+
+/**
+ * The GLSL 4.10 form of the engine's shaders, for OpenGL 4.1 (docs/research/2026-12-09-two-modes/05-plan.md, stage 2):
+ * what {@link Glsl41} does to a shader's text, that every shader it can convert by rote compiles as 4.10 wherever it
+ * compiles as 4.60, and which shaders still need the shader itself to say what a Mac does instead. That last list is
+ * written out here and only shrinks: a shader that no longer needs anything fails the test until it is taken off, and
+ * one that newly needs something fails it until that is dealt with or it is added on purpose.
+ */
+class Glsl41Test {
+	/**
+	 * The shaders 4.10 has no form of as they stand: compute shaders, and those that read storage blocks or find their
+	 * draw by gl_BaseInstance. The first group serves only the ray tracer and has no place on OpenGL 4.1; the rest wait
+	 * for their own 4.10 path (stages 3 and 4).
+	 */
+	private static final Set<String> ONLY_FOR_THE_RAYS = Set.of("trace/bounce.comp", "trace/depth.comp", "trace/lamps.comp", "trace/late.comp",
+		"trace/mirror.comp", "trace/steady_sun.comp", "trace/sunmap.frag");
+	private static final Set<String> STILL_TO_BE_GIVEN_A_FORM = Set.of(
+		// compute: culling to the CPU, the pyramid, water, foam, heat and exposure to fragment passes
+		"cull/parts.comp", "cull/pyramid.comp", "cull/sections.comp", "exposure/histogram.comp", "exposure/take.comp", "nether/heat.comp", "water/foam.comp",
+		"water/ripples.comp",
+		// vertex shaders that read storage blocks and find their draw by gl_BaseInstance
+		"terrain/gbuffer.vert", "terrain/forward.vert", "terrain/shadow.vert", "structure/gbuffer.vert", "structure/forward.vert", "structure/shadow.vert",
+		"far/terrain.vert", "far/shadow.vert", "far/terrain.frag", "text/prepared.vert");
+
+	@Test
+	void theVersionBecomes410AndBindingsGoIntoATable() {
+		Glsl41.Result made = Glsl41.convert(String.join("\n", "#version 460 core", "#define SHADOW_UNIT 7", "layout(binding = 3) uniform sampler2D uAlbedo;",
+			"layout(binding = SHADOW_UNIT) uniform sampler2DShadow uShadow;", "layout(std140, binding = 0) uniform Frame {", "	mat4 view;", "};",
+			"layout(location = 0) out vec4 colour;", "void main() { colour = texture(uAlbedo, vec2(0.0)); }"));
+		String[] lines = made.source().split("\n");
+		assertEquals("#version 410 core", lines[0]);
+		assertEquals("#define GL41", lines[1]);
+		assertTrue(made.source().contains("\nuniform sampler2D uAlbedo;\n"), made.source());
+		assertTrue(made.source().contains("\nuniform sampler2DShadow uShadow;\n"), made.source());
+		assertTrue(made.source().contains("\nlayout(std140) uniform Frame {\n"), made.source());
+		assertTrue(made.source().contains("layout(location = 0) out vec4 colour;"), "what 4.10 has stays as it is");
+		assertEquals(Map.of("uAlbedo", 3, "uShadow", 7), made.samplers());
+		assertEquals(Map.of("Frame", 0), made.blocks());
+	}
+
+	@Test
+	void whatOnlyLetsTheCardRejectPixelsSoonerIsTakenOutAndTheLinesKeepTheirNumbers() {
+		String source = String.join("\n", "#version 460 core", "layout(early_fragment_tests) in;", "layout(depth_greater) out float gl_FragDepth;",
+			"float edge(float v) { return dFdxFine(v) + dFdyFine(v); }", "void main() { gl_FragDepth = edge(1.0); }");
+		Glsl41.Result made = Glsl41.convert(source);
+		assertFalse(made.source().contains("early_fragment_tests"));
+		assertFalse(made.source().contains("depth_greater"));
+		assertTrue(made.source().contains("return dFdx(v) + dFdy(v);"));
+		// one line more than the source, the #define after the version; every other line where it was
+		assertEquals(source.split("\n").length + 1, made.source().split("\n", -1).length);
+	}
+
+	@Test
+	void whatOpenGl41HasNoFormOfIsRefusedWithItsLine() {
+		Glsl41.Unsupported refused = assertThrows(Glsl41.Unsupported.class, () -> Glsl41.convert(String.join("\n", "#version 460 core",
+			"// a storage buffer Sections { is only spoken of here", "layout(std430, binding = 2) readonly buffer Sections {", "	vec4 origin[];", "};",
+			"void main() { gl_Position = origin[gl_BaseInstance]; }")));
+		assertTrue(refused.getMessage().contains("line 3: a shader storage block"), refused.getMessage());
+		assertTrue(refused.getMessage().contains("line 6: gl_BaseInstance"), refused.getMessage());
+		assertFalse(refused.getMessage().contains("line 2"), "a comment is not a use");
+	}
+
+	/** Every stage file: converted where it can be, and compiled as 4.10 wherever the same text compiles as 4.60. */
+	@Test
+	void everyShaderConvertedByRoteCompilesAs410AndTheRestAreTheOnesListed() throws IOException {
+		GlslCompiling.ready();
+		Set<String> needing = new TreeSet<>();
+		List<String> failures = new ArrayList<>();
+		int compiled = 0;
+		try (Stream<Path> walk = Files.walk(GlslCompiling.ROOT)) {
+			for (Path file : walk.filter(Files::isRegularFile).sorted().toList()) {
+				String path = GlslCompiling.ROOT.relativize(file).toString().replace(File.separatorChar, '/');
+				// (Vulkan's shaders are not OpenGL's at all)
+				if (!path.matches(".*[.](vert|frag|comp)") || path.startsWith("vk/"))
+					continue;
+				String source = GlslPreprocessor.process(path, GlslCompiling.FILES, Map.of()).source();
+				Glsl41.Result made;
+				try {
+					made = Glsl41.convert(source);
+				} catch (Glsl41.Unsupported e) {
+					// (a binding that is a macro the renderer gives, not given here, is not a thing 4.10 lacks)
+					if (!e.getMessage().contains("is not a number this can read") || e.getMessage().lines().count() > 2)
+						needing.add(path);
+					continue;
+				}
+				// (a file that wants defines or pasted text to compile at all is compiled, with them, by its own test)
+				if (error(path, source) != null)
+					continue;
+				String error = error(path, made.source());
+				if (error != null)
+					failures.add(path + ":\n" + error);
+				compiled++;
+			}
+		}
+		assertTrue(failures.isEmpty(), "these compile as GLSL 4.60 and not as 4.10:\n" + String.join("\n", failures));
+		Set<String> listed = new TreeSet<>(ONLY_FOR_THE_RAYS);
+		listed.addAll(STILL_TO_BE_GIVEN_A_FORM);
+		assertEquals(listed, needing, "the shaders OpenGL 4.1 has no form of are not the ones listed");
+		assertTrue(compiled >= 40, "only " + compiled + " shaders were compiled as 4.10");
+	}
+
+	/** The compiler's message for this text as the stage its name says, for OpenGL, or null when it compiles. */
+	private static String error(String path, String source) {
+		int kind = path.endsWith(".vert") ? shaderc_glsl_vertex_shader : path.endsWith(".frag") ? shaderc_glsl_fragment_shader : shaderc_glsl_compute_shader;
+		long compiler = shaderc_compiler_initialize();
+		long options = shaderc_compile_options_initialize();
+		shaderc_compile_options_set_target_env(options, shaderc_target_env_opengl, shaderc_env_version_opengl_4_5);
+		shaderc_compile_options_set_auto_map_locations(options, true);
+		// (4.10 text has no bindings of its own: the device gives them after linking, and here the compiler does)
+		shaderc_compile_options_set_auto_bind_uniforms(options, true);
+		ByteBuffer sourceBytes = MemoryUtil.memUTF8(source, false), name = MemoryUtil.memUTF8(path), entry = MemoryUtil.memUTF8("main");
+		long result = shaderc_compile_into_spv(compiler, sourceBytes, kind, name, entry, options);
+		try {
+			return shaderc_result_get_compilation_status(result) == shaderc_compilation_status_success ? null : shaderc_result_get_error_message(result);
+		} finally {
+			shaderc_result_release(result);
+			MemoryUtil.memFree(entry);
+			MemoryUtil.memFree(name);
+			MemoryUtil.memFree(sourceBytes);
+			shaderc_compile_options_release(options);
+			shaderc_compiler_release(compiler);
+		}
+	}
+}
