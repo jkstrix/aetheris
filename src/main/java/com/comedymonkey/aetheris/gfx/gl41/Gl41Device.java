@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 
+import org.lwjgl.opengl.ARBTextureBarrier;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -20,6 +21,7 @@ import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL33;
 import org.lwjgl.opengl.GLCapabilities;
+import org.lwjgl.opengl.NVTextureBarrier;
 import org.lwjgl.opengl.NVXGPUMemoryInfo;
 
 import com.comedymonkey.aetheris.gfx.api.BufferBinding;
@@ -49,6 +51,7 @@ import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
 import com.comedymonkey.aetheris.gfx.api.VertexLayoutDesc;
 import com.comedymonkey.aetheris.memory.MemoryBudget;
+import com.comedymonkey.aetheris.memory.MemoryCategory;
 import com.comedymonkey.aetheris.shader.Glsl41;
 
 /**
@@ -67,6 +70,8 @@ import com.comedymonkey.aetheris.shader.Glsl41;
  * paths do not ask for them, and until every path is there the rest of the frame is still drawn.</li>
  * <li><b>Many draws in one call.</b> The draw commands are read on the CPU from this device's copy of the command
  * buffer and each is drawn by itself. A draw whose count is left on the GPU draws nothing.</li>
+ * <li><b>Reading the texture a pass draws into.</b> By the texture barrier where the context has one (an extension, on
+ * most cards and some Macs); where it has none, the pass reads a copy made just before it ({@link #readOwnPixels}).</li>
  * </ul>
  */
 public final class Gl41Device implements GfxDevice {
@@ -80,6 +85,10 @@ public final class Gl41Device implements GfxDevice {
 	private final java.util.Set<String> said = new java.util.HashSet<>();
 	/** The buffers the CPU reads that the GPU has copied into since they were last fetched. */
 	private final List<Buffer> copiedInto = new ArrayList<>();
+	/** A dev switch ({@code -Daetheris.gl41NoBarrier=true}): reads a pass's own pixels by the copy even where the context has a barrier. */
+	private static final boolean NO_BARRIER = Boolean.getBoolean("aetheris.gl41NoBarrier");
+	/** How a pass reads the texture it draws into ({@link #readOwnPixels}): 1 after GL_ARB_texture_barrier, 2 after GL_NV_texture_barrier, 0 from a copy. */
+	private final int textureBarrier;
 
 	public Gl41Device(MemoryBudget budget) {
 		this.budget = budget;
@@ -92,6 +101,12 @@ public final class Gl41Device implements GfxDevice {
 		this.capabilities = new Capabilities("OpenGL " + major + "." + minor + ", used as 4.1", String.valueOf(GL11.glGetString(GL11.GL_VENDOR)),
 			String.valueOf(GL11.glGetString(GL11.GL_RENDERER)), String.valueOf(GL11.glGetString(GL11.GL_VERSION)), false, false, false, false, false, false,
 			gl.OpenGL33 || gl.GL_ARB_timer_query, false, false, false, false, GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE), totalMemory);
+		this.textureBarrier = NO_BARRIER ? 0 : gl.GL_ARB_texture_barrier ? 1 : gl.GL_NV_texture_barrier ? 2 : 0;
+		LOGGER.info("Aetheris - OpenGL (4.1): a pass reads the texture it draws into {}", switch (textureBarrier) {
+			case 1 -> "after GL_ARB_texture_barrier";
+			case 2 -> "after GL_NV_texture_barrier";
+			default -> "from a copy made just before it (the context has no texture barrier" + (NO_BARRIER ? ", or -Daetheris.gl41NoBarrier=true)" : ")");
+		});
 	}
 
 	@Override
@@ -1127,9 +1142,108 @@ public final class Gl41Device implements GfxDevice {
 			GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, ((Buffer) uniforms).id);
 	}
 
-	/** OpenGL 4.1 has no way to say a texture being drawn into may be read: such a read is left to the driver. */
+	/**
+	 * OpenGL 4.1 itself has no way to say a texture being drawn into may be read. The texture barrier, where the context
+	 * has it, is what the 4.6 device calls. Where it has none, the next draw reads a copy of each texture it also draws
+	 * into, made just before it ({@link #readAside}): the same pixels, and no more textures for the shader to read.
+	 */
 	@Override
-	public void readOwnPixels() {}
+	public void readOwnPixels() {
+		switch (textureBarrier) {
+			case 1 -> ARBTextureBarrier.glTextureBarrier();
+			case 2 -> NVTextureBarrier.glTextureBarrierNV();
+			default -> ownPixels = true;
+		}
+	}
+
+	/** Whether {@link #readOwnPixels} was said, without a barrier, and no draw has been made since. */
+	private boolean ownPixels;
+	/** Two framebuffers of this device's own, to copy one texture into another; 0 until wanted. */
+	private int asideFrom, asideTo;
+	/** The copies a draw reads in the place of what it draws into: the textures themselves, kept for the next frame. */
+	private final List<Texture> aside = new ArrayList<>();
+	private int colorAttachments;
+
+	/**
+	 * After {@link #readOwnPixels}, without a barrier, with the draw's target bound and its textures bound: each of those
+	 * textures that is also a colour of the target is copied aside, and the copy is bound in its place. The draw then reads
+	 * what the earlier draws wrote and never the texture it writes.
+	 */
+	private void readAside(List<TextureBinding> textures) {
+		ownPixels = false;
+		int target = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+		if (target == 0)
+			return;
+		if (colorAttachments == 0)
+			colorAttachments = GL11.glGetInteger(GL30.GL_MAX_COLOR_ATTACHMENTS);
+		// (asked of the framebuffer bound, as the frame's own target is not one of this device's)
+		int[] colors = new int[colorAttachments];
+		for (int i = 0; i < colors.length; i++)
+			if (GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0 + i, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) == GL11.GL_TEXTURE)
+				colors[i] = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0 + i, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+		Map<Texture, Texture> copied = new java.util.HashMap<>();
+		for (TextureBinding binding : textures) {
+			Texture source = (Texture) binding.texture();
+			boolean drawn = false;
+			for (int color : colors)
+				drawn |= color == source.id;
+			if (!drawn)
+				continue;
+			Texture copy = copied.get(source);
+			if (copy == null) {
+				copy = asideFor(source, copied.values());
+				copyAside(source, copy, target);
+				copied.put(source, copy);
+			}
+			GL13.glActiveTexture(GL13.GL_TEXTURE0 + binding.unit());
+			GL11.glBindTexture(GL11.GL_TEXTURE_2D, copy.id);
+		}
+	}
+
+	/** A texture of the same size and format as {@code source} that is not one of {@code taken}; one of a size no longer drawn at is let go of. */
+	private Texture asideFor(Texture source, java.util.Collection<Texture> taken) {
+		for (Texture each : aside)
+			if (!taken.contains(each) && each.format == source.format && each.width == source.width && each.height == source.height)
+				return each;
+		aside.removeIf(each -> {
+			boolean stale = !taken.contains(each) && each.format == source.format;
+			if (stale)
+				each.close();
+			return stale;
+		});
+		Texture made = (Texture) createTexture(TextureDesc.of("read aside: " + source.label, source.width, source.height, source.format, MemoryCategory.FRAME));
+		aside.add(made);
+		return made;
+	}
+
+	/** Copies the first level of one texture into another of its size, and puts the draw framebuffer back to {@code target}. */
+	private void copyAside(Texture from, Texture to, int target) {
+		if (asideFrom == 0) {
+			asideFrom = GL30.glGenFramebuffers();
+			asideTo = GL30.glGenFramebuffers();
+		}
+		int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+		// (a copy between framebuffers obeys the scissor box; and with sRGB writing on, it would convert an sRGB texture)
+		boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST), srgb = GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
+		GL11.glDisable(GL11.GL_SCISSOR_TEST);
+		GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
+		GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, asideFrom);
+		GL30.glFramebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, from.id, 0);
+		GL11.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);
+		GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, asideTo);
+		GL30.glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, to.id, 0);
+		GL11.glDrawBuffer(GL30.GL_COLOR_ATTACHMENT0);
+		GL30.glBlitFramebuffer(0, 0, from.width, from.height, 0, 0, to.width, to.height, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+		// (neither keeps hold of a texture that may later be deleted)
+		GL30.glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, 0, 0);
+		GL30.glFramebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, 0, 0);
+		GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, target);
+		GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
+		if (srgb)
+			GL11.glEnable(GL30.GL_FRAMEBUFFER_SRGB);
+		if (scissor)
+			GL11.glEnable(GL11.GL_SCISSOR_TEST);
+	}
 
 	@Override
 	public void blendConstant(float red, float green, float blue, float alpha) {
@@ -1224,6 +1338,8 @@ public final class Gl41Device implements GfxDevice {
 		GL20.glUseProgram(((Program) program).id);
 		GL30.glBindVertexArray(fullscreenLayout);
 		bind(target, textures, uniforms);
+		if (ownPixels)
+			readAside(textures);
 		if (CHECK_SAMPLERS)
 			checkSamplers();
 		if (depth) {
@@ -1260,6 +1376,8 @@ public final class Gl41Device implements GfxDevice {
 		GL20.glUseProgram(own.id);
 		bind((Layout) layout, vertices, indices);
 		bind(target, textures, uniforms);
+		if (ownPixels)
+			readAside(textures);
 		if (CHECK_SAMPLERS)
 			checkSamplers();
 		bindStorage(own, storage, true);
@@ -1326,6 +1444,14 @@ public final class Gl41Device implements GfxDevice {
 		if (fullscreenLayout != 0) {
 			GL30.glDeleteVertexArrays(fullscreenLayout);
 			fullscreenLayout = 0;
+		}
+		for (Texture each : aside)
+			each.close();
+		aside.clear();
+		if (asideFrom != 0) {
+			GL30.glDeleteFramebuffers(asideFrom);
+			GL30.glDeleteFramebuffers(asideTo);
+			asideFrom = asideTo = 0;
 		}
 	}
 
