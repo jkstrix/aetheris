@@ -118,9 +118,9 @@ void main() {
 		return;
 	}
 
-	// the game's thresholds: 0.1 for "cutout", 0.5 for "cutout mipped"
-	if ((vFlags & FLAG_CUTOUT) != 0u && color.a < (noMips ? 0.1 : 0.5))
-		discard;
+	// (nothing is thrown away here: the quads drawn with this shader, the terrain's and the moving structures', are the
+	// game's translucent and tripwire layers, which are never given FLAG_CUTOUT (integration.terrain.McTerrainSource,
+	// sinkFor). Built without discard, the depth test can be made before this shader runs.)
 
 	float fromCamera = fogDistance(vPosition);
 	if (uDebug.y < 0.5) {
