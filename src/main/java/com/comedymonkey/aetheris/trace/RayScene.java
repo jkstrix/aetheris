@@ -683,13 +683,17 @@ final class RayScene {
 		}
 		for (int i = 0; i < FRAMES; i++)
 			toCompact.add(new ArrayList<>());
-		entities = new Shapes("entities'", MASK_ENTITIES, true);
+		// (each split by cells where they are: shapeCells)
+		entities = new Shapes("entities'", MASK_ENTITIES, true, MOST_SHAPE_QUADS, false, shapeCells);
 		// (a block entity's faces are wound as the game draws them, outwards, as the terrain's are; and those drawn otherwise
 		// lately apart from the still ones, where they are kept apart: blockEntitiesSplit)
-		blockEntities = new Shapes("block entities'", MASK_BLOCK_ENTITIES, false, MOST_SHAPE_QUADS, blockEntitiesSplit);
-		blockEntitiesDrawn = blockEntitiesSplit ? new Shapes("drawn block entities'", MASK_BLOCK_ENTITIES, false, MOST_DRAWN_QUADS, true) : null;
+		blockEntities = new Shapes("block entities'", MASK_BLOCK_ENTITIES, false, MOST_SHAPE_QUADS, blockEntitiesSplit, shapeCells);
+		blockEntitiesDrawn = blockEntitiesSplit ? new Shapes("drawn block entities'", MASK_BLOCK_ENTITIES, false, MOST_DRAWN_QUADS, true, shapeCells) : null;
 		// (what Flywheel turns and moves: closed models whose every face stops light, as an entity's do)
-		parts = new Shapes("Flywheel's parts'", MASK_PARTS, true);
+		parts = new Shapes("Flywheel's parts'", MASK_PARTS, true, MOST_SHAPE_QUADS, false, shapeCells);
+		// (the cells' structures, in blocks that hold the largest a set's most quads make; the fast parts below stay in one)
+		long pieceBlock = Math.max(STRUCTURE_BLOCK_BYTES, largestPiece + 255 & ~255L);
+		pieceStructures = shapeCells ? new Slab(pieceBlock, () -> structureBlock("traced light: shapes' cells", pieceBlock), this::giveBack) : null;
 		// (and those of them spinning fast, apart, with their cylinders: LMP20)
 		if (SpinningParts.ON) {
 			fastParts = new Shapes("Flywheel's fast parts'", MASK_MIRRORED_ONLY, true);
@@ -932,6 +936,87 @@ final class RayScene {
 	}
 
 	/**
+	 * Whether the entities', block entities' and Flywheel parts' structures are split by cells of the world (the plan of
+	 * 2026-12-09 in docs/analysis, section 4 item 3): each set's quads put in order by the 16-block cell their first corner
+	 * is in (ShapeCells), and each cell's quads a structure and an instance of their own, built again only where the cell's
+	 * corners are not those it was built from. With one structure a set, boxed round everything within 256 blocks, every
+	 * sun or lamp ray that starts anywhere in that ball went down into all three; tight boxes let the top level pass them
+	 * by. The same vertices, wound the same way, under the same transform, mask and flags; each instance's table entry is a
+	 * set of shapes' and points at its own quads' looks; the lamps' keeping is given the whole set as before. Read once,
+	 * when the tracer is made: {@code -Daetheris.shapeCells=false}, or the dev remote's {@code prop aetheris.shapeCells
+	 * false} and ray tracing switched off and on, keeps one structure a set, as before, to compare.
+	 */
+	private final boolean shapeCells = Boolean.parseBoolean(System.getProperty("aetheris.shapeCells", "true"));
+	/**
+	 * Where the cells' structures are (shapeCells): blocks large enough for any one of them (made with the shapes, in the
+	 * constructor), those that empty out given back but one; null with the switch off.
+	 */
+	private Slab pieceStructures;
+	/**
+	 * How large a cell's structure, its build scratch and its refit scratch are, for each number of quads it is made with
+	 * room for (pieceRoom: powers of two, or a set's most): asked of the card once each.
+	 */
+	private final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<long[]> pieceSizes = new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+	/** The most bytes a cell's structure may take: that of a set's most quads. */
+	private long largestPiece;
+	/** A cell's structure let go of, and the frame it was let go of in: destroyed once no frame in flight can be using it. */
+	private record RetiredPiece(AccelerationStructure structure, int block, long offset, long bytes, int frame) {}
+	private final ArrayDeque<RetiredPiece> retiredPieces = new ArrayDeque<>();
+	/** How many cells' structures are built in one call (each with its own stretch of the shapes' scratch). */
+	private static final int PIECES_A_CALL = 32;
+
+	/** One cell's quads of a set of shapes, in a structure of their own (shapeCells). */
+	private static final class Piece {
+		final long key;
+		/** Where its quads are in the set's order by cells, as last put in order, and how many. */
+		int first, quads;
+		/** How many quads its structure has room for, and where the structure is in pieceStructures. */
+		int room, block;
+		long offset, bytes;
+		AccelerationStructure structure;
+		long address;
+		/** Whether its next build may be a refit (what is where is told by how many quads it has). */
+		final Refits refits;
+		/** The putting in order it was last found in. */
+		long seen;
+
+		Piece(long key, boolean refit) {
+			this.key = key;
+			refits = new Refits(refit, FULL_BUILD_EVERY);
+		}
+	}
+
+	/**
+	 * How many quads a cell's structure is made with room for, to hold {@code quads}: the next power of two from 64, no
+	 * more than {@code most}. A structure built for that many holds any build of fewer (the card's sizes are for at most
+	 * so many), so a cell that grows a little is built again in place.
+	 */
+	static int pieceRoom(int quads, int most) {
+		return Math.min(Math.max(Integer.highestOneBit(Math.max(quads, 64) - 1) << 1, 64), most);
+	}
+
+	/**
+	 * The most cells each of {@code sets} sets of shapes may be put in, with {@code spare} instances of the top level that
+	 * nothing else would use (buildShapes): a share each, no more than ShapeCells.MOST_CELLS, and never less than one.
+	 */
+	static int cellRoom(int spare, int sets) {
+		return Math.min(Math.max(spare / sets, 1), ShapeCells.MOST_CELLS);
+	}
+
+	/** Whether a cell's structure with room for {@code room} quads is to be made again for {@code quads}: too small, or four times too large. */
+	static boolean pieceRemade(int room, int quads, int most) {
+		return room < quads || room > 4 * pieceRoom(quads, most);
+	}
+
+	/** A cell's structure let go of: destroyed FRAMES frames on (frameBegins), when no frame in flight can be using it. */
+	private void retire(Piece piece) {
+		if (piece.structure != null)
+			retiredPieces.add(new RetiredPiece(piece.structure, piece.block, piece.offset, piece.bytes, frame));
+		piece.structure = null;
+		piece.address = 0;
+	}
+
+	/**
 	 * Shapes given as bare corners (setEntities, setBlockEntities): one bottom-level structure, built again whenever they
 	 * are given anew, from a region of GPU memory for each frame in flight; placed where they were taken relative to where
 	 * the camera is now, in a bit of the mask of their own. Rays that only ask whether the light is stopped meet them.
@@ -941,6 +1026,9 @@ final class RayScene {
 	 * <p>
 	 * Given anew with as many quads as when last built, they are refitted rather than built in full (review RT-A2:
 	 * shapesRefit), but every {@link #FULL_BUILD_EVERY}th time.
+	 * <p>
+	 * Split by cells (shapeCells), the one structure is one a cell instead (Piece), each refitted or built in full by the
+	 * same rule, and only where its cell's corners have changed.
 	 */
 	private final class Shapes {
 		final int mask;
@@ -968,6 +1056,7 @@ final class RayScene {
 		final boolean twoSided;
 		/** Their corners as last given, in ordinary memory, until they are built; and where the next are put first, where they keep the same. */
 		long scratch, spare;
+		/** Their one structure and its memory; null where they are split by cells (cells). */
 		final Buffer vertices, storage;
 		final AccelerationStructure structure;
 		final long verticesAt, verticesAddress, structureAddress;
@@ -978,6 +1067,24 @@ final class RayScene {
 		double anchorX, anchorY, anchorZ;
 		/** How many times they were given anew as they were, and not built again (keepsSame), since this was last asked. */
 		int givenSame;
+		/**
+		 * Whether they are split by cells (shapeCells): their quads put in order by cells (ShapeCells), that order being the
+		 * one in their frame regions and their looks, and each cell a structure and an instance of its own (Piece).
+		 */
+		final boolean cells;
+		final String label;
+		final ShapeCells bucketing;
+		/** Their corners in the cells' order as last put in order, and as put in order the time before (to compare each cell with). */
+		long ordered, lastOrdered;
+		/** Each cell's structure, by its key; and this frame's, in the cells' order, which is the order they are placed in. */
+		final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Piece> pieces;
+		Piece[] placedPieces = new Piece[0];
+		int pieceCount;
+		long bucketings;
+		/** Since this was last asked (refitStats): cells' structures built in full, refitted, and left as they were though the set was put in order again. */
+		int piecesFull, piecesRefit, piecesKept;
+		/** The most cells they may be put in this frame (cellRoom in buildShapes): one where the top level has no room to spare. */
+		int cellRoom = ShapeCells.MOST_CELLS;
 
 		/**
 		 * @param twoSided whether every face stops every ray, whichever way it is wound. If not, rays that leave by the
@@ -986,22 +1093,29 @@ final class RayScene {
 		 *                 every face counted its own head stopped all of it. Rays from the sun count every face either way.
 		 */
 		Shapes(String label, int mask, boolean twoSided) {
-			this(label, mask, twoSided, MOST_SHAPE_QUADS, false);
+			this(label, mask, twoSided, MOST_SHAPE_QUADS, false, false);
 		}
 
 		/**
 		 * @param mostQuads the most quads they may have
 		 * @param keepsSame whether given anew as they were they are not built again (see {@link #keepsSame})
+		 * @param cells     whether they are split by cells (see {@link #cells})
 		 */
-		Shapes(String label, int mask, boolean twoSided, int mostQuads, boolean keepsSame) {
+		Shapes(String label, int mask, boolean twoSided, int mostQuads, boolean keepsSame, boolean cells) {
 			this.mask = mask;
 			this.twoSided = twoSided;
 			this.mostQuads = mostQuads;
 			this.keepsSame = keepsSame;
+			this.cells = cells;
+			this.label = label;
 			long bytes = (long) mostQuads * 4 * SHAPE_VERTEX_BYTES;
 			scratch = MemoryUtil.nmemAlloc(bytes);
 			spare = keepsSame ? MemoryUtil.nmemAlloc(bytes) : 0;
 			lookScratch = MemoryUtil.nmemAlloc((long) mostQuads * ShapeLooks.BYTES);
+			bucketing = cells ? new ShapeCells() : null;
+			pieces = cells ? new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>() : null;
+			ordered = cells ? MemoryUtil.nmemAlloc(bytes) : 0;
+			lastOrdered = cells ? MemoryUtil.nmemAlloc(bytes) : 0;
 			// (read by the lamps' keeping too, by address: LampKeeping marks the shapes' quads in its grid)
 			vertices = buffer("traced light: " + label + " corners", bytes * FRAMES, USE_BUILD_INPUT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
 			verticesAt = vertices.mappedAddress();
@@ -1015,13 +1129,36 @@ final class RayScene {
 				VkAccelerationStructureBuildGeometryInfoKHR.Buffer build = buildInfo(stack, geometry(stack, 0, mostQuads));
 				VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
 				vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, build.get(0), stack.ints(mostQuads * 2), sizes);
-				storage = buffer("traced light: " + label + " structure", sizes.accelerationStructureSize(),
-					VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
-				// (a refit's scratch as well as a full build's)
+				// (a refit's scratch as well as a full build's: a cell's, for no more quads, needs no more)
 				shapesScratchFor(Math.max(sizes.buildScratchSize(), sizes.updateScratchSize()));
-				structure = vulkan.createAccelerationStructure("traced light: " + label + " structure", storage, 0, sizes.accelerationStructureSize(), false);
-				structureAddress = structure.address();
+				if (cells) {
+					// (their cells' structures are made as they come, in pieceStructures, whose blocks hold the largest: the sizes
+					// for every room a cell's structure may be made with asked of the card now, and the scratch made to hold any)
+					for (int room = 64; room <= mostQuads; room = room < mostQuads ? Math.min(room * 2, mostQuads) : room + 1) {
+						if (pieceSizes.containsKey(room))
+							continue;
+						VkAccelerationStructureBuildSizesInfoKHR piece = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
+						vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, buildInfo(stack, geometry(stack, 0, room)).get(0),
+							stack.ints(room * 2), piece);
+						pieceSizes.put(room, new long[] {piece.accelerationStructureSize(), piece.buildScratchSize(), piece.updateScratchSize()});
+						largestPiece = Math.max(largestPiece, piece.accelerationStructureSize());
+						shapesScratchFor(Math.max(piece.buildScratchSize(), piece.updateScratchSize()));
+					}
+					storage = null;
+					structure = null;
+					structureAddress = 0;
+				} else {
+					storage = buffer("traced light: " + label + " structure", sizes.accelerationStructureSize(),
+						VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
+					structure = vulkan.createAccelerationStructure("traced light: " + label + " structure", storage, 0, sizes.accelerationStructureSize(), false);
+					structureAddress = structure.address();
+				}
 			}
+		}
+
+		/** The flags their structures are built with: for a fast build, allowing refits where they may be refitted. */
+		private int buildFlags() {
+			return VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | (refits.on() ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : 0);
 		}
 
 		private VkAccelerationStructureGeometryKHR.Buffer geometry(MemoryStack stack, int slot, int quadCount) {
@@ -1041,7 +1178,7 @@ final class RayScene {
 		private VkAccelerationStructureBuildGeometryInfoKHR.Buffer buildInfo(MemoryStack stack, VkAccelerationStructureGeometryKHR.Buffer geometry) {
 			return VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack).sType$Default()
 				.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
-				.flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | (refits.on() ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : 0))
+				.flags(buildFlags())
 				.mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
 				.pGeometries(geometry)
 				.geometryCount(1);
@@ -1099,6 +1236,16 @@ final class RayScene {
 				changed = true;
 		}
 
+		/**
+		 * Where they are split by cells: the most cells they may be in this frame. With more than that now, they are put in
+		 * order again from the corners last given (the same quads), in fewer and larger cells, or one.
+		 */
+		void cellRoom(int most) {
+			cellRoom = most;
+			if (cells && pieceCount > most)
+				changed = true;
+		}
+
 		/** Builds the structure again from what was last given, if they have been given anew since it was last built. */
 		void build(VkCommandBuffer commandBuffer, MemoryStack stack, int slot) {
 			if (!changed) {
@@ -1110,6 +1257,10 @@ final class RayScene {
 			quadsBuilt = quads;
 			looksBuilt = looksGiven;
 			maskBuilt = maskGiven;
+			if (cells) {
+				buildCells(commandBuffer, stack, slot);
+				return;
+			}
 			if (quads == 0) {
 				// (not built, and not placed: whatever comes next is built in full)
 				refits.forget();
@@ -1137,9 +1288,151 @@ final class RayScene {
 				null, null);
 		}
 
+		/**
+		 * Split by cells (cells): the quads put in order by cells (ShapeCells), that order copied whole into this frame's
+		 * region (where the builds read it, and the lamps' keeping after), and each cell's structure built again where the
+		 * cell's corners are not those its structure was built from, the rest left as they are: a structure holds no
+		 * reference to the vertices it was built from, and its quads in the region are the same bytes. A cell no longer
+		 * there has its structure let go of; one that does not fit its structure, or rattles about in one far too large, is
+		 * given another (retire). The builds go a few dozen to a call, each with a stretch of the shapes' scratch of its own,
+		 * and the next call, which may use the same stretches, waits for the one before.
+		 */
+		private void buildCells(VkCommandBuffer commandBuffer, MemoryStack stack, int slot) {
+			bucketings++;
+			bucketing.bucket(scratch, quads, cellRoom);
+			bucketing.gather(scratch, ordered, ShapeCells.QUAD_BYTES);
+			long region = (long) slot * mostQuads * 4 * SHAPE_VERTEX_BYTES;
+			if (quads > 0)
+				MemoryUtil.memCopy(ordered, verticesAt + region, (long) quads * ShapeCells.QUAD_BYTES);
+			builtSlot = slot;
+			int cellCount = bucketing.cells;
+			if (placedPieces.length < cellCount)
+				placedPieces = new Piece[Math.max(cellCount, placedPieces.length * 2)];
+			int[] building = new int[cellCount];
+			int toBuild = 0;
+			for (int cell = 0; cell < cellCount; cell++) {
+				long key = bucketing.keys[cell];
+				int first = bucketing.firsts[cell], count = bucketing.quads[cell];
+				Piece piece = pieces.get(key);
+				// (the very bytes its structure was built from, at its place in the last order: left as it is)
+				boolean same = piece != null && piece.structure != null && piece.quads == count
+					&& ShapeRuns.same(lastOrdered + (long) piece.first * ShapeCells.QUAD_BYTES, ordered + (long) first * ShapeCells.QUAD_BYTES, (long) count * ShapeCells.QUAD_BYTES);
+				if (piece == null) {
+					piece = new Piece(key, refits.on());
+					pieces.put(key, piece);
+				}
+				piece.first = first;
+				piece.quads = count;
+				piece.seen = bucketings;
+				placedPieces[cell] = piece;
+				if (same)
+					piecesKept++;
+				else
+					building[toBuild++] = cell;
+			}
+			for (int i = cellCount; i < pieceCount; i++)
+				placedPieces[i] = null;
+			pieceCount = cellCount;
+			// (cells no longer there: their structures let go of)
+			for (var each = pieces.values().iterator(); each.hasNext();) {
+				Piece piece = each.next();
+				if (piece.seen != bucketings) {
+					retire(piece);
+					each.remove();
+				}
+			}
+			long was = lastOrdered;
+			lastOrdered = ordered;
+			ordered = was;
+			if (toBuild == 0)
+				return;
+			try (MemoryStack inner = stack.push()) {
+				VkAccelerationStructureGeometryKHR.Buffer geometries = VkAccelerationStructureGeometryKHR.calloc(PIECES_A_CALL, inner);
+				VkAccelerationStructureBuildGeometryInfoKHR.Buffer infos = VkAccelerationStructureBuildGeometryInfoKHR.calloc(PIECES_A_CALL, inner);
+				VkAccelerationStructureBuildRangeInfoKHR.Buffer ranges = VkAccelerationStructureBuildRangeInfoKHR.calloc(PIECES_A_CALL, inner);
+				PointerBuffer rangePointers = inner.mallocPointer(PIECES_A_CALL);
+				int inCall = 0;
+				long scratchUsed = 0;
+				for (int i = 0; i < toBuild; i++) {
+					Piece piece = placedPieces[building[i]];
+					if (piece.structure == null || pieceRemade(piece.room, piece.quads, mostQuads)) {
+						retire(piece);
+						piece.room = pieceRoom(piece.quads, mostQuads);
+						long[] sizes = pieceSizes.get(piece.room);
+						long[] at = pieceStructures.allocate(sizes[0]);
+						piece.block = (int) at[0];
+						piece.offset = at[1];
+						piece.bytes = sizes[0];
+						piece.structure = vulkan.createAccelerationStructure("traced light: a cell of " + label, pieceStructures.block(piece.block), piece.offset, piece.bytes,
+							false);
+						piece.address = piece.structure.address();
+						// (a structure made anew is built in full)
+						piece.refits.forget();
+					}
+					layout[0] = piece.quads;
+					boolean refit = piece.refits.mayRefit(layout, 1);
+					long[] sizes = pieceSizes.get(piece.room);
+					long need = (refit ? sizes[2] : sizes[1]) + 255 & ~255L;
+					if (inCall == PIECES_A_CALL || inCall > 0 && scratchUsed + need > shapesScratchBytes) {
+						buildPieces(commandBuffer, inner, infos, rangePointers, inCall);
+						inCall = 0;
+						scratchUsed = 0;
+					}
+					VkAccelerationStructureGeometryKHR geometry = geometries.get(inCall).sType$Default()
+						.geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR)
+						.flags(VK_GEOMETRY_OPAQUE_BIT_KHR);
+					geometry.geometry().triangles().sType$Default()
+						.vertexFormat(VK_FORMAT_R32G32B32_SFLOAT)
+						.vertexStride(SHAPE_VERTEX_BYTES)
+						.maxVertex(piece.quads * 4 - 1)
+						.indexType(VK_INDEX_TYPE_UINT32);
+					geometry.geometry().triangles().vertexData().deviceAddress(verticesAddress + region + (long) piece.first * ShapeCells.QUAD_BYTES);
+					geometry.geometry().triangles().indexData().deviceAddress(indicesAddress);
+					VkAccelerationStructureBuildGeometryInfoKHR info = infos.get(inCall).sType$Default()
+						.type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
+						.flags(buildFlags())
+						.mode(refit ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
+						.srcAccelerationStructure(refit ? piece.structure.handle() : VK_NULL_HANDLE)
+						.dstAccelerationStructure(piece.structure.handle())
+						.pGeometries(VkAccelerationStructureGeometryKHR.create(geometries.address(inCall), 1))
+						.geometryCount(1);
+					info.scratchData().deviceAddress(shapesScratchAddress + scratchUsed);
+					ranges.get(inCall).primitiveCount(piece.quads * 2).primitiveOffset(0).firstVertex(0).transformOffset(0);
+					rangePointers.put(inCall, ranges.address(inCall));
+					inCall++;
+					scratchUsed += need;
+					if (refit)
+						piecesRefit++;
+					else
+						piecesFull++;
+					// (built again in place, or another: the top level's box round it is out of date, tlasKeep)
+					nearBuilds++;
+				}
+				buildPieces(commandBuffer, inner, infos, rangePointers, inCall);
+			}
+		}
+
+		/** Records one call of cells' builds, and has what comes after (the next call, the next set, the top level) wait for it. */
+		private void buildPieces(VkCommandBuffer commandBuffer, MemoryStack stack, VkAccelerationStructureBuildGeometryInfoKHR.Buffer infos, PointerBuffer rangePointers,
+			int count) {
+			if (count == 0)
+				return;
+			vkCmdBuildAccelerationStructuresKHR(commandBuffer, VkAccelerationStructureBuildGeometryInfoKHR.create(infos.address(), count),
+				MemoryUtil.memPointerBuffer(rangePointers.address(), count));
+			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0,
+				VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR)
+					.dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR),
+				null, null);
+		}
+
 		/** Whether they have a structure to be placed this frame (asked once they have been built for it: see trace). */
 		boolean placeable() {
-			return quadsBuilt > 0;
+			return cells ? pieceCount > 0 : quadsBuilt > 0;
+		}
+
+		/** How many instances they take this frame: one, or one a cell where they are split by cells; none with nothing built. */
+		int instances() {
+			return cells ? pieceCount : quadsBuilt > 0 ? 1 : 0;
 		}
 
 		/**
@@ -1163,7 +1456,11 @@ final class RayScene {
 			if (quadsBuilt == 0 || !looksBuilt)
 				return;
 			long region = (long) slot * mostQuads * ShapeLooks.BYTES;
-			MemoryUtil.memCopy(lookScratch, looksAt + region, (long) quadsBuilt * ShapeLooks.BYTES);
+			// (split by cells, in the cells' order, as the corners are: the quads given since, if any, are the same quads)
+			if (cells)
+				bucketing.gather(lookScratch, looksAt + region, ShapeLooks.BYTES);
+			else
+				MemoryUtil.memCopy(lookScratch, looksAt + region, (long) quadsBuilt * ShapeLooks.BYTES);
 			looksThisFrame = looksAddress + region;
 		}
 
@@ -1171,26 +1468,64 @@ final class RayScene {
 		 * Puts them in this frame's top-level structure as instance {@code count}, with their entry in the table beside
 		 * them: marked as shapes (SHAPE_ENTRY), and where this frame's rays find how they look (0 where that is not known).
 		 * Rays that ask only whether the light is stopped never read it: their geometry is opaque and never asked about.
+		 * <p>
+		 * Split by cells, each cell is an instance, from {@code count} on in the cells' order, under the same transform,
+		 * mask and flags, its entry pointing at its own quads' looks (a ray's primitive is counted from the cell's first
+		 * quad); and what is where in the top level (worldLayout) is told how many there are and which cells.
 		 *
-		 * @return whether they were put there
+		 * @return how many instances they were put in
 		 */
-		boolean place(VkAccelerationStructureInstanceKHR.Buffer placed, int count, double cameraX, double cameraY, double cameraZ) {
-			if (quadsBuilt == 0 || count >= MOST_INSTANCES)
-				return false;
-			shapeEntry(tableScratch + (long) count * TABLE_ENTRY_BYTES, looksThisFrame);
+		int place(VkAccelerationStructureInstanceKHR.Buffer placed, int count, double cameraX, double cameraY, double cameraZ) {
+			if (!cells) {
+				if (quadsBuilt == 0 || count >= MOST_INSTANCES)
+					return 0;
+				placeOne(placed, count, looksThisFrame, structureAddress, cameraX, cameraY, cameraZ);
+				return 1;
+			}
+			int n = 0;
+			for (; n < pieceCount && count + n < MOST_INSTANCES; n++) {
+				Piece piece = placedPieces[n];
+				placeOne(placed, count + n, looksThisFrame == 0 ? 0 : looksThisFrame + (long) piece.first * ShapeLooks.BYTES, piece.address, cameraX, cameraY, cameraZ);
+			}
+			layoutPut(n);
+			for (int i = 0; i < n; i++)
+				layoutPut(placedPieces[i].key);
+			return n;
+		}
+
+		private void placeOne(VkAccelerationStructureInstanceKHR.Buffer placed, int count, long looksAt, long reference, double cameraX, double cameraY, double cameraZ) {
+			shapeEntry(tableScratch + (long) count * TABLE_ENTRY_BYTES, looksAt);
 			VkAccelerationStructureInstanceKHR instance = placed.get(count);
 			MemoryUtil.memSet(instance.address(), 0, VkAccelerationStructureInstanceKHR.SIZEOF);
 			instance.transform()
 				.matrix(0, 1).matrix(3, (float) (anchorX - cameraX))
 				.matrix(5, 1).matrix(7, (float) (anchorY - cameraY))
 				.matrix(10, 1).matrix(11, (float) (anchorZ - cameraZ));
-			instance.instanceCustomIndex(count).mask(maskBuilt).flags(twoSided ? VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR : 0).accelerationStructureReference(structureAddress);
-			return true;
+			instance.instanceCustomIndex(count).mask(maskBuilt).flags(twoSided ? VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR : 0).accelerationStructureReference(reference);
+		}
+
+		/** How many bytes of pieceStructures their cells' structures take. */
+		long piecesHeld() {
+			long held = 0;
+			if (cells)
+				for (Piece piece : pieces.values())
+					if (piece.structure != null)
+						held += piece.bytes + 255 & ~255L;
+			return held;
 		}
 
 		void close() {
-			// (the buffers are closed with the rest of the tracer's)
-			structure.close();
+			// (the buffers are closed with the rest of the tracer's, pieceStructures' blocks too)
+			if (structure != null)
+				structure.close();
+			if (cells) {
+				for (Piece piece : pieces.values())
+					if (piece.structure != null)
+						piece.structure.close();
+				pieces.clear();
+				MemoryUtil.nmemFree(ordered);
+				MemoryUtil.nmemFree(lastOrdered);
+			}
 			MemoryUtil.nmemFree(scratch);
 			if (spare != 0)
 				MemoryUtil.nmemFree(spare);
@@ -1569,6 +1904,14 @@ final class RayScene {
 			destroyBlock(retiredBlocks.pollFirst());
 		while (!outsized.isEmpty() && frame - outsized.peekFirst().frame() >= FRAMES)
 			giveBack(outsized.pollFirst().buffer());
+		// (and the shapes' cells' structures let go of, and their room in pieceStructures: shapeCells)
+		while (!retiredPieces.isEmpty() && frame - retiredPieces.peekFirst().frame() >= FRAMES) {
+			RetiredPiece piece = retiredPieces.pollFirst();
+			piece.structure().close();
+			pieceStructures.free(piece.block(), piece.offset(), piece.bytes());
+		}
+		if (pieceStructures != null)
+			pieceStructures.trim(1);
 		// (blocks of structures that have emptied, as compacted copies take the first builds' places, go back to the card)
 		builtStructures.trim(1);
 		compactedStructures.trim(1);
@@ -1616,6 +1959,20 @@ final class RayScene {
 
 	/** Builds the shapes' structures given anew since they were last built, into this frame's region (Shapes.build). */
 	void buildShapes(VkCommandBuffer commandBuffer, MemoryStack stack, int slot) {
+		if (shapeCells) {
+			// Split by cells, the sets take no room in the top level that the sections, far terrain's patches and the moving
+			// structures would have had with one instance a set: what they may take is shared between them, and where that is
+			// less than one each they are one each, as they were. The books are as this frame places them (their builds are
+			// recorded before this), and each is counted at the most it may place.
+			int sets = blockEntitiesDrawn != null ? 4 : 3;
+			int spare = MOST_INSTANCES - sections.builtCount() - moving.builtCount() - Math.max(far.builtCount(), farRun.count()) - (fastParts != null ? 1 : 0);
+			int each = cellRoom(spare, sets);
+			entities.cellRoom(each);
+			blockEntities.cellRoom(each);
+			if (blockEntitiesDrawn != null)
+				blockEntitiesDrawn.cellRoom(each);
+			parts.cellRoom(each);
+		}
 		entities.build(commandBuffer, stack, slot);
 		blockEntities.build(commandBuffer, stack, slot);
 		if (blockEntitiesDrawn != null)
@@ -1665,8 +2022,9 @@ final class RayScene {
 		// terrain's patches, nearest first, have whatever room the sections leave: at the limit they are farther than any
 		// section, and go first. They used to be placed in the order of a hash map, the shapes last, so the entities' one
 		// instance was the one that went. (Which comes first in the instance buffer has nothing to do with which has room.)
-		int shapes = (entities.placeable() ? 1 : 0) + (blockEntities.placeable() ? 1 : 0) + (blockEntitiesDrawn != null && blockEntitiesDrawn.placeable() ? 1 : 0)
-			+ (parts.placeable() ? 1 : 0) + (fastParts != null && fastParts.placeable() ? 1 : 0);
+		// (one a cell where they are split by cells: shapeCells, which takes no room the rest would have had)
+		int shapes = entities.instances() + blockEntities.instances() + (blockEntitiesDrawn != null ? blockEntitiesDrawn.instances() : 0) + parts.instances()
+			+ (fastParts != null ? fastParts.instances() : 0);
 		placeRoom = roomForSections(shapes, 0);
 		int movingPlaced = Math.min(movingShown(), placeRoom);
 		it.unimi.dsi.fastutil.longs.LongOpenHashSet out = sectionsLeftOut(roomForSections(shapes, movingPlaced), cameraBlockX >> 4, cameraBlockY >> 4,
@@ -1694,27 +2052,28 @@ final class RayScene {
 		});
 		count = placedCount;
 		// the entities, the block entities and Flywheel's parts, placed where they were taken relative to where the camera is now
-		int shapesPlaced = 0;
-		if (entities.place(placed, count, cameraX, cameraY, cameraZ)) {
-			count++;
+		// (split by cells, each set's cells are told to worldLayout after the moving structures' keys, as they are placed)
+		int shapesPlaced = 0, n;
+		if ((n = entities.place(placed, count, cameraX, cameraY, cameraZ)) > 0) {
+			count += n;
 			shapesPlaced |= 1;
 		}
-		if (blockEntities.place(placed, count, cameraX, cameraY, cameraZ)) {
-			count++;
+		if ((n = blockEntities.place(placed, count, cameraX, cameraY, cameraZ)) > 0) {
+			count += n;
 			shapesPlaced |= 2;
 		}
 		// (the block entities drawn lately, where they are kept apart: right after the still ones)
-		if (blockEntitiesDrawn != null && blockEntitiesDrawn.place(placed, count, cameraX, cameraY, cameraZ)) {
-			count++;
+		if (blockEntitiesDrawn != null && (n = blockEntitiesDrawn.place(placed, count, cameraX, cameraY, cameraZ)) > 0) {
+			count += n;
 			shapesPlaced |= 16;
 		}
-		if (parts.place(placed, count, cameraX, cameraY, cameraZ)) {
-			count++;
+		if ((n = parts.place(placed, count, cameraX, cameraY, cameraZ)) > 0) {
+			count += n;
 			shapesPlaced |= 4;
 		}
 		// (and the parts spinning fast, seen in mirrors alone, with their cylinders: LMP20)
-		if (fastParts != null && fastParts.place(placed, count, cameraX, cameraY, cameraZ)) {
-			count++;
+		if (fastParts != null && (n = fastParts.place(placed, count, cameraX, cameraY, cameraZ)) > 0) {
+			count += n;
 			shapesPlaced |= 8;
 		}
 		placeSpinners(slot, cameraX, cameraY, cameraZ);
@@ -1862,8 +2221,8 @@ final class RayScene {
 
 	/**
 	 * How many instances of a top-level structure are left for sections once the shapes (the entities, the block entities,
-	 * in two where they are kept apart, and Flywheel's parts, one instance each when they have any) and the moving
-	 * structures placed have theirs.
+	 * in two where they are kept apart, and Flywheel's parts, one instance each when they have any, or one a cell where
+	 * they are split by cells) and the moving structures placed have theirs.
 	 */
 	static int roomForSections(int shapes, int movingPlaced) {
 		return Math.max(MOST_INSTANCES - shapes - movingPlaced, 0);
@@ -2697,8 +3056,17 @@ final class RayScene {
 			sets.add(blockEntitiesDrawn);
 		if (fastParts != null)
 			sets.add(fastParts);
+		// (split by cells, a set's builds are its cells': shapeCells)
+		int cellsKept = 0;
+		long cellsHeld = 0;
 		for (Shapes set : sets) {
 			int[] counts = set.refits.takeCounts();
+			if (set.cells) {
+				counts = new int[] {set.piecesFull, set.piecesRefit};
+				cellsKept += set.piecesKept;
+				cellsHeld += set.piecesHeld();
+				set.piecesFull = set.piecesRefit = set.piecesKept = 0;
+			}
 			shapes[0] += counts[0];
 			shapes[1] += counts[1];
 			if (set == blockEntities)
@@ -2706,6 +3074,12 @@ final class RayScene {
 			else if (set == blockEntitiesDrawn)
 				drawn = counts;
 		}
+		String cells = !shapeCells ? "; shapes in one structure a set (cells off)"
+			: String.format(Locale.ROOT,
+				"; shapes split by cells: %,d placed now (entities %,d, block entities %,d and %,d, Flywheel's parts %,d), %,d left as they were where a set was given anew, %,d KB of structures in %,d KB held",
+				entities.instances() + blockEntities.instances() + (blockEntitiesDrawn != null ? blockEntitiesDrawn.instances() : 0) + parts.instances(), entities.instances(),
+				blockEntities.instances(), blockEntitiesDrawn != null ? blockEntitiesDrawn.instances() : 0, parts.instances(), cellsKept, cellsHeld >> 10,
+				pieceStructures.held() >> 10);
 		if (blockEntitiesDrawn != null) {
 			stillSame = blockEntities.givenSame;
 			drawnSame = blockEntitiesDrawn.givenSame;
@@ -2719,9 +3093,9 @@ final class RayScene {
 		int[] far = farRefits.takeCounts();
 		int farKept = farRefits.takeKept();
 		return String.format(Locale.ROOT,
-			"; top level built in full %d times, refitted %d times and kept as it was %d times%s; shapes' structures built in full %d times and refitted %d times%s%s%s",
+			"; top level built in full %d times, refitted %d times and kept as it was %d times%s; shapes' structures built in full %d times and refitted %d times%s%s%s%s",
 			world[0], world[1], worldKept, worldRefits.on() ? worldRefits.keeps() ? "" : " (keeping off)" : " (refitting off)", shapes[0], shapes[1],
-			shapesRefit ? "" : " (refitting off)", apart,
+			shapesRefit ? "" : " (refitting off)", cells, apart,
 			farTopLevel ? String.format(Locale.ROOT, "; far terrain's top level built in full %d times, refitted %d times and kept as it was %d times%s", far[0], far[1],
 				farKept, farRefits.on() ? farRefits.keeps() ? "" : " (keeping off)" : " (refitting off)") : "");
 	}
@@ -2778,6 +3152,10 @@ final class RayScene {
 		parts.close();
 		if (fastParts != null)
 			fastParts.close();
+		// (the cells' structures let go of and not yet destroyed: their blocks close with the rest of the buffers)
+		for (RetiredPiece piece : retiredPieces)
+			piece.structure().close();
+		retiredPieces.clear();
 		MemoryUtil.nmemFree(instancesScratch);
 		MemoryUtil.nmemFree(tableScratch);
 		sectionRun.close();
