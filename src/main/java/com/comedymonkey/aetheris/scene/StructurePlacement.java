@@ -84,4 +84,27 @@ public final class StructurePlacement {
 		into[1] = (-(d * i - f * g) * px + (a * i - c * g) * py - (a * f - c * d) * pz) * inv;
 		into[2] = ((d * h - e * g) * px - (a * h - b * g) * py + (a * e - b * d) * pz) * inv;
 	}
+
+	/**
+	 * Whether any point of a box of the structure (its least and greatest corner, in its own blocks), as it is placed in the
+	 * world, may be within {@code reach} of a place: the box round its eight corners, so placed, is tested. A box whose
+	 * numbers are not numbers may reach.
+	 */
+	public static boolean boxMayReach(double[] placement, double lowX, double lowY, double lowZ, double highX, double highY, double highZ, double x, double y,
+		double z, double reach) {
+		double[] corner = new double[3];
+		double fromX = Double.POSITIVE_INFINITY, fromY = Double.POSITIVE_INFINITY, fromZ = Double.POSITIVE_INFINITY;
+		double toX = Double.NEGATIVE_INFINITY, toY = Double.NEGATIVE_INFINITY, toZ = Double.NEGATIVE_INFINITY;
+		for (int c = 0; c < 8; c++) {
+			apply(placement, (c & 1) == 0 ? lowX : highX, (c & 2) == 0 ? lowY : highY, (c & 4) == 0 ? lowZ : highZ, corner);
+			fromX = Math.min(fromX, corner[0]);
+			fromY = Math.min(fromY, corner[1]);
+			fromZ = Math.min(fromZ, corner[2]);
+			toX = Math.max(toX, corner[0]);
+			toY = Math.max(toY, corner[1]);
+			toZ = Math.max(toZ, corner[2]);
+		}
+		double dx = Math.max(Math.max(fromX - x, x - toX), 0), dy = Math.max(Math.max(fromY - y, y - toY), 0), dz = Math.max(Math.max(fromZ - z, z - toZ), 0);
+		return !(dx * dx + dy * dy + dz * dz > reach * reach);
+	}
 }

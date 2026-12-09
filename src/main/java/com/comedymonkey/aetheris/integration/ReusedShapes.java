@@ -68,6 +68,8 @@ final class ReusedShapes {
 		/** Where it was and which way it faced (degrees, as the game turns its model) when its quads were last written down; NaN for not known. */
 		double placedX = Double.NaN, placedY, placedZ;
 		float placedYaw;
+		/** The placement of the sub-level it stands in when it was last drawn (a copy), or null for one in the world itself. */
+		double[] placedBy;
 	}
 
 	private final ShapeWriter writer;
@@ -85,6 +87,8 @@ final class ReusedShapes {
 	private boolean drawingStill, stillComparable;
 	private double drawingX, drawingY, drawingZ;
 	private float drawingYaw;
+	/** The placement of the sub-level the thing being drawn stands in (the caller's array, copied when it is drawn), or null. */
+	private double[] drawingPlacement;
 	private long drawingChanges;
 	/** How many things the capture drew, copied, tried (also drawn) and moved: for measuring and the engine's report. */
 	private int drawn, copied, tried, moved;
@@ -272,6 +276,7 @@ final class ReusedShapes {
 		entry.placedY = y;
 		entry.placedZ = z;
 		entry.placedYaw = yaw;
+		entry.placedBy = null;
 		entry.mark = MOVED;
 		entry.steadyTick = Long.MIN_VALUE;
 		entry.still = false;
@@ -310,13 +315,25 @@ final class ReusedShapes {
 	 * @return whether its quads were copied (and it is not to be drawn)
 	 */
 	boolean reuseStill(Object key, long changes, boolean drawAnyway, double x, double y, double z) {
+		return reuseStill(key, changes, drawAnyway, x, y, z, null);
+	}
+
+	/**
+	 * As {@link #reuseStill(Object, long, boolean, double, double, double)}, for a thing that stands in a sub-level (one of
+	 * Sable's), at {@code x, y, z} of its plot: copied only while the sub-level's placement is, number for number, what it
+	 * was when the thing was last drawn.
+	 *
+	 * @param placement the sub-level's placement (scene.StructurePlacement), kept unchanged by the caller until it has
+	 *                  called {@link #drawn} or {@link #failed}, and copied then; null for a thing in the world itself
+	 */
+	boolean reuseStill(Object key, long changes, boolean drawAnyway, double x, double y, double z, double[] placement) {
 		Entry entry = entry(key);
 		if (!drawAnyway && entry.omitted && entry.capture == capture - 1) {
 			omitted(key);
 			return true;
 		}
 		boolean last = atHand(entry) && !entry.unknown && entry.changes == changes && entry.placedX == x && entry.placedY == y && entry.placedZ == z
-			&& anchorX == lastAnchorX && anchorY == lastAnchorY && anchorZ == lastAnchorZ;
+			&& java.util.Arrays.equals(entry.placedBy, placement) && anchorX == lastAnchorX && anchorY == lastAnchorY && anchorZ == lastAnchorZ;
 		if (!drawAnyway && last && entry.still) {
 			int at = writer.quads();
 			entry.cutOff = !writer.copyLast(entry.from, entry.count);
@@ -331,11 +348,13 @@ final class ReusedShapes {
 		toDraw(entry, MOVED, changes, x, y, z, 0);
 		drawingStill = true;
 		stillComparable = last;
+		drawingPlacement = placement;
 		return false;
 	}
 
 	private void toDraw(Entry entry, long mark, long changes, double x, double y, double z, float yaw) {
 		drawingStill = false;
+		drawingPlacement = null;
 		triedFrom = entry.from;
 		triedCount = entry.count;
 		entry.mark = mark;
@@ -387,6 +406,13 @@ final class ReusedShapes {
 		entry.placedY = drawingY;
 		entry.placedZ = drawingZ;
 		entry.placedYaw = drawingYaw;
+		if (drawingPlacement == null)
+			entry.placedBy = null;
+		else if (entry.placedBy != null && entry.placedBy.length == drawingPlacement.length)
+			System.arraycopy(drawingPlacement, 0, entry.placedBy, 0, drawingPlacement.length);
+		else
+			entry.placedBy = drawingPlacement.clone();
+		drawingPlacement = null;
 		entry.unknown = writer.unknownQuads() != drawingUnknown;
 		entry.unknownTextures = entry.unknown ? writer.unknownTextures().toArray() : null;
 		entry.cutOff = writer.full();
@@ -414,6 +440,8 @@ final class ReusedShapes {
 		entry.unknownTextures = null;
 		entry.steadyTick = Long.MIN_VALUE;
 		entry.placedX = Double.NaN;
+		entry.placedBy = null;
+		drawingPlacement = null;
 	}
 
 	/** Whether this thing has quads in the capture just finished (or was copied or moved with some). */
