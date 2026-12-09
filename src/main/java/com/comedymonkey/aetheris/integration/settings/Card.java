@@ -19,8 +19,11 @@ public record Card(String name, boolean rayTracing, boolean dlss, boolean frameG
 	/** No card known: nothing that needs one is offered. */
 	public static final Card NONE = new Card("", false, false, false, 0, false);
 
-	/** A discrete Intel Arc card (A380, B580): every other Intel chip is part of the processor. */
-	private static final Pattern INTEL_ARC_CARD = Pattern.compile("arc(\\(tm\\))?\\s+[ab]\\d{3}");
+	/**
+	 * A discrete Intel Arc card (A380, B580, Pro B50): every other Intel chip is part of the processor, the Arc B390 and
+	 * B370 of a laptop's processor among them.
+	 */
+	private static final Pattern INTEL_ARC_CARD = Pattern.compile("arc(\\(tm\\))?\\s+(pro\\s+)?(a\\d{2,3}|b[4-9]\\d{1,2})\\b");
 	/** AMD's graphics that are part of the processor: named without a model ("Radeon Graphics"), or Vega with one or two digits. */
 	private static final Pattern AMD_IN_PROCESSOR = Pattern.compile("radeon(\\(tm\\))?\\s+(graphics|vega\\s+\\d{1,2}\\b|r[357]\\s+graphics)");
 
@@ -45,6 +48,9 @@ public record Card(String name, boolean rayTracing, boolean dlss, boolean frameG
 		return new Card(name, false, false, false, Math.max(0, memoryMb), integrated);
 	}
 
+	/** What an Intel Mac's older drivers put after a card's name ("AMD Radeon Pro 560X OpenGL Engine"). */
+	private static final String MAC_SUFFIX = " OpenGL Engine";
+
 	/** What Mesa puts after a card's name: the driver, the chip and the compiler in brackets ("(radeonsi, navi22, LLVM 15.0.7)"). */
 	private static final Pattern DRIVER_SUFFIX = Pattern.compile("\\s+\\((?!(r|tm)\\)$)[^()]*\\)$", Pattern.CASE_INSENSITIVE);
 
@@ -52,11 +58,14 @@ public record Card(String name, boolean rayTracing, boolean dlss, boolean frameG
 	 * A card's name without what the driver adds to it: Mesa's "Mesa " in front, and the driver in brackets at the end, as
 	 * Mesa's OpenGL and Linux's Vulkan drivers give it. "Mesa Intel(R) UHD Graphics 630 (CFL GT2)" is "Intel(R) UHD Graphics
 	 * 630" and "AMD Radeon RX 6700 XT (RADV NAVI22)" is "AMD Radeon RX 6700 XT". A (R) or (TM) at the end is kept.
+	 * An Intel Mac's " OpenGL Engine" at the end is left off too.
 	 */
 	public static String withoutDriver(String name) {
 		String trimmed = name.trim();
 		if (trimmed.regionMatches(true, 0, "Mesa ", 0, 5))
 			trimmed = trimmed.substring(5).trim();
+		if (trimmed.regionMatches(true, Math.max(0, trimmed.length() - MAC_SUFFIX.length()), MAC_SUFFIX, 0, MAC_SUFFIX.length()))
+			trimmed = trimmed.substring(0, trimmed.length() - MAC_SUFFIX.length()).trim();
 		return DRIVER_SUFFIX.matcher(trimmed).replaceFirst("");
 	}
 

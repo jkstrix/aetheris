@@ -38,15 +38,18 @@ class CardTest {
 		assertFalse(card.rayTracing() || card.dlss() || card.frameGeneration() || card.integrated(), card.toString());
 		assertEquals(0, Card.fromOpenGl("Apple M5", 0).memoryMb());
 		assertEquals("Apple M5", Card.fromOpenGl("Apple M5", 0).name());
+		assertEquals("AMD Radeon Pro 5500M", Card.fromOpenGl("AMD Radeon Pro 5500M OpenGL Engine", 4096).name(), "an Intel Mac's driver's ending is left off");
 		assertEquals(Card.NONE, Card.fromOpenGl("", 0));
 	}
 
 	@Test
 	void aChipThatIsPartOfTheProcessorIsKnownByItsOpenGlName() {
-		for (String name : new String[] {"Intel(R) UHD Graphics 770", "Intel(R) Iris(R) Xe Graphics", "Intel(R) Arc(TM) Graphics", "AMD Radeon(TM) Graphics",
+		for (String name : new String[] {"Intel(R) UHD Graphics 770", "Intel(R) Iris(R) Xe Graphics", "Intel(R) Arc(TM) Graphics", "Intel(R) Arc(TM) B390 GPU",
+			"Intel(R) Arc(TM) 140V GPU (16GB)", "Intel Iris Pro OpenGL Engine", "AMD Radeon(TM) Graphics",
 			"AMD Radeon Graphics", "AMD Radeon(TM) Vega 8 Graphics"})
 			assertTrue(Card.fromOpenGl(name, 0).integrated(), name);
-		for (String name : new String[] {"Intel(R) Arc(TM) A770 Graphics", "Intel(R) Arc(TM) B580 Graphics", "AMD Radeon RX 7900 XT", "AMD Radeon Pro Vega 48",
+		for (String name : new String[] {"Intel(R) Arc(TM) A770 Graphics", "Intel(R) Arc(TM) B580 Graphics", "Intel(R) Arc(TM) Pro B50 Graphics",
+			"AMD Radeon Pro 560X OpenGL Engine", "AMD Radeon RX 7900 XT", "AMD Radeon Pro Vega 48",
 			"NVIDIA GeForce GTX 1650/PCIe/SSE2", "Apple M5"})
 			assertFalse(Card.fromOpenGl(name, 0).integrated(), name);
 	}

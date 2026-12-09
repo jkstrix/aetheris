@@ -12,6 +12,7 @@ import com.comedymonkey.aetheris.integration.AetherisConfig;
 import com.comedymonkey.aetheris.integration.menus.kit.MenuButton;
 import com.comedymonkey.aetheris.integration.menus.kit.MenuDraw;
 import com.mojang.blaze3d.platform.Monitor;
+import com.mojang.blaze3d.platform.Window;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -72,11 +73,20 @@ public final class SuggestionScreen extends Screen {
 		return table;
 	}
 
-	/** The screen's height in pixels: the monitor's current mode, or the window's. */
+	/**
+	 * The screen's height in pixels: the monitor's current mode, or the window's. A Mac gives a mode's size in points, two
+	 * pixels each on its own screens, so the height is scaled by how many pixels the window has for each of its points.
+	 */
 	private static int screenHeight() {
 		Minecraft minecraft = Minecraft.getInstance();
-		Monitor monitor = minecraft.getWindow().findBestMonitor();
-		return monitor != null ? monitor.getCurrentMode().getHeight() : minecraft.getWindow().getHeight();
+		Window window = minecraft.getWindow();
+		Monitor monitor = window.findBestMonitor();
+		return monitor != null ? pixels(monitor.getCurrentMode().getHeight(), window.getHeight(), window.getScreenHeight()) : window.getHeight();
+	}
+
+	/** A height the system gives in its own units, in pixels: a window this many units high is drawn this many pixels high. */
+	static int pixels(int height, int windowPixels, int windowUnits) {
+		return windowPixels > 0 && windowUnits > 0 ? Math.round(height * (float) windowPixels / windowUnits) : height;
 	}
 
 	private SuggestionScreen(Screen parent, Card card, CardSuggestions.Suggestion suggestion) {
