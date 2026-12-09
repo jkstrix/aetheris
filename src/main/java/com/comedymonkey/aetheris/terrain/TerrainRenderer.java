@@ -1421,9 +1421,15 @@ public final class TerrainRenderer implements AutoCloseable {
 		timings.begin(SHADOW);
 		shadows.draw(view, settings, onlyRead ? this::drawnMapRead : any -> true, (i, target, matrix) -> {
 			writeUniforms(view, 2 + i, i);
-			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
-			device.clearDepth(target, 1);
-			drawCulled(2 + i, target, shadowProgram, shadowProgram, atlasTexture);
+			if (listedOnCpu) {
+				// (OpenGL 4.1: the sections within the map's bounds are listed here, as the solid pass's are)
+				device.clearDepth(target, 1);
+				drawListed(view, matrix, target, shadowProgram, shadowProgram, atlasTexture);
+			} else {
+				device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
+				device.clearDepth(target, 1);
+				drawCulled(2 + i, target, shadowProgram, shadowProgram, atlasTexture);
+			}
 			structures.drawShadow(target, atlasTexture, uniforms, matrix, view.cameraX(), view.cameraY(), view.cameraZ());
 		});
 		timings.end(SHADOW);
@@ -1442,11 +1448,18 @@ public final class TerrainRenderer implements AutoCloseable {
 			cullByMatrix = true;
 			writeUniforms(view, LIGHT_LIST, -1);
 			cullByMatrix = false;
-			device.writeBuffer(counts, (long) CulledLists.countAt(LIGHT_LIST, 0, 0, 0, blockCapacity) * Integer.BYTES, listZero);
-			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
-			device.setRegion(target, x, y, size, size);
-			device.clearDepth(target, 1);
-			drawCulled(LIGHT_LIST, target, shadowProgram, shadowProgram, atlasTexture);
+			if (listedOnCpu) {
+				// (OpenGL 4.1: the sections within the face's bounds are listed here)
+				device.setRegion(target, x, y, size, size);
+				device.clearDepth(target, 1);
+				drawListed(view, face, target, shadowProgram, shadowProgram, atlasTexture);
+			} else {
+				device.writeBuffer(counts, (long) CulledLists.countAt(LIGHT_LIST, 0, 0, 0, blockCapacity) * Integer.BYTES, listZero);
+				device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
+				device.setRegion(target, x, y, size, size);
+				device.clearDepth(target, 1);
+				drawCulled(LIGHT_LIST, target, shadowProgram, shadowProgram, atlasTexture);
+			}
 			structures.drawShadow(target, atlasTexture, uniforms, face, view.cameraX(), view.cameraY(), view.cameraZ());
 		});
 		timings.end(SHADOW);
@@ -1620,7 +1633,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				// (OpenGL 4.1: no culling on the GPU, no pyramid; the sections in view are listed here: drawListed)
 				device.pushDebugGroup("terrain g-buffer, listed on the CPU");
 				timings.begin(DRAW_FIRST);
-				drawListed(view, targets.gbuffer, gbufferPlainProgram, gbufferProgram, atlasTexture);
+				drawListed(view, steady(view), targets.gbuffer, gbufferPlainProgram, gbufferProgram, atlasTexture);
 				timings.end(DRAW_FIRST);
 				device.popDebugGroup();
 			} else {
@@ -1935,19 +1948,20 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final List<GfxDevice.IndirectRun> listedRuns = new ArrayList<>();
 
 	/**
-	 * The solid pass for a device that lists on the CPU (listedOnCpu): every section of the table whose box is in the view
+	 * A solid pass for a device that lists on the CPU (listedOnCpu), the frame's own or a shadow picture's: every section
+	 * of the table whose box is within {@code bounds} (the pass's matrix, about the camera)
 	 * is drawn whole, its quads no fragment of which may be thrown away with {@code plainProgram} and the rest with
 	 * {@code program}, as drawCulled draws them, one run of commands for each mesh buffer. What the GPU's culling adds to
 	 * this (sections hidden behind others left out, quads facing away left out, nearest drawn first) saves time and draws
 	 * the same picture; none of it is done here yet.
 	 */
-	private void drawListed(View view, GpuFramebuffer target, GpuProgram plainProgram, GpuProgram program, List<TextureBinding> textures) {
+	private void drawListed(View view, org.joml.Matrix4fc bounds, GpuFramebuffer target, GpuProgram plainProgram, GpuProgram program, List<TextureBinding> textures) {
 		int slots = table.slotCount(), blocks = table.blockCount();
 		if (slots == 0 || blocks == 0)
 			return;
 		// (a slice has not its buffer's byte order until it is given it)
 		ByteBuffer data = table.bytes(0, slots).order(java.nio.ByteOrder.nativeOrder());
-		listedFrustum.set(steady(view));
+		listedFrustum.set(bounds);
 		if (listedSlots.length < slots)
 			listedSlots = new int[slots];
 		if (listedInBlock.length < blocks) {
