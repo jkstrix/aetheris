@@ -29,6 +29,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 class SettingsReachTest {
 	/** The values that are not the terrain renderer's, and where each goes instead. */
 	private static final Map<String, String> ELSEWHERE = Map.ofEntries(Map.entry("ENABLED", "whether the engine runs at all (core.EngineController)"),
+		Map.entry("BACKEND", "whether Vulkan may be used beside OpenGL: the tracer, DLSS, presenting and frame generation each ask it first (AetherisConfig.vulkan)"),
 		Map.entry("SHOW_OVERLAY", "the overlay, and whether the stages are timed for it (AetherisClient.settings)"),
 		Map.entry("VRAM_BUDGET_MB", "the engine's memory budget (core.EngineSettings)"), Map.entry("GPU_DEBUG", "the device's debug names (core.EngineSettings)"),
 		Map.entry("PRESENT_THROUGH_VULKAN", "presenting the picture (integration.VulkanPresenting)"),
@@ -103,6 +104,10 @@ class SettingsReachTest {
 	private static Object other(ModConfigSpec.ConfigValue<?> value) {
 		if (value instanceof ModConfigSpec.BooleanValue flag)
 			return !flag.getDefault();
+		if (value.getDefault() instanceof Enum<?> constant) {
+			Object[] all = constant.getDeclaringClass().getEnumConstants();
+			return all[(constant.ordinal() + 1) % all.length];
+		}
 		if (value.getDefault() instanceof String)
 			return "another";
 		ModConfigSpec.IntValue number = (ModConfigSpec.IntValue) value;

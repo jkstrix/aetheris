@@ -117,7 +117,7 @@ final class Upscaling {
 
 	/** Whether the world is to be drawn with jitter: asked for, or wanted by the temporal upscaler, which is built on it. */
 	private static boolean jitterWanted() {
-		return AetherisConfig.JITTER.get() || AetherisConfig.TEMPORAL_UPSCALER.get() || AetherisConfig.DLSS.get();
+		return AetherisConfig.JITTER.get() || AetherisConfig.temporalUpscaler() || AetherisConfig.dlss();
 	}
 
 	/** Whether {@code projection} carries this frame's shift: it is the projection the shift was put into. */
@@ -150,7 +150,7 @@ final class Upscaling {
 	 * own temporal upscaler does the work instead until the setting is switched off and on.
 	 */
 	private boolean dlssWanted(EngineController controller, Engine engine) {
-		if (!AetherisConfig.DLSS.get()) {
+		if (!AetherisConfig.dlss()) {
 			if (dlss != null && dlssEngine == engine)
 				engine.upscaler().attach(null);
 			dlss = null;
@@ -232,18 +232,18 @@ final class Upscaling {
 	 * upscaler, which the steps are its own; the config is not written).
 	 */
 	private int renderScale() {
-		int[] steps = AetherisConfig.DLSS.get() ? DLSS_STEPS : AetherisConfig.TEMPORAL_UPSCALER.get() ? AETHERIS_STEPS : NO_STEPS;
+		int[] steps = AetherisConfig.dlss() ? DLSS_STEPS : AetherisConfig.temporalUpscaler() ? AETHERIS_STEPS : NO_STEPS;
 		return frameRate.scale(AetherisConfig.TARGET_FRAME_RATE.get(), steps, AetherisConfig.RENDER_SCALE.get(), FrameGenerating.active() ? 2 : 1, System.nanoTime());
 	}
 
 	/** Whether DLSS Ray Reconstruction is asked for in DLSS's place: its setting, with DLSS's (it runs only while rays are traced). */
 	private static boolean reconstructionWanted() {
-		return AetherisConfig.RAY_RECONSTRUCTION.get() && AetherisConfig.DLSS.get();
+		return AetherisConfig.RAY_RECONSTRUCTION.get() && AetherisConfig.dlss();
 	}
 
 	/** Whether DLSS, asked for, is being started aside this frame: the engine's own temporal upscaler stands in for it. */
 	private boolean dlssStarting() {
-		return dlssStarting != null && AetherisConfig.DLSS.get();
+		return dlssStarting != null && AetherisConfig.dlss();
 	}
 
 	/**
@@ -272,7 +272,7 @@ final class Upscaling {
 
 	/** Why DLSS is not in use though asked for, for the settings screen and the report; null when there is nothing to say. */
 	String dlssRefused() {
-		return AetherisConfig.DLSS.get() ? dlssRefused : null;
+		return AetherisConfig.dlss() ? dlssRefused : null;
 	}
 
 	/** The world has been drawn, and is not yet brought up to the window's size: so far it is not, for the dev report. */
@@ -308,7 +308,7 @@ final class Upscaling {
 		// (what ray reconstruction is told of the surfaces, where it is to run in DLSS's place: only while rays are traced)
 		Upscaler.Surfaces surfaces = byDlss && reconstructionWanted() && dlss.mayReconstruct() ? renderer.reconstructionSurfaces() : null;
 		// (while DLSS starts aside, the engine's own temporal upscaler stands in for it: the world is drawn with jitter for it)
-		boolean temporal = steady && (byDlss || dlssStarting() || AetherisConfig.TEMPORAL_UPSCALER.get());
+		boolean temporal = steady && (byDlss || dlssStarting() || AetherisConfig.temporalUpscaler());
 		GpuTexture finished = null;
 		try {
 			// (the float scene, where this frame took it and something here works on it: TerrainRenderer.finishedScene)
@@ -359,7 +359,7 @@ final class Upscaling {
 					upscaledHow = (engine.upscaler().historyRead() ? "temporal" : "temporal (history started again)") + (dlssStarting() ? ", while DLSS starts" : "");
 				}
 			} else {
-				if (!AetherisConfig.TEMPORAL_UPSCALER.get() && !AetherisConfig.DLSS.get())
+				if (!AetherisConfig.temporalUpscaler() && !AetherisConfig.dlss())
 					engine.upscaler().releaseHistory();
 				if (scene != null) {
 					// (for motion blur alone: the float scene itself where the world was drawn at the window's size)

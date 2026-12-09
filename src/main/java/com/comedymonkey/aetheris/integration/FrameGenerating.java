@@ -71,7 +71,7 @@ final class FrameGenerating {
 
 	/** Whether frame generation is switched on and could run: presenting through Vulkan is wanted (Windows, the engine on). */
 	static boolean wanted() {
-		return AetherisConfig.SPEC.isLoaded() && AetherisConfig.FRAME_GENERATION.get() && VulkanPresenting.wanted();
+		return AetherisConfig.vulkan() && AetherisConfig.FRAME_GENERATION.get() && VulkanPresenting.wanted();
 	}
 
 	/** Whether frame generation is running on the presenter now. */
@@ -109,7 +109,7 @@ final class FrameGenerating {
 	 *         caller lets it go, and it starts again on the next frame with them)
 	 */
 	static boolean atSwap(VulkanPresenter presenter) {
-		if (!AetherisConfig.SPEC.isLoaded() || !AetherisConfig.FRAME_GENERATION.get()) {
+		if (!AetherisConfig.vulkan() || !AetherisConfig.FRAME_GENERATION.get()) {
 			refused = null;
 			if (presenter.generating()) {
 				presenter.stopGeneration();
@@ -243,7 +243,7 @@ final class FrameGenerating {
 
 	/** Why frame generation is not in effect though switched on, for the settings screen and the report; null when there is nothing to say. */
 	static String refused() {
-		return AetherisConfig.SPEC.isLoaded() && AetherisConfig.FRAME_GENERATION.get() ? refused : null;
+		return AetherisConfig.vulkan() && AetherisConfig.FRAME_GENERATION.get() ? refused : null;
 	}
 
 	/**
@@ -251,7 +251,7 @@ final class FrameGenerating {
 	 * whether generated frames are being shown, the GPU time of generation, and how long real frames are held back.
 	 */
 	static String describe() {
-		if (!AetherisConfig.SPEC.isLoaded() || !AetherisConfig.FRAME_GENERATION.get())
+		if (!AetherisConfig.vulkan() || !AetherisConfig.FRAME_GENERATION.get())
 			return "Frame generation: off";
 		VulkanPresenter presenter = VulkanPresenting.presenter();
 		if (presenter != null && presenter.generating()) {

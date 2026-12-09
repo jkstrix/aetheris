@@ -223,9 +223,10 @@ public final class Setting {
 		return this;
 	}
 
-	/** Shown only while this holds (rows for other mods' things, shown only with those mods). */
+	/** Shown only while this holds, and everything asked before it (rows for other mods' things, shown only with those mods; rows of what Vulkan does, shown only in Aetheris - Vulkan). */
 	public Setting shownWhen(Predicate<SettingStore> when) {
-		shown = when;
+		Predicate<SettingStore> before = shown;
+		shown = store -> before.test(store) && when.test(store);
 		return this;
 	}
 

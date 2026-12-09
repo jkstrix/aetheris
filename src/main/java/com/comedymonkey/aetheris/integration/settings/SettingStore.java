@@ -22,6 +22,15 @@ public interface SettingStore {
 
 	boolean modLoaded(String id);
 
+	/**
+	 * Why Aetheris cannot draw on this machine or beside the mods installed (the graphics device lacks something, another
+	 * renderer is installed), in words a player can read, or null when nothing stops it. The Rendering mode row greys its
+	 * Aetheris choices with it.
+	 */
+	default Text engineBlocker() {
+		return null;
+	}
+
 	/** The fullscreen modes the monitor offers, as shown, in the monitor's order; empty with no monitor found. */
 	List<Text> resolutions();
 

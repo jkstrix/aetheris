@@ -13,7 +13,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * For the tests: the settings screen's store as a table, every config value and game option at its default until set,
  * on an RTX 50-series card unless told otherwise, with NVIDIA's files there (or refused, when {@link #filesRefused}).
  */
-final class TableStore implements SettingStore {
+class TableStore implements SettingStore {
 	static final Card RTX_5090 = new Card("NVIDIA GeForce RTX 5090", true, true, true, 32607, false);
 	static final Card RADEON = new Card("AMD Radeon RX 6600", false, false, false, 8176, false);
 

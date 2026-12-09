@@ -291,6 +291,19 @@ public final class ConfigStore implements SettingStore {
 	}
 
 	@Override
+	public Text engineBlocker() {
+		com.comedymonkey.aetheris.core.EngineController controller = com.comedymonkey.aetheris.integration.AetherisClient.controller();
+		if (controller == null)
+			return null;
+		// (only what lasts for this run of the game: a failure of the engine is cleared by switching it off and on, which the
+		// row must still allow)
+		for (com.comedymonkey.aetheris.core.ActivationBlocker blocker : controller.blockers())
+			if (blocker.kind() != com.comedymonkey.aetheris.core.ActivationBlocker.Kind.ENGINE_ERROR)
+				return Text.of("aetheris.toast.blocked", blocker.message());
+		return null;
+	}
+
+	@Override
 	public List<Text> resolutions() {
 		Monitor monitor = minecraft.getWindow().findBestMonitor();
 		List<Text> modes = new ArrayList<>();

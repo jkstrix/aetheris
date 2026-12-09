@@ -180,7 +180,13 @@ public final class SettingsScreen extends OptionsScreen {
 	private boolean shown(Section each) {
 		if (!Menus.on() && !each.shownWithTheGamesMenus())
 			return false;
-		return each != Section.MOD_BUTTONS || !modWidgets.isEmpty();
+		if (each == Section.MOD_BUTTONS)
+			return !modWidgets.isEmpty();
+		// (a section none of whose rows is shown now is not in the sidebar: Ray Tracing, in Aetheris - OpenGL)
+		for (Setting setting : model.in(each))
+			if (setting.shown(store))
+				return true;
+		return false;
 	}
 
 	private boolean searching() {

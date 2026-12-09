@@ -31,6 +31,9 @@ public final class McHost implements HostEnvironment {
 
 	@Override
 	public java.util.List<String> describeTracingDevice(GfxDevice device) {
+		// Aetheris - OpenGL: Vulkan is not asked about at all, and nothing below is tried
+		if (!AetherisConfig.vulkan())
+			return java.util.List.of("Vulkan: not used (Aetheris - OpenGL)");
 		com.comedymonkey.aetheris.gfx.vk.VulkanProbe.Report report = com.comedymonkey.aetheris.gfx.vk.VulkanProbe.run();
 		java.util.List<String> lines = new java.util.ArrayList<>(report.lines());
 		// what the driver says it offers is then tried for real

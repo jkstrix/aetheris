@@ -669,7 +669,7 @@ public final class AetherisClient {
 			renderer.farEveryTileChanged();
 		}
 		// traced shadows: made when switched on, closed when switched off (the renderer closes what it is given)
-		boolean traced = (AetherisConfig.TRACED_SHADOWS.get() || DEV_TRACED) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
+		boolean traced = AetherisConfig.vulkan() && (AetherisConfig.TRACED_SHADOWS.get() || DEV_TRACED) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
 		com.comedymonkey.aetheris.terrain.SunTracer tracerBefore = renderer.sunTracer();
 		// (the driver's compiled pipeline is kept in the game's folder, so a restart does not compile it again; and the new
 		// tracer is given to the renderer as it is made, so that a failure there counts as its failing to start)
