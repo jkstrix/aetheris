@@ -364,7 +364,8 @@ public final class RayReconstruction {
 				described.add(Described.of(view));
 			}
 			long[] handles = handles(described);
-			int[] ints = ints(described, VK_IMAGE_ASPECT_DEPTH_BIT, renderWidth, renderHeight, reset);
+			// (depth with the aspect its image was made with: colour for the game's R32F, depth for the start-up check's)
+			int[] ints = ints(described, depth == null ? VK_IMAGE_ASPECT_DEPTH_BIT : Dlss.aspect(depth.image()), renderWidth, renderHeight, reset);
 			float[] floats = floats(jitterX, jitterY, motionScaleX, motionScaleY, frameMillis, worldToView, viewToClip);
 			int[] result = new int[1];
 			int pair = evaluations % TIMED_EVALUATIONS;

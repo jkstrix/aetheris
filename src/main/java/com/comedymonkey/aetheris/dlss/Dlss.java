@@ -551,7 +551,7 @@ public final class Dlss implements GpuResource {
 				output.image().handle(), output.view().handle(), exposure == null ? 0 : exposure.image().handle(), exposure == null ? 0 : exposure.view().handle(),
 				biasMask == null ? 0 : biasMask.image().handle(), biasMask == null ? 0 : biasMask.view().handle()};
 			int[] ints = {colour.image().format(), colour.image().width(), colour.image().height(), depth.image().format(), depth.image().width(), depth.image().height(),
-				VK_IMAGE_ASPECT_DEPTH_BIT, motion.image().format(), motion.image().width(), motion.image().height(), output.image().format(), output.image().width(),
+				aspect(depth.image()), motion.image().format(), motion.image().width(), motion.image().height(), output.image().format(), output.image().width(),
 				output.image().height(), exposure == null ? 0 : exposure.image().format(), renderWidth, renderHeight, reset ? 1 : 0,
 				biasMask == null ? 0 : biasMask.image().format(), biasMask == null ? 0 : biasMask.image().width(), biasMask == null ? 0 : biasMask.image().height()};
 			float[] floats = {jitterX, jitterY, motionScaleX, motionScaleY};
@@ -649,11 +649,18 @@ public final class Dlss implements GpuResource {
 				.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
 				.dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
 				.image(image.handle());
-			int aspect = !image.depth() ? VK_IMAGE_ASPECT_COLOR_BIT
-				: VulkanFormats.hasStencil(image.format()) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
-			barriers.get(i).subresourceRange().aspectMask(aspect).levelCount(1).layerCount(1);
+			barriers.get(i).subresourceRange().aspectMask(aspect(image)).levelCount(1).layerCount(1);
 		}
 		vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, null, null, barriers);
+	}
+
+	/**
+	 * The aspect an image was made with, as its views and NGX's resource for it are to name it. The depth DLSS reads in
+	 * game is a colour image (R32F), and only the start-up check's is a depth image (DEPTH32F).
+	 */
+	static int aspect(Image image) {
+		return !image.depth() ? VK_IMAGE_ASPECT_COLOR_BIT
+			: VulkanFormats.hasStencil(image.format()) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
 	}
 
 	/** NGX's words for a result, with its code. */
