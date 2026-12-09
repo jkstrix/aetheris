@@ -104,6 +104,42 @@ public final class Gl41Device implements GfxDevice {
 		return CapabilityRequirements.Profile.GL41;
 	}
 
+	/** A dev check ({@code -Daetheris.gl41Samplers=true}): each draw's samplers against the textures at their units, said once each. */
+	private static final boolean CHECK_SAMPLERS = Boolean.getBoolean("aetheris.gl41Samplers");
+
+	private final Map<Integer, String> programLabels = new java.util.HashMap<>();
+	private final Map<String, String> samplerStates = new java.util.HashMap<>();
+
+	private void checkSamplers() {
+		int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM), active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+		String label = programLabels.getOrDefault(program, "program " + program);
+		try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
+			java.nio.IntBuffer size = stack.mallocInt(1), type = stack.mallocInt(1);
+			for (int i = 0, count = GL20.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORMS); i < count; i++) {
+				String name = GL20.glGetActiveUniform(program, i, size, type);
+				int kind = type.get(0);
+				boolean shadow = kind == GL20.GL_SAMPLER_2D_SHADOW, plain = kind == GL20.GL_SAMPLER_2D;
+				if (!shadow && !plain)
+					continue;
+				int unit = GL20.glGetUniformi(program, GL20.glGetUniformLocation(program, name));
+				GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+				int texture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+				int depth = texture == 0 ? 0 : GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL14.GL_TEXTURE_DEPTH_SIZE);
+				int sampler = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
+				int compare = sampler != 0 ? GL33.glGetSamplerParameteri(sampler, GL14.GL_TEXTURE_COMPARE_MODE)
+					: texture == 0 ? 0 : GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE);
+				boolean wrong = texture == 0 || shadow != (depth > 0 && compare != GL11.GL_NONE);
+				String state = texture == 0 ? "no texture" : (depth > 0 ? "a depth texture" : "a colour texture") + (compare != GL11.GL_NONE ? ", compared" : ", not compared");
+				String key = label + ": " + (shadow ? "sampler2DShadow " : "sampler2D ") + name + " at unit " + unit;
+				String was = samplerStates.put(key, state);
+				// (said when it is wrong, and when it changes after having been said)
+				if (was == null ? wrong : !was.equals(state))
+					LOGGER.info("Aetheris - OpenGL (4.1): samplers: {} has {}{}", key, state, wrong ? "" : " (right)");
+			}
+		}
+		GL13.glActiveTexture(active);
+	}
+
 	private void sayOnce(String what) {
 		if (said.add(what))
 			LOGGER.info("Aetheris - OpenGL (4.1): {}", what);
@@ -723,6 +759,7 @@ public final class Gl41Device implements GfxDevice {
 				GL31.glUniformBlockBinding(program, index, block.getValue());
 		}
 		GL20.glUseProgram(before);
+		programLabels.put(program, desc.label());
 		Program made = new Program(program, desc.label(), GL20.glGetUniformLocation(program, Glsl41.BASE_INSTANCE), GL20.glGetUniformLocation(program, Glsl41.DRAW_ID));
 		// which storage bindings it reads as buffer textures, and how: by each such sampler's type and unit
 		try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
@@ -860,29 +897,9 @@ public final class Gl41Device implements GfxDevice {
 		}
 	}
 
-	/** GPU times are not measured on this device yet: a timer never answers. */
 	@Override
 	public GpuTimer createTimer(String label) {
-		return new GpuTimer() {
-			@Override
-			public void begin() {}
-
-			@Override
-			public void end() {}
-
-			@Override
-			public OptionalLong poll() {
-				return OptionalLong.empty();
-			}
-
-			@Override
-			public String label() {
-				return label;
-			}
-
-			@Override
-			public void close() {}
-		};
+		return new Gl41Timer(label);
 	}
 
 	@Override
@@ -1180,6 +1197,8 @@ public final class Gl41Device implements GfxDevice {
 		GL20.glUseProgram(((Program) program).id);
 		GL30.glBindVertexArray(fullscreenLayout);
 		bind(target, textures, uniforms);
+		if (CHECK_SAMPLERS)
+			checkSamplers();
 		if (depth) {
 			// (depth is written only while the test is on: so it is on, and always passes)
 			GL11.glEnable(GL11.GL_DEPTH_TEST);
@@ -1214,6 +1233,8 @@ public final class Gl41Device implements GfxDevice {
 		GL20.glUseProgram(own.id);
 		bind((Layout) layout, vertices, indices);
 		bind(target, textures, uniforms);
+		if (CHECK_SAMPLERS)
+			checkSamplers();
 		bindStorage(own, storage, true);
 		GL11.glEnable(GL11.GL_DEPTH_TEST);
 		GL11.glDepthFunc(GL11.GL_LEQUAL);
