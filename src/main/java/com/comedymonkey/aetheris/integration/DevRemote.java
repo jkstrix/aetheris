@@ -387,6 +387,8 @@ final class DevRemote {
 					setting.set(Integer.parseInt(value));
 				else if (now instanceof Double)
 					setting.set(Double.parseDouble(value));
+				else if (now instanceof Enum<?> named)
+					setting.set(Enum.valueOf(named.getDeclaringClass(), value.toUpperCase(Locale.ROOT)));
 				else
 					throw new IllegalArgumentException("a setting of a kind this cannot set: " + now.getClass().getSimpleName());
 				return;
