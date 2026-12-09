@@ -4,9 +4,14 @@
 // Nothing is stored per vertex. A patch of far terrain is tens of thousands of quads, and at four full vertices each
 // the meshes were four times the size to build, to send and to keep.
 
+#ifdef GL41
+// (OpenGL 4.1 has no storage buffers: the quads are read as a buffer texture, a quad a texel: farQuad41)
+layout(binding = 51) uniform usamplerBuffer farQuads41;
+#else
 layout(std430, binding = 3) readonly buffer FarQuads {
 	uvec4 farQuads[];
 };
+#endif
 
 // One of these for each patch drawn; a draw's base instance says which.
 struct FarPatch {
@@ -22,9 +27,17 @@ struct FarPatch {
 	// z: how far each of the four finer patches has faded in, eight bits each
 	uvec4 cells;
 };
+#ifdef GL41
+// (and the patches likewise, three texels a patch, read as whole numbers: the fading numbers' bits are a float's)
+layout(binding = 52) uniform isamplerBuffer farPatches41;
+FarPatch farPatch41(int which) {
+	return FarPatch(texelFetch(farPatches41, which * 3), intBitsToFloat(texelFetch(farPatches41, which * 3 + 1)), uvec4(texelFetch(farPatches41, which * 3 + 2)));
+}
+#else
 layout(std430, binding = 4) readonly buffer FarPatches {
 	FarPatch farPatches[];
 };
+#endif
 
 const uint FAR_UP = 0u, FAR_DOWN = 1u, FAR_EAST = 2u, FAR_WEST = 3u, FAR_SOUTH = 4u, FAR_NORTH = 5u;
 const vec3 FAR_NORMALS[6] = vec3[6](vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0),

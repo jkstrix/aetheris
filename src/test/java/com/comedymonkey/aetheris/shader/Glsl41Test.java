@@ -41,10 +41,7 @@ class Glsl41Test {
 	private static final Set<String> STILL_TO_BE_GIVEN_A_FORM = Set.of(
 		// compute: culling to the CPU, the pyramid, water, foam, heat and exposure to fragment passes
 		"cull/parts.comp", "cull/pyramid.comp", "cull/sections.comp", "exposure/histogram.comp", "exposure/take.comp", "nether/heat.comp", "water/foam.comp",
-		"water/ripples.comp",
-		// vertex shaders that read storage blocks and find their draw by gl_BaseInstance
-		"structure/gbuffer.vert", "structure/forward.vert", "structure/shadow.vert",
-		"far/terrain.vert", "far/shadow.vert", "far/terrain.frag", "text/prepared.vert");
+		"water/ripples.comp");
 
 	@Test
 	void theVersionBecomes410AndBindingsGoIntoATable() {
