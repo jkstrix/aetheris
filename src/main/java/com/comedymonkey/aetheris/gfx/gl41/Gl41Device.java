@@ -638,6 +638,8 @@ public final class Gl41Device implements GfxDevice {
 		clearValue[1] = green;
 		clearValue[2] = blue;
 		clearValue[3] = alpha;
+		if (COUNT_PASSES)
+			notePass(target, "clear");
 		GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, ((Framebuffer) target).id);
 		GL30.glClearBufferfv(GL11.GL_COLOR, index, clearValue);
 		GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, before);
@@ -659,6 +661,8 @@ public final class Gl41Device implements GfxDevice {
 		GL11.glDepthMask(true);
 		GL11.glEnable(GL11.GL_SCISSOR_TEST);
 		GL11.glScissor(framebuffer.regionX, framebuffer.regionY, framebuffer.regionWidth, framebuffer.regionHeight);
+		if (COUNT_PASSES)
+			notePass(target, "clear depth");
 		GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer.id);
 		GL30.glClearBufferfv(GL11.GL_DEPTH, 0, new float[] {depth});
 		GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, before);
@@ -1085,7 +1089,30 @@ public final class Gl41Device implements GfxDevice {
 		}
 	}
 
+	/** A dev count ({@code -Daetheris.gl41Passes=true}): the targets the engine's draws and clears go to, in order, each frame. */
+	private static final boolean COUNT_PASSES = Boolean.getBoolean("aetheris.gl41Passes");
+	private final List<String> passes = new ArrayList<>();
+	private String lastPass = "";
+	private int passFrames, passCalls;
+
+	private void notePass(GpuFramebuffer target, String what) {
+		String label = target == null ? "(the frame's)" : ((Framebuffer) target).label;
+		passCalls++;
+		if (!label.equals(lastPass)) {
+			passes.add(label + " [" + what + "]");
+			lastPass = label;
+		}
+		if (what.startsWith("terrain/resolve")) {
+			if (++passFrames % 300 == 0)
+				LOGGER.info("Aetheris - OpenGL (4.1): passes: {} changes of target in {} draws and clears a frame: {}", passes.size(), passCalls, String.join(" > ", passes));
+			passes.clear();
+			passCalls = 0;
+		}
+	}
+
 	private void bind(GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms) {
+		if (COUNT_PASSES)
+			notePass(target, programLabels.getOrDefault(GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM), "?"));
 		if (target != null) {
 			Framebuffer framebuffer = (Framebuffer) target;
 			GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer.id);
