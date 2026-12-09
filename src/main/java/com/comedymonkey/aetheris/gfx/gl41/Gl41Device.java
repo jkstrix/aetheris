@@ -805,8 +805,11 @@ public final class Gl41Device implements GfxDevice {
 	private static final class Layout implements GpuVertexLayout {
 		final int id;
 		final VertexLayoutDesc desc;
-		/** The vertex and index buffers its attributes were last pointed into: 4.1 says where an attribute is with its buffer bound. */
-		int vertices, indices;
+		/**
+		 * The vertex and index buffers its attributes were last pointed into: 4.1 says where an attribute is with its buffer
+		 * bound. The buffers themselves and not their numbers, which OpenGL gives again to a new buffer once one is deleted.
+		 */
+		Buffer vertices, indices;
 
 		Layout(int id, VertexLayoutDesc desc) {
 			this.id = id;
@@ -832,10 +835,9 @@ public final class Gl41Device implements GfxDevice {
 	/** Binds a layout with its attributes read from these buffers. The vertex array binding is the scope's to put back. */
 	private static void bind(Layout layout, GpuBuffer vertices, GpuBuffer indices) {
 		GL30.glBindVertexArray(layout.id);
-		int vertexId = ((Buffer) vertices).id, indexId = ((Buffer) indices).id;
-		if (layout.vertices != vertexId) {
+		if (layout.vertices != vertices) {
 			int before = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
-			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vertexId);
+			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, ((Buffer) vertices).id);
 			for (VertexLayoutDesc.Attribute attribute : layout.desc.attributes()) {
 				int type = switch (attribute.type()) {
 					case U8 -> GL11.GL_UNSIGNED_BYTE;
@@ -849,12 +851,12 @@ public final class Gl41Device implements GfxDevice {
 					GL20.glVertexAttribPointer(attribute.location(), attribute.components(), type, true, layout.desc.stride(), attribute.offset());
 			}
 			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, before);
-			layout.vertices = vertexId;
+			layout.vertices = (Buffer) vertices;
 		}
-		if (layout.indices != indexId) {
+		if (layout.indices != indices) {
 			// (the index buffer's binding belongs to the vertex array, so nothing of the game's is changed)
-			GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indexId);
-			layout.indices = indexId;
+			GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, ((Buffer) indices).id);
+			layout.indices = (Buffer) indices;
 		}
 	}
 

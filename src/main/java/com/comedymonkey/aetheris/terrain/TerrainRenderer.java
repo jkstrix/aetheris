@@ -1945,7 +1945,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		int slots = table.slotCount(), blocks = table.blockCount();
 		if (slots == 0 || blocks == 0)
 			return;
-		ByteBuffer data = table.bytes(0, slots);
+		// (a slice has not its buffer's byte order until it is given it)
+		ByteBuffer data = table.bytes(0, slots).order(java.nio.ByteOrder.nativeOrder());
 		listedFrustum.set(steady(view));
 		if (listedSlots.length < slots)
 			listedSlots = new int[slots];
