@@ -106,6 +106,7 @@ class TextureLimit41Test {
 		variants.put("terrain/resolve.frag", resolve);
 		variants.put("terrain/resolve.frag, Nether", NetherAtmosphere.defines(resolve, NetherAtmosphere.resolveParts(GL41)));
 		variants.put("terrain/resolve.frag, End", EndAtmosphere.defines(resolve, EndAtmosphere.resolveParts()));
+		variants.put("sky/volumetric.frag, Nether", TerrainRenderer.withSceneFloat(NetherAtmosphere.airDefines()));
 		variants.put("foreign/light.frag", foreign);
 		variants.put("foreign/light.frag, Nether", NetherAtmosphere.defines(foreign, NetherAtmosphere.lightingParts()));
 		variants.put("foreign/light.frag, End", EndAtmosphere.defines(foreign, EndAtmosphere.resolveParts()));
@@ -121,8 +122,8 @@ class TextureLimit41Test {
 				over.put(variant.getKey(), count);
 		}
 		assertTrue(failures.isEmpty(), String.join("\n", failures));
-		// (the Nether's lighting pass is under the limit only without its heat volume, which a 4.1 device does not make yet:
-		// NetherAtmosphere.resolveParts)
+		// (the Nether's lighting pass with its heat volume, and the Nether's air that reads it too: the sixteenth texture of the
+		// first, which has room for it since the lamps the rays list, uTracedLamps, are not declared on 4.1)
 		assertEquals(Map.of(), over, "over the limit of " + LIMIT + " textures in their 4.10 form, for the float scene holding light");
 	}
 

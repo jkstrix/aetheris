@@ -188,13 +188,12 @@ public final class NetherAtmosphere implements AutoCloseable {
 	}
 
 	/**
-	 * As {@link #resolveParts()}, for a device of this kind. On a device for OpenGL 4.1 without the heat volume and the
-	 * shimmer that reads it: the volume is made by a compute shader, which 4.1 has not got, so it holds nothing there, and
-	 * its texture would be the lighting pass's seventeenth where a Mac allows sixteen. (When the heat has a form for 4.1,
-	 * stage 4 batch D, the pass must first be brought under the limit: TextureLimit41Test.)
+	 * As {@link #resolveParts()}, for a device of this kind: the same on every kind now. (A device for OpenGL 4.1 once went
+	 * without the heat volume and the shimmer that reads it; its heat is now spread by a fragment pass, terrain.HeatVolume,
+	 * and the lighting pass has room for its texture among a Mac's sixteen: TextureLimit41Test.)
 	 */
 	static String[] resolveParts(com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile profile) {
-		boolean heat = HEAT && profile != com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41;
+		boolean heat = HEAT;
 		List<String> parts = new ArrayList<>(List.of(lightingParts()));
 		if (heat)
 			parts.add("NETHER_HEAT");

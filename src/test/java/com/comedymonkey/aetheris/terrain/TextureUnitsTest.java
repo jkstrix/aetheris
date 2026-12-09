@@ -182,7 +182,7 @@ class TextureUnitsTest {
 		passes.put(TextureUnits.Bounce.class, List.of(build("trace/bounce.frag"), build("trace/bounce.comp"), build("trace/bounce.comp", Map.of("STEADY", ""))));
 		passes.put(TextureUnits.Lamps.class, List.of(build("trace/lamps.comp"), build("trace/lamps.comp", Map.of("STEADY", ""))));
 		passes.put(TextureUnits.SteadyDistance.class, List.of(build("trace/steady_distance.frag")));
-		passes.put(TextureUnits.NetherHeat.class, List.of(build("nether/heat.comp")));
+		passes.put(TextureUnits.NetherHeat.class, List.of(build("nether/heat.comp"), build("lib/fullscreen.vert", "nether/heat.frag")));
 		passes.put(TextureUnits.WaterRipples.class, List.of(build("water/ripples.comp"), build("lib/fullscreen.vert", "water/ripples.frag")));
 		passes.put(TextureUnits.WaterFoam.class, List.of(build("water/foam.comp"), build("lib/fullscreen.vert", "water/foam.frag")));
 		return passes;

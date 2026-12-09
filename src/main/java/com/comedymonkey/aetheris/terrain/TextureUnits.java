@@ -352,6 +352,8 @@ final class TextureUnits {
 	/** A step of spreading the Nether's heat volume (nether/heat.comp; HeatVolume): the last step's result. */
 	static final class NetherHeat {
 		static final int PREVIOUS = 0;
+		/** The seeds, where the step is drawn (nether/heat.frag: no compute, so no buffer of them). */
+		static final int SEEDS = 1;
 
 		private NetherHeat() {}
 	}

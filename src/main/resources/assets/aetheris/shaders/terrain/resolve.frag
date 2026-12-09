@@ -37,7 +37,12 @@ layout(binding = 10) uniform sampler2D uTracedLampsSteady;
 layout(binding = 24) uniform sampler2D uTracedTintSteady;
 // the lamps whose light came through stained glass, each with its own colour (SunTracer.lampColourImage); bound with
 // uTracedSun where the tracer keeps them, and read only where uTracedSun's red says lamps are listed
+#ifdef GL41
+// (not declared on OpenGL 4.1, which has no rays and lets a pass read 16 textures: no other texture of its kind is there
+// to stand for it, shader.Glsl41, so it would take one of the 16 for nothing; the two reads of it below likewise)
+#else
 layout(binding = 23) uniform usampler2D uTracedLamps;
+#endif
 
 in vec2 vScreen;
 
@@ -409,11 +414,13 @@ void main() {
 			// and the lamps whose light came through glass, each with its own colour: how many, in red's bits above its
 			// lights', and the lamps themselves in the lamps' image (lib/lighting.glsl, lampEntry)
 			tracedLampsListed = min(tracedLights.r >> LAMPS_LISTED_SHIFT, LAMPS_LISTED);
+#ifndef GL41
 			if (tracedLampsListed > 0u) {
 				uvec2 words = texelFetch(uTracedLamps, pixel, 0).xy;
 				for (uint k = 0u; k < tracedLampsListed; k++)
 					tracedLampEntries[k] = lampEntry(words, k);
 			}
+#endif
 			// (where the rays asked each pixel about half the lamps, the other half's answers from the pixel beside, in the
 			// next column, which asked about them: docs/phases/15-cost-of-the-frames-rays.md)
 			if (uRayShares.x > 1.5) {
@@ -425,11 +432,13 @@ void main() {
 				tracedLampTintBeside = 1.0 - vec3(mod(floor(besideTaken / 4096.0), 8.0), mod(floor(besideTaken / 32768.0), 8.0), floor(besideTaken / 262144.0)) / 7.0;
 				tracedLightsBeside = uvec3(there.rgb + 0.5);
 				tracedLampsListedBeside = min(tracedLightsBeside.r >> LAMPS_LISTED_SHIFT, LAMPS_LISTED);
+#ifndef GL41
 				if (tracedLampsListedBeside > 0u) {
 					uvec2 words = texelFetch(uTracedLamps, beside, 0).xy;
 					for (uint k = 0u; k < tracedLampsListedBeside; k++)
 						tracedLampEntriesBeside[k] = lampEntry(words, k);
 				}
+#endif
 			}
 			if (uEntityShadow.w > 0.5)
 				tracedBounce = texelFetch(uTracedBounce, pixel, 0).rgb * uEntityShadow.w;

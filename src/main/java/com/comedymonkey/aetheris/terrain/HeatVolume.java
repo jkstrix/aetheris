@@ -50,7 +50,17 @@ public final class HeatVolume implements AutoCloseable {
 	static final int SETTLE = 16, STEPS_A_FRAME = 2;
 
 	private final GfxDevice device;
-	private final GpuBuffer seeds, params;
+	/** Whether the step is drawn as a fragment pass (nether/heat.frag), where there is no compute (OpenGL 4.1, a Mac). */
+	private final boolean drawn;
+	/**
+	 * The seeds: a buffer for the compute pass, or for the drawn one a texture holding the same bytes, four to a texel, each
+	 * section's 512 in a row of its own, the row its slot (the other is null).
+	 */
+	private final GpuBuffer seeds;
+	private final GpuTexture seedTexels;
+	private final GpuBuffer params;
+	/** For the drawn step: each of the two volumes as the target of the step that writes it. */
+	private final com.comedymonkey.aetheris.gfx.api.GpuFramebuffer[] targets = new com.comedymonkey.aetheris.gfx.api.GpuFramebuffer[2];
 	private final GpuTexture[] volume = new GpuTexture[2];
 	private final GpuProgram spread;
 	private final GpuSampler nearest, linear;
@@ -65,14 +75,27 @@ public final class HeatVolume implements AutoCloseable {
 
 	HeatVolume(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
-		this.spread = device.createProgram(ProgramDesc.compute("nether/heat", GlslPreprocessor.process("nether/heat.comp", shaders, java.util.Map.of()).source()));
-		int bytes = SECTIONS_X * SECTIONS_Y * SECTIONS_Z * SECTION_BYTES;
-		this.seeds = device.createBuffer(new BufferDesc("nether/heat seeds", bytes, BufferUsage.DYNAMIC, MemoryCategory.VOLUME));
+		this.drawn = device.profile() == com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41;
+		int slots = SECTIONS_X * SECTIONS_Y * SECTIONS_Z, bytes = slots * SECTION_BYTES;
 		// (nothing anywhere until the sections are found: a slot no section was given holds no lava and no rock)
-		device.writeBuffer(seeds, 0, ByteBuffer.allocateDirect(bytes));
+		if (drawn) {
+			this.spread = device.createProgram(ProgramDesc.graphics("nether/heat", GlslPreprocessor.process("lib/fullscreen.vert", shaders, java.util.Map.of()).source(),
+				GlslPreprocessor.process("nether/heat.frag", shaders, java.util.Map.of()).source()));
+			this.seeds = null;
+			this.seedTexels = device.createTexture(TextureDesc.of("nether/heat seeds", SECTION_BYTES / 4, slots, TextureFormat.RGBA8, MemoryCategory.VOLUME));
+			device.writeTexture(seedTexels, 0, ByteBuffer.allocateDirect(bytes));
+		} else {
+			this.spread = device.createProgram(ProgramDesc.compute("nether/heat", GlslPreprocessor.process("nether/heat.comp", shaders, java.util.Map.of()).source()));
+			this.seeds = device.createBuffer(new BufferDesc("nether/heat seeds", bytes, BufferUsage.DYNAMIC, MemoryCategory.VOLUME));
+			this.seedTexels = null;
+			device.writeBuffer(seeds, 0, ByteBuffer.allocateDirect(bytes));
+		}
 		this.params = device.createBuffer(new BufferDesc("nether/heat spread", 32, BufferUsage.DYNAMIC, MemoryCategory.VOLUME));
 		for (int i = 0; i < 2; i++)
 			volume[i] = device.createTexture(TextureDesc.of("nether/heat volume " + i, WIDTH, HEIGHT, TextureFormat.RG16F, MemoryCategory.VOLUME));
+		if (drawn)
+			for (int i = 0; i < 2; i++)
+				targets[i] = device.createFramebuffer(new com.comedymonkey.aetheris.gfx.api.FramebufferDesc("nether/heat step to volume " + i, List.of(volume[i]), null));
 		this.nearest = device.createSampler(new SamplerDesc("nether/heat, by cell", false, SamplerDesc.Mips.NONE));
 		this.linear = device.createSampler(new SamplerDesc("nether/heat, between cells", true, SamplerDesc.Mips.NONE));
 	}
@@ -95,7 +118,10 @@ public final class HeatVolume implements AutoCloseable {
 
 	/** A section's seeds, {@link #SECTION_BYTES} of them from {@code cells}' position, into its slot. */
 	public void putSection(int sectionX, int sectionY, int sectionZ, ByteBuffer cells) {
-		device.writeBuffer(seeds, (long) slot(sectionX, sectionY, sectionZ) * SECTION_BYTES, cells);
+		if (drawn)
+			device.writeTextureRows(seedTexels, slot(sectionX, sectionY, sectionZ), 1, cells);
+		else
+			device.writeBuffer(seeds, (long) slot(sectionX, sectionY, sectionZ) * SECTION_BYTES, cells);
 		toSettle = SETTLE;
 	}
 
@@ -109,8 +135,12 @@ public final class HeatVolume implements AutoCloseable {
 			paramBytes.putInt((wantX - resultX) * 8).putInt((wantY - resultY) * 8).putInt((wantZ - resultZ) * 8).putInt(hasResult ? 0 : 1);
 			paramBytes.flip();
 			device.writeBuffer(params, 0, paramBytes);
-			device.dispatchCompute(spread, List.of(new BufferBinding(0, seeds)), List.of(new TextureBinding(TextureUnits.NetherHeat.PREVIOUS, volume[turn], nearest)),
-				List.of(new ImageBinding(0, volume[1 - turn], 0)), params, 128 / 8, 48 / 4, 128 / 8);
+			if (drawn)
+				device.drawFullscreen(spread, targets[1 - turn], List.of(new TextureBinding(TextureUnits.NetherHeat.PREVIOUS, volume[turn], nearest),
+					new TextureBinding(TextureUnits.NetherHeat.SEEDS, seedTexels, nearest)), params);
+			else
+				device.dispatchCompute(spread, List.of(new BufferBinding(0, seeds)), List.of(new TextureBinding(TextureUnits.NetherHeat.PREVIOUS, volume[turn], nearest)),
+					List.of(new ImageBinding(0, volume[1 - turn], 0)), params, 128 / 8, 48 / 4, 128 / 8);
 			turn = 1 - turn;
 			resultX = wantX;
 			resultY = wantY;
@@ -145,7 +175,13 @@ public final class HeatVolume implements AutoCloseable {
 	@Override
 	public void close() {
 		spread.close();
-		seeds.close();
+		if (seeds != null)
+			seeds.close();
+		if (seedTexels != null)
+			seedTexels.close();
+		for (com.comedymonkey.aetheris.gfx.api.GpuFramebuffer each : targets)
+			if (each != null)
+				each.close();
 		params.close();
 		for (GpuTexture each : volume)
 			each.close();
