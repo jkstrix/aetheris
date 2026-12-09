@@ -196,7 +196,7 @@ public final class MovingStructures implements AutoCloseable {
 			GlslPreprocessor.process("terrain/forward.frag", shaders, TerrainRenderer.forwardDefines()).source()));
 		this.forwardSceneProgram = !TerrainRenderer.SCENE_FLOAT ? null
 			: device.createProgram(ProgramDesc.graphics("structure/forward, float scene", GlslPreprocessor.process("structure/forward.vert", shaders, Map.of()).source(),
-				GlslPreprocessor.process("terrain/forward.frag", shaders, TerrainRenderer.forwardSceneDefines(TerrainRenderer.forwardDefines())).source()));
+				GlslPreprocessor.process("terrain/forward.frag", shaders, TerrainRenderer.forwardSceneDefines(TerrainRenderer.forwardDefines(), device.profile())).source()));
 		// (where the glass and water are, for the tracer's late rays: drawn with the same vertex shader, so they lie exactly
 		// where they are drawn for the picture)
 		this.seeThroughProgram = program(shaders, "structure/see-through", "structure/forward.vert", "trace/seethrough.frag");

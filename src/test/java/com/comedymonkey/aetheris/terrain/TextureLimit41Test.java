@@ -15,6 +15,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.system.MemoryUtil;
+import static com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.ProgramDesc;
 import com.comedymonkey.aetheris.gfx.api.ShaderStage;
@@ -83,6 +84,46 @@ class TextureLimit41Test {
 		// (what the limit is about: as the 4.6 device builds them, these read more than a Mac allows)
 		assertEquals(Map.of("terrain/resolve", 21, "terrain/forward", 19, "structure/forward", 17), asBuilt, "over the limit as built for OpenGL 4.6");
 		assertEquals(new TreeMap<>(STILL_OVER), over, "over the limit of " + LIMIT + " textures in their 4.10 form");
+	}
+
+	/**
+	 * The variants for the float scene holding light, which the game builds and these tests' renderer does not (it is
+	 * built with -Daetheris.sceneLight=false), and their Nether and End forms, each with the defines a 4.1 device's
+	 * renderer gives it: no more textures than a Mac allows, and the 4.10 form compiles.
+	 */
+	@Test
+	void theFloatScenesVariantsReadNoMoreTexturesThanAMacAllows() {
+		GlslCompiling.ready();
+		Map<String, Map<String, String>> variants = new TreeMap<>();
+		Map<String, String> forward = TerrainRenderer.forwardSceneLightDefines(TerrainRenderer.withLivingWater(TerrainRenderer.forwardDefines()), GL41);
+		Map<String, String> structures = TerrainRenderer.forwardSceneLightDefines(TerrainRenderer.forwardDefines(), GL41);
+		Map<String, String> resolve = TerrainRenderer.withSceneLight(TerrainRenderer.resolveDefines());
+		Map<String, String> foreign = TerrainRenderer.withFarShadows(TerrainRenderer.withSceneLight(Map.of()), TextureUnits.Foreign.SHADOW_FAR_MAP);
+		variants.put("terrain/forward.frag", forward);
+		variants.put("terrain/forward.frag, Nether", NetherAtmosphere.defines(forward, NetherAtmosphere.lightingParts()));
+		variants.put("terrain/forward.frag, End", EndAtmosphere.defines(forward, EndAtmosphere.lightingParts()));
+		variants.put("terrain/forward.frag, structures", structures);
+		variants.put("terrain/resolve.frag", resolve);
+		variants.put("terrain/resolve.frag, Nether", NetherAtmosphere.defines(resolve, NetherAtmosphere.resolveParts(GL41)));
+		variants.put("terrain/resolve.frag, End", EndAtmosphere.defines(resolve, EndAtmosphere.resolveParts()));
+		variants.put("foreign/light.frag", foreign);
+		variants.put("foreign/light.frag, Nether", NetherAtmosphere.defines(foreign, NetherAtmosphere.lightingParts()));
+		variants.put("foreign/light.frag, End", EndAtmosphere.defines(foreign, EndAtmosphere.resolveParts()));
+		Map<String, Integer> over = new TreeMap<>();
+		List<String> failures = new ArrayList<>();
+		for (Map.Entry<String, Map<String, String>> variant : variants.entrySet()) {
+			String file = variant.getKey().split(",")[0];
+			Glsl41.Result made = Glsl41.convert(com.comedymonkey.aetheris.shader.GlslPreprocessor.process(file, GlslCompiling.FILES, variant.getValue()).source(),
+				Glsl41.THE_RAYS_ANSWERS);
+			int count = samplers(taken(made.source(), false, failures, variant.getKey()));
+			taken(made.source(), true, failures, variant.getKey());
+			if (count > LIMIT)
+				over.put(variant.getKey(), count);
+		}
+		assertTrue(failures.isEmpty(), String.join("\n", failures));
+		// (the Nether's lighting pass is under the limit only without its heat volume, which a 4.1 device does not make yet:
+		// NetherAtmosphere.resolveParts)
+		assertEquals(Map.of(), over, "over the limit of " + LIMIT + " textures in their 4.10 form, for the float scene holding light");
 	}
 
 	private static int samplers(String text) {

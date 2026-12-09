@@ -480,10 +480,29 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * as it is kept in that stage.
 	 */
 	static Map<String, String> forwardSceneDefines(Map<String, String> defines) {
-		if (!SCENE_LIGHT || SCENE_LIGHT_GLASS)
+		return forwardSceneDefines(defines, com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL46);
+	}
+
+	/** As {@link #forwardSceneDefines(Map)}, for a device of this kind (see {@link #forwardSceneLightDefines}). */
+	static Map<String, String> forwardSceneDefines(Map<String, String> defines, com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile profile) {
+		if (!SCENE_LIGHT)
 			return withScene(defines);
-		Map<String, String> more = new java.util.HashMap<>(withSceneLight(defines));
+		if (SCENE_LIGHT_GLASS)
+			return forwardSceneLightDefines(defines, profile);
+		Map<String, String> more = new java.util.HashMap<>(forwardSceneLightDefines(defines, profile));
 		more.put("SCENE_GLASS_FINISHED", "");
+		return Map.copyOf(more);
+	}
+
+	/**
+	 * The blended pass's defines for the float scene holding light. On a device for OpenGL 4.1 with LOOK_UNGRADE_EXACT:
+	 * a Mac lets one stage read 16 textures, this pass reads 16 before the look's table, and so there it undoes the look's
+	 * grade by the sums the table was filled from (as every pass does with {@code -Daetheris.lookTable=false}).
+	 */
+	static Map<String, String> forwardSceneLightDefines(Map<String, String> defines, com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile profile) {
+		Map<String, String> more = new java.util.HashMap<>(withSceneLight(defines));
+		if (profile == com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41)
+			more.put("LOOK_UNGRADE_EXACT", "");
 		return Map.copyOf(more);
 	}
 	/** The order the blended pass draws in, farthest first: what farthestOrder gives, without moving the items (TerrainTest). */
@@ -943,7 +962,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, resolveDefines()).source()));
 		// (and in the Nether with its atmosphere, built the first time the setting is on: NetherAtmosphere)
-		String[] resolveNether = NetherAtmosphere.resolveParts();
+		String[] resolveNether = NetherAtmosphere.resolveParts(device.profile());
 		nether.register(resolveProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, Nether",
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(resolveDefines(), resolveNether)).source())));
@@ -981,7 +1000,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			// laid over the float scene by a pass of its own)
 			this.forwardSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/forward, float scene",
 				GlslPreprocessor.process("terrain/forward.vert", shaders, withLivingWater(Map.of())).source(),
-				GlslPreprocessor.process("terrain/forward.frag", shaders, forwardSceneDefines(withLivingWater(forwardDefines()))).source()));
+				GlslPreprocessor.process("terrain/forward.frag", shaders, forwardSceneDefines(withLivingWater(forwardDefines()), device.profile())).source()));
 			this.resolveSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, withScene(resolveDefines())).source()));
@@ -990,10 +1009,10 @@ public final class TerrainRenderer implements AutoCloseable {
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withScene(resolveDefines()), resolveNether)).source())));
 			nether.register(forwardSceneProgram, netherLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, float scene, Nether",
 				GlslPreprocessor.process("terrain/forward.vert", shaders, withLivingWater(NetherAtmosphere.defines(Map.of()))).source(),
-				GlslPreprocessor.process("terrain/forward.frag", shaders, NetherAtmosphere.defines(forwardSceneDefines(withLivingWater(forwardDefines())), netherLighting)).source())));
+				GlslPreprocessor.process("terrain/forward.frag", shaders, NetherAtmosphere.defines(forwardSceneDefines(withLivingWater(forwardDefines()), device.profile()), netherLighting)).source())));
 			end.register(forwardSceneProgram, endLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, float scene, End",
 				GlslPreprocessor.process("terrain/forward.vert", shaders, withLivingWater(EndAtmosphere.defines(Map.of()))).source(),
-				GlslPreprocessor.process("terrain/forward.frag", shaders, EndAtmosphere.defines(forwardSceneDefines(withLivingWater(forwardDefines())), endLighting)).source())));
+				GlslPreprocessor.process("terrain/forward.frag", shaders, EndAtmosphere.defines(forwardSceneDefines(withLivingWater(forwardDefines()), device.profile()), endLighting)).source())));
 			end.register(resolveSceneProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, End",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withScene(resolveDefines()), resolveEnd)).source())));
