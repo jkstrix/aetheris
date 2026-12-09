@@ -185,6 +185,15 @@ public final class SettingsModel {
 		return store.get(BACKEND) == Backend.VULKAN && store.card().rayTracing();
 	}
 
+	/**
+	 * Whether Aetheris - Vulkan is offered: on a card that traces rays, or one not yet asked (a game started in Aetheris -
+	 * OpenGL has not asked Vulkan, and asks once it is chosen). Never on the device for OpenGL 4.1.
+	 */
+	static boolean vulkanOffered(SettingStore store) {
+		Card card = store.vulkanCard();
+		return card == null || card.rayTracing();
+	}
+
 	/** Whether DLSS is the upscaler: its setting, in Aetheris - Vulkan (AetherisConfig.dlss). */
 	static boolean dlss(SettingStore store) {
 		return store.get(DLSS) && vulkan(store);
@@ -260,9 +269,11 @@ public final class SettingsModel {
 				store.set(ENABLED, choice != 2);
 				if (choice != 2)
 					store.set(BACKEND, choice == 0 ? Backend.VULKAN : Backend.OPENGL);
+				if (choice == 0)
+					store.vulkanChosen();
 			}).writes(ENABLED, BACKEND)
 			.choiceGate((store, choice) -> choice == 2 ? null : store.engineBlocker() != null ? store.engineBlocker()
-				: choice == 0 && !store.card().rayTracing() ? Text.of(GATE + "card") : null));
+				: choice == 0 && !vulkanOffered(store) ? Text.of(GATE + "card") : null));
 		add(Setting.special(here, "quality", Setting.Kind.QUALITY).gate(SettingsModel::vanilla));
 		add(Setting.special(here, "features", Setting.Kind.FEATURES).gate(SettingsModel::vanilla));
 		// (work list O8: the render scale moved between the upscaler's steps to hold it, upscale.FrameRateTarget)

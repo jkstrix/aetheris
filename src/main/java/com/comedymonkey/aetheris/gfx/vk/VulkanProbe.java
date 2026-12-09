@@ -94,10 +94,12 @@ public final class VulkanProbe {
 	/** The last answer, kept for the settings screen, which asks what the card can do without probing again. */
 	private static volatile Report last;
 
-	/** The last probe's answer, or a new probe's when there has been none (the engine probes as it starts). */
-	public static Report last() {
-		Report known = last;
-		return known != null ? known : run();
+	/**
+	 * The last probe's answer, or null when there has been none. Nothing is probed here: the engine probes as it starts
+	 * in Aetheris - Vulkan, and Aetheris - OpenGL does not ask Vulkan at all.
+	 */
+	public static Report stored() {
+		return last;
 	}
 
 	public static Report run() {

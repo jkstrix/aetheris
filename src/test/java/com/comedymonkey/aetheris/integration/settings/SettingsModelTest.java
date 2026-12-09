@@ -370,6 +370,42 @@ class SettingsModelTest {
 		assertFalse(store.get(AetherisConfig.ENABLED));
 	}
 
+	/**
+	 * A game started in Aetheris - OpenGL has not asked Vulkan (review 2026-12-09, error 1): its card has nothing of Vulkan's,
+	 * Aetheris - Vulkan is still offered, and Vulkan is asked once it is chosen.
+	 */
+	@Test
+	void aGameStartedInAetherisOpenGlOffersVulkanAndAsksOnceItIsChosen() {
+		TableStore store = new TableStore();
+		store.probed = false;
+		store.set(AetherisConfig.BACKEND, com.comedymonkey.aetheris.integration.Backend.OPENGL);
+		Setting mode = model.byId("renderingMode");
+		assertEquals(1, mode.value(store));
+		assertFalse(store.card().rayTracing() || store.card().dlss() || store.card().frameGeneration(), "nothing of Vulkan's in Aetheris - OpenGL");
+		assertEquals(2, model.byId("upscaler").choices(store).size(), "no DLSS");
+		assertFalse(model.byId("frameGeneration").shown(store));
+		assertNull(mode.choiceGate(store, 0), "Aetheris - Vulkan is offered, the card not yet asked");
+		mode.choose(store, 0);
+		assertTrue(store.probed, "asked once chosen");
+		assertEquals(0, mode.value(store));
+		assertTrue(model.byId("frameGeneration").shown(store));
+	}
+
+	/** The device for OpenGL 4.1 never asks Vulkan, and is not offered Aetheris - Vulkan. */
+	@Test
+	void theDeviceForOpenGl41IsNotOfferedAetherisVulkan() {
+		TableStore store = new TableStore() {
+			@Override
+			public Card vulkanCard() {
+				return Card.NONE;
+			}
+		};
+		store.probed = false;
+		store.set(AetherisConfig.BACKEND, com.comedymonkey.aetheris.integration.Backend.OPENGL);
+		assertEquals(Text.of("aetheris.settings.gate.card"), model.byId("renderingMode").choiceGate(store, 0));
+		assertEquals(1, model.byId("renderingMode").value(store));
+	}
+
 	@Test
 	void whatStopsTheEngineGreysBothAetherisChoices() {
 		Text reason = Text.of("aetheris.toast.blocked", "Apple M5 (OpenGL 4.1) lacks compute shaders");

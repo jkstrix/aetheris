@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
+import com.comedymonkey.aetheris.gfx.vk.VulkanProbe;
+
 /**
  * Which cards are offered DLSS and frame generation, known by name as NVIDIA's own lists give them; and the card as
  * OpenGL names it, where Vulkan is not asked.
@@ -47,5 +49,23 @@ class CardTest {
 		for (String name : new String[] {"Intel(R) Arc(TM) A770 Graphics", "Intel(R) Arc(TM) B580 Graphics", "AMD Radeon RX 7900 XT", "AMD Radeon Pro Vega 48",
 			"NVIDIA GeForce GTX 1650/PCIe/SSE2", "Apple M5"})
 			assertFalse(Card.fromOpenGl(name, 0).integrated(), name);
+	}
+
+	/** Review 2026-12-09, error 1: the settings' card is Vulkan's only in Aetheris - Vulkan, and only once Vulkan has been asked. */
+	@Test
+	void theCardIsVulkansOnlyInAetherisVulkanOnceAsked() {
+		VulkanProbe.Report rtx = new VulkanProbe.Report(true, "", "NVIDIA GeForce RTX 4090", "1.4.303", true, true, true, true, 300, "key", Card.NVIDIA,
+			false, 24564);
+		Card openGl = Card.fromOpenGl("NVIDIA GeForce RTX 4090/PCIe/SSE2", 24564);
+		Card vulkan = ConfigStore.card(true, rtx, () -> openGl);
+		assertEquals("NVIDIA GeForce RTX 4090", vulkan.name());
+		assertTrue(vulkan.rayTracing(), "Aetheris - Vulkan, asked: the card traces rays");
+		// Aetheris - OpenGL (and the device for OpenGL 4.1, where AetherisConfig.vulkan is false), though Vulkan was asked before
+		assertEquals(openGl, ConfigStore.card(false, rtx, () -> openGl));
+		// Aetheris - Vulkan, not asked yet: no probe is run for the settings
+		assertEquals(openGl, ConfigStore.card(true, null, () -> openGl));
+		// Aetheris - Vulkan on a machine without it
+		VulkanProbe.Report none = new VulkanProbe.Report(false, "no loader", "", "", false, false, false, false, 0, "", 0, false, 0);
+		assertEquals(openGl, ConfigStore.card(true, none, () -> openGl));
 	}
 }

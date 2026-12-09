@@ -17,8 +17,20 @@ public interface SettingStore {
 
 	void set(GameOption option, int to);
 
-	/** The graphics card, as the settings see it. */
+	/**
+	 * The graphics card, as the settings see it in the mode chosen. In Aetheris - OpenGL and on the device for OpenGL 4.1
+	 * it is as OpenGL names it, and has nothing that needs Vulkan.
+	 */
 	Card card();
+
+	/**
+	 * The card as Aetheris - Vulkan would see it, for whether that mode is offered: what the Vulkan probe found, null when
+	 * it has not run (Aetheris - OpenGL does not run it), and a card with nothing on the device for OpenGL 4.1.
+	 */
+	Card vulkanCard();
+
+	/** The player has chosen Aetheris - Vulkan: Vulkan may now be asked what the card offers, if it has not been. */
+	default void vulkanChosen() {}
 
 	boolean modLoaded(String id);
 

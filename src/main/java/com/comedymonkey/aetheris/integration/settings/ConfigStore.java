@@ -11,11 +11,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.ObjIntConsumer;
+import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 
 import com.comedymonkey.aetheris.dlss.DlssFiles;
 import com.comedymonkey.aetheris.gfx.vk.VulkanProbe;
 import com.comedymonkey.aetheris.integration.AetherisConfig;
+import com.comedymonkey.aetheris.integration.Backend;
 import com.comedymonkey.aetheris.integration.DebugOverlay;
 import com.comedymonkey.aetheris.integration.DlssDownloadScreen;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -47,13 +49,16 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 /**
  * The settings screen's values in the game: the mod's config (each change taking effect at once, as the engine reads
  * the config every frame, and saved as the screen closes), the game's own options (read and written through the game's
- * Options, each change taking effect as on the game's own screens), and the card from the Vulkan probe.
+ * Options, each change taking effect as on the game's own screens), and the card from the Vulkan probe or from OpenGL.
  */
 public final class ConfigStore implements SettingStore {
 	private final Minecraft minecraft;
 	private final Options options;
 	private final Screen screen;
 	private Card card;
+	/** What the card was made for: the mode was Aetheris - Vulkan, and the probe's answer it was made from (null, none). */
+	private boolean cardForVulkan;
+	private VulkanProbe.Report cardFrom;
 	/** The language chosen on the screen, until it closes; null while unchanged. */
 	private String language;
 
@@ -271,14 +276,45 @@ public final class ConfigStore implements SettingStore {
 
 	@Override
 	public Card card() {
-		if (card == null) {
-			VulkanProbe.Report report = VulkanProbe.last();
-			// (Aetheris - OpenGL does not ask Vulkan, and some machines have none: the card is then as OpenGL names it, so
-			// that it is still suggested settings for)
-			card = report.available() ? card(report)
-				: Card.fromOpenGl(com.comedymonkey.aetheris.gfx.gl46.OpenGlCard.name(), com.comedymonkey.aetheris.gfx.gl46.OpenGlCard.memoryMb());
+		// (made again when the mode changes or the engine probes as it starts, so that it is never the other mode's answer)
+		boolean vulkan = AetherisConfig.vulkan();
+		VulkanProbe.Report stored = vulkan ? VulkanProbe.stored() : null;
+		if (card == null || vulkan != cardForVulkan || stored != cardFrom) {
+			card = card(vulkan, stored, ConfigStore::openGlCard);
+			cardForVulkan = vulkan;
+			cardFrom = stored;
 		}
 		return card;
+	}
+
+	/**
+	 * The card in the mode chosen: what the Vulkan probe found, in Aetheris - Vulkan once the engine has probed; otherwise
+	 * as OpenGL names it, with nothing that needs Vulkan, so that it is still suggested settings for. That is Aetheris -
+	 * OpenGL, the device for OpenGL 4.1 (where AetherisConfig.vulkan is false), and a machine without Vulkan. No probe is
+	 * run for it.
+	 */
+	static Card card(boolean vulkan, VulkanProbe.Report stored, Supplier<Card> openGl) {
+		return vulkan && stored != null && stored.available() ? card(stored) : openGl.get();
+	}
+
+	private static Card openGlCard() {
+		return Card.fromOpenGl(com.comedymonkey.aetheris.gfx.gl46.OpenGlCard.name(), com.comedymonkey.aetheris.gfx.gl46.OpenGlCard.memoryMb());
+	}
+
+	@Override
+	public Card vulkanCard() {
+		if (Backend.GL41)
+			return Card.NONE;
+		VulkanProbe.Report stored = VulkanProbe.stored();
+		return stored == null ? null : card(stored);
+	}
+
+	@Override
+	public void vulkanChosen() {
+		// (the player has chosen Aetheris - Vulkan, so Vulkan may be asked: this is the probe the engine would make had it
+		// started in that mode)
+		if (!Backend.GL41 && VulkanProbe.stored() == null)
+			VulkanProbe.run();
 	}
 
 	/** The card as the settings see it, from what the Vulkan probe found. */
