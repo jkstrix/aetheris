@@ -58,11 +58,16 @@ vec4 terrainUvBounds() {
 #ifdef SECTION_TABLE
 // Draws issued by the culling shader carry the section's slot in the section table.
 #ifdef GL41
-// (and so do those the CPU lists for OpenGL 4.1, which reads the table as a buffer texture)
+// (and so do those the CPU lists for OpenGL 4.1, which reads the table as a buffer texture. Its device draws all of a
+// mesh buffer's sections in one call, which gives no draw a base instance of its own: the slot is read instead from the
+// slots written beside the mesh buffer when each section was stored, a whole number a quad and four quads a texel, at unit
+// 48 plus TerrainVertex.SLOTS_BINDING, by the quad's number as quadRecord reads its record: TerrainStreamer.meshSlots)
 #include "lib/section_table41.glsl"
+layout(binding = 53) uniform usamplerBuffer quadSlots41;
 
 vec3 drawOrigin() {
-	return sectionOrigin41(gl_BaseInstance);
+	int quad = gl_VertexID >> 2;
+	return sectionOrigin41(int(texelFetch(quadSlots41, quad >> 2)[quad & 3]));
 }
 #else
 #include "lib/section_table.glsl"

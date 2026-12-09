@@ -206,8 +206,13 @@ public interface GfxDevice extends ComputeDevice {
 	 * @param commandOffset bytes into the commands of the run's first command
 	 * @param commandCount  how many commands the run has; with counts, the most there can be
 	 * @param countOffset   with counts, bytes into them of the run's count; otherwise unused
+	 * @param more          a second storage buffer of the run's own, or null for none (on OpenGL 4.1, the slots of the
+	 *                      sections whose quads are in that mesh buffer: terrain.TerrainStreamer.meshSlots)
 	 */
-	record IndirectRun(GpuBuffer vertices, BufferBinding storage, long commandOffset, int commandCount, long countOffset) {
+	record IndirectRun(GpuBuffer vertices, BufferBinding storage, long commandOffset, int commandCount, long countOffset, BufferBinding more) {
+		public IndirectRun(GpuBuffer vertices, BufferBinding storage, long commandOffset, int commandCount, long countOffset) {
+			this(vertices, storage, commandOffset, commandCount, countOffset, null);
+		}
 	}
 
 	/**
@@ -223,6 +228,8 @@ public interface GfxDevice extends ComputeDevice {
 		for (IndirectRun run : runs) {
 			List<BufferBinding> all = new java.util.ArrayList<>(storage);
 			all.add(run.storage());
+			if (run.more() != null)
+				all.add(run.more());
 			if (counts == null)
 				drawIndexedIndirect(target, program, layout, run.vertices(), indices, commands, run.commandOffset(), run.commandCount(), textures, all,
 					uniforms, state);

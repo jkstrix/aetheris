@@ -135,6 +135,48 @@ class Glsl41Test {
 		assertTrue(compiled >= 40, "only " + compiled + " shaders were compiled as 4.10");
 	}
 
+	/**
+	 * The solid passes' vertex shaders, built with the section table as TerrainRenderer builds them: as 4.10 they read
+	 * each quad's slot from the slots beside its mesh buffer, and no draw's base instance, so that the 4.1 device can draw
+	 * a mesh buffer's sections in one call (Gl41Device.drawIndexedIndirectRuns); and they compile. (The uniform for the base
+	 * instance is still declared, for the 4.60 text under #else, which the conversion keeps; nothing reads it, so the
+	 * driver gives it no location, and the device draws many to a call.)
+	 */
+	@Test
+	void theSolidPassesFindTheirSectionsWithoutABaseInstanceOn41() {
+		GlslCompiling.ready();
+		for (String path : List.of("terrain/gbuffer.vert", "terrain/shadow.vert")) {
+			Glsl41.Result made = Glsl41.convert(GlslPreprocessor.process(path, GlslCompiling.FILES, Map.of("SECTION_TABLE", "")).source());
+			String taken = preprocessed(path, made.source());
+			assertTrue(taken.contains("quadSlots41"), path);
+			assertEquals(1, taken.split(Glsl41.BASE_INSTANCE, -1).length - 1, path + ": the base instance is declared and never read");
+			assertFalse(taken.contains(Glsl41.DRAW_ID), path);
+			assertEquals(com.comedymonkey.aetheris.gfx.gl41.Gl41Device.STORAGE_UNITS + com.comedymonkey.aetheris.mesh.TerrainVertex.SLOTS_BINDING,
+				made.samplers().get("quadSlots41"), path);
+			assertEquals(null, error(path, made.source()), path);
+		}
+	}
+
+	/** The text of a vertex shader as the compiler takes it, its untaken #ifs gone. */
+	private static String preprocessed(String path, String source) {
+		long compiler = shaderc_compiler_initialize();
+		long options = shaderc_compile_options_initialize();
+		shaderc_compile_options_set_target_env(options, shaderc_target_env_opengl, shaderc_env_version_opengl_4_5);
+		ByteBuffer sourceBytes = MemoryUtil.memUTF8(source, false), name = MemoryUtil.memUTF8(path), entry = MemoryUtil.memUTF8("main");
+		long result = shaderc_compile_into_preprocessed_text(compiler, sourceBytes, shaderc_glsl_vertex_shader, name, entry, options);
+		try {
+			assertEquals(shaderc_compilation_status_success, shaderc_result_get_compilation_status(result), shaderc_result_get_error_message(result));
+			return MemoryUtil.memUTF8(shaderc_result_get_bytes(result));
+		} finally {
+			shaderc_result_release(result);
+			MemoryUtil.memFree(entry);
+			MemoryUtil.memFree(name);
+			MemoryUtil.memFree(sourceBytes);
+			shaderc_compile_options_release(options);
+			shaderc_compiler_release(compiler);
+		}
+	}
+
 	/** The compiler's message for this text as the stage its name says, for OpenGL, or null when it compiles. */
 	private static String error(String path, String source) {
 		int kind = path.endsWith(".vert") ? shaderc_glsl_vertex_shader : path.endsWith(".frag") ? shaderc_glsl_fragment_shader : shaderc_glsl_compute_shader;

@@ -21,6 +21,9 @@ import com.comedymonkey.aetheris.memory.MemoryCategory;
  * unit is in its buffer ({@link #recordOffset}). The records are always the device's own buffers, whatever
  * {@link #setSource} says: only the vertices are read by anything else.
  * <p>
+ * It may also keep a third, its tags: one 32-bit number for each whole unit, which whoever stores a mesh writes for
+ * the mesh's units ({@link #tags}). The terrain's on OpenGL 4.1, where each quad's tag is its section's slot.
+ * <p>
  * Called from the render thread only.
  */
 public final class GeometryArena implements AutoCloseable {
@@ -41,11 +44,14 @@ public final class GeometryArena implements AutoCloseable {
 		GpuBuffer buffer;
 		/** The block's records; null for an arena that keeps none. */
 		final GpuBuffer records;
+		/** The block's tags; null for an arena that keeps none. */
+		final GpuBuffer tags;
 		final FreeListAllocator space;
 
-		Block(GpuBuffer buffer, GpuBuffer records) {
+		Block(GpuBuffer buffer, GpuBuffer records, GpuBuffer tags) {
 			this.buffer = buffer;
 			this.records = records;
+			this.tags = tags;
 			this.space = new FreeListAllocator(buffer.sizeBytes());
 		}
 
@@ -53,6 +59,8 @@ public final class GeometryArena implements AutoCloseable {
 			buffer.close();
 			if (records != null)
 				records.close();
+			if (tags != null)
+				tags.close();
 		}
 	}
 
@@ -66,6 +74,8 @@ public final class GeometryArena implements AutoCloseable {
 	private final int alignment;
 	/** The bytes of records for each {@link #alignment} bytes of a buffer; 0 for none. */
 	private final int recordBytes;
+	/** Whether each buffer has its tags beside it. */
+	private final boolean tagged;
 	/** Indexed by {@link Range#block}; an entry is null once its buffer has been released. */
 	private final List<Block> blocks = new ArrayList<>();
 	private long usedBytes;
@@ -91,11 +101,17 @@ public final class GeometryArena implements AutoCloseable {
 	 *                    for none
 	 */
 	public GeometryArena(GfxDevice device, long blockBytes, int alignment, String label, int recordBytes) {
+		this(device, blockBytes, alignment, label, recordBytes, false);
+	}
+
+	/** @param tagged whether each buffer has its tags beside it ({@link #tags}) */
+	public GeometryArena(GfxDevice device, long blockBytes, int alignment, String label, int recordBytes, boolean tagged) {
 		this.device = device;
 		this.label = label;
 		this.blockBytes = blockBytes;
 		this.alignment = alignment;
 		this.recordBytes = recordBytes;
+		this.tagged = tagged;
 	}
 
 	public Range allocate(long bytes) {
@@ -110,9 +126,11 @@ public final class GeometryArena implements AutoCloseable {
 			}
 		}
 		long size = Math.max(blockBytes, bytes);
+		long units = (size + alignment - 1) / alignment;
+		// (the tags in whole groups of four, sixteen bytes, which a buffer texture reads as one texel)
 		Block block = new Block(make(label + blocks.size(), size), recordBytes == 0 ? null
-			: device.createBuffer(new BufferDesc(label + blocks.size() + " records", (size + alignment - 1) / alignment * recordBytes,
-				BufferUsage.GPU_ONLY, MemoryCategory.MESH)));
+			: device.createBuffer(new BufferDesc(label + blocks.size() + " records", units * recordBytes, BufferUsage.GPU_ONLY, MemoryCategory.MESH)),
+			tagged ? device.createBuffer(new BufferDesc(label + blocks.size() + " tags", (units + 3) / 4 * 16, BufferUsage.DYNAMIC, MemoryCategory.MESH)) : null);
 		int index = blocks.indexOf(null);
 		if (index < 0) {
 			index = blocks.size();
@@ -177,6 +195,15 @@ public final class GeometryArena implements AutoCloseable {
 		return blocks.get(range.block()).records;
 	}
 
+	/**
+	 * The tags beside the buffer a range is in, a dynamic buffer of one 32-bit number for each whole unit of alignment, the
+	 * range's starting at four bytes for each unit before it; null for an arena that keeps none. Nothing is in them but
+	 * what was written there.
+	 */
+	public GpuBuffer tags(Range range) {
+		return blocks.get(range.block()).tags;
+	}
+
 	/** Where a range's records begin in {@link #records}: so many records for each whole unit of alignment before it. */
 	public long recordOffset(Range range) {
 		return range.offset() / alignment * recordBytes;
@@ -197,7 +224,7 @@ public final class GeometryArena implements AutoCloseable {
 		long total = 0;
 		for (Block block : blocks)
 			if (block != null)
-				total += block.buffer.sizeBytes() + (block.records == null ? 0 : block.records.sizeBytes());
+				total += block.buffer.sizeBytes() + (block.records == null ? 0 : block.records.sizeBytes()) + (block.tags == null ? 0 : block.tags.sizeBytes());
 		return total;
 	}
 

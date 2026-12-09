@@ -69,7 +69,9 @@ import com.comedymonkey.aetheris.shader.Glsl41;
  * that reads a storage buffer) is made as a program that draws nothing, and said once in the log: the engine's 4.1
  * paths do not ask for them, and until every path is there the rest of the frame is still drawn.</li>
  * <li><b>Many draws in one call.</b> The draw commands are read on the CPU from this device's copy of the command
- * buffer and each is drawn by itself. A draw whose count is left on the GPU draws nothing.</li>
+ * buffer and each is drawn by itself; or, for a program that reads no draw's base instance or number, a mesh buffer's
+ * commands in one glMultiDrawElementsBaseVertex ({@link #drawIndexedIndirectRuns}). A draw whose count is left on the
+ * GPU draws nothing.</li>
  * <li><b>Reading the texture a pass draws into.</b> By the texture barrier where the context has one (an extension, on
  * most cards and some Macs); where it has none, the pass reads a copy made just before it ({@link #readOwnPixels}).</li>
  * </ul>
@@ -1372,6 +1374,98 @@ public final class Gl41Device implements GfxDevice {
 		if (commandCount == 0 || !draws(program))
 			return;
 		Program own = (Program) program;
+		SavedState saved = beginIndirect(target, own, layout, vertices, indices, textures, storage, uniforms, state);
+		// each command by itself, read here: its count of indices, of instances, its first index, base vertex and base instance
+		ByteBuffer read = contents((Buffer) commands);
+		for (int i = 0; i < commandCount; i++) {
+			int at = Math.toIntExact(commandOffset) + i * 20;
+			int count = read.getInt(at), instances = read.getInt(at + 4);
+			if (count == 0 || instances == 0)
+				continue;
+			if (own.baseInstance >= 0)
+				GL20.glUniform1i(own.baseInstance, read.getInt(at + 16));
+			if (own.drawId >= 0)
+				GL20.glUniform1i(own.drawId, i);
+			GL32.glDrawElementsBaseVertex(GL11.GL_TRIANGLES, count, GL11.GL_UNSIGNED_INT, (long) read.getInt(at + 8) * Integer.BYTES, read.getInt(at + 12));
+		}
+		endIndirect(saved, own, storage, uniforms);
+	}
+
+	/** Each run's draws, gathered from its commands for one call: index counts, first indices in bytes, base vertices. */
+	private java.nio.IntBuffer multiCounts = org.lwjgl.BufferUtils.createIntBuffer(1024), multiBases = org.lwjgl.BufferUtils.createIntBuffer(1024);
+	private org.lwjgl.PointerBuffer multiFirsts = org.lwjgl.BufferUtils.createPointerBuffer(1024);
+
+	/**
+	 * What the runs share is bound once; then for each run its vertex buffer and its own storage buffers, and all its
+	 * commands drawn in one call, in their order, as glMultiDrawElementsBaseVertex draws them one after another: the draws
+	 * {@link #drawIndexedIndirect} makes for each run, and the same pixels. One call gives no draw a base instance or a
+	 * number of its own, so a program that reads either, and a draw whose count is left on the GPU, go as before.
+	 */
+	@Override
+	public void drawIndexedIndirectRuns(GpuFramebuffer target, GpuProgram program, GpuVertexLayout layout, GpuBuffer indices, GpuBuffer commands,
+		GpuBuffer counts, List<TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms, DrawState state, List<IndirectRun> runs) {
+		Program own = (Program) program;
+		if (counts != null || own.baseInstance >= 0 || own.drawId >= 0) {
+			GfxDevice.super.drawIndexedIndirectRuns(target, program, layout, indices, commands, counts, textures, storage, uniforms, state, runs);
+			return;
+		}
+		IndirectRun first = null;
+		for (IndirectRun run : runs)
+			if (run.commandCount() > 0) {
+				first = run;
+				break;
+			}
+		if (first == null || !draws(program))
+			return;
+		sayOnce("a mesh buffer's draws in one call: " + own.label);
+		SavedState saved = beginIndirect(target, own, layout, first.vertices(), indices, textures, storage, uniforms, state);
+		ByteBuffer read = contents((Buffer) commands);
+		List<BufferBinding> runStorage = new ArrayList<>(2);
+		for (IndirectRun run : runs) {
+			if (run.commandCount() == 0)
+				continue;
+			if (multiCounts.capacity() < run.commandCount()) {
+				int room = Integer.highestOneBit(run.commandCount() - 1) * 2;
+				multiCounts = org.lwjgl.BufferUtils.createIntBuffer(room);
+				multiBases = org.lwjgl.BufferUtils.createIntBuffer(room);
+				multiFirsts = org.lwjgl.BufferUtils.createPointerBuffer(room);
+			}
+			multiCounts.clear();
+			multiFirsts.clear();
+			multiBases.clear();
+			// (a command that draws nothing is left out, as drawIndexedIndirect leaves it out)
+			int drawn = 0;
+			for (int i = 0; i < run.commandCount(); i++) {
+				int at = Math.toIntExact(run.commandOffset()) + i * 20;
+				int count = read.getInt(at), instances = read.getInt(at + 4);
+				if (count == 0 || instances == 0)
+					continue;
+				multiCounts.put(drawn, count);
+				multiFirsts.put(drawn, (long) read.getInt(at + 8) * Integer.BYTES);
+				multiBases.put(drawn, read.getInt(at + 12));
+				drawn++;
+			}
+			if (drawn == 0)
+				continue;
+			bind((Layout) layout, run.vertices(), indices);
+			runStorage.clear();
+			runStorage.add(run.storage());
+			if (run.more() != null)
+				runStorage.add(run.more());
+			bindStorage(own, runStorage, true);
+			multiCounts.limit(drawn);
+			multiFirsts.limit(drawn);
+			multiBases.limit(drawn);
+			GL32.glMultiDrawElementsBaseVertex(GL11.GL_TRIANGLES, multiCounts, GL11.GL_UNSIGNED_INT, multiFirsts, multiBases);
+		}
+		// (the runs' own bindings let go of as the shared ones are: each run's are at the same units)
+		bindStorage(own, runStorage, false);
+		endIndirect(saved, own, storage, uniforms);
+	}
+
+	/** Binds what an indirect draw reads and sets the state it draws with; what it returns is for {@link #endIndirect}. */
+	private SavedState beginIndirect(GpuFramebuffer target, Program own, GpuVertexLayout layout, GpuBuffer vertices, GpuBuffer indices,
+		List<TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms, DrawState state) {
 		SavedState saved = save(textures, target != null);
 		GL20.glUseProgram(own.id);
 		bind((Layout) layout, vertices, indices);
@@ -1397,19 +1491,10 @@ public final class Gl41Device implements GfxDevice {
 		} else {
 			GL11.glDisable(GL11.GL_BLEND);
 		}
-		// each command by itself, read here: its count of indices, of instances, its first index, base vertex and base instance
-		ByteBuffer read = contents((Buffer) commands);
-		for (int i = 0; i < commandCount; i++) {
-			int at = Math.toIntExact(commandOffset) + i * 20;
-			int count = read.getInt(at), instances = read.getInt(at + 4);
-			if (count == 0 || instances == 0)
-				continue;
-			if (own.baseInstance >= 0)
-				GL20.glUniform1i(own.baseInstance, read.getInt(at + 16));
-			if (own.drawId >= 0)
-				GL20.glUniform1i(own.drawId, i);
-			GL32.glDrawElementsBaseVertex(GL11.GL_TRIANGLES, count, GL11.GL_UNSIGNED_INT, (long) read.getInt(at + 8) * Integer.BYTES, read.getInt(at + 12));
-		}
+		return saved;
+	}
+
+	private void endIndirect(SavedState saved, Program own, List<BufferBinding> storage, GpuBuffer uniforms) {
 		if (offsetBefore != null) {
 			GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
 			GL11.glPolygonOffset(offsetBefore[0], offsetBefore[1]);

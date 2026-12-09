@@ -1031,6 +1031,10 @@ public final class Gl46Device implements GfxDevice {
 			}
 			GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, run.storage().index(), id(run.storage().buffer()));
 			runPoints.set(run.storage().index());
+			if (run.more() != null) {
+				GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, run.more().index(), id(run.more().buffer()));
+				runPoints.set(run.more().index());
+			}
 			if (counts == null)
 				GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, run.commandOffset(), run.commandCount(), 20);
 			else

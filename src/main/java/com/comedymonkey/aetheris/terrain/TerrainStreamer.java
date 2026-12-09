@@ -237,8 +237,10 @@ public final class TerrainStreamer implements AutoCloseable {
 
 	public TerrainStreamer(GfxDevice device, Source source) {
 		this.source = source;
-		// (ranges of whole quads, each with its record beside it: mesh.TerrainVertex)
-		this.arena = new GeometryArena(device, ARENA_BLOCK_BYTES, TerrainVertex.QUAD_VERTEX_BYTES, "terrain/arena ", TerrainVertex.RECORD_BYTES);
+		// (ranges of whole quads, each with its record beside it: mesh.TerrainVertex; and on OpenGL 4.1 with its section's
+		// slot beside that, for the solid sections drawn many to a call: meshSlots)
+		this.arena = new GeometryArena(device, ARENA_BLOCK_BYTES, TerrainVertex.QUAD_VERTEX_BYTES, "terrain/arena ", TerrainVertex.RECORD_BYTES,
+			device.profile() == com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41);
 		this.blendedArena = new GeometryArena(device, BLENDED_ARENA_BLOCK_BYTES, TerrainVertex.QUAD_VERTEX_BYTES, "terrain/arena ", TerrainVertex.RECORD_BYTES);
 		this.uploads = new UploadRing(device, UPLOAD_RING_BYTES);
 		this.workerCount = Math.max(1, Runtime.getRuntime().availableProcessors() - 2);
@@ -469,6 +471,14 @@ public final class TerrainStreamer implements AutoCloseable {
 	/** The records (mesh.TerrainVertex) of the quads in {@link #meshBuffer}, where the vertex shaders read them. */
 	public GpuBuffer meshRecords(int block) {
 		return arena.records(new GeometryArena.Range(block, 0, 0));
+	}
+
+	/**
+	 * On OpenGL 4.1, the slot in the section table of each quad's section in {@link #meshBuffer}, a 32-bit number a quad,
+	 * as TerrainRenderer writes them when a section is stored (GeometryArena.tags); null on any other device.
+	 */
+	public GpuBuffer meshSlots(int block) {
+		return arena.tags(new GeometryArena.Range(block, 0, 0));
 	}
 
 	/** The GPU buffer that blended mesh ranges with this block number are in. */

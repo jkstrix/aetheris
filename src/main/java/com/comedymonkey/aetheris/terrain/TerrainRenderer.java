@@ -1083,6 +1083,7 @@ public final class TerrainRenderer implements AutoCloseable {
 					far.nearChunk(SectionKey.x(section), SectionKey.z(section), 1);
 				table.put(section, range.block(), (int) (range.offset() / TerrainVertex.BYTES), vertices / 4 * 6, terrain.opaquePlainVertices(section) / 4,
 					terrain.opaqueGroupEnds(section));
+				writeSlots(section, range);
 				// (stored again with the same shape, only its light changed: the shadow pictures it is in are still right)
 				boolean known = shapes.containsKey(section);
 				if (shapes.put(section, shape) != shape || !known)
@@ -2041,13 +2042,37 @@ public final class TerrainRenderer implements AutoCloseable {
 			listedRuns.clear();
 			for (int block = 0; block < blocks; block++)
 				if (listedInBlock[block] > 0) {
+					// (with the slots of the sections whose quads are in that mesh buffer, which the vertex shaders read: writeSlots)
+					GpuBuffer slotsBeside = terrain.meshSlots(block);
 					listedRuns.add(new GfxDevice.IndirectRun(terrain.meshBuffer(block), new BufferBinding(TerrainVertex.RECORDS_BINDING, terrain.meshRecords(block)),
-						(long) (kind * listed + listedStart[block]) * COMMAND_BYTES, listedInBlock[block], 0));
-					callsThisFrame += listedInBlock[block];
+						(long) (kind * listed + listedStart[block]) * COMMAND_BYTES, listedInBlock[block], 0,
+						slotsBeside == null ? null : new BufferBinding(TerrainVertex.SLOTS_BINDING, slotsBeside)));
+					// (one call for the run: Gl41Device.drawIndexedIndirectRuns)
+					callsThisFrame++;
 				}
 			device.drawIndexedIndirectRuns(target, kind == 0 ? plainProgram : program, layout, indices, listedCommands, null, textures, tableStorage, uniforms,
 				DrawState.OPAQUE, listedRuns);
 		}
+	}
+
+	private ByteBuffer slotBytes;
+
+	/**
+	 * On OpenGL 4.1, where the solid mesh buffers have the slots beside them (TerrainStreamer.meshSlots): the slot a section
+	 * has just been given in the table, written for each quad of its range. A section keeps its slot while it has a mesh,
+	 * and a mesh stays where it was put, so the slots are right until the range is given to another section, which writes
+	 * its own. The vertex shaders of drawListed read them in the place of each draw's base instance (lib/terrain_vertex.glsl).
+	 */
+	private void writeSlots(long section, GeometryArena.Range range) {
+		GpuBuffer slots = terrain.meshSlots(range.block());
+		int quads = (int) (range.bytes() / TerrainVertex.QUAD_VERTEX_BYTES), slot = table.slotOf(section);
+		if (slots == null || quads == 0 || slot < 0)
+			return;
+		if (slotBytes == null || slotBytes.capacity() < quads * Integer.BYTES)
+			slotBytes = direct(Math.max(quads, 4096) * Integer.BYTES);
+		for (int quad = 0; quad < quads; quad++)
+			slotBytes.putInt(quad * Integer.BYTES, slot);
+		device.writeBuffer(slots, range.offset() / TerrainVertex.QUAD_VERTEX_BYTES * Integer.BYTES, slotBytes.slice(0, quads * Integer.BYTES));
 	}
 
 	/** The runs of one draw of the culled solid sections (drawCulled), kept from one to the next. */

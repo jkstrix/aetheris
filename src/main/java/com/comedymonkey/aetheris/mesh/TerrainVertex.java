@@ -53,6 +53,11 @@ public final class TerrainVertex {
 	 * records beside the buffer its vertices are in (gfx.buffers.GeometryArena.records).
 	 */
 	public static final int RECORDS_BINDING = 4;
+	/**
+	 * On OpenGL 4.1, the storage block the solid passes' vertex shaders read each quad's section slot from
+	 * (lib/terrain_vertex.glsl, quadSlots41): the slots beside the buffer its vertices are in (terrain.TerrainStreamer.meshSlots).
+	 */
+	public static final int SLOTS_BINDING = 5;
 
 	/** Position range: models may extend this far outside the section. */
 	public static final float POSITION_MIN = -2.0f, POSITION_MAX = 18.0f;
