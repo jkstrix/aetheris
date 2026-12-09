@@ -668,6 +668,8 @@ public final class AetherisClient {
 			farRecoloursTold = farRecolours;
 			renderer.farEveryTileChanged();
 		}
+		// (the player is told when Aetheris goes from one of its two modes to the other)
+		McHost.modeDrawing(AetherisConfig.vulkan());
 		// traced shadows: made when switched on, closed when switched off (the renderer closes what it is given)
 		boolean traced = AetherisConfig.vulkan() && (AetherisConfig.TRACED_SHADOWS.get() || DEV_TRACED) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
 		com.comedymonkey.aetheris.terrain.SunTracer tracerBefore = renderer.sunTracer();
