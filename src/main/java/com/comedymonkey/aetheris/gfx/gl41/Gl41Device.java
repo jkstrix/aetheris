@@ -516,14 +516,32 @@ public final class Gl41Device implements GfxDevice {
 		GL11.glBindTexture(GL11.GL_TEXTURE_2D, before);
 	}
 
+	/** A framebuffer of the device's own that a texture is attached to while it is copied to a buffer; 0 until the first. */
+	private int readThrough;
+
 	@Override
 	public void copyTextureToBuffer(GpuTexture texture, int level, GpuBuffer to, long offset) {
 		int width = Math.max(1, texture.width() >> level), height = Math.max(1, texture.height() >> level);
 		checkRange(to, offset, (long) width * height * 4);
-		int before = edit(id(texture));
-		// (with a pixel-pack buffer bound the driver writes there in its own time, and the call does not wait for the GPU)
-		transfer(true, ((Buffer) to).id, () -> GL11.glGetTexImage(GL11.GL_TEXTURE_2D, level, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, offset));
-		GL11.glBindTexture(GL11.GL_TEXTURE_2D, before);
+		TextureFormat format = texture.format();
+		if (format.kind() == TextureFormat.Kind.COLOR && format != TextureFormat.R8UI && format != TextureFormat.RG32UI) {
+			// (a colour texture is read as a framebuffer's pixels: with a pixel-pack buffer bound the driver writes there in its
+			// own time. Apple's driver does that for glReadPixels, and not for glGetTexImage, which waited for all the GPU had
+			// been given: 14.7 ms of a frame in the exposure meter on an M5, measured 2026-12-09)
+			if (readThrough == 0)
+				readThrough = GL30.glGenFramebuffers();
+			int beforeRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+			GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readThrough);
+			GL30.glFramebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, id(texture), level);
+			GL11.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);
+			transfer(true, ((Buffer) to).id, () -> GL11.glReadPixels(0, 0, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, offset));
+			GL30.glFramebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, 0, 0);
+			GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, beforeRead);
+		} else {
+			int before = edit(id(texture));
+			transfer(true, ((Buffer) to).id, () -> GL11.glGetTexImage(GL11.GL_TEXTURE_2D, level, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, offset));
+			GL11.glBindTexture(GL11.GL_TEXTURE_2D, before);
+		}
 		gpuWrote((Buffer) to);
 	}
 
@@ -1548,6 +1566,10 @@ public final class Gl41Device implements GfxDevice {
 
 	@Override
 	public void close() {
+		if (readThrough != 0) {
+			GL30.glDeleteFramebuffers(readThrough);
+			readThrough = 0;
+		}
 		if (fullscreenLayout != 0) {
 			GL30.glDeleteVertexArrays(fullscreenLayout);
 			fullscreenLayout = 0;

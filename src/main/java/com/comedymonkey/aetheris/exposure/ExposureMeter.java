@@ -38,6 +38,11 @@ import com.comedymonkey.aetheris.shader.GlslPreprocessor;
  * <p>
  * Nothing is made until the first measurement, and {@link #release} lets go of all of it: with automatic exposure off,
  * nothing of this exists and nothing runs.
+ * <p>
+ * Where there is no compute (OpenGL 4.1, a Mac) one fragment pass (shaders/exposure/meter.frag) writes each sample's bin
+ * to a small picture, four samples to a pixel; that picture is copied to the buffer the CPU reads, and the CPU adds the
+ * histogram up from it, with the weights the compute pass gives. The samples, their bins and their weights are the same,
+ * so the reading is.
  */
 public final class ExposureMeter implements AutoCloseable {
 	/**
@@ -82,7 +87,13 @@ public final class ExposureMeter implements AutoCloseable {
 
 	private final GfxDevice device;
 	private final GlslPreprocessor.SourceLoader shaders;
+	/** Whether the bins are drawn to a picture the CPU adds up (shaders/exposure/meter.frag), where there is no compute. */
+	private final boolean drawn;
 	private GpuProgram histogramProgram, takeProgram;
+	/** Drawn: each sample's bin, four samples to a pixel; and how many samples there are across and up. */
+	private GpuTexture binPicture;
+	private com.comedymonkey.aetheris.gfx.api.GpuFramebuffer binTarget;
+	private int samplesX, samplesY;
 	private GpuSampler smooth;
 	private GpuBuffer histogram, uniforms;
 	private StageTimings timings;
@@ -99,6 +110,7 @@ public final class ExposureMeter implements AutoCloseable {
 	public ExposureMeter(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
 		this.shaders = shaders;
+		this.drawn = device.profile() == com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41;
 	}
 
 	/**
@@ -120,6 +132,8 @@ public final class ExposureMeter implements AutoCloseable {
 			device.writeBuffer(uniforms, 0, uniformBytes);
 			meteredWidth = width;
 			meteredHeight = height;
+			if (drawn)
+				sizeDrawn(width, height);
 		}
 		Slot last = pending.peekLast();
 		if (last != null && last.instant >= instant)
@@ -134,9 +148,14 @@ public final class ExposureMeter implements AutoCloseable {
 		try {
 			timings.begin(0);
 			device.pushDebugGroup("exposure meter");
-			device.dispatchCompute(histogramProgram, List.of(new BufferBinding(0, histogram)), List.of(new TextureBinding(0, from, smooth)), List.of(), uniforms,
-				groupsX, groupsY, 1);
-			device.dispatchCompute(takeProgram, List.of(new BufferBinding(0, histogram), new BufferBinding(1, slot.taken)), List.of(), List.of(), null, 1, 1, 1);
+			if (drawn) {
+				device.drawFullscreen(histogramProgram, binTarget, List.of(new TextureBinding(0, from, smooth)), uniforms);
+				device.copyTextureToBuffer(binPicture, 0, slot.taken, 0);
+			} else {
+				device.dispatchCompute(histogramProgram, List.of(new BufferBinding(0, histogram)), List.of(new TextureBinding(0, from, smooth)), List.of(), uniforms,
+					groupsX, groupsY, 1);
+				device.dispatchCompute(takeProgram, List.of(new BufferBinding(0, histogram), new BufferBinding(1, slot.taken)), List.of(), List.of(), null, 1, 1, 1);
+			}
 			device.popDebugGroup();
 			timings.end(0);
 		} finally {
@@ -175,13 +194,71 @@ public final class ExposureMeter implements AutoCloseable {
 			}
 			ByteBuffer bytes = chosen.taken.mapped();
 			long[] bins = new long[BINS];
-			for (int i = 0; i < BINS; i++)
-				bins[i] = Integer.toUnsignedLong(bytes.getInt(i * Integer.BYTES));
+			if (drawn)
+				addUp(bytes, samplesX, samplesY, meteredWidth, meteredHeight, bins);
+			else
+				for (int i = 0; i < BINS; i++)
+					bins[i] = Integer.toUnsignedLong(bytes.getInt(i * Integer.BYTES));
 			read++;
 			return new Reading(bins, chosen.exposure);
 		} finally {
 			release(chosen);
 		}
+	}
+
+	/**
+	 * The histogram of a picture of bins as shaders/exposure/meter.frag draws it (four samples to a pixel, in its four
+	 * bytes; a byte of BINS or more is no sample), each sample counted with the weight shaders/exposure/histogram.comp
+	 * gives it: {@link #CENTRE_WEIGHT} at the middle of the picture, falling to a quarter of it in the corners.
+	 *
+	 * @param samplesX how many samples across; the picture is a quarter of that wide, rounded up
+	 * @param width    the metered picture's size in pixels, two to a sample
+	 */
+	static void addUp(ByteBuffer pixels, int samplesX, int samplesY, int width, int height, long[] bins) {
+		int across = (samplesX + 3) / 4;
+		for (int y = 0; y < samplesY; y++) {
+			float offsetY = (y * 2 + 1) * (2f / height) - 1;
+			int row = y * across * 4;
+			for (int x = 0; x < samplesX; x++) {
+				int bin = pixels.get(row + x) & 255;
+				if (bin >= BINS)
+					continue;
+				float offsetX = (x * 2 + 1) * (2f / width) - 1;
+				bins[bin] += Math.round((1 - 0.375f * (offsetX * offsetX + offsetY * offsetY)) * CENTRE_WEIGHT);
+			}
+		}
+	}
+
+	/** Drawn: the picture of bins and the buffers it is read from, for a metered picture of this size. Nothing waiting is kept. */
+	private void sizeDrawn(int width, int height) {
+		forget();
+		free.clear();
+		closeDrawn();
+		samplesX = (width + BLOCK - 1) / BLOCK;
+		samplesY = (height + BLOCK - 1) / BLOCK;
+		int across = (samplesX + 3) / 4;
+		binPicture = device.createTexture(com.comedymonkey.aetheris.gfx.api.TextureDesc.of("exposure meter/bins", across, samplesY,
+			com.comedymonkey.aetheris.gfx.api.TextureFormat.RGBA8, MemoryCategory.FRAME));
+		binTarget = device.createFramebuffer(new com.comedymonkey.aetheris.gfx.api.FramebufferDesc("exposure meter/bins", List.of(binPicture), null));
+		for (int i = 0; i < SLOTS; i++) {
+			slots[i] = new Slot(device.createBuffer(new BufferDesc("exposure meter/read-back " + i, (long) across * samplesY * 4, BufferUsage.CPU_READ_PERSISTENT,
+				MemoryCategory.STAGING)));
+			free.push(slots[i]);
+		}
+	}
+
+	private void closeDrawn() {
+		for (int i = 0; i < SLOTS; i++) {
+			if (slots[i] != null)
+				slots[i].taken.close();
+			slots[i] = null;
+		}
+		if (binTarget != null)
+			binTarget.close();
+		if (binPicture != null)
+			binPicture.close();
+		binTarget = null;
+		binPicture = null;
 	}
 
 	/** How many waiting measurements were made before this moment of the game's time. */
@@ -216,14 +293,22 @@ public final class ExposureMeter implements AutoCloseable {
 		Map<String, String> numbers = Map.of("BINS", Integer.toString(BINS), "LOG2_LOW", "(" + LOG2_LOW + ")", "LOG2_HIGH", "(" + LOG2_HIGH + ")",
 			"CENTRE_WEIGHT", Integer.toString(CENTRE_WEIGHT));
 		try {
-			histogramProgram = device.createProgram(ProgramDesc.compute("exposure/histogram", GlslPreprocessor.process("exposure/histogram.comp", shaders, numbers).source()));
-			takeProgram = device.createProgram(ProgramDesc.compute("exposure/take", GlslPreprocessor.process("exposure/take.comp", shaders, numbers).source()));
+			if (drawn)
+				histogramProgram = device.createProgram(ProgramDesc.graphics("exposure/meter", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+					GlslPreprocessor.process("exposure/meter.frag", shaders, numbers).source()));
+			else {
+				histogramProgram = device.createProgram(ProgramDesc.compute("exposure/histogram", GlslPreprocessor.process("exposure/histogram.comp", shaders, numbers).source()));
+				takeProgram = device.createProgram(ProgramDesc.compute("exposure/take", GlslPreprocessor.process("exposure/take.comp", shaders, numbers).source()));
+			}
 			smooth = device.createSampler(new SamplerDesc("exposure meter/picture", true, SamplerDesc.Mips.NONE));
 			timings = new StageTimings(device, "exposure meter");
-			histogram = device.createBuffer(new BufferDesc("exposure meter/histogram", (long) BINS * Integer.BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-			device.writeBuffer(histogram, 0, ByteBuffer.allocateDirect(BINS * Integer.BYTES).order(ByteOrder.nativeOrder()));
 			uniforms = device.createBuffer(new BufferDesc("exposure meter/uniforms", UNIFORM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
-			for (int i = 0; i < SLOTS; i++) {
+			// (drawn, there is no histogram on the card, and the buffers read from are made for the picture's size: sizeDrawn)
+			if (!drawn) {
+				histogram = device.createBuffer(new BufferDesc("exposure meter/histogram", (long) BINS * Integer.BYTES, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+				device.writeBuffer(histogram, 0, ByteBuffer.allocateDirect(BINS * Integer.BYTES).order(ByteOrder.nativeOrder()));
+			}
+			for (int i = 0; i < SLOTS && !drawn; i++) {
 				slots[i] = new Slot(device.createBuffer(new BufferDesc("exposure meter/read-back " + i, (long) BINS * Integer.BYTES, BufferUsage.CPU_READ_PERSISTENT,
 					MemoryCategory.STAGING)));
 				free.push(slots[i]);
@@ -283,11 +368,7 @@ public final class ExposureMeter implements AutoCloseable {
 	public void release() {
 		forget();
 		free.clear();
-		for (int i = 0; i < SLOTS; i++) {
-			if (slots[i] != null)
-				slots[i].taken.close();
-			slots[i] = null;
-		}
+		closeDrawn();
 		if (picture != null)
 			picture.close();
 		picture = null;
