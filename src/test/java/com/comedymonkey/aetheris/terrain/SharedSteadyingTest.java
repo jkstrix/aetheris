@@ -40,6 +40,11 @@ class SharedSteadyingTest {
 
 	/** The labels of the programs a renderer builds as it is made, and closes them. */
 	private static List<String> programsBuilt() throws Exception {
+		return programsBuilt(true);
+	}
+
+	/** The same, for a renderer given a tracer or never given one. */
+	private static List<String> programsBuilt(boolean tracer) throws Exception {
 		List<String> labels = new ArrayList<>();
 		FakeDevice fake = new FakeDevice(new MemoryBudget(1L << 31));
 		GfxDevice device = (GfxDevice) Proxy.newProxyInstance(GfxDevice.class.getClassLoader(), new Class<?>[] {GfxDevice.class}, (proxy, method, arguments) -> {
@@ -53,9 +58,20 @@ class SharedSteadyingTest {
 		});
 		TerrainStreamer streamer = new TerrainStreamer(device, section -> TerrainStreamer.Source.Snapshot.EMPTY);
 		TerrainRenderer renderer = new TerrainRenderer(device, streamer, GlslCompiling.FILES);
+		// (the rays' passes are made with the first tracer)
+		if (tracer)
+			renderer.setSunTracer(com.comedymonkey.aetheris.testing.IdleTracer.make());
 		renderer.close();
 		streamer.close();
 		return labels;
+	}
+
+	@Test
+	void aRendererNeverGivenATracerBuildsNoneOfTheRaysPasses() throws Exception {
+		List<String> built = programsBuilt(false);
+		assertFalse(built.isEmpty());
+		assertFalse(built.stream().anyMatch(label -> label.startsWith("trace/")), built.toString());
+		assertTrue(programsBuilt(true).stream().anyMatch(label -> label.startsWith("trace/")), "and with one, they are");
 	}
 
 	@Test

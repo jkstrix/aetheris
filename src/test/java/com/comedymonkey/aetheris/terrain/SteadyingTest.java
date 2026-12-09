@@ -759,6 +759,8 @@ class SteadyingTest {
 		});
 		TerrainStreamer streamer = new TerrainStreamer(device, section -> TerrainStreamer.Source.Snapshot.EMPTY);
 		TerrainRenderer renderer = new TerrainRenderer(device, streamer, GlslCompiling.FILES);
+		// (the rays' passes are made with the first tracer)
+		renderer.setSunTracer(com.comedymonkey.aetheris.testing.IdleTracer.make());
 		renderer.close();
 		streamer.close();
 		Map<String, String> built = new HashMap<>();

@@ -32,9 +32,7 @@ class Like41Test {
 		"storage buffers in a draw: terrain/forward", "storage buffers in a draw: terrain/gbuffer", "storage buffers in a draw: terrain/gbuffer, plain",
 		"storage buffers in a draw: terrain/shadow",
 		// water's ripples and foam, made in compute
-		"compute program: water/foam", "compute program: water/ripples",
-		// only for the rays, and made though nothing traces: to be made when first wanted
-		"compute program: trace/depth", "compute program: trace/lamps", "compute program: trace/late", "compute program: trace/mirror");
+		"compute program: water/foam", "compute program: water/ripples");
 	/** The buffers it keeps mapped, which a 4.1 device must stand in for with memory of its own. */
 	private static final List<String> KEPT_MAPPED = List.of("terrain/command counts read-back", "terrain/upload ring");
 
