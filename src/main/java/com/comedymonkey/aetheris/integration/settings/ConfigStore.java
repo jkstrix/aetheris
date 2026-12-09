@@ -271,8 +271,13 @@ public final class ConfigStore implements SettingStore {
 
 	@Override
 	public Card card() {
-		if (card == null)
-			card = card(VulkanProbe.last());
+		if (card == null) {
+			VulkanProbe.Report report = VulkanProbe.last();
+			// (Aetheris - OpenGL does not ask Vulkan, and some machines have none: the card is then as OpenGL names it, so
+			// that it is still suggested settings for)
+			card = report.available() ? card(report)
+				: Card.fromOpenGl(com.comedymonkey.aetheris.gfx.gl46.OpenGlCard.name(), com.comedymonkey.aetheris.gfx.gl46.OpenGlCard.memoryMb());
+		}
 		return card;
 	}
 
