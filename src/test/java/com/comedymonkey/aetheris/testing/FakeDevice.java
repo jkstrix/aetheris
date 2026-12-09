@@ -103,6 +103,7 @@ public final class FakeDevice implements GfxDevice {
 	/** A device that reports what a Mac's OpenGL 4.1 has: no compute, no counted draws, no mapped buffers, no draw parameters. */
 	public static FakeDevice like41(MemoryBudget budget) {
 		FakeDevice device = new FakeDevice(budget);
+		device.profile = com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41;
 		device.capabilities = new Capabilities("Fake 4.1", "Test", "Fake Mac", "4.1", false, false, false, false, false, false, true, false, false, false,
 			false, 16384, OptionalLong.empty());
 		return device;
@@ -121,6 +122,14 @@ public final class FakeDevice implements GfxDevice {
 
 	public static Capabilities capabilities(boolean compute, OptionalLong videoMemory) {
 		return new Capabilities("Fake 1.0", "Test", "Fake Card", "1.0", true, compute, true, true, true, true, true, true, false, false, false, 16384, videoMemory);
+	}
+
+	/** What {@link #profile()} answers. */
+	public com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile profile = com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL46;
+
+	@Override
+	public com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile profile() {
+		return profile;
 	}
 
 	@Override

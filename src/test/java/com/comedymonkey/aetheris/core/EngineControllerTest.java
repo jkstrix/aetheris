@@ -142,6 +142,35 @@ class EngineControllerTest {
 		assertTrue(controller.isActive(), "the mods it is built to work with don't block it");
 	}
 
+	/** A device for OpenGL 4.1 is asked only for what such a device needs, and is given no compute self-check. */
+	@Test
+	void aDeviceForOpenGl41IsNotAskedForWhat41Lacks() {
+		Host host = new Host();
+		host.setup = device -> {
+			FakeDevice mac = FakeDevice.like41(new MemoryBudget(1L << 20));
+			device.capabilities = mac.capabilities;
+			device.profile = mac.profile;
+		};
+		EngineController controller = controller(host);
+		controller.frameStart(1);
+		assertTrue(controller.isActive(), controller.blockers().toString());
+		assertFalse(host.devices.get(0).beyond41.stream().anyMatch(asked -> asked.contains("selfcheck/")), host.devices.get(0).beyond41.toString());
+
+		// the same card under the device for 4.6 is refused, as before
+		Host full = new Host();
+		full.setup = device -> device.capabilities = FakeDevice.like41(new MemoryBudget(1L << 20)).capabilities;
+		EngineController refused = controller(full);
+		refused.frameStart(1);
+		assertFalse(refused.isActive());
+		assertEquals(ActivationBlocker.Kind.UNSUPPORTED_DEVICE, refused.blockers().get(0).kind());
+
+		// and a 4.1 device still needs its timers and its texture size
+		com.comedymonkey.aetheris.gfx.api.Capabilities small = new com.comedymonkey.aetheris.gfx.api.Capabilities("Fake 4.1", "Test", "Old Mac", "4.1", false,
+			false, false, false, false, false, false, false, false, false, false, 4096, OptionalLong.empty());
+		assertEquals(2, com.comedymonkey.aetheris.gfx.api.CapabilityRequirements
+			.missing(small, com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41).size());
+	}
+
 	@Test
 	void anUnsupportedDeviceBlocksItForGood() {
 		Host host = new Host();

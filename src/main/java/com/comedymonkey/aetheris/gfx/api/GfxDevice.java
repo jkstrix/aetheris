@@ -14,6 +14,11 @@ import java.util.OptionalLong;
 public interface GfxDevice extends ComputeDevice {
 	Capabilities capabilities();
 
+	/** Which of the engine's devices this is: what it must find in the card, and which self-checks it is given. */
+	default CapabilityRequirements.Profile profile() {
+		return CapabilityRequirements.Profile.GL46;
+	}
+
 	/**
 	 * A texture that already exists and belongs to someone else (Minecraft's depth buffer, another mod's target), to
 	 * attach or sample. The device reads its size and format; it never changes or deletes it.
