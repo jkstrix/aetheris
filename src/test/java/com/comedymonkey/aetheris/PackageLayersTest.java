@@ -38,7 +38,7 @@ class PackageLayersTest {
 		// terrain, far terrain and the ray tracer all use
 		List.of("gfx.buffers"),
 		// the devices, and what is built on the API and the data alone
-		List.of("gfx.gl46", "gfx.vk", "far.store", "graph"),
+		List.of("gfx.gl46", "gfx.gl41", "gfx.vk", "far.store", "graph"),
 		// the features that stand on those alone
 		List.of("far.render", "blur", "crossing", "exposure", "upscale", "dlss"),
 		// the terrain, which owns far terrain; presenting, which shows what DLSS Frame Generation makes

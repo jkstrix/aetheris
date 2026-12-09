@@ -181,7 +181,7 @@ public final class SettingsModel {
 	 * shown at all (docs/research/2026-12-09-two-modes/05-plan.md, stage 1).
 	 */
 	public static boolean vulkan(SettingStore store) {
-		return store.get(BACKEND) == Backend.VULKAN && store.card().rayTracing();
+		return !Backend.GL41 && store.get(BACKEND) == Backend.VULKAN && store.card().rayTracing();
 	}
 
 	/** Whether DLSS is the upscaler: its setting, in Aetheris - Vulkan (AetherisConfig.dlss). */

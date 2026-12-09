@@ -24,6 +24,8 @@ public final class McHost implements HostEnvironment {
 	@Override
 	public GfxDevice createDevice(MemoryBudget budget, EngineSettings settings) {
 		RenderSystem.assertOnRenderThread();
+		if (Backend.GL41)
+			return new com.comedymonkey.aetheris.gfx.gl41.Gl41Device(budget);
 		Gl46Device device = new Gl46Device(budget, settings.gpuDebug());
 		device.setHostStateRecord(McStateRecord.find());
 		return device;

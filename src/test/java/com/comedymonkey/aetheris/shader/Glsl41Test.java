@@ -95,7 +95,6 @@ class Glsl41Test {
 			"// a storage buffer Sections { is only spoken of here", "layout(std430, binding = 2) readonly buffer Sections {", "	vec4 origin[];", "};",
 			"void main() { gl_Position = origin[gl_BaseInstance]; }")));
 		assertTrue(refused.getMessage().contains("line 3: a shader storage block"), refused.getMessage());
-		assertTrue(refused.getMessage().contains("line 6: gl_BaseInstance"), refused.getMessage());
 		assertFalse(refused.getMessage().contains("line 2"), "a comment is not a use");
 	}
 

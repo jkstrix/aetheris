@@ -20,10 +20,12 @@ import java.util.regex.Pattern;
  * <li>{@code layout(early_fragment_tests) in;} and the {@code layout(depth_greater)} and {@code depth_less}
  * redeclarations of {@code gl_FragDepth} are taken out: both only let the card reject pixels sooner, and the picture is
  * the same without them;</li>
- * <li>{@code dFdxFine} and {@code dFdyFine} become {@code dFdx} and {@code dFdy}.</li>
+ * <li>{@code dFdxFine} and {@code dFdyFine} become {@code dFdx} and {@code dFdy};</li>
+ * <li>{@code gl_BaseInstance} and {@code gl_DrawID} become uniforms the device sets before each draw, since it draws
+ * the commands of one call one at a time.</li>
  * </ul>
- * What it cannot do is refused with the line it was found on: a storage block, an image, {@code gl_BaseInstance},
- * {@code gl_DrawID}, a compute shader. Each of those needs the shader itself to say what replaces it, under
+ * What it cannot do is refused with the line it was found on: a storage block, an image, a compute
+ * shader. Each of those needs the shader itself to say what replaces it, under
  * {@code #ifdef GL41}.
  * <p>
  * Like the preprocessor it does not understand GLSL: it reads declarations a line at a time. A declaration inside an
@@ -62,13 +64,17 @@ public final class Glsl41 {
 		}
 	}
 
+	/**
+	 * The uniforms that stand for {@code gl_BaseInstance} and {@code gl_DrawID}, which 4.10 has not got: the base instance
+	 * of the draw command being drawn, and its number among the commands of one call.
+	 */
+	public static final String BASE_INSTANCE = "aetheris_BaseInstance", DRAW_ID = "aetheris_DrawID";
+
 	private Glsl41() {}
 
 	private static Map<Pattern, String> refused() {
 		Map<Pattern, String> refused = new LinkedHashMap<>();
 		refused.put(Pattern.compile("\\bbuffer\\s+\\w+\\s*(\\{|$)"), "a shader storage block");
-		refused.put(Pattern.compile("\\bgl_BaseInstance\\b"), "gl_BaseInstance");
-		refused.put(Pattern.compile("\\bgl_DrawID\\b"), "gl_DrawID");
 		refused.put(Pattern.compile("\\buniform\\s+(?:\\w+\\s+)*[iu]?image\\w+\\b"), "an image");
 		refused.put(Pattern.compile("\\blocal_size_x\\b"), "a compute shader");
 		return refused;
@@ -125,6 +131,11 @@ public final class Glsl41 {
 		List<String> problems = new ArrayList<>();
 		StringBuilder out = new StringBuilder(source.length() + 32);
 		out.append("#version 410 core\n#define GL41\n");
+		// (told by the device before each draw: it draws a call's commands one at a time)
+		if (source.contains("gl_BaseInstance"))
+			out.append("uniform int ").append(BASE_INSTANCE).append(";\n");
+		if (source.contains("gl_DrawID"))
+			out.append("uniform int ").append(DRAW_ID).append(";\n");
 		boolean comment = false;
 		for (int i = 1; i < lines.length; i++) {
 			String line = lines[i];
@@ -148,7 +159,7 @@ public final class Glsl41 {
 			Matcher uniform = LAID_OUT_UNIFORM.matcher(line);
 			if (uniform.matches())
 				line = withoutBinding(uniform, defines, samplers, blocks, problems, i + 1);
-			out.append(line.replace("dFdxFine", "dFdx").replace("dFdyFine", "dFdy"));
+			out.append(line.replace("dFdxFine", "dFdx").replace("dFdyFine", "dFdy").replace("gl_BaseInstance", BASE_INSTANCE).replace("gl_DrawID", DRAW_ID));
 			if (i + 1 < lines.length)
 				out.append('\n');
 		}

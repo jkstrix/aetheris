@@ -424,7 +424,7 @@ public final class AetherisConfig {
 	 * engine switches on); false until the config file has been read.
 	 */
 	public static boolean vulkan() {
-		return SPEC.isLoaded() && BACKEND.get() == Backend.VULKAN;
+		return !Backend.GL41 && SPEC.isLoaded() && BACKEND.get() == Backend.VULKAN;
 	}
 
 	/** Whether DLSS is asked for: its setting, in a mode that may use Vulkan. */

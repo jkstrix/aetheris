@@ -15,7 +15,7 @@ import com.comedymonkey.aetheris.testing.JavaSources;
  * Holds the engine to its layering (docs/architecture/00-rendering-architecture.md, section 4) by reading the imports
  * of every source file:
  * <ul>
- * <li>only {@code gfx.gl46} may use OpenGL, so another graphics API can be added without touching the engine;</li>
+ * <li>only {@code gfx.gl46} and {@code gfx.gl41} (the devices for OpenGL 4.6 and for a Mac's 4.1) may use OpenGL, so another graphics API can be added without touching the engine;</li>
  * <li>only the Vulkan device ({@code gfx.vk}) and the features made on Vulkan alone ({@code trace}, the ray tracer;
  * {@code dlss}, NVIDIA's DLSS; {@code present}, presenting through Vulkan) may use Vulkan;</li>
  * <li>only the integration layer (the mod's entry class, {@code integration}, {@code mixin}, {@code compat}) may use
@@ -42,7 +42,7 @@ class LayeringTest {
 			files++;
 			String relative = source.getKey();
 			String inEngine = relative.startsWith(ROOT_PACKAGE) ? relative.substring(ROOT_PACKAGE.length()) : relative;
-			boolean gl = inEngine.startsWith("gfx/gl46/");
+			boolean gl = inEngine.startsWith("gfx/gl46/") || inEngine.startsWith("gfx/gl41/");
 			boolean vulkan = VULKAN.stream().anyMatch(inEngine::startsWith);
 			// the entry class sits directly in the root package
 			boolean integration = !inEngine.contains("/") || INTEGRATION.stream().anyMatch(inEngine::startsWith);
