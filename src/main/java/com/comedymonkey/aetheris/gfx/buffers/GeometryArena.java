@@ -7,6 +7,7 @@ import com.comedymonkey.aetheris.gfx.api.BufferDesc;
 import com.comedymonkey.aetheris.gfx.api.BufferUsage;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuFence;
 import com.comedymonkey.aetheris.memory.FreeListAllocator;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
 
@@ -54,6 +55,9 @@ public final class GeometryArena implements AutoCloseable {
 				records.close();
 		}
 	}
+
+	/** The longest {@link #setSource} waits for the GPU to copy one buffer. */
+	private static final long COPY_WAIT_NANOS = 5_000_000_000L;
 
 	private final GfxDevice device;
 	/** What its buffers are called, for graphics debuggers and the memory report: this and the buffer's number. */
@@ -126,9 +130,12 @@ public final class GeometryArena implements AutoCloseable {
 
 	/**
 	 * Sets where buffers come from from now on, null for the device's own, and moves every buffer held to one from there:
-	 * each is copied on the GPU into a new one of the same size, which takes its place, and is then closed. Every range
-	 * stays where it was, in the buffer of the same number. Whoever made the old buffers must keep their memory until
-	 * the GPU has done the copies. The records stay where they are, in the device's own buffers.
+	 * each is copied on the GPU into a new one of the same size, which takes its place, and is closed once the GPU has
+	 * done the copy. Every range stays where it was, in the buffer of the same number. The records stay where they are,
+	 * in the device's own buffers.
+	 * <p>
+	 * The wait is there because a maker may free an old buffer's memory as soon as it is closed (a ray tracer's, shared
+	 * with Vulkan, which knows nothing of OpenGL's copy). This runs when the source is changed, never in a steady frame.
 	 */
 	public void setSource(BufferSource source) {
 		if (source == this.source)
@@ -140,6 +147,11 @@ public final class GeometryArena implements AutoCloseable {
 				continue;
 			GpuBuffer moved = make(label + i, block.buffer.sizeBytes());
 			device.copyBuffer(block.buffer, 0, moved, 0, block.buffer.sizeBytes());
+			// (one buffer at a time, so no more than one extra is held while they move)
+			try (GpuFence copied = device.createFence()) {
+				// (a GPU that has not done one copy in this long is lost, and the buffer is closed anyway)
+				copied.await(COPY_WAIT_NANOS);
+			}
 			block.buffer.close();
 			block.buffer = moved;
 		}
