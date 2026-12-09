@@ -20,6 +20,8 @@ final class DevTools implements DevHooks {
 	public void registerListeners() {
 		if (DevScreenshots.devModButtonWanted())
 			net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(DevScreenshots::devModButton);
+		if (DevNewWorld.wanted())
+			net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(DevNewWorld::screenOpened);
 	}
 
 	@Override

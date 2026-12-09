@@ -9,11 +9,9 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
-import org.junit.jupiter.api.Assumptions;
 import org.lwjgl.system.MemoryUtil;
 
 import com.comedymonkey.aetheris.shader.GlslPreprocessor;
@@ -38,9 +36,8 @@ public final class GlslCompiling {
 
 	private GlslCompiling() {}
 
-	/** Skips the test off Windows, where shaderc's natives are not on the tests' class path (as the game's are not), and makes it ready. */
+	/** Makes shaderc ready: its natives are on the tests' class path for the machine the build runs on. */
 	public static void ready() {
-		Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("windows"), "shaderc is here for Windows only");
 		TestNatives.ready();
 	}
 

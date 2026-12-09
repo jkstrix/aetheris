@@ -104,7 +104,6 @@ class LavaFallsTest {
 	/** With the switch on, the passes that draw falls compile: the G-buffer's (both kinds) and the lighting pass, as built. */
 	@Test
 	void thePassesBuiltWithLavaFallCompile() {
-		org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows"), "shaderc is here for Windows only");
 		com.comedymonkey.aetheris.testing.GlslCompiling.ready();
 		com.comedymonkey.aetheris.testing.GlslCompiling.compiles("terrain/gbuffer.frag", java.util.Map.of("LAVA_FALL", ""));
 		com.comedymonkey.aetheris.testing.GlslCompiling.compiles("terrain/gbuffer.frag", java.util.Map.of("LAVA_FALL", "", "NO_DISCARD", ""));

@@ -130,7 +130,6 @@ class PreparedTextTest {
 
 	@Test
 	void theShadersCompileForOpenGlAndPassWhatTheOtherReads() {
-		org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows"), "shaderc is here for Windows only");
 		TestNatives.ready();
 		compiles("text/prepared.vert", true);
 		compiles("text/prepared.frag", false);

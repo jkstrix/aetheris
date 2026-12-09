@@ -41,7 +41,6 @@ class LivingWaterTest {
 
 	@Test
 	void theBlendedPassCompilesWithLivingWater() {
-		org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows"), "shaderc is here for Windows only");
 		TestNatives.ready();
 		compiles("terrain/forward.vert", TerrainRenderer.withLivingWater(Map.of()), shaderc_glsl_vertex_shader);
 		compiles("terrain/forward.frag", TerrainRenderer.withLivingWater(TerrainRenderer.forwardDefines()), shaderc_glsl_fragment_shader);

@@ -32,8 +32,6 @@ class ShippedSpirvTest {
 	private static final int SPIRV_MAGIC = 0x07230203;
 
 	private static void windowsOnly() {
-		// (shaderc's natives are on the tests' class path for Windows only, as the game's are)
-		org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows"), "shaderc is here for Windows only");
 		TestNatives.ready();
 	}
 

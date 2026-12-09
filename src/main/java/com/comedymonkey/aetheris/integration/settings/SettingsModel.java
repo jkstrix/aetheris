@@ -178,10 +178,11 @@ public final class SettingsModel {
 	/**
 	 * Whether the mode is Aetheris - Vulkan in effect: chosen, on a card that traces rays and shares memory with OpenGL
 	 * (every card DLSS runs on is one). Otherwise it is Aetheris - OpenGL, in which the rows of what Vulkan does are not
-	 * shown at all (docs/research/2026-12-09-two-modes/05-plan.md, stage 1).
+	 * shown at all (docs/research/2026-12-09-two-modes/05-plan.md, stage 1). On the device for OpenGL 4.1 no card is
+	 * looked at through Vulkan, so the store's card traces nothing and this is false.
 	 */
 	public static boolean vulkan(SettingStore store) {
-		return !Backend.GL41 && store.get(BACKEND) == Backend.VULKAN && store.card().rayTracing();
+		return store.get(BACKEND) == Backend.VULKAN && store.card().rayTracing();
 	}
 
 	/** Whether DLSS is the upscaler: its setting, in Aetheris - Vulkan (AetherisConfig.dlss). */

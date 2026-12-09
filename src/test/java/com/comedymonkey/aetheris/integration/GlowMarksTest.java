@@ -82,7 +82,6 @@ class GlowMarksTest {
 
 	@Test
 	void theRelightingCompilesWithTheMarkReadAndWithItsCopyingFallBack() {
-		org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows"), "shaderc is here for Windows only");
 		TestNatives.ready();
 		compiles("foreign/light.frag", Map.of());
 		compiles("foreign/light.frag", Map.of("FOREIGN_COPY", ""));

@@ -87,7 +87,6 @@ class FlywheelShaderTest {
 
 	@BeforeAll
 	static void ready() throws IOException {
-		org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows"), "shaderc is here for Windows only");
 		TestNatives.ready();
 		Path jars = Path.of(System.getProperty("aetheris.compatJars"));
 		try (Stream<Path> files = Files.list(jars)) {

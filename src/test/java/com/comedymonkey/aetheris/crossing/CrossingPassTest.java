@@ -284,7 +284,6 @@ class CrossingPassTest {
 	/** Both programs the file makes, the tear's and the crossing's, as crossing.CrossingPass makes them. */
 	@Test
 	void theShaderCompilesForOpenGL() {
-		org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows"), "shaderc is here for Windows only");
 		TestNatives.ready();
 		compiles(source(Map.of("TEAR", "")));
 		compiles(source(Map.of()));
