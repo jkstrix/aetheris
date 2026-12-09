@@ -42,12 +42,22 @@ import com.comedymonkey.aetheris.shader.GlslPreprocessor;
  * streak in each tile and among its neighbours (shaders/blur/tiles.frag, neighbours.frag), then the gather itself at the
  * window's size (shaders/blur/gather.frag) from a copy of the window's colour into it.</li>
  * </ol>
+ * A still frame runs none of them ({@link #still}): one with no reference, or whose reference is this same view, which
+ * gives every pixel a streak too short for the gather to draw.
  * Nothing exists until the first frame that asks for it, and {@link #release} lets go of everything, the programs too:
  * with motion blur off this holds no object on the device and runs no pass.
  */
 public final class MotionBlur implements AutoCloseable {
 	/** The size of shaders/lib/motion_blur.glsl's uniform block, which every pass reads: two mat4 and four vec4. */
 	public static final int UNIFORM_BYTES = 192;
+	/**
+	 * The longest streak, in pixels of the shown picture, that a frame can be shown to have everywhere for it to be still:
+	 * the gather draws nothing where no streak reaches half a pixel, and the rest is room for the rounding of the
+	 * shaders' own sums.
+	 */
+	static final double STILL_PIXELS = 0.2;
+	/** For timing both ways: every pass runs in a still frame too, as it did before such frames were left out. */
+	private static final boolean STILL_DRAWN = Boolean.getBoolean("aetheris.blurStillDrawn");
 	/** A tile's side is the window's height over this many pixels, held between the next two; the longest half-streak is one tile. */
 	private static final float TILES_UP = 40;
 	private static final int LEAST_TILE = 8, MOST_TILE = 64;
@@ -100,6 +110,8 @@ public final class MotionBlur implements AutoCloseable {
 	private long depthHandle = -1;
 	/** The frame the velocity picture was made in, and the window's size it was made for. */
 	private long velocityFrame = Long.MIN_VALUE;
+	/** The last frame found still, in which no pass runs. */
+	private long stillFrame = Long.MIN_VALUE;
 	private int shownWidth, shownHeight;
 	private boolean handMarked, gathered;
 
@@ -135,10 +147,19 @@ public final class MotionBlur implements AutoCloseable {
 
 	/**
 	 * The first pass of a frame: every pixel's streak and distance, at the render size, into the blur's velocity picture.
-	 * Also writes the numbers every pass of this frame reads.
+	 * Also writes the numbers every pass of this frame reads. In a still frame ({@link #still}) nothing is drawn, and
+	 * neither are the later passes.
 	 */
 	public void velocity(Frame frame) {
 		make();
+		if (!STILL_DRAWN && still(frame)) {
+			// (nothing the gather would draw: no pass runs this frame, and the picture is left as it is)
+			velocityFrame = stillFrame = frame.frame();
+			shownWidth = frame.shownWidth();
+			shownHeight = frame.shownHeight();
+			handMarked = gathered = false;
+			return;
+		}
 		ensureVelocity(frame.renderWidth(), frame.renderHeight());
 		ensureTiles(frame.shownWidth(), frame.shownHeight(), frame.renderHeight());
 		GpuTexture from = importDepth(frame.depthHandle());
@@ -155,9 +176,50 @@ public final class MotionBlur implements AutoCloseable {
 			scope.close();
 		}
 		velocityFrame = frame.frame();
+		stillFrame = Long.MIN_VALUE;
 		shownWidth = frame.shownWidth();
 		shownHeight = frame.shownHeight();
 		handMarked = gathered = false;
+	}
+
+	/**
+	 * Whether no pixel of this frame can have a streak the gather would draw. With no reference, every streak is nought
+	 * (shaders/blur/velocity.frag). With the camera in the very place of the reference, a pixel's streak is how far the
+	 * reference puts the point the pixel shows from where this frame's view, its jitter taken out, puts it. The streaks
+	 * shader takes that point from the inverted view the uniforms are given; so this view inverted, as they are given it,
+	 * then the reference, is the jitter's translation the other way plus a difference, which is worked out here. The point
+	 * is at x, y and depth between -1 and 1 on the screen, and that difference moves it on the screen by no more than the
+	 * sums below, whatever it shows. When that is under {@link #STILL_PIXELS} the frame is still: the reference is this
+	 * same view, rounding aside. A held reference from another place, or that looked another way, is not.
+	 */
+	public static boolean still(Frame frame) {
+		if (frame.reference() == null)
+			return true;
+		if (frame.movedX() != 0 || frame.movedY() != 0 || frame.movedZ() != 0)
+			return false;
+		// (the view as drawn, inverted in floats as writeUniforms gives it to the shaders; then the reference, in doubles)
+		Matrix4f inverse = new Matrix4f(frame.drawn()).invert();
+		org.joml.Matrix4d through = new org.joml.Matrix4d().set(frame.reference()).mul(new org.joml.Matrix4d().set(inverse));
+		// less the jitter's translation the other way: what is left is the difference
+		through.m00(through.m00() - 1).m11(through.m11() - 1).m22(through.m22() - 1).m33(through.m33() - 1);
+		through.m30(through.m30() + frame.jitterX()).m31(through.m31() + frame.jitterY());
+		double across = 0, up = 0, w = 0;
+		for (int column = 0; column < 4; column++) {
+			across += Math.abs(through.get(column, 0));
+			up += Math.abs(through.get(column, 1));
+			w += Math.abs(through.get(column, 3));
+		}
+		if (!(w < 0.5))
+			return false;
+		// (how far the reference moves the point on the screen, as a share of the screen's width and height, at most)
+		double x = (across + (1 + Math.abs(frame.jitterX())) * w) / (1 - w) * 0.5, y = (up + (1 + Math.abs(frame.jitterY())) * w) / (1 - w) * 0.5;
+		double streak = Math.hypot(x * frame.shownWidth(), y * frame.shownHeight()) * Math.abs(frame.halfShutter());
+		return streak <= STILL_PIXELS;
+	}
+
+	/** Whether the last frame the streaks were asked for was still, so that no pass ran in it. */
+	public boolean wasStill() {
+		return stillFrame != Long.MIN_VALUE && stillFrame == velocityFrame;
 	}
 
 	private void writeUniforms(Frame frame) {
@@ -180,7 +242,7 @@ public final class MotionBlur implements AutoCloseable {
 	 * @return whether the hand was marked
 	 */
 	public boolean hand(GpuTexture handDepth, long frame) {
-		if (velocityFrame != frame || velocity == null || handDepth.width() != velocity.width() || handDepth.height() != velocity.height())
+		if (velocityFrame != frame || stillFrame == frame || velocity == null || handDepth.width() != velocity.width() || handDepth.height() != velocity.height())
 			return false;
 		GfxDevice.StateScope scope = device.preserveState();
 		try {
@@ -205,7 +267,7 @@ public final class MotionBlur implements AutoCloseable {
 	 */
 	public boolean gather(long colourHandle, int width, int height, long frame) {
 		gathered = false;
-		if (velocityFrame != frame || velocity == null || width != shownWidth || height != shownHeight)
+		if (velocityFrame != frame || stillFrame == frame || velocity == null || width != shownWidth || height != shownHeight)
 			return false;
 		ensureCopy(width, height);
 		importShown(colourHandle);
@@ -239,7 +301,7 @@ public final class MotionBlur implements AutoCloseable {
 	public boolean gather(GpuTexture picture, long frame) {
 		gathered = false;
 		int width = picture.width(), height = picture.height();
-		if (velocityFrame != frame || velocity == null || width != shownWidth || height != shownHeight)
+		if (velocityFrame != frame || stillFrame == frame || velocity == null || width != shownWidth || height != shownHeight)
 			return false;
 		if (floatCopy == null || floatCopy.width() != width || floatCopy.height() != height) {
 			closeFloatCopy();
@@ -459,7 +521,7 @@ public final class MotionBlur implements AutoCloseable {
 		forgetFloatShown();
 		forgetShown();
 		forgetDepth();
-		velocityFrame = Long.MIN_VALUE;
+		velocityFrame = stillFrame = Long.MIN_VALUE;
 		handMarked = gathered = false;
 		if (timings != null)
 			timings.close();

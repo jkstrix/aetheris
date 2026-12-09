@@ -139,7 +139,7 @@ final class MotionBlurring {
 		return String.format(Locale.ROOT,
 			"Motion blur: shutter %d%% of each step of game time%s; this frame %s; %s; %s; tiles of %d px, %dx%d, streaks at most %d px each way; GPU streaks %.3f ms, hand %.3f ms, tiles and gather %.3f ms",
 			AetherisConfig.MOTION_BLUR_SHUTTER.get(), halvedForGeneration ? " (halved: frame generation shows each frame for half a step)" : "",
-			blur.gathered() ? "blurred" : "not blurred", CLOCK.reference().description(), blur.handMarked() ? "hand kept sharp" : "no hand drawn",
+			blur.gathered() ? "blurred" : blur.wasStill() ? "still, no pass run" : "not blurred", CLOCK.reference().description(), blur.handMarked() ? "hand kept sharp" : "no hand drawn",
 			blur.tileSide(), blur.tilesAcross(), blur.tilesUp(), blur.tileSide(), blur.streaksGpuMillis(), blur.handGpuMillis(), blur.gatherGpuMillis());
 	}
 }

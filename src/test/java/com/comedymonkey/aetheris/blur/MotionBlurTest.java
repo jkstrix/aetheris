@@ -152,7 +152,7 @@ class MotionBlurTest {
 			assertEquals(MotionBlur.tiles(640, rig.blur.tileSide()), rig.blur.tilesAcross());
 			assertEquals(MotionBlur.tiles(480, rig.blur.tileSide()), rig.blur.tilesUp());
 			long before = rig.blurObjects();
-			rig.blur.velocity(new MotionBlur.Frame(7, 400, 300, 800, 600, new Matrix4f(), 0, 0, null, 0, 0, 0, 0.25f, 11));
+			rig.blur.velocity(new MotionBlur.Frame(7, 400, 300, 800, 600, new Matrix4f(), 0, 0, new Matrix4f().rotateY(0.1f), 0.5f, 0, 0, 0.25f, 11));
 			assertEquals(MotionBlur.tileSide(600), rig.blur.tileSide());
 			assertEquals(before, rig.blurObjects(), "made again at the new size, the old ones let go of");
 		}
@@ -181,9 +181,46 @@ class MotionBlurTest {
 			assertEquals(-0.002f, rig.uniforms.getFloat(180));
 			assertEquals(rig.blur.tilesAcross(), rig.uniforms.getFloat(184));
 			assertEquals(rig.blur.tilesUp(), rig.uniforms.getFloat(188));
-			rig.blur.velocity(rig.frame(11, false, 0.125f));
-			assertEquals(0, rig.uniforms.getFloat(140), "no reference: nothing is blurred");
 		}
+	}
+
+	/** With no reference every streak is nought: no pass runs, the hand is not marked and nothing is gathered. */
+	@Test
+	void aFrameWithNoReferenceRunsNoPass() {
+		try (Rig rig = new Rig()) {
+			rig.blur.velocity(rig.frame(10, true, 0.25f));
+			rig.blur.gather(6, 640, 480, 10);
+			int drawn = rig.fake.fullscreenDraws;
+			rig.blur.velocity(rig.frame(11, false, 0.25f));
+			assertTrue(rig.blur.wasStill());
+			assertFalse(rig.blur.hand(rig.fake.importTexture("hand depth", 9), 11));
+			assertFalse(rig.blur.gather(6, 640, 480, 11));
+			assertFalse(rig.blur.handMarked());
+			assertFalse(rig.blur.gathered());
+			assertEquals(drawn, rig.fake.fullscreenDraws, "nothing drawn");
+			rig.blur.velocity(rig.frame(12, true, 0.25f));
+			assertFalse(rig.blur.wasStill());
+			assertTrue(rig.blur.gather(6, 640, 480, 12), "the next frame with a reference is blurred again");
+		}
+	}
+
+	/**
+	 * A frame measured against this same view is still, across two jitters; a reference that looked another way, or a
+	 * camera in another place, is not, however little.
+	 */
+	@Test
+	void aFrameMeasuredAgainstItsOwnViewIsStill() {
+		Matrix4f base = new Matrix4f().perspective(1.2f, 16f / 9f, 0.05f, 4000).rotateX(-0.3f).rotateY(2.1f);
+		float lastX = 0.37f / 3840, lastY = -0.21f / 2160, jitterX = -0.44f / 3840, jitterY = 0.12f / 2160;
+		// (the reference as integration.MotionBlurring keeps it: last frame's view as drawn, its jitter taken out)
+		Matrix4f reference = new Matrix4f(base).translateLocal(lastX, lastY, 0).translateLocal(-lastX, -lastY, 0);
+		Matrix4f drawn = new Matrix4f(base).translateLocal(jitterX, jitterY, 0);
+		assertTrue(MotionBlur.still(new MotionBlur.Frame(7, 3840, 2160, 3840, 2160, drawn, jitterX, jitterY, reference, 0, 0, 0, 0.5f, 1)));
+		assertTrue(MotionBlur.still(new MotionBlur.Frame(7, 1920, 1080, 3840, 2160, base, 0, 0, new Matrix4f(base), 0, 0, 0, 0.25f, 1)));
+		Matrix4f turned = new Matrix4f(base).rotateY(1.0e-3f);
+		assertFalse(MotionBlur.still(new MotionBlur.Frame(7, 3840, 2160, 3840, 2160, drawn, jitterX, jitterY, turned, 0, 0, 0, 0.5f, 1)), "a held reference, turned");
+		assertFalse(MotionBlur.still(new MotionBlur.Frame(7, 3840, 2160, 3840, 2160, drawn, jitterX, jitterY, reference, 0, 1.0e-4f, 0, 0.5f, 1)), "moved");
+		assertTrue(MotionBlur.still(new MotionBlur.Frame(7, 3840, 2160, 3840, 2160, drawn, jitterX, jitterY, turned, 0, 0, 0, 0, 1)), "a shutter of nought");
 	}
 
 	/** A tile is the window's height over forty, held between 8 and 64 pixels; the tiles cover the window. */

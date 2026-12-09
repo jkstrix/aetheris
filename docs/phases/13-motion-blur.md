@@ -164,6 +164,12 @@ So about 0.2 ms standing still and 0.3 to 0.45 ms turning fast, at worst; at a r
 quarter of that. If the worst case is too dear on the card, `MOST_SAMPLES` in `gather.frag` is the lever. Memory at 4K
 native: the streaks 66 MB, the copy 33 MB, the tiles under 1 MB. With the setting off: nothing.
 
+**Still frames (2026-12-09).** A frame with no reference, or whose reference is this same view with the camera in the
+same place, runs no pass at all (`MotionBlur.still`). Every pixel's streak is then under half a pixel, and the gather
+never draws one that short. The test bounds the streak at any place and depth on the screen from the matrices the
+shaders are given, and asks for under 0.2 pixels. A held reference from another camera still blurs. The report says
+`this frame still, no pass run`. `-Daetheris.blurStillDrawn=true` runs every pass as before, for timing both ways.
+
 ## Design decisions
 
 - **Its own streaks, not the motion vectors**, so that the reference can be a moment of game time (above). The brief's

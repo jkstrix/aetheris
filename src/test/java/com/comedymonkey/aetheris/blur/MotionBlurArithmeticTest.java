@@ -115,6 +115,43 @@ class MotionBlurArithmeticTest {
 		assertEquals(plain[1], jittered[1], 1e-3);
 	}
 
+	/**
+	 * Whenever MotionBlur.still takes a frame for still, velocity.frag gives every place on the screen, at every depth,
+	 * a streak under half a pixel, so the gather would have drawn nothing: whether the reference is this view across two
+	 * jitters, or turned by a little or by more.
+	 */
+	@Test
+	void aStillFrameHasNoStreakTheGatherWouldDraw() {
+		java.util.Random random = new java.util.Random(13);
+		int still = 0, moving = 0;
+		for (int trial = 0; trial < 60; trial++) {
+			Matrix4f base = new Matrix4f().perspective((float) Math.toRadians(30 + random.nextInt(80)), ASPECT, 0.05f, 100 + random.nextInt(60000))
+				.rotateX((random.nextFloat() - 0.5f) * 3).rotateY(random.nextFloat() * 6.3f);
+			float lastX = (random.nextFloat() - 0.5f) * 2 / WIDTH, lastY = (random.nextFloat() - 0.5f) * 2 / HEIGHT;
+			float jitterX = (random.nextFloat() - 0.5f) * 2 / WIDTH, jitterY = (random.nextFloat() - 0.5f) * 2 / HEIGHT;
+			Matrix4f reference = new Matrix4f(base).translateLocal(lastX, lastY, 0).translateLocal(-lastX, -lastY, 0);
+			// (and, in a third of the trials, turned: by a twenty-thousandth of a radian up to a hundredth)
+			if (trial % 3 == 2)
+				reference.rotateY((float) Math.pow(10, -4.3 + 2.3 * random.nextFloat()));
+			Matrix4f drawn = new Matrix4f(base).translateLocal(jitterX, jitterY, 0);
+			float half = 0.5f;
+			if (!MotionBlur.still(new MotionBlur.Frame(7, (int) WIDTH, (int) HEIGHT, (int) WIDTH, (int) HEIGHT, drawn, jitterX, jitterY, reference, 0, 0, 0, half, 1))) {
+				moving++;
+				continue;
+			}
+			still++;
+			for (float depth : new float[] {0, 0.3f, 0.9f, 0.99f, 0.9999f, 1})
+				for (int y = 0; y <= 16; y++)
+					for (int x = 0; x <= 16; x++) {
+						float[] streak = streak(drawn, reference, new Vector3f(), jitterX, jitterY, (x * (WIDTH - 1) / 16 + 0.5f) / WIDTH,
+							(y * (HEIGHT - 1) / 16 + 0.5f) / HEIGHT, depth, half, 1000);
+						assertTrue(Math.hypot(streak[0], streak[1]) < 0.5, "trial " + trial + ": a streak of " + Math.hypot(streak[0], streak[1]));
+					}
+		}
+		assertTrue(still >= 40, "the reference that is this view is still: " + still);
+		assertTrue(moving >= 5, "a turned reference is not: " + moving);
+	}
+
 	/** Walking forward, near things streak more than far ones. */
 	@Test
 	void walkingNearStreaksMoreThanFar() {
