@@ -1084,6 +1084,8 @@ public final class TerrainRenderer implements AutoCloseable {
 				table.put(section, range.block(), (int) (range.offset() / TerrainVertex.BYTES), vertices / 4 * 6, terrain.opaquePlainVertices(section) / 4,
 					terrain.opaqueGroupEnds(section));
 				writeSlots(section, range);
+				if (listedOnCpu)
+					listedRegions.put(section, table.slotOf(section));
 				// (stored again with the same shape, only its light changed: the shadow pictures it is in are still right)
 				boolean known = shapes.containsKey(section);
 				if (shapes.put(section, shape) != shape || !known)
@@ -1098,6 +1100,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				if (table.slotOf(section) >= 0)
 					far.nearChunk(SectionKey.x(section), SectionKey.z(section), -1);
 				table.remove(section);
+				listedRegions.remove(section);
 				shapes.remove(section);
 				solidChanged(section);
 				if (rays.tracer() != null)
@@ -1999,15 +2002,19 @@ public final class TerrainRenderer implements AutoCloseable {
 			listedStart = new int[blocks];
 		}
 		java.util.Arrays.fill(listedInBlock, 0, blocks, 0);
+		// (only the sections of regions whose box is within the bounds are looked at; their slots are marked and walked in
+		// order, so the sections listed and their order are those of a walk of every slot)
+		listedX = view.cameraX();
+		listedY = view.cameraY();
+		listedZ = view.cameraZ();
+		listedMarks.clear();
+		listedRegions.forEachIn(listedRegionTest, listedMarker);
 		int listed = 0;
-		for (int slot = 0; slot < slots; slot++) {
+		for (int slot = listedMarks.nextSetBit(0); slot >= 0 && slot < slots; slot = listedMarks.nextSetBit(slot + 1)) {
 			int at = slot * SectionTable.SLOT_BYTES;
 			if (data.getInt(at + 12) == 0)
 				continue;
-			float x = (float) (data.getInt(at) * 16.0 - view.cameraX()), y = (float) (data.getInt(at + 4) * 16.0 - view.cameraY()),
-				z = (float) (data.getInt(at + 8) * 16.0 - view.cameraZ());
-			if (!listedFrustum.testAab(x + TerrainVertex.POSITION_MIN, y + TerrainVertex.POSITION_MIN, z + TerrainVertex.POSITION_MIN,
-				x + TerrainVertex.POSITION_MAX, y + TerrainVertex.POSITION_MAX, z + TerrainVertex.POSITION_MAX))
+			if (!sectionWithin(listedFrustum, data.getInt(at), data.getInt(at + 4), data.getInt(at + 8), view.cameraX(), view.cameraY(), view.cameraZ()))
 				continue;
 			listedSlots[listed++] = slot;
 			listedInBlock[data.getInt(at + 16)]++;
@@ -2053,6 +2060,39 @@ public final class TerrainRenderer implements AutoCloseable {
 			device.drawIndexedIndirectRuns(target, kind == 0 ? plainProgram : program, layout, indices, listedCommands, null, textures, tableStorage, uniforms,
 				DrawState.OPAQUE, listedRuns);
 		}
+	}
+
+	/**
+	 * On OpenGL 4.1, each section in the table with its slot, in regions of SectionRegions.SIDE sections a side, so that
+	 * drawListed can pass over a whole region outside a pass's bounds without testing its sections.
+	 */
+	private final SectionRegions<Integer> listedRegions = new SectionRegions<>();
+	/** The slots drawListed takes from the regions it looks at, walked in order. */
+	private final java.util.BitSet listedMarks = new java.util.BitSet();
+	private double listedX, listedY, listedZ;
+	private final SectionRegions.Visitor<Integer> listedMarker = (section, slot) -> listedMarks.set(slot);
+	/**
+	 * Whether a region, given the section coordinates of its lowest corner, may hold a section drawListed would list: its
+	 * box from its lowest section's lowest corner to its highest section's highest, each widened as a section's own box
+	 * is, as the blended regions' (regionInView). Each corner is worked out as that section's own is, so the box holds
+	 * every one of its sections' boxes to the last bit, and a section whose box is let through is in a region let through.
+	 */
+	private final SectionRegions.RegionTest listedRegionTest = (sectionX, sectionY, sectionZ) -> regionWithin(listedFrustum, sectionX, sectionY, sectionZ, listedX,
+		listedY, listedZ);
+
+	/** Whether a section's box, its geometry's reach about it, is within the bounds: drawListed's test of each section. */
+	static boolean sectionWithin(org.joml.FrustumIntersection bounds, int sectionX, int sectionY, int sectionZ, double cameraX, double cameraY, double cameraZ) {
+		float x = (float) (sectionX * 16.0 - cameraX), y = (float) (sectionY * 16.0 - cameraY), z = (float) (sectionZ * 16.0 - cameraZ);
+		return bounds.testAab(x + TerrainVertex.POSITION_MIN, y + TerrainVertex.POSITION_MIN, z + TerrainVertex.POSITION_MIN, x + TerrainVertex.POSITION_MAX,
+			y + TerrainVertex.POSITION_MAX, z + TerrainVertex.POSITION_MAX);
+	}
+
+	/** Whether the region whose lowest section is this may hold a section {@link #sectionWithin} lets through (listedRegionTest). */
+	static boolean regionWithin(org.joml.FrustumIntersection bounds, int sectionX, int sectionY, int sectionZ, double cameraX, double cameraY, double cameraZ) {
+		int last = SectionRegions.SIDE - 1;
+		return bounds.testAab((float) (sectionX * 16.0 - cameraX) + TerrainVertex.POSITION_MIN, (float) (sectionY * 16.0 - cameraY) + TerrainVertex.POSITION_MIN,
+			(float) (sectionZ * 16.0 - cameraZ) + TerrainVertex.POSITION_MIN, (float) ((sectionX + last) * 16.0 - cameraX) + TerrainVertex.POSITION_MAX,
+			(float) ((sectionY + last) * 16.0 - cameraY) + TerrainVertex.POSITION_MAX, (float) ((sectionZ + last) * 16.0 - cameraZ) + TerrainVertex.POSITION_MAX);
 	}
 
 	private ByteBuffer slotBytes;
