@@ -187,6 +187,10 @@ public final class Glsl41 {
 			try {
 				binding = Integer.parseInt(value);
 			} catch (NumberFormatException e) {
+				// (a macro nothing defines: the declaration is inside an #ifdef of that macro which is not taken, or the
+				// 4.60 text would not compile either. It is left as it is, where no compiler reads it)
+				if (!defines.containsKey(found.group(1)))
+					return uniform.group(0);
 				problems.add("line " + lineNumber + ": the binding " + found.group(1) + " is not a number this can read");
 				return uniform.group(0);
 			}

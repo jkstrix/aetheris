@@ -76,6 +76,7 @@ class Glsl41Test {
 
 	@Test
 	void aSamplerLeftOutBecomesAnotherWordForTheFirstKeptOneOfItsTypeOutsideEveryIf() {
+		GlslCompiling.ready();
 		String source = String.join("\n", "#version 460 core", "#ifdef HEAT", "layout(binding = 9) uniform sampler2D uHeat;", "#endif",
 			"layout(binding = 0) uniform sampler2D uAlbedo;", "layout(binding = 1) uniform sampler2D uTraced;",
 			"layout(binding = 2) uniform usampler2D uWords;", "layout(location = 0) out vec4 colour;",
