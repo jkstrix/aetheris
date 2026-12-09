@@ -62,6 +62,8 @@ class EngineShadersTest {
 		compiles("terrain/gbuffer.frag", TerrainRenderer.gbufferDefines(Map.of("NO_DISCARD", "", "ROUGHNESS_AS_GIVEN", "")));
 		compiles("terrain/shadow.vert", Map.of("SECTION_TABLE", ""));
 		compiles("terrain/shadow.frag", Map.of());
+		// (and the shadow pictures' variant for the quads with no holes)
+		compiles("terrain/shadow.frag", Map.of("NO_DISCARD", ""));
 		compiles("cull/sections.comp", CulledLists.defines());
 		compiles("cull/pyramid.comp", Map.of());
 		compiles("terrain/resolve.frag", Map.of("FAR_SHADOWS", ""));

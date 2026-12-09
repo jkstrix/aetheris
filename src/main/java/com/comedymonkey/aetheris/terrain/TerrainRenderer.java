@@ -513,6 +513,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final GpuProgram forwardProgram, gbufferProgram, gbufferPlainProgram, resolveProgram, cullProgram, pyramidProgram, shadowProgram, skyProgram,
 		cloudsProgram, volumetricProgram, blitProgram;
 	/**
+	 * The shadow pictures' program for the quads no fragment of which is thrown away (the first kind of drawCulled and
+	 * drawListed): terrain/shadow.frag built without its discard and its read of the atlas, the depth it writes the same.
+	 */
+	private final GpuProgram shadowPlainProgram;
+	/**
 	 * The half-size light in the air laid over the frame with regard to depth (review SH17; sky/air_over.frag), in place of
 	 * the plain stretch: each of the four half-size pixels round a full-size one counts as the stretch counts it, only as far
 	 * as the depth it was worked out from is near the pixel's own, so the haze of far hills no longer leaks a pixel or two
@@ -993,6 +998,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.shadowProgram = device.createProgram(ProgramDesc.graphics("terrain/shadow",
 			GlslPreprocessor.process("terrain/shadow.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
 			GlslPreprocessor.process("terrain/shadow.frag", shaders, Map.of()).source()));
+		// the same, built without discard, for the quads with no holes (none has FLAG_CUTOUT, so the shader above throws
+		// none of their fragments away): no atlas read, and the map's depth can be tested before it runs
+		this.shadowPlainProgram = device.createProgram(ProgramDesc.graphics("terrain/shadow, plain",
+			GlslPreprocessor.process("terrain/shadow.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
+			GlslPreprocessor.process("terrain/shadow.frag", shaders, Map.of("NO_DISCARD", "")).source()));
 		if (SCENE_FLOAT) {
 			// (each built as the one above it is, with SCENE_FLOAT added)
 			String fullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source();
@@ -1443,11 +1453,11 @@ public final class TerrainRenderer implements AutoCloseable {
 			if (listedOnCpu) {
 				// (OpenGL 4.1: the sections within the map's bounds are listed here, as the solid pass's are)
 				device.clearDepth(target, 1);
-				drawListed(view, matrix, target, shadowProgram, shadowProgram, atlasTexture);
+				drawListed(view, matrix, target, shadowPlainProgram, shadowProgram, atlasTexture);
 			} else {
 				device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
 				device.clearDepth(target, 1);
-				drawCulled(2 + i, target, shadowProgram, shadowProgram, atlasTexture);
+				drawCulled(2 + i, target, shadowPlainProgram, shadowProgram, atlasTexture);
 			}
 			structures.drawShadow(target, atlasTexture, uniforms, matrix, view.cameraX(), view.cameraY(), view.cameraZ());
 		});
@@ -1471,13 +1481,13 @@ public final class TerrainRenderer implements AutoCloseable {
 				// (OpenGL 4.1: the sections within the face's bounds are listed here)
 				device.setRegion(target, x, y, size, size);
 				device.clearDepth(target, 1);
-				drawListed(view, face, target, shadowProgram, shadowProgram, atlasTexture);
+				drawListed(view, face, target, shadowPlainProgram, shadowProgram, atlasTexture);
 			} else {
 				device.writeBuffer(counts, (long) CulledLists.countAt(LIGHT_LIST, 0, 0, 0, blockCapacity) * Integer.BYTES, listZero);
 				device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
 				device.setRegion(target, x, y, size, size);
 				device.clearDepth(target, 1);
-				drawCulled(LIGHT_LIST, target, shadowProgram, shadowProgram, atlasTexture);
+				drawCulled(LIGHT_LIST, target, shadowPlainProgram, shadowProgram, atlasTexture);
 			}
 			structures.drawShadow(target, atlasTexture, uniforms, face, view.cameraX(), view.cameraY(), view.cameraZ());
 		});
@@ -3236,6 +3246,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		motionProgram.close();
 		motionViewProgram.close();
 		shadowProgram.close();
+		shadowPlainProgram.close();
 		post.close();
 		nether.close();
 		ripples.close();
