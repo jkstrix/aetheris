@@ -332,7 +332,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * The culling pass for one face of one light's shadow pictures, whose lists are filled again for each (the passes before
 	 * it are the view's two and the sun's two maps: CulledLists).
 	 */
-	private static final int LIGHT_LIST = 4;
+	private static final int LIGHT_LIST = CulledLists.LIGHT_PASS;
 	/** How bright the picture is made before it is fitted to the screen: under a full sun, and with no sun at all. */
 	private static final float EXPOSURE_DAY = 0.62f, EXPOSURE_NIGHT = 1.0f;
 	/**
