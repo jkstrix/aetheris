@@ -46,6 +46,14 @@ class Glsl41Test {
 		"terrain/gbuffer.vert", "terrain/forward.vert", "terrain/shadow.vert", "structure/gbuffer.vert", "structure/forward.vert", "structure/shadow.vert",
 		"far/terrain.vert", "far/shadow.vert", "far/terrain.frag", "text/prepared.vert");
 
+	/**
+	 * The shaders that read more textures than a Mac lets one stage read (16), with how many each reads built with no
+	 * defines. Seven of the lighting pass's, three of the blended pass's and one of the relighting's are the rays'
+	 * answers, which a 4.1 form leaves out; the rest must be packed. A line leaves when its shader is within the limit.
+	 */
+	private static final Map<String, Integer> OVER_THE_TEXTURE_LIMIT = Map.of("terrain/resolve.frag", 24, "terrain/forward.frag", 23, "foreign/light.frag", 20);
+	private static final int TEXTURES_A_STAGE = 16;
+
 	@Test
 	void theVersionBecomes410AndBindingsGoIntoATable() {
 		Glsl41.Result made = Glsl41.convert(String.join("\n", "#version 460 core", "#define SHADOW_UNIT 7", "layout(binding = 3) uniform sampler2D uAlbedo;",
@@ -91,6 +99,7 @@ class Glsl41Test {
 		Set<String> needing = new TreeSet<>();
 		List<String> failures = new ArrayList<>();
 		int compiled = 0;
+		Map<String, Integer> over = new java.util.TreeMap<>();
 		try (Stream<Path> walk = Files.walk(GlslCompiling.ROOT)) {
 			for (Path file : walk.filter(Files::isRegularFile).sorted().toList()) {
 				String path = GlslCompiling.ROOT.relativize(file).toString().replace(File.separatorChar, '/');
@@ -107,6 +116,8 @@ class Glsl41Test {
 						needing.add(path);
 					continue;
 				}
+				if (made.samplers().size() > TEXTURES_A_STAGE)
+					over.put(path, made.samplers().size());
 				// (a file that wants defines or pasted text to compile at all is compiled, with them, by its own test)
 				if (error(path, source) != null)
 					continue;
@@ -120,6 +131,7 @@ class Glsl41Test {
 		Set<String> listed = new TreeSet<>(ONLY_FOR_THE_RAYS);
 		listed.addAll(STILL_TO_BE_GIVEN_A_FORM);
 		assertEquals(listed, needing, "the shaders OpenGL 4.1 has no form of are not the ones listed");
+		assertEquals(new java.util.TreeMap<>(OVER_THE_TEXTURE_LIMIT), over, "the shaders that read more than " + TEXTURES_A_STAGE + " textures");
 		assertTrue(compiled >= 40, "only " + compiled + " shaders were compiled as 4.10");
 	}
 
