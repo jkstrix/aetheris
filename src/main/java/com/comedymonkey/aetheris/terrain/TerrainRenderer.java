@@ -1110,6 +1110,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload", "history", "motion",
 			"lamp shadows", "structures", "sun steady", "bounce gather", "steady distance");
 		this.far = new FarTerrainRenderer(device, shaders);
+		this.listedOnCpu = device.profile() == com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41;
 		this.rays = new FrameRays(device, shaders, targets, block, lights, shadows, structures, timings, atlasSampler, layerSampler, lightmapSampler, raysFrame);
 		this.post = new PostChain(device, shaders, targets, bindings, block, lights, rays, shadows, farLamps, timings, layerSampler, lightmapSampler, shadowSampler,
 			raysFrame, lookTable, nether, end);
@@ -1615,6 +1616,14 @@ public final class TerrainRenderer implements AutoCloseable {
 			List<TextureBinding> pyramidTexture = pyramidList, atlasTexture = atlasList;
 			int groups = (table.slotCount() + 63) / 64;
 
+			if (listedOnCpu) {
+				// (OpenGL 4.1: no culling on the GPU, no pyramid; the sections in view are listed here: drawListed)
+				device.pushDebugGroup("terrain g-buffer, listed on the CPU");
+				timings.begin(DRAW_FIRST);
+				drawListed(view, targets.gbuffer, gbufferPlainProgram, gbufferProgram, atlasTexture);
+				timings.end(DRAW_FIRST);
+				device.popDebugGroup();
+			} else {
 			// what was visible last frame
 			device.pushDebugGroup("terrain g-buffer, first pass");
 			timings.begin(CULL_FIRST);
@@ -1651,6 +1660,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			timings.end(DRAW_SECOND);
 			device.popDebugGroup();
 			requestCounts();
+			}
 			drawFar(view);
 			if (shadows.active() && !mapsAfterRays)
 				drawShadowMaps(view, cullBuffers, pyramidTexture, atlasTexture, groups, false);
@@ -1913,6 +1923,89 @@ public final class TerrainRenderer implements AutoCloseable {
 			}
 	}
 
+	/**
+	 * Whether the solid sections in view are listed on the CPU and not culled on the GPU: on the device for OpenGL 4.1 (a
+	 * Mac's), which has no compute shaders and no draw whose count is left on the GPU. The 4.6 device's path is untouched.
+	 */
+	private final boolean listedOnCpu;
+	private final FrustumIntersection listedFrustum = new FrustumIntersection();
+	private GpuBuffer listedCommands;
+	private ByteBuffer listedBytes;
+	private int[] listedSlots = new int[0], listedInBlock = new int[0], listedStart = new int[0];
+	private final List<GfxDevice.IndirectRun> listedRuns = new ArrayList<>();
+
+	/**
+	 * The solid pass for a device that lists on the CPU (listedOnCpu): every section of the table whose box is in the view
+	 * is drawn whole, its quads no fragment of which may be thrown away with {@code plainProgram} and the rest with
+	 * {@code program}, as drawCulled draws them, one run of commands for each mesh buffer. What the GPU's culling adds to
+	 * this (sections hidden behind others left out, quads facing away left out, nearest drawn first) saves time and draws
+	 * the same picture; none of it is done here yet.
+	 */
+	private void drawListed(View view, GpuFramebuffer target, GpuProgram plainProgram, GpuProgram program, List<TextureBinding> textures) {
+		int slots = table.slotCount(), blocks = table.blockCount();
+		if (slots == 0 || blocks == 0)
+			return;
+		ByteBuffer data = table.bytes(0, slots);
+		listedFrustum.set(steady(view));
+		if (listedSlots.length < slots)
+			listedSlots = new int[slots];
+		if (listedInBlock.length < blocks) {
+			listedInBlock = new int[blocks];
+			listedStart = new int[blocks];
+		}
+		java.util.Arrays.fill(listedInBlock, 0, blocks, 0);
+		int listed = 0;
+		for (int slot = 0; slot < slots; slot++) {
+			int at = slot * SectionTable.SLOT_BYTES;
+			if (data.getInt(at + 12) == 0)
+				continue;
+			float x = (float) (data.getInt(at) * 16.0 - view.cameraX()), y = (float) (data.getInt(at + 4) * 16.0 - view.cameraY()),
+				z = (float) (data.getInt(at + 8) * 16.0 - view.cameraZ());
+			if (!listedFrustum.testAab(x + TerrainVertex.POSITION_MIN, y + TerrainVertex.POSITION_MIN, z + TerrainVertex.POSITION_MIN,
+				x + TerrainVertex.POSITION_MAX, y + TerrainVertex.POSITION_MAX, z + TerrainVertex.POSITION_MAX))
+				continue;
+			listedSlots[listed++] = slot;
+			listedInBlock[data.getInt(at + 16)]++;
+		}
+		if (listed == 0)
+			return;
+		// the commands: the first kind's for every mesh buffer in turn, then the second kind's the same way
+		int bytes = listed * 2 * COMMAND_BYTES;
+		if (listedCommands == null || listedCommands.sizeBytes() < bytes) {
+			if (listedCommands != null)
+				listedCommands.close();
+			int room = Math.max(bytes, 1024 * COMMAND_BYTES) * 2;
+			listedCommands = device.createBuffer(new BufferDesc("terrain/listed commands", room, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+			listedBytes = direct(room);
+		}
+		for (int block = 0, start = 0; block < blocks; block++) {
+			listedStart[block] = start;
+			start += listedInBlock[block];
+			listedInBlock[block] = 0;
+		}
+		for (int i = 0; i < listed; i++) {
+			int slot = listedSlots[i], at = slot * SectionTable.SLOT_BYTES, block = data.getInt(at + 16);
+			int baseVertex = data.getInt(at + 20), indexCount = data.getInt(at + 24), plain = data.getInt(at + 28) * 6;
+			int place = listedStart[block] + listedInBlock[block]++;
+			listedBytes.putInt(place * COMMAND_BYTES, plain).putInt(place * COMMAND_BYTES + 4, 1).putInt(place * COMMAND_BYTES + 8, 0)
+				.putInt(place * COMMAND_BYTES + 12, baseVertex).putInt(place * COMMAND_BYTES + 16, slot);
+			int rest = (listed + place) * COMMAND_BYTES;
+			listedBytes.putInt(rest, indexCount - plain).putInt(rest + 4, 1).putInt(rest + 8, plain).putInt(rest + 12, baseVertex).putInt(rest + 16, slot);
+		}
+		device.writeBuffer(listedCommands, 0, listedBytes.slice(0, bytes));
+		for (int kind = 0; kind < 2; kind++) {
+			listedRuns.clear();
+			for (int block = 0; block < blocks; block++)
+				if (listedInBlock[block] > 0) {
+					listedRuns.add(new GfxDevice.IndirectRun(terrain.meshBuffer(block), new BufferBinding(TerrainVertex.RECORDS_BINDING, terrain.meshRecords(block)),
+						(long) (kind * listed + listedStart[block]) * COMMAND_BYTES, listedInBlock[block], 0));
+					callsThisFrame += listedInBlock[block];
+				}
+			device.drawIndexedIndirectRuns(target, kind == 0 ? plainProgram : program, layout, indices, listedCommands, null, textures, tableStorage, uniforms,
+				DrawState.OPAQUE, listedRuns);
+		}
+	}
+
 	/** The runs of one draw of the culled solid sections (drawCulled), kept from one to the next. */
 	private final List<GfxDevice.IndirectRun> culledRuns = new ArrayList<>();
 
@@ -1984,6 +2077,10 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	private void closeCullBuffers() {
+		if (listedCommands != null) {
+			listedCommands.close();
+			listedCommands = null;
+		}
 		if (readbackFence != null) {
 			readbackFence.close();
 			readbackFence = null;

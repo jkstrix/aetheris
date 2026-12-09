@@ -112,7 +112,8 @@ public final class FakeDevice implements GfxDevice {
 	private void drawn41(GpuProgram program, List<com.comedymonkey.aetheris.gfx.api.TextureBinding> textures, List<BufferBinding> storage) {
 		if (textures != null && textures.size() > SAMPLERS_41)
 			beyond41.add(textures.size() + " textures in a draw: " + program.label());
-		if (storage != null && !storage.isEmpty())
+		// (a device for 4.1 hands a storage buffer to the shaders as a buffer texture: nothing 4.1 lacks)
+		if (storage != null && !storage.isEmpty() && profile != com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41)
 			beyond41.add("storage buffers in a draw: " + program.label());
 	}
 

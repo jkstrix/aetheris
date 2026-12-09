@@ -25,12 +25,9 @@ import com.comedymonkey.aetheris.testing.FakeDevice;
 class Like41Test {
 	/** What the terrain renderer asks for that 4.1 has no form of at all. */
 	private static final List<String> STILL_ASKED_FOR = List.of(
-		// culling on the GPU, and the draws whose count it leaves there: to be listed on the CPU in 4.1
-		"compute program: cull/pyramid", "compute program: cull/sections", "compute dispatch: cull/pyramid", "compute dispatch: cull/sections",
-		"counted draw: terrain/gbuffer", "counted draw: terrain/gbuffer, plain", "counted draw: terrain/shadow",
-		// each section's place and the lights, read from storage buffers
-		"storage buffers in a draw: terrain/forward", "storage buffers in a draw: terrain/gbuffer", "storage buffers in a draw: terrain/gbuffer, plain",
-		"storage buffers in a draw: terrain/shadow",
+		// the shadow maps are still culled on the GPU and drawn by counts left there: to be listed on the CPU as the solid
+		// pass now is (TerrainRenderer.drawListed); the programs are made, though the solid pass no longer runs them
+		"compute program: cull/pyramid", "compute program: cull/sections", "compute dispatch: cull/sections", "counted draw: terrain/shadow",
 		// water's ripples and foam, made in compute
 		"compute program: water/foam", "compute program: water/ripples");
 	/** The buffers it keeps mapped, which a 4.1 device must stand in for with memory of its own. */

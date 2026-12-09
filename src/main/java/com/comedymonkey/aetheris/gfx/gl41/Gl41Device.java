@@ -122,6 +122,8 @@ public final class Gl41Device implements GfxDevice {
 		/** Whether {@link #memory} is what the buffer holds: not after the GPU has copied into the buffer. */
 		boolean memoryTrue;
 		boolean closed;
+		/** The buffer as a buffer texture, for each way a shader may read one (floats, whole numbers, whole numbers without sign); 0 until wanted. */
+		final int[] views = new int[3];
 
 		Buffer(int id, BufferDesc desc) {
 			this.id = id;
@@ -156,6 +158,9 @@ public final class Gl41Device implements GfxDevice {
 				return;
 			closed = true;
 			copiedInto.remove(this);
+			for (int view : views)
+				if (view != 0)
+					GL11.glDeleteTextures(view);
 			GL15.glDeleteBuffers(id);
 			budget.onFree(desc.category(), desc.sizeBytes());
 		}
@@ -635,6 +640,11 @@ public final class Gl41Device implements GfxDevice {
 		final String label;
 		/** Where the vertex shader is told each draw's base instance and its number among the draws of one call; -1 for a shader that asks neither. */
 		final int baseInstance, drawId;
+		/**
+		 * For each storage binding the shaders read as a buffer texture (at unit {@link #STORAGE_UNITS} plus the binding): 1, 2
+		 * or 3 for floats, whole numbers, or whole numbers without sign; 0 for a binding they do not read.
+		 */
+		final int[] storage = new int[16];
 
 		Program(int id, String label, int baseInstance, int drawId) {
 			this.id = id;
@@ -713,7 +723,42 @@ public final class Gl41Device implements GfxDevice {
 				GL31.glUniformBlockBinding(program, index, block.getValue());
 		}
 		GL20.glUseProgram(before);
-		return new Program(program, desc.label(), GL20.glGetUniformLocation(program, Glsl41.BASE_INSTANCE), GL20.glGetUniformLocation(program, Glsl41.DRAW_ID));
+		Program made = new Program(program, desc.label(), GL20.glGetUniformLocation(program, Glsl41.BASE_INSTANCE), GL20.glGetUniformLocation(program, Glsl41.DRAW_ID));
+		// which storage bindings it reads as buffer textures, and how: by each such sampler's type and unit
+		try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
+			java.nio.IntBuffer size = stack.mallocInt(1), type = stack.mallocInt(1);
+			for (int i = 0, count = GL20.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORMS); i < count; i++) {
+				String name = GL20.glGetActiveUniform(program, i, size, type);
+				int kind = type.get(0) == GL31.GL_SAMPLER_BUFFER ? 1 : type.get(0) == GL31.GL_INT_SAMPLER_BUFFER ? 2 : type.get(0) == GL31.GL_UNSIGNED_INT_SAMPLER_BUFFER ? 3 : 0;
+				Integer unit = samplers.get(name);
+				if (kind != 0 && unit != null && unit >= STORAGE_UNITS && unit < STORAGE_UNITS + made.storage.length)
+					made.storage[unit - STORAGE_UNITS] = kind;
+			}
+		}
+		return made;
+	}
+
+	/**
+	 * OpenGL 4.1 has no storage buffers. A shader's 4.1 form reads one as a buffer texture, four numbers a texel, at this
+	 * texture unit plus the storage binding: above every unit the engine's and the game's own textures use.
+	 */
+	public static final int STORAGE_UNITS = 48;
+
+	/** Binds the storage buffers a program reads as buffer textures, or with {@code bind} false lets go of them. */
+	private void bindStorage(Program program, List<BufferBinding> storage, boolean bind) {
+		for (BufferBinding binding : storage) {
+			int kind = binding.index() < program.storage.length ? program.storage[binding.index()] : 0;
+			if (kind == 0)
+				continue;
+			Buffer buffer = (Buffer) binding.buffer();
+			GL13.glActiveTexture(GL13.GL_TEXTURE0 + STORAGE_UNITS + binding.index());
+			if (bind && buffer.views[kind - 1] == 0) {
+				buffer.views[kind - 1] = GL11.glGenTextures();
+				GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, buffer.views[kind - 1]);
+				GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER, kind == 1 ? GL30.GL_RGBA32F : kind == 2 ? GL30.GL_RGBA32I : GL30.GL_RGBA32UI, buffer.id);
+			} else
+				GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, bind ? buffer.views[kind - 1] : 0);
+		}
 	}
 
 	// ---- samplers, vertex layouts, timers
@@ -1167,6 +1212,7 @@ public final class Gl41Device implements GfxDevice {
 		GL20.glUseProgram(own.id);
 		bind((Layout) layout, vertices, indices);
 		bind(target, textures, uniforms);
+		bindStorage(own, storage, true);
 		GL11.glEnable(GL11.GL_DEPTH_TEST);
 		GL11.glDepthFunc(GL11.GL_LEQUAL);
 		GL11.glDepthMask(state.depthWrite());
@@ -1201,6 +1247,7 @@ public final class Gl41Device implements GfxDevice {
 			GL11.glPolygonOffset(offsetBefore[0], offsetBefore[1]);
 			offsetBefore = null;
 		}
+		bindStorage(own, storage, false);
 		if (uniforms != null)
 			GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, 0);
 		restore(saved);

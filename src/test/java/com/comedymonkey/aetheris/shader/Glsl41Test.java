@@ -43,7 +43,7 @@ class Glsl41Test {
 		"cull/parts.comp", "cull/pyramid.comp", "cull/sections.comp", "exposure/histogram.comp", "exposure/take.comp", "nether/heat.comp", "water/foam.comp",
 		"water/ripples.comp",
 		// vertex shaders that read storage blocks and find their draw by gl_BaseInstance
-		"terrain/gbuffer.vert", "terrain/forward.vert", "terrain/shadow.vert", "structure/gbuffer.vert", "structure/forward.vert", "structure/shadow.vert",
+		"structure/gbuffer.vert", "structure/forward.vert", "structure/shadow.vert",
 		"far/terrain.vert", "far/shadow.vert", "far/terrain.frag", "text/prepared.vert");
 
 	@Test

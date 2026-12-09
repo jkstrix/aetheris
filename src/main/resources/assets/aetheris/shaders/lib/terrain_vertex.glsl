@@ -12,6 +12,15 @@ layout(location = 6) in uint aFlags;
 // greatest atlas coordinates of its four corners. The draw binds those of the mesh buffer it draws from here
 // (TerrainVertex.RECORDS_BINDING), as many as that buffer has room for quads. The ranges in it start at whole quads, so
 // gl_VertexID (the index plus the draw's base vertex) over four is the quad's number in the buffer.
+#ifdef GL41
+// OpenGL 4.1 (a Mac's) has no storage buffers: its device binds the same buffer as a buffer texture, a record a texel,
+// at unit 48 plus the storage binding (gfx.gl41.Gl41Device). What is read is the same four words.
+layout(binding = 52) uniform usamplerBuffer quadRecords41;
+
+uvec4 quadRecord() {
+	return texelFetch(quadRecords41, gl_VertexID >> 2);
+}
+#else
 layout(std430, binding = 4) readonly buffer QuadRecords {
 	uvec4 quadRecords[];
 };
@@ -19,6 +28,7 @@ layout(std430, binding = 4) readonly buffer QuadRecords {
 uvec4 quadRecord() {
 	return quadRecords[gl_VertexID >> 2];
 }
+#endif
 
 // The vertex's normal as two numbers from -1 to 1 (unpackNormal makes it a direction). Each output taken from the normal
 // is flat, and is taken from corner 2 of a quad's first triangle and corner 0 of its second (OpenGL's last-vertex
@@ -47,13 +57,30 @@ vec4 terrainUvBounds() {
 
 #ifdef SECTION_TABLE
 // Draws issued by the culling shader carry the section's slot in the section table.
+#ifdef GL41
+// (and so do those the CPU lists for OpenGL 4.1, which reads the table as a buffer texture)
+#include "lib/section_table41.glsl"
+
+vec3 drawOrigin() {
+	return sectionOrigin41(gl_BaseInstance);
+}
+#else
 #include "lib/section_table.glsl"
 
 vec3 drawOrigin() {
 	return sectionOrigin(sections[gl_BaseInstance]);
 }
+#endif
 #else
 // Draws issued by the CPU carry an index into a list of positions made for that pass.
+#ifdef GL41
+// (the list of positions as a buffer texture, a position a texel: see quadRecords41)
+layout(binding = 49) uniform samplerBuffer draws41;
+
+vec3 drawOrigin() {
+	return texelFetch(draws41, gl_BaseInstance).xyz;
+}
+#else
 struct Draw {
 	vec4 origin;
 };
@@ -64,6 +91,7 @@ layout(std430, binding = 1) readonly buffer Draws {
 vec3 drawOrigin() {
 	return draws[gl_BaseInstance].origin.xyz;
 }
+#endif
 #endif
 
 // The direction along the surface in which the texture runs across, from the angle the quad's record stores

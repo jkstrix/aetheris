@@ -70,6 +70,9 @@ public final class Glsl41 {
 	 */
 	public static final String BASE_INSTANCE = "aetheris_BaseInstance", DRAW_ID = "aetheris_DrawID";
 
+	/** An #if as this reads it: about something else, or about GL41 with the lines now being read kept or dropped. */
+	private static final int OTHER = 0, KEPT = 1, DROPPED = 2;
+
 	private Glsl41() {}
 
 	private static Map<Pattern, String> refused() {
@@ -136,12 +139,38 @@ public final class Glsl41 {
 			out.append("uniform int ").append(BASE_INSTANCE).append(";\n");
 		if (source.contains("gl_DrawID"))
 			out.append("uniform int ").append(DRAW_ID).append(";\n");
+		java.util.ArrayDeque<Integer> conditions = new java.util.ArrayDeque<>();
 		boolean comment = false;
 		for (int i = 1; i < lines.length; i++) {
 			String line = lines[i];
 			// (what is said of a thing in a comment is not a use of it)
 			String code = withoutComments(line, comment);
 			comment = endsInsideComment(line, comment);
+			// (what a file says for 4.1 alone, or for every other version alone, under #ifdef GL41 and #ifndef GL41: the side
+			// not for 4.1 is taken out here, lines kept empty, since it may hold the very things 4.10 has no form of)
+			String directive = code.strip().replace('	', ' ');
+			if (directive.startsWith("#")) {
+				String[] words = directive.substring(1).strip().split(" +");
+				boolean about41 = words.length > 1 && words[1].equals("GL41");
+				if (words[0].startsWith("if")) {
+					conditions.push(about41 && words[0].equals("ifdef") ? KEPT : about41 && words[0].equals("ifndef") ? DROPPED : OTHER);
+					if (conditions.peek() != OTHER) {
+						out.append('\n');
+						continue;
+					}
+				} else if (words[0].equals("else") && !conditions.isEmpty() && conditions.peek() != OTHER) {
+					conditions.push(conditions.pop() == KEPT ? DROPPED : KEPT);
+					out.append('\n');
+					continue;
+				} else if (words[0].equals("endif") && !conditions.isEmpty() && conditions.pop() != OTHER) {
+					out.append('\n');
+					continue;
+				}
+			}
+			if (conditions.contains(DROPPED)) {
+				out.append('\n');
+				continue;
+			}
 			for (Map.Entry<Pattern, String> each : REFUSED.entrySet())
 				if (each.getKey().matcher(code).find())
 					problems.add("line " + (i + 1) + ": " + each.getValue() + " (" + line.strip() + ")");
