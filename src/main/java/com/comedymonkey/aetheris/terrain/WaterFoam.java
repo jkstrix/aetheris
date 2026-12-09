@@ -9,8 +9,11 @@ import java.util.Map;
 import com.comedymonkey.aetheris.gfx.api.BufferBinding;
 import com.comedymonkey.aetheris.gfx.api.BufferDesc;
 import com.comedymonkey.aetheris.gfx.api.BufferUsage;
+import com.comedymonkey.aetheris.gfx.api.CapabilityRequirements;
+import com.comedymonkey.aetheris.gfx.api.FramebufferDesc;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuFramebuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuProgram;
 import com.comedymonkey.aetheris.gfx.api.GpuSampler;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
@@ -71,7 +74,14 @@ public final class WaterFoam implements AutoCloseable {
 
 	private final GfxDevice device;
 	private final GpuProgram stepper;
-	private final GpuBuffer blocks, params;
+	/** Whether the step is drawn as a fragment pass (water/foam.frag), where there is no compute (OpenGL 4.1, a Mac). */
+	private final boolean drawn;
+	/** The window's blocks: a buffer for the compute pass, or a texture holding the same bytes for the drawn one (the other is null). */
+	private final GpuBuffer blocks;
+	private final GpuTexture blockTexels;
+	private final GpuBuffer params;
+	/** For the drawn step: each field with what the surface reads, as the two targets of the step that writes that field. */
+	private final GpuFramebuffer[] targets = new GpuFramebuffer[2];
 	/** The field, made while the foam is on (none held otherwise); {@code none} in its place. */
 	private final GpuTexture[] field = new GpuTexture[2];
 	private GpuTexture read;
@@ -79,7 +89,7 @@ public final class WaterFoam implements AutoCloseable {
 	private int pokeCount;
 	private final GpuTexture none;
 	private final GpuSampler nearest;
-	private final ByteBuffer blockBytes = ByteBuffer.allocateDirect(BLOCKS * BLOCKS * 2 * Integer.BYTES).order(ByteOrder.nativeOrder());
+	private final ByteBuffer blockBytes = ByteBuffer.allocateDirect(BLOCKS * BLOCKS * 2 * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
 	private final ByteBuffer paramBytes = ByteBuffer.allocateDirect(PARAM_BYTES).order(ByteOrder.nativeOrder());
 	private final int[] heights = new int[BLOCKS * BLOCKS], made = new int[BLOCKS * BLOCKS];
 	/** Which of the two holds the last step's field. */
@@ -92,8 +102,17 @@ public final class WaterFoam implements AutoCloseable {
 
 	WaterFoam(GfxDevice device, GlslPreprocessor.SourceLoader shaders) {
 		this.device = device;
-		this.stepper = device.createProgram(ProgramDesc.compute("water/foam", GlslPreprocessor.process("water/foam.comp", shaders, Map.of()).source()));
-		this.blocks = device.createBuffer(new BufferDesc("water/foam blocks", blockBytes.capacity(), BufferUsage.DYNAMIC, MemoryCategory.VOLUME));
+		this.drawn = device.profile() == CapabilityRequirements.Profile.GL41;
+		if (drawn) {
+			this.stepper = device.createProgram(ProgramDesc.graphics("water/foam", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+				GlslPreprocessor.process("water/foam.frag", shaders, Map.of()).source()));
+			this.blocks = null;
+			this.blockTexels = device.createTexture(TextureDesc.of("water/foam blocks", BLOCKS * 2, BLOCKS, TextureFormat.RGBA8, MemoryCategory.VOLUME));
+		} else {
+			this.stepper = device.createProgram(ProgramDesc.compute("water/foam", GlslPreprocessor.process("water/foam.comp", shaders, Map.of()).source()));
+			this.blocks = device.createBuffer(new BufferDesc("water/foam blocks", blockBytes.capacity(), BufferUsage.DYNAMIC, MemoryCategory.VOLUME));
+			this.blockTexels = null;
+		}
 		this.params = device.createBuffer(new BufferDesc("water/foam step", PARAM_BYTES, BufferUsage.DYNAMIC, MemoryCategory.VOLUME));
 		// (read while the foam is off: one cell, no water in it; lib/waterfall_foam.glsl wraps cells by what is bound)
 		this.none = device.createTexture(TextureDesc.of("water/foam none", 1, 1, TextureFormat.RGBA16F, MemoryCategory.VOLUME));
@@ -114,6 +133,9 @@ public final class WaterFoam implements AutoCloseable {
 			for (int i = 0; i < 2; i++)
 				field[i] = device.createTexture(TextureDesc.of("water/foam field " + i, CELLS, CELLS, TextureFormat.RGBA16F, MemoryCategory.VOLUME));
 			read = device.createTexture(TextureDesc.of("water/foam surface", CELLS, CELLS, TextureFormat.RGBA16F, MemoryCategory.VOLUME));
+			if (drawn)
+				for (int i = 0; i < 2; i++)
+					targets[i] = device.createFramebuffer(new FramebufferDesc("water/foam step to field " + i, List.of(field[i], read), null));
 			begun = false;
 			owed = 0;
 			quiet = SETTLE_SECONDS;
@@ -217,7 +239,12 @@ public final class WaterFoam implements AutoCloseable {
 			for (int i = 0; i < heights.length; i++)
 				blockBytes.putInt(heights[i]).putInt(made[i]);
 			blockBytes.flip();
-			device.writeBuffer(blocks, 0, blockBytes);
+			// (the same bytes either way: drawn, each number's four are a texel's four parts, two texels to a block, which
+			// water/foam.frag puts together)
+			if (drawn)
+				device.writeTexture(blockTexels, 0, blockBytes);
+			else
+				device.writeBuffer(blocks, 0, blockBytes);
 			changed = false;
 		}
 		int cellX = windowX * CELLS_A_BLOCK, cellZ = windowZ * CELLS_A_BLOCK;
@@ -235,8 +262,12 @@ public final class WaterFoam implements AutoCloseable {
 			paramBytes.putFloat(i < pokeCount ? pokes[i * 5 + 4] : 0).putFloat(0).putFloat(0).putFloat(0);
 		paramBytes.flip();
 		device.writeBuffer(params, 0, paramBytes);
-		device.dispatchCompute(stepper, List.of(new BufferBinding(0, blocks)), List.of(new TextureBinding(TextureUnits.WaterFoam.PREVIOUS, field[turn], nearest)),
-			List.of(new ImageBinding(0, field[1 - turn], 0), new ImageBinding(1, read, 0)), params, CELLS / 8, CELLS / 8, 1);
+		if (drawn)
+			device.drawFullscreen(stepper, targets[1 - turn], List.of(new TextureBinding(TextureUnits.WaterFoam.PREVIOUS, field[turn], nearest),
+				new TextureBinding(TextureUnits.WaterFoam.BLOCKS, blockTexels, nearest)), params);
+		else
+			device.dispatchCompute(stepper, List.of(new BufferBinding(0, blocks)), List.of(new TextureBinding(TextureUnits.WaterFoam.PREVIOUS, field[turn], nearest)),
+				List.of(new ImageBinding(0, field[1 - turn], 0), new ImageBinding(1, read, 0)), params, CELLS / 8, CELLS / 8, 1);
 		turn = 1 - turn;
 		pokeCount = 0;
 		lastCellX = cellX;
@@ -253,7 +284,10 @@ public final class WaterFoam implements AutoCloseable {
 	@Override
 	public void close() {
 		stepper.close();
-		blocks.close();
+		if (blocks != null)
+			blocks.close();
+		if (blockTexels != null)
+			blockTexels.close();
 		params.close();
 		release();
 		none.close();
@@ -261,6 +295,11 @@ public final class WaterFoam implements AutoCloseable {
 	}
 
 	private void release() {
+		for (int i = 0; i < 2; i++)
+			if (targets[i] != null) {
+				targets[i].close();
+				targets[i] = null;
+			}
 		for (int i = 0; i < 2; i++)
 			if (field[i] != null) {
 				field[i].close();

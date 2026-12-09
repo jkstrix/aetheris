@@ -49,6 +49,9 @@ class LivingWaterTest {
 			shaderc_glsl_fragment_shader);
 		// the ripples' step (batch 3: WaterRipples)
 		compiles("water/ripples.comp", Map.of(), shaderc_glsl_compute_shader);
+		// and both as fragment passes, for where there is no compute (OpenGL 4.1)
+		compiles("water/ripples.frag", Map.of(), shaderc_glsl_fragment_shader);
+		compiles("water/foam.frag", Map.of(), shaderc_glsl_fragment_shader);
 		// the step of the foam where waterfalls land (Waterfall Foam: WaterFoam), whose drawing the blended pass above is built with
 		compiles("water/foam.comp", Map.of(), shaderc_glsl_compute_shader);
 		// the light in the air, as the renderer builds it, and in the float scene

@@ -32,9 +32,7 @@ class Like41Test {
 	private static final List<String> STILL_ASKED_FOR = List.of(
 		// the culling programs are made, though neither the solid pass nor the shadow pictures run them: all are listed on
 		// the CPU (TerrainRenderer.drawListed)
-		"compute program: cull/pyramid", "compute program: cull/sections",
-		// water's ripples and foam, made in compute
-		"compute program: water/foam", "compute program: water/ripples");
+		"compute program: cull/pyramid", "compute program: cull/sections");
 	/** The buffers it keeps mapped, which a 4.1 device must stand in for with memory of its own. */
 	private static final List<String> KEPT_MAPPED = List.of("terrain/command counts read-back", "terrain/upload ring");
 

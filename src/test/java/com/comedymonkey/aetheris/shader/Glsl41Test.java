@@ -39,9 +39,13 @@ class Glsl41Test {
 	private static final Set<String> ONLY_FOR_THE_RAYS = Set.of("trace/bounce.comp", "trace/depth.comp", "trace/lamps.comp", "trace/late.comp",
 		"trace/mirror.comp", "trace/steady_sun.comp", "trace/sunmap.frag");
 	private static final Set<String> STILL_TO_BE_GIVEN_A_FORM = Set.of(
-		// compute: culling to the CPU, the pyramid, water, foam, heat and exposure to fragment passes
-		"cull/parts.comp", "cull/pyramid.comp", "cull/sections.comp", "exposure/histogram.comp", "exposure/take.comp", "nether/heat.comp", "water/foam.comp",
-		"water/ripples.comp");
+		// compute: culling to the CPU, the pyramid, heat and exposure to fragment passes
+		"cull/parts.comp", "cull/pyramid.comp", "cull/sections.comp", "exposure/histogram.comp", "exposure/take.comp", "nether/heat.comp");
+	/**
+	 * Compute shaders whose work 4.1 does with a fragment pass of the same step: water's ripples (water/ripples.frag) and
+	 * the foam where waterfalls land (water/foam.frag), both from the one include the compute pass runs.
+	 */
+	private static final Set<String> DRAWN_INSTEAD = Set.of("water/foam.comp", "water/ripples.comp");
 
 	@Test
 	void theVersionBecomes410AndBindingsGoIntoATable() {
@@ -131,6 +135,7 @@ class Glsl41Test {
 		assertTrue(failures.isEmpty(), "these compile as GLSL 4.60 and not as 4.10:\n" + String.join("\n", failures));
 		Set<String> listed = new TreeSet<>(ONLY_FOR_THE_RAYS);
 		listed.addAll(STILL_TO_BE_GIVEN_A_FORM);
+		listed.addAll(DRAWN_INSTEAD);
 		assertEquals(listed, needing, "the shaders OpenGL 4.1 has no form of are not the ones listed");
 		assertTrue(compiled >= 40, "only " + compiled + " shaders were compiled as 4.10");
 	}

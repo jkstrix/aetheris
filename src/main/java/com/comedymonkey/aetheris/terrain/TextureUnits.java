@@ -359,6 +359,8 @@ final class TextureUnits {
 	/** The ripples' step (water/ripples.comp): the last step's field. */
 	static final class WaterRipples {
 		static final int PREVIOUS = 0;
+		/** The window's heights, where the step is drawn (water/ripples.frag: no compute, so no buffer of them). */
+		static final int SURFACES = 1;
 
 		private WaterRipples() {}
 	}
@@ -366,6 +368,8 @@ final class TextureUnits {
 	/** The step of the foam where waterfalls land (water/foam.comp): the last step's field. */
 	static final class WaterFoam {
 		static final int PREVIOUS = 0;
+		/** The window's blocks, where the step is drawn (water/foam.frag: no compute, so no buffer of them). */
+		static final int BLOCKS = 1;
 
 		private WaterFoam() {}
 	}
