@@ -195,6 +195,55 @@ class RefitsTest {
 		}
 	}
 
+	@Test
+	void farTerrainsRunSaysAPatchAddedOrDroppedAndNotAnotherFirstNumber() {
+		// Far terrain's own top level is built from the run's instances alone (writeApart): it may be refitted while the
+		// same patches are in the same entries, whatever the run's first instance number, and in full when one is added,
+		// dropped or put in another order (PlacedRun.entries).
+		PlacedRun run = new PlacedRun(false, 1024, 32, 3);
+		try {
+			run.camera(0, 0, 0, 0, 0, 0, 0.5, 70.5, 0.5);
+			com.comedymonkey.aetheris.terrain.StructureBook.Placement where = new com.comedymonkey.aetheris.terrain.StructureBook.Placement(
+				new float[] {4, 0, 0, 0, 1, 0, 0, 0, 4}, 1024, 0, 2048);
+			int entries = run.entries();
+			run.putPlaced(1, where, 0x20, 0, 10, 0, 0, 3, 0);
+			run.putPlaced(2, where, 0x20, 0, 11, 0, 0, 3, 0);
+			assertTrue(run.entries() != entries, "patches added");
+			Refits refits = new Refits(true, 60, true);
+			long[] layout = {run.count(), run.entries()}, inputs = {run.edits(), 0};
+			assertEquals(Refits.FULL, refits.decide(layout, 2, inputs, 2));
+			entries = run.entries();
+			long edits = run.edits();
+			run.moveTo(4000);
+			run.putPlaced(1, where, 0x20, 1, 12, 0, 0, 3, 0);
+			run.camera(0, 0, 0, 0, 0, 0, 1.5, 70.5, 0.5);
+			assertEquals(entries, run.entries(), "another first number, a patch built anew or shown otherwise, the camera moved");
+			assertTrue(run.edits() != edits, "and yet the instances' bytes are not the same");
+			layout = new long[] {run.count(), run.entries()};
+			inputs = new long[] {run.edits(), 0};
+			assertEquals(Refits.REFIT, refits.decide(layout, 2, inputs, 2), "the same patches in the same slots: refitted");
+			assertEquals(Refits.KEEP, refits.decide(layout, 2, inputs, 2), "nothing more: kept");
+			inputs[1]++;
+			assertEquals(Refits.REFIT, refits.decide(layout, 2, inputs, 2), "a patch's structure built or compacted: refitted, not kept");
+			run.putPlaced(3, where, 0x20, 0, 13, 0, 0, 3, 0);
+			assertTrue(run.entries() != entries, "a patch added");
+			entries = run.entries();
+			run.remove(2);
+			assertTrue(run.entries() != entries, "a patch dropped");
+			entries = run.entries();
+			run.reorder(new int[] {1, 0});
+			assertTrue(run.entries() != entries, "put in another order");
+			entries = run.entries();
+			run.remove(99);
+			assertEquals(entries, run.entries(), "one not in the run");
+			assertEquals(Refits.FULL, refits.decide(new long[] {run.count(), run.entries()}, 2, new long[] {run.edits(), 1}, 2), "a patch added or dropped: in full");
+			run.clear();
+			assertTrue(run.entries() != entries, "emptied");
+		} finally {
+			run.close();
+		}
+	}
+
 	/** The run's instances, as they are in ordinary memory. */
 	private static byte[] bytes(PlacedRun run) {
 		byte[] all = new byte[run.count() * PlacedRun.INSTANCE_BYTES];

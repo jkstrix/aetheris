@@ -66,6 +66,13 @@ final class PlacedRun {
 	 */
 	private int layout;
 	/**
+	 * As {@link #layout}, but not when the run only moves to another first instance number: a number that goes up whenever
+	 * an entry's place in the run is given to another key. A structure built from the run's instances alone, from its
+	 * first (far terrain's top level of its own: writeApart), holds the same thing in each slot while it stays the same;
+	 * another first number changes only the instances' numbers, which a refit takes as it takes their places.
+	 */
+	private int entries;
+	/**
 	 * A number that goes up whenever any instance in the run may be written otherwise in ordinary memory: an entry put
 	 * (even as it was), let go of, the run emptied, put in another order or moved to another first instance number, or
 	 * every place worked out again for a camera that moved. While it and {@link #count} stay the same, the run's
@@ -128,6 +135,11 @@ final class PlacedRun {
 	/** The run's layout number (see {@link #layout}). */
 	int layout() {
 		return layout;
+	}
+
+	/** The run's entries number (see {@link #entries}). */
+	int entries() {
+		return entries;
 	}
 
 	/** The run's edits number (see {@link #edits}). */
@@ -235,6 +247,7 @@ final class PlacedRun {
 		keys[index] = key;
 		at.put(key, index);
 		layout++;
+		entries++;
 		return index;
 	}
 
@@ -254,6 +267,7 @@ final class PlacedRun {
 		if (index < 0)
 			return;
 		layout++;
+		entries++;
 		edits++;
 		int last = --count;
 		if (index == last)
@@ -280,6 +294,7 @@ final class PlacedRun {
 		count = 0;
 		at.clear();
 		layout++;
+		entries++;
 		edits++;
 		Arrays.fill(whole, true);
 	}
@@ -291,6 +306,7 @@ final class PlacedRun {
 	 */
 	void reorder(int[] order) {
 		layout++;
+		entries++;
 		edits++;
 		long newInstances = MemoryUtil.nmemAlloc((long) capacity * INSTANCE_BYTES), newTable = MemoryUtil.nmemAlloc((long) capacity * tableBytes);
 		long[] newKeys = new long[capacity];

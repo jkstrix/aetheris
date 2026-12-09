@@ -642,12 +642,14 @@ final class RayScene {
 					true);
 				farInstancesAt = farInstances.mappedAddress();
 				farInstancesAddress = farInstances.deviceAddress();
-				VkAccelerationStructureBuildGeometryInfoKHR.Buffer farBuild = worldBuild(stack, topGeometry(stack, farInstancesAddress), worldBuildFlags);
+				// (asked with the flags it is built with: allowing updates where it may be refitted, farRefits)
+				VkAccelerationStructureBuildGeometryInfoKHR.Buffer farBuild = worldBuild(stack, topGeometry(stack, farInstancesAddress), farFlags);
 				vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, farBuild.get(0), stack.ints(MOST_FAR_INSTANCES), sizes);
 				farWorldStorage = buffer("traced light: far terrain's top-level structure", sizes.accelerationStructureSize(),
 					VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
-				farWorldScratch = buffer("traced light: far terrain's top-level build scratch", sizes.buildScratchSize() + 256,
-					VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
+				// (a refit needs scratch of its own size, as a full build does: the larger of the two serves both)
+				farWorldScratch = buffer("traced light: far terrain's top-level build scratch",
+					Math.max(sizes.buildScratchSize(), farRefits.on() ? sizes.updateScratchSize() : 0) + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false);
 				farWorldScratchAddress = farWorldScratch.deviceAddress() + 255 & ~255L;
 				farWorld = vulkan.createAccelerationStructure("traced light: far terrain's top-level structure", farWorldStorage, 0, sizes.accelerationStructureSize(),
 					true);
@@ -813,14 +815,33 @@ final class RayScene {
 	 * may make it somewhat larger and slower to trace: judge it by the frame's rays, not the top level's line (2% of the
 	 * rays' 4 to 9 ms is more than a refit saves). Read once, when the tracer is made: {@code -Daetheris.tlasRefit=false},
 	 * or the dev remote's {@code prop aetheris.tlasRefit false} and ray tracing switched off and on, builds it in full
-	 * every frame and without allowing updates, as before, to compare. Far terrain's own top level (farTopLevel), a few
-	 * hundred instances, is always built in full.
+	 * every frame and without allowing updates, as before, to compare. Far terrain's own top level (farTopLevel) has a
+	 * switch of its own (farRefits).
 	 */
 	private final Refits worldRefits = new Refits(Boolean.parseBoolean(System.getProperty("aetheris.tlasRefit", "true")), FULL_BUILD_EVERY, tlasKeep);
 	/** At the most, how many frames in a row a structure is refitted before it is built in full again. */
 	static final int FULL_BUILD_EVERY = 60;
 	/** The flags the main top-level structure is built with: worldBuildFlags, allowing updates when it may be refitted. */
 	private final int worldFlags = worldBuildFlags | (worldRefits.on() ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : 0);
+	/**
+	 * Whether far terrain's own top-level structure (farTopLevel) may be refitted (the plan of 2026-12-09 in docs/analysis,
+	 * section 4 item 2), as the main one is: in update mode from itself while the same patches are in the same slots and
+	 * as many are placed (farLayout), so a refit meets what a full build meets; in full when a patch is added, dropped or
+	 * put in another order, and at least every FULL_BUILD_EVERY frames. Kept as it is where nothing it is built
+	 * from has changed (tlasKeep; farInputs). It is then built allowing updates, which may make far terrain's rays a little
+	 * slower: judge it by the far rays' line, not the top level's. Read once, when the tracer is made: {@code
+	 * -Daetheris.farTlasRefit=false}, or the dev remote's {@code prop aetheris.farTlasRefit false} and ray tracing switched
+	 * off and on, builds it in full every frame and without allowing updates, as before, to compare.
+	 */
+	private final Refits farRefits = new Refits(Boolean.parseBoolean(System.getProperty("aetheris.farTlasRefit", "true")), FULL_BUILD_EVERY, tlasKeep);
+	/** The flags far terrain's own top-level structure is built with: worldBuildFlags, allowing updates when it may be refitted. */
+	private final int farFlags = worldBuildFlags | (farRefits.on() ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : 0);
+	/**
+	 * What is where in far terrain's own top-level structure, and what it is built from, as farRefits is told them
+	 * (placeFar): how many patches are placed and far terrain's run's entries; the run's edits and the count of far
+	 * terrain's builds.
+	 */
+	private final long[] farLayout = new long[2], farInputs = new long[2];
 	/**
 	 * What is where in this frame's main top-level structure, as worldRefits is told it (placeAll): how many instances,
 	 * the sections' run's layout, far terrain's run's and how many of its patches are placed when they are in it, which
@@ -1605,9 +1626,9 @@ final class RayScene {
 
 	/**
 	 * Builds this frame's top-level structure over the instances placeAll put in this frame's region, and far terrain's
-	 * own over those it put in its region when it has one (farTopLevel): a few hundred instances, built in full every
-	 * frame. The two builds write different structures with different scratch, so nothing need order one after the
-	 * other; the one barrier after them has both done before the rays read either. The main one is refitted where it may
+	 * own over those it put in its region when it has one (farTopLevel): a few hundred instances, refitted or kept where
+	 * they may be (farRefits). The two builds write different structures with different scratch, so nothing need order
+	 * one after the other; the one barrier after them has both done before the rays read either. The main one is refitted where it may
 	 * be (worldRefits), and kept as it is where nothing it is built from has changed (tlasKeep).
 	 */
 	void buildWorld(VkCommandBuffer commandBuffer, MemoryStack stack, int slot) {
@@ -1631,13 +1652,23 @@ final class RayScene {
 			vkCmdBuildAccelerationStructuresKHR(commandBuffer, worldBuild, stack.pointers(range.address()));
 		}
 		if (farTopLevel) {
-			// (built even with nothing in it, so that the structure the far queries are bound to is always one that was built)
-			VkAccelerationStructureBuildGeometryInfoKHR.Buffer farBuild = worldBuild(stack,
-				topGeometry(stack, farInstancesAddress + (long) slot * MOST_FAR_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF), worldBuildFlags);
-			farBuild.get(0).dstAccelerationStructure(farWorld.handle());
-			farBuild.get(0).scratchData().deviceAddress(farWorldScratchAddress);
-			VkAccelerationStructureBuildRangeInfoKHR.Buffer farRange = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(farPlaced);
-			vkCmdBuildAccelerationStructuresKHR(commandBuffer, farBuild, stack.pointers(farRange.address()));
+			// (built even with nothing in it, so that the structure the far queries are bound to is always one that was built;
+			// in full then, and the next after it. Refitted, or kept as it is, as the main one: farRefits.)
+			int farHow = Refits.FULL;
+			if (farPlaced == 0)
+				farRefits.forget();
+			else
+				farHow = farRefits.decide(farLayout, farLayout.length, farInputs, farInputs.length);
+			if (farHow != Refits.KEEP) {
+				VkAccelerationStructureBuildGeometryInfoKHR.Buffer farBuild = worldBuild(stack,
+					topGeometry(stack, farInstancesAddress + (long) slot * MOST_FAR_INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF), farFlags);
+				if (farHow == Refits.REFIT)
+					farBuild.get(0).mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR).srcAccelerationStructure(farWorld.handle());
+				farBuild.get(0).dstAccelerationStructure(farWorld.handle());
+				farBuild.get(0).scratchData().deviceAddress(farWorldScratchAddress);
+				VkAccelerationStructureBuildRangeInfoKHR.Buffer farRange = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(farPlaced);
+				vkCmdBuildAccelerationStructuresKHR(commandBuffer, farBuild, stack.pointers(farRange.address()));
+			}
 		}
 		vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
 			VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR)
@@ -1865,6 +1896,12 @@ final class RayScene {
 		else
 			farRun.writeTo(slot, fits, instancesRegion, tableRegion);
 		farPlaced = fits;
+		// (what is where in its own top level, and what that is built from, for farRefits: its instances are the run's first
+		// fits, from the first of its region, so the run's first instance number is not what is where, only in the bytes)
+		farLayout[0] = fits;
+		farLayout[1] = farRun.entries();
+		farInputs[0] = farRun.edits();
+		farInputs[1] = farBuilds;
 		return count + fits;
 	}
 
@@ -2539,10 +2576,14 @@ final class RayScene {
 			shapes[1] += counts[1];
 		}
 		int worldKept = worldRefits.takeKept();
+		int[] far = farRefits.takeCounts();
+		int farKept = farRefits.takeKept();
 		return String.format(Locale.ROOT,
-			"; top level built in full %d times, refitted %d times and kept as it was %d times%s; shapes' structures built in full %d times and refitted %d times%s",
+			"; top level built in full %d times, refitted %d times and kept as it was %d times%s; shapes' structures built in full %d times and refitted %d times%s%s",
 			world[0], world[1], worldKept, worldRefits.on() ? worldRefits.keeps() ? "" : " (keeping off)" : " (refitting off)", shapes[0], shapes[1],
-			shapesRefit ? "" : " (refitting off)");
+			shapesRefit ? "" : " (refitting off)",
+			farTopLevel ? String.format(Locale.ROOT, "; far terrain's top level built in full %d times, refitted %d times and kept as it was %d times%s", far[0], far[1],
+				farKept, farRefits.on() ? farRefits.keeps() ? "" : " (keeping off)" : " (refitting off)") : "");
 	}
 
 	/** What far terrain holds, for TracedSun's stats: nothing when it has none. */
