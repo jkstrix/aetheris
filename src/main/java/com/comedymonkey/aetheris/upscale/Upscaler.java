@@ -339,6 +339,25 @@ public final class Upscaler implements AutoCloseable {
 	}
 
 	/**
+	 * The framebuffer of the finished picture in floats at this size, made (again) if it is not: for motion blur to gather
+	 * into from the history, which must not be drawn into ({@link #isHistory}).
+	 */
+	public GpuFramebuffer finishedTarget(int width, int height) {
+		ensureFinished(width, height);
+		return finishedTarget;
+	}
+
+	/** The finished picture in floats, as last made; null before. */
+	public GpuTexture finished() {
+		return finished;
+	}
+
+	/** Whether a picture is one of the temporal upscaler's history, which its next frame reads, so is not to be drawn into. */
+	public boolean isHistory(GpuTexture picture) {
+		return picture != null && (picture == history[0] || picture == history[1]);
+	}
+
+	/**
 	 * The float scene (review SH15) stretched smoothly up to the window's size into the finished picture in floats, which
 	 * is returned: for motion blur to work on where nothing else brings the world up, and it was drawn smaller. The history
 	 * is not kept by this, so a temporal frame after it starts afresh.

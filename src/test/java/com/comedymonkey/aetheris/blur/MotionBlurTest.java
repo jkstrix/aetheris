@@ -11,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -18,8 +19,10 @@ import java.util.regex.Pattern;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
+import com.comedymonkey.aetheris.gfx.api.FramebufferDesc;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuFramebuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
@@ -107,6 +110,36 @@ class MotionBlurTest {
 			assertEquals(7, rig.fake.fullscreenDraws);
 			assertTrue(rig.blur.gathered());
 			assertTrue(rig.fake.leaked().contains("texture blur/streaks"));
+		}
+	}
+
+	/**
+	 * From a picture that must not be drawn into (the temporal upscaler's history) into another: the tiles and the gather,
+	 * which writes every pixel, and no copy first; and nothing in a still frame.
+	 */
+	@Test
+	void fromAPictureIntoAnotherIsFourPassesAndNoCopy() {
+		try (Rig rig = new Rig()) {
+			// (the fake device's framebuffers are 320 by 240: the window's size here)
+			Matrix4f view = new Matrix4f().perspective(1.2f, 4f / 3f, 0.05f, 1000);
+			GpuTexture picture = rig.fake.createTexture(TextureDesc.of("history", 320, 240, TextureFormat.RGBA16F, MemoryCategory.FRAME));
+			GpuTexture finished = rig.fake.createTexture(TextureDesc.of("finished", 320, 240, TextureFormat.RGBA16F, MemoryCategory.FRAME));
+			GpuFramebuffer into = rig.fake.createFramebuffer(new FramebufferDesc("finished", List.of(finished), null));
+			rig.blur.velocity(new MotionBlur.Frame(7, 160, 120, 320, 240, view, 0, 0, new Matrix4f(view).rotateY(0.01f), 0, 0, 0, 0.25f, 10));
+			assertTrue(rig.blur.willGather(320, 240, 10));
+			assertFalse(rig.blur.willGather(640, 480, 10), "another size");
+			int drawn = rig.fake.fullscreenDraws;
+			assertTrue(rig.blur.gather(picture, into, 10));
+			assertEquals(drawn + 4, rig.fake.fullscreenDraws);
+			assertTrue(rig.blur.gathered());
+			assertFalse(rig.fake.leaked().stream().anyMatch(label -> label.contains("copied")), "no copy: " + rig.fake.leaked());
+			rig.blur.velocity(new MotionBlur.Frame(7, 160, 120, 320, 240, view, 0, 0, null, 0, 0, 0, 0.25f, 11));
+			assertFalse(rig.blur.willGather(320, 240, 11), "a still frame");
+			assertFalse(rig.blur.gather(picture, into, 11));
+			assertEquals(drawn + 4, rig.fake.fullscreenDraws);
+			into.close();
+			finished.close();
+			picture.close();
 		}
 	}
 

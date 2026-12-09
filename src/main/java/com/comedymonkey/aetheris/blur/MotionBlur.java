@@ -84,6 +84,8 @@ public final class MotionBlur implements AutoCloseable {
 	private final Matrix4f scratch = new Matrix4f();
 	/** Made at the first frame that asks for the blur, let go of by {@link #release}. */
 	private GpuProgram velocityProgram, handProgram, acrossProgram, downProgram, neighboursProgram, copyProgram, gatherProgram;
+	/** The gather that writes every pixel, made the first time it is asked for (only with the float scene's temporal upscaler). */
+	private GpuProgram gatherEveryProgram;
 	private GpuSampler exact;
 	private GpuBuffer uniforms;
 	private StageTimings timings;
@@ -332,6 +334,48 @@ public final class MotionBlur implements AutoCloseable {
 		return true;
 	}
 
+	/**
+	 * Whether {@link #gather} would draw in this frame for a window of this size: the frame's streaks were made, for this
+	 * size, and the frame is not still.
+	 */
+	public boolean willGather(int width, int height, long frame) {
+		return velocityFrame == frame && stillFrame != frame && velocity != null && width == shownWidth && height == shownHeight;
+	}
+
+	/**
+	 * The blur itself, as {@link #gather(GpuTexture, long)}, from a picture in floats that must not be drawn into (the
+	 * temporal upscaler's history, which its next frame reads) into another of the same size, with no copy made first.
+	 * Every pixel of that one is written (shaders/blur/gather.frag, EVERY_PIXEL): where the gather would draw, what it
+	 * draws; elsewhere the picture's own pixel, as the copy it was gathered over held it.
+	 *
+	 * @param picture the world brought up to the window's size, in sixteen-bit floats, only read
+	 * @param into    a framebuffer over a picture in sixteen-bit floats of that size
+	 * @return whether the blur was drawn; when not, nothing was written
+	 */
+	public boolean gather(GpuTexture picture, GpuFramebuffer into, long frame) {
+		gathered = false;
+		if (!willGather(picture.width(), picture.height(), frame) || into.width() != picture.width() || into.height() != picture.height())
+			return false;
+		if (gatherEveryProgram == null)
+			gatherEveryProgram = program("blur/gather, every pixel", "blur/gather.frag", Map.of("EVERY_PIXEL", ""));
+		GfxDevice.StateScope scope = device.preserveState();
+		try {
+			timings.begin(GATHER);
+			device.pushDebugGroup("motion blur: gather, in floats, into a picture of its own");
+			device.drawFullscreen(acrossProgram, acrossTarget, List.of(new TextureBinding(0, velocity, exact)), uniforms);
+			device.drawFullscreen(downProgram, tilesTarget, List.of(new TextureBinding(0, across, exact)), uniforms);
+			device.drawFullscreen(neighboursProgram, neighboursTarget, List.of(new TextureBinding(0, tiles, exact)), uniforms);
+			device.drawFullscreen(gatherEveryProgram, into, List.of(new TextureBinding(0, picture, exact), new TextureBinding(1, velocity, exact),
+				new TextureBinding(2, neighbours, exact)), uniforms);
+			device.popDebugGroup();
+			timings.end(GATHER);
+		} finally {
+			scope.close();
+		}
+		gathered = true;
+		return true;
+	}
+
 	private void closeFloatCopy() {
 		if (floatCopy == null)
 			return;
@@ -532,10 +576,11 @@ public final class MotionBlur implements AutoCloseable {
 		if (exact != null)
 			exact.close();
 		exact = null;
-		for (GpuProgram program : new GpuProgram[] {velocityProgram, handProgram, acrossProgram, downProgram, neighboursProgram, copyProgram, gatherProgram})
+		for (GpuProgram program : new GpuProgram[] {velocityProgram, handProgram, acrossProgram, downProgram, neighboursProgram, copyProgram, gatherProgram,
+			gatherEveryProgram})
 			if (program != null)
 				program.close();
-		velocityProgram = handProgram = acrossProgram = downProgram = neighboursProgram = copyProgram = gatherProgram = null;
+		velocityProgram = handProgram = acrossProgram = downProgram = neighboursProgram = copyProgram = gatherProgram = gatherEveryProgram = null;
 	}
 
 	private void closeVelocity() {

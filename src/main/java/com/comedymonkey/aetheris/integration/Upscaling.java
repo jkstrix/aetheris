@@ -354,8 +354,9 @@ final class Upscaling {
 					// (DLSS failed with the light kept for ray reconstruction: it is finished at the render size first)
 					if (light && surfaces != null)
 						renderer.finishLight(null, null);
-					// (the history itself where nothing draws into it after; copied into a picture of its own where motion blur will)
-					finished = engine.upscaler().temporal(frame, scene, blurred);
+					// (the history itself, which nothing draws into: where motion blur draws, it gathers from it into a picture of its
+					// own, with no copy of it made first: MotionBlurring.worldFinished)
+					finished = engine.upscaler().temporal(frame, scene, false);
 					upscaledHow = (engine.upscaler().historyRead() ? "temporal" : "temporal (history started again)") + (dlssStarting() ? ", while DLSS starts" : "");
 				}
 			} else {

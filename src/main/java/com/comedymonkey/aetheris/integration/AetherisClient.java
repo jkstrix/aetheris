@@ -208,10 +208,10 @@ public final class AetherisClient {
 		// review SH15, Upscaling.bringUp)
 		GpuTexture finished = UPSCALING.bringUp(controller, engine, mc, main, lent, source, depth);
 		// motion blur, at the window's size, after the upscaler and before frame generation is given the frame (only while
-		// it is on; it puts back what it touches): on that picture in floats where there is one
+		// it is on; it puts back what it touches): on that picture in floats where there is one, or from it into another
 		WholeFrame.enter(WholeFrame.MOTION_BLUR);
 		try {
-			MotionBlurring.worldFinished(engine, main.getColorTextureId(), main.width, main.height, finished);
+			finished = MotionBlurring.worldFinished(engine, main.getColorTextureId(), main.width, main.height, finished);
 		} catch (RuntimeException | Error e) {
 			controller.fail("drawing motion blur", e);
 		}

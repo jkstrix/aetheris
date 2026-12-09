@@ -37,6 +37,7 @@ class EveryShaderCompilesTest {
 		compiles("blur/tiles.frag", Map.of());
 		compiles("blur/neighbours.frag", Map.of());
 		compiles("blur/gather.frag", Map.of());
+		compiles("blur/gather.frag", Map.of("EVERY_PIXEL", ""));
 		// automatic exposure (exposure.ExposureMeter, with its numbers)
 		java.lang.reflect.Field centre = ExposureMeter.class.getDeclaredField("CENTRE_WEIGHT");
 		centre.setAccessible(true);

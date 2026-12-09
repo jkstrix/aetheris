@@ -109,20 +109,32 @@ final class MotionBlurring {
 	/**
 	 * The world is drawn and brought up to the window's size, and the interface is next: the blur, into the main target's
 	 * own colour, or into the picture in floats the float scene was brought up into (review SH15; Upscaling.bringUp),
-	 * which is cut to the main target's colour after it. It stands aside while a debug layer is shown.
+	 * which is cut to the main target's colour after it. Where that picture is the temporal upscaler's history, which must
+	 * not be drawn into, the blur gathers from it into the upscaler's finished picture, writing every pixel, and that is
+	 * the picture to cut. It stands aside while a debug layer is shown.
 	 *
 	 * @param finished the world brought up in floats at the window's size, or null for the main target's colour
+	 * @return the picture in floats to cut to the main target's colour: {@code finished}, or the picture the blur gathered
+	 *         the history into
 	 */
-	static void worldFinished(Engine engine, long colourHandle, int width, int height, GpuTexture finished) {
+	static GpuTexture worldFinished(Engine engine, long colourHandle, int width, int height, GpuTexture finished) {
 		MotionBlur blur = engine.motionBlur();
 		if (!wanted() || !blur.made())
-			return;
+			return finished;
 		if (engine.terrainRenderer().debugLayer() != TerrainRenderer.DebugLayer.NONE)
-			return;
-		if (finished != null)
-			blur.gather(finished, engine.frames());
-		else
+			return finished;
+		if (finished == null) {
 			blur.gather(colourHandle, width, height, engine.frames());
+			return null;
+		}
+		if (!engine.upscaler().isHistory(finished)) {
+			blur.gather(finished, engine.frames());
+			return finished;
+		}
+		// (a frame the blur leaves as it is cuts the history itself, as it cut the copy of it there was before)
+		if (!blur.willGather(finished.width(), finished.height(), engine.frames()))
+			return finished;
+		return blur.gather(finished, engine.upscaler().finishedTarget(finished.width(), finished.height()), engine.frames()) ? engine.upscaler().finished() : finished;
 	}
 
 	/** The state of motion blur in words, for the overlay's full report and the dev report. */
