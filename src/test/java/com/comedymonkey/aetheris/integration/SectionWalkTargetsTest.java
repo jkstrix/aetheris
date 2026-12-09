@@ -1,0 +1,185 @@
+package com.comedymonkey.aetheris.integration;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+import org.junit.jupiter.api.Test;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.VarInsnNode;
+
+/**
+ * What the game's section walks keep from frame to frame (GameSectionWalk) is right only if every change to the game's
+ * list of visible sections and to its sections' compiled states is heard of. This reads the game's bytecode, as it is on
+ * the classpath, to hold it to that: the list is emptied only where VisibleSectionsMixin and LevelRendererMixin hook, it
+ * is otherwise only added to at its end, and a section's compiled state is set only where CompiledSectionMixin wraps the
+ * set, once in each. A new game version that changes any of it fails here, to be looked at again.
+ */
+class SectionWalkTargetsTest {
+	private static final String RENDERER = "net/minecraft/client/renderer/LevelRenderer";
+	private static final String GRAPH = "net/minecraft/client/renderer/SectionOcclusionGraph";
+	private static final String SECTION = "net/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection";
+
+	@Test
+	void theGameEmptiesItsVisibleListOnlyWhereTheMixinsHook() throws IOException {
+		ClassNode renderer = read(RENDERER);
+		// for each method that reads the list, the first call after each read: emptied (setLevel, allChanged, and
+		// applyFrustum before the graph fills it), added to by the graph's update, or only read
+		Map<String, List<String>> uses = new TreeMap<>();
+		for (MethodNode method : renderer.methods)
+			for (AbstractInsnNode insn : method.instructions)
+				if (insn instanceof FieldInsnNode field && field.name.equals("visibleSections")) {
+					if (field.getOpcode() == Opcodes.PUTFIELD) {
+						assertEquals("<init>", method.name, "the list is only ever the one made with the renderer");
+						continue;
+					}
+					uses.computeIfAbsent(method.name, k -> new ArrayList<>()).add(nextCall(insn));
+				}
+		Map<String, List<String>> expected = new TreeMap<>(Map.of("setLevel", List.of("clear"), "allChanged", List.of("clear"),
+			"countRenderedSections", List.of("iterator"), "setupRender", List.of("update"), "applyFrustum", List.of("clear", "addSectionsInFrustum"),
+			"renderLevel", List.of("iterator"), "renderSectionLayer", List.of("iterator", "size", "size"), "renderDebug", List.of("iterator"),
+			"compileSections", List.of("iterator"), "iterateVisibleBlockEntities", List.of("iterator")));
+		assertEquals(expected, uses);
+		// setLevel empties it only where there is no world after (with one, allChanged empties it, and is hooked)
+		assertEquals(1, calls(method(renderer, "setLevel"), RENDERER, "allChanged", "()V"));
+	}
+
+	@Test
+	void theGraphOnlyAddsToTheEndOfTheList() throws IOException {
+		ClassNode graph = read(GRAPH);
+		// update hands its list to runPartialUpdate alone, which hands it to one lambda, which only adds to it
+		MethodNode update = method(graph, "update");
+		assertEquals(1, loads(update, listSlot(update)));
+		assertEquals(1, calls(update, GRAPH, "runPartialUpdate", null));
+		MethodNode partial = method(graph, "runPartialUpdate");
+		assertEquals(1, loads(partial, listSlot(partial)));
+		AbstractInsnNode handed = nextReal(firstLoad(partial, listSlot(partial)));
+		assertTrue(handed instanceof InvokeDynamicInsnNode, "the list goes straight into the lambda");
+		MethodNode lambda = null;
+		for (MethodNode method : graph.methods)
+			if (method.name.startsWith("lambda$runPartialUpdate$"))
+				lambda = method;
+		assertNotNull(lambda);
+		int slot = listSlot(lambda);
+		assertEquals(1, loads(lambda, slot));
+		assertEquals("add", nextCall(firstLoad(lambda, slot)));
+		// addSectionsInFrustum, called only by applyFrustum on the list it has just emptied, adds and does nothing else
+		MethodNode frustum = method(graph, "addSectionsInFrustum");
+		assertEquals(1, loads(frustum, listSlot(frustum)));
+		assertEquals("add", nextCall(firstLoad(frustum, listSlot(frustum))));
+	}
+
+	@Test
+	void aSectionsCompiledStateIsSetOnlyWhereTheMixinWraps() throws IOException {
+		ClassNode section = read(SECTION);
+		// every read of the field is followed by get, but in setCompiled and reset, each of which sets it once
+		Map<String, List<String>> uses = new TreeMap<>();
+		for (String owner : List.of(SECTION, SECTION + "$RebuildTask", SECTION + "$ResortTransparencyTask", SECTION + "$CompileTask",
+			"net/minecraft/client/renderer/chunk/SectionRenderDispatcher", RENDERER))
+			for (MethodNode method : read(owner).methods)
+				for (AbstractInsnNode insn : method.instructions)
+					if (insn instanceof FieldInsnNode field && field.owner.equals(SECTION) && field.name.equals("compiled")) {
+						if (field.getOpcode() == Opcodes.PUTFIELD) {
+							assertEquals("<init>", method.name, "the reference is only ever the one made with the section");
+							continue;
+						}
+						String call = nextCall(insn);
+						if (!call.equals("get"))
+							uses.computeIfAbsent(method.name, k -> new ArrayList<>()).add(call);
+					}
+		assertEquals(Map.of("setCompiled", List.of("set"), "reset", List.of("set")), uses);
+		assertEquals(1, calls(method(section, "setCompiled"), "java/util/concurrent/atomic/AtomicReference", "set", "(Ljava/lang/Object;)V"));
+		assertEquals(1, calls(method(section, "reset"), "java/util/concurrent/atomic/AtomicReference", "set", "(Ljava/lang/Object;)V"));
+	}
+
+	@Test
+	void theCallsTheWalksWrapAreThereOnce() throws IOException {
+		ClassNode renderer = read(RENDERER);
+		String list = "it/unimi/dsi/fastutil/objects/ObjectArrayList";
+		assertEquals(1, calls(method(renderer, "renderSectionLayer"), list, "listIterator", "(I)Lit/unimi/dsi/fastutil/objects/ObjectListIterator;"));
+		assertEquals(1, calls(method(renderer, "applyFrustum"), GRAPH, "addSectionsInFrustum", null));
+	}
+
+	static ClassNode read(String name) throws IOException {
+		try (InputStream in = SectionWalkTargetsTest.class.getClassLoader().getResourceAsStream(name + ".class")) {
+			assertNotNull(in, name + " on the classpath");
+			ClassNode node = new ClassNode();
+			new ClassReader(in).accept(node, 0);
+			return node;
+		}
+	}
+
+	static MethodNode method(ClassNode owner, String name) {
+		MethodNode found = null;
+		for (MethodNode method : owner.methods)
+			if (method.name.equals(name)) {
+				assertTrue(found == null, owner.name + "." + name + " is one method");
+				found = method;
+			}
+		assertNotNull(found, owner.name + "." + name);
+		return found;
+	}
+
+	static int calls(MethodNode method, String owner, String name, String descriptor) {
+		int n = 0;
+		for (AbstractInsnNode insn : method.instructions)
+			if (insn instanceof MethodInsnNode call && call.owner.equals(owner) && call.name.equals(name) && (descriptor == null || call.desc.equals(descriptor)))
+				n++;
+		return n;
+	}
+
+	static String nextCall(AbstractInsnNode from) {
+		for (AbstractInsnNode insn = from.getNext(); insn != null; insn = insn.getNext())
+			if (insn instanceof MethodInsnNode call)
+				return call.name;
+		return "";
+	}
+
+	private static AbstractInsnNode nextReal(AbstractInsnNode from) {
+		AbstractInsnNode insn = from.getNext();
+		while (insn != null && insn.getOpcode() < 0)
+			insn = insn.getNext();
+		return insn;
+	}
+
+	/** The local slot of a method's first List parameter. */
+	private static int listSlot(MethodNode method) {
+		int slot = (method.access & Opcodes.ACC_STATIC) != 0 ? 0 : 1;
+		for (Type argument : Type.getArgumentTypes(method.desc)) {
+			if (argument.getInternalName().equals("java/util/List"))
+				return slot;
+			slot += argument.getSize();
+		}
+		throw new AssertionError(method.name + " takes a list");
+	}
+
+	private static int loads(MethodNode method, int slot) {
+		int n = 0;
+		for (AbstractInsnNode insn : method.instructions)
+			if (insn instanceof VarInsnNode load && load.getOpcode() == Opcodes.ALOAD && load.var == slot)
+				n++;
+		return n;
+	}
+
+	private static AbstractInsnNode firstLoad(MethodNode method, int slot) {
+		for (AbstractInsnNode insn : method.instructions)
+			if (insn instanceof VarInsnNode load && load.getOpcode() == Opcodes.ALOAD && load.var == slot)
+				return insn;
+		throw new AssertionError();
+	}
+}

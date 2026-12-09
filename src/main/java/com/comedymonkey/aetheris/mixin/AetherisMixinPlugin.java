@@ -59,6 +59,8 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 	 * and the Play and Create world screens are not swapped in without theirs (integration.menus.Menus).
 	 * And the menus' restyling (integration.menus.Restyle): without one of its mixins, that widget is drawn as the game's.
 	 * And the HUD's messages (integration.hud.Hud): a part whose mixins are not all applied is left to the game.
+	 * And the hooks that let the game's section walks keep their lists from frame to frame (integration.GameSectionWalk):
+	 * without them each list is found again once a frame, or the game walks its own.
 	 */
 	public static final Map<String, String> NOT_DEPENDED_ON = Map.ofEntries(Map.entry("BlockEntityPassMixin", "net.minecraft.client.renderer.LevelRenderer"),
 		Map.entry("SignRendererMixin", "net.minecraft.client.renderer.blockentity.SignRenderer"),
@@ -109,7 +111,9 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 		Map.entry("AdvancementToastAccessor", "net.minecraft.client.gui.components.toasts.AdvancementToast"),
 		Map.entry("RecipeToastAccessor", "net.minecraft.client.gui.components.toasts.RecipeToast"),
 		Map.entry("SystemToastAccessor", "net.minecraft.client.gui.components.toasts.SystemToast"),
-		Map.entry("TutorialToastAccessor", "net.minecraft.client.gui.components.toasts.TutorialToast"));
+		Map.entry("TutorialToastAccessor", "net.minecraft.client.gui.components.toasts.TutorialToast"),
+		Map.entry("VisibleSectionsMixin", "net.minecraft.client.renderer.LevelRenderer"),
+		Map.entry("CompiledSectionMixin", "net.minecraft.client.renderer.chunk.SectionRenderDispatcher$RenderSection"));
 	private static final Set<String> APPLIED = ConcurrentHashMap.newKeySet();
 
 	/**

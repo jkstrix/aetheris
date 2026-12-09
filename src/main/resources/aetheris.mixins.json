@@ -72,7 +72,9 @@
     "RecipeToastAccessor",
     "SystemToastAccessor",
     "ToastComponentMixin",
-    "TutorialToastAccessor"
+    "TutorialToastAccessor",
+    "VisibleSectionsMixin",
+    "CompiledSectionMixin"
   ],
   "injectors": {
     "defaultRequire": 1
