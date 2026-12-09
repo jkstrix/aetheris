@@ -108,6 +108,24 @@ class SectionWalkTargetsTest {
 	}
 
 	@Test
+	void aCompiledStatesLayersAndBlockEntitiesAreFilledOnlyAsItIsBuilt() throws IOException {
+		// read in the getters (the list's getter reads it and calls nothing), and in resortTransparency; filled by the
+		// build, on the compiled state it makes and then sets
+		String compiled = "net/minecraft/client/renderer/chunk/SectionRenderDispatcher$CompiledSection";
+		Map<String, List<String>> uses = new TreeMap<>();
+		for (String owner : List.of(SECTION, SECTION + "$RebuildTask", SECTION + "$ResortTransparencyTask", SECTION + "$CompileTask", compiled,
+			"net/minecraft/client/renderer/chunk/SectionRenderDispatcher", RENDERER))
+			for (MethodNode method : read(owner).methods)
+				for (AbstractInsnNode insn : method.instructions)
+					if (insn instanceof FieldInsnNode field && field.owner.equals(compiled)
+						&& (field.name.equals("hasBlocks") || field.name.equals("renderableBlockEntities")) && !method.name.equals("<init>"))
+						uses.computeIfAbsent(method.name + " " + field.name, k -> new ArrayList<>()).add(nextCall(insn));
+		assertEquals(Map.of("hasNoRenderableLayers hasBlocks", List.of("isEmpty"), "isEmpty hasBlocks", List.of("contains"),
+			"getRenderableBlockEntities renderableBlockEntities", List.of(""), "resortTransparency hasBlocks", List.of("contains"),
+			"doTask renderableBlockEntities", List.of("addAll"), "lambda$doTask$0 hasBlocks", List.of("add")), uses);
+	}
+
+	@Test
 	void theCallsTheWalksWrapAreThereOnce() throws IOException {
 		ClassNode renderer = read(RENDERER);
 		String list = "it/unimi/dsi/fastutil/objects/ObjectArrayList";
@@ -118,6 +136,19 @@ class SectionWalkTargetsTest {
 		assertEquals(1, calls(layer, list, "iterator", "()Lit/unimi/dsi/fastutil/objects/ObjectListIterator;"));
 		assertEquals(1, calls(layer, SECTION, "resortTransparency", null));
 		assertEquals(0, calls(layer, list, "get", null));
+		// the block entities' walk, the one iterator of the list in renderLevel, draws nothing for a section whose list is
+		// empty: the first calls after it ask each section for its list and whether it is empty
+		MethodNode level = method(renderer, "renderLevel");
+		assertEquals(1, calls(level, list, "iterator", "()Lit/unimi/dsi/fastutil/objects/ObjectListIterator;"));
+		AbstractInsnNode walk = null;
+		for (AbstractInsnNode insn : level.instructions)
+			if (insn instanceof MethodInsnNode call && call.owner.equals(list) && call.name.equals("iterator"))
+				walk = insn;
+		List<String> after = new ArrayList<>();
+		for (AbstractInsnNode insn = walk.getNext(); insn != null && after.size() < 5; insn = insn.getNext())
+			if (insn instanceof MethodInsnNode call)
+				after.add(call.name);
+		assertEquals(List.of("hasNext", "next", "getCompiled", "getRenderableBlockEntities", "isEmpty"), after);
 		// resortTransparency does nothing but cancel the section's last sort unless its compiled state has the layer
 		MethodNode resort = method(read(SECTION), "resortTransparency");
 		assertEquals(1, calls(resort, "java/util/Set", "contains", "(Ljava/lang/Object;)Z"));

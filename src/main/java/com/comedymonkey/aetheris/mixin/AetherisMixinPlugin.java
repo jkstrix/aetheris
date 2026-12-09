@@ -114,7 +114,8 @@ public final class AetherisMixinPlugin implements IMixinConfigPlugin {
 		Map.entry("TutorialToastAccessor", "net.minecraft.client.gui.components.toasts.TutorialToast"),
 		Map.entry("VisibleSectionsMixin", "net.minecraft.client.renderer.LevelRenderer"),
 		Map.entry("CompiledSectionMixin", "net.minecraft.client.renderer.chunk.SectionRenderDispatcher$RenderSection"),
-		Map.entry("TranslucentResortMixin", "net.minecraft.client.renderer.LevelRenderer"));
+		Map.entry("TranslucentResortMixin", "net.minecraft.client.renderer.LevelRenderer"),
+		Map.entry("BlockEntityWalkMixin", "net.minecraft.client.renderer.LevelRenderer"));
 	private static final Set<String> APPLIED = ConcurrentHashMap.newKeySet();
 
 	/**

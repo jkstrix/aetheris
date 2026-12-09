@@ -75,7 +75,8 @@
     "TutorialToastAccessor",
     "VisibleSectionsMixin",
     "CompiledSectionMixin",
-    "TranslucentResortMixin"
+    "TranslucentResortMixin",
+    "BlockEntityWalkMixin"
   ],
   "injectors": {
     "defaultRequire": 1

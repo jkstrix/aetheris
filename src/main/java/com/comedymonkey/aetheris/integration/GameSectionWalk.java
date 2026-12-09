@@ -24,7 +24,8 @@ import it.unimi.dsi.fastutil.objects.ObjectListIterator;
  * That list is kept from frame to frame (KeptSections; docs/analysis/2026-12-09-extra-fps-same-picture.md, section 3)
  * and found again only when the game's list is made again or added to, or a section's compiled state gains or loses its
  * geometry. VisibleSectionsMixin tells of the first, CompiledSectionMixin of the second. Without both, and for a list
- * that is not the game's own, it is found again once a frame, as before.
+ * that is not the game's own, it is found again once a frame, as before. The same list serves the translucent sort's
+ * walk, and the visible sections that list block entities are kept the same way for the block entities' walk.
  * <p>
  * Asked only while the engine draws the terrain (LevelRendererMixin); otherwise the game walks its own list, as if this
  * were not here. Render thread only, but {@link #compiledChanged}.
@@ -40,6 +41,8 @@ public final class GameSectionWalk {
 	private static boolean watched;
 	private static final KeptSections<SectionRenderDispatcher.RenderSection> withGeometry = new KeptSections<>(
 		section -> !section.getCompiled().hasNoRenderableLayers());
+	private static final KeptSections<SectionRenderDispatcher.RenderSection> withBlockEntities = new KeptSections<>(
+		section -> !section.getCompiled().getRenderableBlockEntities().isEmpty());
 
 	private GameSectionWalk() {}
 
@@ -61,9 +64,15 @@ public final class GameSectionWalk {
 
 	/** A section's compiled state was replaced, {@code was} by {@code now} (CompiledSectionMixin). Any thread. */
 	public static void compiledChanged(Object was, Object now) {
-		if (!(was instanceof SectionRenderDispatcher.CompiledSection before) || !(now instanceof SectionRenderDispatcher.CompiledSection after)
-			|| before.hasNoRenderableLayers() != after.hasNoRenderableLayers())
+		if (!(was instanceof SectionRenderDispatcher.CompiledSection before) || !(now instanceof SectionRenderDispatcher.CompiledSection after)) {
 			withGeometry.changed();
+			withBlockEntities.changed();
+			return;
+		}
+		if (before.hasNoRenderableLayers() != after.hasNoRenderableLayers())
+			withGeometry.changed();
+		if (before.getRenderableBlockEntities().isEmpty() != after.getRenderableBlockEntities().isEmpty())
+			withBlockEntities.changed();
 	}
 
 	/**
@@ -89,11 +98,22 @@ public final class GameSectionWalk {
 		return withGeometry.of(visible, frame, list, watched(visible)).iterator();
 	}
 
-	/** Forgets the list, when the world is replaced or closed. */
+	/**
+	 * What the game's walk of {@code visible} to draw block entities is to go through (BlockEntityWalkMixin): the visible
+	 * sections whose compiled state lists any, in the same order; or null, for the game's own list, where that cannot be
+	 * kept true (another mod's list in the game's place, or the hooks missing). The game draws nothing for a section
+	 * whose list is empty, so it draws the same block entities in the same order.
+	 */
+	public static ObjectListIterator<SectionRenderDispatcher.RenderSection> blockEntityWalk(ObjectArrayList<SectionRenderDispatcher.RenderSection> visible) {
+		return watched(visible) ? withBlockEntities.of(visible, frame, list, true).iterator() : null;
+	}
+
+	/** Forgets the lists, when the world is replaced or closed. */
 	public static void clear() {
 		list++;
 		own = null;
 		withGeometry.forget();
+		withBlockEntities.forget();
 	}
 
 	/** Whether every change to {@code visible} and to its sections is heard of. */

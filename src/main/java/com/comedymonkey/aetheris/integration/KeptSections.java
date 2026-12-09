@@ -6,7 +6,8 @@ import java.util.function.Predicate;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
 /**
- * The game's visible sections that have something a walk wants (any geometry, for its layer walks), in the order of its
+ * The game's visible sections that have something a walk wants (any geometry, for its layer walks; any block entities,
+ * for theirs), in the order of its
  * list, kept from one frame to the next while nothing that decides them has changed (GameSectionWalk).
  * <p>
  * Which sections are kept depends on two things only: the list, and what each of its sections was last compiled to. The
