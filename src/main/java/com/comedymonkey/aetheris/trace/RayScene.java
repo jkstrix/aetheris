@@ -73,7 +73,7 @@ import com.comedymonkey.aetheris.terrain.StructureBook;
  * glass is copied, being in the blended meshes, which are put in a new order as the camera moves: a third geometry.
  * Every frame a top-level structure is built over all sections, placed relative to the camera, with the entities and
  * the moving structures (placeAll, buildWorld), or refitted where nothing has been given another place in it (review
- * RT-A2: worldRefits).
+ * RT-A2: worldRefits), or kept as it is where nothing it is built from has changed (tlasKeep).
  * <p>
  * Moving structures (Create's contraptions, Sable's sub-levels) are meshes in the terrain's vertex form, copied here,
  * built once and placed each frame by a transform of their own (terrain.StructureBook keeps account of them and of the
@@ -795,6 +795,17 @@ final class RayScene {
 		: VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
 
 	/**
+	 * Whether a top-level structure that would be refitted from just what its last build or refit was given is kept as it
+	 * is, not built at all (docs/analysis/2026-12-09-extra-fps-same-picture.md, section 4 item 1; Refits.decide): the same
+	 * instances, byte for byte (worldInputs), and no bottom-level structure built, refitted or compacted since, which would
+	 * change the boxes the top level holds round them. The structure kept is the one built from those very bytes. The full
+	 * builds still come every FULL_BUILD_EVERY frames. Only where refitting is on. Read once, when the tracer is made:
+	 * {@code -Daetheris.tlasKeep=false}, or the dev remote's {@code prop aetheris.tlasKeep false} and ray tracing switched
+	 * off and on, refits it every frame as before, to compare.
+	 */
+	private final boolean tlasKeep = Boolean.parseBoolean(System.getProperty("aetheris.tlasKeep", "true"));
+
+	/**
 	 * Whether the main top-level structure may be refitted (review RT-A2): built in update mode from itself, on a frame
 	 * where every instance holds what it held at the last full build (placeAll says what is where: worldLayout), and in
 	 * full otherwise, at least every {@link #FULL_BUILD_EVERY} frames. Every instance's place is relative to the camera,
@@ -805,7 +816,7 @@ final class RayScene {
 	 * every frame and without allowing updates, as before, to compare. Far terrain's own top level (farTopLevel), a few
 	 * hundred instances, is always built in full.
 	 */
-	private final Refits worldRefits = new Refits(Boolean.parseBoolean(System.getProperty("aetheris.tlasRefit", "true")), FULL_BUILD_EVERY);
+	private final Refits worldRefits = new Refits(Boolean.parseBoolean(System.getProperty("aetheris.tlasRefit", "true")), FULL_BUILD_EVERY, tlasKeep);
 	/** At the most, how many frames in a row a structure is refitted before it is built in full again. */
 	static final int FULL_BUILD_EVERY = 60;
 	/** The flags the main top-level structure is built with: worldBuildFlags, allowing updates when it may be refitted. */
@@ -819,6 +830,22 @@ final class RayScene {
 	 */
 	private long[] worldLayout = new long[64];
 	private int worldLayoutLength;
+	/**
+	 * What this frame's main top-level structure is built from, as worldRefits is told it (placeAll; tlasKeep): the
+	 * sections' run's edits, far terrain's when its patches are in the main one, the count of builds of the bottom-level
+	 * structures it may place (nearBuilds, and farBuilds when far terrain is in it), and then the moving structures' and the
+	 * shapes' instances themselves, eight numbers each, as they are copied into this frame's region. With the layout the
+	 * same, these the same say every instance's bytes are the same, and every structure they place is as it was.
+	 */
+	private long[] worldInputs = new long[64];
+	private int worldInputsLength;
+	/**
+	 * How many times a bottom-level structure has been built, refitted or compacted, recorded into a frame's commands: a
+	 * section's, a moving structure's or a set of shapes' (near), or a patch of far terrain's (far). A top level holds a
+	 * box round each instance worked out from its structure, so one placing a structure built again in place, at the same
+	 * address (the shapes' always are), must be built or refitted again even with every instance's bytes the same.
+	 */
+	private long nearBuilds, farBuilds;
 	/**
 	 * Whether the entities', block entities' and Flywheel parts' structures may be refitted (review RT-A2): built in
 	 * update mode from themselves when given anew with as many quads as at their last full build, which is most frames
@@ -1002,6 +1029,8 @@ final class RayScene {
 			build.get(0).scratchData().deviceAddress(shapesScratchAddress);
 			VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(quads * 2);
 			vkCmdBuildAccelerationStructuresKHR(commandBuffer, build, stack.pointers(range.address()));
+			// (built again in place: the top level's box round it is out of date, tlasKeep)
+			nearBuilds++;
 			// (and the next set's build, which writes the same scratch, waits for this one's writing of it)
 			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0,
 				VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR)
@@ -1559,6 +1588,16 @@ final class RayScene {
 		worldLayout[2] = farTopLevel ? 0 : farRun.layout();
 		worldLayout[3] = farTopLevel ? 0 : farPlaced;
 		worldLayout[4] = shapesPlaced;
+		// (what it is built from, for worldRefits: the runs' edits, the structures' builds, and the moving structures' and
+		// shapes' instances as copied)
+		worldInputsLength = 0;
+		inputPut(sectionRun.edits());
+		inputPut(farTopLevel ? 0 : farRun.edits());
+		inputPut(nearBuilds);
+		inputPut(farTopLevel ? 0 : farBuilds);
+		for (long at = instancesScratch + (long) movingFrom * VkAccelerationStructureInstanceKHR.SIZEOF,
+			end = instancesScratch + (long) count * VkAccelerationStructureInstanceKHR.SIZEOF; at < end; at += Long.BYTES)
+			inputPut(MemoryUtil.memGetLong(at));
 		MemoryUtil.memCopy(tableScratch + (long) movingFrom * TABLE_ENTRY_BYTES, tableRegion + (long) movingFrom * TABLE_ENTRY_BYTES,
 			(long) (count - movingFrom) * TABLE_ENTRY_BYTES);
 		return count;
@@ -1569,21 +1608,28 @@ final class RayScene {
 	 * own over those it put in its region when it has one (farTopLevel): a few hundred instances, built in full every
 	 * frame. The two builds write different structures with different scratch, so nothing need order one after the
 	 * other; the one barrier after them has both done before the rays read either. The main one is refitted where it may
-	 * be (worldRefits).
+	 * be (worldRefits), and kept as it is where nothing it is built from has changed (tlasKeep).
 	 */
 	void buildWorld(VkCommandBuffer commandBuffer, MemoryStack stack, int slot) {
 		VkAccelerationStructureBuildGeometryInfoKHR.Buffer worldBuild = worldBuild(stack, worldGeometry(stack, slot), worldFlags);
 		// (a refit is from the structure as the last frame left it, in place: that frame has finished with it, TracedSun's
 		// barrier at the start of each frame waiting for all of the last frame's work. One with no instances is built in
-		// full, and so is the next after it.)
+		// full, and so is the next after it. One that would be refitted from what its last build or refit was given is kept
+		// as it is, not built: tlasKeep. A frame whose recording failed before it was sent turns the tracer off, so what was
+		// last recorded is what the structure holds.)
+		int how = Refits.FULL;
 		if (worldCount == 0)
 			worldRefits.forget();
-		else if (worldRefits.mayRefit(worldLayout, worldLayoutLength))
-			worldBuild.get(0).mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR).srcAccelerationStructure(world.handle());
-		worldBuild.get(0).dstAccelerationStructure(world.handle());
-		worldBuild.get(0).scratchData().deviceAddress(worldScratchAddress);
-		VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(worldCount);
-		vkCmdBuildAccelerationStructuresKHR(commandBuffer, worldBuild, stack.pointers(range.address()));
+		else
+			how = worldRefits.decide(worldLayout, worldLayoutLength, worldInputs, worldInputsLength);
+		if (how != Refits.KEEP) {
+			if (how == Refits.REFIT)
+				worldBuild.get(0).mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR).srcAccelerationStructure(world.handle());
+			worldBuild.get(0).dstAccelerationStructure(world.handle());
+			worldBuild.get(0).scratchData().deviceAddress(worldScratchAddress);
+			VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack).primitiveCount(worldCount);
+			vkCmdBuildAccelerationStructuresKHR(commandBuffer, worldBuild, stack.pointers(range.address()));
+		}
 		if (farTopLevel) {
 			// (built even with nothing in it, so that the structure the far queries are bound to is always one that was built)
 			VkAccelerationStructureBuildGeometryInfoKHR.Buffer farBuild = worldBuild(stack,
@@ -1604,6 +1650,13 @@ final class RayScene {
 		if (worldLayoutLength == worldLayout.length)
 			worldLayout = java.util.Arrays.copyOf(worldLayout, worldLayout.length * 2);
 		worldLayout[worldLayoutLength++] = number;
+	}
+
+	/** Adds a number to this frame's worldInputs. */
+	private void inputPut(long number) {
+		if (worldInputsLength == worldInputs.length)
+			worldInputs = java.util.Arrays.copyOf(worldInputs, worldInputs.length * 2);
+		worldInputs[worldInputsLength++] = number;
 	}
 
 	/**
@@ -2024,6 +2077,11 @@ final class RayScene {
 				AccelerationStructure smaller = vulkan.createAccelerationStructure("traced light: a structure, compacted",
 					compactedStructures.block((int) at[0]), at[1], compactedBytes, false);
 				vkCmdCopyAccelerationStructureKHR(commandBuffer, copy.src(one.structure.handle()).dst(smaller.handle()));
+				// (a structure the top levels place is another from this frame on: tlasKeep)
+				if (one.far)
+					farBuilds++;
+				else
+					nearBuilds++;
 				// the first build goes when no frame can be reading it; the section is the copy from this frame on
 				Held first = new Held();
 				first.structure = one.structure;
@@ -2332,6 +2390,11 @@ final class RayScene {
 						scratched += alone ? SCRATCH_BYTES : scratchNeeded;
 						count++;
 						fromArena |= inArena;
+						// (a structure the top levels may place, new from this frame on: tlasKeep)
+						if (made.far)
+							farBuilds++;
+						else
+							nearBuilds++;
 						// (in the top-level structure from this very frame: the build is in the same commands, before it)
 						book.built(next, made);
 						touched(made);
@@ -2475,8 +2538,11 @@ final class RayScene {
 			shapes[0] += counts[0];
 			shapes[1] += counts[1];
 		}
-		return String.format(Locale.ROOT, "; top level built in full %d times and refitted %d times%s; shapes' structures built in full %d times and refitted %d times%s",
-			world[0], world[1], worldRefits.on() ? "" : " (refitting off)", shapes[0], shapes[1], shapesRefit ? "" : " (refitting off)");
+		int worldKept = worldRefits.takeKept();
+		return String.format(Locale.ROOT,
+			"; top level built in full %d times, refitted %d times and kept as it was %d times%s; shapes' structures built in full %d times and refitted %d times%s",
+			world[0], world[1], worldKept, worldRefits.on() ? worldRefits.keeps() ? "" : " (keeping off)" : " (refitting off)", shapes[0], shapes[1],
+			shapesRefit ? "" : " (refitting off)");
 	}
 
 	/** What far terrain holds, for TracedSun's stats: nothing when it has none. */

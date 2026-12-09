@@ -65,6 +65,13 @@ final class PlacedRun {
 	 * thing's still. The top-level structure is refitted only while it is the same as at its last full build (Refits).
 	 */
 	private int layout;
+	/**
+	 * A number that goes up whenever any instance in the run may be written otherwise in ordinary memory: an entry put
+	 * (even as it was), let go of, the run emptied, put in another order or moved to another first instance number, or
+	 * every place worked out again for a camera that moved. While it and {@link #count} stay the same, the run's
+	 * instances are byte for byte what they were (the main top level is kept as it is by it: RayScene.worldInputs).
+	 */
+	private long edits;
 	/** The camera the places were last worked out for, and a number that goes up each time they are. */
 	private int cameraBlockX, cameraBlockY, cameraBlockZ;
 	private float fractionX, fractionY, fractionZ;
@@ -123,6 +130,11 @@ final class PlacedRun {
 		return layout;
 	}
 
+	/** The run's edits number (see {@link #edits}). */
+	long edits() {
+		return edits;
+	}
+
 	boolean contains(long key) {
 		return at.containsKey(key);
 	}
@@ -152,6 +164,7 @@ final class PlacedRun {
 			return;
 		base = first;
 		layout++;
+		edits++;
 		for (int i = 0; i < count; i++)
 			number(instance(i), base + i);
 		Arrays.fill(whole, true);
@@ -232,6 +245,7 @@ final class PlacedRun {
 		MemoryUtil.memPutLong(instance + STRUCTURE, structureAddress);
 		RayScene.tableEntry(tableEntry(index), meshAddress, holedFirst, kinds, tintAddress);
 		changed(index);
+		edits++;
 	}
 
 	/** A structure is no longer in the run; the last entry takes its place. */
@@ -240,6 +254,7 @@ final class PlacedRun {
 		if (index < 0)
 			return;
 		layout++;
+		edits++;
 		int last = --count;
 		if (index == last)
 			return;
@@ -265,6 +280,7 @@ final class PlacedRun {
 		count = 0;
 		at.clear();
 		layout++;
+		edits++;
 		Arrays.fill(whole, true);
 	}
 
@@ -275,6 +291,7 @@ final class PlacedRun {
 	 */
 	void reorder(int[] order) {
 		layout++;
+		edits++;
 		long newInstances = MemoryUtil.nmemAlloc((long) capacity * INSTANCE_BYTES), newTable = MemoryUtil.nmemAlloc((long) capacity * tableBytes);
 		long[] newKeys = new long[capacity];
 		int[] bx = sections ? new int[capacity] : null, by = sections ? new int[capacity] : null, bz = sections ? new int[capacity] : null;
@@ -344,6 +361,7 @@ final class PlacedRun {
 				placePlaced(i);
 		}
 		placesVersion++;
+		edits++;
 	}
 
 	/** A section's place relative to the camera: the sums of RayScene.placeSection, which the tests hold this to. */
