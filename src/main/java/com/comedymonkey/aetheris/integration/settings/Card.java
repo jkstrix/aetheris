@@ -30,17 +30,34 @@ public record Card(String name, boolean rayTracing, boolean dlss, boolean frameG
 	 * processor, so that is told from the name.
 	 *
 	 * @param renderer OpenGL's name for the card (GL_RENDERER); NVIDIA's ends in the bus and the processor's instructions
-	 *                 ("/PCIe/SSE2"), which are left off
+	 *                 ("/PCIe/SSE2"), and Mesa's has its own name in front and the driver in brackets at the end, which
+	 *                 are all left off (withoutDriver)
 	 * @param memoryMb the card's own memory in megabytes, 0 when the driver does not say
 	 */
 	public static Card fromOpenGl(String renderer, long memoryMb) {
-		int slash = renderer.indexOf('/');
-		String name = (slash < 0 ? renderer : renderer.substring(0, slash)).trim();
+		String driverless = withoutDriver(renderer);
+		int slash = driverless.indexOf('/');
+		String name = (slash < 0 ? driverless : driverless.substring(0, slash)).trim();
 		if (name.isEmpty())
 			return NONE;
 		String lower = name.toLowerCase(Locale.ROOT);
 		boolean integrated = lower.contains("intel") && !INTEL_ARC_CARD.matcher(lower).find() || AMD_IN_PROCESSOR.matcher(lower).find();
 		return new Card(name, false, false, false, Math.max(0, memoryMb), integrated);
+	}
+
+	/** What Mesa puts after a card's name: the driver, the chip and the compiler in brackets ("(radeonsi, navi22, LLVM 15.0.7)"). */
+	private static final Pattern DRIVER_SUFFIX = Pattern.compile("\\s+\\((?!(r|tm)\\)$)[^()]*\\)$", Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * A card's name without what the driver adds to it: Mesa's "Mesa " in front, and the driver in brackets at the end, as
+	 * Mesa's OpenGL and Linux's Vulkan drivers give it. "Mesa Intel(R) UHD Graphics 630 (CFL GT2)" is "Intel(R) UHD Graphics
+	 * 630" and "AMD Radeon RX 6700 XT (RADV NAVI22)" is "AMD Radeon RX 6700 XT". A (R) or (TM) at the end is kept.
+	 */
+	public static String withoutDriver(String name) {
+		String trimmed = name.trim();
+		if (trimmed.regionMatches(true, 0, "Mesa ", 0, 5))
+			trimmed = trimmed.substring(5).trim();
+		return DRIVER_SUFFIX.matcher(trimmed).replaceFirst("");
 	}
 
 	/** NVIDIA's vendor number, as Vulkan gives it. */

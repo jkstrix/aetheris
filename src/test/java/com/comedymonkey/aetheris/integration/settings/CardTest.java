@@ -51,6 +51,23 @@ class CardTest {
 			assertFalse(Card.fromOpenGl(name, 0).integrated(), name);
 	}
 
+	/** Review 2026-12-09, error 2: Mesa's name in front and the driver in brackets at the end are left off; NVIDIA's slash still is. */
+	@Test
+	void mesasNameAndTheDriverAreLeftOffTheCardsName() {
+		Card amd = Card.fromOpenGl("AMD Radeon RX 6700 XT (radeonsi, navi22, LLVM 15.0.7, DRM 3.49, 6.1.0-13-amd64)", 12272);
+		assertEquals("AMD Radeon RX 6700 XT", amd.name());
+		assertFalse(amd.integrated());
+		Card intel = Card.fromOpenGl("Mesa Intel(R) UHD Graphics 630 (CFL GT2)", 0);
+		assertEquals("Intel(R) UHD Graphics 630", intel.name());
+		assertTrue(intel.integrated());
+		assertEquals("AMD Radeon Graphics", Card.fromOpenGl("AMD Radeon Graphics (radeonsi, renoir, LLVM 15.0.7, DRM 3.54, 6.5.0-41-generic)", 0).name());
+		assertEquals("NVIDIA GeForce RTX 4090", Card.fromOpenGl("NVIDIA GeForce RTX 4090/PCIe/SSE2", 24564).name());
+		assertEquals("AMD Radeon RX 6700 XT", Card.withoutDriver("AMD Radeon RX 6700 XT (RADV NAVI22)"), "Linux's Vulkan names it so");
+		assertEquals("AMD Radeon(TM) Graphics", Card.withoutDriver("AMD Radeon(TM) Graphics"));
+		assertEquals("Some Card (TM)", Card.withoutDriver("Some Card (TM)"), "a (TM) at the end is the name's");
+		assertEquals("Intel(R) Iris(R) Xe Graphics", Card.withoutDriver("Intel(R) Iris(R) Xe Graphics"));
+	}
+
 	/** Review 2026-12-09, error 1: the settings' card is Vulkan's only in Aetheris - Vulkan, and only once Vulkan has been asked. */
 	@Test
 	void theCardIsVulkansOnlyInAetherisVulkanOnceAsked() {

@@ -50,6 +50,22 @@ class CardSuggestionsTest {
 		assertEquals("radeon rx 580", CardSuggestions.model("AMD Radeon RX 580 2048SP"));
 		assertEquals("iris xe graphics", CardSuggestions.model("Intel(R) Iris(R) Xe Graphics"));
 		assertEquals("uhd graphics 770", CardSuggestions.model("Intel(R) UHD Graphics 770"));
+		// Mesa's names, and Linux's Vulkan's (review 2026-12-09, error 2)
+		assertEquals("radeon rx 6700 xt", CardSuggestions.model("AMD Radeon RX 6700 XT (radeonsi, navi22, LLVM 15.0.7, DRM 3.49, 6.1.0-13-amd64)"));
+		assertEquals("radeon rx 6700 xt", CardSuggestions.model("AMD Radeon RX 6700 XT (RADV NAVI22)"));
+		assertEquals("uhd graphics 630", CardSuggestions.model("Mesa Intel(R) UHD Graphics 630 (CFL GT2)"));
+	}
+
+	/** A Mesa name finds its card's row (review 2026-12-09, error 2), from the card as OpenGL names it. */
+	@Test
+	void mesasNamesFindTheirRows() {
+		CardSuggestions.Suggestion s = table.suggest(Card.fromOpenGl("AMD Radeon RX 6700 XT (radeonsi, navi22, LLVM 15.0.7, DRM 3.49, 6.1.0-13-amd64)", 12272),
+			1440);
+		assertTrue(s.listed(), "the 6700 XT's row");
+		assertEquals(QualityPresets.MEDIUM, s.preset());
+		s = table.suggest(Card.fromOpenGl("Mesa Intel(R) UHD Graphics 630 (CFL GT2)", 0), 1080);
+		assertTrue(s.listed(), "the UHD Graphics row");
+		assertTrue(s.vanilla(), "older Intel graphics: Rendering mode Vanilla first");
 	}
 
 	@Test
