@@ -114,6 +114,17 @@ public final class GameSectionWalk {
 		own = null;
 		withGeometry.forget();
 		withBlockEntities.forget();
+		GameCompileWalk.clear();
+	}
+
+	/** The number of the game's list as it is now: a new one each time it is emptied or made again. */
+	static long listNumber() {
+		return list;
+	}
+
+	/** Whether {@code visible} is the game's own list, as last told of (not another mod's in its place). */
+	static boolean isOwn(List<?> visible) {
+		return visible == own;
 	}
 
 	/** Whether every change to {@code visible} and to its sections is heard of. */

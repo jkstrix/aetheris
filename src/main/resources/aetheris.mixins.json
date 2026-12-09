@@ -76,7 +76,9 @@
     "VisibleSectionsMixin",
     "CompiledSectionMixin",
     "TranslucentResortMixin",
-    "BlockEntityWalkMixin"
+    "BlockEntityWalkMixin",
+    "SectionDirtyMixin",
+    "CompileWalkMixin"
   ],
   "injectors": {
     "defaultRequire": 1

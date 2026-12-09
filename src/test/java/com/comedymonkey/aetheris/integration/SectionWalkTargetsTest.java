@@ -18,7 +18,9 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -123,6 +125,49 @@ class SectionWalkTargetsTest {
 		assertEquals(Map.of("hasNoRenderableLayers hasBlocks", List.of("isEmpty"), "isEmpty hasBlocks", List.of("contains"),
 			"getRenderableBlockEntities renderableBlockEntities", List.of(""), "resortTransparency hasBlocks", List.of("contains"),
 			"doTask renderableBlockEntities", List.of("addAll"), "lambda$doTask$0 hasBlocks", List.of("add")), uses);
+	}
+
+	@Test
+	void theDirtyMarkIsSetOnlyWhereTheMixinHooks() throws IOException {
+		ClassNode section = read(SECTION);
+		// setDirty and reset set it (both hooked), setNotDirty clears it, and the constructor's first value is set again
+		// by its call to reset (through setOrigin)
+		Map<String, List<Integer>> writes = new TreeMap<>();
+		for (MethodNode method : section.methods)
+			for (AbstractInsnNode insn : method.instructions)
+				if (insn instanceof FieldInsnNode field && field.getOpcode() == Opcodes.PUTFIELD && field.name.equals("dirty"))
+					writes.computeIfAbsent(method.name, k -> new ArrayList<>()).add(insn.getPrevious() instanceof InsnNode value ? value.getOpcode() : -1);
+		assertEquals(Map.of("<init>", List.of(Opcodes.ICONST_1), "reset", List.of(Opcodes.ICONST_1), "setDirty", List.of(Opcodes.ICONST_1),
+			"setNotDirty", List.of(Opcodes.ICONST_0)), writes);
+		assertEquals(1, calls(method(section, "setOrigin"), SECTION, "reset", "()V"));
+		assertEquals(1, calls(method(section, "<init>"), SECTION, "setOrigin", "(III)V"));
+	}
+
+	@Test
+	void theCompileWalkAsksNothingOfASectionButWhetherItIsDirty() throws IOException {
+		// the one iterator of the list in compileSections; for each section the game reads its place and its mark, and only
+		// a dirty one is asked more
+		MethodNode compile = method(read(RENDERER), "compileSections");
+		String list = "it/unimi/dsi/fastutil/objects/ObjectArrayList";
+		assertEquals(1, calls(compile, list, "iterator", "()Lit/unimi/dsi/fastutil/objects/ObjectListIterator;"));
+		AbstractInsnNode walk = null;
+		for (AbstractInsnNode insn : compile.instructions)
+			if (insn instanceof MethodInsnNode call && call.owner.equals(list) && call.name.equals("iterator"))
+				walk = insn;
+		List<String> after = new ArrayList<>();
+		AbstractInsnNode insn = walk.getNext();
+		for (; insn != null && after.size() < 5; insn = insn.getNext())
+			if (insn instanceof MethodInsnNode call)
+				after.add(call.name);
+		assertEquals(List.of("hasNext", "next", "getOrigin", "of", "isDirty"), after);
+		// (and a section not dirty goes straight back to the loop's next question)
+		while (!(insn instanceof JumpInsnNode))
+			insn = insn.getNext();
+		assertEquals(Opcodes.IFEQ, insn.getOpcode());
+		AbstractInsnNode target = ((JumpInsnNode) insn).label;
+		while (target != null && !(target instanceof MethodInsnNode) && !(target instanceof JumpInsnNode))
+			target = target.getNext();
+		assertTrue(target instanceof JumpInsnNode && target.getOpcode() == Opcodes.GOTO, "the loop's next question");
 	}
 
 	@Test
