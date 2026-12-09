@@ -113,6 +113,14 @@ class SectionWalkTargetsTest {
 		String list = "it/unimi/dsi/fastutil/objects/ObjectArrayList";
 		assertEquals(1, calls(method(renderer, "renderSectionLayer"), list, "listIterator", "(I)Lit/unimi/dsi/fastutil/objects/ObjectListIterator;"));
 		assertEquals(1, calls(method(renderer, "applyFrustum"), GRAPH, "addSectionsInFrustum", null));
+		// the translucent sort's walk, the one iterator of the list in that method, asks resortTransparency
+		MethodNode layer = method(renderer, "renderSectionLayer");
+		assertEquals(1, calls(layer, list, "iterator", "()Lit/unimi/dsi/fastutil/objects/ObjectListIterator;"));
+		assertEquals(1, calls(layer, SECTION, "resortTransparency", null));
+		assertEquals(0, calls(layer, list, "get", null));
+		// resortTransparency does nothing but cancel the section's last sort unless its compiled state has the layer
+		MethodNode resort = method(read(SECTION), "resortTransparency");
+		assertEquals(1, calls(resort, "java/util/Set", "contains", "(Ljava/lang/Object;)Z"));
 	}
 
 	static ClassNode read(String name) throws IOException {

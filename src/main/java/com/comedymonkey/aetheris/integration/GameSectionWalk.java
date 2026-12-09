@@ -76,6 +76,19 @@ public final class GameSectionWalk {
 		return sections.listIterator(index == 0 ? 0 : sections.size());
 	}
 
+	/**
+	 * What the game's walk of {@code visible} to sort its translucent sections again is to go through, while the camera
+	 * moves (TranslucentResortMixin): the same sections with any geometry, in the same order. The game sorts again the
+	 * first 15 it meets that it asks to and that have a translucent layer. A section without geometry has none, so it is
+	 * the same 15 sorted, in the same order. The game's question of such a section only cancels a sort still waiting from
+	 * before it lost its geometry; a rebuild or a reset cancels that already, but for a sort asked while the rebuild was
+	 * queued, which then fills an index buffer of a layer the section no longer has and the game does not draw (and the
+	 * game's own walk reaches it only if it has not yet sorted 15).
+	 */
+	public static ObjectListIterator<SectionRenderDispatcher.RenderSection> resortWalk(ObjectArrayList<SectionRenderDispatcher.RenderSection> visible) {
+		return withGeometry.of(visible, frame, list, watched(visible)).iterator();
+	}
+
 	/** Forgets the list, when the world is replaced or closed. */
 	public static void clear() {
 		list++;
