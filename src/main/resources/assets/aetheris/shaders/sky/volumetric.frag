@@ -234,7 +234,11 @@ vec4 lampGlow(vec3 direction, float far, float eye, bool submerged, float grain)
 		count--;
 	if (count <= 0)
 		return vec4(0.0);
+#ifdef GL41
+	const bool traced = false;
+#else
 	bool traced = uEntityShadow.y > 0.5;
+#endif
 
 	LineEnd end;
 	end.read = false;

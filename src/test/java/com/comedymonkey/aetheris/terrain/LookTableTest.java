@@ -121,7 +121,7 @@ class LookTableTest {
 		}
 		// (the scan finds what is known to be there, so that it is seen to work)
 		assertEquals(Map.of(
-			path("TerrainRenderer"), Set.of("forwardSceneProgram", "resolveSceneProgram", "skySceneProgram", "cloudsSceneProgram", "fitProgram", "airOverSceneProgram", "blitSceneProgram"),
+			path("TerrainRenderer"), Set.of("forwardSceneProgram", "resolveSceneProgram", "resolveSceneStraightProgram", "resolveSceneNoHeatProgram", "skySceneProgram", "cloudsSceneProgram", "fitProgram", "airOverSceneProgram", "blitSceneProgram"),
 			path("PostChain"), Set.of("foreignLightSceneProgram", "bloomCompositeSceneProgram", "takeBackProgram", "fittedCopyProgram", "fittedBothProgram", "unfitProgram",
 				"historySceneProgram", "finishProgram", "finishLightProgram"),
 			path("SkyCover"), Set.of("skyScene", "fillScene"),

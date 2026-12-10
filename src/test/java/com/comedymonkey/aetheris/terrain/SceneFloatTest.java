@@ -114,8 +114,10 @@ class SceneFloatTest {
 	 * names of its steps: terrain.EndAtmosphere), which EndAtmosphereTest holds so. And living water's (LIVING_WATER) and
 	 * the waterfalls' foam on it (WATERFALL_FOAM: terrain.WaterFoam, which lays nothing while there is none). And GL41,
 	 * which only the 4.10 form of a shader defines (shader.Glsl41): what is under it is not there for any other device.
+	 * And NOTHING_BENDS, which only the lighting pass's variant for a frame in which nothing can bend defines, on OpenGL 4.1
+	 * (TerrainRenderer.resolveStraightProgram).
 	 */
-	private static final String SCENE_NAMES = "(?:SCENE_(?:FLOAT|LIGHT|GLASS_FINISHED|FINISH)|LAVA_FALL|LINEAR_DISTANCE|SEA_EDGE_FOG|NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|END_[A-Z_]+|LIVING_WATER|WATERFALL_FOAM|WATER_TEXELS|TEXTURE_LIGHTS|TEXTURE_GLOW_BLOOM|GL41)";
+	private static final String SCENE_NAMES = "(?:SCENE_(?:FLOAT|LIGHT|GLASS_FINISHED|FINISH)|LAVA_FALL|LINEAR_DISTANCE|SEA_EDGE_FOG|NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|END_[A-Z_]+|LIVING_WATER|WATERFALL_FOAM|WATER_TEXELS|TEXTURE_LIGHTS|TEXTURE_GLOW_BLOOM|GL41|NOTHING_BENDS|NO_HEAT_BENDS)";
 	private static final Pattern SCENE_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + SCENE_NAMES + "\\s*$"),
 		SCENE_NAME = Pattern.compile("\\b" + SCENE_NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");

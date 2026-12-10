@@ -436,6 +436,20 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/** A pass's defines with SCENE_FLOAT added: those of the variant the float scene draws with (SCENE_FLOAT). */
+	/** The lighting pass's defines with NOTHING_BENDS added: those of its variant that bends nothing (resolveStraightProgram). */
+	static Map<String, String> withNothingBent(Map<String, String> defines) {
+		Map<String, String> more = new java.util.HashMap<>(defines);
+		more.put("NOTHING_BENDS", "");
+		return Map.copyOf(more);
+	}
+
+	/** The lighting pass's defines with NO_HEAT_BENDS added: those of its variant in which no heat bends (resolveNoHeatProgram). */
+	static Map<String, String> withNoHeatBent(Map<String, String> defines) {
+		Map<String, String> more = new java.util.HashMap<>(defines);
+		more.put("NO_HEAT_BENDS", "");
+		return Map.copyOf(more);
+	}
+
 	static Map<String, String> withSceneFloat(Map<String, String> defines) {
 		Map<String, String> more = new java.util.HashMap<>(defines);
 		more.put("SCENE_FLOAT", "");
@@ -557,6 +571,21 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * the sky, the clouds and the light in the air. Null while the switch is off.
 	 */
 	private final GpuProgram forwardSceneProgram, resolveSceneProgram, skySceneProgram, cloudsSceneProgram, volumetricSceneProgram;
+	/**
+	 * The lighting pass built without its bending of the picture (NOTHING_BENDS: the heat over lava, and what is seen beside
+	 * a portal), and the same for the float scene; on the device for OpenGL 4.1 only, null elsewhere. Drawn with in a frame
+	 * in which nothing can bend ({@link #findBending} found both regions empty), where the usual pass would bend nothing
+	 * either: the picture is the same to the bit. Why it is built at all: a Mac's driver spends the time of that part of
+	 * the shader on every pixel whether or not the pixel takes it (measured on an Apple M5, 1708x960, plain ground filling
+	 * the screen: 56 frames a second with it, 79 without).
+	 */
+	private final GpuProgram resolveStraightProgram, resolveSceneStraightProgram;
+	/**
+	 * And built without the heat's bending alone (NO_HEAT_BENDS), for a frame in which no heat can bend but a portal may:
+	 * which is every frame without lava in view while the look is on and a texture's specular map gives light, since the
+	 * portals' region is then the whole screen (Bending). Likewise on OpenGL 4.1 only, and the same picture to the bit.
+	 */
+	private final GpuProgram resolveNoHeatProgram, resolveSceneNoHeatProgram;
 	/** The float scene fitted to the game's frame, with the screen's grain (util/fit.frag); null while the switch is off. */
 	private final GpuProgram fitProgram;
 	/**
@@ -1003,6 +1032,34 @@ public final class TerrainRenderer implements AutoCloseable {
 		end.register(resolveProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, End",
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(resolveDefines(), resolveEnd)).source())));
+		// (and the three again without the bending, for OpenGL 4.1: resolveStraightProgram)
+		boolean straight = device.profile() == com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41;
+		if (straight) {
+			this.resolveStraightProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, nothing bent",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, withNothingBent(resolveDefines())).source()));
+			nether.register(resolveStraightProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, nothing bent, Nether",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withNothingBent(resolveDefines()), resolveNether)).source())));
+			end.register(resolveStraightProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, nothing bent, End",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withNothingBent(resolveDefines()), resolveEnd)).source())));
+		} else {
+			this.resolveStraightProgram = null;
+		}
+		if (straight) {
+			this.resolveNoHeatProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, no heat bent",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, withNoHeatBent(resolveDefines())).source()));
+			nether.register(resolveNoHeatProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, no heat bent, Nether",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withNoHeatBent(resolveDefines()), resolveNether)).source())));
+			end.register(resolveNoHeatProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, no heat bent, End",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withNoHeatBent(resolveDefines()), resolveEnd)).source())));
+		} else {
+			this.resolveNoHeatProgram = null;
+		}
 		this.skyProgram = device.createProgram(ProgramDesc.graphics("sky/sky", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("sky/sky.frag", shaders, skyDefines(Map.of())).source()));
 		// (and the End's sky, in the End with its atmosphere, drawn whole: EndAtmosphere)
@@ -1055,6 +1112,32 @@ public final class TerrainRenderer implements AutoCloseable {
 			end.register(resolveSceneProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, End",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withScene(resolveDefines()), resolveEnd)).source())));
+			if (straight) {
+				this.resolveSceneStraightProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, nothing bent",
+					GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
+					GlslPreprocessor.process("terrain/resolve.frag", shaders, withNothingBent(withScene(resolveDefines()))).source()));
+				nether.register(resolveSceneStraightProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, nothing bent, Nether",
+					GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+					GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withNothingBent(withScene(resolveDefines())), resolveNether)).source())));
+				end.register(resolveSceneStraightProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, nothing bent, End",
+					GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+					GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withNothingBent(withScene(resolveDefines())), resolveEnd)).source())));
+			} else {
+				this.resolveSceneStraightProgram = null;
+			}
+			if (straight) {
+				this.resolveSceneNoHeatProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, no heat bent",
+					GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
+					GlslPreprocessor.process("terrain/resolve.frag", shaders, withNoHeatBent(withScene(resolveDefines()))).source()));
+				nether.register(resolveSceneNoHeatProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, no heat bent, Nether",
+					GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+					GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withNoHeatBent(withScene(resolveDefines())), resolveNether)).source())));
+				end.register(resolveSceneNoHeatProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, no heat bent, End",
+					GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+					GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withNoHeatBent(withScene(resolveDefines())), resolveEnd)).source())));
+			} else {
+				this.resolveSceneNoHeatProgram = null;
+			}
 			this.skySceneProgram = device.createProgram(ProgramDesc.graphics("sky/sky, float scene", fullscreen,
 				GlslPreprocessor.process("sky/sky.frag", shaders, withScene(skyDefines(Map.of()))).source()));
 			end.register(skySceneProgram, skyEnd, () -> device.createProgram(ProgramDesc.graphics("sky/sky, float scene, End",
@@ -1077,6 +1160,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				GlslPreprocessor.process("util/fit.frag", shaders, EndAtmosphere.defines(withScene(Map.of()), fitEnd)).source())));
 		} else {
 			this.forwardSceneProgram = this.resolveSceneProgram = this.skySceneProgram = this.cloudsSceneProgram = this.volumetricSceneProgram = this.fitProgram = null;
+			this.resolveSceneStraightProgram = this.resolveSceneNoHeatProgram = null;
 		}
 		if (SCENE_LIGHT) {
 			String fullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source();
@@ -1840,7 +1924,10 @@ public final class TerrainRenderer implements AutoCloseable {
 		// the float scene what it was cut from
 		boolean scene = sceneSolid = sceneFloat(view);
 		GpuFramebuffer target = scene ? frameSceneTarget(view) : null;
-		device.drawFullscreen(end.swap(nether.swap(scene ? resolveSceneProgram : resolveProgram)), target, scene ? lookTable.with(layers) : layers, uniforms);
+		// (on OpenGL 4.1, in a frame in which nothing can bend, by the pass built without the bending, and in one in which no
+		// heat can, by the pass built without the heat's: resolveStraightProgram, resolveNoHeatProgram)
+		boolean noHeat = resolveStraightProgram != null && bendHeat[0] > bendHeat[2], straight = noHeat && bendPortal[0] > bendPortal[2];
+		device.drawFullscreen(end.swap(nether.swap(scene ? straight ? resolveSceneStraightProgram : noHeat ? resolveSceneNoHeatProgram : resolveSceneProgram : straight ? resolveStraightProgram : noHeat ? resolveNoHeatProgram : resolveProgram)), target, scene ? lookTable.with(layers) : layers, uniforms);
 		// (and the sky where it was left for the terrain to cover and the terrain did not: SkyCover)
 		skyCover.fill(targets.depthCopy, uniforms, layerSampler, target, scene);
 		timings.end(RESOLVE);
@@ -3408,6 +3495,14 @@ public final class TerrainRenderer implements AutoCloseable {
 		gbufferProgram.close();
 		gbufferPlainProgram.close();
 		resolveProgram.close();
+		if (resolveStraightProgram != null)
+			resolveStraightProgram.close();
+		if (resolveSceneStraightProgram != null)
+			resolveSceneStraightProgram.close();
+		if (resolveNoHeatProgram != null)
+			resolveNoHeatProgram.close();
+		if (resolveSceneNoHeatProgram != null)
+			resolveSceneNoHeatProgram.close();
 		if (SCENE_FLOAT) {
 			forwardSceneProgram.close();
 			resolveSceneProgram.close();

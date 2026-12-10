@@ -49,7 +49,7 @@ class SkyCoverTest {
 		// (into the frame, or into the frame and the float scene together, review SH15, as the lighting pass draws)
 		assertTrue(renderer.contains("skyCover.drawSky(scene ? skySceneProgram : skyProgram, targets.pyramid, uniforms, layerSampler, scene ? frameSceneTarget(view) : null, scene);"));
 		assertTrue(renderer.contains("skyCover.pyramidBuilt(targets.pyramid, steady(view));"));
-		assertTrue(renderer.contains("device.drawFullscreen(end.swap(nether.swap(scene ? resolveSceneProgram : resolveProgram)), target, scene ? lookTable.with(layers) : layers, uniforms); // (and the sky where it was left for the terrain to cover and the terrain did not: SkyCover) skyCover.fill(targets.depthCopy, uniforms, layerSampler, target, scene);"));
+		assertTrue(renderer.contains("device.drawFullscreen(end.swap(nether.swap(scene ? straight ? resolveSceneStraightProgram : noHeat ? resolveSceneNoHeatProgram : resolveSceneProgram : straight ? resolveStraightProgram : noHeat ? resolveNoHeatProgram : resolveProgram)), target, scene ? lookTable.with(layers) : layers, uniforms); // (and the sky where it was left for the terrain to cover and the terrain did not: SkyCover) skyCover.fill(targets.depthCopy, uniforms, layerSampler, target, scene);"));
 		assertTrue(renderer.contains("device.preserveState(SkyCover.ON ? 1 : 0)"));
 		// off by default, for measuring
 		assertFalse(SkyCover.ON);

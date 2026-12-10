@@ -199,6 +199,7 @@ bool bentHere(ivec2 pixel, vec4 region) {
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	vec2 screen = vScreen;
+#ifndef NOTHING_BENDS
 	// Heat shimmer (part of the look): what is seen across lava is seen through the hot air over it, and wavers. A pixel
 	// with lava a little way below it on the screen, and nearer the eye than itself, is drawn from the picture a pixel
 	// or two to the side, by an amount that runs up the screen in waves. Lava within about fifty blocks only.
@@ -210,6 +211,7 @@ void main() {
 		// its taps can fall on such a mark, so it would change nothing there: it is not looked for, and costs no reading of
 		// the G-buffer. The test is the same for whole blocks of pixels together, so the GPU takes one way for all of them.
 		// Within its region each is exactly as it was.)
+#ifndef NO_HEAT_BENDS
 		if (bentHere(pixel, uBendHeat)) {
 			float here = texelFetch(uDepth, pixel, 0).r, hot = 0.0;
 			// (the lava itself is not seen through the air over it: with its own rows moved about by the shimmer its surface
@@ -257,6 +259,7 @@ void main() {
 				screen.x += float(shift) / float(size.x);
 			}
 		}
+#endif
 		// And what is seen close beside a portal is not seen straight. Beside the frame of a Nether portal (marked in the
 		// G-buffer: a quarter in the normal's spare number) it wavers as over a fire, both ways. Beside the End portal's
 		// surface (253 of 255 in the glow) it is drawn in towards the portal, a little and slowly, as light is bent by
@@ -291,6 +294,7 @@ void main() {
 			}
 		}
 	}
+#endif
 	// where the surface is, relative to the camera
 	float depth = texelFetch(uDepth, pixel, 0).r;
 	vec4 clip = uInverseViewProjection * vec4(vec3(screen, depth) * 2.0 - 1.0, 1.0);
@@ -398,6 +402,10 @@ void main() {
 		// rays were sent through, and for far terrain when it was in the rays' world this frame too (uEntityShadow.x);
 		// otherwise far terrain keeps its own shadow map. One ray a pixel gives an edge one pixel hard, so the pixel's answer
 		// is taken with its four neighbours'.
+#ifdef GL41
+		// (OpenGL 4.1 has no rays and so no answers of theirs to read: left out, as a Mac's driver spends the time of these
+		// readings on every pixel though none takes them; measured on an Apple M5, 56 frames a second with them, 85 without)
+#else
 		if (uEntityShadow.y > 0.5 && (uEntityShadow.x > 0.5 || uFar.y <= 0.0 || length(position.xz) < uFar.x)) {
 			ivec2 last = textureSize(uDepth, 0) - 1;
 			vec4 here = texelFetch(uTracedSun, pixel, 0);
@@ -414,13 +422,11 @@ void main() {
 			// and the lamps whose light came through glass, each with its own colour: how many, in red's bits above its
 			// lights', and the lamps themselves in the lamps' image (lib/lighting.glsl, lampEntry)
 			tracedLampsListed = min(tracedLights.r >> LAMPS_LISTED_SHIFT, LAMPS_LISTED);
-#ifndef GL41
 			if (tracedLampsListed > 0u) {
 				uvec2 words = texelFetch(uTracedLamps, pixel, 0).xy;
 				for (uint k = 0u; k < tracedLampsListed; k++)
 					tracedLampEntries[k] = lampEntry(words, k);
 			}
-#endif
 			// (where the rays asked each pixel about half the lamps, the other half's answers from the pixel beside, in the
 			// next column, which asked about them: docs/phases/15-cost-of-the-frames-rays.md)
 			if (uRayShares.x > 1.5) {
@@ -432,13 +438,11 @@ void main() {
 				tracedLampTintBeside = 1.0 - vec3(mod(floor(besideTaken / 4096.0), 8.0), mod(floor(besideTaken / 32768.0), 8.0), floor(besideTaken / 262144.0)) / 7.0;
 				tracedLightsBeside = uvec3(there.rgb + 0.5);
 				tracedLampsListedBeside = min(tracedLightsBeside.r >> LAMPS_LISTED_SHIFT, LAMPS_LISTED);
-#ifndef GL41
 				if (tracedLampsListedBeside > 0u) {
 					uvec2 words = texelFetch(uTracedLamps, beside, 0).xy;
 					for (uint k = 0u; k < tracedLampsListedBeside; k++)
 						tracedLampEntriesBeside[k] = lampEntry(words, k);
 				}
-#endif
 			}
 			if (uEntityShadow.w > 0.5)
 				tracedBounce = texelFetch(uTracedBounce, pixel, 0).rgb * uEntityShadow.w;
@@ -460,12 +464,17 @@ void main() {
 							tracedAround[around++] = uvec3(texelFetch(uTracedSun, clamp(pixel + ivec2(dx, dy), ivec2(0), last), 0).rgb + 0.5);
 			}
 		}
+#endif
 		// a smooth surface mirrors what the screen shows of the world
 		if (material.x < 0.6) {
 			// (as a ray found it, where rays were sent: what is off the screen is mirrored too; where the ray went off into
 			// the sky, or none was sent, the screen is searched as before and the stand-in sky fills in)
 			// (softened by the surface's roughness: softMirror)
+#ifdef GL41
+			vec4 traced = vec4(0.0);
+#else
 			vec4 traced = uEntityShadow.z > 0.5 ? softMirror(pixel, screen, depth, position, normal, faceNormal, material.x) : vec4(0.0);
+#endif
 			reflectedScene = traced.a > 0.0 ? traced : sceneReflection(position, normal, normalize(-position), material.x);
 		}
 		// what the fog hides completely is not lit first

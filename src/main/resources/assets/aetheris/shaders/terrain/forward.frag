@@ -323,6 +323,9 @@ void main() {
 	// surface behind that one (water seen through glass) reads the maps, which with rays are the sun's maps traced by
 	// rays (the renderer binds them in the drawn maps' place).
 	bool nearestSeeThrough = false;
+#ifdef GL41
+	// (no rays on OpenGL 4.1, and so no late rays to read: lib/lighting.glsl, tracedSun)
+#else
 	if (uDepthScale.w > 0.5) {
 		ivec2 pixel = ivec2(gl_FragCoord.xy);
 		vec2 place = gl_FragCoord.xy / vec2(textureSize(uSeeThrough, 0));
@@ -337,6 +340,7 @@ void main() {
 			}
 		}
 	}
+#endif
 	vec3 shine;
 	reflectSurroundings = false;
 	// (water's colour is turned by its depth further down; everything else by the look, as solid terrain is)
@@ -359,6 +363,9 @@ void main() {
 	// the screen is searched only where the ray has no answer (review SH4: the search was made and then thrown away).
 	vec4 seen = vec4(0.0);
 	bool rayFound = false;
+#ifdef GL41
+	// (nor mirrored rays)
+#else
 	if (uEntityShadow.z > 0.5 && fluid && vNormal.y > 0.9) {
 		ivec2 size = textureSize(uSceneDepth, 0);
 		vec2 moved = gl_FragCoord.xy + normal.xz * (float(size.y) * 0.35 / max(length(vPosition), 2.0));
@@ -377,6 +384,7 @@ void main() {
 			rayFound = true;
 		}
 	}
+#endif
 	if (!rayFound && max(max(mirrored.r, mirrored.g), mirrored.b) > 0.05)
 		seen = sceneReflection(vPosition, normal, toCamera, material.x);
 	if (fluid)
