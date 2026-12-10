@@ -297,7 +297,8 @@ void main() {
 	// fall's full height to its own within a block, steeper than living water's parts take for level. The owner,
 	// 2026-12-07: "It doesn't work when water falls onto land".)
 	vec2 fallFoam = vec2(0.0);
-	if (fluid && vNormal.y > 0.5 && uTime.y > 0.0) {
+	// (not for the water's surface seen from below by a viewer under water, which is drawn as its skin alone: skinOnly)
+	if (fluid && vNormal.y > 0.5 && uTime.y > 0.0 && !(lookSubmerged() && !(dot(vNormal, normalize(-vPosition)) > 0.0))) {
 		vec3 foamField = fallFoamField(vPosition);
 		if (foamField.x > 0.0) {
 			fallFoam = fallFoamPieces(vPosition, foamField.x, foamField.yz, uTime.x);
@@ -310,6 +311,38 @@ void main() {
 	vec3 faceNormal = dot(vNormal, toCamera) < 0.0 ? -vNormal : vNormal;
 	if (dot(normal, toCamera) < 0.0)
 		normal = reflect(normal, toCamera) * -1.0;
+	// The water's surface seen from below by a viewer under water is its skin alone, made from the way the surface leans
+	// and the line of sight and nothing else. It is drawn here, as soon as those are known: the light on the surface, what
+	// it mirrors and its foam were all worked out for it before, further down, and then left unused.
+	bool skinOnly = fluid && lookSubmerged() && !(dot(vNormal, toCamera) > 0.0);
+	if (skinOnly) {
+		// The water's surface from below. Light from the air comes in only within a cone about the straight-up: outside
+		// it the surface is a mirror of the water under it (the light cannot get out, so none gets in). So overhead
+		// there is a round window on the sky, its edge wandering with the waves, and beyond it the surface is the
+		// colour of the deeper water, darker. Through the window is whatever has been drawn above the water (the sky,
+		// ice lying on the water, the land), a little green from the water's skin. (It was drawn as a surface in air
+		// is, mirroring the sky at full strength edge-on: the owner's picture of it was a white disc with a white
+		// ring round it.)
+		vec3 sight = -toCamera;
+		float bent = 1.0 - 1.33 * 1.33 * (1.0 - dot(sight, -normal) * dot(sight, -normal));
+		float window = smoothstep(0.0, 0.16, bent);
+		vec3 below = lookWaterBody(uLook.z + 9.0) * 1.15;
+		// By day the window is veiled by the water's own light and reads as its skin. By night there is next to none of
+		// that light, and the window was the sky itself, every star sharp, in a black surround: the owner, looking
+		// straight up from under water at night, saw "a hole in the surface", and asked for it to be "real dark", with
+		// "no hole, just a faint glimmer of the moon". So as the light goes the window closes, and in the dark the
+		// surface is the dark water's colour all over, but for the moon: where the line of sight, bent as it leaves the
+		// water, points at the moon, a soft light on the skin, broken up by the waves, and the fuller the moon the more.
+		float dark = 1.0 - smoothstep(LOOK_WATER_NIGHT, 0.30, lookWaterLight());
+		vec3 skin = mix(below, vec3(0.50, 0.80, 0.80) * lookWaterLight(), window);
+		if (dark > 0.0) {
+			vec3 out_ = refract(sight, normal, 1.33);
+			float towards = max(dot(out_, uSunDirection.xyz), 0.0), full = 0.25 + 0.75 * abs(1.0 - uSkyMore.x / 4.0);
+			skin += vec3(0.55, 0.64, 0.80) * (0.050 * pow(towards, 400.0) + 0.012 * pow(towards, 40.0)) * full * dark * window;
+		}
+		fragColor = vec4(lookWater(skin, vPosition) + screenGrain(), 1.0 - mix(0.86, 0.0, dark) * window);
+		return;
+	}
 #ifdef LIVING_WATER
 	if ((vLiving & LIVING_REFRACTION) != 0u)
 		livingBefore = normal;
@@ -513,34 +546,7 @@ void main() {
 		return;
 	}
 	if (lookSubmerged()) {
-		if (fluid) {
-			// The water's surface from below. Light from the air comes in only within a cone about the straight-up: outside
-			// it the surface is a mirror of the water under it (the light cannot get out, so none gets in). So overhead
-			// there is a round window on the sky, its edge wandering with the waves, and beyond it the surface is the
-			// colour of the deeper water, darker. Through the window is whatever has been drawn above the water (the sky,
-			// ice lying on the water, the land), a little green from the water's skin. (It was drawn as a surface in air
-			// is, mirroring the sky at full strength edge-on: the owner's picture of it was a white disc with a white
-			// ring round it.)
-			vec3 sight = -toCamera;
-			float bent = 1.0 - 1.33 * 1.33 * (1.0 - dot(sight, -normal) * dot(sight, -normal));
-			float window = smoothstep(0.0, 0.16, bent);
-			vec3 below = lookWaterBody(uLook.z + 9.0) * 1.15;
-			// By day the window is veiled by the water's own light and reads as its skin. By night there is next to none of
-			// that light, and the window was the sky itself, every star sharp, in a black surround: the owner, looking
-			// straight up from under water at night, saw "a hole in the surface", and asked for it to be "real dark", with
-			// "no hole, just a faint glimmer of the moon". So as the light goes the window closes, and in the dark the
-			// surface is the dark water's colour all over, but for the moon: where the line of sight, bent as it leaves the
-			// water, points at the moon, a soft light on the skin, broken up by the waves, and the fuller the moon the more.
-			float dark = 1.0 - smoothstep(LOOK_WATER_NIGHT, 0.30, lookWaterLight());
-			vec3 skin = mix(below, vec3(0.50, 0.80, 0.80) * lookWaterLight(), window);
-			if (dark > 0.0) {
-				vec3 out_ = refract(sight, normal, 1.33);
-				float towards = max(dot(out_, uSunDirection.xyz), 0.0), full = 0.25 + 0.75 * abs(1.0 - uSkyMore.x / 4.0);
-				skin += vec3(0.55, 0.64, 0.80) * (0.050 * pow(towards, 400.0) + 0.012 * pow(towards, 40.0)) * full * dark * window;
-			}
-			fragColor = vec4(lookWater(skin, vPosition) + screenGrain(), 1.0 - mix(0.86, 0.0, dark) * window);
-			return;
-		}
+		// (the water's own surface from below never comes this far: it was drawn as its skin above, skinOnly)
 		// Ice and the like seen from below, lying on the water: thick, and the light that comes through it blue-white.
 		if (vNormal.y < -0.5) {
 			picture = mix(picture, vec3(0.56, 0.78, 0.93) * lookWaterLight(), 0.4);
