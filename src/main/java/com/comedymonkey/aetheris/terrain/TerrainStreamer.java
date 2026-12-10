@@ -572,11 +572,17 @@ public final class TerrainStreamer implements AutoCloseable {
 				return false;
 			}
 		}
+		// (a section meshed again with the lights it had, as each of the 27 round a changed block is, is no change to
+		// the lights: the version stays, and nothing that follows it walks or sorts them again)
+		float[] lightsBefore = lights.get(result.section);
+		int versionBefore = lightsVersion;
 		release(result.section);
 		if (mesh.lights() != null) {
 			lights.put(result.section, mesh.lights());
 			lightsVersion++;
 		}
+		if (java.util.Arrays.equals(lightsBefore, mesh.lights()))
+			lightsVersion = versionBefore;
 		float[] marks = opaque == null ? null : result.marks;
 		if (marks != null)
 			bending.put(result.section, marks);
