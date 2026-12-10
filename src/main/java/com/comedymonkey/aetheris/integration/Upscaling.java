@@ -252,10 +252,11 @@ final class Upscaling {
 	 * @param scene    the float scene to read in place of the frame's colour (review SH15), or null
 	 * @param surfaces what ray reconstruction is told of the surfaces, for it in DLSS's place; null for DLSS
 	 * @param made  where the finished picture in floats DLSS made from the float scene is put, at [0]
+	 * @param own   whether that picture will be drawn into (Upscaler.dlssOutput): the light ray reconstruction made is finished in it
 	 */
-	private boolean dlssFrame(Engine engine, Upscaler.Frame frame, GpuTexture scene, Upscaler.Surfaces surfaces, GpuTexture[] made) {
+	private boolean dlssFrame(Engine engine, Upscaler.Frame frame, GpuTexture scene, Upscaler.Surfaces surfaces, GpuTexture[] made, boolean own) {
 		try {
-			made[0] = dlss.frame(engine.upscaler(), frame, scene, surfaces);
+			made[0] = dlss.frame(engine.upscaler(), frame, scene, surfaces, own);
 			return true;
 		} catch (RuntimeException | Error e) {
 			dlssRefused = "it failed while running: " + e;
@@ -340,7 +341,7 @@ final class Upscaling {
 				if (byDlss) {
 					WholeFrame.enter(WholeFrame.DLSS);
 					GpuTexture[] made = new GpuTexture[1];
-					dlssRan = dlssFrame(engine, frame, scene, surfaces, made);
+					dlssRan = dlssFrame(engine, frame, scene, surfaces, made, light);
 					finished = made[0];
 					// (the light it made finished at the window's size: bloom's glow, then the fit)
 					if (dlssRan && light && finished != null)

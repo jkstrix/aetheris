@@ -312,6 +312,26 @@ public final class Upscaler implements AutoCloseable {
 	 * @return the finished picture; null when the window's colour was written
 	 */
 	public GpuTexture dlssOutput(GpuTexture upscaled, long outputHandle, boolean toFinished) {
+		return dlssOutput(upscaled, outputHandle, toFinished, true);
+	}
+
+	/**
+	 * As {@link #dlssOutput(GpuTexture, long, boolean)}, or, where the finished picture need not be one that may be drawn
+	 * into, with no copy at all: what DLSS made is itself returned as the finished picture, as the temporal upscaler's
+	 * history is ({@link #temporal(Frame, GpuTexture, boolean)}). It is Vulkan's picture, which the next frame's DLSS writes
+	 * again, and must not be drawn into ({@link #isHistory} says so of it); what reads the finished picture reads the same
+	 * numbers at the same pixels the copy of it held (util/copy.frag copied texel for texel, into the same format).
+	 *
+	 * @param own whether the picture returned is to be one that may be drawn into (the finishing of ray reconstruction's
+	 *            light draws into it): what DLSS made is then copied into the finished picture as before
+	 */
+	public GpuTexture dlssOutput(GpuTexture upscaled, long outputHandle, boolean toFinished, boolean own) {
+		borrowed = null;
+		if (toFinished && !own) {
+			borrowed = upscaled;
+			timings.end(DLSS);
+			return upscaled;
+		}
 		GpuFramebuffer into;
 		if (toFinished) {
 			ensureFinished(upscaled.width(), upscaled.height());
@@ -352,10 +372,17 @@ public final class Upscaler implements AutoCloseable {
 		return finished;
 	}
 
-	/** Whether a picture is one of the temporal upscaler's history, which its next frame reads, so is not to be drawn into. */
+	/**
+	 * Whether a picture is one of the temporal upscaler's history, which its next frame reads, so is not to be drawn into;
+	 * or what DLSS made, given out as the finished picture with no copy ({@link #dlssOutput(GpuTexture, long, boolean,
+	 * boolean)}), which is Vulkan's to write and not to be drawn into either.
+	 */
 	public boolean isHistory(GpuTexture picture) {
-		return picture != null && (picture == history[0] || picture == history[1]);
+		return picture != null && (picture == history[0] || picture == history[1] || picture == borrowed);
 	}
+
+	/** What DLSS made, where the last {@link #dlssOutput} gave it out as the finished picture itself; null otherwise. */
+	private GpuTexture borrowed;
 
 	/**
 	 * The float scene (review SH15) stretched smoothly up to the window's size into the finished picture in floats, which
