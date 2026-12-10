@@ -35,6 +35,8 @@ neoForge {
             else programArguments.addAll('--quickPlaySingleplayer', (project.findProperty('world') ?: 'New World').toString())
             // -PdevProps=name=value,name=value: system properties given at the start, as for runClient (e.g. aetheris.vanillaMenus=true)
             if (project.hasProperty('devProps')) project.property('devProps').toString().split(',').each { def kv = it.trim().split('=', 2); if (kv.length == 2) systemProperty kv[0], kv[1] }
+            // -PdevNewWorld makes that world, creative and with a fixed seed, where the machine has none of the name (DevNewWorld)
+            if (project.hasProperty('devNewWorld')) systemProperty 'aetheris.devNewWorld', (project.findProperty('world') ?: 'New World').toString()
             // -PdevShots saves a screenshot from the engine and one from vanilla, for comparing (DevScreenshots)
             if (project.hasProperty('devShots')) systemProperty 'aetheris.devScreenshots', 'true'
             // -PdevTime=3000 sets the time of day before those screenshots, so the sun is where the comparison needs it
@@ -245,8 +247,9 @@ dependencies {
     // tracer's shader (trace.TraceShaderTest) and hold the shipped SPIR-V to what it makes (gfx.vk.ShippedSpirvTest).
     implementation(lwjglShaderc) { transitive = false }
     additionalRuntimeClasspath(lwjglShaderc) { transitive = false }
-    additionalRuntimeClasspath("${lwjglShaderc}:natives-windows") { transitive = false }
-    testRuntimeOnly("${lwjglShaderc}:natives-windows") { transitive = false }
+    // (its natives for the machine the build runs on: Windows, or a Mac for the OpenGL 4.1 device's dev runs and tests)
+    additionalRuntimeClasspath("${lwjglShaderc}:${buildMachineNatives}") { transitive = false }
+    testRuntimeOnly("${lwjglShaderc}:${buildMachineNatives}") { transitive = false }
     // (and for the build itself, on whatever machine it runs on)
     spirvTool("org.lwjgl:lwjgl:${lwjglVersion}:${buildMachineNatives}") { transitive = false }
     spirvTool("${lwjglShaderc}:${buildMachineNatives}") { transitive = false }

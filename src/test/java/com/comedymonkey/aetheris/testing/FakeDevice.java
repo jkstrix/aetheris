@@ -86,12 +86,51 @@ public final class FakeDevice implements GfxDevice {
 		return open.values().stream().sorted().toList();
 	}
 
+	/**
+	 * What has been asked of this device that OpenGL 4.1 (all a Mac has) cannot do, each as "kind: label", whatever
+	 * {@link #capabilities()} says: compute programs and dispatches, storage buffers bound to a draw, draws whose count
+	 * is read on the GPU, and more than {@link #SAMPLERS_41} textures in one draw.
+	 */
+	public final java.util.SortedSet<String> beyond41 = new java.util.TreeSet<>();
+	/**
+	 * Buffers that stay mapped, by label. OpenGL 4.1 has none, but a device can stand in for one with memory of its own
+	 * that it sends at {@link #flushMapped} or fetches after a fence, so these are kept apart from {@link #beyond41}.
+	 */
+	public final java.util.SortedSet<String> mapped41 = new java.util.TreeSet<>();
+	/** How many textures one shader stage may read in OpenGL 4.1 on a Mac. */
+	public static final int SAMPLERS_41 = 16;
+
+	/** A device that reports what a Mac's OpenGL 4.1 has: no compute, no counted draws, no mapped buffers, no draw parameters. */
+	public static FakeDevice like41(MemoryBudget budget) {
+		FakeDevice device = new FakeDevice(budget);
+		device.profile = com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41;
+		device.capabilities = new Capabilities("Fake 4.1", "Test", "Fake Mac", "4.1", false, false, false, false, false, false, true, false, false, false,
+			false, 16384, OptionalLong.empty());
+		return device;
+	}
+
+	private void drawn41(GpuProgram program, List<com.comedymonkey.aetheris.gfx.api.TextureBinding> textures, List<BufferBinding> storage) {
+		if (textures != null && textures.size() > SAMPLERS_41)
+			beyond41.add(textures.size() + " textures in a draw: " + program.label());
+		// (a device for 4.1 hands a storage buffer to the shaders as a buffer texture: nothing 4.1 lacks)
+		if (storage != null && !storage.isEmpty() && profile != com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41)
+			beyond41.add("storage buffers in a draw: " + program.label());
+	}
+
 	public FakeDevice(MemoryBudget budget) {
 		this.budget = budget;
 	}
 
 	public static Capabilities capabilities(boolean compute, OptionalLong videoMemory) {
 		return new Capabilities("Fake 1.0", "Test", "Fake Card", "1.0", true, compute, true, true, true, true, true, true, false, false, false, 16384, videoMemory);
+	}
+
+	/** What {@link #profile()} answers. */
+	public com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile profile = com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL46;
+
+	@Override
+	public com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile profile() {
+		return profile;
 	}
 
 	@Override
@@ -101,6 +140,8 @@ public final class FakeDevice implements GfxDevice {
 
 	@Override
 	public GpuBuffer createBuffer(BufferDesc desc) {
+		if (desc.usage() == BufferUsage.CPU_WRITE_PERSISTENT || desc.usage() == BufferUsage.CPU_READ_PERSISTENT)
+			mapped41.add(desc.label());
 		budget.onAllocate(desc.category(), desc.sizeBytes());
 		return new Buffer(desc);
 	}
@@ -160,6 +201,8 @@ public final class FakeDevice implements GfxDevice {
 
 	@Override
 	public GpuProgram createProgram(ProgramDesc desc) {
+		if (desc.sources().containsKey(com.comedymonkey.aetheris.gfx.api.ShaderStage.COMPUTE))
+			beyond41.add("compute program: " + desc.label());
 		return new GpuProgram() {
 			{
 				opened(this, "program " + desc.label());
@@ -345,6 +388,7 @@ public final class FakeDevice implements GfxDevice {
 	@Override
 	public void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, int groupsX, int groupsY, int groupsZ) {
 		use(program, buffers);
+		beyond41.add("compute dispatch: " + program.label());
 		ByteBuffer memory = ((Buffer) buffers.get(0).buffer()).memory;
 		for (int i = 0; i < memory.capacity() / Integer.BYTES; i++)
 			memory.putInt(i * Integer.BYTES, brokenCompute ? 0 : i * 7 + 3);
@@ -429,6 +473,7 @@ public final class FakeDevice implements GfxDevice {
 	public void dispatchCompute(GpuProgram program, List<BufferBinding> buffers, List<com.comedymonkey.aetheris.gfx.api.TextureBinding> textures,
 		List<com.comedymonkey.aetheris.gfx.api.ImageBinding> images, GpuBuffer uniforms, int groupsX, int groupsY, int groupsZ) {
 		use(program, buffers, textures, images, uniforms);
+		beyond41.add("compute dispatch: " + program.label());
 		computeDispatches++;
 		dispatches.add(new Dispatch(program.label(), List.copyOf(buffers), List.copyOf(textures), groupsX));
 	}
@@ -444,6 +489,8 @@ public final class FakeDevice implements GfxDevice {
 		List<com.comedymonkey.aetheris.gfx.api.TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms,
 		com.comedymonkey.aetheris.gfx.api.DrawState state) {
 		use(target, program, layout, vertices, indices, commands, counts, textures, storage, uniforms);
+		beyond41.add("counted draw: " + program.label());
+		drawn41(program, textures, storage);
 		countedDraws.add(new CountedDraw(vertices.label(), commandOffset, countOffset, maxCount));
 	}
 
@@ -471,6 +518,7 @@ public final class FakeDevice implements GfxDevice {
 	public void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<com.comedymonkey.aetheris.gfx.api.TextureBinding> textures,
 		GpuBuffer uniforms) {
 		use(program, target, textures, uniforms);
+		drawn41(program, textures, null);
 		fullscreenDraws++;
 	}
 
@@ -478,6 +526,7 @@ public final class FakeDevice implements GfxDevice {
 	public void drawFullscreenBlended(GpuProgram program, GpuFramebuffer target, List<com.comedymonkey.aetheris.gfx.api.TextureBinding> textures,
 		GpuBuffer uniforms) {
 		use(program, target, textures, uniforms);
+		drawn41(program, textures, null);
 		fullscreenDraws++;
 	}
 
@@ -485,6 +534,7 @@ public final class FakeDevice implements GfxDevice {
 	public void drawFullscreenDepth(GpuProgram program, GpuFramebuffer target, List<com.comedymonkey.aetheris.gfx.api.TextureBinding> textures,
 		List<BufferBinding> buffers, GpuBuffer uniforms) {
 		use(program, target, textures, buffers, uniforms);
+		drawn41(program, textures, buffers);
 		fullscreenDraws++;
 		depthDraws++;
 	}
@@ -495,6 +545,7 @@ public final class FakeDevice implements GfxDevice {
 		List<com.comedymonkey.aetheris.gfx.api.TextureBinding> textures, List<BufferBinding> storage, GpuBuffer uniforms,
 		com.comedymonkey.aetheris.gfx.api.DrawState state) {
 		use(target, program, layout, vertices, indices, commands, textures, storage, uniforms);
+		drawn41(program, textures, storage);
 		ByteBuffer memory = ((Buffer) commands).memory;
 		int[][] read = new int[commandCount][5];
 		for (int i = 0; i < commandCount; i++)

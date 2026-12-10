@@ -424,6 +424,11 @@ public final class Gl46Device implements GfxDevice {
 	private static final int[] SCOPE_UNITS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
 
 	private final java.nio.ByteBuffer clearMask = java.nio.ByteBuffer.allocateDirect(4);
+	/**
+	 * Where the driver writes the colour mask for a saved state to take (SavedState.colorMask): one for the device, read
+	 * from at once, where each saved state made a direct buffer of its own, some thirty a frame.
+	 */
+	private final java.nio.ByteBuffer maskRead = java.nio.ByteBuffer.allocateDirect(4);
 	private final float[] clearValue = new float[4];
 
 	/** The scope in progress, whose saved state every call inside it shares; null outside one. */
@@ -461,7 +466,8 @@ public final class Gl46Device implements GfxDevice {
 		private int cullMode;
 		private final int frontFace = GL11.glGetInteger(GL11.GL_FRONT_FACE),
 			blendColor = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_RGB), blendAlpha = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_ALPHA);
-		private final java.nio.ByteBuffer colorMask = java.nio.ByteBuffer.allocateDirect(4);
+		/** Which of red, green, blue and alpha are written, a bit each from 1 (read through the device's one buffer, maskRead). */
+		private int colorMask;
 		// the uniform block the engine's programs read is bound at point 0, which another mod may be using too
 		private final int uniformPoint = GL30.glGetIntegeri(GL31.GL_UNIFORM_BUFFER_BINDING, 0), uniformGeneral = GL11.glGetInteger(GL31.GL_UNIFORM_BUFFER_BINDING);
 
@@ -519,7 +525,8 @@ public final class Gl46Device implements GfxDevice {
 				scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
 				offset = GL11.glIsEnabled(GL11.GL_POLYGON_OFFSET_FILL);
 				cullMode = GL11.glGetInteger(GL11.GL_CULL_FACE_MODE);
-				GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, colorMask);
+				GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, maskRead);
+				colorMask = (maskRead.get(0) != 0 ? 1 : 0) | (maskRead.get(1) != 0 ? 2 : 0) | (maskRead.get(2) != 0 ? 4 : 0) | (maskRead.get(3) != 0 ? 8 : 0);
 				if (fromRecord)
 					for (int i = 0; i < HostStateRecord.FIRST_TEXTURE; i++)
 						if (recorded[i] != switchesAsRecorded(i)) {
@@ -544,8 +551,7 @@ public final class Gl46Device implements GfxDevice {
 			scissor = recorded[HostStateRecord.SCISSOR] != 0;
 			offset = recorded[HostStateRecord.POLYGON_OFFSET] != 0;
 			cullMode = recorded[HostStateRecord.CULL_MODE];
-			int mask = recorded[HostStateRecord.COLOR_MASK];
-			colorMask.put(0, (byte) (mask & 1)).put(1, (byte) (mask >> 1 & 1)).put(2, (byte) (mask >> 2 & 1)).put(3, (byte) (mask >> 3 & 1));
+			colorMask = recorded[HostStateRecord.COLOR_MASK] & 15;
 		}
 
 		/** One of the switches as this state holds it, numbered as a HostStateRecord numbers them. */
@@ -563,8 +569,7 @@ public final class Gl46Device implements GfxDevice {
 				case HostStateRecord.CULL_MODE -> cullMode;
 				case HostStateRecord.SCISSOR -> scissor ? 1 : 0;
 				case HostStateRecord.POLYGON_OFFSET -> offset ? 1 : 0;
-				case HostStateRecord.COLOR_MASK ->
-					(colorMask.get(0) != 0 ? 1 : 0) | (colorMask.get(1) != 0 ? 2 : 0) | (colorMask.get(2) != 0 ? 4 : 0) | (colorMask.get(3) != 0 ? 8 : 0);
+				case HostStateRecord.COLOR_MASK -> colorMask;
 				default -> unit - GL13.GL_TEXTURE0;
 			};
 		}
@@ -584,7 +589,7 @@ public final class Gl46Device implements GfxDevice {
 			real[HostStateRecord.CULL_MODE] = cullMode;
 			real[HostStateRecord.SCISSOR] = scissor ? 1 : 0;
 			real[HostStateRecord.POLYGON_OFFSET] = offset ? 1 : 0;
-			real[HostStateRecord.COLOR_MASK] = (colorMask.get(0) != 0 ? 1 : 0) | (colorMask.get(1) != 0 ? 2 : 0) | (colorMask.get(2) != 0 ? 4 : 0) | (colorMask.get(3) != 0 ? 8 : 0);
+			real[HostStateRecord.COLOR_MASK] = colorMask;
 			real[HostStateRecord.ACTIVE_UNIT] = unit - GL13.GL_TEXTURE0;
 			for (int i = 0; i < HostStateRecord.TEXTURES; i++)
 				real[HostStateRecord.FIRST_TEXTURE + i] = Integer.MIN_VALUE;
@@ -605,7 +610,7 @@ public final class Gl46Device implements GfxDevice {
 				GL11.glDisable(GL11.GL_BLEND);
 			GL14.glBlendFuncSeparate(sourceColor, targetColor, sourceAlpha, targetAlpha);
 			GL20.glBlendEquationSeparate(blendColor, blendAlpha);
-			GL11.glColorMask(colorMask.get(0) != 0, colorMask.get(1) != 0, colorMask.get(2) != 0, colorMask.get(3) != 0);
+			GL11.glColorMask((colorMask & 1) != 0, (colorMask & 2) != 0, (colorMask & 4) != 0, (colorMask & 8) != 0);
 			if (scissor)
 				GL11.glEnable(GL11.GL_SCISSOR_TEST);
 			if (stencil)
@@ -922,12 +927,18 @@ public final class Gl46Device implements GfxDevice {
 
 	@Override
 	public void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms) {
-		drawFullscreen(program, target, textures, uniforms, false);
+		drawFullscreen(program, target, textures, uniforms, false, null);
 	}
 
 	@Override
 	public void drawFullscreenBlended(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms) {
-		drawFullscreen(program, target, textures, uniforms, true);
+		drawFullscreen(program, target, textures, uniforms, true, null);
+	}
+
+	@Override
+	public void drawFullscreenWithin(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms, boolean blend, int x, int y,
+		int width, int height) {
+		drawFullscreen(program, target, textures, uniforms, blend, new int[] {x, y, width, height});
 	}
 
 	@Override
@@ -954,7 +965,8 @@ public final class Gl46Device implements GfxDevice {
 		restore(saved);
 	}
 
-	private void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms, boolean blend) {
+	/** @param within the pixels to run at, x, y, width and height, as the scissor test takes them; null for every pixel */
+	private void drawFullscreen(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms, boolean blend, int[] within) {
 		SavedState saved = save(textures, target != null);
 		if (fullscreenLayout == 0)
 			fullscreenLayout = GL45.glCreateVertexArrays();
@@ -971,12 +983,26 @@ public final class Gl46Device implements GfxDevice {
 			GL11.glDisable(GL11.GL_BLEND);
 		}
 		GL11.glDisable(GL11.GL_CULL_FACE);
+		// (the saved state has the scissor test off, and puts it back on after if the game had it on: its box is put back
+		// here, the game's own record of it being nothing the engine reads)
+		if (within != null) {
+			GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, scissorBox);
+			GL11.glEnable(GL11.GL_SCISSOR_TEST);
+			GL11.glScissor(within[0], within[1], within[2], within[3]);
+		}
 		// one triangle that covers the screen; the vertex shader makes its corners from the vertex number
 		GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+		if (within != null) {
+			GL11.glScissor(scissorBox[0], scissorBox[1], scissorBox[2], scissorBox[3]);
+			GL11.glDisable(GL11.GL_SCISSOR_TEST);
+		}
 		if (uniforms != null)
 			GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, 0);
 		restore(saved);
 	}
+
+	/** The scissor box as it was before a draw limited to a rectangle (drawFullscreenWithin). */
+	private final int[] scissorBox = new int[4];
 
 	@Override
 	public void drawIndexedIndirect(GpuFramebuffer target, GpuProgram program, GpuVertexLayout layout, GpuBuffer vertices, GpuBuffer indices,
@@ -1031,6 +1057,10 @@ public final class Gl46Device implements GfxDevice {
 			}
 			GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, run.storage().index(), id(run.storage().buffer()));
 			runPoints.set(run.storage().index());
+			if (run.more() != null) {
+				GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, run.more().index(), id(run.more().buffer()));
+				runPoints.set(run.more().index());
+			}
 			if (counts == null)
 				GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, run.commandOffset(), run.commandCount(), 20);
 			else

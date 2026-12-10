@@ -14,6 +14,11 @@ import java.util.OptionalLong;
 public interface GfxDevice extends ComputeDevice {
 	Capabilities capabilities();
 
+	/** Which of the engine's devices this is: what it must find in the card, and which self-checks it is given. */
+	default CapabilityRequirements.Profile profile() {
+		return CapabilityRequirements.Profile.GL46;
+	}
+
 	/**
 	 * A texture that already exists and belongs to someone else (Minecraft's depth buffer, another mod's target), to
 	 * attach or sample. The device reads its size and format; it never changes or deletes it.
@@ -164,6 +169,23 @@ public interface GfxDevice extends ComputeDevice {
 	void drawFullscreenBlended(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms);
 
 	/**
+	 * As {@link #drawFullscreenBlended} (blend) or {@link #drawFullscreen}, with the fragment shader run only at the pixels
+	 * inside a rectangle of the target (the scissor test), for a pass that would write nothing outside it. The triangle is
+	 * the same, so every pixel inside is drawn as without the rectangle. The target's region must be the whole of it. A
+	 * device that cannot limit a draw draws every pixel.
+	 *
+	 * @param x from the left, in pixels of the target
+	 * @param y from the bottom
+	 */
+	default void drawFullscreenWithin(GpuProgram program, GpuFramebuffer target, List<TextureBinding> textures, GpuBuffer uniforms, boolean blend, int x, int y,
+		int width, int height) {
+		if (blend)
+			drawFullscreenBlended(program, target, textures, uniforms);
+		else
+			drawFullscreen(program, target, textures, uniforms);
+	}
+
+	/**
 	 * As {@link #drawFullscreen}, but the target's depth is written: with whatever depth the program gives each pixel,
 	 * whatever was there before (a depth texture filled from numbers a shader reads, which no other call can write). The
 	 * program may read storage buffers.
@@ -201,8 +223,13 @@ public interface GfxDevice extends ComputeDevice {
 	 * @param commandOffset bytes into the commands of the run's first command
 	 * @param commandCount  how many commands the run has; with counts, the most there can be
 	 * @param countOffset   with counts, bytes into them of the run's count; otherwise unused
+	 * @param more          a second storage buffer of the run's own, or null for none (on OpenGL 4.1, the slots of the
+	 *                      sections whose quads are in that mesh buffer: terrain.TerrainStreamer.meshSlots)
 	 */
-	record IndirectRun(GpuBuffer vertices, BufferBinding storage, long commandOffset, int commandCount, long countOffset) {
+	record IndirectRun(GpuBuffer vertices, BufferBinding storage, long commandOffset, int commandCount, long countOffset, BufferBinding more) {
+		public IndirectRun(GpuBuffer vertices, BufferBinding storage, long commandOffset, int commandCount, long countOffset) {
+			this(vertices, storage, commandOffset, commandCount, countOffset, null);
+		}
 	}
 
 	/**
@@ -218,6 +245,8 @@ public interface GfxDevice extends ComputeDevice {
 		for (IndirectRun run : runs) {
 			List<BufferBinding> all = new java.util.ArrayList<>(storage);
 			all.add(run.storage());
+			if (run.more() != null)
+				all.add(run.more());
 			if (counts == null)
 				drawIndexedIndirect(target, program, layout, run.vertices(), indices, commands, run.commandOffset(), run.commandCount(), textures, all,
 					uniforms, state);

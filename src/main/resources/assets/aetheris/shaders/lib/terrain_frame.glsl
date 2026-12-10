@@ -43,7 +43,8 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	// y: how strongly water ripples (0 for still water), z: the exposure, w: the share of sky light kept as fill (see
 	// lib/lighting.glsl)
 	vec4 uTime;
-	// rgb: the colour of the sky overhead, as the game has it (uFogColor is the colour at the horizon)
+	// rgb: the colour of the sky overhead, as the game has it (uFogColor is the colour at the horizon); w: which build of
+	// the normal and specular atlases is bound, as quads' records name it (lib/terrain_vertex.glsl, terrainAtlasFill)
 	vec4 uSkyColor;
 	// x: how many light sources follow (TerrainRenderer.MAX_LIGHTS at most), y: how near a light's shadow pictures
 	// begin, in blocks, zw: the size in texels of the texture those pictures are kept in

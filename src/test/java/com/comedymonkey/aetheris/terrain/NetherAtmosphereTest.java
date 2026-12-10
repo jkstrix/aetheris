@@ -56,7 +56,13 @@ class NetherAtmosphereTest {
 	// (and RAW, the rays' passes built for DLSS Ray Reconstruction, terrain.RawRays, whose parts SteadyingTest holds to leave
 	// every pass as it was while off; and FINISH_LIGHT, util/fit.frag's finishing of what ray reconstruction made, PostChain
 	// .finishLight, which without it is the fit as it was)
-	private static final String NAMES = "(?:NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|END_[A-Z_]+|RAW|FINISH_LIGHT|LIVING_WATER|WATERFALL_FOAM|WATER_TEXELS|TEXTURE_LIGHTS|TEXTURE_GLOW_BLOOM)";
+	// (and GL41, what a file does on the device for OpenGL 4.1 alone, gfx.gl41 and shader.Glsl41: never defined for the
+	// 4.6 device, whose text is then as it was)
+	// (and NOTHING_BENDS, the lighting pass built without its bending of the picture for a frame in which nothing can bend,
+	// on OpenGL 4.1 only, TerrainRenderer.resolveStraightProgram; without it the pass is as it was)
+	// (and EVERY_PIXEL, blur/gather.frag drawing from the upscaler's history into a picture of its own, MotionBlur.gather,
+	// which writes the pixels it leaves as they are read; without it the gather is as it was)
+	private static final String NAMES = "(?:NETHER(?:_[A-Z_]+)?|AIR_WITHOUT_SUN|END_[A-Z_]+|RAW|FINISH_LIGHT|LIVING_WATER|WATERFALL_FOAM|WATER_TEXELS|TEXTURE_LIGHTS|TEXTURE_GLOW_BLOOM|GL41|EVERY_PIXEL|NOTHING_BENDS|NO_HEAT_BENDS)";
 	private static final Pattern NETHER_IF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+" + NAMES + "\\s*$"), NETHER_NAME = Pattern.compile("\\b" + NAMES + "\\b");
 	private static final Pattern OTHER_IF = Pattern.compile("^\\s*#\\s*if(def|ndef)?\\b.*$");
 	private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*$"), ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*$"),

@@ -111,7 +111,14 @@ public final class HandRelight {
 			return;
 		BlockPos at = camera.getBlockPosition();
 		try {
-			engine.terrainRenderer().relightHand(mc.level.getBrightness(LightLayer.BLOCK, at), mc.level.getBrightness(LightLayer.SKY, at));
+			// (the depth the hands were drawn into, as the main target names it now: its own, or with Veil its first-person
+			// framebuffer's; imported afresh each frame and only forgotten on closing, as MotionBlurring.handsDrawn has it)
+			com.comedymonkey.aetheris.gfx.api.GpuTexture depth = engine.device().importTexture("the hand's depth", mc.getMainRenderTarget().getDepthTextureId());
+			try {
+				engine.terrainRenderer().relightHand(mc.level.getBrightness(LightLayer.BLOCK, at), mc.level.getBrightness(LightLayer.SKY, at), depth);
+			} finally {
+				depth.close();
+			}
 		} catch (RuntimeException | Error e) {
 			controller.fail("lighting the hand", e);
 		}

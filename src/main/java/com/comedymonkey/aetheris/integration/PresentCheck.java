@@ -47,7 +47,7 @@ final class PresentCheck {
 	static boolean wanted() {
 		if (ran && !EVERY_TIME)
 			return false;
-		return Boolean.getBoolean("aetheris.devPresentCheck") || AetherisConfig.SPEC.isLoaded() && AetherisConfig.PRESENT_THROUGH_VULKAN.get();
+		return Boolean.getBoolean("aetheris.devPresentCheck") || AetherisConfig.vulkan() && AetherisConfig.PRESENT_THROUGH_VULKAN.get();
 	}
 
 	/** What was found, as lines of text. */

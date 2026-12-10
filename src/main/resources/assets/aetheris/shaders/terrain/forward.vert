@@ -26,6 +26,8 @@ flat out uint vFlags;
 flat out uint vMaterial;
 // the part of the atlas the quad shows, for the fragment shaders to read inside it (lib/within_texture.glsl)
 flat out vec4 vUvBounds;
+// whether that part is only the normal atlas's fill (bit 0) and the specular atlas's (bit 1) (lib/terrain_vertex.glsl)
+flat out uint vAtlasFill;
 // 1 at a vertex of still water's surface, 0 elsewhere: a face is still water's top when it is 1 all over
 out float vStill;
 // how open the water is at a vertex of still water's surface, 0 at the shore to 1 well out
@@ -82,6 +84,7 @@ void main() {
 	vLight = vec2(aLight) / 255.0;
 	vUv = aUv;
 	vUvBounds = terrainUvBounds();
+	vAtlasFill = terrainAtlasFill();
 	vFlags = aFlags;
 	vMaterial = aMaterial;
 #ifdef LIVING_WATER

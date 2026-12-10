@@ -13,6 +13,8 @@ public final class AetherisConfig {
 	public static final ModConfigSpec SPEC;
 
 	public static final ModConfigSpec.BooleanValue ENABLED;
+	/** Aetheris - Vulkan or Aetheris - OpenGL: whether Vulkan may be used beside OpenGL ({@link #vulkan()}). */
+	public static final ModConfigSpec.EnumValue<Backend> BACKEND;
 	public static final ModConfigSpec.BooleanValue SHOW_OVERLAY;
 	public static final ModConfigSpec.IntValue VRAM_BUDGET_MB;
 	public static final ModConfigSpec.BooleanValue GPU_DEBUG;
@@ -106,6 +108,10 @@ public final class AetherisConfig {
 			.comment("Use Aetheris. Off renders the game exactly as vanilla does.")
 			.translation("aetheris.configuration.enabled")
 			.define("enabled", true);
+		BACKEND = builder
+			.comment("Which of Aetheris's two modes draws the world. VULKAN: ray tracing, DLSS, frame generation and presenting through Vulkan may be used, where the graphics card has them. OPENGL: Vulkan is not used at all; shadows are the shadow maps and upscaling is Aetheris's own.")
+			.translation("aetheris.configuration.backend")
+			.defineEnum("backend", Backend.VULKAN);
 		SHOW_OVERLAY = builder
 			.comment("Show engine state, frame timings and memory use in the top-left corner.")
 			.translation("aetheris.configuration.showOverlay")
@@ -411,6 +417,28 @@ public final class AetherisConfig {
 	}
 
 	private AetherisConfig() {}
+
+	/**
+	 * Whether Vulkan may be used at all: the mode is Aetheris - Vulkan. The one question every user of Vulkan asks before
+	 * its own setting (the ray tracer, DLSS, presenting, frame generation, and the look at what the card offers when the
+	 * engine switches on); false until the config file has been read.
+	 */
+	public static boolean vulkan() {
+		return !Backend.GL41 && SPEC.isLoaded() && BACKEND.get() == Backend.VULKAN;
+	}
+
+	/** Whether DLSS is asked for: its setting, in a mode that may use Vulkan. */
+	public static boolean dlss() {
+		return vulkan() && DLSS.get();
+	}
+
+	/**
+	 * Whether Aetheris's own temporal upscaler is asked for: its setting, or DLSS's in a mode that may not use Vulkan,
+	 * where it stands in for DLSS at the same render scale.
+	 */
+	public static boolean temporalUpscaler() {
+		return TEMPORAL_UPSCALER.get() || DLSS.get() && !vulkan();
+	}
 
 	/** The settings as they are now; vanilla rendering until the config file has been read. */
 	public static EngineSettings settings() {

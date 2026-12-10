@@ -71,4 +71,46 @@ class StructurePlacementTest {
 		StructurePlacement.unapply(flat, 100, 100, 100, back);
 		assertEquals(0, back[0] + back[1] + back[2]);
 	}
+
+	/**
+	 * A box of a plot said to be out of reach has no point within the reach, however the plot is turned, scaled and placed:
+	 * against points of the box taken at random, each placed as a block entity's middle is.
+	 */
+	@Test
+	void aBoxSaidOutOfReachHasNoPointWithinIt() {
+		java.util.Random random = new java.util.Random(11);
+		int outOfReach = 0;
+		for (int trial = 0; trial < 4000; trial++) {
+			Quaterniond turn = new Quaterniond().rotateXYZ(random.nextDouble() * 6.3, random.nextDouble() * 6.3, random.nextDouble() * 6.3);
+			double scale = 0.25 + random.nextDouble() * 2;
+			double[] placement = StructurePlacement.ofPose(random.nextDouble() * 600 - 300, random.nextDouble() * 200, random.nextDouble() * 600 - 300, turn.x,
+				turn.y, turn.z, turn.w, 20_480_008, 72, 20_480_008, scale, scale, scale, new double[12]);
+			double lowX = 20_480_000 + random.nextInt(4) * 16, lowZ = 20_480_000 + random.nextInt(4) * 16;
+			double highX = lowX + 16 * (1 + random.nextInt(3)), highZ = lowZ + 16 * (1 + random.nextInt(3)), lowY = -64, highY = 320;
+			double cameraX = random.nextDouble() * 200 - 100, cameraY = 70, cameraZ = random.nextDouble() * 200 - 100, reach = 256;
+			if (StructurePlacement.boxMayReach(placement, lowX, lowY, lowZ, highX, highY, highZ, cameraX, cameraY, cameraZ, reach))
+				continue;
+			outOfReach++;
+			for (int point = 0; point < 64; point++) {
+				double[] at = apply(placement, lowX + random.nextDouble() * (highX - lowX), lowY + random.nextDouble() * (highY - lowY),
+					lowZ + random.nextDouble() * (highZ - lowZ));
+				double dx = at[0] - cameraX, dy = at[1] - cameraY, dz = at[2] - cameraZ;
+				org.junit.jupiter.api.Assertions.assertTrue(dx * dx + dy * dy + dz * dz > reach * reach, "trial " + trial);
+			}
+			// and its corners too
+			for (int c = 0; c < 8; c++) {
+				double[] at = apply(placement, (c & 1) == 0 ? lowX : highX, (c & 2) == 0 ? lowY : highY, (c & 4) == 0 ? lowZ : highZ);
+				double dx = at[0] - cameraX, dy = at[1] - cameraY, dz = at[2] - cameraZ;
+				org.junit.jupiter.api.Assertions.assertTrue(dx * dx + dy * dy + dz * dz > reach * reach, "trial " + trial + ", corner " + c);
+			}
+		}
+		org.junit.jupiter.api.Assertions.assertTrue(outOfReach > 100, "enough boxes out of reach to say anything: " + outOfReach);
+		// one near the camera may reach, and one with numbers that are not numbers is kept
+		double[] still = StructurePlacement.ofPose(0, 64, 0, 0, 0, 0, 1, 0, 64, 0, 1, 1, 1, new double[12]);
+		org.junit.jupiter.api.Assertions.assertTrue(StructurePlacement.boxMayReach(still, 0, 0, 0, 16, 16, 16, 300, 64, 0, 290));
+		org.junit.jupiter.api.Assertions.assertFalse(StructurePlacement.boxMayReach(still, 0, 0, 0, 16, 16, 16, 300, 64, 0, 280));
+		double[] broken = still.clone();
+		broken[3] = Double.NaN;
+		org.junit.jupiter.api.Assertions.assertTrue(StructurePlacement.boxMayReach(broken, 0, 0, 0, 16, 16, 16, 3000, 64, 0, 1));
+	}
 }

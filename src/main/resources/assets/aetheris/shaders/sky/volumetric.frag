@@ -76,6 +76,10 @@ float reaches(vec3 point, float along, vec4 nearWay, vec4 wideWay) {
 		if (max(max(abs(wide.x), abs(wide.y)), abs(wide.z)) < 0.98)
 			lit = texture(uShadowWide, wide.xyz * 0.5 + 0.5);
 	}
+	// (no cloud to ask where the map already says no light: the clouds let through 0.08 to 1, so the answer is 0 either
+	// way, as lib/lighting.glsl's sunArrives does)
+	if (lit == 0.0)
+		return 0.0;
 	return lit * cloudShadow(point);
 }
 
@@ -230,7 +234,11 @@ vec4 lampGlow(vec3 direction, float far, float eye, bool submerged, float grain)
 		count--;
 	if (count <= 0)
 		return vec4(0.0);
+#ifdef GL41
+	const bool traced = false;
+#else
 	bool traced = uEntityShadow.y > 0.5;
+#endif
 
 	LineEnd end;
 	end.read = false;

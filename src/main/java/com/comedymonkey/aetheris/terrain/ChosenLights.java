@@ -82,6 +82,16 @@ final class ChosenLights {
 	int lightCount;
 	private int gatheredVersion = -1;
 	private double gatheredX = Double.NaN, gatheredY, gatheredZ;
+	/**
+	 * What the last choosing went by, for telling a choosing that would come out as it did but for the added lights'
+	 * colours: the terrain's lights' version, whether there was a tracer, and the view; and whether, since, nothing but
+	 * the added lights' colours has changed (a Veil light that flickers or warms up). How many times the colours alone were
+	 * put in, for the tests.
+	 */
+	private int chosenTerrainVersion = -1;
+	private boolean chosenWithTracer, onlyColoursSince;
+	private final Matrix4f chosenView = new Matrix4f();
+	int recoloured;
 	final double[] lightPlace = new double[MAX_LIGHTS * 3];
 	final float[] lightLook = new float[MAX_LIGHTS * 4];
 	/**
@@ -182,6 +192,7 @@ final class ChosenLights {
 	void setCreatureLights(double[] lights) {
 		creatureLights = lights == null ? new double[0] : lights;
 		gatheredVersion = -1;
+		onlyColoursSince = false;
 	}
 
 	/**
@@ -192,6 +203,7 @@ final class ChosenLights {
 	void setExtraLights(double[] lights) {
 		extraLights = lights == null ? new double[0] : lights;
 		gatheredVersion = -1;
+		onlyColoursSince = false;
 	}
 
 	/**
@@ -205,8 +217,13 @@ final class ChosenLights {
 		double[] next = lights == null ? new double[0] : lights;
 		// (the far lamps' grid holds the added lights by their places in the list; one whose lights have only changed colour
 		// is the same list to it)
-		if (!FarLamps.samePlaces(addedLights, next))
+		if (!FarLamps.samePlaces(addedLights, next)) {
 			addedGeneration++;
+			onlyColoursSince = false;
+		}
+		// (the same array given again may have been written over in place: what changed in it is not known)
+		if (next == addedLights)
+			onlyColoursSince = false;
 		addedLights = next;
 		addedInUse = new boolean[addedLights.length / AddedLights.NUMBERS];
 		gatheredVersion = -1;
@@ -228,6 +245,7 @@ final class ChosenLights {
 			lightCount = 0;
 			lightsChosen++;
 			gatheredVersion = -1;
+			onlyColoursSince = false;
 			java.util.Arrays.fill(addedInUse, false);
 			return;
 		}
@@ -236,10 +254,25 @@ final class ChosenLights {
 		boolean turned = lightsByView && !lampsInView.stillCovers(view.viewProjection());
 		if (terrain.lightsVersion() == gatheredVersion && dx * dx + dy * dy + dz * dz < 4 && !turned)
 			return;
+		// Only the added lights' colours have changed since the last choosing, and it would be made from the same place, the
+		// same terrain lights, the same view and the same tracer: the same lights would be taken, in the same order, with the
+		// same places and grid. Only their colours are put in.
+		if (onlyColoursSince && terrain.lightsVersion() == chosenTerrainVersion && view.cameraX() == gatheredX && view.cameraY() == gatheredY
+			&& view.cameraZ() == gatheredZ && tracer == chosenWithTracer && !turned && (!lightsByView || chosenView.equals(view.viewProjection(), 0f))) {
+			recolour();
+			gatheredVersion = chosenTerrainVersion;
+			lightsChosen++;
+			recoloured++;
+			return;
+		}
 		gatheredVersion = terrain.lightsVersion();
 		gatheredX = view.cameraX();
 		gatheredY = view.cameraY();
 		gatheredZ = view.cameraZ();
+		chosenTerrainVersion = gatheredVersion;
+		chosenWithTracer = tracer;
+		chosenView.set(view.viewProjection());
+		onlyColoursSince = true;
 		candidateCount = 0;
 		double kx = gatheredX - terrainLightsX, ky = gatheredY - terrainLightsY, kz = gatheredZ - terrainLightsZ;
 		if (terrain.lightsVersion() != terrainLightsVersion || kx * kx + ky * ky + kz * kz > TERRAIN_SLACK * TERRAIN_SLACK) {
@@ -322,6 +355,33 @@ final class ChosenLights {
 		gridZ = cornerZ;
 		assignPlaces(settings);
 		sortLightsIntoCells();
+	}
+
+	/**
+	 * Puts the added lights' colours, as they are now, into the lights chosen and those chosen among, which are otherwise
+	 * as the last choosing left them; and says again which added lights are in use (their list is a new one).
+	 */
+	private void recolour() {
+		for (int i = 0; i < candidateCount; i++) {
+			double[] candidate = lightCandidates[i];
+			int added = (int) candidate[8];
+			if (added < 0 || (added + 1) * AddedLights.NUMBERS > addedLights.length)
+				continue;
+			int at = added * AddedLights.NUMBERS;
+			candidate[5] = addedLights[at + 4];
+			candidate[6] = addedLights[at + 5];
+			candidate[7] = addedLights[at + 6];
+		}
+		java.util.Arrays.fill(addedInUse, false);
+		for (int i = 0; i < lightCount; i++) {
+			double[] candidate = lightCandidates[i];
+			int added = (int) candidate[8];
+			if (added >= 0 && added < addedInUse.length)
+				addedInUse[added] = true;
+			lightLook[i * 4 + 1] = (float) candidate[5];
+			lightLook[i * 4 + 2] = (float) candidate[6];
+			lightLook[i * 4 + 3] = (float) candidate[7];
+		}
 	}
 
 	/**

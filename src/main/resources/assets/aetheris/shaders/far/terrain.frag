@@ -19,9 +19,14 @@ layout(early_fragment_tests) in;
 
 // Which chunks the game's own terrain is drawn for, a bit a chunk, 128 chunks by 128, each chunk at its own
 // coordinates' lowest seven bits (far/render/FarTerrainRenderer).
+#ifdef GL41
+// (OpenGL 4.1: read as a buffer texture, four of its words a texel)
+layout(binding = 53) uniform usamplerBuffer farCover41;
+#else
 layout(std430, binding = 5) readonly buffer FarCover {
 	uint farCover[512];
 };
+#endif
 
 in vec3 vPosition;
 in vec2 vCorner;
@@ -37,7 +42,11 @@ uvec4 vCells;
 
 // The quad and the patch taken apart, once a fragment.
 void takeApart() {
+#ifdef GL41
+	FarPatch drawn = farPatch41(int(vPatch));
+#else
 	FarPatch drawn = farPatches[vPatch];
+#endif
 	uvec4 quad = vQuad;
 	uint face = quad.x >> 25 & 7u;
 	vNormal = FAR_NORMALS[min(face, 5u)];
@@ -66,7 +75,11 @@ const uint WATER = 1u, FOLIAGE = 2u, SNOW = 4u;
 bool covered(vec2 place) {
 	ivec2 chunk = (ivec2(floor(place)) + uCameraBlock.xz) >> 4 & 127;
 	int bit = chunk.y * 128 + chunk.x;
+#ifdef GL41
+	return (texelFetch(farCover41, bit >> 7)[bit >> 5 & 3] >> (bit & 31) & 1u) != 0u;
+#else
 	return (farCover[bit >> 5] >> (bit & 31) & 1u) != 0u;
+#endif
 }
 
 float grainHash(vec3 cell) {

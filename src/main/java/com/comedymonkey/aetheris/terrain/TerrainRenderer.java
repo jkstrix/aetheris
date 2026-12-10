@@ -36,6 +36,7 @@ import com.comedymonkey.aetheris.gfx.api.VertexLayoutDesc.Attribute;
 import com.comedymonkey.aetheris.gfx.api.VertexLayoutDesc.ComponentType;
 import com.comedymonkey.aetheris.gfx.api.VertexLayoutDesc.Conversion;
 import com.comedymonkey.aetheris.gfx.buffers.GeometryArena;
+import com.comedymonkey.aetheris.material.AtlasFill;
 import com.comedymonkey.aetheris.material.AtlasImage;
 import com.comedymonkey.aetheris.material.PbrAtlases;
 import com.comedymonkey.aetheris.memory.MemoryCategory;
@@ -331,7 +332,7 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * The culling pass for one face of one light's shadow pictures, whose lists are filled again for each (the passes before
 	 * it are the view's two and the sun's two maps: CulledLists).
 	 */
-	private static final int LIGHT_LIST = 4;
+	private static final int LIGHT_LIST = CulledLists.LIGHT_PASS;
 	/** How bright the picture is made before it is fitted to the screen: under a full sun, and with no sun at all. */
 	private static final float EXPOSURE_DAY = 0.62f, EXPOSURE_NIGHT = 1.0f;
 	/**
@@ -435,6 +436,20 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	/** A pass's defines with SCENE_FLOAT added: those of the variant the float scene draws with (SCENE_FLOAT). */
+	/** The lighting pass's defines with NOTHING_BENDS added: those of its variant that bends nothing (resolveStraightProgram). */
+	static Map<String, String> withNothingBent(Map<String, String> defines) {
+		Map<String, String> more = new java.util.HashMap<>(defines);
+		more.put("NOTHING_BENDS", "");
+		return Map.copyOf(more);
+	}
+
+	/** The lighting pass's defines with NO_HEAT_BENDS added: those of its variant in which no heat bends (resolveNoHeatProgram). */
+	static Map<String, String> withNoHeatBent(Map<String, String> defines) {
+		Map<String, String> more = new java.util.HashMap<>(defines);
+		more.put("NO_HEAT_BENDS", "");
+		return Map.copyOf(more);
+	}
+
 	static Map<String, String> withSceneFloat(Map<String, String> defines) {
 		Map<String, String> more = new java.util.HashMap<>(defines);
 		more.put("SCENE_FLOAT", "");
@@ -480,10 +495,29 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * as it is kept in that stage.
 	 */
 	static Map<String, String> forwardSceneDefines(Map<String, String> defines) {
-		if (!SCENE_LIGHT || SCENE_LIGHT_GLASS)
+		return forwardSceneDefines(defines, com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL46);
+	}
+
+	/** As {@link #forwardSceneDefines(Map)}, for a device of this kind (see {@link #forwardSceneLightDefines}). */
+	static Map<String, String> forwardSceneDefines(Map<String, String> defines, com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile profile) {
+		if (!SCENE_LIGHT)
 			return withScene(defines);
-		Map<String, String> more = new java.util.HashMap<>(withSceneLight(defines));
+		if (SCENE_LIGHT_GLASS)
+			return forwardSceneLightDefines(defines, profile);
+		Map<String, String> more = new java.util.HashMap<>(forwardSceneLightDefines(defines, profile));
 		more.put("SCENE_GLASS_FINISHED", "");
+		return Map.copyOf(more);
+	}
+
+	/**
+	 * The blended pass's defines for the float scene holding light. On a device for OpenGL 4.1 with LOOK_UNGRADE_EXACT:
+	 * a Mac lets one stage read 16 textures, this pass reads 16 before the look's table, and so there it undoes the look's
+	 * grade by the sums the table was filled from (as every pass does with {@code -Daetheris.lookTable=false}).
+	 */
+	static Map<String, String> forwardSceneLightDefines(Map<String, String> defines, com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile profile) {
+		Map<String, String> more = new java.util.HashMap<>(withSceneLight(defines));
+		if (profile == com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41)
+			more.put("LOOK_UNGRADE_EXACT", "");
 		return Map.copyOf(more);
 	}
 	/** The order the blended pass draws in, farthest first: what farthestOrder gives, without moving the items (TerrainTest). */
@@ -493,6 +527,11 @@ public final class TerrainRenderer implements AutoCloseable {
 	private final TerrainStreamer terrain;
 	private final GpuProgram forwardProgram, gbufferProgram, gbufferPlainProgram, resolveProgram, cullProgram, pyramidProgram, shadowProgram, skyProgram,
 		cloudsProgram, volumetricProgram, blitProgram;
+	/**
+	 * The shadow pictures' program for the quads no fragment of which is thrown away (the first kind of drawCulled and
+	 * drawListed): terrain/shadow.frag built without its discard and its read of the atlas, the depth it writes the same.
+	 */
+	private final GpuProgram shadowPlainProgram;
 	/**
 	 * The half-size light in the air laid over the frame with regard to depth (review SH17; sky/air_over.frag), in place of
 	 * the plain stretch: each of the four half-size pixels round a full-size one counts as the stretch counts it, only as far
@@ -532,6 +571,21 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * the sky, the clouds and the light in the air. Null while the switch is off.
 	 */
 	private final GpuProgram forwardSceneProgram, resolveSceneProgram, skySceneProgram, cloudsSceneProgram, volumetricSceneProgram;
+	/**
+	 * The lighting pass built without its bending of the picture (NOTHING_BENDS: the heat over lava, and what is seen beside
+	 * a portal), and the same for the float scene; on the device for OpenGL 4.1 only, null elsewhere. Drawn with in a frame
+	 * in which nothing can bend ({@link #findBending} found both regions empty), where the usual pass would bend nothing
+	 * either: the picture is the same to the bit. Why it is built at all: a Mac's driver spends the time of that part of
+	 * the shader on every pixel whether or not the pixel takes it (measured on an Apple M5, 1708x960, plain ground filling
+	 * the screen: 56 frames a second with it, 79 without).
+	 */
+	private final GpuProgram resolveStraightProgram, resolveSceneStraightProgram;
+	/**
+	 * And built without the heat's bending alone (NO_HEAT_BENDS), for a frame in which no heat can bend but a portal may:
+	 * which is every frame without lava in view while the look is on and a texture's specular map gives light, since the
+	 * portals' region is then the whole screen (Bending). Likewise on OpenGL 4.1 only, and the same picture to the bit.
+	 */
+	private final GpuProgram resolveNoHeatProgram, resolveSceneNoHeatProgram;
 	/** The float scene fitted to the game's frame, with the screen's grain (util/fit.frag); null while the switch is off. */
 	private final GpuProgram fitProgram;
 	/**
@@ -586,11 +640,23 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * On by default; {@code -Daetheris.cloudPattern=false} works the pattern out at each cell as before. Read once.
 	 */
 	static final boolean CLOUD_PATTERN = Boolean.parseBoolean(System.getProperty("aetheris.cloudPattern", "true"));
-	/** The clouds' pass as it was, working out the pattern at each cell (when CLOUD_PATTERN is off; else null), and the pass that makes the texture. */
-	private final GpuProgram cloudsHashedProgram, cloudPatternProgram;
+	/**
+	 * Whether the clouds' walk by cells passes through a square of 4 by 4 cells with no cloud without reading each cell's
+	 * drifts (sky/cloud_squares.frag, sky/clouds.frag): the greatest of the pattern in each square is made once from the
+	 * pattern's texture, and where even that is under the frame's threshold no cell of the square is cloud, as each cell's
+	 * own test would find. The walk still goes cell by cell by the same sums, so it meets the next cloud at the same place
+	 * and by the same face: the same clouds. 16 KB more, with CLOUD_PATTERN only. On by default;
+	 * {@code -Daetheris.cloudSquares=false} reads every cell as before, for timing it both ways. Read once.
+	 */
+	static final boolean CLOUD_SQUARES = CLOUD_PATTERN && Boolean.parseBoolean(System.getProperty("aetheris.cloudSquares", "true"));
+	/** The clouds' pass as it was, working out the pattern at each cell (when CLOUD_PATTERN is off; else null), and the passes that make the textures. */
+	private final GpuProgram cloudsHashedProgram, cloudPatternProgram, cloudSquaresProgram;
 	/** The clouds' pattern of drifts at each cell (CLOUD_PATTERN), and the framebuffer it is made in, once; null until then. */
 	private GpuTexture cloudPattern;
 	private GpuFramebuffer cloudPatternTarget;
+	/** The greatest of the pattern in each square of cells (CLOUD_SQUARES), and the framebuffer it is made in, once; null until then. */
+	private GpuTexture cloudSquares;
+	private GpuFramebuffer cloudSquaresTarget;
 	private final GpuSampler atlasSampler, lightmapSampler, layerSampler, shadowSampler;
 	/** The frame's numbers (lib/terrain_frame.glsl's TerrainFrame), and the buffer they are sent in, bound to every pass. */
 	private final FrameUniforms block;
@@ -718,6 +784,20 @@ public final class TerrainRenderer implements AutoCloseable {
 	private boolean texturesLend;
 	private long pbrVersion = -1;
 	private int pbrNormals, pbrSpeculars, pbrTextures;
+	/**
+	 * Whether a quad whose texture lies wholly where the normal atlas, or the specular atlas, holds only its fill is drawn
+	 * without reading that atlas, the fill put in instead (material.AtlasFill, marked in its record as it is meshed;
+	 * terrain/gbuffer.frag, terrain/forward.frag, trace/seethrough.frag): the same numbers, without the reading. On by
+	 * default; {@code -Daetheris.atlasFillRead=true} reads both atlases for every quad as before, for timing it both ways.
+	 * Read once; told to the shaders by the build of the atlases bound, or by a build no mark can name.
+	 */
+	static final boolean ATLAS_FILL_UNREAD = !Boolean.parseBoolean(System.getProperty("aetheris.atlasFillRead", "false"));
+
+	/** The build of the normal and specular atlases bound, as quads' marks name it (uSkyColor.w), or one no mark names. */
+	private float atlasFillBuild() {
+		long mask = (1L << AtlasFill.VERSION_BITS) - 1;
+		return ATLAS_FILL_UNREAD && pbrVersion >= 0 ? pbrVersion & mask : mask + 1;
+	}
 	/** Whether a texture's specular map gives off light anywhere (PbrAtlases.anyGlow): see Bending. */
 	private boolean specularGlows;
 	/**
@@ -943,7 +1023,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.resolveProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve", GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, resolveDefines()).source()));
 		// (and in the Nether with its atmosphere, built the first time the setting is on: NetherAtmosphere)
-		String[] resolveNether = NetherAtmosphere.resolveParts();
+		String[] resolveNether = NetherAtmosphere.resolveParts(device.profile());
 		nether.register(resolveProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, Nether",
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(resolveDefines(), resolveNether)).source())));
@@ -952,6 +1032,34 @@ public final class TerrainRenderer implements AutoCloseable {
 		end.register(resolveProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, End",
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 			GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(resolveDefines(), resolveEnd)).source())));
+		// (and the three again without the bending, for OpenGL 4.1: resolveStraightProgram)
+		boolean straight = device.profile() == com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41;
+		if (straight) {
+			this.resolveStraightProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, nothing bent",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, withNothingBent(resolveDefines())).source()));
+			nether.register(resolveStraightProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, nothing bent, Nether",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withNothingBent(resolveDefines()), resolveNether)).source())));
+			end.register(resolveStraightProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, nothing bent, End",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withNothingBent(resolveDefines()), resolveEnd)).source())));
+		} else {
+			this.resolveStraightProgram = null;
+		}
+		if (straight) {
+			this.resolveNoHeatProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, no heat bent",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, withNoHeatBent(resolveDefines())).source()));
+			nether.register(resolveNoHeatProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, no heat bent, Nether",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withNoHeatBent(resolveDefines()), resolveNether)).source())));
+			end.register(resolveNoHeatProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, no heat bent, End",
+				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+				GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withNoHeatBent(resolveDefines()), resolveEnd)).source())));
+		} else {
+			this.resolveNoHeatProgram = null;
+		}
 		this.skyProgram = device.createProgram(ProgramDesc.graphics("sky/sky", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("sky/sky.frag", shaders, skyDefines(Map.of())).source()));
 		// (and the End's sky, in the End with its atmosphere, drawn whole: EndAtmosphere)
@@ -959,12 +1067,14 @@ public final class TerrainRenderer implements AutoCloseable {
 		end.register(skyProgram, skyEnd, () -> device.createProgram(ProgramDesc.graphics("sky/sky, End",
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
 			GlslPreprocessor.process("sky/sky.frag", shaders, EndAtmosphere.defines(skyDefines(Map.of()), skyEnd)).source())));
-		this.cloudsProgram = program(shaders, "sky/clouds", "lib/fullscreen.vert", "sky/clouds.frag");
+		this.cloudsProgram = device.createProgram(ProgramDesc.graphics("sky/clouds", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
+			GlslPreprocessor.process("sky/clouds.frag", shaders, cloudDefines()).source()));
 		this.volumetricProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("sky/volumetric.frag", shaders, airDefines()).source()));
 		this.blitProgram = program(shaders, "util/blit", "lib/fullscreen.vert", "util/blit.frag");
 		this.airOverProgram = program(shaders, "sky/air over", "lib/fullscreen.vert", "sky/air_over.frag");
 		this.cloudPatternProgram = CLOUD_PATTERN ? program(shaders, "sky/cloud pattern", "lib/fullscreen.vert", "sky/cloud_pattern.frag") : null;
+		this.cloudSquaresProgram = CLOUD_SQUARES ? program(shaders, "sky/cloud squares", "lib/fullscreen.vert", "sky/cloud_squares.frag") : null;
 		this.cloudsHashedProgram = CLOUD_PATTERN ? null : device.createProgram(ProgramDesc.graphics("sky/clouds, hashed",
 			GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(), GlslPreprocessor.process("sky/clouds.frag", shaders, Map.of("CLOUDS_HASHED", "")).source()));
 		this.cullProgram = device.createProgram(ProgramDesc.compute("cull/sections",
@@ -974,6 +1084,11 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.shadowProgram = device.createProgram(ProgramDesc.graphics("terrain/shadow",
 			GlslPreprocessor.process("terrain/shadow.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
 			GlslPreprocessor.process("terrain/shadow.frag", shaders, Map.of()).source()));
+		// the same, built without discard, for the quads with no holes (none has FLAG_CUTOUT, so the shader above throws
+		// none of their fragments away): no atlas read, and the map's depth can be tested before it runs
+		this.shadowPlainProgram = device.createProgram(ProgramDesc.graphics("terrain/shadow, plain",
+			GlslPreprocessor.process("terrain/shadow.vert", shaders, Map.of("SECTION_TABLE", "")).source(),
+			GlslPreprocessor.process("terrain/shadow.frag", shaders, Map.of("NO_DISCARD", "")).source()));
 		if (SCENE_FLOAT) {
 			// (each built as the one above it is, with SCENE_FLOAT added)
 			String fullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source();
@@ -981,7 +1096,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			// laid over the float scene by a pass of its own)
 			this.forwardSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/forward, float scene",
 				GlslPreprocessor.process("terrain/forward.vert", shaders, withLivingWater(Map.of())).source(),
-				GlslPreprocessor.process("terrain/forward.frag", shaders, forwardSceneDefines(withLivingWater(forwardDefines()))).source()));
+				GlslPreprocessor.process("terrain/forward.frag", shaders, forwardSceneDefines(withLivingWater(forwardDefines()), device.profile())).source()));
 			this.resolveSceneProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, withScene(resolveDefines())).source()));
@@ -990,20 +1105,46 @@ public final class TerrainRenderer implements AutoCloseable {
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withScene(resolveDefines()), resolveNether)).source())));
 			nether.register(forwardSceneProgram, netherLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, float scene, Nether",
 				GlslPreprocessor.process("terrain/forward.vert", shaders, withLivingWater(NetherAtmosphere.defines(Map.of()))).source(),
-				GlslPreprocessor.process("terrain/forward.frag", shaders, NetherAtmosphere.defines(forwardSceneDefines(withLivingWater(forwardDefines())), netherLighting)).source())));
+				GlslPreprocessor.process("terrain/forward.frag", shaders, NetherAtmosphere.defines(forwardSceneDefines(withLivingWater(forwardDefines()), device.profile()), netherLighting)).source())));
 			end.register(forwardSceneProgram, endLighting, () -> device.createProgram(ProgramDesc.graphics("terrain/forward, float scene, End",
 				GlslPreprocessor.process("terrain/forward.vert", shaders, withLivingWater(EndAtmosphere.defines(Map.of()))).source(),
-				GlslPreprocessor.process("terrain/forward.frag", shaders, EndAtmosphere.defines(forwardSceneDefines(withLivingWater(forwardDefines())), endLighting)).source())));
+				GlslPreprocessor.process("terrain/forward.frag", shaders, EndAtmosphere.defines(forwardSceneDefines(withLivingWater(forwardDefines()), device.profile()), endLighting)).source())));
 			end.register(resolveSceneProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, End",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
 				GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withScene(resolveDefines()), resolveEnd)).source())));
+			if (straight) {
+				this.resolveSceneStraightProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, nothing bent",
+					GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
+					GlslPreprocessor.process("terrain/resolve.frag", shaders, withNothingBent(withScene(resolveDefines()))).source()));
+				nether.register(resolveSceneStraightProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, nothing bent, Nether",
+					GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+					GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withNothingBent(withScene(resolveDefines())), resolveNether)).source())));
+				end.register(resolveSceneStraightProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, nothing bent, End",
+					GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+					GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withNothingBent(withScene(resolveDefines())), resolveEnd)).source())));
+			} else {
+				this.resolveSceneStraightProgram = null;
+			}
+			if (straight) {
+				this.resolveSceneNoHeatProgram = device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, no heat bent",
+					GlslPreprocessor.process("lib/fullscreen.vert", shaders, LIGHTING_TRIANGLE).source(),
+					GlslPreprocessor.process("terrain/resolve.frag", shaders, withNoHeatBent(withScene(resolveDefines()))).source()));
+				nether.register(resolveSceneNoHeatProgram, resolveNether, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, no heat bent, Nether",
+					GlslPreprocessor.process("lib/fullscreen.vert", shaders, NetherAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+					GlslPreprocessor.process("terrain/resolve.frag", shaders, NetherAtmosphere.defines(withNoHeatBent(withScene(resolveDefines())), resolveNether)).source())));
+				end.register(resolveSceneNoHeatProgram, resolveEnd, () -> device.createProgram(ProgramDesc.graphics("terrain/resolve, float scene, no heat bent, End",
+					GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(LIGHTING_TRIANGLE)).source(),
+					GlslPreprocessor.process("terrain/resolve.frag", shaders, EndAtmosphere.defines(withNoHeatBent(withScene(resolveDefines())), resolveEnd)).source())));
+			} else {
+				this.resolveSceneNoHeatProgram = null;
+			}
 			this.skySceneProgram = device.createProgram(ProgramDesc.graphics("sky/sky, float scene", fullscreen,
 				GlslPreprocessor.process("sky/sky.frag", shaders, withScene(skyDefines(Map.of()))).source()));
 			end.register(skySceneProgram, skyEnd, () -> device.createProgram(ProgramDesc.graphics("sky/sky, float scene, End",
 				GlslPreprocessor.process("lib/fullscreen.vert", shaders, EndAtmosphere.defines(Map.of())).source(),
 				GlslPreprocessor.process("sky/sky.frag", shaders, EndAtmosphere.defines(withScene(skyDefines(Map.of())), skyEnd)).source())));
 			this.cloudsSceneProgram = device.createProgram(ProgramDesc.graphics("sky/clouds, float scene", fullscreen,
-				GlslPreprocessor.process("sky/clouds.frag", shaders, withScene(CLOUD_PATTERN ? Map.of() : Map.of("CLOUDS_HASHED", ""))).source()));
+				GlslPreprocessor.process("sky/clouds.frag", shaders, withScene(CLOUD_PATTERN ? cloudDefines() : Map.of("CLOUDS_HASHED", ""))).source()));
 			this.volumetricSceneProgram = device.createProgram(ProgramDesc.graphics("sky/volumetric, float scene", fullscreen,
 				GlslPreprocessor.process("sky/volumetric.frag", shaders, withSceneFloat(airDefines())).source()));
 			this.fitProgram = device.createProgram(ProgramDesc.graphics("util/fit", fullscreen, GlslPreprocessor.process("util/fit.frag", shaders, withScene(Map.of())).source()));
@@ -1019,6 +1160,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				GlslPreprocessor.process("util/fit.frag", shaders, EndAtmosphere.defines(withScene(Map.of()), fitEnd)).source())));
 		} else {
 			this.forwardSceneProgram = this.resolveSceneProgram = this.skySceneProgram = this.cloudsSceneProgram = this.volumetricSceneProgram = this.fitProgram = null;
+			this.resolveSceneStraightProgram = this.resolveSceneNoHeatProgram = null;
 		}
 		if (SCENE_LIGHT) {
 			String fullscreen = GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source();
@@ -1054,6 +1196,9 @@ public final class TerrainRenderer implements AutoCloseable {
 					far.nearChunk(SectionKey.x(section), SectionKey.z(section), 1);
 				table.put(section, range.block(), (int) (range.offset() / TerrainVertex.BYTES), vertices / 4 * 6, terrain.opaquePlainVertices(section) / 4,
 					terrain.opaqueGroupEnds(section));
+				writeSlots(section, range);
+				if (listedOnCpu)
+					listedRegions.put(section, table.slotOf(section));
 				// (stored again with the same shape, only its light changed: the shadow pictures it is in are still right)
 				boolean known = shapes.containsKey(section);
 				if (shapes.put(section, shape) != shape || !known)
@@ -1068,6 +1213,7 @@ public final class TerrainRenderer implements AutoCloseable {
 				if (table.slotOf(section) >= 0)
 					far.nearChunk(SectionKey.x(section), SectionKey.z(section), -1);
 				table.remove(section);
+				listedRegions.remove(section);
 				shapes.remove(section);
 				solidChanged(section);
 				if (rays.tracer() != null)
@@ -1110,11 +1256,17 @@ public final class TerrainRenderer implements AutoCloseable {
 		this.timings = new StageTimings(device, "clear", "cull 1", "draw 1", "pyramid", "cull 2", "draw 2", "resolve", "blended", "shadow", "foreign", "sky", "clouds", "shafts", "far", "far shadow", "far upload", "history", "motion",
 			"lamp shadows", "structures", "sun steady", "bounce gather", "steady distance");
 		this.far = new FarTerrainRenderer(device, shaders);
+		this.listedOnCpu = device.profile() == com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL41;
 		this.rays = new FrameRays(device, shaders, targets, block, lights, shadows, structures, timings, atlasSampler, layerSampler, lightmapSampler, raysFrame);
 		this.post = new PostChain(device, shaders, targets, bindings, block, lights, rays, shadows, farLamps, timings, layerSampler, lightmapSampler, shadowSampler,
 			raysFrame, lookTable, nether, end);
 		reserve(4096);
 		reserveIndices(16384);
+	}
+
+	/** The clouds' pass's defines with the pattern read from its texture (CLOUD_PATTERN): with CLOUD_SQUARES as that switch is. */
+	static Map<String, String> cloudDefines() {
+		return CLOUD_SQUARES ? Map.of("CLOUD_SQUARES", "") : Map.of();
 	}
 
 	private GpuProgram program(GlslPreprocessor.SourceLoader shaders, String name, String vertex, String fragment) {
@@ -1420,9 +1572,15 @@ public final class TerrainRenderer implements AutoCloseable {
 		timings.begin(SHADOW);
 		shadows.draw(view, settings, onlyRead ? this::drawnMapRead : any -> true, (i, target, matrix) -> {
 			writeUniforms(view, 2 + i, i);
-			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
-			device.clearDepth(target, 1);
-			drawCulled(2 + i, target, shadowProgram, shadowProgram, atlasTexture);
+			if (listedOnCpu) {
+				// (OpenGL 4.1: the sections within the map's bounds are listed here, as the solid pass's are)
+				device.clearDepth(target, 1);
+				drawListed(view, matrix, target, shadowPlainProgram, shadowProgram, atlasTexture);
+			} else {
+				device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
+				device.clearDepth(target, 1);
+				drawCulled(2 + i, target, shadowPlainProgram, shadowProgram, atlasTexture);
+			}
 			structures.drawShadow(target, atlasTexture, uniforms, matrix, view.cameraX(), view.cameraY(), view.cameraZ());
 		});
 		timings.end(SHADOW);
@@ -1441,11 +1599,18 @@ public final class TerrainRenderer implements AutoCloseable {
 			cullByMatrix = true;
 			writeUniforms(view, LIGHT_LIST, -1);
 			cullByMatrix = false;
-			device.writeBuffer(counts, (long) CulledLists.countAt(LIGHT_LIST, 0, 0, 0, blockCapacity) * Integer.BYTES, listZero);
-			device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
-			device.setRegion(target, x, y, size, size);
-			device.clearDepth(target, 1);
-			drawCulled(LIGHT_LIST, target, shadowProgram, shadowProgram, atlasTexture);
+			if (listedOnCpu) {
+				// (OpenGL 4.1: the sections within the face's bounds are listed here)
+				device.setRegion(target, x, y, size, size);
+				device.clearDepth(target, 1);
+				drawListed(view, face, target, shadowPlainProgram, shadowProgram, atlasTexture);
+			} else {
+				device.writeBuffer(counts, (long) CulledLists.countAt(LIGHT_LIST, 0, 0, 0, blockCapacity) * Integer.BYTES, listZero);
+				device.dispatchCompute(cullProgram, cullBuffers, pyramidTexture, List.of(), uniforms, groups, 1, 1);
+				device.setRegion(target, x, y, size, size);
+				device.clearDepth(target, 1);
+				drawCulled(LIGHT_LIST, target, shadowPlainProgram, shadowProgram, atlasTexture);
+			}
 			structures.drawShadow(target, atlasTexture, uniforms, face, view.cameraX(), view.cameraY(), view.cameraZ());
 		});
 		timings.end(SHADOW);
@@ -1615,6 +1780,14 @@ public final class TerrainRenderer implements AutoCloseable {
 			List<TextureBinding> pyramidTexture = pyramidList, atlasTexture = atlasList;
 			int groups = (table.slotCount() + 63) / 64;
 
+			if (listedOnCpu) {
+				// (OpenGL 4.1: no culling on the GPU, no pyramid; the sections in view are listed here: drawListed)
+				device.pushDebugGroup("terrain g-buffer, listed on the CPU");
+				timings.begin(DRAW_FIRST);
+				drawListed(view, steady(view), targets.gbuffer, gbufferPlainProgram, gbufferProgram, atlasTexture);
+				timings.end(DRAW_FIRST);
+				device.popDebugGroup();
+			} else {
 			// what was visible last frame
 			device.pushDebugGroup("terrain g-buffer, first pass");
 			timings.begin(CULL_FIRST);
@@ -1651,6 +1824,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			timings.end(DRAW_SECOND);
 			device.popDebugGroup();
 			requestCounts();
+			}
 			drawFar(view);
 			if (shadows.active() && !mapsAfterRays)
 				drawShadowMaps(view, cullBuffers, pyramidTexture, atlasTexture, groups, false);
@@ -1750,7 +1924,10 @@ public final class TerrainRenderer implements AutoCloseable {
 		// the float scene what it was cut from
 		boolean scene = sceneSolid = sceneFloat(view);
 		GpuFramebuffer target = scene ? frameSceneTarget(view) : null;
-		device.drawFullscreen(end.swap(nether.swap(scene ? resolveSceneProgram : resolveProgram)), target, scene ? lookTable.with(layers) : layers, uniforms);
+		// (on OpenGL 4.1, in a frame in which nothing can bend, by the pass built without the bending, and in one in which no
+		// heat can, by the pass built without the heat's: resolveStraightProgram, resolveNoHeatProgram)
+		boolean noHeat = resolveStraightProgram != null && bendHeat[0] > bendHeat[2], straight = noHeat && bendPortal[0] > bendPortal[2];
+		device.drawFullscreen(end.swap(nether.swap(scene ? straight ? resolveSceneStraightProgram : noHeat ? resolveSceneNoHeatProgram : resolveSceneProgram : straight ? resolveStraightProgram : noHeat ? resolveNoHeatProgram : resolveProgram)), target, scene ? lookTable.with(layers) : layers, uniforms);
 		// (and the sky where it was left for the terrain to cover and the terrain did not: SkyCover)
 		skyCover.fill(targets.depthCopy, uniforms, layerSampler, target, scene);
 		timings.end(RESOLVE);
@@ -1913,6 +2090,152 @@ public final class TerrainRenderer implements AutoCloseable {
 			}
 	}
 
+	/**
+	 * Whether the solid sections in view are listed on the CPU and not culled on the GPU: on the device for OpenGL 4.1 (a
+	 * Mac's), which has no compute shaders and no draw whose count is left on the GPU. The 4.6 device's path is untouched.
+	 */
+	private final boolean listedOnCpu;
+	private final FrustumIntersection listedFrustum = new FrustumIntersection();
+	private GpuBuffer listedCommands;
+	private ByteBuffer listedBytes;
+	private int[] listedSlots = new int[0], listedInBlock = new int[0], listedStart = new int[0];
+	private final List<GfxDevice.IndirectRun> listedRuns = new ArrayList<>();
+
+	/**
+	 * A solid pass for a device that lists on the CPU (listedOnCpu), the frame's own or a shadow picture's: every section
+	 * of the table whose box is within {@code bounds} (the pass's matrix, about the camera)
+	 * is drawn whole, its quads no fragment of which may be thrown away with {@code plainProgram} and the rest with
+	 * {@code program}, as drawCulled draws them, one run of commands for each mesh buffer. What the GPU's culling adds to
+	 * this (sections hidden behind others left out, quads facing away left out, nearest drawn first) saves time and draws
+	 * the same picture; none of it is done here yet.
+	 */
+	private void drawListed(View view, org.joml.Matrix4fc bounds, GpuFramebuffer target, GpuProgram plainProgram, GpuProgram program, List<TextureBinding> textures) {
+		int slots = table.slotCount(), blocks = table.blockCount();
+		if (slots == 0 || blocks == 0)
+			return;
+		// (a slice has not its buffer's byte order until it is given it)
+		ByteBuffer data = table.bytes(0, slots).order(java.nio.ByteOrder.nativeOrder());
+		listedFrustum.set(bounds);
+		if (listedSlots.length < slots)
+			listedSlots = new int[slots];
+		if (listedInBlock.length < blocks) {
+			listedInBlock = new int[blocks];
+			listedStart = new int[blocks];
+		}
+		java.util.Arrays.fill(listedInBlock, 0, blocks, 0);
+		// (only the sections of regions whose box is within the bounds are looked at; their slots are marked and walked in
+		// order, so the sections listed and their order are those of a walk of every slot)
+		listedX = view.cameraX();
+		listedY = view.cameraY();
+		listedZ = view.cameraZ();
+		listedMarks.clear();
+		listedRegions.forEachIn(listedRegionTest, listedMarker);
+		int listed = 0;
+		for (int slot = listedMarks.nextSetBit(0); slot >= 0 && slot < slots; slot = listedMarks.nextSetBit(slot + 1)) {
+			int at = slot * SectionTable.SLOT_BYTES;
+			if (data.getInt(at + 12) == 0)
+				continue;
+			if (!sectionWithin(listedFrustum, data.getInt(at), data.getInt(at + 4), data.getInt(at + 8), view.cameraX(), view.cameraY(), view.cameraZ()))
+				continue;
+			listedSlots[listed++] = slot;
+			listedInBlock[data.getInt(at + 16)]++;
+		}
+		if (listed == 0)
+			return;
+		// the commands: the first kind's for every mesh buffer in turn, then the second kind's the same way
+		int bytes = listed * 2 * COMMAND_BYTES;
+		if (listedCommands == null || listedCommands.sizeBytes() < bytes) {
+			if (listedCommands != null)
+				listedCommands.close();
+			int room = Math.max(bytes, 1024 * COMMAND_BYTES) * 2;
+			listedCommands = device.createBuffer(new BufferDesc("terrain/listed commands", room, BufferUsage.DYNAMIC, MemoryCategory.FRAME));
+			listedBytes = direct(room);
+		}
+		for (int block = 0, start = 0; block < blocks; block++) {
+			listedStart[block] = start;
+			start += listedInBlock[block];
+			listedInBlock[block] = 0;
+		}
+		for (int i = 0; i < listed; i++) {
+			int slot = listedSlots[i], at = slot * SectionTable.SLOT_BYTES, block = data.getInt(at + 16);
+			int baseVertex = data.getInt(at + 20), indexCount = data.getInt(at + 24), plain = data.getInt(at + 28) * 6;
+			int place = listedStart[block] + listedInBlock[block]++;
+			listedBytes.putInt(place * COMMAND_BYTES, plain).putInt(place * COMMAND_BYTES + 4, 1).putInt(place * COMMAND_BYTES + 8, 0)
+				.putInt(place * COMMAND_BYTES + 12, baseVertex).putInt(place * COMMAND_BYTES + 16, slot);
+			int rest = (listed + place) * COMMAND_BYTES;
+			listedBytes.putInt(rest, indexCount - plain).putInt(rest + 4, 1).putInt(rest + 8, plain).putInt(rest + 12, baseVertex).putInt(rest + 16, slot);
+		}
+		device.writeBuffer(listedCommands, 0, listedBytes.slice(0, bytes));
+		for (int kind = 0; kind < 2; kind++) {
+			listedRuns.clear();
+			for (int block = 0; block < blocks; block++)
+				if (listedInBlock[block] > 0) {
+					// (with the slots of the sections whose quads are in that mesh buffer, which the vertex shaders read: writeSlots)
+					GpuBuffer slotsBeside = terrain.meshSlots(block);
+					listedRuns.add(new GfxDevice.IndirectRun(terrain.meshBuffer(block), new BufferBinding(TerrainVertex.RECORDS_BINDING, terrain.meshRecords(block)),
+						(long) (kind * listed + listedStart[block]) * COMMAND_BYTES, listedInBlock[block], 0,
+						slotsBeside == null ? null : new BufferBinding(TerrainVertex.SLOTS_BINDING, slotsBeside)));
+					// (one call for the run: Gl41Device.drawIndexedIndirectRuns)
+					callsThisFrame++;
+				}
+			device.drawIndexedIndirectRuns(target, kind == 0 ? plainProgram : program, layout, indices, listedCommands, null, textures, tableStorage, uniforms,
+				DrawState.OPAQUE, listedRuns);
+		}
+	}
+
+	/**
+	 * On OpenGL 4.1, each section in the table with its slot, in regions of SectionRegions.SIDE sections a side, so that
+	 * drawListed can pass over a whole region outside a pass's bounds without testing its sections.
+	 */
+	private final SectionRegions<Integer> listedRegions = new SectionRegions<>();
+	/** The slots drawListed takes from the regions it looks at, walked in order. */
+	private final java.util.BitSet listedMarks = new java.util.BitSet();
+	private double listedX, listedY, listedZ;
+	private final SectionRegions.Visitor<Integer> listedMarker = (section, slot) -> listedMarks.set(slot);
+	/**
+	 * Whether a region, given the section coordinates of its lowest corner, may hold a section drawListed would list: its
+	 * box from its lowest section's lowest corner to its highest section's highest, each widened as a section's own box
+	 * is, as the blended regions' (regionInView). Each corner is worked out as that section's own is, so the box holds
+	 * every one of its sections' boxes to the last bit, and a section whose box is let through is in a region let through.
+	 */
+	private final SectionRegions.RegionTest listedRegionTest = (sectionX, sectionY, sectionZ) -> regionWithin(listedFrustum, sectionX, sectionY, sectionZ, listedX,
+		listedY, listedZ);
+
+	/** Whether a section's box, its geometry's reach about it, is within the bounds: drawListed's test of each section. */
+	static boolean sectionWithin(org.joml.FrustumIntersection bounds, int sectionX, int sectionY, int sectionZ, double cameraX, double cameraY, double cameraZ) {
+		float x = (float) (sectionX * 16.0 - cameraX), y = (float) (sectionY * 16.0 - cameraY), z = (float) (sectionZ * 16.0 - cameraZ);
+		return bounds.testAab(x + TerrainVertex.POSITION_MIN, y + TerrainVertex.POSITION_MIN, z + TerrainVertex.POSITION_MIN, x + TerrainVertex.POSITION_MAX,
+			y + TerrainVertex.POSITION_MAX, z + TerrainVertex.POSITION_MAX);
+	}
+
+	/** Whether the region whose lowest section is this may hold a section {@link #sectionWithin} lets through (listedRegionTest). */
+	static boolean regionWithin(org.joml.FrustumIntersection bounds, int sectionX, int sectionY, int sectionZ, double cameraX, double cameraY, double cameraZ) {
+		int last = SectionRegions.SIDE - 1;
+		return bounds.testAab((float) (sectionX * 16.0 - cameraX) + TerrainVertex.POSITION_MIN, (float) (sectionY * 16.0 - cameraY) + TerrainVertex.POSITION_MIN,
+			(float) (sectionZ * 16.0 - cameraZ) + TerrainVertex.POSITION_MIN, (float) ((sectionX + last) * 16.0 - cameraX) + TerrainVertex.POSITION_MAX,
+			(float) ((sectionY + last) * 16.0 - cameraY) + TerrainVertex.POSITION_MAX, (float) ((sectionZ + last) * 16.0 - cameraZ) + TerrainVertex.POSITION_MAX);
+	}
+
+	private ByteBuffer slotBytes;
+
+	/**
+	 * On OpenGL 4.1, where the solid mesh buffers have the slots beside them (TerrainStreamer.meshSlots): the slot a section
+	 * has just been given in the table, written for each quad of its range. A section keeps its slot while it has a mesh,
+	 * and a mesh stays where it was put, so the slots are right until the range is given to another section, which writes
+	 * its own. The vertex shaders of drawListed read them in the place of each draw's base instance (lib/terrain_vertex.glsl).
+	 */
+	private void writeSlots(long section, GeometryArena.Range range) {
+		GpuBuffer slots = terrain.meshSlots(range.block());
+		int quads = (int) (range.bytes() / TerrainVertex.QUAD_VERTEX_BYTES), slot = table.slotOf(section);
+		if (slots == null || quads == 0 || slot < 0)
+			return;
+		if (slotBytes == null || slotBytes.capacity() < quads * Integer.BYTES)
+			slotBytes = direct(Math.max(quads, 4096) * Integer.BYTES);
+		for (int quad = 0; quad < quads; quad++)
+			slotBytes.putInt(quad * Integer.BYTES, slot);
+		device.writeBuffer(slots, range.offset() / TerrainVertex.QUAD_VERTEX_BYTES * Integer.BYTES, slotBytes.slice(0, quads * Integer.BYTES));
+	}
+
 	/** The runs of one draw of the culled solid sections (drawCulled), kept from one to the next. */
 	private final List<GfxDevice.IndirectRun> culledRuns = new ArrayList<>();
 
@@ -1984,6 +2307,10 @@ public final class TerrainRenderer implements AutoCloseable {
 	}
 
 	private void closeCullBuffers() {
+		if (listedCommands != null) {
+			listedCommands.close();
+			listedCommands = null;
+		}
 		if (readbackFence != null) {
 			readbackFence.close();
 			readbackFence = null;
@@ -2188,22 +2515,50 @@ public final class TerrainRenderer implements AutoCloseable {
 			cloudPatternTarget = device.createFramebuffer(new FramebufferDesc("clouds' pattern", List.of(cloudPattern), null));
 			device.drawFullscreen(cloudPatternProgram, cloudPatternTarget, List.of(), uniforms);
 		}
+		if (CLOUD_SQUARES && cloudSquares == null) {
+			// (made once from the pattern, after it)
+			cloudSquares = device.createTexture(TextureDesc.of("clouds' squares", 64, 64, TextureFormat.R32F, MemoryCategory.ATMOSPHERE));
+			cloudSquaresTarget = device.createFramebuffer(new FramebufferDesc("clouds' squares", List.of(cloudSquares), null));
+			device.drawFullscreen(cloudSquaresProgram, cloudSquaresTarget, List.of(new TextureBinding(TextureUnits.CloudSquares.CLOUD_PATTERN, cloudPattern, layerSampler)),
+				uniforms);
+		}
+		GpuFramebuffer into = scene ? targets.sceneTarget : frameColourTarget(view);
+		// Only the part of the screen whose lines of sight reach the layer within the clouds' end is drawn: everywhere else
+		// the shader writes nothing (CloudBounds). Null for all of it; none, and the pass is not run.
+		int[] within = CloudBounds.WHOLE_FRAME ? null : CloudBounds.region(view.viewProjection(), view.cloudHeight(), into.width(), into.height());
+		if (within != null && within.length == 0) {
+			device.popDebugGroup();
+			timings.end(CLOUDS);
+			return;
+		}
 		List<TextureBinding> read = textures();
 		read.add(bound(PassBindings.FOR_CLOUDS, TextureUnits.Clouds.DEPTH, targets.sharedDepth, layerSampler));
 		if (CLOUD_PATTERN)
 			read.add(bound(PassBindings.FOR_CLOUDS, TextureUnits.Clouds.CLOUD_PATTERN, cloudPattern, layerSampler));
+		if (CLOUD_SQUARES)
+			read.add(bound(PassBindings.FOR_CLOUDS, TextureUnits.Clouds.CLOUD_SQUARES, cloudSquares, layerSampler));
 		// (into the float scene in the frame's place, where that is the picture: SCENE_FLOAT; where it holds light, SCENE_LIGHT,
 		// each pixel of it read and drawn by the pass itself, which lays the cloud over it in finished colour)
 		if (scene && SCENE_LIGHT) {
 			read.add(bound(PassBindings.FOR_CLOUDS, TextureUnits.Clouds.SCENE, targets.scene, layerSampler));
 			device.readOwnPixels();
-			device.drawFullscreen(cloudsSceneProgram, targets.sceneTarget, lookTable.with(read), uniforms);
+			drawFullscreenWithin(cloudsSceneProgram, into, lookTable.with(read), false, within);
 		} else if (scene)
-			device.drawFullscreenBlended(cloudsSceneProgram, targets.sceneTarget, lookTable.with(read), uniforms);
+			drawFullscreenWithin(cloudsSceneProgram, into, lookTable.with(read), true, within);
 		else
-			device.drawFullscreenBlended(CLOUD_PATTERN ? cloudsProgram : cloudsHashedProgram, frameColourTarget(view), read, uniforms);
+			drawFullscreenWithin(CLOUD_PATTERN ? cloudsProgram : cloudsHashedProgram, into, read, true, within);
 		device.popDebugGroup();
 		timings.end(CLOUDS);
+	}
+
+	/** A full-screen pass with the frame's uniforms, blended or not, run only within these pixels (null: all of them). */
+	private void drawFullscreenWithin(GpuProgram program, GpuFramebuffer into, List<TextureBinding> textures, boolean blend, int[] within) {
+		if (within != null)
+			device.drawFullscreenWithin(program, into, textures, uniforms, blend, within[0], within[1], within[2], within[3]);
+		else if (blend)
+			device.drawFullscreenBlended(program, into, textures, uniforms);
+		else
+			device.drawFullscreen(program, into, textures, uniforms);
 	}
 
 	/** How bright the picture is made before it is fitted to the screen, by how far the game's daylight is up (0 to 1). */
@@ -2337,8 +2692,17 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * @param skyLight   the sky light there, 0 to 15
 	 */
 	public void relightHand(int blockLight, int skyLight) {
+		relightHand(blockLight, skyLight, null);
+	}
+
+	/**
+	 * @param handDepth the depth the hands were drawn into, where it may not be the frame's own (with Veil, its first-person
+	 *                  framebuffer's), or null for the frame's
+	 */
+	public void relightHand(int blockLight, int skyLight, GpuTexture handDepth) {
 		if (lastView == null || !post.takeHandBefore())
 			return;
+		post.handDepth = handDepth;
 		GfxDevice.StateScope scope = device.preserveState();
 		try {
 			post.handLight(blockLight, skyLight);
@@ -2352,6 +2716,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			if (settings.heldReach() > 0 && settings.heldSides() != 0)
 				post.drawBloom(lastView, settings, layerShown(), false);
 		} finally {
+			post.handDepth = null;
 			post.handDone();
 			scope.close();
 		}
@@ -2833,7 +3198,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		frameExposure = exposure(day) * settings.glareAdapt() * exposureGain;
 		u.putFloat(FrameUniforms.TIME, view.seconds()).putFloat(FrameUniforms.TIME + 4, settings.waterRipples()).putFloat(FrameUniforms.TIME + 8, frameExposure)
 			.putFloat(FrameUniforms.TIME + 12, 1 - (1 - SKY_FILL_DAY) * day);
-		u.putFloat(FrameUniforms.SKY_COLOR, view.skyRed()).putFloat(FrameUniforms.SKY_COLOR + 4, view.skyGreen()).putFloat(FrameUniforms.SKY_COLOR + 8, view.skyBlue()).putFloat(FrameUniforms.SKY_COLOR + 12, 0);
+		u.putFloat(FrameUniforms.SKY_COLOR, view.skyRed()).putFloat(FrameUniforms.SKY_COLOR + 4, view.skyGreen()).putFloat(FrameUniforms.SKY_COLOR + 8, view.skyBlue())
+			.putFloat(FrameUniforms.SKY_COLOR + 12, atlasFillBuild());
 		// the light sources, each relative to the camera; a carried light goes last, just below the eye
 		lights.putUniforms(u, view, settings);
 		u.putFloat(FrameUniforms.DEPTH_SCALE, view.depthScale()).putFloat(FrameUniforms.DEPTH_SCALE + 4, view.depthOffset()).putFloat(FrameUniforms.DEPTH_SCALE + 8, settings.volumetric()).putFloat(FrameUniforms.DEPTH_SCALE + 12, rays.lateRays() != null ? 1 : 0);
@@ -3105,6 +3471,7 @@ public final class TerrainRenderer implements AutoCloseable {
 		motionProgram.close();
 		motionViewProgram.close();
 		shadowProgram.close();
+		shadowPlainProgram.close();
 		post.close();
 		nether.close();
 		ripples.close();
@@ -3122,6 +3489,12 @@ public final class TerrainRenderer implements AutoCloseable {
 			cloudPatternTarget.close();
 		if (cloudPattern != null)
 			cloudPattern.close();
+		if (cloudSquaresProgram != null)
+			cloudSquaresProgram.close();
+		if (cloudSquaresTarget != null)
+			cloudSquaresTarget.close();
+		if (cloudSquares != null)
+			cloudSquares.close();
 		volumetricProgram.close();
 		blitProgram.close();
 		airOverProgram.close();
@@ -3132,6 +3505,14 @@ public final class TerrainRenderer implements AutoCloseable {
 		gbufferProgram.close();
 		gbufferPlainProgram.close();
 		resolveProgram.close();
+		if (resolveStraightProgram != null)
+			resolveStraightProgram.close();
+		if (resolveSceneStraightProgram != null)
+			resolveSceneStraightProgram.close();
+		if (resolveNoHeatProgram != null)
+			resolveNoHeatProgram.close();
+		if (resolveSceneNoHeatProgram != null)
+			resolveSceneNoHeatProgram.close();
 		if (SCENE_FLOAT) {
 			forwardSceneProgram.close();
 			resolveSceneProgram.close();

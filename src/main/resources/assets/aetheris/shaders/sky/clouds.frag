@@ -19,6 +19,11 @@ layout(binding = 1) uniform sampler2D uCloudPattern;
 float cellDrifts(vec2 cell) {
 	return texelFetch(uCloudPattern, ivec2(cell) & 255, 0).r;
 }
+#ifdef CLOUD_SQUARES
+// The greatest of those in each square of 4 by 4 cells, worked out once from the pattern's texture (sky/cloud_squares.frag;
+// TerrainRenderer.CLOUD_SQUARES). Where even that is under this frame's threshold, no cell of the square is cloud.
+layout(binding = 3) uniform sampler2D uCloudSquares;
+#endif
 #else
 float cellDrifts(vec2 cell) {
 	return cloudDrifts(cell);
@@ -89,11 +94,27 @@ void main() {
 	float along = from, cover = 0.0, lit = 0.0, seen = 0.0;
 	bool inside = false;
 	float entered = 1.0;
+#if defined(CLOUD_SQUARES) && !defined(CLOUDS_HASHED)
+	// (the square of cells last read, and whether it has no cloud)
+	ivec2 square = ivec2(-1);
+	bool clear = false;
+#endif
 	// (stopped where the line meets terrain: beyond it a cloud cell would only end the walk, and an empty one adds nothing,
 	// so walking on through the empty cells behind a hill was work for nothing: review SH5)
 	for (int i = 0; i < 64 && along < to && cover < 0.98 && along * aheadPer <= terrain; i++) {
 		// whether this cell is cloud is decided for the cell; how thick its cloud is, at the very place the line is
+#if defined(CLOUD_SQUARES) && !defined(CLOUDS_HASHED)
+		// A cell of a square with no cloud is no cloud, as cloudAtCell would find it, so its drifts are not read. The walk
+		// still goes cell by cell, by the same sums, so it comes to the next cloud at the same place and by the same face.
+		ivec2 cellSquare = (ivec2(cell) & 255) >> 2;
+		if (cellSquare != square) {
+			square = cellSquare;
+			clear = texelFetch(uCloudSquares, square, 0).r < 1.0 - uClouds.w;
+		}
+		float isCloud = clear ? 0.0 : cloudAtCell((cell + 0.5) * CLOUD_CELL);
+#else
 		float isCloud = cloudAtCell((cell + 0.5) * CLOUD_CELL);
+#endif
 		float out_ = min(min(next.x, next.y), to);
 		if (isCloud > 0.0) {
 			float thickness = cloudAtCell(cloudPlace(direction * (along + out_) * 0.5));

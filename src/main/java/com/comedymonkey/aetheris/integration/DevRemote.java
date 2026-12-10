@@ -37,6 +37,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * <pre>
  * cmd &lt;a game command, as the player&gt;   cmd time set 1800      cmd tp @s 10 80 10 -90 20
  * set &lt;setting&gt; &lt;value&gt;                   set tracedShadows false (a setting's name as in the config file)
+ * preset &lt;name&gt;                            sets every row of a quality preset: vanillaLook, low, medium, high, ultra, rayTraced
  * wait &lt;seconds&gt;                           lets the picture settle
  * shot &lt;name&gt;                              saves screenshots/&lt;prefix&gt;-&lt;name&gt;.png
  * gui off|on                               hides the interface for the shots that follow (as F1 does), or shows it again
@@ -254,6 +255,15 @@ final class DevRemote {
 				String[] parts = rest.split("\\s+", 2);
 				set(parts[0], parts.length > 1 ? parts[1] : "");
 			}
+			// "preset low": every row of that quality preset set, as the settings screen's slider sets them (QualityPresets.NAMES)
+			case "preset" -> {
+				int position = com.comedymonkey.aetheris.integration.settings.QualityPresets.NAMES.indexOf(rest);
+				if (position < 0)
+					throw new IllegalArgumentException("no preset is called " + rest);
+				com.comedymonkey.aetheris.integration.settings.SettingsModel model = new com.comedymonkey.aetheris.integration.settings.SettingsModel();
+				new com.comedymonkey.aetheris.integration.settings.QualityPresets(model).apply(
+					new com.comedymonkey.aetheris.integration.settings.ConfigStore(mc, mc.screen), position);
+			}
 			case "wait" -> waitUntil = System.nanoTime() + (long) (Double.parseDouble(rest) * 1.0e9);
 			case "shot" -> DevScreenshots.grab(mc, rest);
 			// "gui off" hides the interface, as F1 does, so that the next "shot" has the picture alone; "gui on" shows it again
@@ -387,6 +397,8 @@ final class DevRemote {
 					setting.set(Integer.parseInt(value));
 				else if (now instanceof Double)
 					setting.set(Double.parseDouble(value));
+				else if (now instanceof Enum<?> named)
+					setting.set(Enum.valueOf(named.getDeclaringClass(), value.toUpperCase(Locale.ROOT)));
 				else
 					throw new IllegalArgumentException("a setting of a kind this cannot set: " + now.getClass().getSimpleName());
 				return;

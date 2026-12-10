@@ -208,10 +208,10 @@ public final class AetherisClient {
 		// review SH15, Upscaling.bringUp)
 		GpuTexture finished = UPSCALING.bringUp(controller, engine, mc, main, lent, source, depth);
 		// motion blur, at the window's size, after the upscaler and before frame generation is given the frame (only while
-		// it is on; it puts back what it touches): on that picture in floats where there is one
+		// it is on; it puts back what it touches): on that picture in floats where there is one, or from it into another
 		WholeFrame.enter(WholeFrame.MOTION_BLUR);
 		try {
-			MotionBlurring.worldFinished(engine, main.getColorTextureId(), main.width, main.height, finished);
+			finished = MotionBlurring.worldFinished(engine, main.getColorTextureId(), main.width, main.height, finished);
 		} catch (RuntimeException | Error e) {
 			controller.fail("drawing motion blur", e);
 		}
@@ -668,8 +668,10 @@ public final class AetherisClient {
 			farRecoloursTold = farRecolours;
 			renderer.farEveryTileChanged();
 		}
+		// (the player is told when Aetheris goes from one of its two modes to the other)
+		McHost.modeDrawing(AetherisConfig.vulkan());
 		// traced shadows: made when switched on, closed when switched off (the renderer closes what it is given)
-		boolean traced = (AetherisConfig.TRACED_SHADOWS.get() || DEV_TRACED) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
+		boolean traced = AetherisConfig.vulkan() && (AetherisConfig.TRACED_SHADOWS.get() || DEV_TRACED) && AetherisConfig.SHADOWS.get() && AetherisConfig.ENGINE_LIGHTING.get();
 		com.comedymonkey.aetheris.terrain.SunTracer tracerBefore = renderer.sunTracer();
 		// (the driver's compiled pipeline is kept in the game's folder, so a restart does not compile it again; and the new
 		// tracer is given to the renderer as it is made, so that a failure there counts as its failing to start)

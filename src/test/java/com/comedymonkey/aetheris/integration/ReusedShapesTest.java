@@ -416,6 +416,94 @@ class ReusedShapesTest {
 		assertEquals("[1, 1, 0, 1]", java.util.Arrays.toString(drawn));
 	}
 
+	/**
+	 * Block entities of a sub-level (BlockEntityCapture, with Sable): copied between ticks as the world's are, but only
+	 * while the sub-level's placement is number for number what it was when they were last drawn. Frame by frame what is
+	 * given is what drawing every one at every capture gives, as the sub-level stands, moves, stands again, and is turned
+	 * back to a placement it had before.
+	 */
+	@Test
+	void subLevelBlockEntitiesAreCopiedOnlyWhileTheirSubLevelStandsWhereItStood() {
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		List<Creature> blocks = new ArrayList<>();
+		for (int i = 0; i < 4; i++) {
+			Creature block = new Creature();
+			block.x = i * 2;
+			blocks.add(block);
+		}
+		ShapeWriter everyWriter = new ShapeWriter(4096, true), nowWriter = new ShapeWriter(4096, true);
+		ReusedShapes reused = new ReusedShapes(nowWriter);
+		long tick = 10;
+		int drawsNow = 0, drawsEvery = 0;
+		double[] placement = {1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0};
+		for (int frame = 0; frame < 120; frame++) {
+			if (frame % 10 == 0)
+				tick++;
+			boolean firstOfTick = frame % 10 == 0;
+			// standing, then moving along x for a while, then standing; then a placement it had before, with a new array
+			if (frame >= 30 && frame < 50)
+				placement[3] += 0.25;
+			if (frame == 80)
+				placement = new double[] {1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0};
+			if (frame == 95)
+				placement = placement.clone();
+			// (drawn where the sub-level puts it: here only shifted along x)
+			everyWriter.begin(textures);
+			for (Creature block : blocks) {
+				everyWriter.thing();
+				float x = block.x;
+				block.x = (float) (x + placement[3]);
+				block.draw(everyWriter, 0);
+				block.x = x;
+				drawsEvery++;
+			}
+			byte[] every = bytes(everyWriter, everyWriter.finish());
+			nowWriter.begin(textures);
+			reused.begin(tick, 0);
+			for (int i = 0; i < blocks.size(); i++) {
+				Creature block = blocks.get(i);
+				if (reused.reuseStill(block, 0, firstOfTick, i, 0, 0, placement))
+					continue;
+				float x = block.x;
+				block.x = (float) (x + placement[3]);
+				block.draw(nowWriter, 0);
+				block.x = x;
+				drawsNow++;
+				reused.drawn();
+			}
+			int quads = nowWriter.finish();
+			reused.finish();
+			org.junit.jupiter.api.Assertions.assertArrayEquals(every, bytes(nowWriter, quads), "frame " + frame);
+		}
+		assertTrue(drawsNow * 2 < drawsEvery, "fewer drawn: " + drawsNow + " against " + drawsEvery);
+	}
+
+	@Test
+	void aSubLevelBlockEntityIsDrawnWhenItsPlacementChangesAndNotCopiedWithoutOne() {
+		ShapeWriter writer = new ShapeWriter(64, true);
+		ReusedShapes reused = new ReusedShapes(writer);
+		Creature block = new Creature();
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		double[][] placements = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0},
+			// turned a hair about its corner: the block's place in its plot is the same, its placement is not
+			{1, 0, 1.0e-9, 0, 0, 1, 0, 0, -1.0e-9, 0, 1, 0}, {1, 0, 1.0e-9, 0, 0, 1, 0, 0, -1.0e-9, 0, 1, 0}, null};
+		int[] drawn = new int[placements.length];
+		for (int frame = 0; frame < placements.length; frame++) {
+			writer.begin(textures);
+			reused.begin(1, 0);
+			if (!reused.reuseStill(block, 1, frame == 0, 0, 0, 0, placements[frame])) {
+				block.draw(writer, 0);
+				reused.drawn();
+			}
+			writer.finish();
+			reused.finish();
+			drawn[frame] = reused.drawnCount();
+		}
+		// drawn at the first capture; drawn again to compare; copied; drawn when turned; drawn again to compare (nothing to
+		// compare with at the new placement); drawn when given as one of the world's, with no placement
+		assertEquals("[1, 1, 0, 1, 1, 1]", java.util.Arrays.toString(drawn));
+	}
+
 	@Test
 	void forgottenEverythingIsDrawn() {
 		ShapeWriter writer = new ShapeWriter(64, true);
@@ -521,5 +609,85 @@ class ReusedShapesTest {
 		reused.begin(1, 0);
 		reused.reuse(before, before.mark(0));
 		assertFalse(reused.reuse(broken, broken.mark(0)));
+	}
+
+	/**
+	 * The runs of the block entities that changed lately (ReusedShapes.keepLately; work list INT-4), as BlockEntityCapture
+	 * gives them to the tracer to be kept apart: a near banner swaying is in them at every capture, as is a far one drawn
+	 * once in four ticks while the window is longer than that; still ones are in them only while they are new, and then
+	 * never; and the runs are where those things' quads are in what is given, side by side ones as one.
+	 */
+	@Test
+	void theRunsOfThoseThatChangedLatelyAreTheSwayingAndNeverTheStill() {
+		ShapeWriter.Textures textures = key -> TextureMeans.WHITE;
+		ShapeWriter writer = new ShapeWriter(4096, true);
+		ReusedShapes reused = new ReusedShapes(writer);
+		reused.keepLately(8);
+		// a chest, a banner near, a sign, a banner far, and another far banner beside it
+		Creature[] blocks = new Creature[5];
+		for (int i = 0; i < blocks.length; i++) {
+			blocks[i] = new Creature();
+			blocks[i].x = i * 2;
+		}
+		blocks[1].sways = blocks[3].sways = blocks[4].sways = true;
+		boolean[] far = {false, false, false, true, true};
+		long tick = 50, taken = Long.MIN_VALUE;
+		float partialTick = 0;
+		for (int frame = 0; frame < 300; frame++) {
+			partialTick += 1 / 10f;
+			if (partialTick >= 1) {
+				partialTick -= 1;
+				tick++;
+				for (Creature block : blocks)
+					block.tick++;
+			}
+			boolean firstOfTick = tick != taken;
+			taken = tick;
+			writer.begin(textures);
+			reused.begin(tick, 0, 0, 0, 0, 10, false);
+			int[] from = new int[blocks.length];
+			for (int i = 0; i < blocks.length; i++) {
+				from[i] = writer.quads();
+				boolean copied = far[i] ? reused.reuseMoved(blocks[i], 0, 4, i, 0, 0, 0) : reused.reuseStill(blocks[i], 0, firstOfTick, i, 0, 0);
+				if (copied)
+					continue;
+				blocks[i].draw(writer, partialTick);
+				reused.drawn();
+			}
+			int quads = writer.finish();
+			reused.finish();
+			int[] runs = java.util.Arrays.copyOf(reused.lately(), reused.latelyRuns() * 2);
+			if (tick < 50 + 8) {
+				// (all new at first: everything changed lately)
+				assertTrue(java.util.Arrays.equals(new int[] {0, quads}, runs), "frame " + frame + ": all new, " + java.util.Arrays.toString(runs));
+				continue;
+			}
+			// the near banner, and the two far ones side by side as one run; not the chest nor the sign
+			assertTrue(java.util.Arrays.equals(new int[] {from[1], from[2] - from[1], from[3], quads - from[3]}, runs),
+				"frame " + frame + ": " + java.util.Arrays.toString(runs));
+		}
+		// with the window shorter than the far ones' time between draws, they are in the runs only now and then
+		ShapeWriter shortWriter = new ShapeWriter(4096, true);
+		ReusedShapes shortWindow = new ReusedShapes(shortWriter);
+		shortWindow.keepLately(2);
+		int withFar = 0, without = 0;
+		for (long t = 0; t < 40; t++) {
+			shortWriter.begin(textures);
+			shortWindow.begin(t, 0, 0, 0, 0, 10, false);
+			blocks[3].tick = (int) t;
+			if (!shortWindow.reuseMoved(blocks[3], 0, 4, 3, 0, 0, 0)) {
+				blocks[3].draw(shortWriter, 0);
+				shortWindow.drawn();
+			}
+			shortWriter.finish();
+			shortWindow.finish();
+			if (t >= 8) {
+				if (shortWindow.latelyRuns() > 0)
+					withFar++;
+				else
+					without++;
+			}
+		}
+		assertTrue(withFar > 0 && without > 0, withFar + " with, " + without + " without");
 	}
 }

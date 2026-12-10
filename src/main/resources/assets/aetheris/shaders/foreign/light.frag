@@ -193,6 +193,9 @@ void main() {
 	// which is drawn later still and is lit as the place the player stands is lit: from the maps, which with rays are the
 	// sun's maps traced by rays (the renderer binds them in the drawn maps' place). Nor what is seen through water or
 	// glass, whose ray went from the water or glass: it reads the traced maps too.
+#ifdef GL41
+	// (no rays on OpenGL 4.1, and so no late rays to read: lib/lighting.glsl, tracedSun)
+#else
 	if (!hand && uDepthScale.w > 0.5) {
 		vec3 tint;
 		float arrives = lateSun(uLateRays, pixel, 1.0, tint);
@@ -201,6 +204,7 @@ void main() {
 			tracedSunTint = tint;
 		}
 	}
+#endif
 	// (the far shadow map, where this pass reads it, is looked up off the face the creature's surface most nearly is)
 	farShadowNormal = faceNormal;
 	vec3 sun = uSunColor.rgb * facing * sunArrives(position, faceNormal, vec4(levels / 255.0, 0.0, 1.0)) * tracedSunTint;
@@ -213,8 +217,10 @@ void main() {
 		// With rays the terrain near a lamp takes the lamp's light directly and is a good deal brighter for it than the
 		// game's level alone made it (lib/lighting.glsl, directBlockLight); no rays are sent for creatures, so they are
 		// given as much more by rule, or a pig under a street lamp stands dark against a bright wall.
+#ifndef GL41
 		if (uEntityShadow.y > 0.5)
 			fromBlocks *= 1.8;
+#endif
 	}
 	vec3 engineLight = fromBlocks + fromSky * SKY_FILL + sun;
 	// never more than a few times brighter than drawn: in deep darkness the game's light is nearly nothing to divide by

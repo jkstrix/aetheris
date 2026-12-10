@@ -499,7 +499,6 @@ class BendingTest {
 
 	@Test
 	void theLightingPassCompilesForOpenGL() {
-		org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows"), "shaderc is here for Windows only");
 		TestNatives.ready();
 		// as the renderer builds it
 		String source = GlslPreprocessor.process("terrain/resolve.frag", FILES, Map.of("FAR_SHADOWS", "")).source();

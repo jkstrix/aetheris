@@ -193,10 +193,16 @@ public final class GeneratedFrames implements AutoCloseable {
 		inputsReady = false;
 	}
 
-	/** Depth and motion at this render size, made (again) when it changes. */
+	/**
+	 * Depth and motion at this render size, made (again) when it changes. The old pictures are let go of only once every
+	 * set's last work has finished, since a queued evaluation still names their views.
+	 */
 	void renderSize(int renderWidth, int renderHeight) {
 		if (depth != null && depth.image().width() == renderWidth && depth.image().height() == renderHeight)
 			return;
+		if (depth != null || motion != null)
+			for (int i = 0; i < SETS; i++)
+				waitFor(i);
 		closeQuietly(depth);
 		closeQuietly(motion);
 		depth = motion = null;

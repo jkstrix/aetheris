@@ -184,12 +184,22 @@ public final class NetherAtmosphere implements AutoCloseable {
 
 	/** The parts the lighting pass (terrain/resolve.frag) is built with in the Nether. */
 	static String[] resolveParts() {
+		return resolveParts(com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile.GL46);
+	}
+
+	/**
+	 * As {@link #resolveParts()}, for a device of this kind: the same on every kind now. (A device for OpenGL 4.1 once went
+	 * without the heat volume and the shimmer that reads it; its heat is now spread by a fragment pass, terrain.HeatVolume,
+	 * and the lighting pass has room for its texture among a Mac's sixteen: TextureLimit41Test.)
+	 */
+	static String[] resolveParts(com.comedymonkey.aetheris.gfx.api.CapabilityRequirements.Profile profile) {
+		boolean heat = HEAT;
 		List<String> parts = new ArrayList<>(List.of(lightingParts()));
-		if (HEAT)
+		if (heat)
 			parts.add("NETHER_HEAT");
 		if (AIR)
 			parts.add("NETHER_AIR");
-		if (HEAT && SHIMMER)
+		if (heat && SHIMMER)
 			parts.add("NETHER_SHIMMER");
 		// (lava fades a little into the fog with distance, keeping a faint glow)
 		if (AIR && LAYERED)

@@ -191,7 +191,7 @@ public final class VulkanPresenting {
 
 	/** Whether presenting through Vulkan is asked for and possible now: the setting is on, the engine is on, and this is Windows. */
 	static boolean wanted() {
-		return WINDOWS && !windowClosing && AetherisConfig.SPEC.isLoaded() && AetherisConfig.PRESENT_THROUGH_VULKAN.get() && AetherisClient.controller() != null
+		return WINDOWS && !windowClosing && AetherisConfig.vulkan() && AetherisConfig.PRESENT_THROUGH_VULKAN.get() && AetherisClient.controller() != null
 			&& AetherisClient.controller().isActive();
 	}
 
@@ -317,7 +317,7 @@ public final class VulkanPresenting {
 			return "Presenting: Vulkan, " + presenter.describe() + (FullScreenHandover.composed() ? "; full screen shown by the compositor" : "");
 		if (!WINDOWS)
 			return "Presenting: OpenGL (presenting through Vulkan is written for Windows only)";
-		if (!AetherisConfig.SPEC.isLoaded() || !AetherisConfig.PRESENT_THROUGH_VULKAN.get())
+		if (!AetherisConfig.vulkan() || !AetherisConfig.PRESENT_THROUGH_VULKAN.get())
 			return "Presenting: OpenGL";
 		if (LIFECYCLE.failure() != null)
 			return "Presenting: OpenGL; through Vulkan is switched on but not in effect, as it " + LIFECYCLE.failure();

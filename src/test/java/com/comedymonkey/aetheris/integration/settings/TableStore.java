@@ -7,20 +7,26 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.comedymonkey.aetheris.integration.AetherisConfig;
+import com.comedymonkey.aetheris.integration.Backend;
+
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
  * For the tests: the settings screen's store as a table, every config value and game option at its default until set,
  * on an RTX 50-series card unless told otherwise, with NVIDIA's files there (or refused, when {@link #filesRefused}).
  */
-final class TableStore implements SettingStore {
+class TableStore implements SettingStore {
 	static final Card RTX_5090 = new Card("NVIDIA GeForce RTX 5090", true, true, true, 32607, false);
 	static final Card RADEON = new Card("AMD Radeon RX 6600", false, false, false, 8176, false);
 
 	final Map<ModConfigSpec.ConfigValue<?>, Object> config = new HashMap<>();
 	final Map<GameOption, Integer> game = new EnumMap<>(GameOption.class);
 	final Set<String> mods = new HashSet<>();
+	/** The card as Vulkan finds it. */
 	Card card = RTX_5090;
+	/** Whether Vulkan has been asked: false for a game started in Aetheris - OpenGL, until Aetheris - Vulkan is chosen. */
+	boolean probed = true;
 	boolean filesRefused;
 	int overlay;
 
@@ -45,9 +51,20 @@ final class TableStore implements SettingStore {
 		game.put(option, to);
 	}
 
+	/** As ConfigStore.card: Vulkan's answer in Aetheris - Vulkan once asked, else the card as OpenGL names it, with nothing of Vulkan's. */
 	@Override
 	public Card card() {
-		return card;
+		return get(AetherisConfig.BACKEND) == Backend.VULKAN && probed ? card : new Card(card.name(), false, false, false, card.memoryMb(), card.integrated());
+	}
+
+	@Override
+	public Card vulkanCard() {
+		return probed ? card : null;
+	}
+
+	@Override
+	public void vulkanChosen() {
+		probed = true;
 	}
 
 	@Override

@@ -239,4 +239,50 @@ class ExposureMeterTest {
 		assertEquals(middle + 1, new ExposureMeter.Reading(bins, 0.5f).sceneLog2(), 1e-9);
 		assertTrue(Double.isNaN(new ExposureMeter.Reading(new long[ExposureMeter.BINS], 0.5f).sceneLog2()));
 	}
+
+	/**
+	 * Where there is no compute the CPU adds the histogram up from a picture of bins (shaders/exposure/meter.frag): four
+	 * samples to a pixel, each counted with the weight the compute pass gives it, and a byte that is no bin passed over.
+	 */
+	@Test
+	void aPictureOfBinsAddsUpToTheHistogramTheComputePassMakes() {
+		// a picture 12 by 4 pixels: 6 samples across (two pixels of the target, the last two bytes of the second no sample), 2 up
+		int width = 12, height = 4, samplesX = 6, samplesY = 2;
+		java.nio.ByteBuffer pixels = java.nio.ByteBuffer.allocateDirect(2 * samplesY * 4);
+		for (int y = 0; y < samplesY; y++)
+			for (int x = 0; x < 8; x++)
+				pixels.put((y * 2) * 4 + x, (byte) (x < samplesX ? (x == 0 ? 5 : 90) : 255));
+		long[] bins = new long[ExposureMeter.BINS];
+		ExposureMeter.addUp(pixels, samplesX, samplesY, width, height, bins);
+		long[] expected = new long[ExposureMeter.BINS];
+		for (int y = 0; y < samplesY; y++)
+			for (int x = 0; x < samplesX; x++) {
+				// (as shaders/exposure/histogram.comp: the corner the sample's four pixels share, as an offset from the middle)
+				float offsetX = (x * 2 + 1) * 2f / width - 1, offsetY = (y * 2 + 1) * 2f / height - 1;
+				expected[x == 0 ? 5 : 90] += Math.round((1 - 0.375f * (offsetX * offsetX + offsetY * offsetY)) * 64);
+			}
+		org.junit.jupiter.api.Assertions.assertArrayEquals(expected, bins);
+		long counted = 0;
+		for (long each : bins)
+			counted += each;
+		org.junit.jupiter.api.Assertions.assertTrue(counted > 12 * 16 && counted <= 12 * 64, "twelve samples, each between a quarter and the whole of the weight: " + counted);
+	}
+
+	/** The drawn meter finds a sample's bin by the very lines the compute pass does, and gives the middle the same weight. */
+	@Test
+	void theDrawnMetersBinsAreFoundByTheComputePasssLines() throws java.io.IOException {
+		java.nio.file.Path shaders = com.comedymonkey.aetheris.testing.GlslCompiling.ROOT.resolve("exposure");
+		java.util.List<String> compute = java.nio.file.Files.readAllLines(shaders.resolve("histogram.comp")).stream().map(String::strip).toList();
+		java.util.List<String> drawn = java.nio.file.Files.readAllLines(shaders.resolve("meter.frag")).stream().map(String::strip).toList();
+		for (String line : java.util.List.of("const vec3 LUMA = vec3(0.299, 0.587, 0.114);", "vec2 corner = vec2(gl_GlobalInvocationID.xy) * 2.0 + 1.0;",
+			"if (corner.x - 1.0 < uSize.x && corner.y - 1.0 < uSize.y) {", "float weight = 1.0 - 0.375 * dot(offset, offset);"))
+			org.junit.jupiter.api.Assertions.assertTrue(compute.contains(line), "exposure/histogram.comp no longer has: " + line);
+		for (String line : java.util.List.of("const vec3 LUMA = vec3(0.299, 0.587, 0.114);", "vec2 place = corner * uSize.zw;",
+			"vec3 shown = textureLod(uPicture, place, 0.0).rgb;", "vec3 light = -log(max(1.0 - pow(shown, vec3(2.2)), vec3(1.0e-3)));",
+			"float brightness = dot(light, LUMA);",
+			"int bin = brightness > 0.0 ? clamp(int(floor((log2(brightness) - LOG2_LOW) * (float(BINS) / (LOG2_HIGH - LOG2_LOW)))), 0, BINS - 1) : 0;")) {
+			org.junit.jupiter.api.Assertions.assertTrue(compute.contains(line), "exposure/histogram.comp no longer has: " + line);
+			org.junit.jupiter.api.Assertions.assertTrue(drawn.contains(line), "exposure/meter.frag has not: " + line);
+		}
+	}
 }

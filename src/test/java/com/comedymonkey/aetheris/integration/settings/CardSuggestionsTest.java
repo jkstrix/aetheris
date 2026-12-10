@@ -50,6 +50,22 @@ class CardSuggestionsTest {
 		assertEquals("radeon rx 580", CardSuggestions.model("AMD Radeon RX 580 2048SP"));
 		assertEquals("iris xe graphics", CardSuggestions.model("Intel(R) Iris(R) Xe Graphics"));
 		assertEquals("uhd graphics 770", CardSuggestions.model("Intel(R) UHD Graphics 770"));
+		// Mesa's names, and Linux's Vulkan's (review 2026-12-09, error 2)
+		assertEquals("radeon rx 6700 xt", CardSuggestions.model("AMD Radeon RX 6700 XT (radeonsi, navi22, LLVM 15.0.7, DRM 3.49, 6.1.0-13-amd64)"));
+		assertEquals("radeon rx 6700 xt", CardSuggestions.model("AMD Radeon RX 6700 XT (RADV NAVI22)"));
+		assertEquals("uhd graphics 630", CardSuggestions.model("Mesa Intel(R) UHD Graphics 630 (CFL GT2)"));
+	}
+
+	/** A Mesa name finds its card's row (review 2026-12-09, error 2), from the card as OpenGL names it. */
+	@Test
+	void mesasNamesFindTheirRows() {
+		CardSuggestions.Suggestion s = table.suggest(Card.fromOpenGl("AMD Radeon RX 6700 XT (radeonsi, navi22, LLVM 15.0.7, DRM 3.49, 6.1.0-13-amd64)", 12272),
+			1440);
+		assertTrue(s.listed(), "the 6700 XT's row");
+		assertEquals(QualityPresets.MEDIUM, s.preset());
+		s = table.suggest(Card.fromOpenGl("Mesa Intel(R) UHD Graphics 630 (CFL GT2)", 0), 1080);
+		assertTrue(s.listed(), "the UHD Graphics row");
+		assertTrue(s.vanilla(), "older Intel graphics: Rendering mode Vanilla first");
 	}
 
 	@Test
@@ -91,6 +107,80 @@ class CardSuggestionsTest {
 		s = table.suggest(other("AMD Radeon RX 9070 XT", true, 16304, false), 1440);
 		assertEquals(QualityPresets.HIGH, s.preset());
 		assertEquals(CardSuggestions.AETHERIS_TAA, s.upscaler());
+	}
+
+	/** A Mac's chips, as its OpenGL names them: the M5's row is measured, the others scaled from it by their benchmark scores. */
+	@Test
+	void applesChipsGetTheirRows() {
+		for (String chip : new String[] {"M1", "M2", "M3", "M4", "M5", "M6", "M1 Pro", "M2 Pro", "M3 Pro", "M4 Pro", "M5 Pro", "M1 Max", "M2 Max", "M3 Max",
+			"M4 Max", "M5 Max", "M1 Ultra", "M2 Ultra", "M3 Ultra", "M5 Ultra"}) {
+			CardSuggestions.Suggestion s = table.suggest(Card.fromOpenGl("Apple " + chip, 0), 1964);
+			assertTrue(s.listed(), chip);
+			assertFalse(s.vanilla(), chip);
+			assertEquals(CardSuggestions.AETHERIS_TAA, s.upscaler(), chip + ": no DLSS on a Mac");
+			assertFalse(s.tryRayTraced(), chip);
+		}
+		CardSuggestions.Suggestion s = table.suggest(Card.fromOpenGl("Apple M5", 0), 1964);
+		assertEquals(QualityPresets.LOW, s.preset(), "as measured on a MacBook Pro's own screen");
+		assertEquals(50, s.scale());
+		assertEquals(QualityPresets.VANILLA_LOOK, table.suggest(Card.fromOpenGl("Apple M1", 0), 1664).preset());
+		s = table.suggest(Card.fromOpenGl("Apple M5 Max", 0), 2234);
+		assertEquals(QualityPresets.ULTRA, s.preset());
+		assertEquals(67, s.scale());
+		// a chip newer than the table follows the rules, stepped down for a MacBook's screen
+		s = table.suggest(Card.fromOpenGl("Apple M7", 0), 1964);
+		assertFalse(s.listed());
+		assertEquals(QualityPresets.LOW, s.preset());
+		assertEquals(50, s.scale());
+	}
+
+	/** An Intel Mac's cards, with the " OpenGL Engine" its older drivers add. */
+	@Test
+	void anIntelMacsCardsGetTheirRows() {
+		assertEquals("radeon pro 560x", CardSuggestions.model("AMD Radeon Pro 560X OpenGL Engine"));
+		assertEquals("iris pro", CardSuggestions.model("Intel Iris Pro OpenGL Engine"));
+		assertEquals("iris plus graphics 655", CardSuggestions.model("Intel(R) Iris(TM) Plus Graphics 655"));
+		for (String name : new String[] {"Intel(R) UHD Graphics 630", "Intel(R) Iris(TM) Plus Graphics 655", "Intel(R) Iris(TM) Plus Graphics",
+			"Intel Iris Pro OpenGL Engine", "Intel Iris OpenGL Engine", "Intel(R) Iris(TM) Graphics 6100", "Intel HD Graphics 4000 OpenGL Engine",
+			"AMD Radeon Pro 455 OpenGL Engine", "NVIDIA GeForce GT 750M OpenGL Engine"})
+			assertTrue(table.suggest(Card.fromOpenGl(name, 0), 1800).vanilla(), name);
+		for (String name : new String[] {"AMD Radeon Pro 560X OpenGL Engine", "AMD Radeon Pro 5300M OpenGL Engine", "AMD Radeon Pro 5500M OpenGL Engine",
+			"AMD Radeon Pro Vega 20 OpenGL Engine", "AMD Radeon Pro 580X OpenGL Engine", "AMD Radeon R9 M370X OpenGL Engine"}) {
+			CardSuggestions.Suggestion s = table.suggest(Card.fromOpenGl(name, 4096), 1800);
+			assertTrue(s.listed() && !s.vanilla(), name);
+			assertEquals(QualityPresets.VANILLA_LOOK, s.preset(), name);
+			assertEquals(50, s.scale(), name);
+		}
+		assertEquals(58, table.suggest(Card.fromOpenGl("AMD Radeon Pro 5600M OpenGL Engine", 8192), 1920).scale(), "its own row before the 5's");
+		assertEquals(QualityPresets.LOW, table.suggest(Card.fromOpenGl("AMD Radeon Pro 5700 XT OpenGL Engine", 16384), 2880).preset());
+		assertEquals(QualityPresets.LOW, table.suggest(Card.fromOpenGl("AMD Radeon Pro Vega 56 OpenGL Engine", 8192), 2880).preset());
+		assertFalse(table.suggest(other("AMD Radeon Pro W6800", true, 32000, false), 1440).listed(), "a workstation's card is not a Mac's");
+	}
+
+	/** Intel's Arc cards, and the Arc chips in its newer processors. */
+	@Test
+	void intelsArcCardsAndChipsGetTheirRows() {
+		CardSuggestions.Suggestion s = table.suggest(other("Intel(R) Arc(TM) B580 Graphics", true, 12216, false), 1080);
+		assertTrue(s.listed());
+		assertEquals(QualityPresets.MEDIUM, s.preset());
+		assertEquals(CardSuggestions.AETHERIS_TAA, s.upscaler());
+		assertEquals(67, s.scale());
+		s = table.suggest(other("Intel(R) Arc(TM) A770 Graphics", true, 16256, false), 1440);
+		assertEquals(QualityPresets.MEDIUM, s.preset());
+		assertEquals(58, s.scale(), "a step down at 1440p");
+		s = table.suggest(other("Intel(R) Arc(TM) A380 Graphics", true, 6064, false), 1080);
+		assertEquals(QualityPresets.LOW, s.preset());
+		assertEquals(0, s.farTerrain());
+		for (String name : new String[] {"Intel(R) Arc(TM) Graphics", "Intel(R) Arc(TM) 140V GPU (16GB)", "Intel(R) Arc(TM) 140T GPU (16GB)",
+			"Intel(R) Arc(TM) B390 GPU"}) {
+			s = table.suggest(other(name, true, 0, true), 1080);
+			assertTrue(s.listed(), name);
+			assertEquals(QualityPresets.LOW, s.preset(), name);
+		}
+		assertEquals("arc 140v", CardSuggestions.model("Intel(R) Arc(TM) 140V GPU (16GB)"));
+		s = table.suggest(other("Intel(R) Arc(TM) 130V GPU (8GB)", true, 0, true), 1080);
+		assertFalse(s.listed());
+		assertEquals(QualityPresets.VANILLA_LOOK, s.preset(), "the smaller chips follow the rule for integrated graphics");
 	}
 
 	@Test

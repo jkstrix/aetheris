@@ -10,6 +10,9 @@ com/comedymonkey/aetheris/integration/DevTools$*.class
 # Instructions from text files in the game's folder, run as operator commands: never in a published jar
 com/comedymonkey/aetheris/integration/DevRemote.class
 com/comedymonkey/aetheris/integration/DevRemote$*.class
+# A world made for a dev run on a machine that has none
+com/comedymonkey/aetheris/integration/DevNewWorld.class
+com/comedymonkey/aetheris/integration/DevNewWorld$*.class
 # Screenshots, comparisons and reports for the dev runs
 com/comedymonkey/aetheris/integration/DevScreenshots.class
 com/comedymonkey/aetheris/integration/DevScreenshots$*.class

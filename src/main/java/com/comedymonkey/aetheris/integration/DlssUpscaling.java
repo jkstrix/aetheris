@@ -346,6 +346,18 @@ final class DlssUpscaling implements AutoCloseable {
 	 *                 .reconstructionSurfaces), or null for DLSS
 	 */
 	GpuTexture frame(Upscaler upscaler, Upscaler.Frame frame, GpuTexture scene, Upscaler.Surfaces surfaces) {
+		return frame(upscaler, frame, scene, surfaces, true);
+	}
+
+	/**
+	 * As {@link #frame(Upscaler, Upscaler.Frame, GpuTexture, Upscaler.Surfaces)}, saying whether the finished picture is to
+	 * be one that may be drawn into.
+	 *
+	 * @param own whether the finished picture returned will be drawn into (the finishing of the light ray reconstruction
+	 *            made does): where it will not, what DLSS made is returned itself, with no copy of it made
+	 *            (Upscaler.dlssOutput), and is not to be drawn into
+	 */
+	GpuTexture frame(Upscaler upscaler, Upscaler.Frame frame, GpuTexture scene, Upscaler.Surfaces surfaces, boolean own) {
 		reconstructed = false;
 		if (surfaces == null)
 			reconstructionRefused = null;
@@ -404,7 +416,7 @@ final class DlssUpscaling implements AutoCloseable {
 			WholeFrame.leave(WholeFrame.HAND_DLSS_BACK);
 		}
 		fresh = false;
-		return upscaler.dlssOutput(output.onDrawing(), frame.outputHandle(), scene != null);
+		return upscaler.dlssOutput(output.onDrawing(), frame.outputHandle(), scene != null, own);
 	}
 
 	/** The shared pictures and DLSS's feature, made again when either size changes. */

@@ -196,7 +196,7 @@ public final class MovingStructures implements AutoCloseable {
 			GlslPreprocessor.process("terrain/forward.frag", shaders, TerrainRenderer.forwardDefines()).source()));
 		this.forwardSceneProgram = !TerrainRenderer.SCENE_FLOAT ? null
 			: device.createProgram(ProgramDesc.graphics("structure/forward, float scene", GlslPreprocessor.process("structure/forward.vert", shaders, Map.of()).source(),
-				GlslPreprocessor.process("terrain/forward.frag", shaders, TerrainRenderer.forwardSceneDefines(TerrainRenderer.forwardDefines())).source()));
+				GlslPreprocessor.process("terrain/forward.frag", shaders, TerrainRenderer.forwardSceneDefines(TerrainRenderer.forwardDefines(), device.profile())).source()));
 		// (where the glass and water are, for the tracer's late rays: drawn with the same vertex shader, so they lie exactly
 		// where they are drawn for the picture)
 		this.seeThroughProgram = program(shaders, "structure/see-through", "structure/forward.vert", "trace/seethrough.frag");
@@ -819,7 +819,11 @@ public final class MovingStructures implements AutoCloseable {
 			System.arraycopy(from, 0, order, 0, count);
 	}
 
-	/** Issues this pass's parts as indirect draws, one draw each: consecutive parts in one mesh buffer share a call. */
+	/**
+	 * Issues this pass's parts as indirect draws, one draw each, in one call: consecutive parts in one mesh buffer share a
+	 * run (GfxDevice.drawIndexedIndirectRuns). On OpenGL 4.1 the structure shaders read the base instance, so each run is
+	 * still drawn command by command there (Gl41Device.drawIndexedIndirectRuns).
+	 */
 	private void submit(GpuFramebuffer target, GpuProgram program, boolean blended, List<TextureBinding> textures, GpuBuffer uniforms, DrawState state,
 		double cameraX, double cameraY, double cameraZ) {
 		int count = passParts.size();
@@ -842,20 +846,27 @@ public final class MovingStructures implements AutoCloseable {
 		device.writeBuffer(draws, 0, drawBytes.limit(count * DRAW_BYTES));
 		commandBytes.clear();
 		drawBytes.clear();
+		// (a run for each stretch of consecutive parts in one mesh buffer, in the order gathered, so the draws and their
+		// order are as they were when each run was a call of its own; what the runs share is bound once for all of them)
+		submitRuns.clear();
+		GeometryArena arena = blended ? blendedArena : opaqueArena;
 		int start = 0;
 		while (start < count) {
 			GeometryArena.Range first = blended ? passParts.get(start).blended : passParts.get(start).opaque;
 			int end = start + 1;
 			while (end < count && (blended ? passParts.get(end).blended : passParts.get(end).opaque).block() == first.block())
 				end++;
-			GeometryArena arena = blended ? blendedArena : opaqueArena;
 			// (with the records of the quads in that buffer, which the vertex shaders read: lib/terrain_vertex.glsl)
-			device.drawIndexedIndirect(target, program, layout, arena.buffer(first), indices, commands, (long) start * COMMAND_BYTES, end - start, textures,
-				List.of(drawStorage.get(0), new BufferBinding(TerrainVertex.RECORDS_BINDING, arena.records(first))), uniforms, state);
+			submitRuns.add(new GfxDevice.IndirectRun(arena.buffer(first), new BufferBinding(TerrainVertex.RECORDS_BINDING, arena.records(first)),
+				(long) start * COMMAND_BYTES, end - start, 0));
 			start = end;
 		}
+		device.drawIndexedIndirectRuns(target, program, layout, indices, commands, null, textures, drawStorage, uniforms, state, submitRuns);
 		partsDrawnThisFrame += count;
 	}
+
+	/** The runs of one submit, kept from one to the next. */
+	private final List<GfxDevice.IndirectRun> submitRuns = new ArrayList<>();
 
 	/**
 	 * One part's matrix (lib/structure_draw.glsl's StructureDraw): column by column, from the part's own blocks to

@@ -16,6 +16,10 @@
 // surface in front of a still one smears over it. Surfaces are told apart by distance, softly (a tenth either way).
 // The hand (marked by blur/hand.frag) is neither blurred nor smeared over anything. Pixels whose tile has no streak of
 // half a pixel or more are left as they are and not written at all.
+#ifdef EVERY_PIXEL
+// (Built with EVERY_PIXEL, it draws into another picture than the one it reads, not over a copy of it, and those pixels
+// are written as they are read. uColour is then that picture itself, which this pass does not draw into.)
+#endif
 
 #include "lib/motion_blur.glsl"
 
@@ -61,10 +65,18 @@ void main() {
 	vec2 longest = texelFetch(uNeighbours, cell, 0).xy;
 	float reach = length(longest);
 	if (reach < 0.5)
+#ifdef EVERY_PIXEL
+		{ fragColor = texelFetch(uColour, ivec2(pixel), 0); return; }
+#else
 		discard;
+#endif
 	vec4 centre = texture(uVelocity, pixel / shown);
 	if (centre.z <= HAND_DISTANCE)
+#ifdef EVERY_PIXEL
+		{ fragColor = texelFetch(uColour, ivec2(pixel), 0); return; }
+#else
 		discard;
+#endif
 	float own = length(centre.xy);
 	vec4 colour = texelFetch(uColour, ivec2(pixel), 0);
 	float weight = stay(own);

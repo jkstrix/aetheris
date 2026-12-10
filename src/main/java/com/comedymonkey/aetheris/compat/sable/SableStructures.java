@@ -190,6 +190,11 @@ public final class SableStructures {
 				Quaterniondc turn = pose.orientation();
 				double[] placed = StructurePlacement.ofPose(position.x(), position.y(), position.z(), turn.x(), turn.y(), turn.z(), turn.w(), pivot.x(), pivot.y(),
 					pivot.z(), scale.x(), scale.y(), scale.z(), new double[12]);
+				// (a plot wholly out of reach has none of its block entities in it: the box of every block of its chunks, as it is
+				// placed, is farther than the reach, with a block to spare)
+				if (!StructurePlacement.boxMayReach(placed, (bounds.minX() >> 4) * 16, level.getMinBuildHeight(), (bounds.minZ() >> 4) * 16, ((bounds.maxX() >> 4) + 1) * 16,
+					level.getMaxBuildHeight(), ((bounds.maxZ() >> 4) + 1) * 16, cameraX, cameraY, cameraZ, reach + 1))
+					continue;
 				StructurePlacement.unapply(placed, cameraX, cameraY, cameraZ, camera);
 				((dev.ryanhcode.sable.mixinterface.BlockEntityRenderDispatcherExtension) dispatcher)
 					.sable$setCameraPosition(new net.minecraft.world.phys.Vec3(camera[0], camera[1], camera[2]));

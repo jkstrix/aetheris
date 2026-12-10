@@ -1,6 +1,7 @@
 package com.comedymonkey.aetheris.integration.settings;
 
 import static com.comedymonkey.aetheris.integration.AetherisConfig.AUTO_EXPOSURE;
+import static com.comedymonkey.aetheris.integration.AetherisConfig.BACKEND;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_FLOW;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_FLOW_HIGHLIGHTS;
 import static com.comedymonkey.aetheris.integration.AetherisConfig.WATER_FOAM;
@@ -76,6 +77,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.IntFunction;
 
+import com.comedymonkey.aetheris.integration.Backend;
 import com.comedymonkey.aetheris.integration.settings.Setting.Pin;
 
 /**
@@ -173,8 +175,39 @@ public final class SettingsModel {
 		return before != null ? before : store.get(LIGHT_SOURCES) ? null : Text.of(GATE + "lamps");
 	}
 
-	/** What the Ray tracing checkbox itself needs: a card that traces, Aetheris lighting, and shadows. */
+	/**
+	 * Whether the mode is Aetheris - Vulkan in effect: chosen, on a card that traces rays and shares memory with OpenGL
+	 * (every card DLSS runs on is one). Otherwise it is Aetheris - OpenGL, in which the rows of what Vulkan does are not
+	 * shown at all (docs/research/2026-12-09-two-modes/05-plan.md, stage 1). On the device for OpenGL 4.1 no card is
+	 * looked at through Vulkan, so the store's card traces nothing and this is false.
+	 */
+	public static boolean vulkan(SettingStore store) {
+		return store.get(BACKEND) == Backend.VULKAN && store.card().rayTracing();
+	}
+
+	/**
+	 * Whether Aetheris - Vulkan is offered: on a card that traces rays, or one not yet asked (a game started in Aetheris -
+	 * OpenGL has not asked Vulkan, and asks once it is chosen). Never on the device for OpenGL 4.1.
+	 */
+	static boolean vulkanOffered(SettingStore store) {
+		Card card = store.vulkanCard();
+		return card == null || card.rayTracing();
+	}
+
+	/** Whether DLSS is the upscaler: its setting, in Aetheris - Vulkan (AetherisConfig.dlss). */
+	static boolean dlss(SettingStore store) {
+		return store.get(DLSS) && vulkan(store);
+	}
+
+	/** Whether Aetheris's own upscaler is in use: its setting, or DLSS's in Aetheris - OpenGL, where it stands in for DLSS. */
+	static boolean temporalUpscaler(SettingStore store) {
+		return store.get(TEMPORAL_UPSCALER) || store.get(DLSS) && !vulkan(store);
+	}
+
+	/** What the Ray tracing checkbox itself needs: Aetheris - Vulkan, a card that traces, Aetheris lighting, and shadows. */
 	static Text canTrace(SettingStore store) {
+		if (store.get(BACKEND) != Backend.VULKAN)
+			return Text.of(GATE + "openGl");
 		if (!store.card().rayTracing())
 			return Text.of(GATE + "card");
 		return shadows(store);
@@ -193,7 +226,7 @@ public final class SettingsModel {
 
 	/** Whether DLSS Ray Reconstruction denoises: its setting on, with DLSS and the rays it denoises. */
 	public static boolean rayReconstructing(SettingStore store) {
-		return store.get(RAY_RECONSTRUCTION) && store.get(DLSS) && store.card().dlss() && tracing(store);
+		return store.get(RAY_RECONSTRUCTION) && dlss(store) && store.card().dlss() && tracing(store);
 	}
 
 	private static Text farTerrain(SettingStore store) {
@@ -229,13 +262,24 @@ public final class SettingsModel {
 
 	private void rendering() {
 		Section here = Section.RENDERING;
-		add(Setting.pinned(here, "renderingMode", Pin.of(choice("aetheris"), ENABLED, true), Pin.of(choice("vanilla"), ENABLED, false)));
+		// Aetheris - Vulkan, Aetheris - OpenGL, or the game's own drawing. Vulkan is offered only on a card it gives something
+		// on (one that traces rays); on any other, Aetheris is Aetheris - OpenGL whatever the config holds.
+		add(Setting.choice(here, "renderingMode", store -> List.of(choice("aetherisVulkan"), choice("aetherisOpenGl"), choice("vanilla")),
+			store -> !store.get(ENABLED) ? 2 : vulkan(store) ? 0 : 1, (store, choice) -> {
+				store.set(ENABLED, choice != 2);
+				if (choice != 2)
+					store.set(BACKEND, choice == 0 ? Backend.VULKAN : Backend.OPENGL);
+				if (choice == 0)
+					store.vulkanChosen();
+			}).writes(ENABLED, BACKEND)
+			.choiceGate((store, choice) -> choice == 2 ? null : store.engineBlocker() != null ? store.engineBlocker()
+				: choice == 0 && !vulkanOffered(store) ? Text.of(GATE + "card") : null));
 		add(Setting.special(here, "quality", Setting.Kind.QUALITY).gate(SettingsModel::vanilla));
 		add(Setting.special(here, "features", Setting.Kind.FEATURES).gate(SettingsModel::vanilla));
 		// (work list O8: the render scale moved between the upscaler's steps to hold it, upscale.FrameRateTarget)
 		add(Setting.steps(here, "targetFrameRate", TARGET_FRAME_RATE, TARGET_RATES, rate -> rate == 0 ? off() : Text.of(VALUE + "fps", rate))
 			.gate(SettingsModel::vanilla)
-			.gate(store -> store.get(DLSS) || store.get(TEMPORAL_UPSCALER) ? null : Text.of(GATE + "upscaler")));
+			.gate(store -> dlss(store) || temporalUpscaler(store) ? null : Text.of(GATE + "upscaler")));
 	}
 
 	private void display() {
@@ -288,8 +332,8 @@ public final class SettingsModel {
 
 	private void upscaling() {
 		Section here = Section.UPSCALING;
-		add(Setting.choice(here, "upscaler", store -> List.of(off(), choice("aetherisTaa"), choice("dlss")),
-			store -> store.get(DLSS) ? 2 : store.get(TEMPORAL_UPSCALER) ? 1 : 0, (store, choice) -> {
+		add(Setting.choice(here, "upscaler", store -> vulkan(store) ? List.of(off(), choice("aetherisTaa"), choice("dlss")) : List.of(off(), choice("aetherisTaa")),
+			store -> dlss(store) ? 2 : temporalUpscaler(store) ? 1 : 0, (store, choice) -> {
 				if (choice == 0) {
 					store.set(DLSS, false);
 					store.set(TEMPORAL_UPSCALER, false);
@@ -310,18 +354,18 @@ public final class SettingsModel {
 			.choiceGate((store, choice) -> choice == 2 && !store.card().dlss() ? Text.of(GATE + "cardDlss") : null));
 		add(Setting.choice(here, "upscalerQuality", store -> {
 			List<Text> choices = new ArrayList<>();
-			for (int scale : store.get(DLSS) ? DLSS_SCALES : AETHERIS_SCALES)
-				choices.add(Text.of(VALUE + "scale", choice(scaleName(scale, store.get(DLSS))), scale));
+			for (int scale : dlss(store) ? DLSS_SCALES : AETHERIS_SCALES)
+				choices.add(Text.of(VALUE + "scale", choice(scaleName(scale, dlss(store))), scale));
 			return choices;
 		}, store -> {
-			int[] scales = store.get(DLSS) ? DLSS_SCALES : AETHERIS_SCALES;
+			int[] scales = dlss(store) ? DLSS_SCALES : AETHERIS_SCALES;
 			for (int i = 0; i < scales.length; i++)
 				if (scales[i] == store.get(RENDER_SCALE))
 					return i;
 			return Setting.CUSTOM;
-		}, (store, choice) -> store.set(RENDER_SCALE, (store.get(DLSS) ? DLSS_SCALES : AETHERIS_SCALES)[choice])).writes(RENDER_SCALE)
+		}, (store, choice) -> store.set(RENDER_SCALE, (dlss(store) ? DLSS_SCALES : AETHERIS_SCALES)[choice])).writes(RENDER_SCALE)
 			.gate(SettingsModel::vanilla)
-			.gate(store -> store.get(DLSS) || store.get(TEMPORAL_UPSCALER) ? null : Text.of(GATE + "upscaler")));
+			.gate(store -> dlss(store) || temporalUpscaler(store) ? null : Text.of(GATE + "upscaler")));
 		add(Setting.toggle(here, "frameGeneration", store -> store.get(FRAME_GENERATION), (store, on) -> {
 			if (on == 0)
 				store.set(FRAME_GENERATION, false);
@@ -334,7 +378,8 @@ public final class SettingsModel {
 		}).writes(FRAME_GENERATION)
 			.gate(SettingsModel::vanilla)
 			.gate(store -> store.card().frameGeneration() ? null : Text.of(GATE + "cardFrameGeneration"))
-			.gate(store -> store.get(DLSS) ? null : Text.of(GATE + "dlss")));
+			.gate(store -> store.get(DLSS) ? null : Text.of(GATE + "dlss"))
+			.shownWhen(SettingsModel::vulkan));
 		// (DLSS Ray Reconstruction: in DLSS's place while the rays are traced; on only once NVIDIA's file of it is there)
 		add(Setting.toggle(here, "rayReconstruction", store -> store.get(RAY_RECONSTRUCTION), (store, on) -> {
 			if (on == 0)
@@ -345,7 +390,8 @@ public final class SettingsModel {
 			.gate(SettingsModel::vanilla)
 			.gate(store -> store.card().dlss() ? null : Text.of(GATE + "cardDlss"))
 			.gate(store -> store.get(DLSS) ? null : Text.of(GATE + "dlss"))
-			.gate(store -> tracing(store) ? null : Text.of(GATE + "tracing")));
+			.gate(store -> tracing(store) ? null : Text.of(GATE + "tracing"))
+			.shownWhen(SettingsModel::vulkan));
 		add(Setting.pinned(here, "motionBlur", Pin.of(off(), MOTION_BLUR, false), Pin.of(choice("low"), MOTION_BLUR, true, MOTION_BLUR_SHUTTER, 25),
 			Pin.of(choice("medium"), MOTION_BLUR, true, MOTION_BLUR_SHUTTER, 50), Pin.of(choice("high"), MOTION_BLUR, true, MOTION_BLUR_SHUTTER, 75))
 			.gate(SettingsModel::vanilla));
@@ -370,14 +416,15 @@ public final class SettingsModel {
 			Pin.of(choice("high"), SHADOWS, true, SHADOW_DISTANCE, 128, SHADOW_RESOLUTION, 4096),
 			Pin.of(choice("ultra"), SHADOWS, true, SHADOW_DISTANCE, 256, SHADOW_RESOLUTION, 8192))
 			.gate(SettingsModel::lighting));
-		add(Setting.toggle(here, "mobShadows", ENTITY_SHADOWS).gate(SettingsModel::shadows));
+		// (true shapes by rays only: without them creatures have the game's round patch, so the row is Aetheris - Vulkan's)
+		add(Setting.toggle(here, "mobShadows", ENTITY_SHADOWS).gate(SettingsModel::shadows).shownWhen(SettingsModel::vulkan));
 		add(Setting.pinned(here, "lamps", Pin.of(off(), LIGHT_SOURCES, false), Pin.of(choice("near"), LIGHT_SOURCES, true, LAMP_DISTANCE, 48),
 			Pin.of(choice("medium"), LIGHT_SOURCES, true, LAMP_DISTANCE, 96), Pin.of(choice("far"), LIGHT_SOURCES, true, LAMP_DISTANCE, 256))
 			.gate(SettingsModel::lighting));
 		add(Setting.steps(here, "lampShadows", LIGHT_SHADOWS, new int[] {0, 2, 4, 8}, count -> count == 0 ? off() : Text.literal(Integer.toString(count)))
 			.gate(SettingsModel::lamps).gate(store -> tracing(store) ? Text.of(GATE + "tracedLamps") : null));
 		add(Setting.toggle(here, "heldLights", HELD_LIGHTS).gate(SettingsModel::lamps));
-		add(Setting.choice(here, "reflections", store -> List.of(off(), choice("screenSpace"), choice("rayTraced")),
+		add(Setting.choice(here, "reflections", store -> vulkan(store) ? List.of(off(), choice("screenSpace"), choice("rayTraced")) : List.of(off(), choice("screenSpace")),
 			store -> !store.get(REFLECTIONS) ? 0 : store.get(TRACED_REFLECTIONS) && tracing(store) ? 2 : 1, (store, choice) -> {
 				store.set(REFLECTIONS, choice > 0);
 				if (choice > 0)
@@ -390,23 +437,28 @@ public final class SettingsModel {
 
 	private void rayTracing() {
 		Section here = Section.RAY_TRACING;
-		add(Setting.toggle(here, "rayTracing", TRACED_SHADOWS).gate(SettingsModel::canTrace));
+		// (off in Aetheris - OpenGL whatever the config holds, so the quality presets read it as it is drawn)
+		add(Setting.toggle(here, "rayTracing", store -> store.get(TRACED_SHADOWS) && store.get(BACKEND) == Backend.VULKAN,
+			(store, on) -> store.set(TRACED_SHADOWS, on != 0)).writes(TRACED_SHADOWS)
+			.gate(SettingsModel::canTrace).shownWhen(SettingsModel::vulkan));
 		add(Setting.pinned(here, "bounce", Pin.of(off(), TRACED_BOUNCE, 0), Pin.of(choice("low"), TRACED_BOUNCE, 100, TRACED_BOUNCE_RAYS, 4),
 			Pin.of(choice("medium"), TRACED_BOUNCE, 100, TRACED_BOUNCE_RAYS, 2), Pin.of(choice("high"), TRACED_BOUNCE, 100, TRACED_BOUNCE_RAYS, 1))
-			.gate(SettingsModel::traced));
-		add(Setting.toggle(here, "glass", TRACED_REFRACTION).gate(SettingsModel::traced));
+			.gate(SettingsModel::traced).shownWhen(SettingsModel::vulkan));
+		add(Setting.toggle(here, "glass", TRACED_REFRACTION).gate(SettingsModel::traced).shownWhen(SettingsModel::vulkan));
 		add(Setting.toggle(here, "glassMirrors", GLASS_MIRRORS).gate(SettingsModel::traced)
-			.gate(store -> store.get(REFLECTIONS) && store.get(TRACED_REFLECTIONS) ? null : Text.of(GATE + "tracedReflections")));
+			.gate(store -> store.get(REFLECTIONS) && store.get(TRACED_REFLECTIONS) ? null : Text.of(GATE + "tracedReflections"))
+			.shownWhen(SettingsModel::vulkan));
 		// (how the traced light is steadied; Ray Reconstruction, while it is in use, denoises in their place)
 		add(Setting.steps(here, "denoiser", DENOISER, new int[] {0, 1}, mode -> choice(mode == 0 ? "separate" : "shared")).gate(SettingsModel::traced)
-			.gate(store -> rayReconstructing(store) ? Text.of(GATE + "rayReconstructing") : null));
-		add(Setting.toggle(here, "tracedFarTerrain", TRACED_FAR_TERRAIN).gate(SettingsModel::traced).gate(SettingsModel::farTerrain));
+			.gate(store -> rayReconstructing(store) ? Text.of(GATE + "rayReconstructing") : null).shownWhen(SettingsModel::vulkan));
+		add(Setting.toggle(here, "tracedFarTerrain", TRACED_FAR_TERRAIN).gate(SettingsModel::traced).gate(SettingsModel::farTerrain)
+			.shownWhen(SettingsModel::vulkan));
 		add(Setting.pinned(here, "rayBudget", Pin.of(choice("full"), TRACED_LAMP_RAYS, 1, TRACED_FAINT_LAMPS, 1),
 			Pin.of(choice("balanced"), TRACED_LAMP_RAYS, 1, TRACED_FAINT_LAMPS, 2), Pin.of(choice("fast"), TRACED_LAMP_RAYS, 2, TRACED_FAINT_LAMPS, 1))
-			.gate(SettingsModel::traced));
+			.gate(SettingsModel::traced).shownWhen(SettingsModel::vulkan));
 		add(Setting.toggle(here, "flywheelShadows", FLYWHEEL_SHADOWS).gate(SettingsModel::traced)
 			.gate(store -> store.get(FLYWHEEL_BACKEND) ? null : Text.of(GATE + "flywheel"))
-			.shownWhen(store -> store.modLoaded("flywheel")));
+			.shownWhen(SettingsModel::vulkan).shownWhen(store -> store.modLoaded("flywheel")));
 	}
 
 	private void atmosphere() {

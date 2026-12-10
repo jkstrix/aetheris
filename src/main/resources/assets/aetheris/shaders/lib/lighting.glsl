@@ -93,7 +93,15 @@ float sunThroughWater = 1.0;
 
 // Sunlight that has bounced off something near by and arrives here, as rays found it (shaders/trace/bounce.frag);
 // nothing where no rays were sent. Set by the pass that has such an answer.
+#ifdef GL41
+// (OpenGL 4.1 has no rays: there the rays' answers below are constants, so that what would read them is not built. A
+// Mac's driver spends the time of what is under a test on every pixel whether or not the test passes; measured on an
+// Apple M5, plain ground filling the screen at 1708x960, 56 frames a second with the readings in terrain/resolve.frag
+// and 85 without)
+const vec3 tracedBounce = vec3(0.0);
+#else
 vec3 tracedBounce = vec3(0.0);
+#endif
 
 // Whether the way the surface's face points is not known at this pixel: on an outline, where it was worked out from the
 // positions of neighbouring pixels on different surfaces. The light from all round is then not darkened for the surface's
@@ -103,13 +111,25 @@ bool faceUnknown = false;
 
 // How much of the sun's light reaches this pixel past the terrain, as rays have found it (terrain.SunTracer), or less
 // than nothing when no ray was sent and the shadow maps are to be read. Set by the pass that has such an answer.
+#ifdef GL41
+const float tracedSun = -1.0;
+#else
 float tracedSun = -1.0;
+#endif
 // how near the pixel is to a Nether portal, 0 to 1: the daylight there is dimmed (set as the lights are gone through)
 float riftShade = 0.0;
 // the colour stained glass gave the sun's light on its way to the pixel; white where rays were not sent
+#ifdef GL41
+const vec3 tracedSunTint = vec3(1.0);
+#else
 vec3 tracedSunTint = vec3(1.0);
+#endif
 // and the light of the lamps that reach it and are not listed below: the mean of what glass made of theirs
+#ifdef GL41
+const vec3 tracedLampTint = vec3(1.0);
+#else
 vec3 tracedLampTint = vec3(1.0);
+#endif
 
 // The lamps whose light came to this pixel through stained glass, each with its own colour (gfx.vk.TracedSun, the
 // lamps' colours' image; open item RT18): how many, and for each its number in the list of lights in the low six bits
@@ -132,7 +152,11 @@ uint lampEntry(uvec2 words, uint k) {
 // Which light sources' light reaches this pixel past the terrain, as rays have found it: a bit for each of the first 63
 // in the list (twenty-one in each number), and whether there is such an answer. Set by the pass that has one.
 uvec3 tracedLights = uvec3(0u);
+#ifdef GL41
+const bool tracedLightsKnown = false;
+#else
 bool tracedLightsKnown = false;
+#endif
 
 // (the same from the eight pixels round this one, for softening: set with tracedLights, or left as nothing)
 uvec3 tracedAround[8] = uvec3[8](uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u));
@@ -141,13 +165,21 @@ uvec3 tracedAround[8] = uvec3[8](uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u), uve
 // and blue, the share of the light the lamps rays are asked about would give this place directly that does reach it;
 // alpha 1 where it holds. Set by the pass that has one. With it, those lamps' light is worked out as if it arrived, and
 // the sum taken down by this share; their answers one by one (tracedLight) are not read.
+#ifdef GL41
+const vec4 tracedLampsSteady = vec4(0.0);
+#else
 vec4 tracedLampsSteady = vec4(0.0);
+#endif
 
 // Where the tracer asked each pixel about half the lamps, in turn (uRayShares.x 2; a setting, off by default:
 // docs/phases/15-cost-of-the-frames-rays.md): whether it did this frame, which half this pixel asked about (lamp i where
 // i + tracedLampsParity is even), and for the other half the answers of the pixel beside, in the next column, which asked
 // about them: its lamps' bits, its lamps glass coloured and the mean colour of the rest. Set with tracedLights.
+#ifdef GL41
+const bool tracedLampsHalved = false;
+#else
 bool tracedLampsHalved = false;
+#endif
 int tracedLampsParity = 0;
 uvec3 tracedLightsBeside = uvec3(0u);
 uint tracedLampsListedBeside = 0u;
@@ -945,6 +977,13 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 	fromBlocks = mix(fromBlocks, directed, known);
 }
 
+// Whether a surface is nothing but its own light, by the glow the G-buffer gave it: lava, which has the most there is,
+// or the End portal's surface, marked a little under that. surfaceLight gives such a surface its own colour and works
+// out no light for it, so nothing that only feeds that light need be found for it either.
+bool ownLightOnly(vec4 lightData) {
+	return lightData.z > 0.988 && (lightData.z < 0.996 || lightData.z > 0.998);
+}
+
 // The engine's lighting of one surface point, as light before it is fitted to the screen. What the surface scatters
 // is returned; what it reflects like a mirror (the sun's highlight) is given in shine, apart, because a see-through
 // surface shows its highlight at full strength however clear it is.
@@ -953,6 +992,28 @@ void directBlockLight(inout vec3 fromBlocks, float level, vec3 position, vec3 no
 //   material   x: roughness, y: reflectance as LabPBR codes it, z: ambient occlusion
 //   lightData  x: block light, y: sky light, each 0 to 240 over 255; z: light given off; w: how much sun the face admits
 vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4 lightData, vec3 position, out vec3 shine) {
+	// A surface that is nothing but its own light (lava: terrain/gbuffer.frag gives it the most glow there is) shows its
+	// own colour and nothing else. Lit like other ground, a lake of lava was dark with a bright patch round each of the
+	// light sources it is counted as (one block in four), and even all over only from far off (the owner: "lava
+	// inconsistent rendering").
+	// (and the End portal's surface, marked a little under that: its own colour and nothing else, as it was drawn)
+	// (Asked before any light is worked out, not after: the sun, the lamps and what is mirrored were all found for such a
+	// pixel and thrown away, and over a sea of lava those are the pixels with the most lamps in reach. Nothing below is
+	// read again once this returns: riftShade and farShadowNormal are read only further down in here.)
+	if (ownLightOnly(lightData)) {
+		shine = vec3(0.0);
+		if (lightData.z < 0.996)
+			return albedo;
+#ifdef LAVA_FALL
+		// (lava that is not still, as the G-buffer marks it, on the move: the side of a fall falling, the top of a stream
+		// flowing; lib/lava.glsl)
+		if (lavaFallTop >= 0.0)
+			return lavaFallSurface(albedo, cameraWorld(position), faceNormal, lavaFallTop, length(position));
+		if (lavaFlowTurns >= 0)
+			return lavaFlowSurface(albedo, cameraWorld(position), lavaFlowWay(lavaFlowTurns), length(position));
+#endif
+		return lavaSurface(albedo, position, faceNormal);
+	}
 	vec3 toCamera = normalize(-position);
 	vec3 toSun = uSunDirection.xyz;
 	bool metal;
@@ -1063,27 +1124,7 @@ vec3 surfaceLight(vec3 albedo, vec3 normal, vec3 faceNormal, vec4 material, vec4
 		}
 	}
 
-	// A surface that is nothing but its own light (lava: terrain/gbuffer.frag gives it the most glow there is) shows its
-	// own colour and nothing else. Lit like other ground, a lake of lava was dark with a bright patch round each of the
-	// light sources it is counted as (one block in four), and even all over only from far off (the owner: "lava
-	// inconsistent rendering").
-	// (and the End portal's surface, marked a little under that: its own colour and nothing else, as it was drawn)
-	if (lightData.z > 0.988 && lightData.z < 0.996) {
-		shine = vec3(0.0);
-		return albedo;
-	}
-	if (lightData.z > 0.998) {
-		shine = vec3(0.0);
-#ifdef LAVA_FALL
-		// (lava that is not still, as the G-buffer marks it, on the move: the side of a fall falling, the top of a stream
-		// flowing; lib/lava.glsl)
-		if (lavaFallTop >= 0.0)
-			return lavaFallSurface(albedo, cameraWorld(position), faceNormal, lavaFallTop, length(position));
-		if (lavaFlowTurns >= 0)
-			return lavaFlowSurface(albedo, cameraWorld(position), lavaFlowWay(lavaFlowTurns), length(position));
-#endif
-		return lavaSurface(albedo, position, faceNormal);
-	}
+	// (a surface that is nothing but its own light never comes this far: the top of this)
 	vec3 glow = albedo * lightData.z * 3.0;
 	return sun * (1.0 - 0.5 * riftShade * uLook.x) + fill + glow;
 }

@@ -13,9 +13,14 @@ struct Glyph {
 	uint flags;
 	uint unused;
 };
+#ifdef GL41
+// (OpenGL 4.1 has no storage buffers: the glyphs are read as a buffer texture of whole numbers, two texels a glyph)
+layout(binding = 48) uniform usamplerBuffer glyphs41;
+#else
 layout(std430, binding = 0) readonly buffer Glyphs {
 	Glyph glyphs[];
 };
+#endif
 
 // (terrain.PreparedText.INSTANCE_BYTES: the matrix the game would have drawn the piece with, its light as the game packs
 // it, block and sky, and its flags)
@@ -23,9 +28,14 @@ struct Piece {
 	mat4 matrix;
 	uvec4 light;
 };
+#ifdef GL41
+// (and the pieces likewise, five texels a piece)
+layout(binding = 49) uniform usamplerBuffer pieces41;
+#else
 layout(std430, binding = 1) readonly buffer Pieces {
 	Piece pieces[];
 };
+#endif
 
 // the game's light texture (Sampler2)
 layout(binding = 1) uniform sampler2D uLightmap;
@@ -40,8 +50,17 @@ const uint GLOWS = 1u;
 
 void main() {
 	// (gl_VertexID counts from the command's base vertex: the piece's first vertex in the glyphs' buffer)
+#ifdef GL41
+	uvec4 glyphLow = texelFetch(glyphs41, gl_VertexID * 2), glyphHigh = texelFetch(glyphs41, gl_VertexID * 2 + 1);
+	Glyph glyph = Glyph(uintBitsToFloat(glyphLow.x), uintBitsToFloat(glyphLow.y), uintBitsToFloat(glyphLow.z), glyphLow.w, uintBitsToFloat(glyphHigh.x),
+		uintBitsToFloat(glyphHigh.y), glyphHigh.z, glyphHigh.w);
+	int pieceAt = gl_BaseInstance * 5;
+	Piece piece = Piece(mat4(uintBitsToFloat(texelFetch(pieces41, pieceAt)), uintBitsToFloat(texelFetch(pieces41, pieceAt + 1)),
+		uintBitsToFloat(texelFetch(pieces41, pieceAt + 2)), uintBitsToFloat(texelFetch(pieces41, pieceAt + 3))), texelFetch(pieces41, pieceAt + 4));
+#else
 	Glyph glyph = glyphs[gl_VertexID];
 	Piece piece = pieces[gl_BaseInstance];
+#endif
 	vec3 position = (piece.matrix * vec4(glyph.x, glyph.y, glyph.z, 1.0)).xyz;
 	gl_Position = uProjection * uModelView * vec4(position, 1.0);
 	vDistance = fog_distance(position, int(uFog.z));

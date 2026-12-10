@@ -11,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -18,8 +19,10 @@ import java.util.regex.Pattern;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
+import com.comedymonkey.aetheris.gfx.api.FramebufferDesc;
 import com.comedymonkey.aetheris.gfx.api.GfxDevice;
 import com.comedymonkey.aetheris.gfx.api.GpuBuffer;
+import com.comedymonkey.aetheris.gfx.api.GpuFramebuffer;
 import com.comedymonkey.aetheris.gfx.api.GpuTexture;
 import com.comedymonkey.aetheris.gfx.api.TextureDesc;
 import com.comedymonkey.aetheris.gfx.api.TextureFormat;
@@ -110,6 +113,36 @@ class MotionBlurTest {
 		}
 	}
 
+	/**
+	 * From a picture that must not be drawn into (the temporal upscaler's history) into another: the tiles and the gather,
+	 * which writes every pixel, and no copy first; and nothing in a still frame.
+	 */
+	@Test
+	void fromAPictureIntoAnotherIsFourPassesAndNoCopy() {
+		try (Rig rig = new Rig()) {
+			// (the fake device's framebuffers are 320 by 240: the window's size here)
+			Matrix4f view = new Matrix4f().perspective(1.2f, 4f / 3f, 0.05f, 1000);
+			GpuTexture picture = rig.fake.createTexture(TextureDesc.of("history", 320, 240, TextureFormat.RGBA16F, MemoryCategory.FRAME));
+			GpuTexture finished = rig.fake.createTexture(TextureDesc.of("finished", 320, 240, TextureFormat.RGBA16F, MemoryCategory.FRAME));
+			GpuFramebuffer into = rig.fake.createFramebuffer(new FramebufferDesc("finished", List.of(finished), null));
+			rig.blur.velocity(new MotionBlur.Frame(7, 160, 120, 320, 240, view, 0, 0, new Matrix4f(view).rotateY(0.01f), 0, 0, 0, 0.25f, 10));
+			assertTrue(rig.blur.willGather(320, 240, 10));
+			assertFalse(rig.blur.willGather(640, 480, 10), "another size");
+			int drawn = rig.fake.fullscreenDraws;
+			assertTrue(rig.blur.gather(picture, into, 10));
+			assertEquals(drawn + 4, rig.fake.fullscreenDraws);
+			assertTrue(rig.blur.gathered());
+			assertFalse(rig.fake.leaked().stream().anyMatch(label -> label.contains("copied")), "no copy: " + rig.fake.leaked());
+			rig.blur.velocity(new MotionBlur.Frame(7, 160, 120, 320, 240, view, 0, 0, null, 0, 0, 0, 0.25f, 11));
+			assertFalse(rig.blur.willGather(320, 240, 11), "a still frame");
+			assertFalse(rig.blur.gather(picture, into, 11));
+			assertEquals(drawn + 4, rig.fake.fullscreenDraws);
+			into.close();
+			finished.close();
+			picture.close();
+		}
+	}
+
 	/** The later passes run only in the frame the streaks were made in, for the size they were made for. */
 	@Test
 	void theLaterPassesNeedThisFramesStreaks() {
@@ -152,7 +185,7 @@ class MotionBlurTest {
 			assertEquals(MotionBlur.tiles(640, rig.blur.tileSide()), rig.blur.tilesAcross());
 			assertEquals(MotionBlur.tiles(480, rig.blur.tileSide()), rig.blur.tilesUp());
 			long before = rig.blurObjects();
-			rig.blur.velocity(new MotionBlur.Frame(7, 400, 300, 800, 600, new Matrix4f(), 0, 0, null, 0, 0, 0, 0.25f, 11));
+			rig.blur.velocity(new MotionBlur.Frame(7, 400, 300, 800, 600, new Matrix4f(), 0, 0, new Matrix4f().rotateY(0.1f), 0.5f, 0, 0, 0.25f, 11));
 			assertEquals(MotionBlur.tileSide(600), rig.blur.tileSide());
 			assertEquals(before, rig.blurObjects(), "made again at the new size, the old ones let go of");
 		}
@@ -181,9 +214,46 @@ class MotionBlurTest {
 			assertEquals(-0.002f, rig.uniforms.getFloat(180));
 			assertEquals(rig.blur.tilesAcross(), rig.uniforms.getFloat(184));
 			assertEquals(rig.blur.tilesUp(), rig.uniforms.getFloat(188));
-			rig.blur.velocity(rig.frame(11, false, 0.125f));
-			assertEquals(0, rig.uniforms.getFloat(140), "no reference: nothing is blurred");
 		}
+	}
+
+	/** With no reference every streak is nought: no pass runs, the hand is not marked and nothing is gathered. */
+	@Test
+	void aFrameWithNoReferenceRunsNoPass() {
+		try (Rig rig = new Rig()) {
+			rig.blur.velocity(rig.frame(10, true, 0.25f));
+			rig.blur.gather(6, 640, 480, 10);
+			int drawn = rig.fake.fullscreenDraws;
+			rig.blur.velocity(rig.frame(11, false, 0.25f));
+			assertTrue(rig.blur.wasStill());
+			assertFalse(rig.blur.hand(rig.fake.importTexture("hand depth", 9), 11));
+			assertFalse(rig.blur.gather(6, 640, 480, 11));
+			assertFalse(rig.blur.handMarked());
+			assertFalse(rig.blur.gathered());
+			assertEquals(drawn, rig.fake.fullscreenDraws, "nothing drawn");
+			rig.blur.velocity(rig.frame(12, true, 0.25f));
+			assertFalse(rig.blur.wasStill());
+			assertTrue(rig.blur.gather(6, 640, 480, 12), "the next frame with a reference is blurred again");
+		}
+	}
+
+	/**
+	 * A frame measured against this same view is still, across two jitters; a reference that looked another way, or a
+	 * camera in another place, is not, however little.
+	 */
+	@Test
+	void aFrameMeasuredAgainstItsOwnViewIsStill() {
+		Matrix4f base = new Matrix4f().perspective(1.2f, 16f / 9f, 0.05f, 4000).rotateX(-0.3f).rotateY(2.1f);
+		float lastX = 0.37f / 3840, lastY = -0.21f / 2160, jitterX = -0.44f / 3840, jitterY = 0.12f / 2160;
+		// (the reference as integration.MotionBlurring keeps it: last frame's view as drawn, its jitter taken out)
+		Matrix4f reference = new Matrix4f(base).translateLocal(lastX, lastY, 0).translateLocal(-lastX, -lastY, 0);
+		Matrix4f drawn = new Matrix4f(base).translateLocal(jitterX, jitterY, 0);
+		assertTrue(MotionBlur.still(new MotionBlur.Frame(7, 3840, 2160, 3840, 2160, drawn, jitterX, jitterY, reference, 0, 0, 0, 0.5f, 1)));
+		assertTrue(MotionBlur.still(new MotionBlur.Frame(7, 1920, 1080, 3840, 2160, base, 0, 0, new Matrix4f(base), 0, 0, 0, 0.25f, 1)));
+		Matrix4f turned = new Matrix4f(base).rotateY(1.0e-3f);
+		assertFalse(MotionBlur.still(new MotionBlur.Frame(7, 3840, 2160, 3840, 2160, drawn, jitterX, jitterY, turned, 0, 0, 0, 0.5f, 1)), "a held reference, turned");
+		assertFalse(MotionBlur.still(new MotionBlur.Frame(7, 3840, 2160, 3840, 2160, drawn, jitterX, jitterY, reference, 0, 1.0e-4f, 0, 0.5f, 1)), "moved");
+		assertTrue(MotionBlur.still(new MotionBlur.Frame(7, 3840, 2160, 3840, 2160, drawn, jitterX, jitterY, turned, 0, 0, 0, 0, 1)), "a shutter of nought");
 	}
 
 	/** A tile is the window's height over forty, held between 8 and 64 pixels; the tiles cover the window. */

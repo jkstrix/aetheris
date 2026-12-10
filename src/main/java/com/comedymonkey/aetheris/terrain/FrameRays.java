@@ -80,7 +80,7 @@ final class FrameRays {
 	// lamps' traced shadows steadied over time and their reach kept aside for the light in the air, in one pass
 	// (trace/lamps.comp); the late rays' starts (trace/late.comp) and where the water and glass are for them
 	// (trace/seethrough.frag); and the sun's traced maps made into depth textures (trace/sunmap.frag).
-	private final GpuProgram traceBounceProgram, traceDenoiseProgram, traceMirrorProgram, traceWaterProgram, traceDepthProgram,
+	private GpuProgram traceBounceProgram, traceDenoiseProgram, traceMirrorProgram, traceWaterProgram, traceDepthProgram,
 		traceLateProgram, seeThroughProgram, sunMapProgram;
 	/**
 	 * The lamps' pass (trace/lamps.comp) as it is used now: built with STEADY on the shared steadying, from the file as it
@@ -97,7 +97,7 @@ final class FrameRays {
 	private boolean raw;
 	private final GlslPreprocessor.SourceLoader shaders;
 	/** The bounced light gathered by groups (trace/bounce.comp), made only with BOUNCE_TILE; null otherwise. */
-	private final GpuProgram traceBounceTileProgram;
+	private GpuProgram traceBounceTileProgram;
 	/**
 	 * The shared steadying's passes, while a signal is steadied on it ({@link #shared}), null otherwise: the sun's
 	 * (trace/steady_sun.comp, SHARED_SUN), the bounced light's (trace/bounce.comp with STEADY, SHARED_BOUNCE), and the
@@ -349,13 +349,25 @@ final class FrameRays {
 		this.layerSampler = layerSampler;
 		this.lightmapSampler = lightmapSampler;
 		this.frame = frame;
+		this.shaders = shaders;
+		shared = SharedSteadying.on() && !RawRays.on();
+	}
+
+	/** Whether the rays' passes have been made: they are made with the first tracer, and never by a game that has none. */
+	private boolean passesMade;
+
+	/**
+	 * Makes the rays' passes, in the order and with the text they were made in when every game made them at its start: a
+	 * game without a tracer (Aetheris - OpenGL, or a card that cannot trace) compiles none of them.
+	 */
+	private void makePasses() {
+		passesMade = true;
 		traceBounceProgram = program(shaders, "trace/bounce", "lib/fullscreen.vert", "trace/bounce.frag");
 		traceBounceTileProgram = BOUNCE_TILE
 			? device.createProgram(ProgramDesc.compute("trace/bounce, by groups", GlslPreprocessor.process("trace/bounce.comp", shaders, Map.of()).source()))
 			: null;
-		this.shaders = shaders;
 		traceDenoiseProgram = program(shaders, "trace/denoise", "lib/fullscreen.vert", "trace/denoise.frag");
-		useSteadying(SharedSteadying.on() && !RawRays.on());
+		useSteadying(shared);
 		traceMirrorProgram = device.createProgram(ProgramDesc.compute("trace/mirror",
 			GlslPreprocessor.process("trace/mirror.comp", shaders, Map.of()).source()));
 		// (the terrain's blended vertex shader as the terrain builds it, living water and all: with its flow written into the
@@ -369,6 +381,22 @@ final class FrameRays {
 		sunMapProgram = device.createProgram(ProgramDesc.graphics("trace/sun map", GlslPreprocessor.process("lib/fullscreen.vert", shaders, Map.of()).source(),
 			GlslPreprocessor.process("trace/sunmap.frag", shaders, Map.of("MAP_SIZE", Integer.toString(SunTracer.SUN_MAP_SIZE), "MAP_DEPTH", Float.toString(2 * SunShadowMaps.SHADOW_DEPTH)))
 				.source()));
+		choosePasses();
+	}
+
+	/** The passes that go with ray reconstruction's raw answers, made when first wanted, and the lamps' pass for the separate steadying. */
+	private void choosePasses() {
+		if (raw && rawDenoiseProgram == null) {
+			Map<String, String> defines = Map.of("RAW", "");
+			rawDenoiseProgram = program(shaders, "trace/denoise, raw", "lib/fullscreen.vert", "trace/denoise.frag", defines);
+			rawBounceProgram = program(shaders, "trace/bounce, raw", "lib/fullscreen.vert", "trace/bounce.frag", defines);
+			rawLampsProgram = device.createProgram(ProgramDesc.compute("trace/lamps, raw", GlslPreprocessor.process("trace/lamps.comp", shaders, defines).source()));
+			// (the mirrored rays' starts, each smooth block's ray spread by its roughness for ray reconstruction to average)
+			rawMirrorProgram = device.createProgram(ProgramDesc.compute("trace/mirror, raw", GlslPreprocessor.process("trace/mirror.comp", shaders, defines).source()));
+		}
+		// (the separate steadying's lamps pass, or the same built with RAW)
+		if (!shared)
+			traceLampsProgram = raw ? rawLampsProgram : traceLampsPlainProgram;
 	}
 
 	private GpuProgram program(GlslPreprocessor.SourceLoader shaders, String name, String vertex, String fragment) {
@@ -412,6 +440,8 @@ final class FrameRays {
 		if (sunTracer != null)
 			sunTracer.close();
 		sunTracer = tracer;
+		if (tracer != null && !passesMade)
+			makePasses();
 		tracedLight = null;
 		tracerAtlas = null;
 		tracerFailed = false;
@@ -446,19 +476,13 @@ final class FrameRays {
 		boolean wanted = SharedSteadying.on() && !raw;
 		if (wanted != shared) {
 			closeTargets();
-			useSteadying(wanted);
+			if (passesMade)
+				useSteadying(wanted);
+			else
+				shared = wanted;
 		}
-		if (raw && rawDenoiseProgram == null) {
-			Map<String, String> defines = Map.of("RAW", "");
-			rawDenoiseProgram = program(shaders, "trace/denoise, raw", "lib/fullscreen.vert", "trace/denoise.frag", defines);
-			rawBounceProgram = program(shaders, "trace/bounce, raw", "lib/fullscreen.vert", "trace/bounce.frag", defines);
-			rawLampsProgram = device.createProgram(ProgramDesc.compute("trace/lamps, raw", GlslPreprocessor.process("trace/lamps.comp", shaders, defines).source()));
-			// (the mirrored rays' starts, each smooth block's ray spread by its roughness for ray reconstruction to average)
-			rawMirrorProgram = device.createProgram(ProgramDesc.compute("trace/mirror, raw", GlslPreprocessor.process("trace/mirror.comp", shaders, defines).source()));
-		}
-		// (the separate steadying's lamps pass, or the same built with RAW)
-		if (!shared)
-			traceLampsProgram = raw ? rawLampsProgram : traceLampsPlainProgram;
+		if (passesMade)
+			choosePasses();
 	}
 
 	/** Whether the rays are steadied on the shared steadying now. */
@@ -1199,24 +1223,15 @@ final class FrameRays {
 
 	/** Closes the tracer, the rays' passes and what they made (with the renderer, after the tracer has been taken away). */
 	void close() {
-		traceDepthProgram.close();
-		traceMirrorProgram.close();
-		traceDenoiseProgram.close();
-		for (GpuProgram made : new GpuProgram[] {traceLampsPlainProgram, traceLampsSharedProgram, madeSteadySun, madeSteadyBounce, madeSteadyDistance, rawDenoiseProgram,
+		for (GpuProgram made : new GpuProgram[] {traceDepthProgram, traceMirrorProgram, traceDenoiseProgram, traceBounceProgram, traceBounceTileProgram, traceWaterProgram,
+			traceLateProgram, seeThroughProgram, sunMapProgram, traceLampsPlainProgram, traceLampsSharedProgram, madeSteadySun, madeSteadyBounce, madeSteadyDistance, rawDenoiseProgram,
 			rawBounceProgram, rawLampsProgram, rawMirrorProgram})
 			if (made != null)
 				made.close();
 		if (lampsRegion != null)
 			lampsRegion.close();
-		traceBounceProgram.close();
-		if (traceBounceTileProgram != null)
-			traceBounceTileProgram.close();
-		traceWaterProgram.close();
-		traceLateProgram.close();
 		if (lateGroupsUnused != null)
 			lateGroupsUnused.close();
-		seeThroughProgram.close();
-		sunMapProgram.close();
 		for (int i = 0; i < 2; i++)
 			if (tracedMaps[i] != null) {
 				tracedMapTargets[i].close();

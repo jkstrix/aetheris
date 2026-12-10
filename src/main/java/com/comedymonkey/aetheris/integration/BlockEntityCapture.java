@@ -8,6 +8,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 import com.comedymonkey.aetheris.mixin.RenderStateShardAccessor;
+import com.comedymonkey.aetheris.scene.StructurePlacement;
 import com.comedymonkey.aetheris.terrain.ShapeLooks;
 import com.comedymonkey.aetheris.terrain.SunTracer;
 import com.comedymonkey.aetheris.terrain.TerrainRenderer;
@@ -49,8 +50,9 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  * is CaptureSchedule's: once a game tick, and every frame while they change; and when a texture not known when they were
  * last taken has become known. Only the first capture of a tick walks the chunks and draws every near block entity; those
  * between draw only the block entities that were seen to change, and copy the rest (see update). They are still given to
- * the tracer whole, as one set, whenever any of them has changed: the tracer then builds the one structure of them again,
- * which costs the GPU a build of a few thousand quads but no longer costs the CPU the whole capture.
+ * the tracer whole, as one set, whenever any of them has changed, with the runs of those that came out otherwise lately
+ * (ReusedShapes.keepLately): the tracer keeps those in a structure apart from the still ones (INT-4), so that a banner
+ * swaying builds again its own structure and not the street's chests and signs.
  */
 final class BlockEntityCapture {
 	/** No more quads than this are kept: some three thousand chests' worth. */
@@ -69,6 +71,13 @@ final class BlockEntityCapture {
 	 * and at the captures between only while they come out otherwise each time (see update).
 	 */
 	private static final int FAR_EVERY_TICKS = 4;
+	/**
+	 * For how many ticks a block entity whose quads came out otherwise is given to the tracer as drawn lately, to be kept
+	 * apart from the still ones (ReusedShapes.keepLately; work list INT-4): twice the far ones' time between draws, so that
+	 * a far banner drawn once in four ticks, a little late when the budget is short, stays with the drawn ones and the
+	 * still ones' structure is not built again each time it is drawn.
+	 */
+	private static final int LATELY_TICKS = 2 * FAR_EVERY_TICKS;
 	/** The renderers that threw here: what they draw is left out, and the rest still given (review INT-3). */
 	private static final LeftOutRenderers LEFT_OUT = new LeftOutRenderers("block entity");
 	/** The near drawn, and far drawn and copied, in the captures since the engine's report last asked. */
@@ -79,6 +88,8 @@ final class BlockEntityCapture {
 	/** Where the schedule keeps the last shapes it was given (CaptureSchedule.Kept): made once, for every schedule made anew over it. */
 	private static final CaptureSchedule.Kept SCHEDULE_KEPT = new CaptureSchedule.Kept(MOST_QUADS * ShapeWriter.QUAD_BYTES, MOST_QUADS * ShapeLooks.BYTES);
 	private static final PoseStack POSE = new PoseStack();
+	/** Where the camera is in a sub-level's plot, worked out for each of its block entities (render thread only). */
+	private static final double[] PLOT_CAMERA = new double[3];
 	private static boolean failed, fullLogged;
 	/** How many block entities were far in the last capture. */
 	private static int lastFar;
@@ -111,6 +122,7 @@ final class BlockEntityCapture {
 
 		Taken(SunTracer tracer) {
 			this.tracer = new WeakReference<>(tracer);
+			reused.keepLately(LATELY_TICKS);
 		}
 	}
 
@@ -297,12 +309,27 @@ final class BlockEntityCapture {
 				BlockEntityRenderer<BlockEntity> drawnBy = dispatcher.getRenderer(entity);
 				if (drawnBy == null || LEFT_OUT.leftOut(drawnBy) || FlywheelFeed.shapeFromFlywheel(entity))
 					return;
-				// (drawn each time: their sub-level moves them)
-				taken.reused.drawNext(entity, changes(entity), Double.NaN, 0, 0, 0);
 				BlockPos at = entity.getBlockPos();
 				double shiftX = placement[0] * at.getX() + placement[1] * at.getY() + placement[2] * at.getZ() + placement[3] - anchorX;
 				double shiftY = placement[4] * at.getX() + placement[5] * at.getY() + placement[6] * at.getZ() + placement[7] - anchorY;
 				double shiftZ = placement[8] * at.getX() + placement[9] * at.getY() + placement[10] * at.getZ() + placement[11] - anchorZ;
+				// A near one whose sub-level stands where it stood is taken as a near block entity of the world is: drawn at the
+				// first capture of a tick, and copied at those between while its last two drawings came out the same, its
+				// sub-level's placement number for number as it was and its block state the same. Near both in the world and in
+				// its plot, where the renderers are told the camera is (a sub-level drawn smaller puts the camera farther off
+				// there), so that no renderer's own distance from the camera can change what it draws between ticks, as for one
+				// of the world. The rest are drawn each time, as their sub-level moves them.
+				double cx = shiftX + anchorX + 0.5 * (placement[0] + placement[1] + placement[2]) - cameraX,
+					cy = shiftY + anchorY + 0.5 * (placement[4] + placement[5] + placement[6]) - cameraY,
+					cz = shiftZ + anchorZ + 0.5 * (placement[8] + placement[9] + placement[10]) - cameraZ;
+				StructurePlacement.unapply(placement, cameraX, cameraY, cameraZ, PLOT_CAMERA);
+				double px = at.getX() + 0.5 - PLOT_CAMERA[0], py = at.getY() + 0.5 - PLOT_CAMERA[1], pz = at.getZ() + 0.5 - PLOT_CAMERA[2];
+				if (cx * cx + cy * cy + cz * cz <= near && px * px + py * py + pz * pz <= near) {
+					if (taken.reused.reuseStill(entity, changes(entity), walk, at.getX(), at.getY(), at.getZ(), placement))
+						return;
+				} else {
+					taken.reused.drawNext(entity, changes(entity), Double.NaN, 0, 0, 0);
+				}
 				POSE.pushPose();
 				// the block's own corner taken where its sub-level has it, column by column
 				POSE.last().pose().set((float) placement[0], (float) placement[4], (float) placement[8], 0, (float) placement[1], (float) placement[5],
@@ -330,8 +357,9 @@ final class BlockEntityCapture {
 			fullLogged = true;
 			org.slf4j.LoggerFactory.getLogger("Aetheris").warn("More than {} quads of block entities are in reach; the rest cast no traced shadow. Logged once.", MOST_QUADS);
 		}
+		// (with the runs of those drawn otherwise lately, which the tracer may keep in a structure apart from the still ones)
 		if (taken.schedule.taken(tick, WRITER.corners(), quads * ShapeWriter.QUAD_BYTES, WRITER.looks(), quads * ShapeLooks.BYTES))
-			renderer.sunTracer().setBlockEntities(WRITER.corners(), WRITER.looks(), quads, anchorX, anchorY, anchorZ);
+			renderer.sunTracer().setBlockEntities(WRITER.corners(), WRITER.looks(), quads, taken.reused.lately(), taken.reused.latelyRuns(), anchorX, anchorY, anchorZ);
 		// (A texture not yet read back has its quads kept, grey, until it is known, and then the shapes are taken again: see
 		// the top. They were taken again every frame until then, which for a texture the game had not loaded, of a creature's
 		// head on a skull nobody had looked at, was every frame for good: docs/phases/15-cost-of-entities-in-the-ray-scene.md.)

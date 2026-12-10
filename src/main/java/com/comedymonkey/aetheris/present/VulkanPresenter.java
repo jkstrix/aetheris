@@ -329,6 +329,8 @@ public final class VulkanPresenter implements AutoCloseable {
 		// generation on, OpenGL may have waited already this frame, before writing what frame generation is given)
 		Gl46Sharing.Texture[] handed = openGlTextures();
 		if (vulkanOwes) {
+			// (what OpenGL has queued is sent first, so that it is not held behind the wait: trace.TracedSun.awaitRays)
+			Gl46Sharing.flushQueued();
 			WholeFrame.enter(WholeFrame.HAND_PRESENT_BACK);
 			frame.vulkanDone.waitFor(handed);
 			WholeFrame.leave(WholeFrame.HAND_PRESENT_BACK);
@@ -732,6 +734,8 @@ public final class VulkanPresenter implements AutoCloseable {
 			return false;
 		generation.renderSize(renderWidth, renderHeight);
 		if (vulkanOwes) {
+			// (the world, drawn and brought up to size, is sent first: queued, it would be held behind this wait)
+			Gl46Sharing.flushQueued();
 			frame.vulkanDone.waitFor(openGlTextures());
 			vulkanOwes = false;
 		}

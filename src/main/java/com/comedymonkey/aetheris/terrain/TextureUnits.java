@@ -165,9 +165,16 @@ final class TextureUnits {
 
 	/** The clouds (sky/clouds.frag). */
 	static final class Clouds {
-		static final int DEPTH = 0, CLOUD_PATTERN = 1, SCENE = 2;
+		static final int DEPTH = 0, CLOUD_PATTERN = 1, SCENE = 2, CLOUD_SQUARES = 3;
 
 		private Clouds() {}
+	}
+
+	/** The greatest of the clouds' pattern in each square of cells, made once from the pattern (sky/cloud_squares.frag). */
+	static final class CloudSquares {
+		static final int CLOUD_PATTERN = 0;
+
+		private CloudSquares() {}
 	}
 
 	/** The sky (sky/sky.frag), whole, where seen and filled (SkyCover). */
@@ -345,6 +352,8 @@ final class TextureUnits {
 	/** A step of spreading the Nether's heat volume (nether/heat.comp; HeatVolume): the last step's result. */
 	static final class NetherHeat {
 		static final int PREVIOUS = 0;
+		/** The seeds, where the step is drawn (nether/heat.frag: no compute, so no buffer of them). */
+		static final int SEEDS = 1;
 
 		private NetherHeat() {}
 	}
@@ -352,6 +361,8 @@ final class TextureUnits {
 	/** The ripples' step (water/ripples.comp): the last step's field. */
 	static final class WaterRipples {
 		static final int PREVIOUS = 0;
+		/** The window's heights, where the step is drawn (water/ripples.frag: no compute, so no buffer of them). */
+		static final int SURFACES = 1;
 
 		private WaterRipples() {}
 	}
@@ -359,6 +370,8 @@ final class TextureUnits {
 	/** The step of the foam where waterfalls land (water/foam.comp): the last step's field. */
 	static final class WaterFoam {
 		static final int PREVIOUS = 0;
+		/** The window's blocks, where the step is drawn (water/foam.frag: no compute, so no buffer of them). */
+		static final int BLOCKS = 1;
 
 		private WaterFoam() {}
 	}

@@ -69,10 +69,11 @@ public final class CardSuggestions {
 	/**
 	 * A card's model as the table names it: lower case, without the maker's names, (R) and (TM), "GPU", "Super" (a Super
 	 * card takes its base card's row) or the D of China's RTX 5090 D, and the RX 580's "2048SP". "NVIDIA GeForce RTX 4060
-	 * Laptop GPU" is "rtx 4060 laptop"; "AMD Radeon(TM) Graphics" is "radeon graphics".
+	 * Laptop GPU" is "rtx 4060 laptop"; "AMD Radeon(TM) Graphics" is "radeon graphics". What a driver adds to the name is
+	 * left off first (Card.withoutDriver): "Mesa Intel(R) UHD Graphics 630 (CFL GT2)" is "uhd graphics 630".
 	 */
 	public static String model(String name) {
-		String words = name.toLowerCase(Locale.ROOT).replace("(r)", " ").replace("(tm)", " ").replaceAll("[^a-z0-9 ]", " ");
+		String words = Card.withoutDriver(name).toLowerCase(Locale.ROOT).replace("(r)", " ").replace("(tm)", " ").replaceAll("[^a-z0-9 ]", " ");
 		List<String> kept = new ArrayList<>();
 		String[] all = words.trim().split("\\s+");
 		for (int i = 0; i < all.length; i++) {

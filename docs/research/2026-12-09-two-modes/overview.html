@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aetheris Two Modes</title>
+<meta name="claude:search" content="Overview of research into splitting the Aetheris Minecraft rendering mod into a Vulkan mode and an OpenGL mode that runs on macOS. Shows how the engine is divided today, a filterable table of every rendering feature and what it keeps without ray tracing, what OpenGL 4.1 on a Mac lacks, a staged plan, risks and open decisions. A technical feasibility report with status chips and a frame-time bar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one reading column of report sections; tables and the feature matrix break wider and scroll on their own. */
+:root {
+  --paper: #f3f5f8;
+  --panel: #ffffff;
+  --ink: #17202e;
+  --muted: #586579;
+  --rule: #d5dbe4;
+  --gl: #0d7a74;        /* OpenGL */
+  --vk: #6b4bc4;        /* Vulkan */
+  --gl-soft: #d9efed;
+  --vk-soft: #e6dffa;
+  --good: #1f7a3d;  --good-soft: #dcf0e2;
+  --warn: #9a6200;  --warn-soft: #f8ead0;
+  --bad: #b0322b;   --bad-soft: #f7dedc;
+  --display: "IBM Plex Sans Condensed", "Arial Narrow", Arial, sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", Helvetica, Arial, sans-serif;
+  --mono: "IBM Plex Mono", Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #12161d; --panel: #1a2029; --ink: #e6eaf0; --muted: #9aa6b8; --rule: #2f3846;
+    --gl: #4cc4bc; --vk: #a58cf0; --gl-soft: #123b39; --vk-soft: #2c2350;
+    --good: #6fd08c; --good-soft: #16351f; --warn: #e8b458; --warn-soft: #3d2e10; --bad: #f08a82; --bad-soft: #43201d;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #12161d; --panel: #1a2029; --ink: #e6eaf0; --muted: #9aa6b8; --rule: #2f3846;
+  --gl: #4cc4bc; --vk: #a58cf0; --gl-soft: #123b39; --vk-soft: #2c2350;
+  --good: #6fd08c; --good-soft: #16351f; --warn: #e8b458; --warn-soft: #3d2e10; --bad: #f08a82; --bad-soft: #43201d;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--body); font-size: 16px; line-height: 1.55; }
+main { max-width: 1080px; margin: 0 auto; padding: 40px 20px 72px; display: flex; flex-direction: column; gap: 44px; }
+.col { max-width: 68ch; }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; text-wrap: balance; margin: 0; line-height: 1.15; }
+h1 { font-size: 2.5rem; letter-spacing: -0.01em; }
+h2 { font-size: 1.6rem; padding-bottom: 8px; border-bottom: 2px solid var(--ink); }
+h3 { font-size: 1.1rem; }
+p { margin: 0; }
+.kicker { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.lede { font-size: 1.15rem; }
+.stack { display: flex; flex-direction: column; gap: 14px; }
+.stack-lg { display: flex; flex-direction: column; gap: 22px; }
+section { display: flex; flex-direction: column; gap: 20px; }
+code { font-family: var(--mono); font-size: 0.88em; }
+.muted { color: var(--muted); }
+.small { font-size: 0.88rem; }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+.fact { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 16px 18px; display: flex; flex-direction: column; gap: 6px; }
+.fact b { font-family: var(--display); font-size: 1.15rem; font-weight: 600; }
+.fact.gl { border-top: 4px solid var(--gl); }
+.fact.vk { border-top: 4px solid var(--vk); }
+.fact.mac { border-top: 4px solid var(--warn); }
+
+/* frame bar */
+.bars { display: flex; flex-direction: column; gap: 14px; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 18px; }
+.barrow { display: grid; grid-template-columns: 170px 1fr 74px; gap: 12px; align-items: center; }
+.barlabel { font-size: 0.9rem; }
+.bar { display: flex; height: 30px; border-radius: 4px; overflow: hidden; background: var(--paper); }
+.seg { display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 0.78rem; color: #fff; white-space: nowrap; }
+.seg.gl { background: var(--gl); } .seg.vk { background: var(--vk); }
+:root[data-theme="dark"] .seg, .seg { color: #fff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .seg { color: #10141a; } }
+:root[data-theme="dark"] .seg { color: #10141a; }
+.barval { font-family: var(--mono); font-size: 0.85rem; font-variant-numeric: tabular-nums; text-align: right; }
+.legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.85rem; color: var(--muted); }
+.key { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
+@media (max-width: 620px) { .barrow { grid-template-columns: 1fr; gap: 4px; } .barval { text-align: left; } }
+
+/* tables */
+.scroll { overflow-x: auto; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
+thead th { font-family: var(--mono); font-size: 0.75rem; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); background: var(--paper); position: sticky; top: 0; }
+tbody tr:last-child td { border-bottom: 0; }
+td.name { font-weight: 500; min-width: 190px; }
+td.note { color: var(--muted); min-width: 260px; }
+th.vkh { color: var(--vk); } th.glh { color: var(--gl); }
+tr.grp td { background: var(--paper); font-family: var(--display); font-weight: 600; font-size: 0.98rem; padding-top: 14px; }
+
+.chip { display: inline-block; font-family: var(--mono); font-size: 0.74rem; padding: 2px 8px; border-radius: 999px; white-space: nowrap; border: 1px solid transparent; }
+.chip.same { background: var(--good-soft); color: var(--good); }
+.chip.fallback, .chip.rework { background: var(--warn-soft); color: var(--warn); }
+.chip.gone, .chip.no { background: var(--bad-soft); color: var(--bad); }
+.chip.rote { background: var(--gl-soft); color: var(--gl); }
+.chip.full { background: var(--vk-soft); color: var(--vk); }
+.star { color: var(--warn); font-weight: 600; }
+
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.filters button { font-family: var(--body); font-size: 0.88rem; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); cursor: pointer; }
+.filters button:hover { border-color: var(--ink); }
+.filters button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.filters button:focus-visible, a:focus-visible { outline: 2px solid var(--vk); outline-offset: 2px; }
+.count { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); margin-left: 4px; }
+
+/* stages */
+.stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.stage { background: var(--panel); border: 1px solid var(--rule); border-left: 4px solid var(--gl); border-radius: 6px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+.stage.look { border-left-color: var(--warn); }
+.stage .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.stage .n { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); }
+.size { font-family: var(--mono); font-size: 0.74rem; border: 1px solid var(--rule); border-radius: 4px; padding: 1px 6px; color: var(--muted); white-space: nowrap; }
+.stage p { font-size: 0.92rem; }
+.stage .out { font-size: 0.88rem; color: var(--muted); border-top: 1px dashed var(--rule); padding-top: 8px; }
+
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.card { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 16px 18px; display: flex; flex-direction: column; gap: 6px; }
+.card .id { font-family: var(--mono); font-size: 0.78rem; color: var(--vk); }
+.card p { font-size: 0.92rem; }
+.card .rec { color: var(--muted); }
+.risk { border-left: 4px solid var(--bad); }
+ul.files { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 0.92rem; }
+footer { font-size: 0.85rem; color: var(--muted); border-top: 1px solid var(--rule); padding-top: 16px; }
+a { color: var(--gl); }
+</style>
+</head>
+<body>
+<main>
+
+<header class="stack-lg">
+  <div class="stack">
+    <span class="kicker">Aetheris · research and plan · 9 December 2026</span>
+    <h1>Two modes: Aetheris - Vulkan and Aetheris - OpenGL</h1>
+    <p class="lede col">Yes, it can be done, and most of it exists. With ray tracing off, today's engine is already an OpenGL renderer from end to end. Offering that as a mode on Windows is small work. Running it on a Mac is the real job: a second OpenGL device for version 4.1, and a new way of drawing solid terrain.</p>
+  </div>
+  <div class="facts">
+    <div class="fact gl"><b>The frame is OpenGL today</b><span class="small">All drawing, lighting, water, sky and post-processing run on OpenGL 4.6. Coloured lights, emissives and PBR are among them and need no rays.</span></div>
+    <div class="fact vk"><b>Vulkan is the extras</b><span class="small">Ray-traced shadows, bounce and reflections, DLSS and frame generation. Optional, Windows-only, and already switchable off with a fallback.</span></div>
+    <div class="fact mac"><b>A Mac stops at OpenGL 4.1</b><span class="small">Seven of the nine things the engine refuses to start without are missing there. No ray tracing is possible on a Mac by any route.</span></div>
+  </div>
+</header>
+
+<section>
+  <h2>How the engine is split today</h2>
+  <p class="col">GPU time for one frame at 3840 by 2160 on the RTX 5090, the street at night with everything on, and the same place with ray tracing off. Vulkan does about 28% of the work at the worst case, and none when the rays are off.</p>
+  <div class="bars">
+    <div class="barrow">
+      <span class="barlabel">Ray tracing on</span>
+      <div class="bar" role="img" aria-label="OpenGL 7.89 milliseconds, Vulkan 3.05 milliseconds">
+        <div class="seg gl" style="width:72.1%">OpenGL 7.89 ms</div>
+        <div class="seg vk" style="width:27.9%">Vulkan 3.05</div>
+      </div>
+      <span class="barval">10.94 ms</span>
+    </div>
+    <div class="barrow">
+      <span class="barlabel">Ray tracing off</span>
+      <div class="bar" role="img" aria-label="OpenGL 6.09 milliseconds">
+        <div class="seg gl" style="width:55.7%">OpenGL 6.09 ms</div>
+      </div>
+      <span class="barval">6.09 ms</span>
+    </div>
+    <div class="legend">
+      <span class="key"><span class="sw" style="background:var(--gl)"></span>OpenGL passes</span>
+      <span class="key"><span class="sw" style="background:var(--vk)"></span>Vulkan: the frame's rays 2.38, late rays 0.35, sun maps 0.16, top level 0.12</span>
+      <span>Both bars share one scale. Source: docs/engineering-work-list.md, lines 936 to 960.</span>
+    </div>
+  </div>
+  <p class="col muted small">By code: the Vulkan side is 19,500 of 101,800 lines of Java. So "Aetheris - Vulkan" names the smaller part of that mode. The names are your call (decision D1).</p>
+</section>
+
+<section>
+  <h2>The two modes</h2>
+  <div class="scroll">
+    <table>
+      <thead><tr><th></th><th class="vkh">Aetheris - Vulkan</th><th class="glh">Aetheris - OpenGL</th></tr></thead>
+      <tbody>
+        <tr><td class="name">What it is</td><td>Today's engine, whole: OpenGL 4.6 draws, Vulkan traces rays and runs DLSS</td><td>The same frame with no Vulkan device at all</td></tr>
+        <tr><td class="name">Runs on</td><td>Windows; a ray tracing card for the rays, an NVIDIA RTX for DLSS</td><td>Windows and Linux on OpenGL 4.6; macOS on OpenGL 4.1</td></tr>
+        <tr><td class="name">Coloured lights</td><td>63 lamps, all shadowed, coloured through glass</td><td>63 lamps, all coloured; the nearest 4 to 8 shadowed</td></tr>
+        <tr><td class="name">Emissives and PBR</td><td>Yes</td><td>Yes, the same</td></tr>
+        <tr><td class="name">Shadows</td><td>Traced and soft, from everything</td><td>Drawn shadow maps</td></tr>
+        <tr><td class="name">Bounced light, glass-coloured light, true mob shadows</td><td>Yes</td><td>No, unless rebuilt without rays</td></tr>
+        <tr><td class="name">Reflections</td><td>Traced, with what is off screen</td><td>Screen-space</td></tr>
+        <tr><td class="name">Upscaling</td><td>DLSS, Ray Reconstruction, frame generation</td><td>The engine's own temporal upscaler</td></tr>
+        <tr><td class="name">Water, sky, clouds, Nether, End, far terrain, bloom, motion blur, the look</td><td>Yes</td><td>Yes, the same</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2>Every feature, in both modes</h2>
+  <p class="col">The middle column is what the engine already does with ray tracing off. The last is the work to run it on a Mac. A star marks your three priorities.</p>
+  <div class="filters" role="group" aria-label="Filter features">
+    <button type="button" data-f="all" aria-pressed="true">All</button>
+    <button type="button" data-f="star" aria-pressed="false">Your priorities</button>
+    <button type="button" data-f="gone" aria-pressed="false">Lost without rays</button>
+    <button type="button" data-f="rework" aria-pressed="false">Needs rework for a Mac</button>
+    <span class="count" id="count"></span>
+  </div>
+  <div class="scroll">
+    <table id="matrix">
+      <thead><tr><th>Feature</th><th class="glh">OpenGL mode</th><th>On a Mac</th><th>Note</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <div class="legend">
+    <span class="key"><span class="chip same">same</span> identical without rays</span>
+    <span class="key"><span class="chip fallback">fallback</span> a ray-free version exists</span>
+    <span class="key"><span class="chip gone">gone</span> exists only with rays</span>
+    <span class="key"><span class="chip rote">rote</span> ports mechanically</span>
+    <span class="key"><span class="chip rework">rework</span> needs a second code path</span>
+    <span class="key"><span class="chip no">no</span> cannot be had</span>
+  </div>
+</section>
+
+<section>
+  <h2>What a Mac lacks, and what replaces it</h2>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>Missing in OpenGL 4.1</th><th>The engine's use</th><th>The replacement</th></tr></thead>
+      <tbody>
+        <tr><td class="name">Multi-draw indirect, base instance</td><td>Every solid terrain draw; how a draw finds its section</td><td>Draws listed by the CPU with an origin per draw. The main CPU cost of the port</td></tr>
+        <tr><td class="name">Compute shaders</td><td>12 shaders: culling, depth pyramid, ripples, foam, Nether heat, exposure, and 6 that serve the rays</td><td>Culling moves to the CPU. Ripples, foam, heat and the pyramid become fragment passes. The rays' six go</td></tr>
+        <tr><td class="name">Shader storage buffers</td><td>24 blocks in 16 files</td><td>Uniform blocks, buffer textures, or uniforms per draw</td></tr>
+        <tr><td class="name">Direct state access</td><td>About 100 calls, all in one package</td><td>Bind, edit, restore. Mechanical</td></tr>
+        <tr><td class="name">Persistently mapped buffers</td><td>The upload ring (64 MB for terrain)</td><td>A CPU ring and plain uploads. Hitching must be measured</td></tr>
+        <tr><td class="name">Binding numbers in shaders</td><td>61 of 71 shader files, all written as GLSL 4.60</td><td>The preprocessor makes a 4.10 variant and the device sets the bindings</td></tr>
+        <tr><td class="name">More than 16 textures to a shader stage</td><td>The resolve declares 24, blended terrain 23, the relight 20</td><td>Compile the rays' textures out (15 to 18 remain), then a written budget</td></tr>
+        <tr><td class="name">Texture barrier</td><td>11 passes that read the target they draw to</td><td>Copy first, or prove each is safe</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="col muted small">Not a problem, though listed as required today: clip control and texture views are never called, depth uses the game's own projection, and every texture is 2D in a format 4.1 can draw to.</p>
+</section>
+
+<section>
+  <h2>The plan</h2>
+  <p class="col">Six stages. The first two are worth doing even if the Mac work never follows. Sizes are against each other: S is days, M a week or two, L several weeks, all estimated from reading code.</p>
+  <div class="stages">
+    <div class="stage look"><div class="top"><h3>Look at what is already there</h3><span class="size">S · no code</span></div><span class="n">Stage 0</span><p>Ray tracing off is the OpenGL mode's picture today. You compare it with the traced picture in the six test places. It has not been judged since the newer looks were approved.</p><p class="out">Gives: your list of what the ray-free picture lacks.</p></div>
+    <div class="stage"><div class="top"><h3>The mode, on Windows</h3><span class="size">S to M</span></div><span class="n">Stage 1</span><p>A third choice in Rendering mode, one switch that keeps Vulkan out, a settings screen that hides what does not apply, and a first-launch suggestion that works with no Vulkan.</p><p class="out">Gives: two modes on Windows, and Linux for nothing.</p></div>
+    <div class="stage"><div class="top"><h3>The ground for 4.1</h3><span class="size">M · no Mac needed</span></div><span class="n">Stage 2</span><p>A test device that behaves like a Mac, 4.10 shader variants, a 16-texture budget, requirements per device.</p><p class="out">Gives: a list made by tests of every place still needing what a Mac lacks.</p></div>
+    <div class="stage"><div class="top"><h3>The 4.1 device and first picture</h3><span class="size">L</span></div><span class="n">Stage 3</span><p>The new device, CPU-listed terrain, then your three priorities: PBR, coloured lamps, emissives and bloom. Checked on your card through a dev switch, then on a Mac.</p><p class="out">Gives: a lit, textured, glowing world on a Mac. Speed is measured here, before more is ported.</p></div>
+    <div class="stage"><div class="top"><h3>The rest, by rote</h3><span class="size">several M</span></div><span class="n">Stage 4</span><p>Six batches: shadow maps; water; far terrain; clouds, air, Nether and End; structures, text and Flywheel; exposure, blur and upscaling.</p><p class="out">Gives: every ray-free feature running on a Mac.</p></div>
+    <div class="stage look"><div class="top"><h3>What the rays did, rebuilt</h3><span class="size">S to L each</span></div><span class="n">Stage 5 · needs only stage 1</span><p>New looks for your eye, one setting each. First: light coloured by stained glass, drawn into the shadow maps. Then shadows of chests and Create's parts, mob shadows, and an attempt at bounced light.</p><p class="out">Gives: a fuller OpenGL picture. Helps Windows players without ray tracing at once.</p></div>
+    <div class="stage"><div class="top"><h3>A Mac's speed, and release</h3><span class="size">M</span></div><span class="n">Stage 6</span><p>Fewer draw calls if they are the cost, presets and suggestions for Apple's chips, a build not tied to Windows.</p><p class="out">Gives: a release that says what each mode needs.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>The risks that matter most</h2>
+  <div class="two">
+    <div class="card risk"><h3>Draw calls on a Mac</h3><p>Thousands of sections, two calls each, up to five passes a frame, through Apple's layer over Metal. This could make the mode too slow. Measured at the end of stage 3, before the rest is ported.</p></div>
+    <div class="card risk"><h3>Nothing has run on a Mac</h3><p>Every statement here about a Mac is from the specification and one capability dump. Apple's shader compiler is stricter than NVIDIA's, so a pass on Windows proves the logic and not the port.</p></div>
+    <div class="card risk"><h3>Two paths that drift</h3><p>The 4.6 and 4.1 paths must draw the same picture. The test device of stage 2 runs every frame test on both.</p></div>
+    <div class="card risk"><h3>Apple's OpenGL is deprecated</h3><p>Since 2018, and still shipped. If it were removed, Minecraft 1.21.1 itself would stop first.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Decisions that are yours</h2>
+  <div class="two">
+    <div class="card"><span class="id">D1</span><h3>The names</h3><p>"Vulkan" names the smaller part of that mode.</p><p class="rec">Recommended: keep your names, and offer the Vulkan choice only where the card can make the Vulkan device.</p></div>
+    <div class="card"><span class="id">D2</span><h3>Which device OpenGL mode uses on Windows</h3><p>The fast 4.6 device, or the 4.1 device a Mac runs.</p><p class="rec">Recommended: 4.6 where the card has it; 4.1 on a Mac and by a dev switch.</p></div>
+    <div class="card"><span class="id">D3</span><h3>A Mac to test on</h3><p>From the end of stage 3 the work cannot go on without one.</p><p class="rec">Recommended: an Apple silicon Mac, settled before stage 3 starts.</p></div>
+    <div class="card"><span class="id">D4</span><h3>What is rebuilt without rays</h3><p>And whether rebuilt features also change Vulkan mode with rays off, which is an approved picture today.</p><p class="rec">Recommended: start with stained glass; keep Vulkan mode with rays off exactly as it is.</p></div>
+    <div class="card"><span class="id">D5</span><h3>A Mac's performance target</h3><p>3840 by 2160 at 200 fps cannot be a Mac's budget.</p><p class="rec">Recommended: decide after the first measurement at stage 3.</p></div>
+    <div class="card"><span class="id">D6</span><h3>Linux</h3><p>Stage 1 gives it the OpenGL mode, untested.</p><p class="rec">Recommended: let it be, and say "untested".</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>The detail</h2>
+  <p class="col">Five files in <code>docs/research/2026-12-09-two-modes/</code>, each citing the code it read and ending with what was not checked.</p>
+  <ul class="files">
+    <li><code>01-features.md</code>: every feature, its API, and what it does without rays</li>
+    <li><code>02-opengl-4.1-census.md</code>: every call and shader construct newer than 4.1, with its substitute</li>
+    <li><code>03-vulkan-side-and-platform.md</code>: what lives on Vulkan, what is locked to Windows, how the mode switch works</li>
+    <li><code>04-host-and-other-mods.md</code>: the game, Flywheel, Veil, Sable, and loading on a Mac</li>
+    <li><code>05-plan.md</code>: the stages, risks and decisions in full</li>
+  </ul>
+</section>
+
+<footer>Research only. No code was changed, no game was run, and nothing was tried on a Mac.</footer>
+</main>
+
+<script>
+const F = [
+  ["g","Your priorities"],
+  ["Coloured lights: 63 lamps, far lamps, held, item and creature lights, Veil's lights","same","rote","Light and colour are OpenGL. Only lamp shadows differ.",1],
+  ["Emissives: glowing textures, items, armour, creatures, bloom","same","rote","Fragment passes.",1],
+  ["PBR: normal and specular atlases, relief, relief shadows","same","rote","Atlases are built on the CPU. One shader line to look at on a Mac.",1],
+  ["Light coloured by stained glass","gone","no","The one part of coloured lights that needs rays. Best candidate to rebuild.",1],
+  ["g","Geometry"],
+  ["Terrain mesher and streaming","same","rote","The upload ring is reworked."],
+  ["GPU culling and multi-draw","same","rework","Culling moves to the CPU; draws are listed by the CPU."],
+  ["G-buffer and deferred lighting","same","rote","Needs the 16-texture budget."],
+  ["Blended terrain: water, glass, ice","same","rote","Needs the 16-texture budget."],
+  ["Signs' text","same","rework","Small."],
+  ["Moving structures: Sable, Create","fallback","rote","Drawn into the shadow maps without rays."],
+  ["Flywheel parts","same","rework","Small. Built on Flywheel's old-OpenGL backend already."],
+  ["Far terrain","same","rework","Moderate. Its mesh is read from a storage buffer."],
+  ["g","Shadows"],
+  ["Sun and moon shadows","fallback","rework","Two cascaded shadow maps. Harder edges, no soft penumbra."],
+  ["Lamp shadows","fallback","rework","Nearest 4 to 8 lamps; rays shadow all 63."],
+  ["Mob and player shadows of true shape","gone","no","The game's round patch instead."],
+  ["Shadows of chests, signs, beds","gone","no","Could be drawn into the shadow maps."],
+  ["Shadows of Create's moving parts","gone","no","Could be drawn into the shadow maps."],
+  ["Far terrain's shadows","fallback","rote","Its own shadow map."],
+  ["g","Indirect light and reflections"],
+  ["Bounced sunlight","gone","no","Shade is flatter. The largest gap, and the hardest to rebuild."],
+  ["Reflections on water and smooth blocks","fallback","rote","Screen-space: only what is on screen."],
+  ["Glass and ice mirrors","fallback","rote","Known to be weak without rays."],
+  ["Mobs in reflections","gone","no","Only where they are on screen."],
+  ["Light bent by glass","gone","no",""],
+  ["g","Water, sky and the dimensions"],
+  ["Water waves and living water","same","rote",""],
+  ["Ripple and foam simulations","same","rote","Compute steps become fragment passes."],
+  ["Lava, lava falls, heat shimmer","same","rote",""],
+  ["Sky, stars, aurora, clouds, cloud shadows","same","rote",""],
+  ["Light in the air","same","rote",""],
+  ["Nether atmosphere and heat","same","rote","The heat step becomes a fragment pass."],
+  ["End atmosphere and storm","same","rote",""],
+  ["g","Post and upscaling"],
+  ["Entity and hand relight","same","rote","Needs the 16-texture budget."],
+  ["The look and its table","same","rote",""],
+  ["Automatic exposure","same","rework","Small. The histogram is made another way."],
+  ["Motion blur, the portal crossing","same","rote",""],
+  ["The engine's own temporal upscaler","same","rote","It is the Mac's upscaler."],
+  ["DLSS, Ray Reconstruction","gone","no","Windows and NVIDIA RTX only."],
+  ["Frame generation and pacing","gone","no","Windows and NVIDIA RTX only."],
+  ["HUD, menus, settings screen","same","rote","Drawn by the game's GUI. Should work on a Mac today."]
+];
+const body = document.querySelector("#matrix tbody");
+const count = document.getElementById("count");
+function chip(k){ return '<span class="chip '+k+'">'+k+'</span>'; }
+function draw(f){
+  let html = "", n = 0, pending = null;
+  for (const r of F){
+    if (r[0] === "g"){ pending = r[1]; continue; }
+    const [name, gl, mac, note, star] = r;
+    const show = f === "all" || (f === "star" && star) || (f === "gone" && gl === "gone") || (f === "rework" && mac === "rework");
+    if (!show) continue;
+    if (pending){ html += '<tr class="grp"><td colspan="4">'+pending+'</td></tr>'; pending = null; }
+    html += '<tr><td class="name">'+(star ? '<span class="star" title="One of your priorities">★ </span>' : '')+name+'</td><td>'+chip(gl)+'</td><td>'+chip(mac)+'</td><td class="note">'+note+'</td></tr>';
+    n++;
+  }
+  body.innerHTML = html;
+  count.textContent = n + " features";
+}
+document.querySelectorAll(".filters button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".filters button").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+  draw(b.dataset.f);
+}));
+draw("all");
+</script>
+</body>
+</html>

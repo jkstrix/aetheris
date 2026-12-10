@@ -22,8 +22,13 @@ flat out uvec4 vQuad;
 flat out uint vPatch;
 
 void main() {
+#ifdef GL41
+	FarPatch drawn = farPatch41(gl_BaseInstance);
+	uvec4 quad = texelFetch(farQuads41, gl_VertexID >> 2);
+#else
 	FarPatch drawn = farPatches[gl_BaseInstance];
 	uvec4 quad = farQuads[gl_VertexID >> 2];
+#endif
 	// (a fifth of a pixel: uPyramid.y is half the frame's height, and the view is about 1.4 times as high as it is far)
 	vPosition = farVertex(quad, drawn, 0.14 / uPyramid.y, vCorner, vWithin);
 	uint face = quad.x >> 25 & 7u;

@@ -154,4 +154,26 @@ public final class AtlasImage {
 	public int placedCount() {
 		return placed.size();
 	}
+
+	/**
+	 * Which squares of {@code 1 << shift} texels of the full size a map was placed in, or a smaller level of one written to,
+	 * a bit for each square, row after row of {@code width >> shift} squares (rounded up); every other square holds the
+	 * "nothing special" value at every level up to {@code shift}. A level's pixel of a texture covers the full size's pixels
+	 * from its own corner, which is never left of or above the texture's corner by a whole square, to no farther than the
+	 * texture's far edge.
+	 */
+	public long[] placedSquares(int shift) {
+		int across = (width + (1 << shift) - 1) >> shift, down = (height + (1 << shift) - 1) >> shift;
+		long[] squares = new long[(int) (((long) across * down + 63) / 64)];
+		for (Placed texture : placed) {
+			if (texture.width <= 0 || texture.height <= 0)
+				continue;
+			for (int row = texture.y >> shift; row <= Math.min(down - 1, (texture.y + texture.height - 1) >> shift); row++)
+				for (int column = texture.x >> shift; column <= Math.min(across - 1, (texture.x + texture.width - 1) >> shift); column++) {
+					int square = row * across + column;
+					squares[square >> 6] |= 1L << (square & 63);
+				}
+		}
+		return squares;
+	}
 }

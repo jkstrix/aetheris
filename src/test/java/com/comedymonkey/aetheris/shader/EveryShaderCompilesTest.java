@@ -37,6 +37,7 @@ class EveryShaderCompilesTest {
 		compiles("blur/tiles.frag", Map.of());
 		compiles("blur/neighbours.frag", Map.of());
 		compiles("blur/gather.frag", Map.of());
+		compiles("blur/gather.frag", Map.of("EVERY_PIXEL", ""));
 		// automatic exposure (exposure.ExposureMeter, with its numbers)
 		java.lang.reflect.Field centre = ExposureMeter.class.getDeclaredField("CENTRE_WEIGHT");
 		centre.setAccessible(true);
@@ -44,6 +45,8 @@ class EveryShaderCompilesTest {
 			"(" + ExposureMeter.LOG2_HIGH + ")", "CENTRE_WEIGHT", Integer.toString(centre.getInt(null)));
 		compiles("exposure/histogram.comp", numbers);
 		compiles("exposure/take.comp", numbers);
+		// (and the meter where there is no compute, OpenGL 4.1: the bins drawn for the CPU to add up)
+		compiles("exposure/meter.frag", numbers);
 		// the upscaler and frame generation's packing (upscale.Upscaler), and the motion vectors (terrain.TerrainRenderer)
 		compiles("upscale/temporal.frag", Map.of());
 		compiles("upscale/dlss_pack.frag", Map.of());

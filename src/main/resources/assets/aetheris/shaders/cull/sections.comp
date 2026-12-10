@@ -15,15 +15,17 @@
 //
 // Within each kind the mesher groups the quads by the way they face (mesh.QuadGroups), and the view's two passes leave out
 // the groups that cannot face the camera (seen): the rasteriser would drop them, but only after shading their vertices.
-// What is left is drawn by a command for each run of groups side by side, four at most. The shadow pictures draw every
-// group.
+// What is left is drawn by a command for each run of groups side by side, four at most. The sun's maps leave out the
+// groups that cannot face the sun (sunSeen); a light's pictures draw every group.
 //
 // For the view's two passes each kind has a list for each ring of distance from the camera (ring), drawn nearest ring
 // first: the depth test then drops more of what lies behind before it is shaded. Order cannot change the picture, depth
-// deciding what is seen. Shadow pictures, whose shader writes its own depth and so tests it only afterwards, put every
-// section in the first ring.
-// PASSES, RINGS, KINDS, the rings' edges, the groups' numbers and the margins of the test of facing are given by
-// terrain.CulledLists, which lays the lists out for the CPU and keeps a copy of ring and of seen.
+// deciding what is seen. The sun's maps put each section in a ring of distance along the light (sunRing), drawn nearest
+// the sun first: their shader writes its depth no nearer than the rasteriser's (depth_greater), so a fragment behind what
+// is in the map already is dropped before it runs, and a map of depth alone holds the nearest whatever the order. A
+// light's pictures put every section in the first ring.
+// PASSES, RINGS, KINDS, the rings' edges, the groups' numbers, the passes put in order and the margins of the test of facing
+// are given by terrain.CulledLists, which lays the lists out for the CPU and keeps a copy of ring, sunRing, seen and sunSeen.
 
 layout(local_size_x = 64) in;
 
@@ -98,6 +100,36 @@ uint seen(vec3 low, vec3 high) {
 	return groups;
 }
 
+// Which ring a box is in for one of the sun's maps, by how far along the light from the camera its point nearest the sun
+// is (terrain.CulledLists.sunRing is the same).
+uint sunRing(vec3 low, vec3 high) {
+	vec3 light = uSunDirection.xyz;
+	float away = -dot(mix(low, high, step(0.0, light)), light);
+	return away < SUN_RING_NEAR ? 0u : away < SUN_RING_FAR ? 1u : 2u;
+}
+
+// Which groups of quads can face the sun in its maps, a bit for each group. A map looks along the light with no
+// perspective, its rows and columns square to the light (terrain.SunShadowMaps: turned about it, which turns no quad's
+// winding), so a quad of the group facing +x is wound to face the map only while the light has some +x in it. The margin
+// is seen's with the camera as far off as the sun: FACING_SLOPE of the way round (terrain.CulledLists.sunSeen is the same).
+uint sunSeen() {
+	vec3 light = normalize(uSunDirection.xyz);
+	uint groups = 1u << GROUP_OTHER;
+	if (light.x > -FACING_SLOPE)
+		groups |= 1u << GROUP_PLUS_X;
+	if (light.x < FACING_SLOPE)
+		groups |= 1u << GROUP_MINUS_X;
+	if (light.y > -FACING_SLOPE)
+		groups |= 1u << GROUP_PLUS_Y;
+	if (light.y < FACING_SLOPE)
+		groups |= 1u << GROUP_MINUS_Y;
+	if (light.z > -FACING_SLOPE)
+		groups |= 1u << GROUP_PLUS_Z;
+	if (light.z < FACING_SLOPE)
+		groups |= 1u << GROUP_MINUS_Z;
+	return groups;
+}
+
 // Draws one kind's quads of a section, from its quad first to its quad last (not included): those before lead always, and
 // from there seven groups, of which group g ends at ends[at + g] (the last at last). Groups wanted and side by side are
 // drawn by one command; a group with no quads is taken as wanted, so that it does not part two that are. (The ends are read
@@ -123,9 +155,10 @@ void drawKind(uint slot, Section section, uint pass, uint ring, uint kind, uint 
 
 void draw(uint slot, Section section, uint pass, vec3 low, vec3 high) {
 	uint quads = section.mesh.z / 6u, plain = min(section.mesh.w, quads);
-	uint near = pass < 2u ? ring(low, high) : 0u;
-	// (a shadow picture is drawn from elsewhere than the camera, and takes every group)
-	uint wanted = pass < 2u ? seen(low, high) : (1u << GROUPS) - 1u;
+	// (the sun's maps, passes 2 and 3, unless ORDERED_PASSES is 2: terrain.CulledLists.SUN_ORDER)
+	uint near = pass < 2u ? ring(low, high) : pass < ORDERED_PASSES ? sunRing(low, high) : 0u;
+	// (a light's picture is drawn from where the light is, which this is not told, and takes every group)
+	uint wanted = pass < 2u ? seen(low, high) : pass < ORDERED_PASSES ? sunSeen() : (1u << GROUPS) - 1u;
 	drawKind(slot, section, pass, near, 0u, 0u, 0u, 0u, plain, wanted);
 	drawKind(slot, section, pass, near, 1u, plain, clamp(sections[slot].ends[GROUPS - 1u], plain, quads), GROUPS, quads, wanted);
 	atomicAdd(counts[PASSES * RINGS * KINDS * uint(uCull.y) + pass], 1u);

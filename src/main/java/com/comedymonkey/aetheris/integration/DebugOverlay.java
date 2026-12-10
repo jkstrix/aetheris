@@ -115,10 +115,10 @@ public final class DebugOverlay implements LayeredDraw.Layer {
 				lines = new java.util.ArrayList<>(EngineReport.lines(controller, enabled));
 				lines.add(AetherisClient.segments().line());
 				// (only when presenting through Vulkan is switched on: otherwise the report is as it always was)
-				if (AetherisConfig.PRESENT_THROUGH_VULKAN.get())
+				if (AetherisConfig.vulkan() && AetherisConfig.PRESENT_THROUGH_VULKAN.get())
 					lines.add(VulkanPresenting.describe());
 				// (likewise only when frame generation is switched on)
-				if (AetherisConfig.FRAME_GENERATION.get())
+				if (AetherisConfig.vulkan() && AetherisConfig.FRAME_GENERATION.get())
 					lines.add(FrameGenerating.describe());
 				// (and motion blur, only when it is switched on)
 				if (AetherisConfig.MOTION_BLUR.get())

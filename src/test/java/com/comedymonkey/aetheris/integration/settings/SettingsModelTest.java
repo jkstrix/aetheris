@@ -312,4 +312,112 @@ class SettingsModelTest {
 			if (arg instanceof Text inner)
 				addMissing(words, inner, missing);
 	}
+
+	/** Aetheris - OpenGL (docs/research/2026-12-09-two-modes/05-plan.md, stage 1): the rows of what Vulkan does are not there. */
+	@Test
+	void aetherisOpenGlHasNoRowsOfWhatVulkanDoes() {
+		TableStore store = new TableStore();
+		Setting mode = model.byId("renderingMode");
+		assertEquals(0, mode.value(store), "an RTX card starts in Aetheris - Vulkan");
+		for (String id : List.of("rayTracing", "bounce", "glass", "glassMirrors", "denoiser", "tracedFarTerrain", "rayBudget", "mobShadows", "frameGeneration",
+			"rayReconstruction"))
+			assertTrue(model.byId(id).shown(store), id + " is shown in Aetheris - Vulkan");
+		mode.choose(store, 1);
+		assertEquals(1, mode.value(store));
+		assertTrue(store.get(AetherisConfig.ENABLED));
+		assertEquals(com.comedymonkey.aetheris.integration.Backend.OPENGL, store.get(AetherisConfig.BACKEND));
+		for (String id : List.of("rayTracing", "bounce", "glass", "glassMirrors", "denoiser", "tracedFarTerrain", "rayBudget", "mobShadows", "frameGeneration",
+			"rayReconstruction"))
+			assertFalse(model.byId(id).shown(store), id + " is not shown in Aetheris - OpenGL");
+		assertTrue(model.in(Section.RAY_TRACING).stream().noneMatch(row -> row.shown(store)), "the Ray Tracing section is empty");
+		// the choices that were Vulkan's are gone, and what the config still holds of them reads as what is drawn
+		assertEquals(2, model.byId("upscaler").choices(store).size());
+		assertEquals(2, model.byId("reflections").choices(store).size());
+		assertEquals(1, model.byId("reflections").value(store), "screen-space, though tracedReflections is still on in the config");
+		assertEquals(0, model.byId("rayTracing").value(store), "not traced, though tracedShadows is still on in the config");
+		assertFalse(SettingsModel.tracing(store));
+		// the lamps' shadow pictures are the live control without rays
+		assertNull(model.byId("lampShadows").gate(store));
+		// and back: nothing of Vulkan's settings was written by the visit
+		mode.choose(store, 0);
+		assertTrue(SettingsModel.tracing(store));
+		assertEquals(2, model.byId("reflections").value(store));
+	}
+
+	@Test
+	void dlssLeftOnIsAetherissOwnUpscalerInAetherisOpenGl() {
+		TableStore store = new TableStore();
+		model.byId("upscaler").choose(store, 2);
+		assertEquals(2, model.byId("upscaler").value(store));
+		model.byId("renderingMode").choose(store, 1);
+		assertEquals(1, model.byId("upscaler").value(store), "Aetheris's own upscaler stands in for DLSS");
+		assertNull(model.byId("upscalerQuality").gate(store));
+		assertNull(model.byId("targetFrameRate").gate(store));
+	}
+
+	@Test
+	void aCardThatCannotTraceIsOfferedAetherisOpenGlAlone() {
+		TableStore store = new TableStore();
+		store.card = TableStore.RADEON;
+		Setting mode = model.byId("renderingMode");
+		assertEquals(1, mode.value(store), "Aetheris - OpenGL, whatever the config holds");
+		assertEquals(Text.of("aetheris.settings.gate.card"), mode.choiceGate(store, 0));
+		assertNull(mode.choiceGate(store, 1));
+		assertNull(mode.choiceGate(store, 2));
+		assertFalse(model.byId("rayTracing").shown(store));
+		mode.choose(store, 2);
+		assertEquals(2, mode.value(store));
+		assertFalse(store.get(AetherisConfig.ENABLED));
+	}
+
+	/**
+	 * A game started in Aetheris - OpenGL has not asked Vulkan (review 2026-12-09, error 1): its card has nothing of Vulkan's,
+	 * Aetheris - Vulkan is still offered, and Vulkan is asked once it is chosen.
+	 */
+	@Test
+	void aGameStartedInAetherisOpenGlOffersVulkanAndAsksOnceItIsChosen() {
+		TableStore store = new TableStore();
+		store.probed = false;
+		store.set(AetherisConfig.BACKEND, com.comedymonkey.aetheris.integration.Backend.OPENGL);
+		Setting mode = model.byId("renderingMode");
+		assertEquals(1, mode.value(store));
+		assertFalse(store.card().rayTracing() || store.card().dlss() || store.card().frameGeneration(), "nothing of Vulkan's in Aetheris - OpenGL");
+		assertEquals(2, model.byId("upscaler").choices(store).size(), "no DLSS");
+		assertFalse(model.byId("frameGeneration").shown(store));
+		assertNull(mode.choiceGate(store, 0), "Aetheris - Vulkan is offered, the card not yet asked");
+		mode.choose(store, 0);
+		assertTrue(store.probed, "asked once chosen");
+		assertEquals(0, mode.value(store));
+		assertTrue(model.byId("frameGeneration").shown(store));
+	}
+
+	/** The device for OpenGL 4.1 never asks Vulkan, and is not offered Aetheris - Vulkan. */
+	@Test
+	void theDeviceForOpenGl41IsNotOfferedAetherisVulkan() {
+		TableStore store = new TableStore() {
+			@Override
+			public Card vulkanCard() {
+				return Card.NONE;
+			}
+		};
+		store.probed = false;
+		store.set(AetherisConfig.BACKEND, com.comedymonkey.aetheris.integration.Backend.OPENGL);
+		assertEquals(Text.of("aetheris.settings.gate.card"), model.byId("renderingMode").choiceGate(store, 0));
+		assertEquals(1, model.byId("renderingMode").value(store));
+	}
+
+	@Test
+	void whatStopsTheEngineGreysBothAetherisChoices() {
+		Text reason = Text.of("aetheris.toast.blocked", "Apple M5 (OpenGL 4.1) lacks compute shaders");
+		TableStore store = new TableStore() {
+			@Override
+			public Text engineBlocker() {
+				return reason;
+			}
+		};
+		Setting mode = model.byId("renderingMode");
+		assertEquals(reason, mode.choiceGate(store, 0));
+		assertEquals(reason, mode.choiceGate(store, 1));
+		assertNull(mode.choiceGate(store, 2));
+	}
 }

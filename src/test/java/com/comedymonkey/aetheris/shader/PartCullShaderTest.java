@@ -40,7 +40,6 @@ class PartCullShaderTest {
 
 	@BeforeAll
 	static void compilerReady() {
-		org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows"), "shaderc is here for Windows only");
 		TestNatives.ready();
 	}
 

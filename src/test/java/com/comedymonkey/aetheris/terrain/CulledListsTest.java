@@ -138,6 +138,40 @@ class CulledListsTest {
 		}
 	}
 
+	/** A section's ring for a sun map, its box made as the culling shader makes it. */
+	private static int sunRingOf(float x, float y, float z, float lightX, float lightY, float lightZ) {
+		return CulledLists.sunRing(x - 2, y - 2, z - 2, x + 18, y + 18, z + 18, lightX, lightY, lightZ);
+	}
+
+	@Test
+	void aSunMapDrawsWhatStandsTowardsTheSunFirst() {
+		// the sun overhead: by the height of the box's top
+		assertEquals(1, sunRingOf(-8, -8, -8, 0, 1, 0), "the camera's own section");
+		assertEquals(0, sunRingOf(-8, 20, -8, 0, 1, 0), "a roof above the camera, its top 38 blocks up");
+		assertEquals(0, sunRingOf(500, 20, 500, 0, 1, 0), "however far off across the map");
+		assertEquals(1, sunRingOf(-8, -24, -8, 0, 1, 0), "the ground under the camera, its top 6 blocks down");
+		assertEquals(2, sunRingOf(-8, -40, -8, 0, 1, 0), "what lies deep under the ground");
+		// a low sun in the east: by the box's east side
+		float low = (float) Math.sqrt(0.5);
+		assertEquals(0, sunRingOf(40, -8, -8, low, low, 0), "a hill to the east");
+		assertEquals(2, sunRingOf(-60, -8, -8, low, low, 0), "the ground to the west, behind it");
+		// the switch for timing it both ways leaves the sun's maps as a light's pictures are drawn
+		assertEquals(CulledLists.SUN_ORDER ? CulledLists.RINGS : 1, CulledLists.ringsOf(2));
+		assertEquals(CulledLists.ringsOf(2), CulledLists.ringsOf(3));
+		assertEquals(1, CulledLists.ringsOf(CulledLists.LIGHT_PASS), "a light's pictures all in the first ring");
+	}
+
+	@Test
+	void aSunMapLeavesOutOnlyTheFacesTurnedFromTheSun() {
+		int all = (1 << QuadGroups.COUNT) - 1;
+		assertEquals(1 << QuadGroups.OTHER | 1 << QuadGroups.PLUS_X | 1 << QuadGroups.PLUS_Y | 1 << QuadGroups.PLUS_Z, CulledLists.sunSeen(1, 2, 3),
+			"faces turned east, up and south");
+		assertEquals(all & ~(1 << QuadGroups.MINUS_Y), CulledLists.sunSeen(0, 1, 0), "noon over the east-west line: all but the faces turned down");
+		assertEquals(all & ~(1 << QuadGroups.MINUS_Y), CulledLists.sunSeen(0, 5, 0), "the light's length makes no difference");
+		assertEquals(all & ~(1 << QuadGroups.MINUS_X), CulledLists.sunSeen(1, 0.015f, 0.01f), "within the margin of a plane: drawn both ways");
+		assertEquals(all & ~(1 << QuadGroups.MINUS_X | 1 << QuadGroups.MINUS_Y), CulledLists.sunSeen(1, 0.03f, 0), "beyond it, left out");
+	}
+
 	@Test
 	void ringsGoOutward() {
 		// along any line out from the camera, a section farther out is in the same ring or a farther one

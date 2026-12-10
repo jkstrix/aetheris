@@ -77,11 +77,13 @@ public final class SelfChecks {
 
 	/** @throws EngineException naming the first check that failed */
 	public static void run(GfxDevice device, HostEnvironment host) {
-		List<String> missing = CapabilityRequirements.missing(device.capabilities());
+		List<String> missing = CapabilityRequirements.missing(device.capabilities(), device.profile());
 		if (!missing.isEmpty())
 			throw new EngineException(ActivationBlocker.Kind.UNSUPPORTED_DEVICE,
 				device.capabilities().renderer() + " (" + device.capabilities().api() + ") lacks " + String.join(", ", missing));
-		compute(device);
+		// (a device for OpenGL 4.1 has no compute shaders and is never asked for one)
+		if (device.profile() == CapabilityRequirements.Profile.GL46)
+			compute(device);
 		upload(device);
 		sharedDepth(device, host.mainTarget());
 	}

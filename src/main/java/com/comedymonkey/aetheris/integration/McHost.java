@@ -24,6 +24,8 @@ public final class McHost implements HostEnvironment {
 	@Override
 	public GfxDevice createDevice(MemoryBudget budget, EngineSettings settings) {
 		RenderSystem.assertOnRenderThread();
+		if (Backend.GL41)
+			return new com.comedymonkey.aetheris.gfx.gl41.Gl41Device(budget);
 		Gl46Device device = new Gl46Device(budget, settings.gpuDebug());
 		device.setHostStateRecord(McStateRecord.find());
 		return device;
@@ -31,6 +33,9 @@ public final class McHost implements HostEnvironment {
 
 	@Override
 	public java.util.List<String> describeTracingDevice(GfxDevice device) {
+		// Aetheris - OpenGL: Vulkan is not asked about at all, and nothing below is tried
+		if (!AetherisConfig.vulkan())
+			return java.util.List.of("Vulkan: not used (Aetheris - OpenGL)");
 		com.comedymonkey.aetheris.gfx.vk.VulkanProbe.Report report = com.comedymonkey.aetheris.gfx.vk.VulkanProbe.run();
 		java.util.List<String> lines = new java.util.ArrayList<>(report.lines());
 		// what the driver says it offers is then tried for real
@@ -108,15 +113,38 @@ public final class McHost implements HostEnvironment {
 
 	/**
 	 * The game rebuilds its chunks when the renderer changes hands, as it does for a video settings change, so each
-	 * renderer starts from a clean state; the player is told which is now in use.
+	 * renderer starts from a clean state; the player is told which is now in use, and which of Aetheris's two modes.
 	 */
 	@Override
 	public void onModeChanged(EngineMode mode) {
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.level != null)
 			mc.levelRenderer.allChanged();
-		SystemToast.addOrUpdate(mc.getToasts(), SystemToast.SystemToastId.PERIODIC_NOTIFICATION,
-			Component.translatable("aetheris.toast.title"),
-			Component.translatable(mode == EngineMode.AETHERIS ? "aetheris.toast.on" : "aetheris.toast.off"));
+		if (mode == EngineMode.AETHERIS) {
+			modeTold = AetherisConfig.vulkan();
+			tell(mc, modeTold ? "aetheris.toast.vulkan" : "aetheris.toast.openGl");
+		} else {
+			modeTold = null;
+			tell(mc, "aetheris.toast.off");
+		}
+	}
+
+	/** Which of Aetheris's modes the player was last told is drawing: true Aetheris - Vulkan, false Aetheris - OpenGL, null neither. */
+	private static Boolean modeTold;
+
+	/**
+	 * Called each frame Aetheris draws, with whether it is Aetheris - Vulkan: a change from one of its modes to the other
+	 * is told as its being switched on and off is (onModeChanged), which a change of the setting alone does not pass through.
+	 */
+	static void modeDrawing(boolean vulkan) {
+		if (modeTold != null && modeTold == vulkan)
+			return;
+		modeTold = vulkan;
+		tell(Minecraft.getInstance(), vulkan ? "aetheris.toast.vulkan" : "aetheris.toast.openGl");
+	}
+
+	private static void tell(Minecraft mc, String key) {
+		SystemToast.addOrUpdate(mc.getToasts(), SystemToast.SystemToastId.PERIODIC_NOTIFICATION, Component.translatable("aetheris.toast.title"),
+			Component.translatable(key));
 	}
 }
