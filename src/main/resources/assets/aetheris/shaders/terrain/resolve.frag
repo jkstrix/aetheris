@@ -466,7 +466,9 @@ void main() {
 		}
 #endif
 		// a smooth surface mirrors what the screen shows of the world
-		if (material.x < 0.6) {
+		// (but not one that is nothing but its own light, lava or the End portal's surface: the lighting returns its own
+		// colour before it looks at what is mirrored, lib/lighting.glsl)
+		if (material.x < 0.6 && !ownLightOnly(lightData)) {
 			// (as a ray found it, where rays were sent: what is off the screen is mirrored too; where the ray went off into
 			// the sky, or none was sent, the screen is searched as before and the stand-in sky fills in)
 			// (softened by the surface's roughness: softMirror)
