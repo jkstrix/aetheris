@@ -146,7 +146,7 @@ public final class Upscaler implements AutoCloseable {
 			return false;
 		GpuTexture from = importSource(sourceHandle);
 		importOutput(outputHandle);
-		GfxDevice.StateScope scope = device.preserveState();
+		GfxDevice.StateScope scope = device.preserveState(1);
 		try {
 			timings.begin(STRETCH);
 			device.pushDebugGroup("upscale: stretch to the window");
@@ -193,7 +193,7 @@ public final class Upscaler implements AutoCloseable {
 		GpuTexture result = null;
 		uniformBytes.putFloat(0, frame.renderWidth()).putFloat(4, frame.renderHeight()).putFloat(8, frame.outputWidth()).putFloat(12, frame.outputHeight());
 		uniformBytes.putFloat(16, frame.jitterPixelX()).putFloat(20, frame.jitterPixelY()).putFloat(24, historyRead ? 1 : 0).putFloat(28, 0);
-		GfxDevice.StateScope scope = device.preserveState();
+		GfxDevice.StateScope scope = device.preserveState(4);
 		try {
 			device.writeBuffer(uniforms, 0, uniformBytes);
 			timings.begin(TEMPORAL);
@@ -242,7 +242,7 @@ public final class Upscaler implements AutoCloseable {
 		GpuTexture depthTexture = importDepth(frame.depthHandle());
 		uniformBytes.putFloat(0, frame.renderWidth()).putFloat(4, frame.renderHeight()).putFloat(8, frame.outputWidth()).putFloat(12, frame.outputHeight());
 		uniformBytes.putFloat(16, frame.jitterPixelX()).putFloat(20, frame.jitterPixelY()).putFloat(24, 0).putFloat(28, 0);
-		GfxDevice.StateScope scope = device.preserveState();
+		GfxDevice.StateScope scope = device.preserveState(3);
 		try {
 			device.writeBuffer(uniforms, 0, uniformBytes);
 			timings.begin(DLSS);
@@ -276,7 +276,7 @@ public final class Upscaler implements AutoCloseable {
 			guidesBytes.putFloat(16 + 4 * i, surfaces.inverseViewProjection()[i]);
 		// (whether there are mirrored rays' answers, and a see-through depth, this frame)
 		guidesBytes.putFloat(80, surfaces.mirrored() != null ? 1 : 0).putFloat(84, surfaces.seeThrough() != null ? 1 : 0).putFloat(88, 0).putFloat(92, 0);
-		GfxDevice.StateScope scope = device.preserveState();
+		GfxDevice.StateScope scope = device.preserveState(7);
 		try {
 			device.writeBuffer(guidesUniforms, 0, guidesBytes);
 			device.pushDebugGroup("upscale: what ray reconstruction is told of the surfaces");
@@ -340,7 +340,7 @@ public final class Upscaler implements AutoCloseable {
 			importOutput(outputHandle);
 			into = outputTarget;
 		}
-		GfxDevice.StateScope scope = device.preserveState();
+		GfxDevice.StateScope scope = device.preserveState(1);
 		try {
 			device.pushDebugGroup("upscale: what DLSS made");
 			device.drawFullscreen(copyProgram, into, List.of(new TextureBinding(0, upscaled, exact)), null);
@@ -394,7 +394,7 @@ public final class Upscaler implements AutoCloseable {
 	public GpuTexture stretchFinished(GpuTexture scene, int outputWidth, int outputHeight) {
 		historyFrame = Long.MIN_VALUE;
 		ensureFinished(outputWidth, outputHeight);
-		GfxDevice.StateScope scope = device.preserveState();
+		GfxDevice.StateScope scope = device.preserveState(1);
 		try {
 			timings.begin(STRETCH);
 			device.pushDebugGroup("upscale: the float scene stretched to the window");
@@ -420,7 +420,7 @@ public final class Upscaler implements AutoCloseable {
 		if (quantiseProgram == null)
 			quantiseProgram = program(device, shaders, "upscale/quantise", "util/quantise.frag");
 		importOutput(outputHandle);
-		GfxDevice.StateScope scope = device.preserveState();
+		GfxDevice.StateScope scope = device.preserveState(1);
 		try {
 			device.pushDebugGroup("upscale: the finished picture cut to the window's colour");
 			device.drawFullscreen(quantiseProgram, outputTarget, List.of(new TextureBinding(0, picture, exact)), null);
@@ -464,7 +464,7 @@ public final class Upscaler implements AutoCloseable {
 			worldDepthTarget = device.createFramebuffer(new FramebufferDesc("frame generation/the world's depth", List.of(worldDepth), null));
 		}
 		GpuTexture from = importDepth(depthHandle);
-		GfxDevice.StateScope scope = device.preserveState();
+		GfxDevice.StateScope scope = device.preserveState(1);
 		try {
 			device.pushDebugGroup("frame generation: the world's depth, kept");
 			device.drawFullscreen(copyProgram, worldDepthTarget, List.of(new TextureBinding(0, from, exact)), null);
@@ -492,7 +492,7 @@ public final class Upscaler implements AutoCloseable {
 			handsDepth = device.createTexture(TextureDesc.of("frame generation/the hands' depth", width, height, TextureFormat.R32F, MemoryCategory.FRAME));
 			handsDepthTarget = device.createFramebuffer(new FramebufferDesc("frame generation/the hands' depth", List.of(handsDepth), null));
 		}
-		GfxDevice.StateScope scope = device.preserveState();
+		GfxDevice.StateScope scope = device.preserveState(1);
 		try {
 			device.pushDebugGroup("frame generation: the hands' depth, kept");
 			device.drawFullscreen(copyProgram, handsDepthTarget, List.of(new TextureBinding(0, handDepth, exact)), null);
@@ -533,7 +533,7 @@ public final class Upscaler implements AutoCloseable {
 		boolean kept = worldDepthFrame == frame && worldDepth != null && worldDepth.width() == renderWidth && worldDepth.height() == renderHeight;
 		uniformBytes.putFloat(0, renderWidth).putFloat(4, renderHeight).putFloat(8, 0).putFloat(12, 0);
 		uniformBytes.putFloat(16, kept ? 1 : 0).putFloat(20, 0).putFloat(24, 0).putFloat(28, 0);
-		GfxDevice.StateScope scope = device.preserveState();
+		GfxDevice.StateScope scope = device.preserveState(3);
 		try {
 			device.writeBuffer(uniforms, 0, uniformBytes);
 			device.pushDebugGroup("frame generation: depth and motion, turned over");
