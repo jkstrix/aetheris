@@ -2692,8 +2692,17 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * @param skyLight   the sky light there, 0 to 15
 	 */
 	public void relightHand(int blockLight, int skyLight) {
+		relightHand(blockLight, skyLight, null);
+	}
+
+	/**
+	 * @param handDepth the depth the hands were drawn into, where it may not be the frame's own (with Veil, its first-person
+	 *                  framebuffer's), or null for the frame's
+	 */
+	public void relightHand(int blockLight, int skyLight, GpuTexture handDepth) {
 		if (lastView == null || !post.takeHandBefore())
 			return;
+		post.handDepth = handDepth;
 		GfxDevice.StateScope scope = device.preserveState();
 		try {
 			post.handLight(blockLight, skyLight);
@@ -2707,6 +2716,7 @@ public final class TerrainRenderer implements AutoCloseable {
 			if (settings.heldReach() > 0 && settings.heldSides() != 0)
 				post.drawBloom(lastView, settings, layerShown(), false);
 		} finally {
+			post.handDepth = null;
 			post.handDone();
 			scope.close();
 		}

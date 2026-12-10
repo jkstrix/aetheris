@@ -511,6 +511,14 @@ final class PostChain {
 	 *              frame's colour with the float scene beside it: what is relit is written into both, and what was drawn
 	 *              into the frame alone and is not relit is taken back into the float scene (foreign/light.frag)
 	 */
+	/**
+	 * While the hand is relit: the depth the hands were drawn into, or null for the frame's own. With Veil the game draws
+	 * the hands into Veil's first-person framebuffer, with a depth of its own, and the frame's depth still holds the world
+	 * behind them: the hand was then shaded by which way the world behind it faces, and the world showed on it as if the
+	 * hand could be seen through (the owner, 2026-12-10: "The arm and any items I hold are slightly seethrough").
+	 */
+	GpuTexture handDepth;
+
 	void relightForeign(TerrainRenderer.View view, RendererSettings settings, boolean layerShown, boolean timed, GpuFramebuffer scene) {
 		if (!settings.relightForeign() || !settings.engineLighting() || layerShown || !targets.fits(view))
 			return;
@@ -542,7 +550,10 @@ final class PostChain {
 			// those pixels into two more frame-sized textures, only so that this one could read them.)
 			device.readOwnPixels();
 			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.FOREIGN, frameColor, layerSampler));
-			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.FOREIGN_DEPTH, targets.sharedDepth, layerSampler));
+			// (for the hand, the depth the hands were drawn into, where it is not the frame's own: handDepth)
+			GpuTexture drawnDepth = handDepth != null && handDepth.width() == targets.sharedDepth.width() && handDepth.height() == targets.sharedDepth.height()
+				? handDepth : targets.sharedDepth;
+			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.FOREIGN_DEPTH, drawnDepth, layerSampler));
 			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.ALBEDO, targets.albedo, layerSampler));
 			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.LIGHT, targets.light, layerSampler));
 			textures.add(bindings.bound(PassBindings.FOR_FOREIGN, TextureUnits.Foreign.TERRAIN_DEPTH, targets.depthCopy, layerSampler));
