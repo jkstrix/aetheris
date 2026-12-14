@@ -69,6 +69,8 @@ public final class AetherisClient {
 		// the mod's torches, whose flames give off light (BuiltInTorches)
 		modBus.addListener(BuiltInTorches::register);
 		modBus.addListener(DrownedGlow::onAddLayers);
+		// lights other mods say a creature carries or wears (OtherModLights: a lamp on a backpack)
+		modBus.addListener(OtherModLights::take);
 		modBus.addListener(GlowSquidGlow::onAddLayers);
 		// (the textures creatures and block entities are drawn with, whose colours the ray tracer is told: another resource
 		// pack may make every one of them another)
@@ -802,7 +804,7 @@ public final class AetherisClient {
 
 	/**
 	 * The light the player is carrying: the brighter of what is in either hand, taken as the light the thing would give
-	 * if it were set down as a block.
+	 * if it were set down as a block, glowing armour, and what other mods say the player wears (OtherModLights).
 	 *
 	 * @return how far it reaches in blocks, its colour (red, green, blue), and which side of the screen a light is held
 	 *         on (1 right, 2 left, 3 both) with four times the side a torch is held on added; or null if neither hand
@@ -820,14 +822,25 @@ public final class AetherisClient {
 			if (glow != null && (best == null || glow[0] > best[0]))
 				best = new float[] {glow[0], glow[1], glow[2], glow[3], 0};
 		}
+		// (and a light another mod says the player wears, also from no hand: OtherModLights). A light held in a hand wins
+		// over it whatever its level: a torch taken in hand is meant to light the way, so its warm light shows, not the
+		// worn lamp's
+		float[] other = OtherModLights.of(mc.player);
+		boolean worn = false;
+		if (other != null && (best == null || other[0] > best[0])) {
+			best = new float[] {other[0], other[1], other[2], other[3], 0};
+			worn = true;
+		}
 		for (net.minecraft.world.InteractionHand hand : net.minecraft.world.InteractionHand.values()) {
 			if (!(mc.player.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BlockItem item)) {
 				// an item whose texture glows (a weapon, a tool) is a light carried on that side, as a lantern is
 				float[] glow = GlowLights.of(mc.player.getItemInHand(hand));
 				if (glow != null) {
 					sides |= (hand == net.minecraft.world.InteractionHand.MAIN_HAND) == rightHanded ? 1 : 2;
-					if (best == null || glow[0] > best[0])
+					if (best == null || worn || glow[0] > best[0]) {
 						best = new float[] {glow[0], glow[1], glow[2], glow[3], 0};
+						worn = false;
+					}
 				}
 				continue;
 			}
@@ -842,9 +855,10 @@ public final class AetherisClient {
 					&& !(ownFlame(item.getBlock()) && BuiltInTorches.inUse(mc)))
 					sides |= side << 2;
 			}
-			if (emission > 0 && (best == null || emission > best[0])) {
+			if (emission > 0 && (best == null || worn || emission > best[0])) {
 				float[] colour = com.comedymonkey.aetheris.integration.terrain.McTerrainSource.lightColour(state);
 				best = new float[] {emission, colour[0], colour[1], colour[2], 0};
+				worn = false;
 			}
 		}
 		if (best != null)

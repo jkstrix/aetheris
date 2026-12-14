@@ -299,8 +299,8 @@ final class CreatureLights {
 
 	/**
 	 * The light of what a creature wears and holds whose textures glow (GlowLights): the brightest of its armour and, but
-	 * for the player (whose own is the carried light: AetherisClient.heldLight), what is in its hands. As an added light,
-	 * or null for none.
+	 * for the player (whose own is the carried light: AetherisClient.heldLight), what is in its hands; or what another mod
+	 * says it wears (OtherModLights), if that reaches farther. As an added light, or null for none.
 	 */
 	private static double[] wornLight(Minecraft mc, Entity entity) {
 		if (!(entity instanceof net.minecraft.world.entity.LivingEntity living) || entity == mc.player)
@@ -311,6 +311,9 @@ final class CreatureLights {
 			if (glow != null && (best == null || glow[0] > best[0]))
 				best = glow;
 		}
+		float[] other = OtherModLights.of(living);
+		if (other != null && (best == null || other[0] > best[0]))
+			best = other;
 		return best == null ? null : asAdded(best[0], new float[] {best[1], best[2], best[3]});
 	}
 
