@@ -45,6 +45,8 @@ final class EntityLightBoxes {
 	static final int IN_LAMP = 1, OWN_LIGHT = 2;
 	/** How much bigger than its own box a thing's is made, across and up: for arms held out, a held torch, a hat. */
 	static final double WIDER = 0.3, TALLER = 0.1;
+	/** How far above and below still water's surface the swell moves what floats on it at most, in blocks (lib/water.glsl). */
+	static final double SWELL = 0.75;
 	/**
 	 * How far from a light-giving block's light (the middle of its block, or a little over lava's surface, as
 	 * McTerrainSource places it) the relighting takes something bright for its lens (foreign/light.frag: 0.56), with a
@@ -86,9 +88,13 @@ final class EntityLightBoxes {
 				if (away > RANGE * RANGE || count == MOST && away >= apart[MOST - 1])
 					continue;
 				AABB box = entity.getBoundingBox().move(x - entity.getX(), y - entity.getY(), z - entity.getZ()).inflate(WIDER, TALLER, WIDER);
-				int marks = (onWater(mc.level, entity, partialTick) ? OWN_LIGHT : 0) | (inLamp(mc.level, box) ? IN_LAMP : 0);
+				boolean wet = onWater(mc.level, entity, partialTick);
+				int marks = (wet ? OWN_LIGHT : 0) | (inLamp(mc.level, box) ? IN_LAMP : 0);
 				if (marks == 0)
 					continue;
+				// (a boat and its riders are drawn raised and lowered with the swell, as far as this either way: WaterSwell)
+				if (wet)
+					box = box.inflate(0, SWELL, 0);
 				int light = (marks & OWN_LIGHT) != 0 ? dispatcher.getPackedLightCoords(entity, partialTick) : 0;
 				scratch[0] = box.minX;
 				scratch[1] = box.minY;

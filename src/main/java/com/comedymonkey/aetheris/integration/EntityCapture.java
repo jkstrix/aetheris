@@ -499,6 +499,9 @@ final class EntityCapture {
 		// (anything may be moving some part of itself that cannot be seen from here: it is taken to change every tick,
 		// and every frame while its limbs are in motion)
 		now = now * 31 + entity.tickCount;
+		// (a boat and its riders ride the swell as they are drawn, moving every frame though they keep still: WaterSwell)
+		if (entity.getRootVehicle() instanceof net.minecraft.world.entity.vehicle.Boat)
+			now = now * 31 + Float.floatToIntBits(partialTick);
 		if (entity instanceof LivingEntity living) {
 			now = now * 31 + Float.floatToIntBits(Mth.lerp(partialTick, living.yHeadRotO, living.yHeadRot)) + Float.floatToIntBits(living.getXRot()) * 13L;
 			if (living.walkAnimation.isMoving() || living.swinging || living.isUsingItem())

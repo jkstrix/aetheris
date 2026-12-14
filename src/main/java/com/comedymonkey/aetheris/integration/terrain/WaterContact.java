@@ -320,6 +320,10 @@ public final class WaterContact {
 			// (only an item at the top of the water: one sunk well below it, or above it falling in, is left alone)
 			if (y < surface - 0.6 || y > surface + 0.3)
 				return Float.NaN;
+			// on still water in open water, the top as the swell has it there (WaterSwell), or the waves rose over it
+			double swell = WaterSwell.heightAt(item.level(), Mth.lerp(partial, item.xOld, item.getX()), blockY, Mth.lerp(partial, item.zOld, item.getZ()));
+			if (!Double.isNaN(swell))
+				surface += swell;
 			// the game draws it lifted by its bob, and its middle a quarter of a block over the place it is drawn from (half
 			// of its height as it lies about, a flat item's or a block's alike): the bob taken back out, and the place moved
 			// so that its middle is a little over the water's top, its lower part in the water

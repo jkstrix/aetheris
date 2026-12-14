@@ -420,6 +420,8 @@ public final class AetherisClient {
 				// list O4, N2); nothing otherwise
 				NetherHeatScan.frame(mc, renderer, cameraX, cameraY, cameraZ);
 				// what touches the water round the camera: the ripples' field and splashes (batch 3 of the water's work)
+				// (and the swell of still water, which boats and floating items ride as they are drawn)
+				com.comedymonkey.aetheris.integration.terrain.WaterSwell.frame(mc, renderer);
 				com.comedymonkey.aetheris.integration.terrain.WaterContact.frame(mc, renderer, cameraX, cameraY, cameraZ,
 					AetherisConfig.WATER_RIPPLE_SIMULATION.get() && AetherisConfig.WATER_RIPPLES.get(), AetherisConfig.WATER_ENTITY_SPLASHES.get(),
 					AetherisConfig.WATER_ITEMS_SIT.get());
@@ -473,6 +475,17 @@ public final class AetherisClient {
 		return mc.level.dimensionType().hasSkyLight() ? Math.min(1, Math.max(0, (mc.level.getSkyDarken(partial) - 0.2f) / 0.8f)) : 0;
 	}
 
+	/**
+	 * The clock moving effects are timed by (water, clouds, flicker), in ticks: the game's, or held still at
+	 * -Daetheris.devClock ticks for stills that can be compared from one run to another (tools/bench/check.ps1). The frame's
+	 * seconds (uTime.x) are this, wrapped to 3600 ticks, over 20; what moves with the water on the game's side (WaterSwell)
+	 * reads it too.
+	 */
+	public static double clock(Minecraft mc, float partial) {
+		long heldClock = Long.getLong("aetheris.devClock", -1L);
+		return heldClock >= 0 ? heldClock : mc.level.getGameTime() + (double) partial;
+	}
+
 	/** Gives the renderer the player's settings and says what the game is drawing this frame, from where. */
 	private static TerrainRenderer.View view(Minecraft mc, TerrainRenderer renderer, double cameraX, double cameraY, double cameraZ, Matrix4f modelView,
 		Matrix4f projection) {
@@ -503,10 +516,8 @@ public final class AetherisClient {
 		renderer.setPanoramic(mc.gameRenderer.isPanoramicMode());
 		// the shift this projection carries: this frame's, when it is the projection the shift was put into
 		boolean shifted = UPSCALING.shifted(projection);
-		// the clock moving effects are timed by (water, clouds, flicker): the game's, or held still at -Daetheris.devClock ticks
-		// for stills that can be compared from one run to another (tools/bench/check.ps1)
-		long heldClock = Long.getLong("aetheris.devClock", -1L);
-		double clock = heldClock >= 0 ? heldClock : mc.level.getGameTime() + (double) partial;
+		// the clock moving effects are timed by (water, clouds, flicker)
+		double clock = clock(mc, partial);
 		return new TerrainRenderer.View(new Matrix4f(projection).mul(modelView), cameraX, cameraY, cameraZ,
 			main.width, main.height, main.getDepthTextureId(), main.getColorTextureId(), mc.getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId(), RenderSystem.getShaderTexture(2),
 			fog[0], fog[1], fog[2], fog[3], RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd(),
