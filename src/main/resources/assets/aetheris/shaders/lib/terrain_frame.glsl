@@ -202,6 +202,13 @@ layout(std140, binding = 0) uniform TerrainFrame {
 	vec4 uLampWay[64];
 	// rgb: a block's colour made strong (lib/lamps.glsl's lampOwnColour); w: what it is, LAMP_RECORD_* added together
 	vec4 uLampOwn[64];
+	// The boxes of the creatures, boats and things lying about that the relighting of what others drew (foreign/light.frag)
+	// is to treat apart, nearest the camera first (integration.EntityLightBoxes): x how many there are.
+	vec4 uEntityBoxCount;
+	// Two to a box, relative to the camera: [2i] xyz its lowest corner, w what it is (ENTITY_BOX_*, added together);
+	// [2i+1] xyz its highest corner, w the game's light levels the thing is drawn in, block light times 16 and sky light
+	// added (with ENTITY_BOX_OWN_LIGHT).
+	vec4 uEntityBoxes[64];
 #ifdef NETHER
 	// The Nether's atmosphere (terrain.NetherAtmosphere, lib/nether.glsl), read only by the passes' Nether variants, which
 	// are drawn only in the Nether while the setting Nether Atmosphere is on. x: 1 while its look is drawn; y: how much of
@@ -240,6 +247,11 @@ layout(std140, binding = 0) uniform TerrainFrame {
 // nothing is to stop its light, and whether something else draws it too), a Nether portal's, a block with its lens on one
 // side.
 const int LAMP_RECORD_ADDED = 1, LAMP_RECORD_SHADOWLESS = 2, LAMP_RECORD_ALSO_DRAWN = 4, LAMP_RECORD_PORTAL = 8, LAMP_RECORD_AIMED = 16;
+
+// What a box of uEntityBoxes is (integration.EntityLightBoxes): a thing standing in the block of a light-giving block, which
+// is not to be taken for the lamp; one whose own light levels are given, for the light where it is cannot be read from the
+// terrain round about (a boat on deep water, over a dark lake bed).
+const int ENTITY_BOX_IN_LAMP = 1, ENTITY_BOX_OWN_LIGHT = 2;
 
 // How far light i of those above is handed over from the near rule (its rays, or its shadow pictures) to the far rule, 0 to
 // 1 (lib/lighting.glsl, docs/phases/16-far-lamps.md). Nought well inside the lights chosen, and 1 a little before the edge

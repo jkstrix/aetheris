@@ -413,6 +413,8 @@ public final class AetherisClient {
 				// creatures that give light (glow squids), where they are this frame
 				WholeFrame.enter(WholeFrame.CREATURE_LIGHTS);
 				CreatureLights.update(mc, renderer, partial, cameraX, cameraY, cameraZ);
+				// and the things the relighting of what others drew treats apart: in a lamp's block, on water
+				EntityLightBoxes.update(mc, renderer, partial, cameraX, cameraY, cameraZ);
 				WholeFrame.leave(WholeFrame.CREATURE_LIGHTS);
 				// the Nether's heat volume's seeds, found in the world a section at a time while its atmosphere is drawn (work
 				// list O4, N2); nothing otherwise

@@ -38,11 +38,16 @@ final class FrameUniforms {
 	/** Each light taken apart once (LampRecords writes them, from LAMP_HUE on: review SH9, LMP14). */
 	static final int LAMP_HUE = LOOK_TERMS + FrameTerms.BYTES, LAMP_WAY = LAMP_HUE + LampRecords.LIGHTS * 16, LAMP_OWN = LAMP_WAY + LampRecords.LIGHTS * 16;
 	/**
+	 * The boxes of the things the relighting of what others drew treats apart (integration.EntityLightBoxes): how many, and
+	 * two four-part vectors each, room for TerrainRenderer.MOST_ENTITY_BOXES (TerrainRenderer.putEntityBoxes writes them).
+	 */
+	static final int ENTITY_BOX_COUNT = LAMP_HUE + LampRecords.BYTES, ENTITY_BOXES = ENTITY_BOX_COUNT + 16;
+	/**
 	 * The Nether's atmosphere's members (terrain.NetherAtmosphere writes them: NetherAtmosphere.putUniforms), which only the
 	 * passes' Nether variants declare; the block is sent with them whatever is drawn, and every other pass reads nothing
 	 * there.
 	 */
-	static final int NETHER = LAMP_HUE + LampRecords.BYTES, NETHER_VOLUME = NETHER + 16, NETHER_FALLS = NETHER_VOLUME + 16;
+	static final int NETHER = ENTITY_BOXES + TerrainRenderer.MOST_ENTITY_BOXES * 32, NETHER_VOLUME = NETHER + 16, NETHER_FALLS = NETHER_VOLUME + 16;
 	/**
 	 * The End's atmosphere's members (terrain.EndAtmosphere writes them: EndAtmosphere.putUniforms), after the Nether's, which
 	 * only the passes' End variants declare (with as many members as the Nether's before them, unread: EndAtmosphere.defines);

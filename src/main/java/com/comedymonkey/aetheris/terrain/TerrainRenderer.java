@@ -565,6 +565,13 @@ public final class TerrainRenderer implements AutoCloseable {
 	 * switch). Read once.
 	 */
 	public static final boolean SEA_EDGE_FOG = Boolean.parseBoolean(System.getProperty("aetheris.seaEdgeFog", "true"));
+	/** The most boxes of things the relighting of what others drew treats apart (setEntityBoxes; uEntityBoxes's room). */
+	public static final int MOST_ENTITY_BOXES = 32;
+	/** How many numbers a box takes in setEntityBoxes. */
+	public static final int ENTITY_BOX_NUMBERS = 8;
+	/** The boxes given last (setEntityBoxes), where they are in the world, and how many. */
+	private final double[] entityBoxes = new double[MOST_ENTITY_BOXES * ENTITY_BOX_NUMBERS];
+	private int entityBoxCount;
 	private final GpuProgram airOverProgram;
 	/**
 	 * The passes that draw into the float scene, built with SCENE_FLOAT (see there): the blended pass, the lighting pass,
@@ -1510,6 +1517,30 @@ public final class TerrainRenderer implements AutoCloseable {
 	 */
 	public void setCreatureLights(double[] lights) {
 		this.lights.setCreatureLights(lights);
+	}
+
+	/**
+	 * The things the relighting of what others drew (foreign/light.frag) is to treat apart this frame, nearest the camera
+	 * first: {@link #ENTITY_BOX_NUMBERS} numbers each, the lowest corner of its box in the world (x, y, z), what it is
+	 * (lib/terrain_frame.glsl's ENTITY_BOX_*, added together), the highest corner, and the game's light levels it is drawn in
+	 * (block light times 16, sky light added). At most {@link #MOST_ENTITY_BOXES} are kept. Render thread only; given each
+	 * frame (integration.EntityLightBoxes), and kept until given again.
+	 */
+	public void setEntityBoxes(double[] boxes, int count) {
+		entityBoxCount = Math.max(0, Math.min(count, MOST_ENTITY_BOXES));
+		System.arraycopy(boxes, 0, entityBoxes, 0, entityBoxCount * ENTITY_BOX_NUMBERS);
+	}
+
+	/** Puts the boxes given last (setEntityBoxes) in the frame's block, relative to the camera (uEntityBoxCount, uEntityBoxes). */
+	private void putEntityBoxes(ByteBuffer u, View view) {
+		u.putFloat(FrameUniforms.ENTITY_BOX_COUNT, entityBoxCount);
+		for (int i = 0; i < entityBoxCount; i++) {
+			int at = i * ENTITY_BOX_NUMBERS, low = FrameUniforms.ENTITY_BOXES + i * 32, high = low + 16;
+			u.putFloat(low, (float) (entityBoxes[at] - view.cameraX())).putFloat(low + 4, (float) (entityBoxes[at + 1] - view.cameraY()))
+				.putFloat(low + 8, (float) (entityBoxes[at + 2] - view.cameraZ())).putFloat(low + 12, (float) entityBoxes[at + 3]);
+			u.putFloat(high, (float) (entityBoxes[at + 4] - view.cameraX())).putFloat(high + 4, (float) (entityBoxes[at + 5] - view.cameraY()))
+				.putFloat(high + 8, (float) (entityBoxes[at + 6] - view.cameraZ())).putFloat(high + 12, (float) entityBoxes[at + 7]);
+		}
 	}
 
 	/**
@@ -3244,6 +3275,8 @@ public final class TerrainRenderer implements AutoCloseable {
 		FrameTerms.put(u);
 		// and each light taken apart once from its numbers above, for the lighting passes (review SH9, LMP14)
 		LampRecords.put(u);
+		// and the boxes of the things the relighting of what others drew treats apart, where they are now
+		putEntityBoxes(u, view);
 		// and the Nether's atmosphere's, read only by its passes (noughts while it is not drawn)
 		nether.putUniforms(u, (int) blockX, (int) blockY, (int) blockZ);
 		// and the End's, read only by its passes (noughts while it is not drawn)

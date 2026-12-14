@@ -163,6 +163,28 @@ void main() {
 		levels = sum / 25.0 * 255.0;
 #endif
 	}
+	// The things that are treated apart (integration.EntityLightBoxes): which box this pixel is in, if any. A boat on deep
+	// water, or something swimming in it, is given the light levels the game drew it in: the terrain round about it on the
+	// screen is the lake's bed, seen through water that is drawn only later, whose sky light the water above it has taken
+	// down, and in that stand-in for its light a boat in the sun was drawn far brighter than its place could make it, and
+	// glowed as though it were a lamp.
+	int boxMarks = 0;
+	if (!hand) {
+		int boxes = int(uEntityBoxCount.x + 0.5);
+		for (int i = 0; i < boxes; i++) {
+			vec3 low = uEntityBoxes[i * 2].xyz, high = uEntityBoxes[i * 2 + 1].xyz;
+			if (all(greaterThanEqual(position, low)) && all(lessThanEqual(position, high))) {
+				// (boxes may overlap, a rider's and its boat's: what any of them says holds, and the nearest's light levels)
+				int marks = int(uEntityBoxes[i * 2].w + 0.5);
+				if ((marks & ENTITY_BOX_OWN_LIGHT) != 0 && (boxMarks & ENTITY_BOX_OWN_LIGHT) == 0) {
+					float own = uEntityBoxes[i * 2 + 1].w;
+					float block = floor((own + 0.5) / 16.0);
+					levels = vec2(block, own - block * 16.0) * 16.0;
+				}
+				boxMarks |= marks;
+			}
+		}
+	}
 	vec3 fromBlocks = toLinear(lightmapColor(uLightmap, vec2(levels.x, 0.0)).rgb);
 	// (the place's own lightmap texel, read once for the three uses below: review SH6)
 	vec3 placeTexel = lightmapColor(uLightmap, levels).rgb;
@@ -264,8 +286,10 @@ void main() {
 		if (lookSubmerged())
 			asDrawn = lookWater(asDrawn, position);
 	}
-	// (and, for what is drawn in a way that loses the mark: what is bright and inside a block that is a light source)
-	if (!hand && glows == 0.0 && most > 0.45) {
+	// (and, for what is drawn in a way that loses the mark: what is bright and inside a block that is a light source. Not a
+	// creature, a boat or a thing lying there that stands in such a block, integration.EntityLightBoxes: the owner's
+	// "entities standing in torches glow and bloom", the bright part of a creature in a torch's block taken for its lens.)
+	if (!hand && glows == 0.0 && most > 0.45 && (boxMarks & ENTITY_BOX_IN_LAMP) == 0) {
 		int count = int(uLightInfo.x + 0.5);
 		for (int i = 0; i < count; i++) {
 			if (uLightColor[i].w > 0.5 && uLightColor[i].w < 1.5)
